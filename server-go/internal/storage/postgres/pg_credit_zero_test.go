@@ -714,54 +714,81 @@ func TestADatabaseWithNoCreationTimeCountsAsTheOldest(t *testing.T) {
 	}
 }
 
-func TestHoldingsReportAnOrgWithAServiceInTransition(t *testing.T) {
-	addDeploy := func(t *testing.T, store *Store, status string, age time.Duration) {
+const (
+	transitionFresh = time.Minute
+	transitionStale = 31 * time.Minute
+)
+
+type transitionSeed func(*testing.T, *Store)
+
+func secondsAgo(age time.Duration) string { return fmt.Sprintf("%d seconds", int(age.Seconds())) }
+
+func seedDeploy(status string, age time.Duration) transitionSeed {
+	return func(t *testing.T, store *Store) {
 		t.Helper()
 		if _, err := store.db.Exec(`INSERT INTO app_deploys (id, app_id, project_id, revision, image, spec, config, status, created_by, created_at)
-			VALUES ('d1', 'a1', 'proj-zt-d', 1, 'img', '{}'::jsonb, '{}'::jsonb, $1, 'u', now() - $2::interval)`, status, fmt.Sprintf("%d seconds", int(age.Seconds()))); err != nil {
+			VALUES ('d1', 'a1', 'proj-zt-d', 1, 'img', '{}'::jsonb, '{}'::jsonb, $1, 'u', now() - $2::interval)`, status, secondsAgo(age)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	dbStatus := func(status string, age time.Duration) func(*testing.T, *Store) {
-		return func(t *testing.T, store *Store) {
-			setDatabaseStatus(t, store, "proj-zt-d", status)
-			if _, err := store.db.Exec(`UPDATE database_instances SET updated_at = now() - $2::interval WHERE project_id = $1`, "proj-zt-d", fmt.Sprintf("%d seconds", int(age.Seconds()))); err != nil {
-				t.Fatal(err)
-			}
+}
+
+func seedDatabaseStatus(status string, age time.Duration) transitionSeed {
+	return func(t *testing.T, store *Store) {
+		t.Helper()
+		setDatabaseStatus(t, store, "proj-zt-d", status)
+		if _, err := store.db.Exec(`UPDATE database_instances SET updated_at = now() - $2::interval WHERE project_id = $1`, "proj-zt-d", secondsAgo(age)); err != nil {
+			t.Fatal(err)
 		}
 	}
-	appStatus := func(status string, age time.Duration) func(*testing.T, *Store) {
-		return func(t *testing.T, store *Store) {
-			addApp(t, store, "proj-zt-d", "a1", status, 1, time.Hour)
-			if _, err := store.db.Exec(`UPDATE apps SET updated_at = now() - $1::interval WHERE id = 'a1'`, fmt.Sprintf("%d seconds", int(age.Seconds()))); err != nil {
-				t.Fatal(err)
-			}
+}
+
+func seedAppStatus(status string, age time.Duration) transitionSeed {
+	return func(t *testing.T, store *Store) {
+		t.Helper()
+		addApp(t, store, "proj-zt-d", "a1", status, 1, time.Hour)
+		if _, err := store.db.Exec(`UPDATE apps SET updated_at = now() - $1::interval WHERE id = 'a1'`, secondsAgo(age)); err != nil {
+			t.Fatal(err)
 		}
 	}
-	const fresh, stale = time.Minute, 31 * time.Minute
-	for name, tc := range map[string]struct {
-		seed func(*testing.T, *Store)
-		want bool
-	}{
-		"a database pausing":                        {dbStatus("PAUSING", fresh), true},
-		"a database resuming":                       {dbStatus("RESUMING", fresh), true},
-		"a database provisioning":                   {dbStatus("PROVISIONING", fresh), true},
-		"a database being restored":                 {dbStatus("RESTORING", fresh), true},
-		"an app pausing":                            {appStatus("PAUSING", fresh), true},
-		"an app resuming":                           {appStatus("RESUMING", fresh), true},
-		"an app with a deploy pending":              {func(t *testing.T, s *Store) { appStatus("ACTIVE", time.Hour)(t, s); addDeploy(t, s, "pending", fresh) }, true},
-		"an app with a deploy rolling":              {func(t *testing.T, s *Store) { appStatus("ACTIVE", time.Hour)(t, s); addDeploy(t, s, "rolling", fresh) }, true},
-		"an app created and never deployed":         {appStatus("PROVISIONING", fresh), false},
-		"a database stuck provisioning for an age":  {dbStatus("PROVISIONING", stale), false},
-		"a database stuck pausing for an age":       {dbStatus("PAUSING", stale), false},
-		"a database stuck restoring for an age":     {dbStatus("RESTORING", stale), false},
-		"an app stuck resuming for an age":          {appStatus("RESUMING", stale), false},
-		"an app whose deploy has rolled for an age": {func(t *testing.T, s *Store) { appStatus("ACTIVE", time.Hour)(t, s); addDeploy(t, s, "rolling", stale) }, false},
-		"an app whose deploy already finished": {func(t *testing.T, s *Store) {
-			appStatus("ACTIVE", time.Hour)(t, s)
-			addDeploy(t, s, "succeeded", fresh)
-		}, false},
-	} {
+}
+
+// seedRunningAppWithDeploy is a settled app whose latest deploy has the given status and age.
+func seedRunningAppWithDeploy(deployStatus string, age time.Duration) transitionSeed {
+	return func(t *testing.T, store *Store) {
+		t.Helper()
+		seedAppStatus("ACTIVE", time.Hour)(t, store)
+		seedDeploy(deployStatus, age)(t, store)
+	}
+}
+
+type transitionCase struct {
+	seed transitionSeed
+	want bool
+}
+
+func transitionCases() map[string]transitionCase {
+	return map[string]transitionCase{
+		"a database pausing":                        {seedDatabaseStatus("PAUSING", transitionFresh), true},
+		"a database resuming":                       {seedDatabaseStatus("RESUMING", transitionFresh), true},
+		"a database provisioning":                   {seedDatabaseStatus("PROVISIONING", transitionFresh), true},
+		"a database being restored":                 {seedDatabaseStatus("RESTORING", transitionFresh), true},
+		"an app pausing":                            {seedAppStatus("PAUSING", transitionFresh), true},
+		"an app resuming":                           {seedAppStatus("RESUMING", transitionFresh), true},
+		"an app with a deploy pending":              {seedRunningAppWithDeploy("pending", transitionFresh), true},
+		"an app with a deploy rolling":              {seedRunningAppWithDeploy("rolling", transitionFresh), true},
+		"an app created and never deployed":         {seedAppStatus("PROVISIONING", transitionFresh), false},
+		"a database stuck provisioning for an age":  {seedDatabaseStatus("PROVISIONING", transitionStale), false},
+		"a database stuck pausing for an age":       {seedDatabaseStatus("PAUSING", transitionStale), false},
+		"a database stuck restoring for an age":     {seedDatabaseStatus("RESTORING", transitionStale), false},
+		"an app stuck resuming for an age":          {seedAppStatus("RESUMING", transitionStale), false},
+		"an app whose deploy has rolled for an age": {seedRunningAppWithDeploy("rolling", transitionStale), false},
+		"an app whose deploy already finished":      {seedRunningAppWithDeploy("succeeded", transitionFresh), false},
+	}
+}
+
+func TestHoldingsReportAnOrgWithAServiceInTransition(t *testing.T) {
+	for name, tc := range transitionCases() {
 		t.Run(name, func(t *testing.T) {
 			store, org := zeroStore(t, "zt"+strings.ReplaceAll(name, " ", ""))
 			fund(t, store, org, 5)
