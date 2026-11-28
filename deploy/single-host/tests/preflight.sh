@@ -139,7 +139,7 @@ want=LOG_S3_ACCESS_KEY_ID refused COMPOSE_PROFILES=hostlogs-s3 LOG_S3_ENDPOINT=h
   LOG_S3_FROM=2027-01-15 LOG_S3_ACCESS_KEY_ID=excalibase-backups LOG_S3_SECRET_ACCESS_KEY=$s3key
 # The firewall lets the way out reach public addresses only: a LAN, loopback or in-cluster endpoint is refused here.
 for endpoint in http://192.168.1.20:9000 http://10.0.0.5 http://172.16.4.4:9000 http://172.31.255.255 http://127.0.0.1:9000 http://169.254.169.254 \
-  http://100.64.1.1 http://224.0.0.1 http://255.255.255.255 http://0.0.0.0 http://minio:9000 http://nas.local:9000 http://store.internal https://s3.lan http://x.svc http://nas.localdomain http://router.home.arpa; do
+  http://0x7f.0.0.1 http://0x7f.0x0.0x0.0x1 http://0177.0.0.1 http://2130706433 http://127.1 http://0x7f000001 http://010.1.1.1 http://8.8.8 http://NAS.LOCAL:9000 http://X.Lan http://Store.Internal http://LOCALHOST http://100.64.1.1 http://224.0.0.1 http://255.255.255.255 http://0.0.0.0 http://minio:9000 http://nas.local:9000 http://store.internal https://s3.lan http://x.svc http://nas.localdomain http://router.home.arpa; do
   want=LOG_S3_ENDPOINT refused COMPOSE_PROFILES=hostlogs-s3 LOG_S3_BUCKET=b LOG_S3_REGION=auto LOG_S3_FROM=2027-01-15 \
     LOG_S3_ACCESS_KEY_ID=k LOG_S3_SECRET_ACCESS_KEY=$s3key "LOG_S3_ENDPOINT=$endpoint"
 done

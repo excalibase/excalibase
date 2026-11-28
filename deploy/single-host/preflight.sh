@@ -99,6 +99,14 @@ case ",${COMPOSE_PROFILES:-}," in
     fi
     # The firewall lets the bucket's way out reach public addresses only: refuse what it would drop.
     endpoint_host=${LOG_S3_ENDPOINT#*://}; endpoint_host=${endpoint_host%%:*}; endpoint_host=${endpoint_host%%/*}
+    endpoint_host=$(printf '%s' "$endpoint_host" | tr 'A-Z' 'a-z')
+    # A last label that is a number is read as an IPv4 address (octal, hex, a single integer, short forms): only
+    # plain dotted decimal passes, so a private address cannot hide in another spelling.
+    last_label=${endpoint_host##*.}
+    if printf '%s' "$last_label" | grep -Eq '^(0x[0-9a-f]*|[0-9]+)$' \
+      && ! printf '%s' "$endpoint_host" | grep -Eq '^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$'; then
+      complain "LOG_S3_ENDPOINT $endpoint_host is not a plain dotted-decimal address (octal, hex and short forms hide private addresses)"
+    fi
     case $endpoint_host in
       "") ;;
       0.* | 10.* | 127.* | 169.254.* | 192.168.* | 100.6[4-9].* | 100.[7-9][0-9].* | 100.1[01][0-9].* | 100.12[0-7].* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].* | 192.0.0.* | 22[4-9].* | 2[3-5][0-9].*)
