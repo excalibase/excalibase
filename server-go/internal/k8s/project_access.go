@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	authorizationv1 "k8s.io/api/authorization/v1"
@@ -152,26 +153,76 @@ func (c *Client) canManagePolicies(ctx context.Context, namespace string) (bool,
 	return result.Status.Allowed, nil
 }
 
+// backfillWorkers is how many namespaces are bound at once. Each bind is two or
+// three API calls, so a handful of workers clears a large fleet in seconds
+// without crowding the API server.
+const backfillWorkers = 8
+
+// BackfillReport is what a backfill did, for the boot log.
+type BackfillReport struct {
+	Bound    int
+	Failed   int
+	Duration time.Duration
+}
+
 // BackfillProjectAccess binds provisioning in every project namespace that has
 // no binding yet. Only creating a namespace made one, so namespaces from before
 // the tenant role would otherwise stay out of reach after an upgrade. A
 // namespace that cannot be bound is reported and the rest are still done.
-func (c *Client) BackfillProjectAccess(ctx context.Context) error {
+// Requests into a namespace not yet bound wait for it (see accessGate).
+func (c *Client) BackfillProjectAccess(ctx context.Context) (BackfillReport, error) {
+	defer c.gate.releaseAll()
+	started := time.Now()
 	if err := c.projectAccess.validate(); err != nil {
-		return err
+		return BackfillReport{}, err
 	}
 	namespaces, err := c.clientset.CoreV1().Namespaces().List(ctx, metav1.ListOptions{LabelSelector: "excalibase.io/type=project"})
 	if err != nil {
-		return fmt.Errorf("list project namespaces: %w", err)
+		return BackfillReport{}, fmt.Errorf("list project namespaces: %w", err)
 	}
-	var failures []error
+	var names []string
 	for _, ns := range namespaces.Items {
-		if ns.DeletionTimestamp != nil {
-			continue
-		}
-		if err := c.bindProjectAccess(ctx, ns.Name); err != nil {
-			failures = append(failures, err)
+		if ns.DeletionTimestamp == nil {
+			names = append(names, ns.Name)
 		}
 	}
-	return errors.Join(failures...)
+	c.gate.expect(names)
+	failures := bindAll(ctx, names, c.bindProjectAccess, c.gate)
+	report := BackfillReport{Bound: len(names) - len(failures), Failed: len(failures), Duration: time.Since(started)}
+	return report, errors.Join(failures...)
+}
+
+// bindAll binds each namespace on a small worker pool and returns what failed.
+func bindAll(ctx context.Context, names []string, bind func(context.Context, string) error, gate *accessGate) []error {
+	jobs := make(chan string)
+	var (
+		mu       sync.Mutex
+		failures []error
+		wg       sync.WaitGroup
+	)
+	for range min(backfillWorkers, len(names)) {
+		wg.Go(func() {
+			for name := range jobs {
+				err := bind(ctx, name)
+				gate.release(name)
+				if err != nil {
+					mu.Lock()
+					failures = append(failures, err)
+					mu.Unlock()
+				}
+			}
+		})
+	}
+	for _, name := range names {
+		jobs <- name
+	}
+	close(jobs)
+	wg.Wait()
+	return failures
+}
+
+// ArmProjectAccessGate makes requests into project namespaces wait until
+// BackfillProjectAccess has bound them. Call it before starting the backfill.
+func (c *Client) ArmProjectAccessGate() {
+	c.gate.arm()
 }

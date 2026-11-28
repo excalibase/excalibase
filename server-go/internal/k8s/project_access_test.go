@@ -3,6 +3,10 @@ package k8s
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -180,7 +184,7 @@ func TestBackfillProjectAccess_BindsEveryProjectNamespaceThatLacksIt(t *testing.
 			t.Fatal(err)
 		}
 	}
-	if err := client.BackfillProjectAccess(ctx); err != nil {
+	if _, err := client.BackfillProjectAccess(ctx); err != nil {
 		t.Fatalf("BackfillProjectAccess: %v", err)
 	}
 	for ns, want := range map[string]bool{"org-old-a": true, "org-old-b": true, "kube-system": false, "shared": false, "org-gone": false} {
@@ -190,7 +194,7 @@ func TestBackfillProjectAccess_BindsEveryProjectNamespaceThatLacksIt(t *testing.
 		}
 	}
 	// A second run changes nothing and does not fail on what exists.
-	if err := client.BackfillProjectAccess(ctx); err != nil {
+	if _, err := client.BackfillProjectAccess(ctx); err != nil {
 		t.Fatalf("second BackfillProjectAccess: %v", err)
 	}
 }
@@ -213,7 +217,7 @@ func TestBackfillProjectAccess_ReportsAForeignBindingAndKeepsGoing(t *testing.T)
 	if _, err := clientset.RbacV1().RoleBindings("org-a").Create(ctx, foreign, metav1.CreateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.BackfillProjectAccess(ctx); !errors.Is(err, ErrForeignProjectBinding) {
+	if _, err := client.BackfillProjectAccess(ctx); !errors.Is(err, ErrForeignProjectBinding) {
 		t.Fatalf("err = %v, want ErrForeignProjectBinding", err)
 	}
 	if _, err := clientset.RbacV1().RoleBindings("org-b").Get(ctx, ProjectRoleBindingName, metav1.GetOptions{}); err != nil {
@@ -223,7 +227,199 @@ func TestBackfillProjectAccess_ReportsAForeignBindingAndKeepsGoing(t *testing.T)
 
 func TestBackfillProjectAccess_NeedsConfiguredAccess(t *testing.T) {
 	client := NewClientFromInterfaces(fake.NewSimpleClientset(), dynamicfake.NewSimpleDynamicClient(runtime.NewScheme()))
-	if err := client.BackfillProjectAccess(context.Background()); !errors.Is(err, ErrProjectAccessUnset) {
+	if _, err := client.BackfillProjectAccess(context.Background()); !errors.Is(err, ErrProjectAccessUnset) {
 		t.Fatalf("err = %v, want ErrProjectAccessUnset", err)
 	}
+}
+
+func projectLabels() map[string]string {
+	return map[string]string{"excalibase.io/type": "project", "excalibase.io/org": "org"}
+}
+
+func seedProjectNamespaces(t *testing.T, clientset *fake.Clientset, count int) {
+	t.Helper()
+	for i := range count {
+		ns := namespaceWithLabels(fmt.Sprintf("org-proj-%03d", i), projectLabels())
+		if _, err := clientset.CoreV1().Namespaces().Create(context.Background(), ns, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestBackfillProjectAccess_BindsManyNamespaces(t *testing.T) {
+	client, clientset, _ := newAccessClient(t, 1)
+	seedProjectNamespaces(t, clientset, 300)
+
+	report, err := client.BackfillProjectAccess(context.Background())
+	if err != nil {
+		t.Fatalf("BackfillProjectAccess: %v", err)
+	}
+	if report.Bound != 300 || report.Failed != 0 {
+		t.Errorf("report %+v, want 300 bound and none failed", report)
+	}
+	bindings, err := clientset.RbacV1().RoleBindings(metav1.NamespaceAll).List(context.Background(), metav1.ListOptions{})
+	if err != nil || len(bindings.Items) != 300 {
+		t.Errorf("bindings = %d, %v; want 300", len(bindings.Items), err)
+	}
+}
+
+func TestBackfillProjectAccess_ReportCountsFailures(t *testing.T) {
+	client, clientset, _ := newAccessClient(t, 1)
+	seedProjectNamespaces(t, clientset, 5)
+	foreign := &rbacv1.RoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: ProjectRoleBindingName, Namespace: "org-proj-002"},
+		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "cluster-admin"},
+	}
+	if _, err := clientset.RbacV1().RoleBindings("org-proj-002").Create(context.Background(), foreign, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	report, err := client.BackfillProjectAccess(context.Background())
+	if !errors.Is(err, ErrForeignProjectBinding) {
+		t.Fatalf("err = %v, want ErrForeignProjectBinding", err)
+	}
+	if report.Bound != 4 || report.Failed != 1 || report.Duration <= 0 {
+		t.Errorf("report %+v, want 4 bound, 1 failed, a duration", report)
+	}
+}
+
+// pass runs one namespaced request through the gate and reports whether it
+// went out before the deadline.
+func passesGate(t *testing.T, gate *accessGate, path string, within time.Duration) bool {
+	t.Helper()
+	reached := make(chan struct{})
+	base := roundTripFunc(func(*http.Request) (*http.Response, error) {
+		close(reached)
+		return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+	})
+	req := httptest.NewRequest(http.MethodGet, path, nil)
+	go func() { _, _ = gate.wrap(base).RoundTrip(req) }()
+	select {
+	case <-reached:
+		return true
+	case <-time.After(within):
+		return false
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// Until a namespace's binding is in force, a request into it waits rather than
+// fails; other namespaces and the binding calls themselves go straight through.
+func TestAccessGate_HoldsRequestsIntoANamespaceUntilItIsBound(t *testing.T) {
+	gate := &accessGate{}
+	gate.arm()
+	podsInOld := "/api/v1/namespaces/org-old/pods"
+
+	if passesGate(t, gate, podsInOld, 50*time.Millisecond) {
+		t.Fatal("a request went through before the namespace list was known")
+	}
+	gate.expect([]string{"org-old", "org-other"})
+	if passesGate(t, gate, podsInOld, 50*time.Millisecond) {
+		t.Fatal("a request went into a namespace that is not bound yet")
+	}
+	for _, free := range []string{
+		"/api/v1/namespaces/excalibase-platform/pods",
+		"/api/v1/namespaces/org-old",
+		"/api/v1/namespaces",
+		"/apis/rbac.authorization.k8s.io/v1/namespaces/org-old/rolebindings",
+	} {
+		if !passesGate(t, gate, free, time.Second) {
+			t.Errorf("%s was held", free)
+		}
+	}
+	gate.release("org-old")
+	if !passesGate(t, gate, podsInOld, time.Second) {
+		t.Error("request still held after the namespace was bound")
+	}
+	if passesGate(t, gate, "/apis/networking.k8s.io/v1/namespaces/org-other/networkpolicies", 50*time.Millisecond) {
+		t.Error("releasing one namespace released another")
+	}
+	gate.releaseAll()
+	if !passesGate(t, gate, "/apis/networking.k8s.io/v1/namespaces/org-other/networkpolicies", time.Second) {
+		t.Error("request still held after the backfill finished")
+	}
+}
+
+func TestAccessGate_UnarmedPassesEverything(t *testing.T) {
+	if !passesGate(t, &accessGate{}, "/api/v1/namespaces/org-old/pods", time.Second) {
+		t.Error("an unarmed gate held a request")
+	}
+}
+
+func TestAccessGate_ACancelledRequestStopsWaiting(t *testing.T) {
+	gate := &accessGate{}
+	gate.arm()
+	gate.expect([]string{"org-old"})
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/namespaces/org-old/pods", nil).WithContext(ctx)
+	done := make(chan error, 1)
+	go func() {
+		_, err := gate.wrap(roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, nil })).RoundTrip(req)
+		done <- err
+	}()
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("err = %v, want context.Canceled", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancelled request kept waiting")
+	}
+}
+
+// 149 namespaces bound one after another outlasted the liveness probe on prod;
+// the binds run side by side, up to a bound. The fake clientset serialises its
+// calls, so the overlap is measured on the pool itself.
+func TestBindAll_RunsBindsSideBySideUpToTheWorkerBound(t *testing.T) {
+	names := make([]string, 200)
+	for i := range names {
+		names[i] = fmt.Sprintf("org-proj-%03d", i)
+	}
+	var inFlight, peak atomic.Int32
+	bind := func(context.Context, string) error {
+		now := inFlight.Add(1)
+		for seen := peak.Load(); now > seen && !peak.CompareAndSwap(seen, now); seen = peak.Load() {
+		}
+		time.Sleep(5 * time.Millisecond)
+		inFlight.Add(-1)
+		return nil
+	}
+	started := time.Now()
+	failures := bindAll(context.Background(), names, bind, nil)
+	if len(failures) != 0 {
+		t.Fatalf("failures: %v", failures)
+	}
+	if got := peak.Load(); got < 2 || got > backfillWorkers {
+		t.Errorf("peak concurrency %d, want between 2 and %d", got, backfillWorkers)
+	}
+	if took := time.Since(started); took > 800*time.Millisecond {
+		t.Errorf("took %s; 200 binds of 5ms in %d workers should take about 125ms", took, backfillWorkers)
+	}
+}
+
+// A namespace is opened as soon as it is bound, not when the whole fleet is.
+func TestBindAll_OpensEachNamespaceAsItIsBound(t *testing.T) {
+	gate := &accessGate{}
+	gate.arm()
+	gate.expect([]string{"fast", "slow"})
+	hold := make(chan struct{})
+	bind := func(_ context.Context, name string) error {
+		if name == "slow" {
+			<-hold
+		}
+		return nil
+	}
+	done := make(chan struct{})
+	go func() { bindAll(context.Background(), []string{"fast", "slow"}, bind, gate); close(done) }()
+	if !passesGate(t, gate, "/api/v1/namespaces/fast/pods", 2*time.Second) {
+		t.Error("fast namespace stayed held while another was still binding")
+	}
+	if passesGate(t, gate, "/api/v1/namespaces/slow/pods", 50*time.Millisecond) {
+		t.Error("slow namespace opened before it was bound")
+	}
+	close(hold)
+	<-done
 }

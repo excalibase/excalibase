@@ -34,6 +34,7 @@ type Client struct {
 	metricsClient *metricsv.Clientset
 	restConfig    *rest.Config
 	projectAccess ProjectAccess
+	gate          *accessGate
 	accessPoll    time.Duration
 	accessTimeout time.Duration
 	// storage holds every volume this client creates or grows to the platform's budget.
@@ -85,6 +86,12 @@ func NewClientWith(opts ClientOptions) (*Client, error) {
 		return nil, fmt.Errorf("load k8s config: %w", err)
 	}
 
+	gate := &accessGate{}
+	config.Wrap(gate.wrap)
+	// client-go's default of 5 requests a second made the boot backfill of a
+	// hundred-odd namespaces crawl; this is shared by every call the platform makes.
+	config.QPS, config.Burst = apiQPS, apiBurst
+
 	clientset, err := kubernetes.NewForConfig(config)
 	if err != nil {
 		return nil, fmt.Errorf("create clientset: %w", err)
@@ -105,8 +112,14 @@ func NewClientWith(opts ClientOptions) (*Client, error) {
 		dynamicClient: dynClient,
 		metricsClient: metricsClient,
 		restConfig:    config,
+		gate:          gate,
 	}, nil
 }
+
+const (
+	apiQPS   = 50
+	apiBurst = 100
+)
 
 func loadConfigWith(opts ClientOptions) (*rest.Config, error) {
 	// 1. Remote API + bearer token (Jenkins-style)
