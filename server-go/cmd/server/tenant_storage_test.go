@@ -8,6 +8,15 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	corev1 "k8s.io/api/core/v1"
+	storagev1 "k8s.io/api/storage/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 func sizedConfig() config.AppConfig {
@@ -61,4 +70,46 @@ func TestVerifyTenantStorage(t *testing.T) {
 	if err := verifyTenantStorage(context.Background(), config.AppConfig{}, nil, nil); err != nil {
 		t.Fatalf("a test install needs nothing: %v", err)
 	}
+}
+
+// Prod runs with sized volumes required. The boot check must not read what every
+// project namespace holds: a namespace that cannot be read (not bound yet, or
+// terminating) would then stop the server from starting, and the pod would
+// crash-loop (EXC-879).
+func TestVerifyTenantStorage_DoesNotReadEveryProjectNamespace(t *testing.T) {
+	expand := true
+	clientset := fake.NewSimpleClientset(
+		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "excalibase-tenant"}, Provisioner: "local.csi.openebs.io", AllowVolumeExpansion: &expand},
+		bootProjectNamespace("org-ok", false), bootProjectNamespace("org-bad", false), bootProjectNamespace("org-gone", true),
+	)
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{k8s.CNPGClusterGVR: "ClusterList"})
+	var listed []string
+	dyn.PrependReactor("list", "clusters", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		listed = append(listed, action.GetNamespace())
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "clusters"}, "", errors.New("not bound yet"))
+	})
+	cfg := sizedConfig()
+	cfg.StorageLVMVolumeGroup, cfg.StorageNodeCapacity = "", "10Gi"
+	kube := k8s.NewClientFromInterfaces(clientset, dyn)
+	budget, err := buildStorageBudget(cfg, kube)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyTenantStorage(context.Background(), cfg, kube, budget); err != nil {
+		t.Fatalf("boot refused over a namespace it did not need: %v", err)
+	}
+	if len(listed) != 0 {
+		t.Errorf("boot read the clusters in %v", listed)
+	}
+}
+
+func bootProjectNamespace(name string, terminating bool) *corev1.Namespace {
+	ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{"excalibase.io/type": "project"}}}
+	if terminating {
+		now := metav1.Now()
+		ns.DeletionTimestamp = &now
+		ns.Finalizers = []string{"kubernetes"}
+	}
+	return ns
 }

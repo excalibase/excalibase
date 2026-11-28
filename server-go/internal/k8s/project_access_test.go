@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"sync/atomic"
+	"sync"
 	"testing"
 	"time"
 
@@ -378,13 +378,18 @@ func TestBindAll_RunsBindsSideBySideUpToTheWorkerBound(t *testing.T) {
 	for i := range names {
 		names[i] = fmt.Sprintf("org-proj-%03d", i)
 	}
-	var inFlight, peak atomic.Int32
+	var mu sync.Mutex
+	inFlight, peak := 0, 0
+	enter := func(delta int) {
+		mu.Lock()
+		defer mu.Unlock()
+		inFlight += delta
+		peak = max(peak, inFlight)
+	}
 	bind := func(context.Context, string) error {
-		now := inFlight.Add(1)
-		for seen := peak.Load(); now > seen && !peak.CompareAndSwap(seen, now); seen = peak.Load() {
-		}
+		enter(1)
 		time.Sleep(5 * time.Millisecond)
-		inFlight.Add(-1)
+		enter(-1)
 		return nil
 	}
 	started := time.Now()
@@ -392,8 +397,8 @@ func TestBindAll_RunsBindsSideBySideUpToTheWorkerBound(t *testing.T) {
 	if len(failures) != 0 {
 		t.Fatalf("failures: %v", failures)
 	}
-	if got := peak.Load(); got < 2 || got > backfillWorkers {
-		t.Errorf("peak concurrency %d, want between 2 and %d", got, backfillWorkers)
+	if peak < 2 || peak > backfillWorkers {
+		t.Errorf("peak concurrency %d, want between 2 and %d", peak, backfillWorkers)
 	}
 	if took := time.Since(started); took > 800*time.Millisecond {
 		t.Errorf("took %s; 200 binds of 5ms in %d workers should take about 125ms", took, backfillWorkers)

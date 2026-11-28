@@ -75,6 +75,9 @@ func (g *accessGate) releaseAll() {
 }
 
 func (g *accessGate) closeKnown() {
+	if g.known == nil {
+		return
+	}
 	select {
 	case <-g.known:
 	default:

@@ -55,7 +55,8 @@ func TestStartProjectAccessBackfill_DoesNotHoldUpTheServer(t *testing.T) {
 	}
 	<-binder.started
 
-	server := httptest.NewServer(healthzOnly())
+	public, _ := listenersWithLoginLimit(t, 3)
+	server := httptest.NewServer(public.Handler)
 	t.Cleanup(server.Close)
 	resp, err := http.Get(server.URL + "/healthz")
 	if err != nil {
@@ -89,10 +90,4 @@ func TestStartProjectAccessBackfill_SkipsWithoutATenantRole(t *testing.T) {
 	if binder.armed {
 		t.Error("gate armed with nothing to wait for")
 	}
-}
-
-func healthzOnly() http.Handler {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
-	return mux
 }

@@ -8,6 +8,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	storagev1 "k8s.io/api/storage/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -15,6 +16,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
 
 func budgetFakeClient(objects ...runtime.Object) (*Client, *fake.Clientset, *dynamicfake.FakeDynamicClient) {
@@ -225,5 +227,28 @@ func TestCopyAppDiskReservesOnlyGrowth(t *testing.T) {
 	}
 	if len(reserver.asked) != 1 || reserver.asked[0] > 0 {
 		t.Fatalf("asked = %v, want nothing more than the old volume", reserver.asked)
+	}
+}
+
+// A terminating namespace has nothing more to claim and its clusters may be
+// unreadable; the budget skips reading them but still counts its volumes.
+func TestStorageAllocated_SkipsTerminatingNamespaces(t *testing.T) {
+	now := metav1.Now()
+	gone := projectNamespace("org-gone")
+	gone.DeletionTimestamp, gone.Finalizers = &now, []string{"kubernetes"}
+	c, _, dyn := budgetFakeClient(projectNamespace("org-live"), gone,
+		budgetClaim("org-gone", "gone-postgres-1", "5Gi", "5Gi", nil))
+	dyn.PrependReactor("list", "clusters", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if action.GetNamespace() == "org-gone" {
+			return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "clusters"}, "", errors.New("namespace is terminating"))
+		}
+		return false, nil, nil
+	})
+	got, err := c.StorageAllocated(context.Background())
+	if err != nil {
+		t.Fatalf("StorageAllocated: %v", err)
+	}
+	if want := int64(5) << 30; got.TenantBytes != want {
+		t.Errorf("tenant bytes = %d, want the terminating namespace's volume still counted (%d)", got.TenantBytes, want)
 	}
 }

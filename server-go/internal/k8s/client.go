@@ -35,8 +35,12 @@ type Client struct {
 	restConfig    *rest.Config
 	projectAccess ProjectAccess
 	gate          *accessGate
-	accessPoll    time.Duration
-	accessTimeout time.Duration
+	// backfill* are the boot backfill's own client: a larger API allowance for
+	// a short burst of calls, without raising it for everything else.
+	backfillConfig    *rest.Config
+	backfillClientset kubernetes.Interface
+	accessPoll        time.Duration
+	accessTimeout     time.Duration
 	// storage holds every volume this client creates or grows to the platform's budget.
 	storage StorageReserver
 	// mysql says the MOCO operator is installed and its clusters count (EXC-631).
@@ -88,13 +92,20 @@ func NewClientWith(opts ClientOptions) (*Client, error) {
 
 	gate := &accessGate{}
 	config.Wrap(gate.wrap)
-	// client-go's default of 5 requests a second made the boot backfill of a
-	// hundred-odd namespaces crawl; this is shared by every call the platform makes.
+	// client-go's default of 5 requests a second is too tight for the platform's
+	// own concurrent work; the boot backfill gets a copy with more.
 	config.QPS, config.Burst = apiQPS, apiBurst
+	backfillConfig := rest.CopyConfig(config)
+	backfillConfig.QPS, backfillConfig.Burst = backfillQPS, backfillBurst
 
 	clientset, err := kubernetes.NewForConfig(config)
 	if err != nil {
 		return nil, fmt.Errorf("create clientset: %w", err)
+	}
+
+	backfillClientset, err := kubernetes.NewForConfig(backfillConfig)
+	if err != nil {
+		return nil, fmt.Errorf("create backfill clientset: %w", err)
 	}
 
 	dynClient, err := dynamic.NewForConfig(config)
@@ -113,12 +124,17 @@ func NewClientWith(opts ClientOptions) (*Client, error) {
 		metricsClient: metricsClient,
 		restConfig:    config,
 		gate:          gate,
+
+		backfillConfig:    backfillConfig,
+		backfillClientset: backfillClientset,
 	}, nil
 }
 
 const (
-	apiQPS   = 50
-	apiBurst = 100
+	apiQPS        = 20
+	apiBurst      = 30
+	backfillQPS   = 50
+	backfillBurst = 100
 )
 
 func loadConfigWith(opts ClientOptions) (*rest.Config, error) {

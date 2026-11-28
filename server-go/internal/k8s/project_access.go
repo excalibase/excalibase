@@ -187,7 +187,7 @@ func (c *Client) BackfillProjectAccess(ctx context.Context) (BackfillReport, err
 		}
 	}
 	c.gate.expect(names)
-	failures := bindAll(ctx, names, c.bindProjectAccess, c.gate)
+	failures := bindAll(ctx, names, c.backfillBinder().bindProjectAccess, c.gate)
 	report := BackfillReport{Bound: len(names) - len(failures), Failed: len(failures), Duration: time.Since(started)}
 	return report, errors.Join(failures...)
 }
@@ -225,4 +225,14 @@ func bindAll(ctx context.Context, names []string, bind func(context.Context, str
 // BackfillProjectAccess has bound them. Call it before starting the backfill.
 func (c *Client) ArmProjectAccessGate() {
 	c.gate.arm()
+}
+
+// backfillBinder is the client the backfill binds with: its own, with the larger allowance.
+func (c *Client) backfillBinder() *Client {
+	if c.backfillClientset == nil {
+		return c
+	}
+	fast := *c
+	fast.clientset = c.backfillClientset
+	return &fast
 }

@@ -113,8 +113,13 @@ func (c *Client) StorageAllocated(ctx context.Context) (StorageAllocation, error
 		return StorageAllocation{}, fmt.Errorf("list project namespaces: %w", err)
 	}
 	isProject := map[string]bool{}
+	live := []string{}
 	for _, ns := range projects.Items {
 		isProject[ns.Name] = true
+		// A terminating namespace takes no new claims, and its clusters may be unreadable.
+		if ns.DeletionTimestamp == nil {
+			live = append(live, ns.Name)
+		}
 	}
 	var allocation StorageAllocation
 	claimed := map[string]int64{} // namespace/cluster -> bytes its claims hold
@@ -133,7 +138,7 @@ func (c *Client) StorageAllocated(ctx context.Context) (StorageAllocation, error
 			claimed[pvc.Namespace+"/mysql/"+cluster] += bytes
 		}
 	}
-	for namespace := range isProject {
+	for _, namespace := range live {
 		pending, err := c.clusterBytesStillToClaim(ctx, namespace, claimed)
 		if err != nil {
 			return StorageAllocation{}, err
