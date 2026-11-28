@@ -612,11 +612,12 @@ services:
   # --host-logs-s3, which selects this profile in place of hostlogs). The volume keeps
   # the WAL, the caches and the chunks written before LOG_S3_FROM. Its own network
   # reaches the bucket's public address and port alone (the host firewall's logs chain);
-  # nothing else joins it. Its container name differs from loki's so switching profiles
-  # never collides: stop the old one first (docs/deployment/docker-local.md).
+  # nothing else joins it. It shares loki's container name on purpose: starting it beside a
+  # running loki fails loudly instead of putting two Lokis on one volume. Remove the old one
+  # first (docs/deployment/docker-local.md).
   loki-s3:
     <<: *loki_base
-    container_name: excalibase-loki-s3
+    container_name: excalibase-loki
     profiles: ["hostlogs-s3"]
     environment:
       LOG_RETENTION: ${LOG_RETENTION:-168h}

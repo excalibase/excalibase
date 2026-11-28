@@ -97,6 +97,17 @@ case ",${COMPOSE_PROFILES:-}," in
     if [ -n "${LOG_S3_ENDPOINT:-}" ] && ! printf '%s' "$LOG_S3_ENDPOINT" | grep -Eq '^https?://[A-Za-z0-9.-]+(:[0-9]+)?$'; then
       complain "LOG_S3_ENDPOINT must be http(s)://host[:port] with no path"
     fi
+    # The firewall lets the bucket's way out reach public addresses only: refuse what it would drop.
+    endpoint_host=${LOG_S3_ENDPOINT#*://}; endpoint_host=${endpoint_host%%:*}; endpoint_host=${endpoint_host%%/*}
+    case $endpoint_host in
+      "") ;;
+      0.* | 10.* | 127.* | 169.254.* | 192.168.* | 100.6[4-9].* | 100.[7-9][0-9].* | 100.1[01][0-9].* | 100.12[0-7].* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].* | 192.0.0.* | 22[4-9].* | 2[3-5][0-9].*)
+        complain "LOG_S3_ENDPOINT $endpoint_host is a private, loopback or link-local address: the way out reaches public addresses only" ;;
+      *.local | *.internal | *.lan | *.localdomain | *.svc | *.home.arpa | localhost)
+        complain "LOG_S3_ENDPOINT $endpoint_host is a local name: the way out reaches public addresses only" ;;
+      *.*) ;;
+      *) complain "LOG_S3_ENDPOINT $endpoint_host has no dot, so it is a local name: the way out reaches public addresses only" ;;
+    esac
     if [ -n "${LOG_S3_FROM:-}" ]; then
       # A real date (date -d refuses 2027-13-45) written YYYY-MM-DD, after the first period.
       if ! printf '%s' "$LOG_S3_FROM" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' \

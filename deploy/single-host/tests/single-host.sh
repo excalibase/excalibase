@@ -185,6 +185,8 @@ if "loki-s3" in loki:
     sys.exit("the S3 Loki runs on the filesystem profile")
 if any(k.startswith("LOG_S3") for k in loki["loki"].get("environment") or {}):
     sys.exit("the filesystem Loki carries S3 settings")
+if loki["loki"]["container_name"] != "excalibase-loki":
+    sys.exit("the filesystem Loki changed its name")
 if not any(v.get("target") == "/etc/loki/loki.yaml" and v["source"].endswith("/loki/loki.yaml") for v in loki["loki"]["volumes"]):
     sys.exit("the filesystem Loki changed its config")
 '
@@ -196,8 +198,8 @@ services, networks = doc["services"], doc["networks"]
 if "loki" in services:
     sys.exit("both Lokis run with hostlogs-s3")
 loki = services.get("loki-s3") or sys.exit("no loki-s3 with the hostlogs-s3 profile")
-if loki["container_name"] != "excalibase-loki-s3" or "loki" in services:
-    sys.exit("the S3 Loki container name must differ from loki, so switching profiles never collides")
+if loki["container_name"] != "excalibase-loki" or "loki" in services:
+    sys.exit("both Lokis share one container name: starting one beside the other fails loudly, never two on one volume")
 if (loki.get("depends_on") or {}).get("preflight", {}).get("condition") != "service_completed_successfully":
     sys.exit("loki-s3 starts without waiting for preflight")
 if set(loki["networks"]) != {"logs", "logs-out"} or not networks["logs"].get("internal") or networks["logs-out"].get("internal"):

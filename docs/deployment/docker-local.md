@@ -622,7 +622,7 @@ docker compose up -d
 ```
 
 `--host-logs-s3` writes `FEATURE_HOSTLOGS=true`, `COMPOSE_PROFILES=hostlogs-s3` (the
-`loki-s3` service, container `excalibase-loki-s3`, `loki/loki-s3.yaml`) and the values below,
+`loki-s3` service, container `excalibase-loki`, `loki/loki-s3.yaml`) and the values below,
 with `LOG_S3_FROM` set to tomorrow (UTC). The preflight service refuses to start the stack
 while one is empty, `LOG_S3_FROM` is not a real date, or the key is the install's own (a
 tenant's backup or file key, the bundled store's, the database's); `loki-s3` waits for it.
@@ -640,10 +640,11 @@ The `loki-s3` service also joins `excalibase-logs-out` to reach the bucket; noth
 joins it. The host firewall (Docker; not with `HOST_FIREWALL=off` or rootless Podman) lets that
 network forward to DNS and to the endpoint's port on a public address only, so the cloud
 metadata address, private and LAN ranges are dropped: the endpoint must be a public address
-(a store on your LAN is refused by the firewall).
+(a store on your LAN is refused: the preflight service checks the endpoint's address as well).
 
-**Switching an existing `--host-logs` install.** The two services have different container
-names, so stop the old one before the new starts, or both would answer as `loki`:
+**Switching an existing `--host-logs` install.** Both services are the container `excalibase-loki`
+on the same data volume, so remove the old one before the new starts; `docker compose up -d` with the
+old one still there fails with a name conflict rather than run two Lokis on one volume:
 
 ```bash
 docker compose --profile hostlogs rm -sf loki      # stops and removes excalibase-loki; the volume stays

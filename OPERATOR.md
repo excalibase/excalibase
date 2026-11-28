@@ -376,6 +376,13 @@ store): both modes refuse it.
   `LOG_S3_*` lines in `.env`; switching an existing install needs `docker compose --profile hostlogs rm -sf loki` first; `docker compose up -d`. See "Logs in object storage" in
   `docs/deployment/docker-local.md`.
 
+Gap between the two modes: Kubernetes reads the live `loki` ConfigMap and refuses an upgrade that
+turns the feature off or moves `from`. A single host has no such live-state guard: `.env` is the only
+record, so editing `LOG_S3_FROM`, or swapping `hostlogs-s3` back to `hostlogs`, silently makes the
+bucket's lines unreadable. Treat `LOG_S3_FROM` as fixed once the stack has run with it and use
+`LOG_S3_FALLBACK_FROM` to roll back. The single-host preflight also refuses a private, LAN or
+local-name endpoint, which the host firewall would drop.
+
 Loss window: chunks reach the bucket within 1 hour (`max_chunk_age: 1h`) and the index is uploaded
 every 15 minutes, so losing the disk loses up to about 1 hour of the newest lines plus about 15
 minutes of index, and every line from before `from`. A restart with the disk intact loses nothing.
