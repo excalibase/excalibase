@@ -203,6 +203,9 @@ func (h *Handler) authorizeCreate(r *http.Request) error {
 		if err := h.requireManagedJoin(r.Context(), body); err != nil {
 			return err
 		}
+		if err := h.requireLimiterTarget(r.Context(), body); err != nil {
+			return err
+		}
 		return h.holdRestartPolicy(r, body)
 	})
 }

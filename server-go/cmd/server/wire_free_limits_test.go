@@ -20,3 +20,9 @@ func TestFreeLimitsFollowTheFlagAndThePlanTable(t *testing.T) {
 		t.Errorf("flag on must apply the Free row: %+v", got)
 	}
 }
+
+func TestTheEgressWatcherStartsOnlyWhereItCanWork(t *testing.T) {
+	// A nil runtime, no limiter image and the flag off each start nothing (and must not panic).
+	startEgressLimitWatcher(config.AppConfig{AppTmpPercent: 25}, nil)
+	startEgressLimitWatcher(config.AppConfig{AppTmpPercent: 25, DarkFeatures: []features.Feature{features.FreeLimits}}, nil)
+}

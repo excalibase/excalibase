@@ -24,6 +24,9 @@ const (
 	defaultAppLogMaxFiles = 3
 )
 
+// pinnedByDigest is the engine proxy's rule for an image it admits: registry-qualified, by digest.
+var pinnedByDigest = regexp.MustCompile(`^[a-z0-9.-]+(:[0-9]+)?/[^@\s:]+(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?@sha256:[0-9a-f]{64}$`)
+
 // appLogSize is the engine's log size: digits and k, m or g.
 var appLogSize = regexp.MustCompile(`^[1-9][0-9]*[kmg]$`)
 
@@ -57,6 +60,9 @@ type SingleHostAppsConfig struct {
 	// the engine proxy admits exactly these.
 	EdgeAliases []string
 	ProbeBinary string
+	// EgressLimiterImage is APP_EGRESS_LIMITER_IMAGE: the digest-pinned image that caps an app's
+	// outbound bandwidth with tc (EXC-899). Empty: an app whose plan caps it cannot run on this host.
+	EgressLimiterImage string
 }
 
 // EdgeIssuesLocally: the edge signs app certificates with its own CA.
@@ -64,17 +70,18 @@ func (c SingleHostAppsConfig) EdgeIssuesLocally() bool { return c.EdgeTLS == "in
 
 func loadSingleHostApps() SingleHostAppsConfig {
 	cfg := SingleHostAppsConfig{
-		SandboxRuntime: envOr("APP_SANDBOX_RUNTIME", defaultAppSandboxRuntime),
-		NetworkPrefix:  strings.TrimSpace(os.Getenv("APP_NETWORK_PREFIX")),
-		VolumePrefix:   strings.TrimSpace(os.Getenv("APP_VOLUME_PREFIX")),
-		EdgeContainer:  strings.TrimSpace(os.Getenv("APP_EDGE_CONTAINER")),
-		EdgeRoutesDir:  strings.TrimSpace(os.Getenv("APP_EDGE_ROUTES_DIR")),
-		EdgeTLSAddress: strings.TrimSpace(os.Getenv("APP_EDGE_TLS_ADDR")),
-		EdgeTLS:        strings.TrimSpace(os.Getenv("APP_EDGE_TLS")),
-		EdgeCAURL:      strings.TrimSpace(os.Getenv("APP_EDGE_CA_URL")),
-		EdgeAliases:    splitTrimmed(os.Getenv("APP_EDGE_ALIASES")),
-		ProbeBinary:    envOr("APP_PROBE_BINARY", defaultAppProbeBinary),
-		Userns:         envOr("APP_USERNS", defaultAppUserns),
+		SandboxRuntime:     envOr("APP_SANDBOX_RUNTIME", defaultAppSandboxRuntime),
+		NetworkPrefix:      strings.TrimSpace(os.Getenv("APP_NETWORK_PREFIX")),
+		VolumePrefix:       strings.TrimSpace(os.Getenv("APP_VOLUME_PREFIX")),
+		EdgeContainer:      strings.TrimSpace(os.Getenv("APP_EDGE_CONTAINER")),
+		EdgeRoutesDir:      strings.TrimSpace(os.Getenv("APP_EDGE_ROUTES_DIR")),
+		EdgeTLSAddress:     strings.TrimSpace(os.Getenv("APP_EDGE_TLS_ADDR")),
+		EdgeTLS:            strings.TrimSpace(os.Getenv("APP_EDGE_TLS")),
+		EdgeCAURL:          strings.TrimSpace(os.Getenv("APP_EDGE_CA_URL")),
+		EdgeAliases:        splitTrimmed(os.Getenv("APP_EDGE_ALIASES")),
+		ProbeBinary:        envOr("APP_PROBE_BINARY", defaultAppProbeBinary),
+		EgressLimiterImage: strings.TrimSpace(os.Getenv("APP_EGRESS_LIMITER_IMAGE")),
+		Userns:             envOr("APP_USERNS", defaultAppUserns),
 	}
 	if cfg.SandboxRuntime == appSandboxOptOut {
 		cfg.SandboxRuntime = ""
@@ -116,6 +123,9 @@ func (c AppConfig) validateSingleHostApps() error {
 	}
 	if apps.LogMaxFiles < 1 || apps.LogMaxFiles > 100 {
 		return errors.New("APP_LOG_MAX_FILES must be a whole number from 1 to 100")
+	}
+	if image := apps.EgressLimiterImage; image != "" && !pinnedByDigest.MatchString(image) {
+		return fmt.Errorf("APP_EGRESS_LIMITER_IMAGE %q must be a registry-qualified image pinned by digest (name@sha256:...)", image)
 	}
 	required := []struct{ env, value string }{
 		{"APP_DOMAIN", c.AppDomain}, {"APP_NETWORK_PREFIX", apps.NetworkPrefix}, {"APP_VOLUME_PREFIX", apps.VolumePrefix},

@@ -201,6 +201,7 @@ func runServer(cfg config.AppConfig) {
 		log.Fatalf("app hosting: %v", err)
 	}
 	startSingleHostReconcile(singleHostApps)
+	startEgressLimitWatcher(cfg, singleHostApps)
 
 	// One way to reach a tenant database, shared by the schema migrator,
 	// the cron sync and the scheduler sweep.

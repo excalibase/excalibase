@@ -58,6 +58,9 @@ type containerSpec struct {
 	Pull                           *registryAuth
 	// Userns is the app's own user range; nil runs it in the shared one.
 	Userns *usernsRange
+	// EgressBitsPerSecond is the plan's outbound cap; 0 is none. DenyWebSocket is its route rule (EXC-899).
+	EgressBitsPerSecond int64
+	DenyWebSocket       bool
 }
 
 // specFromWorkload reads what Kubernetes would run from the rendered objects;
@@ -75,9 +78,10 @@ func specFromWorkload(workload *k8s.AppWorkload) (containerSpec, error) {
 	spec := containerSpec{
 		Project: dep.Labels[k8s.AppLabelProject], AppID: dep.Labels[k8s.AppLabelApp],
 		AppName: dep.Labels[k8s.AppLabelName], Tier: dep.Labels[k8s.AppLabelTier],
-		DeployID: dep.Annotations[k8s.AppDeployAnnotation],
-		Args:     append([]string(nil), container.Args...),
-		Recreate: dep.Spec.Strategy.Type == appsv1.RecreateDeploymentStrategyType,
+		DeployID:            dep.Annotations[k8s.AppDeployAnnotation],
+		Args:                append([]string(nil), container.Args...),
+		Recreate:            dep.Spec.Strategy.Type == appsv1.RecreateDeploymentStrategyType,
+		EgressBitsPerSecond: workload.Limits.EgressBitsPerSecond, DenyWebSocket: workload.Limits.DenyWebSocket,
 	}
 	for what, value := range map[string]string{"project": spec.Project, "app": spec.AppID, "app name": spec.AppName, "deploy": spec.DeployID} {
 		if value == "" {

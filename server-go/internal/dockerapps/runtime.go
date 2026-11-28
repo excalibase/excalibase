@@ -80,10 +80,14 @@ type Options struct {
 	Userns                           string
 	UsernsRangeSize, UsernsFirstBase uint32
 	ProbeBinary                      []byte
-	ToolsImage                       string
-	Route                            apphost.Route
-	ReservedHosts                    []string
-	Projects                         ProjectScopes
+	// EgressLimiterImage is the digest-pinned image that sets an app's outbound bandwidth cap with tc,
+	// from a container in the app's network namespace (APP_EGRESS_LIMITER_IMAGE). Empty: an app that
+	// needs a cap is refused.
+	EgressLimiterImage string
+	ToolsImage         string
+	Route              apphost.Route
+	ReservedHosts      []string
+	Projects           ProjectScopes
 	// MinReady is how long a container must stay ready to count (DefaultMinReady in production).
 	// PollInterval and CrashRestarts tune the rollout watch; zero takes the defaults.
 	PollInterval, MinReady time.Duration
@@ -106,6 +110,12 @@ type Runtime struct {
 	// usernsMu serialises deciding apps' user ranges, and guards what startup decided (userns).
 	usernsMu sync.Mutex
 	userns   usernsPlan
+	// shaped is the engine start each capped container was last shaped for, by container id.
+	shapedMu sync.Mutex
+	shaped   map[string]string
+	// limiterPullMu guards pulling the limiter image once.
+	limiterPullMu sync.Mutex
+	limiterPulled bool
 	// warn reports what an operator should know but a deploy survives; log.Printf unless a test says otherwise.
 	warn func(format string, args ...any)
 }

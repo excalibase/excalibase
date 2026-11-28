@@ -258,6 +258,8 @@ services:
       # Project watchers alone reach NATS on the bus network (EXC-612).
       PROXY_CDC_NETWORK: excalibase-cdc
       PROXY_CDC_IMAGES: *watcher_image
+      # The one image that may hold NET_ADMIN, only in an app's network namespace, to cap its bandwidth (EXC-899).
+      PROXY_LIMITER_IMAGES: ${APP_EGRESS_LIMITER_IMAGE:-}
       PROXY_NETNS_JOIN_IMAGES: ${DOCUMENTDB_ENABLED:+excalibase/documentdb-gateway:0.117.0@sha256:893e6085f202fa0c4b65f3205c84f9b343aa9defe978cf1650577040ef755e6c}
       PROXY_STATS_CONTAINERS: *platform_containers
       # Each platform network's real bridge, for the host firewall (EXC-683).
@@ -381,6 +383,14 @@ services:
       FEATURE_PLANBUDGET: ${FEATURE_PLANBUDGET:-false}
       # Usage metering draws on credit; cloud only, so a single host ignores it (EXC-866).
       FEATURE_CREDITBURN: ${FEATURE_CREDITBURN:-false}
+      # Each plan's outbound bandwidth cap and WebSocket rule for apps (EXC-899); off until chosen.
+      # FREELIMITS_FREE_EGRESS_BPS (default 1000000), FREELIMITS_FREE_DENY_WEBSOCKET (default false) and the
+      # same for STANDARD set its numbers. A capped app needs the limiter image below, or it is refused.
+      FEATURE_FREELIMITS: ${FEATURE_FREELIMITS:-false}
+      FREELIMITS_FREE_EGRESS_BPS: ${FREELIMITS_FREE_EGRESS_BPS:-}
+      FREELIMITS_FREE_DENY_WEBSOCKET: ${FREELIMITS_FREE_DENY_WEBSOCKET:-}
+      FREELIMITS_STANDARD_EGRESS_BPS: ${FREELIMITS_STANDARD_EGRESS_BPS:-}
+      FREELIMITS_STANDARD_DENY_WEBSOCKET: ${FREELIMITS_STANDARD_DENY_WEBSOCKET:-}
       CREDITS_TRIAL_DOLLARS: ${CREDITS_TRIAL_DOLLARS:-300}
       CREDITS_TRIAL_DAYS: ${CREDITS_TRIAL_DAYS:-90}
       CREDITS_TRIAL_CAP: ${CREDITS_TRIAL_CAP:-40}
@@ -563,6 +573,10 @@ services:
       APP_EDGE_ALIASES: *edge_aliases
       # Sizes and copies app disks; provisioning's own image, already on the host.
       APP_DISK_TOOLS_IMAGE: ${APP_DISK_TOOLS_IMAGE:-docker.io/excalibase/provisioning:${TAG:-1.8.0}}
+      # Caps an app's outbound bandwidth with tc from inside the app's network namespace (EXC-899): a
+      # digest-pinned image whose entrypoint is tc, provisioning's own image as pinned for this release.
+      # Empty: an app whose plan caps it is refused, never run uncapped.
+      APP_EGRESS_LIMITER_IMAGE: ${APP_EGRESS_LIMITER_IMAGE:-}
       # Where custom domains' CNAMEs are looked up; the host's resolver when unset.
       APP_DOMAIN_RESOLVER: ${APP_DOMAIN_RESOLVER:-}
       # Registries on this host (e.g. localhost:5000) that apps deploy from by digest; never dialled by the platform.

@@ -44,6 +44,16 @@ type fakeContainer struct {
 	created    time.Time
 	files      map[string][]byte
 	logs       string
+	// starts counts the engine's starts of the container, its own restarts included.
+	starts int
+}
+
+// startedAt is the engine's StartedAt of the container's latest start.
+func (c *fakeContainer) startedAt() string {
+	if c.starts == 0 {
+		return "0001-01-01T00:00:00Z"
+	}
+	return fmt.Sprintf("2026-01-01T00:%02d:%02d.000000000Z", c.starts/60, c.starts%60)
 }
 
 // hasVolumeAt reports whether path is inside a volume the container mounts.
@@ -114,6 +124,29 @@ type fakeEngine struct {
 	toolOutput func(cmd []string) (string, int)
 	execs      map[string]string
 	calls      []string
+	// created keeps every container ever created, including the ones since removed.
+	created []*fakeContainer
+}
+
+func (f *fakeEngine) countCalls(prefix string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, call := range f.calls {
+		if strings.HasPrefix(call, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+// restartInPlace is the engine's own restart policy bringing a container back.
+func (f *fakeEngine) restartInPlace(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	c := f.containers[id]
+	c.starts++
+	c.state = "running"
 }
 
 func newFakeEngine() *fakeEngine {
@@ -222,6 +255,7 @@ func (f *fakeEngine) ContainerCreate(_ context.Context, config *container.Config
 		return container.CreateResponse{}, err
 	}
 	f.containers[id] = c
+	f.created = append(f.created, c)
 	f.record("create %s", name)
 	return container.CreateResponse{ID: id}, nil
 }
@@ -269,6 +303,7 @@ func (f *fakeEngine) ContainerStart(_ context.Context, id string, _ container.St
 		return err
 	}
 	c.state = "running"
+	c.starts++
 	f.record("start %s", c.name)
 	return nil
 }
@@ -330,7 +365,7 @@ func (f *fakeEngine) ContainerInspect(_ context.Context, id string) (container.I
 	return container.InspectResponse{
 		ContainerJSONBase: &container.ContainerJSONBase{ID: c.id, Name: "/" + c.name, RestartCount: c.restarts, HostConfig: &host,
 			State: &container.State{Status: c.state, Running: c.state == "running", Restarting: c.state == "restarting",
-				OOMKilled: c.oomKilled, ExitCode: c.exitCode, FinishedAt: c.finishedAt}},
+				OOMKilled: c.oomKilled, ExitCode: c.exitCode, FinishedAt: c.finishedAt, StartedAt: c.startedAt()}},
 		Mounts: mounts, Config: &config, NetworkSettings: &container.NetworkSettings{Networks: networks},
 	}, nil
 }

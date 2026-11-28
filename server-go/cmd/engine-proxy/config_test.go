@@ -360,3 +360,27 @@ func TestServeRefusesAnEngineNotRootlessBeforeListening(t *testing.T) {
 		t.Fatal("the proxy went on to serve an engine that is not rootless")
 	}
 }
+
+func TestLoadConfigReadsTheEgressLimiterImagePinnedByDigest(t *testing.T) {
+	image := "docker.io/excalibase/egress-limiter:1@sha256:" + strings.Repeat("cd", 32)
+	cfg, err := loadConfig(env(map[string]string{"PROXY_NETWORKS": "excalibase-tenants", "PROXY_LIMITER_IMAGES": image}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(cfg.policy.LimiterImages, []string{image}) {
+		t.Fatalf("images = %v", cfg.policy.LimiterImages)
+	}
+	none, err := loadConfig(env(map[string]string{"PROXY_NETWORKS": "excalibase-tenants"}))
+	if err != nil || len(none.policy.LimiterImages) != 0 {
+		t.Fatalf("no limiter image means no NET_ADMIN for anyone: %v %v", none.policy.LimiterImages, err)
+	}
+}
+
+func TestLoadConfigRefusesAnEgressLimiterImageNotPinnedByDigest(t *testing.T) {
+	for _, image := range []string{"docker.io/excalibase/egress-limiter:1", "docker.io/excalibase/egress-limiter", "alpine@sha256:abc"} {
+		_, err := loadConfig(env(map[string]string{"PROXY_NETWORKS": "excalibase-tenants", "PROXY_LIMITER_IMAGES": image}))
+		if err == nil || !strings.Contains(err.Error(), "PROXY_LIMITER_IMAGES") {
+			t.Errorf("%s: err = %v, want refused", image, err)
+		}
+	}
+}

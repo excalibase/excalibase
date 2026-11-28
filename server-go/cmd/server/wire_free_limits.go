@@ -1,7 +1,13 @@
 package main
 
 import (
+	"context"
+	"log"
+	"time"
+
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/dockerapps"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/freelimits"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -24,4 +30,20 @@ func wireAppFreeLimits(cfg config.AppConfig, apps *service.AppDeployService, ins
 // wireFunctionFreeLimits caps each project's function runtime at its plan's egress limit.
 func wireFunctionFreeLimits(cfg config.AppConfig, functions *handler.FunctionHandler) {
 	functions.SetFreeLimits(newFreeLimits(cfg, nil))
+}
+
+// egressLimitInterval is how often a single host looks for a capped app the
+// engine restarted: the longest such an app can run uncapped.
+const egressLimitInterval = 2 * time.Second
+
+// startEgressLimitWatcher sets the plan's outbound cap again on every capped
+// app the engine restarts by its own policy, which loses the qdisc with its network namespace.
+func startEgressLimitWatcher(cfg config.AppConfig, runtime *dockerapps.Runtime) {
+	if runtime == nil || cfg.SingleHostApps.EgressLimiterImage == "" ||
+		!features.Enabled(context.Background(), cfg.Features(), features.FreeLimits) {
+		return
+	}
+	go runtime.KeepEgressLimited(context.Background(), egressLimitInterval, func(err error) {
+		log.Printf("WARN: app egress limits: %v", err)
+	})
 }

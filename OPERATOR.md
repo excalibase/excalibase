@@ -1746,6 +1746,17 @@ The "services will pause on <date>" email exists, and **`FEATURE_CREDITBURN` ref
 
 With `FEATURE_CREDITBURN` on, before that date: the meter bills nothing and does not start an org; **the $0 rules do not apply** (no grace, no warning, no pause, no refused growth, no $0 state in Studio, and a credit-held app is not held); and **no credit lot expires**. The date itself is the first moment all of it applies. Credit that was meant to expire before the date expires at the date (its expiry is not moved); the watermark of an org already metered still passes the hours before it without a debit.
 
+## Free plan limits (EXC-899)
+
+`FEATURE_FREELIMITS` (off by default) holds every app to its organisation's plan: an outbound bandwidth cap and, per plan, a ban on WebSocket upgrades at the app's public route. It follows the plan alone: a verified Free account is limited like an unverified one, and a paid plan has no cap. Off, nothing is limited.
+
+Numbers are settings: `FREELIMITS_FREE_EGRESS_BPS` (default 1000000, about 1 Mbit/s; 0 is no cap), `FREELIMITS_FREE_DENY_WEBSOCKET` (default false), and the same two for `STANDARD` (default no cap, WebSockets allowed). ENTERPRISE has none. A bad value stops the boot. A plan that cannot be read, or one the table does not know, gets the Free limits.
+
+The cap is on everything the app sends: responses to visitors and calls to its database alike. Limits apply on the next deploy or restart; a running app is never touched. Function runtimes take the cap when they are created or next updated.
+
+- **Kubernetes:** the pod template carries `kubernetes.io/egress-bandwidth`, which Cilium enforces once its bandwidth manager is on (`bandwidthManager.enabled: true` in the `rke2-cilium` values; kernel 5.1 or later). Without it the annotation is ignored, so turn it on first. The WebSocket ban is a rule in the app Ingress's HAProxy backend snippet (403 on an `Upgrade: websocket`), composed with the HTTPS redirect.
+- **Single host:** a helper container of `APP_EGRESS_LIMITER_IMAGE` (a digest-pinned image whose entrypoint is `tc`; provisioning's own image works) joins the app's network namespace with `NET_ADMIN` and sets a token-bucket qdisc on its interface. The engine proxy admits that capability to this one image only (`PROXY_LIMITER_IMAGES`, the same value), only in an app container's namespace. The qdisc goes when the engine restarts the app, so provisioning looks every two seconds for a capped app whose start it has not shaped and shapes it again: an app the engine restarts by its own policy can run uncapped for up to two seconds. With no limiter image set, an app whose plan caps it is refused. The WebSocket ban is a matcher in the app's Caddy route.
+
 ## Limited trial until verified (EXC-899, in progress)
 
 Off until `FEATURE_LIMITEDTRIAL=true` (Helm `env.FEATURE_LIMITEDTRIAL`, or `.env` on a single host; same on both). With it off every account behaves as it does today and nothing is read.

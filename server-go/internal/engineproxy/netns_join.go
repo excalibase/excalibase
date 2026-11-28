@@ -43,10 +43,10 @@ func NetnsJoinTarget(body []byte) string {
 // itself is then left to checkNetworkMode, which admits only what passed here.
 func (p Policy) checkNetnsJoin(image string, hostConfig map[string]any, endpoints map[string]json.RawMessage) error {
 	target, joins := netnsJoin(hostConfig["NetworkMode"])
-	if !joins || len(p.NetnsJoinImages) == 0 {
+	if !joins || len(p.joinImages()) == 0 {
 		return nil
 	}
-	if !slices.Contains(p.NetnsJoinImages, image) {
+	if !slices.Contains(p.joinImages(), image) {
 		return refuse("image %q may not join another container's network namespace", image)
 	}
 	if !netnsJoinRef.MatchString(target) {
@@ -64,5 +64,5 @@ func (p Policy) checkNetnsJoin(image string, hostConfig map[string]any, endpoint
 // netnsJoinAdmitted reports a NetworkMode checkNetnsJoin has vetted.
 func (p Policy) netnsJoinAdmitted(mode string) bool {
 	_, joins := netnsJoin(mode)
-	return joins && len(p.NetnsJoinImages) > 0
+	return joins && len(p.joinImages()) > 0
 }

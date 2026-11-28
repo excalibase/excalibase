@@ -125,6 +125,11 @@ env:
   # Prices: CREDIT_PRICES (JSON). The free allowance is the plan budget's:
   # PLANBUDGET_{FREE,STANDARD}_ALLOWANCE_{CPU_MILLI,MEMORY_MIB,DISK_GIB}.
   FEATURE_CREDITBURN: "false"
+  # Each plan's outbound bandwidth cap (a pod annotation the CNI enforces) and WebSocket rule for apps and
+  # function runtimes (EXC-899); off until "true". FREELIMITS_FREE_EGRESS_BPS (default 1000000),
+  # FREELIMITS_FREE_DENY_WEBSOCKET (default false) and the STANDARD pair set its numbers. Needs the
+  # CNI's bandwidth manager (Cilium bandwidthManager.enabled), or the annotation is ignored.
+  FEATURE_FREELIMITS: "false"
 
 platformDB:
   enabled: true
