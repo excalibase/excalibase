@@ -157,3 +157,11 @@ func TestHandlerRefusesALimiterJoiningAnythingButAnApp(t *testing.T) {
 		})
 	}
 }
+
+// The gateway may join a namespace; dressed exactly like the limiter, it still gets no NET_ADMIN.
+func TestAnotherJoinImageDressedAsTheLimiterGetsNoNetAdmin(t *testing.T) {
+	body := limiterBody(t, func(b map[string]any) { b["Image"] = gatewayImage })
+	if err := limiterPolicy().CheckCreate("excalibase-limit-0123456789ab", body); !errors.Is(err, ErrRefused) {
+		t.Fatalf("err = %v, want refused", err)
+	}
+}

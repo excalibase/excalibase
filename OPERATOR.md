@@ -1670,7 +1670,7 @@ member is unsuspended or the project is recreated.
 
 ## Credits (EXC-866)
 
-Off until `FEATURE_CREDITS=true` (Helm `env.FEATURE_CREDITS`, or `.env` on a single host; same on both). `FEATURE_CREDITS=true` refuses to boot unless `FEATURE_LIMITEDTRIAL` is also on, so credit never funds containers for unverified accounts. Off, no credit route is mounted (each answers like an unmounted route), nothing is granted or swept, and Studio shows the Usage page as before. This change builds the ledger, the sign-up credit, admin grants and the balance pages. Usage is metered only with `FEATURE_CREDITBURN` (see Usage metering below); without it the balance moves only by grants, adjustments and expiry.
+Off until `FEATURE_CREDITS=true` (Helm `env.FEATURE_CREDITS`, or `.env` on a single host; same on both). `FEATURE_CREDITS=true` refuses to boot unless `FEATURE_FREELIMITS` is also on: the Free plan limits are the anti-abuse floor under the grant. Off, no credit route is mounted (each answers like an unmounted route), nothing is granted or swept, and Studio shows the Usage page as before. This change builds the ledger, the sign-up credit, admin grants and the balance pages. Usage is metered only with `FEATURE_CREDITBURN` (see Usage metering below); without it the balance moves only by grants, adjustments and expiry.
 
 Sign-up: Studio's sign-up form (email and OAuth) shows a credit terms checkbox while the flag is on; ticking it records the terms version and time, and leaving it empty still creates the account, without the credit. Every email-verification path (the link and an admin marking an address verified) tries the grant straight away; the sweeper stays as a backstop and the grant is idempotent. The admin Organizations table gains a Credit column.
 
