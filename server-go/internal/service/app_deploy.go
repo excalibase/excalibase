@@ -16,6 +16,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/freelimits"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -87,6 +88,8 @@ type AppDeployService struct {
 	orgGuard *orgguard.Guard
 	// containerGate refuses to start a container for a limited owner (EXC-899); nil allows all.
 	containerGate *trust.Gate
+	// limits holds an app to its plan's egress cap and WebSocket rule (EXC-899); nil limits nothing.
+	limits *freelimits.Resolver
 
 	mu     sync.Mutex
 	active map[string]*activeRollout // keyed by app id
@@ -414,6 +417,7 @@ func (s *AppDeployService) apply(ctx context.Context, app *apphost.App, planned 
 		return deploy, nil, nil
 	}
 	render := s.render
+	render.Limits = s.limits.ForTier(ctx, tierType)
 	render.EnvRevision = strconv.Itoa(deploy.Revision)
 	render.DeployID = deploy.ID
 	render.ReusePinnedImages = s.pinningOn(ctx) && cfg.ImagePull == apphost.ImagePullPublic
@@ -760,6 +764,17 @@ func (s *AppDeployService) SetOrgGuard(guard *orgguard.Guard) { s.orgGuard = gua
 
 // SetContainerGate makes every path that starts a container refuse a limited owner (EXC-899).
 func (s *AppDeployService) SetContainerGate(gate *trust.Gate) { s.containerGate = gate }
+
+// SetFreeLimits holds every app this service renders to its plan's limits (EXC-899).
+func (s *AppDeployService) SetFreeLimits(limits *freelimits.Resolver) { s.limits = limits }
+
+// routeOptions is the route an app of the project is served with: the platform's,
+// plus its plan's WebSocket rule. A plan that cannot be read gets the Free rule.
+func (s *AppDeployService) routeOptions(ctx context.Context, projectID string) k8s.AppRouteOptions {
+	route := s.render.Route
+	route.DenyWebSocket = s.limits.ForProject(ctx, projectID).DenyWebSocket
+	return route
+}
 
 // checkStart is what every path that starts a container asks first: the
 // suspension of the owner, then the owner's verification.

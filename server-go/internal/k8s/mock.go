@@ -161,7 +161,11 @@ type MockClient struct {
 	RestartedRuntimes []string
 	RestartRuntimeErr error
 	// RestoredRoutes holds the app each RestoreAppRoute served, keyed "namespace/appID".
-	RestoredRoutes      map[string]*apphost.App
+	RestoredRoutes map[string]*apphost.App
+	// RestoredRouteOptions are the route options each RestoreAppRoute got, keyed like RestoredRoutes.
+	RestoredRouteOptions map[string]AppRouteOptions
+	// DomainOptions are the options each SyncAppDomains got, keyed like DomainHosts.
+	DomainOptions       map[string]AppDomainOptions
 	RestoreRouteErr     error
 	ApplyAppWorkloadErr error
 
@@ -993,6 +997,10 @@ func (m *MockClient) RestoreAppRoute(ctx context.Context, namespace string, app 
 		m.RestoredRoutes = map[string]*apphost.App{}
 	}
 	m.RestoredRoutes[namespace+"/"+app.ID] = app
+	if m.RestoredRouteOptions == nil {
+		m.RestoredRouteOptions = map[string]AppRouteOptions{}
+	}
+	m.RestoredRouteOptions[namespace+"/"+app.ID] = opts
 	return nil
 }
 
@@ -1163,6 +1171,10 @@ func (m *MockClient) SyncAppDomains(ctx context.Context, namespace string, app *
 		return m.DomainSyncErr
 	}
 	m.DomainHosts[namespace+"/"+app.ID] = append([]string(nil), hosts...)
+	if m.DomainOptions == nil {
+		m.DomainOptions = map[string]AppDomainOptions{}
+	}
+	m.DomainOptions[namespace+"/"+app.ID] = opts
 	return nil
 }
 

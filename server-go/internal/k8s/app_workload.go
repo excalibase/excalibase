@@ -90,6 +90,9 @@ type AppWorkload struct {
 	dropHostCertificate bool
 	// Disk is the app's persistent volume claim; nil when it has no disk.
 	Disk *corev1.PersistentVolumeClaim
+	// Limits are the plan limits the workload was rendered with; a single host
+	// enforces them itself, from this.
+	Limits config.PlanLimits
 }
 
 // credentialBearingVariables must never resolve to a plain value: a
@@ -126,6 +129,9 @@ type AppRenderOptions struct {
 	// memory limit (1..100). The root filesystem is read-only, so this and the
 	// disk are the only places an app can write.
 	TmpPercent int
+	// Limits are what the app's plan holds it to (EXC-899): a cap on everything its
+	// pods send, as the bandwidth annotation the CNI enforces, and a WebSocket refusal at its routes.
+	Limits config.PlanLimits
 	// ImageVolumes are the VOLUME paths the image declares, read from its registry at deploy time.
 	ImageVolumes []string
 }
@@ -174,6 +180,7 @@ func RenderAppWorkload(namespace string, app *apphost.App, resolver Resolver, op
 		deployment.Spec.Template.Annotations[appEnvRevisionAnnotation] = opts.EnvRevision
 	}
 	deployment.Annotations = map[string]string{appDeployAnnotation: opts.DeployID}
+	limitEgress(deployment, opts.Limits)
 	disk, err := buildAppDisk(namespace, app, opts.DiskStorageClass)
 	if err != nil {
 		return nil, err
@@ -199,7 +206,9 @@ func RenderAppWorkload(namespace string, app *apphost.App, resolver Resolver, op
 	if err != nil {
 		return nil, err
 	}
-	route, err := buildAppRoute(namespace, app, opts.Route)
+	routeOptions := opts.Route
+	routeOptions.DenyWebSocket = opts.Limits.DenyWebSocket
+	route, err := buildAppRoute(namespace, app, routeOptions)
 	if err != nil {
 		return nil, err
 	}
@@ -207,6 +216,7 @@ func RenderAppWorkload(namespace string, app *apphost.App, resolver Resolver, op
 		Deployment: deployment, EnvSecret: envSecret, PullSecret: pullSecret, EgressPolicy: policy,
 		Service: route.service, Ingress: route.ingress, IngressPolicy: route.policy, Internal: app.Internal, Disk: disk,
 		HostCertificate: route.certificate, AcmeSolverPolicy: route.solverPolicy, dropHostCertificate: route.dropCertificate,
+		Limits: opts.Limits,
 	}, nil
 }
 

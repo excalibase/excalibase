@@ -23,6 +23,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/freelimits"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
@@ -56,6 +57,8 @@ type FunctionHandler struct {
 	// orgGuard refuses deploys for an organisation whose owner is abuse-suspended (EXC-843).
 	orgGuard      *orgguard.Guard
 	containerGate *trust.Gate
+	// limits caps the function runtime at its plan's egress limit; nil caps nothing (EXC-899).
+	limits        *freelimits.Resolver
 	secrets       *edgefn.SecretsStore
 	vault         vaultclient.VaultClient // optional, for reading DB_URL
 	instanceStore storage.InstanceStore
@@ -140,6 +143,9 @@ func (h *FunctionHandler) SetOrgGuard(guard *orgguard.Guard) { h.orgGuard = guar
 // SetContainerGate refuses a limited (unverified) owner a new function runtime
 // and any push of function code into one (EXC-899); nil allows all.
 func (h *FunctionHandler) SetContainerGate(gate *trust.Gate) { h.containerGate = gate }
+
+// SetFreeLimits caps each project's function runtime at its plan's egress limit (EXC-899).
+func (h *FunctionHandler) SetFreeLimits(limits *freelimits.Resolver) { h.limits = limits }
 
 func (h *FunctionHandler) SetFeatures(flags features.Flags) { h.flags = flags }
 

@@ -326,6 +326,10 @@ type DenoRuntimeSpec struct {
 	// executes tenant-authored code, so it never runs on the host kernel. Empty
 	// means the platform default.
 	RuntimeClass string
+	// EgressBitsPerSecond caps what the runtime's pod sends, as the CNI's bandwidth
+	// annotation (EXC-899); 0 is no cap. A live runtime takes it only when it is
+	// next updated for another reason: it is never rolled to apply a cap.
+	EgressBitsPerSecond int64
 }
 
 // Verify Client implements KubeClient at compile time.

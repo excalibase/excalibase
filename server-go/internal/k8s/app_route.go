@@ -31,6 +31,9 @@ type AppRouteOptions struct {
 	IngressFromNamespace string
 	// IngressFromLabels narrows the controller's namespace to its pods; empty admits the whole namespace.
 	IngressFromLabels map[string]string
+	// DenyWebSocket refuses WebSocket upgrades at the app's public routes: the
+	// plan's rule, set per app by whoever builds its route (EXC-899).
+	DenyWebSocket bool
 }
 
 // Public is the route as the API reports it.
@@ -178,6 +181,9 @@ func buildAppIngress(namespace string, app *apphost.App, host string, opts AppRo
 				}},
 			}},
 		},
+	}
+	if opts.DenyWebSocket {
+		addBackendSnippet(ingress, denyWebSocketSnippet)
 	}
 	return ingress
 }

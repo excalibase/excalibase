@@ -210,7 +210,9 @@ func (s *AppDomainService) SyncApp(ctx context.Context, namespace string, app *a
 			hosts = append(hosts, domain.Hostname)
 		}
 	}
-	return s.runtime.SyncAppDomains(ctx, namespace, app, hosts, s.opts)
+	opts := s.opts
+	opts.Route.DenyWebSocket = s.leases.limits.ForProject(ctx, app.ProjectID).DenyWebSocket
+	return s.runtime.SyncAppDomains(ctx, namespace, app, hosts, opts)
 }
 
 // HostCertificateNone: the app's hostname has no certificate yet (never deployed), or none at all (internal).
