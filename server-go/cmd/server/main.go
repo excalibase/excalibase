@@ -284,6 +284,11 @@ func runServer(cfg config.AppConfig) {
 		// rides the same subject (EXC-437).
 		deps.schemaHandler.SetPublisher(policyPub)
 		provSvc.SetProjectEventPublisher(policyPub)
+		// A suspension is announced the same way, and retried until the bus takes
+		// it: the engine and auth cache a project for up to an hour (EXC-845).
+		suspensionAnnouncer := service.NewDefaultSuspensionAnnouncer(policyPub)
+		defer suspensionAnnouncer.Close()
+		deps.suspensions.SetAnnouncer(suspensionAnnouncer)
 	}
 
 	scheduler, schedulerStop := startBackupScheduler(cfg, sqlStore, deps.backupHandler)

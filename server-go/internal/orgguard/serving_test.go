@@ -190,3 +190,47 @@ func TestCheckServingFresh_TrustsNoCacheAndFailsClosed(t *testing.T) {
 		t.Fatalf("fresh with the read down: %v, want ErrCheckUnavailable, not the stale copy", err)
 	}
 }
+
+func TestInvalidate_EveryGuardReadsTheSuspensionAgainInsideItsTTL(t *testing.T) {
+	ctx := context.Background()
+	var failing atomic.Bool
+	var reads atomic.Int32
+	orgs, users := map[string]bool{}, map[string]bool{}
+	first := servingGuard(&orgs, &users, &failing, &reads).WithServingTTL(time.Hour)
+	second := servingGuard(&orgs, &users, &failing, &reads).WithServingTTL(time.Hour)
+	for _, guard := range []*orgguard.Guard{first, second} {
+		if err := guard.CheckServing(ctx, "p1"); err != nil {
+			t.Fatalf("healthy org: %v", err)
+		}
+	}
+
+	orgs["o1"] = true
+	if err := first.CheckServing(ctx, "p1"); err != nil {
+		t.Fatalf("inside the TTL the cached answer stands: %v", err)
+	}
+	orgguard.Invalidate()
+
+	for name, guard := range map[string]*orgguard.Guard{"first": first, "second": second} {
+		if err := guard.CheckServing(ctx, "p1"); !errors.Is(err, orgguard.ErrOrgSuspended) {
+			t.Fatalf("%s guard after Invalidate: %v, want ErrOrgSuspended", name, err)
+		}
+	}
+}
+
+func TestInvalidate_AFailedReadDoesNotFallBackToAnAnswerFromBeforeIt(t *testing.T) {
+	ctx := context.Background()
+	var failing atomic.Bool
+	var reads atomic.Int32
+	orgs, users := map[string]bool{}, map[string]bool{}
+	g := servingGuard(&orgs, &users, &failing, &reads).WithServingTTL(time.Hour)
+	if err := g.CheckServing(ctx, "p1"); err != nil {
+		t.Fatalf("healthy org: %v", err)
+	}
+
+	orgguard.Invalidate()
+	failing.Store(true)
+
+	if err := g.CheckServing(ctx, "p1"); !errors.Is(err, orgguard.ErrCheckUnavailable) {
+		t.Fatalf("a copy cached before the change answered after it: %v, want ErrCheckUnavailable", err)
+	}
+}

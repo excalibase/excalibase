@@ -9,8 +9,10 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/metrics"
@@ -72,6 +74,39 @@ func (p *PolicyChangePublisher) PublishPolicyChange(_ context.Context, evt domai
 		metrics.CountNatsPublishDropped(policyPublisherName)
 		log.Printf("WARN: policy change publish (%s): %v", subject, err)
 	}
+}
+
+// confirmTimeout bounds how long PublishConfirmed waits for the server to acknowledge.
+const confirmTimeout = 3 * time.Second
+
+// PublishConfirmed sends the event and returns once the server has read it, so
+// an event the connection buffered during an outage is not taken for delivered.
+// For events that must arrive (a suspension), unlike PublishPolicyChange,
+// which only counts a drop. A deployment with no bus has nothing to tell and
+// returns nil.
+func (p *PolicyChangePublisher) PublishConfirmed(ctx context.Context, evt domain.PolicyChangeEvent) error {
+	if p == nil || p.nc == nil {
+		return nil
+	}
+	payload, err := json.Marshal(evt)
+	if err != nil {
+		return fmt.Errorf("marshal policy change: %w", err)
+	}
+	if !p.Connected() {
+		metrics.CountNatsPublishDropped(policyPublisherName)
+		return errors.New("nats bus not connected")
+	}
+	if err := p.nc.Publish(fmt.Sprintf("policies.%s.changed", evt.ProjectID), payload); err != nil {
+		metrics.CountNatsPublishDropped(policyPublisherName)
+		return fmt.Errorf("publish policy change: %w", err)
+	}
+	flushCtx, cancel := context.WithTimeout(ctx, confirmTimeout)
+	defer cancel()
+	if err := p.nc.FlushWithContext(flushCtx); err != nil {
+		metrics.CountNatsPublishDropped(policyPublisherName)
+		return fmt.Errorf("confirm policy change: %w", err)
+	}
+	return nil
 }
 
 // Close releases the NATS connection. Safe to call when the connection

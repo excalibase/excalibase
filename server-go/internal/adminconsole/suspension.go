@@ -178,6 +178,7 @@ type SuspensionService struct {
 
 	steps       []ServingStep
 	creditHold  CreditHold
+	announcer   ProjectAnnouncer
 	notifier    SuspensionNotifier
 	mailEnabled func(context.Context) bool
 }
@@ -215,6 +216,7 @@ func (s *SuspensionService) Suspend(ctx context.Context, actor Actor, userID str
 	if err := s.store.Suspend(ctx, suspension, nil); err != nil {
 		return nil, fmt.Errorf("suspend account: %w", err)
 	}
+	announceFailed := s.announce(ctx, userID, "stop")
 	owned, err := s.store.OwnedApps(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("list the account's apps: %w", err)
@@ -233,9 +235,9 @@ func (s *SuspensionService) Suspend(ctx context.Context, actor Actor, userID str
 		}
 		result.AppsStopped = append(result.AppsStopped, app)
 	}
-	result.ServingFailed = s.runSteps(ctx, userID, "stop", func(step ServingStep, projectID string) error {
+	result.ServingFailed = append(announceFailed, s.runSteps(ctx, userID, "stop", func(step ServingStep, projectID string) error {
 		return step.Stop(ctx, projectID)
-	})
+	})...)
 	s.notify(ctx, user, why, code, result.AppsFailed)
 	return result, nil
 }
@@ -286,6 +288,7 @@ func (s *SuspensionService) Unsuspend(ctx context.Context, actor Actor, userID, 
 		return nil, fmt.Errorf("unsuspend account: %w", err)
 	}
 	s.record(ctx, actor, AuditActionUnsuspend, userID, reason)
+	announceFailed := s.announce(ctx, userID, "restore")
 
 	stopped, err := s.store.SuspendedApps(ctx, userID)
 	if err != nil {
@@ -295,9 +298,9 @@ func (s *SuspensionService) Unsuspend(ctx context.Context, actor Actor, userID, 
 	// The admin lifting a suspension may serve the account's projects at once,
 	// before the guard's short cache has seen the unsuspend.
 	restoreCtx := orgguard.WithPlatformOverride(ctx)
-	result.ServingFailed = s.runSteps(restoreCtx, userID, "restore", func(step ServingStep, projectID string) error {
+	result.ServingFailed = append(announceFailed, s.runSteps(restoreCtx, userID, "restore", func(step ServingStep, projectID string) error {
 		return step.Restore(restoreCtx, projectID)
-	})
+	})...)
 	for _, app := range stopped {
 		held, err := s.heldForCredit(ctx, app)
 		if err != nil {
