@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"log"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -18,9 +20,14 @@ const (
 	poolFullFor = 5 * time.Minute
 	// poolSampleEvery is how often the pool is read.
 	poolSampleEvery = 30 * time.Second
-	// poolStaleAfter is how long an alert may go unstamped before its replica
-	// counts as gone. It is longer than a sample that waits on a full pool.
-	poolStaleAfter = 10 * time.Minute
+	// poolHeartbeatStaleAfter is how long a replica may go without checking in
+	// before its alert counts as orphaned. The heartbeat does not touch the main
+	// pool, so a replica with a full pool still beats; this is a few beats.
+	poolHeartbeatStaleAfter = 2 * time.Minute
+	// poolLegacyGrace is how long the alert from before alerts were per replica
+	// stays open: an old pod still running during a rollout re-raises it, and
+	// resolving it each sample would mail a flap every 30 seconds.
+	poolLegacyGrace = 10 * time.Minute
 )
 
 // PoolPressureMonitor raises a platform alert when the platform database pool
@@ -33,10 +40,14 @@ type PoolPressureMonitor struct {
 	notifier poolAlertNotifier
 	metric   string
 	leader   *Leadership
+	beats    ReplicaHeartbeats
+	replica  string
 
 	mu    sync.Mutex
 	since time.Time // when the pool was last seen reaching the ceiling; zero when below it
 	busy  atomic.Bool
+	// sweeping keeps a sweep from joining one still waiting for the database.
+	sweeping atomic.Bool
 }
 
 // poolAlertNotifier is satisfied by the admin alert mail (AlertNotifier).
@@ -53,9 +64,40 @@ func NewPoolPressureMonitor(stats func() sql.DBStats, alerts *AlertingService, n
 // under one shared key the replica whose pool is fine would resolve the alert
 // of the replica whose pool is full, on every sample.
 func (m *PoolPressureMonitor) SetReplica(replica string) {
+	m.replica = replica
 	if replica != "" {
 		m.metric = poolMetric + "/" + replica
 	}
+}
+
+// ReplicaHeartbeats is the shared record of which replicas are alive. It must
+// not go through the platform pool this monitor watches.
+type ReplicaHeartbeats interface {
+	Beat(ctx context.Context, replica string) error
+	// Ages is how long ago each replica last beat, by the database's clock.
+	Ages(ctx context.Context) (map[string]time.Duration, error)
+}
+
+// SetHeartbeats makes this replica check in, so the leader can tell a replica
+// that is gone from one that is only starved.
+func (m *PoolPressureMonitor) SetHeartbeats(beats ReplicaHeartbeats) { m.beats = beats }
+
+// Beat records that this replica is alive.
+func (m *PoolPressureMonitor) Beat(ctx context.Context) {
+	if m.beats == nil || m.replica == "" {
+		return
+	}
+	if err := m.beats.Beat(ctx, m.replica); err != nil {
+		log.Printf("WARN: pool pressure heartbeat: %v", err)
+	}
+}
+
+// PoolWiring says which of the monitor's collaborators are in place.
+type PoolWiring struct{ Notifier, Heartbeats, Leadership bool }
+
+// Wired reports what the monitor was given, for the wiring tests.
+func (m *PoolPressureMonitor) Wired() PoolWiring {
+	return PoolWiring{Notifier: m.notifier != nil, Heartbeats: m.beats != nil, Leadership: m.leader != nil}
 }
 
 // SetLeadership lets the leading replica resolve the alerts of replicas that
@@ -91,30 +133,47 @@ func (m *PoolPressureMonitor) Sample(ctx context.Context) {
 			Value: &percent, Timestamp: &domain.FlexTime{Time: now},
 		}
 	})
-	if breached && change.Raised == nil {
-		m.alerts.Refresh("", m.metric, now)
-	}
 	if m.notifier != nil && (change.Raised != nil || change.Resolved != nil) {
 		m.notifier.Notify(ctx, change)
 	}
 }
 
-// SweepStale resolves, on the leading replica, every pool alert whose replica
-// stopped sampling: pods often restart right after exhausting the pool, and the
-// alert before alerts were keyed per replica has no owner at all.
+// SweepStale resolves, on the leading replica, the pool alert of every replica
+// whose heartbeat stopped: pods often restart right after exhausting the pool,
+// and nothing else would ever resolve their alert. A replica that is only
+// starved keeps beating, so its alert stays however long the pool stays full.
+// The alert from before alerts were per replica has no replica to ask; it goes
+// once it is older than a rollout.
 func (m *PoolPressureMonitor) SweepStale(ctx context.Context) {
-	if m.leader == nil {
+	if m.leader == nil || m.beats == nil {
 		return
 	}
 	leading, err := m.leader.IsLeader(ctx)
 	if err != nil || !leading {
 		return
 	}
-	for _, alert := range m.alerts.ResolveStale(poolMetric, m.now().Add(-poolStaleAfter)) {
+	ages, err := m.beats.Ages(ctx)
+	if err != nil {
+		log.Printf("WARN: pool pressure heartbeats unreadable, no alert resolved: %v", err)
+		return
+	}
+	now := m.now()
+	for _, alert := range m.alerts.ResolveOpenPlatform(func(alert domain.Alert) bool { return orphaned(alert, ages, now) }) {
 		if m.notifier != nil {
 			m.notifier.Notify(ctx, AlertChange{Resolved: &alert})
 		}
 	}
+}
+
+func orphaned(alert domain.Alert, ages map[string]time.Duration, now time.Time) bool {
+	switch {
+	case alert.Metric == poolMetric:
+		return alert.Timestamp != nil && now.Sub(alert.Timestamp.Time) > poolLegacyGrace
+	case strings.HasPrefix(alert.Metric, poolMetric+"/"):
+		age, beating := ages[strings.TrimPrefix(alert.Metric, poolMetric+"/")]
+		return !beating || age > poolHeartbeatStaleAfter
+	}
+	return false
 }
 
 // Run samples until ctx ends. Recording or mailing an alert needs a database
@@ -123,18 +182,24 @@ func (m *PoolPressureMonitor) SweepStale(ctx context.Context) {
 func (m *PoolPressureMonitor) Run(ctx context.Context) {
 	ticker := time.NewTicker(poolSampleEvery)
 	defer ticker.Stop()
+	m.Beat(ctx)
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if m.busy.CompareAndSwap(false, true) {
-				go func() {
-					defer m.busy.Store(false)
-					m.Sample(ctx)
-					m.SweepStale(ctx)
-				}()
-			}
+			m.Beat(ctx)
+			spawnUnlessRunning(&m.busy, func() { m.Sample(ctx) })
+			spawnUnlessRunning(&m.sweeping, func() { m.SweepStale(ctx) })
 		}
+	}
+}
+
+func spawnUnlessRunning(running *atomic.Bool, work func()) {
+	if running.CompareAndSwap(false, true) {
+		go func() {
+			defer running.Store(false)
+			work()
+		}()
 	}
 }

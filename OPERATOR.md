@@ -739,6 +739,15 @@ replay (`EXCALIBASE_FN_REPLAY_ENABLED`) is the one loop that runs on every
 replica: it is idempotent (it redeploys the stored functions) and spaced per
 project, so two replicas replaying the same restart cost one extra deploy.
 
+Each replica keeps its own pool-pressure alert (`platform.db_pool/<pod>`) and
+checks in every 30 seconds through the readiness connection, a pool of one
+apart from the request pool (table `replica_heartbeats`). The leader resolves
+the alert of a replica that has not checked in for 2 minutes, so a pod that
+restarts after exhausting its pool does not leave the alert open, while a pod
+whose pool stays full keeps its alert. The alert of the releases before this
+one (`platform.db_pool`, no pod) is resolved once it is 10 minutes old; an old
+pod still running during a rollout may raise it again until it is replaced.
+
 ### Platform database pool sizing
 
 Every control-plane replica opens one pool against the platform database,

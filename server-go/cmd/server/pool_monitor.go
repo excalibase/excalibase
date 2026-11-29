@@ -7,28 +7,54 @@ import (
 	"os"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	pgstore "github.com/excalibase/provisioning-poc/internal/storage/postgres"
 )
 
 // poolAlertSweepLockID leads the resolving of pool alerts whose replica is gone.
 const poolAlertSweepLockID int64 = 0x6168_0acb_9001_a1e7
 
-// startPoolPressureMonitor alerts when the platform database pool stays full
-// (EXC-746). Each replica watches its own pool and keeps its own alert.
-func startPoolPressureMonitor(sqlStore storage.PlatformStore, alerts *service.AlertingService) *service.PoolPressureMonitor {
+// newPoolPressureMonitor builds the monitor with its place in a fleet: its own
+// alert per replica, the admins mailed like every other platform alert, a
+// heartbeat on a connection apart from the pool it watches, and the leader's
+// sweep of the alerts of replicas that are gone. Nil without a pool to watch.
+func newPoolPressureMonitor(cfg config.AppConfig, sqlStore storage.PlatformStore, alerts *service.AlertingService, mail email.Sender) *service.PoolPressureMonitor {
 	pool, ok := sqlStore.(interface{ DB() *sql.DB })
 	if !ok || pool.DB() == nil {
 		return nil
 	}
 	monitor := service.NewPoolPressureMonitor(pool.DB().Stats, alerts, time.Now)
-	// Its own alert per replica: the pool is a per-process fact.
 	replica, err := os.Hostname()
 	if err != nil {
 		log.Printf("WARN: pool pressure alert is not keyed per replica: %v", err)
 	}
 	monitor.SetReplica(replica)
+	monitor.SetHeartbeats(pgstore.NewReplicaHeartbeats(heartbeatDB(sqlStore)))
 	monitor.SetLeadership(service.NewLeadership(leaderLock(sqlStore, poolAlertSweepLockID)))
-	go monitor.Run(context.Background())
+	if notifier := adminAlertNotifier(cfg, sqlStore, mail, alerts); notifier != nil {
+		monitor.SetNotifier(notifier)
+	}
+	return monitor
+}
+
+// heartbeatDB is the connection heartbeats go through: the store's probe
+// connection, so they keep flowing while the request pool is exhausted.
+func heartbeatDB(sqlStore storage.PlatformStore) *sql.DB {
+	if probing, ok := sqlStore.(interface{ ProbeDB() *sql.DB }); ok {
+		return probing.ProbeDB()
+	}
+	return sqlStore.DB()
+}
+
+// startPoolPressureMonitor alerts when the platform database pool stays full
+// (EXC-746).
+func startPoolPressureMonitor(cfg config.AppConfig, sqlStore storage.PlatformStore, alerts *service.AlertingService, mail email.Sender) *service.PoolPressureMonitor {
+	monitor := newPoolPressureMonitor(cfg, sqlStore, alerts, mail)
+	if monitor != nil {
+		go monitor.Run(context.Background())
+	}
 	return monitor
 }
