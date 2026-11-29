@@ -393,7 +393,7 @@ func TestApplyAppLimitsRestartsTheContainerUnderTheNewCapWithNoDeploy(t *testing
 	if after[0].config.Labels[labelDeploy] != "dep-1" || after[0].config.Image != before.config.Image {
 		t.Errorf("same spec, same deploy: %v", after[0].config.Labels)
 	}
-	if got := slices.IndexFunc(h.engine.calls, func(c string) bool { return strings.HasPrefix(c, "pull") }); got != pullsBefore {
+	if slices.IndexFunc(h.engine.calls, func(c string) bool { return strings.HasPrefix(c, "pull") }) != pullsBefore {
 		t.Errorf("no image may be pulled: %v", h.engine.calls)
 	}
 	if strings.Contains(h.route(), "WebSockets are not available") {
