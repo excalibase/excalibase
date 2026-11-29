@@ -5,9 +5,9 @@ package service
 import (
 	"context"
 	"fmt"
-	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
-	"io"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
+	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -218,17 +218,17 @@ func startExternalLab(t *testing.T, env string) *documentDBLab {
 
 // kubectlOutput runs kubectl inside the lab's k3s container, or against its
 // external cluster.
+// kubectlAppliedSomething: a client-side kubectl apply reports each object as created, configured or unchanged.
+func kubectlAppliedSomething(out string) bool {
+	return strings.Contains(out, " created") || strings.Contains(out, " configured") || strings.Contains(out, " unchanged")
+}
+
 func (lab *documentDBLab) kubectlOutput(args ...string) (string, error) {
 	if lab.container == nil {
 		out, err := exec.CommandContext(lab.ctx, "kubectl", append([]string{"--kubeconfig", lab.kubeconfig}, args...)...).CombinedOutput()
 		return string(out), err
 	}
-	code, reader, err := lab.container.Exec(lab.ctx, append([]string{"kubectl"}, args...))
-	out := ""
-	if reader != nil {
-		raw, _ := io.ReadAll(reader)
-		out = string(raw)
-	}
+	code, out, err := containerexec.Run(lab.ctx, lab.container, append([]string{"kubectl"}, args...))
 	if err == nil && code != 0 {
 		err = fmt.Errorf("exit %d", code)
 	}
@@ -244,22 +244,11 @@ func (lab *documentDBLab) kubectl(t *testing.T, args ...string) string {
 		}
 		return out
 	}
-	code, reader, err := lab.container.Exec(lab.ctx, append([]string{"kubectl"}, args...))
-	var out strings.Builder
-	if reader != nil {
-		buf := make([]byte, 4096)
-		for {
-			n, readErr := reader.Read(buf)
-			out.Write(buf[:n])
-			if readErr != nil {
-				break
-			}
-		}
-	}
+	code, out, err := containerexec.Run(lab.ctx, lab.container, append([]string{"kubectl"}, args...))
 	if err != nil || code != 0 {
-		t.Fatalf("kubectl %v: exit %d: %v\n%s", args, code, err, out.String())
+		t.Fatalf("kubectl %v: exit %d: %v\n%s", args, code, err, out)
 	}
-	return out.String()
+	return out
 }
 
 // installOperators installs CloudNativePG, cert-manager and the sidecar injector the way platform-aio does.
@@ -277,8 +266,8 @@ func (lab *documentDBLab) installOperators(t *testing.T) {
 		t.Fatalf("copy injector manifest: %v", err)
 	}
 	eventuallyLive(t, "injector applied once the cert-manager webhook answers", 3*time.Minute, func() bool {
-		code, _, err := lab.container.Exec(lab.ctx, []string{"kubectl", "apply", "-f", "/tmp/injector.yaml"})
-		return err == nil && code == 0
+		code, out, err := containerexec.Run(lab.ctx, lab.container, []string{"kubectl", "apply", "-f", "/tmp/injector.yaml"})
+		return err == nil && code == 0 && kubectlAppliedSomething(out)
 	})
 	lab.kubectl(t, "wait", "--for=condition=available", "--timeout=300s", "deployment/documentdb-sidecar-injector", "-n", "cnpg-system")
 	// The operator lists plugins once at start-up (see the chart's note).

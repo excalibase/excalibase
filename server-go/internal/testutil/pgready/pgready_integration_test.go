@@ -4,6 +4,7 @@ package pgready
 
 import (
 	"context"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"strings"
 	"testing"
 
@@ -32,9 +33,8 @@ func TestWait_ReadyMeansTheRealServerAcceptsTCP(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = pg.Terminate(ctx) })
 
-	code, output, err := pg.Exec(ctx, []string{"sh", "-c", `PGPASSWORD=pw psql -h 127.0.0.1 -U postgres -d app -tAc 'SELECT 1'`})
-	if err != nil || code != 0 {
-		t.Fatalf("ready was declared before TCP worked: code=%d err=%v", code, err)
+	output := containerexec.Must(ctx, t, pg, []string{"sh", "-c", `PGPASSWORD=pw psql -h 127.0.0.1 -U postgres -d app -tAc 'SELECT 1'`})
+	if strings.TrimSpace(output) != "1" {
+		t.Fatalf("ready was declared before TCP worked: psql printed %q, want 1", output)
 	}
-	_ = output
 }

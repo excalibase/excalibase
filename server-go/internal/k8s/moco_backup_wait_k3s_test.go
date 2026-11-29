@@ -6,8 +6,8 @@ import (
 	"context"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
-	"io"
 	"strings"
 	"testing"
 	"time"
@@ -142,11 +142,10 @@ func (lab *mocoLab) installMOCO(t *testing.T) {
 }
 
 func (lab *mocoLab) tryKubectlApply(manifest string) error {
-	code, out, err := lab.container.Exec(lab.ctx, []string{"kubectl", "apply", "--server-side", "--force-conflicts", "-f", manifest})
-	if err == nil && code == 0 {
+	code, body, err := containerexec.Run(lab.ctx, lab.container, []string{"kubectl", "apply", "--server-side", "--force-conflicts", "-f", manifest})
+	if err == nil && code == 0 && strings.Contains(body, "serverside-applied") {
 		return nil
 	}
-	body, _ := io.ReadAll(out)
 	return fmt.Errorf("kubectl apply %s: exit %d: %v: %s", manifest, code, err, body)
 }
 

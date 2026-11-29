@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"io"
 	"net/http"
 	"os"
@@ -191,8 +192,8 @@ func (lab *backupLab) applyFile(t *testing.T, path, manifest string) {
 		t.Fatalf("copy %s: %v", path, err)
 	}
 	eventuallyLive(t, "apply "+path+" once its webhooks answer", 3*time.Minute, func() bool {
-		code, _, err := lab.container.Exec(lab.ctx, []string{"kubectl", "apply", "--server-side", "--force-conflicts", "-f", path})
-		return err == nil && code == 0
+		code, out, err := containerexec.Run(lab.ctx, lab.container, []string{"kubectl", "apply", "--server-side", "--force-conflicts", "-f", path})
+		return err == nil && code == 0 && strings.Contains(out, "serverside-applied")
 	})
 }
 

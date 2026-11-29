@@ -8,6 +8,7 @@ package k8s
 import (
 	"context"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
 	"strings"
 	"testing"
@@ -153,11 +154,8 @@ func TestK3sWithCNPGOperator(t *testing.T) {
 
 	// Install CNPG operator
 	t.Log("Installing CNPG operator...")
-	if _, _, err = container.Exec(ctx, []string{
-		"kubectl", "apply", "--server-side", "-f",
-		cnpgManifest,
-	}); err != nil {
-		t.Fatalf("install CNPG: %v", err)
+	if applied := containerexec.Must(ctx, t, container, []string{"kubectl", "apply", "--server-side", "-f", cnpgManifest}); !strings.Contains(applied, "serverside-applied") {
+		t.Fatalf("install CNPG: kubectl applied nothing: %s", applied)
 	}
 
 	t.Log("Waiting for CNPG operator and webhook...")

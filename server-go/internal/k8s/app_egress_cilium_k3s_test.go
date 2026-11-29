@@ -4,6 +4,7 @@ package k8s
 
 import (
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
 	"maps"
 	"net"
@@ -90,9 +91,7 @@ func (lab *egressLab) startCiliumClusterWith(t *testing.T, extra ...testcontaine
 		t.Fatalf("k3s start: %v", err)
 	}
 	// Cilium's pods mount /sys/fs/bpf with propagation, which a docker container's private root refuses.
-	if code, _, err := container.Exec(lab.ctx, []string{"mount", "--make-rshared", "/"}); err != nil || code != 0 {
-		t.Fatalf("make the k3s root mount shared: exit %d: %v", code, err)
-	}
+	containerexec.Must(lab.ctx, t, container, []string{"mount", "--make-rshared", "/"})
 	kubeconfig, err := container.GetKubeConfig(lab.ctx)
 	if err != nil {
 		t.Fatalf("get kubeconfig: %v", err)
