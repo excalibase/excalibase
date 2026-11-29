@@ -1448,25 +1448,33 @@ the new schema. So a migration may only use shapes the release before it can run
 
 - `CREATE TABLE`, non-unique `CREATE INDEX` (also `CONCURRENTLY`), `CREATE SEQUENCE`, `COMMENT ON`,
   `GRANT`, `CREATE SCHEMA|EXTENSION IF NOT EXISTS`, a new `CREATE FUNCTION`.
-- A unique index or a trigger on a table created in the same file.
+- A unique index or a trigger on a table this file creates. The table must be new: no migration
+  with a lower number creates it, and `CREATE TABLE IF NOT EXISTS` on an existing table or
+  `CREATE TEMP TABLE` does not count.
 - `ALTER TABLE ... ADD COLUMN` that is nullable, or has a literal, `now()` or `CURRENT_TIMESTAMP`
   default, and carries no `CHECK`, `UNIQUE`, `REFERENCES` or `GENERATED`.
 - `SET NOT NULL` on a column added in the same file with such a default.
 
 **`-- old-binary-safe: <reason>`** goes on its own line directly before ONE statement that only
 adds, but needs a person to look: a backfill `UPDATE` or `INSERT`, `CREATE OR REPLACE FUNCTION`, a
-trigger, a unique index on an existing table, a `DO` block, `DROP TRIGGER IF EXISTS` for a trigger
-the same file creates again, and an `ADD COLUMN` whose default rewrites the table (`serial`,
+trigger, a unique index on an existing table, a `DO` block, `DROP TRIGGER` for a trigger the same
+file creates again (same name, same table, as statements), and an `ADD COLUMN` whose default
+rewrites the table (`serial`,
 `nextval()`, `gen_random_uuid()`, any expression). That last one takes an `ACCESS EXCLUSIVE` lock
 for the whole rewrite: a lock and downtime, not a compatibility problem. It needs no floor raise.
-A `DO` block or function whose body drops, renames, deletes or truncates is not this kind.
+A `DO` block or function (any quoting: `$$`, `$tag$` or `'...'`) whose body, after comments are
+removed, contains `ALTER`, `EXECUTE`, `REVOKE`, `DELETE`, `DROP`, `TRUNCATE`, `RENAME`, `UPDATE`,
+`GRANT`, `format(` or `chr(` is not this kind: it needs `contract-step`, because the check cannot
+tell that code from a breaking change. A `DROP TRIGGER` inside a body is one of them.
 
 **`-- contract-step: <reason>`** goes the same way before anything the old release cannot run
 against: every other `DROP`, every `RENAME`, `ALTER COLUMN ... TYPE`, `SET NOT NULL` on an older
 column, `ADD CONSTRAINT`, `DELETE`, `TRUNCATE`. Ship it one release after the code stopped
 depending on the old shape (expand in release N, contract in N+1). The file must raise the
-compatibility floor, `schema_compat.min_binary_migration`, to a number from 1 up to its own
-(its own is the usual choice), in exactly this form, and nothing else may write `schema_compat`:
+compatibility floor, `schema_compat.min_binary_migration`, in exactly this form, and nothing else
+may write `schema_compat`. The floor is the number of the first migration of the release that
+stopped using the old shape (its own, when the same release did both). Any older release
+refuses, any newer one starts. A floor of 1 is no floor: it lets every release start:
 
 ```sql
 -- contract-step: nothing has read legacy_token since 1.8.0
@@ -1477,7 +1485,7 @@ INSERT INTO schema_compat (min_binary_migration) VALUES (130)
   GREATEST(schema_compat.min_binary_migration, EXCLUDED.min_binary_migration);
 ```
 
-A reason is at least 10 characters. A marker covers the one statement right after it. A release
+The checker accepts any number from 1 to the file's own. A reason is at least 10 characters. A marker covers the one statement right after it. A release
 whose newest migration is below the floor refuses to start and names both numbers, instead of
 failing on the missing column.
 
@@ -1485,6 +1493,13 @@ failing on the missing column.
 release still serving, and an old release that writes afterwards undoes it. Write a backfill as an
 idempotent boot step that finds the rows still to do and is safe on every start, like
 `BackfillReservations` in `server-go/internal/storage/postgres/pg_budget.go`.
+
+**What the check is not.** Markers are a person's statement, and PL/pgSQL cannot be fully parsed:
+the check catches mistakes, it is not a sandbox, and review still applies. Known gaps: an
+`old-binary-safe` marker on a backfill `UPDATE` is taken at its word, and so is a body that avoids
+every word above. `CREATE OR REPLACE FUNCTION f(int)` creates an overload, not a replacement, when
+`f` exists with another signature, and an old release calling `f(NULL)` can then fail as
+ambiguous. Check the signature by hand.
 
 CI (`tests/migration-compat-test.sh`, job "Migration numbers") fails a pull request whose added,
 changed or renamed migration breaks these rules.

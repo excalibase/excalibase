@@ -1,0 +1,2 @@
+-- old-binary-safe: only adds things, honest
+DO $$ BEGIN DROP TRIGGER IF EXISTS x ON t;DROP TABLE orgs; CREATE TRIGGER x AFTER INSERT ON t FOR EACH ROW EXECUTE FUNCTION f(); END $$;

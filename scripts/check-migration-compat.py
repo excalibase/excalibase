@@ -49,18 +49,17 @@ SAFE_STATEMENT = re.compile(
 )
 ADDITIVE_STATEMENT = re.compile(
     r"^(?:UPDATE\b|INSERT INTO\b|DO\b|CREATE OR REPLACE (?:FUNCTION|PROCEDURE|VIEW)\b|CREATE (?:PROCEDURE|VIEW|TYPE|POLICY)\b"
-    r"|CREATE (?:CONSTRAINT )?TRIGGER\b|CREATE UNIQUE INDEX\b)"
+    r"|CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER\b|CREATE UNIQUE INDEX\b)"
 )
-DESTRUCTIVE_BODY = re.compile(
-    r"\b(?:DROP|RENAME|(?<!BEFORE )(?<!AFTER )(?<!OR )TRUNCATE|DELETE\s+FROM|SET\s+NOT\s+NULL)\b", re.IGNORECASE
+BODY_WORDS = re.compile(
+    r"\b(?:ALTER|EXECUTE|REVOKE|DELETE|DROP|TRUNCATE|RENAME|UPDATE|GRANT)\b|\b(?:FORMAT|CHR)\s*\(", re.IGNORECASE
 )
-DROP_TRIGGER = re.compile(r"DROP TRIGGER IF EXISTS \S+ ON \S+", re.IGNORECASE)
-DROP_TRIGGER_STATEMENT = re.compile(r"^DROP TRIGGER IF EXISTS (\S+) ON \S+$")
-CREATE_TRIGGER_NAME = re.compile(r"\bCREATE (?:CONSTRAINT )?TRIGGER (\S+)", re.IGNORECASE)
+DROP_TRIGGER_STATEMENT = re.compile(r"^DROP TRIGGER (?:IF EXISTS )?(\S+) ON ([\w.]+)$")
+CREATE_TRIGGER_STATEMENT = re.compile(r"^CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER (\S+) .*?\bON ([\w.]+)")
 CODE_BODY = re.compile(r"^(?:DO\b|CREATE (?:OR REPLACE )?(?:FUNCTION|PROCEDURE)\b)")
-CREATE_TABLE = re.compile(r"^CREATE (?:GLOBAL |LOCAL )?(?:TEMP |TEMPORARY |UNLOGGED )?TABLE (?:IF NOT EXISTS )?([\w.]+)")
+CREATE_TABLE = re.compile(r"^CREATE (?:GLOBAL |LOCAL )?(TEMP |TEMPORARY )?(?:UNLOGGED )?TABLE (?:IF NOT EXISTS )?([\w.]+)")
+RENAME_TABLE = re.compile(r"^ALTER TABLE (?:IF EXISTS )?(?:ONLY )?[\w.]+ RENAME TO ([\w.]+)$")
 UNIQUE_INDEX = re.compile(r"^CREATE UNIQUE INDEX (?:CONCURRENTLY )?(?:IF NOT EXISTS )?\S+ ON (?:ONLY )?([\w.]+)")
-TRIGGER = re.compile(r"^CREATE (?:CONSTRAINT )?TRIGGER \S+ .*?\bON ([\w.]+)")
 ALTER_TABLE = re.compile(r"^ALTER TABLE (?:IF EXISTS )?(?:ONLY )?([\w.]+) (.*)$")
 ADD_COLUMN = re.compile(r"^ADD (?:COLUMN )?(?:IF NOT EXISTS )?(\w+) (.*)$")
 SET_NOT_NULL = re.compile(r"^ALTER (?:COLUMN )?(\w+) SET NOT NULL$")
@@ -75,6 +74,7 @@ NULL_DEFAULT = re.compile(r"^NULL\b")
 
 Statement = namedtuple("Statement", "start end text body")
 Mark = namedtuple("Mark", "kind reason")
+Context = namedtuple("Context", "names added new_tables created_triggers existing_tables")
 
 
 def scan(sql):
@@ -98,7 +98,7 @@ def scan(sql):
     def finish():
         text = " ".join("".join(state["out"]).split())
         if text:
-            statements.append((state["start"], state["line"], text, " ".join(state["bodies"])))
+            statements.append((state["start"], state["line"], text, tuple(state["bodies"])))
         state.update(out=[], bodies=[], start=None)
 
     while i < size:
@@ -127,6 +127,7 @@ def scan(sql):
             if escaped and state["out"] and state["out"][-1].endswith(("e", "E")):
                 state["out"][-1] = state["out"][-1][:-1]
             i += 1
+            content_start = i
             while i < size:
                 if escaped and sql[i] == "\\":
                     if sql[i + 1 : i + 2] == "\n":
@@ -135,6 +136,7 @@ def scan(sql):
                 elif sql.startswith("''", i):
                     i += 2
                 elif sql[i] == "'":
+                    state["bodies"].append(sql[content_start:i].replace("''", "'"))
                     i += 1
                     break
                 else:
@@ -248,51 +250,102 @@ def alter_table_verdict(statement, names, added):
     return worst(*verdicts)
 
 
-def same_file_table(pattern, text, names, new_tables):
+def same_file_table(pattern, text, ctx):
+    """Whether the statement is on a table this file creates: the pattern's last group is it."""
     found = pattern.match(text)
-    return bool(found) and resolve(found.group(1), names) in new_tables
+    return bool(found) and resolve(found.group(found.lastindex), ctx.names) in ctx.new_tables
+
+
+def body_texts(bodies, depth=0):
+    """The code inside bodies with comments, strings and quoted names neutralised, nested bodies
+    included. Strings stay out of the way; EXECUTE is what makes a string run."""
+    texts = []
+    for body in bodies:
+        statements, _, _ = scan(body)
+        for statement in statements:
+            texts.append(statement.text)
+            if depth < 4:
+                texts.extend(body_texts(statement.body, depth + 1))
+    return texts
 
 
 def code_body_verdict(statement):
-    """A DO block or function body that drops, renames, deletes or truncates, except dropping a
-    trigger the same body creates again (an idempotent re-create)."""
-    body = statement.body
-    if CREATE_TRIGGER_NAME.search(body):
-        body = DROP_TRIGGER.sub(" ", body)
-    if DESTRUCTIVE_BODY.search(body):
-        return CONTRACT, "the body drops, renames, deletes or truncates"
+    """A DO block or function that uses ALTER, EXECUTE, REVOKE, DELETE, DROP, TRUNCATE, RENAME,
+    UPDATE, GRANT, format( or chr( cannot be told from a breaking change by reading it."""
+    code = [statement.text] + body_texts(statement.body)
+    found = sorted({word.group(0).upper() for text in code for word in BODY_WORDS.finditer(text)})
+    if found:
+        return CONTRACT, "the body uses %s, which this check cannot tell from a breaking change" % ", ".join(found)
     return None
 
 
-def classify(statement, names, added, new_tables, recreated):
+def table_verdict(text, ctx):
+    created = CREATE_TABLE.match(text)
+    name = resolve(created.group(2), ctx.names)
+    if not created.group(1) and name not in ctx.existing_tables:
+        ctx.new_tables.add(name)
+
+
+def classify(statement, ctx):
     """None if the statement is safe on its own, else (kind, why)."""
     text = statement.text.upper()
-    if "SCHEMA_COMPAT" in text or "SCHEMA_COMPAT" in statement.body.upper():
+    if "SCHEMA_COMPAT" in text or "SCHEMA_COMPAT" in " ".join(statement.body).upper():
         if FLOOR_FORM.match(text):
             return CONTRACT, "raises the compatibility floor"
         if text.startswith("CREATE TABLE"):
             return None
         return FORBIDDEN, "schema_compat is written only by the exact INSERT ... GREATEST(...) form (OPERATOR.md 7.1)"
-    created = CREATE_TABLE.match(text)
-    if created:
-        new_tables.add(resolve(created.group(1), names))
+    if CREATE_TABLE.match(text):
+        table_verdict(text, ctx)
         return None
     if text.startswith("ALTER TABLE"):
-        return alter_table_verdict(text, names, added)
+        return alter_table_verdict(text, ctx.names, ctx.added)
     if CODE_BODY.match(text):
         verdict = code_body_verdict(statement)
         if verdict:
             return verdict
     dropped = DROP_TRIGGER_STATEMENT.match(text)
-    if dropped and resolve(dropped.group(1), names) in recreated:
-        return OLD, "drops a trigger this file creates again"
-    if same_file_table(UNIQUE_INDEX, text, names, new_tables) or same_file_table(TRIGGER, text, names, new_tables):
+    if dropped:
+        pair = (resolve(dropped.group(1), ctx.names), resolve(dropped.group(2), ctx.names))
+        if pair in ctx.created_triggers:
+            return OLD, "drops a trigger this file creates again, same name and table"
+        return CONTRACT, "drops a trigger that this file does not create again"
+    if same_file_table(UNIQUE_INDEX, text, ctx) or same_file_table(CREATE_TRIGGER_STATEMENT, text, ctx):
         return None
     if SAFE_STATEMENT.match(text):
         return None
     if ADDITIVE_STATEMENT.match(text):
         return OLD, "an addition the old release must be able to live with"
     return CONTRACT, "a statement the old release may not run against"
+
+
+def earlier_tables(path):
+    """Tables created by migrations numbered below this one in the same directory."""
+    version, tables = file_version(path), set()
+    directory = os.path.dirname(path) or "."
+    for name in sorted(os.listdir(directory)):
+        found = re.match(r"(\d+)_.*\.up\.sql$", name)
+        if not found or version is None or int(found.group(1)) >= version:
+            continue
+        with open(os.path.join(directory, name), encoding="utf-8") as handle:
+            statements, _, names = scan(handle.read())
+        for statement in statements:
+            text = statement.text.upper()
+            created, renamed = CREATE_TABLE.match(text), RENAME_TABLE.match(text)
+            if created and not created.group(1):
+                tables.add(resolve(created.group(2), names))
+            elif renamed:
+                tables.add(resolve(renamed.group(1), names))
+    return tables
+
+
+def file_triggers(statements, names):
+    pairs = set()
+    for statement in statements:
+        found = CREATE_TRIGGER_STATEMENT.match(statement.text.upper())
+        if found:
+            pairs.add((resolve(found.group(1), names), resolve(found.group(2), names)))
+    return pairs
 
 
 def file_version(path):
@@ -323,11 +376,11 @@ def statement_problem(path, statement, verdict, mark):
 def file_problems(path):
     with open(path, encoding="utf-8") as handle:
         statements, markers, names = scan(handle.read())
-    version, added, new_tables = file_version(path), {}, set()
-    recreated = {resolve(m.group(1), names) for st in statements for m in CREATE_TRIGGER_NAME.finditer(st.text)}
+    version = file_version(path)
+    ctx = Context(names, {}, set(), file_triggers(statements, names), earlier_tables(path))
     found, contract, floors, previous_end = [], False, [], 0
     for statement in statements:
-        verdict = classify(statement, names, added, new_tables, recreated)
+        verdict = classify(statement, ctx)
         mark = covering_mark(statement, markers, previous_end)
         previous_end = statement.end
         if verdict is None:

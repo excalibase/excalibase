@@ -15,18 +15,32 @@ run_check() { # file -> exit status
 }
 verdict() { # want(ok|refuse) version sql
   n=$((n + 1))
-  file="$work/$(printf '%06d' "$2")_case$n.up.sql"
+  mkdir "$work/c$n"
+  # What earlier migrations already created, so "new table" can mean new.
+  printf 'CREATE TABLE users (id text);\nCREATE TABLE orgs (id int);\nCREATE TABLE credit_ledger (id int);\n' >"$work/c$n/000001_base.up.sql"
+  file="$work/c$n/$(printf '%06d' "$2")_case.up.sql"
   printf '%s\n' "$3" >"$file"
   if run_check "$file"; then got=ok; else got=refuse; fi
   [ "$got" = "$1" ] || { echo "expected $1, got $got for: $3" >&2; exit 1; }
 }
 ok() { verdict ok 900 "$1"; }
+floor='INSERT INTO schema_compat (min_binary_migration) VALUES (900) ON CONFLICT (id) DO UPDATE SET min_binary_migration = GREATEST(schema_compat.min_binary_migration, EXCLUDED.min_binary_migration);'
+raise_floor="-- contract-step: the floor moves up with the drop
+$floor"
 refuse() { verdict refuse 900 "$1"; }
 
 # Reviewer's bypass cases: each file is one case.
 for want in ok refuse; do
   for f in "$here"/tests/migration-compat-cases/$want/*.sql; do
     verdict "$want" 900 "$(cat "$f")"
+  done
+done
+
+# The reviewer's round 4 cases (version 130; users, orgs and credit_ledger exist already).
+# Accepted ones are markers the checker takes at their word, listed in OPERATOR.md 7.1.
+for want in ok refuse; do
+  for f in "$here"/tests/migration-compat-cases/round4/$want/*.sql; do
+    verdict "$want" 130 "$(cat "$f")"
   done
 done
 
@@ -52,6 +66,73 @@ ok "ALTER TABLE t ADD COLUMN c text NOT NULL DEFAULT E'it\\'s';"
 ok "/* DROP TABLE t; */ COMMENT ON TABLE t IS 'x';"
 ok "/* a /* DROP TABLE t; */ DROP TABLE u; */ COMMENT ON TABLE t IS 'x';"
 ok 'CREATE TABLE a$b$c (id int); COMMENT ON TABLE a$b$c IS $q$ DROP TABLE t; $q$;'
+
+# A table is new only if no earlier migration created it, and a temp table never counts.
+refuse 'CREATE TABLE IF NOT EXISTS users (id text); CREATE UNIQUE INDEX uq ON users (id);'
+refuse 'CREATE TEMP TABLE tt (id int); CREATE UNIQUE INDEX uq ON tt (id);'
+refuse 'CREATE TEMPORARY TABLE tt (id int); CREATE TRIGGER trg BEFORE INSERT ON tt FOR EACH ROW EXECUTE FUNCTION f();'
+ok 'CREATE TABLE IF NOT EXISTS fresh (id text); CREATE UNIQUE INDEX uq ON fresh (id);'
+
+# Any body, any quoting, is checked the same way: these words need a contract step.
+for word in "ALTER TABLE orgs ADD COLUMN z int" "EXECUTE 'x'" "REVOKE ALL ON orgs FROM app_user" "DELETE FROM orgs" "DROP TABLE orgs" "TRUNCATE orgs" "ALTER TABLE orgs RENAME TO o" "UPDATE orgs SET id = 1" "GRANT ALL ON orgs TO app_user" "PERFORM format('%s', 1)" "PERFORM chr(68)"; do
+  refuse "-- old-binary-safe: a block that only adds, says the author
+DO \$\$ BEGIN $word; END \$\$;"
+  refuse "-- old-binary-safe: a block that only adds, says the author
+DO \$tag\$ BEGIN $word; END \$tag\$;"
+  refuse "-- old-binary-safe: a block that only adds, says the author
+DO 'BEGIN $(printf '%s' "$word" | sed "s/'/''/g"); END';"
+  ok "-- contract-step: the block does it and the floor goes up
+DO \$\$ BEGIN $word; END \$\$;
+$raise_floor"
+done
+ok '-- old-binary-safe: a block that only reads and raises
+DO $$ BEGIN PERFORM 1; RAISE NOTICE '"'"'done'"'"'; END $$;'
+refuse "-- old-binary-safe: comments do not hide the word
+DO \$\$ BEGIN DELETE/* x */FROM orgs; END \$\$;"
+ok "-- old-binary-safe: the words only sit in a comment
+DO \$\$ BEGIN -- DELETE FROM orgs
+PERFORM 1; /* DROP TABLE orgs */ END \$\$;"
+
+# Quoting tricks inside bodies.
+refuse "-- old-binary-safe: a doubled quote does not open a comment
+DO 'BEGIN PERFORM ''-- ''; DELETE FROM orgs; END';"
+refuse "-- old-binary-safe: a nested dollar-quoted string
+DO \$\$ BEGIN PERFORM \$x\$ DELETE FROM orgs \$x\$; END \$\$;"
+refuse "-- old-binary-safe: a SQL-standard body is read too
+CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC DELETE FROM orgs RETURNING 1;
+-- contract-step: the END of that body
+END;
+$raise_floor"
+
+# Tables an earlier migration created or renamed are not new; a temp table does not count.
+base_case() { # want base-sql case-sql
+  n=$((n + 1))
+  mkdir "$work/c$n"
+  printf '%s\n' "$2" >"$work/c$n/000001_base.up.sql"
+  printf '%s\n' "$3" >"$work/c$n/000900_case.up.sql"
+  if run_check "$work/c$n/000900_case.up.sql"; then got=ok; else got=refuse; fi
+  [ "$got" = "$1" ] || { echo "expected $1, got $got for: $3 (after $2)" >&2; exit 1; }
+}
+base_case refuse 'CREATE TABLE a (x int); ALTER TABLE a RENAME TO renamed;' 'CREATE TABLE IF NOT EXISTS renamed (x int); CREATE UNIQUE INDEX uq ON renamed (x);'
+base_case ok 'CREATE TEMP TABLE tmpx (x int);' 'CREATE TABLE IF NOT EXISTS tmpx (x int); CREATE UNIQUE INDEX uq ON tmpx (x);'
+base_case refuse 'CREATE TABLE a (x int);' 'CREATE TABLE IF NOT EXISTS a (x int); CREATE UNIQUE INDEX uq ON a (x);'
+
+# DROP TRIGGER pairs with a CREATE TRIGGER of the same name on the same table, as statements.
+ok '-- old-binary-safe: re-creates the trigger, same name and table
+DROP TRIGGER IF EXISTS trg ON t;
+-- old-binary-safe: the trigger only fills a new column
+CREATE TRIGGER trg BEFORE DELETE ON t FOR EACH ROW EXECUTE FUNCTION f();'
+refuse '-- old-binary-safe: another table
+DROP TRIGGER IF EXISTS trg ON t;
+-- old-binary-safe: the trigger only fills a new column
+CREATE TRIGGER trg BEFORE DELETE ON u FOR EACH ROW EXECUTE FUNCTION f();'
+refuse '-- old-binary-safe: another name
+DROP TRIGGER IF EXISTS trg ON t;
+-- old-binary-safe: the trigger only fills a new column
+CREATE TRIGGER trg2 BEFORE DELETE ON t FOR EACH ROW EXECUTE FUNCTION f();'
+refuse '-- old-binary-safe: no semicolon spacing hides a second statement
+DROP TRIGGER IF EXISTS trg ON t;DROP TABLE orgs;
+CREATE TRIGGER trg BEFORE DELETE ON t FOR EACH ROW EXECUTE FUNCTION f();'
 
 # Everything else needs a marker.
 refuse 'CREATE TABLE a$b$c (id int); DROP TABLE t; SELECT 1 $b$;'
@@ -172,8 +253,8 @@ DROP TRIGGER IF EXISTS trg ON t;
 CREATE TRIGGER trg BEFORE DELETE ON t FOR EACH ROW EXECUTE FUNCTION f();'
 refuse '-- old-binary-safe: drops a trigger nothing creates again
 DROP TRIGGER IF EXISTS trg ON t;'
-ok "-- old-binary-safe: re-creates the triggers, same names
-DO \$\$ BEGIN EXECUTE 'DROP TRIGGER IF EXISTS a ON t'; EXECUTE 'CREATE TRIGGER a BEFORE UPDATE OR DELETE ON t FOR EACH ROW EXECUTE FUNCTION f()'; EXECUTE 'CREATE TRIGGER b BEFORE TRUNCATE ON t FOR EACH STATEMENT EXECUTE FUNCTION f()'; END \$\$;"
+refuse "-- old-binary-safe: a DROP TRIGGER inside a body is a contract step
+DO \$\$ BEGIN EXECUTE 'DROP TRIGGER IF EXISTS a ON t'; EXECUTE 'CREATE TRIGGER a BEFORE UPDATE OR DELETE ON t FOR EACH ROW EXECUTE FUNCTION f()'; END \$\$;"
 refuse "-- old-binary-safe: truncates a table
 DO \$\$ BEGIN EXECUTE 'CREATE TRIGGER a BEFORE TRUNCATE ON t FOR EACH STATEMENT EXECUTE FUNCTION f()'; TRUNCATE t; END \$\$;"
 
