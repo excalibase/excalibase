@@ -260,3 +260,11 @@ func (matrixBudgetSource) PlanBudgetReport(context.Context, string) (planbudget.
 func matrixPlanBudgetHandler(members *fakePlatform) *handler.PlanBudgetHandler {
 	return handler.NewPlanBudgetHandler(matrixBudgetSource{}, members)
 }
+
+func TestCreditExpiryWaitsForTheBillingStartFromConfig(t *testing.T) {
+	start := time.Date(2027, 1, 15, 0, 0, 0, 0, time.UTC)
+	rules := creditRules(config.AppConfig{Credits: config.CreditsConfig{BillingStartsAt: start}})
+	if !rules.NoExpiryBefore.Equal(start) {
+		t.Fatalf("%v", rules.NoExpiryBefore)
+	}
+}

@@ -18,6 +18,7 @@ const STARTS = '2027-01-15T00:00:00Z';
 const ORG = { id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: 'u1', role: 'developer' };
 
 interface Setup {
+  readonly userId?: string;
   readonly startsAt?: string;
   readonly credits?: boolean;
   readonly orgs?: unknown[];
@@ -31,11 +32,11 @@ function Loaded() {
   return config.isLoading || orgs.isLoading ? null : <p data-testid="loaded">loaded</p>;
 }
 
-function renderBanner({ startsAt, credits = true, orgs = [ORG] }: Setup = {}) {
-  useAuthStore.setState({ user: { id: 'u1', username: 'dev', email: 'dev@example.test', role: 'user' }, isAuthenticated: true });
+function renderBanner({ userId = 'u1', startsAt, credits = true, orgs = [ORG] }: Setup = {}) {
+  useAuthStore.setState({ user: { id: userId, username: 'dev', email: 'dev@example.test', role: 'user' }, isAuthenticated: true });
   vi.mocked(api.get).mockImplementation(((url: string) => {
     if (url === '/orgs') return Promise.resolve({ data: orgs });
-    if (url === '/orgs/org-1/credits/') return Promise.resolve({ data: creditOverview({ balanceMicros: 300_000_000 }) });
+    if (url.startsWith('/orgs/org-') && url.endsWith('/credits/')) return Promise.resolve({ data: creditOverview({ balanceMicros: 300_000_000 }) });
     return Promise.resolve({
       data: { deploymentMode: 'cloud', features: { credits }, credits: { termsVersion: 'v1', termsUrl: 'https://example.test/terms', billingStartsAt: startsAt } },
     });
@@ -65,8 +66,8 @@ describe('the billing start notice', () => {
   test('announces the date, the credit it covers and links the terms while the date is ahead', async () => {
     renderBanner({ startsAt: STARTS });
     const notice = await screen.findByTestId('billing-start-banner');
-    expect(notice).toHaveTextContent(`Usage billing starts on ${new Date(STARTS).toLocaleDateString()}`);
-    await waitFor(() => expect(notice).toHaveTextContent('Your $300.00 credit covers'));
+    expect(notice).toHaveTextContent('Usage billing starts on 15 Jan 2027 (UTC). Nothing is charged before then.');
+    await waitFor(() => expect(notice).toHaveTextContent('drawn from your $300.00 credit until it is used up or expires'));
     expect(screen.getByRole('link', { name: /terms/i })).toHaveAttribute('href', 'https://example.test/terms');
   });
 
@@ -117,6 +118,23 @@ describe('the billing start notice', () => {
 
     renderBanner({ startsAt: '2027-02-01T00:00:00Z' });
     expect(await screen.findByTestId('billing-start-banner')).toBeInTheDocument();
+  });
+
+  test('a dismissal belongs to the person and the org, so another person or org still sees the notice', async () => {
+    const first = renderBanner({ startsAt: STARTS });
+    await userEvent.click(await screen.findByRole('button', { name: /dismiss the billing start notice/i }));
+    first.unmount();
+    const otherPerson = renderBanner({ startsAt: STARTS, userId: 'u2' });
+    expect(await screen.findByTestId('billing-start-banner')).toBeInTheDocument();
+    otherPerson.unmount();
+    useOrgSelection.setState({ orgId: null });
+    renderBanner({ startsAt: STARTS, orgs: [{ ...ORG, id: 'org-2', name: 'Globex' }] });
+    expect(await screen.findByTestId('billing-start-banner')).toBeInTheDocument();
+  });
+
+  test('shows the date in UTC whatever the zone of the browser', async () => {
+    renderBanner({ startsAt: '2027-01-15T23:30:00Z' });
+    expect(await screen.findByTestId('billing-start-banner')).toHaveTextContent('15 Jan 2027 (UTC)');
   });
 
   test('can still be dismissed when the browser refuses to store it', async () => {

@@ -14,7 +14,7 @@ import (
 // up an httptest.Server, and keeps the SDK surface we depend on
 // explicit (so future SDK breaking changes are loud, not silent).
 type resendEmailsAPI interface {
-	SendWithContext(ctx context.Context, params *resend.SendEmailRequest) (*resend.SendEmailResponse, error)
+	SendWithOptions(ctx context.Context, params *resend.SendEmailRequest, options *resend.SendEmailOptions) (*resend.SendEmailResponse, error)
 }
 
 // ResendSender sends transactional email via Resend (resend.com).
@@ -116,7 +116,11 @@ func (s *ResendSender) Send(ctx context.Context, msg Message) (string, error) {
 		params.Tags = tags
 	}
 
-	resp, err := s.emails.SendWithContext(ctx, params)
+	var options *resend.SendEmailOptions
+	if msg.IdempotencyKey != "" {
+		options = &resend.SendEmailOptions{IdempotencyKey: msg.IdempotencyKey}
+	}
+	resp, err := s.emails.SendWithOptions(ctx, params, options)
 	if err != nil {
 		return "", classifyResendError(err)
 	}

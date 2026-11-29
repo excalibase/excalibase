@@ -159,6 +159,7 @@ func (r *lifecycleRig) outOfCreditPastGrace(t *testing.T) {
 	if _, err := r.store.db.Exec(`UPDATE credit_zero_orgs SET since = now() - interval '7 days 1 minute' WHERE org_id = $1`, r.org); err != nil {
 		t.Fatal(err)
 	}
+	warnedLongAgo(t, r.store)
 }
 
 func (r *lifecycleRig) dbStatus(t *testing.T, project string) (status, reason string) {

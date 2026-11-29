@@ -513,6 +513,7 @@ func TestEndToEndTheGracePausesTheNewestAndCreditResumesExactlyThose(t *testing.
 	if _, err := store.db.Exec(`UPDATE credit_zero_orgs SET since = now() - interval '7 days 1 minute' WHERE org_id = $1`, org); err != nil {
 		t.Fatal(err)
 	}
+	warnedLongAgo(t, store)
 	if err := enforcer.Pass(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -582,6 +583,7 @@ func TestEndToEndAnIdlePausedDatabaseIsNeverTouchedByCredit(t *testing.T) {
 	if _, err := store.db.Exec(`UPDATE credit_zero_orgs SET since = now() - interval '8 days'`); err != nil {
 		t.Fatal(err)
 	}
+	warnedLongAgo(t, store)
 	if err := enforcer.Pass(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -614,6 +616,7 @@ func TestEndToEndTurningMeteringOffReleasesEveryServiceAndEveryGrace(t *testing.
 	if _, err := store.db.Exec(`UPDATE credit_zero_orgs SET since = now() - interval '8 days'`); err != nil {
 		t.Fatal(err)
 	}
+	warnedLongAgo(t, store)
 	if err := enforcer.Pass(ctx); err != nil {
 		t.Fatal(err)
 	}

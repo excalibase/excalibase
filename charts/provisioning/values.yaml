@@ -121,7 +121,7 @@ env:
   # Needs FEATURE_CREDITS and FEATURE_PLANBUDGET, or the server refuses to start. It also turns on
   # the $0 rules (EXC-866 C.5): at $0 creates and growth are refused, and after CREDIT_GRACE_DAYS (7) compute
   # above the free allowance pauses; credit, an upgrade or turning this flag off resumes it. Owners and admins are
-  # mailed first (date, a day before, paused, resumed) when a mail sender is configured.
+  # mailed first (date, a day before, paused, resumed); the server refuses to start with this flag on and no mail sender.
   # Prices: CREDIT_PRICES (JSON). The free allowance is the plan budget's:
   # PLANBUDGET_{FREE,STANDARD}_ALLOWANCE_{CPU_MILLI,MEMORY_MIB,DISK_GIB}.
   FEATURE_CREDITBURN: "false"

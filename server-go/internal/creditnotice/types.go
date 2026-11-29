@@ -88,17 +88,27 @@ type Store interface {
 	Create(ctx context.Context, notice Notice, recipients []string) (bool, error)
 	// GraceOn says whether the org's grace period that began at graceStart is still running.
 	GraceOn(ctx context.Context, orgID string, graceStart time.Time) (bool, error)
-	// ClaimDue marks up to limit due deliveries as sending and returns them.
-	ClaimDue(ctx context.Context, limit int) ([]Delivery, error)
+	// ClaimNext marks the next due delivery as sending and returns it; false when none is due. One
+	// at a time, right before its send, so a stop leaves no claimed mail behind.
+	ClaimNext(ctx context.Context) (Delivery, bool, error)
+	// CanReceive says whether the person is still a verified, active owner or admin of the org.
+	CanReceive(ctx context.Context, orgID, recipient string) (bool, error)
+	// EmptyNotices lists recent events that were recorded with nobody to tell.
+	EmptyNotices(ctx context.Context) ([]Notice, error)
+	// AddRecipients gives an event recorded with nobody to tell its pending deliveries.
+	AddRecipients(ctx context.Context, notice Notice, recipients []string) error
+	// Sent records that the mail went, even when the delivery had already been given up as lost.
 	Sent(ctx context.Context, delivery Delivery) error
 	// Retry puts a failed delivery back to pending for another attempt at the given time.
 	Retry(ctx context.Context, delivery Delivery, at time.Time, cause string) error
 	GiveUp(ctx context.Context, delivery Delivery, cause string) error
 	// Skip drops a delivery that is no longer true.
 	Skip(ctx context.Context, delivery Delivery, reason string) error
-	// AbandonUnknown gives up deliveries that have been sending for longer than the age with no
-	// outcome (the process died mid-send), and reports how many.
-	AbandonUnknown(ctx context.Context, age time.Duration) (int, error)
+	// AbandonUnknown settles deliveries that have been sending for longer than the age with no
+	// outcome (the process died mid-send). A warning (grace_started, reminder) is put back once for
+	// another try, which the mail provider's idempotency key makes safe; anything else, and a warning
+	// already put back once, is given up and never sent again. It reports how many of each.
+	AbandonUnknown(ctx context.Context, age time.Duration) (requeued, lost int, err error)
 	// PurgeOrphans drops the rows of orgs that no longer exist.
 	PurgeOrphans(ctx context.Context) error
 }

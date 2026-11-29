@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -35,7 +36,48 @@ func TestMeteringRunsOnlyOnACloudInstallWithTheFlagOn(t *testing.T) {
 	}
 }
 
+// withMail makes the boot check see a configured mail sender (or none) for the test.
+func withMail(t *testing.T, configured bool) {
+	t.Helper()
+	previous := creditMailConfigured
+	creditMailConfigured = func(config.AppConfig) bool { return configured }
+	t.Cleanup(func() { creditMailConfigured = previous })
+}
+
+func TestBurningCreditNeedsAMailSenderSoNobodyIsPausedUnwarned(t *testing.T) {
+	cfg := burnConfig("cloud", features.CreditBurn, features.Credits, features.PlanBudget)
+	withMail(t, false)
+	err := creditBurnBootCheck(cfg)
+	if err == nil || !strings.Contains(err.Error(), "mail sender") || !strings.Contains(err.Error(), "EMAIL_PROVIDER") {
+		t.Fatalf("burning credit with no mail sender must refuse to boot and say why: %v", err)
+	}
+	withMail(t, true)
+	if err := creditBurnBootCheck(cfg); err != nil {
+		t.Fatalf("with a sender it boots: %v", err)
+	}
+	withMail(t, false)
+	if err := creditBurnBootCheck(burnConfig("cloud", features.Credits, features.PlanBudget)); err != nil {
+		t.Fatalf("with the flag off no mail is needed: %v", err)
+	}
+	if err := creditBurnBootCheck(burnConfig("selfhosted", features.CreditBurn)); err != nil {
+		t.Fatalf("a self-hosted install is never metered: %v", err)
+	}
+}
+
+func TestTheNoopEmailProviderCountsAsNoMailSender(t *testing.T) {
+	cfg := burnConfig("cloud")
+	cfg.EmailProvider = "noop"
+	if creditMailConfigured(cfg) {
+		t.Fatal("EMAIL_PROVIDER=noop sends nothing")
+	}
+	cfg.EmailProvider = "ses" // no keys: buildEmailSender falls back to the noop sender
+	if creditMailConfigured(cfg) {
+		t.Fatal("a provider with no credentials falls back to noop, which sends nothing")
+	}
+}
+
 func TestBurningCreditNeedsTheLedgerAndTheBudget(t *testing.T) {
+	withMail(t, true)
 	cases := []struct {
 		name  string
 		flags []features.Feature

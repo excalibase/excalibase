@@ -16,14 +16,16 @@ import (
 type fakeResendEmails struct {
 	mu       sync.Mutex
 	captured *resend.SendEmailRequest
+	options  *resend.SendEmailOptions
 	resp     *resend.SendEmailResponse
 	err      error
 }
 
-func (f *fakeResendEmails) SendWithContext(_ context.Context, params *resend.SendEmailRequest) (*resend.SendEmailResponse, error) {
+func (f *fakeResendEmails) SendWithOptions(_ context.Context, params *resend.SendEmailRequest, options *resend.SendEmailOptions) (*resend.SendEmailResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.captured = params
+	f.options = options
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -155,5 +157,22 @@ func TestNewResendSender_RequiresAPIKeyAndFrom(t *testing.T) {
 	}
 	if _, err := NewResendSender(ResendConfig{APIKey: "re_xxx"}); err == nil {
 		t.Error("expected error for missing default From")
+	}
+}
+
+func TestAnIdempotencyKeyReachesResendAsTheIdempotencyKeyOption(t *testing.T) {
+	fake := &fakeResendEmails{}
+	s := newResendSenderForTest(fake, "noreply@x.test", "Excalibase", 100)
+	if _, err := s.Send(context.Background(), Message{To: []string{"a@x.test"}, Subject: "s", TextBody: "b", IdempotencyKey: "credit-notice/org-1/reminder/1/a@x.test"}); err != nil {
+		t.Fatal(err)
+	}
+	if fake.options == nil || fake.options.IdempotencyKey != "credit-notice/org-1/reminder/1/a@x.test" {
+		t.Fatalf("options %+v", fake.options)
+	}
+	if _, err := s.Send(context.Background(), Message{To: []string{"a@x.test"}, Subject: "s", TextBody: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	if fake.options != nil && fake.options.IdempotencyKey != "" {
+		t.Fatalf("a message with no key sends none: %+v", fake.options)
 	}
 }

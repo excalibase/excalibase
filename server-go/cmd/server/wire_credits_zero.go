@@ -110,7 +110,7 @@ func creditGrace(cfg config.AppConfig) time.Duration {
 // creditZeroCheck tells the plan budget gate whether an org's credit is used up, while credit is metered.
 func creditZeroCheck(cfg config.AppConfig, read planbudget.ZeroCheck) planbudget.ZeroCheck {
 	return func(ctx context.Context, q planbudget.Querier, orgID string) (bool, error) {
-		if !creditBurnOn(cfg) {
+		if !creditRulesOn(cfg) {
 			return false, nil
 		}
 		return read(ctx, q, orgID)
@@ -133,7 +133,7 @@ type meteredHold struct {
 }
 
 func (m meteredHold) HeldForCredit(ctx context.Context, projectID, appID string) (bool, error) {
-	if !creditBurnOn(m.cfg) {
+	if !creditRulesOn(m.cfg) {
 		return false, nil
 	}
 	return m.hold.HeldForCredit(ctx, projectID, appID)
@@ -150,7 +150,7 @@ type meteredZero struct {
 }
 
 func (m meteredZero) OrgZero(ctx context.Context, orgID string) (credits.ZeroInfo, error) {
-	if !creditBurnOn(m.cfg) {
+	if !creditRulesOn(m.cfg) {
 		return credits.ZeroInfo{}, nil
 	}
 	return m.source.OrgZero(ctx, orgID)
@@ -183,7 +183,7 @@ func startCreditZero(cfg config.AppConfig, sqlStore storage.PlatformStore, deps 
 	enforcer := creditzero.New(zero, work, creditZeroAllowance(cfg), creditGrace(cfg))
 	lock := standingLock(sqlStore, creditZeroLockID)
 	log.Printf("credit zero rules: grace %d days, checked every %s while creditburn is on", cfg.CreditMeter.GraceDays, creditZeroInterval)
-	return enforcer.Start(context.Background(), service.NewLeadership(lock), creditZeroInterval, func(context.Context) bool { return creditBurnOn(cfg) })
+	return enforcer.Start(context.Background(), service.NewLeadership(lock), creditZeroInterval, func(context.Context) bool { return creditRulesOn(cfg) })
 }
 
 // databasePauser adapts the pause service to the two calls credit needs.

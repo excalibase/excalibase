@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -37,13 +38,7 @@ func (n *CreditNoticeStore) Audience(ctx context.Context, orgID string) (creditn
 	if err := n.db.QueryRowContext(ctx, `SELECT name FROM orgs WHERE id = $1`, orgID).Scan(&audience.OrgName); err != nil {
 		return audience, err
 	}
-	rows, err := n.db.QueryContext(ctx, `
-		SELECT DISTINCT u.email
-		FROM orgs o
-		JOIN users u ON u.id = o.owner_id
-		          OR u.id IN (SELECT m.user_id FROM org_members m WHERE m.org_id = o.id AND m.role = ANY($2))
-		WHERE o.id = $1 AND u.active AND u.email_verified_at IS NOT NULL AND position('@' in u.email) > 1
-		ORDER BY u.email`, orgID, pq.Array([]string{domain.OrgRoleOwner, domain.OrgRoleAdmin}))
+	rows, err := n.db.QueryContext(ctx, `SELECT DISTINCT u.email `+audienceSQL+` ORDER BY u.email`, orgID, pq.Array(audienceRoles))
 	if err != nil {
 		return audience, err
 	}
@@ -56,6 +51,24 @@ func (n *CreditNoticeStore) Audience(ctx context.Context, orgID string) (creditn
 		audience.Recipients = append(audience.Recipients, address)
 	}
 	return audience, rows.Err()
+}
+
+// audienceSQL is who may be mailed for an org ($1): its owner and its owners and admins, whose email is
+// verified and whose account is active. $2 is the member roles.
+const audienceSQL = `
+	FROM orgs o
+	JOIN users u ON u.id = o.owner_id
+	          OR u.id IN (SELECT m.user_id FROM org_members m WHERE m.org_id = o.id AND m.role = ANY($2))
+	WHERE o.id = $1 AND u.active AND u.email_verified_at IS NOT NULL AND position('@' in u.email) > 1`
+
+var audienceRoles = []string{domain.OrgRoleOwner, domain.OrgRoleAdmin}
+
+// CanReceive re-checks one recipient at send time: a person demoted, removed or deactivated since the
+// event was recorded is no longer mailed.
+func (n *CreditNoticeStore) CanReceive(ctx context.Context, orgID, recipient string) (bool, error) {
+	var can bool
+	err := n.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 `+audienceSQL+` AND u.email = $3)`, orgID, pq.Array(audienceRoles), recipient).Scan(&can)
+	return can, err
 }
 
 func (n *CreditNoticeStore) Notices(ctx context.Context, orgID string, graceStart time.Time) (map[creditnotice.Event]creditnotice.Notice, error) {
@@ -149,48 +162,86 @@ func (n *CreditNoticeStore) GraceOn(ctx context.Context, orgID string, graceStar
 	return on, err
 }
 
-// ClaimDue marks due deliveries as sending, counting the attempt, so no other replica or restart
-// takes them: from here a delivery is finished by Sent, Retry, GiveUp or Skip, or it is lost to a crash.
-func (n *CreditNoticeStore) ClaimDue(ctx context.Context, limit int) ([]creditnotice.Delivery, error) {
-	rows, err := n.db.QueryContext(ctx, `
+// ClaimNext marks the next due delivery as sending, counting the attempt, so no other replica or
+// restart takes it: from here it is finished by Sent, Retry, GiveUp or Skip, or it is lost to a crash.
+func (n *CreditNoticeStore) ClaimNext(ctx context.Context) (creditnotice.Delivery, bool, error) {
+	var d creditnotice.Delivery
+	var event string
+	var details []byte
+	err := n.db.QueryRowContext(ctx, `
 		WITH due AS (
 			SELECT org_id, event, grace_start, recipient FROM credit_notice_deliveries
 			WHERE status = 'pending' AND next_attempt_at <= now()
 			ORDER BY next_attempt_at, org_id, recipient
-			LIMIT $1 FOR UPDATE SKIP LOCKED),
+			LIMIT 1 FOR UPDATE SKIP LOCKED),
 		claimed AS (
 			UPDATE credit_notice_deliveries d SET status = 'sending', attempts = d.attempts + 1, updated_at = now()
 			FROM due WHERE d.org_id = due.org_id AND d.event = due.event AND d.grace_start = due.grace_start AND d.recipient = due.recipient
 			RETURNING d.org_id, d.event, d.grace_start, d.recipient, d.attempts)
 		SELECT c.org_id, c.event, c.grace_start, c.recipient, c.attempts, e.details, e.created_at
-		FROM claimed c JOIN credit_notice_events e ON e.org_id = c.org_id AND e.event = c.event AND e.grace_start = c.grace_start
-		ORDER BY c.org_id, c.recipient`, limit)
+		FROM claimed c JOIN credit_notice_events e ON e.org_id = c.org_id AND e.event = c.event AND e.grace_start = c.grace_start`).
+		Scan(&d.OrgID, &event, &d.GraceStart, &d.Recipient, &d.Attempts, &details, &d.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return d, false, nil
+	}
+	if err != nil {
+		return d, false, err
+	}
+	d.Event, d.GraceStart = creditnotice.Event(event), d.GraceStart.UTC()
+	if err := json.Unmarshal(details, &d.Details); err != nil {
+		return d, false, fmt.Errorf("details of the %s notice: %w", event, err)
+	}
+	return d, true, nil
+}
+
+// EmptyNotices lists events of the last two weeks that were recorded with nobody to tell.
+func (n *CreditNoticeStore) EmptyNotices(ctx context.Context) ([]creditnotice.Notice, error) {
+	rows, err := n.db.QueryContext(ctx, `
+		SELECT e.org_id, e.event, e.grace_start, e.details, e.created_at FROM credit_notice_events e
+		WHERE e.created_at > now() - interval '14 days'
+		  AND NOT EXISTS (SELECT 1 FROM credit_notice_deliveries d WHERE d.org_id = e.org_id AND d.event = e.event AND d.grace_start = e.grace_start)
+		ORDER BY e.created_at`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var claimed []creditnotice.Delivery
+	var empty []creditnotice.Notice
 	for rows.Next() {
-		var d creditnotice.Delivery
+		var notice creditnotice.Notice
 		var event string
 		var details []byte
-		if err := rows.Scan(&d.OrgID, &event, &d.GraceStart, &d.Recipient, &d.Attempts, &details, &d.CreatedAt); err != nil {
+		if err := rows.Scan(&notice.OrgID, &event, &notice.GraceStart, &details, &notice.CreatedAt); err != nil {
 			return nil, err
 		}
-		d.Event, d.GraceStart = creditnotice.Event(event), d.GraceStart.UTC()
-		if err := json.Unmarshal(details, &d.Details); err != nil {
+		notice.Event, notice.GraceStart = creditnotice.Event(event), notice.GraceStart.UTC()
+		if err := json.Unmarshal(details, &notice.Details); err != nil {
 			return nil, fmt.Errorf("details of the %s notice: %w", event, err)
 		}
-		claimed = append(claimed, d)
+		empty = append(empty, notice)
 	}
-	return claimed, rows.Err()
+	return empty, rows.Err()
 }
 
+// AddRecipients gives an event its deliveries; an address already on it is left alone.
+func (n *CreditNoticeStore) AddRecipients(ctx context.Context, notice creditnotice.Notice, recipients []string) error {
+	for _, recipient := range recipients {
+		if _, err := n.db.ExecContext(ctx, `
+			INSERT INTO credit_notice_deliveries (org_id, event, grace_start, recipient) VALUES ($1, $2, $3, $4)
+			ON CONFLICT DO NOTHING`, notice.OrgID, string(notice.Event), notice.GraceStart, recipient); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// settle writes an outcome. A send's own outcome only lands on a delivery still sending; the one
+// exception is "sent", which is true whatever became of the delivery meanwhile.
 func (n *CreditNoticeStore) settle(ctx context.Context, d creditnotice.Delivery, status, cause string, retryAt *time.Time) error {
 	_, err := n.db.ExecContext(ctx, `
 		UPDATE credit_notice_deliveries
 		SET status = $5, last_error = $6, updated_at = now(), next_attempt_at = COALESCE($7, next_attempt_at)
-		WHERE org_id = $1 AND event = $2 AND grace_start = $3 AND recipient = $4 AND status = 'sending'`,
+		WHERE org_id = $1 AND event = $2 AND grace_start = $3 AND recipient = $4
+		  AND (status = 'sending' OR ($5 = 'sent' AND status <> 'sent'))`,
 		d.OrgID, string(d.Event), d.GraceStart, d.Recipient, status, cause, retryAt)
 	return err
 }
@@ -211,18 +262,34 @@ func (n *CreditNoticeStore) Skip(ctx context.Context, d creditnotice.Delivery, r
 	return n.settle(ctx, d, "skipped", reason, nil)
 }
 
-// AbandonUnknown gives up sends that began and never recorded an outcome. They are not retried: the
-// mail may already have gone, and the same warning twice is worse than a missed one.
-func (n *CreditNoticeStore) AbandonUnknown(ctx context.Context, age time.Duration) (int, error) {
-	result, err := n.db.ExecContext(ctx, `
+// AbandonUnknown settles sends that began and never recorded an outcome. A warning is put back once,
+// since the provider's idempotency key makes a second attempt safe; anything else is given up, for
+// the same warning twice is worse than a missed one.
+func (n *CreditNoticeStore) AbandonUnknown(ctx context.Context, age time.Duration) (requeued, lost int, err error) {
+	rows, err := n.db.QueryContext(ctx, `
 		UPDATE credit_notice_deliveries
-		SET status = 'failed', last_error = 'no outcome was recorded (the process stopped mid-send); not sent again', updated_at = now()
-		WHERE status = 'sending' AND updated_at < now() - make_interval(secs => $1)`, age.Seconds())
+		SET status = CASE WHEN event IN ('grace_started', 'reminder') AND NOT requeued THEN 'pending' ELSE 'failed' END,
+		    requeued = requeued OR event IN ('grace_started', 'reminder'),
+		    next_attempt_at = now(),
+		    last_error = 'no outcome was recorded (the process stopped mid-send)', updated_at = now()
+		WHERE status = 'sending' AND updated_at < now() - make_interval(secs => $1)
+		RETURNING status`, age.Seconds())
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	lost, err := result.RowsAffected()
-	return int(lost), err
+	defer rows.Close()
+	for rows.Next() {
+		var status string
+		if err := rows.Scan(&status); err != nil {
+			return 0, 0, err
+		}
+		if status == "pending" {
+			requeued++
+		} else {
+			lost++
+		}
+	}
+	return requeued, lost, rows.Err()
 }
 
 // PurgeOrphans drops what outlived its org; the deliveries go with their event.

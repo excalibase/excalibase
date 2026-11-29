@@ -27,6 +27,11 @@ type Message struct {
 	TextBody string // optional fallback for clients that don't render HTML
 	ReplyTo  string
 	Tags     map[string]string
+	// IdempotencyKey lets a provider that supports it drop a repeat of the same message, so a send
+	// that is tried again after an unknown outcome reaches the person once. Resend honours it (the
+	// Idempotency-Key header, kept 24 hours). SES (SendEmail has no client token) and SMTP have no
+	// equivalent and ignore it: over them a repeated send can be delivered twice.
+	IdempotencyKey string
 }
 
 // Sender abstracts the underlying provider. Concrete impls: SESSender,

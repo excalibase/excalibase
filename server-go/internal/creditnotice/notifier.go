@@ -15,6 +15,7 @@ const (
 	// reminderLead is how long before the pause the reminder goes out.
 	reminderLead = 24 * time.Hour
 	// maxAttempts is how many times one mail to one person is tried before it is given up.
+	// maxAttempts bounds a paused or resumed mail; a warning is retried until its pause date.
 	maxAttempts = 12
 	retryBase   = time.Minute
 	retryMax    = time.Hour
@@ -53,11 +54,14 @@ func (n *Notifier) Pass(ctx context.Context) error {
 	for _, org := range orgs {
 		failures = append(failures, n.announce(ctx, org, now))
 	}
-	failures = append(failures, n.announceResumes(ctx, orgs), n.deliverDue(ctx, now))
+	failures = append(failures, n.announceResumes(ctx, orgs), n.fillEmpty(ctx), n.deliverDue(ctx))
 	return errors.Join(failures...)
 }
 
-// announce records the warning, reminder and paused events of an org in its grace period.
+// announce records the warning, reminder and paused events of an org in its grace period. The
+// pause date is a whole grace after the warning was recorded, since the enforcer pauses only that
+// long after it: an org first seen late (its owner was suspended, or this loop was down) is warned
+// on the day it is seen and gets a full grace from then.
 func (n *Notifier) announce(ctx context.Context, org creditzero.OrgState, now time.Time) error {
 	if !org.AtZero || org.Since == nil || org.OwnerSuspended {
 		return nil
@@ -67,41 +71,41 @@ func (n *Notifier) announce(ctx context.Context, org creditzero.OrgState, now ti
 	if err != nil {
 		return fmt.Errorf("org %s: read the sent log: %w", org.OrgID, err)
 	}
-	end := since.Add(n.grace)
-	if !now.Before(end) {
-		return n.announcePause(ctx, org, since, existing)
+	if n.grace == 0 {
+		return n.announcePause(ctx, org, since, since, existing)
 	}
-	return n.warn(ctx, org, since, end, now, existing)
-}
-
-// warn records the grace-start mail, and the reminder once the last day begins. An org whose
-// running services already fit its allowance loses nothing and is not warned.
-func (n *Notifier) warn(ctx context.Context, org creditzero.OrgState, since, end, now time.Time, existing map[Event]Notice) error {
 	var failures []error
-	if _, done := existing[EventGraceStarted]; !done {
-		created, err := n.recordWarning(ctx, org, EventGraceStarted, since, end)
+	start, warned := existing[EventGraceStarted]
+	if !warned {
+		created, err := n.recordWarning(ctx, org, EventGraceStarted, since, now.Add(n.grace))
 		failures = append(failures, err)
 		if created {
-			existing[EventGraceStarted] = Notice{CreatedAt: now}
+			start, warned = Notice{CreatedAt: now}, true
+			existing[EventGraceStarted] = start
 		}
 	}
-	remindAt := end.Add(-reminderLead)
-	if now.Before(remindAt) {
+	if !warned {
 		return errors.Join(failures...)
 	}
-	if _, done := existing[EventReminder]; done {
-		return errors.Join(failures...)
+	pauseAt := start.CreatedAt.Add(n.grace)
+	if now.Before(pauseAt) {
+		return errors.Join(append(failures, n.remind(ctx, org, since, pauseAt, now, existing))...)
 	}
-	// A first mail written inside the last day already carries the warning; for a grace of a day or
-	// less that is always so, and no reminder follows it.
-	if start, ok := existing[EventGraceStarted]; ok && !start.CreatedAt.Before(remindAt) {
-		return errors.Join(failures...)
-	}
-	_, err := n.recordWarning(ctx, org, EventReminder, since, end)
-	return errors.Join(append(failures, err)...)
+	return errors.Join(append(failures, n.announcePause(ctx, org, since, pauseAt, existing))...)
 }
 
-func (n *Notifier) recordWarning(ctx context.Context, org creditzero.OrgState, event Event, since, end time.Time) (bool, error) {
+// remind records the reminder once the last day begins. A grace of a day or less has none: its first
+// mail was written inside the last day and already carries the warning.
+func (n *Notifier) remind(ctx context.Context, org creditzero.OrgState, since, pauseAt, now time.Time, existing map[Event]Notice) error {
+	remindAt := pauseAt.Add(-reminderLead)
+	if _, done := existing[EventReminder]; done || now.Before(remindAt) || !existing[EventGraceStarted].CreatedAt.Before(remindAt) {
+		return nil
+	}
+	_, err := n.recordWarning(ctx, org, EventReminder, since, pauseAt)
+	return err
+}
+
+func (n *Notifier) recordWarning(ctx context.Context, org creditzero.OrgState, event Event, since, pauseAt time.Time) (bool, error) {
 	cpu, memory, ok := n.allowance(org.Tier)
 	if !ok {
 		return false, nil
@@ -114,12 +118,12 @@ func (n *Notifier) recordWarning(ctx context.Context, org creditzero.OrgState, e
 	if len(services) == 0 {
 		return false, nil
 	}
-	return n.record(ctx, org.OrgID, event, since, Details{PauseAt: end, Services: services})
+	return n.record(ctx, org.OrgID, event, since, Details{PauseAt: pauseAt, Services: services})
 }
 
 // announcePause records the paused mail once the pause has settled: services are paused for
 // credit and none is still pausing.
-func (n *Notifier) announcePause(ctx context.Context, org creditzero.OrgState, since time.Time, existing map[Event]Notice) error {
+func (n *Notifier) announcePause(ctx context.Context, org creditzero.OrgState, since, pauseAt time.Time, existing map[Event]Notice) error {
 	if _, done := existing[EventPaused]; done {
 		return nil
 	}
@@ -139,7 +143,7 @@ func (n *Notifier) announcePause(ctx context.Context, org creditzero.OrgState, s
 	if len(services) == 0 {
 		return nil
 	}
-	_, err = n.record(ctx, org.OrgID, EventPaused, since, Details{PauseAt: since.Add(n.grace), Services: services})
+	_, err = n.record(ctx, org.OrgID, EventPaused, since, Details{PauseAt: pauseAt, Services: services})
 	return err
 }
 
@@ -199,42 +203,102 @@ func refs(services []creditzero.Service) []ServiceRef {
 	return out
 }
 
-// deliverDue sends what is waiting. A send that fails is logged and retried with a growing wait.
-func (n *Notifier) deliverDue(ctx context.Context, now time.Time) error {
-	var failures []error
-	if lost, err := n.store.AbandonUnknown(ctx, unknownAfter); err != nil {
-		failures = append(failures, fmt.Errorf("give up lost sends: %w", err))
-	} else if lost > 0 {
-		log.Printf("credit notice: %d mails had no outcome after %s (a restart mid-send); they are not sent again", lost, unknownAfter)
-	}
-	due, err := n.store.ClaimDue(ctx, batchSize)
+// isWarning is a mail that is only worth sending before the pause.
+func isWarning(event Event) bool { return event == EventGraceStarted || event == EventReminder }
+
+// fillEmpty gives events recorded with nobody to tell their recipients once someone qualifies.
+func (n *Notifier) fillEmpty(ctx context.Context) error {
+	empty, err := n.store.EmptyNotices(ctx)
 	if err != nil {
-		return errors.Join(append(failures, fmt.Errorf("claim mails to send: %w", err))...)
+		return fmt.Errorf("list events with nobody to tell: %w", err)
 	}
-	for _, delivery := range due {
-		failures = append(failures, n.deliver(ctx, delivery, now))
+	var failures []error
+	for _, notice := range empty {
+		audience, err := n.store.Audience(ctx, notice.OrgID)
+		if err != nil {
+			failures = append(failures, fmt.Errorf("org %s: find who to tell: %w", notice.OrgID, err))
+			continue
+		}
+		if len(audience.Recipients) == 0 {
+			continue
+		}
+		failures = append(failures, n.store.AddRecipients(ctx, notice, audience.Recipients))
 	}
 	return errors.Join(failures...)
 }
 
-func (n *Notifier) deliver(ctx context.Context, d Delivery, now time.Time) error {
-	if d.Event != EventResumed {
-		on, err := n.store.GraceOn(ctx, d.OrgID, d.GraceStart)
+// deliverDue sends what is waiting, one mail at a time: each is claimed right before its send and
+// its outcome is written even when the process is stopping, so a shutdown leaves nothing claimed
+// and unsent. A send that fails is logged and retried with a growing wait.
+func (n *Notifier) deliverDue(ctx context.Context) error {
+	var failures []error
+	requeued, lost, err := n.store.AbandonUnknown(ctx, unknownAfter)
+	if err != nil {
+		failures = append(failures, fmt.Errorf("settle sends with no outcome: %w", err))
+	}
+	if requeued > 0 || lost > 0 {
+		log.Printf("credit notice: %d warnings had no outcome after %s and go out once more; %d other mails are not sent again", requeued, unknownAfter, lost)
+	}
+	for range batchSize {
+		if ctx.Err() != nil {
+			break
+		}
+		d, ok, err := n.store.ClaimNext(ctx)
 		if err != nil {
-			return n.retry(ctx, d, now, fmt.Errorf("check the grace period: %w", err))
+			failures = append(failures, fmt.Errorf("claim a mail to send: %w", err))
+			break
 		}
-		if !on {
-			return n.store.Skip(ctx, d, "the grace period ended before this was sent")
+		if !ok {
+			break
 		}
+		failures = append(failures, n.deliver(ctx, d))
+	}
+	return errors.Join(failures...)
+}
+
+func (n *Notifier) deliver(ctx context.Context, d Delivery) error {
+	settle := context.WithoutCancel(ctx)
+	now, err := n.store.Now(settle)
+	if err != nil {
+		return fmt.Errorf("read the database clock: %w", err)
+	}
+	if reason, err := n.staleReason(settle, d, now); err != nil {
+		return n.retry(settle, d, now, err)
+	} else if reason != "" {
+		return n.store.Skip(settle, d, reason)
 	}
 	if err := n.send(ctx, d); err != nil {
-		log.Printf("credit notice: %s mail for org %s (attempt %d of %d): %v", d.Event, d.OrgID, d.Attempts, maxAttempts, err)
-		return n.retry(ctx, d, now, err)
+		log.Printf("credit notice: %s mail for org %s (attempt %d): %v", d.Event, d.OrgID, d.Attempts, err)
+		return n.retry(settle, d, now, err)
 	}
-	if err := n.store.Sent(ctx, d); err != nil {
+	if err := n.store.Sent(settle, d); err != nil {
 		return fmt.Errorf("org %s: record the sent %s mail: %w", d.OrgID, d.Event, err)
 	}
 	return nil
+}
+
+// staleReason says why a mail must not go out any more, or "" when it should.
+func (n *Notifier) staleReason(ctx context.Context, d Delivery, now time.Time) (string, error) {
+	if isWarning(d.Event) && !now.Before(d.Details.PauseAt) {
+		return "the pause date has passed", nil
+	}
+	if d.Event != EventResumed {
+		on, err := n.store.GraceOn(ctx, d.OrgID, d.GraceStart)
+		if err != nil {
+			return "", fmt.Errorf("check the grace period: %w", err)
+		}
+		if !on {
+			return "the grace period ended before this was sent", nil
+		}
+	}
+	can, err := n.store.CanReceive(ctx, d.OrgID, d.Recipient)
+	if err != nil {
+		return "", fmt.Errorf("check the recipient: %w", err)
+	}
+	if !can {
+		return "the person is no longer a verified owner or admin of the org", nil
+	}
+	return "", nil
 }
 
 // send turns a provider panic into a failed attempt: the notifier loop must survive it.
@@ -248,14 +312,21 @@ func (n *Notifier) send(ctx context.Context, d Delivery) (err error) {
 	defer cancel()
 	subject, body := Render(d, n.mail)
 	_, err = n.sender.Send(ctx, email.Message{
-		To: []string{d.Recipient}, From: n.mail.From, FromName: n.mail.FromName, ReplyTo: n.mail.SupportEmail,
+		IdempotencyKey: idempotencyKey(d),
+		To:             []string{d.Recipient}, From: n.mail.From, FromName: n.mail.FromName, ReplyTo: n.mail.SupportEmail,
 		Subject: subject, TextBody: body, Tags: map[string]string{"kind": "credit-" + string(d.Event)},
 	})
 	return err
 }
 
+// idempotencyKey names one mail to one person for one grace period, so a provider that honours it
+// delivers a repeated send once.
+func idempotencyKey(d Delivery) string {
+	return fmt.Sprintf("credit-notice/%s/%s/%d/%s", d.OrgID, d.Event, d.GraceStart.UnixMicro(), d.Recipient)
+}
+
 func (n *Notifier) retry(ctx context.Context, d Delivery, now time.Time, cause error) error {
-	if d.Attempts >= maxAttempts {
+	if !isWarning(d.Event) && d.Attempts >= maxAttempts {
 		log.Printf("credit notice: giving up the %s mail for org %s after %d attempts: %v", d.Event, d.OrgID, d.Attempts, cause)
 		return n.store.GiveUp(ctx, d, cause.Error())
 	}

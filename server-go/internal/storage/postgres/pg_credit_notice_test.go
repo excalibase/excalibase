@@ -34,6 +34,18 @@ func member(t *testing.T, store *Store, org, id, role string, verified bool) str
 	return id + "@x.example.com"
 }
 
+// warnedLongAgo gives every org in a grace period a recorded warning eight days old, as if the
+// notifier had run all along; the enforcer pauses only a full grace after such a row.
+func warnedLongAgo(t *testing.T, store *Store) {
+	t.Helper()
+	if _, err := store.db.Exec(`
+		INSERT INTO credit_notice_events (org_id, event, grace_start, created_at)
+		SELECT org_id, 'grace_started', since, now() - interval '8 days' FROM credit_zero_orgs
+		ON CONFLICT DO NOTHING`); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func sorted(values []string) []string {
 	out := slices.Clone(values)
 	slices.Sort(out)
@@ -94,10 +106,7 @@ func TestAnEventIsRecordedOncePerOrgEventAndGraceStartWithItsRecipientsFixed(t *
 	if err != nil || !next {
 		t.Fatalf("a later grace period is its own: %v %v", next, err)
 	}
-	due, err := notices.ClaimDue(ctx, 10)
-	if err != nil {
-		t.Fatal(err)
-	}
+	due := claimAll(t, notices)
 	if len(due) != 3 {
 		t.Fatalf("three deliveries (two, then one; the late address was never added): %d", len(due))
 	}
@@ -107,62 +116,157 @@ func TestAnEventIsRecordedOncePerOrgEventAndGraceStartWithItsRecipientsFixed(t *
 	}
 }
 
-func TestACrashedSendIsNeverSentAgainAndAFailedOneWaitsOutItsBackoff(t *testing.T) {
+func claimAll(t *testing.T, notices *CreditNoticeStore) []creditnotice.Delivery {
+	t.Helper()
+	var claimed []creditnotice.Delivery
+	for {
+		d, ok, err := notices.ClaimNext(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			return claimed
+		}
+		claimed = append(claimed, d)
+	}
+}
+
+func ageDeliveries(t *testing.T, store *Store) {
+	t.Helper()
+	if _, err := store.db.Exec(`UPDATE credit_notice_deliveries SET updated_at = now() - interval '2 hours' WHERE status = 'sending'`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func deliveryStatus(t *testing.T, store *Store, recipient string) string {
+	t.Helper()
+	var status string
+	if err := store.db.QueryRow(`SELECT status FROM credit_notice_deliveries WHERE recipient = $1`, recipient).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	return status
+}
+
+func TestAWarningThatCrashedMidSendIsSentOnceMoreAndAPausedMailIsNeverSentAgain(t *testing.T) {
 	store, org := zeroStore(t, "nd")
 	ctx := context.Background()
 	since := databaseNow(t, store).Add(-time.Hour).Truncate(time.Microsecond)
 	notices := NewCreditNoticeStore(store)
-	if _, err := notices.Create(ctx, notice(org, creditnotice.EventGraceStarted, since), []string{"crash@x.test", "fail@x.test"}); err != nil {
+	if _, err := notices.Create(ctx, notice(org, creditnotice.EventGraceStarted, since), []string{"warn@x.test"}); err != nil {
 		t.Fatal(err)
 	}
-	due, err := notices.ClaimDue(ctx, 10)
-	if err != nil || len(due) != 2 {
-		t.Fatalf("claim: %v %v", due, err)
+	if _, err := notices.Create(ctx, notice(org, creditnotice.EventPaused, since), []string{"paused@x.test"}); err != nil {
+		t.Fatal(err)
 	}
-	for _, d := range due {
-		if d.Attempts != 1 {
-			t.Fatalf("attempt counted at claim: %+v", d)
-		}
-		if d.Recipient == "fail@x.test" {
-			if err := notices.Retry(ctx, d, databaseNow(t, store).Add(time.Hour), "provider down"); err != nil {
-				t.Fatal(err)
-			}
-		}
+	if got := claimAll(t, notices); len(got) != 2 || got[0].Attempts != 1 {
+		t.Fatalf("claim: %v", got)
 	}
-	// The process dies here: crash@ was claimed and has no outcome. A new process starts.
+	// The process dies here: both were claimed and neither has an outcome. A new process starts.
 	restarted := NewCreditNoticeStore(store)
-	if again, _ := restarted.ClaimDue(ctx, 10); len(again) != 0 {
-		t.Fatalf("a claimed send and a delivery in backoff are not due: %v", again)
+	if again, _, _ := restarted.ClaimNext(ctx); again.Recipient != "" {
+		t.Fatalf("a claimed send is not due: %v", again)
 	}
-	if lost, err := restarted.AbandonUnknown(ctx, time.Hour); err != nil || lost != 0 {
-		t.Fatalf("a send claimed a moment ago is not yet called lost: %d %v", lost, err)
+	if requeued, lost, err := restarted.AbandonUnknown(ctx, time.Hour); err != nil || requeued != 0 || lost != 0 {
+		t.Fatalf("a send claimed a moment ago is not yet called lost: %d %d %v", requeued, lost, err)
 	}
-	if _, err := store.db.Exec(`UPDATE credit_notice_deliveries SET updated_at = now() - interval '2 hours'`); err != nil {
+	ageDeliveries(t, store)
+	if requeued, lost, err := restarted.AbandonUnknown(ctx, time.Hour); err != nil || requeued != 1 || lost != 1 {
+		t.Fatalf("the warning goes back once, the paused mail is given up: %d %d %v", requeued, lost, err)
+	}
+	again := claimAll(t, restarted)
+	if len(again) != 1 || again[0].Recipient != "warn@x.test" || again[0].Attempts != 2 {
+		t.Fatalf("only the warning is sent again, as attempt 2: %+v", again)
+	}
+	// It crashes a second time: it is not put back twice.
+	ageDeliveries(t, store)
+	if requeued, lost, err := restarted.AbandonUnknown(ctx, time.Hour); err != nil || requeued != 0 || lost != 1 {
+		t.Fatalf("a second crash gives it up: %d %d %v", requeued, lost, err)
+	}
+	if rest := claimAll(t, restarted); len(rest) != 0 {
+		t.Fatalf("never sent again: %v", rest)
+	}
+	if err := restarted.Sent(ctx, again[0]); err != nil { // the dead process's outcome arriving late
 		t.Fatal(err)
 	}
-	if lost, err := restarted.AbandonUnknown(ctx, time.Hour); err != nil || lost != 1 {
-		t.Fatalf("the crashed send is given up, not retried: %d %v", lost, err)
+	if got := deliveryStatus(t, store, "warn@x.test"); got != "sent" {
+		t.Fatalf("a mail that did go is recorded as sent even after it was given up: %q", got)
 	}
-	if again, _ := restarted.ClaimDue(ctx, 10); len(again) != 0 {
-		t.Fatalf("never sent again: %v", again)
+}
+
+func TestAFailedDeliveryWaitsOutItsBackoffAndIsNotClaimedTwice(t *testing.T) {
+	store, org := zeroStore(t, "ni")
+	ctx := context.Background()
+	since := databaseNow(t, store).Add(-time.Hour).Truncate(time.Microsecond)
+	notices := NewCreditNoticeStore(store)
+	if _, err := notices.Create(ctx, notice(org, creditnotice.EventGraceStarted, since), []string{"fail@x.test"}); err != nil {
+		t.Fatal(err)
 	}
-	for _, d := range due {
-		if d.Recipient == "crash@x.test" {
-			if err := restarted.Sent(ctx, d); err != nil { // the dead process's outcome arriving late
-				t.Fatal(err)
-			}
+	got := claimAll(t, notices)
+	if len(got) != 1 {
+		t.Fatalf("%v", got)
+	}
+	if err := notices.Retry(ctx, got[0], databaseNow(t, store).Add(time.Hour), "provider down"); err != nil {
+		t.Fatal(err)
+	}
+	if again := claimAll(t, notices); len(again) != 0 {
+		t.Fatalf("not due in backoff: %v", again)
+	}
+	if _, err := store.db.Exec(`UPDATE credit_notice_deliveries SET next_attempt_at = now() - interval '1 second'`); err != nil {
+		t.Fatal(err)
+	}
+	if retry := claimAll(t, notices); len(retry) != 1 || retry[0].Attempts != 2 {
+		t.Fatalf("due again as attempt 2: %+v", retry)
+	}
+}
+
+func TestCanReceiveIsTrueOnlyWhileThePersonIsAVerifiedActiveOwnerOrAdminOfThatOrg(t *testing.T) {
+	store, org := zeroStore(t, "nj")
+	other := creditPerson(t, store, "nk")
+	notices := NewCreditNoticeStore(store)
+	ctx := context.Background()
+	admin := member(t, store, org, "nj-admin", domain.OrgRoleAdmin, true)
+	dev := member(t, store, org, "nj-dev", domain.OrgRoleDeveloper, true)
+	unverified := member(t, store, org, "nj-unv", domain.OrgRoleAdmin, false)
+	check := func(who string, orgID string, want bool) {
+		t.Helper()
+		if got, err := notices.CanReceive(ctx, orgID, who); err != nil || got != want {
+			t.Fatalf("%s in %s: %v %v, want %v", who, orgID, got, err, want)
 		}
 	}
-	var status string
-	if err := store.db.QueryRow(`SELECT status FROM credit_notice_deliveries WHERE recipient = 'crash@x.test'`).Scan(&status); err != nil || status != "failed" {
-		t.Fatalf("a late outcome does not revive a given-up send: %q %v", status, err)
-	}
-	if _, err := store.db.Exec(`UPDATE credit_notice_deliveries SET next_attempt_at = now() - interval '1 second' WHERE recipient = 'fail@x.test'`); err != nil {
+	check("nj@x.example.com", org, true)
+	check(admin, org, true)
+	check(dev, org, false)
+	check(unverified, org, false)
+	check(admin, other, false)
+	if err := store.UpdateOrgMemberRole(ctx, org, "nj-admin", domain.OrgRoleDeveloper); err != nil {
 		t.Fatal(err)
 	}
-	retry, _ := restarted.ClaimDue(ctx, 10)
-	if len(retry) != 1 || retry[0].Recipient != "fail@x.test" || retry[0].Attempts != 2 {
-		t.Fatalf("the failed one is due once its backoff passed, as attempt 2: %+v", retry)
+	check(admin, org, false)
+}
+
+func TestAnEventRecordedWithNobodyToTellGetsItsDeliveriesLater(t *testing.T) {
+	store, org := zeroStore(t, "nl")
+	notices := NewCreditNoticeStore(store)
+	ctx := context.Background()
+	since := databaseNow(t, store).Add(-time.Hour).Truncate(time.Microsecond)
+	if _, err := notices.Create(ctx, notice(org, creditnotice.EventGraceStarted, since), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := notices.Create(ctx, notice(org, creditnotice.EventPaused, since), []string{"a@x.test"}); err != nil {
+		t.Fatal(err)
+	}
+	empty, err := notices.EmptyNotices(ctx)
+	if err != nil || len(empty) != 1 || empty[0].Event != creditnotice.EventGraceStarted || empty[0].Details.Services[0].Name != "api" {
+		t.Fatalf("only the event nobody was told of: %+v %v", empty, err)
+	}
+	if err := notices.AddRecipients(ctx, empty[0], []string{"late@x.test", "late@x.test"}); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := notices.EmptyNotices(ctx); len(again) != 0 {
+		t.Fatalf("filled: %+v", again)
+	}
+	if got := claimAll(t, notices); len(got) != 2 {
+		t.Fatalf("the late address and the other one: %v", got)
 	}
 }
 
@@ -311,6 +415,7 @@ func TestEndToEndAFailingMailerNeverStopsAPauseAndEveryMailGoesOnce(t *testing.T
 	if _, err := store.db.Exec(`UPDATE credit_zero_orgs SET since = now() - interval '7 days 1 minute' WHERE org_id = $1`, org); err != nil {
 		t.Fatal(err)
 	}
+	warnedLongAgo(t, store)
 	both()
 	if len(work.calls) == 0 {
 		t.Fatal("the pause happened although every mail failed")
@@ -341,5 +446,68 @@ func TestEndToEndAFailingMailerNeverStopsAPauseAndEveryMailGoesOnce(t *testing.T
 	var stuck int
 	if err := store.db.QueryRow(`SELECT count(*) FROM credit_notice_deliveries WHERE status IN ('pending', 'sending')`).Scan(&stuck); err != nil || stuck != 0 {
 		t.Fatalf("nothing is left waiting: %d %v", stuck, err)
+	}
+}
+
+// An owner suspended through the whole grace, or a notifier that was down for it, must not meet a pause
+// with no warning: the enforcer waits for the recorded warning and a full grace after it.
+func TestEndToEndNothingPausesWithoutARecordedWarningAndAFullGraceAfterIt(t *testing.T) {
+	store, org := zeroStore(t, "nm")
+	fund(t, store, org, 5)
+	newDatabase(t, store, "proj-nm", org)
+	addApp(t, store, "proj-nm", "app-big", "ACTIVE", 4, time.Hour)
+	drain(t, store, org)
+	ctx := context.Background()
+	work := &pauseApplying{store: store}
+	enforcer := zeroEnforcer(store, work, zeroGate())
+	box := &outbox{}
+	notifier := noticeNotifier(store, box)
+
+	if err := enforcer.Pass(ctx); err != nil { // marks the grace
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`UPDATE credit_zero_orgs SET since = now() - interval '30 days' WHERE org_id = $1`, org); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`INSERT INTO abuse_suspensions (user_id) VALUES ('nm')`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := errors.Join(enforcer.Pass(ctx), notifier.Pass(ctx)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(work.calls) != 0 || len(box.sent) != 0 {
+		t.Fatalf("a suspended owner is neither paused nor mailed: %v %d", work.calls, len(box.sent))
+	}
+	if _, err := store.db.Exec(`DELETE FROM abuse_suspensions WHERE user_id = 'nm'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := enforcer.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(work.calls) != 0 {
+		t.Fatalf("unsuspended, the grace is long over but no warning exists: nothing may pause: %v", work.calls)
+	}
+	if err := notifier.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := box.to("will pause"); len(got) != 1 {
+		t.Fatalf("the warning goes out the minute it can: %v", got)
+	}
+	if err := enforcer.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(work.calls) != 0 {
+		t.Fatalf("a recorded warning alone is not enough: a full grace must follow it: %v", work.calls)
+	}
+	if _, err := store.db.Exec(`UPDATE credit_notice_events SET created_at = now() - interval '7 days 1 minute'`); err != nil {
+		t.Fatal(err)
+	}
+	if err := enforcer.Pass(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(work.calls) == 0 {
+		t.Fatal("a grace after the recorded warning, the pause happens")
 	}
 }

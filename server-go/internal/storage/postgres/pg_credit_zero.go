@@ -278,6 +278,21 @@ func holdOf(kind string, databaseStatus sql.NullString, databaseReason string, a
 	return creditzero.HoldBusy
 }
 
+// Warned is when the grace-start warning of the grace period that began at graceStart was recorded.
+func (z *CreditZeroStore) Warned(ctx context.Context, orgID string, graceStart time.Time) (*time.Time, error) {
+	var at time.Time
+	err := z.db.QueryRowContext(ctx,
+		`SELECT created_at FROM credit_notice_events WHERE org_id = $1 AND event = 'grace_started' AND grace_start = $2`, orgID, graceStart).Scan(&at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	at = at.UTC()
+	return &at, nil
+}
+
 // PurgeOrphans drops what outlived its org: the ledger keeps accounts for deleted
 // orgs, and nothing else may keep their rows.
 func (z *CreditZeroStore) PurgeOrphans(ctx context.Context) error {

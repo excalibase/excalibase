@@ -70,6 +70,10 @@ func (e *Enforcer) passOrg(ctx context.Context, org OrgState, now time.Time) err
 	if org.OwnerSuspended || now.Before(since.Add(e.grace)) {
 		return stale
 	}
+	warned, err := e.warnedLongEnough(ctx, org.OrgID, *since, now)
+	if err != nil || !warned {
+		return errors.Join(stale, err)
+	}
 	return errors.Join(stale, e.pauseAboveAllowance(ctx, org, now))
 }
 
@@ -87,7 +91,29 @@ func (e *Enforcer) due(ctx context.Context, orgID string) error {
 	if !org.AtZero || org.OwnerSuspended || org.Since == nil || now.Before(org.Since.Add(e.grace)) {
 		return ErrNoLongerDue
 	}
+	warned, err := e.warnedLongEnough(ctx, orgID, *org.Since, now)
+	if err != nil {
+		return err
+	}
+	if !warned {
+		return ErrNoLongerDue
+	}
 	return nil
+}
+
+// warnedLongEnough says whether the org was told, and has had the whole grace period since. Without
+// this an owner suspended through the grace, or a notifier that was down, would see a pause with no
+// warning. The warning is a recorded row, not a delivered mail, so a mail that cannot be sent never
+// holds a pause back. A grace of zero days is a pause at once and needs no warning.
+func (e *Enforcer) warnedLongEnough(ctx context.Context, orgID string, since, now time.Time) (bool, error) {
+	if e.grace == 0 {
+		return true, nil
+	}
+	warned, err := e.store.Warned(ctx, orgID, since)
+	if err != nil {
+		return false, fmt.Errorf("org %s: read when it was warned: %w", orgID, err)
+	}
+	return warned != nil && !now.Before(warned.Add(e.grace)), nil
 }
 
 // ReleaseAll resumes every service the credit paused and ends every grace period,

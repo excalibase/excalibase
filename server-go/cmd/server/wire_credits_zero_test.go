@@ -229,3 +229,48 @@ func TestTheZeroRulesAreStartedAtBootAfterTheMeter(t *testing.T) {
 		t.Error("main.go never starts the $0 rules")
 	}
 }
+
+func TestTheRulesAtZeroStartOnlyWhenBillingStarts(t *testing.T) {
+	start := time.Date(2027, 1, 15, 0, 0, 0, 0, time.UTC)
+	cfg := zeroConfig("cloud", features.CreditBurn)
+	cfg.Credits.BillingStartsAt = start
+	for name, tc := range map[string]struct {
+		now  time.Time
+		want bool
+	}{
+		"before": {start.Add(-time.Second), false},
+		"at":     {start, true},
+		"after":  {start.Add(time.Hour), true},
+	} {
+		if got := creditRulesAt(cfg, tc.now); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
+	}
+	cfg.Credits.BillingStartsAt = time.Time{}
+	if !creditRulesAt(cfg, start) {
+		t.Error("no date: the rules run as soon as metering does")
+	}
+	if creditRulesAt(zeroConfig("cloud"), start) {
+		t.Error("metering off: no rules")
+	}
+}
+
+func TestBeforeBillingStartsNothingIsAtZeroHeldOrShownAndTheGateReadsNothing(t *testing.T) {
+	cfg := zeroConfig("cloud", features.CreditBurn)
+	cfg.Credits.BillingStartsAt = time.Now().Add(24 * time.Hour)
+	ctx := context.Background()
+	reads := 0
+	read := func(context.Context, planbudget.Querier, string) (bool, error) {
+		reads++
+		return true, nil
+	}
+	if used, err := creditZeroCheck(cfg, read)(ctx, nil, "org-1"); err != nil || used || reads != 0 {
+		t.Fatalf("no growth is refused for credit before billing: %v %v %d", used, err, reads)
+	}
+	if held, _ := creditHoldWhenMetered(cfg, stubHold{held: true}).HeldForCredit(ctx, "p", "a"); held {
+		t.Fatal("no app is held for credit before billing")
+	}
+	if zero, _ := zeroSourceWhenMetered(cfg, stubZero{}).OrgZero(ctx, "o"); zero.AtZero {
+		t.Fatal("Studio shows no $0 state before billing")
+	}
+}

@@ -30,10 +30,14 @@ type fakeStore struct {
 	paused   map[string][]Paused
 	zero     map[string]time.Time
 	events   *[]string
+	// warned is when the grace-start warning was recorded; an org with no entry was warned the minute
+	// its grace began, unless unwarned says it never was.
+	warned   map[string]time.Time
+	unwarned map[string]bool
 }
 
 func newFakeStore(events *[]string, orgs ...OrgState) *fakeStore {
-	return &fakeStore{now: epoch, orgs: orgs, holdings: map[string]Holdings{}, paused: map[string][]Paused{}, zero: map[string]time.Time{}, events: events}
+	return &fakeStore{now: epoch, orgs: orgs, holdings: map[string]Holdings{}, paused: map[string][]Paused{}, zero: map[string]time.Time{}, events: events, warned: map[string]time.Time{}, unwarned: map[string]bool{}}
 }
 
 func (f *fakeStore) log(format string, args ...any) {
@@ -76,6 +80,16 @@ func (f *fakeStore) ClearZero(_ context.Context, orgID string) error {
 		f.log("clear-zero %s", orgID)
 	}
 	return nil
+}
+
+func (f *fakeStore) Warned(_ context.Context, orgID string, graceStart time.Time) (*time.Time, error) {
+	if f.unwarned[orgID] {
+		return nil, nil
+	}
+	if at, ok := f.warned[orgID]; ok {
+		return &at, nil
+	}
+	return &graceStart, nil
 }
 
 func (f *fakeStore) Holdings(_ context.Context, orgID string) (Holdings, error) {
@@ -706,5 +720,45 @@ func TestWouldPauseNamesNewestFirstUntilTheOrgFitsItsAllowance(t *testing.T) {
 	}
 	if got := WouldPause(holding(900, 512, service(KindApp, "a", 900, 512, time.Hour)), 1000, 1024*mib); len(got) != 0 {
 		t.Fatalf("an org inside its allowance pauses nothing, got %v", got)
+	}
+}
+
+func TestNothingPausesUntilTheGraceStartWarningWasRecordedAndAFullGraceHasPassedSince(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		warned *time.Time
+		want   bool
+	}{
+		{"no warning was ever recorded", nil, false},
+		{"warned just now, the grace long over", at(-time.Minute), false},
+		{"warned a full grace ago less a second", at(-grace + time.Second), false},
+		{"warned a full grace ago", at(-grace), true},
+	} {
+		r := newRig(zeroOrg(at(-3 * grace)))
+		r.store.holdings["org-1"] = holding(2000, 2048, service(KindApp, "a1", 2000, 2048, time.Hour))
+		if tc.warned == nil {
+			r.store.unwarned["org-1"] = true
+		} else {
+			r.store.warned["org-1"] = *tc.warned
+		}
+		if err := r.enforcer.Pass(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if paused := strings.Contains(strings.Join(*r.events, ","), "pause a1"); paused != tc.want {
+			t.Errorf("%s: paused=%v want %v (%v)", tc.name, paused, tc.want, *r.events)
+		}
+	}
+}
+
+func TestAGraceOfZeroDaysPausesWithoutWaitingForAWarning(t *testing.T) {
+	r := newRig(zeroOrg(at(-time.Minute)))
+	r.enforcer = New(r.store, r.work, freeAllowance, 0)
+	r.store.unwarned["org-1"] = true
+	r.store.holdings["org-1"] = holding(2000, 2048, service(KindApp, "a1", 2000, 2048, time.Hour))
+	if err := r.enforcer.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(*r.events, ","), "pause a1") {
+		t.Fatalf("an operator who set no grace wants no wait: %v", *r.events)
 	}
 }

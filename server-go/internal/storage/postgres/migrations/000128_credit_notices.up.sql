@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS credit_notice_events (
 );
 
 -- status: pending (waiting for its turn or a retry), sending (a send began and has no outcome yet: a
--- crash leaves it here, and it is never sent again), sent, failed (out of attempts), skipped (stale).
+-- crash leaves it here until AbandonUnknown settles it), sent, failed (out of attempts), skipped (stale).
 CREATE TABLE IF NOT EXISTS credit_notice_deliveries (
     org_id          TEXT        NOT NULL,
     event           TEXT        NOT NULL,
@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS credit_notice_deliveries (
     status          TEXT        NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'sending', 'sent', 'failed', 'skipped')),
     attempts        INT         NOT NULL DEFAULT 0,
     next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- requeued: a warning whose send had no outcome was put back once; a second such crash gives it up.
+    requeued        BOOLEAN     NOT NULL DEFAULT false,
     last_error      TEXT        NOT NULL DEFAULT '',
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (org_id, event, grace_start, recipient),
