@@ -447,3 +447,144 @@ func TestRollBack_AFencedOwnerNeverOverwritesTheReportOfTheReplicaThatTookOver(t
 		t.Fatal("the fenced owner rolled the app back")
 	}
 }
+
+// fencedWatch is the context a watch runs in once it lost its claim.
+func fencedWatch() (context.Context, func() bool) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(errClaimLost)
+	return ctx, func() bool { return fenced(ctx) }
+}
+
+// A fence that fires while the switch is under way ends the deploy's writes: the
+// replica that took the deploy over decides how it ended.
+func TestSwitch_AFencedOwnerNeverFailsTheDeployItLost(t *testing.T) {
+	app := appWithPreDeploy()
+	svc, deploys, _ := newDeployTestService(t, app)
+	deploy := seedPreDeployRun(t, deploys, app, time.Minute)
+	ctx, isFenced := fencedWatch()
+	deploy.Fenced = isFenced
+	before := deploys.getByID(deploy.ID).Spec.Report
+
+	svc.switchUnderLease(ctx, deploy, func(context.Context) error { return context.Canceled }, testDeployNamespace, "app-storefront")
+
+	got := deploys.getByID(deploy.ID)
+	if got.Status != apphost.DeployStatusPending || got.FailureReason != "" {
+		t.Fatalf("the fenced owner ended the deploy: %s %q", got.Status, got.FailureReason)
+	}
+	if got.Spec.Report != before && (got.Spec.Report == nil || got.Spec.Report.Stage != before.Stage) {
+		t.Fatalf("the fenced owner rewrote the report: %+v", got.Spec.Report)
+	}
+}
+
+func TestWrites_AFencedWatchChangesNothingInTheStore(t *testing.T) {
+	app := appWithPreDeploy()
+	svc, deploys, _ := newDeployTestService(t, app)
+	deploy := seedPreDeployRun(t, deploys, app, time.Minute)
+	_, isFenced := fencedWatch()
+	deploy.Fenced = isFenced
+	before := deploys.getByID(deploy.ID)
+
+	svc.setStatus(deploy, apphost.DeployStatusRolling, "", nil)
+	svc.saveReport(deploy, &apphost.DeployReport{Stage: apphost.StageRollout, LogTail: "from the fenced owner"})
+	svc.finish(deploy, apphost.DeployStatusFailed, "from the fenced owner", apphost.StatusFailed)
+	svc.fail(context.Background(), deploy, errors.New("from the fenced owner"), testDeployNamespace, "app-storefront")
+
+	after := deploys.getByID(deploy.ID)
+	if after.Status != before.Status || after.FailureReason != "" || after.Spec.Report.LogTail != before.Spec.Report.LogTail {
+		t.Fatalf("a fenced watch wrote: status %s reason %q report %+v", after.Status, after.FailureReason, after.Spec.Report)
+	}
+	if status, recorded := deploys.appStatusRecorded(app.ID); recorded {
+		t.Fatalf("a fenced watch changed the app's status to %q", status)
+	}
+}
+
+func TestWrites_AWatchThatIsNotFencedStillWrites(t *testing.T) {
+	app := appWithPreDeploy()
+	svc, deploys, _ := newDeployTestService(t, app)
+	deploy := seedPreDeployRun(t, deploys, app, time.Minute)
+	deploy.Fenced = func() bool { return false }
+	svc.setStatus(deploy, apphost.DeployStatusRolling, "", nil)
+	if got := deploys.getByID(deploy.ID).Status; got != apphost.DeployStatusRolling {
+		t.Fatalf("status %s: a healthy watch could not write", got)
+	}
+}
+
+// The rollback waits for the previous deploy to come back; a fence that fires in that wait ends
+// the watch without the report it would have written over the new owner's.
+func TestRollBack_AFenceDuringTheRestoreWaitWritesNoReport(t *testing.T) {
+	app := sampleDeployApp()
+	svc, deploys, kube := newDeployTestService(t, app)
+	seedServingDeploy(t, deploys, app, "ghcr.io/acme/storefront:1.4.1")
+	deploy := seedUnfinishedDeploy(t, deploys, app, apphost.DeployStatusRolling)
+	theirs := &apphost.DeployReport{Stage: apphost.StageRollout, LogTail: "written by the replica that took over"}
+	deploys.UpdateReport(deploy.ID, theirs)
+	ctx, cancel := context.WithCancelCause(context.Background())
+	kube.AppRolloutFunc = func(ctx context.Context, _, _, _ string, _ time.Duration) error {
+		cancel(errClaimLost) // the claim is lost while the restored copies are awaited
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
+	svc.rollBackFailedRollout(ctx, deploy, errors.New("did not become healthy"), testDeployNamespace, "app-storefront", nil)
+
+	got := deploys.getByID(deploy.ID)
+	if got.Spec.Report == nil || got.Spec.Report.LogTail != theirs.LogTail {
+		t.Fatalf("the fenced owner overwrote the report: %+v", got.Spec.Report)
+	}
+	if got.Status != apphost.DeployStatusRolling {
+		t.Fatalf("the fenced owner ended the deploy: %s", got.Status)
+	}
+	if len(kube.RollBacks) == 0 {
+		t.Fatal("setup: the rollback never started, so the wait was not reached")
+	}
+}
+
+// The release a fenced owner keeps retrying must not clear a claim this same replica
+// took back since (it leads, and swept the deploy again).
+func TestWatch_AFencedOwnersRetriedReleaseNeverClearsAClaimTakenBack(t *testing.T) {
+	app := sampleDeployApp()
+	svc, deploys, _ := newDeployTestService(t, app)
+	svc.SetReplicaID("pod-a")
+	svc.claimLease, svc.claimRenew = time.Minute, 10*time.Millisecond
+	deploy := seedUnfinishedDeploy(t, deploys, app, apphost.DeployStatusRolling)
+
+	fencedWatchSeq, ok := svc.claimWatch(deploy.ID)
+	if !ok {
+		t.Fatal("first claim refused")
+	}
+	deploys.failNextReleases(1)
+	svc.releaseClaim(deploy.ID, fencedWatchSeq) // fails: a retry is now pending
+
+	if _, ok := svc.claimWatch(deploy.ID); !ok { // this replica takes the deploy back
+		t.Fatal("could not take the claim back")
+	}
+	time.Sleep(100 * time.Millisecond) // several retry ticks
+	if owner := deploys.claimedBy(deploy.ID); owner != "pod-a" {
+		t.Fatalf("the stale retry cleared the live claim: owner %q", owner)
+	}
+}
+
+// End to end: the claim is lost while the pre-deploy switch is applying; the watch ends without
+// ever marking the deploy failed.
+func TestWatch_AnOwnerFencedMidSwitchNeverMarksTheDeployFailed(t *testing.T) {
+	app := appWithPreDeploy()
+	svc, deploys, kube := newDeployTestService(t, app)
+	svc.async = func(f func()) { go f() }
+	svc.SetReplicaID("pod-a")
+	svc.claimLease, svc.claimRenew = 200*time.Millisecond, 10*time.Millisecond
+	kube.PreDeployResult = k8s.PreDeployResult{}
+	kube.ApplyAppWorkloadFunc = func(ctx context.Context, _ string, _ *k8s.AppWorkload) error {
+		deploys.setClaimErr(errClaimDown) // renewals fail while the switch is applying
+		<-ctx.Done()                      // the fence cancels the watch
+		return ctx.Err()
+	}
+	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return deploys.holder(deploy.ID) == "" && deploys.lastClaimSucceededAt().Before(time.Now().Add(-time.Millisecond)) })
+	time.Sleep(50 * time.Millisecond)
+	if got := deploys.getByID(deploy.ID); got.Status == apphost.DeployStatusFailed {
+		t.Fatalf("the fenced owner marked the deploy failed: %q", got.FailureReason)
+	}
+}

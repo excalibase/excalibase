@@ -191,6 +191,9 @@ func (s *AppDeployService) settleInterrupted(ctx context.Context, deploy *apphos
 
 // saveReport keeps the report on the deploy and in the store; a store that cannot take it is logged, not fatal.
 func (s *AppDeployService) saveReport(deploy *apphost.Deploy, report *apphost.DeployReport) {
+	if s.fencedOut(deploy) {
+		return
+	}
 	deploy.Spec.Report = report
 	if err := s.deploys.UpdateReport(deploy.ID, report); err != nil {
 		log.Printf("deploy %s: save its report: %v", deploy.ID, err)

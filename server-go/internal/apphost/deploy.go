@@ -206,6 +206,8 @@ type Deploy struct {
 	// Claimed says some replica has claimed this deploy's watch (set by ListUnfinished only):
 	// a deploy never claimed was left by a replica from before claims, which keeps the old time-based grace.
 	Claimed bool `json:"-"`
+	// Fenced, set on the copy a watch works on, says that watch lost its claim: it must write nothing more.
+	Fenced func() bool `json:"-"`
 }
 
 // EnvSummaries lists names and kinds only, never values.

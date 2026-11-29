@@ -44,6 +44,16 @@ type activeRollout struct {
 // watch still holds in hand it must not write, since another replica may now own the deploy.
 var errClaimLost = errors.New("the deploy watch claim was lost")
 
+// fencedOut reports that the watch holding this copy of the deploy lost its claim, and so
+// writes nothing: the replica that took the deploy over owns its status and its report.
+func (s *AppDeployService) fencedOut(deploy *apphost.Deploy) bool {
+	if deploy.Fenced == nil || !deploy.Fenced() {
+		return false
+	}
+	log.Printf("deploy %s: not written, this replica no longer owns it", deploy.ID)
+	return true
+}
+
 // fenced reports a watch cancelled because its claim was lost.
 func fenced(ctx context.Context) bool {
 	return errors.Is(context.Cause(ctx), errClaimLost)
@@ -115,8 +125,13 @@ type AppDeployService struct {
 	// how long a claim lives unrenewed, claimRenew how often a watch renews it.
 	owner                  string
 	claimLease, claimRenew time.Duration
-	releasing              atomic.Bool   // set once this replica is stopping: no renewal may take a claim back
-	releaseWait            time.Duration // how long ReleaseClaims waits for watches to wind down
+	// claimHolder is which of this replica's watches (by number) holds each deploy's claim; claimMu
+	// keeps a claim being taken and a stale release from interleaving.
+	claimMu     sync.Mutex
+	claimSeq    uint64
+	claimHolder map[string]uint64
+	releasing   atomic.Bool   // set once this replica is stopping: no renewal may take a claim back
+	releaseWait time.Duration // how long ReleaseClaims waits for watches to wind down
 
 	mu     sync.Mutex
 	active map[string]*activeRollout // keyed by app id
@@ -142,6 +157,7 @@ func NewAppDeployService(
 		claimer:            newInProcessOperationClaimer(),
 		async:              func(f func()) { go f() },
 		active:             make(map[string]*activeRollout),
+		claimHolder:        make(map[string]uint64),
 		owner:              defaultReplicaID(),
 		claimLease:         defaultDeployClaimLease,
 		claimRenew:         defaultDeployClaimLease / 3,
@@ -545,12 +561,14 @@ func (s *AppDeployService) watch(ctx context.Context, deploy apphost.Deploy, nam
 // before answers false once it has ended the deploy itself.
 func (s *AppDeployService) watchAfter(ctx context.Context, deploy apphost.Deploy, namespace, appName string, before func(context.Context, *apphost.Deploy) bool) {
 	name := k8s.AppObjectName(appName)
-	if !s.claimWatch(deploy.ID) {
+	seq, claimed := s.claimWatch(deploy.ID)
+	if !claimed {
 		return
 	}
 	rolloutCtx, cancelCause := context.WithCancelCause(context.WithoutCancel(ctx))
 	cancel := func() { cancelCause(nil) }
 	entry := &activeRollout{deployID: deploy.ID, revision: deploy.Revision, cancel: cancel, done: make(chan struct{})}
+	deploy.Fenced = func() bool { return fenced(rolloutCtx) }
 	s.mu.Lock()
 	s.active[deploy.AppID] = entry
 	s.mu.Unlock()
@@ -560,7 +578,7 @@ func (s *AppDeployService) watchAfter(ctx context.Context, deploy apphost.Deploy
 		defer close(entry.done)
 		defer cancel()
 		defer s.clearActive(deploy.AppID, entry)
-		defer s.keepClaim(deploy.ID, func() { cancelCause(errClaimLost) })()
+		defer s.keepClaim(deploy.ID, seq, func() { cancelCause(errClaimLost) })()
 		if before != nil && !before(rolloutCtx, &deploy) {
 			return
 		}
@@ -788,6 +806,9 @@ func (s *AppDeployService) statusAfterFailure(ctx context.Context, namespace, na
 // finish records the outcome and the app status it observed together; an
 // empty appStatus leaves the app as it is.
 func (s *AppDeployService) finish(deploy *apphost.Deploy, status, failureReason, appStatus string) {
+	if s.fencedOut(deploy) {
+		return
+	}
 	now := time.Now().UTC()
 	deploy.Status = status
 	deploy.FailureReason = failureReason
@@ -800,6 +821,9 @@ func (s *AppDeployService) finish(deploy *apphost.Deploy, status, failureReason,
 // Applies only from pending/rolling, so a late write loses instead of
 // flipping a terminal status back over.
 func (s *AppDeployService) setStatus(deploy *apphost.Deploy, status, failureReason string, finishedAt *time.Time) {
+	if s.fencedOut(deploy) {
+		return
+	}
 	deploy.Status = status
 	deploy.FailureReason = failureReason
 	deploy.FinishedAt = finishedAt
@@ -876,25 +900,33 @@ func (s *AppDeployService) SetReplicaID(id string) {
 	}
 }
 
-// claimWatch takes the deploy for this replica; false when another replica's
-// lease on it is live (or the claim cannot be made), so this one leaves it be.
-func (s *AppDeployService) claimWatch(deployID string) bool {
+// claimWatch takes the deploy for this replica and returns which of its watches now holds the
+// claim; false when another replica's lease on it is live (or the claim cannot be made), or this
+// replica is stopping, so it leaves the deploy be.
+func (s *AppDeployService) claimWatch(deployID string) (uint64, bool) {
 	if s.releasing.Load() {
-		return false
+		return 0, false
 	}
+	s.claimMu.Lock()
+	defer s.claimMu.Unlock()
 	claimed, err := s.deploys.ClaimWatch(deployID, s.owner, s.claimLease)
 	if err != nil {
 		log.Printf("deploy %s: claim its watch: %v", deployID, err)
-		return false
+		return 0, false
 	}
-	return claimed
+	if !claimed {
+		return 0, false
+	}
+	s.claimSeq++
+	s.claimHolder[deployID] = s.claimSeq
+	return s.claimSeq, true
 }
 
 // keepClaim renews the claim while the watch runs and gives it up when the
 // returned function is called. A claim that was taken over (this replica stalled
 // past its lease) ends the watch through onLost: two replicas never both drive
 // one deploy.
-func (s *AppDeployService) keepClaim(deployID string, onLost func()) func() {
+func (s *AppDeployService) keepClaim(deployID string, seq uint64, onLost func()) func() {
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
@@ -932,16 +964,18 @@ func (s *AppDeployService) keepClaim(deployID string, onLost func()) func() {
 	return func() {
 		close(stop)
 		<-done
-		s.releaseClaim(deployID)
+		s.releaseClaim(deployID, seq)
 	}
 }
 
-// releaseClaim gives the claim up. A release that fails (a fenced owner's connection is often
-// the very thing that broke) is retried in the background, so the deploy is not left held until
-// this replica restarts; a stopping replica, which cannot outlive the attempt, tries once.
-func (s *AppDeployService) releaseClaim(deployID string) {
-	err := s.deploys.ReleaseWatch(deployID, s.owner)
-	if err == nil {
+// releaseClaim gives up the claim watch seq holds. A release that fails (a fenced owner's
+// connection is often the very thing that broke) is retried in the background, so the deploy is
+// not left held until this replica restarts; a stopping replica, which cannot outlive the
+// attempt, tries once. Every attempt checks that seq still holds the claim: a claim this replica
+// took back since belongs to a newer watch and is not this one's to clear.
+func (s *AppDeployService) releaseClaim(deployID string, seq uint64) {
+	released, err := s.releaseHeld(deployID, seq)
+	if err == nil || released {
 		return
 	}
 	log.Printf("deploy %s: release its claim: %v", deployID, err)
@@ -951,12 +985,27 @@ func (s *AppDeployService) releaseClaim(deployID string) {
 	go func() {
 		for attempt := 0; attempt < releaseRetries && !s.releasing.Load(); attempt++ {
 			time.Sleep(s.claimRenew)
-			if err := s.deploys.ReleaseWatch(deployID, s.owner); err == nil {
+			if _, err := s.releaseHeld(deployID, seq); err == nil {
 				return
 			}
 		}
 		log.Printf("deploy %s: gave up releasing its claim; the lease will lapse", deployID)
 	}()
+}
+
+// releaseHeld releases the claim only while seq is the watch that holds it. Under claimMu, so a
+// claim being taken back and a stale release never interleave.
+func (s *AppDeployService) releaseHeld(deployID string, seq uint64) (bool, error) {
+	s.claimMu.Lock()
+	defer s.claimMu.Unlock()
+	if s.claimHolder[deployID] != seq {
+		return false, nil // a newer watch of this replica holds it, or it was released already
+	}
+	if err := s.deploys.ReleaseWatch(deployID, s.owner); err != nil {
+		return false, err
+	}
+	delete(s.claimHolder, deployID)
+	return true, nil
 }
 
 // releaseRetries bounds the background retries of a failed release.
