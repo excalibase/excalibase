@@ -11,6 +11,9 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
+// poolAlertSweepLockID leads the resolving of pool alerts whose replica is gone.
+const poolAlertSweepLockID int64 = 0x6168_0acb_9001_a1e7
+
 // startPoolPressureMonitor alerts when the platform database pool stays full
 // (EXC-746). Each replica watches its own pool and keeps its own alert.
 func startPoolPressureMonitor(sqlStore storage.PlatformStore, alerts *service.AlertingService) *service.PoolPressureMonitor {
@@ -25,6 +28,7 @@ func startPoolPressureMonitor(sqlStore storage.PlatformStore, alerts *service.Al
 		log.Printf("WARN: pool pressure alert is not keyed per replica: %v", err)
 	}
 	monitor.SetReplica(replica)
+	monitor.SetLeadership(service.NewLeadership(leaderLock(sqlStore, poolAlertSweepLockID)))
 	go monitor.Run(context.Background())
 	return monitor
 }

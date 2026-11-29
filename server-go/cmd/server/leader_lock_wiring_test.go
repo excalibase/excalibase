@@ -14,22 +14,39 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
-// A stub that always says "I lead" is fine for a unit test and wrong in
-// production: with two replicas every loop it guards would run twice.
-func TestNoProductionCodeUsesAnAlwaysLeaderStub(t *testing.T) {
-	root := filepath.Join("..", "..")
-	allowed := filepath.Join(root, "internal", "service", "leadership.go")
-	var offenders []string
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
+const serverGoRoot = "../.."
+
+// productionFiles parses every non-test Go file of the provisioning module.
+func productionFiles(t *testing.T) map[string]*ast.File {
+	t.Helper()
+	files := map[string]*ast.File{}
+	err := filepath.WalkDir(serverGoRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return walkErr
-		}
-		if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") || path == allowed {
-			return nil
 		}
 		file, parseErr := parser.ParseFile(token.NewFileSet(), path, nil, 0)
 		if parseErr != nil {
 			return parseErr
+		}
+		files[filepath.ToSlash(path)] = file
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) < 100 {
+		t.Fatalf("parsed %d production files: the scan is not reading the module", len(files))
+	}
+	return files
+}
+
+// A stub that always says "I lead" is fine for a unit test and wrong in
+// production: with two replicas every loop it guards would run twice.
+func TestNoProductionCodeUsesAnAlwaysLeaderStub(t *testing.T) {
+	var offenders []string
+	for path, file := range productionFiles(t) {
+		if path == "../../internal/service/leadership.go" {
+			continue
 		}
 		ast.Inspect(file, func(n ast.Node) bool {
 			if id, ok := n.(*ast.Ident); ok && id.Name == "AlwaysLeader" {
@@ -37,14 +54,59 @@ func TestNoProductionCodeUsesAnAlwaysLeaderStub(t *testing.T) {
 			}
 			return true
 		})
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
 	}
 	if len(offenders) > 0 {
 		t.Fatalf("AlwaysLeader used outside tests (every replica would lead): %v", offenders)
 	}
+}
+
+// Renaming the stub is no way round the rule above: any production type that
+// can be handed to a leader election, other than the Postgres locks and the
+// two listed here, is a lock the database does not arbitrate.
+var leaderLockImplementations = map[string]bool{
+	"../../internal/service/leadership.go:AlwaysLeader": true, // never constructed outside tests (rule above)
+	"../../cmd/server/leader_lock.go:noLeader":          true, // never leads
+}
+
+func TestNoProductionTypeImplementsALeaderLockOutsideThePostgresStore(t *testing.T) {
+	var offenders []string
+	for path, file := range productionFiles(t) {
+		if strings.HasPrefix(path, "../../internal/storage/postgres/") {
+			continue
+		}
+		for _, name := range acquireReceivers(file) {
+			if key := path + ":" + name; !leaderLockImplementations[key] {
+				offenders = append(offenders, key)
+			}
+		}
+	}
+	if len(offenders) > 0 {
+		t.Fatalf("types that implement storage.LeaderLock without the database: %v", offenders)
+	}
+}
+
+// acquireReceivers names the types with an Acquire(context.Context) method that
+// answers a lease, a bool and an error: the shape of storage.LeaderLock.
+func acquireReceivers(file *ast.File) []string {
+	var names []string
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv == nil || fn.Name.Name != "Acquire" || fn.Type.Results == nil || len(fn.Type.Results.List) != 3 {
+			continue
+		}
+		names = append(names, receiverName(fn.Recv.List[0].Type))
+	}
+	return names
+}
+
+func receiverName(expr ast.Expr) string {
+	switch typed := expr.(type) {
+	case *ast.StarExpr:
+		return receiverName(typed.X)
+	case *ast.Ident:
+		return typed.Name
+	}
+	return "?"
 }
 
 type leaderStore struct {
@@ -104,19 +166,8 @@ type advisoryKey struct{ name, literal string }
 // advisoryKeyDeclarations lists every `...LockID` constant with a literal value in non-test files.
 func advisoryKeyDeclarations(t *testing.T) []advisoryKey {
 	t.Helper()
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
 	var keys []advisoryKey
-	for _, path := range files {
-		if strings.HasSuffix(path, "_test.go") {
-			continue
-		}
-		file, parseErr := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-		if parseErr != nil {
-			t.Fatal(parseErr)
-		}
+	for _, file := range productionFiles(t) {
 		ast.Inspect(file, func(n ast.Node) bool {
 			if key, ok := advisoryKeyOf(n); ok {
 				keys = append(keys, key)

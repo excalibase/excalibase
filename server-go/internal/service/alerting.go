@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -236,6 +237,53 @@ func (s *AlertingService) resolve(alert domain.Alert) {
 		}
 	}
 	s.saveHistory()
+}
+
+// Refresh stamps the open alert for a project and metric as seen at the given
+// time, so a reader can tell an alert whose raiser is still watching from one
+// whose raiser is gone.
+func (s *AlertingService) Refresh(projectID, metric string, at time.Time) {
+	open := findAlert(s.GetActiveAlertsForProject(projectID), metric)
+	if open == nil {
+		return
+	}
+	alert := *open
+	alert.Timestamp = &domain.FlexTime{Time: at}
+	if s.store != nil {
+		s.save(alert)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.active {
+		if s.active[i].ID == alert.ID {
+			s.active[i].Timestamp = alert.Timestamp
+		}
+	}
+	for i := range s.history {
+		if s.history[i].ID == alert.ID {
+			s.history[i].Timestamp = alert.Timestamp
+		}
+	}
+	s.saveHistory()
+}
+
+// ResolveStale resolves the open platform alerts whose metric starts with
+// prefix and whose last stamp is before the cutoff, and returns them.
+func (s *AlertingService) ResolveStale(prefix string, before time.Time) []domain.Alert {
+	var resolved []domain.Alert
+	for _, alert := range s.GetActiveAlerts() {
+		if alert.ProjectID != "" || alert.Resolved || !strings.HasPrefix(alert.Metric, prefix) {
+			continue
+		}
+		if alert.Timestamp == nil || !alert.Timestamp.Time.Before(before) {
+			continue
+		}
+		s.resolve(alert)
+		alert.Resolved = true
+		resolved = append(resolved, alert)
+	}
+	return resolved
 }
 
 func (s *AlertingService) save(alert domain.Alert) {

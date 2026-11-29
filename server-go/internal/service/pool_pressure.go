@@ -18,6 +18,9 @@ const (
 	poolFullFor = 5 * time.Minute
 	// poolSampleEvery is how often the pool is read.
 	poolSampleEvery = 30 * time.Second
+	// poolStaleAfter is how long an alert may go unstamped before its replica
+	// counts as gone. It is longer than a sample that waits on a full pool.
+	poolStaleAfter = 10 * time.Minute
 )
 
 // PoolPressureMonitor raises a platform alert when the platform database pool
@@ -29,6 +32,7 @@ type PoolPressureMonitor struct {
 	now      func() time.Time
 	notifier poolAlertNotifier
 	metric   string
+	leader   *Leadership
 
 	mu    sync.Mutex
 	since time.Time // when the pool was last seen reaching the ceiling; zero when below it
@@ -53,6 +57,10 @@ func (m *PoolPressureMonitor) SetReplica(replica string) {
 		m.metric = poolMetric + "/" + replica
 	}
 }
+
+// SetLeadership lets the leading replica resolve the alerts of replicas that
+// have gone away, which nothing else would ever resolve.
+func (m *PoolPressureMonitor) SetLeadership(leader *Leadership) { m.leader = leader }
 
 // SetNotifier sends every raised or resolved alert on; without one it is only recorded.
 func (m *PoolPressureMonitor) SetNotifier(notifier poolAlertNotifier) { m.notifier = notifier }
@@ -83,8 +91,29 @@ func (m *PoolPressureMonitor) Sample(ctx context.Context) {
 			Value: &percent, Timestamp: &domain.FlexTime{Time: now},
 		}
 	})
+	if breached && change.Raised == nil {
+		m.alerts.Refresh("", m.metric, now)
+	}
 	if m.notifier != nil && (change.Raised != nil || change.Resolved != nil) {
 		m.notifier.Notify(ctx, change)
+	}
+}
+
+// SweepStale resolves, on the leading replica, every pool alert whose replica
+// stopped sampling: pods often restart right after exhausting the pool, and the
+// alert before alerts were keyed per replica has no owner at all.
+func (m *PoolPressureMonitor) SweepStale(ctx context.Context) {
+	if m.leader == nil {
+		return
+	}
+	leading, err := m.leader.IsLeader(ctx)
+	if err != nil || !leading {
+		return
+	}
+	for _, alert := range m.alerts.ResolveStale(poolMetric, m.now().Add(-poolStaleAfter)) {
+		if m.notifier != nil {
+			m.notifier.Notify(ctx, AlertChange{Resolved: &alert})
+		}
 	}
 }
 
@@ -103,6 +132,7 @@ func (m *PoolPressureMonitor) Run(ctx context.Context) {
 				go func() {
 					defer m.busy.Store(false)
 					m.Sample(ctx)
+					m.SweepStale(ctx)
 				}()
 			}
 		}

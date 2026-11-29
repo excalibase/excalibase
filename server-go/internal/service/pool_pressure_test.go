@@ -141,3 +141,86 @@ func TestPoolPressure_AReplicaDoesNotResolveAnotherReplicasAlert(t *testing.T) {
 		t.Fatalf("%d pool alerts open after the healthy replica sampled, want the pinned one's 1", open)
 	}
 }
+
+// A pod that raised the alert is gone (pods often restart right after the pool
+// is exhausted), so nothing would ever resolve its replica-keyed alert. The
+// leading replica does, once the pod has not sampled for a while.
+func TestPoolPressure_TheLeaderResolvesTheAlertOfAReplicaThatIsGone(t *testing.T) {
+	for _, replica := range []string{"pod-gone", ""} { // "" is the key before alerts were per replica
+		alerts := NewAlertingService(t.TempDir())
+		clock := &poolClock{at: time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)}
+		full, idle := 20, 0
+		gone := NewPoolPressureMonitor(func() sql.DBStats { return sql.DBStats{MaxOpenConnections: 20, InUse: full} }, alerts, clock.now)
+		gone.SetReplica(replica)
+		gone.Sample(context.Background())
+		clock.at = clock.at.Add(poolFullFor)
+		gone.Sample(context.Background())
+		if openPoolAlerts(alerts) == 0 && replica == "" {
+			// openPoolAlerts matches the legacy key only
+			t.Fatal("setup: no alert raised")
+		}
+
+		leader := NewPoolPressureMonitor(func() sql.DBStats { return sql.DBStats{MaxOpenConnections: 20, InUse: idle} }, alerts, clock.now)
+		leader.SetReplica("pod-leader")
+		leader.SetLeadership(NewLeadership(AlwaysLeader{}))
+		notifier := &recordingNotifier{}
+		leader.SetNotifier(notifier)
+
+		leader.SweepStale(context.Background())
+		if poolAlertsOpen(alerts) != 1 {
+			t.Fatalf("replica %q: a replica that sampled a moment ago lost its alert", replica)
+		}
+		clock.at = clock.at.Add(poolStaleAfter + time.Second)
+		leader.SweepStale(context.Background())
+		if poolAlertsOpen(alerts) != 0 || notifier.resolved != 1 {
+			t.Fatalf("replica %q: open=%d resolved=%d, want the vanished replica's alert resolved", replica, poolAlertsOpen(alerts), notifier.resolved)
+		}
+	}
+}
+
+func TestPoolPressure_AReplicaStillSamplingKeepsItsAlertPastTheStaleAge(t *testing.T) {
+	alerts := NewAlertingService(t.TempDir())
+	clock := &poolClock{at: time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)}
+	full := 20
+	live := NewPoolPressureMonitor(func() sql.DBStats { return sql.DBStats{MaxOpenConnections: 20, InUse: full} }, alerts, clock.now)
+	live.SetReplica("pod-live")
+	live.SetLeadership(NewLeadership(AlwaysLeader{}))
+	live.Sample(context.Background())
+	for elapsed := time.Duration(0); elapsed <= poolStaleAfter+poolFullFor; elapsed += poolSampleEvery {
+		clock.at = clock.at.Add(poolSampleEvery)
+		live.Sample(context.Background())
+		live.SweepStale(context.Background())
+	}
+	if poolAlertsOpen(alerts) != 1 {
+		t.Fatalf("%d alerts open, want the live replica's alert kept", poolAlertsOpen(alerts))
+	}
+}
+
+func TestPoolPressure_OnlyTheLeaderSweeps(t *testing.T) {
+	alerts := NewAlertingService(t.TempDir())
+	clock := &poolClock{at: time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)}
+	full := 20
+	gone := NewPoolPressureMonitor(func() sql.DBStats { return sql.DBStats{MaxOpenConnections: 20, InUse: full} }, alerts, clock.now)
+	gone.SetReplica("pod-gone")
+	gone.Sample(context.Background())
+	clock.at = clock.at.Add(poolFullFor)
+	gone.Sample(context.Background())
+
+	clock.at = clock.at.Add(poolStaleAfter + time.Second)
+	follower := NewPoolPressureMonitor(func() sql.DBStats { return sql.DBStats{MaxOpenConnections: 20} }, alerts, clock.now)
+	follower.SetLeadership(NewLeadership(&refusingLock{}))
+	follower.SweepStale(context.Background())
+	if poolAlertsOpen(alerts) != 1 {
+		t.Fatal("a follower resolved an alert")
+	}
+}
+
+func poolAlertsOpen(alerts *AlertingService) int {
+	open := 0
+	for _, alert := range alerts.GetActiveAlerts() {
+		if !alert.Resolved && strings.HasPrefix(alert.Metric, poolMetric) {
+			open++
+		}
+	}
+	return open
+}

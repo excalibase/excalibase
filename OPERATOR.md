@@ -729,6 +729,16 @@ fails the restore (`recovery ended before targetTime was reached`).
 Multi-replica platforms only fire scheduled backups from the lease
 holder (Postgres `pg_try_advisory_lock`).
 
+Every background loop (sweeps, schedulers, renewals, the server-sites
+reconcile) elects its leader the same way in every `DEPLOYMENT_MODE`, over one
+shared database session per replica, so a self-hosted install on two replicas
+(or a rolling update that overlaps two) runs each loop once. The platform
+database must be reached directly or through a session-mode pooler: a
+transaction-mode pooler would silently drop the locks. The function cold-start
+replay (`EXCALIBASE_FN_REPLAY_ENABLED`) is the one loop that runs on every
+replica: it is idempotent (it redeploys the stored functions) and spaced per
+project, so two replicas replaying the same restart cost one extra deploy.
+
 ### Platform database pool sizing
 
 Every control-plane replica opens one pool against the platform database,
