@@ -76,6 +76,8 @@ func table(deps Deps) map[string][]Dependency {
 		"EXCALIBASE_FN_REPLAY_ENABLED": {
 			{Name: "function runtime", Wired: deps.FunctionRuntime},
 		},
+		// Only decides whether the store migrates the schema or verifies it at open; nothing to wire.
+		"MIGRATIONS_AT_BOOT": {},
 		// Checks the request path makes for itself — nothing to wire.
 		"JWT_REQUIRE_AUD": {},
 		// Client and daemon settings, not subsystems.
