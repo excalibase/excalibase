@@ -42,7 +42,7 @@ export function settleReply(
 ): void {
   if (typeof msg.reqId !== "number") return;
   const request = pending.get(msg.reqId);
-  if (!request || request.worker !== sender) return;
+  if (request?.worker !== sender) return;
   pending.delete(msg.reqId);
   clearTimeout(request.timeout);
   counters.invocationsTotal++;
