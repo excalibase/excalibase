@@ -49,6 +49,29 @@ describe('Studio API client', () => {
     expect(localStorage.getItem('auth_user')).toBeNull();
   });
 
+  // EXC-14: a wrong second-step code after a provider sign-in answers 401 on /oauth/complete;
+  // sending the person to /login would throw away the interim cookie and the page they are typing on.
+  test.each(['/login', '/setup', '/oauth/complete'])('a 401 on %s does not send the person to /login', async (page) => {
+    const real = window.location;
+    const fake = { pathname: page, href: page };
+    Object.defineProperty(window, 'location', { value: fake, writable: true, configurable: true });
+    try {
+      const { api } = await import('./client');
+      await api
+        .post('/auth/login/mfa', '', {
+          adapter: async (config) =>
+            Promise.reject(Object.assign(new Error('401'), {
+              config,
+              response: { data: 'nope', status: 401, statusText: '', headers: {}, config },
+            })),
+        })
+        .catch(() => undefined);
+      expect(fake.href).toBe(page);
+    } finally {
+      Object.defineProperty(window, 'location', { value: real, writable: true, configurable: true });
+    }
+  });
+
   test('a token left in storage by an older Studio is purged on load', async () => {
     localStorage.setItem('auth_token', 'stale-token');
     await import('../stores/auth-store');

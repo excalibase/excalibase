@@ -46,6 +46,11 @@ describe('AccountPage', () => {
     expect(screen.getByText('dev')).toBeInTheDocument();
   });
 
+  test('links to the account security page, where two-step sign-in is set up', async () => {
+    renderPage();
+    expect(await screen.findByRole('link', { name: /account security/i })).toHaveAttribute('href', '/account/security');
+  });
+
   test('a verified address offers no verification mail', async () => {
     renderPage();
     expect(await screen.findByText('Verified')).toBeInTheDocument();

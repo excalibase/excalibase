@@ -48,6 +48,7 @@ var publicRows = []Row{
 
 	{Methods: post, Pattern: "/api/auth/register", Trust: trustNone, Auth: AuthPublic, Note: "rate-limited per IP; invite-only mode gates it in the handler"},
 	{Methods: post, Pattern: "/api/auth/login", Trust: trustNone, Auth: AuthPublic},
+	{Methods: post, Pattern: "/api/auth/login/mfa", Trust: trustNone, Auth: AuthPublic, Note: "second sign-in step (EXC-14): the single-use interim token from the password or provider step plus a code; rate-limited per IP, per interim token and per account"},
 	{Methods: get, Pattern: "/api/auth/oauth/providers", Auth: AuthPublic, Discloses: NoSecret, Note: "Studio shows a sign-in button per configured provider"},
 	{Methods: get, Pattern: "/api/auth/oauth/{provider}/start", Auth: AuthPublic, Discloses: NoSecret, Note: "someone signing in has no session yet; rate-limited per IP"},
 	{Methods: get, Pattern: "/api/auth/oauth/{provider}/callback", Auth: AuthPublic, Discloses: NoSecret, Note: "the browser-bound state and the PKCE-verified code are the credential; rate-limited per IP"},
@@ -88,8 +89,13 @@ var platformRows = []Row{
 	{Methods: get, Pattern: "/api/auth/users/", Auth: AuthSession, Permission: permManageUsers, Owner: OwnerPlatformRole, Discloses: NoSecret},
 	{Methods: post, Pattern: "/api/auth/users/", Trust: trustNone, Auth: AuthSession, Permission: permManageUsers, Owner: OwnerPlatformRole, Unrestricted: true},
 	{Methods: del, Pattern: "/api/auth/users/{userId}", Trust: trustNone, Auth: AuthSession, Permission: permManageUsers, Owner: OwnerPlatformRole, Unrestricted: true},
+	{Methods: post, Pattern: "/api/auth/users/{userId}/mfa/reset", Trust: trustNone, Auth: AuthSession, Permission: permManageUsers, Owner: OwnerPlatformRole, Unrestricted: true, Note: "an admin clears another account's two-step sign-in (EXC-14); never the admin's own; audited"},
 	{Methods: post, Pattern: "/api/auth/users/{userId}/verify-email", Trust: trustNone, Auth: AuthSession, Permission: permManageUsers, Owner: OwnerPlatformRole, Unrestricted: true, Note: "an admin vouches for an address when no mail can be sent; audited"},
 
+	{Methods: get, Pattern: "/api/auth/mfa/", Auth: AuthSession, Owner: OwnerNone, Unrestricted: true, Discloses: NoSecret, Note: "whether the caller's own account has two-step sign-in on (EXC-14); a signed-in session only, an API token is refused"},
+	{Methods: post, Pattern: "/api/auth/mfa/enroll", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Unrestricted: true, Note: "starts the caller's own two-step set-up and shows the secret once; a signed-in session only, an API token is refused"},
+	{Methods: post, Pattern: "/api/auth/mfa/enroll/confirm", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Unrestricted: true, Note: "the first code turns it on and shows the recovery codes once; a signed-in session only"},
+	{Methods: post, Pattern: "/api/auth/mfa/disable", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Unrestricted: true, Note: "needs a current code or a recovery code; locks after repeated failures; audited; a signed-in session only"},
 	{Methods: get, Pattern: "/api/auth/tokens/", Auth: AuthSession, Owner: OwnerTokenSubject, Discloses: NoSecret, Note: "lists only the caller's own personal access tokens; sessions and service tokens never appear"},
 	{Methods: post, Pattern: "/api/auth/tokens/", Trust: trustNone, Bootstrap: true, Auth: AuthSession, Owner: OwnerTokenSubject, Note: "a narrowed PAT may only mint a subset of its own scopes; 20 mints per user per hour; audited"},
 	{Methods: del, Pattern: "/api/auth/tokens/{tokenHash}", Trust: trustNone, Bootstrap: true, Auth: AuthSession, Owner: OwnerTokenSubject},

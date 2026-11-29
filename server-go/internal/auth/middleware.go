@@ -303,3 +303,17 @@ func RequirePermission(perm Permission) func(http.Handler) http.Handler {
 		})
 	}
 }
+
+// RequireSessionCredential accepts only the session Studio signs in with. A
+// personal access token or service token never passes a second step, so it
+// must not be able to change what the second step protects (EXC-14).
+func RequireSessionCredential(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token := GetToken(r.Context())
+		if token == nil || !scopeSet(token.Scopes)[ScopeSession] {
+			writeForbidden(w, "this route requires a signed-in session")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}

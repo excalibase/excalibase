@@ -26,7 +26,7 @@ api.interceptors.response.use(
       clearVisits();
       // /setup signs a sealed vault's admin in itself (EXC-579); /login would
       // bounce straight back there while the vault is sealed.
-      const signsInItself = ['/login', '/setup'].includes(globalThis.location.pathname);
+      const signsInItself = ['/login', '/setup', '/oauth/complete'].includes(globalThis.location.pathname);
       if (!signsInItself) {
         globalThis.location.href = '/login';
       }

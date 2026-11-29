@@ -88,6 +88,7 @@ type oauthHarness struct {
 	identities *memIdentities
 	orgs       *inviteOrgStore
 	links      *fakeVerificationStore
+	oauth      *StudioOAuthHandler
 }
 
 func newOAuthHarness(t *testing.T, inviteOnly bool) *oauthHarness {
@@ -104,6 +105,7 @@ func newOAuthHarness(t *testing.T, inviteOnly bool) *oauthHarness {
 	authHandler.SetEmailVerifier(NewEmailVerifier(h.links, &recordingSender{}, testStudioURL, ""))
 	h.auth = authHandler
 	oauth := NewStudioOAuthHandler(h.signIn, authHandler, h.identities, testStudioURL)
+	h.oauth = oauth
 	r := chi.NewRouter()
 	r.Route("/api/auth/oauth", func(r chi.Router) { oauth.Routes(r) })
 	r.Post("/api/auth/login", authHandler.Login)

@@ -22,6 +22,11 @@ var orgScopedPrefix = "/api/orgs/{orgId}"
 var notOrgScoped = map[string]string{
 	"POST /api/credits/terms":                          "the caller's own acceptance of the credit terms; no org, and a suspended account is refused on every request",
 	"POST /api/auth/login":                             "no org in the request; a suspended account is refused at login",
+	"POST /api/auth/login/mfa":                         "second sign-in step; no org, and a suspended account is refused when the session would open",
+	"POST /api/auth/mfa/enroll":                        "the caller's own two-step set-up; no org",
+	"POST /api/auth/mfa/enroll/confirm":                "the caller's own two-step set-up; no org",
+	"POST /api/auth/mfa/disable":                       "the caller's own two-step set-up; no org",
+	"POST /api/auth/users/{userId}/mfa/reset":          "platform admin only; names an account, no org",
 	"POST /api/auth/logout":                            "ends the caller's own session",
 	"POST /api/auth/register":                          "creates an account, no org",
 	"POST /api/auth/tokens/":                           "the caller's own credential; a suspended account is refused on every request",
