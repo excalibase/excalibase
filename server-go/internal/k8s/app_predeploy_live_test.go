@@ -120,8 +120,11 @@ func checkUnhealthyDeployRollsBack(t *testing.T, g *gvisorCluster, namespace str
 		t.Errorf("the previous deploy must keep serving while the new one fails, available %d", available)
 	}
 
-	if err := g.client.RollBackAppWorkload(ctx, namespace, "dep-bad", goodWorkload, 4*time.Minute); err != nil {
+	if err := g.client.RollBackAppWorkload(ctx, namespace, "dep-bad", goodWorkload); err != nil {
 		t.Fatalf("rollback: %v", err)
+	}
+	if err := g.client.WaitForAppRollout(ctx, namespace, name, "dep-good", 4*time.Minute); err != nil {
+		t.Fatalf("the previous deploy must be ready again: %v", err)
 	}
 	dep, err := g.clientset.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
 	if err != nil || dep.Annotations[appDeployAnnotation] != "dep-good" || len(dep.Spec.Template.Spec.Containers[0].Args) != 0 {

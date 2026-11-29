@@ -175,8 +175,9 @@ func (r *Runtime) DeployLogTail(ctx context.Context, namespace, appID, _, deploy
 // RollBackAppWorkload removes the containers of the failed deploy and makes the
 // previous one the app's again. Its containers that still run are not touched;
 // an app with a disk, whose old containers were stopped to start the new,
-// starts them again from the rendered workload.
-func (r *Runtime) RollBackAppWorkload(ctx context.Context, namespace, failedDeployID string, restore *k8s.AppWorkload, timeout time.Duration) error {
+// starts them again from the rendered workload. The restored deploy is left
+// rolling out, and the caller waits for it with WaitForAppRollout, outside any lease.
+func (r *Runtime) RollBackAppWorkload(ctx context.Context, namespace, failedDeployID string, restore *k8s.AppWorkload) error {
 	project, err := r.opts.Projects.ProjectOf(namespace)
 	if err != nil {
 		return err
@@ -201,10 +202,7 @@ func (r *Runtime) RollBackAppWorkload(ctx context.Context, namespace, failedDepl
 		}
 		return r.clearPending(project, failedDeployID, &spec)
 	}
-	if err := r.ApplyAppWorkload(ctx, namespace, restore); err != nil {
-		return err
-	}
-	return r.WaitForAppRollout(ctx, namespace, k8s.AppObjectName(spec.AppName), spec.DeployID, timeout)
+	return r.ApplyAppWorkload(ctx, namespace, restore)
 }
 
 // stillServing is true when every container of the deploy is still up.
@@ -215,7 +213,8 @@ func (r *Runtime) stillServing(ctx context.Context, spec containerSpec) bool {
 
 // clearPending ends the rollout of the failed deploy in the app's record. When
 // restored is the deploy that keeps serving, the record goes back to its name,
-// port and host, so the edge and a resume do not follow the failed deploy.
+// port and host, so the edge and a resume do not follow the failed deploy, and
+// that deploy is the one now rolling out, for WaitForAppRollout to settle.
 func (r *Runtime) clearPending(project, failedDeployID string, restored *containerSpec) error {
 	records, err := r.projectRecords(project)
 	if err != nil {
@@ -249,6 +248,7 @@ func settleRecord(failedDeployID string, restored *containerSpec, host string) f
 		rec.Pending = nil
 		if restored != nil {
 			rec.Deploy, rec.AppName, rec.Port, rec.Host = restored.DeployID, restored.AppName, restored.Port, host
+			rec.Pending = &pendingDeploy{Deploy: restored.DeployID, Replicas: restored.Replicas}
 		}
 		return nil
 	}

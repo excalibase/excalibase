@@ -22,7 +22,7 @@ type AppRuntime interface {
 	DeployLogTail(ctx context.Context, namespace, appID, name, deployID string, lines int) (string, error)
 	// RollBackAppWorkload discards a deploy that did not become healthy and makes restore, the previous
 	// deploy, run again, returning once it is ready; a nil restore only discards the failed copies.
-	RollBackAppWorkload(ctx context.Context, namespace, failedDeployID string, restore *k8s.AppWorkload, timeout time.Duration) error
+	RollBackAppWorkload(ctx context.Context, namespace, failedDeployID string, restore *k8s.AppWorkload) error
 	PauseAppWorkload(ctx context.Context, namespace, appID string) error
 	ResumeAppWorkload(ctx context.Context, namespace, appID, appName string, tier domain.TierType, timeout time.Duration) error
 	PausedAppReplicas(ctx context.Context, namespace, appID, appName string) (int, error)

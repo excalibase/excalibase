@@ -103,8 +103,11 @@ func TestRealEngineADeployThatNeverGetsHealthyRollsBack(t *testing.T) {
 		t.Fatalf("the failed copy's log: %q (%v)", tail, err)
 	}
 
-	if err := rig.rt.RollBackAppWorkload(ctx, rig.db, "dep-2", rig.workload(itPlainApp("one"), "dep-1"), time.Minute); err != nil {
+	if err := rig.rt.RollBackAppWorkload(ctx, rig.db, "dep-2", rig.workload(itPlainApp("one"), "dep-1")); err != nil {
 		t.Fatal(err)
+	}
+	if err := rig.rt.WaitForAppRollout(ctx, rig.db, k8s.AppObjectName("web"), "dep-1", time.Minute); err != nil {
+		t.Fatalf("the restored deploy must settle: %v", err)
 	}
 	if left := rig.containersOf("dep-2"); len(left) != 0 {
 		t.Fatalf("the failed deploy's containers were left: %d", len(left))

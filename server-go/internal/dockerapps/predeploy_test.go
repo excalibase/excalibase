@@ -181,10 +181,11 @@ func TestRollBackKeepsTheServingCopiesAndRemovesTheFailedOnes(t *testing.T) {
 	h.deploy(app, "dep-2") // applied beside dep-1, never healthy
 	h.engine.calls = nil
 
-	err := h.rt.RollBackAppWorkload(context.Background(), testDB, "dep-2", restoreOf(t, app, "dep-1"), time.Second)
+	err := h.rt.RollBackAppWorkload(context.Background(), testDB, "dep-2", restoreOf(t, app, "dep-1"))
 	if err != nil {
 		t.Fatalf("RollBackAppWorkload: %v", err)
 	}
+	h.waitRestored(app, "dep-1")
 	if got := idsOf(h.engine, "app-01", "dep-2"); len(got) != 0 {
 		t.Errorf("the failed deploy's containers must be gone, found %v", got)
 	}
@@ -221,9 +222,10 @@ func TestRollBackRestoresAnAppWithADiskWhoseCopiesWereStopped(t *testing.T) {
 		t.Fatalf("test setup: dep-1 should have been recreated away, found %v", got)
 	}
 
-	if err := h.rt.RollBackAppWorkload(context.Background(), testDB, "dep-2", restoreOf(t, app, "dep-1"), time.Second); err != nil {
+	if err := h.rt.RollBackAppWorkload(context.Background(), testDB, "dep-2", restoreOf(t, app, "dep-1")); err != nil {
 		t.Fatalf("RollBackAppWorkload: %v", err)
 	}
+	h.waitRestored(app, "dep-1")
 	if got := idsOf(h.engine, "app-01", "dep-2"); len(got) != 0 {
 		t.Errorf("failed copies left: %v", got)
 	}
@@ -240,7 +242,7 @@ func TestRollBackRestoresAnAppWithADiskWhoseCopiesWereStopped(t *testing.T) {
 func TestRollBackWithNothingToRestoreOnlyRemovesTheFailedCopies(t *testing.T) {
 	h := newHarness(t, nil)
 	h.deploy(freeApp(), "dep-1")
-	if err := h.rt.RollBackAppWorkload(context.Background(), testDB, "dep-1", nil, time.Second); err != nil {
+	if err := h.rt.RollBackAppWorkload(context.Background(), testDB, "dep-1", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := idsOf(h.engine, "app-01", "dep-1"); len(got) != 0 {
@@ -282,7 +284,7 @@ func TestRollBackPutsTheRecordBackOnThePreviousPort(t *testing.T) {
 	failed.Port = 9080
 	h.deploy(failed, "dep-2") // listens on 9080 and never gets healthy
 
-	if err := h.rt.RollBackAppWorkload(context.Background(), testDB, "dep-2", restoreOf(t, app, "dep-1"), time.Second); err != nil {
+	if err := h.rt.RollBackAppWorkload(context.Background(), testDB, "dep-2", restoreOf(t, app, "dep-1")); err != nil {
 		t.Fatalf("RollBackAppWorkload: %v", err)
 	}
 	record, err := h.rt.loadRecord(testProject, "app-01")
@@ -306,7 +308,7 @@ func TestRollBackPutsTheRecordBackOnThePreviousName(t *testing.T) {
 		t.Fatalf("test setup: the pending deploy should carry its name, got %q", before.AppName)
 	}
 
-	if err := h.rt.RollBackAppWorkload(context.Background(), testDB, "dep-2", restoreOf(t, app, "dep-1"), time.Second); err != nil {
+	if err := h.rt.RollBackAppWorkload(context.Background(), testDB, "dep-2", restoreOf(t, app, "dep-1")); err != nil {
 		t.Fatalf("RollBackAppWorkload: %v", err)
 	}
 	record, _ := h.rt.loadRecord(testProject, "app-01")
@@ -384,5 +386,13 @@ func TestRunPreDeployMountsNothingEvenWhenTheWorkloadCarriesTheDisk(t *testing.T
 	}
 	if len(mounted) != 0 {
 		t.Errorf("the one-off container must mount no volume, the disk and the probe's are the serving copy's: %v", mounted)
+	}
+}
+
+// waitRestored is the wait the service makes once it has let go of the app's lease.
+func (h *harness) waitRestored(app *apphost.App, deployID string) {
+	h.t.Helper()
+	if err := h.rt.WaitForAppRollout(context.Background(), testDB, k8s.AppObjectName(app.Name), deployID, time.Second); err != nil {
+		h.t.Fatalf("the restored deploy must settle: %v", err)
 	}
 }

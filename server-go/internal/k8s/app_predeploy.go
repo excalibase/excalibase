@@ -375,17 +375,15 @@ func (c *Client) podLogText(ctx context.Context, namespace string, pod *corev1.P
 }
 
 // RollBackAppWorkload puts the previous deploy's workload back where a failed
-// one was applied, and waits for it. With nothing to restore it stops the failed
+// one was applied. It does not wait for it: the caller waits with WaitForAppRollout,
+// outside any lease it held to switch. With nothing to restore it stops the failed
 // deploy's copies instead, so a first deploy that never became healthy does not
 // keep crash-looping; the deployment stays, and the log is already in the report.
-func (c *Client) RollBackAppWorkload(ctx context.Context, namespace, failedDeployID string, restore *AppWorkload, timeout time.Duration) error {
+func (c *Client) RollBackAppWorkload(ctx context.Context, namespace, failedDeployID string, restore *AppWorkload) error {
 	if restore == nil {
 		return c.stopDeployCopies(ctx, namespace, failedDeployID)
 	}
-	if err := c.ApplyAppWorkload(ctx, namespace, restore); err != nil {
-		return err
-	}
-	return c.waitForApp(ctx, namespace, restore.Deployment.Name, restore.Deployment.Annotations[appDeployAnnotation], timeout)
+	return c.ApplyAppWorkload(ctx, namespace, restore)
 }
 
 // stopDeployCopies scales to zero the deployments that still run the given deploy.

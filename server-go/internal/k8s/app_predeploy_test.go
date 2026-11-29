@@ -327,7 +327,7 @@ func TestDeployLogTail_ReadsOnlyThePodsOfTheNewRevision(t *testing.T) {
 	}
 }
 
-func TestRollBackAppWorkload_ReappliesThePreviousWorkloadAndWaitsForIt(t *testing.T) {
+func TestRollBackAppWorkload_ReappliesThePreviousWorkloadAndLeavesTheWaitToTheCaller(t *testing.T) {
 	c := newFakeClient()
 	converge(t, c, "app-web")
 	previous := mustRender(t, minimalApp(), newResolver())
@@ -341,7 +341,7 @@ func TestRollBackAppWorkload_ReappliesThePreviousWorkloadAndWaitsForIt(t *testin
 	if err := c.ApplyAppWorkload(context.Background(), testNamespace, failed); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.RollBackAppWorkload(context.Background(), testNamespace, "failed", previous, time.Second); err != nil {
+	if err := c.RollBackAppWorkload(context.Background(), testNamespace, "failed", previous); err != nil {
 		t.Fatalf("RollBackAppWorkload: %v", err)
 	}
 	dep, _ := c.clientset.AppsV1().Deployments(testNamespace).Get(context.Background(), "app-web", metav1.GetOptions{})
@@ -352,7 +352,7 @@ func TestRollBackAppWorkload_ReappliesThePreviousWorkloadAndWaitsForIt(t *testin
 
 func TestRollBackAppWorkload_WithNothingToRestoreDoesNothing(t *testing.T) {
 	c := newFakeClient()
-	if err := c.RollBackAppWorkload(context.Background(), testNamespace, "failed", nil, time.Second); err != nil {
+	if err := c.RollBackAppWorkload(context.Background(), testNamespace, "failed", nil); err != nil {
 		t.Fatalf("no previous deploy is not an error: %v", err)
 	}
 }
@@ -396,7 +396,7 @@ func TestRollBackAppWorkload_WithNothingToRestoreStopsTheFailedCopies(t *testing
 	if err := c.ApplyAppWorkload(context.Background(), testNamespace, failed); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.RollBackAppWorkload(context.Background(), testNamespace, "failed", nil, time.Second); err != nil {
+	if err := c.RollBackAppWorkload(context.Background(), testNamespace, "failed", nil); err != nil {
 		t.Fatalf("no previous deploy is not an error: %v", err)
 	}
 	dep, _ := c.clientset.AppsV1().Deployments(testNamespace).Get(context.Background(), "app-web", metav1.GetOptions{})
@@ -413,7 +413,7 @@ func TestRollBackAppWorkload_WithNothingToRestoreLeavesAnotherDeploysCopiesAlone
 	if err := c.ApplyAppWorkload(context.Background(), testNamespace, other); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.RollBackAppWorkload(context.Background(), testNamespace, "failed", nil, time.Second); err != nil {
+	if err := c.RollBackAppWorkload(context.Background(), testNamespace, "failed", nil); err != nil {
 		t.Fatal(err)
 	}
 	dep, _ := c.clientset.AppsV1().Deployments(testNamespace).Get(context.Background(), "app-web", metav1.GetOptions{})

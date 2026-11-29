@@ -231,8 +231,8 @@ func TestResume_ADeployWhoseSwitchWasNeverRecordedIsRolledBackNotWatched(t *test
 		t.Fatal(err)
 	}
 	failed := waitForDeployStatus(t, deploys, deploy.ID, apphost.DeployStatusFailed)
-	if callIndex(kube.Calls, "WaitForAppRollout:") >= 0 {
-		t.Errorf("nothing proves the copies were applied, there is nothing to wait for: %v", kube.Calls)
+	if len(kube.RollBacks) != 1 {
+		t.Errorf("nothing proves the copies were applied, so the previous deploy is put back: %v", kube.RollBacks)
 	}
 	if !strings.Contains(failed.FailureReason, "interrupted") {
 		t.Errorf("reason %q", failed.FailureReason)
@@ -251,5 +251,91 @@ func TestPreDeploy_TheReportSaysRolloutOnlyOnceTheSwitchHappened(t *testing.T) {
 	waitForDeployStatus(t, deploys, returned.ID, apphost.DeployStatusSucceeded)
 	if stageAtApply != apphost.StagePreDeploy {
 		t.Errorf("stage %q while the workload was being applied: until the switch is recorded the deploy has not reached the rollout", stageAtApply)
+	}
+}
+
+func TestRolloutFailure_APauseDuringTheRestoreWaitIsNotRefusedAndTheAppEndsStopped(t *testing.T) {
+	app := sampleDeployApp()
+	svc, deploys, kube := newDeployTestService(t, app)
+	svc.lifecycleLeaseWait = 0
+	seedServingDeploy(t, deploys, app, "ghcr.io/acme/storefront:1.4.1")
+	var pauseErr error
+	paused := false
+	kube.AppRolloutFunc = func(ctx context.Context, _, _, deployID string, _ time.Duration) error {
+		if deployID != "dep-prev" {
+			return fmt.Errorf("%w: boom", k8s.ErrAppRollout)
+		}
+		svc.apps.(*fakeAppStoreForDeploy).apps[app.ProjectID+"/"+app.ID].Status = apphost.StatusRunning
+		_, pauseErr = svc.PauseApp(context.Background(), app.ProjectID, app.ID)
+		paused = true
+		<-ctx.Done() // the pause cancels the rollout it found
+		return ctx.Err()
+	}
+	if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1"); err != nil {
+		t.Fatal(err)
+	}
+	if !paused {
+		t.Fatal("the restore was never waited for")
+	}
+	if pauseErr != nil {
+		t.Fatalf("the restore wait may not hold the app: the pause was refused with %v", pauseErr)
+	}
+	if got := svc.apps.(*fakeAppStoreForDeploy).apps[app.ProjectID+"/"+app.ID].Status; got != apphost.StatusStopped {
+		t.Errorf("app status %q, want stopped", got)
+	}
+}
+
+func TestResume_AtBootTheSettlementDoesNotBlockTheSweep(t *testing.T) {
+	app := appWithPreDeploy()
+	svc, deploys, _ := newDeployTestService(t, app)
+	var queued []func()
+	svc.async = func(f func()) { queued = append(queued, f) }
+	deploy := seedPreDeployRun(t, deploys, app, time.Minute)
+	svc.sweepIfLeader(context.Background(), flagLeader{leading: true})
+	if got := deploys.getByID(deploy.ID).Status; got != apphost.DeployStatusPending {
+		t.Fatalf("the settlement ran inside the sweep, status %s", got)
+	}
+	if _, watched := svc.active[app.ID]; !watched {
+		t.Error("the settlement must be registered, so a pause or a newer deploy can cancel it")
+	}
+	for _, f := range queued {
+		f()
+	}
+	waitForDeployStatus(t, deploys, deploy.ID, apphost.DeployStatusFailed)
+}
+
+func TestSettleInterrupted_ADeployAnotherReplicaJustSwitchedIsLeftAlone(t *testing.T) {
+	app := sampleDeployApp()
+	svc, deploys, kube := newDeployTestService(t, app)
+	seedServingDeploy(t, deploys, app, "ghcr.io/acme/storefront:1.4.1")
+	deploy := seedUnfinishedDeploy(t, deploys, app, apphost.DeployStatusPending)
+	zero := 0
+	run := &apphost.PreDeployRun{Status: apphost.PreDeploySucceeded, ExitCode: &zero, StartedAt: time.Now(), TimeoutSeconds: 300}
+	deploys.UpdateReport(deploy.ID, &apphost.DeployReport{Stage: apphost.StagePreDeploy, PreDeploy: run})
+	stale := deploys.getByID(deploy.ID) // what this replica read before the other one switched
+	deploys.UpdateReport(deploy.ID, &apphost.DeployReport{Stage: apphost.StageRollout, PreDeploy: run})
+	if err := deploys.UpdateStatus(deploy.ID, apphost.DeployStatusRolling, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	svc.settleInterrupted(context.Background(), stale, testDeployNamespace, "app-storefront")
+	if len(kube.RollBacks) != 0 {
+		t.Errorf("a deploy that is now rolling out is being watched elsewhere, it must not be rolled back: %v", kube.RollBacks)
+	}
+	if got := deploys.getByID(deploy.ID).Status; got != apphost.DeployStatusRolling {
+		t.Errorf("status %s, want it left rolling", got)
+	}
+}
+
+func TestPreDeploy_AFailureReasonNeverCarriesWhatTheCommandPrinted(t *testing.T) {
+	app := appWithPreDeploy()
+	svc, deploys, kube := newDeployTestService(t, app)
+	kube.PreDeployResult = k8s.PreDeployResult{ExitCode: 3, Output: "boom: password is hunter-two-two\n"}
+	returned, _ := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
+	failed := waitForDeployStatus(t, deploys, returned.ID, apphost.DeployStatusFailed)
+	if strings.Contains(failed.FailureReason, "hunter") {
+		t.Errorf("the reason is read by viewers, and the output is not: %q", failed.FailureReason)
+	}
+	if !strings.Contains(failed.FailureReason, "exit code 3") {
+		t.Errorf("the exit code must stay: %q", failed.FailureReason)
 	}
 }

@@ -131,8 +131,8 @@ type KubeClient interface {
 	RunPreDeploy(ctx context.Context, namespace string, workload *AppWorkload, timeout time.Duration) (PreDeployResult, error)
 	// DeployLogTail is the end of the log of the copies a deploy started.
 	DeployLogTail(ctx context.Context, namespace, appID, name, deployID string, lines int) (string, error)
-	// RollBackAppWorkload discards a deploy that did not become healthy and makes restore, the previous deploy, run; nil restore only discards.
-	RollBackAppWorkload(ctx context.Context, namespace, failedDeployID string, restore *AppWorkload, timeout time.Duration) error
+	// RollBackAppWorkload discards a deploy that did not become healthy and applies restore, the previous deploy, without waiting for it (WaitForAppRollout does); nil restore only discards.
+	RollBackAppWorkload(ctx context.Context, namespace, failedDeployID string, restore *AppWorkload) error
 	PauseAppWorkload(ctx context.Context, namespace, appID string) error
 	ResumeAppWorkload(ctx context.Context, namespace, appID, appName string, tier domain.TierType, timeout time.Duration) error
 	WaitForAppPodsGone(ctx context.Context, namespace, appID string, timeout time.Duration) error
