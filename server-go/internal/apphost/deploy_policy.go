@@ -108,12 +108,12 @@ func validateDeployPolicy(a *App) error {
 }
 
 // validateSeconds accepts zero (the default) or a value from min to max.
-func validateSeconds(field string, seconds int, min, max time.Duration) error {
+func validateSeconds(field string, seconds int, lower, upper time.Duration) error {
 	if seconds == 0 {
 		return nil
 	}
-	if seconds < int(min/time.Second) || seconds > int(max/time.Second) {
-		return fmt.Errorf("%s must be 0 (the default) or from %d to %d", field, int(min/time.Second), int(max/time.Second))
+	if seconds < int(lower/time.Second) || seconds > int(upper/time.Second) {
+		return fmt.Errorf("%s must be 0 (the default) or from %d to %d", field, int(lower/time.Second), int(upper/time.Second))
 	}
 	return nil
 }

@@ -29,6 +29,7 @@ import (
 const (
 	preDeployJobPrefix = "predeploy-"
 	preDeployLabel     = "excalibase.io/pre-deploy"
+	jobNameSelector    = "job-name="
 	// preDeployOutputBytes bounds what one run's log may read from the API server.
 	preDeployOutputBytes = 64 * 1024
 	preDeployOutputLines = int64(apphost.MaxPreDeployOutputLines)
@@ -295,14 +296,14 @@ func (c *Client) removePreDeploy(ctx context.Context, namespace string, job *bat
 			log.Printf("pre-deploy %s/%s: remove secret %s: %v", namespace, job.Name, secret.Name, err)
 		}
 	}
-	if err := c.waitForPodsGone(ctx, namespace, "job-name="+job.Name, preDeployCleanup); err != nil {
+	if err := c.waitForPodsGone(ctx, namespace, jobNameSelector+job.Name, preDeployCleanup); err != nil {
 		log.Printf("pre-deploy %s/%s: its pod did not go away: %v", namespace, job.Name, err)
 	}
 }
 
 // DeployLogTail reads the end of the log of the pods the Deployment's newest
 // revision started: what the new copies said before they were given up on.
-func (c *Client) DeployLogTail(ctx context.Context, namespace, _ string, name, _ string, lines int) (string, error) {
+func (c *Client) DeployLogTail(ctx context.Context, namespace, _, name, _ string, lines int) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, appLogReadTimeout)
 	defer cancel()
 	dep, err := c.clientset.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
@@ -331,13 +332,20 @@ func (c *Client) DeployLogTail(ctx context.Context, namespace, _ string, name, _
 		if err != nil {
 			return "", err
 		}
-		for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
-			if line != "" {
-				out = append(out, pod.Name+": "+line)
-			}
-		}
+		out = append(out, prefixedLines(pod.Name, text)...)
 	}
 	return strings.Join(out, "\n"), nil
+}
+
+// prefixedLines names the pod on each non-empty line of its log.
+func prefixedLines(pod, text string) []string {
+	var out []string
+	for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+		if line != "" {
+			out = append(out, pod+": "+line)
+		}
+	}
+	return out
 }
 
 // podLogText reads the end of the pod's log, from before its last restart when it restarted:

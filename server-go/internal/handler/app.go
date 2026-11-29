@@ -501,6 +501,18 @@ func applyAppUpdate(app *apphost.App, req appUpdateRequest) {
 	if req.Args != nil {
 		app.Args = emptyArgsAsNil(*req.Args)
 	}
+	applyDeployPolicyUpdate(app, req)
+	if req.Disk != nil {
+		generation := 0
+		if app.Disk != nil {
+			generation = app.Disk.Generation
+		}
+		app.Disk = callerDisk(req.Disk, generation)
+	}
+}
+
+// applyDeployPolicyUpdate copies the pre-deploy command and the two time limits, when sent.
+func applyDeployPolicyUpdate(app *apphost.App, req appUpdateRequest) {
 	if req.PreDeployCommand != nil {
 		app.PreDeployCommand = emptyArgsAsNil(*req.PreDeployCommand)
 	}
@@ -509,13 +521,6 @@ func applyAppUpdate(app *apphost.App, req appUpdateRequest) {
 	}
 	if req.DeployTimeoutSeconds != nil {
 		app.DeployTimeoutSeconds = *req.DeployTimeoutSeconds
-	}
-	if req.Disk != nil {
-		generation := 0
-		if app.Disk != nil {
-			generation = app.Disk.Generation
-		}
-		app.Disk = callerDisk(req.Disk, generation)
 	}
 }
 

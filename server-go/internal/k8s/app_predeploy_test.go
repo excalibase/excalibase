@@ -77,12 +77,17 @@ func TestRenderPreDeploy_RefusesAnAppWithoutACommand(t *testing.T) {
 	}
 }
 
-func TestPreDeployJob_IsolatedFromTheServingPodsAndTheLiveSecret(t *testing.T) {
-	workload := renderPreDeploy(t, preDeployApp())
-	job, env, pull, err := preDeployJob(testNamespace, workload, 90*time.Second)
+func builtPreDeployJob(t *testing.T) (*batchv1.Job, *corev1.Secret, *corev1.Secret) {
+	t.Helper()
+	job, env, pull, err := preDeployJob(testNamespace, renderPreDeploy(t, preDeployApp()), 90*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return job, env, pull
+}
+
+func TestPreDeployJob_RunsOnceInTimeAsAOneOffThatServesNothing(t *testing.T) {
+	job, _, _ := builtPreDeployJob(t)
 	if job.Name != "predeploy-"+testDeployID {
 		t.Errorf("job name = %q", job.Name)
 	}
@@ -100,10 +105,14 @@ func TestPreDeployJob_IsolatedFromTheServingPodsAndTheLiveSecret(t *testing.T) {
 	if container.ReadinessProbe == nil || container.ReadinessProbe.Exec == nil {
 		t.Fatal("the pod carries the app's labels, so it must never read as ready to the Service")
 	}
+}
+
+func TestPreDeployJob_ReadsItsOwnCopyOfTheSecretNotTheLiveApps(t *testing.T) {
+	job, env, pull := builtPreDeployJob(t)
 	if env == nil || env.Name != "predeploy-"+testDeployID+"-env" {
 		t.Fatalf("env secret = %+v: the one-off run needs a secret of its own, not the live app's", env)
 	}
-	for _, variable := range container.Env {
+	for _, variable := range job.Spec.Template.Spec.Containers[0].Env {
 		if variable.ValueFrom != nil && variable.ValueFrom.SecretKeyRef.Name != env.Name {
 			t.Errorf("variable %s still reads %s", variable.Name, variable.ValueFrom.SecretKeyRef.Name)
 		}
@@ -114,6 +123,11 @@ func TestPreDeployJob_IsolatedFromTheServingPodsAndTheLiveSecret(t *testing.T) {
 	if pull != nil {
 		t.Errorf("no registry credential was given, got a pull secret %v", pull.Name)
 	}
+}
+
+func TestPreDeployJob_KeepsTheSandboxAndIsLabelledWithItsDeploy(t *testing.T) {
+	job, _, _ := builtPreDeployJob(t)
+	pod := job.Spec.Template.Spec
 	if pod.AutomountServiceAccountToken == nil || *pod.AutomountServiceAccountToken || pod.RuntimeClassName == nil || *pod.RuntimeClassName != testRuntimeClass {
 		t.Error("no cluster token, and the app's sandbox runtime")
 	}

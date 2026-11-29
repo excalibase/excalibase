@@ -23,7 +23,7 @@ const preDeployResumeGrace = 2 * time.Minute
 
 // startWithPreDeploy records the deploy as waiting on its command and hands the
 // run, then the switch, to the watch: nothing runs inside the request.
-func (s *AppDeployService) startWithPreDeploy(ctx context.Context, deploy *apphost.Deploy, app, target *apphost.App,
+func (s *AppDeployService) startWithPreDeploy(ctx context.Context, deploy *apphost.Deploy, target *apphost.App,
 	render k8s.AppRenderOptions, commit func(context.Context) error, namespace, name string) (*apphost.Deploy, func(), error) {
 	oneOff, err := k8s.RenderPreDeploy(namespace, target, s.resolver, render)
 	if err != nil {
@@ -37,7 +37,7 @@ func (s *AppDeployService) startWithPreDeploy(ctx context.Context, deploy *appho
 	before := func(ctx context.Context, d *apphost.Deploy) bool {
 		return s.preDeployThenSwitch(ctx, d, oneOff, commit, namespace, name)
 	}
-	return deploy, func() { s.watchAfter(ctx, watched, namespace, app.Name, before) }, nil
+	return deploy, func() { s.watchAfter(ctx, watched, namespace, target.Name, before) }, nil
 }
 
 // preDeployThenSwitch runs the command; only when it passes does it take the

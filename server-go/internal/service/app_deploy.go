@@ -453,7 +453,7 @@ func (s *AppDeployService) apply(ctx context.Context, app *apphost.App, planned 
 		return s.commitWorkload(ctx, app, target, workload, render, namespace)
 	}
 	if len(cfg.PreDeployCommand) > 0 && cfg.Replicas > 0 {
-		return s.startWithPreDeploy(ctx, deploy, app, target, render, commit, namespace, name)
+		return s.startWithPreDeploy(ctx, deploy, target, render, commit, namespace, name)
 	}
 	if err := commit(ctx); err != nil {
 		s.fail(ctx, deploy, err, namespace, name)
