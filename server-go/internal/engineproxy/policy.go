@@ -146,6 +146,10 @@ func (p Policy) CheckCreate(name string, body []byte) error {
 	var create struct {
 		Image            string
 		Entrypoint       any
+		Cmd              any
+		User             string
+		Env              any
+		WorkingDir       string
 		Labels           map[string]string
 		HostConfig       map[string]any
 		NetworkingConfig struct {
@@ -177,7 +181,8 @@ func (p Policy) CheckCreate(name string, body []byte) error {
 	if err := p.checkCDCNetwork(create.Image, create.Entrypoint, create.HostConfig, create.NetworkingConfig.EndpointsConfig); err != nil {
 		return err
 	}
-	netAdmin, err := p.limiterGrant(create.Image, create.HostConfig)
+	netAdmin, err := p.limiterGrant(limiterCreate{Image: create.Image, Entrypoint: create.Entrypoint, Cmd: create.Cmd,
+		User: create.User, Env: create.Env, WorkingDir: create.WorkingDir, Labels: create.Labels, HostConfig: create.HostConfig})
 	if err != nil {
 		return err
 	}

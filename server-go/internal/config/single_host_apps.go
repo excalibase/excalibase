@@ -110,6 +110,20 @@ func loadSingleHostApps() SingleHostAppsConfig {
 // the Kubernetes ingress settings mean nothing here.
 func (c AppConfig) validateSingleHostApps() error {
 	apps := c.SingleHostApps
+	for _, check := range []func() error{
+		apps.validateSettings,
+		c.requireSingleHostSettings,
+		c.validateSingleHostNames,
+		apps.validateEdgeAddresses,
+	} {
+		if err := check(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (apps SingleHostAppsConfig) validateSettings() error {
 	if apps.EgressInvalid != "" {
 		return fmt.Errorf("APP_EGRESS %q must be none or internet", apps.EgressInvalid)
 	}
@@ -127,6 +141,11 @@ func (c AppConfig) validateSingleHostApps() error {
 	if image := apps.EgressLimiterImage; image != "" && !pinnedByDigest.MatchString(image) {
 		return fmt.Errorf("APP_EGRESS_LIMITER_IMAGE %q must be a registry-qualified image pinned by digest (name@sha256:...)", image)
 	}
+	return nil
+}
+
+func (c AppConfig) requireSingleHostSettings() error {
+	apps := c.SingleHostApps
 	required := []struct{ env, value string }{
 		{"APP_DOMAIN", c.AppDomain}, {"APP_NETWORK_PREFIX", apps.NetworkPrefix}, {"APP_VOLUME_PREFIX", apps.VolumePrefix},
 		{"APP_EDGE_CONTAINER", apps.EdgeContainer}, {"APP_EDGE_ROUTES_DIR", apps.EdgeRoutesDir},
@@ -141,7 +160,11 @@ func (c AppConfig) validateSingleHostApps() error {
 			return fmt.Errorf("APP_HOSTING_ENABLED on a single host needs %s", setting.env)
 		}
 	}
-	for _, alias := range apps.EdgeAliases {
+	return nil
+}
+
+func (c AppConfig) validateSingleHostNames() error {
+	for _, alias := range c.SingleHostApps.EdgeAliases {
 		if problems := validation.IsDNS1123Subdomain(alias); len(problems) > 0 {
 			return fmt.Errorf("APP_EDGE_ALIASES %q: %s", alias, strings.Join(problems, "; "))
 		}
@@ -149,6 +172,10 @@ func (c AppConfig) validateSingleHostApps() error {
 	if problems := validation.IsDNS1123Subdomain(c.AppDomain); len(problems) > 0 {
 		return fmt.Errorf("APP_DOMAIN %q: %s", c.AppDomain, strings.Join(problems, "; "))
 	}
+	return nil
+}
+
+func (apps SingleHostAppsConfig) validateEdgeAddresses() error {
 	if !filepath.IsAbs(apps.EdgeRoutesDir) {
 		return fmt.Errorf("APP_EDGE_ROUTES_DIR %q must be an absolute path", apps.EdgeRoutesDir)
 	}

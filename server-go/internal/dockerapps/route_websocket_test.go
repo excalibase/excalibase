@@ -18,8 +18,10 @@ func TestAPlanThatDeniesWebSocketsHasTheEdgeRefuseTheUpgrade(t *testing.T) {
 	}
 	h.waitServing("dep-1")
 	route := h.route()
-	if !strings.Contains(route, "header_regexp") || !strings.Contains(route, "Upgrade") || !strings.Contains(route, "websocket") || !strings.Contains(route, "403") {
-		t.Fatalf("the route must refuse an upgrade to WebSocket with 403:\n%s", route)
+	for _, want := range []string{"@upgrade header Upgrade *", "@connection header_regexp Connection (?i)upgrade", "@connect method CONNECT", "403"} {
+		if !strings.Contains(route, want) {
+			t.Fatalf("the route must refuse any upgrade or tunnel (h2c and x-tunnel as much as websocket) with 403, lacks %q:\n%s", want, route)
+		}
 	}
 	if !strings.Contains(route, "reverse_proxy") {
 		t.Errorf("everything else is still proxied:\n%s", route)
@@ -32,7 +34,7 @@ func TestWebSocketsAreProxiedUnlessThePlanDeniesThem(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.waitServing("dep-1")
-	if !strings.Contains(h.route(), "reverse_proxy") || strings.Contains(h.route(), "websocket") {
+	if !strings.Contains(h.route(), "reverse_proxy") || strings.Contains(h.route(), "@upgrade") {
 		t.Errorf("a plan that allows WebSockets proxies them:\n%s", h.route())
 	}
 }
@@ -45,7 +47,7 @@ func TestEveryHostOfAnAppBlockIsRefusedTheUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Count(route, "header_regexp Upgrade") != 2 {
+	if strings.Count(route, "@upgrade header Upgrade *") != 2 {
 		t.Errorf("the platform host and the custom domain are both refused:\n%s", route)
 	}
 }
@@ -57,8 +59,11 @@ func TestANotRunningAppIsStillServedItsNoticeNotTheRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(route, "not running") && !strings.Contains(route, "websocket") {
-		t.Errorf("%s", route)
+	if !strings.Contains(route, "not running") {
+		t.Errorf("a stopped app says so: %s", route)
+	}
+	if strings.Contains(route, "@upgrade") {
+		t.Errorf("a stopped app has nothing to refuse: %s", route)
 	}
 }
 

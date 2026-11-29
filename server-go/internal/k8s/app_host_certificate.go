@@ -39,10 +39,25 @@ var httpsRedirectAnnotations = map[string]string{
 const (
 	haproxyBackendSnippet = "haproxy.org/backend-config-snippet"
 	httpsRedirectSnippet  = `http-request redirect location https://%[req.hdr(host),field(1,:)]%[pathq] code 308 unless { ssl_fc }`
-	// denyWebSocketSnippet refuses an upgrade to WebSocket (and a CONNECT, which
-	// HTTP/2 WebSockets use) before the request reaches the app.
-	denyWebSocketSnippet = `http-request deny deny_status 403 if { req.hdr(Upgrade) -i -m sub websocket } || { method CONNECT }`
+	// denyWebSocketSnippet refuses any protocol switch before the request reaches the app:
+	// an Upgrade header of any kind (websocket, h2c and every tunnel a client names) and a
+	// CONNECT, which HTTP/2 WebSockets use. Naming only "websocket" left a free tunnel.
+	denyWebSocketSnippet = `http-request deny deny_status 403 if { req.hdr(Upgrade) -m found } || { req.hdr(Connection) -i -m sub upgrade } || { method CONNECT }`
 )
+
+// edgeBandwidthRules limit the responses of the whole backend to the plan's rate: one
+// token of a one-row table shared by every connection (HAProxy 2.7+ bwlim-out; the
+// ingress controller pinned by the platform ships 3.2). No cap, no rules.
+func edgeBandwidthRules(bitsPerSecond int64) []string {
+	if bitsPerSecond <= 0 {
+		return nil
+	}
+	return []string{
+		"stick-table type string len 8 size 1 store bytes_out_rate(1s)",
+		fmt.Sprintf("filter bwlim-out plan-egress limit %d key str(app)", max(bitsPerSecond/8, 1)),
+		"http-response set-bandwidth-limit plan-egress",
+	}
+}
 
 // addBackendSnippet puts one rule into the Ingress's backend snippet beside the
 // ones already there: the controller reads a single annotation, so every rule

@@ -208,6 +208,7 @@ func RenderAppWorkload(namespace string, app *apphost.App, resolver Resolver, op
 	}
 	routeOptions := opts.Route
 	routeOptions.DenyWebSocket = opts.Limits.DenyWebSocket
+	routeOptions.EgressBitsPerSecond = opts.Limits.EgressBitsPerSecond
 	route, err := buildAppRoute(namespace, app, routeOptions)
 	if err != nil {
 		return nil, err

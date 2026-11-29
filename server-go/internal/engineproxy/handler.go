@@ -221,9 +221,13 @@ func (h *Handler) authorizeContainer(r *http.Request, id, action string) error {
 	if kind == routeStats {
 		return h.authorizeStats(r, id)
 	}
-	labels, err := h.managedLabels(r.Context(), id)
+	target, err := h.managed(r.Context(), id)
 	if err != nil {
 		return err
+	}
+	labels := target.Labels
+	if h.policy.isLimiterContainer(target) && (action == "/exec" || action == "/archive") {
+		return refuse("the egress limiter takes no %s", strings.TrimPrefix(action, "/"))
 	}
 	if r.Method == http.MethodPost && action == "/start" && labels[SharedFillLabel] == "true" {
 		return refuse("container %s fills a shared volume and is never started", id)
@@ -267,18 +271,38 @@ func (h *Handler) requireManaged(ctx context.Context, id string) error {
 	return err
 }
 
+// managedContainer is what the proxy reads of a container provisioning manages.
+type managedContainer struct {
+	Labels   map[string]string
+	Image    string
+	Networks []string
+}
+
 // managedLabels are the labels of a container provisioning manages; any other is refused.
 func (h *Handler) managedLabels(ctx context.Context, id string) (map[string]string, error) {
+	managed, err := h.managed(ctx, id)
+	return managed.Labels, err
+}
+
+func (h *Handler) managed(ctx context.Context, id string) (managedContainer, error) {
 	var container struct {
-		Config struct{ Labels map[string]string }
+		Config struct {
+			Labels map[string]string
+			Image  string
+		}
+		NetworkSettings struct{ Networks map[string]json.RawMessage }
 	}
 	if err := h.inspect(ctx, "/containers/"+url.PathEscape(id)+"/json", &container); err != nil {
-		return nil, err
+		return managedContainer{}, err
 	}
 	if container.Config.Labels[h.policy.ManagedLabel] != "true" {
-		return nil, fmt.Errorf("%w: %s", errNotManaged, id)
+		return managedContainer{}, fmt.Errorf("%w: %s", errNotManaged, id)
 	}
-	return container.Config.Labels, nil
+	networks := make([]string, 0, len(container.NetworkSettings.Networks))
+	for name := range container.NetworkSettings.Networks {
+		networks = append(networks, name)
+	}
+	return managedContainer{Labels: container.Config.Labels, Image: container.Config.Image, Networks: networks}, nil
 }
 
 // requireManagedJoin refuses a create that joins the network namespace of a

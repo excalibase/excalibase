@@ -28,6 +28,10 @@ func limiterBody(t *testing.T, mutate func(body map[string]any)) []byte {
 	return createBody(t, func(body map[string]any) {
 		body["Image"] = limiterImage
 		body["Labels"] = map[string]any{"excalibase.managed": "true", "excalibase.component": "egress-limiter"}
+		body["Entrypoint"] = []any{"tc"}
+		body["Cmd"] = limiterArgs("1000000bit", "32kbit", "400ms")
+		body["User"] = "0"
+		delete(body, "Env")
 		host := hostConfig(body)
 		host["NetworkMode"] = "container:" + appContainerName
 		host["PortBindings"] = nil
@@ -40,6 +44,10 @@ func limiterBody(t *testing.T, mutate func(body map[string]any)) []byte {
 			mutate(body)
 		}
 	})
+}
+
+func limiterArgs(rate, burst, latency string) []any {
+	return []any{"qdisc", "replace", "dev", "eth0", "root", "tbf", "rate", rate, "burst", burst, "latency", latency}
 }
 
 func TestTheLimiterImageMayHoldNetAdminInAnAppsNamespace(t *testing.T) {
@@ -129,7 +137,18 @@ func newLimiterProxy(t *testing.T) (*fakeEngine, string) {
 		appContainerName:          {"excalibase.managed": "true", "excalibase.component": "app"},
 		"excalibase-p1-postgres":  {"excalibase.managed": "true", "excalibase.component": ""},
 		"excalibase-provisioning": {"com.docker.compose.service": "provisioning"},
+		"excalibase-limit-live":   {"excalibase.managed": "true", "excalibase.component": "egress-limiter"},
+		"excalibase-p1-lookalike": {"excalibase.managed": "true", "excalibase.component": ""},
+		"excalibase-app-shared":   {"excalibase.managed": "true", "excalibase.component": "app"},
+		"excalibase-app-twonets":  {"excalibase.managed": "true", "excalibase.component": "app"},
+		"excalibase-app-nonet":    {"excalibase.managed": "true", "excalibase.component": "app"},
 	})
+	engine.images = map[string]string{"excalibase-limit-live": limiterImage, "excalibase-p1-lookalike": limiterImage}
+	engine.networks = map[string][]string{
+		appContainerName:         {"excalibase-proj-p1"},
+		"excalibase-app-shared":  {"excalibase-tenants"},
+		"excalibase-app-twonets": {"excalibase-proj-p1", "excalibase-tenants"},
+	}
 	return engine, proxy.URL
 }
 
@@ -171,5 +190,105 @@ func TestTheLimiterMayHoldNetAdminSpelledTheWayTheDockerClientSendsIt(t *testing
 	body := limiterBody(t, func(b map[string]any) { hostConfig(b)["CapAdd"] = []any{"CAP_NET_ADMIN"} })
 	if err := limiterPolicy().CheckCreate("excalibase-limit-0123456789ab", body); err != nil {
 		t.Fatalf("limiter create refused: %v", err)
+	}
+}
+
+func TestTheLimiterRunsTcAndNothingElse(t *testing.T) {
+	cases := map[string]func(map[string]any){
+		"a shell entrypoint":    func(b map[string]any) { b["Entrypoint"] = []any{"sh"} },
+		"no entrypoint":         func(b map[string]any) { delete(b, "Entrypoint") },
+		"tc with a second word": func(b map[string]any) { b["Entrypoint"] = []any{"tc", "-batch"} },
+		"another binary's path": func(b map[string]any) { b["Entrypoint"] = []any{"/bin/tc"} },
+		"an extra argument":     func(b map[string]any) { b["Cmd"] = append(limiterArgs("1000000bit", "32kbit", "400ms"), "-force") },
+		"another interface": func(b map[string]any) {
+			b["Cmd"] = limiterArgs("1000000bit", "32kbit", "400ms")
+			b["Cmd"].([]any)[3] = "lo"
+		},
+		"a rate that is no number": func(b map[string]any) { b["Cmd"] = limiterArgs("fastbit", "32kbit", "400ms") },
+		"a rate with a suffix":     func(b map[string]any) { b["Cmd"] = limiterArgs("1000000bit;sh", "32kbit", "400ms") },
+		"a burst unit":             func(b map[string]any) { b["Cmd"] = limiterArgs("1000000bit", "32gbit", "400ms") },
+		"a latency unit":           func(b map[string]any) { b["Cmd"] = limiterArgs("1000000bit", "32kbit", "400s") },
+		"no command":               func(b map[string]any) { delete(b, "Cmd") },
+		"another user":             func(b map[string]any) { b["User"] = "1000" },
+		"a writable root":          setHost("ReadonlyRootfs", false),
+		"a tmpfs":                  setHost("Tmpfs", map[string]any{"/x": "exec"}),
+		"a mount":                  setHost("Mounts", []any{map[string]any{"Type": "volume", "Source": "excalibase-proj-v", "Target": "/m"}}),
+		"a bind":                   setHost("Binds", []any{"excalibase-proj-v:/m"}),
+		"a device":                 setHost("Devices", []any{map[string]any{"PathOnHost": "/dev/net/tun", "PathInContainer": "/dev/net/tun"}}),
+		"volumes from an app":      setHost("VolumesFrom", []any{"excalibase-app"}),
+		"an environment":           func(b map[string]any) { b["Env"] = []any{"LD_PRELOAD=/x"} },
+		"a working directory":      func(b map[string]any) { b["WorkingDir"] = "/tmp" },
+		"the wrong component": func(b map[string]any) {
+			b["Labels"] = map[string]any{"excalibase.managed": "true", "excalibase.component": "app"}
+		},
+		"no component": func(b map[string]any) { b["Labels"] = map[string]any{"excalibase.managed": "true"} },
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			if err := limiterPolicy().CheckCreate("excalibase-limit-0123456789ab", limiterBody(t, mutate)); !errors.Is(err, ErrRefused) {
+				t.Fatalf("err = %v, want refused", err)
+			}
+		})
+	}
+}
+
+func TestTheLimiterImageIsHeldToTheShapeEvenWithoutNetAdmin(t *testing.T) {
+	body := limiterBody(t, func(b map[string]any) {
+		hostConfig(b)["CapAdd"] = nil
+		b["Entrypoint"] = []any{"sh"}
+	})
+	if err := limiterPolicy().CheckCreate("excalibase-limit-0123456789ab", body); !errors.Is(err, ErrRefused) {
+		t.Fatalf("a shell in an app's namespace from the limiter image: %v", err)
+	}
+}
+
+func TestTheLimiterAcceptsAnyBurstAndLatencyOfTheRightShape(t *testing.T) {
+	body := limiterBody(t, func(b map[string]any) { b["Cmd"] = limiterArgs("100000000bit", "400000kbit", "400ms") })
+	if err := limiterPolicy().CheckCreate("excalibase-limit-0123456789ab", body); err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+}
+
+func TestNoExecAndNoArchiveOnTheLimiter(t *testing.T) {
+	for name, target := range map[string]string{
+		"a labelled limiter":                     "excalibase-limit-live",
+		"a container of the limiter image alone": "excalibase-p1-lookalike",
+	} {
+		for _, call_ := range []struct{ method, path string }{
+			{http.MethodPost, "/exec"}, {http.MethodPut, "/archive"}, {http.MethodGet, "/archive"},
+		} {
+			t.Run(name+" "+call_.method+call_.path, func(t *testing.T) {
+				engine, url := newLimiterProxy(t)
+				resp := call(t, url, call_.method, "/v1.43/containers/"+target+call_.path, `{"Cmd":["sh"]}`)
+				if resp.StatusCode == http.StatusOK || engine.reached(call_.method+" /v1.43/containers/"+target+call_.path) {
+					t.Fatalf("status %d, forwarded %v", resp.StatusCode, engine.forwarded)
+				}
+			})
+		}
+	}
+}
+
+func TestAnAppStillTakesAnExec(t *testing.T) {
+	engine, url := newLimiterProxy(t)
+	resp := call(t, url, http.MethodPost, "/v1.43/containers/"+appContainerName+"/exec", `{"Cmd":["true"]}`)
+	if resp.StatusCode != http.StatusOK || !engine.reached("POST /v1.43/containers/"+appContainerName+"/exec") {
+		t.Fatalf("status %d, forwarded %v", resp.StatusCode, engine.forwarded)
+	}
+}
+
+func TestTheLimiterJoinsOnlyAnAppOnItsOwnProjectNetwork(t *testing.T) {
+	for name, target := range map[string]string{
+		"an app on the shared tenants network": "excalibase-app-shared",
+		"an app also on the shared network":    "excalibase-app-twonets",
+		"an app on no network":                 "excalibase-app-nonet",
+	} {
+		t.Run(name, func(t *testing.T) {
+			engine, url := newLimiterProxy(t)
+			body := limiterBody(t, setMode("container:"+target))
+			resp := call(t, url, http.MethodPost, "/v1.43/containers/create?name=excalibase-limit-0123456789ab", string(body))
+			if resp.StatusCode == http.StatusOK || engine.reached("POST /v1.43/containers/create") {
+				t.Fatalf("status %d, forwarded %v", resp.StatusCode, engine.forwarded)
+			}
+		})
 	}
 }

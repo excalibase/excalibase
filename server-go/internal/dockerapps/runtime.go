@@ -113,6 +113,8 @@ type Runtime struct {
 	// shaped is the engine start each capped container was last shaped for, by container id.
 	shapedMu sync.Mutex
 	shaped   map[string]string
+	// shapeLocks holds one mutex per container id (egress_limit.go).
+	shapeLocks sync.Map
 	// limiterPullMu guards pulling the limiter image once.
 	limiterPullMu sync.Mutex
 	limiterPulled bool

@@ -26,6 +26,8 @@ type fakeEngine struct {
 	containers map[string]map[string]string // name or id -> labels
 	volumes    map[string]map[string]string // volume name -> labels
 	execs      map[string]string            // exec id -> container
+	networks   map[string][]string          // container -> the networks it is on
+	images     map[string]string            // container -> its image
 }
 
 func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -47,7 +49,12 @@ func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"message":"No such container"}`, http.StatusNotFound)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"Id": ref, "Config": map[string]any{"Labels": labels}})
+		attached := map[string]any{}
+		for _, name := range f.networks[ref] {
+			attached[name] = map[string]any{}
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"Id": ref, "Config": map[string]any{"Labels": labels, "Image": f.images[ref]},
+			"NetworkSettings": map[string]any{"Networks": attached}})
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/volumes/"):
 		name := strings.TrimPrefix(path, "/volumes/")
 		labels, ok := f.volumes[name]

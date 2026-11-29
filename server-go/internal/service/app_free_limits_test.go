@@ -130,3 +130,25 @@ func TestACustomDomainOfAPaidAppIsSyncedWithoutIt(t *testing.T) {
 		t.Error("a paid plan allows WebSockets")
 	}
 }
+
+func TestAResumedFreeAppsRouteKeepsItsEdgeBandwidthLimit(t *testing.T) {
+	f := newLifecycleFixture(t, apphost.StatusRunning)
+	f.svc.SetFreeLimits(limitsFor(fixedPlan{tier: domain.Free}, true))
+	if err := f.svc.restoreRoutes(context.Background(), testDeployNamespace, f.app); err != nil {
+		t.Fatalf("restoreRoutes: %v", err)
+	}
+	if f.kube.RestoredRouteOptions[f.key()].EgressBitsPerSecond != 1_000_000 {
+		t.Errorf("a resumed app must keep the edge cap: %+v", f.kube.RestoredRouteOptions)
+	}
+}
+
+func TestACustomDomainOfAFreeAppIsSyncedWithTheEdgeBandwidthLimit(t *testing.T) {
+	f := newDomainFixture(t)
+	f.deploys.SetFreeLimits(limitsFor(fixedPlan{tier: domain.Free}, true))
+	if err := f.svc.SyncApp(context.Background(), testDeployNamespace, f.app); err != nil {
+		t.Fatalf("SyncApp: %v", err)
+	}
+	if f.kube.DomainOptions[testDeployNamespace+"/"+f.app.ID].Route.EgressBitsPerSecond != 1_000_000 {
+		t.Errorf("a custom domain must not be a way round the cap: %+v", f.kube.DomainOptions)
+	}
+}

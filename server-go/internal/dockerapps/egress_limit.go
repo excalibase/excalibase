@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/containerd/errdefs"
 	"github.com/docker/docker/api/types/container"
 	"github.com/docker/docker/api/types/network"
 )
@@ -24,11 +26,13 @@ const (
 	componentEgressLimiter = "egress-limiter"
 	// limiterWait bounds one run of the helper; it only sets a qdisc.
 	limiterWait = 30 * time.Second
-	// limiterBurstBits is the bucket: at least a few packets, so a burst is not
-	// dropped on a slow link. latency bounds how long a packet may queue.
-	limiterBurstBits = 32_000
-	limiterLatency   = "400ms"
-	appInterface     = "eth0"
+	// limiterMinBurstKbit is the bucket at low rates: at least a few packets, so a burst is
+	// not dropped. It grows with the rate (limiterBurstDivisor), or a fast cap would starve.
+	// latency bounds how long a packet may queue.
+	limiterMinBurstKbit = 32
+	limiterBurstDivisor = 250_000
+	limiterLatency      = "400ms"
+	appInterface        = "eth0"
 )
 
 // ErrEgressLimiterUnavailable refuses an app that must be capped where nothing
@@ -45,9 +49,15 @@ func (r *Runtime) requireLimiter(spec containerSpec) error {
 
 // limiterCommand is the qdisc the helper sets on the app's interface.
 func limiterCommand(bitsPerSecond int64) []string {
+	burstKbit := max(limiterMinBurstKbit, bitsPerSecond/limiterBurstDivisor)
 	return []string{"qdisc", "replace", "dev", appInterface, "root", "tbf",
 		"rate", strconv.FormatInt(bitsPerSecond, 10) + "bit",
-		"burst", strconv.Itoa(limiterBurstBits/1000) + "kbit", "latency", limiterLatency}
+		"burst", strconv.FormatInt(burstKbit, 10) + "kbit", "latency", limiterLatency}
+}
+
+// sharedNamespaceOf is the network mode that runs a container in another's network namespace.
+func sharedNamespaceOf(id string) container.NetworkMode {
+	return container.NetworkMode(fmt.Sprintf("container:%s", id))
 }
 
 func limiterName(id string) string { return "excalibase-limit-" + shortHash(id, 12) }
@@ -57,6 +67,8 @@ func (r *Runtime) shape(ctx context.Context, id string, bitsPerSecond int64) err
 	if r.opts.EgressLimiterImage == "" {
 		return ErrEgressLimiterUnavailable
 	}
+	unlock := r.lockShaping(id)
+	defer unlock()
 	// The start is read first: a restart while the qdisc is being set then differs from it and is shaped again.
 	inspect, err := r.engine.ContainerInspect(ctx, id)
 	if err != nil {
@@ -77,12 +89,21 @@ func (r *Runtime) shape(ctx context.Context, id string, bitsPerSecond int64) err
 	return nil
 }
 
+// lockShaping serialises the helpers of one container: a start-time shape and the watcher
+// would otherwise both create the helper by the same name.
+func (r *Runtime) lockShaping(id string) func() {
+	lock, _ := r.shapeLocks.LoadOrStore(id, &sync.Mutex{})
+	mutex := lock.(*sync.Mutex)
+	mutex.Lock()
+	return mutex.Unlock
+}
+
 func (r *Runtime) runLimiter(ctx context.Context, id string, bitsPerSecond int64) error {
 	if err := r.pullLimiterImage(ctx); err != nil {
 		return err
 	}
 	host := &container.HostConfig{
-		NetworkMode: container.NetworkMode("container:" + id),
+		NetworkMode: sharedNamespaceOf(id),
 		CapDrop:     []string{"ALL"}, CapAdd: []string{"NET_ADMIN"},
 		SecurityOpt: []string{"no-new-privileges"}, ReadonlyRootfs: true, AutoRemove: false,
 	}
@@ -91,6 +112,10 @@ func (r *Runtime) runLimiter(ctx context.Context, id string, bitsPerSecond int64
 		Labels: map[string]string{labelManaged: "true", labelComponent: componentEgressLimiter},
 	}
 	name := limiterName(id)
+	// A helper a crashed shape left behind would hold the name for ever.
+	if err := r.engine.ContainerRemove(ctx, name, container.RemoveOptions{Force: true, RemoveVolumes: true}); err != nil && !errdefs.IsNotFound(err) {
+		return fmt.Errorf("clear the old egress limiter of %s: %w", id, err)
+	}
 	created, err := r.engine.ContainerCreate(ctx, config, host, &network.NetworkingConfig{}, nil, name)
 	if err != nil {
 		return fmt.Errorf("create the egress limiter for %s: %w", id, err)
@@ -211,7 +236,11 @@ func (r *Runtime) reshape(ctx context.Context, id string) error {
 	if seen == inspect.State.StartedAt {
 		return nil
 	}
-	return r.shape(ctx, id, bits)
+	// An app the engine restarted must not keep serving without its cap.
+	if err := r.shape(ctx, id, bits); err != nil {
+		return errors.Join(err, r.stop(context.WithoutCancel(ctx), id))
+	}
+	return nil
 }
 
 // KeepEgressLimited sets the cap again on every capped app the engine

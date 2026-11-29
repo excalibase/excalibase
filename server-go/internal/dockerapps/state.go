@@ -217,9 +217,13 @@ func (r *Runtime) renderRoute(record *appRecord) (string, error) {
 	return out.String(), nil
 }
 
-// denyWebSocketBlock refuses an upgrade to WebSocket before the request reaches
-// the app: Caddy's header matcher is exact, so the token is matched as a pattern.
-const denyWebSocketBlock = "\t@websocket header_regexp Upgrade (?i)websocket\n\thandle @websocket {\n\t\trespond \"WebSockets are not available on this plan.\" 403\n\t}\n"
+// denyWebSocketBlock refuses any protocol switch before the request reaches the app: an
+// Upgrade header of any kind (websocket, h2c, a tunnel), a Connection that asks to upgrade,
+// and a CONNECT. Caddy's matchers are ANDed inside one block, so each is its own handle.
+const denyWebSocketBlock = "\t@upgrade header Upgrade *\n\t@connection header_regexp Connection (?i)upgrade\n\t@connect method CONNECT\n" +
+	"\thandle @upgrade {\n\t\trespond \"WebSockets are not available on this plan.\" 403\n\t}\n" +
+	"\thandle @connection {\n\t\trespond \"WebSockets are not available on this plan.\" 403\n\t}\n" +
+	"\thandle @connect {\n\t\trespond \"WebSockets are not available on this plan.\" 403\n\t}\n"
 
 // routeUpstreams checks every value the route carries and answers the addresses it proxies to.
 func routeUpstreams(record *appRecord) ([]string, error) {

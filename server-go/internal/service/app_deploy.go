@@ -772,7 +772,8 @@ func (s *AppDeployService) SetFreeLimits(limits *freelimits.Resolver) { s.limits
 // plus its plan's WebSocket rule. A plan that cannot be read gets the Free rule.
 func (s *AppDeployService) routeOptions(ctx context.Context, projectID string) k8s.AppRouteOptions {
 	route := s.render.Route
-	route.DenyWebSocket = s.limits.ForProject(ctx, projectID).DenyWebSocket
+	limits := s.limits.ForProject(ctx, projectID)
+	route.DenyWebSocket, route.EgressBitsPerSecond = limits.DenyWebSocket, limits.EgressBitsPerSecond
 	return route
 }
 

@@ -34,6 +34,9 @@ type AppRouteOptions struct {
 	// DenyWebSocket refuses WebSocket upgrades at the app's public routes: the
 	// plan's rule, set per app by whoever builds its route (EXC-899).
 	DenyWebSocket bool
+	// EgressBitsPerSecond caps what the edge sends for the app's responses; 0 is none. The
+	// pod's own cap (Cilium) covers only traffic leaving the node, and the edge sits on it.
+	EgressBitsPerSecond int64
 }
 
 // Public is the route as the API reports it.
@@ -184,6 +187,9 @@ func buildAppIngress(namespace string, app *apphost.App, host string, opts AppRo
 	}
 	if opts.DenyWebSocket {
 		addBackendSnippet(ingress, denyWebSocketSnippet)
+	}
+	for _, rule := range edgeBandwidthRules(opts.EgressBitsPerSecond) {
+		addBackendSnippet(ingress, rule)
 	}
 	return ingress
 }

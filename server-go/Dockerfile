@@ -24,7 +24,7 @@ FROM ${HUB_MIRROR}alpine:3.24
 # the image, so a start with no network still sets its rules. Both backends: it
 # uses the one holding Docker's DOCKER-USER chain.
 # iproute2-tc: this image is also the egress limiter, which sets an app's bandwidth cap with tc (EXC-899).
-RUN apk add --no-cache ca-certificates ip6tables iptables iptables-legacy iproute2-tc sqlite-libs
+RUN apk add --no-cache ca-certificates ip6tables iproute2-tc iptables iptables-legacy sqlite-libs
 COPY --from=build /bin/excalibase-provisioning /bin/excalibase-provisioning
 COPY --from=build /bin/excalibase-engine-proxy /bin/excalibase-engine-proxy
 COPY --from=build /bin/excalibase-app-probe /usr/local/bin/excalibase-app-probe

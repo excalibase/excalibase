@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	networkingv1 "k8s.io/api/networking/v1"
+
 	"github.com/excalibase/provisioning-poc/internal/config"
 )
 
@@ -57,14 +59,14 @@ func TestAnInternalAppIsStillCappedButHasNoRouteToRefuse(t *testing.T) {
 func TestDenyWebSocketRefusesTheUpgradeAtTheRoute(t *testing.T) {
 	workload := renderLimited(t, testRoute, config.PlanLimits{DenyWebSocket: true})
 	snippet := workload.Ingress.Annotations[snippetKey]
-	if !strings.Contains(snippet, "http-request deny deny_status 403") || !strings.Contains(snippet, "Upgrade") || !strings.Contains(snippet, "websocket") {
+	if !strings.Contains(snippet, "http-request deny deny_status 403") || !strings.Contains(snippet, "req.hdr(Upgrade) -m found") || !strings.Contains(snippet, "req.hdr(Connection) -i -m sub upgrade") {
 		t.Errorf("the route must refuse WebSocket upgrades with 403: %q", snippet)
 	}
 }
 
 func TestWebSocketsAreAllowedUnlessAPlanDeniesThem(t *testing.T) {
 	workload := renderLimited(t, testRoute, config.PlanLimits{EgressBitsPerSecond: 1_000_000})
-	if strings.Contains(workload.Ingress.Annotations[snippetKey], "websocket") {
+	if strings.Contains(workload.Ingress.Annotations[snippetKey], "Upgrade") {
 		t.Errorf("a plan that does not deny WebSockets must not refuse them: %q", workload.Ingress.Annotations[snippetKey])
 	}
 }
@@ -107,5 +109,56 @@ func TestAnUpdateOfTheIngressTakesTheSnippetFromTheDesiredOne(t *testing.T) {
 	merged := withRedirectAnnotationsOf(existing, desired)
 	if merged[snippetKey] != desired[snippetKey] || merged["other"] != "kept" {
 		t.Errorf("%v", merged)
+	}
+}
+
+// Cilium's cap covers what leaves the node; app to edge to client stays on the node, so the
+// edge caps the responses too (HAProxy bwlim-out, shared by every connection of the backend).
+func TestACappedAppsRouteLimitsItsResponsesAtTheEdgeToTheSameRate(t *testing.T) {
+	workload := renderLimited(t, testRoute, config.PlanLimits{EgressBitsPerSecond: 8_000_000})
+	snippet := workload.Ingress.Annotations[snippetKey]
+	for _, want := range []string{
+		"stick-table type string len 8 size 1 store bytes_out_rate(1s)",
+		"filter bwlim-out plan-egress limit 1000000 key str(app)",
+		"http-response set-bandwidth-limit plan-egress",
+	} {
+		if !strings.Contains(snippet, want) {
+			t.Errorf("the edge cap lacks %q:\n%s", want, snippet)
+		}
+	}
+}
+
+func TestAnUncappedAppsRouteHasNoEdgeLimit(t *testing.T) {
+	workload := renderLimited(t, testRoute, config.PlanLimits{DenyWebSocket: true})
+	if strings.Contains(workload.Ingress.Annotations[snippetKey], "bwlim") {
+		t.Errorf("no cap, no limit: %q", workload.Ingress.Annotations[snippetKey])
+	}
+}
+
+func TestACapUnderEightBitsStillLimitsAtOneBytePerSecond(t *testing.T) {
+	workload := renderLimited(t, testRoute, config.PlanLimits{EgressBitsPerSecond: 3})
+	if !strings.Contains(workload.Ingress.Annotations[snippetKey], "limit 1 key") {
+		t.Errorf("%q", workload.Ingress.Annotations[snippetKey])
+	}
+}
+
+func TestTheEdgeLimitDenyAndRedirectShareOneSnippetWithoutRepeats(t *testing.T) {
+	workload := renderLimited(t, wildcardRoute(), config.PlanLimits{EgressBitsPerSecond: 8_000_000, DenyWebSocket: true})
+	snippet := workload.Ingress.Annotations[snippetKey]
+	for _, want := range []string{"code 308", "deny_status 403", "bwlim-out"} {
+		if strings.Count(snippet, want) != 1 {
+			t.Errorf("%q should appear once:\n%s", want, snippet)
+		}
+	}
+}
+
+func TestAddBackendSnippetKeepsEachRuleOnce(t *testing.T) {
+	ingress := &networkingv1.Ingress{}
+	addBackendSnippet(ingress, "rule one")
+	addBackendSnippet(ingress, "rule two")
+	addBackendSnippet(ingress, "rule one")
+	addBackendSnippet(ingress, "rule two")
+	if got := ingress.Annotations[snippetKey]; got != "rule one\nrule two" {
+		t.Errorf("snippet %q", got)
 	}
 }

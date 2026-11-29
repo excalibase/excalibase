@@ -211,7 +211,8 @@ func (s *AppDomainService) SyncApp(ctx context.Context, namespace string, app *a
 		}
 	}
 	opts := s.opts
-	opts.Route.DenyWebSocket = s.leases.limits.ForProject(ctx, app.ProjectID).DenyWebSocket
+	limits := s.leases.limits.ForProject(ctx, app.ProjectID)
+	opts.Route.DenyWebSocket, opts.Route.EgressBitsPerSecond = limits.DenyWebSocket, limits.EgressBitsPerSecond
 	return s.runtime.SyncAppDomains(ctx, namespace, app, hosts, opts)
 }
 

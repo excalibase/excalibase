@@ -154,7 +154,7 @@ func (r *realRig) tcShow(id string) string {
 	ctx := context.Background()
 	created, err := r.direct.ContainerCreate(ctx, &container.Config{Image: os.Getenv("IT_LIMITER_IMAGE"), User: "0",
 		Entrypoint: []string{"tc"}, Cmd: []string{"qdisc", "show", "dev", "eth0"}},
-		&container.HostConfig{NetworkMode: container.NetworkMode("container:" + id), CapAdd: []string{"NET_ADMIN"}}, nil, nil, r.prefix+"-tcshow-"+shortHash(time.Now().String(), 6))
+		&container.HostConfig{NetworkMode: sharedNamespaceOf(id), CapAdd: []string{"NET_ADMIN"}}, nil, nil, r.prefix+"-tcshow-"+shortHash(time.Now().String(), 6))
 	if err != nil {
 		r.t.Fatal(err)
 	}
