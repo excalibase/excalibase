@@ -74,6 +74,11 @@ func NewWithMaxConns(databaseURL string, maxOpen int) (*Store, error) {
 // the schema: it checks that the schema a pre-upgrade `migrate` Job left is one
 // this release can run on, and refuses otherwise.
 func Open(databaseURL string, maxOpen int, migrateAtBoot bool) (*Store, error) {
+	store, err := openStore(databaseURL, maxOpen, migrateAtBoot)
+	return store, scrubError(databaseURL, err)
+}
+
+func openStore(databaseURL string, maxOpen int, migrateAtBoot bool) (*Store, error) {
 	db, err := sql.Open("postgres", databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("open postgres: %w", err)

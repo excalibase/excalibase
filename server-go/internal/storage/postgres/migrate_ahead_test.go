@@ -147,13 +147,13 @@ func TestApplyMigrationsWarnsOnlyAfterTheFloorAllowsIt(t *testing.T) {
 	if err := applyMigrations(&fakeRunner{versions: []uint{125}}, 120, floorOf(124)); err == nil {
 		t.Fatal("below the floor must refuse")
 	}
-	if strings.Contains(out.String(), "starting without migrating") {
+	if strings.Contains(out.String(), "migrations left as they are") {
 		t.Fatalf("a refused start must not say it is starting: %q", out)
 	}
 	if err := applyMigrations(&fakeRunner{versions: []uint{125}}, 120, floorOf(120)); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "starting without migrating") || !strings.Contains(out.String(), "125") {
+	if !strings.Contains(out.String(), "migrations left as they are") || !strings.Contains(out.String(), "125") {
 		t.Fatalf("an accepted newer schema must be logged with its version: %q", out)
 	}
 }
@@ -164,7 +164,7 @@ func TestApplyMigrationsWarnsOnTheRecheckPathToo(t *testing.T) {
 	if err := applyMigrations(runner, 120, floorOf(0)); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "starting without migrating") {
+	if !strings.Contains(out.String(), "migrations left as they are") {
 		t.Fatalf("recheck path must log: %q", out)
 	}
 }

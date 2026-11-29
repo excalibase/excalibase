@@ -82,7 +82,7 @@ func applyMigrations(m migrationRunner, latest uint, floor func() (uint, error))
 	if err := refuseBelowFloor(latest, required); err != nil {
 		return err
 	}
-	log.Printf("WARN: schema is at migration %d, newer than this binary's %d; starting without migrating (rolled back?)", current, latest)
+	log.Printf("WARN: schema is at migration %d, newer than this binary's %d; migrations left as they are (rolled back?)", current, latest)
 	return nil
 }
 
@@ -183,6 +183,10 @@ func firstError(errs ...error) error {
 // already newer than this release is accepted above the compatibility floor,
 // as at boot.
 func Migrate(databaseURL string) error {
+	return scrubError(databaseURL, migrateURL(databaseURL))
+}
+
+func migrateURL(databaseURL string) error {
 	db, err := sql.Open("postgres", databaseURL)
 	if err != nil {
 		return fmt.Errorf("open postgres: %w", err)
