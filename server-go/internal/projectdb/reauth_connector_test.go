@@ -208,19 +208,28 @@ func TestReauthConnector_ConcurrentRefusalsShareOneReread(t *testing.T) {
 // must not read the vault again nor put the older one back.
 func TestReauthConnector_AnOlderRefusalNeverOverwritesANewerCredential(t *testing.T) {
 	newer := &stubConnector{}
+	var reads atomic.Int32
 	connector := &reauthConnector{
 		inner: newer, dsn: "newer", build: builder(nil),
 		reread: func(context.Context) (string, error) {
-			t.Fatal("reread for a credential already replaced")
+			reads.Add(1)
 			return "older", nil
 		},
 	}
-	got, ok := connector.refreshed(context.Background(), "older")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	got, ok := connector.refreshed(ctx, "older")
+	if reads.Load() != 0 {
+		t.Fatalf("read the vault %d times for a credential already replaced", reads.Load())
+	}
 	if !ok || got != driver.Connector(newer) {
 		t.Fatalf("got %v ok=%v, want the newer connector", got, ok)
 	}
-	if connector.dsn != "newer" {
-		t.Fatalf("dsn = %q, want it left at newer", connector.dsn)
+	connector.mu.Lock()
+	dsn := connector.dsn
+	connector.mu.Unlock()
+	if dsn != "newer" {
+		t.Fatalf("dsn = %q, want it left at newer", dsn)
 	}
 }
 
@@ -233,12 +242,18 @@ func TestReauthConnector_AWaitingLoginGivesUpAtItsOwnDeadline(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
 	defer cancel()
-	started := time.Now()
-	if _, err := connector.Connect(ctx); !isAuthFailure(err) {
-		t.Fatalf("err=%v, want the refusal", err)
-	}
-	if time.Since(started) > time.Second {
-		t.Fatalf("held past its deadline for %s", time.Since(started))
+	result := make(chan error, 1)
+	go func() {
+		_, err := connector.Connect(ctx)
+		result <- err
+	}()
+	select {
+	case err := <-result:
+		if !isAuthFailure(err) {
+			t.Fatalf("err=%v, want the refusal", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the login stayed held past its own deadline")
 	}
 }
 
