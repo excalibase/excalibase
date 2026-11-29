@@ -156,10 +156,10 @@ func TestAStoppedAppIsLeftForItsResume(t *testing.T) {
 	}
 }
 
-// An app that is being deployed, or whose newest deploy is not the one that succeeded, is never
-// touched: the deploy in flight carries the plan's limits itself.
+// An app with a deploy in flight (pending, or rolling, which includes a restore being waited on) is
+// never touched: that deploy carries the plan's limits itself.
 func TestASweepNeverSupersedesADeployInFlight(t *testing.T) {
-	for _, status := range []string{apphost.DeployStatusPending, apphost.DeployStatusRolling, apphost.DeployStatusFailed} {
+	for _, status := range []string{apphost.DeployStatusPending, apphost.DeployStatusRolling} {
 		t.Run(status, func(t *testing.T) {
 			svc, plan, kube, app := runningOn(t, domain.Free, true)
 			seedUnfinishedDeploy(t, svc.deploys.(*fakeDeployStore), app, status)
@@ -535,5 +535,41 @@ func TestASweepStopsWhenItsContextEnds(t *testing.T) {
 	svc.EnforceFreeLimits(ctx)
 	if got := kubeCallsWith(kube, "ApplyAppLimits:"); got != 0 {
 		t.Errorf("applied %d times after the sweep was stopped", got)
+	}
+}
+
+// A deploy that failed leaves the last succeeded one serving; an org that pushes failing deploys must
+// not keep the limits of the plan it left.
+func TestAFailedNewestDeployDoesNotKeepAnAppOutOfItsPlansLimits(t *testing.T) {
+	svc, plan, kube, app := runningOn(t, domain.Standard, true)
+	seedUnfinishedDeploy(t, svc.deploys.(*fakeDeployStore), app, apphost.DeployStatusFailed)
+	deploysBefore := deployCount(svc, app)
+	plan.set(domain.Free)
+	svc.EnforceFreeLimits(context.Background())
+	if bps, deny := appliedLimits(kube, app); bps != 1_000_000 || !deny {
+		t.Errorf("the serving app must be capped: %d %v", bps, deny)
+	}
+	if got := deployCount(svc, app); got != deploysBefore {
+		t.Errorf("the change made a deploy: %d, was %d", got, deploysBefore)
+	}
+}
+
+// A first deploy that failed has nothing serving (its copies are stopped): nothing to patch.
+func TestAFailedFirstDeployLeavesNothingToChange(t *testing.T) {
+	app := sampleDeployApp()
+	svc, deploys, kube := newDeployTestService(t, app)
+	plan := &switchPlan{tier: domain.Free}
+	svc.SetPlanTiers(plan)
+	svc.SetFreeLimits(limitsFor(plan, true))
+	svc.limitPause = 0
+	seedUnfinishedDeploy(t, deploys, app, apphost.DeployStatusFailed)
+	stored, _ := svc.apps.Get(app.ProjectID, app.ID)
+	stored.Status = apphost.StatusRunning
+	setStoredApp(svc, stored)
+	// A workload that still reads as uncapped, so only the missing served deploy can explain a skip.
+	kube.AppWorkloads[testDeployNamespace+"/"+k8s.AppObjectName(app.Name)] = &k8s.AppWorkload{}
+	svc.EnforceFreeLimits(context.Background())
+	if got := kubeCallsWith(kube, "ApplyAppLimits:"); got != 0 {
+		t.Errorf("applied %d times with nothing serving", got)
 	}
 }

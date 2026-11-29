@@ -129,9 +129,12 @@ func (s *AppDeployService) pauseBetweenApps(ctx context.Context) {
 	}
 }
 
-// settled: nothing is rolling for the app, here or on another replica, and its newest deploy is
-// the one that succeeded. An app mid-deploy gets its limits from that deploy.
-func (s *AppDeployService) settled(app *apphost.App) (*apphost.Deploy, bool) {
+// servedDeploy is the deploy whose workload the app is running, once nothing is in flight for it:
+// no rollout here or on another replica, and the newest deploy neither pending nor rolling (which
+// includes a restore of the previous revision being waited on). A newest deploy that failed leaves
+// the last succeeded one serving, so that is the one answered: skipping it would let an app dodge
+// a plan's limits with a deploy that fails on purpose. No succeeded deploy means nothing serves.
+func (s *AppDeployService) servedDeploy(app *apphost.App) (*apphost.Deploy, bool) {
 	s.mu.Lock()
 	_, rolling := s.active[app.ID]
 	s.mu.Unlock()
@@ -139,10 +142,25 @@ func (s *AppDeployService) settled(app *apphost.App) (*apphost.Deploy, bool) {
 		return nil, false
 	}
 	latest, err := s.deploys.GetLatest(app.ProjectID, app.ID)
-	if err != nil || latest == nil || latest.Status != apphost.DeployStatusSucceeded {
+	if err != nil || latest == nil || isUnfinished(latest.Status) {
 		return nil, false
 	}
-	return latest, true
+	served, err := s.lastServedDeploy(app)
+	return served, err == nil && served != nil
+}
+
+// lastServedDeploy is the newest deploy that succeeded, whatever started it.
+func (s *AppDeployService) lastServedDeploy(app *apphost.App) (*apphost.Deploy, error) {
+	deploys, err := s.deploys.ListByApp(app.ProjectID, app.ID, recentDeploysScanned)
+	if err != nil {
+		return nil, err
+	}
+	for _, deploy := range deploys {
+		if deploy.Status == apphost.DeployStatusSucceeded {
+			return deploy, nil
+		}
+	}
+	return nil, nil
 }
 
 // enforceFreeLimits answers whether it changed the app.
@@ -150,7 +168,7 @@ func (s *AppDeployService) enforceFreeLimits(ctx context.Context, app *apphost.A
 	if app.Status != apphost.StatusRunning {
 		return false
 	}
-	if _, ok := s.settled(app); !ok {
+	if _, ok := s.servedDeploy(app); !ok {
 		return false
 	}
 	namespace, err := s.namespaceFor(app.ProjectID)
@@ -186,20 +204,20 @@ func (s *AppDeployService) applyFreeLimits(ctx context.Context, app *apphost.App
 	}
 	defer release()
 	// With the lease held, look again: a deploy may have started between the check and the claim.
-	latest, ok := s.settled(app)
+	served, ok := s.servedDeploy(app)
 	if !ok {
 		return false
 	}
-	served := latest.Config.ToApp(app.ID, app.ProjectID, app.Name)
-	served.Disk = app.Disk
+	target := served.Config.ToApp(app.ID, app.ProjectID, app.Name)
+	target.Disk = app.Disk
 	route := s.routeOptions(ctx, app.ProjectID)
 	limits := s.limits.ForProject(ctx, app.ProjectID)
-	if err := s.runtime.ApplyAppLimits(ctx, namespace, served, limits, route); err != nil {
+	if err := s.runtime.ApplyAppLimits(ctx, namespace, target, limits, route); err != nil {
 		log.Printf("app plan limits: %s/%s: %v", app.ProjectID, app.ID, err)
 		return errors.Is(err, k8s.ErrAppRollout)
 	}
 	if s.domainSync != nil {
-		if err := s.domainSync(ctx, namespace, served); err != nil {
+		if err := s.domainSync(ctx, namespace, target); err != nil {
 			log.Printf("app plan limits: %s/%s: custom domains: %v", app.ProjectID, app.ID, err)
 		}
 	}
