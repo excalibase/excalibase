@@ -17,7 +17,7 @@ if [ -n "$dupes" ]; then
 fi
 
 highest=$(git ls-tree --name-only "$base" "$dir/" | grep '\.up\.sql$' | numbers | tail -1)
-added=$(git diff --name-only --diff-filter=A "$base"...HEAD -- "$dir" | grep '\.up\.sql$' | numbers || true)
+added=$(git diff --name-only --no-renames --diff-filter=A "$base"...HEAD -- "$dir" | grep '\.up\.sql$' | numbers || true)
 for number in $added; do
   if [ "$((10#$number))" -le "$((10#$highest))" ]; then
     echo "migration $number must be numbered above $highest, the highest on $base: renumber it" >&2

@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX uq ON t (c);

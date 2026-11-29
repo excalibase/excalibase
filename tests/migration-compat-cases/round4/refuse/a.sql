@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS users (id text);
+CREATE FUNCTION deny_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no'; END $$;
+CREATE TRIGGER deny BEFORE INSERT ON users FOR EACH ROW EXECUTE FUNCTION deny_insert();
+CREATE UNIQUE INDEX IF NOT EXISTS uq_users_name ON users (name);
