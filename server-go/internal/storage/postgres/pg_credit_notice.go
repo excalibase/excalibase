@@ -152,7 +152,7 @@ func (n *CreditNoticeStore) Create(ctx context.Context, notice creditnotice.Noti
 	}
 	for _, recipient := range recipients {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO credit_notice_deliveries (org_id, event, grace_start, recipient) VALUES ($1, $2, $3, $4)
+			INSERT INTO credit_notice_deliveries (org_id, event, grace_start, recipient, status) VALUES ($1, $2, $3, $4, 'pending')
 			ON CONFLICT DO NOTHING`, notice.OrgID, string(notice.Event), notice.GraceStart, recipient); err != nil {
 			return false, err
 		}
@@ -231,7 +231,7 @@ func (n *CreditNoticeStore) EmptyNotices(ctx context.Context) ([]creditnotice.No
 func (n *CreditNoticeStore) AddRecipients(ctx context.Context, notice creditnotice.Notice, recipients []string) error {
 	for _, recipient := range recipients {
 		if _, err := n.db.ExecContext(ctx, `
-			INSERT INTO credit_notice_deliveries (org_id, event, grace_start, recipient) VALUES ($1, $2, $3, $4)
+			INSERT INTO credit_notice_deliveries (org_id, event, grace_start, recipient, status) VALUES ($1, $2, $3, $4, 'pending')
 			ON CONFLICT DO NOTHING`, notice.OrgID, string(notice.Event), notice.GraceStart, recipient); err != nil {
 			return err
 		}

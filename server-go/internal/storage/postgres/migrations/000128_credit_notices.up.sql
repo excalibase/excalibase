@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS credit_notice_deliveries (
     event           TEXT        NOT NULL,
     grace_start     TIMESTAMPTZ NOT NULL,
     recipient       TEXT        NOT NULL,
-    status          TEXT        NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'sending', 'sent', 'failed', 'skipped')),
+    status          TEXT        NOT NULL CHECK (status IN ('pending', 'sending', 'sent', 'failed', 'skipped')),
     attempts        INT         NOT NULL DEFAULT 0,
     next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     -- requeued: a warning whose send had no outcome was put back once; a second such crash gives it up.
@@ -27,4 +27,4 @@ CREATE TABLE IF NOT EXISTS credit_notice_deliveries (
     PRIMARY KEY (org_id, event, grace_start, recipient),
     FOREIGN KEY (org_id, event, grace_start) REFERENCES credit_notice_events (org_id, event, grace_start) ON DELETE CASCADE
 );
-CREATE INDEX IF NOT EXISTS idx_credit_notice_deliveries_due ON credit_notice_deliveries (next_attempt_at);
+CREATE INDEX IF NOT EXISTS idx_credit_notice_deliveries_due ON credit_notice_deliveries (next_attempt_at) WHERE status = 'pending';

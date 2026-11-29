@@ -511,3 +511,28 @@ func TestEndToEndNothingPausesWithoutARecordedWarningAndAFullGraceAfterIt(t *tes
 		t.Fatal("a grace after the recorded warning, the pause happens")
 	}
 }
+
+func TestANewDeliveryIsPendingAndTheDueIndexIsPartial(t *testing.T) {
+	store, org := zeroStore(t, "np")
+	notices := NewCreditNoticeStore(store)
+	ctx := context.Background()
+	since := databaseNow(t, store).Add(-time.Hour).Truncate(time.Microsecond)
+	if _, err := notices.Create(ctx, notice(org, creditnotice.EventGraceStarted, since), []string{"a@x.test"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := notices.AddRecipients(ctx, notice(org, creditnotice.EventGraceStarted, since), []string{"b@x.test"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, who := range []string{"a@x.test", "b@x.test"} {
+		if got := deliveryStatus(t, store, who); got != "pending" {
+			t.Fatalf("%s: a new delivery is %q", who, got)
+		}
+	}
+	var definition string
+	if err := store.db.QueryRow(`SELECT indexdef FROM pg_indexes WHERE indexname = 'idx_credit_notice_deliveries_due'`).Scan(&definition); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(definition, "WHERE (status = 'pending'") {
+		t.Fatalf("the claim query scans only pending rows: %s", definition)
+	}
+}
