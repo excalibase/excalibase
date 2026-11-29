@@ -1650,9 +1650,16 @@ search-replace will quietly drop it.
 | Endpoint | Auth | Purpose |
 |---|---|---|
 | `GET /healthz` | none | Liveness — returns "ok" if process is up |
+| `GET /readyz` | none | Readiness (EXC-906) — 200 "ok", or 503 with one word: `draining`, `database unavailable`, `vault sealed`, `vault state unavailable`. Point the Service's readiness probe here, never liveness: a down database is not fixed by a restart |
 | `GET /api/capacity` | platform_admin | Cluster CPU/mem allocatable, requested, free, per-tier project headroom |
 | `GET /api/admin/projects` | platform_admin | Every project across orgs with live CPU/mem |
 | Grafana → Excalibase folder | grafana admin | Per-service dashboards (Auth, GraphQL, Provisioning, CNPG) with per-tenant filtering |
+
+### Stopping provisioning (EXC-906)
+
+On SIGTERM or interrupt provisioning drains: `/readyz` starts answering 503 `draining`, both listeners stop accepting, and requests already running get `SHUTDOWN_TIMEOUT` (default 30s) to finish before they are cut. Then the loops stop and the platform database session closes, which releases every leader lock at once. Anything that runs longer than the timeout, such as `deploy?wait=true` (up to 11 minutes), is cut and its caller polls again. Whatever stops the process must wait longer than `SHUTDOWN_TIMEOUT`: the kubelet's `terminationGracePeriodSeconds` on Kubernetes, `stop_grace_period` on a single host (45s in the shipped compose file).
+
+A pod is not ready while its vault is initialized and sealed, so a vault someone sealed leaves the Service. A vault that is not initialized yet is ready (the bootstrap Job initializes it through the Service), and with `VAULT_UNSEAL_PROVIDER=manual` a sealed pod stays ready because the operator unseals it through the Service.
 
 ## Suspending an account
 

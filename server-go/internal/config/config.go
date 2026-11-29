@@ -193,6 +193,11 @@ type AppConfig struct {
 	// on that route must be longer (EXC-571).
 	DeployWait time.Duration
 
+	// ShutdownTimeout is how long a stopping pod lets in-flight requests
+	// finish before it cuts them. The chart's terminationGracePeriodSeconds
+	// must be longer, or the kubelet kills the pod first.
+	ShutdownTimeout time.Duration
+
 	// PlatformDBMaxConns is the platform database pool size. See the
 	// arithmetic on MinPlatformDBMaxConns and in OPERATOR.md.
 	PlatformDBMaxConns int
@@ -622,6 +627,7 @@ func load() AppConfig {
 		WALArchiveAlertAfter:           envDuration("EXCALIBASE_WAL_ARCHIVE_ALERT_AFTER", defaultWALArchiveAlertAfter),
 		RoleCertAlertAfter:             envDuration("EXCALIBASE_ROLE_CERT_ALERT_AFTER", defaultWALArchiveAlertAfter),
 		DeployWait:                     envDuration("EXCALIBASE_DEPLOY_WAIT", defaultDeployWait),
+		ShutdownTimeout:                envDuration("SHUTDOWN_TIMEOUT", defaultShutdownTimeout),
 		PlatformDBMaxConns:             envPlatformDBMaxConns(),
 		SchedulerEnabled:               envBool("EXCALIBASE_SCHEDULER_ENABLED", true),
 		SchedulerPollInterval:          envMillis("EXCALIBASE_SCHEDULER_POLL_MS", defaultSchedulerPoll),
@@ -955,6 +961,10 @@ const defaultPauseTimeout = 10 * time.Minute
 // defaultDeployWait outlasts the app rollout timeout (10 minutes), so a
 // waited deploy normally finishes inside it.
 const defaultDeployWait = 11 * time.Minute
+
+// defaultShutdownTimeout lets ordinary requests finish; a deploy wait that
+// runs longer is cut and its caller polls again.
+const defaultShutdownTimeout = 30 * time.Second
 
 // defaultAutoPauseInterval is the idle sweep's period (EXC-280).
 const defaultAutoPauseInterval = time.Hour

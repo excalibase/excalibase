@@ -42,6 +42,7 @@ const (
 // why, because "no auth" is the single most expensive thing to get wrong.
 var publicRows = []Row{
 	{Methods: get, Pattern: "/healthz", Auth: AuthPublic, Discloses: NoSecret, Note: "liveness probe"},
+	{Methods: get, Pattern: "/readyz", Auth: AuthPublic, Discloses: NoSecret, Note: "readiness probe; says draining, database or sealed vault in a word, never the error"},
 	{Methods: get, Pattern: "/api/config", Auth: AuthPublic, Discloses: NoSecret, Note: "deployment mode and whether app hosting is mounted; the studio reads it before login"},
 	{Methods: anyVerb, Pattern: "/metrics", Trust: trustNone, Auth: AuthPublic, Discloses: NoSecret, Note: "Prometheus scrape target; network-restricted, not credential-restricted"},
 

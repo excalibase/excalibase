@@ -4,6 +4,7 @@ import (
 	"os"
 	"reflect"
 	"testing"
+	"time"
 )
 
 const (
@@ -275,5 +276,20 @@ func TestMigrationsAtBootCanBeTurnedOff(t *testing.T) {
 	t.Setenv("MIGRATIONS_AT_BOOT", "false")
 	if Load().MigrationsAtBoot {
 		t.Fatal("MIGRATIONS_AT_BOOT=false must stop boot migration")
+	}
+}
+
+// EXC-906: how long a stopping pod lets in-flight requests finish.
+func TestShutdownTimeoutDefault(t *testing.T) {
+	t.Setenv("SHUTDOWN_TIMEOUT", "")
+	if got := Load().ShutdownTimeout; got != 30*time.Second {
+		t.Fatalf("ShutdownTimeout = %v, want 30s", got)
+	}
+}
+
+func TestShutdownTimeoutFromEnv(t *testing.T) {
+	t.Setenv("SHUTDOWN_TIMEOUT", "45s")
+	if got := Load().ShutdownTimeout; got != 45*time.Second {
+		t.Fatalf("ShutdownTimeout = %v, want 45s", got)
 	}
 }
