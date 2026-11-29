@@ -115,7 +115,7 @@ export class RequestWorkers {
 export function createRequestWorkers(
   env: { get(name: string): string | undefined },
   boot: (spec: WorkerSpec) => Promise<BootedWorker>,
-  memory: { limitBytes: number | null; baselineBytes: number },
+  memory: { limitBytes: number; baselineBytes: number },
 ): RequestWorkers {
   const asked = Number(env.get("EXCALIBASE_MAX_REQUEST_WORKERS"));
   const limit = Number.isFinite(asked) && asked >= 1

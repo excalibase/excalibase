@@ -459,3 +459,32 @@ Deno.test({
   },
   ...NO_SANITIZE,
 });
+
+Deno.test({
+  name: "a nested Worker is not available, and the cache cannot open from a fresh global either",
+  async fn() {
+    const rt = await startRuntime();
+    try {
+      await rt.deploy("nest", `export default async () => Response.json({ worker: typeof Worker });`);
+      assertEquals(JSON.parse((await rt.invoke("nest", {})).body), { worker: "undefined" });
+      // Even a worker made some other way starts with fresh globals; with no
+      // writable TMPDIR the cache has nowhere to live.
+      await rt.deploy("viaThreads", `export default async () => {
+        const { Worker: NodeWorker } = await import("node:worker_threads");
+        const code = "const { parentPort } = await import('node:worker_threads'); let r; try { r = 'opened ' + await Deno[Deno.internal].core.ops.op_cache_storage_open('leak:wt'); } catch (e) { r = 'ERR ' + String(e).slice(0, 80); } parentPort.postMessage(r);";
+        const answer = await new Promise((resolve) => {
+          const w = new NodeWorker(new URL("data:text/javascript," + encodeURIComponent(code)));
+          w.on("message", (m) => { resolve(String(m)); w.terminate(); });
+          w.on("error", (e) => resolve("ERR " + String(e).slice(0, 80)));
+          setTimeout(() => resolve("ERR timeout"), 3000);
+        });
+        return new Response(answer);
+      };`);
+      const threads = (await rt.invoke("viaThreads", {})).body;
+      assertEquals(threads.startsWith("opened"), false, threads);
+    } finally {
+      await rt.stop();
+    }
+  },
+  ...NO_SANITIZE,
+});

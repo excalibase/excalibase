@@ -130,9 +130,9 @@ Deno.test({
 });
 
 Deno.test({
-  name: "createRequestWorkers reads its limit from the environment and falls back to 32",
+  name: "createRequestWorkers reads its limit from the environment and falls back to the memory-derived cap",
   async fn() {
-    const only = (value: string | undefined) => createRequestWorkers({ get: (name) => (name === "EXCALIBASE_MAX_REQUEST_WORKERS" ? value : undefined) }, bootWorker, { limitBytes: null, baselineBytes: 0 });
+    const only = (value: string | undefined) => createRequestWorkers({ get: (name) => (name === "EXCALIBASE_MAX_REQUEST_WORKERS" ? value : undefined) }, bootWorker, { limitBytes: 4096 * 1024 * 1024, baselineBytes: 0 });
     const strict = only("1");
     const first = await strict.start("fn", specFor(READY), NOOP);
     const second = strict.start("fn", specFor(READY), NOOP);

@@ -87,6 +87,12 @@ USER deno
 # grant scoped `read` access to that directory only.
 ENV EXCALIBASE_VENDORED_LIB_DIR=/app/vendor/excalibase-server
 
+# EXC-336: the Cache API keeps its data under TMPDIR, shared by every request,
+# function and project on the runtime. Deleting the global is no boundary (a
+# nested worker starts with fresh globals), so nothing here can write there and
+# the cache cannot open at all.
+ENV TMPDIR=/nonexistent
+
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \

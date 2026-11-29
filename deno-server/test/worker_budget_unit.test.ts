@@ -12,16 +12,15 @@ Deno.test("a 128Mi container gets a small cap, a 512Mi one a larger one, never b
   assertEquals(requestWorkerCap(64 * MB, 80 * MB), 1);
 });
 
-Deno.test("with no memory limit the cap is the default of 32", () => {
-  assertEquals(requestWorkerCap(null, 50 * MB), 32);
-});
-
 Deno.test("memoryBudget reads the limit the platform told the runtime, and the current resident size", () => {
   const told = memoryBudget({ get: () => "134217728" });
   assertEquals(told.limitBytes, 134217728);
   assertEquals(told.baselineBytes > 0, true);
-  assertEquals(memoryBudget({ get: () => undefined }).limitBytes, null);
-  assertEquals(memoryBudget({ get: () => "" }).limitBytes, null);
+});
+
+Deno.test("memoryBudget refuses to start without a memory limit, so the cap is never a guess", () => {
+  assertThrows(() => memoryBudget({ get: () => undefined }), Error, "EXCALIBASE_MEMORY_LIMIT_BYTES is required");
+  assertThrows(() => memoryBudget({ get: () => "" }), Error, "EXCALIBASE_MEMORY_LIMIT_BYTES is required");
 });
 
 Deno.test("memoryBudget refuses a limit that is not a positive number instead of ignoring it", () => {

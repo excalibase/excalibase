@@ -208,6 +208,7 @@ curl -X POST http://localhost:24006/invoke/hello \
 
 | | Default | Notes |
 |---|---|---|
+| Memory limit | required: `EXCALIBASE_MEMORY_LIMIT_BYTES` | The runtime refuses to start without it; the pod passes its own limit |
 | Max scripts per pod | 100 | Exceeding throws on `/deploy` |
 | Max code size | 512 KB | Bundled — uncompressed |
 | Max invoke body | 1 MB | Refused with 413 via `Content-Length` before reading |

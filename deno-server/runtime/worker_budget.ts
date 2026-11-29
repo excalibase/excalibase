@@ -7,9 +7,6 @@
 /** Memory one per-request worker is budgeted, a little above the measured 22 MB. */
 export const WORKER_MEMORY_BYTES = 24 * 1024 * 1024;
 
-/** The cap when the runtime was told no memory limit to derive one from. */
-export const DEFAULT_WORKER_CAP = 32;
-
 /** A positive number from the environment, `fallback` when unset; a set value that is not one is an error. */
 export function positiveNumber(raw: string | undefined, fallback: number, name: string): number {
   if (raw === undefined || raw === "") return fallback;
@@ -18,17 +15,21 @@ export function positiveNumber(raw: string | undefined, fallback: number, name: 
   return value;
 }
 
-/** What the runtime has to work with: the memory limit it was told (null if none) and what it already uses. */
+/**
+ * What the runtime has to work with: the memory limit the platform told it and
+ * what it already uses. There is no default: a runtime that does not know its
+ * limit cannot size its workers, so it refuses to start.
+ */
 export function memoryBudget(
   env: { get(name: string): string | undefined },
-): { limitBytes: number | null; baselineBytes: number } {
+): { limitBytes: number; baselineBytes: number } {
   const name = "EXCALIBASE_MEMORY_LIMIT_BYTES";
-  const limitBytes = env.get(name) ? positiveNumber(env.get(name), 0, name) : null;
-  return { limitBytes, baselineBytes: Deno.memoryUsage().rss };
+  const raw = env.get(name);
+  if (raw === undefined || raw === "") throw new Error(`${name} is required: the memory limit of this container, in bytes`);
+  return { limitBytes: positiveNumber(raw, 0, name), baselineBytes: Deno.memoryUsage().rss };
 }
 
 /** How many workers fit in the memory the runtime has left; at least one. */
-export function requestWorkerCap(limitBytes: number | null, baselineBytes: number): number {
-  if (limitBytes === null) return DEFAULT_WORKER_CAP;
+export function requestWorkerCap(limitBytes: number, baselineBytes: number): number {
   return Math.max(1, Math.floor((limitBytes - baselineBytes) / WORKER_MEMORY_BYTES));
 }

@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
-	"strconv"
 	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -165,10 +164,17 @@ func workerAllowedHosts(spec DenoRuntimeSpec) string {
 // allowlist. An install that does not name provisioning's address leaves it
 // out, and ctx.storage then says so instead of calling a guessed host.
 func runtimeSettingsEnv(spec DenoRuntimeSpec) []corev1.EnvVar {
-	memLimit := denoResourceRequirements(spec.Tier).Limits[corev1.ResourceMemory]
 	env := []corev1.EnvVar{
 		{Name: functionsV2EnvName, Value: "1"},
-		{Name: memoryLimitEnvName, Value: strconv.FormatInt(memLimit.Value(), 10)},
+		// The container's own limit, so the runtime's worker pool follows the
+		// real limit whatever the tier says (EXC-336).
+		{Name: memoryLimitEnvName, ValueFrom: &corev1.EnvVarSource{ResourceFieldRef: &corev1.ResourceFieldSelector{
+			ContainerName: denoRuntimeName, Resource: "limits.memory", Divisor: resource.MustParse("1"),
+		}}},
+		// The Cache API keeps its data under TMPDIR, shared by every request,
+		// function and project; with no writable TMPDIR it cannot open at all,
+		// from any worker, nested ones included (EXC-336).
+		{Name: "TMPDIR", Value: "/nonexistent"},
 	}
 	if spec.ProvisioningURL != "" {
 		env = append(env, corev1.EnvVar{Name: provisioningURLEnvName, Value: spec.ProvisioningURL})

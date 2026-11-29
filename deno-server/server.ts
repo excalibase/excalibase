@@ -368,6 +368,11 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
       // The same cache is reachable through Deno's internal ops (op_cache_*),
       // and those ops are not permission-checked. Nothing in there is for user code.
       delete globalThis.Deno[globalThis.Deno.internal];
+      // Neither is a sandbox boundary: a nested worker starts with fresh globals.
+      // What actually closes the cache is a TMPDIR nothing can write (the image
+      // and the pod set one). Nested workers are also not offered, so a request
+      // cannot slip past the per-request worker cap or outlive its own worker.
+      delete globalThis.Worker;
       // Plain env namespace mirrors the api for code that does not use
       // Deno.env.* directly. Configurable=true so test injections can
       // re-define if needed.

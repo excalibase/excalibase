@@ -55,6 +55,13 @@ spec:
               key: secret
         - name: ALLOWED_HOSTS
           value: "" # Outbound hosts the functions may reach; empty = none
+        # The runtime sizes its per-request worker pool from its own memory limit.
+        - name: EXCALIBASE_MEMORY_LIMIT_BYTES
+          valueFrom:
+            resourceFieldRef:
+              containerName: runtime
+              resource: limits.memory
+              divisor: "1"
         securityContext:
           runAsNonRoot: true
           runAsUser: 1000

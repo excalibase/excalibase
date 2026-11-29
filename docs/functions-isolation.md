@@ -39,9 +39,19 @@ and at most `EXCALIBASE_MAX_QUEUED_REQUESTS` (default 4 per slot) may wait; past
 either the runtime answers `503` with `Retry-After: 1`. A bigger bundle costs
 more memory per worker.
 
-The Cache API (`caches`) is not available in functions: its data would be
-stored on the container's disk and shared by every request, function and
-project on the runtime.
+The Cache API (`caches`) and nested workers (`Worker`) are not available in
+functions. Deleting a global is not a sandbox boundary, though: a worker made
+some other way starts with fresh globals. What actually turns the cache off is
+the filesystem: the runtime's `TMPDIR` points at a path nothing can write
+(`/nonexistent`, set in the image and in the pod spec), and the cache stores its
+data under `TMPDIR`, so it cannot open from any worker. Without that it would be
+shared by every request, function and project on the runtime, and survive
+restarts.
+
+The runtime needs to know its memory limit: `EXCALIBASE_MEMORY_LIMIT_BYTES` is
+required and the runtime refuses to start without it. The Kubernetes pod passes
+it from the container's own limit; when you run the image yourself, pass the
+limit you give the container.
 
 Work started but not finished when the response is sent (a `setTimeout`, a
 floating promise) is stopped with the worker. Await what you need before you

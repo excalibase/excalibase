@@ -82,6 +82,11 @@ export async function startRuntime(opts: RuntimeOptions = {}): Promise<RuntimeHa
     RUNTIME_SECRET: SECRET,
     PORT: String(port),
     EXCALIBASE_SHUTDOWN_DRAIN_MS: String(opts.shutdownDrainMs ?? 0),
+    // As in the image and the pod: no writable TMPDIR, so the Cache API cannot
+    // open from any worker. HARNESS_TMPDIR lets a test show it does without.
+    TMPDIR: Deno.env.get("HARNESS_TMPDIR") ?? "/nonexistent",
+    // The platform always says the memory limit; tests run as a roomy pod.
+    EXCALIBASE_MEMORY_LIMIT_BYTES: String(512 * 1024 * 1024),
   };
   if (opts.v2Enabled) env.EXCALIBASE_FUNCTIONS_V2 = "1";
   if (opts.allowedHosts) env.ALLOWED_HOSTS = opts.allowedHosts;
