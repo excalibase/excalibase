@@ -32,6 +32,8 @@ export interface RuntimeOptions {
   invokeTimeoutMs?: number;
   /** EXCALIBASE_MAX_QUEUED_REQUESTS, the bound on requests waiting for a worker. */
   maxQueuedRequests?: number;
+  /** EXCALIBASE_MEMORY_LIMIT_BYTES, the limit the platform tells the runtime it runs under. */
+  memoryLimitBytes?: number | string;
 }
 
 export interface RuntimeHandle {
@@ -84,6 +86,7 @@ export async function startRuntime(opts: RuntimeOptions = {}): Promise<RuntimeHa
   if (opts.v2Enabled) env.EXCALIBASE_FUNCTIONS_V2 = "1";
   if (opts.allowedHosts) env.ALLOWED_HOSTS = opts.allowedHosts;
   if (opts.invokeTimeoutMs) env.EXCALIBASE_INVOKE_TIMEOUT_MS = String(opts.invokeTimeoutMs);
+  if (opts.memoryLimitBytes !== undefined) env.EXCALIBASE_MEMORY_LIMIT_BYTES = String(opts.memoryLimitBytes);
   if (opts.maxQueuedRequests) env.EXCALIBASE_MAX_QUEUED_REQUESTS = String(opts.maxQueuedRequests);
   if (opts.maxRequestWorkers) env.EXCALIBASE_MAX_REQUEST_WORKERS = String(opts.maxRequestWorkers);
   if (opts.provisioningUrl) env.EXCALIBASE_PROVISIONING_URL = opts.provisioningUrl;

@@ -42,7 +42,7 @@ import { failPending } from "./runtime/pending.ts";
 import { logEntryFrom, projectIdOf, settleReply } from "./runtime/worker_messages.ts";
 import { rpcFailure, serveRpc } from "./runtime/worker_rpc.ts";
 import { createRequestWorkers } from "./runtime/request_workers.ts";
-import { memoryBudget } from "./runtime/worker_budget.ts";
+import { memoryBudget, positiveNumber } from "./runtime/worker_budget.ts";
 import { isStuckWarmWorker, keepWhenWarm, leaseWorker, type WorkerLease } from "./runtime/worker_lease.ts";
 import { busyResponse } from "./runtime/worker_slots.ts";
 import { bootWorker, handleWorkerCrash, terminateQuietly, UserCodeError, type WorkerSpec, wireWorker } from "./runtime/worker_boot.ts";
@@ -149,7 +149,7 @@ const RUNTIME_SECRET: string = RUNTIME_SECRET_RAW;
 const MAX_CODE_SIZE = 512 * 1024; // 512 KB
 const MAX_INVOKE_BODY = 1024 * 1024; // 1 MB
 const MAX_SCRIPTS = 100;
-const INVOKE_TIMEOUT_MS = Number(Deno.env.get("EXCALIBASE_INVOKE_TIMEOUT_MS") || "30000");
+const INVOKE_TIMEOUT_MS = positiveNumber(Deno.env.get("EXCALIBASE_INVOKE_TIMEOUT_MS"), 30_000, "EXCALIBASE_INVOKE_TIMEOUT_MS");
 const WORKER_INIT_TIMEOUT_MS = 5_000;
 // Allow dot so the Go side's runtime id (`projectId__moduleName.exportName`)
 // can register the parity-sweep `db.insert` / `db.find` bundle ids.
@@ -365,6 +365,9 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
       // any worker, so it would carry one request's data to every other request,
       // function and project on this runtime, and across restarts. Not offered.
       delete globalThis.caches;
+      // The same cache is reachable through Deno's internal ops (op_cache_*),
+      // and those ops are not permission-checked. Nothing in there is for user code.
+      delete globalThis.Deno[globalThis.Deno.internal];
       // Plain env namespace mirrors the api for code that does not use
       // Deno.env.* directly. Configurable=true so test injections can
       // re-define if needed.
@@ -1741,7 +1744,7 @@ function extractInheritedTxnRefId(req: InvokeRequest): string {
 }
 
 // EXC-336: the workers of functions that are not warm, one per request.
-const requestWorkers = createRequestWorkers(Deno.env, bootWorker, memoryBudget());
+const requestWorkers = createRequestWorkers(Deno.env, bootWorker, memoryBudget(Deno.env));
 const runtime = new FunctionRuntime();
 
 // Reactive subscriptions live in graphql now (Phase 15a). This runtime is

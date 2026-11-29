@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -34,6 +35,9 @@ const (
 	// functionsV2EnvName turns on query/mutation/action functions, the shape
 	// ctx.storage and the SDK's uploadFile are written against.
 	functionsV2EnvName = "EXCALIBASE_FUNCTIONS_V2"
+	// memoryLimitEnvName tells the runtime the memory limit it runs under, so it
+	// can size its pool of per-request workers (EXC-336).
+	memoryLimitEnvName = "EXCALIBASE_MEMORY_LIMIT_BYTES"
 	// provisioningAPIPort is provisioning's in-cluster API, the runtime's callback target.
 	provisioningAPIPort = 24005
 )
@@ -161,7 +165,11 @@ func workerAllowedHosts(spec DenoRuntimeSpec) string {
 // allowlist. An install that does not name provisioning's address leaves it
 // out, and ctx.storage then says so instead of calling a guessed host.
 func runtimeSettingsEnv(spec DenoRuntimeSpec) []corev1.EnvVar {
-	env := []corev1.EnvVar{{Name: functionsV2EnvName, Value: "1"}}
+	memLimit := denoResourceRequirements(spec.Tier).Limits[corev1.ResourceMemory]
+	env := []corev1.EnvVar{
+		{Name: functionsV2EnvName, Value: "1"},
+		{Name: memoryLimitEnvName, Value: strconv.FormatInt(memLimit.Value(), 10)},
+	}
 	if spec.ProvisioningURL != "" {
 		env = append(env, corev1.EnvVar{Name: provisioningURLEnvName, Value: spec.ProvisioningURL})
 	}

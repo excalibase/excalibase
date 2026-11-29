@@ -1,29 +1,7 @@
-import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { memoryBudget, parseCgroupLimit, readMemoryLimit, requestWorkerCap, WORKER_MEMORY_BYTES } from "../runtime/worker_budget.ts";
+import { assertEquals, assertThrows } from "https://deno.land/std@0.224.0/assert/mod.ts";
+import { memoryBudget, positiveNumber, requestWorkerCap, WORKER_MEMORY_BYTES } from "../runtime/worker_budget.ts";
 
 const MB = 1024 * 1024;
-
-Deno.test("parseCgroupLimit reads a byte count and treats max or an absurd value as no limit", () => {
-  assertEquals(parseCgroupLimit("134217728\n"), 134217728);
-  assertEquals(parseCgroupLimit("max\n"), null);
-  assertEquals(parseCgroupLimit("9223372036854771712"), null);
-  assertEquals(parseCgroupLimit("garbage"), null);
-  assertEquals(parseCgroupLimit(null), null);
-});
-
-Deno.test("readMemoryLimit prefers cgroup v2, falls back to v1, and is null when neither is readable", () => {
-  const files: Record<string, string> = { "/sys/fs/cgroup/memory.max": "268435456" };
-  const read = (path: string) => {
-    if (path in files) return files[path];
-    throw new Error("not found");
-  };
-  assertEquals(readMemoryLimit(read), 268435456);
-  delete files["/sys/fs/cgroup/memory.max"];
-  files["/sys/fs/cgroup/memory/memory.limit_in_bytes"] = "134217728";
-  assertEquals(readMemoryLimit(read), 134217728);
-  delete files["/sys/fs/cgroup/memory/memory.limit_in_bytes"];
-  assertEquals(readMemoryLimit(read), null);
-});
 
 Deno.test("a 128Mi container gets a small cap, a 512Mi one a larger one, never below 1", () => {
   const small = requestWorkerCap(128 * MB, 50 * MB);
@@ -38,8 +16,22 @@ Deno.test("with no memory limit the cap is the default of 32", () => {
   assertEquals(requestWorkerCap(null, 50 * MB), 32);
 });
 
-Deno.test("memoryBudget reports the current resident size as the baseline", () => {
-  const budget = memoryBudget(() => "134217728");
-  assertEquals(budget.limitBytes, 134217728);
-  assertEquals(budget.baselineBytes > 0, true);
+Deno.test("memoryBudget reads the limit the platform told the runtime, and the current resident size", () => {
+  const told = memoryBudget({ get: () => "134217728" });
+  assertEquals(told.limitBytes, 134217728);
+  assertEquals(told.baselineBytes > 0, true);
+  assertEquals(memoryBudget({ get: () => undefined }).limitBytes, null);
+  assertEquals(memoryBudget({ get: () => "" }).limitBytes, null);
+});
+
+Deno.test("memoryBudget refuses a limit that is not a positive number instead of ignoring it", () => {
+  assertThrows(() => memoryBudget({ get: () => "128Mi" }), Error, "EXCALIBASE_MEMORY_LIMIT_BYTES");
+  assertThrows(() => memoryBudget({ get: () => "0" }), Error, "EXCALIBASE_MEMORY_LIMIT_BYTES");
+});
+
+Deno.test("positiveNumber takes a positive number, the default when unset, and refuses anything else", () => {
+  assertEquals(positiveNumber("600", 30000, "X"), 600);
+  assertEquals(positiveNumber(undefined, 30000, "X"), 30000);
+  assertEquals(positiveNumber("", 30000, "X"), 30000);
+  for (const bad of ["abc", "0", "-5", "Infinity"]) assertThrows(() => positiveNumber(bad, 30000, "X"), Error, "X");
 });

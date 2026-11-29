@@ -79,3 +79,19 @@ func TestEnsureDenoRuntime_UpToDateRuntimeIsANoop(t *testing.T) {
 		t.Fatal("an up-to-date runtime must not be touched")
 	}
 }
+
+// The runtime sizes its pool of per-request workers from the memory limit it
+// runs under, which it cannot read from inside (Deno refuses /sys and /proc),
+// so the pod says it for every tier (EXC-336).
+func TestEnsureDenoRuntime_RuntimeKnowsItsMemoryLimit(t *testing.T) {
+	for tier, want := range map[string]string{"FREE": "134217728", "STANDARD": "268435456", "ENTERPRISE": "536870912"} {
+		c := newFakeClient()
+		spec := DenoRuntimeSpec{Image: egressImage, RuntimeSecret: "s", Tier: tier}
+		if err := c.EnsureDenoRuntime(context.Background(), egressNS, spec); err != nil {
+			t.Fatal(err)
+		}
+		if got := containerEnv(denoDeployment(t, c))["EXCALIBASE_MEMORY_LIMIT_BYTES"]; got != want {
+			t.Fatalf("%s: EXCALIBASE_MEMORY_LIMIT_BYTES = %q, want %q", tier, got, want)
+		}
+	}
+}

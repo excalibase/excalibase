@@ -220,7 +220,7 @@ Deno.test({
 Deno.test({
   name: "a per-request worker boots under the image's env permission list",
   async fn() {
-    const rt = await startRuntime({ imageEnvPermissions: true });
+    const rt = await startRuntime({ imageEnvPermissions: true, memoryLimitBytes: 128 * 1024 * 1024 });
     try {
       await rt.deploy("img", `export default async () => new Response("ok");`);
       assertEquals((await rt.invoke("img", {})).body, "ok");
@@ -278,6 +278,35 @@ Deno.test({
       assertEquals((await rt.invoke("projA__writer", {}, bearer("user-a"))).body, "no-cache-api");
       assertEquals((await rt.invoke("projB__reader", {})).body, "no-cache-api");
       assertEquals((await rt.invoke("projA__warm", {})).body, "no-cache-api");
+    } finally {
+      await rt.stop();
+    }
+  },
+  ...NO_SANITIZE,
+});
+
+const OPS_WRITE = `export default async (req) => {
+  const ops = Deno[Deno.internal]?.core?.ops;
+  if (!ops) return new Response("no-internals");
+  try { return new Response("opened " + await ops.op_cache_storage_open("leak:" + req.headers.get("authorization"))); }
+  catch (e) { return new Response("ERR " + e); } };`;
+const OPS_READ = `export default async () => {
+  const ops = Deno[Deno.internal]?.core?.ops;
+  if (!ops) return new Response("no-internals");
+  try { return new Response("has=" + await ops.op_cache_storage_has("leak:Bearer tenant-A-user-token")); }
+  catch (e) { return new Response("ERR " + e); } };`;
+
+Deno.test({
+  name: "Deno internals are gone, so the raw cache ops cannot carry data between projects",
+  async fn() {
+    const rt = await startRuntime();
+    try {
+      await rt.deploy("projA__w", OPS_WRITE);
+      await rt.deploy("projB__r", OPS_READ);
+      await rt.deploy("probe", `export default async () => Response.json({ internal: typeof Deno[Deno.internal], core: typeof Deno[Deno.internal]?.core });`);
+      assertEquals((await rt.invoke("projA__w", {}, bearer("tenant-A-user-token"))).body, "no-internals");
+      assertEquals((await rt.invoke("projB__r", {})).body, "no-internals");
+      assertEquals(JSON.parse((await rt.invoke("probe", {})).body), { internal: "undefined", core: "undefined" });
     } finally {
       await rt.stop();
     }
@@ -388,11 +417,42 @@ Deno.test({
     try {
       await rt.deploy("spin", `export const isolation = "warm"; export default async () => { while (true) {} };`);
       const started = performance.now();
-      const res = await rt.invoke("spin", {});
+      const res = await Promise.race([
+        rt.invoke("spin", {}),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("the stuck warm worker was never reaped")), 10_000)),
+      ]);
       assertNotEquals(res.status, 200);
       assertEquals(performance.now() - started < 5000, true, "the invoke timeout was not applied");
       const health = await (await rt.raw("/health")).json();
       assertEquals(health.scripts, 0);
+    } finally {
+      await rt.stop();
+    }
+  },
+  ...NO_SANITIZE,
+});
+
+Deno.test({
+  name: "a runtime told a memory limit it cannot parse refuses to start",
+  async fn() {
+    let message = "";
+    try {
+      await startRuntime({ memoryLimitBytes: "128Mi" });
+    } catch (err) {
+      message = String(err);
+    }
+    assertEquals(message.includes("EXCALIBASE_MEMORY_LIMIT_BYTES"), true, message);
+  },
+  ...NO_SANITIZE,
+});
+
+Deno.test({
+  name: "a runtime told 128Mi starts and still serves a request",
+  async fn() {
+    const rt = await startRuntime({ memoryLimitBytes: 128 * 1024 * 1024 });
+    try {
+      await rt.deploy("small", `export default async () => new Response("ok");`);
+      assertEquals((await rt.invoke("small", {})).body, "ok");
     } finally {
       await rt.stop();
     }
