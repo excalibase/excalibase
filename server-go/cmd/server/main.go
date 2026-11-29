@@ -13,8 +13,10 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/adminconsole"
@@ -45,6 +47,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/permissions"
 	"github.com/excalibase/provisioning-poc/internal/projectdb"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"github.com/excalibase/provisioning-poc/internal/readiness"
 	"github.com/excalibase/provisioning-poc/internal/requestmetrics"
 	"github.com/excalibase/provisioning-poc/internal/scheduler"
 	"github.com/excalibase/provisioning-poc/internal/schema"
@@ -247,6 +250,8 @@ func runServer(cfg config.AppConfig) {
 		singleHostApps: singleHostApps,
 	})
 	deps.fnHandler = fnHandler
+	deps.ready = newReadiness(cfg, sqlStore, localVault)
+	deps.streams = newStreamGate()
 	// The schema browser holds one connection per project for ten minutes.
 	// An open session stops the tenant's Postgres shutting down, so the pod
 	// survives, the namespace will not terminate, and the teardown times out
@@ -409,7 +414,7 @@ func runServer(cfg config.AppConfig) {
 
 	r := buildRouter(cfg, sqlStore, store, deps)
 
-	startServer(cfg, r)
+	startServer(cfg, r, deps.ready, deps.streams)
 }
 
 // featureWiringDeps reports what main actually built. The project database
@@ -1167,6 +1172,10 @@ func functionCronLock(cfg config.AppConfig, sqlStore storage.PlatformStore) stor
 // handlerDeps groups all wired handlers + middleware used during route mounting.
 // Centralising the bag keeps buildRouter focused on routing rather than wiring.
 type handlerDeps struct {
+	// ready answers /readyz: draining, the platform database and the vault. Nil answers not ready.
+	ready *readiness.Checker
+	// streams ends event streams and upgraded requests as shutdown begins; nil never does.
+	streams *streamGate
 	// orgGuard refuses writes on a suspended owner's projects at the project gate (EXC-845); nil allows all.
 	orgGuard *orgguard.Guard
 	// trustGate refuses container writes on a limited owner's projects (EXC-899); nil allows all.
@@ -2262,6 +2271,7 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 		// An exhausted platform pool answers 503 fast instead of hanging every request.
 		r.Use(custommw.PoolGuard(pool.DB().Stats, poolGuardWait))
 	}
+	r.Use(custommw.EndStreamsOnShutdown(d.streams.Done()))
 	r.Use(custommw.RequestDeadline(requestDeadline))
 	r.Use(auth.ExtractAuth(sqlStore))
 	// A site deploy token (EXC-620) reaches only its own site's deploys.
@@ -2278,6 +2288,7 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Write([]byte("ok"))
 	})
+	r.Get("/readyz", readyzHandler(d.ready))
 	r.Get("/api/config", serveConfig(cfg, d.features))
 	// Cluster CPU and memory, platform-wide tier counts and raw runtime errors
 	// are the operator's, not any signed-in customer's.
@@ -3173,15 +3184,24 @@ func newListeners(cfg config.AppConfig, router http.Handler) (public, internal *
 	return public, internal
 }
 
-// startServer runs both listeners; either one failing exits the process.
-func startServer(cfg config.AppConfig, r *chi.Mux) {
+// startServer serves both listeners until SIGTERM or interrupt, then drains:
+// /readyz fails first, then each listener finishes its in-flight requests (up
+// to cfg.ShutdownTimeout). It returns after a clean stop so runServer's
+// deferred stops run; a listener that breaks on its own exits the process.
+func startServer(cfg config.AppConfig, r *chi.Mux, ready *readiness.Checker, streams *streamGate) {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
 	public, internal := newListeners(cfg, r)
-	failed := make(chan error, 2)
-	for _, srv := range []*http.Server{public, internal} {
-		go func(srv *http.Server) { failed <- fmt.Errorf("%s: %w", srv.Addr, srv.ListenAndServe()) }(srv)
+	servers, err := openListeners(public, internal)
+	if err != nil {
+		log.Fatalf("Server failed: %v", err)
 	}
 	log.Printf("Excalibase Go server starting: public (edge) on %s, internal on %s", public.Addr, internal.Addr)
-	log.Fatalf("Server failed: %v", <-failed)
+	plan := shutdownPlan{Grace: cfg.ShutdownTimeout, DrainDelay: cfg.ShutdownDrainDelay, Drain: ready.Drain, EndStreams: streams.End}
+	if err := serveUntilStopped(ctx, servers, plan); err != nil {
+		log.Fatalf("Server failed: %v", err)
+	}
+	log.Printf("Excalibase Go server stopped")
 }
 
 // buildPlatformStore opens the PostgreSQL platform store. The platform is

@@ -33,6 +33,9 @@ type Store struct {
 	leaders          *LeaderSession
 	// lockDB is a small pool kept for project lifecycle locks only; see LifecycleLock.
 	lockDB *sql.DB
+	// probeDB is one connection kept for readiness probes, so a probe never queues behind
+	// the requests it is judging; see ProbeDB.
+	probeDB *sql.DB
 	// budget admits the steps that grow an org's services (EXC-901); nil checks nothing.
 	budget *planbudget.Gate
 	// allowanceFor looks up a plan's free allowance for credit metering (EXC-866); nil means none.
@@ -103,7 +106,14 @@ func openStore(databaseURL string, maxOpen int, migrateAtBoot bool) (*Store, err
 	lockDB.SetMaxOpenConns(lifecycleLockConns(maxOpen))
 	lockDB.SetMaxIdleConns(2)
 	lockDB.SetConnMaxLifetime(5 * time.Minute)
-	store := &Store{db: db, databaseURL: databaseURL, leaders: NewLeaderSession(db), lockDB: lockDB}
+	probeDB, err := sql.Open("postgres", databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("open probe connection: %w", err)
+	}
+	probeDB.SetMaxOpenConns(1)
+	probeDB.SetMaxIdleConns(1)
+	probeDB.SetConnMaxLifetime(5 * time.Minute)
+	store := &Store{db: db, databaseURL: databaseURL, leaders: NewLeaderSession(db), lockDB: lockDB, probeDB: probeDB}
 	if err := store.prepareSchema(databaseURL, migrateAtBoot); err != nil {
 		return nil, err
 	}
@@ -129,7 +139,15 @@ func (s *Store) LifecycleLock(key int64) storage.LeaderLock {
 	return NewAdvisoryLock(s.lockDB, key)
 }
 
+// ProbeDB is a pool of one connection for readiness. A probe that borrowed from
+// the main pool would fail whenever requests held it all: the Service would
+// then drop every pod under load, which is when they are needed.
+func (s *Store) ProbeDB() *sql.DB {
+	return s.probeDB
+}
+
 func (s *Store) Close() error {
+	_ = s.probeDB.Close()
 	_ = s.lockDB.Close()
 	return s.db.Close()
 }

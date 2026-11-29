@@ -604,6 +604,8 @@ services:
       - metrics
       - drains
     restart: unless-stopped
+    # Longer than SHUTDOWN_TIMEOUT (30s): a stop lets in-flight requests finish before docker kills it (EXC-906).
+    stop_grace_period: 45s
 
   # Stored project logs (EXC-672; init.sh --host-logs): provisioning follows
   # each project container's output through the engine proxy and pushes it

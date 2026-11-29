@@ -61,7 +61,7 @@ func TestPoolGuard_WaitsBrieflyForABurstToDrain(t *testing.T) {
 // Liveness and metrics are how the outage is noticed; they never wait on the pool.
 func TestPoolGuard_NeverGatesProbesOrMetrics(t *testing.T) {
 	stats := func() sql.DBStats { return sql.DBStats{MaxOpenConnections: 5, InUse: 5} }
-	for _, path := range []string{"/healthz", "/metrics"} {
+	for _, path := range []string{"/healthz", "/readyz", "/metrics"} {
 		if _, reached := serveThroughGuard(stats, 50*time.Millisecond, path); !reached {
 			t.Errorf("%s was gated", path)
 		}

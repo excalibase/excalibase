@@ -19,7 +19,7 @@ const poolGuardPoll = 25 * time.Millisecond
 func PoolGuard(stats func() sql.DBStats, wait time.Duration) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/healthz" || r.URL.Path == "/metrics" || !poolExhausted(stats) {
+			if isProbeOrMetrics(r.URL.Path) || !poolExhausted(stats) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -52,4 +52,9 @@ func PoolGuard(stats func() sql.DBStats, wait time.Duration) func(http.Handler) 
 func poolExhausted(stats func() sql.DBStats) bool {
 	s := stats()
 	return s.MaxOpenConnections > 0 && s.InUse >= s.MaxOpenConnections
+}
+
+// isProbeOrMetrics is the paths the guard never holds: both probes and metrics.
+func isProbeOrMetrics(path string) bool {
+	return path == "/healthz" || path == "/readyz" || path == "/metrics"
 }

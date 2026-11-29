@@ -731,7 +731,9 @@ holder (Postgres `pg_try_advisory_lock`).
 
 ### Platform database pool sizing
 
-Every control-plane replica opens one pool against the platform database.
+Every control-plane replica opens one pool against the platform database,
+plus one connection kept for `/readyz` so a full pool does not read as a dead
+database (EXC-906); count it in the replica's share of `max_connections`.
 Two kinds of work pin a connection for longer than a query:
 
 - **Standing leadership claims — 5 per replica.** The backup scheduler, the
@@ -1650,9 +1652,28 @@ search-replace will quietly drop it.
 | Endpoint | Auth | Purpose |
 |---|---|---|
 | `GET /healthz` | none | Liveness — returns "ok" if process is up |
+| `GET /readyz` | none | Readiness (EXC-906) — 200 "ok", or 503 with one word: `draining`, `database unavailable`, `vault sealed`, `vault state unavailable`. Point the Service's readiness probe here, never liveness: a down database is not fixed by a restart |
 | `GET /api/capacity` | platform_admin | Cluster CPU/mem allocatable, requested, free, per-tier project headroom |
 | `GET /api/admin/projects` | platform_admin | Every project across orgs with live CPU/mem |
 | Grafana → Excalibase folder | grafana admin | Per-service dashboards (Auth, GraphQL, Provisioning, CNPG) with per-tenant filtering |
+
+### Stopping provisioning (EXC-906)
+
+On SIGTERM or interrupt provisioning stops in this order:
+
+1. `/readyz` starts answering 503 `draining`, so the Service and the edge stop choosing this pod.
+2. It keeps serving for `SHUTDOWN_DRAIN_DELAY` (default 5s on Kubernetes, 0 on a single host, where no load balancer follows readiness), the time kube-proxy and HAProxy need to drop the address.
+3. Both listeners stop accepting. A GET that answers as an event stream, or switches protocols, ends at once, so its client reconnects to another pod. A POST never does, MCP tool calls included, even though those clients ask for `text/event-stream`: it keeps the grace period.
+4. Requests already running get `SHUTDOWN_TIMEOUT` (default 30s) to finish; one still running is cut.
+5. The loops stop and the platform database session closes, which frees every leader lock.
+
+What runs longer than `SHUTDOWN_TIMEOUT` is cut and the caller starts again: an upload, the deploy wait (`deploy?wait=true`, up to 11 minutes; poll the deploy instead), a snapshot download. Provisioning proxies no WebSocket connections, so there are none to close.
+
+Whatever stops the process must wait longer than the drain delay plus `SHUTDOWN_TIMEOUT`, with margin: on Kubernetes `terminationGracePeriodSeconds` of about 45s or more (5s + 30s + margin), which the chart sets together with a `preStop` pause; on a single host `stop_grace_period` (45s in the shipped compose file).
+
+`/readyz` pings on a connection of its own, apart from the request pool, so a pool full of busy requests does not make pods unready. The vault's initialized flag is read from the database until it has been seen true, then not again (a vault never un-initializes), and that read is bounded to 2s. A probe that arrives while a read is still running answers from the last completed one.
+
+A pod is not ready while its vault is initialized and sealed, so a vault someone sealed leaves the Service. A vault that is not initialized yet is ready (the bootstrap Job initializes it through the Service), and with `VAULT_UNSEAL_PROVIDER=manual` a sealed pod stays ready because the operator unseals it through the Service.
 
 ## Suspending an account
 

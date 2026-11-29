@@ -4,6 +4,7 @@ import (
 	"os"
 	"reflect"
 	"testing"
+	"time"
 )
 
 const (
@@ -275,5 +276,40 @@ func TestMigrationsAtBootCanBeTurnedOff(t *testing.T) {
 	t.Setenv("MIGRATIONS_AT_BOOT", "false")
 	if Load().MigrationsAtBoot {
 		t.Fatal("MIGRATIONS_AT_BOOT=false must stop boot migration")
+	}
+}
+
+// EXC-906: how long a stopping pod lets in-flight requests finish.
+func TestShutdownTimeoutDefault(t *testing.T) {
+	t.Setenv("SHUTDOWN_TIMEOUT", "")
+	if got := Load().ShutdownTimeout; got != 30*time.Second {
+		t.Fatalf("ShutdownTimeout = %v, want 30s", got)
+	}
+}
+
+func TestShutdownTimeoutFromEnv(t *testing.T) {
+	t.Setenv("SHUTDOWN_TIMEOUT", "45s")
+	if got := Load().ShutdownTimeout; got != 45*time.Second {
+		t.Fatalf("ShutdownTimeout = %v, want 45s", got)
+	}
+}
+
+func TestShutdownDrainDelayDefaultsByProvisioner(t *testing.T) {
+	t.Setenv("SHUTDOWN_DRAIN_DELAY", "")
+	t.Setenv("PROVISIONER_MODE", "k8s")
+	if got := Load().ShutdownDrainDelay; got != 5*time.Second {
+		t.Fatalf("k8s drain delay = %v, want 5s: the Service needs time to drop the pod", got)
+	}
+	t.Setenv("PROVISIONER_MODE", "docker")
+	if got := Load().ShutdownDrainDelay; got != 0 {
+		t.Fatalf("single-host drain delay = %v, want 0: nothing routes by readiness there", got)
+	}
+}
+
+func TestShutdownDrainDelayFromEnv(t *testing.T) {
+	t.Setenv("PROVISIONER_MODE", "docker")
+	t.Setenv("SHUTDOWN_DRAIN_DELAY", "8s")
+	if got := Load().ShutdownDrainDelay; got != 8*time.Second {
+		t.Fatalf("drain delay = %v, want 8s", got)
 	}
 }
