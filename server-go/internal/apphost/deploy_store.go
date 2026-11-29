@@ -23,6 +23,13 @@ type DeployStore interface {
 	// UpdateReport replaces how the deploy went (EXC-907); it never changes its status.
 	// A deploy that does not exist is a no-op, as for UpdateStatus.
 	UpdateReport(id string, report *DeployReport) error
+	// ClaimWatch makes owner the one replica watching a pending/rolling deploy, for
+	// lease, or renews it when owner already is. False when another owner's lease is
+	// still running, or the deploy has finished: only one replica watches a rollout
+	// (or runs its pre-deploy command), and another takes over once the lease lapses.
+	ClaimWatch(id, owner string, lease time.Duration) (bool, error)
+	// ReleaseWatch drops owner's claim so another replica need not wait out the lease.
+	ReleaseWatch(id, owner string) error
 	// ListUnfinished returns every pending/rolling deploy, across projects.
 	ListUnfinished() ([]*Deploy, error)
 	ListByApp(projectID, appID string, limit int) ([]*Deploy, error)

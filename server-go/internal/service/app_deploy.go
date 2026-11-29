@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/abuse"
 	"log"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,8 +39,6 @@ type activeRollout struct {
 }
 
 type AppDeployService struct {
-	// booted is set by this process's first sweep as leader.
-	booted    atomic.Bool
 	apps      apphost.Store
 	deploys   apphost.DeployStore
 	runtime   AppRuntime
@@ -101,6 +100,11 @@ type AppDeployService struct {
 	lastLimitSweep  time.Time
 	limitPause      time.Duration
 
+	// owner names this replica in the claims it holds on the deploys it watches; claimLease is
+	// how long a claim lives unrenewed, claimRenew how often a watch renews it.
+	owner                  string
+	claimLease, claimRenew time.Duration
+
 	mu     sync.Mutex
 	active map[string]*activeRollout // keyed by app id
 	// enforcing lets one plan-change sweep run at a time.
@@ -125,6 +129,9 @@ func NewAppDeployService(
 		claimer:            newInProcessOperationClaimer(),
 		async:              func(f func()) { go f() },
 		active:             make(map[string]*activeRollout),
+		owner:              defaultReplicaID(),
+		claimLease:         defaultDeployClaimLease,
+		claimRenew:         defaultDeployClaimLease / 3,
 		limitPause:         limitPause,
 	}
 }
@@ -524,6 +531,9 @@ func (s *AppDeployService) watch(ctx context.Context, deploy apphost.Deploy, nam
 // before answers false once it has ended the deploy itself.
 func (s *AppDeployService) watchAfter(ctx context.Context, deploy apphost.Deploy, namespace, appName string, before func(context.Context, *apphost.Deploy) bool) {
 	name := k8s.AppObjectName(appName)
+	if !s.claimWatch(deploy.ID) {
+		return
+	}
 	rolloutCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	entry := &activeRollout{deployID: deploy.ID, revision: deploy.Revision, cancel: cancel}
 	s.mu.Lock()
@@ -534,6 +544,7 @@ func (s *AppDeployService) watchAfter(ctx context.Context, deploy apphost.Deploy
 	s.async(func() {
 		defer cancel()
 		defer s.clearActive(deploy.AppID, entry)
+		defer s.keepClaim(deploy.ID, cancel)()
 		if before != nil && !before(rolloutCtx, &deploy) {
 			return
 		}
@@ -583,23 +594,17 @@ func isUnfinished(status string) bool {
 }
 
 // ResumeRollouts watches every unfinished deploy this process is not already
-// watching, so a deploy whose watch died with its process still ends. The
-// watch runs a full timeout from here: how long the process was gone is not
-// the rollout's fault.
+// watching and no live replica holds, so a deploy whose watch died with its
+// process still ends. The watch runs a full timeout from here: how long the
+// process was gone is not the rollout's fault.
 func (s *AppDeployService) ResumeRollouts(ctx context.Context) error {
-	return s.resumeRollouts(ctx, false)
-}
-
-// resumeRollouts is ResumeRollouts; atBoot is the sweep this process makes first,
-// when anything left in a pre-deploy stage belongs to a process that is gone.
-func (s *AppDeployService) resumeRollouts(ctx context.Context, atBoot bool) error {
 	deploys, err := s.deploys.ListUnfinished()
 	if err != nil {
 		return fmt.Errorf("list unfinished deploys: %w", err)
 	}
 	for _, deploy := range deploys {
 		if s.claimResume(deploy) {
-			s.resume(ctx, deploy, atBoot)
+			s.resume(ctx, deploy)
 		}
 	}
 	return nil
@@ -624,7 +629,7 @@ func (s *AppDeployService) claimResume(deploy *apphost.Deploy) bool {
 	return true
 }
 
-func (s *AppDeployService) resume(ctx context.Context, deploy *apphost.Deploy, atBoot bool) {
+func (s *AppDeployService) resume(ctx context.Context, deploy *apphost.Deploy) {
 	app, err := s.apps.Get(deploy.ProjectID, deploy.AppID)
 	if err != nil {
 		log.Printf("resume deploy %s: look up app: %v", deploy.ID, err)
@@ -646,7 +651,7 @@ func (s *AppDeployService) resume(ctx context.Context, deploy *apphost.Deploy, a
 		s.finish(deploy, apphost.DeployStatusFailed, "the deploy does not record the name its workload runs under", "")
 		return
 	}
-	if s.resumePreDeploy(ctx, deploy, namespace, atBoot) {
+	if s.resumePreDeploy(ctx, deploy, namespace) {
 		return
 	}
 	s.watch(ctx, *deploy, namespace, deploy.Spec.AppName)
@@ -681,7 +686,7 @@ func (s *AppDeployService) sweepIfLeader(ctx context.Context, leader LeaderCheck
 	if !leading {
 		return
 	}
-	if err := s.resumeRollouts(ctx, s.booted.CompareAndSwap(false, true)); err != nil {
+	if err := s.ResumeRollouts(ctx); err != nil {
 		log.Printf("app rollout sweep: %v", err)
 		return
 	}
@@ -829,4 +834,71 @@ func (s *AppDeployService) checkStart(ctx context.Context, projectID string) err
 		return err
 	}
 	return s.containerGate.CheckProject(ctx, projectID)
+}
+
+// defaultDeployClaimLease is how long a replica's claim on a deploy lives
+// unrenewed: a watch renews it every third of that, so a replica that died is
+// replaced within it and one that is only busy is never.
+const defaultDeployClaimLease = 90 * time.Second
+
+// defaultReplicaID names this process in the claims it holds: the pod name, so a
+// restarted container takes back what its earlier self held at once.
+func defaultReplicaID() string {
+	if host, err := os.Hostname(); err == nil && host != "" {
+		return host
+	}
+	return fmt.Sprintf("replica-%d", time.Now().UnixNano())
+}
+
+// SetReplicaID names this replica in the claims it holds on deploys it watches.
+func (s *AppDeployService) SetReplicaID(id string) {
+	if id != "" {
+		s.owner = id
+	}
+}
+
+// claimWatch takes the deploy for this replica; false when another replica's
+// lease on it is live (or the claim cannot be made), so this one leaves it be.
+func (s *AppDeployService) claimWatch(deployID string) bool {
+	claimed, err := s.deploys.ClaimWatch(deployID, s.owner, s.claimLease)
+	if err != nil {
+		log.Printf("deploy %s: claim its watch: %v", deployID, err)
+		return false
+	}
+	return claimed
+}
+
+// keepClaim renews the claim while the watch runs and gives it up when the
+// returned function is called. A claim that was taken over (this replica stalled
+// past its lease) ends the watch through onLost: two replicas never both drive
+// one deploy.
+func (s *AppDeployService) keepClaim(deployID string, onLost func()) func() {
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(s.claimRenew)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				claimed, err := s.deploys.ClaimWatch(deployID, s.owner, s.claimLease)
+				switch {
+				case err != nil:
+					log.Printf("deploy %s: renew its claim: %v", deployID, err)
+				case !claimed:
+					onLost()
+					return
+				}
+			}
+		}
+	}()
+	return func() {
+		close(stop)
+		<-done
+		if err := s.deploys.ReleaseWatch(deployID, s.owner); err != nil {
+			log.Printf("deploy %s: release its claim: %v", deployID, err)
+		}
+	}
 }

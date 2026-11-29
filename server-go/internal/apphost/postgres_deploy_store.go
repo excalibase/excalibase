@@ -195,6 +195,31 @@ func (s *PostgresDeployStore) UpdateReport(id string, report *DeployReport) erro
 	return nil
 }
 
+// ClaimWatch takes or renews the deploy's watch for owner while no other owner's lease is live, by the database's clock.
+func (s *PostgresDeployStore) ClaimWatch(id, owner string, lease time.Duration) (bool, error) {
+	result, err := s.db.Exec(`UPDATE app_deploys
+		SET watch_owner = $2, watch_until = now() + make_interval(secs => $3)
+		WHERE id = $1 AND status IN ($4, $5)
+		  AND (watch_owner IS NULL OR watch_owner = $2 OR watch_until IS NULL OR watch_until < now())`,
+		id, owner, lease.Seconds(), DeployStatusPending, DeployStatusRolling)
+	if err != nil {
+		return false, fmt.Errorf("claim deploy watch: %w", err)
+	}
+	claimed, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("claim deploy watch: %w", err)
+	}
+	return claimed == 1, nil
+}
+
+// ReleaseWatch drops the claim, only when owner still holds it.
+func (s *PostgresDeployStore) ReleaseWatch(id, owner string) error {
+	if _, err := s.db.Exec(`UPDATE app_deploys SET watch_owner = NULL, watch_until = NULL WHERE id = $1 AND watch_owner = $2`, id, owner); err != nil {
+		return fmt.Errorf("release deploy watch: %w", err)
+	}
+	return nil
+}
+
 // Finish leaves the app's version alone: the status is observed state, not a
 // change to the record a developer's If-Match is checked against.
 func (s *PostgresDeployStore) Finish(id, status, failureReason string, finishedAt time.Time, appStatus string) error {

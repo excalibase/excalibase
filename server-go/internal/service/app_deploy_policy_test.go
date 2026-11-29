@@ -416,15 +416,17 @@ func seedPreDeployRun(t *testing.T, deploys *fakeDeployStore, app *apphost.App, 
 	return deploy
 }
 
-func TestResume_ALiveLookingPreDeployRunIsLeftAlone(t *testing.T) {
+func TestResume_APreDeployRunAnotherReplicaIsWorkingOnIsLeftAlone(t *testing.T) {
 	app := appWithPreDeploy()
 	svc, deploys, kube := newDeployTestService(t, app)
+	svc.SetReplicaID("pod-b")
 	deploy := seedPreDeployRun(t, deploys, app, time.Minute)
+	deploys.takeOver(deploy.ID, "pod-a", time.Minute) // pod-a's claim is live: it is still running the command
 	if err := svc.ResumeRollouts(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if got := deploys.getByID(deploy.ID).Status; got != apphost.DeployStatusPending {
-		t.Errorf("a run inside its time limit may belong to another replica, status %s", got)
+		t.Errorf("a run its owner is still working on was settled, status %s", got)
 	}
 	if callIndex(kube.Calls, "WaitForAppRollout:") >= 0 {
 		t.Error("nothing was applied, so there is no rollout to wait for")

@@ -5,6 +5,7 @@ package apphost_test
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -605,5 +606,116 @@ func TestPGDeployStore_UpdateReportKeepsTheSpecAndTheStatus(t *testing.T) {
 	}
 	if err := deployStore.UpdateReport("no-such-deploy", report); err != nil {
 		t.Errorf("a report for a missing deploy is a no-op, got %v", err)
+	}
+}
+
+func newClaimableDeploy(t *testing.T, name string) (*apphost.PostgresDeployStore, *apphost.Deploy) {
+	t.Helper()
+	appStore := newPGAppStore(t)
+	deployStore := apphost.NewPostgresDeployStore(sharedDB)
+	app := sampleApp("proj_claim_"+name, "app_claim_"+name, "storefront")
+	if err := appStore.Create(app, 1); err != nil {
+		t.Fatalf("create app: %v", err)
+	}
+	deploy := sampleDeploy(app.ProjectID, app.ID, "dev-1")
+	if err := deployStore.Create(deploy); err != nil {
+		t.Fatalf("create deploy: %v", err)
+	}
+	return deployStore, deploy
+}
+
+func claim(t *testing.T, store *apphost.PostgresDeployStore, id, owner string, lease time.Duration) bool {
+	t.Helper()
+	got, err := store.ClaimWatch(id, owner, lease)
+	if err != nil {
+		t.Fatalf("claim as %s: %v", owner, err)
+	}
+	return got
+}
+
+func TestPGDeployStore_ClaimWatch_OneReplicaHoldsADeployUntilItsLeaseLapses(t *testing.T) {
+	store, deploy := newClaimableDeploy(t, "lease")
+	if !claim(t, store, deploy.ID, "pod-a", time.Minute) {
+		t.Fatal("an unclaimed deploy was refused")
+	}
+	if claim(t, store, deploy.ID, "pod-b", time.Minute) {
+		t.Fatal("a second replica took a deploy whose owner's lease is live")
+	}
+	if !claim(t, store, deploy.ID, "pod-a", time.Minute) {
+		t.Fatal("the owner could not renew its own lease")
+	}
+	if _, err := sharedDB.Exec(`UPDATE app_deploys SET watch_until = now() - interval '1 second' WHERE id = $1`, deploy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !claim(t, store, deploy.ID, "pod-b", time.Minute) {
+		t.Fatal("a lapsed lease was not taken over")
+	}
+	if claim(t, store, deploy.ID, "pod-a", time.Minute) {
+		t.Fatal("the replica that lost its lease took it back from the new owner")
+	}
+}
+
+func TestPGDeployStore_ClaimWatch_ConcurrentClaimsHaveOneWinner(t *testing.T) {
+	store, deploy := newClaimableDeploy(t, "race")
+	const replicas = 8
+	results := make(chan bool, replicas)
+	for i := 0; i < replicas; i++ {
+		owner := fmt.Sprintf("pod-%d", i)
+		go func() {
+			got, err := store.ClaimWatch(deploy.ID, owner, time.Minute)
+			results <- err == nil && got
+		}()
+	}
+	winners := 0
+	for i := 0; i < replicas; i++ {
+		if <-results {
+			winners++
+		}
+	}
+	if winners != 1 {
+		t.Fatalf("%d replicas claimed one deploy, want exactly 1", winners)
+	}
+}
+
+func TestPGDeployStore_ClaimWatch_AFinishedDeployCannotBeClaimedAndReleaseIsTheOwners(t *testing.T) {
+	store, deploy := newClaimableDeploy(t, "done")
+	if !claim(t, store, deploy.ID, "pod-a", time.Minute) {
+		t.Fatal("first claim refused")
+	}
+	if err := store.ReleaseWatch(deploy.ID, "pod-b"); err != nil {
+		t.Fatal(err)
+	}
+	if claim(t, store, deploy.ID, "pod-b", time.Minute) {
+		t.Fatal("another replica's release freed the claim")
+	}
+	if err := store.ReleaseWatch(deploy.ID, "pod-a"); err != nil {
+		t.Fatal(err)
+	}
+	if !claim(t, store, deploy.ID, "pod-b", time.Minute) {
+		t.Fatal("the owner's release did not free the claim")
+	}
+	if err := store.ReleaseWatch(deploy.ID, "pod-b"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Finish(deploy.ID, apphost.DeployStatusSucceeded, "", time.Now(), ""); err != nil {
+		t.Fatal(err)
+	}
+	if claim(t, store, deploy.ID, "pod-c", time.Minute) {
+		t.Fatal("a finished deploy was claimed")
+	}
+}
+
+func TestPGDeployStore_ClaimWatch_ReportsAClosedDB(t *testing.T) {
+	db, err := sql.Open("postgres", "postgres://x:x@127.0.0.1:1/x?sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	store := apphost.NewPostgresDeployStore(db)
+	if _, err := store.ClaimWatch("d", "pod-a", time.Minute); err == nil {
+		t.Error("a claim on a closed database reported success")
+	}
+	if err := store.ReleaseWatch("d", "pod-a"); err == nil {
+		t.Error("a release on a closed database reported success")
 	}
 }

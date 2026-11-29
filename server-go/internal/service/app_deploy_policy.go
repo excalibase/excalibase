@@ -17,10 +17,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
-// preDeployResumeGrace is how long past its limit a pre-deploy run is still
-// presumed alive, since another replica may be running it.
-const preDeployResumeGrace = 2 * time.Minute
-
 // startWithPreDeploy records the deploy as waiting on its command and hands the
 // run, then the switch, to the watch: nothing runs inside the request.
 func (s *AppDeployService) startWithPreDeploy(ctx context.Context, deploy *apphost.Deploy, target *apphost.App,
@@ -125,35 +121,28 @@ func (s *AppDeployService) switchUnderLease(ctx context.Context, deploy *apphost
 	return true
 }
 
-// resumePreDeploy settles a deploy whose pre-deploy stage the process that ran it
-// did not finish. A run still inside its time is left alone, since another
-// replica may be running it, unless this is the boot sweep: nothing is running
-// here yet, so what was left pending is dead. A deploy whose command passed but
+// resumePreDeploy settles a deploy whose pre-deploy stage the replica that ran it
+// did not finish. Whether that replica is gone is the claim's to say, not the
+// clock's: a replica running its command keeps renewing its claim, so a watch
+// started here takes the deploy only once that claim has lapsed, and a run another
+// replica is still working on is left alone. A deploy whose command passed but
 // whose switch was never recorded is rolled back, not watched: nothing proves
 // its copies were applied. The settlement runs as a watch does, off the sweep
 // and cancellable by a pause or a newer deploy.
-func (s *AppDeployService) resumePreDeploy(ctx context.Context, deploy *apphost.Deploy, namespace string, atBoot bool) bool {
+func (s *AppDeployService) resumePreDeploy(ctx context.Context, deploy *apphost.Deploy, namespace string) bool {
 	report := deploy.Spec.Report
 	if report == nil || report.PreDeploy == nil || report.Stage != apphost.StagePreDeploy {
 		return false
 	}
-	run := report.PreDeploy
 	name := k8s.AppObjectName(deploy.Spec.AppName)
-	switch run.Status {
+	switch report.PreDeploy.Status {
 	case apphost.PreDeployRunning:
-		limit := time.Duration(run.TimeoutSeconds)*time.Second + preDeployResumeGrace
-		if !atBoot && time.Since(run.StartedAt) < limit {
-			return true
-		}
 		s.watchAfter(ctx, *deploy, namespace, deploy.Spec.AppName, func(ctx context.Context, d *apphost.Deploy) bool {
 			s.settleUnfinishedRun(ctx, d, namespace, name)
 			return false
 		})
 		return true
 	case apphost.PreDeploySucceeded:
-		if !atBoot && run.FinishedAt != nil && time.Since(*run.FinishedAt) < preDeployResumeGrace {
-			return true
-		}
 		s.watchAfter(ctx, *deploy, namespace, deploy.Spec.AppName, func(ctx context.Context, d *apphost.Deploy) bool {
 			s.settleInterrupted(ctx, d, namespace, name)
 			return false
