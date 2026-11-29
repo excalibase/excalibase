@@ -84,39 +84,57 @@ func TestLeaderLockWithoutAStoreNeverLeads(t *testing.T) {
 // Two loops on one advisory key mean only one of them ever runs.
 func TestEveryLeaderLockKeyIsDistinctAndPositive(t *testing.T) {
 	seen := map[string]string{}
-	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return walkErr
+	for _, key := range advisoryKeyDeclarations(t) {
+		value, convErr := strconv.ParseInt(strings.ReplaceAll(key.literal, "_", ""), 0, 64)
+		if convErr != nil || value <= 0 {
+			t.Errorf("%s is not a positive advisory key", key.name)
 		}
-		file, parseErr := parser.ParseFile(token.NewFileSet(), path, nil, 0)
-		if parseErr != nil {
-			return parseErr
+		if other, dup := seen[key.literal]; dup {
+			t.Errorf("%s and %s share advisory key %s", key.name, other, key.literal)
 		}
-		ast.Inspect(file, func(n ast.Node) bool {
-			spec, ok := n.(*ast.ValueSpec)
-			if !ok || len(spec.Names) != 1 || !strings.HasSuffix(spec.Names[0].Name, "LockID") || len(spec.Values) != 1 {
-				return true
-			}
-			lit, ok := spec.Values[0].(*ast.BasicLit)
-			if !ok {
-				return true
-			}
-			value, convErr := strconv.ParseInt(strings.ReplaceAll(lit.Value, "_", ""), 0, 64)
-			if convErr != nil || value <= 0 {
-				t.Errorf("%s: %s is not a positive advisory key", path, spec.Names[0].Name)
-			}
-			if other, dup := seen[lit.Value]; dup {
-				t.Errorf("%s and %s share advisory key %s", spec.Names[0].Name, other, lit.Value)
-			}
-			seen[lit.Value] = spec.Names[0].Name
-			return true
-		})
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
+		seen[key.literal] = key.name
 	}
 	if len(seen) < 25 {
 		t.Fatalf("found %d advisory keys, expected at least 25: the scan is not reading them", len(seen))
 	}
+}
+
+type advisoryKey struct{ name, literal string }
+
+// advisoryKeyDeclarations lists every `...LockID` constant with a literal value in non-test files.
+func advisoryKeyDeclarations(t *testing.T) []advisoryKey {
+	t.Helper()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys []advisoryKey
+	for _, path := range files {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		file, parseErr := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+		if parseErr != nil {
+			t.Fatal(parseErr)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			if key, ok := advisoryKeyOf(n); ok {
+				keys = append(keys, key)
+			}
+			return true
+		})
+	}
+	return keys
+}
+
+func advisoryKeyOf(n ast.Node) (advisoryKey, bool) {
+	spec, ok := n.(*ast.ValueSpec)
+	if !ok || len(spec.Names) != 1 || len(spec.Values) != 1 || !strings.HasSuffix(spec.Names[0].Name, "LockID") {
+		return advisoryKey{}, false
+	}
+	lit, ok := spec.Values[0].(*ast.BasicLit)
+	if !ok {
+		return advisoryKey{}, false
+	}
+	return advisoryKey{name: spec.Names[0].Name, literal: lit.Value}, true
 }
