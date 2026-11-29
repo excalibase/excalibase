@@ -1485,7 +1485,8 @@ INSERT INTO schema_compat (min_binary_migration) VALUES (130)
   GREATEST(schema_compat.min_binary_migration, EXCLUDED.min_binary_migration);
 ```
 
-The checker accepts any number from 1 to the file's own. A reason is at least 10 characters. A marker covers the one statement right after it. A release
+The checker accepts any number from 1 to the file's own. A reason is at least 10 characters. A
+marker covers the one statement right after it. A release
 whose newest migration is below the floor refuses to start and names both numbers, instead of
 failing on the missing column.
 

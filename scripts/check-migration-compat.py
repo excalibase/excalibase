@@ -81,7 +81,9 @@ def scan(sql):
     """Split sql into statements with comments, strings, quoted names and $$ bodies neutralised.
 
     Returns (statements, markers, names): statements carry their first and last line, the text
-    (literals replaced by 'S') and the dollar-quoted bodies kept apart; markers maps the line of a marker comment to a Mark; names maps the qidN placeholders standing in for quoted identifiers to their text.
+    (literals replaced by 'S') and the contents of every string and $$ body kept apart; markers
+    maps the line of a marker comment to a Mark; names maps the qidN placeholders standing in for
+    quoted identifiers to their text.
     """
     statements, markers, names = [], {}, {}
     state = {"out": [], "bodies": [], "line": 1, "start": None}
