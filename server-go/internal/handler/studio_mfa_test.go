@@ -36,6 +36,7 @@ type fakeMFAStore struct {
 	codes      map[string]map[string]bool // user -> hash -> used
 	challenges map[string]*fakeChallenge
 	failNext   error
+	onConfirm  func() // runs inside ConfirmStudioMFA: a stand-in for a token minted meanwhile
 }
 
 type fakeChallenge struct {
@@ -84,6 +85,9 @@ func (s *fakeMFAStore) ConfirmStudioMFA(_ context.Context, id string, step int64
 	m := s.factors[id]
 	if m == nil || m.Enrolled() {
 		return storage.ErrStudioMFANotPending
+	}
+	if s.onConfirm != nil {
+		s.onConfirm()
 	}
 	m.EnrolledAt, m.LastStep, m.Failures, m.LockedUntil = &now, step, 0, nil
 	s.codes[id] = map[string]bool{}

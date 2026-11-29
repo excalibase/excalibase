@@ -2,6 +2,7 @@ package handler
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -139,6 +140,32 @@ func TestStudioMFAEnrolmentRevokesAccessTokensAndOtherSessionsButKeepsThisOne(t 
 	}
 	if f.ts.tokens["pat-of-someone-else"] == nil {
 		t.Fatal("another account's tokens are not touched")
+	}
+}
+
+func TestStudioMFAEnrolmentAlsoEndsATokenMadeWhileItWasBeingConfirmed(t *testing.T) {
+	f := newMFAFixture(t)
+	f.store.onConfirm = func() { f.addToken("pat-late", mfaUserID, "write") }
+	f.enrol(t)
+	if f.ts.tokens["pat-late"] != nil {
+		t.Fatal("a token minted between the first sweep and the switch must die too")
+	}
+	if f.ts.tokens[auth.HashToken(f.session)] == nil {
+		t.Fatal("the session that enrolled must stay")
+	}
+}
+
+func TestStudioMFAEnrolPasswordGuessesShareTheBudgetOfSignIn(t *testing.T) {
+	f := newMFAFixture(t)
+	for i := 0; i < defaultLoginAttempts-1; i++ {
+		req := httptest.NewRequest(http.MethodPost, routeLogin, strings.NewReader(`{"username":"mfauser","password":"wrong-guess"}`))
+		f.r.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	if w := f.call(http.MethodPost, mfaEnrollPath, f.session, `{"password":"guess"}`); w.Code != http.StatusForbidden {
+		t.Fatalf("the last guess of the shared budget is still checked: %d", w.Code)
+	}
+	if w := f.call(http.MethodPost, mfaEnrollPath, f.session, f.withPassword("")); w.Code != http.StatusTooManyRequests {
+		t.Fatalf("a stolen session gets no extra guesses beyond sign-in's: %d", w.Code)
 	}
 }
 

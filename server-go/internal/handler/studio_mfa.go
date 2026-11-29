@@ -243,7 +243,8 @@ func (h *StudioMFAHandler) matchCode(ctx context.Context, factor *domain.StudioM
 // checkPassword asks a signed-in person for their password again before the second step is changed, so a
 // stolen session cannot turn it on and lock the owner out. Guesses are counted before they are checked.
 func (h *StudioMFAHandler) checkPassword(r *http.Request, user *domain.User, password string) error {
-	key := "studio-mfa:" + user.ID
+	// The same key sign-in counts under, so a stolen session gets no budget of its own to guess the password with.
+	key := "user:" + user.ID + "@" + loginAddress(clientIP(r))
 	if !h.auth.loginGuard.Attempt(key) {
 		return errMFALocked
 	}
@@ -400,6 +401,10 @@ func (h *StudioMFAHandler) ConfirmEnrollment(w http.ResponseWriter, r *http.Requ
 	if err := h.store.ConfirmStudioMFA(ctx, user.ID, step, hashes, now); err != nil {
 		h.refuse(w, err)
 		return
+	}
+	// A token minted between the sweep and the switch dies too.
+	if err := h.revokeTokens(ctx, user.ID, currentTokenHash(r)); err != nil {
+		log.Printf("ERROR: second sweep of credentials for %s: %v", user.ID, err)
 	}
 	h.auditEntry(r, user.ID, auditActionStudioMFAEnable, user.ID)
 	writeJSON(w, map[string]any{"enabled": true, "recoveryCodes": codes})

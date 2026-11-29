@@ -163,7 +163,7 @@ func policyRouterWith(t *testing.T, shape func(*domain.DatabaseInstance)) (*poli
 		seedProjects()
 		seedPolicyFunction(t, functions)
 	}
-	return &policyHarness{router: router, reseed: reseed}, principals
+	return &policyHarness{router: router, reseed: reseed, platform: platform}, principals
 }
 
 // policyHarness drives the real router. Reseeding before every request is not
@@ -172,8 +172,9 @@ func policyRouterWith(t *testing.T, shape func(*domain.DatabaseInstance)) (*poli
 // revoke its own credentials or claim its own project would report 401 and 409
 // for every row that happened to run after them.
 type policyHarness struct {
-	router http.Handler
-	reseed func()
+	router   http.Handler
+	reseed   func()
+	platform *fakePlatform
 }
 
 func (h *policyHarness) request(method, path, token string) (int, string) {
