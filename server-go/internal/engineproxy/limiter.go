@@ -39,7 +39,7 @@ func (p Policy) limiterGrant(image string, hostConfig map[string]any) (bool, err
 	if !p.isLimiter(image) {
 		return false, refuse("HostConfig.CapAdd %q is not allowed", netAdminCapability)
 	}
-	if len(capabilities) != 1 || capabilities[0] != netAdminCapability {
+	if len(capabilities) != 1 || !isNetAdmin(capabilities[0]) {
 		return false, refuse("the egress limiter may add NET_ADMIN and nothing else")
 	}
 	if err := checkLimiterShape(hostConfig); err != nil {

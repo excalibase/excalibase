@@ -93,7 +93,7 @@ func TestALimitedAppIsShapedInItsOwnNetworkNamespaceOnceStarted(t *testing.T) {
 		t.Errorf("the limiter must be locked down: %+v", shaped.host)
 	}
 	command := strings.Join(append(slices.Clone(shaped.config.Entrypoint), shaped.config.Cmd...), " ")
-	for _, want := range []string{"tc", "qdisc", "replace", "dev eth0", "root", "tbf", "rate 1000000bit"} {
+	for _, want := range []string{"tc", "qdisc", "replace", "dev eth0", "root", "tbf", "rate 1000000bit", "burst 32kbit"} {
 		if !strings.Contains(command, want) {
 			t.Errorf("limiter command %q lacks %q", command, want)
 		}
@@ -219,4 +219,42 @@ func TestTheCapSurvivesAResizeThatRecreatesTheContainer(t *testing.T) {
 func mustWorkload(t *testing.T, opts k8s.AppRenderOptions) *k8s.AppWorkload {
 	t.Helper()
 	return render(t, freeApp(), opts)
+}
+
+func TestALimiterImageAlreadyOnTheHostIsNotPulledAgain(t *testing.T) {
+	h := newHarness(t, func(o *Options) { o.EgressLimiterImage = "registry.local/limiter:1" })
+	h.engine.pulled = append(h.engine.pulled, "registry.local/limiter:1")
+	if err := h.deployLimited(config.PlanLimits{EgressBitsPerSecond: 1_000_000}, "dep-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, pulled := h.engine.pullAuth["registry.local/limiter:1"]; pulled {
+		t.Error("an image the host holds, pinned by the operator, needs no registry")
+	}
+}
+
+func TestALimiterImageNotOnTheHostIsPulledOnce(t *testing.T) {
+	h := newHarness(t, func(o *Options) { o.EgressLimiterImage = "registry.local/limiter:2" })
+	for i, deploy := range []string{"dep-1", "dep-2"} {
+		if err := h.deployLimited(config.PlanLimits{EgressBitsPerSecond: 1_000_000}, deploy); err != nil {
+			t.Fatalf("deploy %d: %v", i, err)
+		}
+	}
+	n := 0
+	for _, ref := range h.engine.pulled {
+		if ref == "registry.local/limiter:2" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("pulled %d times", n)
+	}
+}
+
+func TestAFailedLimiterSaysWhatTcPrinted(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	h.engine.toolOutput = func([]string) (string, int) { return "Cannot find device eth9", 1 }
+	err := h.deployLimited(config.PlanLimits{EgressBitsPerSecond: 1_000_000}, "dep-1")
+	if err == nil || !strings.Contains(err.Error(), "Cannot find device eth9") {
+		t.Fatalf("the operator needs tc's own words, got %v", err)
+	}
 }

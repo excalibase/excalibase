@@ -20,7 +20,9 @@ type plans struct {
 	err  error
 }
 
-func (p plans) ProjectPlanTier(context.Context, string) (domain.TierType, error) { return p.tier, p.err }
+func (p plans) ProjectPlanTier(context.Context, string) (domain.TierType, error) {
+	return p.tier, p.err
+}
 
 func on() features.Flags  { return features.NewStatic(features.FreeLimits) }
 func off() features.Flags { return features.NewStatic() }

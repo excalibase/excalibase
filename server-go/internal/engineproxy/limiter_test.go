@@ -165,3 +165,11 @@ func TestAnotherJoinImageDressedAsTheLimiterGetsNoNetAdmin(t *testing.T) {
 		t.Fatalf("err = %v, want refused", err)
 	}
 }
+
+// The Docker client sends the capability as CAP_NET_ADMIN, so that spelling must pass.
+func TestTheLimiterMayHoldNetAdminSpelledTheWayTheDockerClientSendsIt(t *testing.T) {
+	body := limiterBody(t, func(b map[string]any) { hostConfig(b)["CapAdd"] = []any{"CAP_NET_ADMIN"} })
+	if err := limiterPolicy().CheckCreate("excalibase-limit-0123456789ab", body); err != nil {
+		t.Fatalf("limiter create refused: %v", err)
+	}
+}

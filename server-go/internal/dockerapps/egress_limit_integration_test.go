@@ -28,7 +28,7 @@ import (
 func itSender(name string) *apphost.App {
 	return &apphost.App{
 		ID: "app-" + name, ProjectID: "proj-it", Name: name, Image: itBusybox, Port: 8080, Replicas: 1, Tier: domain.Free,
-		Args:            []string{"sh", "-c", "(sleep 5; yes | nc recv-" + name + " 9000) & exec httpd -f -p 8080 -h /tmp"},
+		Args:            []string{"sh", "-c", "mkdir -p /tmp/www; echo ok > /tmp/www/index.html; (sleep 5; yes | nc recv-" + name + " 9000) & exec httpd -f -p 8080 -h /tmp/www"},
 		HealthCheckPath: "/", Status: apphost.StatusCreated,
 	}
 }

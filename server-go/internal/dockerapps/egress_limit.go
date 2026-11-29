@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/docker/docker/api/types/container"
@@ -46,7 +47,7 @@ func (r *Runtime) requireLimiter(spec containerSpec) error {
 func limiterCommand(bitsPerSecond int64) []string {
 	return []string{"qdisc", "replace", "dev", appInterface, "root", "tbf",
 		"rate", strconv.FormatInt(bitsPerSecond, 10) + "bit",
-		"burst", strconv.Itoa(limiterBurstBits) + "bit", "latency", limiterLatency}
+		"burst", strconv.Itoa(limiterBurstBits/1000) + "kbit", "latency", limiterLatency}
 }
 
 func limiterName(id string) string { return "excalibase-limit-" + shortHash(id, 12) }
@@ -112,7 +113,7 @@ func (r *Runtime) runToCompletion(ctx context.Context, id string) error {
 	select {
 	case result := <-results:
 		if result.StatusCode != 0 {
-			return fmt.Errorf("the egress limiter exited with status %d", result.StatusCode)
+			return fmt.Errorf("the egress limiter exited with status %d: %s", result.StatusCode, r.limiterOutput(ctx, id))
 		}
 		return nil
 	case err := <-errs:
@@ -122,14 +123,26 @@ func (r *Runtime) runToCompletion(ctx context.Context, id string) error {
 	}
 }
 
+// limiterOutput is what tc printed, so a refused qdisc is diagnosed from the error alone.
+func (r *Runtime) limiterOutput(ctx context.Context, id string) string {
+	stdout, stderr, err := r.toolOutput(context.WithoutCancel(ctx), id)
+	if err != nil {
+		return "no output: " + err.Error()
+	}
+	return strings.TrimSpace(stderr + " " + stdout)
+}
+
 func (r *Runtime) pullLimiterImage(ctx context.Context) error {
 	r.limiterPullMu.Lock()
 	defer r.limiterPullMu.Unlock()
 	if r.limiterPulled {
 		return nil
 	}
-	if err := r.pullImage(ctx, r.opts.EgressLimiterImage, nil); err != nil {
-		return err
+	// The operator pins the image by digest, so one already on the host is the right one.
+	if _, err := r.engine.ImageInspect(ctx, r.opts.EgressLimiterImage); err != nil {
+		if err := r.pullImage(ctx, r.opts.EgressLimiterImage, nil); err != nil {
+			return err
+		}
 	}
 	r.limiterPulled = true
 	return nil
