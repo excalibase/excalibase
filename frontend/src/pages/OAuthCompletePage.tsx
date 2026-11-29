@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { api } from '../api/client';
 import { useAuthStore, type AuthUser } from '../stores/auth-store';
+import { SecondStepForm } from '../components/auth/SecondStepForm';
 
 // The provider sign-in ends here with the session cookie already set; the
 // account is read back through it.
@@ -11,18 +12,31 @@ export function OAuthCompletePage() {
   const setAuth = useAuthStore((s) => s.setAuth);
   const [searchParams] = useSearchParams();
   const toOrgs = searchParams.has('joined') || searchParams.has('invite_error');
+  // The provider vouched for who this is, but the account asks for a code: no session exists yet.
+  const needsSecondStep = searchParams.get('mfa') === 'required';
+  const destination = toOrgs ? '/orgs' : '/';
 
   useEffect(() => {
+    if (needsSecondStep) return;
     let cancelled = false;
     api.get<AuthUser>('/auth/me')
       .then((res) => {
         if (cancelled) return;
         setAuth(res.data);
-        navigate(toOrgs ? '/orgs' : '/', { replace: true });
+        navigate(destination, { replace: true });
       })
       .catch(() => { if (!cancelled) navigate('/login?oauth_error=failed', { replace: true }); });
     return () => { cancelled = true; };
-  }, [navigate, setAuth, toOrgs]);
+  }, [navigate, setAuth, destination, needsSecondStep]);
+
+  if (needsSecondStep) {
+    return (
+      <SecondStepForm
+        mfaToken=""
+        onSignedIn={(user) => { setAuth(user); navigate(destination, { replace: true }); }}
+      />
+    );
+  }
 
   return (
     <div className="flex items-center gap-2 text-text-secondary text-sm">

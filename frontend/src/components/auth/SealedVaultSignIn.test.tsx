@@ -50,4 +50,26 @@ describe('SealedVaultSignIn', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('invalid credentials');
     expect(useAuthStore.getState().isAuthenticated).toBe(false);
   });
+
+  test('an admin with two-step on is asked for a code (a recovery code works while the vault is sealed)', async () => {
+    const user = userEvent.setup();
+    const admin = { id: 'u1', username: 'founder', email: 'f@example.com', role: 'platform_admin' };
+    vi.mocked(api.post)
+      .mockResolvedValueOnce({ data: { mfaRequired: true, mfaToken: 'interim', expiresIn: 300 } } as never)
+      .mockResolvedValueOnce({ data: { user: admin } } as never);
+    render(<SealedVaultSignIn />);
+
+    await user.type(screen.getByTestId('vault-unseal-signin-username'), 'founder');
+    await user.type(screen.getByTestId('vault-unseal-signin-password'), TEST_PASSWORD);
+    await user.click(screen.getByTestId('vault-unseal-signin-submit'));
+
+    expect(await screen.findByTestId('second-step')).toBeInTheDocument();
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Use a recovery code' }));
+    await user.type(screen.getByLabelText('Recovery code'), 'ABCDE-FGHJK');
+    await user.click(screen.getByRole('button', { name: 'Verify' }));
+
+    await waitFor(() => expect(useAuthStore.getState().isAuthenticated).toBe(true));
+    expect(api.post).toHaveBeenLastCalledWith('/auth/login/mfa', { mfaToken: 'interim', recoveryCode: 'ABCDE-FGHJK' });
+  });
 });

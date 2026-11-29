@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { KeyRound, Loader2 } from 'lucide-react';
+import { KeyRound, Loader2, ShieldCheck } from 'lucide-react';
 import { mailFailure, sendPasswordReset, sendVerificationEmail, useMe } from '../api/account';
 import { Button } from '../components/Button';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
@@ -88,6 +88,12 @@ export function AccountPage() {
           <MailButton label="Email me a reset link" action={resetAction(profile.email)} />
         </Section>
       )}
+      <Section title="Two-step sign-in">
+        <p className="text-text-secondary">Ask for a code from an authenticator app when you sign in. Off unless you turn it on.</p>
+        <Link to="/account/security" className="inline-flex items-center gap-2 text-purple-400 hover:underline">
+          <ShieldCheck className="w-4 h-4" aria-hidden="true" /> Account security
+        </Link>
+      </Section>
       <Section title="Access keys">
         <p className="text-text-secondary">Keys for the CLI, CI and coding tools. Each acts with your own role.</p>
         <Link to="/account/tokens" className="inline-flex items-center gap-2 text-purple-400 hover:underline">

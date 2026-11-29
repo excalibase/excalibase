@@ -6,6 +6,8 @@ import { useAuthStore, type AuthUser } from '../stores/auth-store';
 import { Button } from '../components/Button';
 import { ResendVerification } from '../components/auth/ResendVerification';
 import { ProviderButtons, ProviderRefusal } from '../components/auth/ProviderSignIn';
+import { SecondStepForm } from '../components/auth/SecondStepForm';
+import { isMfaChallenge, type MfaChallenge } from '../api/studioMfa';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 
 interface LoginResponse {
@@ -25,6 +27,27 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [unverified, setUnverified] = useState(false);
+  // Set when the password was right and the account asks for a second step.
+  const [mfaToken, setMfaToken] = useState<string | null>(null);
+
+  // Everything after a session exists: the invite, if the person came with one, then home.
+  const enter = async (user: AuthUser) => {
+    // The server set the httpOnly session cookie on this response; only the
+    // profile is kept here.
+    setAuth(user);
+    if (!inviteToken) {
+      navigate('/', { replace: true });
+      return;
+    }
+    try {
+      await api.post('/orgs/invites/accept', { token: inviteToken });
+      navigate('/orgs', { replace: true });
+    } catch (err: unknown) {
+      const axiosErr = err as { response?: { data?: { error?: string } } };
+      setMfaToken(null);
+      setError(axiosErr.response?.data?.error || 'Could not accept the invite');
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -38,13 +61,15 @@ export function LoginPage() {
 
     setLoading(true);
     try {
-      const response = await api.post<LoginResponse>('/auth/login', {
+      const response = await api.post<LoginResponse | MfaChallenge>('/auth/login', {
         username: username.trim(),
         password,
       });
-      // The server set the httpOnly session cookie on this response; only the
-      // profile is kept here.
-      setAuth(response.data.user);
+      if (isMfaChallenge(response.data)) {
+        setMfaToken(response.data.mfaToken);
+        return;
+      }
+      await enter(response.data.user);
     } catch (err: unknown) {
       const axiosErr = err as { response?: { status?: number; data?: { error?: string; code?: string } } };
       if (axiosErr.response?.data?.code === 'email_not_verified') {
@@ -54,24 +79,12 @@ export function LoginPage() {
       } else {
         setError(axiosErr.response?.data?.error || 'Login failed. Please try again.');
       }
-      setLoading(false);
-      return;
-    }
-    if (!inviteToken) {
-      setLoading(false);
-      navigate('/', { replace: true });
-      return;
-    }
-    try {
-      await api.post('/orgs/invites/accept', { token: inviteToken });
-      navigate('/orgs', { replace: true });
-    } catch (err: unknown) {
-      const axiosErr = err as { response?: { data?: { error?: string } } };
-      setError(axiosErr.response?.data?.error || 'Could not accept the invite');
     } finally {
       setLoading(false);
     }
   };
+
+  if (mfaToken !== null) return <SecondStepForm mfaToken={mfaToken} onSignedIn={enter} />;
 
   return (
     <form onSubmit={handleSubmit} className="space-y-5">

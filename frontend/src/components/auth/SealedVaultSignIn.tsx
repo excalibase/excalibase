@@ -3,6 +3,8 @@ import { Loader2 } from 'lucide-react';
 import { api } from '../../api/client';
 import { useAuthStore, type AuthUser } from '../../stores/auth-store';
 import { serverErrorMessage } from '../../utils/serverError';
+import { isMfaChallenge, type MfaChallenge } from '../../api/studioMfa';
+import { SecondStepForm } from './SecondStepForm';
 
 const INPUT_CLASS =
   'mt-1 w-full px-3 py-2 bg-bg-secondary border border-border-primary rounded-lg text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-purple-500';
@@ -18,16 +20,22 @@ export function SealedVaultSignIn() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  // Set when the password was right and the account asks for a second step.
+  const [mfaToken, setMfaToken] = useState<string | null>(null);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setLoading(true);
     try {
-      const { data } = await api.post<{ user: AuthUser }>('/auth/login', {
+      const { data } = await api.post<{ user: AuthUser } | MfaChallenge>('/auth/login', {
         username: username.trim(),
         password,
       });
+      if (isMfaChallenge(data)) {
+        setMfaToken(data.mfaToken);
+        return;
+      }
       setAuth(data.user);
     } catch (err) {
       setError(serverErrorMessage(err, 'Sign-in failed'));
@@ -35,6 +43,15 @@ export function SealedVaultSignIn() {
       setLoading(false);
     }
   };
+
+  if (mfaToken !== null) {
+    return (
+      <div data-testid="vault-unseal-signin">
+        <p className="mb-3 text-xs text-text-secondary">The vault is sealed, so a recovery code is the way in until it is unsealed.</p>
+        <SecondStepForm mfaToken={mfaToken} onSignedIn={setAuth} />
+      </div>
+    );
+  }
 
   return (
     <form onSubmit={(e) => void submit(e)} data-testid="vault-unseal-signin">

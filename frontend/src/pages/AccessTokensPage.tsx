@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { listMyOrgs } from '../api/orgs';
 import { AlertTriangle, Check, Copy, KeyRound, Loader2 } from 'lucide-react';
@@ -213,6 +214,7 @@ export function AccessTokensPage() {
           own account: every request is checked against your role in each organization. A password reset revokes every
           access token.
         </p>
+        <Link to="/account/security" className="mt-2 inline-block text-sm text-purple-400 hover:underline">Account security: two-step sign-in</Link>
       </div>
 
       {error && <div className="px-4 py-3 rounded-lg bg-red-500/10 border border-red-500/30 text-red-400 text-sm">{error}</div>}

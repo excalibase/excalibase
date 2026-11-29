@@ -68,6 +68,22 @@ describe('AdminUserDetailPage', () => {
     expect(within(section('Recent audit')).getByText('user.suspend')).toBeInTheDocument();
   });
 
+  test('an admin can reset another account\'s two-step sign-in, but is not offered it for their own', async () => {
+    const u = userEvent.setup();
+    vi.mocked(api.post).mockResolvedValue({ data: {} } as never);
+    renderPage(detail());
+    const card = within(await screen.findByRole('region', { name: 'Two-step sign-in' }));
+    await u.click(card.getByRole('button', { name: 'Reset two-step sign-in' }));
+    await u.click(card.getByRole('button', { name: 'Confirm reset' }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/auth/users/u1/mfa/reset'));
+  });
+
+  test('the admin\'s own account page has no two-step reset', async () => {
+    renderPage(detail({ profile: { ...detail().profile, id: 'boss', email: 'boss@x.test' } }), 'boss');
+    expect(await screen.findByRole('heading', { name: 'boss@x.test' })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Two-step sign-in' })).not.toBeInTheDocument();
+  });
+
   test('lists the suspension history with who and why', async () => {
     renderPage(detail());
     const history = within(await screen.findByRole('region', { name: 'Suspension' }));

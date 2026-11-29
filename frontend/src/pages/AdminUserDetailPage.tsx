@@ -6,6 +6,7 @@ import { ReasonDialog } from '../components/admin/ReasonDialog';
 import { SuspendReasonCode, type SuspendReasonCodeValue } from '../components/admin/SuspendReasonCode';
 import { AccountStatusBadge } from '../components/admin/AccountStatusBadge';
 import { OrgsCard, ProfileCard, ProjectsCard, RecentAuditCard, SignInCard, SuspensionCard, TrustCard } from '../components/admin/user/UserDetailSections';
+import { ResetTwoStepCard } from '../components/admin/user/ResetTwoStepCard';
 import { useAccountAction, useUserDetail } from '../hooks/useAdminConsole';
 import type { SuspendResult } from '../api/adminConsole';
 import { serverErrorMessage } from '../utils/serverError';
@@ -52,6 +53,7 @@ export function AdminUserDetailPage() {
 
 function AccountDetail() {
   const { userId = '' } = useParams();
+  const ownId = useAuthStore((state) => state.user?.id);
   const { data, isLoading, error } = useUserDetail(userId);
   const suspend = useAccountAction('suspend');
   const unsuspend = useAccountAction('unsuspend');
@@ -100,6 +102,7 @@ function AccountDetail() {
         <OrgsCard orgs={data.orgs} />
         <ProjectsCard projects={data.projects} />
         <SignInCard methods={data.signIn} />
+        {profile.id !== ownId && <ResetTwoStepCard userId={profile.id} />}
         <RecentAuditCard rows={data.audit} userId={profile.id} />
       </div>
       {confirming && (
