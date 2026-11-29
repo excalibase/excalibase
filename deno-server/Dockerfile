@@ -49,10 +49,7 @@ RUN apk update --no-cache && \
     apk upgrade --no-cache --available openssl libcrypto3 libssl3 musl musl-utils ca-certificates ssl_client && \
     rm -rf /var/cache/apk/* && \
     mkdir -p /app/vendor/excalibase-server && \
-    chown -R deno:deno /app && \
-    mkdir -p /deno-dir/location_data && \
-    chown root:root /deno-dir/location_data && \
-    chmod 555 /deno-dir/location_data
+    chown -R deno:deno /app
 
 # Bring in the vendored library dist. The import map in deno.json points
 # `npm:@excalibase/server@X.Y.Z` at this exact path. If a downstream consumer
@@ -82,7 +79,10 @@ COPY --chown=deno:deno runtime ./runtime
 # didn't pre-cache (e.g. a freshly-published @excalibase/server version).
 COPY --chown=deno:deno zod-cache.ts .
 RUN deno cache server.ts /app/vendor/excalibase-server/index.mjs zod-cache.ts && \
-    chown -R deno:deno /deno-dir
+    chown -R deno:deno /deno-dir && \
+    mkdir -p /deno-dir/location_data && \
+    chown root:root /deno-dir/location_data && \
+    chmod 555 /deno-dir/location_data
 
 USER deno
 
@@ -94,7 +94,8 @@ ENV EXCALIBASE_VENDORED_LIB_DIR=/app/vendor/excalibase-server
 # function and project on the runtime: under TMPDIR on older Deno, under
 # /deno-dir/location_data on newer (2.9). Deleting the global is no boundary (a
 # nested worker starts with fresh globals), so nothing here can write to either
-# and the cache cannot open at all. (location_data is made root-owned above.)
+# and the cache cannot open at all. (location_data is made root-owned after the
+# chown of /deno-dir to the deno user, or that chown would give it back.)
 ENV TMPDIR=/nonexistent
 
 EXPOSE 8000

@@ -38,6 +38,7 @@
 import { newId } from "./runtime/ids.ts";
 import { MutationScopes } from "./runtime/mutation_scopes.ts";
 import { drainThenExit, shutdownDrainMs } from "./runtime/shutdown.ts";
+import { blockBuiltinModules } from "./runtime/builtin_guard.ts";
 import { failPending } from "./runtime/pending.ts";
 import { logEntryFrom, projectIdOf, settleReply } from "./runtime/worker_messages.ts";
 import { rpcFailure, serveRpc } from "./runtime/worker_rpc.ts";
@@ -372,10 +373,22 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
       // way starts with fresh globals. What closes the cache is the filesystem
       // (TMPDIR and DENO_DIR/location_data nothing can write, set in the image and
       // the pod). Nested workers are made harder, not impossible: no Worker here,
-      // and deno.json refuses node:worker_threads, node:cluster and node:module.
-      // That is defence in depth against a request slipping past the per-request
-      // worker cap, not a guarantee.
+      // and deno.json plus process.getBuiltinModule refuse node:worker_threads,
+      // node:cluster and node:module. That is defence in depth, not a guarantee:
+      // an npm package that starts threads itself (piscina) is not stopped here, so
+      // the per-request worker cap is the real limit and the pod memory limit the
+      // backstop.
       delete globalThis.Worker;
+      // BroadcastChannel is shared by every worker in this process, so it would
+      // carry messages between requests, functions and projects.
+      delete globalThis.BroadcastChannel;
+      // process.getBuiltinModule hands out Node built-ins without the import map.
+      // (node:process's default export is the same object as the global.)
+      {
+        const __blockBuiltinModules = ${blockBuiltinModules.toString()};
+        const __blocked = ["worker_threads", "cluster", "module", "child_process"];
+        __blockBuiltinModules(globalThis.process, __blocked);
+      }
       // Plain env namespace mirrors the api for code that does not use
       // Deno.env.* directly. Configurable=true so test injections can
       // re-define if needed.

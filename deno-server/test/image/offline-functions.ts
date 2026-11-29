@@ -26,3 +26,32 @@ for (const [id, code] of Object.entries(functions)) {
   failed ||= !ok;
 }
 if (failed) Deno.exit(1);
+
+// EXC-336: what a function must not reach, checked in the built image: the
+// globals and built-ins that would carry data between requests and projects or
+// start threads past the per-request worker cap.
+const sealed = `export default async () => {
+  const out = { broadcast: typeof BroadcastChannel, worker: typeof Worker, caches: typeof caches };
+  for (const spec of ["node:worker_threads", "worker_threads", "node:cluster"]) {
+    try { process.getBuiltinModule(spec); out[spec] = "LOADED"; } catch (_) { out[spec] = "refused"; }
+    try { await import(spec); out["import " + spec] = "LOADED"; } catch (_) { out["import " + spec] = "refused"; }
+  }
+  return Response.json(out);
+};`;
+const wantSealed = {
+  broadcast: "undefined", worker: "undefined", caches: "undefined",
+  "node:worker_threads": "refused", "import node:worker_threads": "refused",
+  worker_threads: "refused", "import worker_threads": "refused",
+  "node:cluster": "refused", "import node:cluster": "refused",
+};
+await fetch("http://localhost:8000/deploy", { method: "POST", headers, body: JSON.stringify({ id: "p__sealed", code: sealed, secrets: {} }) }).then((r) => r.body?.cancel());
+const sealedRes = await (await fetch("http://localhost:8000/invoke/p__sealed", {
+  method: "POST", headers, body: JSON.stringify({ method: "POST", url: "/invoke/p__sealed", headers: {}, body: "{}" }),
+})).json();
+const sealedOk = JSON.stringify(Object.entries(JSON.parse(sealedRes.body)).sort()) === JSON.stringify(Object.entries(wantSealed).sort());
+console.log(`${sealedOk ? "ok" : "FAIL"} sealed globals: ${sealedRes.body}`);
+// location_data must be owned by root and not writable by the deno user.
+const info = Deno.statSync("/deno-dir/location_data");
+const modeOk = ((info.mode ?? 0) & 0o777) === 0o555 && info.uid === 0;
+console.log(`${modeOk ? "ok" : "FAIL"} /deno-dir/location_data uid=${info.uid} mode=${((info.mode ?? 0) & 0o777).toString(8)}`);
+if (!sealedOk || !modeOk) Deno.exit(1);

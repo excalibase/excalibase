@@ -52,9 +52,20 @@ and checks, inside the built image, that a nested worker's `caches.open().put()`
 fails.
 
 `deno.json` also refuses `node:worker_threads`, `node:cluster` and `node:module`
-(and their bare names), so a function cannot start threads that get round the
-per-request worker cap, or use `require` to reach them. This is defence in depth:
-it makes starting extra threads hard, and the cap on workers is the real limit.
+(and their bare names), `process.getBuiltinModule` refuses the same modules and
+`node:child_process`, and the `Worker` and `BroadcastChannel` globals are removed
+(`BroadcastChannel` is shared by every worker in the runtime process, so it would
+carry messages between requests). This is defence in depth: it makes starting
+extra threads hard, and the cap on workers is the real limit.
+
+**Known limit.** An npm package that starts threads itself (for example
+`npm:piscina`) is not stopped by any of this, and it can get round the worker
+cap. The pod's memory limit is the backstop: a runaway function takes down its
+own project's runtime pod, not other projects', because each project has its own
+runtime pod. Only a shared runtime (the docker provisioner mode, or
+`deno-server/k8s/deployment-shared.yaml`) puts several projects in one process,
+and there that route is cross-tenant. Do not run untrusted projects on a shared
+runtime.
 
 The runtime needs to know its memory limit: `EXCALIBASE_MEMORY_LIMIT_BYTES` is
 required and the runtime refuses to start without it. The Kubernetes pod passes

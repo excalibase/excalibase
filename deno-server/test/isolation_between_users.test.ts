@@ -488,3 +488,46 @@ Deno.test({
   },
   ...NO_SANITIZE,
 });
+
+Deno.test({
+  name: "BroadcastChannel is not available, so requests and projects cannot message each other",
+  async fn() {
+    const rt = await startRuntime();
+    try {
+      const probe = `export default async () => Response.json({ bc: typeof BroadcastChannel });`;
+      await rt.deploy("projA__listen", probe);
+      await rt.deploy("projB__talk", `export const isolation = "warm"; ${probe}`);
+      for (const id of ["projA__listen", "projB__talk"]) assertEquals(JSON.parse((await rt.invoke(id, {})).body), { bc: "undefined" });
+    } finally {
+      await rt.stop();
+    }
+  },
+  ...NO_SANITIZE,
+});
+
+Deno.test({
+  name: "process.getBuiltinModule refuses the thread-starting modules but still serves the rest",
+  async fn() {
+    const rt = await startRuntime();
+    try {
+      await rt.deploy("builtin", `import proc from "node:process";
+        export default async () => {
+          const out = {};
+          for (const [label, p] of [["global", globalThis.process], ["imported", proc]]) {
+            for (const spec of ["node:worker_threads", "worker_threads", "node:cluster", "node:module", "node:child_process"]) {
+              try { out[label + ":" + spec] = p.getBuiltinModule(spec) ? "LOADED" : "none"; } catch (e) { out[label + ":" + spec] = "refused"; }
+            }
+            out[label + ":node:path"] = typeof p.getBuiltinModule("node:path")?.join;
+          }
+          return Response.json(out);
+        };`);
+      const seen = JSON.parse((await rt.invoke("builtin", {})).body) as Record<string, string>;
+      for (const [key, value] of Object.entries(seen)) {
+        assertEquals(value, key.endsWith("node:path") ? "function" : "refused", key);
+      }
+    } finally {
+      await rt.stop();
+    }
+  },
+  ...NO_SANITIZE,
+});
