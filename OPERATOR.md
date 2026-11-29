@@ -1439,6 +1439,32 @@ helm upgrade platform ./charts/platform-aio \
 
 Watcher image tag is hard-coded in the provisioner (because it's deployed lazily per project) — bump `excalibase-provisioning/server-go/internal/provisioner/postgresql.go` when releasing a new watcher.
 
+## 7.1. Migrations: expand, then contract (EXC-906)
+
+An upgrade runs the old and the new release side by side, and a rollback runs the old release on
+the new schema. So every migration must work for the release before it:
+
+- Allowed in one release: new tables, new nullable columns, new columns with a default, new
+  indexes, `DROP NOT NULL`, `DROP DEFAULT`, `DROP CONSTRAINT`.
+- Not allowed: dropping or renaming a column or table, `SET NOT NULL`, or adding a `NOT NULL`
+  column without a default.
+
+To remove or reshape something, take two releases. Release N adds the new shape and stops using
+the old one (expand). Release N+1, once N is the oldest release you would roll back to, drops the
+old shape (contract). The contract migration starts with a line saying why it is safe:
+
+```sql
+-- contract-step: nothing has read legacy_token since 1.8.0
+ALTER TABLE users DROP COLUMN legacy_token;
+```
+
+CI (`tests/migration-compat-test.sh`, job "Migration numbers") fails a pull request whose added or
+changed migration breaks the first list and carries no such line.
+
+A binary that finds the database already ahead of its own migrations (a rollback after the schema
+moved) logs `schema is at migration N, newer than this binary's M` and starts without migrating. A
+dirty schema (a migration that failed half way) still stops the start.
+
 ## 8. Common incidents
 
 | Symptom | Likely cause | Fix |

@@ -189,6 +189,10 @@ jobs:
         run: |
           bash tests/migration-numbers-selftest.sh
           BASE_REF=origin/${{ github.base_ref }} bash tests/migration-numbers-test.sh
+      - name: Added migrations are backward compatible (expand/contract)
+        run: |
+          bash tests/migration-compat-selftest.sh
+          BASE_REF=origin/${{ github.base_ref }} bash tests/migration-compat-test.sh
 
   release-tags:
     name: Release tag plan
