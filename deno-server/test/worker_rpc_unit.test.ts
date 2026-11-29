@@ -27,4 +27,5 @@ Deno.test("rpcFailure uses the message of an Error, the value itself, or the fal
   assertEquals(rpcFailure(new Error("boom"), "x").error, "boom");
   assertEquals(rpcFailure("plain", "x").error, "plain");
   assertEquals(rpcFailure(undefined, "storage error").error, "storage error");
+  assertEquals(rpcFailure({ code: 1 }, "scheduler error").error, "scheduler error");
 });

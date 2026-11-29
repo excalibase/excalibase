@@ -7,7 +7,10 @@ export type RpcResult = { ok: true; data: unknown } | { ok: false; error: string
 
 /** The failure reply for a thrown value; `fallback` names the RPC when nothing was thrown. */
 export function rpcFailure(err: unknown, fallback: string): { ok: false; error: string } {
-  return { ok: false, error: String((err instanceof Error ? err.message : err) ?? fallback) };
+  let error = fallback;
+  if (err instanceof Error) error = err.message;
+  else if (typeof err === "string") error = err;
+  return { ok: false, error };
 }
 
 /**
