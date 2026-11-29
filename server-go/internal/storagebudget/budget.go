@@ -63,6 +63,19 @@ type Report struct {
 	UsedPercent    float64 `json:"usedPercent"`
 }
 
+// CheckCapacity reads only the storage the budget is a share of. It is what a
+// start checks: Report also reads every project namespace, and at boot some of
+// those may not be bound yet.
+func (b *Budget) CheckCapacity(ctx context.Context) error {
+	if b == nil {
+		return nil
+	}
+	if _, err := b.source.Capacity(ctx); err != nil {
+		return fmt.Errorf("read the platform's storage capacity: %w", err)
+	}
+	return nil
+}
+
 func (b *Budget) Report(ctx context.Context) (Report, error) {
 	if b == nil {
 		return Report{}, nil

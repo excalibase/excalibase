@@ -37,7 +37,8 @@ func buildStorageBudget(cfg config.AppConfig, kube k8s.KubeClient) (*storagebudg
 }
 
 // verifyTenantStorage refuses a production start whose tenant disks would not
-// be held to their size, or whose budget cannot be read.
+// be held to their size, or whose capacity cannot be read. What each project namespace holds is read
+// per request, not here: at boot some are not bound yet (EXC-879).
 func verifyTenantStorage(ctx context.Context, cfg config.AppConfig, kube k8s.KubeClient, budget *storagebudget.Budget) error {
 	if !cfg.TenantStorageRequireSized {
 		return nil
@@ -54,7 +55,7 @@ func verifyTenantStorage(ctx context.Context, cfg config.AppConfig, kube k8s.Kub
 	if budget == nil {
 		return fmt.Errorf("TENANT_STORAGE_REQUIRE_SIZED needs the storage budget's capacity (STORAGE_LVM_VOLUME_GROUP or STORAGE_NODE_CAPACITY)")
 	}
-	if _, err := budget.Report(ctx); err != nil {
+	if err := budget.CheckCapacity(ctx); err != nil {
 		return fmt.Errorf("storage budget: the capacity could not be read: %w", err)
 	}
 	return nil
