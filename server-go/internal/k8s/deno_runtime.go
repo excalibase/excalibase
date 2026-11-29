@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"os"
 	"strings"
 
@@ -193,7 +192,7 @@ func hasEnv(dep *appsv1.Deployment, want []corev1.EnvVar) bool {
 			got, ok := current[env.Name]
 			// The source counts as much as the value: a variable that points at
 			// the wrong resource must be put right, not left because both are empty.
-			if !ok || got.Value != env.Value || !apiequality.Semantic.DeepEqual(got.ValueFrom, env.ValueFrom) {
+			if !ok || got.Value != env.Value || !equality.Semantic.DeepEqual(got.ValueFrom, env.ValueFrom) {
 				return false
 			}
 		}

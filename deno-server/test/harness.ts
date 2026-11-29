@@ -71,7 +71,7 @@ function denoDirWithClosedLocationData(): string {
     if (entry.name !== "location_data") Deno.symlinkSync(`${real}/${entry.name}`, `${dir}/${entry.name}`);
   }
   Deno.mkdirSync(`${dir}/location_data`);
-  Deno.chmodSync(`${dir}/location_data`, 0o555);
+  Deno.chmodSync(`${dir}/location_data`, 0o500);
   sharedDenoDir = dir;
   return dir;
 }
