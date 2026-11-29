@@ -62,3 +62,6 @@ func TestWireMajorUpgradesRecoversWithTheFeatureOff(t *testing.T) {
 		t.Fatal("the recovery sweep did not run with the feature off")
 	}
 }
+
+// The probe leads, as the only replica in a test would.
+func (*sweepProbeStore) LeaderLock(int64) storage.LeaderLock { return fixedLock{leads: true} }

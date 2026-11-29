@@ -45,7 +45,7 @@ func startCreditNotice(cfg config.AppConfig, sqlStore storage.PlatformStore, mai
 	}
 	zero := pgstore.NewCreditZeroStore(pg).WithTransitionAge(creditTransitionAge(cfg))
 	notifier := creditnotice.New(zero, pgstore.NewCreditNoticeStore(pg), mail, creditZeroAllowance(cfg), creditGrace(cfg), creditNoticeMail(cfg))
-	lock := standingLock(sqlStore, creditNoticeLockID)
+	lock := leaderLock(sqlStore, creditNoticeLockID)
 	log.Printf("credit notice: owners and admins are mailed about the $0 rules, checked every %s", creditNoticeInterval)
 	return notifier.Start(context.Background(), service.NewLeadership(lock), creditNoticeInterval)
 }

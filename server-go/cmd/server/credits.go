@@ -58,10 +58,7 @@ func startCreditsSweeper(cfg config.AppConfig, sqlStore storage.PlatformStore, s
 			// credits are off: nothing to sweep
 		}
 	}
-	var lock storage.LeaderLock = service.AlwaysLeader{}
-	if cfg.IsCloud() && sqlStore != nil {
-		lock = standingLock(sqlStore, creditsSweepLockID)
-	}
+	lock := leaderLock(sqlStore, creditsSweepLockID)
 	log.Printf("credits: on (trial %d dollars, %d days, cap %d)", cfg.Credits.TrialDollars, cfg.Credits.TrialDays, cfg.Credits.TrialCap)
 	return svc.StartSweeper(context.Background(), service.NewLeadership(lock), creditsSweepInterval)
 }

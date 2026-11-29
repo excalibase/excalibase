@@ -78,9 +78,6 @@ func startAppDomainSweeper(cfg config.AppConfig, sqlStore storage.PlatformStore,
 			// custom domains are off: nothing to sweep
 		}
 	}
-	var lock storage.LeaderLock = service.AlwaysLeader{}
-	if cfg.IsCloud() && sqlStore != nil {
-		lock = standingLock(sqlStore, appDomainSweepLockID)
-	}
+	lock := leaderLock(sqlStore, appDomainSweepLockID)
 	return domains.StartSweeper(context.Background(), service.NewLeadership(lock), appDomainSweepInterval)
 }

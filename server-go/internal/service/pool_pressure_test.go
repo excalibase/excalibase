@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 	"time"
 )
@@ -107,5 +108,36 @@ func TestPoolPressure_UnboundedPoolNeverAlerts(t *testing.T) {
 	monitor.Sample(context.Background())
 	if openPoolAlerts(alerts) != 0 {
 		t.Fatal("an unbounded pool cannot be exhausted")
+	}
+}
+
+// Two replicas share the alert table. One whose pool is full must not have its
+// alert resolved by the other, whose pool is fine, on every sample.
+func TestPoolPressure_AReplicaDoesNotResolveAnotherReplicasAlert(t *testing.T) {
+	alerts := NewAlertingService(t.TempDir())
+	clock := &poolClock{at: time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)}
+	full, idle := 20, 0
+	build := func(replica string, inUse *int) *PoolPressureMonitor {
+		monitor := NewPoolPressureMonitor(func() sql.DBStats {
+			return sql.DBStats{MaxOpenConnections: 20, InUse: *inUse}
+		}, alerts, clock.now)
+		monitor.SetReplica(replica)
+		return monitor
+	}
+	pinned, healthy := build("pod-a", &full), build("pod-b", &idle)
+
+	pinned.Sample(context.Background())
+	clock.at = clock.at.Add(poolFullFor)
+	pinned.Sample(context.Background())
+	healthy.Sample(context.Background())
+
+	open := 0
+	for _, alert := range alerts.GetActiveAlerts() {
+		if !alert.Resolved && strings.HasPrefix(alert.Metric, poolMetric) {
+			open++
+		}
+	}
+	if open != 1 {
+		t.Fatalf("%d pool alerts open after the healthy replica sampled, want the pinned one's 1", open)
 	}
 }

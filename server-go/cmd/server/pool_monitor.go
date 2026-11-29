@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"database/sql"
+	"log"
+	"os"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -10,13 +12,19 @@ import (
 )
 
 // startPoolPressureMonitor alerts when the platform database pool stays full
-// (EXC-746). Each replica watches its own pool.
+// (EXC-746). Each replica watches its own pool and keeps its own alert.
 func startPoolPressureMonitor(sqlStore storage.PlatformStore, alerts *service.AlertingService) *service.PoolPressureMonitor {
 	pool, ok := sqlStore.(interface{ DB() *sql.DB })
 	if !ok || pool.DB() == nil {
 		return nil
 	}
 	monitor := service.NewPoolPressureMonitor(pool.DB().Stats, alerts, time.Now)
+	// Its own alert per replica: the pool is a per-process fact.
+	replica, err := os.Hostname()
+	if err != nil {
+		log.Printf("WARN: pool pressure alert is not keyed per replica: %v", err)
+	}
+	monitor.SetReplica(replica)
 	go monitor.Run(context.Background())
 	return monitor
 }

@@ -28,6 +28,7 @@ type PoolPressureMonitor struct {
 	alerts   *AlertingService
 	now      func() time.Time
 	notifier poolAlertNotifier
+	metric   string
 
 	mu    sync.Mutex
 	since time.Time // when the pool was last seen reaching the ceiling; zero when below it
@@ -41,7 +42,16 @@ type poolAlertNotifier interface {
 
 // NewPoolPressureMonitor watches the pool whose counters stats returns.
 func NewPoolPressureMonitor(stats func() sql.DBStats, alerts *AlertingService, now func() time.Time) *PoolPressureMonitor {
-	return &PoolPressureMonitor{stats: stats, alerts: alerts, now: now}
+	return &PoolPressureMonitor{stats: stats, alerts: alerts, now: now, metric: poolMetric}
+}
+
+// SetReplica keys the alert to one replica. The pool is a per-process fact:
+// under one shared key the replica whose pool is fine would resolve the alert
+// of the replica whose pool is full, on every sample.
+func (m *PoolPressureMonitor) SetReplica(replica string) {
+	if replica != "" {
+		m.metric = poolMetric + "/" + replica
+	}
 }
 
 // SetNotifier sends every raised or resolved alert on; without one it is only recorded.
@@ -64,7 +74,7 @@ func (m *PoolPressureMonitor) Sample(ctx context.Context) {
 	breached := atCeiling && now.Sub(m.since) >= poolFullFor
 	m.mu.Unlock()
 
-	change := m.alerts.Track("", poolMetric, breached, func() domain.Alert {
+	change := m.alerts.Track("", m.metric, breached, func() domain.Alert {
 		percent := float64(stats.InUse) / float64(stats.MaxOpenConnections) * 100
 		return domain.Alert{
 			ID: fmt.Sprintf("platform.db_pool-%d", now.UnixNano()), Severity: "CRITICAL",
