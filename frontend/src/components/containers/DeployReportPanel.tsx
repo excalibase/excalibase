@@ -4,7 +4,7 @@ const ROLLBACK_HEADLINE: Record<RollbackOutcome, string> = {
   'previous-kept': 'Your previous deploy is still serving. The new copies were removed.',
   restored: 'Your previous deploy was stopped for the switch and is running again.',
   'restore-failed': 'Your previous deploy could not be put back. Deploy again, or redeploy an earlier deploy.',
-  'nothing-to-restore': 'There was no earlier deploy to go back to.',
+  'nothing-to-restore': 'Nothing was serving before this deploy, so there was nothing to go back to. The new copies were stopped.',
   'nothing-switched': 'Nothing was switched: the previous deploy was never touched.',
 };
 

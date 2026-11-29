@@ -85,7 +85,7 @@ describe('DeployReportPanel', () => {
     ['previous-kept', 'Revision 4 kept serving.', /still serving/i],
     ['restored', 'Revision 4 is running again.', /running again/i],
     ['restore-failed', 'Revision 4 could not be put back: refused', /could not be put back/i],
-    ['nothing-to-restore', 'There was no earlier deploy to go back to.', /no earlier deploy/i],
+    ['nothing-to-restore', 'There was no earlier deploy to go back to. The new copies were stopped.', /nothing was serving before.*stopped/i],
   ] as const)('an unhealthy rollout with outcome %s says so in plain words', (outcome, detail, expected) => {
     render(
       <DeployReportPanel

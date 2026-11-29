@@ -225,7 +225,11 @@ func (r *Runtime) DeleteAppWorkload(ctx context.Context, namespace, appID string
 	if err != nil {
 		return err
 	}
-	if err := r.retire(ctx, list); err != nil {
+	oneOffs, err := r.listPreDeploys(ctx, labelApp, appID)
+	if err != nil {
+		return err
+	}
+	if err := r.retire(ctx, append(list, oneOffs...)); err != nil {
 		return err
 	}
 	if err := r.removeVolumes(ctx, labelApp, appID); err != nil {

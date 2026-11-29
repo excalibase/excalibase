@@ -168,6 +168,8 @@ type MockClient struct {
 	DomainOptions       map[string]AppDomainOptions
 	RestoreRouteErr     error
 	ApplyAppWorkloadErr error
+	// ApplyAppWorkloadFunc sees each apply, before it is stored; it must not call the mock.
+	ApplyAppWorkloadFunc func(ctx context.Context, namespace string, workload *AppWorkload) error
 
 	AppRolloutFunc func(ctx context.Context, namespace, name, deployID string, timeout time.Duration) error
 	AppRolloutErr  map[string]error // keyed "namespace/name"
@@ -925,6 +927,11 @@ func (m *MockClient) ApplyAppWorkload(ctx context.Context, namespace string, wor
 		name = workload.Deployment.Name
 	}
 	m.Calls = append(m.Calls, "ApplyAppWorkload:"+namespace+"/"+name)
+	if m.ApplyAppWorkloadFunc != nil {
+		if err := m.ApplyAppWorkloadFunc(ctx, namespace, workload); err != nil {
+			return err
+		}
+	}
 	if m.ApplyAppWorkloadErr != nil {
 		return m.ApplyAppWorkloadErr
 	}

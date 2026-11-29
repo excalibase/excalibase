@@ -146,3 +146,43 @@ func TestScrubSecrets_ReplacesEveryValue(t *testing.T) {
 		t.Fatalf("an empty secret must not rewrite the text: %q", got)
 	}
 }
+
+func TestScrubSecrets_ShortValuesAreLeftAlone(t *testing.T) {
+	out := ScrubSecrets("port 8080 in production mode true", []string{"true", "80", "production"})
+	if !strings.Contains(out, "true") || !strings.Contains(out, "8080") {
+		t.Fatalf("a value under %d characters would shred the text: %q", MinScrubbedSecretLength, out)
+	}
+	if strings.Contains(out, "production") {
+		t.Fatalf("a long enough value must still be scrubbed: %q", out)
+	}
+}
+
+func TestScrubSecrets_ALongValueGoesBeforeItsShorterPrefix(t *testing.T) {
+	out := ScrubSecrets("token=abcdefgh-extra", []string{"abcdef", "abcdefgh-extra"})
+	if strings.Contains(out, "extra") {
+		t.Fatalf("the shorter value left the end of the longer one behind: %q", out)
+	}
+}
+
+func TestWithoutLogsRemovesWhatTheAppPrintedAndKeepsTheRest(t *testing.T) {
+	code := 1
+	deploy := &Deploy{ID: "d1", Spec: DeploySpec{Report: &DeployReport{
+		Stage: StageRollout, LogTail: "web-1: boom",
+		PreDeploy: &PreDeployRun{Status: PreDeployFailed, ExitCode: &code, Output: "migration said boom"},
+		Rollback:  &RollbackReport{Outcome: RollbackPreviousKept, Detail: "kept"},
+	}}}
+	stripped := deploy.WithoutLogs()
+	report := stripped.Spec.Report
+	if report.LogTail != "" || report.PreDeploy.Output != "" {
+		t.Fatalf("logs survived: %+v %+v", report, report.PreDeploy)
+	}
+	if report.Stage != StageRollout || report.PreDeploy.Status != PreDeployFailed || *report.PreDeploy.ExitCode != 1 || report.Rollback.Outcome != RollbackPreviousKept {
+		t.Fatalf("the verdict must stay: %+v", report)
+	}
+	if deploy.Spec.Report.LogTail == "" || deploy.Spec.Report.PreDeploy.Output == "" {
+		t.Fatal("the stored deploy must not be changed")
+	}
+	if (&Deploy{}).WithoutLogs().Spec.Report != nil {
+		t.Fatal("a deploy without a report stays without one")
+	}
+}

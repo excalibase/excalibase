@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -369,3 +370,56 @@ func converge(t *testing.T, c *Client, name string) {
 		return false, nil, nil
 	})
 }
+
+func TestRunPreDeploy_ASecretThatCannotBeHandedToTheJobFailsTheRunAndLeavesNothing(t *testing.T) {
+	c := newFakeClient()
+	clientset := c.clientset.(*fake.Clientset)
+	playJob(clientset, 0, "")
+	clientset.PrependReactor("get", "secrets", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("the API server is gone")
+	})
+	_, err := c.RunPreDeploy(context.Background(), testNamespace, renderPreDeploy(t, preDeployApp()), time.Minute)
+	if err == nil || !strings.Contains(err.Error(), "the API server is gone") {
+		t.Fatalf("a secret that cannot be owned must fail the run, got %v", err)
+	}
+	clientset.ReactionChain = nil
+	if left := secretNames(t, c); len(left) != 0 {
+		t.Errorf("the run's secrets must be removed, left: %v", left)
+	}
+}
+
+func TestRollBackAppWorkload_WithNothingToRestoreStopsTheFailedCopies(t *testing.T) {
+	c := newFakeClient()
+	failed := mustRender(t, minimalApp(), newResolver())
+	failed.Deployment.Annotations = map[string]string{appDeployAnnotation: "failed"}
+	failed.Deployment.Spec.Replicas = ptrTo(int32(2))
+	if err := c.ApplyAppWorkload(context.Background(), testNamespace, failed); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RollBackAppWorkload(context.Background(), testNamespace, "failed", nil, time.Second); err != nil {
+		t.Fatalf("no previous deploy is not an error: %v", err)
+	}
+	dep, _ := c.clientset.AppsV1().Deployments(testNamespace).Get(context.Background(), "app-web", metav1.GetOptions{})
+	if dep.Spec.Replicas == nil || *dep.Spec.Replicas != 0 {
+		t.Errorf("the failing copies must be stopped, replicas = %v", dep.Spec.Replicas)
+	}
+}
+
+func TestRollBackAppWorkload_WithNothingToRestoreLeavesAnotherDeploysCopiesAlone(t *testing.T) {
+	c := newFakeClient()
+	other := mustRender(t, minimalApp(), newResolver())
+	other.Deployment.Annotations = map[string]string{appDeployAnnotation: "newer"}
+	other.Deployment.Spec.Replicas = ptrTo(int32(2))
+	if err := c.ApplyAppWorkload(context.Background(), testNamespace, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RollBackAppWorkload(context.Background(), testNamespace, "failed", nil, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	dep, _ := c.clientset.AppsV1().Deployments(testNamespace).Get(context.Background(), "app-web", metav1.GetOptions{})
+	if *dep.Spec.Replicas != 2 {
+		t.Errorf("a newer deploy's copies were stopped: %d", *dep.Spec.Replicas)
+	}
+}
+
+func ptrTo[T any](value T) *T { return &value }

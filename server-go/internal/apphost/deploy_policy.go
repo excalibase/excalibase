@@ -2,6 +2,7 @@ package apphost
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -135,15 +136,41 @@ func TailLines(text string, lines, maxBytes int) string {
 	return strings.ToValidUTF8(out, "")
 }
 
+// MinScrubbedSecretLength is the shortest value ScrubSecrets hides: a value of
+// one or two characters, or "true", would shred the text it is found in.
+const MinScrubbedSecretLength = 6
+
 // ScrubSecrets replaces every occurrence of each secret value, so a command
 // that prints its environment does not leave a credential in a deploy's report.
+// The longest values go first, so a value that starts another does not leave its end behind.
 func ScrubSecrets(text string, secrets []string) string {
-	for _, secret := range secrets {
-		if secret != "" {
+	ordered := slices.Clone(secrets)
+	slices.SortFunc(ordered, func(a, b string) int { return len(b) - len(a) })
+	for _, secret := range ordered {
+		if len(secret) >= MinScrubbedSecretLength {
 			text = strings.ReplaceAll(text, secret, "[hidden]")
 		}
 	}
 	return text
+}
+
+// WithoutLogs is the deploy as a reader below the developer role sees it: the
+// verdict of the report stays, and what the app and its command printed goes.
+// It never changes the deploy it is called on.
+func (d *Deploy) WithoutLogs() *Deploy {
+	if d == nil || d.Spec.Report == nil {
+		return d
+	}
+	copied := *d
+	report := *d.Spec.Report
+	report.LogTail = ""
+	if report.PreDeploy != nil {
+		run := *report.PreDeploy
+		run.Output = ""
+		report.PreDeploy = &run
+	}
+	copied.Spec.Report = &report
+	return &copied
 }
 
 // DeployTimeout is how long the deploy this config froze may wait to become healthy.

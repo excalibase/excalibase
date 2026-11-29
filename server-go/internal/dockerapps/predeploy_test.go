@@ -272,3 +272,117 @@ func TestDeployLogTailReadsTheLogOfTheDeploysContainers(t *testing.T) {
 		t.Errorf("tail %q: want the failed deploy's lines only", tail)
 	}
 }
+
+func TestRollBackPutsTheRecordBackOnThePreviousPort(t *testing.T) {
+	h := newHarness(t, nil)
+	app := freeApp()
+	app.Port = 8080
+	h.rollout(app, "dep-1")
+	failed := freeApp()
+	failed.Port = 9080
+	h.deploy(failed, "dep-2") // listens on 9080 and never gets healthy
+
+	if err := h.rt.RollBackAppWorkload(context.Background(), testDB, "dep-2", restoreOf(t, app, "dep-1"), time.Second); err != nil {
+		t.Fatalf("RollBackAppWorkload: %v", err)
+	}
+	record, err := h.rt.loadRecord(testProject, "app-01")
+	if err != nil || record == nil {
+		t.Fatalf("record %v %v", record, err)
+	}
+	if record.Port != 8080 {
+		t.Errorf("the edge must route to the port dep-1 listens on, got %d", record.Port)
+	}
+}
+
+func TestRollBackPutsTheRecordBackOnThePreviousName(t *testing.T) {
+	h := newHarness(t, nil)
+	app := freeApp()
+	h.rollout(app, "dep-1")
+	renamed := freeApp()
+	renamed.Name = "renamed-app"
+	h.deploy(renamed, "dep-2")
+	before, _ := h.rt.loadRecord(testProject, "app-01")
+	if before.AppName != "renamed-app" {
+		t.Fatalf("test setup: the pending deploy should carry its name, got %q", before.AppName)
+	}
+
+	if err := h.rt.RollBackAppWorkload(context.Background(), testDB, "dep-2", restoreOf(t, app, "dep-1"), time.Second); err != nil {
+		t.Fatalf("RollBackAppWorkload: %v", err)
+	}
+	record, _ := h.rt.loadRecord(testProject, "app-01")
+	if record.AppName != app.Name {
+		t.Errorf("the record must carry the serving deploy's name %q, got %q", app.Name, record.AppName)
+	}
+}
+
+// leftPreDeploy is a one-off container a dead control plane never removed.
+func (h *harness) leftPreDeploy(id string, age time.Duration, limitSeconds string) {
+	h.t.Helper()
+	h.engine.addContainer(id, "excalibase-app-left-"+id, map[string]string{
+		labelManaged: "true", labelComponent: componentPreDeploy, labelProject: testProject, labelApp: "app-01",
+		labelPreDeployLimit: limitSeconds})
+	h.engine.containers[id].created = time.Now().Add(-age)
+}
+
+func (h *harness) hasContainer(id string) bool {
+	h.engine.mu.Lock()
+	defer h.engine.mu.Unlock()
+	_, ok := h.engine.containers[id]
+	return ok
+}
+
+func TestReconcileRemovesAPreDeployContainerThatOutlivedItsLimit(t *testing.T) {
+	h := newHarness(t, nil)
+	h.leftPreDeploy("stale", 20*time.Minute, "300") // 5 minutes and 2 minutes of grace are long gone
+	h.leftPreDeploy("running", 4*time.Minute, "300")
+	h.leftPreDeploy("unlabelled", 3*time.Hour, "")
+
+	if err := h.rt.Reconcile(context.Background()); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if h.hasContainer("stale") {
+		t.Error("a one-off container past its limit and the grace must be removed")
+	}
+	if !h.hasContainer("running") {
+		t.Error("a one-off container still inside its limit may be running a migration: leave it")
+	}
+	if h.hasContainer("unlabelled") {
+		t.Error("a one-off container that does not say its limit is judged by the longest limit a command may have")
+	}
+}
+
+func TestDeletingAnAppRemovesItsPreDeployContainers(t *testing.T) {
+	h := newHarness(t, nil)
+	h.rollout(freeApp(), "dep-1")
+	h.leftPreDeploy("one-off", time.Minute, "300")
+	if err := h.rt.DeleteAppWorkload(context.Background(), testDB, "app-01", time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if h.hasContainer("one-off") {
+		t.Error("an app's one-off container must go with the app")
+	}
+}
+
+func TestRunPreDeployMountsNothingEvenWhenTheWorkloadCarriesTheDisk(t *testing.T) {
+	h := newHarness(t, nil)
+	h.engine.toolOutput = func([]string) (string, int) { return "", 0 }
+	app := diskApp()
+	if err := h.rt.CreateAppDisk(context.Background(), testDB, app, "", diskJobs); err != nil {
+		t.Fatal(err)
+	}
+	var mounted []string
+	h.engine.onCreate = func(c *fakeContainer) {
+		if c.config.Labels[labelComponent] == componentPreDeploy {
+			for _, m := range c.host.Mounts {
+				mounted = append(mounted, m.Target)
+			}
+		}
+	}
+	// A workload that still holds the disk: the serving copy owns it, a one-off must never take it.
+	if _, err := h.rt.RunPreDeploy(context.Background(), testDB, restoreOf(t, app, "dep-2"), time.Second); err != nil {
+		t.Fatalf("RunPreDeploy: %v", err)
+	}
+	if len(mounted) != 0 {
+		t.Errorf("the one-off container must mount no volume, the disk and the probe's are the serving copy's: %v", mounted)
+	}
+}

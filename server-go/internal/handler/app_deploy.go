@@ -210,6 +210,9 @@ func (h *AppDeployHandler) GetDeploy(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
+	if !callerMayReadAppValues(r) {
+		deploy = deploy.WithoutLogs()
+	}
 	writeJSON(w, newDeployView(deploy))
 }
 
@@ -235,6 +238,13 @@ func (h *AppDeployHandler) ListDeploys(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		h.writeError(w, err)
 		return
+	}
+	if !callerMayReadAppValues(r) {
+		stripped := make([]*apphost.Deploy, len(deploys))
+		for i, deploy := range deploys {
+			stripped[i] = deploy.WithoutLogs()
+		}
+		deploys = stripped
 	}
 	writeJSON(w, deploys)
 }

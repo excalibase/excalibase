@@ -55,3 +55,26 @@ func TestDeployStatusExplainsAnUnhealthyRolloutAndWhatBecameOfThePreviousDeploy(
 		t.Errorf("rollback %v", out["rollback"])
 	}
 }
+
+func TestCreateAppSendsThePreDeployCommandAndTimeouts(t *testing.T) {
+	routes := newFakeRoutes()
+	routes.on(http.MethodPost, projectsA+"/apps/", 201, `{"id":"app-1","name":"web","status":"PROVISIONING"}`)
+	cs := session(t, routes, &recordingAudit{}, writeCaller())
+	callTool(t, cs, "create_app", map[string]any{"project_id": testProjectA, "name": "web", "image": "ghcr.io/a/web:1",
+		"pre_deploy_command": []string{"npm", "run", "migrate"}, "pre_deploy_timeout_seconds": 120, "deploy_timeout_seconds": 600})
+	body := routes.calls[0].Body
+	for _, want := range []string{`"preDeployCommand":["npm","run","migrate"]`, `"preDeployTimeoutSeconds":120`, `"deployTimeoutSeconds":600`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("create body %s lacks %s", body, want)
+		}
+	}
+}
+
+func TestCreateAppWithoutAPolicySendsNone(t *testing.T) {
+	routes := newFakeRoutes()
+	routes.on(http.MethodPost, projectsA+"/apps/", 201, `{"id":"app-1","name":"web","status":"PROVISIONING"}`)
+	createWeb(t, routes)
+	if body := routes.calls[0].Body; strings.Contains(body, "preDeploy") || strings.Contains(body, "deployTimeout") {
+		t.Errorf("a create that names no policy must send none: %s", body)
+	}
+}

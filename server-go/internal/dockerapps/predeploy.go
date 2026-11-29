@@ -24,6 +24,8 @@ import (
 
 const (
 	componentPreDeploy = "app-predeploy"
+	// preDeployLeftGrace is how long past its limit a one-off container is presumed alive.
+	preDeployLeftGrace = 2 * time.Minute
 	// maxPreDeployRead bounds what one run's log may read from the engine.
 	maxPreDeployRead = 256 * 1024
 )
@@ -48,7 +50,7 @@ func (r *Runtime) RunPreDeploy(ctx context.Context, namespace string, workload *
 	if err := r.pullImage(ctx, spec.Image, spec.Pull); err != nil {
 		return k8s.PreDeployResult{Failure: err.Error()}, nil
 	}
-	id, err := r.createPreDeploy(ctx, spec)
+	id, err := r.createPreDeploy(ctx, spec, timeout)
 	if err != nil {
 		return k8s.PreDeployResult{}, err
 	}
@@ -56,7 +58,7 @@ func (r *Runtime) RunPreDeploy(ctx context.Context, namespace string, workload *
 	return r.awaitPreDeploy(ctx, id, timeout)
 }
 
-func (r *Runtime) createPreDeploy(ctx context.Context, spec containerSpec) (string, error) {
+func (r *Runtime) createPreDeploy(ctx context.Context, spec containerSpec, limit time.Duration) (string, error) {
 	edgeCA, err := r.edgeCA(ctx)
 	if err != nil {
 		return "", err
@@ -64,6 +66,7 @@ func (r *Runtime) createPreDeploy(ctx context.Context, spec containerSpec) (stri
 	labels := map[string]string{
 		labelManaged: "true", labelComponent: componentPreDeploy, labelProject: spec.Project, labelApp: spec.AppID,
 		labelAppName: spec.AppName, labelDeploy: spec.DeployID,
+		labelPreDeployLimit: strconv.Itoa(int(limit / time.Second)),
 	}
 	config := &container.Config{Image: spec.Image, Env: withEdgeCA(spec.Env, edgeCA), Labels: withUsernsLabel(labels, spec.Userns)}
 	if len(spec.Args) > 0 {
@@ -186,7 +189,7 @@ func (r *Runtime) RollBackAppWorkload(ctx context.Context, namespace, failedDepl
 		if err := r.retire(ctx, failed); err != nil {
 			return err
 		}
-		return r.clearPending(project, failedDeployID, "")
+		return r.clearPending(project, failedDeployID, nil)
 	}
 	spec, err := specFromWorkload(restore)
 	if err != nil {
@@ -196,7 +199,7 @@ func (r *Runtime) RollBackAppWorkload(ctx context.Context, namespace, failedDepl
 		if err := r.retire(ctx, failed); err != nil {
 			return err
 		}
-		return r.clearPending(project, failedDeployID, spec.DeployID)
+		return r.clearPending(project, failedDeployID, &spec)
 	}
 	if err := r.ApplyAppWorkload(ctx, namespace, restore); err != nil {
 		return err
@@ -210,12 +213,19 @@ func (r *Runtime) stillServing(ctx context.Context, spec containerSpec) bool {
 	return err == nil && len(list) >= spec.Replicas && spec.Replicas > 0 && !slices.ContainsFunc(list, func(c container.Summary) bool { return !isUp(c) })
 }
 
-// clearPending ends the rollout of the failed deploy in the app's record and, when
-// restored names a deploy, makes it the one a resume brings back.
-func (r *Runtime) clearPending(project, failedDeployID, restored string) error {
+// clearPending ends the rollout of the failed deploy in the app's record. When
+// restored is the deploy that keeps serving, the record goes back to its name,
+// port and host, so the edge and a resume do not follow the failed deploy.
+func (r *Runtime) clearPending(project, failedDeployID string, restored *containerSpec) error {
 	records, err := r.projectRecords(project)
 	if err != nil {
 		return err
+	}
+	host := ""
+	if restored != nil && restored.Port != 0 {
+		if host, err = r.opts.Route.Hostname(restored.AppName, restored.Project); err != nil {
+			return err
+		}
 	}
 	for _, record := range records {
 		if record.Pending == nil || record.Pending.Deploy != failedDeployID {
@@ -226,11 +236,41 @@ func (r *Runtime) clearPending(project, failedDeployID, restored string) error {
 				return nil
 			}
 			rec.Pending = nil
-			if restored != "" {
-				rec.Deploy = restored
+			if restored != nil {
+				rec.Deploy, rec.AppName, rec.Port, rec.Host = restored.DeployID, restored.AppName, restored.Port, host
 			}
 			return nil
 		})
 	}
 	return nil
+}
+
+// listPreDeploys lists the one-off pre-deploy containers matching the label pairs.
+func (r *Runtime) listPreDeploys(ctx context.Context, pairs ...string) ([]container.Summary, error) {
+	pairs = append([]string{labelComponent, componentPreDeploy}, pairs...)
+	list, err := r.engine.ContainerList(ctx, container.ListOptions{All: true, Filters: labelFilter(pairs...)})
+	if err != nil {
+		return nil, fmt.Errorf("list pre-deploy containers: %w", err)
+	}
+	return list, nil
+}
+
+// sweepPreDeploys removes the one-off containers a control plane that died mid-run
+// left behind: the ones past their own limit and the grace, which no run can still own.
+func (r *Runtime) sweepPreDeploys(ctx context.Context) error {
+	list, err := r.listPreDeploys(ctx)
+	if err != nil {
+		return err
+	}
+	var stale []container.Summary
+	for _, one := range list {
+		limit := apphost.MaxPreDeployTimeout
+		if seconds, err := strconv.Atoi(one.Labels[labelPreDeployLimit]); err == nil && seconds > 0 {
+			limit = time.Duration(seconds) * time.Second
+		}
+		if time.Since(time.Unix(one.Created, 0)) > limit+preDeployLeftGrace {
+			stale = append(stale, one)
+		}
+	}
+	return r.retire(ctx, stale)
 }

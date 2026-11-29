@@ -180,6 +180,7 @@ func (r *Runtime) Reconcile(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("project %s: %w", project, err))
 		}
 	}
+	errs = append(errs, r.sweepPreDeploys(ctx))
 	return errors.Join(append(errs, r.remakeLeftover(ctx, public))...)
 }
 

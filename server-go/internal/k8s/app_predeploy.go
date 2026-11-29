@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -163,7 +164,9 @@ func (c *Client) RunPreDeploy(ctx context.Context, namespace string, workload *A
 	if err != nil {
 		return PreDeployResult{}, fmt.Errorf("start the pre-deploy command: %w", err)
 	}
-	c.ownSecrets(ctx, namespace, created, env, pull)
+	if err := c.ownSecrets(ctx, namespace, created, env, pull); err != nil {
+		return PreDeployResult{}, err
+	}
 	runtimeClass := ""
 	if job.Spec.Template.Spec.RuntimeClassName != nil {
 		runtimeClass = *job.Spec.Template.Spec.RuntimeClassName
@@ -171,21 +174,24 @@ func (c *Client) RunPreDeploy(ctx context.Context, namespace string, workload *A
 	return c.awaitPreDeploy(ctx, namespace, job.Name, runtimeClass, timeout)
 }
 
-// ownSecrets hands the copies to the Job, so a control plane that dies mid-run leaves nothing.
-func (c *Client) ownSecrets(ctx context.Context, namespace string, owner *batchv1.Job, secrets ...*corev1.Secret) {
+// ownSecrets hands the copies to the Job, so a control plane that dies mid-run
+// leaves nothing. A copy that cannot be handed over fails the run: the caller's
+// cleanup removes it, where an unowned one would wait for a sweep.
+func (c *Client) ownSecrets(ctx context.Context, namespace string, owner *batchv1.Job, secrets ...*corev1.Secret) error {
 	for _, secret := range secrets {
 		if secret == nil {
 			continue
 		}
 		stored, err := c.clientset.CoreV1().Secrets(namespace).Get(ctx, secret.Name, metav1.GetOptions{})
 		if err != nil {
-			continue
+			return fmt.Errorf("read the pre-deploy secret %s: %w", secret.Name, err)
 		}
 		stored.OwnerReferences = []metav1.OwnerReference{{APIVersion: "batch/v1", Kind: "Job", Name: owner.Name, UID: owner.UID}}
 		if _, err := c.clientset.CoreV1().Secrets(namespace).Update(ctx, stored, metav1.UpdateOptions{}); err != nil {
-			log.Printf("pre-deploy %s/%s: own secret %s: %v", namespace, owner.Name, secret.Name, err)
+			return fmt.Errorf("hand the pre-deploy secret %s to its job: %w", secret.Name, err)
 		}
 	}
+	return nil
 }
 
 func (c *Client) awaitPreDeploy(ctx context.Context, namespace, name, runtimeClass string, timeout time.Duration) (PreDeployResult, error) {
@@ -237,7 +243,7 @@ func jobFinished(job *batchv1.Job) (done, deadline bool) {
 }
 
 func (c *Client) preDeployPodProblem(ctx context.Context, namespace, job, runtimeClass string) (string, string, bool) {
-	pods, err := c.clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: "job-name=" + job})
+	pods, err := c.clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: jobNameSelector + job})
 	if err != nil {
 		return "", "", false
 	}
@@ -252,7 +258,7 @@ func (c *Client) preDeployPodProblem(ctx context.Context, namespace, job, runtim
 
 // readPreDeployPod fills in the exit code and the end of the output from the run's pod.
 func (c *Client) readPreDeployPod(ctx context.Context, namespace, job string, result *PreDeployResult) {
-	pods, err := c.clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: "job-name=" + job})
+	pods, err := c.clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: jobNameSelector + job})
 	if err != nil || len(pods.Items) == 0 {
 		return
 	}
@@ -369,14 +375,39 @@ func (c *Client) podLogText(ctx context.Context, namespace string, pod *corev1.P
 }
 
 // RollBackAppWorkload puts the previous deploy's workload back where a failed
-// one was applied, and waits for it. With nothing to restore it does nothing:
-// the failed copies stay for the customer to read.
-func (c *Client) RollBackAppWorkload(ctx context.Context, namespace, _ string, restore *AppWorkload, timeout time.Duration) error {
+// one was applied, and waits for it. With nothing to restore it stops the failed
+// deploy's copies instead, so a first deploy that never became healthy does not
+// keep crash-looping; the deployment stays, and the log is already in the report.
+func (c *Client) RollBackAppWorkload(ctx context.Context, namespace, failedDeployID string, restore *AppWorkload, timeout time.Duration) error {
 	if restore == nil {
-		return nil
+		return c.stopDeployCopies(ctx, namespace, failedDeployID)
 	}
 	if err := c.ApplyAppWorkload(ctx, namespace, restore); err != nil {
 		return err
 	}
 	return c.waitForApp(ctx, namespace, restore.Deployment.Name, restore.Deployment.Annotations[appDeployAnnotation], timeout)
+}
+
+// stopDeployCopies scales to zero the deployments that still run the given deploy.
+func (c *Client) stopDeployCopies(ctx context.Context, namespace, deployID string) error {
+	list, err := c.clientset.AppsV1().Deployments(namespace).List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return fmt.Errorf("list the app deployments: %w", err)
+	}
+	for _, dep := range list.Items {
+		if dep.Annotations[appDeployAnnotation] != deployID {
+			continue
+		}
+		err := c.updateAppDeployment(ctx, namespace, dep.Name, func(dep *appsv1.Deployment) error {
+			if dep.Annotations[appDeployAnnotation] == deployID {
+				zero := int32(0)
+				dep.Spec.Replicas = &zero
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }

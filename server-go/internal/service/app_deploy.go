@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
@@ -37,6 +38,8 @@ type activeRollout struct {
 }
 
 type AppDeployService struct {
+	// booted is set by this process's first sweep as leader.
+	booted    atomic.Bool
 	apps      apphost.Store
 	deploys   apphost.DeployStore
 	runtime   AppRuntime
@@ -576,13 +579,19 @@ func isUnfinished(status string) bool {
 // watch runs a full timeout from here: how long the process was gone is not
 // the rollout's fault.
 func (s *AppDeployService) ResumeRollouts(ctx context.Context) error {
+	return s.resumeRollouts(ctx, false)
+}
+
+// resumeRollouts is ResumeRollouts; atBoot is the sweep this process makes first,
+// when anything left in a pre-deploy stage belongs to a process that is gone.
+func (s *AppDeployService) resumeRollouts(ctx context.Context, atBoot bool) error {
 	deploys, err := s.deploys.ListUnfinished()
 	if err != nil {
 		return fmt.Errorf("list unfinished deploys: %w", err)
 	}
 	for _, deploy := range deploys {
 		if s.claimResume(deploy) {
-			s.resume(ctx, deploy)
+			s.resume(ctx, deploy, atBoot)
 		}
 	}
 	return nil
@@ -607,7 +616,7 @@ func (s *AppDeployService) claimResume(deploy *apphost.Deploy) bool {
 	return true
 }
 
-func (s *AppDeployService) resume(ctx context.Context, deploy *apphost.Deploy) {
+func (s *AppDeployService) resume(ctx context.Context, deploy *apphost.Deploy, atBoot bool) {
 	app, err := s.apps.Get(deploy.ProjectID, deploy.AppID)
 	if err != nil {
 		log.Printf("resume deploy %s: look up app: %v", deploy.ID, err)
@@ -629,7 +638,7 @@ func (s *AppDeployService) resume(ctx context.Context, deploy *apphost.Deploy) {
 		s.finish(deploy, apphost.DeployStatusFailed, "the deploy does not record the name its workload runs under", "")
 		return
 	}
-	if s.resumePreDeploy(ctx, deploy, namespace) {
+	if s.resumePreDeploy(ctx, deploy, namespace, atBoot) {
 		return
 	}
 	s.watch(ctx, *deploy, namespace, deploy.Spec.AppName)
@@ -664,7 +673,7 @@ func (s *AppDeployService) sweepIfLeader(ctx context.Context, leader LeaderCheck
 	if !leading {
 		return
 	}
-	if err := s.ResumeRollouts(ctx); err != nil {
+	if err := s.resumeRollouts(ctx, s.booted.CompareAndSwap(false, true)); err != nil {
 		log.Printf("app rollout sweep: %v", err)
 	}
 }
