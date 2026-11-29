@@ -117,16 +117,21 @@ func (r *Runtime) WaitForAppRollout(ctx context.Context, namespace, name, deploy
 		}
 		select {
 		case <-waitCtx.Done():
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if record == nil {
-				return fmt.Errorf("%w: %s never ran this deploy's workload within %s", k8s.ErrAppRollout, name, timeout)
-			}
-			return fmt.Errorf("%w: %s did not become ready within %s", k8s.ErrAppRollout, name, timeout)
+			return rolloutTimedOut(ctx, name, record != nil, timeout)
 		case <-time.After(r.opts.PollInterval):
 		}
 	}
+}
+
+// rolloutTimedOut says why the wait ended: the caller gave up, the workload never ran, or it never became ready.
+func rolloutTimedOut(ctx context.Context, name string, ran bool, timeout time.Duration) error {
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case !ran:
+		return fmt.Errorf("%w: %s never ran this deploy's workload within %s", k8s.ErrAppRollout, name, timeout)
+	}
+	return fmt.Errorf("%w: %s did not become ready within %s", k8s.ErrAppRollout, name, timeout)
 }
 
 // deployContainers finds the app rolling deployID out and its containers.

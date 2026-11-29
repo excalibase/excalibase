@@ -221,28 +221,37 @@ func (r *Runtime) clearPending(project, failedDeployID string, restored *contain
 	if err != nil {
 		return err
 	}
-	host := ""
-	if restored != nil && restored.Port != 0 {
-		if host, err = r.opts.Route.Hostname(restored.AppName, restored.Project); err != nil {
-			return err
-		}
+	host, err := r.restoredHost(restored)
+	if err != nil {
+		return err
 	}
 	for _, record := range records {
-		if record.Pending == nil || record.Pending.Deploy != failedDeployID {
-			continue
+		if record.Pending != nil && record.Pending.Deploy == failedDeployID {
+			return r.updateRecord(project, record.AppID, settleRecord(failedDeployID, restored, host))
 		}
-		return r.updateRecord(project, record.AppID, func(rec *appRecord) error {
-			if rec.Pending == nil || rec.Pending.Deploy != failedDeployID {
-				return nil
-			}
-			rec.Pending = nil
-			if restored != nil {
-				rec.Deploy, rec.AppName, rec.Port, rec.Host = restored.DeployID, restored.AppName, restored.Port, host
-			}
-			return nil
-		})
 	}
 	return nil
+}
+
+// restoredHost is the public host of the deploy that keeps serving; "" for an internal one or none.
+func (r *Runtime) restoredHost(restored *containerSpec) (string, error) {
+	if restored == nil || restored.Port == 0 {
+		return "", nil
+	}
+	return r.opts.Route.Hostname(restored.AppName, restored.Project)
+}
+
+func settleRecord(failedDeployID string, restored *containerSpec, host string) func(*appRecord) error {
+	return func(rec *appRecord) error {
+		if rec.Pending == nil || rec.Pending.Deploy != failedDeployID {
+			return nil
+		}
+		rec.Pending = nil
+		if restored != nil {
+			rec.Deploy, rec.AppName, rec.Port, rec.Host = restored.DeployID, restored.AppName, restored.Port, host
+		}
+		return nil
+	}
 }
 
 // listPreDeploys lists the one-off pre-deploy containers matching the label pairs.
