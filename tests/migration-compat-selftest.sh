@@ -43,9 +43,10 @@ ok 'ALTER TABLE t ADD COLUMN c text;'
 ok "ALTER TABLE t ADD COLUMN c text NOT NULL DEFAULT '';"
 ok 'ALTER TABLE t ADD COLUMN c int NOT NULL DEFAULT 0, ADD COLUMN d boolean DEFAULT false;'
 ok 'ALTER TABLE t ADD COLUMN c timestamptz NOT NULL DEFAULT now();'
+ok 'ALTER TABLE t ADD COLUMN c timestamptz NOT NULL DEFAULT CURRENT_TIMESTAMP;'
 ok "ALTER TABLE t ADD COLUMN c jsonb NOT NULL DEFAULT '{}'::jsonb;"
-ok 'ALTER TABLE t ADD COLUMN c text; ALTER TABLE t ALTER COLUMN c SET NOT NULL;'
-ok 'ALTER TABLE t ADD COLUMN "c" text; ALTER TABLE t ALTER COLUMN c SET NOT NULL;'
+ok "ALTER TABLE t ADD COLUMN c text DEFAULT ''; ALTER TABLE t ALTER COLUMN c SET NOT NULL;"
+ok "ALTER TABLE t ADD COLUMN \"c\" text DEFAULT ''; ALTER TABLE t ALTER COLUMN c SET NOT NULL;"
 ok "ALTER TABLE t ADD COLUMN c text NOT NULL DEFAULT E'a\\nb';"
 ok "ALTER TABLE t ADD COLUMN c text NOT NULL DEFAULT E'it\\'s';"
 ok "/* DROP TABLE t; */ COMMENT ON TABLE t IS 'x';"
@@ -55,6 +56,12 @@ ok 'CREATE TABLE a$b$c (id int); COMMENT ON TABLE a$b$c IS $q$ DROP TABLE t; $q$
 # Everything else needs a marker.
 refuse 'CREATE TABLE a$b$c (id int); DROP TABLE t; SELECT 1 $b$;'
 refuse "ALTER TABLE t ADD COLUMN c bigint DEFAULT nextval('s');"
+refuse 'ALTER TABLE t ADD COLUMN c uuid NOT NULL DEFAULT gen_random_uuid();'
+refuse 'ALTER TABLE t ADD COLUMN c uuid DEFAULT gen_random_uuid();'
+refuse 'ALTER TABLE t ADD COLUMN c serial;'
+refuse 'ALTER TABLE t ADD COLUMN c bigserial;'
+refuse 'ALTER TABLE t ADD COLUMN c smallserial NOT NULL;'
+refuse 'ALTER TABLE t ADD COLUMN c text NOT NULL DEFAULT NULL::text;'
 refuse 'ALTER TABLE t ADD COLUMN c int DEFAULT (1 + 1);'
 refuse 'ALTER TABLE t ADD UNIQUE (c);'
 refuse 'ALTER TABLE t ADD PRIMARY KEY (c);'
@@ -65,6 +72,8 @@ refuse 'DROP TABLE t;'
 refuse 'drop table if exists t;'
 refuse 'ALTER TABLE t RENAME COLUMN a TO b;'
 refuse 'ALTER TABLE t ALTER COLUMN c SET NOT NULL;'
+refuse 'ALTER TABLE t ADD COLUMN c text; ALTER TABLE t ALTER COLUMN c SET NOT NULL;'
+refuse "ALTER TABLE t ADD COLUMN c text DEFAULT gen_random_uuid(); ALTER TABLE t ALTER COLUMN c SET NOT NULL;"
 refuse 'ALTER TABLE t ADD COLUMN c text NOT NULL;'
 refuse 'ALTER TABLE t ADD COLUMN c bigint GENERATED ALWAYS AS IDENTITY NOT NULL;'
 refuse 'ALTER TABLE t ADD COLUMN c int, ADD COLUMN d text NOT NULL;'
@@ -79,34 +88,130 @@ refuse 'UPDATE t SET c = 1;'
 refuse 'SELECT 1;'
 refuse 'ALTER TABLE s.t ADD COLUMN c text NOT NULL; ALTER TABLE t ALTER COLUMN c SET NOT NULL;'
 
-# A marker goes on the line directly before the statement, with a real reason, and a
-# contract step raises the compatibility floor to its own version.
-floor='INSERT INTO schema_compat (min_binary_migration) VALUES (900) ON CONFLICT (id) DO UPDATE SET min_binary_migration = EXCLUDED.min_binary_migration;'
+# Two markers, each on a comment-only line directly before ONE statement, with a real reason.
+# old-binary-safe covers additions that need care (a backfill, a function, a trigger, a DO block);
+# contract-step covers breaking changes and raises the compatibility floor.
+floor='INSERT INTO schema_compat (min_binary_migration) VALUES (900) ON CONFLICT (id) DO UPDATE SET min_binary_migration = GREATEST(schema_compat.min_binary_migration, EXCLUDED.min_binary_migration);'
+raise_floor="-- contract-step: the floor moves up with the drop
+$floor"
 marked='-- contract-step: nothing has read t since 1.8.0
 DROP TABLE t;'
 refuse "$marked"
 ok "$marked
--- contract-step: the floor moves up with the drop
-$floor"
+$raise_floor"
+refuse "-- old-binary-safe: nothing has read t since 1.8.0
+DROP TABLE t;
+$raise_floor"
 refuse "-- contract-step: short
 DROP TABLE t;
--- contract-step: the floor moves up with the drop
-$floor"
+$raise_floor"
 refuse "-- contract-step: nothing has read t since 1.8.0
 
 DROP TABLE t;
--- contract-step: the floor moves up with the drop
-$floor"
+$raise_floor"
 refuse "-- contract-step: nothing has read t since 1.8.0
 DROP TABLE t;
 DROP TABLE u;
--- contract-step: the floor moves up with the drop
-$floor"
-refuse "$marked
--- contract-step: the floor moves up with the drop
-INSERT INTO schema_compat (min_binary_migration) VALUES (899);"
+$raise_floor"
+refuse "-- contract-step: nothing has read t since 1.8.0
+DROP TABLE t; DROP TABLE u;
+$raise_floor"
+refuse "DROP TABLE t; -- contract-step: nothing has read t since 1.8.0
+DROP TABLE u;
+$raise_floor"
 refuse "-- contract-step:
 DROP TABLE t;"
+refuse "-- contract-step: covers the statement it sits above
+DROP TABLE t
+-- contract-step: sits inside the statement above, covers nothing
+; DROP TABLE u;
+$raise_floor"
+refuse "CREATE TABLE a (id int); -- contract-step: a trailing comment is not a marker line
+DROP TABLE u;
+$raise_floor"
+ok 'CREATE TABLE a (id int);
+
+CREATE TABLE b (id int);'
+refuse "$marked
+$floor"
+refuse "$marked
+$raise_floor
+-- contract-step: a second floor write that is out of range
+INSERT INTO schema_compat (min_binary_migration) VALUES (901) ON CONFLICT (id) DO UPDATE SET min_binary_migration = GREATEST(schema_compat.min_binary_migration, EXCLUDED.min_binary_migration);"
+
+# old-binary-safe: backfills, functions, triggers, DO blocks that only add; no floor raise.
+ok '-- old-binary-safe: fills the new column, the old release never reads it
+UPDATE t SET c = 1;'
+ok '-- contract-step: also fine for an addition
+UPDATE t SET c = 1;
+'"$raise_floor"
+refuse 'UPDATE t SET c = 1;'
+ok '-- old-binary-safe: adds a helper function only
+CREATE OR REPLACE FUNCTION f() RETURNS int AS $$ SELECT 2 $$ LANGUAGE sql;'
+ok '-- old-binary-safe: adds a trigger that fills the new column
+CREATE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();'
+ok '-- old-binary-safe: only adds a row to a lookup table
+DO $$ BEGIN INSERT INTO t VALUES (1); END $$;'
+refuse '-- old-binary-safe: a DO block that drops, which only a contract step may
+DO $$ BEGIN ALTER TABLE t DROP COLUMN c; END $$;'
+refuse "-- old-binary-safe: a DO block that drops, which only a contract step may
+DO \$\$ BEGIN EXECUTE 'DROP TABLE t'; END \$\$;"
+refuse '-- old-binary-safe: a function that deletes rows
+CREATE OR REPLACE FUNCTION f() RETURNS void AS $$ BEGIN DELETE FROM t; END $$ LANGUAGE plpgsql;'
+ok '-- old-binary-safe: the unique index guards a column nothing old writes
+CREATE UNIQUE INDEX uq ON t (c);'
+ok "-- old-binary-safe: a rewrite under a short lock, the table is small
+ALTER TABLE t ADD COLUMN c uuid DEFAULT gen_random_uuid();"
+refuse "-- old-binary-safe: a new NOT NULL column the old release cannot fill
+ALTER TABLE t ADD COLUMN c text NOT NULL;"
+
+# Dropping a trigger the same file creates again is an idempotent re-create, not a contract step.
+ok '-- old-binary-safe: re-creates the trigger, same name
+DROP TRIGGER IF EXISTS trg ON t;
+-- old-binary-safe: the trigger only fills a new column
+CREATE TRIGGER trg BEFORE DELETE ON t FOR EACH ROW EXECUTE FUNCTION f();'
+refuse '-- old-binary-safe: drops a trigger nothing creates again
+DROP TRIGGER IF EXISTS trg ON t;'
+ok "-- old-binary-safe: re-creates the triggers, same names
+DO \$\$ BEGIN EXECUTE 'DROP TRIGGER IF EXISTS a ON t'; EXECUTE 'CREATE TRIGGER a BEFORE UPDATE OR DELETE ON t FOR EACH ROW EXECUTE FUNCTION f()'; EXECUTE 'CREATE TRIGGER b BEFORE TRUNCATE ON t FOR EACH STATEMENT EXECUTE FUNCTION f()'; END \$\$;"
+refuse "-- old-binary-safe: truncates a table
+DO \$\$ BEGIN EXECUTE 'CREATE TRIGGER a BEFORE TRUNCATE ON t FOR EACH STATEMENT EXECUTE FUNCTION f()'; TRUNCATE t; END \$\$;"
+
+# Auto-safe on a table created in the same file: a unique index, a trigger, a new function.
+ok 'CREATE TABLE u (id int); CREATE UNIQUE INDEX uq ON u (id);'
+ok 'CREATE TABLE u (id int); CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS uq ON public.u (id);'
+ok 'CREATE TABLE u (id int); CREATE TRIGGER trg BEFORE INSERT OR UPDATE ON u FOR EACH ROW EXECUTE FUNCTION f();'
+ok 'CREATE FUNCTION f() RETURNS trigger AS $$ BEGIN RETURN NEW; END $$ LANGUAGE plpgsql;'
+refuse 'CREATE TABLE u (id int); CREATE UNIQUE INDEX uq ON t (id);'
+refuse 'CREATE UNIQUE INDEX uq ON u (id); CREATE TABLE u (id int);'
+refuse 'CREATE TABLE u (id int); CREATE TRIGGER trg BEFORE INSERT ON t FOR EACH ROW EXECUTE FUNCTION f();'
+
+# The floor is written in exactly one form.
+sets="ON CONFLICT (id) DO UPDATE SET min_binary_migration = GREATEST(schema_compat.min_binary_migration, EXCLUDED.min_binary_migration)"
+raise() { printf -- '-- contract-step: the floor moves up with the drop\n%s' "$1"; }
+ok "$marked
+$(raise "INSERT INTO schema_compat (min_binary_migration) VALUES (900) $sets;")"
+ok "$marked
+$(raise "INSERT INTO schema_compat (min_binary_migration) VALUES (130) $sets;")"
+refuse "$marked
+$(raise "INSERT INTO schema_compat (min_binary_migration) VALUES (901) $sets;")"
+refuse "$marked
+$(raise "INSERT INTO schema_compat (min_binary_migration) VALUES (0) $sets;")"
+refuse "$marked
+$(raise "INSERT INTO schema_compat (min_binary_migration) VALUES (900) ON CONFLICT (id) DO NOTHING;")"
+refuse "$marked
+$(raise "INSERT INTO schema_compat (min_binary_migration) VALUES (900) ON CONFLICT (id) DO UPDATE SET min_binary_migration = EXCLUDED.min_binary_migration;")"
+refuse "$marked
+$(raise "UPDATE schema_compat SET min_binary_migration = 900;")"
+refuse "$marked
+$(raise "DELETE FROM schema_compat;")"
+refuse "$marked
+$(raise "$floor")
+-- contract-step: a second write that lowers it again
+UPDATE schema_compat SET min_binary_migration = 1;"
+refuse "-- old-binary-safe: sneaks the floor down inside a block
+DO \$\$ BEGIN UPDATE schema_compat SET min_binary_migration = 0; END \$\$;"
+ok 'CREATE TABLE IF NOT EXISTS schema_compat (id boolean PRIMARY KEY DEFAULT true CHECK (id), min_binary_migration integer NOT NULL DEFAULT 0);'
 
 # The diff gate: added, changed and renamed migrations are all checked.
 dir=server-go/internal/storage/postgres/migrations

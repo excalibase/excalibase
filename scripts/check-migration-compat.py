@@ -2,59 +2,104 @@
 """EXC-906: refuse a migration the previous release cannot run against.
 
 During an upgrade, and after a rollback, the old binary runs on the new schema. So a migration
-may only use shapes known to be safe for it (the allowlist below). Anything else is a contract
-step: it needs a line directly before the statement,
+may only use shapes known to be safe for it (the allowlist below). Anything else needs a comment
+on its own line directly before the ONE statement it covers:
 
-    -- contract-step: <why this is safe now, at least 10 characters>
+    -- old-binary-safe: <reason, 10+ characters>
+        for an addition that needs care and breaks nothing the old release does: a backfill, a
+        function, a trigger, a DO block that only adds, or a column default that rewrites the table
+        (a lock and downtime, not a compatibility problem).
 
-and the file must raise the compatibility floor to its own version, so an older binary refuses
-to start on the schema instead of failing on it:
+    -- contract-step: <reason, 10+ characters>
+        for a change the old release cannot run against: any DROP, RENAME, type change, new
+        constraint, DELETE, TRUNCATE. The file must then raise the compatibility floor, so an older
+        binary refuses to start on the schema instead of failing on it:
 
-    INSERT INTO schema_compat (min_binary_migration) VALUES (<this version>) ON CONFLICT ...;
+        INSERT INTO schema_compat (min_binary_migration) VALUES (<1..this version>)
+          ON CONFLICT (id) DO UPDATE SET min_binary_migration =
+          GREATEST(schema_compat.min_binary_migration, EXCLUDED.min_binary_migration);
+
+That is the only way schema_compat may be written. contract-step also covers anything
+old-binary-safe does.
 
 Usage: check-migration-compat.py FILE.up.sql...   (exit 1 on a violation)
 """
 import os
 import re
 import sys
+from collections import namedtuple
 
-MARKER = re.compile(r"contract-step:\s*(.*)$", re.IGNORECASE)
+MARKER = re.compile(r"(contract-step|old-binary-safe):\s*(.*)$", re.IGNORECASE)
 MIN_REASON = 10
-FLOOR_INSERT = re.compile(r"^INSERT INTO SCHEMA_COMPAT\b.*?\bVALUES\s*\(\s*(\d+)\s*\)")
+CONTRACT, OLD, FORBIDDEN = "contract", "old", "forbidden"
+FLOOR_FORM = re.compile(
+    r"^INSERT INTO SCHEMA_COMPAT \(MIN_BINARY_MIGRATION\) VALUES \((\d+)\) "
+    r"ON CONFLICT \(ID\) DO UPDATE SET MIN_BINARY_MIGRATION = "
+    r"GREATEST\(SCHEMA_COMPAT\.MIN_BINARY_MIGRATION, EXCLUDED\.MIN_BINARY_MIGRATION\)$"
+)
+REWRITE = "rewrites the table under ACCESS EXCLUSIVE: a lock and downtime, not a compatibility problem"
 SAFE_STATEMENT = re.compile(
     r"^(?:CREATE (?:GLOBAL |LOCAL )?(?:TEMP |TEMPORARY |UNLOGGED )?TABLE\b"
     r"|CREATE INDEX\b"
     r"|CREATE SEQUENCE\b"
+    r"|CREATE FUNCTION\b"
     r"|CREATE (?:SCHEMA|EXTENSION) IF NOT EXISTS\b"
     r"|COMMENT ON\b"
     r"|GRANT\b)"
 )
+ADDITIVE_STATEMENT = re.compile(
+    r"^(?:UPDATE\b|INSERT INTO\b|DO\b|CREATE OR REPLACE (?:FUNCTION|PROCEDURE|VIEW)\b|CREATE (?:PROCEDURE|VIEW|TYPE|POLICY)\b"
+    r"|CREATE (?:CONSTRAINT )?TRIGGER\b|CREATE UNIQUE INDEX\b)"
+)
+DESTRUCTIVE_BODY = re.compile(
+    r"\b(?:DROP|RENAME|(?<!BEFORE )(?<!AFTER )(?<!OR )TRUNCATE|DELETE\s+FROM|SET\s+NOT\s+NULL)\b", re.IGNORECASE
+)
+DROP_TRIGGER = re.compile(r"DROP TRIGGER IF EXISTS \S+ ON \S+", re.IGNORECASE)
+DROP_TRIGGER_STATEMENT = re.compile(r"^DROP TRIGGER IF EXISTS (\S+) ON \S+$")
+CREATE_TRIGGER_NAME = re.compile(r"\bCREATE (?:CONSTRAINT )?TRIGGER (\S+)", re.IGNORECASE)
+CODE_BODY = re.compile(r"^(?:DO\b|CREATE (?:OR REPLACE )?(?:FUNCTION|PROCEDURE)\b)")
+CREATE_TABLE = re.compile(r"^CREATE (?:GLOBAL |LOCAL )?(?:TEMP |TEMPORARY |UNLOGGED )?TABLE (?:IF NOT EXISTS )?([\w.]+)")
+UNIQUE_INDEX = re.compile(r"^CREATE UNIQUE INDEX (?:CONCURRENTLY )?(?:IF NOT EXISTS )?\S+ ON (?:ONLY )?([\w.]+)")
+TRIGGER = re.compile(r"^CREATE (?:CONSTRAINT )?TRIGGER \S+ .*?\bON ([\w.]+)")
 ALTER_TABLE = re.compile(r"^ALTER TABLE (?:IF EXISTS )?(?:ONLY )?([\w.]+) (.*)$")
 ADD_COLUMN = re.compile(r"^ADD (?:COLUMN )?(?:IF NOT EXISTS )?(\w+) (.*)$")
 SET_NOT_NULL = re.compile(r"^ALTER (?:COLUMN )?(\w+) SET NOT NULL$")
 COLUMN_EXTRAS = re.compile(r"\b(?:CHECK|UNIQUE|PRIMARY|REFERENCES|GENERATED|EXCLUDE)\b")
 CONSTRAINT_ADD = re.compile(r"^ADD (?:CONSTRAINT|PRIMARY|UNIQUE|CHECK|FOREIGN|EXCLUDE)\b")
+SERIAL_TYPE = re.compile(r"^(?:SMALL|BIG)?SERIAL\b")
 SAFE_DEFAULT = re.compile(
-    r"^(?:'S'|[-+]?\d+(?:\.\d+)?|TRUE|FALSE|NULL|NOW\(\)|CURRENT_TIMESTAMP|GEN_RANDOM_UUID\(\))"
+    r"^(?:'S'|[-+]?\d+(?:\.\d+)?|TRUE|FALSE|NULL|NOW\(\)|CURRENT_TIMESTAMP)"
     r"(?:::\w+(?: \w+)?(?:\(\d+(?:,\d+)?\))?(?:\[\])?)?$"
 )
+NULL_DEFAULT = re.compile(r"^NULL\b")
+
+Statement = namedtuple("Statement", "start end text body")
+Mark = namedtuple("Mark", "kind reason")
 
 
 def scan(sql):
     """Split sql into statements with comments, strings, quoted names and $$ bodies neutralised.
 
-    Returns (statements, markers, names): statements is a list of (start_line, text), markers maps
-    a line number to the contract-step reason written there, names maps the qidN placeholders
-    standing in for quoted identifiers to their lowercased text.
+    Returns (statements, markers, names): statements carry their first and last line, the text
+    (literals replaced by 'S') and the dollar-quoted bodies kept apart; markers maps the line of a marker comment to a Mark; names maps the qidN placeholders standing in for quoted identifiers to their text.
     """
     statements, markers, names = [], {}, {}
-    out, line, start, i, size = [], 1, None, 0, len(sql)
+    state = {"out": [], "bodies": [], "line": 1, "start": None}
+    i, size = 0, len(sql)
 
     def emit(text):
-        nonlocal start
-        if start is None and text.strip():
-            start = line
-        out.append(text)
+        if text.strip() and state["start"] is None:
+            state["start"] = state["line"]
+        state["out"].append(text)
+
+    def newline(count=1):
+        state["line"] += count
+
+    def finish():
+        text = " ".join("".join(state["out"]).split())
+        if text:
+            statements.append((state["start"], state["line"], text, " ".join(state["bodies"])))
+        state.update(out=[], bodies=[], start=None)
 
     while i < size:
         char = sql[i]
@@ -63,7 +108,7 @@ def scan(sql):
             end = size if end < 0 else end
             found = MARKER.search(sql[i:end])
             if found:
-                markers[line] = found.group(1).strip()
+                markers[state["line"]] = Mark(found.group(1).lower(), found.group(2).strip())
             i = end
         elif sql.startswith("/*", i):
             depth, i = 1, i + 2
@@ -73,17 +118,19 @@ def scan(sql):
                 elif sql.startswith("*/", i):
                     depth, i = depth - 1, i + 2
                 else:
-                    line += sql[i] == "\n"
+                    if sql[i] == "\n":
+                        newline()
                     i += 1
-            out.append(" ")
+            state["out"].append(" ")
         elif char == "'":
             escaped = i > 0 and sql[i - 1] in "eE" and (i < 2 or not re.match(r"\w", sql[i - 2]))
-            if escaped and out and out[-1].endswith(("e", "E")):
-                out[-1] = out[-1][:-1]
+            if escaped and state["out"] and state["out"][-1].endswith(("e", "E")):
+                state["out"][-1] = state["out"][-1][:-1]
             i += 1
             while i < size:
                 if escaped and sql[i] == "\\":
-                    line += sql[i + 1 : i + 2] == "\n"
+                    if sql[i + 1 : i + 2] == "\n":
+                        newline()
                     i += 2
                 elif sql.startswith("''", i):
                     i += 2
@@ -91,7 +138,8 @@ def scan(sql):
                     i += 1
                     break
                 else:
-                    line += sql[i] == "\n"
+                    if sql[i] == "\n":
+                        newline()
                     i += 1
             emit("'S'")
         elif char == '"':
@@ -105,31 +153,34 @@ def scan(sql):
                     i += 1
                     break
                 else:
-                    line += sql[i] == "\n"
+                    if sql[i] == "\n":
+                        newline()
                     name.append(sql[i])
                     i += 1
             token = "qid%d" % len(names)
             names[token] = "".join(name).lower()
             emit(token)
         elif char == "$" and (tag := re.match(r"\$(?:[A-Za-z_]\w*)?\$", sql[i:])) and (i == 0 or not re.match(r"\w", sql[i - 1])):
-            close = sql.find(tag.group(0), i + len(tag.group(0)))
-            close = size if close < 0 else close + len(tag.group(0))
-            line += sql.count("\n", i, close)
-            i = close
+            opener = tag.group(0)
+            close = sql.find(opener, i + len(opener))
+            body_end = size if close < 0 else close
+            state["bodies"].append(sql[i + len(opener) : body_end])
+            end = size if close < 0 else close + len(opener)
+            count = sql.count("\n", i, end)
+            if count:
+                newline(count)
+            i = end
             emit("'S'")
         elif char == ";":
-            text = " ".join("".join(out).split())
-            if text:
-                statements.append((start, text))
-            out, start, i = [], None, i + 1
+            finish()
+            i += 1
         else:
-            line += char == "\n"
+            if char == "\n":
+                newline()
             emit(char)
             i += 1
-    text = " ".join("".join(out).split())
-    if text:
-        statements.append((start, text))
-    return statements, markers, names
+    finish()
+    return [Statement(*parts) for parts in statements], markers, names
 
 
 def split_top_level(text, separator):
@@ -147,45 +198,101 @@ def split_top_level(text, separator):
 
 
 def resolve(name, names):
-    return ".".join(names.get(part.lower(), part) for part in name.split(".")).lower()
+    joined = ".".join(names.get(part.lower(), part) for part in name.split(".")).lower()
+    return joined.removeprefix("public.")
 
 
-def safe_add_column(definition):
+def worst(*verdicts):
+    """The strictest of several (kind, why) verdicts; None is safe."""
+    for kind in (FORBIDDEN, CONTRACT, OLD):
+        for verdict in verdicts:
+            if verdict and verdict[0] == kind:
+                return verdict
+    return None
+
+
+def add_column_verdict(definition):
+    """Returns (verdict, has_safe_default) for the part of ADD COLUMN after the name."""
+    if SERIAL_TYPE.match(definition):
+        return (OLD, "a serial column " + REWRITE), False
     if COLUMN_EXTRAS.search(definition):
-        return False
+        return (CONTRACT, "a constraint on the new column can refuse writes the old release makes"), False
+    default = re.search(r"\bDEFAULT (.+?)(?= NOT NULL\b| NULL\b|$)", definition)
+    expression = default.group(1).strip() if default else None
     not_null = re.search(r"\bNOT NULL\b", definition) is not None
-    found = re.search(r"\bDEFAULT (.+?)(?= NOT NULL\b| NULL\b|$)", definition)
-    if found and not SAFE_DEFAULT.match(found.group(1).strip()):
-        return False
-    if not not_null:
-        return True
-    return bool(found) and found.group(1).strip() != "NULL"
+    if expression and not SAFE_DEFAULT.match(expression):
+        return (OLD, "a default other than a literal, now() or CURRENT_TIMESTAMP " + REWRITE), False
+    has_default = expression is not None and not NULL_DEFAULT.match(expression)
+    if not_null and not has_default:
+        return (CONTRACT, "a NOT NULL column without a default breaks the old release's inserts"), False
+    return None, has_default
 
 
-def safe_alter_table(statement, names, added):
+def alter_table_verdict(statement, names, added):
     head = ALTER_TABLE.match(statement)
     if not head:
-        return False
+        return CONTRACT, "an ALTER TABLE that is not an added column"
     table = resolve(head.group(1), names)
+    verdicts = []
     for action in split_top_level(head.group(2), ","):
         column = ADD_COLUMN.match(action)
         if column and not CONSTRAINT_ADD.match(action):
-            added.add((table, resolve(column.group(1), names)))
-            if not safe_add_column(column.group(2)):
-                return False
+            verdict, has_default = add_column_verdict(column.group(2))
+            added[(table, resolve(column.group(1), names))] = has_default
+            verdicts.append(verdict)
             continue
         not_null = SET_NOT_NULL.match(action)
-        if not_null and (table, resolve(not_null.group(1), names)) in added:
+        if not_null and added.get((table, resolve(not_null.group(1), names))):
             continue
-        return False
-    return True
+        verdicts.append((CONTRACT, "this ALTER TABLE action breaks, renames or constrains what the old release uses"))
+    return worst(*verdicts)
 
 
-def is_safe(statement, names, added):
-    upper = statement.upper()
-    if upper.startswith("ALTER TABLE"):
-        return safe_alter_table(upper, names, added)
-    return SAFE_STATEMENT.match(upper) is not None
+def same_file_table(pattern, text, names, new_tables):
+    found = pattern.match(text)
+    return bool(found) and resolve(found.group(1), names) in new_tables
+
+
+def code_body_verdict(statement):
+    """A DO block or function body that drops, renames, deletes or truncates, except dropping a
+    trigger the same body creates again (an idempotent re-create)."""
+    body = statement.body
+    if CREATE_TRIGGER_NAME.search(body):
+        body = DROP_TRIGGER.sub(" ", body)
+    if DESTRUCTIVE_BODY.search(body):
+        return CONTRACT, "the body drops, renames, deletes or truncates"
+    return None
+
+
+def classify(statement, names, added, new_tables, recreated):
+    """None if the statement is safe on its own, else (kind, why)."""
+    text = statement.text.upper()
+    if "SCHEMA_COMPAT" in text or "SCHEMA_COMPAT" in statement.body.upper():
+        if FLOOR_FORM.match(text):
+            return CONTRACT, "raises the compatibility floor"
+        if text.startswith("CREATE TABLE"):
+            return None
+        return FORBIDDEN, "schema_compat is written only by the exact INSERT ... GREATEST(...) form (OPERATOR.md 7.1)"
+    created = CREATE_TABLE.match(text)
+    if created:
+        new_tables.add(resolve(created.group(1), names))
+        return None
+    if text.startswith("ALTER TABLE"):
+        return alter_table_verdict(text, names, added)
+    if CODE_BODY.match(text):
+        verdict = code_body_verdict(statement)
+        if verdict:
+            return verdict
+    dropped = DROP_TRIGGER_STATEMENT.match(text)
+    if dropped and resolve(dropped.group(1), names) in recreated:
+        return OLD, "drops a trigger this file creates again"
+    if same_file_table(UNIQUE_INDEX, text, names, new_tables) or same_file_table(TRIGGER, text, names, new_tables):
+        return None
+    if SAFE_STATEMENT.match(text):
+        return None
+    if ADDITIVE_STATEMENT.match(text):
+        return OLD, "an addition the old release must be able to live with"
+    return CONTRACT, "a statement the old release may not run against"
 
 
 def file_version(path):
@@ -193,24 +300,52 @@ def file_version(path):
     return int(found.group(1)) if found else None
 
 
+def covering_mark(statement, markers, previous_end):
+    mark = markers.get(statement.start - 1)
+    if mark is None or statement.start - 1 <= previous_end:
+        return None
+    return mark if len(mark.reason) >= MIN_REASON else None
+
+
+def statement_problem(path, statement, verdict, mark):
+    where = "%s:%d" % (path, statement.start)
+    shown = statement.text[:100]
+    if verdict[0] == FORBIDDEN:
+        return "%s: %s: %s" % (where, verdict[1], shown)
+    if mark is None:
+        return "%s: %s; put '-- %s: <reason, %d+ characters>' on the line before this statement: %s" % (
+            where, verdict[1], "contract-step" if verdict[0] == CONTRACT else "old-binary-safe", MIN_REASON, shown)
+    if verdict[0] == CONTRACT and mark.kind != "contract-step":
+        return "%s: %s; old-binary-safe is not enough, this needs contract-step: %s" % (where, verdict[1], shown)
+    return None
+
+
 def file_problems(path):
     with open(path, encoding="utf-8") as handle:
         statements, markers, names = scan(handle.read())
-    version, added, found, contract = file_version(path), set(), [], False
-    floors = []
-    for start, statement in statements:
-        if is_safe(statement, names, added):
+    version, added, new_tables = file_version(path), {}, set()
+    recreated = {resolve(m.group(1), names) for st in statements for m in CREATE_TRIGGER_NAME.finditer(st.text)}
+    found, contract, floors, previous_end = [], False, [], 0
+    for statement in statements:
+        verdict = classify(statement, names, added, new_tables, recreated)
+        mark = covering_mark(statement, markers, previous_end)
+        previous_end = statement.end
+        if verdict is None:
             continue
-        reason = markers.get(start - 1, "")
-        if len(reason) < MIN_REASON:
-            found.append("%s:%d: needs '-- contract-step: <reason, %d+ characters>' on the line before: %s" % (path, start, MIN_REASON, statement[:100]))
+        problem = statement_problem(path, statement, verdict, mark)
+        if problem:
+            found.append(problem)
             continue
-        contract = True
-        floor = FLOOR_INSERT.match(statement.upper())
+        if mark.kind == "contract-step":
+            contract = True
+        floor = FLOOR_FORM.match(statement.text.upper())
         if floor:
             floors.append(int(floor.group(1)))
-    if contract and (version is None or version not in floors):
-        found.append("%s: a contract step must raise the compatibility floor to this migration's own version: INSERT INTO schema_compat (min_binary_migration) VALUES (%s) ..." % (path, version))
+    in_range = [n for n in floors if version is not None and 1 <= n <= version]
+    if contract and not in_range:
+        found.append("%s: a contract step must raise the compatibility floor to a number from 1 to this migration's own version (%s) with the INSERT ... GREATEST(...) form" % (path, version))
+    if len(in_range) != len(floors):
+        found.append("%s: the compatibility floor must be a number from 1 to this migration's own version (%s)" % (path, version))
     return found
 
 

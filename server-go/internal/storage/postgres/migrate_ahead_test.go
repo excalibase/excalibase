@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"errors"
+	"log"
+	"os"
 	"strings"
 	"testing"
 )
@@ -129,5 +131,50 @@ func TestApplyMigrationsStillRefusesTheFloorAfterARecheck(t *testing.T) {
 	runner := &fakeRunner{versions: []uint{119, 125}, upErr: errors.New("boom")}
 	if err := applyMigrations(runner, 120, floorOf(124)); err == nil {
 		t.Fatal("the floor applies on the recheck path too")
+	}
+}
+
+func captureLog(t *testing.T) *strings.Builder {
+	t.Helper()
+	var out strings.Builder
+	log.SetOutput(&out)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	return &out
+}
+
+func TestApplyMigrationsWarnsOnlyAfterTheFloorAllowsIt(t *testing.T) {
+	out := captureLog(t)
+	if err := applyMigrations(&fakeRunner{versions: []uint{125}}, 120, floorOf(124)); err == nil {
+		t.Fatal("below the floor must refuse")
+	}
+	if strings.Contains(out.String(), "starting without migrating") {
+		t.Fatalf("a refused start must not say it is starting: %q", out)
+	}
+	if err := applyMigrations(&fakeRunner{versions: []uint{125}}, 120, floorOf(120)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "starting without migrating") || !strings.Contains(out.String(), "125") {
+		t.Fatalf("an accepted newer schema must be logged with its version: %q", out)
+	}
+}
+
+func TestApplyMigrationsWarnsOnTheRecheckPathToo(t *testing.T) {
+	out := captureLog(t)
+	runner := &fakeRunner{versions: []uint{119, 125}, upErr: errors.New("boom")}
+	if err := applyMigrations(runner, 120, floorOf(0)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "starting without migrating") {
+		t.Fatalf("recheck path must log: %q", out)
+	}
+}
+
+func TestApplyMigrationsIsQuietWhenNotAhead(t *testing.T) {
+	out := captureLog(t)
+	if err := applyMigrations(&fakeRunner{versions: []uint{118}}, 120, floorOf(0)); err != nil {
+		t.Fatal(err)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("nothing to say: %q", out)
 	}
 }

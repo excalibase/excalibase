@@ -1447,29 +1447,39 @@ the new schema. So a migration may only use shapes the release before it can run
 **Allowed on their own** (CI checks this list, not a list of forbidden things):
 
 - `CREATE TABLE`, non-unique `CREATE INDEX` (also `CONCURRENTLY`), `CREATE SEQUENCE`, `COMMENT ON`,
-  `GRANT`, `CREATE SCHEMA|EXTENSION IF NOT EXISTS`.
-- `ALTER TABLE ... ADD COLUMN` that is nullable, or has a constant default (a literal, `now()`,
-  `gen_random_uuid()`), and carries no `CHECK`, `UNIQUE`, `REFERENCES` or `GENERATED`.
-- `SET NOT NULL` on a column added in the same file.
+  `GRANT`, `CREATE SCHEMA|EXTENSION IF NOT EXISTS`, a new `CREATE FUNCTION`.
+- A unique index or a trigger on a table created in the same file.
+- `ALTER TABLE ... ADD COLUMN` that is nullable, or has a literal, `now()` or `CURRENT_TIMESTAMP`
+  default, and carries no `CHECK`, `UNIQUE`, `REFERENCES` or `GENERATED`.
+- `SET NOT NULL` on a column added in the same file with such a default.
 
-**Everything else is a contract step**: every `DROP` (including `DROP DEFAULT`, `DROP NOT NULL`,
-`DROP CONSTRAINT`, `DROP INDEX`), every `RENAME`, `ALTER COLUMN ... TYPE`, `SET NOT NULL` on an
-older column, `ADD CONSTRAINT`, a unique index, `SET SCHEMA`, triggers, functions, `DO` blocks,
-and any `UPDATE`, `DELETE` or `TRUNCATE`. A contract step is shipped one release after the code
-stopped depending on the old shape (expand in release N, contract in N+1), and has two parts:
+**`-- old-binary-safe: <reason>`** goes on its own line directly before ONE statement that only
+adds, but needs a person to look: a backfill `UPDATE` or `INSERT`, `CREATE OR REPLACE FUNCTION`, a
+trigger, a unique index on an existing table, a `DO` block, `DROP TRIGGER IF EXISTS` for a trigger
+the same file creates again, and an `ADD COLUMN` whose default rewrites the table (`serial`,
+`nextval()`, `gen_random_uuid()`, any expression). That last one takes an `ACCESS EXCLUSIVE` lock
+for the whole rewrite: a lock and downtime, not a compatibility problem. It needs no floor raise.
+A `DO` block or function whose body drops, renames, deletes or truncates is not this kind.
+
+**`-- contract-step: <reason>`** goes the same way before anything the old release cannot run
+against: every other `DROP`, every `RENAME`, `ALTER COLUMN ... TYPE`, `SET NOT NULL` on an older
+column, `ADD CONSTRAINT`, `DELETE`, `TRUNCATE`. Ship it one release after the code stopped
+depending on the old shape (expand in release N, contract in N+1). The file must raise the
+compatibility floor, `schema_compat.min_binary_migration`, to a number from 1 up to its own
+(its own is the usual choice), in exactly this form, and nothing else may write `schema_compat`:
 
 ```sql
 -- contract-step: nothing has read legacy_token since 1.8.0
 ALTER TABLE users DROP COLUMN legacy_token;
 -- contract-step: raise the floor, an older release cannot run without legacy_token
 INSERT INTO schema_compat (min_binary_migration) VALUES (130)
-  ON CONFLICT (id) DO UPDATE SET min_binary_migration = EXCLUDED.min_binary_migration;
+  ON CONFLICT (id) DO UPDATE SET min_binary_migration =
+  GREATEST(schema_compat.min_binary_migration, EXCLUDED.min_binary_migration);
 ```
 
-- The `-- contract-step: <reason, 10+ characters>` line goes directly before each such statement.
-- The file raises the compatibility floor (`schema_compat.min_binary_migration`) to its own
-  number (130 above). A release whose newest migration is below the floor refuses to start and
-  names both numbers, instead of failing on the missing column.
+A reason is at least 10 characters. A marker covers the one statement right after it. A release
+whose newest migration is below the floor refuses to start and names both numbers, instead of
+failing on the missing column.
 
 **Backfills are not migrations.** A one-off `UPDATE` in a migration runs once, with the old
 release still serving, and an old release that writes afterwards undoes it. Write a backfill as an
@@ -1479,11 +1489,12 @@ idempotent boot step that finds the rows still to do and is safe on every start,
 CI (`tests/migration-compat-test.sh`, job "Migration numbers") fails a pull request whose added,
 changed or renamed migration breaks these rules.
 
-**Rolling back.** A release that finds the database ahead of its own migrations logs
-`schema is at migration N, newer than this binary's M` and starts without migrating, unless the
-floor is above what it knows. A dirty schema (a migration that failed half way) still stops the
-start. Rollback works only to a release that contains this code (the release that ships
-this change, and the release/1.7 backport); an older release stops with `no migration found for version N`.
+**Rolling back.** A release that finds the database ahead of its own migrations starts without
+migrating, unless the floor is above what it knows, and then logs
+`schema is at migration N, newer than this binary's M`. A dirty schema (a migration that failed
+half way) still stops the start. Rollback works only to a release that contains this code (the
+release that ships this change, and the release/1.7 backport); an older release stops with
+`no migration found for version N`.
 
 ## 8. Common incidents
 

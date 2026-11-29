@@ -59,7 +59,7 @@ func refuseBelowFloor(latest, floor uint) error {
 // applyMigrations brings the schema up to this binary, or accepts one that is
 // already newer (a rollback) as long as the compatibility floor allows it.
 func applyMigrations(m migrationRunner, latest uint, floor func() (uint, error)) error {
-	ahead, err := schemaAhead(m, latest)
+	current, ahead, err := schemaAhead(m, latest)
 	if err != nil {
 		return err
 	}
@@ -70,7 +70,7 @@ func applyMigrations(m migrationRunner, latest uint, floor func() (uint, error))
 		}
 		// A newer release can migrate between the check and Up (a pod
 		// restarting during a rolling deploy); look again before failing.
-		ahead, err = schemaAhead(m, latest)
+		current, ahead, err = schemaAhead(m, latest)
 		if err != nil || !ahead {
 			return fmt.Errorf("migration up: %w", upErr)
 		}
@@ -79,25 +79,26 @@ func applyMigrations(m migrationRunner, latest uint, floor func() (uint, error))
 	if err != nil {
 		return fmt.Errorf("read compatibility floor: %w", err)
 	}
-	return refuseBelowFloor(latest, required)
-}
-
-// schemaAhead reports, and logs, a schema newer than this binary: a rollback
-// runs the older binary on it. Migrations only expand until a contract step
-// raises the floor (OPERATOR.md 7.1), so the older binary works on it as is.
-func schemaAhead(m migrationRunner, latest uint) (bool, error) {
-	current, dirty, err := m.Version()
-	if errors.Is(err, migrate.ErrNilVersion) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("migration version: %w", err)
-	}
-	if !schemaAheadOfBinary(current, dirty, latest) {
-		return false, nil
+	if err := refuseBelowFloor(latest, required); err != nil {
+		return err
 	}
 	log.Printf("WARN: schema is at migration %d, newer than this binary's %d; starting without migrating (rolled back?)", current, latest)
-	return true, nil
+	return nil
+}
+
+// schemaAhead reports a schema newer than this binary, and its version: a
+// rollback runs the older binary on it. Migrations only expand until a
+// contract step raises the floor (OPERATOR.md 7.1), so the older binary works
+// on it as is.
+func schemaAhead(m migrationRunner, latest uint) (uint, bool, error) {
+	current, dirty, err := m.Version()
+	if errors.Is(err, migrate.ErrNilVersion) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("migration version: %w", err)
+	}
+	return current, schemaAheadOfBinary(current, dirty, latest), nil
 }
 
 // compatFloor reads the oldest migration a binary may know. A database from
