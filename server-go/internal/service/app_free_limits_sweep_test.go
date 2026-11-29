@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -11,6 +13,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // switchPlan is an organisation whose plan the test changes.
@@ -351,4 +354,186 @@ func TestAPlanChangeIsSweptByTheLeaderAtItsNextTick(t *testing.T) {
 		bps, _ := appliedLimits(kube, app)
 		return bps == 0
 	})
+}
+
+// claimThen runs a step just before the lease is granted, as another replica's deploy would.
+type claimThen struct {
+	inner ProjectOperationClaimer
+	step  func()
+}
+
+func (c claimThen) Claim(ctx context.Context, key string, op ProjectOperation) (func(), bool, error) {
+	if c.step != nil {
+		c.step()
+	}
+	return c.inner.Claim(ctx, key, op)
+}
+
+// A deploy that starts between the check and the lease is not superseded, and nothing panics on it.
+func TestADeployStartedBeforeTheLeaseIsTakenIsLeftAlone(t *testing.T) {
+	svc, plan, kube, app := runningOn(t, domain.Free, true)
+	svc.claimer = claimThen{inner: svc.claimer, step: func() {
+		seedUnfinishedDeploy(t, svc.deploys.(*fakeDeployStore), app, apphost.DeployStatusPending)
+	}}
+	plan.set(domain.Standard)
+	svc.EnforceFreeLimits(context.Background())
+	if got := kubeCallsWith(kube, "ApplyAppLimits:"); got != 0 {
+		t.Errorf("the limits were applied over a deploy that had started: %d", got)
+	}
+}
+
+func TestAnAppHeldByAnotherOperationIsSkippedUntilTheNextPass(t *testing.T) {
+	svc, plan, kube, app := runningOn(t, domain.Free, true)
+	release, err := svc.holdApp(context.Background(), app.ProjectID, app.ID, OperationDeploy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan.set(domain.Standard)
+	svc.EnforceFreeLimits(context.Background())
+	if got := kubeCallsWith(kube, "ApplyAppLimits:"); got != 0 {
+		t.Fatalf("applied while another operation held the app: %d", got)
+	}
+	release()
+	svc.EnforceFreeLimits(context.Background())
+	if bps, _ := appliedLimits(kube, app); bps != 0 {
+		t.Errorf("the next pass must apply it: %d", bps)
+	}
+}
+
+func TestAFailedChangeIsLeftForTheNextPass(t *testing.T) {
+	svc, plan, kube, app := runningOn(t, domain.Free, true)
+	kube.ApplyAppLimitsErr = errors.New("api down")
+	plan.set(domain.Standard)
+	svc.EnforceFreeLimits(context.Background())
+	if bps, _ := appliedLimits(kube, app); bps != 1_000_000 {
+		t.Fatalf("a failed change must not look applied: %d", bps)
+	}
+	kube.ApplyAppLimitsErr = nil
+	svc.EnforceFreeLimits(context.Background())
+	if bps, _ := appliedLimits(kube, app); bps != 0 {
+		t.Errorf("the retry must apply: %d", bps)
+	}
+}
+
+// A rollout that did not settle still counts as a change made, so the next app is given time.
+func TestARolloutThatDoesNotSettleStillPausesTheSweep(t *testing.T) {
+	svc, plan, kube, first := runningOn(t, domain.Free, true)
+	secondApp(t, svc, first)
+	svc.limitPause = 50 * time.Millisecond
+	var starts []time.Time
+	kube.AppRolloutFunc = func(_ context.Context, _, _, deployID string, _ time.Duration) error {
+		if deployID != "" {
+			return nil
+		}
+		starts = append(starts, time.Now())
+		return fmt.Errorf("%w: pods not ready", k8s.ErrAppRollout)
+	}
+	plan.set(domain.Standard)
+	svc.EnforceFreeLimits(context.Background())
+	if len(starts) != 2 || starts[1].Sub(starts[0]) < svc.limitPause {
+		t.Errorf("the next app must wait the pause after a rollout that failed: %v", starts)
+	}
+}
+
+func TestACustomDomainFollowsAChangedApp(t *testing.T) {
+	svc, plan, _, app := runningOn(t, domain.Free, true)
+	var synced []string
+	svc.SetDomainSync(func(_ context.Context, _ string, served *apphost.App) error {
+		synced = append(synced, served.ID)
+		return errors.New("one domain failed") // logged, never fails the change
+	})
+	plan.set(domain.Standard)
+	svc.EnforceFreeLimits(context.Background())
+	if len(synced) != 1 || synced[0] != app.ID {
+		t.Errorf("domains synced for %v", synced)
+	}
+}
+
+func TestAnInternalAppIsNotChangedForAWebSocketRuleItDoesNotHave(t *testing.T) {
+	svc, plan, kube, app := runningOn(t, domain.Free, true)
+	stored, _ := svc.apps.Get(app.ProjectID, app.ID)
+	stored.Internal = true
+	setStoredApp(svc, stored)
+	kube.AppWorkloads[testDeployNamespace+"/"+k8s.AppObjectName(app.Name)].Limits.DenyWebSocket = false
+	plan.set(domain.Free) // same plan: only the WebSocket rule differs, and an internal app has none
+	svc.EnforceFreeLimits(context.Background())
+	if got := kubeCallsWith(kube, "ApplyAppLimits:"); got != 0 {
+		t.Errorf("applied %d times for a rule the app cannot have", got)
+	}
+}
+
+type failingPlan struct{}
+
+func (failingPlan) ProjectPlanTier(context.Context, string) (domain.TierType, error) {
+	return "", errors.New("plan store down")
+}
+
+func TestAPlanThatCannotBeReadChangesNothing(t *testing.T) {
+	svc, _, kube, _ := runningOn(t, domain.Free, true)
+	svc.SetPlanTiers(failingPlan{})
+	svc.EnforceFreeLimits(context.Background())
+	if got := kubeCallsWith(kube, "ApplyAppLimits:"); got != 0 {
+		t.Errorf("applied %d times with no plan to go by", got)
+	}
+}
+
+func TestASweepWithNoLimitsConfiguredDoesNothing(t *testing.T) {
+	svc, _, kube, _ := runningOn(t, domain.Free, true)
+	svc.SetFreeLimits(nil)
+	svc.EnforceFreeLimits(context.Background())
+	if got := kubeCallsWith(kube, "ApplyAppLimits:"); got != 0 {
+		t.Errorf("applied %d times", got)
+	}
+}
+
+type brokenLeader struct{}
+
+func (brokenLeader) IsLeader(context.Context) (bool, error) {
+	return false, errors.New("lock store down")
+}
+
+func TestALeadershipCheckThatFailsSweepsNothing(t *testing.T) {
+	svc, plan, kube, _ := runningOn(t, domain.Free, true)
+	svc.rolloutsResumed.Store(true)
+	plan.set(domain.Standard)
+	svc.limitSweepIfLeader(context.Background(), brokenLeader{})
+	if got := kubeCallsWith(kube, "ApplyAppLimits:"); got != 0 {
+		t.Errorf("applied %d times without leadership", got)
+	}
+}
+
+type unlistableInstances struct{ storage.InstanceStore }
+
+func (unlistableInstances) FindAll() ([]*domain.DatabaseInstance, error) {
+	return nil, errors.New("platform db down")
+}
+
+type failingAppList struct{ apphost.Store }
+
+func (failingAppList) List(string) ([]*apphost.App, error) {
+	return nil, errors.New("platform db down")
+}
+
+func TestASweepThatCannotListProjectsOrAppsChangesNothing(t *testing.T) {
+	svc, plan, kube, _ := runningOn(t, domain.Free, true)
+	plan.set(domain.Standard)
+	realInstances, realApps := svc.instances, svc.apps
+	svc.instances = unlistableInstances{realInstances}
+	svc.EnforceFreeLimits(context.Background())
+	svc.instances, svc.apps = realInstances, failingAppList{realApps}
+	svc.EnforceFreeLimits(context.Background())
+	if got := kubeCallsWith(kube, "ApplyAppLimits:"); got != 0 {
+		t.Errorf("applied %d times with nothing listed", got)
+	}
+}
+
+func TestASweepStopsWhenItsContextEnds(t *testing.T) {
+	svc, plan, kube, _ := runningOn(t, domain.Free, true)
+	plan.set(domain.Standard)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	svc.EnforceFreeLimits(ctx)
+	if got := kubeCallsWith(kube, "ApplyAppLimits:"); got != 0 {
+		t.Errorf("applied %d times after the sweep was stopped", got)
+	}
 }

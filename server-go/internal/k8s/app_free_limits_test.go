@@ -9,6 +9,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -338,5 +340,35 @@ func TestApplyAppLimitsPatchesTheLiveWorkloadInPlace(t *testing.T) {
 	}
 	if got := appServiceNow(t, c, app).Annotations[snippetKey]; !strings.Contains(got, "bwlim-out") {
 		t.Errorf("the Service must carry the edge cap again: %q", got)
+	}
+}
+
+func TestApplyAppLimitsFailsWhenTheAppHasNoDeployment(t *testing.T) {
+	c, _ := newLifecycleFakeClient()
+	if err := c.ApplyAppLimits(context.Background(), testNamespace, minimalApp(), config.PlanLimits{}, wildcardRoute()); err == nil {
+		t.Error("an app that was never deployed has nothing to patch")
+	}
+}
+
+// With the pods already at the cap the Deployment is not touched, so nothing rolls.
+func TestApplyAppLimitsDoesNotRollPodsAlreadyAtTheCap(t *testing.T) {
+	c, clientset := newLifecycleFakeClient()
+	app := minimalApp()
+	limits := config.PlanLimits{EgressBitsPerSecond: 8_000_000}
+	opts := testRenderOptions
+	opts.Route, opts.Limits = wildcardRoute(), limits
+	if err := c.ApplyAppWorkload(context.Background(), testNamespace, renderWithOptions(t, app, opts)); err != nil {
+		t.Fatal(err)
+	}
+	updates := 0
+	clientset.PrependReactor("update", "deployments", func(k8stesting.Action) (bool, runtime.Object, error) {
+		updates++
+		return false, nil, nil
+	})
+	if err := c.ApplyAppLimits(context.Background(), testNamespace, app, limits, wildcardRoute()); err != nil {
+		t.Fatal(err)
+	}
+	if updates != 0 {
+		t.Errorf("the Deployment was updated %d times though the cap matched", updates)
 	}
 }

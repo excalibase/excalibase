@@ -28,6 +28,13 @@ func (r *Runtime) AppliedLimits(ctx context.Context, namespace string, app *apph
 		return config.PlanLimits{}, false, nil
 	}
 	limits := config.PlanLimits{EgressBitsPerSecond: egressBitsOf(list[0].Labels)}
+	for _, summary := range list[1:] {
+		if egressBitsOf(summary.Labels) != limits.EgressBitsPerSecond {
+			// Replicas under different caps (a change that stopped part way): no plan's cap equals this.
+			limits.EgressBitsPerSecond = mixedEgressCaps
+			break
+		}
+	}
 	record, err := r.loadRecord(project, app.ID)
 	if err != nil {
 		return config.PlanLimits{}, false, fmt.Errorf("read the app's route record: %w", err)
@@ -37,6 +44,9 @@ func (r *Runtime) AppliedLimits(ctx context.Context, namespace string, app *apph
 	}
 	return limits, true, nil
 }
+
+// mixedEgressCaps is what AppliedLimits reports for replicas that disagree, so the app is reconciled.
+const mixedEgressCaps = -1
 
 // appLimitsReadyTimeout bounds the wait for a container restarted under a new cap.
 const appLimitsReadyTimeout = 5 * time.Minute

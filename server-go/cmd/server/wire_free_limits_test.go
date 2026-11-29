@@ -8,6 +8,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/metrics"
 	"github.com/excalibase/provisioning-poc/internal/service"
 )
@@ -54,4 +55,15 @@ func TestTheLimitSweeperStartsOnlyWithTheFlagOn(t *testing.T) {
 	startFreeLimitSweeper(config.AppConfig{AppTmpPercent: 25, AppHostingEnabled: true}, nil, nil)()
 	apps := &service.AppDeployService{}
 	startFreeLimitSweeper(config.AppConfig{AppTmpPercent: 25, AppHostingEnabled: true}, nil, apps)()
+}
+
+func TestTheLimitSweeperRunsWithTheFlagOnAndStopsOnRequest(t *testing.T) {
+	cfg := config.AppConfig{AppTmpPercent: 25, AppHostingEnabled: true, DarkFeatures: []features.Feature{features.FreeLimits}}
+	stop := startFreeLimitSweeper(cfg, nil, service.NewAppDeployService(nil, nil, nil, nil, nil, k8s.AppRenderOptions{}))
+	stop()
+}
+
+func TestAppsAreWiredToTheirPlansLimits(t *testing.T) {
+	apps := service.NewAppDeployService(nil, nil, nil, nil, nil, k8s.AppRenderOptions{})
+	wireAppFreeLimits(config.AppConfig{AppTmpPercent: 25}, apps, nil, nil)
 }

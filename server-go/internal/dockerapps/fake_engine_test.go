@@ -748,3 +748,14 @@ func (f *fakeEngine) ownedVolumes() map[string]map[string]string {
 	}
 	return owned
 }
+
+// appContainers0 is every app container, for a test that changes one's state; the caller holds f.mu.
+func (f *fakeEngine) appContainers0() []*fakeContainer {
+	var out []*fakeContainer
+	for _, c := range f.containers {
+		if c.config.Labels[labelComponent] == componentApp {
+			out = append(out, c)
+		}
+	}
+	return out
+}
