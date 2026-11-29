@@ -112,6 +112,22 @@ export function diskStopReason(app: App, lastDeploy?: Deploy): string | undefine
 // before the broader "resolve" rules.
 const FAILURE_RULES: Array<[RegExp, string]> = [
   [
+    /pre-deploy command failed/,
+    'The pre-deploy command failed, so nothing was switched and the previous deploy keeps serving. Fix the command or what it needs, then deploy again.',
+  ],
+  [
+    /pre-deploy command timed out/,
+    'The pre-deploy command did not finish in time, so nothing was switched and the previous deploy keeps serving. Raise its time limit or make it faster.',
+  ],
+  [
+    /pre-deploy command could not run/,
+    'The pre-deploy command could not be started, so nothing was switched and the previous deploy keeps serving.',
+  ],
+  [
+    /pre-deploy command was interrupted/,
+    'The pre-deploy command was interrupted when the platform restarted, so nothing was switched. Deploy again.',
+  ],
+  [
     DISK_OVER_PLAN,
     "The container's disk holds more than the plan allows, so it was stopped. Free space on the disk or move the organization to a larger plan, then deploy again.",
   ],

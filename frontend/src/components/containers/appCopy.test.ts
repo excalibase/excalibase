@@ -48,6 +48,13 @@ describe('plainFailureReason', () => {
       'render app workload: "API_KEY" is a secret and no resolver was given',
       /cannot supply database or secret variables/i,
     ],
+    [
+      'the pre-deploy command failed (exit code 3): ERROR: boom',
+      /pre-deploy command failed.*nothing was switched/i,
+    ],
+    ['the pre-deploy command timed out after 5m0s', /pre-deploy command did not finish in time.*nothing was switched/i],
+    ['the pre-deploy command could not run: ErrImagePull: denied', /pre-deploy command could not be started/i],
+    ['the pre-deploy command was interrupted when the platform restarted; deploy again', /interrupted.*deploy again/i],
   ])('%s', (raw, expected) => {
     expect(plainFailureReason(raw)).toMatch(expected);
   });

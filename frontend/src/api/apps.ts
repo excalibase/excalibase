@@ -82,6 +82,11 @@ export interface App {
   healthCheckPath?: string;
   // Replace the image's CMD; $(NAME) is filled from the app's variables (EXC-526).
   args?: string[];
+  // Runs once in a one-off container of the new image before a deploy switches (EXC-907).
+  preDeployCommand?: string[];
+  // Seconds; absent is the default.
+  preDeployTimeoutSeconds?: number;
+  deployTimeoutSeconds?: number;
   replicas: number;
   disk?: AppDisk;
   tier: TierType;
@@ -139,6 +144,32 @@ export type DeployStatus = 'pending' | 'rolling' | 'succeeded' | 'failed' | 'sup
 // Where a deploy was asked for: Studio, the API (CI or a script), the image watcher, or a git build.
 export type DeploySource = 'studio' | 'api' | 'image-watcher' | 'git-build';
 
+export type PreDeployStatus = 'running' | 'succeeded' | 'failed' | 'timed-out';
+export type RollbackOutcome =
+  | 'previous-kept'
+  | 'restored'
+  | 'restore-failed'
+  | 'nothing-to-restore'
+  | 'nothing-switched';
+
+export interface PreDeployRun {
+  status: PreDeployStatus;
+  startedAt: string;
+  finishedAt?: string;
+  timeoutSeconds: number;
+  exitCode?: number;
+  output?: string;
+}
+
+// How a deploy went beyond its status (EXC-907): where it stopped, what the
+// pre-deploy command printed, the new copies' last log lines, and what became of the previous deploy.
+export interface DeployReport {
+  stage?: 'pre-deploy' | 'rollout';
+  preDeploy?: PreDeployRun;
+  logTail?: string;
+  rollback?: { outcome: RollbackOutcome; detail?: string };
+}
+
 export interface Deploy {
   id: string;
   appId: string;
@@ -154,6 +185,7 @@ export interface Deploy {
   redeployOf?: string;
   status: DeployStatus;
   failureReason?: string;
+  spec?: { report?: DeployReport };
   createdBy: string;
   createdAt: string;
   finishedAt?: string;
@@ -254,6 +286,24 @@ export const setAutoDeploy = async (
 ): Promise<App> =>
   (
     await api.patch<App>(`${appsBase(projectId)}/${appId}`, { autoDeploy }, {
+      headers: { 'If-Match': String(version) },
+    })
+  ).data;
+
+export interface DeployPolicy {
+  preDeployCommand: string[];
+  preDeployTimeoutSeconds: number;
+  deployTimeoutSeconds: number;
+}
+
+export const setDeployPolicy = async (
+  projectId: string,
+  appId: string,
+  version: number,
+  policy: DeployPolicy,
+): Promise<App> =>
+  (
+    await api.patch<App>(`${appsBase(projectId)}/${appId}`, policy, {
       headers: { 'If-Match': String(version) },
     })
   ).data;
@@ -438,6 +488,16 @@ export const useSetAutoDeploy = (projectId: string, appId: string) => {
   return useMutation({
     mutationFn: ({ version, autoDeploy }: { version: number; autoDeploy: boolean }) =>
       setAutoDeploy(projectId, appId, version, autoDeploy),
+    onSuccess: (app) => qc.setQueryData(appKey(projectId, appId), app),
+    onSettled: () => qc.invalidateQueries({ queryKey: appsKey(projectId) }),
+  });
+};
+
+export const useSetDeployPolicy = (projectId: string, appId: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ version, policy }: { version: number; policy: DeployPolicy }) =>
+      setDeployPolicy(projectId, appId, version, policy),
     onSuccess: (app) => qc.setQueryData(appKey(projectId, appId), app),
     onSettled: () => qc.invalidateQueries({ queryKey: appsKey(projectId) }),
   });

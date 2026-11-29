@@ -182,6 +182,19 @@ func (s *PostgresDeployStore) UpdateStatus(id, status, failureReason string, fin
 	return nil
 }
 
+// UpdateReport stores the report inside the deploy's spec document, beside what the deploy ran.
+func (s *PostgresDeployStore) UpdateReport(id string, report *DeployReport) error {
+	encoded, err := json.Marshal(report)
+	if err != nil {
+		return fmt.Errorf("marshal deploy report: %w", err)
+	}
+	if _, err := s.db.Exec(`UPDATE app_deploys SET spec = jsonb_set(spec, '{report}', $2::jsonb, true) WHERE id = $1`,
+		id, encoded); err != nil {
+		return fmt.Errorf("update deploy report: %w", err)
+	}
+	return nil
+}
+
 // Finish leaves the app's version alone: the status is observed state, not a
 // change to the record a developer's If-Match is checked against.
 func (s *PostgresDeployStore) Finish(id, status, failureReason string, finishedAt time.Time, appStatus string) error {

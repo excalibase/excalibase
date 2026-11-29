@@ -16,6 +16,13 @@ type AppRuntime interface {
 	ApplyAppWorkload(ctx context.Context, namespace string, workload *k8s.AppWorkload) error
 	WaitForAppRollout(ctx context.Context, namespace, name, deployID string, timeout time.Duration) error
 	AppAvailableReplicas(ctx context.Context, namespace, name string) (int32, error)
+	// RunPreDeploy runs the deploy's pre-deploy command in a one-off container of the new image, to its end or to timeout (EXC-907).
+	RunPreDeploy(ctx context.Context, namespace string, workload *k8s.AppWorkload, timeout time.Duration) (k8s.PreDeployResult, error)
+	// DeployLogTail is the end of the log of the copies a deploy started.
+	DeployLogTail(ctx context.Context, namespace, appID, name, deployID string, lines int) (string, error)
+	// RollBackAppWorkload discards a deploy that did not become healthy and makes restore, the previous
+	// deploy, run again, returning once it is ready; a nil restore only discards the failed copies.
+	RollBackAppWorkload(ctx context.Context, namespace, failedDeployID string, restore *k8s.AppWorkload, timeout time.Duration) error
 	PauseAppWorkload(ctx context.Context, namespace, appID string) error
 	ResumeAppWorkload(ctx context.Context, namespace, appID, appName string, tier domain.TierType, timeout time.Duration) error
 	PausedAppReplicas(ctx context.Context, namespace, appID, appName string) (int, error)

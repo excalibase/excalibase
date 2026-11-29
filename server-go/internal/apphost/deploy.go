@@ -54,21 +54,28 @@ type DeploySpec struct {
 	AppName string `json:"appName,omitempty"`
 	// Disk is the app's disk this deploy mounted, if it had one.
 	Disk *AppDisk `json:"disk,omitempty"`
+	// Report is how the deploy went: its pre-deploy command, why it did not become
+	// healthy, and what became of the previous deploy (EXC-907). Only UpdateReport writes it.
+	Report *DeployReport `json:"report,omitempty"`
 }
 
 // DeployConfig is the full app config a deploy froze and rolled out: literal
 // values as given, references and secrets as the pointers they are. It is
 // never sent to the API — it is what a redeploy rolls out again unchanged.
 type DeployConfig struct {
-	Image           string          `json:"image"`
-	Env             []EnvVar        `json:"env"`
-	Port            int             `json:"port"`
-	Internal        bool            `json:"internal,omitempty"`
-	InternalPorts   []InternalPort  `json:"internalPorts,omitempty"`
-	HealthCheckPath string          `json:"healthCheckPath,omitempty"`
-	Args            []string        `json:"args,omitempty"`
-	Replicas        int             `json:"replicas"`
-	Tier            domain.TierType `json:"tier"`
+	Image           string         `json:"image"`
+	Env             []EnvVar       `json:"env"`
+	Port            int            `json:"port"`
+	Internal        bool           `json:"internal,omitempty"`
+	InternalPorts   []InternalPort `json:"internalPorts,omitempty"`
+	HealthCheckPath string         `json:"healthCheckPath,omitempty"`
+	Args            []string       `json:"args,omitempty"`
+	// PreDeployCommand and the two timeouts are frozen with the deploy, so a redeploy of it runs the same way.
+	PreDeployCommand        []string        `json:"preDeployCommand,omitempty"`
+	PreDeployTimeoutSeconds int             `json:"preDeployTimeoutSeconds,omitempty"`
+	DeployTimeoutSeconds    int             `json:"deployTimeoutSeconds,omitempty"`
+	Replicas                int             `json:"replicas"`
+	Tier                    domain.TierType `json:"tier"`
 	// ImagePull is how the pinned image is pulled, decided when the digest was
 	// resolved (EXC-839): ImagePullPublic when an anonymous manifest request
 	// succeeded, ImagePullCredentialed when the pull needs the project's
@@ -99,6 +106,10 @@ func ConfigFromApp(app *App) DeployConfig {
 		Args:            cloneArgs(app.Args),
 		Replicas:        app.Replicas,
 		Tier:            app.Tier,
+
+		PreDeployCommand:        cloneArgs(app.PreDeployCommand),
+		PreDeployTimeoutSeconds: app.PreDeployTimeoutSeconds,
+		DeployTimeoutSeconds:    app.DeployTimeoutSeconds,
 	}
 }
 
@@ -118,6 +129,10 @@ func (c DeployConfig) ToApp(id, projectID, name string) *App {
 		Replicas:        c.Replicas,
 		Tier:            c.Tier,
 		Status:          StatusFor(c.Replicas),
+
+		PreDeployCommand:        cloneArgs(c.PreDeployCommand),
+		PreDeployTimeoutSeconds: c.PreDeployTimeoutSeconds,
+		DeployTimeoutSeconds:    c.DeployTimeoutSeconds,
 	}
 }
 

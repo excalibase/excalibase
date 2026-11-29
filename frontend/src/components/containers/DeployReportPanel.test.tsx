@@ -1,0 +1,111 @@
+import { describe, test, expect } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { DeployReportPanel } from './DeployReportPanel';
+import type { Deploy, DeployReport } from '../../api/apps';
+
+function deploy(status: Deploy['status'], report?: DeployReport): Deploy {
+  return {
+    id: 'd1',
+    appId: 'a1',
+    projectId: 'p1',
+    revision: 5,
+    image: 'ghcr.io/acme/web:2',
+    status,
+    createdBy: 'dev',
+    createdAt: '2026-11-29T10:00:00Z',
+    spec: report ? { report } : undefined,
+  };
+}
+
+describe('DeployReportPanel', () => {
+  test('shows nothing for a deploy with no report', () => {
+    const { container } = render(<DeployReportPanel deploy={deploy('succeeded')} />);
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  test('says the pre-deploy command is running while the deploy waits on it', () => {
+    render(
+      <DeployReportPanel
+        deploy={deploy('pending', {
+          stage: 'pre-deploy',
+          preDeploy: { status: 'running', startedAt: '2026-11-29T10:00:00Z', timeoutSeconds: 300 },
+        })}
+      />,
+    );
+    expect(screen.getByTestId('predeploy-running')).toHaveTextContent(/running your pre-deploy command/i);
+    expect(screen.getByTestId('predeploy-running')).toHaveTextContent('5 minutes');
+  });
+
+  test('a failed pre-deploy command says nothing was switched and shows its exit code and output', () => {
+    render(
+      <DeployReportPanel
+        deploy={deploy('failed', {
+          stage: 'pre-deploy',
+          preDeploy: {
+            status: 'failed',
+            startedAt: '2026-11-29T10:00:00Z',
+            timeoutSeconds: 300,
+            exitCode: 3,
+            output: 'ERROR: relation "users" already exists',
+          },
+          rollback: { outcome: 'nothing-switched', detail: 'The pre-deploy command did not pass, so nothing was switched.' },
+        })}
+      />,
+    );
+    expect(screen.getByTestId('predeploy-result')).toHaveTextContent(/failed with exit code 3/i);
+    expect(screen.getByTestId('predeploy-output')).toHaveTextContent('relation "users" already exists');
+    expect(screen.getByTestId('rollback-outcome')).toHaveTextContent(/nothing was switched/i);
+  });
+
+  test('a timed out command names its limit', () => {
+    render(
+      <DeployReportPanel
+        deploy={deploy('failed', {
+          stage: 'pre-deploy',
+          preDeploy: { status: 'timed-out', startedAt: '2026-11-29T10:00:00Z', timeoutSeconds: 90 },
+        })}
+      />,
+    );
+    expect(screen.getByTestId('predeploy-result')).toHaveTextContent(/did not finish within 90 seconds/i);
+    expect(screen.queryByTestId('predeploy-output')).not.toBeInTheDocument();
+  });
+
+  test('a command that passed is reported on a live deploy', () => {
+    render(
+      <DeployReportPanel
+        deploy={deploy('succeeded', {
+          preDeploy: { status: 'succeeded', startedAt: '2026-11-29T10:00:00Z', timeoutSeconds: 300, exitCode: 0, output: 'migrated' },
+        })}
+      />,
+    );
+    expect(screen.getByTestId('predeploy-result')).toHaveTextContent(/passed/i);
+  });
+
+  test.each([
+    ['previous-kept', 'Revision 4 kept serving.', /still serving/i],
+    ['restored', 'Revision 4 is running again.', /running again/i],
+    ['restore-failed', 'Revision 4 could not be put back: refused', /could not be put back/i],
+    ['nothing-to-restore', 'There was no earlier deploy to go back to.', /no earlier deploy/i],
+  ] as const)('an unhealthy rollout with outcome %s says so in plain words', (outcome, detail, expected) => {
+    render(
+      <DeployReportPanel
+        deploy={deploy('failed', { stage: 'rollout', logTail: 'pod-1: panic: no database', rollback: { outcome, detail } })}
+      />,
+    );
+    expect(screen.getByTestId('rollback-outcome')).toHaveTextContent(expected);
+    expect(screen.getByTestId('rollback-outcome')).toHaveTextContent(detail);
+    expect(screen.getByTestId('deploy-log-tail')).toHaveTextContent('panic: no database');
+  });
+
+  test('the output is plain text, never markup', () => {
+    render(
+      <DeployReportPanel
+        deploy={deploy('failed', {
+          stage: 'pre-deploy',
+          preDeploy: { status: 'failed', startedAt: 'x', timeoutSeconds: 1, exitCode: 1, output: '<img src=x onerror=alert(1)>' },
+        })}
+      />,
+    );
+    expect(screen.getByTestId('predeploy-output').querySelector('img')).toBeNull();
+  });
+});

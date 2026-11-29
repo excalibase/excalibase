@@ -270,6 +270,18 @@ func (f *fakeDeployStore) Finish(id, status, failureReason string, finishedAt ti
 	return nil
 }
 
+func (f *fakeDeployStore) UpdateReport(id string, report *apphost.DeployReport) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, d := range f.deploys {
+		if d.ID == id {
+			copied := *report
+			d.Spec.Report = &copied
+		}
+	}
+	return nil
+}
+
 func (f *fakeDeployStore) ListUnfinished() ([]*apphost.Deploy, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -1,0 +1,236 @@
+package dockerapps
+
+// A pre-deploy command, a failed deploy's log and its rollback on a single
+// host (EXC-907), as the cluster does them: the same rendered workload, the
+// same sandbox, limits and network.
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/network"
+	"github.com/docker/docker/pkg/stdcopy"
+
+	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
+)
+
+const (
+	componentPreDeploy = "app-predeploy"
+	// maxPreDeployRead bounds what one run's log may read from the engine.
+	maxPreDeployRead = 256 * 1024
+)
+
+// RunPreDeploy runs the command in one container of the new image on the
+// project's network, under the app's sandbox and limits but not its name, and
+// removes the container whatever happened.
+func (r *Runtime) RunPreDeploy(ctx context.Context, namespace string, workload *k8s.AppWorkload, timeout time.Duration) (k8s.PreDeployResult, error) {
+	spec, err := specFromWorkload(workload)
+	if err != nil {
+		return k8s.PreDeployResult{}, err
+	}
+	if err := r.requireProject(namespace, spec.Project); err != nil {
+		return k8s.PreDeployResult{}, err
+	}
+	if err := r.ensureProjectNetwork(ctx, spec.Project, namespace, spec.Port != 0); err != nil {
+		return k8s.PreDeployResult{}, err
+	}
+	if spec.Userns, err = r.appUserns(ctx, spec.Project, spec.AppID); err != nil {
+		return k8s.PreDeployResult{}, err
+	}
+	if err := r.pullImage(ctx, spec.Image, spec.Pull); err != nil {
+		return k8s.PreDeployResult{Failure: err.Error()}, nil
+	}
+	id, err := r.createPreDeploy(ctx, spec)
+	if err != nil {
+		return k8s.PreDeployResult{}, err
+	}
+	defer func() { _ = r.remove(context.WithoutCancel(ctx), id) }()
+	return r.awaitPreDeploy(ctx, id, timeout)
+}
+
+func (r *Runtime) createPreDeploy(ctx context.Context, spec containerSpec) (string, error) {
+	edgeCA, err := r.edgeCA(ctx)
+	if err != nil {
+		return "", err
+	}
+	labels := map[string]string{
+		labelManaged: "true", labelComponent: componentPreDeploy, labelProject: spec.Project, labelApp: spec.AppID,
+		labelAppName: spec.AppName, labelDeploy: spec.DeployID,
+	}
+	config := &container.Config{Image: spec.Image, Env: withEdgeCA(spec.Env, edgeCA), Labels: withUsernsLabel(labels, spec.Userns)}
+	if len(spec.Args) > 0 {
+		config.Cmd = spec.Args
+	}
+	imageVolumes, err := r.imageVolumes(ctx, spec.Image)
+	if err != nil {
+		return "", err
+	}
+	host, err := r.hostConfig(spec, "", imageVolumes)
+	if err != nil {
+		return "", err
+	}
+	// Run once and never come back; nothing reads the probe, and the disk stays with the serving copy.
+	host.RestartPolicy = container.RestartPolicy{Name: container.RestartPolicyDisabled}
+	host.Mounts = nil
+	// No alias: the siblings reach the app by its name, and this is not the app.
+	endpoints := &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{r.networkName(spec.Project): {}}}
+	name := appContainerName(spec.Project, spec.AppID, "predeploy-"+spec.DeployID, 0)
+	created, err := r.engine.ContainerCreate(ctx, config, host, endpoints, nil, name)
+	if err != nil {
+		return "", fmt.Errorf("create %s: %w", name, err)
+	}
+	return created.ID, nil
+}
+
+func (r *Runtime) awaitPreDeploy(ctx context.Context, id string, timeout time.Duration) (k8s.PreDeployResult, error) {
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	results, failures := r.engine.ContainerWait(runCtx, id, container.WaitConditionNextExit)
+	if err := r.engine.ContainerStart(runCtx, id, container.StartOptions{}); err != nil {
+		return k8s.PreDeployResult{}, fmt.Errorf("start the pre-deploy command: %w", err)
+	}
+	var result k8s.PreDeployResult
+	select {
+	case status := <-results:
+		result.ExitCode = int(status.StatusCode)
+	case err := <-failures:
+		if ctx.Err() != nil {
+			return k8s.PreDeployResult{}, ctx.Err()
+		}
+		return k8s.PreDeployResult{}, fmt.Errorf("wait for the pre-deploy command: %w", err)
+	case <-runCtx.Done():
+		if ctx.Err() != nil {
+			_ = r.stop(context.WithoutCancel(ctx), id)
+			return k8s.PreDeployResult{}, ctx.Err()
+		}
+		result.TimedOut = true
+		_ = r.stop(context.WithoutCancel(ctx), id)
+	}
+	result.Output = r.preDeployOutput(context.WithoutCancel(ctx), id)
+	return result, nil
+}
+
+// preDeployOutput is the end of what the command printed; a log that cannot be read is no output.
+func (r *Runtime) preDeployOutput(ctx context.Context, id string) string {
+	text, err := r.logText(ctx, id, apphost.MaxPreDeployOutputLines)
+	if err != nil {
+		return ""
+	}
+	return text
+}
+
+// logText reads the last lines of a container's stdout and stderr.
+func (r *Runtime) logText(ctx context.Context, id string, lines int) (string, error) {
+	stream, err := r.engine.ContainerLogs(ctx, id, container.LogsOptions{ShowStdout: true, ShowStderr: true, Tail: strconv.Itoa(lines)})
+	if err != nil {
+		return "", err
+	}
+	defer stream.Close()
+	var out bytes.Buffer
+	if _, err := stdcopy.StdCopy(&out, &out, io.LimitReader(stream, maxPreDeployRead)); err != nil {
+		return "", err
+	}
+	return out.String(), nil
+}
+
+// DeployLogTail is the end of the log of the containers one deploy started.
+func (r *Runtime) DeployLogTail(ctx context.Context, namespace, appID, _, deployID string, lines int) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, appLogReadTimeout)
+	defer cancel()
+	project, err := r.opts.Projects.ProjectOf(namespace)
+	if err != nil {
+		return "", err
+	}
+	list, err := r.listApps(ctx, labelProject, project, labelApp, appID, labelDeploy, deployID)
+	if err != nil {
+		return "", err
+	}
+	slices.SortFunc(list, func(a, b container.Summary) int { return strings.Compare(nameOf(a), nameOf(b)) })
+	var out []string
+	for _, summary := range list {
+		text, err := r.logText(ctx, summary.ID, lines)
+		if err != nil {
+			return "", fmt.Errorf("read logs of %s: %w", nameOf(summary), err)
+		}
+		for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+			if line != "" {
+				out = append(out, nameOf(summary)+": "+line)
+			}
+		}
+	}
+	return strings.Join(out, "\n"), nil
+}
+
+// RollBackAppWorkload removes the containers of the failed deploy and makes the
+// previous one the app's again. Its containers that still run are not touched;
+// an app with a disk, whose old containers were stopped to start the new,
+// starts them again from the rendered workload.
+func (r *Runtime) RollBackAppWorkload(ctx context.Context, namespace, failedDeployID string, restore *k8s.AppWorkload, timeout time.Duration) error {
+	project, err := r.opts.Projects.ProjectOf(namespace)
+	if err != nil {
+		return err
+	}
+	failed, err := r.listApps(ctx, labelProject, project, labelDeploy, failedDeployID)
+	if err != nil {
+		return err
+	}
+	if restore == nil {
+		if err := r.retire(ctx, failed); err != nil {
+			return err
+		}
+		return r.clearPending(project, failedDeployID, "")
+	}
+	spec, err := specFromWorkload(restore)
+	if err != nil {
+		return err
+	}
+	if !spec.Recreate && r.stillServing(ctx, spec) {
+		if err := r.retire(ctx, failed); err != nil {
+			return err
+		}
+		return r.clearPending(project, failedDeployID, spec.DeployID)
+	}
+	if err := r.ApplyAppWorkload(ctx, namespace, restore); err != nil {
+		return err
+	}
+	return r.WaitForAppRollout(ctx, namespace, k8s.AppObjectName(spec.AppName), spec.DeployID, timeout)
+}
+
+// stillServing is true when every container of the deploy is still up.
+func (r *Runtime) stillServing(ctx context.Context, spec containerSpec) bool {
+	list, err := r.listApps(ctx, labelApp, spec.AppID, labelDeploy, spec.DeployID)
+	return err == nil && len(list) >= spec.Replicas && spec.Replicas > 0 && !slices.ContainsFunc(list, func(c container.Summary) bool { return !isUp(c) })
+}
+
+// clearPending ends the rollout of the failed deploy in the app's record and, when
+// restored names a deploy, makes it the one a resume brings back.
+func (r *Runtime) clearPending(project, failedDeployID, restored string) error {
+	records, err := r.projectRecords(project)
+	if err != nil {
+		return err
+	}
+	for _, record := range records {
+		if record.Pending == nil || record.Pending.Deploy != failedDeployID {
+			continue
+		}
+		return r.updateRecord(project, record.AppID, func(rec *appRecord) error {
+			if rec.Pending == nil || rec.Pending.Deploy != failedDeployID {
+				return nil
+			}
+			rec.Pending = nil
+			if restored != "" {
+				rec.Deploy = restored
+			}
+			return nil
+		})
+	}
+	return nil
+}

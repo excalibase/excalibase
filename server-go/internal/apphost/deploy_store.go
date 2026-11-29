@@ -20,6 +20,9 @@ type DeployStore interface {
 	// write, and only while the deploy is still pending/rolling: a superseded
 	// deploy never speaks for the app. An empty appStatus leaves the app as it is.
 	Finish(id, status, failureReason string, finishedAt time.Time, appStatus string) error
+	// UpdateReport replaces how the deploy went (EXC-907); it never changes its status.
+	// A deploy that does not exist is a no-op, as for UpdateStatus.
+	UpdateReport(id string, report *DeployReport) error
 	// ListUnfinished returns every pending/rolling deploy, across projects.
 	ListUnfinished() ([]*Deploy, error)
 	ListByApp(projectID, appID string, limit int) ([]*Deploy, error)

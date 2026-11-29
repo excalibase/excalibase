@@ -560,3 +560,50 @@ func TestPGDeployStore_GetLastSucceeded_RefusesBadIDsAndReportsAClosedDB(t *test
 		t.Errorf("a closed db: %v", err)
 	}
 }
+
+func TestPGDeployStore_UpdateReportKeepsTheSpecAndTheStatus(t *testing.T) {
+	appStore := newPGAppStore(t)
+	deployStore := apphost.NewPostgresDeployStore(sharedDB)
+	app := sampleApp("proj_deploy_report", "app_deploy_report", "storefront")
+	if err := appStore.Create(app, 1); err != nil {
+		t.Fatalf("create app: %v", err)
+	}
+	deploy := sampleDeploy(app.ProjectID, app.ID, "dev-1")
+	if err := deployStore.Create(deploy); err != nil {
+		t.Fatalf("create deploy: %v", err)
+	}
+	exit := 7
+	report := &apphost.DeployReport{
+		Stage:     apphost.StagePreDeploy,
+		PreDeploy: &apphost.PreDeployRun{Status: apphost.PreDeployFailed, ExitCode: &exit, Output: "migration 12 failed", TimeoutSeconds: 300},
+		Rollback:  &apphost.RollbackReport{Outcome: apphost.RollbackNotNeeded},
+	}
+	if err := deployStore.UpdateReport(deploy.ID, report); err != nil {
+		t.Fatalf("update report: %v", err)
+	}
+	got, err := deployStore.Get(app.ProjectID, app.ID, deploy.ID)
+	if err != nil || got == nil {
+		t.Fatalf("get: %v %v", got, err)
+	}
+	if got.Status != apphost.DeployStatusPending {
+		t.Errorf("a report must not move the status, got %s", got.Status)
+	}
+	if got.Spec.Image != deploy.Spec.Image || got.Spec.Port != 8080 {
+		t.Errorf("the report overwrote what the deploy ran: %+v", got.Spec)
+	}
+	if got.Spec.Report == nil || got.Spec.Report.PreDeploy == nil || *got.Spec.Report.PreDeploy.ExitCode != 7 ||
+		got.Spec.Report.PreDeploy.Output != "migration 12 failed" || got.Spec.Report.Rollback.Outcome != apphost.RollbackNotNeeded {
+		t.Fatalf("the report did not come back: %+v", got.Spec.Report)
+	}
+	report.Stage = apphost.StageRollout
+	if err := deployStore.UpdateReport(deploy.ID, report); err != nil {
+		t.Fatalf("second report: %v", err)
+	}
+	again, _ := deployStore.Get(app.ProjectID, app.ID, deploy.ID)
+	if again.Spec.Report.Stage != apphost.StageRollout {
+		t.Errorf("a later report must replace the earlier one, got %s", again.Spec.Report.Stage)
+	}
+	if err := deployStore.UpdateReport("no-such-deploy", report); err != nil {
+		t.Errorf("a report for a missing deploy is a no-op, got %v", err)
+	}
+}
