@@ -348,6 +348,7 @@ func TestTheLimiterTakesNoHostConfigFieldBeyondItsAllowlist(t *testing.T) {
 		"Ulimits": []any{map[string]any{"Name": "nofile", "Soft": 1, "Hard": 1}},
 		"Tmpfs":   map[string]any{"/x": ""}, "Mounts": []any{map[string]any{"Type": "tmpfs", "Target": "/x"}},
 		"Binds": []any{"v:/m"}, "Devices": []any{map[string]any{"PathOnHost": "/dev/net/tun"}},
+		"EmptyDeviceEntry": []any{map[string]any{}}, "NestedList": []any{[]any{}},
 		"VolumesFrom": []any{"app"}, "DnsSearch": []any{"excalibase.internal"}, "DnsOptions": []any{"ndots:1"},
 		"LogConfig": map[string]any{"Type": "syslog"}, "UsernsMode": "host", "IpcMode": "host", "PidMode": "host",
 		"CgroupnsMode": "host", "Sysctls": map[string]any{"net.ipv4.ip_forward": "1"},

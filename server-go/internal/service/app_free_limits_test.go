@@ -141,14 +141,3 @@ func TestAResumedFreeAppsRouteKeepsItsEdgeBandwidthLimit(t *testing.T) {
 		t.Errorf("a resumed app must keep the edge cap: %+v", f.kube.RestoredRouteOptions)
 	}
 }
-
-func TestACustomDomainOfAFreeAppIsSyncedWithTheEdgeBandwidthLimit(t *testing.T) {
-	f := newDomainFixture(t)
-	f.deploys.SetFreeLimits(limitsFor(fixedPlan{tier: domain.Free}, true))
-	if err := f.svc.SyncApp(context.Background(), testDeployNamespace, f.app); err != nil {
-		t.Fatalf("SyncApp: %v", err)
-	}
-	if f.kube.DomainOptions[testDeployNamespace+"/"+f.app.ID].Route.EgressBitsPerSecond != 1_000_000 {
-		t.Errorf("a custom domain must not be a way round the cap: %+v", f.kube.DomainOptions)
-	}
-}

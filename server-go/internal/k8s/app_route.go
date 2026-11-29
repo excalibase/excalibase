@@ -77,7 +77,7 @@ func buildAppRoute(namespace string, app *apphost.App, opts AppRouteOptions) (*a
 		return nil, err
 	}
 	if app.Internal {
-		route, err := buildInternalServiceRoute(namespace, app)
+		route, err := buildInternalServiceRoute(namespace, app, opts)
 		if err != nil {
 			return nil, err
 		}
@@ -93,7 +93,7 @@ func buildAppRoute(namespace string, app *apphost.App, opts AppRouteOptions) (*a
 		return nil, err
 	}
 	route := &appRoute{
-		service: buildAppService(namespace, app),
+		service: buildAppService(namespace, app, opts),
 		ingress: buildAppIngress(namespace, app, host, opts),
 		policy:  policy,
 	}
@@ -115,7 +115,7 @@ func buildAppRoute(namespace string, app *apphost.App, opts AppRouteOptions) (*a
 // buildInternalServiceRoute gives an internal service (EXC-525) its Service and
 // a fence admitting only the node's readiness probe; no Ingress, no edge.
 // The project's private network policy is what lets sibling apps in.
-func buildInternalServiceRoute(namespace string, app *apphost.App) (*appRoute, error) {
+func buildInternalServiceRoute(namespace string, app *apphost.App, opts AppRouteOptions) (*appRoute, error) {
 	probe := []ciliumPortRule{{Ports: []ciliumPort{{Port: strconv.Itoa(appProbePort(app)), Protocol: protocolTCP}}}}
 	spec := ciliumPolicySpec{
 		EndpointSelector: metav1.LabelSelector{MatchLabels: appSelectorLabels(app)},
@@ -125,12 +125,13 @@ func buildInternalServiceRoute(namespace string, app *apphost.App) (*appRoute, e
 	if err != nil {
 		return nil, err
 	}
-	return &appRoute{service: buildAppService(namespace, app), policy: policy}, nil
+	return &appRoute{service: buildAppService(namespace, app, opts), policy: policy}, nil
 }
 
-func buildAppService(namespace string, app *apphost.App) *corev1.Service {
+func buildAppService(namespace string, app *apphost.App, opts AppRouteOptions) *corev1.Service {
 	return &corev1.Service{
-		ObjectMeta: metav1.ObjectMeta{Name: AppServiceName(app.Name), Namespace: namespace, Labels: appLabels(app)},
+		ObjectMeta: metav1.ObjectMeta{Name: AppServiceName(app.Name), Namespace: namespace, Labels: appLabels(app),
+			Annotations: edgeLimitAnnotations(app, opts.EgressBitsPerSecond)},
 		Spec: corev1.ServiceSpec{
 			Type:     corev1.ServiceTypeClusterIP,
 			Selector: appSelectorLabels(app),
@@ -187,9 +188,6 @@ func buildAppIngress(namespace string, app *apphost.App, host string, opts AppRo
 	}
 	if opts.DenyWebSocket {
 		addBackendSnippet(ingress, denyWebSocketSnippet)
-	}
-	for _, rule := range edgeBandwidthRules(opts.EgressBitsPerSecond) {
-		addBackendSnippet(ingress, rule)
 	}
 	return ingress
 }

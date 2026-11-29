@@ -45,18 +45,23 @@ const (
 	denyWebSocketSnippet = `http-request deny deny_status 403 if { req.hdr(Upgrade) -m found } || { req.hdr(Connection) -i -m sub upgrade } || { method CONNECT }`
 )
 
-// edgeBandwidthRules limit the responses of the whole backend to the plan's rate: one
-// token of a one-row table shared by every connection (HAProxy 2.7+ bwlim-out; the
-// ingress controller pinned by the platform ships 3.2). No cap, no rules.
-func edgeBandwidthRules(bitsPerSecond int64) []string {
-	if bitsPerSecond <= 0 {
+// edgeLimitAnnotations put the plan's response-rate limit on the app's Service, in the
+// backend snippet the ingress controller applies to the Service's backend. It is not on an
+// Ingress: the controller lets the oldest Ingress of a Service own the backend and drops the
+// snippets of the others, so a rule there would vanish for every host when that Ingress is
+// re-created, while a Service's own snippet holds whichever Ingress owns the backend.
+// One token of a one-row table is shared by every connection (HAProxy 2.7+ bwlim-out; the
+// controller the platform pins ships 3.2). No cap, an internal service (no edge): no rules.
+func edgeLimitAnnotations(app *apphost.App, bitsPerSecond int64) map[string]string {
+	if bitsPerSecond <= 0 || app.Internal {
 		return nil
 	}
-	return []string{
+	rules := []string{
 		"stick-table type string len 8 size 1 store bytes_out_rate(1s)",
 		fmt.Sprintf("filter bwlim-out plan-egress limit %d key str(app)", max(bitsPerSecond/8, 1)),
 		"http-response set-bandwidth-limit plan-egress",
 	}
+	return map[string]string{haproxyBackendSnippet: strings.Join(rules, "\n")}
 }
 
 // addBackendSnippet puts one rule into the Ingress's backend snippet beside the

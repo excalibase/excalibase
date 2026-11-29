@@ -52,10 +52,13 @@ func isEmptyField(field string, value any) bool {
 		}
 		return len(typed) == 0
 	case []any:
-		// A list of zeros (the SDK's console size) is empty; a list holding a map or text is not.
+		// A list of zeros (the SDK's console size) is empty; a list holding a map, a list or text is not.
 		return !slices.ContainsFunc(typed, func(entry any) bool {
-			_, isMap := entry.(map[string]any)
-			return isMap || !isZero(entry)
+			switch entry.(type) {
+			case map[string]any, []any:
+				return true
+			}
+			return !isZero(entry)
 		})
 	}
 	return isZero(value)

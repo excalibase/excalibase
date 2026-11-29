@@ -1,11 +1,15 @@
 package k8s
 
 import (
+	"context"
 	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
+	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/config"
 )
 
@@ -114,41 +118,73 @@ func TestAnUpdateOfTheIngressTakesTheSnippetFromTheDesiredOne(t *testing.T) {
 
 // Cilium's cap covers what leaves the node; app to edge to client stays on the node, so the
 // edge caps the responses too (HAProxy bwlim-out, shared by every connection of the backend).
-func TestACappedAppsRouteLimitsItsResponsesAtTheEdgeToTheSameRate(t *testing.T) {
+// The rules live on the app's Service: the controller lets the oldest Ingress of a Service own
+// the backend and drops the snippets of the others, but it applies a Service's own snippet
+// whichever Ingress that is, so no Ingress can take the cap away by being re-created.
+func serviceEdgeRules(workload *AppWorkload) string { return workload.Service.Annotations[snippetKey] }
+
+func TestACappedAppsServiceLimitsItsResponsesAtTheEdgeToTheSameRate(t *testing.T) {
 	workload := renderLimited(t, testRoute, config.PlanLimits{EgressBitsPerSecond: 8_000_000})
-	snippet := workload.Ingress.Annotations[snippetKey]
 	for _, want := range []string{
 		"stick-table type string len 8 size 1 store bytes_out_rate(1s)",
 		"filter bwlim-out plan-egress limit 1000000 key str(app)",
 		"http-response set-bandwidth-limit plan-egress",
 	} {
-		if !strings.Contains(snippet, want) {
-			t.Errorf("the edge cap lacks %q:\n%s", want, snippet)
+		if !strings.Contains(serviceEdgeRules(workload), want) {
+			t.Errorf("the edge cap lacks %q:\n%s", want, serviceEdgeRules(workload))
 		}
 	}
 }
 
-func TestAnUncappedAppsRouteHasNoEdgeLimit(t *testing.T) {
+func TestNoIngressOfACappedAppCarriesTheEdgeLimit(t *testing.T) {
+	limits := config.PlanLimits{EgressBitsPerSecond: 8_000_000, DenyWebSocket: true}
+	workload := renderLimited(t, wildcardRoute(), limits)
+	route := wildcardRoute()
+	route.EgressBitsPerSecond, route.DenyWebSocket = limits.EgressBitsPerSecond, limits.DenyWebSocket
+	domain := buildAppDomainIngress(testNamespace, minimalApp(), "shop.example.org", AppDomainOptions{Route: route}, false)
+	for name, snippet := range map[string]string{"the app's Ingress": workload.Ingress.Annotations[snippetKey], "a custom domain's": domain.Annotations[snippetKey]} {
+		if strings.Contains(snippet, "bwlim") || strings.Contains(snippet, "stick-table") || strings.Contains(snippet, "set-bandwidth-limit") {
+			t.Errorf("%s carries the edge limit, which a re-created Ingress would take away:\n%s", name, snippet)
+		}
+		if !strings.Contains(snippet, "deny_status 403") {
+			t.Errorf("%s still refuses upgrades: %q", name, snippet)
+		}
+	}
+}
+
+func TestAnUncappedAppsServiceHasNoEdgeLimit(t *testing.T) {
 	workload := renderLimited(t, testRoute, config.PlanLimits{DenyWebSocket: true})
-	if strings.Contains(workload.Ingress.Annotations[snippetKey], "bwlim") {
-		t.Errorf("no cap, no limit: %q", workload.Ingress.Annotations[snippetKey])
+	if _, ok := workload.Service.Annotations[snippetKey]; ok {
+		t.Errorf("no cap, no limit: %q", serviceEdgeRules(workload))
 	}
 }
 
 func TestACapUnderEightBitsStillLimitsAtOneBytePerSecond(t *testing.T) {
 	workload := renderLimited(t, testRoute, config.PlanLimits{EgressBitsPerSecond: 3})
-	if !strings.Contains(workload.Ingress.Annotations[snippetKey], "limit 1 key") {
-		t.Errorf("%q", workload.Ingress.Annotations[snippetKey])
+	if !strings.Contains(serviceEdgeRules(workload), "limit 1 key") {
+		t.Errorf("%q", serviceEdgeRules(workload))
 	}
 }
 
-func TestTheEdgeLimitDenyAndRedirectShareOneSnippetWithoutRepeats(t *testing.T) {
+func TestTheUpgradeRefusalAndTheHTTPSRedirectShareOneIngressSnippetWithoutRepeats(t *testing.T) {
 	workload := renderLimited(t, wildcardRoute(), config.PlanLimits{EgressBitsPerSecond: 8_000_000, DenyWebSocket: true})
 	snippet := workload.Ingress.Annotations[snippetKey]
-	for _, want := range []string{"code 308", "deny_status 403", "bwlim-out"} {
+	for _, want := range []string{"code 308", "deny_status 403"} {
 		if strings.Count(snippet, want) != 1 {
 			t.Errorf("%q should appear once:\n%s", want, snippet)
 		}
+	}
+}
+
+func TestAnInternalAppHasNoEdgeLimit(t *testing.T) {
+	opts := testRenderOptions
+	opts.Limits = config.PlanLimits{EgressBitsPerSecond: 8_000_000}
+	workload, err := RenderAppWorkload(testNamespace, internalService(), newResolver(), opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := workload.Service.Annotations[snippetKey]; ok {
+		t.Errorf("an internal service has no edge backend: %q", serviceEdgeRules(workload))
 	}
 }
 
@@ -163,21 +199,61 @@ func TestAddBackendSnippetKeepsEachRuleOnce(t *testing.T) {
 	}
 }
 
-// The controller joins the snippets of every Ingress that reaches a backend, and HAProxy refuses a
-// backend that declares its stick-table or a bwlim filter twice, so one Ingress per backend carries them.
-func TestTheEdgeLimitIsOnTheAppsOwnIngressAndNotOnItsCustomDomains(t *testing.T) {
-	limits := config.PlanLimits{EgressBitsPerSecond: 8_000_000, DenyWebSocket: true}
-	primary := renderLimited(t, wildcardRoute(), limits).Ingress
-	route := wildcardRoute()
-	route.EgressBitsPerSecond, route.DenyWebSocket = limits.EgressBitsPerSecond, limits.DenyWebSocket
-	domain := buildAppDomainIngress(testNamespace, minimalApp(), "shop.example.org", AppDomainOptions{Route: route}, false)
-	all := primary.Annotations[snippetKey] + "\n" + domain.Annotations[snippetKey]
-	for _, once := range []string{"stick-table", "filter bwlim-out", "set-bandwidth-limit"} {
-		if got := strings.Count(all, once); got != 1 {
-			t.Errorf("%q appears %d times across the app's Ingresses, want 1:\n%s", once, got, all)
-		}
+func appServiceNow(t *testing.T, c *Client, app *apphost.App) *corev1.Service {
+	t.Helper()
+	svc, err := c.clientset.CoreV1().Services(testNamespace).Get(context.Background(), AppServiceName(app.Name), metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("service: %v", err)
 	}
-	if !strings.Contains(domain.Annotations[snippetKey], "deny_status 403") {
-		t.Errorf("a custom domain still refuses upgrades: %q", domain.Annotations[snippetKey])
+	return svc
+}
+
+func deployWith(t *testing.T, c *Client, app *apphost.App, limits config.PlanLimits) {
+	t.Helper()
+	opts := testRenderOptions
+	opts.Limits = limits
+	if err := c.ApplyAppWorkload(context.Background(), testNamespace, renderWithOptions(t, app, opts)); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+}
+
+func TestARedeployAppliesAChangedOrRemovedEdgeLimitToTheLiveService(t *testing.T) {
+	c, _ := newLifecycleFakeClient()
+	app := minimalApp()
+	deployWith(t, c, app, config.PlanLimits{EgressBitsPerSecond: 8_000_000})
+	if got := appServiceNow(t, c, app).Annotations[snippetKey]; !strings.Contains(got, "limit 1000000 ") {
+		t.Fatalf("first deploy: %q", got)
+	}
+	// A plan change: the next deploy carries the new rate.
+	deployWith(t, c, app, config.PlanLimits{EgressBitsPerSecond: 16_000_000})
+	if got := appServiceNow(t, c, app).Annotations[snippetKey]; !strings.Contains(got, "limit 2000000 ") {
+		t.Errorf("a changed plan must reach the live Service: %q", got)
+	}
+	// Uncapped (a paid plan): the limit goes, other annotations stay.
+	svc := appServiceNow(t, c, app)
+	svc.Annotations["example.org/keep"] = "yes"
+	if _, err := c.clientset.CoreV1().Services(testNamespace).Update(context.Background(), svc, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	deployWith(t, c, app, config.PlanLimits{})
+	live := appServiceNow(t, c, app)
+	if _, ok := live.Annotations[snippetKey]; ok {
+		t.Errorf("a plan with no cap must lose the limit: %q", live.Annotations[snippetKey])
+	}
+	if live.Annotations["example.org/keep"] != "yes" {
+		t.Errorf("an annotation the platform does not own was removed: %v", live.Annotations)
+	}
+}
+
+func TestResumingAnAppPutsItsServiceAndEdgeLimitBack(t *testing.T) {
+	c, _ := newLifecycleFakeClient()
+	app := minimalApp()
+	route := wildcardRoute()
+	route.EgressBitsPerSecond = 8_000_000
+	if err := c.RestoreAppRoute(context.Background(), testNamespace, app, route); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	if got := appServiceNow(t, c, app).Annotations[snippetKey]; !strings.Contains(got, "bwlim-out") {
+		t.Errorf("a resumed app must be limited at the edge again: %q", got)
 	}
 }
