@@ -3,8 +3,20 @@ package orgguard
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"time"
 )
+
+// generation counts the suspensions and unsuspends every guard in the process
+// must read again for. Each guard keeps its own cache, so a change one made
+// would otherwise stay unseen by the others until their TTL ran out.
+var generation atomic.Uint64
+
+// Invalidate makes every guard in the process read the suspension state again
+// on its next serving check. A suspend or unsuspend calls it before it tells
+// the engine and the auth service to forget the project (EXC-845): their
+// re-read must not meet an answer cached before the change.
+func Invalidate() { generation.Add(1) }
 
 // defaultServingTTL bounds how stale a serving answer can be: a suspension
 // stops serving, and an unsuspend restores it, within this long.
@@ -14,15 +26,17 @@ const defaultServingTTL = 5 * time.Second
 const maxCachedProjects = 50000
 
 type servingLists struct {
-	orgs   map[string]bool
-	at     time.Time
-	loaded bool
+	orgs       map[string]bool
+	at         time.Time
+	generation uint64
+	loaded     bool
 }
 
 type projectOwner struct {
 	orgID, ownerID string
 	known          bool
 	at             time.Time
+	generation     uint64
 }
 
 // WithClock replaces the guard's clock, for tests of the cache expiry.
@@ -100,14 +114,15 @@ func (g *Guard) projectOwnerOf(projectID string, fresh bool) (projectOwner, erro
 	g.mu.Lock()
 	cached, ok := g.projects[projectID]
 	g.mu.Unlock()
-	if ok && !fresh && g.now().Sub(cached.at) < g.servingTTL {
+	if ok && !fresh && cached.generation == generation.Load() && g.now().Sub(cached.at) < g.servingTTL {
 		return cached, nil
 	}
+	gen := generation.Load()
 	inst, err := g.instances.FindByProjectID(projectID)
 	if err != nil {
 		return projectOwner{}, fmt.Errorf("%w: read the project: %w", ErrCheckUnavailable, err)
 	}
-	owner := projectOwner{at: g.now()}
+	owner := projectOwner{at: g.now(), generation: gen}
 	if inst != nil {
 		owner.orgID, owner.ownerID, owner.known = inst.OrgID, inst.OwnerID, true
 	}
@@ -124,13 +139,14 @@ func (g *Guard) servingLists(ctx context.Context, fresh bool) (servingLists, err
 	g.mu.Lock()
 	cached := g.lists
 	g.mu.Unlock()
-	if cached.loaded && !fresh && g.now().Sub(cached.at) < g.servingTTL {
+	if cached.loaded && !fresh && cached.generation == generation.Load() && g.now().Sub(cached.at) < g.servingTTL {
 		return cached, nil
 	}
 	read, err := g.readLists(ctx)
 	if err != nil {
-		// A fresh check is asked because the last answer is not good enough.
-		if cached.loaded && !fresh {
+		// A fresh check is asked because the last answer is not good enough, and
+		// a copy older than the last Invalidate predates the change it announced.
+		if cached.loaded && !fresh && cached.generation == generation.Load() {
 			return cached, nil
 		}
 		return servingLists{}, fmt.Errorf("%w: %w", ErrCheckUnavailable, err)
@@ -142,11 +158,13 @@ func (g *Guard) servingLists(ctx context.Context, fresh bool) (servingLists, err
 }
 
 func (g *Guard) readLists(ctx context.Context) (servingLists, error) {
+	// Taken before the read: an Invalidate during it leaves this copy stale.
+	gen := generation.Load()
 	lookupCtx, cancel := context.WithTimeout(ctx, g.timeout)
 	defer cancel()
 	orgs, err := g.orgs(lookupCtx)
 	if err != nil {
 		return servingLists{}, err
 	}
-	return servingLists{orgs: orgs, at: g.now(), loaded: true}, nil
+	return servingLists{orgs: orgs, at: g.now(), generation: gen, loaded: true}, nil
 }

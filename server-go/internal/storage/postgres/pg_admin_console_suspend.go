@@ -261,3 +261,28 @@ func (s *Store) RecordUserLogin(ctx context.Context, userID, ip string, at time.
 	_, err := s.db.ExecContext(ctx, `UPDATE users SET last_login_at = $2, last_login_ip = $3 WHERE id = $1`, userID, at.UTC(), ip)
 	return err
 }
+
+// RecentSuspensionChanges names the accounts suspended since the time, from
+// the suspension rows, and those unsuspended or suspended since, from the
+// audit trail: an unsuspend deletes its suspension row.
+func (a *AdminConsole) RecentSuspensionChanges(ctx context.Context, since time.Time) ([]string, error) {
+	rows, err := a.db.QueryContext(ctx, `
+		SELECT user_id FROM abuse_suspensions WHERE suspended_at >= $1
+		UNION
+		SELECT resource_id FROM audit_log
+		WHERE resource = 'user' AND action IN ($2, $3) AND timestamp >= $1 AND resource_id <> ''
+		ORDER BY 1`, since, adminconsole.AuditActionSuspend, adminconsole.AuditActionUnsuspend)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}

@@ -6,7 +6,7 @@ package domain
 // (consumer of the type) can reference it without an import cycle.
 type PolicyChangeEvent struct {
 	ProjectID string `json:"projectId"`
-	Kind      string `json:"kind"`     // "permission" | "function" | "project" | "credential" | "schema"
+	Kind      string `json:"kind"`     // "permission" | "function" | "project" | "credential" | "schema" | "suspension"
 	Resource  string `json:"resource"` // what the change targets: a table, or a role for a credential change
 	PolicyID  string `json:"policyId"`
 	Op        string `json:"op"` // OpChangeCreate | OpChangeUpdate | OpChangeDelete
@@ -34,3 +34,10 @@ const CredentialChangeKind = "credential"
 // this subject, so without the event a new table stays invisible until the
 // TTL runs out (EXC-437).
 const SchemaChangeKind = "schema"
+
+// SuspensionChangeKind is the Kind carried when a project's owner is suspended
+// or unsuspended. The engine and the auth service cache a project's database
+// credentials and info; on this event they forget everything held for the
+// project, so the next request asks the control plane again and is refused (or
+// served again) at once instead of when the cache runs out (EXC-845).
+const SuspensionChangeKind = "suspension"

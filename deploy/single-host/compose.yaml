@@ -747,6 +747,8 @@ services:
       # Capability token of the svc-auth principal, minted by bootstrap onto the
       # shared volume; re-read on every provisioning call.
       PROVISIONING_PAT_FILE: /var/run/excalibase/auth-token
+      # Forgets a project's cached info and credentials the moment its owner is suspended (EXC-845).
+      NATS_URL: nats://nats:4222
       CORS_ORIGINS: "*"
       SECURE_COOKIES: "true"
       # Only the edge's network may set X-Forwarded-For (per-IP limits).
