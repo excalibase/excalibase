@@ -213,6 +213,9 @@ func TestServeUntilStopped_EndsStreamsWhenShutdownBeginsButNotOrdinaryRequests(t
 	release := make(chan struct{})
 	handler := custommw.EndStreamsOnShutdown(streamsEnd)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/stream" {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
 			close(streamStarted)
 			<-r.Context().Done()
 			streamEnded <- time.Now()
@@ -233,6 +236,8 @@ func TestServeUntilStopped_EndsStreamsWhenShutdownBeginsButNotOrdinaryRequests(t
 		req, _ := http.NewRequest(http.MethodGet, "http://"+srv.listener.Addr().String()+"/stream", nil)
 		req.Header.Set("Accept", "text/event-stream")
 		if resp, err := http.DefaultClient.Do(req); err == nil {
+			// Held open: closing the body would end the stream from the client side.
+			_, _ = io.Copy(io.Discard, resp.Body)
 			_ = resp.Body.Close()
 		}
 	}()
