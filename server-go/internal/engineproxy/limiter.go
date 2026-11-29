@@ -25,10 +25,63 @@ func (p Policy) joinImages() []string {
 
 // limiterCreate is the part of a container create the limiter rules read.
 type limiterCreate struct {
-	Image, User, WorkingDir string
-	Entrypoint, Cmd, Env    any
-	Labels                  map[string]string
-	HostConfig              map[string]any
+	Image, User string
+	Entrypoint  any
+	Cmd         any
+	Labels      map[string]string
+	HostConfig  map[string]any
+	// Fields is the whole body, so a field the limiter has no business with is seen.
+	Fields map[string]any
+}
+
+// limiterTopLevel and limiterHostFields are the only fields a limiter create may set
+// to anything; every other one is absent or zero. Docker runs a Healthcheck as an exec
+// inside the container, with its capabilities, which the exec refusal never sees.
+var (
+	limiterTopLevel   = []string{"Image", "Entrypoint", "Cmd", "User", "Labels", "HostConfig", "NetworkingConfig"}
+	limiterHostFields = []string{"NetworkMode", "CapAdd", "CapDrop", "SecurityOpt", "ReadonlyRootfs", "AutoRemove", "RestartPolicy"}
+)
+
+// isEmptyField: a map or list holding anything is a value, even when its entries are zero
+// ({"/data": {}} is a volume). The one map the SDK sends zeroed is LogConfig.
+func isEmptyField(field string, value any) bool {
+	switch typed := value.(type) {
+	case map[string]any:
+		if field == "LogConfig" {
+			return isZero(typed)
+		}
+		return len(typed) == 0
+	case []any:
+		// A list of zeros (the SDK's console size) is empty; a list holding a map or text is not.
+		return !slices.ContainsFunc(typed, func(entry any) bool {
+			_, isMap := entry.(map[string]any)
+			return isMap || !isZero(entry)
+		})
+	}
+	return isZero(value)
+}
+
+// checkLimiterFields: nothing outside the two lists carries a value, and the restart policy is none.
+func checkLimiterFields(create limiterCreate) error {
+	for field, value := range create.Fields {
+		if !slices.Contains(limiterTopLevel, field) && !isEmptyField(field, value) {
+			return refuse("the egress limiter takes no %s", field)
+		}
+	}
+	for field, value := range create.HostConfig {
+		if !slices.Contains(limiterHostFields, field) && !isEmptyField(field, value) {
+			return refuse("the egress limiter takes no HostConfig.%s", field)
+		}
+	}
+	if policy, ok := create.HostConfig["RestartPolicy"].(map[string]any); ok {
+		if name, _ := policy["Name"].(string); name != "" && name != "no" {
+			return refuse("the egress limiter is never restarted")
+		}
+		if !isZero(policy["MaximumRetryCount"]) {
+			return refuse("the egress limiter is never restarted")
+		}
+	}
+	return nil
 }
 
 // limiterGrant decides whether this create is the limiter holding NET_ADMIN.
@@ -98,16 +151,11 @@ func checkLimiterShape(create limiterCreate) error {
 	if create.User != "" && create.User != "0" && create.User != "root" {
 		return refuse("the egress limiter runs as root")
 	}
-	if !isZero(create.Env) || create.WorkingDir != "" {
-		return refuse("the egress limiter takes no environment or working directory")
+	if err := checkLimiterFields(create); err != nil {
+		return err
 	}
 	if readonly, _ := host["ReadonlyRootfs"].(bool); !readonly {
 		return refuse("the egress limiter runs on a read-only root")
-	}
-	for _, field := range []string{"Tmpfs", "Mounts", "Binds", "Devices", "VolumesFrom"} {
-		if !isZero(host[field]) {
-			return refuse("the egress limiter takes no HostConfig.%s", field)
-		}
 	}
 	drop, err := stringList("CapDrop", host["CapDrop"])
 	if err != nil || len(drop) != 1 || drop[0] != "ALL" {

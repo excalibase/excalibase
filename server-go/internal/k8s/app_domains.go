@@ -66,7 +66,10 @@ func appDomainLabels(app *apphost.App, host string) map[string]string {
 // buildAppDomainIngress serves the domain over TLS only once its certificate
 // exists: before that the edge would redirect the HTTP-01 challenge to HTTPS.
 func buildAppDomainIngress(namespace string, app *apphost.App, host string, opts AppDomainOptions, issued bool) *networkingv1.Ingress {
-	ingress := buildAppIngress(namespace, app, host, opts.Route)
+	// The app's own Ingress carries the edge bandwidth limit: it is declared once per backend.
+	route := opts.Route
+	route.EgressBitsPerSecond = 0
+	ingress := buildAppIngress(namespace, app, host, route)
 	name := AppDomainObjectName(app.Name, host)
 	ingress.Name = name
 	ingress.Labels = appDomainLabels(app, host)

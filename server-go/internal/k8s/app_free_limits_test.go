@@ -162,3 +162,22 @@ func TestAddBackendSnippetKeepsEachRuleOnce(t *testing.T) {
 		t.Errorf("snippet %q", got)
 	}
 }
+
+// The controller joins the snippets of every Ingress that reaches a backend, and HAProxy refuses a
+// backend that declares its stick-table or a bwlim filter twice, so one Ingress per backend carries them.
+func TestTheEdgeLimitIsOnTheAppsOwnIngressAndNotOnItsCustomDomains(t *testing.T) {
+	limits := config.PlanLimits{EgressBitsPerSecond: 8_000_000, DenyWebSocket: true}
+	primary := renderLimited(t, wildcardRoute(), limits).Ingress
+	route := wildcardRoute()
+	route.EgressBitsPerSecond, route.DenyWebSocket = limits.EgressBitsPerSecond, limits.DenyWebSocket
+	domain := buildAppDomainIngress(testNamespace, minimalApp(), "shop.example.org", AppDomainOptions{Route: route}, false)
+	all := primary.Annotations[snippetKey] + "\n" + domain.Annotations[snippetKey]
+	for _, once := range []string{"stick-table", "filter bwlim-out", "set-bandwidth-limit"} {
+		if got := strings.Count(all, once); got != 1 {
+			t.Errorf("%q appears %d times across the app's Ingresses, want 1:\n%s", once, got, all)
+		}
+	}
+	if !strings.Contains(domain.Annotations[snippetKey], "deny_status 403") {
+		t.Errorf("a custom domain still refuses upgrades: %q", domain.Annotations[snippetKey])
+	}
+}

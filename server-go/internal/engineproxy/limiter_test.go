@@ -13,9 +13,12 @@ import (
 
 const limiterImage = "excalibase/egress-limiter:1@sha256:5d4a1d0b2f3f0f3c1a8e0b6f5d0d2a9d7b3c1e4f6a8b0c2d4e6f8a0b1c3d5e7f"
 
+const limiterCDCNetwork = "excalibase-proj-cdc"
+
 func limiterPolicy() Policy {
 	policy := joinPolicy()
 	policy.LimiterImages = []string{limiterImage}
+	policy.CDCNetwork = limiterCDCNetwork
 	return policy
 }
 
@@ -32,6 +35,9 @@ func limiterBody(t *testing.T, mutate func(body map[string]any)) []byte {
 		body["Cmd"] = limiterArgs("1000000bit", "32kbit", "400ms")
 		body["User"] = "0"
 		delete(body, "Env")
+		hostConfig(body)["RestartPolicy"] = map[string]any{"Name": "", "MaximumRetryCount": 0}
+		// The Docker SDK sends a zeroed console size, a list of two zeros.
+		hostConfig(body)["ConsoleSize"] = []any{0, 0}
 		host := hostConfig(body)
 		host["NetworkMode"] = "container:" + appContainerName
 		host["PortBindings"] = nil
@@ -142,12 +148,19 @@ func newLimiterProxy(t *testing.T) (*fakeEngine, string) {
 		"excalibase-app-shared":   {"excalibase.managed": "true", "excalibase.component": "app"},
 		"excalibase-app-twonets":  {"excalibase.managed": "true", "excalibase.component": "app"},
 		"excalibase-app-nonet":    {"excalibase.managed": "true", "excalibase.component": "app"},
+		"excalibase-app-builds":   {"excalibase.managed": "true", "excalibase.component": "app"},
+		"excalibase-app-cdc":      {"excalibase.managed": "true", "excalibase.component": "app"},
+		"excalibase-limit-other":  {"excalibase.managed": "true", "excalibase.component": "egress-limiter"},
 	})
-	engine.images = map[string]string{"excalibase-limit-live": limiterImage, "excalibase-p1-lookalike": limiterImage}
+	engine.images = map[string]string{"excalibase-limit-live": limiterImage, "excalibase-p1-lookalike": limiterImage,
+		"excalibase-limit-other": otherImage}
 	engine.networks = map[string][]string{
 		appContainerName:         {"excalibase-proj-p1"},
 		"excalibase-app-shared":  {"excalibase-tenants"},
 		"excalibase-app-twonets": {"excalibase-proj-p1", "excalibase-tenants"},
+		// Under the project prefix, but not a project's own network.
+		"excalibase-app-builds": {limiterPolicy().NetworkPrefix + BuildEgressNetwork},
+		"excalibase-app-cdc":    {limiterCDCNetwork},
 	}
 	return engine, proxy.URL
 }
@@ -251,8 +264,9 @@ func TestTheLimiterAcceptsAnyBurstAndLatencyOfTheRightShape(t *testing.T) {
 
 func TestNoExecAndNoArchiveOnTheLimiter(t *testing.T) {
 	for name, target := range map[string]string{
-		"a labelled limiter":                     "excalibase-limit-live",
-		"a container of the limiter image alone": "excalibase-p1-lookalike",
+		"a labelled limiter":                            "excalibase-limit-live",
+		"a container of the limiter image alone":        "excalibase-p1-lookalike",
+		"a limiter-labelled container of another image": "excalibase-limit-other",
 	} {
 		for _, call_ := range []struct{ method, path string }{
 			{http.MethodPost, "/exec"}, {http.MethodPut, "/archive"}, {http.MethodGet, "/archive"},
@@ -281,6 +295,8 @@ func TestTheLimiterJoinsOnlyAnAppOnItsOwnProjectNetwork(t *testing.T) {
 		"an app on the shared tenants network": "excalibase-app-shared",
 		"an app also on the shared network":    "excalibase-app-twonets",
 		"an app on no network":                 "excalibase-app-nonet",
+		"an app on the builds' proxy network":  "excalibase-app-builds",
+		"an app on the CDC network":            "excalibase-app-cdc",
 	} {
 		t.Run(name, func(t *testing.T) {
 			engine, url := newLimiterProxy(t)
@@ -290,5 +306,82 @@ func TestTheLimiterJoinsOnlyAnAppOnItsOwnProjectNetwork(t *testing.T) {
 				t.Fatalf("status %d, forwarded %v", resp.StatusCode, engine.forwarded)
 			}
 		})
+	}
+}
+
+func TestTheLimiterTakesNoTopLevelFieldBeyondItsAllowlist(t *testing.T) {
+	refused := map[string]any{
+		"Healthcheck":     map[string]any{"Test": []any{"CMD", "sh", "-c", "id"}, "Interval": 1000000000},
+		"Volumes":         map[string]any{"/data": map[string]any{}},
+		"Shell":           []any{"/bin/sh", "-c"},
+		"Tty":             true,
+		"OpenStdin":       true,
+		"AttachStdin":     true,
+		"AttachStdout":    true,
+		"AttachStderr":    true,
+		"StdinOnce":       true,
+		"Env":             []any{"A=1"},
+		"WorkingDir":      "/tmp",
+		"ExposedPorts":    map[string]any{"80/tcp": map[string]any{}},
+		"Hostname":        "tc",
+		"Domainname":      "example.org",
+		"NetworkDisabled": true,
+		"MacAddress":      "02:42:ac:11:00:02",
+		"StopSignal":      "SIGUSR1",
+		"StopTimeout":     5,
+		"OnBuild":         []any{"RUN sh"},
+		"ArgsEscaped":     true,
+	}
+	for field, value := range refused {
+		t.Run(field, func(t *testing.T) {
+			body := limiterBody(t, func(b map[string]any) { b[field] = value })
+			if err := limiterPolicy().CheckCreate("excalibase-limit-0123456789ab", body); !errors.Is(err, ErrRefused) {
+				t.Fatalf("%s on the limiter: %v", field, err)
+			}
+		})
+	}
+}
+
+func TestTheLimiterTakesNoHostConfigFieldBeyondItsAllowlist(t *testing.T) {
+	refused := map[string]any{
+		"Memory": 1 << 20, "PidsLimit": 100, "Init": true, "ShmSize": 1 << 20, "Privileged": true,
+		"Ulimits": []any{map[string]any{"Name": "nofile", "Soft": 1, "Hard": 1}},
+		"Tmpfs":   map[string]any{"/x": ""}, "Mounts": []any{map[string]any{"Type": "tmpfs", "Target": "/x"}},
+		"Binds": []any{"v:/m"}, "Devices": []any{map[string]any{"PathOnHost": "/dev/net/tun"}},
+		"VolumesFrom": []any{"app"}, "DnsSearch": []any{"excalibase.internal"}, "DnsOptions": []any{"ndots:1"},
+		"LogConfig": map[string]any{"Type": "syslog"}, "UsernsMode": "host", "IpcMode": "host", "PidMode": "host",
+		"CgroupnsMode": "host", "Sysctls": map[string]any{"net.ipv4.ip_forward": "1"},
+		"PortBindings": map[string]any{"80/tcp": []any{map[string]any{"HostPort": "80"}}},
+		"CapAddExtra":  []any{"x"}, "Runtime": "runsc", "OomKillDisable": true, "CpuShares": 2,
+	}
+	for field, value := range refused {
+		t.Run(field, func(t *testing.T) {
+			body := limiterBody(t, func(b map[string]any) { hostConfig(b)[field] = value })
+			if err := limiterPolicy().CheckCreate("excalibase-limit-0123456789ab", body); !errors.Is(err, ErrRefused) {
+				t.Fatalf("HostConfig.%s on the limiter: %v", field, err)
+			}
+		})
+	}
+}
+
+func TestTheLimiterIsNeverRestarted(t *testing.T) {
+	for name, policy := range map[string]map[string]any{
+		"always":             {"Name": "always"},
+		"unless-stopped":     {"Name": "unless-stopped"},
+		"on-failure":         {"Name": "on-failure", "MaximumRetryCount": 3},
+		"a retry count only": {"Name": "", "MaximumRetryCount": 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := limiterBody(t, setHost("RestartPolicy", policy))
+			if err := limiterPolicy().CheckCreate("excalibase-limit-0123456789ab", body); !errors.Is(err, ErrRefused) {
+				t.Fatalf("restart %s: %v", name, err)
+			}
+		})
+	}
+	for _, name := range []string{"", "no"} {
+		body := limiterBody(t, setHost("RestartPolicy", map[string]any{"Name": name, "MaximumRetryCount": 0}))
+		if err := limiterPolicy().CheckCreate("excalibase-limit-0123456789ab", body); err != nil {
+			t.Errorf("restart %q refused: %v", name, err)
+		}
 	}
 }

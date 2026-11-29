@@ -182,7 +182,7 @@ func (p Policy) CheckCreate(name string, body []byte) error {
 		return err
 	}
 	netAdmin, err := p.limiterGrant(limiterCreate{Image: create.Image, Entrypoint: create.Entrypoint, Cmd: create.Cmd,
-		User: create.User, Env: create.Env, WorkingDir: create.WorkingDir, Labels: create.Labels, HostConfig: create.HostConfig})
+		User: create.User, Labels: create.Labels, HostConfig: create.HostConfig, Fields: fields})
 	if err != nil {
 		return err
 	}

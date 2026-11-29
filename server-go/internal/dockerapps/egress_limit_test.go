@@ -281,6 +281,8 @@ func TestShapingTheSameContainerAtOnceNeverCollidesOnTheHelpersName(t *testing.T
 		t.Fatal(err)
 	}
 	id := h.engine.appContainers("app-01")[0].id
+	// The helper runs long enough for every other shape of the container to try its create meanwhile.
+	h.engine.toolOutput = func([]string) (string, int) { time.Sleep(20 * time.Millisecond); return "", 0 }
 	errs := make(chan error, 12)
 	for range cap(errs) {
 		go func() { errs <- h.rt.shape(context.Background(), id, 1_000_000) }()
