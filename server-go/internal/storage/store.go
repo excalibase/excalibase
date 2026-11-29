@@ -396,6 +396,8 @@ type BackupRecordStore interface {
 type BackupScheduleStore interface {
 	UpsertSchedule(ctx context.Context, s *domain.BackupSchedule) error
 	ListEnabledSchedules(ctx context.Context) ([]domain.BackupSchedule, error)
+	// GetSchedule is the project's schedule, enabled or not; nil (no error) when it has none.
+	GetSchedule(ctx context.Context, projectID string) (*domain.BackupSchedule, error)
 	DeleteSchedule(ctx context.Context, projectID string) error
 }
 

@@ -728,6 +728,26 @@ fails the job with the reason. A recovery that still ends before the target
 fails the restore (`recovery ended before targetTime was reached`).
 Multi-replica platforms only fire scheduled backups from the lease
 holder (Postgres `pg_try_advisory_lock`).
+Every replica re-reads the schedule table every minute and rebuilds its cron
+entries from it, so a schedule saved or deleted through any replica reaches
+whichever one leads within a minute, and a replica that takes over leadership
+already holds every schedule.
+
+A pending or rolling app deploy is watched, and its pre-deploy command run, by
+one replica at a time: that replica holds a claim on the deploy (`watch_owner`,
+`watch_until` on `app_deploys`) and renews it every 30 seconds for as long as it
+works. A replica that finds the claim live leaves the deploy alone; one that
+finds it lapsed (90 seconds without renewal, by the database's clock) takes it
+over, but only when that replica's heartbeat (`replica_heartbeats`) has stopped
+too, so a replica that is alive and merely slow to renew keeps its deploy (for one
+more lease at most: an owner that fenced itself and could not release must not hold
+the deploy until it restarts; it also keeps retrying the release). Claims
+go through the platform database's separate probe connection, not the request
+pool, and a replica that cannot renew for most of the lease stops watching on its
+own, before another could take the deploy. On shutdown a replica gives its claims
+up once its watches have wound down, so the next sweep takes its deploys at once. A pre-deploy run left by a
+replica of the release before claims (no claim at all) keeps the old two-minute
+grace past its time limit before another replica fails it.
 
 Every background loop (sweeps, schedulers, renewals, the server-sites
 reconcile) elects its leader the same way in every `DEPLOYMENT_MODE`, over one

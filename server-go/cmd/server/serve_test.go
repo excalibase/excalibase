@@ -6,6 +6,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -272,5 +274,63 @@ func TestServeUntilStopped_EndsStreamsWhenShutdownBeginsButNotOrdinaryRequests(t
 	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A stopping replica gives its claims up once its requests are done, so another
+// replica takes the deploys it was watching at its next sweep, not after the lease.
+func TestServeUntilStopped_ReleasesWhatItHoldsAfterTheRequestsFinish(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	srv := listenOnFreePort(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		<-release
+	}))
+	var released atomic.Bool
+	var requestsDoneWhenReleased atomic.Bool
+	finished := make(chan struct{})
+	ctx, stop := context.WithCancel(context.Background())
+	done := runServePlan(ctx, shutdownPlan{Grace: 5 * time.Second, Release: func() {
+		released.Store(true)
+		select {
+		case <-finished:
+			requestsDoneWhenReleased.Store(true)
+		default:
+		}
+	}}, srv)
+	go func() {
+		resp, err := http.Get("http://" + srv.listener.Addr().String())
+		if err == nil {
+			resp.Body.Close()
+		}
+		close(finished)
+	}()
+	<-started
+	stop()
+	time.Sleep(100 * time.Millisecond)
+	if released.Load() {
+		t.Fatal("claims were released while a request was still running")
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if !released.Load() || !requestsDoneWhenReleased.Load() {
+		t.Fatalf("released=%v after the requests finished=%v, want both", released.Load(), requestsDoneWhenReleased.Load())
+	}
+}
+
+func TestStartServerReleasesTheDeployClaimsOfTheService(t *testing.T) {
+	body, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "Release: releaseDeployClaims(") {
+		t.Error("main does not hand the deploy claims to the shutdown plan")
+	}
+	if !strings.Contains(string(body), "NewPostgresDeployStore(sqlStore.DB()).WithClaimDB(heartbeatDB(sqlStore))") {
+		t.Error("deploy claims go through the request pool: a full pool would stop their renewals")
+	}
+	if releaseDeployClaims(nil) == nil {
+		t.Error("no deploy service must still give a callable release")
 	}
 }

@@ -53,3 +53,18 @@ func TestBackupSchedules_UpsertOverwrites(t *testing.T) {
 		t.Errorf("after upsert: %+v", got)
 	}
 }
+
+func TestBackupSchedules_GetReturnsTheScheduleEnabledOrNotAndNilWhenNone(t *testing.T) {
+	ss := NewBackupSchedules(testStore(t))
+	ctx := context.Background()
+	if got, err := ss.GetSchedule(ctx, "p1"); err != nil || got != nil {
+		t.Fatalf("no schedule: got %+v, %v", got, err)
+	}
+	if err := ss.UpsertSchedule(ctx, &domain.BackupSchedule{ProjectID: "p1", Cron: "0 0 * * *", RetentionDays: 3, Enabled: false}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ss.GetSchedule(ctx, "p1")
+	if err != nil || got == nil || got.Cron != "0 0 * * *" || got.RetentionDays != 3 || got.Enabled {
+		t.Fatalf("schedule: %+v, %v", got, err)
+	}
+}

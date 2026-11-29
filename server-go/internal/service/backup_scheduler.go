@@ -34,7 +34,7 @@ type BackupScheduler struct {
 
 	mu     sync.Mutex
 	cron   *cron.Cron
-	jobs   map[string]cron.EntryID // projectID → cron entry id
+	jobs   map[string]scheduledJob // projectID → its cron entry
 	parser cron.Parser
 	// checkSchedule is the rule a registered schedule must meet: the same
 	// five-field, at-most-hourly format the Kubernetes route takes.
@@ -42,7 +42,25 @@ type BackupScheduler struct {
 
 	// running is true between Start and Stop; serialises double-start.
 	running bool
+
+	// reconcileEvery is how often the schedules are read again; zero is
+	// defaultReconcileEvery.
+	reconcileEvery time.Duration
+	stopReconcile  chan struct{}
+	reconcileDone  chan struct{}
 }
+
+// scheduledJob is one project's cron entry and the spec it was built from, so a
+// schedule whose cron changed through another replica is noticed.
+type scheduledJob struct {
+	id   cron.EntryID
+	spec string
+}
+
+// defaultReconcileEvery is how often each replica compares its cron entries
+// with the schedule table. A schedule saved or deleted through any replica
+// reaches the leader within this time.
+const defaultReconcileEvery = time.Minute
 
 func NewBackupScheduler(c BackupSchedulerConfig) *BackupScheduler {
 	logger := c.Logger
@@ -54,7 +72,7 @@ func NewBackupScheduler(c BackupSchedulerConfig) *BackupScheduler {
 		backups:       c.Backups,
 		leadership:    NewLeadership(c.Lock),
 		logger:        logger,
-		jobs:          make(map[string]cron.EntryID),
+		jobs:          make(map[string]scheduledJob),
 		parser:        cron.NewParser(cron.Minute | cron.Hour | cron.Dom | cron.Month | cron.Dow | cron.Descriptor),
 		checkSchedule: k8s.ValidateBackupSchedule,
 	}
@@ -83,8 +101,8 @@ func (s *BackupScheduler) Unregister(ctx context.Context, projectID string) erro
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if id, ok := s.jobs[projectID]; ok {
-		s.cron.Remove(id)
+	if job, ok := s.jobs[projectID]; ok {
+		s.cron.Remove(job.id)
 		delete(s.jobs, projectID)
 	}
 	return nil
@@ -102,33 +120,100 @@ func (s *BackupScheduler) Start(ctx context.Context) error {
 	s.running = true
 	s.mu.Unlock()
 
-	schedules, err := s.store.ListEnabledSchedules(ctx)
-	if err != nil {
+	if err := s.Reconcile(ctx); err != nil {
 		return fmt.Errorf("list schedules: %w", err)
 	}
-	s.mu.Lock()
-	for i := range schedules {
-		s.replaceJobLocked(&schedules[i])
-	}
-	s.mu.Unlock()
 
 	s.cron.Start()
+	s.startReconcileLoop()
 	return nil
 }
+
+// Reconcile makes the cron entries match the schedule table: it adds the
+// schedules saved through another replica, rebinds those whose cron changed and
+// drops those deleted or disabled. Every replica does it, so whichever one
+// leads holds every schedule. A table that cannot be read changes nothing.
+func (s *BackupScheduler) Reconcile(ctx context.Context) error {
+	schedules, err := s.store.ListEnabledSchedules(ctx)
+	if err != nil {
+		return err
+	}
+	wanted := make(map[string]struct{}, len(schedules))
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cron == nil {
+		return nil
+	}
+	for i := range schedules {
+		sched := &schedules[i]
+		wanted[sched.ProjectID] = struct{}{}
+		if job, ok := s.jobs[sched.ProjectID]; ok && job.spec == sched.Cron {
+			continue
+		}
+		s.replaceJobLocked(sched)
+	}
+	for projectID, job := range s.jobs {
+		if _, ok := wanted[projectID]; !ok {
+			s.cron.Remove(job.id)
+			delete(s.jobs, projectID)
+		}
+	}
+	return nil
+}
+
+func (s *BackupScheduler) startReconcileLoop() {
+	every := s.reconcileEvery
+	if every <= 0 {
+		every = defaultReconcileEvery
+	}
+	stop, done := make(chan struct{}), make(chan struct{})
+	s.mu.Lock()
+	s.stopReconcile, s.reconcileDone = stop, done
+	s.mu.Unlock()
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(every)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				ctx, cancel := context.WithTimeout(context.Background(), scheduleReconcileTimeout)
+				if err := s.Reconcile(ctx); err != nil {
+					s.logger.Printf("scheduler: reconcile schedules: %v", err)
+				}
+				cancel()
+			}
+		}
+	}()
+}
+
+// scheduleReconcileTimeout bounds one read of the schedule table.
+const scheduleReconcileTimeout = 30 * time.Second
 
 // Stop tears down the cron runtime cleanly.
 func (s *BackupScheduler) Stop() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if !s.running {
+		s.mu.Unlock()
 		return
 	}
+	stop, done := s.stopReconcile, s.reconcileDone
+	s.mu.Unlock()
+	if stop != nil {
+		close(stop)
+		<-done
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stopReconcile, s.reconcileDone = nil, nil
 	if s.cron != nil {
 		ctx := s.cron.Stop()
 		<-ctx.Done()
 		s.cron = nil
 	}
-	s.jobs = make(map[string]cron.EntryID)
+	s.jobs = make(map[string]scheduledJob)
 	s.running = false
 	// Hand the claim back so another replica leads immediately, rather than
 	// waiting for this process's session to be reaped.
@@ -145,11 +230,18 @@ func (s *BackupScheduler) JobCount() int {
 	return len(s.jobs)
 }
 
+// JobSpec is the cron spec a project's entry fires on, or "" with none.
+func (s *BackupScheduler) JobSpec(projectID string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.jobs[projectID].spec
+}
+
 // replaceJobLocked re-binds the cron entry for a project. Caller
 // must hold s.mu.
 func (s *BackupScheduler) replaceJobLocked(sched *domain.BackupSchedule) {
-	if id, ok := s.jobs[sched.ProjectID]; ok {
-		s.cron.Remove(id)
+	if job, ok := s.jobs[sched.ProjectID]; ok {
+		s.cron.Remove(job.id)
 		delete(s.jobs, sched.ProjectID)
 	}
 	if !sched.Enabled || s.cron == nil {
@@ -161,7 +253,7 @@ func (s *BackupScheduler) replaceJobLocked(sched *domain.BackupSchedule) {
 		s.logger.Printf("scheduler: failed to add cron for %s: %v", projectID, err)
 		return
 	}
-	s.jobs[projectID] = id
+	s.jobs[projectID] = scheduledJob{id: id, spec: sched.Cron}
 }
 
 // fireOne is the per-project tick. It checks leadership before
@@ -178,6 +270,20 @@ func (s *BackupScheduler) fireOne(projectID string) {
 	if !acquired {
 		// Another replica owns the lease; sit this tick out.
 		return
+	}
+
+	// Read the table again now that this replica leads: a schedule deleted, disabled
+	// or re-timed since this entry was built (through another replica) must not fire.
+	current, err := s.store.GetSchedule(ctx, projectID)
+	if err != nil {
+		s.logger.Printf("scheduler: re-read schedule of %s, not firing: %v", projectID, err)
+		return
+	}
+	if current == nil || !current.Enabled {
+		return
+	}
+	if built := s.JobSpec(projectID); built != "" && built != current.Cron {
+		return // re-timed elsewhere: the next reconcile rebinds the entry
 	}
 
 	if _, err := s.backups.TriggerScheduledBackup(ctx, projectID); err != nil {

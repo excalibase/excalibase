@@ -17,10 +17,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
-// preDeployResumeGrace is how long past its limit a pre-deploy run is still
-// presumed alive, since another replica may be running it.
-const preDeployResumeGrace = 2 * time.Minute
-
 // startWithPreDeploy records the deploy as waiting on its command and hands the
 // run, then the switch, to the watch: nothing runs inside the request.
 func (s *AppDeployService) startWithPreDeploy(ctx context.Context, deploy *apphost.Deploy, target *apphost.App,
@@ -125,35 +121,46 @@ func (s *AppDeployService) switchUnderLease(ctx context.Context, deploy *apphost
 	return true
 }
 
-// resumePreDeploy settles a deploy whose pre-deploy stage the process that ran it
-// did not finish. A run still inside its time is left alone, since another
-// replica may be running it, unless this is the boot sweep: nothing is running
-// here yet, so what was left pending is dead. A deploy whose command passed but
+// preDeployResumeGrace is how long past its limit a pre-deploy run nobody ever claimed is still
+// presumed alive: a replica of the release before claims cannot be asked.
+const preDeployResumeGrace = 2 * time.Minute
+
+// stillInsideItsTime is whether a run that carries no claim can still belong to a live replica.
+func stillInsideItsTime(run *apphost.PreDeployRun) bool {
+	switch run.Status {
+	case apphost.PreDeployRunning:
+		return time.Since(run.StartedAt) < time.Duration(run.TimeoutSeconds)*time.Second+preDeployResumeGrace
+	case apphost.PreDeploySucceeded:
+		return run.FinishedAt != nil && time.Since(*run.FinishedAt) < preDeployResumeGrace
+	}
+	return false
+}
+
+// resumePreDeploy settles a deploy whose pre-deploy stage the replica that ran it
+// did not finish. Whether that replica is gone is the claim's to say, not the
+// clock's (only a run no replica ever claimed falls back to the clock): a replica running its command keeps renewing its claim, so a watch
+// started here takes the deploy only once that claim has lapsed, and a run another
+// replica is still working on is left alone. A deploy whose command passed but
 // whose switch was never recorded is rolled back, not watched: nothing proves
 // its copies were applied. The settlement runs as a watch does, off the sweep
 // and cancellable by a pause or a newer deploy.
-func (s *AppDeployService) resumePreDeploy(ctx context.Context, deploy *apphost.Deploy, namespace string, atBoot bool) bool {
+func (s *AppDeployService) resumePreDeploy(ctx context.Context, deploy *apphost.Deploy, namespace string) bool {
 	report := deploy.Spec.Report
 	if report == nil || report.PreDeploy == nil || report.Stage != apphost.StagePreDeploy {
 		return false
 	}
-	run := report.PreDeploy
 	name := k8s.AppObjectName(deploy.Spec.AppName)
-	switch run.Status {
+	if !deploy.Claimed && stillInsideItsTime(report.PreDeploy) {
+		return true // no replica ever claimed it: a pod from before claims may be running it
+	}
+	switch report.PreDeploy.Status {
 	case apphost.PreDeployRunning:
-		limit := time.Duration(run.TimeoutSeconds)*time.Second + preDeployResumeGrace
-		if !atBoot && time.Since(run.StartedAt) < limit {
-			return true
-		}
 		s.watchAfter(ctx, *deploy, namespace, deploy.Spec.AppName, func(ctx context.Context, d *apphost.Deploy) bool {
 			s.settleUnfinishedRun(ctx, d, namespace, name)
 			return false
 		})
 		return true
 	case apphost.PreDeploySucceeded:
-		if !atBoot && run.FinishedAt != nil && time.Since(*run.FinishedAt) < preDeployResumeGrace {
-			return true
-		}
 		s.watchAfter(ctx, *deploy, namespace, deploy.Spec.AppName, func(ctx context.Context, d *apphost.Deploy) bool {
 			s.settleInterrupted(ctx, d, namespace, name)
 			return false
@@ -184,6 +191,9 @@ func (s *AppDeployService) settleInterrupted(ctx context.Context, deploy *apphos
 
 // saveReport keeps the report on the deploy and in the store; a store that cannot take it is logged, not fatal.
 func (s *AppDeployService) saveReport(deploy *apphost.Deploy, report *apphost.DeployReport) {
+	if s.fencedOut(deploy) {
+		return
+	}
 	deploy.Spec.Report = report
 	if err := s.deploys.UpdateReport(deploy.ID, report); err != nil {
 		log.Printf("deploy %s: save its report: %v", deploy.ID, err)
@@ -200,6 +210,9 @@ func (s *AppDeployService) failRollout(ctx context.Context, deploy *apphost.Depl
 // has it under the lease, and a deploy it refuses is left alone.
 func (s *AppDeployService) rollBackFailedRollout(ctx context.Context, deploy *apphost.Deploy, cause error, namespace, name string,
 	onlyIf func(*apphost.Deploy) bool) {
+	if fenced(ctx) {
+		return // another replica owns this deploy now: nothing here may touch it
+	}
 	report := apphost.DeployReport{Stage: apphost.StageRollout}
 	if deploy.Spec.Report != nil {
 		report.PreDeploy = deploy.Spec.Report.PreDeploy
@@ -211,6 +224,9 @@ func (s *AppDeployService) rollBackFailedRollout(ctx context.Context, deploy *ap
 	report.Rollback = switched.outcome
 	if switched.wait {
 		report.Rollback = s.awaitRestore(ctx, deploy, switched, namespace, name)
+	}
+	if fenced(ctx) {
+		return // lost the claim while waiting: the replica that took over writes the report
 	}
 	s.saveReport(deploy, &report)
 	if ctx.Err() != nil {

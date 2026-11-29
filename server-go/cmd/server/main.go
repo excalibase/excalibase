@@ -415,7 +415,7 @@ func runServer(cfg config.AppConfig) {
 
 	r := buildRouter(cfg, sqlStore, store, deps)
 
-	startServer(cfg, r, deps.ready, deps.streams)
+	startServer(cfg, r, deps.ready, deps.streams, deps.appDeploySvc)
 }
 
 // featureWiringDeps reports what main actually built. The project database
@@ -1810,7 +1810,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	appEnv := service.NewAppEnvResolver(vc, store)
 	appEnv.SetFeatures(cfg.Features())
 	appDeploySvc := service.NewAppDeployService(
-		apphost.NewPostgresAppStore(sqlStore.DB()), apphost.NewPostgresDeployStore(sqlStore.DB()),
+		apphost.NewPostgresAppStore(sqlStore.DB()), apphost.NewPostgresDeployStore(sqlStore.DB()).WithClaimDB(heartbeatDB(sqlStore)),
 		appRuntime, store, appEnv, appRenderOptions(cfg))
 	wireAppLifecycle(appDeploySvc, a.claimer, vc)
 	appDeploySvc.SetProxyGuard(newProxyGuard(cfg, sqlStore))
@@ -3142,11 +3142,19 @@ func newListeners(cfg config.AppConfig, router http.Handler) (public, internal *
 	return public, internal
 }
 
+// releaseDeployClaims is what a stopping replica does with the deploys it watches.
+func releaseDeployClaims(deploys *service.AppDeployService) func() {
+	if deploys == nil {
+		return func() { /* no app hosting here: no claims to give up */ }
+	}
+	return deploys.ReleaseClaims
+}
+
 // startServer serves both listeners until SIGTERM or interrupt, then drains:
 // /readyz fails first, then each listener finishes its in-flight requests (up
 // to cfg.ShutdownTimeout). It returns after a clean stop so runServer's
 // deferred stops run; a listener that breaks on its own exits the process.
-func startServer(cfg config.AppConfig, r *chi.Mux, ready *readiness.Checker, streams *streamGate) {
+func startServer(cfg config.AppConfig, r *chi.Mux, ready *readiness.Checker, streams *streamGate, deploys *service.AppDeployService) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	public, internal := newListeners(cfg, r)
@@ -3155,7 +3163,7 @@ func startServer(cfg config.AppConfig, r *chi.Mux, ready *readiness.Checker, str
 		log.Fatalf("Server failed: %v", err)
 	}
 	log.Printf("Excalibase Go server starting: public (edge) on %s, internal on %s", public.Addr, internal.Addr)
-	plan := shutdownPlan{Grace: cfg.ShutdownTimeout, DrainDelay: cfg.ShutdownDrainDelay, Drain: ready.Drain, EndStreams: streams.End}
+	plan := shutdownPlan{Grace: cfg.ShutdownTimeout, DrainDelay: cfg.ShutdownDrainDelay, Drain: ready.Drain, EndStreams: streams.End, Release: releaseDeployClaims(deploys)}
 	if err := serveUntilStopped(ctx, servers, plan); err != nil {
 		log.Fatalf("Server failed: %v", err)
 	}

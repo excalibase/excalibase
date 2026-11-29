@@ -166,6 +166,102 @@ type fakeDeployStore struct {
 	// appTier is what RecordResize recorded for each app, keyed by app id.
 	appTier   map[string]domain.TierType
 	recordErr error
+	// claims is who watches each unfinished deploy, until when; now is the store's clock.
+	claims   map[string]fakeClaim
+	now      func() time.Time
+	claimErr error
+	// lastClaimOK is when a claim or renewal last succeeded.
+	lastClaimOK time.Time
+	// releaseFailures is how many releases fail before one is accepted; released counts the accepted ones.
+	releaseFailures int
+}
+
+type fakeClaim struct {
+	owner string
+	until time.Time
+}
+
+func (f *fakeDeployStore) clock() time.Time {
+	if f.now != nil {
+		return f.now()
+	}
+	return time.Now()
+}
+
+func (f *fakeDeployStore) ClaimWatch(id, owner string, lease time.Duration) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.claimErr != nil {
+		return false, f.claimErr
+	}
+	for _, d := range f.deploys {
+		if d.ID != id || (d.Status != apphost.DeployStatusPending && d.Status != apphost.DeployStatusRolling) {
+			continue
+		}
+		held, ok := f.claims[id]
+		if ok && held.owner != "" && held.owner != owner && held.until.After(f.clock()) {
+			return false, nil
+		}
+		f.claims[id] = fakeClaim{owner: owner, until: f.clock().Add(lease)}
+		f.lastClaimOK = time.Now()
+		return true, nil
+	}
+	return false, nil
+}
+
+func (f *fakeDeployStore) ReleaseWatch(id, owner string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.releaseFailures > 0 {
+		f.releaseFailures--
+		return errClaimDown
+	}
+	if held, ok := f.claims[id]; ok && held.owner == owner {
+		f.claims[id] = fakeClaim{} // released: claimed once, free now
+	}
+	return nil
+}
+
+func (f *fakeDeployStore) failNextReleases(n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.releaseFailures = n
+}
+
+func (f *fakeDeployStore) setClaimErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.claimErr = err
+}
+
+func (f *fakeDeployStore) lastClaimSucceededAt() time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lastClaimOK
+}
+
+// claimedBy is who holds the live claim on a deploy, or "".
+func (f *fakeDeployStore) claimedBy(id string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if held, ok := f.claims[id]; ok && held.until.After(f.clock()) {
+		return held.owner
+	}
+	return ""
+}
+
+// holder is the owner recorded on a deploy even after its lease lapsed; "" once it was released.
+func (f *fakeDeployStore) holder(id string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.claims[id].owner
+}
+
+// takeOver hands the deploy to another owner, as a replica that found the lease lapsed would.
+func (f *fakeDeployStore) takeOver(id, owner string, lease time.Duration) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.claims[id] = fakeClaim{owner: owner, until: f.clock().Add(lease)}
 }
 
 func (f *fakeDeployStore) RecordResize(resize *apphost.Deploy) error {
@@ -204,7 +300,7 @@ func (f *fakeDeployStore) finishSeeded(id string) {
 }
 
 func newFakeDeployStore() *fakeDeployStore {
-	return &fakeDeployStore{appStatus: map[string]string{}, appTier: map[string]domain.TierType{}}
+	return &fakeDeployStore{appStatus: map[string]string{}, appTier: map[string]domain.TierType{}, claims: map[string]fakeClaim{}}
 }
 
 func (f *fakeDeployStore) Create(deploy *apphost.Deploy) error {
@@ -292,6 +388,7 @@ func (f *fakeDeployStore) ListUnfinished() ([]*apphost.Deploy, error) {
 	for _, d := range f.deploys {
 		if d.Status == apphost.DeployStatusPending || d.Status == apphost.DeployStatusRolling {
 			copied := *d
+			_, copied.Claimed = f.claims[d.ID]
 			out = append(out, &copied)
 		}
 	}

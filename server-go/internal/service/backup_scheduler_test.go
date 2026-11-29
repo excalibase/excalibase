@@ -16,6 +16,7 @@ import (
 type fakeScheduleStore struct {
 	mu        sync.Mutex
 	schedules []domain.BackupSchedule
+	listErr   error
 }
 
 func (f *fakeScheduleStore) UpsertSchedule(_ context.Context, s *domain.BackupSchedule) error {
@@ -34,6 +35,9 @@ func (f *fakeScheduleStore) UpsertSchedule(_ context.Context, s *domain.BackupSc
 func (f *fakeScheduleStore) ListEnabledSchedules(_ context.Context) ([]domain.BackupSchedule, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	out := []domain.BackupSchedule{}
 	for _, s := range f.schedules {
 		if s.Enabled {
@@ -41,6 +45,21 @@ func (f *fakeScheduleStore) ListEnabledSchedules(_ context.Context) ([]domain.Ba
 		}
 	}
 	return out, nil
+}
+
+func (f *fakeScheduleStore) GetSchedule(_ context.Context, projectID string) (*domain.BackupSchedule, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	for _, s := range f.schedules {
+		if s.ProjectID == projectID {
+			found := s
+			return &found, nil
+		}
+	}
+	return nil, nil
 }
 
 func (f *fakeScheduleStore) DeleteSchedule(_ context.Context, projectID string) error {
@@ -251,7 +270,10 @@ func (l *refusingLock) Acquire(context.Context) (storage.LeaderLease, bool, erro
 // EXC-593: a paused project's database is stopped and has written nothing
 // since its pause backup; its schedule passes over it rather than failing.
 func TestScheduler_SkipsAPausedProject(t *testing.T) {
-	scheduler, _, instances, adapter, _ := setupScheduler(t)
+	scheduler, schedules, instances, adapter, _ := setupScheduler(t)
+	for _, project := range []string{"p1", "p2"} {
+		schedules.UpsertSchedule(context.Background(), &domain.BackupSchedule{ProjectID: project, Cron: "0 * * * *", Enabled: true})
+	}
 	instances.Create(&domain.DatabaseInstance{BackupEnabled: boolPtr(true),
 		ProjectID: "p1", DeploymentMode: domain.ModeDocker, Status: string(domain.StatusPaused),
 	})
