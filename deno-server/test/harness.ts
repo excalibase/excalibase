@@ -26,6 +26,8 @@ export interface RuntimeOptions {
    * does not grant fails here as it does in production (EXC-625).
    */
   imageEnvPermissions?: boolean;
+  /** EXC-336: EXCALIBASE_MAX_REQUEST_WORKERS, the cap on per-request workers. */
+  maxRequestWorkers?: number;
 }
 
 export interface RuntimeHandle {
@@ -77,6 +79,7 @@ export async function startRuntime(opts: RuntimeOptions = {}): Promise<RuntimeHa
   };
   if (opts.v2Enabled) env.EXCALIBASE_FUNCTIONS_V2 = "1";
   if (opts.allowedHosts) env.ALLOWED_HOSTS = opts.allowedHosts;
+  if (opts.maxRequestWorkers) env.EXCALIBASE_MAX_REQUEST_WORKERS = String(opts.maxRequestWorkers);
   if (opts.provisioningUrl) env.EXCALIBASE_PROVISIONING_URL = opts.provisioningUrl;
 
   const cmd = new Deno.Command(Deno.execPath(), {

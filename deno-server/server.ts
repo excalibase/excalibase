@@ -38,6 +38,7 @@
 import { newId } from "./runtime/ids.ts";
 import { MutationScopes } from "./runtime/mutation_scopes.ts";
 import { drainThenExit, shutdownDrainMs } from "./runtime/shutdown.ts";
+import { WorkerSlots } from "./runtime/worker_slots.ts";
 import { runXFailure, runXTargetError, withoutCrashDetail } from "./runtime/invoke_errors.ts";
 import type { InvokeResponse, RunXFailure } from "./runtime/invoke_errors.ts";
 import { outboundDeniedMessage } from "./runtime/outbound_denied.ts";
@@ -79,6 +80,29 @@ interface PendingRequest {
   resolve: (r: InvokeResponse) => void;
   reject: (e: Error) => void;
   timeout: number;
+  // The worker running this request: a crash fails only its own requests.
+  worker: Worker;
+}
+
+// EXC-336: how a function's module scope relates to the requests it serves.
+//   "request" (default) — a fresh worker per invocation, so nothing a request
+//     leaves in a module global, in globalThis or in a cache reaches the next
+//     request, whichever end user sends it.
+//   "warm" — one worker for the function's life; only when the function's own
+//     module says `export const isolation = "warm"`. Module state is then
+//     shared by every end user of the function.
+type Isolation = "request" | "warm";
+
+// Everything needed to start another worker for the same deployed version.
+interface WorkerSpec {
+  workerCode: string;
+  allowedHosts: string[];
+}
+
+interface BootedWorker {
+  worker: Worker;
+  metadataExports: unknown;
+  isolation: Isolation;
 }
 
 interface LogEntry {
@@ -89,7 +113,13 @@ interface LogEntry {
 
 interface ScriptMetadata {
   id: string;
-  worker: Worker;
+  // The long-lived worker of a "warm" function; null when each invocation
+  // starts its own (see Isolation).
+  worker: Worker | null;
+  spec: WorkerSpec;
+  isolation: Isolation;
+  // Per-request workers currently running, so delete() can stop them.
+  liveWorkers: Set<Worker>;
   createdAt: Date;
   invocations: number;
   // pending tracks in-flight invocations keyed by request id so concurrent
@@ -135,6 +165,12 @@ const MAX_CODE_SIZE = 512 * 1024; // 512 KB
 const MAX_INVOKE_BODY = 1024 * 1024; // 1 MB
 const MAX_SCRIPTS = 100;
 const INVOKE_TIMEOUT_MS = 30_000;
+// EXC-336: per-request functions start a worker per invocation. At most this
+// many run at once across the runtime; a request waits up to WORKER_SLOT_WAIT_MS
+// for one before it is refused as busy.
+const MAX_REQUEST_WORKERS = Math.max(1, Number(Deno.env.get("EXCALIBASE_MAX_REQUEST_WORKERS") || "32"));
+const WORKER_SLOT_WAIT_MS = 10_000;
+const requestWorkerSlots = new WorkerSlots(MAX_REQUEST_WORKERS);
 const WORKER_INIT_TIMEOUT_MS = 5_000;
 // Allow dot so the Go side's runtime id (`projectId__moduleName.exportName`)
 // can register the parity-sweep `db.insert` / `db.find` bundle ids.
@@ -396,6 +432,8 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
     // Go bundler already targets ES2022 JS, but inline test bundles in
     // the harness rely on the parser tolerating TS syntax.
     let __exportNames = [];
+    // EXC-336: only the exact string "warm" keeps module state between requests.
+    let __isolation = 'request';
     {
       const __userCode = ${JSON.stringify(userCode)};
       const __userBlob = new Blob([__userCode], { type: 'application/javascript' });
@@ -403,6 +441,7 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
       try {
         const __userModule = await import(__userUrl);
         __exportNames = __userModule ? Object.keys(__userModule) : [];
+        if (__userModule && __userModule.isolation === 'warm') __isolation = 'warm';
         // Prefer the ESM default export when present; fall back to the
         // legacy global slot for test and historical bundles that did not
         // use export default.
@@ -1156,7 +1195,7 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
       }
     } catch (_metaErr) { /* ignore */ }
 
-    self.postMessage({ type: 'ready' });
+    self.postMessage({ type: 'ready', isolation: __isolation });
   `;
 }
 
@@ -1396,6 +1435,101 @@ async function sendSchedulerOps(projectId: string, ops: SchedulerOp[]): Promise<
   await res.body?.cancel();
 }
 
+/**
+ * Boot one worker from the spec and wait for its 'ready' handshake. Resolves
+ * with the worker, the v2 metadata it reported and the isolation its module
+ * declared. Rejects (and terminates the worker) when the module fails to load.
+ */
+async function bootWorker(spec: WorkerSpec): Promise<BootedWorker> {
+  // TypeScript MIME type tells Deno to treat the blob as TS and strip type
+  // annotations. Without this, user code with `req: Request` annotations
+  // fails to parse as plain JS.
+  const blob = new Blob([spec.workerCode], { type: "application/typescript" });
+
+  // The egress allowlist (EXC-348); `false` when there is nothing to grant.
+  const netPermission: boolean | string[] = egressAllowlist(spec.allowedHosts);
+
+  // Phase 9b.G — grant the worker scoped `read` access to the vendored
+  // @excalibase/server library directory ONLY. Without this Deno's import
+  // map resolution succeeds (the key matches) but the worker is then
+  // denied at the file:// load step ("Requires read access to …"). The
+  // permission is a path allow-list, not a blanket `true` — user code
+  // cannot read /etc/passwd, the host pgdata, or any other path.
+  const readPermission: boolean | string[] = [VENDORED_LIB_DIR];
+
+  const workerUrl = URL.createObjectURL(blob);
+  const worker = new Worker(workerUrl, {
+    type: "module",
+    // deno-lint-ignore no-explicit-any
+    deno: {
+      permissions: {
+        net: netPermission,
+        env: false,
+        read: readPermission,
+        write: false,
+        run: false,
+        ffi: false,
+      },
+    },
+  } as any);
+
+  // Capture metadata reported during init. The worker emits it before
+  // 'ready'; we buffer here and forward to provisioning after the
+  // handshake so a failed HTTP callback never blocks the deploy.
+  let metadataExports: unknown = null;
+  let isolation: Isolation = "request";
+
+  // Wait for the worker's 'ready' message. Installs a temporary handler
+  // that swaps to the permanent router on first 'ready'.
+  await new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      // Terminate the orphan so we don't leak it on init failure.
+      try { worker.terminate(); } catch (terminateErr) { console.debug("[runtime] terminate on timeout:", terminateErr); }
+      reject(new Error("worker init timeout"));
+    }, WORKER_INIT_TIMEOUT_MS);
+    worker.onmessage = (e) => {
+      if (e.data?.type === "metadata") {
+        metadataExports = e.data.exports;
+        return;
+      }
+      if (e.data?.type === "bootError") {
+        // Phase 9b.F — the user module failed to load (parse error,
+        // unresolvable npm specifier, etc.). The worker has already
+        // posted a structured message and re-thrown; the onerror
+        // handler below will fire next. We pre-empt with the structured
+        // message so the caller sees a deploy error that names the
+        // root cause instead of a generic "worker init error".
+        clearTimeout(timeout);
+        try { worker.terminate(); } catch (terminateErr) { console.debug("[runtime] terminate on bootError:", terminateErr); }
+        reject(new UserCodeError(typeof e.data.error === "string" && e.data.error.length > 0
+          ? e.data.error
+          : "user module failed to load"));
+        return;
+      }
+      if (e.data?.type === "ready") {
+        clearTimeout(timeout);
+        isolation = e.data.isolation === "warm" ? "warm" : "request";
+        resolve();
+      }
+    };
+    worker.onerror = (err) => {
+      clearTimeout(timeout);
+      try { worker.terminate(); } catch (terminateErr) { console.debug("[runtime] terminate on error:", terminateErr); }
+      // Phase 9b.F — module-eval failure inside a Deno worker fires
+      // BOTH a structured bootError postMessage and the onerror event.
+      // Use preventDefault() so the error is not re-thrown on the
+      // parent process side (which would crash the runtime).
+      try { err.preventDefault(); } catch (_e) { /* not all envs expose it */ }
+      reject(new Error(err.message ?? "worker init error"));
+    };
+  }).finally(() => URL.revokeObjectURL(workerUrl));
+  return { worker, metadataExports, isolation };
+}
+
+function terminateQuietly(worker: Worker, what: string): void {
+  try { worker.terminate(); } catch (terminateErr) { console.debug(`[runtime] terminate ${what}:`, terminateErr); }
+}
+
 class FunctionRuntime {
   private readonly scripts = new Map<string, ScriptMetadata>();
   private readonly refusals = new DeployRefusals(MAX_SCRIPTS, MAX_LOG_LINE);
@@ -1417,92 +1551,18 @@ class FunctionRuntime {
     // The running version, if any, keeps answering until its replacement is ready.
     const existing = this.scripts.get(id);
 
-    const workerCode = buildWorkerCode(code, secrets);
-    // TypeScript MIME type tells Deno to treat the blob as TS and strip type
-    // annotations. Without this, user code with `req: Request` annotations
-    // fails to parse as plain JS.
-    const blob = new Blob([workerCode], { type: "application/typescript" });
-
-    // The egress allowlist (EXC-348); `false` when there is nothing to grant.
-    const netPermission: boolean | string[] = egressAllowlist(allowedHosts);
-
-    // Phase 9b.G — grant the worker scoped `read` access to the vendored
-    // @excalibase/server library directory ONLY. Without this Deno's import
-    // map resolution succeeds (the key matches) but the worker is then
-    // denied at the file:// load step ("Requires read access to …"). The
-    // permission is a path allow-list, not a blanket `true` — user code
-    // cannot read /etc/passwd, the host pgdata, or any other path.
-    const readPermission: boolean | string[] = [VENDORED_LIB_DIR];
-
-    const worker = new Worker(URL.createObjectURL(blob), {
-      type: "module",
-      // deno-lint-ignore no-explicit-any
-      deno: {
-        permissions: {
-          net: netPermission,
-          env: false,
-          read: readPermission,
-          write: false,
-          run: false,
-          ffi: false,
-        },
-      },
-    } as any);
-
-    // Capture metadata reported during init. The worker emits it before
-    // 'ready'; we buffer here and forward to provisioning after the
-    // handshake so a failed HTTP callback never blocks the deploy.
-    let initMetadataExports: unknown = null;
-
-    // Wait for the worker's 'ready' message. Installs a temporary handler
-    // that swaps to the permanent router on first 'ready'.
-    await new Promise<void>((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        // Terminate the orphan so we don't leak it on init failure.
-        try { worker.terminate(); } catch (terminateErr) { console.debug("[runtime] terminate on timeout:", terminateErr); }
-        reject(new Error("worker init timeout"));
-      }, WORKER_INIT_TIMEOUT_MS);
-      worker.onmessage = (e) => {
-        if (e.data?.type === "metadata") {
-          initMetadataExports = e.data.exports;
-          return;
-        }
-        if (e.data?.type === "bootError") {
-          // Phase 9b.F — the user module failed to load (parse error,
-          // unresolvable npm specifier, etc.). The worker has already
-          // posted a structured message and re-thrown; the onerror
-          // handler below will fire next. We pre-empt with the structured
-          // message so the caller sees a deploy error that names the
-          // root cause instead of a generic "worker init error".
-          clearTimeout(timeout);
-          try { worker.terminate(); } catch (terminateErr) { console.debug("[runtime] terminate on bootError:", terminateErr); }
-          reject(new UserCodeError(typeof e.data.error === "string" && e.data.error.length > 0
-            ? e.data.error
-            : "user module failed to load"));
-          return;
-        }
-        if (e.data?.type === "ready") {
-          clearTimeout(timeout);
-          resolve();
-        }
-      };
-      worker.onerror = (err) => {
-        clearTimeout(timeout);
-        try { worker.terminate(); } catch (terminateErr) { console.debug("[runtime] terminate on error:", terminateErr); }
-        // Phase 9b.F — module-eval failure inside a Deno worker fires
-        // BOTH a structured bootError postMessage and the onerror event.
-        // Use preventDefault() so the error is not re-thrown on the
-        // parent process side (which would crash the runtime).
-        try { err.preventDefault(); } catch (_e) { /* not all envs expose it */ }
-        reject(new Error(err.message ?? "worker init error"));
-      };
-    }).catch((err: unknown) => this.refused(id, err));
+    const spec: WorkerSpec = { workerCode: buildWorkerCode(code, secrets), allowedHosts };
+    const booted = await bootWorker(spec).catch((err: unknown) => this.refused(id, err));
+    // A per-request function's boot worker only validated the module: every
+    // invocation starts its own, so nothing the boot ran is kept.
+    const worker = booted.worker;
+    if (booted.isolation === "request") terminateQuietly(worker, "boot worker of a per-request function");
     this.retire(id, existing);
 
     // Fire-and-forget forward — provisioning callback failures must never
     // affect deploy success. The Go side persists the payload on receipt.
-    if (initMetadataExports != null && PROVISIONING_URL !== "") {
-      forwardMetadataToProvisioning(id, initMetadataExports).catch((err) => {
+    if (booted.metadataExports != null && PROVISIONING_URL !== "") {
+      forwardMetadataToProvisioning(id, booted.metadataExports).catch((err) => {
         console.warn(`[runtime] metadata forward failed for ${id}:`, err);
       });
     }
@@ -1511,13 +1571,16 @@ class FunctionRuntime {
     // worker — name=default, kind=<query|mutation|action|httpAction|
     // httpRouter>). Defaults to empty for legacy v1 fetch handlers.
     let detectedKind = "";
-    if (Array.isArray(initMetadataExports) && initMetadataExports.length > 0) {
-      const first = initMetadataExports[0] as { kind?: unknown };
+    if (Array.isArray(booted.metadataExports) && booted.metadataExports.length > 0) {
+      const first = booted.metadataExports[0] as { kind?: unknown };
       if (typeof first.kind === "string") detectedKind = first.kind;
     }
     const meta: ScriptMetadata = {
       id,
-      worker,
+      worker: booted.isolation === "warm" ? worker : null,
+      spec,
+      isolation: booted.isolation,
+      liveWorkers: new Set(),
       createdAt: new Date(),
       invocations: 0,
       pending: new Map(),
@@ -1527,9 +1590,19 @@ class FunctionRuntime {
     };
     this.scripts.set(id, meta);
 
-    // Permanent message router — dispatches responses to pending requests by reqId
-    // and appends log messages to the ring buffer. Installed AFTER init handshake
-    // so the 'ready' message above lands on the temporary handler.
+    if (booted.isolation === "warm") this.attachRouter(meta, worker);
+
+    metrics.deploysTotal++;
+    console.log(`[runtime] deployed ${id} (${Object.keys(secrets).length} secrets)`);
+    return { id, url: `/invoke/${id}` };
+  }
+
+  // attachRouter installs the permanent handlers on a booted worker: replies go
+  // to the pending request by reqId, log lines to the ring buffer, and the
+  // worker's RPCs (runX, scheduler, storage) to their dispatchers. It runs AFTER
+  // the init handshake so the 'ready' message lands on the temporary handler.
+  private attachRouter(meta: ScriptMetadata, worker: Worker): void {
+    const id = meta.id;
     worker.onmessage = (e) => {
       const msg = e.data;
       if (!msg) return;
@@ -1662,22 +1735,22 @@ class FunctionRuntime {
       }
     };
 
-    // Permanent error handler — fail every in-flight request and tear down
-    // the dead worker so the next deploy can replace it cleanly.
+    // A crash fails the requests this worker held. A warm worker is the
+    // function, so it is torn down for the next deploy to replace; a
+    // per-request worker takes only its own request with it.
     worker.onerror = (err) => {
       console.error(`[runtime] worker ${id} crashed: ${err.message || "unknown"}`);
+      // Handled here: left to propagate, one tenant's uncaught async error ends the whole runtime process.
+      try { err.preventDefault(); } catch (_e) { /* not all envs expose it */ }
       for (const [reqId, p] of meta.pending) {
+        if (p.worker !== worker) continue;
         clearTimeout(p.timeout);
         p.reject(new Error(`worker crashed: ${err.message || "unknown"}`));
         meta.pending.delete(reqId);
       }
-      try { worker.terminate(); } catch (terminateErr) { console.debug("[runtime] terminate on crash:", terminateErr); }
-      this.scripts.delete(id);
+      terminateQuietly(worker, "crashed worker");
+      if (meta.worker === worker) this.scripts.delete(id);
     };
-
-    metrics.deploysTotal++;
-    console.log(`[runtime] deployed ${id} (${Object.keys(secrets).length} secrets)`);
-    return { id, url: `/invoke/${id}` };
   }
 
   // refused logs a deploy refused for its code where get_logs reads it (the
@@ -1696,13 +1769,68 @@ class FunctionRuntime {
   private retire(id: string, replaced: ScriptMetadata | undefined): void {
     this.refusals.clear(id);
     if (!replaced) return;
-    try { replaced.worker.terminate(); } catch (terminateErr) { console.debug("[runtime] terminate replaced worker:", terminateErr); }
+    if (replaced.worker) terminateQuietly(replaced.worker, "replaced worker");
   }
 
   async invoke(id: string, req: InvokeRequest): Promise<InvokeResponse> {
     const script = this.scripts.get(id);
     if (!script) throw new Error(`function not found: ${id}`);
     return await this.invokeOnce(script, req, extractInheritedTxnRefId(req));
+  }
+
+  // workerFor returns the worker a request runs on: the function's own when it
+  // is warm, else a fresh one that serves this request alone (EXC-336).
+  private async workerFor(script: ScriptMetadata): Promise<Worker> {
+    if (script.worker) return script.worker;
+    await requestWorkerSlots.acquire(WORKER_SLOT_WAIT_MS);
+    try {
+      const { worker } = await bootWorker(script.spec);
+      script.liveWorkers.add(worker);
+      this.attachRouter(script, worker);
+      return worker;
+    } catch (err) {
+      requestWorkerSlots.release();
+      throw err;
+    }
+  }
+
+  // endRequestWorker discards a per-request worker once its request is over.
+  private endRequestWorker(script: ScriptMetadata, worker: Worker | null): void {
+    if (!worker) return; // booting failed; workerFor already gave the slot back
+    script.liveWorkers.delete(worker);
+    terminateQuietly(worker, "request worker");
+    requestWorkerSlots.release();
+  }
+
+  private runOnWorker(
+    script: ScriptMetadata,
+    worker: Worker,
+    reqId: number,
+    req: InvokeRequest,
+    activeTxnRefId: string,
+  ): Promise<InvokeResponse> {
+    const id = script.id;
+    return new Promise<InvokeResponse>((resolve, reject) => {
+      const timeout = setTimeout(() => {
+        script.pending.delete(reqId);
+        metrics.invocationsTotal++;
+        metrics.invocationsError++;
+        metrics.timeoutsTotal++;
+        reject(new Error(`execution timeout (${INVOKE_TIMEOUT_MS / 1000}s)`));
+
+        // A per-request worker is discarded by its request. If this was the
+        // last pending request of a warm worker, it is likely stuck (infinite
+        // loop, deadlock): terminate it to reclaim resources. The function
+        // can be redeployed on the next deploy call.
+        if (script.worker === worker && script.pending.size === 0) {
+          console.error(`[runtime] terminating stuck worker ${id} (no pending requests after timeout)`);
+          terminateQuietly(worker, "stuck worker");
+          this.scripts.delete(id);
+        }
+      }, INVOKE_TIMEOUT_MS);
+      script.pending.set(reqId, { resolve, reject, timeout, worker });
+      worker.postMessage({ type: "invoke", reqId, data: req, txnRefId: activeTxnRefId });
+    });
   }
 
   /**
@@ -1738,31 +1866,15 @@ class FunctionRuntime {
     };
 
     let res: InvokeResponse;
+    let worker: Worker | null = null;
     try {
-      res = await new Promise<InvokeResponse>((resolve, reject) => {
-        const timeout = setTimeout(() => {
-          script.pending.delete(reqId);
-          metrics.invocationsTotal++;
-          metrics.invocationsError++;
-          metrics.timeoutsTotal++;
-          reject(new Error(`execution timeout (${INVOKE_TIMEOUT_MS / 1000}s)`));
-
-          // If this was the last pending request and nothing succeeded since
-          // the timeout fired, the worker is likely stuck (infinite loop, deadlock).
-          // Terminate it to reclaim resources. The function can be redeployed
-          // on the next deploy call.
-          if (script.pending.size === 0) {
-            console.error(`[runtime] terminating stuck worker ${id} (no pending requests after timeout)`);
-            try { script.worker.terminate(); } catch (terminateErr) { console.debug("[runtime] terminate on invoke timeout:", terminateErr); }
-            this.scripts.delete(id);
-          }
-        }, INVOKE_TIMEOUT_MS);
-        script.pending.set(reqId, { resolve, reject, timeout });
-        script.worker.postMessage({ type: "invoke", reqId, data: req, txnRefId: activeTxnRefId });
-      });
+      worker = await this.workerFor(script);
+      res = await this.runOnWorker(script, worker, reqId, req, activeTxnRefId);
     } catch (err) {
       await finalize("error");
       throw err;
+    } finally {
+      if (script.isolation === "request") this.endRequestWorker(script, worker);
     }
 
     // A v2 handler that threw is reported as a 200 envelope from the worker
@@ -1794,7 +1906,14 @@ class FunctionRuntime {
     const refused = this.refusals.clear(id);
     const script = this.scripts.get(id);
     if (!script) return refused;
-    script.worker.terminate();
+    if (script.worker) terminateQuietly(script.worker, "deleted worker");
+    for (const live of script.liveWorkers) terminateQuietly(live, "deleted request worker");
+    // Their workers are gone, so no reply will come: fail them now, not at the timeout.
+    for (const [reqId, p] of script.pending) {
+      clearTimeout(p.timeout);
+      p.reject(new Error(`function deleted: ${id}`));
+      script.pending.delete(reqId);
+    }
     this.scripts.delete(id);
     return true;
   }

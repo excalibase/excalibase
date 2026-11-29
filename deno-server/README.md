@@ -16,7 +16,7 @@ Studio UI
 Platform (Go)
   ↓ POST /deploy { id, code, secrets, allowedHosts? }   (X-Runtime-Secret header)
 Deno runtime (this server)
-  ↓ spawn Web Worker per function
+  ↓ spawn a fresh Web Worker per request (warm per function only on opt-in)
   ↓ inject secrets via Deno.env mock
   ↓ user code runs
 ```
@@ -213,7 +213,7 @@ curl -X POST http://localhost:24006/invoke/hello \
 | Max invoke body | 1 MB | Refused with 413 via `Content-Length` before reading |
 | Invoke timeout | 30 s | Worker killed on timeout |
 | Worker init timeout | 5 s | Orphan worker is `terminate()`'d |
-| Concurrent invokes | unlimited per worker | Correlated by request id, no race |
+| Concurrent invokes | `EXCALIBASE_MAX_REQUEST_WORKERS` (default 32) fresh workers at once; a warm function is unlimited per worker | Further requests wait up to 10 s, then fail as busy |
 
 ### Worker permissions (per-script V8 isolate)
 
@@ -238,6 +238,11 @@ that wraps user code. The real `Deno.env` is unreachable.
   the platform pod and egress to the project's CNPG postgres only.
 - **Isolation**: each function runs in its own Deno Web Worker = separate V8
   isolate, separate heap. A misbehaving function can't read another's memory.
+- **Between requests (EXC-336)**: every invocation gets a fresh worker, so module
+  globals never carry one end user's data into the next request. A function can
+  opt out with `export const isolation = "warm"`; see
+  [docs/functions-isolation.md](../docs/functions-isolation.md) for the cost
+  and the warning.
 - **Resource caps**: per-pod CPU/memory limits are enforced by k8s. There is
   no per-function CPU cap inside the worker — a tight loop will be terminated
   by the 30s invoke timeout.
