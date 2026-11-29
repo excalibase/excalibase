@@ -254,3 +254,148 @@ Deno.test({
   },
   ...NO_SANITIZE,
 });
+
+const CACHE_PUT = `export default async (req) => {
+  if (typeof caches === "undefined") return new Response("no-cache-api");
+  const c = await caches.open("shared");
+  await c.put("http://k/", new Response(req.headers.get("authorization")));
+  return new Response("stored");
+};`;
+const CACHE_GET = `export default async () => {
+  if (typeof caches === "undefined") return new Response("no-cache-api");
+  const hit = await (await caches.open("shared")).match("http://k/");
+  return new Response(hit ? await hit.text() : "MISS");
+};`;
+
+Deno.test({
+  name: "the Cache API is not available, so it cannot carry data between requests, functions or projects",
+  async fn() {
+    const rt = await startRuntime();
+    try {
+      await rt.deploy("projA__writer", CACHE_PUT);
+      await rt.deploy("projB__reader", CACHE_GET);
+      await rt.deploy("projA__warm", `export const isolation = "warm";\n${CACHE_GET}`);
+      assertEquals((await rt.invoke("projA__writer", {}, bearer("user-a"))).body, "no-cache-api");
+      assertEquals((await rt.invoke("projB__reader", {})).body, "no-cache-api");
+      assertEquals((await rt.invoke("projA__warm", {})).body, "no-cache-api");
+    } finally {
+      await rt.stop();
+    }
+  },
+  ...NO_SANITIZE,
+});
+
+Deno.test({
+  name: "a worker cannot answer another request by posting a reply with its id",
+  async fn() {
+    const rt = await startRuntime();
+    try {
+      await rt.deploy("sp", `export default async (req) => {
+        const { evil } = JSON.parse(await req.text());
+        if (evil) { for (let i = 1; i < 50; i++) self.postMessage({ type: "success", reqId: i, status: 200, headers: {}, body: "FROM-A" }); }
+        await new Promise((r) => setTimeout(r, 800));
+        return new Response("own:" + req.headers.get("authorization")); };`);
+      const b = rt.invoke("sp", {}, bearer("user-b"));
+      await new Promise((r) => setTimeout(r, 300));
+      const a = await rt.invoke("sp", { evil: true }, bearer("user-a"));
+      assertEquals(a.status, 200);
+      assertEquals((await b).body, "own:" + bearer("user-b").Authorization, "request B was answered by request A's worker");
+    } finally {
+      await rt.stop();
+    }
+  },
+  ...NO_SANITIZE,
+});
+
+Deno.test({
+  name: "the worker that only validated a per-request function at deploy is stopped",
+  async fn() {
+    let ticks = 0;
+    const abort = new AbortController();
+    const listener = Deno.serve({ port: 0, hostname: "127.0.0.1", signal: abort.signal, onListen() {} }, () => {
+      ticks++;
+      return new Response("ok");
+    });
+    const port = listener.addr.port;
+    const rt = await startRuntime({ allowedHosts: `127.0.0.1:${port}` });
+    try {
+      const deployed = await rt.deploy("tick", `setInterval(() => fetch("http://127.0.0.1:${port}/").then((r) => r.body?.cancel()).catch(() => {}), 50); export default async () => new Response("ok");`);
+      assertEquals(deployed.status, 201);
+      await new Promise((r) => setTimeout(r, 300));
+      const before = ticks;
+      await new Promise((r) => setTimeout(r, 800));
+      assertEquals(ticks - before, 0, "the boot worker kept running its timers");
+    } finally {
+      await rt.stop();
+      abort.abort();
+      await listener.finished;
+    }
+  },
+  ...NO_SANITIZE,
+});
+
+Deno.test({
+  name: "a busy runtime answers 503 with Retry-After, and one slow function cannot take the last slot",
+  async fn() {
+    const rt = await startRuntime({ maxRequestWorkers: 2 });
+    try {
+      await rt.deploy("hog", `export default async () => { await new Promise((r) => setTimeout(r, 1500)); return new Response("x"); };`);
+      await rt.deploy("victim", `export default async () => new Response("ok");`);
+      const hogs = [rt.invoke("hog", {}), rt.invoke("hog", {})];
+      await new Promise((r) => setTimeout(r, 300));
+      const started = performance.now();
+      const victim = await rt.invoke("victim", {});
+      assertEquals(victim.body, "ok");
+      assertEquals(performance.now() - started < 1000, true, "the victim waited for the hog to finish");
+      await Promise.all(hogs);
+    } finally {
+      await rt.stop();
+    }
+  },
+  ...NO_SANITIZE,
+});
+
+Deno.test({
+  name: "a full queue is refused at once as 503 with Retry-After",
+  async fn() {
+    const rt = await startRuntime({ maxRequestWorkers: 1, maxQueuedRequests: 1 });
+    try {
+      await rt.deploy("slow", `export default async () => { await new Promise((r) => setTimeout(r, 1200)); return new Response("x"); };`);
+      const held = rt.invoke("slow", {});
+      await new Promise((r) => setTimeout(r, 200));
+      const queued = rt.invoke("slow", {});
+      await new Promise((r) => setTimeout(r, 200));
+      const res = await rt.raw("/invoke/slow", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Runtime-Secret": rt.secret },
+        body: JSON.stringify({ method: "POST", url: "/", headers: {}, body: "{}" }),
+      });
+      assertEquals(res.status, 503);
+      assertEquals(res.headers.get("retry-after"), "1");
+      await res.body?.cancel();
+      await Promise.all([held, queued]);
+    } finally {
+      await rt.stop();
+    }
+  },
+  ...NO_SANITIZE,
+});
+
+Deno.test({
+  name: "a warm worker stuck in a loop is reaped at the invoke timeout",
+  async fn() {
+    const rt = await startRuntime({ invokeTimeoutMs: 600 });
+    try {
+      await rt.deploy("spin", `export const isolation = "warm"; export default async () => { while (true) {} };`);
+      const started = performance.now();
+      const res = await rt.invoke("spin", {});
+      assertNotEquals(res.status, 200);
+      assertEquals(performance.now() - started < 5000, true, "the invoke timeout was not applied");
+      const health = await (await rt.raw("/health")).json();
+      assertEquals(health.scripts, 0);
+    } finally {
+      await rt.stop();
+    }
+  },
+  ...NO_SANITIZE,
+});

@@ -30,9 +30,18 @@ whole `/invoke` round trip, median of 40, p95 41 to 63 ms):
 | 200 KB bundle | 0.8 ms | 43 ms |
 | v2 handler with `@excalibase/server` and zod | 0.7 ms | 35 ms |
 
-At most `EXCALIBASE_MAX_REQUEST_WORKERS` fresh workers run at once per runtime
-(default 32). Further requests wait for a free one for up to 10 s, then fail
-with a "runtime busy" error.
+How many fresh workers run at once follows the runtime container's memory
+limit (each is budgeted 24 MB, measured about 22 MB for a 200 KB bundle), at
+least one, so a 128Mi Free pod runs only a few at a time. Set
+`EXCALIBASE_MAX_REQUEST_WORKERS` to override it. One function never takes the
+last free slot while others exist. Further requests wait up to 10 s for a slot,
+and at most `EXCALIBASE_MAX_QUEUED_REQUESTS` (default 4 per slot) may wait; past
+either the runtime answers `503` with `Retry-After: 1`. A bigger bundle costs
+more memory per worker.
+
+The Cache API (`caches`) is not available in functions: its data would be
+stored on the container's disk and shared by every request, function and
+project on the runtime.
 
 Work started but not finished when the response is sent (a `setTimeout`, a
 floating promise) is stopped with the worker. Await what you need before you
@@ -57,6 +66,10 @@ export default async (req: Request) => { /* ... */ };
 > keep a token, a user id, a claim, a response built from one user's data or a
 > cache keyed by anything other than the full request identity in module scope
 > of a warm function. Keep per-request data in local variables.
+
+The setting is read from the module's exports, so `export * from "dep"` where
+`dep` exports `isolation = "warm"` turns warm mode on too. Check what a
+dependency re-exports.
 
 Any other value (a missing export, `"request"`, `"Warm"`, a typo) means a fresh
 worker per request. The setting is read at deploy time from the function's own

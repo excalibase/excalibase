@@ -42,6 +42,9 @@ import { failPending } from "./runtime/pending.ts";
 import { logEntryFrom, projectIdOf, settleReply } from "./runtime/worker_messages.ts";
 import { rpcFailure, serveRpc } from "./runtime/worker_rpc.ts";
 import { createRequestWorkers } from "./runtime/request_workers.ts";
+import { memoryBudget } from "./runtime/worker_budget.ts";
+import { isStuckWarmWorker, keepWhenWarm, leaseWorker, type WorkerLease } from "./runtime/worker_lease.ts";
+import { busyResponse } from "./runtime/worker_slots.ts";
 import { bootWorker, handleWorkerCrash, terminateQuietly, UserCodeError, type WorkerSpec, wireWorker } from "./runtime/worker_boot.ts";
 import { runXFailure, runXTargetError, withoutCrashDetail } from "./runtime/invoke_errors.ts";
 import type { InvokeResponse } from "./runtime/invoke_errors.ts";
@@ -146,7 +149,7 @@ const RUNTIME_SECRET: string = RUNTIME_SECRET_RAW;
 const MAX_CODE_SIZE = 512 * 1024; // 512 KB
 const MAX_INVOKE_BODY = 1024 * 1024; // 1 MB
 const MAX_SCRIPTS = 100;
-const INVOKE_TIMEOUT_MS = 30_000;
+const INVOKE_TIMEOUT_MS = Number(Deno.env.get("EXCALIBASE_INVOKE_TIMEOUT_MS") || "30000");
 const WORKER_INIT_TIMEOUT_MS = 5_000;
 // Allow dot so the Go side's runtime id (`projectId__moduleName.exportName`)
 // can register the parity-sweep `db.insert` / `db.find` bundle ids.
@@ -358,6 +361,10 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
           enumerable: true, configurable: true, writable: false,
         });
       } catch (_e) { /* non-fatal; serve is rare in user code */ }
+      // EXC-336: the Cache API keeps its data on the container's disk, outside
+      // any worker, so it would carry one request's data to every other request,
+      // function and project on this runtime, and across restarts. Not offered.
+      delete globalThis.caches;
       // Plain env namespace mirrors the api for code that does not use
       // Deno.env.* directly. Configurable=true so test injections can
       // re-define if needed.
@@ -1431,10 +1438,11 @@ class FunctionRuntime {
     // The egress allowlist (EXC-348) and the worker's scoped read access to the
     // vendored @excalibase/server directory (Phase 9b.G).
     const spec: WorkerSpec = { workerCode: buildWorkerCode(code, secrets), net: egressAllowlist(allowedHosts), read: [VENDORED_LIB_DIR], initTimeoutMs: WORKER_INIT_TIMEOUT_MS };
-    const { worker, isolation, metadataExports: initMetadataExports } = await bootWorker(spec).catch((err: unknown) => this.refused(id, err));
+    const booted = await bootWorker(spec).catch((err: unknown) => this.refused(id, err));
+    const initMetadataExports = booted.metadataExports;
     // A function that is not warm only needed this boot to validate its module:
     // every invocation starts its own worker, so this one is not kept.
-    if (isolation !== "warm") terminateQuietly(worker, "boot worker");
+    const warmWorker = keepWhenWarm(booted);
     this.retire(id, existing);
 
     // Fire-and-forget forward — provisioning callback failures must never
@@ -1458,7 +1466,7 @@ class FunctionRuntime {
     const attach = (target: Worker): void => wireWorker(target, route, onCrash);
     const meta: ScriptMetadata = {
       id,
-      worker: isolation === "warm" ? worker : null, spec, attach,
+      worker: warmWorker, spec, attach,
       createdAt: new Date(),
       invocations: 0,
       pending: new Map(),
@@ -1524,14 +1532,14 @@ class FunctionRuntime {
         return;
       }
 
-      settleReply(meta.pending, msg, metrics);
+      settleReply(meta.pending, msg, metrics, worker);
     };
 
     // Permanent error handler: a crash fails the worker's in-flight requests.
     const onCrash = (crashed: Worker, err: ErrorEvent): void => {
       if (handleWorkerCrash(meta, crashed, err)) this.scripts.delete(id);
     };
-    if (isolation === "warm") attach(worker);
+    if (warmWorker) attach(warmWorker);
 
     metrics.deploysTotal++;
     console.log(`[runtime] deployed ${id} (${Object.keys(secrets).length} secrets)`);
@@ -1596,11 +1604,10 @@ class FunctionRuntime {
     };
 
     let res: InvokeResponse;
-    // Set when this request runs on a worker of its own (EXC-336).
-    let requestWorker: Worker | null = null;
+    let lease: WorkerLease | null = null;
     try {
-      const worker = script.worker ?? await requestWorkers.start(id, script.spec, script.attach);
-      if (!script.worker) requestWorker = worker;
+      lease = await leaseWorker(script, requestWorkers);
+      const worker = lease.worker;
       res = await new Promise<InvokeResponse>((resolve, reject) => {
         const timeout = setTimeout(() => {
           script.pending.delete(reqId);
@@ -1613,7 +1620,7 @@ class FunctionRuntime {
           // the timeout fired, the worker is likely stuck (infinite loop, deadlock).
           // Terminate it to reclaim resources. The function can be redeployed
           // on the next deploy call.
-          if (script.worker === worker && script.pending.size === 0) {
+          if (isStuckWarmWorker(script, worker)) {
             console.error(`[runtime] terminating stuck worker ${id} (no pending requests after timeout)`);
             terminateQuietly(worker, "stuck worker");
             this.scripts.delete(id);
@@ -1626,7 +1633,7 @@ class FunctionRuntime {
       await finalize("error");
       throw err;
     } finally {
-      if (requestWorker) requestWorkers.end(id, requestWorker);
+      lease?.release();
     }
 
     // A v2 handler that threw is reported as a 200 envelope from the worker
@@ -1734,7 +1741,7 @@ function extractInheritedTxnRefId(req: InvokeRequest): string {
 }
 
 // EXC-336: the workers of functions that are not warm, one per request.
-const requestWorkers = createRequestWorkers(Deno.env, bootWorker);
+const requestWorkers = createRequestWorkers(Deno.env, bootWorker, memoryBudget());
 const runtime = new FunctionRuntime();
 
 // Reactive subscriptions live in graphql now (Phase 15a). This runtime is
@@ -2186,6 +2193,8 @@ const server = Deno.serve({ port: PORT }, async (req: Request) => {
   try {
     return await dispatch(req, url);
   } catch (error: unknown) {
+    const busy = busyResponse(error, JSON_HEADERS);
+    if (busy) return busy;
     // Never leak stack traces
     const msg = String((error instanceof Error ? error.message : null) ?? "internal error").slice(0, 500);
     return Response.json({ error: msg }, { status: 500, headers: JSON_HEADERS });

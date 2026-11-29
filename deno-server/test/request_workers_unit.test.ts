@@ -1,6 +1,7 @@
 import { assertEquals, assertRejects } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import { failPending } from "../runtime/pending.ts";
 import { createRequestWorkers, RequestWorkers } from "../runtime/request_workers.ts";
+import { BusyError } from "../runtime/worker_slots.ts";
 import { bootWorker, handleWorkerCrash, terminateQuietly, type WorkerSpec, wireWorker } from "../runtime/worker_boot.ts";
 
 const NO_SANITIZE = { sanitizeOps: false, sanitizeResources: false };
@@ -131,15 +132,14 @@ Deno.test({
 Deno.test({
   name: "createRequestWorkers reads its limit from the environment and falls back to 32",
   async fn() {
-    const only = (value: string | undefined) => createRequestWorkers({ get: () => value }, bootWorker);
+    const only = (value: string | undefined) => createRequestWorkers({ get: (name) => (name === "EXCALIBASE_MAX_REQUEST_WORKERS" ? value : undefined) }, bootWorker, { limitBytes: null, baselineBytes: 0 });
     const strict = only("1");
-    await strict.start("fn", specFor(READY), NOOP);
+    const first = await strict.start("fn", specFor(READY), NOOP);
     const second = strict.start("fn", specFor(READY), NOOP);
     const early = await Promise.race([second.then(() => "started"), new Promise((r) => setTimeout(() => r("waiting"), 200))]);
     assertEquals(early, "waiting");
-    strict.stopAll("fn");
-    await second;
-    strict.stopAll("fn");
+    strict.end("fn", first);
+    strict.end("fn", await second);
     for (const bad of [undefined, "", "abc"]) {
       const pool = only(bad);
       for (let i = 0; i < 3; i++) await pool.start("fn", specFor(READY), NOOP);
@@ -195,4 +195,72 @@ Deno.test("handleWorkerCrash fails that worker's requests; only a warm worker ta
   assertEquals(prevented, [true]);
   assertEquals(handleWorkerCrash({ id: "p__f", worker: other, pending }, other, { message: "" } as ErrorEvent), true);
   assertEquals(failed[1], "worker crashed: unknown");
+});
+
+Deno.test({
+  name: "one owner cannot take the last slot, so another owner is served while it waits",
+  async fn() {
+    const pool = new RequestWorkers(2, 2000, bootWorker, 1);
+    const hog = await pool.start("hog", specFor(READY), NOOP);
+    const second = pool.start("hog", specFor(READY), NOOP);
+    const other = await Promise.race([
+      pool.start("other", specFor(READY), NOOP).then(() => "served"),
+      new Promise((r) => setTimeout(() => r("starved"), 1000)),
+    ]);
+    assertEquals(other, "served");
+    pool.end("hog", hog);
+    pool.end("hog", await second);
+    pool.stopAll("other");
+    assertEquals(pool.inUse, 0);
+  },
+  ...NO_SANITIZE,
+});
+
+Deno.test({
+  name: "a full wait queue refuses the next request at once as busy",
+  async fn() {
+    const pool = new RequestWorkers(1, 5000, bootWorker, 1, 1);
+    const first = await pool.start("a", specFor(READY), NOOP);
+    const queued = pool.start("a", specFor(READY), NOOP);
+    await assertRejects(() => pool.start("a", specFor(READY), NOOP), BusyError, "busy");
+    pool.end("a", first);
+    pool.end("a", await queued);
+  },
+  ...NO_SANITIZE,
+});
+
+Deno.test({
+  name: "stopAll stops a worker that was still starting, and its request fails",
+  async fn() {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const slowBoot = async (spec: WorkerSpec) => {
+      await gate;
+      return bootWorker(spec);
+    };
+    const pool = new RequestWorkers(2, 1000, slowBoot);
+    const starting = pool.start("gone", specFor(READY), NOOP);
+    await new Promise((r) => setTimeout(r, 50));
+    pool.stopAll("gone");
+    release();
+    await assertRejects(() => starting, Error, "function deleted");
+    assertEquals(pool.inUse, 0);
+  },
+  ...NO_SANITIZE,
+});
+
+Deno.test("createRequestWorkers derives its cap from the container memory when no cap is set", async () => {
+  const MB = 1024 * 1024;
+  const pool = createRequestWorkers({ get: () => undefined }, bootWorker, { limitBytes: 128 * MB, baselineBytes: 56 * MB });
+  const started: Worker[] = [];
+  for (let i = 0; i < 3; i++) started.push(await pool.start(`fn${i}`, specFor(READY), NOOP));
+  assertEquals(pool.inUse, 3);
+  const fourth = pool.start("fn3", specFor(READY), NOOP);
+  const early = await Promise.race([fourth.then(() => "started"), new Promise((r) => setTimeout(() => r("waiting"), 200))]);
+  assertEquals(early, "waiting");
+  pool.end("fn0", started[0]);
+  pool.end("fn1", started[1]);
+  pool.end("fn2", started[2]);
+  pool.end("fn3", await fourth);
+  assertEquals(pool.inUse, 0);
 });

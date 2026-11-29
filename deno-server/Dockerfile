@@ -92,8 +92,8 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
   CMD deno eval "const r = await fetch('http://localhost:8000/health'); if (!r.ok) Deno.exit(1);" || exit 1
 
-# `--allow-read=/app/vendor` so the parent process can load the import-map
+# `--allow-read=/app/vendor,/sys/fs/cgroup` so the parent process can load the import-map
 # target. Without this the worker's scoped `read` would fail at
 # module-resolve time even though the worker permissions allow it (Deno
 # enforces the parent's permissions as the upper bound).
-CMD ["deno", "run", "--allow-net", "--allow-read=/app/vendor", "--allow-env=RUNTIME_SECRET,ALLOWED_HOSTS,PORT,EXCALIBASE_FUNCTIONS_V2,EXCALIBASE_PROVISIONING_URL,EXCALIBASE_RUN_MAX_DEPTH,EXCALIBASE_VENDORED_LIB_DIR,EXCALIBASE_SHUTDOWN_DRAIN_MS,EXCALIBASE_MAX_REQUEST_WORKERS", "--unstable-worker-options", "server.ts"]
+CMD ["deno", "run", "--allow-net", "--allow-read=/app/vendor,/sys/fs/cgroup", "--allow-env=RUNTIME_SECRET,ALLOWED_HOSTS,PORT,EXCALIBASE_FUNCTIONS_V2,EXCALIBASE_PROVISIONING_URL,EXCALIBASE_RUN_MAX_DEPTH,EXCALIBASE_VENDORED_LIB_DIR,EXCALIBASE_SHUTDOWN_DRAIN_MS,EXCALIBASE_MAX_REQUEST_WORKERS,EXCALIBASE_MAX_QUEUED_REQUESTS,EXCALIBASE_INVOKE_TIMEOUT_MS", "--unstable-worker-options", "server.ts"]

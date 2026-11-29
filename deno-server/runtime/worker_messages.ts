@@ -23,6 +23,7 @@ export function projectIdOf(runtimeId: string): string {
 
 interface SettlablePending {
   timeout: number;
+  worker: Worker;
   resolve: (response: InvokeResponse) => void;
   reject: (error: Error) => void;
 }
@@ -30,16 +31,18 @@ interface SettlablePending {
 /**
  * A worker answered a request: hand the reply to the request waiting for it by
  * id, and count it. A reply with no one waiting (it arrived after the timeout)
- * is dropped.
+ * is dropped, and so is one posted by a worker other than the request's own:
+ * a function's code must not be able to answer someone else's request.
  */
 export function settleReply(
   pending: Map<number, SettlablePending>,
   msg: WorkerMessage,
   counters: { invocationsTotal: number; invocationsError: number },
+  sender: Worker,
 ): void {
   if (typeof msg.reqId !== "number") return;
   const request = pending.get(msg.reqId);
-  if (!request) return;
+  if (!request || request.worker !== sender) return;
   pending.delete(msg.reqId);
   clearTimeout(request.timeout);
   counters.invocationsTotal++;
