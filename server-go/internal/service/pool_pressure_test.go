@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -147,6 +148,7 @@ func TestPoolPressure_AReplicaDoesNotResolveAnotherReplicasAlert(t *testing.T) {
 
 // heartbeats is the shared table of when each replica last checked in.
 type heartbeats struct {
+	mu      sync.Mutex
 	clock   *poolClock
 	seen    map[string]time.Time
 	err     error
@@ -158,6 +160,8 @@ func newHeartbeats(clock *poolClock) *heartbeats {
 }
 
 func (h *heartbeats) Beat(_ context.Context, replica string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	if h.beatErr != nil {
 		return h.beatErr
 	}
@@ -166,6 +170,8 @@ func (h *heartbeats) Beat(_ context.Context, replica string) error {
 }
 
 func (h *heartbeats) Ages(context.Context) (map[string]time.Duration, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	if h.err != nil {
 		return nil, h.err
 	}
