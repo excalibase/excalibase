@@ -105,6 +105,9 @@ type Store interface {
 	RecordPause(ctx context.Context, orgID string, row Paused) error
 	ForgetPause(ctx context.Context, orgID string, row Paused) error
 	Paused(ctx context.Context, orgID string) ([]Paused, error)
+	// Warned is when the grace-start warning of the grace period that began at graceStart was recorded
+	// (a database row, not a send); nil when it was not. Nothing pauses without it.
+	Warned(ctx context.Context, orgID string, graceStart time.Time) (*time.Time, error)
 	// PurgeOrphans drops rows of orgs that no longer exist.
 	PurgeOrphans(ctx context.Context) error
 }

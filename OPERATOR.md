@@ -1595,7 +1595,7 @@ Sign-up: Studio's sign-up form (email and OAuth) shows a credit terms checkbox w
 
 - **Money** is integer micro-dollars in an append-only ledger (`credit_entries`; triggers refuse UPDATE, DELETE and TRUNCATE) split across **lots** that each expire on their own date. Σ lots = balance = Σ entries always. There are no foreign keys to orgs or users, so deleting an org leaves its ledger.
 - **Sign-up credit:** a verified person who accepted the credit terms (Usage & credits page) gets it once, on their one free org. Claims on `user:<id>`, on the exact lower-cased email (no other canonicalisation, so a deleted account's address cannot earn it again) and on each linked `github:`/`google:` subject make it once per person; an identity linked later is claimed too, under the same lock a grant holds. Someone who becomes ineligible (upgraded, suspended, deactivated, no free org, identity claimed) leaves the queue and never holds a place a newcomer is owed. Past the trial cap, people join a first-come queue and are served as trials end. A sweeper runs every minute on the leading replica.
-- **Settings** (all read at boot; a bad value stops the boot): `CREDITS_TRIAL_DOLLARS` (300), `CREDITS_TRIAL_DAYS` (90), `CREDITS_TRIAL_CAP` (40), `CREDITS_ADMIN_GRANT_CAP_DOLLARS` (1000), `CREDITS_TERMS_VERSION` (v1; change it to ask everyone to accept new terms), `CREDITS_TERMS_URL`.
+- **Settings** (all read at boot; a bad value stops the boot): `CREDITS_TRIAL_DOLLARS` (300), `CREDITS_TRIAL_DAYS` (90), `CREDITS_TRIAL_CAP` (40), `CREDITS_ADMIN_GRANT_CAP_DOLLARS` (1000), `CREDITS_TERMS_VERSION` (v1; change it to ask everyone to accept new terms), `CREDITS_TERMS_URL`, `CREDITS_BILLING_STARTS_AT` (RFC3339 date, empty = none; see below).
 - **Expiry:** a lot expires only once the org's meter watermark (`credit_meter_watermarks`) has passed its date, so every hour before it is billed to it first. While no meter runs, an org expires by the clock. Once a meter runs (`Rules.Metered`, set by the metering change), an org the meter has not started on keeps its lots until its first watermark.
 - **Admin:** `POST /api/admin/console/orgs/{orgId}/credits` with `{amountMicros, reason, expiresAt?}` and an `Idempotency-Key` header. Session only, `manage_orgs`, reason 8 to 500 characters, at most the cap per action; a negative amount takes credit back and is refused below zero. Its audit row is written in the same transaction as the ledger entry.
 - **Reads:** `GET /api/orgs/{orgId}/credits/` (balance, lots, recent entries), `.../credits/entries`, `.../credits/statement?month=YYYY-MM[&format=csv]`; org members only. Billing runs in UTC; Studio shows local time.
@@ -1620,7 +1620,7 @@ With the flag on, a plan is a CPU/RAM budget, but its copies still run one per n
 
 ## Usage metering (EXC-866)
 
-**Keep `FEATURE_CREDITBURN` off until the $0 rules (EXC-866 C.5) ship.** Without them an org that runs out of credit keeps its services and is only recorded as owing.
+The $0 rules (EXC-866 C.5) and their mails (C.6) now exist, so `FEATURE_CREDITBURN` can go on once a mail sender is configured (see "The mails" below).
 
 `FEATURE_CREDITBURN` (off by default, cloud only) draws what an org runs from its credit. It refuses to start unless `FEATURE_CREDITS` and `FEATURE_PLANBUDGET` are on: burning credit without admission would let usage outrun the ceiling. Off, nothing is sampled or billed and every credit lot expires by the clock. Self-hosted installs are never metered.
 
@@ -1647,7 +1647,23 @@ An org counts as at $0 when it is on the FREE plan, holds a credit account and i
 - **An idle-paused database at $0** that does not fit the allowance cannot resume; Studio says its credit is used up and offers the allowance route or adding credit.
 - **Studio:** a banner for used-up, expiring (7 days) and low credit (20% of the sign-up credit); the Usage page lists what credit paused. Admin analytics has a Credit tab with the orgs at $0.
 
-The enforcer runs on the leading replica every minute (`credit zero rules` in the log). **Keep `FEATURE_CREDITBURN` off in prod until the "services will pause on <date>" email exists** (a separate step): with it on, a free org at $0 loses compute above the allowance after the grace period without a warning in its inbox.
+The enforcer runs on the leading replica every minute (`credit zero rules` in the log). #### The mails (EXC-866 C.6)
+
+The "services will pause on <date>" email exists, and **`FEATURE_CREDITBURN` refuses to boot without a configured mail sender** (`EMAIL_PROVIDER` resend, ses or smtp with its credentials; `noop`, or a provider with no credentials, counts as none). A separate loop on the leading replica (`credit notice` in the log, every minute, its own lock) mails the org's owners and admins whose email is verified and whose account is active. Developers, viewers, unverified addresses and other orgs' people never get one; each recipient is checked again right before their mail goes, so someone demoted, removed or deactivated since is skipped. Each person gets a mail of their own.
+
+- **Credit ran out** (the grace starts): "Your Excalibase services will pause on <date>". It names the services that would pause now, newest first, how to add credit (`SUPPORT_EMAIL`, also the reply-to) and a link to Studio's Usage page. An org whose running services already fit the free allowance loses nothing and is not warned.
+- **About 24 hours before the pause**: a reminder with the same list. A grace of a day or less has none.
+- **Paused**: once the pause has settled, a mail naming what was paused. **Resumed**: once credit is back and everything paused is running again (sent only if a paused mail went).
+- **No pause without a recorded warning.** The enforcer pauses only once the grace-start warning is recorded (a database row, not a delivered mail) and a full `CREDIT_GRACE_DAYS` has passed since it was recorded. The pause date in the mail is that moment. An owner suspended through the grace, or a notifier that was down, therefore gets the warning on the day it can be recorded and a whole grace from then. A mail that cannot be sent never holds a pause back. `FEATURE_CREDITBURN` refuses to boot with `CREDIT_GRACE_DAYS` below 1: a grace of 0 would pause with no time to warn.
+- **Once per event.** `credit_notice_events` is the sent-log, keyed by (org, event, grace start); recipients are fixed when the event is first recorded (an event recorded with nobody to tell gets its recipients when someone qualifies), so a restart or a second replica records nothing twice. A mail is claimed right before it is sent and its outcome is written even while the process stops, so a shutdown loses nothing; the rest go out on the next process. A warning still waiting when credit returns, or after its pause date, is dropped.
+- **A send that died with no outcome** (killed mid-send; found after 10 minutes): a warning is sent once more and carries an `Idempotency-Key` (org, event, grace start, recipient), which Resend honours, so it reaches the person once. SES and SMTP have no equivalent, so over them that one retry can deliver a warning twice. A paused or resumed mail in that state is never sent again. A late "sent" outcome is still recorded.
+- **A failed send never blocks a pause.** Failures are logged (`credit notice:`) and retried after 1 minute, doubling to 1 hour: a warning until its pause date, a paused or resumed mail for 12 attempts, then given up.
+
+#### Billing start date
+
+`CREDITS_BILLING_STARTS_AT` (RFC3339, e.g. `2027-01-15T00:00:00Z`; empty = none; a bad value stops the boot). While it is in the future and credits are on, `/api/config` carries it and Studio shows every org member a dismissible banner: "Usage billing starts on <date> (UTC). Nothing is charged before then. From then, what you run is drawn from your $X credit until it is used up or expires", linking `CREDITS_TERMS_URL`. It is dismissed per person, org and date (kept in the browser) and disappears at the date.
+
+With `FEATURE_CREDITBURN` on, before that date: the meter bills nothing and does not start an org; **the $0 rules do not apply** (no grace, no warning, no pause, no refused growth, no $0 state in Studio, and a credit-held app is not held); and **no credit lot expires**. The date itself is the first moment all of it applies. Credit that was meant to expire before the date expires at the date (its expiry is not moved); the watermark of an org already metered still passes the hours before it without a debit.
 
 ## Limited trial until verified (EXC-899, in progress)
 

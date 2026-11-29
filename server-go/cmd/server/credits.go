@@ -29,7 +29,7 @@ func creditRules(cfg config.AppConfig) credits.Rules {
 	return credits.Rules{
 		TrialAmount: credits.FromDollars(int64(c.TrialDollars)), TrialDays: c.TrialDays, TrialCap: c.TrialCap,
 		AdminCap: credits.FromDollars(int64(c.AdminGrantCapDollars)), TermsVersion: c.TermsVersion,
-		Metered: creditBurnOn(cfg),
+		Metered: creditBurnOn(cfg), NoExpiryBefore: c.BillingStartsAt,
 	}
 }
 

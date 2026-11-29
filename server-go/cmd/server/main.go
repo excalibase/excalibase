@@ -362,6 +362,7 @@ func runServer(cfg config.AppConfig) {
 	defer stopCredits()
 	defer startCreditMeter(cfg, sqlStore, deps.credits)()
 	defer startCreditZero(cfg, sqlStore, deps, pauseSvc)()
+	defer startCreditNotice(cfg, sqlStore, deps.emailSender)()
 	stopAppRollouts := startAppRolloutSweeper(cfg, sqlStore, deps.appDeploySvc)
 	defer stopAppRollouts()
 	stopImageWatcher := startImageWatcher(cfg, deps.features, sqlStore, deps.appDeploySvc)
@@ -2163,11 +2164,19 @@ type routerStores interface {
 type creditTermsBody struct {
 	TermsVersion string `json:"termsVersion"`
 	TermsURL     string `json:"termsUrl"`
+	// BillingStartsAt (RFC3339, UTC) is announced to Studio only while it is still ahead: the
+	// date usage billing begins. Absent when none is set or it has passed.
+	BillingStartsAt string `json:"billingStartsAt,omitempty"`
 }
 
 // serveConfig answers what the studio must know before login: the deployment
 // mode, and whether app hosting is mounted so it never links to a 404.
 func serveConfig(cfg config.AppConfig, flags features.Flags) http.HandlerFunc {
+	return serveConfigAt(cfg, flags, time.Now)
+}
+
+// serveConfigAt is serveConfig with the clock the billing announcement is judged on.
+func serveConfigAt(cfg config.AppConfig, flags features.Flags, now func() time.Time) http.HandlerFunc {
 	type configBody struct {
 		DeploymentMode string `json:"deploymentMode"`
 		AppHosting     bool   `json:"appHosting"`
@@ -2197,7 +2206,7 @@ func serveConfig(cfg config.AppConfig, flags features.Flags) http.HandlerFunc {
 			CustomDomains: customDomainsOn(cfg), SiteCustomDomains: cfg.SitesCustomDomainsAvailable(), Features: features.Snapshot(r.Context(), flags),
 			APIURL: strings.TrimRight(cfg.PublicBaseURL, "/"), AdminHost: cfg.AdminHost, AdminConsole: !cfg.AdminConsoleDisabled(), SupportEmail: cfg.SupportEmail}
 		if features.Enabled(r.Context(), flags, features.Credits) {
-			body.Credits = &creditTermsBody{TermsVersion: cfg.Credits.TermsVersion, TermsURL: cfg.Credits.TermsURL}
+			body.Credits = &creditTermsBody{TermsVersion: cfg.Credits.TermsVersion, TermsURL: cfg.Credits.TermsURL, BillingStartsAt: announcedBillingStart(cfg, now())}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		if err := json.NewEncoder(w).Encode(body); err != nil {

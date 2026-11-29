@@ -112,12 +112,16 @@ env:
   # Credit ledger, the sign-up credit and admin grants (EXC-866); off until "true".
   # CREDITS_TRIAL_DOLLARS, CREDITS_TRIAL_DAYS, CREDITS_TRIAL_CAP, CREDITS_ADMIN_GRANT_CAP_DOLLARS,
   # CREDITS_TERMS_VERSION and CREDITS_TERMS_URL set its numbers; the defaults are 300, 90, 40, 1000, v1.
+  # CREDITS_BILLING_STARTS_AT (RFC3339, empty = none) announces "usage billing starts on <date>" in Studio and,
+  # with FEATURE_CREDITBURN on, keeps the meter from drawing anything before it.
+  CREDITS_BILLING_STARTS_AT: ""
   FEATURE_CREDITS: "false"
   FEATURE_PLANBUDGET: "false"
   # Usage metering (EXC-866): samples what each org reserves and draws settled hours from its credit.
   # Needs FEATURE_CREDITS and FEATURE_PLANBUDGET, or the server refuses to start. It also turns on
   # the $0 rules (EXC-866 C.5): at $0 creates and growth are refused, and after CREDIT_GRACE_DAYS (7) compute
-  # above the free allowance pauses; credit, an upgrade or turning this flag off resumes it.
+  # above the free allowance pauses; credit, an upgrade or turning this flag off resumes it. Owners and admins are
+  # mailed first (date, a day before, paused, resumed); the server refuses to start with this flag on and no mail sender.
   # Prices: CREDIT_PRICES (JSON). The free allowance is the plan budget's:
   # PLANBUDGET_{FREE,STANDARD}_ALLOWANCE_{CPU_MILLI,MEMORY_MIB,DISK_GIB}.
   FEATURE_CREDITBURN: "false"

@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // CreditsConfig is every number behind the sign-up credit and admin grants
@@ -25,6 +26,9 @@ type CreditsConfig struct {
 	TermsVersion string
 	// TermsURL is where Studio links the terms.
 	TermsURL string
+	// BillingStartsAt is when usage billing begins, in UTC; the zero time means no date is announced.
+	// Studio announces it while it is in the future, and the meter bills nothing before it.
+	BillingStartsAt time.Time
 
 	err error
 }
@@ -56,6 +60,7 @@ func loadCredits() CreditsConfig {
 		TermsVersion:         envOr("CREDITS_TERMS_VERSION", defaultCreditTermsVersion),
 		TermsURL:             envOr("CREDITS_TERMS_URL", defaultCreditTermsURL),
 	}
+	cfg.BillingStartsAt = billingStartsAt(&errs)
 	if len(errs) > 0 {
 		cfg.err = fmt.Errorf("credit settings: %s", strings.Join(errs, "; "))
 	}
@@ -63,3 +68,17 @@ func loadCredits() CreditsConfig {
 }
 
 func (c AppConfig) validateCredits() error { return c.Credits.err }
+
+// billingStartsAt reads CREDITS_BILLING_STARTS_AT: an RFC3339 instant, or empty for none.
+func billingStartsAt(errs *[]string) time.Time {
+	raw := strings.TrimSpace(os.Getenv("CREDITS_BILLING_STARTS_AT"))
+	if raw == "" {
+		return time.Time{}
+	}
+	at, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		*errs = append(*errs, fmt.Sprintf("CREDITS_BILLING_STARTS_AT=%q is not an RFC3339 date such as 2027-01-15T00:00:00Z", raw))
+		return time.Time{}
+	}
+	return at.UTC()
+}

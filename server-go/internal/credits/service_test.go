@@ -156,3 +156,24 @@ func TestSweepExpiresByTheWatermarkOnceMeteringIsOn(t *testing.T) {
 		}
 	}
 }
+
+func TestNoLotExpiresBeforeTheBillingStartDateWhileMeteringIsOn(t *testing.T) {
+	start := serviceNow.Add(48 * time.Hour)
+	for name, tc := range map[string]struct {
+		metered bool
+		now     time.Time
+		want    int
+	}{
+		"metered, before the date": {true, start.Add(-time.Second), 0},
+		"metered, at the date":     {true, start, 1},
+		"not metered, before":      {false, start.Add(-time.Hour), 1},
+	} {
+		ledger := &recordingLedger{}
+		rules := testRules
+		rules.Metered, rules.NoExpiryBefore = tc.metered, start
+		NewService(ledger, rules, func() time.Time { return tc.now }).Sweep(context.Background())
+		if ledger.expired != tc.want {
+			t.Errorf("%s: expiry ran %d times, want %d", name, ledger.expired, tc.want)
+		}
+	}
+}

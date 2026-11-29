@@ -11,6 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/creditmeter"
 	"github.com/excalibase/provisioning-poc/internal/credits"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -29,6 +30,17 @@ const (
 func creditBurnOn(cfg config.AppConfig) bool {
 	return cfg.IsCloud() && features.Enabled(context.Background(), cfg.Features(), features.CreditBurn)
 }
+
+// creditRulesAt says whether the $0 rules (grace, warnings, pauses, refused growth) apply at an
+// instant: while credit is metered and, when a billing start date is set, from that date. Before it
+// nothing is charged, so nothing can run out.
+func creditRulesAt(cfg config.AppConfig, now time.Time) bool {
+	start := cfg.Credits.BillingStartsAt
+	return creditBurnOn(cfg) && (start.IsZero() || !now.Before(start))
+}
+
+// creditRulesOn is creditRulesAt for the present moment.
+func creditRulesOn(cfg config.AppConfig) bool { return creditRulesAt(cfg, time.Now()) }
 
 // creditBurnBootCheck refuses to start metering without the ledger and the
 // budget: burning credit without admission would let usage outrun the ceiling.
@@ -49,7 +61,19 @@ func creditBurnBootCheck(cfg config.AppConfig) error {
 			return fmt.Errorf("FEATURE_CREDITBURN needs FEATURE_%s on first: %s", strings.ToUpper(string(need.feature)), need.why)
 		}
 	}
+	if cfg.CreditMeter.GraceDays < 1 {
+		return fmt.Errorf("FEATURE_CREDITBURN needs CREDIT_GRACE_DAYS of at least 1 (it is %d): a grace of 0 pauses with no time to warn the owners", cfg.CreditMeter.GraceDays)
+	}
+	if !creditMailConfigured(cfg) {
+		return fmt.Errorf("FEATURE_CREDITBURN needs a configured mail sender (EMAIL_PROVIDER with its credentials): owners are mailed before their services pause, and without mail a free org would be paused with no warning")
+	}
 	return nil
+}
+
+// creditMailConfigured says whether the platform can really send mail: the configured provider with
+// its credentials, so the noop fallback of a missing key counts as none.
+var creditMailConfigured = func(cfg config.AppConfig) bool {
+	return email.Configured(buildEmailSender(cfg))
 }
 
 func creditPrices(cfg config.AppConfig) creditmeter.Prices {
@@ -121,7 +145,7 @@ func startCreditMeter(cfg config.AppConfig, sqlStore storage.PlatformStore, svc 
 	if err := pg.MarkMeteringEnabled(context.Background()); err != nil {
 		log.Fatalf("credit meter: record when metering began: %v", err)
 	}
-	meter := creditmeter.NewMeter(pg, svc, creditPrices(cfg))
+	meter := creditmeter.NewMeter(pg, svc, creditPrices(cfg)).WithBillingStart(creditBillingStart(cfg))
 	sampler := creditmeter.NewSampler(pg)
 	lock := standingLock(sqlStore, creditMeterLockID)
 	runner := creditmeter.NewRunner(service.NewLeadership(lock), sampler.Pass, func(ctx context.Context) error {

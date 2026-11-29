@@ -30,10 +30,18 @@ type fakeStore struct {
 	paused   map[string][]Paused
 	zero     map[string]time.Time
 	events   *[]string
+	// warned is when the grace-start warning was recorded; an org with no entry was warned the minute
+	// its grace began, unless unwarned says it never was.
+	warned   map[string]time.Time
+	unwarned map[string]bool
+	// holdingsReads counts reads of what an org reserves, which only an org past the warning gate gets;
+	// onHoldings runs as one happens, to change the world between the pass's check and the pause's.
+	holdingsReads int
+	onHoldings    func()
 }
 
 func newFakeStore(events *[]string, orgs ...OrgState) *fakeStore {
-	return &fakeStore{now: epoch, orgs: orgs, holdings: map[string]Holdings{}, paused: map[string][]Paused{}, zero: map[string]time.Time{}, events: events}
+	return &fakeStore{now: epoch, orgs: orgs, holdings: map[string]Holdings{}, paused: map[string][]Paused{}, zero: map[string]time.Time{}, events: events, warned: map[string]time.Time{}, unwarned: map[string]bool{}}
 }
 
 func (f *fakeStore) log(format string, args ...any) {
@@ -78,7 +86,21 @@ func (f *fakeStore) ClearZero(_ context.Context, orgID string) error {
 	return nil
 }
 
+func (f *fakeStore) Warned(_ context.Context, orgID string, graceStart time.Time) (*time.Time, error) {
+	if f.unwarned[orgID] {
+		return nil, nil
+	}
+	if at, ok := f.warned[orgID]; ok {
+		return &at, nil
+	}
+	return &graceStart, nil
+}
+
 func (f *fakeStore) Holdings(_ context.Context, orgID string) (Holdings, error) {
+	f.holdingsReads++
+	if f.onHoldings != nil {
+		f.onHoldings()
+	}
 	return f.holdings[orgID], nil
 }
 
@@ -689,5 +711,91 @@ func TestAnOwnerSuspendedAfterThePassBeganHasNothingMorePaused(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(*r.events, ","), "pause") || len(r.store.paused["org-1"]) != 0 {
 		t.Fatalf("the suspension already stopped them: %v", *r.events)
+	}
+}
+
+func TestWouldPauseNamesNewestFirstUntilTheOrgFitsItsAllowance(t *testing.T) {
+	held := holding(3000, 3072,
+		service(KindApp, "old", 1000, 1024, 3*time.Hour),
+		service(KindApp, "mid", 1000, 1024, 2*time.Hour),
+		service(KindDatabase, "new", 1000, 1024, time.Hour))
+	var ids []string
+	for _, picked := range WouldPause(held, 1000, 1024*mib) {
+		ids = append(ids, picked.ServiceID)
+	}
+	if strings.Join(ids, ",") != "new,mid" {
+		t.Fatalf("want new,mid, got %v", ids)
+	}
+	if got := WouldPause(holding(900, 512, service(KindApp, "a", 900, 512, time.Hour)), 1000, 1024*mib); len(got) != 0 {
+		t.Fatalf("an org inside its allowance pauses nothing, got %v", got)
+	}
+}
+
+func TestNothingPausesUntilTheGraceStartWarningWasRecordedAndAFullGraceHasPassedSince(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		warned *time.Time
+		want   bool
+	}{
+		{"no warning was ever recorded", nil, false},
+		{"warned just now, the grace long over", at(-time.Minute), false},
+		{"warned a full grace ago less a second", at(-grace + time.Second), false},
+		{"warned a full grace ago", at(-grace), true},
+	} {
+		r := newRig(zeroOrg(at(-3 * grace)))
+		r.store.holdings["org-1"] = holding(2000, 2048, service(KindApp, "a1", 2000, 2048, time.Hour))
+		if tc.warned == nil {
+			r.store.unwarned["org-1"] = true
+		} else {
+			r.store.warned["org-1"] = *tc.warned
+		}
+		if err := r.enforcer.Pass(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if paused := strings.Contains(strings.Join(*r.events, ","), "pause a1"); paused != tc.want {
+			t.Errorf("%s: paused=%v want %v (%v)", tc.name, paused, tc.want, *r.events)
+		}
+	}
+}
+
+func TestAGraceOfZeroDaysPausesWithoutWaitingForAWarning(t *testing.T) {
+	r := newRig(zeroOrg(at(-time.Minute)))
+	r.enforcer = New(r.store, r.work, freeAllowance, 0)
+	r.store.unwarned["org-1"] = true
+	r.store.holdings["org-1"] = holding(2000, 2048, service(KindApp, "a1", 2000, 2048, time.Hour))
+	if err := r.enforcer.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(*r.events, ","), "pause a1") {
+		t.Fatalf("an operator who set no grace wants no wait: %v", *r.events)
+	}
+}
+
+// The two warning checks are separate guards: the pass's own, before it looks at an org's holdings, and the
+// check just before each pause, which reads the org again.
+func TestAnOrgWithNoRecordedWarningIsNotEvenLookedAtByThePass(t *testing.T) {
+	r := newRig(zeroOrg(at(-3 * grace)))
+	r.store.unwarned["org-1"] = true
+	r.store.holdings["org-1"] = holding(2000, 2048, service(KindApp, "a1", 2000, 2048, time.Hour))
+	if err := r.enforcer.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if r.store.holdingsReads != 0 || strings.Contains(strings.Join(*r.events, ","), "pause") {
+		t.Fatalf("the pass stops at the warning gate: %d holdings reads, %v", r.store.holdingsReads, *r.events)
+	}
+}
+
+func TestAWarningThatVanishesBetweenThePassAndThePauseStopsThePause(t *testing.T) {
+	r := newRig(zeroOrg(at(-3 * grace)))
+	r.store.holdings["org-1"] = holding(2000, 2048, service(KindApp, "a1", 2000, 2048, time.Hour))
+	r.store.onHoldings = func() { r.store.unwarned["org-1"] = true } // after the pass's check passed
+	if err := r.enforcer.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if r.store.holdingsReads == 0 {
+		t.Fatal("the pass's own check must have passed for this to test the pause's")
+	}
+	if strings.Contains(strings.Join(*r.events, ","), "pause") || strings.Contains(strings.Join(*r.events, ","), "record") {
+		t.Fatalf("the check just before the pause re-reads the warning: %v", *r.events)
 	}
 }

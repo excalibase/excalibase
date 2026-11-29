@@ -15,6 +15,9 @@ type Rules struct {
 	TermsVersion string
 	// Metered is true once a usage meter runs: lots then wait for each org's meter watermark.
 	Metered bool
+	// NoExpiryBefore is the day usage billing starts; while metered, no lot expires before it, so
+	// credit is never lost to a clock that runs before anything is charged. Zero means no such day.
+	NoExpiryBefore time.Time
 }
 
 // GrantOutcome says what a grant attempt did.

@@ -290,3 +290,46 @@ func TestAPassBillsAtMostAWeekOfHoursPerOrg(t *testing.T) {
 		t.Fatalf("a pass is capped at %d hours, got %d", maxHoursPerPass, len(ledger.order))
 	}
 }
+
+func TestNothingIsBilledBeforeTheBillingStartDateAndTheWatermarkStillMoves(t *testing.T) {
+	start := day.Add(14 * time.Hour)
+	ledger := newLedger(credits.FromDollars(10))
+	ledger.marks["org-1"] = day.Add(12 * time.Hour)
+	store := &fakeStore{now: day.Add(16*time.Hour + 30*time.Minute), orgs: []MeterOrg{org(day.Add(10 * time.Hour))}, slots: busy}
+	if err := newMeter(store, ledger).WithBillingStart(start).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(ledger.order) != 2 {
+		t.Fatalf("hours 14:00 and 15:00 bill, 12:00 and 13:00 do not: got %d debits", len(ledger.order))
+	}
+	if first := ledger.order[0].PeriodStart; !first.Equal(start) {
+		t.Fatalf("the first hour billed is the start date, got %v", first)
+	}
+	if mark := ledger.marks["org-1"]; !mark.Equal(day.Add(16 * time.Hour)) {
+		t.Fatalf("the watermark passes the unbilled hours too, got %v", mark)
+	}
+}
+
+func TestAnOrgNeverMeteredStartsBillingAtTheBillingStartDate(t *testing.T) {
+	start := day.Add(14*time.Hour + 20*time.Minute)
+	ledger := newLedger(credits.FromDollars(10))
+	store := &fakeStore{now: day.Add(16*time.Hour + 30*time.Minute), orgs: []MeterOrg{org(day.Add(10 * time.Hour))}, slots: busy}
+	if err := newMeter(store, ledger).WithBillingStart(start).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(ledger.order) != 1 || !ledger.order[0].PeriodStart.Equal(day.Add(15*time.Hour)) {
+		t.Fatalf("the first whole hour after the start date is billed, got %+v", ledger.order)
+	}
+}
+
+func TestAnOrgNotYetMeteredIsNotStartedBeforeTheBillingStartDate(t *testing.T) {
+	start := day.Add(20 * time.Hour)
+	ledger := newLedger(credits.FromDollars(10))
+	store := &fakeStore{now: day.Add(16 * time.Hour), orgs: []MeterOrg{org(day.Add(10 * time.Hour))}, slots: busy}
+	if err := newMeter(store, ledger).WithBillingStart(start).Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, started := ledger.marks["org-1"]; started || len(ledger.order) != 0 {
+		t.Fatalf("no watermark and no debit before the date, so no lot expires early: %v %d", ledger.marks, len(ledger.order))
+	}
+}
