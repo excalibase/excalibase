@@ -6,9 +6,12 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 )
 
 func listenOnFreePort(t *testing.T, handler http.Handler) listenerServer {
@@ -21,8 +24,12 @@ func listenOnFreePort(t *testing.T, handler http.Handler) listenerServer {
 }
 
 func runServe(ctx context.Context, grace time.Duration, drain func(), servers ...listenerServer) <-chan error {
+	return runServePlan(ctx, shutdownPlan{Grace: grace, Drain: drain}, servers...)
+}
+
+func runServePlan(ctx context.Context, plan shutdownPlan, servers ...listenerServer) <-chan error {
 	done := make(chan error, 1)
-	go func() { done <- serveUntilStopped(ctx, servers, grace, drain) }()
+	go func() { done <- serveUntilStopped(ctx, servers, plan) }()
 	return done
 }
 
@@ -161,6 +168,103 @@ func TestServeUntilStopped_ServesEveryListener(t *testing.T) {
 		}
 	}
 	stop()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestServeUntilStopped_KeepsServingDuringTheDrainDelay(t *testing.T) {
+	srv := listenOnFreePort(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("served")) }))
+	var drainedAt atomic.Int64
+	ctx, stop := context.WithCancel(context.Background())
+	begin := time.Now()
+	done := runServePlan(ctx, shutdownPlan{
+		Grace: time.Second, DrainDelay: 300 * time.Millisecond,
+		Drain: func() { drainedAt.Store(time.Now().UnixNano()) },
+	}, srv)
+	time.Sleep(30 * time.Millisecond)
+	stop()
+	time.Sleep(100 * time.Millisecond)
+	if drainedAt.Load() == 0 {
+		t.Fatal("readiness must flip as soon as the stop begins")
+	}
+	resp, err := http.Get("http://" + srv.listener.Addr().String())
+	if err != nil {
+		t.Fatalf("a request during the drain delay was refused: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if string(body) != "served" {
+		t.Fatalf("got %q during the drain delay", body)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(begin); took < 300*time.Millisecond {
+		t.Fatalf("stopped after %v, before the drain delay passed", took)
+	}
+}
+
+func TestServeUntilStopped_EndsStreamsWhenShutdownBeginsButNotOrdinaryRequests(t *testing.T) {
+	streamsEnd := make(chan struct{})
+	var ended sync.Once
+	streamStarted, requestStarted := make(chan struct{}), make(chan struct{})
+	streamEnded := make(chan time.Time, 1)
+	release := make(chan struct{})
+	handler := custommw.EndStreamsOnShutdown(streamsEnd)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/stream" {
+			close(streamStarted)
+			<-r.Context().Done()
+			streamEnded <- time.Now()
+			return
+		}
+		close(requestStarted)
+		<-release
+		_, _ = w.Write([]byte("finished"))
+	}))
+	srv := listenOnFreePort(t, handler)
+	ctx, stop := context.WithCancel(context.Background())
+	done := runServePlan(ctx, shutdownPlan{
+		Grace: 5 * time.Second, DrainDelay: 200 * time.Millisecond,
+		EndStreams: func() { ended.Do(func() { close(streamsEnd) }) },
+	}, srv)
+
+	go func() {
+		req, _ := http.NewRequest(http.MethodGet, "http://"+srv.listener.Addr().String()+"/stream", nil)
+		req.Header.Set("Accept", "text/event-stream")
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+	answer := make(chan string, 1)
+	go func() {
+		resp, err := http.Get("http://" + srv.listener.Addr().String() + "/work")
+		if err != nil {
+			answer <- "error: " + err.Error()
+			return
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		answer <- string(body)
+	}()
+	<-streamStarted
+	<-requestStarted
+	begin := time.Now()
+	stop()
+
+	endedAt := <-streamEnded
+	if gap := endedAt.Sub(begin); gap < 150*time.Millisecond {
+		t.Fatalf("the stream ended %v after the stop began, before the drain delay let the Service drop the pod", gap)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("serve returned (%v) while an ordinary request was still running", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	if got := <-answer; got != "finished" {
+		t.Fatalf("ordinary request got %q", got)
+	}
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}

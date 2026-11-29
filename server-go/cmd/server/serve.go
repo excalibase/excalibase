@@ -17,12 +17,31 @@ type listenerServer struct {
 	listener net.Listener
 }
 
-// serveUntilStopped serves every listener until ctx ends, then shuts down in
-// order: draining first (readiness fails, so the Service stops sending new
-// requests), then each server stops accepting and lets its in-flight requests
-// finish, for at most grace. A request still running after that is cut. It
-// returns nil after a stop and the failure of a listener that broke on its own.
-func serveUntilStopped(ctx context.Context, servers []listenerServer, grace time.Duration, drain func()) error {
+// shutdownPlan is how a stop proceeds.
+type shutdownPlan struct {
+	// Grace is how long requests already running get to finish before they are cut.
+	Grace time.Duration
+	// DrainDelay is how long the pod keeps serving after readiness fails, so
+	// the Service and the edge stop sending requests before the listeners close.
+	DrainDelay time.Duration
+	// Drain flips readiness to not ready.
+	Drain func()
+	// EndStreams ends streams and upgraded connections as shutdown begins.
+	EndStreams func()
+}
+
+// serveUntilStopped serves every listener until ctx ends, then stops in order:
+// Drain (readiness fails), DrainDelay (the pod keeps serving while its address
+// leaves the Service and the edge), then each server stops accepting, EndStreams
+// ends the streams, and requests already running get Grace to finish; one still
+// running after that is cut. It returns nil after a stop and the failure of a
+// listener that broke on its own.
+func serveUntilStopped(ctx context.Context, servers []listenerServer, plan shutdownPlan) error {
+	if plan.EndStreams != nil {
+		for _, entry := range servers {
+			entry.server.RegisterOnShutdown(plan.EndStreams)
+		}
+	}
 	failed := make(chan error, len(servers))
 	for _, entry := range servers {
 		go func(entry listenerServer) {
@@ -37,10 +56,31 @@ func serveUntilStopped(ctx context.Context, servers []listenerServer, grace time
 		return err
 	case <-ctx.Done():
 	}
-	drain()
-	shutDownAll(servers, grace)
+	if plan.Drain != nil {
+		plan.Drain()
+	}
+	waitOrFail(failed, plan.DrainDelay)
+	shutDownAll(servers, plan.Grace)
 	closeListeners(servers)
 	return nil
+}
+
+// waitOrFail holds for delay. A listener that breaks meanwhile is not worth
+// racing the shutdown for: the stop is already under way.
+func waitOrFail(failed <-chan error, delay time.Duration) {
+	if delay <= 0 {
+		return
+	}
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	for {
+		select {
+		case <-timer.C:
+			return
+		case err := <-failed:
+			log.Printf("WARN: a listener failed while draining: %v", err)
+		}
+	}
 }
 
 func shutDownAll(servers []listenerServer, grace time.Duration) {

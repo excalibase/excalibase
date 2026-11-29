@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -16,7 +17,16 @@ func newReadiness(cfg config.AppConfig, sqlStore storage.PlatformStore, localVau
 	if localVault != nil {
 		vaultState = localVault
 	}
-	return readiness.New(sqlStore.DB(), vaultState, readinessOptions(cfg))
+	return readiness.New(probeConnection(sqlStore), vaultState, readinessOptions(cfg))
+}
+
+// probeConnection is the connection /readyz pings: the store's own, apart from
+// the request pool, so a full pool does not read as a dead database.
+func probeConnection(sqlStore storage.PlatformStore) readiness.Pinger {
+	if probing, ok := sqlStore.(interface{ ProbeDB() *sql.DB }); ok {
+		return probing.ProbeDB()
+	}
+	return sqlStore.DB()
 }
 
 // readinessOptions keeps a sealed pod ready under manual unseal: the operator

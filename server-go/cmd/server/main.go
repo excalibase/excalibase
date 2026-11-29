@@ -251,6 +251,7 @@ func runServer(cfg config.AppConfig) {
 	})
 	deps.fnHandler = fnHandler
 	deps.ready = newReadiness(cfg, sqlStore, localVault)
+	deps.streams = newStreamGate()
 	// The schema browser holds one connection per project for ten minutes.
 	// An open session stops the tenant's Postgres shutting down, so the pod
 	// survives, the namespace will not terminate, and the teardown times out
@@ -413,7 +414,7 @@ func runServer(cfg config.AppConfig) {
 
 	r := buildRouter(cfg, sqlStore, store, deps)
 
-	startServer(cfg, r, deps.ready)
+	startServer(cfg, r, deps.ready, deps.streams)
 }
 
 // featureWiringDeps reports what main actually built. The project database
@@ -1173,6 +1174,8 @@ func functionCronLock(cfg config.AppConfig, sqlStore storage.PlatformStore) stor
 type handlerDeps struct {
 	// ready answers /readyz: draining, the platform database and the vault. Nil answers not ready.
 	ready *readiness.Checker
+	// streams ends event streams and upgraded requests as shutdown begins; nil never does.
+	streams *streamGate
 	// orgGuard refuses writes on a suspended owner's projects at the project gate (EXC-845); nil allows all.
 	orgGuard *orgguard.Guard
 	// trustGate refuses container writes on a limited owner's projects (EXC-899); nil allows all.
@@ -2268,6 +2271,7 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 		// An exhausted platform pool answers 503 fast instead of hanging every request.
 		r.Use(custommw.PoolGuard(pool.DB().Stats, poolGuardWait))
 	}
+	r.Use(custommw.EndStreamsOnShutdown(d.streams.Done()))
 	r.Use(custommw.RequestDeadline(requestDeadline))
 	r.Use(auth.ExtractAuth(sqlStore))
 	// A site deploy token (EXC-620) reaches only its own site's deploys.
@@ -3184,7 +3188,7 @@ func newListeners(cfg config.AppConfig, router http.Handler) (public, internal *
 // /readyz fails first, then each listener finishes its in-flight requests (up
 // to cfg.ShutdownTimeout). It returns after a clean stop so runServer's
 // deferred stops run; a listener that breaks on its own exits the process.
-func startServer(cfg config.AppConfig, r *chi.Mux, ready *readiness.Checker) {
+func startServer(cfg config.AppConfig, r *chi.Mux, ready *readiness.Checker, streams *streamGate) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 	public, internal := newListeners(cfg, r)
@@ -3193,7 +3197,8 @@ func startServer(cfg config.AppConfig, r *chi.Mux, ready *readiness.Checker) {
 		log.Fatalf("Server failed: %v", err)
 	}
 	log.Printf("Excalibase Go server starting: public (edge) on %s, internal on %s", public.Addr, internal.Addr)
-	if err := serveUntilStopped(ctx, servers, cfg.ShutdownTimeout, ready.Drain); err != nil {
+	plan := shutdownPlan{Grace: cfg.ShutdownTimeout, DrainDelay: cfg.ShutdownDrainDelay, Drain: ready.Drain, EndStreams: streams.End}
+	if err := serveUntilStopped(ctx, servers, plan); err != nil {
 		log.Fatalf("Server failed: %v", err)
 	}
 	log.Printf("Excalibase Go server stopped")

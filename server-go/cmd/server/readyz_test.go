@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
 	"github.com/excalibase/provisioning-poc/internal/readiness"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 )
 
@@ -61,5 +63,19 @@ func TestReadinessOptions_ManualUnsealKeepsASealedPodReady(t *testing.T) {
 		if readinessOptions(auto).SealedIsReady {
 			t.Errorf("provider %q unseals itself; a sealed pod is not ready", provider)
 		}
+	}
+}
+
+type storeWithProbe struct {
+	storage.PlatformStore
+	probe *sql.DB
+}
+
+func (s storeWithProbe) ProbeDB() *sql.DB { return s.probe }
+
+func TestProbeConnection_PrefersTheStoresOwnProbeConnection(t *testing.T) {
+	probe := &sql.DB{}
+	if got := probeConnection(storeWithProbe{probe: probe}); got != readiness.Pinger(probe) {
+		t.Fatal("readiness must ping the probe connection, not the request pool")
 	}
 }

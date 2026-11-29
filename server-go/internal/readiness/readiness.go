@@ -9,6 +9,7 @@ package readiness
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"sync/atomic"
 	"time"
@@ -46,6 +47,14 @@ type Checker struct {
 	vault    VaultState
 	options  Options
 	draining atomic.Bool
+	// initializedSeen: the vault never un-initializes, so once it has been seen
+	// initialized the store is not read again. That read borrows from the
+	// request pool, and a probe that waits there fails under exactly the load
+	// that fills it.
+	initializedSeen atomic.Bool
+	// reading is set while a store read is outstanding, so a hung store costs
+	// one goroutine, not one per probe.
+	reading atomic.Bool
 }
 
 // New builds a Checker. vault is nil when the vault is remote: this pod does
@@ -90,21 +99,54 @@ func (c *Checker) notReadyReason(ctx context.Context) string {
 	if err := c.db.PingContext(pingCtx); err != nil {
 		return reasonDatabase
 	}
-	return c.vaultReason()
+	return c.vaultReason(pingCtx)
 }
 
-func (c *Checker) vaultReason() string {
+func (c *Checker) vaultReason(ctx context.Context) string {
 	if c.vault == nil || c.options.SealedIsReady {
 		return ""
 	}
-	initialized, err := c.vault.CheckInitialized()
-	if err != nil {
-		return reasonVaultState
+	if !c.initializedSeen.Load() {
+		initialized, err := c.readInitialized(ctx)
+		if err != nil {
+			return reasonVaultState
+		}
+		// An uninitialized vault is sealed too, and is how every first install
+		// starts: the bootstrap Job initializes it through the Service.
+		if !initialized {
+			return ""
+		}
+		c.initializedSeen.Store(true)
 	}
-	// An uninitialized vault is sealed too, and is how every first install
-	// starts: the bootstrap Job initializes it through the Service.
-	if initialized && c.vault.Sealed() {
+	if c.vault.Sealed() {
 		return reasonVaultSealed
 	}
 	return ""
 }
+
+// readInitialized reads the vault's initialized flag within ctx. The store
+// call takes no context, so it runs on its own goroutine and is abandoned when
+// ctx ends; the reading flag keeps abandoned calls from piling up.
+func (c *Checker) readInitialized(ctx context.Context) (bool, error) {
+	if !c.reading.CompareAndSwap(false, true) {
+		return false, errReadInProgress
+	}
+	type answer struct {
+		initialized bool
+		err         error
+	}
+	done := make(chan answer, 1)
+	go func() {
+		defer c.reading.Store(false)
+		initialized, err := c.vault.CheckInitialized()
+		done <- answer{initialized, err}
+	}()
+	select {
+	case got := <-done:
+		return got.initialized, got.err
+	case <-ctx.Done():
+		return false, ctx.Err()
+	}
+}
+
+var errReadInProgress = errors.New("a vault state read is still outstanding")

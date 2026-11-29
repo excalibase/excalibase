@@ -293,3 +293,23 @@ func TestShutdownTimeoutFromEnv(t *testing.T) {
 		t.Fatalf("ShutdownTimeout = %v, want 45s", got)
 	}
 }
+
+func TestShutdownDrainDelayDefaultsByProvisioner(t *testing.T) {
+	t.Setenv("SHUTDOWN_DRAIN_DELAY", "")
+	t.Setenv("PROVISIONER_MODE", "k8s")
+	if got := Load().ShutdownDrainDelay; got != 5*time.Second {
+		t.Fatalf("k8s drain delay = %v, want 5s: the Service needs time to drop the pod", got)
+	}
+	t.Setenv("PROVISIONER_MODE", "docker")
+	if got := Load().ShutdownDrainDelay; got != 0 {
+		t.Fatalf("single-host drain delay = %v, want 0: nothing routes by readiness there", got)
+	}
+}
+
+func TestShutdownDrainDelayFromEnv(t *testing.T) {
+	t.Setenv("PROVISIONER_MODE", "docker")
+	t.Setenv("SHUTDOWN_DRAIN_DELAY", "8s")
+	if got := Load().ShutdownDrainDelay; got != 8*time.Second {
+		t.Fatalf("drain delay = %v, want 8s", got)
+	}
+}
