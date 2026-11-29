@@ -10,6 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/freelimits"
 	"github.com/excalibase/provisioning-poc/internal/handler"
+	"github.com/excalibase/provisioning-poc/internal/metrics"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -46,4 +47,39 @@ func startEgressLimitWatcher(cfg config.AppConfig, runtime *dockerapps.Runtime) 
 	go runtime.KeepEgressLimited(context.Background(), egressLimitInterval, func(err error) {
 		log.Printf("WARN: app egress limits: %v", err)
 	})
+}
+
+const (
+	freeLimitsSweepLockID   int64 = 0x6672_6c6d_7473_0899
+	freeLimitsSweepInterval       = 10 * time.Second
+	// reasonNoLimiterImage: a single host with the flag on and no limiter image cannot hold an app to its cap.
+	reasonNoLimiterImage = "no_limiter_image"
+)
+
+// startFreeLimitSweeper brings running apps to their plan's limits on the leading replica only
+// (EXC-899): once at boot after the rollout sweeper has settled unfinished deploys (so call it
+// after startAppRolloutSweeper), and again after each plan change. Off with the flag. A single host
+// that has the flag on but no limiter image cannot cap an app; that is said at boot and in a metric
+// an alert can read, because a log line alone goes unseen.
+func startFreeLimitSweeper(cfg config.AppConfig, sqlStore storage.PlatformStore, apps *service.AppDeployService) func() {
+	noop := func() {
+		// nothing to hold apps to
+	}
+	if apps == nil || !cfg.AppHostingEnabled || !features.Enabled(context.Background(), cfg.Features(), features.FreeLimits) {
+		return noop
+	}
+	warnIfLimitsCannotBeEnforced(cfg)
+	var lock storage.LeaderLock = service.AlwaysLeader{}
+	if cfg.IsCloud() && sqlStore != nil {
+		lock = standingLock(sqlStore, freeLimitsSweepLockID)
+	}
+	return apps.StartFreeLimitSweeper(context.Background(), service.NewLeadership(lock), freeLimitsSweepInterval)
+}
+
+func warnIfLimitsCannotBeEnforced(cfg config.AppConfig) {
+	missing := cfg.ProvisionerMode == "docker" && cfg.SingleHostApps.EgressLimiterImage == ""
+	metrics.SetFreeLimitsUnenforced(reasonNoLimiterImage, missing)
+	if missing {
+		log.Printf("WARN: FEATURE_FREELIMITS is on but APP_EGRESS_LIMITER_IMAGE is not set: apps with a bandwidth cap cannot be deployed or changed, and running apps stay uncapped")
+	}
 }

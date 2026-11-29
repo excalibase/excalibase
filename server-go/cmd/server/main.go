@@ -386,6 +386,7 @@ func runServer(cfg config.AppConfig) {
 	defer startCreditNotice(cfg, sqlStore, deps.emailSender)()
 	stopAppRollouts := startAppRolloutSweeper(cfg, sqlStore, deps.appDeploySvc)
 	defer stopAppRollouts()
+	defer startFreeLimitSweeper(cfg, sqlStore, deps.appDeploySvc)()
 	stopImageWatcher := startImageWatcher(cfg, deps.features, sqlStore, deps.appDeploySvc)
 	defer stopImageWatcher()
 	stopCrashGuard := startCrashGuard(cfg, sqlStore, store, k8sClient, deps)

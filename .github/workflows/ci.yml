@@ -44,6 +44,7 @@ jobs:
       singlehost: ${{ steps.filter.outputs.singlehost }}
       singlehostboot: ${{ steps.filter.outputs.singlehostboot }}
       gatewayguard: ${{ steps.filter.outputs.gatewayguard }}
+      egresslimiter: ${{ steps.filter.outputs.egresslimiter }}
       sitesrouter: ${{ steps.filter.outputs.sitesrouter }}
       sitesoutbound: ${{ steps.filter.outputs.sitesoutbound }}
       sitebuilds: ${{ steps.filter.outputs.sitebuilds }}
@@ -85,6 +86,11 @@ jobs:
               - 'frontend/docker-entrypoint.d/**'
             gatewayguard:
               - 'charts/documentdb-gateway/**'
+            egresslimiter:
+              - 'deploy/egress-limiter/**'
+              - 'server-go/internal/dockerapps/egress_limit*'
+              - 'server-go/internal/dockerapps/route_websocket*'
+              - 'server-go/internal/engineproxy/limiter*'
               - 'server-go/internal/config/postgres_catalog.yaml'
             singlehostboot:
               - 'deploy/single-host/**'
@@ -241,6 +247,35 @@ jobs:
         uses: ./.github/actions/trivy
         with:
           image: documentdb-gateway-guard
+
+  egress-limiter:
+    name: Egress limiter image
+    needs: changes
+    if: needs.changes.outputs.egresslimiter == 'true' || needs.changes.outputs.ci == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: ./.github/actions/mirror-login
+      - name: Build the image
+        run: docker build -q --build-arg "HUB_MIRROR=${IMAGE_MIRROR:+$IMAGE_MIRROR/}" -t egress-limiter:ci deploy/egress-limiter
+      - name: No shell, and tc sets the bucket on another container
+        run: sh deploy/egress-limiter/tests/limiter_image_test.sh egress-limiter:ci "${IMAGE_MIRROR:+$IMAGE_MIRROR/}alpine:3.24"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.10'
+          cache-dependency-path: server-go/go.sum
+      - name: A capped app moves about its cap through the engine proxy, an uncapped one does not
+        working-directory: server-go
+        env:
+          IT_LIMITER_IMAGE: egress-limiter:ci
+        run: go test -tags=integration ./internal/dockerapps/ -run 'TestRealEngineCapsAnAppsEgress|TestRealEngineShapesAnAppTheEngineRestarted|TestRealCaddyRefusesEveryProtocolSwitch' -v -count=1 -timeout 20m
+      - name: Trivy (image)
+        uses: ./.github/actions/trivy
+        with:
+          image: egress-limiter:ci
 
   sites-router:
     name: Sites router Worker

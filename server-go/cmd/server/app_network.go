@@ -39,16 +39,20 @@ func newAppNetworkHandler(svc *service.AppNetworkService) *handler.AppNetworkHan
 type planSweeps interface {
 	EnforceDiskCaps(ctx context.Context)
 	SyncAllProjectQuotas(ctx context.Context)
+	RequestFreeLimitsSweep(ctx context.Context)
 }
 
-// onPlanChange re-applies the app disk rule (EXC-523) and re-sizes every
-// project's namespace quota (EXC-524) in the background, off the request.
+// onPlanChange re-applies the app disk rule (EXC-523), re-sizes every project's
+// namespace quota (EXC-524) and brings every running app to its plan's bandwidth
+// and WebSocket limits (EXC-899) in the background, off the request; the last only marks the
+// change, which the leading replica's sweeper acts on.
 func onPlanChange(sweeps planSweeps) func() {
 	return func() {
 		ctx := context.WithoutCancel(context.Background())
 		go func() {
 			sweeps.EnforceDiskCaps(ctx)
 			sweeps.SyncAllProjectQuotas(ctx)
+			sweeps.RequestFreeLimitsSweep(ctx)
 		}()
 	}
 }

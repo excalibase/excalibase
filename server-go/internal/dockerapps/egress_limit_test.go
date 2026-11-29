@@ -12,6 +12,7 @@ import (
 	"github.com/docker/docker/api/types/network"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -349,5 +350,181 @@ func TestTheLimiterCarriesTheComponentLabelAndNoEnvironment(t *testing.T) {
 		if c.config.Labels[labelComponent] == componentEgressLimiter && (len(c.config.Env) != 0 || c.config.WorkingDir != "") {
 			t.Errorf("limiter config %+v", c.config)
 		}
+	}
+}
+
+func TestAppliedLimitsReadTheCapOnTheContainersAndTheRoutesWebSocketRule(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	app := freeApp()
+	if _, known, err := h.rt.AppliedLimits(context.Background(), testDB, app); err != nil || known {
+		t.Fatalf("nothing deployed: known %v, %v", known, err)
+	}
+	limits := config.PlanLimits{EgressBitsPerSecond: 1_000_000, DenyWebSocket: true}
+	if err := h.deployLimited(limits, "dep-1"); err != nil {
+		t.Fatal(err)
+	}
+	h.waitServing("dep-1")
+	got, known, err := h.rt.AppliedLimits(context.Background(), testDB, app)
+	if err != nil || !known || got != limits {
+		t.Errorf("limits %+v known %v err %v, want %+v", got, known, err, limits)
+	}
+}
+
+// A plan change restarts the app's container from its own spec under the new cap: same image, same
+// deploy, no pull, and the route's WebSocket rule follows.
+func TestApplyAppLimitsRestartsTheContainerUnderTheNewCapWithNoDeploy(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	if err := h.deployLimited(config.PlanLimits{EgressBitsPerSecond: 1_000_000, DenyWebSocket: true}, "dep-1"); err != nil {
+		t.Fatal(err)
+	}
+	h.waitServing("dep-1")
+	pullsBefore := slices.IndexFunc(h.engine.calls, func(c string) bool { return strings.HasPrefix(c, "pull") })
+	before := h.engine.appContainers("app-01")[0]
+
+	if err := h.rt.ApplyAppLimits(context.Background(), testDB, freeApp(), config.PlanLimits{}, k8s.AppRouteOptions{}); err != nil {
+		t.Fatalf("lift: %v", err)
+	}
+	after := h.engine.appContainers("app-01")
+	if len(after) != 1 || after[0].id == before.id {
+		t.Fatalf("the container must be replaced, once: %d", len(after))
+	}
+	if _, capped := after[0].config.Labels[labelEgressBPS]; capped {
+		t.Errorf("an upgrade must lift the cap label: %v", after[0].config.Labels)
+	}
+	if after[0].config.Labels[labelDeploy] != "dep-1" || after[0].config.Image != before.config.Image {
+		t.Errorf("same spec, same deploy: %v", after[0].config.Labels)
+	}
+	if slices.IndexFunc(h.engine.calls, func(c string) bool { return strings.HasPrefix(c, "pull") }) != pullsBefore {
+		t.Errorf("no image may be pulled: %v", h.engine.calls)
+	}
+	if strings.Contains(h.route(), "WebSockets are not available") {
+		t.Errorf("the route must stop refusing upgrades: %s", h.route())
+	}
+	got, known, err := h.rt.AppliedLimits(context.Background(), testDB, freeApp())
+	if err != nil || !known || got != (config.PlanLimits{}) {
+		t.Errorf("applied %+v known %v err %v", got, known, err)
+	}
+
+	limits := config.PlanLimits{EgressBitsPerSecond: 500_000, DenyWebSocket: true}
+	if err := h.rt.ApplyAppLimits(context.Background(), testDB, freeApp(), limits, k8s.AppRouteOptions{}); err != nil {
+		t.Fatalf("cap: %v", err)
+	}
+	if got, _, _ := h.rt.AppliedLimits(context.Background(), testDB, freeApp()); got != limits {
+		t.Errorf("a downgrade must cap: %+v", got)
+	}
+	if !strings.Contains(h.route(), "WebSockets are not available") {
+		t.Errorf("the route must refuse upgrades again: %s", h.route())
+	}
+}
+
+func TestApplyAppLimitsRefusesACapItCannotHold(t *testing.T) {
+	h := newHarness(t, nil)
+	h.deploy(freeApp(), "dep-1")
+	before := h.engine.appContainers("app-01")[0].id
+	err := h.rt.ApplyAppLimits(context.Background(), testDB, freeApp(), config.PlanLimits{EgressBitsPerSecond: 1_000_000}, k8s.AppRouteOptions{})
+	if !errors.Is(err, ErrEgressLimiterUnavailable) {
+		t.Fatalf("err = %v, want ErrEgressLimiterUnavailable", err)
+	}
+	if now := h.engine.appContainers("app-01"); len(now) != 1 || now[0].id != before {
+		t.Errorf("a refused cap must leave the running container as it was: %+v", now)
+	}
+}
+
+func (h *harness) deployReplicas(limits config.PlanLimits, replicas int) {
+	h.t.Helper()
+	app := freeApp()
+	app.Tier, app.Replicas = domain.Standard, replicas
+	opts := limitedOptions(limits)
+	opts.DeployID = "dep-1"
+	workload, err := k8s.RenderAppWorkload(testDB, app, stubResolver{}, opts)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if err := h.rt.ApplyAppWorkload(context.Background(), testDB, workload); err != nil {
+		h.t.Fatal(err)
+	}
+	h.waitServing("dep-1")
+}
+
+// A container already under the plan's cap is not restarted.
+func TestApplyAppLimitsLeavesAContainerAlreadyUnderTheCapAlone(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	limits := config.PlanLimits{EgressBitsPerSecond: 1_000_000, DenyWebSocket: true}
+	if err := h.deployLimited(limits, "dep-1"); err != nil {
+		t.Fatal(err)
+	}
+	h.waitServing("dep-1")
+	before := h.engine.appContainers("app-01")[0].id
+	callsBefore := len(h.engine.calls)
+	if err := h.rt.ApplyAppLimits(context.Background(), testDB, freeApp(), limits, k8s.AppRouteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if now := h.engine.appContainers("app-01"); len(now) != 1 || now[0].id != before {
+		t.Errorf("the container was replaced though its cap matched: %+v", now)
+	}
+	for _, call := range h.engine.calls[callsBefore:] {
+		if strings.HasPrefix(call, "stop") || strings.HasPrefix(call, "remove") {
+			t.Errorf("nothing may be stopped or removed: %v", h.engine.calls[callsBefore:])
+		}
+	}
+}
+
+// Replicas under different caps are one app out of step: it is reported as such and reconciled.
+func TestAReplicaLeftUnderAnotherCapIsReconciled(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	limits := config.PlanLimits{EgressBitsPerSecond: 1_000_000}
+	h.deployReplicas(limits, 2)
+	apps := h.engine.appContainers("app-01")
+	if len(apps) != 2 {
+		t.Fatalf("want two replicas: %d", len(apps))
+	}
+	// One replica was already moved to a paid plan's no cap before the change stopped.
+	delete(apps[1].config.Labels, labelEgressBPS)
+	got, known, err := h.rt.AppliedLimits(context.Background(), testDB, freeApp())
+	if err != nil || !known || got == limits {
+		t.Fatalf("half-applied app reported as %+v (known %v, %v)", got, known, err)
+	}
+	if err := h.rt.ApplyAppLimits(context.Background(), testDB, freeApp(), limits, k8s.AppRouteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range h.engine.appContainers("app-01") {
+		if c.config.Labels[labelEgressBPS] != "1000000" {
+			t.Errorf("a replica kept the wrong cap: %v", c.config.Labels)
+		}
+	}
+	if got, _, _ := h.rt.AppliedLimits(context.Background(), testDB, freeApp()); got != limits {
+		t.Errorf("after the change: %+v", got)
+	}
+}
+
+func TestApplyAppLimitsRefusesAnotherProjectsNamespace(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	if err := h.rt.ApplyAppLimits(context.Background(), "not-this-project", freeApp(), config.PlanLimits{}, k8s.AppRouteOptions{}); err == nil {
+		t.Error("an unknown namespace must be refused")
+	}
+	if _, _, err := h.rt.AppliedLimits(context.Background(), "not-this-project", freeApp()); err == nil {
+		t.Error("an unknown namespace must be refused when reading too")
+	}
+}
+
+// A container that is not running is replaced under the new cap and left stopped, as it was.
+func TestApplyAppLimitsLeavesAStoppedContainerStopped(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	if err := h.deployLimited(config.PlanLimits{EgressBitsPerSecond: 1_000_000}, "dep-1"); err != nil {
+		t.Fatal(err)
+	}
+	h.waitServing("dep-1")
+	h.engine.mu.Lock()
+	h.engine.appContainers0()[0].state = "exited"
+	h.engine.mu.Unlock()
+	if err := h.rt.ApplyAppLimits(context.Background(), testDB, freeApp(), config.PlanLimits{}, k8s.AppRouteOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	now := h.engine.appContainers("app-01")
+	if len(now) != 1 || now[0].state == "running" {
+		t.Errorf("the replaced container must stay stopped: %+v", now)
+	}
+	if _, capped := now[0].config.Labels[labelEgressBPS]; capped {
+		t.Errorf("the replacement must carry the new cap: %v", now[0].config.Labels)
 	}
 }

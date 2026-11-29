@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
@@ -59,4 +60,10 @@ type AppRuntime interface {
 	LiveAppPods(ctx context.Context, namespace, appID string) (k8s.AppPods, error)
 	AppRestarts(ctx context.Context, namespace, appID string) (k8s.AppRestarts, error)
 	RuntimeClassPlacement(ctx context.Context, name string) (k8s.RuntimePlacement, error)
+	// AppliedLimits are the plan limits the app runs under now; false when there is nothing live to read.
+	AppliedLimits(ctx context.Context, namespace string, app *apphost.App) (config.PlanLimits, bool, error)
+	// ApplyAppLimits brings a running app to limits in place, with no deploy: on Kubernetes the route, the
+	// Service and the pod template's cap (which rolls the pods; it waits for them), on a single host the
+	// route record and the containers' qdisc.
+	ApplyAppLimits(ctx context.Context, namespace string, app *apphost.App, limits config.PlanLimits, route k8s.AppRouteOptions) error
 }
