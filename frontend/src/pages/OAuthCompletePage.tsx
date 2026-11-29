@@ -33,7 +33,10 @@ export function OAuthCompletePage() {
     return (
       <SecondStepForm
         mfaToken=""
-        onSignedIn={(user) => { setAuth(user); navigate(destination, { replace: true }); }}
+        onSignedIn={({ user, outcome }) => {
+          setAuth(user);
+          navigate(outcome?.joined || outcome?.invite_error ? '/orgs' : destination, { replace: true });
+        }}
       />
     );
   }

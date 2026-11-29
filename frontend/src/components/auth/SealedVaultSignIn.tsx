@@ -48,7 +48,7 @@ export function SealedVaultSignIn() {
     return (
       <div data-testid="vault-unseal-signin">
         <p className="mb-3 text-xs text-text-secondary">The vault is sealed, so a recovery code is the way in until it is unsealed.</p>
-        <SecondStepForm mfaToken={mfaToken} onSignedIn={setAuth} />
+        <SecondStepForm mfaToken={mfaToken} onSignedIn={({ user }) => setAuth(user)} />
       </div>
     );
   }

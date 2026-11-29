@@ -43,6 +43,7 @@ function RecoveryCodes({ codes, onDone }: { readonly codes: readonly string[]; r
 
 function Enroll({ onConfirmed }: { readonly onConfirmed: (codes: string[]) => void }) {
   const [enrollment, setEnrollment] = useState<Enrollment | null>(null);
+  const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -61,19 +62,27 @@ function Enroll({ onConfirmed }: { readonly onConfirmed: (codes: string[]) => vo
 
   if (!enrollment) {
     return (
-      <div className="space-y-2">
+      <form
+        className="space-y-2"
+        onSubmit={(event) => { event.preventDefault(); void run(async () => setEnrollment(await startEnrollment(password)), 'Could not start set-up'); }}
+      >
         <p className="text-text-secondary">Ask for a code from an authenticator app each time you sign in with your password or a provider.</p>
-        <Button type="button" disabled={busy} onClick={() => void run(async () => setEnrollment(await startEnrollment()), 'Could not start set-up')}>
+        <label className="block text-sm text-text-secondary">
+          <span>Your password</span>
+          <input type="password" autoComplete="current-password" className={`mt-1 block ${FIELD_CLASS}`} value={password} onChange={(event) => setPassword(event.target.value)} />
+        </label>
+        <p className="text-xs text-text-tertiary">Signed up with Google or GitHub and never set a password? Use "Email me a reset link" on the Account page first.</p>
+        <Button type="submit" disabled={busy || password === ''}>
           Set up two-step sign-in
         </Button>
         {error && <p role="alert" className="text-red-400">{error}</p>}
-      </div>
+      </form>
     );
   }
   return (
     <form
       className="space-y-3"
-      onSubmit={(event) => { event.preventDefault(); void run(async () => onConfirmed(await confirmEnrollment(code.trim())), 'That code was not accepted'); }}
+      onSubmit={(event) => { event.preventDefault(); void run(async () => onConfirmed(await confirmEnrollment(password, code.trim())), 'That code was not accepted'); }}
     >
       <p className="text-text-secondary">Scan the QR code with your authenticator app, or type the key in by hand. Then enter the code it shows.</p>
       <QrCode uri={enrollment.otpauthUri} />

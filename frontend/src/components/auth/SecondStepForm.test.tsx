@@ -20,7 +20,7 @@ describe('SecondStepForm', () => {
     await u.type(screen.getByLabelText('Code'), ' 123456 ');
     await u.click(screen.getByRole('button', { name: 'Verify' }));
 
-    await waitFor(() => expect(onSignedIn).toHaveBeenCalledWith(user));
+    await waitFor(() => expect(onSignedIn).toHaveBeenCalledWith({ user }));
     expect(api.post).toHaveBeenCalledWith('/auth/login/mfa', { mfaToken: 'interim', code: '123456' });
   });
 

@@ -128,11 +128,17 @@ func (s *fakeMFAStore) UseStudioRecoveryCode(_ context.Context, id, hash string,
 	return true, nil
 }
 
-func (s *fakeMFAStore) RecordStudioMFAFailure(_ context.Context, id string, now time.Time, limit int, lock time.Duration) (*domain.StudioMFA, error) {
+func (s *fakeMFAStore) ReserveStudioMFAAttempt(_ context.Context, id string, now time.Time, limit int, lock time.Duration) (*domain.StudioMFA, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m := s.factors[id]
-	if m.LockedUntil != nil && !now.Before(*m.LockedUntil) {
+	if m == nil {
+		return nil, nil
+	}
+	if m.LockedAt(now) {
+		return nil, storage.ErrStudioMFALocked
+	}
+	if m.LockedUntil != nil {
 		m.Failures, m.LockedUntil = 0, nil
 	}
 	m.Failures++
@@ -176,14 +182,15 @@ func (s *fakeMFAStore) StudioMFAChallengeUser(_ context.Context, hash string, no
 	return "", storage.ErrStudioMFAChallengeInvalid
 }
 
-func (s *fakeMFAStore) FailStudioMFAChallenge(_ context.Context, hash string, limit int) error {
+func (s *fakeMFAStore) ReserveStudioMFAChallengeAttempt(_ context.Context, hash string, now time.Time, limit int) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if c := s.challenges[hash]; c != nil {
-		c.attempts++
-		c.consumed = c.consumed || c.attempts >= limit
+	c := s.live(hash, now)
+	if c == nil || c.attempts >= limit {
+		return "", storage.ErrStudioMFAChallengeInvalid
 	}
-	return nil
+	c.attempts++
+	return c.user, nil
 }
 
 func (s *fakeMFAStore) ConsumeStudioMFAChallenge(_ context.Context, hash string, now time.Time) (string, error) {
@@ -275,7 +282,7 @@ func newMFAFixture(t *testing.T) *mfaFixture {
 			r.Post("/enroll/confirm", f.h.ConfirmEnrollment)
 			r.Post("/disable", f.h.Disable)
 		})
-		r.With(auth.RequireAuth).Post("/users/{userId}/mfa/reset", f.h.AdminReset)
+		r.With(auth.RequireAuth, auth.RequireSessionCredential).Post("/users/{userId}/mfa/reset", f.h.AdminReset)
 	})
 	f.session = f.signIn(t, "mfauser")
 	return f
@@ -313,6 +320,14 @@ func (f *mfaFixture) call(method, path, token, body string) *httptest.ResponseRe
 	return w
 }
 
+// withPassword is the JSON body of an enrolment call: the account password, and the code when there is one.
+func (f *mfaFixture) withPassword(code string) string {
+	if code == "" {
+		return `{"password":"` + f.password + `"}`
+	}
+	return `{"password":"` + f.password + `","code":"` + code + `"}`
+}
+
 func decodeMFABody(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
 	t.Helper()
 	var out map[string]any
@@ -325,13 +340,13 @@ func decodeMFABody(t *testing.T, w *httptest.ResponseRecorder) map[string]any {
 // enrol runs enrol and confirm for the account and returns its secret and recovery codes.
 func (f *mfaFixture) enrol(t *testing.T) (string, []string) {
 	t.Helper()
-	w := f.call(http.MethodPost, mfaEnrollPath, f.session, "")
+	w := f.call(http.MethodPost, mfaEnrollPath, f.session, f.withPassword(""))
 	if w.Code != http.StatusOK {
 		t.Fatalf("enrol: %d %s", w.Code, w.Body.String())
 	}
 	secret := decodeMFABody(t, w)["secret"].(string)
 	code, _ := totp.Code(secret, f.clock)
-	w = f.call(http.MethodPost, mfaConfirm, f.session, `{"code":"`+code+`"}`)
+	w = f.call(http.MethodPost, mfaConfirm, f.session, f.withPassword(code))
 	if w.Code != http.StatusOK {
 		t.Fatalf("confirm: %d %s", w.Code, w.Body.String())
 	}
@@ -373,7 +388,7 @@ func TestStudioMFAOffByDefaultLoginIsUnchanged(t *testing.T) {
 
 func TestStudioMFAHalfFinishedEnrolmentDoesNotChangeLogin(t *testing.T) {
 	f := newMFAFixture(t)
-	if w := f.call(http.MethodPost, mfaEnrollPath, f.session, ""); w.Code != http.StatusOK {
+	if w := f.call(http.MethodPost, mfaEnrollPath, f.session, f.withPassword("")); w.Code != http.StatusOK {
 		t.Fatal(w.Body.String())
 	}
 	f.signIn(t, "mfauser")
@@ -381,7 +396,7 @@ func TestStudioMFAHalfFinishedEnrolmentDoesNotChangeLogin(t *testing.T) {
 
 func TestStudioMFAEnrolSealsTheSecretAndNeverEchoesItAgain(t *testing.T) {
 	f := newMFAFixture(t)
-	w := f.call(http.MethodPost, mfaEnrollPath, f.session, "")
+	w := f.call(http.MethodPost, mfaEnrollPath, f.session, f.withPassword(""))
 	body := decodeMFABody(t, w)
 	secret, _ := body["secret"].(string)
 	uri, _ := body["otpauthUri"].(string)
@@ -406,20 +421,23 @@ func TestStudioMFAConfirmNeedsTheRightCodeAndShowsRecoveryCodesOnceHashed(t *tes
 		if _, stored := f.store.codes[mfaUserID][code]; stored {
 			t.Fatal("a recovery code must be stored hashed, never as shown")
 		}
-		if _, hashed := f.store.codes[mfaUserID][auth.HashToken(totp.NormaliseRecovery(code))]; !hashed {
-			t.Fatalf("the hash of %q is not stored", code)
+		if _, hashed := f.store.codes[mfaUserID][totp.HashRecovery(mfaUserID, code)]; !hashed {
+			t.Fatalf("the slow hash of %q is not stored", code)
+		}
+		if _, fast := f.store.codes[mfaUserID][auth.HashToken(code)]; fast {
+			t.Fatal("a recovery code must not be stored under a fast unsalted hash")
 		}
 	}
 	again, _ := totp.Code(secret, f.clock)
-	if w := f.call(http.MethodPost, mfaConfirm, f.session, `{"code":"`+again+`"}`); w.Code != http.StatusConflict {
+	if w := f.call(http.MethodPost, mfaConfirm, f.session, f.withPassword(again)); w.Code != http.StatusConflict {
 		t.Fatalf("confirming twice must be refused before any code is read: %d", w.Code)
 	}
 }
 
 func TestStudioMFAConfirmWithWrongCodeLeavesItPending(t *testing.T) {
 	f := newMFAFixture(t)
-	f.call(http.MethodPost, mfaEnrollPath, f.session, "")
-	w := f.call(http.MethodPost, mfaConfirm, f.session, `{"code":"000000"}`)
+	f.call(http.MethodPost, mfaEnrollPath, f.session, f.withPassword(""))
+	w := f.call(http.MethodPost, mfaConfirm, f.session, f.withPassword("000000"))
 	if w.Code != http.StatusBadRequest || strings.Contains(w.Body.String(), "secret") {
 		t.Fatalf("wrong confirm code: %d %s", w.Code, w.Body.String())
 	}
@@ -433,7 +451,7 @@ func TestStudioMFAConfirmWithWrongCodeLeavesItPending(t *testing.T) {
 
 func TestStudioMFAConfirmWithoutEnrolRefused(t *testing.T) {
 	f := newMFAFixture(t)
-	if w := f.call(http.MethodPost, mfaConfirm, f.session, `{"code":"123456"}`); w.Code != http.StatusConflict {
+	if w := f.call(http.MethodPost, mfaConfirm, f.session, f.withPassword("123456")); w.Code != http.StatusConflict {
 		t.Fatalf("got %d", w.Code)
 	}
 }
@@ -441,7 +459,7 @@ func TestStudioMFAConfirmWithoutEnrolRefused(t *testing.T) {
 func TestStudioMFAEnrolOnEnrolledAccountRefused(t *testing.T) {
 	f := newMFAFixture(t)
 	secret, _ := f.enrol(t)
-	if w := f.call(http.MethodPost, mfaEnrollPath, f.session, ""); w.Code != http.StatusConflict || strings.Contains(w.Body.String(), secret) {
+	if w := f.call(http.MethodPost, mfaEnrollPath, f.session, f.withPassword("")); w.Code != http.StatusConflict || strings.Contains(w.Body.String(), secret) {
 		t.Fatalf("re-enrol: %d %s", w.Code, w.Body.String())
 	}
 }

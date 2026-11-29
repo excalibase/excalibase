@@ -30,7 +30,9 @@ const (
 	studioMFALockFor     = 15 * time.Minute
 	studioMFARecoveryN   = 10
 	studioMFACookie      = "excali_mfa"
-	studioMFABodyLimit   = 4096
+	// studioMFAInviteCookie holds an invite a provider sign-in carried, until the second step is done.
+	studioMFAInviteCookie = "excali_mfa_invite"
+	studioMFABodyLimit    = 4096
 
 	auditActionStudioMFAEnable  = "studio_mfa.enable"
 	auditActionStudioMFADisable = "studio_mfa.disable"
@@ -47,6 +49,7 @@ var (
 	errMFALocked      = errors.New("second step is locked")
 	errMFANotEnrolled = errors.New("two-step sign-in is off")
 	errMFAVault       = errors.New("secret is unavailable")
+	errMFAPassword    = errors.New("password is wrong")
 )
 
 // studioMFAVault is the sealed store the TOTP secrets live in, like the
@@ -57,12 +60,20 @@ type studioMFAVault interface {
 	Delete(path string) error
 }
 
+// afterSecondStep does what a provider sign-in held back until the code was right (the sign-up credit,
+// an invite) and answers what happened, for Studio to act on.
+type afterSecondStep func(w http.ResponseWriter, r *http.Request, user *domain.User) map[string]string
+
 type StudioMFAHandler struct {
 	store storage.StudioMFAStore
 	vault studioMFAVault
 	auth  *AuthHandler
 	now   func() time.Time
+	after afterSecondStep
 }
+
+// SetAfterSignIn wires the work a provider sign-in defers until the second step is done.
+func (h *StudioMFAHandler) SetAfterSignIn(after afterSecondStep) { h.after = after }
 
 func NewStudioMFAHandler(store storage.StudioMFAStore, vault studioMFAVault, authHandler *AuthHandler) *StudioMFAHandler {
 	return &StudioMFAHandler{store: store, vault: vault, auth: authHandler, now: time.Now}
@@ -72,6 +83,7 @@ func studioMFAVaultPath(userID string) string { return "studio-mfa/" + userID }
 
 // codeBody is what the second step, confirm and disable take: one TOTP code or one recovery code.
 type codeBody struct {
+	Password     string `json:"password"`
 	MFAToken     string `json:"mfaToken"`
 	Code         string `json:"code"`
 	RecoveryCode string `json:"recoveryCode"`
@@ -116,21 +128,29 @@ func (h *StudioMFAHandler) CompleteLogin(w http.ResponseWriter, r *http.Request)
 	if token == "" {
 		token, _ = auth.ReadCookie(r, studioMFACookie)
 	}
-	ctx, now := r.Context(), h.now()
-	userID, err := h.store.StudioMFAChallengeUser(ctx, auth.HashToken(token), now)
+	ctx, now, tokenHash := r.Context(), h.now(), auth.HashToken(token)
+	userID, err := h.store.StudioMFAChallengeUser(ctx, tokenHash, now)
 	if err != nil {
 		httpError(w, msgMFAInvalidSignIn, http.StatusUnauthorized)
 		return
 	}
-	if err := h.checkSecondFactor(ctx, r, userID, body, now); err != nil {
-		if errors.Is(err, errMFACode) {
-			_ = h.store.FailStudioMFAChallenge(ctx, auth.HashToken(token), studioMFAMaxAttempts)
-		}
+	// Read before anything is counted: a vault that cannot answer is no wrong guess.
+	secret, err := h.secretFor(userID, body)
+	if err != nil {
+		h.refuse(w, err)
+		return
+	}
+	// Each guess is counted on the token and on the account before its code is looked at.
+	if _, err := h.store.ReserveStudioMFAChallengeAttempt(ctx, tokenHash, now, studioMFAMaxAttempts); err != nil {
+		httpError(w, msgMFAInvalidSignIn, http.StatusUnauthorized)
+		return
+	}
+	if err := h.checkSecondFactor(ctx, r, userID, body, secret, now); err != nil {
 		h.refuse(w, err)
 		return
 	}
 	// Spent only once the code is right, and by one request only.
-	if _, err := h.store.ConsumeStudioMFAChallenge(ctx, auth.HashToken(token), now); err != nil {
+	if _, err := h.store.ConsumeStudioMFAChallenge(ctx, tokenHash, now); err != nil {
 		httpError(w, msgMFAInvalidSignIn, http.StatusUnauthorized)
 		return
 	}
@@ -146,61 +166,115 @@ func (h *StudioMFAHandler) CompleteLogin(w http.ResponseWriter, r *http.Request)
 	}
 	http.SetCookie(w, auth.NewCookie(studioMFACookie, "", -1, http.SameSiteStrictMode))
 	h.auth.recordLogin(r, user)
-	writeJSON(w, sessionBody(r, raw, expiry, user))
+	response := sessionBody(r, raw, expiry, user)
+	if h.after != nil {
+		if outcome := h.after(w, r, user); len(outcome) > 0 {
+			response["outcome"] = outcome
+		}
+	}
+	writeJSON(w, response)
 }
 
-// checkSecondFactor proves a TOTP code or an unused recovery code. A wrong one
-// counts toward the lock; a locked factor refuses everything until it runs out.
-func (h *StudioMFAHandler) checkSecondFactor(ctx context.Context, r *http.Request, userID string, body codeBody, now time.Time) error {
-	factor, err := h.store.StudioMFA(ctx, userID)
+// secretFor reads the sealed secret when a TOTP code is to be checked; a recovery code needs none, so
+// it works while the vault is sealed.
+func (h *StudioMFAHandler) secretFor(userID string, body codeBody) (string, error) {
+	if body.RecoveryCode != "" {
+		return "", nil
+	}
+	return h.readSecret(userID)
+}
+
+func (h *StudioMFAHandler) readSecret(userID string) (string, error) {
+	sealed, err := h.vault.Get(studioMFAVaultPath(userID))
+	if err != nil || sealed["secret"] == "" {
+		log.Printf("ERROR: studio mfa secret for %s unreadable: %v", userID, err)
+		return "", errMFAVault
+	}
+	return sealed["secret"], nil
+}
+
+// reserveAttempt counts one guess against the account before its code is looked at, so parallel guesses
+// cannot all slip past a lock that only the first failure would have set. A locked factor is refused.
+func (h *StudioMFAHandler) reserveAttempt(ctx context.Context, userID string, now time.Time) (*domain.StudioMFA, error) {
+	factor, err := h.store.ReserveStudioMFAAttempt(ctx, userID, now, studioMFAMaxFailures, studioMFALockFor)
+	if errors.Is(err, storage.ErrStudioMFALocked) {
+		return nil, errMFALocked
+	}
+	return factor, err
+}
+
+// checkSecondFactor proves a TOTP code (against the sealed secret) or an unused recovery code.
+func (h *StudioMFAHandler) checkSecondFactor(ctx context.Context, r *http.Request, userID string, body codeBody, secret string, now time.Time) error {
+	factor, err := h.reserveAttempt(ctx, userID, now)
 	if err != nil {
 		return err
 	}
 	if !factor.Enrolled() {
 		return errMFANotEnrolled
 	}
-	if factor.LockedAt(now) {
-		return errMFALocked
-	}
-	matched, err := h.matchCode(ctx, factor, body, now)
+	matched, err := h.matchCode(ctx, factor, body, secret, now)
 	if err != nil {
 		return err
 	}
 	if !matched {
-		return h.countFailure(ctx, r, userID, now)
+		h.auditLock(r, factor, now)
+		return errMFACode
 	}
 	return h.store.ClearStudioMFAFailures(ctx, userID)
 }
 
-func (h *StudioMFAHandler) matchCode(ctx context.Context, factor *domain.StudioMFA, body codeBody, now time.Time) (bool, error) {
-	if body.RecoveryCode != "" {
-		return h.store.UseStudioRecoveryCode(ctx, factor.UserID, auth.HashToken(totp.NormaliseRecovery(body.RecoveryCode)), now)
+func (h *StudioMFAHandler) auditLock(r *http.Request, factor *domain.StudioMFA, now time.Time) {
+	if factor.LockedAt(now) {
+		h.auditEntry(r, factor.UserID, auditActionStudioMFALocked, factor.UserID)
 	}
-	return h.matchTOTP(ctx, factor, body.Code, now)
 }
 
-func (h *StudioMFAHandler) matchTOTP(ctx context.Context, factor *domain.StudioMFA, code string, now time.Time) (bool, error) {
-	sealed, err := h.vault.Get(studioMFAVaultPath(factor.UserID))
-	if err != nil || sealed["secret"] == "" {
-		log.Printf("ERROR: studio mfa secret for %s unreadable: %v", factor.UserID, err)
-		return false, errMFAVault
+func (h *StudioMFAHandler) matchCode(ctx context.Context, factor *domain.StudioMFA, body codeBody, secret string, now time.Time) (bool, error) {
+	if body.RecoveryCode != "" {
+		return h.store.UseStudioRecoveryCode(ctx, factor.UserID, totp.HashRecovery(factor.UserID, body.RecoveryCode), now)
 	}
-	step, ok := totp.Verify(sealed["secret"], code, now, factor.LastStep)
+	step, ok := totp.Verify(secret, body.Code, now, factor.LastStep)
 	if !ok {
 		return false, nil
 	}
 	return h.store.UseStudioMFAStep(ctx, factor.UserID, step)
 }
 
-func (h *StudioMFAHandler) countFailure(ctx context.Context, r *http.Request, userID string, now time.Time) error {
-	factor, err := h.store.RecordStudioMFAFailure(ctx, userID, now, studioMFAMaxFailures, studioMFALockFor)
+// checkPassword asks a signed-in person for their password again before the second step is changed, so a
+// stolen session cannot turn it on and lock the owner out. Guesses are counted before they are checked.
+func (h *StudioMFAHandler) checkPassword(r *http.Request, user *domain.User, password string) error {
+	key := "studio-mfa:" + user.ID
+	if !h.auth.loginGuard.Attempt(key) {
+		return errMFALocked
+	}
+	matched, err := verifyPassword(password, user.PasswordHash, loginAddress(clientIP(r)))
+	if err != nil {
+		h.auth.loginGuard.Refund(key)
+		return err
+	}
+	if !matched {
+		return errMFAPassword
+	}
+	h.auth.loginGuard.Succeeded(key)
+	return nil
+}
+
+// revokeTokens ends every session and access token of the account except keepHash. A second step that
+// older credentials could skip would protect nothing.
+func (h *StudioMFAHandler) revokeTokens(ctx context.Context, userID, keepHash string) error {
+	tokens, err := h.auth.tokenStore.ListTokensByUser(ctx, userID)
 	if err != nil {
 		return err
 	}
-	if factor.LockedAt(now) {
-		h.auditEntry(r, userID, auditActionStudioMFALocked, userID)
+	for _, t := range tokens {
+		if t.TokenHash == keepHash {
+			continue
+		}
+		if err := h.auth.tokenStore.DeleteToken(ctx, t.TokenHash); err != nil {
+			return err
+		}
 	}
-	return errMFACode
+	return nil
 }
 
 // refuse answers a failed second factor. The wrong-code answer never says
@@ -214,6 +288,10 @@ func (h *StudioMFAHandler) refuse(w http.ResponseWriter, err error) {
 		httpError(w, "too many failed attempts; try again later", http.StatusTooManyRequests)
 	case errors.Is(err, errMFAVault):
 		httpError(w, msgMFAUnavailable, http.StatusServiceUnavailable)
+	case errors.Is(err, errMFAPassword):
+		httpError(w, "incorrect password", http.StatusForbidden)
+	case errors.Is(err, auth.ErrBusy):
+		writePasswordBusy(w, err)
 	default:
 		log.Printf("ERROR: studio mfa: %v", err)
 		httpError(w, msgInternalError, http.StatusInternalServerError)
@@ -244,7 +322,15 @@ func (h *StudioMFAHandler) Status(w http.ResponseWriter, r *http.Request) {
 
 // Enroll serves POST /api/auth/mfa/enroll: a fresh secret, sealed in the vault, for the QR code.
 func (h *StudioMFAHandler) Enroll(w http.ResponseWriter, r *http.Request) {
+	body, ok := decodeCodeBody(w, r)
+	if !ok {
+		return
+	}
 	user := auth.GetUser(r.Context())
+	if err := h.checkPassword(r, user, body.Password); err != nil {
+		h.refuse(w, err)
+		return
+	}
 	if err := h.store.BeginStudioMFA(r.Context(), user.ID); err != nil {
 		if errors.Is(err, storage.ErrStudioMFAEnrolled) {
 			httpError(w, "two-step sign-in is already on", http.StatusConflict)
@@ -283,15 +369,17 @@ func (h *StudioMFAHandler) ConfirmEnrollment(w http.ResponseWriter, r *http.Requ
 		httpError(w, "start two-step set-up first", http.StatusConflict)
 		return
 	}
-	if factor.LockedAt(now) {
-		h.refuse(w, errMFALocked)
+	if err := h.checkPassword(r, user, body.Password); err != nil {
+		h.refuse(w, err)
 		return
 	}
-	step, err := h.confirmingStep(factor, body.Code, now)
+	secret, err := h.readSecret(user.ID)
 	if err != nil {
-		if errors.Is(err, errMFACode) {
-			err = h.countFailure(ctx, r, user.ID, now)
-		}
+		h.refuse(w, err)
+		return
+	}
+	step, err := h.confirmingStep(ctx, r, factor, secret, body.Code, now)
+	if err != nil {
 		h.refuseInSession(w, err)
 		return
 	}
@@ -302,7 +390,12 @@ func (h *StudioMFAHandler) ConfirmEnrollment(w http.ResponseWriter, r *http.Requ
 	}
 	hashes := make([]string, len(codes))
 	for i, code := range codes {
-		hashes[i] = auth.HashToken(code)
+		hashes[i] = totp.HashRecovery(user.ID, code)
+	}
+	// Old credentials go first: if they cannot be ended the second step stays off.
+	if err := h.revokeTokens(ctx, user.ID, currentTokenHash(r)); err != nil {
+		h.refuse(w, err)
+		return
 	}
 	if err := h.store.ConfirmStudioMFA(ctx, user.ID, step, hashes, now); err != nil {
 		h.refuse(w, err)
@@ -312,14 +405,22 @@ func (h *StudioMFAHandler) ConfirmEnrollment(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, map[string]any{"enabled": true, "recoveryCodes": codes})
 }
 
-func (h *StudioMFAHandler) confirmingStep(factor *domain.StudioMFA, code string, now time.Time) (int64, error) {
-	sealed, err := h.vault.Get(studioMFAVaultPath(factor.UserID))
-	if err != nil || sealed["secret"] == "" {
-		log.Printf("ERROR: studio mfa secret for %s unreadable: %v", factor.UserID, err)
-		return 0, errMFAVault
+func currentTokenHash(r *http.Request) string {
+	if token := auth.GetToken(r.Context()); token != nil {
+		return token.TokenHash
 	}
-	step, ok := totp.Verify(sealed["secret"], code, now, 0)
+	return ""
+}
+
+// confirmingStep counts the guess, then checks the first code against the secret just sealed.
+func (h *StudioMFAHandler) confirmingStep(ctx context.Context, r *http.Request, factor *domain.StudioMFA, secret, code string, now time.Time) (int64, error) {
+	reserved, err := h.reserveAttempt(ctx, factor.UserID, now)
+	if err != nil {
+		return 0, err
+	}
+	step, ok := totp.Verify(secret, code, now, 0)
 	if !ok {
+		h.auditLock(r, reserved, now)
 		return 0, errMFACode
 	}
 	return step, nil
@@ -336,11 +437,21 @@ func (h *StudioMFAHandler) Disable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user := auth.GetUser(r.Context())
-	if err := h.checkSecondFactor(r.Context(), r, user.ID, body, h.now()); err != nil {
-		if errors.Is(err, errMFANotEnrolled) {
-			httpError(w, "two-step sign-in is not on", http.StatusConflict)
-			return
-		}
+	factor, err := h.store.StudioMFA(r.Context(), user.ID)
+	if err != nil {
+		h.refuse(w, err)
+		return
+	}
+	if !factor.Enrolled() {
+		httpError(w, "two-step sign-in is not on", http.StatusConflict)
+		return
+	}
+	secret, err := h.secretFor(user.ID, body)
+	if err != nil {
+		h.refuse(w, err)
+		return
+	}
+	if err := h.checkSecondFactor(r.Context(), r, user.ID, body, secret, h.now()); err != nil {
 		h.refuseInSession(w, err)
 		return
 	}
@@ -369,6 +480,12 @@ func (h *StudioMFAHandler) AdminReset(w http.ResponseWriter, r *http.Request) {
 	}
 	if target == nil {
 		httpError(w, "user not found", http.StatusNotFound)
+		return
+	}
+	// The account's old sessions and access tokens go with its second step: whoever held them is
+	// exactly who the reset is for.
+	if err := h.revokeTokens(r.Context(), targetID, ""); err != nil {
+		h.refuse(w, err)
 		return
 	}
 	if err := h.Forget(r.Context(), targetID); err != nil {

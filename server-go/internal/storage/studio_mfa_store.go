@@ -15,6 +15,8 @@ var (
 	ErrStudioMFANotPending = errors.New("no two-step enrolment is waiting to be confirmed")
 	// ErrStudioMFAChallengeInvalid is returned for an interim token that is unknown, spent, expired or out of attempts.
 	ErrStudioMFAChallengeInvalid = errors.New("sign-in step is invalid or has expired")
+	// ErrStudioMFALocked is returned when too many wrong codes have the factor shut; the code is not checked.
+	ErrStudioMFALocked = errors.New("second step is locked")
 )
 
 // StudioMFAStore keeps Studio accounts' second sign-in step (EXC-14). The
@@ -33,8 +35,11 @@ type StudioMFAStore interface {
 	UseStudioMFAStep(ctx context.Context, userID string, step int64) (bool, error)
 	// UseStudioRecoveryCode spends one unused code; false when the hash matches none.
 	UseStudioRecoveryCode(ctx context.Context, userID, hash string, now time.Time) (bool, error)
-	// RecordStudioMFAFailure counts a wrong code and, at maxFailures, locks the factor for lockFor.
-	RecordStudioMFAFailure(ctx context.Context, userID string, now time.Time, maxFailures int, lockFor time.Duration) (*domain.StudioMFA, error)
+	// ReserveStudioMFAAttempt counts a guess BEFORE the code is checked, in one statement, so parallel
+	// guesses cannot all pass a lock check first: only maxFailures calls succeed between two right codes.
+	// The call that reaches the limit still checks its code and locks the factor for lockFor behind it.
+	// A locked factor gives ErrStudioMFALocked; an account with no factor row gives (nil, nil).
+	ReserveStudioMFAAttempt(ctx context.Context, userID string, now time.Time, maxFailures int, lockFor time.Duration) (*domain.StudioMFA, error)
 	// ClearStudioMFAFailures zeroes the count after a right code.
 	ClearStudioMFAFailures(ctx context.Context, userID string) error
 
@@ -42,8 +47,9 @@ type StudioMFAStore interface {
 	CreateStudioMFAChallenge(ctx context.Context, tokenHash, userID string, expiresAt time.Time) error
 	// StudioMFAChallengeUser names the account a live challenge belongs to.
 	StudioMFAChallengeUser(ctx context.Context, tokenHash string, now time.Time) (string, error)
-	// FailStudioMFAChallenge counts a wrong code against the token and spends it at maxAttempts.
-	FailStudioMFAChallenge(ctx context.Context, tokenHash string, maxAttempts int) error
+	// ReserveStudioMFAChallengeAttempt counts a guess against a live token before the code is checked, in
+	// one statement; the token refuses once maxAttempts are used. It answers the token's account.
+	ReserveStudioMFAChallengeAttempt(ctx context.Context, tokenHash string, now time.Time, maxAttempts int) (string, error)
 	// ConsumeStudioMFAChallenge spends a live token exactly once, answering its account.
 	ConsumeStudioMFAChallenge(ctx context.Context, tokenHash string, now time.Time) (string, error)
 }

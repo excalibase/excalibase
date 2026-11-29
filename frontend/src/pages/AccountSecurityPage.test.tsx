@@ -8,6 +8,7 @@ import { api } from '../api/client';
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 vi.mock('qrcode', () => ({ toDataURL: vi.fn().mockResolvedValue('data:image/png;base64,AAAA') }));
 
+const PASSWORD = ['Acct', '9', 'pass'].join('');
 const ENROLLMENT = { secret: 'JBSWY3DPEHPK3PXP', otpauthUri: 'otpauth://totp/Excalibase:dev?secret=JBSWY3DPEHPK3PXP' };
 
 function renderPage(enabled: boolean | 'fail') {
@@ -19,9 +20,9 @@ function renderPage(enabled: boolean | 'fail') {
 describe('AccountSecurityPage', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  test('an account without two-step is offered set-up, not forced into it', async () => {
+  test('an account without two-step is offered set-up, not forced into it; the button waits for the password', async () => {
     renderPage(false);
-    expect(await screen.findByRole('button', { name: 'Set up two-step sign-in' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Set up two-step sign-in' })).toBeDisabled();
     expect(screen.queryByRole('button', { name: 'Turn off' })).not.toBeInTheDocument();
     expect(api.get).toHaveBeenCalledWith('/auth/mfa/');
   });
@@ -33,7 +34,8 @@ describe('AccountSecurityPage', () => {
       .mockResolvedValueOnce({ data: { recoveryCodes: ['AAAAA-BBBBB', 'CCCCC-DDDDD'] } } as never);
     renderPage(false);
 
-    await u.click(await screen.findByRole('button', { name: 'Set up two-step sign-in' }));
+    await u.type(await screen.findByLabelText('Your password'), PASSWORD);
+    await u.click(screen.getByRole('button', { name: 'Set up two-step sign-in' }));
     expect(await screen.findByAltText('QR code for your authenticator app')).toBeInTheDocument();
     expect(screen.getByTestId('enroll-secret')).toHaveTextContent(ENROLLMENT.secret);
 
@@ -42,7 +44,8 @@ describe('AccountSecurityPage', () => {
 
     const codes = await screen.findByTestId('recovery-codes');
     expect(codes).toHaveTextContent('AAAAA-BBBBB');
-    expect(api.post).toHaveBeenLastCalledWith('/auth/mfa/enroll/confirm', { code: '123456' });
+    expect(api.post).toHaveBeenCalledWith('/auth/mfa/enroll', { password: PASSWORD });
+    expect(api.post).toHaveBeenLastCalledWith('/auth/mfa/enroll/confirm', { password: PASSWORD, code: '123456' });
 
     await u.click(screen.getByRole('button', { name: 'I saved them' }));
     expect(screen.queryByTestId('recovery-codes')).not.toBeInTheDocument();
@@ -56,7 +59,8 @@ describe('AccountSecurityPage', () => {
       .mockRejectedValueOnce({ response: { status: 400, data: { error: 'invalid code' } } });
     renderPage(false);
 
-    await u.click(await screen.findByRole('button', { name: 'Set up two-step sign-in' }));
+    await u.type(await screen.findByLabelText('Your password'), PASSWORD);
+    await u.click(screen.getByRole('button', { name: 'Set up two-step sign-in' }));
     await u.type(await screen.findByLabelText('Code from the app'), '000000');
     await u.click(screen.getByRole('button', { name: 'Turn on' }));
 
@@ -68,7 +72,8 @@ describe('AccountSecurityPage', () => {
     const u = userEvent.setup();
     vi.mocked(api.post).mockRejectedValueOnce({ response: { status: 503, data: { error: 'two-step sign-in is unavailable' } } });
     renderPage(false);
-    await u.click(await screen.findByRole('button', { name: 'Set up two-step sign-in' }));
+    await u.type(await screen.findByLabelText('Your password'), PASSWORD);
+    await u.click(screen.getByRole('button', { name: 'Set up two-step sign-in' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('unavailable');
   });
 

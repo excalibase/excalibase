@@ -84,7 +84,7 @@ export function LoginPage() {
     }
   };
 
-  if (mfaToken !== null) return <SecondStepForm mfaToken={mfaToken} onSignedIn={enter} />;
+  if (mfaToken !== null) return <SecondStepForm mfaToken={mfaToken} onSignedIn={({ user }) => enter(user)} />;
 
   return (
     <form onSubmit={handleSubmit} className="space-y-5">

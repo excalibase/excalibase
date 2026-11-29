@@ -2026,6 +2026,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	servingGuard := newOrgGuard(store, sqlStore)
 	suspensions.AddServingSteps(service.NewSuspendedSites(sitesSvc, store, servingGuard), service.NewSuspendedWorkloads(appDeploySvc, store, servingGuard))
 	oauthHandler, trustVerify := buildStudioOAuthHandlers(cfg, vc, sqlStore, authHandler)
+	studioMFAHandler.SetAfterSignIn(oauthHandler.AfterSecondStep)
 	return &handlerDeps{
 		orgGuard:              newOrgGuard(store, sqlStore),
 		trustGate:             newTrustGate(cfg, store, sqlStore),
@@ -2554,7 +2555,7 @@ func mountAuthRoutes(r *chi.Mux, d *handlerDeps) {
 			r.With(auth.RequirePermission(auth.PermManageUsers)).Post("/", d.authHandler.CreateUser)
 			r.With(auth.RequirePermission(auth.PermManageUsers)).Delete("/{userId}", d.authHandler.DeleteUser)
 			r.With(auth.RequirePermission(auth.PermManageUsers)).Post("/{userId}/verify-email", d.authHandler.MarkEmailVerified)
-			r.With(auth.RequirePermission(auth.PermManageUsers)).Post("/{userId}/mfa/reset", d.studioMFAHandler.AdminReset)
+			r.With(auth.RequirePermission(auth.PermManageUsers), auth.RequireSessionCredential).Post("/{userId}/mfa/reset", d.studioMFAHandler.AdminReset)
 		})
 		r.With(auth.RequireAuth, d.rlAuthed).Route("/tokens", func(r chi.Router) {
 			r.Get("/", d.authHandler.ListTokens)

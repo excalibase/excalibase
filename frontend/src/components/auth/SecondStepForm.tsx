@@ -1,14 +1,13 @@
 import { useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Button } from '../Button';
-import { completeSignIn, type SecondFactor } from '../../api/studioMfa';
-import type { AuthUser } from '../../stores/auth-store';
+import { completeSignIn, type SecondFactor, type SignedIn } from '../../api/studioMfa';
 import { serverErrorMessage } from '../../utils/serverError';
 
 interface SecondStepFormProps {
   // The interim token from the password step; empty after a provider sign-in, where a cookie holds it.
   readonly mfaToken: string;
-  readonly onSignedIn: (user: AuthUser) => void | Promise<void>;
+  readonly onSignedIn: (signedIn: SignedIn) => void | Promise<void>;
 }
 
 const FIELD_CLASS =

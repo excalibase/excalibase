@@ -5,6 +5,8 @@ package postgres
 import (
 	"context"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -86,30 +88,66 @@ func TestStudioMFAStepAndRecoveryCodesAreSingleUse(t *testing.T) {
 	}
 }
 
-func TestStudioMFALocksAtTheLimitAndClears(t *testing.T) {
+func TestStudioMFAReservesGuessesAtomicallyAndLocksAtTheLimit(t *testing.T) {
 	store, id := mfaStore(t)
 	ctx := context.Background()
 	now := time.Now()
 	_ = store.BeginStudioMFA(ctx, id)
 	_ = store.ConfirmStudioMFA(ctx, id, 1, nil, now)
 
+	if m, err := store.ReserveStudioMFAAttempt(ctx, "nobody", now, 3, time.Minute); m != nil || err != nil {
+		t.Fatalf("no factor: %v %v", m, err)
+	}
 	for i := 1; i <= 3; i++ {
-		m, err := store.RecordStudioMFAFailure(ctx, id, now, 3, time.Minute)
+		m, err := store.ReserveStudioMFAAttempt(ctx, id, now, 3, time.Minute)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("guess %d: %v", i, err)
 		}
-		if locked := m.LockedAt(now); locked != (i == 3) {
-			t.Fatalf("failure %d: locked=%v", i, locked)
+		if m.LockedAt(now) != (i == 3) {
+			t.Fatalf("guess %d: locked=%v", i, m.LockedAt(now))
 		}
 	}
-	if m, _ := store.StudioMFA(ctx, id); !m.LockedAt(now) || m.LockedAt(now.Add(2*time.Minute)) {
-		t.Fatalf("lock must hold for the minute only: %+v", m)
+	if _, err := store.ReserveStudioMFAAttempt(ctx, id, now, 3, time.Minute); !errors.Is(err, storage.ErrStudioMFALocked) {
+		t.Fatalf("a locked factor must refuse before any code is checked: %v", err)
+	}
+	later := now.Add(2 * time.Minute)
+	if m, err := store.ReserveStudioMFAAttempt(ctx, id, later, 3, time.Minute); err != nil || m.Failures != 1 || m.LockedAt(later) {
+		t.Fatalf("after the lock ran out the count starts again: %+v %v", m, err)
 	}
 	if err := store.ClearStudioMFAFailures(ctx, id); err != nil {
 		t.Fatal(err)
 	}
 	if m, _ := store.StudioMFA(ctx, id); m.Failures != 0 || m.LockedAt(now) {
 		t.Fatalf("clear must reset: %+v", m)
+	}
+}
+
+func TestStudioMFAParallelGuessesNeverExceedTheLimit(t *testing.T) {
+	store, id := mfaStore(t)
+	ctx := context.Background()
+	now := time.Now()
+	_ = store.BeginStudioMFA(ctx, id)
+	_ = store.ConfirmStudioMFA(ctx, id, 1, nil, now)
+	_ = store.CreateStudioMFAChallenge(ctx, "race", id, now.Add(time.Minute))
+
+	const parallel, limit = 40, 5
+	var wg sync.WaitGroup
+	var accounts, tokens atomic.Int32
+	for i := 0; i < parallel; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := store.ReserveStudioMFAAttempt(ctx, id, now, limit, time.Minute); err == nil {
+				accounts.Add(1)
+			}
+			if _, err := store.ReserveStudioMFAChallengeAttempt(ctx, "race", now, limit); err == nil {
+				tokens.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if accounts.Load() != limit || tokens.Load() != limit {
+		t.Fatalf("%d account guesses and %d token guesses were let through, want %d each", accounts.Load(), tokens.Load(), limit)
 	}
 }
 
@@ -139,10 +177,15 @@ func TestStudioMFAChallengeIsSingleUseShortLivedAndBurnsOnFailures(t *testing.T)
 
 	_ = store.CreateStudioMFAChallenge(ctx, "c2", id, now.Add(time.Minute))
 	for i := 0; i < 3; i++ {
-		_ = store.FailStudioMFAChallenge(ctx, "c2", 3)
+		if user, err := store.ReserveStudioMFAChallengeAttempt(ctx, "c2", now, 3); err != nil || user != id {
+			t.Fatalf("attempt %d: %q %v", i, user, err)
+		}
 	}
-	if _, err := store.StudioMFAChallengeUser(ctx, "c2", now); !errors.Is(err, storage.ErrStudioMFAChallengeInvalid) {
-		t.Fatalf("a challenge out of attempts must be spent: %v", err)
+	if _, err := store.ReserveStudioMFAChallengeAttempt(ctx, "c2", now, 3); !errors.Is(err, storage.ErrStudioMFAChallengeInvalid) {
+		t.Fatalf("a challenge out of attempts must refuse: %v", err)
+	}
+	if _, err := store.ReserveStudioMFAChallengeAttempt(ctx, "c2", now.Add(2*time.Minute), 9); !errors.Is(err, storage.ErrStudioMFAChallengeInvalid) {
+		t.Fatalf("an expired challenge must refuse: %v", err)
 	}
 }
 

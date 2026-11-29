@@ -118,6 +118,10 @@ func (h *StudioOAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 	if created {
 		h.auth.recordCreditTerms(r.Context(), user.ID, creditTerms)
 	}
+	// An account with the second step on waits for its code before anything else is done for it.
+	if h.askSecondStep(w, r, user, inviteHash) {
+		return
+	}
 	if h.auth.creditSignup != nil {
 		h.auth.creditSignup.GrantOnVerified(r.Context(), user.ID)
 	}
@@ -126,9 +130,6 @@ func (h *StudioOAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 		outcome.Set("joined", "1")
 	} else if inviteHash != "" {
 		h.joinExisting(r.Context(), user, inviteHash, outcome)
-	}
-	if h.askSecondStep(w, r, user, outcome) {
-		return
 	}
 	if _, _, err := h.auth.startSession(r.Context(), w, user, "oauth-"+provider); err != nil {
 		log.Printf("ERROR: studio sign-in session for %s: %v", user.ID, err)
@@ -140,9 +141,10 @@ func (h *StudioOAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 }
 
 // askSecondStep stops a provider sign-in at the second step for an account
-// that has it on: no session is opened, the interim token is set as a cookie,
-// and Studio is sent on to ask for the code. True once the response is written.
-func (h *StudioOAuthHandler) askSecondStep(w http.ResponseWriter, r *http.Request, user *domain.User, outcome url.Values) bool {
+// that has it on: no session is opened, the interim token (and the invite, if
+// one came along) is set as a cookie, and Studio is sent on to ask for the code.
+// True once the response is written.
+func (h *StudioOAuthHandler) askSecondStep(w http.ResponseWriter, r *http.Request, user *domain.User, inviteHash string) bool {
 	if h.auth.studioMFA == nil {
 		return false
 	}
@@ -152,11 +154,34 @@ func (h *StudioOAuthHandler) askSecondStep(w http.ResponseWriter, r *http.Reques
 		h.refuse(w, r, "failed")
 		return true
 	}
-	if required {
-		outcome.Set("mfa", "required")
-		h.finish(w, r, outcome)
+	if !required {
+		return false
 	}
-	return required
+	if inviteHash != "" {
+		http.SetCookie(w, auth.NewCookie(studioMFAInviteCookie, inviteHash, int(studioMFAChallengeTTL.Seconds()), http.SameSiteStrictMode))
+	}
+	h.finish(w, r, url.Values{"mfa": {"required"}})
+	return true
+}
+
+// AfterSecondStep is what the provider sign-in held back: the sign-up credit, and the invite the person
+// came with, now that the code has proved who they are.
+func (h *StudioOAuthHandler) AfterSecondStep(w http.ResponseWriter, r *http.Request, user *domain.User) map[string]string {
+	if h.auth.creditSignup != nil {
+		h.auth.creditSignup.GrantOnVerified(r.Context(), user.ID)
+	}
+	inviteHash, ok := auth.ReadCookie(r, studioMFAInviteCookie)
+	if !ok {
+		return nil
+	}
+	http.SetCookie(w, auth.NewCookie(studioMFAInviteCookie, "", -1, http.SameSiteStrictMode))
+	outcome := url.Values{}
+	h.joinExisting(r.Context(), user, inviteHash, outcome)
+	result := map[string]string{}
+	for key := range outcome {
+		result[key] = outcome.Get(key)
+	}
+	return result
 }
 
 func (h *StudioOAuthHandler) finish(w http.ResponseWriter, r *http.Request, outcome url.Values) {

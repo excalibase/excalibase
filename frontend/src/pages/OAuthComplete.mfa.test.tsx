@@ -48,6 +48,15 @@ describe('provider sign-in with the second step', () => {
     await waitFor(() => expect(useAuthStore.getState().user).toEqual(user));
   });
 
+  test('what the provider sign-in held back is reported by the code step: a joined org opens the org list', async () => {
+    const u = userEvent.setup();
+    vi.mocked(api.post).mockResolvedValue({ data: { user, outcome: { joined: '1' } } } as never);
+    renderAt('/oauth/complete?mfa=required');
+    await u.type(await screen.findByLabelText('Code'), '123456');
+    await u.click(screen.getByRole('button', { name: 'Verify' }));
+    expect(await screen.findByTestId('orgs')).toBeInTheDocument();
+  });
+
   test('without the flag the page reads the account as before', async () => {
     vi.mocked(api.get).mockResolvedValue({ data: user } as never);
     renderAt('/oauth/complete');

@@ -5,11 +5,14 @@ package totp
 
 import (
 	"crypto/hmac"
+	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha1" //nolint:gosec // RFC 6238's default; authenticator apps ignore any other algorithm
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base32"
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"net/url"
 	"strings"
@@ -121,4 +124,20 @@ func NormaliseRecovery(code string) string {
 		code = code[:recoveryHalf] + "-" + code[recoveryHalf:]
 	}
 	return code
+}
+
+// recoveryIterations makes each guess at a stolen recovery-code table cost real time. The salt is the
+// account, so one table lookup serves one account's codes and nothing else's.
+const recoveryIterations = 210_000
+
+// HashRecovery is what is stored for a recovery code: PBKDF2-HMAC-SHA256 salted with the account, over
+// the normalised code. It is deterministic per account, so a typed code is found with one lookup, and it
+// needs no key from the vault, so recovery codes still work while the vault is sealed.
+func HashRecovery(userID, code string) string {
+	key, err := pbkdf2.Key(sha256.New, NormaliseRecovery(code), []byte("studio-mfa-recovery:"+userID), recoveryIterations, 32)
+	if err != nil {
+		// Only a key length the function refuses can fail it; 32 is fixed.
+		panic(err)
+	}
+	return hex.EncodeToString(key)
 }

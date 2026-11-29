@@ -100,23 +100,30 @@ func (s *Store) UseStudioRecoveryCode(ctx context.Context, userID, hash string, 
 	return n > 0, err
 }
 
-func (s *Store) RecordStudioMFAFailure(ctx context.Context, userID string, now time.Time, maxFailures int, lockFor time.Duration) (*domain.StudioMFA, error) {
+func (s *Store) ReserveStudioMFAAttempt(ctx context.Context, userID string, now time.Time, maxFailures int, lockFor time.Duration) (*domain.StudioMFA, error) {
 	var m domain.StudioMFA
-	// The count restarts once a lock has run out, so a lock is a pause, not a sentence.
+	// One statement counts the guess and decides whether it may proceed: the row lock serialises parallel
+	// calls, so no more than maxFailures of them see an unlocked factor. A lock that ran out starts a fresh count.
 	err := s.db.QueryRowContext(ctx,
 		`UPDATE studio_mfa SET
-		   failures = CASE WHEN locked_until IS NOT NULL AND locked_until <= $2 THEN 1 ELSE failures + 1 END,
-		   locked_until = CASE
-		     WHEN (CASE WHEN locked_until IS NOT NULL AND locked_until <= $2 THEN 1 ELSE failures + 1 END) >= $3
-		     THEN $4::timestamptz ELSE CASE WHEN locked_until IS NOT NULL AND locked_until <= $2 THEN NULL ELSE locked_until END END
-		 WHERE user_id = $1
+		   failures = CASE WHEN locked_until IS NOT NULL THEN 1 ELSE failures + 1 END,
+		   locked_until = CASE WHEN (CASE WHEN locked_until IS NOT NULL THEN 1 ELSE failures + 1 END) >= $3
+		                       THEN $4::timestamptz ELSE NULL END
+		 WHERE user_id = $1 AND (locked_until IS NULL OR locked_until <= $2)
 		 RETURNING user_id, enrolled_at, last_step, failures, locked_until`,
 		userID, now.UTC(), maxFailures, now.Add(lockFor).UTC(),
 	).Scan(&m.UserID, &m.EnrolledAt, &m.LastStep, &m.Failures, &m.LockedUntil)
-	if err != nil {
+	if err == nil {
+		return &m, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	return &m, nil
+	existing, err := s.StudioMFA(ctx, userID)
+	if err != nil || existing == nil {
+		return nil, err
+	}
+	return nil, storage.ErrStudioMFALocked
 }
 
 func (s *Store) ClearStudioMFAFailures(ctx context.Context, userID string) error {
@@ -145,12 +152,13 @@ func (s *Store) StudioMFAChallengeUser(ctx context.Context, tokenHash string, no
 	return userID, challengeResult(err)
 }
 
-func (s *Store) FailStudioMFAChallenge(ctx context.Context, tokenHash string, maxAttempts int) error {
-	_, err := s.db.ExecContext(ctx,
-		`UPDATE studio_mfa_challenges SET attempts = attempts + 1,
-		   consumed_at = CASE WHEN attempts + 1 >= $2 THEN now() ELSE consumed_at END
-		 WHERE token_hash = $1 AND consumed_at IS NULL`, tokenHash, maxAttempts)
-	return err
+func (s *Store) ReserveStudioMFAChallengeAttempt(ctx context.Context, tokenHash string, now time.Time, maxAttempts int) (string, error) {
+	var userID string
+	err := s.db.QueryRowContext(ctx,
+		`UPDATE studio_mfa_challenges SET attempts = attempts + 1
+		 WHERE token_hash = $1 AND consumed_at IS NULL AND expires_at > $2 AND attempts < $3 RETURNING user_id`,
+		tokenHash, now.UTC(), maxAttempts).Scan(&userID)
+	return userID, challengeResult(err)
 }
 
 func (s *Store) ConsumeStudioMFAChallenge(ctx context.Context, tokenHash string, now time.Time) (string, error) {

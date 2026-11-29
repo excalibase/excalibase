@@ -1,7 +1,9 @@
 package totp
 
 import (
+	"crypto/sha256"
 	"encoding/base32"
+	"encoding/hex"
 	"strings"
 	"testing"
 	"time"
@@ -106,5 +108,25 @@ func TestRecoveryCodesAreDistinctAndNormalise(t *testing.T) {
 		if NormaliseRecovery(strings.ToLower(code)) != code || NormaliseRecovery(" "+code+" ") != code {
 			t.Fatalf("%q does not normalise", code)
 		}
+	}
+}
+
+func TestHashRecoveryIsSlowSaltedPerAccountAndIgnoresTyping(t *testing.T) {
+	code := "ABCDE-FGHJK"
+	hash := HashRecovery("u1", code)
+	if len(hash) != 64 || hash == HashRecovery("u2", code) || hash == HashRecovery("u1", "ABCDE-FGHJM") {
+		t.Fatalf("a hash must differ by account and by code: %q", hash)
+	}
+	if hash != HashRecovery("u1", " abcde-fghjk ") || hash != HashRecovery("u1", "abcdefghjk") {
+		t.Fatal("a code typed in lower case, with spaces or without the dash is the same code")
+	}
+	plain := sha256.Sum256([]byte(code))
+	if hash == hex.EncodeToString(plain[:]) {
+		t.Fatal("a recovery code must not be stored under plain SHA-256")
+	}
+	start := time.Now()
+	HashRecovery("u1", code)
+	if time.Since(start) < time.Millisecond {
+		t.Fatal("the hash must cost real time, or a stolen table is quick to crack")
 	}
 }
