@@ -175,7 +175,7 @@ func (h *VaultHandler) refuseSecretOfUnservableProject(ctx context.Context, w ht
 		httpError(w, errSecretNotFound, http.StatusNotFound)
 		return true
 	}
-	if err := h.servingGuard.CheckServing(ctx, projectID); err != nil {
+	if err := h.servingGuard.CheckServingFresh(ctx, projectID); err != nil {
 		if errors.Is(err, orgguard.ErrOrgSuspended) {
 			httpError(w, errSecretNotFound, http.StatusNotFound)
 		} else {

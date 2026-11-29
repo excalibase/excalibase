@@ -51,6 +51,8 @@ func RequireServableProject(instances storage.InstanceStore, owners ...*orgguard
 // absent project, or a retryable 503 when the standing could not be read.
 func refuseSuspendedServing(w http.ResponseWriter, r *http.Request, projectID string, owners []*orgguard.Guard) bool {
 	for _, guard := range owners {
+		// Cached on purpose: this runs per public-file request, and a suspension made
+		// on another replica shows within the guard's TTL (5 s).
 		err := guard.CheckServing(r.Context(), projectID)
 		switch {
 		case err == nil:

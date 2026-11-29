@@ -200,6 +200,8 @@ func (s *Service) unrouteSuspended(ctx context.Context) []error {
 	}
 	var failures []error
 	for _, site := range all {
+		// Cached on purpose: a sweep that repeats, over every site; a suspension made on
+		// another replica is unrouted by the next pass within the guard's TTL.
 		if !errors.Is(s.options.OrgGuard.CheckServing(ctx, site.ProjectID), orgguard.ErrOrgSuspended) {
 			continue
 		}
