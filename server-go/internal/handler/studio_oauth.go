@@ -127,12 +127,39 @@ func (h *StudioOAuthHandler) Callback(w http.ResponseWriter, r *http.Request) {
 	} else if inviteHash != "" {
 		h.joinExisting(r.Context(), user, inviteHash, outcome)
 	}
+	if h.askSecondStep(w, r, user, outcome) {
+		return
+	}
 	if _, _, err := h.auth.startSession(r.Context(), w, user, "oauth-"+provider); err != nil {
 		log.Printf("ERROR: studio sign-in session for %s: %v", user.ID, err)
 		h.refuse(w, r, "failed")
 		return
 	}
 	h.auth.recordLogin(r, user)
+	h.finish(w, r, outcome)
+}
+
+// askSecondStep stops a provider sign-in at the second step for an account
+// that has it on: no session is opened, the interim token is set as a cookie,
+// and Studio is sent on to ask for the code. True once the response is written.
+func (h *StudioOAuthHandler) askSecondStep(w http.ResponseWriter, r *http.Request, user *domain.User, outcome url.Values) bool {
+	if h.auth.studioMFA == nil {
+		return false
+	}
+	_, required, err := h.auth.studioMFA.Challenge(r.Context(), w, user.ID)
+	if err != nil {
+		log.Printf("ERROR: studio sign-in second step for %s: %v", user.ID, err)
+		h.refuse(w, r, "failed")
+		return true
+	}
+	if required {
+		outcome.Set("mfa", "required")
+		h.finish(w, r, outcome)
+	}
+	return required
+}
+
+func (h *StudioOAuthHandler) finish(w http.ResponseWriter, r *http.Request, outcome url.Values) {
 	next := h.studioURL + "/oauth/complete"
 	if len(outcome) > 0 {
 		next += "?" + outcome.Encode()

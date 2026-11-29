@@ -81,6 +81,7 @@ var gateRefusalBodies = map[string]bool{
 	`{"error":"token lacks required scope: write"}`:                                true,
 	`{"error":"this route requires a session or an unrestricted token"}`:           true,
 	`{"error":"a token bound to one project cannot create projects"}`:              true,
+	`{"error":"this route requires a signed-in session"}`:                          true,
 	`{"error":"this route requires a write-capable credential"}`:                   true,
 	`{"error":"token is not permitted to call this endpoint"}`:                     true,
 	`{"error":"a deploy token may only deploy its own site and read its deploys"}`: true,

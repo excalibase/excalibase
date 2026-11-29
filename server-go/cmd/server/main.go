@@ -1177,6 +1177,7 @@ type handlerDeps struct {
 	// adminGateOverride replaces the gate built from config; tests that probe other layers use it.
 	adminGateOverride *adminaccess.GateConfig
 	authHandler       *handler.AuthHandler
+	studioMFAHandler  *handler.StudioMFAHandler
 	oauthHandler      *handler.StudioOAuthHandler
 	// trustVerifyHandler is how a limited account verifies with GitHub (EXC-899); nil leaves the routes unmounted.
 	trustVerifyHandler *handler.TrustVerifyHandler
@@ -1918,6 +1919,8 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	authHandler.SetOrgStore(sqlStore)
 	authHandler.SetOrgGuard(newOrgGuard(store, sqlStore))
 	authHandler.SetAuditLog(sqlStore)
+	studioMFAHandler := handler.NewStudioMFAHandler(sqlStore, vc, authHandler)
+	authHandler.SetStudioMFA(studioMFAHandler)
 	authHandler.SetSignupGuard(newSignupGuard(cfg))
 	authHandler.SetInstanceStore(store)
 	authHandler.SetInviteOnly(cfg.RegistrationMode == "invite")
@@ -2055,6 +2058,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(pgstore.NewAdminConsole(sqlStore.DB()), cfg.Features()),
 		adminAudit:            wireAdminAudit(sqlStore),
 		authHandler:           authHandler,
+		studioMFAHandler:      studioMFAHandler,
 		oauthHandler:          oauthHandler,
 		trustVerifyHandler:    trustVerify,
 		ssoHandler:            buildSSOProvidersHandler(cfg, vc, sqlStore),
@@ -2534,15 +2538,23 @@ func mountAuthRoutes(r *chi.Mux, d *handlerDeps) {
 		authBody := custommw.LimitBody(custommw.AuthBodyLimit)
 		r.With(d.rlUnauth, authBody).Post("/register", d.authHandler.Register)
 		r.With(d.rlUnauth, authBody).Post("/login", d.authHandler.Login)
+		r.With(d.rlUnauth, authBody).Post("/login/mfa", d.studioMFAHandler.CompleteLogin)
 		r.With(d.rlUnauth).Get("/setup-status", d.authHandler.GetSetupStatus)
 		r.Route("/oauth", func(r chi.Router) { d.oauthHandler.Routes(r, d.rlUnauth) })
 		r.With(d.rlAuthed).Post("/logout", d.authHandler.Logout)
 		r.With(auth.RequireAuth, d.rlAuthed).Get("/me", d.authHandler.Me)
+		r.With(auth.RequireAuth, auth.RequireSessionCredential, d.rlAuthed).Route("/mfa", func(r chi.Router) {
+			r.Get("/", d.studioMFAHandler.Status)
+			r.Post("/enroll", d.studioMFAHandler.Enroll)
+			r.Post("/enroll/confirm", d.studioMFAHandler.ConfirmEnrollment)
+			r.Post("/disable", d.studioMFAHandler.Disable)
+		})
 		r.With(auth.RequireAuth, d.rlAuthed, auth.RequireUnrestrictedCredentialForWrites).Route("/users", func(r chi.Router) {
 			r.With(auth.RequirePermission(auth.PermManageUsers)).Get("/", d.authHandler.ListUsers)
 			r.With(auth.RequirePermission(auth.PermManageUsers)).Post("/", d.authHandler.CreateUser)
 			r.With(auth.RequirePermission(auth.PermManageUsers)).Delete("/{userId}", d.authHandler.DeleteUser)
 			r.With(auth.RequirePermission(auth.PermManageUsers)).Post("/{userId}/verify-email", d.authHandler.MarkEmailVerified)
+			r.With(auth.RequirePermission(auth.PermManageUsers)).Post("/{userId}/mfa/reset", d.studioMFAHandler.AdminReset)
 		})
 		r.With(auth.RequireAuth, d.rlAuthed).Route("/tokens", func(r chi.Router) {
 			r.Get("/", d.authHandler.ListTokens)

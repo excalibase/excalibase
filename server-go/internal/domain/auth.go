@@ -87,3 +87,22 @@ type AuditEntry struct {
 // AuditViaMCP marks an audit entry written for a call through the hosted MCP
 // endpoint.
 const AuditViaMCP = "mcp"
+
+// StudioMFA is a Studio account's second sign-in step (EXC-14). The secret is
+// sealed in the vault and never held here.
+type StudioMFA struct {
+	UserID      string
+	EnrolledAt  *time.Time
+	LastStep    int64
+	Failures    int
+	LockedUntil *time.Time
+}
+
+// Enrolled reports whether sign-in asks this account for a code. A half-finished
+// enrolment does not count.
+func (m *StudioMFA) Enrolled() bool { return m != nil && m.EnrolledAt != nil }
+
+// LockedAt reports whether too many wrong codes have the factor shut at now.
+func (m *StudioMFA) LockedAt(now time.Time) bool {
+	return m != nil && m.LockedUntil != nil && now.Before(*m.LockedUntil)
+}

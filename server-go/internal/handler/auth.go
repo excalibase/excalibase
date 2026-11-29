@@ -51,10 +51,22 @@ type AuthHandler struct {
 	// personalOrgs gives every account its personal org when it signs in
 	// (EXC-553); nil in self-hosted mode, which keeps its one default org.
 	personalOrgs auth.PersonalOrgStore
+	// studioMFA is the second sign-in step (EXC-14); nil until wired.
+	studioMFA studioSecondStep
 	// background runs the work a sign-up does off its request, so a taken and a
 	// new account cost the same: the default is a goroutine.
 	background func(func())
 }
+
+// studioSecondStep is what sign-in asks of the two-step handler: whether an
+// account must answer a code, and to forget an account's factor when it is deleted.
+type studioSecondStep interface {
+	Challenge(ctx context.Context, w http.ResponseWriter, userID string) (token string, required bool, err error)
+	Forget(ctx context.Context, userID string) error
+}
+
+// SetStudioMFA makes every sign-in path ask accounts with the second step on for their code.
+func (h *AuthHandler) SetStudioMFA(step studioSecondStep) { h.studioMFA = step }
 
 // SetPersonalOrgs makes every sign-in ensure the account's personal org.
 func (h *AuthHandler) SetPersonalOrgs(s auth.PersonalOrgStore) { h.personalOrgs = s }
@@ -520,6 +532,9 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if h.askSecondStep(w, r, user) {
+		return
+	}
 	raw, expiry, err := h.startSession(r.Context(), w, user, "login")
 	if err != nil {
 		httpError(w, "token creation failed", http.StatusInternalServerError)
@@ -528,6 +543,25 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	h.recordLogin(r, user)
 
 	writeJSON(w, sessionBody(r, raw, expiry, user))
+}
+
+// askSecondStep answers true once the response is written: the password was right
+// but the account has the second step on, so no session is opened until the code
+// arrives. A store that cannot say refuses the sign-in rather than skip the step.
+func (h *AuthHandler) askSecondStep(w http.ResponseWriter, r *http.Request, user *domain.User) bool {
+	if h.studioMFA == nil {
+		return false
+	}
+	token, required, err := h.studioMFA.Challenge(r.Context(), w, user.ID)
+	if err != nil {
+		log.Printf("ERROR: sign-in second step for %s: %v", user.ID, err)
+		httpError(w, "sign-in failed", http.StatusInternalServerError)
+		return true
+	}
+	if required {
+		writeJSON(w, map[string]any{"mfaRequired": true, "mfaToken": token, "expiresIn": int(studioMFAChallengeTTL.Seconds())})
+	}
+	return required
 }
 
 // LoginRecorder is the optional store capability that remembers the last sign-in.
@@ -850,6 +884,11 @@ func (h *AuthHandler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 	if err := h.userStore.DeleteUser(r.Context(), userID); err != nil {
 		httpError(w, "delete failed", http.StatusInternalServerError)
 		return
+	}
+	if h.studioMFA != nil {
+		if err := h.studioMFA.Forget(r.Context(), userID); err != nil {
+			log.Printf("WARN: sealed two-step secret of deleted %s not removed: %v", userID, err)
+		}
 	}
 	writeJSON(w, map[string]string{"status": "deleted"})
 }
