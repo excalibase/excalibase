@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"context"
 	"database/sql"
 	"embed"
 	"fmt"
@@ -150,8 +151,13 @@ func (s *Store) migrate(databaseURL string) error {
 	}
 	defer func() { _, _ = m.Close() }()
 
-	if err := m.Up(); err != nil && err != migrate.ErrNoChange {
-		return fmt.Errorf("migration up: %w", err)
+	latest, err := latestKnownMigration()
+	if err != nil {
+		return err
+	}
+	floor := func() (uint, error) { return compatFloor(context.Background(), s.db) }
+	if err := applyMigrations(m, latest, floor); err != nil {
+		return err
 	}
 	if version, dirty, err := m.Version(); err == nil && !dirty {
 		s.schemaVersion, s.schemaVersionSet = version, true
