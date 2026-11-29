@@ -1453,6 +1453,14 @@ compatibility floor (7.1), and refuses to start otherwise.
   the dirty flag in `schema_migrations` before retrying.
 - **First install:** the platform database is part of the release, so a pre-install hook would run
   before it exists. A first `helm install` has no Job and the pod migrates at boot.
+- **Timeout:** run `helm upgrade` with `--timeout` longer than the Job's `activeDeadlineSeconds`
+  (600 s; helm's own default of 5 m is shorter). Otherwise helm reports a failed hook while the
+  Job is still migrating. The chart refuses to render an upgrade onto a provisioning image
+  older than 1.8.1, which has no `migrate` command; trunk tags and digests are accepted as given.
+- **The Job's database access:** it is admitted to platform-db by a pre-upgrade NetworkPolicy
+  that the chart applies just before it, for this pod only (`app: provisioning-migrate`), so
+  the first upgrade onto this chart works while the policies of the release in place are still
+  the old ones.
 - **Settings:** `provisioning.migrate.enabled` (default on; off puts boot migration back for every
   pod), `activeDeadlineSeconds` (600, the whole Job) and `backoffLimit` (1).
 - **Single host and Docker** are unchanged: the server migrates at boot (`MIGRATIONS_AT_BOOT`
