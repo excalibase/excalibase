@@ -143,6 +143,7 @@ func (c *Client) reconcileDenoEgress(ctx context.Context, namespace string, dep 
 	updated.Spec.Template.Spec.Containers[0].Image = image
 	setAllowedHosts(updated, want)
 	setEnv(updated, settings)
+	limitDenoEgress(updated, spec)
 	updated.Spec.Template.Spec.InitContainers = initContainers
 	if _, err := c.clientset.AppsV1().Deployments(namespace).Update(ctx, updated, metav1.UpdateOptions{}); err != nil {
 		return fmt.Errorf("update deno deployment: %w", err)
@@ -257,7 +258,7 @@ func buildDenoDeployment(namespace string, spec DenoRuntimeSpec) *appsv1.Deploym
 	falseVal := false
 	allowed := workerAllowedHosts(spec)
 	runtimeClass := denoRuntimeClass(spec)
-	return &appsv1.Deployment{
+	dep := &appsv1.Deployment{
 		ObjectMeta: metav1.ObjectMeta{Name: denoRuntimeName, Namespace: namespace, Labels: labels},
 		Spec: appsv1.DeploymentSpec{
 			Replicas: &one,
@@ -284,6 +285,8 @@ func buildDenoDeployment(namespace string, spec DenoRuntimeSpec) *appsv1.Deploym
 			},
 		},
 	}
+	limitDenoEgress(dep, spec)
+	return dep
 }
 
 // denoRuntimeClass is the sandbox class for the runtime pod; it is never empty,

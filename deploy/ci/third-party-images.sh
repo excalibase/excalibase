@@ -37,6 +37,7 @@ list_go_integration() {
   cnpg_base 17
   cat <<'REFS'
 busybox:1.36
+docker.io/library/caddy:2.11
 ghcr.io/documentdb/documentdb/documentdb-local:latest
 ghcr.io/project-zot/zot-minimal-linux-amd64:v2.1.22@sha256:27729292c45f1dc0a323b69292d15cc13a5ca4b8bf05f81106e7f89a2b1abd08
 grafana/loki:3.7.8@sha256:1107dd5274e0ada47e42472b7a7e71f3b2a2fe878878108f3e2f9e51528f0193

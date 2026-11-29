@@ -42,6 +42,9 @@ var itBusybox = imagepull.Mirrored("docker.io/library/busybox@sha256:bdf57e528e4
 // itValkey is the catalog template's image: it starts as root and steps down.
 var itValkey = imagepull.Mirrored("docker.io/valkey/valkey@sha256:2d04268dfa26ab31cfa3fdc538866e76438b2d00e41db41b8cb86d780ac5a416")
 
+// itProxyLimiters are the images the test's proxy lets hold NET_ADMIN in an app's namespace (EXC-899).
+var itProxyLimiters []string
+
 type realRig struct {
 	t                *testing.T
 	direct           *client.Client
@@ -70,7 +73,7 @@ func newRealRigWith(t *testing.T, configure func(*Options), dbCommand ...string)
 	pullDirect(t, direct, itBusybox)
 	proxied := proxyTo(t, engineproxy.Policy{
 		ManagedLabel: labelManaged, NetworkPrefix: prefix + "-net-", VolumePrefix: prefix + "-vol-",
-		ContainerPrefix: "excalibase-", EdgeContainer: rig.edge,
+		ContainerPrefix: "excalibase-", EdgeContainer: rig.edge, LimiterImages: itProxyLimiters,
 	})
 	// Registered after the proxy, so it runs while the proxy still serves.
 	t.Cleanup(rig.cleanup)

@@ -348,6 +348,8 @@ type AppConfig struct {
 	PlanBudget PlanBudgetConfig
 	// CreditMeter is the price table and free allowances of usage metering (EXC-866).
 	CreditMeter CreditMeterConfig
+	// FreeLimits is each plan's egress cap and WebSocket rule behind FEATURE_FREELIMITS (EXC-899).
+	FreeLimits FreeLimitsConfig
 
 	// DocumentDBEnabled is whether this installation runs the DocumentDB
 	// gateway plugin (chart value documentdb.enabled). Off unless set to
@@ -482,6 +484,7 @@ func (c AppConfig) Validate() error {
 		c.validateSites,
 		c.validateTrust,
 		c.validatePlanBudget,
+		c.validateFreeLimits,
 		c.validateCredits,
 		c.validateCreditMeter,
 		c.validateSiteGit,
@@ -522,6 +525,7 @@ func Load() AppConfig {
 	cfg.Credits = loadCredits()
 	cfg.PlanBudget = loadPlanBudget()
 	cfg.CreditMeter = loadCreditMeter()
+	cfg.FreeLimits = loadFreeLimits()
 	loadTenantStorage(&cfg)
 	cfg.SingleHostApps = loadSingleHostApps()
 	cfg.SitesGitBuildsEnabled = os.Getenv("SITES_GIT_BUILDS_ENABLED") == "true"

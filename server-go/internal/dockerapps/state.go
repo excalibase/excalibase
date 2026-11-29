@@ -33,6 +33,8 @@ type appRecord struct {
 	Deploy string `json:"deploy,omitempty"`
 	// Withdrawn: a project deletion took the routes away until a resume restores them.
 	Withdrawn bool `json:"withdrawn,omitempty"`
+	// DenyWebSocket: the plan the app was last deployed under refuses WebSocket upgrades at its route (EXC-899).
+	DenyWebSocket bool `json:"denyWebSocket,omitempty"`
 	// Userns is where the app's files belong, decided once (userns.go); nil before that.
 	Userns *appUserns `json:"userns,omitempty"`
 }
@@ -205,10 +207,23 @@ func (r *Runtime) renderRoute(record *appRecord) (string, error) {
 			out.WriteString("\trespond \"This app is not running.\" 503\n}\n")
 			continue
 		}
+		if record.DenyWebSocket {
+			out.WriteString(denyWebSocketBlock)
+			fmt.Fprintf(&out, "\thandle {\n\t\treverse_proxy %s\n\t}\n}\n", strings.Join(upstreams, " "))
+			continue
+		}
 		fmt.Fprintf(&out, "\treverse_proxy %s\n}\n", strings.Join(upstreams, " "))
 	}
 	return out.String(), nil
 }
+
+// denyWebSocketBlock refuses any protocol switch before the request reaches the app: an
+// Upgrade header of any kind (websocket, h2c, a tunnel), a Connection that asks to upgrade,
+// and a CONNECT. Caddy's matchers are ANDed inside one block, so each is its own handle.
+const denyWebSocketBlock = "\t@upgrade header Upgrade *\n\t@connection header_regexp Connection (?i)upgrade\n\t@connect method CONNECT\n" +
+	"\thandle @upgrade {\n\t\trespond \"WebSockets are not available on this plan.\" 403\n\t}\n" +
+	"\thandle @connection {\n\t\trespond \"WebSockets are not available on this plan.\" 403\n\t}\n" +
+	"\thandle @connect {\n\t\trespond \"WebSockets are not available on this plan.\" 403\n\t}\n"
 
 // routeUpstreams checks every value the route carries and answers the addresses it proxies to.
 func routeUpstreams(record *appRecord) ([]string, error) {

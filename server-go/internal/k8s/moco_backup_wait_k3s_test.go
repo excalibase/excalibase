@@ -5,8 +5,8 @@ package k8s
 import (
 	"context"
 	"fmt"
-	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
 	"io"
 	"strings"
 	"testing"

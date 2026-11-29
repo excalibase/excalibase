@@ -139,3 +139,19 @@ func TestAppLogRotationDefaultsAndIsValidated(t *testing.T) {
 		}
 	}
 }
+
+func TestTheEgressLimiterImageMustBePinnedByDigest(t *testing.T) {
+	cfg := singleHostHosting()
+	cfg.SingleHostApps.EgressLimiterImage = "docker.io/excalibase/egress-limiter:1"
+	if err := cfg.validateSingleHostApps(); err == nil || !strings.Contains(err.Error(), "APP_EGRESS_LIMITER_IMAGE") {
+		t.Fatalf("a tag is mutable: %v", err)
+	}
+	cfg.SingleHostApps.EgressLimiterImage = "docker.io/excalibase/egress-limiter:1@sha256:" + strings.Repeat("ab", 32)
+	if err := cfg.validateSingleHostApps(); err != nil {
+		t.Fatalf("a pinned image: %v", err)
+	}
+	cfg.SingleHostApps.EgressLimiterImage = ""
+	if err := cfg.validateSingleHostApps(); err != nil {
+		t.Fatalf("no limiter is allowed (apps that need a cap are then refused): %v", err)
+	}
+}

@@ -201,6 +201,7 @@ func runServer(cfg config.AppConfig) {
 		log.Fatalf("app hosting: %v", err)
 	}
 	startSingleHostReconcile(singleHostApps)
+	startEgressLimitWatcher(cfg, singleHostApps)
 
 	// One way to reach a tenant database, shared by the schema migrator,
 	// the cron sync and the scheduler sweep.
@@ -1383,6 +1384,7 @@ func buildFunctionHandler(
 	fnHandler := handler.NewFunctionHandler(fnStore, fnSecrets, fnClient, store, sqlStore, cfg.PublicBaseURL)
 	fnHandler.SetOrgGuard(newOrgGuard(store, sqlStore))
 	fnHandler.SetContainerGate(newTrustGate(cfg, store, sqlStore))
+	wireFunctionFreeLimits(cfg, fnHandler)
 	if pg, ok := sqlStore.(*pgstore.Store); ok {
 		fnHandler.SetRuntimeBudget(pg)
 		recordFunctionRuntimes(cfg, pg, fnStore)
@@ -1843,6 +1845,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	appDeploySvc.SetProxyGuard(newProxyGuard(cfg, sqlStore))
 	appDeploySvc.SetOrgGuard(newOrgGuard(store, sqlStore))
 	appDeploySvc.SetContainerGate(newTrustGate(cfg, store, sqlStore))
+	wireAppFreeLimits(cfg, appDeploySvc, store, sqlStore)
 	appDeploySvc.SetPlanTiers(service.NewOrgPlanTiers(store, sqlStore))
 	appDeploySvc.SetNamespaceQuotaTiers(provSvc)
 	provSvc.SetProjectQuotaSync(appDeploySvc.SyncProjectQuota)

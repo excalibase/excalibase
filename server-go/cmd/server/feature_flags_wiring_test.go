@@ -228,6 +228,8 @@ var darkWork = map[features.Feature]string{
 	// Off, no budget is read and no growth step is checked (internal/storage/postgres, internal/planbudget).
 	features.PlanBudget: "TestAdmissionIsOffWhileTheFlagIsOff",
 	features.CreditBurn: "TestMeteringRunsOnlyOnACloudInstallWithTheFlagOn",
+	// Off, no app is rendered with a bandwidth cap or a WebSocket refusal (internal/freelimits).
+	features.FreeLimits: "TestFlagOffNoAppIsLimited",
 	// Studio's layout only: the server reports it through /api/config.
 	features.StudioV2: "TestConfig_ReportsEveryFeature",
 }

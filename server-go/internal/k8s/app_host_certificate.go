@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -31,8 +32,52 @@ const (
 // :443 into every Location. The snippet redirects to the host the client asked
 // for, with no port, on the backend that serves it.
 var httpsRedirectAnnotations = map[string]string{
-	haproxySSLRedirect:                   "false",
-	"haproxy.org/backend-config-snippet": `http-request redirect location https://%[req.hdr(host),field(1,:)]%[pathq] code 308 unless { ssl_fc }`,
+	haproxySSLRedirect:    "false",
+	haproxyBackendSnippet: httpsRedirectSnippet,
+}
+
+const (
+	haproxyBackendSnippet = "haproxy.org/backend-config-snippet"
+	httpsRedirectSnippet  = `http-request redirect location https://%[req.hdr(host),field(1,:)]%[pathq] code 308 unless { ssl_fc }`
+	// denyWebSocketSnippet refuses any protocol switch before the request reaches the app:
+	// an Upgrade header of any kind (websocket, h2c and every tunnel a client names) and a
+	// CONNECT, which HTTP/2 WebSockets use. Naming only "websocket" left a free tunnel.
+	denyWebSocketSnippet = `http-request deny deny_status 403 if { req.hdr(Upgrade) -m found } || { req.hdr(Connection) -i -m sub upgrade } || { method CONNECT }`
+)
+
+// edgeLimitAnnotations put the plan's response-rate limit on the app's Service, in the
+// backend snippet the ingress controller applies to the Service's backend. It is not on an
+// Ingress: the controller lets the oldest Ingress of a Service own the backend and drops the
+// snippets of the others, so a rule there would vanish for every host when that Ingress is
+// re-created, while a Service's own snippet holds whichever Ingress owns the backend.
+// One token of a one-row table is shared by every connection (HAProxy 2.7+ bwlim-out; the
+// controller the platform pins ships 3.2). No cap, an internal service (no edge): no rules.
+func edgeLimitAnnotations(app *apphost.App, bitsPerSecond int64) map[string]string {
+	if bitsPerSecond <= 0 || app.Internal {
+		return nil
+	}
+	rules := []string{
+		"stick-table type string len 8 size 1 store bytes_out_rate(1s)",
+		fmt.Sprintf("filter bwlim-out plan-egress limit %d key str(app)", max(bitsPerSecond/8, 1)),
+		"http-response set-bandwidth-limit plan-egress",
+	}
+	return map[string]string{haproxyBackendSnippet: strings.Join(rules, "\n")}
+}
+
+// addBackendSnippet puts one rule into the Ingress's backend snippet beside the
+// ones already there: the controller reads a single annotation, so every rule
+// that lives in it is composed here and none overwrites another.
+func addBackendSnippet(ingress *networkingv1.Ingress, rule string) {
+	existing := ingress.Annotations[haproxyBackendSnippet]
+	for _, line := range strings.Split(existing, "\n") {
+		if line == rule {
+			return
+		}
+	}
+	if existing != "" {
+		rule = existing + "\n" + rule
+	}
+	addAnnotations(ingress, map[string]string{haproxyBackendSnippet: rule})
 }
 
 // hstsAnnotations make browsers keep to HTTPS on an app's platform hostname for a
@@ -57,7 +102,13 @@ func buildAppHostCertificate(namespace string, app *apphost.App, host, issuer st
 // serveTLS attaches an issued certificate and redirects HTTP to it.
 func serveTLS(ingress *networkingv1.Ingress, host, secretName string) {
 	ingress.Spec.TLS = []networkingv1.IngressTLS{{Hosts: []string{host}, SecretName: secretName}}
-	addAnnotations(ingress, httpsRedirectAnnotations)
+	addHTTPSRedirect(ingress)
+}
+
+// addHTTPSRedirect turns off the controller's redirect and adds ours to the snippet.
+func addHTTPSRedirect(ingress *networkingv1.Ingress) {
+	addAnnotations(ingress, map[string]string{haproxySSLRedirect: "false"})
+	addBackendSnippet(ingress, httpsRedirectSnippet)
 }
 
 // serveAppHostTLS is serveTLS for the app's platform hostname, which also gets HSTS.
@@ -69,7 +120,7 @@ func serveAppHostTLS(ingress *networkingv1.Ingress, host, secretName string) {
 // serveWildcardTLS redirects and pins HTTPS for a host the edge's wildcard
 // certificate already serves: there is no per-host secret to name.
 func serveWildcardTLS(ingress *networkingv1.Ingress) {
-	addAnnotations(ingress, httpsRedirectAnnotations)
+	addHTTPSRedirect(ingress)
 	addAnnotations(ingress, hstsAnnotations)
 }
 

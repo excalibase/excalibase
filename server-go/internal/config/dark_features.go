@@ -63,6 +63,7 @@ var featureEnv = map[features.Feature]string{
 	features.Credits:            "FEATURE_CREDITS",
 	features.PlanBudget:         "FEATURE_PLANBUDGET",
 	features.CreditBurn:         "FEATURE_CREDITBURN",
+	features.FreeLimits:         "FEATURE_FREELIMITS",
 }
 
 // defaultOn are the features that are on until their variable says "false":

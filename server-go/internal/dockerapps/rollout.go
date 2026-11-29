@@ -24,6 +24,9 @@ func (r *Runtime) ApplyAppWorkload(ctx context.Context, namespace string, worklo
 	if err := r.requireProject(namespace, spec.Project); err != nil {
 		return err
 	}
+	if err := r.requireLimiter(spec); err != nil {
+		return err
+	}
 	if err := r.ensureProjectNetwork(ctx, spec.Project, namespace, spec.Port != 0); err != nil {
 		return err
 	}
@@ -82,6 +85,7 @@ func (r *Runtime) recordPending(spec containerSpec) error {
 		record.AppName, record.Port, record.Host, record.Withdrawn = spec.AppName, spec.Port, host, false
 		record.Pending = &pendingDeploy{Deploy: spec.DeployID, Replicas: spec.Replicas}
 		record.Deploy = spec.DeployID
+		record.DenyWebSocket = spec.DenyWebSocket
 		return nil
 	})
 }

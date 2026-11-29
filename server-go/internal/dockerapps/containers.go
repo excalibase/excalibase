@@ -93,6 +93,9 @@ func (r *Runtime) appLabels(spec containerSpec, replica int) map[string]string {
 	if spec.DiskClaim != "" {
 		labels[labelDisk], labels[labelDiskMount] = spec.DiskClaim, spec.DiskMountPath
 	}
+	if spec.EgressBitsPerSecond > 0 {
+		labels[labelEgressBPS] = strconv.FormatInt(spec.EgressBitsPerSecond, 10)
+	}
 	return withUsernsLabel(labels, spec.Userns)
 }
 
@@ -253,7 +256,7 @@ func (r *Runtime) start(ctx context.Context, ids []string) error {
 			return fmt.Errorf("start %s: %w", id, err)
 		}
 	}
-	return nil
+	return r.shapeStarted(ctx, ids)
 }
 
 func (r *Runtime) stop(ctx context.Context, id string) error {

@@ -92,6 +92,10 @@ func (c *Client) RestoreAppRoute(ctx context.Context, namespace string, app *app
 	if route.ingress == nil {
 		return nil
 	}
+	// The Service carries the edge limit, so it goes back with the route.
+	if err := c.applyAppService(ctx, namespace, route.service); err != nil {
+		return err
+	}
 	return c.applyAppHostRoute(ctx, namespace, &AppWorkload{
 		Ingress: route.ingress, HostCertificate: route.certificate,
 		AcmeSolverPolicy: route.solverPolicy, dropHostCertificate: route.dropCertificate,

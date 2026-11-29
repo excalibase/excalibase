@@ -98,7 +98,7 @@ func (s *AppDeployService) restoreRoutes(ctx context.Context, namespace string, 
 		served.Disk = app.Disk
 		app = served
 	}
-	if err := s.runtime.RestoreAppRoute(ctx, namespace, app, s.render.Route); err != nil {
+	if err := s.runtime.RestoreAppRoute(ctx, namespace, app, s.routeOptions(ctx, app.ProjectID)); err != nil {
 		return fmt.Errorf("restore the app's route: %w", err)
 	}
 	if s.domainSync == nil {

@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/go-chi/chi/v5"
@@ -214,6 +215,8 @@ func (h *FunctionHandler) denoRuntimeSpecFor(projectID string) k8s.DenoRuntimeSp
 		CiliumFQDN:      h.runtimeCiliumFQDN,
 		ProvisioningURL: h.runtimeProvisioningURL,
 		RuntimeClass:    h.runtimeClass,
+		// The cap follows the plan; the runtime takes it when it is created or next updated (EXC-899).
+		EgressBitsPerSecond: h.limits.ForTier(context.Background(), domain.TierType(h.tierFor(projectID))).EgressBitsPerSecond,
 	}
 }
 

@@ -130,16 +130,19 @@ func TestCreditsAdminRouteNeedsAnIdempotencyKeyAndASession(t *testing.T) {
 	}
 }
 
-func TestBootRefusesCreditsWithoutTheContainerGate(t *testing.T) {
+func TestBootRefusesCreditsWithoutTheFreeLimits(t *testing.T) {
 	on := func(flags ...features.Feature) config.AppConfig { return config.AppConfig{DarkFeatures: flags} }
-	if err := creditsBootCheck(on(features.Credits)); err == nil || !strings.Contains(err.Error(), "FEATURE_LIMITEDTRIAL") {
-		t.Fatalf("credits on and the gate off must refuse to boot: %v", err)
+	if err := creditsBootCheck(on(features.Credits)); err == nil || !strings.Contains(err.Error(), "FEATURE_FREELIMITS") {
+		t.Fatalf("credits on and the free limits off must refuse to boot: %v", err)
 	}
-	if err := creditsBootCheck(on(features.Credits, features.LimitedTrial)); err != nil {
-		t.Fatalf("both on: %v", err)
+	if err := creditsBootCheck(on(features.Credits, features.LimitedTrial)); err == nil {
+		t.Fatal("the container gate no longer stands in for the free limits")
 	}
-	if err := creditsBootCheck(on(features.LimitedTrial)); err != nil {
-		t.Fatalf("the gate alone: %v", err)
+	if err := creditsBootCheck(on(features.Credits, features.FreeLimits)); err != nil {
+		t.Fatalf("both on, the verification gate off: %v", err)
+	}
+	if err := creditsBootCheck(on(features.FreeLimits)); err != nil {
+		t.Fatalf("the free limits alone: %v", err)
 	}
 	if err := creditsBootCheck(on()); err != nil {
 		t.Fatalf("both off: %v", err)

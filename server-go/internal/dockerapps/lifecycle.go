@@ -280,6 +280,7 @@ func specFromContainer(inspect container.InspectResponse) (containerSpec, int, e
 		NanoCPUs: inspect.HostConfig.NanoCPUs, MemoryBytes: inspect.HostConfig.Memory,
 		CPURequestMilli: numbers[labelCPURequest], MemoryRequest: numbers[labelMemoryRequest],
 		DiskClaim: labels[labelDisk], DiskMountPath: labels[labelDiskMount], Userns: usernsOf(labels),
+		EgressBitsPerSecond: egressBitsOf(labels),
 	}, int(numbers[labelReplica]), nil
 }
 

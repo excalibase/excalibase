@@ -113,18 +113,23 @@ func setHost(field string, value any) func(map[string]any) {
 
 func newJoinProxy(t *testing.T) (*fakeEngine, *httptest.Server) {
 	t.Helper()
-	engine := &fakeEngine{containers: map[string]map[string]string{
+	return newJoinProxyWith(t, joinPolicy(), map[string]map[string]string{
 		"excalibase-p1-postgres":  {"excalibase.managed": "true"},
 		"excalibase-provisioning": {"com.docker.compose.service": "provisioning"},
 		"excalibase-p2-postgres":  {"excalibase.managed": "false"},
-	}}
+	})
+}
+
+func newJoinProxyWith(t *testing.T, policy Policy, containers map[string]map[string]string) (*fakeEngine, *httptest.Server) {
+	t.Helper()
+	engine := &fakeEngine{containers: containers}
 	upstream := httptest.NewServer(engine)
 	t.Cleanup(upstream.Close)
 	target, err := url.Parse(upstream.URL)
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := NewHandler(joinPolicy(), target, http.DefaultTransport).WithUpgradeDial(
+	handler := NewHandler(policy, target, http.DefaultTransport).WithUpgradeDial(
 		func(ctx context.Context) (net.Conn, error) {
 			var d net.Dialer
 			return d.DialContext(ctx, "tcp", target.Host)

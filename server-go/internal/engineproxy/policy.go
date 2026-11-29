@@ -48,6 +48,9 @@ type Policy struct {
 	// NetnsJoinImages are the digest-pinned images that may run in a managed
 	// container's network namespace (netns_join.go); empty admits none.
 	NetnsJoinImages []string
+	// LimiterImages are the digest-pinned images that may hold NET_ADMIN, only in an
+	// app container's network namespace, to cap its outbound bandwidth (limiter.go).
+	LimiterImages []string
 	// CDCNetwork is the network NATS listens on for CDC watchers (EXC-612);
 	// only CDCImages, digest-pinned, may join it (cdc_network.go).
 	CDCNetwork string
@@ -143,6 +146,10 @@ func (p Policy) CheckCreate(name string, body []byte) error {
 	var create struct {
 		Image            string
 		Entrypoint       any
+		Cmd              any
+		User             string
+		Env              any
+		WorkingDir       string
 		Labels           map[string]string
 		HostConfig       map[string]any
 		NetworkingConfig struct {
@@ -174,7 +181,15 @@ func (p Policy) CheckCreate(name string, body []byte) error {
 	if err := p.checkCDCNetwork(create.Image, create.Entrypoint, create.HostConfig, create.NetworkingConfig.EndpointsConfig); err != nil {
 		return err
 	}
+	netAdmin, err := p.limiterGrant(limiterCreate{Image: create.Image, Entrypoint: create.Entrypoint, Cmd: create.Cmd,
+		User: create.User, Labels: create.Labels, HostConfig: create.HostConfig, Fields: fields})
+	if err != nil {
+		return err
+	}
 	for field, value := range create.HostConfig {
+		if field == "CapAdd" && netAdmin {
+			continue
+		}
 		if err := p.checkHostConfigField(field, value); err != nil {
 			return err
 		}

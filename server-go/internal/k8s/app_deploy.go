@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -206,6 +207,8 @@ func (c *Client) applyAppService(ctx context.Context, namespace string, desired 
 	}
 	updated := existing.DeepCopy()
 	updated.Labels = desired.Labels
+	// Only the edge limit is the platform's; any other annotation on the Service stays.
+	updated.Annotations = withEdgeLimit(updated.Annotations, desired.Annotations)
 	updated.Spec.Type = desired.Spec.Type
 	updated.Spec.Selector = desired.Spec.Selector
 	updated.Spec.Ports = desired.Spec.Ports
@@ -213,6 +216,20 @@ func (c *Client) applyAppService(ctx context.Context, namespace string, desired 
 		return fmt.Errorf("update app service: %w", err)
 	}
 	return nil
+}
+
+// withEdgeLimit sets or clears the edge limit annotation to what the render wants.
+func withEdgeLimit(existing, desired map[string]string) map[string]string {
+	out := maps.Clone(existing)
+	if want, ok := desired[haproxyBackendSnippet]; ok {
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[haproxyBackendSnippet] = want
+		return out
+	}
+	delete(out, haproxyBackendSnippet)
+	return out
 }
 
 // sameAppOwner: the Service is named after the app, so only one this app rendered may be updated.

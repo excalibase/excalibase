@@ -26,6 +26,18 @@ type fakeEngine struct {
 	containers map[string]map[string]string // name or id -> labels
 	volumes    map[string]map[string]string // volume name -> labels
 	execs      map[string]string            // exec id -> container
+	networks   map[string][]string          // container -> the networks it is on
+	images     map[string]string            // container -> its image
+}
+
+// inspectBody is what the engine answers to a container inspect.
+func (f *fakeEngine) inspectBody(ref string, labels map[string]string) map[string]any {
+	attached := map[string]any{}
+	for _, name := range f.networks[ref] {
+		attached[name] = map[string]any{}
+	}
+	return map[string]any{"Id": ref, "Config": map[string]any{"Labels": labels, "Image": f.images[ref]},
+		"NetworkSettings": map[string]any{"Networks": attached}}
 }
 
 func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -47,7 +59,7 @@ func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"message":"No such container"}`, http.StatusNotFound)
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"Id": ref, "Config": map[string]any{"Labels": labels}})
+		_ = json.NewEncoder(w).Encode(f.inspectBody(ref, labels))
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/volumes/"):
 		name := strings.TrimPrefix(path, "/volumes/")
 		labels, ok := f.volumes[name]

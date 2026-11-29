@@ -1,0 +1,353 @@
+package dockerapps
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/network"
+
+	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
+)
+
+const testLimiterImage = "tools-limiter:1"
+
+func limitedOptions(limits config.PlanLimits) k8s.AppRenderOptions {
+	opts := renderOptions()
+	opts.Limits = limits
+	return opts
+}
+
+func (h *harness) deployLimited(limits config.PlanLimits, deployID string) error {
+	h.t.Helper()
+	opts := limitedOptions(limits)
+	opts.DeployID = deployID
+	workload, err := k8s.RenderAppWorkload(testDB, freeApp(), stubResolver{}, opts)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return h.rt.ApplyAppWorkload(context.Background(), testDB, workload)
+}
+
+func withLimiter(o *Options) { o.EgressLimiterImage = testLimiterImage }
+
+func (e *fakeEngine) limiters() []*fakeContainer {
+	var out []*fakeContainer
+	for _, c := range e.containers {
+		if c.config.Labels[labelComponent] == componentEgressLimiter {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func TestAnUnlimitedAppStartsNoLimiter(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	if err := h.deployLimited(config.PlanLimits{}, "dep-1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, call := range h.engine.calls {
+		if strings.Contains(call, "limit") {
+			t.Errorf("an unlimited app must not touch the limiter: %v", h.engine.calls)
+		}
+	}
+	for _, c := range h.engine.appContainers("app-01") {
+		if _, ok := c.config.Labels[labelEgressBPS]; ok {
+			t.Errorf("an unlimited container carries the cap label: %v", c.config.Labels)
+		}
+	}
+}
+
+func TestALimitedAppIsShapedInItsOwnNetworkNamespaceOnceStarted(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	if err := h.deployLimited(config.PlanLimits{EgressBitsPerSecond: 1_000_000}, "dep-1"); err != nil {
+		t.Fatal(err)
+	}
+	apps := h.engine.appContainers("app-01")
+	if len(apps) != 1 || apps[0].config.Labels[labelEgressBPS] != "1000000" {
+		t.Fatalf("apps %+v", apps)
+	}
+	shaped := h.engine.theLimiterCreated()
+	if shaped == nil {
+		t.Fatalf("no limiter ran: %v", h.engine.calls)
+	}
+	assertLimiterIsLockedDownIn(t, shaped, apps[0].id)
+	assertLimiterSetsTheCap(t, shaped)
+	if len(h.engine.limiters()) != 0 {
+		t.Error("the limiter is removed once it has run")
+	}
+	ran := slices.IndexFunc(h.engine.calls, func(c string) bool { return strings.HasPrefix(c, "start excalibase-limit-") })
+	started := slices.IndexFunc(h.engine.calls, func(c string) bool { return strings.HasPrefix(c, "start excalibase-app-") })
+	if started < 0 || ran < started {
+		t.Errorf("the limiter runs after the app starts: %v", h.engine.calls)
+	}
+}
+
+func (e *fakeEngine) theLimiterCreated() *fakeContainer {
+	var found *fakeContainer
+	for _, c := range e.created {
+		if c.config.Labels[labelComponent] == componentEgressLimiter {
+			found = c
+		}
+	}
+	return found
+}
+
+func assertLimiterIsLockedDownIn(t *testing.T, shaped *fakeContainer, appID string) {
+	t.Helper()
+	if shaped.config.Image != testLimiterImage {
+		t.Errorf("image %q", shaped.config.Image)
+	}
+	if got := string(shaped.host.NetworkMode); got != "container:"+appID {
+		t.Errorf("the limiter must share the app's network namespace, not the host's: %q", got)
+	}
+	if !slices.Equal(shaped.host.CapAdd, []string{"NET_ADMIN"}) || !slices.Equal(shaped.host.CapDrop, []string{"ALL"}) {
+		t.Errorf("caps add %v drop %v", shaped.host.CapAdd, shaped.host.CapDrop)
+	}
+	if !shaped.host.ReadonlyRootfs || !slices.Contains(shaped.host.SecurityOpt, "no-new-privileges") || shaped.host.Privileged {
+		t.Errorf("the limiter must be locked down: %+v", shaped.host)
+	}
+}
+
+func assertLimiterSetsTheCap(t *testing.T, shaped *fakeContainer) {
+	t.Helper()
+	command := strings.Join(append(slices.Clone(shaped.config.Entrypoint), shaped.config.Cmd...), " ")
+	for _, want := range []string{"tc", "qdisc", "replace", "dev eth0", "root", "tbf", "rate 1000000bit", "burst 32kbit"} {
+		if !strings.Contains(command, want) {
+			t.Errorf("limiter command %q lacks %q", command, want)
+		}
+	}
+}
+
+func TestALimitedAppIsRefusedWhereNoLimiterIsConfigured(t *testing.T) {
+	h := newHarness(t, nil)
+	err := h.deployLimited(config.PlanLimits{EgressBitsPerSecond: 1_000_000}, "dep-1")
+	if !errors.Is(err, ErrEgressLimiterUnavailable) {
+		t.Fatalf("err = %v, want ErrEgressLimiterUnavailable: an app that cannot be capped must not run unlimited", err)
+	}
+	if len(h.engine.appContainers("app-01")) != 0 {
+		t.Errorf("an app was created anyway: %v", h.engine.calls)
+	}
+}
+
+func TestAnAppWhoseLimiterFailsIsStoppedAndTheDeployFails(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	h.engine.toolOutput = func(cmd []string) (string, int) { return "RTNETLINK answers: Operation not permitted", 2 }
+	err := h.deployLimited(config.PlanLimits{EgressBitsPerSecond: 1_000_000}, "dep-1")
+	if err == nil {
+		t.Fatal("a limit that did not take hold must fail the deploy")
+	}
+	for _, c := range h.engine.appContainers("app-01") {
+		if c.state == "running" {
+			t.Errorf("%s still runs without its cap", c.name)
+		}
+	}
+}
+
+func TestTheLimiterRunsAgainWhenTheEngineRestartsTheAppItself(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	if err := h.deployLimited(config.PlanLimits{EgressBitsPerSecond: 1_000_000}, "dep-1"); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := h.rt.ReapplyEgressLimits(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before := h.engine.countCalls("start excalibase-limit-")
+	if err := h.rt.ReapplyEgressLimits(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if h.engine.countCalls("start excalibase-limit-") != before {
+		t.Error("an app that has not restarted is left alone")
+	}
+	h.engine.restartInPlace(h.engine.appContainers("app-01")[0].id)
+	if err := h.rt.ReapplyEgressLimits(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if h.engine.countCalls("start excalibase-limit-") != before+1 {
+		t.Errorf("a restart by the engine's policy loses the qdisc; it must be set again: %v", h.engine.calls)
+	}
+}
+
+func TestAContainerThatIsNotRunningIsNotShaped(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	if err := h.deployLimited(config.PlanLimits{EgressBitsPerSecond: 1_000_000}, "dep-1"); err != nil {
+		t.Fatal(err)
+	}
+	app := h.engine.appContainers("app-01")[0]
+	app.state = "exited"
+	before := h.engine.countCalls("start excalibase-limit-")
+	if err := h.rt.ReapplyEgressLimits(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if h.engine.countCalls("start excalibase-limit-") != before {
+		t.Error("a stopped container has no namespace to shape")
+	}
+}
+
+func TestKeepEgressLimitedShapesARestartedAppWithinOneInterval(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	if err := h.deployLimited(config.PlanLimits{EgressBitsPerSecond: 1_000_000}, "dep-1"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() { h.rt.KeepEgressLimited(ctx, time.Millisecond, func(error) {}); close(done) }()
+	before := h.engine.countCalls("start excalibase-limit-")
+	h.engine.restartInPlace(h.engine.appContainers("app-01")[0].id)
+	deadline := time.Now().Add(2 * time.Second)
+	for h.engine.countCalls("start excalibase-limit-") == before && time.Now().Before(deadline) {
+		time.Sleep(2 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if h.engine.countCalls("start excalibase-limit-") == before {
+		t.Error("the watcher never shaped the restarted app")
+	}
+}
+
+func TestTheCapSurvivesAResizeThatRecreatesTheContainer(t *testing.T) {
+	spec, err := specFromWorkload(mustWorkload(t, limitedOptions(config.PlanLimits{EgressBitsPerSecond: 750_000})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if spec.EgressBitsPerSecond != 750_000 {
+		t.Fatalf("spec cap %d", spec.EgressBitsPerSecond)
+	}
+	h := newHarness(t, withLimiter)
+	labels := h.rt.appLabels(spec, 0)
+	back, _, err := specFromContainer(container.InspectResponse{
+		ContainerJSONBase: &container.ContainerJSONBase{HostConfig: &container.HostConfig{}}, Config: &container.Config{Labels: labels, Image: "busybox:1.37"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.EgressBitsPerSecond != 750_000 {
+		t.Errorf("a recreated container lost its cap: %d", back.EgressBitsPerSecond)
+	}
+}
+
+func mustWorkload(t *testing.T, opts k8s.AppRenderOptions) *k8s.AppWorkload {
+	t.Helper()
+	return render(t, freeApp(), opts)
+}
+
+func TestALimiterImageAlreadyOnTheHostIsNotPulledAgain(t *testing.T) {
+	h := newHarness(t, func(o *Options) { o.EgressLimiterImage = "registry.local/limiter:1" })
+	h.engine.pulled = append(h.engine.pulled, "registry.local/limiter:1")
+	if err := h.deployLimited(config.PlanLimits{EgressBitsPerSecond: 1_000_000}, "dep-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, pulled := h.engine.pullAuth["registry.local/limiter:1"]; pulled {
+		t.Error("an image the host holds, pinned by the operator, needs no registry")
+	}
+}
+
+func TestALimiterImageNotOnTheHostIsPulledOnce(t *testing.T) {
+	h := newHarness(t, func(o *Options) { o.EgressLimiterImage = "registry.local/limiter:2" })
+	for i, deploy := range []string{"dep-1", "dep-2"} {
+		if err := h.deployLimited(config.PlanLimits{EgressBitsPerSecond: 1_000_000}, deploy); err != nil {
+			t.Fatalf("deploy %d: %v", i, err)
+		}
+	}
+	n := 0
+	for _, ref := range h.engine.pulled {
+		if ref == "registry.local/limiter:2" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("pulled %d times", n)
+	}
+}
+
+func TestAFailedLimiterSaysWhatTcPrinted(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	h.engine.toolOutput = func([]string) (string, int) { return "Cannot find device eth9", 1 }
+	err := h.deployLimited(config.PlanLimits{EgressBitsPerSecond: 1_000_000}, "dep-1")
+	if err == nil || !strings.Contains(err.Error(), "Cannot find device eth9") {
+		t.Fatalf("the operator needs tc's own words, got %v", err)
+	}
+}
+
+func TestShapingTheSameContainerAtOnceNeverCollidesOnTheHelpersName(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	if err := h.deployLimited(config.PlanLimits{EgressBitsPerSecond: 1_000_000}, "dep-1"); err != nil {
+		t.Fatal(err)
+	}
+	id := h.engine.appContainers("app-01")[0].id
+	// The helper runs long enough for every other shape of the container to try its create meanwhile.
+	h.engine.toolOutput = func([]string) (string, int) { time.Sleep(20 * time.Millisecond); return "", 0 }
+	errs := make(chan error, 12)
+	for range cap(errs) {
+		go func() { errs <- h.rt.shape(context.Background(), id, 1_000_000) }()
+	}
+	for range cap(errs) {
+		if err := <-errs; err != nil {
+			t.Fatalf("a start-time shape and the watcher met: %v", err)
+		}
+	}
+}
+
+func TestALimiterLeftByACrashedShapeIsClearedBeforeTheNextOne(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	if err := h.deployLimited(config.PlanLimits{EgressBitsPerSecond: 1_000_000}, "dep-1"); err != nil {
+		t.Fatal(err)
+	}
+	id := h.engine.appContainers("app-01")[0].id
+	_, err := h.engine.ContainerCreate(context.Background(), &container.Config{Image: testLimiterImage},
+		&container.HostConfig{}, &network.NetworkingConfig{}, nil, limiterName(id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.rt.shape(context.Background(), id, 1_000_000); err != nil {
+		t.Fatalf("a leftover helper of the same name blocks every later shape: %v", err)
+	}
+}
+
+func TestTheWatcherStopsAnAppItCannotShapeAfterTheEngineRestartedIt(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	if err := h.deployLimited(config.PlanLimits{EgressBitsPerSecond: 1_000_000}, "dep-1"); err != nil {
+		t.Fatal(err)
+	}
+	app := h.engine.appContainers("app-01")[0]
+	h.engine.restartInPlace(app.id)
+	h.engine.toolOutput = func([]string) (string, int) { return "RTNETLINK answers: no", 2 }
+	if err := h.rt.ReapplyEgressLimits(context.Background()); err == nil {
+		t.Error("the failure is reported")
+	}
+	if app.state == "running" {
+		t.Error("an app that cannot be capped must not keep serving uncapped")
+	}
+}
+
+func TestTheBucketGrowsWithTheRateSoACapAboveTenMbitHolds(t *testing.T) {
+	for rate, want := range map[int64]string{
+		1_000_000:     "32kbit",
+		10_000_000:    "40kbit",
+		100_000_000:   "400kbit",
+		1_000_000_000: "4000kbit",
+	} {
+		args := strings.Join(limiterCommand(rate), " ")
+		if !strings.Contains(args, "burst "+want+" ") {
+			t.Errorf("rate %d: %s, want burst %s", rate, args, want)
+		}
+	}
+}
+
+func TestTheLimiterCarriesTheComponentLabelAndNoEnvironment(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	if err := h.deployLimited(config.PlanLimits{EgressBitsPerSecond: 1_000_000}, "dep-1"); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range h.engine.created {
+		if c.config.Labels[labelComponent] == componentEgressLimiter && (len(c.config.Env) != 0 || c.config.WorkingDir != "") {
+			t.Errorf("limiter config %+v", c.config)
+		}
+	}
+}

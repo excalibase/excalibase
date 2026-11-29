@@ -9,6 +9,8 @@
 //	PROXY_PORT_BIND_IPS   host addresses ports may publish on (default 127.0.0.1)
 //	PROXY_RUNTIMES        OCI runtimes containers may ask for (optional, e.g. runsc)
 //	PROXY_EDGE_CONTAINER  the edge, the one unmanaged container that may join project networks (optional)
+//	PROXY_LIMITER_IMAGES digest-pinned images that may hold NET_ADMIN, only in an app's
+//	network namespace, to cap its outbound bandwidth (EXC-899); unset gives NET_ADMIN to nobody.
 //	PROXY_NETNS_JOIN_IMAGES digest-pinned images that may join a managed
 //	                      container's network namespace (optional; the DocumentDB gateway)
 //	PROXY_STATS_CONTAINERS platform containers, by exact name, host monitoring reads stats and state of (optional)
@@ -230,6 +232,10 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if err != nil {
 		return config{}, err
 	}
+	limiterImages, err := digestPinned(getenv, "PROXY_LIMITER_IMAGES")
+	if err != nil {
+		return config{}, err
+	}
 	cdcNetwork, cdcImages, err := busNetwork(getenv, networks, networkPrefix)
 	if err != nil {
 		return config{}, err
@@ -273,6 +279,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 			EdgeContainer:   edge,
 			EdgeAliases:     aliases,
 			NetnsJoinImages: joinImages,
+			LimiterImages:   limiterImages,
 			CDCNetwork:      cdcNetwork,
 			CDCImages:       cdcImages,
 			StatsContainers: monitored,

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"time"
@@ -12,7 +13,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
-	"github.com/excalibase/provisioning-poc/internal/trust"
 )
 
 const (
@@ -76,19 +76,22 @@ func mountCredits(d *handlerDeps) func(http.Handler) http.Handler {
 	return gate
 }
 
-// creditsBootCheck refuses to start with credits on while the limited trial's
-// container gate (EXC-899) is off: credit must not fund containers for accounts
-// nobody has verified. With credits off it asks nothing.
+// errFreeLimitsOff refuses credits while the plan limits are off.
+var errFreeLimitsOff = errors.New("credits spend on containers, so FEATURE_FREELIMITS must be on first")
+
+// creditsBootCheck refuses to start with credits on while the free plan limits
+// (EXC-899) are off: they are the anti-abuse floor under the sign-up grant.
+// With credits off it asks nothing.
 func creditsBootCheck(cfg config.AppConfig) error {
 	if err := creditBurnBootCheck(cfg); err != nil {
 		return err
 	}
 	flags := cfg.Features()
 	ctx := context.Background()
-	if !features.Enabled(ctx, flags, features.Credits) {
+	if !features.Enabled(ctx, flags, features.Credits) || features.Enabled(ctx, flags, features.FreeLimits) {
 		return nil
 	}
-	return trust.RequireContainerGate(ctx, flags, "credits")
+	return errFreeLimitsOff
 }
 
 // creditSignup is the credit ledger's side of sign-up and verification; with the flag off it does nothing.
