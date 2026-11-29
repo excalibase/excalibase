@@ -330,7 +330,7 @@ func TestStartServerReleasesTheDeployClaimsOfTheService(t *testing.T) {
 	if !strings.Contains(string(body), "NewPostgresDeployStore(sqlStore.DB()).WithClaimDB(heartbeatDB(sqlStore))") {
 		t.Error("deploy claims go through the request pool: a full pool would stop their renewals")
 	}
-	if got := releaseDeployClaims(nil); got == nil {
+	if releaseDeployClaims(nil) == nil {
 		t.Error("no deploy service must still give a callable release")
 	}
 }
