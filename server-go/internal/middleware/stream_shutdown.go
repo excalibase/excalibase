@@ -29,7 +29,7 @@ func EndStreamsOnShutdown(done <-chan struct{}) func(http.Handler) http.Handler 
 			}
 			ctx, cancel := context.WithCancel(r.Context())
 			defer cancel()
-			watched := &streamWatch{ResponseWriter: w, ctx: ctx, cancel: cancel, done: done}
+			watched := &streamWatch{ResponseWriter: w, requestEnded: ctx.Done(), cancel: cancel, done: done}
 			next.ServeHTTP(watched, r.WithContext(ctx))
 		})
 	}
@@ -39,10 +39,11 @@ func EndStreamsOnShutdown(done <-chan struct{}) func(http.Handler) http.Handler 
 // then on, ends the request when the shutdown signal arrives.
 type streamWatch struct {
 	http.ResponseWriter
-	ctx     context.Context
-	cancel  context.CancelFunc
-	done    <-chan struct{}
-	decided bool
+	// requestEnded closes when the request's context ends, so the watcher goroutine leaves with it.
+	requestEnded <-chan struct{}
+	cancel       context.CancelFunc
+	done         <-chan struct{}
+	decided      bool
 }
 
 func (s *streamWatch) WriteHeader(status int) {
@@ -77,7 +78,7 @@ func (s *streamWatch) decide(status int) {
 		select {
 		case <-s.done:
 			s.cancel()
-		case <-s.ctx.Done():
+		case <-s.requestEnded:
 		}
 	}()
 }

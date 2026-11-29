@@ -75,7 +75,7 @@ func (s storeWithProbe) ProbeDB() *sql.DB { return s.probe }
 
 func TestProbeConnection_PrefersTheStoresOwnProbeConnection(t *testing.T) {
 	probe := &sql.DB{}
-	if got := probeConnection(storeWithProbe{probe: probe}); got != readiness.Pinger(probe) {
+	if probeConnection(storeWithProbe{probe: probe}) != readiness.Pinger(probe) {
 		t.Fatal("readiness must ping the probe connection, not the request pool")
 	}
 }
