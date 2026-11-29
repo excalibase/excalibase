@@ -339,3 +339,24 @@ func TestPreDeploy_AFailureReasonNeverCarriesWhatTheCommandPrinted(t *testing.T)
 		t.Errorf("the exit code must stay: %q", failed.FailureReason)
 	}
 }
+
+func TestRolloutFailure_ARestoredDeployThatNeverGetsHealthyIsReportedAsSuch(t *testing.T) {
+	app := sampleDeployApp()
+	svc, deploys, kube := newDeployTestService(t, app)
+	previous := seedServingDeploy(t, deploys, app, "ghcr.io/acme/storefront:1.4.1")
+	kube.AppRolloutFunc = func(_ context.Context, _, _, deployID string, _ time.Duration) error {
+		if deployID == previous.ID {
+			return fmt.Errorf("%w: storefront did not become ready again", k8s.ErrAppRollout)
+		}
+		return fmt.Errorf("%w: boom", k8s.ErrAppRollout)
+	}
+	returned, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := waitForDeployStatus(t, deploys, returned.ID, apphost.DeployStatusFailed)
+	rollback := reportOf(t, deploys, failed.ID).Rollback
+	if rollback == nil || rollback.Outcome != apphost.RollbackFailed || !strings.Contains(rollback.Detail, "did not become healthy") {
+		t.Errorf("a restore that is not healthy is not a kept deploy: %+v", rollback)
+	}
+}
