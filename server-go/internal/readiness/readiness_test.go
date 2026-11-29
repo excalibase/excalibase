@@ -216,3 +216,49 @@ type countingVault struct{ calls atomic.Int32 }
 
 func (c *countingVault) CheckInitialized() (bool, error) { c.calls.Add(1); return false, nil }
 func (*countingVault) Sealed() bool                      { return true }
+
+// slowVault answers its first reads, then holds the next one until released.
+type slowVault struct {
+	initialized bool
+	sealed      bool
+	hold        chan struct{}
+	started     chan struct{}
+	calls       atomic.Int32
+	slowFrom    int32
+}
+
+func (s *slowVault) CheckInitialized() (bool, error) {
+	if s.calls.Add(1) >= s.slowFrom {
+		s.started <- struct{}{}
+		<-s.hold
+	}
+	return s.initialized, nil
+}
+func (s *slowVault) Sealed() bool { return s.sealed }
+
+func TestReady_ADuringAReadGetsTheLastKnownAnswer(t *testing.T) {
+	// Not initialized yet (first install), so every probe reads the store.
+	vault := &slowVault{initialized: false, sealed: true, hold: make(chan struct{}), started: make(chan struct{}, 4), slowFrom: 2}
+	defer close(vault.hold)
+	c := readiness.New(fakeDB{}, vault, readiness.Options{PingTimeout: 40 * time.Millisecond})
+	if rec := serve(c); rec.Code != http.StatusOK {
+		t.Fatalf("first probe = %d, want 200", rec.Code)
+	}
+	// This read hangs: the probe times out, and its read stays outstanding.
+	serve(c)
+	<-vault.started
+	if rec := serve(c); rec.Code != http.StatusOK {
+		t.Fatalf("a probe during a running read = %d %q, want the last known answer (200)", rec.Code, rec.Body.String())
+	}
+}
+
+func TestNotReady_ADuringAReadWithNoAnswerYet(t *testing.T) {
+	vault := &slowVault{hold: make(chan struct{}), started: make(chan struct{}, 4), slowFrom: 1}
+	defer close(vault.hold)
+	c := readiness.New(fakeDB{}, vault, readiness.Options{PingTimeout: 40 * time.Millisecond})
+	serve(c)
+	<-vault.started
+	if rec := serve(c); rec.Code != http.StatusServiceUnavailable || rec.Body.String() != "vault state unavailable" {
+		t.Fatalf("got %d %q, want 503 vault state unavailable: nothing is known yet", rec.Code, rec.Body.String())
+	}
+}

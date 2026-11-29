@@ -55,6 +55,15 @@ type Checker struct {
 	// reading is set while a store read is outstanding, so a hung store costs
 	// one goroutine, not one per probe.
 	reading atomic.Bool
+	// lastRead is the newest completed read; a probe that arrives while another
+	// read is outstanding answers from it instead of failing.
+	lastRead atomic.Pointer[vaultRead]
+}
+
+// vaultRead is one completed read of the vault's initialized flag.
+type vaultRead struct {
+	initialized bool
+	err         error
 }
 
 // New builds a Checker. vault is nil when the vault is remote: this pod does
@@ -129,17 +138,18 @@ func (c *Checker) vaultReason(ctx context.Context) string {
 // ctx ends; the reading flag keeps abandoned calls from piling up.
 func (c *Checker) readInitialized(ctx context.Context) (bool, error) {
 	if !c.reading.CompareAndSwap(false, true) {
+		if last := c.lastRead.Load(); last != nil {
+			return last.initialized, last.err
+		}
 		return false, errReadInProgress
 	}
-	type answer struct {
-		initialized bool
-		err         error
-	}
-	done := make(chan answer, 1)
+	done := make(chan vaultRead, 1)
 	go func() {
 		defer c.reading.Store(false)
 		initialized, err := c.vault.CheckInitialized()
-		done <- answer{initialized, err}
+		read := vaultRead{initialized: initialized, err: err}
+		c.lastRead.Store(&read)
+		done <- read
 	}()
 	select {
 	case got := <-done:
