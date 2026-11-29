@@ -30,7 +30,7 @@ START=$(date +%s)
 # of a function now runs in its own short-lived worker (EXC-336), so that
 # happens; the profile of a worker that was killed holds nothing worth keeping.
 prune_empty_profiles() {
-  if [ -n "${DENO_COVERAGE_DIR:-}" ] && [ -d "$DENO_COVERAGE_DIR" ]; then
+  if [[ -n "${DENO_COVERAGE_DIR:-}" && -d "$DENO_COVERAGE_DIR" ]]; then
     find "$DENO_COVERAGE_DIR" -name '*.json' -size 0 -delete
   fi
 }
@@ -48,7 +48,7 @@ run_file() {
       covflag="--coverage=${DENO_COVERAGE_DIR}/$(basename "$f" .test.ts)"
     fi
     # shellcheck disable=SC2086
-    if deno test --allow-all --no-check --quiet ${DENO_TEST_FLAGS:-} $covflag "$f" > /tmp/dt-out.log 2>&1; then
+    if deno test --allow-all --no-check --unstable-worker-options --quiet ${DENO_TEST_FLAGS:-} $covflag "$f" > /tmp/dt-out.log 2>&1; then
       prune_empty_profiles
       if [ "$attempt" -gt 1 ]; then
         printf "  ✓ %s (passed on attempt %d)\n" "${f#test/}" "$attempt"
