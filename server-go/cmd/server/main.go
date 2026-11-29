@@ -101,6 +101,9 @@ func handleCLIArgs() bool {
 	case "trust-backfill":
 		trustBackfillCLI()
 		return true
+	case "migrate":
+		migrateCLI()
+		return true
 	case "help", "--help", "-h":
 		printHelp()
 		return true
@@ -122,6 +125,7 @@ Commands:
   recover-instances   Re-discover K8s clusters into SQLite (vault-gated)
   vault status        Show whether the running server's vault is sealed
   vault unseal        Unseal the running server's vault (prompts for the key)
+  migrate             Run the platform migrations and exit (the pre-upgrade Job; exit 1 on failure)
   trust-backfill      Make accounts created before TRUST_GRANDFATHER_BEFORE full (vault-gated; run before FEATURE_LIMITEDTRIAL)
   help                Show this help
 `
@@ -3187,7 +3191,7 @@ func buildPlatformStore(cfg config.AppConfig) storage.PlatformStore {
 	if cfg.PlatformDBURL == "" {
 		log.Fatal("PLATFORM_DB_URL (PostgreSQL connection string) is required")
 	}
-	pgStore, err := pgstore.NewWithMaxConns(cfg.PlatformDBURL, cfg.PlatformDBMaxConns)
+	pgStore, err := pgstore.Open(cfg.PlatformDBURL, cfg.PlatformDBMaxConns, cfg.MigrationsAtBoot)
 	if err != nil {
 		log.Fatalf("Failed to init Postgres platform store: %v", err)
 	}
