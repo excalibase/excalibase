@@ -287,6 +287,7 @@ func TestReleaseClaims_GivesUpWhatThisReplicaHoldsAndDoesNotRenewAgain(t *testin
 	svc.async = func(f func()) { go f() }
 	svc.SetReplicaID("pod-a")
 	svc.claimLease, svc.claimRenew = time.Minute, 5*time.Millisecond
+	svc.releaseWait = 20 * time.Millisecond
 	waiting, unblock := make(chan struct{}), make(chan struct{})
 	t.Cleanup(func() { close(unblock) })
 	var once atomic.Bool
@@ -313,5 +314,136 @@ func TestReleaseClaims_GivesUpWhatThisReplicaHoldsAndDoesNotRenewAgain(t *testin
 	time.Sleep(60 * time.Millisecond) // many renewal ticks
 	if owner := deploys.claimedBy(deploy.ID); owner != "" {
 		t.Fatalf("a renewal took the claim back: %q", owner)
+	}
+}
+
+// A live owner that fenced itself (it could not renew) must hand the deploy back even when
+// its first release fails over the same broken connection: it keeps trying.
+func TestWatch_AFencedOwnerKeepsRetryingItsReleaseUntilItWorks(t *testing.T) {
+	app := sampleDeployApp()
+	svc, deploys, kube := newDeployTestService(t, app)
+	svc.async = func(f func()) { go f() }
+	svc.SetReplicaID("pod-a")
+	svc.claimLease, svc.claimRenew = 200*time.Millisecond, 10*time.Millisecond
+	waiting := make(chan struct{})
+	var once atomic.Bool
+	kube.AppRolloutFunc = func(ctx context.Context, _, _, _ string, _ time.Duration) error {
+		if once.CompareAndSwap(false, true) {
+			close(waiting)
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-waiting
+	deploys.failNextReleases(3)
+	deploys.setClaimErr(errClaimDown) // renewals fail: the owner fences itself
+	waitFor(t, func() bool { return deploys.holder(deploy.ID) == "" })
+}
+
+// Shutdown stops each watch and lets it finish before the claim is given up: no
+// write of the watch can land after the replica has said it let go.
+func TestReleaseClaims_WaitsForTheWatchToWindDownBeforeItReleases(t *testing.T) {
+	app := sampleDeployApp()
+	svc, deploys, kube := newDeployTestService(t, app)
+	svc.async = func(f func()) { go f() }
+	svc.SetReplicaID("pod-a")
+	waiting := make(chan struct{})
+	var once atomic.Bool
+	var windDown atomic.Bool
+	kube.AppRolloutFunc = func(ctx context.Context, _, _, _ string, _ time.Duration) error {
+		if once.CompareAndSwap(false, true) {
+			close(waiting)
+		}
+		<-ctx.Done()
+		time.Sleep(80 * time.Millisecond) // finishing what it was doing
+		windDown.Store(true)
+		return ctx.Err()
+	}
+	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-waiting
+	svc.ReleaseClaims()
+	if !windDown.Load() {
+		t.Fatal("ReleaseClaims returned while the watch was still running")
+	}
+	if owner := deploys.claimedBy(deploy.ID); owner != "" {
+		t.Fatalf("claim still held by %q", owner)
+	}
+}
+
+func TestReleaseClaims_ABlockedWatchDoesNotHoldTheShutdownPastItsLimit(t *testing.T) {
+	app := sampleDeployApp()
+	svc, deploys, kube := newDeployTestService(t, app)
+	svc.async = func(f func()) { go f() }
+	svc.SetReplicaID("pod-a")
+	svc.releaseWait = 50 * time.Millisecond
+	waiting, unblock := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(unblock) })
+	var once atomic.Bool
+	kube.AppRolloutFunc = func(context.Context, string, string, string, time.Duration) error {
+		if once.CompareAndSwap(false, true) {
+			close(waiting)
+		}
+		<-unblock
+		return nil
+	}
+	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-waiting
+	started := time.Now()
+	svc.ReleaseClaims()
+	if took := time.Since(started); took > 2*time.Second {
+		t.Fatalf("shutdown waited %s for a watch that never ends", took)
+	}
+	if owner := deploys.claimedBy(deploy.ID); owner != "" {
+		t.Fatalf("a watch that would not stop kept its claim: %q", owner)
+	}
+}
+
+func TestReleaseClaims_AStoppingReplicaTakesNoNewClaims(t *testing.T) {
+	app := sampleDeployApp()
+	svc, deploys, kube := newDeployTestService(t, app)
+	watches := trackWatches(kube, nil)
+	deploy := seedUnfinishedDeploy(t, deploys, app, apphost.DeployStatusRolling)
+	svc.ReleaseClaims()
+	if err := svc.ResumeRollouts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(30 * time.Millisecond)
+	if watches.Load() != 0 || deploys.claimedBy(deploy.ID) != "" {
+		t.Fatalf("a stopping replica took a deploy: watches=%d owner=%q", watches.Load(), deploys.claimedBy(deploy.ID))
+	}
+}
+
+// A fenced owner writes nothing more: the replica that took the deploy over owns its report.
+func TestRollBack_AFencedOwnerNeverOverwritesTheReportOfTheReplicaThatTookOver(t *testing.T) {
+	app := sampleDeployApp()
+	svc, deploys, kube := newDeployTestService(t, app)
+	seedServingDeploy(t, deploys, app, "ghcr.io/acme/storefront:1.4.1")
+	deploy := seedUnfinishedDeploy(t, deploys, app, apphost.DeployStatusRolling)
+	theirs := &apphost.DeployReport{Stage: apphost.StageRollout, LogTail: "written by the replica that took over"}
+	deploys.UpdateReport(deploy.ID, theirs)
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(errClaimLost)
+
+	svc.rollBackFailedRollout(ctx, deploy, errors.New("did not become healthy"), testDeployNamespace, "app-storefront", nil)
+
+	got := deploys.getByID(deploy.ID)
+	if got.Spec.Report == nil || got.Spec.Report.LogTail != theirs.LogTail {
+		t.Fatalf("the fenced owner overwrote the report: %+v", got.Spec.Report)
+	}
+	if got.Status != apphost.DeployStatusRolling {
+		t.Fatalf("the fenced owner ended the deploy: %s", got.Status)
+	}
+	if len(kube.RollBacks) != 0 {
+		t.Fatal("the fenced owner rolled the app back")
 	}
 }

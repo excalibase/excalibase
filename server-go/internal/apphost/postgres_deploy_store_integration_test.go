@@ -811,3 +811,25 @@ func TestPGDeployStore_WithClaimDB_ClaimsUseThatConnection(t *testing.T) {
 		t.Fatal("a nil claim connection must leave the store usable")
 	}
 }
+
+// The heartbeat protects a lapsed claim only for one more lease: a live owner that fenced itself
+// and could not release must not hold its deploy until it restarts.
+func TestPGDeployStore_ClaimWatch_AFencedLiveOwnerHoldsItsDeployOnlyOneMoreLease(t *testing.T) {
+	store, deploy := newClaimableDeploy(t, "bounded")
+	if !claim(t, store, deploy.ID, "pod-fenced", time.Minute) {
+		t.Fatal("first claim refused")
+	}
+	beat(t, "pod-fenced", time.Second) // alive: its heartbeat is fresh throughout
+	if _, err := sharedDB.Exec(`UPDATE app_deploys SET watch_until = now() - interval '10 seconds' WHERE id = $1`, deploy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if claim(t, store, deploy.ID, "pod-b", time.Minute) {
+		t.Fatal("taken over only 10s after the lease lapsed while the owner still beats")
+	}
+	if _, err := sharedDB.Exec(`UPDATE app_deploys SET watch_until = now() - interval '90 seconds' WHERE id = $1`, deploy.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !claim(t, store, deploy.ID, "pod-b", time.Minute) {
+		t.Fatal("still held more than one lease after it lapsed, though the owner stopped working on it")
+	}
+}

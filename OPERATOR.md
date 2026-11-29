@@ -739,11 +739,13 @@ one replica at a time: that replica holds a claim on the deploy (`watch_owner`,
 works. A replica that finds the claim live leaves the deploy alone; one that
 finds it lapsed (90 seconds without renewal, by the database's clock) takes it
 over, but only when that replica's heartbeat (`replica_heartbeats`) has stopped
-too, so a replica that is alive and merely slow to renew keeps its deploy. Claims
+too, so a replica that is alive and merely slow to renew keeps its deploy (for one
+more lease at most: an owner that fenced itself and could not release must not hold
+the deploy until it restarts; it also keeps retrying the release). Claims
 go through the platform database's separate probe connection, not the request
 pool, and a replica that cannot renew for most of the lease stops watching on its
 own, before another could take the deploy. On shutdown a replica gives its claims
-up, so the next sweep takes its deploys at once. A pre-deploy run left by a
+up once its watches have wound down, so the next sweep takes its deploys at once. A pre-deploy run left by a
 replica of the release before claims (no claim at all) keeps the old two-minute
 grace past its time limit before another replica fails it.
 

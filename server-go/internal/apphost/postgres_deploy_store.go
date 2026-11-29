@@ -222,7 +222,9 @@ func (s *PostgresDeployStore) claimsDB() *sql.DB {
 
 // ClaimWatch takes or renews the deploy's watch for owner, by the database's clock. Another
 // owner's claim yields when the deploy was released, never claimed, or its lease lapsed and its
-// replica has also stopped sending heartbeats.
+// replica has also stopped sending heartbeats. A live replica's heartbeat protects a lapsed claim
+// for one more lease only: an owner that fenced itself and could not release must not hold the
+// deploy until it restarts.
 func (s *PostgresDeployStore) ClaimWatch(id, owner string, lease time.Duration) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), claimTimeout)
 	defer cancel()
@@ -230,9 +232,9 @@ func (s *PostgresDeployStore) ClaimWatch(id, owner string, lease time.Duration) 
 		SET watch_owner = $2, watch_until = now() + make_interval(secs => $3)
 		WHERE id = $1 AND status IN ($4, $5)
 		  AND (watch_owner IS NULL OR watch_owner = '' OR watch_owner = $2 OR watch_until IS NULL
-		       OR (watch_until < now() AND NOT EXISTS (
+		       OR (watch_until < now() AND (watch_until < now() - make_interval(secs => $3) OR NOT EXISTS (
 		             SELECT 1 FROM replica_heartbeats h
-		             WHERE h.replica = app_deploys.watch_owner AND h.last_seen > now() - make_interval(secs => $6))))`,
+		             WHERE h.replica = app_deploys.watch_owner AND h.last_seen > now() - make_interval(secs => $6)))))`,
 		id, owner, lease.Seconds(), DeployStatusPending, DeployStatusRolling, OwnerHeartbeatFresh.Seconds())
 	if err != nil {
 		return false, fmt.Errorf("claim deploy watch: %w", err)

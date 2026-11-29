@@ -207,6 +207,9 @@ func (s *AppDeployService) failRollout(ctx context.Context, deploy *apphost.Depl
 // has it under the lease, and a deploy it refuses is left alone.
 func (s *AppDeployService) rollBackFailedRollout(ctx context.Context, deploy *apphost.Deploy, cause error, namespace, name string,
 	onlyIf func(*apphost.Deploy) bool) {
+	if fenced(ctx) {
+		return // another replica owns this deploy now: nothing here may touch it
+	}
 	report := apphost.DeployReport{Stage: apphost.StageRollout}
 	if deploy.Spec.Report != nil {
 		report.PreDeploy = deploy.Spec.Report.PreDeploy
@@ -218,6 +221,9 @@ func (s *AppDeployService) rollBackFailedRollout(ctx context.Context, deploy *ap
 	report.Rollback = switched.outcome
 	if switched.wait {
 		report.Rollback = s.awaitRestore(ctx, deploy, switched, namespace, name)
+	}
+	if fenced(ctx) {
+		return // lost the claim while waiting: the replica that took over writes the report
 	}
 	s.saveReport(deploy, &report)
 	if ctx.Err() != nil {

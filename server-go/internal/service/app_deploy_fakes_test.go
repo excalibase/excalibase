@@ -172,6 +172,8 @@ type fakeDeployStore struct {
 	claimErr error
 	// lastClaimOK is when a claim or renewal last succeeded.
 	lastClaimOK time.Time
+	// releaseFailures is how many releases fail before one is accepted; released counts the accepted ones.
+	releaseFailures int
 }
 
 type fakeClaim struct {
@@ -210,10 +212,20 @@ func (f *fakeDeployStore) ClaimWatch(id, owner string, lease time.Duration) (boo
 func (f *fakeDeployStore) ReleaseWatch(id, owner string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.releaseFailures > 0 {
+		f.releaseFailures--
+		return errClaimDown
+	}
 	if held, ok := f.claims[id]; ok && held.owner == owner {
 		f.claims[id] = fakeClaim{} // released: claimed once, free now
 	}
 	return nil
+}
+
+func (f *fakeDeployStore) failNextReleases(n int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.releaseFailures = n
 }
 
 func (f *fakeDeployStore) setClaimErr(err error) {
@@ -236,6 +248,13 @@ func (f *fakeDeployStore) claimedBy(id string) string {
 		return held.owner
 	}
 	return ""
+}
+
+// holder is the owner recorded on a deploy even after its lease lapsed; "" once it was released.
+func (f *fakeDeployStore) holder(id string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.claims[id].owner
 }
 
 // takeOver hands the deploy to another owner, as a replica that found the lease lapsed would.
