@@ -20,6 +20,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Refuse a tag that is already published
+        run: |
+          # The compose default is a digest of this tag; pushing it again would orphan that digest.
+          # A new build gets a new version in CANDIDATE.
+          code="$(curl -s -o /dev/null -w '%{http_code}' "https://hub.docker.com/v2/repositories/excalibase/egress-limiter/tags/${CANDIDATE##*:}")"
+          case "$code" in
+            404) ;;
+            200) echo "::error::${CANDIDATE} is already published; raise the version instead of overwriting it"; exit 1 ;;
+            *) echo "::error::could not tell whether ${CANDIDATE} exists (HTTP $code)"; exit 1 ;;
+          esac
       - name: Build the candidate image
         run: docker build --pull --platform linux/amd64 -t "$CANDIDATE" deploy/egress-limiter
       - name: No shell, and tc sets the bucket on another container

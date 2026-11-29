@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -280,5 +281,62 @@ func TestAppliedLimitsReadWhatTheLiveWorkloadCarries(t *testing.T) {
 	}
 	if got, _, _ := c.AppliedLimits(context.Background(), testNamespace, app); got != (config.PlanLimits{}) {
 		t.Errorf("an uncapped redeploy leaves no limit behind: %+v", got)
+	}
+}
+
+func liveDeployment(t *testing.T, c *Client, app *apphost.App) *appsv1.Deployment {
+	t.Helper()
+	dep, err := c.clientset.AppsV1().Deployments(testNamespace).Get(context.Background(), AppObjectName(app.Name), metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("deployment: %v", err)
+	}
+	return dep
+}
+
+// A plan change patches the live route and only the pod template's cap: the deploy stays as it was.
+func TestApplyAppLimitsPatchesTheLiveWorkloadInPlace(t *testing.T) {
+	c, clientset := newLifecycleFakeClient()
+	convergeOnUpdate(clientset)
+	app := minimalApp()
+	route := wildcardRoute()
+	opts := testRenderOptions
+	opts.Route = route
+	opts.Limits = config.PlanLimits{EgressBitsPerSecond: 8_000_000, DenyWebSocket: true}
+	opts.DeployID = "dep-1"
+	if err := c.ApplyAppWorkload(context.Background(), testNamespace, renderWithOptions(t, app, opts)); err != nil {
+		t.Fatal(err)
+	}
+	before := liveDeployment(t, c, app)
+	before.Status = appsv1.DeploymentStatus{Replicas: 1, UpdatedReplicas: 1, AvailableReplicas: 1}
+	if _, err := clientset.AppsV1().Deployments(testNamespace).UpdateStatus(context.Background(), before, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := c.ApplyAppLimits(context.Background(), testNamespace, app, config.PlanLimits{}, route); err != nil {
+		t.Fatalf("lift the limits: %v", err)
+	}
+	after := liveDeployment(t, c, app)
+	if _, capped := after.Spec.Template.Annotations[egressAnnotation]; capped {
+		t.Errorf("an upgrade must lift the pods' cap: %v", after.Spec.Template.Annotations)
+	}
+	if after.Annotations[appDeployAnnotation] != "dep-1" || after.Spec.Template.Spec.Containers[0].Image != before.Spec.Template.Spec.Containers[0].Image {
+		t.Errorf("only the cap may change: deploy %q", after.Annotations[appDeployAnnotation])
+	}
+	if got := appServiceNow(t, c, app).Annotations[snippetKey]; got != "" {
+		t.Errorf("the Service must lose the edge cap: %q", got)
+	}
+	ingress, err := c.clientset.NetworkingV1().Ingresses(testNamespace).Get(context.Background(), AppObjectName(app.Name), metav1.GetOptions{})
+	if err != nil || strings.Contains(ingress.Annotations[snippetKey], denyWebSocketSnippet) {
+		t.Errorf("the Ingress must stop refusing upgrades: %v %v", err, ingress.Annotations[snippetKey])
+	}
+
+	if err := c.ApplyAppLimits(context.Background(), testNamespace, app, config.PlanLimits{EgressBitsPerSecond: 1_000_000, DenyWebSocket: true}, route); err != nil {
+		t.Fatalf("cap again: %v", err)
+	}
+	if got := liveDeployment(t, c, app).Spec.Template.Annotations[egressAnnotation]; got != "1000000" {
+		t.Errorf("a downgrade must cap the pods: %q", got)
+	}
+	if got := appServiceNow(t, c, app).Annotations[snippetKey]; !strings.Contains(got, "bwlim-out") {
+		t.Errorf("the Service must carry the edge cap again: %q", got)
 	}
 }

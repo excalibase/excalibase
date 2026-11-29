@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
-	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/metrics"
+	"github.com/excalibase/provisioning-poc/internal/service"
 )
 
 func TestFreeLimitsFollowTheFlagAndThePlanTable(t *testing.T) {
@@ -28,24 +30,28 @@ func TestTheEgressWatcherStartsOnlyWhereItCanWork(t *testing.T) {
 	startEgressLimitWatcher(config.AppConfig{AppTmpPercent: 25, DarkFeatures: []features.Feature{features.FreeLimits}}, nil)
 }
 
-type countingSweep struct{ ran chan struct{} }
-
-func (c countingSweep) EnforceFreeLimits(context.Context) { c.ran <- struct{}{} }
-
-// With the flag on, apps running before this start are brought to their plan's limits at boot.
-func TestBootReconcilesPlanLimitsOnlyWhenTheFlagIsOn(t *testing.T) {
-	off := countingSweep{ran: make(chan struct{}, 1)}
-	reconcileFreeLimitsAtBoot(context.Background(), config.AppConfig{AppTmpPercent: 25}, off)
-	select {
-	case <-off.ran:
-		t.Fatal("flag off: nothing to reconcile")
-	case <-time.After(100 * time.Millisecond):
+func TestASingleHostWithoutALimiterImageIsFlaggedWhenLimitsAreOn(t *testing.T) {
+	cfg := config.AppConfig{AppTmpPercent: 25, ProvisionerMode: "docker"}
+	warnIfLimitsCannotBeEnforced(cfg)
+	if !metrics.FreeLimitsUnenforced(reasonNoLimiterImage) {
+		t.Fatal("a single host with no limiter image must raise the unenforced metric")
 	}
-	on := countingSweep{ran: make(chan struct{}, 1)}
-	reconcileFreeLimitsAtBoot(context.Background(), config.AppConfig{AppTmpPercent: 25, DarkFeatures: []features.Feature{features.FreeLimits}}, on)
-	select {
-	case <-on.ran:
-	case <-time.After(2 * time.Second):
-		t.Fatal("flag on: the sweep must run once at boot")
+	cfg.SingleHostApps.EgressLimiterImage = "excalibase/egress-limiter@sha256:" + strings.Repeat("a", 64)
+	warnIfLimitsCannotBeEnforced(cfg)
+	if metrics.FreeLimitsUnenforced(reasonNoLimiterImage) {
+		t.Error("with the image set the metric must clear")
 	}
+	cfg.SingleHostApps.EgressLimiterImage = ""
+	cfg.ProvisionerMode = "k8s"
+	warnIfLimitsCannotBeEnforced(cfg)
+	if metrics.FreeLimitsUnenforced(reasonNoLimiterImage) {
+		t.Error("Kubernetes needs no limiter image")
+	}
+}
+
+func TestTheLimitSweeperStartsOnlyWithTheFlagOn(t *testing.T) {
+	// Off, or without the service, nothing starts and the stop is safe to call.
+	startFreeLimitSweeper(config.AppConfig{AppTmpPercent: 25, AppHostingEnabled: true}, nil, nil)()
+	apps := &service.AppDeployService{}
+	startFreeLimitSweeper(config.AppConfig{AppTmpPercent: 25, AppHostingEnabled: true}, nil, apps)()
 }

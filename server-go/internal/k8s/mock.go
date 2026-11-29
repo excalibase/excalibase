@@ -172,8 +172,9 @@ type MockClient struct {
 	// ApplyAppWorkloadFunc sees each apply, before it is stored; it must not call the mock.
 	ApplyAppWorkloadFunc func(ctx context.Context, namespace string, workload *AppWorkload) error
 
-	AppRolloutFunc func(ctx context.Context, namespace, name, deployID string, timeout time.Duration) error
-	AppRolloutErr  map[string]error // keyed "namespace/name"
+	ApplyAppLimitsErr error
+	AppRolloutFunc    func(ctx context.Context, namespace, name, deployID string, timeout time.Duration) error
+	AppRolloutErr     map[string]error // keyed "namespace/name"
 	// restored holds the ids of deploys RollBackAppWorkload put back; their rollout does not fail with AppRolloutErr.
 	restored     map[string]bool
 	AppAvailable map[string]int32 // keyed "namespace/name"
@@ -1225,6 +1226,35 @@ func (m *MockClient) AppliedLimits(_ context.Context, namespace string, app *app
 		return config.PlanLimits{}, false, nil
 	}
 	return workload.Limits, true, nil
+}
+
+// AppLimitsOf are the limits of the last workload applied for the app, read under the mock's lock.
+func (m *MockClient) AppLimitsOf(namespace, appName string) config.PlanLimits {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if workload := m.AppWorkloads[namespace+"/"+AppObjectName(appName)]; workload != nil {
+		return workload.Limits
+	}
+	return config.PlanLimits{}
+}
+
+// ApplyAppLimits records the in-place change and waits for the rollout it causes, as the real client does.
+func (m *MockClient) ApplyAppLimits(ctx context.Context, namespace string, app *apphost.App, limits config.PlanLimits, _ AppRouteOptions) error {
+	name := AppObjectName(app.Name)
+	m.mu.Lock()
+	m.Calls = append(m.Calls, "ApplyAppLimits:"+namespace+"/"+name)
+	if m.ApplyAppLimitsErr != nil {
+		err := m.ApplyAppLimitsErr
+		m.mu.Unlock()
+		return err
+	}
+	if workload := m.AppWorkloads[namespace+"/"+name]; workload != nil {
+		changed := *workload
+		changed.Limits = limits
+		m.AppWorkloads[namespace+"/"+name] = &changed
+	}
+	m.mu.Unlock()
+	return m.WaitForAppRollout(ctx, namespace, name, "", appLimitsRolloutTimeout)
 }
 
 func (m *MockClient) RuntimeClassPlacement(ctx context.Context, name string) (RuntimePlacement, error) {

@@ -61,6 +61,7 @@ rustfs/rustfs:1.0.1@sha256:1803faef57627e2d9c2e7d89d655d712ddded5389040054987163
 
 # Dockerfile base images
 alpine:3.24
+alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 denoland/deno:alpine-2.9.8
 golang:1.27.4-alpine
 nginx:1.29-alpine

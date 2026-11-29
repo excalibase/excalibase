@@ -93,8 +93,13 @@ type AppDeployService struct {
 	containerGate *trust.Gate
 	// limits holds an app to its plan's egress cap and WebSocket rule (EXC-899); nil limits nothing.
 	limits *freelimits.Resolver
-	// limitSweep is held while EnforceFreeLimits runs; a second sweep waits for the next change.
-	limitSweep sync.Mutex
+	// limitSweep is held while EnforceFreeLimits runs; a request made meanwhile makes it run again.
+	limitSweep  sync.Mutex
+	limitsDirty atomic.Bool
+	// rolloutsResumed: the rollout sweeper has looked at the deploys left unfinished once.
+	rolloutsResumed atomic.Bool
+	lastLimitSweep  time.Time
+	limitPause      time.Duration
 
 	mu     sync.Mutex
 	active map[string]*activeRollout // keyed by app id
@@ -120,6 +125,7 @@ func NewAppDeployService(
 		claimer:            newInProcessOperationClaimer(),
 		async:              func(f func()) { go f() },
 		active:             make(map[string]*activeRollout),
+		limitPause:         limitPause,
 	}
 }
 
@@ -677,7 +683,9 @@ func (s *AppDeployService) sweepIfLeader(ctx context.Context, leader LeaderCheck
 	}
 	if err := s.resumeRollouts(ctx, s.booted.CompareAndSwap(false, true)); err != nil {
 		log.Printf("app rollout sweep: %v", err)
+		return
 	}
+	s.rolloutsResumed.Store(true)
 }
 
 func (s *AppDeployService) cancelActive(appID string) {

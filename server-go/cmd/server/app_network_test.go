@@ -17,9 +17,9 @@ func TestAppNetworkHandlerIsNotMountedWithoutItsStore(t *testing.T) {
 
 type recordedSweeps struct{ done chan string }
 
-func (r recordedSweeps) EnforceDiskCaps(context.Context)      { r.done <- "disk caps" }
-func (r recordedSweeps) SyncAllProjectQuotas(context.Context) { r.done <- "quotas" }
-func (r recordedSweeps) EnforceFreeLimits(context.Context)    { r.done <- "plan limits" }
+func (r recordedSweeps) EnforceDiskCaps(context.Context)        { r.done <- "disk caps" }
+func (r recordedSweeps) SyncAllProjectQuotas(context.Context)   { r.done <- "quotas" }
+func (r recordedSweeps) RequestFreeLimitsSweep(context.Context) { r.done <- "plan limits" }
 
 // A plan edit or an org plan change re-sizes every project's quota (EXC-524).
 func TestOnPlanChangeResizesQuotasAndDiskCaps(t *testing.T) {
