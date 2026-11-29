@@ -492,17 +492,30 @@ func TestPasswordsWithHostileBytesSignInThroughTheirVerifier(t *testing.T) {
 		role := "hostile_" + string(rune('a'+i))
 		pg.psql(t, "CREATE ROLE "+role+" LOGIN")
 		pg.psql(t, BuildProjectRoleResetSQL(mustRoleVerifiers(t, []RolePassword{{Role: role, Password: password}})))
-		// Not loopback: the image trusts that, and this must go through SCRAM.
-		code, _, err := pg.container.Exec(context.Background(),
-			[]string{"sh", "-c", `psql -h "$(hostname -i)" -U ` + role + ` -d app -tAc "SELECT 1"`},
-			tcexec.WithEnv([]string{"PGPASSWORD=" + password}))
-		if err != nil || code != 0 {
-			t.Errorf("password %d cannot sign in through libpq: exit %d, %v", i, code, err)
+		if code, out := pg.signIn(t, role, password); code != 0 || strings.TrimSpace(out) != "1" {
+			t.Errorf("password %d cannot sign in through libpq: exit %d, %q", i, code, out)
 		}
-		if code, _, err := pg.container.Exec(context.Background(),
-			[]string{"sh", "-c", `psql -h "$(hostname -i)" -U ` + role + ` -d app -tAc "SELECT 1"`},
-			tcexec.WithEnv([]string{"PGPASSWORD=wrong"})); err != nil || code == 0 {
-			t.Errorf("role %d signed in with the wrong password, so this login proves nothing", i)
+		if code, out := pg.signIn(t, role, "wrong"); code == 0 || !strings.Contains(out, "password authentication failed") {
+			t.Errorf("role %d: the wrong password got exit %d, %q; it must be refused, or this login proves nothing", i, code, out)
 		}
 	}
+}
+
+// signIn logs in as role through the container's own address, not loopback
+// (the image trusts that), so it goes through SCRAM. Output is read through
+// Multiplexed: an Exec whose output is not drained can report exit 0 before
+// the command has finished, which turned a refused login into a "success".
+func (p *rolePostgres) signIn(t *testing.T, role, password string) (int, string) {
+	t.Helper()
+	code, out, err := p.container.Exec(context.Background(),
+		[]string{"sh", "-c", `psql -h "$(hostname -i)" -U ` + role + ` -d app -tAc "SELECT 1" 2>&1`},
+		tcexec.WithEnv([]string{"PGPASSWORD=" + password}), tcexec.Multiplexed())
+	if err != nil {
+		t.Fatalf("exec psql as %s: %v", role, err)
+	}
+	body, err := io.ReadAll(out)
+	if err != nil {
+		t.Fatalf("read psql output as %s: %v", role, err)
+	}
+	return code, string(body)
 }
