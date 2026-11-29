@@ -218,6 +218,11 @@ func startExternalLab(t *testing.T, env string) *documentDBLab {
 
 // kubectlOutput runs kubectl inside the lab's k3s container, or against its
 // external cluster.
+// kubectlAppliedSomething: a client-side kubectl apply reports each object as created, configured or unchanged.
+func kubectlAppliedSomething(out string) bool {
+	return strings.Contains(out, " created") || strings.Contains(out, " configured") || strings.Contains(out, " unchanged")
+}
+
 func (lab *documentDBLab) kubectlOutput(args ...string) (string, error) {
 	if lab.container == nil {
 		out, err := exec.CommandContext(lab.ctx, "kubectl", append([]string{"--kubeconfig", lab.kubeconfig}, args...)...).CombinedOutput()
@@ -262,7 +267,7 @@ func (lab *documentDBLab) installOperators(t *testing.T) {
 	}
 	eventuallyLive(t, "injector applied once the cert-manager webhook answers", 3*time.Minute, func() bool {
 		code, out, err := containerexec.Run(lab.ctx, lab.container, []string{"kubectl", "apply", "-f", "/tmp/injector.yaml"})
-		return err == nil && code == 0 && out != ""
+		return err == nil && code == 0 && kubectlAppliedSomething(out)
 	})
 	lab.kubectl(t, "wait", "--for=condition=available", "--timeout=300s", "deployment/documentdb-sidecar-injector", "-n", "cnpg-system")
 	// The operator lists plugins once at start-up (see the chart's note).

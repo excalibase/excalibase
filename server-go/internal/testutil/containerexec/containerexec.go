@@ -1,8 +1,12 @@
 // Package containerexec runs commands in a testcontainers container and reads
-// their output. A bare container.Exec whose output is not drained can report
-// exit code 0 before the command has finished, so a login that was refused, or
-// a command that failed, looked like a success (EXC-906). Every Exec in a test
-// goes through here instead.
+// their output (EXC-906). A bare container.Exec can report exit code 0 before
+// the command has finished, so a login that was refused, or a command that
+// failed, looked like a success. What makes the exit code final is
+// tcexec.Multiplexed, which waits for the command's output stream to end; Run
+// applies it and reads the output, so a test can also assert on what was said.
+// Some tests call Exec directly with tcexec.Multiplexed and read the output
+// themselves (role_sql, reader_role, role_reconcile, gvisor); they are safe.
+// A bare Exec that is neither is not.
 package containerexec
 
 import (

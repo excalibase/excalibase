@@ -117,12 +117,9 @@ func requireScramForUser(ctx context.Context, t *testing.T, container testcontai
 	}
 }
 
-// lastNonEmptyLine returns the final meaningful line of psql output.
-//
-// Docker's exec stream is frame-multiplexed, so every chunk carries an
-// eight-byte header that lands in the middle of the text. Anything that is to
-// be used as a path has to have those bytes taken out first, or the value
-// looks right in a log and is not a path at all.
+// lastNonEmptyLine returns the final meaningful line of psql output. The output
+// comes through containerexec.Run, which has already removed Docker's stream
+// frames; non-printable bytes are still dropped so the value is safe as a path.
 func lastNonEmptyLine(out string) string {
 	printable := strings.Map(func(r rune) rune {
 		if r == '\n' || (r >= 0x20 && r < 0x7f) {
