@@ -30,6 +30,16 @@ type fakeEngine struct {
 	images     map[string]string            // container -> its image
 }
 
+// inspectBody is what the engine answers to a container inspect.
+func (f *fakeEngine) inspectBody(ref string, labels map[string]string) map[string]any {
+	attached := map[string]any{}
+	for _, name := range f.networks[ref] {
+		attached[name] = map[string]any{}
+	}
+	return map[string]any{"Id": ref, "Config": map[string]any{"Labels": labels, "Image": f.images[ref]},
+		"NetworkSettings": map[string]any{"Networks": attached}}
+}
+
 func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.forwarded = append(f.forwarded, r.Method+" "+r.URL.Path)
@@ -49,12 +59,7 @@ func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, `{"message":"No such container"}`, http.StatusNotFound)
 			return
 		}
-		attached := map[string]any{}
-		for _, name := range f.networks[ref] {
-			attached[name] = map[string]any{}
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"Id": ref, "Config": map[string]any{"Labels": labels, "Image": f.images[ref]},
-			"NetworkSettings": map[string]any{"Networks": attached}})
+		_ = json.NewEncoder(w).Encode(f.inspectBody(ref, labels))
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/volumes/"):
 		name := strings.TrimPrefix(path, "/volumes/")
 		labels, ok := f.volumes[name]
