@@ -582,7 +582,9 @@ func TestWatch_AnOwnerFencedMidSwitchNeverMarksTheDeployFailed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, func() bool { return deploys.holder(deploy.ID) == "" && deploys.lastClaimSucceededAt().Before(time.Now().Add(-time.Millisecond)) })
+	waitFor(t, func() bool {
+		return deploys.holder(deploy.ID) == "" && deploys.lastClaimSucceededAt().Before(time.Now().Add(-time.Millisecond))
+	})
 	time.Sleep(50 * time.Millisecond)
 	if got := deploys.getByID(deploy.ID); got.Status == apphost.DeployStatusFailed {
 		t.Fatalf("the fenced owner marked the deploy failed: %q", got.FailureReason)
