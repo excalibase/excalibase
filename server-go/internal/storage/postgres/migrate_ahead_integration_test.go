@@ -63,7 +63,7 @@ func TestNewRefusesBelowTheCompatibilityFloor(t *testing.T) {
 	if _, err := store.db.Exec(`UPDATE schema_migrations SET version = $1`, ahead); err != nil {
 		t.Fatal(err)
 	}
-	// The floor table comes with migration 128 on main; this release has none.
+	// The floor table comes with migration 129 on main; this release has none.
 	if _, err := store.db.Exec(`CREATE TABLE schema_compat (id boolean PRIMARY KEY DEFAULT true CHECK (id), min_binary_migration integer NOT NULL DEFAULT 0)`); err != nil {
 		t.Fatal(err)
 	}
