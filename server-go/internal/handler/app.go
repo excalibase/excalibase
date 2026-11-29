@@ -218,6 +218,10 @@ type appCreateRequest struct {
 	Internal bool `json:"internal"`
 	// Args replace the image's CMD (EXC-526); optional.
 	Args []string `json:"args"`
+	// PreDeployCommand runs once in a one-off container before a deploy switches (EXC-907); optional.
+	PreDeployCommand        []string `json:"preDeployCommand"`
+	PreDeployTimeoutSeconds int      `json:"preDeployTimeoutSeconds"`
+	DeployTimeoutSeconds    int      `json:"deployTimeoutSeconds"`
 }
 
 // appUpdateRequest is the partial-update body. Every field is a pointer so an
@@ -236,6 +240,10 @@ type appUpdateRequest struct {
 	InternalPorts *[]apphost.InternalPort `json:"internalPorts"`
 	Internal      *bool                   `json:"internal"`
 	Args          *[]string               `json:"args"`
+	// The pre-deploy command and how long a deploy may take (EXC-907); zero is the default.
+	PreDeployCommand        *[]string `json:"preDeployCommand"`
+	PreDeployTimeoutSeconds *int      `json:"preDeployTimeoutSeconds"`
+	DeployTimeoutSeconds    *int      `json:"deployTimeoutSeconds"`
 	// AutoDeploy lets the image watcher deploy the tag when it moves (EXC-542).
 	AutoDeploy *bool `json:"autoDeploy"`
 }
@@ -316,10 +324,14 @@ func (h *AppHandler) Create(w http.ResponseWriter, r *http.Request) {
 		InternalPorts:   emptyAsNil(req.InternalPorts),
 		HealthCheckPath: req.HealthCheckPath,
 		Args:            emptyArgsAsNil(req.Args),
-		Replicas:        *req.Replicas,
-		Disk:            callerDisk(req.Disk, 0),
-		Tier:            tier,
-		Status:          apphost.StatusFor(*req.Replicas),
+
+		PreDeployCommand:        emptyArgsAsNil(req.PreDeployCommand),
+		PreDeployTimeoutSeconds: req.PreDeployTimeoutSeconds,
+		DeployTimeoutSeconds:    req.DeployTimeoutSeconds,
+		Replicas:                *req.Replicas,
+		Disk:                    callerDisk(req.Disk, 0),
+		Tier:                    tier,
+		Status:                  apphost.StatusFor(*req.Replicas),
 	}
 	if err := app.Validate(); err != nil {
 		httpError(w, err.Error(), http.StatusBadRequest)
@@ -489,12 +501,26 @@ func applyAppUpdate(app *apphost.App, req appUpdateRequest) {
 	if req.Args != nil {
 		app.Args = emptyArgsAsNil(*req.Args)
 	}
+	applyDeployPolicyUpdate(app, req)
 	if req.Disk != nil {
 		generation := 0
 		if app.Disk != nil {
 			generation = app.Disk.Generation
 		}
 		app.Disk = callerDisk(req.Disk, generation)
+	}
+}
+
+// applyDeployPolicyUpdate copies the pre-deploy command and the two time limits, when sent.
+func applyDeployPolicyUpdate(app *apphost.App, req appUpdateRequest) {
+	if req.PreDeployCommand != nil {
+		app.PreDeployCommand = emptyArgsAsNil(*req.PreDeployCommand)
+	}
+	if req.PreDeployTimeoutSeconds != nil {
+		app.PreDeployTimeoutSeconds = *req.PreDeployTimeoutSeconds
+	}
+	if req.DeployTimeoutSeconds != nil {
+		app.DeployTimeoutSeconds = *req.DeployTimeoutSeconds
 	}
 }
 

@@ -75,7 +75,7 @@ func resizeEntry(app *apphost.App, latest *apphost.Deploy, size resumeSize, acto
 	cfg := base.Config
 	cfg.Tier, cfg.Replicas = size.tier, size.replicas
 	spec := base.Spec
-	spec.Replicas, spec.AppName = size.replicas, app.Name
+	spec.Replicas, spec.AppName, spec.Report = size.replicas, app.Name, nil
 	spec.Resources = apphost.DeployResources{
 		CPURequest: size.pod.CPURequest, CPULimit: size.pod.CPULimit,
 		MemoryRequest: size.pod.MemoryRequest, MemoryLimit: size.pod.MemoryLimit,

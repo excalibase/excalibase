@@ -14,21 +14,23 @@ import (
 // Every container, network and volume the runtime makes carries these labels;
 // the engine proxy acts only on what carries labelManaged.
 const (
-	labelManaged       = "excalibase.managed"
-	labelComponent     = "excalibase.component"
-	labelProject       = "excalibase.project"
-	labelApp           = "excalibase.app"
-	labelAppName       = "excalibase.app-name"
-	labelDeploy        = "excalibase.deploy"
-	labelReplica       = "excalibase.replica"
-	labelTier          = "excalibase.tier"
-	labelCPURequest    = "excalibase.cpu-request-milli"
-	labelMemoryRequest = "excalibase.memory-request-bytes"
-	labelPort          = "excalibase.port"
-	labelProbe         = "excalibase.probe"
-	labelDisk          = "excalibase.disk"
-	labelDiskMount     = "excalibase.disk-mount"
-	labelGeneration    = "excalibase.disk-generation"
+	labelManaged   = "excalibase.managed"
+	labelComponent = "excalibase.component"
+	labelProject   = "excalibase.project"
+	labelApp       = "excalibase.app"
+	labelAppName   = "excalibase.app-name"
+	labelDeploy    = "excalibase.deploy"
+	// labelPreDeployLimit is how many seconds a one-off pre-deploy container may run.
+	labelPreDeployLimit = "excalibase.predeploy-limit-seconds"
+	labelReplica        = "excalibase.replica"
+	labelTier           = "excalibase.tier"
+	labelCPURequest     = "excalibase.cpu-request-milli"
+	labelMemoryRequest  = "excalibase.memory-request-bytes"
+	labelPort           = "excalibase.port"
+	labelProbe          = "excalibase.probe"
+	labelDisk           = "excalibase.disk"
+	labelDiskMount      = "excalibase.disk-mount"
+	labelGeneration     = "excalibase.disk-generation"
 	// labelUserns is the app's user range "base:size"; absent on what runs in the shared one.
 	labelUserns = "excalibase.userns"
 

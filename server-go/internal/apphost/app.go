@@ -273,6 +273,15 @@ type App struct {
 	HealthCheckPath string `json:"healthCheckPath,omitempty"`
 	// Args replace the image's CMD; $(NAME) names one of the app's variables (EXC-526).
 	Args []string `json:"args,omitempty"`
+	// PreDeployCommand runs once in a one-off container of the new image, with the app's
+	// variables, before any traffic moves; a failure stops the deploy. Like Args it replaces
+	// the image's CMD (EXC-907).
+	PreDeployCommand []string `json:"preDeployCommand,omitempty"`
+	// PreDeployTimeoutSeconds limits that command; zero is DefaultPreDeployTimeout.
+	PreDeployTimeoutSeconds int `json:"preDeployTimeoutSeconds,omitempty"`
+	// DeployTimeoutSeconds is how long a deploy waits to become healthy before it is
+	// marked failed and the previous one kept; zero is the platform's default.
+	DeployTimeoutSeconds int `json:"deployTimeoutSeconds,omitempty"`
 	// Replicas is 0-3; zero means intentionally stopped.
 	Replicas int `json:"replicas"`
 	// Disk is the app's one persistent volume, when it has one (EXC-523).
@@ -467,6 +476,9 @@ func (a *App) Validate() error {
 		return err
 	}
 	if err := validateArgs(a.Args); err != nil {
+		return err
+	}
+	if err := validateDeployPolicy(a); err != nil {
 		return err
 	}
 	if err := a.validateReplicas(); err != nil {

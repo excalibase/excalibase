@@ -145,6 +145,9 @@ func unreachableReason(err error) string {
 type deployState struct {
 	Status        string `json:"status"`
 	FailureReason string `json:"failureReason"`
+	Spec          struct {
+		Report *apphost.DeployReport `json:"report"`
+	} `json:"spec"`
 }
 
 func readDeployState(deploy json.RawMessage) deployState {
@@ -170,6 +173,7 @@ func describeDeploy(ctx context.Context, c *call, path string, app appView, depl
 		if ciliumMissing(state.FailureReason) {
 			out["failureHint"] = ciliumMissingMessage
 		}
+		describeFailureReport(state.Spec.Report, out)
 	case state.Status == apphost.DeployStatusSucceeded:
 		addCertificate(ctx, c, path, app, deploy, out)
 		describeSucceeded(ctx, c.settings, app, out)
@@ -198,4 +202,25 @@ func describeSucceeded(ctx context.Context, settings Settings, app appView, out 
 		out["state"] = stateNotAnswered
 	}
 	out["urlProbe"] = probe
+}
+
+// describeFailureReport tells an agent where a deploy stopped, what the
+// pre-deploy command printed or the new copies logged, and what became of the previous deploy (EXC-907).
+func describeFailureReport(report *apphost.DeployReport, out map[string]any) {
+	if report == nil {
+		return
+	}
+	if report.Stage != "" {
+		out["failedStage"] = report.Stage
+	}
+	if report.PreDeploy != nil {
+		out["preDeploy"] = report.PreDeploy
+	}
+	if report.LogTail != "" {
+		out["logTail"] = report.LogTail
+	}
+	if report.Rollback != nil {
+		out["rollback"] = report.Rollback
+		out["failureHint"] = report.Rollback.Detail
+	}
 }

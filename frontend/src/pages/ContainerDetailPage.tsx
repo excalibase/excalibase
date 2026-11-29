@@ -21,6 +21,8 @@ import {
   plainFailureReason,
   restartSummary,
 } from '../components/containers/appCopy';
+import { DeployReportPanel } from '../components/containers/DeployReportPanel';
+import { DeployPolicyCard } from '../components/containers/DeployPolicyCard';
 import { DeployHistory } from '../components/containers/DeployHistory';
 import { AppDomains, HostCertificateBadge } from '../components/containers/AppDomains';
 import { useCustomDomainsEnabled, useFeatureEnabled } from '../hooks/useDeploymentMode';
@@ -47,6 +49,7 @@ const MASK = '••••••••';
 export function CurrentDeploy({ deploy }: { readonly deploy?: Deploy }) {
   if (!deploy) return null;
   const status = DEPLOY_STATUS[deploy.status];
+  const checking = deploy.status === 'pending' && deploy.spec?.report?.preDeploy?.status === 'running';
   return (
     <div
       className="bg-surface-card border border-border-primary rounded-lg p-4 mb-4"
@@ -58,7 +61,7 @@ export function CurrentDeploy({ deploy }: { readonly deploy?: Deploy }) {
           <span className="font-mono text-text-secondary">{deploy.image}</span>
         </p>
         <span data-testid="current-deploy-status">
-          <ToneBadge label={status.label} tone={status.tone} />
+          <ToneBadge label={checking ? 'Running pre-deploy command' : status.label} tone={status.tone} />
         </span>
       </div>
       {deploy.status === 'failed' && (
@@ -71,6 +74,7 @@ export function CurrentDeploy({ deploy }: { readonly deploy?: Deploy }) {
           )}
         </div>
       )}
+      <DeployReportPanel deploy={deploy} />
     </div>
   );
 }
@@ -265,6 +269,9 @@ function Detail({
           <h4 className="text-sm font-semibold text-text-primary">Variables</h4>
           <Variables env={app.env} />
         </section>
+      </div>
+      <div className="mb-6">
+        <DeployPolicyCard app={app} canEdit={canDevelop} />
       </div>
       {app.disk && (
         <div className="mb-6">

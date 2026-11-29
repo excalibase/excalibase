@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
@@ -37,6 +38,8 @@ type activeRollout struct {
 }
 
 type AppDeployService struct {
+	// booted is set by this process's first sweep as leader.
+	booted    atomic.Bool
 	apps      apphost.Store
 	deploys   apphost.DeployStore
 	runtime   AppRuntime
@@ -449,32 +452,44 @@ func (s *AppDeployService) apply(ctx context.Context, app *apphost.App, planned 
 		s.fail(ctx, deploy, err, namespace, name)
 		return deploy, nil, nil
 	}
-	if err := s.releaseDiskFromEarlierNames(ctx, namespace, target); err != nil {
+	commit := func(ctx context.Context) error {
+		return s.commitWorkload(ctx, app, target, workload, render, namespace)
+	}
+	if len(cfg.PreDeployCommand) > 0 && cfg.Replicas > 0 {
+		return s.startWithPreDeploy(ctx, deploy, target, render, commit, namespace, name)
+	}
+	if err := commit(ctx); err != nil {
 		s.fail(ctx, deploy, err, namespace, name)
 		return deploy, nil, nil
 	}
-	if err := s.runtime.CreateAppDisk(ctx, namespace, target, s.render.DiskStorageClass, s.diskJobs); err != nil {
-		s.fail(ctx, deploy, fmt.Errorf("create the app's disk: %w", err), namespace, name)
-		return deploy, nil, nil
-	}
-	if err := s.runtime.ApplyAppWorkload(ctx, namespace, workload); err != nil {
-		s.fail(ctx, deploy, fmt.Errorf("apply app workload: %w", err), namespace, name)
-		return deploy, nil, nil
-	}
-	if err := s.confirmPullAuth(ctx, app.ProjectID, namespace, render.PullAuth); err != nil {
-		s.fail(ctx, deploy, err, namespace, name)
-		return deploy, nil, nil
-	}
-	if s.domainSync != nil {
-		if err := s.domainSync(ctx, namespace, target); err != nil {
-			s.fail(ctx, deploy, fmt.Errorf("route the app's custom domains: %w", err), namespace, name)
-			return deploy, nil, nil
-		}
-	}
-	s.clearSuspension(app.ProjectID, app.ID)
 	s.setStatus(deploy, apphost.DeployStatusRolling, "", nil)
 	watched := *deploy
 	return deploy, func() { s.watch(ctx, watched, namespace, app.Name) }, nil
+}
+
+// commitWorkload is the step that switches: it makes the app's disk, applies the
+// workload and routes it. Nothing before it changes what the app serves.
+func (s *AppDeployService) commitWorkload(ctx context.Context, app, target *apphost.App, workload *k8s.AppWorkload,
+	render k8s.AppRenderOptions, namespace string) error {
+	if err := s.releaseDiskFromEarlierNames(ctx, namespace, target); err != nil {
+		return err
+	}
+	if err := s.runtime.CreateAppDisk(ctx, namespace, target, s.render.DiskStorageClass, s.diskJobs); err != nil {
+		return fmt.Errorf("create the app's disk: %w", err)
+	}
+	if err := s.runtime.ApplyAppWorkload(ctx, namespace, workload); err != nil {
+		return fmt.Errorf("apply app workload: %w", err)
+	}
+	if err := s.confirmPullAuth(ctx, app.ProjectID, namespace, render.PullAuth); err != nil {
+		return err
+	}
+	if s.domainSync != nil {
+		if err := s.domainSync(ctx, namespace, target); err != nil {
+			return fmt.Errorf("route the app's custom domains: %w", err)
+		}
+	}
+	s.clearSuspension(app.ProjectID, app.ID)
+	return nil
 }
 
 // releaseDiskFromEarlierNames stops what a renamed app still runs under an
@@ -493,6 +508,13 @@ func (s *AppDeployService) releaseDiskFromEarlierNames(ctx context.Context, name
 // watch waits out the rollout on its own copy of the deploy, so the one handed
 // back to the caller is never written while it is being encoded.
 func (s *AppDeployService) watch(ctx context.Context, deploy apphost.Deploy, namespace, appName string) {
+	s.watchAfter(ctx, deploy, namespace, appName, nil)
+}
+
+// watchAfter runs before, when given, inside the watch: a pre-deploy command and
+// the switch take as long as they take, so they cannot sit in the deploy request.
+// before answers false once it has ended the deploy itself.
+func (s *AppDeployService) watchAfter(ctx context.Context, deploy apphost.Deploy, namespace, appName string, before func(context.Context, *apphost.Deploy) bool) {
 	name := k8s.AppObjectName(appName)
 	rolloutCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	entry := &activeRollout{deployID: deploy.ID, revision: deploy.Revision, cancel: cancel}
@@ -500,16 +522,19 @@ func (s *AppDeployService) watch(ctx context.Context, deploy apphost.Deploy, nam
 	s.active[deploy.AppID] = entry
 	s.mu.Unlock()
 
-	timeout := s.timeout
+	timeout := deploy.Config.DeployTimeout(s.timeout)
 	s.async(func() {
 		defer cancel()
 		defer s.clearActive(deploy.AppID, entry)
+		if before != nil && !before(rolloutCtx, &deploy) {
+			return
+		}
 		err := s.runtime.WaitForAppRollout(rolloutCtx, namespace, name, deploy.ID, timeout)
 		if rolloutCtx.Err() != nil {
 			return // superseded; the store would refuse this write anyway
 		}
 		if err != nil {
-			s.fail(rolloutCtx, &deploy, err, namespace, name)
+			s.failRollout(rolloutCtx, &deploy, err, namespace, name)
 			return
 		}
 		s.finishRollout(rolloutCtx, &deploy, namespace, appName)
@@ -540,6 +565,7 @@ func (s *AppDeployService) finishRollout(ctx context.Context, deploy *apphost.De
 		s.fail(ctx, deploy, fmt.Errorf("remove what the app ran under an earlier name: %w", err), namespace, name)
 		return
 	}
+	s.clearStage(deploy)
 	s.finish(deploy, apphost.DeployStatusSucceeded, "",
 		apphost.StatusAfterDeploy(true, deploy.Config.Replicas, true))
 }
@@ -553,13 +579,19 @@ func isUnfinished(status string) bool {
 // watch runs a full timeout from here: how long the process was gone is not
 // the rollout's fault.
 func (s *AppDeployService) ResumeRollouts(ctx context.Context) error {
+	return s.resumeRollouts(ctx, false)
+}
+
+// resumeRollouts is ResumeRollouts; atBoot is the sweep this process makes first,
+// when anything left in a pre-deploy stage belongs to a process that is gone.
+func (s *AppDeployService) resumeRollouts(ctx context.Context, atBoot bool) error {
 	deploys, err := s.deploys.ListUnfinished()
 	if err != nil {
 		return fmt.Errorf("list unfinished deploys: %w", err)
 	}
 	for _, deploy := range deploys {
 		if s.claimResume(deploy) {
-			s.resume(ctx, deploy)
+			s.resume(ctx, deploy, atBoot)
 		}
 	}
 	return nil
@@ -584,7 +616,7 @@ func (s *AppDeployService) claimResume(deploy *apphost.Deploy) bool {
 	return true
 }
 
-func (s *AppDeployService) resume(ctx context.Context, deploy *apphost.Deploy) {
+func (s *AppDeployService) resume(ctx context.Context, deploy *apphost.Deploy, atBoot bool) {
 	app, err := s.apps.Get(deploy.ProjectID, deploy.AppID)
 	if err != nil {
 		log.Printf("resume deploy %s: look up app: %v", deploy.ID, err)
@@ -604,6 +636,9 @@ func (s *AppDeployService) resume(ctx context.Context, deploy *apphost.Deploy) {
 	}
 	if deploy.Spec.AppName == "" {
 		s.finish(deploy, apphost.DeployStatusFailed, "the deploy does not record the name its workload runs under", "")
+		return
+	}
+	if s.resumePreDeploy(ctx, deploy, namespace, atBoot) {
 		return
 	}
 	s.watch(ctx, *deploy, namespace, deploy.Spec.AppName)
@@ -638,7 +673,7 @@ func (s *AppDeployService) sweepIfLeader(ctx context.Context, leader LeaderCheck
 	if !leading {
 		return
 	}
-	if err := s.ResumeRollouts(ctx); err != nil {
+	if err := s.resumeRollouts(ctx, s.booted.CompareAndSwap(false, true)); err != nil {
 		log.Printf("app rollout sweep: %v", err)
 	}
 }

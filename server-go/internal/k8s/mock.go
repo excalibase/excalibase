@@ -168,10 +168,24 @@ type MockClient struct {
 	DomainOptions       map[string]AppDomainOptions
 	RestoreRouteErr     error
 	ApplyAppWorkloadErr error
+	// ApplyAppWorkloadFunc sees each apply, before it is stored; it must not call the mock.
+	ApplyAppWorkloadFunc func(ctx context.Context, namespace string, workload *AppWorkload) error
 
-	AppRolloutFunc  func(ctx context.Context, namespace, name, deployID string, timeout time.Duration) error
-	AppRolloutErr   map[string]error // keyed "namespace/name"
-	AppAvailable    map[string]int32 // keyed "namespace/name"
+	AppRolloutFunc func(ctx context.Context, namespace, name, deployID string, timeout time.Duration) error
+	AppRolloutErr  map[string]error // keyed "namespace/name"
+	// restored holds the ids of deploys RollBackAppWorkload put back; their rollout does not fail with AppRolloutErr.
+	restored     map[string]bool
+	AppAvailable map[string]int32 // keyed "namespace/name"
+	// PreDeployResult, PreDeployErr and PreDeployFunc decide what RunPreDeploy answers; PreDeployRuns are the workloads it was given.
+	PreDeployResult PreDeployResult
+	PreDeployErr    error
+	PreDeployFunc   func(ctx context.Context, namespace string, workload *AppWorkload, timeout time.Duration) (PreDeployResult, error)
+	PreDeployRuns   []*AppWorkload
+	// LogTail is what DeployLogTail reads; RollBacks are the workloads RollBackAppWorkload restored (nil: none).
+	LogTail         string
+	LogTailErr      error
+	RollBackErr     error
+	RollBacks       []*AppWorkload
 	AppAvailableErr error
 
 	// Lifecycle, keyed "namespace/appID".
@@ -276,6 +290,7 @@ func NewMockClient() *MockClient {
 
 		AppWorkloads:  make(map[string]*AppWorkload),
 		AppRolloutErr: make(map[string]error),
+		restored:      map[string]bool{},
 		AppAvailable:  make(map[string]int32),
 		AppPaused:     make(map[string]bool),
 		AppSuspended:  make(map[string]string),
@@ -915,6 +930,11 @@ func (m *MockClient) ApplyAppWorkload(ctx context.Context, namespace string, wor
 		name = workload.Deployment.Name
 	}
 	m.Calls = append(m.Calls, "ApplyAppWorkload:"+namespace+"/"+name)
+	if m.ApplyAppWorkloadFunc != nil {
+		if err := m.ApplyAppWorkloadFunc(ctx, namespace, workload); err != nil {
+			return err
+		}
+	}
 	if m.ApplyAppWorkloadErr != nil {
 		return m.ApplyAppWorkloadErr
 	}
@@ -927,11 +947,50 @@ func (m *MockClient) WaitForAppRollout(ctx context.Context, namespace, name, dep
 	m.Calls = append(m.Calls, "WaitForAppRollout:"+namespace+"/"+name)
 	fn := m.AppRolloutFunc
 	err := m.AppRolloutErr[namespace+"/"+name]
+	if m.restored[deployID] {
+		err = nil // the failure a test sets is the new deploy's, not the one put back
+	}
 	m.mu.Unlock()
 	if fn != nil {
 		return fn(ctx, namespace, name, deployID, timeout)
 	}
 	return err
+}
+
+// RunPreDeploy answers with PreDeployFunc when set, else with PreDeployResult.
+func (m *MockClient) RunPreDeploy(ctx context.Context, namespace string, workload *AppWorkload, timeout time.Duration) (PreDeployResult, error) {
+	m.mu.Lock()
+	m.Calls = append(m.Calls, "RunPreDeploy:"+namespace)
+	m.PreDeployRuns = append(m.PreDeployRuns, workload)
+	fn, result, err := m.PreDeployFunc, m.PreDeployResult, m.PreDeployErr
+	m.mu.Unlock()
+	if fn != nil {
+		return fn(ctx, namespace, workload, timeout)
+	}
+	return result, err
+}
+
+func (m *MockClient) DeployLogTail(ctx context.Context, namespace, appID, name, deployID string, lines int) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Calls = append(m.Calls, "DeployLogTail:"+namespace+"/"+name)
+	return m.LogTail, m.LogTailErr
+}
+
+// RollBackAppWorkload records the rollback and, like the real one, leaves the restored workload applied.
+func (m *MockClient) RollBackAppWorkload(ctx context.Context, namespace, failedDeployID string, restore *AppWorkload) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Calls = append(m.Calls, "RollBackAppWorkload:"+namespace+"/"+failedDeployID)
+	m.RollBacks = append(m.RollBacks, restore)
+	if m.RollBackErr != nil {
+		return m.RollBackErr
+	}
+	if restore != nil && restore.Deployment != nil {
+		m.AppWorkloads[namespace+"/"+restore.Deployment.Name] = restore
+		m.restored[restore.Deployment.Annotations["excalibase.io/app-deploy"]] = true
+	}
+	return nil
 }
 
 func (m *MockClient) AppAvailableReplicas(ctx context.Context, namespace, name string) (int32, error) {

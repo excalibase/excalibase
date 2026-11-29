@@ -122,8 +122,12 @@ type fakeEngine struct {
 	probeOK func(c *fakeContainer) bool
 	// toolOutput is what a tool container prints for its command.
 	toolOutput func(cmd []string) (string, int)
-	execs      map[string]string
-	calls      []string
+	// waitHang makes a wait for a container's exit never answer, as a command that never ends.
+	waitHang bool
+	// onCreate sees each container as it is created.
+	onCreate func(*fakeContainer)
+	execs    map[string]string
+	calls    []string
 	// created keeps every container ever created, including the ones since removed.
 	created []*fakeContainer
 }
@@ -256,6 +260,9 @@ func (f *fakeEngine) ContainerCreate(_ context.Context, config *container.Config
 	}
 	f.containers[id] = c
 	f.created = append(f.created, c)
+	if f.onCreate != nil {
+		f.onCreate(c)
+	}
 	f.record("create %s", name)
 	return container.CreateResponse{ID: id}, nil
 }
@@ -391,6 +398,9 @@ func (f *fakeEngine) ContainerWait(_ context.Context, id string, _ container.Wai
 	c, err := f.find(id)
 	if err != nil {
 		errs <- err
+		return results, errs
+	}
+	if f.waitHang {
 		return results, errs
 	}
 	output, code := "", 0
