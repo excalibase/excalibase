@@ -199,6 +199,24 @@ func (e *Enforcer) pauseAboveAllowance(ctx context.Context, org OrgState, now ti
 	return errors.Join(failures...)
 }
 
+// WouldPause lists the services a pass would pause for these holdings, newest first: the
+// same order and the same stop as the pass, without touching anything. A mail that warns of
+// a pause names exactly these.
+func WouldPause(held Holdings, cpuAllowed, memoryAllowed int64) []Service {
+	candidates := slices.Clone(held.Pausable)
+	slices.SortFunc(candidates, newestFirst)
+	var picked []Service
+	for _, service := range candidates {
+		if held.CPUMilli <= cpuAllowed && held.MemoryBytes <= memoryAllowed {
+			break
+		}
+		picked = append(picked, service)
+		held.CPUMilli -= service.CPUMilli
+		held.MemoryBytes -= service.MemoryBytes
+	}
+	return picked
+}
+
 var (
 	// errWaiting: the service failed to pause and is waiting out its backoff. The org's
 	// pass stops: pausing older services in its place would turn our failure into an outage.

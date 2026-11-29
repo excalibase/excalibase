@@ -691,3 +691,20 @@ func TestAnOwnerSuspendedAfterThePassBeganHasNothingMorePaused(t *testing.T) {
 		t.Fatalf("the suspension already stopped them: %v", *r.events)
 	}
 }
+
+func TestWouldPauseNamesNewestFirstUntilTheOrgFitsItsAllowance(t *testing.T) {
+	held := holding(3000, 3072,
+		service(KindApp, "old", 1000, 1024, 3*time.Hour),
+		service(KindApp, "mid", 1000, 1024, 2*time.Hour),
+		service(KindDatabase, "new", 1000, 1024, time.Hour))
+	var ids []string
+	for _, picked := range WouldPause(held, 1000, 1024*mib) {
+		ids = append(ids, picked.ServiceID)
+	}
+	if strings.Join(ids, ",") != "new,mid" {
+		t.Fatalf("want new,mid, got %v", ids)
+	}
+	if got := WouldPause(holding(900, 512, service(KindApp, "a", 900, 512, time.Hour)), 1000, 1024*mib); len(got) != 0 {
+		t.Fatalf("an org inside its allowance pauses nothing, got %v", got)
+	}
+}

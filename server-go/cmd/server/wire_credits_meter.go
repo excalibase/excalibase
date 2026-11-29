@@ -121,7 +121,7 @@ func startCreditMeter(cfg config.AppConfig, sqlStore storage.PlatformStore, svc 
 	if err := pg.MarkMeteringEnabled(context.Background()); err != nil {
 		log.Fatalf("credit meter: record when metering began: %v", err)
 	}
-	meter := creditmeter.NewMeter(pg, svc, creditPrices(cfg))
+	meter := creditmeter.NewMeter(pg, svc, creditPrices(cfg)).WithBillingStart(creditBillingStart(cfg))
 	sampler := creditmeter.NewSampler(pg)
 	lock := standingLock(sqlStore, creditMeterLockID)
 	runner := creditmeter.NewRunner(service.NewLeadership(lock), sampler.Pass, func(ctx context.Context) error {

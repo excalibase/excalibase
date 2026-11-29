@@ -54,7 +54,7 @@ interface ConfigResponse {
   siteGitBuilds?: boolean;
   features?: Partial<Record<Feature, boolean>>;
   // The credit terms a sign-up can accept; present only while credits are on (EXC-866).
-  credits?: { termsVersion: string; termsUrl?: string };
+  credits?: { termsVersion: string; termsUrl?: string; billingStartsAt?: string };
   // The public API base the SDK, REST and GraphQL calls go to.
   apiUrl?: string;
   // Where the operator console is also served (EXC-757); absent when it is not.
@@ -124,6 +124,12 @@ export function useCustomDomainsEnabled(): boolean {
 export function useCreditTerms(): { termsVersion: string; termsUrl?: string } | undefined {
   const { data } = useStudioConfig();
   return data?.credits;
+}
+
+// The date usage billing begins and the terms to read, while the server announces one (CREDITS_BILLING_STARTS_AT).
+export function useBillingStart(): { startsAt: string | undefined; termsUrl: string | undefined } {
+  const { data } = useStudioConfig();
+  return { startsAt: data?.credits?.billingStartsAt || undefined, termsUrl: data?.credits?.termsUrl || undefined };
 }
 
 // Undefined until the server answers or when it names no address.

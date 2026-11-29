@@ -50,10 +50,19 @@ type Meter struct {
 	store  Store
 	ledger Ledger
 	prices Prices
+	// billingStart is when billing begins; zero means no floor. No hour that starts before it is billed.
+	billingStart time.Time
 }
 
 func NewMeter(store Store, ledger Ledger, prices Prices) *Meter {
 	return &Meter{store: store, ledger: ledger, prices: prices}
+}
+
+// WithBillingStart makes the meter bill nothing for an hour that starts before at, so even with
+// metering on nothing is drawn before the announced date. The watermark still passes those hours.
+func (m *Meter) WithBillingStart(at time.Time) *Meter {
+	m.billingStart = at.UTC()
+	return m
 }
 
 // Run bills every hour that has settled since each org's watermark. A failure
@@ -86,8 +95,10 @@ func (m *Meter) meterOrg(ctx context.Context, org MeterOrg, enabledAt, now time.
 		return err
 	}
 	for billed := 0; billed < maxHoursPerPass && !hour.Add(time.Hour+settle).After(now); billed++ {
-		if err := m.billHour(ctx, org.OrgID, hour); err != nil {
-			return err
+		if !hour.Before(m.billingStart) {
+			if err := m.billHour(ctx, org.OrgID, hour); err != nil {
+				return err
+			}
 		}
 		// The watermark moves past hours that bill nothing too, so credit added
 		// later never pays for them and a lot's expiry is never held back.
@@ -115,7 +126,7 @@ func (m *Meter) firstUnbilledHour(ctx context.Context, org MeterOrg, enabledAt t
 		return time.Time{}, false, nil
 	}
 	latest := org.Since
-	for _, at := range []time.Time{enabledAt, *org.FirstSample} {
+	for _, at := range []time.Time{enabledAt, *org.FirstSample, m.billingStart} {
 		if at.After(latest) {
 			latest = at
 		}
