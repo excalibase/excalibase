@@ -1,0 +1,115 @@
+package projectdb
+
+import (
+	"context"
+	"database/sql/driver"
+	"errors"
+	"sync/atomic"
+	"testing"
+
+	"github.com/lib/pq"
+)
+
+type stubConnector struct {
+	err   error
+	calls atomic.Int32
+}
+
+func (s *stubConnector) Connect(context.Context) (driver.Conn, error) {
+	s.calls.Add(1)
+	if s.err != nil {
+		return nil, s.err
+	}
+	return nil, nil
+}
+
+func (s *stubConnector) Driver() driver.Driver { return &pq.Driver{} }
+
+var errBadPassword = &pq.Error{Code: "28P01", Message: "password authentication failed"}
+
+// builder returns the stub for each dsn it is asked to open.
+func builder(byDSN map[string]*stubConnector) func(string) (driver.Connector, error) {
+	return func(dsn string) (driver.Connector, error) {
+		conn, ok := byDSN[dsn]
+		if !ok {
+			return nil, errors.New("unexpected dsn")
+		}
+		return conn, nil
+	}
+}
+
+// Another replica rotated the credential: the pool's own connector still holds
+// the old one, so a login refused for it must be retried once with what the
+// vault holds now, and every later login must use the fresh one.
+func TestReauthConnector_ARefusedLoginIsRetriedOnceWithFreshCredentials(t *testing.T) {
+	old := &stubConnector{err: errBadPassword}
+	fresh := &stubConnector{}
+	reads := 0
+	connector := &reauthConnector{
+		inner: old, dsn: "old",
+		build:  builder(map[string]*stubConnector{"new": fresh}),
+		reread: func() (string, error) { reads++; return "new", nil },
+	}
+
+	if _, err := connector.Connect(context.Background()); err != nil {
+		t.Fatalf("connect with rotated credentials: %v", err)
+	}
+	if _, err := connector.Connect(context.Background()); err != nil {
+		t.Fatalf("second connect: %v", err)
+	}
+	if old.calls.Load() != 1 || fresh.calls.Load() != 2 || reads != 1 {
+		t.Fatalf("old=%d fresh=%d reads=%d, want the old credential tried once and the fresh one kept", old.calls.Load(), fresh.calls.Load(), reads)
+	}
+}
+
+func TestReauthConnector_NeverRetriesWhatIsNotAnAuthFailure(t *testing.T) {
+	down := &stubConnector{err: errors.New("connection refused")}
+	connector := &reauthConnector{
+		inner: down, dsn: "old",
+		build:  builder(nil),
+		reread: func() (string, error) { t.Fatal("re-read the vault for a network error"); return "", nil },
+	}
+	if _, err := connector.Connect(context.Background()); err == nil {
+		t.Fatal("a network error was swallowed")
+	}
+}
+
+func TestReauthConnector_UnchangedCredentialsFailWithTheOriginalError(t *testing.T) {
+	old := &stubConnector{err: errBadPassword}
+	again := &stubConnector{}
+	connector := &reauthConnector{
+		inner: old, dsn: "same",
+		build:  builder(map[string]*stubConnector{"same": again}),
+		reread: func() (string, error) { return "same", nil },
+	}
+	_, err := connector.Connect(context.Background())
+	if !errors.Is(err, errBadPassword) || old.calls.Load() != 1 || again.calls.Load() != 0 {
+		t.Fatalf("err=%v calls=%d/%d, want one try and the original refusal", err, old.calls.Load(), again.calls.Load())
+	}
+}
+
+func TestReauthConnector_FreshCredentialsRefusedToo_RetriesOnlyOnce(t *testing.T) {
+	old := &stubConnector{err: errBadPassword}
+	fresh := &stubConnector{err: errBadPassword}
+	connector := &reauthConnector{
+		inner: old, dsn: "old",
+		build:  builder(map[string]*stubConnector{"new": fresh}),
+		reread: func() (string, error) { return "new", nil },
+	}
+	if _, err := connector.Connect(context.Background()); !isAuthFailure(err) {
+		t.Fatalf("err=%v, want the refusal", err)
+	}
+	if fresh.calls.Load() != 1 {
+		t.Fatalf("fresh tried %d times, want once", fresh.calls.Load())
+	}
+}
+
+func TestReauthConnector_AVaultReadFailureReturnsTheRefusal(t *testing.T) {
+	connector := &reauthConnector{
+		inner: &stubConnector{err: errBadPassword}, dsn: "old", build: builder(nil),
+		reread: func() (string, error) { return "", errors.New("vault sealed") },
+	}
+	if _, err := connector.Connect(context.Background()); !isAuthFailure(err) {
+		t.Fatalf("err=%v, want the original refusal", err)
+	}
+}
