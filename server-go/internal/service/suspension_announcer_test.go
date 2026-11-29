@@ -142,3 +142,44 @@ func TestDefaultAnnounceRetriesBackOffAndCoverTenMinutes(t *testing.T) {
 		}
 	}
 }
+
+// blockingBus fails the first publish, then holds every later one until its
+// context ends, as a bus that stopped answering does.
+type blockingBus struct {
+	mu       sync.Mutex
+	attempts int
+	inFlight chan struct{}
+}
+
+func (b *blockingBus) PublishConfirmed(ctx context.Context, _ domain.PolicyChangeEvent) error {
+	b.mu.Lock()
+	b.attempts++
+	first := b.attempts == 1
+	b.mu.Unlock()
+	if first {
+		return errors.New("nats bus not connected")
+	}
+	close(b.inFlight)
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func TestCloseEndsASendThatIsStillInFlight(t *testing.T) {
+	bus := &blockingBus{inFlight: make(chan struct{})}
+	announcer := NewSuspensionAnnouncer(bus, quickRetries)
+	if err := announcer.AnnounceSuspensionChange(context.Background(), "proj-1"); err == nil {
+		t.Fatal("the first publish fails, so the announce reports it")
+	}
+	select {
+	case <-bus.inFlight:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the retry never reached the bus")
+	}
+	closed := make(chan struct{})
+	go func() { announcer.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close waited on a send that nothing cancels")
+	}
+}

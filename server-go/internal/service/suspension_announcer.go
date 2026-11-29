@@ -30,9 +30,9 @@ type SuspensionAnnouncer struct {
 	bus    ConfirmedPublisher
 	delays []time.Duration
 
-	ctx    context.Context
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	closing   chan struct{}
+	closeOnce sync.Once
+	wg        sync.WaitGroup
 
 	mu      sync.Mutex
 	pending map[string]struct{}
@@ -40,8 +40,7 @@ type SuspensionAnnouncer struct {
 
 // NewSuspensionAnnouncer retries a failed announcement after each of delays.
 func NewSuspensionAnnouncer(bus ConfirmedPublisher, delays []time.Duration) *SuspensionAnnouncer {
-	ctx, cancel := context.WithCancel(context.Background())
-	return &SuspensionAnnouncer{bus: bus, delays: delays, ctx: ctx, cancel: cancel, pending: map[string]struct{}{}}
+	return &SuspensionAnnouncer{bus: bus, delays: delays, closing: make(chan struct{}), pending: map[string]struct{}{}}
 }
 
 // defaultAnnounceRetries waits 1s, doubling to a 30s ceiling, for ten minutes.
@@ -79,9 +78,33 @@ func (a *SuspensionAnnouncer) send(ctx context.Context, projectID string) error 
 	})
 }
 
+func (a *SuspensionAnnouncer) isClosing() bool {
+	select {
+	case <-a.closing:
+		return true
+	default:
+		return false
+	}
+}
+
+// sendUntilClosed sends with a context that Close cancels, so a send in flight
+// does not outlive the announcer.
+func (a *SuspensionAnnouncer) sendUntilClosed(projectID string) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		select {
+		case <-a.closing:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return a.send(ctx, projectID)
+}
+
 func (a *SuspensionAnnouncer) retryInBackground(projectID string) {
 	a.mu.Lock()
-	if _, running := a.pending[projectID]; running || a.ctx.Err() != nil {
+	if _, running := a.pending[projectID]; running || a.isClosing() {
 		a.mu.Unlock()
 		return
 	}
@@ -100,11 +123,11 @@ func (a *SuspensionAnnouncer) retry(projectID string) {
 	}()
 	for _, delay := range a.delays {
 		select {
-		case <-a.ctx.Done():
+		case <-a.closing:
 			return
 		case <-time.After(delay):
 		}
-		if err := a.send(a.ctx, projectID); err == nil {
+		if err := a.sendUntilClosed(projectID); err == nil {
 			log.Printf("INFO: suspension of %s announced after a retry", projectID)
 			return
 		}
@@ -114,6 +137,6 @@ func (a *SuspensionAnnouncer) retry(projectID string) {
 
 // Close stops the retries and waits for the one in flight.
 func (a *SuspensionAnnouncer) Close() {
-	a.cancel()
+	a.closeOnce.Do(func() { close(a.closing) })
 	a.wg.Wait()
 }

@@ -85,3 +85,22 @@ func ClientOptions(principal, password, cdcStream string) ([]nats.Option, error)
 	}
 	return opts, nil
 }
+
+// OnConnected returns opts with fn also run after the first connection and
+// after every reconnect, once the handlers opts already carry have run. fn runs
+// on the client's callback goroutine, so it must not block.
+func OnConnected(opts []nats.Option, fn func()) []nats.Option {
+	var prior nats.Options
+	for _, opt := range opts {
+		_ = opt(&prior)
+	}
+	chain := func(previous nats.ConnHandler) nats.ConnHandler {
+		return func(conn *nats.Conn) {
+			if previous != nil {
+				previous(conn)
+			}
+			fn()
+		}
+	}
+	return append(opts, nats.ConnectHandler(chain(prior.ConnectedCB)), nats.ReconnectHandler(chain(prior.ReconnectedCB)))
+}

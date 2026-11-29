@@ -271,9 +271,13 @@ func runServer(cfg config.AppConfig) {
 		deps.provHandler.SetDBEndpointService(singleHostEndpoints)
 		deps.dbAllowListHandler.SetAPI(singleHostEndpoints)
 		deps.dbReadAddressHandler.SetAPI(singleHostEndpoints)
+		// The host publishes the port when it creates the container, so a
+		// suspension stops the container to close it, as it withdraws the Service on Kubernetes.
+		deps.suspensions.AddServingSteps(service.NewSuspendedEndpoints(store, singleHostEndpoints, newOrgGuard(store, sqlStore)))
 	}
 
-	policyPub, err := service.NewPolicyChangePublisher(cfg.NatsURL, provisioningNatsOptions(cfg)...)
+	suspensionCatchUp := newSuspensionCatchUp(deps.suspensions)
+	policyPub, err := service.NewPolicyChangePublisher(cfg.NatsURL, suspensionCatchUp.options(provisioningNatsOptions(cfg))...)
 	if err != nil {
 		log.Printf("WARN: policy change publisher: %v", err)
 	} else {
@@ -289,7 +293,9 @@ func runServer(cfg config.AppConfig) {
 		suspensionAnnouncer := service.NewDefaultSuspensionAnnouncer(policyPub)
 		defer suspensionAnnouncer.Close()
 		deps.suspensions.SetAnnouncer(suspensionAnnouncer)
+		suspensionCatchUp.ready()
 	}
+	defer suspensionCatchUp.stop()
 
 	scheduler, schedulerStop := startBackupScheduler(cfg, sqlStore, deps.backupHandler)
 	defer schedulerStop()

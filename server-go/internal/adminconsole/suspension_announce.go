@@ -2,7 +2,10 @@ package adminconsole
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 )
@@ -32,6 +35,10 @@ func (s *SuspensionService) announce(ctx context.Context, userID, verb string) [
 		return nil
 	}
 	orgguard.Invalidate()
+	return s.announceProjects(ctx, userID, verb)
+}
+
+func (s *SuspensionService) announceProjects(ctx context.Context, userID, verb string) []ServingFailure {
 	projects, err := s.store.OwnedProjects(ctx, userID)
 	if err != nil {
 		log.Printf("ERROR: suspension %s: list the projects of %s to announce: %v", verb, userID, err)
@@ -45,4 +52,37 @@ func (s *SuspensionService) announce(ctx context.Context, userID, verb string) [
 		}
 	}
 	return failed
+}
+
+// SuspensionHistory lists the accounts whose suspension changed since a time:
+// suspended, or unsuspended (the unsuspend removes the suspension row, so the
+// audit trail is read too).
+type SuspensionHistory interface {
+	RecentSuspensionChanges(ctx context.Context, since time.Time) ([]string, error)
+}
+
+// SetHistory wires the record AnnounceRecent reads.
+func (s *SuspensionService) SetHistory(history SuspensionHistory) { s.history = history }
+
+// AnnounceRecent announces again every project of an account whose suspension
+// changed within the window. It runs when the bus connects and after every
+// reconnect: an event published while a subscriber was off the bus is gone, and
+// this closes that gap. The first failure to read is returned; announcement
+// failures are returned together, after every project was tried.
+func (s *SuspensionService) AnnounceRecent(ctx context.Context, window time.Duration) error {
+	if s.announcer == nil || s.history == nil {
+		return nil
+	}
+	users, err := s.history.RecentSuspensionChanges(ctx, s.now().Add(-window))
+	if err != nil {
+		return fmt.Errorf("read recent suspension changes: %w", err)
+	}
+	orgguard.Invalidate()
+	var failures []error
+	for _, userID := range users {
+		for _, failure := range s.announceProjects(ctx, userID, "catch-up") {
+			failures = append(failures, fmt.Errorf("%s %s: %s", failure.Step, failure.ProjectID, failure.Reason))
+		}
+	}
+	return errors.Join(failures...)
 }

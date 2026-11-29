@@ -27,6 +27,7 @@ func buildAdminConsole(cfg config.AppConfig, sqlStore storage.PlatformStore, run
 	console.SetCreditBalances(creditBalancesWhenOn(cfg.Features(), queries.CreditBalances))
 	console.SetPlanBudgets(planBudgetsWhenOn(sqlStore))
 	suspensions := adminconsole.NewSuspensionService(queries, apps, sqlStore)
+	suspensions.SetHistory(queries)
 	suspensions.SetNotifier(suspensionNotifier(cfg, mail, backups), func(ctx context.Context) bool {
 		return features.Enabled(ctx, cfg.Features(), features.SuspensionEmails)
 	})

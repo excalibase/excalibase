@@ -171,10 +171,11 @@ type Result struct {
 
 // SuspensionService suspends and unsuspends accounts.
 type SuspensionService struct {
-	store SuspensionStore
-	apps  AppControl
-	audit AuditWriter
-	now   func() time.Time
+	store   SuspensionStore
+	apps    AppControl
+	audit   AuditWriter
+	now     func() time.Time
+	history SuspensionHistory
 
 	steps       []ServingStep
 	creditHold  CreditHold
