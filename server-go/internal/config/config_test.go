@@ -262,3 +262,18 @@ func TestLoadDocumentDBEnabled(t *testing.T) {
 		t.Error("only the exact value \"true\" may enable DocumentDB")
 	}
 }
+
+// EXC-906: a chart that migrates in a pre-upgrade Job turns boot migration off.
+func TestMigrationsAtBootDefaultsOn(t *testing.T) {
+	t.Setenv("MIGRATIONS_AT_BOOT", "")
+	if !Load().MigrationsAtBoot {
+		t.Fatal("single host and docker migrate at boot unless told not to")
+	}
+}
+
+func TestMigrationsAtBootCanBeTurnedOff(t *testing.T) {
+	t.Setenv("MIGRATIONS_AT_BOOT", "false")
+	if Load().MigrationsAtBoot {
+		t.Fatal("MIGRATIONS_AT_BOOT=false must stop boot migration")
+	}
+}

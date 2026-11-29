@@ -67,6 +67,13 @@ func New(databaseURL string) (*Store, error) {
 // value is validated where it is read (internal/config), so an unusable one
 // never reaches here.
 func NewWithMaxConns(databaseURL string, maxOpen int) (*Store, error) {
+	return Open(databaseURL, maxOpen, true)
+}
+
+// Open opens the platform store. With migrateAtBoot false it does not touch
+// the schema: it checks that the schema a pre-upgrade `migrate` Job left is one
+// this release can run on, and refuses otherwise.
+func Open(databaseURL string, maxOpen int, migrateAtBoot bool) (*Store, error) {
 	db, err := sql.Open("postgres", databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("open postgres: %w", err)
@@ -92,8 +99,8 @@ func NewWithMaxConns(databaseURL string, maxOpen int) (*Store, error) {
 	lockDB.SetMaxIdleConns(2)
 	lockDB.SetConnMaxLifetime(5 * time.Minute)
 	store := &Store{db: db, databaseURL: databaseURL, leaders: NewLeaderSession(db), lockDB: lockDB}
-	if err := store.migrate(databaseURL); err != nil {
-		return nil, fmt.Errorf("migrate: %w", err)
+	if err := store.prepareSchema(databaseURL, migrateAtBoot); err != nil {
+		return nil, err
 	}
 
 	return store, nil
@@ -154,24 +161,20 @@ func newMigrator(databaseURL string) (*migrate.Migrate, error) {
 	return m, nil
 }
 
-func (s *Store) migrate(databaseURL string) error {
-	m, err := newMigrator(databaseURL)
-	if err != nil {
-		return err
-	}
-	defer func() { _, _ = m.Close() }()
-
-	latest, err := latestKnownMigration()
-	if err != nil {
-		return err
-	}
-	floor := func() (uint, error) { return compatFloor(context.Background(), s.db) }
-	if err := applyMigrations(m, latest, floor); err != nil {
-		return err
-	}
-	if version, dirty, err := m.Version(); err == nil && !dirty {
+func (s *Store) prepareSchema(databaseURL string, migrateAtBoot bool) error {
+	if !migrateAtBoot {
+		version, err := verifySchema(context.Background(), s.db)
+		if err != nil {
+			return fmt.Errorf("verify schema: %w", err)
+		}
 		s.schemaVersion, s.schemaVersionSet = version, true
+		return nil
 	}
+	version, err := migrateDatabase(databaseURL, s.db)
+	if err != nil {
+		return fmt.Errorf("migrate: %w", err)
+	}
+	s.schemaVersion, s.schemaVersionSet = version, version != 0
 	return nil
 }
 

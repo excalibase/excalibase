@@ -29,7 +29,11 @@ type AppConfig struct {
 	StoragePath   string
 	LogLevel      string
 	PlatformDBURL string
-	NatsURL       string
+	// MigrationsAtBoot: the server runs the platform migrations when it starts.
+	// The Helm chart turns it off on upgrade and runs `migrate` in a pre-upgrade
+	// Job instead, so a bad migration stops the release before any pod changes.
+	MigrationsAtBoot bool
+	NatsURL          string
 	// NATS bus identity (EXC-324): this service's own credential.
 	NatsUser         string
 	NatsPassword     string
@@ -545,6 +549,7 @@ func load() AppConfig {
 		StoragePath:              envOr("STORAGE_PATH", "../provisioning-data"),
 		LogLevel:                 envOr("LOG_LEVEL", "debug"),
 		PlatformDBURL:            envOr("PLATFORM_DB_URL", ""),
+		MigrationsAtBoot:         envBool("MIGRATIONS_AT_BOOT", true),
 		NatsURL:                  envOr("NATS_URL", ""),
 		NatsUser:                 envOr("NATS_USER", natsauth.PrincipalProvisioning),
 		NatsPassword:             os.Getenv("NATS_PASSWORD"),

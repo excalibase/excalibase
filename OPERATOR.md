@@ -1437,6 +1437,29 @@ helm upgrade platform ./charts/platform-aio \
   --set graphql.image.tag=vX.Y.Z
 ```
 
+### Migrations run before the pods change (EXC-906)
+
+On `helm upgrade` the platform database migrates in a pre-upgrade hook Job, `provisioning-migrate`
+(`excalibase-provisioning migrate`, the same image, database Secret and security settings as the
+Deployment), before any pod is touched. The Deployment then starts with `MIGRATIONS_AT_BOOT=false`:
+it does not migrate, it checks that the schema is clean, not behind its release, and above the
+compatibility floor (7.1), and refuses to start otherwise.
+
+- **A migration fails:** the Job fails and `helm upgrade` stops. The old pods keep serving. Read
+  the reason with `kubectl -n excalibase-platform logs job/provisioning-migrate` (a failed Job and
+  its pod are kept; a successful one is removed). Fix the migration and upgrade again. A migration
+  that failed half way leaves the schema dirty: the next run stops with
+  `the platform schema is dirty at migration N`, and an operator repairs the database and clears
+  the dirty flag in `schema_migrations` before retrying.
+- **First install:** the platform database is part of the release, so a pre-install hook would run
+  before it exists. A first `helm install` has no Job and the pod migrates at boot.
+- **Settings:** `provisioning.migrate.enabled` (default on; off puts boot migration back for every
+  pod), `activeDeadlineSeconds` (600, the whole Job) and `backoffLimit` (1).
+- **Single host and Docker** are unchanged: the server migrates at boot (`MIGRATIONS_AT_BOOT`
+  defaults to true). `docker run ... migrate` runs the same step by hand.
+- **Rolling back** with `helm rollback` runs no hook; the older release starts on the newer
+  schema as described in 7.1.
+
 Watcher image tag is hard-coded in the provisioner (because it's deployed lazily per project) — bump `excalibase-provisioning/server-go/internal/provisioner/postgresql.go` when releasing a new watcher.
 
 ## 7.1. Migrations: expand, then contract (EXC-906)
