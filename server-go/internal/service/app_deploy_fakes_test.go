@@ -170,6 +170,8 @@ type fakeDeployStore struct {
 	claims   map[string]fakeClaim
 	now      func() time.Time
 	claimErr error
+	// lastClaimOK is when a claim or renewal last succeeded.
+	lastClaimOK time.Time
 }
 
 type fakeClaim struct {
@@ -195,10 +197,11 @@ func (f *fakeDeployStore) ClaimWatch(id, owner string, lease time.Duration) (boo
 			continue
 		}
 		held, ok := f.claims[id]
-		if ok && held.owner != owner && held.until.After(f.clock()) {
+		if ok && held.owner != "" && held.owner != owner && held.until.After(f.clock()) {
 			return false, nil
 		}
 		f.claims[id] = fakeClaim{owner: owner, until: f.clock().Add(lease)}
+		f.lastClaimOK = time.Now()
 		return true, nil
 	}
 	return false, nil
@@ -208,9 +211,21 @@ func (f *fakeDeployStore) ReleaseWatch(id, owner string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if held, ok := f.claims[id]; ok && held.owner == owner {
-		delete(f.claims, id)
+		f.claims[id] = fakeClaim{} // released: claimed once, free now
 	}
 	return nil
+}
+
+func (f *fakeDeployStore) setClaimErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.claimErr = err
+}
+
+func (f *fakeDeployStore) lastClaimSucceededAt() time.Time {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lastClaimOK
 }
 
 // claimedBy is who holds the live claim on a deploy, or "".
@@ -354,6 +369,7 @@ func (f *fakeDeployStore) ListUnfinished() ([]*apphost.Deploy, error) {
 	for _, d := range f.deploys {
 		if d.Status == apphost.DeployStatusPending || d.Status == apphost.DeployStatusRolling {
 			copied := *d
+			_, copied.Claimed = f.claims[d.ID]
 			out = append(out, &copied)
 		}
 	}

@@ -104,6 +104,7 @@ type AppDeployService struct {
 	// how long a claim lives unrenewed, claimRenew how often a watch renews it.
 	owner                  string
 	claimLease, claimRenew time.Duration
+	releasing              atomic.Bool // set once this replica is stopping: no renewal may take a claim back
 
 	mu     sync.Mutex
 	active map[string]*activeRollout // keyed by app id
@@ -878,18 +879,31 @@ func (s *AppDeployService) keepClaim(deployID string, onLost func()) func() {
 		defer close(done)
 		ticker := time.NewTicker(s.claimRenew)
 		defer ticker.Stop()
+		lastRenewed := time.Now()
 		for {
 			select {
 			case <-stop:
 				return
 			case <-ticker.C:
+				if s.releasing.Load() {
+					return
+				}
 				claimed, err := s.deploys.ClaimWatch(deployID, s.owner, s.claimLease)
 				switch {
-				case err != nil:
-					log.Printf("deploy %s: renew its claim: %v", deployID, err)
-				case !claimed:
+				case err == nil && claimed:
+					lastRenewed = time.Now()
+				case err == nil:
 					onLost()
 					return
+				default:
+					log.Printf("deploy %s: renew its claim: %v", deployID, err)
+					// Another replica may take the deploy once the lease lapses, so stop first:
+					// at the last renewal that could still land in time, with no word from the store.
+					if time.Since(lastRenewed)+s.claimRenew >= s.claimLease {
+						log.Printf("deploy %s: no renewal for %s, stopping its watch before the lease lapses", deployID, time.Since(lastRenewed).Round(time.Millisecond))
+						onLost()
+						return
+					}
 				}
 			}
 		}
@@ -899,6 +913,25 @@ func (s *AppDeployService) keepClaim(deployID string, onLost func()) func() {
 		<-done
 		if err := s.deploys.ReleaseWatch(deployID, s.owner); err != nil {
 			log.Printf("deploy %s: release its claim: %v", deployID, err)
+		}
+	}
+}
+
+// ReleaseClaims is what a stopping replica does for the deploys it watches: it stops
+// them and gives their claims up, so another replica takes them at its next sweep
+// instead of after the lease. Nothing renews a claim once it has run.
+func (s *AppDeployService) ReleaseClaims() {
+	s.releasing.Store(true)
+	s.mu.Lock()
+	held := make([]*activeRollout, 0, len(s.active))
+	for _, entry := range s.active {
+		held = append(held, entry)
+	}
+	s.mu.Unlock()
+	for _, entry := range held {
+		entry.cancel()
+		if err := s.deploys.ReleaseWatch(entry.deployID, s.owner); err != nil {
+			log.Printf("deploy %s: release its claim at shutdown: %v", entry.deployID, err)
 		}
 	}
 }

@@ -197,10 +197,11 @@ func TestRolloutFailure_TheLogTailNeverCarriesASecretValue(t *testing.T) {
 	}
 }
 
-func TestResume_AtBootAPreDeployRunWithNoWatcherHereIsSettledAtOnce(t *testing.T) {
+func TestResume_APreDeployRunWhoseClaimHolderIsGoneIsSettledAtOnce(t *testing.T) {
 	app := appWithPreDeploy()
 	svc, deploys, _ := newDeployTestService(t, app)
 	deploy := seedPreDeployRun(t, deploys, app, time.Minute)
+	deploys.takeOver(deploy.ID, "pod-gone", -time.Second) // its lease lapsed
 	svc.sweepIfLeader(context.Background(), flagLeader{leading: true})
 	failed := waitForDeployStatus(t, deploys, deploy.ID, apphost.DeployStatusFailed)
 	if !strings.Contains(failed.FailureReason, "interrupted") {
@@ -302,12 +303,13 @@ func TestRolloutFailure_APauseDuringTheRestoreWaitIsNotRefusedAndTheAppEndsStopp
 	}
 }
 
-func TestResume_AtBootTheSettlementDoesNotBlockTheSweep(t *testing.T) {
+func TestResume_TheSettlementOfARunWhoseOwnerIsGoneDoesNotBlockTheSweep(t *testing.T) {
 	app := appWithPreDeploy()
 	svc, deploys, _ := newDeployTestService(t, app)
 	var queued []func()
 	svc.async = func(f func()) { queued = append(queued, f) }
 	deploy := seedPreDeployRun(t, deploys, app, time.Minute)
+	deploys.takeOver(deploy.ID, "pod-gone", -time.Second)
 	svc.sweepIfLeader(context.Background(), flagLeader{leading: true})
 	if got := deploys.getByID(deploy.ID).Status; got != apphost.DeployStatusPending {
 		t.Fatalf("the settlement ran inside the sweep, status %s", got)

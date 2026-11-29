@@ -28,6 +28,8 @@ type shutdownPlan struct {
 	Drain func()
 	// EndStreams ends streams and upgraded connections as shutdown begins.
 	EndStreams func()
+	// Release gives up what this replica holds for others to take over (deploy claims), once its requests are done.
+	Release func()
 }
 
 // serveUntilStopped serves every listener until ctx ends, then stops in order:
@@ -62,6 +64,9 @@ func serveUntilStopped(ctx context.Context, servers []listenerServer, plan shutd
 	waitOrFail(failed, plan.DrainDelay)
 	shutDownAll(servers, plan.Grace)
 	closeListeners(servers)
+	if plan.Release != nil {
+		plan.Release()
+	}
 	return nil
 }
 

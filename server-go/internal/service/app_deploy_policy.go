@@ -121,9 +121,24 @@ func (s *AppDeployService) switchUnderLease(ctx context.Context, deploy *apphost
 	return true
 }
 
+// preDeployResumeGrace is how long past its limit a pre-deploy run nobody ever claimed is still
+// presumed alive: a replica of the release before claims cannot be asked.
+const preDeployResumeGrace = 2 * time.Minute
+
+// stillInsideItsTime is whether a run that carries no claim can still belong to a live replica.
+func stillInsideItsTime(run *apphost.PreDeployRun) bool {
+	switch run.Status {
+	case apphost.PreDeployRunning:
+		return time.Since(run.StartedAt) < time.Duration(run.TimeoutSeconds)*time.Second+preDeployResumeGrace
+	case apphost.PreDeploySucceeded:
+		return run.FinishedAt != nil && time.Since(*run.FinishedAt) < preDeployResumeGrace
+	}
+	return false
+}
+
 // resumePreDeploy settles a deploy whose pre-deploy stage the replica that ran it
 // did not finish. Whether that replica is gone is the claim's to say, not the
-// clock's: a replica running its command keeps renewing its claim, so a watch
+// clock's (only a run no replica ever claimed falls back to the clock): a replica running its command keeps renewing its claim, so a watch
 // started here takes the deploy only once that claim has lapsed, and a run another
 // replica is still working on is left alone. A deploy whose command passed but
 // whose switch was never recorded is rolled back, not watched: nothing proves
@@ -135,6 +150,9 @@ func (s *AppDeployService) resumePreDeploy(ctx context.Context, deploy *apphost.
 		return false
 	}
 	name := k8s.AppObjectName(deploy.Spec.AppName)
+	if !deploy.Claimed && stillInsideItsTime(report.PreDeploy) {
+		return true // no replica ever claimed it: a pod from before claims may be running it
+	}
 	switch report.PreDeploy.Status {
 	case apphost.PreDeployRunning:
 		s.watchAfter(ctx, *deploy, namespace, deploy.Spec.AppName, func(ctx context.Context, d *apphost.Deploy) bool {

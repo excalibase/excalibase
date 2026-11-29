@@ -719,3 +719,95 @@ func TestPGDeployStore_ClaimWatch_ReportsAClosedDB(t *testing.T) {
 		t.Error("a release on a closed database reported success")
 	}
 }
+
+func expireLease(t *testing.T, id string) {
+	t.Helper()
+	if _, err := sharedDB.Exec(`UPDATE app_deploys SET watch_until = now() - interval '1 second' WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func beat(t *testing.T, replica string, ago time.Duration) {
+	t.Helper()
+	if _, err := sharedDB.Exec(`INSERT INTO replica_heartbeats (replica, last_seen) VALUES ($1, now() - make_interval(secs => $2))
+		ON CONFLICT (replica) DO UPDATE SET last_seen = EXCLUDED.last_seen`, replica, ago.Seconds()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A replica that is alive but slow to renew keeps its deploy: its heartbeat is the second witness.
+func TestPGDeployStore_ClaimWatch_ALapsedLeaseOfAReplicaThatStillBeatsIsNotTakenOver(t *testing.T) {
+	store, deploy := newClaimableDeploy(t, "beating")
+	if !claim(t, store, deploy.ID, "pod-slow", time.Minute) {
+		t.Fatal("first claim refused")
+	}
+	expireLease(t, deploy.ID)
+	beat(t, "pod-slow", 10*time.Second)
+	if claim(t, store, deploy.ID, "pod-b", time.Minute) {
+		t.Fatal("took the deploy of a replica whose heartbeat is fresh")
+	}
+	beat(t, "pod-slow", 10*time.Minute)
+	if !claim(t, store, deploy.ID, "pod-b", time.Minute) {
+		t.Fatal("did not take the deploy of a replica whose heartbeat stopped")
+	}
+}
+
+func TestPGDeployStore_ClaimWatch_AReleasedClaimIsFreeAtOnceWhateverTheHeartbeat(t *testing.T) {
+	store, deploy := newClaimableDeploy(t, "released")
+	if !claim(t, store, deploy.ID, "pod-a", time.Minute) {
+		t.Fatal("first claim refused")
+	}
+	beat(t, "pod-a", time.Second)
+	if err := store.ReleaseWatch(deploy.ID, "pod-a"); err != nil {
+		t.Fatal(err)
+	}
+	if !claim(t, store, deploy.ID, "pod-b", time.Minute) {
+		t.Fatal("a released claim kept another replica waiting")
+	}
+}
+
+func TestPGDeployStore_ListUnfinished_MarksTheDeploysAReplicaEverClaimed(t *testing.T) {
+	store, claimed := newClaimableDeploy(t, "listed_a")
+	_, untouched := newClaimableDeploy(t, "listed_b")
+	_, released := newClaimableDeploy(t, "listed_c")
+	if !claim(t, store, claimed.ID, "pod-a", time.Minute) || !claim(t, store, released.ID, "pod-a", time.Minute) {
+		t.Fatal("claim refused")
+	}
+	if err := store.ReleaseWatch(released.ID, "pod-a"); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := store.ListUnfinished()
+	if err != nil {
+		t.Fatal(err)
+	}
+	flags := map[string]bool{}
+	for _, d := range listed {
+		flags[d.ID] = d.Claimed
+	}
+	if !flags[claimed.ID] || !flags[released.ID] {
+		t.Errorf("a claimed or released deploy is not marked claimed: %v", flags)
+	}
+	if got, present := flags[untouched.ID]; !present || got {
+		t.Errorf("a deploy nobody claimed is marked claimed: %v", flags)
+	}
+}
+
+// Claims go through the connection they are given, not the request pool.
+func TestPGDeployStore_WithClaimDB_ClaimsUseThatConnection(t *testing.T) {
+	_, deploy := newClaimableDeploy(t, "claimdb")
+	closed, err := sql.Open("postgres", "postgres://x:x@127.0.0.1:1/x?sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed.Close()
+	store := apphost.NewPostgresDeployStore(sharedDB).WithClaimDB(closed)
+	if _, err := store.ClaimWatch(deploy.ID, "pod-a", time.Minute); err == nil {
+		t.Fatal("the claim went through the request pool")
+	}
+	if _, err := store.ListUnfinished(); err != nil {
+		t.Fatalf("everything else keeps using the request pool: %v", err)
+	}
+	if apphost.NewPostgresDeployStore(sharedDB).WithClaimDB(nil) == nil {
+		t.Fatal("a nil claim connection must leave the store usable")
+	}
+}

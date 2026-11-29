@@ -214,3 +214,104 @@ func TestWatch_ADeployThatEndsReleasesItsClaim(t *testing.T) {
 		t.Fatalf("a finished watch still holds the claim: %q", owner)
 	}
 }
+
+// An owner that cannot renew (its pool is exhausted, the database is erroring)
+// ends its own watch before the lease could lapse, so the replica that then
+// takes the run over never works alongside it.
+func TestWatch_AnOwnerWhoseRenewalsFailStopsItselfBeforeTheLeaseCouldLapse(t *testing.T) {
+	app := sampleDeployApp()
+	svc, deploys, kube := newDeployTestService(t, app)
+	svc.async = func(f func()) { go f() }
+	svc.SetReplicaID("pod-a")
+	svc.claimLease, svc.claimRenew = 300*time.Millisecond, 20*time.Millisecond
+	waiting := make(chan struct{})
+	stopped := make(chan time.Time, 1)
+	var once atomic.Bool
+	kube.AppRolloutFunc = func(ctx context.Context, _, _, _ string, _ time.Duration) error {
+		if once.CompareAndSwap(false, true) {
+			close(waiting)
+		}
+		<-ctx.Done()
+		stopped <- time.Now()
+		return ctx.Err()
+	}
+	if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1"); err != nil {
+		t.Fatal(err)
+	}
+	<-waiting
+	deploys.setClaimErr(errClaimDown)
+	select {
+	case at := <-stopped:
+		if silent := at.Sub(deploys.lastClaimSucceededAt()); silent >= svc.claimLease {
+			t.Fatalf("the watch outlived its lease by running %s without a renewal (lease %s)", silent, svc.claimLease)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("an owner that could not renew kept watching")
+	}
+}
+
+// A run claimed before claims existed (a pod of the previous release) has no
+// owner: it keeps the old time-based grace instead of being failed at once.
+func TestResume_ARunNoReplicaEverClaimedKeepsTheOldGrace(t *testing.T) {
+	app := appWithPreDeploy()
+	svc, deploys, _ := newDeployTestService(t, app)
+	svc.SetReplicaID("pod-b")
+	young := seedPreDeployRun(t, deploys, app, time.Minute)
+	if err := svc.ResumeRollouts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := deploys.getByID(young.ID).Status; got != apphost.DeployStatusPending {
+		t.Fatalf("a run of an older pod, still inside its time, was settled: %s", got)
+	}
+	if deploys.claimedBy(young.ID) != "" {
+		t.Fatal("a replica took a run it was bound to leave alone")
+	}
+}
+
+func TestResume_ARunNoReplicaEverClaimedIsSettledOncePastItsGrace(t *testing.T) {
+	app := appWithPreDeploy()
+	svc, deploys, _ := newDeployTestService(t, app)
+	svc.SetReplicaID("pod-b")
+	old := seedPreDeployRun(t, deploys, app, time.Hour)
+	if err := svc.ResumeRollouts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitForDeployStatus(t, deploys, old.ID, apphost.DeployStatusFailed)
+}
+
+// A replica that stops gives its claims up, so another takes the deploys at the
+// next sweep rather than after the lease; its renewals do not take them back.
+func TestReleaseClaims_GivesUpWhatThisReplicaHoldsAndDoesNotRenewAgain(t *testing.T) {
+	app := sampleDeployApp()
+	svc, deploys, kube := newDeployTestService(t, app)
+	svc.async = func(f func()) { go f() }
+	svc.SetReplicaID("pod-a")
+	svc.claimLease, svc.claimRenew = time.Minute, 5*time.Millisecond
+	waiting, unblock := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(unblock) })
+	var once atomic.Bool
+	// the watch is stuck in the runtime and ignores its cancellation, as a real wait can for a moment
+	kube.AppRolloutFunc = func(context.Context, string, string, string, time.Duration) error {
+		if once.CompareAndSwap(false, true) {
+			close(waiting)
+		}
+		<-unblock
+		return nil
+	}
+	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-waiting
+	if deploys.claimedBy(deploy.ID) != "pod-a" {
+		t.Fatal("setup: the watch holds no claim")
+	}
+	svc.ReleaseClaims()
+	if owner := deploys.claimedBy(deploy.ID); owner != "" {
+		t.Fatalf("claim still held by %q after release", owner)
+	}
+	time.Sleep(60 * time.Millisecond) // many renewal ticks
+	if owner := deploys.claimedBy(deploy.ID); owner != "" {
+		t.Fatalf("a renewal took the claim back: %q", owner)
+	}
+}
