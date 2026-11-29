@@ -14,7 +14,7 @@ import (
 
 func burnConfig(mode string, flags ...features.Feature) config.AppConfig {
 	return config.AppConfig{DeploymentMode: mode, DarkFeatures: flags, CreditMeter: config.CreditMeterConfig{
-		PriceVersion: "v7", VCPUMonthMicros: 12_000_000, RAMGiBMonthMicros: 6_000_000, DiskGiBMonthMicros: 120_000,
+		GraceDays: 7, PriceVersion: "v7", VCPUMonthMicros: 12_000_000, RAMGiBMonthMicros: 6_000_000, DiskGiBMonthMicros: 120_000,
 	}, PlanBudget: config.PlanBudgetConfig{
 		Free:     config.PlanNumbers{AllowanceCPUMilli: 1000, AllowanceMemoryMiB: 1024, AllowanceDiskGiB: 10},
 		Standard: config.PlanNumbers{AllowanceDiskGiB: 2},
@@ -61,6 +61,24 @@ func TestBurningCreditNeedsAMailSenderSoNobodyIsPausedUnwarned(t *testing.T) {
 	}
 	if err := creditBurnBootCheck(burnConfig("selfhosted", features.CreditBurn)); err != nil {
 		t.Fatalf("a self-hosted install is never metered: %v", err)
+	}
+}
+
+func TestBurningCreditRefusesAGraceOfLessThanADay(t *testing.T) {
+	withMail(t, true)
+	cfg := burnConfig("cloud", features.CreditBurn, features.Credits, features.PlanBudget)
+	cfg.CreditMeter.GraceDays = 0
+	err := creditBurnBootCheck(cfg)
+	if err == nil || !strings.Contains(err.Error(), "CREDIT_GRACE_DAYS") {
+		t.Fatalf("a grace of 0 would pause with no time to warn: %v", err)
+	}
+	cfg.CreditMeter.GraceDays = 1
+	if err := creditBurnBootCheck(cfg); err != nil {
+		t.Fatalf("one day is the least: %v", err)
+	}
+	cfg.CreditMeter.GraceDays = 0
+	if err := creditBurnBootCheck(burnConfig("cloud", features.Credits, features.PlanBudget)); err != nil {
+		t.Fatalf("flag off: %v", err)
 	}
 }
 

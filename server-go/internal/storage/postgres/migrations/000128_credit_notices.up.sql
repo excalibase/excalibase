@@ -27,4 +27,4 @@ CREATE TABLE IF NOT EXISTS credit_notice_deliveries (
     PRIMARY KEY (org_id, event, grace_start, recipient),
     FOREIGN KEY (org_id, event, grace_start) REFERENCES credit_notice_events (org_id, event, grace_start) ON DELETE CASCADE
 );
-CREATE INDEX IF NOT EXISTS idx_credit_notice_deliveries_due ON credit_notice_deliveries (next_attempt_at) WHERE status = 'pending';
+CREATE INDEX IF NOT EXISTS idx_credit_notice_deliveries_due ON credit_notice_deliveries (next_attempt_at);

@@ -38,7 +38,13 @@ func (n *CreditNoticeStore) Audience(ctx context.Context, orgID string) (creditn
 	if err := n.db.QueryRowContext(ctx, `SELECT name FROM orgs WHERE id = $1`, orgID).Scan(&audience.OrgName); err != nil {
 		return audience, err
 	}
-	rows, err := n.db.QueryContext(ctx, `SELECT DISTINCT u.email `+audienceSQL+` ORDER BY u.email`, orgID, pq.Array(audienceRoles))
+	rows, err := n.db.QueryContext(ctx, `
+		SELECT DISTINCT u.email
+		FROM orgs o
+		JOIN users u ON u.id = o.owner_id
+		          OR u.id IN (SELECT m.user_id FROM org_members m WHERE m.org_id = o.id AND m.role = ANY($2))
+		WHERE o.id = $1 AND u.active AND u.email_verified_at IS NOT NULL AND position('@' in u.email) > 1
+		ORDER BY u.email`, orgID, pq.Array(audienceRoles))
 	if err != nil {
 		return audience, err
 	}
@@ -53,21 +59,20 @@ func (n *CreditNoticeStore) Audience(ctx context.Context, orgID string) (creditn
 	return audience, rows.Err()
 }
 
-// audienceSQL is who may be mailed for an org ($1): its owner and its owners and admins, whose email is
-// verified and whose account is active. $2 is the member roles.
-const audienceSQL = `
-	FROM orgs o
-	JOIN users u ON u.id = o.owner_id
-	          OR u.id IN (SELECT m.user_id FROM org_members m WHERE m.org_id = o.id AND m.role = ANY($2))
-	WHERE o.id = $1 AND u.active AND u.email_verified_at IS NOT NULL AND position('@' in u.email) > 1`
-
 var audienceRoles = []string{domain.OrgRoleOwner, domain.OrgRoleAdmin}
 
 // CanReceive re-checks one recipient at send time: a person demoted, removed or deactivated since the
 // event was recorded is no longer mailed.
 func (n *CreditNoticeStore) CanReceive(ctx context.Context, orgID, recipient string) (bool, error) {
 	var can bool
-	err := n.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 `+audienceSQL+` AND u.email = $3)`, orgID, pq.Array(audienceRoles), recipient).Scan(&can)
+	err := n.db.QueryRowContext(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM orgs o
+			JOIN users u ON u.id = o.owner_id
+			          OR u.id IN (SELECT m.user_id FROM org_members m WHERE m.org_id = o.id AND m.role = ANY($2))
+			WHERE o.id = $1 AND u.active AND u.email_verified_at IS NOT NULL AND position('@' in u.email) > 1
+			  AND u.email = $3)`, orgID, pq.Array(audienceRoles), recipient).Scan(&can)
 	return can, err
 }
 

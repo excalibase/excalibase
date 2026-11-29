@@ -34,6 +34,10 @@ type fakeStore struct {
 	// its grace began, unless unwarned says it never was.
 	warned   map[string]time.Time
 	unwarned map[string]bool
+	// holdingsReads counts reads of what an org reserves, which only an org past the warning gate gets;
+	// onHoldings runs as one happens, to change the world between the pass's check and the pause's.
+	holdingsReads int
+	onHoldings    func()
 }
 
 func newFakeStore(events *[]string, orgs ...OrgState) *fakeStore {
@@ -93,6 +97,10 @@ func (f *fakeStore) Warned(_ context.Context, orgID string, graceStart time.Time
 }
 
 func (f *fakeStore) Holdings(_ context.Context, orgID string) (Holdings, error) {
+	f.holdingsReads++
+	if f.onHoldings != nil {
+		f.onHoldings()
+	}
 	return f.holdings[orgID], nil
 }
 
@@ -760,5 +768,34 @@ func TestAGraceOfZeroDaysPausesWithoutWaitingForAWarning(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(*r.events, ","), "pause a1") {
 		t.Fatalf("an operator who set no grace wants no wait: %v", *r.events)
+	}
+}
+
+// The two warning checks are separate guards: the pass's own, before it looks at an org's holdings, and the
+// check just before each pause, which reads the org again.
+func TestAnOrgWithNoRecordedWarningIsNotEvenLookedAtByThePass(t *testing.T) {
+	r := newRig(zeroOrg(at(-3 * grace)))
+	r.store.unwarned["org-1"] = true
+	r.store.holdings["org-1"] = holding(2000, 2048, service(KindApp, "a1", 2000, 2048, time.Hour))
+	if err := r.enforcer.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if r.store.holdingsReads != 0 || strings.Contains(strings.Join(*r.events, ","), "pause") {
+		t.Fatalf("the pass stops at the warning gate: %d holdings reads, %v", r.store.holdingsReads, *r.events)
+	}
+}
+
+func TestAWarningThatVanishesBetweenThePassAndThePauseStopsThePause(t *testing.T) {
+	r := newRig(zeroOrg(at(-3 * grace)))
+	r.store.holdings["org-1"] = holding(2000, 2048, service(KindApp, "a1", 2000, 2048, time.Hour))
+	r.store.onHoldings = func() { r.store.unwarned["org-1"] = true } // after the pass's check passed
+	if err := r.enforcer.Pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if r.store.holdingsReads == 0 {
+		t.Fatal("the pass's own check must have passed for this to test the pause's")
+	}
+	if strings.Contains(strings.Join(*r.events, ","), "pause") || strings.Contains(strings.Join(*r.events, ","), "record") {
+		t.Fatalf("the check just before the pause re-reads the warning: %v", *r.events)
 	}
 }

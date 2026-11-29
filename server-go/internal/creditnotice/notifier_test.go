@@ -131,7 +131,7 @@ func (w *world) ClaimNext(_ context.Context) (Delivery, bool, error) {
 	return Delivery{}, false, nil
 }
 
-func (w *world) CanReceive(_ context.Context, _ string, recipient string) (bool, error) {
+func (w *world) CanReceive(_ context.Context, _, recipient string) (bool, error) {
 	return !w.gone[recipient], nil
 }
 

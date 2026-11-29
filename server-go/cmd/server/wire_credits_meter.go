@@ -61,6 +61,9 @@ func creditBurnBootCheck(cfg config.AppConfig) error {
 			return fmt.Errorf("FEATURE_CREDITBURN needs FEATURE_%s on first: %s", strings.ToUpper(string(need.feature)), need.why)
 		}
 	}
+	if cfg.CreditMeter.GraceDays < 1 {
+		return fmt.Errorf("FEATURE_CREDITBURN needs CREDIT_GRACE_DAYS of at least 1 (it is %d): a grace of 0 pauses with no time to warn the owners", cfg.CreditMeter.GraceDays)
+	}
 	if !creditMailConfigured(cfg) {
 		return fmt.Errorf("FEATURE_CREDITBURN needs a configured mail sender (EMAIL_PROVIDER with its credentials): owners are mailed before their services pause, and without mail a free org would be paused with no warning")
 	}

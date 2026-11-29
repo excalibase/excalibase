@@ -3,6 +3,9 @@ package email
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -172,7 +175,45 @@ func TestAnIdempotencyKeyReachesResendAsTheIdempotencyKeyOption(t *testing.T) {
 	if _, err := s.Send(context.Background(), Message{To: []string{"a@x.test"}, Subject: "s", TextBody: "b"}); err != nil {
 		t.Fatal(err)
 	}
-	if fake.options != nil && fake.options.IdempotencyKey != "" {
-		t.Fatalf("a message with no key sends none: %+v", fake.options)
+	if fake.options == nil || fake.options.IdempotencyKey != "" {
+		t.Fatalf("a message with no key sends an empty, non-nil options value: %+v", fake.options)
+	}
+}
+
+// The real SDK client against a local server: the path every platform mail takes, with and without a key.
+func TestTheRealResendClientSendsWithAndWithoutAnIdempotencyKey(t *testing.T) {
+	var mu sync.Mutex
+	var keys []string
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		calls++
+		keys = append(keys, r.Header.Get("Idempotency-Key"))
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"re_real"}`))
+	}))
+	defer server.Close()
+	client := resend.NewClient("re_test_key")
+	base, err := url.Parse(server.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.BaseURL = base // never api.resend.com
+	s := newResendSenderForTest(client.Emails, "noreply@x.test", "Excalibase", 100)
+
+	for _, key := range []string{"", "credit-notice/org-1/reminder/1/a@x.test"} {
+		id, err := s.Send(context.Background(), Message{To: []string{"a@x.test"}, Subject: "s", TextBody: "b", IdempotencyKey: key})
+		if err != nil || id != "re_real" {
+			t.Fatalf("key %q: %q %v", key, id, err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if calls != 2 {
+		t.Fatalf("the local server saw %d calls, want 2", calls)
+	}
+	if keys[0] != "" || keys[1] != "credit-notice/org-1/reminder/1/a@x.test" {
+		t.Fatalf("Idempotency-Key headers %q", keys)
 	}
 }

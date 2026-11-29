@@ -227,7 +227,7 @@ func TestCanReceiveIsTrueOnlyWhileThePersonIsAVerifiedActiveOwnerOrAdminOfThatOr
 	admin := member(t, store, org, "nj-admin", domain.OrgRoleAdmin, true)
 	dev := member(t, store, org, "nj-dev", domain.OrgRoleDeveloper, true)
 	unverified := member(t, store, org, "nj-unv", domain.OrgRoleAdmin, false)
-	check := func(who string, orgID string, want bool) {
+	check := func(who, orgID string, want bool) {
 		t.Helper()
 		if got, err := notices.CanReceive(ctx, orgID, who); err != nil || got != want {
 			t.Fatalf("%s in %s: %v %v, want %v", who, orgID, got, err, want)

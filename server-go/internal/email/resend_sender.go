@@ -116,10 +116,8 @@ func (s *ResendSender) Send(ctx context.Context, msg Message) (string, error) {
 		params.Tags = tags
 	}
 
-	var options *resend.SendEmailOptions
-	if msg.IdempotencyKey != "" {
-		options = &resend.SendEmailOptions{IdempotencyKey: msg.IdempotencyKey}
-	}
+	// Always non-nil: the SDK calls a method on it. An empty key sets no header.
+	options := &resend.SendEmailOptions{IdempotencyKey: msg.IdempotencyKey}
 	resp, err := s.emails.SendWithOptions(ctx, params, options)
 	if err != nil {
 		return "", classifyResendError(err)
