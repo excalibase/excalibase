@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"io"
 	"math/big"
 	"slices"
@@ -76,13 +77,8 @@ func TestIntegration_MySQLReloadsARenewedCertificate(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	code, output, err := container.Exec(ctx, []string{"mysql", "-uroot", "-proot-pw", "-e", "ALTER INSTANCE RELOAD TLS"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code != 0 {
-		message, _ := io.ReadAll(output)
-		t.Fatalf("ALTER INSTANCE RELOAD TLS exited %d: %s", code, message)
+	if reloaded := containerexec.Must(ctx, t, container, []string{"mysql", "-uroot", "-proot-pw", "-e", "ALTER INSTANCE RELOAD TLS"}); strings.Contains(reloaded, "ERROR") {
+		t.Fatalf("ALTER INSTANCE RELOAD TLS reported an error: %s", reloaded)
 	}
 
 	fresh, freshSerial := verifiedPool(t, ca, addr)

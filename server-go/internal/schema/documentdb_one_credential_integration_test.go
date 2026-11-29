@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"os"
 	"strings"
 	"testing"
@@ -84,22 +85,7 @@ func documentDBLocal(ctx context.Context, t *testing.T) testcontainers.Container
 
 // runInContainer executes a command and returns its exit code and output.
 func runInContainer(ctx context.Context, container testcontainers.Container, argv []string) (int, string, error) {
-	code, reader, err := container.Exec(ctx, argv)
-	if err != nil {
-		return code, "", err
-	}
-	out := new(strings.Builder)
-	if reader != nil {
-		buf := make([]byte, 8192)
-		for {
-			n, readErr := reader.Read(buf)
-			out.Write(buf[:n])
-			if readErr != nil {
-				break
-			}
-		}
-	}
-	return code, out.String(), nil
+	return containerexec.Run(ctx, container, argv)
 }
 
 // requireScramForUser makes the container's Postgres actually check this

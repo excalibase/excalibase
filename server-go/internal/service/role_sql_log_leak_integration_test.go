@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/hex"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"io"
 	"strings"
 	"testing"
@@ -507,15 +508,11 @@ func TestPasswordsWithHostileBytesSignInThroughTheirVerifier(t *testing.T) {
 // the command has finished, which turned a refused login into a "success".
 func (p *rolePostgres) signIn(t *testing.T, role, password string) (int, string) {
 	t.Helper()
-	code, out, err := p.container.Exec(context.Background(),
+	code, out, err := containerexec.Run(context.Background(), p.container,
 		[]string{"sh", "-c", `psql -h "$(hostname -i)" -U ` + role + ` -d app -tAc "SELECT 1" 2>&1`},
-		tcexec.WithEnv([]string{"PGPASSWORD=" + password}), tcexec.Multiplexed())
+		tcexec.WithEnv([]string{"PGPASSWORD=" + password}))
 	if err != nil {
 		t.Fatalf("exec psql as %s: %v", role, err)
 	}
-	body, err := io.ReadAll(out)
-	if err != nil {
-		t.Fatalf("read psql output as %s: %v", role, err)
-	}
-	return code, string(body)
+	return code, out
 }

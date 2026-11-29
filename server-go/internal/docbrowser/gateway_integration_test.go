@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"os"
 	"strings"
 	"testing"
@@ -69,10 +70,10 @@ func startGateway(ctx context.Context, t *testing.T) testcontainers.Container {
 
 func superuserSQL(ctx context.Context, t *testing.T, container testcontainers.Container, statement string) {
 	t.Helper()
-	code, _, err := container.Exec(ctx, []string{"psql", "-v", "ON_ERROR_STOP=1", "-p", localPostgresPort,
+	out := containerexec.Must(ctx, t, container, []string{"psql", "-v", "ON_ERROR_STOP=1", "-p", localPostgresPort,
 		"-U", "documentdb", "-d", "postgres", "-c", statement})
-	if err != nil || code != 0 {
-		t.Fatalf("SQL %q: exit %d err %v", statement, code, err)
+	if strings.Contains(out, "ERROR:") {
+		t.Fatalf("SQL %q reported an error although psql exited 0: %s", statement, out)
 	}
 }
 

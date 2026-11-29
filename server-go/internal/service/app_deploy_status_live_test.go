@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
 	"io"
 	"net"
@@ -132,9 +133,7 @@ func startAppLiveLabWith(t *testing.T, runtimeClass, handler string, extra ...te
 	}
 	lab.container = container
 	// Cilium's pods mount /sys/fs/bpf with propagation, which a docker container's private root refuses.
-	if code, _, err := container.Exec(lab.ctx, []string{"mount", "--make-rshared", "/"}); err != nil || code != 0 {
-		t.Fatalf("make the k3s root mount shared: exit %d: %v", code, err)
-	}
+	containerexec.Must(lab.ctx, t, container, []string{"mount", "--make-rshared", "/"})
 	lab.connect(t)
 	lab.installCilium(t)
 	lab.installHAProxy(t)
