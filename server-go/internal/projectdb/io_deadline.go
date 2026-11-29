@@ -3,6 +3,7 @@ package projectdb
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"errors"
 	"net"
 	"sync"
@@ -33,13 +34,33 @@ const poolIOMargin = 10 * time.Second
 // unblock a read, so without this a server that stops answering (its pod
 // replaced by a restore or failover) holds the call forever (EXC-650).
 func OpenPostgres(dsn string, ioTimeout time.Duration) (*sql.DB, error) {
+	connector, err := boundedConnector(dsn, ioTimeout)
+	if err != nil {
+		return nil, err
+	}
+	return sql.OpenDB(connector), nil
+}
+
+// OpenPostgresRefreshing is OpenPostgres for a long-lived pool: a login the
+// server refuses is retried once with the connection string reread returns, so
+// a credential rotated elsewhere does not fail the pool until it is reopened.
+func OpenPostgresRefreshing(dsn string, ioTimeout time.Duration, label string, reread func(context.Context) (string, error)) (*sql.DB, error) {
+	build := func(next string) (driver.Connector, error) { return boundedConnector(next, ioTimeout) }
+	inner, err := build(dsn)
+	if err != nil {
+		return nil, err
+	}
+	return sql.OpenDB(&reauthConnector{build: build, reread: reread, label: label, inner: inner, dsn: dsn}), nil
+}
+
+func boundedConnector(dsn string, ioTimeout time.Duration) (*pq.Connector, error) {
 	connector, err := pq.NewConnector(dsn)
 	if err != nil {
 		// lib/pq can echo the connection string, password included.
 		return nil, errors.New("project database connection string is not valid")
 	}
 	connector.Dialer(boundedDialer{timeout: ioTimeout})
-	return sql.OpenDB(connector), nil
+	return connector, nil
 }
 
 // boundedDialer wraps every connection it opens in a deadlineConn.

@@ -27,7 +27,7 @@ func (h *FunctionHandler) NewReplayer(cfg edgefn.ReplayConfig) (*edgefn.Replayer
 // from the store — exactly what Create sent the first time.
 func (h *FunctionHandler) ReplayDeploys(ctx context.Context, projectID string) ([]edgefn.DeployRequest, error) {
 	// A suspended owner's functions are not put back into a runtime that lost them (EXC-845).
-	if err := h.orgGuard.CheckServing(ctx, projectID); err != nil {
+	if err := h.orgGuard.CheckServingFresh(ctx, projectID); err != nil {
 		return nil, err
 	}
 	// Nor a limited owner's (EXC-899): code is not pushed into a runtime for them.

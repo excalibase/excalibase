@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -180,12 +181,13 @@ func TestWatch_AReplicaThatLostItsClaimStopsWatching(t *testing.T) {
 	svc.claimLease, svc.claimRenew = time.Minute, 10*time.Millisecond
 	waiting, cancelled := make(chan struct{}), make(chan struct{})
 	var once atomic.Bool
+	var closeCancelled sync.Once
 	kube.AppRolloutFunc = func(ctx context.Context, _, _, _ string, _ time.Duration) error {
 		if once.CompareAndSwap(false, true) {
 			close(waiting)
 		}
 		<-ctx.Done()
-		close(cancelled)
+		closeCancelled.Do(func() { close(cancelled) })
 		return ctx.Err()
 	}
 	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
@@ -198,6 +200,41 @@ func TestWatch_AReplicaThatLostItsClaimStopsWatching(t *testing.T) {
 	case <-cancelled:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the replica kept watching a rollout another replica owns")
+	}
+}
+
+// A pause or delete on another replica supersedes the deploy in the database; this
+// replica holds the only watch in memory, so it must stop when its renewal finds that.
+func TestWatch_ADeploySupersededOnAnotherReplicaStopsThisReplicasWatch(t *testing.T) {
+	app := sampleDeployApp()
+	svc, deploys, kube := newDeployTestService(t, app)
+	svc.async = func(f func()) { go f() }
+	svc.SetReplicaID("pod-b")
+	svc.claimLease, svc.claimRenew = time.Minute, 10*time.Millisecond
+	waiting, cancelled := make(chan struct{}), make(chan struct{})
+	var once atomic.Bool
+	var closeCancelled sync.Once
+	kube.AppRolloutFunc = func(ctx context.Context, _, _, _ string, _ time.Duration) error {
+		if once.CompareAndSwap(false, true) {
+			close(waiting)
+		}
+		<-ctx.Done()
+		closeCancelled.Do(func() { close(cancelled) })
+		return ctx.Err()
+	}
+	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-waiting
+	deploys.supersedeUnfinished(app.ID) // what the pause on pod-a wrote
+	select {
+	case <-cancelled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watch kept running for a deploy another replica's pause superseded")
+	}
+	if got := deploys.getByID(deploy.ID).Status; got != apphost.DeployStatusSuperseded {
+		t.Fatalf("deploy: got %q, want it left superseded", got)
 	}
 }
 

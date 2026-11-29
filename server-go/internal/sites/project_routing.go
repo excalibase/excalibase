@@ -164,7 +164,7 @@ func (s *Service) reconcileServerSite(ctx context.Context, site *Site, serve boo
 	}
 	// A suspended owner's site is taken off the router, not just left alone:
 	// the timer is what keeps it off once anything routed it again (EXC-845).
-	if errors.Is(s.options.OrgGuard.CheckServingUnlessAdmin(ctx, site.ProjectID), orgguard.ErrOrgSuspended) {
+	if errors.Is(s.options.OrgGuard.CheckServingFreshUnlessAdmin(ctx, site.ProjectID), orgguard.ErrOrgSuspended) {
 		return s.unrouteSite(ctx, site)
 	}
 	serving, err := s.projectServing(ctx, site.ProjectID)
@@ -200,7 +200,9 @@ func (s *Service) unrouteSuspended(ctx context.Context) []error {
 	}
 	var failures []error
 	for _, site := range all {
-		if !errors.Is(s.options.OrgGuard.CheckServing(ctx, site.ProjectID), orgguard.ErrOrgSuspended) {
+		// Fresh: the sweep runs every ten minutes, so a cached answer would leave a site
+		// another replica suspended routed until the pass after.
+		if !errors.Is(s.options.OrgGuard.CheckServingFresh(ctx, site.ProjectID), orgguard.ErrOrgSuspended) {
 			continue
 		}
 		siteCtx, cancel := context.WithTimeout(ctx, reconcileSiteTimeout)

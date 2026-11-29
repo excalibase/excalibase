@@ -266,7 +266,7 @@ func (o *Opener) Open(_ context.Context, projectID string) (*sql.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	return o.cached(projectID, projectID, appRole, o.openPostgresFor(inst))
+	return o.cached(projectID, projectID, appRole, o.openPostgresFor(inst, projectID, appRole))
 }
 
 // OpenScheduler returns the project's pool for the scheduler's bookkeeping in
@@ -277,7 +277,7 @@ func (o *Opener) OpenScheduler(_ context.Context, projectID string) (*sql.DB, er
 	if err != nil {
 		return nil, err
 	}
-	return o.cached(projectID, schedulerKey(projectID), schedulerRole, o.openPostgresFor(inst))
+	return o.cached(projectID, schedulerKey(projectID), schedulerRole, o.openPostgresFor(inst, projectID, schedulerRole))
 }
 
 // OpenOwner returns the project's pool logged in as its owner. Only role
@@ -288,7 +288,7 @@ func (o *Opener) OpenOwner(_ context.Context, projectID string) (*sql.DB, error)
 	if err != nil {
 		return nil, err
 	}
-	return o.cached(projectID, ownerKey(projectID), ownerRole, o.openPostgresFor(inst))
+	return o.cached(projectID, ownerKey(projectID), ownerRole, o.openPostgresFor(inst, projectID, ownerRole))
 }
 
 // ownerRole is the vault record name of the project's owner login.
@@ -312,7 +312,7 @@ func (o *Opener) cached(projectID, key, role string, open func(creds map[string]
 		delete(o.pools, key)
 		time.AfterFunc(retireGrace, func() { o.closePool(p.db) })
 	}
-	creds, err := o.vault.Get(fmt.Sprintf("projects/%s/credentials/%s", projectID, role))
+	creds, err := o.vault.Get(credentialsPath(projectID, role))
 	if err != nil {
 		return nil, fmt.Errorf("read %s credentials for %s: %w", role, projectID, err)
 	}
@@ -330,19 +330,54 @@ func (o *Opener) cached(projectID, key, role string, open func(creds map[string]
 }
 
 // openPostgresFor opens a pool the way the project's own row says it is reached.
-func (o *Opener) openPostgresFor(inst *domain.DatabaseInstance) func(creds map[string]string) (*sql.DB, error) {
+// The pool rereads the role's credential from the vault when a login is refused:
+// another replica may have rotated it since this one read it.
+func (o *Opener) openPostgresFor(inst *domain.DatabaseInstance, projectID, role string) func(creds map[string]string) (*sql.DB, error) {
 	overrides := OverridesFor(o.overrides, inst)
+	dsnFrom := func(creds map[string]string) (string, error) { return poolDSN(creds, overrides, o.limits) }
+	reread := func(ctx context.Context) (string, error) {
+		creds, err := vaultGetWithin(ctx, o.vault, credentialsPath(projectID, role))
+		if err != nil {
+			return "", fmt.Errorf("read %s credentials for %s: %w", role, projectID, err)
+		}
+		return dsnFrom(creds)
+	}
+	label := fmt.Sprintf("project %s role %s", projectID, role)
 	return func(creds map[string]string) (*sql.DB, error) {
-		dsn, err := poolDSN(creds, overrides, o.limits)
+		dsn, err := dsnFrom(creds)
 		if err != nil {
 			return nil, err
 		}
-		db, err := OpenPostgres(dsn, o.limits.ioTimeout())
+		db, err := OpenPostgresRefreshing(dsn, o.limits.ioTimeout(), label, reread)
 		if err != nil {
 			return nil, fmt.Errorf("open database: %w", err)
 		}
 		return db, nil
 	}
+}
+
+// vaultGetWithin reads a secret but gives up when ctx ends: the vault client
+// takes no context, and a slow vault must not hold a connect past its caller's deadline.
+func vaultGetWithin(ctx context.Context, v vaultclient.VaultClient, path string) (map[string]string, error) {
+	type result struct {
+		creds map[string]string
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		creds, err := v.Get(path)
+		done <- result{creds, err}
+	}()
+	select {
+	case got := <-done:
+		return got.creds, got.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func credentialsPath(projectID, role string) string {
+	return fmt.Sprintf("projects/%s/credentials/%s", projectID, role)
 }
 
 // OverridesFor adds what a single host's row states to the process-wide

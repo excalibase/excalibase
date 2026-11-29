@@ -309,7 +309,7 @@ func (s *Service) routeHostname(ctx context.Context, site *Site, hostname *Custo
 }
 
 func (s *Service) projectServing(ctx context.Context, projectID string) (bool, error) {
-	if err := s.options.OrgGuard.CheckServingUnlessAdmin(ctx, projectID); err != nil {
+	if err := s.options.OrgGuard.CheckServingFreshUnlessAdmin(ctx, projectID); err != nil {
 		if errors.Is(err, orgguard.ErrOrgSuspended) {
 			return false, nil
 		}
