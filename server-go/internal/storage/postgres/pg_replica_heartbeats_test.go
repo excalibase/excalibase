@@ -49,3 +49,18 @@ func TestReplicaHeartbeats_ABeatNeverTakesAConnectionFromTheRequestPool(t *testi
 		t.Fatalf("request pool in use went from %d to %d", before, after)
 	}
 }
+
+func TestReplicaHeartbeats_ADatabaseThatIsGoneIsAnErrorNotASilentBeat(t *testing.T) {
+	store := testStore(t)
+	probe := store.ProbeDB()
+	beats := NewReplicaHeartbeats(probe)
+	if err := probe.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := beats.Beat(context.Background(), "pod-a"); err == nil {
+		t.Error("a beat on a closed connection reported success")
+	}
+	if _, err := beats.Ages(context.Background()); err == nil {
+		t.Error("reading ages from a closed connection reported success")
+	}
+}

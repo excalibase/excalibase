@@ -41,6 +41,7 @@ type PoolPressureMonitor struct {
 	metric   string
 	leader   *Leadership
 	beats    ReplicaHeartbeats
+	every    time.Duration // sample period; zero is poolSampleEvery
 	replica  string
 
 	mu    sync.Mutex
@@ -180,7 +181,11 @@ func orphaned(alert domain.Alert, ages map[string]time.Duration, now time.Time) 
 // connection, which is the thing that ran out, so a sample that is still
 // waiting for one is never joined by another.
 func (m *PoolPressureMonitor) Run(ctx context.Context) {
-	ticker := time.NewTicker(poolSampleEvery)
+	every := m.every
+	if every <= 0 {
+		every = poolSampleEvery
+	}
+	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	m.Beat(ctx)
 	for {

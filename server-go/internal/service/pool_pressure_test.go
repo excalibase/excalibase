@@ -147,9 +147,10 @@ func TestPoolPressure_AReplicaDoesNotResolveAnotherReplicasAlert(t *testing.T) {
 
 // heartbeats is the shared table of when each replica last checked in.
 type heartbeats struct {
-	clock *poolClock
-	seen  map[string]time.Time
-	err   error
+	clock   *poolClock
+	seen    map[string]time.Time
+	err     error
+	beatErr error
 }
 
 func newHeartbeats(clock *poolClock) *heartbeats {
@@ -157,6 +158,9 @@ func newHeartbeats(clock *poolClock) *heartbeats {
 }
 
 func (h *heartbeats) Beat(_ context.Context, replica string) error {
+	if h.beatErr != nil {
+		return h.beatErr
+	}
 	h.seen[replica] = h.clock.now()
 	return nil
 }
@@ -351,5 +355,47 @@ func TestPoolPressure_AReplicaWithNoHeartbeatRowHasNoClaimOnItsAlert(t *testing.
 	leader.SweepStale(context.Background())
 	if poolAlertsOpen(fleet.alerts) != 0 {
 		t.Fatal("an alert with no replica heartbeat was kept")
+	}
+}
+
+func (h *heartbeats) fail(err error) { h.beatErr = err }
+
+// A heartbeat that cannot be written is logged and the monitor carries on.
+func TestPoolPressure_ABeatThatFailsDoesNotStopTheMonitor(t *testing.T) {
+	fleet := newPoolFleet(t)
+	full := 20
+	monitor := fleet.replica("pod-a", &full, nil)
+	fleet.beats.fail(errors.New("probe connection down"))
+	monitor.Beat(context.Background())
+	if _, beat := fleet.beats.seen["pod-a"]; beat {
+		t.Fatal("the failing store recorded a beat")
+	}
+}
+
+// Run beats at once and on every tick, samples, and sweeps as the leader; it
+// ends with its context.
+func TestPoolPressure_RunBeatsSamplesAndSweepsUntilItsContextEnds(t *testing.T) {
+	fleet := newPoolFleet(t)
+	full, idle := 20, 0
+	gone := fleet.replica("pod-gone", &full, nil)
+	fleet.pin(gone)
+	fleet.clock.at = fleet.clock.at.Add(poolHeartbeatStaleAfter + time.Second)
+	leader := fleet.replica("pod-leader", &idle, AlwaysLeader{})
+	leader.every = 5 * time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		leader.Run(ctx)
+		close(done)
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for poolAlertsOpen(fleet.alerts) != 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if poolAlertsOpen(fleet.alerts) != 0 {
+		t.Fatal("Run never swept the vanished replica's alert")
 	}
 }
