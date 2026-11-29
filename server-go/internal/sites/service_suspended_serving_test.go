@@ -207,22 +207,14 @@ func TestReconcileServerSites_ReadsASuspensionMadeOnAnotherReplicaFresh(t *testi
 	if _, err := h.deploy(t, site, sitestest.ServerDist(t, "export default 1")); err != nil {
 		t.Fatalf("Deploy: %v", err)
 	}
-	instances := fakestore.NewInstances()
-	instances.Items[testProject] = &domain.DatabaseInstance{ProjectID: testProject, OrgID: "org-1"}
-	var suspended atomic.Bool
-	guard := orgguard.New(instances, func(context.Context) (map[string]bool, error) {
-		return map[string]bool{"org-1": suspended.Load()}, nil
-	}).WithServingTTL(time.Hour)
-	if err := guard.CheckServing(context.Background(), testProject); err != nil {
-		t.Fatalf("precondition: %v", err) // this replica has cached "serving"
-	}
+	guard, suspendElsewhere := warmGuard(t)
 	options := serverOptions(t, features.NewStatic(features.SitesServer), h.store)
 	options.OrgGuard = guard
 	guarded, err := sites.NewService(h.store, h.publisher, h.origins, options)
 	if err != nil {
 		t.Fatal(err)
 	}
-	suspended.Store(true) // the other replica suspended the owner
+	suspendElsewhere()
 	delete(h.publisher.Hosts, site.Hostname)
 
 	if err := guarded.ReconcileServerSites(context.Background()); err != nil {
@@ -230,5 +222,48 @@ func TestReconcileServerSites_ReadsASuspensionMadeOnAnotherReplicaFresh(t *testi
 	}
 	if _, routed := h.publisher.Hosts[site.Hostname]; routed {
 		t.Fatal("the sweep routed a site whose owner another replica suspended: it trusted the cache")
+	}
+}
+
+// warmGuard is this replica's guard: it has cached "serving" for the project
+// and trusts it for an hour. The returned call is another replica suspending the owner.
+func warmGuard(t *testing.T) (*orgguard.Guard, func()) {
+	t.Helper()
+	instances := fakestore.NewInstances()
+	instances.Items[testProject] = &domain.DatabaseInstance{ProjectID: testProject, OrgID: "org-1"}
+	var suspended atomic.Bool
+	guard := orgguard.New(instances, func(context.Context) (map[string]bool, error) {
+		return map[string]bool{"org-1": suspended.Load()}, nil
+	}).WithServingTTL(time.Hour)
+	if err := guard.CheckServing(context.Background(), testProject); err != nil {
+		t.Fatalf("precondition: %v", err)
+	}
+	return guard, func() { suspended.Store(true) }
+}
+
+// A static site is not in the server-site list, so only the suspended-owner
+// pass can take it off the router when another replica suspends the owner.
+func TestReconcileServerSites_UnroutesAStaticSiteOfAnOwnerSuspendedOnAnotherReplica(t *testing.T) {
+	h := newHarness(t)
+	site := h.createSite(t, "shop")
+	if _, err := h.deploy(t, site, viteDist(t)); err != nil {
+		t.Fatal(err)
+	}
+	guard, suspendElsewhere := warmGuard(t)
+	guarded, err := sites.NewService(h.store, h.publisher, h.origins,
+		sites.Options{BaseDomain: testDomain, SpoolDir: t.TempDir(), OrgGuard: guard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, routed := h.publisher.Hosts[site.Hostname]; !routed {
+		t.Fatal("precondition: the static site is routed")
+	}
+	suspendElsewhere()
+
+	if err := guarded.ReconcileServerSites(context.Background()); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if _, routed := h.publisher.Hosts[site.Hostname]; routed {
+		t.Fatal("the sweep left routed a site whose owner another replica suspended: it trusted the cache")
 	}
 }

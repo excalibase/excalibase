@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -159,5 +160,95 @@ func TestVaultGetWithin_GivesUpWhenTheCallersDeadlinePasses(t *testing.T) {
 	}
 	if time.Since(started) > time.Second {
 		t.Fatalf("held the caller for %s past its deadline", time.Since(started))
+	}
+}
+
+// A burst of logins refused for one stale credential reads the vault once:
+// the others wait for that read, so a slow vault holds one read per pool.
+func TestReauthConnector_ConcurrentRefusalsShareOneReread(t *testing.T) {
+	const logins = 8
+	release := make(chan struct{})
+	var reads atomic.Int32
+	fresh := &stubConnector{}
+	connector := &reauthConnector{
+		inner: &stubConnector{err: errBadPassword}, dsn: "old",
+		build: builder(map[string]*stubConnector{"new": fresh}),
+		reread: func(context.Context) (string, error) {
+			reads.Add(1)
+			<-release
+			return "new", nil
+		},
+	}
+	var wg sync.WaitGroup
+	failures := make(chan error, logins)
+	for range logins {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := connector.Connect(context.Background())
+			failures <- err
+		}()
+	}
+	waitUntil(t, func() bool { return reads.Load() >= 1 })
+	time.Sleep(50 * time.Millisecond) // let the others reach the wait
+	close(release)
+	wg.Wait()
+	close(failures)
+	for err := range failures {
+		if err != nil {
+			t.Fatalf("a waiting login failed: %v", err)
+		}
+	}
+	if reads.Load() != 1 {
+		t.Fatalf("vault read %d times for one rotation, want once", reads.Load())
+	}
+}
+
+// A login refused for an older credential, after a newer one was swapped in,
+// must not read the vault again nor put the older one back.
+func TestReauthConnector_AnOlderRefusalNeverOverwritesANewerCredential(t *testing.T) {
+	newer := &stubConnector{}
+	connector := &reauthConnector{
+		inner: newer, dsn: "newer", build: builder(nil),
+		reread: func(context.Context) (string, error) {
+			t.Fatal("reread for a credential already replaced")
+			return "older", nil
+		},
+	}
+	got, ok := connector.refreshed(context.Background(), "older")
+	if !ok || got != driver.Connector(newer) {
+		t.Fatalf("got %v ok=%v, want the newer connector", got, ok)
+	}
+	if connector.dsn != "newer" {
+		t.Fatalf("dsn = %q, want it left at newer", connector.dsn)
+	}
+}
+
+func TestReauthConnector_AWaitingLoginGivesUpAtItsOwnDeadline(t *testing.T) {
+	block := make(chan struct{})
+	defer close(block)
+	connector := &reauthConnector{
+		inner: &stubConnector{err: errBadPassword}, dsn: "old", build: builder(nil),
+		reread: func(context.Context) (string, error) { <-block; return "new", nil },
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	if _, err := connector.Connect(ctx); !isAuthFailure(err) {
+		t.Fatalf("err=%v, want the refusal", err)
+	}
+	if time.Since(started) > time.Second {
+		t.Fatalf("held past its deadline for %s", time.Since(started))
+	}
+}
+
+func waitUntil(t *testing.T, condition func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !condition() {
+		if time.Now().After(deadline) {
+			t.Fatal("condition never held")
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

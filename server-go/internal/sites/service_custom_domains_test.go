@@ -642,3 +642,19 @@ func TestAHostnameDownForTheLifetimeIsDropped(t *testing.T) {
 		t.Fatal("still on the zone")
 	}
 }
+
+// A suspension made on another replica is not in this replica's guard cache:
+// the hostname check must still refuse to route the custom domain.
+func TestAHostnameOfAnOwnerSuspendedOnAnotherReplicaIsNotRouted(t *testing.T) {
+	guard, suspendElsewhere := warmGuard(t)
+	h := newDomainHarnessWith(t, func(options *sites.Options) { options.OrgGuard = guard })
+	site := h.liveSite(t, "shop")
+	added := h.add(t, site, "www.example.com")
+	h.zone.SetState("www.example.com", "active", "active")
+	suspendElsewhere()
+
+	h.refresh(t, site, added.ID)
+	if h.routed("www.example.com") {
+		t.Fatal("routed a custom domain whose owner another replica suspended: the check trusted the cache")
+	}
+}
