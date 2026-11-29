@@ -25,6 +25,16 @@ FAIL=0
 FAILED_FILES=()
 START=$(date +%s)
 
+# A worker stopped while it writes its coverage profile leaves a zero-length
+# file, and `deno coverage` refuses the whole directory over it. Each request
+# of a function now runs in its own short-lived worker (EXC-336), so that
+# happens; the profile of a worker that was killed holds nothing worth keeping.
+prune_empty_profiles() {
+  if [ -n "${DENO_COVERAGE_DIR:-}" ] && [ -d "$DENO_COVERAGE_DIR" ]; then
+    find "$DENO_COVERAGE_DIR" -name '*.json' -size 0 -delete
+  fi
+}
+
 run_file() {
   local f="$1"
   for attempt in $(seq 1 "$RETRIES"); do
@@ -39,6 +49,7 @@ run_file() {
     fi
     # shellcheck disable=SC2086
     if deno test --allow-all --no-check --quiet ${DENO_TEST_FLAGS:-} $covflag "$f" > /tmp/dt-out.log 2>&1; then
+      prune_empty_profiles
       if [ "$attempt" -gt 1 ]; then
         printf "  ✓ %s (passed on attempt %d)\n" "${f#test/}" "$attempt"
       else
