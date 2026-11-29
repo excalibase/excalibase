@@ -1482,8 +1482,8 @@ changed or renamed migration breaks these rules.
 **Rolling back.** A release that finds the database ahead of its own migrations logs
 `schema is at migration N, newer than this binary's M` and starts without migrating, unless the
 floor is above what it knows. A dirty schema (a migration that failed half way) still stops the
-start. Rollback works only to a release that contains this code (1.8.1 and later, and the
-release/1.7 backport); an older release stops with `no migration found for version N`.
+start. Rollback works only to a release that contains this code (the release that ships
+this change, and the release/1.7 backport); an older release stops with `no migration found for version N`.
 
 ## 8. Common incidents
 
