@@ -50,7 +50,7 @@ export class RequestWorkers {
 
   /** Stop every worker of `owner` still running, e.g. when it is deleted. */
   stopAll(owner: string): void {
-    for (const worker of [...(this.byOwner.get(owner) ?? [])]) this.end(owner, worker);
+    for (const worker of this.byOwner.get(owner) ?? []) this.end(owner, worker);
   }
 
   get inUse(): number {

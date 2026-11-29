@@ -39,10 +39,12 @@ import { newId } from "./runtime/ids.ts";
 import { MutationScopes } from "./runtime/mutation_scopes.ts";
 import { drainThenExit, shutdownDrainMs } from "./runtime/shutdown.ts";
 import { failPending } from "./runtime/pending.ts";
+import { logEntryFrom, projectIdOf, settleReply } from "./runtime/worker_messages.ts";
+import { rpcFailure, serveRpc } from "./runtime/worker_rpc.ts";
 import { createRequestWorkers } from "./runtime/request_workers.ts";
 import { bootWorker, handleWorkerCrash, terminateQuietly, UserCodeError, type WorkerSpec, wireWorker } from "./runtime/worker_boot.ts";
 import { runXFailure, runXTargetError, withoutCrashDetail } from "./runtime/invoke_errors.ts";
-import type { InvokeResponse, RunXFailure } from "./runtime/invoke_errors.ts";
+import type { InvokeResponse } from "./runtime/invoke_errors.ts";
 import { outboundDeniedMessage } from "./runtime/outbound_denied.ts";
 import { handlerContractRefusal } from "./runtime/handler_contract.ts";
 import { appendLog, DeployRefusals } from "./runtime/refusals.ts";
@@ -1475,24 +1477,16 @@ class FunctionRuntime {
       if (!msg) return;
 
       if (msg.type === "log") {
-        const level = typeof msg.level === "string" ? msg.level : "log";
-        const text = typeof msg.msg === "string" ? msg.msg : "";
-        const ts = typeof msg.ts === "number" ? msg.ts : Date.now();
-        meta.logs.push({ level, msg: text, ts });
-        if (meta.logs.length > LOG_RING_SIZE) {
-          meta.logs.splice(0, meta.logs.length - LOG_RING_SIZE);
-        }
+        appendLog(meta.logs, logEntryFrom(msg, Date.now()), LOG_RING_SIZE);
         return;
       }
 
       if (msg.type === "metadata") {
         // Late metadata (post-init). Forward as fire-and-forget — same
         // best-effort semantics as the init-time path.
-        if (PROVISIONING_URL !== "") {
-          forwardMetadataToProvisioning(id, msg.exports).catch((err) => {
-            console.warn(`[runtime] late metadata forward failed for ${id}:`, err);
-          });
-        }
+        forwardMetadataToProvisioning(id, msg.exports).catch((err) => {
+          console.warn(`[runtime] late metadata forward failed for ${id}:`, err);
+        });
         return;
       }
 
@@ -1507,22 +1501,7 @@ class FunctionRuntime {
         // pod) falls back to an HTTP self-call to the gateway's
         // /internal/invoke route. Out of scope for the in-process tests;
         // the gateway side already supports the route.
-        const rpcId = msg.rpcId;
-        if (typeof rpcId !== "number") return;
-        void (async () => {
-          let result: { ok: true; data: unknown } | RunXFailure;
-          try {
-            const data = await dispatchRunX(meta.id, msg as RunXMessage);
-            result = { ok: true, data };
-          } catch (err) {
-            result = runXFailure(err);
-          }
-          try {
-            worker.postMessage({ type: "runXResult", rpcId, result });
-          } catch (postErr) {
-            console.debug("[runtime] runXResult postMessage failed:", postErr);
-          }
-        })();
+        if (typeof msg.rpcId === "number") void serveRpc(worker, "runXResult", msg.rpcId, () => dispatchRunX(meta.id, msg as RunXMessage), runXFailure);
         return;
       }
 
@@ -1531,25 +1510,7 @@ class FunctionRuntime {
         //
         // A mutation's calls wait for its commit; an action's are sent to
         // provisioning at once and stand on their own — Convex parity.
-        const rpcId = msg.rpcId;
-        if (typeof rpcId !== "number") return;
-        void (async () => {
-          let result: { ok: true; data: unknown } | { ok: false; error: string };
-          try {
-            const data = await dispatchScheduler(meta.id, msg, msg.txnRefId as string | undefined);
-            result = { ok: true, data };
-          } catch (err) {
-            result = {
-              ok: false,
-              error: String((err instanceof Error ? err.message : err) ?? "scheduler error"),
-            };
-          }
-          try {
-            worker.postMessage({ type: "schedulerResult", rpcId, result });
-          } catch (postErr) {
-            console.debug("[runtime] schedulerResult postMessage failed:", postErr);
-          }
-        })();
+        if (typeof msg.rpcId === "number") void serveRpc(worker, "schedulerResult", msg.rpcId, () => dispatchScheduler(meta.id, msg, msg.txnRefId as string | undefined), (err) => rpcFailure(err, "scheduler error"));
         return;
       }
 
@@ -1559,47 +1520,11 @@ class FunctionRuntime {
         // (runtime-token auth) and post the result back to the worker.
         // The runtime id is `${projectId}__${fnId}` (Phase 7 convention);
         // we split here so dispatchStorage knows which tenant to target.
-        const rpcId = msg.rpcId;
-        if (typeof rpcId !== "number") return;
-        const sep = meta.id.indexOf("__");
-        const projectId = sep > 0 ? meta.id.slice(0, sep) : "";
-        void (async () => {
-          let result: { ok: true; data: unknown } | { ok: false; error: string };
-          try {
-            const data = await dispatchStorage(projectId, msg);
-            result = { ok: true, data };
-          } catch (err) {
-            result = {
-              ok: false,
-              error: String((err instanceof Error ? err.message : err) ?? "storage error"),
-            };
-          }
-          try {
-            worker.postMessage({ type: "storageResult", rpcId, result });
-          } catch (postErr) {
-            console.debug("[runtime] storageResult postMessage failed:", postErr);
-          }
-        })();
+        if (typeof msg.rpcId === "number") void serveRpc(worker, "storageResult", msg.rpcId, () => dispatchStorage(projectIdOf(meta.id), msg), (err) => rpcFailure(err, "storage error"));
         return;
       }
 
-      if (typeof msg.reqId !== "number") return;
-      const pending = meta.pending.get(msg.reqId);
-      if (!pending) return; // late delivery after timeout — ignore
-      meta.pending.delete(msg.reqId);
-      clearTimeout(pending.timeout);
-      metrics.invocationsTotal++;
-      if (msg.type === "success") {
-        pending.resolve({
-          status: msg.status || 200,
-          headers: msg.headers || {},
-          body: msg.body || "",
-          ...(msg.failed === true ? { failed: true } : {}),
-        });
-      } else {
-        metrics.invocationsError++;
-        pending.reject(new Error(msg.error || "worker error"));
-      }
+      settleReply(meta.pending, msg, metrics);
     };
 
     // Permanent error handler: a crash fails the worker's in-flight requests.
