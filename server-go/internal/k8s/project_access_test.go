@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -280,6 +281,9 @@ func TestBackfillProjectAccess_ReportCountsFailures(t *testing.T) {
 	if report.Bound != 4 || report.Failed != 1 || report.Duration <= 0 {
 		t.Errorf("report %+v, want 4 bound, 1 failed, a duration", report)
 	}
+	if !slices.Equal(report.FailedNamespaces, []string{"org-proj-002"}) {
+		t.Errorf("failed namespaces %v, want org-proj-002", report.FailedNamespaces)
+	}
 }
 
 // pass runs one namespaced request through the gate and reports whether it
@@ -427,4 +431,97 @@ func TestBindAll_OpensEachNamespaceAsItIsBound(t *testing.T) {
 	}
 	close(hold)
 	<-done
+}
+
+// The backfill binds with its own client, which has the larger API allowance:
+// the shared client would make it crawl again.
+func TestBackfillProjectAccess_BindsWithTheBackfillClient(t *testing.T) {
+	shared, backfill := fake.NewSimpleClientset(), fake.NewSimpleClientset()
+	allowAfter(backfill, 1)
+	client := NewClientFromInterfaces(shared, nil).WithProjectAccess(testAccess)
+	client.backfillClientset = backfill
+	seedProjectNamespaces(t, shared, 3)
+
+	if _, err := client.BackfillProjectAccess(context.Background()); err != nil {
+		t.Fatalf("BackfillProjectAccess: %v", err)
+	}
+	onBackfill, _ := backfill.RbacV1().RoleBindings(metav1.NamespaceAll).List(context.Background(), metav1.ListOptions{})
+	onShared, _ := shared.RbacV1().RoleBindings(metav1.NamespaceAll).List(context.Background(), metav1.ListOptions{})
+	if len(onBackfill.Items) != 3 || len(onShared.Items) != 0 {
+		t.Errorf("bound %d on the backfill client and %d on the shared one, want 3 and 0", len(onBackfill.Items), len(onShared.Items))
+	}
+}
+
+var quickBackoff = Backoff{Initial: time.Millisecond, Max: 5 * time.Millisecond}
+
+// failBindsOf fails the first n RoleBinding creates in namespace.
+func failBindsOf(clientset *fake.Clientset, namespace string, n int) *int {
+	attempts := 0
+	clientset.PrependReactor("create", "rolebindings", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if action.GetNamespace() != namespace {
+			return false, nil, nil
+		}
+		attempts++
+		if attempts <= n {
+			return true, nil, errors.New("the API server is busy")
+		}
+		return false, nil, nil
+	})
+	return &attempts
+}
+
+// One namespace that could not be bound at boot must not stay unbound until
+// the next restart: until it is, the storage budget cannot read it and every
+// reservation is refused.
+func TestRetryProjectAccess_KeepsTryingUntilTheNamespaceIsBound(t *testing.T) {
+	client, clientset, _ := newAccessClient(t, 1)
+	seedProjectNamespaces(t, clientset, 2)
+	attempts := failBindsOf(clientset, "org-proj-001", 3)
+
+	remaining := client.RetryProjectAccess(context.Background(), []string{"org-proj-001"}, quickBackoff)
+	if len(remaining) != 0 {
+		t.Fatalf("still failing: %v", remaining)
+	}
+	if *attempts != 4 {
+		t.Errorf("attempts = %d, want 3 failures and then a success", *attempts)
+	}
+	if _, err := clientset.RbacV1().RoleBindings("org-proj-001").Get(context.Background(), ProjectRoleBindingName, metav1.GetOptions{}); err != nil {
+		t.Errorf("namespace never bound: %v", err)
+	}
+}
+
+func TestRetryProjectAccess_DropsNamespacesThatAreGoneOrForeign(t *testing.T) {
+	client, clientset, _ := newAccessClient(t, 1)
+	seedProjectNamespaces(t, clientset, 2)
+	foreign := &rbacv1.RoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: ProjectRoleBindingName, Namespace: "org-proj-001"},
+		RoleRef:    rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Kind: "ClusterRole", Name: "cluster-admin"},
+	}
+	if _, err := clientset.RbacV1().RoleBindings("org-proj-001").Create(context.Background(), foreign, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan []error, 1)
+	go func() {
+		done <- client.RetryProjectAccess(context.Background(), []string{"org-proj-001", "org-never-existed"}, quickBackoff)
+	}()
+	select {
+	case remaining := <-done:
+		if len(remaining) != 1 || !errors.Is(remaining[0], ErrForeignProjectBinding) {
+			t.Errorf("remaining %v, want only the foreign binding reported", remaining)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("retry never gave up on a namespace that will not bind")
+	}
+}
+
+func TestRetryProjectAccess_StopsWhenCancelled(t *testing.T) {
+	client, clientset, _ := newAccessClient(t, 1)
+	seedProjectNamespaces(t, clientset, 1)
+	failBindsOf(clientset, "org-proj-000", 1<<30)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	remaining := client.RetryProjectAccess(ctx, []string{"org-proj-000"}, quickBackoff)
+	if len(remaining) != 1 {
+		t.Errorf("remaining %v, want the namespace still unbound", remaining)
+	}
 }

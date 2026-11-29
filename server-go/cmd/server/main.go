@@ -3411,6 +3411,7 @@ func buildK8sClient(cfg config.AppConfig) k8s.KubeClient {
 type projectAccessBackfiller interface {
 	ArmProjectAccessGate()
 	BackfillProjectAccess(ctx context.Context) (k8s.BackfillReport, error)
+	RetryProjectAccess(ctx context.Context, namespaces []string, backoff k8s.Backoff) []error
 }
 
 // startProjectAccessBackfill binds provisioning in project namespaces that
@@ -3431,7 +3432,20 @@ func startProjectAccessBackfill(client projectAccessBackfiller, role string, log
 		if err != nil {
 			logf("WARN: project namespace access backfill: %v", err)
 		}
+		retryProjectAccess(client, report.FailedNamespaces, logf)
 	}()
+}
+
+// retryProjectAccess keeps binding what the backfill could not, for as long as
+// the process runs: an unbound namespace makes the storage budget refuse every
+// reservation until it is bound.
+func retryProjectAccess(client projectAccessBackfiller, failed []string, logf func(string, ...any)) {
+	if len(failed) == 0 {
+		return
+	}
+	logf("project namespace access: retrying %d namespace(s) that could not be bound", len(failed))
+	remaining := client.RetryProjectAccess(context.Background(), failed, k8s.DefaultRetryBackoff)
+	logf("project namespace access: retry finished, %d namespace(s) still unbound: %v", len(remaining), remaining)
 }
 
 // projectAccessBackfillBudget bounds the background binding of existing project namespaces.

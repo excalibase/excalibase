@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -163,6 +165,8 @@ type BackfillReport struct {
 	Bound    int
 	Failed   int
 	Duration time.Duration
+	// FailedNamespaces are the ones to retry.
+	FailedNamespaces []string
 }
 
 // BackfillProjectAccess binds provisioning in every project namespace that has
@@ -189,15 +193,20 @@ func (c *Client) BackfillProjectAccess(ctx context.Context) (BackfillReport, err
 	c.gate.expect(names)
 	failures := bindAll(ctx, names, c.backfillBinder().bindProjectAccess, c.gate)
 	report := BackfillReport{Bound: len(names) - len(failures), Failed: len(failures), Duration: time.Since(started)}
-	return report, errors.Join(failures...)
+	errs := make([]error, 0, len(failures))
+	for _, name := range slices.Sorted(maps.Keys(failures)) {
+		report.FailedNamespaces = append(report.FailedNamespaces, name)
+		errs = append(errs, failures[name])
+	}
+	return report, errors.Join(errs...)
 }
 
-// bindAll binds each namespace on a small worker pool and returns what failed.
-func bindAll(ctx context.Context, names []string, bind func(context.Context, string) error, gate *accessGate) []error {
+// bindAll binds each namespace on a small worker pool and returns why each failure failed.
+func bindAll(ctx context.Context, names []string, bind func(context.Context, string) error, gate *accessGate) map[string]error {
 	jobs := make(chan string)
 	var (
 		mu       sync.Mutex
-		failures []error
+		failures = map[string]error{}
 		wg       sync.WaitGroup
 	)
 	for range min(backfillWorkers, len(names)) {
@@ -207,7 +216,7 @@ func bindAll(ctx context.Context, names []string, bind func(context.Context, str
 				gate.release(name)
 				if err != nil {
 					mu.Lock()
-					failures = append(failures, err)
+					failures[name] = err
 					mu.Unlock()
 				}
 			}
@@ -235,4 +244,79 @@ func (c *Client) backfillBinder() *Client {
 	fast := *c
 	fast.clientset = c.backfillClientset
 	return &fast
+}
+
+// Backoff is the wait between rounds of retries: Initial, doubling up to Max.
+type Backoff struct {
+	Initial, Max time.Duration
+}
+
+// DefaultRetryBackoff is what the boot backfill's retries wait between rounds.
+var DefaultRetryBackoff = Backoff{Initial: 5 * time.Second, Max: 2 * time.Minute}
+
+// RetryProjectAccess keeps binding the namespaces the backfill could not, with
+// backoff. Until they are bound the storage budget cannot read them, and it
+// refuses every reservation, so waiting for the next restart is not an option.
+// A namespace that is gone or terminating is dropped, and so is one whose binding
+// is foreign, which no retry will fix. It returns the errors of what is still
+// unbound when it stops: the foreign bindings, or what the context cut short.
+func (c *Client) RetryProjectAccess(ctx context.Context, namespaces []string, backoff Backoff) []error {
+	binder := c.backfillBinder()
+	pending := slices.Clone(namespaces)
+	lastError := map[string]error{}
+	var abandoned []error
+	wait := backoff.Initial
+	for len(pending) > 0 {
+		var next []string
+		for _, name := range pending {
+			outcome, err := binder.retryOne(ctx, name)
+			switch outcome {
+			case retryAgain:
+				next = append(next, name)
+				lastError[name] = err
+			case retryAbandon:
+				abandoned = append(abandoned, err)
+			}
+		}
+		pending = next
+		if len(pending) == 0 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			for _, name := range pending {
+				abandoned = append(abandoned, errors.Join(ctx.Err(), lastError[name]))
+			}
+			return abandoned
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, backoff.Max)
+	}
+	return abandoned
+}
+
+type retryOutcome int
+
+const (
+	retryDone retryOutcome = iota
+	retryAgain
+	retryAbandon
+)
+
+func (c *Client) retryOne(ctx context.Context, namespace string) (retryOutcome, error) {
+	gone, err := c.NamespaceDeleting(ctx, namespace)
+	if err != nil {
+		return retryAgain, err
+	}
+	if gone {
+		return retryDone, nil
+	}
+	switch err := c.bindProjectAccess(ctx, namespace); {
+	case err == nil:
+		return retryDone, nil
+	case errors.Is(err, ErrForeignProjectBinding):
+		return retryAbandon, err
+	default:
+		return retryAgain, err
+	}
 }

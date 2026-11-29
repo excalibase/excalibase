@@ -18,13 +18,22 @@ type blockingBinder struct {
 	release chan struct{}
 	armed   bool
 	report  k8s.BackfillReport
+	// retried is what the retry was asked to bind.
+	retried   []string
+	retryDone chan struct{}
 }
 
 func newBlockingBinder() *blockingBinder {
-	return &blockingBinder{started: make(chan struct{}), release: make(chan struct{}), report: k8s.BackfillReport{Bound: 149}}
+	return &blockingBinder{started: make(chan struct{}), release: make(chan struct{}), report: k8s.BackfillReport{Bound: 148, Failed: 1, FailedNamespaces: []string{"org-stuck"}}, retryDone: make(chan struct{})}
 }
 
 func (b *blockingBinder) ArmProjectAccessGate() { b.armed = true }
+
+func (b *blockingBinder) RetryProjectAccess(_ context.Context, names []string, _ k8s.Backoff) []error {
+	b.retried = names
+	close(b.retryDone)
+	return nil
+}
 
 func (b *blockingBinder) BackfillProjectAccess(ctx context.Context) (k8s.BackfillReport, error) {
 	close(b.started)
@@ -39,7 +48,7 @@ func (b *blockingBinder) BackfillProjectAccess(ctx context.Context) (k8s.Backfil
 // liveness probe and crash-looped the pod. Boot must not wait for the backfill.
 func TestStartProjectAccessBackfill_DoesNotHoldUpTheServer(t *testing.T) {
 	binder := newBlockingBinder()
-	logged := make(chan string, 1)
+	logged := make(chan string, 8)
 	returned := make(chan struct{})
 	go func() {
 		startProjectAccessBackfill(binder, "excalibase-provisioning-project", func(format string, args ...any) { logged <- format })
@@ -76,6 +85,14 @@ func TestStartProjectAccessBackfill_DoesNotHoldUpTheServer(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("no summary logged when the backfill finished")
+	}
+	select {
+	case <-binder.retryDone:
+		if len(binder.retried) != 1 || binder.retried[0] != "org-stuck" {
+			t.Errorf("retried %v, want the namespace that failed", binder.retried)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("the namespace that failed to bind was never retried")
 	}
 }
 
