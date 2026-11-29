@@ -1462,14 +1462,16 @@ file creates again (same name, same table, as statements), and an `ADD COLUMN` w
 rewrites the table (`serial`,
 `nextval()`, `gen_random_uuid()`, any expression). That last one takes an `ACCESS EXCLUSIVE` lock
 for the whole rewrite: a lock and downtime, not a compatibility problem. It needs no floor raise.
-A `DO` block or function (any quoting: `$$`, `$tag$` or `'...'`) whose body, after comments are
-removed, contains `ALTER`, `EXECUTE`, `REVOKE`, `DELETE`, `DROP`, `TRUNCATE`, `RENAME`, `UPDATE`,
-`GRANT`, `format(` or `chr(` is not this kind: it needs `contract-step`, because the check cannot
-tell that code from a breaking change. A `DROP TRIGGER` inside a body is one of them.
+A `DO` block or function (any quoting: `$$`, `$tag$` or `'...'`) may contain plain DML (`INSERT`,
+`UPDATE`, `DELETE`): in a `DO` block that is a backfill, in a function it runs only when called. If
+the body, after comments are removed, contains DDL or dynamic SQL (`ALTER`, `DROP`, `TRUNCATE`,
+`RENAME`, `REVOKE`, `GRANT`, `EXECUTE`, `format(`, `chr(`), even inside a string literal, the check
+cannot tell it from a breaking change and it needs `contract-step`. A `DROP TRIGGER` inside a body
+is one of them.
 
 **`-- contract-step: <reason>`** goes the same way before anything the old release cannot run
 against: every other `DROP`, every `RENAME`, `ALTER COLUMN ... TYPE`, `SET NOT NULL` on an older
-column, `ADD CONSTRAINT`, `DELETE`, `TRUNCATE`. Ship it one release after the code stopped
+column, `ADD CONSTRAINT`, `TRUNCATE`, and any statement the check does not know. Ship it one release after the code stopped
 depending on the old shape (expand in release N, contract in N+1). The file must raise the
 compatibility floor, `schema_compat.min_binary_migration`, in exactly this form, and nothing else
 may write `schema_compat`. The floor is the number of the first migration of the release that

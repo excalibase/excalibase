@@ -52,7 +52,7 @@ ADDITIVE_STATEMENT = re.compile(
     r"|CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER\b|CREATE UNIQUE INDEX\b)"
 )
 BODY_WORDS = re.compile(
-    r"\b(?:ALTER|EXECUTE|REVOKE|DELETE|DROP|TRUNCATE|RENAME|UPDATE|GRANT)\b|\b(?:FORMAT|CHR)\s*\(", re.IGNORECASE
+    r"\b(?:ALTER|EXECUTE|REVOKE|DROP|TRUNCATE|RENAME|GRANT)\b|\b(?:FORMAT|CHR)\s*\(", re.IGNORECASE
 )
 DROP_TRIGGER_STATEMENT = re.compile(r"^DROP TRIGGER (?:IF EXISTS )?(\S+) ON ([\w.]+)$")
 CREATE_TRIGGER_STATEMENT = re.compile(r"^CREATE (?:OR REPLACE )?(?:CONSTRAINT )?TRIGGER (\S+) .*?\bON ([\w.]+)")
@@ -272,8 +272,9 @@ def body_texts(bodies, depth=0):
 
 
 def code_body_verdict(statement):
-    """A DO block or function that uses ALTER, EXECUTE, REVOKE, DELETE, DROP, TRUNCATE, RENAME,
-    UPDATE, GRANT, format( or chr( cannot be told from a breaking change by reading it."""
+    """A DO block or function that uses DDL or dynamic SQL (ALTER, DROP, TRUNCATE, RENAME, REVOKE,
+    GRANT, EXECUTE, format(, chr() cannot be told from a breaking change by reading it. Plain DML
+    (INSERT, UPDATE, DELETE) is a backfill in a DO block and runs only when a function is called."""
     code = [statement.text] + body_texts(statement.body)
     found = sorted({word.group(0).upper() for text in code for word in BODY_WORDS.finditer(text)})
     if found:

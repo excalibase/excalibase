@@ -74,7 +74,7 @@ refuse 'CREATE TEMPORARY TABLE tt (id int); CREATE TRIGGER trg BEFORE INSERT ON 
 ok 'CREATE TABLE IF NOT EXISTS fresh (id text); CREATE UNIQUE INDEX uq ON fresh (id);'
 
 # Any body, any quoting, is checked the same way: these words need a contract step.
-for word in "ALTER TABLE orgs ADD COLUMN z int" "EXECUTE 'x'" "REVOKE ALL ON orgs FROM app_user" "DELETE FROM orgs" "DROP TABLE orgs" "TRUNCATE orgs" "ALTER TABLE orgs RENAME TO o" "UPDATE orgs SET id = 1" "GRANT ALL ON orgs TO app_user" "PERFORM format('%s', 1)" "PERFORM chr(68)"; do
+for word in "ALTER TABLE orgs ADD COLUMN z int" "EXECUTE 'x'" "REVOKE ALL ON orgs FROM app_user" "DROP TABLE orgs" "TRUNCATE orgs" "ALTER TABLE orgs RENAME TO o" "GRANT ALL ON orgs TO app_user" "PERFORM format('%s', 1)" "PERFORM chr(68)"; do
   refuse "-- old-binary-safe: a block that only adds, says the author
 DO \$\$ BEGIN $word; END \$\$;"
   refuse "-- old-binary-safe: a block that only adds, says the author
@@ -85,21 +85,30 @@ DO 'BEGIN $(printf '%s' "$word" | sed "s/'/''/g"); END';"
 DO \$\$ BEGIN $word; END \$\$;
 $raise_floor"
 done
+# Plain DML in a body is a backfill (DO) or runs only when called (function): old-binary-safe is enough.
+for word in "DELETE FROM orgs" "UPDATE orgs SET id = 1" "INSERT INTO orgs VALUES (1)"; do
+  ok "-- old-binary-safe: a backfill the old release never reads
+DO \$\$ BEGIN $word; END \$\$;"
+  ok "-- old-binary-safe: a trigger function that runs only when called
+CREATE OR REPLACE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS \$tag\$ BEGIN $word; RETURN NEW; END \$tag\$;"
+  ok "-- old-binary-safe: the same in a quoted body
+DO 'BEGIN $word; END';"
+done
 ok '-- old-binary-safe: a block that only reads and raises
 DO $$ BEGIN PERFORM 1; RAISE NOTICE '"'"'done'"'"'; END $$;'
 refuse "-- old-binary-safe: comments do not hide the word
-DO \$\$ BEGIN DELETE/* x */FROM orgs; END \$\$;"
+DO \$\$ BEGIN DROP/* x */TABLE orgs; END \$\$;"
 ok "-- old-binary-safe: the words only sit in a comment
 DO \$\$ BEGIN -- DELETE FROM orgs
 PERFORM 1; /* DROP TABLE orgs */ END \$\$;"
 
 # Quoting tricks inside bodies.
 refuse "-- old-binary-safe: a doubled quote does not open a comment
-DO 'BEGIN PERFORM ''-- ''; DELETE FROM orgs; END';"
+DO 'BEGIN PERFORM ''-- ''; DROP TABLE orgs; END';"
 refuse "-- old-binary-safe: a nested dollar-quoted string
-DO \$\$ BEGIN PERFORM \$x\$ DELETE FROM orgs \$x\$; END \$\$;"
+DO \$\$ BEGIN PERFORM \$x\$ DROP TABLE orgs \$x\$; END \$\$;"
 refuse "-- old-binary-safe: a SQL-standard body is read too
-CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC DELETE FROM orgs RETURNING 1;
+CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC DROP TABLE orgs;
 -- contract-step: the END of that body
 END;
 $raise_floor"
@@ -237,7 +246,7 @@ refuse '-- old-binary-safe: a DO block that drops, which only a contract step ma
 DO $$ BEGIN ALTER TABLE t DROP COLUMN c; END $$;'
 refuse "-- old-binary-safe: a DO block that drops, which only a contract step may
 DO \$\$ BEGIN EXECUTE 'DROP TABLE t'; END \$\$;"
-refuse '-- old-binary-safe: a function that deletes rows
+ok '-- old-binary-safe: a function that deletes rows only when called
 CREATE OR REPLACE FUNCTION f() RETURNS void AS $$ BEGIN DELETE FROM t; END $$ LANGUAGE plpgsql;'
 ok '-- old-binary-safe: the unique index guards a column nothing old writes
 CREATE UNIQUE INDEX uq ON t (c);'
