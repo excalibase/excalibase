@@ -16,6 +16,7 @@ import (
 type fakeScheduleStore struct {
 	mu        sync.Mutex
 	schedules []domain.BackupSchedule
+	listErr   error
 }
 
 func (f *fakeScheduleStore) UpsertSchedule(_ context.Context, s *domain.BackupSchedule) error {
@@ -34,6 +35,9 @@ func (f *fakeScheduleStore) UpsertSchedule(_ context.Context, s *domain.BackupSc
 func (f *fakeScheduleStore) ListEnabledSchedules(_ context.Context) ([]domain.BackupSchedule, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
 	out := []domain.BackupSchedule{}
 	for _, s := range f.schedules {
 		if s.Enabled {
