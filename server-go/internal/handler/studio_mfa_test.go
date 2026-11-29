@@ -128,7 +128,7 @@ func (s *fakeMFAStore) UseStudioRecoveryCode(_ context.Context, id, hash string,
 	return true, nil
 }
 
-func (s *fakeMFAStore) RecordStudioMFAFailure(_ context.Context, id string, now time.Time, max int, lock time.Duration) (*domain.StudioMFA, error) {
+func (s *fakeMFAStore) RecordStudioMFAFailure(_ context.Context, id string, now time.Time, limit int, lock time.Duration) (*domain.StudioMFA, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	m := s.factors[id]
@@ -136,7 +136,7 @@ func (s *fakeMFAStore) RecordStudioMFAFailure(_ context.Context, id string, now 
 		m.Failures, m.LockedUntil = 0, nil
 	}
 	m.Failures++
-	if m.Failures >= max {
+	if m.Failures >= limit {
 		until := now.Add(lock)
 		m.LockedUntil = &until
 	}
@@ -176,12 +176,12 @@ func (s *fakeMFAStore) StudioMFAChallengeUser(_ context.Context, hash string, no
 	return "", storage.ErrStudioMFAChallengeInvalid
 }
 
-func (s *fakeMFAStore) FailStudioMFAChallenge(_ context.Context, hash string, max int) error {
+func (s *fakeMFAStore) FailStudioMFAChallenge(_ context.Context, hash string, limit int) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if c := s.challenges[hash]; c != nil {
 		c.attempts++
-		c.consumed = c.consumed || c.attempts >= max
+		c.consumed = c.consumed || c.attempts >= limit
 	}
 	return nil
 }

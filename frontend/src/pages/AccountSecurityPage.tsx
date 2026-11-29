@@ -79,7 +79,7 @@ function Enroll({ onConfirmed }: { readonly onConfirmed: (codes: string[]) => vo
       <QrCode uri={enrollment.otpauthUri} />
       <p>Key: <code data-testid="enroll-secret" className="font-mono break-all">{enrollment.secret}</code></p>
       <label className="block text-sm text-text-secondary">
-        Code from the app
+        <span>Code from the app</span>
         <input className={`mt-1 block ${FIELD_CLASS}`} inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(event) => setCode(event.target.value)} />
       </label>
       <Button type="submit" disabled={busy || code.trim() === ''}>
@@ -114,7 +114,7 @@ function Disable({ onDisabled }: { readonly onDisabled: () => void }) {
     <form className="space-y-3" onSubmit={(event) => void submit(event)}>
       <p className="text-text-secondary">Two-step sign-in is on. To turn it off, enter a current code or a recovery code.</p>
       <label className="block text-sm text-text-secondary">
-        {useRecovery ? 'Recovery code' : 'Code from the app'}
+        <span>{useRecovery ? 'Recovery code' : 'Code from the app'}</span>
         <input className={`mt-1 block ${FIELD_CLASS}`} autoComplete="one-time-code" value={value} onChange={(event) => setValue(event.target.value)} />
       </label>
       <div className="flex items-center gap-3">
