@@ -42,11 +42,19 @@ more memory per worker.
 The Cache API (`caches`) and nested workers (`Worker`) are not available in
 functions. Deleting a global is not a sandbox boundary, though: a worker made
 some other way starts with fresh globals. What actually turns the cache off is
-the filesystem: the runtime's `TMPDIR` points at a path nothing can write
-(`/nonexistent`, set in the image and in the pod spec), and the cache stores its
-data under `TMPDIR`, so it cannot open from any worker. Without that it would be
-shared by every request, function and project on the runtime, and survive
-restarts.
+the filesystem. Deno keeps the cache's data under `TMPDIR` (older versions) or
+under `$DENO_DIR/location_data` (2.9), so the image points `TMPDIR` at a path
+nothing can write (`/nonexistent`) and makes `/deno-dir/location_data` root-owned
+and read-only; the pod sets the same `TMPDIR`. The cache then cannot open from any
+worker. Without that it would be shared by every request, function and project
+on the runtime, and survive restarts. CI runs the Deno version the image ships
+and checks, inside the built image, that a nested worker's `caches.open().put()`
+fails.
+
+`deno.json` also refuses `node:worker_threads`, `node:cluster` and `node:module`
+(and their bare names), so a function cannot start threads that get round the
+per-request worker cap, or use `require` to reach them. This is defence in depth:
+it makes starting extra threads hard, and the cap on workers is the real limit.
 
 The runtime needs to know its memory limit: `EXCALIBASE_MEMORY_LIMIT_BYTES` is
 required and the runtime refuses to start without it. The Kubernetes pod passes

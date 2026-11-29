@@ -49,7 +49,10 @@ RUN apk update --no-cache && \
     apk upgrade --no-cache --available openssl libcrypto3 libssl3 musl musl-utils ca-certificates ssl_client && \
     rm -rf /var/cache/apk/* && \
     mkdir -p /app/vendor/excalibase-server && \
-    chown -R deno:deno /app
+    chown -R deno:deno /app && \
+    mkdir -p /deno-dir/location_data && \
+    chown root:root /deno-dir/location_data && \
+    chmod 555 /deno-dir/location_data
 
 # Bring in the vendored library dist. The import map in deno.json points
 # `npm:@excalibase/server@X.Y.Z` at this exact path. If a downstream consumer
@@ -87,10 +90,11 @@ USER deno
 # grant scoped `read` access to that directory only.
 ENV EXCALIBASE_VENDORED_LIB_DIR=/app/vendor/excalibase-server
 
-# EXC-336: the Cache API keeps its data under TMPDIR, shared by every request,
-# function and project on the runtime. Deleting the global is no boundary (a
-# nested worker starts with fresh globals), so nothing here can write there and
-# the cache cannot open at all.
+# EXC-336: the Cache API keeps its data on disk, shared by every request,
+# function and project on the runtime: under TMPDIR on older Deno, under
+# /deno-dir/location_data on newer (2.9). Deleting the global is no boundary (a
+# nested worker starts with fresh globals), so nothing here can write to either
+# and the cache cannot open at all. (location_data is made root-owned above.)
 ENV TMPDIR=/nonexistent
 
 EXPOSE 8000

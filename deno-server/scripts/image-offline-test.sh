@@ -16,3 +16,7 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 docker exec -e RUNTIME_SECRET=offline "$NAME" deno run -A /tmp/offline-functions.ts
+# EXC-336: the Cache API must be closed in this image, whatever Deno version it
+# ships. A nested worker's caches.open().put() has to fail.
+docker cp "$DIR/test/image/cache-closed.ts" "$NAME:/tmp/cache-closed.ts"
+docker exec "$NAME" deno run -A --unstable-worker-options /tmp/cache-closed.ts

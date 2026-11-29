@@ -368,14 +368,14 @@ Deno.test({
   async fn() {
     const rt = await startRuntime({ maxRequestWorkers: 2 });
     try {
-      await rt.deploy("hog", `export default async () => { await new Promise((r) => setTimeout(r, 1500)); return new Response("x"); };`);
+      await rt.deploy("hog", `export default async () => { await new Promise((r) => setTimeout(r, 6000)); return new Response("x"); };`);
       await rt.deploy("victim", `export default async () => new Response("ok");`);
       const hogs = [rt.invoke("hog", {}), rt.invoke("hog", {})];
       await new Promise((r) => setTimeout(r, 300));
       const started = performance.now();
       const victim = await rt.invoke("victim", {});
       assertEquals(victim.body, "ok");
-      assertEquals(performance.now() - started < 1000, true, "the victim waited for the hog to finish");
+      assertEquals(performance.now() - started < 4000, true, "the victim waited for the hog to finish");
       await Promise.all(hogs);
     } finally {
       await rt.stop();
@@ -461,27 +461,27 @@ Deno.test({
 });
 
 Deno.test({
-  name: "a nested Worker is not available, and the cache cannot open from a fresh global either",
+  name: "nested workers cannot be made: no Worker global, and the Node modules that start threads refuse to load",
   async fn() {
     const rt = await startRuntime();
     try {
-      await rt.deploy("nest", `export default async () => Response.json({ worker: typeof Worker });`);
-      assertEquals(JSON.parse((await rt.invoke("nest", {})).body), { worker: "undefined" });
-      // Even a worker made some other way starts with fresh globals; with no
-      // writable TMPDIR the cache has nowhere to live.
-      await rt.deploy("viaThreads", `export default async () => {
-        const { Worker: NodeWorker } = await import("node:worker_threads");
-        const code = "const { parentPort } = await import('node:worker_threads'); let r; try { r = 'opened ' + await Deno[Deno.internal].core.ops.op_cache_storage_open('leak:wt'); } catch (e) { r = 'ERR ' + String(e).slice(0, 80); } parentPort.postMessage(r);";
-        const answer = await new Promise((resolve) => {
-          const w = new NodeWorker(new URL("data:text/javascript," + encodeURIComponent(code)));
-          w.on("message", (m) => { resolve(String(m)); w.terminate(); });
-          w.on("error", (e) => resolve("ERR " + String(e).slice(0, 80)));
-          setTimeout(() => resolve("ERR timeout"), 3000);
-        });
-        return new Response(answer);
+      await rt.deploy("nest", `export default async () => {
+        const out = { worker: typeof Worker };
+        for (const spec of ["node:worker_threads", "worker_threads", "node:cluster", "cluster", "node:module", "module"]) {
+          try { await import(spec); out[spec] = "LOADED"; } catch (e) { out[spec] = "refused"; }
+        }
+        return Response.json(out);
       };`);
-      const threads = (await rt.invoke("viaThreads", {})).body;
-      assertEquals(threads.startsWith("opened"), false, threads);
+      const seen = JSON.parse((await rt.invoke("nest", {})).body);
+      assertEquals(seen, {
+        worker: "undefined",
+        "node:worker_threads": "refused",
+        worker_threads: "refused",
+        "node:cluster": "refused",
+        cluster: "refused",
+        "node:module": "refused",
+        module: "refused",
+      });
     } finally {
       await rt.stop();
     }

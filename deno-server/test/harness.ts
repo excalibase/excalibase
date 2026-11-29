@@ -54,6 +54,38 @@ export interface RuntimeHandle {
 }
 
 const SECRET = "test-runtime-secret";
+
+let sharedDenoDir: string | undefined;
+
+/**
+ * A DENO_DIR like the image's: every cache entry points at the real one so
+ * modules are still found, but `location_data` (where the Cache API keeps its
+ * per-origin data) is an empty directory nothing can write to.
+ */
+function denoDirWithClosedLocationData(): string {
+  if (sharedDenoDir) return sharedDenoDir;
+  const info = new Deno.Command(Deno.execPath(), { args: ["info", "--json"], stdout: "piped" }).outputSync();
+  const real = (JSON.parse(new TextDecoder().decode(info.stdout)) as { denoDir: string }).denoDir;
+  const dir = Deno.makeTempDirSync({ prefix: "excalibase-denodir-" });
+  for (const entry of Deno.readDirSync(real)) {
+    if (entry.name !== "location_data") Deno.symlinkSync(`${real}/${entry.name}`, `${dir}/${entry.name}`);
+  }
+  Deno.mkdirSync(`${dir}/location_data`);
+  Deno.chmodSync(`${dir}/location_data`, 0o555);
+  sharedDenoDir = dir;
+  return dir;
+}
+
+/**
+ * The environment the image gives the runtime for the Cache API: no writable
+ * TMPDIR (older Deno keeps the cache there) and no writable location_data
+ * (newer Deno does). HARNESS_WRITABLE_CACHE=1 leaves both open, to show a test
+ * fails without them.
+ */
+export function cacheClosedEnv(): Record<string, string> {
+  if (Deno.env.get("HARNESS_WRITABLE_CACHE") === "1") return {};
+  return { TMPDIR: "/nonexistent", DENO_DIR: denoDirWithClosedLocationData() };
+}
 const DOCKERFILE_PATH = new URL("../Dockerfile", import.meta.url).pathname;
 
 /** The --allow-env flag the runtime image starts with. */
@@ -82,9 +114,7 @@ export async function startRuntime(opts: RuntimeOptions = {}): Promise<RuntimeHa
     RUNTIME_SECRET: SECRET,
     PORT: String(port),
     EXCALIBASE_SHUTDOWN_DRAIN_MS: String(opts.shutdownDrainMs ?? 0),
-    // As in the image and the pod: no writable TMPDIR, so the Cache API cannot
-    // open from any worker. HARNESS_TMPDIR lets a test show it does without.
-    TMPDIR: Deno.env.get("HARNESS_TMPDIR") ?? "/nonexistent",
+    ...cacheClosedEnv(),
     // The platform always says the memory limit; tests run as a roomy pod.
     EXCALIBASE_MEMORY_LIMIT_BYTES: String(512 * 1024 * 1024),
   };

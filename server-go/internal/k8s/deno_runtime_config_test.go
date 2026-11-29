@@ -157,3 +157,21 @@ func TestEnsureDenoRuntime_RuntimeHasNoWritableTmpDir(t *testing.T) {
 		t.Fatalf("TMPDIR = %q, want /nonexistent", got)
 	}
 }
+
+// A runtime whose memory-limit reference points at the wrong resource is put right:
+// the comparison covers where the value comes from, not only a literal value.
+func TestEnsureDenoRuntime_WrongMemoryLimitReferenceIsCorrected(t *testing.T) {
+	c := newFakeClient()
+	ctx := context.Background()
+	old := buildDenoDeployment(egressNS, DenoRuntimeSpec{Image: egressImage, RuntimeSecret: "s", Tier: "FREE"})
+	setEnv(old, []corev1.EnvVar{{Name: "EXCALIBASE_MEMORY_LIMIT_BYTES", ValueFrom: &corev1.EnvVarSource{ResourceFieldRef: &corev1.ResourceFieldSelector{
+		ContainerName: "deno-runtime", Resource: "requests.memory",
+	}}}})
+	if _, err := c.clientset.AppsV1().Deployments(egressNS).Create(ctx, old, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.EnsureDenoRuntime(ctx, egressNS, DenoRuntimeSpec{Image: egressImage, RuntimeSecret: "s", Tier: "FREE"}); err != nil {
+		t.Fatal(err)
+	}
+	assertMemoryLimitFromContainer(t, denoDeployment(t, c))
+}

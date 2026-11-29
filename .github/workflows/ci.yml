@@ -760,13 +760,18 @@ jobs:
           npm ci
           npm test
           npm run build
-      # Install Deno with the official script pinned to the exact version the
-      # deno-server/Dockerfile base image uses (alpine-2.5.5). setup-deno@v2's
-      # version resolver failed on this version ("Could not resolve a version
-      # for the given range"), so we don't depend on it.
-      - name: Install Deno 2.5.5
+      # Install Deno with the official script, at the exact version the
+      # deno-server/Dockerfile base image uses, read from the Dockerfile so the
+      # two cannot drift (EXC-336: tests on 2.5.5 passed while the 2.9.8 image
+      # kept its Cache API data somewhere else). setup-deno@v2's version
+      # resolver failed on this version ("Could not resolve a version for the
+      # given range"), so we don't depend on it.
+      - name: Install the Deno version of the runtime image
         run: |
-          curl -fsSL https://deno.land/install.sh | sh -s v2.5.5
+          DENO_VERSION="$(sed -n 's/^FROM .*denoland\/deno:alpine-\([0-9][0-9.]*\).*/\1/p' deno-server/Dockerfile)"
+          test -n "$DENO_VERSION"
+          echo "Deno $DENO_VERSION, from deno-server/Dockerfile"
+          curl -fsSL https://deno.land/install.sh | sh -s "v$DENO_VERSION"
           echo "$HOME/.deno/bin" >> "$GITHUB_PATH"
           "$HOME/.deno/bin/deno" --version
       # Host-side runs resolve ./vendor/excalibase-server/index.mjs exactly as

@@ -36,6 +36,12 @@
     "npm:@excalibase/server@0.11.0": "./vendor/excalibase-server/index.mjs",
     "npm:@excalibase/server@0.12.0": "./vendor/excalibase-server/index.mjs",
     "npm:@excalibase/server@0.13.0": "./vendor/excalibase-server/index.mjs",
+    "node:worker_threads": "./runtime/blocked_import.ts",
+    "worker_threads": "./runtime/blocked_import.ts",
+    "node:cluster": "./runtime/blocked_import.ts",
+    "cluster": "./runtime/blocked_import.ts",
+    "node:module": "./runtime/blocked_import.ts",
+    "module": "./runtime/blocked_import.ts",
     "zod-to-json-schema": "npm:zod-to-json-schema@^3.22.0",
     "zod": "npm:zod@^3.22.0"
   }
