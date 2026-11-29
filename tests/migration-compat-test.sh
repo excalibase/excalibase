@@ -8,7 +8,7 @@ dir=server-go/internal/storage/postgres/migrations
 base=${BASE_REF:-origin/main}
 here=$(cd "$(dirname "$0")/.." && pwd)
 
-files=$(git diff --name-only --diff-filter=AM "$base"...HEAD -- "$dir" | grep '\.up\.sql$' || true)
+files=$(git diff --name-only --no-renames --diff-filter=AM "$base"...HEAD -- "$dir" | grep '\.up\.sql$' || true)
 if [ -z "$files" ]; then
   echo "no migration added or changed against $base"
   exit 0

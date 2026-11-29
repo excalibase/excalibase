@@ -1,11 +1,10 @@
 package postgres
 
 import (
+	"context"
 	"database/sql"
 	"embed"
-	"errors"
 	"fmt"
-	"log"
 	"sync"
 	"time"
 
@@ -162,41 +161,18 @@ func (s *Store) migrate(databaseURL string) error {
 	}
 	defer func() { _, _ = m.Close() }()
 
-	ahead, err := schemaAhead(m)
+	latest, err := latestKnownMigration()
 	if err != nil {
 		return err
 	}
-	if !ahead {
-		if err := m.Up(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-			return fmt.Errorf("migration up: %w", err)
-		}
+	floor := func() (uint, error) { return compatFloor(context.Background(), s.db) }
+	if err := applyMigrations(m, latest, floor); err != nil {
+		return err
 	}
 	if version, dirty, err := m.Version(); err == nil && !dirty {
 		s.schemaVersion, s.schemaVersionSet = version, true
 	}
 	return nil
-}
-
-// schemaAhead reports, and logs, a schema newer than this binary: a rollback
-// runs the older binary on it. Migrations only add (see OPERATOR.md,
-// "Migrations: expand then contract"), so the older binary works on it as is.
-func schemaAhead(m *migrate.Migrate) (bool, error) {
-	current, dirty, err := m.Version()
-	if errors.Is(err, migrate.ErrNilVersion) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("migration version: %w", err)
-	}
-	latest, err := latestKnownMigration()
-	if err != nil {
-		return false, err
-	}
-	if !schemaAheadOfBinary(current, dirty, latest) {
-		return false, nil
-	}
-	log.Printf("WARN: schema is at migration %d, newer than this binary's %d; starting without migrating (rolled back?)", current, latest)
-	return true, nil
 }
 
 func (s *Store) MigrationVersion() (uint, bool, error) {

@@ -1,6 +1,10 @@
 package postgres
 
-import "testing"
+import (
+	"errors"
+	"strings"
+	"testing"
+)
 
 // EXC-906: after an upgrade the schema is ahead of a rolled-back binary.
 // golang-migrate refuses that ("no migration found for version N"); the old
@@ -37,5 +41,93 @@ func TestLatestKnownMigrationIsTheHighestEmbeddedVersion(t *testing.T) {
 	}
 	if got != want {
 		t.Fatalf("latestKnownMigration = %d, want %d", got, want)
+	}
+}
+
+type fakeRunner struct {
+	versions []uint // Version() answers, in order; the last repeats
+	dirty    bool
+	upErr    error
+	upCalls  int
+	calls    int
+}
+
+func (f *fakeRunner) Version() (uint, bool, error) {
+	i := min(f.calls, len(f.versions)-1)
+	f.calls++
+	return f.versions[i], f.dirty, nil
+}
+
+func (f *fakeRunner) Up() error {
+	f.upCalls++
+	return f.upErr
+}
+
+func floorOf(floor uint) func() (uint, error) {
+	return func() (uint, error) { return floor, nil }
+}
+
+func TestApplyMigrationsRunsUpWhenNotAhead(t *testing.T) {
+	runner := &fakeRunner{versions: []uint{118}}
+	if err := applyMigrations(runner, 120, floorOf(0)); err != nil {
+		t.Fatal(err)
+	}
+	if runner.upCalls != 1 {
+		t.Fatalf("Up called %d times, want 1", runner.upCalls)
+	}
+}
+
+func TestApplyMigrationsSkipsUpWhenAheadAboveTheFloor(t *testing.T) {
+	runner := &fakeRunner{versions: []uint{125}}
+	if err := applyMigrations(runner, 120, floorOf(120)); err != nil {
+		t.Fatalf("a newer schema above the floor must start: %v", err)
+	}
+	if runner.upCalls != 0 {
+		t.Fatal("Up must not run on a newer schema")
+	}
+}
+
+func TestApplyMigrationsRefusesWhenTheFloorIsAboveThisBinary(t *testing.T) {
+	runner := &fakeRunner{versions: []uint{125}}
+	err := applyMigrations(runner, 120, floorOf(124))
+	if err == nil {
+		t.Fatal("a binary below the compatibility floor must refuse to start")
+	}
+	for _, want := range []string{"120", "124"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("message %q must name %s", err, want)
+		}
+	}
+}
+
+func TestApplyMigrationsReadsTheFloorErrorAsFatal(t *testing.T) {
+	runner := &fakeRunner{versions: []uint{125}}
+	failing := func() (uint, error) { return 0, errors.New("read floor") }
+	if err := applyMigrations(runner, 120, failing); err == nil {
+		t.Fatal("an unreadable floor must stop the start, not be ignored")
+	}
+}
+
+// A newer release can migrate between our version check and Up (a pod restarting mid rolling
+// deploy): Up then fails, and the second look finds the schema ahead.
+func TestApplyMigrationsRechecksWhenUpFails(t *testing.T) {
+	runner := &fakeRunner{versions: []uint{119, 125}, upErr: errors.New("no migration found for version 125")}
+	if err := applyMigrations(runner, 120, floorOf(0)); err != nil {
+		t.Fatalf("schema moved ahead during start, must start: %v", err)
+	}
+}
+
+func TestApplyMigrationsKeepsAnUpFailureWhenNotAhead(t *testing.T) {
+	runner := &fakeRunner{versions: []uint{119}, upErr: errors.New("syntax error")}
+	err := applyMigrations(runner, 120, floorOf(0))
+	if err == nil || !strings.Contains(err.Error(), "syntax error") {
+		t.Fatalf("a real migration failure must surface, got %v", err)
+	}
+}
+
+func TestApplyMigrationsStillRefusesTheFloorAfterARecheck(t *testing.T) {
+	runner := &fakeRunner{versions: []uint{119, 125}, upErr: errors.New("boom")}
+	if err := applyMigrations(runner, 120, floorOf(124)); err == nil {
+		t.Fatal("the floor applies on the recheck path too")
 	}
 }

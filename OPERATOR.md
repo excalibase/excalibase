@@ -1442,28 +1442,48 @@ Watcher image tag is hard-coded in the provisioner (because it's deployed lazily
 ## 7.1. Migrations: expand, then contract (EXC-906)
 
 An upgrade runs the old and the new release side by side, and a rollback runs the old release on
-the new schema. So every migration must work for the release before it:
+the new schema. So a migration may only use shapes the release before it can run against.
 
-- Allowed in one release: new tables, new nullable columns, new columns with a default, new
-  indexes, `DROP NOT NULL`, `DROP DEFAULT`, `DROP CONSTRAINT`.
-- Not allowed: dropping or renaming a column or table, `SET NOT NULL`, or adding a `NOT NULL`
-  column without a default.
+**Allowed on their own** (CI checks this list, not a list of forbidden things):
 
-To remove or reshape something, take two releases. Release N adds the new shape and stops using
-the old one (expand). Release N+1, once N is the oldest release you would roll back to, drops the
-old shape (contract). The contract migration starts with a line saying why it is safe:
+- `CREATE TABLE`, non-unique `CREATE INDEX` (also `CONCURRENTLY`), `CREATE SEQUENCE`, `COMMENT ON`,
+  `GRANT`, `CREATE SCHEMA|EXTENSION IF NOT EXISTS`.
+- `ALTER TABLE ... ADD COLUMN` that is nullable, or has a constant default (a literal, `now()`,
+  `gen_random_uuid()`), and carries no `CHECK`, `UNIQUE`, `REFERENCES` or `GENERATED`.
+- `SET NOT NULL` on a column added in the same file.
+
+**Everything else is a contract step**: every `DROP` (including `DROP DEFAULT`, `DROP NOT NULL`,
+`DROP CONSTRAINT`, `DROP INDEX`), every `RENAME`, `ALTER COLUMN ... TYPE`, `SET NOT NULL` on an
+older column, `ADD CONSTRAINT`, a unique index, `SET SCHEMA`, triggers, functions, `DO` blocks,
+and any `UPDATE`, `DELETE` or `TRUNCATE`. A contract step is shipped one release after the code
+stopped depending on the old shape (expand in release N, contract in N+1), and has two parts:
 
 ```sql
 -- contract-step: nothing has read legacy_token since 1.8.0
 ALTER TABLE users DROP COLUMN legacy_token;
+-- contract-step: raise the floor, an older release cannot run without legacy_token
+INSERT INTO schema_compat (min_binary_migration) VALUES (130)
+  ON CONFLICT (id) DO UPDATE SET min_binary_migration = EXCLUDED.min_binary_migration;
 ```
 
-CI (`tests/migration-compat-test.sh`, job "Migration numbers") fails a pull request whose added or
-changed migration breaks the first list and carries no such line.
+- The `-- contract-step: <reason, 10+ characters>` line goes directly before each such statement.
+- The file raises the compatibility floor (`schema_compat.min_binary_migration`) to its own
+  number (130 above). A release whose newest migration is below the floor refuses to start and
+  names both numbers, instead of failing on the missing column.
 
-A binary that finds the database already ahead of its own migrations (a rollback after the schema
-moved) logs `schema is at migration N, newer than this binary's M` and starts without migrating. A
-dirty schema (a migration that failed half way) still stops the start.
+**Backfills are not migrations.** A one-off `UPDATE` in a migration runs once, with the old
+release still serving, and an old release that writes afterwards undoes it. Write a backfill as an
+idempotent boot step that finds the rows still to do and is safe on every start, like
+`BackfillReservations` in `server-go/internal/storage/postgres/pg_budget.go`.
+
+CI (`tests/migration-compat-test.sh`, job "Migration numbers") fails a pull request whose added,
+changed or renamed migration breaks these rules.
+
+**Rolling back.** A release that finds the database ahead of its own migrations logs
+`schema is at migration N, newer than this binary's M` and starts without migrating, unless the
+floor is above what it knows. A dirty schema (a migration that failed half way) still stops the
+start. Rollback works only to a release that contains this code (1.8.1 and later, and the
+release/1.7 backport); an older release stops with `no migration found for version N`.
 
 ## 8. Common incidents
 
