@@ -192,19 +192,32 @@ func platformDomains(cfg config.AppConfig) []string {
 // serverSitesSweepInterval is how often server sites are routed or unrouted again.
 const serverSitesSweepInterval = 10 * time.Minute
 
+// serverSitesSweepLockID leads the server sites reconcile across replicas.
+const serverSitesSweepLockID int64 = 0x6168_0acb_5173_e5a1
+
+// serverSitesReconciler is the part of the sites service the sweep drives.
+type serverSitesReconciler interface {
+	Available() bool
+	ReconcileServerSites(ctx context.Context) error
+}
+
 // startServerSitesSweep serves server sites only while their feature is on and
 // their egress is filtered, so switching either off stops their code (EXC-661).
-func startServerSitesSweep(ctx context.Context, service *sites.Service) {
-	if !service.Available() {
+// The reconcile writes the route table with no lease of its own, so only the
+// leading replica runs it.
+func startServerSitesSweep(ctx context.Context, reconciler serverSitesReconciler, sqlStore storage.PlatformStore) {
+	runServerSitesSweep(ctx, reconciler, service.NewLeadership(leaderLock(sqlStore, serverSitesSweepLockID)), serverSitesSweepInterval)
+}
+
+func runServerSitesSweep(ctx context.Context, reconciler serverSitesReconciler, leadership *service.Leadership, interval time.Duration) {
+	if !reconciler.Available() {
 		return
 	}
 	go func() {
-		ticker := time.NewTicker(serverSitesSweepInterval)
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
-			if err := service.ReconcileServerSites(ctx); err != nil {
-				log.Printf("ERROR sites: route server sites for the sitesserver feature: %v", err)
-			}
+			reconcileServerSitesIfLeading(ctx, reconciler, leadership)
 			select {
 			case <-ctx.Done():
 				return
@@ -212,6 +225,20 @@ func startServerSitesSweep(ctx context.Context, service *sites.Service) {
 			}
 		}
 	}()
+}
+
+func reconcileServerSitesIfLeading(ctx context.Context, reconciler serverSitesReconciler, leadership *service.Leadership) {
+	leader, err := leadership.IsLeader(ctx)
+	if err != nil {
+		log.Printf("ERROR sites: server sites leadership: %v", err)
+		return
+	}
+	if !leader {
+		return
+	}
+	if err := reconciler.ReconcileServerSites(ctx); err != nil {
+		log.Printf("ERROR sites: route server sites for the sitesserver feature: %v", err)
+	}
 }
 
 // startHostnameSweep routes custom domains once their DNS is in place and drops abandoned ones.

@@ -391,7 +391,7 @@ func runServer(cfg config.AppConfig) {
 	defer stopImageWatcher()
 	stopCrashGuard := startCrashGuard(cfg, sqlStore, store, k8sClient, deps)
 	defer stopCrashGuard()
-	stopRegistrySweep := startRegistrySweeper(cfg, sqlStore, deps.appRegistry)
+	stopRegistrySweep := startRegistrySweeper(leaderLock(sqlStore, appRegistrySweepLockID), deps.appRegistry)
 	defer stopRegistrySweep()
 	stopCredentialRenewal := startBackupCredentialRenewer(cfg, sqlStore, store, k8sClient, provSvc, deps.alerts, deps.emailSender)
 	defer stopCredentialRenewal()
@@ -426,8 +426,7 @@ func featureWiringDeps(fnHandler *handler.FunctionHandler, projectDB *projectdb.
 		SchedulerInvoker:  fnHandler != nil && fnHandler.SchedulerInvoker() != nil,
 		SchedulerProjects: projectDB != nil,
 		ProjectDB:         projectDB != nil && fnHandler != nil && fnHandler.HasProjectDB(),
-		// functionCronLock always yields a claim: the platform advisory lock
-		// in cloud, a no-op one in a single-process deployment.
+		// the cron half always has a claim: the platform advisory lock.
 		CronLeader:      true,
 		PauseService:    pauseSvc != nil,
 		FunctionRuntime: fnHandler != nil,
@@ -495,10 +494,7 @@ func wireRestoreOrchestrator(cfg config.AppConfig, sqlStore storage.PlatformStor
 	deps.backupHandler.SetRestoreOrchestrator(orchestrator)
 	// Failing a job whose replica crashed must not wait for the next
 	// restart, and only one replica should be doing it.
-	var lock storage.LeaderLock = service.AlwaysLeader{}
-	if cfg.IsCloud() {
-		lock = standingLock(sqlStore, restoreSweepLockID)
-	}
+	lock := leaderLock(sqlStore, restoreSweepLockID)
 	return orchestrator.StartSweeper(context.Background(), service.NewLeadership(lock), restoreSweepInterval)
 }
 
@@ -549,10 +545,7 @@ func startBackupCredentialRenewer(cfg config.AppConfig, sqlStore storage.Platfor
 			// no Kubernetes project holds a temporary credential to renew
 		}
 	}
-	var lock storage.LeaderLock = service.AlwaysLeader{}
-	if cfg.IsCloud() && sqlStore != nil {
-		lock = standingLock(sqlStore, backupCredentialRenewLockID)
-	}
+	lock := leaderLock(sqlStore, backupCredentialRenewLockID)
 	renewer := service.NewBackupCredentialRenewer(service.BackupCredentialRenewerConfig{
 		Instances: store, Kube: k8sClient, Storage: provSvc, Issuer: issuer,
 	})
@@ -577,10 +570,7 @@ func startRoleCertificateRenewer(cfg config.AppConfig, sqlStore storage.Platform
 			// no Kubernetes project logs in with a client certificate
 		}
 	}
-	var lock storage.LeaderLock = service.AlwaysLeader{}
-	if cfg.IsCloud() && sqlStore != nil {
-		lock = standingLock(sqlStore, roleCertRenewLockID)
-	}
+	lock := leaderLock(sqlStore, roleCertRenewLockID)
 	renewer := service.NewRoleCertificateRenewer(service.RoleCertificateRenewerConfig{
 		Instances: store, Kube: k8sClient, Vault: vc, RestartReplication: provSvc.RestartReplication,
 		HoldProject: provSvc.HoldForWatcherRestart,
@@ -594,10 +584,7 @@ func startRoleCertificateRenewer(cfg config.AppConfig, sqlStore storage.Platform
 // registered before EXC-623, so they lose the app role's write access to the
 // excalibase schema; one replica runs it, at start and then on a timer.
 func startPlatformRoleReconcile(cfg config.AppConfig, sqlStore storage.PlatformStore, provSvc *service.ProvisioningService) func() {
-	var lock storage.LeaderLock = service.AlwaysLeader{}
-	if cfg.IsCloud() && sqlStore != nil {
-		lock = standingLock(sqlStore, platformRoleReconcileLockID)
-	}
+	lock := leaderLock(sqlStore, platformRoleReconcileLockID)
 	return provSvc.StartRoleReconcile(context.Background(), service.NewLeadership(lock), platformRoleReconcileInterval)
 }
 
@@ -622,10 +609,7 @@ func startMySQLTLSMaintenance(cfg config.AppConfig, sqlStore storage.PlatformSto
 			// no vault records to keep current
 		}
 	}
-	var lock storage.LeaderLock = service.AlwaysLeader{}
-	if cfg.IsCloud() && sqlStore != nil {
-		lock = standingLock(sqlStore, mysqlTLSLockID)
-	}
+	lock := leaderLock(sqlStore, mysqlTLSLockID)
 	log.Printf("MySQL TLS maintenance started (every %s)", mysqlTLSInterval)
 	return service.NewMySQLTLSMaintenance(provSvc).Start(context.Background(), service.NewLeadership(lock), mysqlTLSInterval)
 }
@@ -647,10 +631,7 @@ func startAppRolloutSweeper(cfg config.AppConfig, sqlStore storage.PlatformStore
 			// app hosting is off: no deploys to resume
 		}
 	}
-	var lock storage.LeaderLock = service.AlwaysLeader{}
-	if cfg.IsCloud() && sqlStore != nil {
-		lock = standingLock(sqlStore, appRolloutSweepLockID)
-	}
+	lock := leaderLock(sqlStore, appRolloutSweepLockID)
 	return deploys.StartRolloutSweeper(context.Background(), service.NewLeadership(lock), appRolloutSweepInterval)
 }
 
@@ -679,10 +660,7 @@ func startImageWatcher(cfg config.AppConfig, flags features.Flags, sqlStore stor
 			// no app hosting, pipeline dark or no platform store: nothing to watch
 		}
 	}
-	var lock storage.LeaderLock = service.AlwaysLeader{}
-	if cfg.IsCloud() {
-		lock = standingLock(sqlStore, appImageWatchLockID)
-	}
+	lock := leaderLock(sqlStore, appImageWatchLockID)
 	watcher := service.NewImageWatcher(apphost.NewPostgresAppStore(sqlStore.DB()), deploys, appImageWatchInterval)
 	return watcher.Start(context.Background(), service.NewLeadership(lock), appImageWatchTick)
 }
@@ -741,10 +719,7 @@ func wireMetricsHistory(cfg config.AppConfig, sqlStore storage.PlatformStore, k8
 	if sampler != nil {
 		metrics.SetRequestSampler(sampler)
 	}
-	var lock storage.LeaderLock = service.AlwaysLeader{}
-	if cfg.IsCloud() {
-		lock = standingLock(sqlStore, metricsSampleLockID)
-	}
+	lock := leaderLock(sqlStore, metricsSampleLockID)
 	return metrics.StartSampler(context.Background(), service.NewLeadership(lock), metricsSampleInterval)
 }
 
@@ -957,10 +932,7 @@ func startBackupScheduler(cfg config.AppConfig, sqlStore storage.PlatformStore, 
 			// no-op stop: scheduler was never started, nothing to release.
 		}
 	}
-	var lock storage.LeaderLock = service.AlwaysLeader{}
-	if cfg.IsCloud() {
-		lock = standingLock(sqlStore, backupSchedulerLockID)
-	}
+	lock := leaderLock(sqlStore, backupSchedulerLockID)
 	scheduler := service.NewBackupScheduler(service.BackupSchedulerConfig{
 		Schedules: sqlStore.BackupSchedules(),
 		Backups:   backupHandler.Service(),
@@ -1001,10 +973,7 @@ func startIdlePauseScheduler(
 		log.Println("WARN: idle auto-pause enabled but no pause service is wired — sweep not started")
 		return noop
 	}
-	var lock storage.LeaderLock = service.AlwaysLeader{}
-	if cfg.IsCloud() && sqlStore != nil {
-		lock = standingLock(sqlStore, idlePauseLockID)
-	}
+	lock := leaderLock(sqlStore, idlePauseLockID)
 	scheduler := service.NewIdlePauseScheduler(service.IdlePauseSchedulerConfig{
 		Instances: store,
 		Activity:  sqlStore,
@@ -1071,10 +1040,7 @@ func startStorageReaper(cfg config.AppConfig, sqlStore storage.PlatformStore, st
 	if storageSvc == nil {
 		return nil, noop
 	}
-	var lock storage.LeaderLock = service.AlwaysLeader{}
-	if cfg.IsCloud() && sqlStore != nil {
-		lock = standingLock(sqlStore, storageReapLockID)
-	}
+	lock := leaderLock(sqlStore, storageReapLockID)
 	grace := storageReapGrace()
 	reaper := service.NewStorageReaper(service.StorageReaperConfig{
 		Storage: storageSvc,
@@ -1121,7 +1087,7 @@ func startFunctionScheduler(
 		Enabled:          cfg.SchedulerEnabled,
 		PollInterval:     cfg.SchedulerPollInterval,
 		CronPollInterval: cfg.SchedulerCronInterval,
-		CronLeader:       service.NewLeadership(functionCronLock(cfg, sqlStore)),
+		CronLeader:       service.NewLeadership(leaderLock(sqlStore, functionCronLockID)),
 		Limits:           schedulerLimits(cfg),
 	}
 	if fnHandler != nil {
@@ -1159,15 +1125,6 @@ func schedulerLimits(cfg config.AppConfig) scheduler.Limits {
 		ProjectTimeout:     cfg.SchedulerProjectTimeout,
 		ClaimLease:         cfg.SchedulerClaimLease,
 	}
-}
-
-// functionCronLock is the platform advisory lock in cloud (several
-// replicas) and a no-op claim self-hosted (one process).
-func functionCronLock(cfg config.AppConfig, sqlStore storage.PlatformStore) storage.LeaderLock {
-	if cfg.IsCloud() && sqlStore != nil && sqlStore.DB() != nil {
-		return standingLock(sqlStore, functionCronLockID)
-	}
-	return service.AlwaysLeader{}
 }
 
 // handlerDeps groups all wired handlers + middleware used during route mounting.
@@ -1885,8 +1842,8 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		log.Fatalf("restore verification: %v", err)
 	}
 	startHostMySQLBackups(hostMySQLBackups, store)
-	startMySQLBinlogShipping(cfg.Features(), mysqlBinlogShipLock(cfg, sqlStore), mysqlBackups, hostMySQLBackups, store)
-	startMySQLBackupWaitSweep(mysqlBackupWaitLock(cfg, sqlStore), provSvc.MySQLProvisioner(), store)
+	startMySQLBinlogShipping(cfg.Features(), leaderLock(sqlStore, mysqlBinlogShipLockID), mysqlBackups, hostMySQLBackups, store)
+	startMySQLBackupWaitSweep(leaderLock(sqlStore, mysqlBackupWaitLockID), provSvc.MySQLProvisioner(), store)
 	perfSvc := service.NewPerformanceService(store, k8sClient)
 	auditSvc := service.NewAuditService(store, k8sClient, provSvc)
 	// Snapshot exports stay Kubernetes-only: no engine for the connector.
@@ -1894,7 +1851,6 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	migrationSvc := service.NewMigrationService(store, vc, cfg.StoragePath)
 	alertSvc := service.NewAlertingService(cfg.StoragePath)
 	provSvc.SetSchemaAlerts(alertSvc)
-	startPoolPressureMonitor(sqlStore, alertSvc)
 	requestMetricsSvc := newRequestMetricsService(cfg, sqlStore, store)
 	requestTotals := metricsEndpointTotals(cfg, sqlStore)
 	if requestMetricsSvc != nil && requestTotals != nil {
@@ -1907,6 +1863,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		go shipper.Run(context.Background())
 	}
 	wireMetricsHistory(cfg, sqlStore, k8sClient, metricsSvc, alertSvc, requestMetricsSvc, emailSender)
+	startPoolPressureMonitor(cfg, sqlStore, alertSvc, emailSender)
 	startHostPostgresWAL(backupSvc.DockerPostgres(), store, hostWALAlertsOf(cfg, sqlStore, alertSvc, emailSender))
 	setupSvc := service.NewOperatorSetupService(k8sClient)
 	logDrainSvc := newLogDrainService(cfg, sqlStore, vc, provSvc)
@@ -2044,7 +2001,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	schemaHandler := newSchemaHandler(cfg, vc, store)
 	sitesSvc := newSitesService(cfg, sqlStore, service.NewSiteLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc), a.claimer, siteSecretReader(vc))
 	startHostnameSweep(context.Background(), sitesSvc)
-	startServerSitesSweep(context.Background(), sitesSvc)
+	startServerSitesSweep(context.Background(), sitesSvc, sqlStore)
 	startPreviewSweep(context.Background(), sitesSvc)
 	provSvc.SetSitePurger(sitesSvc)
 	provSvc.SetSiteRouter(sitesSvc)

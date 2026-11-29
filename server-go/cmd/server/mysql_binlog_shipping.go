@@ -5,7 +5,6 @@ import (
 	"log"
 	"time"
 
-	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -38,13 +37,4 @@ func startMySQLBinlogShipping(flags features.Flags, lock storage.LeaderLock, kub
 		log.Printf("MySQL binlogs: shipped every %s between backups", mysqlBinlogShipInterval)
 	}
 	return started
-}
-
-// mysqlBinlogShipLock is a Postgres advisory lock in cloud, where replicas
-// run side by side, and no lock on a single process.
-func mysqlBinlogShipLock(cfg config.AppConfig, sqlStore storage.PlatformStore) storage.LeaderLock {
-	if cfg.IsCloud() && sqlStore != nil {
-		return standingLock(sqlStore, mysqlBinlogShipLockID)
-	}
-	return service.AlwaysLeader{}
 }

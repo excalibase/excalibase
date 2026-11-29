@@ -69,11 +69,7 @@ func startFreeLimitSweeper(cfg config.AppConfig, sqlStore storage.PlatformStore,
 		return noop
 	}
 	warnIfLimitsCannotBeEnforced(cfg)
-	var lock storage.LeaderLock = service.AlwaysLeader{}
-	if cfg.IsCloud() && sqlStore != nil {
-		lock = standingLock(sqlStore, freeLimitsSweepLockID)
-	}
-	return apps.StartFreeLimitSweeper(context.Background(), service.NewLeadership(lock), freeLimitsSweepInterval)
+	return apps.StartFreeLimitSweeper(context.Background(), service.NewLeadership(leaderLock(sqlStore, freeLimitsSweepLockID)), freeLimitsSweepInterval)
 }
 
 func warnIfLimitsCannotBeEnforced(cfg config.AppConfig) {

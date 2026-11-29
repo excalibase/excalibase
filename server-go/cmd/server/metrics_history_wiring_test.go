@@ -175,3 +175,5 @@ func TestWiringWithNoLoopReturnsAStopThatIsSafeToCall(t *testing.T) {
 
 	wireMetricsHistory(config.AppConfig{}, bare, nil, metrics, alerts, nil, nil)()
 }
+
+func (*tablePlatformStore) LeaderLock(int64) storage.LeaderLock { return fixedLock{leads: true} }

@@ -49,10 +49,7 @@ func wireMajorUpgrades(cfg config.AppConfig, sqlStore storage.PlatformStore, d m
 	})
 	svc.SetOrgGuard(newOrgGuard(d.store, sqlStore))
 	deps.majorUpgradeHandler = handler.NewMajorUpgradeHandler(svc, sqlStore)
-	var lock storage.LeaderLock = service.AlwaysLeader{}
-	if cfg.IsCloud() {
-		lock = standingLock(sqlStore, majorUpgradeLockID)
-	}
+	lock := leaderLock(sqlStore, majorUpgradeLockID)
 	return svc.StartRecoverySweeper(context.Background(), service.NewLeadership(lock), majorUpgradeRecoveryInterval)
 }
 

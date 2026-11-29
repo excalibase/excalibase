@@ -238,6 +238,21 @@ func (s *AlertingService) resolve(alert domain.Alert) {
 	s.saveHistory()
 }
 
+// ResolveOpenPlatform resolves the open platform alerts (those with no
+// project) that match returns true for, and returns them.
+func (s *AlertingService) ResolveOpenPlatform(match func(domain.Alert) bool) []domain.Alert {
+	var resolved []domain.Alert
+	for _, alert := range s.GetActiveAlerts() {
+		if alert.ProjectID != "" || alert.Resolved || !match(alert) {
+			continue
+		}
+		s.resolve(alert)
+		alert.Resolved = true
+		resolved = append(resolved, alert)
+	}
+	return resolved
+}
+
 func (s *AlertingService) save(alert domain.Alert) {
 	if err := s.store.SaveAlert(context.Background(), &alert); err != nil {
 		log.Printf("alerts: save %s: %v", alert.ID, err)

@@ -5,7 +5,6 @@ import (
 	"log"
 	"time"
 
-	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -28,13 +27,4 @@ func startMySQLBackupWaitSweep(lock storage.LeaderLock, mysql *provisioner.MySQL
 	go service.NewMySQLBackupWaitSweep(mysql, store, service.NewLeadership(lock)).Run(context.Background(), mysqlBackupWaitSweepInterval)
 	log.Printf("MySQL backups: runs wait for their egress (checked every %s)", mysqlBackupWaitSweepInterval)
 	return true
-}
-
-// mysqlBackupWaitLock is a Postgres advisory lock in cloud, where replicas
-// run side by side, and no lock on a single process.
-func mysqlBackupWaitLock(cfg config.AppConfig, sqlStore storage.PlatformStore) storage.LeaderLock {
-	if cfg.IsCloud() && sqlStore != nil {
-		return standingLock(sqlStore, mysqlBackupWaitLockID)
-	}
-	return service.AlwaysLeader{}
 }

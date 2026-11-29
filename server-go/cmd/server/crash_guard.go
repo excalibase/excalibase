@@ -66,10 +66,7 @@ func newCrashGuardStarter(cfg config.AppConfig, deps crashGuardDeps) func() {
 		deps.deploys == nil || deps.alerts == nil || !canRead {
 		return idle
 	}
-	var lock storage.LeaderLock = service.AlwaysLeader{}
-	if cfg.IsCloud() {
-		lock = standingLock(deps.sqlStore, crashGuardLockID)
-	}
+	lock := leaderLock(deps.sqlStore, crashGuardLockID)
 	guard := service.NewCrashGuard(service.CrashGuardConfig{
 		Apps: apphost.NewPostgresAppStore(deps.sqlStore.DB()), Instances: deps.store, Pods: pods, Stopper: deps.deploys, Alerts: deps.alerts,
 		Notifier:  crashStopNotifier(cfg, deps.mail, deps.members),

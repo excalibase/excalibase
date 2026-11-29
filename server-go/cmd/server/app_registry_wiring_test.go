@@ -178,7 +178,7 @@ func TestStartRegistrySweeper_OnlyWhereTheRegistryIssues(t *testing.T) {
 	if parts, err := newAppRegistryParts(unreachable, store, nil, guard); err != nil || parts.sweeper != nil || parts.client != nil {
 		t.Fatalf("a guard only registry has nothing to sweep or push to: %+v %v", parts, err)
 	}
-	startRegistrySweeper(config.AppConfig{}, nil, appRegistryParts{})()
+	startRegistrySweeper(fixedLock{leads: true}, appRegistryParts{})()
 	internal := appregistrytest.New(t)
 	if parts, err := newAppRegistryParts(config.AppConfig{}, nil, nil, internal); err != nil || parts.sweeper != nil {
 		t.Errorf("no platform store: %+v %v", parts, err)
@@ -196,7 +196,7 @@ func TestStartRegistrySweeper_OnlyWhereTheRegistryIssues(t *testing.T) {
 	if err != nil || parts.client == nil || parts.sweeper == nil {
 		t.Fatalf("%+v %v", parts, err)
 	}
-	stop := startRegistrySweeper(config.AppConfig{}, store, parts)
+	stop := startRegistrySweeper(fixedLock{leads: true}, parts)
 	<-asked
 	stop()
 }

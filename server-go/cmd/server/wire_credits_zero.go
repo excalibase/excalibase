@@ -181,7 +181,7 @@ func startCreditZero(cfg config.AppConfig, sqlStore storage.PlatformStore, deps 
 		work.databases = databasePauser{pauseSvc}
 	}
 	enforcer := creditzero.New(zero, work, creditZeroAllowance(cfg), creditGrace(cfg))
-	lock := standingLock(sqlStore, creditZeroLockID)
+	lock := leaderLock(sqlStore, creditZeroLockID)
 	log.Printf("credit zero rules: grace %d days, checked every %s while creditburn is on", cfg.CreditMeter.GraceDays, creditZeroInterval)
 	return enforcer.Start(context.Background(), service.NewLeadership(lock), creditZeroInterval, func(context.Context) bool { return creditRulesOn(cfg) })
 }

@@ -40,10 +40,7 @@ func startDocumentDBGatewayWatch(cfg config.AppConfig, sqlStore storage.Platform
 			// no single-host DocumentDB gateways to watch
 		}
 	}
-	var lock storage.LeaderLock = service.AlwaysLeader{}
-	if cfg.IsCloud() && sqlStore != nil && sqlStore.DB() != nil {
-		lock = standingLock(sqlStore, documentDBGatewayWatchLockID)
-	}
+	lock := leaderLock(sqlStore, documentDBGatewayWatchLockID)
 	log.Printf("DocumentDB gateway watch started (every %s)", documentDBGatewayWatchInterval)
 	return provSvc.StartDocumentDBGatewayWatch(context.Background(), service.NewLeadership(lock), documentDBGatewayWatchInterval)
 }

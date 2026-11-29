@@ -163,15 +163,11 @@ func newAppRegistryParts(cfg config.AppConfig, sqlStore storage.PlatformStore, i
 
 // startRegistrySweeper deletes built images nothing will run again, daily on
 // the leading replica; only an issuing registry holds images of ours.
-func startRegistrySweeper(cfg config.AppConfig, sqlStore storage.PlatformStore, parts appRegistryParts) func() {
+func startRegistrySweeper(lock storage.LeaderLock, parts appRegistryParts) func() {
 	if parts.sweeper == nil {
 		return func() {
 			// app git builds off or no platform store: no images of ours to sweep
 		}
-	}
-	var lock storage.LeaderLock = service.AlwaysLeader{}
-	if cfg.IsCloud() {
-		lock = standingLock(sqlStore, appRegistrySweepLockID)
 	}
 	return parts.sweeper.Start(context.Background(), service.NewLeadership(lock), appRegistrySweepInterval)
 }

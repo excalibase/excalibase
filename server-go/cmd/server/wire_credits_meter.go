@@ -147,7 +147,7 @@ func startCreditMeter(cfg config.AppConfig, sqlStore storage.PlatformStore, svc 
 	}
 	meter := creditmeter.NewMeter(pg, svc, creditPrices(cfg)).WithBillingStart(creditBillingStart(cfg))
 	sampler := creditmeter.NewSampler(pg)
-	lock := standingLock(sqlStore, creditMeterLockID)
+	lock := leaderLock(sqlStore, creditMeterLockID)
 	runner := creditmeter.NewRunner(service.NewLeadership(lock), sampler.Pass, func(ctx context.Context) error {
 		err := meter.Run(ctx)
 		if _, pruneErr := pg.PruneUsageSamples(ctx, usageSampleKeep); pruneErr != nil {
