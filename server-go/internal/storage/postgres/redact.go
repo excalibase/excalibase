@@ -38,28 +38,43 @@ func RedactDatabaseURL(raw string) string {
 
 // passwordsIn lists the spellings of the password a connection string carries.
 func passwordsIn(raw string) []string {
-	var found []string
-	if parsed, err := url.Parse(raw); err == nil && parsed.User != nil {
-		if password, ok := parsed.User.Password(); ok && password != "" {
-			found = append(found, password)
-		}
+	found := parsedURLPassword(raw)
+	if RedactDatabaseURL(raw) == raw {
+		return found
 	}
-	redactedForm := RedactDatabaseURL(raw)
-	if redactedForm != raw {
-		// Whatever the redaction removed, in the raw spelling too.
-		if scheme := strings.Index(raw, "://"); scheme >= 0 {
-			rest := raw[scheme+3:]
-			if at := strings.LastIndex(rest, "@"); at >= 0 {
-				if _, password, ok := strings.Cut(rest[:at], ":"); ok && password != "" {
-					found = append(found, password)
-				}
-			}
-		}
-		for _, match := range keywordPassword.FindAllStringSubmatch(raw, -1) {
-			found = append(found, strings.Trim(match[2], "'"))
-		}
+	// Whatever the redaction removed, in the raw spelling too.
+	found = append(found, rawURLPassword(raw)...)
+	for _, match := range keywordPassword.FindAllStringSubmatch(raw, -1) {
+		found = append(found, strings.Trim(match[2], "'"))
 	}
 	return found
+}
+
+func parsedURLPassword(raw string) []string {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.User == nil {
+		return nil
+	}
+	if password, ok := parsed.User.Password(); ok && password != "" {
+		return []string{password}
+	}
+	return nil
+}
+
+func rawURLPassword(raw string) []string {
+	scheme := strings.Index(raw, "://")
+	if scheme < 0 {
+		return nil
+	}
+	rest := raw[scheme+3:]
+	at := strings.LastIndex(rest, "@")
+	if at < 0 {
+		return nil
+	}
+	if _, password, ok := strings.Cut(rest[:at], ":"); ok && password != "" {
+		return []string{password}
+	}
+	return nil
 }
 
 type redactedError struct {
