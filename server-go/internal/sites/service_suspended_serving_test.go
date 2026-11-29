@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
@@ -194,5 +195,40 @@ func TestReconcile_KeepsASiteRoutedWhenTheStandingCannotBeRead(t *testing.T) {
 	}
 	if slices.Contains(h.publisher.Calls, "delete-host") {
 		t.Fatalf("calls = %v, want no unroute", h.publisher.Calls)
+	}
+}
+
+// A suspension made on another replica never reaches this replica's guard
+// cache. The sweep runs every ten minutes, so a cached "not suspended" would
+// route the suspended owner's site again for that long.
+func TestReconcileServerSites_ReadsASuspensionMadeOnAnotherReplicaFresh(t *testing.T) {
+	h := newServerHarness(t, true)
+	site := h.createServerSite(t, "ssr")
+	if _, err := h.deploy(t, site, sitestest.ServerDist(t, "export default 1")); err != nil {
+		t.Fatalf("Deploy: %v", err)
+	}
+	instances := fakestore.NewInstances()
+	instances.Items[testProject] = &domain.DatabaseInstance{ProjectID: testProject, OrgID: "org-1"}
+	var suspended atomic.Bool
+	guard := orgguard.New(instances, func(context.Context) (map[string]bool, error) {
+		return map[string]bool{"org-1": suspended.Load()}, nil
+	}).WithServingTTL(time.Hour)
+	if err := guard.CheckServing(context.Background(), testProject); err != nil {
+		t.Fatalf("precondition: %v", err) // this replica has cached "serving"
+	}
+	options := serverOptions(t, features.NewStatic(features.SitesServer), h.store)
+	options.OrgGuard = guard
+	guarded, err := sites.NewService(h.store, h.publisher, h.origins, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	suspended.Store(true) // the other replica suspended the owner
+	delete(h.publisher.Hosts, site.Hostname)
+
+	if err := guarded.ReconcileServerSites(context.Background()); err != nil {
+		t.Fatalf("Reconcile: %v", err)
+	}
+	if _, routed := h.publisher.Hosts[site.Hostname]; routed {
+		t.Fatal("the sweep routed a site whose owner another replica suspended: it trusted the cache")
 	}
 }

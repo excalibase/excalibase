@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql/driver"
 	"errors"
+	"log"
 	"sync"
 
 	"github.com/lib/pq"
@@ -16,7 +17,9 @@ import (
 // retry every statement on it fails until then.
 type reauthConnector struct {
 	build  func(dsn string) (driver.Connector, error)
-	reread func() (string, error)
+	reread func(ctx context.Context) (string, error)
+	// label names the project and role in the log; never the connection string.
+	label string
 
 	mu    sync.Mutex
 	inner driver.Connector
@@ -31,7 +34,7 @@ func (c *reauthConnector) Connect(ctx context.Context) (driver.Conn, error) {
 	if !isAuthFailure(err) {
 		return conn, err
 	}
-	fresh, ok := c.refreshed(used)
+	fresh, ok := c.refreshed(ctx, used)
 	if !ok {
 		return nil, err
 	}
@@ -44,13 +47,18 @@ func (c *reauthConnector) Connect(ctx context.Context) (driver.Conn, error) {
 
 // refreshed swaps in a connector for the vault's current credential, once per
 // change; false when the vault holds the one that was refused or cannot be read.
-func (c *reauthConnector) refreshed(refused string) (driver.Connector, bool) {
-	dsn, err := c.reread()
-	if err != nil || dsn == refused {
+func (c *reauthConnector) refreshed(ctx context.Context, refused string) (driver.Connector, bool) {
+	dsn, err := c.reread(ctx)
+	if err != nil {
+		log.Printf("WARN: %s: login refused and the credential could not be read again: %v", c.label, err)
+		return nil, false
+	}
+	if dsn == refused {
 		return nil, false
 	}
 	next, err := c.build(dsn)
 	if err != nil {
+		log.Printf("WARN: %s: login refused and the reread credential is not usable: %v", c.label, err)
 		return nil, false
 	}
 	c.mu.Lock()

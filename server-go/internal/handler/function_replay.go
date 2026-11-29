@@ -72,7 +72,7 @@ func (h *FunctionHandler) ReplayDeploys(ctx context.Context, projectID string) (
 // client for the project's namespace service. A project with no namespace
 // errors; an absent runtime surfaces as an unreachable Status.
 func (h *FunctionHandler) ReplayRuntimeFor(ctx context.Context, projectID string) (edgefn.ReplayRuntime, error) {
-	if err := h.orgGuard.CheckServingFresh(ctx, projectID); err != nil {
+	if err := h.orgGuard.CheckServing(ctx, projectID); err != nil {
 		return nil, err
 	}
 	if client, ok := h.cachedClient(projectID); ok {

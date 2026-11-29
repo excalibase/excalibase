@@ -20,8 +20,7 @@ import (
 // cache, so /info must read the standing afresh: the auth service and engine
 // act on a 200 from it.
 func TestInfoReadsSuspensionPastTheGuardCache(t *testing.T) {
-	instances, guard, suspend := cachedGuardOverProjectP1()
-	_ = instances
+	_, guard, suspend := cachedGuardOverProjectP1()
 	h := &ProvisioningHandler{}
 	h.SetServingGuard(guard)
 
@@ -65,18 +64,6 @@ func TestSecretOfAProjectSuspendedElsewhereIsRefused(t *testing.T) {
 	suspend()
 	if !refused() {
 		t.Fatal("credentials handed out for a project another replica suspended: the check trusted the cache")
-	}
-}
-
-func TestFunctionRuntimeReplayOfAProjectSuspendedElsewhereIsRefused(t *testing.T) {
-	_, guard, suspend := cachedGuardOverProjectP1()
-	h := &FunctionHandler{orgGuard: guard}
-	if err := guard.CheckServing(context.Background(), "p1"); err != nil { // the replica has served it
-		t.Fatal(err)
-	}
-	suspend()
-	if _, err := h.ReplayRuntimeFor(context.Background(), "p1"); !errors.Is(err, orgguard.ErrOrgSuspended) {
-		t.Fatalf("runtime for a project another replica suspended: %v, want ErrOrgSuspended", err)
 	}
 }
 

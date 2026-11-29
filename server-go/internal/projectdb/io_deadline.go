@@ -44,13 +44,13 @@ func OpenPostgres(dsn string, ioTimeout time.Duration) (*sql.DB, error) {
 // OpenPostgresRefreshing is OpenPostgres for a long-lived pool: a login the
 // server refuses is retried once with the connection string reread returns, so
 // a credential rotated elsewhere does not fail the pool until it is reopened.
-func OpenPostgresRefreshing(dsn string, ioTimeout time.Duration, reread func() (string, error)) (*sql.DB, error) {
+func OpenPostgresRefreshing(dsn string, ioTimeout time.Duration, label string, reread func(context.Context) (string, error)) (*sql.DB, error) {
 	build := func(next string) (driver.Connector, error) { return boundedConnector(next, ioTimeout) }
 	inner, err := build(dsn)
 	if err != nil {
 		return nil, err
 	}
-	return sql.OpenDB(&reauthConnector{build: build, reread: reread, inner: inner, dsn: dsn}), nil
+	return sql.OpenDB(&reauthConnector{build: build, reread: reread, label: label, inner: inner, dsn: dsn}), nil
 }
 
 func boundedConnector(dsn string, ioTimeout time.Duration) (*pq.Connector, error) {

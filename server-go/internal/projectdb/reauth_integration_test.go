@@ -48,3 +48,36 @@ func TestIntegration_APooledLoginSurvivesACredentialRotatedByAnotherReplica(t *t
 		t.Fatalf("second new connection: %v", err)
 	}
 }
+
+// The owner pool rereads the owner's record, not the app role's: only the
+// owner's record carries the rotated password here.
+func TestIntegration_AnOwnerPoolRereadsTheOwnersCredentialAfterARotation(t *testing.T) {
+	host, port := startPlainPostgres(t)
+	ownerPath := "projects/proj_own/credentials/admin"
+	vault := fakeVault{data: map[string]map[string]string{ownerPath: {
+		"host": host, "port": port, "username": "excalibase_app", "password": "app-pw", "database": "app"}}}
+	o := NewOpener(testStore(t, &domain.DatabaseInstance{ProjectID: "proj_own", Status: "ACTIVE"}), vault,
+		Overrides{Host: host, Port: port, SSLMode: "disable"}, PoolLimits{})
+	t.Cleanup(o.Close)
+	ctx := context.Background()
+	db, err := o.OpenOwner(ctx, "proj_own")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.PingContext(ctx); err != nil {
+		t.Fatalf("before the rotation: %v", err)
+	}
+	rotator, err := OpenPostgres("host="+host+" port="+port+" user=excalibase_app password=app-pw dbname=app sslmode=disable", ProbeIOTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rotator.Close()
+	if _, err := rotator.ExecContext(ctx, `ALTER ROLE excalibase_app PASSWORD 'rotated-pw'`); err != nil {
+		t.Fatal(err)
+	}
+	vault.data[ownerPath] = map[string]string{"host": host, "port": port, "username": "excalibase_app", "password": "rotated-pw", "database": "app"}
+	db.SetMaxIdleConns(0)
+	if err := db.PingContext(ctx); err != nil {
+		t.Fatalf("after the rotation: %v, want the owner pool to reread the owner's record", err)
+	}
+}

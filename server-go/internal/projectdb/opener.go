@@ -335,23 +335,44 @@ func (o *Opener) cached(projectID, key, role string, open func(creds map[string]
 func (o *Opener) openPostgresFor(inst *domain.DatabaseInstance, projectID, role string) func(creds map[string]string) (*sql.DB, error) {
 	overrides := OverridesFor(o.overrides, inst)
 	dsnFrom := func(creds map[string]string) (string, error) { return poolDSN(creds, overrides, o.limits) }
-	reread := func() (string, error) {
-		creds, err := o.vault.Get(credentialsPath(projectID, role))
+	reread := func(ctx context.Context) (string, error) {
+		creds, err := vaultGetWithin(ctx, o.vault, credentialsPath(projectID, role))
 		if err != nil {
 			return "", fmt.Errorf("read %s credentials for %s: %w", role, projectID, err)
 		}
 		return dsnFrom(creds)
 	}
+	label := fmt.Sprintf("project %s role %s", projectID, role)
 	return func(creds map[string]string) (*sql.DB, error) {
 		dsn, err := dsnFrom(creds)
 		if err != nil {
 			return nil, err
 		}
-		db, err := OpenPostgresRefreshing(dsn, o.limits.ioTimeout(), reread)
+		db, err := OpenPostgresRefreshing(dsn, o.limits.ioTimeout(), label, reread)
 		if err != nil {
 			return nil, fmt.Errorf("open database: %w", err)
 		}
 		return db, nil
+	}
+}
+
+// vaultGetWithin reads a secret but gives up when ctx ends: the vault client
+// takes no context, and a slow vault must not hold a connect past its caller's deadline.
+func vaultGetWithin(ctx context.Context, v vaultclient.VaultClient, path string) (map[string]string, error) {
+	type result struct {
+		creds map[string]string
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		creds, err := v.Get(path)
+		done <- result{creds, err}
+	}()
+	select {
+	case got := <-done:
+		return got.creds, got.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 }
 

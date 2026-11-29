@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -180,12 +181,13 @@ func TestWatch_AReplicaThatLostItsClaimStopsWatching(t *testing.T) {
 	svc.claimLease, svc.claimRenew = time.Minute, 10*time.Millisecond
 	waiting, cancelled := make(chan struct{}), make(chan struct{})
 	var once atomic.Bool
+	var closeCancelled sync.Once
 	kube.AppRolloutFunc = func(ctx context.Context, _, _, _ string, _ time.Duration) error {
 		if once.CompareAndSwap(false, true) {
 			close(waiting)
 		}
 		<-ctx.Done()
-		close(cancelled)
+		closeCancelled.Do(func() { close(cancelled) })
 		return ctx.Err()
 	}
 	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
@@ -211,12 +213,13 @@ func TestWatch_ADeploySupersededOnAnotherReplicaStopsThisReplicasWatch(t *testin
 	svc.claimLease, svc.claimRenew = time.Minute, 10*time.Millisecond
 	waiting, cancelled := make(chan struct{}), make(chan struct{})
 	var once atomic.Bool
+	var closeCancelled sync.Once
 	kube.AppRolloutFunc = func(ctx context.Context, _, _, _ string, _ time.Duration) error {
 		if once.CompareAndSwap(false, true) {
 			close(waiting)
 		}
 		<-ctx.Done()
-		close(cancelled)
+		closeCancelled.Do(func() { close(cancelled) })
 		return ctx.Err()
 	}
 	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")

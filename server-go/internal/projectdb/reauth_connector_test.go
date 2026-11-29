@@ -1,11 +1,16 @@
 package projectdb
 
 import (
+	"bytes"
 	"context"
 	"database/sql/driver"
 	"errors"
+	"log"
+	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/lib/pq"
 )
@@ -48,7 +53,7 @@ func TestReauthConnector_ARefusedLoginIsRetriedOnceWithFreshCredentials(t *testi
 	connector := &reauthConnector{
 		inner: old, dsn: "old",
 		build:  builder(map[string]*stubConnector{"new": fresh}),
-		reread: func() (string, error) { reads++; return "new", nil },
+		reread: func(context.Context) (string, error) { reads++; return "new", nil },
 	}
 
 	if _, err := connector.Connect(context.Background()); err != nil {
@@ -66,8 +71,11 @@ func TestReauthConnector_NeverRetriesWhatIsNotAnAuthFailure(t *testing.T) {
 	down := &stubConnector{err: errors.New("connection refused")}
 	connector := &reauthConnector{
 		inner: down, dsn: "old",
-		build:  builder(nil),
-		reread: func() (string, error) { t.Fatal("re-read the vault for a network error"); return "", nil },
+		build: builder(nil),
+		reread: func(context.Context) (string, error) {
+			t.Fatal("re-read the vault for a network error")
+			return "", nil
+		},
 	}
 	if _, err := connector.Connect(context.Background()); err == nil {
 		t.Fatal("a network error was swallowed")
@@ -80,7 +88,7 @@ func TestReauthConnector_UnchangedCredentialsFailWithTheOriginalError(t *testing
 	connector := &reauthConnector{
 		inner: old, dsn: "same",
 		build:  builder(map[string]*stubConnector{"same": again}),
-		reread: func() (string, error) { return "same", nil },
+		reread: func(context.Context) (string, error) { return "same", nil },
 	}
 	_, err := connector.Connect(context.Background())
 	if !errors.Is(err, errBadPassword) || old.calls.Load() != 1 || again.calls.Load() != 0 {
@@ -94,7 +102,7 @@ func TestReauthConnector_FreshCredentialsRefusedToo_RetriesOnlyOnce(t *testing.T
 	connector := &reauthConnector{
 		inner: old, dsn: "old",
 		build:  builder(map[string]*stubConnector{"new": fresh}),
-		reread: func() (string, error) { return "new", nil },
+		reread: func(context.Context) (string, error) { return "new", nil },
 	}
 	if _, err := connector.Connect(context.Background()); !isAuthFailure(err) {
 		t.Fatalf("err=%v, want the refusal", err)
@@ -107,9 +115,49 @@ func TestReauthConnector_FreshCredentialsRefusedToo_RetriesOnlyOnce(t *testing.T
 func TestReauthConnector_AVaultReadFailureReturnsTheRefusal(t *testing.T) {
 	connector := &reauthConnector{
 		inner: &stubConnector{err: errBadPassword}, dsn: "old", build: builder(nil),
-		reread: func() (string, error) { return "", errors.New("vault sealed") },
+		reread: func(context.Context) (string, error) { return "", errors.New("vault sealed") },
 	}
 	if _, err := connector.Connect(context.Background()); !isAuthFailure(err) {
 		t.Fatalf("err=%v, want the original refusal", err)
+	}
+}
+
+func TestReauthConnector_AFailedRereadIsLoggedWithTheProjectAndRoleButNeverTheDSN(t *testing.T) {
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	connector := &reauthConnector{
+		inner: &stubConnector{err: errBadPassword}, dsn: "password='hunter2'", build: builder(nil),
+		label:  "project p1 role excalibase_app",
+		reread: func(context.Context) (string, error) { return "", errors.New("vault sealed") },
+	}
+	if _, err := connector.Connect(context.Background()); !isAuthFailure(err) {
+		t.Fatalf("err=%v", err)
+	}
+	logged := out.String()
+	if !strings.Contains(logged, "project p1 role excalibase_app") || !strings.Contains(logged, "vault sealed") {
+		t.Fatalf("log = %q, want the project, role and cause", logged)
+	}
+	if strings.Contains(logged, "hunter2") {
+		t.Fatalf("log = %q carries the connection string", logged)
+	}
+}
+
+type slowVault struct{ fakeVault }
+
+func (slowVault) Get(string) (map[string]string, error) {
+	time.Sleep(2 * time.Second)
+	return nil, nil
+}
+
+func TestVaultGetWithin_GivesUpWhenTheCallersDeadlinePasses(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	if _, err := vaultGetWithin(ctx, slowVault{}, "p"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err=%v, want the deadline", err)
+	}
+	if time.Since(started) > time.Second {
+		t.Fatalf("held the caller for %s past its deadline", time.Since(started))
 	}
 }
