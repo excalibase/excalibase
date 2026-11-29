@@ -272,6 +272,20 @@ func (s *BackupScheduler) fireOne(projectID string) {
 		return
 	}
 
+	// Read the table again now that this replica leads: a schedule deleted, disabled
+	// or re-timed since this entry was built (through another replica) must not fire.
+	current, err := s.store.GetSchedule(ctx, projectID)
+	if err != nil {
+		s.logger.Printf("scheduler: re-read schedule of %s, not firing: %v", projectID, err)
+		return
+	}
+	if current == nil || !current.Enabled {
+		return
+	}
+	if built := s.JobSpec(projectID); built != "" && built != current.Cron {
+		return // re-timed elsewhere: the next reconcile rebinds the entry
+	}
+
 	if _, err := s.backups.TriggerScheduledBackup(ctx, projectID); err != nil {
 		s.logger.Printf("scheduler: backup trigger %s failed: %v", projectID, err)
 	}

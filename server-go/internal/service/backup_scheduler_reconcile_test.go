@@ -142,3 +142,76 @@ func TestSchedulerReconcile_RunsPeriodicallyUntilStopped(t *testing.T) {
 		t.Fatal("Stop left jobs behind")
 	}
 }
+
+func startScheduler(t *testing.T, scheduler *BackupScheduler) {
+	t.Helper()
+	if err := scheduler.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(scheduler.Stop)
+}
+
+// A schedule deleted or disabled moments before its tick never fires: the leader
+// reads the table again once it holds the lead, so a stale cron entry fires nothing.
+func TestSchedulerFire_NeverFiresAScheduleThatIsGoneOrDisabledByTheTimeItLeads(t *testing.T) {
+	for name, change := range map[string]func(*fakeScheduleStore){
+		"deleted": func(table *fakeScheduleStore) { _ = table.DeleteSchedule(context.Background(), "p1") },
+		"disabled": func(table *fakeScheduleStore) {
+			_ = table.UpsertSchedule(context.Background(), &domain.BackupSchedule{ProjectID: "p1", Cron: everyHourSpec, Enabled: false})
+		},
+		"recron": func(table *fakeScheduleStore) {
+			_ = table.UpsertSchedule(context.Background(), &domain.BackupSchedule{ProjectID: "p1", Cron: "30 * * * *", Enabled: true})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			scheduler, table, instances, adapter, _ := setupScheduler(t)
+			instances.Create(&domain.DatabaseInstance{BackupEnabled: boolPtr(true), ProjectID: "p1", DeploymentMode: domain.ModeDocker, Status: "ACTIVE"})
+			scheduler.checkSchedule = func(string) error { return nil }
+			startScheduler(t, scheduler)
+			if err := scheduler.Register(context.Background(), &domain.BackupSchedule{ProjectID: "p1", Cron: everyHourSpec, RetentionDays: 7, Enabled: true}); err != nil {
+				t.Fatal(err)
+			}
+			change(table)
+			scheduler.fireOne("p1")
+			adapter.muCount.Lock()
+			fired := adapter.triggerCalls
+			adapter.muCount.Unlock()
+			if fired != 0 {
+				t.Fatalf("a %s schedule still fired %d backups", name, fired)
+			}
+		})
+	}
+}
+
+func TestSchedulerFire_FiresAScheduleThatIsStillThere(t *testing.T) {
+	scheduler, _, instances, adapter, _ := setupScheduler(t)
+	instances.Create(&domain.DatabaseInstance{BackupEnabled: boolPtr(true), ProjectID: "p1", DeploymentMode: domain.ModeDocker, Status: "ACTIVE"})
+	scheduler.checkSchedule = func(string) error { return nil }
+	startScheduler(t, scheduler)
+	if err := scheduler.Register(context.Background(), &domain.BackupSchedule{ProjectID: "p1", Cron: everyHourSpec, RetentionDays: 7, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	scheduler.fireOne("p1")
+	adapter.muCount.Lock()
+	defer adapter.muCount.Unlock()
+	if adapter.triggerCalls != 1 {
+		t.Fatalf("%d backups, want 1", adapter.triggerCalls)
+	}
+}
+
+func TestSchedulerFire_WithTheTableUnreadableFiresNothing(t *testing.T) {
+	scheduler, table, instances, adapter, _ := setupScheduler(t)
+	instances.Create(&domain.DatabaseInstance{BackupEnabled: boolPtr(true), ProjectID: "p1", DeploymentMode: domain.ModeDocker, Status: "ACTIVE"})
+	scheduler.checkSchedule = func(string) error { return nil }
+	startScheduler(t, scheduler)
+	if err := scheduler.Register(context.Background(), &domain.BackupSchedule{ProjectID: "p1", Cron: everyHourSpec, RetentionDays: 7, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	table.listErr = errors.New("platform database down")
+	scheduler.fireOne("p1")
+	adapter.muCount.Lock()
+	defer adapter.muCount.Unlock()
+	if adapter.triggerCalls != 0 {
+		t.Fatal("fired a backup it could not confirm was still scheduled")
+	}
+}

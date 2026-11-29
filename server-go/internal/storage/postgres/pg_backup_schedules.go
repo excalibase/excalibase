@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -49,6 +51,20 @@ func (b *BackupSchedulesStore) ListEnabledSchedules(ctx context.Context) ([]doma
 		out = append(out, sch)
 	}
 	return out, rows.Err()
+}
+
+func (b *BackupSchedulesStore) GetSchedule(ctx context.Context, projectID string) (*domain.BackupSchedule, error) {
+	var sch domain.BackupSchedule
+	err := b.s.db.QueryRowContext(ctx, `
+		SELECT project_id, cron_spec, retention_days, enabled FROM backup_schedules WHERE project_id = $1`, projectID).
+		Scan(&sch.ProjectID, &sch.Cron, &sch.RetentionDays, &sch.Enabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read backup schedule: %w", err)
+	}
+	return &sch, nil
 }
 
 func (b *BackupSchedulesStore) DeleteSchedule(ctx context.Context, projectID string) error {

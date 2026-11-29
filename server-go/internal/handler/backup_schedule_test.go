@@ -32,6 +32,9 @@ func (failingScheduleStore) UpsertSchedule(context.Context, *domain.BackupSchedu
 func (failingScheduleStore) ListEnabledSchedules(context.Context) ([]domain.BackupSchedule, error) {
 	return nil, nil
 }
+func (failingScheduleStore) GetSchedule(context.Context, string) (*domain.BackupSchedule, error) {
+	return nil, nil
+}
 func (failingScheduleStore) DeleteSchedule(context.Context, string) error { return nil }
 
 // A valid schedule that cannot be stored is our failure, told without detail.
