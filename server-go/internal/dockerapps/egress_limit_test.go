@@ -351,3 +351,20 @@ func TestTheLimiterCarriesTheComponentLabelAndNoEnvironment(t *testing.T) {
 		}
 	}
 }
+
+func TestAppliedLimitsReadTheCapOnTheContainersAndTheRoutesWebSocketRule(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	app := freeApp()
+	if _, known, err := h.rt.AppliedLimits(context.Background(), testDB, app); err != nil || known {
+		t.Fatalf("nothing deployed: known %v, %v", known, err)
+	}
+	limits := config.PlanLimits{EgressBitsPerSecond: 1_000_000, DenyWebSocket: true}
+	if err := h.deployLimited(limits, "dep-1"); err != nil {
+		t.Fatal(err)
+	}
+	h.waitServing("dep-1")
+	got, known, err := h.rt.AppliedLimits(context.Background(), testDB, app)
+	if err != nil || !known || got != limits {
+		t.Errorf("limits %+v known %v err %v, want %+v", got, known, err, limits)
+	}
+}

@@ -257,3 +257,28 @@ func TestResumingAnAppPutsItsServiceAndEdgeLimitBack(t *testing.T) {
 		t.Errorf("a resumed app must be limited at the edge again: %q", got)
 	}
 }
+
+func TestAppliedLimitsReadWhatTheLiveWorkloadCarries(t *testing.T) {
+	c, _ := newLifecycleFakeClient()
+	app := minimalApp()
+	if _, known, err := c.AppliedLimits(context.Background(), testNamespace, app); err != nil || known {
+		t.Fatalf("nothing deployed: known %v, %v", known, err)
+	}
+	opts := testRenderOptions
+	opts.Route = wildcardRoute()
+	opts.Limits = config.PlanLimits{EgressBitsPerSecond: 750_000, DenyWebSocket: true}
+	if err := c.ApplyAppWorkload(context.Background(), testNamespace, renderWithOptions(t, app, opts)); err != nil {
+		t.Fatal(err)
+	}
+	got, known, err := c.AppliedLimits(context.Background(), testNamespace, app)
+	if err != nil || !known || got != opts.Limits {
+		t.Errorf("limits %+v known %v err %v, want %+v", got, known, err, opts.Limits)
+	}
+	opts.Limits = config.PlanLimits{}
+	if err := c.ApplyAppWorkload(context.Background(), testNamespace, renderWithOptions(t, app, opts)); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := c.AppliedLimits(context.Background(), testNamespace, app); got != (config.PlanLimits{}) {
+		t.Errorf("an uncapped redeploy leaves no limit behind: %+v", got)
+	}
+}

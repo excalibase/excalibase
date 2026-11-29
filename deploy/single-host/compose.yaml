@@ -574,7 +574,9 @@ services:
       # Sizes and copies app disks; provisioning's own image, already on the host.
       APP_DISK_TOOLS_IMAGE: ${APP_DISK_TOOLS_IMAGE:-docker.io/excalibase/provisioning:${TAG:-1.8.0}}
       # Caps an app's outbound bandwidth with tc from inside the app's network namespace (EXC-899): a
-      # digest-pinned image whose entrypoint is tc, provisioning's own image as pinned for this release.
+      # digest-pinned image whose entrypoint is tc. Use excalibase/egress-limiter, built from
+      # deploy/egress-limiter (tc on an empty root, no shell) and published by the "Publish the egress
+      # limiter image" workflow, which prints the name@sha256 to put here.
       # Empty: an app whose plan caps it is refused, never run uncapped.
       APP_EGRESS_LIMITER_IMAGE: ${APP_EGRESS_LIMITER_IMAGE:-}
       # Where custom domains' CNAMEs are looked up; the host's resolver when unset.

@@ -93,6 +93,8 @@ type AppDeployService struct {
 	containerGate *trust.Gate
 	// limits holds an app to its plan's egress cap and WebSocket rule (EXC-899); nil limits nothing.
 	limits *freelimits.Resolver
+	// limitSweep is held while EnforceFreeLimits runs; a second sweep waits for the next change.
+	limitSweep sync.Mutex
 
 	mu     sync.Mutex
 	active map[string]*activeRollout // keyed by app id

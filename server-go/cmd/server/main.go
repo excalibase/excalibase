@@ -384,6 +384,7 @@ func runServer(cfg config.AppConfig) {
 	defer startCreditMeter(cfg, sqlStore, deps.credits)()
 	defer startCreditZero(cfg, sqlStore, deps, pauseSvc)()
 	defer startCreditNotice(cfg, sqlStore, deps.emailSender)()
+	reconcileFreeLimitsAtBoot(context.Background(), cfg, deps.appDeploySvc)
 	stopAppRollouts := startAppRolloutSweeper(cfg, sqlStore, deps.appDeploySvc)
 	defer stopAppRollouts()
 	stopImageWatcher := startImageWatcher(cfg, deps.features, sqlStore, deps.appDeploySvc)

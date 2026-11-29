@@ -1,0 +1,39 @@
+name: Publish the egress limiter image
+
+# EXC-899. Publishes excalibase/egress-limiter, the helper that caps an app's outbound bandwidth on a
+# single host: tc on an empty root, with no shell. One build: what the tests and the scan saw is what is
+# pushed. The digest in the job summary then goes into deploy/single-host/compose.yaml as the default
+# of APP_EGRESS_LIMITER_IMAGE (and so of PROXY_LIMITER_IMAGES).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CANDIDATE: excalibase/egress-limiter:1.0.0
+
+jobs:
+  publish:
+    # Only reviewed code is published: the tag is what the compose digest comes from.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Build the candidate image
+        run: docker build --pull --platform linux/amd64 -t "$CANDIDATE" deploy/egress-limiter
+      - name: No shell, and tc sets the bucket on another container
+        run: sh deploy/egress-limiter/tests/limiter_image_test.sh "$CANDIDATE" alpine:3.24
+      - name: Trivy (candidate)
+        uses: ./.github/actions/trivy
+        with:
+          image: ${{ env.CANDIDATE }}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Publish the verified image
+        run: |
+          docker push "$CANDIDATE"
+          digest="$(docker inspect "$CANDIDATE" --format '{{index .RepoDigests 0}}')"
+          echo "Pin this in deploy/single-host/compose.yaml: APP_EGRESS_LIMITER_IMAGE default $digest" >> "$GITHUB_STEP_SUMMARY"

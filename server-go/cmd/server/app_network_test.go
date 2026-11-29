@@ -19,13 +19,14 @@ type recordedSweeps struct{ done chan string }
 
 func (r recordedSweeps) EnforceDiskCaps(context.Context)      { r.done <- "disk caps" }
 func (r recordedSweeps) SyncAllProjectQuotas(context.Context) { r.done <- "quotas" }
+func (r recordedSweeps) EnforceFreeLimits(context.Context)    { r.done <- "plan limits" }
 
 // A plan edit or an org plan change re-sizes every project's quota (EXC-524).
 func TestOnPlanChangeResizesQuotasAndDiskCaps(t *testing.T) {
-	sweeps := recordedSweeps{done: make(chan string, 2)}
+	sweeps := recordedSweeps{done: make(chan string, 3)}
 	onPlanChange(sweeps)()
-	got := []string{<-sweeps.done, <-sweeps.done}
-	if got[0] != "disk caps" || got[1] != "quotas" {
+	got := []string{<-sweeps.done, <-sweeps.done, <-sweeps.done}
+	if got[0] != "disk caps" || got[1] != "quotas" || got[2] != "plan limits" {
 		t.Fatalf("ran %v", got)
 	}
 }

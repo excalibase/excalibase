@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
@@ -59,4 +60,6 @@ type AppRuntime interface {
 	LiveAppPods(ctx context.Context, namespace, appID string) (k8s.AppPods, error)
 	AppRestarts(ctx context.Context, namespace, appID string) (k8s.AppRestarts, error)
 	RuntimeClassPlacement(ctx context.Context, name string) (k8s.RuntimePlacement, error)
+	// AppliedLimits are the plan limits the app runs under now; false when there is nothing live to read.
+	AppliedLimits(ctx context.Context, namespace string, app *apphost.App) (config.PlanLimits, bool, error)
 }

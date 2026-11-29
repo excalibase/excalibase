@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
 	"maps"
 	"slices"
@@ -1213,6 +1214,17 @@ func (m *MockClient) PausedAppReplicas(ctx context.Context, namespace, appID, ap
 		return 0, m.PausedReplicasErr
 	}
 	return m.PausedReplicas, nil
+}
+
+// AppliedLimits are the limits of the last workload applied for the app.
+func (m *MockClient) AppliedLimits(_ context.Context, namespace string, app *apphost.App) (config.PlanLimits, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	workload := m.AppWorkloads[namespace+"/"+AppObjectName(app.Name)]
+	if workload == nil {
+		return config.PlanLimits{}, false, nil
+	}
+	return workload.Limits, true, nil
 }
 
 func (m *MockClient) RuntimeClassPlacement(ctx context.Context, name string) (RuntimePlacement, error) {

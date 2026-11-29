@@ -47,3 +47,18 @@ func startEgressLimitWatcher(cfg config.AppConfig, runtime *dockerapps.Runtime) 
 		log.Printf("WARN: app egress limits: %v", err)
 	})
 }
+
+// freeLimitSweep brings running apps to their plan's limits.
+type freeLimitSweep interface {
+	EnforceFreeLimits(ctx context.Context)
+}
+
+// reconcileFreeLimitsAtBoot caps the apps that were already running when FEATURE_FREELIMITS
+// was turned on, which would otherwise keep running unlimited until their next deploy.
+// It runs in the background, once, and only with the flag on.
+func reconcileFreeLimitsAtBoot(ctx context.Context, cfg config.AppConfig, apps freeLimitSweep) {
+	if apps == nil || !features.Enabled(ctx, cfg.Features(), features.FreeLimits) {
+		return
+	}
+	go apps.EnforceFreeLimits(context.WithoutCancel(ctx))
+}
