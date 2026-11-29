@@ -1465,7 +1465,8 @@ for the whole rewrite: a lock and downtime, not a compatibility problem. It need
 A `DO` block or function (any quoting: `$$`, `$tag$` or `'...'`) may contain plain DML (`INSERT`,
 `UPDATE`, `DELETE`): in a `DO` block that is a backfill, in a function it runs only when called. If
 the body, after comments are removed, contains DDL or dynamic SQL (`ALTER`, `DROP`, `TRUNCATE`,
-`RENAME`, `REVOKE`, `GRANT`, `EXECUTE`, `format(`, `chr(`), even inside a string literal, the check
+`RENAME`, `REVOKE`, `GRANT`, `CREATE` other than `CREATE DOMAIN` and `CREATE TYPE`, `EXECUTE`,
+`format(`, `chr(`), even inside a string literal, the check
 cannot tell it from a breaking change and it needs `contract-step`. A `DROP TRIGGER` inside a body
 is one of them.
 
@@ -1496,6 +1497,11 @@ failing on the missing column.
 release still serving, and an old release that writes afterwards undoes it. Write a backfill as an
 idempotent boot step that finds the rows still to do and is safe on every start, like
 `BackfillReservations` in `server-go/internal/storage/postgres/pg_budget.go`.
+
+Taken at its word, by design: a `CREATE OR REPLACE` of an existing trigger function. A new DML
+function plus a trigger on a new table can change existing rows; that is new-release behaviour,
+so review it. `CREATE TABLE ... INHERITS (existing)` makes the old release's reads of the parent
+see the child's rows.
 
 **What the check is not.** Markers are a person's statement, and PL/pgSQL cannot be fully parsed:
 the check catches mistakes, it is not a sandbox, and review still applies. Known gaps: an

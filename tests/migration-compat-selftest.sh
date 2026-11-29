@@ -102,6 +102,20 @@ ok "-- old-binary-safe: the words only sit in a comment
 DO \$\$ BEGIN -- DELETE FROM orgs
 PERFORM 1; /* DROP TABLE orgs */ END \$\$;"
 
+# A DO block cannot create what needs a contract step at top level; domains and types are additions.
+refuse "-- old-binary-safe: a block that only adds, says the author
+DO \$\$ BEGIN CREATE RULE r AS ON INSERT TO orgs DO INSTEAD NOTHING; END \$\$;"
+refuse "-- old-binary-safe: a block that only adds, says the author
+DO \$\$ BEGIN CREATE POLICY p ON orgs USING (false); END \$\$;"
+refuse "-- old-binary-safe: a block that only adds, says the author
+DO \$\$ BEGIN CREATE UNIQUE INDEX uq ON orgs (id); END \$\$;"
+ok "-- old-binary-safe: a block that only adds a domain
+DO \$\$ BEGIN CREATE DOMAIN d AS text CHECK (VALUE <> ''); END \$\$;"
+ok "-- old-binary-safe: a block that only adds a type
+DO \$\$ BEGIN CREATE TYPE e AS ENUM ('a'); END \$\$;"
+refuse "-- old-binary-safe: a block that creates a view
+DO 'BEGIN CREATE VIEW v AS SELECT 1; END';"
+
 # Quoting tricks inside bodies.
 refuse "-- old-binary-safe: a doubled quote does not open a comment
 DO 'BEGIN PERFORM ''-- ''; DROP TABLE orgs; END';"
