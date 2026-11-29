@@ -134,7 +134,7 @@ func (h *ProvisioningHandler) SetServingGuard(guard *orgguard.Guard) { h.serving
 // serving because its owner is suspended, and 503 when that could not be
 // checked, so a caller keeps its last good copy rather than a wrong one.
 func (h *ProvisioningHandler) refuseSuspendedProject(w http.ResponseWriter, r *http.Request, projectID string) bool {
-	err := h.servingGuard.CheckServing(r.Context(), projectID)
+	err := h.servingGuard.CheckServingFresh(r.Context(), projectID)
 	switch {
 	case err == nil:
 		return false
