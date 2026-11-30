@@ -51,3 +51,33 @@ Run against the pushes of five merged PRs (#652, #659, #663, #676, #680) and com
 10 of 18 Sonar issues on covered rules were found (recall 56%) and 10 of 16 reported (file, rule) pairs were real
 (precision 62%, about 70% once goconst ignores tests, as Sonar does). Misses are mostly go:S3776 (gocognit and Sonar
 count some constructs differently) and go:S8209 inside closures. Treat a clean run as a strong hint.
+
+## Local SonarQube (same rules as SonarCloud)
+
+`scripts/presonar.sh` is the fast check. For the full picture, `scripts/sonar-local.sh` runs a local SonarQube Community
+Build (pinned by digest, bound to 127.0.0.1:19000, container `presonar-sonarqube`) loaded with our real SonarCloud
+"Sonar way comprehensive" profiles and a copy of the SonarCloud "Sonar way" gate.
+
+```
+scripts/sonar-local.sh start         # first start imports the profiles and the gate (a few minutes)
+scripts/sonar-local.sh scan          # analyse this branch, print the new issues and the gate
+scripts/sonar-local.sh stop          # stop it; the data stays
+scripts/sonar-local.sh gaps          # SonarCloud rules the Community build lacks
+```
+
+- **Kernel setting.** SonarQube needs `vm.max_map_count` of at least 262144. `sudo sysctl -w vm.max_map_count=262144`
+  lasts until reboot; the persistent form is a file `/etc/sysctl.d/99-sonarqube.conf` containing
+  `vm.max_map_count=262144`. Creating that file is the machine owner's call. The script stops with this message if the value is low.
+- **New code.** Community has no pull request or branch analysis, so the script analyses the merge base with `origin/main`
+  once (cached until main moves), analyses your checkout, and reports the issues your branch added, the way SonarCloud
+  tracks a PR against its target. Coverage and duplication are measured over the changed lines.
+- **Coverage.** The gate's coverage condition only counts when the analysis had a coverage report; otherwise it is shown as
+  skipped. `scripts/sonar-local.sh scan --coverage` runs the unit tests first, which undercounts (CI uses the integration-tagged profile), so a failure there may be covered by an integration test.
+- **Credentials.** A local admin password and token are created on first start in `~/.config/presonar` (mode 600) and are never printed.
+  Data lives in `~/.local/share/presonar-sonarqube` (`PRESONAR_SONAR_DIR` overrides it).
+- **Linux only.** It needs docker, curl, jq and python3. Heavy machine? Run scans one at a time.
+- **Gaps.** The Community build lacks some SonarCloud rules, so a clean local scan is a strong hint, not a guarantee:
+  go: only 22 of 81 rules exist locally. Missing and not replaceable: go:S2077 (dynamic SQL) and the 2026 additions go:S8193, S8209, S8213, S8242 and go:S978, which `scripts/presonar.sh` covers with golangci-lint (except S8193). shell (23 rules), plsql (132) and githubactions (45) have no analyzer in the Community build, and secrets has 30 of 357. `scripts/sonar-local.sh gaps` lists them all.
+
+Calibration against SonarCloud on past PRs: the local scan found 5 of 8 SonarCloud issues on two platform PRs with no false
+alarms (#680 at `49a75b73`: the 3 go:S3776 in the new test file; #670 at `5f864da4`: go:S3776 and go:S1192; the 3 misses are go:S2077, a SonarCloud-only rule).
