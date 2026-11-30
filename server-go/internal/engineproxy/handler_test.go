@@ -47,6 +47,27 @@ func (f *fakeEngine) inspectBody(ref string, labels map[string]string) map[strin
 		"NetworkSettings": map[string]any{"Networks": attached}}
 }
 
+// serveVolume answers a volume inspect, or deletes the volume.
+func (f *fakeEngine) serveVolume(w http.ResponseWriter, r *http.Request, name string) {
+	if r.Method == http.MethodDelete {
+		f.mu.Lock()
+		delete(f.volumes, name)
+		f.mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+		return
+	}
+	if f.brokenVolumes[name] {
+		http.Error(w, `{"message":"engine unavailable"}`, http.StatusInternalServerError)
+		return
+	}
+	labels, ok := f.volumes[name]
+	if !ok {
+		http.Error(w, `{"message":"no such volume"}`, http.StatusNotFound)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"Name": name, "Labels": labels})
+}
+
 func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.forwarded = append(f.forwarded, r.Method+" "+r.URL.Path)
@@ -67,23 +88,8 @@ func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(f.inspectBody(ref, labels))
-	case r.Method == http.MethodGet && strings.HasPrefix(path, "/volumes/"):
-		name := strings.TrimPrefix(path, "/volumes/")
-		if f.brokenVolumes[name] {
-			http.Error(w, `{"message":"engine unavailable"}`, http.StatusInternalServerError)
-			return
-		}
-		labels, ok := f.volumes[name]
-		if !ok {
-			http.Error(w, `{"message":"no such volume"}`, http.StatusNotFound)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"Name": name, "Labels": labels})
-	case r.Method == http.MethodDelete && strings.HasPrefix(path, "/volumes/"):
-		f.mu.Lock()
-		delete(f.volumes, strings.TrimPrefix(path, "/volumes/"))
-		f.mu.Unlock()
-		w.WriteHeader(http.StatusOK)
+	case strings.HasPrefix(path, "/volumes/") && (r.Method == http.MethodGet || r.Method == http.MethodDelete):
+		f.serveVolume(w, r, strings.TrimPrefix(path, "/volumes/"))
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/exec/") && strings.HasSuffix(path, "/json"):
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/exec/"), "/json")
 		owner, ok := f.execs[id]
