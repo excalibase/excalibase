@@ -36,6 +36,13 @@ const defaultBodyCheckWait = 2 * time.Second
 // a few KiB, so this is generous, and without it a client that trickles a body holds a slot indefinitely.
 const defaultBodyReadTimeout = 10 * time.Second
 
+// defaultInspectTimeout bounds one inspect, and inspectAttempts how many are made: an engine busy with
+// disk work can stall an inspect for longer than one try, and a stall is not a refusal.
+const (
+	defaultInspectTimeout = 10 * time.Second
+	inspectAttempts       = 3
+)
+
 // errSlowBody answers a body that did not arrive in time.
 var errSlowBody = errors.New("the request body did not arrive in time")
 
@@ -94,6 +101,8 @@ type Handler struct {
 	bodyCheckWait time.Duration
 	// bodyReadTimeout is the whole time a client has to send a body the proxy checks.
 	bodyReadTimeout time.Duration
+	// inspectTimeout is how long one inspect of the engine may take before it is tried again.
+	inspectTimeout time.Duration
 }
 
 // NewHandler proxies allowed calls to target through transport.
@@ -110,7 +119,8 @@ func NewHandler(policy Policy, target *url.URL, transport http.RoundTripper) *Ha
 		FlushInterval: -1,
 	}
 	return &Handler{policy: policy, target: target, transport: transport, forward: forward,
-		bodyChecks: make(chan struct{}, maxConcurrentBodyChecks), bodyCheckWait: defaultBodyCheckWait, bodyReadTimeout: defaultBodyReadTimeout}
+		bodyChecks: make(chan struct{}, maxConcurrentBodyChecks), bodyCheckWait: defaultBodyCheckWait, bodyReadTimeout: defaultBodyReadTimeout,
+		inspectTimeout: defaultInspectTimeout}
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -326,28 +336,42 @@ func (h *Handler) requireManagedJoin(ctx context.Context, body []byte) error {
 	return h.requireManaged(ctx, target)
 }
 
-// inspect reads an engine object the proxy needs to decide on a call.
+// inspect reads an engine object the proxy needs to decide on a call. A try that gets no answer in time
+// is repeated, since a read changes nothing; an answer of any kind, a 404 included, ends it.
 func (h *Handler) inspect(ctx context.Context, apiPath string, into any) error {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	var err error
+	for attempt := 0; attempt < inspectAttempts && ctx.Err() == nil; attempt++ {
+		var answered bool
+		answered, err = h.inspectOnce(ctx, apiPath, into)
+		if answered {
+			return err
+		}
+	}
+	return err
+}
+
+// inspectOnce is one try; answered is false when the engine gave none within the time.
+func (h *Handler) inspectOnce(ctx context.Context, apiPath string, into any) (answered bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, h.inspectTimeout)
 	defer cancel()
 	target := *h.target
 	target.Path = apiPath
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
-		return err
+		return true, err
 	}
 	resp, err := h.transport.RoundTrip(req)
 	if err != nil {
-		return fmt.Errorf("inspect %s: %w", apiPath, err)
+		return false, fmt.Errorf("inspect %s: %w", apiPath, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return errNoSuchThing
+		return true, errNoSuchThing
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("inspect %s: engine answered %d", apiPath, resp.StatusCode)
+		return true, fmt.Errorf("inspect %s: engine answered %d", apiPath, resp.StatusCode)
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, maxCreateBody)).Decode(into)
+	return true, json.NewDecoder(io.LimitReader(resp.Body, maxCreateBody)).Decode(into)
 }
 
 func (h *Handler) checkBody(r *http.Request, check func([]byte) error) error {

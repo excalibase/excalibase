@@ -50,6 +50,12 @@ left_open() {
   case "$code" in 2*) ;; *) ko "upgrade of $1 refused: $code $(head -c 400 "$W/upgrade-start.json")"; return 1 ;; esac
   for i in $(seq 3000); do
     [ -n "$(kept_container "$1")" ] && break
+    # A run that ended before the swap will never set the old database aside: say so now, with why.
+    if [ $((i % 25)) = 0 ]; then
+      case "$(urun "$1" status)" in
+        ROLLED_BACK|FAILED|COMPLETED) ko "the run of $1 ended $(urun "$1" status) before the old database was set aside: $(urun "$1" error)"; return 1 ;;
+      esac
+    fi
     sleep 0.2
   done
   $DOCKER stop -t 0 excalibase-host-firewall >/dev/null
@@ -57,7 +63,7 @@ left_open() {
     [ "$(urun "$1" step)" = UPGRADE_WAITING ] && return 0
     sleep 3
   done
-  ko "the run of $1 never waited: $(uapi "$UAPI/provision/$1/major-upgrade" | head -c 400)"
+  ko "the run of $1 never waited: status $(urun "$1" status), step $(urun "$1" step), error: $(urun "$1" error)"
   return 1
 }
 
