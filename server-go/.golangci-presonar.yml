@@ -1,0 +1,49 @@
+version: "2"
+# Mirrors the SonarCloud Go rules that fail our PRs. Not the repo's general lint:
+# only the linters below run. Thresholds match Sonar's defaults.
+run:
+  tests: true
+  build-tags: [integration]
+linters:
+  default: none
+  enable:
+    - gocognit      # go:S3776 cognitive complexity
+    - goconst       # go:S1192 duplicated string literal
+    - revive        # go:S107 parameter count, go:S108 empty block, go:S978 builtin shadowing
+    - gocritic      # go:S8209 group same-type parameters
+    - containedctx  # go:S8242 context.Context stored in a struct
+    - staticcheck   # go:S8213 redundant import (ST1019)
+    - gosec         # go:S2077 dynamically formatted SQL
+  settings:
+    gocognit:
+      min-complexity: 15
+    goconst:
+      min-len: 5
+      min-occurrences: 3
+      ignore-calls: false
+    revive:
+      rules:
+        - name: argument-limit
+          arguments: [7]
+        - name: empty-block
+        - name: redefines-builtin-id
+    gocritic:
+      disable-all: true
+      enabled-checks:
+        - paramTypeCombine
+    staticcheck:
+      checks: ["ST1019"]
+    gosec:
+      includes: [G201, G202]
+  exclusions:
+    generated: lax
+    rules:
+      # go:S1192 does not analyse test code, so test literals never fail Sonar.
+      - path: _test\.go
+        linters: [goconst]
+    paths:
+      - testdata
+      - internal/testutil
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
