@@ -9,6 +9,9 @@ scripts/presonar.sh               # lint the changed lines
 scripts/presonar.sh --coverage    # also run unit tests and gate new-code coverage at 80%
 ```
 
+Linux only (it needs `sha256sum` and the linux-amd64 golangci-lint build); on macOS run it in a container or let CI do it.
+Changed lines are measured from the merge base with `origin/main`, so a branch behind main is not charged for main's changes.
+
 CI runs the lint as the `Sonar pre-check` job on pull requests. It is **not a required check yet**
 (`continue-on-error`): it informs, it does not block.
 
@@ -40,7 +43,7 @@ may be covered by an integration test.
 
 ## Self-tests
 
-`scripts/presonar.sh --selftest` checks the lint config against fixtures that trip each rule, and `python3 -m unittest discover -s scripts/presonar` tests the coverage maths.
+`scripts/presonar.sh --selftest` checks the lint config against fixtures that trip each rule and runs the whole script in a throwaway repo (a real violation fails, a branch behind main does not), and `python3 -m unittest discover -s scripts/presonar` tests the coverage maths.
 
 ## Calibration
 
