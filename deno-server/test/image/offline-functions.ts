@@ -48,8 +48,10 @@ await fetch("http://localhost:8000/deploy", { method: "POST", headers, body: JSO
 const sealedRes = await (await fetch("http://localhost:8000/invoke/p__sealed", {
   method: "POST", headers, body: JSON.stringify({ method: "POST", url: "/invoke/p__sealed", headers: {}, body: "{}" }),
 })).json();
-const sealedOk = JSON.stringify(Object.entries(JSON.parse(sealedRes.body)).sort()) === JSON.stringify(Object.entries(wantSealed).sort());
-console.log(`${sealedOk ? "ok" : "FAIL"} sealed globals: ${sealedRes.body}`);
+const seen = JSON.parse(sealedRes.body) as Record<string, string>;
+const wrongKeys = Object.keys(wantSealed).filter((key) => seen[key] !== wantSealed[key as keyof typeof wantSealed]);
+const sealedOk = wrongKeys.length === 0 && Object.keys(seen).length === Object.keys(wantSealed).length;
+console.log(`${sealedOk ? "ok" : "FAIL"} sealed globals, mismatches: ${wrongKeys.join(",") || "none"}`);
 // location_data must be owned by root and not writable by the deno user.
 const info = Deno.statSync("/deno-dir/location_data");
 const modeOk = ((info.mode ?? 0) & 0o777) === 0o555 && info.uid === 0;
