@@ -165,6 +165,10 @@ type Row struct {
 	// Unrestricted marks a route that refuses any narrowed PAT — a
 	// scope-limited or project-bound credential is not enough.
 	Unrestricted bool
+	// SessionOnly marks a route that refuses every credential but a signed-in
+	// Studio session: an unscoped legacy token or an admin-scoped PAT is as
+	// wide as a session elsewhere and is still refused here.
+	SessionOnly bool
 	// Unbound marks a route that refuses a project-bound PAT but accepts an
 	// unbound one with write scope (project creation: Studio makes such tokens
 	// for automation). Read-only tokens are refused by the write gate already.

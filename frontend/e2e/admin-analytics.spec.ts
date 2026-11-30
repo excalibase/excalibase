@@ -22,7 +22,17 @@ const ABUSE = {
   perDay: SIGNUPS.map((_, i) => ({ day: day(i), total: i > 21 ? [5, 0, 1, 4, 23, 78, 19, 19][i - 22] ?? 0 : 0, flagged: i > 21 ? [3, 0, 1, 4, 21, 54, 12, 6][i - 22] ?? 0 : 0 })),
   latest: [{ at: '2026-11-25T15:15:00Z', projectId: 'proj-7y14t3tmyi', userId: 'u9', email: 'builder@example.test', kind: 'proxy', details: 'surface=create name="web" image="registry.sslip.io/x"', suspended: false }],
 };
-const TRAFFIC = { windowDays: 7, peakConnections: 35, peakConnectionsPerDay: [21, 22, 23, 24, 25, 26, 27].map((i) => ({ day: day(i), total: 30 + (i % 5) })) };
+const WEEK = [21, 22, 23, 24, 25, 26, 27];
+const TRAFFIC = {
+  windowDays: 7, peakConnections: 35, peakConnectionsPerDay: WEEK.map((i) => ({ day: day(i), total: 30 + (i % 5) })),
+  requests: 7000, requestsCollected: true, requestsPerDay: WEEK.map((i) => ({ day: day(i), total: 1000, flagged: 3 })),
+  egressBytes: 0, egressCollected: false, egressBytesPerDay: WEEK.map((i) => ({ day: day(i), total: 0 })),
+};
+const STORAGE = {
+  windowDays: 30, databaseBytes: 350 * 1024 ** 2, projectsMeasured: 2, objectBytes: 2048,
+  largest: [{ projectId: 'proj-a', projectName: 'alpha', bytes: 300 * 1024 ** 2 }, { projectId: 'proj-b', projectName: 'beta', bytes: 50 * 1024 ** 2 }],
+  backups: { total: 0, completed: 0, failed: 0, inProgress: 0, perDay: [] },
+};
 
 async function stubAdmin(page: Page, analytics: boolean) {
   const analyticsCalls: string[] = [];
@@ -34,7 +44,7 @@ async function stubAdmin(page: Page, analytics: boolean) {
   await page.route('**/api/admin/analytics/*', (route) => {
     const name = new URL(route.request().url()).pathname.split('/').pop() ?? '';
     analyticsCalls.push(name);
-    return route.fulfill(json({ users: USERS, abuse: ABUSE, traffic: TRAFFIC }[name] ?? {}, name in { users: 1, abuse: 1, traffic: 1 } ? 200 : 404));
+    return route.fulfill(json({ users: USERS, abuse: ABUSE, traffic: TRAFFIC, storage: STORAGE }[name] ?? {}, name in { users: 1, abuse: 1, traffic: 1, storage: 1 } ? 200 : 404));
   });
   return analyticsCalls;
 }
@@ -61,11 +71,14 @@ test.describe('admin analytics tabs', () => {
     await page.screenshot({ path: `${SHOTS_DIR}/admin-analytics-abuse.png`, fullPage: true });
 
     await page.getByRole('tab', { name: /Traffic/ }).click();
-    await expect(page.getByRole('note')).toContainText('not collected yet');
+    await expect(page.getByRole('note')).toContainText('App egress comes from the network meter');
+    await expect(page.getByText('API requests per day, last 7 days')).toBeVisible();
     await page.screenshot({ path: `${SHOTS_DIR}/admin-analytics-traffic.png`, fullPage: true });
 
     await page.getByRole('tab', { name: /Storage/ }).click();
-    await expect(page.getByRole('note')).toHaveCount(2);
+    await expect(page.getByText('Largest databases')).toBeVisible();
+    await expect(page.getByText('alpha')).toBeVisible();
+    await expect(page.getByRole('note')).toHaveCount(0);
     await page.screenshot({ path: `${SHOTS_DIR}/admin-analytics-storage.png`, fullPage: true });
   });
 

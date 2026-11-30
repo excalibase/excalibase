@@ -36,6 +36,13 @@ const defaultBodyCheckWait = 2 * time.Second
 // a few KiB, so this is generous, and without it a client that trickles a body holds a slot indefinitely.
 const defaultBodyReadTimeout = 10 * time.Second
 
+// defaultInspectTimeout bounds one inspect, and inspectAttempts how many are made: an engine busy with
+// disk work can stall an inspect for longer than one try, and a stall is not a refusal.
+const (
+	defaultInspectTimeout = 10 * time.Second
+	inspectAttempts       = 3
+)
+
 // errSlowBody answers a body that did not arrive in time.
 var errSlowBody = errors.New("the request body did not arrive in time")
 
@@ -94,6 +101,8 @@ type Handler struct {
 	bodyCheckWait time.Duration
 	// bodyReadTimeout is the whole time a client has to send a body the proxy checks.
 	bodyReadTimeout time.Duration
+	// inspectTimeout is how long one inspect of the engine may take before it is tried again.
+	inspectTimeout time.Duration
 }
 
 // NewHandler proxies allowed calls to target through transport.
@@ -110,7 +119,8 @@ func NewHandler(policy Policy, target *url.URL, transport http.RoundTripper) *Ha
 		FlushInterval: -1,
 	}
 	return &Handler{policy: policy, target: target, transport: transport, forward: forward,
-		bodyChecks: make(chan struct{}, maxConcurrentBodyChecks), bodyCheckWait: defaultBodyCheckWait, bodyReadTimeout: defaultBodyReadTimeout}
+		bodyChecks: make(chan struct{}, maxConcurrentBodyChecks), bodyCheckWait: defaultBodyCheckWait, bodyReadTimeout: defaultBodyReadTimeout,
+		inspectTimeout: defaultInspectTimeout}
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -236,32 +246,63 @@ func (h *Handler) authorizeContainer(r *http.Request, id, action string) error {
 	if err != nil {
 		return err
 	}
-	labels := target.Labels
-	if h.policy.isLimiterContainer(target) && (action == "/exec" || action == "/archive") {
-		return refuse("the egress limiter takes no %s", strings.TrimPrefix(action, "/"))
-	}
-	if r.Method == http.MethodPost && action == "/start" && labels[SharedFillLabel] == "true" {
-		return refuse("container %s fills a shared volume and is never started", id)
+	if err := h.refuseByPurpose(r, id, action, target); err != nil {
+		return err
 	}
 	switch kind {
 	case routeExecCreate:
-		return h.checkBody(r, CheckExecCreate)
+		return h.authorizeExecCreate(r, isTenantContainer(target.Labels))
 	case routeRename:
-		names := r.URL.Query()["name"]
-		if len(names) != 1 {
-			return refuse("a rename names exactly one name")
-		}
-		return h.policy.CheckRename(names[0])
+		return h.authorizeRename(r)
 	}
-	if h.restarts != nil {
-		switch r.Method + " " + action {
-		case "POST /start":
-			return h.beforeStart(r.Context(), id)
-		case "POST /stop":
-			return h.beforeStop(r, id)
-		}
+	return h.authorizeLifecycle(r, id, action)
+}
+
+// refuseByPurpose refuses what a container's purpose rules out: the egress limiter takes no exec or
+// archive, a shared volume's filler is never started, and archives are narrowed by authorizeArchive.
+func (h *Handler) refuseByPurpose(r *http.Request, id, action string, target managedContainer) error {
+	if h.policy.isLimiterContainer(target) && (action == "/exec" || action == "/archive") {
+		return refuse("the egress limiter takes no %s", strings.TrimPrefix(action, "/"))
+	}
+	if r.Method == http.MethodPost && action == "/start" && target.Labels[SharedFillLabel] == "true" {
+		return refuse("container %s fills a shared volume and is never started", id)
+	}
+	if action == "/archive" {
+		return h.authorizeArchive(r, target)
 	}
 	return nil
+}
+
+func (h *Handler) authorizeRename(r *http.Request) error {
+	names := r.URL.Query()["name"]
+	if len(names) != 1 {
+		return refuse("a rename names exactly one name")
+	}
+	return h.policy.CheckRename(names[0])
+}
+
+// authorizeLifecycle holds a start or stop back while the restart guard says so.
+func (h *Handler) authorizeLifecycle(r *http.Request, id, action string) error {
+	if h.restarts == nil {
+		return nil
+	}
+	switch r.Method + " " + action {
+	case "POST /start":
+		return h.beforeStart(r.Context(), id)
+	case "POST /stop":
+		return h.beforeStop(r, id)
+	}
+	return nil
+}
+
+// authorizeExecCreate checks the body of an exec create: its options, then the command it runs.
+func (h *Handler) authorizeExecCreate(r *http.Request, tenant bool) error {
+	return h.checkBody(r, func(body []byte) error {
+		if err := CheckExecCreate(body); err != nil {
+			return err
+		}
+		return CheckExecCommand(body, tenant)
+	})
 }
 
 func (h *Handler) authorizeExec(r *http.Request, id, action string) error {
@@ -287,6 +328,8 @@ type managedContainer struct {
 	Labels   map[string]string
 	Image    string
 	Networks []string
+	// Volumes are the named volumes the container mounts.
+	Volumes []string
 }
 
 // managedLabels are the labels of a container provisioning manages; any other is refused.
@@ -302,6 +345,7 @@ func (h *Handler) managed(ctx context.Context, id string) (managedContainer, err
 			Image  string
 		}
 		NetworkSettings struct{ Networks map[string]json.RawMessage }
+		Mounts          []struct{ Type, Name string }
 	}
 	if err := h.inspect(ctx, "/containers/"+url.PathEscape(id)+"/json", &container); err != nil {
 		return managedContainer{}, err
@@ -313,7 +357,13 @@ func (h *Handler) managed(ctx context.Context, id string) (managedContainer, err
 	for name := range container.NetworkSettings.Networks {
 		networks = append(networks, name)
 	}
-	return managedContainer{Labels: container.Config.Labels, Image: container.Config.Image, Networks: networks}, nil
+	var volumes []string
+	for _, mounted := range container.Mounts {
+		if mounted.Type == "volume" && mounted.Name != "" {
+			volumes = append(volumes, mounted.Name)
+		}
+	}
+	return managedContainer{Labels: container.Config.Labels, Image: container.Config.Image, Networks: networks, Volumes: volumes}, nil
 }
 
 // requireManagedJoin refuses a create that joins the network namespace of a
@@ -326,55 +376,79 @@ func (h *Handler) requireManagedJoin(ctx context.Context, body []byte) error {
 	return h.requireManaged(ctx, target)
 }
 
-// inspect reads an engine object the proxy needs to decide on a call.
+// inspect reads an engine object the proxy needs to decide on a call. A try that gets no answer, whether it
+// timed out or the connection failed (refused, reset, EOF), is repeated up to inspectAttempts times, since
+// a read changes nothing; an answer of any kind, a 404 or an error status included, ends it.
 func (h *Handler) inspect(ctx context.Context, apiPath string, into any) error {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	var err error
+	for attempt := 0; attempt < inspectAttempts && ctx.Err() == nil; attempt++ {
+		var answered bool
+		answered, err = h.inspectOnce(ctx, apiPath, into)
+		if answered {
+			return err
+		}
+		log.Printf("engine proxy: inspect %s: try %d of %d got no answer: %v", logsafe.Value(apiPath), attempt+1, inspectAttempts, err)
+	}
+	return err
+}
+
+// inspectOnce is one try; answered is false when the engine gave none within the time.
+func (h *Handler) inspectOnce(ctx context.Context, apiPath string, into any) (answered bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, h.inspectTimeout)
 	defer cancel()
 	target := *h.target
 	target.Path = apiPath
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.String(), nil)
 	if err != nil {
-		return err
+		return true, err
 	}
 	resp, err := h.transport.RoundTrip(req)
 	if err != nil {
-		return fmt.Errorf("inspect %s: %w", apiPath, err)
+		return false, fmt.Errorf("inspect %s: %w", apiPath, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		return errNoSuchThing
+		return true, errNoSuchThing
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("inspect %s: engine answered %d", apiPath, resp.StatusCode)
+		return true, fmt.Errorf("inspect %s: engine answered %d", apiPath, resp.StatusCode)
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, maxCreateBody)).Decode(into)
+	return true, json.NewDecoder(io.LimitReader(resp.Body, maxCreateBody)).Decode(into)
 }
 
 func (h *Handler) checkBody(r *http.Request, check func([]byte) error) error {
+	checked, err := h.readCanonicalBody(r)
+	if err != nil {
+		return err
+	}
+	r.Body = io.NopCloser(bytes.NewReader(checked))
+	r.ContentLength = int64(len(checked))
+	// The slot is free again: a check may inspect the engine, and an engine that is slow must not hold
+	// the slots other bodies wait for.
+	return check(checked)
+}
+
+// readCanonicalBody reads and decodes a body while holding one of the bounded body-check slots; the
+// memory the slots bound is the decode's, and it is gone when this returns.
+func (h *Handler) readCanonicalBody(r *http.Request) ([]byte, error) {
 	timer := time.NewTimer(h.bodyCheckWait)
 	defer timer.Stop()
 	select {
 	case h.bodyChecks <- struct{}{}:
 		defer func() { <-h.bodyChecks }()
 	case <-timer.C:
-		return errBusy
+		return nil, errBusy
 	case <-r.Context().Done():
-		return r.Context().Err()
+		return nil, r.Context().Err()
 	}
 	body, err := h.readBody(r)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(body) > maxCreateBody {
-		return refuse("request body is larger than %d bytes", maxCreateBody)
+		return nil, refuse("request body is larger than %d bytes", maxCreateBody)
 	}
-	checked, err := canonicalBody(body)
-	if err != nil {
-		return err
-	}
-	r.Body = io.NopCloser(bytes.NewReader(checked))
-	r.ContentLength = int64(len(checked))
-	return check(checked)
+	return canonicalBody(body)
 }
 
 // responseControlKey carries the connection's controller, which owns the read deadline.

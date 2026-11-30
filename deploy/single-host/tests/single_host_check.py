@@ -110,6 +110,26 @@ if services["postgres"]["environment"].get("POSTGRES_DB") != "excalibase_platfor
 if any("initdb" in (v.get("source") or "") for v in services["postgres"].get("volumes") or []):
     failures.append("postgres still runs init scripts for a data database")
 
+# EXC-910: provisioning runs on a role that is no superuser. The bootstrap superuser's password
+# reaches postgres and the one-shot that makes the role, and no one else.
+prov = services["provisioning"]
+if "PLATFORM_DB_URL" in prov["environment"]:
+    failures.append("provisioning is handed a platform database URL in its environment")
+if prov["environment"].get("PLATFORM_DB_URL_FILE") != "/creds/url":
+    failures.append("provisioning does not read the platform role's URL from /creds/url")
+if (prov.get("depends_on") or {}).get("platform-db-role", {}).get("condition") != "service_completed_successfully":
+    failures.append("provisioning does not wait for platform-db-role to finish")
+if [v for v in prov.get("volumes") or [] if v.get("target") == "/creds" and not v.get("read_only")]:
+    failures.append("provisioning can write the platform role's credentials")
+for name, svc in services.items():
+    if "POSTGRES_PASSWORD" in (svc.get("environment") or {}) and name not in ("postgres", "platform-db-role", "preflight"):
+        failures.append(f"{name} holds the bootstrap superuser's password")
+role = services.get("platform-db-role")
+if not role:
+    failures.append("no platform-db-role one-shot")
+elif nets("platform-db-role") != {"platform"} or "ALL" not in (role.get("cap_drop") or []) or role.get("restart") != "no":
+    failures.append("platform-db-role is not a hardened one-shot on the platform network")
+
 # The opt-in local backup store is internal and unpublished.
 if any(k.startswith("R2_") for k in services["provisioning"]["environment"]):
     failures.append("provisioning still reads R2_*; backups use BACKUP_DEFAULT_*")
@@ -285,7 +305,8 @@ long_running = {s.get("container_name") for s in services.values() if s.get("res
 if set(monitored) != long_running:
     failures.append(f"monitored platform containers {sorted(monitored)}, want every long-running one {sorted(long_running)}")
 
-# EXC-673: request counters are off by default; when on, graphql and auth bind
+# EXC-673, EXC-898: request counters are on by default (monitoring ships on); they are on only when
+# FEATURE_REQUESTMETRICS says so, and then graphql and auth bind
 # them to the internal metrics network only, which nothing else joins, and
 # provisioning reads them there by the aliases that network alone resolves.
 metrics_net = networks.get("metrics") or {}
@@ -294,15 +315,15 @@ if not metrics_net.get("internal") or metrics_net.get("name") != "excalibase-met
 on_metrics = {n for n, s in services.items() if "metrics" in (s.get("networks") or {})}
 if on_metrics != {"provisioning", "graphql", "auth"}:
     failures.append(f"metrics network members {sorted(on_metrics)}, want provisioning, graphql and auth")
-if penv.get("FEATURE_REQUESTMETRICS") != "false" or penv.get("FEATURE_SLOWQUERIES") != "false":
-    failures.append(f"request charts/slow queries on by default: {penv.get('FEATURE_REQUESTMETRICS')!r}/{penv.get('FEATURE_SLOWQUERIES')!r}")
+if penv.get("FEATURE_REQUESTMETRICS") != "true" or penv.get("FEATURE_SLOWQUERIES") != "false":
+    failures.append(f"request charts default {penv.get('FEATURE_REQUESTMETRICS')!r}, want on; slow queries {penv.get('FEATURE_SLOWQUERIES')!r}, want off")
 counters = {"graphql": ("APP_REQUEST_METRICS_", "graphql-metrics", "9464"), "auth": ("REQUEST_METRICS_", "auth-metrics", "9465")}
 targets = []
 for name, (prefix, alias, port) in counters.items():
     env = services[name].get("environment") or {}
     aliases = ((services[name].get("networks") or {}).get("metrics") or {}).get("aliases") or []
-    if env.get(prefix + "ENABLED") != "false":
-        failures.append(f"{name} counts requests by default: {env.get(prefix + 'ENABLED')!r}")
+    if env.get(prefix + "ENABLED") != "true":
+        failures.append(f"{name} does not count requests by default: {env.get(prefix + 'ENABLED')!r}")
     if env.get(prefix + "ADDRESS") != alias or aliases != [alias]:
         failures.append(f"{name} counters bind {env.get(prefix + 'ADDRESS')!r} with aliases {aliases}, want {alias} on metrics only")
     if str(env.get(prefix + "PORT")) != port:

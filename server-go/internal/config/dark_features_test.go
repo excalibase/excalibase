@@ -262,3 +262,19 @@ func TestLoad_RoleCertAlertThreshold(t *testing.T) {
 		t.Errorf("configured = %v, want 2h", got)
 	}
 }
+
+func TestLoad_BackupRecordSyncPace(t *testing.T) {
+	t.Setenv("CORS_ORIGINS", "https://app.test")
+	t.Setenv("EXCALIBASE_BACKUP_RECORD_SYNC_INTERVAL", "")
+	t.Setenv("EXCALIBASE_BACKUP_RECORD_SYNC_LOOKBACK", "")
+	got := Load()
+	if got.BackupRecordSyncInterval != 10*time.Minute || got.BackupRecordSyncLookback != 72*time.Hour {
+		t.Errorf("defaults = %v / %v, want 10m / 72h", got.BackupRecordSyncInterval, got.BackupRecordSyncLookback)
+	}
+	t.Setenv("EXCALIBASE_BACKUP_RECORD_SYNC_INTERVAL", "2m")
+	t.Setenv("EXCALIBASE_BACKUP_RECORD_SYNC_LOOKBACK", "24h")
+	got = Load()
+	if got.BackupRecordSyncInterval != 2*time.Minute || got.BackupRecordSyncLookback != 24*time.Hour {
+		t.Errorf("configured = %v / %v, want 2m / 24h", got.BackupRecordSyncInterval, got.BackupRecordSyncLookback)
+	}
+}

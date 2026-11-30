@@ -529,6 +529,9 @@ func (matrixAnalytics) AbuseAnalytics(context.Context, int) (*adminconsole.Abuse
 func (matrixAnalytics) TrafficAnalytics(context.Context, int) (*adminconsole.TrafficAnalytics, error) {
 	return &adminconsole.TrafficAnalytics{}, nil
 }
+func (matrixAnalytics) StorageAnalytics(context.Context, int) (*adminconsole.StorageAnalytics, error) {
+	return &adminconsole.StorageAnalytics{}, nil
+}
 func (matrixAnalytics) CreditAnalytics(context.Context, int) (*adminconsole.CreditAnalytics, error) {
 	return &adminconsole.CreditAnalytics{}, nil
 }

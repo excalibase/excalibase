@@ -16,6 +16,8 @@ export interface ProjectRole {
   canDevelop: boolean;
   canAdmin: boolean;
   isLoading: boolean;
+  // The role could not be read (the project or the organizations failed to load); nothing is granted.
+  failed: boolean;
 }
 
 export function useProjectRole(projectId: string): ProjectRole {
@@ -33,7 +35,7 @@ export function useProjectRole(projectId: string): ProjectRole {
     staleTime: 60_000,
   });
 
-  if (platformAdmin) return { role: 'owner', canDevelop: true, canAdmin: true, isLoading: false };
+  if (platformAdmin) return { role: 'owner', canDevelop: true, canAdmin: true, isLoading: false, failed: false };
 
   const orgId = project.data?.orgId;
   const role = orgs.data?.find((org) => org.id === orgId)?.role ?? null;
@@ -43,5 +45,6 @@ export function useProjectRole(projectId: string): ProjectRole {
     canDevelop: rank >= RANK.developer,
     canAdmin: rank >= RANK.admin,
     isLoading: project.isLoading || orgs.isLoading,
+    failed: project.isError || orgs.isError,
   };
 }

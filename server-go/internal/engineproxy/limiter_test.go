@@ -284,7 +284,7 @@ func TestNoExecAndNoArchiveOnTheLimiter(t *testing.T) {
 
 func TestAnAppStillTakesAnExec(t *testing.T) {
 	engine, url := newLimiterProxy(t)
-	resp := call(t, url, http.MethodPost, "/v1.43/containers/"+appContainerName+"/exec", `{"Cmd":["true"]}`)
+	resp := call(t, url, http.MethodPost, "/v1.43/containers/"+appContainerName+"/exec", `{"Cmd":["`+AppProbePath+`","tcp","8080"]}`)
 	if resp.StatusCode != http.StatusOK || !engine.reached("POST /v1.43/containers/"+appContainerName+"/exec") {
 		t.Fatalf("status %d, forwarded %v", resp.StatusCode, engine.forwarded)
 	}

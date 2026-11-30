@@ -78,7 +78,7 @@ func (h *Handler) requireOwnVolumes(ctx context.Context, create createVolumes) e
 	for _, mounted := range create.named() {
 		name := mounted.name
 		var volume struct{ Labels map[string]string }
-		err := h.inspect(ctx, "/volumes/"+url.PathEscape(name), &volume)
+		err := h.inspect(ctx, volumesPath+url.PathEscape(name), &volume)
 		if errors.Is(err, errNoSuchThing) {
 			return refuse("volume %q does not exist; create it first", name)
 		}
@@ -91,6 +91,11 @@ func (h *Handler) requireOwnVolumes(ctx context.Context, create createVolumes) e
 		if volume.Labels[SharedReadOnlyLabel] == "true" {
 			if err := CheckSharedMount(name, mounted.readOnly, create.Labels); err != nil {
 				return err
+			}
+			if !mounted.readOnly {
+				if err := h.requireUnfilled(ctx, name); err != nil {
+					return err
+				}
 			}
 			continue
 		}
@@ -172,4 +177,42 @@ func CheckSharedMount(name string, readOnly bool, container map[string]string) e
 		return nil
 	}
 	return refuse("volume %q is shared and read-only; only its filler may write it", name)
+}
+
+// volumesPath is the engine API path of the volumes.
+const volumesPath = "/volumes/"
+
+// sharedReadySuffix ends the name of the marker volume the platform makes once a shared volume is filled.
+const sharedReadySuffix = "-ready"
+
+// requireUnfilled refuses to write a shared volume that already has its ready marker: the label
+// that admits a writer is the caller's own, so the marker is what says the volume is final.
+func (h *Handler) requireUnfilled(ctx context.Context, name string) error {
+	var marker struct{ Name string }
+	err := h.inspect(ctx, volumesPath+url.PathEscape(name+sharedReadySuffix), &marker)
+	if errors.Is(err, errNoSuchThing) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return refuse("volume %q is filled and read-only", name)
+}
+
+// requireMarkerOrphaned refuses to delete a ready marker while the volume it vouches for exists:
+// without the marker a writable filler is admitted again, so the marker goes only after its volume.
+func (h *Handler) requireMarkerOrphaned(ctx context.Context, name string) error {
+	base, isMarker := strings.CutSuffix(name, sharedReadySuffix)
+	if !isMarker || base == "" {
+		return nil
+	}
+	var volume struct{ Name string }
+	err := h.inspect(ctx, volumesPath+url.PathEscape(base), &volume)
+	if errors.Is(err, errNoSuchThing) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return refuse("volume %q is filled; its ready marker %q stays while it exists", base, name)
 }

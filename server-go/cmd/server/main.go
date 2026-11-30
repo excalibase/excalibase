@@ -395,6 +395,7 @@ func runServer(cfg config.AppConfig) {
 	defer startCreditNotice(cfg, sqlStore, deps.emailSender)()
 	stopAppRollouts := startAppRolloutSweeper(cfg, sqlStore, deps.appDeploySvc)
 	defer stopAppRollouts()
+	wireEgressCap(cfg, sqlStore, deps.appDeploySvc, deps.emailSender)
 	defer startFreeLimitSweeper(cfg, sqlStore, deps.appDeploySvc)()
 	stopImageWatcher := startImageWatcher(cfg, deps.features, sqlStore, deps.appDeploySvc)
 	defer stopImageWatcher()
@@ -1839,7 +1840,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	appDeploySvc.SetProxyGuard(newProxyGuard(cfg, sqlStore))
 	appDeploySvc.SetOrgGuard(newOrgGuard(store, sqlStore))
 	appDeploySvc.SetContainerGate(newTrustGate(cfg, store, sqlStore))
-	wireAppFreeLimits(cfg, appDeploySvc, store, sqlStore)
+	wireAppFreeLimits(cfg, appDeploySvc, store, sqlStore, egressCapsOf(cfg, sqlStore))
 	appDeploySvc.SetPlanTiers(service.NewOrgPlanTiers(store, sqlStore))
 	appDeploySvc.SetNamespaceQuotaTiers(provSvc)
 	provSvc.SetProjectQuotaSync(appDeploySvc.SyncProjectQuota)
@@ -1856,6 +1857,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	// recovered database to the provisioning service's registration path
 	// (EXC-366) instead of writing a half-project row themselves.
 	backupSvc.SetProjectRegistrar(provSvc)
+	startBackupRecordSync(cfg, leaderLock(sqlStore, backupRecordSyncLockID), sqlStore.BackupRecords(), store, backupSvc)
 	// A restore creates a project, so it is metered against the organisation's
 	// tier limit exactly as a provision is (EXC-421).
 	backupSvc.SetOrgProjectCapacity(provSvc)
@@ -2277,7 +2279,11 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	// added later. Human PATs and sessions pass straight through.
 	r.Use(custommw.CapabilityGate)
 
-	handler.RegisterPrometheusHandler(r)
+	// Scrapes come from inside the cluster; the edge never reaches /metrics.
+	r.Group(func(r chi.Router) {
+		r.Use(custommw.RequireInternalListener)
+		handler.RegisterPrometheusHandler(r)
+	})
 
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Write([]byte("ok"))

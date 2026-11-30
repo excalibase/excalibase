@@ -188,7 +188,12 @@ func (h *policyHarness) request(method, path, token string) (int, string) {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	w := httptest.NewRecorder()
-	h.router.ServeHTTP(w, req)
+	serve := h.router
+	if path == "/metrics" {
+		// A scrape arrives on the in-cluster listener; the public one answers 404 (metrics_listener_test.go).
+		serve = custommw.MarkInternalListener(h.router)
+	}
+	serve.ServeHTTP(w, req)
 	return w.Code, w.Body.String()
 }
 
@@ -225,6 +230,12 @@ func policyPrincipals(platform *fakePlatform) []principal {
 		policyAdminID, "user", domain.AccessToken{ProjectID: matrixProjectA})
 	add(routepolicy.Principal{Name: "scopedWritePAT", OrgRole: domain.OrgRoleAdmin, Restricted: true},
 		policyAdminID, "user", domain.AccessToken{Scopes: auth.ScopeRead + "," + auth.ScopeWrite})
+	// Credentials as wide as a session that are not one: an unscoped legacy
+	// token. Session-only routes (two-step sign-in, the admin console) refuse it.
+	add(routepolicy.Principal{Name: "orgAdminLegacyPAT", OrgRole: domain.OrgRoleAdmin, NonSession: true},
+		policyAdminID, "user", domain.AccessToken{})
+	add(routepolicy.Principal{Name: "platformAdminLegacyPAT", PlatformAdmin: true, NonSession: true},
+		matrixAdminID+"-legacy", "platform_admin", domain.AccessToken{})
 	// A platform admin holding a project-bound PAT: every platform permission,
 	// yet a credential narrowed to one tenant. The routes that hand out or
 	// destroy platform-wide authority must refuse it.

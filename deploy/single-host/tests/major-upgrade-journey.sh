@@ -27,6 +27,8 @@ uprovision() {
 }
 usql() { $DOCKER exec "excalibase-$1-postgres" psql -qtAX -U postgres -d "$(uapi "$UAPI/provision/$1/" | ujson 'd.get("databaseName") or "postgres"')" -c "$2" 2>&1; }
 urun() { uapi "$UAPI/provision/$1/major-upgrade" | ujson "(d.get('latest') or {}).get('$2') or ''"; }
+# upgrade_cause <project>: what provisioning logged about the run; the run's own error is the public sentence.
+upgrade_cause() { $DOCKER logs excalibase-provisioning 2>&1 | grep "major upgrade $1" | tail -5 | cut -c1-600; }
 kept_container() { $DOCKER ps -a --format '{{.Names}}' | grep "^excalibase-$1-postgres-pre-upgrade-" | head -1; }
 firewall_up() {
   $DOCKER start excalibase-host-firewall >/dev/null
@@ -50,6 +52,12 @@ left_open() {
   case "$code" in 2*) ;; *) ko "upgrade of $1 refused: $code $(head -c 400 "$W/upgrade-start.json")"; return 1 ;; esac
   for i in $(seq 3000); do
     [ -n "$(kept_container "$1")" ] && break
+    # A run that ended before the swap will never set the old database aside: say so now, with why.
+    if [ $((i % 25)) = 0 ]; then
+      case "$(urun "$1" status)" in
+        ROLLED_BACK|FAILED|COMPLETED) ko "the run of $1 ended $(urun "$1" status) before the old database was set aside: $(urun "$1" error); provisioning logged: $(upgrade_cause "$1")"; return 1 ;;
+      esac
+    fi
     sleep 0.2
   done
   $DOCKER stop -t 0 excalibase-host-firewall >/dev/null
@@ -57,7 +65,7 @@ left_open() {
     [ "$(urun "$1" step)" = UPGRADE_WAITING ] && return 0
     sleep 3
   done
-  ko "the run of $1 never waited: $(uapi "$UAPI/provision/$1/major-upgrade" | head -c 400)"
+  ko "the run of $1 never waited: status $(urun "$1" status), step $(urun "$1" step), error: $(urun "$1" error); provisioning logged: $(upgrade_cause "$1")"
   return 1
 }
 

@@ -205,6 +205,18 @@ for i in $(seq 90); do c -o /dev/null -w "%{http_code}" https://studio.localhost
 for i in $(seq 60); do [ "$($DOCKER inspect excalibase-bootstrap --format '{{.State.Status}}' 2>/dev/null)" = exited ] && break; sleep 2; done
 [ "$($DOCKER inspect excalibase-bootstrap --format '{{.State.ExitCode}}')" = 0 ] && ok "bootstrap completed" || ko "bootstrap exit $($DOCKER inspect excalibase-bootstrap --format '{{.State.ExitCode}}')"
 
+# EXC-910: provisioning runs on a role that is no superuser, and the one-shot that made it finished.
+[ "$($DOCKER inspect excalibase-platform-db-role --format '{{.State.ExitCode}}' 2>/dev/null)" = 0 ] && ok "platform-db-role completed" || ko "platform-db-role: $($DOCKER logs excalibase-platform-db-role 2>&1 | tail -3)"
+platform_role=$($DOCKER exec excalibase-postgres psql -qtAX -U excalibase -d excalibase_platform -c "SELECT rolsuper::text || ' ' || (SELECT pg_catalog.pg_get_userbyid(datdba) FROM pg_database WHERE datname = 'excalibase_platform') FROM pg_roles WHERE rolname = 'platform'" 2>&1)
+[ "$platform_role" = "false platform" ] && ok "the platform role owns its database and is no superuser" || ko "platform role: $platform_role"
+connected_as=$($DOCKER exec excalibase-postgres psql -qtAX -U excalibase -d excalibase_platform -c "SELECT string_agg(DISTINCT usename, ',') FROM pg_stat_activity WHERE datname = 'excalibase_platform' AND application_name <> 'psql' AND usename <> 'excalibase'" 2>&1)
+[ "$connected_as" = "platform" ] && ok "provisioning connects as the platform role" || ko "connections to the platform database: $connected_as"
+superuser_password=$(sed -n 's/^POSTGRES_PASSWORD=//p' "$W/.env")
+provisioning_env=$($DOCKER inspect excalibase-provisioning --format '{{range .Config.Env}}{{println .}}{{end}}')
+if [ -z "$superuser_password" ] || [ -z "$provisioning_env" ]; then ko "could not read the superuser password or provisioning's environment"
+elif printf '%s' "$provisioning_env" | grep -qF -- "$superuser_password"; then ko "provisioning holds the bootstrap superuser's password"
+else ok "provisioning does not hold the bootstrap superuser's password"; fi
+
 echo "== exposure"
 published=$($DOCKER ps --filter name=excalibase- --format '{{.Names}} {{.Ports}}' | grep -- '->' | awk '{print $1}' | sort -u | tr '\n' ' ')
 [ "$published" = "excalibase-edge " ] && ok "only the edge is published" || ko "published: $published"
@@ -332,7 +344,7 @@ if [ -n "${REQUEST_METRICS:-}" ]; then
 else
   rq=$(c -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $T" "https://studio.localhost:$PORT/api/provision/$PID/requests?range=1h")
   sq=$(c -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $T" "https://studio.localhost:$PORT/api/provision/$PID/slow-queries/")
-  [ "$rq" = 404 ] && [ "$sq" = 404 ] && ok "request charts and slow queries are off by default (404)" || ko "with the flags off: requests $rq, slow queries $sq"
+  [ "$rq" = 200 ] && [ "$sq" = 404 ] && ok "request charts are on by default (200) and slow queries are off (404)" || ko "by default: requests $rq (want 200), slow queries $sq (want 404)"
 fi
 if [ -n "${HOST_METRICS:-}" ]; then
   . "$TESTS/monitoring-journey.sh"
@@ -366,7 +378,7 @@ code=$(c -o /dev/null -w '%{http_code}' https://studio.localhost:$PORT/); h=$($D
 echo "== result: $pass passed, $fail failed"
 if [ "$fail" -gt 0 ]; then
   $COMPOSE $P ps -a 2>&1 | tail -20
-  $COMPOSE $P logs --tail 40 provisioning engine-proxy 2>&1 | tail -80
+  $COMPOSE $P logs --tail 400 provisioning engine-proxy 2>&1 | tail -600
 fi
 [ -n "${KEEP:-}" ] || { $COMPOSE $P down -v >/dev/null 2>&1; wipe_managed; drains_teardown; }
 [ "$fail" -eq 0 ]

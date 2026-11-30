@@ -79,7 +79,7 @@ grep -q '"outbound"' "$meta" && fail "an outbound binding without --outbound"
 grep -q '"name":"OUTBOUND"' "$meta" && fail "an OUTBOUND var without --outbound"
 
 # EXC-661: --outbound sends every fetch of site code through that Worker, with
-# the site's identity as its parameters (binding shape unverified on Cloudflare: R5).
+# the site's identity as its parameters (binding shape accepted by Cloudflare in R5, 2026-11-21).
 run env $creds sh "$DIR/deploy.sh" $good_args --outbound excalibase-sites-outbound || { cat "$WORK/out"; fail "--outbound refused"; }
 meta="$WORK/fake/part-metadata"
 grep -q '"type":"dispatch_namespace","name":"SITES","namespace":"sites-prod","outbound":{"worker":{"service":"excalibase-sites-outbound"},"params":\[{"name":"siteId"},{"name":"projectId"}\]}}' "$meta" ||

@@ -8,10 +8,10 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/netmeter"
 )
 
-// Network metering history (EXC-844): minute rows for 48 hours, hourly rollups for 30 days.
+// Network metering history (EXC-844): minute rows for 48 hours, hourly rollups for 32 days (a 31-day month must keep its first hours for the monthly egress cap).
 const (
 	netMinuteRetention = 48 * time.Hour
-	netHourlyRetention = 30 * 24 * time.Hour
+	netHourlyRetention = 32 * 24 * time.Hour
 )
 
 // netPruneBatch is how many rows one delete removes, so a prune never holds a long lock.

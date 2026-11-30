@@ -112,9 +112,9 @@ func TestServerDeployPublishesModulesAndKeepsThemOutOfTheAssets(t *testing.T) {
 		version.CompatibilityDate != "2025-09-01" || strings.Join(version.CompatibilityFlags, ",") != "nodejs_compat,global_fetch_strictly_public" {
 		t.Fatalf("version = %+v", version)
 	}
-	// The plan's limits travel with the script too, behind the router's per-call ones.
-	if version.Limits == nil || version.Limits.CPUMillis != sites.DefaultLimits.MaxServerCPUMillis || version.Limits.Subrequests != sites.DefaultLimits.MaxServerSubrequests {
-		t.Errorf("limits = %+v", version.Limits)
+	// Cloudflare refuses script-level limits on the Free plan (R5, 2026-11-21): only the router's per-call limits guard the code.
+	if version.Limits != nil {
+		t.Errorf("limits = %+v, want none sent", version.Limits)
 	}
 	// ADR 0045 decision 4: the code finds its project's API through two plain variables, and nothing else is bound.
 	if want := wantServerBindings(); !reflect.DeepEqual(version.Bindings, want) {
@@ -166,8 +166,13 @@ func TestRollbackRepublishesTheEarlierDeploysCode(t *testing.T) {
 	if _, err := h.deploy(t, site, sitestest.ServerDist(t, "export default 'v2'")); err != nil {
 		t.Fatalf("second: %v", err)
 	}
+	sessionsBefore := h.publisher.Sessions
 	if _, err := h.service.Rollback(context.Background(), testProject, site.ID, first.ID); err != nil {
 		t.Fatalf("Rollback: %v", err)
+	}
+	// Cloudflare consumes a completion token on use (100312), so a rollback opens its own upload session.
+	if h.publisher.Sessions != sessionsBefore+1 {
+		t.Errorf("upload sessions = %d after the rollback, want %d", h.publisher.Sessions, sessionsBefore+1)
 	}
 	script := sites.ScriptName(site)
 	if body := h.publisher.ModuleBodies[script]["worker.js"]; body != "export default 'v1'" {
@@ -404,22 +409,30 @@ func TestARefusedServerRollbackGivesItsSlotBack(t *testing.T) {
 }
 
 func TestAServerPublishNeverGoesOutWithoutLimits(t *testing.T) {
-	store, publisher := sitestest.NewMemoryStore(), sitestest.NewPublisher()
-	options := serverOptions(t, features.NewStatic(features.SitesServer), store)
-	limits := sites.DefaultLimits
-	limits.MaxServerCPUMillis = 0
-	options.DeployLimits = fixedLimits{limits: limits}
-	service, err := sites.NewService(store, publisher, sitestest.NewOrigins(), options)
-	if err != nil {
-		t.Fatalf("NewService: %v", err)
+	cases := map[string]func(*sites.Limits){
+		"no CPU limit":        func(l *sites.Limits) { l.MaxServerCPUMillis = 0 },
+		"no subrequest limit": func(l *sites.Limits) { l.MaxServerSubrequests = 0 },
 	}
-	h := &serviceHarness{service: service, store: store, publisher: publisher}
-	site := h.createServerSite(t, "ssr")
-	if _, err := h.deploy(t, site, sitestest.ServerDist(t, "export default 1")); err == nil {
-		t.Fatal("published server code with no CPU limit")
-	}
-	if len(publisher.Versions) != 0 {
-		t.Fatal("a version without limits reached the CDN")
+	for name, zero := range cases {
+		t.Run(name, func(t *testing.T) {
+			store, publisher := sitestest.NewMemoryStore(), sitestest.NewPublisher()
+			options := serverOptions(t, features.NewStatic(features.SitesServer), store)
+			limits := sites.DefaultLimits
+			zero(&limits)
+			options.DeployLimits = fixedLimits{limits: limits}
+			service, err := sites.NewService(store, publisher, sitestest.NewOrigins(), options)
+			if err != nil {
+				t.Fatalf("NewService: %v", err)
+			}
+			h := &serviceHarness{service: service, store: store, publisher: publisher}
+			site := h.createServerSite(t, "ssr")
+			if _, err := h.deploy(t, site, sitestest.ServerDist(t, "export default 1")); err == nil {
+				t.Fatal("published server code with a zero limit")
+			}
+			if len(publisher.Versions) != 0 {
+				t.Fatal("a version without limits reached the CDN")
+			}
+		})
 	}
 }
 

@@ -204,7 +204,7 @@ guard_candidates() {
     # What CI runs: workflows, deploy scripts and compose, chart tests, the Dockerfiles it builds, and
     # the Go files with an integration or live build tag plus the constants provisioning pins.
     scanned=$(git ls-files .github deploy 'charts/*/tests' deno-server/scripts excalibase-vault frontend/Dockerfile deno-server/Dockerfile \
-      server-go/Dockerfile | grep -vE '(^|/)(mirror-images\.(txt|sh)|mirror-images-test\.sh)$|\.md$' || true)
+      server-go/Dockerfile | grep -vE '(^|/)(mirror-images\.(txt|sh)|mirror-images-test\.sh|pinned_images_test\.py)$|\.md$' || true)
     go_files=$(git ls-files server-go | grep -E '\.go$' | while read -r file; do
       if grep -qE '^//go:build .*(integration|live)' "$file" ||
          echo "$file" | grep -qE '/internal/(config/(app_builds|sites_git)|sitebuilds/settings)\.go$'; then echo "$file"; fi

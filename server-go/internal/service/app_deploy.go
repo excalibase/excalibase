@@ -116,6 +116,8 @@ type AppDeployService struct {
 	// limitSweep is held while EnforceFreeLimits runs; a request made meanwhile makes it run again.
 	limitSweep  sync.Mutex
 	limitsDirty atomic.Bool
+	// limitHook runs on every tick of the leading replica's limit sweeper (EXC-844).
+	limitHook func(ctx context.Context)
 	// rolloutsResumed: the rollout sweeper has looked at the deploys left unfinished once.
 	rolloutsResumed atomic.Bool
 	lastLimitSweep  time.Time
@@ -465,7 +467,7 @@ func (s *AppDeployService) apply(ctx context.Context, app *apphost.App, planned 
 		return deploy, nil, nil
 	}
 	render := s.render
-	render.Limits = s.limits.ForTier(ctx, tierType)
+	render.Limits = s.limits.ForProjectTier(ctx, app.ProjectID, tierType)
 	render.EnvRevision = strconv.Itoa(deploy.Revision)
 	render.DeployID = deploy.ID
 	render.ReusePinnedImages = s.pinningOn(ctx) && cfg.ImagePull == apphost.ImagePullPublic

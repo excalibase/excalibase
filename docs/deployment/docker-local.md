@@ -21,11 +21,21 @@ one machine.
 | `auth`, `graphql` | no | platform, dataplane, tenants | data plane: every project at `/{projectId}/graphql`, `/{projectId}/api/v1`, `/auth/{org}/{projectId}` |
 | `postgres`, `nats` | no | platform | the platform's own state, change events |
 | `objectstore` (RustFS) | no | platform, dataplane | project backups and customer files (EXC-578) |
-| `bootstrap`, `preflight`, `objectstore-setup` | no | platform / none | one-shot: first admin + service tokens; secret check; buckets and keys |
+| `bootstrap`, `preflight`, `objectstore-setup`, `platform-db-role` | no | platform / none | one-shot: first admin + service tokens; secret check; buckets and keys; the platform database's role |
 
 Only the edge is published. `platform`, `engine` and `dataplane` are internal
 networks with no route in or out. Tenant databases join `excalibase-tenants`
 and publish their port on `127.0.0.1` only.
+
+### The platform database's role
+
+Provisioning connects to `postgres` as `platform`, a role that owns the database and is no
+superuser (EXC-910). The one-shot `platform-db-role` makes it on every start: it keeps a random
+password on the `excalibase-platform-db-creds` volume, which only provisioning mounts (read-only),
+and the bootstrap superuser `excalibase` stays with `postgres` and that one-shot. An install made
+before this needs nothing from you: the first start after the upgrade hands the objects the
+superuser built to `platform`. Admin work still goes through the superuser:
+`docker exec excalibase-postgres psql -U excalibase -d excalibase_platform`.
 
 ### The engine socket
 
@@ -741,7 +751,7 @@ single host. On Kubernetes it restarts the database to preload the library (OPER
 
 | `.env` | Default | Meaning |
 |---|---|---|
-| `FEATURE_REQUESTMETRICS` | unset (off) | request counting in graphql and auth, and the Requests page |
+| `FEATURE_REQUESTMETRICS` | on (set `false` to turn it off) | request counting in graphql and auth, and the Requests page |
 | `FEATURE_SLOWQUERIES` | unset (off) | statement statistics for new Postgres projects, and the Slow queries page |
 
 ## MCP function invoke

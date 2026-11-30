@@ -49,7 +49,7 @@ x-loki-base: &loki_base
 services:
   # Refuses to start the stack on a known, weak or reused secret.
   preflight:
-    image: docker.io/library/alpine:3.20
+    image: docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
     container_name: excalibase-preflight
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run ./init.sh first}
@@ -94,12 +94,12 @@ services:
   # The platform's own state (users, orgs, projects, vault). Projects get
   # their own containers; nothing of theirs lives here.
   postgres:
-    image: docker.io/library/postgres:17-alpine
+    image: docker.io/library/postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     container_name: excalibase-postgres
     environment:
       POSTGRES_DB: excalibase_platform
       POSTGRES_USER: excalibase
-      # Hex only (init.sh): also embedded in PLATFORM_DB_URL below.
+      # Hex only (init.sh).
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run ./init.sh first}
       POSTGRES_INITDB_ARGS: "--auth-host=scram-sha-256"
     volumes:
@@ -119,8 +119,35 @@ services:
       - platform
     restart: unless-stopped
 
+  # The platform database's own role (EXC-910): owns the database, is no superuser. Provisioning gets a URL
+  # for it from a volume and never holds the bootstrap superuser's password. Runs at every start, so an install
+  # made before this existed has its objects handed over the first time.
+  platform-db-role:
+    image: docker.io/library/postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    container_name: excalibase-platform-db-role
+    entrypoint: ["sh", "/platform-db-role.sh"]
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run ./init.sh first}
+    volumes:
+      - ./platform-db-role.sh:/platform-db-role.sh:ro,z
+      - ./platform-db-role.sql:/platform-db-role.sql:ro,z
+      - platform_db_creds:/creds
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - platform
+    security_opt:
+      - no-new-privileges:true
+    # Root without DAC_OVERRIDE; CHOWN hands the URL file to provisioning's user.
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+    restart: "no"
+
   nats:
-    image: docker.io/library/nats:2.10
+    image: docker.io/library/nats:2.10@sha256:5498ba57b9471840be3d15b033a4eec554d1c02fa6c2cc0ca2d888637f6c6e2f
     container_name: excalibase-nats
     # JetStream on a volume: a restart keeps the CDC stream (EXC-612).
     command: ["-js", "-m", "8222", "-sd", "/data"]
@@ -303,7 +330,8 @@ services:
       PUBLIC_PORT: "24006"
       TRUSTED_PROXY_CIDRS: ${AIO_EDGE_SUBNET:-10.203.250.0/28}
       # Platform store (control-plane metadata and vault).
-      PLATFORM_DB_URL: "postgres://excalibase:${POSTGRES_PASSWORD:?run ./init.sh first}@postgres:5432/excalibase_platform?sslmode=disable"
+      # The platform role's URL, from the volume platform-db-role fills: no superuser, and no password in this environment.
+      PLATFORM_DB_URL_FILE: /creds/url
       # Tenants start only behind it: an upgrade or restore checks it before changing anything (EXC-683).
       HOST_FIREWALL_CONTAINER: excalibase-host-firewall
       ENGINE_SOCKET_UID: ${ENGINE_SOCKET_UID:-1000}
@@ -338,7 +366,7 @@ services:
       FEATURE_SLOWQUERIES: ${FEATURE_SLOWQUERIES:-false}
       # Request charts (EXC-656): graphql and auth count per project, read once a minute
       # over the metrics network only (EXC-673). Turns their counters on too, below.
-      FEATURE_REQUESTMETRICS: ${FEATURE_REQUESTMETRICS:-false}
+      FEATURE_REQUESTMETRICS: ${FEATURE_REQUESTMETRICS:-true}
       REQUEST_METRICS_TARGETS: graphql-metrics:9464,auth-metrics:9465
       # Security and performance checks per project, in Studio and MCP (EXC-655).
       FEATURE_ADVISORS: ${FEATURE_ADVISORS:-false}
@@ -585,6 +613,7 @@ services:
       APP_LOCAL_REGISTRIES: ${APP_LOCAL_REGISTRIES:-}
     volumes:
       - provisioning_data:/var/lib/excalibase
+      - platform_db_creds:/creds:ro
       - app_routes:/srv/excalibase-app-routes
       # The host's network counters, one read-only file (init.sh --host-metrics); /dev/null otherwise.
       - ${HOST_METRICS_NET_DEV_SOURCE:-/dev/null}:/host/proc-net-dev:ro
@@ -594,6 +623,8 @@ services:
         condition: service_healthy
       postgres:
         condition: service_healthy
+      platform-db-role:
+        condition: service_completed_successfully
       engine-proxy:
         condition: service_healthy
     <<: *hardened
@@ -721,7 +752,7 @@ services:
   # another permission list than this version's; that re-mint needs
   # ADMIN_PASSWORD, and without it the old tokens are kept with a warning.
   bootstrap:
-    image: docker.io/library/alpine:3.20
+    image: docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
     container_name: excalibase-bootstrap
     environment:
       PROVISIONING_URL: http://provisioning:24005
@@ -777,7 +808,7 @@ services:
       # preflight refuses to start with hooks on and this empty (init.sh --auth-hooks fills it).
       AUTH_HOOKS_DENY_CIDRS: ${AUTH_HOOKS_DENY_CIDRS:-}
       # Request counters (EXC-656), bound to the metrics network alone (EXC-673).
-      REQUEST_METRICS_ENABLED: ${FEATURE_REQUESTMETRICS:-false}
+      REQUEST_METRICS_ENABLED: ${FEATURE_REQUESTMETRICS:-true}
       REQUEST_METRICS_PORT: "9465"
       REQUEST_METRICS_ADDRESS: auth-metrics
     volumes:
@@ -826,7 +857,7 @@ services:
       TENANT_DB_SSLMODE: disable
       SERVER_SHUTDOWN: graceful
       # Request counters (EXC-656), bound to the metrics network alone (EXC-673).
-      APP_REQUEST_METRICS_ENABLED: ${FEATURE_REQUESTMETRICS:-false}
+      APP_REQUEST_METRICS_ENABLED: ${FEATURE_REQUESTMETRICS:-true}
       APP_REQUEST_METRICS_PORT: "9464"
       APP_REQUEST_METRICS_ADDRESS: graphql-metrics
     volumes:
@@ -854,7 +885,7 @@ services:
   # The only published service: HTTPS for Studio (studio.<domain>) and the
   # data plane (api.<domain>), certificates from Let's Encrypt or its own CA.
   edge:
-    image: docker.io/library/caddy:2.11
+    image: docker.io/library/caddy:2.11@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
     container_name: excalibase-edge
     # --watch reloads when provisioning writes an app's route; the admin API stays off.
     command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile", "--watch"]
@@ -951,6 +982,9 @@ volumes:
     name: excalibase-platform-postgres
   provisioning_data:
     name: excalibase-platform-provisioning
+  # The platform role's password and URL (platform-db-role): provisioning mounts it read-only.
+  platform_db_creds:
+    name: excalibase-platform-db-creds
   objectstore_data:
     name: excalibase-platform-objectstore
   nats_data:

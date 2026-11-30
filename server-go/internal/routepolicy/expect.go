@@ -38,6 +38,10 @@ type Principal struct {
 	PlatformAdmin bool
 	// ReadOnly is a token whose scopes permit no mutating method.
 	ReadOnly bool
+	// NonSession is a credential that is not a signed-in Studio session: an
+	// unscoped legacy token or an admin-scoped PAT. It is no narrower than a
+	// session on any route, yet a session-only route refuses it.
+	NonSession bool
 	// Restricted is any narrowed PAT — scope-limited or project-bound.
 	Restricted bool
 	// ForeignProject is a PAT bound to a project other than the one in the
@@ -154,6 +158,9 @@ func expectSession(row Row, method string, p Principal) Expectation {
 	if tokenRefused(row, method, p) {
 		return Deny403
 	}
+	if row.SessionOnly && (p.NonSession || p.Restricted) {
+		return Deny403
+	}
 	if platformAdminOutsider(row, p) {
 		return Deny404
 	}
@@ -172,7 +179,7 @@ func expectSession(row Row, method string, p Principal) Expectation {
 // expectHidden is the outcome on a route only a platform admin's session may
 // see: that caller reaches the handler, everyone else meets a missing route.
 func expectHidden(p Principal) Expectation {
-	if p.PlatformAdmin && !p.ReadOnly && !p.Restricted {
+	if p.PlatformAdmin && !p.ReadOnly && !p.Restricted && !p.NonSession {
 		return Allow
 	}
 	return Deny404

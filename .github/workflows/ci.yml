@@ -558,6 +558,31 @@ jobs:
             [ "$IMAGES" = skipped ] && [ "$SHARDS" = skipped ] || { echo "boot jobs ran although the filter skipped them"; exit 1; }
           fi
 
+  presonar:
+    name: Sonar pre-check
+    # Fast early look at the SonarCloud rules that fail our PRs. Not a required check yet.
+    needs: [changes]
+    if: github.event_name == 'pull_request' && (needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true')
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.10'
+          cache-dependency-path: server-go/go.sum
+      - name: Checker self-tests
+        run: |
+          python3 -m unittest discover -s scripts/presonar
+          scripts/presonar.sh --selftest
+      - name: Lint the changed lines
+        run: BASE=origin/${{ github.base_ref }} scripts/presonar.sh
+
   go-lint:
     name: Go Lint
     runs-on: ubuntu-24.04

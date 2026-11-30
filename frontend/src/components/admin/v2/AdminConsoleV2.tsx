@@ -44,8 +44,8 @@ export function adminTabs(canMutate: boolean, analytics = false, badges: Analyti
     ? [
       { id: ANALYTICS_TABS.users, label: 'Sign-ups', startsGroup: true, badge: countBadge(badges.signups, false) },
       { id: ANALYTICS_TABS.abuse, label: 'Abuse', badge: countBadge(badges.stillActive, true) },
-      { id: ANALYTICS_TABS.traffic, label: 'Traffic', badge: { text: 'no data', tone: 'warn' } },
-      { id: ANALYTICS_TABS.storage, label: 'Storage', badge: { text: 'no data', tone: 'warn' } },
+      { id: ANALYTICS_TABS.traffic, label: 'Traffic' },
+      { id: ANALYTICS_TABS.storage, label: 'Storage' },
       ...(credits ? [{ id: ANALYTICS_TABS.credits, label: 'Credit', badge: countBadge(badges.orgsAtZero, false) }] : []),
     ]
     : [];

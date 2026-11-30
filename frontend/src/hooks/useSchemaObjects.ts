@@ -212,7 +212,7 @@ export function useIndexes(projectId: string, tableName: string, schema = 'publi
   return useQuery({
     queryKey: ['schema-indexes', projectId, tableName, schema],
     queryFn: async () => {
-      const res = await api.get<IndexInfo[]>(`/schema/${projectId}/tables/${tableName}/indexes`, { params: { schema } });
+      const res = await api.get<IndexInfo[]>(`/schema/${projectId}/tables/${encodeURIComponent(tableName)}/indexes`, { params: { schema } });
       return res.data;
     },
     enabled: !!projectId && !!tableName,

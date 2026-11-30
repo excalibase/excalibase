@@ -19,7 +19,7 @@ func dispatchBinding(namespace, outbound string) map[string]any {
 }
 
 // EXC-661: server code runs only behind the outbound Worker the router's
-// binding of this namespace names (binding shape unverified on Cloudflare: R5).
+// binding of this namespace names (the binding shape was accepted by Cloudflare in R5; this settings read was not exercised).
 func TestDispatchOutboundReadsTheRoutersBindingOfThisNamespace(t *testing.T) {
 	fake, client := newFake(t, func(w http.ResponseWriter, _ *http.Request, _ []byte) {
 		writeEnvelope(w, http.StatusOK, routerSettings(

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { getAbuseAnalytics, getCreditAnalytics, getTrafficAnalytics, getUserAnalytics } from '../api/adminAnalytics';
+import { getAbuseAnalytics, getCreditAnalytics, getStorageAnalytics, getTrafficAnalytics, getUserAnalytics } from '../api/adminAnalytics';
 
 // Each read is asked for only while the analytics tabs are on, so a server with
 // the flag off is never called (it would answer 404).
@@ -16,3 +16,6 @@ export const useTrafficAnalytics = (enabled: boolean) =>
 
 export const useCreditAnalytics = (enabled: boolean) =>
   useQuery({ queryKey: ['admin', 'analytics', 'credits'], queryFn: getCreditAnalytics, ...options(enabled) });
+
+export const useStorageAnalytics = (enabled: boolean) =>
+  useQuery({ queryKey: ['admin', 'analytics', 'storage'], queryFn: getStorageAnalytics, ...options(enabled) });

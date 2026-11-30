@@ -48,7 +48,7 @@ func (s *AppDeployService) StartFreeLimitSweeper(ctx context.Context, leader Lea
 }
 
 func (s *AppDeployService) limitSweepIfLeader(ctx context.Context, leader LeaderChecker) {
-	if !s.rolloutsResumed.Load() || !s.freeLimitsDue() {
+	if !s.rolloutsResumed.Load() || (s.limitHook == nil && !s.freeLimitsDue()) {
 		return
 	}
 	leading, err := leader.IsLeader(ctx)
@@ -56,10 +56,20 @@ func (s *AppDeployService) limitSweepIfLeader(ctx context.Context, leader Leader
 		log.Printf("app plan limits: leadership check: %v", err)
 		return
 	}
-	if leading {
+	if !leading {
+		return
+	}
+	if s.limitHook != nil {
+		s.limitHook(ctx)
+	}
+	if s.freeLimitsDue() {
 		s.EnforceFreeLimits(ctx)
 	}
 }
+
+// SetLimitSweepHook runs a step on every sweeper tick of the leading replica, before it looks for apps to
+// change. The monthly egress cap uses it, so the replica that decides a throttle is the one that applies it.
+func (s *AppDeployService) SetLimitSweepHook(hook func(ctx context.Context)) { s.limitHook = hook }
 
 // freeLimitsDue: a change asked for, no pass yet, or the periodic look is due.
 func (s *AppDeployService) freeLimitsDue() bool {
@@ -181,7 +191,10 @@ func (s *AppDeployService) enforceFreeLimits(ctx context.Context, app *apphost.A
 		log.Printf("app plan limits: %s/%s: read the plan: %v", app.ProjectID, app.ID, err)
 		return false
 	}
-	want := s.limits.ForTier(ctx, tier)
+	want, known := s.limits.ForProjectTierChecked(ctx, app.ProjectID, tier)
+	if !known {
+		return false // the monthly cap state cannot be read; rolling pods on a guess would flap them
+	}
 	live, known, err := s.runtime.AppliedLimits(ctx, namespace, app)
 	if err != nil {
 		log.Printf("app plan limits: %s/%s: read what it runs under: %v", app.ProjectID, app.ID, err)

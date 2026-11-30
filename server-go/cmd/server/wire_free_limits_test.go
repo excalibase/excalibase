@@ -15,11 +15,11 @@ import (
 
 func TestFreeLimitsFollowTheFlagAndThePlanTable(t *testing.T) {
 	table := config.FreeLimitsConfig{Free: config.PlanLimits{EgressBitsPerSecond: 1_000_000}}
-	off := newFreeLimits(config.AppConfig{AppTmpPercent: 25, FreeLimits: table}, nil)
+	off := newFreeLimits(config.AppConfig{AppTmpPercent: 25, FreeLimits: table}, nil, nil)
 	if got := off.ForTier(context.Background(), domain.Free); got.EgressBitsPerSecond != 0 {
 		t.Errorf("flag off must limit nothing: %+v", got)
 	}
-	on := newFreeLimits(config.AppConfig{AppTmpPercent: 25, FreeLimits: table, DarkFeatures: []features.Feature{features.FreeLimits}}, nil)
+	on := newFreeLimits(config.AppConfig{AppTmpPercent: 25, FreeLimits: table, DarkFeatures: []features.Feature{features.FreeLimits}}, nil, nil)
 	if got := on.ForTier(context.Background(), domain.Free); got.EgressBitsPerSecond != 1_000_000 {
 		t.Errorf("flag on must apply the Free row: %+v", got)
 	}
@@ -65,5 +65,5 @@ func TestTheLimitSweeperRunsWithTheFlagOnAndStopsOnRequest(t *testing.T) {
 
 func TestAppsAreWiredToTheirPlansLimits(t *testing.T) {
 	apps := service.NewAppDeployService(nil, nil, nil, nil, nil, k8s.AppRenderOptions{})
-	wireAppFreeLimits(config.AppConfig{AppTmpPercent: 25}, apps, nil, nil)
+	wireAppFreeLimits(config.AppConfig{AppTmpPercent: 25}, apps, nil, nil, nil)
 }

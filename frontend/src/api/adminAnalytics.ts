@@ -55,6 +55,38 @@ export interface TrafficAnalytics {
   windowDays: number;
   peakConnectionsPerDay: DayCount[];
   peakConnections: number;
+  // total is requests; flagged is the server errors among them. False when nothing was sampled.
+  requestsPerDay: DayCount[];
+  requests: number;
+  requestsCollected: boolean;
+  egressBytesPerDay: DayCount[];
+  egressBytes: number;
+  egressCollected: boolean;
+}
+
+export interface ProjectSize {
+  projectId: string;
+  projectName: string;
+  bytes: number;
+}
+
+export interface BackupAnalytics {
+  total: number;
+  completed: number;
+  failed: number;
+  inProgress: number;
+  lastCompletedAt?: string;
+  // total is backups taken; flagged the failed ones.
+  perDay: DayCount[];
+}
+
+export interface StorageAnalytics {
+  windowDays: number;
+  databaseBytes: number;
+  projectsMeasured: number;
+  largest: ProjectSize[];
+  objectBytes: number;
+  backups: BackupAnalytics;
 }
 
 export interface CreditAnalytics {
@@ -68,3 +100,4 @@ export const getUserAnalytics = async () => (await api.get<UserAnalytics>('/admi
 export const getAbuseAnalytics = async () => (await api.get<AbuseAnalytics>('/admin/analytics/abuse')).data;
 export const getTrafficAnalytics = async () => (await api.get<TrafficAnalytics>('/admin/analytics/traffic')).data;
 export const getCreditAnalytics = async () => (await api.get<CreditAnalytics>('/admin/analytics/credits')).data;
+export const getStorageAnalytics = async () => (await api.get<StorageAnalytics>('/admin/analytics/storage')).data;
