@@ -60,12 +60,13 @@ func (h *regressionHarness) send(method, target, token string, headers map[strin
 }
 
 // routable is every mounted route a request can be aimed at; CORS preflight is
-// answered above routing and names no tenant.
+// answered above routing and names no tenant, and CONNECT is a proxy request
+// the Go server never routes.
 func (h *regressionHarness) routable(t *testing.T) []routepolicy.Key {
 	t.Helper()
 	var keys []routepolicy.Key
 	for _, key := range mountedRoutes(t, h.router) {
-		if key.Method != http.MethodOptions {
+		if key.Method != http.MethodOptions && key.Method != http.MethodConnect {
 			keys = append(keys, key)
 		}
 	}
@@ -88,6 +89,19 @@ func isWriteMethod(method string) bool {
 // refusedByGate is a refusal one of the authorization layers wrote.
 func refusedByGate(code int, body string) bool {
 	return code >= 400 && code < 500 && isGateRefusal(body)
+}
+
+// refusedAs is a gate refusal with exactly this status. Where a caller must not
+// learn whether a tenant resource exists (an outsider), 403 versus 404 is the
+// leak, so the status is asserted, not only that something refused.
+func refusedAs(want, code int, body string) bool {
+	return code == want && isGateRefusal(body)
+}
+
+// unauthenticated is the answer to a caller with no usable credential: 401, or
+// the unmounted route's 404 on the in-cluster-only routes.
+func unauthenticated(code int, body string) bool {
+	return refusedAs(http.StatusUnauthorized, code, body) || (code == http.StatusNotFound && isGateRefusal(body))
 }
 
 // anonymousMayReach is the whole list of routes a caller with no credential
@@ -134,7 +148,7 @@ func TestAnonymousIsRefusedOnEveryRouteButTheListedPublicOnes(t *testing.T) {
 		if _, listed := anonymousMayReach[key.String()]; listed {
 			continue
 		}
-		if !refusedByGate(code, body) {
+		if !unauthenticated(code, body) {
 			t.Errorf("%s: anonymous got %d %.80q, want a gate refusal", key, code, body)
 		}
 	}
@@ -163,8 +177,14 @@ func TestAViewerCannotWriteAnywhereInATenant(t *testing.T) {
 		}
 		checked++
 		code, body := h.send(key.Method, concreteRequestPath(key.Pattern), viewer.token, nil)
-		if !refusedByGate(code, body) {
-			t.Errorf("%s: viewer got %d %.80q, want a gate refusal", key, code, body)
+		// Routes with their own credential (end-user JWT, runtime secret) do not
+		// know a studio viewer at all: 401, not 403.
+		want := http.StatusForbidden
+		if isPublicProjectRoute(key.Pattern) && !strings.HasPrefix(key.Pattern, orgsPrefix) {
+			want = http.StatusUnauthorized
+		}
+		if !refusedAs(want, code, body) {
+			t.Errorf("%s: viewer got %d %.80q, want %d", key, code, body, want)
 		}
 	}
 	if checked < 100 {
@@ -184,8 +204,11 @@ func TestACallerOfAnotherOrgReachesNothingOfATenant(t *testing.T) {
 			continue
 		}
 		code, body := h.send(key.Method, concreteRequestPath(pattern), outsider.token, nil)
-		if !refusedByGate(code, body) {
-			t.Errorf("%s: an org-B member got %d %.80q on org A's resource, want a gate refusal", key, code, body)
+		if strings.HasPrefix(pattern, adminPrefix) {
+			continue // platform-permission routes answer 403 and are walked by the admin test
+		}
+		if !refusedAs(http.StatusNotFound, code, body) {
+			t.Errorf("%s: an org-B member got %d %.80q on org A's resource, want 404 so the id confirms nothing", key, code, body)
 		}
 	}
 }
@@ -208,8 +231,8 @@ func TestEveryOrgRouteRefusesTheOtherTenant(t *testing.T) {
 		for name, path := range swaps {
 			checked++
 			code, body := h.send(key.Method, path, owner.token, nil)
-			if !refusedByGate(code, body) {
-				t.Errorf("%s with the %s swapped: org-A owner got %d %.80q, want a gate refusal", key, name, code, body)
+			if !refusedAs(http.StatusNotFound, code, body) {
+				t.Errorf("%s with the %s swapped: org-A owner got %d %.80q, want 404", key, name, code, body)
 			}
 		}
 	}
@@ -236,8 +259,8 @@ func TestASuspendedAccountIsRefusedEverywhere(t *testing.T) {
 				continue
 			}
 			code, body := h.send(key.Method, concreteRequestPath(key.Pattern), caller.token, nil)
-			if !refusedByGate(code, body) {
-				t.Errorf("%s as suspended %s: got %d %.80q, want a gate refusal", key, name, code, body)
+			if !unauthenticated(code, body) {
+				t.Errorf("%s as suspended %s: got %d %.80q, want 401 (or the unmounted 404)", key, name, code, body)
 			}
 		}
 		h.reseed = reseed
@@ -279,20 +302,28 @@ func TestSessionOnlyRoutesAreMarkedInTheTable(t *testing.T) {
 	}
 }
 
-// notServableStillServed is the whole list of calls a project under teardown
-// or restore keeps answering, decided once.
-func notServableStillServed(method, path string) bool {
+// notServableStillServed is the whole list of calls a project in the given
+// status keeps answering, decided once and written out here rather than read
+// back from the gate (project_access.go servingAllows): a teardown must not
+// let a status poll, a purge or a restore follow-up open the rest.
+func notServableStillServed(status, method, path string) bool {
+	provision := "/api/provision/" + matrixProjectA
+	readOnly := method == http.MethodGet || method == http.MethodHead
 	switch {
-	case method == http.MethodDelete && strings.HasPrefix(path, "/api/provision/"+matrixProjectA):
-		return true
-	case strings.HasPrefix(path, "/api/provision/"+matrixProjectA):
-		return true // provision status, backups, deletion cancel and restore follow-up
-	case method == http.MethodGet && strings.HasSuffix(strings.TrimSuffix(path, "/"), "/info"):
-		return true
+	case path == provision || path == provision+"/":
+		return readOnly || method == http.MethodDelete
+	case path == provision+"/backups/purge":
+		return method == http.MethodPost && status != string(domain.StatusPendingDeletion)
+	case path == provision+"/deletion/cancel":
+		return method == http.MethodPost && status == string(domain.StatusPendingDeletion)
+	case path == "/api/projects/"+matrixProjectA+"/info" || path == "/api/projects/"+matrixProjectA+"/info/":
+		return method == http.MethodGet
 	case method == http.MethodGet && strings.HasSuffix(path, "/members/") && strings.HasPrefix(path, orgsPrefix):
 		return true // the org's own roster of the project; its writes are refused (projectMemberWriteAllowed)
 	}
-	return false
+	rest, ok := strings.CutPrefix(path, provision+"/backup/")
+	followsRestore := path == provision+"/backup/list" || (ok && strings.HasPrefix(rest, "restore/") && !strings.Contains(strings.TrimPrefix(rest, "restore/"), "/"))
+	return status == string(domain.StatusRestoring) && method == http.MethodGet && followsRestore
 }
 
 func TestAProjectUnderTeardownIsServedNothing(t *testing.T) {
@@ -300,23 +331,33 @@ func TestAProjectUnderTeardownIsServedNothing(t *testing.T) {
 		h, principals := policyRouterWith(t, func(project *domain.DatabaseInstance) { project.Status = status })
 		harness := &regressionHarness{policyHarness: h, principals: principals}
 		owner := harness.who(t, principalOwner)
-		checked := 0
+		wantReason := domain.NotServableReason(status)
+		refused, served := 0, 0
 		for _, key := range harness.routable(t) {
 			if !hasParam(key.Pattern, routepolicy.ParamProject) || !strings.HasPrefix(key.Pattern, "/api/") || strings.HasPrefix(key.Pattern, adminPrefix) {
 				continue
 			}
-			path := concreteRequestPath(key.Pattern)
-			if notServableStillServed(key.Method, path) {
+			if key.Method == http.MethodConnect || key.Method == http.MethodTrace {
 				continue
 			}
-			checked++
+			path := concreteRequestPath(key.Pattern)
 			code, body := harness.send(key.Method, path, owner.token, nil)
-			if code != http.StatusConflict && !refusedByGate(code, body) {
-				t.Errorf("%s while %s: got %d %.80q, want a refusal", key, status, code, body)
+			// The org handler words the same 409 with a status field of its own.
+			notServable := code == http.StatusConflict && strings.Contains(body, `"error":"`+wantReason+`"`)
+			if notServableStillServed(status, key.Method, path) {
+				served++
+				if notServable {
+					t.Errorf("%s while %s: refused as not servable, but the call is on the keep-answering list", key, status)
+				}
+				continue
+			}
+			refused++
+			if !notServable {
+				t.Errorf("%s while %s: got %d %.80q, want 409 %q", key, status, code, body, wantReason)
 			}
 		}
-		if checked < 100 {
-			t.Fatalf("%s: only %d routes checked", status, checked)
+		if refused < 100 || served < 3 {
+			t.Fatalf("%s: checked %d refused and %d kept routes", status, refused, served)
 		}
 	}
 }
@@ -352,41 +393,71 @@ func TestNoRouteHonoursAMethodOverride(t *testing.T) {
 	}
 }
 
-// pathTricks rewrites a concrete path three ways a proxy and a router may
-// disagree about.
+// publicPrefixes are public mounts a path may start under before climbing out
+// of them with ".." into a private route. A wildcard mount is left out: it
+// takes the dots as part of an object name.
+var publicPrefixes = []string{"/api/auth/login", "/api/config", "/api/setup/status", "/healthz"}
+
+// pathTricks rewrites a concrete path the ways a proxy and a router may
+// disagree about, including climbing out of a public mount with "..".
 func pathTricks(path string) map[string]string {
 	segments := strings.SplitN(strings.TrimPrefix(path, "/"), "/", 3)
-	if len(segments) < 3 {
-		return map[string]string{"double slash": "/" + path}
+	tricks := map[string]string{"double slash": "/" + path, "trailing dots": path + "/..;/"}
+	if len(segments) == 3 {
+		tricks["doubled inside"] = "/" + segments[0] + "//" + segments[1] + "/" + segments[2]
+		tricks["encoded slash"] = "/" + segments[0] + "%2f" + segments[1] + "/" + segments[2]
+		tricks["dot segment"] = "/" + segments[0] + "/./" + segments[1] + "/" + segments[2]
+		tricks["parent segment"] = "/" + segments[0] + "/" + segments[1] + "/../" + segments[1] + "/" + segments[2]
+		tricks["encoded parent"] = "/" + segments[0] + "/%2e%2e/" + segments[0] + "/" + segments[1] + "/" + segments[2]
 	}
-	return map[string]string{
-		"double slash":   "//" + strings.TrimPrefix(path, "/"),
-		"doubled inside": "/" + segments[0] + "//" + segments[1] + "/" + segments[2],
-		"encoded slash":  "/" + segments[0] + "%2f" + segments[1] + "/" + segments[2],
-		"dot segment":    "/" + segments[0] + "/./" + segments[1] + "/" + segments[2],
-		"parent segment": "/" + segments[0] + "/" + segments[1] + "/../" + segments[1] + "/" + segments[2],
-		"encoded parent": "/" + segments[0] + "/%2e%2e/" + segments[0] + "/" + segments[1] + "/" + segments[2],
-		"trailing dots":  path + "/..;/",
+	for _, prefix := range publicPrefixes {
+		climb := strings.Repeat("/..", strings.Count(prefix, "/"))
+		tricks["out of "+prefix] = prefix + climb + path
+		tricks["encoded out of "+prefix] = prefix + strings.ReplaceAll(climb, "..", "%2e%2e") + path
 	}
+	return tricks
 }
 
-// TestPathTricksNeverOpenARoute: with no credential, or the wrong tenant's,
-// no rewrite of a path may be answered by a handler.
-func TestPathTricksNeverOpenARoute(t *testing.T) {
+// unrouted is what the router answers for a path no route matches.
+func unrouted(code int, body string) bool {
+	return (code == http.StatusNotFound && strings.TrimSpace(body) == "404 page not found") || code == http.StatusMethodNotAllowed
+}
+
+// TestPathTricksNeverChangeTheAnswer: a rewritten path is either not routed at
+// all or answered exactly as the clean path is. A router that cleans paths then
+// owes the same refusal; one that does not owes a 404; neither may answer
+// with a handler's data, a 5xx, or a different gate's verdict. The principals
+// include one per gate that reads the path: capability, metrics key, deploy token.
+func TestPathTricksNeverChangeTheAnswer(t *testing.T) {
 	h := newRegressionHarness(t)
-	for _, name := range []string{"anonymous", principalOtherOrg} {
+	callers := []string{"anonymous", principalOtherOrg, "svcAuthToken", "metricsKey", "siteDeployToken"}
+	checked := 0
+	for _, name := range callers {
 		caller := h.who(t, name)
 		for _, key := range h.routable(t) {
 			if _, public := anonymousMayReach[key.String()]; public || key.Method == http.MethodConnect || key.Method == http.MethodTrace {
 				continue
 			}
-			for trick, target := range pathTricks(concreteRequestPath(key.Pattern)) {
+			path := concreteRequestPath(key.Pattern)
+			baseCode, _ := h.send(key.Method, path, caller.token, nil)
+			for trick, target := range pathTricks(path) {
+				checked++
 				code, body := h.send(key.Method, target, caller.token, nil)
-				if code < 300 && !strings.HasPrefix(target, "/healthz") {
-					t.Errorf("%s as %s via %s (%s): got %d %.60q", key, name, trick, target, code, body)
+				// ".." and trailing dots can land inside an id or wildcard
+				// segment; the not-found that follows discloses nothing. A
+				// climb out of a public mount gets no such allowance.
+				absorbed := code == http.StatusNotFound && (trick == "parent segment" || trick == "trailing dots")
+				// A gate that reads the path may refuse a tricked path it would
+				// admit clean (default-deny): stricter, never looser.
+				stricter := ((code == http.StatusUnauthorized || code == http.StatusForbidden) && isGateRefusal(body)) || code == http.StatusTooManyRequests
+				if code != baseCode && !unrouted(code, body) && !absorbed && !stricter {
+					t.Errorf("%s as %s via %s (%s): got %d %.60q, the clean path answers %d", key, name, trick, target, code, body, baseCode)
 				}
 			}
 		}
+	}
+	if checked < 5000 {
+		t.Fatalf("only %d tricked calls were checked", checked)
 	}
 }
 
@@ -406,8 +477,8 @@ func TestAnIdOfAnotherTenantNeverRidesInAPathParam(t *testing.T) {
 		for _, id := range forged {
 			target := strings.Replace(concreteRequestPath(key.Pattern), matrixProjectA, id, 1)
 			code, body := h.send(key.Method, target, owner.token, nil)
-			if code < 400 || code >= 500 {
-				t.Errorf("%s with project %q: org-A owner got %d %.60q", key, id, code, body)
+			if code != http.StatusNotFound {
+				t.Errorf("%s with project %q: org-A owner got %d %.60q, want 404", key, id, code, body)
 			}
 		}
 	}
@@ -439,5 +510,78 @@ func TestUserIdRoutesRefuseTheUnauthorised(t *testing.T) {
 	}
 	if checked < 20 {
 		t.Fatalf("only %d userId calls checked", checked)
+	}
+}
+
+// adminPrefixes are the routes that belong to the platform operator, named here
+// rather than read from the table: a route added under one of them with no
+// permission gate is refused to a customer or fails here.
+var adminPrefixes = []string{adminPrefix, "/api/capacity", "/api/auth/users", "/api/parameter-groups", "/api/vault"}
+
+func isAdminRoute(pattern string) bool {
+	for _, prefix := range adminPrefixes {
+		if strings.HasPrefix(pattern, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestNoCustomerCredentialReachesAnAdminRoute: every admin route refuses every
+// credential that is not a platform operator's, whatever its role in an org.
+func TestNoCustomerCredentialReachesAnAdminRoute(t *testing.T) {
+	h := newRegressionHarness(t)
+	index, err := routepolicy.Index()
+	if err != nil {
+		t.Fatal(err)
+	}
+	customers := []string{principalOwner, principalViewer, principalOtherOrg, "orgDeveloper", "orgAdmin", "orgAdminLegacyPAT", "scopedWritePAT", "orgAdminReadOnlyPAT"}
+	checked := 0
+	for _, key := range h.routable(t) {
+		_, public := anonymousMayReach[key.String()]
+		if public || !(isAdminRoute(key.Pattern) || index[key].Permission != "") {
+			continue
+		}
+		for _, name := range customers {
+			checked++
+			code, body := h.send(key.Method, concreteRequestPath(key.Pattern), h.who(t, name).token, nil)
+			if !refusedAs(http.StatusForbidden, code, body) && !refusedAs(http.StatusNotFound, code, body) {
+				t.Errorf("%s as %s: got %d %.80q, want 403 or 404", key, name, code, body)
+			}
+		}
+	}
+	if checked < 200 {
+		t.Fatalf("only %d admin calls were checked", checked)
+	}
+}
+
+// TestRestrictedTokensStayInsideTheirLimits: a token bound to another project
+// finds this one absent, and a read-only token is refused every write.
+func TestRestrictedTokensStayInsideTheirLimits(t *testing.T) {
+	h := newRegressionHarness(t)
+	bound, readOnly := h.who(t, "patBoundToOtherProject"), h.who(t, "orgAdminReadOnlyPAT")
+	boundChecked, readOnlyChecked := 0, 0
+	for _, key := range h.routable(t) {
+		tenantSession := hasParam(key.Pattern, routepolicy.ParamProject) && strings.HasPrefix(key.Pattern, "/api/projects/")
+		if tenantSession {
+			boundChecked++
+			code, body := h.send(key.Method, concreteRequestPath(key.Pattern), bound.token, nil)
+			if !refusedAs(http.StatusNotFound, code, body) {
+				t.Errorf("%s: a token bound to project B got %d %.80q on project A, want 404", key, code, body)
+			}
+		}
+		if isWriteMethod(key.Method) && strings.HasPrefix(key.Pattern, "/api/") && !isAdminRoute(key.Pattern) {
+			if _, public := anonymousMayReach[key.String()]; public {
+				continue
+			}
+			readOnlyChecked++
+			code, body := h.send(key.Method, concreteRequestPath(key.Pattern), readOnly.token, nil)
+			if !refusedAs(http.StatusForbidden, code, body) {
+				t.Errorf("%s: a read-only token got %d %.80q, want 403", key, code, body)
+			}
+		}
+	}
+	if boundChecked < 100 || readOnlyChecked < 100 {
+		t.Fatalf("checked %d bound and %d read-only calls", boundChecked, readOnlyChecked)
 	}
 }
