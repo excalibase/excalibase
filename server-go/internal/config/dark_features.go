@@ -69,7 +69,9 @@ var featureEnv = map[features.Feature]string{
 // defaultOn are the features that are on until their variable says "false":
 // security fixes that must hold on every install without anyone setting
 // anything (EXC-755, EXC-759, EXC-765, the MCP double confirmation) and the WAL guards that keep a failed upload from filling
-// a disk unseen (EXC-784).
+// a disk unseen (EXC-784), and the request charts, because monitoring ships on
+// and the admin Traffic module reads them (EXC-898); they sample nothing until
+// REQUEST_METRICS_TARGETS names the pods to read.
 var defaultOn = map[features.Feature]bool{
 	features.ProxyBlock:         true,
 	features.SignupGuard:        true,
@@ -79,6 +81,7 @@ var defaultOn = map[features.Feature]bool{
 	features.AppRuntimeLogin:    true,
 	features.FunctionHTMLGuard:  true,
 	features.MCPConfirm:         true,
+	features.RequestMetrics:     true,
 }
 
 // loadDarkFeatures reads once at startup; only the exact value "true" turns a

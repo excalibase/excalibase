@@ -751,7 +751,7 @@ single host. On Kubernetes it restarts the database to preload the library (OPER
 
 | `.env` | Default | Meaning |
 |---|---|---|
-| `FEATURE_REQUESTMETRICS` | unset (off) | request counting in graphql and auth, and the Requests page |
+| `FEATURE_REQUESTMETRICS` | on (set `false` to turn it off) | request counting in graphql and auth, and the Requests page |
 | `FEATURE_SLOWQUERIES` | unset (off) | statement statistics for new Postgres projects, and the Slow queries page |
 
 ## MCP function invoke

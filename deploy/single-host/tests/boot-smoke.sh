@@ -344,7 +344,7 @@ if [ -n "${REQUEST_METRICS:-}" ]; then
 else
   rq=$(c -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $T" "https://studio.localhost:$PORT/api/provision/$PID/requests?range=1h")
   sq=$(c -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $T" "https://studio.localhost:$PORT/api/provision/$PID/slow-queries/")
-  [ "$rq" = 404 ] && [ "$sq" = 404 ] && ok "request charts and slow queries are off by default (404)" || ko "with the flags off: requests $rq, slow queries $sq"
+  [ "$rq" = 200 ] && [ "$sq" = 404 ] && ok "request charts are on by default (200) and slow queries are off (404)" || ko "by default: requests $rq (want 200), slow queries $sq (want 404)"
 fi
 if [ -n "${HOST_METRICS:-}" ]; then
   . "$TESTS/monitoring-journey.sh"

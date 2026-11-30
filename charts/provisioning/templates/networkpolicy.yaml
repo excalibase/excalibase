@@ -45,6 +45,23 @@ spec:
         - protocol: TCP
           port: {{ .Values.netmeter.kubeletPort }}
     {{- end }}
+    {{- if .Values.requestMetrics.targets }}
+    # The graphql and auth pods' request counters (EXC-898), read from the
+    # platform namespace on the ports named in requestMetrics.targets.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              excalibase.io/type: platform
+      ports:
+        {{- $ports := list }}
+        {{- range .Values.requestMetrics.targets }}
+        {{- $ports = append $ports (last (splitList ":" .)) }}
+        {{- end }}
+        {{- range $ports | uniq | sortAlpha }}
+        - protocol: TCP
+          port: {{ . }}
+        {{- end }}
+    {{- end }}
     # The platform store (platform-db) in the platform namespace.
     - to:
         - namespaceSelector:

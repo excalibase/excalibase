@@ -257,6 +257,12 @@ type AppConfig struct {
 	// before the platform raises an alert (EXC-784).
 	WALArchiveAlertAfter time.Duration
 
+	// BackupRecordSyncInterval is how often the leading replica copies the
+	// operator's backups into backup_records, and BackupRecordSyncLookback how
+	// far back each pass looks after a project's first (EXC-898).
+	BackupRecordSyncInterval time.Duration
+	BackupRecordSyncLookback time.Duration
+
 	// RoleCertAlertAfter is how long a project's role certificate renewal or
 	// watcher restart may fail before the platform raises an alert (EXC-887).
 	RoleCertAlertAfter time.Duration
@@ -633,6 +639,8 @@ func load() AppConfig {
 		PauseTimeout:                   envDuration("EXCALIBASE_PAUSE_TIMEOUT", defaultPauseTimeout),
 		WALArchiveAlertAfter:           envDuration("EXCALIBASE_WAL_ARCHIVE_ALERT_AFTER", defaultWALArchiveAlertAfter),
 		RoleCertAlertAfter:             envDuration("EXCALIBASE_ROLE_CERT_ALERT_AFTER", defaultWALArchiveAlertAfter),
+		BackupRecordSyncInterval:       envDuration("EXCALIBASE_BACKUP_RECORD_SYNC_INTERVAL", defaultBackupRecordSyncInterval),
+		BackupRecordSyncLookback:       envDuration("EXCALIBASE_BACKUP_RECORD_SYNC_LOOKBACK", defaultBackupRecordSyncLookback),
 		DeployWait:                     envDuration("EXCALIBASE_DEPLOY_WAIT", defaultDeployWait),
 		ShutdownTimeout:                envDuration("SHUTDOWN_TIMEOUT", defaultShutdownTimeout),
 		ShutdownDrainDelay:             envDuration("SHUTDOWN_DRAIN_DELAY", defaultDrainDelay(envOr("PROVISIONER_MODE", "k8s"))),
@@ -956,6 +964,13 @@ const (
 // defaultRestoreReadyTimeout bounds the wait for a recovered database to be
 // observed ready. Restores replay WAL, so the budget is generous.
 const defaultRestoreReadyTimeout = 15 * time.Minute
+
+// A backup finishes within minutes, so a ten-minute pass sees it turn final,
+// and a three-day lookback survives a long outage of the leading replica.
+const (
+	defaultBackupRecordSyncInterval = 10 * time.Minute
+	defaultBackupRecordSyncLookback = 72 * time.Hour
+)
 
 // defaultWALArchiveAlertAfter is long enough that a restart or a brief store
 // outage clears first, and short next to the hours a credential or a disk lasts.

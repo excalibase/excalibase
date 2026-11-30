@@ -169,3 +169,149 @@ func TestTrafficAnalyticsSumsEachProjectsDailyPeak(t *testing.T) {
 }
 
 var _ adminconsole.AnalyticsReader = (*AdminConsole)(nil)
+
+func TestMetricsKeepADatabaseSizeUnderAGibibyte(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	size := int64(300 << 20)
+	zero := int64(0)
+	now := &domain.FlexTime{Time: time.Now()}
+	if err := store.AppendMetrics(ctx, &domain.DatabaseMetrics{ProjectID: "p1", Timestamp: now, Status: "ACTIVE", DatabaseSizeBytes: &size, DatabaseSizeGB: &zero}); err != nil {
+		t.Fatal(err)
+	}
+	history, err := store.GetMetricsHistory(ctx, "p1", 1)
+	if err != nil || len(history) != 1 {
+		t.Fatalf("history = %v, %v", history, err)
+	}
+	if got := history[0].DatabaseSizeBytes; got == nil || *got != size {
+		t.Fatalf("database size bytes = %v, want %d: a 300 MiB database is not 0 GB", got, size)
+	}
+}
+
+func seedSizedProject(t *testing.T, store *Store, project, name string, bytes int64, at time.Time) {
+	t.Helper()
+	mustExec(t, store, `INSERT INTO database_instances (project_id, org_id, owner_id, status, project_name, namespace, storage_size, no_database, created_at)
+		VALUES ($1, '', '', 'ACTIVE', $2, 'ns-'||$1, '1Gi', FALSE, NOW()) ON CONFLICT DO NOTHING`, project, name)
+	mustExec(t, store, `INSERT INTO database_metrics (project_id, timestamp, database_size_bytes) VALUES ($1, $2, $3)`, project, at, bytes)
+}
+
+func TestStorageAnalyticsSumsEachProjectsLatestSize(t *testing.T) {
+	store, console := analyticsFixture(t, nil)
+	now := time.Now()
+	seedSizedProject(t, store, "p1", "alpha", 100<<20, now.Add(-2*time.Hour))
+	seedSizedProject(t, store, "p1", "alpha", 300<<20, now.Add(-time.Minute))
+	seedSizedProject(t, store, "p2", "beta", 50<<20, now.Add(-time.Minute))
+	mustExec(t, store, `INSERT INTO database_metrics (project_id, timestamp) VALUES ('p2', $1)`, now)
+	mustExec(t, store, `INSERT INTO storage_quota (project_id, bytes_used) VALUES ('p1', 7), ('p2', 5)`)
+	got, err := console.StorageAnalytics(context.Background(), adminconsole.AnalyticsWindowDays)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DatabaseBytes != 350<<20 || got.ProjectsMeasured != 2 {
+		t.Fatalf("database = %d bytes over %d projects, want the latest sizes 300+50 MiB over 2", got.DatabaseBytes, got.ProjectsMeasured)
+	}
+	if len(got.Largest) != 2 || got.Largest[0].ProjectID != "p1" || got.Largest[0].ProjectName != "alpha" || got.Largest[0].Bytes != 300<<20 {
+		t.Fatalf("largest = %+v, want alpha first", got.Largest)
+	}
+	if got.ObjectBytes != 12 {
+		t.Fatalf("object bytes = %d, want 12", got.ObjectBytes)
+	}
+}
+
+func TestStorageAnalyticsCountsBackupsByStatusInTheWindow(t *testing.T) {
+	store, console := analyticsFixture(t, nil)
+	now := time.Now()
+	for _, row := range []struct {
+		id, status string
+		ago        time.Duration
+	}{{"b1", statusDone, time.Hour}, {"b2", statusDone, 3 * time.Hour}, {"b3", statusFailed, 2 * time.Hour}, {"b4", statusRunning, time.Minute}, {"old", statusDone, 45 * day}} {
+		mustExec(t, store, `INSERT INTO backup_records (id, project_id, timestamp, type, status) VALUES ($1, 'p1', $2, 'SCHEDULED', $3)`, row.id, now.Add(-row.ago), row.status)
+	}
+	got, err := console.StorageAnalytics(context.Background(), adminconsole.AnalyticsWindowDays)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := got.Backups
+	if b.Total != 4 || b.Completed != 2 || b.Failed != 1 || b.InProgress != 1 {
+		t.Fatalf("backups = %+v, want 4 in the window: 2 completed, 1 failed, 1 in progress", b)
+	}
+	if b.LastCompletedAt == "" || len(b.PerDay) != adminconsole.AnalyticsWindowDays {
+		t.Fatalf("backups = %+v, want the last completion and a day per window day", b)
+	}
+}
+
+func TestTrafficAnalyticsReadsRequestsAndEgress(t *testing.T) {
+	store, console := analyticsFixture(t, nil)
+	midday := time.Now().UTC().Truncate(day).Add(-day).Add(12 * time.Hour)
+	mustExec(t, store, `INSERT INTO request_metrics (project_id, timestamp, family, requests, server_errors) VALUES
+		('p1', $1, 'graphql', 100, 4), ('p2', $1, 'rest', 50, 0), ('p1', $2, 'graphql', 999, 9)`, midday, midday.Add(-9*day))
+	mustExec(t, store, `INSERT INTO app_net_hourly (hour, project_id, app_id, samples, avg_rx_bps, avg_tx_bps, max_tx_bps, max_instance_tx_bps)
+		VALUES ($1, 'p1', 'a1', 60, 0, 1000, 1000, 1000)`, midday.Truncate(time.Hour))
+	// A minute after the last rolled hour counts once; one inside a rolled hour does not count twice.
+	mustExec(t, store, `INSERT INTO app_net_samples (ts, project_id, app_id, instances, rx_bps, tx_bps, max_instance_tx_bps) VALUES
+		($1, 'p1', 'a1', 1, 0, 500, 500), ($2, 'p1', 'a1', 1, 0, 9999, 9999)`, midday.Truncate(time.Hour).Add(time.Hour+time.Minute), midday.Truncate(time.Hour).Add(time.Minute))
+	got, err := console.TrafficAnalytics(context.Background(), adminconsole.TrafficWindowDays)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Requests != 150 || !got.RequestsCollected || len(got.RequestsPerDay) != adminconsole.TrafficWindowDays {
+		t.Fatalf("requests = %d collected=%v, want 150 (the 9-day-old rows are outside)", got.Requests, got.RequestsCollected)
+	}
+	flagged := 0
+	for _, d := range got.RequestsPerDay {
+		flagged += d.Flagged
+	}
+	if flagged != 4 {
+		t.Fatalf("server errors = %d, want 4", flagged)
+	}
+	if got.EgressBytes != 1000*3600+500*60 || !got.EgressCollected {
+		t.Fatalf("egress = %d collected=%v, want a rolled hour of 60 samples at 1000 B/s plus one later minute at 500 B/s", got.EgressBytes, got.EgressCollected)
+	}
+}
+
+func TestTrafficAnalyticsSaysWhenNothingIsCollected(t *testing.T) {
+	_, console := analyticsFixture(t, nil)
+	got, err := console.TrafficAnalytics(context.Background(), adminconsole.TrafficWindowDays)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.RequestsCollected || got.EgressCollected || got.Requests != 0 {
+		t.Fatalf("traffic = %+v, want nothing collected on an empty install", got)
+	}
+}
+
+func TestSavingABackupRecordAgainUpdatesItInPlace(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	records := store.BackupRecords()
+	started := time.Now().UTC().Format(time.RFC3339)
+	if err := records.Save(ctx, &domain.BackupRecord{ID: "b1", ProjectID: "p1", Timestamp: started, Type: "SCHEDULED", Status: statusRunning}); err != nil {
+		t.Fatal(err)
+	}
+	if err := records.Save(ctx, &domain.BackupRecord{ID: "b1", ProjectID: "p1", Timestamp: started, Type: "SCHEDULED", Status: statusDone}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := records.ListByProject(ctx, "p1")
+	if err != nil || len(got) != 1 || got[0].Status != statusDone {
+		t.Fatalf("records = %+v, %v; want one row now COMPLETED", got, err)
+	}
+}
+
+func TestInProgressProjectsNamesOnlyProjectsWithARunningBackup(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	records := store.BackupRecords()
+	at := time.Now().UTC().Format(time.RFC3339)
+	for _, r := range []domain.BackupRecord{
+		{ID: "r1", ProjectID: "running", Timestamp: at, Type: "MANUAL", Status: statusRunning},
+		{ID: "r2", ProjectID: "finished", Timestamp: at, Type: "MANUAL", Status: statusDone},
+	} {
+		if err := records.Save(ctx, &r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := records.InProgressProjects(ctx)
+	if err != nil || len(got) != 1 || !got["running"] {
+		t.Fatalf("running projects = %v, %v; want only running", got, err)
+	}
+}

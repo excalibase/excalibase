@@ -93,16 +93,17 @@ describe('Abuse tab', () => {
 
 describe('Traffic tab', () => {
   beforeEach(() => vi.clearAllMocks());
-  const traffic = { windowDays: 7, peakConnections: 35, peakConnectionsPerDay: days(7, (i) => ({ total: i === 3 ? 35 : 0 })) };
+  const quiet = { requestsPerDay: days(7, () => ({ total: 0 })), requests: 0, requestsCollected: false, egressBytesPerDay: days(7, () => ({ total: 0 })), egressBytes: 0, egressCollected: false };
+  const traffic = { windowDays: 7, peakConnections: 35, peakConnectionsPerDay: days(7, (i) => ({ total: i === 3 ? 35 : 0 })), ...quiet };
 
   test('dashes for what is not collected, the one real number, and a plain notice', async () => {
     renderTab(<TrafficAnalyticsTab />, { '/admin/analytics/traffic': traffic });
     expect(await screen.findByText(PEAK_LABEL)).toBeInTheDocument();
     expect(screen.getByText(PEAK_LABEL).nextElementSibling).toHaveTextContent('35');
     for (const label of ['API requests', 'Egress', 'DB queries/s']) expect(screen.getByText(label).nextElementSibling).toHaveTextContent('—');
-    expect(screen.getByRole('note')).toHaveTextContent('not collected yet');
     expect(screen.getByRole('note')).toHaveTextContent('off on this install');
     expect(screen.getByText('Peak database connections per day, last 7 days')).toBeInTheDocument();
+    expect(screen.queryByText(/API requests per day/)).toBeNull();
     expect(screen.getAllByTestId(/^bar-hit-/)).toHaveLength(7);
   });
 
@@ -111,15 +112,50 @@ describe('Traffic tab', () => {
     await screen.findByText(PEAK_LABEL);
     expect(await screen.findByText(/on here/)).toBeInTheDocument();
   });
+
+  test('collected requests and egress are numbers with their own charts and the notice is gone', async () => {
+    const collected = {
+      ...traffic,
+      requests: 12_345, requestsCollected: true, requestsPerDay: days(7, (i) => ({ total: i === 6 ? 12_345 : 0, flagged: i === 6 ? 45 : 0 })),
+      egressBytes: 3 * 1024 ** 3, egressCollected: true, egressBytesPerDay: days(7, (i) => ({ total: i === 6 ? 3 * 1024 ** 3 : 0 })),
+    };
+    renderTab(<TrafficAnalyticsTab />, { '/admin/analytics/traffic': collected });
+    expect(await screen.findByText('API requests per day, last 7 days')).toBeInTheDocument();
+    expect(screen.getByText('API requests').nextElementSibling).toHaveTextContent('12,345');
+    expect(screen.getByText('Egress').nextElementSibling).toHaveTextContent('3.00 GB');
+    expect(screen.getByText('App egress per day, last 7 days')).toBeInTheDocument();
+    expect(screen.queryByRole('note')).toBeNull();
+    expect(screen.getAllByTestId(/^bar-hit-/)).toHaveLength(21);
+  });
 });
 
 describe('Storage tab', () => {
-  test('asks the server for nothing and shows only dashes and notices', () => {
-    vi.clearAllMocks();
-    render(<StorageAnalyticsTab />);
-    expect(api.get).not.toHaveBeenCalled();
-    expect(screen.getAllByText('—')).toHaveLength(4);
-    expect(screen.getAllByRole('note')).toHaveLength(2);
+  beforeEach(() => vi.clearAllMocks());
+  const storage = {
+    windowDays: 30, databaseBytes: 350 * 1024 ** 2, projectsMeasured: 2, objectBytes: 2048,
+    largest: [{ projectId: 'p1', projectName: 'alpha', bytes: 300 * 1024 ** 2 }, { projectId: 'p2', projectName: 'beta', bytes: 50 * 1024 ** 2 }],
+    backups: { total: 4, completed: 2, failed: 1, inProgress: 1, lastCompletedAt: '2026-11-30T10:00:00Z', perDay: days(30, (i) => ({ total: i === 29 ? 4 : 0, flagged: i === 29 ? 1 : 0 })) },
+  };
+
+  test('shows measured sizes, the largest databases and the backups', async () => {
+    renderTab(<StorageAnalyticsTab />, { '/admin/analytics/storage': storage });
+    expect(await screen.findByText('Largest databases')).toBeInTheDocument();
+    expect(screen.getByText('Database size', { selector: 'dt' }).nextElementSibling).toHaveTextContent('350.0 MB');
+    expect(screen.getByText('Backups', { selector: 'dt' }).nextElementSibling).toHaveTextContent('2');
+    expect(screen.getByText('File storage').nextElementSibling).toHaveTextContent('2.0 KB');
+    expect(screen.getByText('alpha')).toBeInTheDocument();
+    expect(screen.getByText('300.0 MB')).toBeInTheDocument();
+    expect(screen.queryByRole('note')).toBeNull();
+    expect(screen.getByText(/last completed 2026-11-30 10:00 UTC/)).toBeInTheDocument();
+  });
+
+  test('says so when nothing was sampled or recorded instead of drawing zeros', async () => {
+    const empty = { ...storage, databaseBytes: 0, projectsMeasured: 0, largest: [], objectBytes: 0, backups: { ...storage.backups, total: 0, completed: 0, failed: 0, inProgress: 0, lastCompletedAt: undefined } };
+    renderTab(<StorageAnalyticsTab />, { '/admin/analytics/storage': empty });
+    expect(await screen.findByRole('note')).toHaveTextContent('No database size was sampled');
+    expect(screen.getByText('Database size', { selector: 'dt' }).nextElementSibling).toHaveTextContent('—');
+    expect(screen.getByText('Backups', { selector: 'dt' }).nextElementSibling).toHaveTextContent('—');
+    expect(screen.queryByText('Largest databases')).toBeNull();
   });
 });
 

@@ -38,6 +38,12 @@ type MetricsService struct {
 	host       LoopSampler
 	// cluster checks the Kubernetes cluster itself (pod slots, stuck pods); nil elsewhere.
 	cluster LoopSampler
+	// sizes holds each MySQL project's last size answer (EXC-898).
+	sizeMu      sync.Mutex
+	sizes       map[string]*sizeProbe
+	sizeEvery   time.Duration
+	sizeClock   func() time.Time
+	sizeProbeFn func(context.Context, *domain.DatabaseInstance) (int64, error)
 }
 
 func NewMetricsService(store storage.InstanceStore, client k8s.KubeClient, storagePath string) *MetricsService {
@@ -170,6 +176,7 @@ func (s *MetricsService) collectMySQLMetrics(ctx context.Context, inst *domain.D
 	volume := mysqlVolume(inst)
 	s.collectDiskUsage(ctx, inst, volume, metrics)
 	s.collectUsage(ctx, inst, volume, metrics)
+	s.collectMySQLSize(ctx, inst, metrics)
 	if metrics.DiskUsagePercent == nil && metrics.CPUUsageCores == nil {
 		metrics.MetricsAvailable = false
 		reason := "the MySQL database's usage could not be read"

@@ -20,6 +20,8 @@ export interface Kpi {
   label: string;
   // null reads as "not collected": a dash, never a zero that could be mistaken for a measurement.
   value: number | null;
+  // Shown in place of value when it is not a plain count, such as a size.
+  display?: string;
   note: string;
   tone?: Tone;
 }
@@ -31,7 +33,7 @@ export function KpiRow({ items }: { readonly items: readonly Kpi[] }) {
         <div key={item.label} className={cn('p-4 min-w-0 border-border-primary', i % 2 === 1 && 'border-l', i >= 2 && 'border-t lg:border-t-0', i >= 1 && 'lg:border-l')}>
           <dt className="text-xs uppercase tracking-wide text-text-tertiary">{item.label}</dt>
           <dd className={cn('mt-1 text-2xl font-semibold tabular-nums', item.value === null && 'text-text-tertiary', item.tone === 'bad' && item.value !== null && 'text-red-400')}>
-            {item.value === null ? '—' : item.value.toLocaleString('en-US')}
+            {item.value === null ? '—' : (item.display ?? item.value.toLocaleString('en-US'))}
           </dd>
           <div className="text-xs text-text-tertiary">{item.note}</div>
         </div>
