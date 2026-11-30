@@ -109,7 +109,7 @@ func TestSetClusterArchiveChangesImageAndArchiverTogether(t *testing.T) {
 
 func TestSetClusterArchiveRefusesAClusterThatArchivesNowhere(t *testing.T) {
 	cluster := BuildPostgreSQLCluster(PostgreSQLClusterOpts{ProjectID: "proj", Namespace: "org-proj", ImageName: "img:16@sha256:aa"})
-	if err := SetClusterArchive(cluster, "img:17@sha256:bb", "s", "pg17"); !errors.Is(err, ErrClusterHasNoArchive) {
+	if err := SetClusterArchive(cluster, "registry.example/pg:17@sha256:bb", "s", "pg17"); !errors.Is(err, ErrClusterHasNoArchive) {
 		t.Fatalf("err = %v", err)
 	}
 }

@@ -230,6 +230,8 @@ var darkWork = map[features.Feature]string{
 	features.CreditBurn: "TestMeteringRunsOnlyOnACloudInstallWithTheFlagOn",
 	// Off, no app is rendered with a bandwidth cap or a WebSocket refusal (internal/freelimits).
 	features.FreeLimits: "TestFlagOffNoAppIsLimited",
+	// No route: the updater only starts while the flag is on, on Kubernetes (EXC-751).
+	features.MaintenanceUpdates: "TestMaintenanceUpdates_StartOnlyWhenOnAndOnKubernetes",
 	// Studio's layout only: the server reports it through /api/config.
 	features.StudioV2: "TestConfig_ReportsEveryFeature",
 }

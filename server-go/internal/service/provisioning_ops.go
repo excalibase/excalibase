@@ -69,6 +69,20 @@ func (s *ProvisioningService) UpgradeVersion(ctx context.Context, projectID, new
 	return s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, existing)
 }
 
+// HoldForMaintenanceUpdate claims the project against every other cluster
+// operation (resize, tier change, upgrade, restore) for an automatic patch
+// update and returns it as stored; a project that is not active is refused.
+// Call release when the update ends.
+func (s *ProvisioningService) HoldForMaintenanceUpdate(ctx context.Context, projectID string) (*domain.DatabaseInstance, func(), error) {
+	return s.holdProject(ctx, projectID, OperationUpgrade, requireActive)
+}
+
+// CheckMaintenanceAllowed refuses a project whose organisation is suspended or
+// blocked by the abuse guard; an update must not wake what was cut off.
+func (s *ProvisioningService) CheckMaintenanceAllowed(ctx context.Context, projectID string) error {
+	return s.orgGuard.CheckProject(ctx, projectID)
+}
+
 // ErrLogsUnavailable is a log backend that did not answer.
 var ErrLogsUnavailable = errors.New("the database's logs are not available right now")
 
@@ -360,8 +374,18 @@ func (s *ProvisioningService) SetMaintenanceWindow(ctx context.Context, projectI
 	defer release()
 	inst.MaintenanceWindow = cfg.Window
 	inst.MaintenanceWindowDurationMinutes = &cfg.DurationMinutes
-	inst.AutoMinorVersionUpgrade = &cfg.AutoUpgrade
-	return s.store.UpdateIfStatus(inst, inst.Status)
+	if cfg.AutoUpgrade != nil {
+		inst.AutoMinorVersionUpgrade = cfg.AutoUpgrade
+	}
+	if err := s.store.UpdateIfStatus(inst, inst.Status); err != nil {
+		return err
+	}
+	if cfg.AutoUpgrade != nil && s.maintenanceChoices != nil {
+		if err := s.maintenanceChoices.RecordMaintenanceChoice(ctx, projectID, time.Now().UTC()); err != nil {
+			return fmt.Errorf("record maintenance choice: %w", err)
+		}
+	}
+	return nil
 }
 
 // GetMaintenanceWindow returns the maintenance window config.
@@ -374,15 +398,20 @@ func (s *ProvisioningService) GetMaintenanceWindow(projectID string) (*domain.Ma
 	if inst.MaintenanceWindowDurationMinutes != nil {
 		dur = *inst.MaintenanceWindowDurationMinutes
 	}
-	autoUpgrade := false
-	if inst.AutoMinorVersionUpgrade != nil {
-		autoUpgrade = *inst.AutoMinorVersionUpgrade
-	}
-	return &domain.MaintenanceWindowConfig{
+	autoUpgrade := domain.TakesPartInMaintenance(inst)
+	cfg := &domain.MaintenanceWindowConfig{
 		Window:          inst.MaintenanceWindow,
 		DurationMinutes: dur,
-		AutoUpgrade:     autoUpgrade,
-	}, nil
+		AutoUpgrade:     &autoUpgrade,
+	}
+	if s.maintenanceSkips != nil {
+		skip, err := s.maintenanceSkips.MaintenanceSkip(context.Background(), projectID)
+		if err != nil {
+			log.Printf("maintenance %s: read skip: %v", projectID, err)
+		}
+		cfg.LastSkip = skip
+	}
+	return cfg, nil
 }
 
 // ErrProjectNotActive refuses a cluster change on a project that is not

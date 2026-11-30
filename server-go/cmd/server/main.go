@@ -382,6 +382,8 @@ func runServer(cfg config.AppConfig) {
 		observers: []service.StatusObserver{projectDB, deps.schemaHandler},
 	}, deps)
 	defer stopMajorUpgradeRecovery()
+	stopMaintenanceUpdates := startMaintenanceUpdates(cfg, sqlStore, store, provSvc, k8sClient, deps.emailSender)
+	defer stopMaintenanceUpdates()
 	if sqlStore != nil {
 		stopRestoreSweeper := wireRestoreOrchestrator(cfg, sqlStore, store, deps, provSvc)
 		defer stopRestoreSweeper()
@@ -1492,6 +1494,7 @@ func buildProvisioningService(a provisioningServiceArgs) (*service.ProvisioningS
 	var lifecycleClaimer service.ProjectOperationClaimer
 	provSvc := service.NewProvisioningService(store, factory, k8sClient)
 	provSvc.SetOrgGuard(newOrgGuard(store, sqlStore))
+	wireMaintenanceChoices(provSvc, sqlStore)
 	provSvc.SetVault(vc)
 	// A rotated password is only good if the database accepts it, and the
 	// database is the only thing that can say so.
@@ -2364,8 +2367,8 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			r.With(db).Get("/maintenance-window", d.provHandler.GetMaintenanceWindow)
 			r.With(db).Get("/cluster", d.provHandler.GetClusterSettings)
 
-			// Developer+ — a routine write.
-			r.With(dev, db).Put("/maintenance-window", d.provHandler.SetMaintenanceWindow)
+			// Admin — opting out of the weekly updates or moving their window.
+			r.With(admin, db).Put("/maintenance-window", d.provHandler.SetMaintenanceWindow)
 
 			// Owner — turning protection off is what makes a project deletable.
 			r.With(owner).Patch("/deletion-protection", d.provHandler.SetDeletionProtection)

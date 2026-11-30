@@ -1113,7 +1113,7 @@ and incident response, but a project-bound PAT still confines them.
 | Route group | Min org role | Notes |
 |---|---|---|
 | `GET /api/provision/{id}`, `/logs`, `/maintenance-window`, `/metrics/*`, `/performance/*` | Viewer | any member |
-| `PUT /api/provision/{id}/maintenance-window` | Developer | |
+| `PUT /api/provision/{id}/maintenance-window` | Admin | opts the database in or out of the weekly patch updates and moves their window |
 | `/api/provision/{id}/audit`, `/migrations`, `/permissions`, `/tracked-functions`, `/function-permissions` | Developer | |
 | `DELETE /api/provision/{id}`, `/credentials`, `/credentials/rotate`, `/deletion-protection`, `/pause`, `/resume`, `/backups/purge` | Admin | lifecycle + secrets |
 | `/api/provision/{id}/backup/*`, `/snapshot/*` | Admin | dump/restore are destructive and exfil-capable |
@@ -1852,6 +1852,25 @@ The "services will pause on <date>" email exists, and **`FEATURE_CREDITBURN` ref
 `CREDITS_BILLING_STARTS_AT` (RFC3339, e.g. `2027-01-15T00:00:00Z`; empty = none; a bad value stops the boot). While it is in the future and credits are on, `/api/config` carries it and Studio shows every org member a dismissible banner: "Usage billing starts on <date> (UTC). Nothing is charged before then. From then, what you run is drawn from your $X credit until it is used up or expires", linking `CREDITS_TERMS_URL`. It is dismissed per person, org and date (kept in the browser) and disappears at the date.
 
 With `FEATURE_CREDITBURN` on, before that date: the meter bills nothing and does not start an org; **the $0 rules do not apply** (no grace, no warning, no pause, no refused growth, no $0 state in Studio, and a credit-held app is not held); and **no credit lot expires**. The date itself is the first moment all of it applies. Credit that was meant to expire before the date expires at the date (its expiry is not moved); the watermark of an org already metered still passes the hours before it without a debit.
+
+## Automatic patch updates in the maintenance window (EXC-751)
+
+Off until `FEATURE_MAINTENANCEUPDATES=true` (Helm `env.FEATURE_MAINTENANCEUPDATES`). Kubernetes only: a single host runs the official image under a floating tag with no operator to roll replicas or switch over a primary, so the flag is unavailable there and patch updates stay the manual `POST /api/provision/{id}/upgrade`. MySQL (MOCO) and DocumentDB projects are not updated automatically yet.
+
+Every database takes part unless an org Admin opts it out with `autoMinorVersionUpgrade: false` in `PUT /api/provision/{id}/maintenance-window` (a call that leaves the field out keeps the current choice, and migration 000137 moved every existing database to taking part); the same call sets the weekly window (`"sunday 02:00"`, UTC) and its length. A database with no window of its own uses Sunday 02:00 UTC for two hours. The leader looks every 5 minutes. For each Postgres database that has not opted out and whose window is open it:
+
+- leaves the database alone when a major upgrade or another cluster operation is running, when the cluster is not fully healthy, when backups are off or WAL archiving fails, when a backup is running, or when no backup has completed;
+- starts only when the rest of the window can hold a roll (30 minutes at most) and its rollback (15 minutes): a window shorter than 45 minutes never updates anything;
+- does not try an image again after it was rolled back or failed, until the catalogue names a different one;
+- takes the image from the catalogue entry of the database's own major (`postgres_catalog.yaml`, digest-pinned: that file is the vetted list) and never changes a major;
+- changes only `spec.imageName`, so CloudNativePG rolls the replicas first and switches the primary over (`primaryUpdateMethod`), then waits until every instance pod runs the new image and is ready (30 minutes at most);
+- puts the old image back when it does not become healthy, and records `ROLLED_BACK` (or `FAILED` when the old image does not serve either);
+- records why it left a database alone when backups are off or unhealthy, WAL archiving fails, no backup has completed or a major upgrade is running, and shows it as `lastSkip` (`reason`, `at`) in `GET /api/provision/{id}/maintenance-window`; the reason is cleared once an update starts or the database is up to date;
+- writes one `maintenance_updates` row per run (from and to image, status, window) and mails the project owner the result. A project is served at most once per window occurrence, so a rolled-back update is not retried until the next week.
+
+**Switching the flag on.** Switch it on in its own rollout, after this release has fully rolled out: the backfill runs on the first pod started with the flag on, so no pod of the previous release may still be running then, or it would keep writing `FALSE` for new databases. A pod of the previous release writes `FALSE` for a database created while both releases run, so such a database reads as opted out. The first start with `FEATURE_MAINTENANCEUPDATES=true` therefore runs a one-shot backfill (marker table `maintenance_default_backfill`; later starts change nothing) that moves every database reading as opted out to taking part, except those whose owner chose: a `PUT /api/provision/{id}/maintenance-window` that names `autoMinorVersionUpgrade` records the choice in `maintenance_choices`, and the backfill never touches such a database. The record is written whether or not the flag is on. A PUT served by a pod of the previous release records nothing, so an opt-out made that way during the rollout is moved too.
+
+A database with a single instance restarts during the update and drops connections for a short time; a replicated one loses only the switchover. A run that was left open by a leader that died is settled three hours later, under the project lock and only on an active project: serving on the new image is `COMPLETED`; otherwise the old image is put back only while the cluster still names the update's image and major, and the record alone is settled as `FAILED` when someone changed it since. Organisations the abuse guard has cut off are skipped.
 
 ## Free plan limits (EXC-899)
 

@@ -2,9 +2,11 @@ package service
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -48,7 +50,7 @@ func TestSetMaintenanceWindow(t *testing.T) {
 	err := svc.SetMaintenanceWindow(context.Background(), testOpsDB, domain.MaintenanceWindowConfig{
 		Window:          "sunday 03:00",
 		DurationMinutes: 60,
-		AutoUpgrade:     true,
+		AutoUpgrade:     boolRef(true),
 	})
 	if err != nil {
 		t.Fatalf("SetMaintenanceWindow: %v", err)
@@ -70,7 +72,7 @@ func TestGetMaintenanceWindow(t *testing.T) {
 	svc, _, _ := setupOpsTest(t)
 
 	svc.SetMaintenanceWindow(context.Background(), testOpsDB, domain.MaintenanceWindowConfig{
-		Window: "monday 04:00", DurationMinutes: 30, AutoUpgrade: false,
+		Window: "monday 04:00", DurationMinutes: 30, AutoUpgrade: boolRef(false),
 	})
 
 	cfg, err := svc.GetMaintenanceWindow(testOpsDB)
@@ -82,6 +84,91 @@ func TestGetMaintenanceWindow(t *testing.T) {
 	}
 	if cfg.DurationMinutes != 30 {
 		t.Errorf("duration: got %d", cfg.DurationMinutes)
+	}
+}
+
+func boolRef(b bool) *bool { return &b }
+
+func TestMaintenanceWindowWithoutASettingLeavesTheDatabaseTakingPart(t *testing.T) {
+	svc, _, _ := setupOpsTest(t)
+	err := svc.SetMaintenanceWindow(context.Background(), testOpsDB, domain.MaintenanceWindowConfig{Window: "monday 04:00", DurationMinutes: 30})
+	if err != nil {
+		t.Fatalf("SetMaintenanceWindow: %v", err)
+	}
+	cfg, err := svc.GetMaintenanceWindow(testOpsDB)
+	if err != nil {
+		t.Fatalf("GetMaintenanceWindow: %v", err)
+	}
+	if cfg.AutoUpgrade == nil || !*cfg.AutoUpgrade {
+		t.Errorf("a window set without the field opted the database out: %v", cfg.AutoUpgrade)
+	}
+}
+
+func TestMaintenanceWindowOptOutIsKept(t *testing.T) {
+	svc, _, _ := setupOpsTest(t)
+	_ = svc.SetMaintenanceWindow(context.Background(), testOpsDB, domain.MaintenanceWindowConfig{Window: "monday 04:00", DurationMinutes: 30, AutoUpgrade: boolRef(false)})
+	_ = svc.SetMaintenanceWindow(context.Background(), testOpsDB, domain.MaintenanceWindowConfig{Window: "tuesday 04:00", DurationMinutes: 30})
+	cfg, _ := svc.GetMaintenanceWindow(testOpsDB)
+	if cfg.AutoUpgrade == nil || *cfg.AutoUpgrade {
+		t.Errorf("a later window change without the field undid the opt-out: %v", cfg.AutoUpgrade)
+	}
+}
+
+type fakeSkipReader struct {
+	skip *domain.MaintenanceSkip
+	err  error
+}
+
+func (f fakeSkipReader) MaintenanceSkip(context.Context, string) (*domain.MaintenanceSkip, error) {
+	return f.skip, f.err
+}
+
+func TestGetMaintenanceWindowShowsWhyUpdatesSkippedTheDatabase(t *testing.T) {
+	svc, _, _ := setupOpsTest(t)
+	cfg, _ := svc.GetMaintenanceWindow(testOpsDB)
+	if cfg.LastSkip != nil {
+		t.Fatalf("a skip with nothing wired: %+v", cfg.LastSkip)
+	}
+	want := &domain.MaintenanceSkip{Reason: "no completed backup yet", At: time.Date(2026, 11, 29, 2, 0, 0, 0, time.UTC)}
+	svc.SetMaintenanceSkips(fakeSkipReader{skip: want})
+	cfg, err := svc.GetMaintenanceWindow(testOpsDB)
+	if err != nil {
+		t.Fatalf("GetMaintenanceWindow: %v", err)
+	}
+	if cfg.LastSkip == nil || cfg.LastSkip.Reason != want.Reason || !cfg.LastSkip.At.Equal(want.At) {
+		t.Errorf("lastSkip = %+v, want %+v", cfg.LastSkip, want)
+	}
+}
+
+func TestMaintenanceWindowRecordsOnlyAChoiceTheOwnerNamed(t *testing.T) {
+	svc, _, _ := setupOpsTest(t)
+	store := &fakeMaintenanceStore{}
+	svc.SetMaintenanceChoices(store)
+	ctx := context.Background()
+	if err := svc.SetMaintenanceWindow(ctx, testOpsDB, domain.MaintenanceWindowConfig{Window: "monday 04:00", DurationMinutes: 30}); err != nil {
+		t.Fatalf("window only: %v", err)
+	}
+	if len(store.choices) != 0 {
+		t.Fatalf("a window change with no choice recorded one: %v", store.choices)
+	}
+	if err := svc.SetMaintenanceWindow(ctx, testOpsDB, domain.MaintenanceWindowConfig{Window: "monday 04:00", DurationMinutes: 30, AutoUpgrade: boolRef(false)}); err != nil {
+		t.Fatalf("opt out: %v", err)
+	}
+	if len(store.choices) != 1 || store.choices[0] != testOpsDB {
+		t.Fatalf("the owner's opt-out was not recorded as a choice: %v", store.choices)
+	}
+}
+
+func TestGetMaintenanceWindowStillAnswersWhenTheSkipCannotBeRead(t *testing.T) {
+	svc, _, _ := setupOpsTest(t)
+	_ = svc.SetMaintenanceWindow(context.Background(), testOpsDB, domain.MaintenanceWindowConfig{Window: "monday 04:00", DurationMinutes: 30})
+	svc.SetMaintenanceSkips(fakeSkipReader{err: errors.New("pq: connection to 10.1.2.3 refused")})
+	cfg, err := svc.GetMaintenanceWindow(testOpsDB)
+	if err != nil {
+		t.Fatalf("a skip that cannot be read failed the whole answer: %v", err)
+	}
+	if cfg.LastSkip != nil || cfg.Window != "monday 04:00" {
+		t.Errorf("cfg = %+v, want the window and no skip", cfg)
 	}
 }
 

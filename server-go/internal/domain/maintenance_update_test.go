@@ -1,0 +1,78 @@
+package domain
+
+import (
+	"testing"
+	"time"
+)
+
+func utc(day, hour, minute int) time.Time {
+	// 2026-11-29 is a Sunday.
+	return time.Date(2026, 11, day, hour, minute, 0, 0, time.UTC)
+}
+
+func TestMaintenanceSlot_OpenInsideWindowOnly(t *testing.T) {
+	slot, err := ParseMaintenanceSlot("sunday 02:00", 120)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name string
+		now  time.Time
+		open bool
+	}{
+		{"before the window", utc(29, 1, 59), false},
+		{"first minute", utc(29, 2, 0), true},
+		{"last minute", utc(29, 3, 59), true},
+		{"window ended", utc(29, 4, 0), false},
+		{"another day", utc(30, 2, 30), false},
+	}
+	for _, c := range cases {
+		if _, open := slot.Occurrence(c.now); open != c.open {
+			t.Errorf("%s: open = %v, want %v", c.name, open, c.open)
+		}
+	}
+}
+
+func TestMaintenanceSlot_OccurrenceStartIsStableAcrossTheWindow(t *testing.T) {
+	slot, _ := ParseMaintenanceSlot("sunday 02:00", 120)
+	early, _ := slot.Occurrence(utc(29, 2, 5))
+	late, _ := slot.Occurrence(utc(29, 3, 55))
+	if !early.Equal(late) || !early.Equal(utc(29, 2, 0)) {
+		t.Fatalf("occurrence start = %v and %v, want both %v", early, late, utc(29, 2, 0))
+	}
+}
+
+func TestMaintenanceSlot_WindowCrossingMidnightAndWeekEnd(t *testing.T) {
+	slot, _ := ParseMaintenanceSlot("saturday 23:00", 180)
+	start, open := slot.Occurrence(utc(29, 1, 0)) // Sunday 01:00, two hours in
+	if !open || !start.Equal(utc(28, 23, 0)) {
+		t.Fatalf("Sunday 01:00 = %v open=%v, want open from Saturday 23:00", start, open)
+	}
+	if _, open := slot.Occurrence(utc(29, 2, 0)); open {
+		t.Fatal("the window should have ended at 02:00")
+	}
+}
+
+func TestMaintenanceSlot_DefaultWhenNothingIsSet(t *testing.T) {
+	slot, err := ParseMaintenanceSlot("", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, open := slot.Occurrence(utc(29, 2, 30)); !open {
+		t.Fatal("default window should be open Sunday 02:30 UTC")
+	}
+	if _, open := slot.Occurrence(utc(29, 5, 0)); open {
+		t.Fatal("default window should be shut Sunday 05:00 UTC")
+	}
+}
+
+func TestParseMaintenanceSlot_RefusesBadInput(t *testing.T) {
+	for _, window := range []string{"sunday", "funday 02:00", "sunday 25:00", "sunday 02:61"} {
+		if _, err := ParseMaintenanceSlot(window, 60); err == nil {
+			t.Errorf("window %q accepted", window)
+		}
+	}
+	if _, err := ParseMaintenanceSlot("sunday 02:00", 0); err == nil {
+		t.Error("a window with no duration accepted")
+	}
+}
