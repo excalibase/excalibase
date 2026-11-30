@@ -112,9 +112,9 @@ func TestServerDeployPublishesModulesAndKeepsThemOutOfTheAssets(t *testing.T) {
 		version.CompatibilityDate != "2025-09-01" || strings.Join(version.CompatibilityFlags, ",") != "nodejs_compat,global_fetch_strictly_public" {
 		t.Fatalf("version = %+v", version)
 	}
-	// The plan's limits travel with the script too, behind the router's per-call ones.
-	if version.Limits == nil || version.Limits.CPUMillis != sites.DefaultLimits.MaxServerCPUMillis || version.Limits.Subrequests != sites.DefaultLimits.MaxServerSubrequests {
-		t.Errorf("limits = %+v", version.Limits)
+	// Cloudflare refuses script-level limits on the Free plan (R5, 2026-11-21): only the router's per-call limits guard the code.
+	if version.Limits != nil {
+		t.Errorf("limits = %+v, want none sent", version.Limits)
 	}
 	// ADR 0045 decision 4: the code finds its project's API through two plain variables, and nothing else is bound.
 	if want := wantServerBindings(); !reflect.DeepEqual(version.Bindings, want) {
@@ -166,8 +166,13 @@ func TestRollbackRepublishesTheEarlierDeploysCode(t *testing.T) {
 	if _, err := h.deploy(t, site, sitestest.ServerDist(t, "export default 'v2'")); err != nil {
 		t.Fatalf("second: %v", err)
 	}
+	sessionsBefore := h.publisher.Sessions
 	if _, err := h.service.Rollback(context.Background(), testProject, site.ID, first.ID); err != nil {
 		t.Fatalf("Rollback: %v", err)
+	}
+	// Cloudflare consumes a completion token on use (100312), so a rollback opens its own upload session.
+	if h.publisher.Sessions != sessionsBefore+1 {
+		t.Errorf("upload sessions = %d after the rollback, want %d", h.publisher.Sessions, sessionsBefore+1)
 	}
 	script := sites.ScriptName(site)
 	if body := h.publisher.ModuleBodies[script]["worker.js"]; body != "export default 'v1'" {
