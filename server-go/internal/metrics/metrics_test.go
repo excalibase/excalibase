@@ -110,3 +110,30 @@ func TestMethodLabelKeepsStandardMethods(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusLabelIsAClass(t *testing.T) {
+	cases := map[int]string{100: "1xx", 200: "2xx", 204: "2xx", 302: "3xx", 404: "4xx", 499: "4xx", 500: "5xx", 599: "5xx", 600: "other", 999: "other", 99: "other", 0: "other"}
+	for status, want := range cases {
+		if got := statusLabel(status); got != want {
+			t.Errorf("statusLabel(%d) = %q, want %q", status, got, want)
+		}
+	}
+}
+
+func TestMiddlewareBoundsSeriesForCustomStatusCodes(t *testing.T) {
+	r := chi.NewRouter()
+	r.Use(Middleware)
+	r.Get("/fn", func(w http.ResponseWriter, req *http.Request) {
+		code, _ := strconv.Atoi(req.URL.Query().Get("code"))
+		w.WriteHeader(code)
+	})
+
+	httpRequests.Reset()
+	for code := 100; code <= 999; code++ {
+		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/fn?code="+strconv.Itoa(code), nil))
+	}
+
+	if got := testutil.CollectAndCount(httpRequests); got > 6 {
+		t.Fatalf("series grew with function status codes: got %d, want at most 6", got)
+	}
+}
