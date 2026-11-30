@@ -127,3 +127,14 @@ func TestMigrationHistoryTable_RoundTripsEveryField(t *testing.T) {
 		t.Fatalf("round trip = %+v", got)
 	}
 }
+
+func TestMigrationHistoryTable_ReplaceAllLeavesTheCallersRecordsAlone(t *testing.T) {
+	table := NewMigrationHistoryTable(testStore(t))
+	records := []domain.MigrationRecord{migrationRow("src", "m1", "a")}
+	if err := table.ReplaceAll(context.Background(), "dst", records); err != nil {
+		t.Fatal(err)
+	}
+	if records[0].ProjectID != "src" {
+		t.Fatalf("the caller's record now belongs to %q", records[0].ProjectID)
+	}
+}

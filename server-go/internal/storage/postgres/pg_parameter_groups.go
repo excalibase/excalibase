@@ -14,8 +14,6 @@ import (
 // parameterGroupTimeout bounds one store call: the ParameterGroupStore methods carry no context.
 const parameterGroupTimeout = 10 * time.Second
 
-const parameterGroupColumns = `name, description, parameters_json, created_at, updated_at`
-
 // ParameterGroups keeps platform-wide parameter groups in the parameter_groups table,
 // so every replica of the control plane serves the same ones.
 type ParameterGroups struct{ db *sql.DB }
@@ -31,7 +29,7 @@ func (p *ParameterGroups) Save(pg *domain.ParameterGroup) error {
 	ctx, cancel := context.WithTimeout(context.Background(), parameterGroupTimeout)
 	defer cancel()
 	_, err = p.db.ExecContext(ctx, `
-		INSERT INTO parameter_groups (`+parameterGroupColumns+`)
+		INSERT INTO parameter_groups (name, description, parameters_json, created_at, updated_at)
 		VALUES ($1, $2, $3, COALESCE($4, now()), COALESCE($5, now()))
 		ON CONFLICT (name) DO UPDATE SET
 			description = EXCLUDED.description,
@@ -49,7 +47,7 @@ func (p *ParameterGroups) FindByName(name string) (*domain.ParameterGroup, error
 	ctx, cancel := context.WithTimeout(context.Background(), parameterGroupTimeout)
 	defer cancel()
 	pg, err := scanParameterGroup(p.db.QueryRowContext(ctx,
-		`SELECT `+parameterGroupColumns+` FROM parameter_groups WHERE name = $1`, name))
+		`SELECT name, description, parameters_json, created_at, updated_at FROM parameter_groups WHERE name = $1`, name))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -62,7 +60,7 @@ func (p *ParameterGroups) FindByName(name string) (*domain.ParameterGroup, error
 func (p *ParameterGroups) FindAll() ([]*domain.ParameterGroup, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), parameterGroupTimeout)
 	defer cancel()
-	rows, err := p.db.QueryContext(ctx, `SELECT `+parameterGroupColumns+` FROM parameter_groups ORDER BY name`)
+	rows, err := p.db.QueryContext(ctx, `SELECT name, description, parameters_json, created_at, updated_at FROM parameter_groups ORDER BY name`)
 	if err != nil {
 		return nil, fmt.Errorf("list parameter groups: %w", err)
 	}

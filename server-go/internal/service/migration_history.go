@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"path/filepath"
 	"sort"
 	"time"
 
@@ -100,12 +102,20 @@ func mergeByID(preferred, other []domain.MigrationRecord) []domain.MigrationReco
 }
 
 // ImportLegacy moves the files an earlier release wrote into the table, once per record: a
-// record the table holds is left alone, so running it again changes nothing. A file that cannot
-// be read stops it before anything is written, naming the file; the import is never partial.
+// record the table holds is left alone, so running it again changes nothing. A file that holds no
+// record (the old writer created the file before writing it, so an empty one is likely) must not
+// keep provisioning from booting: it is logged as an error and moved to <root>/quarantine/migrations.
 func (h *MigrationHistory) ImportLegacy(ctx context.Context) (int, error) {
-	records, err := h.legacy.allRecords()
+	records, bad, err := h.legacy.allRecords()
 	if err != nil {
 		return 0, err
+	}
+	for _, file := range bad {
+		if err := h.legacy.quarantine(file); err != nil {
+			log.Printf("ERROR: legacy migration record %s/%s is unreadable and could not be moved aside: %v", file.project, file.name, err)
+			continue
+		}
+		log.Printf("ERROR: legacy migration record %s/%s is unreadable; moved to %s", file.project, file.name, filepath.Join(h.legacy.root, "quarantine", "migrations", file.project))
 	}
 	if len(records) == 0 {
 		return 0, nil

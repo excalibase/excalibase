@@ -26,8 +26,8 @@ func buildParameterGroupStore(sqlStore storage.PlatformStore) (storage.Parameter
 
 // buildMigrationHistory keeps tenant migration history in the platform database and imports the
 // files an earlier release wrote under STORAGE_PATH. Those files are read for one more release,
-// because during a rolling deploy the old pod keeps writing them. A file that cannot be read stops
-// boot: its migration would otherwise vanish from the history unseen.
+// because during a rolling deploy the old pod keeps writing them. A file that holds no record is
+// logged as an error and moved to STORAGE_PATH/quarantine/migrations; it never stops boot.
 func buildMigrationHistory(ctx context.Context, cfg config.AppConfig, sqlStore storage.PlatformStore) (*service.MigrationHistory, error) {
 	platform, ok := sqlStore.(*pgstore.Store)
 	if !ok {

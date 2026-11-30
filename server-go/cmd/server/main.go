@@ -226,7 +226,10 @@ func runServer(cfg config.AppConfig) {
 
 	fnHandler := buildFunctionHandler(cfg, vc, store, sqlStore, k8sClient, projectDB)
 
-	provSvc, lifecycleClaimer := buildProvisioningService(cfg, store, sqlStore, factory, k8sClient, vc, dockerClientRef, migrationHistory)
+	provSvc, lifecycleClaimer := buildProvisioningService(provisioningServiceArgs{
+		cfg: cfg, store: store, sqlStore: sqlStore, factory: factory, k8sClient: k8sClient, vc: vc,
+		dockerClientRef: dockerClientRef, migrationHistory: migrationHistory,
+	})
 	// Function invocation caches "is this project live" for a few seconds so
 	// it does not read the platform database per request; this tells it the
 	// moment a project is claimed for teardown.
@@ -1469,18 +1472,22 @@ func wireAuthOAuth(cfg config.AppConfig, sqlStore storage.PlatformStore, vc vaul
 	provHandler.SetAuthOAuth(deps)
 }
 
+type provisioningServiceArgs struct {
+	cfg              config.AppConfig
+	store            storage.InstanceStore
+	sqlStore         storage.PlatformStore
+	factory          *provisioner.Factory
+	k8sClient        k8s.KubeClient
+	vc               vaultclient.VaultClient
+	dockerClientRef  provisioner.DockerClient
+	migrationHistory *service.MigrationHistory
+}
+
 // buildProvisioningService wires the central provisioning service plus its
 // optional collaborators (backup defaults, credential verifier, etc).
-func buildProvisioningService(
-	cfg config.AppConfig,
-	store storage.InstanceStore,
-	sqlStore storage.PlatformStore,
-	factory *provisioner.Factory,
-	k8sClient k8s.KubeClient,
-	vc vaultclient.VaultClient,
-	dockerClientRef provisioner.DockerClient,
-	migrationHistory *service.MigrationHistory,
-) (*service.ProvisioningService, service.ProjectOperationClaimer) {
+func buildProvisioningService(a provisioningServiceArgs) (*service.ProvisioningService, service.ProjectOperationClaimer) {
+	cfg, store, sqlStore, factory := a.cfg, a.store, a.sqlStore, a.factory
+	k8sClient, vc, dockerClientRef, migrationHistory := a.k8sClient, a.vc, a.dockerClientRef, a.migrationHistory
 	var lifecycleClaimer service.ProjectOperationClaimer
 	provSvc := service.NewProvisioningService(store, factory, k8sClient)
 	provSvc.SetOrgGuard(newOrgGuard(store, sqlStore))

@@ -77,10 +77,12 @@ func (t *MigrationHistoryTable) ReplaceAll(ctx context.Context, projectID string
 	if _, err := tx.ExecContext(ctx, `DELETE FROM migration_history_records WHERE project_id = $1`, projectID); err != nil {
 		return err
 	}
-	for i := range records {
-		records[i].ProjectID = projectID
+	owned := make([]domain.MigrationRecord, len(records))
+	for i, record := range records {
+		record.ProjectID = projectID
+		owned[i] = record
 	}
-	if _, err := insertRecords(ctx, tx, records); err != nil {
+	if _, err := insertRecords(ctx, tx, owned); err != nil {
 		return err
 	}
 	return tx.Commit()

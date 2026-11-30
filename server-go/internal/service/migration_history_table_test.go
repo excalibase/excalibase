@@ -174,17 +174,46 @@ func TestImportLegacyDoesNotOverwriteARowTheTableAlreadyHolds(t *testing.T) {
 	}
 }
 
-// A corrupt file is data nobody can read back: say so at boot instead of dropping it.
-func TestImportLegacyFailsLoudlyOnACorruptFileAndImportsNothing(t *testing.T) {
+// A file nobody can read back must not stop provisioning from booting: the readable ones are
+// imported, the bad one is moved aside where an operator can look at it, and it is not imported twice.
+func TestImportLegacyImportsTheReadableFilesAndQuarantinesTheCorruptOnes(t *testing.T) {
 	history, table, root := newHistory(t)
 	writeLegacyRecord(t, root, "a", "good", `{"id":"good","status":"APPLIED"}`)
 	writeLegacyRecord(t, root, "b", "broken", `{not json`)
+	writeLegacyRecord(t, root, "b", "empty", ``)
 	n, err := history.ImportLegacy(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "broken") || n != 0 {
-		t.Fatalf("import = %d, %v; want an error naming the file", n, err)
+	if err != nil || n != 1 {
+		t.Fatalf("import = %d, %v; want 1 and no error", n, err)
 	}
-	if rows, _ := table.List(context.Background(), "a"); len(rows) != 0 {
-		t.Fatalf("a partial import left %+v", rows)
+	if rows, _ := table.List(context.Background(), "a"); len(rows) != 1 {
+		t.Fatalf("the good file was not imported: %+v", rows)
+	}
+	for _, name := range []string{"broken", "empty"} {
+		if _, err := os.Stat(filepath.Join(root, "projects", "b", "migrations", name+".json")); !os.IsNotExist(err) {
+			t.Errorf("%s is still in the history directory: %v", name, err)
+		}
+		if _, err := os.Stat(filepath.Join(root, "quarantine", "migrations", "b", name+".json")); err != nil {
+			t.Errorf("%s was not quarantined: %v", name, err)
+		}
+	}
+	if n, err := history.ImportLegacy(context.Background()); err != nil || n != 0 {
+		t.Fatalf("second run = %d, %v", n, err)
+	}
+}
+
+func TestImportLegacyKeepsBootingWhenAFileCannotBeMovedAside(t *testing.T) {
+	history, table, root := newHistory(t)
+	writeLegacyRecord(t, root, "a", "good", `{"id":"good"}`)
+	writeLegacyRecord(t, root, "a", "broken", `{not json`)
+	if err := os.WriteFile(filepath.Join(root, "quarantine"), []byte("a file, so no directory can be made"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	n, err := history.ImportLegacy(context.Background())
+	if err != nil || n != 1 {
+		t.Fatalf("import = %d, %v; want the good record and no error", n, err)
+	}
+	if rows, _ := table.List(context.Background(), "a"); len(rows) != 1 {
+		t.Fatalf("rows = %+v", rows)
 	}
 }
 
