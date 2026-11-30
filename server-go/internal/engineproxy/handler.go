@@ -245,7 +245,13 @@ func (h *Handler) authorizeContainer(r *http.Request, id, action string) error {
 	}
 	switch kind {
 	case routeExecCreate:
-		return h.checkBody(r, CheckExecCreate)
+		tenant := isTenantContainer(labels)
+		return h.checkBody(r, func(body []byte) error {
+			if err := CheckExecCreate(body); err != nil {
+				return err
+			}
+			return CheckExecCommand(body, tenant)
+		})
 	case routeRename:
 		names := r.URL.Query()["name"]
 		if len(names) != 1 {
