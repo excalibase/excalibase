@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { API_BASE } from './base';
 import { clearVisits } from '../utils/visitStorage';
+import { clearSqlEditorState } from '../utils/sqlEditorStorage';
 
 // The httpOnly `__Host-excali_session` cookie set on /api/auth/login is Studio's only
 // credential; no script can read it. withCredentials lets the browser send it
@@ -24,6 +25,7 @@ api.interceptors.response.use(
     if (error.response?.status === 401 && !fromFunction) {
       localStorage.removeItem('auth_user');
       clearVisits();
+      clearSqlEditorState();
       // /setup signs a sealed vault's admin in itself (EXC-579); /login would
       // bounce straight back there while the vault is sealed.
       const signsInItself = ['/login', '/setup', '/oauth/complete'].includes(globalThis.location.pathname);

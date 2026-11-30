@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { api } from '../api/client';
 import { clearVisits } from '../utils/visitStorage';
+import { clearSqlEditorState } from '../utils/sqlEditorStorage';
 
 export interface AuthUser {
   id: string;
@@ -60,6 +61,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   clearAuth: () => {
     localStorage.removeItem(USER_KEY);
     clearVisits();
+    clearSqlEditorState();
     set({ user: null, isAuthenticated: false });
   },
 
@@ -74,6 +76,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     }
     localStorage.removeItem(USER_KEY);
     clearVisits();
+    clearSqlEditorState();
     set({ user: null, isAuthenticated: false });
   },
 }));

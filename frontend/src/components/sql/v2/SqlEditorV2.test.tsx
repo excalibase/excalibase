@@ -2,22 +2,26 @@ import { describe, test, expect, beforeEach, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { SqlEditorV2 } from './SqlEditorV2';
 import { api } from '../../../api/client';
 import { editorText, typeIntoEditor } from '../../../test/codemirror';
+import { useAuthStore } from '../../../stores/auth-store';
+import { sqlTabsKey } from '../../../utils/sqlEditorStorage';
 
 vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 
 interface World {
   role?: string;
+  roleFails?: boolean;
   tables?: unknown;
   databaseType?: string;
 }
 
-function renderPage({ role = 'developer', tables, databaseType = 'POSTGRESQL' }: World = {}) {
+function renderPage({ role = 'developer', roleFails = false, tables, databaseType = 'POSTGRESQL' }: World = {}, path = '/project/p1/sql') {
   vi.mocked(api.get).mockImplementation((url: string) => {
-    if (url === '/provision/p1') return Promise.resolve({ data: { projectId: 'p1', orgId: 'o1', databaseType, status: 'ACTIVE' } } as never);
+    if (url.startsWith('/provision/')) return Promise.resolve({ data: { projectId: 'p1', orgId: 'o1', databaseType, status: 'ACTIVE' } } as never);
+    if (url === '/orgs' && roleFails) return Promise.reject(new Error('boom'));
     if (url === '/orgs') return Promise.resolve({ data: [{ id: 'o1', name: 'Acme', role }] } as never);
     if (url === '/schema/p1/tables') {
       if (tables === 'fail') return Promise.reject({ response: { status: 409, data: { error: 'the database is paused' } } });
@@ -28,9 +32,9 @@ function renderPage({ role = 'developer', tables, databaseType = 'POSTGRESQL' }:
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={['/project/p1/sql']}>
+      <MemoryRouter initialEntries={[path]}>
         <Routes>
-          <Route path="/project/:projectId/sql" element={<SqlEditorV2 />} />
+          <Route path="/project/:projectId/sql" element={<><Link to="/project/p2/sql">other project</Link><SqlEditorV2 /></>} />
         </Routes>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -43,6 +47,7 @@ describe('SqlEditorV2', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
+    useAuthStore.getState().setAuth({ id: 'u1', username: 'a', email: 'a@x.test', role: 'user' });
   });
 
   test('has a page heading and a labelled editor', async () => {
@@ -128,5 +133,54 @@ describe('SqlEditorV2', () => {
     expect(within(list).getByRole('tab', { selected: true })).toHaveTextContent('Query 2');
     await userEvent.click(screen.getByRole('button', { name: 'Close Query 2' }));
     expect(within(list).getAllByRole('tab')).toHaveLength(1);
+  });
+
+  test('a role that cannot be read says so instead of calling the person a Viewer, and Run stays off', async () => {
+    renderPage({ roleFails: true });
+    const note = await screen.findByTestId('sql-readonly');
+    expect(note).toHaveTextContent("couldn't load your role");
+    expect(note).not.toHaveTextContent('Viewer');
+    expect(run()).toBeDisabled();
+    expect(api.post).not.toHaveBeenCalled();
+  });
+
+  test('tabs are saved under the person and the project, and another project starts clean', async () => {
+    const first = renderPage({}, '/project/p1/sql');
+    await waitFor(() => expect(run()).toBeEnabled());
+    typeIntoEditor(first.container, 'SELECT mine');
+    await userEvent.click(screen.getByRole('button', { name: 'New query' }));
+    expect(localStorage.getItem(sqlTabsKey('u1', 'p1'))).toContain('SELECT mine');
+    expect(localStorage.getItem(sqlTabsKey('u1', 'p2'))).toBeNull();
+    first.unmount();
+    const second = renderPage({}, '/project/p2/sql');
+    await waitFor(() => expect(run()).toBeEnabled());
+    expect(editorText(second.container)).toBe('SELECT * FROM users;');
+    expect(localStorage.getItem(sqlTabsKey('u1', 'p2'))).toBeNull();
+  });
+
+  test("another person does not see the previous person's tabs", async () => {
+    localStorage.setItem(sqlTabsKey('u1', 'p1'), JSON.stringify([{ id: '1', title: 'Query 1', content: 'SELECT private', result: null }]));
+    useAuthStore.getState().setAuth({ id: 'u2', username: 'b', email: 'b@x.test', role: 'user' });
+    const { container } = renderPage();
+    await waitFor(() => expect(run()).toBeEnabled());
+    expect(editorText(container)).toBe('SELECT * FROM users;');
+  });
+
+  test('the page has its own test id', async () => {
+    renderPage();
+    expect(await screen.findByTestId('sql-editor-v2-page')).toBeInTheDocument();
+  });
+
+  test('moving to another project in place swaps the tabs, and never writes one project into the other', async () => {
+    const { container } = renderPage();
+    await waitFor(() => expect(run()).toBeEnabled());
+    typeIntoEditor(container, 'SELECT only_p1');
+    await userEvent.click(screen.getByRole('link', { name: 'other project' }));
+    await waitFor(() => expect(editorText(container)).toBe('SELECT * FROM users;'));
+    typeIntoEditor(container, 'SELECT only_p2');
+    await userEvent.click(screen.getByRole('button', { name: 'New query' }));
+    expect(localStorage.getItem(sqlTabsKey('u1', 'p2'))).toContain('only_p2');
+    expect(localStorage.getItem(sqlTabsKey('u1', 'p2'))).not.toContain('only_p1');
+    expect(localStorage.getItem(sqlTabsKey('u1', 'p1')) ?? '').not.toContain('only_p2');
   });
 });

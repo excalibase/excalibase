@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -92,5 +92,13 @@ describe('SchemaV2', () => {
   test('a columns failure is shown, not dropped', async () => {
     renderPage({ '/schema/p1/tables/users/columns': () => fail(403, 'no access') });
     expect(await screen.findByRole('alert')).toHaveTextContent('no access');
+  });
+
+  test('a table name is encoded in the columns path so it cannot redirect the request', async () => {
+    const nasty = 'a/../b?x#y';
+    renderPage({ '/schema/p1/tables': () => Promise.resolve({ data: [{ name: nasty, schema: 'public', type: 'table', comment: null }] }) });
+    await screen.findByRole('heading', { level: 1, name: 'Schema' });
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith(`/schema/p1/tables/${encodeURIComponent(nasty)}/columns`, expect.anything()));
+    expect(vi.mocked(api.get).mock.calls.some(([url]) => String(url).includes('../'))).toBe(false);
   });
 });

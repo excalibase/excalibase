@@ -1,6 +1,6 @@
 import { describe, test, expect } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { ResultPanel } from './SqlEditorPage';
+import { ResultPanel } from './ResultPanel';
 
 const columns = [{ name: 'g', dataType: 'INT4' }];
 

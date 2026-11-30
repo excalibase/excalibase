@@ -14,37 +14,55 @@ import { sqlDialectFor } from '../../../utils/engineSql';
 import { serverErrorMessage } from '../../../utils/serverError';
 import { cn } from '../../../utils/cn';
 import type { QueryResult } from '../../../types/schema';
-import { ResultPanel } from '../../../pages/SqlEditorPage';
+import { useAuthStore } from '../../../stores/auth-store';
+import { ResultPanel } from '../ResultPanel';
 import { SqlEngineNote } from '../SqlEngineNote';
 import { SqlSidebar } from './SqlSidebar';
-import { loadHistory, loadTabs, MAX_HISTORY, saveHistory, saveTabs, selectAllFrom, type SqlTab } from './sqlStorage';
+import { loadHistory, loadTabs, MAX_HISTORY, saveHistory, saveTabs, selectAllFrom, type SqlScope, type SqlTab } from './sqlStorage';
 
 const EDITOR_THEME = EditorView.theme({
   '&': { height: '220px', fontSize: '14px' },
   '.cm-scroller': { overflow: 'auto' },
 });
 
-function readOnlyReason(isLoading: boolean, canDevelop: boolean): string | null {
+interface RoleState {
+  readonly isLoading: boolean;
+  readonly failed: boolean;
+  readonly canDevelop: boolean;
+  readonly role: string | null;
+}
+
+// Why Run is off, or null when it is on (or the role is still loading). A role that could not be read turns it off too.
+function readOnlyReason({ isLoading, failed, canDevelop, role }: RoleState): string | null {
   if (isLoading || canDevelop) return null;
-  return 'You are a Viewer on this project. Running SQL needs the Developer role or above.';
+  if (failed) return "We couldn't load your role on this project, so running SQL is turned off. Reload the page to try again.";
+  if (role === 'viewer') return 'You are a Viewer on this project. Running SQL needs the Developer role or above.';
+  return 'Your role on this project does not allow running SQL. It needs the Developer role or above.';
 }
 
 // The project's SQL editor: tables and history beside a tabbed editor, with the result under it.
 export function SqlEditorV2() {
   const { projectId = '' } = useParams<{ projectId: string }>();
-  const [tabs, setTabs] = useState<SqlTab[]>(loadTabs);
+  const userId = useAuthStore((state) => state.user?.id ?? 'anonymous');
+  // Another person or project starts from its own tabs and history, not from the ones on screen.
+  return <SqlWorkbench key={`${userId}/${projectId}`} projectId={projectId} scope={{ userId, projectId }} />;
+}
+
+function SqlWorkbench({ projectId, scope }: { readonly projectId: string; readonly scope: SqlScope }) {
+  const [tabs, setTabs] = useState<SqlTab[]>(() => loadTabs(scope));
   const [activeTabId, setActiveTabId] = useState(() => tabs[0]?.id ?? '1');
-  const [history, setHistory] = useState<string[]>(loadHistory);
+  const [history, setHistory] = useState<string[]>(() => loadHistory(scope));
   const editorHost = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const execute = useExecuteQuery(projectId);
   const tables = useTables(projectId);
   const { data: project } = useInstance(projectId);
-  const { canDevelop, isLoading: roleLoading } = useProjectRole(projectId);
+  const role = useProjectRole(projectId);
+  const { canDevelop } = role;
   const mysql = isMySQLProject(project);
   const dialect = sqlDialectFor(project);
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
-  const blocked = readOnlyReason(roleLoading, canDevelop);
+  const blocked = readOnlyReason(role);
   const canRun = canDevelop && !execute.isPending;
 
   const schemaMap = useMemo(() => Object.fromEntries((tables.data ?? []).map((table) => [table.name, [] as string[]])), [tables.data]);
@@ -52,10 +70,10 @@ export function SqlEditorV2() {
   const updateTabs = useCallback((change: (previous: SqlTab[]) => SqlTab[]) => {
     setTabs((previous) => {
       const next = change(previous);
-      saveTabs(next);
+      saveTabs(scope, next);
       return next;
     });
-  }, []);
+  }, [scope]);
 
   const showResult = useCallback((result: QueryResult) => {
     updateTabs((previous) => previous.map((tab) => (tab.id === activeTabId ? { ...tab, result, content: view.current?.state.doc.toString() ?? tab.content } : tab)));
@@ -73,7 +91,7 @@ export function SqlEditorV2() {
     }
     setHistory((previous) => {
       const next = [text, ...previous.filter((query) => query !== text)].slice(0, MAX_HISTORY);
-      saveHistory(next);
+      saveHistory(scope, next);
       return next;
     });
     execute.mutate(text, {
@@ -131,11 +149,11 @@ export function SqlEditorV2() {
 
   const clearHistory = () => {
     setHistory([]);
-    saveHistory([]);
+    saveHistory(scope, []);
   };
 
   return (
-    <div className="space-y-4" data-testid="sql-editor-page">
+    <div className="space-y-4" data-testid="sql-editor-v2-page">
       <header className="flex flex-wrap items-end justify-between gap-2">
         <div>
           <h1 className="text-xl font-semibold text-text-primary">SQL editor</h1>

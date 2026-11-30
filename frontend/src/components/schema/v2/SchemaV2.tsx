@@ -28,7 +28,7 @@ export function SchemaV2() {
   const columnQueries = useQueries({
     queries: (tables.data ?? []).map((table) => ({
       queryKey: ['schema-columns', projectId, table.name, 'public'],
-      queryFn: async () => (await api.get<ColumnInfo[]>(`/schema/${projectId}/tables/${table.name}/columns`, { params: { schema: 'public' } })).data,
+      queryFn: async () => (await api.get<ColumnInfo[]>(`/schema/${projectId}/tables/${encodeURIComponent(table.name)}/columns`, { params: { schema: 'public' } })).data,
     })),
   });
 

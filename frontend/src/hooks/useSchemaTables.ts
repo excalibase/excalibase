@@ -24,7 +24,7 @@ export function useColumns(projectId: string, tableName: string, schema = 'publi
   return useQuery({
     queryKey: ['schema-columns', projectId, tableName, schema],
     queryFn: async () => {
-      const res = await api.get<ColumnInfo[]>(`/schema/${projectId}/tables/${tableName}/columns`, { params: { schema } });
+      const res = await api.get<ColumnInfo[]>(`/schema/${projectId}/tables/${encodeURIComponent(tableName)}/columns`, { params: { schema } });
       return res.data;
     },
     enabled: !!projectId && !!tableName,
@@ -60,7 +60,7 @@ export function useUpdateTable(projectId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ tableName, ...body }: { tableName: string; newName?: string; rlsEnabled?: boolean; comment?: string }) => {
-      await api.patch(`/schema/${projectId}/tables/${tableName}`, body);
+      await api.patch(`/schema/${projectId}/tables/${encodeURIComponent(tableName)}`, body);
     },
     onSuccess: () => {
       toast.success('Table updated');
@@ -74,7 +74,7 @@ export function useDropTable(projectId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ tableName, cascade }: { tableName: string; cascade?: boolean }) => {
-      await api.delete(`/schema/${projectId}/tables/${tableName}`, { params: { cascade } });
+      await api.delete(`/schema/${projectId}/tables/${encodeURIComponent(tableName)}`, { params: { cascade } });
     },
     onSuccess: () => {
       toast.success('Table dropped');
@@ -90,7 +90,7 @@ export function useAddColumn(projectId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ tableName, ...body }: { tableName: string; name: string; type: string; nullable?: boolean; unique?: boolean; default?: string }) => {
-      await api.post(`/schema/${projectId}/tables/${tableName}/columns`, body);
+      await api.post(`/schema/${projectId}/tables/${encodeURIComponent(tableName)}/columns`, body);
     },
     onSuccess: () => {
       toast.success('Column added');
@@ -105,7 +105,7 @@ export function useAlterColumn(projectId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ tableName, columnName, ...body }: { tableName: string; columnName: string; newName?: string; type?: string; nullable?: boolean; default?: string; dropDefault?: boolean }) => {
-      await api.patch(`/schema/${projectId}/tables/${tableName}/columns/${columnName}`, body);
+      await api.patch(`/schema/${projectId}/tables/${encodeURIComponent(tableName)}/columns/${encodeURIComponent(columnName)}`, body);
     },
     onSuccess: () => {
       toast.success('Column updated');
@@ -119,7 +119,7 @@ export function useDropColumn(projectId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async ({ tableName, columnName }: { tableName: string; columnName: string }) => {
-      await api.delete(`/schema/${projectId}/tables/${tableName}/columns/${columnName}`);
+      await api.delete(`/schema/${projectId}/tables/${encodeURIComponent(tableName)}/columns/${encodeURIComponent(columnName)}`);
     },
     onSuccess: () => {
       toast.success('Column dropped');

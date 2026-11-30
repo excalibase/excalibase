@@ -1,8 +1,6 @@
 import type { QueryResult } from '../../../types/schema';
+import { sqlHistoryKey, sqlTabsKey } from '../../../utils/sqlEditorStorage';
 
-// The same keys the v1 editor uses, so a person's tabs and history survive the switch.
-const TABS_KEY = 'sql_editor_tabs';
-const HISTORY_KEY = 'sql_editor_history';
 export const MAX_HISTORY = 20;
 
 export interface SqlTab {
@@ -14,35 +12,41 @@ export interface SqlTab {
 
 const firstTab = (): SqlTab[] => [{ id: '1', title: 'Query 1', content: 'SELECT * FROM users;', result: null }];
 
-export function loadTabs(): SqlTab[] {
+// One person's tabs and history in one project.
+export interface SqlScope {
+  readonly userId: string;
+  readonly projectId: string;
+}
+
+export function loadTabs(scope: SqlScope): SqlTab[] {
   try {
-    const saved = JSON.parse(localStorage.getItem(TABS_KEY) || '[]');
+    const saved = JSON.parse(localStorage.getItem(sqlTabsKey(scope.userId, scope.projectId)) || '[]');
     return Array.isArray(saved) && saved.length > 0 ? saved : firstTab();
   } catch {
     return firstTab();
   }
 }
 
-export function saveTabs(tabs: readonly SqlTab[]): void {
+export function saveTabs(scope: SqlScope, tabs: readonly SqlTab[]): void {
   try {
-    localStorage.setItem(TABS_KEY, JSON.stringify(tabs.map((tab) => ({ ...tab, result: null }))));
+    localStorage.setItem(sqlTabsKey(scope.userId, scope.projectId), JSON.stringify(tabs.map((tab) => ({ ...tab, result: null }))));
   } catch {
     // Storage is a convenience: a full or blocked store must not stop a query.
   }
 }
 
-export function loadHistory(): string[] {
+export function loadHistory(scope: SqlScope): string[] {
   try {
-    const saved = JSON.parse(localStorage.getItem(HISTORY_KEY) || '[]');
+    const saved = JSON.parse(localStorage.getItem(sqlHistoryKey(scope.userId, scope.projectId)) || '[]');
     return Array.isArray(saved) ? saved : [];
   } catch {
     return [];
   }
 }
 
-export function saveHistory(history: readonly string[]): void {
+export function saveHistory(scope: SqlScope, history: readonly string[]): void {
   try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(0, MAX_HISTORY)));
+    localStorage.setItem(sqlHistoryKey(scope.userId, scope.projectId), JSON.stringify(history.slice(0, MAX_HISTORY)));
   } catch {
     // See saveTabs.
   }
