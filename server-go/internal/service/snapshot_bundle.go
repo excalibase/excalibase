@@ -7,65 +7,58 @@ import (
 	"io"
 	"os"
 	"path"
-	"path/filepath"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 // A DocumentDB project's export is one tar (EXC-531): the project database's
 // dump at the top, and the documents under mongo/ in mongodump's directory
 // layout, so `tar x` then `mongorestore --dir mongo` imports them back.
+//
+// A tar header needs each file's size first, so the database dump and each
+// collection pass through a temp file private to the request, removed before
+// the export returns. The tar itself streams straight to the client.
 
 const (
 	bundleExtension = ".tar"
 	bundleMongoDir  = "mongo"
 )
 
-// writeDocumentBundle writes the tar to filePath and returns its size.
-func (s *SnapshotService) writeDocumentBundle(ctx context.Context, projectID, filePath, dumpName string, dump []byte) (int64, error) {
-	file, err := os.OpenFile(filePath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
-	if err != nil {
-		return 0, err
-	}
-	archive := tar.NewWriter(file)
-	err = writeTarEntry(archive, dumpName, int64(len(dump)), func(w io.Writer) error {
-		_, err := w.Write(dump)
-		return err
+// writeDocumentBundle streams the tar into w.
+func (s *SnapshotService) writeDocumentBundle(ctx context.Context, inst *domain.DatabaseInstance, command []string, dumpName string, w io.Writer) error {
+	archive := tar.NewWriter(w)
+	sink := &tarSink{archive: archive}
+	err := sink.add(dumpName, func(out io.Writer) error {
+		return s.streamDump(ctx, inst, command, out)
 	})
 	if err == nil {
-		err = s.documents.DumpDocuments(ctx, projectID, &tarSink{archive: archive, scratch: filepath.Dir(filePath)})
+		err = s.documents.DumpDocuments(ctx, inst.ProjectID, sink)
 	}
 	if closeErr := archive.Close(); err == nil {
 		err = closeErr
 	}
-	if closeErr := file.Close(); err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return 0, err
-	}
-	stat, err := os.Stat(filePath)
-	if err != nil {
-		return 0, err
-	}
-	return stat.Size(), nil
+	return err
 }
 
-// tarSink adds each dumped file under mongo/. A tar header needs the size
-// first, so a file is written to a scratch file and then copied in.
-type tarSink struct {
-	archive *tar.Writer
-	scratch string
-}
+// tarSink adds each dumped file under mongo/.
+type tarSink struct{ archive *tar.Writer }
 
 func (t *tarSink) WriteFile(name string, write func(io.Writer) error) error {
-	scratch, err := os.CreateTemp(t.scratch, ".dump-*")
+	return t.add(path.Join(bundleMongoDir, name), write)
+}
+
+// add spools write's output to a request-private temp file, then copies it
+// into the tar under entry.
+func (t *tarSink) add(entry string, write func(io.Writer) error) error {
+	scratch, err := os.CreateTemp("", ".snapshot-*")
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.Remove(scratch.Name()) }()
 	defer func() { _ = scratch.Close() }()
 	if err := write(scratch); err != nil {
-		return fmt.Errorf("dump %s: %w", name, err)
+		return fmt.Errorf("dump %s: %w", entry, err)
 	}
 	size, err := scratch.Seek(0, io.SeekCurrent)
 	if err != nil {
@@ -74,7 +67,7 @@ func (t *tarSink) WriteFile(name string, write func(io.Writer) error) error {
 	if _, err := scratch.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	return writeTarEntry(t.archive, path.Join(bundleMongoDir, name), size, func(w io.Writer) error {
+	return writeTarEntry(t.archive, entry, size, func(w io.Writer) error {
 		_, err := io.Copy(w, scratch)
 		return err
 	})

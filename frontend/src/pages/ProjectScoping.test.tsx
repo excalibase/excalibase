@@ -29,7 +29,7 @@ function answer(url: string): unknown {
   }
   if (url.includes('/metrics/history')) return historyAnswer;
   if (url.endsWith('/backup/list')) return { backups: [], backupEnabled: true, schedule: '', retentionDays: 0 };
-  if (/\/(snapshot|migrations|top-queries|wait-events)/.test(url) || url.startsWith('/alerts')) return [];
+  if (/\/(migrations|top-queries|wait-events)/.test(url) || url.startsWith('/alerts')) return [];
   return {};
 }
 
@@ -93,9 +93,11 @@ describe('project pages act on the project in the URL', () => {
     await expectOnlyUrlProject(new RegExp(`^POST /provision/${URL_PROJECT}/backup/restore$`));
   });
 
-  test('Snapshots reads the URL project', async () => {
+  test('Snapshots exports the URL project', async () => {
     renderAt('operations/snapshots', <SnapshotsPage />);
-    await expectOnlyUrlProject(new RegExp(`^GET /provision/${URL_PROJECT}/snapshot$`));
+    const link = await screen.findByRole('link', { name: /Download snapshot/i });
+    expect(link.getAttribute('href')).toContain(`/provision/${URL_PROJECT}/snapshot/export`);
+    expect(link.getAttribute('href')).not.toContain(OTHER_PROJECT);
   });
 
   test('Migrations reads the URL project', async () => {

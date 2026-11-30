@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"io"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -67,6 +68,10 @@ type KubeClient interface {
 	// input carrying a secret — a password in a SQL statement, for one — must
 	// travel through stdin instead of argv.
 	ExecInPodStdin(ctx context.Context, namespace, pod, container string, cmd []string, stdin string) (string, error)
+	// StreamExecInPod runs a command inside a pod and streams its stdout
+	// into stdout as it is produced, so a large output never sits in memory.
+	// stdin is attached only when not nil.
+	StreamExecInPod(ctx context.Context, namespace, pod, container string, cmd []string, stdin io.Reader, stdout io.Writer) error
 	GetPodMetrics(ctx context.Context, namespace string) ([]PodResourceMetrics, error)
 	ListNamespaces(ctx context.Context, prefix string) ([]string, error)
 	ListCRDs(ctx context.Context, gvr schema.GroupVersionResource, namespace string) ([]*unstructured.Unstructured, error)

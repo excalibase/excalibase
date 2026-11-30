@@ -41,7 +41,7 @@ func deadlineFor(t *testing.T, method, target string, headers map[string]string)
 func TestRequestDeadline_LongRoutesAreExemptByMethodAndPattern(t *testing.T) {
 	for _, tc := range []struct{ method, path string }{
 		{"POST", "/api/provision/p1/snapshot/export"},
-		{"GET", "/api/provision/p1/snapshot/s1/download"},
+		{"GET", "/api/provision/p1/snapshot/export"},
 		{"POST", "/api/provision/p1/backup/restore"},
 		{"POST", "/api/provision/p1/upgrade"},
 		{"POST", "/api/provision/p1/major-upgrade/"},
@@ -67,13 +67,13 @@ func TestRequestDeadline_OrdinaryRoutesStayBoundedWhateverTheClientSends(t *test
 		headers      map[string]string
 	}{
 		{"GET", "/api/provision/p1/backup/list", nil},
-		{"GET", "/api/provision/p1/snapshot/", nil},
+		{"GET", "/api/provision/p1/snapshot/s1/download", nil},
 		{"GET", "/api/projects", nil},
 		{"GET", "/api/provision/p1/backup/list?wait=true", nil},
 		{"GET", "/api/projects?follow=true", nil},
 		{"GET", "/api/projects", map[string]string{"Upgrade": "websocket"}},
 		{"GET", "/api/projects", map[string]string{"Accept": "text/event-stream"}},
-		{"GET", "/api/provision/p1/snapshot/export", nil}, // right path, wrong method
+		{"DELETE", "/api/provision/p1/snapshot/export", nil}, // right path, wrong method
 		{"GET", "/api/provision/p1/x/logs", nil},
 		{"GET", "/api/schema/p1/import", nil},
 		{"GET", "/api/schema/p1/tables", nil},

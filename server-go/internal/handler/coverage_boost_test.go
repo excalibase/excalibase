@@ -60,7 +60,7 @@ func fullRouterWithOpsRoutes(t *testing.T) (chi.Router, *storage.FileSystemStore
 	backupSvc.SetBackupCredentials(testBackupCredentials(t))
 	perfSvc := service.NewPerformanceService(store, mock)
 	auditSvc := service.NewAuditService(store, mock, provSvc)
-	snapshotSvc := service.NewSnapshotService(store, mock, dir)
+	snapshotSvc := service.NewSnapshotService(store, mock)
 	migrationSvc := service.NewMigrationService(store, newFakeVault(), testMigrationHistory(dir))
 	alertSvc := service.NewAlertingService(dir)
 	setupSvc := service.NewOperatorSetupService(mock)

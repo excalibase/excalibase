@@ -35,7 +35,7 @@ func TestDocumentBrowserNeedsKubernetesOrAnEngineAndAVault(t *testing.T) {
 // same gateway login as the browser, wherever the browser is mounted.
 func TestSnapshotsExportDocumentsWhereverTheBrowserCanReachThem(t *testing.T) {
 	instances := fakestore.NewInstances()
-	if buildSnapshotService(instances, nil, t.TempDir(), nil).ExportsDocuments() {
+	if buildSnapshotService(instances, nil, nil).ExportsDocuments() {
 		t.Error("documents exported without a gateway connector")
 	}
 	v, err := vault.NewWithStore(vault.NewMemoryStore())
@@ -43,7 +43,7 @@ func TestSnapshotsExportDocumentsWhereverTheBrowserCanReachThem(t *testing.T) {
 		t.Fatalf("vault: %v", err)
 	}
 	connector := buildDocumentConnector(k8s.NewMockClient(), nil, v, instances)
-	if !buildSnapshotService(instances, k8s.NewMockClient(), t.TempDir(), connector).ExportsDocuments() {
+	if !buildSnapshotService(instances, k8s.NewMockClient(), connector).ExportsDocuments() {
 		t.Error("documents not exported with a gateway connector")
 	}
 }

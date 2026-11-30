@@ -39,7 +39,7 @@ func route(pattern string, methods ...string) longRoute {
 const seg = `[^/]+`
 
 // longRoutes are the routes that stream or wait synchronously on long work:
-// log follows, deploys, backups and restores, snapshot export and download,
+// log follows, deploys, backups and restores, snapshot export,
 // table import, upgrades, project create, pause, resume and delete, and the prefixes that
 // proxy or stream (MCP, object storage, functions).
 var longRoutes = []longRoute{
@@ -62,8 +62,7 @@ var longRoutes = []longRoute{
 	route(`/api/provision/`+seg+`/major-upgrade/?`, http.MethodPost),
 	route(`/api/provision/`+seg+`/backup/(trigger|restore|copy)`, http.MethodPost),
 	route(`/api/provision/`+seg+`/backups/purge`, http.MethodPost),
-	route(`/api/provision/`+seg+`/snapshot/export`, http.MethodPost),
-	route(`/api/provision/`+seg+`/snapshot/`+seg+`/download`, http.MethodGet),
+	route(`/api/provision/`+seg+`/snapshot/export`, http.MethodGet, http.MethodPost),
 	route(`/mcp(/.*)?`),
 	route(`/storage/v1/.*`),
 	route(`/internal/storage/.*`),

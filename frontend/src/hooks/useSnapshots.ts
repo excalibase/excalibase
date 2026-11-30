@@ -1,58 +1,22 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api } from '../api/client';
+import { API_BASE } from '../api/base';
 
-// A snapshot as the server lists it. A DocumentDB project's snapshot is a tar
-// holding the database dump and every collection in mongodump's layout.
-export interface SnapshotInfo {
-  id: string;
-  projectId: string;
-  size: number;
-  format: string;
-  schemaOnly: boolean;
-  dataOnly: boolean;
-  documents: boolean;
-  createdAt: string;
-}
-
-export interface SnapshotExportRequest {
+export interface SnapshotExportOptions {
   format?: 'custom' | 'plain';
   schemaOnly?: boolean;
   dataOnly?: boolean;
   tables?: string[];
+  excludeTables?: string[];
 }
 
-export const useSnapshots = (projectId: string) => {
-  return useQuery({
-    queryKey: ['snapshots', projectId],
-    queryFn: async () => {
-      const response = await api.get<SnapshotInfo[]>(`/provision/${projectId}/snapshot`);
-      return response.data;
-    },
-    enabled: !!projectId,
-  });
-};
-
-export const useExportSnapshot = (projectId: string) => {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (request: SnapshotExportRequest = {}) => {
-      const response = await api.post<SnapshotInfo>(`/provision/${projectId}/snapshot/export`, request);
-      return response.data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['snapshots', projectId] });
-    },
-  });
-};
-
-export const useDeleteSnapshot = (projectId: string) => {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (snapshotId: string) => {
-      await api.delete(`/provision/${projectId}/snapshot/${snapshotId}`);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['snapshots', projectId] });
-    },
-  });
-};
+// A snapshot is streamed from the server as it is dumped and kept nowhere, so
+// there is no list to load: the export is a plain link the browser downloads.
+export function snapshotExportUrl(projectId: string, options: SnapshotExportOptions = {}): string {
+  const query = new URLSearchParams();
+  if (options.format) query.set('format', options.format);
+  if (options.schemaOnly) query.set('schemaOnly', 'true');
+  if (options.dataOnly) query.set('dataOnly', 'true');
+  options.tables?.forEach((table) => query.append('tables', table));
+  options.excludeTables?.forEach((table) => query.append('excludeTables', table));
+  const suffix = query.toString();
+  return `${API_BASE}/provision/${projectId}/snapshot/export${suffix ? `?${suffix}` : ''}`;
+}

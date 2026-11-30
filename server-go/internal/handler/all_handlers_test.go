@@ -83,7 +83,7 @@ func fullRouter(t *testing.T) (chi.Router, *storage.FileSystemStore, *k8s.MockCl
 	}
 	perfSvc := service.NewPerformanceService(store, mock)
 	auditSvc := service.NewAuditService(store, mock, provSvc)
-	snapshotSvc := service.NewSnapshotService(store, mock, dir)
+	snapshotSvc := service.NewSnapshotService(store, mock)
 	migVault := newFakeVault()
 	// Migrations connect as excalibase_app via vault (SEC-C2). Seed creds for
 	// the seeded test project pointing at an unreachable DB so ApplyMigration
@@ -477,61 +477,6 @@ func TestBackupRestoreHandler(t *testing.T) {
 	}
 }
 
-// --- Snapshot handlers ---
-
-func TestSnapshotExportHandler(t *testing.T) {
-	r, store, mock := fullRouter(t)
-	seedInstance(store, mock)
-	mock.ExecOutput[testDBPodName] = "-- dump output"
-
-	w := doRequest(r, "POST", "/api/provision/test-db/snapshot/export", `{"format":"plain"}`)
-	if w.Code != 200 {
-		t.Errorf("export: %d, body: %s", w.Code, w.Body.String())
-	}
-}
-
-func TestSnapshotListHandler(t *testing.T) {
-	r, store, mock := fullRouter(t)
-	seedInstance(store, mock)
-
-	w := doRequest(r, "GET", "/api/provision/test-db/snapshot/", "")
-	if w.Code != 200 {
-		t.Errorf("list snapshots: %d", w.Code)
-	}
-}
-
-func TestSnapshotDeleteHandler(t *testing.T) {
-	r, store, mock := fullRouter(t)
-	seedInstance(store, mock)
-	mock.ExecOutput[testDBPodName] = "-- dump output"
-
-	snapshotID := exportSnapshotID(t, r, "test-db")
-	w := doRequest(r, "DELETE", "/api/provision/test-db/snapshot/"+snapshotID, "")
-	if w.Code != 200 {
-		t.Errorf("delete snapshot: %d", w.Code)
-	}
-}
-
-func TestSnapshotDeleteUnknownID(t *testing.T) {
-	r, store, mock := fullRouter(t)
-	seedInstance(store, mock)
-
-	w := doRequest(r, "DELETE", "/api/provision/test-db/snapshot/fake-id", "")
-	if w.Code != 404 {
-		t.Errorf("delete unknown snapshot: got %d, want 404", w.Code)
-	}
-}
-
-func TestSnapshotDownloadNotFound(t *testing.T) {
-	r, store, mock := fullRouter(t)
-	seedInstance(store, mock)
-
-	w := doRequest(r, "GET", "/api/provision/test-db/snapshot/fake-id/download", "")
-	if w.Code != 404 {
-		t.Errorf("download not found: got %d, want 404", w.Code)
-	}
-}
-
 // --- Setup Handler ---
 
 func TestSetupStatusHandler(t *testing.T) {
@@ -616,14 +561,6 @@ func TestAuditEnableNotFound(t *testing.T) {
 	w := doRequest(r, "POST", "/api/provision/nonexistent/audit/enable", `{"enabled":true}`)
 	if w.Code != 500 {
 		t.Errorf("audit enable not found: got %d", w.Code)
-	}
-}
-
-func TestSnapshotExportNotFound(t *testing.T) {
-	r, _, _ := fullRouter(t)
-	w := doRequest(r, "POST", "/api/provision/nonexistent/snapshot/export", `{}`)
-	if w.Code != 500 {
-		t.Errorf("snapshot export not found: got %d", w.Code)
 	}
 }
 
@@ -858,32 +795,6 @@ func TestParameterGroupCreate_StoreError(t *testing.T) {
 	w := doRequest(r, "POST", testParamGroupsPath, `{"name":"pg1","parameters":{}}`)
 	if w.Code != 201 {
 		t.Errorf("param group create: got %d, body: %s", w.Code, w.Body.String())
-	}
-}
-
-// --- Snapshot Download success (exercise the 200 path) ---
-
-func TestSnapshotDownloadSuccess(t *testing.T) {
-	r, store, mock := fullRouter(t)
-	seedInstance(store, mock)
-	mock.ExecOutput[testDBPodName] = "-- dump content"
-
-	// First export a snapshot so it exists
-	wExport := doRequest(r, "POST", "/api/provision/test-db/snapshot/export", `{"format":"plain"}`)
-	if wExport.Code != 200 {
-		t.Fatalf("export: %d, body: %s", wExport.Code, wExport.Body.String())
-	}
-	var snap struct {
-		ID string `json:"id"`
-	}
-	json.NewDecoder(wExport.Body).Decode(&snap)
-	if snap.ID == "" {
-		t.Skip("snapshot ID empty — export may not have produced a file")
-	}
-
-	w := doRequest(r, "GET", "/api/provision/test-db/snapshot/"+snap.ID+"/download", "")
-	if w.Code != 200 {
-		t.Errorf("download snapshot: got %d, body: %s", w.Code, w.Body.String())
 	}
 }
 

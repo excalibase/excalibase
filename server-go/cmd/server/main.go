@@ -1870,7 +1870,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	perfSvc := service.NewPerformanceService(store, k8sClient)
 	auditSvc := service.NewAuditService(store, k8sClient, provSvc)
 	// Snapshot exports stay Kubernetes-only: no engine for the connector.
-	snapshotSvc := buildSnapshotService(store, k8sClient, cfg.StoragePath, buildDocumentConnector(k8sClient, nil, vc, store))
+	snapshotSvc := buildSnapshotService(store, k8sClient, buildDocumentConnector(k8sClient, nil, vc, store))
 	migrationSvc := service.NewMigrationService(store, vc, a.migrationHistory)
 	alertSvc := service.NewAlertingService(cfg.StoragePath)
 	provSvc.SetSchemaAlerts(alertSvc)
@@ -3422,9 +3422,9 @@ func buildDocumentConnector(k8sClient k8s.KubeClient, docker provisioner.DockerC
 
 // buildSnapshotService exports through the gateway connector when there is
 // one; without it a DocumentDB project's export is refused (EXC-531).
-func buildSnapshotService(store storage.InstanceStore, k8sClient k8s.KubeClient, storagePath string,
+func buildSnapshotService(store storage.InstanceStore, k8sClient k8s.KubeClient,
 	connector *docbrowser.GatewayConnector) *service.SnapshotService {
-	snapshots := service.NewSnapshotService(store, k8sClient, storagePath)
+	snapshots := service.NewSnapshotService(store, k8sClient)
 	if connector != nil {
 		snapshots.SetDocumentDumper(connector)
 	}

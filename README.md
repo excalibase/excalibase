@@ -266,7 +266,7 @@ PATs expire: a request with an expired token gets `401 {"error":"token expired",
 | POST | `/internal/log-forwarder/pull`, `/ack` | `X-Excalibase-Forwarder-Token` | The log-forwarder pod (`excalibase-log-forwarder`, `LOG_FORWARDER_TOKEN`) takes due batches and reports each outcome |
 | GET | `/api/provision/{id}/audit` | Yes | Per-project audit log |
 | POST | `/api/provision/{id}/migrations` | Yes | Apply SQL migration |
-| POST | `/api/provision/{id}/snapshot/export` | Yes | pg_dump export (never the `auth` schema) |
+| GET, POST | `/api/provision/{id}/snapshot/export` | Yes | pg_dump streamed to the caller as a file, nothing stored (never the `auth` schema); GET takes the choices as query parameters |
 | GET | `/api/projects/{id}/info` | Yes | Combined project + org metadata (for auth-service JWT mint); carries `corsAllowedOrigins` (which excalibase-graphql reads to answer CORS per project), `requireEmailVerification` and `siteUrl` |
 | GET | `/api/projects/{id}/cors` | Yes | Browser-origin allowlist for the project's data plane (Developer+). `{"allowedOrigins": [...], "allowWildcard": bool}` |
 | PUT | `/api/projects/{id}/cors` | Yes | Replace the allowlist (Developer+). Absolute origins only (`scheme://host[:port]`, max 32); `"*"` needs `"allowWildcard": true` and must be the only entry. Empty = no CORS headers (browser apps blocked). See `docs/project-cors.md` |
