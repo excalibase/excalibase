@@ -49,7 +49,10 @@ func (h *SSEHandler) StreamMetrics(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// RegisterPrometheusHandler mounts /metrics for Prometheus scraping.
+// RegisterPrometheusHandler mounts /metrics for Prometheus scraping. It answers
+// GET and HEAD only; the caller decides which listener may reach it.
 func RegisterPrometheusHandler(r chi.Router) {
-	r.Handle("/metrics", promhttp.Handler())
+	scrape := promhttp.Handler()
+	r.Get("/metrics", scrape.ServeHTTP)
+	r.Head("/metrics", scrape.ServeHTTP)
 }

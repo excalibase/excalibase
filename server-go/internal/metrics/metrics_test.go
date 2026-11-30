@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -68,5 +69,44 @@ func TestObserveProvisionSuccessDoesNotCountError(t *testing.T) {
 	ObserveProvision(time.Now(), nil)
 	if after := testutil.ToFloat64(provisionErrors); after != before {
 		t.Errorf("success path bumped error counter: got %v, want %v", after, before)
+	}
+}
+
+func TestMiddlewareBoundsSeriesForClientControlledInput(t *testing.T) {
+	r := chi.NewRouter()
+	r.Use(Middleware)
+	r.Get("/known/{id}", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+
+	httpRequests.Reset()
+	for i := 0; i < 500; i++ {
+		method := "ZZQ" + strconv.Itoa(i)
+		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(method, "/nope/"+strconv.Itoa(i), nil))
+		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/known/"+strconv.Itoa(i), nil))
+	}
+
+	if got := testutil.CollectAndCount(httpRequests); got > 4 {
+		t.Fatalf("series grew with client input: got %d, want at most 4", got)
+	}
+	body := scrape(t)
+	for _, leaked := range []string{"ZZQ", "/nope/", "/known/1\""} {
+		if strings.Contains(body, leaked) {
+			t.Errorf("client-controlled value %q leaked into labels", leaked)
+		}
+	}
+	if !strings.Contains(body, `method="OTHER"`) || !strings.Contains(body, `route="/known/{id}"`) {
+		t.Errorf("expected OTHER method and route pattern labels:\n%s", body)
+	}
+}
+
+func TestMethodLabelKeepsStandardMethods(t *testing.T) {
+	for _, method := range []string{"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"} {
+		if got := methodLabel(method); got != method {
+			t.Errorf("methodLabel(%q) = %q", method, got)
+		}
+	}
+	for _, method := range []string{"get", "CONNECT", "TRACE", "PROPFIND", "ZZQ1", ""} {
+		if got := methodLabel(method); got != "OTHER" {
+			t.Errorf("methodLabel(%q) = %q, want OTHER", method, got)
+		}
 	}
 }

@@ -86,8 +86,21 @@ func Middleware(next http.Handler) http.Handler {
 		if status == 0 {
 			status = http.StatusOK // handler wrote a body without an explicit header
 		}
-		httpRequests.WithLabelValues(route, r.Method, strconv.Itoa(status)).Inc()
+		httpRequests.WithLabelValues(route, methodLabel(r.Method), strconv.Itoa(status)).Inc()
 	})
+}
+
+// methodLabel maps a request method onto a fixed set. Go accepts any token as
+// a method, so the raw value is client-controlled and would mint a new series
+// per distinct string.
+func methodLabel(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+		http.MethodPatch, http.MethodDelete, http.MethodOptions:
+		return method
+	default:
+		return "OTHER"
+	}
 }
 
 // ObserveProvision records the duration and outcome of a provisioning

@@ -2272,7 +2272,11 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	// added later. Human PATs and sessions pass straight through.
 	r.Use(custommw.CapabilityGate)
 
-	handler.RegisterPrometheusHandler(r)
+	// Scrapes come from inside the cluster; the edge never reaches /metrics.
+	r.Group(func(r chi.Router) {
+		r.Use(custommw.RequireInternalListener)
+		handler.RegisterPrometheusHandler(r)
+	})
 
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Write([]byte("ok"))
