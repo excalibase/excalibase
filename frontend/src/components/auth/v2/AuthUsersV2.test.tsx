@@ -1,27 +1,29 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AuthUsersV2 } from './AuthUsersV2';
 import { api } from '../../../api/client';
 
-vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
-vi.mock('../../endusers/EndUserRoles', () => ({ EndUserRoles: () => <div data-testid="end-user-roles" /> }));
+vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), put: vi.fn(), patch: vi.fn(), delete: vi.fn() } }));
 
-const USERS = [
-  { id: 1, email: 'alice@test.com', full_name: 'Alice A', role: 'user', enabled: true, created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z', last_login_at: '2026-11-01T00:00:00Z' },
-  { id: 2, email: 'bob@test.com', full_name: 'Bob B', role: 'admin', enabled: false, created_at: '2026-10-02T00:00:00Z', updated_at: '2026-10-02T00:00:00Z', last_login_at: null },
-];
+const USERS = {
+  users: [
+    { id: 1, email: 'alice@test.com', role: 'user', allowedRoles: ['user'] },
+    { id: 2, email: 'bob@test.com', role: 'editor', allowedRoles: ['editor'] },
+  ],
+  total: 2,
+};
 
-function renderPage(role = 'admin', users: unknown = USERS) {
+function renderPage(role = 'admin', listing: unknown = USERS) {
   vi.mocked(api.get).mockImplementation(((url: string) => {
     if (url === '/provision/p1') return Promise.resolve({ data: { projectId: 'p1', orgId: 'o1' } });
     if (url === '/orgs') return Promise.resolve({ data: [{ id: 'o1', name: 'Acme', role }] });
-    if (url === '/projects/p1/auth/users') {
-      return users === 'fail' ? Promise.reject({ response: { status: 502, data: { error: 'auth service is down' } } }) : Promise.resolve({ data: users });
+    if (url === '/projects/p1/end-users/') {
+      return listing === 'fail' ? Promise.reject({ response: { status: 502, data: { error: 'auth service is down' } } }) : Promise.resolve({ data: listing });
     }
-    return Promise.resolve({ data: [] });
+    return Promise.resolve({ data: { features: {} } });
   }) as never);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(
@@ -33,75 +35,58 @@ function renderPage(role = 'admin', users: unknown = USERS) {
   );
 }
 
+const listCalls = () => vi.mocked(api.get).mock.calls.filter(([url]) => url === '/projects/p1/end-users/');
+
 describe('AuthUsersV2', () => {
   beforeEach(() => vi.clearAllMocks());
 
-  test('lists users under a heading, with a labelled search', async () => {
+  test("lists the project's end users from the end-users route, under a heading", async () => {
     renderPage();
     expect(screen.getByRole('heading', { level: 1, name: 'Users' })).toBeInTheDocument();
     expect(await screen.findByText('alice@test.com')).toBeInTheDocument();
-    expect(screen.getByText('Never')).toBeInTheDocument();
-    expect(screen.getByRole('searchbox', { name: 'Search users' })).toBeInTheDocument();
-    expect(screen.getByTestId('end-user-roles')).toBeInTheDocument();
+    expect(screen.getByText('bob@test.com')).toBeInTheDocument();
+    expect(listCalls()).toHaveLength(1);
   });
 
-  test('search narrows the list and an empty result says so', async () => {
+  test('never calls the project auth routes the server does not serve', async () => {
+    renderPage();
+    await screen.findByText('alice@test.com');
+    const urls = vi.mocked(api.get).mock.calls.map(([url]) => String(url));
+    expect(urls.filter((url) => url.includes('/auth/users') || url.includes('/auth/sessions'))).toEqual([]);
+  });
+
+  test('search narrows the list by address', async () => {
     renderPage();
     await screen.findByText('alice@test.com');
     await userEvent.type(screen.getByRole('searchbox', { name: 'Search users' }), 'bob');
     expect(screen.queryByText('alice@test.com')).not.toBeInTheDocument();
-    await userEvent.type(screen.getByRole('searchbox', { name: 'Search users' }), 'zzz');
-    expect(screen.getByText('No users match your search.')).toBeInTheDocument();
+    expect(screen.getByText('bob@test.com')).toBeInTheDocument();
   });
 
-  test('no users yet says so', async () => {
-    renderPage('admin', []);
-    expect(await screen.findByText('No users have signed up yet.')).toBeInTheDocument();
-  });
-
-  test('a list that fails shows the server reason, not an empty table', async () => {
+  test('a list that fails shows the server reason', async () => {
     renderPage('admin', 'fail');
     expect(await screen.findByRole('alert')).toHaveTextContent('auth service is down');
-    expect(screen.queryByText('No users have signed up yet.')).not.toBeInTheDocument();
   });
 
-  test('an admin can disable a user', async () => {
-    vi.mocked(api.patch).mockResolvedValue({ data: {} } as never);
-    renderPage();
-    await userEvent.click(await screen.findByRole('button', { name: 'Disable alice@test.com' }));
-    expect(api.patch).toHaveBeenCalledWith('/projects/p1/auth/users/1', { enabled: false });
+  test.each(['developer', 'viewer'])('a %s is told only admins see end users, and no address is fetched or shown', async (role) => {
+    renderPage(role);
+    expect(await screen.findByText(/Only project admins and owners/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('searchbox')).not.toBeInTheDocument());
+    expect(screen.queryByText('alice@test.com')).not.toBeInTheDocument();
+    expect(listCalls()).toHaveLength(0);
   });
 
-  test('a refused change shows the reason', async () => {
-    vi.mocked(api.patch).mockRejectedValue({ response: { status: 403, data: { error: 'cannot disable the last admin' } } });
-    renderPage();
-    await userEvent.click(await screen.findByRole('button', { name: 'Enable bob@test.com' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('cannot disable the last admin');
-  });
-
-  test('deleting asks for the address, then deletes', async () => {
-    vi.mocked(api.delete).mockResolvedValue({ data: {} } as never);
-    renderPage();
-    await userEvent.click(await screen.findByRole('button', { name: 'Delete alice@test.com' }));
-    const dialog = await screen.findByRole('dialog');
-    const confirm = within(dialog).getByRole('button', { name: 'Delete User' });
-    expect(confirm).toBeDisabled();
-    await userEvent.type(within(dialog).getByRole('textbox'), 'alice@test.com');
-    await userEvent.click(confirm);
-    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/projects/p1/auth/users/1'));
-  });
-
-  test('a developer sees the users but no controls', async () => {
-    renderPage('developer');
-    await screen.findByText('alice@test.com');
-    await waitFor(() => expect(screen.getByTestId('auth-users-readonly')).toHaveTextContent(/Admin/));
-    expect(screen.queryByRole('button', { name: /Disable|Enable|Delete/ })).not.toBeInTheDocument();
-    expect(screen.getByText('Active')).toBeInTheDocument();
-  });
-
-  test('an admin sees no read-only note', async () => {
-    renderPage('admin');
-    await screen.findByRole('button', { name: 'Disable alice@test.com' });
-    expect(screen.queryByTestId('auth-users-readonly')).not.toBeInTheDocument();
+  test('a role that cannot be read is treated as not admin', async () => {
+    vi.mocked(api.get).mockRejectedValue(new Error('boom'));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/project/p1/auth/users']}>
+          <Routes><Route path="/project/:projectId/auth/users" element={<AuthUsersV2 />} /></Routes>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText(/Only project admins and owners/)).toBeInTheDocument();
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
   });
 });

@@ -18,7 +18,7 @@ const USERS = {
   total: 2,
 };
 
-function renderPanel(orgRole = 'admin', listing: Promise<unknown> = Promise.resolve({ data: USERS })) {
+function renderPanel(orgRole = 'admin', listing: Promise<unknown> = Promise.resolve({ data: USERS }), filter?: string) {
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === '/provision/p1') return Promise.resolve({ data: { projectId: 'p1', orgId: 'o1' } } as never);
     if (url === '/orgs') return Promise.resolve({ data: [{ id: 'o1', name: 'O', slug: 'o', role: orgRole }] } as never);
@@ -28,7 +28,7 @@ function renderPanel(orgRole = 'admin', listing: Promise<unknown> = Promise.reso
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <EndUserRoles projectId="p1" />
+      <EndUserRoles projectId="p1" filter={filter} />
     </QueryClientProvider>,
   );
 }
@@ -153,5 +153,16 @@ describe('EndUserRoles', () => {
   test('says when there are no end users', async () => {
     renderPanel('owner', Promise.resolve({ data: { users: [] } }));
     expect(await screen.findByText(/no end users yet/i)).toBeInTheDocument();
+  });
+
+  test('a filter narrows the list by address, and says when nothing matches', async () => {
+    renderPanel('admin', Promise.resolve({ data: USERS }), 'bob');
+    await row(4);
+    expect(screen.queryByTestId('end-user-3')).not.toBeInTheDocument();
+  });
+
+  test('a filter with no match says so', async () => {
+    renderPanel('admin', Promise.resolve({ data: USERS }), 'zzz');
+    expect(await screen.findByText('No end users match your search.')).toBeInTheDocument();
   });
 });

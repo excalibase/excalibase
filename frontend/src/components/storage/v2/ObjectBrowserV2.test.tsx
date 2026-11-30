@@ -77,4 +77,42 @@ describe('ObjectBrowserV2', () => {
     await screen.findByText('No files yet.');
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
+
+  test('the file picker is emptied after a pick, so the same file can be chosen again', async () => {
+    vi.mocked(api.post).mockRejectedValue({ response: { status: 403, data: { error: 'no' } } });
+    renderBrowser();
+    const picker = screen.getByLabelText('Choose files to upload') as HTMLInputElement;
+    await userEvent.upload(picker, new File(['x'], 'cat.png'));
+    await screen.findByRole('alert');
+    expect(picker.value).toBe('');
+  });
+
+  test('two failures with the same text are both shown', async () => {
+    vi.mocked(api.post).mockRejectedValue({ response: { status: 403, data: { error: 'no' } } });
+    const complaints = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    renderBrowser();
+    await userEvent.upload(screen.getByLabelText('Choose files to upload'), [new File(['x'], 'cat.png'), new File(['y'], 'cat.png')]);
+    await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(2));
+    expect(complaints.mock.calls.filter(([message]) => String(message).includes('same key'))).toEqual([]);
+    complaints.mockRestore();
+  });
+
+  test('every chosen file is uploaded, a few at a time', async () => {
+    let running = 0;
+    let peak = 0;
+    vi.mocked(api.post).mockImplementation((async () => {
+      running += 1;
+      peak = Math.max(peak, running);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      running -= 1;
+      throw { response: { status: 403, data: { error: 'no' } } };
+    }) as never);
+    renderBrowser();
+    const files = Array.from({ length: 7 }, (_, index) => new File(['x'], `f${index}.png`));
+    await userEvent.upload(screen.getByLabelText('Choose files to upload'), files);
+    await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(7));
+    expect(vi.mocked(api.post)).toHaveBeenCalledTimes(7);
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThanOrEqual(3);
+  });
 });

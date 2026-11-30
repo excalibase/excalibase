@@ -47,6 +47,7 @@ export function StorageV2({ initialBucket, embedded = false }: StorageV2Props = 
       {buckets.error && <Alert>{serverErrorMessage(buckets.error, 'The buckets could not be loaded')}</Alert>}
       {buckets.isPending && <Loader2 className="mx-auto h-5 w-5 animate-spin text-purple-400" aria-label="Loading buckets" />}
       {buckets.data && list.length === 0 && <p className="py-8 text-center text-sm text-text-tertiary">No buckets yet.{canDevelop && ' Create one to start uploading files.'}</p>}
+      {list.length > 0 && chosen !== null && !current && <p role="status" className="text-sm text-text-secondary">{`The bucket "${chosen}" does not exist. Pick one from the list.`}</p>}
       {list.length > 0 && (
         <div className="flex flex-col gap-4 lg:flex-row">
           <nav aria-label="Bucket navigation" className="space-y-1 lg:w-56 lg:shrink-0">

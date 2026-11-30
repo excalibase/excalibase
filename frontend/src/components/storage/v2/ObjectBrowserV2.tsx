@@ -10,6 +10,13 @@ import { Alert } from '../../ui/v2/PageParts';
 import { BucketAccessPanel } from '../BucketAccessPanel';
 
 const KB = 1024;
+// How many files go up at once.
+const UPLOAD_LANES = 3;
+
+interface Problem {
+  readonly id: number;
+  readonly text: string;
+}
 
 export function formatBytes(bytes: number): string {
   if (bytes < KB) return `${bytes} B`;
@@ -34,22 +41,40 @@ export function ObjectBrowserV2({ projectId, bucket, canWrite, onBucketDeleted }
   const removeBucket = useDeleteBucket(projectId);
   const { enabled: appAccess } = useFeatureEnabled('appstorage');
   const picker = useRef<HTMLInputElement>(null);
-  const [problems, setProblems] = useState<string[]>([]);
+  const [problems, setProblems] = useState<Problem[]>([]);
+  const nextProblem = useRef(0);
   const [fileToDelete, setFileToDelete] = useState<string | null>(null);
   const [deletingBucket, setDeletingBucket] = useState(false);
   const [showAccess, setShowAccess] = useState(false);
 
-  const fail = (what: string, err: unknown) => setProblems((previous) => [...previous, `${what}: ${serverErrorMessage(err, 'no reason given')}`]);
+  const fail = (what: string, err: unknown) => {
+    nextProblem.current += 1;
+    const problem = { id: nextProblem.current, text: `${what}: ${serverErrorMessage(err, 'no reason given')}` };
+    setProblems((previous) => [...previous, problem]);
+  };
 
-  const uploadAll = async (files: FileList) => {
+  const uploadAll = async (files: File[]) => {
     setProblems([]);
-    for (const file of Array.from(files)) {
+    const queue = [...files];
+    // Each lane takes the next waiting file when its own upload ends.
+    const lane = async (): Promise<void> => {
+      const file = queue.shift();
+      if (!file) return;
       try {
         await upload.mutateAsync({ file, key: file.name });
       } catch (err) {
         fail(`Upload of ${file.name} failed`, err);
       }
-    }
+      return lane();
+    };
+    await Promise.all(Array.from({ length: Math.min(UPLOAD_LANES, files.length) }, lane));
+  };
+
+  const pick = (input: HTMLInputElement) => {
+    const files = Array.from(input.files ?? []);
+    // Emptied so choosing the same file again still counts as a change.
+    input.value = '';
+    if (files.length > 0) void uploadAll(files);
   };
 
   const open = async (key: string) => {
@@ -96,14 +121,14 @@ export function ObjectBrowserV2({ projectId, bucket, canWrite, onBucketDeleted }
         </div>
         {canWrite && (
           <div className="flex flex-wrap gap-2">
-            <input ref={picker} type="file" multiple className="hidden" aria-label="Choose files to upload" tabIndex={-1} onChange={(event) => event.target.files && uploadAll(event.target.files)} />
+            <input ref={picker} type="file" multiple className="hidden" aria-label="Choose files to upload" tabIndex={-1} onChange={(event) => pick(event.target)} />
             {appAccess && <Button type="button" size="sm" variant="ghost" onClick={() => setShowAccess((shown) => !shown)}><Users className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />App access</Button>}
             <Button type="button" size="sm" disabled={upload.isPending} onClick={() => picker.current?.click()}><Upload className="mr-1 inline h-3.5 w-3.5" aria-hidden="true" />{upload.isPending ? 'Uploading...' : 'Upload'}</Button>
             <Button type="button" size="sm" variant="danger" disabled={removeBucket.isPending} onClick={() => setDeletingBucket(true)}>Delete bucket</Button>
           </div>
         )}
       </div>
-      {problems.map((problem) => <Alert key={problem}>{problem}</Alert>)}
+      {problems.map((problem) => <Alert key={problem.id}>{problem.text}</Alert>)}
       {appAccess && canWrite && showAccess && <BucketAccessPanel key={bucket.name} projectId={projectId} bucket={bucket.name} access={bucket.access ?? {}} />}
       {objects.isPending && <Loader2 className="mx-auto h-5 w-5 animate-spin text-purple-400" aria-label="Loading files" />}
       {objects.error && <Alert>{`The files could not be loaded: ${serverErrorMessage(objects.error, 'no reason given')}`}</Alert>}

@@ -44,7 +44,7 @@ export function NewBucketForm({ projectId, onCreated, onCancel }: NewBucketFormP
       <p className="text-xs text-text-tertiary">3 to 63 lowercase letters, digits and hyphens, not starting or ending with a hyphen.</p>
       <label className="flex items-center gap-2 text-sm text-text-secondary">
         <input type="checkbox" checked={isPublic} onChange={(event) => setIsPublic(event.target.checked)} />
-        Public: anyone can read files without signing in
+        <span>Public: anyone can read files without signing in</span>
       </label>
       {error && <Alert>{error}</Alert>}
       <div className="flex justify-end gap-2">

@@ -165,15 +165,6 @@ export async function mockSchemaEndpoints(page: Page, projectId = 'test-project'
     { name: 'users_email_key', tableName: 'users', columns: ['email'], unique: true, type: 'btree' },
   ]);
   await apiRoute(page, `${base}/tables/orders/indexes`, []);
-
-  // Auth users
-  await apiRoute(page, `/api/projects/${projectId}/auth/users`, [
-    { id: 1, email: 'alice@test.com', full_name: 'Alice', role: 'user', enabled: true, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', last_login_at: '2026-03-01T00:00:00Z' },
-    { id: 2, email: 'bob@test.com', full_name: 'Bob', role: 'admin', enabled: false, created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', last_login_at: null },
-  ]);
-  await apiRoute(page, `/api/projects/${projectId}/auth/sessions`, [
-    { id: 1, user_id: 1, email: 'alice@test.com', expiry_date: '2027-01-01T00:00:00Z', created_at: '2026-03-01T00:00:00Z', revoked: false },
-  ]);
 }
 
 /**

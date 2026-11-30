@@ -33,7 +33,6 @@ const RolesPage = lazy(() => import('./pages/RolesPage').then(m => ({ default: m
 const RlsPage = lazy(() => import('./pages/RlsPage').then(m => ({ default: m.RlsPage })));
 const AuthUsersRoute = lazy(() => import('./pages/V2AuthStorageRoutes').then(m => ({ default: m.AuthUsersRoute })));
 const AuthSettingsPage = lazy(() => import('./pages/AuthSettingsPage').then(m => ({ default: m.AuthSettingsPage })));
-const AuthSessionsRoute = lazy(() => import('./pages/V2AuthStorageRoutes').then(m => ({ default: m.AuthSessionsRoute })));
 const EdgeFunctionsPage = lazy(() => import('./pages/EdgeFunctionsPage').then(m => ({ default: m.EdgeFunctionsPage })));
 const ApiInfoPage = lazy(() => import('./pages/ApiInfoPage').then(m => ({ default: m.ApiInfoPage })));
 const RealtimePage = lazy(() => import('./pages/RealtimePage').then(m => ({ default: m.RealtimePage })));
@@ -158,7 +157,6 @@ export default function App() {
                 <Route path="database/mongo-users" element={<MongoUsersPage />} />
                 {/* Authentication: end users live in the project's database */}
                 <Route path="auth/users" element={<AuthUsersRoute />} />
-                <Route path="auth/sessions" element={<AuthSessionsRoute />} />
                 <Route path="realtime" element={<RealtimePage />} />
                 <Route path="monitoring/performance" element={<PerformancePage />} />
                 <Route path="operations/migrations" element={<MigrationsPage />} />

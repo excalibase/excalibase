@@ -4,7 +4,7 @@ import { Command } from 'cmdk';
 import {
   Home, Terminal, GitBranch, Database, Table2, Code, Package,
   Users, Shield, BarChart2, Zap, Bell, HardDrive, Camera,
-  ArrowUpDown, Settings, Lock, KeyRound, Code2, Globe, Radio,
+  ArrowUpDown, Settings, Lock, Code2, Globe, Radio,
   Search,
 } from 'lucide-react';
 import { useTables } from '../../hooks/useSchema';
@@ -19,7 +19,6 @@ const PAGES = [
   { name: 'Roles', icon: Users, path: 'database/roles' },
   { name: 'RLS Policies', icon: Shield, path: 'database/rls' },
   { name: 'Auth Users', icon: Lock, path: 'auth/users' },
-  { name: 'Auth Sessions', icon: KeyRound, path: 'auth/sessions' },
   { name: 'Edge Functions', icon: Code2, path: 'edge-functions' },
   { name: 'API', icon: Globe, path: 'api' },
   { name: 'Realtime', icon: Radio, path: 'realtime' },

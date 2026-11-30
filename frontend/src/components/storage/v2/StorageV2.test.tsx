@@ -148,4 +148,22 @@ describe('StorageV2', () => {
     await screen.findByText('cat.png');
     expect(screen.queryByRole('button', { name: 'S3 access' })).not.toBeInTheDocument();
   });
+
+  test('names are shown as text, never as markup', async () => {
+    const hostile = '<img src=x onerror=alert(1)>';
+    const { container } = renderPage({
+      buckets: [{ id: 'b1', projectId: 'p1', name: `${hostile}bucket`, public: false, createdAt: '', updatedAt: '' }],
+      objects: { objects: [{ id: 'o1', bucketId: 'b1', key: `${hostile}.png`, size: 1, createdAt: '2026-11-01T00:00:00Z', updatedAt: '' }] },
+    });
+    expect(await screen.findByText(`${hostile}.png`)).toBeInTheDocument();
+    expect(screen.getAllByText(`${hostile}bucket`).length).toBeGreaterThan(0);
+    expect(container.querySelector('img')).toBeNull();
+    expect(screen.getByRole('button', { name: `Delete ${hostile}.png` })).toBeInTheDocument();
+  });
+
+  test('an initial bucket that does not exist is said so, and the others stay listed', async () => {
+    renderPage({}, 'ghost');
+    expect(await screen.findByRole('status')).toHaveTextContent('The bucket "ghost" does not exist');
+    expect(screen.getByRole('button', { name: /avatars/ })).toBeInTheDocument();
+  });
 });

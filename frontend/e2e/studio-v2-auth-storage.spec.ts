@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { loginAs } from './helpers';
 
-// EXC-858: the auth users, auth sessions and storage pages, behind studio_v2.
+// EXC-858: the auth users and storage pages, behind studio_v2.
 
 const ORG_ROLE = { current: 'owner' };
 
@@ -11,10 +11,13 @@ const PROJECT = {
   createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-01T00:00:00Z',
 };
 
-const USERS = [
-  { id: 1, email: 'alice@test.com', full_name: 'Alice A', role: 'user', enabled: true, created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z', last_login_at: null },
-  { id: 2, email: 'bob@test.com', full_name: 'Bob B', role: 'user', enabled: true, created_at: '2026-10-02T00:00:00Z', updated_at: '2026-10-02T00:00:00Z', last_login_at: null },
-];
+const USERS = {
+  users: [
+    { id: 1, email: 'alice@test.com', role: 'user', allowedRoles: ['user'] },
+    { id: 2, email: 'bob@test.com', role: 'editor', allowedRoles: ['editor'] },
+  ],
+  total: 2,
+};
 
 interface World {
   calls: string[];
@@ -31,16 +34,7 @@ async function mockWorld(page: Page, world: World) {
   await at('**/api/provision', [PROJECT]);
   await at('**/api/provision/p1', PROJECT);
   await at('**/api/tiers', [{ tier: 'FREE', cpu: '1', memory: '2Gi', storageSize: '10Gi' }]);
-  await at('**/api/projects/p1/auth/users', USERS);
-  await page.route('**/api/projects/p1/auth/users/*', (route) => {
-    world.calls.push(`${route.request().method()} ${new URL(route.request().url()).pathname}`);
-    return route.fulfill(json({}));
-  });
-  await at('**/api/projects/p1/auth/sessions', [
-    { id: 1, user_id: 1, email: 'alice@test.com', expiry_date: '2999-01-01T00:00:00Z', created_at: '2026-11-01T00:00:00Z', revoked: false },
-    { id: 2, user_id: 2, email: 'bob@test.com', expiry_date: '2999-01-01T00:00:00Z', created_at: '2026-11-01T00:00:00Z', revoked: true },
-  ]);
-  await page.route('**/api/projects/p1/end-users*', (route) => route.fulfill(json({ users: [], total: 0 })));
+  await page.route('**/api/projects/p1/end-users/**', (route) => route.fulfill(json(USERS)));
   await page.route('**/api/projects/p1/storage/buckets', (route) =>
     route.fulfill(world.storageFails ? json({ error: 'storage is down' }, 502) : json([{ id: 'b1', name: 'photos', public: false }])));
   await page.route(/\/api\/projects\/p1\/storage\/buckets\/photos\/objects/, (route) => {
@@ -63,27 +57,21 @@ for (const [name, size] of [['desktop', { width: 1280, height: 800 }], ['phone',
       await mockWorld(page, world);
     });
 
-    test('users: search, then disable one', async ({ page }) => {
+    test('users: the end users, narrowed by search', async ({ page }) => {
       await page.goto('/project/p1/auth/users');
       await expect(page.getByRole('heading', { level: 1, name: 'Users' })).toBeVisible();
+      await expect(page.getByText('alice@test.com')).toBeVisible();
       await page.getByRole('searchbox', { name: 'Search users' }).fill('bob');
       await expect(page.getByText('alice@test.com')).toHaveCount(0);
-      await page.getByRole('button', { name: 'Disable bob@test.com' }).click();
-      await expect.poll(() => world.calls).toContain('PATCH /api/projects/p1/auth/users/2');
+      await expect(page.getByText('bob@test.com')).toBeVisible();
     });
 
-    test('users: a developer cannot manage them', async ({ page }) => {
+    test('users: a developer is told only admins see them, and no address is shown', async ({ page }) => {
       ORG_ROLE.current = 'developer';
       await page.goto('/project/p1/auth/users');
-      await expect(page.getByTestId('auth-users-readonly')).toContainText('Admin');
-      await expect(page.getByRole('button', { name: /Disable|Delete/ })).toHaveCount(0);
-    });
-
-    test('sessions: active and revoked are told apart', async ({ page }) => {
-      await page.goto('/project/p1/auth/sessions');
-      await expect(page.getByRole('heading', { level: 2, name: 'Active (1)' })).toBeVisible();
-      await expect(page.getByRole('heading', { level: 2, name: 'Expired or revoked (1)' })).toBeVisible();
-      await expect(page.getByRole('cell', { name: 'Revoked', exact: true })).toBeVisible();
+      await expect(page.getByText(/Only project admins and owners/)).toBeVisible();
+      await expect(page.getByText('alice@test.com')).toHaveCount(0);
+      await expect(page.getByRole('searchbox')).toHaveCount(0);
     });
 
     test('storage: browse files and delete one after confirming', async ({ page }) => {
