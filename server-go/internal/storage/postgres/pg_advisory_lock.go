@@ -87,10 +87,12 @@ func (l *AdvisoryLease) Release(ctx context.Context) error {
 	}
 
 	_, err := conn.ExecContext(ctx, `SELECT pg_advisory_unlock($1)`, l.key)
-	closeConn(conn)
 	if err != nil {
+		// The lock may still be held: destroy the session, which frees it.
+		discardConn(conn)
 		return fmt.Errorf("pg_advisory_unlock: %w", err)
 	}
+	closeConn(conn)
 	return nil
 }
 
