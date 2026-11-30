@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -139,5 +140,18 @@ func TestAResumedFreeAppsRouteKeepsItsEdgeBandwidthLimit(t *testing.T) {
 	}
 	if f.kube.RestoredRouteOptions[f.key()].EgressBitsPerSecond != 1_000_000 {
 		t.Errorf("a resumed app must keep the edge cap: %+v", f.kube.RestoredRouteOptions)
+	}
+}
+
+// EXC-844: a deploy or a new app of a project over its monthly allowance renders at the throttle, not the plan rate.
+func TestADeployOfAProjectOverItsMonthlyCapRendersAtTheThrottle(t *testing.T) {
+	over := &monthlyCaps{}
+	over.over.Store(true)
+	got := deployAndRead(t, domain.Free, func(s *AppDeployService) {
+		plans := fixedPlan{tier: domain.Free}
+		s.SetFreeLimits(freelimits.New(features.NewStatic(features.FreeLimits), capTableFor(64_000), plans).WithEgressCaps(over, time.Now))
+	})
+	if got[egressKey] != "64000" {
+		t.Errorf("a capped project's deploy must carry the throttle: %v", got)
 	}
 }

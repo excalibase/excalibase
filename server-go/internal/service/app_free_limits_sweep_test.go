@@ -11,7 +11,10 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/freelimits"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -572,4 +575,89 @@ func TestAFailedFirstDeployLeavesNothingToChange(t *testing.T) {
 	if got := kubeCallsWith(kube, "ApplyAppLimits:"); got != 0 {
 		t.Errorf("applied %d times with nothing serving", got)
 	}
+}
+
+// monthlyCaps is a project's monthly egress state the test flips.
+type monthlyCaps struct{ over atomic.Bool }
+
+func (c *monthlyCaps) ProjectOverEgressCap(context.Context, string, time.Time) (bool, error) {
+	return c.over.Load(), nil
+}
+
+func capTableFor(throttle int64) config.FreeLimitsConfig {
+	table := testLimitsTable
+	table.FreeCap = config.EgressCap{MonthlyBytes: 100, ThrottleBitsPerSecond: throttle}
+	return table
+}
+
+// EXC-844: passing the monthly allowance throttles a running app in place, and a new month lifts it.
+func TestAProjectOverItsMonthlyCapIsThrottledAndANewMonthLiftsIt(t *testing.T) {
+	svc, plan, kube, app := runningOn(t, domain.Free, true)
+	caps := &monthlyCaps{}
+	svc.SetFreeLimits(freelimits.New(features.NewStatic(features.FreeLimits), capTableFor(64_000), plan).WithEgressCaps(caps, time.Now))
+	svc.EnforceFreeLimits(context.Background())
+	if bps, _ := appliedLimits(kube, app); bps != 1_000_000 {
+		t.Fatalf("under the cap the plan rate stays: %d", bps)
+	}
+	caps.over.Store(true)
+	svc.EnforceFreeLimits(context.Background())
+	if bps, deny := appliedLimits(kube, app); bps != 64_000 || !deny {
+		t.Errorf("over the cap the app is throttled and keeps its other limits: %d %v", bps, deny)
+	}
+	if got := deployCount(svc, app); got != 1 {
+		t.Errorf("a throttle is not a deploy: %d deploys", got)
+	}
+	caps.over.Store(false)
+	svc.EnforceFreeLimits(context.Background())
+	if bps, _ := appliedLimits(kube, app); bps != 1_000_000 {
+		t.Errorf("a new month restores the plan rate: %d", bps)
+	}
+}
+
+type brokenCaps struct{}
+
+func (brokenCaps) ProjectOverEgressCap(context.Context, string, time.Time) (bool, error) {
+	return false, errors.New("db down")
+}
+
+// A cap state that cannot be read must not roll the app's pods one way or the other.
+func TestTheSweeperLeavesAnAppAloneWhileItsCapStateCannotBeRead(t *testing.T) {
+	svc, plan, kube, app := runningOn(t, domain.Free, true)
+	svc.SetFreeLimits(freelimits.New(features.NewStatic(features.FreeLimits), capTableFor(64_000), plan).WithEgressCaps(brokenCaps{}, time.Now))
+	before := kubeCallsWith(kube, "ApplyAppLimits:")
+	svc.EnforceFreeLimits(context.Background())
+	if got := kubeCallsWith(kube, "ApplyAppLimits:"); got != before {
+		t.Errorf("limits were applied %d times while the cap state was unknown", got-before)
+	}
+	if bps, _ := appliedLimits(kube, app); bps != 1_000_000 {
+		t.Errorf("the app must keep what it runs under: %d", bps)
+	}
+}
+
+// EXC-844: the monthly cap runs on the sweeper's own leader, so a throttle it decides reaches the apps at once
+// instead of waiting for another replica's ten-minute look.
+func TestTheLimitHookRunsOnlyWhileLeadingAndItsSweepRequestIsActedOnAtOnce(t *testing.T) {
+	svc, plan, kube, app := runningOn(t, domain.Free, true)
+	caps := &monthlyCaps{}
+	svc.SetFreeLimits(freelimits.New(features.NewStatic(features.FreeLimits), capTableFor(64_000), plan).WithEgressCaps(caps, time.Now))
+	svc.rolloutsResumed.Store(true)
+	var calls atomic.Int32
+	svc.SetLimitSweepHook(func(ctx context.Context) {
+		if calls.Add(1) == 2 {
+			caps.over.Store(true)
+			svc.RequestFreeLimitsSweep(ctx)
+		}
+	})
+	leader := &togglingLeader{}
+	stop := svc.StartFreeLimitSweeper(context.Background(), leader, 5*time.Millisecond)
+	defer stop()
+	time.Sleep(60 * time.Millisecond)
+	if calls.Load() != 0 {
+		t.Fatal("a replica that is not leading ran the cap")
+	}
+	leader.leading.Store(true)
+	waitUntil(t, "the throttle to reach the app", func() bool {
+		bps, _ := appliedLimits(kube, app)
+		return bps == 64_000
+	})
 }
