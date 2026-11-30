@@ -25,5 +25,6 @@ CREATE INDEX IF NOT EXISTS maintenance_updates_project_started_idx
 -- Every database takes part in the automatic patch updates unless its owner opts out.
 -- The column held FALSE for every database that never chose, so those move to TRUE.
 -- The flag has always been off in prod, so no owner could have opted out through a live surface.
-ALTER TABLE database_instances ALTER COLUMN auto_minor_version_upgrade SET DEFAULT TRUE;
+-- The code always writes the column, so its SQL default is not touched.
+-- old-binary-safe: a one-off move of rows nobody chose; an old release writing FALSE in the same minutes only keeps a database out of the off-by-default feature
 UPDATE database_instances SET auto_minor_version_upgrade = TRUE WHERE auto_minor_version_upgrade IS NOT TRUE;
