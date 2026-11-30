@@ -217,34 +217,62 @@ func TestMySQLSizeIsProbedOncePerInterval(t *testing.T) {
 func TestAHungMySQLSizeProbeDoesNotBlockOtherProjects(t *testing.T) {
 	svc, _ := setupMySQLMetricsTest(t, domain.Free)
 	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
 	svc.sizeProbeFn = func(_ context.Context, inst *domain.DatabaseInstance) (int64, error) {
 		if inst.ProjectID == "hung" {
 			<-release
 		}
 		return 42, nil
 	}
-	hung := make(chan struct{})
-	go func() {
-		defer close(hung)
-		svc.cachedMySQLSize(context.Background(), &domain.DatabaseInstance{ProjectID: "hung"})
-	}()
+	go svc.cachedMySQLSize(context.Background(), &domain.DatabaseInstance{ProjectID: "hung"})
 	time.Sleep(100 * time.Millisecond)
-	answered := make(chan int64, 2)
-	go func() {
-		size, _ := svc.cachedMySQLSize(context.Background(), &domain.DatabaseInstance{ProjectID: "other"})
-		answered <- size
-	}()
+
+	read := func(project string) <-chan sizeAnswer {
+		answered := make(chan sizeAnswer, 1)
+		go func() {
+			size, ok := svc.cachedMySQLSize(context.Background(), &domain.DatabaseInstance{ProjectID: project})
+			answered <- sizeAnswer{size, ok}
+		}()
+		return answered
+	}
 	select {
-	case size := <-answered:
-		if size != 42 {
-			t.Fatalf("other project's size = %d, want 42", size)
+	case got := <-read("other"):
+		if !got.ok || got.size != 42 {
+			t.Fatalf("other project's size = %+v, want 42", got)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("a hung probe of one project blocked another project's read")
 	}
-	if _, ok := svc.cachedMySQLSize(context.Background(), &domain.DatabaseInstance{ProjectID: "hung"}); ok {
-		t.Fatal("a read of the hung project while its probe is out invented a figure")
+	select {
+	case got := <-read("hung"):
+		if got.ok {
+			t.Fatalf("a read of the hung project while its probe is out invented a figure: %+v", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a read of the hung project waited for its probe instead of answering at once")
 	}
-	close(release)
-	<-hung
+}
+
+type sizeAnswer struct {
+	size int64
+	ok   bool
+}
+
+// One exec into a data pod is cut off after ten seconds, not left to hang.
+func TestTheMySQLSizeProbeHasTenSecondsToAnswer(t *testing.T) {
+	svc, _ := setupMySQLMetricsTest(t, domain.Free)
+	var deadline time.Time
+	var hasDeadline bool
+	svc.sizeProbeFn = func(ctx context.Context, _ *domain.DatabaseInstance) (int64, error) {
+		deadline, hasDeadline = ctx.Deadline()
+		return 1, nil
+	}
+	start := time.Now()
+	svc.cachedMySQLSize(context.Background(), &domain.DatabaseInstance{ProjectID: "p"})
+	if !hasDeadline {
+		t.Fatal("the probe's context has no deadline")
+	}
+	if left := deadline.Sub(start); left < 9*time.Second || left > 10*time.Second+time.Second/2 {
+		t.Fatalf("probe deadline is %v after the start, want about 10s", left)
+	}
 }
