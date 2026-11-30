@@ -2239,7 +2239,11 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	// added later. Human PATs and sessions pass straight through.
 	r.Use(custommw.CapabilityGate)
 
-	handler.RegisterPrometheusHandler(r)
+	// Scrapes come from inside the cluster; the edge never reaches /metrics.
+	r.Group(func(r chi.Router) {
+		r.Use(custommw.RequireInternalListener)
+		handler.RegisterPrometheusHandler(r)
+	})
 
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Write([]byte("ok"))
@@ -3289,26 +3293,39 @@ func buildK8sClient(cfg config.AppConfig) k8s.KubeClient {
 		ServiceAccount: cfg.ProvisioningServiceAccount,
 		Namespace:      cfg.PodNamespace,
 	}).WithMySQL(cfg.MySQLInstalled())
-	backfillProjectAccess(configured, cfg)
+	startProjectAccessBackfill(configured, cfg.ProjectNamespaceRole, log.Printf)
 	return configured
 }
 
-// backfillProjectAccess binds provisioning in project namespaces that predate
-// the tenant role. A failure is logged, not fatal: the platform still boots and
-// the namespaces it could bind work.
-func backfillProjectAccess(client *k8s.Client, cfg config.AppConfig) {
-	if cfg.ProjectNamespaceRole == "" {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), projectAccessBackfillBudget)
-	defer cancel()
-	if err := client.BackfillProjectAccess(ctx); err != nil {
-		log.Printf("WARN: project namespace access backfill: %v", err)
-	}
+// projectAccessBackfiller is the client's side of the boot backfill.
+type projectAccessBackfiller interface {
+	ArmProjectAccessGate()
+	BackfillProjectAccess(ctx context.Context) (k8s.BackfillReport, error)
 }
 
-// projectAccessBackfillBudget bounds the boot-time binding of existing project namespaces.
-const projectAccessBackfillBudget = 2 * time.Minute
+// startProjectAccessBackfill binds provisioning in project namespaces that
+// predate the tenant role, in the background. Boot must not wait for it: with
+// 149 namespaces it outlasted the liveness probe. Until a namespace is bound,
+// requests into it wait (see k8s accessGate). A failure is logged, not fatal:
+// the platform still runs and the namespaces it could bind work.
+func startProjectAccessBackfill(client projectAccessBackfiller, role string, logf func(string, ...any)) {
+	if role == "" {
+		return
+	}
+	client.ArmProjectAccessGate()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), projectAccessBackfillBudget)
+		defer cancel()
+		report, err := client.BackfillProjectAccess(ctx)
+		logf("project namespace access backfill: %d bound, %d failed in %s", report.Bound, report.Failed, report.Duration.Round(time.Millisecond))
+		if err != nil {
+			logf("WARN: project namespace access backfill: %v", err)
+		}
+	}()
+}
+
+// projectAccessBackfillBudget bounds the background binding of existing project namespaces.
+const projectAccessBackfillBudget = 5 * time.Minute
 
 // buildDocumentBrowser wires the document browser, which reaches a project's
 // gateway as its own Mongo login from vault. It needs Kubernetes, or a single

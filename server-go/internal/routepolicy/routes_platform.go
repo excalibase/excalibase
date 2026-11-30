@@ -20,6 +20,7 @@ var (
 	put     = []string{http.MethodPut}
 	patch   = []string{http.MethodPatch}
 	del     = []string{http.MethodDelete}
+	getHead = []string{http.MethodGet, http.MethodHead}
 	getPost = []string{http.MethodGet, http.MethodPost}
 	anyVerb = []string{MethodAll}
 )
@@ -43,7 +44,7 @@ const (
 var publicRows = []Row{
 	{Methods: get, Pattern: "/healthz", Auth: AuthPublic, Discloses: NoSecret, Note: "liveness probe"},
 	{Methods: get, Pattern: "/api/config", Auth: AuthPublic, Discloses: NoSecret, Note: "deployment mode and whether app hosting is mounted; the studio reads it before login"},
-	{Methods: anyVerb, Pattern: "/metrics", Trust: trustNone, Auth: AuthPublic, Discloses: NoSecret, Note: "Prometheus scrape target; network-restricted, not credential-restricted"},
+	{Methods: getHead, Pattern: "/metrics", Trust: trustNone, Auth: AuthPublic, Discloses: NoSecret, Note: "Prometheus scrape target; served on the internal listener only, the edge gets 404"},
 
 	{Methods: post, Pattern: "/api/auth/register", Trust: trustNone, Auth: AuthPublic, Note: "rate-limited per IP; invite-only mode gates it in the handler"},
 	{Methods: post, Pattern: "/api/auth/login", Trust: trustNone, Auth: AuthPublic},
