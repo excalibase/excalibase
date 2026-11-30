@@ -20,7 +20,7 @@ func maintenanceNotifier(sender email.Sender, users map[string]*domain.User) *Ma
 func finishedRun(status, errText string) domain.MaintenanceUpdate {
 	at := time.Date(2026, 11, 29, 2, 40, 0, 0, time.UTC)
 	return domain.MaintenanceUpdate{ID: "mu-1", ProjectID: "proj_1", Major: "17", Status: status, Error: errText,
-		FromImage: "r/pg:17@sha256:aaaaaaaaaaaaaaaaaaaa", ToImage: "r/pg:17@sha256:bbbbbbbbbbbbbbbbbbbb", FinishedAt: &at}
+		FromImage: "registry.example/pg:17@sha256:aaaaaaaaaaaaaaaaaaaa", ToImage: "registry.example/pg:17@sha256:bbbbbbbbbbbbbbbbbbbb", FinishedAt: &at}
 }
 
 func TestMaintenanceEmail_TellsTheOwnerWhatChanged(t *testing.T) {

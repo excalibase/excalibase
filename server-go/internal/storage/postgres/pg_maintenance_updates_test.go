@@ -15,7 +15,7 @@ import (
 func maintenanceRun(id, projectID string, window time.Time) *domain.MaintenanceUpdate {
 	return &domain.MaintenanceUpdate{
 		ID: id, ProjectID: projectID, Engine: string(domain.PostgreSQL), Major: "17",
-		FromImage: "img:17@sha256:aa", ToImage: "img:17@sha256:bb", Window: window,
+		FromImage: "registry.example/pg:17@sha256:aa", ToImage: "registry.example/pg:17@sha256:bb", Window: window,
 	}
 }
 

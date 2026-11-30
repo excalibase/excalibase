@@ -83,7 +83,7 @@ type fakePatcher struct {
 	calls      []string
 }
 
-var testPlan = MaintenancePlan{Major: "17", FromImage: "img:17@sha256:aa", ToImage: "img:17@sha256:bb"}
+var testPlan = MaintenancePlan{Major: "17", FromImage: "registry.example/pg:17@sha256:aa", ToImage: "registry.example/pg:17@sha256:bb"}
 
 func (p *fakePatcher) Prepare(_ context.Context, inst *domain.DatabaseInstance) (MaintenancePlan, error) {
 	p.calls = append(p.calls, "prepare:"+inst.ProjectID)
