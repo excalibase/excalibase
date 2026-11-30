@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"path"
 	"regexp"
 	"strings"
@@ -30,6 +31,13 @@ const maxConcurrentBodyChecks = 2
 // defaultBodyCheckWait is how long a body waits for a free slot: longer than a check takes,
 // shorter than a client gives up.
 const defaultBodyCheckWait = 2 * time.Second
+
+// defaultBodyReadTimeout is the whole time a client has to send a body the proxy checks: a create is
+// a few KiB, so this is generous, and without it a client that trickles a body holds a slot indefinitely.
+const defaultBodyReadTimeout = 10 * time.Second
+
+// errSlowBody answers a body that did not arrive in time.
+var errSlowBody = errors.New("the request body did not arrive in time")
 
 // errBusy answers a body that would exceed maxConcurrentBodyChecks; the caller retries.
 var errBusy = fmt.Errorf("%w: too many requests are being checked", ErrRefused)
@@ -84,6 +92,8 @@ type Handler struct {
 	bodyChecks chan struct{}
 	// bodyCheckWait is how long a request waits for a slot before it is answered 503.
 	bodyCheckWait time.Duration
+	// bodyReadTimeout is the whole time a client has to send a body the proxy checks.
+	bodyReadTimeout time.Duration
 }
 
 // NewHandler proxies allowed calls to target through transport.
@@ -100,10 +110,11 @@ func NewHandler(policy Policy, target *url.URL, transport http.RoundTripper) *Ha
 		FlushInterval: -1,
 	}
 	return &Handler{policy: policy, target: target, transport: transport, forward: forward,
-		bodyChecks: make(chan struct{}, maxConcurrentBodyChecks), bodyCheckWait: defaultBodyCheckWait}
+		bodyChecks: make(chan struct{}, maxConcurrentBodyChecks), bodyCheckWait: defaultBodyCheckWait, bodyReadTimeout: defaultBodyReadTimeout}
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	r = r.WithContext(context.WithValue(r.Context(), responseControlKey{}, http.NewResponseController(w)))
 	if h.servePlatformInspect(w, r) {
 		return
 	}
@@ -350,9 +361,9 @@ func (h *Handler) checkBody(r *http.Request, check func([]byte) error) error {
 	case <-r.Context().Done():
 		return r.Context().Err()
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxCreateBody+1))
+	body, err := h.readBody(r)
 	if err != nil {
-		return fmt.Errorf("read request body: %w", err)
+		return err
 	}
 	if len(body) > maxCreateBody {
 		return refuse("request body is larger than %d bytes", maxCreateBody)
@@ -366,11 +377,35 @@ func (h *Handler) checkBody(r *http.Request, check func([]byte) error) error {
 	return check(checked)
 }
 
+// responseControlKey carries the connection's controller, which owns the read deadline.
+type responseControlKey struct{}
+
+// readBody reads the request body within bodyReadTimeout from now. The deadline is lifted once the
+// body is in, so the streams that follow on the connection are not bound by it; after a failure it
+// stays, so the server does not wait on the rest of a body it has given up on.
+func (h *Handler) readBody(r *http.Request) ([]byte, error) {
+	control, _ := r.Context().Value(responseControlKey{}).(*http.ResponseController)
+	armed := control != nil && control.SetReadDeadline(time.Now().Add(h.bodyReadTimeout)) == nil
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxCreateBody+1))
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return nil, errSlowBody
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read request body: %w", err)
+	}
+	if armed {
+		_ = control.SetReadDeadline(time.Time{})
+	}
+	return body, nil
+}
+
 func (h *Handler) refuse(w http.ResponseWriter, r *http.Request, err error) {
 	status := http.StatusForbidden
 	switch {
 	case errors.Is(err, errFirewallDown), errors.Is(err, errBridgeUnfenced), errors.Is(err, errBusy):
 		status = http.StatusServiceUnavailable
+	case errors.Is(err, errSlowBody):
+		status = http.StatusRequestTimeout
 	case errors.Is(err, errNoSuchThing):
 		status = http.StatusNotFound
 	case !errors.Is(err, ErrRefused) && !errors.Is(err, errNotManaged):
