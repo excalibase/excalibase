@@ -65,7 +65,31 @@ type AccessToken struct {
 	CreatedAt   *time.Time `json:"createdAt,omitempty"`
 	ExpiresAt   *time.Time `json:"expiresAt,omitempty"`
 	LastUsed    *time.Time `json:"lastUsed,omitempty"`
+	// KeyID is the public half of an access key (EXC-763); for such a row
+	// TokenHash equals it, so every route that names a token by hash names a
+	// key by its ID. Empty on a legacy PAT or session.
+	KeyID string `json:"keyId,omitempty"`
+	// SecretHash is the digest of an access key's secret; empty on a legacy token.
+	SecretHash string `json:"-"`
+	// Status is "active" or "revoked"; empty reads as active (legacy rows).
+	Status string `json:"status,omitempty"`
+	// PolicyRef points at the policy that narrows this key (EXC-444). Empty
+	// means the creator's access narrowed by scopes and project binding.
+	PolicyRef string `json:"policyRef,omitempty"`
 }
+
+// Access key statuses.
+const (
+	TokenStatusActive  = "active"
+	TokenStatusRevoked = "revoked"
+)
+
+// IsAccessKey reports whether the row is an access key rather than a legacy token.
+func (t *AccessToken) IsAccessKey() bool { return t != nil && t.KeyID != "" }
+
+// IsRevoked reports whether the key was revoked. A legacy row has no status
+// and is never revoked this way (its revoke deletes the row).
+func (t *AccessToken) IsRevoked() bool { return t != nil && t.Status == TokenStatusRevoked }
 
 type AuditEntry struct {
 	ID         int64      `json:"id"`

@@ -74,6 +74,27 @@ curl -X POST -H "Authorization: Bearer $OLD_PAT" -H 'Content-Type: application/j
 
 Only the token's owner can rotate it, with one exception: a platform admin may rotate a **service account's** token (see 1.2), because that is exactly what the rotation job does. Admins can revoke any token from a session. A narrowed PAT (scoped or project-bound) may revoke only tokens no broader than itself. Creating, revoking and rotating write `access_token` audit rows (`token.create`, `token.revoke`, `token.rotate`) carrying the display prefix and who acted — never the secret or its hash. One user may mint at most 20 tokens an hour; past that the API answers `429`. An expired token is refused with `401` and `"code":"token_expired"`, so a CI job that starts failing with that code needs a rotate, not a re-login.
 
+#### Access keys (EXC-763, `FEATURE_ACCESSKEYS`)
+
+Off by default (Helm `env.FEATURE_ACCESSKEYS`, or `.env` on a single host; same on both). On, `POST /api/auth/tokens` mints an **access key** instead of an `excb_` token: a public **access key ID** (`EXCK` and 16 characters, safe to log and show) and a **secret access key** (43 characters, shown once). Clients send one header, `Authorization: Bearer <accessKeyId>.<secretAccessKey>`, which is the `token` field of the response; nothing about MCP, the SDK or a script changes except the string.
+
+```bash
+curl -X POST -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
+  -d '{"name":"ci-deploy","expiresIn":"30d"}' https://<host>/api/auth/tokens
+# → {"accessKeyId":"EXCK…","secretAccessKey":"…","token":"EXCK….…","expiresAt":"…", …}
+# Revoke or rotate by the key ID: DELETE /api/auth/tokens/EXCK…  and  POST /api/auth/tokens/EXCK…/rotate
+```
+
+What differs from an `excb_` token:
+
+- An access key **must expire** (default 90 days, at most 365d); `"expiresIn":"never"` answers `400`.
+- The database keeps the key ID and a SHA-256 digest of the secret (the secret is 256 random bits, so a slow password hash would only add CPU cost to every request; `hash_alg` records the scheme so a stronger one can replace it row by row). The secret is never stored, logged or audited; audit rows carry the key ID.
+- Revoking marks the key `revoked` and keeps the row (`revoked_at`); the next request with it is refused, with no cache. Rotation with `graceSeconds` shortens the old key's expiry as for a token.
+- An unknown ID, a wrong secret, a revoked key and a malformed key all answer the same `401`. `token_expired` is said only to a caller that holds the right secret. Each failed attempt spends from a budget of 30 per minute per network (shared by every replica); past it a failure answers `429` with `Retry-After`. A valid key spends nothing, so someone else's guesses cannot lock it out.
+- A service account's token stays an `excb_` token, and so do sign-in sessions and metrics keys.
+
+Turning the flag off stops minting keys; keys already minted keep working until they expire or are revoked, and `excb_` tokens are untouched. The `policy_ref` column is reserved for the IAM-style policy that EXC-444 attaches; today a key is limited by its scopes and project binding, like a token.
+
 ### 1.2. Service identity: service accounts and capability tokens
 
 The platform's own components no longer authenticate as a human admin. Each one has a **service principal** — a user with `kind = service` that has no password, is refused by `/api/auth/login` and `/api/auth/register`, and can never be added to an organization. Its only credential is a **capability token**.

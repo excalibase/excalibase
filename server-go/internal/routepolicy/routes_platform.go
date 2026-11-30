@@ -98,7 +98,7 @@ var platformRows = []Row{
 	{Methods: post, Pattern: "/api/auth/mfa/enroll/confirm", Trust: trustNone, Auth: AuthSession, SessionOnly: true, Owner: OwnerNone, Unrestricted: true, Note: "the first code turns it on and shows the recovery codes once; a signed-in session only"},
 	{Methods: post, Pattern: "/api/auth/mfa/disable", Trust: trustNone, Auth: AuthSession, SessionOnly: true, Owner: OwnerNone, Unrestricted: true, Note: "needs a current code or a recovery code; locks after repeated failures; audited; a signed-in session only"},
 	{Methods: get, Pattern: "/api/auth/tokens/", Auth: AuthSession, Owner: OwnerTokenSubject, Discloses: NoSecret, Note: "lists only the caller's own personal access tokens; sessions and service tokens never appear"},
-	{Methods: post, Pattern: "/api/auth/tokens/", Trust: trustNone, Bootstrap: true, Auth: AuthSession, Owner: OwnerTokenSubject, Note: "a narrowed PAT may only mint a subset of its own scopes; 20 mints per user per hour; audited"},
+	{Methods: post, Pattern: "/api/auth/tokens/", Trust: trustNone, Bootstrap: true, Auth: AuthSession, Owner: OwnerTokenSubject, Note: "a narrowed PAT may only mint a subset of its own scopes; 20 mints per user per hour; audited; with FEATURE_ACCESSKEYS the new credential is an access key (EXCK id plus a secret shown once, which must expire)"},
 	{Methods: del, Pattern: "/api/auth/tokens/{tokenHash}", Trust: trustNone, Bootstrap: true, Auth: AuthSession, Owner: OwnerTokenSubject},
 	{Methods: post, Pattern: "/api/auth/tokens/{tokenHash}/rotate", Trust: trustNone, Bootstrap: true, Auth: AuthSession, Owner: OwnerTokenSubject},
 

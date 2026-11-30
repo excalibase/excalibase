@@ -192,6 +192,8 @@ var darkWork = map[features.Feature]string{
 	features.LogDeletion:      "TestLogDeletionStartsOnlyWithItsFeature",
 	// Off, credentials keep their old shape (internal/service, internal/handler).
 	features.OneTimeCredentials: "TestCredentialsStillCarryThePasswordWhileOneTimeIsOff",
+	// Off, a new personal token stays a legacy bearer token (internal/handler).
+	features.AccessKeys: "TestCreateToken_FlagOffStaysLegacy",
 	// Only MCP's invoke_function reads it; no route is gated (internal/mcpserver).
 	features.FunctionInvoke: "TestDarkToolsFollowTheirFeature",
 	// Off, rotation leaves sessions alone, credentials carry no reader and the

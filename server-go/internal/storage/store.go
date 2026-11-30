@@ -537,6 +537,16 @@ type TokenStore interface {
 	TouchTokenLastUsed(ctx context.Context, tokenHash string, at time.Time) error
 }
 
+// AccessKeyStore is the part of a token store that serves access keys
+// (EXC-763). It is separate so a store that only knows legacy tokens still
+// satisfies TokenStore; the Postgres store implements both.
+type AccessKeyStore interface {
+	// FindByAccessKeyID returns the key with that public ID, revoked or not, or nil.
+	FindByAccessKeyID(ctx context.Context, keyID string) (*domain.AccessToken, error)
+	// RevokeAccessKey marks the key revoked and keeps its row.
+	RevokeAccessKey(ctx context.Context, keyID string, at time.Time) error
+}
+
 // AuditLogStore persists audit entries.
 type AuditLogStore interface {
 	Log(ctx context.Context, entry *domain.AuditEntry) error

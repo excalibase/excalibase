@@ -6,18 +6,20 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/lib/pq"
 )
 
 // tokenColumns is the select list its scanner reads, in order.
 // The queries spell it out as one literal; query_text_test pins them to it.
-const tokenColumns = `token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions`
+const tokenColumns = `token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref`
 
 const (
-	findTokenByHashSQL     = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions FROM access_tokens WHERE token_hash = $1`
-	listTokensByUserSQL    = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions FROM access_tokens WHERE user_id = $1`
-	listTokensByProjectSQL = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions FROM access_tokens WHERE project_id = $1 ORDER BY created_at, token_hash`
+	findTokenByHashSQL     = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref FROM access_tokens WHERE token_hash = $1`
+	listTokensByUserSQL    = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref FROM access_tokens WHERE user_id = $1 AND status = 'active'`
+	findTokenByKeyIDSQL    = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref FROM access_tokens WHERE key_id = $1`
+	listTokensByProjectSQL = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref FROM access_tokens WHERE project_id = $1 ORDER BY created_at, token_hash`
 )
 
 func (s *Store) CreateToken(ctx context.Context, t *domain.AccessToken) error {
@@ -30,9 +32,10 @@ func (s *Store) CreateToken(ctx context.Context, t *domain.AccessToken) error {
 		expiresAt = sql.NullTime{Valid: true, Time: t.ExpiresAt.UTC()}
 	}
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO access_tokens (token_hash, token_prefix, user_id, name, created_at, expires_at, scopes, project_id, permissions)
-		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-		t.TokenHash, t.TokenPrefix, t.UserID, t.Name, createdAt, expiresAt, nullString(t.Scopes), nullString(t.ProjectID), pq.Array(t.Permissions))
+		`INSERT INTO access_tokens (token_hash, token_prefix, user_id, name, created_at, expires_at, scopes, project_id, permissions, key_id, secret_hash, hash_alg, policy_ref)
+		 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+		t.TokenHash, t.TokenPrefix, t.UserID, t.Name, createdAt, expiresAt, nullString(t.Scopes), nullString(t.ProjectID), pq.Array(t.Permissions),
+		nullString(t.KeyID), nullString(t.SecretHash), nullString(hashAlgOf(t)), nullString(t.PolicyRef))
 	return err
 }
 
@@ -46,6 +49,36 @@ func (s *Store) FindByTokenHash(ctx context.Context, hash string) (*domain.Acces
 		return nil, err
 	}
 	return t, nil
+}
+
+// FindByAccessKeyID returns the access key with that public ID, revoked or not
+// (the caller refuses a revoked one), or nil.
+func (s *Store) FindByAccessKeyID(ctx context.Context, keyID string) (*domain.AccessToken, error) {
+	t, err := scanPgToken(s.db.QueryRowContext(ctx, findTokenByKeyIDSQL, keyID))
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// RevokeAccessKey marks the key revoked and keeps the row, so audit and
+// last_used still say which key it was. Revoking twice is not an error.
+func (s *Store) RevokeAccessKey(ctx context.Context, keyID string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE access_tokens SET status = 'revoked', revoked_at = COALESCE(revoked_at, $2) WHERE key_id = $1`,
+		keyID, at.UTC())
+	return err
+}
+
+// hashAlgOf names the scheme behind SecretHash; legacy tokens have none.
+func hashAlgOf(t *domain.AccessToken) string {
+	if t.SecretHash == "" {
+		return ""
+	}
+	return auth.AccessKeyHashAlg
 }
 
 func (s *Store) ListTokensByUser(ctx context.Context, userID string) ([]*domain.AccessToken, error) {
@@ -112,9 +145,9 @@ func nullString(v string) sql.NullString {
 func scanPgToken(r pgRowScanner) (*domain.AccessToken, error) {
 	var t domain.AccessToken
 	var createdAt, expiresAt, lastUsed sql.NullTime
-	var scopes, projectID sql.NullString
+	var scopes, projectID, keyID, secretHash, status, policyRef sql.NullString
 	var permissions pq.StringArray
-	if err := r.Scan(&t.TokenHash, &t.TokenPrefix, &t.UserID, &t.Name, &createdAt, &expiresAt, &lastUsed, &scopes, &projectID, &permissions); err != nil {
+	if err := r.Scan(&t.TokenHash, &t.TokenPrefix, &t.UserID, &t.Name, &createdAt, &expiresAt, &lastUsed, &scopes, &projectID, &permissions, &keyID, &secretHash, &status, &policyRef); err != nil {
 		return nil, err
 	}
 	if createdAt.Valid {
@@ -131,6 +164,7 @@ func scanPgToken(r pgRowScanner) (*domain.AccessToken, error) {
 	}
 	t.Scopes = scopes.String
 	t.ProjectID = projectID.String
+	t.KeyID, t.SecretHash, t.Status, t.PolicyRef = keyID.String, secretHash.String, status.String, policyRef.String
 	if len(permissions) > 0 {
 		t.Permissions = []string(permissions)
 	}

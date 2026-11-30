@@ -1251,6 +1251,8 @@ type handlerDeps struct {
 	// rlTokenCreate bounds personal access token minting per user (EXC-536),
 	// so a stolen session cannot mint credentials in bulk.
 	rlTokenCreate func(http.Handler) http.Handler
+	// keyFailureGuard bounds failed access-key attempts per network; nil throttles nothing.
+	keyFailureGuard auth.FailureGuard
 	// rlOrgCreate bounds organization creation per user (EXC-553).
 	rlOrgCreate func(http.Handler) http.Handler
 	// rlMetricsScrape bounds scrapes of a project's metrics endpoint (EXC-657).
@@ -1970,6 +1972,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		log.Fatalf("service token ceilings: %v", err)
 	}
 	authHandler.SetServiceTokenCeilings(ceilings)
+	authHandler.SetAccessKeyFlags(cfg.Features())
 
 	var vaultHandler *handler.VaultHandler
 	if localVault != nil {
@@ -2141,6 +2144,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		rlDataPlane:            custommw.RateLimit(custommw.PerProjectAndUser, 120, time.Second),
 		rlMailSend:             sharedLimit(rateCounter, "mail-send", custommw.PerUser, 5, time.Hour),
 		rlTokenCreate:          newTokenCreateLimiter(rateCounter),
+		keyFailureGuard:        auth.NewKeyFailureGuard(rateCounter, accessKeyFailureBudget, auth.KeyFailureWindow),
 		rlTrustVerify:          custommw.RateLimit(custommw.PerUser, trustVerifyBudget, time.Minute),
 		rlOrgCreate:            newOrgCreateLimiter(rateCounter),
 		rlMetricsScrape:        newMetricsScrapeLimiter(),
@@ -2272,7 +2276,8 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	}
 	r.Use(custommw.EndStreamsOnShutdown(d.streams.Done()))
 	r.Use(custommw.RequestDeadline(requestDeadline))
-	r.Use(auth.ExtractAuth(sqlStore))
+	// Failed access-key attempts spend a shared per-network budget (EXC-763); a valid key spends nothing.
+	r.Use(auth.ExtractAuthGuarded(sqlStore, d.keyFailureGuard))
 	// A site deploy token (EXC-620) reaches only its own site's deploys.
 	r.Use(custommw.SiteDeployTokenGate(d.siteDeployTokens, sqlStore))
 	// A metrics key (EXC-657) reaches only its own project's metrics endpoint.
@@ -2548,6 +2553,10 @@ func buildSSOProvidersHandler(cfg config.AppConfig, vc vaultclient.VaultClient, 
 // tokenCreateBudget is how many personal access tokens one user may mint per
 // hour. Install scripts mint two; nobody legitimately needs more than a few.
 const tokenCreateBudget = 20
+
+// accessKeyFailureBudget is how many failed access-key attempts one network may
+// make per minute before further failures answer 429. A valid key is not counted.
+const accessKeyFailureBudget = 30
 
 // metricsScrapesPerMinute is a scrape a second for one key holder on one
 // project; the data changes once a minute.

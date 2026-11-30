@@ -11,7 +11,9 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -68,7 +70,9 @@ func (h *AuthHandler) ListTokens(w http.ResponseWriter, r *http.Request) {
 // ID is the route identifier revoke and rotate take: a one-way digest of the
 // secret, never the secret itself.
 type personalTokenView struct {
-	ID          string     `json:"id"`
+	ID string `json:"id"`
+	// AccessKeyID is the public ID of an access key; empty on a legacy token.
+	AccessKeyID string     `json:"accessKeyId,omitempty"`
 	TokenPrefix string     `json:"tokenPrefix"`
 	Name        string     `json:"name"`
 	Scopes      string     `json:"scopes"`
@@ -84,11 +88,11 @@ type personalTokenView struct {
 func personalTokenViews(tokens []*domain.AccessToken) []personalTokenView {
 	views := make([]personalTokenView, 0, len(tokens))
 	for _, t := range tokens {
-		if auth.IsSessionToken(t) || auth.IsCapabilityToken(t) {
+		if auth.IsSessionToken(t) || auth.IsCapabilityToken(t) || t.IsRevoked() {
 			continue
 		}
 		views = append(views, personalTokenView{
-			ID: t.TokenHash, TokenPrefix: t.TokenPrefix, Name: t.Name, Scopes: t.Scopes,
+			ID: t.TokenHash, AccessKeyID: t.KeyID, TokenPrefix: t.TokenPrefix, Name: t.Name, Scopes: t.Scopes,
 			ProjectID: t.ProjectID, CreatedAt: t.CreatedAt, ExpiresAt: t.ExpiresAt, LastUsed: t.LastUsed,
 		})
 	}
@@ -124,6 +128,8 @@ type tokenSpec struct {
 	userID, name, scopes, projectID string
 	permissions                     []string
 	lifetime                        auth.PATLifetime
+	// accessKey asks for an access key rather than a legacy bearer token.
+	accessKey bool
 }
 
 // decodeCreateToken parses and validates a token-creation body. On refusal
@@ -171,7 +177,37 @@ func (h *AuthHandler) decodeCreateToken(w http.ResponseWriter, r *http.Request, 
 		httpError(w, err.message, err.status)
 		return tokenSpec{}, false
 	}
+	if err := h.chooseCredential(r.Context(), &spec); err != nil {
+		httpError(w, err.message, err.status)
+		return tokenSpec{}, false
+	}
 	return spec, true
+}
+
+// SetAccessKeyFlags turns on minting access keys for new personal tokens
+// (FEATURE_ACCESSKEYS). Unset, every new token is a legacy bearer token.
+func (h *AuthHandler) SetAccessKeyFlags(flags features.Flags) { h.accessKeyFlags = flags }
+
+// accessKeyStore returns the token store's access-key half, or nil when the
+// store only knows legacy tokens.
+func (h *AuthHandler) accessKeyStore() storage.AccessKeyStore {
+	keys, _ := h.tokenStore.(storage.AccessKeyStore)
+	return keys
+}
+
+// chooseCredential decides whether a new token is an access key: only when the
+// flag is on and the store can hold one. A service principal's capability token
+// stays a bearer token, since the install scripts handle that form. An access
+// key must expire.
+func (h *AuthHandler) chooseCredential(ctx context.Context, spec *tokenSpec) *refusal {
+	if len(spec.permissions) > 0 || h.accessKeyStore() == nil || !features.Enabled(ctx, h.accessKeyFlags, features.AccessKeys) {
+		return nil
+	}
+	if spec.lifetime.Never {
+		return &refusal{http.StatusBadRequest, "an access key must expire: give expiresIn up to 365d"}
+	}
+	spec.accessKey = true
+	return nil
 }
 
 // requestedLifetime reads expiresIn or expiresInDays, never both.
@@ -385,11 +421,16 @@ func (h *AuthHandler) callerCanSeeProject(r *http.Request, user *domain.User, pr
 // is set, confined to that project). The raw secret is returned exactly once
 // and never stored.
 func (h *AuthHandler) issueToken(ctx context.Context, spec tokenSpec) (string, *domain.AccessToken, error) {
-	raw := auth.GenerateToken()
+	raw, identity, err := newCredential(spec.accessKey)
+	if err != nil {
+		return "", nil, err
+	}
 	now := time.Now()
 	token := &domain.AccessToken{
-		TokenHash:   auth.HashToken(raw),
-		TokenPrefix: auth.TokenPrefix(raw),
+		TokenHash:   identity.TokenHash,
+		TokenPrefix: identity.TokenPrefix,
+		KeyID:       identity.KeyID,
+		SecretHash:  identity.SecretHash,
 		UserID:      spec.userID,
 		Name:        spec.name,
 		Scopes:      spec.scopes,
@@ -404,7 +445,36 @@ func (h *AuthHandler) issueToken(ctx context.Context, spec tokenSpec) (string, *
 	return raw, token, nil
 }
 
+// credentialIdentity is what a new credential stores about itself.
+type credentialIdentity struct{ TokenHash, TokenPrefix, KeyID, SecretHash string }
+
+// newCredential mints a legacy bearer token, or an access key whose row is
+// keyed by its public ID. It returns the raw bearer string to show once.
+func newCredential(accessKey bool) (string, credentialIdentity, error) {
+	if !accessKey {
+		raw := auth.GenerateToken()
+		return raw, credentialIdentity{TokenHash: auth.HashToken(raw), TokenPrefix: auth.TokenPrefix(raw)}, nil
+	}
+	key, err := auth.GenerateAccessKey()
+	if err != nil {
+		return "", credentialIdentity{}, err
+	}
+	return key.Raw, credentialIdentity{
+		TokenHash: key.KeyID, TokenPrefix: key.KeyID, KeyID: key.KeyID, SecretHash: auth.HashAccessKeySecret(key.Secret),
+	}, nil
+}
+
 func issuedTokenResponse(raw string, token *domain.AccessToken) map[string]interface{} {
+	resp := issuedTokenFields(raw, token)
+	if token.IsAccessKey() {
+		_, secret, _ := auth.ParseAccessKey(raw)
+		resp["accessKeyId"] = token.KeyID
+		resp["secretAccessKey"] = secret // returned once
+	}
+	return resp
+}
+
+func issuedTokenFields(raw string, token *domain.AccessToken) map[string]interface{} {
 	return map[string]interface{}{
 		"token":       raw, // returned once
 		"prefix":      token.TokenPrefix,
@@ -429,7 +499,7 @@ func (h *AuthHandler) RevokeToken(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := h.tokenStore.DeleteToken(r.Context(), tok.TokenHash); err != nil {
+	if err := h.retireNow(r.Context(), tok); err != nil {
 		httpError(w, "revoke failed", http.StatusInternalServerError)
 		return
 	}
@@ -476,6 +546,7 @@ func (h *AuthHandler) RotateToken(w http.ResponseWriter, r *http.Request) {
 		projectID:   tok.ProjectID,
 		permissions: tok.Permissions,
 		lifetime:    auth.LifetimeOf(tok),
+		accessKey:   tok.IsAccessKey() && h.accessKeyStore() != nil,
 	})
 	if err != nil {
 		httpError(w, safeError(err), http.StatusInternalServerError)
@@ -556,11 +627,20 @@ func decodeGrace(w http.ResponseWriter, r *http.Request) (time.Duration, bool) {
 	return time.Duration(req.GraceSeconds) * time.Second, true
 }
 
+// retireNow ends a credential at once. An access key is marked revoked and its
+// row kept, for audit and last_used; a legacy token is deleted as before.
+func (h *AuthHandler) retireNow(ctx context.Context, tok *domain.AccessToken) error {
+	if keys := h.accessKeyStore(); tok.IsAccessKey() && keys != nil {
+		return keys.RevokeAccessKey(ctx, tok.KeyID, time.Now())
+	}
+	return h.tokenStore.DeleteToken(ctx, tok.TokenHash)
+}
+
 // retireToken deletes the old token, or shortens it to the grace window.
 // The window never extends an expiry that was already sooner.
 func (h *AuthHandler) retireToken(ctx context.Context, old *domain.AccessToken, grace time.Duration) (*time.Time, error) {
 	if grace == 0 {
-		return nil, h.tokenStore.DeleteToken(ctx, old.TokenHash)
+		return nil, h.retireNow(ctx, old)
 	}
 	until := time.Now().Add(grace)
 	if old.ExpiresAt != nil && old.ExpiresAt.Before(until) {
