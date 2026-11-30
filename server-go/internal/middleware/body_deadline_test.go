@@ -50,7 +50,7 @@ func TestBodyDeadlineCutsOffAStalledBody(t *testing.T) {
 
 // The routes that stream or take uploads keep the connection's own lifetime.
 func TestBodyDeadlineSkipsLongRoutes(t *testing.T) {
-	for _, path := range []string{"/storage/v1/upload", "/api/schema/p1/import", "/api/schema/p1/import/preview"} {
+	for _, path := range []string{"/storage/v1/upload", "/api/schema/p1/import", "/api/schema/p1/import/preview", "/api/provision/p1/snapshot/export"} {
 		t.Run(path, func(t *testing.T) {
 			server := httptest.NewServer(BodyDeadline(100 * time.Millisecond)(readsBody))
 			t.Cleanup(func() { server.CloseClientConnections(); server.Close() })
