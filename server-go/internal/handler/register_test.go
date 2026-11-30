@@ -268,3 +268,29 @@ func TestRegister_SignInWaitsForTheEmailedLink(t *testing.T) {
 		t.Fatalf("login after verifying: %d %s", w.Code, w.Body.String())
 	}
 }
+
+// An address is at most 254 bytes; a longer one could register but never sign in by address.
+func TestIsValidEmailBoundsTheLengthAt254Bytes(t *testing.T) {
+	const domain = "@example.com"
+	atLimit := strings.Repeat("a", maxEmailBytes-len(domain)) + domain
+	if len(atLimit) != 254 || !isValidEmail(atLimit) {
+		t.Fatalf("a %d-byte address must be accepted", len(atLimit))
+	}
+	if over := "a" + atLimit; len(over) != 255 || isValidEmail(over) {
+		t.Fatalf("a %d-byte address must be refused", len(over))
+	}
+}
+
+func TestRegister_RefusesAnAddressOver254BytesAsInvalid(t *testing.T) {
+	r, _, setupToken := setupRegisterRouter(t)
+	address := strings.Repeat("a", 255-len("@example.com")) + "@example.com"
+	body := fmt.Sprintf(`{"username":"test","email":%q,"password":%q,"setupToken":%q}`,
+		address, testutil.FixturePassword("inv-email"), setupToken)
+	req := httptest.NewRequest("POST", testRegisterPath, strings.NewReader(body))
+	req.Header.Set(sharedContentType, sharedMIMEJSON)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("got %d %s, want the normal 400", w.Code, w.Body.String())
+	}
+}

@@ -34,8 +34,11 @@ func isValidID(id string) bool {
 // validEmail basic email format check
 var validEmail = regexp.MustCompile(`^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$`)
 
+// maxEmailBytes is the longest address there is (RFC 5321); a sign-in by address caps names above it.
+const maxEmailBytes = 254
+
 func isValidEmail(email string) bool {
-	return validEmail.MatchString(email)
+	return len(email) <= maxEmailBytes && validEmail.MatchString(email)
 }
 
 // validUsername is the rule for a new account's name; Studio's sign-up form
