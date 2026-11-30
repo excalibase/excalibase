@@ -25,6 +25,7 @@ const (
 	cnpgPodRoleLabel         = "cnpg.io/podRole"
 	cnpgInstanceRole         = "instance"
 	cnpgInstancesField       = "instances"
+	cnpgStatusField          = "status"
 	readClusterFormat        = "read cluster: %w"
 )
 
@@ -251,7 +252,7 @@ func (p *K8sMaintenancePatcher) servingOn(ctx context.Context, inst *domain.Data
 	if specImage(cluster) != image || !k8s.ClusterFullyServing(cluster) {
 		return false, nil
 	}
-	instances, _, _ := unstructured.NestedInt64(cluster.Object, "status", cnpgInstancesField)
+	instances, _, _ := unstructured.NestedInt64(cluster.Object, cnpgStatusField, cnpgInstancesField)
 	name := maintenanceClusterName(inst)
 	pods, err := p.client.GetPods(ctx, inst.Namespace, cnpgClusterLabel+"="+name+","+cnpgPodRoleLabel+"="+cnpgInstanceRole)
 	if err != nil {
