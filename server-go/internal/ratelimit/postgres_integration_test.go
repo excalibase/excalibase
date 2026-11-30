@@ -184,7 +184,7 @@ func TestPostgresRefundIgnoresAHitFromAnEarlierWindow(t *testing.T) {
 func TestPostgresCountsAKeyTooLongForAnIndex(t *testing.T) {
 	counter := ratelimit.NewPostgres(sharedDB(t))
 	ctx := context.Background()
-	long := "name:" + incompressible(4000)
+	long := "typed-name-" + incompressible(4000)
 	first, err := counter.Take(ctx, long, 1, time.Minute)
 	if err != nil || !first.Allowed {
 		t.Fatalf("%+v %v", first, err)
