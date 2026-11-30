@@ -185,7 +185,12 @@ func (h *policyHarness) request(method, path, token string) (int, string) {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	w := httptest.NewRecorder()
-	h.router.ServeHTTP(w, req)
+	serve := h.router
+	if path == "/metrics" {
+		// A scrape arrives on the in-cluster listener; the public one answers 404 (metrics_listener_test.go).
+		serve = custommw.MarkInternalListener(h.router)
+	}
+	serve.ServeHTTP(w, req)
 	return w.Code, w.Body.String()
 }
 

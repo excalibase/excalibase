@@ -70,7 +70,7 @@ var (
 )
 
 // Middleware records one excalibase_http_requests_total sample per request,
-// labeled by the matched chi route pattern, method and response status. It is
+// labeled by the matched chi route pattern, method and response status class. It is
 // meant to sit early in the chain so it observes the status every downstream
 // handler and middleware ultimately writes.
 func Middleware(next http.Handler) http.Handler {
@@ -86,8 +86,30 @@ func Middleware(next http.Handler) http.Handler {
 		if status == 0 {
 			status = http.StatusOK // handler wrote a body without an explicit header
 		}
-		httpRequests.WithLabelValues(route, r.Method, strconv.Itoa(status)).Inc()
+		httpRequests.WithLabelValues(route, methodLabel(r.Method), statusLabel(status)).Inc()
 	})
+}
+
+// methodLabel maps a request method onto a fixed set. Go accepts any token as
+// a method, so the raw value is client-controlled and would mint a new series
+// per distinct string.
+func methodLabel(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut,
+		http.MethodPatch, http.MethodDelete, http.MethodOptions:
+		return method
+	default:
+		return "OTHER"
+	}
+}
+
+// statusLabel reports the status class. A customer function chooses its own
+// status code, so the exact value would mint up to ~900 series per route.
+func statusLabel(status int) string {
+	if status < 100 || status > 599 {
+		return "other"
+	}
+	return strconv.Itoa(status/100) + "xx"
 }
 
 // ObserveProvision records the duration and outcome of a provisioning
