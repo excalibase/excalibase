@@ -1,7 +1,13 @@
 -- The platform database's own role (EXC-910): it owns the database and everything in it and is no
 -- superuser, as the Kubernetes chart's platform role is. Run by platform-db-role.sh as the bootstrap
 -- superuser, on every start of the stack, so a new install and an upgrade take the same path.
--- Variables: role (the name), pw (its password).
+-- Variables: role (the name) on the psql command line; the password in the environment as
+-- PLATFORM_ROLE_PASSWORD, so it is in no process listing.
+--
+-- Left to the superuser: default privileges, large objects, publications, event triggers, text search
+-- configurations, collations, statistics objects and extensions are not handed over. A change that needs
+-- one of them is made as the bootstrap superuser (docker exec excalibase-postgres psql -U excalibase).
+\getenv pw PLATFORM_ROLE_PASSWORD
 
 SELECT format('CREATE ROLE %I', :'role')
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'role') \gexec

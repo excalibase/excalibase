@@ -14,6 +14,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 
+	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
 )
@@ -26,6 +27,8 @@ const (
 	platformDatabase = "excalibase_platform"
 	bootstrapRole    = "excalibase"
 	platformRole     = "platform"
+	// platformImage is the stack's own postgres, as deploy/single-host/compose.yaml pins it.
+	platformImage = "postgres:17-alpine"
 )
 
 type platformServer struct {
@@ -39,7 +42,10 @@ func startPlatformServer(t *testing.T) *platformServer {
 	t.Helper()
 	ctx := context.Background()
 	password := testutil.FixturePassword("platform-bootstrap")
-	container, err := tcpostgres.Run(ctx, "postgres:17-alpine",
+	if err := imagepull.EnsureLocal(ctx, platformImage); err != nil {
+		t.Fatal(err)
+	}
+	container, err := tcpostgres.Run(ctx, platformImage,
 		tcpostgres.WithDatabase(platformDatabase), tcpostgres.WithUsername(bootstrapRole), tcpostgres.WithPassword(password),
 		pgready.Wait())
 	if err != nil {
@@ -66,8 +72,8 @@ func (s *platformServer) runRoleScript(t *testing.T, password string) {
 	if err := s.container.CopyToContainer(ctx, script, "/platform-db-role.sql", 0o644); err != nil {
 		t.Fatal(err)
 	}
-	command := []string{"sh", "-c", fmt.Sprintf("PGPASSWORD=%s psql -h 127.0.0.1 -U %s -d %s -v ON_ERROR_STOP=1 -v role=%s -v pw=%s -f /platform-db-role.sql",
-		s.bootstrap, bootstrapRole, platformDatabase, platformRole, password)}
+	command := []string{"sh", "-c", fmt.Sprintf("PGPASSWORD=%s PLATFORM_ROLE_PASSWORD=%s psql -h 127.0.0.1 -U %s -d %s -v ON_ERROR_STOP=1 -v role=%s -f /platform-db-role.sql",
+		s.bootstrap, password, bootstrapRole, platformDatabase, platformRole)}
 	code, out, err := s.container.Exec(ctx, command)
 	if err != nil || code != 0 {
 		var text strings.Builder
@@ -146,7 +152,7 @@ func TestPlatformRoleTakesOverAnInstallTheBootstrapSuperuserBuilt(t *testing.T) 
 	if _, err := superuser.Exec(`CREATE TYPE legacy_mood AS ENUM ('ok'); CREATE SEQUENCE legacy_seq; CREATE VIEW legacy_view AS SELECT 1 AS one; CREATE FUNCTION legacy_fn() RETURNS int LANGUAGE sql AS 'SELECT 1'`); err != nil {
 		t.Fatal(err)
 	}
-	if got := queryString(t, superuser, `SELECT count(*)::text FROM pg_tables WHERE schemaname = 'public' AND tableowner = $1`, bootstrapRole); got == "0" {
+	if queryString(t, superuser, `SELECT count(*)::text FROM pg_tables WHERE schemaname = 'public' AND tableowner = $1`, bootstrapRole) == "0" {
 		t.Fatal("the fixture has no table owned by the bootstrap superuser")
 	}
 

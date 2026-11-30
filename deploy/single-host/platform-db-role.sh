@@ -18,7 +18,7 @@ fi
 password=$(cat "$creds/password")
 case $password in *[!0-9a-f]* | "") echo "platform-db-role: $creds/password is not a hex secret" >&2; exit 1 ;; esac
 
-psql -X -q -v ON_ERROR_STOP=1 -v role="$role" -v pw="$password" -f /platform-db-role.sql
+PLATFORM_ROLE_PASSWORD="$password" psql -X -q -v ON_ERROR_STOP=1 -v role="$role" -f /platform-db-role.sql
 
 umask 077
 printf 'postgres://%s:%s@postgres:5432/%s?sslmode=disable' "$role" "$password" "$PGDATABASE" >"$creds/url.new"
