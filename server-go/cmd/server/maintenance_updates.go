@@ -42,6 +42,8 @@ func startMaintenanceUpdates(cfg config.AppConfig, sqlStore storage.PlatformStor
 		log.Println("WARN: maintenance updates are on but the platform database or Kubernetes is not wired; not started")
 		return noop
 	}
+	runMaintenanceBackfill(context.Background(), updates)
+	provSvc.SetMaintenanceSkips(updates)
 	updater := service.NewMaintenanceUpdater(service.MaintenanceUpdaterConfig{
 		Instances: instances,
 		Updates:   updates,
@@ -56,4 +58,20 @@ func startMaintenanceUpdates(cfg config.AppConfig, sqlStore storage.PlatformStor
 	})
 	log.Printf("Maintenance updates started (every %s; leader only)", maintenanceUpdateInterval)
 	return updater.Start(context.Background(), maintenanceUpdateInterval)
+}
+
+// runMaintenanceBackfill moves, once per install, the databases an older release
+// created as opted out to taking part (the store makes later calls no-ops). A
+// failure is logged and tried again at the next start; the updater is
+// conservative meanwhile, since those databases read as opted out.
+func runMaintenanceBackfill(ctx context.Context, updates storage.MaintenanceUpdateStore) int64 {
+	moved, err := updates.BackfillMaintenanceDefault(ctx)
+	if err != nil {
+		log.Printf("WARN: maintenance default backfill failed, will retry at the next start: %v", err)
+		return 0
+	}
+	if moved > 0 {
+		log.Printf("Maintenance updates: %d databases that never chose now take part", moved)
+	}
+	return moved
 }

@@ -17,8 +17,39 @@ import (
 var sundayInWindow = time.Date(2026, 11, 29, 2, 30, 0, 0, time.UTC)
 
 type fakeMaintenanceStore struct {
-	mu   sync.Mutex
-	runs []domain.MaintenanceUpdate
+	mu    sync.Mutex
+	runs  []domain.MaintenanceUpdate
+	skips map[string]domain.MaintenanceSkip
+}
+
+func (f *fakeMaintenanceStore) RecordMaintenanceSkip(_ context.Context, projectID, reason string, at time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.skips == nil {
+		f.skips = map[string]domain.MaintenanceSkip{}
+	}
+	f.skips[projectID] = domain.MaintenanceSkip{Reason: reason, At: at}
+	return nil
+}
+
+func (f *fakeMaintenanceStore) ClearMaintenanceSkip(_ context.Context, projectID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.skips, projectID)
+	return nil
+}
+
+func (f *fakeMaintenanceStore) MaintenanceSkip(_ context.Context, projectID string) (*domain.MaintenanceSkip, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if skip, ok := f.skips[projectID]; ok {
+		return &skip, nil
+	}
+	return nil, nil
+}
+
+func (f *fakeMaintenanceStore) BackfillMaintenanceDefault(context.Context) (int64, error) {
+	return 0, nil
 }
 
 func (f *fakeMaintenanceStore) StartMaintenanceUpdate(_ context.Context, run *domain.MaintenanceUpdate) error {
@@ -167,6 +198,10 @@ type maintenanceWorld struct {
 	allowed  error
 	held     []string
 	holdErr  error
+	// heldRow replaces what Hold returns for a project: the row as it is by then.
+	heldRow map[string]*domain.DatabaseInstance
+	// onHold runs inside Hold: time passes, or the owner changes a setting.
+	onHold func()
 }
 
 func eligibleInstance(projectID string) *domain.DatabaseInstance {
@@ -191,6 +226,12 @@ func newMaintenanceWorld(leader bool, instances ...*domain.DatabaseInstance) *ma
 			w.held = append(w.held, projectID)
 			if w.holdErr != nil {
 				return nil, nil, w.holdErr
+			}
+			if w.onHold != nil {
+				w.onHold()
+			}
+			if row, ok := w.heldRow[projectID]; ok {
+				return row, func() { /* lease released */ }, nil
 			}
 			for _, inst := range instances {
 				if inst.ProjectID == projectID {
@@ -586,5 +627,65 @@ func TestMaintenance_ASettleThatFindsTheOldImageAlreadyBackClosesQuietly(t *test
 		if call == "revert:p1" {
 			t.Fatal("reverted a cluster that is already back")
 		}
+	}
+}
+
+func TestMaintenance_AnOwnerWhoOptsOutMidTickIsNotUpdated(t *testing.T) {
+	w := newMaintenanceWorld(true, eligibleInstance("p1"))
+	out := false
+	optedOut := eligibleInstance("p1")
+	optedOut.AutoMinorVersionUpgrade = &out
+	w.heldRow = map[string]*domain.DatabaseInstance{"p1": optedOut}
+	w.tick(context.Background())
+	if len(w.patcher.calls) != 0 || len(w.store.runs) != 0 {
+		t.Fatalf("updated a database that opted out before it was held: %v %v", w.patcher.calls, w.store.runs)
+	}
+}
+
+func TestMaintenance_ADatabaseHeldTooLateInItsWindowIsNotStarted(t *testing.T) {
+	w := newMaintenanceWorld(true, eligibleInstance("p1"))
+	w.onHold = func() { w.now = time.Date(2026, 11, 29, 3, 30, 0, 0, time.UTC) }
+	w.tick(context.Background())
+	if len(w.patcher.calls) != 0 || len(w.store.runs) != 0 {
+		t.Fatalf("started with less than a roll and its rollback left: %v %v", w.patcher.calls, w.store.runs)
+	}
+}
+
+func TestMaintenance_TheOwnerCanSeeWhyADatabaseWasSkipped(t *testing.T) {
+	w := newMaintenanceWorld(true, eligibleInstance("p1"))
+	w.patcher.prepareErr = fmt.Errorf("%w: no completed backup yet", ErrMaintenanceBackupUnhealthy)
+	w.tick(context.Background())
+	skip, _ := w.store.MaintenanceSkip(context.Background(), "p1")
+	if skip == nil || skip.Reason != "no completed backup yet" || !skip.At.Equal(sundayInWindow) {
+		t.Fatalf("skip = %+v", skip)
+	}
+	w.patcher.prepareErr = fmt.Errorf("%w: list backups: dial tcp 10.0.0.1:5432: refused", ErrMaintenanceBackupUnhealthy)
+	w.tick(context.Background())
+	if skip, _ = w.store.MaintenanceSkip(context.Background(), "p1"); skip == nil || skip.Reason != "the backups could not be checked" {
+		t.Fatalf("an internal error reached the owner: %+v", skip)
+	}
+	w.patcher.prepareErr = nil
+	w.tick(context.Background())
+	if skip, _ = w.store.MaintenanceSkip(context.Background(), "p1"); skip != nil {
+		t.Fatalf("the reason stayed after the update started: %+v", skip)
+	}
+}
+
+func TestMaintenance_ABusyProjectRecordsWhy(t *testing.T) {
+	w := newMaintenanceWorld(true, eligibleInstance("p1"))
+	w.busy = "a major upgrade is running"
+	w.tick(context.Background())
+	if skip, _ := w.store.MaintenanceSkip(context.Background(), "p1"); skip == nil || skip.Reason != "a major upgrade is running" {
+		t.Fatalf("skip = %+v", skip)
+	}
+}
+
+func TestMaintenance_NothingToDoClearsAnOldReason(t *testing.T) {
+	w := newMaintenanceWorld(true, eligibleInstance("p1"))
+	_ = w.store.RecordMaintenanceSkip(context.Background(), "p1", "no completed backup yet", sundayInWindow)
+	w.patcher.prepareErr = fmt.Errorf("%w: up to date", ErrMaintenanceNothingToDo)
+	w.tick(context.Background())
+	if skip, _ := w.store.MaintenanceSkip(context.Background(), "p1"); skip != nil {
+		t.Fatalf("a database that is up to date still shows a skip: %+v", skip)
 	}
 }

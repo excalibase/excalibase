@@ -2366,8 +2366,8 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			r.With(db).Get("/maintenance-window", d.provHandler.GetMaintenanceWindow)
 			r.With(db).Get("/cluster", d.provHandler.GetClusterSettings)
 
-			// Developer+ — a routine write.
-			r.With(dev, db).Put("/maintenance-window", d.provHandler.SetMaintenanceWindow)
+			// Admin — opting out of the weekly updates or moving their window.
+			r.With(admin, db).Put("/maintenance-window", d.provHandler.SetMaintenanceWindow)
 
 			// Owner — turning protection off is what makes a project deletable.
 			r.With(owner).Patch("/deletion-protection", d.provHandler.SetDeletionProtection)

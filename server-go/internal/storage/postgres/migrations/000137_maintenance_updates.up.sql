@@ -22,9 +22,24 @@ CREATE UNIQUE INDEX IF NOT EXISTS maintenance_updates_one_per_window_idx
 CREATE INDEX IF NOT EXISTS maintenance_updates_project_started_idx
     ON maintenance_updates (project_id, started_at DESC);
 
+-- Why the last automatic update skipped a database, shown to its owner; one row per project.
+CREATE TABLE IF NOT EXISTS maintenance_skips (
+    project_id TEXT        PRIMARY KEY REFERENCES database_instances(project_id) ON DELETE CASCADE,
+    reason     TEXT        NOT NULL,
+    skipped_at TIMESTAMPTZ NOT NULL
+);
+
+-- One row once the default-on backfill has run for the install (see BackfillMaintenanceDefault).
+CREATE TABLE IF NOT EXISTS maintenance_default_backfill (
+    id      INT         PRIMARY KEY CHECK (id = 1),
+    done_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Every database takes part in the automatic patch updates unless its owner opts out.
 -- The column held FALSE for every database that never chose, so those move to TRUE.
 -- The flag has always been off in prod, so no owner could have opted out through a live surface.
 -- The code always writes the column, so its SQL default is not touched.
--- old-binary-safe: a one-off move of rows nobody chose; an old release writing FALSE in the same minutes only keeps a database out of the off-by-default feature
+-- A pod of the previous release still writes FALSE for a database created while both releases run;
+-- the backfill runs again, once, when the flag is first switched on (BackfillMaintenanceDefault).
+-- old-binary-safe: a one-off move of rows nobody chose; an old release writing FALSE in the same minutes is moved again by the one-shot backfill when the flag is switched on
 UPDATE database_instances SET auto_minor_version_upgrade = TRUE WHERE auto_minor_version_upgrade IS NOT TRUE;

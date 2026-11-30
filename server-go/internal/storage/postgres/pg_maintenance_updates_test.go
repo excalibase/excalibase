@@ -99,3 +99,69 @@ func TestMaintenanceUpdates_ADatabaseWithNoSettingStaysIn(t *testing.T) {
 		t.Fatalf("the opt-out was not kept: %v", again.AutoMinorVersionUpgrade)
 	}
 }
+
+func TestMaintenanceUpdates_SkipReasonIsKeptReplacedAndCleared(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	seedUpgradeProject(t, store, "mt-skip", "17")
+	if skip, err := store.MaintenanceSkip(ctx, "mt-skip"); err != nil || skip != nil {
+		t.Fatalf("before any skip: %+v %v", skip, err)
+	}
+	at := time.Date(2026, 11, 29, 2, 0, 0, 0, time.UTC)
+	for _, reason := range []string{"no completed backup yet", "a backup is running"} {
+		if err := store.RecordMaintenanceSkip(ctx, "mt-skip", reason, at); err != nil {
+			t.Fatalf("record: %v", err)
+		}
+	}
+	skip, err := store.MaintenanceSkip(ctx, "mt-skip")
+	if err != nil || skip == nil || skip.Reason != "a backup is running" || !skip.At.Equal(at) {
+		t.Fatalf("skip = %+v %v, want the second reason", skip, err)
+	}
+	if err := store.ClearMaintenanceSkip(ctx, "mt-skip"); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	if skip, _ = store.MaintenanceSkip(ctx, "mt-skip"); skip != nil {
+		t.Fatalf("still there after clear: %+v", skip)
+	}
+}
+
+func TestMaintenanceUpdates_DefaultBackfillMovesOnlyDatabasesThatNeverChoseAndOnlyOnce(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	// Earlier tests share the database and may have run the one-shot already: reset its marker.
+	if _, err := store.db.ExecContext(ctx, `DELETE FROM maintenance_default_backfill`); err != nil {
+		t.Fatalf("reset marker: %v", err)
+	}
+	for _, id := range []string{"mt-bf-never", "mt-bf-window"} {
+		seedUpgradeProject(t, store, id, "17")
+		off := false
+		inst, _ := store.FindByProjectID(id)
+		inst.AutoMinorVersionUpgrade = &off
+		if id == "mt-bf-window" {
+			inst.MaintenanceWindow = "monday 04:00"
+		}
+		if err := store.Update(inst); err != nil {
+			t.Fatalf("update %s: %v", id, err)
+		}
+	}
+	if _, err := store.BackfillMaintenanceDefault(ctx); err != nil {
+		t.Fatalf("backfill: %v", err)
+	}
+	never, _ := store.FindByProjectID("mt-bf-never")
+	window, _ := store.FindByProjectID("mt-bf-window")
+	if !domain.TakesPartInMaintenance(never) || never.AutoMinorVersionUpgrade == nil || !*never.AutoMinorVersionUpgrade {
+		t.Errorf("a database that never chose stayed out: %v", never.AutoMinorVersionUpgrade)
+	}
+	if domain.TakesPartInMaintenance(window) {
+		t.Errorf("an owner's opt-out with a window of their own was overwritten")
+	}
+	again := false
+	never.AutoMinorVersionUpgrade = &again
+	_ = store.Update(never)
+	if moved, err := store.BackfillMaintenanceDefault(ctx); err != nil || moved != 0 {
+		t.Fatalf("second run moved %d, err %v", moved, err)
+	}
+	if left, _ := store.FindByProjectID("mt-bf-never"); domain.TakesPartInMaintenance(left) {
+		t.Errorf("the second run undid an opt-out")
+	}
+}

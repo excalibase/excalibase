@@ -91,6 +91,8 @@ type MaintenanceWindowConfig struct {
 	// AutoUpgrade is nil when the caller names no choice: the database keeps
 	// its current setting, and a database with none takes part.
 	AutoUpgrade *bool `json:"autoMinorVersionUpgrade,omitempty"`
+	// LastSkip is why the updates last left the database alone; read only.
+	LastSkip *MaintenanceSkip `json:"lastSkip,omitempty"`
 }
 
 type ProvisioningResponse struct {

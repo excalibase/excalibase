@@ -114,3 +114,10 @@ func (s MaintenanceSlot) Occurrence(now time.Time) (time.Time, bool) {
 func TakesPartInMaintenance(inst *DatabaseInstance) bool {
 	return inst.AutoMinorVersionUpgrade == nil || *inst.AutoMinorVersionUpgrade
 }
+
+// MaintenanceSkip is why the automatic updates last left a database alone, so
+// its owner can see why it is not updated.
+type MaintenanceSkip struct {
+	Reason string    `json:"reason"`
+	At     time.Time `json:"at"`
+}

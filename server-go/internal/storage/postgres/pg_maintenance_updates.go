@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"time"
@@ -84,4 +85,62 @@ func (s *Store) queryMaintenanceUpdates(ctx context.Context, query string, args 
 		runs = append(runs, run)
 	}
 	return runs, rows.Err()
+}
+
+// RecordMaintenanceSkip keeps the reason the project was left alone.
+func (s *Store) RecordMaintenanceSkip(ctx context.Context, projectID, reason string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO maintenance_skips (project_id, reason, skipped_at) VALUES ($1, $2, $3)
+		ON CONFLICT (project_id) DO UPDATE SET reason = EXCLUDED.reason, skipped_at = EXCLUDED.skipped_at`,
+		projectID, reason, at.UTC())
+	if err != nil {
+		return fmt.Errorf("record maintenance skip: %w", err)
+	}
+	return nil
+}
+
+// ClearMaintenanceSkip forgets the project's skip reason.
+func (s *Store) ClearMaintenanceSkip(ctx context.Context, projectID string) error {
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM maintenance_skips WHERE project_id = $1`, projectID); err != nil {
+		return fmt.Errorf("clear maintenance skip: %w", err)
+	}
+	return nil
+}
+
+// MaintenanceSkip is the project's last skip reason, or nil.
+func (s *Store) MaintenanceSkip(ctx context.Context, projectID string) (*domain.MaintenanceSkip, error) {
+	var skip domain.MaintenanceSkip
+	err := s.db.QueryRowContext(ctx, `SELECT reason, skipped_at FROM maintenance_skips WHERE project_id = $1`, projectID).
+		Scan(&skip.Reason, &skip.At)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read maintenance skip: %w", err)
+	}
+	return &skip, nil
+}
+
+// BackfillMaintenanceDefault moves, once, the databases that never configured
+// maintenance and read as opted out to taking part. A database whose owner set a
+// window keeps its choice. The marker row makes every later call a no-op.
+func (s *Store) BackfillMaintenanceDefault(ctx context.Context) (int64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin maintenance backfill: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	marked, err := tx.ExecContext(ctx, `INSERT INTO maintenance_default_backfill (id) VALUES (1) ON CONFLICT DO NOTHING`)
+	if err != nil {
+		return 0, fmt.Errorf("mark maintenance backfill: %w", err)
+	}
+	if first, _ := marked.RowsAffected(); first == 0 {
+		return 0, nil
+	}
+	moved, err := tx.ExecContext(ctx, `UPDATE database_instances SET auto_minor_version_upgrade = TRUE
+		WHERE auto_minor_version_upgrade IS NOT TRUE AND COALESCE(maintenance_window, '') = ''`)
+	if err != nil {
+		return 0, fmt.Errorf("backfill maintenance default: %w", err)
+	}
+	count, _ := moved.RowsAffected()
+	return count, tx.Commit()
 }

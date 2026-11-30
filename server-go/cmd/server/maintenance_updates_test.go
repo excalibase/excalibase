@@ -1,10 +1,13 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 func TestMaintenanceUpdates_StartOnlyWhenOnAndOnKubernetes(t *testing.T) {
@@ -22,5 +25,30 @@ func TestMaintenanceUpdates_StartOnlyWhenOnAndOnKubernetes(t *testing.T) {
 		if got := maintenanceUpdatesWanted(c.cfg); got != c.want {
 			t.Errorf("%s: wanted = %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+type backfillStore struct {
+	storage.MaintenanceUpdateStore
+	calls int
+	moved int64
+	err   error
+}
+
+func (b *backfillStore) BackfillMaintenanceDefault(context.Context) (int64, error) {
+	b.calls++
+	return b.moved, b.err
+}
+
+// The databases an older pod created while the releases overlapped read as opted out;
+// switching the flag on moves them once, and a failure is reported, not hidden.
+func TestMaintenanceUpdates_FlagOnRunsTheDefaultBackfillOnce(t *testing.T) {
+	store := &backfillStore{moved: 3}
+	if got := runMaintenanceBackfill(context.Background(), store); got != 3 || store.calls != 1 {
+		t.Fatalf("moved %d with %d calls, want 3 and 1", got, store.calls)
+	}
+	failing := &backfillStore{err: errors.New("db down")}
+	if got := runMaintenanceBackfill(context.Background(), failing); got != 0 || failing.calls != 1 {
+		t.Fatalf("a failed backfill moved %d with %d calls", got, failing.calls)
 	}
 }

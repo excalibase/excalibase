@@ -26,3 +26,13 @@ func MaintenanceBusyOnMajorUpgrade(runs latestMajorUpgrade) func(ctx context.Con
 		return "", nil
 	}
 }
+
+// MaintenanceSkipReader says why the weekly updates last left a database alone.
+type MaintenanceSkipReader interface {
+	MaintenanceSkip(ctx context.Context, projectID string) (*domain.MaintenanceSkip, error)
+}
+
+// SetMaintenanceSkips wires what GetMaintenanceWindow shows of a skipped database.
+func (s *ProvisioningService) SetMaintenanceSkips(reader MaintenanceSkipReader) {
+	s.maintenanceSkips = reader
+}

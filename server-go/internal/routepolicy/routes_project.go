@@ -11,7 +11,7 @@ var provisionRows = []Row{
 	{Methods: get, Pattern: "/api/provision/{projectId}/", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleViewer, Discloses: NoSecret},
 	{Methods: get, Pattern: "/api/provision/{projectId}/logs", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Note: "runtime logs can hold request data and secrets; developer, like build logs", Database: true, MySQL: true, Discloses: NoSecret},
 	{Methods: get, Pattern: "/api/provision/{projectId}/maintenance-window", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleViewer, Database: true, Discloses: NoSecret},
-	{Methods: put, Pattern: "/api/provision/{projectId}/maintenance-window", Trust: trustNone, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Database: true},
+	{Methods: put, Pattern: "/api/provision/{projectId}/maintenance-window", Trust: trustNone, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Note: "opts the database in or out of the weekly patch updates and moves their window", Database: true},
 
 	{Methods: del, Pattern: "/api/provision/{projectId}/", Trust: trustNone, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Note: "stops the project and hard-deletes it after the grace period"},
 	{Methods: post, Pattern: "/api/provision/{projectId}/deletion/cancel", Trust: trustNone, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleOwner},

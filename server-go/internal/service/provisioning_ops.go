@@ -391,11 +391,19 @@ func (s *ProvisioningService) GetMaintenanceWindow(projectID string) (*domain.Ma
 		dur = *inst.MaintenanceWindowDurationMinutes
 	}
 	autoUpgrade := domain.TakesPartInMaintenance(inst)
-	return &domain.MaintenanceWindowConfig{
+	cfg := &domain.MaintenanceWindowConfig{
 		Window:          inst.MaintenanceWindow,
 		DurationMinutes: dur,
 		AutoUpgrade:     &autoUpgrade,
-	}, nil
+	}
+	if s.maintenanceSkips != nil {
+		skip, err := s.maintenanceSkips.MaintenanceSkip(context.Background(), projectID)
+		if err != nil {
+			return nil, fmt.Errorf("read maintenance skip: %w", err)
+		}
+		cfg.LastSkip = skip
+	}
+	return cfg, nil
 }
 
 // ErrProjectNotActive refuses a cluster change on a project that is not

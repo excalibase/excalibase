@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -109,6 +110,29 @@ func TestMaintenanceWindowOptOutIsKept(t *testing.T) {
 	cfg, _ := svc.GetMaintenanceWindow(testOpsDB)
 	if cfg.AutoUpgrade == nil || *cfg.AutoUpgrade {
 		t.Errorf("a later window change without the field undid the opt-out: %v", cfg.AutoUpgrade)
+	}
+}
+
+type fakeSkipReader struct{ skip *domain.MaintenanceSkip }
+
+func (f fakeSkipReader) MaintenanceSkip(context.Context, string) (*domain.MaintenanceSkip, error) {
+	return f.skip, nil
+}
+
+func TestGetMaintenanceWindowShowsWhyUpdatesSkippedTheDatabase(t *testing.T) {
+	svc, _, _ := setupOpsTest(t)
+	cfg, _ := svc.GetMaintenanceWindow(testOpsDB)
+	if cfg.LastSkip != nil {
+		t.Fatalf("a skip with nothing wired: %+v", cfg.LastSkip)
+	}
+	want := &domain.MaintenanceSkip{Reason: "no completed backup yet", At: time.Date(2026, 11, 29, 2, 0, 0, 0, time.UTC)}
+	svc.SetMaintenanceSkips(fakeSkipReader{skip: want})
+	cfg, err := svc.GetMaintenanceWindow(testOpsDB)
+	if err != nil {
+		t.Fatalf("GetMaintenanceWindow: %v", err)
+	}
+	if cfg.LastSkip == nil || cfg.LastSkip.Reason != want.Reason || !cfg.LastSkip.At.Equal(want.At) {
+		t.Errorf("lastSkip = %+v, want %+v", cfg.LastSkip, want)
 	}
 }
 

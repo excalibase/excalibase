@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -224,6 +225,9 @@ func (u *MaintenanceUpdater) updateOne(ctx context.Context, projectID string, wi
 	}
 	if reason, err := u.Busy(ctx, projectID); err != nil || reason != "" {
 		log.Printf("maintenance %s: left alone, busy: %q %v", projectID, reason, err)
+		if err == nil {
+			u.recordSkip(ctx, projectID, reason)
+		}
 		return
 	}
 	inst, release, err := u.Hold(ctx, projectID)
@@ -232,9 +236,17 @@ func (u *MaintenanceUpdater) updateOne(ctx context.Context, projectID string, wi
 		return
 	}
 	defer release()
+	// The list the tick walks is minutes old and earlier updates took their time:
+	// the owner may have opted out, or the window may be nearly over.
+	window, due := maintenanceDue(inst, u.Now().UTC(), u.Patcher.Budget())
+	if !due {
+		log.Printf("maintenance %s: no longer due once held; left alone", projectID)
+		return
+	}
 	plan, err := u.Patcher.Prepare(ctx, inst)
 	if err != nil {
 		log.Printf("maintenance %s: skipped: %v", projectID, err)
+		u.settleSkip(ctx, projectID, err)
 		return
 	}
 	if u.alreadyFailedOn(ctx, projectID, plan.ToImage) {
@@ -249,6 +261,7 @@ func (u *MaintenanceUpdater) updateOne(ctx context.Context, projectID string, wi
 		log.Printf("maintenance %s: not started: %v", projectID, err)
 		return
 	}
+	u.clearSkip(ctx, projectID)
 	status, public := u.roll(ctx, inst, plan)
 	if status == "" {
 		log.Printf("maintenance %s: stopped mid-update; the run stays open for the settler", projectID)
@@ -439,4 +452,37 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+// settleSkip tells the owner why a database was left alone, or clears an old
+// reason when there is nothing left to update.
+func (u *MaintenanceUpdater) settleSkip(ctx context.Context, projectID string, cause error) {
+	switch {
+	case errors.Is(cause, ErrMaintenanceNothingToDo):
+		u.clearSkip(ctx, projectID)
+	case errors.Is(cause, ErrMaintenanceBackupUnhealthy):
+		u.recordSkip(ctx, projectID, ownerSkipReason(cause))
+	}
+}
+
+// ownerSkipReason is what an owner may read of a backup refusal: the plain
+// cause, never an error from a driver or the cluster.
+func ownerSkipReason(cause error) string {
+	reason := strings.TrimPrefix(cause.Error(), ErrMaintenanceBackupUnhealthy.Error()+": ")
+	if strings.HasPrefix(reason, "list backups:") {
+		return "the backups could not be checked"
+	}
+	return reason
+}
+
+func (u *MaintenanceUpdater) recordSkip(ctx context.Context, projectID, reason string) {
+	if err := u.Updates.RecordMaintenanceSkip(ctx, projectID, reason, u.Now().UTC()); err != nil {
+		log.Printf("maintenance %s: record skip: %v", projectID, err)
+	}
+}
+
+func (u *MaintenanceUpdater) clearSkip(ctx context.Context, projectID string) {
+	if err := u.Updates.ClearMaintenanceSkip(ctx, projectID); err != nil {
+		log.Printf("maintenance %s: clear skip: %v", projectID, err)
+	}
 }
