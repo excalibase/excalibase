@@ -225,3 +225,43 @@ func TestAnExportThatOverfillsTheSpoolIs507WithAClearMessage(t *testing.T) {
 		t.Fatalf("got %d %q", w.Code, w.Body.String())
 	}
 }
+
+func TestAnExportOverTheConcurrencyCapIs429(t *testing.T) {
+	router := snapshotRouterFor(t, dumpingClient(), func(svc *service.SnapshotService) { svc.SetMaxConcurrentExports(0) })
+	w := doRequest(router, "POST", snapshotPath, `{}`)
+	if w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "too many snapshot exports") {
+		t.Fatalf("got %d %q", w.Code, w.Body.String())
+	}
+}
+
+// Studio's download is a form post: the browser sends Origin on it, which a
+// link's GET may lack, and the response is a file download.
+func TestSnapshotExportTakesAFormPostSoStudioCanDownloadWithIt(t *testing.T) {
+	mock := dumpingClient()
+	router := snapshotRouter(t, mock)
+	form := "format=plain&schemaOnly=true&tables=orders&tables=users&excludeTables=audit"
+	req := httptest.NewRequest("POST", snapshotPath, strings.NewReader(form))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != 200 || w.Body.String() != snapshotBody {
+		t.Fatalf("got %d %q", w.Code, w.Body.String())
+	}
+	last := mock.ExecCommands[len(mock.ExecCommands)-1]
+	for _, want := range []string{"--format=plain", "--schema-only", "-t orders", "-t users", "-T audit"} {
+		if !strings.Contains(last, want) {
+			t.Errorf("pg_dump = %q, missing %q", last, want)
+		}
+	}
+}
+
+func TestSnapshotExportRefusesABadFormPost(t *testing.T) {
+	router := snapshotRouter(t, dumpingClient())
+	req := httptest.NewRequest("POST", snapshotPath, strings.NewReader("schemaOnly=maybe"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != 400 {
+		t.Errorf("got %d, want 400", w.Code)
+	}
+}

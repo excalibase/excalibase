@@ -8,34 +8,33 @@ import { API_BASE } from '../api/base';
 // link to that export, with no stored list to load or delete.
 vi.mock('../hooks/useRouteProjectId', () => ({ useRouteProjectId: () => 'p1' }));
 
-const exportLink = () => screen.getByRole('link', { name: /Download snapshot/i });
+const exportButton = () => screen.getByRole('button', { name: /Download snapshot/i });
+const exportForm = () => exportButton().closest('form') as HTMLFormElement;
+const fields = () => Array.from(new FormData(exportForm()).entries());
 
 describe('SnapshotsPage', () => {
-  test('downloads a full custom-format dump from the export route by default', () => {
+  // A form post always sends Origin, which the server requires for a cookie session.
+  test('downloads by posting a form to the export route', () => {
     render(<SnapshotsPage />);
-    expect(exportLink()).toHaveAttribute('href', `${API_BASE}/provision/p1/snapshot/export?format=custom`);
+    expect(exportForm()).toHaveAttribute('method', 'post');
+    expect(exportForm()).toHaveAttribute('action', `${API_BASE}/provision/p1/snapshot/export`);
+    expect(exportForm()).not.toHaveAttribute('target');
+    expect(fields()).toEqual([['format', 'custom']]);
   });
 
-  // The server accepts a cookie download only with a trusted Referer, so the link must send one.
-  test('the link keeps the Referer the server checks', () => {
-    render(<SnapshotsPage />);
-    expect(exportLink().getAttribute('rel') ?? '').not.toMatch(/noreferrer/);
-    expect(exportLink()).not.toHaveAttribute('referrerpolicy');
-  });
-
-  test('the chosen format and scope go into the link, and the two only-choices exclude each other', async () => {
+  test('the chosen format and scope go into the form, and the two only-choices exclude each other', async () => {
     render(<SnapshotsPage />);
     await userEvent.selectOptions(screen.getByLabelText('Format:'), 'plain');
     await userEvent.click(screen.getByLabelText('Schema only'));
-    expect(exportLink()).toHaveAttribute('href', `${API_BASE}/provision/p1/snapshot/export?format=plain&schemaOnly=true`);
+    expect(fields()).toEqual([['format', 'plain'], ['schemaOnly', 'true']]);
 
     await userEvent.click(screen.getByLabelText('Data only'));
-    expect(exportLink()).toHaveAttribute('href', `${API_BASE}/provision/p1/snapshot/export?format=plain&dataOnly=true`);
+    expect(fields()).toEqual([['format', 'plain'], ['dataOnly', 'true']]);
     expect(screen.getByLabelText('Schema only')).not.toBeChecked();
 
     await userEvent.click(screen.getByLabelText('Schema only'));
     expect(screen.getByLabelText('Data only')).not.toBeChecked();
-    expect(exportLink()).toHaveAttribute('href', `${API_BASE}/provision/p1/snapshot/export?format=plain&schemaOnly=true`);
+    expect(fields()).toEqual([['format', 'plain'], ['schemaOnly', 'true']]);
   });
 
   test('says the platform keeps no copy', () => {

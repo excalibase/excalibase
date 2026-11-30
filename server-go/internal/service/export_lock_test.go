@@ -2,46 +2,79 @@ package service
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"sync"
 	"testing"
 
-	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
-const lockQuery = "SELECT pg_try_advisory_lock"
-const unlockQuery = "SELECT pg_advisory_unlock"
+// leaseBook stands for the lifecycle lock pool: a key is held once.
+type leaseBook struct {
+	mu       sync.Mutex
+	held     map[int64]bool
+	acquired []int64
+	err      error
+}
 
-func TestThePostgresLockIsTakenOnOneConnectionAndReleasedWithIt(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
+func (b *leaseBook) lock(key int64) storage.LeaderLock { return bookLock{b: b, key: key} }
+
+type bookLock struct {
+	b   *leaseBook
+	key int64
+}
+
+func (l bookLock) Acquire(context.Context) (storage.LeaderLease, bool, error) {
+	l.b.mu.Lock()
+	defer l.b.mu.Unlock()
+	if l.b.err != nil {
+		return nil, false, l.b.err
 	}
-	defer db.Close()
-	mock.ExpectQuery(lockQuery).WithArgs("snapshot-export:p1").WillReturnRows(sqlmock.NewRows([]string{"ok"}).AddRow(true))
-	mock.ExpectQuery(unlockQuery).WithArgs("snapshot-export:p1").WillReturnRows(sqlmock.NewRows([]string{"ok"}).AddRow(true))
+	if l.b.held[l.key] {
+		return nil, false, nil
+	}
+	if l.b.held == nil {
+		l.b.held = map[int64]bool{}
+	}
+	l.b.held[l.key] = true
+	l.b.acquired = append(l.b.acquired, l.key)
+	return bookLease{l}, true, nil
+}
 
-	release, ok, err := NewPostgresExportLocker(db).TryLock(context.Background(), "p1")
+type bookLease struct{ l bookLock }
+
+func (r bookLease) Release(context.Context) error {
+	r.l.b.mu.Lock()
+	defer r.l.b.mu.Unlock()
+	delete(r.l.b.held, r.l.key)
+	return nil
+}
+func (bookLease) Valid(context.Context) bool { return true }
+
+func TestTheLeaseLockerHoldsOneKeyPerProjectOnTheLifecyclePool(t *testing.T) {
+	book := &leaseBook{}
+	locker := NewLeaseExportLocker(book.lock)
+	release, ok, err := locker.TryLock(context.Background(), "p1")
 	if err != nil || !ok {
 		t.Fatalf("lock: ok=%v err=%v", ok, err)
 	}
+	if _, again, _ := locker.TryLock(context.Background(), "p1"); again {
+		t.Error("a second lock of the same project was granted")
+	}
+	if _, other, _ := locker.TryLock(context.Background(), "p2"); !other {
+		t.Error("another project was refused")
+	}
 	release()
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Error(err)
+	if _, ok, _ := locker.TryLock(context.Background(), "p1"); !ok {
+		t.Error("the key stayed held after release")
 	}
 }
 
-func TestThePostgresLockIsRefusedWhileAnotherReplicaHoldsIt(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	mock.ExpectQuery(lockQuery).WillReturnRows(sqlmock.NewRows([]string{"ok"}).AddRow(false))
-
-	release, ok, err := NewPostgresExportLocker(db).TryLock(context.Background(), "p1")
-	if err != nil || ok || release != nil {
-		t.Fatalf("got ok=%v err=%v release=%v, want a plain refusal", ok, err, release != nil)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Error(err)
+func TestABusyLockPoolIsTooManyExportsNotAnError500(t *testing.T) {
+	book := &leaseBook{err: fmt.Errorf("%w: acquire conn: timeout", storage.ErrPoolBusy)}
+	_, _, err := NewLeaseExportLocker(book.lock).TryLock(context.Background(), "p1")
+	if !errors.Is(err, ErrTooManyExports) {
+		t.Fatalf("err = %v, want ErrTooManyExports", err)
 	}
 }

@@ -549,3 +549,39 @@ func TestPurgingAMissingSpoolIsNotAnError(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Each export holds one connection of the lock pool for its whole run, so the
+// number running at once is capped below that pool's size.
+func TestExportsOverTheCapAreRefusedWithTooManyExports(t *testing.T) {
+	store, _ := storage.NewFileSystemStore(t.TempDir())
+	for _, project := range []string{"proj-a", "proj-b"} {
+		_ = store.Create(&domain.DatabaseInstance{ProjectID: project, Namespace: "ns-" + project, Status: "ACTIVE", DatabaseName: "app"})
+	}
+	client := &blockingClient{MockClient: k8s.NewMockClient(), started: make(chan struct{}, 2), release: make(chan struct{})}
+	svc := NewSnapshotService(store, client)
+	svc.SetMaxConcurrentExports(1)
+	first, err := svc.PrepareSnapshot(context.Background(), "proj-a", domain.SnapshotExportRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := svc.PrepareSnapshot(context.Background(), "proj-b", domain.SnapshotExportRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- first.WriteTo(context.Background(), io.Discard) }()
+	<-client.started
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := second.WriteTo(ctx, io.Discard); !errors.Is(err, ErrTooManyExports) {
+		t.Fatalf("export over the cap err = %v, want ErrTooManyExports", err)
+	}
+	close(client.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if err := second.WriteTo(context.Background(), io.Discard); err != nil {
+		t.Fatalf("export after a slot freed: %v", err)
+	}
+}

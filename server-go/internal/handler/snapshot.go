@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -67,7 +68,7 @@ func (h *SnapshotHandler) Export(w http.ResponseWriter, r *http.Request) {
 // first byte: a clear refusal for the two known limits, an opaque 500 otherwise.
 func exportStatus(err error) int {
 	switch {
-	case errors.Is(err, service.ErrExportInProgress):
+	case errors.Is(err, service.ErrExportInProgress), errors.Is(err, service.ErrTooManyExports):
 		return http.StatusTooManyRequests
 	case errors.Is(err, service.ErrSnapshotSpoolFull):
 		return http.StatusInsufficientStorage
@@ -88,6 +89,13 @@ func snapshotRequest(w http.ResponseWriter, r *http.Request) (domain.SnapshotExp
 	var req domain.SnapshotExportRequest
 	if r.Method == http.MethodGet {
 		return snapshotQuery(r.URL.Query())
+	}
+	if mediaType, _, _ := mime.ParseMediaType(r.Header.Get(hdrContentType)); mediaType == "application/x-www-form-urlencoded" {
+		r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+		if err := r.ParseForm(); err != nil {
+			return req, err
+		}
+		return snapshotQuery(r.PostForm)
 	}
 	err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req)
 	if errors.Is(err, io.EOF) {

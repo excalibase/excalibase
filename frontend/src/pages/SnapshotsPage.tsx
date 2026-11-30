@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { snapshotExportUrl } from '../hooks/useSnapshots';
+import { snapshotExportAction, snapshotExportFields } from '../hooks/useSnapshots';
 import { useRouteProjectId } from '../hooks/useRouteProjectId';
 import { Download } from 'lucide-react';
 
@@ -33,14 +33,19 @@ export function SnapshotsPage() {
             <input type="checkbox" checked={exportOpts.dataOnly} onChange={(e) => setExportOpts({ ...exportOpts, dataOnly: e.target.checked, schemaOnly: false })} className="accent-emerald-500" />
             <span>Data only</span>
           </label>
-          <a
-            href={projectId ? snapshotExportUrl(projectId, exportOpts) : undefined}
-            aria-disabled={!projectId}
-            className="ml-auto inline-flex items-center gap-2 px-4 py-2 bg-accent-primary hover:bg-accent-primary-hover text-white text-sm font-medium rounded-lg transition-colors"
-          >
-            <Download className="w-4 h-4" />
-            Download snapshot
-          </a>
+          <form method="post" action={projectId ? snapshotExportAction(projectId) : undefined} className="ml-auto">
+            {snapshotExportFields(exportOpts).map(([name, value]) => (
+              <input key={name} type="hidden" name={name} value={value} />
+            ))}
+            <button
+              type="submit"
+              disabled={!projectId}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-accent-primary hover:bg-accent-primary-hover text-white text-sm font-medium rounded-lg transition-colors disabled:opacity-50"
+            >
+              <Download className="w-4 h-4" />
+              Download snapshot
+            </button>
+          </form>
         </div>
         <p className="text-xs text-text-tertiary">
           The dump streams to your browser as it is made. The platform keeps no copy, so download again whenever you need one.

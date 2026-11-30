@@ -1874,7 +1874,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	perfSvc := service.NewPerformanceService(store, k8sClient)
 	auditSvc := service.NewAuditService(store, k8sClient, provSvc)
 	// Snapshot exports stay Kubernetes-only: no engine for the connector.
-	snapshotSvc := buildSnapshotService(cfg, platformDBOf(sqlStore), store, k8sClient, buildDocumentConnector(k8sClient, nil, vc, store))
+	snapshotSvc := buildSnapshotService(cfg, lifecycleLockOf(sqlStore), store, k8sClient, buildDocumentConnector(k8sClient, nil, vc, store))
 	migrationSvc := service.NewMigrationService(store, vc, a.migrationHistory)
 	alertSvc := service.NewAlertingService(cfg.StoragePath)
 	provSvc.SetSchemaAlerts(alertSvc)
@@ -3438,15 +3438,16 @@ func buildDocumentConnector(k8sClient k8s.KubeClient, docker provisioner.DockerC
 // one; without it a DocumentDB project's export is refused (EXC-531).
 // The one-dump-per-project rule lives in the platform database when there is one, so
 // every replica honours it; a crash's leftovers are cleared from the spool first.
-func buildSnapshotService(cfg config.AppConfig, platformDB *sql.DB, store storage.InstanceStore, k8sClient k8s.KubeClient,
+func buildSnapshotService(cfg config.AppConfig, lifecycleLock func(int64) storage.LeaderLock, store storage.InstanceStore, k8sClient k8s.KubeClient,
 	connector *docbrowser.GatewayConnector) *service.SnapshotService {
 	snapshots := service.NewSnapshotService(store, k8sClient)
 	snapshots.SetSpool(cfg.SnapshotSpoolPath, cfg.SnapshotSpoolMaxBytes)
 	if err := snapshots.PurgeSpool(); err != nil {
 		log.Printf("ERROR: %v", err)
 	}
-	if platformDB != nil {
-		snapshots.SetExportLocker(service.NewPostgresExportLocker(platformDB))
+	if lifecycleLock != nil {
+		snapshots.SetExportLocker(service.NewLeaseExportLocker(lifecycleLock))
+		snapshots.SetMaxConcurrentExports(snapshotExportCap(cfg.PlatformDBMaxConns))
 	}
 	if connector != nil {
 		snapshots.SetDocumentDumper(connector)
@@ -3793,10 +3794,19 @@ func wireDocumentDBInstalled(cfg config.AppConfig, provSvc *service.Provisioning
 	backups.SetDocumentDBEnabled(cfg.DocumentDBEnabled)
 }
 
-// platformDBOf is the platform store's database, nil for a store without one.
-func platformDBOf(store any) *sql.DB {
-	if pool, ok := store.(interface{ DB() *sql.DB }); ok {
-		return pool.DB()
+// lifecycleLockOf is the store's lifecycle lock source (a pool of its own), nil for a store without one.
+func lifecycleLockOf(store any) func(int64) storage.LeaderLock {
+	if locks, ok := store.(interface {
+		LifecycleLock(int64) storage.LeaderLock
+	}); ok {
+		return locks.LifecycleLock
 	}
 	return nil
+}
+
+// snapshotExportCap is how many dumps run at once: a quarter of the platform pool size, at least
+// one. Each holds a lifecycle-pool connection (half the pool) for its whole run, so the rest of
+// that pool stays free for the other lifecycle operations.
+func snapshotExportCap(platformPool int) int {
+	return max(1, platformPool/4)
 }

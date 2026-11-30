@@ -2,10 +2,13 @@ package service
 
 import (
 	"context"
-	"database/sql"
-	"database/sql/driver"
-	"fmt"
+	"errors"
+	"hash/fnv"
+	"log"
 	"sync"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // ExportLocker keeps one snapshot dump per project across every provisioning
@@ -41,40 +44,40 @@ func (l *memoryExportLocker) TryLock(_ context.Context, key string) (func(), boo
 	}, true, nil
 }
 
-// PostgresExportLocker takes a session advisory lock on the platform database,
-// on a connection of its own for the length of the dump. A replica that dies
-// drops its connection, and the database drops the lock with it.
-type PostgresExportLocker struct{ db *sql.DB }
+// ErrTooManyExports is an export refused because as many are already running
+// as the platform's lock connections allow, or the pool had none free.
+var ErrTooManyExports = errors.New("too many snapshot exports are running; try again in a moment")
 
-func NewPostgresExportLocker(db *sql.DB) *PostgresExportLocker {
-	return &PostgresExportLocker{db: db}
+// leaseExportLocker takes the project's lock from a lock source such as the
+// store's lifecycle pool. That pool is separate from the main one: a dump holds
+// its lock for minutes, and holding a main-pool connection that long would
+// starve the API. A replica that dies drops its session, and the lock with it.
+type leaseExportLocker struct {
+	lock func(key int64) storage.LeaderLock
 }
 
-func (l *PostgresExportLocker) TryLock(ctx context.Context, key string) (func(), bool, error) {
-	conn, err := l.db.Conn(ctx)
-	if err != nil {
-		return nil, false, fmt.Errorf("snapshot lock: %w", err)
-	}
-	name := exportLockPrefix + key
-	var got bool
-	if err := conn.QueryRowContext(ctx, "SELECT pg_try_advisory_lock(hashtextextended($1, 0))", name).Scan(&got); err != nil {
-		_ = conn.Close()
-		return nil, false, fmt.Errorf("snapshot lock: %w", err)
-	}
-	if !got {
-		_ = conn.Close()
-		return nil, false, nil
-	}
-	return func() { unlockAndClose(conn, name) }, true, nil
+// NewLeaseExportLocker shares the one-export rule across replicas through lock.
+func NewLeaseExportLocker(lock func(key int64) storage.LeaderLock) ExportLocker {
+	return &leaseExportLocker{lock: lock}
 }
 
-// unlockAndClose frees the lock; if that fails the connection is destroyed, not
-// pooled, because closing it is what frees a lock that is still held.
-func unlockAndClose(conn *sql.Conn, name string) {
-	var released bool
-	err := conn.QueryRowContext(context.Background(), "SELECT pg_advisory_unlock(hashtextextended($1, 0))", name).Scan(&released)
-	if err != nil || !released {
-		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+func (l *leaseExportLocker) TryLock(ctx context.Context, project string) (func(), bool, error) {
+	hash := fnv.New64a()
+	_, _ = hash.Write([]byte(exportLockPrefix + project))
+	lease, ok, err := l.lock(int64(hash.Sum64())).Acquire(ctx)
+	if errors.Is(err, storage.ErrPoolBusy) {
+		return nil, false, ErrTooManyExports
 	}
-	_ = conn.Close()
+	if err != nil || !ok {
+		return nil, false, err
+	}
+	return func() {
+		releaseCtx, cancel := context.WithTimeout(context.Background(), exportUnlockTimeout)
+		defer cancel()
+		if err := lease.Release(releaseCtx); err != nil {
+			log.Printf("ERROR: snapshot export lock for %s: %v", project, err)
+		}
+	}, true, nil
 }
+
+const exportUnlockTimeout = 10 * time.Second

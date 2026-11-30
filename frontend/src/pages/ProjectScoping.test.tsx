@@ -95,9 +95,10 @@ describe('project pages act on the project in the URL', () => {
 
   test('Snapshots exports the URL project', async () => {
     renderAt('operations/snapshots', <SnapshotsPage />);
-    const link = await screen.findByRole('link', { name: /Download snapshot/i });
-    expect(link.getAttribute('href')).toContain(`/provision/${URL_PROJECT}/snapshot/export`);
-    expect(link.getAttribute('href')).not.toContain(OTHER_PROJECT);
+    const button = await screen.findByRole('button', { name: /Download snapshot/i });
+    const action = button.closest('form')?.getAttribute('action');
+    expect(action).toContain(`/provision/${URL_PROJECT}/snapshot/export`);
+    expect(action).not.toContain(OTHER_PROJECT);
   });
 
   test('Migrations reads the URL project', async () => {

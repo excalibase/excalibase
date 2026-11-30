@@ -19,7 +19,8 @@ type SnapshotService struct {
 	k8sClient k8s.KubeClient
 	documents DocumentDumper
 	spool     snapshotSpool
-	locker    ExportLocker // one dump at a time per project, across replicas
+	slots     chan struct{} // nil: no cap
+	locker    ExportLocker  // one dump at a time per project, across replicas
 }
 
 // DocumentDumper writes a DocumentDB project's collections in mongodump's
@@ -50,6 +51,12 @@ func (s *SnapshotService) SetExportLocker(locker ExportLocker) {
 // before any export runs.
 func (s *SnapshotService) PurgeSpool() error {
 	return s.spool.purge()
+}
+
+// SetMaxConcurrentExports caps the dumps running at once, each of which holds a
+// platform lock connection; an export over the cap gets ErrTooManyExports.
+func (s *SnapshotService) SetMaxConcurrentExports(limit int) {
+	s.slots = make(chan struct{}, limit)
 }
 
 // SetSpool names the directory a DocumentDB export stages files in, and the
@@ -90,12 +97,21 @@ type SnapshotExport struct {
 	Filename  string
 	projectID string
 	locker    ExportLocker
+	slots     chan struct{}
 	stream    func(ctx context.Context, w io.Writer) error
 }
 
 // WriteTo streams the export into w. An error after bytes were written means
 // the stream is incomplete.
 func (e *SnapshotExport) WriteTo(ctx context.Context, w io.Writer) error {
+	if e.slots != nil {
+		select {
+		case e.slots <- struct{}{}:
+			defer func() { <-e.slots }()
+		default:
+			return ErrTooManyExports
+		}
+	}
 	release, ok, err := e.locker.TryLock(ctx, e.projectID)
 	if err != nil {
 		return err
@@ -133,11 +149,11 @@ func (s *SnapshotService) PrepareSnapshot(ctx context.Context, projectID string,
 	dumpName := inst.DatabaseName + snapshotExtensions[format]
 	command := pgDumpCommand(inst.DatabaseName, format, req)
 	if inst.DocumentDB {
-		return &SnapshotExport{Filename: name + bundleExtension, projectID: projectID, locker: s.locker, stream: func(ctx context.Context, w io.Writer) error {
+		return &SnapshotExport{Filename: name + bundleExtension, projectID: projectID, locker: s.locker, slots: s.slots, stream: func(ctx context.Context, w io.Writer) error {
 			return s.writeDocumentBundle(ctx, inst, command, dumpName, w)
 		}}, nil
 	}
-	return &SnapshotExport{Filename: name + snapshotExtensions[format], projectID: projectID, locker: s.locker, stream: func(ctx context.Context, w io.Writer) error {
+	return &SnapshotExport{Filename: name + snapshotExtensions[format], projectID: projectID, locker: s.locker, slots: s.slots, stream: func(ctx context.Context, w io.Writer) error {
 		return s.streamDump(ctx, inst, command, w)
 	}}, nil
 }
