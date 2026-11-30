@@ -330,30 +330,15 @@ func TestAProjectUnderTeardownIsServedNothing(t *testing.T) {
 	for _, status := range []string{string(domain.StatusPendingDeletion), string(domain.StatusDeleting), string(domain.StatusRestoring)} {
 		h, principals := policyRouterWith(t, func(project *domain.DatabaseInstance) { project.Status = status })
 		harness := &regressionHarness{policyHarness: h, principals: principals}
-		owner := harness.who(t, principalOwner)
-		wantReason := domain.NotServableReason(status)
 		refused, served := 0, 0
 		for _, key := range harness.routable(t) {
-			if !hasParam(key.Pattern, routepolicy.ParamProject) || !strings.HasPrefix(key.Pattern, "/api/") || strings.HasPrefix(key.Pattern, adminPrefix) {
+			if !teardownScoped(key) {
 				continue
 			}
-			if key.Method == http.MethodConnect || key.Method == http.MethodTrace {
-				continue
-			}
-			path := concreteRequestPath(key.Pattern)
-			code, body := harness.send(key.Method, path, owner.token, nil)
-			// The org handler words the same 409 with a status field of its own.
-			notServable := code == http.StatusConflict && strings.Contains(body, `"error":"`+wantReason+`"`)
-			if notServableStillServed(status, key.Method, path) {
+			if harness.checkTeardownCall(t, key, status) {
 				served++
-				if notServable {
-					t.Errorf("%s while %s: refused as not servable, but the call is on the keep-answering list", key, status)
-				}
-				continue
-			}
-			refused++
-			if !notServable {
-				t.Errorf("%s while %s: got %d %.80q, want 409 %q", key, status, code, body, wantReason)
+			} else {
+				refused++
 			}
 		}
 		if refused < 100 || served < 3 {
@@ -362,33 +347,64 @@ func TestAProjectUnderTeardownIsServedNothing(t *testing.T) {
 	}
 }
 
+// teardownScoped is a project route a teardown walk drives.
+func teardownScoped(key routepolicy.Key) bool {
+	named := hasParam(key.Pattern, routepolicy.ParamProject) && strings.HasPrefix(key.Pattern, "/api/") && !strings.HasPrefix(key.Pattern, adminPrefix)
+	return named && key.Method != http.MethodConnect && key.Method != http.MethodTrace
+}
+
+// checkTeardownCall drives one route as the org owner and reports whether it is
+// one of the calls the project keeps answering.
+func (h *regressionHarness) checkTeardownCall(t *testing.T, key routepolicy.Key, status string) bool {
+	t.Helper()
+	wantReason := domain.NotServableReason(status)
+	path := concreteRequestPath(key.Pattern)
+	code, body := h.send(key.Method, path, h.who(t, principalOwner).token, nil)
+	// The org handler words the same 409 with a status field of its own.
+	notServable := code == http.StatusConflict && strings.Contains(body, `"error":"`+wantReason+`"`)
+	kept := notServableStillServed(status, key.Method, path)
+	switch {
+	case kept && notServable:
+		t.Errorf("%s while %s: refused as not servable, but the call is on the keep-answering list", key, status)
+	case !kept && !notServable:
+		t.Errorf("%s while %s: got %d %.80q, want 409 %q", key, status, code, body, wantReason)
+	}
+	return kept
+}
+
 // TestNoRouteHonoursAMethodOverride: a client must not turn a read or a
 // harmless write into a destructive one with a header or a query parameter.
 // The answer to a request carrying an override must equal the answer without.
 func TestNoRouteHonoursAMethodOverride(t *testing.T) {
 	h := newRegressionHarness(t)
-	overrides := []struct{ header, query string }{
-		{"X-HTTP-Method-Override", ""}, {"X-HTTP-Method", ""}, {"X-Method-Override", ""}, {"", "_method"},
-	}
 	for _, name := range []string{"anonymous", principalViewer, principalOtherOrg} {
 		caller := h.who(t, name)
 		for _, key := range h.routable(t) {
-			if key.Method != http.MethodGet && key.Method != http.MethodPost {
-				continue
+			if key.Method == http.MethodGet || key.Method == http.MethodPost {
+				h.checkOverrides(t, key, name, caller)
 			}
-			path := concreteRequestPath(key.Pattern)
-			baseCode, _ := h.send(key.Method, path, caller.token, nil)
-			for _, override := range overrides {
-				target, headers := path, map[string]string{}
-				if override.header != "" {
-					headers[override.header] = "DELETE"
-				} else {
-					target += "?" + override.query + "=DELETE"
-				}
-				if code, _ := h.send(key.Method, target, caller.token, headers); code != baseCode {
-					t.Errorf("%s as %s: %s%s changed %d into %d", key, name, override.header, override.query, baseCode, code)
-				}
-			}
+		}
+	}
+}
+
+// methodOverrides are the spellings a client or proxy may honour.
+var methodOverrides = []struct{ header, query string }{
+	{"X-HTTP-Method-Override", ""}, {"X-HTTP-Method", ""}, {"X-Method-Override", ""}, {"", "_method"},
+}
+
+func (h *regressionHarness) checkOverrides(t *testing.T, key routepolicy.Key, name string, caller principal) {
+	t.Helper()
+	path := concreteRequestPath(key.Pattern)
+	baseCode, _ := h.send(key.Method, path, caller.token, nil)
+	for _, override := range methodOverrides {
+		target, headers := path, map[string]string{}
+		if override.header != "" {
+			headers[override.header] = "DELETE"
+		} else {
+			target += "?" + override.query + "=DELETE"
+		}
+		if code, _ := h.send(key.Method, target, caller.token, headers); code != baseCode {
+			t.Errorf("%s as %s: %s%s changed %d into %d", key, name, override.header, override.query, baseCode, code)
 		}
 	}
 }
@@ -430,35 +446,47 @@ func unrouted(code int, body string) bool {
 // include one per gate that reads the path: capability, metrics key, deploy token.
 func TestPathTricksNeverChangeTheAnswer(t *testing.T) {
 	h := newRegressionHarness(t)
-	callers := []string{"anonymous", principalOtherOrg, "svcAuthToken", "metricsKey", "siteDeployToken"}
 	checked := 0
-	for _, name := range callers {
+	for _, name := range []string{"anonymous", principalOtherOrg, "svcAuthToken", "metricsKey", "siteDeployToken"} {
 		caller := h.who(t, name)
 		for _, key := range h.routable(t) {
-			if _, public := anonymousMayReach[key.String()]; public || key.Method == http.MethodConnect || key.Method == http.MethodTrace {
-				continue
-			}
-			path := concreteRequestPath(key.Pattern)
-			baseCode, _ := h.send(key.Method, path, caller.token, nil)
-			for trick, target := range pathTricks(path) {
-				checked++
-				code, body := h.send(key.Method, target, caller.token, nil)
-				// ".." and trailing dots can land inside an id or wildcard
-				// segment; the not-found that follows discloses nothing. A
-				// climb out of a public mount gets no such allowance.
-				absorbed := code == http.StatusNotFound && (trick == "parent segment" || trick == "trailing dots")
-				// A gate that reads the path may refuse a tricked path it would
-				// admit clean (default-deny): stricter, never looser.
-				stricter := ((code == http.StatusUnauthorized || code == http.StatusForbidden) && isGateRefusal(body)) || code == http.StatusTooManyRequests
-				if code != baseCode && !unrouted(code, body) && !absorbed && !stricter {
-					t.Errorf("%s as %s via %s (%s): got %d %.60q, the clean path answers %d", key, name, trick, target, code, body, baseCode)
-				}
+			if _, public := anonymousMayReach[key.String()]; !public && key.Method != http.MethodTrace {
+				checked += h.checkTricks(t, key, name, caller)
 			}
 		}
 	}
 	if checked < 5000 {
 		t.Fatalf("only %d tricked calls were checked", checked)
 	}
+}
+
+// answerMayDiffer is whether a tricked path may be answered differently from the
+// clean one: not routed, absorbed into an id, or refused more strictly.
+func answerMayDiffer(trick string, code int, body string) bool {
+	// ".." and trailing dots can land inside an id or wildcard segment; the
+	// not-found that follows discloses nothing. A climb out of a public mount
+	// gets no such allowance.
+	absorbed := code == http.StatusNotFound && (trick == "parent segment" || trick == "trailing dots")
+	// A gate that reads the path may refuse a tricked path it would admit clean
+	// (default-deny): stricter, never looser.
+	stricter := ((code == http.StatusUnauthorized || code == http.StatusForbidden) && isGateRefusal(body)) || code == http.StatusTooManyRequests
+	return unrouted(code, body) || absorbed || stricter
+}
+
+// checkTricks sends every rewrite of one route and returns how many it sent.
+func (h *regressionHarness) checkTricks(t *testing.T, key routepolicy.Key, name string, caller principal) int {
+	t.Helper()
+	path := concreteRequestPath(key.Pattern)
+	baseCode, _ := h.send(key.Method, path, caller.token, nil)
+	sent := 0
+	for trick, target := range pathTricks(path) {
+		sent++
+		code, body := h.send(key.Method, target, caller.token, nil)
+		if code != baseCode && !answerMayDiffer(trick, code, body) {
+			t.Errorf("%s as %s via %s (%s): got %d %.60q, the clean path answers %d", key, name, trick, target, code, body, baseCode)
+		}
+	}
+	return sent
 }
 
 // TestAnIdOfAnotherTenantNeverRidesInAPathParam: an org-A owner puts org B's
@@ -490,27 +518,31 @@ func TestUserIdRoutesRefuseTheUnauthorised(t *testing.T) {
 	h := newRegressionHarness(t)
 	checked := 0
 	for _, key := range h.routable(t) {
-		if !hasParam(key.Pattern, "userId") {
-			continue
-		}
-		for _, name := range []string{principalViewer, "orgDeveloper", principalOtherOrg} {
-			caller := h.who(t, name)
-			for _, id := range []string{policyOtherOrgID, policyOwnerID, matrixAdminID} {
-				target := concreteRequestPath(strings.ReplaceAll(key.Pattern, "{userId}", id))
-				checked++
-				code, body := h.send(key.Method, target, caller.token, nil)
-				if key.Method == http.MethodGet && strings.Contains(key.Pattern, "/end-users/") && name != principalOtherOrg {
-					continue // a project member may read its own project's end users
-				}
-				if !refusedByGate(code, body) {
-					t.Errorf("%s as %s on user %s: got %d %.80q", key, name, id, code, body)
-				}
-			}
+		if hasParam(key.Pattern, "userId") {
+			checked += h.checkUserIDRoute(t, key)
 		}
 	}
 	if checked < 20 {
 		t.Fatalf("only %d userId calls checked", checked)
 	}
+}
+
+func (h *regressionHarness) checkUserIDRoute(t *testing.T, key routepolicy.Key) int {
+	t.Helper()
+	sent := 0
+	for _, name := range []string{principalViewer, "orgDeveloper", principalOtherOrg} {
+		caller := h.who(t, name)
+		// A project member may read its own project's end users.
+		memberRead := key.Method == http.MethodGet && strings.Contains(key.Pattern, "/end-users/") && name != principalOtherOrg
+		for _, id := range []string{policyOtherOrgID, policyOwnerID, matrixAdminID} {
+			sent++
+			code, body := h.send(key.Method, concreteRequestPath(strings.ReplaceAll(key.Pattern, "{userId}", id)), caller.token, nil)
+			if !memberRead && !refusedByGate(code, body) {
+				t.Errorf("%s as %s on user %s: got %d %.80q", key, name, id, code, body)
+			}
+		}
+	}
+	return sent
 }
 
 // adminPrefixes are the routes that belong to the platform operator, named here
@@ -559,29 +591,57 @@ func TestNoCustomerCredentialReachesAnAdminRoute(t *testing.T) {
 // finds this one absent, and a read-only token is refused every write.
 func TestRestrictedTokensStayInsideTheirLimits(t *testing.T) {
 	h := newRegressionHarness(t)
-	bound, readOnly := h.who(t, "patBoundToOtherProject"), h.who(t, "orgAdminReadOnlyPAT")
 	boundChecked, readOnlyChecked := 0, 0
 	for _, key := range h.routable(t) {
-		tenantSession := hasParam(key.Pattern, routepolicy.ParamProject) && strings.HasPrefix(key.Pattern, "/api/projects/")
-		if tenantSession {
+		if hasParam(key.Pattern, routepolicy.ParamProject) && strings.HasPrefix(key.Pattern, "/api/projects/") {
 			boundChecked++
-			code, body := h.send(key.Method, concreteRequestPath(key.Pattern), bound.token, nil)
-			if !refusedAs(http.StatusNotFound, code, body) {
-				t.Errorf("%s: a token bound to project B got %d %.80q on project A, want 404", key, code, body)
-			}
+			h.expectRefusal(t, key, "patBoundToOtherProject", http.StatusNotFound)
 		}
-		if isWriteMethod(key.Method) && strings.HasPrefix(key.Pattern, "/api/") && !isAdminRoute(key.Pattern) {
-			if _, public := anonymousMayReach[key.String()]; public {
-				continue
-			}
+		if readOnlyWriteRoute(key) {
 			readOnlyChecked++
-			code, body := h.send(key.Method, concreteRequestPath(key.Pattern), readOnly.token, nil)
-			if !refusedAs(http.StatusForbidden, code, body) {
-				t.Errorf("%s: a read-only token got %d %.80q, want 403", key, code, body)
-			}
+			h.expectRefusal(t, key, "orgAdminReadOnlyPAT", http.StatusForbidden)
 		}
 	}
 	if boundChecked < 100 || readOnlyChecked < 100 {
 		t.Fatalf("checked %d bound and %d read-only calls", boundChecked, readOnlyChecked)
+	}
+}
+
+// readOnlyWriteRoute is a tenant write a read-only token is walked against.
+func readOnlyWriteRoute(key routepolicy.Key) bool {
+	_, public := anonymousMayReach[key.String()]
+	return isWriteMethod(key.Method) && strings.HasPrefix(key.Pattern, "/api/") && !isAdminRoute(key.Pattern) && !public
+}
+
+// expectRefusal drives one route as the named principal and wants this status.
+func (h *regressionHarness) expectRefusal(t *testing.T, key routepolicy.Key, name string, want int) {
+	t.Helper()
+	code, body := h.send(key.Method, concreteRequestPath(key.Pattern), h.who(t, name).token, nil)
+	if !refusedAs(want, code, body) {
+		t.Errorf("%s as %s: got %d %.80q, want %d", key, name, code, body, want)
+	}
+}
+
+// TestACapabilityTokenCannotEscapeIntoAnotherVaultSecret: svc-auth may read
+// pki/signing/*. An escaped or dotted path into the vault wildcard must not
+// authorise as that and be served as another secret, so every such form is
+// refused by the capability gate itself, not left to the vault handler.
+func TestACapabilityTokenCannotEscapeIntoAnotherVaultSecret(t *testing.T) {
+	h := newRegressionHarness(t)
+	caller := h.who(t, "svcAuthToken")
+	const secret = "projects/" + matrixProjectA + "/credentials/postgres"
+	targets := []string{
+		"/api/vault/secrets/pki/signing/%2e%2e/%2e%2e/" + secret,
+		"/api/vault/secrets/pki/signing/../../" + secret,
+		"/api/vault/secrets/pki/signing/..%2f..%2f" + secret,
+		"/api/vault/secrets/pki%2fsigning/public",
+		"/api/vault/secrets/pki/signing/./public",
+		"/api/vault/secrets/" + secret,
+	}
+	for _, target := range targets {
+		code, body := h.send(http.MethodGet, target, caller.token, nil)
+		if !refusedAs(http.StatusForbidden, code, body) {
+			t.Errorf("GET %s: got %d %.80q, want the capability gate's 403", target, code, body)
+		}
 	}
 }
