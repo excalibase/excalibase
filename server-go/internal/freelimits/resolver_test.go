@@ -160,17 +160,60 @@ func TestEnterpriseAndFlagOffAreNeverThrottled(t *testing.T) {
 	}
 }
 
-func TestAnUnreadableCapStateKeepsThePlanRateAndTierWithoutProjectIgnoresCaps(t *testing.T) {
-	r := withCaps(on(), domain.Free, &caps{err: errors.New("db down"), over: map[string]bool{"p": true}})
-	if got := r.ForProject(context.Background(), "p").EgressBitsPerSecond; got != 1_000_000 {
-		t.Errorf("unreadable state: %d", got)
+func TestAnUnreadableCapStateNeverFallsBackToThePlanRate(t *testing.T) {
+	c := &caps{err: errors.New("db down"), over: map[string]bool{"p": true}}
+	r := withCaps(on(), domain.Free, c)
+	got, known := r.ForProjectTierChecked(context.Background(), "p", domain.Free)
+	if got.EgressBitsPerSecond != 64_000 || known {
+		t.Errorf("never read and unreadable fails to the throttle and says it does not know: %+v known=%v", got, known)
 	}
-	r = withCaps(on(), domain.Free, &caps{over: map[string]bool{"p": true}})
+	if got := r.ForProject(context.Background(), "p").EgressBitsPerSecond; got != 64_000 {
+		t.Errorf("a deploy meanwhile is throttled too: %d", got)
+	}
+}
+
+func TestAnUnreadableCapStateKeepsTheLastKnownAnswerOfTheMonth(t *testing.T) {
+	c := &caps{over: map[string]bool{"capped": true}}
+	r := withCaps(on(), domain.Free, c)
+	r.ForProject(context.Background(), "capped")
+	r.ForProject(context.Background(), "fine")
+	c.err = errors.New("db blip")
+	if got, known := r.ForProjectTierChecked(context.Background(), "capped", domain.Free); got.EgressBitsPerSecond != 64_000 || !known {
+		t.Errorf("a capped project stays throttled through a blip: %+v %v", got, known)
+	}
+	if got, known := r.ForProjectTierChecked(context.Background(), "fine", domain.Free); got.EgressBitsPerSecond != 1_000_000 || !known {
+		t.Errorf("an uncapped project stays at its plan rate through a blip: %+v %v", got, known)
+	}
+}
+
+func TestTheLastKnownAnswerIsForgottenWhenTheMonthTurns(t *testing.T) {
+	c := &caps{over: map[string]bool{"p": true}}
+	clock := mid
+	r := New(on(), capTable, plans{tier: domain.Free}).WithEgressCaps(c, func() time.Time { return clock })
+	r.ForProject(context.Background(), "p")
+	c.err = errors.New("db down")
+	clock = clock.AddDate(0, 1, 0)
+	if got, known := r.ForProjectTierChecked(context.Background(), "p", domain.Free); known || got.EgressBitsPerSecond != 64_000 {
+		t.Errorf("last month's answer says nothing about this month: %+v %v", got, known)
+	}
+}
+
+func TestAPlanWithNoCapIsAlwaysKnown(t *testing.T) {
+	r := withCaps(on(), domain.Enterprise, &caps{err: errors.New("db down")})
+	if _, known := r.ForProjectTierChecked(context.Background(), "p", domain.Enterprise); !known {
+		t.Error("nothing to read, nothing unknown")
+	}
+	if _, known := New(on(), capTable, plans{}).ForProjectTierChecked(context.Background(), "p", domain.Free); !known {
+		t.Error("no caps source wired: nothing unknown")
+	}
+}
+
+func TestForTierKnowsNoProject(t *testing.T) {
+	r := withCaps(on(), domain.Free, &caps{over: map[string]bool{"p": true}})
 	if got := r.ForTier(context.Background(), domain.Free).EgressBitsPerSecond; got != 1_000_000 {
 		t.Errorf("ForTier knows no project: %d", got)
 	}
 }
-
 func TestForProjectTierWithTheFlagOffLimitsNothing(t *testing.T) {
 	c := &caps{over: map[string]bool{"p": true}}
 	if got := withCaps(off(), domain.Free, c).ForProjectTier(context.Background(), "p", domain.Free); got != (config.PlanLimits{}) {

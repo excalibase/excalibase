@@ -8,8 +8,10 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/behaviour"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/egresscap"
 	"github.com/excalibase/provisioning-poc/internal/netmeter"
+	"github.com/excalibase/provisioning-poc/internal/testutil"
 )
 
 var (
@@ -17,59 +19,89 @@ var (
 	capDecember = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 )
 
-func capOf(project string, month time.Time) egresscap.Cap {
-	return egresscap.Cap{ProjectID: project, ProjectName: "Shop", OwnerID: "u-1", OrgID: "o-1", Tier: "free", Month: month, TxBytes: 2500, CapBytes: 1000, ThrottleBps: 64000}
+func capOf(owner string, month time.Time) egresscap.Cap {
+	return egresscap.Cap{ProjectID: "p-first", ProjectName: "Shop", OwnerID: owner, OrgID: "o-1", Tier: "free", Month: month, TxBytes: 2500, CapBytes: 1000, ThrottleBps: 64000}
 }
 
-func TestEgressCaps_ARecordIsNewOnceAndOverOnlyInItsMonth(t *testing.T) {
+// seedProject gives the store an org owned by owner with one project in it.
+func seedProject(t *testing.T, store *Store, owner, org, project string) {
+	t.Helper()
+	user := domain.User{ID: owner, Username: owner, Email: owner + "@x.test", Role: "user", Active: true, Kind: "human", PasswordHash: testutil.FixturePasswordHash()}
+	if existing, _ := store.FindUserByID(context.Background(), owner); existing == nil {
+		if err := store.CreateUser(context.Background(), &user); err != nil {
+			t.Fatalf("create %s: %v", owner, err)
+		}
+	}
+	mustExec(t, store, `INSERT INTO orgs (id, name, slug, owner_id) VALUES ($1, $1, $1, $2) ON CONFLICT DO NOTHING`, org, owner)
+	mustExec(t, store, `INSERT INTO database_instances (project_id, org_id, owner_id, status, project_name, namespace, storage_size, no_database, created_at)
+		VALUES ($1, $2, '', 'ACTIVE', $1, 'ns-'||$1, '1Gi', FALSE, NOW())`, project, org)
+}
+
+func TestEgressCaps_ARecordIsNewOnceAndEveryProjectOfTheOwnerIsOverInItsMonth(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
-	fresh, err := store.RecordCap(ctx, capOf("p1", capNovember))
+	seedProject(t, store, "u-1", "o-1", "p-old")
+	seedProject(t, store, "u-1", "o-1", "p-new")
+	seedProject(t, store, "u-2", "o-2", "p-other")
+	fresh, err := store.RecordCap(ctx, capOf("u-1", capNovember))
 	if err != nil || !fresh {
 		t.Fatalf("first record: %v %v", fresh, err)
 	}
-	again := capOf("p1", capNovember)
+	again := capOf("u-1", capNovember)
 	again.TxBytes = 9000
 	if fresh, err = store.RecordCap(ctx, again); err != nil || fresh {
 		t.Fatalf("a repeat is not new: %v %v", fresh, err)
 	}
-	for month, want := range map[time.Time]bool{capNovember: true, capDecember: false} {
-		got, err := store.ProjectOverEgressCap(ctx, "p1", month)
-		if err != nil || got != want {
-			t.Errorf("over cap in %v = %v (%v), want %v", month, got, err, want)
+	for _, project := range []string{"p-old", "p-new"} {
+		for month, want := range map[time.Time]bool{capNovember: true, capDecember: false} {
+			got, err := store.ProjectOverEgressCap(ctx, project, month)
+			if err != nil || got != want {
+				t.Errorf("%s over cap in %v = %v (%v), want %v", project, month, got, err, want)
+			}
 		}
 	}
 	if got, _ := store.ProjectOverEgressCap(ctx, "p-other", capNovember); got {
-		t.Error("another project is not capped")
+		t.Error("another owner's project is not capped")
+	}
+	if got, _ := store.ProjectOverEgressCap(ctx, "p-unknown", capNovember); got {
+		t.Error("a project nobody owns is not capped")
 	}
 }
 
-func TestEgressCaps_TheMailIsOwedUntilItIsMarkedSent(t *testing.T) {
+func TestEgressCaps_TheMailIsOwedUntilItIsSentOrGivenUpOn(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
-	for _, c := range []egresscap.Cap{capOf("p1", capNovember), capOf("p2", capNovember), capOf("p1", capDecember)} {
+	for _, c := range []egresscap.Cap{capOf("u-1", capNovember), capOf("u-2", capNovember), capOf("u-3", capNovember), capOf("u-1", capDecember)} {
 		if _, err := store.RecordCap(ctx, c); err != nil {
 			t.Fatal(err)
 		}
 	}
 	owed, err := store.UnnotifiedCaps(ctx, capNovember)
-	if err != nil || len(owed) != 2 {
+	if err != nil || len(owed) != 3 || owed[0].Attempts != 0 || !owed[0].LastAttempt.IsZero() {
 		t.Fatalf("owed %+v %v", owed, err)
 	}
-	if err := store.MarkNotified(ctx, "p1", capNovember, time.Now()); err != nil {
+	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
+	if err := store.RecordNoticeAttempt(ctx, "u-1", capNovember, at, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordNoticeAttempt(ctx, "u-2", capNovember, at, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordNoticeAttempt(ctx, "u-3", capNovember, at, false, true); err != nil {
 		t.Fatal(err)
 	}
 	owed, _ = store.UnnotifiedCaps(ctx, capNovember)
-	if len(owed) != 1 || owed[0].ProjectID != "p2" || owed[0].OwnerID != "u-1" || owed[0].CapBytes != 1000 || owed[0].ThrottleBps != 64000 || !owed[0].Month.Equal(capNovember) {
-		t.Errorf("owed after marking p1: %+v", owed)
+	if len(owed) != 1 || owed[0].OwnerID != "u-2" || owed[0].Attempts != 1 || !owed[0].LastAttempt.Equal(at) || owed[0].CapBytes != 1000 || owed[0].ThrottleBps != 64000 || !owed[0].Month.Equal(capNovember) {
+		t.Errorf("only the failed-but-not-given-up owner is still owed: %+v", owed)
 	}
 }
 
 func TestEgressCaps_PruneDropsOnlyOlderMonthsAndKeepsNoForeignKeys(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
+	seedProject(t, store, "u-1", "o-1", "p1")
 	for _, month := range []time.Time{capNovember.AddDate(0, -4, 0), capNovember} {
-		if _, err := store.RecordCap(ctx, capOf("p1", month)); err != nil {
+		if _, err := store.RecordCap(ctx, capOf("u-1", month)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -88,31 +120,35 @@ func TestEgressCaps_PruneDropsOnlyOlderMonthsAndKeepsNoForeignKeys(t *testing.T)
 	}
 }
 
-func TestEgressCaps_MonthTxBytesAddsHoursAndTheMinutesAfterThemPerProject(t *testing.T) {
+func TestEgressCaps_MonthBytesAreSummedPerOwnerAcrossProjectsAndDeletedApps(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
 	now := time.Date(2026, 11, 26, 10, 30, 0, 0, time.UTC)
-	var batch []netmeter.Sample
-	for minute := 0; minute < 2; minute++ { // an old hour: 2 minutes at 100 B/s each = 12000 bytes, rolled up
-		batch = append(batch, netmeter.Sample{At: time.Date(2026, 11, 3, 8, minute, 0, 0, time.UTC), ProjectID: "p1", AppID: "a", TxBps: 100})
+	stamped := func(at time.Time, project, app, owner string, tx float64) netmeter.Sample {
+		s := netmeter.Sample{At: at, ProjectID: project, AppID: app, TxBps: tx}
+		s.OwnerID, s.Tier = owner, "free"
+		return s
 	}
-	batch = append(batch,
-		netmeter.Sample{At: time.Date(2026, 11, 26, 10, 5, 0, 0, time.UTC), ProjectID: "p1", AppID: "b", TxBps: 10},    // the open hour: 600 bytes
-		netmeter.Sample{At: time.Date(2026, 11, 26, 10, 6, 0, 0, time.UTC), ProjectID: "p2", AppID: "a", TxBps: 1},     // 60 bytes
-		netmeter.Sample{At: time.Date(2026, 10, 31, 23, 59, 0, 0, time.UTC), ProjectID: "p1", AppID: "a", TxBps: 5000}, // last month: not counted
-	)
+	batch := []netmeter.Sample{
+		stamped(time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC), "p-deleted", "a", "u-1", 100),     // an old hour, rolled up: 6000
+		stamped(time.Date(2026, 11, 3, 8, 1, 0, 0, time.UTC), "p-deleted", "a", "u-1", 100),     // 6000
+		stamped(time.Date(2026, 11, 26, 10, 5, 0, 0, time.UTC), "p-new", "b", "u-1", 10),        // the open hour: 600
+		stamped(time.Date(2026, 11, 26, 10, 6, 0, 0, time.UTC), "p-two", "a", "u-2", 1),         // 60
+		stamped(time.Date(2026, 10, 31, 23, 59, 0, 0, time.UTC), "p-deleted", "a", "u-1", 5000), // last month: not counted
+		stamped(time.Date(2026, 11, 26, 10, 7, 0, 0, time.UTC), "p-old-row", "a", "", 99),       // no owner stamp: cannot be attributed
+	}
 	if err := store.AppendNetSamples(ctx, batch); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.PruneNetSamples(ctx, now); err != nil {
 		t.Fatal(err)
 	}
-	got, err := store.MonthTxBytes(ctx, capNovember)
+	got, err := store.MonthTxBytesByOwner(ctx, capNovember)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got["p1"] != 12600 || got["p2"] != 60 {
-		t.Errorf("month bytes %v, want p1=12600 (two apps) p2=60", got)
+	if got["u-1"] != 12600 || got["u-2"] != 60 || len(got) != 2 {
+		t.Errorf("month bytes %v, want u-1=12600 (a deleted project and a new one) u-2=60", got)
 	}
 }
 

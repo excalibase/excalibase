@@ -59,16 +59,16 @@ func TestTheOwnerIsToldWhatHappenedWhyAndWhenItEnds(t *testing.T) {
 
 func TestAMailThatCannotBeAddressedOrSentIsAnError(t *testing.T) {
 	mail := NewMailNotifier(&captureSender{}, emails{}, MailConfig{})
-	if err := mail.OverCap(context.Background(), sampleNotice); err == nil {
-		t.Error("an owner without an address must fail so the next look tries again")
+	if err := mail.OverCap(context.Background(), sampleNotice); err == nil || errors.Is(err, ErrNoAddress) {
+		t.Errorf("a failed lookup must fail and be tried again: %v", err)
 	}
 	failing := NewMailNotifier(&captureSender{err: errors.New("smtp down")}, emails{"u1": "dev@example.test"}, MailConfig{})
 	if err := failing.OverCap(context.Background(), sampleNotice); err == nil {
 		t.Error("a failed send must be an error")
 	}
 	blank := NewMailNotifier(&captureSender{}, emails{"u1": ""}, MailConfig{})
-	if err := blank.OverCap(context.Background(), sampleNotice); err == nil {
-		t.Error("an empty address must fail")
+	if err := blank.OverCap(context.Background(), sampleNotice); !errors.Is(err, ErrNoAddress) {
+		t.Errorf("an empty address is final: %v", err)
 	}
 }
 

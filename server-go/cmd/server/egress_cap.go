@@ -2,9 +2,7 @@ package main
 
 import (
 	"context"
-	"errors"
 	"log"
-	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/behaviour"
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -16,14 +14,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
-
-// egressCapLockID is the leader lock of the monthly egress cap loop. It is its own lock: the
-// replica that leads it asks its own sweeper to act, and when another replica leads the limit
-// sweeper, that one reads the cap state from the database on its periodic look.
-const egressCapLockID int64 = 0x6567_7265_7363_0844
-
-// egressCapTick is how often the loop wakes; the enforcer looks only every CapCheckEvery.
-const egressCapTick = time.Minute
 
 // capTables is what the cap needs from the platform store.
 type capTables interface {
@@ -38,8 +28,12 @@ func egressCapOn(cfg config.AppConfig) bool {
 	return features.Enabled(context.Background(), flags, features.FreeLimits) && features.Enabled(context.Background(), flags, features.NetMeter)
 }
 
-// egressCapsOf is the ledger the resolver reads to throttle; nil when the store keeps none.
-func egressCapsOf(store any) freelimits.EgressCaps {
+// egressCapsOf is the ledger the resolver reads to throttle; nil when the store keeps none, and while
+// FEATURE_NETMETER is off: with no numbers coming in, a cap recorded earlier must not keep throttling.
+func egressCapsOf(cfg config.AppConfig, store any) freelimits.EgressCaps {
+	if !features.Enabled(context.Background(), cfg.Features(), features.NetMeter) {
+		return nil
+	}
 	if caps, ok := store.(freelimits.EgressCaps); ok {
 		return caps
 	}
@@ -76,7 +70,7 @@ func (o ownerEmails) OwnerEmail(ctx context.Context, ownerID string) (string, er
 		return "", err
 	}
 	if user == nil {
-		return "", errors.New("owner not found")
+		return "", nil // the account is gone: no address, and no point trying again
 	}
 	return user.Email, nil
 }
@@ -93,36 +87,16 @@ func egressCapNotifier(cfg config.AppConfig, mail email.Sender, users userFinder
 	})
 }
 
-// startEgressCap runs the monthly egress cap on the leading replica. Off with its flags.
-func startEgressCap(cfg config.AppConfig, sqlStore storage.PlatformStore, apps *service.AppDeployService, mail email.Sender) func() {
-	noop := func() {
-		// nothing was started
-	}
+// wireEgressCap runs the monthly egress cap on every tick of the limit sweeper's leader (EXC-844), so the
+// replica that decides a throttle is the one that applies it. Off with its flags.
+func wireEgressCap(cfg config.AppConfig, sqlStore storage.PlatformStore, apps *service.AppDeployService, mail email.Sender) {
 	if apps == nil || sqlStore == nil || !egressCapOn(cfg) {
-		return noop
+		return
 	}
 	enforcer := egressCapEnforcer(cfg, sqlStore, func() { apps.RequestFreeLimitsSweep(context.Background()) }, egressCapNotifier(cfg, mail, sqlStore))
 	if enforcer == nil {
-		return noop
+		return
 	}
 	log.Printf("egress cap: on (%s)", cfg.ProvisionerMode)
-	leader := service.NewLeadership(leaderLock(sqlStore, egressCapLockID))
-	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		ticker := time.NewTicker(egressCapTick)
-		defer ticker.Stop()
-		for {
-			if leading, err := leader.IsLeader(ctx); err != nil {
-				log.Printf("egress cap: leadership check: %v", err)
-			} else if leading {
-				enforcer.Sample(ctx)
-			}
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			}
-		}
-	}()
-	return cancel
+	apps.SetLimitSweepHook(enforcer.Sample)
 }

@@ -13,10 +13,10 @@ Off by default. Turn it on with `FEATURE_NETMETER=true`.
 - `app_net_samples`: one row per app per minute (instances, rx and tx bytes
   per second, the busiest single instance), kept 48 hours.
 - `app_net_hourly`: one row per app per finished hour (averages and the
-  maximum), kept 30 days.
+  maximum), kept 32 days.
 
 Rows are removed by whole hours: minutes go once the hour that holds them is
-more than 48 hours old, hourly rows after 30 days. A finished hour is rolled up
+more than 48 hours old, hourly rows after 32 days. A finished hour is rolled up
 once and never rebuilt, so the hour at the edge of the window keeps its full
 figures.
 

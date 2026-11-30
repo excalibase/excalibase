@@ -18,6 +18,8 @@ func clearFreeLimitsEnv(t *testing.T) {
 		t.Setenv("FREELIMITS_"+plan+"_OVER_CAP_EGRESS_BPS", "")
 	}
 	t.Setenv("FREELIMITS_CAP_CHECK_SECONDS", "")
+	t.Setenv("FREELIMITS_CAP_MAIL_MAX_ATTEMPTS", "")
+	t.Setenv("FREELIMITS_CAP_MAIL_BACKOFF_SECONDS", "")
 }
 
 func TestFreeLimitsDefaults(t *testing.T) {
@@ -104,6 +106,9 @@ func TestMonthlyEgressCapDefaults(t *testing.T) {
 	if got.CapCheckEvery != 5*time.Minute {
 		t.Errorf("check every %v", got.CapCheckEvery)
 	}
+	if got.CapMailMaxAttempts != 5 || got.CapMailBackoff != 10*time.Minute {
+		t.Errorf("mail retry %d / %v", got.CapMailMaxAttempts, got.CapMailBackoff)
+	}
 }
 
 func TestMonthlyEgressCapComesFromTheEnvironment(t *testing.T) {
@@ -113,6 +118,8 @@ func TestMonthlyEgressCapComesFromTheEnvironment(t *testing.T) {
 	t.Setenv("FREELIMITS_STANDARD_MONTHLY_EGRESS_BYTES", "900000000000")
 	t.Setenv("FREELIMITS_STANDARD_OVER_CAP_EGRESS_BPS", "1000000")
 	t.Setenv("FREELIMITS_CAP_CHECK_SECONDS", "60")
+	t.Setenv("FREELIMITS_CAP_MAIL_MAX_ATTEMPTS", "3")
+	t.Setenv("FREELIMITS_CAP_MAIL_BACKOFF_SECONDS", "30")
 	got := Load().FreeLimits
 	if got.FreeCap != (EgressCap{MonthlyBytes: 5_000_000_000, ThrottleBitsPerSecond: 8_000}) {
 		t.Errorf("free cap %+v", got.FreeCap)
@@ -120,8 +127,8 @@ func TestMonthlyEgressCapComesFromTheEnvironment(t *testing.T) {
 	if got.StandardCap != (EgressCap{MonthlyBytes: 900_000_000_000, ThrottleBitsPerSecond: 1_000_000}) {
 		t.Errorf("standard cap %+v", got.StandardCap)
 	}
-	if got.CapCheckEvery != time.Minute {
-		t.Errorf("check every %v", got.CapCheckEvery)
+	if got.CapCheckEvery != time.Minute || got.CapMailMaxAttempts != 3 || got.CapMailBackoff != 30*time.Second {
+		t.Errorf("check every %v, mail %d / %v", got.CapCheckEvery, got.CapMailMaxAttempts, got.CapMailBackoff)
 	}
 }
 
@@ -143,6 +150,8 @@ func TestAMistypedMonthlyCapStopsTheBoot(t *testing.T) {
 		"FREELIMITS_FREE_MONTHLY_EGRESS_BYTES":     "lots",
 		"FREELIMITS_STANDARD_OVER_CAP_EGRESS_BPS":  "-5",
 		"FREELIMITS_CAP_CHECK_SECONDS":             "0",
+		"FREELIMITS_CAP_MAIL_MAX_ATTEMPTS":         "often",
+		"FREELIMITS_CAP_MAIL_BACKOFF_SECONDS":      "-3",
 		"FREELIMITS_FREE_OVER_CAP_EGRESS_BPS":      "slow",
 		"FREELIMITS_STANDARD_MONTHLY_EGRESS_BYTES": "-1",
 	} {

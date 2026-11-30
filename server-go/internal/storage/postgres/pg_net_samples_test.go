@@ -67,7 +67,7 @@ func TestNetSamples_PruneRollsFinishedHoursUpAndLeavesTheCurrentHour(t *testing.
 	}
 }
 
-func TestNetSamples_PruneDropsMinutesAfter48HoursAndHoursAfter30Days(t *testing.T) {
+func TestNetSamples_PruneDropsMinutesAfter48HoursAndHoursAfter32Days(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
 	now := time.Date(2026, 11, 26, 10, 30, 0, 0, time.UTC)
@@ -76,7 +76,7 @@ func TestNetSamples_PruneDropsMinutesAfter48HoursAndHoursAfter30Days(t *testing.
 		t.Fatal(err)
 	}
 	if _, err := store.DB().ExecContext(ctx, `INSERT INTO app_net_hourly (hour, project_id, app_id, samples, avg_rx_bps, avg_tx_bps, max_tx_bps, max_instance_tx_bps)
-		VALUES ($1,'proj-1','a',60,1,1,1,1), ($2,'proj-1','a',60,1,1,1,1)`, now.Add(-31*24*time.Hour).Truncate(time.Hour), now.Add(-29*24*time.Hour).Truncate(time.Hour)); err != nil {
+		VALUES ($1,'proj-1','a',60,1,1,1,1), ($2,'proj-1','a',60,1,1,1,1), ($3,'proj-1','a',60,1,1,1,1)`, now.Add(-33*24*time.Hour).Truncate(time.Hour), now.Add(-29*24*time.Hour).Truncate(time.Hour), now.Add(-31*24*time.Hour).Truncate(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.PruneNetSamples(ctx, now); err != nil {
@@ -88,9 +88,16 @@ func TestNetSamples_PruneDropsMinutesAfter48HoursAndHoursAfter30Days(t *testing.
 	}
 	hours, _ := store.ListNetHourly(ctx, "proj-1", "a", now.Add(-40*24*time.Hour))
 	for _, h := range hours {
-		if h.Hour.Before(now.Add(-30 * 24 * time.Hour)) {
-			t.Errorf("an hourly row past 30 days survived: %+v", h)
+		if h.Hour.Before(now.Add(-32 * 24 * time.Hour)) {
+			t.Errorf("an hourly row past 32 days survived: %+v", h)
 		}
+	}
+	kept31 := false
+	for _, h := range hours {
+		kept31 = kept31 || h.Hour.Equal(now.Add(-31*24*time.Hour).Truncate(time.Hour))
+	}
+	if !kept31 {
+		t.Errorf("a 31-day month needs its first hours: the 31-day-old row was dropped: %+v", hours)
 	}
 	rolled := false
 	for _, h := range hours {

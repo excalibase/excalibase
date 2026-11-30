@@ -2,7 +2,6 @@ package egresscap
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -43,7 +42,7 @@ func (m *MailNotifier) OverCap(ctx context.Context, notice Notice) error {
 		return fmt.Errorf("find the owner's address: %w", err)
 	}
 	if strings.TrimSpace(address) == "" {
-		return errors.New("the owner has no email address")
+		return ErrNoAddress
 	}
 	ctx, cancel := context.WithTimeout(ctx, mailTimeout)
 	defer cancel()

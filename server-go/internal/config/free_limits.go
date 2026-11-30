@@ -36,6 +36,10 @@ type FreeLimitsConfig struct {
 	FreeCap, StandardCap EgressCap
 	// CapCheckEvery is how often the leader adds up each project's month of egress.
 	CapCheckEvery time.Duration
+	// CapMailMaxAttempts is how many times the owner's mail is tried; CapMailBackoff is the wait after the
+	// first failure, doubled after each next one.
+	CapMailMaxAttempts int
+	CapMailBackoff     time.Duration
 
 	err error
 }
@@ -74,6 +78,9 @@ const (
 	// defaultOverCapEgressBPS is about 64 kbit/s: a site still answers, a relay is useless.
 	defaultOverCapEgressBPS = 64_000
 	defaultCapCheckSeconds  = 300
+	// defaultCapMailAttempts tries the owner's mail five times; the wait doubles from ten minutes.
+	defaultCapMailAttempts       = 5
+	defaultCapMailBackoffSeconds = 600
 )
 
 func loadFreeLimits() FreeLimitsConfig {
@@ -98,11 +105,13 @@ func loadFreeLimits() FreeLimitsConfig {
 		return out
 	}
 	cfg := FreeLimitsConfig{
-		FreeCap:       capOf("FREELIMITS_FREE", EgressCap{MonthlyBytes: defaultFreeMonthlyEgressBytes, ThrottleBitsPerSecond: defaultOverCapEgressBPS}),
-		StandardCap:   capOf("FREELIMITS_STANDARD", EgressCap{}),
-		CapCheckEvery: capCheckEvery(&errs),
-		Free:          plan("FREELIMITS_FREE", PlanLimits{EgressBitsPerSecond: defaultFreeEgressBPS}),
-		Standard:      plan("FREELIMITS_STANDARD", PlanLimits{}),
+		FreeCap:            capOf("FREELIMITS_FREE", EgressCap{MonthlyBytes: defaultFreeMonthlyEgressBytes, ThrottleBitsPerSecond: defaultOverCapEgressBPS}),
+		StandardCap:        capOf("FREELIMITS_STANDARD", EgressCap{}),
+		CapCheckEvery:      capCheckEvery(&errs),
+		CapMailMaxAttempts: int(envNonNegative("FREELIMITS_CAP_MAIL_MAX_ATTEMPTS", defaultCapMailAttempts, &errs)),
+		CapMailBackoff:     time.Duration(envNonNegative("FREELIMITS_CAP_MAIL_BACKOFF_SECONDS", defaultCapMailBackoffSeconds, &errs)) * time.Second,
+		Free:               plan("FREELIMITS_FREE", PlanLimits{EgressBitsPerSecond: defaultFreeEgressBPS}),
+		Standard:           plan("FREELIMITS_STANDARD", PlanLimits{}),
 	}
 	if len(errs) > 0 {
 		cfg.err = fmt.Errorf("free limits settings: %s", strings.Join(errs, "; "))

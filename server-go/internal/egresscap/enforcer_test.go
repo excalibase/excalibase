@@ -21,7 +21,7 @@ type fakeUsage struct {
 	asked []time.Time
 }
 
-func (u *fakeUsage) MonthTxBytes(_ context.Context, month time.Time) (map[string]float64, error) {
+func (u *fakeUsage) MonthTxBytesByOwner(_ context.Context, month time.Time) (map[string]float64, error) {
 	u.asked = append(u.asked, month)
 	return u.bytes, u.err
 }
@@ -38,35 +38,45 @@ func (d fakeDirectory) ReviewDirectory(context.Context) ([]behaviour.Subject, ma
 type fakeLedger struct {
 	caps     map[string]Cap
 	notified map[string]bool
+	attempts map[string][]time.Time
+	gaveUp   map[string]bool
 	pruned   []time.Time
-	markErr  error
 }
 
-func newLedger() *fakeLedger { return &fakeLedger{caps: map[string]Cap{}, notified: map[string]bool{}} }
+func newLedger() *fakeLedger {
+	return &fakeLedger{caps: map[string]Cap{}, notified: map[string]bool{}, attempts: map[string][]time.Time{}, gaveUp: map[string]bool{}}
+}
 
 func (l *fakeLedger) RecordCap(_ context.Context, c Cap) (bool, error) {
-	if _, ok := l.caps[c.ProjectID]; ok {
+	if _, ok := l.caps[c.OwnerID]; ok {
 		return false, nil
 	}
-	l.caps[c.ProjectID] = c
+	l.caps[c.OwnerID] = c
 	return true, nil
 }
 
 func (l *fakeLedger) UnnotifiedCaps(_ context.Context, month time.Time) ([]Cap, error) {
 	var out []Cap
-	for id, c := range l.caps {
-		if c.Month.Equal(month) && !l.notified[id] {
+	for owner, c := range l.caps {
+		if c.Month.Equal(month) && !l.notified[owner] && !l.gaveUp[owner] {
+			c.Attempts = len(l.attempts[owner])
+			if c.Attempts > 0 {
+				c.LastAttempt = l.attempts[owner][c.Attempts-1]
+			}
 			out = append(out, c)
 		}
 	}
 	return out, nil
 }
 
-func (l *fakeLedger) MarkNotified(_ context.Context, projectID string, _ time.Time, _ time.Time) error {
-	if l.markErr != nil {
-		return l.markErr
+func (l *fakeLedger) RecordNoticeAttempt(_ context.Context, ownerID string, _ time.Time, at time.Time, sent, giveUp bool) error {
+	l.attempts[ownerID] = append(l.attempts[ownerID], at)
+	if sent {
+		l.notified[ownerID] = true
 	}
-	l.notified[projectID] = true
+	if giveUp {
+		l.gaveUp[ownerID] = true
+	}
 	return nil
 }
 
@@ -108,11 +118,13 @@ type rig struct {
 var limits = config.FreeLimitsConfig{
 	FreeCap:       config.EgressCap{MonthlyBytes: 1000, ThrottleBitsPerSecond: 64_000},
 	StandardCap:   config.EgressCap{MonthlyBytes: 5000, ThrottleBitsPerSecond: 1_000_000},
-	CapCheckEvery: 5 * time.Minute,
+	CapCheckEvery: 5 * time.Minute, CapMailMaxAttempts: 3, CapMailBackoff: 10 * time.Minute,
 }
 
-func project(id, tier string) behaviour.Subject {
-	return behaviour.Subject{OwnerID: "u-" + id, OrgID: "o-" + id, ProjectID: id, ProjectName: "Shop " + id, Tier: tier}
+func project(id, tier string) behaviour.Subject { return projectOf(id, "u-"+id, tier) }
+
+func projectOf(id, owner, tier string) behaviour.Subject {
+	return behaviour.Subject{OwnerID: owner, OrgID: "o-" + id, ProjectID: id, ProjectName: "Shop " + id, Tier: tier}
 }
 
 func newRig(usage map[string]float64, projects ...behaviour.Subject) *rig {
@@ -132,7 +144,7 @@ func newRig(usage map[string]float64, projects ...behaviour.Subject) *rig {
 func (r *rig) pass() { r.enforcer.Sample(context.Background()) }
 
 func TestAProjectUnderItsCapIsLeftAlone(t *testing.T) {
-	r := newRig(map[string]float64{"p1": 999}, project("p1", "free"))
+	r := newRig(map[string]float64{"u-p1": 999}, project("p1", "free"))
 	r.pass()
 	if len(r.ledger.caps) != 0 || len(r.reviews.findings) != 0 || len(r.notifier.notices) != 0 || r.changes != 0 {
 		t.Errorf("nothing may happen under the cap: %+v %+v %+v %d", r.ledger.caps, r.reviews.findings, r.notifier.notices, r.changes)
@@ -140,17 +152,17 @@ func TestAProjectUnderItsCapIsLeftAlone(t *testing.T) {
 }
 
 func TestAProjectAtItsCapIsOverIt(t *testing.T) {
-	r := newRig(map[string]float64{"p1": 1000}, project("p1", "free"))
+	r := newRig(map[string]float64{"u-p1": 1000}, project("p1", "free"))
 	r.pass()
-	if _, ok := r.ledger.caps["p1"]; !ok {
+	if _, ok := r.ledger.caps["u-p1"]; !ok {
 		t.Fatal("exactly the allowance counts as passing it")
 	}
 }
 
 func TestPassingTheCapRecordsThrottlesReviewsAndTellsTheOwnerOnce(t *testing.T) {
-	r := newRig(map[string]float64{"p1": 2500}, project("p1", "free"))
+	r := newRig(map[string]float64{"u-p1": 2500}, project("p1", "free"))
 	r.pass()
-	got, ok := r.ledger.caps["p1"]
+	got, ok := r.ledger.caps["u-p1"]
 	wantMonth := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
 	if !ok || !got.Month.Equal(wantMonth) || got.OwnerID != "u-p1" || got.TxBytes != 2500 || got.CapBytes != 1000 || got.ThrottleBps != 64_000 {
 		t.Fatalf("ledger %+v", got)
@@ -176,10 +188,10 @@ func TestPassingTheCapRecordsThrottlesReviewsAndTellsTheOwnerOnce(t *testing.T) 
 }
 
 func TestARepeatPassRefreshesTheReviewButNeitherMailsNorSweepsAgain(t *testing.T) {
-	r := newRig(map[string]float64{"p1": 2500}, project("p1", "free"))
+	r := newRig(map[string]float64{"u-p1": 2500}, project("p1", "free"))
 	r.pass()
 	r.clock = r.clock.Add(10 * time.Minute)
-	r.usage.bytes["p1"] = 3000
+	r.usage.bytes["u-p1"] = 3000
 	r.pass()
 	if len(r.reviews.findings) != 2 || r.reviews.findings[1].Evidence["txBytes"] != 3000 {
 		t.Errorf("the open review is refreshed with the new total: %+v", r.reviews.findings)
@@ -190,17 +202,17 @@ func TestARepeatPassRefreshesTheReviewButNeitherMailsNorSweepsAgain(t *testing.T
 }
 
 func TestAFailedMailIsTriedAgainNextPass(t *testing.T) {
-	r := newRig(map[string]float64{"p1": 2500}, project("p1", "free"))
+	r := newRig(map[string]float64{"u-p1": 2500}, project("p1", "free"))
 	r.notifier.err = errors.New("smtp down")
 	r.pass()
-	if r.ledger.notified["p1"] {
+	if r.ledger.notified["u-p1"] {
 		t.Fatal("a failed mail is not recorded as sent")
 	}
 	r.notifier.err = nil
 	r.clock = r.clock.Add(10 * time.Minute)
 	r.pass()
-	if !r.ledger.notified["p1"] || len(r.notifier.notices) != 2 {
-		t.Errorf("retried: notified=%v notices=%d", r.ledger.notified["p1"], len(r.notifier.notices))
+	if !r.ledger.notified["u-p1"] || len(r.notifier.notices) != 2 {
+		t.Errorf("retried: notified=%v notices=%d", r.ledger.notified["u-p1"], len(r.notifier.notices))
 	}
 	r.clock = r.clock.Add(10 * time.Minute)
 	r.pass()
@@ -210,7 +222,7 @@ func TestAFailedMailIsTriedAgainNextPass(t *testing.T) {
 }
 
 func TestWithoutAMailerTheCapStillThrottlesAndReviews(t *testing.T) {
-	r := newRig(map[string]float64{"p1": 2500}, project("p1", "free"))
+	r := newRig(map[string]float64{"u-p1": 2500}, project("p1", "free"))
 	r.enforcer.deps.Notifier = nil
 	r.pass()
 	if len(r.ledger.caps) != 1 || len(r.reviews.findings) != 1 || r.changes != 1 {
@@ -219,36 +231,36 @@ func TestWithoutAMailerTheCapStillThrottlesAndReviews(t *testing.T) {
 }
 
 func TestEachTierIsJudgedOnItsOwnCapAndEnterpriseOnNone(t *testing.T) {
-	r := newRig(map[string]float64{"free": 1500, "std": 1500, "std-over": 6000, "ent": 1e12, "none": 1e12},
+	r := newRig(map[string]float64{"u-free": 1500, "u-std": 1500, "u-std-over": 6000, "u-ent": 1e12, "u-none": 1e12},
 		project("free", "free"), project("std", "standard"), project("std-over", "standard"), project("ent", "enterprise"))
 	r.pass()
-	if _, ok := r.ledger.caps["free"]; !ok {
+	if _, ok := r.ledger.caps["u-free"]; !ok {
 		t.Error("free over 1000")
 	}
-	if _, ok := r.ledger.caps["std"]; ok {
+	if _, ok := r.ledger.caps["u-std"]; ok {
 		t.Error("standard has a 5000 cap")
 	}
-	if c, ok := r.ledger.caps["std-over"]; !ok || c.CapBytes != 5000 || c.ThrottleBps != 1_000_000 {
+	if c, ok := r.ledger.caps["u-std-over"]; !ok || c.CapBytes != 5000 || c.ThrottleBps != 1_000_000 {
 		t.Errorf("standard over 5000: %+v", c)
 	}
-	if _, ok := r.ledger.caps["ent"]; ok {
+	if _, ok := r.ledger.caps["u-ent"]; ok {
 		t.Error("enterprise has no cap")
 	}
-	if _, ok := r.ledger.caps["none"]; ok {
+	if _, ok := r.ledger.caps["u-none"]; ok {
 		t.Error("a project outside the directory (deleted) is not judged")
 	}
 }
 
 func TestAnUnknownTierGetsTheFreeCap(t *testing.T) {
-	r := newRig(map[string]float64{"p1": 1500}, project("p1", ""))
+	r := newRig(map[string]float64{"u-p1": 1500}, project("p1", ""))
 	r.pass()
-	if _, ok := r.ledger.caps["p1"]; !ok {
+	if _, ok := r.ledger.caps["u-p1"]; !ok {
 		t.Error("an unreadable tier must never run uncapped")
 	}
 }
 
 func TestAPlanWithoutAMonthlyCapOrThrottleIsNotJudged(t *testing.T) {
-	r := newRig(map[string]float64{"a": 1e12, "b": 1e12}, project("a", "free"), project("b", "standard"))
+	r := newRig(map[string]float64{"u-a": 1e12, "u-b": 1e12}, project("a", "free"), project("b", "standard"))
 	r.enforcer.limits = config.FreeLimitsConfig{
 		FreeCap:     config.EgressCap{MonthlyBytes: 1000},
 		StandardCap: config.EgressCap{ThrottleBitsPerSecond: 5},
@@ -260,10 +272,10 @@ func TestAPlanWithoutAMonthlyCapOrThrottleIsNotJudged(t *testing.T) {
 }
 
 func TestAReadFailureChangesNothing(t *testing.T) {
-	r := newRig(map[string]float64{"p1": 2500}, project("p1", "free"))
+	r := newRig(map[string]float64{"u-p1": 2500}, project("p1", "free"))
 	r.usage.err = errors.New("db down")
 	r.pass()
-	r2 := newRig(map[string]float64{"p1": 2500}, project("p1", "free"))
+	r2 := newRig(map[string]float64{"u-p1": 2500}, project("p1", "free"))
 	r2.enforcer.deps.Directory = fakeDirectory{err: errors.New("db down")}
 	r2.pass()
 	if len(r.ledger.caps)+len(r2.ledger.caps) != 0 || r.changes+r2.changes != 0 {
@@ -272,7 +284,7 @@ func TestAReadFailureChangesNothing(t *testing.T) {
 }
 
 func TestItLooksOnlyOnceEveryInterval(t *testing.T) {
-	r := newRig(map[string]float64{"p1": 1}, project("p1", "free"))
+	r := newRig(map[string]float64{"u-p1": 1}, project("p1", "free"))
 	r.pass()
 	r.clock = r.clock.Add(4 * time.Minute)
 	r.pass()
@@ -290,12 +302,12 @@ func TestItLooksOnlyOnceEveryInterval(t *testing.T) {
 }
 
 func TestANewMonthAsksTheSweeperToLiftLastMonthsThrottles(t *testing.T) {
-	r := newRig(map[string]float64{"p1": 2500}, project("p1", "free"))
+	r := newRig(map[string]float64{"u-p1": 2500}, project("p1", "free"))
 	r.pass()
 	r.clock = nov.Add(time.Hour)
 	r.pass()
 	before := r.changes
-	r.usage.bytes["p1"] = 10
+	r.usage.bytes["u-p1"] = 10
 	r.clock = dec
 	r.pass()
 	if r.changes != before+1 {
@@ -321,19 +333,93 @@ func TestOldCapsArePruned(t *testing.T) {
 }
 
 func TestAReviewFailureDoesNotStopTheThrottle(t *testing.T) {
-	r := newRig(map[string]float64{"p1": 2500}, project("p1", "free"))
+	r := newRig(map[string]float64{"u-p1": 2500}, project("p1", "free"))
 	r.reviews.err = errors.New("db down")
 	r.pass()
-	if _, ok := r.ledger.caps["p1"]; !ok || r.changes != 1 {
+	if _, ok := r.ledger.caps["u-p1"]; !ok || r.changes != 1 {
 		t.Error("the throttle comes first; the review is evidence")
 	}
 }
 
 func TestTheMailSaysWhenTheNextMonthStartsInALongMonth(t *testing.T) {
-	r := newRig(map[string]float64{"p1": 2500}, project("p1", "free"))
+	r := newRig(map[string]float64{"u-p1": 2500}, project("p1", "free"))
 	r.clock = time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
 	r.pass()
 	if got, want := r.notifier.notices[0].ResetsAt, time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC); !got.Equal(want) {
 		t.Errorf("resets at %v, want %v", got, want)
+	}
+}
+
+func TestAnOwnersProjectsShareOneAllowanceSoANewProjectGivesNoFreshOne(t *testing.T) {
+	r := newRig(map[string]float64{"u-1": 2500},
+		projectOf("old", "u-1", "free"), projectOf("fresh", "u-1", "free"), projectOf("other", "u-2", "free"))
+	r.pass()
+	if len(r.ledger.caps) != 1 {
+		t.Fatalf("one owner, one cap: %+v", r.ledger.caps)
+	}
+	c := r.ledger.caps["u-1"]
+	if c.ProjectID != "fresh" || c.TxBytes != 2500 {
+		t.Errorf("recorded against the owner, named by its first project: %+v", c)
+	}
+	if len(r.reviews.findings) != 1 || r.reviews.findings[0].OwnerID != "u-1" || r.reviews.findings[0].AppID != "" {
+		t.Errorf("one review row for the owner: %+v", r.reviews.findings)
+	}
+	if len(r.notifier.notices) != 1 {
+		t.Errorf("one mail for the owner: %d", len(r.notifier.notices))
+	}
+}
+
+func TestAnOwnerIsJudgedOnTheStrictestCapOfItsProjects(t *testing.T) {
+	r := newRig(map[string]float64{"u-1": 1500}, projectOf("a", "u-1", "standard"), projectOf("b", "u-1", "free"), projectOf("c", "u-1", "enterprise"))
+	r.pass()
+	c, ok := r.ledger.caps["u-1"]
+	if !ok || c.CapBytes != 1000 || c.ThrottleBps != 64_000 {
+		t.Errorf("the Free cap (1000) is the strictest: %+v", c)
+	}
+}
+
+func TestAnOwnerWithNoCappedPlanIsNeverJudged(t *testing.T) {
+	r := newRig(map[string]float64{"u-1": 1e12}, projectOf("a", "u-1", "enterprise"))
+	r.pass()
+	if len(r.ledger.caps) != 0 {
+		t.Errorf("%+v", r.ledger.caps)
+	}
+}
+
+func (r *rig) later(d time.Duration) { r.clock = r.clock.Add(d); r.pass() }
+
+func TestAFailedMailWaitsLongerEachTimeAndStopsAtTheLimit(t *testing.T) {
+	r := newRig(map[string]float64{"u-p1": 2500}, project("p1", "free"))
+	r.notifier.err = errors.New("smtp down")
+	r.pass() // attempt 1
+	r.later(5 * time.Minute)
+	if len(r.notifier.notices) != 1 {
+		t.Fatalf("inside the first backoff (10 min): %d attempts", len(r.notifier.notices))
+	}
+	r.later(5 * time.Minute) // 10 min after attempt 1: attempt 2
+	if len(r.notifier.notices) != 2 {
+		t.Fatalf("after the first backoff: %d attempts", len(r.notifier.notices))
+	}
+	r.later(10 * time.Minute)
+	if len(r.notifier.notices) != 2 {
+		t.Fatalf("the second wait is 20 min: %d attempts", len(r.notifier.notices))
+	}
+	r.later(10 * time.Minute) // attempt 3, the last
+	r.later(24 * time.Hour)
+	if len(r.notifier.notices) != 3 {
+		t.Errorf("three attempts and no more: %d", len(r.notifier.notices))
+	}
+}
+
+func TestAnOwnerWithNoAddressIsGivenUpOnAtOnce(t *testing.T) {
+	r := newRig(map[string]float64{"u-p1": 2500}, project("p1", "free"))
+	r.notifier.err = ErrNoAddress
+	r.pass()
+	r.later(24 * time.Hour)
+	if len(r.notifier.notices) != 1 {
+		t.Errorf("no address, no retries: %d attempts", len(r.notifier.notices))
+	}
+	if _, throttled := r.ledger.caps["u-p1"]; !throttled {
+		t.Error("the throttle stands without the mail")
 	}
 }

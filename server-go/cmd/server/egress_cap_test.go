@@ -14,7 +14,7 @@ import (
 
 type fakeCapStore struct{ over bool }
 
-func (fakeCapStore) MonthTxBytes(context.Context, time.Time) (map[string]float64, error) {
+func (fakeCapStore) MonthTxBytesByOwner(context.Context, time.Time) (map[string]float64, error) {
 	return nil, nil
 }
 func (fakeCapStore) ReviewDirectory(context.Context) ([]behaviour.Subject, map[string]behaviour.Subject, error) {
@@ -24,8 +24,10 @@ func (fakeCapStore) RecordCap(context.Context, egresscap.Cap) (bool, error) { re
 func (fakeCapStore) UnnotifiedCaps(context.Context, time.Time) ([]egresscap.Cap, error) {
 	return nil, nil
 }
-func (fakeCapStore) MarkNotified(context.Context, string, time.Time, time.Time) error { return nil }
-func (fakeCapStore) PruneCaps(context.Context, time.Time) error                       { return nil }
+func (fakeCapStore) RecordNoticeAttempt(context.Context, string, time.Time, time.Time, bool, bool) error {
+	return nil
+}
+func (fakeCapStore) PruneCaps(context.Context, time.Time) error { return nil }
 func (c fakeCapStore) ProjectOverEgressCap(context.Context, string, time.Time) (bool, error) {
 	return c.over, nil
 }
@@ -58,12 +60,12 @@ func TestEgressCap_NeedsTheStoreToKeepTheTables(t *testing.T) {
 }
 
 func TestEgressCap_TheResolverReadsTheLedgerOnlyWhenTheStoreKeepsOne(t *testing.T) {
-	if egressCapsOf(struct{}{}) != nil {
+	if egressCapsOf(capConfig(t, "true", "true"), struct{}{}) != nil {
 		t.Error("no ledger, no caps source")
 	}
 	cfg := capConfig(t, "true", "true")
 	cfg.FreeLimits.FreeCap = config.EgressCap{MonthlyBytes: 10, ThrottleBitsPerSecond: 8_000}
-	resolver := newFreeLimits(cfg, nil, egressCapsOf(fakeCapStore{over: true}))
+	resolver := newFreeLimits(cfg, nil, egressCapsOf(cfg, fakeCapStore{over: true}))
 	if got := resolver.ForProjectTier(context.Background(), "p", domain.Free).EgressBitsPerSecond; got != 8_000 {
 		t.Errorf("a capped project is throttled through the wired resolver: %d", got)
 	}
@@ -75,7 +77,16 @@ func TestEgressCap_NoMailerNoNotifier(t *testing.T) {
 	}
 }
 
-func TestEgressCap_StartDoesNothingWhileOffAndStopIsSafe(t *testing.T) {
-	startEgressCap(capConfig(t, "", ""), nil, nil, nil)()
-	startEgressCap(capConfig(t, "true", "true"), nil, nil, nil)()
+func TestEgressCap_TurningTheMeterOffLiftsTheThrottle(t *testing.T) {
+	if egressCapsOf(capConfig(t, "true", ""), fakeCapStore{over: true}) != nil {
+		t.Error("with FEATURE_NETMETER off the ledger is ignored, so apps return to the plan rate")
+	}
+	if egressCapsOf(capConfig(t, "true", "true"), fakeCapStore{over: true}) == nil {
+		t.Error("with the meter on the ledger is read")
+	}
+}
+
+func TestEgressCap_WiringDoesNothingWhileOffAndNeverPanics(t *testing.T) {
+	wireEgressCap(capConfig(t, "", ""), nil, nil, nil)
+	wireEgressCap(capConfig(t, "true", "true"), nil, nil, nil)
 }

@@ -2,19 +2,20 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/egresscap"
 )
 
-// RecordCap stores a project's passing of its monthly egress allowance and
+// RecordCap stores an owner's passing of its monthly egress allowance and
 // answers whether this is the first time this month. A repeat changes nothing:
-// the mail and the throttle are decided once per project and month.
+// the mail and the throttle are decided once per owner and month.
 func (s *Store) RecordCap(ctx context.Context, c egresscap.Cap) (bool, error) {
-	result, err := s.db.ExecContext(ctx, `INSERT INTO egress_caps (project_id, month, project_name, owner_id, org_id, tier, tx_bytes, cap_bytes, throttle_bps)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (project_id, month) DO NOTHING`,
-		c.ProjectID, c.Month.UTC(), c.ProjectName, c.OwnerID, c.OrgID, c.Tier, c.TxBytes, c.CapBytes, c.ThrottleBps)
+	result, err := s.db.ExecContext(ctx, `INSERT INTO egress_caps (owner_id, month, project_id, project_name, org_id, tier, tx_bytes, cap_bytes, throttle_bps)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (owner_id, month) DO NOTHING`,
+		c.OwnerID, c.Month.UTC(), c.ProjectID, c.ProjectName, c.OrgID, c.Tier, c.TxBytes, c.CapBytes, c.ThrottleBps)
 	if err != nil {
 		return false, fmt.Errorf("record egress cap: %w", err)
 	}
@@ -22,21 +23,26 @@ func (s *Store) RecordCap(ctx context.Context, c egresscap.Cap) (bool, error) {
 	return rows > 0, err
 }
 
-// ProjectOverEgressCap says whether the project was capped in the calendar month starting at month.
+// ProjectOverEgressCap says whether the project's owner was capped in the calendar month starting at
+// month. The owner is the project's organisation's owner now, so a project created after the cap is capped too.
 func (s *Store) ProjectOverEgressCap(ctx context.Context, projectID string, month time.Time) (bool, error) {
 	var capped bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM egress_caps WHERE project_id = $1 AND month = $2)`,
-		projectID, month.UTC()).Scan(&capped)
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (
+		SELECT 1 FROM database_instances di
+		JOIN orgs o ON o.id = di.org_id
+		JOIN egress_caps c ON c.owner_id = o.owner_id AND c.month = $2
+		WHERE di.project_id = $1)`, projectID, month.UTC()).Scan(&capped)
 	if err != nil {
 		return false, fmt.Errorf("read egress cap: %w", err)
 	}
 	return capped, nil
 }
 
-// UnnotifiedCaps lists the caps of a month whose owner has not been mailed.
+// UnnotifiedCaps lists the caps of a month whose owner is neither mailed nor given up on.
 func (s *Store) UnnotifiedCaps(ctx context.Context, month time.Time) ([]egresscap.Cap, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT project_id, project_name, owner_id, org_id, tier, month, tx_bytes, cap_bytes, throttle_bps
-		FROM egress_caps WHERE month = $1 AND notified_at IS NULL ORDER BY capped_at, project_id`, month.UTC())
+	rows, err := s.db.QueryContext(ctx, `SELECT owner_id, project_id, project_name, org_id, tier, month, tx_bytes, cap_bytes, throttle_bps,
+		notice_attempts, last_notice_attempt
+		FROM egress_caps WHERE month = $1 AND notified_at IS NULL AND NOT notice_given_up ORDER BY capped_at, owner_id`, month.UTC())
 	if err != nil {
 		return nil, fmt.Errorf("unnotified egress caps: %w", err)
 	}
@@ -44,20 +50,26 @@ func (s *Store) UnnotifiedCaps(ctx context.Context, month time.Time) ([]egressca
 	var out []egresscap.Cap
 	for rows.Next() {
 		var c egresscap.Cap
-		if err := rows.Scan(&c.ProjectID, &c.ProjectName, &c.OwnerID, &c.OrgID, &c.Tier, &c.Month, &c.TxBytes, &c.CapBytes, &c.ThrottleBps); err != nil {
+		var last sql.NullTime
+		if err := rows.Scan(&c.OwnerID, &c.ProjectID, &c.ProjectName, &c.OrgID, &c.Tier, &c.Month, &c.TxBytes, &c.CapBytes, &c.ThrottleBps,
+			&c.Attempts, &last); err != nil {
 			return nil, err
 		}
 		c.Month = c.Month.UTC()
+		if last.Valid {
+			c.LastAttempt = last.Time.UTC()
+		}
 		out = append(out, c)
 	}
 	return out, rows.Err()
 }
 
-// MarkNotified records that the owner was mailed.
-func (s *Store) MarkNotified(ctx context.Context, projectID string, month, at time.Time) error {
-	if _, err := s.db.ExecContext(ctx, `UPDATE egress_caps SET notified_at = $3 WHERE project_id = $1 AND month = $2`,
-		projectID, month.UTC(), at.UTC()); err != nil {
-		return fmt.Errorf("mark egress cap notified: %w", err)
+// RecordNoticeAttempt counts one try to mail the owner. sent marks the owner told; giveUp stops further tries.
+func (s *Store) RecordNoticeAttempt(ctx context.Context, ownerID string, month, at time.Time, sent, giveUp bool) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE egress_caps SET notice_attempts = notice_attempts + 1, last_notice_attempt = $3,
+		notified_at = CASE WHEN $4 THEN $3 ELSE notified_at END, notice_given_up = notice_given_up OR $5
+		WHERE owner_id = $1 AND month = $2`, ownerID, month.UTC(), at.UTC(), sent, giveUp); err != nil {
+		return fmt.Errorf("record egress cap mail try: %w", err)
 	}
 	return nil
 }
@@ -70,21 +82,23 @@ func (s *Store) PruneCaps(ctx context.Context, before time.Time) error {
 	return nil
 }
 
-// monthTxSQL adds up each project's bytes sent since the month began: the
+// monthTxSQL adds up each owner's bytes sent since the month began: the
 // hourly rows, plus the minutes of the hours not rolled up yet (the same
-// split as volumeSQL, so no minute is counted twice). Deleted apps count:
-// the allowance belongs to the project, not to an app.
+// split as volumeSQL, so no minute is counted twice). The meter stamps every
+// row with its owner, so deleted apps and projects still count and a new
+// project starts with what the owner already used. Rows with no owner (from
+// before the stamp) cannot be attributed and are left out.
 const monthTxSQL = `
-	SELECT project_id, SUM(bytes) FROM (
-		SELECT project_id, SUM(avg_tx_bps * samples * 60) AS bytes FROM app_net_hourly WHERE hour >= $1 GROUP BY project_id
+	SELECT owner_id, SUM(bytes) FROM (
+		SELECT owner_id, SUM(avg_tx_bps * samples * 60) AS bytes FROM app_net_hourly WHERE hour >= $1 AND owner_id <> '' GROUP BY owner_id
 		UNION ALL
-		SELECT project_id, SUM(tx_bps * 60) FROM app_net_samples
-		WHERE ts >= $1 AND ts >= COALESCE((SELECT MAX(hour) + INTERVAL '1 hour' FROM app_net_hourly), '-infinity'::timestamptz)
-		GROUP BY project_id
-	) parts GROUP BY project_id`
+		SELECT owner_id, SUM(tx_bps * 60) FROM app_net_samples
+		WHERE ts >= $1 AND owner_id <> '' AND ts >= COALESCE((SELECT MAX(hour) + INTERVAL '1 hour' FROM app_net_hourly), '-infinity'::timestamptz)
+		GROUP BY owner_id
+	) parts GROUP BY owner_id`
 
-// MonthTxBytes is each project's bytes sent since the month began.
-func (s *Store) MonthTxBytes(ctx context.Context, month time.Time) (map[string]float64, error) {
+// MonthTxBytesByOwner is each owner's bytes sent since the month began.
+func (s *Store) MonthTxBytesByOwner(ctx context.Context, month time.Time) (map[string]float64, error) {
 	rows, err := s.db.QueryContext(ctx, monthTxSQL, month.UTC())
 	if err != nil {
 		return nil, fmt.Errorf("month tx bytes: %w", err)
@@ -92,12 +106,12 @@ func (s *Store) MonthTxBytes(ctx context.Context, month time.Time) (map[string]f
 	defer rows.Close()
 	out := map[string]float64{}
 	for rows.Next() {
-		var project string
+		var owner string
 		var bytes float64
-		if err := rows.Scan(&project, &bytes); err != nil {
+		if err := rows.Scan(&owner, &bytes); err != nil {
 			return nil, err
 		}
-		out[project] = bytes
+		out[owner] = bytes
 	}
 	return out, rows.Err()
 }
