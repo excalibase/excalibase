@@ -23,6 +23,21 @@ render() {
 
 render | python3 "$DIR/single_host_check.py"
 
+# EXC-910: every image the install names is pinned by digest; an unpinned one is refused.
+install_files="compose.yaml init.sh bootstrap.sh preflight.sh host-firewall.sh objectstore-setup.sh"
+# shellcheck disable=SC2086 # one word per file
+(cd "$DIR/.." && python3 "$DIR/pinned-images.py" $install_files)
+unpinned_dir=$(mktemp -d)
+printf '%s\n' '    image: docker.io/library/alpine:3.20' >"$unpinned_dir/compose.yaml"
+printf '%s\n' '  image: nginx:1.27' >"$unpinned_dir/bare.yaml"
+printf '%s\n' '    image: docker.io/excalibase/provisioning:${TAG:-1.8.0}' '    image: docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc' >"$unpinned_dir/fine.yaml"
+for refused in compose.yaml bare.yaml; do
+  python3 "$DIR/pinned-images.py" "$unpinned_dir/$refused" >/dev/null 2>&1 \
+    && { echo "an unpinned image in $refused was accepted" >&2; rm -rf "$unpinned_dir"; exit 1; }
+done
+python3 "$DIR/pinned-images.py" "$unpinned_dir/fine.yaml" >/dev/null || { echo "a pinned image was refused" >&2; rm -rf "$unpinned_dir"; exit 1; }
+rm -rf "$unpinned_dir"
+
 # Every generated secret is required: leaving one out fails the render.
 for missing in POSTGRES_PASSWORD SETUP_TOKEN EXCALIBASE_DOMAIN EXCALIBASE_TLS STUDIO_ALLOW_CIDRS ENGINE_SOCKET_GID \
   OBJECTSTORE_ROOT_SECRET OBJECTSTORE_BACKUPS_SECRET OBJECTSTORE_FILES_SECRET FILES_PUBLIC_URL; do

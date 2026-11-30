@@ -49,7 +49,7 @@ x-loki-base: &loki_base
 services:
   # Refuses to start the stack on a known, weak or reused secret.
   preflight:
-    image: docker.io/library/alpine:3.20
+    image: docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
     container_name: excalibase-preflight
     environment:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run ./init.sh first}
@@ -94,7 +94,7 @@ services:
   # The platform's own state (users, orgs, projects, vault). Projects get
   # their own containers; nothing of theirs lives here.
   postgres:
-    image: docker.io/library/postgres:17-alpine
+    image: docker.io/library/postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     container_name: excalibase-postgres
     environment:
       POSTGRES_DB: excalibase_platform
@@ -120,7 +120,7 @@ services:
     restart: unless-stopped
 
   nats:
-    image: docker.io/library/nats:2.10
+    image: docker.io/library/nats:2.10@sha256:5498ba57b9471840be3d15b033a4eec554d1c02fa6c2cc0ca2d888637f6c6e2f
     container_name: excalibase-nats
     # JetStream on a volume: a restart keeps the CDC stream (EXC-612).
     command: ["-js", "-m", "8222", "-sd", "/data"]
@@ -721,7 +721,7 @@ services:
   # another permission list than this version's; that re-mint needs
   # ADMIN_PASSWORD, and without it the old tokens are kept with a warning.
   bootstrap:
-    image: docker.io/library/alpine:3.20
+    image: docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
     container_name: excalibase-bootstrap
     environment:
       PROVISIONING_URL: http://provisioning:24005
@@ -854,7 +854,7 @@ services:
   # The only published service: HTTPS for Studio (studio.<domain>) and the
   # data plane (api.<domain>), certificates from Let's Encrypt or its own CA.
   edge:
-    image: docker.io/library/caddy:2.11
+    image: docker.io/library/caddy:2.11@sha256:4851e54a46b206517c574821bb5cc67f170d2156041e9fbc4c9193b45e84a75b
     container_name: excalibase-edge
     # --watch reloads when provisioning writes an app's route; the admin API stays off.
     command: ["caddy", "run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile", "--watch"]
