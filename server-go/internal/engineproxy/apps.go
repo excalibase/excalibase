@@ -384,7 +384,13 @@ func (h *Handler) authorizeApps(r *http.Request, api string) (handled bool, err 
 		if r.Method != http.MethodGet && r.Method != http.MethodDelete {
 			return true, refuse("%s /volumes/{name} is not a call provisioning makes", r.Method)
 		}
-		return true, h.policy.checkVolumeName(match[1])
+		if err := h.policy.checkVolumeName(match[1]); err != nil {
+			return true, err
+		}
+		if r.Method == http.MethodDelete {
+			return true, h.requireMarkerOrphaned(r.Context(), match[1])
+		}
+		return true, nil
 	}
 	return false, nil
 }

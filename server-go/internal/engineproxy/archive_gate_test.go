@@ -87,3 +87,70 @@ func TestArchiveCallsReachOnlyWhatProvisioningNeeds(t *testing.T) {
 		}
 	}
 }
+
+// The marker is what makes the probe volume final: deleting it would let a writable filler back in,
+// so the whole chain (delete the marker, mount writable, copy over the probe) must stop at the first step.
+func TestTheReadyMarkerCannotBeDeletedWhileItsVolumeExists(t *testing.T) {
+	engine, proxy := volumeEngine(t)
+	shared := map[string]string{"excalibase.managed": "true", SharedReadOnlyLabel: "true"}
+	engine.volumes[probeVolumeName] = shared
+	engine.volumes[probeVolumeName+"-ready"] = shared
+	engine.containers[probeFiller] = map[string]string{"excalibase.managed": "true", SharedFillLabel: "true"}
+	engine.mounts = map[string][]string{probeFiller: {probeVolumeName}}
+
+	if resp := call(t, proxy, http.MethodDelete, "/v1.47/volumes/"+probeVolumeName+"-ready", ""); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("DELETE of the marker of an existing volume = %d, want refused", resp.StatusCode)
+	}
+	create := string(createBody(t, func(b map[string]any) {
+		b["Labels"] = map[string]any{"excalibase.managed": "true", SharedFillLabel: "true"}
+		hostConfig(b)["Mounts"] = []any{map[string]any{"Type": "volume", "Source": probeVolumeName, "Target": "/.excalibase"}}
+	}))
+	if resp := call(t, proxy, http.MethodPost, "/v1.47/containers/create?name="+attackerFiller, create); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("writable mount after the delete attempt = %d, want refused", resp.StatusCode)
+	}
+	if resp := call(t, proxy, http.MethodPut, "/v1.47/containers/"+probeFiller+"/archive?path=/.excalibase", "tar"); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("PUT /archive after the delete attempt = %d, want refused", resp.StatusCode)
+	}
+}
+
+// Cleanup still works: a marker whose volume is gone, and the volume itself, may be deleted.
+func TestAnOrphanMarkerAndAVolumeCanBeDeleted(t *testing.T) {
+	engine, proxy := volumeEngine(t)
+	shared := map[string]string{"excalibase.managed": "true", SharedReadOnlyLabel: "true"}
+	engine.volumes["excalibase-proj-probe-old-ready"] = shared
+	engine.volumes["excalibase-proj-probe-new"] = shared
+	engine.volumes["excalibase-proj-probe-new-ready"] = shared
+	for _, name := range []string{"excalibase-proj-probe-old-ready", "excalibase-proj-probe-new"} {
+		if resp := call(t, proxy, http.MethodDelete, "/v1.47/volumes/"+name, ""); resp.StatusCode != http.StatusOK {
+			t.Errorf("DELETE %s = %d, want forwarded", name, resp.StatusCode)
+		}
+	}
+	// After the base is deleted its marker may go too.
+	if resp := call(t, proxy, http.MethodDelete, "/v1.47/volumes/excalibase-proj-probe-new-ready", ""); resp.StatusCode != http.StatusOK {
+		t.Errorf("DELETE of the marker once its volume is gone = %d, want forwarded", resp.StatusCode)
+	}
+}
+
+// When the engine cannot say whether the volume exists, the marker stays.
+func TestTheReadyMarkerStaysWhenTheEngineCannotAnswer(t *testing.T) {
+	engine, proxy := volumeEngine(t)
+	shared := map[string]string{"excalibase.managed": "true", SharedReadOnlyLabel: "true"}
+	engine.volumes[probeVolumeName+"-ready"] = shared
+	engine.brokenVolumes = map[string]bool{probeVolumeName: true}
+	if resp := call(t, proxy, http.MethodDelete, "/v1.47/volumes/"+probeVolumeName+"-ready", ""); resp.StatusCode == http.StatusOK {
+		t.Errorf("DELETE of a marker while its volume cannot be inspected = %d, want refused", resp.StatusCode)
+	}
+}
+
+// A prune would remove every unused volume, markers included: the proxy has no such call.
+func TestVolumePruneIsRefused(t *testing.T) {
+	engine, proxy := volumeEngine(t)
+	for _, method := range []string{http.MethodPost, http.MethodDelete} {
+		if resp := call(t, proxy, method, "/v1.47/volumes/prune", ""); resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%s /volumes/prune = %d, want refused", method, resp.StatusCode)
+		}
+	}
+	if engine.reached("POST /v1.47/volumes/prune") {
+		t.Error("a prune reached the engine")
+	}
+}

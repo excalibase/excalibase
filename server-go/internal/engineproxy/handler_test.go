@@ -20,15 +20,16 @@ import (
 // fakeEngine answers inspects from a fixed table and records every request
 // that reached it, so a test can tell a refused call from a forwarded one.
 type fakeEngine struct {
-	mu         sync.Mutex
-	forwarded  []string
-	queries    map[string]string            // "METHOD path" -> raw query of the last such request
-	containers map[string]map[string]string // name or id -> labels
-	volumes    map[string]map[string]string // volume name -> labels
-	execs      map[string]string            // exec id -> container
-	networks   map[string][]string          // container -> the networks it is on
-	images     map[string]string            // container -> its image
-	mounts     map[string][]string          // container -> the named volumes it mounts
+	mu            sync.Mutex
+	forwarded     []string
+	queries       map[string]string            // "METHOD path" -> raw query of the last such request
+	containers    map[string]map[string]string // name or id -> labels
+	volumes       map[string]map[string]string // volume name -> labels
+	execs         map[string]string            // exec id -> container
+	networks      map[string][]string          // container -> the networks it is on
+	images        map[string]string            // container -> its image
+	mounts        map[string][]string          // container -> the named volumes it mounts
+	brokenVolumes map[string]bool              // volumes whose inspect the engine fails
 }
 
 // inspectBody is what the engine answers to a container inspect.
@@ -68,12 +69,21 @@ func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(f.inspectBody(ref, labels))
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/volumes/"):
 		name := strings.TrimPrefix(path, "/volumes/")
+		if f.brokenVolumes[name] {
+			http.Error(w, `{"message":"engine unavailable"}`, http.StatusInternalServerError)
+			return
+		}
 		labels, ok := f.volumes[name]
 		if !ok {
 			http.Error(w, `{"message":"no such volume"}`, http.StatusNotFound)
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"Name": name, "Labels": labels})
+	case r.Method == http.MethodDelete && strings.HasPrefix(path, "/volumes/"):
+		f.mu.Lock()
+		delete(f.volumes, strings.TrimPrefix(path, "/volumes/"))
+		f.mu.Unlock()
+		w.WriteHeader(http.StatusOK)
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/exec/") && strings.HasSuffix(path, "/json"):
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/exec/"), "/json")
 		owner, ok := f.execs[id]

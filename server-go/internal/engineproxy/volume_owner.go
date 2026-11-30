@@ -195,3 +195,21 @@ func (h *Handler) requireUnfilled(ctx context.Context, name string) error {
 	}
 	return refuse("volume %q is filled and read-only", name)
 }
+
+// requireMarkerOrphaned refuses to delete a ready marker while the volume it vouches for exists:
+// without the marker a writable filler is admitted again, so the marker goes only after its volume.
+func (h *Handler) requireMarkerOrphaned(ctx context.Context, name string) error {
+	base, isMarker := strings.CutSuffix(name, sharedReadySuffix)
+	if !isMarker || base == "" {
+		return nil
+	}
+	var volume struct{ Name string }
+	err := h.inspect(ctx, "/volumes/"+url.PathEscape(base), &volume)
+	if errors.Is(err, errNoSuchThing) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return refuse("volume %q is filled; its ready marker %q stays while it exists", base, name)
+}
