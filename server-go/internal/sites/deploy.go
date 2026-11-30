@@ -305,7 +305,8 @@ type release struct {
 	// assetsFor nil means no file body can be sent.
 	assetsFor func([]string) ([]cfworkers.Asset, error)
 	modules   []cfworkers.Module
-	// limits are the plan's now; a rollback runs under today's plan, not the deploy's.
+	// limits are the plan's now; a rollback runs under today's plan, not the deploy's. They reach the router's
+	// route entry, which sets the per-call limits.
 	limits Limits
 }
 
@@ -322,11 +323,12 @@ func (r release) version(completion string) (cfworkers.ScriptVersion, error) {
 	if server == nil {
 		return cfworkers.ScriptVersion{}, fmt.Errorf("server deploy %s has no recorded settings", r.deploy.ID)
 	}
-	// A zero limit would leave the field out, and Cloudflare would run the code unlimited.
+	// The router's per-call limits are the only guard, so code never goes out without them.
 	if r.limits.MaxServerCPUMillis <= 0 || r.limits.MaxServerSubrequests <= 0 {
 		return cfworkers.ScriptVersion{}, fmt.Errorf("server deploy %s has no CPU or subrequest limit to run under", r.deploy.ID)
 	}
-	// Unknown paths must reach the code, which renders its own 404.
+	// Unknown paths must reach the code, which renders its own 404. No script-level
+	// limits: Cloudflare refuses them on the Free plan (R5), the router's per-call ones apply.
 	return cfworkers.ScriptVersion{
 		AssetsJWT:          completion,
 		Assets:             cfworkers.AssetConfig{HTMLHandling: cfworkers.HTMLAutoTrailingSlash, NotFoundHandling: cfworkers.NotFoundNone},
@@ -334,7 +336,6 @@ func (r release) version(completion string) (cfworkers.ScriptVersion, error) {
 		Modules:            r.modules,
 		CompatibilityDate:  server.CompatibilityDate,
 		CompatibilityFlags: server.CompatibilityFlags,
-		Limits:             &cfworkers.ScriptLimits{CPUMillis: r.limits.MaxServerCPUMillis, Subrequests: r.limits.MaxServerSubrequests},
 	}, nil
 }
 

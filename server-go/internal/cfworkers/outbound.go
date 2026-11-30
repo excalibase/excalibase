@@ -27,7 +27,7 @@ type outboundWorker struct {
 
 // DispatchOutbound answers the outbound Worker every one of the router
 // script's bindings of this client's namespace names, "" unless they all name the same one. The shape follows the
-// upload metadata Cloudflare documents; it is unverified on a live account (EXC-661 R5).
+// upload metadata Cloudflare documents. The binding itself was accepted on a live account (R5, 2026-11-21); this settings read was not exercised.
 func (c *Client) DispatchOutbound(ctx context.Context, routerScript string) (string, error) {
 	if !scriptNamePattern.MatchString(routerScript) {
 		return "", fmt.Errorf("invalid worker script name %q", routerScript)

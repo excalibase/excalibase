@@ -30,6 +30,7 @@ var runtimeVarName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
 // reservedRuntimePrefixes are names the platform or OpenNext's storage overrides own.
 var reservedRuntimePrefixes = []string{"EXCALIBASE_", "NEXT_INC_CACHE", "NEXT_TAG_CACHE", "NEXT_CACHE_"}
 
+// WORKER_SELF_REFERENCE stays reserved though no site binds it: a namespaced script cannot bind itself (R2), so a user value would only break OpenNext.
 var reservedRuntimeNames = map[string]bool{"ASSETS": true, "WORKER_SELF_REFERENCE": true}
 
 // ValidateRuntimeVars checks a whole set of variables a server site may be given.
