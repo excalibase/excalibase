@@ -125,6 +125,19 @@ func TestMaintenanceUpdates_SkipReasonIsKeptReplacedAndCleared(t *testing.T) {
 	}
 }
 
+// seedOptedOut creates a project whose stored setting reads as opted out.
+func seedOptedOut(t *testing.T, store *Store, projectID, window string) {
+	t.Helper()
+	seedUpgradeProject(t, store, projectID, "17")
+	off := false
+	inst, _ := store.FindByProjectID(projectID)
+	inst.AutoMinorVersionUpgrade = &off
+	inst.MaintenanceWindow = window
+	if err := store.Update(inst); err != nil {
+		t.Fatalf("update %s: %v", projectID, err)
+	}
+}
+
 func TestMaintenanceUpdates_DefaultBackfillNeverOverridesAnOwnersChoice(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
@@ -132,18 +145,9 @@ func TestMaintenanceUpdates_DefaultBackfillNeverOverridesAnOwnersChoice(t *testi
 	if _, err := store.db.ExecContext(ctx, `DELETE FROM maintenance_default_backfill`); err != nil {
 		t.Fatalf("reset marker: %v", err)
 	}
-	for _, id := range []string{"mt-bf-oldpod", "mt-bf-oldpod-window", "mt-bf-chose"} {
-		seedUpgradeProject(t, store, id, "17")
-		off := false
-		inst, _ := store.FindByProjectID(id)
-		inst.AutoMinorVersionUpgrade = &off
-		if id == "mt-bf-oldpod-window" {
-			inst.MaintenanceWindow = "monday 04:00"
-		}
-		if err := store.Update(inst); err != nil {
-			t.Fatalf("update %s: %v", id, err)
-		}
-	}
+	seedOptedOut(t, store, "mt-bf-oldpod", "")
+	seedOptedOut(t, store, "mt-bf-oldpod-window", "monday 04:00")
+	seedOptedOut(t, store, "mt-bf-chose", "")
 	if err := store.RecordMaintenanceChoice(ctx, "mt-bf-chose", time.Now()); err != nil {
 		t.Fatalf("record choice: %v", err)
 	}
