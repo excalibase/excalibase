@@ -33,6 +33,24 @@ func (b *BackupRecordsStore) UpdateStatus(ctx context.Context, id, status string
 	return b.s.updateBackupStatus(ctx, id, status)
 }
 
+// InProgressProjects are the projects with a backup still recorded as running.
+func (b *BackupRecordsStore) InProgressProjects(ctx context.Context) (map[string]bool, error) {
+	rows, err := b.s.db.QueryContext(ctx, `SELECT DISTINCT project_id FROM backup_records WHERE status = 'IN_PROGRESS'`)
+	if err != nil {
+		return nil, fmt.Errorf("query running backups: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
+}
+
 func (b *BackupRecordsStore) DeleteByProject(ctx context.Context, projectID string) error {
 	_, err := b.s.db.ExecContext(ctx, `DELETE FROM backup_records WHERE project_id = $1`, projectID)
 	return err

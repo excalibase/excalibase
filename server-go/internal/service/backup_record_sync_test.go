@@ -18,26 +18,52 @@ const (
 
 type syncInstances struct {
 	storage.InstanceStore
-	all []*domain.DatabaseInstance
+	all  []*domain.DatabaseInstance
+	gone map[string]bool
 }
 
 func (s syncInstances) FindAll() ([]*domain.DatabaseInstance, error) { return s.all, nil }
 
+func (s syncInstances) FindByProjectID(id string) (*domain.DatabaseInstance, error) {
+	if s.gone[id] {
+		return nil, nil
+	}
+	for _, inst := range s.all {
+		if inst.ProjectID == id {
+			return inst, nil
+		}
+	}
+	return nil, nil
+}
+
 type syncLister struct {
-	refs  map[string][]BackupRef
-	fail  map[string]error
-	asked []string
+	onList func(projectID string)
+	refs   map[string][]BackupRef
+	fail   map[string]error
+	asked  []string
 }
 
 func (l *syncLister) List(_ context.Context, inst *domain.DatabaseInstance) ([]BackupRef, error) {
 	l.asked = append(l.asked, inst.ProjectID)
+	if l.onList != nil {
+		l.onList(inst.ProjectID)
+	}
 	return l.refs[inst.ProjectID], l.fail[inst.ProjectID]
 }
 
 type syncRecords struct {
-	mu     sync.Mutex
-	saved  map[string]domain.BackupRecord
-	writes int
+	running []string
+	mu      sync.Mutex
+	saved   map[string]domain.BackupRecord
+	writes  int
+}
+
+func (r *syncRecords) InProgressProjects(context.Context) (map[string]bool, error) {
+	out := map[string]bool{}
+	for _, id := range r.running {
+		out[id] = true
+	}
+	return out, nil
 }
 
 func (r *syncRecords) Save(_ context.Context, rec *domain.BackupRecord) error {
@@ -145,5 +171,48 @@ func TestBackupSyncRunsOnlyOnTheLeader(t *testing.T) {
 	sync.syncIfLeader(context.Background(), syncLeader{leads: true})
 	if len(lister.asked) != 1 {
 		t.Fatalf("the leader asked %v, want p1", lister.asked)
+	}
+}
+
+func TestBackupSyncWritesNothingForAProjectDeletedMidPass(t *testing.T) {
+	now := time.Now()
+	gone := map[string]bool{}
+	lister := &syncLister{
+		refs:   map[string][]BackupRef{"p1": {{ID: "b1", ProjectID: "p1", Status: backupDone, StartedAt: now.Format(time.RFC3339)}}},
+		onList: func(id string) { gone[id] = true },
+	}
+	records := &syncRecords{}
+	sync := NewBackupRecordSync(syncInstances{all: []*domain.DatabaseInstance{k8sPostgres("p1")}, gone: gone}, lister, records, time.Hour)
+	sync.SyncAll(context.Background())
+	if len(records.saved) != 0 {
+		t.Fatalf("saved = %v, want nothing for a project deleted while its backups were read", records.saved)
+	}
+}
+
+func TestBackupSyncFinishesRunningBackupsOfAProjectThatIsNoLongerActive(t *testing.T) {
+	now := time.Now()
+	paused := k8sPostgres("paused")
+	paused.Status = "STOPPED"
+	idle := k8sPostgres("idle")
+	idle.Status = "STOPPED"
+	lister := &syncLister{refs: map[string][]BackupRef{"paused": {{ID: "b1", ProjectID: "paused", Status: backupDone, StartedAt: now.Format(time.RFC3339)}}}}
+	records := &syncRecords{running: []string{"paused"}}
+	newSync([]*domain.DatabaseInstance{paused, idle}, lister, records, now).SyncAll(context.Background())
+	if records.saved["b1"].Status != backupDone || len(lister.asked) != 1 || lister.asked[0] != "paused" {
+		t.Fatalf("asked %v, saved %v: want only the paused project with a running record read and finished", lister.asked, records.saved)
+	}
+}
+
+func TestBackupSyncForgetsProjectsThatAreGone(t *testing.T) {
+	lister := &syncLister{}
+	sync := newSync([]*domain.DatabaseInstance{k8sPostgres("p1")}, lister, &syncRecords{}, time.Now())
+	sync.SyncAll(context.Background())
+	if !sync.backfilled["p1"] {
+		t.Fatal("p1 was not marked backfilled")
+	}
+	sync.instances = syncInstances{}
+	sync.SyncAll(context.Background())
+	if len(sync.backfilled) != 0 {
+		t.Fatalf("backfilled = %v, want the deleted project dropped", sync.backfilled)
 	}
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -113,28 +112,22 @@ func (d *Databases) addProbed(ctx context.Context, inst *domain.DatabaseInstance
 // probeMySQL reads the size information_schema reports for the project's
 // schema, as root over the socket with the statement on stdin (EXC-898).
 func (d *Databases) probeMySQL(ctx context.Context, inst *domain.DatabaseInstance) (*service.DatabaseConnections, *int64) {
-	if !mysqlSchemaName.MatchString(inst.DatabaseName) {
+	statement, ok := service.MySQLSizeStatement(inst.DatabaseName)
+	if !ok {
 		return nil, nil
 	}
 	client := []string{"mysql", "--socket=" + provisioner.MySQLSocket, "-uroot", "--batch", "--skip-column-names"}
-	out, err := d.exec.ExecInContainerStdin(ctx, inst.Namespace, client, mysqlSizeSQL(inst.DatabaseName))
+	out, err := d.exec.ExecInContainerStdin(ctx, inst.Namespace, client, statement)
 	if err != nil {
 		log.Printf("metrics of %s: mysql size: %v", inst.ProjectID, err)
 		return nil, nil
 	}
-	size, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
-	if err != nil || size < 0 {
+	size, err := service.ParseMySQLSize(out)
+	if err != nil {
 		log.Printf("metrics of %s: mysql size: unexpected answer", inst.ProjectID)
 		return nil, nil
 	}
 	return nil, &size
-}
-
-// mysqlSchemaName is what a database name must look like to go into a statement.
-var mysqlSchemaName = regexp.MustCompile(`^[A-Za-z0-9_]{1,64}$`)
-
-func mysqlSizeSQL(schema string) string {
-	return "SELECT CAST(COALESCE(SUM(data_length + index_length), 0) AS UNSIGNED) FROM information_schema.tables WHERE table_schema = '" + schema + "';\n"
 }
 
 func (d *Databases) probePostgres(ctx context.Context, inst *domain.DatabaseInstance) (*service.DatabaseConnections, *int64) {

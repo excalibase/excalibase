@@ -61,8 +61,8 @@ describe('which tabs an admin sees', () => {
     const badge = (id: string) => tabs.find((t) => t.id === id)?.badge;
     expect(badge('analytics-users')).toEqual({ text: '292', tone: 'neutral' });
     expect(badge(ANALYTICS_TABS.abuse)).toEqual({ text: '98', tone: 'bad' });
-    expect(badge('analytics-traffic')?.tone).toBe('warn');
-    expect(badge('analytics-storage')?.tone).toBe('warn');
+    expect(badge('analytics-traffic')).toBeUndefined();
+    expect(badge('analytics-storage')).toBeUndefined();
     expect(adminTabs(true, true, { stillActive: 0 }).find((t) => t.id === ANALYTICS_TABS.abuse)?.badge?.tone).toBe('neutral');
     expect(adminTabs(true, true).find((t) => t.id === ANALYTICS_TABS.abuse)?.badge).toBeUndefined();
   });

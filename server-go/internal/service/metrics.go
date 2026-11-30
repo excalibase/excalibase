@@ -39,10 +39,11 @@ type MetricsService struct {
 	// cluster checks the Kubernetes cluster itself (pod slots, stuck pods); nil elsewhere.
 	cluster LoopSampler
 	// sizes holds each MySQL project's last size answer (EXC-898).
-	sizeMu    sync.Mutex
-	sizes     map[string]sizeProbe
-	sizeEvery time.Duration
-	sizeClock func() time.Time
+	sizeMu      sync.Mutex
+	sizes       map[string]*sizeProbe
+	sizeEvery   time.Duration
+	sizeClock   func() time.Time
+	sizeProbeFn func(context.Context, *domain.DatabaseInstance) (int64, error)
 }
 
 func NewMetricsService(store storage.InstanceStore, client k8s.KubeClient, storagePath string) *MetricsService {

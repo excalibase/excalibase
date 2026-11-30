@@ -212,3 +212,39 @@ func TestMySQLSizeIsProbedOncePerInterval(t *testing.T) {
 		t.Fatalf("probes = %d, want 2 (first, then after the interval)", probes)
 	}
 }
+
+// A data pod that never answers holds up its own project's probe and nobody else's.
+func TestAHungMySQLSizeProbeDoesNotBlockOtherProjects(t *testing.T) {
+	svc, _ := setupMySQLMetricsTest(t, domain.Free)
+	release := make(chan struct{})
+	svc.sizeProbeFn = func(_ context.Context, inst *domain.DatabaseInstance) (int64, error) {
+		if inst.ProjectID == "hung" {
+			<-release
+		}
+		return 42, nil
+	}
+	hung := make(chan struct{})
+	go func() {
+		defer close(hung)
+		svc.cachedMySQLSize(context.Background(), &domain.DatabaseInstance{ProjectID: "hung"})
+	}()
+	time.Sleep(100 * time.Millisecond)
+	answered := make(chan int64, 2)
+	go func() {
+		size, _ := svc.cachedMySQLSize(context.Background(), &domain.DatabaseInstance{ProjectID: "other"})
+		answered <- size
+	}()
+	select {
+	case size := <-answered:
+		if size != 42 {
+			t.Fatalf("other project's size = %d, want 42", size)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a hung probe of one project blocked another project's read")
+	}
+	if _, ok := svc.cachedMySQLSize(context.Background(), &domain.DatabaseInstance{ProjectID: "hung"}); ok {
+		t.Fatal("a read of the hung project while its probe is out invented a figure")
+	}
+	close(release)
+	<-hung
+}

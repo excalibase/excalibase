@@ -389,6 +389,8 @@ type BackupRecordStore interface {
 	DeleteThrough(ctx context.Context, projectID string, through time.Time) error
 	// DeleteRecords removes the named records of a project.
 	DeleteRecords(ctx context.Context, projectID string, ids []string) error
+	// InProgressProjects are the projects with a backup still recorded as running.
+	InProgressProjects(ctx context.Context) (map[string]bool, error)
 }
 
 // BackupScheduleStore persists per-project backup schedules so the

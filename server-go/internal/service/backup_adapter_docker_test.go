@@ -150,6 +150,16 @@ func (s *fakeBackupRecordStore) DeleteByProject(_ context.Context, projectID str
 	return s.deleteWhere(func(r domain.BackupRecord) bool { return r.ProjectID == projectID })
 }
 
+func (s *fakeBackupRecordStore) InProgressProjects(context.Context) (map[string]bool, error) {
+	out := map[string]bool{}
+	for _, r := range s.records {
+		if r.Status == backupStatusInProgress {
+			out[r.ProjectID] = true
+		}
+	}
+	return out, nil
+}
+
 func (s *fakeBackupRecordStore) DeleteThrough(_ context.Context, projectID string, through time.Time) error {
 	return s.deleteWhere(func(r domain.BackupRecord) bool {
 		at, err := time.Parse(time.RFC3339, r.Timestamp)

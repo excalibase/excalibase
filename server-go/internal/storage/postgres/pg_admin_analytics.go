@@ -218,10 +218,18 @@ const requestsPerDaySQL = `
 	SELECT to_char(timestamp AT TIME ZONE 'UTC', 'YYYY-MM-DD'), COALESCE(SUM(requests), 0)::bigint, COALESCE(SUM(server_errors), 0)::bigint
 	FROM request_metrics WHERE timestamp >= $1 GROUP BY 1`
 
-// egressPerDaySQL sums what apps sent, from the net meter's hourly average rate.
+// egressPerDaySQL sums what apps sent: whole rolled-up hours at their average
+// rate over their samples (a minute each), plus the minutes after the last
+// rolled hour, so the two never overlap.
 const egressPerDaySQL = `
-	SELECT to_char(hour AT TIME ZONE 'UTC', 'YYYY-MM-DD'), COALESCE(SUM(avg_tx_bps * 3600), 0)::bigint, 0
-	FROM app_net_hourly WHERE hour >= $1 GROUP BY 1`
+	SELECT day, COALESCE(SUM(sent), 0)::bigint, 0 FROM (
+		SELECT to_char(hour AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day, avg_tx_bps * samples * 60 AS sent
+		FROM app_net_hourly WHERE hour >= $1
+		UNION ALL
+		SELECT to_char(ts AT TIME ZONE 'UTC', 'YYYY-MM-DD'), tx_bps * 60
+		FROM app_net_samples
+		WHERE ts >= $1 AND ts >= COALESCE((SELECT MAX(hour) + INTERVAL '1 hour' FROM app_net_hourly), '-infinity'::timestamptz)
+	) per_period GROUP BY day`
 
 // TrafficAnalytics reads the Traffic tab over the last days days.
 func (a *AdminConsole) TrafficAnalytics(ctx context.Context, days int) (*adminconsole.TrafficAnalytics, error) {

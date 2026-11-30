@@ -18,9 +18,12 @@ type BackupLister interface {
 	List(ctx context.Context, inst *domain.DatabaseInstance) ([]BackupRef, error)
 }
 
-// BackupRecordWriter keeps backup_records rows.
+// BackupRecordWriter keeps backup_records rows. InProgressProjects names the
+// projects with a record still running, so one that is no longer active is
+// still read until its backup has a final status.
 type BackupRecordWriter interface {
 	Save(ctx context.Context, record *domain.BackupRecord) error
+	InProgressProjects(ctx context.Context) (map[string]bool, error)
 }
 
 // BackupRecordSync copies the CNPG Backup objects of Kubernetes Postgres
@@ -71,23 +74,39 @@ func (s *BackupRecordSync) syncIfLeader(ctx context.Context, leader LeaderChecke
 	}
 }
 
-// SyncAll writes the records of every running Kubernetes Postgres project.
+// SyncAll writes the records of every running Kubernetes Postgres project, and
+// of a stopped one while a backup of it is still recorded as running.
 func (s *BackupRecordSync) SyncAll(ctx context.Context) {
 	instances, err := s.instances.FindAll()
 	if err != nil {
 		log.Printf("backup record sync: list projects: %v", err)
 		return
 	}
+	running, err := s.records.InProgressProjects(ctx)
+	if err != nil {
+		log.Printf("backup record sync: running records: %v", err)
+		running = map[string]bool{}
+	}
+	present := make(map[string]bool, len(instances))
 	for _, inst := range instances {
-		if inst.Status != "ACTIVE" || inst.NoDatabase || inst.DBType != domain.PostgreSQL || inst.DeploymentMode != domain.ModeK8s {
+		present[inst.ProjectID] = true
+		if inst.NoDatabase || inst.DBType != domain.PostgreSQL || inst.DeploymentMode != domain.ModeK8s {
 			continue
 		}
-		s.syncProject(ctx, inst)
+		if inst.Status == "ACTIVE" || running[inst.ProjectID] {
+			s.syncProject(ctx, inst)
+		}
+	}
+	for id := range s.backfilled {
+		if !present[id] {
+			delete(s.backfilled, id)
+		}
 	}
 }
 
 // syncProject writes everything on a project's first successful read, then
-// only what started inside the lookback.
+// only what started inside the lookback. Nothing is written for a project
+// deleted while its backups were being read.
 func (s *BackupRecordSync) syncProject(ctx context.Context, inst *domain.DatabaseInstance) {
 	since := time.Time{}
 	if s.backfilled[inst.ProjectID] {
@@ -98,6 +117,9 @@ func (s *BackupRecordSync) syncProject(ctx context.Context, inst *domain.Databas
 	cancel()
 	if err != nil {
 		log.Printf("backup record sync: %s: %v", inst.ProjectID, err)
+		return
+	}
+	if current, err := s.instances.FindByProjectID(inst.ProjectID); err != nil || current == nil {
 		return
 	}
 	s.backfilled[inst.ProjectID] = true
