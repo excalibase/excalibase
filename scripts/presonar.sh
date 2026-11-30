@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Pre-push check for the SonarCloud rules that fail our PRs (see docs/presonar.md).
+#   scripts/presonar.sh               lint the lines this branch changed (about 1-3 min)
+#   scripts/presonar.sh --selftest    check the lint config against its fixtures
+#   scripts/presonar.sh --coverage    also run unit tests and gate new-code coverage at 80%
+# BASE=origin/main overrides the comparison point.
+set -euo pipefail
+
+BASE="${BASE:-origin/main}"
+ROOT="$(git rev-parse --show-toplevel)"
+CACHE="${PRESONAR_CACHE:-$HOME/.cache/presonar}"
+LINT_VERSION=2.15.0
+LINT_SHA256=9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
+COVERAGE=0
+[ "${1:-}" = "--coverage" ] && COVERAGE=1
+
+install_lint() {
+  local dir="$CACHE/golangci-lint-$LINT_VERSION-linux-amd64"
+  if [ ! -x "$dir/golangci-lint" ]; then
+    mkdir -p "$CACHE"
+    local tgz="$CACHE/golangci-lint-$LINT_VERSION.tar.gz"
+    curl -fsSL -o "$tgz" "https://github.com/golangci/golangci-lint/releases/download/v$LINT_VERSION/golangci-lint-$LINT_VERSION-linux-amd64.tar.gz"
+    echo "$LINT_SHA256  $tgz" | sha256sum -c - >&2
+    tar -xzf "$tgz" -C "$CACHE"
+  fi
+  echo "$dir/golangci-lint"
+}
+
+cd "$ROOT"
+if [ "${1:-}" = "--selftest" ]; then
+  LINT="$(install_lint)" scripts/presonar/test_go_config.sh
+  exit
+fi
+git rev-parse --verify -q "$BASE" >/dev/null || { echo "presonar: $BASE not found; run git fetch origin main" >&2; exit 2; }
+if ! git diff --name-only "$BASE" -- 'server-go/*.go' | grep -q .; then
+  echo "presonar: no Go changes against $BASE"
+  exit 0
+fi
+
+LINT="$(install_lint)"
+status=0
+echo "presonar: lint changed lines against $BASE"
+(cd server-go && "$LINT" run -c .golangci-presonar.yml --new-from-rev "$BASE") || status=1
+
+if [ "$COVERAGE" = 1 ]; then
+  echo "presonar: unit tests with coverage"
+  (cd server-go && go test -count=1 -coverprofile="$CACHE/unit.cover" ./... >/dev/null) || status=1
+  python3 scripts/presonar/newcov.py --format go --profile "$CACHE/unit.cover" --base "$BASE" || status=1
+fi
+exit $status
