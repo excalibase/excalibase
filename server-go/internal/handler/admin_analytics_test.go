@@ -33,12 +33,17 @@ func (f *fakeAnalytics) TrafficAnalytics(_ context.Context, days int) (*admincon
 	return &adminconsole.TrafficAnalytics{WindowDays: days, PeakConnections: 35}, f.err
 }
 
+func (f *fakeAnalytics) StorageAnalytics(_ context.Context, days int) (*adminconsole.StorageAnalytics, error) {
+	f.days = days
+	return &adminconsole.StorageAnalytics{WindowDays: days, DatabaseBytes: 1 << 30}, f.err
+}
+
 func (f *fakeAnalytics) CreditAnalytics(_ context.Context, days int) (*adminconsole.CreditAnalytics, error) {
 	f.days = days
 	return &adminconsole.CreditAnalytics{OrgsAtZero: 4}, f.err
 }
 
-var analyticsPaths = []string{"/api/admin/analytics/users", "/api/admin/analytics/abuse", "/api/admin/analytics/traffic", "/api/admin/analytics/credits"}
+var analyticsPaths = []string{"/api/admin/analytics/users", "/api/admin/analytics/abuse", "/api/admin/analytics/traffic", "/api/admin/analytics/storage", "/api/admin/analytics/credits"}
 
 func analyticsRouter(role, scopes string, flags features.Flags, reads adminconsole.AnalyticsReader) http.Handler {
 	h := NewAdminAnalyticsHandler(reads, flags)
@@ -112,6 +117,18 @@ func TestAdminAnalytics_TrafficLooksBackAsFarAsMetricsAreKept(t *testing.T) {
 	analyticsGet(router, "/api/admin/analytics/traffic")
 	if reads.days != adminconsole.TrafficWindowDays || adminconsole.TrafficWindowDays != 7 {
 		t.Fatalf("traffic days = %d, want the 7 days the sampler keeps", reads.days)
+	}
+}
+
+func TestAdminAnalytics_StorageLooksBackAsFarAsBackupsAreRecorded(t *testing.T) {
+	reads := &fakeAnalytics{}
+	router := analyticsRouter("platform_admin", auth.ScopeSession, features.NewStatic(features.AdminAnalytics), reads)
+	w := analyticsGet(router, "/api/admin/analytics/storage?days=9999")
+	if w.Code != http.StatusOK || reads.days != adminconsole.AnalyticsWindowDays {
+		t.Fatalf("storage = %d with %d days, want 200 over the fixed %d-day window", w.Code, reads.days, adminconsole.AnalyticsWindowDays)
+	}
+	if !strings.Contains(w.Body.String(), `"databaseBytes":1073741824`) {
+		t.Fatalf("body = %s", w.Body.String())
 	}
 }
 

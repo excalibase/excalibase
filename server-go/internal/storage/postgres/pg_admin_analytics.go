@@ -213,16 +213,47 @@ const peakConnectionsSQL = `
 		FROM database_metrics WHERE timestamp >= $1 GROUP BY project_id, day
 	) per_project GROUP BY day`
 
-// TrafficAnalytics reads the one traffic signal that is recorded: database connection peaks.
+// requestsPerDaySQL sums the request charts' rows: requests, and the server errors among them.
+const requestsPerDaySQL = `
+	SELECT to_char(timestamp AT TIME ZONE 'UTC', 'YYYY-MM-DD'), COALESCE(SUM(requests), 0)::bigint, COALESCE(SUM(server_errors), 0)::bigint
+	FROM request_metrics WHERE timestamp >= $1 GROUP BY 1`
+
+// egressPerDaySQL sums what apps sent, from the net meter's hourly average rate.
+const egressPerDaySQL = `
+	SELECT to_char(hour AT TIME ZONE 'UTC', 'YYYY-MM-DD'), COALESCE(SUM(avg_tx_bps * 3600), 0)::bigint, 0
+	FROM app_net_hourly WHERE hour >= $1 GROUP BY 1`
+
+// TrafficAnalytics reads the Traffic tab over the last days days.
 func (a *AdminConsole) TrafficAnalytics(ctx context.Context, days int) (*adminconsole.TrafficAnalytics, error) {
 	start := windowStart(time.Now(), days)
-	found, err := a.dayCounts(ctx, peakConnectionsSQL, start)
+	peaks, err := a.dayCounts(ctx, peakConnectionsSQL, start)
 	if err != nil {
 		return nil, fmt.Errorf("peak connections: %w", err)
 	}
-	result := &adminconsole.TrafficAnalytics{WindowDays: days, PeakConnectionsDay: fillDays(start, days, found)}
+	requests, err := a.dayCounts(ctx, requestsPerDaySQL, start)
+	if err != nil {
+		return nil, fmt.Errorf("requests per day: %w", err)
+	}
+	egress, err := a.dayCounts(ctx, egressPerDaySQL, start)
+	if err != nil {
+		return nil, fmt.Errorf("egress per day: %w", err)
+	}
+	result := &adminconsole.TrafficAnalytics{
+		WindowDays:         days,
+		PeakConnectionsDay: fillDays(start, days, peaks),
+		RequestsPerDay:     fillDays(start, days, requests),
+		RequestsCollected:  len(requests) > 0,
+		EgressBytesPerDay:  fillDays(start, days, egress),
+		EgressCollected:    len(egress) > 0,
+	}
 	for _, entry := range result.PeakConnectionsDay {
 		result.PeakConnections = max(result.PeakConnections, entry.Total)
+	}
+	for _, entry := range result.RequestsPerDay {
+		result.Requests += entry.Total
+	}
+	for _, entry := range result.EgressBytesPerDay {
+		result.EgressBytes += entry.Total
 	}
 	return result, nil
 }

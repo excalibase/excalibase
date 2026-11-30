@@ -121,6 +121,39 @@ func TestAMySQLDatabaseHasContainerFiguresOnly(t *testing.T) {
 	}
 }
 
+func TestAMySQLDatabaseReportsItsSizeFromInformationSchema(t *testing.T) {
+	monitor := sampledMonitor(t)
+	exec := &fakeExec{output: "314572800\n"}
+	inst := project()[0]
+	inst.DBType, inst.DatabaseName = domain.MySQL, "shop"
+	figures, err := NewDatabases(monitor, exec).DatabaseFigures(context.Background(), inst)
+	if err != nil || figures.SizeBytes == nil || *figures.SizeBytes != 314572800 || figures.Connections != nil {
+		t.Fatalf("mysql = %+v %v, want a 300 MiB size and no connections", figures, err)
+	}
+	if exec.target != "db-id" || exec.got[0] != "mysql" || !strings.Contains(exec.stdin, "information_schema.tables") || !strings.Contains(exec.stdin, "'shop'") {
+		t.Errorf("exec = %s %v %q; the size statement goes on stdin", exec.target, exec.got, exec.stdin)
+	}
+	for _, name := range []string{"sh'op", "a b", ""} {
+		bad := &fakeExec{output: "1"}
+		inst.DatabaseName = name
+		if figures, _ := NewDatabases(monitor, bad).DatabaseFigures(context.Background(), inst); figures.SizeBytes != nil || bad.got != nil {
+			t.Errorf("database %q was probed: %+v %v", name, figures, bad.got)
+		}
+	}
+}
+
+func TestAMySQLSizeThatDoesNotAnswerIsLeftUnset(t *testing.T) {
+	monitor := sampledMonitor(t)
+	inst := project()[0]
+	inst.DBType, inst.DatabaseName = domain.MySQL, "shop"
+	for _, exec := range []*fakeExec{{err: errors.New("exit 1")}, {output: "garbage"}} {
+		figures, err := NewDatabases(monitor, exec).DatabaseFigures(context.Background(), inst)
+		if err != nil || !figures.Running || figures.SizeBytes != nil {
+			t.Errorf("%+v: figures = %+v, %v", exec, figures, err)
+		}
+	}
+}
+
 func TestANotYetSampledDatabaseIsAskedTheEngine(t *testing.T) {
 	engine, store := baseEngine(), &fakeStore{}
 	monitor, _, _ := newTestMonitor(t, engine, store, project())

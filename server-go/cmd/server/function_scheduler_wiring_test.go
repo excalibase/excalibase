@@ -41,16 +41,18 @@ func TestBuildFunctionHandler_WiresTheProjectDatabaseResolver(t *testing.T) {
 // another sweep would mean only one of them ever runs.
 func TestFunctionCronAdvisoryKeyIsDistinct(t *testing.T) {
 	keys := map[int64]string{
-		backupSchedulerLockID: "backup scheduler",
-		idlePauseLockID:       "idle pause",
-		storageReapLockID:     "storage reaper",
-		appRolloutSweepLockID: "app rollout sweeper",
-		restoreSweepLockID:    "restore sweeper",
-		functionCronLockID:    "function cron",
-		mysqlBinlogShipLockID: "mysql binlog shipping",
-		mysqlBackupWaitLockID: "mysql backup wait",
+		backupSchedulerLockID:  "backup scheduler",
+		idlePauseLockID:        "idle pause",
+		storageReapLockID:      "storage reaper",
+		appRolloutSweepLockID:  "app rollout sweeper",
+		restoreSweepLockID:     "restore sweeper",
+		functionCronLockID:     "function cron",
+		mysqlBinlogShipLockID:  "mysql binlog shipping",
+		mysqlBackupWaitLockID:  "mysql backup wait",
+		backupRecordSyncLockID: "backup record sync",
+		metricsSampleLockID:    "metrics sampler",
 	}
-	if len(keys) != 8 {
+	if len(keys) != 10 {
 		t.Fatalf("advisory keys collide: %v", keys)
 	}
 	if functionCronLockID <= 0 {

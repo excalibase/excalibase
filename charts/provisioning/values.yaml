@@ -163,6 +163,12 @@ operatorCheck:
   enabled: true
   namespace: cnpg-system
 
+# The graphql and auth services whose pods serve per-project request counters
+# on an internal port, as host:port. Request charts and the admin Traffic
+# module sample them once a minute; with none named nothing is sampled.
+requestMetrics:
+  targets: []
+
 netmeter:
   enabled: false
   kubeletCAConfigMap: kube-root-ca.crt

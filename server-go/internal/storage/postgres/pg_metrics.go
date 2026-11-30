@@ -21,15 +21,15 @@ func (s *Store) AppendMetrics(ctx context.Context, m *domain.DatabaseMetrics) er
 		active_connections, idle_connections, max_connections,
 		queries_per_second, avg_query_latency_ms, slow_query_count, database_size_gb,
 		last_backup_time, next_backup_time,
-		cpu_limit_cores, memory_limit_mb, storage_limit, instance_count
-	) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)`,
+		cpu_limit_cores, memory_limit_mb, storage_limit, instance_count, database_size_bytes
+	) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)`,
 		m.ProjectID, flexTimePtr(m.Timestamp), m.Status, m.HealthStatus, m.MetricsAvailable, ptrStr(m.UnavailableReason),
 		m.CPUUsagePercent, m.MemoryUsagePercent, m.DiskUsagePercent,
 		m.CPUUsageCores, m.MemoryUsageMB, m.DiskUsageGB,
 		m.ActiveConnections, m.IdleConnections, m.MaxConnections,
 		m.QueriesPerSecond, m.AvgQueryLatencyMs, m.SlowQueryCount, m.DatabaseSizeGB,
 		flexTimePtr(m.LastBackupTime), flexTimePtr(m.NextBackupTime),
-		m.CPULimitCores, m.MemoryLimitMB, m.StorageLimit, m.InstanceCount,
+		m.CPULimitCores, m.MemoryLimitMB, m.StorageLimit, m.InstanceCount, m.DatabaseSizeBytes,
 	)
 
 	return err
@@ -49,7 +49,7 @@ func (s *Store) GetMetricsHistory(ctx context.Context, projectID string, limit i
 		active_connections, idle_connections, max_connections,
 		queries_per_second, avg_query_latency_ms, slow_query_count, database_size_gb,
 		last_backup_time, next_backup_time,
-		cpu_limit_cores, memory_limit_mb, storage_limit, instance_count
+		cpu_limit_cores, memory_limit_mb, storage_limit, instance_count, database_size_bytes
 	FROM database_metrics WHERE project_id = $1 ORDER BY timestamp DESC LIMIT $2`, projectID, limit)
 	if err != nil {
 		return nil, err
@@ -68,7 +68,7 @@ func (s *Store) GetMetricsHistory(ctx context.Context, projectID string, limit i
 			&m.ActiveConnections, &m.IdleConnections, &m.MaxConnections,
 			&m.QueriesPerSecond, &m.AvgQueryLatencyMs, &m.SlowQueryCount, &m.DatabaseSizeGB,
 			&lastBackup, &nextBackup,
-			&m.CPULimitCores, &m.MemoryLimitMB, &m.StorageLimit, &m.InstanceCount,
+			&m.CPULimitCores, &m.MemoryLimitMB, &m.StorageLimit, &m.InstanceCount, &m.DatabaseSizeBytes,
 		)
 		if err != nil {
 			return nil, err

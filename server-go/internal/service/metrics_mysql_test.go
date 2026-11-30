@@ -2,11 +2,15 @@ package service
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -141,5 +145,70 @@ func TestSampleAllRecordsARunningMySQLProject(t *testing.T) {
 	got, err := metrics.GetMetricsHistory(context.Background(), "my-db", 10)
 	if err != nil || got.TotalPoints != 1 {
 		t.Fatalf("history = %+v, %v", got, err)
+	}
+}
+
+const (
+	sizeTestPrimary     = "moco-my-mysql-0"
+	sizeTestReplica     = "moco-my-mysql-1"
+	sizeTestNamespace   = "org-my"
+	sizeTestPrimaryRole = "primary"
+)
+
+// A MySQL project's size is what information_schema counts in its tables and
+// indexes, read from one data pod over MOCO's admin login.
+func TestMySQLSizeComesFromInformationSchema(t *testing.T) {
+	svc, mock := setupMySQLMetricsTest(t, domain.Free)
+	mock.Pods[sizeTestNamespace] = []corev1.Pod{mocoPod(sizeTestNamespace, sizeTestPrimary, sizeTestPrimaryRole, "500m", "1Gi"), mocoPod(sizeTestNamespace, sizeTestReplica, "replica", "500m", "1Gi")}
+	var asked []string
+	mock.ExecAnswerStdin = func(stdin string) (string, error) {
+		asked = append(asked, stdin)
+		return "314572800\n", nil
+	}
+
+	m, err := svc.GetCurrentMetrics(context.Background(), "my")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.DatabaseSizeBytes == nil || *m.DatabaseSizeBytes != 314572800 {
+		t.Fatalf("size = %v, want 300 MiB", m.DatabaseSizeBytes)
+	}
+	if len(asked) != 1 || !strings.Contains(asked[0], "information_schema.tables") || !strings.Contains(asked[0], "'shop'") {
+		t.Fatalf("statements = %q, want one information_schema query for the project's database", asked)
+	}
+	if !strings.Contains(strings.Join(mock.ExecCommands, "\n"), provisioner.MOCOAdminDefaultsFile) {
+		t.Fatalf("commands = %v, want MOCO's admin login", mock.ExecCommands)
+	}
+}
+
+// A probe that cannot answer leaves the size unset; it does not fail the sample.
+func TestMySQLSizeProbeFailureLeavesTheSizeUnset(t *testing.T) {
+	svc, mock := setupMySQLMetricsTest(t, domain.Free)
+	mock.Pods[sizeTestNamespace] = []corev1.Pod{mocoPod(sizeTestNamespace, sizeTestPrimary, sizeTestPrimaryRole, "500m", "1Gi")}
+	mock.ExecAnswerStdin = func(string) (string, error) { return "", errors.New("access denied") }
+	m, err := svc.GetCurrentMetrics(context.Background(), "my")
+	if err != nil || !m.MetricsAvailable || m.DatabaseSizeBytes != nil {
+		t.Fatalf("metrics = %+v, %v: want the sample kept with no size", m, err)
+	}
+}
+
+// The size is read at most once per interval, not on every minute's sample.
+func TestMySQLSizeIsProbedOncePerInterval(t *testing.T) {
+	svc, mock := setupMySQLMetricsTest(t, domain.Free)
+	mock.Pods[sizeTestNamespace] = []corev1.Pod{mocoPod(sizeTestNamespace, sizeTestPrimary, sizeTestPrimaryRole, "500m", "1Gi")}
+	probes := 0
+	mock.ExecAnswerStdin = func(string) (string, error) { probes++; return "100\n", nil }
+	clock := time.Now()
+	svc.sizeClock = func() time.Time { return clock }
+	svc.SetSizeProbeInterval(5 * time.Minute)
+	for _, step := range []time.Duration{0, time.Minute, 2 * time.Minute, 6 * time.Minute} {
+		clock = time.Now().Add(step)
+		m, _ := svc.GetCurrentMetrics(context.Background(), "my")
+		if m.DatabaseSizeBytes == nil || *m.DatabaseSizeBytes != 100 {
+			t.Fatalf("at +%v size = %v, want the cached 100 between probes", step, m.DatabaseSizeBytes)
+		}
+	}
+	if probes != 2 {
+		t.Fatalf("probes = %d, want 2 (first, then after the interval)", probes)
 	}
 }

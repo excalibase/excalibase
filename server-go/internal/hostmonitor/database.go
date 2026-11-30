@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/enginestats"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/service"
 )
 
@@ -83,23 +85,56 @@ func (d *Databases) DatabaseFigures(ctx context.Context, inst *domain.DatabaseIn
 		return figures, nil
 	}
 	figures.CPUCores, figures.MemoryBytes = sample.CPUCores, sample.MemoryBytes
-	if inst.DBType == domain.PostgreSQL && d.exec != nil {
-		d.addPostgres(ctx, inst, &figures)
+	if d.exec != nil {
+		switch inst.DBType {
+		case domain.PostgreSQL:
+			d.addProbed(ctx, inst, &figures, d.probePostgres)
+		case domain.MySQL:
+			d.addProbed(ctx, inst, &figures, d.probeMySQL)
+		}
 	}
 	return figures, nil
 }
 
-// addPostgres answers the project's last probe while it is fresh, else probes.
-func (d *Databases) addPostgres(ctx context.Context, inst *domain.DatabaseInstance, figures *service.SingleHostFigures) {
+// addProbed answers the project's last probe while it is fresh, else probes.
+func (d *Databases) addProbed(ctx context.Context, inst *domain.DatabaseInstance, figures *service.SingleHostFigures,
+	probe func(context.Context, *domain.DatabaseInstance) (*service.DatabaseConnections, *int64)) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	last, seen := d.probes[inst.ProjectID]
 	if !seen || d.now().Sub(last.at) >= probeEvery {
 		last = probed{at: d.now()}
-		last.connections, last.size = d.probePostgres(ctx, inst)
+		last.connections, last.size = probe(ctx, inst)
 		d.probes[inst.ProjectID] = last
 	}
 	figures.Connections, figures.SizeBytes = last.connections, last.size
+}
+
+// probeMySQL reads the size information_schema reports for the project's
+// schema, as root over the socket with the statement on stdin (EXC-898).
+func (d *Databases) probeMySQL(ctx context.Context, inst *domain.DatabaseInstance) (*service.DatabaseConnections, *int64) {
+	if !mysqlSchemaName.MatchString(inst.DatabaseName) {
+		return nil, nil
+	}
+	client := []string{"mysql", "--socket=" + provisioner.MySQLSocket, "-uroot", "--batch", "--skip-column-names"}
+	out, err := d.exec.ExecInContainerStdin(ctx, inst.Namespace, client, mysqlSizeSQL(inst.DatabaseName))
+	if err != nil {
+		log.Printf("metrics of %s: mysql size: %v", inst.ProjectID, err)
+		return nil, nil
+	}
+	size, err := strconv.ParseInt(strings.TrimSpace(out), 10, 64)
+	if err != nil || size < 0 {
+		log.Printf("metrics of %s: mysql size: unexpected answer", inst.ProjectID)
+		return nil, nil
+	}
+	return nil, &size
+}
+
+// mysqlSchemaName is what a database name must look like to go into a statement.
+var mysqlSchemaName = regexp.MustCompile(`^[A-Za-z0-9_]{1,64}$`)
+
+func mysqlSizeSQL(schema string) string {
+	return "SELECT CAST(COALESCE(SUM(data_length + index_length), 0) AS UNSIGNED) FROM information_schema.tables WHERE table_schema = '" + schema + "';\n"
 }
 
 func (d *Databases) probePostgres(ctx context.Context, inst *domain.DatabaseInstance) (*service.DatabaseConnections, *int64) {

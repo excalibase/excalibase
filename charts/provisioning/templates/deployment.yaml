@@ -41,6 +41,10 @@ spec:
             - name: {{ $key }}
               value: {{ $value | quote }}
             {{- end }}
+            {{- if .Values.requestMetrics.targets }}
+            - name: REQUEST_METRICS_TARGETS
+              value: {{ join "," .Values.requestMetrics.targets | quote }}
+            {{- end }}
             {{- if .Values.netmeter.enabled }}
             - name: FEATURE_NETMETER
               value: "true"
