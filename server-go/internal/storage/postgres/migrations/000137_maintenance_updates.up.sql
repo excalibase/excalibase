@@ -24,5 +24,6 @@ CREATE INDEX IF NOT EXISTS maintenance_updates_project_started_idx
 
 -- Every database takes part in the automatic patch updates unless its owner opts out.
 -- The column held FALSE for every database that never chose, so those move to TRUE.
+-- The flag has always been off in prod, so no owner could have opted out through a live surface.
 ALTER TABLE database_instances ALTER COLUMN auto_minor_version_upgrade SET DEFAULT TRUE;
 UPDATE database_instances SET auto_minor_version_upgrade = TRUE WHERE auto_minor_version_upgrade IS NOT TRUE;
