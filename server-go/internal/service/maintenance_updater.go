@@ -108,7 +108,7 @@ func randomMaintenanceID() string {
 	return "mu-" + hex.EncodeToString(raw)
 }
 
-// StartMaintenanceUpdater ticks every interval until the returned stop runs.
+// Start ticks every interval until the returned stop runs.
 func (u *MaintenanceUpdater) Start(ctx context.Context, every time.Duration) func() {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})

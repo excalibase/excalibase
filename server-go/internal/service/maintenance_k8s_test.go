@@ -142,6 +142,7 @@ func TestMaintenanceK8s_NeverCrossesAMajor(t *testing.T) {
 }
 
 func TestMaintenanceK8s_BackupHealthDecidesPrepare(t *testing.T) {
+	// Each refusal must be the backup one, not another check that happens to trip.
 	cases := map[string]func(w *maintenanceK8sWorld){
 		"no archive configured": func(w *maintenanceK8sWorld) {
 			_ = unstructured.SetNestedSlice(w.cluster().Object, []interface{}{}, "spec", "plugins")
@@ -151,7 +152,10 @@ func TestMaintenanceK8s_BackupHealthDecidesPrepare(t *testing.T) {
 				"type": "ContinuousArchiving", "status": "False", "lastTransitionTime": "2026-11-29T01:00:00Z"}}, "status", "conditions")
 		},
 		"no completed backup": func(w *maintenanceK8sWorld) { delete(w.mock.CRDs, "org-p1/b1") },
-		"a backup is running": func(w *maintenanceK8sWorld) { w.setBackupPhase("b1", "started") },
+		"a backup is running": func(w *maintenanceK8sWorld) {
+			w.completedBackup("b2") // an earlier one completed: only the running one refuses
+			w.setBackupPhase("b1", "started")
+		},
 		"cluster not healthy": func(w *maintenanceK8sWorld) {
 			_ = unstructured.SetNestedField(w.cluster().Object, "Failing over", "status", "phase")
 		},
@@ -162,6 +166,9 @@ func TestMaintenanceK8s_BackupHealthDecidesPrepare(t *testing.T) {
 		_, err := w.patcher.Prepare(context.Background(), w.inst)
 		if err == nil || errors.Is(err, ErrMaintenanceNothingToDo) {
 			t.Errorf("%s: err = %v, want a refusal", name, err)
+		}
+		if name != "cluster not healthy" && !errors.Is(err, ErrMaintenanceBackupUnhealthy) {
+			t.Errorf("%s: err = %v, want a backup refusal", name, err)
 		}
 	}
 }
