@@ -74,7 +74,7 @@ scripts/sonar-local.sh gaps          # SonarCloud rules the Community build lack
 - **Coverage.** The gate's coverage condition only counts when the analysis had a coverage report; otherwise it is shown as
   skipped. `scripts/sonar-local.sh scan --coverage` runs the unit tests first, which undercounts (CI uses the integration-tagged profile), so a failure there may be covered by an integration test.
 - **Credentials.** A local admin password and token are created on first start in `~/.config/presonar` (mode 600) and are never printed.
-  Data lives in `~/.local/share/presonar-sonarqube` (`PRESONAR_SONAR_DIR` overrides it).
+  Data lives in `~/.local/share/presonar-sonarqube`; set `PRESONAR_SONAR_DIR` to put it on a bigger disk (the image alone is 1 GB and the indexes grow). Credentials never appear on a command line.
 - **Linux only.** It needs docker, curl, jq and python3. Heavy machine? Run scans one at a time.
 - **Gaps.** The Community build lacks some SonarCloud rules, so a clean local scan is a strong hint, not a guarantee:
   go: only 22 of 81 rules exist locally. Missing and not replaceable: go:S2077 (dynamic SQL) and the 2026 additions go:S8193, S8209, S8213, S8242 and go:S978, which `scripts/presonar.sh` covers with golangci-lint (except S8193). shell (23 rules), plsql (132) and githubactions (45) have no analyzer in the Community build, and secrets has 30 of 357. `scripts/sonar-local.sh gaps` lists them all.

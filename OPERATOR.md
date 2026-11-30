@@ -1661,9 +1661,10 @@ The CI step runs both. To get to zero we did three things:
 engine SonarCloud runs server-side, so local + CI + cloud scans match
 exactly.
 
-Local validation: `./scripts/sonar-local.sh` spins up SonarQube
-Community 26.x in Docker and runs the same scanner against the repo.
-First run takes ~3 minutes; subsequent runs reuse the container.
+Local validation: `scripts/sonar-local.sh start`, then `scripts/sonar-local.sh scan`. It runs a
+SonarQube Community 26.9 in Docker (pinned by digest, 127.0.0.1 only) loaded with the SonarCloud
+"Sonar way comprehensive" profiles and a copy of the SonarCloud gate, and reports what your branch
+added since the merge base with main. First start takes a few minutes. See `docs/presonar.md`.
 
 Required GitHub secrets:
 - `SONAR_TOKEN` — generate at sonarcloud.io → My Account → Security
