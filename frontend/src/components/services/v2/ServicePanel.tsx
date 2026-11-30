@@ -8,7 +8,7 @@ import { PanelFrame } from './PanelFrame';
 import type { ServiceRef } from './panelState';
 import { SitePanel } from './SitePanel';
 
-const StoragePage = lazy(() => import('../../../pages/StoragePage').then((m) => ({ default: m.StoragePage })));
+const StorageV2 = lazy(() => import('../../storage/v2/StorageV2').then((m) => ({ default: m.StorageV2 })));
 
 interface ServicePanelProps {
   readonly projectId: string;
@@ -34,7 +34,7 @@ export function ServicePanel({ projectId, service, tab, database, onTab, onClose
       return (
         <PanelFrame title={service.id ?? 'Storage'} subtitle="Storage bucket" onClose={onClose} idPrefix="storage">
           <Suspense fallback={<Spinner />}>
-            <StoragePage initialBucket={service.id} />
+            <StorageV2 initialBucket={service.id} embedded />
           </Suspense>
         </PanelFrame>
       );

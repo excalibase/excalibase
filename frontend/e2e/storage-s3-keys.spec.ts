@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { loginAs, mockProject } from './helpers';
+import { loginAs, mockProject, mockProjectRole } from './helpers';
 
 // S3 access keys (EXC-630) ship dark; /api/config says whether they are on.
 async function mockS3(page: Page, s3: boolean) {
@@ -22,6 +22,7 @@ test.describe('Storage S3 access keys', () => {
   test.beforeEach(async ({ page }) => {
     await loginAs(page);
     await mockProject(page);
+    await mockProjectRole(page, 'owner');
   });
 
   test('hidden while the feature is off', async ({ page }) => {
