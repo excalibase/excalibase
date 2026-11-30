@@ -24,6 +24,8 @@ const (
 	cnpgClusterLabel         = "cnpg.io/cluster"
 	cnpgPodRoleLabel         = "cnpg.io/podRole"
 	cnpgInstanceRole         = "instance"
+	cnpgInstancesField       = "instances"
+	readClusterFormat        = "read cluster: %w"
 )
 
 // K8sMaintenancePatcherConfig wires the patcher; zero timings take the defaults.
@@ -77,7 +79,7 @@ func maintenanceClusterName(inst *domain.DatabaseInstance) string {
 func (p *K8sMaintenancePatcher) cluster(ctx context.Context, inst *domain.DatabaseInstance) (*unstructured.Unstructured, error) {
 	cluster, err := p.client.GetCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, maintenanceClusterName(inst))
 	if err != nil {
-		return nil, fmt.Errorf("read cluster: %w", err)
+		return nil, fmt.Errorf(readClusterFormat, err)
 	}
 	return cluster.DeepCopy(), nil
 }
@@ -249,7 +251,7 @@ func (p *K8sMaintenancePatcher) servingOn(ctx context.Context, inst *domain.Data
 	if specImage(cluster) != image || !k8s.ClusterFullyServing(cluster) {
 		return false, nil
 	}
-	instances, _, _ := unstructured.NestedInt64(cluster.Object, "status", "instances")
+	instances, _, _ := unstructured.NestedInt64(cluster.Object, "status", cnpgInstancesField)
 	name := maintenanceClusterName(inst)
 	pods, err := p.client.GetPods(ctx, inst.Namespace, cnpgClusterLabel+"="+name+","+cnpgPodRoleLabel+"="+cnpgInstanceRole)
 	if err != nil {

@@ -189,7 +189,7 @@ func (u *MaintenanceUpdater) Tick(ctx context.Context) {
 func maintenanceEligible(inst *domain.DatabaseInstance) bool {
 	onKubernetes := inst.DeploymentMode == "" || inst.DeploymentMode == domain.ModeK8s
 	return domain.TakesPartInMaintenance(inst) && onKubernetes && inst.DBType == domain.PostgreSQL && !inst.DocumentDB && !inst.NoDatabase &&
-		inst.PostgresVersion != "" && inst.Status == "ACTIVE"
+		inst.PostgresVersion != "" && inst.Status == string(domain.StatusActive)
 }
 
 // maintenanceDue returns the open window's start when the project is eligible
