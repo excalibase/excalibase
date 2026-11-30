@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-const containerMigrationFile = "migrations/000137_projects_containers.up.sql"
+const containerMigrationFile = "migrations/000139_projects_containers.up.sql"
 
 func containerMigrationSQL(t *testing.T) string {
 	t.Helper()

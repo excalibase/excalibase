@@ -16,8 +16,8 @@ import (
 // does: plain SQL that knows nothing of container_id.
 
 const (
-	containerMigration = 137
-	priorMigration     = 136
+	containerMigration = 139
+	priorMigration     = 138
 	containerIDPattern = `^prj-[a-z2-7]{12}$`
 )
 
@@ -489,7 +489,7 @@ func TestBackfillIsIdempotent(t *testing.T) {
 		t.Errorf("backfilled container: %+v", got)
 	}
 
-	body, err := migrationsFS.ReadFile("migrations/000137_projects_containers.up.sql")
+	body, err := migrationsFS.ReadFile("migrations/000139_projects_containers.up.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -557,5 +557,30 @@ func insertAsV2Writer(t *testing.T, store *Store, id string) {
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestV2WriterDeleteLeavesTheContainerAlone(t *testing.T) {
+	store := testStore(t)
+	mustExec(t, store, `INSERT INTO projects (id, org_id) VALUES ('prj-bbbbbbbbbbbb', 'org-1')`)
+	mustExec(t, store, `INSERT INTO database_instances (project_id, org_id, owner_id, status, project_name, namespace, storage_size, no_database, container_id)
+		VALUES ('db-v2del', 'org-1', 'u-1', 'ACTIVE', 'X', 'ns-x', '1Gi', FALSE, 'prj-bbbbbbbbbbbb')`)
+	tx, err := store.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, statement := range []string{`SET LOCAL excalibase.writer = 'v2'`, `DELETE FROM database_instances WHERE project_id = 'db-v2del'`} {
+		if _, err := tx.Exec(statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var status string
+	var deleted sql.NullTime
+	if err := tx.QueryRow(`SELECT status, deleted_at FROM projects WHERE id = 'prj-bbbbbbbbbbbb'`).Scan(&status, &deleted); err != nil {
+		t.Fatalf("the v2 writer owns its container deletes, T3 must not remove it: %v", err)
+	}
+	if status != "ACTIVE" || deleted.Valid {
+		t.Errorf("T3 touched the container under v2: %s %v", status, deleted)
 	}
 }

@@ -11,19 +11,19 @@ after a platform-db migration (helm rollback runs no hook), so go through these 
    means file N failed.
 3. **Confirm what ran.** A migration file is sent as one statement batch, so it is one implicit
    transaction and a failed file normally changed nothing. Check by looking for what file N creates
-   (for 000137: `\d projects`, `\d container_sync_errors`, the column `database_instances.container_id`,
+   (for 000139: `\d projects`, `\d container_sync_errors`, the column `database_instances.container_id`,
    and the triggers `dbi_t1_container_insert`, `dbi_t2_container_update`, `dbi_t3_container_delete`).
    Nothing present: go on. Something present: stop, a file ran outside one transaction; ask before
    changing anything.
 4. **Force the previous version.** In one transaction:
    `UPDATE schema_migrations SET version = N-1, dirty = false;` and check the row afterwards.
 5. **Fix the cause, then run the migration again** (`helm upgrade`, or `migrate` by hand). Migration
-   000137 can be run again safely: it uses IF NOT EXISTS, replaces its functions and triggers, and its
+   000139 can be run again safely: it uses IF NOT EXISTS, replaces its functions and triggers, and its
    backfill skips rows that already have a container.
 
-## 000137 refuses on purpose
+## 000139 refuses on purpose
 
-The first statement of 000137 stops the migration when any `database_instances.project_id` starts
+The first statement of 000139 stops the migration when any `database_instances.project_id` starts
 with `prj-`, the prefix of the new containers. The error names the ids. Nothing has changed at that
 point, so force the previous version as in step 4. Those ids cannot be renamed casually (cluster
 names, vault paths and CDC subjects are built from them): report them to the owner and wait for a
