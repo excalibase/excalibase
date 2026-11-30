@@ -6,6 +6,10 @@
 -- the key ID, so every route that names a token by its hash names a key by
 -- its public ID.
 --
+-- status is written only as 'active' or 'revoked', and a row has both key_id and
+-- secret_hash or neither: the code keeps both rules, not a constraint, so the
+-- previous release can still run against this schema.
+--
 -- policy_ref is the pointer EXC-444 fills with the policy that narrows the
 -- key; NULL means the creator's access narrowed by scopes and project binding.
 ALTER TABLE access_tokens ADD COLUMN IF NOT EXISTS key_id TEXT;
@@ -15,12 +19,5 @@ ALTER TABLE access_tokens ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 
 ALTER TABLE access_tokens ADD COLUMN IF NOT EXISTS revoked_at TIMESTAMPTZ;
 ALTER TABLE access_tokens ADD COLUMN IF NOT EXISTS policy_ref TEXT;
 
-ALTER TABLE access_tokens DROP CONSTRAINT IF EXISTS access_tokens_status_check;
-ALTER TABLE access_tokens ADD CONSTRAINT access_tokens_status_check CHECK (status IN ('active', 'revoked'));
-
--- A key row carries both halves or neither.
-ALTER TABLE access_tokens DROP CONSTRAINT IF EXISTS access_tokens_key_halves_check;
-ALTER TABLE access_tokens ADD CONSTRAINT access_tokens_key_halves_check
-    CHECK ((key_id IS NULL) = (secret_hash IS NULL));
-
+-- old-binary-safe: only rows with a key_id are indexed, and the previous release never writes one
 CREATE UNIQUE INDEX IF NOT EXISTS idx_access_tokens_key_id ON access_tokens (key_id) WHERE key_id IS NOT NULL;

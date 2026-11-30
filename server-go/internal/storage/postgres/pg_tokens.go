@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -22,7 +23,14 @@ const (
 	listTokensByProjectSQL = `SELECT token_hash, token_prefix, user_id, name, created_at, expires_at, last_used, scopes, project_id, permissions, key_id, secret_hash, status, policy_ref FROM access_tokens WHERE project_id = $1 ORDER BY created_at, token_hash`
 )
 
+// errHalfAccessKey is returned for a row with a key ID or a secret hash but not
+// both; the schema leaves that rule to the code so an older release still runs.
+var errHalfAccessKey = errors.New("an access key row needs both its key id and its secret hash")
+
 func (s *Store) CreateToken(ctx context.Context, t *domain.AccessToken) error {
+	if (t.KeyID == "") != (t.SecretHash == "") {
+		return errHalfAccessKey
+	}
 	createdAt := time.Now().UTC()
 	if t.CreatedAt != nil {
 		createdAt = t.CreatedAt.UTC()
