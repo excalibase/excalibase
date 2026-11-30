@@ -130,8 +130,8 @@ var anonymousMayReach = map[string]string{
 	"POST /api/email/verify/resend":                        "verification mail, rate limited",
 }
 
-// metricsMethods: /metrics is the scrape endpoint, mounted for every method.
-var metricsMethods = []string{"DELETE", "GET", "HEAD", "PATCH", "POST", "PUT", "TRACE"}
+// metricsMethods: /metrics is the read-only scrape endpoint on the internal listener.
+var metricsMethods = []string{"GET", "HEAD"}
 
 func init() {
 	for _, m := range metricsMethods {
