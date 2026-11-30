@@ -79,7 +79,7 @@ check_podman_healthchecks() {
   probe_name=excalibase-health-probe-$$
   podman_api="podman --url unix://$engine_socket"
   if ! $podman_api run -d --name "$probe_name" --health-cmd true --health-interval 1s --health-retries 1 \
-    docker.io/library/alpine:3.20 sleep "$((probe_seconds + 30))" >/dev/null 2>&1; then
+    docker.io/library/alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc sleep "$((probe_seconds + 30))" >/dev/null 2>&1; then
     $podman_api rm -f -t 0 "$probe_name" >/dev/null 2>&1 || true
     echo "init.sh: could not check that Podman runs healthchecks (the probe container did not start); continuing. If up -d waits forever, see docs/deployment/podman.md" >&2
     return 0

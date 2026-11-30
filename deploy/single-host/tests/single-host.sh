@@ -23,6 +23,11 @@ render() {
 
 render | python3 "$DIR/single_host_check.py"
 
+# EXC-910: every image the install names is pinned by digest; the checker's own cases (every way a
+# reference was once slipped past it) run first.
+python3 "$DIR/pinned_images_test.py"
+python3 "$DIR/pinned-images.py"
+
 # Every generated secret is required: leaving one out fails the render.
 for missing in POSTGRES_PASSWORD SETUP_TOKEN EXCALIBASE_DOMAIN EXCALIBASE_TLS STUDIO_ALLOW_CIDRS ENGINE_SOCKET_GID \
   OBJECTSTORE_ROOT_SECRET OBJECTSTORE_BACKUPS_SECRET OBJECTSTORE_FILES_SECRET FILES_PUBLIC_URL; do
