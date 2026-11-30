@@ -31,9 +31,8 @@ const FunctionsPage = lazy(() => import('./pages/FunctionsPage').then(m => ({ de
 const ExtensionsPage = lazy(() => import('./pages/ExtensionsPage').then(m => ({ default: m.ExtensionsPage })));
 const RolesPage = lazy(() => import('./pages/RolesPage').then(m => ({ default: m.RolesPage })));
 const RlsPage = lazy(() => import('./pages/RlsPage').then(m => ({ default: m.RlsPage })));
-const AuthUsersPage = lazy(() => import('./pages/AuthUsersPage').then(m => ({ default: m.AuthUsersPage })));
+const AuthUsersRoute = lazy(() => import('./pages/V2AuthStorageRoutes').then(m => ({ default: m.AuthUsersRoute })));
 const AuthSettingsPage = lazy(() => import('./pages/AuthSettingsPage').then(m => ({ default: m.AuthSettingsPage })));
-const AuthSessionsPage = lazy(() => import('./pages/AuthSessionsPage').then(m => ({ default: m.AuthSessionsPage })));
 const EdgeFunctionsPage = lazy(() => import('./pages/EdgeFunctionsPage').then(m => ({ default: m.EdgeFunctionsPage })));
 const ApiInfoPage = lazy(() => import('./pages/ApiInfoPage').then(m => ({ default: m.ApiInfoPage })));
 const RealtimePage = lazy(() => import('./pages/RealtimePage').then(m => ({ default: m.RealtimePage })));
@@ -74,7 +73,7 @@ const AccountSecurityPage = lazy(() => import('./pages/AccountSecurityPage').the
 const AccountPage = lazy(() => import('./pages/AccountPage').then(m => ({ default: m.AccountPage })));
 const ProjectVariablesPage = lazy(() => import('./pages/ProjectVariablesPage').then(m => ({ default: m.ProjectVariablesPage })));
 const UsagePage = lazy(() => import('./pages/UsagePage').then(m => ({ default: m.UsagePage })));
-const StoragePage = lazy(() => import('./pages/StoragePage').then(m => ({ default: m.StoragePage })));
+const StorageRoute = lazy(() => import('./pages/V2AuthStorageRoutes').then(m => ({ default: m.StorageRoute })));
 
 function PageLoader() {
   return (
@@ -157,8 +156,7 @@ export default function App() {
                 <Route path="database/documents" element={<DocumentsPage />} />
                 <Route path="database/mongo-users" element={<MongoUsersPage />} />
                 {/* Authentication: end users live in the project's database */}
-                <Route path="auth/users" element={<AuthUsersPage />} />
-                <Route path="auth/sessions" element={<AuthSessionsPage />} />
+                <Route path="auth/users" element={<AuthUsersRoute />} />
                 <Route path="realtime" element={<RealtimePage />} />
                 <Route path="monitoring/performance" element={<PerformancePage />} />
                 <Route path="operations/migrations" element={<MigrationsPage />} />
@@ -191,7 +189,7 @@ export default function App() {
             {/* Edge Functions */}
             <Route path="edge-functions" element={<EdgeFunctionsPage />} />
             {/* Storage */}
-            <Route path="storage" element={<StoragePage />} />
+            <Route path="storage" element={<StorageRoute />} />
             <Route path="variables" element={<FeatureGate feature="studio_v2"><ProjectVariablesPage /></FeatureGate>} />
             <Route path="ai-tools" element={<FeatureGate feature="mcp"><ConnectAiToolPage /></FeatureGate>} />
             <Route path="monitoring/alerts" element={<AlertsPage />} />

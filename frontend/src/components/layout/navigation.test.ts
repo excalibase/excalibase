@@ -13,6 +13,11 @@ describe('project navigation', () => {
     expect(databases?.children?.[0]).toMatchObject({ label: 'Overview', to: 'database/overview' });
   });
 
+  test('Authentication lists Users and Settings, and no sessions page the server cannot serve', () => {
+    const auth = PROJECT_NAV.find((section) => section.key === 'auth');
+    expect(auth?.children?.map((child) => child.to)).toEqual(['auth/users', 'auth/settings']);
+  });
+
   test('AI Tools opens the Connect your AI tool page', () => {
     const aiTools = PROJECT_NAV.find((section) => section.key === 'ai-tools');
     expect(aiTools).toMatchObject({ label: 'AI Tools', to: 'ai-tools' });

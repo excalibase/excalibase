@@ -126,7 +126,6 @@ export const PROJECT_NAV: NavSection[] = [
     icon: Lock,
     children: [
       { label: 'Users', icon: Users, to: 'auth/users' },
-      { label: 'Sessions', icon: KeyRound, to: 'auth/sessions' },
       { label: 'Settings', icon: Settings, to: 'auth/settings' },
     ],
   },

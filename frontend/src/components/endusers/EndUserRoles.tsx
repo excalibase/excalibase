@@ -33,7 +33,8 @@ function parseRoleChange(role: string, allowedText: string): { change?: EndUserR
   return { change: { role, allowedRoles: allowed } };
 }
 
-export function EndUserRoles({ projectId }: { readonly projectId: string }) {
+// filter narrows the list to the addresses (or guest names) containing it.
+export function EndUserRoles({ projectId, filter = '' }: { readonly projectId: string; readonly filter?: string }) {
   const { canAdmin, isLoading: roleLoading } = useProjectRole(projectId);
   const users = useQuery({
     queryKey: endUsersKey(projectId),
@@ -51,7 +52,7 @@ export function EndUserRoles({ projectId }: { readonly projectId: string }) {
           existing sessions.
         </p>
       </div>
-      <EndUserRolesBody roleLoading={roleLoading} canAdmin={canAdmin} users={users}>
+      <EndUserRolesBody roleLoading={roleLoading} canAdmin={canAdmin} users={users} filter={filter}>
         {(list) => <EndUserTable projectId={projectId} users={list} total={users.data?.total} />}
       </EndUserRolesBody>
     </section>
@@ -62,10 +63,11 @@ interface BodyProps {
   readonly roleLoading: boolean;
   readonly canAdmin: boolean;
   readonly users: UseQueryResult<EndUserPage>;
+  readonly filter: string;
   readonly children: (users: EndUser[]) => React.ReactNode;
 }
 
-function EndUserRolesBody({ roleLoading, canAdmin, users, children }: BodyProps) {
+function EndUserRolesBody({ roleLoading, canAdmin, users, filter, children }: BodyProps) {
   if (roleLoading || (canAdmin && users.isLoading)) {
     return <Loader2 className="w-5 h-5 animate-spin text-purple-400" />;
   }
@@ -79,8 +81,10 @@ function EndUserRolesBody({ roleLoading, canAdmin, users, children }: BodyProps)
       </p>
     );
   }
-  const list = users.data?.users ?? [];
-  if (list.length === 0) return <p className="text-sm text-text-tertiary">No end users yet.</p>;
+  const all = users.data?.users ?? [];
+  if (all.length === 0) return <p className="text-sm text-text-tertiary">No end users yet.</p>;
+  const list = all.filter((user) => endUserName(user).toLowerCase().includes(filter.trim().toLowerCase()));
+  if (list.length === 0) return <p className="text-sm text-text-tertiary">No end users match your search.</p>;
   return <>{children(list)}</>;
 }
 
