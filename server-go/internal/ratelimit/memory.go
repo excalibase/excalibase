@@ -41,17 +41,17 @@ func (m *Memory) Take(_ context.Context, key string, limit int, window time.Dura
 		m.windows[key] = w
 	}
 	if w.hits >= limit {
-		return Result{Hits: w.hits}, nil
+		return Result{Hits: w.hits, WindowStart: w.opened}, nil
 	}
 	w.hits++
-	return Result{Allowed: true, Hits: w.hits}, nil
+	return Result{Allowed: true, Hits: w.hits, WindowStart: w.opened}, nil
 }
 
 // Refund implements Counter.
-func (m *Memory) Refund(_ context.Context, key string) error {
+func (m *Memory) Refund(_ context.Context, key string, windowStart time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if w, ok := m.windows[key]; ok && w.hits > 0 && !w.expired(m.now()) {
+	if w, ok := m.windows[key]; ok && w.hits > 0 && w.opened.Equal(windowStart) && !w.expired(m.now()) {
 		w.hits--
 	}
 	return nil

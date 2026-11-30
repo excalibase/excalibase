@@ -16,9 +16,16 @@ func newTestSlowdown() (*Slowdown, *clock) {
 
 func begin(s *Slowdown, identity string, times int) (last time.Duration, ok bool) {
 	for i := 0; i < times; i++ {
-		last, ok, _ = s.Begin(bg, identity, true)
+		var res ratelimit.Result
+		last, res, _ = s.Begin(bg, identity, true)
+		ok = res.Allowed
 	}
 	return last, ok
+}
+
+func beginOnce(s *Slowdown, identity string, known bool) (time.Duration, bool) {
+	delay, res, _ := s.Begin(bg, identity, known)
+	return delay, res.Allowed
 }
 
 func TestSlowdown_NoDelayWithinTheFreeAttempts(t *testing.T) {
@@ -43,11 +50,11 @@ func TestSlowdown_RefusesPastTheHardCapUntilTheWindowPasses(t *testing.T) {
 	if _, ok := begin(s, "alice", 50); !ok {
 		t.Fatal("refused under the cap")
 	}
-	if _, ok, _ := s.Begin(bg, "alice", true); ok {
+	if _, ok := beginOnce(s, "alice", true); ok {
 		t.Fatal("allowed past the hard cap")
 	}
 	c.at = c.at.Add(2 * time.Minute)
-	if _, ok, _ := s.Begin(bg, "alice", true); !ok {
+	if _, ok := beginOnce(s, "alice", true); !ok {
 		t.Fatal("still refused after the window")
 	}
 }
@@ -75,7 +82,7 @@ func TestSlowdown_RejectsNonsense(t *testing.T) {
 func TestSlowdown_IsPerAccount(t *testing.T) {
 	s, _ := newTestSlowdown()
 	begin(s, "alice", 50)
-	if _, ok, _ := s.Begin(bg, "carol", true); !ok {
+	if _, ok := beginOnce(s, "carol", true); !ok {
 		t.Fatal("one account's flood refused another")
 	}
 }
@@ -85,9 +92,9 @@ func TestSlowdown_JunkNamesNeverTouchARealAccount(t *testing.T) {
 	s, _ := newTestSlowdown()
 	begin(s, "carol", 50)
 	for i := 0; i < 2000; i++ {
-		s.Begin(bg, fmt.Sprintf("junk-%d", i), false)
+		beginOnce(s, fmt.Sprintf("junk-%d", i), false)
 	}
-	if _, ok, _ := s.Begin(bg, "carol", true); ok {
+	if _, ok := beginOnce(s, "carol", true); ok {
 		t.Fatal("the account was allowed again after a flood of unknown names")
 	}
 }
@@ -95,28 +102,29 @@ func TestSlowdown_JunkNamesNeverTouchARealAccount(t *testing.T) {
 func TestSlowdown_AKnownAndAnUnknownNameCountSeparately(t *testing.T) {
 	s, _ := newTestSlowdown()
 	begin(s, "same", 50)
-	if _, ok, _ := s.Begin(bg, "same", false); !ok {
+	if _, ok := beginOnce(s, "same", false); !ok {
 		t.Fatal("an unknown name shares the real account's count")
 	}
 }
 
 func TestSlowdown_RefundGivesBackAnUncheckedAttempt(t *testing.T) {
 	s, _ := newTestSlowdown()
-	begin(s, "alice", 11)
-	s.Refund(bg, "alice", true)
+	begin(s, "alice", 10)
+	_, taken, _ := s.Begin(bg, "alice", true)
+	s.Refund(bg, "alice", true, taken)
 	// 10 counted; the next is the 11th, still free.
 	if d, ok := begin(s, "alice", 1); d != 0 || !ok {
 		t.Fatalf("after a refund the 11th attempt is free: %s %v", d, ok)
 	}
-	if err := s.Refund(bg, "ghost", false); err != nil {
+	if err := s.Refund(bg, "ghost", false, ratelimit.Result{WindowStart: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestASlowdownThatCannotCountRefuses(t *testing.T) {
 	s := NewSlowdown(brokenCounter{}, 10, time.Second, time.Second, 50, time.Minute)
-	delay, ok, err := s.Begin(bg, "alice", true)
-	if ok || delay != 0 || !errors.Is(err, errCounterDown) {
-		t.Fatalf("begin = %s, %v, %v; want refused with the counter's error", delay, ok, err)
+	delay, res, err := s.Begin(bg, "alice", true)
+	if res.Allowed || delay != 0 || !errors.Is(err, errCounterDown) {
+		t.Fatalf("begin = %s, %v, %v; want refused with the counter's error", delay, res.Allowed, err)
 	}
 }

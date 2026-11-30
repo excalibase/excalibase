@@ -31,14 +31,17 @@ func New(counter ratelimit.Counter, limit int, window time.Duration) *Guard {
 	return &Guard{counter: counter, limit: limit, window: window}
 }
 
-// Attempt counts a sign-in attempt and reports whether it may proceed. It is
+// Attempt counts a sign-in attempt; res.Allowed says whether it may proceed. It is
 // counted before the password is checked, so concurrent guesses cannot all
 // pass before the first failure lands. When the count cannot be read the
 // attempt is refused and the error says why: a guard that cannot count must
-// not let guesses through.
-func (g *Guard) Attempt(ctx context.Context, identity string) (bool, error) {
+// not let guesses through. Keep res to hand to Refund.
+func (g *Guard) Attempt(ctx context.Context, identity string) (ratelimit.Result, error) {
 	res, err := g.counter.Take(ctx, guardKeyPrefix+normalise(identity), g.limit, g.window)
-	return res.Allowed && err == nil, err
+	if err != nil {
+		return ratelimit.Result{}, err
+	}
+	return res, nil
 }
 
 // Succeeded clears the identity's count after a correct password.
@@ -48,8 +51,9 @@ func (g *Guard) Succeeded(ctx context.Context, identity string) error {
 
 // Refund gives back an attempt whose password was never checked (the check
 // was refused for load), so a flood cannot lock an account by crowding it out.
-func (g *Guard) Refund(ctx context.Context, identity string) error {
-	return g.counter.Refund(ctx, guardKeyPrefix+normalise(identity))
+// attempt is what Attempt returned; a refund after the window moved on is ignored.
+func (g *Guard) Refund(ctx context.Context, identity string, attempt ratelimit.Result) error {
+	return g.counter.Refund(ctx, guardKeyPrefix+normalise(identity), attempt.WindowStart)
 }
 
 func normalise(identity string) string {

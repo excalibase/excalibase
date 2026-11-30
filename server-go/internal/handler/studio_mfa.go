@@ -249,17 +249,17 @@ func (h *StudioMFAHandler) checkPassword(r *http.Request, user *domain.User, pas
 	// The same key sign-in counts under, so a stolen session gets no budget of its own to guess the password with.
 	key := "user:" + user.ID + "@" + loginAddress(clientIP(r))
 	ctx := r.Context()
-	permitted, err := h.auth.loginGuard.Attempt(ctx, key)
+	taken, err := h.auth.loginGuard.Attempt(ctx, key)
 	if err != nil {
 		// A password that cannot be counted is not checked: guesses must stay bounded.
 		return fmt.Errorf("%w: %v", errMFAUnavailable, err)
 	}
-	if !permitted {
+	if !taken.Allowed {
 		return errMFALocked
 	}
 	matched, err := verifyPassword(password, user.PasswordHash, loginAddress(clientIP(r)))
 	if err != nil {
-		if refundErr := h.auth.loginGuard.Refund(ctx, key); refundErr != nil {
+		if refundErr := h.auth.loginGuard.Refund(ctx, key, taken); refundErr != nil {
 			log.Printf("ERROR: refund password attempt: %v", refundErr)
 		}
 		return err

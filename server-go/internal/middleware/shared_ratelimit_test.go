@@ -64,8 +64,8 @@ type downCounter struct{}
 func (downCounter) Take(context.Context, string, int, time.Duration) (ratelimit.Result, error) {
 	return ratelimit.Result{Allowed: true, Hits: 1}, context.DeadlineExceeded
 }
-func (downCounter) Refund(context.Context, string) error   { return nil }
-func (downCounter) Clear(context.Context, ...string) error { return nil }
+func (downCounter) Refund(context.Context, string, time.Time) error { return nil }
+func (downCounter) Clear(context.Context, ...string) error          { return nil }
 
 // An abuse limit that cannot count must refuse, and must not run the handler.
 func TestSharedRateLimitFailsClosedWhenTheCounterIsDown(t *testing.T) {

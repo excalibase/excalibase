@@ -31,11 +31,11 @@ func TestGuardBudgetHoldsAcrossTwoReplicasInPostgres(t *testing.T) {
 		wg.Add(1)
 		go func(guard *loginguard.Guard) {
 			defer wg.Done()
-			ok, err := guard.Attempt(bg, guessedIdentity)
+			res, err := guard.Attempt(bg, guessedIdentity)
 			if err != nil {
 				t.Error(err)
 			}
-			if ok {
+			if res.Allowed {
 				allowed.Add(1)
 			}
 		}(replicas[i%2])
@@ -47,7 +47,7 @@ func TestGuardBudgetHoldsAcrossTwoReplicasInPostgres(t *testing.T) {
 	if err := replicas[1].Succeeded(bg, guessedIdentity); err != nil {
 		t.Fatal(err)
 	}
-	if ok, _ := replicas[0].Attempt(bg, guessedIdentity); !ok {
+	if res, _ := replicas[0].Attempt(bg, guessedIdentity); !res.Allowed {
 		t.Fatal("a success on one replica clears the count for the other")
 	}
 }
@@ -61,11 +61,11 @@ func TestSlowdownCountsAcrossTwoReplicasInPostgres(t *testing.T) {
 	var lastDelay time.Duration
 	allowed := 0
 	for i := 0; i < 10; i++ {
-		delay, ok, err := replicas[i%2].Begin(bg, "user:u1", true)
+		delay, res, err := replicas[i%2].Begin(bg, "user:u1", true)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ok {
+		if res.Allowed {
 			allowed++
 			lastDelay = delay
 		}

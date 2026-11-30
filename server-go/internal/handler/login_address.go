@@ -2,25 +2,15 @@ package handler
 
 import (
 	"context"
+	"github.com/excalibase/provisioning-poc/internal/clientaddr"
 	"github.com/excalibase/provisioning-poc/internal/loginguard"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
-	"net/netip"
 	"time"
 )
 
 // loginAddress is what a sign-in budget counts: an IPv4 address as it is, an
 // IPv6 address as its /64, since one host holds the whole range.
-func loginAddress(ip string) string {
-	addr, err := netip.ParseAddr(ip)
-	if err != nil || addr.Is4() || addr.Is4In6() {
-		return ip
-	}
-	prefix, err := addr.Prefix(64)
-	if err != nil {
-		return ip
-	}
-	return prefix.String()
-}
+func loginAddress(ip string) string { return clientaddr.Network(ip) }
 
 // SetLoginSleep replaces how a delayed sign-in waits; tests use it to record delays.
 func (h *AuthHandler) SetLoginSleep(sleep func(context.Context, time.Duration) error) {

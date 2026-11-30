@@ -16,10 +16,10 @@ import (
 // per-user limiter has no user yet).
 type KeyFunc func(r *http.Request) string
 
-// PerIP keys by the client address clientaddr resolved: X-Forwarded-For is
-// believed only from the configured trusted proxies, never from a client.
+// PerIP keys by the client address clientaddr resolved (an IPv6 client by its /64):
+// X-Forwarded-For is believed only from the configured trusted proxies, never from a client.
 func PerIP(r *http.Request) string {
-	return clientaddr.FromRequest(r)
+	return clientaddr.Network(clientaddr.FromRequest(r))
 }
 
 // PerUser keys by authenticated user ID. Returns "" if no user is in

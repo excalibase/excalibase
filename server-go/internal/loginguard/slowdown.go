@@ -51,18 +51,21 @@ func slowdownKey(identity string, known bool) string {
 }
 
 // Begin counts an attempt at the identity and says how long it waits before its
-// password is checked, or that the account is over its failure cap. known says
-// the identity is a real account. When the count cannot be read the attempt is
-// refused with the error.
-func (s *Slowdown) Begin(ctx context.Context, identity string, known bool) (delay time.Duration, ok bool, err error) {
-	res, err := s.counter.Take(ctx, slowdownKey(identity, known), s.hardCap, s.window)
-	if err != nil || !res.Allowed {
-		return 0, false, err
+// password is checked; res.Allowed is false when the account is over its failure
+// cap. known says the identity is a real account. When the count cannot be read the
+// attempt is refused with the error. Keep res to hand to Refund.
+func (s *Slowdown) Begin(ctx context.Context, identity string, known bool) (delay time.Duration, res ratelimit.Result, err error) {
+	res, err = s.counter.Take(ctx, slowdownKey(identity, known), s.hardCap, s.window)
+	if err != nil {
+		return 0, ratelimit.Result{}, err
+	}
+	if !res.Allowed {
+		return 0, res, nil
 	}
 	if prior := res.Hits - 1; prior > s.free {
 		delay = min(s.maxDelay, time.Duration(prior-s.free)*s.step)
 	}
-	return delay, true, nil
+	return delay, res, nil
 }
 
 // Succeeded clears the identity's count after a correct password.
@@ -72,6 +75,6 @@ func (s *Slowdown) Succeeded(ctx context.Context, identity string) error {
 
 // Refund gives back an attempt Begin counted when its password was never
 // checked (refused for load). known must match the Begin call.
-func (s *Slowdown) Refund(ctx context.Context, identity string, known bool) error {
-	return s.counter.Refund(ctx, slowdownKey(identity, known))
+func (s *Slowdown) Refund(ctx context.Context, identity string, known bool, attempt ratelimit.Result) error {
+	return s.counter.Refund(ctx, slowdownKey(identity, known), attempt.WindowStart)
 }

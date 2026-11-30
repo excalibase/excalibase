@@ -119,8 +119,8 @@ type signupDownCounter struct{}
 func (signupDownCounter) Take(context.Context, string, int, time.Duration) (ratelimit.Result, error) {
 	return ratelimit.Result{}, errors.New("db down")
 }
-func (signupDownCounter) Refund(context.Context, string) error   { return nil }
-func (signupDownCounter) Clear(context.Context, ...string) error { return nil }
+func (signupDownCounter) Refund(context.Context, string, time.Time) error { return nil }
+func (signupDownCounter) Clear(context.Context, ...string) error          { return nil }
 
 // A sign-up budget that cannot be counted refuses the sign-up with a distinct error.
 func TestSignupGuard_FailsClosedWhenTheCounterIsDown(t *testing.T) {

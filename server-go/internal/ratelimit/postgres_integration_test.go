@@ -4,7 +4,11 @@ package ratelimit_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -71,10 +75,14 @@ func TestPostgresConcurrentHitsFromTwoReplicasNeverPassTheLimit(t *testing.T) {
 func TestPostgresRefusedHitsAreNotCountedAndRefundGivesOneBack(t *testing.T) {
 	counter := ratelimit.NewPostgres(sharedDB(t))
 	ctx := context.Background()
+	var last ratelimit.Result
 	for i := 0; i < 3; i++ {
-		counter.Take(ctx, "k", 2, time.Minute)
+		last, _ = counter.Take(ctx, "k", 2, time.Minute)
 	}
-	if err := counter.Refund(ctx, "k"); err != nil {
+	if last.Allowed || last.WindowStart.IsZero() || last.Hits != 2 {
+		t.Fatalf("a refusal reports the window that refused it: %+v", last)
+	}
+	if err := counter.Refund(ctx, "k", last.WindowStart); err != nil {
 		t.Fatal(err)
 	}
 	if res, _ := counter.Take(ctx, "k", 2, time.Minute); !res.Allowed || res.Hits != 2 {
@@ -154,4 +162,99 @@ func TestPostgresTakeCostsAboutOneRoundTrip(t *testing.T) {
 	if allowed > 10*baseline+time.Millisecond || refused > 10*baseline+time.Millisecond {
 		t.Fatalf("take is far above one round trip: baseline %s, allowed %s, refused %s", baseline, allowed, refused)
 	}
+}
+
+// A refund names the window its hit was counted in; it must not free a hit of a later window.
+func TestPostgresRefundIgnoresAHitFromAnEarlierWindow(t *testing.T) {
+	counter := ratelimit.NewPostgres(sharedDB(t))
+	ctx := context.Background()
+	old, _ := counter.Take(ctx, "k", 2, 200*time.Millisecond)
+	time.Sleep(300 * time.Millisecond)
+	counter.Take(ctx, "k", 2, time.Minute)
+	if err := counter.Refund(ctx, "k", old.WindowStart); err != nil {
+		t.Fatal(err)
+	}
+	counter.Take(ctx, "k", 2, time.Minute)
+	if res, _ := counter.Take(ctx, "k", 2, time.Minute); res.Allowed {
+		t.Fatal("a refund for the old window freed a hit in the new one")
+	}
+}
+
+// A key past the btree entry limit must count like any other: it is hashed before it is stored.
+func TestPostgresCountsAKeyTooLongForAnIndex(t *testing.T) {
+	counter := ratelimit.NewPostgres(sharedDB(t))
+	ctx := context.Background()
+	long := "name:" + incompressible(4000)
+	first, err := counter.Take(ctx, long, 1, time.Minute)
+	if err != nil || !first.Allowed {
+		t.Fatalf("%+v %v", first, err)
+	}
+	if second, _ := counter.Take(ctx, long, 1, time.Minute); second.Allowed {
+		t.Fatal("the long key must be limited like a short one")
+	}
+	if err := counter.Clear(ctx, long); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := counter.Take(ctx, long, 1, time.Minute); !again.Allowed {
+		t.Fatal("a cleared long key starts over")
+	}
+	if other, _ := counter.Take(ctx, long+"y", 1, time.Minute); !other.Allowed {
+		t.Fatal("keys that differ at the end share a budget")
+	}
+}
+
+// The sweep deletes in bounded batches and gets through a backlog larger than one batch.
+func TestPostgresSweepClearsABacklogInBatches(t *testing.T) {
+	store := pgstore.New(t)
+	db := store.DB()
+	if _, err := db.Exec(`INSERT INTO shared_rate_limits (key, hits, window_start, expires_at)
+		SELECT 'dead-' || g, 1, now() - interval '2 hours', now() - interval '1 hour' FROM generate_series(1, 2500) g`); err != nil {
+		t.Fatal(err)
+	}
+	counter := ratelimit.NewPostgres(db)
+	counter.Take(context.Background(), "live", 1, time.Hour)
+	removed, err := counter.Sweep(context.Background())
+	if err != nil || removed != 2500 {
+		t.Fatalf("removed %d, %v; want the whole backlog of 2500", removed, err)
+	}
+	var left int
+	if err := db.QueryRow(`SELECT count(*) FROM shared_rate_limits`).Scan(&left); err != nil || left != 1 {
+		t.Fatalf("left %d, %v; the live window must stay", left, err)
+	}
+}
+
+// The sweep must find ended windows through the expires_at index, not by reading the table.
+func TestPostgresSweepUsesTheExpiryIndex(t *testing.T) {
+	db := sharedDB(t)
+	if _, err := db.Exec(`INSERT INTO shared_rate_limits (key, hits, window_start, expires_at)
+		SELECT 'k-' || g, 1, now(), now() + interval '1 hour' FROM generate_series(1, 20000) g`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`ANALYZE shared_rate_limits`); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.Query(`EXPLAIN SELECT key FROM shared_rate_limits WHERE expires_at <= now() ORDER BY expires_at LIMIT 1000`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan strings.Builder
+	for rows.Next() {
+		var line string
+		_ = rows.Scan(&line)
+		plan.WriteString(line + "\n")
+	}
+	if !strings.Contains(plan.String(), "shared_rate_limits_expires_at_idx") {
+		t.Fatalf("the sweep does not use the expiry index:\n%s", plan.String())
+	}
+}
+
+// incompressible is n characters Postgres cannot shrink, so the key really is as long as it looks.
+func incompressible(n int) string {
+	var b strings.Builder
+	for i := 0; b.Len() < n; i++ {
+		sum := sha256.Sum256([]byte(strconv.Itoa(i)))
+		b.WriteString(hex.EncodeToString(sum[:]))
+	}
+	return b.String()[:n]
 }

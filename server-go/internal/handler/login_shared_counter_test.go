@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -57,8 +59,8 @@ var errCounterUnreadable = errors.New("counter unreadable")
 func (unreadableCounter) Take(context.Context, string, int, time.Duration) (ratelimit.Result, error) {
 	return ratelimit.Result{}, errCounterUnreadable
 }
-func (unreadableCounter) Refund(context.Context, string) error   { return nil }
-func (unreadableCounter) Clear(context.Context, ...string) error { return nil }
+func (unreadableCounter) Refund(context.Context, string, time.Time) error { return nil }
+func (unreadableCounter) Clear(context.Context, ...string) error          { return nil }
 
 // With the counter down a sign-in is refused, even with the right password: guesses stay bounded.
 func TestLoginFailsClosedWhenTheCounterIsDown(t *testing.T) {
@@ -67,4 +69,60 @@ func TestLoginFailsClosedWhenTheCounterIsDown(t *testing.T) {
 	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" {
 		t.Fatalf("got %d %v, want 503 with Retry-After", w.Code, w.Header())
 	}
+}
+
+// failsFor makes only the counts whose key starts with prefix unreadable.
+type failsFor struct {
+	ratelimit.Counter
+	prefix string
+}
+
+func (f failsFor) Take(ctx context.Context, key string, limit int, window time.Duration) (ratelimit.Result, error) {
+	if strings.HasPrefix(key, f.prefix) {
+		return ratelimit.Result{}, errCounterUnreadable
+	}
+	return f.Counter.Take(ctx, key, limit, window)
+}
+
+// Each of the two sign-in counters is a gate of its own: with either unreadable the right password waits.
+func TestLoginFailsClosedWhenEitherSignInCounterIsDown(t *testing.T) {
+	for _, prefix := range []string{"loginguard|", "slowdown|"} {
+		t.Run(prefix, func(t *testing.T) {
+			r, user, password := sharedCounterReplica(t, failsFor{Counter: ratelimit.NewMemory(), prefix: prefix})
+			if w := doRequest(r, "POST", routeLogin, loginBody(user, password)); w.Code != http.StatusServiceUnavailable {
+				t.Fatalf("got %d, want 503", w.Code)
+			}
+		})
+	}
+}
+
+// A sign-in refused because the account counter failed never checked a password, so it
+// must give its address attempt back: five such refusals leave the budget of five whole.
+func TestLoginGivesBackTheAddressAttemptWhenTheAccountCounterFails(t *testing.T) {
+	memory := ratelimit.NewMemory()
+	broken := &switchableFailure{Counter: memory, prefix: "slowdown|"}
+	broken.down.Store(true)
+	r, user, password := sharedCounterReplica(t, broken)
+	for i := 0; i < defaultLoginAttempts+2; i++ {
+		if w := doRequest(r, "POST", routeLogin, loginBody(user, password)); w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("refusal %d: %d", i, w.Code)
+		}
+	}
+	broken.down.Store(false)
+	if w := doRequest(r, "POST", routeLogin, loginBody(user, password)); w.Code != http.StatusOK {
+		t.Fatalf("the refusals spent the address's budget: %d", w.Code)
+	}
+}
+
+type switchableFailure struct {
+	ratelimit.Counter
+	prefix string
+	down   atomic.Bool
+}
+
+func (s *switchableFailure) Take(ctx context.Context, key string, limit int, window time.Duration) (ratelimit.Result, error) {
+	if s.down.Load() && strings.HasPrefix(key, s.prefix) {
+		return ratelimit.Result{}, errCounterUnreadable
+	}
+	return s.Counter.Take(ctx, key, limit, window)
 }

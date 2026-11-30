@@ -71,14 +71,14 @@ func TestMemoryCounterKeysAreIndependent(t *testing.T) {
 func TestMemoryCounterRefundAndClear(t *testing.T) {
 	counter := NewMemory()
 	ctx := context.Background()
-	counter.Take(ctx, "a", 1, time.Minute)
-	if err := counter.Refund(ctx, "a"); err != nil {
+	first, _ := counter.Take(ctx, "a", 1, time.Minute)
+	if err := counter.Refund(ctx, "a", first.WindowStart); err != nil {
 		t.Fatal(err)
 	}
 	if res, _ := counter.Take(ctx, "a", 1, time.Minute); !res.Allowed {
 		t.Fatal("a refunded hit is spendable again")
 	}
-	if err := counter.Refund(ctx, "never-seen"); err != nil {
+	if err := counter.Refund(ctx, "never-seen", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if err := counter.Clear(ctx, "a", "b"); err != nil {
@@ -131,8 +131,8 @@ var errDown = errors.New("db down")
 func (failingCounter) Take(context.Context, string, int, time.Duration) (Result, error) {
 	return Result{}, errDown
 }
-func (failingCounter) Refund(context.Context, string) error   { return errDown }
-func (failingCounter) Clear(context.Context, ...string) error { return errDown }
+func (failingCounter) Refund(context.Context, string, time.Time) error { return errDown }
+func (failingCounter) Clear(context.Context, ...string) error          { return errDown }
 
 func TestLimiterScopesKeysSoTwoLimitsDoNotShareABudget(t *testing.T) {
 	counter := NewMemory()
@@ -172,4 +172,168 @@ func TestLimiterRejectsAnUnusableBudget(t *testing.T) {
 			NewLimiter(NewMemory(), "s", tc.limit, tc.window)
 		}()
 	}
+}
+
+func TestMemoryCounterRefundIgnoresAHitFromAnEarlierWindow(t *testing.T) {
+	clk := newClock()
+	counter := NewMemoryWithClock(clk.Now)
+	ctx := context.Background()
+	old, _ := counter.Take(ctx, "k", 2, time.Minute)
+	clk.Advance(time.Minute)
+	counter.Take(ctx, "k", 2, time.Minute)
+	if err := counter.Refund(ctx, "k", old.WindowStart); err != nil {
+		t.Fatal(err)
+	}
+	counter.Take(ctx, "k", 2, time.Minute)
+	if res, _ := counter.Take(ctx, "k", 2, time.Minute); res.Allowed {
+		t.Fatal("a refund for the old window freed a hit in the new one")
+	}
+}
+
+func TestLimiterTakeAndRefundGiveBackExactlyOneHit(t *testing.T) {
+	limiter := NewLimiter(NewMemory(), "s", 1, time.Hour)
+	ctx := context.Background()
+	res, err := limiter.Take(ctx, "k")
+	if err != nil || !res.Allowed {
+		t.Fatalf("%+v %v", res, err)
+	}
+	if again, _ := limiter.Take(ctx, "k"); again.Allowed {
+		t.Fatal("budget of one")
+	}
+	if err := limiter.Refund(ctx, "k", res); err != nil {
+		t.Fatal(err)
+	}
+	if back, _ := limiter.Take(ctx, "k"); !back.Allowed {
+		t.Fatal("a refunded hit is spendable again")
+	}
+}
+
+// countingCounter counts how often the shared counter is reached.
+type countingCounter struct {
+	Counter
+	takes atomic.Int64
+}
+
+func (c *countingCounter) Take(ctx context.Context, key string, limit int, window time.Duration) (Result, error) {
+	c.takes.Add(1)
+	return c.Counter.Take(ctx, key, limit, window)
+}
+
+// A flood on one key reaches the shared counter about limit times per pod, not once per request.
+func TestPrefilterStopsAFloodBeforeItReachesTheSharedCounter(t *testing.T) {
+	shared := &countingCounter{Counter: NewMemory()}
+	pod := NewPrefiltered(shared)
+	ctx := context.Background()
+	allowed := 0
+	for i := 0; i < 1000; i++ {
+		res, err := pod.Take(ctx, "k", 5, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Allowed {
+			allowed++
+		}
+	}
+	if allowed != 5 || shared.takes.Load() > 6 {
+		t.Fatalf("allowed %d, shared counter reached %d times; want 5 allowed and about 5 calls", allowed, shared.takes.Load())
+	}
+}
+
+func TestPrefilterStillSharesTheBudgetWithAnotherPod(t *testing.T) {
+	shared := NewMemory()
+	podA, podB := NewPrefiltered(shared), NewPrefiltered(shared)
+	ctx := context.Background()
+	allowed := 0
+	for i := 0; i < 20; i++ {
+		pod := podA
+		if i%2 == 1 {
+			pod = podB
+		}
+		if res, _ := pod.Take(ctx, "k", 5, time.Minute); res.Allowed {
+			allowed++
+		}
+	}
+	if allowed != 5 {
+		t.Fatalf("allowed %d across two pods, want 5", allowed)
+	}
+}
+
+func TestPrefilterLearnsThatTheSharedBudgetIsSpentByAnotherPod(t *testing.T) {
+	shared := &countingCounter{Counter: NewMemory()}
+	podA, podB := NewPrefiltered(shared), NewPrefiltered(shared)
+	ctx := context.Background()
+	for i := 0; i < 5; i++ {
+		podA.Take(ctx, "k", 5, time.Minute)
+	}
+	podB.Take(ctx, "k", 5, time.Minute) // refused by the shared counter: B now knows
+	before := shared.takes.Load()
+	for i := 0; i < 100; i++ {
+		podB.Take(ctx, "k", 5, time.Minute)
+	}
+	if shared.takes.Load() != before {
+		t.Fatalf("a pod that learned the budget is spent still reached the shared counter %d times", shared.takes.Load()-before)
+	}
+}
+
+func TestPrefilterReopensWhenTheWindowEnds(t *testing.T) {
+	clk := newClock()
+	shared := NewMemoryWithClock(clk.Now)
+	pod := newPrefiltered(shared, clk.Now)
+	ctx := context.Background()
+	pod.Take(ctx, "k", 1, time.Minute)
+	if res, _ := pod.Take(ctx, "k", 1, time.Minute); res.Allowed {
+		t.Fatal("spent")
+	}
+	clk.Advance(time.Minute)
+	if res, _ := pod.Take(ctx, "k", 1, time.Minute); !res.Allowed {
+		t.Fatal("the window ended")
+	}
+}
+
+func TestPrefilterClearAndRefundReachThePodsOwnCount(t *testing.T) {
+	pod := NewPrefiltered(NewMemory())
+	ctx := context.Background()
+	first, _ := pod.Take(ctx, "k", 1, time.Hour)
+	if err := pod.Refund(ctx, "k", first.WindowStart); err != nil {
+		t.Fatal(err)
+	}
+	second, _ := pod.Take(ctx, "k", 1, time.Hour)
+	if !second.Allowed {
+		t.Fatal("a refunded hit is spendable again")
+	}
+	if err := pod.Clear(ctx, "k"); err != nil {
+		t.Fatal(err)
+	}
+	if res, _ := pod.Take(ctx, "k", 1, time.Hour); !res.Allowed {
+		t.Fatal("a cleared key starts over")
+	}
+}
+
+// A counter that cannot answer must not leave the pod believing it spent a hit.
+func TestPrefilterDoesNotCountAHitTheSharedCounterFailed(t *testing.T) {
+	flaky := &toggleCounter{Counter: NewMemory()}
+	pod := NewPrefiltered(flaky)
+	ctx := context.Background()
+	flaky.down.Store(true)
+	for i := 0; i < 10; i++ {
+		if _, err := pod.Take(ctx, "k", 2, time.Minute); err == nil {
+			t.Fatal("an unreadable counter must report")
+		}
+	}
+	flaky.down.Store(false)
+	if res, _ := pod.Take(ctx, "k", 2, time.Minute); !res.Allowed {
+		t.Fatal("failed hits must not spend the pod's local budget")
+	}
+}
+
+type toggleCounter struct {
+	Counter
+	down atomic.Bool
+}
+
+func (c *toggleCounter) Take(ctx context.Context, key string, limit int, window time.Duration) (Result, error) {
+	if c.down.Load() {
+		return Result{}, errDown
+	}
+	return c.Counter.Take(ctx, key, limit, window)
 }

@@ -67,8 +67,9 @@ func TestRateLimitSweeperRunsOnATickAndStops(t *testing.T) {
 // default to it for tests; production code must only reach it through those defaults.
 func TestNoProductionCodeCountsLimitsInProcessOutsideTheTestDefaults(t *testing.T) {
 	allowed := map[string]bool{
-		"../../internal/handler/auth.go":         true,
-		"../../internal/handler/email_tokens.go": true,
+		"../../internal/handler/auth.go":           true,
+		"../../internal/handler/email_tokens.go":   true,
+		"../../internal/handler/email_verifier.go": true,
 	}
 	for path, file := range productionFiles(t) {
 		if strings.HasPrefix(path, "../../internal/ratelimit/") || allowed[path] {
@@ -86,7 +87,7 @@ func TestMainSharesTheRateCounterWithEveryDefaultingHandler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, call := range []string{"authHandler.SetRateCounter(rateCounter)", "emailTokensHandler.SetRateCounter(rateCounter)"} {
+	for _, call := range []string{"authHandler.SetRateCounter(rateCounter)", "emailTokensHandler.SetRateCounter(rateCounter)", "emailVerifier.SetRateCounter(rateCounter)"} {
 		if !strings.Contains(string(source), call) {
 			t.Errorf("main.go no longer calls %s: that handler would count in process", call)
 		}

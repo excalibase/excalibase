@@ -380,7 +380,7 @@ func runServer(cfg config.AppConfig) {
 		defer stopRestoreSweeper()
 	}
 
-	defer startRateLimitCleanup(sqlStore, deps.rateCounter)()
+	defer startRateLimitCleanup(sqlStore, deps.rateTable)()
 	stopCredits := startCreditsSweeper(cfg, sqlStore, deps.credits)
 	defer stopCredits()
 	defer startCreditMeter(cfg, sqlStore, deps.credits)()
@@ -1220,10 +1220,10 @@ type handlerDeps struct {
 	tierHandler         *handler.TierHandler
 	pgCatalogHandler    *handler.PostgresCatalogHandler
 	capDeps             *capacityDeps
-	// rateCounter holds the shared rate-limit windows; the leader sweeps the expired ones.
-	rateCounter *ratelimit.Postgres
-	rlUnauth    func(http.Handler) http.Handler
-	rlAuthed    func(http.Handler) http.Handler
+	// rateTable holds the shared rate-limit windows; the leader sweeps the expired ones.
+	rateTable *ratelimit.Postgres
+	rlUnauth  func(http.Handler) http.Handler
+	rlAuthed  func(http.Handler) http.Handler
 	// rlTrustVerify caps the trust card's calls per account; the wait between two checks is the real limit (EXC-899).
 	rlTrustVerify func(http.Handler) http.Handler
 	rlDataPlane   func(http.Handler) http.Handler
@@ -1809,7 +1809,10 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	k8sClient, vc, localVault := a.k8sClient, a.vc, a.localVault
 	provSvc, pgStore := a.provSvc, a.pgStore
 	// Every limit that guards against abuse counts here, so replicas share one budget.
-	rateCounter := ratelimit.NewPostgres(sqlStore.DB())
+	// In front of it each pod remembers which budgets it has seen spent, so a flood on one key
+	// stops costing the database a call per request.
+	rateTable := ratelimit.NewPostgres(sqlStore.DB())
+	rateCounter := ratelimit.NewPrefiltered(rateTable)
 
 	metricsSvc := service.NewMetricsService(store, k8sClient, cfg.StoragePath)
 	metricsSvc.SetTierLimits(provSvc.TierConfig)
@@ -1903,6 +1906,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	)
 	emailTokensHandler.SetRateCounter(rateCounter)
 	emailVerifier := handler.NewEmailVerifier(sqlStore, emailSender, cfg.StudioURL, cfg.EmailProductName)
+	emailVerifier.SetRateCounter(rateCounter)
 	if !emailVerifier.Available() {
 		log.Println("WARN: no email provider — Studio sign-up is refused until one is configured")
 	}
@@ -2113,7 +2117,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 			// reflects admin edits to tier_configs without a redeploy.
 			resolveTier: provSvc.TierConfig,
 		},
-		rateCounter:            rateCounter,
+		rateTable:              rateTable,
 		rlUnauth:               sharedLimit(rateCounter, "unauth", custommw.PerIP, 30, time.Minute),
 		rlAuthed:               custommw.RateLimit(custommw.PerUser, 600, time.Minute),
 		rlDataPlane:            custommw.RateLimit(custommw.PerProjectAndUser, 120, time.Second),

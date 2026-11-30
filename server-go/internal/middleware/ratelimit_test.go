@@ -236,3 +236,18 @@ func TestKeyLimiterAllowsTheBurstPerKey(t *testing.T) {
 		t.Fatal("another key shares the budget")
 	}
 }
+
+// One host holds a whole /64, so rotating inside it must not buy a fresh budget.
+func TestPerIP_KeysAnIPv6ClientOnItsSlash64(t *testing.T) {
+	key := func(remote string) string {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.RemoteAddr = remote
+		return PerIP(r)
+	}
+	if key("[2001:db8:1:2::1]:443") != key("[2001:db8:1:2:aaaa::9]:443") {
+		t.Fatal("two addresses of one /64 got different budgets")
+	}
+	if key("[2001:db8:1:2::1]:443") == key("[2001:db8:1:3::1]:443") {
+		t.Fatal("two /64s share a budget")
+	}
+}

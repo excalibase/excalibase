@@ -24,11 +24,11 @@ func newTestGuard(limit int, window time.Duration) (*Guard, *clock) {
 
 func attempt(t *testing.T, g *Guard, identity string) bool {
 	t.Helper()
-	ok, err := g.Attempt(bg, identity)
+	res, err := g.Attempt(bg, identity)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return ok
+	return res.Allowed
 }
 
 func TestAttemptsBeyondTheLimitAreRefused(t *testing.T) {
@@ -89,7 +89,7 @@ func TestConcurrentAttemptsNeverExceedTheLimit(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if ok, _ := g.Attempt(bg, "alice@example.test"); ok {
+			if res, _ := g.Attempt(bg, "alice@example.test"); res.Allowed {
 				allowed.Add(1)
 			}
 		}()
@@ -121,10 +121,11 @@ func TestNewRefusesAnEmptyBudgetOrNoCounter(t *testing.T) {
 func TestRefundGivesBackAnAttemptThatWasNeverChecked(t *testing.T) {
 	g, _ := newTestGuard(2, time.Hour)
 	for i := 0; i < 5; i++ {
-		if !attempt(t, g, "alice") {
+		taken, _ := g.Attempt(bg, "alice")
+		if !taken.Allowed {
 			t.Fatalf("attempt %d refused", i)
 		}
-		if err := g.Refund(bg, "alice"); err != nil {
+		if err := g.Refund(bg, "alice", taken); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -140,8 +141,8 @@ func TestRefundGivesBackAnAttemptThatWasNeverChecked(t *testing.T) {
 
 func TestRefundNeverGoesBelowZeroOrCreatesAnEntry(t *testing.T) {
 	g, _ := newTestGuard(1, time.Hour)
-	g.Refund(bg, "nobody")
-	g.Refund(bg, "nobody")
+	g.Refund(bg, "nobody", ratelimit.Result{WindowStart: time.Now()})
+	g.Refund(bg, "nobody", ratelimit.Result{WindowStart: time.Now()})
 	if !attempt(t, g, "nobody") || attempt(t, g, "nobody") {
 		t.Fatal("an unmatched refund changed the budget")
 	}
@@ -155,20 +156,20 @@ func (brokenCounter) Take(context.Context, string, int, time.Duration) (ratelimi
 	// A result that looks allowed beside an error: the error must win.
 	return ratelimit.Result{Allowed: true, Hits: 1}, errCounterDown
 }
-func (brokenCounter) Refund(context.Context, string) error   { return errCounterDown }
-func (brokenCounter) Clear(context.Context, ...string) error { return errCounterDown }
+func (brokenCounter) Refund(context.Context, string, time.Time) error { return errCounterDown }
+func (brokenCounter) Clear(context.Context, ...string) error          { return errCounterDown }
 
 // A guard that cannot count must not let guesses through.
 func TestAGuardThatCannotCountRefuses(t *testing.T) {
 	g := New(brokenCounter{}, 5, time.Minute)
-	ok, err := g.Attempt(bg, "alice")
-	if ok || !errors.Is(err, errCounterDown) {
-		t.Fatalf("attempt = %v, %v; want refused with the counter's error", ok, err)
+	res, err := g.Attempt(bg, "alice")
+	if res.Allowed || !errors.Is(err, errCounterDown) {
+		t.Fatalf("attempt = %v, %v; want refused with the counter's error", res.Allowed, err)
 	}
 	if err := g.Succeeded(bg, "alice"); !errors.Is(err, errCounterDown) {
 		t.Fatalf("succeeded err = %v", err)
 	}
-	if err := g.Refund(bg, "alice"); !errors.Is(err, errCounterDown) {
+	if err := g.Refund(bg, "alice", ratelimit.Result{}); !errors.Is(err, errCounterDown) {
 		t.Fatalf("refund err = %v", err)
 	}
 }
