@@ -120,9 +120,19 @@ func (s *Store) MaintenanceSkip(ctx context.Context, projectID string) (*domain.
 	return &skip, nil
 }
 
-// BackfillMaintenanceDefault moves, once, the databases that never configured
-// maintenance and read as opted out to taking part. A database whose owner set a
-// window keeps its choice. The marker row makes every later call a no-op.
+// RecordMaintenanceChoice keeps that the owner named their own choice.
+func (s *Store) RecordMaintenanceChoice(ctx context.Context, projectID string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO maintenance_choices (project_id, chosen_at) VALUES ($1, $2)
+		ON CONFLICT (project_id) DO UPDATE SET chosen_at = EXCLUDED.chosen_at`, projectID, at.UTC())
+	if err != nil {
+		return fmt.Errorf("record maintenance choice: %w", err)
+	}
+	return nil
+}
+
+// BackfillMaintenanceDefault moves, once, the databases that read as opted out
+// and whose owner never recorded a choice to taking part. The marker row makes
+// every later call a no-op.
 func (s *Store) BackfillMaintenanceDefault(ctx context.Context) (int64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -137,7 +147,8 @@ func (s *Store) BackfillMaintenanceDefault(ctx context.Context) (int64, error) {
 		return 0, nil
 	}
 	moved, err := tx.ExecContext(ctx, `UPDATE database_instances SET auto_minor_version_upgrade = TRUE
-		WHERE auto_minor_version_upgrade IS NOT TRUE AND COALESCE(maintenance_window, '') = ''`)
+		WHERE auto_minor_version_upgrade IS NOT TRUE
+		AND NOT EXISTS (SELECT 1 FROM maintenance_choices c WHERE c.project_id = database_instances.project_id)`)
 	if err != nil {
 		return 0, fmt.Errorf("backfill maintenance default: %w", err)
 	}

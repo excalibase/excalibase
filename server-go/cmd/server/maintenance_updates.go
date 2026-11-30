@@ -75,3 +75,14 @@ func runMaintenanceBackfill(ctx context.Context, updates storage.MaintenanceUpda
 	}
 	return moved
 }
+
+// wireMaintenanceChoices makes the maintenance-window PUT record an owner's own choice
+// whether or not the flag is on: the default-on backfill, run when the flag is first
+// switched on, must find every choice made before it.
+func wireMaintenanceChoices(provSvc *service.ProvisioningService, store any) bool {
+	recorder, ok := store.(service.MaintenanceChoiceRecorder)
+	if ok {
+		provSvc.SetMaintenanceChoices(recorder)
+	}
+	return ok
+}

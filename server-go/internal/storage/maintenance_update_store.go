@@ -35,8 +35,11 @@ type MaintenanceUpdateStore interface {
 	ClearMaintenanceSkip(ctx context.Context, projectID string) error
 	// MaintenanceSkip is the project's last skip reason, or nil.
 	MaintenanceSkip(ctx context.Context, projectID string) (*domain.MaintenanceSkip, error)
+	// RecordMaintenanceChoice keeps that the project's owner named their own choice
+	// of taking part, which BackfillMaintenanceDefault never overrides.
+	RecordMaintenanceChoice(ctx context.Context, projectID string, at time.Time) error
 	// BackfillMaintenanceDefault runs once per install: it moves the databases that
-	// never configured maintenance and read as opted out (created by a release that
-	// wrote FALSE) to taking part, and reports how many. Later calls change nothing.
+	// read as opted out and whose owner never recorded a choice (an older release
+	// wrote FALSE for them) to taking part, and reports how many. Later calls change nothing.
 	BackfillMaintenanceDefault(ctx context.Context) (int64, error)
 }

@@ -377,7 +377,15 @@ func (s *ProvisioningService) SetMaintenanceWindow(ctx context.Context, projectI
 	if cfg.AutoUpgrade != nil {
 		inst.AutoMinorVersionUpgrade = cfg.AutoUpgrade
 	}
-	return s.store.UpdateIfStatus(inst, inst.Status)
+	if err := s.store.UpdateIfStatus(inst, inst.Status); err != nil {
+		return err
+	}
+	if cfg.AutoUpgrade != nil && s.maintenanceChoices != nil {
+		if err := s.maintenanceChoices.RecordMaintenanceChoice(ctx, projectID, time.Now().UTC()); err != nil {
+			return fmt.Errorf("record maintenance choice: %w", err)
+		}
+	}
+	return nil
 }
 
 // GetMaintenanceWindow returns the maintenance window config.

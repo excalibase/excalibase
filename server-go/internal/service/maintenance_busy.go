@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
@@ -35,4 +36,15 @@ type MaintenanceSkipReader interface {
 // SetMaintenanceSkips wires what GetMaintenanceWindow shows of a skipped database.
 func (s *ProvisioningService) SetMaintenanceSkips(reader MaintenanceSkipReader) {
 	s.maintenanceSkips = reader
+}
+
+// MaintenanceChoiceRecorder keeps that an owner named their own choice of
+// taking part in the weekly updates, so a backfill never overrides it.
+type MaintenanceChoiceRecorder interface {
+	RecordMaintenanceChoice(ctx context.Context, projectID string, at time.Time) error
+}
+
+// SetMaintenanceChoices wires where SetMaintenanceWindow records an owner's choice.
+func (s *ProvisioningService) SetMaintenanceChoices(recorder MaintenanceChoiceRecorder) {
+	s.maintenanceChoices = recorder
 }

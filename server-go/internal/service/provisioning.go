@@ -33,6 +33,8 @@ const warnPersistFmt = "WARN: failed to persist instance state: %v"
 type ProvisioningService struct {
 	// maintenanceSkips says why the weekly updates last left a database alone; nil shows nothing (EXC-751).
 	maintenanceSkips MaintenanceSkipReader
+	// maintenanceChoices records that an owner chose whether to take part; nil records nothing (EXC-751).
+	maintenanceChoices MaintenanceChoiceRecorder
 	// projectCap is the plan budget's project count per plan (EXC-901); nil leaves the tier row's.
 	projectCap ProjectCap
 	// reserver admits and records a database resize before the cluster changes (EXC-901); nil skips it.

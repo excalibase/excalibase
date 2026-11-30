@@ -17,9 +17,10 @@ import (
 var sundayInWindow = time.Date(2026, 11, 29, 2, 30, 0, 0, time.UTC)
 
 type fakeMaintenanceStore struct {
-	mu    sync.Mutex
-	runs  []domain.MaintenanceUpdate
-	skips map[string]domain.MaintenanceSkip
+	mu      sync.Mutex
+	runs    []domain.MaintenanceUpdate
+	skips   map[string]domain.MaintenanceSkip
+	choices []string
 }
 
 func (f *fakeMaintenanceStore) RecordMaintenanceSkip(_ context.Context, projectID, reason string, at time.Time) error {
@@ -46,6 +47,13 @@ func (f *fakeMaintenanceStore) MaintenanceSkip(_ context.Context, projectID stri
 		return &skip, nil
 	}
 	return nil, nil
+}
+
+func (f *fakeMaintenanceStore) RecordMaintenanceChoice(_ context.Context, projectID string, _ time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.choices = append(f.choices, projectID)
+	return nil
 }
 
 func (f *fakeMaintenanceStore) BackfillMaintenanceDefault(context.Context) (int64, error) {

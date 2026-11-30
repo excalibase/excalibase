@@ -125,43 +125,49 @@ func TestMaintenanceUpdates_SkipReasonIsKeptReplacedAndCleared(t *testing.T) {
 	}
 }
 
-func TestMaintenanceUpdates_DefaultBackfillMovesOnlyDatabasesThatNeverChoseAndOnlyOnce(t *testing.T) {
+func TestMaintenanceUpdates_DefaultBackfillNeverOverridesAnOwnersChoice(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
 	// Earlier tests share the database and may have run the one-shot already: reset its marker.
 	if _, err := store.db.ExecContext(ctx, `DELETE FROM maintenance_default_backfill`); err != nil {
 		t.Fatalf("reset marker: %v", err)
 	}
-	for _, id := range []string{"mt-bf-never", "mt-bf-window"} {
+	for _, id := range []string{"mt-bf-oldpod", "mt-bf-oldpod-window", "mt-bf-chose"} {
 		seedUpgradeProject(t, store, id, "17")
 		off := false
 		inst, _ := store.FindByProjectID(id)
 		inst.AutoMinorVersionUpgrade = &off
-		if id == "mt-bf-window" {
+		if id == "mt-bf-oldpod-window" {
 			inst.MaintenanceWindow = "monday 04:00"
 		}
 		if err := store.Update(inst); err != nil {
 			t.Fatalf("update %s: %v", id, err)
 		}
 	}
+	if err := store.RecordMaintenanceChoice(ctx, "mt-bf-chose", time.Now()); err != nil {
+		t.Fatalf("record choice: %v", err)
+	}
 	if _, err := store.BackfillMaintenanceDefault(ctx); err != nil {
 		t.Fatalf("backfill: %v", err)
 	}
-	never, _ := store.FindByProjectID("mt-bf-never")
-	window, _ := store.FindByProjectID("mt-bf-window")
-	if !domain.TakesPartInMaintenance(never) || never.AutoMinorVersionUpgrade == nil || !*never.AutoMinorVersionUpgrade {
-		t.Errorf("a database that never chose stayed out: %v", never.AutoMinorVersionUpgrade)
+	for _, id := range []string{"mt-bf-oldpod", "mt-bf-oldpod-window"} {
+		inst, _ := store.FindByProjectID(id)
+		if inst.AutoMinorVersionUpgrade == nil || !*inst.AutoMinorVersionUpgrade {
+			t.Errorf("%s: an old pod's false with no recorded choice stayed out", id)
+		}
 	}
-	if domain.TakesPartInMaintenance(window) {
-		t.Errorf("an owner's opt-out with a window of their own was overwritten")
+	chose, _ := store.FindByProjectID("mt-bf-chose")
+	if domain.TakesPartInMaintenance(chose) {
+		t.Errorf("an owner's recorded opt-out was switched back on")
 	}
 	again := false
-	never.AutoMinorVersionUpgrade = &again
-	_ = store.Update(never)
+	oldpod, _ := store.FindByProjectID("mt-bf-oldpod")
+	oldpod.AutoMinorVersionUpgrade = &again
+	_ = store.Update(oldpod)
 	if moved, err := store.BackfillMaintenanceDefault(ctx); err != nil || moved != 0 {
 		t.Fatalf("second run moved %d, err %v", moved, err)
 	}
-	if left, _ := store.FindByProjectID("mt-bf-never"); domain.TakesPartInMaintenance(left) {
-		t.Errorf("the second run undid an opt-out")
+	if left, _ := store.FindByProjectID("mt-bf-oldpod"); domain.TakesPartInMaintenance(left) {
+		t.Errorf("the second run changed a row")
 	}
 }

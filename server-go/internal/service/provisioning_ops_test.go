@@ -136,6 +136,25 @@ func TestGetMaintenanceWindowShowsWhyUpdatesSkippedTheDatabase(t *testing.T) {
 	}
 }
 
+func TestMaintenanceWindowRecordsOnlyAChoiceTheOwnerNamed(t *testing.T) {
+	svc, _, _ := setupOpsTest(t)
+	store := &fakeMaintenanceStore{}
+	svc.SetMaintenanceChoices(store)
+	ctx := context.Background()
+	if err := svc.SetMaintenanceWindow(ctx, testOpsDB, domain.MaintenanceWindowConfig{Window: "monday 04:00", DurationMinutes: 30}); err != nil {
+		t.Fatalf("window only: %v", err)
+	}
+	if len(store.choices) != 0 {
+		t.Fatalf("a window change with no choice recorded one: %v", store.choices)
+	}
+	if err := svc.SetMaintenanceWindow(ctx, testOpsDB, domain.MaintenanceWindowConfig{Window: "monday 04:00", DurationMinutes: 30, AutoUpgrade: boolRef(false)}); err != nil {
+		t.Fatalf("opt out: %v", err)
+	}
+	if len(store.choices) != 1 || store.choices[0] != testOpsDB {
+		t.Fatalf("the owner's opt-out was not recorded as a choice: %v", store.choices)
+	}
+}
+
 func TestGetMaintenanceWindowNotFound(t *testing.T) {
 	svc, _, _ := setupOpsTest(t)
 	_, err := svc.GetMaintenanceWindow("nonexistent")

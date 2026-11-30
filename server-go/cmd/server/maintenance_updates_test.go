@@ -7,6 +7,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -50,5 +51,15 @@ func TestMaintenanceUpdates_FlagOnRunsTheDefaultBackfillOnce(t *testing.T) {
 	failing := &backfillStore{err: errors.New("db down")}
 	if got := runMaintenanceBackfill(context.Background(), failing); got != 0 || failing.calls != 1 {
 		t.Fatalf("a failed backfill moved %d with %d calls", got, failing.calls)
+	}
+}
+
+func TestMaintenanceUpdates_ChoicesAreRecordedWhateverTheFlag(t *testing.T) {
+	svc := service.NewProvisioningService(nil, nil, nil)
+	if !wireMaintenanceChoices(svc, &backfillStore{}) {
+		t.Fatal("a store that can record a choice was not wired")
+	}
+	if wireMaintenanceChoices(svc, struct{}{}) {
+		t.Fatal("wired a store that cannot record a choice")
 	}
 }

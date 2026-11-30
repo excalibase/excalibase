@@ -29,6 +29,13 @@ CREATE TABLE IF NOT EXISTS maintenance_skips (
     skipped_at TIMESTAMPTZ NOT NULL
 );
 
+-- That an owner named their own choice of taking part, through the maintenance-window PUT.
+-- Only rows without one are moved by the backfill; an older release does not write it.
+CREATE TABLE IF NOT EXISTS maintenance_choices (
+    project_id TEXT        PRIMARY KEY REFERENCES database_instances(project_id) ON DELETE CASCADE,
+    chosen_at  TIMESTAMPTZ NOT NULL
+);
+
 -- One row once the default-on backfill has run for the install (see BackfillMaintenanceDefault).
 CREATE TABLE IF NOT EXISTS maintenance_default_backfill (
     id      INT         PRIMARY KEY CHECK (id = 1),

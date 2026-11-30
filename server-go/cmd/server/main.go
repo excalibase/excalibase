@@ -1494,6 +1494,7 @@ func buildProvisioningService(a provisioningServiceArgs) (*service.ProvisioningS
 	var lifecycleClaimer service.ProjectOperationClaimer
 	provSvc := service.NewProvisioningService(store, factory, k8sClient)
 	provSvc.SetOrgGuard(newOrgGuard(store, sqlStore))
+	wireMaintenanceChoices(provSvc, sqlStore)
 	provSvc.SetVault(vc)
 	// A rotated password is only good if the database accepts it, and the
 	// database is the only thing that can say so.
