@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
@@ -17,12 +18,24 @@ type PlanLimits struct {
 	DenyWebSocket bool
 }
 
+// EgressCap is a plan's monthly outbound allowance. Past MonthlyBytes a project's apps are throttled to
+// ThrottleBitsPerSecond until the next calendar month (UTC). MonthlyBytes 0 is no cap.
+type EgressCap struct {
+	MonthlyBytes          int64
+	ThrottleBitsPerSecond int64
+}
+
 // FreeLimitsConfig is the plan table behind FEATURE_FREELIMITS. Nothing in it
 // is decided in code beyond the defaults, and a mistyped value stops the boot.
 // ENTERPRISE has no limits.
 type FreeLimitsConfig struct {
 	Free     PlanLimits
 	Standard PlanLimits
+
+	// FreeCap and StandardCap are the monthly egress allowances (EXC-844); ENTERPRISE has none.
+	FreeCap, StandardCap EgressCap
+	// CapCheckEvery is how often the leader adds up each project's month of egress.
+	CapCheckEvery time.Duration
 
 	err error
 }
@@ -43,18 +56,31 @@ func (c FreeLimitsConfig) For(tier domain.TierType) PlanLimits {
 	}
 }
 
+// CapFor answers the monthly egress cap of a plan; an unknown plan gets the Free cap.
+func (c FreeLimitsConfig) CapFor(tier domain.TierType) EgressCap {
+	switch tier {
+	case domain.Standard:
+		return c.StandardCap
+	case domain.Enterprise:
+		return EgressCap{}
+	default:
+		return c.FreeCap
+	}
+}
+
+const (
+	// defaultFreeMonthlyEgressBytes is 20 GB, the Free allowance of the pricing plan.
+	defaultFreeMonthlyEgressBytes = 20_000_000_000
+	// defaultOverCapEgressBPS is about 64 kbit/s: a site still answers, a relay is useless.
+	defaultOverCapEgressBPS = 64_000
+	defaultCapCheckSeconds  = 300
+)
+
 func loadFreeLimits() FreeLimitsConfig {
 	var errs []string
 	plan := func(prefix string, d PlanLimits) PlanLimits {
 		limits := d
-		if raw := strings.TrimSpace(os.Getenv(prefix + "_EGRESS_BPS")); raw != "" {
-			n, err := strconv.ParseInt(raw, 10, 64)
-			if err != nil || n < 0 {
-				errs = append(errs, fmt.Sprintf("%s_EGRESS_BPS=%q is not a whole number of at least 0", prefix, raw))
-			} else {
-				limits.EgressBitsPerSecond = n
-			}
-		}
+		limits.EgressBitsPerSecond = envNonNegative(prefix+"_EGRESS_BPS", d.EgressBitsPerSecond, &errs)
 		if raw := strings.TrimSpace(os.Getenv(prefix + "_DENY_WEBSOCKET")); raw != "" {
 			deny, err := strconv.ParseBool(raw)
 			if err != nil {
@@ -65,14 +91,49 @@ func loadFreeLimits() FreeLimitsConfig {
 		}
 		return limits
 	}
+	capOf := func(prefix string, d EgressCap) EgressCap {
+		out := d
+		out.MonthlyBytes = envNonNegative(prefix+"_MONTHLY_EGRESS_BYTES", d.MonthlyBytes, &errs)
+		out.ThrottleBitsPerSecond = envNonNegative(prefix+"_OVER_CAP_EGRESS_BPS", d.ThrottleBitsPerSecond, &errs)
+		return out
+	}
 	cfg := FreeLimitsConfig{
-		Free:     plan("FREELIMITS_FREE", PlanLimits{EgressBitsPerSecond: defaultFreeEgressBPS}),
-		Standard: plan("FREELIMITS_STANDARD", PlanLimits{}),
+		FreeCap:       capOf("FREELIMITS_FREE", EgressCap{MonthlyBytes: defaultFreeMonthlyEgressBytes, ThrottleBitsPerSecond: defaultOverCapEgressBPS}),
+		StandardCap:   capOf("FREELIMITS_STANDARD", EgressCap{}),
+		CapCheckEvery: capCheckEvery(&errs),
+		Free:          plan("FREELIMITS_FREE", PlanLimits{EgressBitsPerSecond: defaultFreeEgressBPS}),
+		Standard:      plan("FREELIMITS_STANDARD", PlanLimits{}),
 	}
 	if len(errs) > 0 {
 		cfg.err = fmt.Errorf("free limits settings: %s", strings.Join(errs, "; "))
 	}
 	return cfg
+}
+
+// envNonNegative reads a whole number of at least 0; a bad value is recorded and the default kept.
+func envNonNegative(key string, fallback int64, errs *[]string) int64 {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n < 0 {
+		*errs = append(*errs, fmt.Sprintf("%s=%q is not a whole number of at least 0", key, raw))
+		return fallback
+	}
+	return n
+}
+
+func capCheckEvery(errs *[]string) time.Duration {
+	const key = "FREELIMITS_CAP_CHECK_SECONDS"
+	seconds := envNonNegative(key, defaultCapCheckSeconds, errs)
+	if seconds == 0 {
+		if os.Getenv(key) != "" {
+			*errs = append(*errs, key+" must be at least 1")
+		}
+		seconds = defaultCapCheckSeconds
+	}
+	return time.Duration(seconds) * time.Second
 }
 
 func (c AppConfig) validateFreeLimits() error { return c.FreeLimits.err }

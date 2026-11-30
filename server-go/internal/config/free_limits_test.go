@@ -1,7 +1,9 @@
 package config
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
@@ -12,7 +14,10 @@ func clearFreeLimitsEnv(t *testing.T) {
 	for _, plan := range []string{"FREE", "STANDARD"} {
 		t.Setenv("FREELIMITS_"+plan+"_EGRESS_BPS", "")
 		t.Setenv("FREELIMITS_"+plan+"_DENY_WEBSOCKET", "")
+		t.Setenv("FREELIMITS_"+plan+"_MONTHLY_EGRESS_BYTES", "")
+		t.Setenv("FREELIMITS_"+plan+"_OVER_CAP_EGRESS_BPS", "")
 	}
+	t.Setenv("FREELIMITS_CAP_CHECK_SECONDS", "")
 }
 
 func TestFreeLimitsDefaults(t *testing.T) {
@@ -84,5 +89,69 @@ func TestForPlanFailsClosedToTheFreeLimits(t *testing.T) {
 		if got := cfg.For(tc.tier); got != tc.want {
 			t.Errorf("%q: %+v, want %+v", tc.tier, got, tc.want)
 		}
+	}
+}
+
+func TestMonthlyEgressCapDefaults(t *testing.T) {
+	clearFreeLimitsEnv(t)
+	got := Load().FreeLimits
+	if got.FreeCap != (EgressCap{MonthlyBytes: 20_000_000_000, ThrottleBitsPerSecond: 64_000}) {
+		t.Errorf("free cap %+v: 20 GB a month, then about 64 kbit/s", got.FreeCap)
+	}
+	if got.StandardCap != (EgressCap{}) {
+		t.Errorf("standard cap %+v: a paid plan has no monthly cap", got.StandardCap)
+	}
+	if got.CapCheckEvery != 5*time.Minute {
+		t.Errorf("check every %v", got.CapCheckEvery)
+	}
+}
+
+func TestMonthlyEgressCapComesFromTheEnvironment(t *testing.T) {
+	clearFreeLimitsEnv(t)
+	t.Setenv("FREELIMITS_FREE_MONTHLY_EGRESS_BYTES", "5000000000")
+	t.Setenv("FREELIMITS_FREE_OVER_CAP_EGRESS_BPS", "8000")
+	t.Setenv("FREELIMITS_STANDARD_MONTHLY_EGRESS_BYTES", "900000000000")
+	t.Setenv("FREELIMITS_STANDARD_OVER_CAP_EGRESS_BPS", "1000000")
+	t.Setenv("FREELIMITS_CAP_CHECK_SECONDS", "60")
+	got := Load().FreeLimits
+	if got.FreeCap != (EgressCap{MonthlyBytes: 5_000_000_000, ThrottleBitsPerSecond: 8_000}) {
+		t.Errorf("free cap %+v", got.FreeCap)
+	}
+	if got.StandardCap != (EgressCap{MonthlyBytes: 900_000_000_000, ThrottleBitsPerSecond: 1_000_000}) {
+		t.Errorf("standard cap %+v", got.StandardCap)
+	}
+	if got.CapCheckEvery != time.Minute {
+		t.Errorf("check every %v", got.CapCheckEvery)
+	}
+}
+
+func TestCapForAPlan(t *testing.T) {
+	cfg := FreeLimitsConfig{FreeCap: EgressCap{MonthlyBytes: 1}, StandardCap: EgressCap{MonthlyBytes: 2}}
+	if cfg.CapFor(domain.Free).MonthlyBytes != 1 || cfg.CapFor(domain.Standard).MonthlyBytes != 2 {
+		t.Error("free and standard read their own cap")
+	}
+	if cfg.CapFor(domain.Enterprise) != (EgressCap{}) {
+		t.Error("enterprise has no cap")
+	}
+	if cfg.CapFor("MYSTERY").MonthlyBytes != 1 {
+		t.Error("an unknown plan gets the Free cap, never none")
+	}
+}
+
+func TestAMistypedMonthlyCapStopsTheBoot(t *testing.T) {
+	for key, bad := range map[string]string{
+		"FREELIMITS_FREE_MONTHLY_EGRESS_BYTES":     "lots",
+		"FREELIMITS_STANDARD_OVER_CAP_EGRESS_BPS":  "-5",
+		"FREELIMITS_CAP_CHECK_SECONDS":             "0",
+		"FREELIMITS_FREE_OVER_CAP_EGRESS_BPS":      "slow",
+		"FREELIMITS_STANDARD_MONTHLY_EGRESS_BYTES": "-1",
+	} {
+		t.Run(key, func(t *testing.T) {
+			clearFreeLimitsEnv(t)
+			t.Setenv(key, bad)
+			if err := Load().Validate(); err == nil || !strings.Contains(err.Error(), key) {
+				t.Errorf("a bad %s must stop the boot and name the key, got %v", key, err)
+			}
+		})
 	}
 }

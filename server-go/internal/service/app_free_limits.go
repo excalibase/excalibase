@@ -181,7 +181,7 @@ func (s *AppDeployService) enforceFreeLimits(ctx context.Context, app *apphost.A
 		log.Printf("app plan limits: %s/%s: read the plan: %v", app.ProjectID, app.ID, err)
 		return false
 	}
-	want := s.limits.ForTier(ctx, tier)
+	want := s.limits.ForProjectTier(ctx, app.ProjectID, tier)
 	live, known, err := s.runtime.AppliedLimits(ctx, namespace, app)
 	if err != nil {
 		log.Printf("app plan limits: %s/%s: read what it runs under: %v", app.ProjectID, app.ID, err)
