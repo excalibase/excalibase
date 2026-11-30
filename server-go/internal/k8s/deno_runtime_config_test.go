@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -78,4 +79,99 @@ func TestEnsureDenoRuntime_UpToDateRuntimeIsANoop(t *testing.T) {
 	if countActions(c, "update", "deployments") != 0 || countActions(c, "update", "networkpolicies") != 0 {
 		t.Fatal("an up-to-date runtime must not be touched")
 	}
+}
+
+// The runtime sizes its pool of per-request workers from the memory limit it
+// runs under, which it cannot read from inside (Deno refuses /sys and /proc).
+// The pod hands it the container's own limit through the downward API, so the
+// value cannot drift from the real limit (EXC-336).
+func memoryLimitEnv(t *testing.T, dep *appsv1.Deployment) corev1.EnvVar {
+	t.Helper()
+	for _, env := range dep.Spec.Template.Spec.Containers[0].Env {
+		if env.Name == "EXCALIBASE_MEMORY_LIMIT_BYTES" {
+			return env
+		}
+	}
+	t.Fatal("EXCALIBASE_MEMORY_LIMIT_BYTES not set")
+	return corev1.EnvVar{}
+}
+
+func assertMemoryLimitFromContainer(t *testing.T, dep *appsv1.Deployment) {
+	t.Helper()
+	env := memoryLimitEnv(t, dep)
+	ref := (*corev1.ResourceFieldSelector)(nil)
+	if env.ValueFrom != nil {
+		ref = env.ValueFrom.ResourceFieldRef
+	}
+	if env.Value != "" || ref == nil || ref.Resource != "limits.memory" || ref.ContainerName != dep.Spec.Template.Spec.Containers[0].Name {
+		t.Fatalf("memory limit env = %+v, want a downward-API reference to the container's limits.memory", env)
+	}
+}
+
+func TestEnsureDenoRuntime_RuntimeKnowsItsMemoryLimitFromThePod(t *testing.T) {
+	c := newFakeClient()
+	if err := c.EnsureDenoRuntime(context.Background(), egressNS, DenoRuntimeSpec{Image: egressImage, RuntimeSecret: "s", Tier: "FREE"}); err != nil {
+		t.Fatal(err)
+	}
+	assertMemoryLimitFromContainer(t, denoDeployment(t, c))
+}
+
+// A tier change rewrites the runtime's environment; the memory limit must still
+// be the container's own, not a number fixed for the old or the new tier.
+func TestEnsureDenoRuntime_TierChangeKeepsTheMemoryLimitReference(t *testing.T) {
+	c := newFakeClient()
+	ctx := context.Background()
+	if err := c.EnsureDenoRuntime(ctx, egressNS, DenoRuntimeSpec{Image: egressImage, RuntimeSecret: "s", Tier: "FREE"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.EnsureDenoRuntime(ctx, egressNS, DenoRuntimeSpec{Image: egressImage, RuntimeSecret: "s", Tier: "ENTERPRISE", ProvisioningURL: runtimeProvisioningURL}); err != nil {
+		t.Fatal(err)
+	}
+	assertMemoryLimitFromContainer(t, denoDeployment(t, c))
+}
+
+// A runtime made by the previous release carried a literal number; it moves to the reference.
+func TestEnsureDenoRuntime_LiteralMemoryLimitMovesToTheReference(t *testing.T) {
+	c := newFakeClient()
+	ctx := context.Background()
+	old := buildDenoDeployment(egressNS, DenoRuntimeSpec{Image: egressImage, RuntimeSecret: "s", Tier: "FREE"})
+	setEnv(old, []corev1.EnvVar{{Name: "EXCALIBASE_MEMORY_LIMIT_BYTES", Value: "134217728"}})
+	if _, err := c.clientset.AppsV1().Deployments(egressNS).Create(ctx, old, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.EnsureDenoRuntime(ctx, egressNS, DenoRuntimeSpec{Image: egressImage, RuntimeSecret: "s", Tier: "FREE"}); err != nil {
+		t.Fatal(err)
+	}
+	assertMemoryLimitFromContainer(t, denoDeployment(t, c))
+}
+
+// The Cache API stores its data under TMPDIR. Deleting the global is no
+// boundary (a nested worker has fresh globals), so the runtime has no writable
+// TMPDIR and the cache cannot open at all.
+func TestEnsureDenoRuntime_RuntimeHasNoWritableTmpDir(t *testing.T) {
+	c := newFakeClient()
+	if err := c.EnsureDenoRuntime(context.Background(), egressNS, DenoRuntimeSpec{Image: egressImage, RuntimeSecret: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := containerEnv(denoDeployment(t, c))["TMPDIR"]; got != "/nonexistent" {
+		t.Fatalf("TMPDIR = %q, want /nonexistent", got)
+	}
+}
+
+// A runtime whose memory-limit reference points at the wrong resource is put right:
+// the comparison covers where the value comes from, not only a literal value.
+func TestEnsureDenoRuntime_WrongMemoryLimitReferenceIsCorrected(t *testing.T) {
+	c := newFakeClient()
+	ctx := context.Background()
+	old := buildDenoDeployment(egressNS, DenoRuntimeSpec{Image: egressImage, RuntimeSecret: "s", Tier: "FREE"})
+	setEnv(old, []corev1.EnvVar{{Name: "EXCALIBASE_MEMORY_LIMIT_BYTES", ValueFrom: &corev1.EnvVarSource{ResourceFieldRef: &corev1.ResourceFieldSelector{
+		ContainerName: "deno-runtime", Resource: "requests.memory",
+	}}}})
+	if _, err := c.clientset.AppsV1().Deployments(egressNS).Create(ctx, old, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.EnsureDenoRuntime(ctx, egressNS, DenoRuntimeSpec{Image: egressImage, RuntimeSecret: "s", Tier: "FREE"}); err != nil {
+		t.Fatal(err)
+	}
+	assertMemoryLimitFromContainer(t, denoDeployment(t, c))
 }

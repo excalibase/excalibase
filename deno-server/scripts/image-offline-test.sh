@@ -9,10 +9,14 @@ IMAGE=${IMAGE:-excalibase/deno-runtime:offline-test}
 NAME=deno-offline-test-$$
 docker build -q --build-arg "HUB_MIRROR=${IMAGE_MIRROR:+${IMAGE_MIRROR%/}/}" -t "$IMAGE" "$DIR" > /dev/null
 trap 'docker rm -f "$NAME" > /dev/null 2>&1 || true' EXIT
-docker run -d --name "$NAME" --network none -e RUNTIME_SECRET=offline -e EXCALIBASE_FUNCTIONS_V2=1 \
+docker run -d --name "$NAME" --network none -e RUNTIME_SECRET=offline -e EXCALIBASE_FUNCTIONS_V2=1 -e EXCALIBASE_MEMORY_LIMIT_BYTES=268435456 \
   -v "$DIR/test/image/offline-functions.ts:/tmp/offline-functions.ts:ro" "$IMAGE" > /dev/null
 for _ in $(seq 1 30); do
   docker exec "$NAME" deno eval 'await fetch("http://localhost:8000/health")' > /dev/null 2>&1 && break
   sleep 1
 done
 docker exec -e RUNTIME_SECRET=offline "$NAME" deno run -A /tmp/offline-functions.ts
+# EXC-336: the Cache API must be closed in this image, whatever Deno version it
+# ships. A nested worker's caches.open().put() has to fail.
+docker cp "$DIR/test/image/cache-closed.ts" "$NAME:/tmp/cache-closed.ts"
+docker exec "$NAME" deno run -A --unstable-worker-options /tmp/cache-closed.ts

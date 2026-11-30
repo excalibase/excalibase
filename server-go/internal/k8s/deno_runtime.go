@@ -34,6 +34,9 @@ const (
 	// functionsV2EnvName turns on query/mutation/action functions, the shape
 	// ctx.storage and the SDK's uploadFile are written against.
 	functionsV2EnvName = "EXCALIBASE_FUNCTIONS_V2"
+	// memoryLimitEnvName tells the runtime the memory limit it runs under, so it
+	// can size its pool of per-request workers (EXC-336).
+	memoryLimitEnvName = "EXCALIBASE_MEMORY_LIMIT_BYTES"
 	// provisioningAPIPort is provisioning's in-cluster API, the runtime's callback target.
 	provisioningAPIPort = 24005
 )
@@ -161,7 +164,18 @@ func workerAllowedHosts(spec DenoRuntimeSpec) string {
 // allowlist. An install that does not name provisioning's address leaves it
 // out, and ctx.storage then says so instead of calling a guessed host.
 func runtimeSettingsEnv(spec DenoRuntimeSpec) []corev1.EnvVar {
-	env := []corev1.EnvVar{{Name: functionsV2EnvName, Value: "1"}}
+	env := []corev1.EnvVar{
+		{Name: functionsV2EnvName, Value: "1"},
+		// The container's own limit, so the runtime's worker pool follows the
+		// real limit whatever the tier says (EXC-336).
+		{Name: memoryLimitEnvName, ValueFrom: &corev1.EnvVarSource{ResourceFieldRef: &corev1.ResourceFieldSelector{
+			ContainerName: denoRuntimeName, Resource: "limits.memory", Divisor: resource.MustParse("1"),
+		}}},
+		// The Cache API keeps its data under TMPDIR, shared by every request,
+		// function and project; with no writable TMPDIR it cannot open at all,
+		// from any worker, nested ones included (EXC-336).
+		{Name: "TMPDIR", Value: "/nonexistent"},
+	}
 	if spec.ProvisioningURL != "" {
 		env = append(env, corev1.EnvVar{Name: provisioningURLEnvName, Value: spec.ProvisioningURL})
 	}
@@ -170,12 +184,15 @@ func runtimeSettingsEnv(spec DenoRuntimeSpec) []corev1.EnvVar {
 
 func hasEnv(dep *appsv1.Deployment, want []corev1.EnvVar) bool {
 	for _, container := range dep.Spec.Template.Spec.Containers {
-		current := map[string]string{}
+		current := map[string]corev1.EnvVar{}
 		for _, env := range container.Env {
-			current[env.Name] = env.Value
+			current[env.Name] = env
 		}
 		for _, env := range want {
-			if value, ok := current[env.Name]; !ok || value != env.Value {
+			got, ok := current[env.Name]
+			// The source counts as much as the value: a variable that points at
+			// the wrong resource must be put right, not left because both are empty.
+			if !ok || got.Value != env.Value || !equality.Semantic.DeepEqual(got.ValueFrom, env.ValueFrom) {
 				return false
 			}
 		}

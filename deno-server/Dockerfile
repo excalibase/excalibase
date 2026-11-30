@@ -79,13 +79,24 @@ COPY --chown=deno:deno runtime ./runtime
 # didn't pre-cache (e.g. a freshly-published @excalibase/server version).
 COPY --chown=deno:deno zod-cache.ts .
 RUN deno cache server.ts /app/vendor/excalibase-server/index.mjs zod-cache.ts && \
-    chown -R deno:deno /deno-dir
+    chown -R deno:deno /deno-dir && \
+    mkdir -p /deno-dir/location_data && \
+    chown root:root /deno-dir/location_data && \
+    chmod 555 /deno-dir/location_data
 
 USER deno
 
 # Tell the runtime where the vendored lib lives so the worker permissions
 # grant scoped `read` access to that directory only.
 ENV EXCALIBASE_VENDORED_LIB_DIR=/app/vendor/excalibase-server
+
+# EXC-336: the Cache API keeps its data on disk, shared by every request,
+# function and project on the runtime: under TMPDIR on older Deno, under
+# /deno-dir/location_data on newer (2.9). Deleting the global is no boundary (a
+# nested worker starts with fresh globals), so nothing here can write to either
+# and the cache cannot open at all. (location_data is made root-owned after the
+# chown of /deno-dir to the deno user, or that chown would give it back.)
+ENV TMPDIR=/nonexistent
 
 EXPOSE 8000
 
@@ -96,4 +107,4 @@ HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
 # target. Without this the worker's scoped `read` would fail at
 # module-resolve time even though the worker permissions allow it (Deno
 # enforces the parent's permissions as the upper bound).
-CMD ["deno", "run", "--allow-net", "--allow-read=/app/vendor", "--allow-env=RUNTIME_SECRET,ALLOWED_HOSTS,PORT,EXCALIBASE_FUNCTIONS_V2,EXCALIBASE_PROVISIONING_URL,EXCALIBASE_RUN_MAX_DEPTH,EXCALIBASE_VENDORED_LIB_DIR,EXCALIBASE_SHUTDOWN_DRAIN_MS", "--unstable-worker-options", "server.ts"]
+CMD ["deno", "run", "--allow-net", "--allow-read=/app/vendor,/app/runtime/process_shim.mjs", "--allow-env=RUNTIME_SECRET,ALLOWED_HOSTS,PORT,EXCALIBASE_FUNCTIONS_V2,EXCALIBASE_PROVISIONING_URL,EXCALIBASE_RUN_MAX_DEPTH,EXCALIBASE_VENDORED_LIB_DIR,EXCALIBASE_SHUTDOWN_DRAIN_MS,EXCALIBASE_MAX_REQUEST_WORKERS,EXCALIBASE_MAX_QUEUED_REQUESTS,EXCALIBASE_INVOKE_TIMEOUT_MS,EXCALIBASE_MEMORY_LIMIT_BYTES", "--unstable-worker-options", "server.ts"]
