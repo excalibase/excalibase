@@ -199,7 +199,9 @@ AC=$(app_container "$AID")
 grep -q '^DATABASE_URL=postgresql://postgres:' "$W/app-db.env" && ko "DATABASE_URL carries the postgres superuser" || ok "DATABASE_URL is not the superuser"
 # as_app <sql>: psql with the app's DATABASE_URL, on the app's own network.
 as_app() {
-  $DOCKER run --rm --network "excalibase-net-$PID" --env-file "$W/app-db.env" "$(mirror_ref docker.io/library/postgres:17-alpine)" \
+  # -q: a first pull prints its progress into the output, which is the answer. The stack's postgres is pinned
+  # by digest and so held without its tag: the tag alone is not there, and would be pulled here.
+  $DOCKER run -q --rm --network "excalibase-net-$PID" --env-file "$W/app-db.env" "$(mirror_ref docker.io/library/postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73)" \
     sh -c 'psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -tAc "$0"' "$1" 2>&1
 }
 # A failure says what was asked and what came back: the role's own attributes, and whether the query
