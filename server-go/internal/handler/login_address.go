@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"github.com/excalibase/provisioning-poc/internal/loginguard"
+	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"net/netip"
 	"time"
 )
@@ -43,14 +44,12 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 
 // SetAccountFailureCap sets how many failed sign-ins one account takes per window before it refuses all attempts.
 func (h *AuthHandler) SetAccountFailureCap(limit int) {
-	h.accountSlowdown = newAccountSlowdown(limit)
+	h.failureCap = limit
+	if h.rateCounter != nil {
+		h.accountSlowdown = newAccountSlowdown(h.rateCounter, limit)
+	}
 }
 
-// unknownNameMemoryShare is the part of the container's memory that sign-in
-// counters for names matching no account may use.
-const unknownNameMemoryShare = 0.03
-
-func newAccountSlowdown(failureCap int) *loginguard.Slowdown {
-	bound := loginguard.UnknownNameBound(loginguard.ContainerMemoryLimit(), unknownNameMemoryShare)
-	return loginguard.NewSlowdown(accountFreeFailures, accountDelayStep, accountDelayCap, failureCap, defaultLoginWindow, bound)
+func newAccountSlowdown(counter ratelimit.Counter, failureCap int) *loginguard.Slowdown {
+	return loginguard.NewSlowdown(counter, accountFreeFailures, accountDelayStep, accountDelayCap, failureCap, defaultLoginWindow)
 }

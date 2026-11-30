@@ -1,12 +1,14 @@
 package middleware
 
 import (
+	"log"
 	"net/http"
 	"sync"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/clientaddr"
+	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 )
 
 // KeyFunc derives a rate-limit bucket key from a request. Returning ""
@@ -94,9 +96,8 @@ func (b *rateLimiter) take(now time.Time) bool {
 // `window` per key. Keys are derived per request via keyFn. Empty key from
 // keyFn → request is passed through (no limiter applies).
 //
-// In-memory only — fine for single-instance deployments. For multi-instance
-// you'd plug in a shared backend (Redis token bucket); the API stays the
-// same.
+// In-memory and per process: with several replicas each keeps its own count, so
+// use it only for cost limits. Limits that guard against abuse use SharedRateLimit.
 //
 // Buckets are GC'd lazily when their key hasn't been touched for >= 10×
 // window — bounds memory under random-key scans (e.g. IP scans).
@@ -220,5 +221,38 @@ func (s *rateState) gcLoop(interval time.Duration) {
 			}
 		}
 		s.mu.Unlock()
+	}
+}
+
+// sharedLimitUnavailableRetryAfter is how long a caller is told to wait when the shared
+// counter cannot be read, in seconds.
+const sharedLimitUnavailableRetryAfter = "5"
+
+// SharedRateLimit is RateLimit counted in a ratelimit.Limiter, so every replica spends one
+// budget. It is for limits that guard against abuse: when the counter cannot be read the
+// request is refused with 503, never let through. An empty key passes, as with RateLimit.
+// The window is fixed from a key's first request rather than a refilling bucket.
+func SharedRateLimit(keyFn KeyFunc, limiter *ratelimit.Limiter) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			key := keyFn(r)
+			if key == "" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			allowed, err := limiter.Allow(r.Context(), key)
+			if err != nil {
+				log.Printf("ERROR: rate limit counter unavailable, refusing: %v", err)
+				w.Header().Set("Retry-After", sharedLimitUnavailableRetryAfter)
+				http.Error(w, `{"error":"temporarily unavailable"}`, http.StatusServiceUnavailable)
+				return
+			}
+			if !allowed {
+				w.Header().Set("Retry-After", "1")
+				http.Error(w, `{"error":"rate limit exceeded"}`, http.StatusTooManyRequests)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
 	}
 }

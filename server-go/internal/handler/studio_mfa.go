@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -50,6 +51,8 @@ var (
 	errMFANotEnrolled = errors.New("two-step sign-in is off")
 	errMFAVault       = errors.New("secret is unavailable")
 	errMFAPassword    = errors.New("password is wrong")
+	// errMFAUnavailable is a password check refused because its attempt could not be counted.
+	errMFAUnavailable = errors.New("attempt counter is unavailable")
 )
 
 // studioMFAVault is the sealed store the TOTP secrets live in, like the
@@ -245,18 +248,28 @@ func (h *StudioMFAHandler) matchCode(ctx context.Context, factor *domain.StudioM
 func (h *StudioMFAHandler) checkPassword(r *http.Request, user *domain.User, password string) error {
 	// The same key sign-in counts under, so a stolen session gets no budget of its own to guess the password with.
 	key := "user:" + user.ID + "@" + loginAddress(clientIP(r))
-	if !h.auth.loginGuard.Attempt(key) {
+	ctx := r.Context()
+	permitted, err := h.auth.loginGuard.Attempt(ctx, key)
+	if err != nil {
+		// A password that cannot be counted is not checked: guesses must stay bounded.
+		return fmt.Errorf("%w: %v", errMFAUnavailable, err)
+	}
+	if !permitted {
 		return errMFALocked
 	}
 	matched, err := verifyPassword(password, user.PasswordHash, loginAddress(clientIP(r)))
 	if err != nil {
-		h.auth.loginGuard.Refund(key)
+		if refundErr := h.auth.loginGuard.Refund(ctx, key); refundErr != nil {
+			log.Printf("ERROR: refund password attempt: %v", refundErr)
+		}
 		return err
 	}
 	if !matched {
 		return errMFAPassword
 	}
-	h.auth.loginGuard.Succeeded(key)
+	if err := h.auth.loginGuard.Succeeded(ctx, key); err != nil {
+		log.Printf("ERROR: clear password attempts: %v", err)
+	}
 	return nil
 }
 
@@ -291,6 +304,10 @@ func (h *StudioMFAHandler) refuse(w http.ResponseWriter, err error) {
 		httpError(w, msgMFAUnavailable, http.StatusServiceUnavailable)
 	case errors.Is(err, errMFAPassword):
 		httpError(w, "incorrect password", http.StatusForbidden)
+	case errors.Is(err, errMFAUnavailable):
+		log.Printf("ERROR: studio mfa: %v", err)
+		w.Header().Set(headerRetryAfter, strconv.Itoa(passwordBusyRetrySeconds))
+		httpError(w, "sign-in is unavailable; try again shortly", http.StatusServiceUnavailable)
 	case errors.Is(err, auth.ErrBusy):
 		writePasswordBusy(w, err)
 	default:

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/adminaccess"
+	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/s3keys"
 	"net/http"
 	"net/http/httptest"
@@ -290,8 +291,8 @@ func policyDeps(t *testing.T, instances *fakestore.Instances, platform *fakePlat
 	// The mail budget is production's, because a test that raised it would
 	// stop asserting the one thing that route's limiter is for.
 	deps.rlMailSend = custommw.RateLimit(custommw.PerUser, 5, time.Hour)
-	deps.rlTokenCreate = newTokenCreateLimiter()
-	deps.rlOrgCreate = newOrgCreateLimiter()
+	deps.rlTokenCreate = newTokenCreateLimiter(ratelimit.NewMemory())
+	deps.rlOrgCreate = newOrgCreateLimiter(ratelimit.NewMemory())
 	return deps
 }
 

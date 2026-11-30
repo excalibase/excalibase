@@ -19,6 +19,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/middleware"
+	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 )
@@ -47,7 +48,7 @@ type EmailTokensHandler struct {
 	// confirmLimit bounds attempts at the emailed links per client.
 	confirmLimit func(http.Handler) http.Handler
 	// addressLimit caps mail to one address across every client.
-	addressLimit *middleware.KeyLimiter
+	addressLimit *ratelimit.Limiter
 	// runInBackground runs a send after the answer is written.
 	runInBackground func(func())
 }
@@ -141,8 +142,21 @@ func (h *EmailTokensHandler) limits() (public, confirm func(http.Handler) http.H
 
 // allowMailTo spends one of the address's sends. Keyed before any lookup, so
 // an unregistered address runs out exactly like a registered one.
-func (h *EmailTokensHandler) allowMailTo(address string) bool {
-	return h.addressLimit.Allow(strings.ToLower(strings.TrimSpace(address)))
+func (h *EmailTokensHandler) allowMailTo(ctx context.Context, address string) bool {
+	allowed, err := h.addressLimit.Allow(ctx, strings.ToLower(strings.TrimSpace(address)))
+	if err != nil {
+		// The caller answers "sent" either way; a send that cannot be counted does not happen.
+		log.Printf("ERROR: mail limit counter unavailable, not sending: %v", err)
+		return false
+	}
+	return allowed
+}
+
+// SetRateCounter makes the mail limits count in counter, which every replica must share.
+func (h *EmailTokensHandler) SetRateCounter(counter ratelimit.Counter) {
+	h.publicLimit = middleware.SharedRateLimit(middleware.PerIP, ratelimit.NewLimiter(counter, "mail-public", publicSendsPerClient, publicSendWindow))
+	h.confirmLimit = middleware.SharedRateLimit(middleware.PerIP, ratelimit.NewLimiter(counter, "mail-confirm", confirmsPerClient, confirmWindow))
+	h.addressLimit = ratelimit.NewLimiter(counter, "mail-address", publicSendsPerAddress, publicSendWindow)
 }
 
 // The platform store is Postgres only (no SQLite driver ships), so newer
@@ -161,17 +175,17 @@ func NewEmailTokensHandler(db *sql.DB, sender email.Sender, store emailTokenUser
 	if productName == "" {
 		productName = "Excalibase"
 	}
-	return &EmailTokensHandler{
+	h := &EmailTokensHandler{
 		db:              db,
 		sender:          sender,
 		store:           store,
 		studioURL:       strings.TrimRight(studioURL, "/"),
 		productName:     productName,
-		publicLimit:     middleware.RateLimit(middleware.PerIP, publicSendsPerClient, publicSendWindow),
-		confirmLimit:    middleware.RateLimit(middleware.PerIP, confirmsPerClient, confirmWindow),
-		addressLimit:    middleware.NewKeyLimiter(publicSendsPerAddress, publicSendWindow),
 		runInBackground: func(f func()) { go f() },
 	}
+	// Counted in process until main hands over the shared counter.
+	h.SetRateCounter(ratelimit.NewMemory())
+	return h
 }
 
 // Routes mounts the click-link flows. The three public ones are reached by
@@ -225,7 +239,7 @@ func (h *EmailTokensHandler) ResendVerify(w http.ResponseWriter, r *http.Request
 		return
 	}
 	address := strings.TrimSpace(body.Email)
-	if h.allowMailTo(address) {
+	if h.allowMailTo(r.Context(), address) {
 		h.inBackground(func(ctx context.Context) { h.resendVerification(ctx, address) })
 	}
 	writeJSON(w, map[string]string{"status": "sent"})
@@ -299,7 +313,7 @@ func (h *EmailTokensHandler) SendReset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	address := strings.TrimSpace(body.Email)
-	if h.allowMailTo(address) {
+	if h.allowMailTo(r.Context(), address) {
 		ip := clientIP(r)
 		h.inBackground(func(ctx context.Context) { h.sendResetLink(ctx, address, ip) })
 	}

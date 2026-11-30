@@ -29,15 +29,3 @@ func TestReadMemoryLimit(t *testing.T) {
 	}
 	_ = ContainerMemoryLimit()
 }
-
-func TestUnknownNameBound(t *testing.T) {
-	if got := UnknownNameBound(1<<30, 0.03); got != 189483 {
-		t.Fatalf("1 GiB bound = %d", got)
-	}
-	if got := UnknownNameBound(1<<20, 0.03); got != minUnknownNames {
-		t.Fatalf("a tiny limit must keep the floor, got %d", got)
-	}
-	if got := UnknownNameBound(0, 0.03); got < minUnknownNames {
-		t.Fatalf("no limit read gave %d", got)
-	}
-}
