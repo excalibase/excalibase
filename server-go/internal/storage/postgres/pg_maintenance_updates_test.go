@@ -86,8 +86,8 @@ func TestMaintenanceUpdates_ADatabaseWithNoSettingStaysIn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("find: %v", err)
 	}
-	if !domain.TakesPartInMaintenance(inst) {
-		t.Fatalf("a new database is out of the updates: %v", inst.AutoMinorVersionUpgrade)
+	if inst.AutoMinorVersionUpgrade == nil || !*inst.AutoMinorVersionUpgrade {
+		t.Fatalf("a new database was not stored as taking part: %v", inst.AutoMinorVersionUpgrade)
 	}
 	out := false
 	inst.AutoMinorVersionUpgrade = &out
