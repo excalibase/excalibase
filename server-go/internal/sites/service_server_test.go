@@ -409,22 +409,30 @@ func TestARefusedServerRollbackGivesItsSlotBack(t *testing.T) {
 }
 
 func TestAServerPublishNeverGoesOutWithoutLimits(t *testing.T) {
-	store, publisher := sitestest.NewMemoryStore(), sitestest.NewPublisher()
-	options := serverOptions(t, features.NewStatic(features.SitesServer), store)
-	limits := sites.DefaultLimits
-	limits.MaxServerCPUMillis = 0
-	options.DeployLimits = fixedLimits{limits: limits}
-	service, err := sites.NewService(store, publisher, sitestest.NewOrigins(), options)
-	if err != nil {
-		t.Fatalf("NewService: %v", err)
+	cases := map[string]func(*sites.Limits){
+		"no CPU limit":        func(l *sites.Limits) { l.MaxServerCPUMillis = 0 },
+		"no subrequest limit": func(l *sites.Limits) { l.MaxServerSubrequests = 0 },
 	}
-	h := &serviceHarness{service: service, store: store, publisher: publisher}
-	site := h.createServerSite(t, "ssr")
-	if _, err := h.deploy(t, site, sitestest.ServerDist(t, "export default 1")); err == nil {
-		t.Fatal("published server code with no CPU limit")
-	}
-	if len(publisher.Versions) != 0 {
-		t.Fatal("a version without limits reached the CDN")
+	for name, zero := range cases {
+		t.Run(name, func(t *testing.T) {
+			store, publisher := sitestest.NewMemoryStore(), sitestest.NewPublisher()
+			options := serverOptions(t, features.NewStatic(features.SitesServer), store)
+			limits := sites.DefaultLimits
+			zero(&limits)
+			options.DeployLimits = fixedLimits{limits: limits}
+			service, err := sites.NewService(store, publisher, sitestest.NewOrigins(), options)
+			if err != nil {
+				t.Fatalf("NewService: %v", err)
+			}
+			h := &serviceHarness{service: service, store: store, publisher: publisher}
+			site := h.createServerSite(t, "ssr")
+			if _, err := h.deploy(t, site, sitestest.ServerDist(t, "export default 1")); err == nil {
+				t.Fatal("published server code with a zero limit")
+			}
+			if len(publisher.Versions) != 0 {
+				t.Fatal("a version without limits reached the CDN")
+			}
+		})
 	}
 }
 
