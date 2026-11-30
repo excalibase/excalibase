@@ -36,7 +36,7 @@ func stalledPost(t *testing.T, address, path string) (net.Conn, *bufio.Reader) {
 
 func TestBodyDeadlineCutsOffAStalledBody(t *testing.T) {
 	server := httptest.NewServer(BodyDeadline(200 * time.Millisecond)(readsBody))
-	defer server.Close()
+	t.Cleanup(func() { server.CloseClientConnections(); server.Close() })
 	conn, reader := stalledPost(t, strings.TrimPrefix(server.URL, "http://"), "/api/schema/p/tables")
 	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
 	resp, err := http.ReadResponse(reader, nil)
@@ -50,17 +50,21 @@ func TestBodyDeadlineCutsOffAStalledBody(t *testing.T) {
 
 // The routes that stream or take uploads keep the connection's own lifetime.
 func TestBodyDeadlineSkipsLongRoutes(t *testing.T) {
-	server := httptest.NewServer(BodyDeadline(100 * time.Millisecond)(readsBody))
-	defer server.Close()
-	conn, reader := stalledPost(t, strings.TrimPrefix(server.URL, "http://"), "/storage/v1/upload")
-	time.Sleep(400 * time.Millisecond)
-	if _, err := conn.Write([]byte(strings.Repeat("x", 996))); err != nil {
-		t.Fatal(err)
-	}
-	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
-	resp, err := http.ReadResponse(reader, nil)
-	if err != nil || resp.StatusCode != http.StatusOK {
-		t.Fatalf("slow upload on a long route = %v %v, want 200", resp, err)
+	for _, path := range []string{"/storage/v1/upload", "/api/schema/p1/import", "/api/schema/p1/import/preview"} {
+		t.Run(path, func(t *testing.T) {
+			server := httptest.NewServer(BodyDeadline(100 * time.Millisecond)(readsBody))
+			t.Cleanup(func() { server.CloseClientConnections(); server.Close() })
+			conn, reader := stalledPost(t, strings.TrimPrefix(server.URL, "http://"), path)
+			time.Sleep(400 * time.Millisecond)
+			if _, err := conn.Write([]byte(strings.Repeat("x", 996))); err != nil {
+				t.Fatal(err)
+			}
+			_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+			resp, err := http.ReadResponse(reader, nil)
+			if err != nil || resp.StatusCode != http.StatusOK {
+				t.Fatalf("slow upload on a long route = %v %v, want 200", resp, err)
+			}
+		})
 	}
 }
 

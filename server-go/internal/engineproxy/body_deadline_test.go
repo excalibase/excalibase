@@ -45,7 +45,7 @@ func TestASlowBodyIsCutOffAndFreesItsSlot(t *testing.T) {
 	_, handler := newHandlerWith(t, testPolicy())
 	handler.bodyReadTimeout = 200 * time.Millisecond
 	server := httptest.NewServer(handler)
-	defer server.Close()
+	t.Cleanup(func() { server.CloseClientConnections(); server.Close() })
 	address := strings.TrimPrefix(server.URL, "http://")
 
 	conn := slowClient(t, address)
@@ -62,7 +62,7 @@ func TestADrippedBodyIsCutOffAtTheDeadline(t *testing.T) {
 	_, handler := newHandlerWith(t, testPolicy())
 	handler.bodyReadTimeout = 300 * time.Millisecond
 	server := httptest.NewServer(handler)
-	defer server.Close()
+	t.Cleanup(func() { server.CloseClientConnections(); server.Close() })
 
 	conn := slowClient(t, strings.TrimPrefix(server.URL, "http://"))
 	stop := make(chan struct{})
@@ -84,13 +84,12 @@ func TestADrippedBodyIsCutOffAtTheDeadline(t *testing.T) {
 	}
 }
 
-// A body that arrives in time is unaffected, and a later long-lived stream on the same
-// connection is not bound by the body deadline.
+// A body that arrives in time is unaffected.
 func TestABodyInTimeIsChecked(t *testing.T) {
 	engine, handler := newHandlerWith(t, testPolicy())
 	handler.bodyReadTimeout = 2 * time.Second
 	server := httptest.NewServer(handler)
-	defer server.Close()
+	t.Cleanup(func() { server.CloseClientConnections(); server.Close() })
 	resp, err := http.Post(server.URL+slowCreatePath, "application/json", strings.NewReader(string(createBody(t, nil))))
 	if err != nil {
 		t.Fatal(err)
