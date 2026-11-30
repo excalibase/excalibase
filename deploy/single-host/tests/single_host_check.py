@@ -110,6 +110,26 @@ if services["postgres"]["environment"].get("POSTGRES_DB") != "excalibase_platfor
 if any("initdb" in (v.get("source") or "") for v in services["postgres"].get("volumes") or []):
     failures.append("postgres still runs init scripts for a data database")
 
+# EXC-910: provisioning runs on a role that is no superuser. The bootstrap superuser's password
+# reaches postgres and the one-shot that makes the role, and no one else.
+prov = services["provisioning"]
+if "PLATFORM_DB_URL" in prov["environment"]:
+    failures.append("provisioning is handed a platform database URL in its environment")
+if prov["environment"].get("PLATFORM_DB_URL_FILE") != "/creds/url":
+    failures.append("provisioning does not read the platform role's URL from /creds/url")
+if (prov.get("depends_on") or {}).get("platform-db-role", {}).get("condition") != "service_completed_successfully":
+    failures.append("provisioning does not wait for platform-db-role to finish")
+if [v for v in prov.get("volumes") or [] if v.get("target") == "/creds" and not v.get("read_only")]:
+    failures.append("provisioning can write the platform role's credentials")
+for name, svc in services.items():
+    if "POSTGRES_PASSWORD" in (svc.get("environment") or {}) and name not in ("postgres", "platform-db-role", "preflight"):
+        failures.append(f"{name} holds the bootstrap superuser's password")
+role = services.get("platform-db-role")
+if not role:
+    failures.append("no platform-db-role one-shot")
+elif nets("platform-db-role") != {"platform"} or "ALL" not in (role.get("cap_drop") or []) or role.get("restart") != "no":
+    failures.append("platform-db-role is not a hardened one-shot on the platform network")
+
 # The opt-in local backup store is internal and unpublished.
 if any(k.startswith("R2_") for k in services["provisioning"]["environment"]):
     failures.append("provisioning still reads R2_*; backups use BACKUP_DEFAULT_*")

@@ -560,7 +560,7 @@ func load() AppConfig {
 		Port:                     envOr("PORT", "24005"),
 		StoragePath:              envOr("STORAGE_PATH", "../provisioning-data"),
 		LogLevel:                 envOr("LOG_LEVEL", "debug"),
-		PlatformDBURL:            envOr("PLATFORM_DB_URL", ""),
+		PlatformDBURL:            platformDBURL(),
 		MigrationsAtBoot:         envBool("MIGRATIONS_AT_BOOT", true),
 		NatsURL:                  envOr("NATS_URL", ""),
 		NatsUser:                 envOr("NATS_USER", natsauth.PrincipalProvisioning),
