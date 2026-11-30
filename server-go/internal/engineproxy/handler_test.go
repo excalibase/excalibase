@@ -28,6 +28,7 @@ type fakeEngine struct {
 	execs      map[string]string            // exec id -> container
 	networks   map[string][]string          // container -> the networks it is on
 	images     map[string]string            // container -> its image
+	mounts     map[string][]string          // container -> the named volumes it mounts
 }
 
 // inspectBody is what the engine answers to a container inspect.
@@ -36,7 +37,12 @@ func (f *fakeEngine) inspectBody(ref string, labels map[string]string) map[strin
 	for _, name := range f.networks[ref] {
 		attached[name] = map[string]any{}
 	}
+	mounted := []any{}
+	for _, name := range f.mounts[ref] {
+		mounted = append(mounted, map[string]any{"Type": "volume", "Name": name})
+	}
 	return map[string]any{"Id": ref, "Config": map[string]any{"Labels": labels, "Image": f.images[ref]},
+		"Mounts":          mounted,
 		"NetworkSettings": map[string]any{"Networks": attached}}
 }
 

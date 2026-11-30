@@ -243,15 +243,14 @@ func (h *Handler) authorizeContainer(r *http.Request, id, action string) error {
 	if r.Method == http.MethodPost && action == "/start" && labels[SharedFillLabel] == "true" {
 		return refuse("container %s fills a shared volume and is never started", id)
 	}
+	if action == "/archive" {
+		if err := h.authorizeArchive(r, target); err != nil {
+			return err
+		}
+	}
 	switch kind {
 	case routeExecCreate:
-		tenant := isTenantContainer(labels)
-		return h.checkBody(r, func(body []byte) error {
-			if err := CheckExecCreate(body); err != nil {
-				return err
-			}
-			return CheckExecCommand(body, tenant)
-		})
+		return h.authorizeExecCreate(r, isTenantContainer(labels))
 	case routeRename:
 		names := r.URL.Query()["name"]
 		if len(names) != 1 {
@@ -268,6 +267,16 @@ func (h *Handler) authorizeContainer(r *http.Request, id, action string) error {
 		}
 	}
 	return nil
+}
+
+// authorizeExecCreate checks the body of an exec create: its options, then the command it runs.
+func (h *Handler) authorizeExecCreate(r *http.Request, tenant bool) error {
+	return h.checkBody(r, func(body []byte) error {
+		if err := CheckExecCreate(body); err != nil {
+			return err
+		}
+		return CheckExecCommand(body, tenant)
+	})
 }
 
 func (h *Handler) authorizeExec(r *http.Request, id, action string) error {
@@ -293,6 +302,8 @@ type managedContainer struct {
 	Labels   map[string]string
 	Image    string
 	Networks []string
+	// Volumes are the named volumes the container mounts.
+	Volumes []string
 }
 
 // managedLabels are the labels of a container provisioning manages; any other is refused.
@@ -308,6 +319,7 @@ func (h *Handler) managed(ctx context.Context, id string) (managedContainer, err
 			Image  string
 		}
 		NetworkSettings struct{ Networks map[string]json.RawMessage }
+		Mounts          []struct{ Type, Name string }
 	}
 	if err := h.inspect(ctx, "/containers/"+url.PathEscape(id)+"/json", &container); err != nil {
 		return managedContainer{}, err
@@ -319,7 +331,13 @@ func (h *Handler) managed(ctx context.Context, id string) (managedContainer, err
 	for name := range container.NetworkSettings.Networks {
 		networks = append(networks, name)
 	}
-	return managedContainer{Labels: container.Config.Labels, Image: container.Config.Image, Networks: networks}, nil
+	var volumes []string
+	for _, mounted := range container.Mounts {
+		if mounted.Type == "volume" && mounted.Name != "" {
+			volumes = append(volumes, mounted.Name)
+		}
+	}
+	return managedContainer{Labels: container.Config.Labels, Image: container.Config.Image, Networks: networks, Volumes: volumes}, nil
 }
 
 // requireManagedJoin refuses a create that joins the network namespace of a

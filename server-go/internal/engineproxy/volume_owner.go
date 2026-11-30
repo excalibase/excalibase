@@ -92,6 +92,11 @@ func (h *Handler) requireOwnVolumes(ctx context.Context, create createVolumes) e
 			if err := CheckSharedMount(name, mounted.readOnly, create.Labels); err != nil {
 				return err
 			}
+			if !mounted.readOnly {
+				if err := h.requireUnfilled(ctx, name); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		if err := CheckVolumeOwner(name, VolumeOwners(h.policy.VolumePrefix, name, volume.Labels), create.Labels); err != nil {
@@ -172,4 +177,21 @@ func CheckSharedMount(name string, readOnly bool, container map[string]string) e
 		return nil
 	}
 	return refuse("volume %q is shared and read-only; only its filler may write it", name)
+}
+
+// sharedReadySuffix ends the name of the marker volume the platform makes once a shared volume is filled.
+const sharedReadySuffix = "-ready"
+
+// requireUnfilled refuses to write a shared volume that already has its ready marker: the label
+// that admits a writer is the caller's own, so the marker is what says the volume is final.
+func (h *Handler) requireUnfilled(ctx context.Context, name string) error {
+	var marker struct{ Name string }
+	err := h.inspect(ctx, "/volumes/"+url.PathEscape(name+sharedReadySuffix), &marker)
+	if errors.Is(err, errNoSuchThing) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return refuse("volume %q is filled and read-only", name)
 }
