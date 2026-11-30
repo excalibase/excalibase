@@ -51,11 +51,17 @@ func cookieAuthenticatedWrite(r *http.Request) bool {
 	case http.MethodGet, http.MethodHead, http.MethodOptions:
 		return false
 	}
-	if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+	if carriesBearerToken(r) {
 		return false
 	}
 	return auth.HasCookie(r, auth.LegacySessionCookieName)
 }
+
+func carriesBearerToken(r *http.Request) bool {
+	return strings.HasPrefix(r.Header.Get(headerAuthorization), "Bearer ")
+}
+
+const headerAuthorization = "Authorization"
 
 // requestOrigin is the Origin header, or the origin of the Referer when a
 // browser left Origin out. Neither yields "".

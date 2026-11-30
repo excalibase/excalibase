@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/docbrowser"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -24,6 +25,12 @@ const (
 
 func snapshotRouter(t *testing.T, client k8s.KubeClient) chi.Router {
 	t.Helper()
+	return snapshotRouterFor(t, client, func(*service.SnapshotService) {})
+}
+
+// snapshotRouterFor lets a test configure the service before it is mounted.
+func snapshotRouterFor(t *testing.T, client k8s.KubeClient, configure func(*service.SnapshotService)) chi.Router {
+	t.Helper()
 	store, _ := storage.NewFileSystemStore(t.TempDir())
 	if err := store.Create(&domain.DatabaseInstance{
 		ProjectID: "proj-a", OrgID: "org1", DBType: domain.PostgreSQL, Tier: domain.Free,
@@ -31,7 +38,9 @@ func snapshotRouter(t *testing.T, client k8s.KubeClient) chi.Router {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	h := NewSnapshotHandler(service.NewSnapshotService(store, client))
+	svc := service.NewSnapshotService(store, client)
+	configure(svc)
+	h := NewSnapshotHandler(svc)
 	router := chi.NewRouter()
 	router.Route("/api/provision/{projectId}/snapshot", func(r chi.Router) { h.Routes(r) })
 	return router
@@ -151,5 +160,63 @@ func TestSnapshotExportBodyIsLimited(t *testing.T) {
 	w := doRequest(router, "POST", snapshotPath, `{"tables":["`+strings.Repeat("a", 70<<10)+`"]}`)
 	if w.Code != 400 {
 		t.Errorf("got %d, want 400", w.Code)
+	}
+}
+
+type heldDumpClient struct {
+	*k8s.MockClient
+	started chan struct{}
+	release chan struct{}
+}
+
+func (c heldDumpClient) StreamExecInPod(_ context.Context, _, _, _ string, _ []string, _ io.Reader, out io.Writer) error {
+	c.started <- struct{}{}
+	<-c.release
+	_, err := io.WriteString(out, snapshotBody)
+	return err
+}
+
+func TestASecondExportOfTheProjectIs429WithAClearMessage(t *testing.T) {
+	client := heldDumpClient{MockClient: k8s.NewMockClient(), started: make(chan struct{}, 1), release: make(chan struct{})}
+	router := snapshotRouter(t, client)
+	first := make(chan int, 1)
+	go func() { first <- doRequest(router, "POST", snapshotPath, `{}`).Code }()
+	<-client.started
+
+	w := doRequest(router, "GET", snapshotPath, "")
+	if w.Code != http.StatusTooManyRequests || !strings.Contains(w.Body.String(), "already being exported") {
+		t.Fatalf("got %d %q", w.Code, w.Body.String())
+	}
+	close(client.release)
+	if code := <-first; code != 200 {
+		t.Errorf("first export = %d", code)
+	}
+}
+
+type documentsOfSize struct{ size int }
+
+func (d documentsOfSize) DumpDocuments(_ context.Context, _ string, sink docbrowser.FileWriter) error {
+	return sink.WriteFile("shop/orders.bson", func(w io.Writer) error {
+		_, err := w.Write(make([]byte, d.size))
+		return err
+	})
+}
+
+func TestAnExportThatOverfillsTheSpoolIs507WithAClearMessage(t *testing.T) {
+	store, _ := storage.NewFileSystemStore(t.TempDir())
+	_ = store.Create(&domain.DatabaseInstance{
+		ProjectID: "proj-a", OrgID: "org1", DBType: domain.PostgreSQL, Namespace: "org1-proj-a",
+		Status: "ACTIVE", DatabaseName: "app", DocumentDB: true,
+	})
+	mock := dumpingClient()
+	svc := service.NewSnapshotService(store, mock)
+	svc.SetDocumentDumper(documentsOfSize{size: 1 << 10})
+	svc.SetSpool(t.TempDir(), 8)
+	router := chi.NewRouter()
+	router.Route("/api/provision/{projectId}/snapshot", func(r chi.Router) { NewSnapshotHandler(svc).Routes(r) })
+
+	w := doRequest(router, "POST", snapshotPath, `{}`)
+	if w.Code != http.StatusInsufficientStorage || !strings.Contains(w.Body.String(), "spool is full") {
+		t.Fatalf("got %d %q", w.Code, w.Body.String())
 	}
 }

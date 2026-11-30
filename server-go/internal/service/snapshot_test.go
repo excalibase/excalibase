@@ -359,3 +359,101 @@ func TestPgDumpCommand_LeavesOutTheAuthSchema(t *testing.T) {
 		}
 	}
 }
+
+// spoolSpy lists the spool directory while a collection is being written.
+type spoolSpy struct {
+	dir  string
+	seen int
+}
+
+func (s *spoolSpy) DumpDocuments(_ context.Context, _ string, sink docbrowser.FileWriter) error {
+	return sink.WriteFile("shop/orders.bson", func(w io.Writer) error {
+		entries, err := os.ReadDir(s.dir)
+		s.seen = len(entries)
+		_, _ = io.WriteString(w, "BSON")
+		return err
+	})
+}
+
+func TestADocumentDBExportSpoolsInTheConfiguredDirectory(t *testing.T) {
+	tmp, spool := t.TempDir(), t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	spy := &spoolSpy{dir: spool}
+	svc, _ := snapshotFixture(t, true, spy)
+	svc.SetSpool(spool, 0)
+
+	if _, _, err := exportTo(t, svc, domain.SnapshotExportRequest{}); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	if spy.seen != 1 {
+		t.Errorf("spool held %d files while a collection was written, want 1", spy.seen)
+	}
+	assertEmptyDir(t, tmp)
+	assertEmptyDir(t, spool)
+}
+
+func TestAFullSpoolFailsTheExportCleanly(t *testing.T) {
+	spool := t.TempDir()
+	svc, _ := snapshotFixture(t, true, &fakeDumper{})
+	svc.SetSpool(spool, int64(len(snapshotDump)-1))
+
+	_, _, err := exportTo(t, svc, domain.SnapshotExportRequest{})
+	if !errors.Is(err, ErrSnapshotSpoolFull) {
+		t.Fatalf("err = %v, want ErrSnapshotSpoolFull", err)
+	}
+	assertEmptyDir(t, spool)
+}
+
+func TestTheSpoolBudgetIsReleasedWhenAnExportEnds(t *testing.T) {
+	spool := t.TempDir()
+	svc, _ := snapshotFixture(t, true, &fakeDumper{})
+	svc.SetSpool(spool, int64(len(snapshotDump)))
+	for range 3 {
+		if _, _, err := exportTo(t, svc, domain.SnapshotExportRequest{}); err != nil {
+			t.Fatalf("export: %v", err)
+		}
+	}
+}
+
+// blockingClient holds a dump open until released.
+type blockingClient struct {
+	*k8s.MockClient
+	started chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingClient) StreamExecInPod(_ context.Context, _, _, _ string, _ []string, _ io.Reader, out io.Writer) error {
+	b.started <- struct{}{}
+	<-b.release
+	_, err := io.WriteString(out, snapshotDump)
+	return err
+}
+
+func TestASecondExportOfOneProjectIsRefusedWhileOneRuns(t *testing.T) {
+	store, _ := storage.NewFileSystemStore(t.TempDir())
+	_ = store.Create(&domain.DatabaseInstance{ProjectID: testSnapDB, Namespace: "org-snap", Status: "ACTIVE", DatabaseName: "app"})
+	client := &blockingClient{MockClient: k8s.NewMockClient(), started: make(chan struct{}, 2), release: make(chan struct{})}
+	svc := NewSnapshotService(store, client)
+	first, err := svc.PrepareSnapshot(context.Background(), testSnapDB, domain.SnapshotExportRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := svc.PrepareSnapshot(context.Background(), testSnapDB, domain.SnapshotExportRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- first.WriteTo(context.Background(), io.Discard) }()
+	<-client.started
+
+	if err := second.WriteTo(context.Background(), io.Discard); !errors.Is(err, ErrExportInProgress) {
+		t.Fatalf("second export err = %v, want ErrExportInProgress", err)
+	}
+	close(client.release)
+	if err := <-done; err != nil {
+		t.Fatalf("first export: %v", err)
+	}
+	if err := second.WriteTo(context.Background(), io.Discard); err != nil {
+		t.Fatalf("export after the first finished: %v", err)
+	}
+}

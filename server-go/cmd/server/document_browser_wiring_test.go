@@ -35,7 +35,7 @@ func TestDocumentBrowserNeedsKubernetesOrAnEngineAndAVault(t *testing.T) {
 // same gateway login as the browser, wherever the browser is mounted.
 func TestSnapshotsExportDocumentsWhereverTheBrowserCanReachThem(t *testing.T) {
 	instances := fakestore.NewInstances()
-	if buildSnapshotService(instances, nil, nil).ExportsDocuments() {
+	if buildSnapshotService(config.AppConfig{}, instances, nil, nil).ExportsDocuments() {
 		t.Error("documents exported without a gateway connector")
 	}
 	v, err := vault.NewWithStore(vault.NewMemoryStore())
@@ -43,7 +43,7 @@ func TestSnapshotsExportDocumentsWhereverTheBrowserCanReachThem(t *testing.T) {
 		t.Fatalf("vault: %v", err)
 	}
 	connector := buildDocumentConnector(k8s.NewMockClient(), nil, v, instances)
-	if !buildSnapshotService(instances, k8s.NewMockClient(), connector).ExportsDocuments() {
+	if !buildSnapshotService(config.AppConfig{}, instances, k8s.NewMockClient(), connector).ExportsDocuments() {
 		t.Error("documents not exported with a gateway connector")
 	}
 }
@@ -75,5 +75,12 @@ func TestSingleHostEndpointsAreDescribedOnlyOnASingleHost(t *testing.T) {
 	}
 	if buildSingleHostEndpoints(config.AppConfig{ProvisionerMode: "docker"}, instances, &stubEngine{}) == nil {
 		t.Error("not described on a single host")
+	}
+}
+
+func TestSnapshotsSpoolWhereTheConfigSays(t *testing.T) {
+	cfg := config.AppConfig{SnapshotSpoolPath: "/var/spool/snapshots/spool"}
+	if got := buildSnapshotService(cfg, fakestore.NewInstances(), nil, nil).SpoolDir(); got != cfg.SnapshotSpoolPath {
+		t.Errorf("spool = %q, want %q", got, cfg.SnapshotSpoolPath)
 	}
 }

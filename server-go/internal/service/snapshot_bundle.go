@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
 	"path"
 	"time"
 
@@ -17,7 +16,7 @@ import (
 // layout, so `tar x` then `mongorestore --dir mongo` imports them back.
 //
 // A tar header needs each file's size first, so the database dump and each
-// collection pass through a temp file private to the request, removed before
+// collection pass through a spool file private to the request, removed before
 // the export returns. The tar itself streams straight to the client.
 
 const (
@@ -28,21 +27,26 @@ const (
 // writeDocumentBundle streams the tar into w.
 func (s *SnapshotService) writeDocumentBundle(ctx context.Context, inst *domain.DatabaseInstance, command []string, dumpName string, w io.Writer) error {
 	archive := tar.NewWriter(w)
-	sink := &tarSink{archive: archive}
+	sink := &tarSink{archive: archive, spool: &s.spool}
 	err := sink.add(dumpName, func(out io.Writer) error {
 		return s.streamDump(ctx, inst, command, out)
 	})
 	if err == nil {
 		err = s.documents.DumpDocuments(ctx, inst.ProjectID, sink)
 	}
-	if closeErr := archive.Close(); err == nil {
-		err = closeErr
+	if err != nil {
+		// No end-of-archive marker: a half archive must not look finished, and
+		// a failure before the first byte can still answer with a status.
+		return err
 	}
-	return err
+	return archive.Close()
 }
 
 // tarSink adds each dumped file under mongo/.
-type tarSink struct{ archive *tar.Writer }
+type tarSink struct {
+	archive *tar.Writer
+	spool   *snapshotSpool
+}
 
 func (t *tarSink) WriteFile(name string, write func(io.Writer) error) error {
 	return t.add(path.Join(bundleMongoDir, name), write)
@@ -51,24 +55,20 @@ func (t *tarSink) WriteFile(name string, write func(io.Writer) error) error {
 // add spools write's output to a request-private temp file, then copies it
 // into the tar under entry.
 func (t *tarSink) add(entry string, write func(io.Writer) error) error {
-	scratch, err := os.CreateTemp("", ".snapshot-*")
+	scratch, err := t.spool.create()
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(scratch.Name()) }()
-	defer func() { _ = scratch.Close() }()
+	defer scratch.discard()
 	if err := write(scratch); err != nil {
 		return fmt.Errorf("dump %s: %w", entry, err)
 	}
-	size, err := scratch.Seek(0, io.SeekCurrent)
+	size, err := scratch.rewind()
 	if err != nil {
 		return err
 	}
-	if _, err := scratch.Seek(0, io.SeekStart); err != nil {
-		return err
-	}
 	return writeTarEntry(t.archive, entry, size, func(w io.Writer) error {
-		_, err := io.Copy(w, scratch)
+		_, err := io.Copy(w, scratch.file)
 		return err
 	})
 }

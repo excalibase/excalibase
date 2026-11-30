@@ -17,6 +17,7 @@ export function snapshotExportUrl(projectId: string, options: SnapshotExportOpti
   if (options.dataOnly) query.set('dataOnly', 'true');
   options.tables?.forEach((table) => query.append('tables', table));
   options.excludeTables?.forEach((table) => query.append('excludeTables', table));
+  const base = `${API_BASE}/provision/${projectId}/snapshot/export`;
   const suffix = query.toString();
-  return `${API_BASE}/provision/${projectId}/snapshot/export${suffix ? `?${suffix}` : ''}`;
+  return suffix ? `${base}?${suffix}` : base;
 }

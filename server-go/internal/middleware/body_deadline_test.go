@@ -50,7 +50,7 @@ func TestBodyDeadlineCutsOffAStalledBody(t *testing.T) {
 
 // The routes that stream or take uploads keep the connection's own lifetime.
 func TestBodyDeadlineSkipsLongRoutes(t *testing.T) {
-	for _, path := range []string{"/storage/v1/upload", "/api/schema/p1/import", "/api/schema/p1/import/preview", "/api/provision/p1/snapshot/export"} {
+	for _, path := range []string{"/storage/v1/upload", "/api/schema/p1/import", "/api/schema/p1/import/preview"} {
 		t.Run(path, func(t *testing.T) {
 			server := httptest.NewServer(BodyDeadline(100 * time.Millisecond)(readsBody))
 			t.Cleanup(func() { server.CloseClientConnections(); server.Close() })
@@ -65,6 +65,22 @@ func TestBodyDeadlineSkipsLongRoutes(t *testing.T) {
 				t.Fatalf("slow upload on a long route = %v %v, want 200", resp, err)
 			}
 		})
+	}
+}
+
+// A snapshot export streams its answer for as long as the dump takes, but
+// its request body is a few small choices: it keeps the body deadline.
+func TestBodyDeadlineStillCutsOffAStalledSnapshotExportBody(t *testing.T) {
+	server := httptest.NewServer(BodyDeadline(200 * time.Millisecond)(readsBody))
+	t.Cleanup(func() { server.CloseClientConnections(); server.Close() })
+	conn, reader := stalledPost(t, strings.TrimPrefix(server.URL, "http://"), "/api/provision/p1/snapshot/export")
+	_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	resp, err := http.ReadResponse(reader, nil)
+	if err != nil {
+		t.Fatalf("the handler was never released: %v", err)
+	}
+	if resp.StatusCode != http.StatusRequestTimeout {
+		t.Fatalf("stalled export body = %d, want the handler's read to fail", resp.StatusCode)
 	}
 }
 

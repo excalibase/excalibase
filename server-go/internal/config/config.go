@@ -412,6 +412,12 @@ type AppConfig struct {
 	// its memory limit. The root filesystem is read-only.
 	AppTmpPercent int
 
+	// SnapshotSpoolPath is where a DocumentDB export stages each file (SNAPSHOT_SPOOL_PATH),
+	// under the storage volume by default. SnapshotSpoolMaxBytes caps what all exports hold
+	// there at once (SNAPSHOT_SPOOL_MAX_BYTES).
+	SnapshotSpoolPath     string
+	SnapshotSpoolMaxBytes int64
+
 	// BuildEgressExtraDenyCIDRs are off-cluster ranges denied to git builds of sites and apps.
 	// Builds run untrusted code, so this list never falls back to the apps' list.
 	BuildEgressExtraDenyCIDRs []string
@@ -493,6 +499,7 @@ func (c AppConfig) Validate() error {
 	}
 	checks := []func() error{
 		c.validateAppTmpPercent,
+		c.validateSnapshotSpool,
 		c.validateTenantStorageClasses,
 		c.validateTenantStorage,
 		c.validateEdge,
@@ -703,6 +710,8 @@ func load() AppConfig {
 		AppRuntimeClass:                envOr("APP_RUNTIME_CLASS", "gvisor"),
 		AppEgressExtraDenyCIDRs:        envEgressExtraDenyCIDRs("APP_EGRESS_EXTRA_DENY_CIDRS"),
 		AppTmpPercent:                  envTmpPercent("APP_TMP_PERCENT"),
+		SnapshotSpoolPath:              snapshotSpoolPath(envOr("STORAGE_PATH", "../provisioning-data")),
+		SnapshotSpoolMaxBytes:          snapshotSpoolMaxBytes(),
 		BuildEgressExtraDenyCIDRs:      envEgressExtraDenyCIDRs("BUILD_EGRESS_EXTRA_DENY_CIDRS"),
 		AppDomain:                      os.Getenv("APP_DOMAIN"),
 		AppIngressClass:                envOr("APP_INGRESS_CLASS", "haproxy"),

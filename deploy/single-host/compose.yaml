@@ -337,6 +337,10 @@ services:
       ENGINE_SOCKET_UID: ${ENGINE_SOCKET_UID:-1000}
       # bbolt vault backend lives here (selfhosted, no external VAULT_URL).
       STORAGE_PATH: /var/lib/excalibase
+      # A DocumentDB export stages its files in a directory of the data volume, never the container's
+      # own layer, and stops with a clear error past this many bytes in all (EXC-913).
+      SNAPSHOT_SPOOL_PATH: /var/lib/excalibase/snapshot-spool
+      SNAPSHOT_SPOOL_MAX_BYTES: ${SNAPSHOT_SPOOL_MAX_BYTES:-1073741824}
       # Studio is provisioning's only browser origin.
       CORS_ORIGINS: https://studio.${EXCALIBASE_DOMAIN:?run ./init.sh first}
       PUBLIC_BASE_URL: https://api.${EXCALIBASE_DOMAIN:?run ./init.sh first}

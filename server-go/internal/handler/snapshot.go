@@ -14,6 +14,11 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
+const (
+	snapshotProjectParam = "projectId"
+	snapshotFormatParam  = "format"
+)
+
 type SnapshotHandler struct{ svc *service.SnapshotService }
 
 func NewSnapshotHandler(svc *service.SnapshotService) *SnapshotHandler {
@@ -34,7 +39,7 @@ func (h *SnapshotHandler) Export(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errInvalidRequestBody, http.StatusBadRequest)
 		return
 	}
-	projectID := chi.URLParam(r, "projectId")
+	projectID := chi.URLParam(r, snapshotProjectParam)
 	export, err := h.svc.PrepareSnapshot(r.Context(), projectID, req)
 	if errors.Is(err, service.ErrInvalidSnapshotRequest) {
 		httpError(w, err.Error(), http.StatusBadRequest)
@@ -48,7 +53,7 @@ func (h *SnapshotHandler) Export(w http.ResponseWriter, r *http.Request) {
 	if err := export.WriteTo(r.Context(), out); err != nil {
 		log.Printf("ERROR: snapshot export for project %s: %v", projectID, err)
 		if !out.started {
-			httpError(w, "snapshot export failed", http.StatusInternalServerError)
+			httpError(w, exportFailure(err), exportStatus(err))
 			return
 		}
 		// The status went out with the first byte. Cutting the connection is
@@ -56,6 +61,25 @@ func (h *SnapshotHandler) Export(w http.ResponseWriter, r *http.Request) {
 		panic(http.ErrAbortHandler)
 	}
 	out.start() // an empty dump is still a file
+}
+
+// exportStatus and exportFailure answer an export that failed before the
+// first byte: a clear refusal for the two known limits, an opaque 500 otherwise.
+func exportStatus(err error) int {
+	switch {
+	case errors.Is(err, service.ErrExportInProgress):
+		return http.StatusTooManyRequests
+	case errors.Is(err, service.ErrSnapshotSpoolFull):
+		return http.StatusInsufficientStorage
+	}
+	return http.StatusInternalServerError
+}
+
+func exportFailure(err error) string {
+	if exportStatus(err) == http.StatusInternalServerError {
+		return "snapshot export failed"
+	}
+	return err.Error()
 }
 
 // snapshotRequest reads the export choices from the JSON body, or from the
@@ -82,7 +106,7 @@ func snapshotQuery(query url.Values) (domain.SnapshotExportRequest, error) {
 		return domain.SnapshotExportRequest{}, err
 	}
 	return domain.SnapshotExportRequest{
-		Format: query.Get("format"), SchemaOnly: schemaOnly, DataOnly: dataOnly,
+		Format: query.Get(snapshotFormatParam), SchemaOnly: schemaOnly, DataOnly: dataOnly,
 		Tables: query["tables"], ExcludeTables: query["excludeTables"],
 	}, nil
 }
@@ -113,5 +137,5 @@ func (d *downloadWriter) start() {
 	}
 	d.started = true
 	d.w.Header().Set("Content-Disposition", "attachment; filename="+d.filename)
-	d.w.Header().Set("Content-Type", "application/octet-stream")
+	d.w.Header().Set(hdrContentType, "application/octet-stream")
 }

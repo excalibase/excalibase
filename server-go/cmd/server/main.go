@@ -1161,13 +1161,15 @@ type handlerDeps struct {
 	requestMetricsHandler *handler.RequestMetricsHandler
 	auditHandler          *handler.AuditHandler
 	snapshotHandler       *handler.SnapshotHandler
-	migrationHandler      *handler.MigrationHandler
-	alertHandler          *handler.AlertHandler
-	setupHandler          *handler.SetupHandler
-	pgHandler             *handler.ParameterGroupHandler
-	emailTokensHandler    *handler.EmailTokensHandler
-	internalEmail         *handler.InternalEmailHandler
-	storageHandler        *handler.StorageHandler
+	// trustedOrigins may use the session cookie on a GET that dumps a database.
+	trustedOrigins     []string
+	migrationHandler   *handler.MigrationHandler
+	alertHandler       *handler.AlertHandler
+	setupHandler       *handler.SetupHandler
+	pgHandler          *handler.ParameterGroupHandler
+	emailTokensHandler *handler.EmailTokensHandler
+	internalEmail      *handler.InternalEmailHandler
+	storageHandler     *handler.StorageHandler
 	// s3KeysHandler issues S3 access keys (EXC-630); nil without storage and a vault.
 	s3KeysHandler *handler.S3KeysHandler
 	// documentsHandler is Studio's DocumentDB document browser; nil without
@@ -1872,7 +1874,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	perfSvc := service.NewPerformanceService(store, k8sClient)
 	auditSvc := service.NewAuditService(store, k8sClient, provSvc)
 	// Snapshot exports stay Kubernetes-only: no engine for the connector.
-	snapshotSvc := buildSnapshotService(store, k8sClient, buildDocumentConnector(k8sClient, nil, vc, store))
+	snapshotSvc := buildSnapshotService(cfg, store, k8sClient, buildDocumentConnector(k8sClient, nil, vc, store))
 	migrationSvc := service.NewMigrationService(store, vc, a.migrationHistory)
 	alertSvc := service.NewAlertingService(cfg.StoragePath)
 	provSvc.SetSchemaAlerts(alertSvc)
@@ -2072,6 +2074,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		requestMetricsHandler: newRequestMetricsHandler(requestMetricsSvc),
 		auditHandler:          handler.NewAuditHandler(auditSvc),
 		snapshotHandler:       handler.NewSnapshotHandler(snapshotSvc),
+		trustedOrigins:        custommw.TrustedOrigins(cfg.StudioURL, cfg.CORSOrigins, cfg.AdminOrigin()),
 		migrationHandler:      handler.NewMigrationHandler(migrationSvc),
 		alertHandler:          newAlertHandler(alertSvc, store, sqlStore),
 		setupHandler:          handler.NewSetupHandler(setupSvc),
@@ -2436,7 +2439,12 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 				r.Use(admin)
 				r.Use(db)
 				r.Route("/backup", func(r chi.Router) { d.backupHandler.Routes(r) })
-				r.Route("/snapshot", func(r chi.Router) { d.snapshotHandler.Routes(r) })
+				r.Route("/snapshot", func(r chi.Router) {
+					// The GET export is a whole-database dump: it hands out the data, so a
+					// write-less token is refused, and a cookie GET must be a navigation.
+					r.Use(auth.RequireWriteCapableForSecrets, custommw.RequireNavigationOrTrustedOriginForCookieGet(d.trustedOrigins))
+					d.snapshotHandler.Routes(r)
+				})
 			})
 		})
 	})
@@ -3428,9 +3436,10 @@ func buildDocumentConnector(k8sClient k8s.KubeClient, docker provisioner.DockerC
 
 // buildSnapshotService exports through the gateway connector when there is
 // one; without it a DocumentDB project's export is refused (EXC-531).
-func buildSnapshotService(store storage.InstanceStore, k8sClient k8s.KubeClient,
+func buildSnapshotService(cfg config.AppConfig, store storage.InstanceStore, k8sClient k8s.KubeClient,
 	connector *docbrowser.GatewayConnector) *service.SnapshotService {
 	snapshots := service.NewSnapshotService(store, k8sClient)
+	snapshots.SetSpool(cfg.SnapshotSpoolPath, cfg.SnapshotSpoolMaxBytes)
 	if connector != nil {
 		snapshots.SetDocumentDumper(connector)
 	}

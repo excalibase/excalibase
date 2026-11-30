@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/docbrowser"
@@ -18,6 +19,8 @@ type SnapshotService struct {
 	store     storage.InstanceStore
 	k8sClient k8s.KubeClient
 	documents DocumentDumper
+	spool     snapshotSpool
+	running   sync.Map // project id -> struct{}: one dump at a time per project
 }
 
 // DocumentDumper writes a DocumentDB project's collections in mongodump's
@@ -34,6 +37,21 @@ func NewSnapshotService(store storage.InstanceStore, client k8s.KubeClient) *Sna
 	return &SnapshotService{store: store, k8sClient: client}
 }
 
+// ErrExportInProgress is a second export of a project that is already being
+// dumped. A dump reads the whole database, so one runs at a time per project.
+var ErrExportInProgress = errors.New("a snapshot of this project is already being exported; wait for it to finish")
+
+// SetSpool names the directory a DocumentDB export stages files in, and the
+// most bytes all exports may hold there at once (0 means no cap, for tests).
+func (s *SnapshotService) SetSpool(dir string, maxBytes int64) {
+	s.spool = snapshotSpool{dir: dir, maxBytes: maxBytes}
+}
+
+// SpoolDir is the directory exports stage files in; empty is the system temp directory.
+func (s *SnapshotService) SpoolDir() string {
+	return s.spool.dir
+}
+
 // SetDocumentDumper wires the document export. Without it a DocumentDB
 // project's export is refused rather than written without its documents.
 func (s *SnapshotService) SetDocumentDumper(dumper DocumentDumper) {
@@ -46,19 +64,31 @@ func (s *SnapshotService) ExportsDocuments() bool {
 	return s.documents != nil
 }
 
+// snapshotNameFormat is project id, then timestamp.
+const (
+	snapshotNameFormat = "%s-%s"
+	snapshotTimeLayout = "20060102-150405"
+)
+
 // snapshotExtensions are the files a snapshot's dump can be, by format.
 var snapshotExtensions = map[string]string{"custom": ".dump", "plain": ".sql"}
 
 // SnapshotExport is one validated export, ready to stream to a caller. Nothing
 // of it is kept: the dump goes to the writer as it is produced.
 type SnapshotExport struct {
-	Filename string
-	stream   func(ctx context.Context, w io.Writer) error
+	Filename  string
+	projectID string
+	running   *sync.Map
+	stream    func(ctx context.Context, w io.Writer) error
 }
 
 // WriteTo streams the export into w. An error after bytes were written means
 // the stream is incomplete.
 func (e *SnapshotExport) WriteTo(ctx context.Context, w io.Writer) error {
+	if _, busy := e.running.LoadOrStore(e.projectID, struct{}{}); busy {
+		return ErrExportInProgress
+	}
+	defer e.running.Delete(e.projectID)
 	return e.stream(ctx, w)
 }
 
@@ -84,21 +114,21 @@ func (s *SnapshotService) PrepareSnapshot(ctx context.Context, projectID string,
 	if inst.DocumentDB && s.documents == nil {
 		return nil, fmt.Errorf("project %s is a DocumentDB project and this platform cannot export its documents", projectID)
 	}
-	name := fmt.Sprintf("%s-%s", projectID, time.Now().UTC().Format("20060102-150405"))
+	name := fmt.Sprintf(snapshotNameFormat, projectID, time.Now().UTC().Format(snapshotTimeLayout))
 	dumpName := inst.DatabaseName + snapshotExtensions[format]
 	command := pgDumpCommand(inst.DatabaseName, format, req)
 	if inst.DocumentDB {
-		return &SnapshotExport{Filename: name + bundleExtension, stream: func(ctx context.Context, w io.Writer) error {
+		return &SnapshotExport{Filename: name + bundleExtension, projectID: projectID, running: &s.running, stream: func(ctx context.Context, w io.Writer) error {
 			return s.writeDocumentBundle(ctx, inst, command, dumpName, w)
 		}}, nil
 	}
-	return &SnapshotExport{Filename: name + snapshotExtensions[format], stream: func(ctx context.Context, w io.Writer) error {
+	return &SnapshotExport{Filename: name + snapshotExtensions[format], projectID: projectID, running: &s.running, stream: func(ctx context.Context, w io.Writer) error {
 		return s.streamDump(ctx, inst, command, w)
 	}}, nil
 }
 
 func (s *SnapshotService) streamDump(ctx context.Context, inst *domain.DatabaseInstance, command []string, w io.Writer) error {
-	if err := s.k8sClient.StreamExecInPod(ctx, inst.Namespace, inst.ProjectID+"-postgres-1", "postgres", command, nil, w); err != nil {
+	if err := s.k8sClient.StreamExecInPod(ctx, inst.Namespace, inst.ProjectID+"-postgres-1", defaultPostgresSuperuser, command, nil, w); err != nil {
 		return fmt.Errorf("pg_dump: %w", err)
 	}
 	return nil
