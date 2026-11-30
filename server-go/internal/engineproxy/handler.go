@@ -336,8 +336,9 @@ func (h *Handler) requireManagedJoin(ctx context.Context, body []byte) error {
 	return h.requireManaged(ctx, target)
 }
 
-// inspect reads an engine object the proxy needs to decide on a call. A try that gets no answer in time
-// is repeated, since a read changes nothing; an answer of any kind, a 404 included, ends it.
+// inspect reads an engine object the proxy needs to decide on a call. A try that gets no answer, whether it
+// timed out or the connection failed (refused, reset, EOF), is repeated up to inspectAttempts times, since
+// a read changes nothing; an answer of any kind, a 404 or an error status included, ends it.
 func (h *Handler) inspect(ctx context.Context, apiPath string, into any) error {
 	var err error
 	for attempt := 0; attempt < inspectAttempts && ctx.Err() == nil; attempt++ {
@@ -346,6 +347,7 @@ func (h *Handler) inspect(ctx context.Context, apiPath string, into any) error {
 		if answered {
 			return err
 		}
+		log.Printf("engine proxy: inspect %s: try %d of %d got no answer: %v", logsafe.Value(apiPath), attempt+1, inspectAttempts, err)
 	}
 	return err
 }
@@ -375,30 +377,38 @@ func (h *Handler) inspectOnce(ctx context.Context, apiPath string, into any) (an
 }
 
 func (h *Handler) checkBody(r *http.Request, check func([]byte) error) error {
+	checked, err := h.readCanonicalBody(r)
+	if err != nil {
+		return err
+	}
+	r.Body = io.NopCloser(bytes.NewReader(checked))
+	r.ContentLength = int64(len(checked))
+	// The slot is free again: a check may inspect the engine, and an engine that is slow must not hold
+	// the slots other bodies wait for.
+	return check(checked)
+}
+
+// readCanonicalBody reads and decodes a body while holding one of the bounded body-check slots; the
+// memory the slots bound is the decode's, and it is gone when this returns.
+func (h *Handler) readCanonicalBody(r *http.Request) ([]byte, error) {
 	timer := time.NewTimer(h.bodyCheckWait)
 	defer timer.Stop()
 	select {
 	case h.bodyChecks <- struct{}{}:
 		defer func() { <-h.bodyChecks }()
 	case <-timer.C:
-		return errBusy
+		return nil, errBusy
 	case <-r.Context().Done():
-		return r.Context().Err()
+		return nil, r.Context().Err()
 	}
 	body, err := h.readBody(r)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(body) > maxCreateBody {
-		return refuse("request body is larger than %d bytes", maxCreateBody)
+		return nil, refuse("request body is larger than %d bytes", maxCreateBody)
 	}
-	checked, err := canonicalBody(body)
-	if err != nil {
-		return err
-	}
-	r.Body = io.NopCloser(bytes.NewReader(checked))
-	r.ContentLength = int64(len(checked))
-	return check(checked)
+	return canonicalBody(body)
 }
 
 // responseControlKey carries the connection's controller, which owns the read deadline.

@@ -378,7 +378,7 @@ code=$(c -o /dev/null -w '%{http_code}' https://studio.localhost:$PORT/); h=$($D
 echo "== result: $pass passed, $fail failed"
 if [ "$fail" -gt 0 ]; then
   $COMPOSE $P ps -a 2>&1 | tail -20
-  $COMPOSE $P logs --tail 40 provisioning engine-proxy 2>&1 | tail -80
+  $COMPOSE $P logs --tail 400 provisioning engine-proxy 2>&1 | tail -600
 fi
 [ -n "${KEEP:-}" ] || { $COMPOSE $P down -v >/dev/null 2>&1; wipe_managed; drains_teardown; }
 [ "$fail" -eq 0 ]
