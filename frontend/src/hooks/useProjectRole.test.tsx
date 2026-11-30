@@ -52,6 +52,24 @@ describe('useProjectRole', () => {
     expect(result.current.canDevelop).toBe(false);
   });
 
+  test.each([['the project', '/provision/p1'], ['the organizations', '/orgs']])('a failed read of %s is reported and grants nothing', async (_name, failing) => {
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url === failing) return Promise.reject(new Error('boom'));
+      if (url === '/provision/p1') return Promise.resolve({ data: { projectId: 'p1', orgId: 'o1' } } as never);
+      return Promise.resolve({ data: [{ id: 'o1', name: 'O', slug: 'o', role: 'owner' }] } as never);
+    });
+    const { result } = renderHook(() => useProjectRole('p1'), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.failed).toBe(true));
+    expect(result.current.canDevelop).toBe(false);
+  });
+
+  test('a role that loads is not a failure', async () => {
+    mockOrgRole('viewer');
+    const { result } = renderHook(() => useProjectRole('p1'), { wrapper: wrapper() });
+    await waitFor(() => expect(result.current.role).toBe('viewer'));
+    expect(result.current.failed).toBe(false);
+  });
+
   test('an unknown role grants nothing', async () => {
     mockOrgRole('guest');
     const { result } = renderHook(() => useProjectRole('p1'), { wrapper: wrapper() });

@@ -1,10 +1,11 @@
 import { test, expect } from '@playwright/test';
-import { loginAs, mockProject, mockSchemaEndpoints } from './helpers';
+import { loginAs, mockProject, mockProjectRole, mockSchemaEndpoints } from './helpers';
 
 test.describe('SQL Editor Page', () => {
   test.beforeEach(async ({ page }) => {
     await loginAs(page);
     await mockProject(page);
+    await mockProjectRole(page, 'owner');
     await mockSchemaEndpoints(page);
     await page.goto('/project/test-project/sql');
   });
@@ -23,7 +24,8 @@ test.describe('SQL Editor Page', () => {
   });
 
   test('shows query history button', async ({ page }) => {
-    await expect(page.getByTestId('history-btn')).toBeVisible();
+    // Studio v2 keeps the history in a column beside the editor.
+    await expect(page.getByTestId('history-btn').or(page.getByRole('region', { name: 'History' }))).toBeVisible();
   });
 
   test('shows error on failed query', async ({ page }) => {

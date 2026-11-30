@@ -24,7 +24,7 @@ const InstancesPage = lazy(() => import('./pages/InstancesPage').then(m => ({ de
 const AddDatabasePage = lazy(() => import('./pages/AddDatabasePage').then(m => ({ default: m.AddDatabasePage })));
 const InstanceDetailPage = lazy(() => import('./pages/InstanceDetailPage').then(m => ({ default: m.InstanceDetailPage })));
 const ProvisionPage = lazy(() => import('./pages/ProvisionPage').then(m => ({ default: m.ProvisionPage })));
-const SqlEditorPage = lazy(() => import('./pages/SqlEditorPage').then(m => ({ default: m.SqlEditorPage })));
+const SqlEditorRoute = lazy(() => import('./pages/V2Routes').then(m => ({ default: m.SqlEditorRoute })));
 const TablesPage = lazy(() => import('./pages/TablesPage').then(m => ({ default: m.TablesPage })));
 const TablePermissionsPage = lazy(() => import('./pages/TablePermissionsPage').then(m => ({ default: m.TablePermissionsPage })));
 const FunctionsPage = lazy(() => import('./pages/FunctionsPage').then(m => ({ default: m.FunctionsPage })));
@@ -45,7 +45,7 @@ const MigrationsPage = lazy(() => import('./pages/MigrationsPage').then(m => ({ 
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then(m => ({ default: m.SettingsPage })));
 const VaultPage = lazy(() => import('./pages/VaultPage').then(m => ({ default: m.VaultPage })));
 const SetupPage = lazy(() => import('./pages/SetupPage').then(m => ({ default: m.SetupPage })));
-const SchemaDesignerPage = lazy(() => import('./pages/SchemaDesignerPage').then(m => ({ default: m.SchemaDesignerPage })));
+const SchemaRoute = lazy(() => import('./pages/V2Routes').then(m => ({ default: m.SchemaRoute })));
 const TriggersPage = lazy(() => import('./pages/TriggersPage').then(m => ({ default: m.TriggersPage })));
 const DocumentsPage = lazy(() => import('./pages/DocumentsPage').then(m => ({ default: m.DocumentsPage })));
 const MongoUsersPage = lazy(() => import('./pages/MongoUsersPage').then(m => ({ default: m.MongoUsersPage })));
@@ -131,8 +131,8 @@ export default function App() {
               {/* Pages that connect to the database: only an ACTIVE project's
                   is served, so other states say why (EXC-555). */}
               <Route element={<DatabaseRunning />}>
-                <Route path="sql" element={<SqlEditorPage />} />
-                <Route path="schema" element={<SchemaDesignerPage />} />
+                <Route path="sql" element={<SqlEditorRoute />} />
+                <Route path="schema" element={<SchemaRoute />} />
                 <Route path="database/tables" element={<TablesPage />} />
                 <Route path="database/tables/:schema/:table/permissions" element={<TablePermissionsPage />} />
                 <Route path="database/functions" element={<FunctionsPage />} />

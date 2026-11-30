@@ -11,7 +11,7 @@ vi.mock('../../api/client', () => ({ api: { get: vi.fn(), put: vi.fn() } }));
 vi.mock('../../hooks/useProjectRole', () => ({ useProjectRole: vi.fn() }));
 
 const asRole = (canAdmin: boolean) =>
-  vi.mocked(useProjectRole).mockReturnValue({ role: canAdmin ? 'admin' : 'developer', canDevelop: true, canAdmin, isLoading: false });
+  vi.mocked(useProjectRole).mockReturnValue({ role: canAdmin ? 'admin' : 'developer', canDevelop: true, canAdmin, isLoading: false, failed: false });
 
 const base: AuthSettings = { siteUrl: 'https://app.example.com', requireEmailVerification: false };
 

@@ -43,7 +43,7 @@ export function SchemaDesignerPage() {
       const entries = await Promise.all(
         tables.map(async (table) => {
           const response = await api.get<ColumnInfo[]>(
-            `/schema/${projectId}/tables/${table.name}/columns`
+            `/schema/${projectId}/tables/${encodeURIComponent(table.name)}/columns`
           );
           return [table.name, response.data] as const;
         })
