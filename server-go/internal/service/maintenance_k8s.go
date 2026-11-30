@@ -140,6 +140,17 @@ func (p *K8sMaintenancePatcher) RevertSafe(ctx context.Context, inst *domain.Dat
 	return parseErr == nil && known && dataMajor == major && specImage(cluster) == plan.ToImage, nil
 }
 
+// AlreadyBack: the cluster names plan.FromImage and its data is on plan.Major.
+func (p *K8sMaintenancePatcher) AlreadyBack(ctx context.Context, inst *domain.DatabaseInstance, plan MaintenancePlan) (bool, error) {
+	cluster, err := p.cluster(ctx, inst)
+	if err != nil {
+		return false, err
+	}
+	major, parseErr := strconv.ParseInt(plan.Major, 10, 64)
+	dataMajor, known := k8s.ClusterDataMajor(cluster)
+	return parseErr == nil && known && dataMajor == major && specImage(cluster) == plan.FromImage, nil
+}
+
 // backupHealth: archiving is configured and not failing, no backup is running,
 // and at least one backup completed.
 func (p *K8sMaintenancePatcher) backupHealth(ctx context.Context, inst *domain.DatabaseInstance, cluster *unstructured.Unstructured) error {

@@ -63,6 +63,9 @@ type MaintenancePatcher interface {
 	// data is still on plan.Major: only then is putting plan.FromImage back
 	// undoing this update and nobody else's change.
 	RevertSafe(ctx context.Context, inst *domain.DatabaseInstance, plan MaintenancePlan) (bool, error)
+	// AlreadyBack reports whether the cluster already names plan.FromImage on
+	// plan.Major, so there is nothing left to revert.
+	AlreadyBack(ctx context.Context, inst *domain.DatabaseInstance, plan MaintenancePlan) (bool, error)
 	// Serving reports whether the database serves on plan.ToImage now.
 	Serving(ctx context.Context, inst *domain.DatabaseInstance, plan MaintenancePlan) (bool, error)
 }
@@ -295,21 +298,32 @@ func (u *MaintenanceUpdater) roll(ctx context.Context, inst *domain.DatabaseInst
 }
 
 func (u *MaintenanceUpdater) finish(ctx context.Context, inst *domain.DatabaseInstance, run domain.MaintenanceUpdate, status, public string) {
-	at := u.Now().UTC()
-	// The record outlives a cancelled tick: a run left RUNNING is settled
-	// only after maintenanceStaleAfter.
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
-	done, err := u.Updates.FinishMaintenanceUpdate(writeCtx, run.ID, status, public, at)
+	finished, ok := u.recordFinish(writeCtx, run, status, public)
+	if !ok || u.Notifier == nil {
+		return
+	}
+	u.notify(writeCtx, inst, finished)
+}
+
+// record ends the run in the store without telling the owner.
+func (u *MaintenanceUpdater) record(ctx context.Context, run domain.MaintenanceUpdate, status, public string) {
+	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	u.recordFinish(writeCtx, run, status, public)
+}
+
+// recordFinish writes the end of a run; the record outlives a cancelled tick.
+func (u *MaintenanceUpdater) recordFinish(ctx context.Context, run domain.MaintenanceUpdate, status, public string) (domain.MaintenanceUpdate, bool) {
+	at := u.Now().UTC()
+	done, err := u.Updates.FinishMaintenanceUpdate(ctx, run.ID, status, public, at)
 	if err != nil || !done {
 		log.Printf("maintenance %s: record %s: %v (applied %v)", run.ProjectID, status, err, done)
-		return
+		return run, false
 	}
 	run.Status, run.Error, run.FinishedAt = status, public, &at
-	if u.Notifier == nil {
-		return
-	}
-	u.notify(writeCtx, inst, run)
+	return run, true
 }
 
 // maintenanceMailAttempts is how often the owner mail is tried; a mail that
@@ -385,6 +399,12 @@ func (u *MaintenanceUpdater) settleOne(ctx context.Context, run domain.Maintenan
 		return
 	}
 	if ctx.Err() != nil {
+		return
+	}
+	if back, err := u.Patcher.AlreadyBack(ctx, inst, plan); err == nil && back {
+		// The revert was stopped before it changed anything, or finished: the
+		// database is where it started, so the record closes without a mail.
+		u.record(ctx, run, domain.MaintenanceRolledBack, maintenanceRolledBackPublic)
 		return
 	}
 	safe, err := u.Patcher.RevertSafe(ctx, inst, plan)

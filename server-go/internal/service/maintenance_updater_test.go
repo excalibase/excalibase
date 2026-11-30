@@ -83,9 +83,11 @@ type fakePatcher struct {
 	calls      []string
 	// stillOnTarget: the cluster still names the update's image and its data
 	// is on the update's major, so a revert is safe.
-	toImage       string // overrides the plan target: the catalogue moved
-	stillOnTarget bool
-	cancel        context.CancelFunc
+	toImage        string // overrides the plan target: the catalogue moved
+	stillOnTarget  bool
+	alreadyBack    bool
+	cancelOnRevert bool
+	cancel         context.CancelFunc
 }
 
 var testPlan = MaintenancePlan{Major: "17", FromImage: "registry.example/pg:17@sha256:aa", ToImage: "registry.example/pg:17@sha256:bb"}
@@ -107,8 +109,16 @@ func (p *fakePatcher) Roll(_ context.Context, inst *domain.DatabaseInstance, _ M
 	return p.rollErr
 }
 
+func (p *fakePatcher) AlreadyBack(context.Context, *domain.DatabaseInstance, MaintenancePlan) (bool, error) {
+	return p.alreadyBack, nil
+}
+
 func (p *fakePatcher) Revert(_ context.Context, inst *domain.DatabaseInstance, _ MaintenancePlan) error {
 	p.calls = append(p.calls, "revert:"+inst.ProjectID)
+	if p.cancelOnRevert && p.cancel != nil {
+		p.cancel()
+		return context.Canceled
+	}
 	return p.revertErr
 }
 
@@ -517,5 +527,44 @@ func TestMaintenance_TheOwnerMailIsTriedAgain(t *testing.T) {
 	w.tick(context.Background())
 	if len(w.notifier.sent) != 1 || w.notifier.attempts != 3 {
 		t.Fatalf("sent %d after %d attempts", len(w.notifier.sent), w.notifier.attempts)
+	}
+}
+
+func staleMaintenanceRun() domain.MaintenanceUpdate {
+	return domain.MaintenanceUpdate{ID: "old", ProjectID: "p1", Status: domain.MaintenanceRunning, Major: "17",
+		FromImage: testPlan.FromImage, ToImage: testPlan.ToImage,
+		Window: time.Date(2026, 11, 22, 2, 0, 0, 0, time.UTC), StartedAt: sundayInWindow.Add(-5 * time.Hour)}
+}
+
+func TestMaintenance_AShutdownDuringASettleLeavesTheRunOpen(t *testing.T) {
+	w := newMaintenanceWorld(true, eligibleInstance("p1"))
+	w.store.runs = []domain.MaintenanceUpdate{staleMaintenanceRun()}
+	w.patcher.stillOnTarget = true
+	ctx, cancel := context.WithCancel(context.Background())
+	w.patcher.cancel, w.patcher.cancelOnRevert = cancel, true
+	w.tick(ctx)
+	if got := w.store.runs[0].Status; got != domain.MaintenanceRunning {
+		t.Fatalf("status = %s, want RUNNING for the next settler", got)
+	}
+	if len(w.notifier.sent) != 0 {
+		t.Fatal("mailed the owner about an unsettled run")
+	}
+}
+
+func TestMaintenance_ASettleThatFindsTheOldImageAlreadyBackClosesQuietly(t *testing.T) {
+	w := newMaintenanceWorld(true, eligibleInstance("p1"))
+	w.store.runs = []domain.MaintenanceUpdate{staleMaintenanceRun()}
+	w.patcher.alreadyBack = true // stopped before the update changed anything, or the revert finished
+	w.tick(context.Background())
+	if got := w.store.runs[0].Status; got != domain.MaintenanceRolledBack {
+		t.Fatalf("status = %s, want ROLLED_BACK", got)
+	}
+	if len(w.notifier.sent) != 0 {
+		t.Fatalf("mailed the owner: %+v", w.notifier.sent)
+	}
+	for _, call := range w.patcher.calls {
+		if call == "revert:p1" {
+			t.Fatal("reverted a cluster that is already back")
+		}
 	}
 }

@@ -298,3 +298,31 @@ func TestMaintenanceK8s_BudgetCoversARollAndItsRollback(t *testing.T) {
 		t.Fatalf("budget = %s, want %s", got, want)
 	}
 }
+
+func TestMaintenanceK8s_RevertIsNotSafeWhenTheDataMajorIsUnknown(t *testing.T) {
+	w := newMaintenanceK8sWorld(t)
+	plan, _ := w.patcher.Prepare(context.Background(), w.inst)
+	_ = unstructured.SetNestedField(w.cluster().Object, w.target, "spec", "imageName")
+	unstructured.RemoveNestedField(w.cluster().Object, "status", "pgDataImageInfo")
+	if safe, _ := w.patcher.RevertSafe(context.Background(), w.inst, plan); safe {
+		t.Fatal("safe although the cluster reports no data major")
+	}
+}
+
+func TestMaintenanceK8s_AlreadyBackNeedsTheOldImageAndAKnownMajor(t *testing.T) {
+	w := newMaintenanceK8sWorld(t)
+	plan, _ := w.patcher.Prepare(context.Background(), w.inst)
+	if back, err := w.patcher.AlreadyBack(context.Background(), w.inst, plan); err != nil || !back {
+		t.Fatalf("on the old image: %v, %v", back, err)
+	}
+	unstructured.RemoveNestedField(w.cluster().Object, "status", "pgDataImageInfo")
+	if back, _ := w.patcher.AlreadyBack(context.Background(), w.inst, plan); back {
+		t.Fatal("back although the data major is unknown")
+	}
+	w2 := newMaintenanceK8sWorld(t)
+	plan2, _ := w2.patcher.Prepare(context.Background(), w2.inst)
+	_ = unstructured.SetNestedField(w2.cluster().Object, w2.target, "spec", "imageName")
+	if back, _ := w2.patcher.AlreadyBack(context.Background(), w2.inst, plan2); back {
+		t.Fatal("back while the cluster names the update's image")
+	}
+}
