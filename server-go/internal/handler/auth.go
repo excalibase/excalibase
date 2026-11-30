@@ -208,13 +208,7 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	// The network's budget is spent only by a sign-up nothing has refused, and
 	// never by a live invite, which names the address it is for.
 	if !isFirstUser && inviteHash == "" {
-		allowed, err := h.signupGuard.AllowSignup(r.Context(), clientaddr.FromRequest(r))
-		if err != nil || !allowed {
-			if err == nil {
-				err = abuse.ErrSignupRateLimited
-			} else {
-				log.Printf("ERROR: sign-up budget: %v", err)
-			}
+		if err := h.spendSignup(r); err != nil {
 			writeSignupRefusal(w, err)
 			return
 		}
@@ -957,4 +951,17 @@ func (h *AuthHandler) GetSetupStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]bool{"hasAdmin": len(domain.HumanUsers(users)) > 0})
+}
+
+// spendSignup takes one sign-up from the client network's budget: nil to go on, else why not.
+func (h *AuthHandler) spendSignup(r *http.Request) error {
+	allowed, err := h.signupGuard.AllowSignup(r.Context(), clientaddr.FromRequest(r))
+	if err != nil {
+		log.Printf("ERROR: sign-up budget: %v", err)
+		return err
+	}
+	if !allowed {
+		return abuse.ErrSignupRateLimited
+	}
+	return nil
 }

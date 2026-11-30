@@ -15,23 +15,21 @@ import (
 // comes back, and that is the refusal. The row lock the conflict takes serialises concurrent
 // hits on one key, so the limit holds however many replicas count at once.
 const (
-	windowEnded = `c.window_start + make_interval(secs => c.window_secs) <= now()`
-
 	takeSQL = `INSERT INTO shared_rate_limits AS c (key, hits, window_start, window_secs)
 VALUES ($1, 1, now(), $3)
 ON CONFLICT (key) DO UPDATE SET
-  hits = CASE WHEN ` + windowEnded + ` THEN 1 ELSE c.hits + 1 END,
-  window_start = CASE WHEN ` + windowEnded + ` THEN now() ELSE c.window_start END,
+  hits = CASE WHEN c.window_start + make_interval(secs => c.window_secs) <= now() THEN 1 ELSE c.hits + 1 END,
+  window_start = CASE WHEN c.window_start + make_interval(secs => c.window_secs) <= now() THEN now() ELSE c.window_start END,
   window_secs = $3
-WHERE ` + windowEnded + ` OR c.hits < $2
+WHERE c.window_start + make_interval(secs => c.window_secs) <= now() OR c.hits < $2
 RETURNING hits`
 
 	refundSQL = `UPDATE shared_rate_limits AS c SET hits = GREATEST(c.hits - 1, 0)
-WHERE key = $1 AND NOT (` + windowEnded + `)`
+WHERE key = $1 AND c.window_start + make_interval(secs => c.window_secs) > now()`
 
 	clearSQL = `DELETE FROM shared_rate_limits WHERE key = ANY($1)`
 
-	sweepSQL = `DELETE FROM shared_rate_limits AS c WHERE ` + windowEnded
+	sweepSQL = `DELETE FROM shared_rate_limits AS c WHERE c.window_start + make_interval(secs => c.window_secs) <= now()`
 )
 
 // Postgres counts in the platform database, one round trip per hit.

@@ -119,7 +119,7 @@ func rateLimitWith(keyFn KeyFunc, limiter *KeyLimiter) func(http.Handler) http.H
 				return
 			}
 			if !limiter.Allow(key) {
-				w.Header().Set("Retry-After", "1")
+				w.Header().Set(headerRetryAfter, "1")
 				http.Error(w, `{"error":"rate limit exceeded"}`, http.StatusTooManyRequests)
 				return
 			}
@@ -224,6 +224,8 @@ func (s *rateState) gcLoop(interval time.Duration) {
 	}
 }
 
+const headerRetryAfter = "Retry-After"
+
 // sharedLimitUnavailableRetryAfter is how long a caller is told to wait when the shared
 // counter cannot be read, in seconds.
 const sharedLimitUnavailableRetryAfter = "5"
@@ -243,12 +245,12 @@ func SharedRateLimit(keyFn KeyFunc, limiter *ratelimit.Limiter) func(http.Handle
 			allowed, err := limiter.Allow(r.Context(), key)
 			if err != nil {
 				log.Printf("ERROR: rate limit counter unavailable, refusing: %v", err)
-				w.Header().Set("Retry-After", sharedLimitUnavailableRetryAfter)
+				w.Header().Set(headerRetryAfter, sharedLimitUnavailableRetryAfter)
 				http.Error(w, `{"error":"temporarily unavailable"}`, http.StatusServiceUnavailable)
 				return
 			}
 			if !allowed {
-				w.Header().Set("Retry-After", "1")
+				w.Header().Set(headerRetryAfter, "1")
 				http.Error(w, `{"error":"rate limit exceeded"}`, http.StatusTooManyRequests)
 				return
 			}
