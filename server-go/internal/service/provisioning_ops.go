@@ -407,7 +407,7 @@ func (s *ProvisioningService) GetMaintenanceWindow(projectID string) (*domain.Ma
 	if s.maintenanceSkips != nil {
 		skip, err := s.maintenanceSkips.MaintenanceSkip(context.Background(), projectID)
 		if err != nil {
-			return nil, fmt.Errorf("read maintenance skip: %w", err)
+			log.Printf("maintenance %s: read skip: %v", projectID, err)
 		}
 		cfg.LastSkip = skip
 	}

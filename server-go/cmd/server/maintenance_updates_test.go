@@ -7,6 +7,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -61,5 +62,44 @@ func TestMaintenanceUpdates_ChoicesAreRecordedWhateverTheFlag(t *testing.T) {
 	}
 	if wireMaintenanceChoices(svc, struct{}{}) {
 		t.Fatal("wired a store that cannot record a choice")
+	}
+}
+
+// startStore is every platform store the starter reads, with the updater's own two
+// stores and a leader lock that never leads, so no tick ever touches a cluster.
+type startStore struct {
+	storage.PlatformStore
+	storage.MaintenanceUpdateStore
+	storage.MajorUpgradeStore
+	backfills int
+}
+
+func (s *startStore) BackfillMaintenanceDefault(context.Context) (int64, error) {
+	s.backfills++
+	return 0, nil
+}
+
+func (s *startStore) LeaderLock(int64) storage.LeaderLock { return noLeader{} }
+
+type startKube struct{ k8s.KubeClient }
+
+func TestMaintenanceUpdates_StartingWithTheFlagOnRunsTheBackfillOnce(t *testing.T) {
+	cases := []struct {
+		name     string
+		features []features.Feature
+		want     int
+	}{
+		{"flag on", []features.Feature{features.MaintenanceUpdates}, 1},
+		{"flag off", nil, 0},
+	}
+	for _, c := range cases {
+		store := &startStore{}
+		cfg := config.AppConfig{ProvisionerMode: "k8s", DarkFeatures: c.features}
+		svc := service.NewProvisioningService(nil, nil, nil)
+		stop := startMaintenanceUpdates(cfg, store, nil, svc, startKube{}, nil)
+		stop()
+		if store.backfills != c.want {
+			t.Errorf("%s: the backfill ran %d times, want %d", c.name, store.backfills, c.want)
+		}
 	}
 }

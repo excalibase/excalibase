@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -113,10 +114,13 @@ func TestMaintenanceWindowOptOutIsKept(t *testing.T) {
 	}
 }
 
-type fakeSkipReader struct{ skip *domain.MaintenanceSkip }
+type fakeSkipReader struct {
+	skip *domain.MaintenanceSkip
+	err  error
+}
 
 func (f fakeSkipReader) MaintenanceSkip(context.Context, string) (*domain.MaintenanceSkip, error) {
-	return f.skip, nil
+	return f.skip, f.err
 }
 
 func TestGetMaintenanceWindowShowsWhyUpdatesSkippedTheDatabase(t *testing.T) {
@@ -152,6 +156,19 @@ func TestMaintenanceWindowRecordsOnlyAChoiceTheOwnerNamed(t *testing.T) {
 	}
 	if len(store.choices) != 1 || store.choices[0] != testOpsDB {
 		t.Fatalf("the owner's opt-out was not recorded as a choice: %v", store.choices)
+	}
+}
+
+func TestGetMaintenanceWindowStillAnswersWhenTheSkipCannotBeRead(t *testing.T) {
+	svc, _, _ := setupOpsTest(t)
+	_ = svc.SetMaintenanceWindow(context.Background(), testOpsDB, domain.MaintenanceWindowConfig{Window: "monday 04:00", DurationMinutes: 30})
+	svc.SetMaintenanceSkips(fakeSkipReader{err: errors.New("pq: connection to 10.1.2.3 refused")})
+	cfg, err := svc.GetMaintenanceWindow(testOpsDB)
+	if err != nil {
+		t.Fatalf("a skip that cannot be read failed the whole answer: %v", err)
+	}
+	if cfg.LastSkip != nil || cfg.Window != "monday 04:00" {
+		t.Errorf("cfg = %+v, want the window and no skip", cfg)
 	}
 }
 
