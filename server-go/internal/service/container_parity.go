@@ -1,0 +1,93 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"sync"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+)
+
+// ContainerParityEvery is how often the parity check runs.
+const ContainerParityEvery = 5 * time.Minute
+
+// ContainerParityMetric keys the one platform alert the check raises.
+const ContainerParityMetric = "platform.container_sync_parity"
+
+const containerParitySeverity = "CRITICAL"
+
+// ContainerParityChecker reads the parity counts from the platform database.
+type ContainerParityChecker interface {
+	ContainerParity(ctx context.Context) (domain.ContainerParity, error)
+}
+
+// ContainerParityJob alerts when the mirror triggers of the previous binary
+// and the projects table disagree, or a trigger recorded an error (EXC-764
+// R1). One platform alert stays open while anything is off and resolves when
+// the next check is clean.
+type ContainerParityJob struct {
+	checker  ContainerParityChecker
+	alerts   *AlertingService
+	leader   LeaderChecker
+	notifier AlertNotifier
+}
+
+// NewContainerParityJob builds the job; a nil leader means this replica always leads.
+func NewContainerParityJob(checker ContainerParityChecker, alerts *AlertingService, leader LeaderChecker) *ContainerParityJob {
+	return &ContainerParityJob{checker: checker, alerts: alerts, leader: leader}
+}
+
+// SetNotifier sends every raised or resolved alert on; without one it is only recorded.
+func (j *ContainerParityJob) SetNotifier(notifier AlertNotifier) { j.notifier = notifier }
+
+// RunOnce checks once, as leader only. A failed read changes nothing: it says
+// nothing about parity, so an open alert stays open.
+func (j *ContainerParityJob) RunOnce(ctx context.Context) {
+	if !isLeader(ctx, j.leader) {
+		return
+	}
+	parity, err := j.checker.ContainerParity(ctx)
+	if err != nil {
+		log.Printf("WARN: container parity check: %v", err)
+		return
+	}
+	change := j.alerts.Track("", ContainerParityMetric, !parity.Clean(), func() domain.Alert {
+		now := time.Now()
+		return domain.Alert{
+			ID: fmt.Sprintf("container-parity-%d", now.UnixNano()), Severity: containerParitySeverity,
+			Message: fmt.Sprintf("Project containers disagree with the databases the previous release writes: %d unresolved sync errors, %d databases without a container, %d with a missing container, %d out of step (see container_sync_errors and the failed-migration and stuck-container-delete runbooks)",
+				parity.UnresolvedErrors, parity.MissingContainerID, parity.DanglingContainerID, parity.Drift),
+			Timestamp: &domain.FlexTime{Time: now},
+		}
+	})
+	if j.notifier != nil && (change.Raised != nil || change.Resolved != nil) {
+		j.notifier.Notify(ctx, change)
+	}
+}
+
+// Start runs the check now and every interval until stop is called; stop
+// returns once the running check has ended.
+func (j *ContainerParityJob) Start(ctx context.Context, every time.Duration) func() {
+	ctx, cancel := context.WithCancel(ctx)
+	var done sync.WaitGroup
+	done.Add(1)
+	go func() {
+		defer done.Done()
+		ticker := time.NewTicker(every)
+		defer ticker.Stop()
+		for {
+			j.RunOnce(ctx)
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	return func() {
+		cancel()
+		done.Wait()
+	}
+}
