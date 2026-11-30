@@ -480,12 +480,17 @@ func TestASlowMailDoesNotHoldUpTheSweep(t *testing.T) {
 	}
 	<-slow.started
 	r.later(10 * time.Minute) // the mail is still going: no second sender is started
-	time.Sleep(100 * time.Millisecond)
+	select {
+	case <-slow.started:
+		t.Error("a second mail run started while the first was still going")
+	case <-time.After(300 * time.Millisecond): // a second run would signal at once; this only bounds the wait
+	}
 	if got := atomic.LoadInt32(&slow.calls); got != 1 {
 		t.Errorf("one mail run at a time: %d", got)
 	}
 	close(slow.release)
-	for deadline := time.Now().Add(2 * time.Second); !r.ledger.isNotified("u-p1") && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+	for deadline := time.Now().Add(2 * time.Second); !r.ledger.isNotified("u-p1") && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
 	}
 	if !r.ledger.isNotified("u-p1") {
 		t.Error("the mail is recorded once it is sent")
