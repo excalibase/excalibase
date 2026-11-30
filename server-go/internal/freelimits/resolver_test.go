@@ -220,3 +220,20 @@ func TestForProjectTierWithTheFlagOffLimitsNothing(t *testing.T) {
 		t.Errorf("%+v", got)
 	}
 }
+
+func TestAnswersFromPastMonthsAreDropped(t *testing.T) {
+	c := &caps{over: map[string]bool{}}
+	clock := mid
+	r := New(on(), capTable, plans{tier: domain.Free}).WithEgressCaps(c, func() time.Time { return clock })
+	for _, project := range []string{"a", "b", "c"} {
+		r.ForProject(context.Background(), project)
+	}
+	if len(r.seen) != 3 {
+		t.Fatalf("seen %d", len(r.seen))
+	}
+	clock = clock.AddDate(0, 1, 0)
+	r.ForProject(context.Background(), "a")
+	if len(r.seen) != 1 {
+		t.Errorf("only this month's answers are kept: %d", len(r.seen))
+	}
+}

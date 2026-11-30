@@ -34,8 +34,9 @@ type Resolver struct {
 	now   func() time.Time
 
 	// seen is the last cap answer read for each project, so a short database error does not flap an app.
-	mu   sync.Mutex
-	seen map[string]seenCap
+	mu        sync.Mutex
+	seen      map[string]seenCap
+	seenMonth time.Time
 }
 
 type seenCap struct {
@@ -119,8 +120,8 @@ func (r *Resolver) overCap(ctx context.Context, projectID string) (over, known b
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err == nil {
-		if r.seen == nil {
-			r.seen = map[string]seenCap{}
+		if r.seen == nil || r.seenMonth != month {
+			r.seen, r.seenMonth = map[string]seenCap{}, month // past months' answers are never read again
 		}
 		r.seen[projectID] = seenCap{month: month, over: over}
 		return over, true

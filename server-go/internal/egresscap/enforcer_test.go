@@ -3,6 +3,8 @@ package egresscap
 import (
 	"context"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,10 +21,12 @@ type fakeUsage struct {
 	bytes map[string]float64
 	err   error
 	asked []time.Time
+	tiers [][]string
 }
 
-func (u *fakeUsage) MonthTxBytesByOwner(_ context.Context, month time.Time) (map[string]float64, error) {
+func (u *fakeUsage) MonthTxBytesByOwner(_ context.Context, month time.Time, tiers []string) (map[string]float64, error) {
 	u.asked = append(u.asked, month)
+	u.tiers = append(u.tiers, tiers)
 	return u.bytes, u.err
 }
 
@@ -36,6 +40,7 @@ func (d fakeDirectory) ReviewDirectory(context.Context) ([]behaviour.Subject, ma
 }
 
 type fakeLedger struct {
+	mu       sync.Mutex
 	caps     map[string]Cap
 	notified map[string]bool
 	attempts map[string][]time.Time
@@ -56,6 +61,8 @@ func (l *fakeLedger) RecordCap(_ context.Context, c Cap) (bool, error) {
 }
 
 func (l *fakeLedger) UnnotifiedCaps(_ context.Context, month time.Time) ([]Cap, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	var out []Cap
 	for owner, c := range l.caps {
 		if c.Month.Equal(month) && !l.notified[owner] && !l.gaveUp[owner] {
@@ -69,7 +76,9 @@ func (l *fakeLedger) UnnotifiedCaps(_ context.Context, month time.Time) ([]Cap, 
 	return out, nil
 }
 
-func (l *fakeLedger) RecordNoticeAttempt(_ context.Context, ownerID string, _ time.Time, at time.Time, sent, giveUp bool) error {
+func (l *fakeLedger) RecordNoticeAttempt(_ context.Context, ownerID string, _, at time.Time, sent, giveUp bool) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	l.attempts[ownerID] = append(l.attempts[ownerID], at)
 	if sent {
 		l.notified[ownerID] = true
@@ -78,6 +87,12 @@ func (l *fakeLedger) RecordNoticeAttempt(_ context.Context, ownerID string, _ ti
 		l.gaveUp[ownerID] = true
 	}
 	return nil
+}
+
+func (l *fakeLedger) isNotified(owner string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.notified[owner]
 }
 
 func (l *fakeLedger) PruneCaps(_ context.Context, before time.Time) error {
@@ -138,6 +153,7 @@ func newRig(usage map[string]float64, projects ...behaviour.Subject) *rig {
 		OnChange: func() { r.changes++ },
 	}, limits, behaviour.Rules{MuteDays: 14, GrowthFactor: 2})
 	r.enforcer.now = func() time.Time { return r.clock }
+	r.enforcer.async = false
 	return r
 }
 
@@ -421,5 +437,57 @@ func TestAnOwnerWithNoAddressIsGivenUpOnAtOnce(t *testing.T) {
 	}
 	if _, throttled := r.ledger.caps["u-p1"]; !throttled {
 		t.Error("the throttle stands without the mail")
+	}
+}
+
+func TestOnlyTheTiersWithAMonthlyCapAreCounted(t *testing.T) {
+	r := newRig(map[string]float64{}, project("p1", "free"))
+	r.pass()
+	if len(r.usage.tiers) != 1 || len(r.usage.tiers[0]) != 2 || r.usage.tiers[0][0] != "free" || r.usage.tiers[0][1] != "standard" {
+		t.Errorf("traffic on a plan with a cap counts, paid-plan traffic does not: %v", r.usage.tiers)
+	}
+	r.enforcer.limits.StandardCap = config.EgressCap{ThrottleBitsPerSecond: 1_000_000}
+	r.clock = r.clock.Add(time.Hour)
+	r.pass()
+	if got := r.usage.tiers[1]; len(got) != 1 || got[0] != "free" {
+		t.Errorf("a plan with no cap is left out: %v", got)
+	}
+}
+
+type blockingNotifier struct {
+	started, release chan struct{}
+	calls            int32
+}
+
+func (b *blockingNotifier) OverCap(context.Context, Notice) error {
+	atomic.AddInt32(&b.calls, 1)
+	b.started <- struct{}{}
+	<-b.release
+	return nil
+}
+
+func TestASlowMailDoesNotHoldUpTheSweep(t *testing.T) {
+	r := newRig(map[string]float64{"u-p1": 2500}, project("p1", "free"))
+	slow := &blockingNotifier{started: make(chan struct{}, 4), release: make(chan struct{})}
+	r.enforcer.deps.Notifier = slow
+	r.enforcer.async = true
+	done := make(chan struct{})
+	go func() { r.pass(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Sample waited for the mail")
+	}
+	<-slow.started
+	r.later(10 * time.Minute) // the mail is still going: no second sender is started
+	time.Sleep(100 * time.Millisecond)
+	if got := atomic.LoadInt32(&slow.calls); got != 1 {
+		t.Errorf("one mail run at a time: %d", got)
+	}
+	close(slow.release)
+	for deadline := time.Now().Add(2 * time.Second); !r.ledger.isNotified("u-p1") && time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
+	}
+	if !r.ledger.isNotified("u-p1") {
+		t.Error("the mail is recorded once it is sent")
 	}
 }

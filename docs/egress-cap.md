@@ -10,11 +10,11 @@ When the bytes an owner's apps sent in a calendar month (UTC), as measured by th
 4. The admin review list gets one `monthly_egress_cap` row per owner, refreshed on every look. Dismissing it mutes it like any other review.
 5. On the first look of the next month the throttle is lifted. Turning `FEATURE_NETMETER` off lifts it at once.
 
-The cap runs on every tick of the limit sweeper's leader, so the replica that decides a throttle applies it on its next tick (about 10 seconds). There is no cross-replica delay.
+The mail is sent off the tick, one run at a time, so a slow mail server never delays a throttle. The cap runs on every tick of the limit sweeper's leader, so the replica that decides a throttle applies it on its next tick (about 10 seconds). There is no cross-replica delay.
 
 If the cap state cannot be read, the last answer of the month stands, so a short database error does not roll pods. With no earlier answer, a deploy is held to the throttle (never to the plan rate) and the sweeper leaves running apps alone until the state can be read.
 
-An owner is judged on the strictest allowance among its projects' plans. An unknown plan gets the Free cap, so it is never uncapped. Enterprise has no cap. Meter rows with no owner stamp (from before the stamp existed) cannot be attributed and do not count. The meter keeps hourly rows 32 days, so a 31-day month is counted whole.
+An owner is judged on the strictest allowance among its projects' plans. An unknown plan gets the Free cap, so it is never uncapped. Enterprise has no cap. Only traffic stamped with a plan that has a cap counts, so paid-org traffic of the same owner does not use up a Free allowance. Meter rows with no owner stamp (from before the stamp existed) cannot be attributed and do not count. The meter keeps hourly rows 32 days, so a 31-day month is counted whole.
 
 | Variable | Default | Meaning |
 |---|---|---|

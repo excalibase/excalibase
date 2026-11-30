@@ -6,6 +6,7 @@ import (
 	"log"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/behaviour"
@@ -43,8 +44,9 @@ type Notice struct {
 }
 
 // Usage adds up the bytes each owner's apps sent in a month, from the meter. Deleted apps and projects count.
+// Only traffic stamped with one of the tiers counts: paid-plan traffic must not use up a Free allowance.
 type Usage interface {
-	MonthTxBytesByOwner(ctx context.Context, month time.Time) (map[string]float64, error)
+	MonthTxBytesByOwner(ctx context.Context, month time.Time, tiers []string) (map[string]float64, error)
 }
 
 // Directory says who owns each live project and on what plan.
@@ -96,10 +98,14 @@ type Enforcer struct {
 
 	lastCheck, lastPrune time.Time
 	lastMonth            time.Time
+
+	// async sends the mail off the caller's tick; notifying keeps it to one run at a time.
+	async     bool
+	notifying atomic.Bool
 }
 
 func NewEnforcer(deps Deps, limits config.FreeLimitsConfig, rules behaviour.Rules) *Enforcer {
-	return &Enforcer{deps: deps, limits: limits, rules: rules, now: time.Now}
+	return &Enforcer{deps: deps, limits: limits, rules: rules, now: time.Now, async: true}
 }
 
 // Sample is one tick of the metrics loop; it looks at most every CapCheckEvery.
@@ -114,7 +120,7 @@ func (e *Enforcer) Sample(ctx context.Context) {
 	if e.recordNewCaps(ctx, now, month) {
 		changed = true
 	}
-	e.notify(ctx, now, month)
+	e.sendNotices(ctx, now, month)
 	e.pruneIfDue(ctx, now, month)
 	if changed {
 		e.requestSweep()
@@ -198,13 +204,25 @@ func (e *Enforcer) owners(projects map[string]behaviour.Subject) []judged {
 	return out
 }
 
+// cappedTiers are the lower-case plan names that have a monthly cap.
+func (e *Enforcer) cappedTiers() []string {
+	var tiers []string
+	for name, allowance := range map[domain.TierType]config.EgressCap{domain.Free: e.limits.FreeCap, domain.Standard: e.limits.StandardCap} {
+		if allowance.MonthlyBytes > 0 && allowance.ThrottleBitsPerSecond > 0 {
+			tiers = append(tiers, strings.ToLower(string(name)))
+		}
+	}
+	sort.Strings(tiers)
+	return tiers
+}
+
 func (e *Enforcer) read(ctx context.Context, month time.Time) (map[string]behaviour.Subject, map[string]float64, bool) {
 	_, projects, err := e.deps.Directory.ReviewDirectory(ctx)
 	if err != nil {
 		log.Printf("egress cap: directory: %v", err)
 		return nil, nil, false
 	}
-	usage, err := e.deps.Usage.MonthTxBytesByOwner(ctx, month)
+	usage, err := e.deps.Usage.MonthTxBytesByOwner(ctx, month, e.cappedTiers())
 	if err != nil {
 		log.Printf("egress cap: usage: %v", err)
 		return nil, nil, false
@@ -224,6 +242,22 @@ func (e *Enforcer) review(ctx context.Context, now time.Time, project behaviour.
 	if _, err := e.deps.Reviews.RecordFinding(ctx, finding, now, e.rules); err != nil {
 		log.Printf("egress cap: review of %s: %v", c.ProjectID, err)
 	}
+}
+
+// sendNotices mails the owners off the sweep's tick, one run at a time, so a slow mail server never
+// delays applying a throttle. The mail is retried from the ledger, so a run skipped here is not lost.
+func (e *Enforcer) sendNotices(ctx context.Context, now, month time.Time) {
+	if !e.async {
+		e.notify(ctx, now, month)
+		return
+	}
+	if !e.notifying.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer e.notifying.Store(false)
+		e.notify(ctx, now, month)
+	}()
 }
 
 // notify mails every owner not yet told this month. A failed mail is tried again after a wait that doubles,

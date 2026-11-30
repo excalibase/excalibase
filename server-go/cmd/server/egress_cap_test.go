@@ -14,7 +14,7 @@ import (
 
 type fakeCapStore struct{ over bool }
 
-func (fakeCapStore) MonthTxBytesByOwner(context.Context, time.Time) (map[string]float64, error) {
+func (fakeCapStore) MonthTxBytesByOwner(context.Context, time.Time, []string) (map[string]float64, error) {
 	return nil, nil
 }
 func (fakeCapStore) ReviewDirectory(context.Context) ([]behaviour.Subject, map[string]behaviour.Subject, error) {

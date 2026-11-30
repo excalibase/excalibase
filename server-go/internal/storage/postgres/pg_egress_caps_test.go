@@ -143,7 +143,7 @@ func TestEgressCaps_MonthBytesAreSummedPerOwnerAcrossProjectsAndDeletedApps(t *t
 	if err := store.PruneNetSamples(ctx, now); err != nil {
 		t.Fatal(err)
 	}
-	got, err := store.MonthTxBytesByOwner(ctx, capNovember)
+	got, err := store.MonthTxBytesByOwner(ctx, capNovember, []string{"free", "standard"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,5 +175,32 @@ func TestEgressCaps_TheCapShowsOnTheReviewListAsOneRowPerOwner(t *testing.T) {
 	r := reviews[0]
 	if r.Signal != behaviour.SignalMonthlyEgressCap || r.ProjectID != "p1" || r.AppID != "" || r.Evidence["txBytes"] != 3000 || r.Peak != 300 {
 		t.Errorf("review %+v", r)
+	}
+}
+
+func TestEgressCaps_PaidPlanTrafficDoesNotCountTowardTheFreeAllowance(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 11, 26, 10, 30, 0, 0, time.UTC)
+	row := func(minute int, project, tier string, tx float64) netmeter.Sample {
+		s := netmeter.Sample{At: time.Date(2026, 11, 26, 10, minute, 0, 0, time.UTC), ProjectID: project, AppID: "a", TxBps: tx}
+		s.OwnerID, s.Tier = "u-1", tier
+		return s
+	}
+	if err := store.AppendNetSamples(ctx, []netmeter.Sample{row(1, "p-free", "free", 10), row(2, "p-paid", "enterprise", 1000), row(3, "p-unstamped", "", 500)}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.MonthTxBytesByOwner(ctx, capNovember, []string{"free"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["u-1"] != 600 {
+		t.Errorf("only the Free project's 600 bytes count, got %v", got)
+	}
+	if err := store.PruneNetSamples(ctx, now.Add(2*time.Hour)); err != nil { // roll the hour up: the hourly rows follow the same rule
+		t.Fatal(err)
+	}
+	if got, _ = store.MonthTxBytesByOwner(ctx, capNovember, []string{"free"}); got["u-1"] != 600 {
+		t.Errorf("rolled-up rows follow the same rule: %v", got)
 	}
 }

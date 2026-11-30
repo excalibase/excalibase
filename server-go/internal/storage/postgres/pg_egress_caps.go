@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lib/pq"
+
 	"github.com/excalibase/provisioning-poc/internal/egresscap"
 )
 
@@ -85,21 +87,24 @@ func (s *Store) PruneCaps(ctx context.Context, before time.Time) error {
 // monthTxSQL adds up each owner's bytes sent since the month began: the
 // hourly rows, plus the minutes of the hours not rolled up yet (the same
 // split as volumeSQL, so no minute is counted twice). The meter stamps every
-// row with its owner, so deleted apps and projects still count and a new
-// project starts with what the owner already used. Rows with no owner (from
-// before the stamp) cannot be attributed and are left out.
+// row with its owner and tier, so deleted apps and projects still count, a new
+// project starts with what the owner already used, and traffic of a plan with no
+// cap (a paid org of the same owner) does not use up the Free allowance. Rows
+// with no owner or a tier outside $2 cannot be attributed and are left out.
 const monthTxSQL = `
 	SELECT owner_id, SUM(bytes) FROM (
-		SELECT owner_id, SUM(avg_tx_bps * samples * 60) AS bytes FROM app_net_hourly WHERE hour >= $1 AND owner_id <> '' GROUP BY owner_id
+		SELECT owner_id, SUM(avg_tx_bps * samples * 60) AS bytes FROM app_net_hourly
+		WHERE hour >= $1 AND owner_id <> '' AND tier = ANY($2) GROUP BY owner_id
 		UNION ALL
 		SELECT owner_id, SUM(tx_bps * 60) FROM app_net_samples
-		WHERE ts >= $1 AND owner_id <> '' AND ts >= COALESCE((SELECT MAX(hour) + INTERVAL '1 hour' FROM app_net_hourly), '-infinity'::timestamptz)
+		WHERE ts >= $1 AND owner_id <> '' AND tier = ANY($2)
+		  AND ts >= COALESCE((SELECT MAX(hour) + INTERVAL '1 hour' FROM app_net_hourly), '-infinity'::timestamptz)
 		GROUP BY owner_id
 	) parts GROUP BY owner_id`
 
-// MonthTxBytesByOwner is each owner's bytes sent since the month began.
-func (s *Store) MonthTxBytesByOwner(ctx context.Context, month time.Time) (map[string]float64, error) {
-	rows, err := s.db.QueryContext(ctx, monthTxSQL, month.UTC())
+// MonthTxBytesByOwner is each owner's bytes sent since the month began, on the given (lower-case) tiers.
+func (s *Store) MonthTxBytesByOwner(ctx context.Context, month time.Time, tiers []string) (map[string]float64, error) {
+	rows, err := s.db.QueryContext(ctx, monthTxSQL, month.UTC(), pq.Array(tiers))
 	if err != nil {
 		return nil, fmt.Errorf("month tx bytes: %w", err)
 	}
