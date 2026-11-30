@@ -202,7 +202,15 @@ as_app() {
   $DOCKER run --rm --network "excalibase-net-$PID" --env-file "$W/app-db.env" "$(mirror_ref docker.io/library/postgres:17-alpine)" \
     sh -c 'psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -tAc "$0"' "$1" 2>&1
 }
-[ "$(as_app "SELECT rolsuper OR rolbypassrls OR rolreplication FROM pg_roles WHERE rolname = current_user")" = f ] && ok "the app login is no superuser" || ko "the app login: $(as_app 'SELECT current_user')"
+# A failure says what was asked and what came back: the role's own attributes, and whether the query
+# returned no row at all (a flake of the helper container) rather than a role with a privilege.
+app_login=$(as_app "SELECT rolsuper OR rolbypassrls OR rolreplication FROM pg_roles WHERE rolname = current_user")
+if [ "$app_login" = f ]; then
+  ok "the app login is no superuser"
+else
+  attributes=$(as_app "SELECT format('user=%s super=%s bypassrls=%s replication=%s', current_user, rolsuper, rolbypassrls, rolreplication) FROM pg_roles WHERE rolname = current_user")
+  ko "the app login: check returned '${app_login:-<no output>}'; attributes: ${attributes:-<no rows or no output>}"
+fi
 out=$(as_app "INSERT INTO notes (body) VALUES ('from the app') RETURNING body")
 [ "$out" = "from the app" ] && ok "the app writes a migrated table" || ko "app write: ${out:0:300}"
 out=$(as_app "SELECT count(*) FROM notes")

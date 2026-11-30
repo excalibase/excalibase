@@ -21,14 +21,14 @@ import re
 import sys
 
 FIRST_PARTY = ("excalibase/provisioning", "excalibase/studio", "excalibase/excalibase-auth", "excalibase/excalibase-graphql")
-RELEASE_TAG = re.compile(r":\$\{TAG(?::-\d+\.\d+\.\d+)?\}$")
+RELEASE_TAG = re.compile(r":\$\{TAG:-\d+\.\d+\.\d+\}$")
 DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
 VARIABLE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:-|:\+|-|\+)(.*))?\}$", re.S)
 KEY = re.compile(r"^\s*(?:-\s+)?(?:export\s+)?([A-Za-z0-9_.-]*image(?:s)?)\s*[:=]\s*(.*)$", re.I)
 REGISTRY_REFERENCE = re.compile(
     r"(?<![\w./-])(?:docker\.io|ghcr\.io|quay\.io|gcr\.io|registry\.k8s\.io|mcr\.microsoft\.com)/[a-z0-9][a-z0-9._/-]*"
     r"(?::[A-Za-z0-9_][A-Za-z0-9._-]*)?(?:@sha256:[0-9a-f]+)?")
-ENGINE_COMMAND = re.compile(r"^(?:docker|podman|\S*/docker|\S*/podman|\$\{?(?:DOCKER|ENGINE|podman_api|COMPOSE)\}?)$")
+ENGINE_COMMAND = re.compile(r"^(?:docker|podman|nerdctl|\S*/docker|\S*/podman|\S*/nerdctl|\$\{?(?:DOCKER|ENGINE|podman_api|COMPOSE)\}?)$")
 BOOLEAN_FLAGS = {"--rm", "-d", "--detach", "-i", "-t", "-it", "-ti", "--interactive", "--tty", "--init", "--privileged",
                  "--read-only", "-q", "--quiet", "--no-healthcheck", "--all-tags", "--sig-proxy", "--oom-kill-disable"}
 
@@ -84,20 +84,63 @@ def problems_in_value(value, optional_empty):
     return found
 
 
+GLOBAL_FLAGS_WITH_VALUE = {"--context", "-c", "--config", "-H", "--host", "-l", "--log-level", "--tlscacert", "--tlscert", "--tlskey",
+                           "--url", "--connection", "--identity", "--remote", "--namespace", "-n", "--address", "-a", "--cni-path"}
+VERBS = {"run", "create", "pull"}
+OBJECT_COMMANDS = {"container", "image"}
+
+
+def verb_index(words, engine):
+    """The index of run|create|pull after the engine word, past its global flags and a `container`/`image` subcommand."""
+    index = engine + 1
+    while index < len(words):
+        word = words[index]
+        if word.startswith("-"):
+            index += 2 if word in GLOBAL_FLAGS_WITH_VALUE else 1
+        elif word in OBJECT_COMMANDS:
+            index += 1
+        else:
+            return index if word in VERBS else None
+    return None
+
+
 def image_after_command(words):
     """The image argument of `run|create|pull`, or None when there is no such command."""
-    for index, word in enumerate(words[:-1]):
-        if ENGINE_COMMAND.match(strip_quotes(word)) and words[index + 1] in ("run", "create", "pull"):
-            rest = iter(words[index + 2:])
-            for argument in rest:
-                if argument.startswith("-"):
-                    short_with_value = len(argument) == 2 and argument in ("-e", "-v", "-p", "-u", "-w", "-l", "-h", "-m", "-c")
-                    long_with_value = argument.startswith("--") and "=" not in argument and argument not in BOOLEAN_FLAGS
-                    if short_with_value or long_with_value:
-                        next(rest, None)
-                    continue
-                return argument
+    for engine, word in enumerate(words):
+        if not ENGINE_COMMAND.match(strip_quotes(word)):
+            continue
+        verb = verb_index(words, engine)
+        if verb is None:
+            continue
+        rest = iter(words[verb + 1:])
+        for argument in rest:
+            if argument.startswith("-"):
+                short_with_value = len(argument) == 2 and argument in ("-e", "-v", "-p", "-u", "-w", "-l", "-h", "-m", "-c")
+                long_with_value = argument.startswith("--") and "=" not in argument and argument not in BOOLEAN_FLAGS
+                if short_with_value or long_with_value:
+                    next(rest, None)
+                continue
+            return argument
     return None
+
+
+FLOW_KEY = re.compile(r"(?:(?<!\$)\{|,)\s*([A-Za-z0-9_.-]*image(?:s)?)\s*:\s*", re.I)
+
+
+def flow_values(code):
+    """The value of every image key inside a YAML flow mapping, up to its closing , or }."""
+    for match in FLOW_KEY.finditer(code):
+        depth, end = 0, len(code)
+        for position in range(match.end(), len(code)):
+            char = code[position]
+            if char == "{":
+                depth += 1
+            elif char == "}" and depth == 0 or char == "," and depth == 0:
+                end = position
+                break
+            elif char == "}":
+                depth -= 1
+        yield code[match.end():end]
 
 
 def logical_lines(text):
@@ -118,13 +161,19 @@ def logical_lines(text):
 def check_text(text):
     """(line number, reason) for every image in text that is not pinned."""
     found = []
-    for number, line in logical_lines(text):
+    lines = list(logical_lines(text))
+    for position, (number, line) in enumerate(lines):
         if line.lstrip().startswith("#"):
             continue
         code = re.split(r"\s#", line, maxsplit=1)[0]
         key = KEY.match(code)
+        if key and key.group(2).strip() in (">", ">-", ">+", "|", "|-", "|+") and position + 1 < len(lines):
+            # A block scalar: the image is on the next line.
+            key = KEY.match(f"{key.group(1)}: {lines[position + 1][1].strip()}")
         if key:
             found += [(number, reason) for reason in problems_in_value(value_of(key.group(2)), optional_empty=not line.lstrip().startswith(("image:", "- image:")))]
+        for flowed in flow_values(code):
+            found += [(number, reason) for reason in problems_in_value(value_of(flowed), optional_empty=False)]
         argument = image_after_command(code.split())
         if argument is not None:
             found += [(number, reason) for reason in problems_in_value(strip_quotes(argument), optional_empty=False)]
