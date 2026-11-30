@@ -123,7 +123,7 @@ services:
   # for it from a volume and never holds the bootstrap superuser's password. Runs at every start, so an install
   # made before this existed has its objects handed over the first time.
   platform-db-role:
-    image: docker.io/library/postgres:17-alpine
+    image: docker.io/library/postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
     container_name: excalibase-platform-db-role
     entrypoint: ["sh", "/platform-db-role.sh"]
     environment:
