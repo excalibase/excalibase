@@ -274,6 +274,8 @@ function resolveVendoredLibDir(): string {
   try { return Deno.realPathSync("./vendor/excalibase-server"); } catch (_) { return "./vendor/excalibase-server"; }
 }
 const VENDORED_LIB_DIR: string = resolveVendoredLibDir();
+// The one file outside the vendor dir a function may read: deno.json maps node:process to it.
+const PROCESS_SHIM_PATH = new URL("./runtime/process_shim.mjs", import.meta.url).pathname;
 
 /** Build the JS source that runs inside the Deno Web Worker. */
 function buildWorkerCode(userCode: string, secrets: Record<string, string>): string {
@@ -382,6 +384,9 @@ function buildWorkerCode(userCode: string, secrets: Record<string, string>): str
       // BroadcastChannel is shared by every worker in this process, so it would
       // carry messages between requests, functions and projects.
       delete globalThis.BroadcastChannel;
+      // navigator.locks is shared by every worker too (query() lists other
+      // projects' lock names). The getter lives on the prototype.
+      delete Object.getPrototypeOf(globalThis.navigator).locks;
       // process.getBuiltinModule hands out Node built-ins without the import map.
       // (node:process's default export is the same object as the global.)
       {
@@ -1461,7 +1466,7 @@ class FunctionRuntime {
 
     // The egress allowlist (EXC-348) and the worker's scoped read access to the
     // vendored @excalibase/server directory (Phase 9b.G).
-    const spec: WorkerSpec = { workerCode: buildWorkerCode(code, secrets), net: egressAllowlist(allowedHosts), read: [VENDORED_LIB_DIR], initTimeoutMs: WORKER_INIT_TIMEOUT_MS };
+    const spec: WorkerSpec = { workerCode: buildWorkerCode(code, secrets), net: egressAllowlist(allowedHosts), read: [VENDORED_LIB_DIR, PROCESS_SHIM_PATH], initTimeoutMs: WORKER_INIT_TIMEOUT_MS };
     const booted = await bootWorker(spec).catch((err: unknown) => this.refused(id, err));
     const initMetadataExports = booted.metadataExports;
     // A function that is not warm only needed this boot to validate its module:

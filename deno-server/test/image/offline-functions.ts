@@ -31,15 +31,21 @@ if (failed) Deno.exit(1);
 // globals and built-ins that would carry data between requests and projects or
 // start threads past the per-request worker cap.
 const sealed = `export default async () => {
-  const out = { broadcast: typeof BroadcastChannel, worker: typeof Worker, caches: typeof caches };
+  const out = { broadcast: typeof BroadcastChannel, worker: typeof Worker, caches: typeof caches, locks: typeof navigator.locks };
   for (const spec of ["node:worker_threads", "worker_threads", "node:cluster"]) {
     try { process.getBuiltinModule(spec); out[spec] = "LOADED"; } catch (_) { out[spec] = "refused"; }
     try { await import(spec); out["import " + spec] = "LOADED"; } catch (_) { out["import " + spec] = "refused"; }
   }
+  try {
+    const named = await import("node:process");
+    named.getBuiltinModule("node:worker_threads");
+    out["named node:process"] = "LOADED";
+  } catch (_) { out["named node:process"] = "refused"; }
   return Response.json(out);
 };`;
 const wantSealed = {
-  broadcast: "undefined", worker: "undefined", caches: "undefined",
+  broadcast: "undefined", worker: "undefined", caches: "undefined", locks: "undefined",
+  "named node:process": "refused",
   "node:worker_threads": "refused", "import node:worker_threads": "refused",
   worker_threads: "refused", "import worker_threads": "refused",
   "node:cluster": "refused", "import node:cluster": "refused",

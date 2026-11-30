@@ -53,9 +53,12 @@ fails.
 
 `deno.json` also refuses `node:worker_threads`, `node:cluster` and `node:module`
 (and their bare names), `process.getBuiltinModule` refuses the same modules and
-`node:child_process`, and the `Worker` and `BroadcastChannel` globals are removed
-(`BroadcastChannel` is shared by every worker in the runtime process, so it would
-carry messages between requests). This is defence in depth: it makes starting
+`node:child_process`, and the `Worker`, `BroadcastChannel` and `navigator.locks`
+globals are removed (the last two are shared by every worker in the runtime
+process, so they would carry messages and lock names between requests).
+`node:process` and `process` map to a small shim that re-exports the guarded
+process object, so a named import such as `getBuiltinModule` is guarded too.
+Code that imports an npm package's own `node:process` is not affected by the map. This is defence in depth: it makes starting
 extra threads hard, and the cap on workers is the real limit.
 
 **Known limit.** An npm package that starts threads itself (for example

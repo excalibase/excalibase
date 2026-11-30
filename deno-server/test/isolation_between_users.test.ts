@@ -531,3 +531,54 @@ Deno.test({
   },
   ...NO_SANITIZE,
 });
+
+Deno.test({
+  name: "navigator.locks is not available, so one request cannot see another's lock names",
+  async fn() {
+    const rt = await startRuntime();
+    try {
+      await rt.deploy("projA__hold", `export default async () => {
+        if (!navigator.locks) return Response.json({ locks: "none" });
+        await navigator.locks.request("leak:tenant-A", async () => { await new Promise((r) => setTimeout(r, 1500)); });
+        return Response.json({ locks: "held" });
+      };`);
+      await rt.deploy("projB__read", `export default async () => Response.json({ locks: typeof navigator.locks === "undefined" ? "none" : JSON.stringify(await navigator.locks.query()) });`);
+      const holder = rt.invoke("projA__hold", {});
+      await new Promise((r) => setTimeout(r, 500));
+      assertEquals(JSON.parse((await rt.invoke("projB__read", {})).body), { locks: "none" });
+      assertEquals(JSON.parse((await holder).body), { locks: "none" });
+    } finally {
+      await rt.stop();
+    }
+  },
+  ...NO_SANITIZE,
+});
+
+Deno.test({
+  name: "the named exports of node:process are the guarded ones, and ordinary process use still works",
+  async fn() {
+    const rt = await startRuntime();
+    try {
+      await rt.deploy("namedproc", `import proc, { getBuiltinModule, nextTick, hrtime, env } from "node:process";
+        import * as bare from "process";
+        export default async () => {
+          const out = {};
+          for (const [label, get] of [["named", getBuiltinModule], ["bare", bare.getBuiltinModule], ["default", proc.getBuiltinModule]]) {
+            try { out[label] = get("node:worker_threads") ? "LOADED" : "none"; } catch (_) { out[label] = "refused"; }
+          }
+          out.nextTick = await new Promise((r) => nextTick(() => r("ran")));
+          out.hrtime = typeof hrtime.bigint();
+          out.sameObject = proc === process;
+          try { out.env = String(env.RUNTIME_SECRET); } catch (_) { out.env = "denied"; }
+          return Response.json(out);
+        };`);
+      assertEquals(JSON.parse((await rt.invoke("namedproc", {})).body), {
+        named: "refused", bare: "refused", default: "refused",
+        nextTick: "ran", hrtime: "bigint", sameObject: true, env: "undefined",
+      });
+    } finally {
+      await rt.stop();
+    }
+  },
+  ...NO_SANITIZE,
+});

@@ -36,6 +36,8 @@
     "npm:@excalibase/server@0.11.0": "./vendor/excalibase-server/index.mjs",
     "npm:@excalibase/server@0.12.0": "./vendor/excalibase-server/index.mjs",
     "npm:@excalibase/server@0.13.0": "./vendor/excalibase-server/index.mjs",
+    "node:process": "./runtime/process_shim.mjs",
+    "process": "./runtime/process_shim.mjs",
     "node:worker_threads": "./runtime/blocked_import.ts",
     "worker_threads": "./runtime/blocked_import.ts",
     "node:cluster": "./runtime/blocked_import.ts",
