@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"sync"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/docbrowser"
@@ -20,7 +19,7 @@ type SnapshotService struct {
 	k8sClient k8s.KubeClient
 	documents DocumentDumper
 	spool     snapshotSpool
-	running   sync.Map // project id -> struct{}: one dump at a time per project
+	locker    ExportLocker // one dump at a time per project, across replicas
 }
 
 // DocumentDumper writes a DocumentDB project's collections in mongodump's
@@ -34,12 +33,24 @@ type DocumentDumper interface {
 var ErrInvalidSnapshotRequest = errors.New("invalid snapshot request")
 
 func NewSnapshotService(store storage.InstanceStore, client k8s.KubeClient) *SnapshotService {
-	return &SnapshotService{store: store, k8sClient: client}
+	return &SnapshotService{store: store, k8sClient: client, locker: &memoryExportLocker{}}
 }
 
 // ErrExportInProgress is a second export of a project that is already being
 // dumped. A dump reads the whole database, so one runs at a time per project.
 var ErrExportInProgress = errors.New("a snapshot of this project is already being exported; wait for it to finish")
+
+// SetExportLocker shares the one-dump-per-project rule across replicas. Without
+// it the rule holds within this process only.
+func (s *SnapshotService) SetExportLocker(locker ExportLocker) {
+	s.locker = locker
+}
+
+// PurgeSpool removes the staged files a crash left behind. Call it at startup,
+// before any export runs.
+func (s *SnapshotService) PurgeSpool() error {
+	return s.spool.purge()
+}
 
 // SetSpool names the directory a DocumentDB export stages files in, and the
 // most bytes all exports may hold there at once (0 means no cap, for tests).
@@ -78,17 +89,21 @@ var snapshotExtensions = map[string]string{"custom": ".dump", "plain": ".sql"}
 type SnapshotExport struct {
 	Filename  string
 	projectID string
-	running   *sync.Map
+	locker    ExportLocker
 	stream    func(ctx context.Context, w io.Writer) error
 }
 
 // WriteTo streams the export into w. An error after bytes were written means
 // the stream is incomplete.
 func (e *SnapshotExport) WriteTo(ctx context.Context, w io.Writer) error {
-	if _, busy := e.running.LoadOrStore(e.projectID, struct{}{}); busy {
+	release, ok, err := e.locker.TryLock(ctx, e.projectID)
+	if err != nil {
+		return err
+	}
+	if !ok {
 		return ErrExportInProgress
 	}
-	defer e.running.Delete(e.projectID)
+	defer release()
 	return e.stream(ctx, w)
 }
 
@@ -118,11 +133,11 @@ func (s *SnapshotService) PrepareSnapshot(ctx context.Context, projectID string,
 	dumpName := inst.DatabaseName + snapshotExtensions[format]
 	command := pgDumpCommand(inst.DatabaseName, format, req)
 	if inst.DocumentDB {
-		return &SnapshotExport{Filename: name + bundleExtension, projectID: projectID, running: &s.running, stream: func(ctx context.Context, w io.Writer) error {
+		return &SnapshotExport{Filename: name + bundleExtension, projectID: projectID, locker: s.locker, stream: func(ctx context.Context, w io.Writer) error {
 			return s.writeDocumentBundle(ctx, inst, command, dumpName, w)
 		}}, nil
 	}
-	return &SnapshotExport{Filename: name + snapshotExtensions[format], projectID: projectID, running: &s.running, stream: func(ctx context.Context, w io.Writer) error {
+	return &SnapshotExport{Filename: name + snapshotExtensions[format], projectID: projectID, locker: s.locker, stream: func(ctx context.Context, w io.Writer) error {
 		return s.streamDump(ctx, inst, command, w)
 	}}, nil
 }

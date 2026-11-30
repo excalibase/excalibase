@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -35,7 +37,7 @@ func TestDocumentBrowserNeedsKubernetesOrAnEngineAndAVault(t *testing.T) {
 // same gateway login as the browser, wherever the browser is mounted.
 func TestSnapshotsExportDocumentsWhereverTheBrowserCanReachThem(t *testing.T) {
 	instances := fakestore.NewInstances()
-	if buildSnapshotService(config.AppConfig{}, instances, nil, nil).ExportsDocuments() {
+	if buildSnapshotService(config.AppConfig{}, nil, instances, nil, nil).ExportsDocuments() {
 		t.Error("documents exported without a gateway connector")
 	}
 	v, err := vault.NewWithStore(vault.NewMemoryStore())
@@ -43,7 +45,7 @@ func TestSnapshotsExportDocumentsWhereverTheBrowserCanReachThem(t *testing.T) {
 		t.Fatalf("vault: %v", err)
 	}
 	connector := buildDocumentConnector(k8s.NewMockClient(), nil, v, instances)
-	if !buildSnapshotService(config.AppConfig{}, instances, k8s.NewMockClient(), connector).ExportsDocuments() {
+	if !buildSnapshotService(config.AppConfig{}, nil, instances, k8s.NewMockClient(), connector).ExportsDocuments() {
 		t.Error("documents not exported with a gateway connector")
 	}
 }
@@ -80,7 +82,19 @@ func TestSingleHostEndpointsAreDescribedOnlyOnASingleHost(t *testing.T) {
 
 func TestSnapshotsSpoolWhereTheConfigSays(t *testing.T) {
 	cfg := config.AppConfig{SnapshotSpoolPath: "/var/spool/snapshots/spool"}
-	if got := buildSnapshotService(cfg, fakestore.NewInstances(), nil, nil).SpoolDir(); got != cfg.SnapshotSpoolPath {
+	if got := buildSnapshotService(cfg, nil, fakestore.NewInstances(), nil, nil).SpoolDir(); got != cfg.SnapshotSpoolPath {
 		t.Errorf("spool = %q, want %q", got, cfg.SnapshotSpoolPath)
+	}
+}
+
+func TestAStartupEmptiesTheSnapshotSpool(t *testing.T) {
+	dir := t.TempDir()
+	stale := filepath.Join(dir, ".snapshot-9")
+	if err := os.WriteFile(stale, []byte("left by a crash"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	buildSnapshotService(config.AppConfig{SnapshotSpoolPath: dir}, nil, fakestore.NewInstances(), nil, nil)
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Errorf("the crash leftover survived startup: %v", err)
 	}
 }

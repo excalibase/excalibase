@@ -16,6 +16,13 @@ describe('SnapshotsPage', () => {
     expect(exportLink()).toHaveAttribute('href', `${API_BASE}/provision/p1/snapshot/export?format=custom`);
   });
 
+  // The server accepts a cookie download only with a trusted Referer, so the link must send one.
+  test('the link keeps the Referer the server checks', () => {
+    render(<SnapshotsPage />);
+    expect(exportLink().getAttribute('rel') ?? '').not.toMatch(/noreferrer/);
+    expect(exportLink()).not.toHaveAttribute('referrerpolicy');
+  });
+
   test('the chosen format and scope go into the link, and the two only-choices exclude each other', async () => {
     render(<SnapshotsPage />);
     await userEvent.selectOptions(screen.getByLabelText('Format:'), 'plain');

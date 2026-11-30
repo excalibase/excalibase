@@ -7,8 +7,11 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/docbrowser"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -422,9 +425,13 @@ type blockingClient struct {
 	release chan struct{}
 }
 
-func (b *blockingClient) StreamExecInPod(_ context.Context, _, _, _ string, _ []string, _ io.Reader, out io.Writer) error {
+func (b *blockingClient) StreamExecInPod(ctx context.Context, _, _, _ string, _ []string, _ io.Reader, out io.Writer) error {
 	b.started <- struct{}{}
-	<-b.release
+	select {
+	case <-b.release:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	_, err := io.WriteString(out, snapshotDump)
 	return err
 }
@@ -446,7 +453,10 @@ func TestASecondExportOfOneProjectIsRefusedWhileOneRuns(t *testing.T) {
 	go func() { done <- first.WriteTo(context.Background(), io.Discard) }()
 	<-client.started
 
-	if err := second.WriteTo(context.Background(), io.Discard); !errors.Is(err, ErrExportInProgress) {
+	// A short deadline: without the lock the second dump would wait for the first.
+	secondCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := second.WriteTo(secondCtx, io.Discard); !errors.Is(err, ErrExportInProgress) {
 		t.Fatalf("second export err = %v, want ErrExportInProgress", err)
 	}
 	close(client.release)
@@ -455,5 +465,87 @@ func TestASecondExportOfOneProjectIsRefusedWhileOneRuns(t *testing.T) {
 	}
 	if err := second.WriteTo(context.Background(), io.Discard); err != nil {
 		t.Fatalf("export after the first finished: %v", err)
+	}
+}
+
+// sharedLocks stands for the platform database every replica asks.
+type sharedLocks struct {
+	mu   sync.Mutex
+	held map[string]bool
+}
+
+func (l *sharedLocks) TryLock(_ context.Context, key string) (func(), bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.held[key] {
+		return nil, false, nil
+	}
+	l.held[key] = true
+	return func() { l.mu.Lock(); delete(l.held, key); l.mu.Unlock() }, true, nil
+}
+
+// EXC-916: two provisioning replicas are two processes, so the one-dump rule
+// must live in what they share, not in either one's memory.
+func TestTwoReplicasCannotDumpOneProjectAtOnce(t *testing.T) {
+	locks := &sharedLocks{held: map[string]bool{}}
+	client := &blockingClient{MockClient: k8s.NewMockClient(), started: make(chan struct{}, 2), release: make(chan struct{})}
+	var exports [2]*SnapshotExport
+	for replica := range exports {
+		store, _ := storage.NewFileSystemStore(t.TempDir())
+		_ = store.Create(&domain.DatabaseInstance{ProjectID: testSnapDB, Namespace: "org-snap", Status: "ACTIVE", DatabaseName: "app"})
+		svc := NewSnapshotService(store, client)
+		svc.SetExportLocker(locks)
+		export, err := svc.PrepareSnapshot(context.Background(), testSnapDB, domain.SnapshotExportRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		exports[replica] = export
+	}
+	done := make(chan error, 1)
+	go func() { done <- exports[0].WriteTo(context.Background(), io.Discard) }()
+	<-client.started
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := exports[1].WriteTo(ctx, io.Discard); !errors.Is(err, ErrExportInProgress) {
+		t.Fatalf("the other replica's export err = %v, want ErrExportInProgress", err)
+	}
+	close(client.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if len(locks.held) != 0 {
+		t.Errorf("locks left held: %v", locks.held)
+	}
+}
+
+func TestAStartupEmptiesWhatACrashLeftInTheSpool(t *testing.T) {
+	spool := t.TempDir()
+	stale := filepath.Join(spool, ".snapshot-123")
+	if err := os.WriteFile(stale, []byte("half a collection"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keep := filepath.Join(spool, "other.txt")
+	if err := os.WriteFile(keep, []byte("not ours"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc, _ := snapshotFixture(t, true, &fakeDumper{})
+	svc.SetSpool(spool, 1<<20)
+	if err := svc.PurgeSpool(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !os.IsNotExist(err) {
+		t.Errorf("the leftover spool file survived: %v", err)
+	}
+	if _, err := os.Stat(keep); err != nil {
+		t.Errorf("a file that is not a spool file was removed: %v", err)
+	}
+}
+
+func TestPurgingAMissingSpoolIsNotAnError(t *testing.T) {
+	svc, _ := snapshotFixture(t, true, &fakeDumper{})
+	svc.SetSpool(filepath.Join(t.TempDir(), "never-made"), 1<<20)
+	if err := svc.PurgeSpool(); err != nil {
+		t.Fatal(err)
 	}
 }

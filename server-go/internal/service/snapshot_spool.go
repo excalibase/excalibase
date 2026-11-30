@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"syscall"
 )
@@ -12,6 +14,11 @@ import (
 // ErrSnapshotSpoolFull is a DocumentDB export that needs more staging space than the
 // spool has. The spool is a bounded volume, never the container's own layer.
 var ErrSnapshotSpoolFull = errors.New("the snapshot spool is full; retry when other exports have finished, or export fewer tables")
+
+const snapshotSpoolErrFormat = "snapshot spool: %w"
+
+// snapshotSpoolPrefix names every file the spool makes, so a purge touches nothing else.
+const snapshotSpoolPrefix = ".snapshot-"
 
 // snapshotSpool is where a DocumentDB export stages each file, because a tar header
 // needs the size first. dir is empty for the system temp directory; maxBytes
@@ -32,10 +39,10 @@ type snapshotSpoolFile struct {
 func (s *snapshotSpool) create() (*snapshotSpoolFile, error) {
 	if s.dir != "" {
 		if err := os.MkdirAll(s.dir, 0o700); err != nil {
-			return nil, fmt.Errorf("snapshot spool: %w", err)
+			return nil, fmt.Errorf(snapshotSpoolErrFormat, err)
 		}
 	}
-	file, err := os.CreateTemp(s.dir, ".snapshot-*")
+	file, err := os.CreateTemp(s.dir, snapshotSpoolPrefix+"*")
 	if err != nil {
 		return nil, snapshotSpoolError(err)
 	}
@@ -70,6 +77,29 @@ func (f *snapshotSpoolFile) discard() {
 	if f.spool.maxBytes > 0 {
 		f.spool.used.Add(-f.written)
 	}
+}
+
+// purge removes every spool file in the directory; a missing directory is empty.
+func (s *snapshotSpool) purge() error {
+	if s.dir == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(s.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf(snapshotSpoolErrFormat, err)
+	}
+	for _, entry := range entries {
+		if !strings.HasPrefix(entry.Name(), snapshotSpoolPrefix) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(s.dir, entry.Name())); err != nil {
+			return fmt.Errorf(snapshotSpoolErrFormat, err)
+		}
+	}
+	return nil
 }
 
 // snapshotSpoolError turns a disk-full error into ErrSnapshotSpoolFull.

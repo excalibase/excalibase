@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/docbrowser"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -171,7 +172,11 @@ type heldDumpClient struct {
 
 func (c heldDumpClient) StreamExecInPod(_ context.Context, _, _, _ string, _ []string, _ io.Reader, out io.Writer) error {
 	c.started <- struct{}{}
-	<-c.release
+	select {
+	case <-c.release:
+	case <-time.After(5 * time.Second):
+		return errors.New("the held dump was never released")
+	}
 	_, err := io.WriteString(out, snapshotBody)
 	return err
 }

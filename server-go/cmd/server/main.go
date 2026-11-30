@@ -1874,7 +1874,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	perfSvc := service.NewPerformanceService(store, k8sClient)
 	auditSvc := service.NewAuditService(store, k8sClient, provSvc)
 	// Snapshot exports stay Kubernetes-only: no engine for the connector.
-	snapshotSvc := buildSnapshotService(cfg, store, k8sClient, buildDocumentConnector(k8sClient, nil, vc, store))
+	snapshotSvc := buildSnapshotService(cfg, platformDBOf(sqlStore), store, k8sClient, buildDocumentConnector(k8sClient, nil, vc, store))
 	migrationSvc := service.NewMigrationService(store, vc, a.migrationHistory)
 	alertSvc := service.NewAlertingService(cfg.StoragePath)
 	provSvc.SetSchemaAlerts(alertSvc)
@@ -2441,8 +2441,8 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 				r.Route("/backup", func(r chi.Router) { d.backupHandler.Routes(r) })
 				r.Route("/snapshot", func(r chi.Router) {
 					// The GET export is a whole-database dump: it hands out the data, so a
-					// write-less token is refused, and a cookie GET must be a navigation.
-					r.Use(auth.RequireWriteCapableForSecrets, custommw.RequireNavigationOrTrustedOriginForCookieGet(d.trustedOrigins))
+					// write-less token is refused, and a cookie GET needs a trusted Origin or Referer.
+					r.Use(auth.RequireWriteCapableForSecrets, custommw.RequireTrustedOriginForCookieGet(d.trustedOrigins))
 					d.snapshotHandler.Routes(r)
 				})
 			})
@@ -3436,10 +3436,18 @@ func buildDocumentConnector(k8sClient k8s.KubeClient, docker provisioner.DockerC
 
 // buildSnapshotService exports through the gateway connector when there is
 // one; without it a DocumentDB project's export is refused (EXC-531).
-func buildSnapshotService(cfg config.AppConfig, store storage.InstanceStore, k8sClient k8s.KubeClient,
+// The one-dump-per-project rule lives in the platform database when there is one, so
+// every replica honours it; a crash's leftovers are cleared from the spool first.
+func buildSnapshotService(cfg config.AppConfig, platformDB *sql.DB, store storage.InstanceStore, k8sClient k8s.KubeClient,
 	connector *docbrowser.GatewayConnector) *service.SnapshotService {
 	snapshots := service.NewSnapshotService(store, k8sClient)
 	snapshots.SetSpool(cfg.SnapshotSpoolPath, cfg.SnapshotSpoolMaxBytes)
+	if err := snapshots.PurgeSpool(); err != nil {
+		log.Printf("ERROR: %v", err)
+	}
+	if platformDB != nil {
+		snapshots.SetExportLocker(service.NewPostgresExportLocker(platformDB))
+	}
 	if connector != nil {
 		snapshots.SetDocumentDumper(connector)
 	}
@@ -3783,4 +3791,12 @@ func buildStorageService(cfg config.AppConfig, sqlStore storagesvc.BucketStore) 
 func wireDocumentDBInstalled(cfg config.AppConfig, provSvc *service.ProvisioningService, backups *handler.BackupHandler) {
 	provSvc.SetDocumentDBEnabled(cfg.DocumentDBEnabled)
 	backups.SetDocumentDBEnabled(cfg.DocumentDBEnabled)
+}
+
+// platformDBOf is the platform store's database, nil for a store without one.
+func platformDBOf(store any) *sql.DB {
+	if pool, ok := store.(interface{ DB() *sql.DB }); ok {
+		return pool.DB()
+	}
+	return nil
 }
