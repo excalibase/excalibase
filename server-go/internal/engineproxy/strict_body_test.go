@@ -183,7 +183,7 @@ func TestHandlerRefusesBodiesThatAreNotOneJSONValue(t *testing.T) {
 
 // nested is an exec body whose deepest value sits depth levels below the top.
 func nested(depth int) string {
-	return `{"Cmd":` + strings.Repeat("[", depth) + strings.Repeat("]", depth) + `}`
+	return `{"Cmd":["psql"],"Nested":` + strings.Repeat("[", depth) + strings.Repeat("]", depth) + `}`
 }
 
 func TestHandlerTakesBodiesNestedUpToTheLimit(t *testing.T) {
@@ -197,12 +197,12 @@ func TestHandlerTakesBodiesNestedUpToTheLimit(t *testing.T) {
 // The engine reads the proxy's own encoding of what it checked, never the caller's bytes.
 func TestHandlerForwardsItsOwnEncodingOfTheCheckedBody(t *testing.T) {
 	_, proxy := newProxy(t)
-	sent := " {\"Cmd\" : [\"sh\", \"-c\", \"a && b < c\"],\n \"Tty\":false, \"ConsoleSize\":[24,80], \"Env\":[\"N=1\"], \"X\":9007199254740993, \"Y\":1.0} "
+	sent := " {\"Cmd\" : [\"wal-g\", \"a && b < c\"],\n \"Tty\":false, \"ConsoleSize\":[24,80], \"Env\":[\"N=1\"], \"X\":9007199254740993, \"Y\":1.0} "
 	resp := call(t, proxy.URL, http.MethodPost, "/v1.47/containers/excalibase-p1-postgres/exec", sent)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("= %d", resp.StatusCode)
 	}
-	want := `{"Cmd":["sh","-c","a && b < c"],"ConsoleSize":[24,80],"Env":["N=1"],"Tty":false,"X":9007199254740993,"Y":1.0}`
+	want := `{"Cmd":["wal-g","a && b < c"],"ConsoleSize":[24,80],"Env":["N=1"],"Tty":false,"X":9007199254740993,"Y":1.0}`
 	if got := resp.Header.Get("X-Echo-Body"); got != want {
 		t.Fatalf("engine got %s\nwant %s", got, want)
 	}
