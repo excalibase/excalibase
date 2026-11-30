@@ -374,7 +374,9 @@ func (s *ProvisioningService) SetMaintenanceWindow(ctx context.Context, projectI
 	defer release()
 	inst.MaintenanceWindow = cfg.Window
 	inst.MaintenanceWindowDurationMinutes = &cfg.DurationMinutes
-	inst.AutoMinorVersionUpgrade = &cfg.AutoUpgrade
+	if cfg.AutoUpgrade != nil {
+		inst.AutoMinorVersionUpgrade = cfg.AutoUpgrade
+	}
 	return s.store.UpdateIfStatus(inst, inst.Status)
 }
 
@@ -388,14 +390,11 @@ func (s *ProvisioningService) GetMaintenanceWindow(projectID string) (*domain.Ma
 	if inst.MaintenanceWindowDurationMinutes != nil {
 		dur = *inst.MaintenanceWindowDurationMinutes
 	}
-	autoUpgrade := false
-	if inst.AutoMinorVersionUpgrade != nil {
-		autoUpgrade = *inst.AutoMinorVersionUpgrade
-	}
+	autoUpgrade := domain.TakesPartInMaintenance(inst)
 	return &domain.MaintenanceWindowConfig{
 		Window:          inst.MaintenanceWindow,
 		DurationMinutes: dur,
-		AutoUpgrade:     autoUpgrade,
+		AutoUpgrade:     &autoUpgrade,
 	}, nil
 }
 

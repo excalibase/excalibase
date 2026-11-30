@@ -241,3 +241,11 @@ func toFlexTime(t *time.Time) *domain.FlexTime {
 func ptrStr(s *string) *string {
 	return s
 }
+
+// derefBoolOr reads b, or def when it is unset.
+func derefBoolOr(b *bool, def bool) bool {
+	if b != nil {
+		return *b
+	}
+	return def
+}

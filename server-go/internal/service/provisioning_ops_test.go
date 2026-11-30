@@ -48,7 +48,7 @@ func TestSetMaintenanceWindow(t *testing.T) {
 	err := svc.SetMaintenanceWindow(context.Background(), testOpsDB, domain.MaintenanceWindowConfig{
 		Window:          "sunday 03:00",
 		DurationMinutes: 60,
-		AutoUpgrade:     true,
+		AutoUpgrade:     boolRef(true),
 	})
 	if err != nil {
 		t.Fatalf("SetMaintenanceWindow: %v", err)
@@ -70,7 +70,7 @@ func TestGetMaintenanceWindow(t *testing.T) {
 	svc, _, _ := setupOpsTest(t)
 
 	svc.SetMaintenanceWindow(context.Background(), testOpsDB, domain.MaintenanceWindowConfig{
-		Window: "monday 04:00", DurationMinutes: 30, AutoUpgrade: false,
+		Window: "monday 04:00", DurationMinutes: 30, AutoUpgrade: boolRef(false),
 	})
 
 	cfg, err := svc.GetMaintenanceWindow(testOpsDB)
@@ -82,6 +82,33 @@ func TestGetMaintenanceWindow(t *testing.T) {
 	}
 	if cfg.DurationMinutes != 30 {
 		t.Errorf("duration: got %d", cfg.DurationMinutes)
+	}
+}
+
+func boolRef(b bool) *bool { return &b }
+
+func TestMaintenanceWindowWithoutASettingLeavesTheDatabaseTakingPart(t *testing.T) {
+	svc, _, _ := setupOpsTest(t)
+	err := svc.SetMaintenanceWindow(context.Background(), testOpsDB, domain.MaintenanceWindowConfig{Window: "monday 04:00", DurationMinutes: 30})
+	if err != nil {
+		t.Fatalf("SetMaintenanceWindow: %v", err)
+	}
+	cfg, err := svc.GetMaintenanceWindow(testOpsDB)
+	if err != nil {
+		t.Fatalf("GetMaintenanceWindow: %v", err)
+	}
+	if cfg.AutoUpgrade == nil || !*cfg.AutoUpgrade {
+		t.Errorf("a window set without the field opted the database out: %v", cfg.AutoUpgrade)
+	}
+}
+
+func TestMaintenanceWindowOptOutIsKept(t *testing.T) {
+	svc, _, _ := setupOpsTest(t)
+	_ = svc.SetMaintenanceWindow(context.Background(), testOpsDB, domain.MaintenanceWindowConfig{Window: "monday 04:00", DurationMinutes: 30, AutoUpgrade: boolRef(false)})
+	_ = svc.SetMaintenanceWindow(context.Background(), testOpsDB, domain.MaintenanceWindowConfig{Window: "tuesday 04:00", DurationMinutes: 30})
+	cfg, _ := svc.GetMaintenanceWindow(testOpsDB)
+	if cfg.AutoUpgrade == nil || *cfg.AutoUpgrade {
+		t.Errorf("a later window change without the field undid the opt-out: %v", cfg.AutoUpgrade)
 	}
 }
 

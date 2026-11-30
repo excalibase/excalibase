@@ -88,7 +88,9 @@ type NetworkConfig struct {
 type MaintenanceWindowConfig struct {
 	Window          string `json:"window,omitempty"`
 	DurationMinutes int    `json:"durationMinutes,omitempty"`
-	AutoUpgrade     bool   `json:"autoMinorVersionUpgrade"`
+	// AutoUpgrade is nil when the caller names no choice: the database keeps
+	// its current setting, and a database with none takes part.
+	AutoUpgrade *bool `json:"autoMinorVersionUpgrade,omitempty"`
 }
 
 type ProvisioningResponse struct {

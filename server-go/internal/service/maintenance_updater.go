@@ -184,12 +184,11 @@ func (u *MaintenanceUpdater) Tick(ctx context.Context) {
 	}
 }
 
-// maintenanceEligible: opted in, running Postgres on Kubernetes. MySQL (MOCO),
+// maintenanceEligible: not opted out, running Postgres on Kubernetes. MySQL (MOCO),
 // DocumentDB and single-host databases are left to their own paths.
 func maintenanceEligible(inst *domain.DatabaseInstance) bool {
 	onKubernetes := inst.DeploymentMode == "" || inst.DeploymentMode == domain.ModeK8s
-	optedIn := inst.AutoMinorVersionUpgrade != nil && *inst.AutoMinorVersionUpgrade
-	return optedIn && onKubernetes && inst.DBType == domain.PostgreSQL && !inst.DocumentDB && !inst.NoDatabase &&
+	return domain.TakesPartInMaintenance(inst) && onKubernetes && inst.DBType == domain.PostgreSQL && !inst.DocumentDB && !inst.NoDatabase &&
 		inst.PostgresVersion != "" && inst.Status == "ACTIVE"
 }
 

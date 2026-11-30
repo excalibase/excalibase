@@ -78,3 +78,24 @@ func TestMaintenanceUpdates_FinishOnlyWhileRunningAndListed(t *testing.T) {
 		t.Fatalf("runs = %+v, %v", runs, err)
 	}
 }
+
+func TestMaintenanceUpdates_ADatabaseWithNoSettingStaysIn(t *testing.T) {
+	store := testStore(t)
+	seedUpgradeProject(t, store, "mt-default", "17")
+	inst, err := store.FindByProjectID("mt-default")
+	if err != nil {
+		t.Fatalf("find: %v", err)
+	}
+	if !domain.TakesPartInMaintenance(inst) {
+		t.Fatalf("a new database is out of the updates: %v", inst.AutoMinorVersionUpgrade)
+	}
+	out := false
+	inst.AutoMinorVersionUpgrade = &out
+	if err := store.Update(inst); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	again, _ := store.FindByProjectID("mt-default")
+	if domain.TakesPartInMaintenance(again) {
+		t.Fatalf("the opt-out was not kept: %v", again.AutoMinorVersionUpgrade)
+	}
+}

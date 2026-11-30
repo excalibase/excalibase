@@ -191,7 +191,7 @@ const (
 	// an optional ban on WebSocket upgrades at the public route (EXC-899). Free
 	// is capped whether or not the owner is verified. Off: no app is limited.
 	FreeLimits Feature = "freelimits"
-	// MaintenanceUpdates rolls opted-in Postgres databases on Kubernetes onto
+	// MaintenanceUpdates rolls Postgres databases on Kubernetes onto
 	// the catalogue's newest image of their own major inside their weekly
 	// maintenance window, through the operator's rolling update, and puts the
 	// old image back when the new one does not serve (EXC-751). Never changes a

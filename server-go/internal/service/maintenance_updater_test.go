@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -274,12 +275,10 @@ func TestMaintenance_ADatabaseWindowOfItsOwnIsHonoured(t *testing.T) {
 	}
 }
 
-func TestMaintenance_OnlyOptedInPostgresOnKubernetes(t *testing.T) {
+func TestMaintenance_OnlyPostgresOnKubernetesThatHasNotOptedOut(t *testing.T) {
 	off := eligibleInstance("off")
 	no := false
 	off.AutoMinorVersionUpgrade = &no
-	unset := eligibleInstance("unset")
-	unset.AutoMinorVersionUpgrade = nil
 	mysql := eligibleInstance("mysql")
 	mysql.DBType = domain.MySQL
 	docker := eligibleInstance("docker")
@@ -290,10 +289,31 @@ func TestMaintenance_OnlyOptedInPostgresOnKubernetes(t *testing.T) {
 	paused.Status = "PAUSED"
 	noDB := eligibleInstance("nodb")
 	noDB.NoDatabase = true
-	w := newMaintenanceWorld(true, off, unset, mysql, docker, documentdb, paused, noDB)
+	w := newMaintenanceWorld(true, off, mysql, docker, documentdb, paused, noDB)
 	w.tick(context.Background())
 	if len(w.patcher.calls) != 0 {
 		t.Fatalf("touched databases that are not eligible: %v", w.patcher.calls)
+	}
+}
+
+func TestMaintenance_ADatabaseWithNoSettingTakesPart(t *testing.T) {
+	unset := eligibleInstance("unset")
+	unset.AutoMinorVersionUpgrade = nil
+	w := newMaintenanceWorld(true, unset)
+	w.tick(context.Background())
+	if !slices.Contains(w.patcher.calls, "roll:unset") {
+		t.Fatalf("a database with no setting was left out: %v", w.patcher.calls)
+	}
+}
+
+func TestMaintenance_ADatabaseThatOptedOutIsSkipped(t *testing.T) {
+	off := eligibleInstance("off")
+	no := false
+	off.AutoMinorVersionUpgrade = &no
+	w := newMaintenanceWorld(true, off)
+	w.tick(context.Background())
+	if len(w.patcher.calls) != 0 {
+		t.Fatalf("touched a database that opted out: %v", w.patcher.calls)
 	}
 }
 

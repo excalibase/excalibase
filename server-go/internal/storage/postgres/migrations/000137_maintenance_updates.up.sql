@@ -21,3 +21,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS maintenance_updates_one_per_window_idx
     ON maintenance_updates (project_id, window_start);
 CREATE INDEX IF NOT EXISTS maintenance_updates_project_started_idx
     ON maintenance_updates (project_id, started_at DESC);
+
+-- Every database takes part in the automatic patch updates unless its owner opts out.
+-- The column held FALSE for every database that never chose, so those move to TRUE.
+ALTER TABLE database_instances ALTER COLUMN auto_minor_version_upgrade SET DEFAULT TRUE;
+UPDATE database_instances SET auto_minor_version_upgrade = TRUE WHERE auto_minor_version_upgrade IS NOT TRUE;

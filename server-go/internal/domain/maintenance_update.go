@@ -108,3 +108,9 @@ func (s MaintenanceSlot) Occurrence(now time.Time) (time.Time, bool) {
 	}
 	return time.Time{}, false
 }
+
+// TakesPartInMaintenance: every database takes part in the automatic patch
+// updates unless its owner opted out. A database with no setting takes part.
+func TakesPartInMaintenance(inst *DatabaseInstance) bool {
+	return inst.AutoMinorVersionUpgrade == nil || *inst.AutoMinorVersionUpgrade
+}
