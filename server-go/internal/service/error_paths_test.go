@@ -120,7 +120,7 @@ func TestMigrationWhenSQLFails(t *testing.T) {
 		"sslcert": "CERT-PEM", "sslkey": "KEY-PEM", "sslrootcert": "CA-PEM",
 	})
 
-	svc := NewMigrationService(store, vault, dir)
+	svc := NewMigrationService(store, vault, testHistory(dir))
 	rec, err := svc.ApplyMigration(context.Background(), "fail-sql", domain.MigrationRequest{
 		SQL: "INVALID SQL",
 	})

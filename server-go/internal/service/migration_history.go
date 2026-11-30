@@ -1,123 +1,137 @@
 package service
 
 import (
-	"encoding/json"
+	"context"
 	"errors"
 	"fmt"
-	"io/fs"
-	"log"
-	"os"
-	"path/filepath"
+	"sort"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/security"
 )
 
 // MigrationHistoryCopier carries a project's migration history onto a
-// restored copy. The history is kept under STORAGE_PATH, not in the
-// database, so a backup does not bring it (EXC-639).
+// restored copy. A backup does not bring it (EXC-639).
 type MigrationHistoryCopier interface {
-	CopyMigrationHistory(sourceID, targetID string) error
+	CopyMigrationHistory(ctx context.Context, sourceID, targetID string) error
 }
 
 // ErrMigrationHistoryNotConfigured refuses a restore when the platform has no
 // way to carry the source's migration history to the copy.
 var ErrMigrationHistoryNotConfigured = errors.New("restore: the source's migration history cannot be carried to the copy")
 
-// MigrationHistoryFiles is the migration history as MigrationService writes
-// it: one JSON record per migration under <root>/projects/<id>/migrations.
-type MigrationHistoryFiles struct{ root string }
-
-func NewMigrationHistoryFiles(root string) *MigrationHistoryFiles {
-	return &MigrationHistoryFiles{root: root}
+// MigrationHistoryStore keeps tenant migration records in the platform database,
+// where every replica sees them. Lists answer in id order, which is application order.
+type MigrationHistoryStore interface {
+	// Insert adds a record and reports false when its (project, id) is taken.
+	Insert(ctx context.Context, record domain.MigrationRecord) (bool, error)
+	List(ctx context.Context, projectID string) ([]domain.MigrationRecord, error)
+	// ImportAll adds every record not yet held, in one transaction, and returns how many were new.
+	ImportAll(ctx context.Context, records []domain.MigrationRecord) (int, error)
+	// ReplaceAll makes records, owned by projectID, the whole history of projectID, in one transaction.
+	ReplaceAll(ctx context.Context, projectID string, records []domain.MigrationRecord) error
 }
 
-func (h *MigrationHistoryFiles) dir(projectID string) string {
-	return filepath.Join(h.root, "projects", projectID, "migrations")
+// maxIDAttempts bounds the search for a free id among migrations recorded in the same nanosecond.
+const maxIDAttempts = 1000
+
+// MigrationHistory is a project's migration history. The table holds it; the
+// files an earlier release kept under the data dir are still read for one
+// release, because during a rolling deploy the old pod keeps writing them.
+type MigrationHistory struct {
+	table  MigrationHistoryStore
+	legacy legacyMigrationFiles
+}
+
+func NewMigrationHistory(table MigrationHistoryStore, legacyRoot string) *MigrationHistory {
+	return &MigrationHistory{table: table, legacy: legacyMigrationFiles{root: legacyRoot}}
+}
+
+// Record gives record the first free id at or after now and stores it without ever
+// replacing another record. Ids are mig-<yyyymmdd-hhmmss>-<nanoseconds, 9 digits>, so id order is
+// application order, and second-precision ids written before EXC-605 still sort by their time.
+func (h *MigrationHistory) Record(ctx context.Context, now time.Time, record *domain.MigrationRecord) error {
+	stamp := now.Format("20060102-150405")
+	nanos := now.Nanosecond()
+	for attempt := 0; attempt < maxIDAttempts; attempt++ {
+		record.ID = fmt.Sprintf("mig-%s-%09d", stamp, nanos+attempt)
+		inserted, err := h.table.Insert(ctx, *record)
+		if err != nil {
+			id := record.ID
+			record.ID = ""
+			return fmt.Errorf("save migration record %s: %w", id, err)
+		}
+		if inserted {
+			return nil
+		}
+	}
+	record.ID = ""
+	return fmt.Errorf("no free migration id at %s", stamp)
+}
+
+// List is the table's records and the legacy files', once per id (the table's copy wins), in id order.
+func (h *MigrationHistory) List(ctx context.Context, projectID string) ([]domain.MigrationRecord, error) {
+	rows, err := h.table.List(ctx, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("read migration history of %s: %w", projectID, err)
+	}
+	files, err := h.legacy.records(projectID)
+	if err != nil {
+		return nil, err
+	}
+	return mergeByID(rows, files), nil
+}
+
+func mergeByID(preferred, other []domain.MigrationRecord) []domain.MigrationRecord {
+	held := make(map[string]bool, len(preferred))
+	merged := make([]domain.MigrationRecord, 0, len(preferred)+len(other))
+	for _, record := range preferred {
+		held[record.ID] = true
+		merged = append(merged, record)
+	}
+	for _, record := range other {
+		if !held[record.ID] {
+			merged = append(merged, record)
+		}
+	}
+	sort.SliceStable(merged, func(i, j int) bool { return merged[i].ID < merged[j].ID })
+	return merged
+}
+
+// ImportLegacy moves the files an earlier release wrote into the table, once per record: a
+// record the table holds is left alone, so running it again changes nothing. A file that cannot
+// be read stops it before anything is written, naming the file; the import is never partial.
+func (h *MigrationHistory) ImportLegacy(ctx context.Context) (int, error) {
+	records, err := h.legacy.allRecords()
+	if err != nil {
+		return 0, err
+	}
+	if len(records) == 0 {
+		return 0, nil
+	}
+	imported, err := h.table.ImportAll(ctx, records)
+	if err != nil {
+		return 0, fmt.Errorf("import legacy migration history: %w", err)
+	}
+	return imported, nil
 }
 
 // CopyMigrationHistory gives targetID the source's records, ids and order
 // unchanged, owned by the copy. The target is a freshly allocated project, so
 // whatever an earlier attempt left there is replaced rather than merged.
-func (h *MigrationHistoryFiles) CopyMigrationHistory(sourceID, targetID string) error {
+func (h *MigrationHistory) CopyMigrationHistory(ctx context.Context, sourceID, targetID string) error {
 	for _, id := range []string{sourceID, targetID} {
 		if _, err := security.SafePathComponent(id); err != nil {
 			return fmt.Errorf("copy migration history: project id %q: %w", id, err)
 		}
 	}
-	records, err := h.readRecords(sourceID)
+	records, err := h.List(ctx, sourceID)
 	if err != nil {
 		return err
 	}
-	staging, err := h.stage(targetID, records)
-	if err != nil {
-		return err
-	}
-	target := h.dir(targetID)
-	if err := os.RemoveAll(target); err != nil {
-		_ = os.RemoveAll(staging)
-		return fmt.Errorf("clear migration history of %s: %w", targetID, err)
-	}
-	if err := os.Rename(staging, target); err != nil {
-		_ = os.RemoveAll(staging)
+	if err := h.table.ReplaceAll(ctx, targetID, records); err != nil {
 		return fmt.Errorf("place migration history of %s: %w", targetID, err)
 	}
 	return nil
-}
-
-// readRecords returns the source's records keyed by file name. A record that
-// cannot be parsed is not listed by ListMigrations either, so it is skipped.
-func (h *MigrationHistoryFiles) readRecords(projectID string) (map[string]domain.MigrationRecord, error) {
-	dir := h.dir(projectID)
-	entries, err := os.ReadDir(dir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("read migration history of %s: %w", projectID, err)
-	}
-	records := make(map[string]domain.MigrationRecord, len(entries))
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || filepath.Ext(name) != ".json" {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			return nil, fmt.Errorf("read migration record %s/%s: %w", projectID, name, err)
-		}
-		var record domain.MigrationRecord
-		if err := json.Unmarshal(data, &record); err != nil {
-			log.Printf("WARN: migration record %s/%s is unreadable and is not copied: %v", projectID, name, err)
-			continue
-		}
-		records[name] = record
-	}
-	return records, nil
-}
-
-// stage writes the copy's records into a fresh directory beside the target,
-// so the target only ever holds a complete history. Only this server reads
-// them, so the directory and records are its own (0700, 0600).
-func (h *MigrationHistoryFiles) stage(targetID string, records map[string]domain.MigrationRecord) (string, error) {
-	parent := filepath.Dir(h.dir(targetID))
-	if err := os.MkdirAll(parent, 0o755); err != nil {
-		return "", fmt.Errorf("mkdir %s: %w", parent, err)
-	}
-	staging, err := os.MkdirTemp(parent, "migrations-copy-")
-	if err != nil {
-		return "", fmt.Errorf("stage migration history of %s: %w", targetID, err)
-	}
-	for name, record := range records {
-		record.ProjectID = targetID
-		data, err := json.MarshalIndent(record, "", "  ")
-		if err == nil {
-			err = os.WriteFile(filepath.Join(staging, name), data, 0o600)
-		}
-		if err != nil {
-			_ = os.RemoveAll(staging)
-			return "", fmt.Errorf("stage migration record %s of %s: %w", name, targetID, err)
-		}
-	}
-	return staging, nil
 }

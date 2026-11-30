@@ -9,7 +9,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
 	"os/exec"
-	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -57,8 +56,8 @@ func TestSingleHostRestoredCopyCarriesTheSourcesAPISettings(t *testing.T) {
 
 	platform := startPlatformPostgres(ctx, t)
 	bucket := "excalibase-restore-settings"
-	migrationsRoot := t.TempDir()
-	adapter, _ := newRestoreAdapterOn(t, newLocalStackUploader(ctx, t, bucket), bucket, platform, platform, NewMigrationHistoryFiles(migrationsRoot))
+	history := NewMigrationHistory(pgstore.NewMigrationHistoryTable(platform), t.TempDir())
+	adapter, _ := newRestoreAdapterOn(t, newLocalStackUploader(ctx, t, bucket), bucket, platform, platform, history)
 
 	src := &domain.DatabaseInstance{
 		ProjectID: "src-settings", OrgID: "org", Tier: domain.Standard, StorageSize: "50Gi",
@@ -69,7 +68,7 @@ func TestSingleHostRestoredCopyCarriesTheSourcesAPISettings(t *testing.T) {
 		t.Fatalf("register source: %v", err)
 	}
 	seedSourceAPISettings(ctx, t, platform, src.ProjectID)
-	seedSourceMigrationHistory(t, migrationsRoot, src.ProjectID)
+	seedSourceMigrationHistory(t, history, src.ProjectID)
 
 	if _, err := adapter.TriggerManual(ctx, src); err != nil {
 		t.Fatalf("TriggerManual: %v", err)
@@ -81,29 +80,28 @@ func TestSingleHostRestoredCopyCarriesTheSourcesAPISettings(t *testing.T) {
 	t.Cleanup(func() { _ = cleanupContainer(resp.Namespace) })
 
 	assertCopyCarriesTheSourcesAPISettings(ctx, t, platform, src.ProjectID, "settings-copy")
-	assertCopyListsTheSourcesMigrations(t, migrationsRoot, src.ProjectID, "settings-copy")
+	assertCopyListsTheSourcesMigrations(t, history, src.ProjectID, "settings-copy")
 }
 
 // seedSourceMigrationHistory records the migration that created the source's
 // table, the way apply_migration records it.
-func seedSourceMigrationHistory(t *testing.T, root, projectID string) {
+func seedSourceMigrationHistory(t *testing.T, history *MigrationHistory, projectID string) {
 	t.Helper()
 	record := &domain.MigrationRecord{ProjectID: projectID, Name: "create_workspaces",
 		SQL: "CREATE TABLE workspaces (id int, name text)", Status: "APPLIED", Output: "ok"}
-	if err := saveMigrationRecord(filepath.Join(root, "projects", projectID, "migrations"), time.Now(), record); err != nil {
+	if err := history.Record(context.Background(), time.Now(), record); err != nil {
 		t.Fatalf("seed migration history: %v", err)
 	}
 }
 
 // The schema arrives with the data, so the history that built it must too.
-func assertCopyListsTheSourcesMigrations(t *testing.T, root, sourceID, copyID string) {
+func assertCopyListsTheSourcesMigrations(t *testing.T, history *MigrationHistory, sourceID, copyID string) {
 	t.Helper()
-	migrations := NewMigrationService(nil, nil, root)
-	source, err := migrations.ListMigrations(sourceID)
+	source, err := history.List(context.Background(), sourceID)
 	if err != nil || len(source) == 0 {
 		t.Fatalf("source migrations = %+v (%v)", source, err)
 	}
-	copied, err := migrations.ListMigrations(copyID)
+	copied, err := history.List(context.Background(), copyID)
 	if err != nil || len(copied) != len(source) {
 		t.Fatalf("copy lists %d migrations (%v), want the source's %d", len(copied), err, len(source))
 	}
@@ -201,9 +199,9 @@ func TestHostMySQLRestoredCopyCarriesTheSourcesAPISettings(t *testing.T) {
 	setOrgTier(registrar, "org1", domain.Standard)
 	registrar.SetVault(newFakeVault())
 	registrar.SetRestoredSettings(platform)
-	migrationsRoot := t.TempDir()
-	registrar.SetMigrationHistory(NewMigrationHistoryFiles(migrationsRoot))
-	seedSourceMigrationHistory(t, migrationsRoot, source)
+	history := NewMigrationHistory(pgstore.NewMigrationHistoryTable(platform), t.TempDir())
+	registrar.SetMigrationHistory(history)
+	seedSourceMigrationHistory(t, history, source)
 	adapter := NewHostMySQLBackupAdapter(HostMySQLBackupAdapterConfig{
 		Docker: docker, MySQL: mysqlProv, Streamer: NewDockerStreamer(docker.RawClient()), Uploader: newFakeS3Uploader(),
 		Records: &fakeBackupRecordStore{}, Bucket: "it", KeyPrefix: "backups/", Instances: platform,
@@ -219,5 +217,5 @@ func TestHostMySQLRestoredCopyCarriesTheSourcesAPISettings(t *testing.T) {
 		t.Fatalf("Restore: %v", err)
 	}
 	assertCopyCarriesTheSourcesAPISettings(ctx, t, platform, source, copyID)
-	assertCopyListsTheSourcesMigrations(t, migrationsRoot, source, copyID)
+	assertCopyListsTheSourcesMigrations(t, history, source, copyID)
 }

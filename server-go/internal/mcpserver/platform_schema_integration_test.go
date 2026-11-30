@@ -97,7 +97,7 @@ func platformRoutes(t *testing.T, tenant mcpTenant) http.Handler {
 	}
 	opener := projectdb.NewOpener(instances, vault, projectdb.OverridesFromEnv(), projectdb.PoolLimits{})
 	t.Cleanup(opener.Close)
-	migrations := handler.NewMigrationHandler(service.NewMigrationService(instances, vault, t.TempDir()))
+	migrations := handler.NewMigrationHandler(service.NewMigrationService(instances, vault, service.NewMigrationHistory(service.NewMemoryMigrationHistoryStore(), t.TempDir())))
 
 	r := chi.NewRouter()
 	r.Route("/api/schema", handler.NewSchemaHandler(opener, 30*time.Second).Routes)

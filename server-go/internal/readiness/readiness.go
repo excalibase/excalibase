@@ -145,10 +145,12 @@ func (c *Checker) readInitialized(ctx context.Context) (bool, error) {
 	}
 	done := make(chan vaultRead, 1)
 	go func() {
-		defer c.reading.Store(false)
 		initialized, err := c.vault.CheckInitialized()
 		read := vaultRead{initialized: initialized, err: err}
 		c.lastRead.Store(&read)
+		// Cleared before the answer is handed over: a probe that has its answer must find the
+		// read finished, or the probe behind it would answer from this one.
+		c.reading.Store(false)
 		done <- read
 	}()
 	select {

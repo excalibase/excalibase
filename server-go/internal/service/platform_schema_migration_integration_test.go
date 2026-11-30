@@ -32,7 +32,7 @@ func TestApplyMigration_CannotWriteThePlatformSchema(t *testing.T) {
 	vault.Put("projects/mig-623/credentials/excalibase_app", map[string]string{
 		"host": c.pg.host, "port": c.pg.port, "username": roleApp, "password": customerAppPassword, "database": "app",
 	})
-	svc := NewMigrationService(store, vault, dir)
+	svc := NewMigrationService(store, vault, testHistory(dir))
 	svc.overrides = dsnOverrides{host: c.pg.host, port: c.pg.port, sslmode: "disable"}
 	apply := func(name, sqlText string) *domain.MigrationRecord {
 		t.Helper()

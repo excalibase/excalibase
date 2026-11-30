@@ -2,25 +2,18 @@ package handler
 
 import (
 	"net/http"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 )
 
 // paramGroupRouter mounts the parameter-group routes the way main.go does —
 // behind RequireAuth — with the caller's platform role under test.
-func paramGroupRouter(t *testing.T, role string) (chi.Router, string) {
+func paramGroupRouter(t *testing.T, role string) (chi.Router, *memoryParamGroups) {
 	t.Helper()
-	dir := t.TempDir()
-	store, err := storage.NewFileSystemParameterGroupStore(dir)
-	if err != nil {
-		t.Fatalf("NewFileSystemParameterGroupStore: %v", err)
-	}
+	store := newMemoryParamGroups()
 	handler := NewParameterGroupHandler(store)
 
 	router := chi.NewRouter()
@@ -34,36 +27,22 @@ func paramGroupRouter(t *testing.T, role string) (chi.Router, string) {
 		r.Use(auth.RequireAuth)
 		handler.Routes(r)
 	})
-	return router, dir
+	return router, store
 }
 
 // TestParameterGroupTraversalNameRejected reproduces EXC-398 finding 4: a
 // name carrying a traversal must be refused at the handler boundary and must
-// write nothing outside the parameter-group directory.
+// reach no store.
 func TestParameterGroupTraversalNameRejected(t *testing.T) {
-	router, dir := paramGroupRouter(t, "platform_admin")
-	victim := filepath.Join(dir, "snapshots")
-	if err := os.MkdirAll(victim, 0755); err != nil {
-		t.Fatalf("seed victim dir: %v", err)
-	}
-	original := []byte(`{"id":"proj-b-20260919-120000","projectId":"proj-b"}`)
-	victimFile := filepath.Join(victim, "proj-b-20260919-120000.json")
-	if err := os.WriteFile(victimFile, original, 0644); err != nil {
-		t.Fatalf("seed victim file: %v", err)
-	}
+	router, store := paramGroupRouter(t, "platform_admin")
 
 	body := `{"name":"../snapshots/proj-b-20260919-120000","parameters":{}}`
 	w := doRequest(router, "POST", "/api/parameter-groups/", body)
 	if w.Code != http.StatusBadRequest {
 		t.Errorf("traversal create: got %d, want 400 (body: %s)", w.Code, w.Body.String())
 	}
-
-	after, err := os.ReadFile(victimFile)
-	if err != nil {
-		t.Fatalf("victim file gone: %v", err)
-	}
-	if string(after) != string(original) {
-		t.Errorf("victim file overwritten:\n%s", after)
+	if all, _ := store.FindAll(); len(all) != 0 {
+		t.Errorf("a refused name reached the store: %+v", all)
 	}
 }
 

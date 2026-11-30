@@ -176,10 +176,13 @@ func runServer(cfg config.AppConfig) {
 	// Use platform store as InstanceStore (same interface)
 	var store storage.InstanceStore = sqlStore
 
-	// Keep filesystem store as fallback for parameter groups (until migrated)
-	pgStore, err := buildParameterGroupStore(cfg)
+	pgStore, err := buildParameterGroupStore(sqlStore)
 	if err != nil {
 		log.Fatalf("parameter-group store: %v", err)
+	}
+	migrationHistory, err := buildMigrationHistory(context.Background(), cfg, sqlStore)
+	if err != nil {
+		log.Fatalf("migration history: %v", err)
 	}
 
 	vc, localVault, unsealKMS, vaultCleanup := buildVault(cfg, sqlStore)
@@ -223,7 +226,7 @@ func runServer(cfg config.AppConfig) {
 
 	fnHandler := buildFunctionHandler(cfg, vc, store, sqlStore, k8sClient, projectDB)
 
-	provSvc, lifecycleClaimer := buildProvisioningService(cfg, store, sqlStore, factory, k8sClient, vc, dockerClientRef)
+	provSvc, lifecycleClaimer := buildProvisioningService(cfg, store, sqlStore, factory, k8sClient, vc, dockerClientRef, migrationHistory)
 	// Function invocation caches "is this project live" for a few seconds so
 	// it does not read the platform database per request; this tells it the
 	// moment a project is claimed for teardown.
@@ -235,20 +238,21 @@ func runServer(cfg config.AppConfig) {
 	provSvc.AddCredentialObserver(projectDB)
 
 	deps := buildHandlerDeps(handlerDepsArgs{
-		cfg:            cfg,
-		store:          store,
-		sqlStore:       sqlStore,
-		k8sClient:      k8sClient,
-		vc:             vc,
-		localVault:     localVault,
-		unsealKMS:      unsealKMS,
-		provSvc:        provSvc,
-		pgStore:        pgStore,
-		dockerClient:   dockerClientRef,
-		claimer:        lifecycleClaimer,
-		budget:         storageBudget,
-		projectDB:      projectDB,
-		singleHostApps: singleHostApps,
+		cfg:              cfg,
+		store:            store,
+		sqlStore:         sqlStore,
+		k8sClient:        k8sClient,
+		vc:               vc,
+		localVault:       localVault,
+		unsealKMS:        unsealKMS,
+		provSvc:          provSvc,
+		pgStore:          pgStore,
+		migrationHistory: migrationHistory,
+		dockerClient:     dockerClientRef,
+		claimer:          lifecycleClaimer,
+		budget:           storageBudget,
+		projectDB:        projectDB,
+		singleHostApps:   singleHostApps,
 	})
 	deps.fnHandler = fnHandler
 	deps.ready = newReadiness(cfg, sqlStore, localVault)
@@ -1475,6 +1479,7 @@ func buildProvisioningService(
 	k8sClient k8s.KubeClient,
 	vc vaultclient.VaultClient,
 	dockerClientRef provisioner.DockerClient,
+	migrationHistory *service.MigrationHistory,
 ) (*service.ProvisioningService, service.ProjectOperationClaimer) {
 	var lifecycleClaimer service.ProjectOperationClaimer
 	provSvc := service.NewProvisioningService(store, factory, k8sClient)
@@ -1487,7 +1492,7 @@ func buildProvisioningService(
 	provSvc.SetFeatures(cfg.Features())
 	provSvc.SetOrgStore(sqlStore)
 	provSvc.SetRestoredSettings(sqlStore)
-	provSvc.SetMigrationHistory(service.NewMigrationHistoryFiles(cfg.StoragePath))
+	provSvc.SetMigrationHistory(migrationHistory)
 	provSvc.AllowMySQLCreation(mysqlCreationAllowed(cfg))
 	provSvc.SetQueryStats(queryStatsOn(cfg))
 	provSvc.SetTierStore(sqlStore)
@@ -1610,10 +1615,11 @@ type handlerDepsArgs struct {
 	localVault *vault.Vault
 	// unsealKMS wraps the unseal share at init; nil unless the vault is
 	// KMS-unsealed (EXC-485).
-	unsealKMS    kmsseal.Encrypter
-	provSvc      *service.ProvisioningService
-	pgStore      storage.ParameterGroupStore
-	dockerClient provisioner.DockerClient // optional, for Docker-mode backup adapter
+	unsealKMS        kmsseal.Encrypter
+	provSvc          *service.ProvisioningService
+	pgStore          storage.ParameterGroupStore
+	migrationHistory *service.MigrationHistory
+	dockerClient     provisioner.DockerClient // optional, for Docker-mode backup adapter
 	// claimer is the cross-replica lifecycle lease; nil keeps the in-process one.
 	claimer service.ProjectOperationClaimer
 	// budget holds every volume to the platform's storage budget; nil is unmetered.
@@ -1858,7 +1864,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	auditSvc := service.NewAuditService(store, k8sClient, provSvc)
 	// Snapshot exports stay Kubernetes-only: no engine for the connector.
 	snapshotSvc := buildSnapshotService(store, k8sClient, cfg.StoragePath, buildDocumentConnector(k8sClient, nil, vc, store))
-	migrationSvc := service.NewMigrationService(store, vc, cfg.StoragePath)
+	migrationSvc := service.NewMigrationService(store, vc, a.migrationHistory)
 	alertSvc := service.NewAlertingService(cfg.StoragePath)
 	provSvc.SetSchemaAlerts(alertSvc)
 	requestMetricsSvc := newRequestMetricsService(cfg, sqlStore, store)
