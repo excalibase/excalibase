@@ -2239,11 +2239,16 @@ const poolGuardWait = 2 * time.Second
 // database call they make; long-lived routes are exempt (RequestDeadline).
 const requestDeadline = 2 * time.Minute
 
+// bodyDeadline is how long a client has to send a whole request body on the routes outside
+// longRoutes. It is first in the chain so the connection is still the server's own.
+const bodyDeadline = time.Minute
+
 // buildRouter wires the chi router with global middleware and mounts every
 // API subtree. The per-subtree mounting is delegated to focused helpers so
 // this top-level remains a manifest of which features are exposed.
 func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.InstanceStore, d *handlerDeps) *chi.Mux {
 	r := chi.NewRouter()
+	r.Use(custommw.BodyDeadline(bodyDeadline))
 	r.Use(custommw.RedactQueryParams(accessLogRedactedParams...))
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
