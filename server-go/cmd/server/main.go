@@ -382,6 +382,8 @@ func runServer(cfg config.AppConfig) {
 		observers: []service.StatusObserver{projectDB, deps.schemaHandler},
 	}, deps)
 	defer stopMajorUpgradeRecovery()
+	stopMaintenanceUpdates := startMaintenanceUpdates(cfg, sqlStore, store, provSvc, k8sClient, deps.emailSender)
+	defer stopMaintenanceUpdates()
 	if sqlStore != nil {
 		stopRestoreSweeper := wireRestoreOrchestrator(cfg, sqlStore, store, deps, provSvc)
 		defer stopRestoreSweeper()

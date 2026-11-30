@@ -64,6 +64,7 @@ var featureEnv = map[features.Feature]string{
 	features.PlanBudget:         "FEATURE_PLANBUDGET",
 	features.CreditBurn:         "FEATURE_CREDITBURN",
 	features.FreeLimits:         "FEATURE_FREELIMITS",
+	features.MaintenanceUpdates: "FEATURE_MAINTENANCEUPDATES",
 }
 
 // defaultOn are the features that are on until their variable says "false":
@@ -116,6 +117,11 @@ func (c AppConfig) availableHere(feature features.Feature) bool {
 	switch feature {
 	case features.HostMetrics, features.HostLogs:
 		return singleHost
+	case features.MaintenanceUpdates:
+		// A single host runs the official image under a floating tag, with no
+		// operator to roll replicas or switch over a primary, so there is no
+		// rolling update to hand the change to (EXC-751).
+		return !singleHost
 	case features.LogDrains:
 		return !singleHost || slices.Contains(c.DarkFeatures, features.HostLogs)
 	default:

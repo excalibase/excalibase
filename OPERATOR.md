@@ -1853,6 +1853,20 @@ The "services will pause on <date>" email exists, and **`FEATURE_CREDITBURN` ref
 
 With `FEATURE_CREDITBURN` on, before that date: the meter bills nothing and does not start an org; **the $0 rules do not apply** (no grace, no warning, no pause, no refused growth, no $0 state in Studio, and a credit-held app is not held); and **no credit lot expires**. The date itself is the first moment all of it applies. Credit that was meant to expire before the date expires at the date (its expiry is not moved); the watermark of an org already metered still passes the hours before it without a debit.
 
+## Automatic patch updates in the maintenance window (EXC-751)
+
+Off until `FEATURE_MAINTENANCEUPDATES=true` (Helm `env.FEATURE_MAINTENANCEUPDATES`). Kubernetes only: a single host runs the official image under a floating tag with no operator to roll replicas or switch over a primary, so the flag is unavailable there and patch updates stay the manual `POST /api/provision/{id}/upgrade`. MySQL (MOCO) and DocumentDB projects are not updated automatically yet.
+
+A database takes part when its owner turned on `autoMinorVersionUpgrade` in `PUT /api/provision/{id}/maintenance-window`; the same call sets the weekly window (`"sunday 02:00"`, UTC) and its length. A database with no window of its own uses Sunday 02:00 UTC for two hours. The leader looks every 5 minutes. For each opted-in Postgres database whose window is open it:
+
+- leaves the database alone when a major upgrade or another cluster operation is running, when the cluster is not fully healthy, when backups are off or WAL archiving fails, when a backup is running, or when no backup has completed;
+- takes the image from the catalogue entry of the database's own major (`postgres_catalog.yaml`, digest-pinned: that file is the vetted list) and never changes a major;
+- changes only `spec.imageName`, so CloudNativePG rolls the replicas first and switches the primary over (`primaryUpdateMethod`), then waits until every instance pod runs the new image and is ready (45 minutes at most);
+- puts the old image back when it does not become healthy, and records `ROLLED_BACK` (or `FAILED` when the old image does not serve either);
+- writes one `maintenance_updates` row per run (from and to image, status, window) and mails the project owner the result. A project is served at most once per window occurrence, so a rolled-back update is not retried until the next week.
+
+A run that was left open by a leader that died is settled three hours later by looking at the database: serving on the new image is `COMPLETED`, anything else is rolled back.
+
 ## Free plan limits (EXC-899)
 
 `FEATURE_FREELIMITS` (off by default) holds every app to its organisation's plan: an outbound bandwidth cap and, per plan, a ban on WebSocket upgrades at the app's public route. It follows the plan alone: a verified Free account is limited like an unverified one, and a paid plan has no cap. Off, nothing is limited.

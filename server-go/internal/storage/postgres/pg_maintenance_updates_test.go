@@ -1,0 +1,80 @@
+//go:build integration
+
+package postgres
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+)
+
+func maintenanceRun(id, projectID string, window time.Time) *domain.MaintenanceUpdate {
+	return &domain.MaintenanceUpdate{
+		ID: id, ProjectID: projectID, Engine: string(domain.PostgreSQL), Major: "17",
+		FromImage: "img:17@sha256:aa", ToImage: "img:17@sha256:bb", Window: window,
+	}
+}
+
+func TestMaintenanceUpdates_OneRunningPerProject(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	seedUpgradeProject(t, store, "mt-one", "17")
+	first := time.Date(2026, 11, 29, 2, 0, 0, 0, time.UTC)
+
+	if err := store.StartMaintenanceUpdate(ctx, maintenanceRun("m-1", "mt-one", first)); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	err := store.StartMaintenanceUpdate(ctx, maintenanceRun("m-2", "mt-one", first.AddDate(0, 0, 7)))
+	if !errors.Is(err, storage.ErrMaintenanceUpdateRunning) {
+		t.Fatalf("second start while running = %v, want ErrMaintenanceUpdateRunning", err)
+	}
+}
+
+func TestMaintenanceUpdates_WindowServedOnce(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	seedUpgradeProject(t, store, "mt-win", "17")
+	window := time.Date(2026, 11, 29, 2, 0, 0, 0, time.UTC)
+
+	if err := store.StartMaintenanceUpdate(ctx, maintenanceRun("w-1", "mt-win", window)); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := store.FinishMaintenanceUpdate(ctx, "w-1", domain.MaintenanceRolledBack, "unhealthy", time.Now()); err != nil || !done {
+		t.Fatalf("finish = %v, %v", done, err)
+	}
+	err := store.StartMaintenanceUpdate(ctx, maintenanceRun("w-2", "mt-win", window))
+	if !errors.Is(err, storage.ErrMaintenanceWindowServed) {
+		t.Fatalf("same window again = %v, want ErrMaintenanceWindowServed", err)
+	}
+	if err := store.StartMaintenanceUpdate(ctx, maintenanceRun("w-3", "mt-win", window.AddDate(0, 0, 7))); err != nil {
+		t.Fatalf("next week: %v", err)
+	}
+}
+
+func TestMaintenanceUpdates_FinishOnlyWhileRunningAndListed(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	seedUpgradeProject(t, store, "mt-fin", "17")
+	window := time.Date(2026, 11, 29, 2, 0, 0, 0, time.UTC)
+	if err := store.StartMaintenanceUpdate(ctx, maintenanceRun("f-1", "mt-fin", window)); err != nil {
+		t.Fatal(err)
+	}
+	running, err := store.RunningMaintenanceUpdates(ctx)
+	if err != nil || len(running) != 1 || running[0].ID != "f-1" {
+		t.Fatalf("running = %+v, %v", running, err)
+	}
+	if done, _ := store.FinishMaintenanceUpdate(ctx, "f-1", domain.MaintenanceCompleted, "", time.Now()); !done {
+		t.Fatal("first finish should apply")
+	}
+	if done, _ := store.FinishMaintenanceUpdate(ctx, "f-1", domain.MaintenanceFailed, "late", time.Now()); done {
+		t.Fatal("a finished update must not be finished again")
+	}
+	runs, err := store.MaintenanceUpdates(ctx, "mt-fin", 10)
+	if err != nil || len(runs) != 1 || runs[0].Status != domain.MaintenanceCompleted || runs[0].FinishedAt == nil {
+		t.Fatalf("runs = %+v, %v", runs, err)
+	}
+}

@@ -23,6 +23,13 @@ func lifecycleOps() []lifecycleOp {
 	ctx := context.Background()
 	return []lifecycleOp{
 		{"upgrade", OperationUpgrade, func(s *ProvisioningService) error { return s.UpgradeVersion(ctx, testOpsDB, "17") }},
+		{"patch update", OperationUpgrade, func(s *ProvisioningService) error {
+			_, release, err := s.HoldForMaintenanceUpdate(ctx, testOpsDB)
+			if err == nil {
+				release()
+			}
+			return err
+		}},
 		{"maintenance", OperationMaintenance, func(s *ProvisioningService) error {
 			return s.SetMaintenanceWindow(ctx, testOpsDB, domain.MaintenanceWindowConfig{Window: "sunday 03:00", DurationMinutes: 60})
 		}},

@@ -2,6 +2,7 @@ package config
 
 import (
 	"context"
+	"slices"
 	"testing"
 	"time"
 
@@ -276,5 +277,26 @@ func TestLoad_BackupRecordSyncPace(t *testing.T) {
 	got = Load()
 	if got.BackupRecordSyncInterval != 2*time.Minute || got.BackupRecordSyncLookback != 24*time.Hour {
 		t.Errorf("configured = %v / %v, want 2m / 24h", got.BackupRecordSyncInterval, got.BackupRecordSyncLookback)
+	}
+}
+
+// EXC-751: the chart sets this exact name; the feature is off unless switched on
+// and never available on a single host, which has no operator to roll a database.
+func TestDarkFeatures_MaintenanceUpdatesAreKubernetesOnlyAndOffByDefault(t *testing.T) {
+	if got := featureEnv[features.MaintenanceUpdates]; got != "FEATURE_MAINTENANCEUPDATES" {
+		t.Fatalf("variable = %q", got)
+	}
+	t.Setenv("FEATURE_MAINTENANCEUPDATES", "")
+	if slices.Contains(loadDarkFeatures(), features.MaintenanceUpdates) {
+		t.Fatal("on without being switched on")
+	}
+	t.Setenv("FEATURE_MAINTENANCEUPDATES", "true")
+	cfg := AppConfig{DarkFeatures: loadDarkFeatures(), ProvisionerMode: "k8s"}
+	if !cfg.Features().Enabled(context.Background(), features.MaintenanceUpdates) {
+		t.Fatal("not on in Kubernetes mode when switched on")
+	}
+	cfg.ProvisionerMode = "docker"
+	if cfg.Features().Enabled(context.Background(), features.MaintenanceUpdates) {
+		t.Fatal("on for a single host")
 	}
 }

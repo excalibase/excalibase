@@ -69,6 +69,14 @@ func (s *ProvisioningService) UpgradeVersion(ctx context.Context, projectID, new
 	return s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, existing)
 }
 
+// HoldForMaintenanceUpdate claims the project against every other cluster
+// operation (resize, tier change, upgrade, restore) for an automatic patch
+// update and returns it as stored; a project that is not active is refused.
+// Call release when the update ends.
+func (s *ProvisioningService) HoldForMaintenanceUpdate(ctx context.Context, projectID string) (*domain.DatabaseInstance, func(), error) {
+	return s.holdProject(ctx, projectID, OperationUpgrade, requireActive)
+}
+
 // ErrLogsUnavailable is a log backend that did not answer.
 var ErrLogsUnavailable = errors.New("the database's logs are not available right now")
 
