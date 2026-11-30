@@ -14,6 +14,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
+	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 )
 
 // signupFixture runs a sign-up with its mail held back, so a test sees what the
@@ -148,7 +149,7 @@ func TestRegister_FailedAccountExistsMailIsOnlyLogged(t *testing.T) {
 func TestRegister_NoticeMailIsLimitedPerAddress(t *testing.T) {
 	f := newSignupFixture(false)
 	clock := time.Date(2026, 11, 14, 9, 0, 0, 0, time.UTC)
-	f.h.verifier.now = func() time.Time { return clock }
+	f.h.verifier.SetRateCounter(ratelimit.NewMemoryWithClock(func() time.Time { return clock }))
 	attempt := func(address string) {
 		if w := postRegister(f.h, "existing", address); w.Code != http.StatusCreated {
 			t.Fatalf("got %d", w.Code)

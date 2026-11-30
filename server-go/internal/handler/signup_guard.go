@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/abuse"
@@ -38,6 +39,8 @@ func oauthSignupRefusal(err error) error {
 		return nil
 	case errors.Is(err, abuse.ErrSignupRateLimited):
 		return signInRefusal("signup_rate_limited")
+	case errors.Is(err, abuse.ErrSignupUnavailable):
+		return signInRefusal("email_try_again")
 	case errors.As(err, &refusal) && refusal.Kind == abuse.KindTryAgain:
 		return signInRefusal("email_try_again")
 	default:
@@ -53,7 +56,12 @@ func (h *AuthHandler) checkOAuthEmail(ctx context.Context, address string) error
 // spendOAuthSignup takes one sign-up from the network's budget.
 func (h *AuthHandler) spendOAuthSignup(ctx context.Context) error {
 	addr, _ := ctx.Value(clientAddrKey{}).(string)
-	if h.signupGuard.AllowSignup(ctx, addr) {
+	allowed, err := h.signupGuard.AllowSignup(ctx, addr)
+	if err != nil {
+		log.Printf("ERROR: sign-up budget: %v", err)
+		return oauthSignupRefusal(err)
+	}
+	if allowed {
 		return nil
 	}
 	return oauthSignupRefusal(abuse.ErrSignupRateLimited)

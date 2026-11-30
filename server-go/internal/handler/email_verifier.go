@@ -4,13 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/email"
+	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -32,23 +33,32 @@ type EmailVerifier struct {
 	// creditSignup grants the sign-up credit once an address is proven (EXC-866); nil when credits are not wired.
 	creditSignup CreditSignup
 
-	noticeMu    sync.Mutex
-	noticeSent  map[string]time.Time
-	noticeSwept time.Time
+	// noticeLimit allows one "you already have an account" mail per address per hour,
+	// counted where every replica counts.
+	noticeLimit *ratelimit.Limiter
 }
 
 // noticeInterval is how often one address is told it already has an account, so
-// the sign-up form cannot be used to flood a mailbox. Kept in memory: one replica.
+// the sign-up form cannot be used to flood a mailbox.
 const noticeInterval = time.Hour
 
+// NewEmailVerifier counts notices in process until SetRateCounter hands it the shared counter;
+// main always does.
 func NewEmailVerifier(store storage.EmailVerificationStore, sender email.Sender, studioURL, productName string) *EmailVerifier {
 	if productName == "" {
 		productName = "Excalibase"
 	}
-	return &EmailVerifier{
+	v := &EmailVerifier{
 		store: store, sender: sender, studioURL: strings.TrimRight(studioURL, "/"),
-		productName: productName, now: time.Now, noticeSent: map[string]time.Time{},
+		productName: productName, now: time.Now,
 	}
+	v.SetRateCounter(ratelimit.NewMemory())
+	return v
+}
+
+// SetRateCounter makes the account-exists notice budget count in counter, which every replica must share.
+func (v *EmailVerifier) SetRateCounter(counter ratelimit.Counter) {
+	v.noticeLimit = ratelimit.NewLimiter(counter, "account-notice", 1, noticeInterval)
 }
 
 // Available reports whether verification mail can be sent at all.
@@ -93,13 +103,20 @@ func (v *EmailVerifier) NotifyAccountExists(ctx context.Context, address string,
 		return ErrVerificationUnavailable
 	}
 	key := strings.ToLower(strings.TrimSpace(address))
-	if !v.reserveNotice(key) {
+	// The address's hour is taken before the send, so requests in parallel cannot all pass.
+	taken, err := v.noticeLimit.Take(ctx, key)
+	if err != nil {
+		return fmt.Errorf("count sign-up notice: %w", err)
+	}
+	if !taken.Allowed {
 		return nil
 	}
 	sent := false
 	defer func() {
 		if !sent {
-			v.releaseNotice(key)
+			if refundErr := v.noticeLimit.Refund(ctx, key, taken); refundErr != nil {
+				log.Printf("ERROR: give back sign-up notice budget: %v", refundErr)
+			}
 		}
 	}()
 	msg, err := email.BuildAccountExistsEmail(email.AccountExistsData{
@@ -116,34 +133,6 @@ func (v *EmailVerifier) NotifyAccountExists(ctx context.Context, address string,
 	sent = true
 	logEmailSent("account_exists", address, messageID, "")
 	return nil
-}
-
-// reserveNotice claims the address's hour before the send, so requests in
-// parallel cannot all pass the check; it drops the records that have aged out.
-func (v *EmailVerifier) reserveNotice(key string) bool {
-	v.noticeMu.Lock()
-	defer v.noticeMu.Unlock()
-	now := v.now()
-	if now.Sub(v.noticeSwept) >= noticeInterval {
-		v.noticeSwept = now
-		for address, sentAt := range v.noticeSent {
-			if now.Sub(sentAt) >= noticeInterval {
-				delete(v.noticeSent, address)
-			}
-		}
-	}
-	if sentAt, recent := v.noticeSent[key]; recent && now.Sub(sentAt) < noticeInterval {
-		return false
-	}
-	v.noticeSent[key] = now
-	return true
-}
-
-// releaseNotice gives the hour back when the send failed.
-func (v *EmailVerifier) releaseNotice(key string) {
-	v.noticeMu.Lock()
-	defer v.noticeMu.Unlock()
-	delete(v.noticeSent, key)
 }
 
 // Confirm spends a link and marks its account verified, returning the

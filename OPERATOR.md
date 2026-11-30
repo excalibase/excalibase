@@ -759,6 +759,22 @@ replay (`EXCALIBASE_FN_REPLAY_ENABLED`) is the one loop that runs on every
 replica: it is idempotent (it redeploys the stored functions) and spaced per
 project, so two replicas replaying the same restart cost one extra deploy.
 
+Limits that guard against abuse count in the platform database (table
+`shared_rate_limits`, fixed windows that open at a key's first hit), so replicas
+share one budget instead of each holding a copy: sign-in per account and address,
+the per-account failure slowdown, the Studio second-step password check, the
+public mail sends (per client and per address), sign-up per network, the
+unauthenticated routes, the per-user mail sends, the vault lifecycle calls and
+the token and organization creates. One statement per hit. When the database
+cannot be read these refuse (503 with `Retry-After`) rather than let requests
+through; sign-in, which needs the database anyway, fails the same way. The
+leading replica deletes ended windows every five minutes. Cost limits stay per
+replica, so two replicas allow twice their number: the authenticated per-user
+limit, the data-plane limit, the trust-card and metrics-scrape limits, the
+registry token calls, the site webhook and domain limits, and the email
+provider send rate (halve `SendsPerSecond` per replica to stay under a
+provider quota).
+
 Each replica keeps its own pool-pressure alert (`platform.db_pool/<pod>`) and
 checks in every 30 seconds through the readiness connection, a pool of one
 apart from the request pool (table `replica_heartbeats`). The leader resolves

@@ -189,3 +189,14 @@ func advisoryKeyOf(n ast.Node) (advisoryKey, bool) {
 	}
 	return advisoryKey{name: spec.Names[0].Name, literal: lit.Value}, true
 }
+
+func usesIdent(file *ast.File, name string) bool {
+	found := false
+	ast.Inspect(file, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && id.Name == name {
+			found = true
+		}
+		return !found
+	})
+	return found
+}

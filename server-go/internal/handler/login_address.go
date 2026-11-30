@@ -2,24 +2,15 @@ package handler
 
 import (
 	"context"
+	"github.com/excalibase/provisioning-poc/internal/clientaddr"
 	"github.com/excalibase/provisioning-poc/internal/loginguard"
-	"net/netip"
+	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"time"
 )
 
 // loginAddress is what a sign-in budget counts: an IPv4 address as it is, an
 // IPv6 address as its /64, since one host holds the whole range.
-func loginAddress(ip string) string {
-	addr, err := netip.ParseAddr(ip)
-	if err != nil || addr.Is4() || addr.Is4In6() {
-		return ip
-	}
-	prefix, err := addr.Prefix(64)
-	if err != nil {
-		return ip
-	}
-	return prefix.String()
-}
+func loginAddress(ip string) string { return clientaddr.Network(ip) }
 
 // SetLoginSleep replaces how a delayed sign-in waits; tests use it to record delays.
 func (h *AuthHandler) SetLoginSleep(sleep func(context.Context, time.Duration) error) {
@@ -43,14 +34,12 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 
 // SetAccountFailureCap sets how many failed sign-ins one account takes per window before it refuses all attempts.
 func (h *AuthHandler) SetAccountFailureCap(limit int) {
-	h.accountSlowdown = newAccountSlowdown(limit)
+	h.failureCap = limit
+	if h.rateCounter != nil {
+		h.accountSlowdown = newAccountSlowdown(h.rateCounter, limit)
+	}
 }
 
-// unknownNameMemoryShare is the part of the container's memory that sign-in
-// counters for names matching no account may use.
-const unknownNameMemoryShare = 0.03
-
-func newAccountSlowdown(failureCap int) *loginguard.Slowdown {
-	bound := loginguard.UnknownNameBound(loginguard.ContainerMemoryLimit(), unknownNameMemoryShare)
-	return loginguard.NewSlowdown(accountFreeFailures, accountDelayStep, accountDelayCap, failureCap, defaultLoginWindow, bound)
+func newAccountSlowdown(counter ratelimit.Counter, failureCap int) *loginguard.Slowdown {
+	return loginguard.NewSlowdown(counter, accountFreeFailures, accountDelayStep, accountDelayCap, failureCap, defaultLoginWindow)
 }

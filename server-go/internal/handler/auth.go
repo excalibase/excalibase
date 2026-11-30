@@ -17,6 +17,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/loginguard"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
+	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 )
@@ -43,6 +44,9 @@ type AuthHandler struct {
 	ceilings   map[string][]string
 	verifier   *EmailVerifier
 	loginGuard *loginguard.Guard
+	// rateCounter holds the sign-in counts; production shares it between replicas.
+	rateCounter ratelimit.Counter
+	failureCap  int
 	// accountSlowdown makes guessing at one account across many addresses cost
 	// time; it never refuses, so it cannot lock the owner out.
 	accountSlowdown *loginguard.Slowdown
@@ -87,6 +91,17 @@ const (
 	defaultLoginWindow       = 15 * time.Minute
 )
 
+// maxLoginNameBytes is the longest username or e-mail address a sign-in may name: an address
+// is at most 254 bytes, so anything longer matches no account and is not worth counting.
+const maxLoginNameBytes = 320
+
+// SetRateCounter makes the sign-in budgets count in counter, which every replica must share.
+func (h *AuthHandler) SetRateCounter(counter ratelimit.Counter) {
+	h.rateCounter = counter
+	h.loginGuard = loginguard.New(counter, defaultLoginAttempts, defaultLoginWindow)
+	h.accountSlowdown = newAccountSlowdown(counter, h.failureCap)
+}
+
 // SetLoginGuard replaces the per-account-and-address sign-in budget.
 func (h *AuthHandler) SetLoginGuard(g *loginguard.Guard) { h.loginGuard = g }
 
@@ -109,15 +124,18 @@ func (h *AuthHandler) SetOrgGuard(guard *orgguard.Guard) { h.orgGuard = guard }
 
 func (h *AuthHandler) SetInstanceStore(s storage.InstanceStore) { h.instanceStore = s }
 
+// NewAuthHandler counts sign-ins in process until SetRateCounter hands it the shared counter;
+// main always does, tests that do not care leave it.
 func NewAuthHandler(userStore storage.UserStore, tokenStore storage.TokenStore) *AuthHandler {
-	return &AuthHandler{
-		userStore:       userStore,
-		tokenStore:      tokenStore,
-		loginGuard:      loginguard.New(defaultLoginAttempts, defaultLoginWindow),
-		accountSlowdown: newAccountSlowdown(DefaultAccountFailureCap),
-		sleep:           sleepContext,
-		background:      func(task func()) { go task() },
+	h := &AuthHandler{
+		userStore:  userStore,
+		tokenStore: tokenStore,
+		sleep:      sleepContext,
+		background: func(task func()) { go task() },
 	}
+	h.SetAccountFailureCap(DefaultAccountFailureCap)
+	h.SetRateCounter(ratelimit.NewMemory())
+	return h
 }
 
 // SetAuditLog enables audit entries for token rotation. Nil (the default)
@@ -193,9 +211,11 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 	}
 	// The network's budget is spent only by a sign-up nothing has refused, and
 	// never by a live invite, which names the address it is for.
-	if !isFirstUser && inviteHash == "" && !h.signupGuard.AllowSignup(r.Context(), clientaddr.FromRequest(r)) {
-		writeSignupRefusal(w, abuse.ErrSignupRateLimited)
-		return
+	if !isFirstUser && inviteHash == "" {
+		if err := h.spendSignup(r); err != nil {
+			writeSignupRefusal(w, err)
+			return
+		}
 	}
 	if !isFirstUser && !h.verifier.Available() {
 		httpError(w, "sign-up is unavailable: verification email cannot be sent", http.StatusServiceUnavailable)
@@ -434,11 +454,75 @@ const (
 	passwordBusyRetrySeconds = 2
 )
 
+// signInAttempt is what one sign-in has counted: the per-address budget and the account's.
+type signInAttempt struct {
+	addressKey, guardKey string
+	known                bool
+	guard, slow          ratelimit.Result
+}
+
+// beginAttempt counts a sign-in against its address and its account. It answers the refusals
+// itself (429 over a budget, 503 when counting fails) and says whether the sign-in may go on,
+// and how long it waits before its password is checked.
+func (h *AuthHandler) beginAttempt(w http.ResponseWriter, r *http.Request, guardKey string, known bool) (*signInAttempt, time.Duration, bool) {
+	ctx := r.Context()
+	attempt := &signInAttempt{guardKey: guardKey, known: known, addressKey: guardKey + "@" + loginAddress(clientIP(r))}
+	var err error
+	if attempt.guard, err = h.loginGuard.Attempt(ctx, attempt.addressKey); err != nil {
+		writeAttemptsUnavailable(w, err)
+		return nil, 0, false
+	}
+	if !attempt.guard.Allowed {
+		writeTooManySignIns(w)
+		return nil, 0, false
+	}
+	delay, slow, err := h.accountSlowdown.Begin(ctx, guardKey, known)
+	if err != nil {
+		h.refundAttempt(ctx, attempt)
+		writeAttemptsUnavailable(w, err)
+		return nil, 0, false
+	}
+	attempt.slow = slow
+	if !slow.Allowed {
+		writeTooManySignIns(w)
+		return nil, 0, false
+	}
+	return attempt, delay, true
+}
+
+func writeTooManySignIns(w http.ResponseWriter) {
+	w.Header().Set(headerRetryAfter, strconv.Itoa(int(defaultLoginWindow.Seconds())))
+	httpError(w, "too many failed sign-in attempts; try again later", http.StatusTooManyRequests)
+}
+
 // refundAttempt gives back an attempt whose password was never checked, so a
 // flood cannot lock an account by crowding it out.
-func (h *AuthHandler) refundAttempt(addressKey, guardKey string, known bool) {
-	h.loginGuard.Refund(addressKey)
-	h.accountSlowdown.Refund(guardKey, known)
+func (h *AuthHandler) refundAttempt(ctx context.Context, attempt *signInAttempt) {
+	if err := h.loginGuard.Refund(ctx, attempt.addressKey, attempt.guard); err != nil {
+		log.Printf("ERROR: refund sign-in attempt: %v", err)
+	}
+	if err := h.accountSlowdown.Refund(ctx, attempt.guardKey, attempt.known, attempt.slow); err != nil {
+		log.Printf("ERROR: refund account attempt: %v", err)
+	}
+}
+
+// forgetAttempts clears the counts after a correct password. A failure only leaves the counts
+// standing, which is the stricter side, so it is logged and the sign-in goes on.
+func (h *AuthHandler) forgetAttempts(ctx context.Context, attempt *signInAttempt) {
+	if err := h.loginGuard.Succeeded(ctx, attempt.addressKey); err != nil {
+		log.Printf("ERROR: clear sign-in attempts: %v", err)
+	}
+	if err := h.accountSlowdown.Succeeded(ctx, attempt.guardKey); err != nil {
+		log.Printf("ERROR: clear account attempts: %v", err)
+	}
+}
+
+// writeAttemptsUnavailable answers a sign-in the counters could not judge. It is refused, not
+// waved through: guesses must stay bounded while the count is unreadable.
+func writeAttemptsUnavailable(w http.ResponseWriter, err error) {
+	log.Printf("ERROR: sign-in counters unavailable, refusing: %v", err)
+	w.Header().Set(headerRetryAfter, strconv.Itoa(passwordBusyRetrySeconds))
+	httpError(w, "sign-in is unavailable; try again shortly", http.StatusServiceUnavailable)
 }
 
 // dummyPasswordHash is checked when no account matches, so an unknown
@@ -469,6 +553,11 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if len(req.Username) > maxLoginNameBytes {
+		httpError(w, "invalid credentials", http.StatusUnauthorized)
+		return
+	}
+
 	user, err := h.findLoginUser(r.Context(), req.Username)
 	if err != nil {
 		log.Printf("ERROR: sign-in lookup: %v", err)
@@ -482,16 +571,8 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	if user != nil {
 		guardKey = "user:" + user.ID
 	}
-	addressKey := guardKey + "@" + loginAddress(clientIP(r))
-	if !h.loginGuard.Attempt(addressKey) {
-		w.Header().Set(headerRetryAfter, strconv.Itoa(int(defaultLoginWindow.Seconds())))
-		httpError(w, "too many failed sign-in attempts; try again later", http.StatusTooManyRequests)
-		return
-	}
-	delay, within := h.accountSlowdown.Begin(guardKey, user != nil)
-	if !within {
-		w.Header().Set(headerRetryAfter, strconv.Itoa(int(defaultLoginWindow.Seconds())))
-		httpError(w, "too many failed sign-in attempts; try again later", http.StatusTooManyRequests)
+	attempt, delay, ok := h.beginAttempt(w, r, guardKey, user != nil)
+	if !ok {
 		return
 	}
 	if err := h.sleep(r.Context(), delay); err != nil {
@@ -502,7 +583,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	// refusal hashes once and reads the same, so the form confirms nothing.
 	hash, err := dummyHash()
 	if err != nil {
-		h.refundAttempt(addressKey, guardKey, user != nil)
+		h.refundAttempt(r.Context(), attempt)
 		writePasswordBusy(w, err)
 		return
 	}
@@ -511,7 +592,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	matched, err := verifyPassword(req.Password, hash, loginAddress(clientIP(r)))
 	if err != nil {
-		h.refundAttempt(addressKey, guardKey, user != nil)
+		h.refundAttempt(r.Context(), attempt)
 		writePasswordBusy(w, err)
 		return
 	}
@@ -519,8 +600,7 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 		httpError(w, "invalid credentials", http.StatusUnauthorized)
 		return
 	}
-	h.loginGuard.Succeeded(addressKey)
-	h.accountSlowdown.Succeeded(guardKey)
+	h.forgetAttempts(r.Context(), attempt)
 	// A suspended or revoked account holds no session: it would only meet 401s.
 	// The right password has proved who is asking, so saying why is no leak.
 	if !user.Active {
@@ -903,4 +983,17 @@ func (h *AuthHandler) GetSetupStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]bool{"hasAdmin": len(domain.HumanUsers(users)) > 0})
+}
+
+// spendSignup takes one sign-up from the client network's budget: nil to go on, else why not.
+func (h *AuthHandler) spendSignup(r *http.Request) error {
+	allowed, err := h.signupGuard.AllowSignup(r.Context(), clientaddr.FromRequest(r))
+	if err != nil {
+		log.Printf("ERROR: sign-up budget: %v", err)
+		return err
+	}
+	if !allowed {
+		return abuse.ErrSignupRateLimited
+	}
+	return nil
 }

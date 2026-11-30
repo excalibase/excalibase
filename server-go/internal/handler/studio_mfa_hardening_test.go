@@ -233,3 +233,16 @@ func TestStudioMFAAdminResetRefusesAnAccessToken(t *testing.T) {
 		t.Fatalf("an access token must not reset another account's second step: %d", w.Code)
 	}
 }
+
+// The password guesses enrolment takes count in the shared counter, like sign-in's.
+func TestStudioMFAEnrolFailsClosedWhenTheAttemptCounterIsDown(t *testing.T) {
+	f := newMFAFixture(t)
+	f.h.auth.SetRateCounter(unreadableCounter{})
+	w := f.call(http.MethodPost, mfaEnrollPath, f.session, f.withPassword(""))
+	if w.Code != http.StatusServiceUnavailable || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("the right password must still wait while guesses cannot be counted: %d", w.Code)
+	}
+	if len(f.vault.data) != 0 {
+		t.Fatal("a refused password must start nothing")
+	}
+}

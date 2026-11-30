@@ -12,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/loginguard"
+	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 	"github.com/go-chi/chi/v5"
 )
@@ -30,7 +31,7 @@ func identifierLoginRouter(t *testing.T, limit int) (chi.Router, *domain.User, s
 	}
 	us.users[user.ID] = user
 	h := NewAuthHandler(us, newMockTokenStore())
-	h.SetLoginGuard(loginguard.New(limit, time.Hour))
+	h.SetLoginGuard(loginguard.New(ratelimit.NewMemory(), limit, time.Hour))
 	r := chi.NewRouter()
 	r.Post(routeLogin, h.Login)
 	return r, user, password

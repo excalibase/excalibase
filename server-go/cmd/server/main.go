@@ -47,6 +47,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/permissions"
 	"github.com/excalibase/provisioning-poc/internal/projectdb"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/readiness"
 	"github.com/excalibase/provisioning-poc/internal/requestmetrics"
 	"github.com/excalibase/provisioning-poc/internal/scheduler"
@@ -379,6 +380,7 @@ func runServer(cfg config.AppConfig) {
 		defer stopRestoreSweeper()
 	}
 
+	defer startRateLimitCleanup(sqlStore, deps.rateTable)()
 	stopCredits := startCreditsSweeper(cfg, sqlStore, deps.credits)
 	defer stopCredits()
 	defer startCreditMeter(cfg, sqlStore, deps.credits)()
@@ -1218,8 +1220,10 @@ type handlerDeps struct {
 	tierHandler         *handler.TierHandler
 	pgCatalogHandler    *handler.PostgresCatalogHandler
 	capDeps             *capacityDeps
-	rlUnauth            func(http.Handler) http.Handler
-	rlAuthed            func(http.Handler) http.Handler
+	// rateTable holds the shared rate-limit windows; the leader sweeps the expired ones.
+	rateTable *ratelimit.Postgres
+	rlUnauth  func(http.Handler) http.Handler
+	rlAuthed  func(http.Handler) http.Handler
 	// rlTrustVerify caps the trust card's calls per account; the wait between two checks is the real limit (EXC-899).
 	rlTrustVerify func(http.Handler) http.Handler
 	rlDataPlane   func(http.Handler) http.Handler
@@ -1783,8 +1787,8 @@ func newProxyGuard(cfg config.AppConfig, audit abuse.AuditWriter) *abuse.AppGuar
 }
 
 // newSignupGuard refuses throwaway mail and floods of sign-ups from one network (EXC-755).
-func newSignupGuard(cfg config.AppConfig) *abuse.SignupGuard {
-	return abuse.NewSignupGuard(cfg.Features(), abuse.NewEmailPolicy(nil), cfg.SignupsPerHour)
+func newSignupGuard(cfg config.AppConfig, counter ratelimit.Counter) *abuse.SignupGuard {
+	return abuse.NewSignupGuard(cfg.Features(), abuse.NewEmailPolicy(nil), counter, cfg.SignupsPerHour)
 }
 
 func newAppSecretHandler(cfg config.AppConfig, sqlStore storage.PlatformStore, vc vaultclient.VaultClient) *handler.AppSecretHandler {
@@ -1804,6 +1808,11 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	cfg, store, sqlStore := a.cfg, a.store, a.sqlStore
 	k8sClient, vc, localVault := a.k8sClient, a.vc, a.localVault
 	provSvc, pgStore := a.provSvc, a.pgStore
+	// Every limit that guards against abuse counts here, so replicas share one budget.
+	// In front of it each pod remembers which budgets it has seen spent, so a flood on one key
+	// stops costing the database a call per request.
+	rateTable := ratelimit.NewPostgres(sqlStore.DB())
+	rateCounter := ratelimit.NewPrefiltered(rateTable)
 
 	metricsSvc := service.NewMetricsService(store, k8sClient, cfg.StoragePath)
 	metricsSvc.SetTierLimits(provSvc.TierConfig)
@@ -1895,7 +1904,9 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		cfg.StudioURL,
 		cfg.EmailProductName,
 	)
+	emailTokensHandler.SetRateCounter(rateCounter)
 	emailVerifier := handler.NewEmailVerifier(sqlStore, emailSender, cfg.StudioURL, cfg.EmailProductName)
+	emailVerifier.SetRateCounter(rateCounter)
 	if !emailVerifier.Available() {
 		log.Println("WARN: no email provider — Studio sign-up is refused until one is configured")
 	}
@@ -1921,7 +1932,8 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	authHandler.SetAuditLog(sqlStore)
 	studioMFAHandler := handler.NewStudioMFAHandler(sqlStore, vc, authHandler)
 	authHandler.SetStudioMFA(studioMFAHandler)
-	authHandler.SetSignupGuard(newSignupGuard(cfg))
+	authHandler.SetRateCounter(rateCounter)
+	authHandler.SetSignupGuard(newSignupGuard(cfg, rateCounter))
 	authHandler.SetInstanceStore(store)
 	authHandler.SetInviteOnly(cfg.RegistrationMode == "invite")
 	authHandler.SetSetupTokenStore(sqlStore)
@@ -1956,7 +1968,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		}
 		// Key-material calls are audited and bounded per address (EXC-579).
 		vaultHandler.SetAuditLog(sqlStore)
-		vaultHandler.SetLifecycleRateLimit(custommw.RateLimit(custommw.PerIP, vaultLifecycleCallsPerMinute, time.Minute))
+		vaultHandler.SetLifecycleRateLimit(sharedLimit(rateCounter, "vault-lifecycle", custommw.PerIP, vaultLifecycleCallsPerMinute, time.Minute))
 		vaultHandler.SetUnsealProvider(effectiveUnsealProvider(cfg.VaultUnseal))
 	}
 
@@ -2105,13 +2117,14 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 			// reflects admin edits to tier_configs without a redeploy.
 			resolveTier: provSvc.TierConfig,
 		},
-		rlUnauth:               custommw.RateLimit(custommw.PerIP, 30, time.Minute),
+		rateTable:              rateTable,
+		rlUnauth:               sharedLimit(rateCounter, "unauth", custommw.PerIP, 30, time.Minute),
 		rlAuthed:               custommw.RateLimit(custommw.PerUser, 600, time.Minute),
 		rlDataPlane:            custommw.RateLimit(custommw.PerProjectAndUser, 120, time.Second),
-		rlMailSend:             custommw.RateLimit(custommw.PerUser, 5, time.Hour),
-		rlTokenCreate:          newTokenCreateLimiter(),
+		rlMailSend:             sharedLimit(rateCounter, "mail-send", custommw.PerUser, 5, time.Hour),
+		rlTokenCreate:          newTokenCreateLimiter(rateCounter),
 		rlTrustVerify:          custommw.RateLimit(custommw.PerUser, trustVerifyBudget, time.Minute),
-		rlOrgCreate:            newOrgCreateLimiter(),
+		rlOrgCreate:            newOrgCreateLimiter(rateCounter),
 		rlMetricsScrape:        newMetricsScrapeLimiter(),
 		metricsKeysHandler:     newMetricsKeysHandler(sqlStore),
 		metricsEndpointHandler: newMetricsEndpointHandler(sqlStore, requestTotals),
@@ -2517,8 +2530,14 @@ func newMetricsScrapeLimiter() func(http.Handler) http.Handler {
 	return custommw.RateLimit(custommw.PerProjectAndUser, metricsScrapesPerMinute, time.Minute)
 }
 
-func newTokenCreateLimiter() func(http.Handler) http.Handler {
-	return custommw.RateLimit(custommw.PerUser, tokenCreateBudget, time.Hour)
+func newTokenCreateLimiter(counter ratelimit.Counter) func(http.Handler) http.Handler {
+	return sharedLimit(counter, "token-create", custommw.PerUser, tokenCreateBudget, time.Hour)
+}
+
+// sharedLimit is an abuse limit every replica spends from together. A counter that cannot be
+// read refuses the request.
+func sharedLimit(counter ratelimit.Counter, scope string, key custommw.KeyFunc, limit int, window time.Duration) func(http.Handler) http.Handler {
+	return custommw.SharedRateLimit(key, ratelimit.NewLimiter(counter, scope, limit, window))
 }
 
 // orgCreateBudget is how many organization creates one user may attempt per
@@ -2529,8 +2548,8 @@ const orgCreateBudget = 10
 // trustVerifyBudget is the trust card's requests per user per minute: it reads status on each Home visit and starts one check.
 const trustVerifyBudget = 30
 
-func newOrgCreateLimiter() func(http.Handler) http.Handler {
-	return custommw.RateLimit(custommw.PerUser, orgCreateBudget, time.Hour)
+func newOrgCreateLimiter(counter ratelimit.Counter) func(http.Handler) http.Handler {
+	return sharedLimit(counter, "org-create", custommw.PerUser, orgCreateBudget, time.Hour)
 }
 
 // mountAuthRoutes mounts /api/auth (mixed public + authed).
