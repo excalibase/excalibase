@@ -11,6 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/middleware"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -169,13 +170,22 @@ func (h *AIActivityHandler) Revoke(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := h.revokes.DeleteToken(r.Context(), token.TokenHash); err != nil {
+	if err := h.retire(r.Context(), token); err != nil {
 		log.Printf("ai activity: revoke %s: %v", token.TokenPrefix, err)
 		httpError(w, "revoke failed", http.StatusInternalServerError)
 		return
 	}
 	h.auditRevoke(r, token, user.ID)
 	writeJSON(w, map[string]string{"status": "revoked"})
+}
+
+// retire ends a token at once: an access key is marked revoked and kept, a
+// legacy token is deleted.
+func (h *AIActivityHandler) retire(ctx context.Context, token *domain.AccessToken) error {
+	if keys, ok := h.revokes.(storage.AccessKeyStore); ok && token.IsAccessKey() {
+		return keys.RevokeAccessKey(ctx, token.KeyID, time.Now())
+	}
+	return h.revokes.DeleteToken(ctx, token.TokenHash)
 }
 
 // feedToken is the token the path names, provided this project's feed shows it.
@@ -196,7 +206,7 @@ func (h *AIActivityHandler) feedToken(w http.ResponseWriter, r *http.Request) (*
 		httpError(w, "revoke failed", http.StatusInternalServerError)
 		return nil, false
 	}
-	if token == nil {
+	if token == nil || token.IsRevoked() {
 		httpError(w, "no such token in this project's AI activity", http.StatusNotFound)
 		return nil, false
 	}

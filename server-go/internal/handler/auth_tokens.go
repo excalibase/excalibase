@@ -574,7 +574,7 @@ func (h *AuthHandler) tokenForCaller(w http.ResponseWriter, r *http.Request) (*d
 		return nil, false
 	}
 	tok, err := h.tokenStore.FindByTokenHash(r.Context(), chi.URLParam(r, "tokenHash"))
-	if err != nil || tok == nil {
+	if err != nil || tok == nil || tok.IsRevoked() {
 		httpError(w, errTokenNotFound, http.StatusNotFound)
 		return nil, false
 	}

@@ -202,3 +202,32 @@ func TestAIActivityOffersAdminsRevokeOnEveryLiveToken(t *testing.T) {
 		}
 	}
 }
+
+// keyRevokeStore adds access-key revocation to the fake, as the Postgres store does.
+type keyRevokeStore struct{ *fakeRevokeStore }
+
+func (s keyRevokeStore) FindByAccessKeyID(context.Context, string) (*domain.AccessToken, error) {
+	return nil, nil
+}
+
+func (s keyRevokeStore) RevokeAccessKey(_ context.Context, id string, _ time.Time) error {
+	s.tokens[id].Status = domain.TokenStatusRevoked
+	return nil
+}
+
+func TestAIActivityRevoke_AccessKeyIsMarkedNotDeleted(t *testing.T) {
+	store := newFakeRevokeStore()
+	store.tokens["EXCKAAAA"] = &domain.AccessToken{TokenHash: "EXCKAAAA", KeyID: "EXCKAAAA", UserID: "me", ProjectID: "proj-a"}
+	store.used["proj-a/EXCKAAAA"] = true
+	h := NewAIActivityHandler(&fakeProjectAudit{}, fakeTokenList{})
+	h.SetRevokeStore(keyRevokeStore{store})
+	if w := asMember(t, h, http.MethodDelete, "/api/projects/proj-a/ai-activity/tokens/EXCKAAAA", domain.OrgRoleDeveloper); w.Code != http.StatusOK {
+		t.Fatalf("revoke answered %d", w.Code)
+	}
+	if row := store.tokens["EXCKAAAA"]; row == nil || !row.IsRevoked() {
+		t.Fatalf("key row = %+v, want kept and revoked", row)
+	}
+	if w := asMember(t, h, http.MethodDelete, "/api/projects/proj-a/ai-activity/tokens/EXCKAAAA", domain.OrgRoleDeveloper); w.Code != http.StatusNotFound {
+		t.Fatalf("a revoked key answered %d on a second revoke, want 404", w.Code)
+	}
+}

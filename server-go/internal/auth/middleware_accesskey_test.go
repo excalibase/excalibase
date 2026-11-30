@@ -219,3 +219,36 @@ func TestAccessKey_RevokedAfterIssueIsRefusedAtOnce(t *testing.T) {
 		t.Fatalf("revoked key answered %d", rec.Code)
 	}
 }
+
+func TestAccessKey_SuspendedOwnerIsRefused(t *testing.T) {
+	lookup, key := newKeyFixture(t)
+	lookup.user.Active = false
+	if rec := serveWithKey(lookup, nil, key.Raw); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("a suspended user's key answered %d, want 401", rec.Code)
+	}
+}
+
+func TestAccessKey_KeepsItsScopesAndProjectBinding(t *testing.T) {
+	lookup, key := newKeyFixture(t)
+	row := lookup.keys[key.KeyID]
+	row.Scopes, row.ProjectID = ScopeRead, "proj-a"
+	var got *domain.AccessToken
+	probe := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = GetToken(r.Context()) })
+	call := func(method string) int {
+		got = nil
+		req := httptest.NewRequest(method, "/", nil)
+		req.Header.Set("Authorization", testTokenBearer+key.Raw)
+		rec := httptest.NewRecorder()
+		ExtractAuthGuarded(lookup, nil)(RequireAuth(probe)).ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := call(http.MethodPost); code != http.StatusForbidden {
+		t.Fatalf("a read-only key wrote with %d, want 403", code)
+	}
+	if code := call(http.MethodGet); code != http.StatusOK || got == nil {
+		t.Fatalf("a read-only key could not read: %d", code)
+	}
+	if TokenBoundToProject(got, "proj-b") || !TokenBoundToProject(got, "proj-a") {
+		t.Fatal("the key lost its project binding")
+	}
+}

@@ -255,3 +255,24 @@ func TestCreateToken_AuditNeverHoldsTheSecret(t *testing.T) {
 		t.Fatalf("audit resource id = %q, want the key id", f.audit.entries[0].ResourceID)
 	}
 }
+
+func TestRevokedKey_CannotBeRotatedRevokedOrRevivedByID(t *testing.T) {
+	f := newKeyFixture(t, true)
+	key := f.create(t, bodyCreateCI)
+	keyID := key[fieldAccessKeyID].(string)
+	if w := doAuthRequest(f.r, "DELETE", routeTokens+"/"+keyID, f.session, bodyEmpty); w.Code != http.StatusOK {
+		t.Fatalf(statusFmt, w.Code, w.Body.String())
+	}
+	before := len(f.ts.tokens)
+	for name, call := range map[string][2]string{
+		"rotate": {"POST", routeTokens + "/" + keyID + rotateSuffix},
+		"revoke": {"DELETE", routeTokens + "/" + keyID},
+	} {
+		if w := doAuthRequest(f.r, call[0], call[1], f.session, bodyEmpty); w.Code != http.StatusNotFound {
+			t.Errorf("%s of a revoked key answered %d, want 404", name, w.Code)
+		}
+	}
+	if len(f.ts.tokens) != before {
+		t.Fatal("a revoked key minted a successor")
+	}
+}
