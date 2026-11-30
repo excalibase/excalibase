@@ -45,14 +45,17 @@ func newPrefiltered(shared Counter, now func() time.Time) *Prefiltered {
 
 // Take implements Counter.
 func (p *Prefiltered) Take(ctx context.Context, key string, limit int, window time.Duration) (Result, error) {
-	if res, spent := p.spent(key, limit); spent {
+	// The pod remembers a fixed-size digest, never the key: a login's key carries whatever
+	// name was typed, up to the request body limit.
+	digest := storedKey(key)
+	if res, spent := p.spent(digest, limit); spent {
 		return res, nil
 	}
 	res, err := p.shared.Take(ctx, key, limit, window)
 	if err != nil {
 		return res, err
 	}
-	p.remember(key, limit, window, res)
+	p.remember(digest, limit, window, res)
 	return res, nil
 }
 
@@ -68,6 +71,9 @@ func (p *Prefiltered) spent(key string, limit int) (Result, bool) {
 }
 
 func (p *Prefiltered) remember(key string, limit int, window time.Duration, res Result) {
+	if res.WindowStart.IsZero() {
+		return // a refusal that names no window has nothing to remember
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := p.now()
@@ -102,7 +108,7 @@ func (p *Prefiltered) prune(now time.Time) {
 // Refund implements Counter.
 func (p *Prefiltered) Refund(ctx context.Context, key string, windowStart time.Time) error {
 	p.mu.Lock()
-	if w, ok := p.windows[key]; ok && w.start.Equal(windowStart) && w.hits > 0 {
+	if w, ok := p.windows[storedKey(key)]; ok && w.start.Equal(windowStart) && w.hits > 0 {
 		w.hits--
 	}
 	p.mu.Unlock()
@@ -113,7 +119,7 @@ func (p *Prefiltered) Refund(ctx context.Context, key string, windowStart time.T
 func (p *Prefiltered) Clear(ctx context.Context, keys ...string) error {
 	p.mu.Lock()
 	for _, key := range keys {
-		delete(p.windows, key)
+		delete(p.windows, storedKey(key))
 	}
 	p.mu.Unlock()
 	return p.shared.Clear(ctx, keys...)

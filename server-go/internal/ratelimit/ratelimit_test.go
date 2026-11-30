@@ -3,6 +3,7 @@ package ratelimit
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -336,4 +337,59 @@ func (c *toggleCounter) Take(ctx context.Context, key string, limit int, window 
 		return Result{}, errDown
 	}
 	return c.Counter.Take(ctx, key, limit, window)
+}
+
+// The pod's memory per key must not grow with the key: logins carry whatever name was typed.
+func TestPrefilterKeepsOnlyAFixedSizeKeyPerEntry(t *testing.T) {
+	pod := NewPrefiltered(NewMemory())
+	pod.Take(context.Background(), strings.Repeat("n", 100_000), 5, time.Minute)
+	pod.mu.Lock()
+	defer pod.mu.Unlock()
+	if len(pod.windows) != 1 {
+		t.Fatalf("%d entries", len(pod.windows))
+	}
+	for key := range pod.windows {
+		if len(key) > 64 {
+			t.Fatalf("the pod keeps a %d-byte key; entries must not scale with what was typed", len(key))
+		}
+	}
+}
+
+// A refusal that names no window (the shared counter lost a race to a first insert) must not be remembered.
+func TestPrefilterIgnoresARefusalThatNamesNoWindow(t *testing.T) {
+	pod := NewPrefiltered(&noWindowRefusal{})
+	pod.Take(context.Background(), "k", 5, time.Minute)
+	pod.mu.Lock()
+	defer pod.mu.Unlock()
+	if len(pod.windows) != 0 {
+		t.Fatalf("remembered a window with no start: %+v", pod.windows)
+	}
+}
+
+type noWindowRefusal struct{ Counter }
+
+func (noWindowRefusal) Take(context.Context, string, int, time.Duration) (Result, error) {
+	return Result{Hits: 5}, nil
+}
+
+// A refund for a hit from an earlier window must leave the current window's local count alone.
+func TestPrefilterRefundIgnoresAHitFromAnEarlierWindow(t *testing.T) {
+	clk := newClock()
+	shared := &countingCounter{Counter: NewMemoryWithClock(clk.Now)}
+	pod := newPrefiltered(shared, clk.Now)
+	ctx := context.Background()
+	old, _ := pod.Take(ctx, "k", 2, time.Minute)
+	clk.Advance(time.Minute)
+	pod.Take(ctx, "k", 2, time.Minute)
+	if err := pod.Refund(ctx, "k", old.WindowStart); err != nil {
+		t.Fatal(err)
+	}
+	pod.Take(ctx, "k", 2, time.Minute)
+	before := shared.takes.Load()
+	if res, _ := pod.Take(ctx, "k", 2, time.Minute); res.Allowed {
+		t.Fatal("the window's budget of two is spent")
+	}
+	if shared.takes.Load() != before {
+		t.Fatal("the old window's refund lowered this window's local count, so the pod went back to the shared counter")
+	}
 }

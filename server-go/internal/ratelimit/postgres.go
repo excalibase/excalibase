@@ -62,10 +62,17 @@ func storedKey(key string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Take implements Counter. A refused hit is not an error: Allowed is false, Hits is the limit.
+// Take implements Counter. A refused hit is not an error: Allowed is false, Hits is the limit
+// (WindowStart is zero when the refusing window was created by a concurrent hit).
 func (p *Postgres) Take(ctx context.Context, key string, limit int, window time.Duration) (Result, error) {
 	var res Result
 	err := p.db.QueryRowContext(ctx, takeSQL, storedKey(key), limit, window.Seconds()).Scan(&res.Hits, &res.WindowStart, &res.Allowed)
+	if errors.Is(err, sql.ErrNoRows) {
+		// The upsert did nothing because the window is full, but the row was inserted by a hit
+		// racing this one after our snapshot, so the fallback did not see it: that is a refusal,
+		// and it names no window.
+		return Result{Hits: limit}, nil
+	}
 	if err != nil {
 		return Result{}, fmt.Errorf("ratelimit: count hit: %w", err)
 	}

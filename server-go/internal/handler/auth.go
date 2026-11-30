@@ -91,6 +91,10 @@ const (
 	defaultLoginWindow       = 15 * time.Minute
 )
 
+// maxLoginNameBytes is the longest username or e-mail address a sign-in may name: an address
+// is at most 254 bytes, so anything longer matches no account and is not worth counting.
+const maxLoginNameBytes = 320
+
 // SetRateCounter makes the sign-in budgets count in counter, which every replica must share.
 func (h *AuthHandler) SetRateCounter(counter ratelimit.Counter) {
 	h.rateCounter = counter
@@ -546,6 +550,11 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		httpError(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+
+	if len(req.Username) > maxLoginNameBytes {
+		httpError(w, "invalid credentials", http.StatusUnauthorized)
 		return
 	}
 

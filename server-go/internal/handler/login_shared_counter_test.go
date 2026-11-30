@@ -126,3 +126,30 @@ func (s *switchableFailure) Take(ctx context.Context, key string, limit int, win
 	}
 	return s.Counter.Take(ctx, key, limit, window)
 }
+
+// A name longer than any account's is no account: refused like a wrong password, before it is
+// looked up or counted, so what a flood types never becomes a key.
+func TestLoginRefusesAnOversizedNameAsInvalidCredentials(t *testing.T) {
+	counter := &recordingCounter{Counter: ratelimit.NewMemory()}
+	r, _, password := sharedCounterReplica(t, counter)
+	w := doRequest(r, "POST", routeLogin, loginBody(strings.Repeat("n", maxLoginNameBytes+1), password))
+	if w.Code != http.StatusUnauthorized || !strings.Contains(w.Body.String(), "invalid credentials") {
+		t.Fatalf("got %d %s, want the normal invalid-credentials answer", w.Code, w.Body.String())
+	}
+	if counter.takes.Load() != 0 {
+		t.Fatalf("an oversized name reached the counters %d times", counter.takes.Load())
+	}
+	if w := doRequest(r, "POST", routeLogin, loginBody(strings.Repeat("n", maxLoginNameBytes), password)); w.Code != http.StatusUnauthorized {
+		t.Fatalf("a name at the limit is an ordinary unknown name: %d", w.Code)
+	}
+}
+
+type recordingCounter struct {
+	ratelimit.Counter
+	takes atomic.Int64
+}
+
+func (r *recordingCounter) Take(ctx context.Context, key string, limit int, window time.Duration) (ratelimit.Result, error) {
+	r.takes.Add(1)
+	return r.Counter.Take(ctx, key, limit, window)
+}

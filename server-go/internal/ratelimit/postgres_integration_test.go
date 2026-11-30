@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"fmt"
 	"strconv"
 	"strings"
 	"sync"
@@ -257,4 +258,34 @@ func incompressible(n int) string {
 		b.WriteString(hex.EncodeToString(sum[:]))
 	}
 	return b.String()[:n]
+}
+
+// Concurrent first hits on a brand-new key race on the insert: none may error, and exactly the limit is allowed.
+func TestPostgresConcurrentFirstHitsOnNewKeysNeverErrorAndNeverExceedTheLimit(t *testing.T) {
+	db := sharedDB(t)
+	for _, limit := range []int{1, 5} {
+		for round := 0; round < 25; round++ {
+			key := fmt.Sprintf("fresh-%d-%d", limit, round)
+			counters := []*ratelimit.Postgres{ratelimit.NewPostgres(db), ratelimit.NewPostgres(db)}
+			var allowed, failed atomic.Int64
+			var wg sync.WaitGroup
+			for i := 0; i < 40; i++ {
+				wg.Add(1)
+				go func(counter *ratelimit.Postgres) {
+					defer wg.Done()
+					res, err := counter.Take(context.Background(), key, limit, time.Minute)
+					switch {
+					case err != nil:
+						failed.Add(1)
+					case res.Allowed:
+						allowed.Add(1)
+					}
+				}(counters[i%2])
+			}
+			wg.Wait()
+			if failed.Load() != 0 || allowed.Load() != int64(limit) {
+				t.Fatalf("limit %d round %d: %d errors, %d allowed", limit, round, failed.Load(), allowed.Load())
+			}
+		}
+	}
 }
