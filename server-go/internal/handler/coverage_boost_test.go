@@ -47,7 +47,7 @@ func fullRouterWithOpsRoutes(t *testing.T) (chi.Router, *storage.FileSystemStore
 	dir := t.TempDir()
 	store, _ := storage.NewFileSystemStore(dir)
 	mock := k8s.NewMockClient()
-	pgStore, _ := storage.NewFileSystemParameterGroupStore(dir)
+	pgStore := newMemoryParamGroups()
 
 	factory := provisioner.NewFactory()
 	provSvc := service.NewProvisioningService(store, factory, mock)
@@ -61,7 +61,7 @@ func fullRouterWithOpsRoutes(t *testing.T) (chi.Router, *storage.FileSystemStore
 	perfSvc := service.NewPerformanceService(store, mock)
 	auditSvc := service.NewAuditService(store, mock, provSvc)
 	snapshotSvc := service.NewSnapshotService(store, mock, dir)
-	migrationSvc := service.NewMigrationService(store, newFakeVault(), dir)
+	migrationSvc := service.NewMigrationService(store, newFakeVault(), testMigrationHistory(dir))
 	alertSvc := service.NewAlertingService(dir)
 	setupSvc := service.NewOperatorSetupService(mock)
 

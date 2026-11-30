@@ -50,7 +50,7 @@ func fullRouter(t *testing.T) (chi.Router, *storage.FileSystemStore, *k8s.MockCl
 			Name: fmt.Sprintf("node-%d", i), AllocatableCPUMilli: 32000, AllocatableMemBytes: 64 << 30,
 		})
 	}
-	pgStore, _ := storage.NewFileSystemParameterGroupStore(dir)
+	pgStore := newMemoryParamGroups()
 
 	// Teardown must observe the project's resources gone, so the factory
 	// carries a real provisioner over the k8s mock.
@@ -75,7 +75,7 @@ func fullRouter(t *testing.T) (chi.Router, *storage.FileSystemStore, *k8s.MockCl
 	withBackupTarget(t, provSvc)
 	backupSvc.SetProjectRegistrar(provSvc)
 	provSvc.SetRestoredSettings(noRestoredSettings{})
-	provSvc.SetMigrationHistory(service.NewMigrationHistoryFiles(dir))
+	provSvc.SetMigrationHistory(testMigrationHistory(dir))
 	backupSvc.SetOrgProjectCapacity(provSvc)
 	backupSvc.SetRestorePlanSource(provSvc)
 	if err := backupSvc.SetDatabaseProbe(answeringProbe{}); err != nil {
@@ -93,7 +93,7 @@ func fullRouter(t *testing.T) (chi.Router, *storage.FileSystemStore, *k8s.MockCl
 		"host": "127.0.0.1", "port": "1", "username": "excalibase_app", "password": "x", "database": "app",
 		"sslcert": "CERT-PEM", "sslkey": "KEY-PEM", "sslrootcert": "CA-PEM",
 	}
-	migrationSvc := service.NewMigrationService(store, migVault, dir)
+	migrationSvc := service.NewMigrationService(store, migVault, testMigrationHistory(dir))
 	alertSvc := service.NewAlertingService(dir)
 	setupSvc := service.NewOperatorSetupService(mock)
 
@@ -845,8 +845,7 @@ func TestProvisionWithAuthUser(t *testing.T) {
 // --- ParameterGroupHandler.Create store error ---
 
 func TestParameterGroupCreate_StoreError(t *testing.T) {
-	dir := t.TempDir()
-	pgStore, _ := storage.NewFileSystemParameterGroupStore(dir)
+	pgStore := newMemoryParamGroups()
 	h := NewParameterGroupHandler(pgStore)
 
 	r := chi.NewRouter()

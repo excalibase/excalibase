@@ -82,7 +82,7 @@ func (s *ProvisioningService) CarryRestoredSettings(ctx context.Context, pc *pro
 		return err
 	}
 	// The schema arrives with the data; the history that built it does not.
-	if err := s.migrationHistory.CopyMigrationHistory(sourceID, targetID); err != nil {
+	if err := s.migrationHistory.CopyMigrationHistory(ctx, sourceID, targetID); err != nil {
 		return err
 	}
 	s.AnnounceDatabaseReplaced(ctx, targetID)

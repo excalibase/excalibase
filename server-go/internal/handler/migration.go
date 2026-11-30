@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -22,7 +23,12 @@ func (h *MigrationHandler) Routes(r chi.Router) {
 
 func (h *MigrationHandler) List(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "projectId")
-	list, _ := h.svc.ListMigrations(projectID)
+	list, err := h.svc.ListMigrations(r.Context(), projectID)
+	if err != nil {
+		log.Printf("ERROR: list migrations for project %s: %v", projectID, err)
+		httpError(w, "migration history could not be read", http.StatusInternalServerError)
+		return
+	}
 	writeJSON(w, list)
 }
 

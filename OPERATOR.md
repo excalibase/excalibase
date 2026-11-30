@@ -411,7 +411,7 @@ in the same registration, so a copy gets the same things on each:
   who may call them, the CORS origins a person added, and auth settings
   (email verification, site URL). They are the source's settings at restore
   time, not as of the backup.
-- **Copied from the source's STORAGE_PATH:** the migration history
+- **Copied from the platform database:** the migration history
   (`list_migrations`), as the source has it at restore time; a restore to an
   earlier point still lists migrations applied after that point.
 - **Not carried:** apps, sites and domains (running deployments; a domain
@@ -1934,3 +1934,6 @@ App containers on Docker or Podman run with a read-only root filesystem. They wr
 - Logs rotate per container: `APP_LOG_MAX_SIZE` (default `5m`) times `APP_LOG_MAX_FILES` (default `3`) files, json-file driver, so 15 MiB per container and 1.5 GiB for a hundred. The platform cannot read the host's free space, so these are fixed numbers per container: multiply by the apps you expect and compare with the disk.
 - Kubernetes apps get the same read-only root and an in-memory `/tmp` in their own change.
 
+## Migration history and parameter groups live in the platform database
+
+Migration history is the table `migration_history_records` and parameter groups are the existing `parameter_groups` table, so a second replica needs nothing from the first one's `/data` volume. At boot, provisioning imports the migration files an earlier release wrote under `STORAGE_PATH/projects/<id>/migrations` (once per record; running it again changes nothing) and keeps reading those files for one release, because during a rolling deploy the old pod still writes them. A file that holds no record (empty, truncated) is logged as an ERROR with its path and moved to `STORAGE_PATH/quarantine/migrations/<project>/`; the boot goes on. Parameter groups kept in `STORAGE_PATH/parameter-groups` by an earlier release are not imported; recreate any you still use. Roll the code back before running a down migration.

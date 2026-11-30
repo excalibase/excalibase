@@ -92,7 +92,7 @@ func TestMigrationFailsWhenTheDatabaseDoesNotAnswer(t *testing.T) {
 	}
 	vault := newFakeVault()
 	vault.data["projects/proj_a/credentials/excalibase_app"] = appRecord()
-	migrations := NewMigrationService(store, vault, t.TempDir())
+	migrations := NewMigrationService(store, vault, testHistory(t.TempDir()))
 	migrations.overrides = silentOverrides(t)
 
 	answersWithin(t, 30*time.Second, func() error {

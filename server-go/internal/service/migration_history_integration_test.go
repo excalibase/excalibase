@@ -31,7 +31,7 @@ func TestApplyMigration_BackToBackOnRealPostgresBothRunAndBothAreListed(t *testi
 	vault.Put("projects/back-to-back/credentials/excalibase_app", map[string]string{
 		"host": pg.host, "port": pg.port, "username": "excalibase_app", "password": "app-pass", "database": "app",
 	})
-	svc := NewMigrationService(store, vault, dir)
+	svc := NewMigrationService(store, vault, testHistory(dir))
 	svc.overrides = dsnOverrides{host: pg.host, port: pg.port, sslmode: "disable"}
 	instant := time.Now()
 	svc.now = func() time.Time { return instant }
@@ -46,7 +46,7 @@ func TestApplyMigration_BackToBackOnRealPostgresBothRunAndBothAreListed(t *testi
 		}
 	}
 
-	records, err := svc.ListMigrations("back-to-back")
+	records, err := svc.ListMigrations(context.Background(), "back-to-back")
 	if err != nil {
 		t.Fatal(err)
 	}

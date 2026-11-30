@@ -202,13 +202,18 @@ func TestNotReady_WhenTheVaultStateCannotBeReadInTime(t *testing.T) {
 	}
 }
 
+// A probe that has its answer has finished with the read: the next probe must start its own. The
+// read used to clear its "outstanding" flag after handing the answer over, so a probe right behind
+// it could still see the flag set and answer from the stale read. Back-to-back probes expose the gap.
 func TestReady_AnUninitializedVaultIsReadAgainEachProbe(t *testing.T) {
+	const probes = 3000
 	vault := &countingVault{}
 	c := readiness.New(fakeDB{}, vault, readiness.Options{})
-	serve(c)
-	serve(c)
-	if vault.calls.Load() != 2 {
-		t.Fatalf("read %d times, want every probe until it initializes", vault.calls.Load())
+	for i := 0; i < probes; i++ {
+		serve(c)
+	}
+	if got := vault.calls.Load(); got != probes {
+		t.Fatalf("read %d times in %d probes, want every probe until it initializes", got, probes)
 	}
 }
 
