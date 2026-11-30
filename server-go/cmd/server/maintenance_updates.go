@@ -49,9 +49,10 @@ func startMaintenanceUpdates(cfg config.AppConfig, sqlStore storage.PlatformStor
 		Notifier: service.NewMaintenanceEmail(service.MaintenanceEmailConfig{
 			Users: sqlStore, Sender: sender, ProductName: cfg.EmailProductName, DashboardURL: studioURL(cfg),
 		}),
-		Leader: service.NewLeadership(leaderLock(sqlStore, maintenanceUpdateLockID)),
-		Hold:   provSvc.HoldForMaintenanceUpdate,
-		Busy:   service.MaintenanceBusyOnMajorUpgrade(upgrades),
+		Leader:  service.NewLeadership(leaderLock(sqlStore, maintenanceUpdateLockID)),
+		Hold:    provSvc.HoldForMaintenanceUpdate,
+		Allowed: provSvc.CheckMaintenanceAllowed,
+		Busy:    service.MaintenanceBusyOnMajorUpgrade(upgrades),
 	})
 	log.Printf("Maintenance updates started (every %s; leader only)", maintenanceUpdateInterval)
 	return updater.Start(context.Background(), maintenanceUpdateInterval)

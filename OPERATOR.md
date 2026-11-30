@@ -1860,12 +1860,14 @@ Off until `FEATURE_MAINTENANCEUPDATES=true` (Helm `env.FEATURE_MAINTENANCEUPDATE
 A database takes part when its owner turned on `autoMinorVersionUpgrade` in `PUT /api/provision/{id}/maintenance-window`; the same call sets the weekly window (`"sunday 02:00"`, UTC) and its length. A database with no window of its own uses Sunday 02:00 UTC for two hours. The leader looks every 5 minutes. For each opted-in Postgres database whose window is open it:
 
 - leaves the database alone when a major upgrade or another cluster operation is running, when the cluster is not fully healthy, when backups are off or WAL archiving fails, when a backup is running, or when no backup has completed;
+- starts only when the rest of the window can hold a roll (30 minutes at most) and its rollback (15 minutes): a window shorter than 45 minutes never updates anything;
+- does not try an image again after it was rolled back or failed, until the catalogue names a different one;
 - takes the image from the catalogue entry of the database's own major (`postgres_catalog.yaml`, digest-pinned: that file is the vetted list) and never changes a major;
-- changes only `spec.imageName`, so CloudNativePG rolls the replicas first and switches the primary over (`primaryUpdateMethod`), then waits until every instance pod runs the new image and is ready (45 minutes at most);
+- changes only `spec.imageName`, so CloudNativePG rolls the replicas first and switches the primary over (`primaryUpdateMethod`), then waits until every instance pod runs the new image and is ready (30 minutes at most);
 - puts the old image back when it does not become healthy, and records `ROLLED_BACK` (or `FAILED` when the old image does not serve either);
 - writes one `maintenance_updates` row per run (from and to image, status, window) and mails the project owner the result. A project is served at most once per window occurrence, so a rolled-back update is not retried until the next week.
 
-A run that was left open by a leader that died is settled three hours later by looking at the database: serving on the new image is `COMPLETED`, anything else is rolled back.
+A database with a single instance restarts during the update and drops connections for a short time; a replicated one loses only the switchover. A run that was left open by a leader that died is settled three hours later, under the project lock and only on an active project: serving on the new image is `COMPLETED`; otherwise the old image is put back only while the cluster still names the update's image and major, and the record alone is settled as `FAILED` when someone changed it since. Organisations the abuse guard has cut off are skipped.
 
 ## Free plan limits (EXC-899)
 

@@ -86,6 +86,7 @@ func maintenanceTitle(inst *domain.DatabaseInstance, run domain.MaintenanceUpdat
 func maintenanceBody(inst *domain.DatabaseInstance, run domain.MaintenanceUpdate) string {
 	body := fmt.Sprintf("The database of %s (%s) runs PostgreSQL %s. Maintenance moved it from image %s to image %s, a newer release of the same major version.",
 		displayName(inst), inst.ProjectID, run.Major, shortImage(run.FromImage), shortImage(run.ToImage))
+	body += " A database with a single instance restarts during an update, so connections drop for a short time."
 	switch run.Status {
 	case domain.MaintenanceCompleted:
 		return body + " The database serves normally on the new image."

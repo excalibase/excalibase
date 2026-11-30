@@ -77,6 +77,12 @@ func (s *ProvisioningService) HoldForMaintenanceUpdate(ctx context.Context, proj
 	return s.holdProject(ctx, projectID, OperationUpgrade, requireActive)
 }
 
+// CheckMaintenanceAllowed refuses a project whose organisation is suspended or
+// blocked by the abuse guard; an update must not wake what was cut off.
+func (s *ProvisioningService) CheckMaintenanceAllowed(ctx context.Context, projectID string) error {
+	return s.orgGuard.CheckProject(ctx, projectID)
+}
+
 // ErrLogsUnavailable is a log backend that did not answer.
 var ErrLogsUnavailable = errors.New("the database's logs are not available right now")
 

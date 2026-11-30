@@ -81,23 +81,41 @@ type fakePatcher struct {
 	revertErr  error
 	serving    bool
 	calls      []string
+	// stillOnTarget: the cluster still names the update's image and its data
+	// is on the update's major, so a revert is safe.
+	toImage       string // overrides the plan target: the catalogue moved
+	stillOnTarget bool
+	cancel        context.CancelFunc
 }
 
 var testPlan = MaintenancePlan{Major: "17", FromImage: "registry.example/pg:17@sha256:aa", ToImage: "registry.example/pg:17@sha256:bb"}
 
 func (p *fakePatcher) Prepare(_ context.Context, inst *domain.DatabaseInstance) (MaintenancePlan, error) {
 	p.calls = append(p.calls, "prepare:"+inst.ProjectID)
-	return testPlan, p.prepareErr
+	plan := testPlan
+	if p.toImage != "" {
+		plan.ToImage = p.toImage
+	}
+	return plan, p.prepareErr
 }
 
 func (p *fakePatcher) Roll(_ context.Context, inst *domain.DatabaseInstance, _ MaintenancePlan) error {
 	p.calls = append(p.calls, "roll:"+inst.ProjectID)
+	if p.cancel != nil {
+		p.cancel() // a deploy stops this replica mid-roll
+	}
 	return p.rollErr
 }
 
 func (p *fakePatcher) Revert(_ context.Context, inst *domain.DatabaseInstance, _ MaintenancePlan) error {
 	p.calls = append(p.calls, "revert:"+inst.ProjectID)
 	return p.revertErr
+}
+
+func (p *fakePatcher) Budget() time.Duration { return 45 * time.Minute }
+
+func (p *fakePatcher) RevertSafe(context.Context, *domain.DatabaseInstance, MaintenancePlan) (bool, error) {
+	return p.stillOnTarget, nil
 }
 
 func (p *fakePatcher) Serving(context.Context, *domain.DatabaseInstance, MaintenancePlan) (bool, error) {
@@ -108,9 +126,17 @@ type fakeInstances struct{ all []*domain.DatabaseInstance }
 
 func (f fakeInstances) FindAll() ([]*domain.DatabaseInstance, error) { return f.all, nil }
 
-type fakeMaintenanceNotifier struct{ sent []domain.MaintenanceUpdate }
+type fakeMaintenanceNotifier struct {
+	sent      []domain.MaintenanceUpdate
+	attempts  int
+	failFirst int
+}
 
 func (n *fakeMaintenanceNotifier) NotifyMaintenance(_ context.Context, _ *domain.DatabaseInstance, run domain.MaintenanceUpdate) error {
+	n.attempts++
+	if n.attempts <= n.failFirst {
+		return errors.New("mail provider down")
+	}
 	n.sent = append(n.sent, run)
 	return nil
 }
@@ -126,7 +152,10 @@ type maintenanceWorld struct {
 	notifier *fakeMaintenanceNotifier
 	now      time.Time
 	busy     string
+	busyErr  error
+	allowed  error
 	held     []string
+	holdErr  error
 }
 
 func eligibleInstance(projectID string) *domain.DatabaseInstance {
@@ -144,9 +173,14 @@ func newMaintenanceWorld(leader bool, instances ...*domain.DatabaseInstance) *ma
 	seq := 0
 	w.updater = NewMaintenanceUpdater(MaintenanceUpdaterConfig{
 		Instances: fakeInstances{all: instances}, Updates: w.store, Patcher: w.patcher, Notifier: w.notifier,
-		Leader: maintenanceLeader(leader),
+		Leader:  maintenanceLeader(leader),
+		Allowed: func(context.Context, string) error { return w.allowed },
+		Sleep:   func(context.Context, time.Duration) error { return nil },
 		Hold: func(_ context.Context, projectID string) (*domain.DatabaseInstance, func(), error) {
 			w.held = append(w.held, projectID)
+			if w.holdErr != nil {
+				return nil, nil, w.holdErr
+			}
 			for _, inst := range instances {
 				if inst.ProjectID == projectID {
 					return inst, func() { /* lease released */ }, nil
@@ -154,7 +188,7 @@ func newMaintenanceWorld(leader bool, instances ...*domain.DatabaseInstance) *ma
 			}
 			return nil, nil, errors.New("no such project")
 		},
-		Busy: func(context.Context, string) (string, error) { return w.busy, nil },
+		Busy: func(context.Context, string) (string, error) { return w.busy, w.busyErr },
 		Now:  func() time.Time { return w.now },
 		NewID: func() string {
 			seq++
@@ -162,6 +196,11 @@ func newMaintenanceWorld(leader bool, instances ...*domain.DatabaseInstance) *ma
 		},
 	})
 	return w
+}
+
+func (w *maintenanceWorld) tick(ctx context.Context) {
+	w.updater.Tick(ctx)
+	w.updater.Wait()
 }
 
 func (w *maintenanceWorld) statuses() []string {
@@ -174,7 +213,7 @@ func (w *maintenanceWorld) statuses() []string {
 
 func TestMaintenance_UpdatesAnEligibleDatabaseInItsWindow(t *testing.T) {
 	w := newMaintenanceWorld(true, eligibleInstance("p1"))
-	w.updater.Tick(context.Background())
+	w.tick(context.Background())
 
 	if got := w.statuses(); len(got) != 1 || got[0] != "p1:COMPLETED" {
 		t.Fatalf("runs = %v", got)
@@ -193,7 +232,7 @@ func TestMaintenance_UpdatesAnEligibleDatabaseInItsWindow(t *testing.T) {
 
 func TestMaintenance_NothingHappensOffTheLeader(t *testing.T) {
 	w := newMaintenanceWorld(false, eligibleInstance("p1"))
-	w.updater.Tick(context.Background())
+	w.tick(context.Background())
 	if len(w.patcher.calls) != 0 || len(w.store.runs) != 0 {
 		t.Fatalf("a follower acted: %v %v", w.patcher.calls, w.store.runs)
 	}
@@ -202,7 +241,7 @@ func TestMaintenance_NothingHappensOffTheLeader(t *testing.T) {
 func TestMaintenance_OutsideTheWindowNothingHappens(t *testing.T) {
 	w := newMaintenanceWorld(true, eligibleInstance("p1"))
 	w.now = time.Date(2026, 11, 29, 5, 0, 0, 0, time.UTC)
-	w.updater.Tick(context.Background())
+	w.tick(context.Background())
 	if len(w.patcher.calls) != 0 {
 		t.Fatalf("patched outside the window: %v", w.patcher.calls)
 	}
@@ -214,12 +253,12 @@ func TestMaintenance_ADatabaseWindowOfItsOwnIsHonoured(t *testing.T) {
 	minutes := 60
 	inst.MaintenanceWindowDurationMinutes = &minutes
 	w := newMaintenanceWorld(true, inst)
-	w.updater.Tick(context.Background()) // Sunday 02:30: its own window is Monday
+	w.tick(context.Background()) // Sunday 02:30: its own window is Monday
 	if len(w.patcher.calls) != 0 {
 		t.Fatalf("used the default window instead of its own: %v", w.patcher.calls)
 	}
 	w.now = time.Date(2026, 11, 30, 10, 15, 0, 0, time.UTC)
-	w.updater.Tick(context.Background())
+	w.tick(context.Background())
 	if got := w.statuses(); len(got) != 1 {
 		t.Fatalf("runs = %v", got)
 	}
@@ -242,7 +281,7 @@ func TestMaintenance_OnlyOptedInPostgresOnKubernetes(t *testing.T) {
 	noDB := eligibleInstance("nodb")
 	noDB.NoDatabase = true
 	w := newMaintenanceWorld(true, off, unset, mysql, docker, documentdb, paused, noDB)
-	w.updater.Tick(context.Background())
+	w.tick(context.Background())
 	if len(w.patcher.calls) != 0 {
 		t.Fatalf("touched databases that are not eligible: %v", w.patcher.calls)
 	}
@@ -252,7 +291,7 @@ func TestMaintenance_SkipsWhenBackupUnhealthyOrNothingToDo(t *testing.T) {
 	for _, cause := range []error{ErrMaintenanceBackupUnhealthy, ErrMaintenanceNothingToDo} {
 		w := newMaintenanceWorld(true, eligibleInstance("p1"))
 		w.patcher.prepareErr = fmt.Errorf("%w: detail", cause)
-		w.updater.Tick(context.Background())
+		w.tick(context.Background())
 		if len(w.store.runs) != 0 || len(w.notifier.sent) != 0 {
 			t.Fatalf("%v: left a record or mailed: %v", cause, w.store.runs)
 		}
@@ -267,7 +306,7 @@ func TestMaintenance_SkipsWhenBackupUnhealthyOrNothingToDo(t *testing.T) {
 func TestMaintenance_SkipsAProjectWithARunningJob(t *testing.T) {
 	w := newMaintenanceWorld(true, eligibleInstance("p1"))
 	w.busy = "a major upgrade is running"
-	w.updater.Tick(context.Background())
+	w.tick(context.Background())
 	if len(w.patcher.calls) != 0 || len(w.held) != 0 {
 		t.Fatalf("acted on a busy project: %v %v", w.patcher.calls, w.held)
 	}
@@ -276,7 +315,7 @@ func TestMaintenance_SkipsAProjectWithARunningJob(t *testing.T) {
 func TestMaintenance_FailedHealthRollsBackAndTellsTheOwner(t *testing.T) {
 	w := newMaintenanceWorld(true, eligibleInstance("p1"))
 	w.patcher.rollErr = ErrMaintenanceUnhealthy
-	w.updater.Tick(context.Background())
+	w.tick(context.Background())
 	if got := w.statuses(); len(got) != 1 || got[0] != "p1:ROLLED_BACK" {
 		t.Fatalf("runs = %v", got)
 	}
@@ -292,7 +331,7 @@ func TestMaintenance_ARevertThatFailsIsFailedNotRolledBack(t *testing.T) {
 	w := newMaintenanceWorld(true, eligibleInstance("p1"))
 	w.patcher.rollErr = ErrMaintenanceUnhealthy
 	w.patcher.revertErr = errors.New("api down")
-	w.updater.Tick(context.Background())
+	w.tick(context.Background())
 	if got := w.statuses(); got[0] != "p1:FAILED" {
 		t.Fatalf("runs = %v", got)
 	}
@@ -304,16 +343,17 @@ func TestMaintenance_ARevertThatFailsIsFailedNotRolledBack(t *testing.T) {
 func TestMaintenance_ADatabaseIsServedOncePerWindow(t *testing.T) {
 	w := newMaintenanceWorld(true, eligibleInstance("p1"))
 	w.patcher.rollErr = ErrMaintenanceUnhealthy
-	w.updater.Tick(context.Background())
+	w.tick(context.Background())
 	w.now = w.now.Add(10 * time.Minute)
 	w.patcher.calls = nil
-	w.updater.Tick(context.Background())
+	w.tick(context.Background())
 	if len(w.patcher.calls) != 0 || len(w.store.runs) != 1 {
 		t.Fatalf("retried inside the same window: calls %v runs %v", w.patcher.calls, w.statuses())
 	}
-	// next week's window runs it again
+	// next week's window runs it again once the catalogue names another image
 	w.now = w.now.AddDate(0, 0, 7)
-	w.updater.Tick(context.Background())
+	w.patcher.toImage = "registry.example/pg:17@sha256:cc"
+	w.tick(context.Background())
 	if len(w.store.runs) != 2 {
 		t.Fatalf("next window did not run: %v", w.statuses())
 	}
@@ -323,11 +363,9 @@ func TestMaintenance_OneUpdateAtATimePerProject(t *testing.T) {
 	w := newMaintenanceWorld(true, eligibleInstance("p1"))
 	w.store.runs = []domain.MaintenanceUpdate{{ID: "old", ProjectID: "p1", Status: domain.MaintenanceRunning,
 		Window: time.Date(2026, 11, 22, 2, 0, 0, 0, time.UTC), StartedAt: w.now}}
-	w.updater.Tick(context.Background())
-	for _, call := range w.patcher.calls {
-		if call == "roll:p1" {
-			t.Fatal("rolled while an update of the project was still running")
-		}
+	w.tick(context.Background())
+	if len(w.patcher.calls) != 0 {
+		t.Fatalf("looked at the database while an update of it was still running: %v", w.patcher.calls)
 	}
 }
 
@@ -339,14 +377,15 @@ func TestMaintenance_ADeadLeadersRunIsSettledByLookingAtTheDatabase(t *testing.T
 	healthy := newMaintenanceWorld(true, eligibleInstance("p1"))
 	healthy.store.runs = []domain.MaintenanceUpdate{stale}
 	healthy.patcher.serving = true
-	healthy.updater.Tick(context.Background())
+	healthy.tick(context.Background())
 	if healthy.store.runs[0].Status != domain.MaintenanceCompleted {
 		t.Fatalf("serving on the new image: %v", healthy.statuses())
 	}
 
 	sick := newMaintenanceWorld(true, eligibleInstance("p1"))
 	sick.store.runs = []domain.MaintenanceUpdate{stale}
-	sick.updater.Tick(context.Background())
+	sick.patcher.stillOnTarget = true
+	sick.tick(context.Background())
 	if sick.store.runs[0].Status != domain.MaintenanceRolledBack {
 		t.Fatalf("not serving: %v", sick.statuses())
 	}
@@ -355,7 +394,7 @@ func TestMaintenance_ADeadLeadersRunIsSettledByLookingAtTheDatabase(t *testing.T
 	young.StartedAt = sundayInWindow.Add(-time.Minute)
 	live := newMaintenanceWorld(true, eligibleInstance("p1"))
 	live.store.runs = []domain.MaintenanceUpdate{young}
-	live.updater.Tick(context.Background())
+	live.tick(context.Background())
 	if live.store.runs[0].Status != domain.MaintenanceRunning {
 		t.Fatalf("a young run is still its driver's: %v", live.statuses())
 	}
@@ -363,8 +402,120 @@ func TestMaintenance_ADeadLeadersRunIsSettledByLookingAtTheDatabase(t *testing.T
 
 func TestMaintenance_SequentialAcrossProjects(t *testing.T) {
 	w := newMaintenanceWorld(true, eligibleInstance("a"), eligibleInstance("b"))
-	w.updater.Tick(context.Background())
+	w.tick(context.Background())
 	if got := w.statuses(); len(got) != 2 || got[0] != "a:COMPLETED" || got[1] != "b:COMPLETED" {
 		t.Fatalf("runs = %v", got)
+	}
+}
+
+func TestMaintenance_AnErrorReadingBusyLeavesTheProjectAlone(t *testing.T) {
+	w := newMaintenanceWorld(true, eligibleInstance("p1"))
+	w.busyErr = errors.New("platform database down")
+	w.tick(context.Background())
+	if len(w.patcher.calls) != 0 || len(w.held) != 0 {
+		t.Fatalf("acted although busy could not be read: %v %v", w.patcher.calls, w.held)
+	}
+}
+
+func TestMaintenance_ASuspendedOrgIsNotUpdated(t *testing.T) {
+	w := newMaintenanceWorld(true, eligibleInstance("p1"))
+	w.allowed = errors.New("organisation is suspended")
+	w.tick(context.Background())
+	if len(w.patcher.calls) != 0 || len(w.held) != 0 {
+		t.Fatalf("updated a project the org guard refuses: %v %v", w.patcher.calls, w.held)
+	}
+}
+
+func TestMaintenance_ACancelledTickLeavesTheRunForTheSettler(t *testing.T) {
+	w := newMaintenanceWorld(true, eligibleInstance("p1"))
+	ctx, cancel := context.WithCancel(context.Background())
+	w.patcher.cancel = cancel
+	w.patcher.rollErr = context.Canceled
+	w.tick(ctx)
+	for _, call := range w.patcher.calls {
+		if call == "revert:p1" {
+			t.Fatal("reverted on a dead context")
+		}
+	}
+	if got := w.statuses(); len(got) != 1 || got[0] != "p1:RUNNING" {
+		t.Fatalf("runs = %v, want the run left RUNNING", got)
+	}
+	if len(w.notifier.sent) != 0 {
+		t.Fatal("told the owner about a run nobody settled")
+	}
+}
+
+func TestMaintenance_NotStartedWhenTheWindowCannotHoldARollAndItsRollback(t *testing.T) {
+	inst := eligibleInstance("p1")
+	inst.MaintenanceWindow = "sunday 02:00"
+	minutes := 60
+	inst.MaintenanceWindowDurationMinutes = &minutes
+	w := newMaintenanceWorld(true, inst)                   // budget is 45 minutes
+	w.now = time.Date(2026, 11, 29, 2, 30, 0, 0, time.UTC) // 30 minutes left
+	w.tick(context.Background())
+	if len(w.patcher.calls) != 0 {
+		t.Fatalf("started with too little window left: %v", w.patcher.calls)
+	}
+	w.now = time.Date(2026, 11, 29, 2, 10, 0, 0, time.UTC) // 50 minutes left
+	w.tick(context.Background())
+	if len(w.store.runs) != 1 {
+		t.Fatalf("did not run with enough window left: %v", w.statuses())
+	}
+}
+
+func TestMaintenance_AStaleRunIsNotRevertedOverSomeoneElsesChange(t *testing.T) {
+	stale := domain.MaintenanceUpdate{ID: "old", ProjectID: "p1", Status: domain.MaintenanceRunning, Major: "17",
+		FromImage: testPlan.FromImage, ToImage: testPlan.ToImage,
+		Window: time.Date(2026, 11, 22, 2, 0, 0, 0, time.UTC), StartedAt: sundayInWindow.Add(-5 * time.Hour)}
+	w := newMaintenanceWorld(true, eligibleInstance("p1"))
+	w.store.runs = []domain.MaintenanceUpdate{stale}
+	w.patcher.stillOnTarget = false // the image was changed since
+	w.tick(context.Background())
+	for _, call := range w.patcher.calls {
+		if call == "revert:p1" {
+			t.Fatal("reverted a cluster that no longer names the update's image")
+		}
+	}
+	if got := w.store.runs[0].Status; got != domain.MaintenanceFailed {
+		t.Fatalf("status = %s, want the record settled as FAILED", got)
+	}
+}
+
+func TestMaintenance_AStaleRunWaitsWhileTheProjectCannotBeHeld(t *testing.T) {
+	stale := domain.MaintenanceUpdate{ID: "old", ProjectID: "p1", Status: domain.MaintenanceRunning, Major: "17",
+		FromImage: testPlan.FromImage, ToImage: testPlan.ToImage,
+		Window: time.Date(2026, 11, 22, 2, 0, 0, 0, time.UTC), StartedAt: sundayInWindow.Add(-5 * time.Hour)}
+	w := newMaintenanceWorld(true, eligibleInstance("p1"))
+	w.store.runs = []domain.MaintenanceUpdate{stale}
+	w.holdErr = errors.New("a restore holds the project")
+	w.tick(context.Background())
+	if w.store.runs[0].Status != domain.MaintenanceRunning || len(w.patcher.calls) != 0 {
+		t.Fatalf("settled without the lock: %v %v", w.statuses(), w.patcher.calls)
+	}
+}
+
+func TestMaintenance_ARolledBackImageIsNotTriedAgainUntilTheCatalogueChanges(t *testing.T) {
+	w := newMaintenanceWorld(true, eligibleInstance("p1"))
+	w.patcher.rollErr = ErrMaintenanceUnhealthy
+	w.tick(context.Background())
+	w.now = w.now.AddDate(0, 0, 7)
+	w.patcher.calls = nil
+	w.tick(context.Background())
+	for _, call := range w.patcher.calls {
+		if call == "roll:p1" {
+			t.Fatal("rolled the image that was rolled back last week")
+		}
+	}
+	if len(w.store.runs) != 1 {
+		t.Fatalf("runs = %v", w.statuses())
+	}
+}
+
+func TestMaintenance_TheOwnerMailIsTriedAgain(t *testing.T) {
+	w := newMaintenanceWorld(true, eligibleInstance("p1"))
+	w.notifier.failFirst = 2
+	w.tick(context.Background())
+	if len(w.notifier.sent) != 1 || w.notifier.attempts != 3 {
+		t.Fatalf("sent %d after %d attempts", len(w.notifier.sent), w.notifier.attempts)
 	}
 }

@@ -253,3 +253,48 @@ func TestMaintenanceK8s_ServingMeansTheNewImageOnEveryPod(t *testing.T) {
 		t.Fatalf("serving = %v, %v", ok, err)
 	}
 }
+
+func TestMaintenanceK8s_APlanNeedsACurrentImageOfTheProjectsMajor(t *testing.T) {
+	for name, image := range map[string]string{
+		"empty":         "",
+		"another major": "registry.example/pg:16@sha256:aaaa",
+		"no tag":        "registry.example/pg@sha256:aaaa",
+	} {
+		w := newMaintenanceK8sWorld(t)
+		_ = unstructured.SetNestedField(w.cluster().Object, image, "spec", "imageName")
+		if _, err := w.patcher.Prepare(context.Background(), w.inst); err == nil || errors.Is(err, ErrMaintenanceNothingToDo) {
+			t.Errorf("%s: err = %v, want a refusal", name, err)
+		}
+	}
+}
+
+func TestMaintenanceK8s_AClusterThatDoesNotReportItsDataMajorIsNotChanged(t *testing.T) {
+	w := newMaintenanceK8sWorld(t)
+	unstructured.RemoveNestedField(w.cluster().Object, "status", "pgDataImageInfo")
+	if _, err := w.patcher.Prepare(context.Background(), w.inst); err == nil || errors.Is(err, ErrMaintenanceNothingToDo) {
+		t.Fatalf("err = %v, want a refusal", err)
+	}
+}
+
+func TestMaintenanceK8s_RevertIsSafeOnlyWhileTheClusterNamesTheUpdateAndItsMajor(t *testing.T) {
+	w := newMaintenanceK8sWorld(t)
+	plan, _ := w.patcher.Prepare(context.Background(), w.inst)
+	if safe, _ := w.patcher.RevertSafe(context.Background(), w.inst, plan); safe {
+		t.Fatal("safe while the cluster still names the old image")
+	}
+	_ = unstructured.SetNestedField(w.cluster().Object, w.target, "spec", "imageName")
+	if safe, err := w.patcher.RevertSafe(context.Background(), w.inst, plan); err != nil || !safe {
+		t.Fatalf("safe = %v, %v while the cluster names the update", safe, err)
+	}
+	_ = unstructured.SetNestedField(w.cluster().Object, int64(18), "status", "pgDataImageInfo", "majorVersion")
+	if safe, _ := w.patcher.RevertSafe(context.Background(), w.inst, plan); safe {
+		t.Fatal("safe although the data major changed")
+	}
+}
+
+func TestMaintenanceK8s_BudgetCoversARollAndItsRollback(t *testing.T) {
+	w := newMaintenanceK8sWorld(t)
+	if got, want := w.patcher.Budget(), maintenanceRollTimeout+maintenanceRevertTimeout; got != want {
+		t.Fatalf("budget = %s, want %s", got, want)
+	}
+}

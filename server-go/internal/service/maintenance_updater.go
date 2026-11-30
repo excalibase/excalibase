@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -27,8 +29,9 @@ var (
 // Fixed wording for the record and the owner's mail; causes stay in the log.
 const (
 	maintenanceRolledBackPublic  = "the updated database did not become healthy, so the previous image was put back"
-	maintenanceFailedPublic      = "the update did not finish and the database could not be put back on its previous image; the platform team has been alerted"
+	maintenanceFailedPublic      = "the update did not finish and the database could not be put back on its previous image; please check the database in the dashboard and contact support if it is not serving"
 	maintenanceInterruptedPublic = "the update was interrupted; the database was checked afterwards"
+	maintenanceChangedPublic     = "the update was interrupted and the database was changed since, so nothing was put back"
 )
 
 // maintenanceStaleAfter is how long an unfinished run belongs to its driver;
@@ -54,6 +57,12 @@ type MaintenancePatcher interface {
 	Roll(ctx context.Context, inst *domain.DatabaseInstance, plan MaintenancePlan) error
 	// Revert points the database back at plan.FromImage and returns once it serves.
 	Revert(ctx context.Context, inst *domain.DatabaseInstance, plan MaintenancePlan) error
+	// Budget is the longest a roll and its rollback can take together.
+	Budget() time.Duration
+	// RevertSafe reports whether the cluster still names plan.ToImage and its
+	// data is still on plan.Major: only then is putting plan.FromImage back
+	// undoing this update and nobody else's change.
+	RevertSafe(ctx context.Context, inst *domain.DatabaseInstance, plan MaintenancePlan) (bool, error)
 	// Serving reports whether the database serves on plan.ToImage now.
 	Serving(ctx context.Context, inst *domain.DatabaseInstance, plan MaintenancePlan) (bool, error)
 }
@@ -81,15 +90,23 @@ type MaintenanceUpdaterConfig struct {
 	Hold func(ctx context.Context, projectID string) (*domain.DatabaseInstance, func(), error)
 	// Busy names a job running on the project that an update must not meet
 	// (empty when none).
-	Busy  func(ctx context.Context, projectID string) (string, error)
-	Now   func() time.Time
-	NewID func() string
+	Busy func(ctx context.Context, projectID string) (string, error)
+	// Allowed refuses a project whose organisation is suspended or otherwise
+	// blocked (the abuse guard).
+	Allowed func(ctx context.Context, projectID string) error
+	Now     func() time.Time
+	NewID   func() string
+	// Sleep spaces the owner mail's retries.
+	Sleep func(context.Context, time.Duration) error
 }
 
 // MaintenanceUpdater rolls opted-in databases onto the newest vetted image of
 // their own major inside their maintenance window (EXC-751).
 type MaintenanceUpdater struct {
 	MaintenanceUpdaterConfig
+	mu       sync.Mutex
+	settling map[string]bool
+	async    sync.WaitGroup
 }
 
 func NewMaintenanceUpdater(cfg MaintenanceUpdaterConfig) *MaintenanceUpdater {
@@ -99,8 +116,17 @@ func NewMaintenanceUpdater(cfg MaintenanceUpdaterConfig) *MaintenanceUpdater {
 	if cfg.NewID == nil {
 		cfg.NewID = randomMaintenanceID
 	}
-	return &MaintenanceUpdater{cfg}
+	if cfg.Sleep == nil {
+		cfg.Sleep = sleepCtx
+	}
+	if cfg.Allowed == nil {
+		cfg.Allowed = func(context.Context, string) error { return nil }
+	}
+	return &MaintenanceUpdater{MaintenanceUpdaterConfig: cfg, settling: map[string]bool{}}
 }
+
+// Wait returns once every settle started by a tick has ended.
+func (u *MaintenanceUpdater) Wait() { u.async.Wait() }
 
 func randomMaintenanceID() string {
 	raw := make([]byte, 12)
@@ -128,6 +154,7 @@ func (u *MaintenanceUpdater) Start(ctx context.Context, every time.Duration) fun
 	return func() {
 		cancel()
 		<-done
+		u.Wait()
 	}
 }
 
@@ -142,13 +169,13 @@ func (u *MaintenanceUpdater) Tick(ctx context.Context) {
 		log.Printf("maintenance: list projects: %v", err)
 		return
 	}
-	u.settleStale(ctx, instances)
+	u.settleStale(ctx)
 	now := u.Now().UTC()
 	for _, inst := range instances {
 		if ctx.Err() != nil {
 			return
 		}
-		if window, ok := maintenanceDue(inst, now); ok {
+		if window, ok := maintenanceDue(inst, now, u.Patcher.Budget()); ok {
 			u.updateOne(ctx, inst.ProjectID, window)
 		}
 	}
@@ -163,7 +190,9 @@ func maintenanceEligible(inst *domain.DatabaseInstance) bool {
 		inst.PostgresVersion != "" && inst.Status == "ACTIVE"
 }
 
-func maintenanceDue(inst *domain.DatabaseInstance, now time.Time) (time.Time, bool) {
+// maintenanceDue returns the open window's start when the project is eligible
+// and enough of the window is left for a roll and its rollback.
+func maintenanceDue(inst *domain.DatabaseInstance, now time.Time, budget time.Duration) (time.Time, bool) {
 	if !maintenanceEligible(inst) {
 		return time.Time{}, false
 	}
@@ -176,11 +205,19 @@ func maintenanceDue(inst *domain.DatabaseInstance, now time.Time) (time.Time, bo
 		log.Printf("maintenance %s: %v", inst.ProjectID, err)
 		return time.Time{}, false
 	}
-	return slot.Occurrence(now)
+	start, open := slot.Occurrence(now)
+	if !open || start.Add(slot.Duration).Sub(now) < budget {
+		return time.Time{}, false
+	}
+	return start, true
 }
 
 func (u *MaintenanceUpdater) updateOne(ctx context.Context, projectID string, window time.Time) {
 	if u.servedInWindow(ctx, projectID, window) {
+		return
+	}
+	if err := u.Allowed(ctx, projectID); err != nil {
+		log.Printf("maintenance %s: not allowed: %v", projectID, err)
 		return
 	}
 	if reason, err := u.Busy(ctx, projectID); err != nil || reason != "" {
@@ -198,6 +235,10 @@ func (u *MaintenanceUpdater) updateOne(ctx context.Context, projectID string, wi
 		log.Printf("maintenance %s: skipped: %v", projectID, err)
 		return
 	}
+	if u.alreadyFailedOn(ctx, projectID, plan.ToImage) {
+		log.Printf("maintenance %s: %s failed here before; waiting for a newer catalogue image", projectID, plan.ToImage)
+		return
+	}
 	run := domain.MaintenanceUpdate{
 		ID: u.NewID(), ProjectID: projectID, Engine: string(domain.PostgreSQL), Major: plan.Major,
 		FromImage: plan.FromImage, ToImage: plan.ToImage, Window: window, StartedAt: u.Now().UTC(),
@@ -207,7 +248,21 @@ func (u *MaintenanceUpdater) updateOne(ctx context.Context, projectID string, wi
 		return
 	}
 	status, public := u.roll(ctx, inst, plan)
+	if status == "" {
+		log.Printf("maintenance %s: stopped mid-update; the run stays open for the settler", projectID)
+		return
+	}
 	u.finish(ctx, inst, run, status, public)
+}
+
+// alreadyFailedOn: the project's latest run went to image and did not complete,
+// so it is not tried again until the catalogue names another image.
+func (u *MaintenanceUpdater) alreadyFailedOn(ctx context.Context, projectID, image string) bool {
+	latest, err := u.Updates.MaintenanceUpdates(ctx, projectID, 1)
+	if err != nil || len(latest) == 0 {
+		return err != nil
+	}
+	return latest[0].ToImage == image && latest[0].Status != domain.MaintenanceCompleted
 }
 
 func (u *MaintenanceUpdater) servedInWindow(ctx context.Context, projectID string, window time.Time) bool {
@@ -225,6 +280,11 @@ func (u *MaintenanceUpdater) roll(ctx context.Context, inst *domain.DatabaseInst
 	err := u.Patcher.Roll(ctx, inst, plan)
 	if err == nil {
 		return domain.MaintenanceCompleted, ""
+	}
+	if ctx.Err() != nil {
+		// This replica is stopping: nothing can be reverted from a dead
+		// context, and the roll may still finish. The settler decides later.
+		return "", ""
 	}
 	log.Printf("maintenance %s: roll: %v; putting %s back", inst.ProjectID, err, plan.FromImage)
 	if revertErr := u.Patcher.Revert(ctx, inst, plan); revertErr != nil {
@@ -249,39 +309,104 @@ func (u *MaintenanceUpdater) finish(ctx context.Context, inst *domain.DatabaseIn
 	if u.Notifier == nil {
 		return
 	}
-	if err := u.Notifier.NotifyMaintenance(writeCtx, inst, run); err != nil {
-		log.Printf("maintenance %s: notify owner: %v", run.ProjectID, err)
-	}
+	u.notify(writeCtx, inst, run)
 }
 
-// settleStale ends runs whose driver is gone by looking at the database: on
-// the new image and serving is COMPLETED, anything else is put back.
-func (u *MaintenanceUpdater) settleStale(ctx context.Context, instances []*domain.DatabaseInstance) {
+// maintenanceMailAttempts is how often the owner mail is tried; a mail that
+// cannot be sent never changes the run.
+const maintenanceMailAttempts = 3
+
+func (u *MaintenanceUpdater) notify(ctx context.Context, inst *domain.DatabaseInstance, run domain.MaintenanceUpdate) {
+	var err error
+	for attempt := 1; attempt <= maintenanceMailAttempts; attempt++ {
+		if err = u.Notifier.NotifyMaintenance(ctx, inst, run); err == nil {
+			return
+		}
+		if errors.Is(err, email.ErrNotConfigured) || errors.Is(err, errNoOwnerEmail) {
+			break
+		}
+		if u.Sleep(ctx, time.Duration(attempt)*5*time.Second) != nil {
+			break
+		}
+	}
+	log.Printf("maintenance %s: notify owner: %v", run.ProjectID, err)
+}
+
+// settleStale ends runs whose driver is gone, one goroutine per project so a
+// slow rollback never holds the tick. Each takes the project lock first, and a
+// project that cannot be held keeps its run open for the next tick.
+func (u *MaintenanceUpdater) settleStale(ctx context.Context) {
 	running, err := u.Updates.RunningMaintenanceUpdates(ctx)
 	if err != nil {
 		log.Printf("maintenance: read running updates: %v", err)
 		return
 	}
-	byProject := make(map[string]*domain.DatabaseInstance, len(instances))
-	for _, inst := range instances {
-		byProject[inst.ProjectID] = inst
-	}
 	for _, run := range running {
-		inst := byProject[run.ProjectID]
-		if inst == nil || u.Now().Sub(run.StartedAt) < maintenanceStaleAfter {
+		if u.Now().Sub(run.StartedAt) < maintenanceStaleAfter || !u.beginSettling(run.ProjectID) {
 			continue
 		}
-		plan := MaintenancePlan{Major: run.Major, FromImage: run.FromImage, ToImage: run.ToImage}
-		status, public := domain.MaintenanceCompleted, ""
-		if serving, err := u.Patcher.Serving(ctx, inst, plan); err != nil || !serving {
-			status, public = u.settleByRevert(ctx, inst, plan)
-		}
-		u.finish(ctx, inst, run, status, firstNonEmpty(public, maintenanceInterruptedPublic))
+		u.async.Add(1)
+		go func() {
+			defer u.async.Done()
+			defer u.endSettling(run.ProjectID)
+			u.settleOne(ctx, run)
+		}()
 	}
+}
+
+func (u *MaintenanceUpdater) beginSettling(projectID string) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.settling[projectID] {
+		return false
+	}
+	u.settling[projectID] = true
+	return true
+}
+
+func (u *MaintenanceUpdater) endSettling(projectID string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	delete(u.settling, projectID)
+}
+
+// settleOne: serving on the new image is COMPLETED; otherwise the old image is
+// put back only while the cluster still names the update's image and major.
+func (u *MaintenanceUpdater) settleOne(ctx context.Context, run domain.MaintenanceUpdate) {
+	inst, release, err := u.Hold(ctx, run.ProjectID)
+	if err != nil {
+		log.Printf("maintenance %s: stale run waits, project not held: %v", run.ProjectID, err)
+		return
+	}
+	defer release()
+	plan := MaintenancePlan{Major: run.Major, FromImage: run.FromImage, ToImage: run.ToImage}
+	if serving, err := u.Patcher.Serving(ctx, inst, plan); err == nil && serving {
+		u.finish(ctx, inst, run, domain.MaintenanceCompleted, maintenanceInterruptedPublic)
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	safe, err := u.Patcher.RevertSafe(ctx, inst, plan)
+	if err != nil {
+		log.Printf("maintenance %s: stale run waits, cluster unreadable: %v", run.ProjectID, err)
+		return
+	}
+	status, public := domain.MaintenanceFailed, maintenanceChangedPublic
+	if safe {
+		status, public = u.settleByRevert(ctx, inst, plan)
+		if status == "" {
+			return
+		}
+	}
+	u.finish(ctx, inst, run, status, public)
 }
 
 func (u *MaintenanceUpdater) settleByRevert(ctx context.Context, inst *domain.DatabaseInstance, plan MaintenancePlan) (string, string) {
 	if err := u.Patcher.Revert(ctx, inst, plan); err != nil {
+		if ctx.Err() != nil {
+			return "", ""
+		}
 		log.Printf("maintenance %s: settle revert: %v", inst.ProjectID, err)
 		return domain.MaintenanceFailed, maintenanceFailedPublic
 	}

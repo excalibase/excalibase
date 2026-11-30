@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -17,20 +18,22 @@ import (
 )
 
 const (
-	maintenanceRollTimeout = 45 * time.Minute
-	maintenancePoll        = 10 * time.Second
-	cnpgClusterLabel       = "cnpg.io/cluster"
-	cnpgPodRoleLabel       = "cnpg.io/podRole"
-	cnpgInstanceRole       = "instance"
+	maintenanceRollTimeout   = 30 * time.Minute
+	maintenanceRevertTimeout = 15 * time.Minute
+	maintenancePoll          = 10 * time.Second
+	cnpgClusterLabel         = "cnpg.io/cluster"
+	cnpgPodRoleLabel         = "cnpg.io/podRole"
+	cnpgInstanceRole         = "instance"
 )
 
 // K8sMaintenancePatcherConfig wires the patcher; zero timings take the defaults.
 type K8sMaintenancePatcherConfig struct {
-	Client      k8s.KubeClient
-	RollTimeout time.Duration
-	Poll        time.Duration
-	Now         func() time.Time
-	Sleep       func(context.Context, time.Duration) error
+	Client        k8s.KubeClient
+	RollTimeout   time.Duration
+	RevertTimeout time.Duration
+	Poll          time.Duration
+	Now           func() time.Time
+	Sleep         func(context.Context, time.Duration) error
 }
 
 // K8sMaintenancePatcher updates a CNPG cluster to the catalogue's newest image
@@ -39,17 +42,21 @@ type K8sMaintenancePatcherConfig struct {
 // (primaryUpdateMethod, set when the cluster is built), so an HA database
 // loses only the switchover. The patcher never edits instances or pods.
 type K8sMaintenancePatcher struct {
-	client      k8s.KubeClient
-	rollTimeout time.Duration
-	poll        time.Duration
-	now         func() time.Time
-	sleep       func(context.Context, time.Duration) error
+	client        k8s.KubeClient
+	rollTimeout   time.Duration
+	revertTimeout time.Duration
+	poll          time.Duration
+	now           func() time.Time
+	sleep         func(context.Context, time.Duration) error
 }
 
 func NewK8sMaintenancePatcher(cfg K8sMaintenancePatcherConfig) *K8sMaintenancePatcher {
-	p := &K8sMaintenancePatcher{client: cfg.Client, rollTimeout: cfg.RollTimeout, poll: cfg.Poll, now: cfg.Now, sleep: cfg.Sleep}
+	p := &K8sMaintenancePatcher{client: cfg.Client, rollTimeout: cfg.RollTimeout, revertTimeout: cfg.RevertTimeout, poll: cfg.Poll, now: cfg.Now, sleep: cfg.Sleep}
 	if p.rollTimeout <= 0 {
 		p.rollTimeout = maintenanceRollTimeout
+	}
+	if p.revertTimeout <= 0 {
+		p.revertTimeout = maintenanceRevertTimeout
 	}
 	if p.poll <= 0 {
 		p.poll = maintenancePoll
@@ -91,6 +98,9 @@ func (p *K8sMaintenancePatcher) Prepare(ctx context.Context, inst *domain.Databa
 		return MaintenancePlan{}, fmt.Errorf("the cluster's data is not on postgres %s; a major change is never made here", inst.PostgresVersion)
 	}
 	current := specImage(cluster)
+	if !imageTagIsMajor(current, inst.PostgresVersion) {
+		return MaintenancePlan{}, fmt.Errorf("the cluster's image %q is not a release of postgres %s", current, inst.PostgresVersion)
+	}
 	if current == target {
 		return MaintenancePlan{}, ErrMaintenanceNothingToDo
 	}
@@ -101,6 +111,33 @@ func (p *K8sMaintenancePatcher) Prepare(ctx context.Context, inst *domain.Databa
 		return MaintenancePlan{}, err
 	}
 	return MaintenancePlan{Major: inst.PostgresVersion, FromImage: current, ToImage: target}, nil
+}
+
+// imageTagIsMajor: the image reads repository:major@digest, the form every
+// catalogue image takes, and the tag is the project's major.
+func imageTagIsMajor(image, major string) bool {
+	reference, _, _ := strings.Cut(image, "@")
+	slash := strings.LastIndex(reference, "/")
+	tag := ""
+	if colon := strings.LastIndex(reference, ":"); colon > slash {
+		tag = reference[colon+1:]
+	}
+	return tag != "" && tag == major
+}
+
+// Budget is the longest a roll and its rollback take together.
+func (p *K8sMaintenancePatcher) Budget() time.Duration { return p.rollTimeout + p.revertTimeout }
+
+// RevertSafe: the cluster still names plan.ToImage and its data is still on
+// plan.Major, so putting plan.FromImage back undoes this update only.
+func (p *K8sMaintenancePatcher) RevertSafe(ctx context.Context, inst *domain.DatabaseInstance, plan MaintenancePlan) (bool, error) {
+	cluster, err := p.cluster(ctx, inst)
+	if err != nil {
+		return false, err
+	}
+	major, parseErr := strconv.ParseInt(plan.Major, 10, 64)
+	dataMajor, known := k8s.ClusterDataMajor(cluster)
+	return parseErr == nil && known && dataMajor == major && specImage(cluster) == plan.ToImage, nil
 }
 
 // backupHealth: archiving is configured and not failing, no backup is running,
@@ -136,7 +173,7 @@ func (p *K8sMaintenancePatcher) Roll(ctx context.Context, inst *domain.DatabaseI
 	if err := p.setImage(ctx, inst, plan.ToImage); err != nil {
 		return fmt.Errorf("set image: %w", err)
 	}
-	return p.waitServing(ctx, inst, plan.ToImage)
+	return p.waitServing(ctx, inst, plan.ToImage, p.rollTimeout)
 }
 
 // Revert points the cluster back at plan.FromImage and waits until it serves.
@@ -144,7 +181,7 @@ func (p *K8sMaintenancePatcher) Revert(ctx context.Context, inst *domain.Databas
 	if err := p.setImage(ctx, inst, plan.FromImage); err != nil {
 		return fmt.Errorf("set image back: %w", err)
 	}
-	if err := p.waitServing(ctx, inst, plan.FromImage); err != nil {
+	if err := p.waitServing(ctx, inst, plan.FromImage, p.revertTimeout); err != nil {
 		return fmt.Errorf("the previous image did not serve: %w", err)
 	}
 	return nil
@@ -172,8 +209,8 @@ func (p *K8sMaintenancePatcher) setImage(ctx context.Context, inst *domain.Datab
 	return err
 }
 
-func (p *K8sMaintenancePatcher) waitServing(ctx context.Context, inst *domain.DatabaseInstance, image string) error {
-	deadline := p.now().Add(p.rollTimeout)
+func (p *K8sMaintenancePatcher) waitServing(ctx context.Context, inst *domain.DatabaseInstance, image string, timeout time.Duration) error {
+	deadline := p.now().Add(timeout)
 	for p.now().Before(deadline) {
 		if err := p.sleep(ctx, p.poll); err != nil {
 			return err
