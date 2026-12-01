@@ -1,73 +1,259 @@
 #!/usr/bin/env bash
-# Run a local SonarQube scan against the same engine SonarCloud uses.
-#
-#   ./scripts/sonar-local.sh
-#
-# Spins up SonarQube Community 26.x in Docker, generates a scanner
-# token via the API, and runs sonar-scanner-cli 8.x (latest) against it.
-# The container persists across runs (named `sonarqube-local`) so
-# subsequent scans are fast.
-#
-# Open http://localhost:9000 to see the dashboard.
-# Default admin password is in $LOCAL_ADMIN_PWD below — for local use only.
-
+# A local SonarQube Community that mirrors the SonarCloud setup, so Sonar failures show up before a push.
+#   scripts/sonar-local.sh start             start the server (first run also imports the profiles and the gate)
+#   scripts/sonar-local.sh scan [--coverage] analyse this checkout, then print the issues on lines this branch changed
+#                                            (since the merge base with origin/main) and the SonarCloud "Sonar way" gate
+#   scripts/sonar-local.sh stop              stop the server (data stays)
+#   scripts/sonar-local.sh gaps              SonarCloud rules that the Community build does not have
+#   scripts/sonar-local.sh status
+# Linux only. Needs docker, curl, jq, python3 (and go for --coverage) and vm.max_map_count >= 262144 (see docs/presonar.md).
+# Data lives in $PRESONAR_SONAR_DIR (default ~/.local/share/presonar-sonarqube; set it to a bigger disk if the home disk
+# is small); credentials in ~/.config/presonar (token and admin password, mode 600). They are never printed and never
+# appear on a command line.
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-CONTAINER=sonarqube-local
-LOCAL_ADMIN_PWD="LocalDev$(date +%s)!"  # rotated each run for first-time login
+SONAR_IMAGE="sonarqube@sha256:58b068af30bdfdccf91222de36e310529033e853dfae221b429cba80d10d5751" # Community Build 26.9.0
+SCANNER_IMAGE="sonarsource/sonar-scanner-cli@sha256:23ca0f137965d9dff2198074043fd48d386280bc5d0ccac8c8349cea4cf096a9" # 12.1
+NAME="${PRESONAR_SONAR_NAME:-presonar-sonarqube}"
+PORT="${PRESONAR_SONAR_PORT:-19000}"
+URL="http://127.0.0.1:$PORT"
+DIR="${PRESONAR_SONAR_DIR:-$HOME/.local/share/presonar-sonarqube}"
+CONF="${PRESONAR_CONF:-$HOME/.config/presonar}"
+TOKEN_FILE="$CONF/token"
+ADMIN_FILE="$CONF/admin-password"
+PROFILE="Sonar way comprehensive"
+GATE="Sonar way (SonarCloud)"
+CLOUD="https://sonarcloud.io/api"
+ORG=excalibase
+LANGS="go java js ts docker yaml json kubernetes xml web css text secrets py terraform cloudformation ipynb"
+GATE_CONDITIONS=("new_security_rating GT 1" "new_reliability_rating GT 1" "new_maintainability_rating GT 1"
+                 "new_coverage LT 80" "new_duplicated_lines_density GT 3" "new_security_hotspots_reviewed LT 100")
+SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(git rev-parse --show-toplevel)"
+BASE="${BASE:-origin/main}"
+PROJECT_KEY="presonar-$(basename "$ROOT")"
+BASE_KEY="$PROJECT_KEY-base"
+SCAN_WORKTREE=""
 
-# --- 1. Start SonarQube if not running ---
-if ! docker ps --format '{{.Names}}' | grep -q "^${CONTAINER}$"; then
-  if docker ps -a --format '{{.Names}}' | grep -q "^${CONTAINER}$"; then
-    echo "[sonar-local] Resuming existing container ${CONTAINER}..."
-    docker start "${CONTAINER}" >/dev/null
-  else
-    echo "[sonar-local] Pulling sonarqube:community (~26.x)..."
-    docker pull sonarqube:community
-    echo "[sonar-local] Starting fresh container ${CONTAINER}..."
-    docker run -d --name "${CONTAINER}" \
-      -p 9000:9000 \
-      -e SONAR_ES_BOOTSTRAP_CHECKS_DISABLE=true \
-      sonarqube:community >/dev/null
+die() { echo "sonar-local: $*" >&2; exit 2; }
+
+# The admin password goes to curl as a config on stdin, never as an argument (arguments show up in ps).
+admin() { printf 'user = "admin:%s"\n' "$(cat "$ADMIN_FILE")" | curl -fsS -K - "$@"; }
+up() { curl -fsS "$URL/api/system/status" 2>/dev/null | grep -q '"status":"UP"'; }
+
+wait_up() {
+  local deadline=$((SECONDS + ${PRESONAR_START_TIMEOUT:-900}))
+  until up; do
+    if [ "$SECONDS" -ge "$deadline" ]; then
+      echo "sonar-local: $URL did not come up in ${PRESONAR_START_TIMEOUT:-900}s; see: docker logs $NAME" >&2
+      return 1
+    fi
+    sleep "${PRESONAR_POLL:-5}"
+  done
+}
+
+check_container_image() {
+  local have
+  have="$(docker inspect -f '{{.Config.Image}}' "$NAME")"
+  if [ "$have" != "$SONAR_IMAGE" ]; then
+    echo "sonar-local: container $NAME was created from $have, not the pinned $SONAR_IMAGE." >&2
+    echo "  Remove it (docker rm -f $NAME; your data under $DIR stays) or pick another name with PRESONAR_SONAR_NAME." >&2
+    return 1
   fi
-fi
+}
 
-# --- 2. Wait for SonarQube to come up ---
-echo "[sonar-local] Waiting for SonarQube /api/system/status..."
-until curl -sf "http://localhost:9000/api/system/status" 2>/dev/null | grep -q '"status":"UP"'; do
-  sleep 5
-done
-echo "[sonar-local] SonarQube is UP."
+start() {
+  local map; map="$(cat "${PRESONAR_MAP_COUNT_FILE:-/proc/sys/vm/max_map_count}")"
+  if [ "$map" -lt 262144 ]; then
+    echo "sonar-local: vm.max_map_count is $map, SonarQube needs 262144 (resets on reboot):" >&2
+    echo "  sudo sysctl -w vm.max_map_count=262144    # persistent: /etc/sysctl.d/99-sonarqube.conf" >&2
+    exit 2
+  fi
+  mkdir -p "$DIR"/{data,extensions,logs} "$CONF"; chmod 700 "$DIR" "$DIR"/{data,extensions,logs} "$CONF"
+  if docker inspect "$NAME" >/dev/null 2>&1; then
+    check_container_image || exit 2
+  else
+    docker create --name "$NAME" --user "$(id -u):0" -p "127.0.0.1:$PORT:9000" -m 6g \
+      -v "$DIR/data:/opt/sonarqube/data" -v "$DIR/extensions:/opt/sonarqube/extensions" -v "$DIR/logs:/opt/sonarqube/logs" \
+      "$SONAR_IMAGE" >/dev/null
+  fi
+  docker start "$NAME" >/dev/null
+  echo "sonar-local: waiting for $URL (first start takes a few minutes)"
+  wait_up || exit 2
+  if [ ! -f "$DIR/.configured-1" ]; then first_time_setup; touch "$DIR/.configured-1"; fi
+  echo "sonar-local: up at $URL"
+}
 
-# --- 3. Generate scanner token ---
-# First scan ever needs the admin password change. Idempotent: if the
-# password is already changed, the change_password call returns 401 and
-# we fall back to a token store on disk.
-TOKEN_FILE="${REPO_ROOT}/.sonar-local-token"
-if [[ ! -f "${TOKEN_FILE}" ]]; then
-  echo "[sonar-local] First-time setup: rotating admin password + generating token..."
-  curl -sf -u admin:admin -X POST "http://localhost:9000/api/users/change_password" \
-    -d "login=admin&previousPassword=admin&password=${LOCAL_ADMIN_PWD}" >/dev/null || true
-  TOKEN_JSON=$(curl -sf -u "admin:${LOCAL_ADMIN_PWD}" -X POST \
-    "http://localhost:9000/api/user_tokens/generate" \
-    -d "name=local-$(date +%s)&type=GLOBAL_ANALYSIS_TOKEN")
-  echo "${TOKEN_JSON}" | python3 -c "import sys,json; print(json.load(sys.stdin)['token'])" > "${TOKEN_FILE}"
-  echo "[sonar-local] Token saved to ${TOKEN_FILE} (gitignored)."
-fi
-SONAR_TOKEN=$(cat "${TOKEN_FILE}")
+# Each credential file is written only after the server accepted it, and an empty file counts as missing.
+set_admin_password() {
+  local fresh="$ADMIN_FILE.new"
+  (umask 077; echo "Pq$(openssl rand -hex 14)A9!" > "$fresh")
+  printf 'user = "admin:admin"\ndata-urlencode = "password=%s"\n' "$(cat "$fresh")" |
+    curl -fsS -K - -X POST "$URL/api/users/change_password" -d login=admin -d previousPassword=admin >/dev/null ||
+    { rm -f "$fresh"; die "could not change the default admin password"; }
+  mv "$fresh" "$ADMIN_FILE"
+}
 
-# --- 4. Run scanner ---
-echo "[sonar-local] Running sonar-scanner-cli (latest, 8.x)..."
-docker run --rm \
-  --network host \
-  -v "${REPO_ROOT}:/usr/src" \
-  -e SONAR_HOST_URL="http://localhost:9000" \
-  -e SONAR_TOKEN="${SONAR_TOKEN}" \
-  sonarsource/sonar-scanner-cli:latest \
-  -Dsonar.organization=
+create_token() {
+  local fresh="$TOKEN_FILE.new" token
+  token="$(admin -X POST "$URL/api/user_tokens/generate" -d name="presonar-$(date +%s)" -d type=USER_TOKEN | jq -r '.token // empty')" ||
+    die "could not create an analysis token"
+  [ -n "$token" ] || die "the server returned no token"
+  (umask 077; printf '%s\n' "$token" > "$fresh")
+  mv "$fresh" "$TOKEN_FILE"
+}
 
-echo ""
-echo "[sonar-local] Done. Dashboard: http://localhost:9000/dashboard?id=excalibase"
-echo "[sonar-local] Stop the server: docker stop ${CONTAINER}"
-echo "[sonar-local] Wipe state: docker rm -f ${CONTAINER} && rm ${TOKEN_FILE}"
+first_time_setup() {
+  [ -s "$ADMIN_FILE" ] || set_admin_password
+  [ -s "$TOKEN_FILE" ] || create_token
+  chmod 600 "$ADMIN_FILE" "$TOKEN_FILE"
+  import_profiles
+  create_gate
+}
+
+import_profiles() {
+  local lang tmp; tmp="$(mktemp)"
+  for lang in $LANGS; do
+    curl -fsS -o "$tmp" "$CLOUD/qualityprofiles/backup?language=$lang&qualityProfile=Sonar%20way%20comprehensive&organization=$ORG" ||
+      { echo "sonar-local: cannot download the $lang profile" >&2; continue; }
+    admin -X POST "$URL/api/qualityprofiles/restore" -F "backup=@$tmp" >/dev/null || { echo "sonar-local: cannot restore $lang" >&2; continue; }
+    admin -X POST "$URL/api/qualityprofiles/set_default" -d language="$lang" --data-urlencode "qualityProfile=$PROFILE" >/dev/null ||
+      echo "sonar-local: cannot make the $lang profile the default" >&2
+  done
+  rm -f "$tmp"
+}
+
+# stdin: the gate as JSON. Succeeds when its conditions are exactly GATE_CONDITIONS.
+gate_matches() {
+  local want have
+  want="$(printf '%s\n' "${GATE_CONDITIONS[@]}" | sort)"
+  have="$(jq -r '.conditions[] | "\(.metric) \(.op) \(.error)"' | sort)"
+  [ "$want" = "$have" ]
+}
+
+show_gate() { admin "$URL/api/qualitygates/show" --get --data-urlencode "name=$GATE"; }
+
+create_gate() {
+  show_gate >/dev/null 2>&1 || admin -X POST "$URL/api/qualitygates/create" --data-urlencode "name=$GATE" >/dev/null
+  local current cond metric op error id
+  current="$(show_gate)"
+  # A new gate starts with SonarQube's own conditions: drop the ones SonarCloud's gate does not have, fix the others.
+  while read -r id metric; do
+    printf '%s\n' "${GATE_CONDITIONS[@]}" | grep -q "^$metric " ||
+      admin -X POST "$URL/api/qualitygates/delete_condition" -d id="$id" >/dev/null
+  done < <(jq -r '.conditions[] | "\(.id) \(.metric)"' <<<"$current")
+  for cond in "${GATE_CONDITIONS[@]}"; do
+    read -r metric op error <<<"$cond"
+    id="$(jq -r --arg m "$metric" '.conditions[] | select(.metric==$m) | .id' <<<"$current")"
+    if [ -n "$id" ]; then
+      admin -X POST "$URL/api/qualitygates/update_condition" -d id="$id" -d metric="$metric" -d op="$op" -d error="$error" >/dev/null
+    else
+      admin -X POST "$URL/api/qualitygates/create_condition" --data-urlencode "gateName=$GATE" -d metric="$metric" -d op="$op" -d error="$error" >/dev/null
+    fi
+  done
+  show_gate | gate_matches || die "the gate \"$GATE\" does not have the expected conditions"
+  admin -X POST "$URL/api/qualitygates/set_as_default" --data-urlencode "name=$GATE" >/dev/null
+}
+
+gaps() {
+  local lang cloud local_ key lk p
+  for lang in $LANGS shell plsql githubactions; do
+    key="$(curl -fsS "$CLOUD/qualityprofiles/search?organization=$ORG&language=$lang" | jq -r --arg n "$PROFILE" '.profiles[]|select(.name==$n)|.key')"
+    cloud="$(for p in 1 2; do curl -fsS "$CLOUD/rules/search?organization=$ORG&qprofile=$key&activation=true&ps=500&p=$p" | jq -r '.rules[].key'; done | sort -u)"
+    lk="$(admin "$URL/api/qualityprofiles/search?language=$lang" | jq -r --arg n "$PROFILE" '.profiles[]?|select(.name==$n)|.key')"
+    local_="$([ -z "$lk" ] || for p in 1 2; do admin "$URL/api/rules/search?qprofile=$lk&activation=true&ps=500&p=$p" | jq -r '.rules[].key'; done | sort -u)"
+    echo "== $lang: SonarCloud $(wc -l <<<"$cloud") rules, local $(grep -c . <<<"$local_" || true); missing locally:"
+    comm -23 <(echo "$cloud") <(echo "$local_") | tr '\n' ' '; echo
+  done
+}
+
+require_up() { up || die "server is not running; run scripts/sonar-local.sh start"; }
+
+wait_for_analysis() {
+  local key="$1" status
+  for _ in $(seq 1 120); do
+    status="$(admin "$URL/api/ce/component?component=$key" | jq -r '(.queue|length|tostring) + " " + (.current.status // "none")')"
+    case "$status" in "0 SUCCESS") return 0 ;; "0 FAILED"|"0 CANCELED") die "analysis task failed on the server" ;; esac
+    sleep 3
+  done
+  die "timed out waiting for the analysis"
+}
+
+report() {
+  wait_for_analysis "$PROJECT_KEY"
+  python3 "$SELF/presonar/sonar_report.py" --server "$URL" --project "$PROJECT_KEY" --base-project "$BASE_KEY" --base "$BASE" --token-file "$TOKEN_FILE"
+}
+
+# --- repo specific: analyse a checkout ($2) into a project ($1) of the local server; $4... are extra scanner options ---
+analyse() {
+  local out; out="$(mktemp)"
+  # SCM is off: the checkout may be a git worktree, whose .git file points outside the container. The token goes in
+  # by name only, so it never shows on a command line.
+  if ! SONAR_TOKEN="$(cat "$TOKEN_FILE")" docker run --rm --network host -u "$(id -u):$(id -g)" -e SONAR_TOKEN \
+      -v "$2:/usr/src" -w /usr/src "$SCANNER_IMAGE" \
+      -Dsonar.host.url="$URL" -Dsonar.organization= -Dsonar.projectKey="$1" -Dsonar.projectName="$1" \
+      -Dsonar.projectVersion="$3" -Dsonar.working.directory=/tmp/presonar-scannerwork -Dsonar.scm.disabled=true \
+      "${@:4}" >"$out" 2>&1; then
+    grep -E "ERROR|EXECUTION" "$out" | head -20 >&2 || tail -20 "$out" >&2
+    rm -f "$out"
+    die "the scanner failed"
+  fi
+  rm -f "$out"
+}
+
+# Unit tests only: CI measures coverage with the integration-tagged tests too, so this undercounts.
+run_unit_tests() {
+  local out; out="$(mktemp)"
+  if ! (cd "$ROOT/server-go" && go test -count=1 -coverprofile=coverage.out ./... >"$out" 2>&1); then
+    tail -40 "$out" >&2
+    rm -f "$out"
+    die "go test failed; fix the tests or scan without --coverage"
+  fi
+  rm -f "$out"
+}
+
+cleanup_scan() {
+  if [ -n "$SCAN_WORKTREE" ]; then
+    git -C "$ROOT" worktree remove --force "$SCAN_WORKTREE" >/dev/null 2>&1 || rm -rf "$SCAN_WORKTREE"
+    SCAN_WORKTREE=""
+  fi
+}
+
+# Community has no branch or PR analysis: the merge base is analysed once (cached by commit) and the branch is
+# compared with it the way SonarCloud compares a PR with its target.
+scan() {
+  local merge_base cached
+  merge_base="$(git merge-base "$BASE" HEAD)"
+  cached="$({ admin "$URL/api/project_analyses/search" --get -d project="$BASE_KEY" -d ps=1 2>/dev/null || true; } | jq -r '.analyses[0].projectVersion // ""')"
+  if [ "$cached" != "$merge_base" ]; then
+    echo "sonar-local: analysing the merge base ${merge_base:0:8} (cached until main moves)"
+    SCAN_WORKTREE="$(mktemp -d)"
+    git worktree add -q --detach "$SCAN_WORKTREE" "$merge_base"
+    analyse "$BASE_KEY" "$SCAN_WORKTREE" "$merge_base"
+    wait_for_analysis "$BASE_KEY"
+    cleanup_scan
+  fi
+  local extra=()
+  if [ "${COVERAGE:-0}" = 1 ]; then
+    echo "sonar-local: unit tests with coverage (integration-tagged tests run in CI, so this undercounts)"
+    run_unit_tests
+    extra=(-Dsonar.go.coverage.reportPaths=server-go/coverage.out)
+  fi
+  echo "sonar-local: analysing this checkout"
+  analyse "$PROJECT_KEY" "$ROOT" "$(git rev-parse HEAD)-$(date +%s)" "${extra[@]}"
+  report
+}
+
+main() {
+  trap cleanup_scan EXIT
+  case "${1:-scan}" in
+    start) start ;;
+    stop) docker stop "$NAME" >/dev/null && echo "sonar-local: stopped" ;;
+    status) if up; then echo "up at $URL"; else echo "down"; fi ;;
+    gaps) require_up; gaps ;;
+    scan) shift; [ "${1:-}" != "--coverage" ] || COVERAGE=1; require_up; cd "$ROOT"; scan ;;
+    *) echo "usage: $0 start|scan|stop|gaps|status" >&2; exit 2 ;;
+  esac
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then main "$@"; fi
