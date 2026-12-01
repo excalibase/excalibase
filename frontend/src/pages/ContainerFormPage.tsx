@@ -18,13 +18,14 @@ import type { TierType } from '../types';
 import { toast } from '../utils/toast';
 
 interface FormProps {
+  readonly headless?: boolean;
   readonly projectId: string;
   readonly tier?: TierType;
   readonly databaseName?: string;
   readonly mysql?: boolean;
 }
 
-function CreateForm({ projectId, tier, databaseName, mysql }: FormProps) {
+function CreateForm({ projectId, tier, databaseName, mysql, headless }: FormProps) {
   const navigate = useNavigate();
   const create = useCreateApp(projectId);
   const submit = (submission: AppSubmission) =>
@@ -42,10 +43,7 @@ function CreateForm({ projectId, tier, databaseName, mysql }: FormProps) {
 
   return (
     <>
-      <ContainersHeader
-        title="New container"
-        subtitle="An image, the port it listens on, and any variables it needs."
-      />
+      {!headless && <ContainersHeader title="New container" subtitle={NEW_CONTAINER_NOTE} />}
       {isTrustRequired(create.error) && <div className="mb-4"><VerifyAccountCard /></div>}
       <AppForm
         registryCredentialsHref={`/project/${projectId}/containers#registry-credentials`}
@@ -113,7 +111,10 @@ function EditLoader({ projectId, appId, databaseName, mysql }: FormProps & { rea
   return <EditForm projectId={projectId} app={app} databaseName={databaseName} mysql={mysql} />;
 }
 
-export function ContainerFormPage() {
+export const NEW_CONTAINER_NOTE = 'An image, the port it listens on, and any variables it needs.';
+
+// headless: Studio v2 puts its own page heading above the create form.
+export function ContainerFormPage({ headless = false }: { readonly headless?: boolean } = {}) {
   const { projectId = '', appId } = useParams<{ projectId: string; appId?: string }>();
   const { data: instance } = useInstance(projectId);
   const databaseName = instance?.databaseName || undefined;
@@ -132,7 +133,7 @@ export function ContainerFormPage() {
           {appId ? (
             <EditLoader projectId={projectId} appId={appId} databaseName={databaseName} mysql={mysql} />
           ) : (
-            <CreateForm projectId={projectId} tier={instance?.tier} databaseName={databaseName} mysql={mysql} />
+            <CreateForm projectId={projectId} tier={instance?.tier} databaseName={databaseName} mysql={mysql} headless={headless} />
           )}
         </HostingGate>
       </div>

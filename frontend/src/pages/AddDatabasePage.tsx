@@ -31,10 +31,14 @@ function tileClass(selected: boolean): string {
     : 'border-border-primary bg-bg-tertiary hover:border-border-secondary';
 }
 
+export const ADD_DATABASE_NOTE =
+  "It runs beside this project's containers, private by default, sized and backed up by your organization's plan.";
+
 // Adds the database to a project created without one (EXC-426). The same
 // choices as creating a project with a database; the project's plan sizes it
 // and decides its backups, exactly as at creation.
-export function AddDatabasePage() {
+// headless: Studio v2 puts its own page heading above the form.
+export function AddDatabasePage({ headless = false }: { readonly headless?: boolean } = {}) {
   const { projectId = '' } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
   const { data: project } = useInstance(projectId);
@@ -140,13 +144,12 @@ export function AddDatabasePage() {
 
   return (
     <form onSubmit={(e) => void handleSubmit(e).catch(() => undefined)} className="max-w-3xl mx-auto space-y-6" data-testid="add-database-page">
-      <div>
-        <h2 className="text-xl font-bold text-text-primary">Add a database</h2>
-        <p className="text-sm text-text-tertiary mt-0.5">
-          It runs beside this project&apos;s containers, private by default, sized and backed up by your
-          organization&apos;s plan.
-        </p>
-      </div>
+      {!headless && (
+        <div>
+          <h2 className="text-xl font-bold text-text-primary">Add a database</h2>
+          <p className="text-sm text-text-tertiary mt-0.5">{ADD_DATABASE_NOTE}</p>
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-3">
         {ENGINES.filter(({ engine: option }) => option !== 'MYSQL' || mysqlOn).map(({ engine: option, icon, label, desc }) => (
           <button key={option} type="button" onClick={() => chooseEngine(option)} aria-pressed={engine === option}

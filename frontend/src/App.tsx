@@ -21,9 +21,9 @@ const DashboardPage = lazy(() => import('./pages/DashboardPage').then(m => ({ de
 const OrgsPage = lazy(() => import('./pages/OrgsPage').then(m => ({ default: m.OrgsPage })));
 const OrgDetailPage = lazy(() => import('./pages/OrgDetailPage').then(m => ({ default: m.OrgDetailPage })));
 const InstancesPage = lazy(() => import('./pages/InstancesPage').then(m => ({ default: m.InstancesPage })));
-const AddDatabasePage = lazy(() => import('./pages/AddDatabasePage').then(m => ({ default: m.AddDatabasePage })));
+const AddDatabaseRoute = lazy(() => import('./pages/V2CreateRoutes').then(m => ({ default: m.AddDatabaseRoute })));
 const InstanceDetailPage = lazy(() => import('./pages/InstanceDetailPage').then(m => ({ default: m.InstanceDetailPage })));
-const ProvisionPage = lazy(() => import('./pages/ProvisionPage').then(m => ({ default: m.ProvisionPage })));
+const NewProjectRoute = lazy(() => import('./pages/V2CreateRoutes').then(m => ({ default: m.NewProjectRoute })));
 const SqlEditorRoute = lazy(() => import('./pages/V2Routes').then(m => ({ default: m.SqlEditorRoute })));
 const TablesPage = lazy(() => import('./pages/TablesPage').then(m => ({ default: m.TablesPage })));
 const TablePermissionsPage = lazy(() => import('./pages/TablePermissionsPage').then(m => ({ default: m.TablePermissionsPage })));
@@ -60,10 +60,11 @@ const AdminUserDetailPage = lazy(() => import('./pages/AdminUserDetailPage').the
 const PlatformAdminPage = lazy(() => import('./pages/PlatformAdminPage').then(m => ({ default: m.PlatformAdminPage })));
 const ContainersPage = lazy(() => import('./pages/ContainersPage').then(m => ({ default: m.ContainersPage })));
 const ContainerTemplatesPage = lazy(() => import('./pages/ContainerTemplatesPage').then(m => ({ default: m.ContainerTemplatesPage })));
+const NewContainerRoute = lazy(() => import('./pages/V2CreateRoutes').then(m => ({ default: m.NewContainerRoute })));
 const ContainerFormPage = lazy(() => import('./pages/ContainerFormPage').then(m => ({ default: m.ContainerFormPage })));
 const ContainerDetailPage = lazy(() => import('./pages/ContainerDetailPage').then(m => ({ default: m.ContainerDetailPage })));
 const SitesPage = lazy(() => import('./pages/SitesPage').then(m => ({ default: m.SitesPage })));
-const SiteFormPage = lazy(() => import('./pages/SiteFormPage').then(m => ({ default: m.SiteFormPage })));
+const NewSiteRoute = lazy(() => import('./pages/V2CreateRoutes').then(m => ({ default: m.NewSiteRoute })));
 const SiteDetailPage = lazy(() => import('./pages/SiteDetailPage').then(m => ({ default: m.SiteDetailPage })));
 const ContainerPipelinePage = lazy(() => import('./pages/ContainerPipelinePage').then(m => ({ default: m.ContainerPipelinePage })));
 const ConnectAiToolPage = lazy(() => import('./pages/ConnectAiToolPage').then(m => ({ default: m.ConnectAiToolPage })));
@@ -110,7 +111,7 @@ export default function App() {
             <Route path="/orgs" element={<OrgsPage />} />
             <Route path="/orgs/:orgId" element={<OrgDetailPage />} />
             <Route path="/instances" element={<InstancesPage />} />
-            <Route path="/provision" element={<ProvisionPage />} />
+            <Route path="/provision" element={<NewProjectRoute />} />
             <Route path="/admin" element={<AdminRouteGuard><PlatformAdminPage /></AdminRouteGuard>} />
             <Route path="/admin/users/:userId" element={<AdminRouteGuard><FeatureGate feature="studio_v2"><AdminUserDetailPage /></FeatureGate></AdminRouteGuard>} />
             <Route path="/admin/host" element={<AdminRouteGuard><FeatureGate feature="hostmetrics"><HostMonitoringPage /></FeatureGate></AdminRouteGuard>} />
@@ -123,7 +124,7 @@ export default function App() {
           {/* Project-scoped pages */}
           <Route path="/project/:projectId" element={<ProjectLayoutSwitch />}>
             <Route index element={<ProjectIndex />} />
-            <Route path="database/add" element={<AddDatabasePage />} />
+            <Route path="database/add" element={<AddDatabaseRoute />} />
             {/* Pages that work on the project's database: a project created
                 without one gets a notice instead (EXC-426). */}
             {/* Engine-aware pages: they work on MySQL projects too (ADR 0041). */}
@@ -177,14 +178,14 @@ export default function App() {
             </Route>
             {/* Containers */}
             <Route path="containers" element={<ContainersPage />} />
-            <Route path="containers/new" element={<ContainerFormPage />} />
+            <Route path="containers/new" element={<NewContainerRoute />} />
             <Route path="containers/templates" element={<ContainerTemplatesPage />} />
             <Route path="containers/:appId" element={<ContainerDetailPage />} />
             <Route path="containers/:appId/edit" element={<ContainerFormPage />} />
             <Route path="containers/:appId/pipeline" element={<FeatureGate feature="pipeline"><ContainerPipelinePage /></FeatureGate>} />
             {/* Sites (EXC-353): each page explains itself when the server has Sites off */}
             <Route path="sites" element={<SitesPage />} />
-            <Route path="sites/new" element={<SiteFormPage />} />
+            <Route path="sites/new" element={<NewSiteRoute />} />
             <Route path="sites/:siteId" element={<SiteDetailPage />} />
             {/* Edge Functions */}
             <Route path="edge-functions" element={<EdgeFunctionsPage />} />
