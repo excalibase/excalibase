@@ -33,7 +33,7 @@ const tenantIDKey contextKey = "tenant_id"
 // client-go, so importing them here would force an unwanted direct dep.
 func TenantContext(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		projectID := chi.URLParam(r, "projectId")
+		projectID := chi.URLParam(r, projectIDParam)
 		if projectID != "" {
 			ctx := context.WithValue(r.Context(), tenantIDKey, projectID)
 			r = r.WithContext(ctx)

@@ -15,6 +15,8 @@ import (
 
 const (
 	projectAccessKey contextKey = "project_access"
+	// projectIDParam is the chi path parameter every project route names its id by.
+	projectIDParam = "projectId"
 
 	errBodyUnauthenticated = `{"error":"unauthenticated"}`
 	errBodyProjectNotFound = `{"error":"project not found"}`
@@ -62,6 +64,19 @@ func servingAllows(r *http.Request, inst *domain.DatabaseInstance) bool {
 	default:
 		return false
 	}
+}
+
+// refusedWhileTearingDown says when the project or container the request names
+// is in a state that serves only a few requests, and the status that says so.
+func refusedWhileTearingDown(r *http.Request, access *ProjectAccess, instStore storage.InstanceStore) (string, bool) {
+	if access.Container != nil {
+		return string(access.Container.Status), !containerServingAllows(r, access.Container)
+	}
+	inst := access.instanceOrLookup(instStore)
+	if servingAllows(r, inst) {
+		return "", false
+	}
+	return inst.Status, true
 }
 
 // containerServingAllows is servingAllows for a project container: one being torn
@@ -192,24 +207,11 @@ func resolveProjectAccess(ctx context.Context, user *domain.User, token *domain.
 	if auth.HasPermission(user.Role, auth.PermManageUsers) && auth.IsCapabilityToken(token) {
 		return &ProjectAccess{PlatformAdmin: true, projectID: projectID}, nil
 	}
-	access := &ProjectAccess{projectID: projectID}
-	var orgID string
-	if domain.IsContainerID(projectID) {
-		container, err := findContainer(ctx, containers, projectID)
-		if container == nil || err != nil {
-			return nil, err
-		}
-		access.Container, orgID = container, container.OrgID
-	} else {
-		inst, err := findProject(ctx, instStore, projectID)
-		if storage.IsUnavailable(err) {
-			return nil, err
-		}
-		if err != nil || inst == nil {
-			return nil, nil
-		}
-		access.Instance, orgID = inst, inst.OrgID
+	access, err := lookupAccessTarget(ctx, projectID, instStore, containers)
+	if access == nil || err != nil {
+		return nil, err
 	}
+	orgID := access.orgID()
 	if orgID == "" || orgStore == nil {
 		return nil, nil
 	}
@@ -224,6 +226,37 @@ func resolveProjectAccess(ctx context.Context, user *domain.User, token *domain.
 	}
 	access.Member = member
 	return access, nil
+}
+
+// lookupAccessTarget reads the database or the container the id names. A missing
+// one is nil with no error (a 404); a read that could not answer is the error.
+func lookupAccessTarget(ctx context.Context, projectID string, instStore storage.InstanceStore, containers storage.ContainerFinder) (*ProjectAccess, error) {
+	access := &ProjectAccess{projectID: projectID}
+	if domain.IsContainerID(projectID) {
+		container, err := findContainer(ctx, containers, projectID)
+		if container == nil || err != nil {
+			return nil, err
+		}
+		access.Container = container
+		return access, nil
+	}
+	inst, err := findProject(ctx, instStore, projectID)
+	if storage.IsUnavailable(err) {
+		return nil, err
+	}
+	if err != nil || inst == nil {
+		return nil, nil
+	}
+	access.Instance = inst
+	return access, nil
+}
+
+// orgID is the org that owns the database or container the access names.
+func (a *ProjectAccess) orgID() string {
+	if a.Container != nil {
+		return a.Container.OrgID
+	}
+	return a.Instance.OrgID
 }
 
 // findContainer reads a prj- id. A missing container, or no container store, is
@@ -279,7 +312,7 @@ func RequireProjectAccess(instStore storage.InstanceStore, orgStore storage.OrgS
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if chi.URLParam(r, "projectId") == "" {
+			if chi.URLParam(r, projectIDParam) == "" {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -287,12 +320,8 @@ func RequireProjectAccess(instStore storage.InstanceStore, orgStore storage.OrgS
 			if !ok {
 				return
 			}
-			if access.Container != nil && !containerServingAllows(r, access.Container) {
-				http.Error(w, notServableBody(string(access.Container.Status)), http.StatusConflict)
-				return
-			}
-			if inst := access.instanceOrLookup(instStore); !servingAllows(r, inst) {
-				http.Error(w, notServableBody(inst.Status), http.StatusConflict)
+			if status, refused := refusedWhileTearingDown(r, access, instStore); refused {
+				http.Error(w, notServableBody(status), http.StatusConflict)
 				return
 			}
 			if !auth.TokenAllowsMethod(auth.GetToken(r.Context()), r.Method) {
@@ -354,7 +383,7 @@ func gateProjectAccess(w http.ResponseWriter, r *http.Request, instStore storage
 	access := ProjectAccessFromContext(ctx)
 	if access == nil {
 		var err error
-		access, err = resolveProjectAccess(ctx, user, auth.GetToken(ctx), chi.URLParam(r, "projectId"), instStore, orgStore, containers)
+		access, err = resolveProjectAccess(ctx, user, auth.GetToken(ctx), chi.URLParam(r, projectIDParam), instStore, orgStore, containers)
 		if err != nil {
 			w.Header().Set("Retry-After", "5")
 			w.Header().Set("Content-Type", "application/json")

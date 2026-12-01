@@ -30,7 +30,7 @@ func RequireProjectDatabase(instances storage.InstanceStore) func(http.Handler) 
 				http.Error(w, `{"error":"service unavailable"}`, http.StatusServiceUnavailable)
 				return
 			}
-			projectID := chi.URLParam(r, "projectId")
+			projectID := chi.URLParam(r, projectIDParam)
 			if domain.IsContainerID(projectID) {
 				// RequireProjectAccess has already shown the caller this container.
 				w.Header().Set("Content-Type", "application/json")
