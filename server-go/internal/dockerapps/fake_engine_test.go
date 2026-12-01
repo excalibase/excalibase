@@ -323,21 +323,24 @@ func (f *fakeEngine) ContainerStart(_ context.Context, id string, _ container.St
 	return nil
 }
 
+// volumeSources are the named volumes a container mounts.
+func volumeSources(c *fakeContainer) []string {
+	var sources []string
+	for _, m := range c.host.Mounts {
+		if m.Type == mount.TypeVolume && m.Source != "" {
+			sources = append(sources, m.Source)
+		}
+	}
+	return sources
+}
+
 // countWriters notes how many running containers share each named volume c mounts.
 func (f *fakeEngine) countWriters(c *fakeContainer) {
-	for _, m := range c.host.Mounts {
-		if m.Type != mount.TypeVolume || m.Source == "" {
-			continue
-		}
+	for _, source := range volumeSources(c) {
 		running := 0
 		for _, other := range f.containers {
-			if other.state != "running" {
-				continue
-			}
-			for _, om := range other.host.Mounts {
-				if om.Type == mount.TypeVolume && om.Source == m.Source {
-					running++
-				}
+			if other.state == "running" && slices.Contains(volumeSources(other), source) {
+				running++
 			}
 		}
 		f.mostWriters = max(f.mostWriters, running)

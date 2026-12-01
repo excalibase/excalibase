@@ -242,8 +242,8 @@ func TestPrepareAppSwitch_TheSparePodCannotOutliveItsDeploymentOrTheDeadline(t *
 	if len(pod.OwnerReferences) != 1 || pod.OwnerReferences[0].Kind != "Deployment" || pod.OwnerReferences[0].Name != workload.Deployment.Name {
 		t.Errorf("the app's Deployment must own the spare: %+v", pod.OwnerReferences)
 	}
-	if pod.Labels["excalibase.io/app"] != workload.Deployment.Spec.Selector.MatchLabels["excalibase.io/app"] {
-		t.Errorf("the app's own label lets deleting or pausing the app find the spare: %v", pod.Labels)
+	if pod.Labels[prepareAppLabel] != workload.Deployment.Spec.Selector.MatchLabels[AppLabelApp] {
+		t.Errorf("a label of its own names the app the spare belongs to: %v", pod.Labels)
 	}
 }
 
@@ -258,5 +258,23 @@ func TestPrepareAppSwitch_ASpareThatFailedWithoutItsImageEndsTheWaitAtOnce(t *te
 	}
 	if time.Since(start) > 5*time.Second {
 		t.Errorf("took %s: a failed spare must not be waited on", time.Since(start))
+	}
+}
+
+func TestPrepareAppSwitch_TheSpareNeverCountsAsTheAppsPodsForRestartsOrCapacity(t *testing.T) {
+	workload := preparedDiskWorkload(t)
+	spare := sparePod(testNamespace, workload, "node-7", workload.Deployment)
+	spare.Status = corev1.PodStatus{Phase: corev1.PodRunning, ContainerStatuses: []corev1.ContainerStatus{{
+		Name: "web", RestartCount: 3,
+		LastTerminationState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 128, Reason: "StartError"}}}}}
+	client := &Client{clientset: fake.NewSimpleClientset(spare)}
+	appID := workload.Deployment.Spec.Selector.MatchLabels[AppLabelApp]
+	restarts, err := client.AppRestarts(context.Background(), testNamespace, appID)
+	if err != nil || restarts.Count != 0 || restarts.LastExitCode != nil {
+		t.Errorf("the spare's exit 128 is not the app's: %+v %v", restarts, err)
+	}
+	live, err := client.LiveAppPods(context.Background(), testNamespace, appID)
+	if err != nil || live != (AppPods{}) {
+		t.Errorf("the spare is not a pod the rollout replaces: %+v %v", live, err)
 	}
 }

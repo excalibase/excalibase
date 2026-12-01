@@ -24,6 +24,8 @@ import (
 
 const (
 	prepareLabel     = "excalibase.io/prepare-switch"
+	managedByLabel   = "app.kubernetes.io/managed-by"
+	prepareAppLabel  = "excalibase.io/app-prepare"
 	preparePodPrefix = "prepare-"
 	// prepareCleanup bounds the removal of the spare pod, which must not hang a deploy.
 	prepareCleanup = 30 * time.Second
@@ -97,9 +99,9 @@ func sparePod(namespace string, workload *AppWorkload, node string, owner *appsv
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: preparePodPrefix + deployID, Namespace: namespace,
-			// The app label, not the component, so deleting or pausing the app finds the spare but its Service does not.
-			Labels: map[string]string{"app.kubernetes.io/managed-by": appManagedByValue, prepareLabel: deployID,
-				"excalibase.io/app": workload.Deployment.Spec.Selector.MatchLabels["excalibase.io/app"]},
+			// Not the app's own label: restarts and capacity read pods by that one, and the spare is neither.
+			Labels: map[string]string{managedByLabel: appManagedByValue, prepareLabel: deployID,
+				prepareAppLabel: workload.Deployment.Spec.Selector.MatchLabels[AppLabelApp]},
 			// The Deployment owns it, so deleting the app takes it too, and a platform that died mid-wait leaves nothing for long.
 			OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "Deployment", Name: owner.Name, UID: owner.UID}},
 		},
