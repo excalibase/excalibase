@@ -29,17 +29,34 @@ func (s *PostgresStore) GetBarrier() ([]byte, []byte, error) {
 	return barrier, meta, nil
 }
 
-func (s *PostgresStore) PutBarrier(encryptedBarrier []byte, meta []byte) error {
-	_, err := s.db.Exec(
-		`INSERT INTO vault_barrier (id, encrypted_barrier, meta)
-		 VALUES (1, $1, $2)
-		 ON CONFLICT (id) DO UPDATE SET encrypted_barrier = EXCLUDED.encrypted_barrier, meta = EXCLUDED.meta`,
+func (s *PostgresStore) PutBarrierIfAbsent(encryptedBarrier, meta []byte) (bool, error) {
+	result, err := s.db.Exec(
+		`INSERT INTO vault_barrier (id, encrypted_barrier, meta) VALUES (1, $1, $2) ON CONFLICT (id) DO NOTHING`,
 		encryptedBarrier, meta,
 	)
 	if err != nil {
-		return fmt.Errorf("put barrier: %w", err)
+		return false, fmt.Errorf("put barrier if absent: %w", err)
 	}
-	return nil
+	return rowWritten(result, "put barrier if absent")
+}
+
+func (s *PostgresStore) ReplaceBarrier(old, encryptedBarrier, meta []byte) (bool, error) {
+	result, err := s.db.Exec(
+		`UPDATE vault_barrier SET encrypted_barrier = $2, meta = $3 WHERE id = 1 AND encrypted_barrier = $1`,
+		old, encryptedBarrier, meta,
+	)
+	if err != nil {
+		return false, fmt.Errorf("replace barrier: %w", err)
+	}
+	return rowWritten(result, "replace barrier")
+}
+
+func rowWritten(result sql.Result, what string) (bool, error) {
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", what, err)
+	}
+	return rows == 1, nil
 }
 
 func (s *PostgresStore) GetSecret(path string) ([]byte, error) {

@@ -127,7 +127,7 @@ spec:
             periodSeconds: 10
           readinessProbe:
             httpGet:
-              path: /healthz
+              path: /readyz
               port: {{ .Values.service.port }}
             initialDelaySeconds: 3
             periodSeconds: 5

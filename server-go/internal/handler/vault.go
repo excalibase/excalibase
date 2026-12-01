@@ -395,6 +395,10 @@ func (h *VaultHandler) initWrapped(w http.ResponseWriter, r *http.Request, share
 		return
 	}
 	result, err := h.v.InitWrapped(1, 1, kmsseal.ShareWrapper(r.Context(), h.kms, h.kmsKeyID))
+	if errors.Is(err, vault.ErrAlreadyInit) {
+		httpError(w, safeError(err), http.StatusBadRequest)
+		return
+	}
 	if err != nil {
 		log.Printf("ERROR: vault init under KMS: %v", err)
 		httpError(w, "vault init failed: the unseal key could not be encrypted with KMS", http.StatusBadGateway)
@@ -460,7 +464,11 @@ func (h *VaultHandler) Rekey(w http.ResponseWriter, r *http.Request) {
 	result, err := h.v.Rekey(body.Shares, body.Threshold)
 	if err != nil {
 		h.auditLifecycle(r, "vault.rekey", map[string]interface{}{"outcome": "refused"})
-		httpError(w, safeError(err), http.StatusBadRequest)
+		status := http.StatusBadRequest
+		if errors.Is(err, vault.ErrBarrierChanged) {
+			status = http.StatusConflict
+		}
+		httpError(w, safeError(err), status)
 		return
 	}
 	h.auditLifecycle(r, "vault.rekey", map[string]interface{}{
