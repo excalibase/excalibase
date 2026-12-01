@@ -1,0 +1,12 @@
+DROP TRIGGER IF EXISTS dbi_t3_container_delete ON database_instances;
+DROP TRIGGER IF EXISTS dbi_t2_container_update ON database_instances;
+DROP TRIGGER IF EXISTS dbi_t1_container_insert ON database_instances;
+DROP FUNCTION IF EXISTS dbi_t3_container_delete();
+DROP FUNCTION IF EXISTS dbi_t2_container_update();
+DROP FUNCTION IF EXISTS dbi_t1_container_insert();
+DROP FUNCTION IF EXISTS dbi_ensure_container(database_instances);
+DROP FUNCTION IF EXISTS container_sync_record(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT);
+DROP FUNCTION IF EXISTS container_status_of(TEXT);
+ALTER TABLE database_instances DROP COLUMN IF EXISTS container_id;
+DROP TABLE IF EXISTS container_sync_errors;
+DROP TABLE IF EXISTS projects;
