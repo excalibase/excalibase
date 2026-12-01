@@ -3,6 +3,7 @@ package middleware
 import (
 	"io"
 	"net/http"
+	"regexp"
 	"time"
 )
 
@@ -14,7 +15,7 @@ import (
 func BodyDeadline(limit time.Duration) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.Body == nil || r.Body == http.NoBody || isLongRoute(r.Method, r.URL.Path) {
+			if r.Body == nil || r.Body == http.NoBody || isLongRoute(r.Method, r.URL.Path) && !smallBodyOnLongRoute(r.URL.Path) {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -39,4 +40,12 @@ func (b *deadlineBody) Read(p []byte) (int, error) {
 		b.lift()
 	}
 	return n, err
+}
+
+// snapshotExportPath is a long route whose answer streams, but whose request body is a few
+// small choices: it keeps the body deadline, which lifts at the end of the body anyway.
+var snapshotExportPath = regexp.MustCompile(`^/api/provision/` + seg + `/snapshot/export$`)
+
+func smallBodyOnLongRoute(path string) bool {
+	return snapshotExportPath.MatchString(path)
 }

@@ -1,58 +1,27 @@
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { api } from '../api/client';
+import { API_BASE } from '../api/base';
 
-// A snapshot as the server lists it. A DocumentDB project's snapshot is a tar
-// holding the database dump and every collection in mongodump's layout.
-export interface SnapshotInfo {
-  id: string;
-  projectId: string;
-  size: number;
-  format: string;
-  schemaOnly: boolean;
-  dataOnly: boolean;
-  documents: boolean;
-  createdAt: string;
-}
-
-export interface SnapshotExportRequest {
+export interface SnapshotExportOptions {
   format?: 'custom' | 'plain';
   schemaOnly?: boolean;
   dataOnly?: boolean;
   tables?: string[];
+  excludeTables?: string[];
 }
 
-export const useSnapshots = (projectId: string) => {
-  return useQuery({
-    queryKey: ['snapshots', projectId],
-    queryFn: async () => {
-      const response = await api.get<SnapshotInfo[]>(`/provision/${projectId}/snapshot`);
-      return response.data;
-    },
-    enabled: !!projectId,
-  });
-};
+// A snapshot is streamed from the server as it is dumped and kept nowhere, so
+// there is no list to load: the page submits a form and the browser downloads
+// the response. A form post always sends Origin, which the server checks for a
+// cookie session; a plain link may arrive without a Referer.
+export function snapshotExportAction(projectId: string): string {
+  return `${API_BASE}/provision/${projectId}/snapshot/export`;
+}
 
-export const useExportSnapshot = (projectId: string) => {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (request: SnapshotExportRequest = {}) => {
-      const response = await api.post<SnapshotInfo>(`/provision/${projectId}/snapshot/export`, request);
-      return response.data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['snapshots', projectId] });
-    },
-  });
-};
-
-export const useDeleteSnapshot = (projectId: string) => {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (snapshotId: string) => {
-      await api.delete(`/provision/${projectId}/snapshot/${snapshotId}`);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['snapshots', projectId] });
-    },
-  });
-};
+export function snapshotExportFields(options: SnapshotExportOptions = {}): Array<[string, string]> {
+  const fields: Array<[string, string]> = [];
+  if (options.format) fields.push(['format', options.format]);
+  if (options.schemaOnly) fields.push(['schemaOnly', 'true']);
+  if (options.dataOnly) fields.push(['dataOnly', 'true']);
+  options.tables?.forEach((table) => fields.push(['tables', table]));
+  options.excludeTables?.forEach((table) => fields.push(['excludeTables', table]));
+  return fields;
+}

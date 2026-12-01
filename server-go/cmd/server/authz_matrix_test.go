@@ -148,7 +148,7 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 		requestMetricsHandler: handler.NewRequestMetricsHandler(service.NewRequestMetricsService(nil, emptyRequestMetrics{}, instances)),
 		queryStatsHandler:     handler.NewQueryStatsHandler(service.NewQueryStatsService(instances, provSvc, nil, features.NewStatic(features.All()...))),
 		auditHandler:          handler.NewAuditHandler(service.NewAuditService(instances, mock, provSvc)),
-		snapshotHandler:       handler.NewSnapshotHandler(service.NewSnapshotService(instances, mock, dir)),
+		snapshotHandler:       handler.NewSnapshotHandler(service.NewSnapshotService(instances, mock)),
 		migrationHandler:      handler.NewMigrationHandler(service.NewMigrationService(instances, nil, service.NewMigrationHistory(service.NewMemoryMigrationHistoryStore(), dir))),
 		alertHandler:          handler.NewAlertHandler(service.NewAlertingService(dir)),
 		setupHandler:          handler.NewSetupHandler(service.NewOperatorSetupService(mock)),

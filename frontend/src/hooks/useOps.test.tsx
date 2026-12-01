@@ -4,7 +4,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useCurrentMetrics, useMetricsHistory } from './useMetrics';
 import { useMigrations, useApplyMigration } from './useMigrations';
 import { usePerformanceSummary, useTopQueries, useWaitEvents, useEnablePerformanceInsights } from './usePerformance';
-import { useSnapshots, useExportSnapshot, useDeleteSnapshot } from './useSnapshots';
 import { useDeploymentMode, isSelfHosted, isCloud } from './useDeploymentMode';
 import { api } from '../api/client';
 
@@ -93,34 +92,6 @@ describe('usePerformance', () => {
     result.current.mutate();
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(api.post).toHaveBeenCalledWith('/provision/p1/performance/enable');
-  });
-});
-
-describe('useSnapshots', () => {
-  test('useSnapshots', async () => {
-    vi.mocked(api.get).mockResolvedValueOnce({ data: [] } as never);
-    const { Wrapper } = makeWrapper();
-    const { result } = renderHook(() => useSnapshots('p1'), { wrapper: Wrapper });
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(api.get).toHaveBeenCalledWith('/provision/p1/snapshot');
-  });
-
-  test('useExportSnapshot', async () => {
-    vi.mocked(api.post).mockResolvedValueOnce({ data: {} } as never);
-    const { Wrapper } = makeWrapper();
-    const { result } = renderHook(() => useExportSnapshot('p1'), { wrapper: Wrapper });
-    result.current.mutate({ format: 'custom' });
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(api.post).toHaveBeenCalled();
-  });
-
-  test('useDeleteSnapshot', async () => {
-    vi.mocked(api.delete).mockResolvedValueOnce({} as never);
-    const { Wrapper } = makeWrapper();
-    const { result } = renderHook(() => useDeleteSnapshot('p1'), { wrapper: Wrapper });
-    result.current.mutate('snap-1');
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(api.delete).toHaveBeenCalledWith('/provision/p1/snapshot/snap-1');
   });
 });
 

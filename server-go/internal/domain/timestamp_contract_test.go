@@ -81,7 +81,6 @@ func TestEveryTimeFieldInTheListedResponseTypesCarriesItsZone(t *testing.T) {
 		"ProvisioningResponse": &ProvisioningResponse{},
 		"DatabaseMetrics":      &DatabaseMetrics{},
 		"Alert":                &Alert{},
-		"SnapshotInfo":         &SnapshotInfo{},
 		"MigrationRecord":      &MigrationRecord{},
 		"Org":                  &Org{},
 		"OrgMember":            &OrgMember{},

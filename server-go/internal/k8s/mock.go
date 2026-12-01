@@ -6,6 +6,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
+	"io"
 	"maps"
 	"slices"
 	"strings"
@@ -734,6 +735,16 @@ func (m *MockClient) ExecInPodStdin(ctx context.Context, namespace, pod, contain
 		out += pgroles.RoleSQLDoneMarker + "\n"
 	}
 	return out, err
+}
+
+// StreamExecInPod answers like ExecInPod and writes the output to stdout.
+func (m *MockClient) StreamExecInPod(ctx context.Context, namespace, pod, container string, cmd []string, stdin io.Reader, stdout io.Writer) error {
+	out, err := m.exec(namespace, pod, cmd, "")
+	if err != nil {
+		return err
+	}
+	_, err = io.WriteString(stdout, out)
+	return err
 }
 
 func (m *MockClient) exec(namespace, pod string, cmd []string, stdin string) (string, error) {

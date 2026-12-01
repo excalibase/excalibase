@@ -100,6 +100,7 @@ func TestSecretRows(t *testing.T) {
 	for _, key := range []Key{
 		{Method: http.MethodGet, Pattern: "/api/provision/{projectId}/credentials"},
 		{Method: http.MethodGet, Pattern: vaultSecretsRoute},
+		{Method: http.MethodGet, Pattern: "/api/provision/{projectId}/snapshot/export"},
 	} {
 		if index[key].Discloses != Secret {
 			t.Errorf("%s returns a credential and must be declared Discloses: Secret", key)

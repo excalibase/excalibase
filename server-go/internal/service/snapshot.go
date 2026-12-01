@@ -2,12 +2,9 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
-	"os"
-	"path/filepath"
+	"io"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/docbrowser"
@@ -18,10 +15,12 @@ import (
 )
 
 type SnapshotService struct {
-	store       storage.InstanceStore
-	k8sClient   k8s.KubeClient
-	storagePath string
-	documents   DocumentDumper
+	store     storage.InstanceStore
+	k8sClient k8s.KubeClient
+	documents DocumentDumper
+	spool     snapshotSpool
+	slots     chan struct{} // nil: no cap
+	locker    ExportLocker  // one dump at a time per project, across replicas
 }
 
 // DocumentDumper writes a DocumentDB project's collections in mongodump's
@@ -34,8 +33,41 @@ type DocumentDumper interface {
 // can stream back, or asks for schema only and data only at once.
 var ErrInvalidSnapshotRequest = errors.New("invalid snapshot request")
 
-func NewSnapshotService(store storage.InstanceStore, client k8s.KubeClient, storagePath string) *SnapshotService {
-	return &SnapshotService{store: store, k8sClient: client, storagePath: storagePath}
+func NewSnapshotService(store storage.InstanceStore, client k8s.KubeClient) *SnapshotService {
+	return &SnapshotService{store: store, k8sClient: client, locker: &memoryExportLocker{}}
+}
+
+// ErrExportInProgress is a second export of a project that is already being
+// dumped. A dump reads the whole database, so one runs at a time per project.
+var ErrExportInProgress = errors.New("a snapshot of this project is already being exported; wait for it to finish")
+
+// SetExportLocker shares the one-dump-per-project rule across replicas. Without
+// it the rule holds within this process only.
+func (s *SnapshotService) SetExportLocker(locker ExportLocker) {
+	s.locker = locker
+}
+
+// PurgeSpool removes the staged files a crash left behind. Call it at startup,
+// before any export runs.
+func (s *SnapshotService) PurgeSpool() error {
+	return s.spool.purge()
+}
+
+// SetMaxConcurrentExports caps the dumps running at once, each of which holds a
+// platform lock connection; an export over the cap gets ErrTooManyExports.
+func (s *SnapshotService) SetMaxConcurrentExports(limit int) {
+	s.slots = make(chan struct{}, limit)
+}
+
+// SetSpool names the directory a DocumentDB export stages files in, and the
+// most bytes all exports may hold there at once (0 means no cap, for tests).
+func (s *SnapshotService) SetSpool(dir string, maxBytes int64) {
+	s.spool = snapshotSpool{dir: dir, maxBytes: maxBytes}
+}
+
+// SpoolDir is the directory exports stage files in; empty is the system temp directory.
+func (s *SnapshotService) SpoolDir() string {
+	return s.spool.dir
 }
 
 // SetDocumentDumper wires the document export. Without it a DocumentDB
@@ -50,13 +82,54 @@ func (s *SnapshotService) ExportsDocuments() bool {
 	return s.documents != nil
 }
 
+// snapshotNameFormat is project id, then timestamp.
+const (
+	snapshotNameFormat = "%s-%s"
+	snapshotTimeLayout = "20060102-150405"
+)
+
 // snapshotExtensions are the files a snapshot's dump can be, by format.
 var snapshotExtensions = map[string]string{"custom": ".dump", "plain": ".sql"}
 
-func (s *SnapshotService) ExportSnapshot(ctx context.Context, projectID string, req domain.SnapshotExportRequest) (*domain.SnapshotInfo, error) {
-	dir, err := s.snapshotDir(projectID)
+// SnapshotExport is one validated export, ready to stream to a caller. Nothing
+// of it is kept: the dump goes to the writer as it is produced.
+type SnapshotExport struct {
+	Filename  string
+	projectID string
+	locker    ExportLocker
+	slots     chan struct{}
+	stream    func(ctx context.Context, w io.Writer) error
+}
+
+// WriteTo streams the export into w. An error after bytes were written means
+// the stream is incomplete.
+func (e *SnapshotExport) WriteTo(ctx context.Context, w io.Writer) error {
+	if e.slots != nil {
+		select {
+		case e.slots <- struct{}{}:
+			defer func() { <-e.slots }()
+		default:
+			return ErrTooManyExports
+		}
+	}
+	release, ok, err := e.locker.TryLock(ctx, e.projectID)
 	if err != nil {
-		return nil, err
+		return err
+	}
+	if !ok {
+		return ErrExportInProgress
+	}
+	defer release()
+	return e.stream(ctx, w)
+}
+
+// PrepareSnapshot checks the request and the project, and returns the export
+// to stream. Every refusal happens here, before a byte is written.
+func (s *SnapshotService) PrepareSnapshot(ctx context.Context, projectID string, req domain.SnapshotExportRequest) (*SnapshotExport, error) {
+	// The id names the download, so it must be header-safe as well as a
+	// plain path component.
+	if _, err := security.SafePathComponent(projectID); err != nil || security.ValidateIdentifier(projectID) != nil {
+		return nil, fmt.Errorf("invalid project id")
 	}
 	inst, err := s.store.FindByProjectID(projectID)
 	if err != nil || inst == nil {
@@ -72,23 +145,24 @@ func (s *SnapshotService) ExportSnapshot(ctx context.Context, projectID string, 
 	if inst.DocumentDB && s.documents == nil {
 		return nil, fmt.Errorf("project %s is a DocumentDB project and this platform cannot export its documents", projectID)
 	}
-	dump, err := s.k8sClient.ExecInPod(ctx, inst.Namespace, projectID+"-postgres-1", "postgres", pgDumpCommand(inst.DatabaseName, format, req))
-	if err != nil {
-		return nil, fmt.Errorf("pg_dump: %w", err)
+	name := fmt.Sprintf(snapshotNameFormat, projectID, time.Now().UTC().Format(snapshotTimeLayout))
+	dumpName := inst.DatabaseName + snapshotExtensions[format]
+	command := pgDumpCommand(inst.DatabaseName, format, req)
+	if inst.DocumentDB {
+		return &SnapshotExport{Filename: name + bundleExtension, projectID: projectID, locker: s.locker, slots: s.slots, stream: func(ctx context.Context, w io.Writer) error {
+			return s.writeDocumentBundle(ctx, inst, command, dumpName, w)
+		}}, nil
 	}
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return nil, fmt.Errorf("mkdir snapshots: %w", err)
+	return &SnapshotExport{Filename: name + snapshotExtensions[format], projectID: projectID, locker: s.locker, slots: s.slots, stream: func(ctx context.Context, w io.Writer) error {
+		return s.streamDump(ctx, inst, command, w)
+	}}, nil
+}
+
+func (s *SnapshotService) streamDump(ctx context.Context, inst *domain.DatabaseInstance, command []string, w io.Writer) error {
+	if err := s.k8sClient.StreamExecInPod(ctx, inst.Namespace, inst.ProjectID+"-postgres-1", defaultPostgresSuperuser, command, nil, w); err != nil {
+		return fmt.Errorf("pg_dump: %w", err)
 	}
-	info := &domain.SnapshotInfo{
-		ID: fmt.Sprintf("%s-%s", projectID, time.Now().Format("20060102-150405")), ProjectID: projectID,
-		Format: format, CreatedAt: &domain.FlexTime{Time: time.Now()}, Documents: inst.DocumentDB,
-		SchemaOnly: req.SchemaOnly, DataOnly: req.DataOnly,
-	}
-	if err := s.writeSnapshot(ctx, inst, dir, info, []byte(dump)); err != nil {
-		return nil, err
-	}
-	s.saveMetadata(dir, info)
-	return info, nil
+	return nil
 }
 
 func snapshotFormat(req domain.SnapshotExportRequest) (string, error) {
@@ -124,135 +198,4 @@ func pgDumpCommand(database, format string, req domain.SnapshotExportRequest) []
 		cmd = append(cmd, "-T", t)
 	}
 	return cmd
-}
-
-// writeSnapshot writes the dump, or for a DocumentDB project the tar holding
-// the dump and the documents. A failure leaves no file behind.
-func (s *SnapshotService) writeSnapshot(ctx context.Context, inst *domain.DatabaseInstance, dir string, info *domain.SnapshotInfo, dump []byte) error {
-	dumpName := inst.DatabaseName + snapshotExtensions[info.Format]
-	ext := snapshotExtensions[info.Format]
-	if info.Documents {
-		ext = bundleExtension
-	}
-	info.FilePath = filepath.Join(dir, info.ID+ext)
-	var err error
-	if info.Documents {
-		info.Size, err = s.writeDocumentBundle(ctx, inst.ProjectID, info.FilePath, dumpName, dump)
-	} else {
-		info.Size, err = int64(len(dump)), os.WriteFile(info.FilePath, dump, 0644)
-	}
-	if err != nil {
-		if removeErr := os.Remove(info.FilePath); removeErr != nil && !os.IsNotExist(removeErr) {
-			log.Printf("WARN: remove partial snapshot %s: %v", info.FilePath, removeErr)
-		}
-		return fmt.Errorf("write snapshot %s: %w", info.ID, err)
-	}
-	return nil
-}
-
-func (s *SnapshotService) saveMetadata(dir string, info *domain.SnapshotInfo) {
-	metaData, err := json.MarshalIndent(info, "", "  ")
-	if err != nil {
-		log.Printf("WARN: marshal snapshot metadata %s: %v", info.ID, err)
-	} else if err := os.WriteFile(filepath.Join(dir, info.ID+".json"), metaData, 0644); err != nil {
-		log.Printf("WARN: write %s: %v", filepath.Join(dir, info.ID+".json"), err)
-	}
-}
-
-// ErrSnapshotNotFound is returned for a snapshot the project does not own as
-// well as for one that does not exist. The two are deliberately the same
-// answer: telling a caller that another project's snapshot id exists is
-// already a disclosure (EXC-397).
-var ErrSnapshotNotFound = errors.New("snapshot not found")
-
-// snapshotDir is where projectID's snapshots live. Keying storage by project
-// is the primary ownership boundary — an id from another project resolves
-// into a directory that does not contain it.
-func (s *SnapshotService) snapshotDir(projectID string) (string, error) {
-	component, err := security.SafePathComponent(projectID)
-	if err != nil {
-		return "", fmt.Errorf("invalid project id")
-	}
-	return filepath.Join(s.storagePath, "snapshots", component), nil
-}
-
-// findSnapshot resolves a snapshot within its owning project. The directory
-// already scopes the lookup; the ProjectID comparison is a second, explicit
-// check so a metadata file that ever lands in the wrong directory is still
-// refused rather than served.
-func (s *SnapshotService) findSnapshot(projectID, snapshotID string) (*domain.SnapshotInfo, string, error) {
-	dir, err := s.snapshotDir(projectID)
-	if err != nil {
-		return nil, "", err
-	}
-	id, err := security.SafePathComponent(snapshotID)
-	if err != nil {
-		return nil, "", ErrSnapshotNotFound
-	}
-	data, err := os.ReadFile(filepath.Join(dir, id+".json"))
-	if err != nil {
-		return nil, "", ErrSnapshotNotFound
-	}
-	var info domain.SnapshotInfo
-	if err := json.Unmarshal(data, &info); err != nil {
-		return nil, "", ErrSnapshotNotFound
-	}
-	if info.ProjectID != projectID {
-		return nil, "", ErrSnapshotNotFound
-	}
-	return &info, dir, nil
-}
-
-func (s *SnapshotService) ListSnapshots(projectID string) ([]domain.SnapshotInfo, error) {
-	dir, dirErr := s.snapshotDir(projectID)
-	if dirErr != nil {
-		return nil, dirErr
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return []domain.SnapshotInfo{}, nil
-	}
-
-	result := make([]domain.SnapshotInfo, 0)
-	for _, e := range entries {
-		if filepath.Ext(e.Name()) != ".json" {
-			continue
-		}
-		if _, err := security.SafePathComponent(e.Name()); err != nil {
-			continue
-		}
-		data, _ := os.ReadFile(filepath.Join(dir, filepath.Base(e.Name())))
-		var info domain.SnapshotInfo
-		if json.Unmarshal(data, &info) == nil && info.ProjectID == projectID {
-			result = append(result, info)
-		}
-	}
-	return result, nil
-}
-
-func (s *SnapshotService) DownloadSnapshot(projectID, snapshotID string) ([]byte, string, error) {
-	info, dir, err := s.findSnapshot(projectID, snapshotID)
-	if err != nil {
-		return nil, "", err
-	}
-	for _, ext := range []string{".dump", ".sql", bundleExtension} {
-		data, err := os.ReadFile(filepath.Join(dir, info.ID+ext))
-		if err == nil {
-			return data, info.ID + ext, nil
-		}
-	}
-	return nil, "", ErrSnapshotNotFound
-}
-
-func (s *SnapshotService) DeleteSnapshot(projectID, snapshotID string) error {
-	info, dir, err := s.findSnapshot(projectID, snapshotID)
-	if err != nil {
-		return err
-	}
-	for _, ext := range []string{".json", ".dump", ".sql", bundleExtension} {
-		if err := os.Remove(filepath.Join(dir, info.ID+ext)); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("delete snapshot: %w", err)
-		}
-	}
-	return nil
 }

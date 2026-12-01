@@ -1163,13 +1163,15 @@ type handlerDeps struct {
 	requestMetricsHandler *handler.RequestMetricsHandler
 	auditHandler          *handler.AuditHandler
 	snapshotHandler       *handler.SnapshotHandler
-	migrationHandler      *handler.MigrationHandler
-	alertHandler          *handler.AlertHandler
-	setupHandler          *handler.SetupHandler
-	pgHandler             *handler.ParameterGroupHandler
-	emailTokensHandler    *handler.EmailTokensHandler
-	internalEmail         *handler.InternalEmailHandler
-	storageHandler        *handler.StorageHandler
+	// trustedOrigins may use the session cookie on a GET that dumps a database.
+	trustedOrigins     []string
+	migrationHandler   *handler.MigrationHandler
+	alertHandler       *handler.AlertHandler
+	setupHandler       *handler.SetupHandler
+	pgHandler          *handler.ParameterGroupHandler
+	emailTokensHandler *handler.EmailTokensHandler
+	internalEmail      *handler.InternalEmailHandler
+	storageHandler     *handler.StorageHandler
 	// s3KeysHandler issues S3 access keys (EXC-630); nil without storage and a vault.
 	s3KeysHandler *handler.S3KeysHandler
 	// documentsHandler is Studio's DocumentDB document browser; nil without
@@ -1875,7 +1877,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	perfSvc := service.NewPerformanceService(store, k8sClient)
 	auditSvc := service.NewAuditService(store, k8sClient, provSvc)
 	// Snapshot exports stay Kubernetes-only: no engine for the connector.
-	snapshotSvc := buildSnapshotService(store, k8sClient, cfg.StoragePath, buildDocumentConnector(k8sClient, nil, vc, store))
+	snapshotSvc := buildSnapshotService(cfg, lifecycleLockOf(sqlStore), store, k8sClient, buildDocumentConnector(k8sClient, nil, vc, store))
 	migrationSvc := service.NewMigrationService(store, vc, a.migrationHistory)
 	alertSvc := service.NewAlertingService(cfg.StoragePath)
 	provSvc.SetSchemaAlerts(alertSvc)
@@ -2075,6 +2077,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		requestMetricsHandler: newRequestMetricsHandler(requestMetricsSvc),
 		auditHandler:          handler.NewAuditHandler(auditSvc),
 		snapshotHandler:       handler.NewSnapshotHandler(snapshotSvc),
+		trustedOrigins:        custommw.TrustedOrigins(cfg.StudioURL, cfg.CORSOrigins, cfg.AdminOrigin()),
 		migrationHandler:      handler.NewMigrationHandler(migrationSvc),
 		alertHandler:          newAlertHandler(alertSvc, store, sqlStore),
 		setupHandler:          handler.NewSetupHandler(setupSvc),
@@ -2439,7 +2442,12 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 				r.Use(admin)
 				r.Use(db)
 				r.Route("/backup", func(r chi.Router) { d.backupHandler.Routes(r) })
-				r.Route("/snapshot", func(r chi.Router) { d.snapshotHandler.Routes(r) })
+				r.Route("/snapshot", func(r chi.Router) {
+					// The GET export is a whole-database dump: it hands out the data, so a
+					// write-less token is refused, and a cookie GET needs a trusted Origin or Referer.
+					r.Use(auth.RequireWriteCapableForSecrets, custommw.RequireTrustedOriginForCookieGet(d.trustedOrigins))
+					d.snapshotHandler.Routes(r)
+				})
 			})
 		})
 	})
@@ -3431,9 +3439,19 @@ func buildDocumentConnector(k8sClient k8s.KubeClient, docker provisioner.DockerC
 
 // buildSnapshotService exports through the gateway connector when there is
 // one; without it a DocumentDB project's export is refused (EXC-531).
-func buildSnapshotService(store storage.InstanceStore, k8sClient k8s.KubeClient, storagePath string,
+// The one-dump-per-project rule lives in the platform database when there is one, so
+// every replica honours it; a crash's leftovers are cleared from the spool first.
+func buildSnapshotService(cfg config.AppConfig, lifecycleLock func(int64) storage.LeaderLock, store storage.InstanceStore, k8sClient k8s.KubeClient,
 	connector *docbrowser.GatewayConnector) *service.SnapshotService {
-	snapshots := service.NewSnapshotService(store, k8sClient, storagePath)
+	snapshots := service.NewSnapshotService(store, k8sClient)
+	snapshots.SetSpool(cfg.SnapshotSpoolPath, cfg.SnapshotSpoolMaxBytes)
+	if err := snapshots.PurgeSpool(); err != nil {
+		log.Printf("ERROR: %v", err)
+	}
+	if lifecycleLock != nil {
+		snapshots.SetExportLocker(service.NewLeaseExportLocker(lifecycleLock))
+		snapshots.SetMaxConcurrentExports(snapshotExportCap(cfg.PlatformDBMaxConns))
+	}
 	if connector != nil {
 		snapshots.SetDocumentDumper(connector)
 	}
@@ -3777,4 +3795,21 @@ func buildStorageService(cfg config.AppConfig, sqlStore storagesvc.BucketStore) 
 func wireDocumentDBInstalled(cfg config.AppConfig, provSvc *service.ProvisioningService, backups *handler.BackupHandler) {
 	provSvc.SetDocumentDBEnabled(cfg.DocumentDBEnabled)
 	backups.SetDocumentDBEnabled(cfg.DocumentDBEnabled)
+}
+
+// lifecycleLockOf is the store's lifecycle lock source (a pool of its own), nil for a store without one.
+func lifecycleLockOf(store any) func(int64) storage.LeaderLock {
+	if locks, ok := store.(interface {
+		LifecycleLock(int64) storage.LeaderLock
+	}); ok {
+		return locks.LifecycleLock
+	}
+	return nil
+}
+
+// snapshotExportCap is how many dumps run at once: a quarter of the platform pool size, at least
+// one. Each holds a lifecycle-pool connection (half the pool) for its whole run, so the rest of
+// that pool stays free for the other lifecycle operations.
+func snapshotExportCap(platformPool int) int {
+	return max(1, platformPool/4)
 }

@@ -70,9 +70,7 @@ var provisionRows = []Row{
 	{Methods: del, Pattern: "/api/provision/{projectId}/backup/schedule", Trust: trustNone, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Database: true},
 
 	{Methods: post, Pattern: "/api/provision/{projectId}/snapshot/export", Trust: trustNone, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Note: "a snapshot is a whole-database dump", Database: true},
-	{Methods: get, Pattern: "/api/provision/{projectId}/snapshot/", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Database: true, Discloses: NoSecret},
-	{Methods: get, Pattern: "/api/provision/{projectId}/snapshot/{snapshotId}/download", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Discloses: NoSecret, Note: "the snapshot is read as (projectId, snapshotId)", Database: true},
-	{Methods: del, Pattern: "/api/provision/{projectId}/snapshot/{snapshotId}", Trust: trustNone, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Database: true},
+	{Methods: get, Pattern: "/api/provision/{projectId}/snapshot/export", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Note: "a snapshot is a whole-database dump", Database: true, Discloses: Secret},
 }
 
 // projectRows cover the /api/projects/{projectId}/* data-plane subtrees.
