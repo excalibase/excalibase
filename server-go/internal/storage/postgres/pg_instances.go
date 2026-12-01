@@ -648,14 +648,12 @@ type projectOwnedTable struct {
 // is the last one of. While a sibling database remains, the members are the
 // container's and stay; a member row filed only under this project id goes with it.
 func deleteMembersOfLastDatabase(tx *sql.Tx, projectID string) error {
-	if _, err := tx.Exec(`DELETE FROM project_members WHERE project_id = $1 AND container_id IS NULL`, projectID); err != nil {
-		return fmt.Errorf("delete project_members rows: %w", err)
-	}
 	_, err := tx.Exec(`
 		DELETE FROM project_members m
-		WHERE m.container_id = (SELECT container_id FROM database_instances WHERE project_id = $1)
-		  AND NOT EXISTS (SELECT 1 FROM database_instances o
-		                  WHERE o.container_id = m.container_id AND o.project_id <> $1)`, projectID)
+		WHERE (m.project_id = $1 AND m.container_id IS NULL)
+		   OR (m.container_id = (SELECT container_id FROM database_instances WHERE project_id = $1)
+		       AND NOT EXISTS (SELECT 1 FROM database_instances o
+		                       WHERE o.container_id = m.container_id AND o.project_id <> $1))`, projectID)
 	if err != nil {
 		return fmt.Errorf("delete project_members rows: %w", err)
 	}
