@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { splitLayout, tabBarLayout, tableBoxOverflow, tablesLayout } from './phoneLayout';
+import { headerRowLayout, splitLayout, tabBarLayout, tableBoxOverflow, tablesLayout } from './phoneLayout';
 
 describe('tablesLayout', () => {
   test('flag off: the list stays beside the rows and nothing wraps', () => {
@@ -61,5 +61,16 @@ describe('splitLayout', () => {
     expect(layout.root).toContain('md:flex-row');
     expect(layout.side).toContain('w-full');
     expect(layout.side).toContain('md:w-64');
+  });
+});
+
+describe('headerRowLayout', () => {
+  test('flag off: one row that never wraps', () => {
+    expect(headerRowLayout(false)).toBe('flex items-center justify-between');
+  });
+
+  test('flag on: the row wraps with a gap', () => {
+    expect(headerRowLayout(true)).toContain('flex-wrap');
+    expect(headerRowLayout(true)).toContain('gap-3');
   });
 });

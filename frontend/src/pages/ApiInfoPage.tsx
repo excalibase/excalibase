@@ -1,5 +1,6 @@
 import { useRouteProjectId } from '../hooks/useRouteProjectId';
 import { ConnectSnippets } from '../components/ConnectSnippets';
+import { PageTitle } from '../components/ui/v2/PageTitle';
 
 /** The project's public API: the addresses a developer calls and a snippet that runs as copied. */
 export function ApiInfoPage() {
@@ -7,7 +8,7 @@ export function ApiInfoPage() {
   return (
     <div className="max-w-4xl space-y-4" data-testid="api-info-page">
       <div>
-        <h3 className="text-lg font-semibold text-text-primary">API</h3>
+        <PageTitle>API</PageTitle>
         <p className="text-sm text-text-secondary">GraphQL and REST are generated from your database schema.</p>
       </div>
       <div className="rounded-lg border border-border-primary bg-surface-card p-4">

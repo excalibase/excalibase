@@ -4,8 +4,12 @@ import { Plus, Trash2, Loader2, Shield, ShieldCheck } from 'lucide-react';
 import { usePolicies, useCreatePolicy, useDropPolicy, useTables, useUpdateTable } from '../hooks/useSchema';
 import { SidePanel } from '../components/ui/SidePanel';
 import { ConfirmModal } from '../components/ui/ConfirmModal';
+import { PageTitle } from '../components/ui/v2/PageTitle';
+import { useStudioV2 } from '../hooks/useDeploymentMode';
+import { headerRowLayout, tableBoxOverflow } from './phoneLayout';
 
 export function RlsPage() {
+  const { enabled: v2 } = useStudioV2();
   const { projectId } = useParams<{ projectId: string }>();
   const { data: policies = [], isLoading } = usePolicies(projectId || '');
   const { data: tables = [] } = useTables(projectId || '');
@@ -74,8 +78,8 @@ export function RlsPage() {
 
   return (
     <div data-testid="rls-page">
-      <div className="flex items-center justify-between mb-4">
-        <h3 className="text-lg font-semibold text-text-primary">Row-Level Security</h3>
+      <div className={`${headerRowLayout(v2)} mb-4`}>
+        <PageTitle>Row-Level Security</PageTitle>
         <button
           onClick={() => setShowCreate(true)}
           className="flex items-center gap-2 px-3 py-2 bg-purple-500 hover:bg-purple-600 text-white text-sm font-medium rounded-lg transition-colors"
@@ -115,7 +119,7 @@ export function RlsPage() {
             <h4 className="text-sm font-medium text-text-secondary mb-2 flex items-center gap-2">
               <Shield className="w-4 h-4 text-purple-400" /> {table}
             </h4>
-            <div className="rounded-lg border border-border-primary overflow-hidden">
+            <div className={`rounded-lg border border-border-primary ${tableBoxOverflow(v2)}`}>
               <table className="w-full text-sm">
                 <thead>
                   <tr className="bg-surface-card">

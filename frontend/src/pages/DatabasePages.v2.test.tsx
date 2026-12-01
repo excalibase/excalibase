@@ -10,6 +10,11 @@ import { TypesPage } from './TypesPage';
 import { TriggersPage } from './TriggersPage';
 import { IndexesPage } from './IndexesPage';
 import { FunctionsPage } from './FunctionsPage';
+import { RlsPage } from './RlsPage';
+import { RealtimePage } from './RealtimePage';
+import { ApiInfoPage } from './ApiInfoPage';
+import { EdgeFunctionsPage } from './EdgeFunctionsPage';
+import { ConnectAiToolPage } from './ConnectAiToolPage';
 
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 
@@ -35,6 +40,11 @@ const PAGES: [string, ComponentType, string, string][] = [
   ['Triggers', TriggersPage, 'Triggers', 'Triggers'],
   ['Indexes', IndexesPage, 'Indexes', 'Indexes'],
   ['Functions', FunctionsPage, 'Functions', 'Database Functions'],
+  ['RLS', RlsPage, 'Row-Level Security', 'Row-Level Security'],
+  ['Realtime', RealtimePage, 'Realtime', 'Realtime'],
+  ['API', ApiInfoPage, 'API', 'API'],
+  ['Edge functions', EdgeFunctionsPage, 'Edge Functions', 'Edge Functions'],
+  ['AI tool', ConnectAiToolPage, 'Connect your AI tool', 'Connect your AI tool'],
 ];
 
 describe.each(PAGES)('%s page title', (_name, Page, title, oldTitle) => {
