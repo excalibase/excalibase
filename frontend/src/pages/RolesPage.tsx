@@ -4,8 +4,12 @@ import { Plus, Trash2, Loader2, UserCheck, UserX } from 'lucide-react';
 import { useRoles, useCreateRole, useDropRole } from '../hooks/useSchema';
 import { SidePanel } from '../components/ui/SidePanel';
 import { ConfirmModal } from '../components/ui/ConfirmModal';
+import { PageTitleRow } from '../components/ui/v2/PageTitleRow';
+import { useStudioV2 } from '../hooks/useDeploymentMode';
+import { tableBoxOverflow } from './phoneLayout';
 
 export function RolesPage() {
+  const { enabled: v2 } = useStudioV2();
   const { projectId } = useParams<{ projectId: string }>();
   const { data: roles = [], isLoading } = useRoles(projectId || '');
   const createRole = useCreateRole(projectId || '');
@@ -47,8 +51,7 @@ export function RolesPage() {
 
   return (
     <div data-testid="roles-page">
-      <div className="flex items-center justify-between mb-4">
-        <h3 className="text-lg font-semibold text-text-primary">Database Roles</h3>
+      <PageTitleRow oldTitle="Database Roles" title="Roles" description="The logins of this database and what they may do.">
         <button
           onClick={() => setShowCreate(true)}
           className="flex items-center gap-2 px-3 py-2 bg-purple-500 hover:bg-purple-600 text-white text-sm font-medium rounded-lg transition-colors"
@@ -56,9 +59,9 @@ export function RolesPage() {
         >
           <Plus className="w-4 h-4" /> Create Role
         </button>
-      </div>
+      </PageTitleRow>
 
-      <div className="rounded-lg border border-border-primary overflow-hidden">
+      <div className={`rounded-lg border border-border-primary ${tableBoxOverflow(v2)}`}>
         <table className="w-full text-sm">
           <thead>
             <tr className="bg-surface-card">

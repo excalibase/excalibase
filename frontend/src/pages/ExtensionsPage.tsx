@@ -3,6 +3,7 @@ import { useParams } from 'react-router-dom';
 import { Loader2, Search, Package, Check, X } from 'lucide-react';
 import { useExtensions, useCreateExtension, useDropExtension } from '../hooks/useSchema';
 import { ConfirmModal } from '../components/ui/ConfirmModal';
+import { PageTitleRow } from '../components/ui/v2/PageTitleRow';
 
 export function ExtensionsPage() {
   const { projectId } = useParams<{ projectId: string }>();
@@ -43,8 +44,7 @@ export function ExtensionsPage() {
 
   return (
     <div data-testid="extensions-page">
-      <div className="flex items-center justify-between mb-4">
-        <h3 className="text-lg font-semibold text-text-primary">Extensions</h3>
+      <PageTitleRow oldTitle="Extensions" title="Extensions" description="Postgres extensions installed in this database and the ones available.">
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-tertiary" />
           <input
@@ -56,7 +56,7 @@ export function ExtensionsPage() {
             data-testid="ext-search"
           />
         </div>
-      </div>
+      </PageTitleRow>
 
       {/* Installed */}
       {installed.length > 0 && (

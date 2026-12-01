@@ -41,3 +41,6 @@ export function tabBarLayout(v2: boolean): TabBarLayout {
   if (!v2) return { wrapper: undefined, bar: 'flex border-b border-border-primary px-4', tab: '-mb-px' };
   return { wrapper: 'border-b border-border-primary', bar: 'flex overflow-x-auto overflow-y-hidden px-4 -mb-px', tab: 'flex-shrink-0' };
 }
+
+// A wide table in a bordered box: it scrolls inside the box on a phone instead of being cut off.
+export const tableBoxOverflow = (v2: boolean): string => (v2 ? 'overflow-x-auto' : 'overflow-hidden');

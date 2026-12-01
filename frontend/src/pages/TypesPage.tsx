@@ -1,8 +1,12 @@
 import { useParams } from 'react-router-dom';
 import { Loader2, Hash } from 'lucide-react';
+import { PageTitleRow } from '../components/ui/v2/PageTitleRow';
+import { useStudioV2 } from '../hooks/useDeploymentMode';
+import { tableBoxOverflow } from './phoneLayout';
 import { usePgTypes } from '../hooks/useSchema';
 
 export function TypesPage() {
+  const { enabled: v2 } = useStudioV2();
   const { projectId } = useParams<{ projectId: string }>();
   const { data: types = [], isLoading } = usePgTypes(projectId || '');
 
@@ -12,16 +16,14 @@ export function TypesPage() {
 
   return (
     <div data-testid="types-page">
-      <div className="flex items-center justify-between mb-4">
-        <h3 className="text-lg font-semibold text-text-primary">User-Defined Types</h3>
-      </div>
+      <PageTitleRow oldTitle="User-Defined Types" title="Types" description="Enums and other types defined in this database." />
 
       {types.length === 0 ? (
         <div className="rounded-lg border border-border-primary bg-surface-card p-12 text-center text-text-tertiary text-sm">
           No user-defined types found
         </div>
       ) : (
-        <div className="rounded-lg border border-border-primary bg-surface-card overflow-hidden">
+        <div className={`rounded-lg border border-border-primary bg-surface-card ${tableBoxOverflow(v2)}`}>
           <table className="w-full text-sm">
             <thead>
               <tr className="bg-surface-card">
