@@ -83,6 +83,8 @@ type AppConnection struct {
 	AppID string `json:"appId"`
 	GitSource
 	Settings AppSettings `json:"settings"`
+	// Previews are which pull requests get a preview and the Admin's opt-ins (EXC-660); forks never do for an app.
+	Previews PreviewSettings `json:"previews"`
 }
 
 // WithoutBuildArgValues is a copy that names the build arguments without their values, for readers below the developer rung.

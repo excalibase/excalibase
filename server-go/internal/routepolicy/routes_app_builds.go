@@ -13,4 +13,8 @@ var appBuildRows = []Row{
 	{Methods: get, Pattern: appBuildPath + "builds", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleViewer, Discloses: NoSecret, Note: "below developer, build arguments are named without their values"},
 	{Methods: post, Pattern: appBuildPath + "builds", Trust: trustResolves, TrustWhy: "builds an image that is then rolled out as a deploy", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Note: "counts toward the plan's app builds per hour"},
 	{Methods: get, Pattern: appBuildPath + "builds/{buildId}", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Discloses: NoSecret, Note: "the build log, developers only; build-visible secret values are redacted"},
+	// Previews (EXC-660): 404 while the apppreviews feature is off. A preview starts a container only when a pull request opens, through the trust-gated deploy.
+	{Methods: get, Pattern: appBuildPath + "previews", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleViewer, Discloses: NoSecret, Note: "the preview mode and opt-ins of the app's repository"},
+	{Methods: put, Pattern: appBuildPath + "previews/mode", Trust: trustExempt, TrustWhy: whyGitSourceOnly, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Note: "stores a setting; nothing runs until a pull request opens"},
+	{Methods: put, Pattern: appBuildPath + "previews/access", Trust: trustExempt, TrustWhy: whyGitSourceOnly, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Note: "build-visible secrets, API access and public links widen what a preview reaches; audited; forks are refused for apps"},
 }
