@@ -18,7 +18,7 @@ func TestPlanBudgetDefaultsAreTheDecidedNumbers(t *testing.T) {
 	if got.Free != (PlanNumbers{CPUMilli: 2000, MemoryMiB: 4096, DiskGiB: 20, MaxProjects: 1, MaxServices: 6, AllowanceCPUMilli: 1000, AllowanceMemoryMiB: 1024, AllowanceDiskGiB: 10}) {
 		t.Errorf("free %+v: 2 vCPU, 4 GiB, 20 GiB, one project (the owner's), six services, a free allowance of 1 vCPU, 1 GiB, 10 GiB", got.Free)
 	}
-	if got.Standard != (PlanNumbers{CPUMilli: 4000, MemoryMiB: 8192, DiskGiB: 30, MaxProjects: 20, MaxServices: 50}) {
+	if got.Standard != (PlanNumbers{CPUMilli: 4000, MemoryMiB: 8192, DiskGiB: 30, MaxProjects: 5, MaxServices: 50}) {
 		t.Errorf("standard %+v", got.Standard)
 	}
 	if err := Load().Validate(); err != nil {
