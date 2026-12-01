@@ -33,9 +33,7 @@ func RequireProjectDatabase(instances storage.InstanceStore) func(http.Handler) 
 			projectID := chi.URLParam(r, projectIDParam)
 			if domain.IsContainerID(projectID) {
 				// RequireProjectAccess has already shown the caller this container.
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusConflict)
-				_, _ = w.Write([]byte(errBodyNeedsDatabase))
+				writeConflict(w, []byte(errBodyNeedsDatabase))
 				return
 			}
 			inst, err := instances.FindByProjectID(projectID)
@@ -49,9 +47,7 @@ func RequireProjectDatabase(instances storage.InstanceStore) func(http.Handler) 
 				return
 			}
 			if inst.NoDatabase {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusConflict)
-				_, _ = w.Write([]byte(errBodyNoDatabase))
+				writeConflict(w, []byte(errBodyNoDatabase))
 				return
 			}
 			// A MySQL project reaches only the database routes the route
@@ -82,6 +78,10 @@ func refuseForMySQL(w http.ResponseWriter, reason string) {
 		message += ": " + reason
 	}
 	body, _ := json.Marshal(map[string]string{"error": message})
+	writeConflict(w, body)
+}
+
+func writeConflict(w http.ResponseWriter, body []byte) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusConflict)
 	_, _ = w.Write(body)

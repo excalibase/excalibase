@@ -19,7 +19,7 @@ func (failingContainers) FindProject(context.Context, string) (*domain.Project, 
 	return nil, errors.New("db down")
 }
 
-func containerGuard(t *testing.T, suspendedOrgs map[string]bool, suspendedUsers map[string]bool, containers storage.ProjectReader) *orgguard.Guard {
+func containerGuard(t *testing.T, suspendedOrgs, suspendedUsers map[string]bool, containers storage.ProjectReader) *orgguard.Guard {
 	t.Helper()
 	return orgguard.New(fakestore.NewInstances(), func(context.Context) (map[string]bool, error) { return suspendedOrgs, nil }).
 		WithSuspendedUsers(func(context.Context) (map[string]bool, error) { return suspendedUsers, nil }).
