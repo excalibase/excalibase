@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { PageTitle } from '../components/ui/v2/PageTitle';
 import { Navigate } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import { useAuthStore } from '../stores/auth-store';
@@ -87,7 +88,7 @@ export function HostMonitoringPage() {
     <div className="max-w-7xl mx-auto space-y-6">
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div>
-          <h2 className="text-lg font-semibold text-text-primary">Host</h2>
+          <PageTitle>Host</PageTitle>
           <p className="text-sm text-text-secondary">
             CPU, memory, disk, network and containers of this host, sampled every minute.
           </p>

@@ -1,5 +1,6 @@
 import { Container, Loader2 } from 'lucide-react';
-import { useAppHostingEnabled } from '../../hooks/useDeploymentMode';
+import { PageTitle } from '../ui/v2/PageTitle';
+import { useAppHostingEnabled, useStudioV2 } from '../../hooks/useDeploymentMode';
 import { cn } from '../../utils/cn';
 import type { Tone } from './appCopy';
 
@@ -47,14 +48,15 @@ interface PageHeaderProps {
 }
 
 export function ContainersHeader({ title, subtitle, actions }: PageHeaderProps) {
+  const { enabled: v2 } = useStudioV2();
   return (
-    <div className="flex items-center justify-between gap-4 mb-6">
+    <div className={`${v2 ? 'flex flex-wrap' : 'flex'} items-center justify-between gap-4 mb-6`}>
       <div className="flex items-center gap-3 min-w-0">
         <div className="w-10 h-10 rounded-lg bg-purple-500/10 border border-purple-500/30 flex items-center justify-center flex-shrink-0">
           <Container className="w-5 h-5 text-purple-400" />
         </div>
         <div className="min-w-0">
-          <h3 className="text-lg font-semibold text-text-primary truncate">{title}</h3>
+          <PageTitle className="truncate">{title}</PageTitle>
           <p className="text-sm text-text-secondary">{subtitle}</p>
         </div>
       </div>
