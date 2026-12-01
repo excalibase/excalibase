@@ -311,6 +311,28 @@ func TestMCPToolsAreJudgedPerCaller(t *testing.T) {
 	})
 }
 
+// EXC-824: a caller who may not delete is refused on the first call, so no
+// confirmation token is ever minted for them.
+func TestAViewerIsHandedNoConfirmationToken(t *testing.T) {
+	h := newRegressionHarness(t)
+	owner := h.mcpPAT("mcp-owner", policyOwnerID, domain.AccessToken{})
+	viewer := h.mcpPAT("mcp-viewer", policyViewerID, domain.AccessToken{})
+	var guarded []mcpTool
+	for _, tool := range toolsAimedAtAProject(h.mcpTools(t, owner)) {
+		if failed, text := h.mcpCall(t, owner, tool); !failed && strings.Contains(text, "confirmationToken") {
+			guarded = append(guarded, tool)
+		}
+	}
+	if len(guarded) == 0 {
+		t.Fatal("no tool asked the owner to confirm: the control is gone")
+	}
+	for _, tool := range guarded {
+		if _, text := h.mcpCall(t, viewer, tool); strings.Contains(text, "confirmationToken") {
+			t.Errorf("a viewer was handed a confirmation token by %s: %.120q", tool.Name, text)
+		}
+	}
+}
+
 func TestTheBackendMissingListIsStillNeeded(t *testing.T) {
 	h := newRegressionHarness(t)
 	owner := h.mcpPAT("mcp-owner", policyOwnerID, domain.AccessToken{})
