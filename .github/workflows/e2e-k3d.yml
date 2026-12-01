@@ -217,6 +217,9 @@ jobs:
       - name: Chart lets provisioning read the sandbox RuntimeClass
         run: sh charts/provisioning/tests/runtimeclass-rbac.sh
 
+      - name: Chart tells provisioning how many replicas share the database
+        run: sh charts/provisioning/tests/replica-count.sh
+
       - name: Chart keeps provisioning cluster access to namespaces and capacity
         run: sh charts/provisioning/tests/scoped-rbac.sh
 
