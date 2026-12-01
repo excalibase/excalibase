@@ -55,7 +55,10 @@ func TestPublishStoresALinkAndRollsBackOnFailure(t *testing.T) {
 func TestPublishSurfacesEachStepFailure(t *testing.T) {
 	steps := []func(sqlmock.Sqlmock){
 		func(m sqlmock.Sqlmock) { m.ExpectBegin().WillReturnError(errDatabaseDown) },
-		func(m sqlmock.Sqlmock) { m.ExpectBegin(); m.ExpectExec(`pg_advisory_xact_lock`).WillReturnError(errDatabaseDown) },
+		func(m sqlmock.Sqlmock) {
+			m.ExpectBegin()
+			m.ExpectExec(`pg_advisory_xact_lock`).WillReturnError(errDatabaseDown)
+		},
 		func(m sqlmock.Sqlmock) {
 			m.ExpectBegin()
 			m.ExpectExec(`pg_advisory_xact_lock`).WillReturnResult(sqlmock.NewResult(0, 0))
