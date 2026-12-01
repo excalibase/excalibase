@@ -108,6 +108,9 @@ func mcpArguments(tool mcpTool) map[string]any {
 			args[name] = "x"
 		}
 	}
+	for name, value := range mcpValidArguments[tool.Name] {
+		args[name] = value
+	}
 	return args
 }
 
@@ -145,27 +148,124 @@ func toolsAimedAtAProject(tools []mcpTool) []mcpTool {
 	return aimed
 }
 
-// succeeded counts the tools a caller got an answer from, so a refusal test
-// is never satisfied by tools that fail for every caller.
-func (h *regressionHarness) succeeded(t *testing.T, token string, tools []mcpTool) map[string]bool {
-	t.Helper()
-	ok := map[string]bool{}
-	for _, tool := range tools {
-		if failed, _ := h.mcpCall(t, token, tool); !failed {
-			ok[tool.Name] = true
-		}
-	}
-	return ok
+// mcpVerdict is what a tool call came to, judged by the words of the gate.
+type mcpVerdict int
+
+const (
+	// verdictAnswered: the tool ran and returned a result.
+	verdictAnswered mcpVerdict = iota
+	// verdictRefused: a gate stopped the caller before the tool did anything.
+	verdictRefused
+	// verdictFailed: the tool got past the gates and failed for its own reasons
+	// (an input it rejects, a backend this test install does not run).
+	verdictFailed
+)
+
+// gateRefusals are the words the project gates and the MCP caller binding use
+// to stop a caller. A tool failing for any other reason is not a refusal: a
+// refusal test satisfied by "the sites backend is missing" proves nothing.
+var gateRefusals = []string{
+	"project not found (HTTP 404)",
+	"insufficient project role",
+	"(HTTP 403)",
+	"(HTTP 401)",
+	"this connection is limited to project",
+	"could not check your rights on this project",
 }
 
-// expectEveryToolRefused asserts each project tool fails for the caller.
-func (h *regressionHarness) expectEveryToolRefused(t *testing.T, who, token string, tools []mcpTool) {
-	t.Helper()
-	for _, tool := range tools {
-		if failed, text := h.mcpCall(t, token, tool); !failed {
-			t.Errorf("%s: tool %s on project A answered %.120q", who, tool.Name, text)
+// hiddenAsMissing are the answers an app or site tool gives for an object it
+// will not show: to a caller outside the project they are the gate's 404.
+var hiddenAsMissing = []string{
+	"not found: the app or build does not exist",
+	"not found: the site or build does not exist",
+}
+
+func verdictOf(failed bool, text string) mcpVerdict {
+	if !failed {
+		return verdictAnswered
+	}
+	for _, words := range gateRefusals {
+		if strings.Contains(text, words) {
+			return verdictRefused
 		}
 	}
+	return verdictFailed
+}
+
+func (h *regressionHarness) verdicts(t *testing.T, token string, tools []mcpTool) map[string]mcpVerdict {
+	t.Helper()
+	got := map[string]mcpVerdict{}
+	for _, tool := range tools {
+		failed, text := h.mcpCall(t, token, tool)
+		got[tool.Name] = verdictOf(failed, text)
+		if got[tool.Name] == verdictFailed && mentionsAny(text, hiddenAsMissing) {
+			got[tool.Name] = verdictRefused
+		}
+	}
+	return got
+}
+
+func mentionsAny(text string, phrases []string) bool {
+	for _, phrase := range phrases {
+		if strings.Contains(text, phrase) {
+			return true
+		}
+	}
+	return false
+}
+
+// mcpBackendMissing are the tools whose route cannot be driven to its gate for
+// a caller who may read but not write, because the call first reads something
+// this test install has no backend for (apps, sites, the SDK key store, the
+// data plane address). The routes they call are walked, per principal, by the
+// route suite; a tool leaving this list, or joining it, fails the test.
+var mcpBackendMissing = map[string]string{
+	"connect_app_repo":       "git builds are not offered on single-host installs",
+	"connect_site_repo":      "no site build backend",
+	"revoke_publishable_key": "lists the SDK keys first, and the key store is not wired",
+	"set_app_secret":         "looks the app up first, and the app store is offline",
+	"test_api_request":       "no data plane address is configured",
+	"test_auth_flow":         "no data plane address is configured",
+	"update_app":             "looks the app up first, and the app store is offline",
+}
+
+// mcpUnavailableEverywhere answer every caller the same way, before any project
+// is looked at, because the test install has no data plane address.
+var mcpUnavailableEverywhere = map[string]bool{"test_api_request": true, "test_auth_flow": true}
+
+// mcpOwnerAnswers are tools the harness can run to a real result for the
+// project's owner: the control that the walk is not vacuous.
+var mcpOwnerAnswers = []string{
+	"delete_function", "get_metrics", "get_request_metrics", "list_alerts",
+	"list_functions", "list_migrations", "list_s3_keys",
+}
+
+func requireVerdict(t *testing.T, who string, got map[string]mcpVerdict, tool string, want mcpVerdict, text string) {
+	t.Helper()
+	if got[tool] != want {
+		t.Errorf("%s: %s came to %d, want %d (%s)", who, tool, got[tool], want, text)
+	}
+}
+
+// expectRefused asserts the caller is stopped by a gate on every listed tool.
+func expectRefused(t *testing.T, who string, got map[string]mcpVerdict, tools []mcpTool) {
+	t.Helper()
+	for _, tool := range tools {
+		if mcpUnavailableEverywhere[tool.Name] {
+			continue
+		}
+		requireVerdict(t, who, got, tool.Name, verdictRefused, "not stopped by a gate")
+	}
+}
+
+func writeTools(tools []mcpTool) []mcpTool {
+	var writes []mcpTool
+	for _, tool := range tools {
+		if !tool.Annotations.ReadOnlyHint {
+			writes = append(writes, tool)
+		}
+	}
+	return writes
 }
 
 func TestMCPToolsAreJudgedPerCaller(t *testing.T) {
@@ -175,28 +275,53 @@ func TestMCPToolsAreJudgedPerCaller(t *testing.T) {
 	if len(tools) < 50 {
 		t.Fatalf("only %d project tools are offered; the catalogue shrank", len(tools))
 	}
-	reached := h.succeeded(t, owner, tools)
-	if len(reached) < 5 || !reached["delete_function"] {
-		t.Fatalf("the project's owner got an answer from only %d tools: the walk proves nothing", len(reached))
-	}
 
-	t.Run("a member of another org", func(t *testing.T) {
-		h.expectEveryToolRefused(t, "other org", h.mcpPAT("mcp-other", policyOtherOrgID, domain.AccessToken{}), tools)
-	})
-	t.Run("a token bound to another project", func(t *testing.T) {
-		bound := h.mcpPAT("mcp-bound", policyOwnerID, domain.AccessToken{ProjectID: matrixProjectB})
-		h.expectEveryToolRefused(t, "bound to B", bound, tools)
-	})
-	t.Run("a viewer cannot change anything", func(t *testing.T) {
-		viewer := h.mcpPAT("mcp-viewer", policyViewerID, domain.AccessToken{})
-		var writes []mcpTool
+	ownerVerdicts := h.verdicts(t, owner, tools)
+	t.Run("the owner gets past every gate and is answered where the install can run the tool", func(t *testing.T) {
 		for _, tool := range tools {
-			if !tool.Annotations.ReadOnlyHint {
-				writes = append(writes, tool)
+			if ownerVerdicts[tool.Name] == verdictRefused {
+				t.Errorf("the project's owner is refused %s", tool.Name)
 			}
 		}
-		h.expectEveryToolRefused(t, "viewer", viewer, writes)
+		for _, name := range mcpOwnerAnswers {
+			requireVerdict(t, "owner", ownerVerdicts, name, verdictAnswered, "the control tool did not answer")
+		}
 	})
+
+	t.Run("a member of another org is refused every tool", func(t *testing.T) {
+		other := h.mcpPAT("mcp-other", policyOtherOrgID, domain.AccessToken{})
+		expectRefused(t, "other org", h.verdicts(t, other, tools), tools)
+	})
+	t.Run("a token bound to another project is refused every tool", func(t *testing.T) {
+		bound := h.mcpPAT("mcp-bound", policyOwnerID, domain.AccessToken{ProjectID: matrixProjectB})
+		expectRefused(t, "bound to B", h.verdicts(t, bound, tools), tools)
+	})
+	t.Run("a viewer is refused every write and let through the reads that members may make", func(t *testing.T) {
+		viewer := h.mcpPAT("mcp-viewer", policyViewerID, domain.AccessToken{})
+		got := h.verdicts(t, viewer, tools)
+		for _, tool := range writeTools(tools) {
+			if _, missing := mcpBackendMissing[tool.Name]; missing {
+				continue
+			}
+			requireVerdict(t, "viewer", got, tool.Name, verdictRefused, "a write not stopped by a gate")
+		}
+		for _, name := range []string{"list_functions", "get_metrics", "get_request_metrics", "list_alerts", "list_s3_keys"} {
+			requireVerdict(t, "viewer", got, name, verdictAnswered, "a read a member may make")
+		}
+	})
+}
+
+func TestTheBackendMissingListIsStillNeeded(t *testing.T) {
+	h := newRegressionHarness(t)
+	owner := h.mcpPAT("mcp-owner", policyOwnerID, domain.AccessToken{})
+	tools := toolsAimedAtAProject(h.mcpTools(t, owner))
+	viewer := h.mcpPAT("mcp-viewer", policyViewerID, domain.AccessToken{})
+	got := h.verdicts(t, viewer, writeTools(tools))
+	for name := range mcpBackendMissing {
+		if got[name] == verdictRefused {
+			t.Errorf("%s is refused for a viewer now: take it off mcpBackendMissing", name)
+		}
+	}
 }
 
 func TestAReadOnlyTokenIsOfferedNoWriteTool(t *testing.T) {
