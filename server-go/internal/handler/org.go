@@ -23,6 +23,7 @@ const (
 	errOrgNotFound       = "org not found"
 	errInsufficientPerms = "insufficient permissions"
 	errAddMemberFailed   = "failed to add member"
+	errMemberProjectGone = "project not found"
 )
 
 type OrgHandler struct {
@@ -588,7 +589,7 @@ func writeProjectMemberAddError(w http.ResponseWriter, err error) {
 	case errors.Is(err, storage.ErrUserNotFound):
 		httpError(w, errNotOrgMember, http.StatusNotFound)
 	case errors.Is(err, storage.ErrProjectNotFound):
-		httpError(w, "project not found", http.StatusNotFound)
+		httpError(w, errMemberProjectGone, http.StatusNotFound)
 	default:
 		log.Printf("add project member: %v", err)
 		httpError(w, errAddMemberFailed, http.StatusInternalServerError)
