@@ -11,7 +11,7 @@ import { ConnectionStrings } from '../components/ConnectionStrings';
 import { ConnectSnippets } from '../components/ConnectSnippets';
 import { MinorUpgradeCard } from '../components/MinorUpgradeCard';
 import { MajorUpgradeCard } from '../components/MajorUpgradeCard';
-import { useFeatures } from '../hooks/useDeploymentMode';
+import { useFeatures, useStudioV2 } from '../hooks/useDeploymentMode';
 import { ClusterSettingsCard } from '../components/ClusterSettingsCard';
 import { PublicPortCard } from '../components/PublicPortCard';
 import { ReadAddressCard } from '../components/ReadAddressCard';
@@ -24,6 +24,7 @@ import { serverErrorMessage } from '../utils/serverError';
 import { engineLabel, isMySQLProject } from '../utils/engine';
 import { describeBackupSchedule } from '../utils/backupSchedule';
 import { projectOperationMessage } from '../hooks/projectFollow';
+import { PageHeader } from '../components/ui/v2/PageParts';
 import { formatInstant } from '../utils/instant';
 
 interface RollbackResult {
@@ -47,6 +48,7 @@ function projectInfo(project: DatabaseInstance) {
 }
 
 export function SettingsPage() {
+  const { enabled: v2 } = useStudioV2();
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
   const [showDelete, setShowDelete] = useState(false);
@@ -91,7 +93,9 @@ export function SettingsPage() {
 
   return (
     <div data-testid="settings-page">
-      <h3 className="text-lg font-semibold text-text-primary mb-4">Project Settings</h3>
+      {v2
+        ? <div className="mb-6"><PageHeader title="Settings" description="Connection, backups, upgrades and deleting this project." /></div>
+        : <h3 className="text-lg font-semibold text-text-primary mb-4">Project Settings</h3>}
 
       {project.status === 'FAILED' && <ProvisionFailedBanner project={project} />}
 
@@ -158,7 +162,7 @@ export function SettingsPage() {
       {!noDatabase && (<>
       <div className="rounded-lg border border-border-primary bg-surface-card p-4 mb-8" data-testid="backup-config-card">
         <h4 className="text-sm font-medium text-text-primary mb-2">Backup Configuration</h4>
-        <div className="grid grid-cols-3 gap-4 text-sm">
+        <div className={v2 ? 'grid grid-cols-1 gap-4 text-sm sm:grid-cols-3' : 'grid grid-cols-3 gap-4 text-sm'}>
           <div>
             <span className="text-text-tertiary block text-xs">Enabled</span>
             <span className="text-text-primary">{project.backupEnabled ? 'Yes' : 'No'}</span>

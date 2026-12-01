@@ -272,6 +272,7 @@ describe('SettingsPage — allowed origins', () => {
   test('shows the project origins, with or without a database', async () => {
     renderSettings(false, { noDatabase: true }, { '/projects/p-1/cors': { allowedOrigins: ['http://localhost:5173'], allowWildcard: false } });
     expect(await screen.findByTestId('cors-origins-card')).toHaveTextContent('Allowed origins');
-    expect(await screen.findByText('http://localhost:5173')).toBeInTheDocument();
+    // The card's help text names the same origin as an example; the saved one is the second.
+    await vi.waitFor(() => expect(screen.getAllByText('http://localhost:5173')).toHaveLength(2));
   });
 });

@@ -8,6 +8,7 @@ let dbcopy = false;
 
 vi.mock('../hooks/useDeploymentMode', () => ({
   useFeatureEnabled: (feature: string) => ({ enabled: feature === 'dbcopy' && dbcopy, isLoading: false }),
+  useStudioV2: () => ({ enabled: false, isLoading: false }),
 }));
 vi.mock('../hooks/useRouteProjectId', () => ({ useRouteProjectId: () => 'p1' }));
 vi.mock('../hooks/useProvisioning', () => ({
