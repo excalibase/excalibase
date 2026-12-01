@@ -8,13 +8,13 @@ CREATE OR REPLACE FUNCTION container_mint_id() RETURNS TEXT AS $$
 DECLARE
     alphabet CONSTANT TEXT := 'abcdefghijklmnopqrstuvwxyz234567';
     random_bytes BYTEA := decode(replace(gen_random_uuid()::text, '-', ''), 'hex');
-    suffix TEXT := '';
+    -- Bytes 6 and 8 of a v4 uuid are partly fixed; these are 12 of the other 14.
+    positions CONSTANT INT[] := ARRAY[0, 1, 2, 3, 4, 5, 7, 9, 10, 11, 12, 13];
+    byte_index INT;
+    suffix TEXT;
 BEGIN
-    -- Bytes 6 and 8 of a v4 uuid are partly fixed; the other 14 are random.
-    FOR i IN 0..15 LOOP
-        CONTINUE WHEN i IN (6, 8);
-        EXIT WHEN length(suffix) = 12;
-        suffix := suffix || substr(alphabet, (get_byte(random_bytes, i) % 32) + 1, 1);
+    FOREACH byte_index IN ARRAY positions LOOP
+        suffix := concat(suffix, substr(alphabet, (get_byte(random_bytes, byte_index) % 32) + 1, 1));
     END LOOP;
     RETURN 'prj-' || suffix;
 END;
