@@ -137,7 +137,7 @@ func TestEveryStepAfterTheNamespaceExistsUndoesItWhenItFails(t *testing.T) {
 			if row.Status != rowFailed || row.CurrentStage != domain.StageFailed || row.NoDatabase || row.FailureReason == "" {
 				t.Fatalf("row %+v, want FAILED with its failure as before", row)
 			}
-			if !rollbackProven(row) {
+			if !rollbackProven(row, deleteNamespaceCleanup(row.Namespace)) {
 				t.Fatalf("the row's rollback is no longer proven complete: %s", row.RollbackLog)
 			}
 		})

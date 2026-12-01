@@ -247,11 +247,11 @@ func TestAStoreThatCannotAddADatabaseRefusesTheRetryBeforeAnythingChanges(t *tes
 	assertNothingStarted(t, f)
 }
 
-func TestAFailedProjectOnASingleHostIsNotRetriedYet(t *testing.T) {
+func TestAProjectOfAnotherDeploymentModeIsNotRetriedHere(t *testing.T) {
 	f := newRetryFixture(t)
 	f.change(t, func(row *domain.DatabaseInstance) { row.DeploymentMode = domain.ModeDocker })
-	if _, err := f.retry(); !errors.Is(err, ErrRetryNeedsKubernetes) {
-		t.Fatalf("got %v, want ErrRetryNeedsKubernetes", err)
+	if _, err := f.retry(); !errors.Is(err, ErrRetryWrongMode) {
+		t.Fatalf("got %v, want ErrRetryWrongMode", err)
 	}
 	assertNothingStarted(t, f)
 }
