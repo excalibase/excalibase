@@ -290,3 +290,29 @@ func TestTwoSiblingDeletesRemoveTheMembers(t *testing.T) {
 		}
 	}
 }
+
+func TestDeleteDatabaseRefilesMembersToASibling(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	first, second, user := twoDatabases(t, store, "org-pr")
+	if err := store.AddProjectMember(ctx, &domain.ProjectMember{ProjectID: first, OrgID: "org-pr", UserID: user, Role: domain.ProjectRoleViewer}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(first); err != nil {
+		t.Fatal(err)
+	}
+	if got := syncInt(t, store, `SELECT count(*) FROM project_members WHERE project_id = $1`, first); got != 0 {
+		t.Fatalf("a member row still names the deleted database: %d", got)
+	}
+	members, err := store.ListProjectMembers(ctx, second)
+	if err != nil || len(members) != 1 || members[0].ProjectID != second {
+		t.Fatalf("the member is listed under the surviving database: %v %v", members, err)
+	}
+}
+
+func TestProjectMembersContainerIndexExists(t *testing.T) {
+	store := testStore(t)
+	if got := syncInt(t, store, `SELECT count(*) FROM pg_indexes WHERE tablename = 'project_members' AND indexdef LIKE '%(container_id)%'`); got != 1 {
+		t.Fatalf("project_members needs an index on container_id: %d", got)
+	}
+}

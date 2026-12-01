@@ -735,6 +735,10 @@ func (h *OrgHandler) UpdateProjectMemberRole(w http.ResponseWriter, r *http.Requ
 func (h *OrgHandler) RemoveProjectMember(w http.ResponseWriter, r *http.Request) {
 	user := auth.GetUser(r.Context())
 	orgID := chi.URLParam(r, "orgId")
+	if err := h.orgGuard.CheckOrg(r.Context(), orgID); err != nil {
+		writeOrgGuardError(w, err)
+		return
+	}
 
 	if !h.hasOrgPermission(r, orgID, user.ID, auth.OrgPermManageMembers) {
 		h.denyOrgAction(w, r, orgID, user.ID, errInsufficientPerms)
