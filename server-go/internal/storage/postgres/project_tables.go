@@ -1,5 +1,7 @@
 package postgres
 
+import "sort"
+
 // ProjectIDScope says what a table that carries project_id is keyed by once a
 // project becomes a container of databases (ADR 0047, plan section 2).
 type ProjectIDScope string
@@ -90,4 +92,35 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"egress_caps":       ScopeOwner,
 	// Credential: a token bound to one id by string.
 	"access_tokens": ScopeCredential,
+}
+
+// hostLogCursorsTable already has a container_id of its own: the Docker
+// container, and its primary key. Its project container column is named apart.
+const hostLogCursorsTable = "host_log_cursors"
+
+// ContainerColumn is the column that holds a container-level table's project
+// container id: container_id, except on host_log_cursors (see above). It is
+// empty for a table that is not container-level. The migration generator, the
+// parity check and the contract step all read this one mapping.
+func ContainerColumn(table string) string {
+	switch {
+	case ProjectIDTables[table] != ScopeContainer:
+		return ""
+	case table == hostLogCursorsTable:
+		return "project_container_id"
+	default:
+		return "container_id"
+	}
+}
+
+// ContainerTables lists the container-level tables, sorted.
+func ContainerTables() []string {
+	var tables []string
+	for table, scope := range ProjectIDTables {
+		if scope == ScopeContainer {
+			tables = append(tables, table)
+		}
+	}
+	sort.Strings(tables)
+	return tables
 }

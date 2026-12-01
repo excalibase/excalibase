@@ -26,13 +26,14 @@ SELECT
         OR p.namespace IS DISTINCT FROM d.namespace
         OR p.status IS DISTINCT FROM container_status_of(d.status)
         OR p.deletion_scheduled_at IS DISTINCT FROM d.deletion_scheduled_at
-        OR p.deletion_due_at IS DISTINCT FROM d.deletion_due_at))`
+        OR p.deletion_due_at IS DISTINCT FROM d.deletion_due_at)),
+  container_table_gaps()`
 
 // ContainerParity counts where database rows and their containers disagree.
 func (s *Store) ContainerParity(ctx context.Context) (domain.ContainerParity, error) {
 	var parity domain.ContainerParity
 	err := s.db.QueryRowContext(ctx, containerParitySQL).
-		Scan(&parity.UnresolvedErrors, &parity.MissingContainerID, &parity.DanglingContainerID, &parity.Drift)
+		Scan(&parity.UnresolvedErrors, &parity.MissingContainerID, &parity.DanglingContainerID, &parity.Drift, &parity.ContainerTableGaps)
 	if err != nil {
 		return domain.ContainerParity{}, fmt.Errorf("container parity: %w", err)
 	}
