@@ -245,6 +245,16 @@ describe('app panel', () => {
     expect(await screen.findByTestId('start-again-button')).toBeEnabled();
   });
 
+  test('a viewer is told why a crashed app is stopped but is not offered Start again', async () => {
+    orgRole = 'viewer';
+    vi.mocked(api.get).mockImplementation(((url: string) => (url.endsWith('/apps/api')
+      ? Promise.resolve({ data: { ...APP, status: 'PAUSED', suspension: { kind: 'crash-loop', reason: 'it crashed 5 times' } } })
+      : route(url))) as never);
+    renderPanel({ kind: 'app', id: 'api' }, 'overview');
+    expect(await screen.findByTestId('crash-loop-text')).toHaveTextContent('it crashed 5 times');
+    expect(screen.queryByTestId('start-again-button')).toBeNull();
+  });
+
   test('the Settings tab has the deploy checks', async () => {
     renderPanel({ kind: 'app', id: 'api' }, 'settings');
     expect(await screen.findByTestId('deploy-policy')).toBeInTheDocument();
