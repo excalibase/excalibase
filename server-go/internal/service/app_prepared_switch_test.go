@@ -312,3 +312,10 @@ func TestPreparedSwitch_TheRestoreDoesNotPrepareAgain(t *testing.T) {
 		t.Errorf("the image is already on the node: %d prepares", prepares)
 	}
 }
+
+func TestPreparedSwitch_TheRestoreStopsTheFailedCopyBeforeItStartsTheOldOne(t *testing.T) {
+	_, kube, _ := failedPreparedDiskDeploy(t)
+	if got := kube.RollBacks[0].Deployment.Spec.Strategy.Type; got != "Recreate" {
+		t.Errorf("strategy %q: a restore that could surge would run two writers on the disk", got)
+	}
+}
