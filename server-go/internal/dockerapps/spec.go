@@ -16,6 +16,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 
+	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -226,12 +227,12 @@ func (s *containerSpec) readResources(resources corev1.ResourceRequirements) err
 	return nil
 }
 
-// diskMounts drops the scratch /tmp the cluster render adds: a single host
-// gives every container its own capped tmpfs instead.
+// diskMounts drops the scratch mounts the cluster render adds (/tmp, /var/cache, /var/run): a
+// single host gives every container its own capped tmpfs instead.
 func diskMounts(mounts []corev1.VolumeMount) []corev1.VolumeMount {
 	kept := make([]corev1.VolumeMount, 0, len(mounts))
 	for _, mount := range mounts {
-		if mount.MountPath != "/tmp" {
+		if mount.MountPath != "/tmp" && !apphost.IsSystemScratchPath(mount.MountPath) {
 			kept = append(kept, mount)
 		}
 	}

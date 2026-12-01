@@ -564,20 +564,43 @@ func TestRenderAppWorkloadContainerSecurityContext(t *testing.T) {
 	}
 }
 
-// The only volume a disk-less app gets is its scratch /tmp, in memory and capped.
-func TestRenderAppWorkloadMountsOnlyScratchTmp(t *testing.T) {
+// A disk-less app gets scratch memory emptyDirs only: /tmp for the app, /var/cache and /var/run for
+// stock web servers (nginx writes /var/cache/nginx/client_temp and its pid under /var/run), with the root still read-only.
+func TestRenderAppWorkloadMountsOnlyScratchDirs(t *testing.T) {
 	spec := mustRender(t, fullApp(), newResolver()).Deployment.Spec.Template.Spec
-	mounts := spec.Containers[0].VolumeMounts
-	if len(spec.Volumes) != 1 || len(mounts) != 1 {
-		t.Fatalf("volumes = %+v, mounts = %+v, want only the scratch /tmp", spec.Volumes, mounts)
+	container := spec.Containers[0]
+	if container.SecurityContext.ReadOnlyRootFilesystem == nil || !*container.SecurityContext.ReadOnlyRootFilesystem {
+		t.Fatal("the root filesystem must stay read-only")
 	}
-	if mounts[0].MountPath != "/tmp" || mounts[0].Name != spec.Volumes[0].Name {
-		t.Fatalf("mount = %+v, want /tmp on volume %q", mounts[0], spec.Volumes[0].Name)
+	if len(spec.Volumes) != 4 || len(container.VolumeMounts) != 4 {
+		t.Fatalf("volumes = %+v, mounts = %+v, want /tmp, /var/cache, /var/cache/nginx and /var/run", spec.Volumes, container.VolumeMounts)
 	}
-	empty := spec.Volumes[0].EmptyDir
-	if empty == nil || empty.Medium != corev1.StorageMediumMemory {
-		t.Fatalf("scratch volume = %+v, want a memory emptyDir", spec.Volumes[0])
+	memory := container.Resources.Limits.Memory().Value()
+	system, each := apphost.ScratchSizes(memory*25/100, 0)
+	want := map[string]int64{"/tmp": each, "/var/cache": system, "/var/cache/nginx": system, "/var/run": system}
+	for _, mounted := range container.VolumeMounts {
+		volume := cappedMemoryVolume(t, spec, mounted)
+		if got, ok := want[mounted.MountPath]; !ok || volume.EmptyDir.SizeLimit.Value() != got {
+			t.Errorf("%s: sizeLimit %v, want %d", mounted.MountPath, volume.EmptyDir.SizeLimit, got)
+		}
+		delete(want, mounted.MountPath)
 	}
+	if len(want) != 0 {
+		t.Errorf("missing mounts: %v", want)
+	}
+}
+
+// cappedMemoryVolume is the pod volume behind mount, which must be a memory emptyDir with a size limit.
+func cappedMemoryVolume(t *testing.T, spec corev1.PodSpec, mount corev1.VolumeMount) corev1.Volume {
+	t.Helper()
+	for _, volume := range spec.Volumes {
+		if volume.Name == mount.Name && volume.EmptyDir != nil &&
+			volume.EmptyDir.Medium == corev1.StorageMediumMemory && volume.EmptyDir.SizeLimit != nil {
+			return volume
+		}
+	}
+	t.Fatalf("%s: no capped memory emptyDir named %s", mount.MountPath, mount.Name)
+	return corev1.Volume{}
 }
 
 // The cap is a percentage of the container's memory limit, since the tmpfs is charged to it.
@@ -591,9 +614,16 @@ func TestRenderAppWorkloadScratchTmpIsAPercentOfMemory(t *testing.T) {
 		}
 		pod := workload.Deployment.Spec.Template.Spec
 		memory := pod.Containers[0].Resources.Limits.Memory().Value()
-		limit := pod.Volumes[0].EmptyDir.SizeLimit
-		if limit == nil || limit.Value() != memory*int64(percent)/100 {
-			t.Errorf("%d%%: sizeLimit = %v, want %d", percent, limit, memory*int64(percent)/100)
+		budget := memory * int64(percent) / 100
+		total := int64(0)
+		for _, volume := range pod.Volumes {
+			if volume.EmptyDir == nil || volume.EmptyDir.SizeLimit == nil {
+				t.Fatalf("%d%%: volume %s has no cap", percent, volume.Name)
+			}
+			total += volume.EmptyDir.SizeLimit.Value()
+		}
+		if total > budget || total < budget-int64(len(pod.Volumes)) {
+			t.Errorf("%d%%: scratch totals %d, want the %d byte budget", percent, total, budget)
 		}
 	}
 }
@@ -615,8 +645,8 @@ func TestRenderAppWorkloadDiskStaysWritableBesideTmp(t *testing.T) {
 	for _, mount := range spec.Containers[0].VolumeMounts {
 		paths[mount.MountPath] = mount.ReadOnly
 	}
-	if readOnly, ok := paths["/data"]; !ok || readOnly || len(paths) != 2 || !hasKey(paths, "/tmp") {
-		t.Fatalf("mounts = %v, want writable /data and /tmp", paths)
+	if readOnly, ok := paths["/data"]; !ok || readOnly || len(paths) != 5 || !hasKey(paths, "/tmp") {
+		t.Fatalf("mounts = %v, want writable /data beside /tmp and the system scratch paths", paths)
 	}
 	claims := 0
 	for _, volume := range spec.Volumes {
@@ -624,7 +654,7 @@ func TestRenderAppWorkloadDiskStaysWritableBesideTmp(t *testing.T) {
 			claims++
 		}
 	}
-	if claims != 1 || len(spec.Volumes) != 2 {
+	if claims != 1 || len(spec.Volumes) != 5 {
 		t.Fatalf("volumes = %+v", spec.Volumes)
 	}
 }
@@ -1065,7 +1095,7 @@ func TestRenderAppWorkloadCapsEveryImageVolume(t *testing.T) {
 	}
 	pod := workload.Deployment.Spec.Template.Spec
 	memory := pod.Containers[0].Resources.Limits.Memory().Value()
-	share := memory * 25 / 100 / 3
+	system, share := apphost.ScratchSizes(memory*25/100, 2)
 	sizes := map[string]int64{}
 	for _, mounted := range pod.Containers[0].VolumeMounts {
 		for _, volume := range pod.Volumes {
@@ -1078,11 +1108,29 @@ func TestRenderAppWorkloadCapsEveryImageVolume(t *testing.T) {
 			}
 		}
 	}
-	if len(sizes) != 3 || sizes["/tmp"] != share || sizes["/cache"] != share || sizes["/var/lib/app"] != share {
-		t.Fatalf("scratch mounts %v, want /tmp, /cache and /var/lib/app at %d each", sizes, share)
+	if len(sizes) != 6 || sizes["/tmp"] != share || sizes["/cache"] != share || sizes["/var/lib/app"] != share ||
+		sizes["/var/cache"] != system || sizes["/var/cache/nginx"] != system || sizes["/var/run"] != system {
+		t.Fatalf("scratch mounts %v, want /tmp, /cache and /var/lib/app at %d, /var/cache and /var/run at %d", sizes, share, system)
 	}
 	if _, shadowed := sizes["/data"]; shadowed {
 		t.Fatal("an emptyDir shadows the app's disk")
+	}
+}
+
+// An image that declares VOLUME /var/cache (nginx images do not, many Debian ones do) gets one mount there, not two.
+func TestRenderAppWorkloadMountsASystemPathOnceWhenTheImageDeclaresIt(t *testing.T) {
+	options := testRenderOptions
+	options.ImageVolumes = []string{"/var/cache/", "/var/cache/nginx", "/var/run"}
+	workload, err := RenderAppWorkload(testNamespace, fullApp(), newResolver(), options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	for _, mounted := range workload.Deployment.Spec.Template.Spec.Containers[0].VolumeMounts {
+		seen[mounted.MountPath]++
+	}
+	if len(seen) != 4 || seen["/var/cache"] != 1 || seen["/var/cache/nginx"] != 1 || seen["/var/run"] != 1 {
+		t.Fatalf("mount paths %v, want /tmp and each system path once", seen)
 	}
 }
 

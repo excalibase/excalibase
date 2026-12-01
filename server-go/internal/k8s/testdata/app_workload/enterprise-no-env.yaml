@@ -91,6 +91,12 @@ spec:
         volumeMounts:
         - mountPath: /tmp
           name: tmp
+        - mountPath: /var/cache
+          name: sys-0
+        - mountPath: /var/cache/nginx
+          name: sys-1
+        - mountPath: /var/run
+          name: sys-2
       runtimeClassName: gvisor
       securityContext:
         seccompProfile:
@@ -98,8 +104,20 @@ spec:
       volumes:
       - emptyDir:
           medium: Memory
-          sizeLimit: 1Gi
+          sizeLimit: 640Mi
         name: tmp
+      - emptyDir:
+          medium: Memory
+          sizeLimit: 128Mi
+        name: sys-0
+      - emptyDir:
+          medium: Memory
+          sizeLimit: 128Mi
+        name: sys-1
+      - emptyDir:
+          medium: Memory
+          sizeLimit: 128Mi
+        name: sys-2
 status: {}
 ---
 apiVersion: cilium.io/v2

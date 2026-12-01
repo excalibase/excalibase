@@ -8,6 +8,8 @@ import (
 	"strconv"
 
 	"github.com/docker/docker/api/types/container"
+
+	"github.com/excalibase/provisioning-poc/internal/apphost"
 )
 
 const (
@@ -20,31 +22,37 @@ const (
 	// refuses writes past the size. exec, because runtimes unpack and run native helpers from
 	// there (sqlite-jdbc, Netty); nosuid and nodev stay.
 	scratchOptions = "rw,exec,nosuid,nodev"
+	// systemScratchOptions: the same, but noexec. Stock web servers only write cache, pid and
+	// socket files under /var/cache and /var/run, so a binary an app downloads there cannot be run.
+	systemScratchOptions = "rw,noexec,nosuid,nodev"
 )
 
-// scratchMounts are the only writable places an app has besides its disk: /tmp and any VOLUME
+// scratchMounts are the only writable places an app has besides its disk: /tmp, the system paths (/var/cache, /var/cache/nginx, /var/run) and any VOLUME
 // the image declares, which the engine would otherwise make an anonymous, uncapped host volume.
 // All of them are tmpfs, charged to the container's memory limit, so together they get one
-// share of it (the operator's percentage), split evenly. A path the app's own disk covers keeps the disk.
+// share of it (the operator's percentage): an eighth for each system path, the rest split evenly. A path the app's own disk covers keeps the disk.
 func (r *Runtime) scratchMounts(spec containerSpec, imageVolumes []string) (map[string]string, error) {
 	paths := []string{}
 	for _, declared := range imageVolumes {
 		cleaned := path.Clean("/" + declared)
-		if cleaned == tmpPath || cleaned == "/"+probeDir || cleaned == spec.DiskMountPath || slices.Contains(paths, cleaned) {
+		if cleaned == tmpPath || apphost.IsSystemScratchPath(cleaned) || cleaned == "/"+probeDir || cleaned == spec.DiskMountPath || slices.Contains(paths, cleaned) {
 			continue
 		}
 		paths = append(paths, cleaned)
 	}
 	slices.Sort(paths)
 	budget := spec.MemoryBytes * int64(r.opts.TmpPercent) / 100
-	each := budget / int64(1+len(paths))
+	system, each := apphost.ScratchSizes(budget, len(paths))
 	// size=0 means unlimited to tmpfs, so no memory limit, or a share that rounds to nothing, is refused.
 	if each < 1 {
-		return nil, fmt.Errorf("%w: %d%% of the %d byte memory limit leaves no room for /tmp and %d image volumes",
+		return nil, fmt.Errorf("%w: %d%% of the %d byte memory limit leaves no room for /tmp, the system paths and %d image volumes",
 			ErrUnsupportedWorkload, r.opts.TmpPercent, spec.MemoryBytes, len(paths))
 	}
 	size := ",size=" + strconv.FormatInt(each, 10)
 	mounts := map[string]string{tmpPath: scratchOptions + ",mode=1777" + size}
+	for _, systemPath := range apphost.SystemScratchPaths {
+		mounts[systemPath] = systemScratchOptions + ",mode=1777,size=" + strconv.FormatInt(system, 10)
+	}
 	for _, volumePath := range paths {
 		mounts[volumePath] = scratchOptions + size
 		// Podman copies the image's files up into the tmpfs; Docker rejects the option, and its tmpfs starts empty.

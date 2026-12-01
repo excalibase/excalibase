@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api/client';
 import { apiErrorMessage } from '../../api/apps';
 import { formatInstant } from '../../utils/instant';
+import { readOnlyFilesystemHint } from './appCopy';
 
 export interface AppLogLine {
   pod: string;
@@ -52,12 +53,25 @@ export function AppLogs({
     enabled: !!projectId && !!appId,
   });
 
+  const readOnlyHint = readOnlyFilesystemHint(
+    lines.find((line) => readOnlyFilesystemHint(line.text))?.text,
+  );
+
   return (
     <section className="space-y-2" data-testid="app-logs">
       <h4 className="text-sm font-semibold text-text-primary">Logs</h4>
       {error && (
         <div role="alert" className="text-sm text-red-400">
           {apiErrorMessage(error, 'Could not read the logs')}
+        </div>
+      )}
+      {readOnlyHint && (
+        <div
+          role="note"
+          className="text-sm text-amber-400"
+          data-testid="app-logs-readonly-hint"
+        >
+          {readOnlyHint}
         </div>
       )}
       <div className="bg-black/60 border border-border-primary rounded-lg p-3 max-h-96 overflow-auto font-mono text-xs">
