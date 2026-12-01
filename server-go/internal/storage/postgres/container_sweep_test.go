@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 
@@ -153,5 +154,93 @@ func TestParityCheckCountsDanglingContainerIds(t *testing.T) {
 	}
 	if parity.DanglingContainerID != 1 || parity.Clean() {
 		t.Fatalf("a database pointing at a missing container is counted: %+v", parity)
+	}
+}
+
+// T3 keeps a container by project_id or container_id, so the sweep must too: an app the
+// previous binary wrote before its container id was filled still holds the container.
+func TestSweepKeepsContainerWhoseAppHasNoContainerIdYet(t *testing.T) {
+	store := testStore(t)
+	id := markedWithApp(t, store, "proj-nullcid")
+	mustExec(t, store, `UPDATE apps SET container_id = NULL WHERE project_id = 'proj-nullcid'`)
+
+	if got := sweep(t, store); got != 0 || !containerExists(t, store, id) {
+		t.Fatalf("an app matched by project_id holds the container: removed %d", got)
+	}
+}
+
+func TestSweepKeepsContainerWhoseSiteHasNoContainerIdYet(t *testing.T) {
+	store := testStore(t)
+	oldInsert(t, store, "proj-nullsite", "org-1")
+	id := containerIDOf(t, store, "proj-nullsite")
+	mustExec(t, store, `INSERT INTO sites (id, project_id, name, hostname, created_by) VALUES ('s1', 'proj-nullsite', 'site', 'h.nullsite.test', 'u-1')`)
+	mustExec(t, store, `UPDATE sites SET container_id = NULL WHERE project_id = 'proj-nullsite'`)
+	mustExec(t, store, `DELETE FROM database_instances WHERE project_id = 'proj-nullsite'`)
+
+	if sweep(t, store) != 0 || !containerExists(t, store, id) {
+		t.Fatal("a site matched by project_id holds the container")
+	}
+}
+
+// Every container-level table, not only apps and sites, keeps a marked container.
+func TestSweepChecksEveryContainerLevelAndServiceTable(t *testing.T) {
+	for _, table := range append(ContainerTables(), "service_pauses", "service_backups", "service_metrics") {
+		if !strings.Contains(deleteMarkedContainerSQL, " "+table+" ") {
+			t.Errorf("the sweep does not look at %s", table)
+		}
+	}
+}
+
+func TestSweepKeepsContainerWithAMemberRow(t *testing.T) {
+	store := testStore(t)
+	seedOrg(t, store, "org-1")
+	id := markedWithApp(t, store, "proj-member")
+	mustExec(t, store, `DELETE FROM apps WHERE project_id = 'proj-member'`)
+	mustExec(t, store, `INSERT INTO project_members (project_id, org_id, user_id, role) VALUES ('proj-member', 'org-1', 'owner-org-1', 'DEVELOPER')`)
+	mustExec(t, store, `UPDATE project_members SET container_id = NULL WHERE project_id = 'proj-member'`)
+
+	if sweep(t, store) != 0 || !containerExists(t, store, id) {
+		t.Fatal("a member row of the project holds the container")
+	}
+}
+
+func TestSweepKeepsContainerWithAServiceBackup(t *testing.T) {
+	store := testStore(t)
+	id := markedWithApp(t, store, "proj-backup")
+	mustExec(t, store, `DELETE FROM apps WHERE project_id = 'proj-backup'`)
+	mustExec(t, store, `INSERT INTO service_backups (id, container_id, kind, service_id, status) VALUES ('bk-sweep', $1, 'valkey', 'v1', 'COMPLETED')`, id)
+
+	if sweep(t, store) != 0 || !containerExists(t, store, id) {
+		t.Fatal("a backup record holds the container: the data it protects has no home without it")
+	}
+}
+
+func TestServiceTablesRestrictDeletingTheirContainer(t *testing.T) {
+	store := testStore(t)
+	container := serviceContainer(t, store, "org-restrict")
+	mustExec(t, store, `INSERT INTO service_metrics (container_id, kind, service_id) VALUES ($1, 'valkey', 'v1')`, container)
+	if _, err := store.db.Exec(`DELETE FROM projects WHERE id = $1`, container); err == nil {
+		t.Fatal("deleting a container that still has service rows must be refused")
+	}
+}
+
+// One row that cannot be removed never stops the rest.
+func TestSweepContinuesPastARowThatFails(t *testing.T) {
+	store := testStore(t)
+	first := markedWithApp(t, store, "proj-stuck")
+	second := markedWithApp(t, store, "proj-fine")
+	// The sweep goes in id order: the one it meets first is the one that fails.
+	stuck, fine := min(first, second), max(first, second)
+	mustExec(t, store, `DELETE FROM apps WHERE project_id IN ('proj-stuck', 'proj-fine')`)
+	mustExec(t, store, `CREATE FUNCTION test_refuse_stuck() RETURNS trigger AS $$
+		BEGIN IF OLD.id = '`+stuck+`' THEN RAISE EXCEPTION 'refused by test'; END IF; RETURN OLD; END $$ LANGUAGE plpgsql`)
+	mustExec(t, store, `CREATE TRIGGER test_refuse BEFORE DELETE ON projects FOR EACH ROW EXECUTE FUNCTION test_refuse_stuck()`)
+
+	removed, err := store.SweepDeletedContainers(context.Background())
+	if err == nil {
+		t.Error("the failed row is reported")
+	}
+	if removed != 1 || containerExists(t, store, fine) || !containerExists(t, store, stuck) {
+		t.Fatalf("removed %d: the other row must still go", removed)
 	}
 }

@@ -7,7 +7,7 @@
 -- old-binary-safe: a new table nothing reads yet
 CREATE TABLE IF NOT EXISTS service_pauses (
     org_id       TEXT        NOT NULL,
-    container_id TEXT        NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    container_id TEXT        NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
     kind         TEXT        NOT NULL,
     service_id   TEXT        NOT NULL,
     service_name TEXT        NOT NULL DEFAULT '',
@@ -20,7 +20,7 @@ CREATE INDEX IF NOT EXISTS idx_service_pauses_service ON service_pauses (contain
 -- old-binary-safe: a new table nothing reads yet
 CREATE TABLE IF NOT EXISTS service_backups (
     id           TEXT        PRIMARY KEY,
-    container_id TEXT        NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    container_id TEXT        NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
     kind         TEXT        NOT NULL,
     service_id   TEXT        NOT NULL,
     type         TEXT        NOT NULL DEFAULT '',
@@ -35,7 +35,7 @@ CREATE INDEX IF NOT EXISTS idx_service_backups_service ON service_backups (conta
 -- old-binary-safe: a new table nothing reads yet
 CREATE TABLE IF NOT EXISTS service_metrics (
     id                   BIGSERIAL        PRIMARY KEY,
-    container_id         TEXT             NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    container_id         TEXT             NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
     kind                 TEXT             NOT NULL,
     service_id           TEXT             NOT NULL,
     sampled_at           TIMESTAMPTZ      NOT NULL DEFAULT now(),

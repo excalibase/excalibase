@@ -31,6 +31,9 @@ func TestVaultPathPerServiceRefusesAnythingThatCouldEscape(t *testing.T) {
 		"empty service":                   {testContainer, "valkey", "", "password"},
 		"upper case kind":                 {testContainer, "Valkey", "vk-1", "password"},
 		"empty secret":                    {testContainer, "valkey", "vk-1", ""},
+		"slash and traversal in service":  {testContainer, "valkey", "vk/../x", "password"},
+		"upper case service":              {testContainer, "valkey", "VK-1", "password"},
+		"dot in service":                  {testContainer, "valkey", "vk.1", "password"},
 		"container too short":             {"prj-abc", "valkey", "vk-1", "password"},
 	}
 	for name, c := range cases {

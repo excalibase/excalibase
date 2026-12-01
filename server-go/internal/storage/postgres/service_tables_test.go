@@ -29,7 +29,7 @@ func TestServicePausesTakeAnyKindAndKeyOnTheService(t *testing.T) {
 	}
 }
 
-func TestServiceTablesRefuseAnUnknownContainerAndFollowADeletedOne(t *testing.T) {
+func TestServiceTablesRefuseAnUnknownContainerAndAreRestrictedByTheirContainer(t *testing.T) {
 	store := testStore(t)
 	container := serviceContainer(t, store, "org-st")
 	for _, insert := range []string{
@@ -42,12 +42,13 @@ func TestServiceTablesRefuseAnUnknownContainerAndFollowADeletedOne(t *testing.T)
 		}
 		mustExec(t, store, insert, container)
 	}
-	mustExec(t, store, `DELETE FROM projects WHERE id = $1`, container)
-	for _, table := range []string{"service_pauses", "service_backups", "service_metrics"} {
-		if got := syncInt(t, store, `SELECT count(*) FROM `+table); got != 0 {
-			t.Errorf("%s keeps %d rows of a deleted container", table, got)
-		}
+	if _, err := store.db.Exec(`DELETE FROM projects WHERE id = $1`, container); err == nil {
+		t.Fatal("a container with service rows cannot be deleted from under them")
 	}
+	for _, table := range []string{"service_pauses", "service_backups", "service_metrics"} {
+		mustExec(t, store, `DELETE FROM `+table)
+	}
+	mustExec(t, store, `DELETE FROM projects WHERE id = $1`, container)
 }
 
 func TestServiceBackupsAndMetricsAreGenericPerService(t *testing.T) {
