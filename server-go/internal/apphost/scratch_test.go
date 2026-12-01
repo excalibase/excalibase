@@ -7,10 +7,10 @@ func TestScratchSizesGivesEverySystemPathAnEighthAndSplitsTheRest(t *testing.T) 
 	if system != 8<<20 {
 		t.Errorf("system = %d, want 8 MiB", system)
 	}
-	if want := int64(40<<20) / 3; each != want {
+	if want := int64(47<<20) / 3; each != want {
 		t.Errorf("each = %d, want %d", each, want)
 	}
-	if total := 3*system + 3*each; total > 64<<20 {
+	if total := 2*system + RunScratchBytes + 3*each; total > 64<<20 {
 		t.Errorf("mounts total %d exceed the budget", total)
 	}
 }
@@ -20,6 +20,15 @@ func TestScratchSizesRefusesABudgetTooSmallToCap(t *testing.T) {
 		if system, each := ScratchSizes(budget, 0); system != 0 || each != 0 {
 			t.Errorf("budget %d gave %d/%d, want 0/0 so the caller refuses", budget, system, each)
 		}
+	}
+}
+
+func TestSystemScratchSizeGivesRunAFixedMebibyte(t *testing.T) {
+	if got := SystemScratchSize("/var/run", 8<<20); got != 1<<20 {
+		t.Errorf("/var/run = %d, want 1 MiB", got)
+	}
+	if got := SystemScratchSize("/var/cache/nginx", 8<<20); got != 8<<20 {
+		t.Errorf("/var/cache/nginx = %d, want the cache size", got)
 	}
 }
 

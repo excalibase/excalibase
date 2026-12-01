@@ -197,7 +197,7 @@ const (
 // which would otherwise be uncapped space on the node's disk. They are memory emptyDirs, so the kernel
 // enforces the size (a disk emptyDir is only checked by eviction after the fact) and the bytes are
 // charged to the container's memory limit, as on a single host. percent of that limit is the budget:
-// each system path gets an eighth, /tmp and the image volumes share the rest. A path the app's
+// each cache path gets an eighth, /var/run a fixed 1 MiB, /tmp and the image volumes share the rest. A path the app's
 // own disk is mounted at keeps the disk.
 //
 // Kubernetes has no noexec for an emptyDir, and under gVisor a mount option reaches the sandbox only
@@ -221,7 +221,7 @@ func mountAppScratch(deployment *appsv1.Deployment, resources corev1.ResourceReq
 	}
 	mount(appTmpVolumeName, appTmpMountPath, each)
 	for index, path := range apphost.SystemScratchPaths {
-		mount(fmt.Sprintf("sys-%d", index), path, system)
+		mount(fmt.Sprintf("sys-%d", index), path, apphost.SystemScratchSize(path, system))
 	}
 	for index, path := range paths {
 		mount(fmt.Sprintf("vol-%d", index+1), path, each)

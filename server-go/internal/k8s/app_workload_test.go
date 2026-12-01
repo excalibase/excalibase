@@ -577,7 +577,7 @@ func TestRenderAppWorkloadMountsOnlyScratchDirs(t *testing.T) {
 	}
 	memory := container.Resources.Limits.Memory().Value()
 	system, each := apphost.ScratchSizes(memory*25/100, 0)
-	want := map[string]int64{"/tmp": each, "/var/cache": system, "/var/cache/nginx": system, "/var/run": system}
+	want := map[string]int64{"/tmp": each, "/var/cache": system, "/var/cache/nginx": system, "/var/run": apphost.RunScratchBytes}
 	for _, mounted := range container.VolumeMounts {
 		volume := cappedMemoryVolume(t, spec, mounted)
 		if got, ok := want[mounted.MountPath]; !ok || volume.EmptyDir.SizeLimit.Value() != got {
@@ -1098,7 +1098,7 @@ func TestRenderAppWorkloadCapsEveryImageVolume(t *testing.T) {
 	system, share := apphost.ScratchSizes(memory*25/100, 2)
 	sizes := scratchSizes(t, pod)
 	want := map[string]int64{"/tmp": share, "/cache": share, "/var/lib/app": share,
-		"/var/cache": system, "/var/cache/nginx": system, "/var/run": system}
+		"/var/cache": system, "/var/cache/nginx": system, "/var/run": apphost.RunScratchBytes}
 	if !maps.Equal(sizes, want) {
 		t.Fatalf("scratch mounts %v, want %v", sizes, want)
 	}

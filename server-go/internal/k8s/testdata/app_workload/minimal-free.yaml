@@ -104,7 +104,7 @@ spec:
       volumes:
       - emptyDir:
           medium: Memory
-          sizeLimit: 40Mi
+          sizeLimit: 47Mi
         name: tmp
       - emptyDir:
           medium: Memory
@@ -116,7 +116,7 @@ spec:
         name: sys-1
       - emptyDir:
           medium: Memory
-          sizeLimit: 8Mi
+          sizeLimit: 1Mi
         name: sys-2
 status: {}
 ---
