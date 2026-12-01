@@ -427,8 +427,38 @@ func TestInviteByEmail_PendingWhenUserNotExists(t *testing.T) {
 	}
 }
 
-func TestProjectMemberCRUD(t *testing.T) {
+// seedStoredProject writes the project row into the database the member store reads.
+func seedStoredProject(t *testing.T, store *pgstore.Store, projectID, orgID string) {
+	t.Helper()
+	port := 5432
+	if err := store.Create(&domain.DatabaseInstance{
+		ProjectID: projectID, ProjectName: projectID, OrgID: orgID, OwnerID: testAliceID,
+		DBType: domain.PostgreSQL, Tier: domain.Free, Namespace: orgID + "-" + projectID,
+		DeploymentMode: domain.ModeK8s, Host: projectID + ".svc", Port: &port,
+		DatabaseName: "appdb", Username: "u", Password: "p", Status: "ACTIVE",
+	}); err != nil {
+		t.Fatalf("seed stored project: %v", err)
+	}
+}
+
+// A project the access check knows but the member store does not is a missing project, not a server error.
+func TestAddProjectMemberOfAMissingProjectIs404(t *testing.T) {
 	r, _, instances := setupOrgRouterWithInstances(t, true)
+	w := orgRequest(r, "POST", testOrgsPath, `{"name":"GoneOrg","slug":"gone-org"}`, testAliceID)
+	var org domain.Org
+	json.NewDecoder(w.Body).Decode(&org)
+	instances.Create(&domain.DatabaseInstance{ProjectID: "my-proj", OrgID: org.ID})
+	joinOrg(t, r, org.ID, testBobID, "developer", testAliceID)
+
+	got := orgRequest(r, "POST", testOrgsSlash+org.ID+testMyProjMembers,
+		`{"userId":"`+testBobID+`","role":"editor"}`, testAliceID)
+	if got.Code != http.StatusNotFound {
+		t.Fatalf("a missing project: got %d, want 404. Body: %s", got.Code, got.Body.String())
+	}
+}
+
+func TestProjectMemberCRUD(t *testing.T) {
+	r, store, instances := setupOrgRouterWithInstances(t, true)
 
 	w := orgRequest(r, "POST", testOrgsPath, `{"name":"ProjOrg","slug":"proj-org"}`, testAliceID)
 	var org domain.Org
@@ -437,6 +467,7 @@ func TestProjectMemberCRUD(t *testing.T) {
 	// my-proj belongs to this org — seed the instance so the project↔org
 	// ownership check passes for the legitimate same-org flow.
 	instances.Create(&domain.DatabaseInstance{ProjectID: "my-proj", OrgID: org.ID})
+	seedStoredProject(t, store, "my-proj", org.ID)
 	// Project members are drawn from the org's members (EXC-555).
 	joinOrg(t, r, org.ID, testBobID, "developer", testAliceID)
 
@@ -520,7 +551,7 @@ func TestProjectMember_NonMemberCannotView(t *testing.T) {
 }
 
 func TestProjectMember_InvalidRoleRejected(t *testing.T) {
-	r, _, instances := setupOrgRouterWithInstances(t, true)
+	r, store, instances := setupOrgRouterWithInstances(t, true)
 
 	w := orgRequest(r, "POST", testOrgsPath, `{"name":"ROrg","slug":"r-org"}`, testAliceID)
 	var org domain.Org
@@ -529,6 +560,7 @@ func TestProjectMember_InvalidRoleRejected(t *testing.T) {
 	// proj1 belongs to this org so the request reaches role validation
 	// (rather than short-circuiting on the project↔org ownership check).
 	instances.Create(&domain.DatabaseInstance{ProjectID: "proj1", OrgID: org.ID})
+	seedStoredProject(t, store, "proj1", org.ID)
 
 	// Add with invalid project role
 	w2 := orgRequest(r, "POST", testOrgsSlash+org.ID+testProj1Members,
@@ -540,12 +572,13 @@ func TestProjectMember_InvalidRoleRejected(t *testing.T) {
 
 // EXC-728: changing a member's role takes the same role names as adding one.
 func TestProjectMember_UpdateWithInvalidRoleRejected(t *testing.T) {
-	r, _, instances := setupOrgRouterWithInstances(t, true)
+	r, store, instances := setupOrgRouterWithInstances(t, true)
 
 	w := orgRequest(r, "POST", testOrgsPath, `{"name":"UOrg","slug":"u-org"}`, testAliceID)
 	var org domain.Org
 	json.NewDecoder(w.Body).Decode(&org)
 	instances.Create(&domain.DatabaseInstance{ProjectID: "my-proj", OrgID: org.ID})
+	seedStoredProject(t, store, "my-proj", org.ID)
 	joinOrg(t, r, org.ID, testBobID, "developer", testAliceID)
 	orgRequest(r, "POST", testOrgsSlash+org.ID+testMyProjMembers, `{"userId":"`+testBobID+`","role":"viewer"}`, testAliceID)
 
@@ -609,12 +642,13 @@ func TestProjectMember_CrossOrgProjectReturns404(t *testing.T) {
 // untouched: an owner managing a project that genuinely belongs to their org
 // still passes the ownership check and the operation succeeds.
 func TestProjectMember_SameOrgProjectSucceeds(t *testing.T) {
-	r, _, instances := setupOrgRouterWithInstances(t, true)
+	r, store, instances := setupOrgRouterWithInstances(t, true)
 
 	w := orgRequest(r, "POST", testOrgsPath, `{"name":"OwnOrg","slug":"own-org"}`, testAliceID)
 	var org domain.Org
 	json.NewDecoder(w.Body).Decode(&org)
 	instances.Create(&domain.DatabaseInstance{ProjectID: "own-proj", OrgID: org.ID})
+	seedStoredProject(t, store, "own-proj", org.ID)
 	// Project members are drawn from the org's members (EXC-555).
 	joinOrg(t, r, org.ID, testBobID, "developer", testAliceID)
 
