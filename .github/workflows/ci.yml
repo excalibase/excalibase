@@ -611,7 +611,7 @@ jobs:
       # Tagged tests only run in their own jobs; compile them on every PR.
       - run: go vet -tags=integration ./... && go vet -tags=live ./...
       - name: Integration shard scripts
-        run: scripts/integration_shard_test.sh
+        run: scripts/integration_shard_test.sh && scripts/integration-shard-check.sh 4
       - name: Integration test images are in the pre-pull list
         working-directory: .
         run: sh deploy/ci/third-party-images.sh check
@@ -975,15 +975,11 @@ jobs:
           go-version: '1.26.10'
           cache-dependency-path: server-go/go.sum
       - name: Run integration shard
-        # Each package's tests are dealt across four jobs by name: one job ran
-        # internal/handler and internal/storage/postgres at ~640 s each against
-        # the 12-min per-package timeout, since every test starts its own
-        # Postgres container. -tags integration is the only build that runs
-        # the store + handler suites, so coverage is measured here.
-        run: >-
-          go test -tags=integration ./internal/... ./pkg/... -race -cover
-          -coverprofile=coverage-${{ matrix.shard }}.out -timeout 12m
-          -run "$(scripts/integration-shard.sh ${{ matrix.shard }} 4)"
+        # Whole packages are dealt across four jobs; only packages over 500
+        # tests are cut by name, so no -run regex nears the argument limit.
+        # -tags integration is the only build that runs the store + handler
+        # suites, so coverage is measured here (coverage-N.out, merged per shard).
+        run: scripts/integration-run.sh ${{ matrix.shard }} 4
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

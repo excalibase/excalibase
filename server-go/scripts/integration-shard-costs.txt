@@ -1,0 +1,16 @@
+# Measured milliseconds per test of the slow integration packages (CI run
+# 46698922389). A package not listed costs 300 ms per test. The shard planner
+# balances shards by this cost and cuts a package into pieces of about
+# SHARD_PIECE_MS so each piece stays well under the 12 minute go test timeout.
+./internal/storage/postgres 1800
+./internal/dockerapps 2600
+./internal/logdelete 8600
+./internal/schema 1400
+./internal/projectdb 1000
+./internal/dockerbuilds 1350
+./internal/ratelimit 1800
+./internal/hostlogs 700
+./internal/k8s 500
+./internal/handler 400
+./internal/provisioner 400
+./internal/edgefn 500
