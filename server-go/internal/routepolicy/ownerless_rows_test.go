@@ -13,6 +13,7 @@ import "testing"
 var ownerlessSessionRoutes = map[string]string{
 	"POST /api/email/verify/send":       "mails the caller's own verification flow",
 	"POST /api/credits/terms":           "the caller accepts the credit terms for themself",
+	"GET /api/notices/active":           "the open Studio notice, text and level only, for every signed-in user (EXC-950)",
 	"GET /api/tiers/":                   "tier specs for the provision page",
 	"GET /api/postgres/catalog":         "supported PostgreSQL majors",
 	"GET /api/mysql/catalog":            "supported MySQL versions",

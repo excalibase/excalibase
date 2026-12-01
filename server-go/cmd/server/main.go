@@ -1187,6 +1187,8 @@ type handlerDeps struct {
 	adminAttentionHandler *handler.AdminAttentionHandler
 	// adminAudit serves the console's audit log and account page (EXC-856); nil leaves the routes unmounted.
 	adminAudit *handler.AdminAuditHandler
+	// noticeHandler serves the Studio notice banner's read route (EXC-950); nil leaves it unmounted.
+	noticeHandler *handler.NoticeHandler
 	// adminAssertions checks Cloudflare Access assertions on the admin host; nil builds the real one from config.
 	adminAssertions adminaccess.Checker
 	// adminGateOverride replaces the gate built from config; tests that probe other layers use it.
@@ -2063,6 +2065,8 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 			apps: apphost.NewPostgresAppStore(sqlStore.DB()), limits: service.NewAppBuildLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc),
 			platformDB: sqlStore.DB()}})
 	adminConsole, suspensions := buildAdminConsole(cfg, sqlStore, appRuntime, appDeploySvc, emailSender, a.provSvc)
+	notices := wireNotices(sqlStore)
+	adminConsole.SetNotices(notices)
 	// Revoking an org suspends its owner through the same operation the console uses.
 	adminHandler.SetOwnerSuspender(suspensions)
 	// A suspension also takes the account's sites, functions and public database
@@ -2103,6 +2107,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(pgstore.NewAdminConsole(sqlStore.DB()))),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(pgstore.NewAdminConsole(sqlStore.DB()), cfg.Features()),
 		adminAudit:            wireAdminAudit(sqlStore),
+		noticeHandler:         notices,
 		authHandler:           authHandler,
 		studioMFAHandler:      studioMFAHandler,
 		oauthHandler:          oauthHandler,
@@ -2659,6 +2664,7 @@ func mountOrgAndAdminRoutes(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 		r.Use(custommw.LimitBody(custommw.DefaultBodyLimit))
 		d.orgHandler.Routes(r, cfg.IsCloud(), d.rlOrgCreate)
 	})
+	mountNotices(r, d)
 	r.Route("/api/admin", func(r chi.Router) {
 		r.Use(auth.RequireAuth)
 		// Service accounts keep their own gates: the bootstrap Job's capability

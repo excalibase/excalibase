@@ -5,6 +5,7 @@ import { useDarkMode } from '../../hooks/useDarkMode';
 import { useAuthStore } from '../../stores/auth-store';
 import { useAdminRouteRule, useDeploymentMode, useFeatures, isSelfHosted } from '../../hooks/useDeploymentMode';
 import { visiblePlatformNav } from './navigation';
+import { NoticeBar } from './v2/NoticeBar';
 
 const PLATFORM_ADMIN_ROLES = new Set(['platform_admin', 'platform_operator']);
 
@@ -74,6 +75,7 @@ export function PlatformLayout() {
             </button>
           </div>
         </header>
+        <NoticeBar />
         <main className="flex-1 overflow-y-auto p-6">
           <Outlet />
         </main>

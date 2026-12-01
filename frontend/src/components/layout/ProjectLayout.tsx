@@ -3,6 +3,7 @@ import { Outlet, useLocation } from 'react-router-dom';
 import { IconRail } from './IconRail';
 import { SubNav } from './SubNav';
 import { ProjectHeader } from './ProjectHeader';
+import { NoticeBar } from './v2/NoticeBar';
 import { CommandMenu } from '../ui/CommandMenu';
 import { PROJECT_NAV } from './navigation';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
@@ -28,6 +29,7 @@ function ProjectLayoutInner() {
       {showSubNav && currentSection && <SubNav sectionKey={currentSection} />}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <ProjectHeader />
+        <NoticeBar />
         <main className="flex-1 overflow-y-auto p-6">
           <Outlet />
         </main>
