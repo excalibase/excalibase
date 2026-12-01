@@ -44,3 +44,7 @@ export function tabBarLayout(v2: boolean): TabBarLayout {
 
 // A wide table in a bordered box: it scrolls inside the box on a phone instead of being cut off.
 export const tableBoxOverflow = (v2: boolean): string => (v2 ? 'overflow-x-auto' : 'overflow-hidden');
+
+// A title with its buttons on one row: the row wraps on a phone with studio_v2, as it never did without.
+export const headerRowLayout = (v2: boolean): string =>
+  v2 ? 'flex flex-wrap items-center justify-between gap-3' : 'flex items-center justify-between';

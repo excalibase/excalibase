@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { tabBarLayout, tableBoxOverflow, tablesLayout } from './phoneLayout';
+import { headerRowLayout, tabBarLayout, tableBoxOverflow, tablesLayout } from './phoneLayout';
 
 describe('tablesLayout', () => {
   test('flag off: the list stays beside the rows and nothing wraps', () => {
@@ -47,5 +47,16 @@ describe('tableBoxOverflow', () => {
 
   test('flag on: the box scrolls sideways', () => {
     expect(tableBoxOverflow(true)).toBe('overflow-x-auto');
+  });
+});
+
+describe('headerRowLayout', () => {
+  test('flag off: one row that never wraps', () => {
+    expect(headerRowLayout(false)).toBe('flex items-center justify-between');
+  });
+
+  test('flag on: the row wraps with a gap', () => {
+    expect(headerRowLayout(true)).toContain('flex-wrap');
+    expect(headerRowLayout(true)).toContain('gap-3');
   });
 });

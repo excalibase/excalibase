@@ -14,9 +14,10 @@ vi.mock('../api/client', () => ({
 
 const usersPath = '/provision/proj-doc/documentdb/users';
 
-function mockServer(documentDb = true) {
+function mockServer(documentDb = true, studioV2 = false) {
   vi.mocked(api.get).mockImplementation((url: string) => {
     const reply = (data: unknown) => Promise.resolve({ data } as never);
+    if (url === '/config') return reply({ deploymentMode: 'cloud', features: { studio_v2: studioV2 } });
     if (url === '/provision/proj-doc') return reply({ projectId: 'proj-doc', documentDb });
     if (url === usersPath) {
       return reply({
@@ -270,5 +271,21 @@ describe('Database sub-navigation', () => {
     await screen.findByRole('link', { name: /tables/i });
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/provision/proj-doc'));
     expect(screen.queryByRole('link', { name: /mongo users/i })).toBeNull();
+  });
+});
+
+describe('MongoUsersPage title', () => {
+  test('studio_v2: an h1', async () => {
+    mockServer(true, true);
+    renderAt(<MongoUsersPage />);
+    expect(await screen.findByRole('heading', { level: 1, name: /mongo users/i })).toBeInTheDocument();
+  });
+
+  test('flag off: the old h3 and no h1', async () => {
+    mockServer(true, false);
+    renderAt(<MongoUsersPage />);
+    expect(await screen.findByRole('heading', { level: 3, name: /mongo users/i })).toBeInTheDocument();
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
   });
 });
