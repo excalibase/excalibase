@@ -1,0 +1,145 @@
+package apppreviews
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+)
+
+// lockSpace serialises preview creation across replicas, so the caps hold.
+const lockSpace = 6601
+
+const columns = `id, app_id, project_id, number, hostname, status, commit_sha, COALESCE(deployed_sha, ''),
+	COALESCE(failure_reason, ''), COALESCE(preview_app_id, ''), created_by, created_at, updated_at`
+
+// PostgresStore keeps previews in app_previews.
+type PostgresStore struct{ db *sql.DB }
+
+var _ Store = (*PostgresStore)(nil)
+
+func NewPostgresStore(db *sql.DB) *PostgresStore { return &PostgresStore{db: db} }
+
+type scanner interface{ Scan(dest ...any) error }
+
+func scanPreview(row scanner) (*Preview, error) {
+	preview := &Preview{}
+	err := row.Scan(&preview.ID, &preview.AppID, &preview.ProjectID, &preview.Number, &preview.Hostname, &preview.Status, &preview.CommitSHA,
+		&preview.DeployedSHA, &preview.FailureReason, &preview.PreviewAppID, &preview.CreatedBy, &preview.CreatedAt, &preview.UpdatedAt)
+	return preview, err
+}
+
+func (s *PostgresStore) Open(ctx context.Context, preview *Preview, maxPerProject, maxInstall int) (*Preview, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin preview open: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, lockSpace); err != nil {
+		return nil, fmt.Errorf("lock preview counts: %w", err)
+	}
+	held, err := scanPreview(tx.QueryRowContext(ctx, `SELECT `+columns+` FROM app_previews
+		WHERE project_id = $1 AND app_id = $2 AND number = $3`, preview.ProjectID, preview.AppID, preview.Number))
+	switch {
+	case err == nil:
+		return reopen(ctx, tx, held, preview)
+	case !errors.Is(err, sql.ErrNoRows):
+		return nil, fmt.Errorf("read the preview: %w", err)
+	}
+	var inProject, inInstall int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE project_id = $1), count(*) FROM app_previews`,
+		preview.ProjectID).Scan(&inProject, &inInstall); err != nil {
+		return nil, fmt.Errorf("count previews: %w", err)
+	}
+	if inProject >= maxPerProject {
+		return nil, ErrLimitReached
+	}
+	if inInstall >= maxInstall {
+		return nil, ErrInstallFull
+	}
+	result, err := tx.ExecContext(ctx, `INSERT INTO app_previews (id, app_id, project_id, number, hostname, status, commit_sha, created_by, created_at, updated_at)
+		SELECT $1, id, project_id, $4, $5, $6, $7, $8, $9, $10 FROM apps WHERE id = $2 AND project_id = $3`,
+		preview.ID, preview.AppID, preview.ProjectID, preview.Number, preview.Hostname, preview.Status, preview.CommitSHA,
+		preview.CreatedBy, preview.CreatedAt, preview.UpdatedAt)
+	if err != nil {
+		return nil, fmt.Errorf("create the preview: %w", err)
+	}
+	if err := touchedOne(result, ErrNotFound); err != nil {
+		return nil, err
+	}
+	created := *preview
+	return &created, tx.Commit()
+}
+
+// reopen marks a held preview BUILDING at the new commit; one being removed is refused.
+func reopen(ctx context.Context, tx *sql.Tx, held, asked *Preview) (*Preview, error) {
+	if held.Status == StatusRemoving {
+		return nil, ErrRemoving
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE app_previews SET status = $2, commit_sha = $3, failure_reason = NULL, updated_at = $4
+		WHERE id = $1`, held.ID, StatusBuilding, asked.CommitSHA, asked.UpdatedAt); err != nil {
+		return nil, fmt.Errorf("reopen the preview: %w", err)
+	}
+	held.Status, held.CommitSHA, held.FailureReason, held.UpdatedAt = StatusBuilding, asked.CommitSHA, "", asked.UpdatedAt
+	return held, tx.Commit()
+}
+
+func (s *PostgresStore) Get(ctx context.Context, projectID, appID, id string) (*Preview, error) {
+	preview, err := scanPreview(s.db.QueryRowContext(ctx, `SELECT `+columns+` FROM app_previews
+		WHERE project_id = $1 AND app_id = $2 AND id = $3`, projectID, appID, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return preview, err
+}
+
+func (s *PostgresStore) List(ctx context.Context, projectID, appID string) ([]*Preview, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+` FROM app_previews WHERE project_id = $1 AND app_id = $2 ORDER BY created_at`, projectID, appID)
+	if err != nil {
+		return nil, fmt.Errorf("list previews: %w", err)
+	}
+	defer rows.Close()
+	var found []*Preview
+	for rows.Next() {
+		preview, err := scanPreview(rows)
+		if err != nil {
+			return nil, err
+		}
+		found = append(found, preview)
+	}
+	return found, rows.Err()
+}
+
+func (s *PostgresStore) Count(ctx context.Context, projectID string) (int, error) {
+	var count int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM app_previews WHERE project_id = $1`, projectID).Scan(&count)
+	return count, err
+}
+
+func (s *PostgresStore) MarkRemoving(ctx context.Context, projectID, id string) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE app_previews SET status = $3, updated_at = NOW() WHERE project_id = $1 AND id = $2`,
+		projectID, id, StatusRemoving)
+	if err != nil {
+		return fmt.Errorf("mark the preview removing: %w", err)
+	}
+	return touchedOne(result, ErrNotFound)
+}
+
+func (s *PostgresStore) Delete(ctx context.Context, projectID, id string) error {
+	result, err := s.db.ExecContext(ctx, `DELETE FROM app_previews WHERE project_id = $1 AND id = $2`, projectID, id)
+	if err != nil {
+		return fmt.Errorf("delete the preview: %w", err)
+	}
+	return touchedOne(result, ErrNotFound)
+}
+
+func touchedOne(result sql.Result, none error) error {
+	changed, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if changed == 0 {
+		return none
+	}
+	return nil
+}
