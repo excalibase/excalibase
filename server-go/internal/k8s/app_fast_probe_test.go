@@ -83,11 +83,13 @@ func TestFastSwitchProbes_TheStartupProbeUsesTheReadinessTimeout(t *testing.T) {
 	}
 }
 
-func TestFastSwitchProbes_ADiskAppDoesNotSleepBeforeItStops(t *testing.T) {
-	if lifecycle := renderWithFastProbes(t, true, true).Deployment.Spec.Template.Spec.Containers[0].Lifecycle; lifecycle != nil {
-		t.Errorf("the drain sleep is gap for an app whose new copy waits for the old: %+v", lifecycle)
+func TestFastSwitchProbes_ADiskAppDrainsBrieflyBeforeItStops(t *testing.T) {
+	fast := renderWithFastProbes(t, true, true).Deployment.Spec.Template.Spec.Containers[0].Lifecycle
+	if fast == nil || fast.PreStop == nil || fast.PreStop.Sleep == nil || fast.PreStop.Sleep.Seconds != 3 {
+		t.Fatalf("requests already on their way need a few seconds: %+v", fast)
 	}
-	if lifecycle := renderWithFastProbes(t, true, false).Deployment.Spec.Template.Spec.Containers[0].Lifecycle; lifecycle == nil {
-		t.Error("flag off: the drain stays")
+	stock := renderWithFastProbes(t, true, false).Deployment.Spec.Template.Spec.Containers[0].Lifecycle
+	if stock == nil || stock.PreStop.Sleep.Seconds != appDrainSeconds {
+		t.Errorf("flag off: the stock drain stays: %+v", stock)
 	}
 }

@@ -19,10 +19,10 @@ func useFastSwitchProbes(deployment *appsv1.Deployment) error {
 		ProbeHandler:  container.ReadinessProbe.ProbeHandler,
 		PeriodSeconds: 1, TimeoutSeconds: container.ReadinessProbe.TimeoutSeconds, FailureThreshold: switchStartupFailures,
 	}
-	// The drain sleep gives an ingress time to forget a pod that is about to stop. Here the old pod has to be
-	// gone before the new one can start, so the sleep is ten seconds of nothing served: the pod is already out
-	// of the Service when it begins (EXC-917, measured).
-	container.Lifecycle = nil
+	// The stock drain sleep (ten seconds) lets an ingress forget a pod that is about to stop. Here the new
+	// pod cannot start until the old one is gone, so those seconds are nothing served (EXC-917, measured on
+	// k3d): a short sleep keeps requests that were already on their way from failing.
+	container.Lifecycle = switchLifecycle()
 	container.ReadinessProbe.InitialDelaySeconds = 0
 	container.ReadinessProbe.PeriodSeconds = 2
 	hash, err := appConfigHash(*container)
@@ -31,4 +31,11 @@ func useFastSwitchProbes(deployment *appsv1.Deployment) error {
 	}
 	deployment.Spec.Template.Annotations[appConfigHashAnnotation] = hash
 	return nil
+}
+
+// switchDrainSeconds is the pause before a disk app's old pod stops: enough for the ingress to take the pod out.
+const switchDrainSeconds = 3
+
+func switchLifecycle() *corev1.Lifecycle {
+	return &corev1.Lifecycle{PreStop: &corev1.LifecycleHandler{Sleep: &corev1.SleepAction{Seconds: switchDrainSeconds}}}
 }
