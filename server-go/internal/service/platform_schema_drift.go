@@ -115,7 +115,10 @@ const attachedToPlatformTables = `
       UNION ALL SELECT w.ev_class, 'pg_rewrite'::regclass, w.oid FROM pg_rewrite w JOIN pg_class t ON t.oid = w.ev_class WHERE t.relnamespace = {{NS}}`
 
 // taintedTables are tables in {{NS}} that depend on something that is not the
-// platform's, or that a customer publication includes. The dependencies are the
+// platform's, or that a customer publication includes. The second publication
+// branch reads the pg_publication_tables view, which also lists the tables a
+// schema publication covers on 15+ and exists on 14, where pg_publication_namespace
+// does not. The dependencies are the
 // ones pg_depend records for the table and what is attached to it: a trigger's
 // function and WHEN clause, a policy's expressions and the relations it names, a
 // default, a CHECK, a foreign key's other table, a column's type and a domain's
@@ -125,8 +128,10 @@ var taintedTables = `(
     ) att WHERE EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid = att.classid AND d.objid = att.objid AND {{FOREIGN_DEP}})
     UNION SELECT pr.prrelid FROM pg_publication_rel pr JOIN pg_publication pu ON pu.oid = pr.prpubid
       JOIN pg_roles r ON r.oid = pu.pubowner JOIN pg_class t ON t.oid = pr.prrelid WHERE t.relnamespace = {{NS}} AND {{CUSTOMER_R}}
-    UNION SELECT t.oid FROM pg_class t JOIN pg_publication_namespace pn ON pn.pnnspid = t.relnamespace
-      JOIN pg_publication pu ON pu.oid = pn.pnpubid JOIN pg_roles r ON r.oid = pu.pubowner WHERE t.relnamespace = {{NS}} AND t.relkind IN ('r', 'p') AND {{CUSTOMER_R}}
+    UNION SELECT t.oid FROM pg_class t JOIN pg_namespace tn ON tn.oid = t.relnamespace
+      JOIN pg_publication_tables pt ON pt.schemaname = tn.nspname AND pt.tablename = t.relname
+      JOIN pg_publication pu ON pu.pubname = pt.pubname AND NOT pu.puballtables JOIN pg_roles r ON r.oid = pu.pubowner
+      WHERE t.relnamespace = {{NS}} AND t.relkind IN ('r', 'p') AND {{CUSTOMER_R}}
   )`
 
 // ignoredDependencyCatalogs are the catalogs a dependency can name that are
