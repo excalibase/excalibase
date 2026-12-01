@@ -3,6 +3,7 @@ package dockerapps
 import (
 	"context"
 	"errors"
+	dockercontainer "github.com/docker/docker/api/types/container"
 	"os"
 	"path/filepath"
 	"slices"
@@ -365,5 +366,19 @@ func TestAppReadyReplicasCountsOnlyTheCopiesTheEdgeRoutesTo(t *testing.T) {
 	h.deploy(app, "dep-2") // a second copy runs beside it, not routed yet
 	if got, _ := h.rt.AppReadyReplicas(context.Background(), testDB, name); got != 1 {
 		t.Errorf("ready %d: a copy the route does not name serves nobody", got)
+	}
+}
+
+func TestAppReadyReplicasIgnoresARoutedCopyThatIsStopped(t *testing.T) {
+	h := newHarness(t, nil)
+	app := freeApp()
+	h.rollout(app, "dep-1")
+	for _, serving := range h.engine.appContainers(app.ID) {
+		if err := h.engine.ContainerStop(context.Background(), serving.id, dockercontainer.StopOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, _ := h.rt.AppReadyReplicas(context.Background(), testDB, k8s.AppObjectName(app.Name)); got != 0 {
+		t.Errorf("ready %d: a stopped container still named by the route serves nobody", got)
 	}
 }

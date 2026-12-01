@@ -170,7 +170,7 @@ type MockClient struct {
 	DomainOptions       map[string]AppDomainOptions
 	RestoreRouteErr     error
 	ApplyAppWorkloadErr error
-	// ApplyAppWorkloadFunc sees each apply, before it is stored; it must not call the mock.
+	// ApplyAppWorkloadFunc sees each apply, before it is stored, with the mock unlocked.
 	ApplyAppWorkloadFunc func(ctx context.Context, namespace string, workload *AppWorkload) error
 
 	ApplyAppLimitsErr error
@@ -944,7 +944,10 @@ func (m *MockClient) ApplyAppWorkload(ctx context.Context, namespace string, wor
 	}
 	m.Calls = append(m.Calls, "ApplyAppWorkload:"+namespace+"/"+name)
 	if m.ApplyAppWorkloadFunc != nil {
-		if err := m.ApplyAppWorkloadFunc(ctx, namespace, workload); err != nil {
+		m.mu.Unlock() // an apply takes time without blocking readers, and may drive the mock
+		err := m.ApplyAppWorkloadFunc(ctx, namespace, workload)
+		m.mu.Lock()
+		if err != nil {
 			return err
 		}
 	}
@@ -1016,6 +1019,19 @@ func (m *MockClient) SetAppAvailable(key string, available int32) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.AppAvailable[key] = available
+}
+
+// ReadyReplicaReads is how many times the app's ready copies were read, to prove a sampler stopped.
+func (m *MockClient) ReadyReplicaReads() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	reads := 0
+	for _, call := range m.Calls {
+		if strings.HasPrefix(call, "AppAvailableReplicas:") {
+			reads++
+		}
+	}
+	return reads
 }
 
 func (m *MockClient) AppAvailableReplicas(ctx context.Context, namespace, name string) (int32, error) {

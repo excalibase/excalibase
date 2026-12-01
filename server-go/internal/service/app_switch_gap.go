@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
@@ -13,25 +14,24 @@ import (
 const defaultGapPoll = 200 * time.Millisecond
 
 // gapMeter adds up the time an app served nothing while its deploy switched, from the
-// samples of how many copies were available. It is not safe for concurrent use.
+// samples of how many copies were ready. Its sampler goroutine is the only writer until end returns.
 type gapMeter struct {
-	began      time.Time
-	wasServing bool
-	downSince  *time.Time
-	total      time.Duration
+	began     time.Time
+	downSince *time.Time
+	total     time.Duration
+	stop      chan struct{}
+	done      chan struct{}
+	stopOnce  sync.Once
 }
 
-// newGapMeter starts when the new workload is applied. An app that served nothing before has no gap to
-// measure. The gap runs from the first sample that finds no copy ready, so the image pull and anything else
-// done while the old copy still serves is not in it; it is under-counted by at most one sampling interval.
-func newGapMeter(began time.Time, wasServing bool) *gapMeter {
-	return &gapMeter{began: began, wasServing: wasServing}
+// newGapMeter starts for an app that is serving now. The gap runs from the first sample that finds no
+// copy ready, so the image pull and anything else done while the old copy still serves is not in it; it is
+// under-counted by at most one sampling interval.
+func newGapMeter(began time.Time) *gapMeter {
+	return &gapMeter{began: began, stop: make(chan struct{}), done: make(chan struct{})}
 }
 
 func (m *gapMeter) observe(now time.Time, available int32) {
-	if !m.wasServing {
-		return
-	}
 	switch {
 	case available == 0 && m.downSince == nil:
 		down := now
@@ -45,7 +45,18 @@ func (m *gapMeter) observe(now time.Time, available int32) {
 // gap counts finished stretches only: a copy still down has no finished switch.
 func (m *gapMeter) gap() time.Duration { return m.total }
 
-// beginGapMeter starts measuring the switch of a disk app's deploy, just before the workload is applied.
+// end stops the sampler after one last sample and waits for it. A nil meter, or one ended twice, is fine.
+func (m *gapMeter) end() {
+	if m == nil {
+		return
+	}
+	m.stopOnce.Do(func() { close(m.stop) })
+	<-m.done
+}
+
+// beginGapMeter starts measuring the switch of a disk app's deploy, just before the workload is applied,
+// so the stop of the old copy inside the apply (a single host does it there) is part of the gap.
+// An app that serves nothing now has no gap to measure and gets no meter.
 func (s *AppDeployService) beginGapMeter(ctx context.Context, deployID, namespace, name string, app *apphost.App) {
 	if app.Disk == nil {
 		return
@@ -55,22 +66,38 @@ func (s *AppDeployService) beginGapMeter(ctx context.Context, deployID, namespac
 		log.Printf("deploy %s: read serving replicas before the switch: %v", deployID, err)
 		return
 	}
+	if available == 0 {
+		return
+	}
+	now := time.Now()
+	meter := newGapMeter(now)
 	s.gapMu.Lock()
-	defer s.gapMu.Unlock()
 	if s.gapMeters == nil {
 		s.gapMeters = map[string]*gapMeter{}
 	}
-	now := time.Now()
-	for id, meter := range s.gapMeters { // a meter whose deploy never reached its watch must not stay forever
-		if now.Sub(meter.began) > gapMeterLifetime {
+	var stale []*gapMeter
+	for id, old := range s.gapMeters { // a meter whose deploy never reached its watch must not stay forever
+		if now.Sub(old.began) > gapMeterLifetime {
+			stale = append(stale, old)
 			delete(s.gapMeters, id)
 		}
 	}
-	s.gapMeters[deployID] = newGapMeter(now, available > 0)
+	if previous := s.gapMeters[deployID]; previous != nil { // a retried apply starts its meter over
+		stale = append(stale, previous)
+	}
+	s.gapMeters[deployID] = meter
+	s.gapMu.Unlock()
+	for _, old := range stale {
+		old.end()
+	}
+	go s.sampleGap(meter, namespace, name)
 }
 
-// gapMeterLifetime is how long a meter may wait for its deploy's watch to take it.
+// gapMeterLifetime bounds a meter, and its sampler, whose deploy never reaches its watch.
 const gapMeterLifetime = time.Hour
+
+// gapSampleTimeout bounds one read, so a hung API call cannot hold the watch.
+const gapSampleTimeout = 5 * time.Second
 
 // takeGapMeter hands over the deploy's meter, and forgets it.
 func (s *AppDeployService) takeGapMeter(deployID string) *gapMeter {
@@ -81,25 +108,35 @@ func (s *AppDeployService) takeGapMeter(deployID string) *gapMeter {
 	return meter
 }
 
-// sampleGap samples the app until stop is closed, and takes one last sample then.
-func (s *AppDeployService) sampleGap(meter *gapMeter, namespace, name string, stop <-chan struct{}, done chan<- struct{}) {
-	defer close(done)
+// dropGapMeter ends the deploy's meter without a report: the deploy failed or was never watched.
+func (s *AppDeployService) dropGapMeter(deployID string) {
+	s.takeGapMeter(deployID).end()
+}
+
+// sampleGap samples the app until the meter is ended (one last sample then) or its lifetime runs out.
+func (s *AppDeployService) sampleGap(meter *gapMeter, namespace, name string) {
+	defer close(meter.done)
 	poll := s.gapPoll
 	if poll <= 0 {
 		poll = defaultGapPoll
 	}
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
+	expiry := time.NewTimer(gapMeterLifetime)
+	defer expiry.Stop()
 	sample := func() {
-		available, err := s.runtime.AppReadyReplicas(context.Background(), namespace, name)
-		if err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), gapSampleTimeout)
+		defer cancel()
+		if available, err := s.runtime.AppReadyReplicas(ctx, namespace, name); err == nil {
 			meter.observe(time.Now(), available)
 		}
 	}
 	for {
 		select {
-		case <-stop:
+		case <-meter.stop:
 			sample()
+			return
+		case <-expiry.C:
 			return
 		case <-ticker.C:
 			sample()
@@ -107,18 +144,12 @@ func (s *AppDeployService) sampleGap(meter *gapMeter, namespace, name string, st
 	}
 }
 
-// waitMeasured waits for the rollout and, for a disk app that served before, measures how long it stood still.
+// waitMeasured waits for the rollout and, for a disk app that served before, reports how long it stood still.
 func (s *AppDeployService) waitMeasured(ctx context.Context, deploy *apphost.Deploy, namespace, name string, timeout time.Duration) error {
 	meter := s.takeGapMeter(deploy.ID)
-	if meter == nil {
-		return s.runtime.WaitForAppRollout(ctx, namespace, name, deploy.ID, timeout)
-	}
-	stop, done := make(chan struct{}), make(chan struct{})
-	go s.sampleGap(meter, namespace, name, stop, done)
 	err := s.runtime.WaitForAppRollout(ctx, namespace, name, deploy.ID, timeout)
-	close(stop)
-	<-done
-	if err != nil {
+	meter.end()
+	if err != nil || meter == nil {
 		return err
 	}
 	if gap := meter.gap(); gap > 0 {
