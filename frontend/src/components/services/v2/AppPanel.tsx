@@ -2,10 +2,14 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Pencil, Rocket, Workflow } from 'lucide-react';
 import { apiErrorMessage, isDeployInProgress, useApp, useDeployApp, useDeploys, useRedeployApp, type App, type Deploy } from '../../../api/apps';
+import { isTrustRequired } from '../../../api/trust';
 import { useCustomDomainsEnabled, useFeatureEnabled } from '../../../hooks/useDeploymentMode';
 import { useProjectRole } from '../../../hooks/useProjectRole';
 import { CurrentDeploy, DiskStopBanner, RestartsBanner, Settings, Variables } from '../../../pages/ContainerDetailPage';
 import { AppDiskCard } from '../../containers/AppDiskCard';
+import { CrashLoopNotice } from '../../containers/CrashLoopNotice';
+import { DeployPolicyCard } from '../../containers/DeployPolicyCard';
+import { VerifyAccountCard } from '../../trust/VerifyAccountCard';
 import { AppDomains, HostCertificateBadge } from '../../containers/AppDomains';
 import { AppGitBuilds } from '../../containers/AppGitBuilds';
 import { AppLogs } from '../../containers/AppLogs';
@@ -34,6 +38,7 @@ function Overview({ projectId, app, deploys }: DeploysProps) {
   const [lifecycleError, setLifecycleError] = useState<unknown>(null);
   const customDomains = useCustomDomainsEnabled();
   const { enabled: pipeline } = useFeatureEnabled('pipeline');
+  const { canDevelop } = useProjectRole(projectId);
   const newest = deploys[0];
   const busy = deployApp.isPending || (newest !== undefined && isDeployInProgress(newest.status));
   const actionError = deployApp.error ?? lifecycleError;
@@ -61,7 +66,9 @@ function Overview({ projectId, app, deploys }: DeploysProps) {
           {apiErrorMessage(actionError, lifecycleError ? 'The app could not be changed' : 'The deploy could not be started')}
         </div>
       )}
+      {isTrustRequired(actionError) && <VerifyAccountCard />}
       <DiskStopBanner reason={diskStopReason(app, newest)} />
+      <CrashLoopNotice app={app} canStart={canDevelop} onError={setLifecycleError} followMs={POLL_MS} />
       <RestartsBanner app={app} />
       <CurrentDeploy deploy={newest} />
       {newest?.finishedAt && <p className="text-xs text-text-tertiary">Last finished {formatWhen(newest.finishedAt)}</p>}
@@ -114,9 +121,11 @@ function MetricsTab({ projectId }: Pick<AppProps, 'projectId'>) {
 
 function SettingsTab({ projectId, app }: AppProps) {
   const customDomains = useCustomDomainsEnabled();
+  const { canDevelop } = useProjectRole(projectId);
   return (
     <div className="space-y-6">
       <Settings app={app} />
+      <DeployPolicyCard app={app} canEdit={canDevelop} />
       {app.disk && <AppDiskCard app={{ ...app, disk: app.disk }} />}
       {customDomains && <AppDomains projectId={projectId} appId={app.id} />}
       <Link to={`/project/${projectId}/containers/${app.id}/edit`} className={secondaryButton}>
