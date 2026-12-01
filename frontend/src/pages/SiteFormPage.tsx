@@ -146,7 +146,10 @@ function CreateSiteOrNotice({ projectId }: { readonly projectId: string }) {
   return <CreateSiteForm projectId={projectId} />;
 }
 
-export function SiteFormPage() {
+export const NEW_SITE_NOTE = 'A name for its address, and how unknown paths are answered.';
+
+// headless: Studio v2 puts its own page heading above the form.
+export function SiteFormPage({ headless = false }: { readonly headless?: boolean } = {}) {
   const { projectId = '' } = useParams<{ projectId: string }>();
   return (
     <div data-testid="site-form-page">
@@ -157,10 +160,7 @@ export function SiteFormPage() {
         ← Sites
       </Link>
       <div className="mt-3">
-        <SitesHeader
-          title="New site"
-          subtitle="A name for its address, and how unknown paths are answered."
-        />
+        {!headless && <SitesHeader title="New site" subtitle={NEW_SITE_NOTE} />}
         <SitesGate projectId={projectId}>
           <CreateSiteOrNotice projectId={projectId} />
         </SitesGate>
