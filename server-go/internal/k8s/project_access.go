@@ -251,6 +251,14 @@ type Backoff struct {
 	Initial, Max time.Duration
 }
 
+// nextWait doubles wait, up to ceiling.
+func nextWait(wait, ceiling time.Duration) time.Duration {
+	if doubled := wait * 2; doubled < ceiling {
+		return doubled
+	}
+	return ceiling
+}
+
 // DefaultRetryBackoff is what the boot backfill's retries wait between rounds.
 var DefaultRetryBackoff = Backoff{Initial: 5 * time.Second, Max: 2 * time.Minute}
 
@@ -290,7 +298,7 @@ func (c *Client) RetryProjectAccess(ctx context.Context, namespaces []string, ba
 			return abandoned
 		case <-time.After(wait):
 		}
-		wait = min(wait*2, backoff.Max)
+		wait = nextWait(wait, backoff.Max)
 	}
 	return abandoned
 }
