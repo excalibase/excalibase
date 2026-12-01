@@ -192,29 +192,39 @@ const (
 	appTmpMountPath  = "/tmp"
 )
 
-// mountAppScratch gives the read-only root its writable scratch: /tmp and a directory for each
-// VOLUME the image declares, which would otherwise be uncapped space on the node's disk. They are
-// memory emptyDirs, so the kernel enforces the size (a disk emptyDir is only checked by eviction
-// after the fact) and the bytes are charged to the container's memory limit, as on a single host.
-// percent of that limit is shared evenly between them. A path the app's own disk is mounted at keeps the disk.
+// mountAppScratch gives the read-only root its writable scratch: /tmp, /var/cache, /var/cache/nginx and /var/run (stock
+// nginx, Apache and Node write there at start-up) and a directory for each VOLUME the image declares,
+// which would otherwise be uncapped space on the node's disk. They are memory emptyDirs, so the kernel
+// enforces the size (a disk emptyDir is only checked by eviction after the fact) and the bytes are
+// charged to the container's memory limit, as on a single host. percent of that limit is the budget:
+// each system path gets an eighth, /tmp and the image volumes share the rest. A path the app's
+// own disk is mounted at keeps the disk.
+//
+// Kubernetes has no noexec for an emptyDir, and under gVisor a mount option reaches the sandbox only
+// through a pod annotation naming the kubelet's per-pod host path, unknowable in a Deployment.
+// So these mounts are writable and executable here; the single host mounts them noexec.
 func mountAppScratch(deployment *appsv1.Deployment, resources corev1.ResourceRequirements, percent int, imageVolumes []string, diskPath string) error {
 	paths := scratchPaths(imageVolumes, diskPath)
+	budget := resources.Limits.Memory().Value() * int64(percent) / 100
 	// size 0 would mean no limit: a missing memory limit, or a share that rounds to nothing, is refused.
-	each := resources.Limits.Memory().Value() * int64(percent) / 100 / int64(1+len(paths))
+	system, each := apphost.ScratchSizes(budget, len(paths))
 	if each < 1 {
-		return fmt.Errorf("%w: %d%% of the %d byte memory limit leaves no room for /tmp and %d image volumes",
+		return fmt.Errorf("%w: %d%% of the %d byte memory limit leaves no room for /tmp, the system paths and %d image volumes",
 			ErrRenderApp, percent, resources.Limits.Memory().Value(), len(paths))
 	}
 	pod := &deployment.Spec.Template.Spec
-	for index, path := range append([]string{appTmpMountPath}, paths...) {
-		name := appTmpVolumeName
-		if index > 0 {
-			name = fmt.Sprintf("vol-%d", index)
-		}
+	mount := func(name, path string, size int64) {
 		pod.Volumes = append(pod.Volumes, corev1.Volume{Name: name, VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumMemory, SizeLimit: resource.NewQuantity(each, resource.BinarySI)},
+			EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumMemory, SizeLimit: resource.NewQuantity(size, resource.BinarySI)},
 		}})
 		pod.Containers[0].VolumeMounts = append(pod.Containers[0].VolumeMounts, corev1.VolumeMount{Name: name, MountPath: path})
+	}
+	mount(appTmpVolumeName, appTmpMountPath, each)
+	for index, path := range apphost.SystemScratchPaths {
+		mount(fmt.Sprintf("sys-%d", index), path, system)
+	}
+	for index, path := range paths {
+		mount(fmt.Sprintf("vol-%d", index+1), path, each)
 	}
 	return nil
 }
@@ -224,7 +234,7 @@ func scratchPaths(imageVolumes []string, diskPath string) []string {
 	paths := []string{}
 	for _, declared := range imageVolumes {
 		cleaned := path.Clean("/" + declared)
-		if cleaned == appTmpMountPath || cleaned == diskPath || slices.Contains(paths, cleaned) {
+		if cleaned == appTmpMountPath || apphost.IsSystemScratchPath(cleaned) || cleaned == diskPath || slices.Contains(paths, cleaned) {
 			continue
 		}
 		paths = append(paths, cleaned)

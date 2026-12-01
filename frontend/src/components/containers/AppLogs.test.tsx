@@ -59,4 +59,32 @@ describe('AppLogs', () => {
     renderLogs(60_000);
     expect(await screen.findByRole('alert')).toHaveTextContent('not found');
   });
+
+  test('names the writable paths when the app hits the read-only root', async () => {
+    vi.mocked(api.get).mockResolvedValue({
+      data: {
+        lines: [
+          {
+            pod: 'web-1',
+            time: '2026-09-27T10:00:00Z',
+            text: 'nginx: [emerg] mkdir() "/var/cache/nginx/x" failed (30: Read-only file system)',
+          },
+        ],
+      },
+    } as never);
+    renderLogs(60_000);
+    const hint = await screen.findByTestId('app-logs-readonly-hint');
+    expect(hint).toHaveTextContent('/tmp');
+    expect(hint).toHaveTextContent('/var/cache');
+    expect(hint).toHaveTextContent('/var/run');
+  });
+
+  test('shows no read-only hint for ordinary output', async () => {
+    vi.mocked(api.get).mockResolvedValue({
+      data: { lines: [{ pod: 'web-1', time: '2026-09-27T10:00:00Z', text: 'listening on 8080' }] },
+    } as never);
+    renderLogs(60_000);
+    expect(await screen.findByText('listening on 8080')).toBeInTheDocument();
+    expect(screen.queryByTestId('app-logs-readonly-hint')).not.toBeInTheDocument();
+  });
 });

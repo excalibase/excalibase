@@ -5,6 +5,7 @@ package k8s
 import (
 	"context"
 	"errors"
+	"io"
 	"strconv"
 	"strings"
 	"testing"
@@ -184,4 +185,46 @@ func assertUnschedulableFailsFast(t *testing.T, g *gvisorCluster, namespace stri
 	if time.Since(start) > 2*time.Minute {
 		t.Errorf("took %s, want fail fast", time.Since(start))
 	}
+}
+
+// Stock nginx writes /var/cache/nginx/client_temp and its pid under /var/run, so it crash-looped under the read-only root
+// until those paths were scratch mounts. It must roll out and serve under gVisor with the root still read-only.
+// Run with: go test ./internal/k8s/ -tags=live -run TestK3sGVisorStockNginx -v -timeout 30m
+func TestK3sGVisorStockNginx(t *testing.T) {
+	g := startGVisorK3s(t, gvisorPlatformSystrap)
+	namespace := g.createNamespace(t, "org1-proj1")
+	app := liveApp("web", "nginx:1.29-alpine", 80)
+	app.HealthCheckPath = "/"
+	if err := g.deployApp(t, namespace, app, 4*time.Minute); err != nil {
+		t.Logf("nginx log: %s", g.podLog(t, namespace, "web"))
+		t.Fatalf("stock nginx: want a rollout, got %v", err)
+	}
+	pod := g.appPod(t, namespace, "web")
+	if page := g.nodeShell(t, "wget -qO- http://"+pod.Status.PodIP+":80/"); !strings.Contains(page, "Welcome to nginx") {
+		t.Fatalf("GET :80 = %q, want the nginx welcome page", page)
+	}
+	if out := g.exec(t, pod, "touch /etc/probe 2>&1; echo $?"); strings.TrimSpace(out[strings.LastIndex(out, "\n")+1:]) == "0" {
+		t.Fatalf("the root filesystem is writable: %q", out)
+	}
+	if pod.Status.ContainerStatuses[0].RestartCount != 0 {
+		t.Fatalf("nginx restarted %d times", pod.Status.ContainerStatuses[0].RestartCount)
+	}
+	// Kubernetes has no noexec for an emptyDir, and gVisor's mount-hint annotation needs the kubelet's per-pod
+	// host path (tried with a hostPath volume too: the hint was ignored). Exec from these mounts is not refused
+	// on a cluster; recorded here, not asserted, so a node-level fix shows up as a changed log line.
+	t.Logf("exec from /var/cache on a cluster: %s", strings.TrimSpace(g.exec(t, pod,
+		"cp /bin/busybox /var/cache/busybox && /var/cache/busybox echo ran 2>&1; echo exit=$?")))
+}
+
+// podLog is the app's last container log, for a failed rollout's message.
+func (g *gvisorCluster) podLog(t *testing.T, namespace, name string) string {
+	t.Helper()
+	pod := g.appPod(t, namespace, name)
+	stream, err := g.clientset.CoreV1().Pods(namespace).GetLogs(pod.Name, &corev1.PodLogOptions{Previous: true}).Stream(context.Background())
+	if err != nil {
+		return err.Error()
+	}
+	defer stream.Close()
+	logs, _ := io.ReadAll(stream)
+	return string(logs)
 }

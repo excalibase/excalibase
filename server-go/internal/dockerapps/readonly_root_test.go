@@ -30,15 +30,38 @@ func TestAppRootIsReadOnlyWithACappedTmp(t *testing.T) {
 	}
 	opts := c.host.Tmpfs["/tmp"]
 	// The harness app is limited to 256 MiB of memory; the default share is a quarter.
-	want := "size=" + "67108864"
+	// A quarter of it is the scratch budget: an eighth of that for each of /var/cache and /var/run, the rest for /tmp.
+	_, tmpSize := apphost.ScratchSizes(256*1024*1024*25/100, 0)
+	want := "size=" + strconv.FormatInt(tmpSize, 10)
 	if !strings.Contains(opts, want) || !strings.Contains(opts, "mode=1777") || !strings.Contains(opts, "nosuid") || !strings.Contains(opts, "nodev") {
 		t.Fatalf("/tmp tmpfs options %q, want %s, mode=1777, nosuid, nodev", opts, want)
 	}
 	if strings.Contains(opts, "noexec") || !slices.Contains(strings.Split(opts, ","), "exec") {
 		t.Fatalf("/tmp tmpfs options %q: the engine adds noexec unless exec is passed, and runtimes unpack and run helpers from /tmp", opts)
 	}
-	if len(c.host.Tmpfs) != 1 {
-		t.Fatalf("tmpfs mounts %v, want /tmp only", c.host.Tmpfs)
+	if len(c.host.Tmpfs) != 4 {
+		t.Fatalf("tmpfs mounts %v, want /tmp and the system paths", c.host.Tmpfs)
+	}
+}
+
+// Stock nginx and Apache write /var/cache and /var/run at start-up. The tmpfs there is capped and
+// noexec, so a binary an app downloads into it cannot be run; /tmp stays exec for the native helpers runtimes unpack.
+func TestSystemScratchPathsAreCappedNoexecTmpfs(t *testing.T) {
+	h := newHarness(t, nil)
+	h.deploy(freeApp(), "dep-1")
+	c := h.engine.appContainers("app-01")[0]
+	system, _ := apphost.ScratchSizes(256*1024*1024*25/100, 0)
+	for _, path := range apphost.SystemScratchPaths {
+		opts := c.host.Tmpfs[path]
+		flags := strings.Split(opts, ",")
+		for _, want := range []string{"rw", "noexec", "nosuid", "nodev", "size=" + strconv.FormatInt(system, 10)} {
+			if !slices.Contains(flags, want) {
+				t.Errorf("%s tmpfs options %q lack %s", path, opts, want)
+			}
+		}
+	}
+	if !c.host.ReadonlyRootfs {
+		t.Fatal("the root filesystem must stay read-only")
 	}
 }
 
@@ -173,7 +196,8 @@ func TestProbeFillerUsesThePlatformsToolsImage(t *testing.T) {
 }
 
 func TestTmpShareFollowsTheOperatorsPercentage(t *testing.T) {
-	for percent, want := range map[int]string{10: "size=26843545", 50: "size=134217728", 100: "size=268435456"} {
+	// 256 MiB of memory; /tmp is what is left after an eighth each for the three system paths.
+	for percent, want := range map[int]string{10: "size=16777216", 50: "size=83886080", 100: "size=167772160"} {
 		h := newHarness(t, func(o *Options) { o.TmpPercent = percent })
 		h.deploy(freeApp(), "dep-1")
 		if got := h.engine.appContainers("app-01")[0].host.Tmpfs["/tmp"]; !strings.Contains(got, want) {
@@ -220,11 +244,12 @@ func TestTmpPercentIsValidated(t *testing.T) {
 // path gets a capped tmpfs of its own that keeps the image's files; none is left to the engine.
 func TestImageVolumesBecomeCappedTmpfs(t *testing.T) {
 	h := newHarness(t, func(o *Options) { o.TmpCopyUp = true })
-	h.engine.imageVolumes = []string{"/var/lib/app", "/cache", "/cache/", "/tmp"}
+	h.engine.imageVolumes = []string{"/var/lib/app", "/cache", "/cache/", "/tmp", "/var/cache"}
 	h.deploy(freeApp(), "dep-1")
 	c := h.engine.appContainers("app-01")[0]
 	// 25% of 256 MiB is shared by /tmp and the two volumes.
-	share := "size=" + strconv.FormatInt(256*1024*1024*25/100/3, 10)
+	_, each := apphost.ScratchSizes(256*1024*1024*25/100, 2)
+	share := "size=" + strconv.FormatInt(each, 10)
 	for _, path := range []string{"/tmp", "/var/lib/app", "/cache"} {
 		opts := c.host.Tmpfs[path]
 		if !strings.Contains(opts, share) || !strings.Contains(opts, "exec") || strings.Contains(opts, "noexec") {
