@@ -90,6 +90,10 @@ type AppWorkload struct {
 	dropHostCertificate bool
 	// Disk is the app's persistent volume claim; nil when it has no disk.
 	Disk *corev1.PersistentVolumeClaim
+	// PreparedSwitch asks a runtime that stops the old copy of a disk app before the new one
+	// runs to get everything else ready first (EXC-917): the new containers are created, or the
+	// image pulled, while the old copy still serves. Set by the deploy, not by the renderer.
+	PreparedSwitch bool
 	// Limits are the plan limits the workload was rendered with; a single host
 	// enforces them itself, from this.
 	Limits config.PlanLimits

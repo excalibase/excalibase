@@ -41,6 +41,15 @@ This protects new disks only. Every disk made before the flag was on keeps `Read
 
 Existing claims keep `ReadWriteOnce`: the access mode of a claim cannot change. A disk moves to a new claim whenever the platform copies it (lowering a disk already does, and the copy makes the new claim `ReadWriteOncePod` when the flag is on). Moving every existing disk is a separate, planned change: stop the app, copy the disk to a new generation of the same size, switch, delete the old claim. It is not done silently by this flag.
 
+## Disk apps: getting ready before the switch
+
+With `FEATURE_APP_DISK_PREPARED_SWITCH=true`, an app with a disk is prepared while its old copy still serves, so the gap is only the stop and the start:
+
+- Kubernetes: a spare pod of the new image runs on the node the old pod is on, to pull the image there, then goes away. It mounts no disk, has no variables and runs no code of the image (its command is replaced by a path that exists in no image). If the image cannot be pulled the deploy fails with the old copy still serving. A spare that cannot run for another reason is given up on after two minutes and the switch goes on without it. An app whose image is not pinned to a digest is still asked about by the registry when the new pod starts; the saving is the layers.
+- Single host: the new container is created, not started, before the old one stops. It starts once the old one is gone, so only one container ever runs on the disk.
+
+Off by default.
+
 ## Limits to know
 
 - The pre-deploy command is a short surge outside the plan budget, like the extra copy of a rolling update. It is bounded by its time limit and its pod size is the app's own.

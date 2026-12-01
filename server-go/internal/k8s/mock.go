@@ -193,6 +193,8 @@ type MockClient struct {
 	RollBackErr     error
 	RollBacks       []*AppWorkload
 	AppAvailableErr error
+	// PrepareSwitchErr is what PrepareAppSwitch answers.
+	PrepareSwitchErr error
 
 	// Lifecycle, keyed "namespace/appID".
 	AppPaused      map[string]bool
@@ -989,6 +991,14 @@ func (m *MockClient) WaitForAppRollout(ctx context.Context, namespace, name, dep
 		return fn(ctx, namespace, name, deployID, timeout)
 	}
 	return err
+}
+
+// PrepareAppSwitch records the call and answers PrepareSwitchErr.
+func (m *MockClient) PrepareAppSwitch(_ context.Context, namespace, name string, _ *AppWorkload, _ time.Duration) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Calls = append(m.Calls, "PrepareAppSwitch:"+namespace+"/"+name)
+	return m.PrepareSwitchErr
 }
 
 // RunPreDeploy answers with PreDeployFunc when set, else with PreDeployResult.

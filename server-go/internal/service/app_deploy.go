@@ -534,6 +534,9 @@ func (s *AppDeployService) commitWorkload(ctx context.Context, app, target *apph
 	if err := s.runtime.CreateAppDisk(ctx, namespace, target, s.render.DiskStorageClass, s.diskJobsFor(ctx)); err != nil {
 		return fmt.Errorf("create the app's disk: %w", err)
 	}
+	if err := s.prepareSwitch(ctx, target, workload, namespace); err != nil {
+		return err
+	}
 	s.beginGapMeter(ctx, render.DeployID, namespace, k8s.AppObjectName(target.Name), target)
 	if err := s.runtime.ApplyAppWorkload(ctx, namespace, workload); err != nil {
 		return fmt.Errorf("apply app workload: %w", err)

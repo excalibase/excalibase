@@ -130,6 +130,10 @@ type fakeEngine struct {
 	calls    []string
 	// created keeps every container ever created, including the ones since removed.
 	created []*fakeContainer
+	// mostWriters is the most containers that ever ran at once on one named volume.
+	mostWriters int
+	// failCreateFor fails the create of any container whose name contains it.
+	failCreateFor string
 }
 
 func (f *fakeEngine) countCalls(prefix string) int {
@@ -235,6 +239,9 @@ func (f *fakeEngine) ContainerCreate(_ context.Context, config *container.Config
 	netCfg *network.NetworkingConfig, _ *ocispec.Platform, name string) (container.CreateResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failCreateFor != "" && strings.Contains(name, f.failCreateFor) {
+		return container.CreateResponse{}, errdefs.ErrUnavailable.WithMessage("create refused " + name)
+	}
 	if _, err := f.find(name); err == nil {
 		return container.CreateResponse{}, errdefs.ErrConflict.WithMessage("name in use " + name)
 	}
@@ -312,7 +319,29 @@ func (f *fakeEngine) ContainerStart(_ context.Context, id string, _ container.St
 	c.state = "running"
 	c.starts++
 	f.record("start %s", c.name)
+	f.countWriters(c)
 	return nil
+}
+
+// countWriters notes how many running containers share each named volume c mounts.
+func (f *fakeEngine) countWriters(c *fakeContainer) {
+	for _, m := range c.host.Mounts {
+		if m.Type != mount.TypeVolume || m.Source == "" {
+			continue
+		}
+		running := 0
+		for _, other := range f.containers {
+			if other.state != "running" {
+				continue
+			}
+			for _, om := range other.host.Mounts {
+				if om.Type == mount.TypeVolume && om.Source == m.Source {
+					running++
+				}
+			}
+		}
+		f.mostWriters = max(f.mostWriters, running)
+	}
 }
 
 func (f *fakeEngine) ContainerStop(_ context.Context, id string, _ container.StopOptions) error {

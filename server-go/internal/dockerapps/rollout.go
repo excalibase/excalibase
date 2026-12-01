@@ -47,19 +47,56 @@ func (r *Runtime) ApplyAppWorkload(ctx context.Context, namespace string, worklo
 		return err
 	}
 	// A retried apply starts this deploy over; Recreate also clears every other deploy.
+	if spec.Prepared && spec.Recreate {
+		return r.swapPrepared(ctx, spec, existing)
+	}
 	stale := where(existing, func(c container.Summary) bool { return spec.Recreate || c.Labels[labelDeploy] == spec.DeployID })
 	if err := r.retire(ctx, stale); err != nil {
 		return err
 	}
+	ids, err := r.createReplicas(ctx, spec)
+	if err != nil {
+		return err
+	}
+	return r.start(ctx, ids)
+}
+
+// swapPrepared is the switch of a disk app with its new containers made first: they are
+// created while the old ones still serve, so a container that cannot be made fails the deploy
+// before anything stops (a disk app runs one copy, so nothing half-made is left), and the gap is the stop and the start only. At most one container
+// runs on the disk at any step: the new ones start after the old are stopped.
+func (r *Runtime) swapPrepared(ctx context.Context, spec containerSpec, existing []container.Summary) error {
+	retry := where(existing, func(c container.Summary) bool { return c.Labels[labelDeploy] == spec.DeployID })
+	if err := r.retire(ctx, retry); err != nil {
+		return err
+	}
+	ids, err := r.createReplicas(ctx, spec)
+	if err != nil {
+		return err
+	}
+	earlier := where(existing, func(c container.Summary) bool { return c.Labels[labelDeploy] != spec.DeployID })
+	if err := r.retire(ctx, earlier); err != nil {
+		return err
+	}
+	return r.start(ctx, ids)
+}
+
+func (r *Runtime) createReplicas(ctx context.Context, spec containerSpec) ([]string, error) {
 	ids := make([]string, 0, spec.Replicas)
 	for replica := range spec.Replicas {
 		id, err := r.createAppContainer(ctx, spec, replica)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		ids = append(ids, id)
 	}
-	return r.start(ctx, ids)
+	return ids, nil
+}
+
+// PrepareAppSwitch has nothing to do on a single host: ApplyAppWorkload pulls the image before it
+// touches any container, and a prepared switch makes the new containers before the old stop.
+func (r *Runtime) PrepareAppSwitch(context.Context, string, string, *k8s.AppWorkload, time.Duration) error {
+	return nil
 }
 
 // requireProject refuses to run one project's app in another's scope.

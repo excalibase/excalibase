@@ -138,6 +138,8 @@ type KubeClient interface {
 	AppAvailableReplicas(ctx context.Context, namespace, name string) (int32, error)
 	// AppReadyReplicas counts the copies traffic can reach now, without the settling time AppAvailableReplicas waits out.
 	AppReadyReplicas(ctx context.Context, namespace, name string) (int32, error)
+	// PrepareAppSwitch gets the new image onto the node an app with a disk serves from, before its old copy stops (EXC-917); ErrPrepareSwitch when the image cannot be pulled.
+	PrepareAppSwitch(ctx context.Context, namespace, name string, workload *AppWorkload, timeout time.Duration) error
 	// RunPreDeploy runs the deploy's pre-deploy command to its end or to timeout, in a one-off container.
 	RunPreDeploy(ctx context.Context, namespace string, workload *AppWorkload, timeout time.Duration) (PreDeployResult, error)
 	// DeployLogTail is the end of the log of the copies a deploy started.
