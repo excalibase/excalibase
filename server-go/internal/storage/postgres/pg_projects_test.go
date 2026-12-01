@@ -366,7 +366,11 @@ func TestCreateProjectAndDeleteOrgNeverLeaveAContainerInADeletedOrg(t *testing.T
 			return nil
 		})
 	}()
-	<-inserted
+	select {
+	case <-inserted:
+	case err := <-createErr:
+		t.Fatalf("the create ended before it inserted: %v", err)
+	}
 	go func() { deleted <- store.DeleteOrg(ctx, "org-race") }()
 
 	if err := <-createErr; err != nil {
@@ -381,5 +385,63 @@ func TestCreateProjectAndDeleteOrgNeverLeaveAContainerInADeletedOrg(t *testing.T
 	}
 	if !orgExists(t, store, "org-race") {
 		t.Error("the org was deleted with a container being created in it")
+	}
+}
+
+func v2InsertDatabase(store *Store, container string, inst *domain.DatabaseInstance) error {
+	ctx := context.Background()
+	return store.WithV2Writer(ctx, func(w storage.ProjectWriter) error { return w.InsertDatabase(ctx, inst, container) })
+}
+
+func v2UpdateDatabase(store *Store, inst *domain.DatabaseInstance) error {
+	ctx := context.Background()
+	return store.WithV2Writer(ctx, func(w storage.ProjectWriter) error { return w.UpdateDatabase(ctx, inst) })
+}
+
+func TestV2InsertDatabaseOverBudgetIsRefused(t *testing.T) {
+	store, org := budgetOrg(t, 500)
+	newDatabase(t, store, "proj-v2-live", org)
+	container := containerOnly(t, store, org, domain.ProjectActive)
+	if err := v2InsertDatabase(store, container, instanceRow("proj-v2-over", org)); !isRefusal(err) {
+		t.Fatalf("a second 0.5 vCPU database on 0.5 vCPU: %v", err)
+	}
+	if got, _ := store.FindByProjectID("proj-v2-over"); got != nil {
+		t.Fatal("a refused insert must leave no row")
+	}
+}
+
+func TestV2InsertDatabaseWithRoomIsAdmittedAndLinked(t *testing.T) {
+	store, org := budgetOrg(t, 1000)
+	container := containerOnly(t, store, org, domain.ProjectActive)
+	if err := v2InsertDatabase(store, container, instanceRow("proj-v2-fits", org)); err != nil {
+		t.Fatal(err)
+	}
+	if got := containerIDOf(t, store, "proj-v2-fits"); got != container {
+		t.Fatalf("linked to %q, want %q", got, container)
+	}
+	// The size it holds is recorded, so a later database sees it.
+	if err := v2InsertDatabase(store, container, instanceRow("proj-v2-fits2", org)); err != nil {
+		t.Fatal(err)
+	}
+	if err := v2InsertDatabase(store, container, instanceRow("proj-v2-fits3", org)); !isRefusal(err) {
+		t.Fatalf("the third no longer fits: %v", err)
+	}
+}
+
+func TestV2UpdateDatabaseResumeOverBudgetIsRefused(t *testing.T) {
+	store, org := budgetOrg(t, 500)
+	newDatabase(t, store, "proj-v2-up-live", org)
+	sleeper := instanceRow("proj-v2-up-sleep", org)
+	sleeper.Status = string(domain.StatusPaused)
+	if err := store.Create(sleeper); err != nil {
+		t.Fatal(err)
+	}
+	waking := instanceRow("proj-v2-up-sleep", org)
+	waking.Status = string(domain.StatusResuming)
+	if err := v2UpdateDatabase(store, waking); !isRefusal(err) {
+		t.Fatalf("a resume with no room: %v", err)
+	}
+	if got, _ := store.FindByProjectID("proj-v2-up-sleep"); got.Status != string(domain.StatusPaused) {
+		t.Fatalf("a refused resume stays paused, is %s", got.Status)
 	}
 }

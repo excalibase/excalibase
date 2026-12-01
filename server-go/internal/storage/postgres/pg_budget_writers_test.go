@@ -16,19 +16,25 @@ import (
 // grow what an org reserves. A new writer that is in neither list fails this
 // test, so a growth path cannot be added without a decision about admission.
 var admittedWriters = map[string]string{
-	"storage/postgres/pg_instances.go:insertInstance":                    "admitted by admitInsert, in the create transaction",
-	"storage/postgres/pg_instances.go:updateInstance":                    "admitted by updateAdmitted and UpdateIfStatusWithinOrgLimit",
-	"storage/postgres/pg_instances.go:UpdateStorageSizeIfStatus":         "admits the disk it grows",
-	"storage/postgres/pg_instances_no_database.go:RecordDatabaseChoices": "admits the database being added",
-	"storage/postgres/pg_budget.go:EnsureFunctionsRuntime":               "admits the functions runtime",
-	"apphost/postgres_store.go:Create":                                   "admits the new app",
-	"apphost/postgres_store.go:Update":                                   "admits a replica, tier or disk change",
-	"apphost/postgres_store.go:Transition":                               "admits a status that starts the app again",
-	"apphost/postgres_deploy_store.go:RecordResize":                      "admits the size a plan change gives the app",
+	"storage/postgres/pg_instances.go:insertInstance":                     "admitted by admitInsert, in the create transaction",
+	"storage/postgres/pg_budget.go:admitInsert":                           "is the gate: admits the row's reservation, then writes it",
+	"storage/postgres/pg_instances.go:Create":                             "admits through admitInsert when the project has an org",
+	"storage/postgres/pg_instances.go:update":                             "admits through updateAdmitted while the budget is on",
+	"storage/postgres/pg_instances.go:updateAdmitted":                     "admits the growth under the org lock, then writes",
+	"storage/postgres/pg_instances_limit.go:UpdateIfStatusWithinOrgLimit": "admits through admitStatusChange under the org lock",
+	"storage/postgres/pg_projects.go:InsertDatabase":                      "admitted by admitInsert under the org lock",
+	"storage/postgres/pg_projects.go:UpdateDatabase":                      "admitted by admitStatusChange under the org lock",
+	"storage/postgres/pg_instances.go:updateInstance":                     "admitted by updateAdmitted and UpdateIfStatusWithinOrgLimit",
+	"storage/postgres/pg_instances.go:UpdateStorageSizeIfStatus":          "admits the disk it grows",
+	"storage/postgres/pg_instances_no_database.go:RecordDatabaseChoices":  "admits the database being added",
+	"storage/postgres/pg_budget.go:EnsureFunctionsRuntime":                "admits the functions runtime",
+	"apphost/postgres_store.go:Create":                                    "admits the new app",
+	"apphost/postgres_store.go:Update":                                    "admits a replica, tier or disk change",
+	"apphost/postgres_store.go:Transition":                                "admits a status that starts the app again",
+	"apphost/postgres_deploy_store.go:RecordResize":                       "admits the size a plan change gives the app",
 }
 
 var neverGrowWriters = map[string]string{
-	"storage/postgres/pg_projects.go:InsertDatabase":                        "no production path calls the v2 writer yet; the container create route (EXC-764 P4) admits the database under the org lock before it writes",
 	"storage/postgres/pg_instances.go:RecordRollbackRetry":                  "writes the rollback log and failure text",
 	"storage/postgres/pg_instances.go:UpdateParametersIfStatus":             "writes Postgres parameters, not size",
 	"storage/postgres/pg_instances.go:BeginDeletion":                        "moves a project towards deletion, which releases",
@@ -48,6 +54,10 @@ var neverGrowWriters = map[string]string{
 	"apphost/postgres_suspension.go:RecordSuspension":                       "writes the suspension note; a suspension stops the app",
 	"apphost/postgres_store.go:RecordImageWatch":                            "writes what the image watcher saw",
 }
+
+// writerCalls are the functions that hold the SQL: a function that calls one is a writer too,
+// even though no statement appears in its own body.
+var writerCalls = map[string]bool{"insertInstance": true, "updateInstance": true}
 
 var writerStatements = []string{"INSERT INTO database_instances", "UPDATE database_instances", "INSERT INTO apps", "UPDATE apps"}
 
@@ -130,20 +140,36 @@ func writersIn(t *testing.T, file string) []string {
 			continue
 		}
 		ast.Inspect(function.Body, func(node ast.Node) bool {
-			literal, ok := node.(*ast.BasicLit)
-			if !ok || literal.Kind != token.STRING {
-				return true
-			}
-			for _, statement := range writerStatements {
-				if strings.Contains(literal.Value, statement) {
-					names = append(names, function.Name.Name)
-					return false
-				}
+			if isWriterCall(node) || hasWriterStatement(node) {
+				names = append(names, function.Name.Name)
+				return false
 			}
 			return true
 		})
 	}
 	return names
+}
+
+func isWriterCall(node ast.Node) bool {
+	call, ok := node.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	name, ok := call.Fun.(*ast.Ident)
+	return ok && writerCalls[name.Name]
+}
+
+func hasWriterStatement(node ast.Node) bool {
+	literal, ok := node.(*ast.BasicLit)
+	if !ok || literal.Kind != token.STRING {
+		return false
+	}
+	for _, statement := range writerStatements {
+		if strings.Contains(literal.Value, statement) {
+			return true
+		}
+	}
+	return false
 }
 
 // The writers that admit must really call the gate, and so must the steps that
@@ -158,6 +184,8 @@ var mustAdmit = map[string]bool{
 	"storage/postgres/pg_instances_no_database.go:admitAddedDatabase":     true,
 	"storage/postgres/pg_budget.go:EnsureFunctionsRuntime":                true,
 	"storage/postgres/pg_budget.go:ReserveDatabaseSize":                   true,
+	"storage/postgres/pg_projects.go:InsertDatabase":                      true,
+	"storage/postgres/pg_projects.go:UpdateDatabase":                      true,
 	"apphost/postgres_store.go:Create":                                    true,
 	"apphost/postgres_store.go:Update":                                    true,
 	"apphost/postgres_store.go:Transition":                                true,

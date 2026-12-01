@@ -95,16 +95,19 @@ func (s *Store) WithV2Writer(ctx context.Context, fn func(storage.ProjectWriter)
 	if _, err := tx.ExecContext(ctx, `SELECT set_config('excalibase.writer', 'v2', true)`); err != nil {
 		return fmt.Errorf("mark the v2 writer: %w", err)
 	}
-	if err := fn(&projectWriter{tx: tx}); err != nil {
+	if err := fn(&projectWriter{store: s, tx: tx}); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
 // BareProjectWriter is a writer with no transaction: every write is refused.
-func (s *Store) BareProjectWriter() storage.ProjectWriter { return &projectWriter{} }
+func (s *Store) BareProjectWriter() storage.ProjectWriter { return &projectWriter{store: s} }
 
-type projectWriter struct{ tx *sql.Tx }
+type projectWriter struct {
+	store *Store
+	tx    *sql.Tx
+}
 
 func (w *projectWriter) CreateProject(ctx context.Context, project *domain.Project) error {
 	if w.tx == nil {
@@ -201,7 +204,10 @@ func (w *projectWriter) InsertDatabase(ctx context.Context, inst *domain.Databas
 	if w.tx == nil {
 		return storage.ErrV2WriteOutsideTransaction
 	}
-	if err := insertInstance(w.tx, inst); err != nil {
+	if err := lockOrgProjectSlots(ctx, w.tx, inst.OrgID); err != nil {
+		return fmt.Errorf("lock the org before adding a database: %w", err)
+	}
+	if err := w.store.admitInsert(ctx, w.tx, inst); err != nil {
 		return err
 	}
 	if _, err := w.tx.ExecContext(ctx, `UPDATE database_instances SET container_id = $2 WHERE project_id = $1`, inst.ProjectID, projectID); err != nil {
@@ -210,9 +216,21 @@ func (w *projectWriter) InsertDatabase(ctx context.Context, inst *domain.Databas
 	return nil
 }
 
-func (w *projectWriter) UpdateDatabase(_ context.Context, inst *domain.DatabaseInstance) error {
+// UpdateDatabase admits what the change grows (a paused database that resumes
+// takes its CPU and memory back) under the org lock, then writes the row.
+func (w *projectWriter) UpdateDatabase(ctx context.Context, inst *domain.DatabaseInstance) error {
 	if w.tx == nil {
 		return storage.ErrV2WriteOutsideTransaction
+	}
+	orgID, err := projectOrg(w.tx, inst.ProjectID)
+	if err != nil {
+		return err
+	}
+	if err := lockOrgProjectSlots(ctx, w.tx, orgID); err != nil {
+		return fmt.Errorf("lock the org before updating a database: %w", err)
+	}
+	if err := w.store.admitStatusChange(ctx, w.tx, orgID, inst); err != nil {
+		return err
 	}
 	return updateInstance(w.tx, inst, "")
 }
