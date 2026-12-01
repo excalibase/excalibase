@@ -170,7 +170,7 @@ func TestBinlogSweepsRunUntilTheirContextEnds(t *testing.T) {
 	host := newShipFixture(t)
 	host.tick(time.Minute)
 	host.commit()
-	NewHostMySQLBinlogSweep(host.adapter, host.adapter.instances, nil).Run(ctx, time.Hour)
+	NewHostMySQLBinlogSweep(host.adapter, host.adapter.instances, leadsAlways{}).Run(ctx, time.Hour)
 	if keys := host.keys("backups/p1/mysql/binlogs/" + serverA + "/shipped.json"); len(keys) != 1 {
 		t.Fatal("the single-host sweep did not ship before it stopped")
 	}
@@ -191,7 +191,7 @@ func TestBinlogSweepsLogAndGoOnWhenAProjectFails(t *testing.T) {
 	host := newShipFixture(t)
 	host.engine.containers["excalibase-p1-mysql"] = true
 	host.adapter.uploader = nil
-	NewHostMySQLBinlogSweep(host.adapter, host.adapter.instances, nil).Sweep(context.Background())
+	NewHostMySQLBinlogSweep(host.adapter, host.adapter.instances, leadsAlways{}).Sweep(context.Background())
 }
 
 func TestHostMySQLShipErrorsWriteNoMark(t *testing.T) {

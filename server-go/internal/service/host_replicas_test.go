@@ -171,3 +171,34 @@ func TestHostMySQLRunsOfOtherProjectsDoNotWaitForEachOther(t *testing.T) {
 	}
 	two()
 }
+
+// leadsAlways is the leader of a test that is not about leadership.
+type leadsAlways struct{}
+
+func (leadsAlways) IsLeader(context.Context) (bool, error) { return true, nil }
+
+// A sweep with no leader refuses to run: a loop that cannot prove it leads
+// does not run, as with leader_lock.go's noLeader.
+func TestAHostSweepWithNoLeaderDoesNotRun(t *testing.T) {
+	f := newHostBackupFixture(t)
+	NewHostMySQLBackupSweep(f.adapter, f.adapter.instances, nil).Sweep(context.Background())
+	if runs := f.keys("backups/p1/mysql/runs/"); len(runs) != 0 {
+		t.Fatalf("a backup sweep with no leader ran: %v", runs)
+	}
+	g := newShipFixture(t)
+	g.tick(time.Minute)
+	g.commit()
+	NewHostMySQLBinlogSweep(g.adapter, g.adapter.instances, nil).Sweep(context.Background())
+	if keys := g.keys("backups/p1/mysql/binlogs/" + serverA + "/shipped.json"); len(keys) != 0 {
+		t.Fatalf("a binlog sweep with no leader shipped: %v", keys)
+	}
+	adapter, store, _, uploader, _ := setupDockerAdapter(t)
+	adapter.SetDockerClient(&fakeDockerClientForAdapter{walArchive: map[string][]byte{segment: []byte("w")}})
+	on := true
+	_ = store.Create(&domain.DatabaseInstance{ProjectID: "live", OrgID: "org", Namespace: "live", Status: "ACTIVE",
+		DBType: domain.PostgreSQL, DeploymentMode: domain.ModeDocker, BackupEnabled: &on})
+	NewHostPostgresWALSweep(adapter, store, nil).Sweep(context.Background())
+	if len(uploader.objects) != 0 {
+		t.Fatalf("a WAL sweep with no leader shipped: %v", uploader.objects)
+	}
+}

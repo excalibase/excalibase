@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"strconv"
 	"sync"
 	"time"
@@ -85,9 +84,7 @@ func (b *Budget) hold(ctx context.Context) (func(), error) {
 	if wait <= 0 {
 		wait = budgetLockWait
 	}
-	waitCtx, cancel := context.WithTimeout(ctx, wait)
-	defer cancel()
-	lease, err := storage.AcquireWait(waitCtx, b.lock(budgetLockKey), budgetLockPoll)
+	release, err := storage.HoldWait(ctx, b.lock(budgetLockKey), wait, budgetLockPoll)
 	if err != nil {
 		b.mu.Unlock()
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
@@ -96,10 +93,8 @@ func (b *Budget) hold(ctx context.Context) (func(), error) {
 		return nil, fmt.Errorf("lock the storage budget: %w", err)
 	}
 	return func() {
-		defer b.mu.Unlock()
-		if err := lease.Release(context.WithoutCancel(ctx)); err != nil {
-			log.Printf("ERROR: storage budget lock: %v", err)
-		}
+		release()
+		b.mu.Unlock()
 	}, nil
 }
 

@@ -66,3 +66,21 @@ func TestAReplicaThatCannotProveItLeadsFollowsNothing(t *testing.T) {
 		t.Errorf("follows %d containers without the lead", shipper.following())
 	}
 }
+
+// leadsAlways is the leader of a test that is not about leadership.
+type leadsAlways struct{}
+
+func (leadsAlways) IsLeader(context.Context) (bool, error) { return true, nil }
+
+// A shipper nobody gave a leader to ships nothing: fail closed, like a sweep
+// whose store has no leader lock.
+func TestAShipperWithNoLeaderFollowsNothing(t *testing.T) {
+	shipper, _ := leaderShipper(nil)
+	defer shipper.Stop()
+	if err := shipper.Scan(context.Background(), false); err == nil {
+		t.Error("a shipper with no leader ran")
+	}
+	if shipper.following() != 0 {
+		t.Errorf("follows %d containers with no leader", shipper.following())
+	}
+}

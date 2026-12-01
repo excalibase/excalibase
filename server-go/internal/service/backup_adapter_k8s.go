@@ -26,6 +26,8 @@ type K8sBackupAdapter struct {
 	// now is the clock a manual backup is named by; nil is time.Now.
 	now    func() time.Time
 	stamps backupStamps
+	// nameLock keeps two replicas from naming a backup of one project the same (EXC-914); nil guards this process only.
+	nameLock func(key int64) storage.LeaderLock
 	// archives names each major's archive after a major upgrade (EXC-668);
 	// nil keeps every project on its original one.
 	archives *MajorUpgradeArchives
@@ -197,6 +199,10 @@ func (a *K8sBackupAdapter) Configure(_ context.Context, _ *domain.DatabaseInstan
 	return nil
 }
 
+// SetNameLock shares the manual backups' naming across replicas: lock is the
+// platform database's inner lock pool.
+func (a *K8sBackupAdapter) SetNameLock(lock func(key int64) storage.LeaderLock) { a.nameLock = lock }
+
 // SetClock replaces the clock manual backups are named by (tests).
 func (a *K8sBackupAdapter) SetClock(now func() time.Time) { a.now = now }
 
@@ -205,14 +211,24 @@ func (a *K8sBackupAdapter) TriggerManual(ctx context.Context, inst *domain.Datab
 	if clock == nil {
 		clock = time.Now
 	}
-	started := a.stamps.next(inst.ProjectID, clock())
-	backupName := fmt.Sprintf("%s-backup-%s", inst.ProjectID, started.Format("20060102-150405"))
-	backup := k8s.BuildManualBackup(inst.ProjectID, inst.Namespace, backupName)
-	if err := a.k8sClient.ApplyCRD(ctx, k8s.CNPGBackupGVR, inst.Namespace, backup); err != nil {
+	backupName := func(at time.Time) string {
+		return fmt.Sprintf("%s-backup-%s", inst.ProjectID, at.Format("20060102-150405"))
+	}
+	var created string
+	started, err := a.stamps.claim(ctx, a.nameLock, inst.ProjectID, clock(),
+		func(at time.Time) (bool, error) {
+			return a.k8sClient.CRDExists(ctx, k8s.CNPGBackupGVR, inst.Namespace, backupName(at))
+		},
+		func(at time.Time) error {
+			created = backupName(at)
+			backup := k8s.BuildManualBackup(inst.ProjectID, inst.Namespace, created)
+			return a.k8sClient.ApplyCRD(ctx, k8s.CNPGBackupGVR, inst.Namespace, backup)
+		})
+	if err != nil {
 		return BackupRef{}, fmt.Errorf("trigger backup: %w", err)
 	}
 	return BackupRef{
-		ID:        backupName,
+		ID:        created,
 		ProjectID: inst.ProjectID,
 		Type:      backupTypeManual,
 		Status:    backupStatusInProgress,

@@ -10,11 +10,12 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
-// mcpConfirmLockSpace serialises one user's count and insert, so two replicas
-// cannot both slip under the per-user cap.
+// mcpConfirmLockSpace is the one lock every Put takes: the store's total cap
+// and each user's are both counts over the table, so two replicas must not
+// count and insert at once.
 const mcpConfirmLockSpace = 914
 
-const lockUserSQL = `SELECT pg_advisory_xact_lock($1, hashtext($2))`
+const lockConfirmationsSQL = `SELECT pg_advisory_xact_lock($1::int, 914)`
 
 var _ storage.MCPConfirmStore = (*Store)(nil)
 
@@ -25,7 +26,7 @@ func (s *Store) PutMCPConfirmation(ctx context.Context, token storage.MCPConfirm
 		return fmt.Errorf("begin mcp confirmation: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, lockUserSQL, mcpConfirmLockSpace, token.UserID); err != nil {
+	if _, err := tx.ExecContext(ctx, lockConfirmationsSQL, mcpConfirmLockSpace); err != nil {
 		return fmt.Errorf("lock mcp confirmations: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM mcp_confirmations WHERE expires_at <= $1`, now); err != nil {

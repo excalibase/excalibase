@@ -21,7 +21,7 @@ type HostPostgresWALSweep struct {
 	// ship (EXC-784); unset, a failure is only logged.
 	alerts *failureAlerts
 	now    func() time.Time
-	// leader gates the pass to one replica; nil runs it (a single replica, and tests).
+	// leader gates the pass to one replica; nil refuses to run.
 	leader LeaderChecker
 }
 
@@ -61,7 +61,7 @@ func (s *HostPostgresWALSweep) Run(ctx context.Context, interval time.Duration) 
 
 // Sweep is one pass; a project's failure is logged and the next goes on.
 func (s *HostPostgresWALSweep) Sweep(ctx context.Context) {
-	if !isLeader(ctx, s.leader) {
+	if s.leader == nil || !isLeader(ctx, s.leader) {
 		return
 	}
 	projects, err := s.instances.FindAll()

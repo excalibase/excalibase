@@ -13,10 +13,16 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/testutil/locktest"
 )
 
-// lifecyclePool is a store that has the lifecycle lock pool, as the Postgres one does.
-type lifecyclePool struct{ source *locktest.Source }
+// innerPool is a store that has the inner lock pool, as the Postgres one does.
+type innerPool struct{ source *locktest.Source }
 
-func (p lifecyclePool) LifecycleLock(key int64) storage.LeaderLock { return p.source.Lock(key) }
+func (p innerPool) InnerLock(key int64) storage.LeaderLock { return p.source.Lock(key) }
+
+// leaseOnlyPool has the lifecycle pool and not the inner one: locks taken inside
+// an operation must not come from it, or they compete with the leases.
+type leaseOnlyPool struct{ source *locktest.Source }
+
+func (p leaseOnlyPool) LifecycleLock(key int64) storage.LeaderLock { return p.source.Lock(key) }
 
 type onlyBudgetSource struct{}
 
@@ -28,7 +34,7 @@ func (onlyBudgetSource) StorageAllocated(context.Context) (k8s.StorageAllocation
 // EXC-914: the budget and the function secrets take the platform database's
 // lock, so a second replica waits for them. Inside each, the lock is held.
 func TestReplicaLocksAreTakenFromTheLifecyclePool(t *testing.T) {
-	pool := lifecyclePool{source: locktest.NewSource()}
+	pool := innerPool{source: locktest.NewSource()}
 	budget := storagebudget.New(onlyBudgetSource{}, 80)
 	shareReplicaLocks(pool, budget)
 	t.Cleanup(func() { edgefn.ShareSecretsLock(nil) })
@@ -66,11 +72,39 @@ func TestAStoreWithoutALifecyclePoolKeepsTheInProcessLocks(t *testing.T) {
 	unlock()
 }
 
-func TestHostMySQLRunsTakeTheLifecyclePool(t *testing.T) {
-	shareHostMySQLRunLock(nil, lifecyclePool{source: locktest.NewSource()})
+func TestHostMySQLRunsTakeTheInnerPool(t *testing.T) {
 	adapter := hostMySQLBackupAdapter(provisioner.NewDockerMySQLProvisioner(nil), nil, nil, nil, nil, "b", nil)
+	if adapter.RunLockShared() {
+		t.Fatal("a fresh adapter shares its run lock")
+	}
 	shareHostMySQLRunLock(adapter, struct{}{})
-	shareHostMySQLRunLock(adapter, lifecyclePool{source: locktest.NewSource()})
+	if adapter.RunLockShared() {
+		t.Error("a store with no lock pool shared the run lock")
+	}
+	shareHostMySQLRunLock(adapter, leaseOnlyPool{source: locktest.NewSource()})
+	if adapter.RunLockShared() {
+		t.Error("the run lock was taken from the lifecycle pool, where it would starve the leases")
+	}
+	shareHostMySQLRunLock(nil, innerPool{source: locktest.NewSource()})
+	shareHostMySQLRunLock(adapter, innerPool{source: locktest.NewSource()})
+	if !adapter.RunLockShared() {
+		t.Error("the run lock is not shared though the store has an inner pool")
+	}
+}
+
+func TestReplicaLocksNeverComeFromTheLifecyclePool(t *testing.T) {
+	leases := leaseOnlyPool{source: locktest.NewSource()}
+	budget := storagebudget.New(onlyBudgetSource{}, 80)
+	shareReplicaLocks(leases, budget)
+	t.Cleanup(func() { edgefn.ShareSecretsLock(nil) })
+	if err := budget.Reserve(context.Background(), 1<<30, "a disk", func() error {
+		if leases.source.Holders() != 0 {
+			t.Error("the budget lock was taken from the lifecycle pool")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestMCPConfirmationsLiveInTheStoreThatHasTheTable(t *testing.T) {

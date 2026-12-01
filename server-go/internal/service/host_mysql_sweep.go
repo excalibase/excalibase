@@ -39,7 +39,7 @@ func (s *HostMySQLBackupSweep) Run(ctx context.Context, interval time.Duration) 
 
 // Sweep is one pass, run only by the replica that leads; a project's failure is logged and the next goes on.
 func (s *HostMySQLBackupSweep) Sweep(ctx context.Context) {
-	if !isLeader(ctx, s.leader) {
+	if s.leader == nil || !isLeader(ctx, s.leader) {
 		return
 	}
 	projects, err := s.instances.FindAll()
@@ -103,7 +103,7 @@ func (s *HostMySQLBinlogSweep) Run(ctx context.Context, interval time.Duration) 
 
 // Sweep is one pass; a project's failure is logged and the next goes on.
 func (s *HostMySQLBinlogSweep) Sweep(ctx context.Context) {
-	if !isLeader(ctx, s.leader) {
+	if s.leader == nil || !isLeader(ctx, s.leader) {
 		return
 	}
 	projects, err := s.instances.FindAll()

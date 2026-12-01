@@ -33,6 +33,8 @@ type Store struct {
 	leaders          *LeaderSession
 	// lockDB is a small pool kept for project lifecycle locks only; see LifecycleLock.
 	lockDB *sql.DB
+	// innerLockDB is the pool for locks taken while a lifecycle lock is held (EXC-914); see InnerLock.
+	innerLockDB *sql.DB
 	// probeDB is one connection kept for readiness probes, so a probe never queues behind
 	// the requests it is judging; see ProbeDB.
 	probeDB *sql.DB
@@ -56,6 +58,17 @@ const lifecycleLockShare = 0.5
 // and the storage budget's (EXC-914).
 func LifecycleLockConns(mainPool int) int {
 	return max(2, int(float64(mainPool)*lifecycleLockShare))
+}
+
+// InnerLockConns is the size of the pool for locks taken inside an operation.
+// It matches the lifecycle pool: an operation holds one lifecycle connection
+// for its lease and then needs one inner connection, so as many operations as
+// the lifecycle pool allows can each get theirs. A MySQL dump holds an inner
+// connection for its whole run, and a snapshot export holds a lifecycle one and
+// no inner one, so the exports' share of the lifecycle pool is the room left
+// for dumps.
+func InnerLockConns(mainPool int) int {
+	return LifecycleLockConns(mainPool)
 }
 
 // scanner is satisfied by both *sql.Row and *sql.Rows.
@@ -109,6 +122,13 @@ func openStore(databaseURL string, maxOpen int, migrateAtBoot bool) (*Store, err
 	lockDB.SetMaxOpenConns(LifecycleLockConns(maxOpen))
 	lockDB.SetMaxIdleConns(2)
 	lockDB.SetConnMaxLifetime(5 * time.Minute)
+	innerLockDB, err := sql.Open("postgres", databaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("open inner lock pool: %w", err)
+	}
+	innerLockDB.SetMaxOpenConns(InnerLockConns(maxOpen))
+	innerLockDB.SetMaxIdleConns(2)
+	innerLockDB.SetConnMaxLifetime(5 * time.Minute)
 	probeDB, err := sql.Open("postgres", databaseURL)
 	if err != nil {
 		return nil, fmt.Errorf("open probe connection: %w", err)
@@ -116,7 +136,7 @@ func openStore(databaseURL string, maxOpen int, migrateAtBoot bool) (*Store, err
 	probeDB.SetMaxOpenConns(1)
 	probeDB.SetMaxIdleConns(1)
 	probeDB.SetConnMaxLifetime(5 * time.Minute)
-	store := &Store{db: db, databaseURL: databaseURL, leaders: NewLeaderSession(db), lockDB: lockDB, probeDB: probeDB}
+	store := &Store{db: db, databaseURL: databaseURL, leaders: NewLeaderSession(db), lockDB: lockDB, innerLockDB: innerLockDB, probeDB: probeDB}
 	if err := store.prepareSchema(databaseURL, migrateAtBoot); err != nil {
 		return nil, err
 	}
@@ -142,6 +162,14 @@ func (s *Store) LifecycleLock(key int64) storage.LeaderLock {
 	return NewAdvisoryLock(s.lockDB, key)
 }
 
+// InnerLock is a lock taken while a lifecycle lock is held: the function
+// secrets, the storage budget, a backup's name and a MySQL run. It has a pool
+// of its own so an operation that holds its lease is never left waiting for a
+// second connection from the pool its lease came from.
+func (s *Store) InnerLock(key int64) storage.LeaderLock {
+	return NewAdvisoryLock(s.innerLockDB, key)
+}
+
 // ProbeDB is a pool of one connection for readiness. A probe that borrowed from
 // the main pool would fail whenever requests held it all: the Service would
 // then drop every pod under load, which is when they are needed.
@@ -152,6 +180,7 @@ func (s *Store) ProbeDB() *sql.DB {
 func (s *Store) Close() error {
 	_ = s.probeDB.Close()
 	_ = s.lockDB.Close()
+	_ = s.innerLockDB.Close()
 	return s.db.Close()
 }
 

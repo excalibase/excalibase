@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"sort"
 	"sync"
 	"time"
@@ -98,6 +97,9 @@ func (a *HostMySQLBackupAdapter) SetRunLock(lock func(key int64) storage.LeaderL
 	a.runLock = lock
 }
 
+// RunLockShared reports whether runs are serialised across replicas, not only in this process.
+func (a *HostMySQLBackupAdapter) RunLockShared() bool { return a.runLock != nil }
+
 const (
 	hostMySQLRunLockPrefix = "host-mysql-run:"
 	hostMySQLRunLockPoll   = 100 * time.Millisecond
@@ -115,18 +117,14 @@ func (a *HostMySQLBackupAdapter) lock(ctx context.Context, projectID string) (fu
 	if a.runLock == nil {
 		return mutex.Unlock, nil
 	}
-	waitCtx, cancel := context.WithTimeout(ctx, hostMySQLRunLockWait)
-	defer cancel()
-	lease, err := storage.AcquireWait(waitCtx, a.runLock(storage.LockKey(hostMySQLRunLockPrefix, projectID)), hostMySQLRunLockPoll)
+	release, err := storage.HoldWait(ctx, a.runLock(storage.LockKey(hostMySQLRunLockPrefix, projectID)), hostMySQLRunLockWait, hostMySQLRunLockPoll)
 	if err != nil {
 		mutex.Unlock()
 		return nil, fmt.Errorf("wait for the project's backup or restore to finish: %w", err)
 	}
 	return func() {
-		defer mutex.Unlock()
-		if err := lease.Release(context.WithoutCancel(ctx)); err != nil {
-			log.Printf("ERROR: mysql run lock for %s: %v", projectID, err)
-		}
+		release()
+		mutex.Unlock()
 	}, nil
 }
 

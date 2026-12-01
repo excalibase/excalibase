@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"regexp"
 	"sort"
 	"strings"
@@ -120,9 +119,7 @@ func LockProjectSecrets(ctx context.Context, projectID string) (func(), error) {
 	if shared == nil {
 		return mutex.Unlock, nil
 	}
-	waitCtx, cancel := context.WithTimeout(ctx, secretsLockWait)
-	defer cancel()
-	lease, err := storage.AcquireWait(waitCtx, shared.lock(storage.LockKey(secretsLockPrefix, projectID)), secretsLockPoll)
+	release, err := storage.HoldWait(ctx, shared.lock(storage.LockKey(secretsLockPrefix, projectID)), secretsLockWait, secretsLockPoll)
 	if err != nil {
 		mutex.Unlock()
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
@@ -131,10 +128,8 @@ func LockProjectSecrets(ctx context.Context, projectID string) (func(), error) {
 		return nil, fmt.Errorf("%w: lock: %w", ErrSecretsUnavailable, err)
 	}
 	return func() {
-		defer mutex.Unlock()
-		if err := lease.Release(context.WithoutCancel(ctx)); err != nil {
-			log.Printf("ERROR: function secrets lock for %s: %v", projectID, err)
-		}
+		release()
+		mutex.Unlock()
 	}, nil
 }
 

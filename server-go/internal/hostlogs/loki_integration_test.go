@@ -99,7 +99,7 @@ func shipTwoProjects(t *testing.T, lokiURL string) {
 		"db-a": {{At: at, Text: `ERROR:  relation "marker_a" does not exist`}},
 		"db-b": {{At: at, Text: `ERROR:  relation "marker_b" does not exist {project_id="proj-a"}`}},
 	}}
-	shipper := New(Deps{Engine: engine, Cursors: &fakeCursors{}, Pusher: NewLokiPusher(lokiURL, http.DefaultClient),
+	shipper := New(Deps{Leader: leadsAlways{}, Engine: engine, Cursors: &fakeCursors{}, Pusher: NewLokiPusher(lokiURL, http.DefaultClient),
 		Flags: features.NewStatic(features.LogRetention), DailyBytes: 1 << 20})
 	shipper.deps.Retention.Default = 24 * time.Hour
 	for _, project := range []string{"proj-a", "proj-b"} {

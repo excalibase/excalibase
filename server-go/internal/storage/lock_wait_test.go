@@ -95,3 +95,26 @@ func TestLockKeyIsPositiveAndPerNameAndID(t *testing.T) {
 		t.Error("two uses of one project id must not share a key")
 	}
 }
+
+func TestHoldWaitGivesTheKeyBackOnRelease(t *testing.T) {
+	source := locktest.NewSource()
+	release, err := storage.HoldWait(context.Background(), source.Lock(9), time.Second, pollEvery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if source.Holders() != 1 {
+		t.Fatalf("holders = %d, want 1", source.Holders())
+	}
+	release()
+	if source.Holders() != 0 {
+		t.Fatalf("holders = %d after release", source.Holders())
+	}
+}
+
+func TestHoldWaitGivesUpAtItsDeadline(t *testing.T) {
+	source := locktest.NewSource()
+	_, _, _ = source.Lock(9).Acquire(context.Background())
+	if _, err := storage.HoldWait(context.Background(), source.Lock(9), 30*time.Millisecond, pollEvery); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want the deadline", err)
+	}
+}

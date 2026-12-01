@@ -13,7 +13,7 @@ import (
 // addressed as the platform addresses it.
 func registerMySQLBackups(backupSvc *service.BackupService, mysql *provisioner.MySQLProvisioner,
 	k8sClient k8s.KubeClient, store storage.InstanceStore, backupStorage service.BackupStorageSource,
-	records storage.BackupRecordStore) *service.MySQLBackupAdapter {
+	records storage.BackupRecordStore, nameLock func(int64) storage.LeaderLock) *service.MySQLBackupAdapter {
 	if mysql == nil {
 		return nil
 	}
@@ -25,6 +25,9 @@ func registerMySQLBackups(backupSvc *service.BackupService, mysql *provisioner.M
 		Instances: store,
 		Records:   records,
 	})
+	if nameLock != nil {
+		adapter.SetNameLock(nameLock)
+	}
 	// Shipping binlogs and replaying them stream through pod exec (EXC-587).
 	if streamer, ok := k8sClient.(service.PodStreamer); ok {
 		adapter.SetPodStreamer(streamer)

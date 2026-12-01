@@ -1687,6 +1687,9 @@ func buildBackupService(
 	k8sAdapter.SetInstanceStore(store)
 	k8sAdapter.SetPublicDomainSuffix(cfg.DBEndpointDomain)
 	k8sAdapter.SetQueryStats(queryStatsOn(cfg))
+	if nameLock := innerLockOf(sqlStore); nameLock != nil {
+		k8sAdapter.SetNameLock(nameLock)
+	}
 	adapters := map[domain.DeploymentMode]service.BackupAdapter{
 		domain.ModeK8s: k8sAdapter,
 	}
@@ -1863,7 +1866,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	appDeploySvc.SetCapacityHeadroom(cfg.CapacityHeadroomPercent)
 	appDomainSvc := buildAppDomainService(cfg, sqlStore.DB(), appRuntime, store, appDeploySvc)
 	backupSvc, hostMySQLBackups := buildBackupService(a.cfg, store, sqlStore, k8sClient, a.dockerClient, provSvc, provSvc.SingleHostMySQL())
-	mysqlBackups := registerMySQLBackups(backupSvc, provSvc.MySQLProvisioner(), k8sClient, store, provSvc, sqlStore.BackupRecords())
+	mysqlBackups := registerMySQLBackups(backupSvc, provSvc.MySQLProvisioner(), k8sClient, store, provSvc, sqlStore.BackupRecords(), innerLockOf(sqlStore))
 	// A restore finishes the way a provision does: the adapters hand the
 	// recovered database to the provisioning service's registration path
 	// (EXC-366) instead of writing a half-project row themselves.
@@ -3820,6 +3823,17 @@ func lifecycleLockOf(store any) func(int64) storage.LeaderLock {
 		LifecycleLock(int64) storage.LeaderLock
 	}); ok {
 		return locks.LifecycleLock
+	}
+	return nil
+}
+
+// innerLockOf is the store's pool for locks taken inside an operation (secrets, the storage
+// budget, backup names, MySQL runs), nil for a store without one.
+func innerLockOf(store any) func(int64) storage.LeaderLock {
+	if locks, ok := store.(interface {
+		InnerLock(int64) storage.LeaderLock
+	}); ok {
+		return locks.InnerLock
 	}
 	return nil
 }

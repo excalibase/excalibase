@@ -85,7 +85,7 @@ type Leader interface {
 
 // Deps is what a Shipper is built from.
 type Deps struct {
-	// Leader gates shipping to one replica (EXC-914); nil ships, for a single replica.
+	// Leader gates shipping to one replica (EXC-914); nil ships nothing.
 	Leader    Leader
 	Engine    Engine
 	Cursors   Cursors
@@ -177,16 +177,18 @@ func (s *Shipper) Run(ctx context.Context) {
 // follows of containers that went, and with prune forgets the cursors of
 // containers the engine no longer has.
 func (s *Shipper) Scan(ctx context.Context, prune bool) error {
-	if s.deps.Leader != nil {
-		leads, err := s.deps.Leader.IsLeader(ctx)
-		if err != nil || !leads {
-			// Not the leader, or not provably: follow nothing. The cursors stay for whoever leads.
-			s.reconcile(ctx, nil, nil, nil)
-			if err != nil {
-				return fmt.Errorf("leadership: %w", err)
-			}
-			return nil
+	if s.deps.Leader == nil {
+		s.reconcile(ctx, nil, nil, nil)
+		return errors.New("no leadership configured: a shipper that cannot prove it leads ships nothing")
+	}
+	leads, err := s.deps.Leader.IsLeader(ctx)
+	if err != nil || !leads {
+		// Not the leader, or not provably: follow nothing. The cursors stay for whoever leads.
+		s.reconcile(ctx, nil, nil, nil)
+		if err != nil {
+			return fmt.Errorf("leadership: %w", err)
 		}
+		return nil
 	}
 	if s.diskLow() {
 		// Nothing is read while paused: the engine keeps the lines, the cursors stay.

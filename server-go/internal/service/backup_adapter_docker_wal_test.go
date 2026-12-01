@@ -75,7 +75,7 @@ func TestHostPostgresWALSweepShipsOnlyRunningBackedUpPostgres(t *testing.T) {
 	project("nobackups", "ACTIVE", domain.PostgreSQL, domain.ModeDocker, nil)
 	project("cluster", "ACTIVE", domain.PostgreSQL, domain.ModeK8s, &on)
 	project("mysql", "ACTIVE", domain.MySQL, domain.ModeDocker, &on)
-	NewHostPostgresWALSweep(adapter, store, nil).Sweep(context.Background())
+	NewHostPostgresWALSweep(adapter, store, leadsAlways{}).Sweep(context.Background())
 	if len(uploader.objects) != 1 {
 		t.Fatalf("shipped %v", uploader.objects)
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/testutil/locktest"
 )
 
 // cursorTables stands in for the platform store's cursor table.
@@ -94,5 +95,38 @@ func TestLogDeletionLokiURL(t *testing.T) {
 		if got := logDeletionLokiURL(tc.cfg); got != tc.want {
 			t.Errorf("%s: %q, want %q", name, got, tc.want)
 		}
+	}
+}
+
+// held is a store whose leader key another replica already holds.
+type heldLeader struct {
+	cursorTables
+	source *locktest.Source
+}
+
+func (h heldLeader) LeaderLock(key int64) storage.LeaderLock { return h.source.Lock(key) }
+
+// EXC-914: the shipper wireHostLogs builds follows nothing while another
+// replica leads. With no leader wired it would fail the scan instead (the
+// engine is unreachable in this test, so a shipper that led would fail too, and
+// one with no leader says so first).
+func TestTheHostLogShipperLeadsOnItsOwnKey(t *testing.T) {
+	disk := t.TempDir()
+	cfg := config.AppConfig{DarkFeatures: []features.Feature{features.HostLogs}, ProvisionerMode: "docker", DockerHost: "tcp://engine-proxy:2375",
+		HostLogs: config.HostLogs{LokiURL: "http://loki:3100", DailyBytesPerProject: 1 << 20, DiskPath: disk}}
+	locks := locktest.NewSource()
+	held, got, err := locks.Lock(hostLogsLockID).Acquire(context.Background())
+	if err != nil || !got {
+		t.Fatal("could not take the key for the other replica")
+	}
+	defer func() { _ = held.Release(context.Background()) }()
+	store, _ := storage.NewFileSystemStore(t.TempDir())
+	svc := service.NewProvisioningService(store, provisioner.NewFactory(), nil)
+	shipper := wireHostLogs(hostLogDeps{cfg: cfg, sqlStore: heldLeader{source: locks}, instances: store, provisioning: svc})
+	if shipper == nil {
+		t.Fatal("no shipper")
+	}
+	if err := shipper.Scan(context.Background(), false); err != nil {
+		t.Fatalf("a shipper behind another replica's lead scanned: %v", err)
 	}
 }

@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -102,5 +103,42 @@ func TestPutDropsExpiredTokensAndKeepsTheCaps(t *testing.T) {
 	}
 	if err := store.PutMCPConfirmation(ctx, confirmation("hash-e", "user-3"), now, 2, 3); err != storage.ErrMCPConfirmStoreFull {
 		t.Fatalf("token over the store cap: %v, want the store cap", err)
+	}
+}
+
+// The store's total cap holds when two replicas mint at once: both would count
+// below it before either inserted, without one lock over the count.
+func TestTheTotalCapHoldsAcrossRacingStores(t *testing.T) {
+	ctx := context.Background()
+	replicaA := testStore(t)
+	replicaB, err := New(replicaA.databaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { replicaB.Close() })
+	const total = 5
+	var stored atomic.Int32
+	var wg sync.WaitGroup
+	for i := range 24 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			store := replicaA
+			if i%2 == 1 {
+				store = replicaB
+			}
+			token := confirmation(fmt.Sprintf("race-%d", i), fmt.Sprintf("user-%d", i))
+			if store.PutMCPConfirmation(ctx, token, time.Now(), 30, total) == nil {
+				stored.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	var rows int
+	if err := replicaA.db.QueryRow(`SELECT count(*) FROM mcp_confirmations`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != total || stored.Load() != total {
+		t.Fatalf("%d rows, %d accepted; the cap is %d", rows, stored.Load(), total)
 	}
 }

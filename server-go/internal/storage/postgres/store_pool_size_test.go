@@ -9,3 +9,11 @@ func TestLifecycleLockConns_IsAShareOfTheMainPool(t *testing.T) {
 		}
 	}
 }
+
+func TestInnerLockConns_MatchesTheLifecyclePool(t *testing.T) {
+	for _, main := range []int{1, 7, 20, 40, 400} {
+		if got, want := InnerLockConns(main), LifecycleLockConns(main); got != want {
+			t.Errorf("main pool %d -> %d inner connections, want the lifecycle pool's %d", main, got, want)
+		}
+	}
+}

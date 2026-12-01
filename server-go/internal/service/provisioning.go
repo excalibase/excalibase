@@ -1707,8 +1707,8 @@ func (s *ProvisioningService) deleteVaultCredentials(ctx context.Context, inst *
 	if err != nil {
 		return fmt.Errorf("vault delete prefix %s: %w", prefix, err)
 	}
+	defer unlock()
 	_, err = s.vault.DeletePrefix(prefix)
-	unlock()
 	if err != nil {
 		return fmt.Errorf("vault delete prefix %s: %w", prefix, err)
 	}
