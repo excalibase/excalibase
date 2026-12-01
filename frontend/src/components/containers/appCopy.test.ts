@@ -8,6 +8,7 @@ import {
   isAppRunning,
   onPlatformRegistry,
   plainFailureReason,
+  readOnlyFilesystemHint,
   restartSummary,
   suggestAppName,
 } from './appCopy';
@@ -213,5 +214,23 @@ describe('rollback window', () => {
     expect(canRollBack(ROLLBACK_WINDOW + 2, false, true)).toBe(false);
     expect(canRollBack(ROLLBACK_WINDOW + 2, true, true)).toBe(true);
     expect(canRollBack(ROLLBACK_WINDOW - 1, false, true)).toBe(true);
+  });
+});
+
+describe('readOnlyFilesystemHint', () => {
+  test('names the writable paths when the text mentions the read-only root', () => {
+    const hint = readOnlyFilesystemHint('mkdir() "/var/cache/nginx/client_temp" failed (30: Read-only file system)');
+    expect(hint).toMatch(/\/tmp/);
+    expect(hint).toMatch(/\/var\/cache/);
+    expect(hint).toMatch(/\/var\/run/);
+  });
+
+  test('is silent for anything else', () => {
+    expect(readOnlyFilesystemHint('listening on 8080')).toBeUndefined();
+    expect(readOnlyFilesystemHint(undefined)).toBeUndefined();
+  });
+
+  test('a failed deploy whose reason says so gets the hint too', () => {
+    expect(plainFailureReason('app rollout: Error: Read-only file system')).toMatch(/\/var\/cache/);
   });
 });

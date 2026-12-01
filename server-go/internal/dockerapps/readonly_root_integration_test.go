@@ -89,6 +89,11 @@ func assertWritesInsideTheApp(t *testing.T, rig *realRig, id string) {
 		{"a binary copied into /tmp", "cp /bin/busybox /tmp/echo && /tmp/echo ran", "ran"},
 		{"a write to the root", "touch /rootfs-probe", "Read-only"},
 		{"writes to /tmp and the disk", "touch /tmp/ok && touch /data/ok && echo wrote", "wrote"},
+		// What stock nginx and Apache write at start-up is writable, and nothing downloaded there runs.
+		{"a write to /var/cache", "mkdir -p /var/cache/nginx/client_temp && echo wrote", "wrote"},
+		{"a write to /var/run", "echo 1 > /var/run/app.pid && echo wrote", "wrote"},
+		{"a binary copied into /var/cache", "cp /bin/busybox /var/cache/echo && /var/cache/echo ran 2>&1; echo refused-$?", "refused-126"},
+		{"a binary copied into /var/run", "cp /bin/busybox /var/run/echo && /var/run/echo ran 2>&1; echo refused-$?", "refused-126"},
 	}
 	for _, check := range checks {
 		if out := rig.exec(id, check.command); !strings.Contains(out, check.want) {
@@ -97,6 +102,11 @@ func assertWritesInsideTheApp(t *testing.T, rig *realRig, id string) {
 	}
 	if out := rig.exec(id, "grep ' /tmp ' /proc/mounts"); strings.Contains(out, "noexec") {
 		t.Errorf("/tmp is mounted noexec: %q", out)
+	}
+	for _, path := range []string{"/var/cache", "/var/cache/nginx", "/var/run"} {
+		if out := rig.exec(id, "grep ' "+path+" ' /proc/mounts"); !strings.Contains(out, "noexec") || !strings.Contains(out, "nosuid") {
+			t.Errorf("%s is not mounted noexec,nosuid: %q", path, out)
+		}
 	}
 }
 
