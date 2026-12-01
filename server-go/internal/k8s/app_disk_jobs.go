@@ -34,6 +34,8 @@ type DiskJobOptions struct {
 	RuntimeClass string
 	// Timeout bounds one Job, start to finish.
 	Timeout time.Duration
+	// ReadWriteOncePod makes a claim these options create ReadWriteOncePod (EXC-917).
+	ReadWriteOncePod bool
 }
 
 // AppDiskUsage is what the volume's filesystem reports.
@@ -164,7 +166,7 @@ func (c *Client) CopyAppDisk(ctx context.Context, namespace string, app *apphost
 	if err != nil {
 		return fmt.Errorf("read app disk: %w", err)
 	}
-	target, err := buildAppDiskClaim(namespace, app, to, storageClass)
+	target, err := buildAppDiskClaim(namespace, app, to, storageClass, DiskAccessMode(opts.ReadWriteOncePod))
 	if err != nil {
 		return err
 	}
@@ -207,7 +209,7 @@ func (c *Client) CreateAppDisk(ctx context.Context, namespace string, app *appho
 	if err := opts.validate(); err != nil {
 		return err
 	}
-	claim, err := buildAppDiskClaim(namespace, app, *app.Disk, storageClass)
+	claim, err := buildAppDiskClaim(namespace, app, *app.Disk, storageClass, DiskAccessMode(opts.ReadWriteOncePod))
 	if err != nil {
 		return err
 	}
