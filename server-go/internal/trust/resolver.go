@@ -18,6 +18,12 @@ type ProjectInstances interface {
 	FindByProjectIDContext(ctx context.Context, projectID string) (*domain.DatabaseInstance, error)
 }
 
+// ContainerFinder finds a project container by id; any error, a missing
+// container included, leaves the project unresolved.
+type ContainerFinder interface {
+	FindProject(ctx context.Context, id string) (*domain.Project, error)
+}
+
 // OrgFinder finds an org by id.
 type OrgFinder interface {
 	FindOrgByID(ctx context.Context, id string) (*domain.Org, error)
@@ -31,6 +37,14 @@ type Resolver struct {
 	store     Store
 	instances ProjectInstances
 	orgs      OrgFinder
+	// containers resolves a prj- id; nil leaves such an id unresolved (Limited).
+	containers ContainerFinder
+}
+
+// WithContainers lets the resolver answer for a project container id.
+func (r *Resolver) WithContainers(containers ContainerFinder) *Resolver {
+	r.containers = containers
+	return r
 }
 
 func NewResolver(flags features.Flags, store Store, instances ProjectInstances, orgs OrgFinder) *Resolver {
@@ -73,14 +87,11 @@ func (r *Resolver) ForProject(ctx context.Context, projectID string) (State, err
 	if !r.enabled(ctx) {
 		return Full, nil
 	}
-	instance, err := r.instances.FindByProjectIDContext(ctx, projectID)
+	orgID, err := r.orgOfProject(ctx, projectID)
 	if err != nil {
-		return Limited, fmt.Errorf("%w: project: %w", ErrUnresolved, err)
+		return Limited, err
 	}
-	if instance == nil || instance.OrgID == "" {
-		return Limited, fmt.Errorf("%w: project has no organisation", ErrUnresolved)
-	}
-	org, err := r.orgs.FindOrgByID(ctx, instance.OrgID)
+	org, err := r.orgs.FindOrgByID(ctx, orgID)
 	if err != nil {
 		return Limited, fmt.Errorf("%w: organisation: %w", ErrUnresolved, err)
 	}
@@ -88,4 +99,33 @@ func (r *Resolver) ForProject(ctx context.Context, projectID string) (State, err
 		return Limited, fmt.Errorf("%w: organisation missing", ErrUnresolved)
 	}
 	return r.ForOwner(ctx, org.OwnerID)
+}
+
+// orgOfProject is the org of a database id or a container id.
+func (r *Resolver) orgOfProject(ctx context.Context, projectID string) (string, error) {
+	if domain.IsContainerID(projectID) {
+		return r.orgOfContainer(ctx, projectID)
+	}
+	instance, err := r.instances.FindByProjectIDContext(ctx, projectID)
+	if err != nil {
+		return "", fmt.Errorf("%w: project: %w", ErrUnresolved, err)
+	}
+	if instance == nil || instance.OrgID == "" {
+		return "", fmt.Errorf("%w: project has no organisation", ErrUnresolved)
+	}
+	return instance.OrgID, nil
+}
+
+func (r *Resolver) orgOfContainer(ctx context.Context, containerID string) (string, error) {
+	if r.containers == nil {
+		return "", fmt.Errorf("%w: no container store", ErrUnresolved)
+	}
+	container, err := r.containers.FindProject(ctx, containerID)
+	if err != nil {
+		return "", fmt.Errorf("%w: container: %w", ErrUnresolved, err)
+	}
+	if container.OrgID == "" {
+		return "", fmt.Errorf("%w: container has no organisation", ErrUnresolved)
+	}
+	return container.OrgID, nil
 }

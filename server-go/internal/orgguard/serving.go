@@ -2,9 +2,13 @@ package orgguard
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync/atomic"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // generation counts the suspensions and unsuspends every guard in the process
@@ -118,14 +122,11 @@ func (g *Guard) projectOwnerOf(projectID string, fresh bool) (projectOwner, erro
 		return cached, nil
 	}
 	gen := generation.Load()
-	inst, err := g.instances.FindByProjectID(projectID)
+	owner, err := g.lookupOwner(context.Background(), projectID)
 	if err != nil {
-		return projectOwner{}, fmt.Errorf("%w: read the project: %w", ErrCheckUnavailable, err)
+		return projectOwner{}, err
 	}
-	owner := projectOwner{at: g.now(), generation: gen}
-	if inst != nil {
-		owner.orgID, owner.ownerID, owner.known = inst.OrgID, inst.OwnerID, true
-	}
+	owner.at, owner.generation = g.now(), gen
 	g.mu.Lock()
 	if len(g.projects) >= maxCachedProjects {
 		g.projects = map[string]projectOwner{}
@@ -167,4 +168,37 @@ func (g *Guard) readLists(ctx context.Context) (servingLists, error) {
 		return servingLists{}, err
 	}
 	return servingLists{orgs: orgs, at: g.now(), generation: gen, loaded: true}, nil
+}
+
+// lookupOwner reads the org and creator behind a database id or a container id.
+// A project that does not exist is not known, and the caller's own not-found
+// stands; a read that fails is ErrCheckUnavailable.
+func (g *Guard) lookupOwner(ctx context.Context, projectID string) (projectOwner, error) {
+	if domain.IsContainerID(projectID) {
+		return g.containerOwner(ctx, projectID)
+	}
+	inst, err := g.instances.FindByProjectID(projectID)
+	if err != nil {
+		return projectOwner{}, fmt.Errorf("%w: read the project: %w", ErrCheckUnavailable, err)
+	}
+	if inst == nil {
+		return projectOwner{}, nil
+	}
+	return projectOwner{orgID: inst.OrgID, ownerID: inst.OwnerID, known: true}, nil
+}
+
+func (g *Guard) containerOwner(ctx context.Context, containerID string) (projectOwner, error) {
+	if g.containers == nil {
+		return projectOwner{}, fmt.Errorf("%w: no container store", ErrCheckUnavailable)
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, g.timeout)
+	defer cancel()
+	container, err := g.containers.FindProject(lookupCtx, containerID)
+	if errors.Is(err, storage.ErrContainerNotFound) {
+		return projectOwner{}, nil
+	}
+	if err != nil {
+		return projectOwner{}, fmt.Errorf("%w: read the container: %w", ErrCheckUnavailable, err)
+	}
+	return projectOwner{orgID: container.OrgID, ownerID: container.OwnerID, known: true}, nil
 }

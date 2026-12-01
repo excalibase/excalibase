@@ -251,3 +251,52 @@ func TestForProjectPassesTheCallersContextToTheLookup(t *testing.T) {
 		t.Error("the project lookup did not get the caller's context")
 	}
 }
+
+type fakeContainers struct {
+	byID map[string]*domain.Project
+	err  error
+}
+
+func (f *fakeContainers) FindProject(_ context.Context, id string) (*domain.Project, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	if found, ok := f.byID[id]; ok {
+		return found, nil
+	}
+	return nil, errors.New("not found")
+}
+
+const containerKey = "prj-aaaaaaaaaaaa"
+
+func TestContainerTrustIsTheOwnerOfItsOrg(t *testing.T) {
+	f := newFixture()
+	f.orgs.byID["org-c"] = &domain.Org{ID: "org-c", OwnerID: "owner-c"}
+	f.store.records["owner-c"] = &Record{UserID: "owner-c", State: Full}
+	containers := &fakeContainers{byID: map[string]*domain.Project{containerKey: {ID: containerKey, OrgID: "org-c"}}}
+	resolver := f.resolver(on()).WithContainers(containers)
+	if state, err := resolver.ForProject(context.Background(), containerKey); state != Full || err != nil {
+		t.Fatalf("container of a full owner: %s %v", state, err)
+	}
+	f.store.records["owner-c"].State = Limited
+	if state, err := resolver.ForProject(context.Background(), containerKey); state != Limited || err != nil {
+		t.Fatalf("container of a limited owner: %s %v", state, err)
+	}
+}
+
+func TestContainerTrustFailsClosed(t *testing.T) {
+	f := newFixture()
+	cause := errors.New("db down")
+	cases := map[string]*Resolver{
+		"no container store": f.resolver(on()),
+		"unknown container":  f.resolver(on()).WithContainers(&fakeContainers{}),
+		"unreadable":         f.resolver(on()).WithContainers(&fakeContainers{err: cause}),
+		"no org":             f.resolver(on()).WithContainers(&fakeContainers{byID: map[string]*domain.Project{containerKey: {ID: containerKey}}}),
+	}
+	for name, resolver := range cases {
+		state, err := resolver.ForProject(context.Background(), containerKey)
+		if state != Limited || !errors.Is(err, ErrUnresolved) {
+			t.Errorf("%s: %s %v, want Limited with ErrUnresolved", name, state, err)
+		}
+	}
+}

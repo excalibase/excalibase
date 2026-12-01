@@ -55,9 +55,11 @@ func overridden(ctx context.Context) bool {
 // Guard answers whether a project belongs to a suspended account. A nil Guard allows everything.
 type Guard struct {
 	instances storage.InstanceStore
-	orgs      SuspendedOrgs
-	users     SuspendedUsers
-	timeout   time.Duration
+	// containers resolves a prj- id to its container; nil refuses such ids.
+	containers storage.ContainerFinder
+	orgs       SuspendedOrgs
+	users      SuspendedUsers
+	timeout    time.Duration
 
 	// serving state: CheckServing sits on request paths, so it reads the
 	// suspension lists and each project's owner at most once per servingTTL.
@@ -80,6 +82,14 @@ func (g *Guard) WithSuspendedUsers(users SuspendedUsers) *Guard {
 	return g
 }
 
+// WithContainers lets the guard answer for a project container id (prj-). Without
+// it a prj- id cannot be resolved, so every check on one is refused rather than
+// passed as an unknown project.
+func (g *Guard) WithContainers(containers storage.ContainerFinder) *Guard {
+	g.containers = containers
+	return g
+}
+
 // WithLookupTimeout bounds each suspension read.
 func (g *Guard) WithLookupTimeout(timeout time.Duration) *Guard {
 	g.timeout = timeout
@@ -93,17 +103,14 @@ func (g *Guard) CheckProject(ctx context.Context, projectID string) error {
 	if g == nil || overridden(ctx) {
 		return nil
 	}
-	inst, err := g.instances.FindByProjectID(projectID)
-	if err != nil {
-		return fmt.Errorf("%w: read the project: %w", ErrCheckUnavailable, err)
-	}
-	if inst == nil {
-		return nil
-	}
-	if err := g.CheckOrg(ctx, inst.OrgID); err != nil {
+	owner, err := g.lookupOwner(ctx, projectID)
+	if err != nil || !owner.known {
 		return err
 	}
-	return g.checkCreator(ctx, inst.OwnerID)
+	if err := g.CheckOrg(ctx, owner.orgID); err != nil {
+		return err
+	}
+	return g.checkCreator(ctx, owner.ownerID)
 }
 
 // CheckOrg refuses when the org's owner is suspended.

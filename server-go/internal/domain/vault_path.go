@@ -34,6 +34,10 @@ func ServiceVaultPath(containerID, kind, serviceID, secret string) (string, erro
 	return "projects/" + containerID + "/services/" + kind + "/" + serviceID + "/" + secret, nil
 }
 
+// IsContainerID reports whether id is a project container id (prj- plus 12
+// base32 characters). Any other id is a database id, whichever spelling.
+func IsContainerID(id string) bool { return containerKeyPattern.MatchString(id) }
+
 // IsDatabaseVaultPath reports whether path is under a database's own credentials.
 func IsDatabaseVaultPath(path string) bool {
 	rest, found := strings.CutPrefix(path, "projects/")

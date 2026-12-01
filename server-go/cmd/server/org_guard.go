@@ -17,7 +17,7 @@ func newOrgGuard(instances storage.InstanceStore, sqlStore storage.PlatformStore
 		return pgstore.NewAdminConsole(sqlStore.DB()).OwnerSuspendedOrgs(ctx)
 	}).WithSuspendedUsers(func(ctx context.Context) (map[string]bool, error) {
 		return pgstore.NewAdminConsole(sqlStore.DB()).SuspendedUsers(ctx)
-	})
+	}).WithContainers(containerFinderOf(sqlStore))
 }
 
 // projectAccess binds the path project to the caller, then refuses a write on

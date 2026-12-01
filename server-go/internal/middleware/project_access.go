@@ -64,6 +64,15 @@ func servingAllows(r *http.Request, inst *domain.DatabaseInstance) bool {
 	}
 }
 
+// containerServingAllows is servingAllows for a project container: one being torn
+// down keeps reading, and its DELETE retried; nothing else acts on it.
+func containerServingAllows(r *http.Request, container *domain.Project) bool {
+	if !domain.IsNotServable(string(container.Status)) {
+		return true
+	}
+	return r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodDelete
+}
+
 // restoreSurface is what a restore in progress needs (EXC-568): following its
 // job and listing the backups; once a restore has stopped, starting one again.
 func restoreSurface(r *http.Request, id, step string) bool {
@@ -101,9 +110,11 @@ func (a *ProjectAccess) instanceOrLookup(instStore storage.InstanceStore) *domai
 }
 
 // ProjectAccess is the outcome of binding the path project to the caller.
-// PlatformAdmin callers carry no membership row; everyone else does.
+// PlatformAdmin callers carry no membership row; everyone else does. A prj- id
+// resolves to a Container and carries no Instance: it names no database.
 type ProjectAccess struct {
 	Instance      *domain.DatabaseInstance
+	Container     *domain.Project
 	Member        *domain.OrgMember
 	PlatformAdmin bool
 	// projectID is the path project this access was resolved for. A platform
@@ -149,15 +160,28 @@ func ProjectAccessFromContext(ctx context.Context) *ProjectAccess {
 // The data plane is where such a project stops being served — see
 // GetProjectInfo.
 func ResolveProjectAccess(ctx context.Context, user *domain.User, token *domain.AccessToken, projectID string, instStore storage.InstanceStore, orgStore storage.OrgStore) *ProjectAccess {
-	access, _ := resolveProjectAccess(ctx, user, token, projectID, instStore, orgStore)
+	access, _ := resolveProjectAccess(ctx, user, token, projectID, instStore, orgStore, nil)
 	return access
+}
+
+// AccessOption configures RequireProjectAccess.
+type AccessOption func(*accessConfig)
+
+type accessConfig struct {
+	containers storage.ContainerFinder
+}
+
+// WithContainers lets the gate resolve a prj- id to its project container. Without
+// it a prj- id is an unknown project, whatever the caller's org holds.
+func WithContainers(containers storage.ContainerFinder) AccessOption {
+	return func(config *accessConfig) { config.containers = containers }
 }
 
 // resolveProjectAccess is ResolveProjectAccess that also says when the
 // answer is "the database could not tell" (the error satisfies
 // storage.IsUnavailable) rather than "no access": callers turn that into 503,
 // never into the 404 that means the project does not exist.
-func resolveProjectAccess(ctx context.Context, user *domain.User, token *domain.AccessToken, projectID string, instStore storage.InstanceStore, orgStore storage.OrgStore) (*ProjectAccess, error) {
+func resolveProjectAccess(ctx context.Context, user *domain.User, token *domain.AccessToken, projectID string, instStore storage.InstanceStore, orgStore storage.OrgStore, containers storage.ContainerFinder) (*ProjectAccess, error) {
 	if user == nil || !auth.TokenBoundToProject(token, projectID) {
 		return nil, nil
 	}
@@ -168,23 +192,56 @@ func resolveProjectAccess(ctx context.Context, user *domain.User, token *domain.
 	if auth.HasPermission(user.Role, auth.PermManageUsers) && auth.IsCapabilityToken(token) {
 		return &ProjectAccess{PlatformAdmin: true, projectID: projectID}, nil
 	}
-	inst, err := findProject(ctx, instStore, projectID)
-	if storage.IsUnavailable(err) {
-		return nil, err
+	access := &ProjectAccess{projectID: projectID}
+	var orgID string
+	if domain.IsContainerID(projectID) {
+		container, err := findContainer(ctx, containers, projectID)
+		if container == nil || err != nil {
+			return nil, err
+		}
+		access.Container, orgID = container, container.OrgID
+	} else {
+		inst, err := findProject(ctx, instStore, projectID)
+		if storage.IsUnavailable(err) {
+			return nil, err
+		}
+		if err != nil || inst == nil {
+			return nil, nil
+		}
+		access.Instance, orgID = inst, inst.OrgID
 	}
-	if err != nil || inst == nil || inst.OrgID == "" || orgStore == nil {
+	if orgID == "" || orgStore == nil {
 		return nil, nil
 	}
 	memberCtx, cancel := context.WithTimeout(ctx, accessLookupTimeout)
 	defer cancel()
-	member, err := orgStore.GetOrgMember(memberCtx, inst.OrgID, user.ID)
+	member, err := orgStore.GetOrgMember(memberCtx, orgID, user.ID)
 	if storage.IsUnavailable(err) {
 		return nil, err
 	}
 	if err != nil || member == nil {
 		return nil, nil
 	}
-	return &ProjectAccess{Instance: inst, Member: member, projectID: projectID}, nil
+	access.Member = member
+	return access, nil
+}
+
+// findContainer reads a prj- id. A missing container, or no container store, is
+// nil with no error (a 404); a read that could not answer is the error.
+func findContainer(ctx context.Context, containers storage.ContainerFinder, containerID string) (*domain.Project, error) {
+	if containers == nil {
+		return nil, nil
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, accessLookupTimeout)
+	defer cancel()
+	container, err := containers.FindProject(lookupCtx, containerID)
+	if storage.IsUnavailable(err) {
+		return nil, err
+	}
+	if err != nil {
+		return nil, nil
+	}
+	return container, nil
 }
 
 // accessLookupTimeout bounds the project and membership reads every
@@ -215,15 +272,23 @@ func findProject(ctx context.Context, instStore storage.InstanceStore, projectID
 // Mount sequence: auth.RequireAuth → TenantContext → RequireProjectAccess.
 // The resolved access is cached on the context so RequireProjectRole does not
 // query membership a second time.
-func RequireProjectAccess(instStore storage.InstanceStore, orgStore storage.OrgStore) func(http.Handler) http.Handler {
+func RequireProjectAccess(instStore storage.InstanceStore, orgStore storage.OrgStore, options ...AccessOption) func(http.Handler) http.Handler {
+	var config accessConfig
+	for _, option := range options {
+		option(&config)
+	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if chi.URLParam(r, "projectId") == "" {
 				next.ServeHTTP(w, r)
 				return
 			}
-			access, ok := gateProjectAccess(w, r, instStore, orgStore)
+			access, ok := gateProjectAccess(w, r, instStore, orgStore, config.containers)
 			if !ok {
+				return
+			}
+			if access.Container != nil && !containerServingAllows(r, access.Container) {
+				http.Error(w, notServableBody(string(access.Container.Status)), http.StatusConflict)
 				return
 			}
 			if inst := access.instanceOrLookup(instStore); !servingAllows(r, inst) {
@@ -279,7 +344,7 @@ const errBodyUnavailable = `{"error":"service temporarily unavailable","code":"u
 
 // gateProjectAccess resolves access (reusing a cached resolution when the
 // request already passed RequireProjectAccess) and writes 401/404 on refusal.
-func gateProjectAccess(w http.ResponseWriter, r *http.Request, instStore storage.InstanceStore, orgStore storage.OrgStore) (*ProjectAccess, bool) {
+func gateProjectAccess(w http.ResponseWriter, r *http.Request, instStore storage.InstanceStore, orgStore storage.OrgStore, containers storage.ContainerFinder) (*ProjectAccess, bool) {
 	ctx := r.Context()
 	user := auth.GetUser(ctx)
 	if user == nil {
@@ -289,7 +354,7 @@ func gateProjectAccess(w http.ResponseWriter, r *http.Request, instStore storage
 	access := ProjectAccessFromContext(ctx)
 	if access == nil {
 		var err error
-		access, err = resolveProjectAccess(ctx, user, auth.GetToken(ctx), chi.URLParam(r, "projectId"), instStore, orgStore)
+		access, err = resolveProjectAccess(ctx, user, auth.GetToken(ctx), chi.URLParam(r, "projectId"), instStore, orgStore, containers)
 		if err != nil {
 			w.Header().Set("Retry-After", "5")
 			w.Header().Set("Content-Type", "application/json")
@@ -307,7 +372,7 @@ func gateProjectAccess(w http.ResponseWriter, r *http.Request, instStore storage
 
 // gateProjectRole enforces the minimum org role on top of gateProjectAccess.
 func gateProjectRole(w http.ResponseWriter, r *http.Request, minRole string, instStore storage.InstanceStore, orgStore storage.OrgStore) bool {
-	access, ok := gateProjectAccess(w, r, instStore, orgStore)
+	access, ok := gateProjectAccess(w, r, instStore, orgStore, nil)
 	if !ok {
 		return false
 	}

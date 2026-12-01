@@ -10,6 +10,8 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
+var errBodyNeedsDatabase = `{"error":"this route acts on a database: use the database id, not the project id"}`
+
 var errBodyNoDatabase = `{"error":"` + domain.ErrNoDatabase.Error() + `"}`
 
 // notForMySQL refuses a Postgres-only database route on a MySQL project.
@@ -28,7 +30,15 @@ func RequireProjectDatabase(instances storage.InstanceStore) func(http.Handler) 
 				http.Error(w, `{"error":"service unavailable"}`, http.StatusServiceUnavailable)
 				return
 			}
-			inst, err := instances.FindByProjectID(chi.URLParam(r, "projectId"))
+			projectID := chi.URLParam(r, "projectId")
+			if domain.IsContainerID(projectID) {
+				// RequireProjectAccess has already shown the caller this container.
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(errBodyNeedsDatabase))
+				return
+			}
+			inst, err := instances.FindByProjectID(projectID)
 			if err != nil {
 				// An unanswered read is not "has a database".
 				http.Error(w, `{"error":"service unavailable"}`, http.StatusServiceUnavailable)
