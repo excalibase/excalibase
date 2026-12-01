@@ -19,7 +19,7 @@ function ServiceDetailRoute({ kind, param, V1 }: { readonly kind: ServiceKind; r
   // The link's own ?tab= and #fragment go along, so a link to the Deploys tab still opens it.
   const incoming = new URLSearchParams(location.search);
   const search = ref ? panelSearch(incoming, ref, incoming.get('tab') ?? undefined).toString() : '';
-  return <Navigate replace to={{ pathname: `/project/${projectId}`, search, hash: location.hash }} />;
+  return <Navigate replace to={{ pathname: `/project/${encodeURIComponent(projectId)}`, search, hash: location.hash }} />;
 }
 
 export function AppDetailRoute() {

@@ -57,6 +57,11 @@ describe('app and site detail routes', () => {
     expect(await screen.findByTestId('where')).toHaveTextContent(/^\/project\/p1$/);
   });
 
+  test('flag on: a project id with a slash stays one path segment', async () => {
+    renderAt('/project/..%2Fadmin/containers/x', true);
+    expect(await screen.findByTestId('where')).toHaveTextContent(/^\/project\/\.\.%2Fadmin\?service=app%3Ax$/);
+  });
+
   test('flag off: the v1 app page', async () => {
     renderAt('/project/p1/containers/api', false);
     expect(await screen.findByText('v1 app page')).toBeInTheDocument();
