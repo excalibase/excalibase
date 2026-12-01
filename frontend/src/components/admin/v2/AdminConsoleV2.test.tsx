@@ -83,6 +83,7 @@ function renderConsole(canMutate: boolean, path = '/admin', features: Record<str
     if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', features } } as never);
     if (url === '/admin/analytics/users') return Promise.resolve({ data: { windowDays: 30, signups: 0, suspended: 0, activeLast7Days: 0, perDay: [], funnel: [], domains: [] } } as never);
     if (url === '/admin/analytics/abuse') return Promise.resolve({ data: { windowDays: 30, perDay: [], proxyRefusals: 0, registryRefusals: 0, refusedUsers: 0, refusedStillActive: 3, suspended: 0, latest: [] } } as never);
+    if (url === '/admin/network/attacks') return Promise.resolve({ data: { mode: 'cluster', window: '1h', generatedAt: '2026-12-02T10:00:00Z', sources: { hubbleFlows: true }, databases: [], sharedSources: [], unmappedNamespaces: 0 } } as never);
     if (url === '/admin/analytics/credits') return Promise.resolve({ data: { orgsWithCredit: 120, orgsAtZero: 17, orgsWithPausedServices: 5, servicesPaused: 9 } } as never);
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
@@ -174,6 +175,37 @@ describe('AdminConsoleV2', () => {
     await waitFor(() => expect(vi.mocked(api.get)).toHaveBeenCalledWith('/admin/analytics/users'));
     expect(screen.queryByRole('tab', { name: /Credit/ })).toBeNull();
     expect(vi.mocked(api.get).mock.calls.some(([url]) => String(url).includes('analytics/credits'))).toBe(false);
+  });
+
+  test('the Network tab follows the attackview flag, for a platform admin only', () => {
+    const ids = (network: boolean, canMutate = true) => adminTabs(canMutate, false, {}, false, false, network).map((t) => t.id);
+    expect(ids(true)).toEqual(['attention', 'projects', 'users', 'orgs', 'network', 'platform']);
+    expect(ids(false)).not.toContain('network');
+    expect(ids(true, false)).toEqual(['projects', 'platform']);
+  });
+
+  test('with attackview on the Network tab opens and asks the server', async () => {
+    renderConsole(true, '/admin?tab=network', { attackview: true });
+    expect(await screen.findByText('No attacks seen in this window.')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Network' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  test('with attackview off there is no Network tab, its address is ignored and nothing is requested', async () => {
+    renderConsole(true, '/admin?tab=network', { attackview: false });
+    await waitFor(() => expect(vi.mocked(api.get)).toHaveBeenCalledWith('/config'));
+    expect(await screen.findByText('attention')).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Network' })).toBeNull();
+    expect(vi.mocked(api.get).mock.calls.some(([url]) => String(url).includes('network'))).toBe(false);
+  });
+
+  test('an operator never sees the Network tab even with the flag on', async () => {
+    const { unmount } = renderConsole(true, '/admin', { attackview: true });
+    await screen.findByRole('tab', { name: 'Network' });
+    unmount();
+    renderConsole(false, '/admin?tab=network', { attackview: true });
+    await screen.findByText('projects list');
+    await waitFor(() => expect(vi.mocked(api.get)).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('tab', { name: 'Network' })).toBeNull();
   });
 
   test('a chip jumps to the tab that explains it', async () => {

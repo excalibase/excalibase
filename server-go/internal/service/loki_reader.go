@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/attackview"
 	"github.com/excalibase/provisioning-poc/internal/logdrain"
 )
 
@@ -215,4 +216,46 @@ func (r *LokiReader) stream(ctx context.Context, path string, params url.Values,
 		return fmt.Errorf("loki answered %d", resp.StatusCode)
 	}
 	return read(resp.Body)
+}
+
+// InstantVector runs one metric query at atNS and returns its series, for the
+// attack view. The query is fixed text built by the caller, never request text.
+func (r *LokiReader) InstantVector(ctx context.Context, query string, atNS int64) ([]attackview.Sample, error) {
+	params := url.Values{"query": {query}, "time": {strconv.FormatInt(atNS, 10)}}
+	var body struct {
+		Data struct {
+			ResultType string `json:"resultType"`
+			Result     []struct {
+				Metric map[string]string `json:"metric"`
+				Value  []any             `json:"value"`
+			} `json:"result"`
+		} `json:"data"`
+	}
+	if err := r.get(ctx, "/loki/api/v1/query", params, &body); err != nil {
+		return nil, err
+	}
+	if body.Data.ResultType != "vector" {
+		return nil, fmt.Errorf("loki answered a %q, want a vector", body.Data.ResultType)
+	}
+	samples := make([]attackview.Sample, 0, len(body.Data.Result))
+	for _, series := range body.Data.Result {
+		value, err := vectorValue(series.Value)
+		if err != nil {
+			return nil, err
+		}
+		samples = append(samples, attackview.Sample{Labels: series.Metric, Value: value})
+	}
+	return samples, nil
+}
+
+func vectorValue(pair []any) (float64, error) {
+	if len(pair) < 2 {
+		return 0, fmt.Errorf("loki sample has no value")
+	}
+	raw, _ := pair[1].(string)
+	value, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return 0, fmt.Errorf("loki sample value: %w", err)
+	}
+	return value, nil
 }
