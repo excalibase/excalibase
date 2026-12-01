@@ -39,9 +39,9 @@ async function settle() {
   });
 }
 
-interface Setup { readonly orgs?: unknown[]; readonly credits?: object; readonly features?: Record<string, boolean>; readonly path?: string; readonly adminHost?: string; readonly orgsFail?: boolean; readonly orgsHang?: boolean }
+interface Setup { readonly orgs?: unknown[]; readonly credits?: object; readonly features?: Record<string, boolean>; readonly path?: string; readonly adminHost?: string; readonly orgsFail?: boolean; readonly orgsHang?: boolean; readonly noSupport?: boolean }
 
-function renderShell(role = 'user', { orgs = ORGS, credits, features = {}, path = '/', adminHost, orgsFail, orgsHang }: Setup = {}) {
+function renderShell(role = 'user', { orgs = ORGS, credits, features = {}, path = '/', adminHost, orgsFail, orgsHang, noSupport }: Setup = {}) {
   answers.length = 0;
   useAuthStore.setState({ user: { id: 'u1', username: 'dev', email: 'dev@example.test', role }, isAuthenticated: true });
   vi.mocked(api.get).mockImplementation((url: string) => {
@@ -51,7 +51,7 @@ function renderShell(role = 'user', { orgs = ORGS, credits, features = {}, path 
       answer = orgsFail ? Promise.reject(new Error('orgs down')) : Promise.resolve({ data: orgs });
     } else if (url === '/provision') answer = Promise.resolve({ data: PROJECTS });
     else if (url === '/orgs/org-1/credits/') answer = credits ? Promise.resolve({ data: credits }) : Promise.reject(new Error('credits down'));
-    else answer = Promise.resolve({ data: { deploymentMode: 'cloud', adminHost, supportEmail: 'help@example.test', features: { studio_v2: true, ...features } } });
+    else answer = Promise.resolve({ data: { deploymentMode: 'cloud', adminHost, supportEmail: noSupport ? undefined : 'help@example.test', features: { studio_v2: true, ...features } } });
     answers.push(answer);
     return answer as never;
   });
@@ -73,6 +73,21 @@ describe('StudioShell', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     useOrgSelection.setState({ orgId: null });
+  });
+
+  test('the account menu has a contact support link to the configured address', async () => {
+    renderShell();
+    await settle();
+    await userEvent.click(await screen.findByRole('button', { name: 'Account menu' }));
+    expect(await screen.findByRole('menuitem', { name: /contact support/i })).toHaveAttribute('href', 'mailto:help@example.test');
+  });
+
+  test('without a configured address the account menu has no support link', async () => {
+    renderShell('user', { noSupport: true });
+    await settle();
+    await userEvent.click(await screen.findByRole('button', { name: 'Account menu' }));
+    expect(await screen.findByRole('menuitem', { name: /sign out/i })).toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /contact support/i })).toBeNull();
   });
 
   test('left nav lists the console destinations', async () => {

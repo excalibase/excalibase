@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { ProvisionFailure } from '../../shared/ProvisionFailure';
+import { SupportLink } from '../../shared/SupportLink';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Loader2, PauseCircle, PlayCircle } from 'lucide-react';
 import { useCurrentMetrics } from '../../../hooks/useMetrics';
@@ -48,7 +49,12 @@ function LiveState({ project }: { readonly project: DatabaseInstance }) {
         <Fact label="Last backup">{newest ? formatWhen(newest.timestamp) : 'None yet'}</Fact>
         <Fact label="Compute">{compute}</Fact>
       </dl>
-      {(project.failureReason || project.failureKind) && project.currentStage === 'FAILED' && <ProvisionFailure reason={project.failureReason} kind={project.failureKind} message={project.failureMessage} className="break-words text-xs text-red-400" />}
+      {project.currentStage === 'FAILED' && (
+        <div className="space-y-1">
+          {(project.failureReason || project.failureKind) && <ProvisionFailure reason={project.failureReason} kind={project.failureKind} message={project.failureMessage} className="break-words text-xs text-red-400" />}
+          <SupportLink lead="Need help with this?" />
+        </div>
+      )}
     </section>
   );
 }
