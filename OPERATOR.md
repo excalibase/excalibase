@@ -816,6 +816,18 @@ plus one connection kept for `/readyz` so a full pool does not read as a dead
 database (EXC-906); count it in the replica's share of `max_connections`.
 Two kinds of work pin a connection for longer than a query:
 
+**Connection budget (EXC-914).** One replica opens up to
+`PLATFORM_DB_MAX_CONNS` (main pool) + half of it (lifecycle lock pool) + half
+of it (inner lock pool) + 1 (readiness) connections: 41 at the default of 20.
+At boot the control plane reads `SHOW max_connections` and refuses to start
+when `(PROVISIONING_REPLICAS + 1) x` that number, the extra one being the surge
+pod of a rolling update, exceeds `max_connections` minus 10 kept free for the
+superuser and maintenance. `PROVISIONING_REPLICAS` defaults to 1 (the chart
+sets it to its `replicaCount`; a single host runs one). Prod today is
+`max_connections` 100, the default pool and one replica: 2 x 41 = 82, within
+the 90 usable. **Going to 2 replicas on that database does not fit** (3 x 41 =
+123), so raise `max_connections` or lower `PLATFORM_DB_MAX_CONNS` first.
+
 - **Standing leadership claims — 5 per replica.** The backup scheduler, the
   idle-pause sweep, the storage reaper, the restore sweeper and the function
   scheduler's cron half each hold one advisory lock, and an advisory lock

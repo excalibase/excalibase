@@ -3268,6 +3268,10 @@ func buildPlatformStore(cfg config.AppConfig) storage.PlatformStore {
 	if err != nil {
 		log.Fatalf("Failed to init Postgres platform store: %v", err)
 	}
+	if err := checkConnectionBudget(context.Background(), pgStore.DB(), cfg.PlatformDBMaxConns, cfg.ProvisioningReplicas); err != nil {
+		_ = pgStore.Close()
+		log.Fatalf("Platform database connections: %v", err)
+	}
 	if err := metrics.RegisterPoolStats(pgStore.DB(), "platform"); err != nil {
 		log.Printf("platform pool metrics: %v", err)
 	}

@@ -69,6 +69,7 @@ func TestTheReplicaSafeguardsAreWired(t *testing.T) {
 		"Kubernetes backup naming":        "k8sAdapter.SetNameLock(nameLock)",
 		"MySQL backup naming":             "adapter.SetNameLock(nameLock)",
 		"name lock comes from inner pool": "innerLockOf(sqlStore)",
+		"connection budget at boot":       "checkConnectionBudget(context.Background(), pgStore.DB(), cfg.PlatformDBMaxConns, cfg.ProvisioningReplicas)",
 		"MCP confirmation tokens":         "mcpConfirms: mcpConfirmStoreOf(sqlStore)",
 		"MCP settings get the tokens":     "settings.Confirmations = d.mcpConfirms",
 	} {

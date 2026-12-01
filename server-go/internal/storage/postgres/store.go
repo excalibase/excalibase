@@ -71,6 +71,13 @@ func InnerLockConns(mainPool int) int {
 	return LifecycleLockConns(mainPool)
 }
 
+// ConnectionsPerReplica is the most platform-database connections one replica
+// opens: the main pool, the lifecycle lock pool, the inner lock pool and the
+// readiness connection (EXC-914).
+func ConnectionsPerReplica(mainPool int) int {
+	return mainPool + LifecycleLockConns(mainPool) + InnerLockConns(mainPool) + 1
+}
+
 // scanner is satisfied by both *sql.Row and *sql.Rows.
 type scanner interface {
 	Scan(dest ...interface{}) error

@@ -208,6 +208,10 @@ type AppConfig struct {
 	// PlatformDBMaxConns is the platform database pool size. See the
 	// arithmetic on MinPlatformDBMaxConns and in OPERATOR.md.
 	PlatformDBMaxConns int
+	// ProvisioningReplicas is how many provisioning pods share the platform
+	// database (the chart's replicaCount; 1 on a single host). The boot check on
+	// the database's connection limit counts one more for a rollout's surge pod.
+	ProvisioningReplicas int
 
 	// SchedulerEnabled runs the function scheduler: the per-project sweep
 	// that drains deferred tasks and enqueues due cron jobs.
@@ -652,6 +656,7 @@ func load() AppConfig {
 		ShutdownTimeout:                envDuration("SHUTDOWN_TIMEOUT", defaultShutdownTimeout),
 		ShutdownDrainDelay:             envDuration("SHUTDOWN_DRAIN_DELAY", defaultDrainDelay(envOr("PROVISIONER_MODE", "k8s"))),
 		PlatformDBMaxConns:             envPlatformDBMaxConns(),
+		ProvisioningReplicas:           envPositiveInt("PROVISIONING_REPLICAS", 1),
 		SchedulerEnabled:               envBool("EXCALIBASE_SCHEDULER_ENABLED", true),
 		SchedulerPollInterval:          envMillis("EXCALIBASE_SCHEDULER_POLL_MS", defaultSchedulerPoll),
 		SchedulerCronInterval:          envMillis("EXCALIBASE_CRON_POLL_MS", defaultSchedulerCronPoll),
