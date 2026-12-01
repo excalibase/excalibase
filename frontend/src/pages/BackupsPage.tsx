@@ -13,6 +13,7 @@ import { serverErrorMessage } from '../utils/serverError';
 import { formatBytes } from '../utils/formatBytes';
 import { backupView } from '../utils/backupView';
 import { formatInstant } from '../utils/instant';
+import { PageHeader } from '../components/ui/v2/PageParts';
 
 type Tab = 'backups' | 'restore' | 'copy';
 
@@ -29,6 +30,7 @@ export function BackupsPage() {
   const triggerBackup = useTriggerBackup();
   // Copying into a new project ships dark (EXC-667).
   const { enabled: copyOn } = useFeatureEnabled('dbcopy');
+  const { enabled: v2 } = useFeatureEnabled('studio_v2');
   const tabs: { key: Tab; label: string; icon: LucideIcon }[] = [
     { key: 'backups', label: 'Backup History', icon: Archive },
     { key: 'restore', label: mysql ? 'Restore' : 'Restore / PITR', icon: RotateCcw },
@@ -45,6 +47,7 @@ export function BackupsPage() {
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
+      {v2 && <PageHeader title="Backups" description="Scheduled backups, restores to a new project and point-in-time recovery." />}
       {toast && (
         <div className={`px-4 py-2 rounded-lg text-sm font-medium border ${toast.ok ? 'bg-green-900/20 text-green-400 border-green-500/30' : 'bg-red-900/20 text-red-400 border-red-500/30'}`}>
           {toast.msg}
@@ -63,7 +66,7 @@ export function BackupsPage() {
       )}
 
       {backupData && (
-        <div className="grid grid-cols-3 gap-4">
+        <div className={v2 ? 'grid grid-cols-1 gap-4 sm:grid-cols-3' : 'grid grid-cols-3 gap-4'}>
           <div className="bg-surface-card border border-border-primary rounded-xl p-4">
             <p className="text-xs text-text-tertiary mb-1">Backup Status</p>
             <p className={`text-sm font-semibold ${backupData.backupEnabled ? 'text-green-400' : 'text-text-secondary'}`}>
@@ -82,7 +85,7 @@ export function BackupsPage() {
       )}
 
       <div className="bg-surface-card border border-border-primary rounded-xl overflow-hidden">
-        <div className="flex border-b border-border-primary px-4 gap-1">
+        <div className={v2 ? 'flex flex-wrap border-b border-border-primary px-4 gap-1' : 'flex border-b border-border-primary px-4 gap-1'}>
           {tabs.map(({ key, label, icon: Icon }) => (
             <button
               key={key}
