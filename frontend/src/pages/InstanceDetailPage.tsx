@@ -4,6 +4,7 @@ import { projectOperationMessage } from '../hooks/projectFollow';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useInstance, useDeprovisionDatabase, useListBackups, useTriggerBackup, useLogs } from '../hooks/useProvisioning';
 import { useCurrentMetrics } from '../hooks/useMetrics';
+import { useStudioV2 } from '../hooks/useDeploymentMode';
 import { StageTimeline } from '../components/shared/StageTimeline';
 import { StatusBadge } from '../components/shared/StatusBadge';
 import { MetricCard } from '../components/shared/MetricCard';
@@ -34,6 +35,7 @@ export function InstanceDetailPage() {
   const { projectId } = useParams<{ projectId: string }>();
   const navigate = useNavigate();
   const [tab, setTab] = useState<Tab>('overview');
+  const { enabled: v2 } = useStudioV2();
 
   const { data: instance, isLoading } = useInstance(projectId!);
   const { data: endpoint } = useProjectEndpoint(projectId);
@@ -122,12 +124,14 @@ export function InstanceDetailPage() {
 
       {/* Tabs */}
       <div className="bg-surface-card border border-border-primary rounded-xl">
-        <div className="flex overflow-x-auto border-b border-border-primary px-4">
+        {/* With studio_v2 the tab bar scrolls sideways on a phone; its rule sits on the wrapper so the active underline is not clipped. */}
+        <div className={v2 ? 'border-b border-border-primary' : undefined}>
+        <div data-testid="instance-tabs" className={v2 ? 'flex overflow-x-auto overflow-y-hidden px-4' : 'flex border-b border-border-primary px-4'}>
           {(['overview', 'credentials', 'backups', 'logs'] as Tab[]).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
-              className={`flex-shrink-0 px-4 py-3 text-sm font-medium capitalize border-b-2 -mb-px transition-colors ${
+              className={`${v2 ? 'flex-shrink-0' : '-mb-px'} px-4 py-3 text-sm font-medium capitalize border-b-2 transition-colors ${
                 tab === t
                   ? 'border-accent-primary text-accent-primary'
                   : 'border-transparent text-text-secondary hover:text-text-primary'
@@ -136,6 +140,7 @@ export function InstanceDetailPage() {
               {t}
             </button>
           ))}
+        </div>
         </div>
 
         <div className="p-6">

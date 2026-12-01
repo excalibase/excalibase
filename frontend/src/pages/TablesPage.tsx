@@ -19,6 +19,7 @@ import { ColumnSchemaView } from '../components/tables/ColumnSchemaView';
 import { AccessSummary } from '../components/tables/AccessSummary';
 import { usePermissionDocument } from '../hooks/usePermissions';
 import { useProjectRole } from '../hooks/useProjectRole';
+import { useStudioV2 } from '../hooks/useDeploymentMode';
 import { rolesWithSelect, tableKey } from '../utils/permissionModel';
 import { useInstance } from '../hooks/useProvisioning';
 import { isMySQLProject } from '../utils/engine';
@@ -31,6 +32,7 @@ function newTableTarget(project: { databaseType?: string; databaseName?: string 
 }
 
 export function TablesPage() {
+  const { enabled: v2 } = useStudioV2();
   const { projectId } = useParams<{ projectId: string }>();
   const pid = projectId ?? '';
   const { data: tables = [], isLoading, error: tablesError } = useTables(pid);
@@ -161,10 +163,17 @@ export function TablesPage() {
   const dropModalTitle = getDropModalTitle();
   const dropModalMessage = getDropModalMessage();
 
+  // The phone layout belongs to the new console; with studio_v2 off the page is as it was.
+  const rootClass = v2 ? 'flex flex-col gap-4 md:h-[calc(100vh-220px)] md:flex-row' : 'flex gap-4 h-[calc(100vh-220px)]';
+  const listClass = v2 ? 'max-h-60 w-full md:max-h-none md:w-64' : 'w-64';
+  const detailClass = v2 ? 'min-h-[50vh] min-w-0 md:min-h-0' : '';
+  const headerClass = v2 ? 'flex flex-wrap items-center justify-between gap-2' : 'flex items-center justify-between';
+  const toolbarClass = v2 ? 'flex flex-wrap items-center gap-1' : 'flex items-center gap-1';
+
   return (
-    <div className="flex flex-col gap-4 md:h-[calc(100vh-220px)] md:flex-row" data-testid="tables-page">
+    <div className={rootClass} data-testid="tables-page">
       {/* Sidebar: table list */}
-      <div data-testid="tables-list" className="max-h-60 w-full flex-shrink-0 border border-border-primary rounded-lg bg-surface-card overflow-hidden flex flex-col md:max-h-none md:w-64">
+      <div data-testid="tables-list" className={`${listClass} flex-shrink-0 border border-border-primary rounded-lg bg-surface-card overflow-hidden flex flex-col`}>
         <div className="flex items-center justify-between px-4 py-3 border-b border-border-primary">
           <span className="text-sm font-medium text-text-primary">Tables ({tables.length})</span>
           <div className="flex items-center gap-1">
@@ -220,17 +229,17 @@ export function TablesPage() {
       </div>
 
       {/* Main content area */}
-      <div data-testid="tables-detail" className="min-h-96 min-w-0 flex-1 border border-border-primary rounded-lg bg-surface-card overflow-hidden flex flex-col">
+      <div data-testid="tables-detail" className={`${detailClass} flex-1 border border-border-primary rounded-lg bg-surface-card overflow-hidden flex flex-col`}>
         {selectedTable ? (
           <>
             {/* Header */}
-            <div className="flex items-center justify-between px-4 py-3 border-b border-border-primary">
+            <div className={`${headerClass} px-4 py-3 border-b border-border-primary`}>
               <div className="flex items-center gap-2">
                 <Columns3 className="w-4 h-4 text-purple-400" />
                 <span className="text-sm font-medium text-text-primary">{selectedTable}</span>
                 {rowsData && <span className="text-xs text-text-tertiary">({rowsData.totalCount} rows)</span>}
               </div>
-              <div className="flex items-center gap-1">
+              <div className={toolbarClass}>
                 <button onClick={() => setViewMode('data')} className={`px-2 py-1 text-xs rounded ${viewMode === 'data' ? 'bg-purple-500/10 text-purple-400' : 'text-text-tertiary hover:text-text-primary'}`}>Data</button>
                 <button onClick={() => setViewMode('columns')} className={`px-2 py-1 text-xs rounded ${viewMode === 'columns' ? 'bg-purple-500/10 text-purple-400' : 'text-text-tertiary hover:text-text-primary'}`}>Schema</button>
                 <div className="w-px h-4 bg-border-primary mx-1" />
