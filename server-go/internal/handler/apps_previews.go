@@ -83,7 +83,7 @@ func (h *AppGitHandler) auditPreviewAccess(r *http.Request, appID string, access
 	details, _ := json.Marshal(access)
 	now := time.Now()
 	entry := &domain.AuditEntry{
-		Action: "app_preview.access.update", Resource: "app", ResourceID: appID, ProjectID: chi.URLParam(r, "projectId"),
+		Action: "app_preview.access.update", Resource: "app", ResourceID: appID, ProjectID: chi.URLParam(r, snapshotProjectParam),
 		Details: string(details), IPAddress: clientIP(r), Timestamp: &now, UserID: actorID(r),
 	}
 	if err := h.audit.LogAudit(r.Context(), entry); err != nil {
