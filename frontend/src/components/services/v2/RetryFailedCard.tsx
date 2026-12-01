@@ -28,37 +28,49 @@ export function RetryFailedCard({ project }: { readonly project: DatabaseInstanc
   const retry = useRetryFailedProject(project.projectId);
   const { enabled: oneTimePassword } = useFeatureEnabled('onetimecredentials');
   const [asking, setAsking] = useState(false);
-  if (!may) return null;
+  const [copied, setCopied] = useState(false);
+  const password = copied ? undefined : retry.data?.password;
+  // The row stops being FAILED as soon as the build starts, so the password is
+  // shown whatever the stage is, until the person says they have it.
+  if (!may && !password) return null;
   const building = retry.isPending || project.status === 'PROVISIONING';
-  const password = retry.data?.password;
   const confirm = () => {
     setAsking(false);
     retry.mutate();
   };
   return (
     <section aria-labelledby="db-retry" className={card}>
-      <h3 id="db-retry" className="text-sm font-semibold text-text-primary">Build this database again</h3>
-      <p className="text-sm text-text-secondary">
-        The first attempt did not finish and was cleaned up. Your project, its apps and its settings are kept.
-      </p>
+      <h3 id="db-retry" className="text-sm font-semibold text-text-primary">{may ? 'Build this database again' : 'Your new database password'}</h3>
+      {may && (
+        <p className="text-sm text-text-secondary">
+          The first attempt did not finish and was cleaned up. Your project, its apps and its settings are kept.
+        </p>
+      )}
       {retry.error != null && (
         <p role="alert" className="break-words text-xs text-red-400">
           {projectOperationMessage(retry.error, 'The database could not be built again')}
         </p>
       )}
       {password && (
-        <p className="break-all text-sm text-text-secondary">
-          New owner password, shown once: <code className="font-mono text-text-primary">{password}</code>
-        </p>
+        <div role="status" className="space-y-2 break-all text-sm text-text-secondary">
+          <p>
+            New owner password, shown once: <code className="font-mono text-text-primary">{password}</code>
+          </p>
+          <button type="button" onClick={() => setCopied(true)} className="rounded-lg border border-border px-3 py-1.5 text-xs text-text-primary hover:bg-surface-hover">
+            I have copied it
+          </button>
+        </div>
       )}
-      <button
-        type="button"
-        onClick={() => setAsking(true)}
-        disabled={building}
-        className="inline-flex items-center gap-2 rounded-lg bg-purple-500 px-4 py-2 text-sm font-medium text-white hover:bg-purple-600 disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        {building ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RotateCcw className="h-4 w-4" aria-hidden="true" />} Try again
-      </button>
+      {may && (
+        <button
+          type="button"
+          onClick={() => setAsking(true)}
+          disabled={building}
+          className="inline-flex items-center gap-2 rounded-lg bg-purple-500 px-4 py-2 text-sm font-medium text-white hover:bg-purple-600 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {building ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RotateCcw className="h-4 w-4" aria-hidden="true" />} Try again
+        </button>
+      )}
       <ConfirmModal
         open={asking}
         onClose={() => setAsking(false)}

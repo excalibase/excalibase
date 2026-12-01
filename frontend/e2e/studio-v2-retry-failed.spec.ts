@@ -9,20 +9,25 @@ const FAILED = {
   createdAt: '2026-10-01T00:00:00Z', updatedAt: '2026-10-01T00:00:00Z',
 };
 
+// The row the server answers with; a retry turns it into a build in progress.
+const state = { row: FAILED as Record<string, unknown> };
+
 async function mockWorld(page: Page, features: Record<string, boolean>, retryAnswer: { status: number; body: unknown }, posts: string[]) {
+  state.row = FAILED;
   const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
   await page.route(/^https?:\/\/[^/]+\/api\//, (route) => route.fulfill(json({ error: 'not mocked' }, 404)));
   await loginAs(page);
   const at = (pattern: string, body: unknown) => page.route(pattern, (route) => route.fulfill(json(body)));
   await at('**/api/config', { deploymentMode: 'cloud', features });
   await at('**/api/orgs', [{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '1', role: 'owner' }]);
-  await at('**/api/provision', [FAILED]);
-  await at('**/api/provision/p1', FAILED);
+  await page.route('**/api/provision', (route) => route.fulfill(json([state.row])));
+  await page.route('**/api/provision/p1', (route) => route.fulfill(json(state.row)));
   await at('**/api/tiers', [{ tier: 'FREE', cpu: '1', memory: '2Gi', storageSize: '10Gi' }]);
   for (const kind of ['apps', 'sites', 'functions', 'storage/buckets']) await at(`**/api/projects/p1/${kind}${kind.includes('/') ? '' : '/'}`, []);
   await at('**/api/provision/p1/backup/list', { backupEnabled: true, backups: [] });
   await page.route('**/api/provision/p1/retry', (route) => {
     posts.push(route.request().headers()['prefer'] ?? '');
+    if (retryAnswer.status === 202) state.row = { ...FAILED, status: 'PROVISIONING', currentStage: 'VALIDATING', failureKind: undefined };
     return route.fulfill(json(retryAnswer.body, retryAnswer.status));
   });
 }
@@ -35,9 +40,15 @@ test.describe('Studio v2, a failed database', () => {
     await page.getByRole('button', { name: /try again/i }).click();
     await expect(page.getByRole('dialog')).toContainText('your connection string changes');
     expect(posts).toHaveLength(0);
+    const refetched = page.waitForResponse((r) => r.url().endsWith('/api/provision/p1') && r.request().method() === 'GET');
     await page.getByRole('button', { name: /yes, build it again/i }).click();
     await expect(page.getByText('fresh-pass-0123')).toBeVisible();
     expect(posts).toEqual(['respond-async']);
+    // The refetched project is building, no longer failed; the password stays until it is dismissed.
+    await refetched;
+    await expect(page.getByText('fresh-pass-0123')).toBeVisible();
+    await page.getByRole('button', { name: /i have copied it/i }).click();
+    await expect(page.getByText('fresh-pass-0123')).toHaveCount(0);
   });
 
   test('a refusal is shown plainly', async ({ page }) => {

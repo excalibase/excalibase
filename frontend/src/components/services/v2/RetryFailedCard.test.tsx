@@ -1,5 +1,7 @@
+import { useState } from 'react';
+import type { DatabaseInstance } from '../../../types';
 import { describe, test, expect, beforeEach, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { api } from '../../../api/client';
 import { DbOverviewTab } from './DbOverviewTab';
@@ -107,5 +109,33 @@ describe('retrying a failed database', () => {
     await userEvent.click(tryAgain()!);
     await userEvent.click(await screen.findByRole('button', { name: /yes, build it again/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent(error);
+  });
+
+  test('the password stays until it is dismissed after the project stops being failed', async () => {
+    plane.features = { studio_v2: true, failedretry: true, onetimecredentials: true };
+    const before = failed();
+    plane.routes['/provision/p1'] = before;
+    vi.mocked(api.post).mockResolvedValue({ status: 202, data: { projectId: 'p1', status: 'PROVISIONING', password: 'new-secret-1234' } } as never);
+    let serve: (row: DatabaseInstance) => void = () => undefined;
+    function Page() {
+      const [row, setRow] = useState(before);
+      serve = setRow;
+      return <DbOverviewTab project={row} />;
+    }
+    renderTab(<Page />);
+    await userEvent.click(await screen.findByRole('button', { name: /try again/i }));
+    await userEvent.click(await screen.findByRole('button', { name: /yes, build it again/i }));
+    expect(await screen.findByText('new-secret-1234')).toBeInTheDocument();
+
+    // The refetched row is building: no longer FAILED, as the server answers after the 202.
+    const building = database({ status: 'PROVISIONING', currentStage: 'VALIDATING' });
+    plane.routes['/provision/p1'] = building;
+    await act(async () => serve(building));
+    await settle();
+    expect(screen.getByText('new-secret-1234')).toBeInTheDocument();
+    expect(tryAgain()).toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { name: /i have copied it/i }));
+    expect(screen.queryByText('new-secret-1234')).toBeNull();
   });
 });
