@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"sort"
 	"sync"
 	"time"
@@ -31,8 +32,10 @@ type HostMySQLBackupAdapter struct {
 	probe     DatabaseProbe
 	plans     RestorePlanSource
 	now       func() time.Time
-	// runs serialises a project's backups and restores.
-	runs sync.Map
+	// runs serialises a project's backups and restores within this process;
+	// runLock extends that to every replica on the host (EXC-914).
+	runs    sync.Map
+	runLock func(key int64) storage.LeaderLock
 }
 
 // HostMySQLBackupAdapterConfig wires the adapter; every field is required.
@@ -88,12 +91,43 @@ func (a *HostMySQLBackupAdapter) BackupsConfigured() bool {
 	return a.uploader != nil && a.bucket != "" && a.streamer != nil && a.docker != nil && a.mysql != nil
 }
 
-// lock serialises the project's runs and restores.
-func (a *HostMySQLBackupAdapter) lock(projectID string) func() {
+// SetRunLock shares the one-run-per-project rule across replicas: lock is the
+// platform database's lifecycle lock pool. Without it the rule holds within
+// this process only, as on a host that runs one replica.
+func (a *HostMySQLBackupAdapter) SetRunLock(lock func(key int64) storage.LeaderLock) {
+	a.runLock = lock
+}
+
+const (
+	hostMySQLRunLockPrefix = "host-mysql-run:"
+	hostMySQLRunLockPoll   = 100 * time.Millisecond
+)
+
+// hostMySQLRunLockWait bounds how long a run waits for another to finish; a
+// backup or a restore can legitimately take minutes.
+var hostMySQLRunLockWait = 30 * time.Minute
+
+// lock serialises the project's runs and restores on every replica.
+func (a *HostMySQLBackupAdapter) lock(ctx context.Context, projectID string) (func(), error) {
 	held, _ := a.runs.LoadOrStore(projectID, &sync.Mutex{})
 	mutex := held.(*sync.Mutex)
 	mutex.Lock()
-	return mutex.Unlock
+	if a.runLock == nil {
+		return mutex.Unlock, nil
+	}
+	waitCtx, cancel := context.WithTimeout(ctx, hostMySQLRunLockWait)
+	defer cancel()
+	lease, err := storage.AcquireWait(waitCtx, a.runLock(storage.LockKey(hostMySQLRunLockPrefix, projectID)), hostMySQLRunLockPoll)
+	if err != nil {
+		mutex.Unlock()
+		return nil, fmt.Errorf("wait for the project's backup or restore to finish: %w", err)
+	}
+	return func() {
+		defer mutex.Unlock()
+		if err := lease.Release(context.WithoutCancel(ctx)); err != nil {
+			log.Printf("ERROR: mysql run lock for %s: %v", projectID, err)
+		}
+	}, nil
 }
 
 // TriggerManual backs the project up now and returns once the run is complete.

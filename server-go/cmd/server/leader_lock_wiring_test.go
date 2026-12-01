@@ -66,6 +66,8 @@ func TestNoProductionCodeUsesAnAlwaysLeaderStub(t *testing.T) {
 var leaderLockImplementations = map[string]bool{
 	"../../internal/service/leadership.go:AlwaysLeader": true, // never constructed outside tests (rule above)
 	"../../cmd/server/leader_lock.go:noLeader":          true, // never leads
+	// The tests' stand-in for the database's key space; only _test.go files import it.
+	"../../internal/testutil/locktest/locktest.go:keyLock": true,
 }
 
 func TestNoProductionTypeImplementsALeaderLockOutsideThePostgresStore(t *testing.T) {

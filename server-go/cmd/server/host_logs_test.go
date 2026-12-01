@@ -15,6 +15,9 @@ import (
 // cursorTables stands in for the platform store's cursor table.
 type cursorTables struct{ storage.PlatformStore }
 
+// LeaderLock is the shared leadership session a real store hands out.
+func (cursorTables) LeaderLock(int64) storage.LeaderLock { return service.AlwaysLeader{} }
+
 func (cursorTables) HostLogCursors(context.Context) (map[string]int64, error) { return nil, nil }
 func (cursorTables) SaveHostLogCursor(context.Context, string, string, int64) error {
 	return nil

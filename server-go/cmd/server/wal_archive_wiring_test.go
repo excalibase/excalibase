@@ -153,7 +153,7 @@ func TestAdminAlertNotifier_BuiltWhenAMailerAndUserTableExist(t *testing.T) {
 func TestNewHostWALSweep_BuildsWithAndWithoutAlerts(t *testing.T) {
 	alerts := service.NewAlertingService(t.TempDir())
 	for _, wired := range []hostWALAlerts{{}, {on: true, alerts: alerts, after: time.Minute}} {
-		if newHostWALSweep(nil, nil, wired) == nil {
+		if newHostWALSweep(nil, nil, wired, nil) == nil {
 			t.Errorf("no sweep for %+v", wired)
 		}
 	}

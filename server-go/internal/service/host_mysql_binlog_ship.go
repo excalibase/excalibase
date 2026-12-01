@@ -49,7 +49,10 @@ func (a *HostMySQLBackupAdapter) ShipBinlogs(ctx context.Context, inst *domain.D
 	if !a.BackupsConfigured() {
 		return ErrBackupStorageNotConfigured
 	}
-	unlock := a.lock(inst.ProjectID)
+	unlock, err := a.lock(ctx, inst.ProjectID)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	status, err := a.docker.ContainerStatus(ctx, inst.Namespace)
 	if err != nil {

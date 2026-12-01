@@ -50,7 +50,10 @@ func (a *HostMySQLBackupAdapter) backup(ctx context.Context, inst *domain.Databa
 	if !a.BackupsConfigured() {
 		return BackupRef{}, ErrBackupStorageNotConfigured
 	}
-	unlock := a.lock(inst.ProjectID)
+	unlock, err := a.lock(ctx, inst.ProjectID)
+	if err != nil {
+		return BackupRef{}, err
+	}
 	defer unlock()
 	if status, err := a.docker.ContainerStatus(ctx, inst.Namespace); err != nil || status != "running" {
 		return BackupRef{}, errors.Join(ErrHostMySQLNotRunning, err)

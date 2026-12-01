@@ -825,6 +825,16 @@ Two kinds of work pin a connection for longer than a query:
   Pause, resume and delete take a per-project lease so two replicas cannot
   act on one project at once. A pause waits for a backup to complete and for
   the database to shut down, so it can hold its connection for minutes.
+- **Cross-replica locks held inside an operation — 1 each, on top of the
+  lease (EXC-914).** The function-secrets lock (taken by a deletion while it
+  removes the vault entries, and by every secrets change) and the storage
+  budget's check-then-allocate (taken by a resize or restore) come from the
+  same lock pool as the lease, so one operation can hold 2 of its connections.
+  A wait for either gives up after 30 seconds (a 409 or a refused step), never
+  forever. Snapshot exports are capped at a quarter of `PLATFORM_DB_MAX_CONNS`,
+  which leaves at least 2 connections of the lock pool (half of
+  `PLATFORM_DB_MAX_CONNS`) for an operation at any pool size. Each replica has
+  its own lock pool, so count it per replica in `max_connections`.
 - **App image publishes — 1 each, for the whole push (flag `appgitbuilds`).**
   A finished app build's publish holds its project's lock (a transaction
   advisory lock) from the registry quota check through the push and the deploy

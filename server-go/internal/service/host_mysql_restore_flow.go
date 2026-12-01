@@ -49,7 +49,10 @@ func (a *HostMySQLBackupAdapter) Restore(ctx context.Context, inst *domain.Datab
 
 func (a *HostMySQLBackupAdapter) restoreInto(ctx context.Context, pc *provisioner.ProvisionContext, inst *domain.DatabaseInstance,
 	req domain.RestoreRequest, restore plannedRestore) (*domain.DatabaseInstance, error) {
-	unlock := a.lock(req.TargetProjectID)
+	unlock, err := a.lock(ctx, req.TargetProjectID)
+	if err != nil {
+		return nil, err
+	}
 	defer unlock()
 	container, err := a.build(ctx, pc, req.TargetProjectID, restore)
 	if err != nil {
@@ -144,7 +147,10 @@ func (a *HostMySQLBackupAdapter) ReplaceDatabase(ctx context.Context, inst *doma
 	if err != nil {
 		return err
 	}
-	unlock := a.lock(inst.ProjectID)
+	unlock, err := a.lock(ctx, inst.ProjectID)
+	if err != nil {
+		return err
+	}
 	defer unlock()
 	// Last before the data goes: the rebuilt database must be able to start.
 	if err := a.mysql.RequireHostFirewall(ctx); err != nil {

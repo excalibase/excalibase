@@ -1692,7 +1692,7 @@ func (s *ProvisioningService) retryBackupPurge(ctx context.Context, inst *domain
 // confirms the prefix is empty afterwards. These are live passwords on a
 // real database, so a vault that is sealed or unreachable is a failure: the
 // alternative is dropping the record that says the credentials exist.
-func (s *ProvisioningService) deleteVaultCredentials(_ context.Context, inst *domain.DatabaseInstance) error {
+func (s *ProvisioningService) deleteVaultCredentials(ctx context.Context, inst *domain.DatabaseInstance) error {
 	if s.vault == nil {
 		return nil
 	}
@@ -1703,8 +1703,11 @@ func (s *ProvisioningService) deleteVaultCredentials(_ context.Context, inst *do
 	prefix := vaultProjectPrefix(inst.ProjectID)
 	// A set or delete of the project's function secrets in flight finishes
 	// before they are removed, not after.
-	unlock := edgefn.LockProjectSecrets(inst.ProjectID)
-	_, err := s.vault.DeletePrefix(prefix)
+	unlock, err := edgefn.LockProjectSecrets(ctx, inst.ProjectID)
+	if err != nil {
+		return fmt.Errorf("vault delete prefix %s: %w", prefix, err)
+	}
+	_, err = s.vault.DeletePrefix(prefix)
 	unlock()
 	if err != nil {
 		return fmt.Errorf("vault delete prefix %s: %w", prefix, err)

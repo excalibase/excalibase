@@ -16,7 +16,10 @@ func (a *HostMySQLBackupAdapter) PurgeExpired(ctx context.Context, inst *domain.
 	if inst.BackupRetentionDays == nil || *inst.BackupRetentionDays <= 0 {
 		return 0, fmt.Errorf("%w: %s", ErrMySQLRetentionUnknown, inst.ProjectID)
 	}
-	unlock := a.lock(inst.ProjectID)
+	unlock, err := a.lock(ctx, inst.ProjectID)
+	if err != nil {
+		return 0, err
+	}
 	defer unlock()
 	runs, err := a.listRuns(ctx, inst.ProjectID)
 	if err != nil {

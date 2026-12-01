@@ -25,12 +25,13 @@ func startMySQLBinlogShipping(flags features.Flags, lock storage.LeaderLock, kub
 		return 0
 	}
 	started := 0
+	leader := service.NewLeadership(lock)
 	if kube != nil {
-		go service.NewMySQLBinlogSweep(kube, store, service.NewLeadership(lock)).Run(context.Background(), mysqlBinlogShipInterval)
+		go service.NewMySQLBinlogSweep(kube, store, leader).Run(context.Background(), mysqlBinlogShipInterval)
 		started++
 	}
 	if host != nil {
-		go service.NewHostMySQLBinlogSweep(host, store).Run(context.Background(), mysqlBinlogShipInterval)
+		go service.NewHostMySQLBinlogSweep(host, store, leader).Run(context.Background(), mysqlBinlogShipInterval)
 		started++
 	}
 	if started > 0 {

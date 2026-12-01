@@ -50,8 +50,11 @@ type Store struct {
 // locks never use the main pool itself.
 const lifecycleLockShare = 0.5
 
-// lifecycleLockConns sizes the lock pool from the main pool's size.
-func lifecycleLockConns(mainPool int) int {
+// LifecycleLockConns is the size of the lifecycle lock pool for a main pool of
+// mainPool connections. Everything that holds a lock for a whole operation
+// shares it: a project's lease, a snapshot export, the function-secrets lock
+// and the storage budget's (EXC-914).
+func LifecycleLockConns(mainPool int) int {
 	return max(2, int(float64(mainPool)*lifecycleLockShare))
 }
 
@@ -103,7 +106,7 @@ func openStore(databaseURL string, maxOpen int, migrateAtBoot bool) (*Store, err
 	if err != nil {
 		return nil, fmt.Errorf("open lock pool: %w", err)
 	}
-	lockDB.SetMaxOpenConns(lifecycleLockConns(maxOpen))
+	lockDB.SetMaxOpenConns(LifecycleLockConns(maxOpen))
 	lockDB.SetMaxIdleConns(2)
 	lockDB.SetConnMaxLifetime(5 * time.Minute)
 	probeDB, err := sql.Open("postgres", databaseURL)

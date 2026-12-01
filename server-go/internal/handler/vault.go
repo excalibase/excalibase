@@ -542,7 +542,12 @@ func (h *VaultHandler) PutSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	defer lockFunctionSecrets(path)()
+	unlock, err := lockFunctionSecrets(r.Context(), path)
+	if err != nil {
+		answerSecretsLockFailure(w, err)
+		return
+	}
+	defer unlock()
 	written, err := putVaultSecret(h.v, path, data, r.Header.Get("If-None-Match") == "*")
 	if err != nil {
 		if errors.Is(err, vault.ErrSealed) {
@@ -561,7 +566,12 @@ func (h *VaultHandler) PutSecret(w http.ResponseWriter, r *http.Request) {
 
 func (h *VaultHandler) DeleteSecret(w http.ResponseWriter, r *http.Request) {
 	path := extractSecretPath(r)
-	defer lockFunctionSecrets(path)()
+	unlock, err := lockFunctionSecrets(r.Context(), path)
+	if err != nil {
+		answerSecretsLockFailure(w, err)
+		return
+	}
+	defer unlock()
 	if err := h.v.Delete(path); err != nil {
 		if errors.Is(err, vault.ErrSealed) {
 			httpError(w, errVaultSealed, http.StatusServiceUnavailable)
@@ -595,14 +605,25 @@ func (h *VaultHandler) DeletePrefix(w http.ResponseWriter, r *http.Request) {
 
 // lockFunctionSecrets takes the project's function-secrets lock when the path
 // is that secret, so a write here cannot interleave with the store's set and
-// delete (EXC-897). Any other path takes nothing.
-func lockFunctionSecrets(path string) func() {
+// delete on any replica (EXC-897, EXC-914). Any other path takes nothing.
+func lockFunctionSecrets(ctx context.Context, path string) (func(), error) {
 	if projectID, ok := edgefn.FunctionSecretsProject(path); ok {
-		return edgefn.LockProjectSecrets(projectID)
+		return edgefn.LockProjectSecrets(ctx, projectID)
 	}
 	return func() {
 		// no lock was taken for this path, so there is nothing to release
+	}, nil
+}
+
+// answerSecretsLockFailure tells the caller to retry when another change holds
+// the project's secrets, and that the service is down when the lock cannot be asked.
+func answerSecretsLockFailure(w http.ResponseWriter, err error) {
+	if errors.Is(err, edgefn.ErrSecretsBusy) {
+		httpError(w, err.Error(), http.StatusConflict)
+		return
 	}
+	log.Printf("ERROR: function secrets lock: %v", err)
+	httpError(w, "function secrets are unavailable", http.StatusServiceUnavailable)
 }
 
 func extractSecretPath(r *http.Request) string {

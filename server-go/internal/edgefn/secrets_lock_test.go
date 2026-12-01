@@ -1,14 +1,35 @@
 package edgefn
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/testutil/locktest"
 )
+
+func lockSecrets(t *testing.T, projectID string) func() {
+	t.Helper()
+	unlock, err := LockProjectSecrets(context.Background(), projectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return unlock
+}
+
+// shareLocks makes the secrets lock hold across the replicas that share source.
+func shareLocks(t *testing.T, source func(int64) storage.LeaderLock) {
+	t.Helper()
+	ShareSecretsLock(source)
+	t.Cleanup(func() { ShareSecretsLock(nil) })
+}
 
 func TestProjectSecretsLockIsSharedAcrossStores(t *testing.T) {
 	first := NewSecretsStore(newFakeVault())
 	second := NewSecretsStore(newFakeVault())
-	unlock := LockProjectSecrets("proj_p1")
+	unlock := lockSecrets(t, "proj_p1")
 	done := make(chan struct{})
 	go func() {
 		_ = second.Set("proj_p1", "KEY", "value")
@@ -41,4 +62,71 @@ func TestFunctionSecretsPathNamesItsProject(t *testing.T) {
 			t.Errorf("%q names %q, want %q", path, got, want)
 		}
 	}
+}
+
+// EXC-914: another replica holds the project's secrets lock in the platform
+// database. This replica's own mutex is free, so only the shared lock can make
+// the write wait; without it the second write would undo the first.
+func TestSecretsWriteWaitsForAnotherReplicasLock(t *testing.T) {
+	source := locktest.NewSource()
+	shareLocks(t, source.Lock)
+	other, got, err := source.Lock(storage.LockKey(secretsLockPrefix, "proj_p1")).Acquire(context.Background())
+	if err != nil || !got {
+		t.Fatalf("the other replica could not take the lock: %v %v", got, err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- NewSecretsStore(newFakeVault()).Set("proj_p1", "KEY", "value") }()
+	select {
+	case err := <-done:
+		t.Fatalf("a write ran while another replica held the project's secrets: %v", err)
+	case <-time.After(150 * time.Millisecond):
+	}
+	_ = other.Release(context.Background())
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the write never ran once the other replica let go")
+	}
+	if source.Holders() != 0 {
+		t.Errorf("%d locks still held after the write", source.Holders())
+	}
+}
+
+func TestSecretsChangeIsRefusedWhenTheLockStaysHeld(t *testing.T) {
+	source := locktest.NewSource()
+	shareLocks(t, source.Lock)
+	held, _, _ := source.Lock(storage.LockKey(secretsLockPrefix, "proj_p1")).Acquire(context.Background())
+	defer func() { _ = held.Release(context.Background()) }()
+	previous := secretsLockWait
+	secretsLockWait = 40 * time.Millisecond
+	t.Cleanup(func() { secretsLockWait = previous })
+
+	vault := newFakeVault()
+	err := NewSecretsStore(vault).Set("proj_p1", "KEY", "value")
+	if !errors.Is(err, ErrSecretsBusy) {
+		t.Fatalf("err = %v, want ErrSecretsBusy", err)
+	}
+	if len(vault.data) != 0 {
+		t.Error("a refused change still wrote")
+	}
+	// The process's own lock must be free again, or this project is stuck.
+	_ = held.Release(context.Background())
+	if err := NewSecretsStore(vault).Set("proj_p1", "KEY", "value"); err != nil {
+		t.Fatalf("the next change after a refusal: %v", err)
+	}
+}
+
+func TestSecretsLockOfOneProjectDoesNotHoldAnother(t *testing.T) {
+	source := locktest.NewSource()
+	shareLocks(t, source.Lock)
+	unlock := lockSecrets(t, "proj_p1")
+	defer unlock()
+	other, err := LockProjectSecrets(context.Background(), "proj_p2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other()
 }

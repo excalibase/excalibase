@@ -29,13 +29,21 @@ func hostMySQLBackupAdapter(mysql *provisioner.DockerMySQLProvisioner, docker pr
 	})
 }
 
+// Each single-host sweep leads on its own advisory key, so that two replicas
+// on one host (a rolling update overlaps them) never back up or ship twice
+// (EXC-914). The binlog sweep shares mysqlBinlogShipLockID with the cluster one.
+const (
+	hostMySQLBackupLockID int64 = 0x6168_0acb_5a11_0b01
+	hostPostgresWALLockID int64 = 0x6168_0acb_5a11_0b02
+)
+
 // startHostMySQLBackups runs the single host's MySQL backup schedule. It runs
 // whatever the mysql feature says: existing projects stay backed up.
-func startHostMySQLBackups(adapter *service.HostMySQLBackupAdapter, store storage.InstanceStore) {
+func startHostMySQLBackups(adapter *service.HostMySQLBackupAdapter, store storage.InstanceStore, lock storage.LeaderLock) {
 	if adapter == nil {
 		return
 	}
-	go service.NewHostMySQLBackupSweep(adapter, store).Run(context.Background(), hostMySQLSweepInterval)
+	go service.NewHostMySQLBackupSweep(adapter, store, service.NewLeadership(lock)).Run(context.Background(), hostMySQLSweepInterval)
 	log.Printf("Single-host MySQL backups: sweep every %s", hostMySQLSweepInterval)
 }
 
@@ -71,11 +79,11 @@ const hostPostgresWALInterval = time.Minute
 
 // startHostPostgresWAL ships a single host's Postgres WAL as it closes
 // (EXC-593); nil where the host has no Postgres backups.
-func startHostPostgresWAL(adapter *service.DockerBackupAdapter, store storage.InstanceStore, alerts hostWALAlerts) {
+func startHostPostgresWAL(adapter *service.DockerBackupAdapter, store storage.InstanceStore, alerts hostWALAlerts, lock storage.LeaderLock) {
 	if adapter == nil {
 		return
 	}
-	go newHostWALSweep(adapter, store, alerts).Run(context.Background(), hostPostgresWALInterval)
+	go newHostWALSweep(adapter, store, alerts, service.NewLeadership(lock)).Run(context.Background(), hostPostgresWALInterval)
 	log.Printf("Single-host Postgres WAL: shipped every %s", hostPostgresWALInterval)
 }
 
@@ -100,8 +108,8 @@ type hostWALAlerts struct {
 }
 
 // newHostWALSweep is the sweep, alerting when its guard is on.
-func newHostWALSweep(adapter *service.DockerBackupAdapter, store storage.InstanceStore, alerts hostWALAlerts) *service.HostPostgresWALSweep {
-	sweep := service.NewHostPostgresWALSweep(adapter, store)
+func newHostWALSweep(adapter *service.DockerBackupAdapter, store storage.InstanceStore, alerts hostWALAlerts, leader service.LeaderChecker) *service.HostPostgresWALSweep {
+	sweep := service.NewHostPostgresWALSweep(adapter, store, leader)
 	if alerts.on {
 		sweep.SetAlerts(alerts.alerts, alerts.notifier, alerts.after, time.Now)
 	}

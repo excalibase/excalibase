@@ -51,8 +51,11 @@ func TestFunctionCronAdvisoryKeyIsDistinct(t *testing.T) {
 		mysqlBackupWaitLockID:  "mysql backup wait",
 		backupRecordSyncLockID: "backup record sync",
 		metricsSampleLockID:    "metrics sampler",
+		hostMySQLBackupLockID:  "single-host mysql backups",
+		hostPostgresWALLockID:  "single-host postgres wal",
+		hostLogsLockID:         "single-host logs",
 	}
-	if len(keys) != 10 {
+	if len(keys) != 13 {
 		t.Fatalf("advisory keys collide: %v", keys)
 	}
 	if functionCronLockID <= 0 {

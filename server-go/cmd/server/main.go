@@ -199,6 +199,7 @@ func runServer(cfg config.AppConfig) {
 		log.Fatalf("tenant storage: %v", err)
 	}
 	holdClientToBudget(k8sClient, storageBudget)
+	shareReplicaLocks(sqlStore, storageBudget)
 	startStorageMetrics(context.Background(), storageBudget)
 	if err := verifyAppRuntime(context.Background(), cfg, k8sClient); err != nil {
 		log.Fatalf("app hosting: %v", err)
@@ -1873,7 +1874,8 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	if err := wireRestoreVerification(backupSvc, vc, cfg.RestoreReadyTimeout, store); err != nil {
 		log.Fatalf("restore verification: %v", err)
 	}
-	startHostMySQLBackups(hostMySQLBackups, store)
+	shareHostMySQLRunLock(hostMySQLBackups, sqlStore)
+	startHostMySQLBackups(hostMySQLBackups, store, leaderLock(sqlStore, hostMySQLBackupLockID))
 	startMySQLBinlogShipping(cfg.Features(), leaderLock(sqlStore, mysqlBinlogShipLockID), mysqlBackups, hostMySQLBackups, store)
 	startMySQLBackupWaitSweep(leaderLock(sqlStore, mysqlBackupWaitLockID), provSvc.MySQLProvisioner(), store)
 	perfSvc := service.NewPerformanceService(store, k8sClient)
@@ -1897,7 +1899,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	wireMetricsHistory(cfg, sqlStore, k8sClient, metricsSvc, alertSvc, requestMetricsSvc, emailSender)
 	startPoolPressureMonitor(cfg, sqlStore, alertSvc, emailSender)
 	startContainerParity(sqlStore, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))
-	startHostPostgresWAL(backupSvc.DockerPostgres(), store, hostWALAlertsOf(cfg, sqlStore, alertSvc, emailSender))
+	startHostPostgresWAL(backupSvc.DockerPostgres(), store, hostWALAlertsOf(cfg, sqlStore, alertSvc, emailSender), leaderLock(sqlStore, hostPostgresWALLockID))
 	setupSvc := service.NewOperatorSetupService(k8sClient)
 	logDrainSvc := newLogDrainService(cfg, sqlStore, vc, provSvc)
 

@@ -21,6 +21,8 @@ type HostPostgresWALSweep struct {
 	// ship (EXC-784); unset, a failure is only logged.
 	alerts *failureAlerts
 	now    func() time.Time
+	// leader gates the pass to one replica; nil runs it (a single replica, and tests).
+	leader LeaderChecker
 }
 
 const shippingMetricPrefix = "wal.shipping:"
@@ -39,8 +41,8 @@ func describeShippingFailure(project string, failing time.Duration, cause error)
 		project, failing, cause)
 }
 
-func NewHostPostgresWALSweep(adapter *DockerBackupAdapter, instances storage.InstanceStore) *HostPostgresWALSweep {
-	return &HostPostgresWALSweep{adapter: adapter, instances: instances}
+func NewHostPostgresWALSweep(adapter *DockerBackupAdapter, instances storage.InstanceStore, leader LeaderChecker) *HostPostgresWALSweep {
+	return &HostPostgresWALSweep{adapter: adapter, instances: instances, leader: leader}
 }
 
 // Run sweeps every interval until ctx ends.
@@ -59,6 +61,9 @@ func (s *HostPostgresWALSweep) Run(ctx context.Context, interval time.Duration) 
 
 // Sweep is one pass; a project's failure is logged and the next goes on.
 func (s *HostPostgresWALSweep) Sweep(ctx context.Context) {
+	if !isLeader(ctx, s.leader) {
+		return
+	}
 	projects, err := s.instances.FindAll()
 	if err != nil {
 		log.Printf("ERROR: WAL sweep: list projects: %v", err)

@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -37,7 +39,7 @@ func TestVaultFunctionSecretsWritesWaitForTheProjectLock(t *testing.T) {
 		if _, err := v.Init(1, 1); err != nil {
 			t.Fatal(err)
 		}
-		unlock := edgefn.LockProjectSecrets("my-app")
+		unlock := lockMyApp(t)
 
 		answered := serveInBackground(r, method, functionSecretsPath, `{"KEY":"value"}`)
 
@@ -63,7 +65,7 @@ func TestVaultOtherSecretsAreNotHeldByTheFunctionSecretsLock(t *testing.T) {
 	if _, err := v.Init(1, 1); err != nil {
 		t.Fatal(err)
 	}
-	defer edgefn.LockProjectSecrets("my-app")()
+	defer lockMyApp(t)()
 
 	select {
 	case code := <-serveInBackground(r, http.MethodPut, otherSecretPath, `{"password":"x"}`):
@@ -72,5 +74,35 @@ func TestVaultOtherSecretsAreNotHeldByTheFunctionSecretsLock(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("a secret that is not the function secrets waited for their lock")
+	}
+}
+
+func lockMyApp(t *testing.T) func() {
+	t.Helper()
+	unlock, err := edgefn.LockProjectSecrets(context.Background(), "my-app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return unlock
+}
+
+// EXC-914: a change that cannot start because another replica holds the
+// project's secrets is told to retry; a lock that cannot be asked is an outage.
+func TestSecretsLockFailureAnswers(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  error
+		want int
+	}{
+		"busy":       {edgefn.ErrSecretsBusy, http.StatusConflict},
+		"unreadable": {errors.New("connection refused"), http.StatusServiceUnavailable},
+	} {
+		rec := httptest.NewRecorder()
+		answerSecretsLockFailure(rec, tc.err)
+		if rec.Code != tc.want {
+			t.Errorf("%s: answered %d, want %d", name, rec.Code, tc.want)
+		}
+		if strings.Contains(rec.Body.String(), "connection refused") {
+			t.Errorf("%s: the answer shows the cause: %s", name, rec.Body.String())
+		}
 	}
 }
