@@ -405,7 +405,7 @@ func TestDeleteTriggerKeepsContainerWhileAnotherDatabaseRemains(t *testing.T) {
 
 	mustExec(t, store, `DELETE FROM database_instances WHERE project_id = 'proj-a'`)
 
-	if got := containerByID(t, store, id).Status; got == "DELETED" {
+	if containerByID(t, store, id).Status == "DELETED" {
 		t.Error("a container that still holds a database must not be marked deleted")
 	}
 }
