@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"sort"
 	"time"
 )
@@ -71,21 +72,25 @@ type Reader interface {
 
 // Database is what a project namespace stands for.
 type Database struct {
+	// MySQL says which cluster naming the database's workloads follow.
+	MySQL     bool
 	ProjectID string
 	Name      string
 	OrgID     string
 	OrgName   string
 }
 
-// Directory maps project namespaces to databases; a namespace it does not
-// know is left out of the answer.
+// Directory lists the live databases of each project namespace; a namespace it
+// does not know is left out of the answer.
 type Directory interface {
-	DatabasesByNamespace(ctx context.Context, namespaces []string) (map[string]Database, error)
+	DatabasesByNamespace(ctx context.Context, namespaces []string) (map[string][]Database, error)
 }
 
 type Service struct {
-	Reader     Reader
-	Directory  Directory
+	Reader    Reader
+	Directory Directory
+	// ClusterOf names the workload cluster a database's pods carry, as provisioning names it.
+	ClusterOf  func(Database) string
 	SingleHost bool
 	Now        func() time.Time
 }
@@ -126,17 +131,18 @@ type SourceStatus struct {
 }
 
 type Report struct {
-	Mode               Mode           `json:"mode"`
-	Reason             string         `json:"reason,omitempty"`
-	Window             string         `json:"window"`
-	GeneratedAt        time.Time      `json:"generatedAt"`
-	Sources            SourceStatus   `json:"sources"`
-	Databases          []DatabaseView `json:"databases"`
-	SharedSources      []SharedSource `json:"sharedSources"`
-	UnmappedNamespaces int            `json:"unmappedNamespaces"`
+	Mode          Mode           `json:"mode"`
+	Reason        string         `json:"reason,omitempty"`
+	Window        string         `json:"window"`
+	GeneratedAt   time.Time      `json:"generatedAt"`
+	Sources       SourceStatus   `json:"sources"`
+	Databases     []DatabaseView `json:"databases"`
+	SharedSources []SharedSource `json:"sharedSources"`
+	// UnattributedSeries counts address rows that could not be tied to exactly
+	// one database (a namespace holds several, or the flow named none). They
+	// appear under no database.
+	UnattributedSeries int `json:"unattributedSeries"`
 }
-
-type counts = map[string]map[string]*Source
 
 func (s *Service) Report(ctx context.Context, window Window) (*Report, error) {
 	now := s.Now()
@@ -148,16 +154,17 @@ func (s *Service) Report(ctx context.Context, window Window) (*Report, error) {
 	if s.Reader == nil {
 		return nil, ErrNoDataSource
 	}
-	byNamespace, err := s.collect(ctx, window, now)
+	found, err := s.collect(ctx, window, now)
 	if err != nil {
 		return nil, err
 	}
-	known, err := s.known(ctx, byNamespace)
+	known, err := s.known(ctx, found)
 	if err != nil {
 		return nil, err
 	}
-	report.UnmappedNamespaces = len(byNamespace) - len(known)
-	report.Databases, report.SharedSources = assemble(byNamespace, known)
+	attributed, unattributed := s.attribute(found, known)
+	report.UnattributedSeries = unattributed
+	report.Databases, report.SharedSources = assemble(attributed)
 	flows, err := s.Reader.CountLines(ctx, hubbleSelector, now.Add(-24*time.Hour).UnixNano(), now.UnixNano())
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrSourceFailed, err)
@@ -166,62 +173,118 @@ func (s *Service) Report(ctx context.Context, window Window) (*Report, error) {
 	return report, nil
 }
 
-func (s *Service) collect(ctx context.Context, window Window, now time.Time) (counts, error) {
-	byNamespace := counts{}
+// series is one address's count in one namespace, with the database workloads
+// (clusters) the flow or log line named.
+type series struct {
+	namespace string
+	address   string
+	clusters  []string
+	count     int64
+	bump      func(*Source, int64)
+}
+
+func (s *Service) collect(ctx context.Context, window Window, now time.Time) ([]series, error) {
+	var found []series
 	for _, signal := range signals(window) {
 		samples, err := s.Reader.InstantVector(ctx, signal.query, now.UnixNano())
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrSourceFailed, err)
 		}
 		for _, sample := range samples {
-			signal.add(byNamespace, sample)
+			if entry, ok := seriesOf(sample, signal.bump); ok {
+				found = append(found, entry)
+			}
 		}
 	}
-	return byNamespace, nil
+	return found, nil
 }
 
-func (s *Service) known(ctx context.Context, byNamespace counts) (map[string]Database, error) {
-	namespaces := make([]string, 0, len(byNamespace))
-	for namespace := range byNamespace {
-		namespaces = append(namespaces, namespace)
+func seriesOf(sample Sample, bump func(*Source, int64)) (series, bool) {
+	namespace := sample.Labels["namespace"]
+	parsed, err := netip.ParseAddr(sample.Labels["src"])
+	if namespace == "" || err != nil {
+		return series{}, false
+	}
+	entry := series{namespace: namespace, address: parsed.String(), count: int64(sample.Value), bump: bump}
+	for _, label := range []string{labelPostgresCluster, labelMySQLCluster} {
+		if cluster := sample.Labels[label]; cluster != "" {
+			entry.clusters = append(entry.clusters, cluster)
+		}
+	}
+	return entry, true
+}
+
+func (s *Service) known(ctx context.Context, found []series) (map[string][]Database, error) {
+	seen := map[string]bool{}
+	var namespaces []string
+	for _, entry := range found {
+		if !seen[entry.namespace] {
+			seen[entry.namespace] = true
+			namespaces = append(namespaces, entry.namespace)
+		}
+	}
+	if len(namespaces) == 0 {
+		return map[string][]Database{}, nil
 	}
 	sort.Strings(namespaces)
-	if len(namespaces) == 0 {
-		return map[string]Database{}, nil
-	}
 	return s.Directory.DatabasesByNamespace(ctx, namespaces)
 }
 
-func addSample(byNamespace counts, sample Sample, bump func(*Source, int64)) {
-	namespace, address := sample.Labels["namespace"], sample.Labels["src"]
-	parsed, err := netip.ParseAddr(address)
-	if namespace == "" || err != nil {
-		return
-	}
-	address = parsed.String()
-	if byNamespace[namespace] == nil {
-		byNamespace[namespace] = map[string]*Source{}
-	}
-	entry := byNamespace[namespace][address]
-	if entry == nil {
-		entry = &Source{Address: address}
-		byNamespace[namespace][address] = entry
-	}
-	bump(entry, int64(sample.Value))
+type attributedSource struct {
+	database Database
+	sources  map[string]*Source
 }
 
-func assemble(byNamespace counts, known map[string]Database) ([]DatabaseView, []SharedSource) {
-	views := make([]DatabaseView, 0, len(known))
-	hits := map[string][]string{}
-	for namespace, sources := range byNamespace {
-		database, ok := known[namespace]
+// attribute ties each series to exactly one database by the cluster it named.
+// A namespace may hold several databases, so the namespace alone is never
+// enough: a series naming no cluster, an unknown one, or more than one
+// database is counted as unattributed and shown under no database.
+func (s *Service) attribute(found []series, known map[string][]Database) (map[string]*attributedSource, int) {
+	byProject := map[string]*attributedSource{}
+	unattributed := 0
+	for _, entry := range found {
+		database, ok := s.databaseOf(entry, known[entry.namespace])
 		if !ok {
+			unattributed++
 			continue
 		}
-		list := make([]Source, 0, len(sources))
-		for address, source := range sources {
+		target := byProject[database.ProjectID]
+		if target == nil {
+			target = &attributedSource{database: database, sources: map[string]*Source{}}
+			byProject[database.ProjectID] = target
+		}
+		source := target.sources[entry.address]
+		if source == nil {
+			source = &Source{Address: entry.address}
+			target.sources[entry.address] = source
+		}
+		entry.bump(source, entry.count)
+	}
+	return byProject, unattributed
+}
+
+func (s *Service) databaseOf(entry series, candidates []Database) (Database, bool) {
+	var matched []Database
+	for _, database := range candidates {
+		if slices.Contains(entry.clusters, s.ClusterOf(database)) {
+			matched = append(matched, database)
+		}
+	}
+	if len(matched) != 1 {
+		return Database{}, false
+	}
+	return matched[0], true
+}
+
+func assemble(byProject map[string]*attributedSource) ([]DatabaseView, []SharedSource) {
+	views := make([]DatabaseView, 0, len(byProject))
+	hits := map[string][]string{}
+	for projectID, target := range byProject {
+		database := target.database
+		list := make([]Source, 0, len(target.sources))
+		for address, source := range target.sources {
 			list = append(list, *source)
-			hits[address] = append(hits[address], database.ProjectID)
+			hits[address] = append(hits[address], projectID)
 		}
 		sort.Slice(list, func(i, j int) bool {
 			if list[i].total() != list[j].total() {

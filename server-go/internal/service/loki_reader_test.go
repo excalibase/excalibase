@@ -147,3 +147,12 @@ func TestLokiReader_InstantVectorSurfacesLokiFailure(t *testing.T) {
 		t.Error("want an error")
 	}
 }
+
+func TestDatabaseClusterNameMatchesTheLogSelectors(t *testing.T) {
+	if got := `{namespace="n",cnpg_io_cluster="` + DatabaseClusterName(false, "p1") + `"}`; got != postgresLogSelector("n", "p1") {
+		t.Errorf("postgres cluster %s does not match the log selector %s", got, postgresLogSelector("n", "p1"))
+	}
+	if got := `{namespace="n",app_kubernetes_io_instance="` + DatabaseClusterName(true, "p1") + `",container="mysqld"}`; got != mysqlLogSelector("n", "p1") {
+		t.Errorf("mysql cluster %s does not match the log selector %s", got, mysqlLogSelector("n", "p1"))
+	}
+}

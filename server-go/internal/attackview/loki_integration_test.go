@@ -78,10 +78,14 @@ func push(t *testing.T, lokiURL string, labels map[string]string, lines ...strin
 // hubbleFlow is a line of Cilium's static exporter: a flow in protojson, as
 // api/v1/flow/flow.proto names it (IP, l4.TCP, destination.namespace).
 func hubbleFlow(source, verdict string, syn bool, namespace string) string {
+	return hubbleFlowTo(source, verdict, syn, namespace, "p1-postgres")
+}
+
+func hubbleFlowTo(source, verdict string, syn bool, namespace, cluster string) string {
 	return fmt.Sprintf(`{"flow":{"time":"2026-12-02T10:00:00Z","verdict":%q,"IP":{"source":%q,"destination":"10.42.0.7","ipVersion":"IPv4"},`+
-		`"l4":{"TCP":{"source_port":51000,"destination_port":5432,"flags":{"SYN":%t}}},"destination":{"namespace":%q,"pod_name":"db-1"},`+
+		`"l4":{"TCP":{"source_port":51000,"destination_port":5432,"flags":{"SYN":%t}}},"destination":{"namespace":%q,"pod_name":%q,"labels":["k8s:cnpg.io/cluster=%s","k8s:cnpg.io/podRole=instance","k8s:io.kubernetes.pod.namespace=a-proj-1"]},`+
 		`"Type":"L3_L4","node_name":"node-1","drop_reason_desc":"DROP_NOT_IN_SRC_RANGE"},"node_name":"node-1","time":"2026-12-02T10:00:00Z"}`,
-		verdict, source, syn, namespace)
+		verdict, source, syn, namespace, cluster+"-1", cluster)
 }
 
 func cnpgLogin(from string) string {
@@ -97,36 +101,50 @@ func TestRealLoki_FixedQueriesGroupFlowsAndLoginsPerNamespaceAndAddress(t *testi
 		hubbleFlow("203.0.113.9", "DROPPED", false, "a-proj-1"), hubbleFlow("203.0.113.9", "DROPPED", true, "a-proj-1"),
 		hubbleFlow("203.0.113.9", "FORWARDED", true, "a-proj-1"))
 	push(t, lokiURL, map[string]string{"job": "hubble-flows", "namespace": "other-ns"}, hubbleFlow("203.0.113.9", "DROPPED", false, "other-ns"))
-	push(t, lokiURL, map[string]string{"namespace": "a-proj-1", "cnpg_io_cluster": "p1-pg"}, cnpgLogin("203.0.113.9:40000"), cnpgLogin("203.0.113.9:40001"), "not json password authentication failed")
-	push(t, lokiURL, map[string]string{"namespace": "b-proj-2", "container": "mysqld"}, mysqlDenied)
+	push(t, lokiURL, map[string]string{"namespace": "a-proj-1", "cnpg_io_cluster": "p1-postgres"}, cnpgLogin("203.0.113.9:40000"), cnpgLogin("203.0.113.9:40001"), "not json password authentication failed")
+	push(t, lokiURL, map[string]string{"namespace": "b-proj-2", "container": "mysqld", "app_kubernetes_io_instance": "p2-mysql"}, mysqlDenied)
 	push(t, lokiURL, map[string]string{"namespace": "kube-system"}, cnpgLogin("192.0.2.1:1"))
 
-	directory := mapDirectory{"a-proj-1": {ProjectID: "p1", Name: "alpha"}, "b-proj-2": {ProjectID: "p2", Name: "beta"}}
-	view := &attackview.Service{Reader: service.NewLokiReader(lokiURL, &http.Client{}), Directory: directory, Now: time.Now}
+	push(t, lokiURL, map[string]string{"job": "hubble-flows", "namespace": "a-proj-1"}, hubbleFlowTo("203.0.113.77", "DROPPED", false, "a-proj-1", "p1b-postgres"),
+		hubbleFlowTo("203.0.113.78", "DROPPED", false, "a-proj-1", "no-such-postgres"))
+	directory := mapDirectory{"a-proj-1": {{ProjectID: "p1", Name: "alpha"}, {ProjectID: "p1b", Name: "alpha-two"}}, "b-proj-2": {{ProjectID: "p2", Name: "beta", MySQL: true}}}
+	view := &attackview.Service{Reader: service.NewLokiReader(lokiURL, &http.Client{}), Directory: directory, ClusterOf: func(d attackview.Database) string {
+		if d.MySQL {
+			return d.ProjectID + "-mysql"
+		}
+		return d.ProjectID + "-postgres"
+	}, Now: time.Now}
 	report, err := view.Report(context.Background(), attackview.Window1h)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !report.Sources.HubbleFlows || len(report.Databases) != 2 {
+	if !report.Sources.HubbleFlows || len(report.Databases) != 3 || report.UnattributedSeries != 1 {
 		t.Fatalf("report %+v", report)
 	}
-	alpha := report.Databases[0].Sources[0]
+	byID := map[string]attackview.DatabaseView{}
+	for _, database := range report.Databases {
+		byID[database.ProjectID] = database
+	}
+	if two := byID["p1b"]; len(two.Sources) != 1 || two.Sources[0].Address != "203.0.113.77" || two.Sources[0].DroppedFlows != 1 {
+		t.Errorf("second database in the namespace = %+v, want only its own flow", two)
+	}
+	alpha := byID["p1"].Sources[0]
 	if alpha.Address != "203.0.113.9" || alpha.DroppedFlows != 2 || alpha.SynFlows != 2 || alpha.FailedLogins != 2 {
 		t.Errorf("alpha source = %+v, want 2 drops, 2 SYNs, 2 failed logins (the not-JSON line and other namespaces are not counted)", alpha)
 	}
-	beta := report.Databases[1].Sources[0]
+	beta := byID["p2"].Sources[0]
 	if beta.Address != "198.51.100.4" || beta.FailedLogins != 1 {
 		t.Errorf("beta source = %+v", beta)
 	}
 }
 
-type mapDirectory map[string]attackview.Database
+type mapDirectory map[string][]attackview.Database
 
-func (m mapDirectory) DatabasesByNamespace(_ context.Context, namespaces []string) (map[string]attackview.Database, error) {
-	out := map[string]attackview.Database{}
+func (m mapDirectory) DatabasesByNamespace(_ context.Context, namespaces []string) (map[string][]attackview.Database, error) {
+	out := map[string][]attackview.Database{}
 	for _, ns := range namespaces {
-		if db, ok := m[ns]; ok {
-			out[ns] = db
+		if dbs, ok := m[ns]; ok {
+			out[ns] = dbs
 		}
 	}
 	return out, nil

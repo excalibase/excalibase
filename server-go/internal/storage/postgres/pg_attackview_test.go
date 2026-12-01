@@ -23,7 +23,7 @@ func TestDatabasesByNamespaceNamesTheLiveDatabaseOfEachNamespace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got["a-proj-1"].ProjectID != "p-old" || got["a-proj-1"].OrgName != "Org One" || got["a-proj-1"].Name != "first" {
-		t.Fatalf("got %+v, want only a-proj-1 -> p-old (deleted and unknown namespaces are absent)", got)
+	if len(got) != 1 || len(got["a-proj-1"]) != 2 || got["a-proj-1"][0].ProjectID != "p-old" || got["a-proj-1"][1].ProjectID != "p-new" || got["a-proj-1"][0].OrgName != "Org One" {
+		t.Fatalf("got %+v, want both live databases of a-proj-1, oldest first (deleted and unknown namespaces are absent)", got)
 	}
 }

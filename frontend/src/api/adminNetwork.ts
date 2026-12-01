@@ -34,7 +34,7 @@ export interface AttackReport {
   sources: { hubbleFlows: boolean };
   databases: AttackedDatabase[];
   sharedSources: SharedSource[];
-  unmappedNamespaces: number;
+  unattributedSeries: number;
 }
 
 export const getNetworkAttacks = async (window: AttackWindow) =>

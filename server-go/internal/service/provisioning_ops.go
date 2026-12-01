@@ -657,3 +657,12 @@ func (s *ProvisioningService) getInstanceBounded(ctx context.Context, projectID 
 	}
 	return inst, nil
 }
+
+// DatabaseClusterName is the name of the cluster whose pods carry the database:
+// the value of cnpg.io/cluster for Postgres and of app.kubernetes.io/instance for MySQL.
+func DatabaseClusterName(mysql bool, projectID string) string {
+	if mysql {
+		return k8s.MySQLClusterName(projectID)
+	}
+	return projectID + postgresSuffix
+}

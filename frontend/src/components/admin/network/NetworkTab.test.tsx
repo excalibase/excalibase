@@ -10,7 +10,7 @@ vi.mock('../../../api/client', () => ({ api: { get: vi.fn() } }));
 const ATTACKS_URL = '/admin/network/attacks';
 
 const report = {
-  mode: 'cluster', window: '1h', generatedAt: '2026-12-02T10:00:00Z', sources: { hubbleFlows: true }, unmappedNamespaces: 0,
+  mode: 'cluster', window: '1h', generatedAt: '2026-12-02T10:00:00Z', sources: { hubbleFlows: true }, unattributedSeries: 0,
   databases: [
     { projectId: 'proj-a', name: 'alpha', org: { id: 'o1', name: 'Org One' }, sources: [
       { address: '203.0.113.9', droppedFlows: 40, synFlows: 7, failedLogins: 3 },

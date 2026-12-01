@@ -83,7 +83,7 @@ function renderConsole(canMutate: boolean, path = '/admin', features: Record<str
     if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', features } } as never);
     if (url === '/admin/analytics/users') return Promise.resolve({ data: { windowDays: 30, signups: 0, suspended: 0, activeLast7Days: 0, perDay: [], funnel: [], domains: [] } } as never);
     if (url === '/admin/analytics/abuse') return Promise.resolve({ data: { windowDays: 30, perDay: [], proxyRefusals: 0, registryRefusals: 0, refusedUsers: 0, refusedStillActive: 3, suspended: 0, latest: [] } } as never);
-    if (url === '/admin/network/attacks') return Promise.resolve({ data: { mode: 'cluster', window: '1h', generatedAt: '2026-12-02T10:00:00Z', sources: { hubbleFlows: true }, databases: [], sharedSources: [], unmappedNamespaces: 0 } } as never);
+    if (url === '/admin/network/attacks') return Promise.resolve({ data: { mode: 'cluster', window: '1h', generatedAt: '2026-12-02T10:00:00Z', sources: { hubbleFlows: true }, databases: [], sharedSources: [], unattributedSeries: 0 } } as never);
     if (url === '/admin/analytics/credits') return Promise.resolve({ data: { orgsWithCredit: 120, orgsAtZero: 17, orgsWithPausedServices: 5, servicesPaused: 9 } } as never);
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
