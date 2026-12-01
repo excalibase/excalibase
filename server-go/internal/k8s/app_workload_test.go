@@ -1096,25 +1096,34 @@ func TestRenderAppWorkloadCapsEveryImageVolume(t *testing.T) {
 	pod := workload.Deployment.Spec.Template.Spec
 	memory := pod.Containers[0].Resources.Limits.Memory().Value()
 	system, share := apphost.ScratchSizes(memory*25/100, 2)
-	sizes := map[string]int64{}
-	for _, mounted := range pod.Containers[0].VolumeMounts {
-		for _, volume := range pod.Volumes {
-			if volume.Name == mounted.Name && volume.EmptyDir != nil {
-				if volume.EmptyDir.Medium != corev1.StorageMediumMemory || volume.EmptyDir.SizeLimit == nil {
-					t.Errorf("%s: %+v is not a capped memory emptyDir", mounted.MountPath, volume.EmptyDir)
-					continue
-				}
-				sizes[mounted.MountPath] = volume.EmptyDir.SizeLimit.Value()
-			}
-		}
-	}
-	if len(sizes) != 6 || sizes["/tmp"] != share || sizes["/cache"] != share || sizes["/var/lib/app"] != share ||
-		sizes["/var/cache"] != system || sizes["/var/cache/nginx"] != system || sizes["/var/run"] != system {
-		t.Fatalf("scratch mounts %v, want /tmp, /cache and /var/lib/app at %d, /var/cache and /var/run at %d", sizes, share, system)
+	sizes := scratchSizes(t, pod)
+	want := map[string]int64{"/tmp": share, "/cache": share, "/var/lib/app": share,
+		"/var/cache": system, "/var/cache/nginx": system, "/var/run": system}
+	if !maps.Equal(sizes, want) {
+		t.Fatalf("scratch mounts %v, want %v", sizes, want)
 	}
 	if _, shadowed := sizes["/data"]; shadowed {
 		t.Fatal("an emptyDir shadows the app's disk")
 	}
+}
+
+// scratchSizes maps each memory emptyDir mount path of the pod's container to its size limit.
+func scratchSizes(t *testing.T, pod corev1.PodSpec) map[string]int64 {
+	t.Helper()
+	sizes := map[string]int64{}
+	for _, mounted := range pod.Containers[0].VolumeMounts {
+		for _, volume := range pod.Volumes {
+			if volume.Name != mounted.Name || volume.EmptyDir == nil {
+				continue
+			}
+			if volume.EmptyDir.Medium != corev1.StorageMediumMemory || volume.EmptyDir.SizeLimit == nil {
+				t.Errorf("%s: %+v is not a capped memory emptyDir", mounted.MountPath, volume.EmptyDir)
+				continue
+			}
+			sizes[mounted.MountPath] = volume.EmptyDir.SizeLimit.Value()
+		}
+	}
+	return sizes
 }
 
 // An image that declares VOLUME /var/cache (nginx images do not, many Debian ones do) gets one mount there, not two.
