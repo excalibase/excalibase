@@ -162,9 +162,9 @@ export function TablesPage() {
   const dropModalMessage = getDropModalMessage();
 
   return (
-    <div className="flex gap-4 h-[calc(100vh-220px)]" data-testid="tables-page">
+    <div className="flex flex-col gap-4 md:h-[calc(100vh-220px)] md:flex-row" data-testid="tables-page">
       {/* Sidebar: table list */}
-      <div className="w-64 flex-shrink-0 border border-border-primary rounded-lg bg-surface-card overflow-hidden flex flex-col">
+      <div data-testid="tables-list" className="max-h-60 w-full flex-shrink-0 border border-border-primary rounded-lg bg-surface-card overflow-hidden flex flex-col md:max-h-none md:w-64">
         <div className="flex items-center justify-between px-4 py-3 border-b border-border-primary">
           <span className="text-sm font-medium text-text-primary">Tables ({tables.length})</span>
           <div className="flex items-center gap-1">
@@ -220,7 +220,7 @@ export function TablesPage() {
       </div>
 
       {/* Main content area */}
-      <div className="flex-1 border border-border-primary rounded-lg bg-surface-card overflow-hidden flex flex-col">
+      <div data-testid="tables-detail" className="min-h-96 min-w-0 flex-1 border border-border-primary rounded-lg bg-surface-card overflow-hidden flex flex-col">
         {selectedTable ? (
           <>
             {/* Header */}

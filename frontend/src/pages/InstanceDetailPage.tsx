@@ -122,12 +122,12 @@ export function InstanceDetailPage() {
 
       {/* Tabs */}
       <div className="bg-surface-card border border-border-primary rounded-xl">
-        <div className="flex border-b border-border-primary px-4">
+        <div className="flex overflow-x-auto border-b border-border-primary px-4">
           {(['overview', 'credentials', 'backups', 'logs'] as Tab[]).map((t) => (
             <button
               key={t}
               onClick={() => setTab(t)}
-              className={`px-4 py-3 text-sm font-medium capitalize border-b-2 -mb-px transition-colors ${
+              className={`flex-shrink-0 px-4 py-3 text-sm font-medium capitalize border-b-2 -mb-px transition-colors ${
                 tab === t
                   ? 'border-accent-primary text-accent-primary'
                   : 'border-transparent text-text-secondary hover:text-text-primary'
