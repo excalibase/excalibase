@@ -28,6 +28,7 @@ var admittedWriters = map[string]string{
 }
 
 var neverGrowWriters = map[string]string{
+	"storage/postgres/pg_projects.go:InsertDatabase":                        "no production path calls the v2 writer yet; the container create route (EXC-764 P4) admits the database under the org lock before it writes",
 	"storage/postgres/pg_instances.go:RecordRollbackRetry":                  "writes the rollback log and failure text",
 	"storage/postgres/pg_instances.go:UpdateParametersIfStatus":             "writes Postgres parameters, not size",
 	"storage/postgres/pg_instances.go:BeginDeletion":                        "moves a project towards deletion, which releases",
