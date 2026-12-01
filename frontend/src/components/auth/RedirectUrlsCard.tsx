@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Heading } from '../ui/Heading';
 import { redirectUrlProblem, useSaveAuthSettings } from '../../api/authSettings';
 import type { AuthSettings } from '../../api/authSettings';
 import { AllowList } from '../AllowList';
@@ -38,7 +39,7 @@ export function RedirectUrlsCard({ projectId, settings }: { readonly projectId: 
 
   return (
     <section className="rounded-lg border border-border-primary bg-surface-card p-4 space-y-3" data-testid="redirect-urls-card">
-      <h4 className="text-base font-semibold text-text-primary">Redirect URLs</h4>
+      <Heading level={4} className="text-base font-semibold text-text-primary">Redirect URLs</Heading>
       <p className="text-xs text-text-secondary">
         After a provider sign-in, and in an emailed sign-in link, auth sends the user only to the site URL or to an
         address listed here, matched exactly (scheme, host, port and path). Wildcards are not supported.

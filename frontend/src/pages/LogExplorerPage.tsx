@@ -6,9 +6,6 @@ import { serverErrorMessage } from '../utils/serverError';
 import { LogDrainsCard } from '../components/LogDrainsCard';
 
 export function LogExplorerPage() {
-  const { projectId } = useParams<{ projectId: string }>();
-  const { search, setSearch, ranges, range, setRangeLabel, retentionHours, logLines, isLoading, error, notOffered } = useLogExplorer(projectId || '');
-
   return (
     <div data-testid="log-explorer-page">
       <div className="flex items-center justify-between mb-4">
@@ -16,13 +13,25 @@ export function LogExplorerPage() {
           <FileText className="w-5 h-5 text-purple-400" /> Log Explorer
         </h3>
       </div>
+      <LogExplorerBody />
+    </div>
+  );
+}
 
+// Everything on the page below its title; Studio v2 puts its own heading above it.
+export function LogExplorerBody() {
+  const { projectId } = useParams<{ projectId: string }>();
+  const { search, setSearch, ranges, range, setRangeLabel, retentionHours, logLines, isLoading, error, notOffered } = useLogExplorer(projectId || '');
+
+  return (
+    <>
       {/* Controls */}
       <div className="flex items-center gap-3 mb-4">
         <div className="relative flex-1 max-w-md">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-tertiary" />
           <input
-            type="text"
+            type="search"
+            aria-label="Search logs"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search logs..."
@@ -83,6 +92,6 @@ export function LogExplorerPage() {
       </div>
 
       <LogDrainsCard projectId={projectId || ''} />
-    </div>
+    </>
   );
 }

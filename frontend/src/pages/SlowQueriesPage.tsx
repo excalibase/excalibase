@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Heading } from '../components/ui/Heading';
 import { useParams } from 'react-router-dom';
 import { Loader2, Timer, RotateCcw } from 'lucide-react';
 import { useEnableSlowQueries, useResetSlowQueries, useSlowQueries } from '../hooks/useSlowQueries';
@@ -13,19 +14,35 @@ const SORTS: { key: SlowQuerySort; label: string }[] = [
   { key: 'mean', label: 'Mean time' },
 ];
 
+function V1Header({ actions }: PageHeaderProps) {
+  return (
+    <div className="flex items-center justify-between">
+      <Heading level={3} className="text-lg font-semibold text-text-primary flex items-center gap-2">
+        <Timer className="w-5 h-5 text-purple-400" /> Slow queries
+      </Heading>
+      {actions}
+    </div>
+  );
+}
+
 export function SlowQueriesPage() {
+  return <SlowQueriesView Header={V1Header} />;
+}
+
+export interface PageHeaderProps {
+  readonly actions: React.ReactNode;
+}
+
+// The page with its header supplied by the caller, which receives the reset button when there is one;
+// Studio v2 passes its own heading.
+export function SlowQueriesView({ Header }: { readonly Header: React.ComponentType<PageHeaderProps> }) {
   const { projectId = '' } = useParams<{ projectId: string }>();
   const [sort, setSort] = useState<SlowQuerySort>('total');
   const { data: report, isLoading, error } = useSlowQueries(projectId, sort);
 
   return (
     <div data-testid="slow-queries-page" className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h3 className="text-lg font-semibold text-text-primary flex items-center gap-2">
-          <Timer className="w-5 h-5 text-purple-400" /> Slow queries
-        </h3>
-        {report?.enabled && report.canReset && <ResetButton projectId={projectId} />}
-      </div>
+      <Header actions={report?.enabled && report.canReset ? <ResetButton projectId={projectId} /> : null} />
       {isLoading && (
         <div className="flex justify-center py-12">
           <Loader2 className="w-5 h-5 animate-spin text-text-tertiary" />
@@ -139,7 +156,7 @@ function StatisticsOff({ projectId, report }: { readonly projectId: string; read
   const enable = useEnableSlowQueries(projectId);
   return (
     <div className="max-w-xl mx-auto py-12 text-center space-y-4">
-      <h4 className="text-base font-semibold text-text-primary">Query statistics are off for this database</h4>
+      <Heading level={4} className="text-base font-semibold text-text-primary">Query statistics are off for this database</Heading>
       <p className="text-sm text-text-secondary">
         This database was created before query statistics were available.{' '}
         {report.canEnable ? enableNotice(report.engine) : 'An Admin of this project can turn them on.'}

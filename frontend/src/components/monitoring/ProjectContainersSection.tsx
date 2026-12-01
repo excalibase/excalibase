@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Heading } from '../ui/Heading';
 import { Loader2 } from 'lucide-react';
 import type { MonitoringRange, ProjectContainerSeries } from '../../api/monitoring';
 import { useProjectContainerMetrics } from '../../hooks/useMonitoring';
@@ -62,7 +63,7 @@ export function ProjectContainersSection({ projectId }: { readonly projectId: st
       data-testid="project-containers"
     >
       <div className="flex items-center justify-between gap-4 flex-wrap">
-        <h3 className="text-sm font-semibold text-text-primary">Containers</h3>
+        <Heading level={3} className="text-sm font-semibold text-text-primary">Containers</Heading>
         <RangePicker value={range} onChange={setRange} />
       </div>
       {body}

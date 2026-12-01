@@ -1,4 +1,5 @@
 import { useSaveAuthSettings } from '../../api/authSettings';
+import { Heading } from '../ui/Heading';
 import type { AuthSettings } from '../../api/authSettings';
 import { serverErrorMessage } from '../../utils/serverError';
 
@@ -17,7 +18,7 @@ export function EmailSignInCard({ projectId, settings }: { readonly projectId: s
 
   return (
     <section className="rounded-lg border border-border-primary bg-surface-card p-4 space-y-3" data-testid="email-sign-in-card">
-      <h4 className="text-base font-semibold text-text-primary">Email sign-in</h4>
+      <Heading level={4} className="text-base font-semibold text-text-primary">Email sign-in</Heading>
       <label htmlFor="email-otp-enabled" className="flex items-start gap-2 text-sm text-text-primary">
         <input id="email-otp-enabled" type="checkbox" className="mt-1" checked={enabled} disabled={save.isPending}
           onChange={(e) => toggle(e.target.checked)} />

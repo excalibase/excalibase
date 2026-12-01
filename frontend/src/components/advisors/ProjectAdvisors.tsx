@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Heading } from '../ui/Heading';
 import { useParams } from 'react-router-dom';
 import { AlertTriangle, Loader2, RefreshCw, Shield } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
@@ -38,7 +39,7 @@ function FindingCard({ finding }: { readonly finding: ProjectAdvisorFinding }) {
         <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs border ${LEVEL_COLORS[finding.level] ?? LEVEL_COLORS.info}`}>
           {finding.level}
         </span>
-        <h4 className="text-sm font-medium text-text-primary flex-1">{checkTitle(finding.check)}</h4>
+        <Heading level={4} className="text-sm font-medium text-text-primary flex-1">{checkTitle(finding.check)}</Heading>
         <span className="text-xs text-text-tertiary font-mono">{subject(finding)}</span>
       </div>
       <p className="text-sm text-text-secondary mb-2">{finding.message}</p>
@@ -76,8 +77,11 @@ const TABS: readonly { key: AdvisorCategory; label: string; icon: typeof Shield 
   { key: 'performance', label: 'Performance', icon: AlertTriangle },
 ];
 
+export const ADVISORS_NOTE =
+  'Read-only checks of this database and its API permissions. Suggested SQL is never run for you: review it, then run it in the SQL editor.';
+
 // The project's security and performance checks on Postgres or MySQL (EXC-655).
-export function ProjectAdvisors() {
+export function ProjectAdvisors({ Header }: { readonly Header?: React.ComponentType<{ readonly actions: React.ReactNode }> } = {}) {
   const { projectId = '' } = useParams<{ projectId: string }>();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<AdvisorCategory>('security');
@@ -86,22 +90,26 @@ export function ProjectAdvisors() {
   const checks = (data?.checks ?? []).filter((check) => check.category === tab);
   const count = (category: AdvisorCategory) => (data?.findings ?? []).filter((finding) => finding.category === category).length;
 
+  const rescan = (
+    <button
+      onClick={() => queryClient.invalidateQueries({ queryKey: ['project-advisors', projectId] })}
+      disabled={isFetching}
+      className="flex items-center gap-2 px-3 py-2 bg-purple-500 hover:bg-purple-600 disabled:opacity-60 text-white text-sm font-medium rounded-lg transition-colors"
+      data-testid="rescan-btn"
+    >
+      <RefreshCw className={`w-4 h-4 ${isFetching ? 'animate-spin' : ''}`} /> Re-run
+    </button>
+  );
+
   return (
     <div data-testid="advisors-page">
-      <div className="flex items-center justify-between mb-2">
-        <h3 className="text-lg font-semibold text-text-primary">Advisors</h3>
-        <button
-          onClick={() => queryClient.invalidateQueries({ queryKey: ['project-advisors', projectId] })}
-          disabled={isFetching}
-          className="flex items-center gap-2 px-3 py-2 bg-purple-500 hover:bg-purple-600 disabled:opacity-60 text-white text-sm font-medium rounded-lg transition-colors"
-          data-testid="rescan-btn"
-        >
-          <RefreshCw className={`w-4 h-4 ${isFetching ? 'animate-spin' : ''}`} /> Re-run
-        </button>
-      </div>
-      <p className="text-xs text-text-tertiary mb-4">
-        Read-only checks of this database and its API permissions. Suggested SQL is never run for you: review it, then run it in the SQL editor.
-      </p>
+      {Header ? <Header actions={rescan} /> : (
+        <div className="flex items-center justify-between mb-2">
+          <Heading level={3} className="text-lg font-semibold text-text-primary">Advisors</Heading>
+          {rescan}
+        </div>
+      )}
+      {!Header && <p className="text-xs text-text-tertiary mb-4">{ADVISORS_NOTE}</p>}
 
       <div className="flex gap-1 mb-4 border-b border-border-primary">
         {TABS.map(({ key, label, icon: Icon }) => (

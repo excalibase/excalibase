@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Heading } from './ui/Heading';
 import { Copy, KeyRound, Trash2 } from 'lucide-react';
 import { apiErrorMessage } from '../api/apps';
 import { API_BASE } from '../api/base';
@@ -206,7 +207,7 @@ function MetricsKeys({ projectId }: ProjectRef) {
       className="bg-surface-card border border-border-primary rounded-xl p-6 space-y-3"
       data-testid="metrics-endpoint"
     >
-      <h3 className="text-sm font-semibold text-text-primary">Prometheus endpoint</h3>
+      <Heading level={3} className="text-sm font-semibold text-text-primary">Prometheus endpoint</Heading>
       <p className="text-xs text-text-tertiary">
         Grafana, Prometheus or Datadog can scrape this project&apos;s metrics from{' '}
         <code className="font-mono text-text-secondary break-all">{url}</code> with a metrics key. A
