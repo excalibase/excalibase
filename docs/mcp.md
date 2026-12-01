@@ -12,7 +12,8 @@ need `FEATURE_PIPELINE=true` (`features.pipeline`).
 
 ## Authentication
 
-Send a personal access token in `Authorization: Bearer <token>`. Sign-in sessions,
+Send a personal access token in `Authorization: Bearer <token>`; with `FEATURE_ACCESSKEYS` on, that is an access key,
+`Bearer <accessKeyId>.<secretAccessKey>` (OPERATOR.md, section 1.1). Sign-in sessions,
 cookies and service tokens are refused. Studio's "Connect your AI tool" page mints a
 token bound to one project.
 

@@ -130,6 +130,9 @@ env:
   # FREELIMITS_FREE_DENY_WEBSOCKET (default false) and the STANDARD pair set its numbers. Needs the
   # CNI's bandwidth manager (Cilium bandwidthManager.enabled), or the annotation is ignored.
   FEATURE_FREELIMITS: "false"
+  # New personal access tokens become access keys (a public EXCK... ID plus a secret shown once,
+  # EXC-763); off until "true". Tokens already minted keep working either way.
+  FEATURE_ACCESSKEYS: "false"
 
 platformDB:
   enabled: true

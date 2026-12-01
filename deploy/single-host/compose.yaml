@@ -419,6 +419,8 @@ services:
       # FREELIMITS_FREE_EGRESS_BPS (default 1000000), FREELIMITS_FREE_DENY_WEBSOCKET (default false) and the
       # same for STANDARD set its numbers. A capped app needs the limiter image below, or it is refused.
       FEATURE_FREELIMITS: ${FEATURE_FREELIMITS:-false}
+      # New personal access tokens become access keys: a public ID plus a secret shown once (EXC-763); off until chosen.
+      FEATURE_ACCESSKEYS: ${FEATURE_ACCESSKEYS:-false}
       FREELIMITS_FREE_EGRESS_BPS: ${FREELIMITS_FREE_EGRESS_BPS:-}
       FREELIMITS_FREE_DENY_WEBSOCKET: ${FREELIMITS_FREE_DENY_WEBSOCKET:-}
       FREELIMITS_STANDARD_EGRESS_BPS: ${FREELIMITS_STANDARD_EGRESS_BPS:-}

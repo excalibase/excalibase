@@ -61,21 +61,28 @@ func extractRawToken(r *http.Request) string {
 // unauthenticated (so public routes such as login still work with a stale
 // cookie) and RequireAuth then 401s with the token_expired code.
 func ExtractAuth(lookup TokenLookup) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ctx := r.Context()
-			if raw := extractRawToken(r); raw != "" {
-				var err error
-				if ctx, err = authenticate(ctx, lookup, HashToken(raw)); err != nil {
-					// The database could not say whether the token is good.
-					// Answering 401 would tell a valid caller to rotate it.
-					writeUnavailable(w)
-					return
-				}
-			}
-			next.ServeHTTP(w, r.WithContext(ctx))
-		})
+	return ExtractAuthGuarded(lookup, nil)
+}
+
+// authenticateRaw resolves a presented credential: an access key by its ID, any
+// other string as a legacy token by hash. failed is true when an access key was
+// presented and did not verify, for the failure budget.
+func authenticateRaw(ctx context.Context, lookup TokenLookup, raw string) (out context.Context, failed bool, err error) {
+	if !IsAccessKeyShaped(raw) {
+		out, err = authenticate(ctx, lookup, HashToken(raw))
+		return out, false, err
 	}
+	lookupCtx, cancel := context.WithTimeout(ctx, lookupTimeout)
+	defer cancel()
+	token, err := resolveAccessKey(lookupCtx, lookup, raw)
+	if err != nil {
+		return ctx, false, err
+	}
+	if token == nil {
+		return ctx, true, nil
+	}
+	out, err = authorizeToken(ctx, lookupCtx, lookup, token)
+	return out, false, err
 }
 
 // authenticate resolves a token hash to a user and returns the enriched
@@ -92,6 +99,12 @@ func authenticate(ctx context.Context, lookup TokenLookup, hash string) (context
 	if token == nil {
 		return ctx, nil
 	}
+	return authorizeToken(ctx, lookupCtx, lookup, token)
+}
+
+// authorizeToken finishes authentication for a token whose secret is already
+// proven: expiry, the owning user, last_used.
+func authorizeToken(ctx, lookupCtx context.Context, lookup TokenLookup, token *domain.AccessToken) (context.Context, error) {
 	now := time.Now()
 	if TokenExpiredAt(token, now) {
 		return context.WithValue(ctx, authFailureKey, ErrCodeTokenExpired), nil
