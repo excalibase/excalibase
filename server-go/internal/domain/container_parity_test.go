@@ -11,6 +11,7 @@ func TestContainerParityIsCleanOnlyWhenEveryCountIsZero(t *testing.T) {
 		"missing":  {MissingContainerID: 1},
 		"dangling": {DanglingContainerID: 1},
 		"drift":    {Drift: 1},
+		"gaps":     {ContainerTableGaps: 1},
 	} {
 		if parity.Clean() {
 			t.Errorf("%s must not be clean", name)

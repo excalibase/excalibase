@@ -12,9 +12,11 @@ type ContainerParity struct {
 	DanglingContainerID int
 	// Drift counts databases alone in their container whose copied columns differ from it.
 	Drift int
+	// ContainerTableGaps counts rows of the container-level tables, of a project that has a container, left without one.
+	ContainerTableGaps int
 }
 
 // Clean reports whether nothing needs attention.
 func (p ContainerParity) Clean() bool {
-	return p.UnresolvedErrors == 0 && p.MissingContainerID == 0 && p.DanglingContainerID == 0 && p.Drift == 0
+	return p.UnresolvedErrors == 0 && p.MissingContainerID == 0 && p.DanglingContainerID == 0 && p.Drift == 0 && p.ContainerTableGaps == 0
 }

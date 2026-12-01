@@ -2,17 +2,18 @@ package postgres
 
 import "testing"
 
-// The plan counts 36 database-level tables; five of them (column_policies,
-// legacy_permissions_migrated, project_exposure_settings, rls_policies,
-// table_grants) were dropped in migrations 000034 and 000066, and three
-// maintenance tables (000137) were added, so main has 34, which makes 67 tables
-// with project_id, not 69.
+// The plan counts 36 database-level tables and 27 container-level ones. Five of the
+// database-level ones (column_policies, legacy_permissions_migrated,
+// project_exposure_settings, rls_policies, table_grants) were dropped in migrations 000034
+// and 000066, three maintenance tables (000137) were added, and host_log_cursors and
+// host_log_budget are database-level too: the host log shipper only ships database
+// containers. So main has 36 database-level and 25 container-level, 67 tables in all.
 func TestProjectIdTableScopesMatchThePlan(t *testing.T) {
 	counts := map[ProjectIDScope]int{}
 	for _, scope := range ProjectIDTables {
 		counts[scope]++
 	}
-	want := map[ProjectIDScope]int{ScopeDatabase: 34, ScopeContainer: 27, ScopeOwner: 5, ScopeCredential: 1}
+	want := map[ProjectIDScope]int{ScopeDatabase: 36, ScopeContainer: 25, ScopeOwner: 5, ScopeCredential: 1}
 	for scope, n := range want {
 		if counts[scope] != n {
 			t.Errorf("%s tables: got %d, want %d", scope, counts[scope], n)

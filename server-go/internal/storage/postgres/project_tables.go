@@ -1,5 +1,7 @@
 package postgres
 
+import "sort"
+
 // ProjectIDScope says what a table that carries project_id is keyed by once a
 // project becomes a container of databases (ADR 0047, plan section 2).
 type ProjectIDScope string
@@ -64,8 +66,8 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"app_net_samples":             ScopeContainer,
 	"apps":                        ScopeContainer,
 	"credit_paused_services":      ScopeContainer,
-	"host_log_budget":             ScopeContainer,
-	"host_log_cursors":            ScopeContainer,
+	"host_log_budget":             ScopeDatabase,
+	"host_log_cursors":            ScopeDatabase,
 	"log_drains":                  ScopeContainer,
 	"project_app_network":         ScopeContainer,
 	"project_log_deletions":       ScopeContainer,
@@ -90,4 +92,16 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"egress_caps":       ScopeOwner,
 	// Credential: a token bound to one id by string.
 	"access_tokens": ScopeCredential,
+}
+
+// ContainerTables lists the container-level tables, sorted.
+func ContainerTables() []string {
+	var tables []string
+	for table, scope := range ProjectIDTables {
+		if scope == ScopeContainer {
+			tables = append(tables, table)
+		}
+	}
+	sort.Strings(tables)
+	return tables
 }
