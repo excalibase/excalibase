@@ -445,3 +445,42 @@ func TestV2UpdateDatabaseResumeOverBudgetIsRefused(t *testing.T) {
 		t.Fatalf("a refused resume stays paused, is %s", got.Status)
 	}
 }
+
+// A writer whose statements cannot run says so, for every write, rather than going on.
+func TestV2WritesReportAStatementThatCannotRun(t *testing.T) {
+	store := testStore(t)
+	seedOrg(t, store, "org-dead")
+	container := containerOnly(t, store, "org-dead", domain.ProjectActive)
+	writes := map[string]func(context.Context, storage.ProjectWriter) error{
+		"create": func(ctx context.Context, w storage.ProjectWriter) error {
+			return w.CreateProject(ctx, &domain.Project{OrgID: "org-dead", Name: "X"})
+		},
+		"update": func(ctx context.Context, w storage.ProjectWriter) error {
+			return w.UpdateProject(ctx, &domain.Project{ID: container, OrgID: "org-dead"})
+		},
+		"delete": func(ctx context.Context, w storage.ProjectWriter) error { return w.DeleteProject(ctx, container) },
+		"insert database": func(ctx context.Context, w storage.ProjectWriter) error {
+			return w.InsertDatabase(ctx, instanceRow("proj-dead", "org-dead"), container)
+		},
+	}
+	for name, write := range writes {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			err := store.WithV2Writer(context.Background(), func(w storage.ProjectWriter) error {
+				cancel()
+				return write(ctx, w)
+			})
+			if err == nil {
+				t.Fatal("a write on a cancelled context must fail")
+			}
+		})
+	}
+}
+
+func TestV2UpdateDatabaseOfAnUnknownProjectIsNotFound(t *testing.T) {
+	store := testStore(t)
+	err := v2UpdateDatabase(store, instanceRow("proj-nobody", "org-none"))
+	if !errors.Is(err, storage.ErrProjectNotFound) {
+		t.Fatalf("got %v", err)
+	}
+}
