@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Heading } from './ui/Heading';
 import { Pencil, Power, Trash2 } from 'lucide-react';
 import {
   MAX_LOG_DRAINS,
@@ -146,12 +147,12 @@ function LogDrains({ projectId }: ProjectRef) {
       className="bg-surface-card border border-border-primary rounded-xl p-6 space-y-3 mt-6"
       data-testid="log-drains"
     >
-      <h3 className="text-sm font-semibold text-text-primary flex items-center gap-2">
+      <Heading level={3} className="text-sm font-semibold text-text-primary flex items-center gap-2">
         <span>Log forwarding</span>
         <span className="px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide rounded border border-purple-500/30 bg-purple-500/10 text-purple-400">
           Beta
         </span>
-      </h3>
+      </Heading>
       <p className="text-xs text-text-tertiary">
         Forwards this project&apos;s database logs to Datadog or an HTTPS endpoint, to at most{' '}
         {MAX_LOG_DRAINS} destinations. Forwarding starts from now; there is no backfill.

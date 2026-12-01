@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Heading } from '../ui/Heading';
 import { Loader2 } from 'lucide-react';
 import { useAuthHooks, useRemoveAuthHookSecret, useRotateAuthHookSecret, useSaveAuthHook } from '../../api/authHooks';
 import type { AuthHook, AuthHookName } from '../../api/authHooks';
@@ -49,7 +50,7 @@ function HookForm({ projectId, hook, secretSet }: { readonly projectId: string; 
   return (
     <form data-testid={prefix} onSubmit={submit} className="space-y-2 p-4 rounded-lg border border-border-primary">
       <div className="flex items-center justify-between">
-        <h5 className="font-medium text-text-primary">{guide.name}</h5>
+        <Heading level={5} className="font-medium text-text-primary">{guide.name}</Heading>
         <label htmlFor={`${prefix}-enabled`} className="flex items-center gap-2 text-sm text-text-secondary">
           <input id={`${prefix}-enabled`} type="checkbox" checked={enabled} disabled={blocked} aria-label={`Enable ${guide.name}`}
             onChange={(e) => { setEnabled(e.target.checked); setSaved(false); }} />
@@ -75,7 +76,7 @@ function HookSummary({ hook }: { readonly hook: AuthHook }) {
   return (
     <div data-testid={`auth-hook-${hook.hook}`} className="space-y-1 p-4 rounded-lg border border-border-primary">
       <div className="flex items-center justify-between">
-        <h5 className="font-medium text-text-primary">{guide.name}</h5>
+        <Heading level={5} className="font-medium text-text-primary">{guide.name}</Heading>
         <span className="text-xs text-text-secondary">{hook.enabled ? 'On' : 'Off'}</span>
       </div>
       <p className="text-xs text-text-secondary">{guide.does}</p>
@@ -87,7 +88,7 @@ function HookSummary({ hook }: { readonly hook: AuthHook }) {
 function SecretState({ secretSet }: { readonly secretSet: boolean }) {
   return (
     <div className="flex items-center justify-between p-4 rounded-lg border border-border-primary">
-      <h5 className="font-medium text-text-primary">Signing secret</h5>
+      <Heading level={5} className="font-medium text-text-primary">Signing secret</Heading>
       <span data-testid="auth-hooks-secret-state" className="text-xs text-text-secondary">{secretSet ? 'Set' : 'Not set'}</span>
     </div>
   );
@@ -118,7 +119,7 @@ function SigningSecret({ projectId, secretSet }: { readonly projectId: string; r
   return (
     <div className="space-y-2 p-4 rounded-lg border border-border-primary">
       <div className="flex items-center justify-between">
-        <h5 className="font-medium text-text-primary">Signing secret</h5>
+        <Heading level={5} className="font-medium text-text-primary">Signing secret</Heading>
         <span data-testid="auth-hooks-secret-state" className="text-xs text-text-secondary">{secretSet ? 'Set' : 'Not set'}</span>
       </div>
       {issued && (
@@ -147,7 +148,7 @@ export function AuthHooksCard({ projectId }: { readonly projectId: string }) {
   const { data, isLoading, isError, error } = useAuthHooks(projectId);
   return (
     <section className="space-y-3" data-testid="auth-hooks-card">
-      <h4 className="text-base font-semibold text-text-primary">Auth hooks</h4>
+      <Heading level={4} className="text-base font-semibold text-text-primary">Auth hooks</Heading>
       <p className="text-sm text-text-secondary">
         Auth calls your endpoint with an HTTPS POST signed in the Standard Webhooks format: the headers webhook-id,
         webhook-timestamp and webhook-signature. Verify the signature with the signing secret, and refuse a timestamp

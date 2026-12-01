@@ -1,4 +1,5 @@
 import { SlowQueriesView, type PageHeaderProps } from '../../../pages/SlowQueriesPage';
+import { HeadingShiftProvider } from '../../ui/Heading';
 import { PageHeader } from '../../ui/v2/PageParts';
 
 // The statements that take this database the most time. Turning statistics on and resetting them ask first.
@@ -7,5 +8,5 @@ function Header({ actions }: PageHeaderProps) {
 }
 
 export function SlowQueriesV2() {
-  return <SlowQueriesView Header={Header} />;
+  return <HeadingShiftProvider by={2}><SlowQueriesView Header={Header} /></HeadingShiftProvider>;
 }

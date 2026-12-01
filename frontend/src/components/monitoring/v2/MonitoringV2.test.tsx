@@ -8,6 +8,7 @@ import { MetricsV2 } from './MetricsV2';
 import { LogsV2 } from './LogsV2';
 import { SlowQueriesV2 } from './SlowQueriesV2';
 import { AdvisorsV2 } from './AdvisorsV2';
+import { ADVISORS_NOTE } from '../../advisors/ProjectAdvisors';
 import { api } from '../../../api/client';
 
 vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
@@ -142,6 +143,18 @@ describe('AdvisorsV2', () => {
     expect(screen.getByTestId('advisor-check-fk_without_index')).toBeInTheDocument();
     await userEvent.click(screen.getByTestId('rescan-btn'));
     await waitFor(() => expect(vi.mocked(api.get).mock.calls.filter(([u]) => u === '/provision/p1/advisors').length).toBeGreaterThan(1));
+  });
+
+  test('says what the page is for once, with the feature on or off', async () => {
+    serve({ '/provision/p1/advisors': PROJECT_REPORT }, { advisors: true });
+    const { unmount } = renderAt(<AdvisorsV2 />);
+    await screen.findByTestId('tab-performance');
+    expect(screen.getAllByText(ADVISORS_NOTE)).toHaveLength(1);
+    unmount();
+    serve({ '/schema/p1/advisors/performance': [], '/schema/p1/advisors/security': [] });
+    renderAt(<AdvisorsV2 />);
+    await screen.findByText(/No performance findings/);
+    expect(screen.getAllByText(ADVISORS_NOTE)).toHaveLength(1);
   });
 
   test('without the feature: the schema advisor, performance and security', async () => {

@@ -1,6 +1,5 @@
-import { lazy, Suspense } from 'react';
-import type { ComponentType } from 'react';
-import { useStudioV2 } from '../hooks/useDeploymentMode';
+import { lazy } from 'react';
+import { flagged } from './flagged';
 import { AuthSettingsPage } from './AuthSettingsPage';
 import { MetricsPage } from './MetricsPage';
 import { LogExplorerPage } from './LogExplorerPage';
@@ -12,14 +11,6 @@ const MetricsV2 = lazy(() => import('../components/monitoring/v2/MetricsV2').the
 const LogsV2 = lazy(() => import('../components/monitoring/v2/LogsV2').then((m) => ({ default: m.LogsV2 })));
 const SlowQueriesV2 = lazy(() => import('../components/monitoring/v2/SlowQueriesV2').then((m) => ({ default: m.SlowQueriesV2 })));
 const AdvisorsV2 = lazy(() => import('../components/monitoring/v2/AdvisorsV2').then((m) => ({ default: m.AdvisorsV2 })));
-
-// A page with a Studio v2 version: the flag picks which one the route shows.
-function flagged(V1: ComponentType, V2: ComponentType) {
-  return function FlaggedRoute() {
-    const { enabled } = useStudioV2();
-    return enabled ? <Suspense fallback={null}><V2 /></Suspense> : <V1 />;
-  };
-}
 
 export const AuthSettingsRoute = flagged(AuthSettingsPage, AuthSettingsV2);
 export const MetricsRoute = flagged(MetricsPage, MetricsV2);

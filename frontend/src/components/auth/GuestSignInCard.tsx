@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Heading } from '../ui/Heading';
 import { useGuestCaptcha, useSaveAuthSettings } from '../../api/authSettings';
 import type { AuthSettings } from '../../api/authSettings';
 import { serverErrorMessage } from '../../utils/serverError';
@@ -27,7 +28,7 @@ export function GuestSignInCard({ projectId, settings }: { readonly projectId: s
 
   return (
     <section className="rounded-lg border border-border-primary bg-surface-card p-4 space-y-3" data-testid="guest-sign-in-card">
-      <h4 className="text-base font-semibold text-text-primary">Guest sign-in</h4>
+      <Heading level={4} className="text-base font-semibold text-text-primary">Guest sign-in</Heading>
       <label htmlFor="guest-sign-in-enabled" className="flex items-start gap-2 text-sm text-text-primary">
         <input id="guest-sign-in-enabled" type="checkbox" className="mt-1" checked={enabled} disabled={save.isPending}
           onChange={(e) => toggle(e.target.checked)} />

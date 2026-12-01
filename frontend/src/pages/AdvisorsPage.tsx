@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Heading } from '../components/ui/Heading';
 import { useParams } from 'react-router-dom';
 import { Loader2, RefreshCw, AlertTriangle, Shield } from 'lucide-react';
 import { usePerformanceAdvisor, useSecurityAdvisor } from '../hooks/useSchema';
@@ -28,7 +29,7 @@ function FindingCard({ finding }: { readonly finding: AdvisorFinding }) {
     <div className="rounded-lg border border-border-primary bg-surface-card p-4">
       <div className="flex items-center gap-2 mb-2">
         <SeverityBadge severity={finding.severity} />
-        <h4 className="text-sm font-medium text-text-primary flex-1">{finding.title}</h4>
+        <Heading level={4} className="text-sm font-medium text-text-primary flex-1">{finding.title}</Heading>
         <span className="text-xs text-text-tertiary font-mono">{finding.ruleId}</span>
       </div>
       <p className="text-sm text-text-secondary mb-2">{finding.description}</p>
@@ -100,7 +101,7 @@ function SchemaAdvisors({ Header }: { readonly Header?: AdvisorsHeader }) {
     <div data-testid="advisors-page">
       {Header ? <Header actions={rescanButton} /> : (
         <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-semibold text-text-primary">Database Advisors</h3>
+          <Heading level={3} className="text-lg font-semibold text-text-primary">Database Advisors</Heading>
           {rescanButton}
         </div>
       )}

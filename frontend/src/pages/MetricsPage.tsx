@@ -1,4 +1,5 @@
 import { databaseSize } from '../utils/databaseSize';
+import { Heading } from '../components/ui/Heading';
 import { useCurrentMetrics, useMetricsHistory } from '../hooks/useMetrics';
 import { useRouteProjectId } from '../hooks/useRouteProjectId';
 import { MetricCard } from '../components/shared/MetricCard';
@@ -98,7 +99,7 @@ export function MetricsPage() {
             <AlertTriangle className="w-7 h-7 text-amber-400" />
           </div>
           <div className="space-y-2">
-            <h2 className="text-lg font-semibold text-text-primary">Metrics unavailable</h2>
+            <Heading level={2} className="text-lg font-semibold text-text-primary">Metrics unavailable</Heading>
             <p className="text-sm text-text-secondary max-w-md">{current.unavailableReason}</p>
           </div>
           <div className="bg-surface-card border border-border-primary rounded-xl p-5 text-left max-w-md w-full space-y-2">
@@ -184,7 +185,7 @@ export function MetricsPage() {
           {current.pods && current.pods.length > 0 && (
             <div className="bg-surface-card border border-border-primary rounded-xl overflow-hidden">
               <div className="px-6 py-4 border-b border-border-primary">
-                <h3 className="text-sm font-semibold text-text-primary">Resources</h3>
+                <Heading level={3} className="text-sm font-semibold text-text-primary">Resources</Heading>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
@@ -247,9 +248,9 @@ export function MetricsPage() {
           {chartData.length > 1 &&
             chartData.some((d) => (d.cpu ?? 0) > 0 || (d.memory ?? 0) > 0) && (
               <div className="bg-surface-card border border-border-primary rounded-xl p-6">
-                <h3 className="text-sm font-semibold text-text-primary mb-6">
+                <Heading level={3} className="text-sm font-semibold text-text-primary mb-6">
                   Resource Usage Trends
-                </h3>
+                </Heading>
                 <ResponsiveContainer width="100%" height={280}>
                   <AreaChart data={chartData}>
                     <defs>

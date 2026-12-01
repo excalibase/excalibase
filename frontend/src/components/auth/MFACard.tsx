@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Heading } from '../ui/Heading';
 import { useMFASwitch } from '../../api/authSettings';
 import type { AuthSettings } from '../../api/authSettings';
 import { useProjectRole } from '../../hooks/useProjectRole';
@@ -27,7 +28,7 @@ export function MFACard({
       className="rounded-lg border border-border-primary bg-surface-card p-4 space-y-3"
       data-testid="mfa-card"
     >
-      <h4 className="text-base font-semibold text-text-primary">Multi-factor authentication</h4>
+      <Heading level={4} className="text-base font-semibold text-text-primary">Multi-factor authentication</Heading>
       <label htmlFor="mfa-enabled" className="flex items-start gap-2 text-sm text-text-primary">
         <input
           id="mfa-enabled"

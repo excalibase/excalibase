@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Heading } from '../ui/Heading';
 import { Loader2 } from 'lucide-react';
 import { providerUpdateBody, useAuthProviders, useDeleteAuthProvider, useSaveAuthProvider } from '../../api/authProviders';
 import type { AuthProvider } from '../../api/authProviders';
@@ -73,7 +74,7 @@ function ProviderForm({ projectId, initial }: { readonly projectId: string; read
   return (
     <form data-testid={prefix} onSubmit={submit} className="space-y-3 p-4 rounded-lg border border-border-primary">
       <div className="flex items-center justify-between">
-        <h4 className="font-medium text-text-primary">{guide.name}</h4>
+        <Heading level={5} className="font-medium text-text-primary">{guide.name}</Heading>
         <label htmlFor={`${prefix}-enabled`} className="flex items-center gap-2 text-sm text-text-secondary">
           <input id={`${prefix}-enabled`} type="checkbox" checked={enabled} aria-label={`Enable ${guide.name}`}
             onChange={(e) => { setEnabled(e.target.checked); setSaved(false); }} />
@@ -125,7 +126,7 @@ export function AuthProvidersCard({ projectId }: { readonly projectId: string })
   const { data, isLoading, isError, error } = useAuthProviders(projectId, true);
   return (
     <section className="space-y-3" data-testid="auth-providers">
-      <h4 className="text-base font-semibold text-text-primary">Sign-in providers</h4>
+      <Heading level={4} className="text-base font-semibold text-text-primary">Sign-in providers</Heading>
       <p className="text-sm text-text-secondary">
         Let your app's users sign in with Google or GitHub. Create an OAuth app at the provider with the callback
         URL shown, then paste its client ID and secret here. Only project Admins can save a provider.

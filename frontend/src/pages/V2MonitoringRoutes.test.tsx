@@ -15,6 +15,8 @@ function renderAt(path: string, flag: boolean) {
     if (url.includes('auth-settings')) return { data: { siteUrl: 'https://a.example.com', requireEmailVerification: false } };
     if (url.includes('slow-queries')) return { data: { enabled: true, canReset: false, queries: [] } };
     if (url.endsWith('/logs?lines=50&since=1h')) return { data: { logs: '' } };
+    if (url.includes('metrics/current')) return { data: { metricsAvailable: true, cpuUsageCores: 0.25, healthStatus: 'HEALTHY' } };
+    if (url.includes('metrics/history')) return { data: { metrics: [] } };
     return { data: [] };
   }) as never);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -33,9 +35,10 @@ function renderAt(path: string, flag: boolean) {
   );
 }
 
-const CASES: [string, string, string][] = [
+// The v1 metrics page has no title of its own, so it is told apart by having no h1 and its numbers.
+const CASES: [string, string, string | null][] = [
   ['/project/p1/auth/settings', 'Auth settings', 'Auth Settings'],
-  ['/project/p1/monitoring/metrics', 'Metrics', 'Resource Usage'],
+  ['/project/p1/monitoring/metrics', 'Metrics', null],
   ['/project/p1/monitoring/logs', 'Logs', 'Log Explorer'],
   ['/project/p1/monitoring/slow-queries', 'Slow queries', 'Slow queries'],
   ['/project/p1/database/advisors', 'Advisors', 'Database Advisors'],
@@ -49,9 +52,10 @@ describe('v2 auth settings and monitoring routes', () => {
     expect(await screen.findByRole('heading', { level: 1, name: heading })).toBeInTheDocument();
   });
 
-  test.each(CASES.filter(([path]) => !path.includes('metrics')))('%s: the v1 page with the flag off', async (path, _heading, v1) => {
+  test.each(CASES)('%s: the v1 page with the flag off', async (path, _heading, v1) => {
     renderAt(path, false);
-    expect(await screen.findByRole('heading', { name: v1 })).toBeInTheDocument();
+    if (v1) expect(await screen.findByRole('heading', { name: v1 })).toBeInTheDocument();
+    else expect(await screen.findByText('0.25 cores')).toBeInTheDocument();
     expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
   });
 });
