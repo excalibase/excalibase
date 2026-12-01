@@ -2,9 +2,13 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // EXC-914: a token minted on one replica is what the caller sends to whichever
@@ -90,4 +94,28 @@ func TestTheOtherInstanceKeepsTheLimitsAndBindings(t *testing.T) {
 func shareConfirmations(first, other *confirmations) {
 	other.store = first.store
 	other.now = first.now
+}
+
+type downStore struct{ storage.MCPConfirmStore }
+
+var errStoreDown = errors.New("platform database unreachable")
+
+func (downStore) PutMCPConfirmation(context.Context, storage.MCPConfirmation, time.Time, int, int) error {
+	return errStoreDown
+}
+
+func (downStore) TakeMCPConfirmation(context.Context, []byte, string, string) (storage.MCPConfirmation, bool, error) {
+	return storage.MCPConfirmation{}, false, errStoreDown
+}
+
+// A store that cannot be read refuses; it never lets a delete through unconfirmed.
+func TestAConfirmationStoreThatIsDownRefusesBothSteps(t *testing.T) {
+	ctx := context.Background()
+	down := confirmationsOn(downStore{})
+	if _, _, err := down.issue(ctx, userOne, "delete_app", target); !errors.Is(err, errStoreDown) {
+		t.Errorf("issue: %v", err)
+	}
+	if err := down.redeem(ctx, userOne, confirmPrefix+"abc", "delete_app", target); !errors.Is(err, errStoreDown) {
+		t.Errorf("redeem: %v", err)
+	}
 }

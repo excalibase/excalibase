@@ -12,7 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
-func confirmation(hash string, user string) storage.MCPConfirmation {
+func confirmation(hash, user string) storage.MCPConfirmation {
 	return storage.MCPConfirmation{
 		TokenHash: []byte(hash), UserID: user, Session: "session-1", Tool: "delete_app",
 		Project: "proj-a", TargetID: "web", Expires: time.Now().Add(5 * time.Minute),

@@ -14,6 +14,8 @@ import (
 // cannot both slip under the per-user cap.
 const mcpConfirmLockSpace = 914
 
+const lockUserSQL = `SELECT pg_advisory_xact_lock($1, hashtext($2))`
+
 var _ storage.MCPConfirmStore = (*Store)(nil)
 
 // PutMCPConfirmation stores a confirmation token, after dropping the expired ones.
@@ -23,7 +25,7 @@ func (s *Store) PutMCPConfirmation(ctx context.Context, token storage.MCPConfirm
 		return fmt.Errorf("begin mcp confirmation: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2))`, mcpConfirmLockSpace, token.UserID); err != nil {
+	if _, err := tx.ExecContext(ctx, lockUserSQL, mcpConfirmLockSpace, token.UserID); err != nil {
 		return fmt.Errorf("lock mcp confirmations: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM mcp_confirmations WHERE expires_at <= $1`, now); err != nil {
