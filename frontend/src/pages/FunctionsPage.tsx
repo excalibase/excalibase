@@ -9,6 +9,7 @@ import { SidePanel } from '../components/ui/SidePanel';
 import { ConfirmModal } from '../components/ui/ConfirmModal';
 import { useInstance } from '../hooks/useProvisioning';
 import { isMySQLProject } from '../utils/engine';
+import { PageTitleRow } from '../components/ui/v2/PageTitleRow';
 
 function getVolatilityClass(volatility: string): string {
   if (volatility === 'IMMUTABLE') return 'bg-green-500/10 text-green-400';
@@ -75,8 +76,7 @@ function PostgresFunctionsPage() {
 
   return (
     <div data-testid="functions-page">
-      <div className="flex items-center justify-between mb-4">
-        <h3 className="text-lg font-semibold text-text-primary">Database Functions</h3>
+      <PageTitleRow oldTitle="Database Functions" title="Functions" description="Functions and procedures defined in this database.">
         <button
           onClick={() => setShowCreate(true)}
           className="flex items-center gap-2 px-3 py-2 bg-purple-500 hover:bg-purple-600 text-white text-sm font-medium rounded-lg transition-colors"
@@ -84,7 +84,7 @@ function PostgresFunctionsPage() {
         >
           <Plus className="w-4 h-4" /> Create Function
         </button>
-      </div>
+      </PageTitleRow>
 
       <div className="space-y-3">
         {functions.map(fn => (

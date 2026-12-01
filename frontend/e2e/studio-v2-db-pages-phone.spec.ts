@@ -11,12 +11,16 @@ async function open(page: Page, path: string) {
   await mockProject(page);
   await mockSchemaEndpoints(page);
   await page.route('**/api/config', (route) => route.fulfill({ json: { deploymentMode: 'cloud', features: { studio_v2: true } } }));
+  await page.route('**/api/schema/test-project/triggers*', (route) => route.fulfill({ json: [TRIGGER] }));
   await page.goto(path);
 }
+
+const TRIGGER = { name: 'audit_users', table: 'users', schema: 'public', event: 'INSERT', timing: 'AFTER', forEachRow: true, function: 'audit_row', enabled: true };
 
 const PAGES = [
   { name: 'Roles', path: '/project/test-project/database/roles', h1: 'Roles', cell: 'excalibase_app' },
   { name: 'Types', path: '/project/test-project/database/types', h1: 'Types', cell: 'status_enum' },
+  { name: 'Triggers', path: '/project/test-project/database/triggers', h1: 'Triggers', cell: 'audit_users' },
 ];
 
 for (const { name, path, h1, cell } of PAGES) {
@@ -41,4 +45,20 @@ test('Extensions: an h1, and the search box wraps below the title and fits', asy
   expect(description!.width).toBeGreaterThan(250);
   expect(search!.x).toBeGreaterThanOrEqual(0);
   expect(search!.x + search!.width).toBeLessThanOrEqual(PHONE);
+});
+
+test('Indexes: an h1, and the index table scrolls inside its box', async ({ page }) => {
+  await open(page, '/project/test-project/database/indexes');
+  await expect(page.getByRole('heading', { level: 1, name: 'Indexes' })).toBeVisible();
+  await page.getByTestId('table-selector').selectOption('users');
+  await expect(page.getByText('users_email_key')).toBeVisible();
+  expect(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  expect(await page.locator('table').evaluate((table) => getComputedStyle(table.parentElement!).overflowX)).toBe('auto');
+});
+
+test('Functions: an h1 and the create button within the viewport', async ({ page }) => {
+  await open(page, '/project/test-project/database/functions');
+  await expect(page.getByRole('heading', { level: 1, name: 'Functions' })).toBeVisible();
+  const box = await page.getByTestId('create-function-btn').boundingBox();
+  expect(box!.x + box!.width).toBeLessThanOrEqual(PHONE);
 });
