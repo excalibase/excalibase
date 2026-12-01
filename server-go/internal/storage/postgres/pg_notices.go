@@ -13,14 +13,19 @@ import (
 // noticeLockSpace serialises publishes (EXC-950).
 const noticeLockSpace = 950
 
+const (
+	activeNoticeSQL = `SELECT id, text, level, COALESCE(link, ''), starts_at, ends_at, created_by, created_at
+		FROM studio_notices WHERE starts_at <= $1 AND ends_at > $1 ORDER BY starts_at DESC LIMIT 1`
+	recentNoticesSQL = `SELECT id, text, level, COALESCE(link, ''), starts_at, ends_at, created_by, created_at
+		FROM studio_notices ORDER BY created_at DESC LIMIT $1`
+)
+
 var _ banner.Store = (*Notices)(nil)
 
 // Notices keeps the Studio notice banner's rows (EXC-950) in the platform database.
 type Notices struct{ db *sql.DB }
 
 func NewNotices(db *sql.DB) *Notices { return &Notices{db: db} }
-
-const noticeColumns = `id, text, level, COALESCE(link, ''), starts_at, ends_at, created_by, created_at`
 
 func scanNotice(row interface{ Scan(...any) error }) (banner.Notice, error) {
 	var n banner.Notice
@@ -76,8 +81,7 @@ func (s *Notices) End(ctx context.Context, id string, now time.Time) (bool, erro
 // Active is the newest notice that has started and not ended.
 func (s *Notices) Active(ctx context.Context, now time.Time) (*banner.Notice, error) {
 	found, err := scanNotice(s.db.QueryRowContext(ctx,
-		`SELECT `+noticeColumns+` FROM studio_notices WHERE starts_at <= $1 AND ends_at > $1
-		 ORDER BY starts_at DESC LIMIT 1`, now))
+		activeNoticeSQL, now))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -90,7 +94,7 @@ func (s *Notices) Active(ctx context.Context, now time.Time) (*banner.Notice, er
 // Recent lists the newest notices, running or past.
 func (s *Notices) Recent(ctx context.Context, limit int) ([]banner.Notice, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+noticeColumns+` FROM studio_notices ORDER BY created_at DESC LIMIT $1`, limit)
+		recentNoticesSQL, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list notices: %w", err)
 	}

@@ -62,26 +62,26 @@ function NoticeForm() {
   return (
     <form onSubmit={submit} className="space-y-3" aria-label="Post a notice">
       <label className="block text-xs text-text-tertiary">
-        Notice
+        <span>Notice</span>
         <textarea className={`mt-1 ${FIELD}`} rows={3} value={form.text} maxLength={NOTICE_MAX_TEXT} onChange={(e) => change('text', e.target.value)}
           placeholder="Stock nginx images crash until release 1.8.1 ships." />
         <span className="mt-1 block text-right tabular-nums">{form.text.length} / {NOTICE_MAX_TEXT}</span>
       </label>
       <div className="grid gap-3 sm:grid-cols-3">
         <label className="block text-xs text-text-tertiary">
-          Level
+          <span>Level</span>
           <select className={`mt-1 ${FIELD}`} value={form.level} onChange={(e) => change('level', e.target.value as NoticeLevel)}>
             {NOTICE_LEVELS.map((level) => <option key={level} value={level}>{LEVEL_LABEL[level]}</option>)}
           </select>
         </label>
         <label className="block text-xs text-text-tertiary">
-          Shown for
+          <span>Shown for</span>
           <select className={`mt-1 ${FIELD}`} value={form.hours} onChange={(e) => change('hours', Number(e.target.value))}>
             {DURATIONS.map((d) => <option key={d.hours} value={d.hours}>{d.label}</option>)}
           </select>
         </label>
         <label className="block text-xs text-text-tertiary">
-          Link (https, optional)
+          <span>Link (https, optional)</span>
           <input type="url" className={`mt-1 ${FIELD}`} value={form.link} maxLength={500} onChange={(e) => change('link', e.target.value)} placeholder="https://status.example.com" />
         </label>
       </div>

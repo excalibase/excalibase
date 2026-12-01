@@ -10,16 +10,17 @@ const MAX_WAIT_MS = 2_147_483_647;
 // Re-renders once the instant has passed, so the bar hides itself the moment the notice ends
 // instead of waiting for the next refresh.
 function useExpired(endsAt: string | undefined): boolean {
-  const [, tick] = useState(0);
+  const [ticks, setTicks] = useState(0);
   const end = endsAt ? parseInstant(endsAt) : Number.NaN;
   useEffect(() => {
     if (Number.isNaN(end)) return undefined;
     const wait = end - Date.now();
     if (wait <= 0) return undefined;
-    const timer = setTimeout(() => tick((n) => n + 1), Math.min(wait, MAX_WAIT_MS));
+    const timer = setTimeout(() => setTicks((n) => n + 1), Math.min(wait, MAX_WAIT_MS));
     return () => clearTimeout(timer);
   }, [end]);
-  return !Number.isNaN(end) && end <= Date.now();
+  // The tick count only exists to re-render when the timer fires.
+  return ticks >= 0 && !Number.isNaN(end) && end <= Date.now();
 }
 
 // The notice an admin posted, as a slim bar under the top bar for every signed-in developer.
