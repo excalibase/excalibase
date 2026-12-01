@@ -17,8 +17,12 @@ func useFastSwitchProbes(deployment *appsv1.Deployment) error {
 	container := &deployment.Spec.Template.Spec.Containers[0]
 	container.StartupProbe = &corev1.Probe{
 		ProbeHandler:  container.ReadinessProbe.ProbeHandler,
-		PeriodSeconds: 1, TimeoutSeconds: 1, FailureThreshold: switchStartupFailures,
+		PeriodSeconds: 1, TimeoutSeconds: container.ReadinessProbe.TimeoutSeconds, FailureThreshold: switchStartupFailures,
 	}
+	// The drain sleep gives an ingress time to forget a pod that is about to stop. Here the old pod has to be
+	// gone before the new one can start, so the sleep is ten seconds of nothing served: the pod is already out
+	// of the Service when it begins (EXC-917, measured).
+	container.Lifecycle = nil
 	container.ReadinessProbe.InitialDelaySeconds = 0
 	container.ReadinessProbe.PeriodSeconds = 2
 	hash, err := appConfigHash(*container)

@@ -74,3 +74,20 @@ func TestFastSwitchProbes_TheConfigHashFollowsTheProbes(t *testing.T) {
 		t.Error("a changed probe is a changed pod: the hash must change so the pod is rolled")
 	}
 }
+
+func TestFastSwitchProbes_TheStartupProbeUsesTheReadinessTimeout(t *testing.T) {
+	container := renderWithFastProbes(t, true, true).Deployment.Spec.Template.Spec.Containers[0]
+	if container.StartupProbe.TimeoutSeconds != container.ReadinessProbe.TimeoutSeconds || container.StartupProbe.TimeoutSeconds < 3 {
+		t.Errorf("a health path that takes two seconds must pass: startup %d readiness %d",
+			container.StartupProbe.TimeoutSeconds, container.ReadinessProbe.TimeoutSeconds)
+	}
+}
+
+func TestFastSwitchProbes_ADiskAppDoesNotSleepBeforeItStops(t *testing.T) {
+	if lifecycle := renderWithFastProbes(t, true, true).Deployment.Spec.Template.Spec.Containers[0].Lifecycle; lifecycle != nil {
+		t.Errorf("the drain sleep is gap for an app whose new copy waits for the old: %+v", lifecycle)
+	}
+	if lifecycle := renderWithFastProbes(t, true, false).Deployment.Spec.Template.Spec.Containers[0].Lifecycle; lifecycle == nil {
+		t.Error("flag off: the drain stays")
+	}
+}
