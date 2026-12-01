@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { tabBarLayout, tableBoxOverflow, tablesLayout } from './phoneLayout';
+import { splitLayout, tabBarLayout, tableBoxOverflow, tablesLayout } from './phoneLayout';
 
 describe('tablesLayout', () => {
   test('flag off: the list stays beside the rows and nothing wraps', () => {
@@ -47,5 +47,19 @@ describe('tableBoxOverflow', () => {
 
   test('flag on: the box scrolls sideways', () => {
     expect(tableBoxOverflow(true)).toBe('overflow-x-auto');
+  });
+});
+
+describe('splitLayout', () => {
+  test('flag off: side by side with a fixed side', () => {
+    expect(splitLayout(false)).toEqual({ root: 'flex gap-6', side: 'w-64' });
+  });
+
+  test('flag on: stacked below md, side by side from md', () => {
+    const layout = splitLayout(true);
+    expect(layout.root).toContain('flex-col');
+    expect(layout.root).toContain('md:flex-row');
+    expect(layout.side).toContain('w-full');
+    expect(layout.side).toContain('md:w-64');
   });
 });

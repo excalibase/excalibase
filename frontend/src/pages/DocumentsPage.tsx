@@ -7,10 +7,14 @@ import { CollectionSidebar } from '../components/documents/CollectionSidebar';
 import { DocumentList } from '../components/documents/DocumentList';
 import { IndexesPanel } from '../components/documents/IndexesPanel';
 import { cn } from '../utils/cn';
+import { useStudioV2 } from '../hooks/useDeploymentMode';
+import { splitLayout } from './phoneLayout';
 
 type Tab = 'documents' | 'indexes';
 
 export function DocumentsPage() {
+  const { enabled: v2 } = useStudioV2();
+  const layout = splitLayout(v2);
   const { projectId = '' } = useParams<{ projectId: string }>();
   const documentDbQuery = useProjectIsDocumentDB(projectId);
   const isDocumentDB = documentDbQuery.data === true;
@@ -46,7 +50,9 @@ export function DocumentsPage() {
           <FileJson className="w-5 h-5 text-purple-400" />
         </div>
         <div>
-          <h3 className="text-lg font-semibold text-text-primary">Documents</h3>
+          {v2
+            ? <h1 className="text-xl font-semibold text-text-primary">Documents</h1>
+            : <h3 className="text-lg font-semibold text-text-primary">Documents</h3>}
           <p className="text-sm text-text-secondary">Browse and edit the collections served over the MongoDB protocol.</p>
         </div>
       </div>
@@ -55,8 +61,9 @@ export function DocumentsPage() {
           {apiErrorMessage(databases.error)}
         </p>
       )}
-      <div className="flex gap-6">
+      <div className={layout.root}>
         <CollectionSidebar
+          sideClass={layout.side}
           projectId={projectId}
           databases={databases.data ?? []}
           database={database}
