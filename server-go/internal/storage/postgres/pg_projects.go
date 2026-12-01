@@ -112,9 +112,8 @@ func (w *projectWriter) CreateProject(ctx context.Context, project *domain.Proje
 	}
 	// The lock DeleteOrg takes: a delete that began first has removed the org
 	// (the insert is refused), and one that begins after waits for this commit.
-	if _, err := w.tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2))`,
-		orgProjectLimitLockSpace, project.OrgID); err != nil {
-		return fmt.Errorf("lock org project slots: %w", err)
+	if err := lockOrgProjectSlots(ctx, w.tx, project.OrgID); err != nil {
+		return err
 	}
 	minted := project.ID == ""
 	for attempt := 0; attempt < mintAttempts; attempt++ {
@@ -216,4 +215,13 @@ func (w *projectWriter) UpdateDatabase(_ context.Context, inst *domain.DatabaseI
 		return storage.ErrV2WriteOutsideTransaction
 	}
 	return updateInstance(w.tx, inst, "")
+}
+
+// lockOrgProjectSlots takes the per-org lock project creation and org deletion share.
+func lockOrgProjectSlots(ctx context.Context, tx *sql.Tx, orgID string) error {
+	const lock = `SELECT pg_advisory_xact_lock($1, hashtext($2))`
+	if _, err := tx.ExecContext(ctx, lock, orgProjectLimitLockSpace, orgID); err != nil {
+		return fmt.Errorf("lock org project slots: %w", err)
+	}
+	return nil
 }
