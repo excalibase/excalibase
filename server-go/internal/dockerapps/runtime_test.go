@@ -353,3 +353,17 @@ func TestIsPodmanReadsTheEnginesComponents(t *testing.T) {
 		t.Fatalf("Podman: %v (%v)", podman, err)
 	}
 }
+
+func TestAppReadyReplicasCountsOnlyTheCopiesTheEdgeRoutesTo(t *testing.T) {
+	h := newHarness(t, nil)
+	app := freeApp()
+	h.rollout(app, "dep-1")
+	name := k8s.AppObjectName(app.Name)
+	if got, err := h.rt.AppReadyReplicas(context.Background(), testDB, name); err != nil || got != 1 {
+		t.Fatalf("ready %d, %v: the routed copy is up", got, err)
+	}
+	h.deploy(app, "dep-2") // a second copy runs beside it, not routed yet
+	if got, _ := h.rt.AppReadyReplicas(context.Background(), testDB, name); got != 1 {
+		t.Errorf("ready %d: a copy the route does not name serves nobody", got)
+	}
+}

@@ -175,6 +175,9 @@ func describeDeploy(ctx context.Context, c *call, path string, app appView, depl
 		}
 		describeFailureReport(state.Spec.Report, out)
 	case state.Status == apphost.DeployStatusSucceeded:
+		if report := state.Spec.Report; report != nil && report.Switch != nil {
+			out["switch"] = report.Switch
+		}
 		addCertificate(ctx, c, path, app, deploy, out)
 		describeSucceeded(ctx, c.settings, app, out)
 	default:

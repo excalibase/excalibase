@@ -133,6 +133,8 @@ type KubeClient interface {
 	ApplyAppWorkload(ctx context.Context, namespace string, workload *AppWorkload) error
 	WaitForAppRollout(ctx context.Context, namespace, name, deployID string, timeout time.Duration) error
 	AppAvailableReplicas(ctx context.Context, namespace, name string) (int32, error)
+	// AppReadyReplicas counts the copies traffic can reach now, without the settling time AppAvailableReplicas waits out.
+	AppReadyReplicas(ctx context.Context, namespace, name string) (int32, error)
 	// RunPreDeploy runs the deploy's pre-deploy command to its end or to timeout, in a one-off container.
 	RunPreDeploy(ctx context.Context, namespace string, workload *AppWorkload, timeout time.Duration) (PreDeployResult, error)
 	// DeployLogTail is the end of the log of the copies a deploy started.

@@ -530,6 +530,7 @@ func (s *AppDeployService) commitWorkload(ctx context.Context, app, target *apph
 	}
 	s.beginGapMeter(ctx, render.DeployID, namespace, k8s.AppObjectName(target.Name), target)
 	if err := s.runtime.ApplyAppWorkload(ctx, namespace, workload); err != nil {
+		s.takeGapMeter(render.DeployID)
 		return fmt.Errorf("apply app workload: %w", err)
 	}
 	if err := s.confirmPullAuth(ctx, app.ProjectID, namespace, render.PullAuth); err != nil {
@@ -786,6 +787,7 @@ func (s *AppDeployService) namespaceFor(projectID string) (string, error) {
 // fail leaves the app ACTIVE while anything, such as the previous version, is
 // still serving; only a failure that left nothing serving fails the app.
 func (s *AppDeployService) fail(ctx context.Context, deploy *apphost.Deploy, err error, namespace, name string) {
+	s.takeGapMeter(deploy.ID)
 	s.finish(deploy, apphost.DeployStatusFailed, err.Error(), s.statusAfterFailure(ctx, namespace, name))
 }
 

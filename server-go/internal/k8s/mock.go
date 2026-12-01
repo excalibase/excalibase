@@ -1006,6 +1006,11 @@ func (m *MockClient) RollBackAppWorkload(ctx context.Context, namespace, failedD
 	return nil
 }
 
+// AppReadyReplicas answers what AppAvailableReplicas does: a mock has no settling time.
+func (m *MockClient) AppReadyReplicas(ctx context.Context, namespace, name string) (int32, error) {
+	return m.AppAvailableReplicas(ctx, namespace, name)
+}
+
 // SetAppAvailable changes what AppAvailableReplicas answers, safely while a deploy is being watched.
 func (m *MockClient) SetAppAvailable(key string, available int32) {
 	m.mu.Lock()

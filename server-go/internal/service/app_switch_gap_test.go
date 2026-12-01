@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -15,8 +16,8 @@ func TestGapMeter_CountsTheTimeNothingServed(t *testing.T) {
 	meter.observe(start.Add(100*time.Millisecond), 0)
 	meter.observe(start.Add(2*time.Second), 0)
 	meter.observe(start.Add(3*time.Second), 1)
-	if got := meter.gap(); got != 3*time.Second {
-		t.Errorf("gap %s: it runs from the switch to the first serving copy", got)
+	if got := meter.gap(); got != 2900*time.Millisecond {
+		t.Errorf("gap %s: it runs from the first sample with nothing ready to the first ready copy", got)
 	}
 }
 
@@ -91,5 +92,22 @@ func TestDiskDeploy_FirstDeployReportsNoGap(t *testing.T) {
 	report := runDiskDeploy(t, sampleDiskApp(), 0, 20*time.Millisecond)
 	if report != nil && report.Switch != nil {
 		t.Errorf("nothing served before, so there was no gap: %+v", report.Switch)
+	}
+}
+
+func TestDiskDeploy_AFailedApplyDoesNotLeaveAMeterBehind(t *testing.T) {
+	app := sampleDiskApp()
+	svc, deploys, kube := newDiskDeployService(t, app, 20)
+	kube.ApplyAppWorkloadFunc = func(context.Context, string, *k8s.AppWorkload) error { return errors.New("api server down") }
+	kube.AppAvailable[testDeployNamespace+"/"+k8s.AppObjectName(app.Name)] = 1
+	returned, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForDeployStatus(t, deploys, returned.ID, apphost.DeployStatusFailed)
+	svc.gapMu.Lock()
+	defer svc.gapMu.Unlock()
+	if len(svc.gapMeters) != 0 {
+		t.Errorf("a deploy that never applied keeps no meter: %d left", len(svc.gapMeters))
 	}
 }
