@@ -100,8 +100,8 @@ func TestInvokeOfAnUnknownProjectNeverReadsTheInstanceStore(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/functions/v1/proj_unknown%d/fn1", i), nil)
 		w := httptest.NewRecorder()
 		r.ServeHTTP(w, req)
-		if w.Code != http.StatusNotFound {
-			t.Fatalf("unknown project %d: got %d, want 404", i, w.Code)
+		if w.Code != http.StatusUnauthorized {
+			t.Fatalf("unknown project %d: got %d, want 401 from the JWT gate", i, w.Code)
 		}
 	}
 	if instances.reads != 0 {
