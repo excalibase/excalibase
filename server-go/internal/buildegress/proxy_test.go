@@ -3,6 +3,7 @@ package buildegress
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -234,14 +235,15 @@ func rawProxyStatus(t *testing.T, proxy *httptest.Server, req *http.Request) int
 }
 
 func TestProxyNamesAnUnreachableDestination(t *testing.T) {
-	closed, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	address := closed.Addr().String()
-	closed.Close()
+	// A closed port is only closed until another test in the process binds it, so the dial fails by construction.
+	refused := &net.OpError{Op: "dial", Net: "tcp4", Err: errors.New("connection refused")}
 	resolver := fakeResolver{"down.example": addrs("93.184.216.34")}
-	proxy, _, logs := startProxy(t, address, resolver)
+	logs := &logLines{}
+	proxy := httptest.NewServer(&Proxy{
+		Policy: newTestPolicy(t, nil, nil), Resolver: resolver, Log: logs,
+		Dial: func(context.Context, string, string) (net.Conn, error) { return nil, refused },
+	})
+	t.Cleanup(proxy.Close)
 	conn := connect(t, proxy, "down.example:443")
 	status, _ := bufio.NewReader(conn).ReadString('\n')
 	conn.Close()
