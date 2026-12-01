@@ -97,6 +97,8 @@ func writeRetryError(w http.ResponseWriter, projectID string, err error) {
 	}
 	switch {
 	case writeIfPoolBusy(w, err):
+	case errors.Is(err, service.ErrProjectNotFound), errors.Is(err, storage.ErrProjectNotFound):
+		httpError(w, service.ErrProjectNotFound.Error(), http.StatusNotFound)
 	case errors.Is(err, service.ErrRetryUnavailable):
 		httpError(w, service.ErrRetryUnavailable.Error(), http.StatusServiceUnavailable)
 	case errors.Is(err, service.ErrDatabaseRequestInvalid):

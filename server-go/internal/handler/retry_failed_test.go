@@ -281,3 +281,14 @@ func TestRetryFailedAsyncRefusalIsAnswered(t *testing.T) {
 		t.Fatalf("got %d, builds %d, want 409 and none started", w.Code, len(f.builds))
 	}
 }
+
+// A project deleted between the access check and the retry is gone, not broken.
+func TestRetryFailedAnswers404ForAProjectThatVanished(t *testing.T) {
+	for _, gone := range []error{service.ErrProjectNotFound, storage.ErrProjectNotFound} {
+		w := httptest.NewRecorder()
+		writeRetryError(w, "proj-1", gone)
+		if w.Code != http.StatusNotFound {
+			t.Fatalf("%v: got %d, want 404", gone, w.Code)
+		}
+	}
+}

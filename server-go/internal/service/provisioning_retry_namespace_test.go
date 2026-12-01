@@ -1,7 +1,9 @@
 package service
 
 import (
+	"context"
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"testing"
 	"time"
 
@@ -166,4 +168,52 @@ func slicesContainsFailedCleanup(results []provisioner.CleanupResult, name strin
 		}
 	}
 	return false
+}
+
+// snapshotsRowOnCreate reads the row the moment the namespace exists, which
+// is what a process that died right there would leave behind.
+type snapshotsRowOnCreate struct {
+	*k8s.MockClient
+	f        *retryFixture
+	t        *testing.T
+	snapshot *domain.DatabaseInstance
+}
+
+func (c *snapshotsRowOnCreate) CreateProjectNamespace(ctx context.Context, name, orgID string) error {
+	if err := c.MockClient.CreateProjectNamespace(ctx, name, orgID); err != nil {
+		return err
+	}
+	c.snapshot = c.f.row(c.t)
+	return nil
+}
+
+func TestACreatedNamespaceIsRecordedForTheSweepBeforeAnythingElseRuns(t *testing.T) {
+	f := newRetryFixture(t)
+	spy := &snapshotsRowOnCreate{MockClient: f.mock, f: f, t: t}
+	f.svc.k8sClient = spy
+
+	if _, err := f.retry(); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if spy.snapshot == nil {
+		t.Fatal("the namespace was never created")
+	}
+	if f.svc.leftoverOf(spy.snapshot) != leftoverNamespace || rollbackProven(spy.snapshot) {
+		t.Fatalf("a restart now would leak the namespace: log %s", spy.snapshot.RollbackLog)
+	}
+}
+
+func TestAMissingProjectOrNonK8sRowIsNotRetried(t *testing.T) {
+	f := newRetryFixture(t)
+	f.change(t, func(row *domain.DatabaseInstance) { row.DeploymentMode = "" })
+	if _, err := f.retry(); !errors.Is(err, ErrRetryNeedsKubernetes) {
+		t.Fatalf("empty deployment mode: got %v", err)
+	}
+	f.change(t, func(row *domain.DatabaseInstance) {
+		row.DeploymentMode = domain.ModeK8s
+		row.RestoredFromProjectID = "src"
+	})
+	if _, err := f.retry(); !errors.Is(err, ErrRetryNotRecoverable) {
+		t.Fatalf("restored row: got %v", err)
+	}
 }

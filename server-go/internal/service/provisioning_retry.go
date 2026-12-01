@@ -186,10 +186,10 @@ func (s *ProvisioningService) vetFailedProject(inst *domain.DatabaseInstance) er
 	if inst.CurrentStage != domain.StageFailed {
 		return fmt.Errorf("project %s is not failed: %w", inst.ProjectID, ErrProjectNotFailed)
 	}
-	if (inst.DeploymentMode != "" && inst.DeploymentMode != domain.ModeK8s) || s.k8sClient == nil {
+	if inst.DeploymentMode != domain.ModeK8s || s.k8sClient == nil {
 		return ErrRetryNeedsKubernetes
 	}
-	if inst.NoDatabase || isProtected(inst) || isFailedRestore(inst) || !ownsItsNamespace(inst) || !rollbackProven(inst) {
+	if inst.NoDatabase || inst.RestoredFromProjectID != "" || isProtected(inst) || isFailedRestore(inst) || !ownsItsNamespace(inst) || !rollbackProven(inst) {
 		return ErrRetryNotRecoverable
 	}
 	return nil
@@ -287,16 +287,16 @@ func retryLimit(attempts []time.Time, now time.Time) error {
 // left, records the attempt and starts the database add.
 func (s *ProvisioningService) rebuildProject(ctx context.Context, run *retryRun, req domain.ProvisioningRequest) (*admittedProject, error) {
 	inst := run.inst
-	ours, err := s.makeRetryNamespace(ctx, inst)
-	run.namespaceOurs = ours
-	if err != nil {
-		return nil, err
-	}
 	tier, err := s.orgTier(ctx, inst.OrgID)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.clearRetryBackups(ctx, inst); err != nil {
+		return nil, err
+	}
+	ours, err := s.makeRetryNamespace(ctx, inst)
+	run.namespaceOurs = ours
+	if err != nil {
 		return nil, err
 	}
 	if err := s.retryAttempts.RecordRetryAttempt(ctx, inst.ProjectID, s.retryNow()); err != nil {
@@ -326,8 +326,13 @@ func (s *ProvisioningService) makeRetryNamespace(ctx context.Context, inst *doma
 	if exists {
 		return false, ErrRetryCleanupPending
 	}
+	// Written before the create: a restart after it must leave a cleanup the sweep finishes.
+	if err := s.recordNamespaceCleanup(inst, false, "retry in progress"); err != nil {
+		return false, err
+	}
 	if err := s.k8sClient.CreateProjectNamespace(ctx, inst.Namespace, inst.OrgID); err != nil {
 		if apierrors.IsAlreadyExists(err) {
+			s.markNamespaceCleanup(inst, true, "")
 			return false, ErrRetryCleanupPending
 		}
 		// It may have been made and not finished: that is ours to remove.
@@ -369,12 +374,20 @@ func (s *ProvisioningService) revertRetry(ctx context.Context, run *retryRun) {
 	defer cancel()
 	if err := s.k8sClient.DeleteNamespace(cleanupCtx, run.inst.Namespace); err != nil {
 		log.Printf("ERROR: remove the namespace of failed project %s after a retry that did not start: %v", run.inst.ProjectID, err)
-		s.recordUnremovedNamespace(run.inst, err)
+		s.markNamespaceCleanup(run.inst, false, err.Error())
+		return
+	}
+	s.markNamespaceCleanup(run.inst, true, "")
+}
+
+func (s *ProvisioningService) markNamespaceCleanup(inst *domain.DatabaseInstance, ok bool, cause string) {
+	if err := s.recordNamespaceCleanup(inst, ok, cause); err != nil {
+		log.Printf("ERROR: record the namespace cleanup of %s: %v", inst.ProjectID, err)
 	}
 }
 
-func (s *ProvisioningService) recordUnremovedNamespace(inst *domain.DatabaseInstance, cause error) {
-	entry := provisioner.CleanupResult{Name: deleteNamespaceCleanup(inst.Namespace), OK: false, Error: cause.Error(), ForFailure: inst.FailureReason}
+func (s *ProvisioningService) recordNamespaceCleanup(inst *domain.DatabaseInstance, ok bool, cause string) error {
+	entry := provisioner.CleanupResult{Name: deleteNamespaceCleanup(inst.Namespace), OK: ok, Error: cause, ForFailure: inst.FailureReason}
 	results := parseRollbackLog(inst.RollbackLog)
 	replaced := false
 	for i := range results {
@@ -387,12 +400,9 @@ func (s *ProvisioningService) recordUnremovedNamespace(inst *domain.DatabaseInst
 	}
 	encoded, err := provisioner.EncodeCleanupResults(results)
 	if err != nil {
-		log.Printf("ERROR: record the unremoved namespace of %s: %v", inst.ProjectID, err)
-		return
+		return fmt.Errorf("encode the cleanup log: %w", err)
 	}
-	if err := s.store.RecordRollbackRetry(inst.ProjectID, encoded, inst.FailureReason, string(domain.StageFailed)); err != nil {
-		log.Printf("ERROR: record the unremoved namespace of %s: %v", inst.ProjectID, err)
-	}
+	return s.store.RecordRollbackRetry(inst.ProjectID, encoded, inst.FailureReason, string(domain.StageFailed))
 }
 
 // auditRetryEnd records how a build ended: the project has its database, or
