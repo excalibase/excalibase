@@ -21,6 +21,9 @@ func startContainerParity(sqlStore storage.PlatformStore, alerts *service.Alerti
 		return nil
 	}
 	job := service.NewContainerParityJob(checker, alerts, service.NewLeadership(leaderLock(sqlStore, containerParityLockID)))
+	if sweeper, ok := sqlStore.(service.ContainerSweeper); ok {
+		job.SetSweeper(sweeper)
+	}
 	if notifier != nil {
 		job.SetNotifier(notifier)
 	}

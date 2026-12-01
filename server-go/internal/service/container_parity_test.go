@@ -184,3 +184,53 @@ func TestParityStopWaitsForARunningCheck(t *testing.T) {
 		t.Fatal("stop did not return after the check ended")
 	}
 }
+
+type fakeSweeper struct {
+	mu      sync.Mutex
+	sweeps  int
+	removed int
+	err     error
+}
+
+func (f *fakeSweeper) SweepDeletedContainers(context.Context) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sweeps++
+	return f.removed, f.err
+}
+
+func (f *fakeSweeper) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.sweeps
+}
+
+func TestParityJobSweepsDeletedContainersWhenItLeads(t *testing.T) {
+	checker, sweeper := &fakeParity{}, &fakeSweeper{}
+	job := NewContainerParityJob(checker, NewAlertingService(t.TempDir()), nil)
+	job.SetSweeper(sweeper)
+	job.RunOnce(context.Background())
+	if sweeper.count() != 1 || checker.count() != 1 {
+		t.Fatalf("a leading run sweeps and checks once: sweeps %d, checks %d", sweeper.count(), checker.count())
+	}
+}
+
+func TestParityJobDoesNotSweepWhenNotLeading(t *testing.T) {
+	sweeper := &fakeSweeper{}
+	job := NewContainerParityJob(&fakeParity{}, NewAlertingService(t.TempDir()), staticLeader(false))
+	job.SetSweeper(sweeper)
+	job.RunOnce(context.Background())
+	if sweeper.count() != 0 {
+		t.Fatal("only the leader sweeps")
+	}
+}
+
+func TestParityJobStillChecksWhenTheSweepFails(t *testing.T) {
+	checker := &fakeParity{}
+	job := NewContainerParityJob(checker, NewAlertingService(t.TempDir()), nil)
+	job.SetSweeper(&fakeSweeper{err: errors.New("db down")})
+	job.RunOnce(context.Background())
+	if checker.count() != 1 {
+		t.Fatal("a failed sweep must not hide the parity check")
+	}
+}
