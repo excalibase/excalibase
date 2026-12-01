@@ -133,6 +133,12 @@ func TestInstances_DeleteRemovesProjectOwnedRows(t *testing.T) {
 	if err := store.Delete(inst.ProjectID); err != nil {
 		t.Fatalf("Delete: %v", err)
 	}
+	if left := syncInt(t, store, `SELECT count(*) FROM project_members WHERE project_id = $1`, inst.ProjectID); left != 0 {
+		t.Errorf("project_members still holds %d row(s) for the deleted project", left)
+	}
+	if others := syncInt(t, store, `SELECT count(*) FROM project_members WHERE project_id = 'proj-other01'`); others != 1 {
+		t.Errorf("project_members: other project's row count = %d, want 1", others)
+	}
 	for _, owned := range projectOwnedTables {
 		table := owned.name
 		var left int

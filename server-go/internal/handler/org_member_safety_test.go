@@ -14,7 +14,7 @@ import (
 // orgWithBob creates alice's org with bob as a developer member.
 func orgWithBob(t *testing.T) (chi.Router, domain.Org, *inMemoryInstanceStore) {
 	t.Helper()
-	r, _, instances := setupOrgRouterWithInstances(t, true)
+	r, store, instances := setupOrgRouterWithInstances(t, true)
 	w := orgRequest(r, "POST", testOrgsPath, `{"name":"Safe","slug":"safe-org"}`, testAliceID)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create org: %d %s", w.Code, w.Body.String())
@@ -23,6 +23,7 @@ func orgWithBob(t *testing.T) (chi.Router, domain.Org, *inMemoryInstanceStore) {
 	_ = json.NewDecoder(w.Body).Decode(&org)
 	joinOrg(t, r, org.ID, testBobID, "developer", testAliceID)
 	instances.Create(&domain.DatabaseInstance{ProjectID: "my-proj", OrgID: org.ID})
+	seedStoredProject(t, store, "my-proj", org.ID)
 	return r, org, instances
 }
 
@@ -37,11 +38,12 @@ func TestAddProjectMember_UnknownUserIs404(t *testing.T) {
 }
 
 func TestAddProjectMember_NonOrgMemberIs404(t *testing.T) {
-	r, _, instances := setupOrgRouterWithInstances(t, true)
+	r, store, instances := setupOrgRouterWithInstances(t, true)
 	w := orgRequest(r, "POST", testOrgsPath, `{"name":"Solo","slug":"solo-org"}`, testAliceID)
 	var org domain.Org
 	_ = json.NewDecoder(w.Body).Decode(&org)
 	instances.Create(&domain.DatabaseInstance{ProjectID: "my-proj", OrgID: org.ID})
+	seedStoredProject(t, store, "my-proj", org.ID)
 
 	w = orgRequest(r, "POST", testOrgsSlash+org.ID+testMyProjMembers, `{"userId":"`+testBobID+`","role":"viewer"}`, testAliceID)
 	if w.Code != http.StatusNotFound {
