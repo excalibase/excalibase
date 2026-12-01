@@ -36,6 +36,9 @@ test('Extensions: an h1, and the search box wraps below the title and fits', asy
   const search = await page.getByTestId('ext-search').boundingBox();
   // The title block and the 256 px search box do not fit one row at this width, so the row wraps.
   expect(search!.y).toBeGreaterThanOrEqual(heading!.y + heading!.height);
+  // Wrapped, the title block keeps the row's width; unwrapped it would be squeezed beside the box.
+  const description = await page.getByText('Postgres extensions installed in this database').boundingBox();
+  expect(description!.width).toBeGreaterThan(250);
   expect(search!.x).toBeGreaterThanOrEqual(0);
   expect(search!.x + search!.width).toBeLessThanOrEqual(PHONE);
 });
