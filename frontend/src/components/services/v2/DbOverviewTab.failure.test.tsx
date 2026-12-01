@@ -42,3 +42,38 @@ describe('database overview, failed provisioning', () => {
     expect(view.container.innerHTML).not.toContain('tell us');
   });
 });
+
+describe('database overview, failed provisioning: asking for help', () => {
+  beforeEach(resetPlane);
+
+  test('a failed database offers a contact support link to the configured address', async () => {
+    plane.supportEmail = 'help@example.test';
+    const project = database({ currentStage: 'FAILED', failureKind: 'timeout' });
+    plane.routes['/provision/p1'] = project;
+    renderTab(<DbOverviewTab project={project} />);
+    expect(await screen.findByRole('link', { name: /contact support/i })).toHaveAttribute('href', 'mailto:help@example.test');
+  });
+
+  test('a healthy database has no support link', async () => {
+    plane.supportEmail = 'help@example.test';
+    const project = database();
+    plane.routes['/provision/p1'] = project;
+    renderTab(<DbOverviewTab project={project} />);
+    expect(await screen.findByText('Live state')).toBeInTheDocument();
+    await settle();
+    expect(screen.queryByRole('link', { name: /contact support/i })).toBeNull();
+  });
+});
+
+describe('database overview, failed provisioning: no support address', () => {
+  beforeEach(resetPlane);
+
+  test('says nothing about help when the install names no address', async () => {
+    const project = database({ currentStage: 'FAILED', failureKind: 'timeout' });
+    plane.routes['/provision/p1'] = project;
+    const view = renderTab(<DbOverviewTab project={project} />);
+    expect(await screen.findByText(/took too long to start/i)).toBeInTheDocument();
+    await settle();
+    expect(view.container.textContent).not.toContain('Need help');
+  });
+});

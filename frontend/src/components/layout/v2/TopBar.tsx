@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { ChevronDown, CircleHelp, LogOut, Moon, Search, Sun, KeyRound, UserRound } from 'lucide-react';
+import { ChevronDown, CircleHelp, LifeBuoy, LogOut, Moon, Search, Sun, KeyRound, UserRound } from 'lucide-react';
 import { DOCS_URL } from './navV2';
 import { useAuthStore } from '../../../stores/auth-store';
 import { useDarkMode } from '../../../hooks/useDarkMode';
+import { useSupportEmail } from '../../../hooks/useDeploymentMode';
 
 const ICON_BUTTON = 'p-2 rounded-lg text-text-secondary hover:text-text-primary hover:bg-surface-hover min-w-10 min-h-10 inline-flex items-center justify-center';
 
@@ -51,6 +52,7 @@ function AccountMenu() {
   const { open, setOpen, ref } = usePopup();
   const { user, logout } = useAuthStore();
   const { dark, toggle } = useDarkMode();
+  const supportEmail = useSupportEmail();
   const item = 'flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-text-secondary hover:bg-surface-hover hover:text-text-primary';
   return (
     <div ref={ref} className="relative">
@@ -63,6 +65,7 @@ function AccountMenu() {
           {user?.email && <p className="px-3 py-2 text-xs text-text-tertiary truncate">{user.email}</p>}
           <Link role="menuitem" to="/account" onClick={() => setOpen(false)} className={item}><UserRound className="w-4 h-4" /> Account</Link>
           <Link role="menuitem" to="/account/tokens" onClick={() => setOpen(false)} className={item}><KeyRound className="w-4 h-4" /> Access keys</Link>
+          {supportEmail && <a role="menuitem" href={`mailto:${supportEmail}`} className={item}><LifeBuoy className="w-4 h-4" /> Contact support</a>}
           <button role="menuitem" type="button" onClick={toggle} className={item}>
             {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />} {dark ? 'Light theme' : 'Dark theme'}
           </button>
