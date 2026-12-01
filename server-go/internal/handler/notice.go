@@ -17,6 +17,8 @@ import (
 const (
 	maxNoticeBody       = 4096
 	noticeReadCacheSecs = "private, max-age=15"
+	noticeCacheHeader   = "Cache-Control"
+	noticeCreate        = "create"
 )
 
 // NoticeService is the banner's rules; the handler only carries them over HTTP.
@@ -68,14 +70,14 @@ func (h *NoticeHandler) Create(w http.ResponseWriter, r *http.Request) {
 	decoder.DisallowUnknownFields()
 	var body noticeBody
 	if err := decoder.Decode(&body); err != nil || decoder.Decode(&struct{}{}) != io.EOF {
-		httpError(w, "invalid request body", http.StatusBadRequest)
+		httpError(w, errInvalidRequestBody, http.StatusBadRequest)
 		return
 	}
 	made, err := h.svc.Create(r.Context(), noticeActor(r), banner.Input{
 		Text: body.Text, Level: body.Level, Link: body.Link, StartsAt: body.StartsAt, EndsAt: body.EndsAt,
 	})
 	if err != nil {
-		noticeFailure(w, "create", err)
+		noticeFailure(w, noticeCreate, err)
 		return
 	}
 	writeJSONStatus(w, http.StatusCreated, made)
@@ -96,7 +98,7 @@ func (h *NoticeHandler) Active(w http.ResponseWriter, r *http.Request) {
 		noticeFailure(w, "read", err)
 		return
 	}
-	w.Header().Set("Cache-Control", noticeReadCacheSecs)
+	w.Header().Set(noticeCacheHeader, noticeReadCacheSecs)
 	if active == nil {
 		writeJSON(w, map[string]any{"notice": nil})
 		return

@@ -44,16 +44,7 @@ func TestStudioNoticesFollowTheirWindow(t *testing.T) {
 	if got, _ := store.Active(ctx, now.Add(2*time.Hour)); got != nil {
 		t.Fatal("a notice is not active past its end")
 	}
-	ended, err := store.End(ctx, "n-two", now.Add(time.Minute))
-	if err != nil || !ended {
-		t.Fatalf("end = %v %v", ended, err)
-	}
-	if again, _ := store.End(ctx, "n-two", now.Add(2*time.Minute)); again {
-		t.Fatal("ending an ended notice finds nothing")
-	}
-	if got, _ := store.Active(ctx, now.Add(2*time.Minute)); got != nil {
-		t.Fatalf("ended notice still active: %+v", got)
-	}
+	assertEndedNoticeIsGone(t, store, now)
 	list, err := store.Recent(ctx, 10)
 	if err != nil || len(list) != 3 {
 		t.Fatalf("recent = %d %v", len(list), err)
@@ -80,5 +71,19 @@ func TestStudioNoticesRefuseWhatTheTableForbids(t *testing.T) {
 	}
 	if got, _ := store.Active(ctx, now.Add(time.Second)); got == nil || got.Link != "" {
 		t.Fatalf("no link stays empty: %+v", got)
+	}
+}
+
+func assertEndedNoticeIsGone(t *testing.T, store *Notices, now time.Time) {
+	t.Helper()
+	ctx := context.Background()
+	if ended, err := store.End(ctx, "n-two", now.Add(time.Minute)); err != nil || !ended {
+		t.Fatalf("end = %v %v", ended, err)
+	}
+	if again, _ := store.End(ctx, "n-two", now.Add(2*time.Minute)); again {
+		t.Fatal("ending an ended notice finds nothing")
+	}
+	if got, _ := store.Active(ctx, now.Add(2*time.Minute)); got != nil {
+		t.Fatalf("ended notice still active: %+v", got)
 	}
 }

@@ -36,6 +36,8 @@ const (
 	CacheTTL = 15 * time.Second
 	// RecentLimit is how many notices the admin's list shows.
 	RecentLimit = 20
+	// readTimeout bounds the one query every waiting reader shares.
+	readTimeout = 3 * time.Second
 
 	auditCreate   = "notice.create"
 	auditEnd      = "notice.end"
@@ -127,6 +129,9 @@ func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
 }
 
+// hiddenRune is a control, zero-width or direction-changing character: nothing an admin types on purpose.
+func hiddenRune(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }
+
 func validateText(text string) (string, error) {
 	text = strings.TrimSpace(text)
 	switch {
@@ -134,7 +139,7 @@ func validateText(text string) (string, error) {
 		return "", invalid("text is required")
 	case utf8.RuneCountInString(text) > MaxTextLength:
 		return "", invalid("text is at most %d characters", MaxTextLength)
-	case strings.ContainsFunc(text, unicode.IsControl):
+	case strings.ContainsFunc(text, hiddenRune):
 		return "", invalid("text is one line of plain text")
 	}
 	return text, nil
@@ -149,10 +154,8 @@ func validateLink(link string) (string, error) {
 		return "", invalid("link is at most %d characters", MaxLinkLength)
 	}
 	parsed, err := url.Parse(link)
-	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil {
-		return "", invalid("link must be an https address")
-	}
-	if strings.ContainsFunc(link, unicode.IsControl) {
+	if err != nil || !strings.HasPrefix(link, "https://") || parsed.Hostname() == "" || parsed.User != nil ||
+		strings.ContainsFunc(link, hiddenRune) || strings.ContainsFunc(parsed.Hostname(), func(r rune) bool { return r > unicode.MaxASCII }) {
 		return "", invalid("link must be an https address")
 	}
 	return link, nil
@@ -210,7 +213,7 @@ func (s *Service) Create(ctx context.Context, actor Actor, in Input) (Notice, er
 	s.forget()
 	details := fmt.Sprintf("level=%s ends=%s text=%s", made.Level, made.EndsAt.Format(time.RFC3339), made.Text)
 	if err := s.record(ctx, actor, auditCreate, made.ID, details); err != nil {
-		return made, err
+		return made, fmt.Errorf("the notice is live but its audit entry failed: %w", err)
 	}
 	return made, nil
 }
@@ -266,6 +269,8 @@ func (s *Service) Active(ctx context.Context) (*Notice, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
+	ctx, cancel := context.WithTimeout(ctx, readTimeout)
+	defer cancel()
 	if s.warm && now.Sub(s.fetched) < CacheTTL && (s.cached == nil || s.cached.activeAt(now)) {
 		return s.cached, nil
 	}

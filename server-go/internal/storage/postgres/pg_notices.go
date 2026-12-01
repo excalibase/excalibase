@@ -10,6 +10,9 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/banner"
 )
 
+// noticeLockSpace serialises publishes (EXC-950).
+const noticeLockSpace = 950
+
 var _ banner.Store = (*Notices)(nil)
 
 // Notices keeps the Studio notice banner's rows (EXC-950) in the platform database.
@@ -33,7 +36,7 @@ func (s *Notices) Publish(ctx context.Context, n banner.Notice, now time.Time) (
 		return banner.Notice{}, fmt.Errorf("begin publish notice: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1::int, 950)`, 950); err != nil {
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1::int, 950)`, noticeLockSpace); err != nil {
 		return banner.Notice{}, fmt.Errorf("lock notices: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx,
