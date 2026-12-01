@@ -7,7 +7,7 @@ import { StatusBadge } from '../components/shared/StatusBadge';
 import { Button } from '../components/Button';
 import { RestoreForm } from '../components/backups/RestoreForm';
 import { CopyDatabaseForm } from '../components/backups/CopyDatabaseForm';
-import { useFeatureEnabled } from '../hooks/useDeploymentMode';
+import { useFeatureEnabled, useStudioV2 } from '../hooks/useDeploymentMode';
 import { Archive, Copy, RefreshCw, RotateCcw, type LucideIcon } from 'lucide-react';
 import { serverErrorMessage } from '../utils/serverError';
 import { formatBytes } from '../utils/formatBytes';
@@ -16,6 +16,46 @@ import { formatInstant } from '../utils/instant';
 import { PageHeader } from '../components/ui/v2/PageParts';
 
 type Tab = 'backups' | 'restore' | 'copy';
+
+function PausedNote({ newestCompleted, isPauseBackup }: { readonly newestCompleted: { id: string } | undefined; readonly isPauseBackup: boolean }) {
+  let latest = '';
+  if (newestCompleted) latest = isPauseBackup ? `; the pause took a final backup ${newestCompleted.id}` : `; the latest completed backup is ${newestCompleted.id}`;
+  return (
+    <div data-testid="paused-backups" className="px-4 py-3 rounded-lg text-sm border border-border-primary bg-surface-card text-text-secondary">
+      Paused: nightly backups stop while paused{latest}
+    </div>
+  );
+}
+
+// With studio_v2 the table scrolls sideways inside the card on a phone, so no column is cut off.
+function BackupHistory({ backups, scrolls }: { readonly backups: ReturnType<typeof backupView>['backups']; readonly scrolls: boolean }) {
+  return (
+    <div className={scrolls ? 'overflow-x-auto' : undefined} data-testid="backup-history">
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="text-text-tertiary border-b border-border-primary">
+            <th className="text-left py-2 font-medium">Backup ID</th>
+            <th className="text-left py-2 font-medium">Timestamp</th>
+            <th className="text-left py-2 font-medium">Type</th>
+            <th className="text-left py-2 font-medium">Size</th>
+            <th className="text-left py-2 font-medium">Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {backups.map((b) => (
+            <tr key={b.id} className="border-b border-border-primary last:border-0 hover:bg-surface-hover transition-colors">
+              <td className="py-3 font-mono text-xs text-text-primary">{b.id}</td>
+              <td className="py-3 text-text-secondary">{formatInstant(b.timestamp)}</td>
+              <td className="py-3 text-text-tertiary">{b.type ?? 'MANUAL'}</td>
+              <td className="py-3 text-text-secondary">{formatBytes(b.sizeBytes ?? 0)}</td>
+              <td className="py-3"><StatusBadge status={b.status} /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
 export function BackupsPage() {
   const projectId = useRouteProjectId();
@@ -30,7 +70,7 @@ export function BackupsPage() {
   const triggerBackup = useTriggerBackup();
   // Copying into a new project ships dark (EXC-667).
   const { enabled: copyOn } = useFeatureEnabled('dbcopy');
-  const { enabled: v2 } = useFeatureEnabled('studio_v2');
+  const { enabled: v2 } = useStudioV2();
   const tabs: { key: Tab; label: string; icon: LucideIcon }[] = [
     { key: 'backups', label: 'Backup History', icon: Archive },
     { key: 'restore', label: mysql ? 'Restore' : 'Restore / PITR', icon: RotateCcw },
@@ -54,16 +94,7 @@ export function BackupsPage() {
         </div>
       )}
 
-      {paused && (
-        <div data-testid="paused-backups" className="px-4 py-3 rounded-lg text-sm border border-border-primary bg-surface-card text-text-secondary">
-          Paused: nightly backups stop while paused
-          {newestCompleted
-            ? isPauseBackup
-              ? `; the pause took a final backup ${newestCompleted.id}`
-              : `; the latest completed backup is ${newestCompleted.id}`
-            : ''}
-        </div>
-      )}
+      {paused && <PausedNote newestCompleted={newestCompleted} isPauseBackup={isPauseBackup} />}
 
       {backupData && (
         <div className={v2 ? 'grid grid-cols-1 gap-4 sm:grid-cols-3' : 'grid grid-cols-3 gap-4'}>
@@ -124,28 +155,7 @@ export function BackupsPage() {
             </div>
           )}
           {active === 'backups' && !isLoading && backups.length > 0 && (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-text-tertiary border-b border-border-primary">
-                  <th className="text-left py-2 font-medium">Backup ID</th>
-                  <th className="text-left py-2 font-medium">Timestamp</th>
-                  <th className="text-left py-2 font-medium">Type</th>
-                  <th className="text-left py-2 font-medium">Size</th>
-                  <th className="text-left py-2 font-medium">Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {backups.map((b) => (
-                  <tr key={b.id} className="border-b border-border-primary last:border-0 hover:bg-surface-hover transition-colors">
-                    <td className="py-3 font-mono text-xs text-text-primary">{b.id}</td>
-                    <td className="py-3 text-text-secondary">{formatInstant(b.timestamp)}</td>
-                    <td className="py-3 text-text-tertiary">{b.type ?? 'MANUAL'}</td>
-                    <td className="py-3 text-text-secondary">{formatBytes(b.sizeBytes ?? 0)}</td>
-                    <td className="py-3"><StatusBadge status={b.status} /></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <BackupHistory backups={backups} scrolls={v2} />
           )}
 
           {active === 'restore' && (

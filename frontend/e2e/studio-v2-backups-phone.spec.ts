@@ -12,7 +12,7 @@ test('Backups has an h1, stacks its status cards and keeps Trigger Backup reacha
   await mockProject(page, PROJECT);
   await page.route('**/api/config', (route) => route.fulfill({ json: { deploymentMode: 'cloud', features: { studio_v2: true } } }));
   await page.route(`**/api/provision/${PROJECT}/backup/list*`, (route) =>
-    route.fulfill({ json: { backups: [], backupEnabled: true, schedule: '0 2 * * *', retentionDays: 7 } }));
+    route.fulfill({ json: { backups: [{ id: 'backup-001', projectId: PROJECT, timestamp: '2026-05-04T10:00:00Z', type: 'MANUAL', status: 'COMPLETED', sizeBytes: 125829120 }], backupEnabled: true, schedule: '0 2 * * *', retentionDays: 7 } }));
   await page.goto(`/project/${PROJECT}/operations/backups`);
 
   await expect(page.getByRole('heading', { level: 1, name: 'Backups' })).toBeVisible();
@@ -24,4 +24,11 @@ test('Backups has an h1, stacks its status cards and keeps Trigger Backup reacha
   const trigger = await page.getByRole('button', { name: /Trigger Backup/ }).boundingBox();
   expect(trigger!.x + trigger!.width).toBeLessThanOrEqual(PHONE);
   expect(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+
+  // The history table scrolls inside its card, and scrolling reveals the Status column.
+  const history = page.getByTestId('backup-history');
+  expect(await history.evaluate((el) => getComputedStyle(el).overflowX)).toBe('auto');
+  await history.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+  const status = await page.getByText('Completed', { exact: false }).first().boundingBox();
+  expect(status!.x + status!.width).toBeLessThanOrEqual(PHONE);
 });

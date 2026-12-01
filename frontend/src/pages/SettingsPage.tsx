@@ -11,7 +11,7 @@ import { ConnectionStrings } from '../components/ConnectionStrings';
 import { ConnectSnippets } from '../components/ConnectSnippets';
 import { MinorUpgradeCard } from '../components/MinorUpgradeCard';
 import { MajorUpgradeCard } from '../components/MajorUpgradeCard';
-import { useFeatures } from '../hooks/useDeploymentMode';
+import { useFeatures, useStudioV2 } from '../hooks/useDeploymentMode';
 import { ClusterSettingsCard } from '../components/ClusterSettingsCard';
 import { PublicPortCard } from '../components/PublicPortCard';
 import { ReadAddressCard } from '../components/ReadAddressCard';
@@ -24,7 +24,6 @@ import { serverErrorMessage } from '../utils/serverError';
 import { engineLabel, isMySQLProject } from '../utils/engine';
 import { describeBackupSchedule } from '../utils/backupSchedule';
 import { projectOperationMessage } from '../hooks/projectFollow';
-import { useStudioV2 } from '../hooks/useDeploymentMode';
 import { PageHeader } from '../components/ui/v2/PageParts';
 import { formatInstant } from '../utils/instant';
 

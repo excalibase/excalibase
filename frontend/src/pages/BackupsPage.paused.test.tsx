@@ -11,7 +11,7 @@ const FINAL = { id: 'backup-final-1', timestamp: '2026-11-01T01:00:00Z', type: '
 const EARLIER = { id: 'backup-old', timestamp: '2026-10-20T02:00:00Z', type: 'SCHEDULED', status: 'COMPLETED' };
 let backups = [EARLIER, FINAL, ...failedNights];
 
-vi.mock('../hooks/useDeploymentMode', () => ({ useFeatureEnabled: () => ({ enabled: false, isLoading: false }) }));
+vi.mock('../hooks/useDeploymentMode', () => ({ useFeatureEnabled: () => ({ enabled: false, isLoading: false }), useStudioV2: () => ({ enabled: false, isLoading: false }) }));
 vi.mock('../hooks/useRouteProjectId', () => ({ useRouteProjectId: () => 'p1' }));
 vi.mock('../hooks/useProvisioning', () => ({
   useInstance: () => ({ data: instance }),
