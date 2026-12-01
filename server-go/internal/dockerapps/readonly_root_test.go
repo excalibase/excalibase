@@ -313,6 +313,10 @@ func TestTmpSizeNeverRoundsToUnlimited(t *testing.T) {
 	if _, err := r.scratchMounts(containerSpec{MemoryBytes: 3}, nil); err == nil {
 		t.Error("a share of 0 bytes produced a tmpfs")
 	}
+	// A budget under the fixed 1 MiB /var/run leaves /tmp nothing.
+	if _, err := r.scratchMounts(containerSpec{MemoryBytes: 4 << 20}, nil); err == nil {
+		t.Error("a share smaller than the fixed /var/run produced a tmpfs")
+	}
 	if mounts, err := r.scratchMounts(containerSpec{MemoryBytes: 8 << 20}, nil); err != nil || strings.Contains(mounts["/tmp"], "size=0") {
 		t.Errorf("8 MiB: %v %v", mounts, err)
 	}
