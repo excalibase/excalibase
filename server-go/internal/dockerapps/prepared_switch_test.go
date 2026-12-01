@@ -201,3 +201,41 @@ func TestPreparedSwitch_DoesNotRouteToACopyThatHasNotAnswered(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPreparedSwitch_ACopyRoutedEarlyThatThenFailsIsRolledBackToTheOldOneWithOneWriter(t *testing.T) {
+	h := startedDiskHarness(t)
+	app := diskApp()
+	h.rt.opts.MinReady = 300 * time.Millisecond
+	preparedDeploy(h, "dep-2")
+	var broken atomic.Bool
+	h.engine.probeOK = func(c *fakeContainer) bool { return c.name != newCopyName("dep-2") || !broken.Load() }
+	failed := make(chan error, 1)
+	go func() {
+		failed <- h.rt.WaitForAppRollout(context.Background(), testDB, k8s.AppObjectName(app.Name), "dep-2", 600*time.Millisecond)
+	}()
+	time.Sleep(120 * time.Millisecond)
+	if !strings.Contains(h.route(), newCopyName("dep-2")) {
+		t.Fatal("setup: the copy answered, so it is routed early")
+	}
+	broken.Store(true)
+	if err := <-failed; err == nil {
+		t.Fatal("a copy that stops answering inside the settling time is not healthy")
+	}
+	broken.Store(false)
+	if err := h.rt.RollBackAppWorkload(context.Background(), testDB, "dep-2", restoreOf(t, app, "dep-1")); err != nil {
+		t.Fatalf("RollBackAppWorkload: %v", err)
+	}
+	h.waitRestored(app, "dep-1")
+	if got := idsOf(h.engine, "app-01", "dep-2"); len(got) != 0 {
+		t.Errorf("failed copies left: %v", got)
+	}
+	if got := idsOf(h.engine, "app-01", "dep-1"); len(got) != 1 {
+		t.Errorf("the previous deploy must be running again: %v", got)
+	}
+	if !strings.Contains(h.route(), newCopyName("dep-1")) || strings.Contains(h.route(), newCopyName("dep-2")) {
+		t.Errorf("the route must follow the restored copy, not the failed one: %s", h.route())
+	}
+	if h.engine.mostWriters > 1 {
+		t.Errorf("%d containers ran on the disk at once", h.engine.mostWriters)
+	}
+}

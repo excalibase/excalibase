@@ -267,3 +267,48 @@ func TestPreparedSwitch_FlagOffKeepsTheStockProbes(t *testing.T) {
 		}
 	}
 }
+
+func failedPreparedDiskDeploy(t *testing.T) (*fakeDeployStore, *k8s.MockClient, *apphost.Deploy) {
+	t.Helper()
+	app := sampleDeployApp()
+	app.ID = "app-deploy1"
+	app.Disk = &apphost.AppDisk{MountPath: "/data", Size: "1Gi"}
+	svc, deploys, kube := newDeployTestService(t, app)
+	svc.SetDiskLimits(fixedDiskLimit{maxBytes: 3 << 30})
+	svc.SetFeatureFlags(features.NewStatic(features.AppDiskPreparedSwitch))
+	seedServingDeploy(t, deploys, app, "ghcr.io/acme/storefront:1.4.1")
+	kube.AppRolloutErr[rolloutKey(app, testDeployNamespace)] = fmt.Errorf("%w: boom", k8s.ErrAppRollout)
+	kube.AppAvailable[rolloutKey(app, testDeployNamespace)] = 1
+	returned, _ := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
+	return deploys, kube, waitForDeployStatus(t, deploys, returned.ID, apphost.DeployStatusFailed)
+}
+
+func TestPreparedSwitch_AFailedDiskDeployIsStillRestored(t *testing.T) {
+	deploys, kube, failed := failedPreparedDiskDeploy(t)
+	if got := reportOf(t, deploys, failed.ID).Rollback.Outcome; got != apphost.RollbackRestored {
+		t.Errorf("outcome %q", got)
+	}
+	if len(kube.RollBacks) != 1 || kube.RollBacks[0] == nil {
+		t.Fatalf("the previous deploy must be put back once: %v", kube.RollBacks)
+	}
+}
+
+func TestPreparedSwitch_TheRestoredCopyIsProbedAsFastAsTheDeployWas(t *testing.T) {
+	_, kube, _ := failedPreparedDiskDeploy(t)
+	if kube.RollBacks[0].Deployment.Spec.Template.Spec.Containers[0].StartupProbe == nil {
+		t.Error("putting the old copy back is a switch like any other: it needs the fast probes too")
+	}
+}
+
+func TestPreparedSwitch_TheRestoreDoesNotPrepareAgain(t *testing.T) {
+	_, kube, _ := failedPreparedDiskDeploy(t)
+	prepares := 0
+	for _, call := range kube.Calls {
+		if len(call) >= len("PrepareAppSwitch:") && call[:len("PrepareAppSwitch:")] == "PrepareAppSwitch:" {
+			prepares++
+		}
+	}
+	if prepares != 1 {
+		t.Errorf("the image is already on the node: %d prepares", prepares)
+	}
+}
