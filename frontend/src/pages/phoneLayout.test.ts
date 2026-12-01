@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { tabBarLayout, tablesLayout } from './phoneLayout';
+import { tabBarLayout, tableBoxOverflow, tablesLayout } from './phoneLayout';
 
 describe('tablesLayout', () => {
   test('flag off: the list stays beside the rows and nothing wraps', () => {
@@ -37,5 +37,15 @@ describe('tabBarLayout', () => {
     expect(layout.bar).toContain('-mb-px');
     expect(layout.bar).not.toContain('border-b');
     expect(layout.tab).toBe('flex-shrink-0');
+  });
+});
+
+describe('tableBoxOverflow', () => {
+  test('flag off: the box clips as it always did', () => {
+    expect(tableBoxOverflow(false)).toBe('overflow-hidden');
+  });
+
+  test('flag on: the box scrolls sideways', () => {
+    expect(tableBoxOverflow(true)).toBe('overflow-x-auto');
   });
 });
