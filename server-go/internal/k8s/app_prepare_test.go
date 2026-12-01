@@ -198,3 +198,34 @@ func TestPrepareAppSwitch_ASpareThatNeverRunsIsSkippedNotFatal(t *testing.T) {
 }
 
 func init() { preparePollInterval = 5 * time.Millisecond }
+
+// podsMountingTheDisk counts, in the pods the client was asked to create, the ones that mount a claim.
+func podsMountingTheDisk(clientset *fake.Clientset) int {
+	count := 0
+	for _, pod := range createdPods(clientset) {
+		for _, volume := range pod.Spec.Volumes {
+			if volume.PersistentVolumeClaim != nil {
+				count++
+			}
+		}
+	}
+	return count
+}
+
+func TestPrepareAppSwitch_AtMostOnePodMountsTheDiskThroughoutTheSwitch(t *testing.T) {
+	workload := preparedDiskWorkload(t)
+	client, clientset := prepareClient(workload, "node-7", imagePulled)
+	if workload.Deployment.Spec.Strategy.Type != "Recreate" {
+		t.Fatalf("strategy %q: the Deployment must stop the old pod before it starts the new", workload.Deployment.Spec.Strategy.Type)
+	}
+	if err := client.PrepareAppSwitch(context.Background(), testNamespace, workload.Deployment.Name, workload, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if got := podsMountingTheDisk(clientset); got != 0 {
+		t.Errorf("preparing created %d pods that mount the disk; the old pod is the only writer until Recreate replaces it", got)
+	}
+	restored := preparedDiskWorkload(t)
+	if restored.Deployment.Spec.Strategy.Type != "Recreate" {
+		t.Errorf("the restore of the previous deploy uses %q, which could run two writers", restored.Deployment.Spec.Strategy.Type)
+	}
+}
