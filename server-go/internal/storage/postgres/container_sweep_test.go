@@ -4,6 +4,8 @@ package postgres
 
 import (
 	"context"
+	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -182,25 +184,30 @@ func TestSweepKeepsContainerWhoseSiteHasNoContainerIdYet(t *testing.T) {
 	}
 }
 
-// Every container-level table, not only apps and sites, keeps a marked container.
-func TestSweepChecksEveryContainerLevelAndServiceTable(t *testing.T) {
-	for _, table := range append(ContainerTables(), "service_pauses", "service_backups", "service_metrics") {
-		if !strings.Contains(deleteMarkedContainerSQL, " "+table+" ") {
-			t.Errorf("the sweep does not look at %s", table)
-		}
+// What can hold a marked container is exactly this: apps, sites, and the rows of services.
+// History and bookkeeping tables (network samples, members, logs) never keep a container alive,
+// or one 32-day-old row would block its org's deletion for a month.
+func TestSweepBlocksOnExactlyAppsSitesAndServiceTables(t *testing.T) {
+	found := regexp.MustCompile(`FROM (\w+) t WHERE`).FindAllStringSubmatch(deleteMarkedContainerSQL, -1)
+	var got []string
+	for _, match := range found {
+		got = append(got, match[1])
+	}
+	sort.Strings(got)
+	want := []string{"apps", "service_backups", "service_metrics", "service_pauses", "sites"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("the sweep is blocked by %v, want exactly %v", got, want)
 	}
 }
 
-func TestSweepKeepsContainerWithAMemberRow(t *testing.T) {
+func TestSweepRemovesContainerWhoseOnlyLeftoverIsHistory(t *testing.T) {
 	store := testStore(t)
-	seedOrg(t, store, "org-1")
-	id := markedWithApp(t, store, "proj-member")
-	mustExec(t, store, `DELETE FROM apps WHERE project_id = 'proj-member'`)
-	mustExec(t, store, `INSERT INTO project_members (project_id, org_id, user_id, role) VALUES ('proj-member', 'org-1', 'owner-org-1', 'DEVELOPER')`)
-	mustExec(t, store, `UPDATE project_members SET container_id = NULL WHERE project_id = 'proj-member'`)
+	id := markedWithApp(t, store, "proj-history")
+	mustExec(t, store, `INSERT INTO app_net_hourly (project_id, app_id, hour, samples, avg_rx_bps, avg_tx_bps, max_tx_bps, max_instance_tx_bps) VALUES ('proj-history', 'a1', now(), 1, 1, 1, 1, 1)`)
+	mustExec(t, store, `DELETE FROM apps WHERE project_id = 'proj-history'`)
 
-	if sweep(t, store) != 0 || !containerExists(t, store, id) {
-		t.Fatal("a member row of the project holds the container")
+	if sweep(t, store) != 1 || containerExists(t, store, id) {
+		t.Fatal("a history row of a deleted app must not keep the container")
 	}
 }
 

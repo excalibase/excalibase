@@ -7,6 +7,11 @@ import (
 	"strings"
 )
 
+// ownedTables hold the things a container is made of, found by container_id or by the project
+// id the container was made for. Everything else that carries a project id (network samples,
+// members, logs, drains) is history or bookkeeping and never keeps a marked container alive.
+var ownedTables = []string{"apps", "sites"}
+
 // serviceTables hold rows of services of every kind, by container.
 var serviceTables = []string{"service_pauses", "service_backups", "service_metrics"}
 
@@ -16,13 +21,13 @@ var serviceTables = []string{"service_pauses", "service_backups", "service_metri
 // deleted, and a sweep that won first makes the next insert mint a container.
 // Ownership is judged as T3 judges it: by container_id, or by the project id the
 // container was made for, because a row the previous binary wrote may not have its
-// container_id yet. Never legacy_id alone, never a teardown status.
+// container_id yet. Members and history left behind are accepted (plan section 4). Never legacy_id alone, never a teardown status.
 var deleteMarkedContainerSQL = markedContainerDeleteStatement()
 
 func markedContainerDeleteStatement() string {
 	var statement strings.Builder
 	statement.WriteString(`DELETE FROM projects p WHERE p.id = $1 AND p.status = 'DELETED'`)
-	for _, table := range ContainerTables() {
+	for _, table := range ownedTables {
 		fmt.Fprintf(&statement, ` AND NOT EXISTS (SELECT 1 FROM %s t WHERE t.container_id = p.id OR (p.legacy_id IS NOT NULL AND t.project_id = p.legacy_id))`, table)
 	}
 	for _, table := range serviceTables {
