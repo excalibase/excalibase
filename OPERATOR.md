@@ -235,6 +235,40 @@ was asked for, and the vault prefix emptied.
   wildcard or regex selector is refused, and a project whose namespace is
   not its own is skipped and audited, not deleted wider.
 
+### Building a failed project's database again
+
+A project whose database failed to build and was rolled back can build it again
+from Studio (the database's Overview, "Try again") or `POST /api/provision/{id}/retry`.
+It is behind the server flag `failedretry` (off by default: `FEATURE_FAILEDRETRY`
+in the chart's `env` or the single-host `.env`; the route answers `404` while
+off) and Studio shows the button only with `studio_v2` on as well.
+
+- Who: an Admin of the project's organisation. The request has no body; the
+  project's own recorded choices (engine, version, storage class, parameters,
+  backup settings) are the request. Tags are not kept (they are not written on
+  create either).
+- When: only a project whose failed build was fully rolled back. On Kubernetes
+  that means the rollback log shows every cleanup done, the namespace delete
+  included; on a single host, `remove failed build <id>`. Anything else
+  (a failed restore or upgrade, a project running without a database, a
+  deletion-protected one) is refused with `409`.
+- Cleanup still finishing: while the old namespace is terminating, or the failed
+  attempt's backup files are not cleared yet, the answer is `409` and nothing
+  changes. This does not count toward the cap.
+- The cap: 3 attempts an hour per project, at least 5 minutes apart, kept in the
+  platform database (`retry_attempts`). Over it the answer is `429` with
+  `Retry-After`. `POST /api/provision/{id}/database` does not share it.
+- What changes: the database name and user (so the connection string), pooler
+  and parameter group return to the plan defaults; maintenance window and
+  network settings are kept. With one-time credentials on, a new owner password
+  is returned once.
+- A retry that fails again leaves the project as the add-database path does on
+  Kubernetes (running without a database, the failure on the row) and as a
+  create does on a single host (`FAILED`).
+- Audit: `project_audit` holds `retry_requested` (every admitted request, with
+  the failure kind) and `retry_finished` (`active` or `no_database`).
+  Staff steps are in `docs/runbooks/failed-project-retry.md`.
+
 ### Deleting a project that is still being provisioned
 
 A `DELETE` while the project's provisioning pipeline is still building it
