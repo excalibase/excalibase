@@ -84,6 +84,9 @@ func (o DiskJobOptions) validate() error {
 // image has no df), and its volume cannot be read beside it.
 var ErrAppDiskUsageUnavailable = errors.New("the running app's disk usage cannot be read")
 
+// ErrAppDiskBusy: a pod of the app is starting or stopping, so the disk is not read now.
+var ErrAppDiskBusy = errors.New("the app is switching versions; read the disk again in a moment")
+
 // AppDiskUsage reads how much of the app's disk is used. The volume admits one
 // pod at a time, so a running app is asked through its own container, and a
 // stopped one's volume is read by a short probe. ErrAppDiskNotCreated when no
@@ -99,6 +102,9 @@ func (c *Client) AppDiskUsage(ctx context.Context, namespace, appID string, disk
 	}
 	if pod != nil {
 		return c.usageFromApp(ctx, namespace, pod, disk.MountPath)
+	}
+	if err := c.requireNoAppPod(ctx, namespace, appID); err != nil {
+		return AppDiskUsage{}, err
 	}
 	if err := opts.validate(); err != nil {
 		return AppDiskUsage{}, err
@@ -116,6 +122,19 @@ func (c *Client) AppDiskUsage(ctx context.Context, namespace, appID string, disk
 		return AppDiskUsage{}, err
 	}
 	return parseDiskUsage(message)
+}
+
+// requireNoAppPod: a pod of the app that is not running yet, or is terminating, holds or is about to take
+// the disk, and a probe beside it would delay it (ReadWriteOncePod) or fail to mount.
+func (c *Client) requireNoAppPod(ctx context.Context, namespace, appID string) error {
+	pods, err := c.clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: appOwnedSelector(appID)})
+	if err != nil {
+		return fmt.Errorf("list app pods: %w", err)
+	}
+	if len(pods.Items) > 0 {
+		return ErrAppDiskBusy
+	}
+	return nil
 }
 
 func (c *Client) runningAppPod(ctx context.Context, namespace, appID string) (*corev1.Pod, error) {

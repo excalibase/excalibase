@@ -94,8 +94,14 @@ func (s *AppDeployService) SetDiskJobs(opts k8s.DiskJobOptions) { s.diskJobs = o
 // diskJobsFor are the disk job options with the claim mode the flag asks for.
 func (s *AppDeployService) diskJobsFor(ctx context.Context) k8s.DiskJobOptions {
 	jobs := s.diskJobs
-	jobs.ReadWriteOncePod = features.Enabled(ctx, s.flags, features.AppDiskRWOP)
+	jobs.ReadWriteOncePod = s.diskReadWriteOncePod(ctx)
 	return jobs
+}
+
+// diskReadWriteOncePod is the one place the flag is read: a new disk claim, from a deploy, a copy or a
+// render, is ReadWriteOncePod exactly when it is on.
+func (s *AppDeployService) diskReadWriteOncePod(ctx context.Context) bool {
+	return features.Enabled(ctx, s.flags, features.AppDiskRWOP)
 }
 
 func (s *AppDeployService) planDiskBytes(ctx context.Context, projectID string) (int64, error) {
