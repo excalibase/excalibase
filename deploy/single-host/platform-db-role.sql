@@ -9,6 +9,10 @@
 -- one of them is made as the bootstrap superuser (docker exec excalibase-postgres psql -U excalibase).
 \getenv pw PLATFORM_ROLE_PASSWORD
 
+-- One run at a time: two sessions altering the same role fail with "tuple concurrently updated" (or
+-- "role already exists"), and two pods can start this at once. The lock lasts for this psql session.
+SELECT pg_advisory_lock(hashtextextended('platform-db-role', 0));
+
 SELECT format('CREATE ROLE %I', :'role')
 WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'role') \gexec
 

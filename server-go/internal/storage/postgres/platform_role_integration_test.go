@@ -64,15 +64,22 @@ func (s *platformServer) url(user, password string) string {
 // runRoleScript applies the one-shot's SQL as the bootstrap superuser, the way its shell wrapper does.
 func (s *platformServer) runRoleScript(t *testing.T, password string) {
 	t.Helper()
+	if err := s.applyRoleScript(password); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// applyRoleScript is runRoleScript's body, safe to call from several goroutines.
+func (s *platformServer) applyRoleScript(password string) error {
 	script, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "deploy", "single-host", "platform-db-role.sql"))
 	if err != nil {
-		t.Fatalf("the role script: %v", err)
+		return fmt.Errorf("the role script: %w", err)
 	}
 	ctx := context.Background()
 	if err := s.container.CopyToContainer(ctx, script, "/platform-db-role.sql", 0o644); err != nil {
-		t.Fatal(err)
+		return err
 	}
-	command := []string{"sh", "-c", fmt.Sprintf("PGPASSWORD=%s PLATFORM_ROLE_PASSWORD=%s psql -h 127.0.0.1 -U %s -d %s -v ON_ERROR_STOP=1 -v role=%s -f /platform-db-role.sql",
+	command := []string{"sh", "-c", fmt.Sprintf("PGPASSWORD=%s PLATFORM_ROLE_PASSWORD=%s psql -h 127.0.0.1 -U %s -d %s -v ON_ERROR_STOP=1 -v role=%s -f /platform-db-role.sql 2>&1",
 		s.bootstrap, password, bootstrapRole, platformDatabase, platformRole)}
 	code, out, err := s.container.Exec(ctx, command)
 	if err != nil || code != 0 {
@@ -82,8 +89,9 @@ func (s *platformServer) runRoleScript(t *testing.T, password string) {
 			n, _ := out.Read(buf)
 			text.Write(buf[:n])
 		}
-		t.Fatalf("role script: exit %d, %v: %s", code, err, text.String())
+		return fmt.Errorf("role script: exit %d, %v: %s", code, err, text.String())
 	}
+	return nil
 }
 
 func openAs(t *testing.T, url string) *sql.DB {
@@ -196,4 +204,22 @@ func TestPlatformRoleScriptIsRepeatable(t *testing.T) {
 			t.Fatal("the old password still works")
 		}
 	}
+}
+
+// Two provisioning pods can run the one-shot at the same moment. Without a lock around it, two
+// sessions altering the same role fail with "tuple concurrently updated".
+func TestPlatformRoleScriptIsSafeToRunConcurrently(t *testing.T) {
+	server := startPlatformServer(t)
+	password := testutil.FixturePassword("platform-concurrent")
+	const runners = 8
+	errs := make(chan error, runners)
+	for i := 0; i < runners; i++ {
+		go func() { errs <- server.applyRoleScript(password) }()
+	}
+	for i := 0; i < runners; i++ {
+		if err := <-errs; err != nil {
+			t.Fatalf("a concurrent run failed: %v", err)
+		}
+	}
+	openAs(t, server.url(platformRole, password))
 }
