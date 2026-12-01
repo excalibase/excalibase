@@ -294,7 +294,7 @@ func (r *Runtime) rejoinApps(ctx context.Context, project string, inspect networ
 		return err
 	}
 	for id, settings := range appEndpoints(apps) {
-		if err := r.joinAs(ctx, inspect, id, settings); err != nil && !errdefs.IsNotFound(err) {
+		if err := r.joinAs(ctx, inspect, id, settings); err != nil && !errdefs.IsNotFound(err) && !beingRemoved(err) {
 			return fmt.Errorf("put app container %s back on the project's network: %w", id, err)
 		}
 	}

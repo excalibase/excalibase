@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/containerd/errdefs"
 	"github.com/docker/docker/api/types/container"
 )
 
@@ -298,5 +299,37 @@ func TestNetworksMadeWithEgressAreRemadeWhenItIsTurnedOff(t *testing.T) {
 	}
 	if net := h.engine.networks[testNet].options; !net.Internal || net.Options[gatewayModeIPv4] != gatewayIsolated {
 		t.Fatalf("the egress network was kept: %+v", net)
+	}
+}
+
+// A deploy retires an app while a reconcile pass lists it: the engine refuses to connect a
+// container it is removing, and that is the container going away, not a failed pass.
+func TestReconcileLeavesAnAppTheEngineIsRemoving(t *testing.T) {
+	h := newHarness(t, nil)
+	ctx := context.Background()
+	h.rollout(freeApp(), "dep-1")
+	removing := "removing-app"
+	h.engine.addContainer(removing, "excalibase-app-removing", map[string]string{
+		labelManaged: "true", labelComponent: componentApp, labelProject: testProject, labelApp: "app-02",
+	})
+	h.engine.containers[removing].state = "exited"
+	h.engine.connectErr = map[string]error{removing: errdefs.ErrConflict.WithMessage(
+		"Container " + removing + " is marked for removal and cannot be connected or disconnected to the network")}
+	if err := h.rt.Reconcile(ctx); err != nil {
+		t.Fatalf("a container being removed failed the pass: %v", err)
+	}
+}
+
+// Any other refusal to connect an app still fails the pass.
+func TestReconcileStillFailsOnOtherConnectRefusals(t *testing.T) {
+	h := newHarness(t, nil)
+	h.rollout(freeApp(), "dep-1")
+	broken := "broken-app"
+	h.engine.addContainer(broken, "excalibase-app-broken", map[string]string{
+		labelManaged: "true", labelComponent: componentApp, labelProject: testProject, labelApp: "app-02",
+	})
+	h.engine.connectErr = map[string]error{broken: errdefs.ErrPermissionDenied.WithMessage("refused by the engine proxy")}
+	if err := h.rt.Reconcile(context.Background()); err == nil {
+		t.Fatal("a refused connect was swallowed")
 	}
 }

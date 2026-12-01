@@ -118,6 +118,8 @@ type fakeEngine struct {
 	gatewayMode string
 	// removeErr fails every network removal.
 	removeErr error
+	// connectErr fails a network connect of the named container, as an engine does for one it is removing.
+	connectErr map[string]error
 	// probeOK decides an exec of the probe; nil passes every probe.
 	probeOK func(c *fakeContainer) bool
 	// toolOutput is what a tool container prints for its command.
@@ -617,6 +619,9 @@ func (f *fakeEngine) NetworkConnect(_ context.Context, name, ref string, setting
 	c, err := f.find(ref)
 	if err != nil {
 		return err
+	}
+	if failure := f.connectErr[c.id]; failure != nil {
+		return failure
 	}
 	if slices.Contains(net.members, c.id) {
 		return errdefs.ErrPermissionDenied.WithMessage("endpoint with name " + c.name + " already exists in network " + name)
