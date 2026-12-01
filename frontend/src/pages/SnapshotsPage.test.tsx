@@ -7,6 +7,7 @@ import { API_BASE } from '../api/base';
 // EXC-906: a snapshot streams from the API as it is dumped; the page is a
 // link to that export, with no stored list to load or delete.
 vi.mock('../hooks/useRouteProjectId', () => ({ useRouteProjectId: () => 'p1' }));
+vi.mock('../hooks/useDeploymentMode', () => ({ useStudioV2: () => ({ enabled: false, isLoading: false }) }));
 
 const exportButton = () => screen.getByRole('button', { name: /Download snapshot/i });
 const exportForm = () => exportButton().closest('form') as HTMLFormElement;

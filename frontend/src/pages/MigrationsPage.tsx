@@ -4,6 +4,8 @@ import { useMigrations, useApplyMigration, type MigrationRequest } from '../hook
 import { CheckCircle, XCircle, Clock, ArrowUpDown, Plus, X } from 'lucide-react';
 import { serverErrorMessage } from '../utils/serverError';
 import { formatInstant } from '../utils/instant';
+import { PageHeader } from '../components/ui/v2/PageParts';
+import { useStudioV2 } from '../hooks/useDeploymentMode';
 
 interface StatusBadgeProps {
   readonly status: string;
@@ -31,6 +33,7 @@ CREATE TABLE IF NOT EXISTS orders (
 );`;
 
 export function MigrationsPage() {
+  const { enabled: v2 } = useStudioV2();
   const projectId = useRouteProjectId();
 
   const { data: migrations = [], isLoading } = useMigrations(projectId);
@@ -73,18 +76,20 @@ export function MigrationsPage() {
     });
   }
 
+  const newMigration = projectId && (
+    <button
+      onClick={openForm}
+      className="inline-flex items-center gap-2 px-4 py-2 bg-accent-primary hover:bg-accent-primary-hover text-white text-sm font-medium rounded-lg transition-colors"
+    >
+      <Plus className="w-4 h-4" /> New Migration
+    </button>
+  );
+
   return (
     <div data-testid="migrations-page" className="max-w-5xl mx-auto space-y-6">
-      <div className="flex justify-end">
-        {projectId && (
-          <button
-            onClick={openForm}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-accent-primary hover:bg-accent-primary-hover text-white text-sm font-medium rounded-lg transition-colors"
-          >
-            <Plus className="w-4 h-4" /> New Migration
-          </button>
-        )}
-      </div>
+      {v2
+        ? <PageHeader title="Migrations" description="The schema changes applied to this database, in order." actions={newMigration} />
+        : <div className="flex justify-end">{newMigration}</div>}
 
       {toast && (
         <div className={`p-3 rounded-lg text-sm border ${toast.ok ? 'bg-green-900/20 border-green-500/30 text-green-400' : 'bg-red-900/20 border-red-500/30 text-red-400'}`}>
@@ -108,6 +113,7 @@ export function MigrationsPage() {
           </div>
         )}
         {!isLoading && migrations.length > 0 && (
+          <div className={v2 ? 'overflow-x-auto' : undefined}>
           <table className="w-full text-sm">
             <thead>
               <tr className="text-text-tertiary border-b border-border-primary bg-bg-secondary text-left">
@@ -139,6 +145,7 @@ export function MigrationsPage() {
               ))}
             </tbody>
           </table>
+          </div>
         )}
       </div>
 
@@ -152,7 +159,7 @@ export function MigrationsPage() {
               </button>
             </div>
             <div className="p-6 space-y-4">
-              <div className="grid grid-cols-2 gap-4">
+              <div className={v2 ? 'grid grid-cols-1 gap-4 sm:grid-cols-2' : 'grid grid-cols-2 gap-4'}>
                 <div>
                   <label htmlFor="migration-version" className="text-xs text-text-secondary mb-1 block">Version *</label>
                   <input

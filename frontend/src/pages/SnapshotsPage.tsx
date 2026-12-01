@@ -2,14 +2,18 @@ import { useState } from 'react';
 import { snapshotExportAction, snapshotExportFields } from '../hooks/useSnapshots';
 import { useRouteProjectId } from '../hooks/useRouteProjectId';
 import { Download } from 'lucide-react';
+import { PageHeader } from '../components/ui/v2/PageParts';
+import { useStudioV2 } from '../hooks/useDeploymentMode';
 
 export function SnapshotsPage() {
+  const { enabled: v2 } = useStudioV2();
   const projectId = useRouteProjectId();
 
   const [exportOpts, setExportOpts] = useState({ format: 'custom' as 'custom' | 'plain', schemaOnly: false, dataOnly: false });
 
   return (
     <div className="max-w-5xl mx-auto space-y-6">
+      {v2 && <PageHeader title="Snapshots" description="Download a dump of this database. The platform keeps no copy." />}
       {/* Export options */}
       <div className="bg-surface-card border border-border-primary rounded-xl p-5 space-y-4">
         <div className="flex items-center gap-4 flex-wrap">
