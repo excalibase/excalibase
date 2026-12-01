@@ -77,7 +77,7 @@ const TABS: readonly { key: AdvisorCategory; label: string; icon: typeof Shield 
 ];
 
 // The project's security and performance checks on Postgres or MySQL (EXC-655).
-export function ProjectAdvisors() {
+export function ProjectAdvisors({ Header }: { readonly Header?: React.ComponentType<{ readonly actions: React.ReactNode }> } = {}) {
   const { projectId = '' } = useParams<{ projectId: string }>();
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<AdvisorCategory>('security');
@@ -86,19 +86,25 @@ export function ProjectAdvisors() {
   const checks = (data?.checks ?? []).filter((check) => check.category === tab);
   const count = (category: AdvisorCategory) => (data?.findings ?? []).filter((finding) => finding.category === category).length;
 
+  const rescan = (
+    <button
+      onClick={() => queryClient.invalidateQueries({ queryKey: ['project-advisors', projectId] })}
+      disabled={isFetching}
+      className="flex items-center gap-2 px-3 py-2 bg-purple-500 hover:bg-purple-600 disabled:opacity-60 text-white text-sm font-medium rounded-lg transition-colors"
+      data-testid="rescan-btn"
+    >
+      <RefreshCw className={`w-4 h-4 ${isFetching ? 'animate-spin' : ''}`} /> Re-run
+    </button>
+  );
+
   return (
     <div data-testid="advisors-page">
-      <div className="flex items-center justify-between mb-2">
-        <h3 className="text-lg font-semibold text-text-primary">Advisors</h3>
-        <button
-          onClick={() => queryClient.invalidateQueries({ queryKey: ['project-advisors', projectId] })}
-          disabled={isFetching}
-          className="flex items-center gap-2 px-3 py-2 bg-purple-500 hover:bg-purple-600 disabled:opacity-60 text-white text-sm font-medium rounded-lg transition-colors"
-          data-testid="rescan-btn"
-        >
-          <RefreshCw className={`w-4 h-4 ${isFetching ? 'animate-spin' : ''}`} /> Re-run
-        </button>
-      </div>
+      {Header ? <Header actions={rescan} /> : (
+        <div className="flex items-center justify-between mb-2">
+          <h3 className="text-lg font-semibold text-text-primary">Advisors</h3>
+          {rescan}
+        </div>
+      )}
       <p className="text-xs text-text-tertiary mb-4">
         Read-only checks of this database and its API permissions. Suggested SQL is never run for you: review it, then run it in the SQL editor.
       </p>

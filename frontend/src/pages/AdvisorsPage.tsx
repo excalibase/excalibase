@@ -51,14 +51,26 @@ type Tab = 'performance' | 'security';
 // With the advisors feature on, the project's checks on either engine
 // (EXC-655); off, the schema advisor as it was.
 export function AdvisorsPage() {
-  const { enabled, isLoading } = useFeatureEnabled('advisors');
-  if (isLoading) {
-    return <div className="flex justify-center py-16"><Loader2 className="w-8 h-8 animate-spin text-purple-400" /></div>;
-  }
-  return enabled ? <ProjectAdvisors /> : <SchemaAdvisors />;
+  return <AdvisorsView />;
 }
 
-function SchemaAdvisors() {
+type AdvisorsHeader = React.ComponentType<{ readonly actions: React.ReactNode }>;
+
+// The page with its header supplied by the caller (Studio v2 passes its own heading).
+export function AdvisorsView({ Header }: { readonly Header?: AdvisorsHeader }) {
+  const { enabled, isLoading } = useFeatureEnabled('advisors');
+  if (isLoading) {
+    return (
+      <div>
+        {Header && <Header actions={null} />}
+        <div className="flex justify-center py-16"><Loader2 className="w-8 h-8 animate-spin text-purple-400" /></div>
+      </div>
+    );
+  }
+  return enabled ? <ProjectAdvisors Header={Header} /> : <SchemaAdvisors Header={Header} />;
+}
+
+function SchemaAdvisors({ Header }: { readonly Header?: AdvisorsHeader }) {
   const { projectId } = useParams<{ projectId: string }>();
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<Tab>('performance');
@@ -74,18 +86,24 @@ function SchemaAdvisors() {
     queryClient.invalidateQueries({ queryKey: ['advisor-security', projectId] });
   };
 
+  const rescanButton = (
+    <button
+      onClick={rescan}
+      className="flex items-center gap-2 px-3 py-2 bg-purple-500 hover:bg-purple-600 text-white text-sm font-medium rounded-lg transition-colors"
+      data-testid="rescan-btn"
+    >
+      <RefreshCw className="w-4 h-4" /> Re-scan
+    </button>
+  );
+
   return (
     <div data-testid="advisors-page">
-      <div className="flex items-center justify-between mb-4">
-        <h3 className="text-lg font-semibold text-text-primary">Database Advisors</h3>
-        <button
-          onClick={rescan}
-          className="flex items-center gap-2 px-3 py-2 bg-purple-500 hover:bg-purple-600 text-white text-sm font-medium rounded-lg transition-colors"
-          data-testid="rescan-btn"
-        >
-          <RefreshCw className="w-4 h-4" /> Re-scan
-        </button>
-      </div>
+      {Header ? <Header actions={rescanButton} /> : (
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-lg font-semibold text-text-primary">Database Advisors</h3>
+          {rescanButton}
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="flex gap-1 mb-4 border-b border-border-primary">

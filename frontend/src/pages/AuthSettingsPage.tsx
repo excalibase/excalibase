@@ -92,7 +92,8 @@ function SiteUrlForm({ projectId, initial }: { readonly projectId: string; reado
   );
 }
 
-export function AuthSettingsPage() {
+// Everything on the page below its title; Studio v2 puts its own heading above it.
+export function AuthSettingsSections() {
   const { projectId } = useParams<{ projectId: string }>();
   const { data, isLoading, isError } = useAuthSettings(projectId || '');
   const { enabled: oauthOn } = useFeatureEnabled('authoauth');
@@ -105,8 +106,7 @@ export function AuthSettingsPage() {
     return <div className="flex justify-center py-16"><Loader2 className="w-8 h-8 animate-spin text-purple-400" /></div>;
   }
   return (
-    <div data-testid="auth-settings-page" className="max-w-2xl">
-      <h3 className="text-lg font-semibold text-text-primary mb-4">Auth Settings</h3>
+    <>
       {isError || !data
         ? <p className="text-sm text-red-400" role="alert">Could not load the auth settings.</p>
         : <SiteUrlForm projectId={projectId || ''} initial={data} />}
@@ -125,6 +125,15 @@ export function AuthSettingsPage() {
       )}
       {hooksOn && projectId && <div className="mt-8"><AuthHooksCard projectId={projectId} /></div>}
       {mfaOn && data && <div className="mt-8"><MFACard projectId={projectId || ''} settings={data} /></div>}
+    </>
+  );
+}
+
+export function AuthSettingsPage() {
+  return (
+    <div data-testid="auth-settings-page" className="max-w-2xl">
+      <h3 className="text-lg font-semibold text-text-primary mb-4">Auth Settings</h3>
+      <AuthSettingsSections />
     </div>
   );
 }

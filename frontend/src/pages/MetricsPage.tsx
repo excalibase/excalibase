@@ -49,6 +49,7 @@ function cpuSubtitle(limitCores: number | null | undefined, instanceCount: numbe
   return `/ ${limitCores} limit${instanceSuffix(instanceCount)}`;
 }
 
+// The page's content; Studio v2 puts its own heading above it.
 export function MetricsPage() {
   const projectId = useRouteProjectId();
 

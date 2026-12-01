@@ -32,11 +32,11 @@ const ExtensionsPage = lazy(() => import('./pages/ExtensionsPage').then(m => ({ 
 const RolesPage = lazy(() => import('./pages/RolesPage').then(m => ({ default: m.RolesPage })));
 const RlsPage = lazy(() => import('./pages/RlsPage').then(m => ({ default: m.RlsPage })));
 const AuthUsersRoute = lazy(() => import('./pages/V2AuthStorageRoutes').then(m => ({ default: m.AuthUsersRoute })));
-const AuthSettingsPage = lazy(() => import('./pages/AuthSettingsPage').then(m => ({ default: m.AuthSettingsPage })));
+const AuthSettingsRoute = lazy(() => import('./pages/V2MonitoringRoutes').then(m => ({ default: m.AuthSettingsRoute })));
 const EdgeFunctionsPage = lazy(() => import('./pages/EdgeFunctionsPage').then(m => ({ default: m.EdgeFunctionsPage })));
 const ApiInfoPage = lazy(() => import('./pages/ApiInfoPage').then(m => ({ default: m.ApiInfoPage })));
 const RealtimePage = lazy(() => import('./pages/RealtimePage').then(m => ({ default: m.RealtimePage })));
-const MetricsPage = lazy(() => import('./pages/MetricsPage').then(m => ({ default: m.MetricsPage })));
+const MetricsRoute = lazy(() => import('./pages/V2MonitoringRoutes').then(m => ({ default: m.MetricsRoute })));
 const PerformancePage = lazy(() => import('./pages/PerformancePage').then(m => ({ default: m.PerformancePage })));
 const AlertsPage = lazy(() => import('./pages/AlertsPage').then(m => ({ default: m.AlertsPage })));
 const BackupsPage = lazy(() => import('./pages/BackupsPage').then(m => ({ default: m.BackupsPage })));
@@ -51,10 +51,10 @@ const DocumentsPage = lazy(() => import('./pages/DocumentsPage').then(m => ({ de
 const MongoUsersPage = lazy(() => import('./pages/MongoUsersPage').then(m => ({ default: m.MongoUsersPage })));
 const IndexesPage = lazy(() => import('./pages/IndexesPage').then(m => ({ default: m.IndexesPage })));
 const TypesPage = lazy(() => import('./pages/TypesPage').then(m => ({ default: m.TypesPage })));
-const AdvisorsPage = lazy(() => import('./pages/AdvisorsPage').then(m => ({ default: m.AdvisorsPage })));
-const LogExplorerPage = lazy(() => import('./pages/LogExplorerPage').then(m => ({ default: m.LogExplorerPage })));
+const AdvisorsRoute = lazy(() => import('./pages/V2MonitoringRoutes').then(m => ({ default: m.AdvisorsRoute })));
+const LogsRoute = lazy(() => import('./pages/V2MonitoringRoutes').then(m => ({ default: m.LogsRoute })));
 const RequestsPage = lazy(() => import('./pages/RequestsPage').then(m => ({ default: m.RequestsPage })));
-const SlowQueriesPage = lazy(() => import('./pages/SlowQueriesPage').then(m => ({ default: m.SlowQueriesPage })));
+const SlowQueriesRoute = lazy(() => import('./pages/V2MonitoringRoutes').then(m => ({ default: m.SlowQueriesRoute })));
 const HostMonitoringPage = lazy(() => import('./pages/HostMonitoringPage').then(m => ({ default: m.HostMonitoringPage })));
 const AdminUserDetailPage = lazy(() => import('./pages/AdminUserDetailPage').then(m => ({ default: m.AdminUserDetailPage })));
 const PlatformAdminPage = lazy(() => import('./pages/PlatformAdminPage').then(m => ({ default: m.PlatformAdminPage })));
@@ -137,13 +137,13 @@ export default function App() {
                 <Route path="database/tables/:schema/:table/permissions" element={<TablePermissionsPage />} />
                 <Route path="database/functions" element={<FunctionsPage />} />
                 <Route path="database/indexes" element={<IndexesPage />} />
-                <Route path="monitoring/slow-queries" element={<FeatureGate feature="slowqueries"><SlowQueriesPage /></FeatureGate>} />
+                <Route path="monitoring/slow-queries" element={<FeatureGate feature="slowqueries"><SlowQueriesRoute /></FeatureGate>} />
               </Route>
             </Route>
             {/* Postgres-only until the advisors feature checks MySQL too (EXC-655). */}
             <Route element={<DatabaseRequired mysqlFeature="advisors" />}>
               <Route element={<DatabaseRunning />}>
-                <Route path="database/advisors" element={<AdvisorsPage />} />
+                <Route path="database/advisors" element={<AdvisorsRoute />} />
               </Route>
             </Route>
             <Route element={<DatabaseRequired />}>
@@ -163,7 +163,7 @@ export default function App() {
               </Route>
               {/* Read from the platform, so they work in any state. */}
               <Route path="database/overview" element={<InstanceDetailPage />} />
-              <Route path="auth/settings" element={<AuthSettingsPage />} />
+              <Route path="auth/settings" element={<AuthSettingsRoute />} />
               <Route path="api-keys" element={<SdkKeysPage />} />
               <Route path="api" element={<ApiInfoPage />} />
               <Route path="operations/snapshots" element={<SnapshotsPage />} />
@@ -171,8 +171,8 @@ export default function App() {
             {/* Backups (EXC-586), logs and metrics (EXC-653) work on MySQL projects too. */}
             <Route element={<DatabaseRequired mysql />}>
               <Route path="operations/backups" element={<BackupsPage />} />
-              <Route path="monitoring/metrics" element={<MetricsPage />} />
-              <Route path="monitoring/logs" element={<LogExplorerPage />} />
+              <Route path="monitoring/metrics" element={<MetricsRoute />} />
+              <Route path="monitoring/logs" element={<LogsRoute />} />
               <Route path="monitoring/requests" element={<FeatureGate feature="requestmetrics"><RequestsPage /></FeatureGate>} />
             </Route>
             {/* Containers */}
