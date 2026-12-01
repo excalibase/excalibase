@@ -10,7 +10,7 @@ shows no "Try again". The customer retries from the database Overview. Staff ste
    without a database.
 2. **Look at what was recorded.**
    `SELECT at, action, outcome, detail_kind FROM project_audit WHERE project_id = '<id>' ORDER BY at DESC;`
-   `SELECT at FROM retry_attempts WHERE project_id = '<id>' ORDER BY at DESC;`
+   `SELECT attempted_at FROM retry_attempts WHERE project_id = '<id>' ORDER BY attempted_at DESC;`
 3. **Rollback not proven.** Read the project's `rollback_log`. A failed cleanup is finished by the rollback
    sweep; do not retry by hand while one is failing. If the namespace is stuck terminating, follow the
    namespace's own finalizers, never delete the project row.
