@@ -23,6 +23,12 @@ type ContainerParityChecker interface {
 	ContainerParity(ctx context.Context) (domain.ContainerParity, error)
 }
 
+// ContainerSweeper removes the containers the old binary's delete left marked
+// DELETED once no app or site holds them.
+type ContainerSweeper interface {
+	SweepDeletedContainers(ctx context.Context) (int, error)
+}
+
 // ContainerParityJob alerts when the mirror triggers of the previous binary
 // and the projects table disagree, or a trigger recorded an error (EXC-764
 // R1). One platform alert stays open while anything is off and resolves when
@@ -32,6 +38,7 @@ type ContainerParityJob struct {
 	alerts   *AlertingService
 	leader   LeaderChecker
 	notifier AlertNotifier
+	sweeper  ContainerSweeper
 }
 
 // NewContainerParityJob builds the job; a nil leader means this replica always leads.
@@ -42,12 +49,16 @@ func NewContainerParityJob(checker ContainerParityChecker, alerts *AlertingServi
 // SetNotifier sends every raised or resolved alert on; without one it is only recorded.
 func (j *ContainerParityJob) SetNotifier(notifier AlertNotifier) { j.notifier = notifier }
 
+// SetSweeper makes each leading run remove marked containers before it checks.
+func (j *ContainerParityJob) SetSweeper(sweeper ContainerSweeper) { j.sweeper = sweeper }
+
 // RunOnce checks once, as leader only. A failed read changes nothing: it says
 // nothing about parity, so an open alert stays open.
 func (j *ContainerParityJob) RunOnce(ctx context.Context) {
 	if !isLeader(ctx, j.leader) {
 		return
 	}
+	j.sweep(ctx)
 	parity, err := j.checker.ContainerParity(ctx)
 	if err != nil {
 		log.Printf("WARN: container parity check: %v", err)
@@ -64,6 +75,21 @@ func (j *ContainerParityJob) RunOnce(ctx context.Context) {
 	})
 	if j.notifier != nil && (change.Raised != nil || change.Resolved != nil) {
 		j.notifier.Notify(ctx, change)
+	}
+}
+
+// sweep removes marked containers. A failed sweep is logged and never hides the check.
+func (j *ContainerParityJob) sweep(ctx context.Context) {
+	if j.sweeper == nil {
+		return
+	}
+	removed, err := j.sweeper.SweepDeletedContainers(ctx)
+	if err != nil {
+		log.Printf("WARN: container sweep: %v", err)
+		return
+	}
+	if removed > 0 {
+		log.Printf("container sweep removed %d marked containers", removed)
 	}
 }
 
