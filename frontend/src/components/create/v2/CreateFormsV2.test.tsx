@@ -8,7 +8,9 @@ import { NewProjectV2 } from './NewProjectV2';
 import { AddDatabaseV2 } from './AddDatabaseV2';
 import { NewContainerV2 } from './NewContainerV2';
 import { NewSiteV2 } from './NewSiteV2';
+import { AxiosError } from 'axios';
 import { api } from '../../../api/client';
+import { planBudget } from '../../../test/homeFixtures';
 import { useAuthStore } from '../../../stores/auth-store';
 
 vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
@@ -35,7 +37,7 @@ function serve(world: World = {}) {
     if (url === '/orgs') return { data: [{ id: 'o1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: 'u1', role: world.orgRole ?? 'developer' }] };
     if (url === '/provision/p1') return { data: { projectId: 'p1', orgId: 'o1', tier: 'FREE', databaseName: 'app', ...world.project } };
     if (url.startsWith('/projects/p1/sites')) return { data: [] };
-    if (url.includes('budget')) return { data: {} };
+    if (url === '/orgs/o1/plan-budget') return { data: planBudget() };
     throw new Error(`unexpected GET ${url}`);
   }) as never);
 }
@@ -51,7 +53,8 @@ function renderAt(path: string, route: string, element: ReactElement) {
   );
 }
 
-// One heading only: the v1 title is not repeated under the v2 one.
+// One heading only: the v1 title is not repeated under the v2 one. Call it once the form has loaded,
+// since the v1 title is part of the form and an early check would pass without it.
 const h1 = (name: string) => {
   expect(screen.getAllByRole('heading', { name })).toHaveLength(1);
   return screen.getByRole('heading', { level: 1, name });
@@ -68,8 +71,8 @@ describe('NewProjectV2', () => {
     vi.mocked(api.post).mockResolvedValue({ data: { projectId: 'p9' } } as never);
     const user = userEvent.setup();
     renderAt('/provision', '/provision', <NewProjectV2 />);
-    expect(h1('New project')).toBeInTheDocument();
     await user.click(await screen.findByTestId('pg-version-16'));
+    expect(h1('New project')).toBeInTheDocument();
     await user.click(screen.getByTestId('provision-submit'));
     expect(await screen.findByTestId('project-name-error')).toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
@@ -95,6 +98,25 @@ describe('NewProjectV2', () => {
   });
 });
 
+describe('NewProjectV2 and the plan budget', () => {
+  const REFUSAL = 'plan budget exceeded: this needs 0.50 vCPU more CPU but only 0.00 vCPU is left (your plan allows 2.00 vCPU)';
+
+  test('names what is left in the plan and shows the budget refusal inline', async () => {
+    serve({ config: { features: { planbudget: true } } });
+    vi.mocked(api.post).mockRejectedValue(new AxiosError('x', 'ERR_BAD_REQUEST', undefined, undefined,
+      { status: 409, data: { code: 'plan_budget_exceeded', error: REFUSAL, status: 409 } } as never));
+    const user = userEvent.setup();
+    renderAt('/provision', '/provision', <NewProjectV2 />);
+    await user.click(await screen.findByTestId('pg-version-16'));
+    await user.selectOptions(await screen.findByLabelText('Organization'), 'o1');
+    expect(await screen.findByText(/Left in your plan: 1.5 vCPU, 3 GiB memory, 15 GiB disk/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Project Name'), 'shop');
+    await user.click(screen.getByTestId('provision-submit'));
+    expect(await screen.findByTestId('provision-error')).toHaveTextContent(REFUSAL);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+});
+
 describe('AddDatabaseV2', () => {
   const route = '/project/:projectId/database/add';
 
@@ -103,8 +125,8 @@ describe('AddDatabaseV2', () => {
     vi.mocked(api.post).mockResolvedValue({ status: 202, data: { projectId: 'p1', status: 'PROVISIONING', noDatabase: true } } as never);
     const user = userEvent.setup();
     renderAt('/project/p1/database/add', route, <AddDatabaseV2 />);
-    expect(h1('Add a database')).toBeInTheDocument();
     await user.click(await screen.findByTestId('pg-version-16'));
+    expect(h1('Add a database')).toBeInTheDocument();
     await user.click(screen.getByTestId('add-database-submit'));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/provision/p1/database',
       { databaseType: 'POSTGRESQL', postgresVersion: '16', documentDb: false }, { headers: { Prefer: 'respond-async' } }));
@@ -131,8 +153,10 @@ describe('NewContainerV2', () => {
   test('heading and the container form', async () => {
     serve();
     renderAt('/project/p1/containers/new', route, <NewContainerV2 />);
-    expect(h1('New container')).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Create container' })).toBeInTheDocument();
+    expect(h1('New container')).toBeInTheDocument();
+    const levels = screen.getAllByRole('heading').map((heading) => Number(heading.tagName.slice(1)));
+    levels.forEach((level, at) => expect(level, `headings ${levels.join(',')}`).toBeLessThanOrEqual(at === 0 ? 1 : levels[at - 1] + 1));
   });
 
   test('says so when hosting is off, and offers no form', async () => {
@@ -151,8 +175,8 @@ describe('NewSiteV2', () => {
     vi.mocked(api.post).mockResolvedValue({ data: { id: 's1', name: 'shop' } } as never);
     const user = userEvent.setup();
     renderAt('/project/p1/sites/new', route, <NewSiteV2 />);
-    expect(h1('New site')).toBeInTheDocument();
     const name = await screen.findByTestId('site-name');
+    expect(h1('New site')).toBeInTheDocument();
     await user.type(name, 'My_Site');
     expect(screen.getByTestId('site-name-error')).toBeInTheDocument();
     expect(screen.getByTestId('site-create')).toBeDisabled();

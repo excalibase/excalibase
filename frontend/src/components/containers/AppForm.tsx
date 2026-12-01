@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Heading } from '../ui/Heading';
 import { Link } from 'react-router-dom';
 import { Loader2 } from 'lucide-react';
 import type { App, AppSubmission } from '../../api/apps';
@@ -383,7 +384,7 @@ export function AppForm({
 
       <div className="bg-surface-card border border-border-primary rounded-lg p-5 space-y-3">
         <div>
-          <h4 className="text-sm font-semibold text-text-primary">Variables</h4>
+          <Heading level={4} className="text-sm font-semibold text-text-primary">Variables</Heading>
           <p className="text-xs text-text-tertiary">
             A value, a connection to this project's database, or a secret kept in the project's
             vault.
