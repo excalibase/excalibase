@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -305,5 +306,80 @@ func TestV2WriterRefusesADatabaseIdThatIsTaken(t *testing.T) {
 	}
 	if syncInt(t, store, `SELECT count(*) FROM database_instances WHERE project_id = 'db-dup'`) != 0 {
 		t.Error("the failed write left a database row")
+	}
+}
+
+// The v2 mark is transaction-local. Pinned to one pooled connection, the next
+// statement on it after a v2 write is the old binary's, and it must still get a container.
+func TestV2MarkDoesNotOutliveItsTransaction(t *testing.T) {
+	store := testStore(t)
+	store.db.SetMaxOpenConns(1)
+	ctx := context.Background()
+	project := &domain.Project{OrgID: "org-1", Name: "Mark", Status: domain.ProjectActive}
+
+	assertClean := func(when, databaseID string) {
+		t.Helper()
+		if got := syncString(t, store, `SELECT current_setting('excalibase.writer', true)`); got != "" {
+			t.Fatalf("%s: the v2 mark is still set on the connection: %q", when, got)
+		}
+		oldInsert(t, store, databaseID, "org-1")
+		if containerIDOf(t, store, databaseID) == "" {
+			t.Fatalf("%s: an old-path insert on the same connection got no container", when)
+		}
+	}
+
+	if err := store.WithV2Writer(ctx, func(w storage.ProjectWriter) error { return w.CreateProject(ctx, project) }); err != nil {
+		t.Fatal(err)
+	}
+	assertClean("after a committed v2 write", "proj-after-commit")
+
+	boom := errors.New("boom")
+	if err := store.WithV2Writer(ctx, func(w storage.ProjectWriter) error {
+		if err := w.CreateProject(ctx, &domain.Project{OrgID: "org-1", Name: "Fails", Status: domain.ProjectActive}); err != nil {
+			return err
+		}
+		return boom
+	}); !errors.Is(err, boom) {
+		t.Fatalf("the callback's error comes back: %v", err)
+	}
+	assertClean("after a failed v2 write", "proj-after-failure")
+}
+
+// CreateProject takes the lock DeleteOrg takes. Without it, the container is inserted
+// while the delete's check cannot see it, and the org goes with a container left in it.
+func TestCreateProjectAndDeleteOrgNeverLeaveAContainerInADeletedOrg(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	seedOrg(t, store, "org-race")
+	inserted := make(chan struct{})
+	deleted := make(chan error, 1)
+
+	createErr := make(chan error, 1)
+	go func() {
+		createErr <- store.WithV2Writer(ctx, func(w storage.ProjectWriter) error {
+			if err := w.CreateProject(ctx, &domain.Project{OrgID: "org-race", Name: "Race", Status: domain.ProjectActive}); err != nil {
+				return err
+			}
+			close(inserted)
+			// Give a delete that is not held back by the lock the chance to finish first.
+			time.Sleep(500 * time.Millisecond)
+			return nil
+		})
+	}()
+	<-inserted
+	go func() { deleted <- store.DeleteOrg(ctx, "org-race") }()
+
+	if err := <-createErr; err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	deleteErr := <-deleted
+	if !errors.Is(deleteErr, storage.ErrOrgHasProjects) {
+		t.Errorf("the delete waits for the create, then sees its container: %v", deleteErr)
+	}
+	if !orgExists(t, store, "org-race") && syncInt(t, store, `SELECT count(*) FROM projects WHERE org_id = 'org-race'`) != 0 {
+		t.Fatal("a container is left in a deleted org")
+	}
+	if !orgExists(t, store, "org-race") {
+		t.Error("the org was deleted with a container being created in it")
 	}
 }

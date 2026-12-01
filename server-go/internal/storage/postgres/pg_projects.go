@@ -110,6 +110,12 @@ func (w *projectWriter) CreateProject(ctx context.Context, project *domain.Proje
 	if w.tx == nil {
 		return storage.ErrV2WriteOutsideTransaction
 	}
+	// The lock DeleteOrg takes: a delete that began first has removed the org
+	// (the insert is refused), and one that begins after waits for this commit.
+	if _, err := w.tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1, hashtext($2))`,
+		orgProjectLimitLockSpace, project.OrgID); err != nil {
+		return fmt.Errorf("lock org project slots: %w", err)
+	}
 	minted := project.ID == ""
 	for attempt := 0; attempt < mintAttempts; attempt++ {
 		if minted {
@@ -140,7 +146,9 @@ func (w *projectWriter) insertProject(ctx context.Context, project *domain.Proje
 		project.ID, project.OrgID, project.OwnerID, project.Name, project.Namespace, string(status),
 		project.DeletionScheduledAt, project.DeletionDueAt, project.LegacyID).Scan(&project.CreatedAt, &project.UpdatedAt)
 	if err != nil {
-		_, _ = w.tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT insert_project`)
+		if _, rollbackErr := w.tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT insert_project`); rollbackErr != nil {
+			return fmt.Errorf("roll back the refused insert: %w", errors.Join(rollbackErr, err))
+		}
 		var pqErr *pq.Error
 		if errors.As(err, &pqErr) && string(pqErr.Code) == uniqueViolation {
 			if pqErr.Constraint == projectsPrimaryKey {
