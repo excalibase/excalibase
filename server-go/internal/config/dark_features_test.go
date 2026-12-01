@@ -314,3 +314,14 @@ func TestDarkFeatures_CrashLoopGuardIsKubernetesOnly(t *testing.T) {
 		t.Fatal("on for a single host, where nothing can feed it")
 	}
 }
+
+// EXC-762: the chart and the single-host compose file set this exact name, and
+// the retry of a failed project ships dark.
+func TestDarkFeatures_FailedRetryVariable(t *testing.T) {
+	if got := featureEnv[features.FailedRetry]; got != "FEATURE_FAILEDRETRY" {
+		t.Fatalf("failed retry variable = %q, want FEATURE_FAILEDRETRY", got)
+	}
+	if defaultOn[features.FailedRetry] {
+		t.Fatal("failedretry must ship off")
+	}
+}

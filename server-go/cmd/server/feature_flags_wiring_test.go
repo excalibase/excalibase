@@ -126,6 +126,9 @@ var darkRoutes = map[features.Feature][]darkProbe{
 		{http.MethodGet, "/api/provision/" + matrixProjectA + "/major-upgrade"},
 		{http.MethodPost, "/api/provision/" + matrixProjectA + "/major-upgrade"},
 	},
+	features.FailedRetry: {
+		{http.MethodPost, "/api/provision/" + matrixProjectA + "/retry"},
+	},
 	features.SitePreviews: {
 		{http.MethodGet, "/api/projects/" + matrixProjectA + "/sites/site-1/previews"},
 		{http.MethodPut, "/api/projects/" + matrixProjectA + "/sites/site-1/previews/mode"},
