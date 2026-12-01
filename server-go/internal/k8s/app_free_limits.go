@@ -51,7 +51,7 @@ func (c *Client) ApplyFunctionRuntimeCap(ctx context.Context, namespace string, 
 		return false, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("read deno deployment: %w", err)
+		return false, fmt.Errorf("read the function runtime to cap it: %w", err)
 	}
 	patched := existing.DeepCopy()
 	limitDenoEgress(patched, DenoRuntimeSpec{EgressBitsPerSecond: bitsPerSecond})
@@ -59,7 +59,7 @@ func (c *Client) ApplyFunctionRuntimeCap(ctx context.Context, namespace string, 
 		return false, nil
 	}
 	if _, err := deployments.Update(ctx, patched, metav1.UpdateOptions{}); err != nil {
-		return false, fmt.Errorf("update deno deployment: %w", err)
+		return false, fmt.Errorf("cap the function runtime: %w", err)
 	}
 	return true, nil
 }
