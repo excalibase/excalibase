@@ -177,6 +177,9 @@ type KubeClient interface {
 	RuntimeClassPlacement(ctx context.Context, name string) (RuntimePlacement, error)
 	AppliedLimits(ctx context.Context, namespace string, app *apphost.App) (config.PlanLimits, bool, error)
 	ApplyAppLimits(ctx context.Context, namespace string, app *apphost.App, limits config.PlanLimits, opts AppRouteOptions) error
+	// LiveAppDeploy is the id of the deploy whose workload the app runs now; "" when none is recorded, which
+	// is an app made before deploys were recorded on its workload.
+	LiveAppDeploy(ctx context.Context, namespace string, app *apphost.App) (string, error)
 	PausedAppReplicas(ctx context.Context, namespace, appID, appName string) (int, error)
 	PausedAppImages(ctx context.Context, namespace, appID, appName string) ([]string, error)
 	SyncAppDomains(ctx context.Context, namespace string, app *apphost.App, hosts []string, opts AppDomainOptions) error

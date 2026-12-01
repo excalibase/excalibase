@@ -70,3 +70,15 @@ func (c *Client) ApplyAppLimits(ctx context.Context, namespace string, app *apph
 	}
 	return c.waitForApp(ctx, namespace, name, "", appLimitsRolloutTimeout)
 }
+
+// LiveAppDeploy is the deploy the app's Deployment was last applied for.
+func (c *Client) LiveAppDeploy(ctx context.Context, namespace string, app *apphost.App) (string, error) {
+	deployment, err := c.clientset.AppsV1().Deployments(namespace).Get(ctx, AppObjectName(app.Name), metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read app deployment: %w", err)
+	}
+	return deployment.Annotations[appDeployAnnotation], nil
+}

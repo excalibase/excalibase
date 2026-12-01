@@ -104,3 +104,16 @@ func (r *Runtime) restartUnder(ctx context.Context, app *apphost.App, summary co
 	}
 	return r.waitReady(ctx, app.Name, []string{id}, appLimitsReadyTimeout)
 }
+
+// LiveAppDeploy is the deploy the app's containers run: the route record's, else the newest container's.
+func (r *Runtime) LiveAppDeploy(ctx context.Context, namespace string, app *apphost.App) (string, error) {
+	project, err := r.opts.Projects.ProjectOf(namespace)
+	if err != nil {
+		return "", err
+	}
+	list, err := r.listApps(ctx, labelProject, project, labelApp, app.ID)
+	if err != nil || len(list) == 0 {
+		return "", err
+	}
+	return r.lastApplied(list)
+}
