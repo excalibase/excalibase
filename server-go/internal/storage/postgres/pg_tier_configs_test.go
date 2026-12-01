@@ -74,7 +74,7 @@ func TestTierConfigs_UpsertRoundTrip(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
 
-	want := config.TierConfig{MaxProjects: 10, Instances: 3, StorageSize: "100Gi", MaxStorageSize: "300Gi", MaxAppDiskSize: "40Gi", MaxApps: 7, Memory: "8Gi", CPU: "4", BackupEnabled: true,
+	want := config.TierConfig{MaxProjects: 10, Instances: 3, MaxCopies: 2, StorageSize: "100Gi", MaxStorageSize: "300Gi", MaxAppDiskSize: "40Gi", MaxApps: 7, Memory: "8Gi", CPU: "4", BackupEnabled: true,
 		Sites: config.SiteTierLimits{MaxSites: 9, MaxDeployBytes: 200 << 20, MaxFiles: 30_000, MaxFileBytes: 10 << 20, MaxDeploysPerHour: 45, MaxCustomDomains: 6, MaxPreviews: 7,
 			MaxServerSites: 2, MaxServerBundleBytes: 20 << 20, MaxServerCPUMillis: 150, MaxServerSubrequests: 40},
 		SiteBuilds: config.SiteBuildTierLimits{CPUMillis: 3000, Memory: "6Gi", Disk: "12Gi", TimeoutSeconds: 1500, Concurrency: 3},
@@ -91,6 +91,21 @@ func TestTierConfigs_UpsertRoundTrip(t *testing.T) {
 	}
 	if got != want {
 		t.Errorf("round trip mismatch:\n got  %+v\n want %+v", got, want)
+	}
+}
+
+// EXC-952: the migration seeds how many copies a plan allows; Free runs one.
+func TestTierConfigs_SeededMaxCopies(t *testing.T) {
+	store := testStore(t)
+	want := map[domain.TierType]int{domain.Free: 1, domain.Standard: 3, domain.Enterprise: 3}
+	for tier, copies := range want {
+		tc, ok, err := store.GetTierConfig(context.Background(), tier)
+		if err != nil || !ok {
+			t.Fatalf("GetTierConfig %s: ok=%v err=%v", tier, ok, err)
+		}
+		if tc.MaxCopies != copies {
+			t.Errorf("%s max copies = %d, want %d", tier, tc.MaxCopies, copies)
+		}
 	}
 }
 
@@ -121,7 +136,7 @@ func TestTierConfigs_AutoPauseColumn(t *testing.T) {
 		t.Errorf("STANDARD must never auto-pause by default, got %d", standard.AutoPauseAfterDays)
 	}
 
-	want := config.TierConfig{MaxProjects: 1, Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5", AutoPauseAfterDays: 3}
+	want := config.TierConfig{MaxProjects: 1, Instances: 1, MaxCopies: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5", AutoPauseAfterDays: 3}
 	version, err := store.UpsertTierConfig(ctx, domain.Free, want, nil)
 	if err != nil {
 		t.Fatalf("UpsertTierConfig: %v", err)

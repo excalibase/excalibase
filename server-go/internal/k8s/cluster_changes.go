@@ -113,7 +113,8 @@ func WithTier(cluster *unstructured.Unstructured, tier config.TierConfig, disk s
 	}
 	storageClass, _, _ := unstructured.NestedString(spec, "storage", "storageClass")
 	delete(spec, "affinity")
-	applyTierSizing(spec, tier, storageClass)
+	ready, _, _ := unstructured.NestedInt64(cluster.Object, "status", "readyInstances")
+	applyTierSizing(spec, tier, storageClass, int(ready))
 	_ = unstructured.SetNestedField(spec, disk, "storage", "size")
 	params := postgresParameters(spec)
 	// The plan owns the upload interval: one that names none gets the operator's, not the last plan's.

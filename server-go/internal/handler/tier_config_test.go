@@ -359,7 +359,7 @@ func TestTierHandler_Update_KeepsSiteLimitsLeftOut(t *testing.T) {
 	stored := config.SiteTierLimits{MaxSites: 7, MaxDeployBytes: 50 << 20, MaxFiles: 900, MaxFileBytes: 5 << 20, MaxDeploysPerHour: 3, MaxCustomDomains: 4, MaxPreviews: 3,
 		MaxServerSites: 2, MaxServerBundleBytes: 20 << 20, MaxServerCPUMillis: 100, MaxServerSubrequests: 30}
 	freeBuiltin, _ := config.GetTierConfig(domain.Free)
-	store := &fakeTierStore{m: map[domain.TierType]config.TierConfig{domain.Free: {Sites: stored, SiteBuilds: freeBuiltin.SiteBuilds, AppBuilds: freeBuiltin.AppBuilds}}}
+	store := &fakeTierStore{m: map[domain.TierType]config.TierConfig{domain.Free: {MaxCopies: 1, Sites: stored, SiteBuilds: freeBuiltin.SiteBuilds, AppBuilds: freeBuiltin.AppBuilds}}}
 	rec := httptest.NewRecorder()
 	NewTierHandler(store).Update(rec, newTierReqWithParam("PUT", body, string(domain.Free)))
 	want := stored
@@ -542,6 +542,33 @@ func TestTierHandler_Update_StoresAppBuildLimits(t *testing.T) {
 		`"appBuildTimeoutSeconds":900`, `"appBuildConcurrency":1`, `"appBuildMaxImage":"2Gi"`, `"appBuildMaxPerHour":30`} {
 		if !strings.Contains(rec.Body.String(), echoed) {
 			t.Errorf("response %s does not echo %s", rec.Body.String(), echoed)
+		}
+	}
+}
+
+// EXC-952: a body without maxCopies keeps the plan's current ceiling; one above
+// what an engine can run is refused.
+func TestTierHandler_Update_MaxCopies(t *testing.T) {
+	const base = `"instances":1,"storageSize":"5Gi","maxStorageSize":"5Gi","maxAppDiskSize":"1Gi","maxApps":2,"memory":"512Mi","cpu":"0.25"`
+	freeBuiltin, _ := config.GetTierConfig(domain.Free)
+	cases := map[string]struct {
+		body string
+		code int
+		want int
+	}{
+		"left out keeps the current": {`{` + base + `}`, http.StatusOK, 3},
+		"set is stored":              {`{` + base + `,"maxCopies":2}`, http.StatusOK, 2},
+		"above three is refused":     {`{` + base + `,"maxCopies":4}`, http.StatusBadRequest, 3},
+		"zero is refused":            {`{` + base + `,"maxCopies":0}`, http.StatusBadRequest, 3},
+	}
+	for name, c := range cases {
+		current := freeBuiltin
+		current.MaxCopies = 3
+		store := &fakeTierStore{m: map[domain.TierType]config.TierConfig{domain.Free: current}}
+		rec := httptest.NewRecorder()
+		NewTierHandler(store).Update(rec, newTierReqWithParam("PUT", c.body, string(domain.Free)))
+		if rec.Code != c.code || store.m[domain.Free].MaxCopies != c.want {
+			t.Errorf("%s: got %d %s, stored max copies %d; want %d and %d", name, rec.Code, rec.Body.String(), store.m[domain.Free].MaxCopies, c.code, c.want)
 		}
 	}
 }

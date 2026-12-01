@@ -103,6 +103,11 @@ type DatabaseInstance struct {
 	// starting disk, then whatever a resize or tier change grew it to. A
 	// restore sizes the new cluster from it (EXC-492).
 	StorageSize string `json:"storageSize,omitempty"`
+	// Copies is how many copies of the database run, chosen per database
+	// (EXC-952). nil only on a row an older server wrote; it is read from the
+	// cluster once and recorded, never taken from the plan. A general Update
+	// never writes it; only the copies change does.
+	Copies *int `json:"copies,omitempty"`
 
 	// Status
 	Status        string            `json:"status"`
@@ -217,6 +222,7 @@ func (inst *DatabaseInstance) Clone() *DatabaseInstance {
 	copied := *inst
 	copied.ID = clonePtr(inst.ID)
 	copied.Port = clonePtr(inst.Port)
+	copied.Copies = clonePtr(inst.Copies)
 	copied.DeletionProtection = clonePtr(inst.DeletionProtection)
 	copied.PoolerEnabled = clonePtr(inst.PoolerEnabled)
 	copied.NetworkPolicyEnabled = clonePtr(inst.NetworkPolicyEnabled)

@@ -12,6 +12,8 @@ type TierConfig struct {
 	Version     int
 	MaxProjects int
 	Instances   int
+	// MaxCopies is the most copies one database on the plan may run (EXC-952).
+	MaxCopies   int
 	StorageSize string
 	// MaxStorageSize is the largest disk a project on the tier may grow to;
 	// StorageSize is the disk it starts with (EXC-492).
@@ -107,6 +109,7 @@ var tiers = map[domain.TierType]TierConfig{
 	domain.Free: {
 		MaxProjects:        1,
 		Instances:          1,
+		MaxCopies:          1,
 		StorageSize:        "5Gi",
 		MaxStorageSize:     "5Gi",
 		MaxAppDiskSize:     "1Gi",
@@ -124,6 +127,7 @@ var tiers = map[domain.TierType]TierConfig{
 	domain.Standard: {
 		MaxProjects:      5,
 		Instances:        3,
+		MaxCopies:        3,
 		StorageSize:      "50Gi",
 		MaxStorageSize:   "500Gi",
 		MaxAppDiskSize:   "20Gi",
@@ -139,6 +143,7 @@ var tiers = map[domain.TierType]TierConfig{
 	domain.Enterprise: {
 		MaxProjects:      0, // unlimited
 		Instances:        5,
+		MaxCopies:        3,
 		StorageSize:      "500Gi",
 		MaxStorageSize:   "2Ti",
 		MaxAppDiskSize:   "100Gi",
@@ -159,4 +164,12 @@ func GetTierConfig(tier domain.TierType) (TierConfig, error) {
 		return TierConfig{}, fmt.Errorf("unknown tier: %s", tier)
 	}
 	return tc, nil
+}
+
+// WithCopies is the plan with the database's own copy count in place of the
+// plan's: every builder and admission check sizes a database from it, so one
+// database's choice never reads the plan's count (EXC-952).
+func (t TierConfig) WithCopies(copies int) TierConfig {
+	t.Instances = copies
+	return t
 }

@@ -129,7 +129,7 @@ func validateTierSizing(tier config.TierConfig) error {
 // applyTierSizing is the one place a tier becomes a cluster's instance count,
 // volume and CPU/memory, so a new and a restored project of the same tier
 // cannot drift apart.
-func applyTierSizing(spec map[string]interface{}, tier config.TierConfig, storageClass string) {
+func applyTierSizing(spec map[string]interface{}, tier config.TierConfig, storageClass string, readyInstances int) {
 	storage := map[string]interface{}{"size": tier.StorageSize}
 	if storageClass != "" {
 		storage["storageClass"] = storageClass
@@ -144,28 +144,44 @@ func applyTierSizing(spec map[string]interface{}, tier config.TierConfig, storag
 		spec["affinity"] = oneInstancePerNode()
 	}
 	applyUpdatePolicy(spec, tier.Instances)
-	applyReplicationGuarantee(spec, tier.Instances)
+	applyReplicationGuarantee(spec, tier.Instances, readyInstances)
 }
 
-// applyReplicationGuarantee makes a multi-instance cluster acknowledge a
-// commit only once one standby has it, so losing the primary loses no
-// acknowledged write (owner decision 2026-10-01, EXC-532). Required, not
-// preferred: with no standby up, writes wait instead of going ahead
-// unprotected. A single instance has no standby to wait for.
-func applyReplicationGuarantee(spec map[string]interface{}, instances int) {
+// synchronousDurability is the replication rule a cluster runs: none with one
+// copy; with two, a standby is waited for while it is up (preferred), because
+// required would stop every write whenever the only standby is down; with
+// three, required, so one standby may be down and no acknowledged write is
+// lost. A standby still copying its data is not waited for either: it is a
+// function of the ready count, so a rebuilt spec or a restarted change
+// converges on the same answer (EXC-952).
+func synchronousDurability(copies, readyInstances int) string {
+	switch {
+	case copies < 2:
+		return ""
+	case copies >= 3 && readyInstances >= copies:
+		return "required"
+	default:
+		return "preferred"
+	}
+}
+
+// applyReplicationGuarantee writes the rule synchronousDurability gives (owner
+// decision 2026-10-01, EXC-532, refined for 2 copies and for growth).
+func applyReplicationGuarantee(spec map[string]interface{}, instances, readyInstances int) {
 	postgresql, _ := spec["postgresql"].(map[string]interface{})
 	if postgresql == nil {
 		postgresql = map[string]interface{}{}
 		spec["postgresql"] = postgresql
 	}
-	if instances < 2 {
+	durability := synchronousDurability(instances, readyInstances)
+	if durability == "" {
 		delete(postgresql, "synchronous")
 		return
 	}
 	postgresql["synchronous"] = map[string]interface{}{
 		"method":         "any",
 		"number":         int64(1),
-		"dataDurability": "required",
+		"dataDurability": durability,
 	}
 }
 
@@ -373,7 +389,7 @@ func buildClusterSpec(opts PostgreSQLClusterOpts) map[string]interface{} {
 		"postgresql": postgresql,
 		"monitoring": monitoring,
 	}
-	applyTierSizing(spec, opts.Tier, opts.StorageClass)
+	applyTierSizing(spec, opts.Tier, opts.StorageClass, opts.Tier.Instances)
 
 	// The gateway sidecar is opt-in per cluster (EXC-409). A cluster that
 	// names no plugin is never handed to the injector, so an ordinary

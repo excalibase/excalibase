@@ -228,7 +228,7 @@ func TestWithTierMovesSynchronousReplicationWithTheInstanceCount(t *testing.T) {
 	standard := config.TierConfig{Instances: 3, StorageSize: "50Gi", Memory: "4Gi", CPU: "2", StatementTimeout: "30s"}
 	free := config.TierConfig{Instances: 1, StorageSize: "50Gi", Memory: "512Mi", CPU: "0.5", StatementTimeout: "15s"}
 	before := freeCluster(t)
-	up := WithTier(before, standard, "50Gi")
+	up := WithTier(withReadyInstances(before, 3), standard, "50Gi")
 	assertQuorumOfOne(t, up)
 	down := WithTier(up, free, "50Gi")
 	if sync, found := synchronousOf(t, down); found {

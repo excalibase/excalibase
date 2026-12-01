@@ -57,9 +57,11 @@ func (h *TierHandler) Routes(r chi.Router) {
 type tierConfigDTO struct {
 	Tier domain.TierType `json:"tier"`
 	// Version is sent back as If-Match so a save from an older read is refused.
-	Version     int    `json:"version"`
-	MaxProjects int    `json:"maxProjects"`
-	Instances   int    `json:"instances"`
+	Version     int `json:"version"`
+	MaxProjects int `json:"maxProjects"`
+	Instances   int `json:"instances"`
+	// MaxCopies is the most copies one database may run; left out keeps the plan's current value (EXC-952).
+	MaxCopies   *int   `json:"maxCopies"`
 	StorageSize string `json:"storageSize"`
 	// MaxStorageSize is the disk a project may grow to (EXC-492).
 	MaxStorageSize string `json:"maxStorageSize"`
@@ -103,6 +105,7 @@ func toTierDTO(tier domain.TierType, tc config.TierConfig) tierConfigDTO {
 		Version:        tc.Version,
 		MaxProjects:    tc.MaxProjects,
 		Instances:      tc.Instances,
+		MaxCopies:      &tc.MaxCopies,
 		StorageSize:    tc.StorageSize,
 		MaxStorageSize: tc.MaxStorageSize,
 		MaxAppDiskSize: tc.MaxAppDiskSize,
@@ -183,6 +186,10 @@ func (h *TierHandler) Update(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		httpError(w, "read tier: "+safeError(err), http.StatusInternalServerError)
 		return
+	}
+	tc.MaxCopies = current.MaxCopies
+	if dto.MaxCopies != nil {
+		tc.MaxCopies = *dto.MaxCopies
 	}
 	tc.Sites = dto.siteLimits(current.Sites)
 	tc.SiteBuilds = dto.siteBuildLimits(current.SiteBuilds)
@@ -326,6 +333,9 @@ const maxAppsPerProjectCeiling = 1000
 func validateTierConfig(tc config.TierConfig) error {
 	if tc.Instances < 1 {
 		return errors.New("instances must be >= 1")
+	}
+	if tc.MaxCopies < 1 || tc.MaxCopies > domain.MaxDatabaseCopies {
+		return fmt.Errorf("maxCopies must be between 1 and %d", domain.MaxDatabaseCopies)
 	}
 	if tc.MaxProjects < 0 {
 		return errors.New("maxProjects must be >= 0")
