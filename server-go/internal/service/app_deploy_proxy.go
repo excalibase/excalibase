@@ -32,7 +32,7 @@ func appSubject(app *apphost.App, image string, env []apphost.EnvVar, actor, sur
 	}
 	return abuse.AppSubject{
 		ProjectID: app.ProjectID, AppID: app.ID, Name: app.Name, Image: image,
-		EnvNames: names, Actor: actor, Surface: surface,
+		EnvNames: names, EnvValues: apphost.LiteralValues(env), Actor: actor, Surface: surface,
 	}
 }
 

@@ -193,3 +193,43 @@ func TestAppCreate_RefusesTheDisguisedFieldNotesNodeAndKeepsTheMessageGeneric(t 
 		t.Errorf("a refused app was stored")
 	}
 }
+
+func codeInEnv(value string) []map[string]any {
+	return []map[string]any{envLiteral("NODE_ID"), {"name": "NODE_OPTIONS", "kind": "literal", "value": value}}
+}
+
+const codeLoadingOptions = "--import=data:text/javascript,import{createServer}from'node:http';createServer(()=>{}).listen(8080)"
+
+// A security check never waits for a flag: the proxy flag is off here.
+func TestAppCreate_RefusesCodeLoadedFromTheEnvironmentWith400AndNoFlag(t *testing.T) {
+	r, store, audit := proxyGuardRouter(t, false)
+	body := validAppBody()
+	body["image"] = "node:20-slim"
+	body["env"] = codeInEnv(codeLoadingOptions)
+	w := doAppRequest(t, r, http.MethodPost, proxyAppsPath, body)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status %d, want 400: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "NODE_OPTIONS") || strings.Contains(w.Body.String(), "createServer") {
+		t.Errorf("the message names the variable and not its value: %s", w.Body.String())
+	}
+	if apps, _ := store.List(appTestProject); len(apps) != 0 {
+		t.Errorf("a refused app was stored")
+	}
+	if len(audit.entries) != 1 || audit.entries[0].Action != abuse.AuditActionEnvCodeRefused {
+		t.Errorf("audit entries = %+v", audit.entries)
+	}
+}
+
+func TestAppCreate_AnOrdinaryNodeOptionsIsAllowed(t *testing.T) {
+	r, _, audit := proxyGuardRouter(t, false)
+	body := validAppBody()
+	body["image"] = "node:20-slim"
+	body["env"] = codeInEnv("--max-old-space-size=512")
+	if w := doAppRequest(t, r, http.MethodPost, proxyAppsPath, body); w.Code != http.StatusCreated {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	if len(audit.entries) != 0 {
+		t.Errorf("audit entries = %+v", audit.entries)
+	}
+}

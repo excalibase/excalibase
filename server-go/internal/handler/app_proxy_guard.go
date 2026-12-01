@@ -16,7 +16,7 @@ func proxySubject(r *http.Request, app *apphost.App, surface string) abuse.AppSu
 	}
 	return abuse.AppSubject{
 		ProjectID: app.ProjectID, AppID: app.ID, Name: app.Name, Image: app.Image,
-		EnvNames: names, Actor: actorID(r), Surface: surface,
+		EnvNames: names, EnvValues: apphost.LiteralValues(app.Env), Actor: actorID(r), Surface: surface,
 	}
 }
 
@@ -25,6 +25,10 @@ func refuseProxy(w http.ResponseWriter, r *http.Request, guard *abuse.AppGuard, 
 	err := guard.Check(r.Context(), proxySubject(r, app, surface))
 	if err == nil {
 		return false
+	}
+	if errors.Is(err, abuse.ErrEnvLoadsCode) {
+		httpError(w, err.Error(), http.StatusBadRequest)
+		return true
 	}
 	if !errors.Is(err, abuse.ErrProxyApp) && !errors.Is(err, abuse.ErrBlockedRegistry) {
 		httpError(w, safeError(err), http.StatusInternalServerError)

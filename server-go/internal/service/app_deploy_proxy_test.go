@@ -197,3 +197,36 @@ func TestDeploy_RefusesTheDisguisedFieldNotesNodeBeforeAnythingRuns(t *testing.T
 		t.Errorf("audit entries = %d, want 1", len(audit.entries))
 	}
 }
+
+func codeLoadingEnv() []apphost.EnvVar {
+	value := "--import=data:text/javascript,console.log(1)"
+	return []apphost.EnvVar{{Name: "NODE_OPTIONS", Kind: apphost.KindLiteral, Value: &value}}
+}
+
+// The check is not behind the proxy flag, and it covers every way a deploy starts.
+func TestDeploy_RefusesCodeLoadedFromTheEnvironmentOnEveryDeployPathWithNoFlag(t *testing.T) {
+	app := sampleDeployApp()
+	app.Env = codeLoadingEnv()
+	svc, deploys, kube := newDeployTestService(t, app)
+	audit := &proxyAudit{}
+	svc.SetProxyGuard(abuse.NewAppGuard(features.NewStatic(), audit))
+
+	if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1"); !errors.Is(err, abuse.ErrEnvLoadsCode) {
+		t.Errorf("DeployApp: %v", err)
+	}
+	if _, err := svc.DeployAppAs(context.Background(), app.ProjectID, app.ID, ciOrigin()); !errors.Is(err, abuse.ErrEnvLoadsCode) {
+		t.Errorf("DeployAppAs: %v", err)
+	}
+	if _, _, err := svc.QueueDeploy(context.Background(), app.ProjectID, app.ID, "dev-1"); !errors.Is(err, abuse.ErrEnvLoadsCode) {
+		t.Errorf("QueueDeploy: %v", err)
+	}
+	if _, err := svc.DeployCurrent(context.Background(), app.ProjectID, app.ID, ciOrigin()); !errors.Is(err, abuse.ErrEnvLoadsCode) {
+		t.Errorf("DeployCurrent: %v", err)
+	}
+	if countCalls(kube, "ApplyAppWorkload") != 0 || len(deploys.deploys) != 0 {
+		t.Errorf("a refused deploy reached the cluster or the store: %v", kube.Calls)
+	}
+	if len(audit.entries) == 0 || audit.entries[0].Action != abuse.AuditActionEnvCodeRefused {
+		t.Errorf("audit = %+v", audit.entries)
+	}
+}

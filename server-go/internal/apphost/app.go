@@ -249,6 +249,18 @@ type EnvVar struct {
 	Secret    *SecretRef       `json:"secret,omitempty"`
 }
 
+// LiteralValues maps each literal variable to its value. Secrets and references
+// are left out: their values are not the app's to read here.
+func LiteralValues(env []EnvVar) map[string]string {
+	values := make(map[string]string, len(env))
+	for _, variable := range env {
+		if variable.Kind == KindLiteral && variable.Value != nil {
+			values[variable.Name] = *variable.Value
+		}
+	}
+	return values
+}
+
 // App is one customer application within a project.
 type App struct {
 	ID        string `json:"id"`
