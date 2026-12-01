@@ -292,11 +292,14 @@ export async function openApp(page: Page, projectId: string, appId: string, tab 
 }
 
 /** Opens a site's own page: the v1 page, or with studio_v2 forced on the site panel's tab on the services view. */
-export async function openSite(page: Page, projectId: string, siteId: string, tab = 'overview') {
+export async function openSite(page: Page, projectId: string, siteId: string, tab = 'overview', { ownList = false } = {}) {
   if (!FORCED_V2) return page.goto(`/project/${projectId}/sites/${siteId}`);
-  await page.route(`**/api/projects/${projectId}/sites/`, (route) => route.fulfill(json([
-    { id: siteId, projectId, name: siteId, hostname: `${siteId}.excalibase.app`, url: `https://${siteId}.excalibase.app`, spaFallback: false },
-  ])));
+  // A spec that serves the sites list itself (and changes it) keeps its own answer.
+  if (!ownList) {
+    await page.route(`**/api/projects/${projectId}/sites/`, (route) => route.fulfill(json([
+      { id: siteId, projectId, name: siteId, hostname: `${siteId}.excalibase.app`, url: `https://${siteId}.excalibase.app`, spaFallback: false },
+    ])));
+  }
   await page.route(`**/api/projects/${projectId}/apps/`, (route) => route.fulfill(json([])));
   return page.goto(`/project/${projectId}?service=site:${siteId}&tab=${tab}`);
 }

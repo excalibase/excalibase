@@ -10,8 +10,8 @@ vi.mock('./ContainerDetailPage', () => ({ ContainerDetailPage: () => <p>v1 app p
 vi.mock('./SiteDetailPage', () => ({ SiteDetailPage: () => <p>v1 site page</p> }));
 
 function Where() {
-  const { pathname, search } = useLocation();
-  return <p data-testid="where">{pathname + search}</p>;
+  const { pathname, search, hash } = useLocation();
+  return <p data-testid="where">{pathname + search + hash}</p>;
 }
 
 function renderAt(path: string, flag: boolean) {
@@ -45,6 +45,11 @@ describe('app and site detail routes', () => {
   test('flag on: a site URL opens the site panel on the services view', async () => {
     renderAt('/project/p1/sites/web', true);
     expect(await screen.findByTestId('where')).toHaveTextContent('/project/p1?service=site%3Aweb');
+  });
+
+  test('flag on: the link\'s tab and fragment go along to the panel', async () => {
+    renderAt('/project/p1/containers/api?tab=deploys#builds', true);
+    expect(await screen.findByTestId('where')).toHaveTextContent('/project/p1?service=app%3Aapi&tab=deploys#builds');
   });
 
   test('flag on: an id the panel cannot name opens the services view with no panel', async () => {
