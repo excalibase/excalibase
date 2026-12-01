@@ -171,8 +171,8 @@ func TestOnlyOneFunctionMintsContainerIds(t *testing.T) {
 		}
 		minters = append(minters, name)
 	}
-	if len(minters) != 1 || minters[0] != "dbi_ensure_container" {
-		t.Fatalf("exactly dbi_ensure_container may mint prj- ids, found %v", minters)
+	if len(minters) != 1 || minters[0] != "container_mint_id" {
+		t.Fatalf("exactly container_mint_id may mint prj- ids, found %v", minters)
 	}
 	for _, trigger := range []string{"dbi_t1_container_insert", "dbi_t2_container_update", "dbi_t3_container_delete"} {
 		if syncInt(t, store, `SELECT count(*) FROM pg_trigger WHERE tgname = $1 AND NOT tgisinternal`, trigger) != 1 {
@@ -240,7 +240,7 @@ func TestUpdateOfASecondDatabaseDoesNotTouchTheContainer(t *testing.T) {
 	}
 }
 
-func TestUpdateNeverOverwritesADeletedContainer(t *testing.T) {
+func TestT2NeverOverwritesDeletedStatus(t *testing.T) {
 	store := testStore(t)
 	oldInsert(t, store, "proj-gone", "org-1")
 	id := containerIDOf(t, store, "proj-gone")

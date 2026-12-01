@@ -194,6 +194,8 @@ var darkWork = map[features.Feature]string{
 	features.OneTimeCredentials: "TestCredentialsStillCarryThePasswordWhileOneTimeIsOff",
 	// Off, a new personal token stays a legacy bearer token (internal/handler).
 	features.AccessKeys: "TestCreateToken_FlagOffStaysLegacy",
+	// Only compares and reports: off, no database row is read for the comparison (internal/projectshadow).
+	features.ProjectStoreShadow: "TestShadowReadIsSilentWhenTheFlagIsOff",
 	// Only MCP's invoke_function reads it; no route is gated (internal/mcpserver).
 	features.FunctionInvoke: "TestDarkToolsFollowTheirFeature",
 	// Off, rotation leaves sessions alone, credentials carry no reader and the

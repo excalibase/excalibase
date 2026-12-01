@@ -1,0 +1,190 @@
+package fakestore
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+)
+
+// Projects is an in-memory storage.ProjectWriteStore. It passes the same
+// contract as the Postgres store (projectstoretest), writes are all-or-nothing
+// like a transaction, and ids are minted from a counter in the same shape.
+type Projects struct {
+	mu        sync.Mutex
+	projects  map[string]domain.Project
+	databases map[string]string // database id to container id
+	minted    int
+}
+
+// NewProjects returns an empty store.
+func NewProjects() *Projects {
+	return &Projects{projects: map[string]domain.Project{}, databases: map[string]string{}}
+}
+
+// FindProject reads one container.
+func (p *Projects) FindProject(_ context.Context, id string) (*domain.Project, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	found, ok := p.projects[id]
+	if !ok {
+		return nil, storage.ErrContainerNotFound
+	}
+	return &found, nil
+}
+
+// ProjectForDatabase reads the container that holds a database.
+func (p *Projects) ProjectForDatabase(ctx context.Context, databaseID string) (*domain.Project, error) {
+	p.mu.Lock()
+	container, ok := p.databases[databaseID]
+	p.mu.Unlock()
+	if !ok {
+		return nil, storage.ErrContainerNotFound
+	}
+	return p.FindProject(ctx, container)
+}
+
+// ProjectsOfOrg lists an org's containers, oldest first.
+func (p *Projects) ProjectsOfOrg(_ context.Context, orgID string) ([]domain.Project, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []domain.Project
+	for _, project := range p.projects {
+		if project.OrgID == orgID {
+			out = append(out, project)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+// DatabasesInProject counts the databases a container holds.
+func (p *Projects) DatabasesInProject(_ context.Context, projectID string) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	count := 0
+	for _, container := range p.databases {
+		if container == projectID {
+			count++
+		}
+	}
+	return count, nil
+}
+
+// WithV2Writer runs fn against a copy and keeps it only when fn succeeds.
+func (p *Projects) WithV2Writer(_ context.Context, fn func(storage.ProjectWriter) error) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	scratch := &fakeWriter{store: p, projects: map[string]domain.Project{}, databases: map[string]string{}, live: true}
+	for id, project := range p.projects {
+		scratch.projects[id] = project
+	}
+	for id, container := range p.databases {
+		scratch.databases[id] = container
+	}
+	scratch.minted = p.minted
+	if err := fn(scratch); err != nil {
+		return err
+	}
+	p.projects, p.databases, p.minted = scratch.projects, scratch.databases, scratch.minted
+	return nil
+}
+
+// BareProjectWriter is a writer with no transaction: every write is refused.
+func (p *Projects) BareProjectWriter() storage.ProjectWriter { return &fakeWriter{store: p} }
+
+type fakeWriter struct {
+	store     *Projects
+	live      bool
+	projects  map[string]domain.Project
+	databases map[string]string
+	minted    int
+}
+
+const base32Alphabet = "abcdefghijklmnopqrstuvwxyz234567"
+
+func (w *fakeWriter) mint() string {
+	w.minted++
+	suffix := make([]byte, 12)
+	for i, n := 0, w.minted; i < len(suffix); i++ {
+		suffix[len(suffix)-1-i] = base32Alphabet[n%32]
+		n /= 32
+	}
+	return "prj-" + string(suffix)
+}
+
+func (w *fakeWriter) CreateProject(_ context.Context, project *domain.Project) error {
+	if !w.live {
+		return storage.ErrV2WriteOutsideTransaction
+	}
+	if project.ID == "" {
+		project.ID = w.mint()
+	}
+	if _, taken := w.projects[project.ID]; taken {
+		return storage.ErrContainerExists
+	}
+	if project.LegacyID != "" {
+		for _, other := range w.projects {
+			if other.LegacyID == project.LegacyID {
+				return storage.ErrContainerExists
+			}
+		}
+	}
+	if project.Status == "" {
+		project.Status = domain.ProjectActive
+	}
+	now := time.Now()
+	project.CreatedAt, project.UpdatedAt = now, now
+	w.projects[project.ID] = *project
+	return nil
+}
+
+func (w *fakeWriter) UpdateProject(_ context.Context, project *domain.Project) error {
+	if !w.live {
+		return storage.ErrV2WriteOutsideTransaction
+	}
+	current, ok := w.projects[project.ID]
+	if !ok {
+		return storage.ErrContainerNotFound
+	}
+	project.LegacyID, project.CreatedAt = current.LegacyID, current.CreatedAt
+	project.UpdatedAt = time.Now()
+	w.projects[project.ID] = *project
+	return nil
+}
+
+func (w *fakeWriter) DeleteProject(_ context.Context, id string) error {
+	if !w.live {
+		return storage.ErrV2WriteOutsideTransaction
+	}
+	if _, ok := w.projects[id]; !ok {
+		return storage.ErrContainerNotFound
+	}
+	delete(w.projects, id)
+	return nil
+}
+
+func (w *fakeWriter) InsertDatabase(_ context.Context, inst *domain.DatabaseInstance, projectID string) error {
+	if !w.live {
+		return storage.ErrV2WriteOutsideTransaction
+	}
+	if _, taken := w.databases[inst.ProjectID]; taken {
+		return storage.ErrProjectExists
+	}
+	w.databases[inst.ProjectID] = projectID
+	return nil
+}
+
+func (w *fakeWriter) UpdateDatabase(_ context.Context, inst *domain.DatabaseInstance) error {
+	if !w.live {
+		return storage.ErrV2WriteOutsideTransaction
+	}
+	if _, ok := w.databases[inst.ProjectID]; !ok {
+		return fmt.Errorf("%w: %s", storage.ErrProjectNotFound, inst.ProjectID)
+	}
+	return nil
+}

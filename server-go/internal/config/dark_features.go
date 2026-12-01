@@ -66,6 +66,7 @@ var featureEnv = map[features.Feature]string{
 	features.FreeLimits:         "FEATURE_FREELIMITS",
 	features.MaintenanceUpdates: "FEATURE_MAINTENANCEUPDATES",
 	features.AccessKeys:         "FEATURE_ACCESSKEYS",
+	features.ProjectStoreShadow: "FEATURE_PROJECTSTORESHADOW",
 }
 
 // defaultOn are the features that are on until their variable says "false":
