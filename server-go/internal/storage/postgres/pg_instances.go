@@ -632,7 +632,6 @@ var projectOwnedTables = []projectOwnedTable{
 	{"nats_credentials", `DELETE FROM nats_credentials WHERE project_id = $1`},
 	{"storage_buckets", `DELETE FROM storage_buckets WHERE project_id = $1`}, // storage_objects cascade from these
 	{"storage_quota", `DELETE FROM storage_quota WHERE project_id = $1`},
-	{"project_members", `DELETE FROM project_members WHERE project_id = $1`},
 	{"access_tokens", `DELETE FROM access_tokens WHERE project_id = $1`},
 	// Running counters, not history: a later project with this id starts from zero.
 	{"request_metric_totals", `DELETE FROM request_metric_totals WHERE project_id = $1`},
@@ -643,6 +642,24 @@ var projectOwnedTables = []projectOwnedTable{
 type projectOwnedTable struct {
 	name      string
 	deleteSQL string
+}
+
+// deleteMembersOfLastDatabase removes the members of the container this database
+// is the last one of. While a sibling database remains, the members are the
+// container's and stay; a member row filed only under this project id goes with it.
+func deleteMembersOfLastDatabase(tx *sql.Tx, projectID string) error {
+	if _, err := tx.Exec(`DELETE FROM project_members WHERE project_id = $1 AND container_id IS NULL`, projectID); err != nil {
+		return fmt.Errorf("delete project_members rows: %w", err)
+	}
+	_, err := tx.Exec(`
+		DELETE FROM project_members m
+		WHERE m.container_id = (SELECT container_id FROM database_instances WHERE project_id = $1)
+		  AND NOT EXISTS (SELECT 1 FROM database_instances o
+		                  WHERE o.container_id = m.container_id AND o.project_id <> $1)`, projectID)
+	if err != nil {
+		return fmt.Errorf("delete project_members rows: %w", err)
+	}
+	return nil
 }
 
 // Delete removes the project and everything filed under it.
@@ -657,6 +674,9 @@ func (s *Store) Delete(projectID string) error {
 		if _, err := tx.Exec(table.deleteSQL, projectID); err != nil {
 			return fmt.Errorf("delete %s rows: %w", table.name, err)
 		}
+	}
+	if err := deleteMembersOfLastDatabase(tx, projectID); err != nil {
+		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM database_instances WHERE project_id = $1`, projectID); err != nil {
 		return fmt.Errorf("delete project row: %w", err)

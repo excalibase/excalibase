@@ -238,11 +238,40 @@ func (s *Store) GetOrgMember(ctx context.Context, orgID, userID string) (*domain
 
 // --- Project Members ---
 
+// Members belong to the container, so a database id reaches them through the
+// container it is in. A row the previous binary wrote before its container id was
+// filled is still found by the project id it carries.
+const memberOfProject = `(m.container_id = (SELECT container_id FROM database_instances WHERE project_id = $1)
+	OR (m.container_id IS NULL AND m.project_id = $1))`
+
 func (s *Store) AddProjectMember(ctx context.Context, m *domain.ProjectMember) error {
-	now := time.Now().UTC()
-	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO project_members (project_id, org_id, user_id, role, created_at) VALUES ($1, $2, $3, $4, $5)`,
-		m.ProjectID, m.OrgID, m.UserID, m.Role, now)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin add project member: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
+	var containerID sql.NullString
+	err = tx.QueryRowContext(ctx, `SELECT container_id FROM database_instances WHERE project_id = $1`, m.ProjectID).Scan(&containerID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("find the container of %s: %w", m.ProjectID, err)
+	}
+	if containerID.Valid {
+		// One add at a time per container, so two databases cannot both add the same user.
+		if _, err := tx.ExecContext(ctx, `SELECT 1 FROM projects WHERE id = $1 FOR UPDATE`, containerID.String); err != nil {
+			return fmt.Errorf("lock the container of %s: %w", m.ProjectID, err)
+		}
+		var present bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM project_members WHERE container_id = $1 AND user_id = $2)`,
+			containerID.String, m.UserID).Scan(&present); err != nil {
+			return fmt.Errorf("look for the member: %w", err)
+		}
+		if present {
+			return storage.ErrProjectMemberExists
+		}
+	}
+	_, err = tx.ExecContext(ctx,
+		`INSERT INTO project_members (project_id, org_id, user_id, role, created_at, container_id) VALUES ($1, $2, $3, $4, $5, $6)`,
+		m.ProjectID, m.OrgID, m.UserID, m.Role, time.Now().UTC(), containerID)
 	var pqErr *pq.Error
 	if errors.As(err, &pqErr) {
 		switch string(pqErr.Code) {
@@ -252,18 +281,21 @@ func (s *Store) AddProjectMember(ctx context.Context, m *domain.ProjectMember) e
 			return storage.ErrUserNotFound
 		}
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) RemoveProjectMember(ctx context.Context, projectID, userID string) error {
 	_, err := s.db.ExecContext(ctx,
-		`DELETE FROM project_members WHERE project_id = $1 AND user_id = $2`, projectID, userID)
+		`DELETE FROM project_members m WHERE `+memberOfProject+` AND m.user_id = $2`, projectID, userID)
 	return err
 }
 
 func (s *Store) UpdateProjectMemberRole(ctx context.Context, projectID, userID, role string) error {
 	_, err := s.db.ExecContext(ctx,
-		`UPDATE project_members SET role = $1 WHERE project_id = $2 AND user_id = $3`, role, projectID, userID)
+		`UPDATE project_members m SET role = $3 WHERE `+memberOfProject+` AND m.user_id = $2`, projectID, userID, role)
 	return err
 }
 
@@ -271,7 +303,7 @@ func (s *Store) ListProjectMembers(ctx context.Context, projectID string) ([]*do
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT m.project_id, m.org_id, m.user_id, m.role, m.created_at, u.email, u.username
 		 FROM project_members m JOIN users u ON m.user_id = u.id
-		 WHERE m.project_id = $1`, projectID)
+		 WHERE `+memberOfProject, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -298,7 +330,7 @@ func (s *Store) GetProjectMember(ctx context.Context, projectID, userID string) 
 	err := s.db.QueryRowContext(ctx,
 		`SELECT m.project_id, m.org_id, m.user_id, m.role, m.created_at, u.email, u.username
 		 FROM project_members m JOIN users u ON m.user_id = u.id
-		 WHERE m.project_id = $1 AND m.user_id = $2`, projectID, userID,
+		 WHERE `+memberOfProject+` AND m.user_id = $2`, projectID, userID,
 	).Scan(&m.ProjectID, &m.OrgID, &m.UserID, &m.Role, &createdAt, &m.Email, &m.Username)
 	if err != nil {
 		return nil, fmt.Errorf("project member not found: %w", err)
