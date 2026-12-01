@@ -251,8 +251,13 @@ func (s *Store) AddProjectMember(ctx context.Context, m *domain.ProjectMember) e
 	}
 	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
 	var containerID sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT container_id FROM database_instances WHERE project_id = $1`, m.ProjectID).Scan(&containerID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	// The database row is shared-locked, so it cannot be deleted under the add; then the
+	// container row, the lock order a delete takes too.
+	err = tx.QueryRowContext(ctx, `SELECT container_id FROM database_instances WHERE project_id = $1 FOR SHARE`, m.ProjectID).Scan(&containerID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return storage.ErrProjectNotFound
+	}
+	if err != nil {
 		return fmt.Errorf("find the container of %s: %w", m.ProjectID, err)
 	}
 	if containerID.Valid {

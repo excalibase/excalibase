@@ -71,6 +71,9 @@ func TestAddProjectMemberReportsDuplicatesAndUnknownUsers(t *testing.T) {
 	if err := store.CreateOrgWithOwner(ctx, ownedOrg("org-a", "org-a", alice, domain.Free), 0); err != nil {
 		t.Fatalf("create: %v", err)
 	}
+	if err := store.Create(instanceRow("p1", "org-a")); err != nil {
+		t.Fatalf("create project: %v", err)
+	}
 	member := &domain.ProjectMember{ProjectID: "p1", OrgID: "org-a", UserID: alice, Role: domain.ProjectRoleViewer}
 	if err := store.AddProjectMember(ctx, member); err != nil {
 		t.Fatalf("first: %v", err)
@@ -81,5 +84,9 @@ func TestAddProjectMemberReportsDuplicatesAndUnknownUsers(t *testing.T) {
 	ghost := &domain.ProjectMember{ProjectID: "p1", OrgID: "org-a", UserID: "ghost", Role: domain.ProjectRoleViewer}
 	if err := store.AddProjectMember(ctx, ghost); !errors.Is(err, storage.ErrUserNotFound) {
 		t.Errorf("unknown user: got %v", err)
+	}
+	lost := &domain.ProjectMember{ProjectID: "no-such-project", OrgID: "org-a", UserID: alice, Role: domain.ProjectRoleViewer}
+	if err := store.AddProjectMember(ctx, lost); !errors.Is(err, storage.ErrProjectNotFound) {
+		t.Errorf("a database that does not exist: got %v", err)
 	}
 }

@@ -668,6 +668,11 @@ func (s *Store) Delete(projectID string) error {
 	}
 	defer tx.Rollback()
 
+	// The database row, then its container, as a member add locks them, so a delete and an add
+	// (or two sibling deletes) see one another instead of each missing the other.
+	if _, err := tx.Exec(`SELECT 1 FROM projects WHERE id = (SELECT container_id FROM database_instances WHERE project_id = $1 FOR UPDATE) FOR UPDATE`, projectID); err != nil {
+		return fmt.Errorf("lock the container of %s: %w", projectID, err)
+	}
 	for _, table := range projectOwnedTables {
 		if _, err := tx.Exec(table.deleteSQL, projectID); err != nil {
 			return fmt.Errorf("delete %s rows: %w", table.name, err)

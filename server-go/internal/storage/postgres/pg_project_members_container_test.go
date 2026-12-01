@@ -5,7 +5,10 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -179,5 +182,111 @@ func TestDeleteReportsMembersThatCannotBeRemoved(t *testing.T) {
 	}
 	if got := syncInt(t, store, `SELECT count(*) FROM database_instances WHERE project_id IN ($1, $2)`, first, second); got != 2 {
 		t.Fatalf("the failed delete changed %d rows", 2-got)
+	}
+}
+
+// holdContainer locks the container row the way a member write or a delete does, until release.
+func holdContainer(t *testing.T, store *Store, database string) (release func()) {
+	t.Helper()
+	tx, err := store.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`SELECT 1 FROM projects WHERE id = (SELECT container_id FROM database_instances WHERE project_id = $1) FOR UPDATE`, database); err != nil {
+		t.Fatal(err)
+	}
+	return func() { _ = tx.Rollback() }
+}
+
+// blockedWhileHeld runs step and reports whether it finished before the lock was released.
+func blockedWhileHeld(t *testing.T, release func(), step func() error) bool {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- step() }()
+	select {
+	case <-done:
+		return false
+	case <-time.After(400 * time.Millisecond):
+	}
+	release()
+	if err := <-done; err != nil {
+		t.Logf("step ended with %v after release", err)
+	}
+	return true
+}
+
+func TestAddProjectMemberWaitsForTheContainerLock(t *testing.T) {
+	store := testStore(t)
+	first, _, user := twoDatabases(t, store, "org-pi")
+	release := holdContainer(t, store, first)
+	if !blockedWhileHeld(t, release, func() error {
+		return store.AddProjectMember(context.Background(), &domain.ProjectMember{ProjectID: first, OrgID: "org-pi", UserID: user, Role: domain.ProjectRoleViewer})
+	}) {
+		t.Fatal("adding a member must wait for the container lock, or two databases can add the same user")
+	}
+}
+
+func TestDeleteWaitsForTheContainerLock(t *testing.T) {
+	store := testStore(t)
+	first, _, _ := twoDatabases(t, store, "org-pj")
+	release := holdContainer(t, store, first)
+	if !blockedWhileHeld(t, release, func() error { return store.Delete(first) }) {
+		t.Fatal("deleting a database must take the container lock a member add takes")
+	}
+}
+
+func TestAddProjectMemberToAMissingDatabaseIsNotFound(t *testing.T) {
+	store := testStore(t)
+	seedOrg(t, store, "org-pk")
+	err := store.AddProjectMember(context.Background(), &domain.ProjectMember{ProjectID: "db-gone", OrgID: "org-pk", UserID: "owner-org-pk", Role: domain.ProjectRoleViewer})
+	if !errors.Is(err, storage.ErrProjectNotFound) {
+		t.Fatalf("got %v", err)
+	}
+	if got := syncInt(t, store, `SELECT count(*) FROM project_members WHERE project_id = 'db-gone'`); got != 0 {
+		t.Fatalf("a member row was written for a database that does not exist: %d", got)
+	}
+}
+
+// The last database goes while a member is being added: whichever wins, no member row is left behind.
+func TestDeleteLastDatabaseAndAddMemberLeaveNoOrphanRows(t *testing.T) {
+	store := testStore(t)
+	for round := 0; round < 25; round++ {
+		org := fmt.Sprintf("org-r%d", round)
+		first, second, user := twoDatabases(t, store, org)
+		if err := store.Delete(first); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); _ = store.Delete(second) }()
+		go func() {
+			defer wg.Done()
+			_ = store.AddProjectMember(context.Background(), &domain.ProjectMember{ProjectID: second, OrgID: org, UserID: user, Role: domain.ProjectRoleViewer})
+		}()
+		wg.Wait()
+		if got := syncInt(t, store, `SELECT count(*) FROM project_members WHERE org_id = $1`, org); got != 0 {
+			t.Fatalf("round %d: %d member rows left for a container with no database", round, got)
+		}
+	}
+}
+
+// Two sibling deletes at once: each must see the other go, so the members do not outlive both.
+func TestTwoSiblingDeletesRemoveTheMembers(t *testing.T) {
+	store := testStore(t)
+	for round := 0; round < 25; round++ {
+		org := fmt.Sprintf("org-s%d", round)
+		first, second, user := twoDatabases(t, store, org)
+		if err := store.AddProjectMember(context.Background(), &domain.ProjectMember{ProjectID: first, OrgID: org, UserID: user, Role: domain.ProjectRoleViewer}); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		for _, id := range []string{first, second} {
+			wg.Add(1)
+			go func() { defer wg.Done(); _ = store.Delete(id) }()
+		}
+		wg.Wait()
+		if got := syncInt(t, store, `SELECT count(*) FROM project_members WHERE org_id = $1`, org); got != 0 {
+			t.Fatalf("round %d: %d members survived both deletes", round, got)
+		}
 	}
 }

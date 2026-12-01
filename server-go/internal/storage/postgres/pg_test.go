@@ -812,6 +812,9 @@ func TestProjectMemberCRUD(t *testing.T) {
 
 	store.CreateOrg(ctx, &domain.Org{ID: "org-p", Name: "ProjOrg", Slug: "proj-org", Tier: domain.Free, OwnerID: userID})
 
+	if err := store.Create(instanceRow(testMyProject, "org-p")); err != nil {
+		t.Fatalf("create the project the member joins: %v", err)
+	}
 	if err := store.AddProjectMember(ctx, &domain.ProjectMember{
 		ProjectID: testMyProject, OrgID: "org-p", UserID: charlieID, Role: domain.ProjectRoleEditor,
 	}); err != nil {
