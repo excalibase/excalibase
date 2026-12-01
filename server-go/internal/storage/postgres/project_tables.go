@@ -66,8 +66,8 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"app_net_samples":             ScopeContainer,
 	"apps":                        ScopeContainer,
 	"credit_paused_services":      ScopeContainer,
-	"host_log_budget":             ScopeContainer,
-	"host_log_cursors":            ScopeContainer,
+	"host_log_budget":             ScopeDatabase,
+	"host_log_cursors":            ScopeDatabase,
 	"log_drains":                  ScopeContainer,
 	"project_app_network":         ScopeContainer,
 	"project_log_deletions":       ScopeContainer,
@@ -92,25 +92,6 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"egress_caps":       ScopeOwner,
 	// Credential: a token bound to one id by string.
 	"access_tokens": ScopeCredential,
-}
-
-// hostLogCursorsTable already has a container_id of its own: the Docker
-// container, and its primary key. Its project container column is named apart.
-const hostLogCursorsTable = "host_log_cursors"
-
-// ContainerColumn is the column that holds a container-level table's project
-// container id: container_id, except on host_log_cursors (see above). It is
-// empty for a table that is not container-level. The migration generator, the
-// parity check and the contract step all read this one mapping.
-func ContainerColumn(table string) string {
-	switch {
-	case ProjectIDTables[table] != ScopeContainer:
-		return ""
-	case table == hostLogCursorsTable:
-		return "project_container_id"
-	default:
-		return "container_id"
-	}
 }
 
 // ContainerTables lists the container-level tables, sorted.

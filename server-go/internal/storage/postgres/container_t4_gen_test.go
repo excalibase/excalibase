@@ -11,22 +11,37 @@ import (
 // bans dynamic SQL in a migration, so the file is written by Go and this test
 // holds the committed file to its output.
 
-func TestContainerColumnMapping(t *testing.T) {
+func TestContainerTablesAreThe25ContainerLevelOnes(t *testing.T) {
 	tables := ContainerTables()
-	if len(tables) != 27 {
-		t.Fatalf("27 container-level tables, got %d", len(tables))
+	if len(tables) != 25 {
+		t.Fatalf("25 container-level tables, got %d", len(tables))
 	}
-	for _, table := range tables {
-		want := "container_id"
-		if table == "host_log_cursors" {
-			want = "project_container_id"
-		}
-		if got := ContainerColumn(table); got != want {
-			t.Errorf("%s: column %q, want %q (host_log_cursors.container_id is the Docker container)", table, got, want)
+	// The host log shipper only ships database containers (hostlogs/shipper.go), so its
+	// cursor and budget tables are per database; host_log_cursors.container_id is the Docker id.
+	for _, table := range []string{"host_log_cursors", "host_log_budget"} {
+		if ProjectIDTables[table] != ScopeDatabase {
+			t.Errorf("%s ships database containers only: it is database-level", table)
 		}
 	}
-	if ContainerColumn("access_tokens") != "" || ContainerColumn("egress_caps") != "" {
-		t.Error("only container-level tables have a container column")
+}
+
+// T4 copies no row: reading NEW.container_id and assigning it is all it does. A whole-row
+// to_jsonb copies site_deploy_code.packed (up to ~64 MiB) twice, outside the error handler.
+func TestT4ReadsAndAssignsTheColumnDirectly(t *testing.T) {
+	up := GenerateContainerTablesUp()
+	start := strings.Index(up, "CREATE OR REPLACE FUNCTION fill_container_id()")
+	end := strings.Index(up[start:], "$$ LANGUAGE plpgsql;")
+	if start < 0 || end < 0 {
+		t.Fatal("fill_container_id is not generated")
+	}
+	function := up[start : start+end]
+	for _, banned := range []string{"to_jsonb", "jsonb_populate_record", "row_to_json", "TG_ARGV"} {
+		if strings.Contains(function, banned) {
+			t.Errorf("fill_container_id must not use %s", banned)
+		}
+	}
+	if !strings.Contains(function, "NEW.container_id") {
+		t.Error("fill_container_id reads and assigns NEW.container_id")
 	}
 }
 
@@ -54,7 +69,7 @@ func TestEveryContainerTableTriggerComesBeforeItsBackfill(t *testing.T) {
 	for _, table := range ContainerTables() {
 		trigger := strings.Index(sql, "CREATE TRIGGER t4_container_id BEFORE INSERT ON "+table+" ")
 		backfill := strings.Index(sql, "UPDATE "+table+" t SET")
-		column := strings.Index(sql, "ALTER TABLE "+table+" ADD COLUMN IF NOT EXISTS "+ContainerColumn(table)+" TEXT")
+		column := strings.Index(sql, "ALTER TABLE "+table+" ADD COLUMN IF NOT EXISTS container_id TEXT")
 		if column < 0 || trigger < column || backfill < trigger {
 			t.Errorf("%s: want column (%d), then trigger (%d), then backfill (%d)", table, column, trigger, backfill)
 		}
