@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loginAs, mockProject, mockSchemaEndpoints } from './helpers';
+import { FORCED_V2, loginAs, mockProject, mockSchemaEndpoints } from './helpers';
 
 // EXC-762: the data pages a new person opens first must fit a phone under the Studio v2 shell,
 // and with studio_v2 off they stay exactly as they were.
@@ -54,9 +54,24 @@ test.describe('Studio v2 data pages on a phone', () => {
     expect(vertical).toBe(0);
     expect(underline).toBe(2);
   });
+
+  for (const width of [1280, PHONE]) {
+    test(`the active underline sits on the rule at ${width} px`, async ({ page }) => {
+      await open(page, OVERVIEW, true, width);
+      await expect(page.getByText('Provisioning Pipeline')).toBeVisible();
+      const { buttonBottom, cardRuleBottom } = await page.getByTestId('instance-tabs').evaluate((bar) => {
+        const wrapper = bar.parentElement!;
+        return { buttonBottom: bar.querySelector('button')!.getBoundingClientRect().bottom, cardRuleBottom: wrapper.getBoundingClientRect().bottom };
+      });
+      // The underline ends where the grey rule ends, as it does with the flag off.
+      expect(buttonBottom).toBe(cardRuleBottom);
+    });
+  }
 });
 
 test.describe('with studio_v2 off the two pages are as they were', () => {
+  test.skip(FORCED_V2, 'a forced-v2 run has no flag-off layout');
+
   test('Tables keeps the list beside the rows at phone width', async ({ page }) => {
     await open(page, TABLES, false);
     await expect(page.getByTestId('table-item-users')).toBeVisible();

@@ -1,0 +1,41 @@
+import { describe, expect, test } from 'vitest';
+import { tabBarLayout, tablesLayout } from './phoneLayout';
+
+describe('tablesLayout', () => {
+  test('flag off: the list stays beside the rows and nothing wraps', () => {
+    const layout = tablesLayout(false);
+    expect(layout.root).toBe('flex gap-4 h-[calc(100vh-220px)]');
+    expect(layout.list).toBe('w-64');
+    expect(layout.detail).toBe('');
+    expect(layout.header).not.toContain('wrap');
+    expect(layout.toolbar).not.toContain('wrap');
+  });
+
+  test('flag on: stacks below md, wraps the toolbar, keeps a usable height', () => {
+    const layout = tablesLayout(true);
+    expect(layout.root).toContain('flex-col');
+    expect(layout.root).toContain('md:flex-row');
+    expect(layout.list).toContain('w-full');
+    expect(layout.list).toContain('md:w-64');
+    expect(layout.detail).toContain('min-h-[50vh]');
+    expect(layout.detail).toContain('md:min-h-0');
+    expect(layout.header).toContain('flex-wrap');
+    expect(layout.toolbar).toContain('flex-wrap');
+  });
+});
+
+describe('tabBarLayout', () => {
+  test('flag off: the bar carries its own rule and the tabs overlap it', () => {
+    expect(tabBarLayout(false)).toEqual({ wrapper: undefined, bar: 'flex border-b border-border-primary px-4', tab: '-mb-px' });
+  });
+
+  test('flag on: the rule is on the wrapper, the scroller overlaps it and scrolls sideways only', () => {
+    const layout = tabBarLayout(true);
+    expect(layout.wrapper).toContain('border-b');
+    expect(layout.bar).toContain('overflow-x-auto');
+    expect(layout.bar).toContain('overflow-y-hidden');
+    expect(layout.bar).toContain('-mb-px');
+    expect(layout.bar).not.toContain('border-b');
+    expect(layout.tab).toBe('flex-shrink-0');
+  });
+});
