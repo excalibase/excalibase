@@ -54,6 +54,27 @@ func (a *HostMySQLBackupAdapter) PurgeExpired(ctx context.Context, inst *domain.
 // their server replays from; a server with no kept run needs none, nor its
 // ship mark.
 func (a *HostMySQLBackupAdapter) unneededBinlogs(ctx context.Context, projectID string, kept []hostMySQLRun) ([]string, error) {
+	oldest, err := a.oldestNeededBinlogs(ctx, projectID, kept)
+	if err != nil {
+		return nil, err
+	}
+	prefix := a.projectPrefix(projectID) + "binlogs/"
+	objects, err := a.uploader.List(ctx, a.bucket, prefix)
+	if err != nil {
+		return nil, fmt.Errorf("list shipped binlogs: %w", err)
+	}
+	var unneeded []string
+	for _, object := range objects {
+		if binlogUnneeded(strings.TrimPrefix(object.Key, prefix), oldest) {
+			unneeded = append(unneeded, object.Key)
+		}
+	}
+	return unneeded, nil
+}
+
+// oldestNeededBinlogs is, for each server a kept run belongs to, the index of
+// the first binlog its oldest kept run replays from.
+func (a *HostMySQLBackupAdapter) oldestNeededBinlogs(ctx context.Context, projectID string, kept []hostMySQLRun) (map[string]int, error) {
 	oldest := map[string]int{}
 	for _, run := range kept {
 		manifest, err := a.manifestOf(ctx, projectID, run)
@@ -65,25 +86,24 @@ func (a *HostMySQLBackupAdapter) unneededBinlogs(ctx context.Context, projectID 
 			oldest[run.Server] = index
 		}
 	}
-	prefix := a.projectPrefix(projectID) + "binlogs/"
-	objects, err := a.uploader.List(ctx, a.bucket, prefix)
+	return oldest, nil
+}
+
+// binlogUnneeded says whether a shipped object, named server/file under the
+// binlogs prefix, is no longer replayed from: its server has no kept run, or it
+// is older than the first binlog that server's oldest kept run needs.
+func binlogUnneeded(name string, oldest map[string]int) bool {
+	server, file, ok := strings.Cut(name, "/")
+	if !ok {
+		return false
+	}
+	first, needed := oldest[server]
+	if !needed && file == hostMySQLShipMarkFile {
+		return true
+	}
+	index, err := binlogIndex(strings.TrimSuffix(path.Base(file), ".gz"))
 	if err != nil {
-		return nil, fmt.Errorf("list shipped binlogs: %w", err)
+		return false
 	}
-	var unneeded []string
-	for _, object := range objects {
-		server, file, ok := strings.Cut(strings.TrimPrefix(object.Key, prefix), "/")
-		if _, needed := oldest[server]; ok && !needed && file == hostMySQLShipMarkFile {
-			unneeded = append(unneeded, object.Key)
-			continue
-		}
-		index, err := binlogIndex(strings.TrimSuffix(path.Base(file), ".gz"))
-		if !ok || err != nil {
-			continue
-		}
-		if first, needed := oldest[server]; !needed || index < first {
-			unneeded = append(unneeded, object.Key)
-		}
-	}
-	return unneeded, nil
+	return !needed || index < first
 }
