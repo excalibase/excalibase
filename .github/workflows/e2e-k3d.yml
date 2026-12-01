@@ -205,6 +205,9 @@ jobs:
       - name: Chart serves the edge on its own listener
         run: sh charts/provisioning/tests/public-listener.sh
 
+      - name: Chart readiness asks /readyz and liveness /healthz
+        run: sh charts/provisioning/tests/readiness-probe.sh
+
       - name: Chart lets provisioning check a volume can grow
         run: sh charts/provisioning/tests/disk-resize-rbac.sh
 

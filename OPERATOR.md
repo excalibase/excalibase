@@ -1766,9 +1766,9 @@ The vault lives in the platform database (`vault_barrier`, `vault_secrets`), so 
 | Rekey on two replicas at once | fixed: compare and swap | `ReplaceBarrier` writes only if the barrier is still the one read; the loser gets 409 and no shares |
 | Unseal reading meta and barrier separately | fixed | one read, so a rekey cannot land between them |
 | Rekey seen by another replica | safe | the barrier key does not change, so an unsealed replica keeps decrypting; only a replica unsealing later needs the new shares (the old share is refused) |
-| Unsealed state (barrier key in memory) | per replica | each pod unseals itself at boot from the KMS ciphertext; `/readyz` keeps a sealed pod out of the Service |
+| Unsealed state (barrier key in memory) | per replica | each pod unseals itself at boot from the KMS ciphertext; the chart's readiness probe is `/readyz` (liveness stays `/healthz`), so a sealed pod is not sent traffic |
 | Seal, and manual unseal shares | per replica | a call through the Service reaches one pod. Seal every pod, or unseal each pod with `excalibase-provisioning vault unseal` inside it; shares of a threshold above 1 must all go to the same pod |
-| Init on first install | restart needed | the replica that did not serve the init stays sealed (and unready) until restarted with `VAULT_UNSEAL_KEY_CIPHERTEXT`; roll it after the bootstrap Job stores the ciphertext |
+| Init on first install | restart needed | the pod that did not serve the init stays sealed, and with the `/readyz` probe it stays out of the Service, until it restarts with `VAULT_UNSEAL_KEY_CIPHERTEXT`. The platform-aio bootstrap Job rolls `deployments/provisioning` after storing the ciphertext and waits for the rollout. Before that change the probe was `/healthz`, so the sealed pod was served traffic and answered 503 `vault sealed` |
 | Key rotation and re-wrap jobs | none exist | a rekey is an operator call; there is no background job to make leader-only. Rekey is refused under KMS |
 | Files and volumes | none shared | the vault uses no volume; only the docker provisioner's `unseal.key` in `STORAGE_PATH`, which is per host |
 
