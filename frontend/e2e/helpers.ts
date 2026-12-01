@@ -275,3 +275,28 @@ export const SHOTS_DIR = process.env.STUDIO_SHOTS_DIR ?? 'test-results/shots';
  * has branches on this; a spec that asserts the flag-off layout skips itself.
  */
 export const FORCED_V2 = process.env.STUDIO_FORCE_V2 === '1';
+
+const json = (body: unknown) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+
+/**
+ * Opens an app's own page: the v1 page, or with studio_v2 forced on the app panel's tab on the services view.
+ * The services view lists the project's apps first, so a forced run answers that list with this app.
+ */
+export async function openApp(page: Page, projectId: string, appId: string, tab = 'overview') {
+  if (!FORCED_V2) return page.goto(`/project/${projectId}/containers/${appId}`);
+  await page.route(`**/api/projects/${projectId}/apps/`, (route) => route.fulfill(json([
+    { id: appId, projectId, name: appId, image: 'ghcr.io/acme/web:main', env: [], port: 8080, replicas: 1, tier: 'STANDARD', status: 'ACTIVE', version: 1 },
+  ])));
+  await page.route(`**/api/projects/${projectId}/sites/`, (route) => route.fulfill(json([])));
+  return page.goto(`/project/${projectId}?service=app:${appId}&tab=${tab}`);
+}
+
+/** Opens a site's own page: the v1 page, or with studio_v2 forced on the site panel's tab on the services view. */
+export async function openSite(page: Page, projectId: string, siteId: string, tab = 'overview') {
+  if (!FORCED_V2) return page.goto(`/project/${projectId}/sites/${siteId}`);
+  await page.route(`**/api/projects/${projectId}/sites/`, (route) => route.fulfill(json([
+    { id: siteId, projectId, name: siteId, hostname: `${siteId}.excalibase.app`, url: `https://${siteId}.excalibase.app`, spaFallback: false },
+  ])));
+  await page.route(`**/api/projects/${projectId}/apps/`, (route) => route.fulfill(json([])));
+  return page.goto(`/project/${projectId}?service=site:${siteId}&tab=${tab}`);
+}

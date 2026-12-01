@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
-import { loginAs, mockProject, mockProjectRole, mockSchemaEndpoints } from './helpers';
+import { loginAs, mockProject, mockProjectRole, mockSchemaEndpoints, openSite } from './helpers';
 
 // Previews of a git-connected site (EXC-660): shown only while /api/config reports sitepreviews.
 const SITE_PATH = '/api/projects/test-project/sites';
@@ -113,7 +113,7 @@ test.describe('Site previews', () => {
     await mockConfig(page, true);
     const recorded = await mockSite(page);
 
-    await page.goto('/project/test-project/sites/site-1');
+    await openSite(page, 'test-project', 'site-1', 'deploys');
     await expect(page.getByTestId('site-previews')).toBeVisible();
     await page.getByTestId('preview-mode').selectOption('pull-requests');
     await expect.poll(() => recorded.modes).toEqual([{ mode: 'pull-requests' }]);
@@ -140,7 +140,7 @@ test.describe('Site previews', () => {
     await mockConfig(page, true);
     await mockSite(page);
 
-    await page.goto('/project/test-project/sites/site-1');
+    await openSite(page, 'test-project', 'site-1', 'deploys');
     await expect(page.getByTestId('preview-mode')).toBeEnabled();
     await expect(page.getByTestId('preview-access-secrets')).toBeDisabled();
     await expect(page.getByTestId('preview-access-note')).toBeVisible();
@@ -155,7 +155,7 @@ test.describe('Site previews', () => {
       if (request.url().includes('/previews')) asked.push(request.url());
     });
 
-    await page.goto('/project/test-project/sites/site-1');
+    await openSite(page, 'test-project', 'site-1', 'deploys');
     await expect(page.getByTestId('site-git-builds')).toBeVisible();
     await expect(page.getByTestId('site-previews')).toHaveCount(0);
     expect(asked).toEqual([]);

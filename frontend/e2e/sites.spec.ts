@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
-import { loginAs, mockProject, mockProjectRole, mockSchemaEndpoints } from './helpers';
+import { FORCED_V2, loginAs, mockProject, mockProjectRole, mockSchemaEndpoints, openSite } from './helpers';
 
 // Sites (EXC-353): static frontend hosting, shown only when /api/config reports sites.
 const SITES_PATH = '/api/projects/test-project/sites';
@@ -277,6 +277,7 @@ test.describe('Sites', () => {
   test('create a site, deploy a build, roll back, change routing and delete it', async ({
     page,
   }) => {
+    test.skip(FORCED_V2, 'a journey across the v1 pages; the site panel is covered by the studio-v2 specs');
     await mockProjectRole(page, 'developer');
     await mockConfig(page, true);
     const recorded = await mockSitesApi(page);
@@ -344,7 +345,7 @@ test.describe('Sites', () => {
       url: 'https://shop.example.app',
       spaFallback: true,
     });
-    await page.goto('/project/test-project/sites/site-1');
+    await openSite(page, 'test-project', 'site-1', 'deploys');
     await expect(page.getByTestId('site-ci-snippet')).toContainText('$EXCALIBASE_DEPLOY_TOKEN');
     await expect(page.getByTestId('site-deploy-tokens-empty')).toBeVisible();
 
@@ -397,9 +398,11 @@ test.describe('Sites', () => {
     await expect(page.getByTestId('site-row-site-1')).toBeVisible();
     await expect(page.getByTestId('sites-new')).toHaveCount(0);
 
-    await page.goto('/project/test-project/sites/site-1');
-    await expect(page.getByTestId('site-deploy-row-dep-1')).toBeVisible();
+    await openSite(page, 'test-project', 'site-1', 'overview');
     await expect(page.getByTestId('site-spa-state')).toContainText('on');
+    // The new console splits the page: routing is on Overview, the history on Deploys.
+    await openSite(page, 'test-project', 'site-1', 'deploys');
+    await expect(page.getByTestId('site-deploy-row-dep-1')).toBeVisible();
     for (const id of [
       'site-upload',
       'site-delete',
@@ -429,7 +432,7 @@ test.describe('Sites', () => {
     });
     const recorded = await mockSiteDomainsApi(page);
 
-    await page.goto('/project/test-project/sites/site-1');
+    await openSite(page, 'test-project', 'site-1', 'settings');
     await page.getByTestId('site-domain-input').fill('www.example.com');
     await page.getByTestId('site-domain-validation').selectOption('txt');
     await page.getByTestId('site-domain-add').click();

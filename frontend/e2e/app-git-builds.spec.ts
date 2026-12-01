@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
-import { loginAs, mockProject, mockProjectRole, mockSchemaEndpoints } from './helpers';
+import { loginAs, mockProject, mockProjectRole, mockSchemaEndpoints, openApp } from './helpers';
 
 // Git builds of apps (EXC-547): connect a repository from the container page, shown only with appgitbuilds on.
 const APP_PATH = '/api/projects/test-project/apps/app-1';
@@ -165,7 +165,7 @@ test.describe('App git builds', () => {
       route.fulfill({ status: 200, contentType: 'text/html', body: '<h1>GitHub</h1>' }),
     );
     const recorded = await mockAppGit(page, { flag: true });
-    await page.goto('/project/test-project/containers/app-1');
+    await openApp(page, 'test-project', 'app-1', 'deploys');
 
     await expect(page.getByTestId('app-git-builds')).toBeVisible();
     await page.getByTestId('app-git-sign-in').click();
@@ -205,7 +205,7 @@ test.describe('App git builds', () => {
       failureReason: 'The built image is larger than 2 GiB, the limit of your plan.',
     });
     const recorded = await mockAppGit(page, { flag: true, connected: true, builds: [failed] });
-    await page.goto('/project/test-project/containers/app-1');
+    await openApp(page, 'test-project', 'app-1', 'deploys');
 
     await expect(page.getByTestId('app-build-status-b1')).toHaveText('Failed');
     await expect(page.getByTestId('app-build-reason-b1')).toContainText('larger than 2 GiB');
@@ -226,7 +226,7 @@ test.describe('App git builds', () => {
   }) => {
     await mockProjectRole(page, 'viewer');
     await mockAppGit(page, { flag: true, connected: true, builds: [build('SUCCEEDED')] });
-    await page.goto('/project/test-project/containers/app-1');
+    await openApp(page, 'test-project', 'app-1', 'deploys');
 
     await expect(page.getByTestId('app-git-connected')).toContainText('acme/api');
     await expect(page.getByTestId('app-build-status-b1')).toHaveText('Deployed');
@@ -247,7 +247,7 @@ test.describe('App git builds', () => {
       return json(route, {}, 404);
     });
     const config = page.waitForResponse('**/api/config');
-    await page.goto('/project/test-project/containers/app-1');
+    await openApp(page, 'test-project', 'app-1', 'deploys');
 
     await config;
     // The section only mounts once the app has loaded, so wait for the app itself, then let a stray call leave.
@@ -264,7 +264,7 @@ test.describe('App git builds', () => {
       buildError:
         'this project has queued as many app builds this hour as its plan allows; try again in 59m32s',
     });
-    await page.goto('/project/test-project/containers/app-1');
+    await openApp(page, 'test-project', 'app-1', 'deploys');
 
     await page.getByTestId('app-git-repository').selectOption('9001');
     await page.getByTestId('app-git-connect-submit').click();
@@ -276,7 +276,7 @@ test.describe('App git builds', () => {
   test('a build argument line without = is refused in the page', async ({ page }) => {
     await mockProjectRole(page, 'developer');
     const recorded = await mockAppGit(page, { flag: true });
-    await page.goto('/project/test-project/containers/app-1');
+    await openApp(page, 'test-project', 'app-1', 'deploys');
 
     await page.getByTestId('app-git-repository').selectOption('9001');
     await page.getByTestId('app-build-args').fill('FLAVOUR');
