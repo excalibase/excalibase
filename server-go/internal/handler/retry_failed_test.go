@@ -292,3 +292,17 @@ func TestRetryFailedAnswers404ForAProjectThatVanished(t *testing.T) {
 		}
 	}
 }
+
+// A build that fails leaves no database, so the password minted for it is not shown.
+func TestRetryFailedShowsNoPasswordWhenTheBuildFails(t *testing.T) {
+	f := newRetryRouteFixture(t, true)
+	f.mock.CRDError = errors.New("cluster rejected")
+
+	w := f.post("", "")
+	if strings.Contains(w.Body.String(), `"password"`) {
+		t.Fatalf("a failed build showed a password: %d %s", w.Code, w.Body.String())
+	}
+	if row, _ := f.store.FindByProjectID(f.projectID); !row.NoDatabase {
+		t.Fatalf("the build did not fail as the test needs: %+v", row)
+	}
+}

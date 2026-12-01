@@ -94,17 +94,21 @@ func TestTheCapIsPerProject(t *testing.T) {
 	}
 }
 
-func TestARefusedRetryByTheCapIsAudited(t *testing.T) {
+// A request the cap refuses writes no audit row: a caller hammering the route
+// must not grow the table without bound. The refusals are counted in a metric.
+func TestARetryRefusedByTheCapWritesNoAuditRow(t *testing.T) {
 	f := newRetryFixture(t)
 	for i := 0; i < 3; i++ {
 		f.ledger.RecordRetryAttempt(context.Background(), f.projectID, f.now.Add(-time.Duration(10+i)*time.Minute))
 	}
-	var limit *RetryLimitError
-	if _, err := f.retry(); !errors.As(err, &limit) {
-		t.Fatalf("got %v", err)
+	for range 5 {
+		var limit *RetryLimitError
+		if _, err := f.retry(); !errors.As(err, &limit) {
+			t.Fatalf("got %v", err)
+		}
 	}
-	if got := f.auditActions(t); len(got) != 1 || got[0] != "retry_requested:" {
-		t.Fatalf("audit %v", got)
+	if got := f.auditActions(t); len(got) != 0 {
+		t.Fatalf("audit %v, want no row for a refusal by the cap", got)
 	}
 	assertNothingStartedOnTheCluster(t, f)
 }

@@ -62,6 +62,10 @@ func (h *ProvisioningHandler) RetryFailed(w http.ResponseWriter, r *http.Request
 		writeRetryError(w, projectID, err)
 		return
 	}
+	// A build that failed made no database: the new password protects nothing and is not shown.
+	if resp != nil && resp.NoDatabase {
+		chosen.OwnerPassword = ""
+	}
 	writeJSON(w, shownOnce(r.Context(), resp, chosen.OwnerPassword))
 }
 

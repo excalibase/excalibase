@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/metrics"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -247,23 +248,28 @@ func (s *ProvisioningService) admitRetryRequest(req domain.ProvisioningRequest) 
 	return s.requireDocumentDBInstalled(req)
 }
 
-// admitRetryAttempt audits the request and refuses it when it comes too soon
-// or too often. It does not count the attempt: that waits until the namespace
+// admitRetryAttempt refuses the request when it comes too soon or too often, and audits it otherwise. It does not count the attempt: that waits until the namespace
 // and backups are ready, so a refusal for cleanup still finishing costs nothing.
 func (s *ProvisioningService) admitRetryAttempt(ctx context.Context, inst *domain.DatabaseInstance, actorID string) error {
-	entry := storage.ProjectAuditEntry{
-		ProjectID: inst.ProjectID, OrgID: inst.OrgID, ActorUserID: actorID, Action: auditRetryRequested,
-		DetailKind: string(domain.ClassifyFailure(inst.FailureReason)), At: s.retryNow(),
-	}
-	if err := s.projectAudit.AppendProjectAudit(ctx, entry); err != nil {
-		return fmt.Errorf("audit the retry: %w", err)
-	}
 	now := s.retryNow()
 	attempts, err := s.retryAttempts.RetryAttemptsSince(ctx, inst.ProjectID, now.Add(-RetryAttemptWindow))
 	if err != nil {
 		return fmt.Errorf("read the retry attempts: %w", err)
 	}
-	return retryLimit(attempts, now)
+	// A refusal by the cap is counted, not audited: the audit table has no
+	// retention and a caller repeating the request must not grow it.
+	if err := retryLimit(attempts, now); err != nil {
+		metrics.FailedRetryCapRefused()
+		return err
+	}
+	entry := storage.ProjectAuditEntry{
+		ProjectID: inst.ProjectID, OrgID: inst.OrgID, ActorUserID: actorID, Action: auditRetryRequested,
+		DetailKind: string(domain.ClassifyFailure(inst.FailureReason)), At: now,
+	}
+	if err := s.projectAudit.AppendProjectAudit(ctx, entry); err != nil {
+		return fmt.Errorf("audit the retry: %w", err)
+	}
+	return nil
 }
 
 // retryLimit answers the refusal the attempts of the last hour call for, newest first.
