@@ -156,6 +156,15 @@ const FAILURE_RULES: Array<[RegExp, string]> = [
   ],
 ];
 
+const READ_ONLY_FILESYSTEM = /read-only file system/i;
+
+// What a developer does about a write the read-only root refused: stock web servers write their cache and pid files.
+export const READ_ONLY_HINT =
+  'The app tried to write somewhere that is read-only. Its files are read-only; it can write to /tmp, /var/cache, /var/run, its disk and any VOLUME path its image declares. Point its cache, pid and temporary files there.';
+
+export const readOnlyFilesystemHint = (text?: string): string | undefined =>
+  text && READ_ONLY_FILESYSTEM.test(text) ? READ_ONLY_HINT : undefined;
+
 const REJECTED_HEALTH_CHECK = /HealthCheckRejected: the health check GET (\S+) on port \S+ answered HTTP (\d{3})/;
 
 export function plainFailureReason(raw?: string): string {
@@ -164,6 +173,8 @@ export function plainFailureReason(raw?: string): string {
   if (rejected) {
     return `The app is running but answers its health check path ${rejected[1]} with HTTP ${rejected[2]}. Fix the health check path, or serve it.`;
   }
+  const readOnly = readOnlyFilesystemHint(raw);
+  if (readOnly) return readOnly;
   const match = FAILURE_RULES.find(([pattern]) => pattern.test(raw));
   return match ? match[1] : 'The deploy failed.';
 }

@@ -6,6 +6,7 @@
 #
 # 1. A writable root is written to and the change in the engine's disk is printed, as a record of where it lands.
 # 2. A read-only root refuses writes outside /tmp, and /tmp stops at its size and is not noexec.
+#    /var/cache and /var/run (stock nginx writes there) are writable, capped, and refuse to run a binary: noexec holds under gVisor.
 # 3. An image's VOLUME is covered by a capped tmpfs that keeps the image's files (tmpcopyup).
 # 4. The probe volume is mounted read-only: nothing an app writes there reaches the disk.
 set -eu
@@ -50,7 +51,8 @@ echo "  finding: the disk under $root changed by $(( (used_after - used_before) 
 $DOCKER rm -fv "$NAME" >/dev/null
 
 echo "== a read-only root with a capped, executable /tmp under $RUNTIME"
-$DOCKER run -d --name "$NAME-ro" --runtime "$RUNTIME" --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=8388608 "$IMAGE" sleep 120 >/dev/null
+$DOCKER run -d --name "$NAME-ro" --runtime "$RUNTIME" --read-only --tmpfs /tmp:rw,exec,nosuid,nodev,mode=1777,size=8388608 \
+  --tmpfs /var/cache:rw,noexec,nosuid,nodev,mode=1777,size=4194304 --tmpfs /var/cache/nginx:rw,noexec,nosuid,nodev,mode=1777,size=4194304 --tmpfs /var/run:rw,noexec,nosuid,nodev,mode=1777,size=4194304 "$IMAGE" sleep 120 >/dev/null
 $DOCKER exec "$NAME-ro" sh -c 'touch /rootfs-probe' >/dev/null 2>&1 && ko "a write to the root succeeded under $RUNTIME" || ok "the root refuses writes under $RUNTIME"
 $DOCKER exec "$NAME-ro" sh -c 'touch /tmp/ok' >/dev/null 2>&1 && ok "/tmp is writable under $RUNTIME" || ko "/tmp is not writable under $RUNTIME"
 $DOCKER exec "$NAME-ro" sh -c 'dd if=/dev/zero of=/tmp/big bs=1M count=16 2>/dev/null' && ko "16 MiB fit in an 8 MiB /tmp under $RUNTIME" || ok "/tmp stops at its size under $RUNTIME"
@@ -59,6 +61,16 @@ size=$($DOCKER exec "$NAME-ro" sh -c 'df -k /tmp | awk "NR==2{print \$2}"')
 # Docker adds noexec to a tmpfs unless exec is passed, and sqlite-jdbc and Netty run natives from /tmp.
 $DOCKER exec "$NAME-ro" sh -c 'grep " /tmp " /proc/mounts' | grep -q noexec && ko "/tmp is mounted noexec under $RUNTIME" || ok "/tmp is not noexec under $RUNTIME"
 $DOCKER exec "$NAME-ro" sh -c 'rm -f /tmp/big && cp /bin/busybox /tmp/true && /tmp/true' >/dev/null 2>&1 && ok "a binary copied to /tmp runs under $RUNTIME" || ko "a binary copied to /tmp does not run under $RUNTIME"
+for dir in /var/cache /var/cache/nginx /var/run; do
+  $DOCKER exec "$NAME-ro" sh -c "mkdir -p $dir/client_temp && echo 1 > $dir/client_temp/pid" >/dev/null 2>&1 && ok "$dir is writable under $RUNTIME" || ko "$dir is not writable under $RUNTIME"
+  $DOCKER exec "$NAME-ro" sh -c "grep ' $dir ' /proc/mounts" | grep -q noexec && ok "$dir is mounted noexec under $RUNTIME" || ko "$dir is not mounted noexec under $RUNTIME"
+  # A copied binary is refused (exit 126 or 127 from the shell), where the same binary runs from /tmp above.
+  $DOCKER exec "$NAME-ro" sh -c "cp /bin/busybox $dir/bb && $dir/bb true" >/dev/null 2>&1 && ko "a binary copied to $dir ran under $RUNTIME" || ok "a binary copied to $dir is refused under $RUNTIME"
+  $DOCKER exec "$NAME-ro" sh -c "dd if=/dev/zero of=$dir/big bs=1M count=8 2>/dev/null" && ko "8 MiB fit in a 4 MiB $dir under $RUNTIME" || ok "$dir stops at its size under $RUNTIME"
+done
+
+# nginx makes client_temp inside /var/cache/nginx and not the directory itself; the tmpfs hides the image's, so it is mounted too.
+$DOCKER exec "$NAME-ro" sh -c 'mkdir /var/cache/nginx/client_temp2' >/dev/null 2>&1 && ok "nginx's client_temp can be made under $RUNTIME" || ko "nginx's client_temp cannot be made under $RUNTIME"
 
 echo "== an image VOLUME under a read-only root under $RUNTIME"
 printf 'FROM %s\nRUN mkdir /v && echo seed > /v/seed\nVOLUME /v\n' "$IMAGE" | $DOCKER build -q -t "$VOLUME_IMAGE" - >/dev/null
