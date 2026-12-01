@@ -88,6 +88,9 @@ type KubeClient interface {
 	// The runtime is reachable at http://deno-runtime.{namespace}.svc.cluster.local:8000
 	// once DenoRuntimeRollout reports it ready.
 	EnsureDenoRuntime(ctx context.Context, namespace string, spec DenoRuntimeSpec) error
+	// ApplyFunctionRuntimeCap sets, or with 0 clears, a live runtime's egress cap in place and says whether it
+	// changed; a project with no runtime is left alone (EXC-899).
+	ApplyFunctionRuntimeCap(ctx context.Context, namespace string, bitsPerSecond int64) (bool, error)
 	// DenoRuntimeRollout reports whether that runtime has finished rolling
 	// out its current spec: a changed allowlist replaces the pod (EXC-569).
 	DenoRuntimeRollout(ctx context.Context, namespace string) (DenoRolloutState, error)

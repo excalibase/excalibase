@@ -1,9 +1,13 @@
 package k8s
 
 import (
+	"context"
+	"fmt"
 	"strconv"
 
 	appsv1 "k8s.io/api/apps/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 )
@@ -35,4 +39,27 @@ func limitDenoEgress(dep *appsv1.Deployment, spec DenoRuntimeSpec) {
 		return
 	}
 	dep.Spec.Template.Annotations[egressBandwidthAnnotation] = strconv.FormatInt(spec.EgressBitsPerSecond, 10)
+}
+
+// ApplyFunctionRuntimeCap brings a live function runtime to its plan's egress cap (EXC-899) and says
+// whether it changed anything. It touches only the cap on the pod template, which rolls the pod once;
+// a project with no runtime is left without one, so nothing is created to be capped.
+func (c *Client) ApplyFunctionRuntimeCap(ctx context.Context, namespace string, bitsPerSecond int64) (bool, error) {
+	deployments := c.clientset.AppsV1().Deployments(namespace)
+	existing, err := deployments.Get(ctx, denoRuntimeName, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read deno deployment: %w", err)
+	}
+	patched := existing.DeepCopy()
+	limitDenoEgress(patched, DenoRuntimeSpec{EgressBitsPerSecond: bitsPerSecond})
+	if patched.Spec.Template.Annotations[egressBandwidthAnnotation] == existing.Spec.Template.Annotations[egressBandwidthAnnotation] {
+		return false, nil
+	}
+	if _, err := deployments.Update(ctx, patched, metav1.UpdateOptions{}); err != nil {
+		return false, fmt.Errorf("update deno deployment: %w", err)
+	}
+	return true, nil
 }

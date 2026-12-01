@@ -118,6 +118,8 @@ type AppDeployService struct {
 	limitsDirty atomic.Bool
 	// limitHook runs on every tick of the leading replica's limit sweeper (EXC-844).
 	limitHook func(ctx context.Context)
+	// runtimeLimiter holds function runtimes to their plan's limits on each limits pass (EXC-899); nil does nothing.
+	runtimeLimiter RuntimeLimiter
 	// rolloutsResumed: the rollout sweeper has looked at the deploys left unfinished once.
 	rolloutsResumed atomic.Bool
 	lastLimitSweep  time.Time

@@ -661,3 +661,18 @@ func TestTheLimitHookRunsOnlyWhileLeadingAndItsSweepRequestIsActedOnAtOnce(t *te
 		return bps == 64_000
 	})
 }
+
+type countingRuntimeLimiter struct{ passes atomic.Int32 }
+
+func (c *countingRuntimeLimiter) EnforceRuntimeLimits(context.Context) { c.passes.Add(1) }
+
+func TestEveryLimitsPassAlsoHoldsFunctionRuntimesToTheirPlan(t *testing.T) {
+	svc, plan, _, _ := runningOn(t, domain.Free, true)
+	limiter := &countingRuntimeLimiter{}
+	svc.SetRuntimeLimiter(limiter)
+	plan.set(domain.Standard)
+	svc.EnforceFreeLimits(context.Background())
+	if got := limiter.passes.Load(); got != 1 {
+		t.Errorf("function runtimes were limited %d times in one pass, want 1", got)
+	}
+}
