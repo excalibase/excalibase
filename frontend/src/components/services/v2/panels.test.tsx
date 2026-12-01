@@ -224,6 +224,49 @@ describe('app panel', () => {
     expect(screen.getByRole('link', { name: /Edit variables/ })).toHaveAttribute('href', '/project/p1/containers/api/edit');
   });
 
+  test('a deploy refused because the account is limited offers to verify it', async () => {
+    vi.mocked(api.get).mockImplementation(((url: string) => {
+      if (url === '/trust/') return Promise.resolve({ data: { state: 'limited', emailVerified: true, githubConfigured: true, policy: {} } });
+      if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', appHosting: true, features: { studio_v2: true, limitedtrial: true } } });
+      return route(url);
+    }) as never);
+    vi.mocked(api.post).mockRejectedValue(Object.assign(new Error('x'), { response: { status: 403, data: { error: 'Verify your account to run containers', code: 'trust_required' } } }));
+    renderPanel({ kind: 'app', id: 'api' }, 'overview');
+    await userEvent.click(await screen.findByRole('button', { name: /Deploy/ }));
+    expect(await screen.findByTestId('verify-account-card')).toBeInTheDocument();
+  });
+
+  test('an app the platform stopped for crashing says why and can be started again', async () => {
+    vi.mocked(api.get).mockImplementation(((url: string) => (url.endsWith('/apps/api')
+      ? Promise.resolve({ data: { ...APP, status: 'PAUSED', suspension: { kind: 'crash-loop', reason: 'it crashed 5 times' } } })
+      : route(url))) as never);
+    renderPanel({ kind: 'app', id: 'api' }, 'overview');
+    expect(await screen.findByTestId('crash-loop-text')).toHaveTextContent('it crashed 5 times');
+    expect(await screen.findByTestId('start-again-button')).toBeEnabled();
+  });
+
+  test('a viewer is told why a crashed app is stopped but is not offered Start again', async () => {
+    orgRole = 'viewer';
+    vi.mocked(api.get).mockImplementation(((url: string) => (url.endsWith('/apps/api')
+      ? Promise.resolve({ data: { ...APP, status: 'PAUSED', suspension: { kind: 'crash-loop', reason: 'it crashed 5 times' } } })
+      : route(url))) as never);
+    renderPanel({ kind: 'app', id: 'api' }, 'overview');
+    expect(await screen.findByTestId('crash-loop-text')).toHaveTextContent('it crashed 5 times');
+    expect(screen.queryByTestId('start-again-button')).toBeNull();
+  });
+
+  test('the Settings tab has the deploy checks', async () => {
+    renderPanel({ kind: 'app', id: 'api' }, 'settings');
+    expect(await screen.findByTestId('deploy-policy')).toBeInTheDocument();
+  });
+
+  test('a viewer sees the deploy checks but cannot save them', async () => {
+    orgRole = 'viewer';
+    renderPanel({ kind: 'app', id: 'api' }, 'settings');
+    expect(await screen.findByTestId('deploy-policy')).toBeInTheDocument();
+    expect(screen.queryByTestId('deploy-policy-save')).toBeNull();
+  });
+
   test('an app that cannot be loaded says so', async () => {
     vi.mocked(api.get).mockImplementation(((url: string) => (url.endsWith('/apps/gone') ? Promise.reject(new Error('nope')) : route(url))) as never);
     renderPanel({ kind: 'app', id: 'gone' }, 'overview');
