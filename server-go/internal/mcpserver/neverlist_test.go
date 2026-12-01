@@ -98,6 +98,8 @@ var allowedRoutes = []*regexp.Regexp{
 	regexp.MustCompile(`^GET /api/projects/[^/]+/cors/$`),
 	regexp.MustCompile(`^(POST|DELETE) /api/projects/[^/]+/cors/origins(\?.*)?$`),
 	regexp.MustCompile(`^(GET|PUT) /api/projects/[^/]+/db-endpoint/allowed-sources/$`),
+	// Blocked addresses are read here; placing and lifting one stays in Studio (EXC-923).
+	regexp.MustCompile(`^GET /api/projects/[^/]+/db-endpoint/bans/$`),
 	regexp.MustCompile(`^GET /api/projects/[^/]+/apps/[^/]+/certificate$`),
 	regexp.MustCompile(`^GET /api/projects/[^/]+/apps/[^/]+/$`),
 	regexp.MustCompile(`^POST /api/projects/[^/]+/apps/[^/]+/deploy$`),
@@ -229,6 +231,8 @@ func TestNeverReachedCatchesTheSurfaceItNames(t *testing.T) {
 		"GET /api/projects/p/db-endpoint/",
 		"GET /api/projects/p/db-read-address/",
 		"PUT /api/projects/p/db-endpoint/allowed-sources/",
+		"POST /api/projects/p/db-endpoint/bans/",
+		"DELETE /api/projects/p/db-endpoint/bans/?cidr=203.0.113.7",
 		"PUT /api/projects/p/apps/a/secrets/NAME",
 		"GET /api/projects/p/storage/buckets",
 		"POST /api/projects/p/storage/buckets",

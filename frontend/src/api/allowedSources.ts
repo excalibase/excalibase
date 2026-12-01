@@ -44,7 +44,11 @@ export const useSetAllowedSources = (projectId: string) => {
   return useMutation({
     mutationFn: async (change: AllowedSourcesChange) =>
       (await api.put<AllowedSources>(path(projectId), change.allowAny ? { allowAny: true } : { sources: change.sources })).data,
-    onSuccess: (saved) => queryClient.setQueryData(key(projectId), saved),
+    onSuccess: (saved) => {
+      queryClient.setQueryData(key(projectId), saved);
+      // The allow-list decides whether blocked addresses are enforced or only stored (EXC-923).
+      void queryClient.invalidateQueries({ queryKey: ['db-bans', projectId] });
+    },
   });
 };
 

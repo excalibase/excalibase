@@ -143,6 +143,9 @@ func runServer(cfg config.AppConfig) {
 	if err := cfg.CheckStudioURL(); err != nil {
 		log.Fatal(err)
 	}
+	if err := cfg.CheckDBGuard(); err != nil {
+		log.Fatal(err)
+	}
 	warnings, err := cfg.CheckCookieIsolation()
 	if err != nil {
 		log.Fatal(err)
@@ -288,6 +291,9 @@ func runServer(cfg config.AppConfig) {
 		dbEndpoints = withReadAddress
 		deps.provHandler.SetDBEndpointService(withReadAddress)
 		deps.dbAllowListHandler.SetAPI(dbEndpointSvc)
+		deps.dbBansHandler.SetAPI(dbEndpointSvc)
+		stopBanSweep := startBanSweeper(sqlStore, dbEndpointSvc)
+		defer stopBanSweep()
 		deps.dbReadAddressHandler.SetAPI(withReadAddress)
 		provSvc.SetPublicEndpointReconciler(withReadAddress)
 		deps.suspensions.AddServingSteps(service.NewSuspendedEndpoints(store, withReadAddress, newOrgGuard(store, sqlStore)))
@@ -295,6 +301,7 @@ func runServer(cfg config.AppConfig) {
 	if singleHostEndpoints := buildSingleHostEndpoints(cfg, store, dockerClientRef); singleHostEndpoints != nil {
 		deps.provHandler.SetDBEndpointService(singleHostEndpoints)
 		deps.dbAllowListHandler.SetAPI(singleHostEndpoints)
+		deps.dbBansHandler.SetAPI(singleHostEndpoints)
 		deps.dbReadAddressHandler.SetAPI(singleHostEndpoints)
 		// The host publishes the port when it creates the container, so a
 		// suspension stops the container to close it, as it withdraws the Service on Kubernetes.
@@ -1333,6 +1340,8 @@ type handlerDeps struct {
 
 	// dbAllowListHandler serves the public port's allow-list (EXC-665).
 	dbAllowListHandler *handler.DBAllowListHandler
+	// dbBansHandler serves the public port's blocked addresses (EXC-923).
+	dbBansHandler *handler.DBBansHandler
 }
 
 // newPermissionHandler serves API permissions; tracking a function reads its
@@ -2117,6 +2126,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		siteBuilds:            builds,
 		provHandler:           provHandler,
 		dbAllowListHandler:    newDBAllowListHandler(sqlStore),
+		dbBansHandler:         newDBBansHandler(sqlStore),
 		sdkKeysHandler:        handler.NewSDKKeysHandler(buildSDKKeyManager(cfg, vc), store, sqlStore, sqlStore),
 		aiActivityHandler:     newAIActivityHandler(sqlStore),
 		endUsersHandler:       handler.NewEndUsersHandler(buildEndUserManager(cfg, vc), store, sqlStore, sqlStore),
@@ -3030,6 +3040,9 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 		// Who may reach the public port (EXC-665); unmounted while dballowlist is off.
 		r.With(append([]func(http.Handler) http.Handler{features.Require(d.features, features.DBAllowList)}, endpointWrites...)...).
 			Route("/allowed-sources", d.allowListRoutes())
+		// Blocked addresses (EXC-923); unmounted while dbguard is off.
+		r.With(append([]func(http.Handler) http.Handler{features.Require(d.features, features.DBGuard)}, endpointWrites...)...).
+			Route("/bans", d.bansRoutes())
 	})
 	// Auth settings (EXC-367): requireEmailVerification + siteUrl feed the
 	// auth service's signup/redirect behavior, so reads and writes carry the
@@ -3612,6 +3625,9 @@ func buildDBEndpointService(cfg config.AppConfig, sqlStore storage.PlatformStore
 		Flags:        cfg.Features(),
 	})
 	endpointSvc.SetOrgGuard(newOrgGuard(instances, sqlStore))
+	if bans, ok := sqlStore.(storage.DBBanStore); ok {
+		endpointSvc.UseBans(bans, cfg.Features(), cfg.DBEdgeDatapath)
+	}
 	return endpointSvc
 }
 

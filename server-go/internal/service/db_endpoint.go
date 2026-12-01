@@ -118,6 +118,10 @@ type DBEndpointService struct {
 	claimer      ProjectOperationClaimer
 	allowList    storage.DBSourceAllowListStore
 	flags        features.Flags
+	// bans and datapath are the blocked addresses (EXC-923); nil bans means none.
+	bans     storage.DBBanStore
+	datapath string
+	now      func() time.Time
 	// goneTimeout bounds the wait for a deleted Service to be observed gone;
 	// a cloud controller may hold one by its finalizer for a moment.
 	goneTimeout time.Duration
@@ -147,6 +151,7 @@ func NewDBEndpointService(c DBEndpointServiceConfig) *DBEndpointService {
 		claimer:      claimerOrInProcess(c.Claimer),
 		allowList:    c.AllowList,
 		flags:        c.Flags,
+		now:          time.Now,
 		goneTimeout:  defaultServiceGoneTimeout,
 		gonePoll:     defaultServiceGonePoll,
 	}
@@ -437,6 +442,9 @@ func (s *DBEndpointService) Release(ctx context.Context, inst *domain.DatabaseIn
 		if err := s.forgetSourceAllowList(ctx, inst.ProjectID); err != nil {
 			return err
 		}
+		if err := s.forgetBans(ctx, inst.ProjectID); err != nil {
+			return err
+		}
 	}
 	if s.inert(inst) {
 		return nil
@@ -527,45 +535,17 @@ func (s *DBEndpointService) publishServices(ctx context.Context, inst *domain.Da
 
 func (s *DBEndpointService) publishServicesWith(ctx context.Context, inst *domain.DatabaseInstance, port, mongoPort int, policy sourcePolicy) error {
 	for _, spec := range s.publicSpecs(inst, port, mongoPort) {
-		spec.SourceRanges, spec.NoNodePorts = policy.ranges, policy.noNodePorts
+		spec.SourceRanges, spec.NoNodePorts, spec.DenySourceRanges = policy.ranges, policy.noNodePorts, policy.deny
 		if err := s.ensureServiceObserved(ctx, inst, spec); err != nil {
 			return err
 		}
-		if policy.enforced {
+		if policy.enforced || s.guardOn(ctx) {
 			if err := s.confirmSourceRanges(ctx, inst.Namespace, spec); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
-}
-
-// publicSpecs is every public Service the project has: one per protocol.
-func (s *DBEndpointService) publicSpecs(inst *domain.DatabaseInstance, port, mongoPort int) []k8s.PublicDBServiceSpec {
-	if inst.DBType == domain.MySQL {
-		return []k8s.PublicDBServiceSpec{s.mysqlServiceSpec(inst, port)}
-	}
-	specs := []k8s.PublicDBServiceSpec{{
-		Name:             publicServiceName(inst),
-		Port:             port,
-		ReadWriteService: inst.ProjectID + "-postgres-rw",
-		SharedIPKey:      s.sharedIPKey,
-		ProjectID:        inst.ProjectID,
-	}}
-	if mongoPort == 0 {
-		return specs
-	}
-	// The gateway is a container in the very same pod, so this Service
-	// selects the same primary and differs only in the port it forwards to.
-	return append(specs, k8s.PublicDBServiceSpec{
-		Name:             domain.DBEndpointMongoServiceName(inst.ProjectID),
-		Port:             mongoPort,
-		TargetPort:       config.DocumentDBGatewayPort,
-		PortName:         "documentdb",
-		ReadWriteService: inst.ProjectID + "-postgres-rw",
-		SharedIPKey:      s.sharedIPKey,
-		ProjectID:        inst.ProjectID,
-	})
 }
 
 // openIngress lets outside traffic through the project's namespace isolation

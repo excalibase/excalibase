@@ -1,6 +1,8 @@
 package config
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -9,6 +11,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/publicaddr"
 )
 
@@ -102,4 +105,42 @@ func envDBEndpointDomain(key string) string {
 		log.Fatalf("%s: %v", key, err)
 	}
 	return suffix
+}
+
+// DBEdgeDatapathCilium is the one datapath that reads a Service's
+// loadBalancerSourceRanges as a deny list when asked to (EXC-923).
+const DBEdgeDatapathCilium = "cilium"
+
+// EnvDBEdgeDatapath names the variable that says which datapath serves the public Services.
+const EnvDBEdgeDatapath = "DB_EDGE_DATAPATH"
+
+func parseDBEdgeDatapath(raw string) (string, error) {
+	value := strings.ToLower(strings.TrimSpace(raw))
+	if value != "" && value != DBEdgeDatapathCilium {
+		return "", fmt.Errorf("%q is not a datapath this platform knows; use %q or leave it empty", raw, DBEdgeDatapathCilium)
+	}
+	return value, nil
+}
+
+// envDBEdgeDatapath refuses to start on a name it cannot act on: guessing the
+// datapath wrong inverts a deny list into an allow list.
+func envDBEdgeDatapath(key string) string {
+	value, err := parseDBEdgeDatapath(os.Getenv(key))
+	if err != nil {
+		log.Fatalf("%s: %v", key, err)
+	}
+	return value
+}
+
+// CheckDBGuard refuses to start with blocked addresses on and a datapath that
+// would read their deny list as an allow list, admitting only the banned
+// addresses. A single host renders no Service, so it needs no datapath.
+func (c AppConfig) CheckDBGuard() error {
+	if c.ProvisionerMode != "k8s" || !c.Features().Enabled(context.Background(), features.DBGuard) {
+		return nil
+	}
+	if c.DBEdgeDatapath != DBEdgeDatapathCilium {
+		return errors.New("FEATURE_DBGUARD needs " + EnvDBEdgeDatapath + "=cilium: any other datapath would read the deny list as an allow list")
+	}
+	return nil
 }

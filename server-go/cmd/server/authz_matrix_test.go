@@ -258,6 +258,9 @@ var projectRoutes = []projectRoute{
 	{"project access", http.MethodGet, "/api/projects/proj-a/access/", domain.OrgRoleViewer},
 	{"realtime tables", http.MethodGet, "/api/projects/proj-a/realtime/tables", domain.OrgRoleViewer},
 	{"realtime enable-all", http.MethodPost, "/api/projects/proj-a/realtime/enable-all", domain.OrgRoleViewer},
+	{"database bans read", http.MethodGet, "/api/projects/proj-a/db-endpoint/bans/", domain.OrgRoleDeveloper},
+	{"database bans add", http.MethodPost, "/api/projects/proj-a/db-endpoint/bans/", domain.OrgRoleAdmin},
+	{"database bans lift", http.MethodDelete, "/api/projects/proj-a/db-endpoint/bans/", domain.OrgRoleAdmin},
 	{"project alerts", http.MethodGet, "/api/alerts/project/proj-a", domain.OrgRoleViewer},
 }
 

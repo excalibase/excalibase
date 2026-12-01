@@ -5,6 +5,7 @@ import { useAllowedSources } from '../api/allowedSources';
 import { refusalMessage } from '../api/clusterSettings';
 import { useFeatureEnabled } from '../hooks/useDeploymentMode';
 import { DatabaseAllowList } from './DatabaseAllowList';
+import { DatabaseBans } from './DatabaseBans';
 import { Button } from './Button';
 import { SshTunnelNote } from './SshTunnelNote';
 
@@ -31,12 +32,14 @@ export function PublicPortCard({ projectId, status }: PublicPortCardProps) {
   const current = offered ? endpoint.data : undefined;
   const canChange = current?.canChange === true;
   const allowListOn = useFeatureEnabled('dballowlist').enabled;
+  const bansOn = useFeatureEnabled('dbguard').enabled;
   const sources = useAllowedSources(projectId, allowListOn && !!current);
   const access = allowListOn ? sources.data?.access : undefined;
   if (current?.singleHost)
     return (
       <SingleHostPort host={current.host} port={current.port} available={current.available}>
         {allowListOn && <DatabaseAllowList projectId={projectId} />}
+        {bansOn && <DatabaseBans projectId={projectId} />}
       </SingleHostPort>
     );
   // Opening a port nobody has scoped is refused by the server (EXC-665).
@@ -148,6 +151,7 @@ export function PublicPortCard({ projectId, status }: PublicPortCardProps) {
         </p>
       )}
       {current && allowListOn && <DatabaseAllowList projectId={projectId} />}
+      {current && bansOn && <DatabaseBans projectId={projectId} />}
     </div>
   );
 }

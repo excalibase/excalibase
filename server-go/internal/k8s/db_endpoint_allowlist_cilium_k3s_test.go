@@ -23,13 +23,16 @@ const (
 	allowListStranger = "192.0.2.0/24"
 )
 
-// Run with: go test ./internal/k8s/ -tags=live -run TestK3sCiliumPublicDBAllowList -v -count=1 -timeout 25m
-//
-// The production datapath (Cilium replacing kube-proxy) drops a source outside
-// loadBalancerSourceRanges. There is no load balancer here, so the Service's
-// NodePort stands in for the address and bpf.lbSourceRangeAllTypes applies
-// the list to it, as Cilium applies it to the MetalLB address in production.
-func TestK3sCiliumPublicDBAllowList(t *testing.T) {
+// bansDBLab is a Cilium cluster without kube-proxy holding one project's
+// database pod, its read-write Service and its ingress policy.
+type bansDBLab struct {
+	lab       *egressLab
+	client    *Client
+	readWrite *corev1.Service
+}
+
+func startBansDBLab(t *testing.T) *bansDBLab {
+	t.Helper()
 	values := maps.Clone(productionCiliumValues)
 	values["bpf"] = map[string]interface{}{"lbSourceRangeAllTypes": true}
 	lab := &egressLab{ctx: context.Background(), ciliumValues: values}
@@ -53,6 +56,18 @@ func TestK3sCiliumPublicDBAllowList(t *testing.T) {
 	if err := client.EnsurePublicDBIngressPolicy(ctx, allowListNamespace, allowListProject, selector, []int{postgresPort}); err != nil {
 		t.Fatalf("EnsurePublicDBIngressPolicy: %v", err)
 	}
+	return &bansDBLab{lab: lab, client: client, readWrite: readWrite}
+}
+
+// Run with: go test ./internal/k8s/ -tags=live -run TestK3sCiliumPublicDBAllowList -v -count=1 -timeout 25m
+//
+// The production datapath (Cilium replacing kube-proxy) drops a source outside
+// loadBalancerSourceRanges. There is no load balancer here, so the Service's
+// NodePort stands in for the address and bpf.lbSourceRangeAllTypes applies
+// the list to it, as Cilium applies it to the MetalLB address in production.
+func TestK3sCiliumPublicDBAllowList(t *testing.T) {
+	db := startBansDBLab(t)
+	lab, ctx, client, readWrite := db.lab, db.lab.ctx, db.client, db.readWrite
 
 	ours := hostNetwork(t, lab.nodeIP)
 	spec := PublicDBServiceSpec{
@@ -132,4 +147,45 @@ func stayRefused(t *testing.T, nodeIP string, port int, desc string) {
 		time.Sleep(2 * time.Second)
 	}
 	t.Logf("%s refused on port %d", desc, port)
+}
+
+// Run with: go test ./internal/k8s/ -tags=live -run TestK3sCiliumPublicDBBans -v -count=1 -timeout 25m
+//
+// A ban list is the Service's source ranges read as a deny list through
+// service.cilium.io/src-ranges-policy: deny (EXC-923). The banned source must
+// be refused and any other admitted, and lifting the last ban must remove the
+// annotation, or the next allow list would be read as a deny list.
+func TestK3sCiliumPublicDBBans(t *testing.T) {
+	db := startBansDBLab(t)
+	lab, ctx, client := db.lab, db.lab.ctx, db.client
+	ours := hostNetwork(t, lab.nodeIP)
+	spec := PublicDBServiceSpec{
+		Name: allowListProject + "-postgres-public", Port: 30500, ReadWriteService: db.readWrite.Name,
+		SharedIPKey: "excalibase-db-edge", ProjectID: allowListProject, NoNodePorts: false,
+	}
+	ensure := func(ranges []string, deny bool) int {
+		spec.SourceRanges, spec.DenySourceRanges = ranges, deny
+		if err := client.EnsurePublicDBService(ctx, allowListNamespace, spec); err != nil {
+			t.Fatalf("EnsurePublicDBService %v deny=%v: %v", ranges, deny, err)
+		}
+		return publicNodePort(t, lab, spec.Name)
+	}
+
+	port := ensure(nil, false)
+	eventually(t, "no bans admits any source", 90*time.Second, func() bool { return dialNode(lab.nodeIP, port) == nil })
+	port = ensure([]string{allowListStranger}, true)
+	eventually(t, "a source that is not banned is admitted", 60*time.Second, func() bool { return dialNode(lab.nodeIP, port) == nil })
+	port = ensure([]string{ours}, true)
+	eventually(t, "a banned source is refused", 60*time.Second, func() bool { return dialNode(lab.nodeIP, port) != nil })
+	stayRefused(t, lab.nodeIP, port, "a banned source")
+	port = ensure([]string{allowListStranger}, true)
+	eventually(t, "lifting the ban admits the source again", 60*time.Second, func() bool { return dialNode(lab.nodeIP, port) == nil })
+	port = ensure(nil, false)
+	eventually(t, "no bans admits any source again", 60*time.Second, func() bool { return dialNode(lab.nodeIP, port) == nil })
+	if deny, err := client.PublicDBServiceSourceDeny(ctx, allowListNamespace, spec.Name); err != nil || deny {
+		t.Fatalf("the deny annotation outlived the last ban: %v, %v", deny, err)
+	}
+	// An allow list after bans must be read as an allow list.
+	port = ensure([]string{allowListStranger}, false)
+	eventually(t, "an allow list after the bans refuses a source outside it", 60*time.Second, func() bool { return dialNode(lab.nodeIP, port) != nil })
 }

@@ -110,6 +110,9 @@ type MockClient struct {
 	// SourceRangesReadBack, when set, is what every read-back reports, so a
 	// test can model a Service that did not take the list.
 	SourceRangesReadBack []string
+	// SourceDenyReadBack, when set, is what every read-back reports for the
+	// deny annotation, so a test can model a Service that did not take it.
+	SourceDenyReadBack *bool
 
 	// GatewayReady is what DocumentDBGatewayReady reports, keyed
 	// "namespace/pod". A missing key means the gateway is not serving,
@@ -420,6 +423,21 @@ func (m *MockClient) PublicDBServiceSourceRanges(ctx context.Context, namespace,
 		return m.SourceRangesReadBack, nil
 	}
 	return slices.Clone(spec.SourceRanges), nil
+}
+
+// PublicDBServiceSourceDeny reads back what Ensure recorded.
+func (m *MockClient) PublicDBServiceSourceDeny(ctx context.Context, namespace, name string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Calls = append(m.Calls, "PublicDBServiceSourceDeny:"+namespace+"/"+name)
+	spec, ok := m.PublicDBServices[namespace+"/"+name]
+	if !ok {
+		return false, fmt.Errorf("public database service %s/%s not found", namespace, name)
+	}
+	if m.SourceDenyReadBack != nil {
+		return *m.SourceDenyReadBack, nil
+	}
+	return spec.DenySourceRanges, nil
 }
 
 // DeletePublicDBService removes the Service; deleting an absent one succeeds.
