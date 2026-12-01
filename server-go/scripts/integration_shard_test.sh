@@ -30,41 +30,37 @@ cat > "$work/pkg/d/d_test.go" <<'GO'
 func TestOnly(t *testing.T) {}
 GO
 
-names_of() { sed -E 's/^\^\((.*)\)\$$/\1/' | tr '|' '\n' | grep -v '^$' | sort -u; }
+check="$here/integration-shard-check.sh"
 
-# Every name of the fixture is selected by some shard, and none is invented.
+# Fixture tree: every test runs once for any shard count, with whole packages
+# and with packages cut into pieces (SHARD_SPLIT_OVER=2 splits package a).
 for total in 1 2 3 5; do
-  all=""
-  for i in $(seq 1 "$total"); do
-    all+=$("$shard" "$i" "$total" "$work" | names_of)$'\n'
+  for over in 500 2; do
+    SHARD_SPLIT_OVER=$over "$check" "$total" "$work" >/dev/null || fail "total=$total split_over=$over: $("$check" "$total" "$work" 2>&1 | tail -3)"
   done
-  got=$(echo "$all" | grep -v '^$' | sort -u | tr '\n' ' ')
-  want="ExampleThing FuzzParse TestAlpha TestBeta TestDelta TestGamma TestOnly "
-  [[ "$got" == "$want" ]] || fail "total=$total union is '$got', want '$want'"
 done
 
-# Within one package a test runs in exactly one shard: package a's four tests and
-# one example split over two shards are five names, none of them twice.
-count=0
-for i in 1 2; do
-  count=$((count + $("$shard" "$i" 2 "$work" | names_of | grep -cE '^(TestBeta|TestDelta|TestGamma|ExampleThing)$' || true)))
-done
-[[ $count -eq 4 ]] || fail "package a's other names were selected $count times over 2 shards, want 4"
+# A package over the limit is cut into pieces, a small one stays whole.
+plan=$(SHARD_SPLIT_OVER=2 "$shard" 1 1 "$work")
+[[ $(grep -c '^run' <<< "$plan") -eq 3 ]] || fail "package a was not cut into three pieces: $plan"
+grep -qP '^pkgs\t.*\./internal/b/c' <<< "$plan" || fail "small packages are not listed whole: $plan"
+grep -q TestMain <<< "$plan" && fail "TestMain is not a test and must not be selected"
 
-"$shard" 1 3 "$work" | names_of | grep -qx TestMain && fail "TestMain is not a test and must not be selected"
-"$shard" 1 1 "$work" | grep -qE '^\^\(.+\)\$$' || fail "the pattern is not anchored as ^(...)\$"
+# The guard fails loudly when a regex would be too long.
+if SHARD_SPLIT_OVER=2 SHARD_MAX_REGEX=10 "$shard" 1 1 "$work" >/dev/null 2>&1; then fail "an over-long regex was accepted"; fi
+msg=$(SHARD_SPLIT_OVER=2 SHARD_MAX_REGEX=10 "$shard" 1 1 "$work" 2>&1 || true)
+grep -q 'over 10' <<< "$msg" || fail "the guard does not say why it failed"
 
 for bad in "0 2" "3 2" "x 2" "1 0" "1"; do
   # shellcheck disable=SC2086
   if "$shard" $bad "$work" >/dev/null 2>&1; then fail "arguments '$bad' were accepted"; fi
 done
 
-# The real tree: the shards together select every test function there is.
-root="$here/.."
-want=$(grep -rhoE '^func (Test|Example|Fuzz)[A-Za-z0-9_]*\(' --include='*_test.go' "$root/internal" "$root/pkg" \
-  | sed -E 's/^func //; s/\($//' | grep -vx TestMain | sort -u)
-got=$(for i in 1 2 3 4; do "$shard" "$i" 4 "$root" | names_of; done | sort -u)
-[[ "$got" == "$want" ]] || fail "the four shards of the real tree do not cover every test"
+# The real tree: every regex stays far under the per-argument limit.
+for i in 1 2 3 4; do
+  longest=$("$shard" "$i" 4 "$here/.." | awk -F'\t' '$1 == "run" { if (length($3) > m) m = length($3) } END { print m + 0 }')
+  [[ $longest -lt 65536 ]] || fail "shard $i has a $longest byte regex"
+done
 
 # Merging: one mode line, counts of the same block summed, order kept.
 printf 'mode: atomic\nx.go:1.1,2.2 1 0\ny.go:3.1,4.2 2 5\n' > "$work/c1.out"
