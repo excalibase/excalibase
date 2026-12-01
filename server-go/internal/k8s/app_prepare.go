@@ -13,6 +13,7 @@ import (
 	"log"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -26,6 +27,8 @@ const (
 	preparePodPrefix = "prepare-"
 	// prepareCleanup bounds the removal of the spare pod, which must not hang a deploy.
 	prepareCleanup = 30 * time.Second
+	// sparePodDeadline ends a spare the platform did not get to remove: the kubelet fails it after this long.
+	sparePodDeadline = 5 * time.Minute
 	// prepareNeverRuns is a path that exists in no image: the container is made once the image is
 	// there, then fails to start, so the image is pulled and no code of it runs.
 	prepareNeverRuns = "/.excalibase-prepare-never-runs"
@@ -44,7 +47,14 @@ func (c *Client) PrepareAppSwitch(ctx context.Context, namespace, name string, w
 	if err != nil || node == "" {
 		return err
 	}
-	pod := sparePod(namespace, workload, node)
+	owner, err := c.clientset.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read the app's deployment: %w", err)
+	}
+	pod := sparePod(namespace, workload, node, owner)
 	if _, err := c.clientset.CoreV1().Pods(namespace).Create(ctx, pod, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 		return fmt.Errorf("start the spare pod for %s: %w", name, err)
 	}
@@ -78,19 +88,23 @@ func servesTraffic(pod corev1.Pod) bool {
 
 // sparePod is the app's pod reduced to what pulls its image: the same runtime class, sandbox settings and
 // pull credential, on the given node, with no volumes, variables, ports or probes, and no command of the image.
-func sparePod(namespace string, workload *AppWorkload, node string) *corev1.Pod {
+func sparePod(namespace string, workload *AppWorkload, node string, owner *appsv1.Deployment) *corev1.Pod {
 	template := workload.Deployment.Spec.Template.DeepCopy()
 	app := template.Spec.Containers[0]
 	deployID := workload.Deployment.Annotations[appDeployAnnotation]
 	small := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("10m"), corev1.ResourceMemory: resource.MustParse("16Mi")}
-	automount, links, grace := false, false, int64(0)
+	automount, links, grace, deadline := false, false, int64(0), int64(sparePodDeadline/time.Second)
 	return &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
 			Name: preparePodPrefix + deployID, Namespace: namespace,
-			Labels: map[string]string{"app.kubernetes.io/managed-by": appManagedByValue, prepareLabel: deployID},
+			// The app label, not the component, so deleting or pausing the app finds the spare but its Service does not.
+			Labels: map[string]string{"app.kubernetes.io/managed-by": appManagedByValue, prepareLabel: deployID,
+				"excalibase.io/app": workload.Deployment.Spec.Selector.MatchLabels["excalibase.io/app"]},
+			// The Deployment owns it, so deleting the app takes it too, and a platform that died mid-wait leaves nothing for long.
+			OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "Deployment", Name: owner.Name, UID: owner.UID}},
 		},
 		Spec: corev1.PodSpec{
-			NodeName: node, RestartPolicy: corev1.RestartPolicyNever,
+			NodeName: node, RestartPolicy: corev1.RestartPolicyNever, ActiveDeadlineSeconds: &deadline,
 			RuntimeClassName: template.Spec.RuntimeClassName, ImagePullSecrets: template.Spec.ImagePullSecrets,
 			AutomountServiceAccountToken: &automount, EnableServiceLinks: &links, TerminationGracePeriodSeconds: &grace,
 			SecurityContext: template.Spec.SecurityContext,
@@ -145,7 +159,9 @@ func sparePulled(pod *corev1.Pod) (bool, string) {
 			return false, waiting.Reason + ": " + waiting.Message
 		}
 	}
-	return false, ""
+	// The pod ended without its image on the node (a full node, a taint, a sandbox that cannot start): waiting
+	// for it only delays the switch, so the wait ends and the switch goes on without the saving.
+	return pod.Status.Phase == corev1.PodFailed, ""
 }
 
 func (c *Client) removeSpare(ctx context.Context, namespace, pod string) {

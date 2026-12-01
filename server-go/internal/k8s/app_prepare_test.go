@@ -8,6 +8,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes/fake"
 	k8stesting "k8s.io/client-go/testing"
@@ -104,11 +105,9 @@ func TestPrepareAppSwitch_TheSpareNeverTouchesTheDiskOrRunsAppCode(t *testing.T)
 	if len(container.Command) == 0 || len(container.Args) != 0 {
 		t.Errorf("the image's own command must be replaced so no app code starts: %v %v", container.Command, container.Args)
 	}
-	selector := workload.Deployment.Spec.Selector.MatchLabels
-	for key, value := range selector {
-		if pod.Labels[key] == value {
-			t.Errorf("label %s=%s would put the spare pod behind the app's Service", key, value)
-		}
+	selector := labels.SelectorFromSet(workload.Deployment.Spec.Selector.MatchLabels)
+	if selector.Matches(labels.Set(pod.Labels)) {
+		t.Errorf("labels %v would put the spare pod behind the app's Service", pod.Labels)
 	}
 	if pod.Spec.RestartPolicy != corev1.RestartPolicyNever {
 		t.Errorf("restart policy %q", pod.Spec.RestartPolicy)
@@ -227,5 +226,37 @@ func TestPrepareAppSwitch_AtMostOnePodMountsTheDiskThroughoutTheSwitch(t *testin
 	restored := preparedDiskWorkload(t)
 	if restored.Deployment.Spec.Strategy.Type != "Recreate" {
 		t.Errorf("the restore of the previous deploy uses %q, which could run two writers", restored.Deployment.Spec.Strategy.Type)
+	}
+}
+
+func TestPrepareAppSwitch_TheSparePodCannotOutliveItsDeploymentOrTheDeadline(t *testing.T) {
+	workload := preparedDiskWorkload(t)
+	client, clientset := prepareClient(workload, "node-7", imagePulled)
+	if err := client.PrepareAppSwitch(context.Background(), testNamespace, workload.Deployment.Name, workload, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	pod := createdPods(clientset)[0]
+	if pod.Spec.ActiveDeadlineSeconds == nil || *pod.Spec.ActiveDeadlineSeconds != int64(sparePodDeadline/time.Second) {
+		t.Errorf("a spare nobody removes must fail by itself: %v", pod.Spec.ActiveDeadlineSeconds)
+	}
+	if len(pod.OwnerReferences) != 1 || pod.OwnerReferences[0].Kind != "Deployment" || pod.OwnerReferences[0].Name != workload.Deployment.Name {
+		t.Errorf("the app's Deployment must own the spare: %+v", pod.OwnerReferences)
+	}
+	if pod.Labels["excalibase.io/app"] != workload.Deployment.Spec.Selector.MatchLabels["excalibase.io/app"] {
+		t.Errorf("the app's own label lets deleting or pausing the app find the spare: %v", pod.Labels)
+	}
+}
+
+func TestPrepareAppSwitch_ASpareThatFailedWithoutItsImageEndsTheWaitAtOnce(t *testing.T) {
+	workload := preparedDiskWorkload(t)
+	client, _ := prepareClient(workload, "node-7", func(pod *corev1.Pod) {
+		pod.Status.Phase, pod.Status.Reason = corev1.PodFailed, "OutOfcpu"
+	})
+	start := time.Now()
+	if err := client.PrepareAppSwitch(context.Background(), testNamespace, workload.Deployment.Name, workload, time.Minute); err != nil {
+		t.Fatalf("a spare that cannot run costs the saving, not the deploy: %v", err)
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Errorf("took %s: a failed spare must not be waited on", time.Since(start))
 	}
 }
