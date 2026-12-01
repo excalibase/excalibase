@@ -403,7 +403,10 @@ func TestDeleteVaultCredentialsWaitsForTheFunctionSecretsLock(t *testing.T) {
 	svc, _, _ := setupDeletionTest(t)
 	recorder := &prefixRecorder{deleted: make(chan string, 1)}
 	svc.vault = recorder
-	unlock := edgefn.LockProjectSecrets(testDeletingProj)
+	unlock, lockErr := edgefn.LockProjectSecrets(context.Background(), testDeletingProj)
+	if lockErr != nil {
+		t.Fatal(lockErr)
+	}
 	finished := make(chan error, 1)
 	go func() {
 		finished <- svc.deleteVaultCredentials(context.Background(), &domain.DatabaseInstance{ProjectID: testDeletingProj})

@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // ErrExceeded refuses an allocation that would take the platform past its budget.
@@ -43,8 +45,57 @@ type Source interface {
 type Budget struct {
 	source  Source
 	percent int
-	// mu makes check-then-allocate one step; provisioning runs one replica.
-	mu sync.Mutex
+	// mu makes check-then-allocate one step within this replica; ShareLock extends it to all.
+	mu       sync.Mutex
+	lock     func(key int64) storage.LeaderLock
+	lockWait time.Duration
+}
+
+// budgetLockKey is the one lock every replica takes around check-then-allocate:
+// the budget is the whole platform's, not a project's.
+var budgetLockKey = storage.LockKey("storage-budget:", "platform")
+
+const (
+	budgetLockWait = 30 * time.Second
+	budgetLockPoll = 50 * time.Millisecond
+)
+
+// ErrBudgetBusy is an admission that could not start because another
+// replica's check-then-allocate kept running.
+var ErrBudgetBusy = errors.New("another storage allocation is being admitted; retry in a moment")
+
+// ShareLock makes check-then-allocate one step across every replica sharing
+// the platform database (EXC-914): lock is its lifecycle lock pool. Without it
+// the step holds within this process only.
+func (b *Budget) ShareLock(lock func(key int64) storage.LeaderLock) {
+	if b == nil {
+		return
+	}
+	b.lock = lock
+}
+
+// hold takes the budget for one check-then-allocate and returns what releases it.
+func (b *Budget) hold(ctx context.Context) (func(), error) {
+	b.mu.Lock()
+	if b.lock == nil {
+		return b.mu.Unlock, nil
+	}
+	wait := b.lockWait
+	if wait <= 0 {
+		wait = budgetLockWait
+	}
+	release, err := storage.HoldWait(ctx, b.lock(budgetLockKey), wait, budgetLockPoll)
+	if err != nil {
+		b.mu.Unlock()
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return nil, ErrBudgetBusy
+		}
+		return nil, fmt.Errorf("lock the storage budget: %w", err)
+	}
+	return func() {
+		release()
+		b.mu.Unlock()
+	}, nil
 }
 
 func New(source Source, percent int) *Budget { return &Budget{source: source, percent: percent} }
@@ -107,8 +158,11 @@ func (b *Budget) Check(ctx context.Context, addBytes int64, what string) error {
 	if b == nil {
 		return nil
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	release, err := b.hold(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	return b.check(ctx, addBytes, what)
 }
 
@@ -119,8 +173,11 @@ func (b *Budget) Reserve(ctx context.Context, addBytes int64, what string, alloc
 	if b == nil {
 		return allocate()
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
+	release, err := b.hold(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if err := b.check(ctx, addBytes, what); err != nil {
 		return err
 	}

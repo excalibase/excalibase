@@ -16,10 +16,11 @@ import (
 type HostMySQLBackupSweep struct {
 	adapter   *HostMySQLBackupAdapter
 	instances storage.InstanceStore
+	leader    LeaderChecker
 }
 
-func NewHostMySQLBackupSweep(adapter *HostMySQLBackupAdapter, instances storage.InstanceStore) *HostMySQLBackupSweep {
-	return &HostMySQLBackupSweep{adapter: adapter, instances: instances}
+func NewHostMySQLBackupSweep(adapter *HostMySQLBackupAdapter, instances storage.InstanceStore, leader LeaderChecker) *HostMySQLBackupSweep {
+	return &HostMySQLBackupSweep{adapter: adapter, instances: instances, leader: leader}
 }
 
 // Run sweeps every interval until ctx ends.
@@ -36,8 +37,11 @@ func (s *HostMySQLBackupSweep) Run(ctx context.Context, interval time.Duration) 
 	}
 }
 
-// Sweep is one pass; a project's failure is logged and the next goes on.
+// Sweep is one pass, run only by the replica that leads; a project's failure is logged and the next goes on.
 func (s *HostMySQLBackupSweep) Sweep(ctx context.Context) {
+	if s.leader == nil || !isLeader(ctx, s.leader) {
+		return
+	}
 	projects, err := s.instances.FindAll()
 	if err != nil {
 		log.Printf("ERROR: mysql backup sweep: list projects: %v", err)
@@ -76,10 +80,11 @@ func (s *HostMySQLBackupSweep) sweepProject(ctx context.Context, inst *domain.Da
 type HostMySQLBinlogSweep struct {
 	adapter   *HostMySQLBackupAdapter
 	instances storage.InstanceStore
+	leader    LeaderChecker
 }
 
-func NewHostMySQLBinlogSweep(adapter *HostMySQLBackupAdapter, instances storage.InstanceStore) *HostMySQLBinlogSweep {
-	return &HostMySQLBinlogSweep{adapter: adapter, instances: instances}
+func NewHostMySQLBinlogSweep(adapter *HostMySQLBackupAdapter, instances storage.InstanceStore, leader LeaderChecker) *HostMySQLBinlogSweep {
+	return &HostMySQLBinlogSweep{adapter: adapter, instances: instances, leader: leader}
 }
 
 // Run sweeps every interval until ctx ends.
@@ -98,6 +103,9 @@ func (s *HostMySQLBinlogSweep) Run(ctx context.Context, interval time.Duration) 
 
 // Sweep is one pass; a project's failure is logged and the next goes on.
 func (s *HostMySQLBinlogSweep) Sweep(ctx context.Context) {
+	if s.leader == nil || !isLeader(ctx, s.leader) {
+		return
+	}
 	projects, err := s.instances.FindAll()
 	if err != nil {
 		log.Printf("ERROR: mysql binlog sweep: list projects: %v", err)

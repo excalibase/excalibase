@@ -1,9 +1,12 @@
 package service
 
 import (
+	"context"
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // stampMemory is how long a handed-out stamp is remembered. Two backups named
@@ -34,4 +37,37 @@ func (b *backupStamps) next(projectID string, now time.Time) time.Time {
 	}
 	b.issued[projectID] = append(recent, stamp)
 	return stamp
+}
+
+const (
+	backupNameLockPrefix = "backup-name:"
+	backupNameLockWait   = 30 * time.Second
+	backupNameLockPoll   = 50 * time.Millisecond
+)
+
+// claim names a manual backup for the first second that neither this process
+// nor the cluster has used for the project, and runs create with it while the
+// project's name lock is held, so another replica's claim sees what create made
+// (EXC-914). The stamps above only know one process; taken asks the cluster.
+// With no nameLock only this process is guarded, as on one replica.
+func (b *backupStamps) claim(ctx context.Context, nameLock func(int64) storage.LeaderLock, projectID string, now time.Time,
+	taken func(time.Time) (bool, error), create func(time.Time) error) (time.Time, error) {
+	if nameLock != nil {
+		release, err := storage.HoldWait(ctx, nameLock(storage.LockKey(backupNameLockPrefix, projectID)), backupNameLockWait, backupNameLockPoll)
+		if err != nil {
+			return time.Time{}, err
+		}
+		defer release()
+	}
+	for {
+		stamp := b.next(projectID, now)
+		used, err := taken(stamp)
+		if err != nil {
+			return time.Time{}, err
+		}
+		if !used {
+			return stamp, create(stamp)
+		}
+		now = stamp.Add(time.Second)
+	}
 }

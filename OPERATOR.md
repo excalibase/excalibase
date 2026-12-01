@@ -816,6 +816,18 @@ plus one connection kept for `/readyz` so a full pool does not read as a dead
 database (EXC-906); count it in the replica's share of `max_connections`.
 Two kinds of work pin a connection for longer than a query:
 
+**Connection budget (EXC-914).** One replica opens up to
+`PLATFORM_DB_MAX_CONNS` (main pool) + half of it (lifecycle lock pool) + half
+of it (inner lock pool) + 1 (readiness) connections: 41 at the default of 20.
+At boot the control plane reads `SHOW max_connections` and refuses to start
+when `(PROVISIONING_REPLICAS + 1) x` that number, the extra one being the surge
+pod of a rolling update, exceeds `max_connections` minus 10 kept free for the
+superuser and maintenance. `PROVISIONING_REPLICAS` defaults to 1 (the chart
+sets it to its `replicaCount`; a single host runs one). Prod today is
+`max_connections` 100, the default pool and one replica: 2 x 41 = 82, within
+the 90 usable. **Going to 2 replicas on that database does not fit** (3 x 41 =
+123), so raise `max_connections` or lower `PLATFORM_DB_MAX_CONNS` first.
+
 - **Standing leadership claims — 5 per replica.** The backup scheduler, the
   idle-pause sweep, the storage reaper, the restore sweeper and the function
   scheduler's cron half each hold one advisory lock, and an advisory lock
@@ -825,6 +837,20 @@ Two kinds of work pin a connection for longer than a query:
   Pause, resume and delete take a per-project lease so two replicas cannot
   act on one project at once. A pause waits for a backup to complete and for
   the database to shut down, so it can hold its connection for minutes.
+- **Inner locks — a pool of their own, the lifecycle pool's size (EXC-914).**
+  The function-secrets lock (a deletion takes it while it removes the vault
+  entries; every secrets change takes it), the storage budget's
+  check-then-allocate (a resize or restore), a manual backup's name and a
+  single-host MySQL backup or restore run are taken while an operation may
+  already hold its lease, so they come from a second pool, never the lease's.
+  It is half of `PLATFORM_DB_MAX_CONNS`, like the lifecycle pool, so every
+  operation the lifecycle pool admits can get its inner lock, and the exports'
+  share of the lifecycle pool is the room left for MySQL dumps, which hold one
+  inner connection for their whole run. A wait for an inner lock gives up after
+  30 seconds (a 409 or a refused step), never forever, and giving a lock back
+  has its own 10-second limit. Snapshot exports are capped at a quarter of
+  `PLATFORM_DB_MAX_CONNS`. Each replica has both pools, so count them per
+  replica in `max_connections`.
 - **App image publishes — 1 each, for the whole push (flag `appgitbuilds`).**
   A finished app build's publish holds its project's lock (a transaction
   advisory lock) from the registry quota check through the push and the deploy

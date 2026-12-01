@@ -33,6 +33,8 @@ type MySQLBackupAdapter struct {
 	streamer  PodStreamer
 	now       func() time.Time
 	stamps    backupStamps
+	// nameLock keeps two replicas from naming a backup of one project the same (EXC-914); nil guards this process only.
+	nameLock func(key int64) storage.LeaderLock
 }
 
 // MySQLBackupAdapterConfig wires the adapter; every field is required.
@@ -100,23 +102,41 @@ func (a *MySQLBackupAdapter) BackupsConfigured() bool {
 	return ok
 }
 
+// SetNameLock shares the manual backups' naming across replicas: lock is the
+// platform database's inner lock pool.
+func (a *MySQLBackupAdapter) SetNameLock(lock func(key int64) storage.LeaderLock) { a.nameLock = lock }
+
 // TriggerManual starts a run now from MOCO's CronJob.
 func (a *MySQLBackupAdapter) TriggerManual(ctx context.Context, inst *domain.DatabaseInstance) (BackupRef, error) {
 	cron, err := a.kube.GetCRD(ctx, k8s.CronJobGVR, inst.Namespace, k8s.MySQLBackupCronJobName(inst.ProjectID))
 	if err != nil {
 		return BackupRef{}, fmt.Errorf("the project's backup schedule is not running: %w", err)
 	}
-	started := a.stamps.next(inst.ProjectID, a.now())
-	job, err := k8s.BuildManualMySQLBackupJob(cron, started)
+	var job *unstructured.Unstructured
+	started, err := a.stamps.claim(ctx, a.nameLock, inst.ProjectID, a.now(),
+		func(at time.Time) (bool, error) {
+			named, err := k8s.BuildManualMySQLBackupJob(cron, at)
+			if err != nil {
+				return false, err
+			}
+			return a.kube.CRDExists(ctx, k8s.JobGVR, inst.Namespace, named.GetName())
+		},
+		func(at time.Time) error {
+			var err error
+			if job, err = k8s.BuildManualMySQLBackupJob(cron, at); err != nil {
+				return err
+			}
+			if err := a.recordManualRun(ctx, inst.ProjectID, job.GetName(), at); err != nil {
+				return err
+			}
+			if err := a.kube.ApplyCRD(ctx, k8s.JobGVR, inst.Namespace, job); err != nil {
+				return errors.Join(fmt.Errorf("start the backup: %w", err),
+					a.records.UpdateStatus(ctx, job.GetName(), backupStatusFailed))
+			}
+			return nil
+		})
 	if err != nil {
 		return BackupRef{}, err
-	}
-	if err := a.recordManualRun(ctx, inst.ProjectID, job.GetName(), started); err != nil {
-		return BackupRef{}, err
-	}
-	if err := a.kube.ApplyCRD(ctx, k8s.JobGVR, inst.Namespace, job); err != nil {
-		return BackupRef{}, errors.Join(fmt.Errorf("start the backup: %w", err),
-			a.records.UpdateStatus(ctx, job.GetName(), backupStatusFailed))
 	}
 	return BackupRef{
 		ID: job.GetName(), ProjectID: inst.ProjectID, Type: backupTypeManual,

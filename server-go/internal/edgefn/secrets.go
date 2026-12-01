@@ -1,12 +1,17 @@
 package edgefn
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"regexp"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/storage"
 
 	"github.com/excalibase/provisioning-poc/internal/vaultclient"
 	"github.com/excalibase/provisioning-poc/pkg/vault"
@@ -67,18 +72,65 @@ type SecretsStore struct {
 	vault vaultclient.VaultClient
 }
 
-// projectSecretLocks holds one lock per project, shared by everything in this
-// process that changes the project's function secrets: the store, the vault
-// route a platform admin writes through, and project deletion. It lives in
-// this process; the control plane runs as a single replica.
+// projectSecretLocks holds one lock per project in this process, so callers on
+// one replica queue here before they touch the shared lock below.
 var projectSecretLocks sync.Map // projectID -> *sync.Mutex
 
-// LockProjectSecrets takes the project's secrets lock and returns the unlock.
-func LockProjectSecrets(projectID string) func() {
-	lock, _ := projectSecretLocks.LoadOrStore(projectID, &sync.Mutex{})
-	mutex := lock.(*sync.Mutex)
+// secretsLockSource is the platform database's lock pool, set once at boot. A
+// replica set shares one vault, so the in-process lock alone would let two
+// replicas read the same map and the second write undo the first (EXC-914).
+var secretsLockSource atomic.Pointer[lockSource]
+
+type lockSource struct {
+	lock func(key int64) storage.LeaderLock
+}
+
+const (
+	secretsLockPrefix = "function-secrets:"
+	secretsLockPoll   = 50 * time.Millisecond
+)
+
+// secretsLockWait bounds how long a change waits for another one to finish.
+var secretsLockWait = 30 * time.Second
+
+// ErrSecretsBusy is a change to a project's secrets that could not start
+// because another one, here or on another replica, kept running.
+var ErrSecretsBusy = errors.New("another change to this project's function secrets is running; retry in a moment")
+
+// ShareSecretsLock makes LockProjectSecrets hold across replicas: lock is the
+// platform database's lifecycle lock pool. Without it the lock holds in this
+// process only, which is right for one replica and for tests.
+func ShareSecretsLock(lock func(key int64) storage.LeaderLock) {
+	if lock == nil {
+		secretsLockSource.Store(nil)
+		return
+	}
+	secretsLockSource.Store(&lockSource{lock: lock})
+}
+
+// LockProjectSecrets takes the project's secrets lock, on every replica, and
+// returns the unlock. It fails with ErrSecretsBusy when the lock is not free
+// within secretsLockWait, and with the lock's own error when it cannot be asked.
+func LockProjectSecrets(ctx context.Context, projectID string) (func(), error) {
+	held, _ := projectSecretLocks.LoadOrStore(projectID, &sync.Mutex{})
+	mutex := held.(*sync.Mutex)
 	mutex.Lock()
-	return mutex.Unlock
+	shared := secretsLockSource.Load()
+	if shared == nil {
+		return mutex.Unlock, nil
+	}
+	release, err := storage.HoldWait(ctx, shared.lock(storage.LockKey(secretsLockPrefix, projectID)), secretsLockWait, secretsLockPoll)
+	if err != nil {
+		mutex.Unlock()
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			return nil, ErrSecretsBusy
+		}
+		return nil, fmt.Errorf("%w: lock: %w", ErrSecretsUnavailable, err)
+	}
+	return func() {
+		release()
+		mutex.Unlock()
+	}, nil
 }
 
 // FunctionSecretsProject names the project whose function secrets a vault path
@@ -150,7 +202,11 @@ func (s *SecretsStore) Set(projectID, key, value string) error {
 	if len(value) > MaxSecretValueLen {
 		return fmt.Errorf("secret value exceeds max length %d", MaxSecretValueLen)
 	}
-	defer LockProjectSecrets(projectID)()
+	unlock, err := LockProjectSecrets(context.Background(), projectID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	all, err := s.GetAll(projectID)
 	if err != nil {
 		return err
@@ -172,7 +228,11 @@ func (s *SecretsStore) Delete(projectID, key string) error {
 	if err := validateSecretKeyShape(key); err != nil {
 		return err
 	}
-	defer LockProjectSecrets(projectID)()
+	unlock, err := LockProjectSecrets(context.Background(), projectID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	all, err := s.GetAll(projectID)
 	if err != nil {
 		return err

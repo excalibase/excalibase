@@ -71,5 +71,5 @@ func TestHostPostgresWALSweepRunsUntilStopped(t *testing.T) {
 	adapter, store, _, _, _ := setupDockerAdapter(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	NewHostPostgresWALSweep(adapter, store).Run(ctx, time.Hour)
+	NewHostPostgresWALSweep(adapter, store, leadsAlways{}).Run(ctx, time.Hour)
 }

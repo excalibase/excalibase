@@ -65,7 +65,7 @@ func TestRunShipsThroughTheEngineClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	pusher := &syncPusher{}
-	shipper := New(Deps{
+	shipper := New(Deps{Leader: leadsAlways{},
 		Engine: EngineFrom(client), Cursors: &fakeCursors{}, Pusher: pusher, Flags: features.NewStatic(),
 		Instances:  instances{dockerProject("proj-a", domain.Free, "db-a"), dockerProject("proj-b", domain.Free, "db-b")},
 		DailyBytes: 1 << 20, Now: func() time.Time { return now.Add(time.Minute) }, RetryDelay: time.Hour, ScanEvery: time.Hour,
@@ -157,7 +157,7 @@ func (*failingSave) SaveHostLogCursor(context.Context, string, string, int64) er
 // A follow that gives up (here: its cursor cannot be saved) leaves no reader behind.
 func TestShipStreamLeavesNoReaderBehind(t *testing.T) {
 	before := runtime.NumGoroutine()
-	shipper := New(Deps{Engine: endlessEngine{&fakeEngine{}}, Cursors: &failingSave{&fakeCursors{}}, Pusher: &fakePusher{}, Instances: instances{},
+	shipper := New(Deps{Leader: leadsAlways{}, Engine: endlessEngine{&fakeEngine{}}, Cursors: &failingSave{&fakeCursors{}}, Pusher: &fakePusher{}, Instances: instances{},
 		Flags: features.NewStatic(), DailyBytes: 1 << 30, Now: func() time.Time { return now }, RetryDelay: time.Millisecond})
 	target := Target{ID: "db-a", Labels: Labels{ProjectID: "proj-a", Component: "database", Container: "c"}, Retention: time.Hour}
 	for i := 0; i < 5; i++ {

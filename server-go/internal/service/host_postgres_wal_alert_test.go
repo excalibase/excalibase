@@ -20,7 +20,7 @@ func TestHostPostgresWALSweep_AlertsWhenShippingKeepsFailingAndResolvesOnRecover
 		DBType: domain.PostgreSQL, DeploymentMode: domain.ModeDocker, BackupEnabled: &on})
 	now := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
 	alerts, notifier := NewAlertingService(t.TempDir()), &walNotifier{}
-	sweep := NewHostPostgresWALSweep(adapter, store)
+	sweep := NewHostPostgresWALSweep(adapter, store, leadsAlways{})
 	sweep.SetAlerts(alerts, notifier, 30*time.Minute, func() time.Time { return now })
 	ctx := context.Background()
 
@@ -55,7 +55,7 @@ func TestHostPostgresWALSweep_WithoutAlertsStillSweeps(t *testing.T) {
 	on := true
 	_ = store.Create(&domain.DatabaseInstance{ProjectID: "live", OrgID: "org", Namespace: "live", Status: "ACTIVE",
 		DBType: domain.PostgreSQL, DeploymentMode: domain.ModeDocker, BackupEnabled: &on})
-	NewHostPostgresWALSweep(adapter, store).Sweep(context.Background())
+	NewHostPostgresWALSweep(adapter, store, leadsAlways{}).Sweep(context.Background())
 	if len(uploader.objects) != 1 {
 		t.Fatalf("shipped %v", uploader.objects)
 	}

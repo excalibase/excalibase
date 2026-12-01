@@ -199,6 +199,7 @@ func runServer(cfg config.AppConfig) {
 		log.Fatalf("tenant storage: %v", err)
 	}
 	holdClientToBudget(k8sClient, storageBudget)
+	shareReplicaLocks(sqlStore, storageBudget)
 	startStorageMetrics(context.Background(), storageBudget)
 	if err := verifyAppRuntime(context.Background(), cfg, k8sClient); err != nil {
 		log.Fatalf("app hosting: %v", err)
@@ -1284,6 +1285,9 @@ type handlerDeps struct {
 	appRegistry appRegistryParts
 	// mcpAudit records every tool call made through /mcp (EXC-544).
 	mcpAudit mcpserver.AuditLogger
+	// mcpConfirms keeps the destructive tools' confirmation tokens in the platform database, so
+	// every replica redeems what another minted (EXC-914); nil keeps them in process.
+	mcpConfirms storage.MCPConfirmStore
 	// features decides what ships dark (EXC-554); routes ask it per request.
 	features features.Flags
 	// activity marks a project as seen on every successful project-scoped
@@ -1683,6 +1687,9 @@ func buildBackupService(
 	k8sAdapter.SetInstanceStore(store)
 	k8sAdapter.SetPublicDomainSuffix(cfg.DBEndpointDomain)
 	k8sAdapter.SetQueryStats(queryStatsOn(cfg))
+	if nameLock := innerLockOf(sqlStore); nameLock != nil {
+		k8sAdapter.SetNameLock(nameLock)
+	}
 	adapters := map[domain.DeploymentMode]service.BackupAdapter{
 		domain.ModeK8s: k8sAdapter,
 	}
@@ -1859,7 +1866,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	appDeploySvc.SetCapacityHeadroom(cfg.CapacityHeadroomPercent)
 	appDomainSvc := buildAppDomainService(cfg, sqlStore.DB(), appRuntime, store, appDeploySvc)
 	backupSvc, hostMySQLBackups := buildBackupService(a.cfg, store, sqlStore, k8sClient, a.dockerClient, provSvc, provSvc.SingleHostMySQL())
-	mysqlBackups := registerMySQLBackups(backupSvc, provSvc.MySQLProvisioner(), k8sClient, store, provSvc, sqlStore.BackupRecords())
+	mysqlBackups := registerMySQLBackups(backupSvc, provSvc.MySQLProvisioner(), k8sClient, store, provSvc, sqlStore.BackupRecords(), innerLockOf(sqlStore))
 	// A restore finishes the way a provision does: the adapters hand the
 	// recovered database to the provisioning service's registration path
 	// (EXC-366) instead of writing a half-project row themselves.
@@ -1873,7 +1880,8 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	if err := wireRestoreVerification(backupSvc, vc, cfg.RestoreReadyTimeout, store); err != nil {
 		log.Fatalf("restore verification: %v", err)
 	}
-	startHostMySQLBackups(hostMySQLBackups, store)
+	shareHostMySQLRunLock(hostMySQLBackups, sqlStore)
+	startHostMySQLBackups(hostMySQLBackups, store, leaderLock(sqlStore, hostMySQLBackupLockID))
 	startMySQLBinlogShipping(cfg.Features(), leaderLock(sqlStore, mysqlBinlogShipLockID), mysqlBackups, hostMySQLBackups, store)
 	startMySQLBackupWaitSweep(leaderLock(sqlStore, mysqlBackupWaitLockID), provSvc.MySQLProvisioner(), store)
 	perfSvc := service.NewPerformanceService(store, k8sClient)
@@ -1897,7 +1905,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	wireMetricsHistory(cfg, sqlStore, k8sClient, metricsSvc, alertSvc, requestMetricsSvc, emailSender)
 	startPoolPressureMonitor(cfg, sqlStore, alertSvc, emailSender)
 	startContainerParity(sqlStore, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))
-	startHostPostgresWAL(backupSvc.DockerPostgres(), store, hostWALAlertsOf(cfg, sqlStore, alertSvc, emailSender))
+	startHostPostgresWAL(backupSvc.DockerPostgres(), store, hostWALAlertsOf(cfg, sqlStore, alertSvc, emailSender), leaderLock(sqlStore, hostPostgresWALLockID))
 	setupSvc := service.NewOperatorSetupService(k8sClient)
 	logDrainSvc := newLogDrainService(cfg, sqlStore, vc, provSvc)
 
@@ -2159,6 +2167,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		logForwarderHandler:    newLogForwarderHandler(logDrainSvc, cfg.LogForwarderToken),
 		dbReadAddressHandler:   newDBReadAddressHandler(sqlStore),
 		mcpAudit:               sqlStore,
+		mcpConfirms:            mcpConfirmStoreOf(sqlStore),
 		features:               cfg.Features(),
 		activity:               custommw.ProjectActivity(activityRecorder),
 		emailSender:            emailSender,
@@ -2342,6 +2351,7 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 func mountMCP(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 	settings := mcpSettings(cfg)
 	settings.Features = d.features
+	settings.Confirmations = d.mcpConfirms
 	r.With(features.Require(d.features, features.MCP), d.rlAuthed).Handle("/mcp", mcpserver.NewHandler(r, d.mcpAudit, settings))
 }
 
@@ -3258,6 +3268,10 @@ func buildPlatformStore(cfg config.AppConfig) storage.PlatformStore {
 	if err != nil {
 		log.Fatalf("Failed to init Postgres platform store: %v", err)
 	}
+	if err := checkConnectionBudget(context.Background(), pgStore.DB(), cfg.PlatformDBMaxConns, cfg.ProvisioningReplicas); err != nil {
+		_ = pgStore.Close()
+		log.Fatalf("Platform database connections: %v", err)
+	}
 	if err := metrics.RegisterPoolStats(pgStore.DB(), "platform"); err != nil {
 		log.Printf("platform pool metrics: %v", err)
 	}
@@ -3813,6 +3827,17 @@ func lifecycleLockOf(store any) func(int64) storage.LeaderLock {
 		LifecycleLock(int64) storage.LeaderLock
 	}); ok {
 		return locks.LifecycleLock
+	}
+	return nil
+}
+
+// innerLockOf is the store's pool for locks taken inside an operation (secrets, the storage
+// budget, backup names, MySQL runs), nil for a store without one.
+func innerLockOf(store any) func(int64) storage.LeaderLock {
+	if locks, ok := store.(interface {
+		InnerLock(int64) storage.LeaderLock
+	}); ok {
+		return locks.InnerLock
 	}
 	return nil
 }

@@ -21,6 +21,10 @@ type hostLogDeps struct {
 	provisioning *service.ProvisioningService
 }
 
+// hostLogsLockID leads the shipper across replicas on one host (EXC-914): each
+// would otherwise follow every container and push every line again.
+const hostLogsLockID int64 = 0x6168_0acb_5a11_0b03
+
 // noNamespacePlans: a single host's plan rides on each line's labels, not on a namespace.
 type noNamespacePlans struct{}
 
@@ -59,8 +63,8 @@ func wireHostLogs(d hostLogDeps) *hostlogs.Shipper {
 	shipper := hostlogs.New(hostlogs.Deps{
 		Engine: hostlogs.EngineFrom(engine), Cursors: tables, Budgets: tables, Instances: d.instances,
 		Pusher: hostlogs.NewLokiPusher(d.cfg.HostLogs.LokiURL, hostlogs.NewPushClient()),
-		Disk:   disk,
-		Flags:  flags, Retention: d.cfg.LogRetention,
+		Disk:   disk, Leader: service.NewLeadership(leaderLock(d.sqlStore, hostLogsLockID)),
+		Flags: flags, Retention: d.cfg.LogRetention,
 		DailyBytes: d.cfg.HostLogs.DailyBytesPerProject, DailyBytesByPlan: d.cfg.HostLogs.DailyBytesByPlan,
 	})
 	if features.Enabled(context.Background(), flags, features.LogRetention) {

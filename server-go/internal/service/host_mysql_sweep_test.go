@@ -24,7 +24,7 @@ func TestHostMySQLSweepBacksUpDueRunningProjectsOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	sweep := NewHostMySQLBackupSweep(f.adapter, f.adapter.instances)
+	sweep := NewHostMySQLBackupSweep(f.adapter, f.adapter.instances, leadsAlways{})
 	sweep.Sweep(ctx)
 	if runs := f.keys("backups/p1/mysql/runs/"); len(runs) != 2 {
 		t.Fatalf("p1 runs %v", runs)
@@ -50,7 +50,7 @@ func TestHostMySQLSweepRunsOnceMoreThenStopsWithItsContext(t *testing.T) {
 	f := newHostBackupFixture(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	NewHostMySQLBackupSweep(f.adapter, f.adapter.instances).Run(ctx, time.Hour)
+	NewHostMySQLBackupSweep(f.adapter, f.adapter.instances, leadsAlways{}).Run(ctx, time.Hour)
 	if runs := f.keys("backups/p1/mysql/runs/"); len(runs) != 2 {
 		t.Fatalf("runs %v", runs)
 	}

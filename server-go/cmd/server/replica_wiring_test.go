@@ -1,0 +1,87 @@
+package main
+
+import (
+	"go/ast"
+	"strings"
+	"testing"
+)
+
+// render writes the calls, names and selectors of an expression as source
+// text, which is all the wiring below is made of.
+func render(expr ast.Expr) string {
+	switch node := expr.(type) {
+	case *ast.Ident:
+		return node.Name
+	case *ast.SelectorExpr:
+		return render(node.X) + "." + node.Sel.Name
+	case *ast.CallExpr:
+		args := make([]string, len(node.Args))
+		for i, arg := range node.Args {
+			args[i] = render(arg)
+		}
+		return render(node.Fun) + "(" + strings.Join(args, ", ") + ")"
+	case *ast.KeyValueExpr:
+		return render(node.Key) + ": " + render(node.Value)
+	case *ast.BasicLit:
+		return node.Value
+	}
+	return "?"
+}
+
+// wiredCalls is every call and keyed field of the production files of this
+// package, as source text.
+func wiredCalls(t *testing.T) []string {
+	t.Helper()
+	var wired []string
+	for path, file := range productionFiles(t) {
+		if !strings.HasPrefix(path, "../../cmd/server/") {
+			continue
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			switch node := n.(type) {
+			case *ast.CallExpr:
+				wired = append(wired, render(node))
+			case *ast.KeyValueExpr:
+				wired = append(wired, render(node))
+			case *ast.AssignStmt:
+				if len(node.Lhs) == 1 && len(node.Rhs) == 1 {
+					wired = append(wired, render(node.Lhs[0])+" = "+render(node.Rhs[0]))
+				}
+			}
+			return true
+		})
+	}
+	return wired
+}
+
+// EXC-914: the locks and leaders that make two replicas safe are plain calls in
+// the wiring. Removing one leaves every unit test green and the second replica
+// running the step twice, so each is pinned here, as written.
+func TestTheReplicaSafeguardsAreWired(t *testing.T) {
+	wired := wiredCalls(t)
+	for name, want := range map[string]string{
+		"secrets lock and storage budget": "shareReplicaLocks(sqlStore, storageBudget)",
+		"host MySQL run lock":             "shareHostMySQLRunLock(hostMySQLBackups, sqlStore)",
+		"host MySQL backup sweep leader":  "startHostMySQLBackups(hostMySQLBackups, store, leaderLock(sqlStore, hostMySQLBackupLockID))",
+		"host Postgres WAL sweep leader":  "leaderLock(sqlStore, hostPostgresWALLockID))",
+		"host MySQL binlog sweep leader":  "leaderLock(sqlStore, mysqlBinlogShipLockID)",
+		"host log shipper leader":         "Leader: service.NewLeadership(leaderLock(d.sqlStore, hostLogsLockID))",
+		"Kubernetes backup naming":        "k8sAdapter.SetNameLock(nameLock)",
+		"MySQL backup naming":             "adapter.SetNameLock(nameLock)",
+		"name lock comes from inner pool": "innerLockOf(sqlStore)",
+		"connection budget at boot":       "checkConnectionBudget(context.Background(), pgStore.DB(), cfg.PlatformDBMaxConns, cfg.ProvisioningReplicas)",
+		"MCP confirmation tokens":         "mcpConfirms: mcpConfirmStoreOf(sqlStore)",
+		"MCP settings get the tokens":     "settings.Confirmations = d.mcpConfirms",
+	} {
+		found := false
+		for _, call := range wired {
+			if strings.Contains(call, want) || strings.HasPrefix(call, want) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%s is not wired: no %q in cmd/server", name, want)
+		}
+	}
+}

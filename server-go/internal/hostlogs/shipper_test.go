@@ -136,7 +136,7 @@ func line(sec int, text string) enginestats.LogLine {
 }
 
 func newTestShipper(engine *fakeEngine, cursors *fakeCursors, pusher *fakePusher, flags features.Flags, projects ...*domain.DatabaseInstance) *Shipper {
-	return New(Deps{
+	return New(Deps{Leader: leadsAlways{},
 		Engine: engine, Cursors: cursors, Pusher: pusher, Instances: instances(projects), Flags: flags,
 		Retention:  config.LogRetention{Default: 168 * time.Hour, ByPlan: map[domain.TierType]time.Duration{domain.Free: 24 * time.Hour}},
 		DailyBytes: 1 << 20, Now: func() time.Time { return now }, RetryDelay: time.Millisecond,
@@ -291,7 +291,7 @@ func TestShipStreamCutsLongLines(t *testing.T) {
 func TestScanStartsAndStopsFollowers(t *testing.T) {
 	engine := &endlessEngine{&fakeEngine{containers: []enginestats.Container{{ID: "db-a", Name: provisioner.DatabaseContainerName("proj-a"), State: "running"}}}}
 	cursors := &fakeCursors{}
-	shipper := New(Deps{Engine: engine, Cursors: cursors, Pusher: &fakePusher{}, Flags: features.NewStatic(),
+	shipper := New(Deps{Leader: leadsAlways{}, Engine: engine, Cursors: cursors, Pusher: &fakePusher{}, Flags: features.NewStatic(),
 		Instances: instances{dockerProject("proj-a", domain.Free, "db-a")}, DailyBytes: 1 << 30, Now: func() time.Time { return now }, RetryDelay: time.Millisecond})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -444,7 +444,7 @@ func TestScanLeavesAStoppedContainersFollowToFinish(t *testing.T) {
 // Told to stop, a follow stores what it already read.
 func TestShipStreamStoresWhatItReadWhenStopped(t *testing.T) {
 	pusher := &fakePusher{}
-	shipper := New(Deps{Engine: endlessEngine{&fakeEngine{}}, Cursors: &fakeCursors{}, Pusher: pusher, Instances: instances{},
+	shipper := New(Deps{Leader: leadsAlways{}, Engine: endlessEngine{&fakeEngine{}}, Cursors: &fakeCursors{}, Pusher: pusher, Instances: instances{},
 		Flags: features.NewStatic(), DailyBytes: 1 << 30, Now: func() time.Time { return now }, FlushEvery: time.Hour})
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()

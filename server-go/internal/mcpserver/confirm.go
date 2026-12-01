@@ -8,10 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 const (
@@ -32,90 +32,75 @@ type confirmTarget struct {
 	id      string
 }
 
-// confirmation is what one issued token is good for.
-type confirmation struct {
-	user    string
-	session string
-	tool    string
-	target  confirmTarget
-	expires time.Time
-}
-
-// confirmations holds the tokens of the destructive tools. They live in this
-// process, like the probe limits: the control plane runs one replica, and a
-// restart only asks the caller to start again.
+// confirmations issues and redeems the tokens of the destructive tools. They
+// are kept in a store every replica reads (EXC-914), so the replica that
+// answers the second call need not be the one that answered the first.
 type confirmations struct {
-	mu      sync.Mutex
-	now     func() time.Time
-	pending map[[sha256.Size]byte]confirmation
+	now   func() time.Time
+	store storage.MCPConfirmStore
 }
 
+// newConfirmations keeps tokens in this process: right for one replica and for tests.
 func newConfirmations() *confirmations {
-	return &confirmations{now: time.Now, pending: map[[sha256.Size]byte]confirmation{}}
+	return &confirmations{now: time.Now, store: newMemoryConfirmStore()}
 }
 
-func digest(token string) [sha256.Size]byte {
-	return sha256.Sum256([]byte(token))
+// confirmationsOn keeps tokens in store; nil keeps them in this process.
+func confirmationsOn(store storage.MCPConfirmStore) *confirmations {
+	if store == nil {
+		return newConfirmations()
+	}
+	return &confirmations{now: time.Now, store: store}
+}
+
+func digest(token string) []byte {
+	sum := sha256.Sum256([]byte(token))
+	return sum[:]
 }
 
 // issue mints a token for this caller, tool and target. Only the token's hash
 // is kept.
-func (s *confirmations) issue(caller Caller, tool string, target confirmTarget) (string, time.Time, error) {
+func (s *confirmations) issue(ctx context.Context, caller Caller, tool string, target confirmTarget) (string, time.Time, error) {
 	raw := make([]byte, confirmBytes)
 	if _, err := rand.Read(raw); err != nil {
 		return "", time.Time{}, fmt.Errorf("make a confirmation token: %w", err)
 	}
 	token := confirmPrefix + base64.RawURLEncoding.EncodeToString(raw)
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	now := s.now()
-	held := s.dropExpired(now, caller.User.ID)
-	if held >= maxPendingPerUser {
-		return "", time.Time{}, errors.New("you have too many confirmations waiting: use one or wait a few minutes")
-	}
-	if len(s.pending) >= maxPendingConfirmations {
-		return "", time.Time{}, errors.New("too many confirmations are waiting: try again in a few minutes")
-	}
 	expires := now.Add(confirmTTL)
-	s.pending[digest(token)] = confirmation{
-		user: caller.User.ID, session: caller.Token.TokenHash, tool: tool, target: target, expires: expires,
+	err := s.store.PutMCPConfirmation(ctx, storage.MCPConfirmation{
+		TokenHash: digest(token), UserID: caller.User.ID, Session: caller.Token.TokenHash,
+		Tool: tool, Project: target.project, TargetID: target.id, Expires: expires,
+	}, now, maxPendingPerUser, maxPendingConfirmations)
+	switch {
+	case errors.Is(err, storage.ErrMCPConfirmUserFull):
+		return "", time.Time{}, errors.New("you have too many confirmations waiting: use one or wait a few minutes")
+	case errors.Is(err, storage.ErrMCPConfirmStoreFull):
+		return "", time.Time{}, errors.New("too many confirmations are waiting: try again in a few minutes")
+	case err != nil:
+		return "", time.Time{}, fmt.Errorf("keep the confirmation token: %w", err)
 	}
 	return token, expires, nil
-}
-
-// dropExpired gives up every expired token and says how many live ones the user holds.
-func (s *confirmations) dropExpired(now time.Time, user string) int {
-	held := 0
-	for key, token := range s.pending {
-		switch {
-		case !now.Before(token.expires):
-			delete(s.pending, key)
-		case token.user == user:
-			held++
-		}
-	}
-	return held
 }
 
 // redeem spends a token. A token that is found is spent whatever follows, so a
 // wrong guess at its target does not leave it usable; only a different caller
 // leaves it alone, so a stranger cannot spend someone else's.
-func (s *confirmations) redeem(caller Caller, token, tool string, target confirmTarget) error {
+func (s *confirmations) redeem(ctx context.Context, caller Caller, token, tool string, target confirmTarget) error {
 	if !strings.HasPrefix(token, confirmPrefix) {
 		return errConfirmationUnknown
 	}
-	key := digest(token)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	held, ok := s.pending[key]
-	if !ok || held.user != caller.User.ID || held.session != caller.Token.TokenHash {
+	held, ok, err := s.store.TakeMCPConfirmation(ctx, digest(token), caller.User.ID, caller.Token.TokenHash)
+	if err != nil {
+		return fmt.Errorf("read the confirmation token: %w", err)
+	}
+	if !ok {
 		return errConfirmationUnknown
 	}
-	delete(s.pending, key)
-	if !s.now().Before(held.expires) {
+	if !s.now().Before(held.Expires) {
 		return errConfirmationExpired
 	}
-	if held.tool != tool || held.target != target {
+	if held.Tool != tool || held.Project != target.project || held.TargetID != target.id {
 		return errConfirmationElsewhere
 	}
 	return nil
@@ -160,13 +145,13 @@ func (c *call) guard(ctx context.Context, d destruction) (map[string]any, error)
 		return nil, err
 	}
 	if d.token != "" {
-		if err := c.confirms.redeem(c.caller, d.token, d.tool, d.target); err != nil {
+		if err := c.confirms.redeem(ctx, c.caller, d.token, d.tool, d.target); err != nil {
 			return nil, err
 		}
 		c.stage = stageConfirmed
 		return nil, nil
 	}
-	token, _, err := c.confirms.issue(c.caller, d.tool, d.target)
+	token, _, err := c.confirms.issue(ctx, c.caller, d.tool, d.target)
 	if err != nil {
 		return nil, err
 	}

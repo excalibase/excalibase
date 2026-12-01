@@ -207,7 +207,7 @@ func TestHostMySQLBinlogSweepShipsRunningBackedUpProjectsOnly(t *testing.T) {
 	}
 	f.tick(time.Minute)
 	f.commit()
-	NewHostMySQLBinlogSweep(f.adapter, f.adapter.instances).Sweep(ctx)
+	NewHostMySQLBinlogSweep(f.adapter, f.adapter.instances, leadsAlways{}).Sweep(ctx)
 	if keys := f.keys("backups/p1/mysql/binlogs/" + serverA + "/shipped.json"); len(keys) != 1 {
 		t.Fatalf("the running project was not shipped: %v", f.keys("backups/"))
 	}
