@@ -238,3 +238,22 @@ func TestContainerTableGapsAreCountedByParity(t *testing.T) {
 		t.Errorf("one row of a live project has no container (the row of no project is a leftover, not a gap): %+v", got)
 	}
 }
+
+// The old binary's insert must not pay for T4 in memory or fail because of it: site_deploy_code
+// holds a packed bytea of up to ~64 MiB.
+func TestT4DoesNotFailAnOldInsertOfALargeRow(t *testing.T) {
+	store := testStore(t)
+	oldInsert(t, store, "proj-big", "org-1")
+	mustExec(t, store, `INSERT INTO sites (id, project_id, name, hostname, created_by) VALUES ('s-big', 'proj-big', 'big', 'big.test', 'u-1')`)
+	mustExec(t, store, `INSERT INTO site_deploys (id, site_id, project_id, status, manifest, file_count, total_bytes, spa_fallback, created_by)
+		VALUES ('d-big', 's-big', 'proj-big', 'SUCCEEDED', '{}', 1, 1, TRUE, 'u-1')`)
+
+	mustExec(t, store, `INSERT INTO site_deploy_code (deploy_id, site_id, project_id, packed) VALUES ('d-big', 's-big', 'proj-big', convert_to(repeat('x', 16 * 1024 * 1024), 'UTF8'))`)
+
+	if got := syncString(t, store, `SELECT container_id FROM site_deploy_code`); got != containerIDOf(t, store, "proj-big") {
+		t.Errorf("container_id = %q", got)
+	}
+	if syncInt(t, store, `SELECT count(*) FROM container_sync_errors`) != 0 {
+		t.Error("a large row raised a sync error")
+	}
+}

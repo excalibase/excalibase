@@ -12,5 +12,8 @@ func (s *Store) RelaxOrgGuardForTests() error {
 	if _, err := s.db.Exec(`ALTER TABLE database_instances DISABLE TRIGGER database_instances_require_org`); err != nil {
 		return fmt.Errorf("relax the org guard: %w", err)
 	}
+	if _, err := s.db.Exec(`ALTER TABLE projects DISABLE TRIGGER projects_require_org`); err != nil {
+		return fmt.Errorf("relax the container org guard: %w", err)
+	}
 	return nil
 }

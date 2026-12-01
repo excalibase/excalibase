@@ -1,0 +1,243 @@
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+
+	"github.com/lib/pq"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+)
+
+// Project containers (EXC-764 R2). Reads go to the pool; writes only happen
+// inside WithV2Writer, whose transaction tells the mirror triggers of the
+// previous binary to stand aside.
+
+const projectColumns = `id, org_id, owner_id, name, namespace, status, deletion_scheduled_at, deletion_due_at,
+	coalesce(legacy_id, ''), created_at, updated_at, deleted_at`
+
+// errContainerIDTaken is a primary key clash: a minted id is minted again, a given one is refused.
+var errContainerIDTaken = fmt.Errorf("%w: id taken", storage.ErrContainerExists)
+
+// whatFailed wraps an error with the step that failed.
+const whatFailed = "%s: %w"
+
+const (
+	mintAttempts       = 5
+	projectsPrimaryKey = "projects_pkey"
+)
+
+func scanProject(row rowScanner) (*domain.Project, error) {
+	var project domain.Project
+	var status string
+	err := row.Scan(&project.ID, &project.OrgID, &project.OwnerID, &project.Name, &project.Namespace, &status,
+		&project.DeletionScheduledAt, &project.DeletionDueAt, &project.LegacyID, &project.CreatedAt, &project.UpdatedAt, &project.DeletedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, storage.ErrContainerNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read project container: %w", err)
+	}
+	project.Status = domain.ProjectStatus(status)
+	return &project, nil
+}
+
+// FindProject reads one container.
+func (s *Store) FindProject(ctx context.Context, id string) (*domain.Project, error) {
+	return scanProject(s.db.QueryRowContext(ctx, `SELECT `+projectColumns+` FROM projects WHERE id = $1`, id))
+}
+
+// ProjectForDatabase reads the container that holds a database.
+func (s *Store) ProjectForDatabase(ctx context.Context, databaseID string) (*domain.Project, error) {
+	return scanProject(s.db.QueryRowContext(ctx, `SELECT p.id, p.org_id, p.owner_id, p.name, p.namespace, p.status,
+		p.deletion_scheduled_at, p.deletion_due_at, coalesce(p.legacy_id, ''), p.created_at, p.updated_at, p.deleted_at
+		FROM projects p JOIN database_instances d ON d.container_id = p.id WHERE d.project_id = $1`, databaseID))
+}
+
+// ProjectsOfOrg lists an org's containers, oldest first.
+func (s *Store) ProjectsOfOrg(ctx context.Context, orgID string) ([]domain.Project, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+projectColumns+` FROM projects WHERE org_id = $1 ORDER BY created_at, id`, orgID)
+	if err != nil {
+		return nil, fmt.Errorf("list project containers: %w", err)
+	}
+	defer rows.Close()
+	var projects []domain.Project
+	for rows.Next() {
+		project, err := scanProject(rows)
+		if err != nil {
+			return nil, err
+		}
+		projects = append(projects, *project)
+	}
+	return projects, rows.Err()
+}
+
+// DatabasesInProject counts the database rows that point at a container.
+func (s *Store) DatabasesInProject(ctx context.Context, projectID string) (int, error) {
+	var count int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM database_instances WHERE container_id = $1`, projectID).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count databases of %s: %w", projectID, err)
+	}
+	return count, nil
+}
+
+// WithV2Writer runs fn in one transaction, with the mirror triggers told to
+// stand aside, and commits when fn returns nil.
+func (s *Store) WithV2Writer(ctx context.Context, fn func(storage.ProjectWriter) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin v2 write: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
+	if _, err := tx.ExecContext(ctx, `SELECT set_config('excalibase.writer', 'v2', true)`); err != nil {
+		return fmt.Errorf("mark the v2 writer: %w", err)
+	}
+	if err := fn(&projectWriter{store: s, tx: tx}); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// BareProjectWriter is a writer with no transaction: every write is refused.
+func (s *Store) BareProjectWriter() storage.ProjectWriter { return &projectWriter{store: s} }
+
+type projectWriter struct {
+	store *Store
+	tx    *sql.Tx
+}
+
+func (w *projectWriter) CreateProject(ctx context.Context, project *domain.Project) error {
+	if w.tx == nil {
+		return storage.ErrV2WriteOutsideTransaction
+	}
+	// The lock DeleteOrg takes: a delete that began first has removed the org
+	// (the insert is refused), and one that begins after waits for this commit.
+	if err := lockOrgProjectSlots(ctx, w.tx, project.OrgID); err != nil {
+		return fmt.Errorf("lock the org before creating a container: %w", err)
+	}
+	minted := project.ID == ""
+	for attempt := 0; attempt < mintAttempts; attempt++ {
+		if minted {
+			if err := w.tx.QueryRowContext(ctx, `SELECT container_mint_id()`).Scan(&project.ID); err != nil {
+				return fmt.Errorf("mint a container id: %w", err)
+			}
+		}
+		err := w.insertProject(ctx, project)
+		if !minted || !errors.Is(err, errContainerIDTaken) {
+			return err
+		}
+	}
+	return fmt.Errorf("mint a container id: %d minted ids were taken", mintAttempts)
+}
+
+func (w *projectWriter) insertProject(ctx context.Context, project *domain.Project) error {
+	status := project.Status
+	if status == "" {
+		status = domain.ProjectActive
+	}
+	// A savepoint, so a refused insert leaves the transaction usable for a retry.
+	if _, err := w.tx.ExecContext(ctx, `SAVEPOINT insert_project`); err != nil {
+		return err
+	}
+	err := w.tx.QueryRowContext(ctx, `INSERT INTO projects (id, org_id, owner_id, name, namespace, status, deletion_scheduled_at, deletion_due_at, legacy_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''))
+		RETURNING created_at, updated_at`,
+		project.ID, project.OrgID, project.OwnerID, project.Name, project.Namespace, string(status),
+		project.DeletionScheduledAt, project.DeletionDueAt, project.LegacyID).Scan(&project.CreatedAt, &project.UpdatedAt)
+	if err != nil {
+		if _, rollbackErr := w.tx.ExecContext(ctx, `ROLLBACK TO SAVEPOINT insert_project`); rollbackErr != nil {
+			return fmt.Errorf("roll back the refused insert: %w", errors.Join(rollbackErr, err))
+		}
+		var pqErr *pq.Error
+		if errors.As(err, &pqErr) && string(pqErr.Code) == uniqueViolation {
+			if pqErr.Constraint == projectsPrimaryKey {
+				return errContainerIDTaken
+			}
+			return storage.ErrContainerExists
+		}
+		return fmt.Errorf("create project container: %w", err)
+	}
+	project.Status = status
+	_, err = w.tx.ExecContext(ctx, `RELEASE SAVEPOINT insert_project`)
+	return err
+}
+
+func (w *projectWriter) UpdateProject(ctx context.Context, project *domain.Project) error {
+	if w.tx == nil {
+		return storage.ErrV2WriteOutsideTransaction
+	}
+	res, err := w.tx.ExecContext(ctx, `UPDATE projects SET org_id = $2, owner_id = $3, name = $4, namespace = $5, status = $6,
+		deletion_scheduled_at = $7, deletion_due_at = $8, deleted_at = $9, updated_at = now() WHERE id = $1`,
+		project.ID, project.OrgID, project.OwnerID, project.Name, project.Namespace, string(project.Status),
+		project.DeletionScheduledAt, project.DeletionDueAt, project.DeletedAt)
+	return requireRow(res, err, "update project container")
+}
+
+func (w *projectWriter) DeleteProject(ctx context.Context, id string) error {
+	if w.tx == nil {
+		return storage.ErrV2WriteOutsideTransaction
+	}
+	res, err := w.tx.ExecContext(ctx, `DELETE FROM projects WHERE id = $1`, id)
+	return requireRow(res, err, "delete project container")
+}
+
+func requireRow(res sql.Result, err error, what string) error {
+	if err != nil {
+		return fmt.Errorf(whatFailed, what, err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf(whatFailed, what, err)
+	}
+	if affected == 0 {
+		return storage.ErrContainerNotFound
+	}
+	return nil
+}
+
+// InsertDatabase writes the database row, then points it at its container, so
+// the row is locked before the container is touched.
+func (w *projectWriter) InsertDatabase(ctx context.Context, inst *domain.DatabaseInstance, projectID string) error {
+	if w.tx == nil {
+		return storage.ErrV2WriteOutsideTransaction
+	}
+	if err := lockOrgProjectSlots(ctx, w.tx, inst.OrgID); err != nil {
+		return fmt.Errorf("lock the org before adding a database: %w", err)
+	}
+	if err := w.store.admitInsert(ctx, w.tx, inst); err != nil {
+		return err
+	}
+	if _, err := w.tx.ExecContext(ctx, `UPDATE database_instances SET container_id = $2 WHERE project_id = $1`, inst.ProjectID, projectID); err != nil {
+		return fmt.Errorf("point %s at its container: %w", inst.ProjectID, err)
+	}
+	return nil
+}
+
+// UpdateDatabase admits what the change grows (a paused database that resumes
+// takes its CPU and memory back) under the org lock, then writes the row.
+func (w *projectWriter) UpdateDatabase(ctx context.Context, inst *domain.DatabaseInstance) error {
+	if w.tx == nil {
+		return storage.ErrV2WriteOutsideTransaction
+	}
+	orgID, err := projectOrg(w.tx, inst.ProjectID)
+	if err != nil {
+		return err
+	}
+	if err := lockOrgProjectSlots(ctx, w.tx, orgID); err != nil {
+		return fmt.Errorf("lock the org before updating a database: %w", err)
+	}
+	if err := w.store.admitStatusChange(ctx, w.tx, orgID, inst); err != nil {
+		return err
+	}
+	return updateInstance(w.tx, inst, "")
+}
+
+// lockOrgProjectSlots takes the per-org lock project creation and org deletion share.
+func lockOrgProjectSlots(ctx context.Context, tx *sql.Tx, orgID string) error {
+	const lock = `SELECT pg_advisory_xact_lock($1, hashtext($2))`
+	_, err := tx.ExecContext(ctx, lock, orgProjectLimitLockSpace, orgID)
+	return err
+}

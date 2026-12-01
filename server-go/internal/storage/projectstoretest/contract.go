@@ -1,0 +1,194 @@
+// Package projectstoretest is the contract every storage.ProjectWriteStore
+// implementation must pass: the Postgres store and the in-memory fake run the
+// same cases, so the fake cannot drift from the real one (EXC-764 P2).
+package projectstoretest
+
+import (
+	"context"
+	"errors"
+	"regexp"
+	"testing"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+)
+
+const (
+	orgOne    = "org-1"
+	shopSpace = "ns-shop"
+	someID    = "prj-aaaaaaaaaaaa"
+)
+
+var containerID = regexp.MustCompile(`^prj-[a-z2-7]{12}$`)
+
+// Run runs the contract against fresh stores made by newStore.
+func Run(t *testing.T, newStore func(t *testing.T) storage.ProjectWriteStore) {
+	t.Helper()
+	cases := map[string]func(*testing.T, storage.ProjectWriteStore){
+		"create find delete":                       createFindDelete,
+		"a database resolves to its container":     databaseResolvesToContainer,
+		"projects of an org":                       projectsOfOrg,
+		"a legacy id is taken once":                legacyIDTakenOnce,
+		"a given id is taken once":                 givenIDTakenOnce,
+		"update":                                   update,
+		"a write outside a transaction is refused": writeOutsideTransactionRefused,
+		"an error rolls the whole write back":      errorRollsBack,
+	}
+	for name, run := range cases {
+		t.Run(name, func(t *testing.T) { run(t, newStore(t)) })
+	}
+}
+
+func newProject(org string) *domain.Project {
+	return &domain.Project{OrgID: org, OwnerID: "u-1", Name: "Shop", Namespace: shopSpace, Status: domain.ProjectActive}
+}
+
+func newDatabase(id, org string) *domain.DatabaseInstance {
+	return &domain.DatabaseInstance{ProjectID: id, ProjectName: "Shop", OrgID: org, OwnerID: "u-1", Namespace: shopSpace, StorageSize: "1Gi", Status: "ACTIVE"}
+}
+
+func write(t *testing.T, store storage.ProjectWriteStore, fn func(storage.ProjectWriter) error) {
+	t.Helper()
+	if err := store.WithV2Writer(context.Background(), fn); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func createFindDelete(t *testing.T, store storage.ProjectWriteStore) {
+	ctx := context.Background()
+	project := newProject(orgOne)
+	write(t, store, func(w storage.ProjectWriter) error { return w.CreateProject(ctx, project) })
+	if !containerID.MatchString(project.ID) {
+		t.Fatalf("a minted id is prj- and 12 base32 characters, got %q", project.ID)
+	}
+	got, err := store.FindProject(ctx, project.ID)
+	if err != nil || got.OrgID != orgOne || got.Name != "Shop" || got.Namespace != shopSpace || got.Status != domain.ProjectActive {
+		t.Fatalf("find: %+v %v", got, err)
+	}
+	write(t, store, func(w storage.ProjectWriter) error { return w.DeleteProject(ctx, project.ID) })
+	if _, err := store.FindProject(ctx, project.ID); !errors.Is(err, storage.ErrContainerNotFound) {
+		t.Fatalf("a deleted container is not found: %v", err)
+	}
+	err = store.WithV2Writer(ctx, func(w storage.ProjectWriter) error { return w.DeleteProject(ctx, project.ID) })
+	if !errors.Is(err, storage.ErrContainerNotFound) {
+		t.Fatalf("deleting it twice says not found: %v", err)
+	}
+}
+
+func databaseResolvesToContainer(t *testing.T, store storage.ProjectWriteStore) {
+	ctx := context.Background()
+	project := newProject(orgOne)
+	write(t, store, func(w storage.ProjectWriter) error {
+		if err := w.CreateProject(ctx, project); err != nil {
+			return err
+		}
+		return w.InsertDatabase(ctx, newDatabase("db-one", orgOne), project.ID)
+	})
+	got, err := store.ProjectForDatabase(ctx, "db-one")
+	if err != nil || got.ID != project.ID {
+		t.Fatalf("database to container: %+v %v", got, err)
+	}
+	if count, err := store.DatabasesInProject(ctx, project.ID); err != nil || count != 1 {
+		t.Fatalf("databases in project: %d %v", count, err)
+	}
+	if _, err := store.ProjectForDatabase(ctx, "db-unknown"); !errors.Is(err, storage.ErrContainerNotFound) {
+		t.Fatalf("an unknown database has no container: %v", err)
+	}
+}
+
+func projectsOfOrg(t *testing.T, store storage.ProjectWriteStore) {
+	ctx := context.Background()
+	write(t, store, func(w storage.ProjectWriter) error {
+		for _, org := range []string{orgOne, orgOne, "org-2"} {
+			if err := w.CreateProject(ctx, newProject(org)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if got, err := store.ProjectsOfOrg(ctx, orgOne); err != nil || len(got) != 2 {
+		t.Fatalf("org-1 has two containers: %d %v", len(got), err)
+	}
+	if got, _ := store.ProjectsOfOrg(ctx, "org-none"); len(got) != 0 {
+		t.Fatalf("an org with none lists none: %d", len(got))
+	}
+}
+
+func legacyIDTakenOnce(t *testing.T, store storage.ProjectWriteStore) {
+	ctx := context.Background()
+	first, second := newProject(orgOne), newProject(orgOne)
+	first.LegacyID, second.LegacyID = "proj-old", "proj-old"
+	write(t, store, func(w storage.ProjectWriter) error { return w.CreateProject(ctx, first) })
+	err := store.WithV2Writer(ctx, func(w storage.ProjectWriter) error { return w.CreateProject(ctx, second) })
+	if !errors.Is(err, storage.ErrContainerExists) {
+		t.Fatalf("a second container with the same legacy id: %v", err)
+	}
+	if got, _ := store.ProjectsOfOrg(ctx, orgOne); len(got) != 1 {
+		t.Fatalf("the refused write left %d containers", len(got))
+	}
+}
+
+func update(t *testing.T, store storage.ProjectWriteStore) {
+	ctx := context.Background()
+	project := newProject(orgOne)
+	write(t, store, func(w storage.ProjectWriter) error { return w.CreateProject(ctx, project) })
+	project.Name, project.Status = "Renamed", domain.ProjectDeleting
+	write(t, store, func(w storage.ProjectWriter) error { return w.UpdateProject(ctx, project) })
+	got, err := store.FindProject(ctx, project.ID)
+	if err != nil || got.Name != "Renamed" || got.Status != domain.ProjectDeleting {
+		t.Fatalf("update: %+v %v", got, err)
+	}
+	missing := &domain.Project{ID: someID, OrgID: orgOne, Status: domain.ProjectActive}
+	err = store.WithV2Writer(ctx, func(w storage.ProjectWriter) error { return w.UpdateProject(ctx, missing) })
+	if !errors.Is(err, storage.ErrContainerNotFound) {
+		t.Fatalf("updating a missing container: %v", err)
+	}
+}
+
+func writeOutsideTransactionRefused(t *testing.T, store storage.ProjectWriteStore) {
+	ctx := context.Background()
+	bare := store.BareProjectWriter()
+	project := newProject(orgOne)
+	for name, err := range map[string]error{
+		"create": bare.CreateProject(ctx, project),
+		"update": bare.UpdateProject(ctx, project),
+		"delete": bare.DeleteProject(ctx, someID),
+		"insert": bare.InsertDatabase(ctx, newDatabase("db-x", orgOne), someID),
+		"change": bare.UpdateDatabase(ctx, newDatabase("db-x", orgOne)),
+	} {
+		if !errors.Is(err, storage.ErrV2WriteOutsideTransaction) {
+			t.Errorf("%s outside a transaction must be refused, got %v", name, err)
+		}
+	}
+	if got, _ := store.ProjectsOfOrg(ctx, orgOne); len(got) != 0 {
+		t.Fatalf("a refused write created %d containers", len(got))
+	}
+}
+
+func errorRollsBack(t *testing.T, store storage.ProjectWriteStore) {
+	ctx := context.Background()
+	boom := errors.New("boom")
+	err := store.WithV2Writer(ctx, func(w storage.ProjectWriter) error {
+		if err := w.CreateProject(ctx, newProject(orgOne)); err != nil {
+			return err
+		}
+		return boom
+	})
+	if !errors.Is(err, boom) {
+		t.Fatalf("the error comes back: %v", err)
+	}
+	if got, _ := store.ProjectsOfOrg(ctx, orgOne); len(got) != 0 {
+		t.Fatalf("a failed write left %d containers", len(got))
+	}
+}
+
+func givenIDTakenOnce(t *testing.T, store storage.ProjectWriteStore) {
+	ctx := context.Background()
+	first, second := newProject(orgOne), newProject(orgOne)
+	first.ID, second.ID = someID, someID
+	write(t, store, func(w storage.ProjectWriter) error { return w.CreateProject(ctx, first) })
+	err := store.WithV2Writer(ctx, func(w storage.ProjectWriter) error { return w.CreateProject(ctx, second) })
+	if !errors.Is(err, storage.ErrContainerExists) {
+		t.Fatalf("a given id that is taken is refused, not replaced: %v", err)
+	}
+}

@@ -1,0 +1,54 @@
+package storage
+
+import (
+	"context"
+	"errors"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+)
+
+// ErrContainerNotFound is a project container that does not exist (or is gone).
+var ErrContainerNotFound = errors.New("project container not found")
+
+// ErrContainerExists is a container whose id or legacy id is already taken.
+var ErrContainerExists = errors.New("project container already exists")
+
+// ErrV2WriteOutsideTransaction refuses a container write made without the
+// transaction that tells the mirror triggers to stand aside: SET LOCAL does
+// nothing outside one, so such a write would be mirrored twice (EXC-764 R2).
+var ErrV2WriteOutsideTransaction = errors.New("a project container write needs a v2 writer transaction")
+
+// ProjectReader reads project containers.
+type ProjectReader interface {
+	FindProject(ctx context.Context, id string) (*domain.Project, error)
+	// ProjectForDatabase is the container that holds the database, however it is spelled.
+	ProjectForDatabase(ctx context.Context, databaseID string) (*domain.Project, error)
+	ProjectsOfOrg(ctx context.Context, orgID string) ([]domain.Project, error)
+	// DatabasesInProject counts the databases (rows of database_instances) a container holds.
+	DatabasesInProject(ctx context.Context, projectID string) (int, error)
+}
+
+// ProjectWriter writes containers and the database rows that point at them.
+// The database row is always written before the container, which is the lock
+// order the mirror triggers of the previous binary use too.
+type ProjectWriter interface {
+	// CreateProject stores the container; an empty ID is minted and filled in.
+	CreateProject(ctx context.Context, project *domain.Project) error
+	UpdateProject(ctx context.Context, project *domain.Project) error
+	DeleteProject(ctx context.Context, id string) error
+	// InsertDatabase stores the database row inside the container.
+	InsertDatabase(ctx context.Context, inst *domain.DatabaseInstance, projectID string) error
+	// UpdateDatabase rewrites the database row the way InstanceStore.Update does.
+	UpdateDatabase(ctx context.Context, inst *domain.DatabaseInstance) error
+}
+
+// ProjectWriteStore is a ProjectReader whose writes only happen inside a v2
+// writer transaction.
+type ProjectWriteStore interface {
+	ProjectReader
+	// WithV2Writer runs fn in one transaction with the mirror triggers told to
+	// stand aside; an error from fn rolls everything back.
+	WithV2Writer(ctx context.Context, fn func(ProjectWriter) error) error
+	// BareProjectWriter writes without a transaction: every write is refused.
+	BareProjectWriter() ProjectWriter
+}

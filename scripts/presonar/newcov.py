@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 
 HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 # Mirrors sonar.coverage.exclusions plus the test classification in sonar-project.properties.
-EXCLUDED = ["server-go/cmd/*", "server-go/internal/testutil/*", "*_test.go", "*Test.java", "*IT.java",
+EXCLUDED = ["server-go/cmd/*", "server-go/internal/testutil/*", "server-go/internal/storage/projectstoretest/*", "*_test_support.go", "*_test.go", "*Test.java", "*IT.java",
             "*/src/test/*", "frontend/*", "deno-server/*", "*/resources/console/*", "*/console-ui/*", "*/testsupport/*"]
 
 
