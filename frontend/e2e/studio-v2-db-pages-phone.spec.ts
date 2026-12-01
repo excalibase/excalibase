@@ -84,3 +84,14 @@ test('Snapshots: an h1 and the download button within the viewport', async ({ pa
   const box = await page.getByRole('button', { name: /Download snapshot/ }).boundingBox();
   expect(box!.x + box!.width).toBeLessThanOrEqual(PHONE);
 });
+
+test('Migrations: the Apply Migration form stacks, so Version and Name each get the form width', async ({ page }) => {
+  await open(page, '/project/test-project/operations/migrations');
+  await page.getByRole('button', { name: /New Migration/ }).click();
+  const version = await page.getByLabel('Version *').boundingBox();
+  const name = await page.getByLabel('Name *').boundingBox();
+  // Side by side the two fields would each be under half of the 342 px form body.
+  expect(version!.width).toBeGreaterThan(250);
+  expect(name!.width).toBeGreaterThan(250);
+  expect(name!.y).toBeGreaterThan(version!.y);
+});
