@@ -32,7 +32,7 @@ func record(t *testing.T, store *Store, f behaviour.Finding, at time.Time) behav
 
 func listAll(t *testing.T, store *Store) []behaviour.Review {
 	t.Helper()
-	reviews, err := store.ListReviews(context.Background(), "")
+	reviews, err := store.ListReviews(context.Background(), "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestReviews_DismissMutesForDaysUnlessTheFindingGrows(t *testing.T) {
 	t0 := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
 	record(t, store, reviewFinding("a1", 60), t0)
 	id := listAll(t, store)[0].ID
-	if err := store.DismissReview(ctx, id, "admin-1", t0.Add(time.Hour), 14); err != nil {
+	if err := store.DismissReview(ctx, id, "admin-1", "checked", t0.Add(time.Hour), 14); err != nil {
 		t.Fatal(err)
 	}
 	if got := record(t, store, reviewFinding("a1", 70), t0.Add(2*time.Hour)); got != behaviour.OutcomeSuppressed {
@@ -132,7 +132,7 @@ func TestReviews_AfterTheMuteAnyFindingOpensANewReview(t *testing.T) {
 	store := testStore(t)
 	t0 := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
 	record(t, store, reviewFinding("a1", 60), t0)
-	if err := store.DismissReview(context.Background(), listAll(t, store)[0].ID, "admin-1", t0, 14); err != nil {
+	if err := store.DismissReview(context.Background(), listAll(t, store)[0].ID, "admin-1", "checked", t0, 14); err != nil {
 		t.Fatal(err)
 	}
 	if got := record(t, store, reviewFinding("a1", 50), t0.Add(15*24*time.Hour)); got != behaviour.OutcomeOpened {
@@ -144,15 +144,15 @@ func TestReviews_DismissOfAnUnknownOrClosedReviewIsAnError(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
 	t0 := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
-	if err := store.DismissReview(ctx, 999, "admin-1", t0, 14); err == nil {
+	if err := store.DismissReview(ctx, 999, "admin-1", "checked", t0, 14); err == nil {
 		t.Fatal("an unknown review cannot be dismissed")
 	}
 	record(t, store, reviewFinding("a1", 60), t0)
 	id := listAll(t, store)[0].ID
-	if err := store.DismissReview(ctx, id, "admin-1", t0, 14); err != nil {
+	if err := store.DismissReview(ctx, id, "admin-1", "checked", t0, 14); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.DismissReview(ctx, id, "admin-2", t0, 14); err == nil {
+	if err := store.DismissReview(ctx, id, "admin-2", "checked", t0, 14); err == nil {
 		t.Fatal("a review already dismissed is not dismissed twice")
 	}
 }
@@ -199,10 +199,10 @@ func TestReviews_PruneDropsOldDismissedOnlyKeepsOpenAndActioned(t *testing.T) {
 	for _, r := range listAll(t, store) {
 		ids[r.AppID] = r.ID
 	}
-	if err := store.DismissReview(ctx, ids["old-dismissed"], "a", t0.Add(-200*24*time.Hour), 14); err != nil {
+	if err := store.DismissReview(ctx, ids["old-dismissed"], "a", "checked", t0.Add(-200*24*time.Hour), 14); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.DismissReview(ctx, ids["new-dismissed"], "a", t0.Add(-10*24*time.Hour), 14); err != nil {
+	if err := store.DismissReview(ctx, ids["new-dismissed"], "a", "checked", t0.Add(-10*24*time.Hour), 14); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.db.ExecContext(ctx, `UPDATE abuse_review SET status = 'actioned', dismissed_at = $2 WHERE id = $1`, ids["actioned"], t0.Add(-400*24*time.Hour)); err != nil {
@@ -226,11 +226,11 @@ func TestReviews_ListFiltersByStatus(t *testing.T) {
 	t0 := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
 	record(t, store, reviewFinding("a1", 60), t0)
 	record(t, store, reviewFinding("a2", 60), t0)
-	if err := store.DismissReview(ctx, listAll(t, store)[0].ID, "x", t0, 14); err != nil {
+	if err := store.DismissReview(ctx, listAll(t, store)[0].ID, "x", "checked", t0, 14); err != nil {
 		t.Fatal(err)
 	}
-	open, _ := store.ListReviews(ctx, behaviour.StatusOpen)
-	dismissed, _ := store.ListReviews(ctx, behaviour.StatusDismissed)
+	open, _ := store.ListReviews(ctx, behaviour.StatusOpen, false)
+	dismissed, _ := store.ListReviews(ctx, behaviour.StatusDismissed, false)
 	if len(open) != 1 || len(dismissed) != 1 {
 		t.Fatalf("open %d dismissed %d", len(open), len(dismissed))
 	}
@@ -290,6 +290,9 @@ func TestReviewDirectory_NamesEachAppAndProjectWithItsOwnerAndTier(t *testing.T)
 	run := byApp["p-cust/a-run"]
 	if len(apps) != 2 || run.OwnerID != "u-cust" || run.OrgID != "o-cust" || run.ProjectName != "p-cust" || run.AppName != "a-run" || run.Tier != "free" {
 		t.Fatalf("apps = %+v", apps)
+	}
+	if byApp["p-cust/a-run"].RunningSince.IsZero() || !byApp["p-cust/a-stopped"].RunningSince.IsZero() {
+		t.Fatalf("only a running app has a running-since time: %+v", byApp)
 	}
 	if projects["p-other"].OwnerID != "u-other" || projects["p-cust"].AppID != "" {
 		t.Fatalf("projects = %+v", projects)
@@ -387,7 +390,7 @@ func TestReviews_AnOwnerLevelFindingIsOneRowPerTierBucket(t *testing.T) {
 	}
 	for _, r := range reviews {
 		if r.Tier == "free" {
-			if err := store.DismissReview(context.Background(), r.ID, "a", t0, 14); err != nil {
+			if err := store.DismissReview(context.Background(), r.ID, "a", "checked", t0, 14); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -408,7 +411,7 @@ func TestReviews_ADismissedBucketDoesNotMuteTheOwnersOtherBucket(t *testing.T) {
 	free, standard := reviewFinding("", 90), reviewFinding("", 90)
 	free.Tier, standard.Tier = "free", "standard"
 	record(t, store, free, t0)
-	if err := store.DismissReview(context.Background(), listAll(t, store)[0].ID, "a", t0, 14); err != nil {
+	if err := store.DismissReview(context.Background(), listAll(t, store)[0].ID, "a", "checked", t0, 14); err != nil {
 		t.Fatal(err)
 	}
 	if got := record(t, store, standard, t0.Add(time.Hour)); got != behaviour.OutcomeOpened {
@@ -427,5 +430,181 @@ func TestProjectSubject_ReadsOneProjectWithItsOwnerAndTier(t *testing.T) {
 	}
 	if _, found, err := store.ProjectSubject(context.Background(), "p-nobody"); found || err != nil {
 		t.Fatalf("an unknown project is not found, not an error: %v %v", found, err)
+}
+
+func eventActions(t *testing.T, store *Store, reviewID int64) []string {
+	t.Helper()
+	events, err := store.ListReviewEvents(context.Background(), reviewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var actions []string
+	for _, e := range events {
+		actions = append(actions, e.Action)
+	}
+	return actions
+}
+
+func TestReviewEvents_OpenedAndDismissedAreWrittenOnceWithTheirEvidence(t *testing.T) {
+	store := testStore(t)
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	record(t, store, reviewFinding("a1", 60), t0)
+	record(t, store, reviewFinding("a1", 75), t0.Add(5*time.Minute))
+	id := listAll(t, store)[0].ID
+	if got := eventActions(t, store, id); len(got) != 1 || got[0] != "opened" {
+		t.Fatalf("a repeat is not a new event: %v", got)
+	}
+	if err := store.DismissReview(context.Background(), id, "admin-1", "checked, it is a CDN", t0.Add(time.Hour), 14); err != nil {
+		t.Fatal(err)
+	}
+	events, _ := store.ListReviewEvents(context.Background(), id)
+	if len(events) != 2 || events[1].Action != "dismissed" || events[1].Actor != "admin-1" || events[1].Note != "checked, it is a CDN" {
+		t.Fatalf("events = %+v", events)
+	}
+	if events[0].Evidence["percentOfReference"] != 60 || events[1].Evidence["percentOfReference"] != 75 {
+		t.Fatalf("each event snapshots the evidence it saw: %+v", events)
+	}
+}
+
+func TestReviewEvents_ARefusedDismissalWritesNoEvent(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	_ = store.DismissReview(ctx, 999, "admin-1", "x", time.Now(), 14)
+	events, err := store.ListReviewEvents(ctx, 999)
+	if err != nil || len(events) != 0 {
+		t.Fatalf("events %v err %v", events, err)
+	}
+}
+
+func TestReviewEvents_AreAppendOnlyAndOutliveTheReview(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	record(t, store, reviewFinding("a1", 60), t0)
+	id := listAll(t, store)[0].ID
+	if _, err := store.db.ExecContext(ctx, `UPDATE abuse_review_events SET actor = 'x' WHERE review_id = $1`, id); err == nil {
+		t.Error("an event may not be changed")
+	}
+	if _, err := store.db.ExecContext(ctx, `DELETE FROM abuse_review_events WHERE review_id = $1`, id); err == nil {
+		t.Error("an event may not be deleted")
+	}
+	if _, err := store.db.ExecContext(ctx, `TRUNCATE abuse_review_events`); err == nil {
+		t.Error("the table may not be truncated")
+	}
+	if err := store.DismissReview(ctx, id, "a", "r", t0.Add(-200*24*time.Hour), 14); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.PruneReviews(ctx, t0, 180); err != nil {
+		t.Fatal(err)
+	}
+	if got := eventActions(t, store, id); len(got) != 2 {
+		t.Fatalf("pruning the review keeps its events: %v", got)
+	}
+}
+
+func TestReviews_ListNamesTheOwnerByAddress(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	if _, err := store.db.ExecContext(ctx, `INSERT INTO users (id, username, email, password_hash, role) VALUES ('u-cust', 'owner', 'owner@example.test', 'x', 'user')`); err != nil {
+		t.Fatal(err)
+	}
+	record(t, store, reviewFinding("a1", 60), time.Now())
+	if got := listAll(t, store)[0].OwnerEmail; got != "owner@example.test" {
+		t.Fatalf("owner email = %q", got)
+	}
+	record(t, store, reviewFinding("gone", 60), time.Now())
+	gone := reviewFinding("gone", 60)
+	gone.OwnerID = "u-deleted"
+	record(t, store, gone, time.Now())
+	for _, r := range listAll(t, store) {
+		if r.OwnerID == "u-deleted" && r.OwnerEmail != "" {
+			t.Fatalf("a deleted account has no address: %+v", r)
+		}
+	}
+}
+
+func TestRunLedger_KeepsTheLatestRunAndWhenTheFailuresBegan(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	if state, err := store.LatestRunState(ctx); err != nil || state.Latest != nil || state.FailingSince != nil {
+		t.Fatalf("an empty ledger: %+v %v", state, err)
+	}
+	runs := []behaviour.Run{
+		{StartedAt: t0, EndedAt: t0, Outcome: behaviour.RunOK},
+		{StartedAt: t0.Add(5 * time.Minute), EndedAt: t0, Outcome: behaviour.RunFailed, Stage: behaviour.StageHistory, Error: "db down"},
+		{StartedAt: t0.Add(10 * time.Minute), EndedAt: t0, Outcome: behaviour.RunFailed, Stage: behaviour.StageRecord, Error: "still down",
+			UnmeasuredCount: 3, Unmeasured: []behaviour.Unmeasured{{ProjectID: "p", AppID: "a", AppName: "web", OwnerID: "u"}}},
+	}
+	for _, run := range runs {
+		if err := store.RecordRun(ctx, run); err != nil {
+			t.Fatal(err)
+		}
+	}
+	state, err := store.LatestRunState(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.Latest.Stage != behaviour.StageRecord || state.Latest.UnmeasuredCount != 3 || len(state.Latest.Unmeasured) != 1 || state.Latest.Unmeasured[0].AppName != "web" {
+		t.Fatalf("latest = %+v", state.Latest)
+	}
+	if state.FailingSince == nil || !state.FailingSince.Equal(t0.Add(5*time.Minute)) {
+		t.Fatalf("failing since = %v, want the first failure after the last ok run", state.FailingSince)
+	}
+	if err := store.RecordRun(ctx, behaviour.Run{StartedAt: t0.Add(15 * time.Minute), EndedAt: t0, Outcome: behaviour.RunOK}); err != nil {
+		t.Fatal(err)
+	}
+	if state, _ = store.LatestRunState(ctx); state.FailingSince != nil {
+		t.Fatalf("an ok run ends the failing streak: %v", state.FailingSince)
+	}
+}
+
+func TestRunLedger_PruneDropsOldRunsOnly(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	for _, at := range []time.Time{now.Add(-30 * 24 * time.Hour), now.Add(-time.Hour)} {
+		if err := store.RecordRun(ctx, behaviour.Run{StartedAt: at, EndedAt: at, Outcome: behaviour.RunOK}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.PruneReviews(ctx, now, 180); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := store.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM behaviour_runs`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("runs left %d, err %v", count, err)
+	}
+}
+
+func TestReviews_UntriagedKeepsOnlyReviewsWithNoTriageNote(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	record(t, store, reviewFinding("a1", 60), t0)
+	record(t, store, reviewFinding("a2", 60), t0)
+	all := listAll(t, store)
+	if all[0].TriageNote != nil {
+		t.Fatalf("a new review has no note: %v", all[0].TriageNote)
+	}
+	if _, err := store.db.ExecContext(ctx, `UPDATE abuse_review SET triage_note = 'a CDN' WHERE id = $1`, all[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	untriaged, err := store.ListReviews(ctx, "open", true)
+	if err != nil || len(untriaged) != 1 || untriaged[0].ID != all[1].ID {
+		t.Fatalf("untriaged = %+v %v", untriaged, err)
+	}
+	every, _ := store.ListReviews(ctx, "open", false)
+	if len(every) != 2 {
+		t.Fatalf("without the filter both are listed: %d", len(every))
+	}
+	var noted *behaviour.Review
+	for i := range every {
+		if every[i].TriageNote != nil {
+			noted = &every[i]
+		}
+	}
+	if noted == nil || *noted.TriageNote != "a CDN" {
+		t.Fatalf("the note is read back: %+v", every)
 	}
 }

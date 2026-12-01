@@ -16,6 +16,11 @@ const suspended = Array.from({ length: TOTAL }, (_, i) => ({
 }));
 const failed = Array.from({ length: 5 }, (_, i) => ({ projectId: `p${i}`, projectName: `broken-${i}`, orgId: 'o1', ownerEmail: `o${i}@example.test`, ownerStatus: 'active', status: 'FAILED', failureReason: 'no capacity' }));
 
+const behaviourReviews = [
+  { id: 11, ownerId: 'u-relay', ownerEmail: 'relay-owner@example.test', orgId: 'o1', projectId: 'p-lab', projectName: 'Lab', appId: 'a-relay', appName: 'relay', tier: 'free', level: 'review', signal: 'relay_symmetry', status: 'open', firstSeen: new Date(Date.now() - 3 * 3600_000).toISOString(), lastSeen: new Date().toISOString(), peak: 80, evidence: {} },
+  { id: 12, ownerId: 'u-relay', ownerEmail: 'relay-owner@example.test', orgId: 'o1', projectId: 'p-lab', projectName: 'Lab', appId: 'a-relay', appName: 'relay', tier: 'free', level: 'review', signal: 'sustained_egress', status: 'open', firstSeen: new Date(Date.now() - 2 * 3600_000).toISOString(), lastSeen: new Date().toISOString(), peak: 90, evidence: {} },
+];
+
 async function stub(page: Page) {
   const asked: (string | null)[] = [];
   await loginAs(page, ADMIN);
@@ -23,6 +28,12 @@ async function stub(page: Page) {
   await page.route('**/api/orgs', (route) => route.fulfill(json([])));
   await page.route('**/api/provision', (route) => route.fulfill(json([])));
   await page.route('**/api/admin/console/overview', (route) => route.fulfill(json({ newlySuspended: [], signups24h: 31, signupDomains: [{ domain: 'gmail.com', count: 20 }, { domain: 'proton.me', count: 11 }], failedProjects: [], topCpu: [], topMemory: [], topEgress: [] })));
+  let dismissed = false;
+  await page.route('**/api/admin/behaviour/reviews', (route) => route.fulfill(json({
+    items: dismissed ? [] : behaviourReviews, total: dismissed ? 0 : 1,
+    detection: { state: 'partial', unmeasured: 1, unmeasuredApps: [{ projectId: 'p-lab', appId: 'a-quiet', appName: 'quiet', ownerId: 'u-relay' }] },
+  })));
+  await page.route('**/api/admin/behaviour/reviews/*/dismiss', (route) => { dismissed = true; return route.fulfill(json({ status: 'dismissed' })); });
   await page.route('**/api/admin/attention/failed-projects**', (route) => route.fulfill(json({ items: failed, total: failed.length })));
   await page.route('**/api/admin/attention/suspensions**', async (route) => {
     const params = new URL(route.request().url()).searchParams;
@@ -64,6 +75,24 @@ test.describe('needs attention columns', () => {
     expect(asked).toEqual([null, '20', '40']);
     await column(page).evaluate((el) => el.scrollTo(0, el.scrollHeight));
     await page.screenshot({ path: `${SHOTS_DIR}/needs-attention-1280-end.png`, fullPage: true });
+  });
+
+  test('the Behaviour column lists a review with its owner and signals, and dismisses it with a reason', async ({ page }) => {
+    await stub(page);
+    await page.goto('/admin');
+    await expect(page.getByRole('heading', { name: 'Behaviour · 1' })).toBeVisible();
+    const row = page.getByText('Lab / relay').locator('xpath=ancestor::li[1]');
+    await expect(row.getByText('relay-owner@example.test')).toBeVisible();
+    await expect(row.getByText('relay symmetry, sustained egress')).toBeVisible();
+    await expect(page.getByText(/1 running apps are not measured: quiet/)).toBeVisible();
+    await row.getByRole('button', { name: 'Dismiss' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('button', { name: 'Dismiss' })).toBeDisabled();
+    await dialog.getByRole('textbox').fill('a CDN, checked with the owner');
+    await dialog.getByRole('button', { name: 'Dismiss' }).click();
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByText('Lab / relay')).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Behaviour · 0' })).toBeVisible();
   });
 
   test('a row opens to its full reason', async ({ page }) => {

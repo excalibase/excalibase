@@ -125,3 +125,20 @@ func TestLoad_TheAbsoluteFloorsHaveDocumentedDefaults(t *testing.T) {
 		t.Errorf("defaults = %+v", got)
 	}
 }
+
+func TestLoad_UnmeasuredAfterDefaultsToFifteenMinutesAndComesFromTheEnvironment(t *testing.T) {
+	clearBehaviourEnv(t)
+	if got := Load().Behaviour.UnmeasuredAfter; got != 15*time.Minute {
+		t.Fatalf("default = %v", got)
+	}
+	t.Setenv("BEHAVIOUR_UNMEASURED_MINUTES", "30")
+	if got := Load().Behaviour.UnmeasuredAfter; got != 30*time.Minute {
+		t.Fatalf("set = %v", got)
+	}
+	t.Setenv("BEHAVIOUR_UNMEASURED_MINUTES", "0")
+	t.Setenv("FEATURE_BEHAVIOURREVIEW", "true")
+	t.Setenv("FEATURE_NETMETER", "true")
+	if err := Load().Validate(); err == nil || !strings.Contains(err.Error(), "BEHAVIOUR_UNMEASURED_MINUTES") {
+		t.Fatalf("a bad value stops the boot: %v", err)
+	}
+}

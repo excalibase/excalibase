@@ -26,11 +26,12 @@ func (fullReviewStore) ReviewDirectory(context.Context) ([]behaviour.Subject, ma
 func (fullReviewStore) RecordFinding(context.Context, behaviour.Finding, time.Time, behaviour.Rules) (behaviour.Outcome, error) {
 	return behaviour.OutcomeOpened, nil
 }
+func (fullReviewStore) RecordRun(context.Context, behaviour.Run) error     { return nil }
 func (fullReviewStore) PruneReviews(context.Context, time.Time, int) error { return nil }
 
 func TestBehaviourSampler_OffWhileTheFlagIsOff(t *testing.T) {
 	t.Setenv("FEATURE_BEHAVIOURREVIEW", "")
-	if behaviourSampler(netMeterConfig(t, "", ""), fullReviewStore{}) != nil {
+	if behaviourSampler(netMeterConfig(t, "", ""), fullReviewStore{}, nil) != nil {
 		t.Fatal("flag off: nothing is built and nothing is read")
 	}
 }
@@ -39,7 +40,7 @@ func TestBehaviourSampler_RunsOnKubernetesAndSingleHostWithoutOtherFlags(t *test
 	for _, mode := range []string{"", "docker"} {
 		t.Setenv("FEATURE_BEHAVIOURREVIEW", "true")
 		cfg := netMeterConfig(t, mode, "")
-		if behaviourSampler(cfg, fullReviewStore{}) == nil {
+		if behaviourSampler(cfg, fullReviewStore{}, nil) == nil {
 			t.Errorf("mode %q: the detector needs only the flag and the tables", mode)
 		}
 		if !metricsLoopRuns(cfg, nil, nil) && mode == "docker" {
@@ -50,7 +51,7 @@ func TestBehaviourSampler_RunsOnKubernetesAndSingleHostWithoutOtherFlags(t *test
 
 func TestBehaviourSampler_NeedsTheStoreToKeepTheTables(t *testing.T) {
 	t.Setenv("FEATURE_BEHAVIOURREVIEW", "true")
-	if behaviourSampler(netMeterConfig(t, "", ""), struct{}{}) != nil {
+	if behaviourSampler(netMeterConfig(t, "", ""), struct{}{}, nil) != nil {
 		t.Fatal("a store without the review tables: off, and it says so")
 	}
 }

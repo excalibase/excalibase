@@ -10,11 +10,12 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/behaviour"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/netmeter"
 )
 
 // ErrReviewNotOpen is a dismissal of a review that is unknown or already closed.
-var ErrReviewNotOpen = errors.New("no open review with that id")
+var ErrReviewNotOpen = behaviour.ErrReviewNotOpen
 
 // RecordFinding stores a finding by these rules: one open review per owner,
 // app and signal, whose repeats only move its last-seen time, peak and
@@ -48,7 +49,7 @@ const insertReviewSQL = `INSERT INTO abuse_review (owner_id, org_id, project_id,
 	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$9,$10,$11,$12)
 	ON CONFLICT (owner_id, app_id, bucket, signal) WHERE status = 'open' DO UPDATE SET last_seen = EXCLUDED.last_seen,
 		peak = GREATEST(abuse_review.peak, EXCLUDED.peak), evidence = EXCLUDED.evidence
-	RETURNING (xmax = 0)`
+	RETURNING (xmax = 0), id`
 
 // reviewBucket is the tier an owner-level finding was judged on; an app's finding has none, so an upgrade does not split it.
 func reviewBucket(f behaviour.Finding) string {
@@ -79,36 +80,85 @@ func recordFindingIn(ctx context.Context, tx *sql.Tx, f behaviour.Finding, evide
 		return behaviour.OutcomeSuppressed, nil
 	}
 	var inserted bool
+	var reviewID int64
 	if err := tx.QueryRowContext(ctx, insertReviewSQL, f.OwnerID, f.OrgID, f.ProjectID, f.ProjectName, f.AppID, f.AppName, f.Tier,
-		f.Signal, now, f.Magnitude, evidence, reviewBucket(f)).Scan(&inserted); err != nil {
+		f.Signal, now, f.Magnitude, evidence, reviewBucket(f)).Scan(&inserted, &reviewID); err != nil {
 		return "", fmt.Errorf("insert review: %w", err)
 	}
 	if !inserted {
 		return behaviour.OutcomeUpdated, nil
 	}
+	if err := appendReviewEvent(ctx, tx, reviewID, now, "", behaviour.EventOpened, "", evidence); err != nil {
+		return "", err
+	}
 	return behaviour.OutcomeOpened, nil
 }
 
 // DismissReview closes an open review and mutes its key for muteDays, or until
-// the finding grows past the peak it had when dismissed.
-func (s *Store) DismissReview(ctx context.Context, id int64, actor string, now time.Time, muteDays int) error {
+// the finding grows past the peak it had when dismissed. The event row that
+// records it is written in the same transaction.
+func (s *Store) DismissReview(ctx context.Context, id int64, actor, reason string, now time.Time, muteDays int) error {
 	now = now.UTC()
-	result, err := s.db.ExecContext(ctx, `UPDATE abuse_review SET status = 'dismissed', dismissed_at = $2, dismissed_by = $3,
-		dismissed_peak = peak, mute_until = $4 WHERE id = $1 AND status = 'open'`, id, now, actor, now.Add(time.Duration(muteDays)*24*time.Hour))
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin dismiss: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	var evidence []byte
+	err = tx.QueryRowContext(ctx, `UPDATE abuse_review SET status = 'dismissed', dismissed_at = $2, dismissed_by = $3,
+		dismissed_peak = peak, mute_until = $4 WHERE id = $1 AND status = 'open' RETURNING evidence`,
+		id, now, actor, now.Add(time.Duration(muteDays)*24*time.Hour)).Scan(&evidence)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrReviewNotOpen
+	}
 	if err != nil {
 		return fmt.Errorf("dismiss review: %w", err)
 	}
-	if rows, _ := result.RowsAffected(); rows == 0 {
-		return ErrReviewNotOpen
+	if err := appendReviewEvent(ctx, tx, id, now, actor, behaviour.EventDismissed, reason, evidence); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func appendReviewEvent(ctx context.Context, tx *sql.Tx, reviewID int64, at time.Time, actor, action, note string, evidence []byte) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO abuse_review_events (review_id, at, actor, action, note, evidence)
+		VALUES ($1, $2, $3, $4, $5, $6)`, reviewID, at, actor, action, note, evidence); err != nil {
+		return fmt.Errorf("record review event: %w", err)
 	}
 	return nil
 }
 
-// ListReviews reads reviews, newest activity first; an empty status reads every one.
-func (s *Store) ListReviews(ctx context.Context, status string) ([]behaviour.Review, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, owner_id, org_id, project_id, project_name, app_id, app_name, tier, signal, status,
-		first_seen, last_seen, peak, evidence, dismissed_at, dismissed_by, dismissed_peak, mute_until
-		FROM abuse_review WHERE $1 = '' OR status = $1 ORDER BY last_seen DESC, id DESC`, status)
+// ListReviewEvents reads a review's audit trail, oldest first.
+func (s *Store) ListReviewEvents(ctx context.Context, reviewID int64) ([]behaviour.ReviewEvent, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id, review_id, at, actor, action, note, evidence
+		FROM abuse_review_events WHERE review_id = $1 ORDER BY id`, reviewID)
+	if err != nil {
+		return nil, fmt.Errorf("list review events: %w", err)
+	}
+	defer rows.Close()
+	var out []behaviour.ReviewEvent
+	for rows.Next() {
+		var event behaviour.ReviewEvent
+		var evidence []byte
+		if err := rows.Scan(&event.ID, &event.ReviewID, &event.At, &event.Actor, &event.Action, &event.Note, &evidence); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(evidence, &event.Evidence); err != nil {
+			return nil, fmt.Errorf("review event %d evidence: %w", event.ID, err)
+		}
+		event.At = event.At.UTC()
+		out = append(out, event)
+	}
+	return out, rows.Err()
+}
+
+// ListReviews reads reviews, newest activity first; an empty status reads every one, and untriaged keeps only
+// those with no triage note.
+func (s *Store) ListReviews(ctx context.Context, status string, untriaged bool) ([]behaviour.Review, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT r.id, r.owner_id, COALESCE(u.email, ''), r.org_id, r.project_id, r.project_name, r.app_id, r.app_name, r.tier, r.signal, r.status,
+		r.first_seen, r.last_seen, r.peak, r.evidence, r.triage_note, r.dismissed_at, r.dismissed_by, r.dismissed_peak, r.mute_until
+		FROM abuse_review r LEFT JOIN users u ON u.id = r.owner_id
+		WHERE ($1 = '' OR r.status = $1) AND (NOT $2 OR r.triage_note IS NULL) ORDER BY r.last_seen DESC, r.id DESC`, status, untriaged)
 	if err != nil {
 		return nil, fmt.Errorf("list reviews: %w", err)
 	}
@@ -118,8 +168,8 @@ func (s *Store) ListReviews(ctx context.Context, status string) ([]behaviour.Rev
 		var r behaviour.Review
 		var evidence []byte
 		var dismissedAt, muteUntil sql.NullTime
-		if err := rows.Scan(&r.ID, &r.OwnerID, &r.OrgID, &r.ProjectID, &r.ProjectName, &r.AppID, &r.AppName, &r.Tier, &r.Signal, &r.Status,
-			&r.FirstSeen, &r.LastSeen, &r.Peak, &evidence, &dismissedAt, &r.DismissedBy, &r.DismissedPeak, &muteUntil); err != nil {
+		if err := rows.Scan(&r.ID, &r.OwnerID, &r.OwnerEmail, &r.OrgID, &r.ProjectID, &r.ProjectName, &r.AppID, &r.AppName, &r.Tier, &r.Signal, &r.Status,
+			&r.FirstSeen, &r.LastSeen, &r.Peak, &evidence, &r.TriageNote, &dismissedAt, &r.DismissedBy, &r.DismissedPeak, &muteUntil); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(evidence, &r.Evidence); err != nil {
@@ -146,6 +196,9 @@ func (s *Store) PruneReviews(ctx context.Context, now time.Time, dismissedRetent
 		now.UTC().Add(-time.Duration(dismissedRetentionDays)*24*time.Hour))
 	if err != nil {
 		return fmt.Errorf("prune reviews: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM behaviour_runs WHERE started_at < $1`, now.UTC().Add(-runRetention)); err != nil {
+		return fmt.Errorf("prune runs: %w", err)
 	}
 	return nil
 }
@@ -295,15 +348,16 @@ func (s *Store) ReviewDirectory(ctx context.Context) ([]behaviour.Subject, map[s
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
 	}
-	appRows, err := s.db.QueryContext(ctx, `SELECT project_id, id, name FROM apps ORDER BY project_id, id`)
+	appRows, err := s.db.QueryContext(ctx, `SELECT project_id, id, name, status, updated_at FROM apps ORDER BY project_id, id`)
 	if err != nil {
 		return nil, nil, fmt.Errorf("directory apps: %w", err)
 	}
 	defer appRows.Close()
 	var apps []behaviour.Subject
 	for appRows.Next() {
-		var projectID, appID, name string
-		if err := appRows.Scan(&projectID, &appID, &name); err != nil {
+		var projectID, appID, name, status string
+		var updatedAt time.Time
+		if err := appRows.Scan(&projectID, &appID, &name, &status, &updatedAt); err != nil {
 			return nil, nil, err
 		}
 		subject, ok := projects[projectID]
@@ -311,6 +365,9 @@ func (s *Store) ReviewDirectory(ctx context.Context) ([]behaviour.Subject, map[s
 			continue
 		}
 		subject.AppID, subject.AppName = appID, name
+		if status == string(domain.StatusActive) {
+			subject.RunningSince = updatedAt.UTC()
+		}
 		apps = append(apps, subject)
 	}
 	return apps, projects, appRows.Err()
@@ -330,4 +387,58 @@ func (s *Store) ProjectSubject(ctx context.Context, projectID string) (behaviour
 	}
 	subject.Tier = strings.ToLower(subject.Tier)
 	return subject, true, nil
+}
+
+// runRetention is how long the run ledger is kept.
+const runRetention = 14 * 24 * time.Hour
+
+// RecordRun writes one detection run to the ledger.
+func (s *Store) RecordRun(ctx context.Context, run behaviour.Run) error {
+	unmeasured := run.Unmeasured
+	if unmeasured == nil {
+		unmeasured = []behaviour.Unmeasured{}
+	}
+	listed, err := json.Marshal(unmeasured)
+	if err != nil {
+		return fmt.Errorf("run ledger: %w", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO behaviour_runs (started_at, ended_at, outcome, stage, error, unmeasured_count, unmeasured)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`, run.StartedAt.UTC(), run.EndedAt.UTC(), run.Outcome, run.Stage, run.Error, run.UnmeasuredCount, listed); err != nil {
+		return fmt.Errorf("record run: %w", err)
+	}
+	return nil
+}
+
+// LatestRunState reads the newest run and, when it failed, when the unbroken
+// streak of failures began (the first failure after the last ok run).
+func (s *Store) LatestRunState(ctx context.Context) (behaviour.RunState, error) {
+	var state behaviour.RunState
+	var run behaviour.Run
+	var listed []byte
+	err := s.db.QueryRowContext(ctx, `SELECT started_at, ended_at, outcome, stage, error, unmeasured_count, unmeasured
+		FROM behaviour_runs ORDER BY id DESC LIMIT 1`).Scan(&run.StartedAt, &run.EndedAt, &run.Outcome, &run.Stage, &run.Error, &run.UnmeasuredCount, &listed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return state, nil
+	}
+	if err != nil {
+		return state, fmt.Errorf("latest run: %w", err)
+	}
+	if err := json.Unmarshal(listed, &run.Unmeasured); err != nil {
+		return state, fmt.Errorf("latest run unmeasured: %w", err)
+	}
+	run.StartedAt, run.EndedAt = run.StartedAt.UTC(), run.EndedAt.UTC()
+	state.Latest = &run
+	if run.Outcome != behaviour.RunFailed {
+		return state, nil
+	}
+	var since sql.NullTime
+	if err := s.db.QueryRowContext(ctx, `SELECT MIN(started_at) FROM behaviour_runs
+		WHERE id > COALESCE((SELECT MAX(id) FROM behaviour_runs WHERE outcome = 'ok'), 0)`).Scan(&since); err != nil {
+		return state, fmt.Errorf("failing since: %w", err)
+	}
+	if since.Valid {
+		at := since.Time.UTC()
+		state.FailingSince = &at
+	}
+	return state, nil
 }

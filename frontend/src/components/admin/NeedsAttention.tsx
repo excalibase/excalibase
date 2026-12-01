@@ -1,7 +1,8 @@
 import { Link } from 'react-router-dom';
 import { AlertTriangle, Loader2 } from 'lucide-react';
 import { serverErrorMessage } from '../../utils/serverError';
-import { useFailedProjects, useOverview, useSuspensions } from '../../hooks/useAdminConsole';
+import { useBehaviourReviews, useFailedProjects, useOverview, useSuspensions } from '../../hooks/useAdminConsole';
+import { BehaviourColumn } from './attention/BehaviourColumn';
 import { FailedColumn, SignupsColumn, SuspendedColumn } from './attention/AttentionColumns';
 import type { ProjectBrief } from '../../api/adminConsole';
 import { AccountStatusBadge } from './AccountStatusBadge';
@@ -48,6 +49,7 @@ export function NeedsAttention() {
   const { data, isLoading, error } = useOverview();
   const suspended = useSuspensions();
   const failed = useFailedProjects();
+  const behaviour = useBehaviourReviews();
   if (isLoading) {
     return (
       <div className="bg-surface-card border border-border-primary rounded-xl p-6 flex justify-center">
@@ -62,17 +64,19 @@ export function NeedsAttention() {
       </div>
     );
   }
-  const quiet = suspended.isSuccess && failed.isSuccess && (suspended.data?.pages[0]?.total ?? 0) === 0 && (failed.data?.pages[0]?.total ?? 0) === 0 && data.signups24h === 0;
+  const behaviourQuiet = behaviour.isSuccess && (behaviour.data?.items ?? []).length === 0 && behaviour.data?.detection?.state === 'ok';
+  const quiet = suspended.isSuccess && failed.isSuccess && behaviourQuiet && (suspended.data?.pages[0]?.total ?? 0) === 0 && (failed.data?.pages[0]?.total ?? 0) === 0 && data.signups24h === 0;
   return (
     <div className="bg-surface-card border border-border-primary rounded-xl p-6 space-y-4">
       <h2 className="flex items-center gap-2 text-lg font-semibold">
         <AlertTriangle className="w-4 h-4" /> Needs attention
       </h2>
       {quiet && <p className="text-sm text-text-secondary">Nothing needs attention.</p>}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-4 gap-3 items-start">
         <SignupsColumn signups={data.signups24h} domains={data.signupDomains} />
         <SuspendedColumn query={suspended} />
         <FailedColumn query={failed} />
+        <BehaviourColumn />
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
         <TopList title="Top CPU" rows={data.topCpu} value={(row) => cores(row.cpuCores)} />

@@ -20,7 +20,7 @@ var behaviourEnvNames = []string{
 	"BEHAVIOUR_DAILY_VOLUME_PERCENT", "BEHAVIOUR_MONTHLY_VOLUME_PERCENT",
 	"BEHAVIOUR_TIER_MBPS", "BEHAVIOUR_DEFAULT_MBPS", "BEHAVIOUR_EVAL_MINUTES",
 	"BEHAVIOUR_MUTE_DAYS", "BEHAVIOUR_GROWTH_FACTOR", "BEHAVIOUR_DISMISSED_RETENTION_DAYS",
-	"BEHAVIOUR_SYMMETRY_FLOOR_KBPS", "BEHAVIOUR_SYMMETRY_DAY_HOURS", "BEHAVIOUR_DAILY_FLOOR_GB",
+	"BEHAVIOUR_SYMMETRY_FLOOR_KBPS", "BEHAVIOUR_SYMMETRY_DAY_HOURS", "BEHAVIOUR_DAILY_FLOOR_GB", "BEHAVIOUR_UNMEASURED_MINUTES",
 }
 
 // behaviourSettings reads the variables into a Config, collecting every
@@ -58,6 +58,10 @@ func loadBehaviour() (behaviour.Config, error) {
 	var evalMinutes int
 	if b.wholeNumber(&evalMinutes, "BEHAVIOUR_EVAL_MINUTES") {
 		cfg.EvalEvery = time.Duration(evalMinutes) * time.Minute
+	}
+	var unmeasuredMinutes int
+	if b.wholeNumber(&unmeasuredMinutes, "BEHAVIOUR_UNMEASURED_MINUTES") {
+		cfg.UnmeasuredAfter = time.Duration(unmeasuredMinutes) * time.Minute
 	}
 	b.tierValues(&cfg.ReferenceMbps, "BEHAVIOUR_TIER_MBPS", false)
 	b.tierValues(&cfg.SymmetryFloorKBps, "BEHAVIOUR_SYMMETRY_FLOOR_KBPS", true)

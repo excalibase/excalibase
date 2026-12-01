@@ -243,3 +243,52 @@ export interface UserDetail {
 
 export const getUserDetail = async (userId: string) =>
   (await api.get<UserDetail>(`/admin/accounts/${encodeURIComponent(userId)}`)).data;
+
+// Behaviour review (EXC-844): findings from the traffic meter, for a person to look at.
+export interface BehaviourReview {
+  id: number;
+  ownerId: string;
+  ownerEmail: string;
+  orgId: string;
+  projectId: string;
+  projectName: string;
+  appId: string;
+  appName: string;
+  tier: string;
+  level: string;
+  signal: string;
+  status: string;
+  firstSeen: string;
+  lastSeen: string;
+  peak: number;
+}
+
+export interface UnmeasuredApp {
+  projectId: string;
+  appId: string;
+  appName: string;
+  ownerId: string;
+}
+
+// ok and partial mean detection ran; blind, unknown and starting mean an empty list proves nothing; off means it is not running.
+export type DetectionState = 'ok' | 'partial' | 'blind' | 'unknown' | 'starting' | 'off';
+
+export interface BehaviourDetection {
+  state: DetectionState;
+  since?: string;
+  stage?: string;
+  lastRun?: string;
+  unmeasured: number;
+  unmeasuredApps: UnmeasuredApp[];
+}
+
+export interface BehaviourReviews {
+  items: BehaviourReview[];
+  total: number;
+  detection: BehaviourDetection;
+}
+
+export const getBehaviourReviews = async () => (await api.get<BehaviourReviews>('/admin/behaviour/reviews')).data;
+
+export const dismissBehaviourReview = async (id: number, reason: string) =>
+  (await api.post(`/admin/behaviour/reviews/${id}/dismiss`, { reason })).data;

@@ -174,6 +174,9 @@ func runServer(cfg config.AppConfig) {
 	if err := creditsBootCheck(cfg); err != nil {
 		log.Fatal(err)
 	}
+	if err := measurementFlagsError(netMeterOn(cfg), behaviourReviewOn(cfg)); err != nil {
+		log.Fatal(err)
+	}
 	wirePlanBudget(cfg, sqlStore)
 
 	// Use platform store as InstanceStore (same interface)
@@ -700,6 +703,9 @@ const (
 func wireMetricsHistory(cfg config.AppConfig, sqlStore storage.PlatformStore, k8sClient k8s.KubeClient, metrics *service.MetricsService, alerts *service.AlertingService, requests *service.RequestMetricsService, mail email.Sender) (stop func()) {
 	table, ok := sqlStore.(metricsTable)
 	if !ok {
+		if err := measurementBuiltError(netMeterOn(cfg), behaviourReviewOn(cfg), false, false, false); err != nil {
+			log.Fatal(err)
+		}
 		return func() {
 			// no sampler was started, so there is nothing to stop
 		}
@@ -724,11 +730,16 @@ func wireMetricsHistory(cfg config.AppConfig, sqlStore storage.PlatformStore, k8
 	if archive := walArchiveSampler(cfg, k8sClient, sqlStore, alerts, notifier); archive != nil {
 		checks = append(checks, archive)
 	}
-	if meter := netMeterSampler(cfg, sqlStore, k8sClient); meter != nil {
+	meter := netMeterSampler(cfg, sqlStore, k8sClient)
+	if meter != nil {
 		checks = append(checks, meter)
 	}
-	if detector := behaviourSampler(cfg, sqlStore); detector != nil {
+	detector := behaviourSampler(cfg, sqlStore, behaviourBlindAlert(alerts, notifier))
+	if detector != nil {
 		checks = append(checks, detector)
+	}
+	if err := measurementBuiltError(netMeterOn(cfg), behaviourReviewOn(cfg), meter != nil, detector != nil, true); err != nil {
+		log.Fatal(err)
 	}
 	if len(checks) > 0 {
 		metrics.SetClusterSampler(checks)
@@ -1191,6 +1202,8 @@ type handlerDeps struct {
 	adminNetworkHandler *handler.AdminNetworkHandler
 	// adminAttentionHandler pages the lists of the console's needs-attention card (EXC-898).
 	adminAttentionHandler *handler.AdminAttentionHandler
+	// adminBehaviourHandler lists and dismisses behaviour reviews (EXC-844); nil when the store keeps none.
+	adminBehaviourHandler *handler.AdminBehaviourHandler
 	// adminAudit serves the console's audit log and account page (EXC-856); nil leaves the routes unmounted.
 	adminAudit *handler.AdminAuditHandler
 	// noticeHandler serves the Studio notice banner's read route (EXC-950); nil leaves it unmounted.
@@ -2117,6 +2130,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		adminHandler:          adminHandler,
 		adminConsoleHandler:   adminConsole,
 		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(pgstore.NewAdminConsole(sqlStore.DB()))),
+		adminBehaviourHandler: newAdminBehaviourHandler(cfg, sqlStore),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(pgstore.NewAdminConsole(sqlStore.DB()), cfg.Features()),
 		adminNetworkHandler:   handler.NewAdminNetworkHandler(newAttackView(cfg, pgstore.NewAdminConsole(sqlStore.DB())), cfg.Features()),
 		adminAudit:            wireAdminAudit(sqlStore),
@@ -2694,6 +2708,9 @@ func mountOrgAndAdminRoutes(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 			r.Group(func(r chi.Router) { d.adminHandler.Routes(r) })
 			r.Group(func(r chi.Router) { d.adminConsoleHandler.Routes(r) })
 			r.Route("/attention", func(r chi.Router) { d.adminAttentionHandler.Routes(r) })
+			if d.adminBehaviourHandler != nil {
+				r.Route("/behaviour", func(r chi.Router) { d.adminBehaviourHandler.Routes(r) })
+			}
 			r.Group(func(r chi.Router) { d.orgHandler.ConsoleRoutes(r) })
 			r.Route("/tiers", func(r chi.Router) {
 				r.Use(auth.RequirePermission(auth.PermViewAny))

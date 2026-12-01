@@ -2,6 +2,7 @@ package behaviour
 
 import (
 	"sort"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/netmeter"
 )
@@ -30,6 +31,9 @@ const (
 // as a whole.
 type Subject struct {
 	OwnerID, OrgID, ProjectID, ProjectName, AppID, AppName, Tier string
+	// RunningSince is when a running app last changed, or zero for an app that is not running. The directory
+	// sets it; a finding's snapshot ignores it.
+	RunningSince time.Time
 }
 
 // Finding is one signal raised for one subject.

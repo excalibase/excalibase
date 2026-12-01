@@ -168,7 +168,7 @@ func TestEgressCaps_TheCapShowsOnTheReviewListAsOneRowPerOwner(t *testing.T) {
 	if got, err := store.RecordFinding(ctx, finding, at.Add(time.Hour), reviewRules); err != nil || got != behaviour.OutcomeUpdated {
 		t.Fatalf("a refresh updates the open row: %v %v", got, err)
 	}
-	reviews, err := store.ListReviews(ctx, "open")
+	reviews, err := store.ListReviews(ctx, "open", false)
 	if err != nil || len(reviews) != 1 {
 		t.Fatalf("reviews %+v %v", reviews, err)
 	}
