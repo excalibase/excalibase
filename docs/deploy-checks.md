@@ -49,6 +49,7 @@ With `FEATURE_APP_DISK_PREPARED_SWITCH=true`, an app with a disk is prepared whi
 - Single host: on Docker the new container is created, not started, before the old one stops. It starts once the old one is gone, so only one container ever runs on the disk. On Podman the old copy stops first and the new one is created after, as in an unprepared deploy: Podman's restart service starts every container with a restart policy, a created one too (checked with `podman start --all --filter restart-policy=unless-stopped`), so a reboot in the gap between create and stop would run two writers. Docker's daemon restarts only what was running before it went down; that is read from its restore code, not tested here.
 
 While the new copy is made ready the report says `spec.report.stage = "prepare"`. A deploy the platform lost while in that stage fails with nothing switched and no rollback, so the copy that serves is left alone.
+With the same flag the disk app is also probed faster: a startup check every second (so the app is routed the moment its port opens, where the stock check first looks at 5 s and then every 10 s) and a readiness check every 2 s. On a single host the route moves to the new container as soon as it has answered once; the deploy is still watched for the settling time and rolled back if the container stops answering in it.
 
 Off by default.
 

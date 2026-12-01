@@ -141,7 +141,7 @@ func (r *Runtime) recordPending(spec containerSpec) error {
 	}
 	return r.updateRecord(spec.Project, spec.AppID, func(record *appRecord) error {
 		record.AppName, record.Port, record.Host, record.Withdrawn = spec.AppName, spec.Port, host, false
-		record.Pending = &pendingDeploy{Deploy: spec.DeployID, Replicas: spec.Replicas}
+		record.Pending = &pendingDeploy{Deploy: spec.DeployID, Replicas: spec.Replicas, EarlyRoute: spec.Prepared && spec.Recreate}
 		record.Deploy = spec.DeployID
 		record.DenyWebSocket = spec.DenyWebSocket
 		return nil
@@ -159,6 +159,7 @@ func (r *Runtime) WaitForAppRollout(ctx context.Context, namespace, name, deploy
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	watch := newReadiness(r)
+	routedEarly := false
 	for {
 		record, ids, err := r.deployContainers(waitCtx, project, deployID)
 		if err != nil {
@@ -172,6 +173,12 @@ func (r *Runtime) WaitForAppRollout(ctx context.Context, namespace, name, deploy
 			if ready {
 				return r.finishRollout(ctx, record, deployID)
 			}
+			if record.Pending.EarlyRoute && !routedEarly && watch.answered(ids) {
+				routedEarly = true
+				if err := r.routeEarly(ctx, record, deployID); err != nil {
+					return err
+				}
+			}
 		}
 		select {
 		case <-waitCtx.Done():
@@ -179,6 +186,26 @@ func (r *Runtime) WaitForAppRollout(ctx context.Context, namespace, name, deploy
 		case <-time.After(r.opts.PollInterval):
 		}
 	}
+}
+
+// routeEarly points the edge at the deploy's containers while the rollout is still being watched.
+// Only the route moves: the deploy stays pending, so a copy that stops answering inside MinReady still
+// fails the rollout and is rolled back.
+func (r *Runtime) routeEarly(ctx context.Context, rolled *appRecord, deployID string) error {
+	list, err := r.listApps(ctx, labelApp, rolled.AppID, labelDeploy, deployID)
+	if err != nil {
+		return err
+	}
+	names := make([]string, 0, len(list))
+	for _, summary := range list {
+		names = append(names, nameOf(summary))
+	}
+	return r.updateRecord(rolled.Project, rolled.AppID, func(record *appRecord) error {
+		if record.Pending != nil && record.Pending.Deploy == deployID {
+			record.Serving = names
+		}
+		return nil
+	})
 }
 
 // rolloutTimedOut says why the wait ended: the caller gave up, the workload never ran, or it never became ready.
