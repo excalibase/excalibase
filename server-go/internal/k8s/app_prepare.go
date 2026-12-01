@@ -60,14 +60,14 @@ func (c *Client) servingNode(ctx context.Context, namespace string, workload *Ap
 		return "", fmt.Errorf("list the app's pods: %w", err)
 	}
 	for _, pod := range pods.Items {
-		if pod.Spec.NodeName != "" && pod.DeletionTimestamp == nil && podReady(pod) {
+		if pod.Spec.NodeName != "" && pod.DeletionTimestamp == nil && servesTraffic(pod) {
 			return pod.Spec.NodeName, nil
 		}
 	}
 	return "", nil
 }
 
-func podReady(pod corev1.Pod) bool {
+func servesTraffic(pod corev1.Pod) bool {
 	for _, condition := range pod.Status.Conditions {
 		if condition.Type == corev1.PodReady {
 			return condition.Status == corev1.ConditionTrue
