@@ -14,6 +14,9 @@ export default defineConfig({
   testIgnore: liveUrl ? undefined : ['live/**'],
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
+  // The first request for a page makes Vite compile its modules; on a busy machine that outlasts the 5 s default.
+  expect: { timeout: 10_000 },
+  globalSetup: liveUrl ? undefined : './e2e/warmVite.ts',
   retries: process.env.CI ? 2 : 0,
   workers: process.env.CI ? 1 : undefined,
   reporter: 'html',
