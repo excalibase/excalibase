@@ -1,0 +1,54 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
+)
+
+var (
+	// ErrCopiesNotEnabled refuses a copies request while per-database copies are off.
+	ErrCopiesNotEnabled = errors.New("choosing the number of copies is not enabled on this platform")
+	// ErrInvalidCopies refuses a copy count the engine does not run.
+	ErrInvalidCopies = errors.New("the number of copies is not one the database engine runs")
+	// ErrCopiesAbovePlan refuses more copies than the plan allows one database.
+	ErrCopiesAbovePlan = errors.New("the plan does not allow that many copies of one database")
+	// ErrCopiesSingleHost refuses more than one copy on a single Docker or Podman host (ADR 0038).
+	ErrCopiesSingleHost = errors.New("a single host runs one copy of each database; more copies need a Kubernetes cluster with a node per copy")
+)
+
+// perDatabaseCopies reports whether a database's copies are its own choice.
+func (s *ProvisioningService) perDatabaseCopies(ctx context.Context) bool {
+	return features.Enabled(ctx, s.flags, features.DBHA)
+}
+
+// sizeByCopies fixes how many copies a new database runs, from the request when
+// per-database copies are on (one when it names none) and from the plan when
+// they are off, and returns the plan sized to that count. Every refusal comes
+// before anything is created.
+func (s *ProvisioningService) sizeByCopies(ctx context.Context, req *domain.ProvisioningRequest, plan config.TierConfig) (config.TierConfig, error) {
+	if !s.perDatabaseCopies(ctx) {
+		if req.Copies != nil {
+			return plan, ErrCopiesNotEnabled
+		}
+		return plan, nil
+	}
+	copies := 1
+	if req.Copies != nil {
+		copies = *req.Copies
+	}
+	if !domain.ValidCopies(req.DBType, copies) {
+		return plan, fmt.Errorf("%w: %w", ErrInvalidCopies, domain.CopiesError(req.DBType, copies))
+	}
+	if copies > plan.MaxCopies {
+		return plan, fmt.Errorf("%w: the plan allows %d", ErrCopiesAbovePlan, plan.MaxCopies)
+	}
+	if copies > 1 && s.deploymentMode() == domain.ModeDocker {
+		return plan, fmt.Errorf("%w (%d copies asked for)", ErrCopiesSingleHost, copies)
+	}
+	return plan.WithCopies(copies), nil
+}

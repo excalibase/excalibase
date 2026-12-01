@@ -37,6 +37,10 @@ type ProvisioningRequest struct {
 	// majors the catalogue marks as DocumentDB-capable accept it; creating the
 	// extension in the database is EXC-409.
 	DocumentDB bool `json:"documentDb,omitempty"`
+	// Copies is how many copies of the database run (EXC-952). Left out, a
+	// database runs one copy while per-database copies are on. It is refused
+	// while they are off, never ignored.
+	Copies *int `json:"copies,omitempty"`
 	// NoDatabase creates the project without a database (EXC-426): its
 	// namespace and quota only. None of the database fields may be set with
 	// it, and a database is added later with POST .../database.

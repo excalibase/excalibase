@@ -32,6 +32,10 @@ var ErrNodePlacementUnknown = errors.New("could not check that the platform has 
 
 // RequireNodesForTier is RequireNodeCount at the tier's current configuration.
 func (s *ProvisioningService) RequireNodesForTier(ctx context.Context, tierType domain.TierType) error {
+	if s.perDatabaseCopies(ctx) {
+		// Each database's own copies are checked against the nodes when it is created or resized.
+		return nil
+	}
 	tier, err := s.tierConfig(ctx, tierType)
 	if err != nil {
 		return err

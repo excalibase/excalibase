@@ -32,6 +32,7 @@ var featureEnv = map[features.Feature]string{
 	features.DBAllowList:     "FEATURE_DBALLOWLIST",
 	features.DBReadAddress:   "FEATURE_DBREADADDRESS",
 	features.DBReadRole:      "FEATURE_DBREADROLE",
+	features.DBHA:            "FEATURE_DBHA",
 	features.DBCopy:          "FEATURE_DBCOPY",
 	features.MajorUpgrade:    "FEATURE_MAJORUPGRADE",
 	features.TemplateCatalog: "FEATURE_TEMPLATECATALOG",
