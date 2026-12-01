@@ -9,6 +9,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -38,6 +39,9 @@ type Settings struct {
 	Edge *EdgeRoute
 	// Features decides which dark tools are offered; nil offers none.
 	Features features.Flags
+	// Confirmations keeps the destructive tools' confirmation tokens where every
+	// replica reads them; nil keeps them in this process, right for one replica.
+	Confirmations storage.MCPConfirmStore
 }
 
 // AuditLogger records one entry per tool call.
@@ -55,7 +59,7 @@ type env struct {
 }
 
 func newEnv(router http.Handler, audit AuditLogger, settings Settings) *env {
-	return &env{router: router, audit: audit, settings: settings, probes: newProbeLimits(), confirms: newConfirmations()}
+	return &env{router: router, audit: audit, settings: settings, probes: newProbeLimits(), confirms: confirmationsOn(settings.Confirmations)}
 }
 
 type callerKey struct{}

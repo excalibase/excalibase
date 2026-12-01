@@ -8,6 +8,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	pgstore "github.com/excalibase/provisioning-poc/internal/storage/postgres"
 	"github.com/excalibase/provisioning-poc/internal/storagebudget"
 	"github.com/excalibase/provisioning-poc/internal/testutil/locktest"
 )
@@ -70,4 +71,13 @@ func TestHostMySQLRunsTakeTheLifecyclePool(t *testing.T) {
 	adapter := hostMySQLBackupAdapter(provisioner.NewDockerMySQLProvisioner(nil), nil, nil, nil, nil, "b", nil)
 	shareHostMySQLRunLock(adapter, struct{}{})
 	shareHostMySQLRunLock(adapter, lifecyclePool{source: locktest.NewSource()})
+}
+
+func TestMCPConfirmationsLiveInTheStoreThatHasTheTable(t *testing.T) {
+	if mcpConfirmStoreOf(struct{}{}) != nil || mcpConfirmStoreOf(nil) != nil {
+		t.Error("a store without the table was given a confirmation store")
+	}
+	if mcpConfirmStoreOf(&pgstore.Store{}) == nil {
+		t.Error("the Postgres store's confirmation table is not used")
+	}
 }

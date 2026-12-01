@@ -1285,6 +1285,9 @@ type handlerDeps struct {
 	appRegistry appRegistryParts
 	// mcpAudit records every tool call made through /mcp (EXC-544).
 	mcpAudit mcpserver.AuditLogger
+	// mcpConfirms keeps the destructive tools' confirmation tokens in the platform database, so
+	// every replica redeems what another minted (EXC-914); nil keeps them in process.
+	mcpConfirms storage.MCPConfirmStore
 	// features decides what ships dark (EXC-554); routes ask it per request.
 	features features.Flags
 	// activity marks a project as seen on every successful project-scoped
@@ -2161,6 +2164,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		logForwarderHandler:    newLogForwarderHandler(logDrainSvc, cfg.LogForwarderToken),
 		dbReadAddressHandler:   newDBReadAddressHandler(sqlStore),
 		mcpAudit:               sqlStore,
+		mcpConfirms:            mcpConfirmStoreOf(sqlStore),
 		features:               cfg.Features(),
 		activity:               custommw.ProjectActivity(activityRecorder),
 		emailSender:            emailSender,
@@ -2344,6 +2348,7 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 func mountMCP(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 	settings := mcpSettings(cfg)
 	settings.Features = d.features
+	settings.Confirmations = d.mcpConfirms
 	r.With(features.Require(d.features, features.MCP), d.rlAuthed).Handle("/mcp", mcpserver.NewHandler(r, d.mcpAudit, settings))
 }
 

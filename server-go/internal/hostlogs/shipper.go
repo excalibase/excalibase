@@ -86,7 +86,7 @@ type Leader interface {
 // Deps is what a Shipper is built from.
 type Deps struct {
 	// Leader gates shipping to one replica (EXC-914); nil ships, for a single replica.
-	Leader Leader
+	Leader    Leader
 	Engine    Engine
 	Cursors   Cursors
 	Pusher    Pusher

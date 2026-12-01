@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,22 +37,22 @@ var (
 
 func TestConfirmationsIssueAThenRedeemOnce(t *testing.T) {
 	store, _ := newTestConfirmations()
-	token, _, err := store.issue(userOne, "delete_app", target)
+	token, _, err := store.issue(context.Background(), userOne, "delete_app", target)
 	if err != nil || token == "" {
 		t.Fatalf("issue = %q, %v", token, err)
 	}
-	if err := store.redeem(userOne, token, "delete_app", target); err != nil {
+	if err := store.redeem(context.Background(), userOne, token, "delete_app", target); err != nil {
 		t.Fatalf("first redeem: %v", err)
 	}
-	if err := store.redeem(userOne, token, "delete_app", target); err == nil {
+	if err := store.redeem(context.Background(), userOne, token, "delete_app", target); err == nil {
 		t.Fatal("a token was redeemed twice")
 	}
 }
 
 func TestConfirmationsAreRandom(t *testing.T) {
 	store, _ := newTestConfirmations()
-	first, _, _ := store.issue(userOne, "delete_app", target)
-	second, _, _ := store.issue(userOne, "delete_app", target)
+	first, _, _ := store.issue(context.Background(), userOne, "delete_app", target)
+	second, _, _ := store.issue(context.Background(), userOne, "delete_app", target)
 	if first == second {
 		t.Fatal("two tokens are the same")
 	}
@@ -62,7 +63,7 @@ func TestConfirmationsAreRandom(t *testing.T) {
 
 func TestConfirmationsExpireWithinTheWindow(t *testing.T) {
 	store, clock := newTestConfirmations()
-	token, expires, err := store.issue(userOne, "delete_app", target)
+	token, expires, err := store.issue(context.Background(), userOne, "delete_app", target)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,16 +71,16 @@ func TestConfirmationsExpireWithinTheWindow(t *testing.T) {
 		t.Fatalf("expires in %v, want %v (at most five minutes)", got, confirmTTL)
 	}
 	clock.now = clock.now.Add(confirmTTL + time.Second)
-	if err := store.redeem(userOne, token, "delete_app", target); err == nil {
+	if err := store.redeem(context.Background(), userOne, token, "delete_app", target); err == nil {
 		t.Fatal("an expired token was accepted")
 	}
 }
 
 func TestConfirmationsWorkUpToTheLastSecond(t *testing.T) {
 	store, clock := newTestConfirmations()
-	token, _, _ := store.issue(userOne, "delete_app", target)
+	token, _, _ := store.issue(context.Background(), userOne, "delete_app", target)
 	clock.now = clock.now.Add(confirmTTL - time.Second)
-	if err := store.redeem(userOne, token, "delete_app", target); err != nil {
+	if err := store.redeem(context.Background(), userOne, token, "delete_app", target); err != nil {
 		t.Fatalf("a token inside its window was refused: %v", err)
 	}
 }
@@ -91,11 +92,11 @@ func TestConfirmationsAreBoundToTheirTarget(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			store, _ := newTestConfirmations()
-			token, _, _ := store.issue(userOne, "delete_app", target)
-			if err := store.redeem(userOne, token, "delete_app", other); err == nil {
+			token, _, _ := store.issue(context.Background(), userOne, "delete_app", target)
+			if err := store.redeem(context.Background(), userOne, token, "delete_app", other); err == nil {
 				t.Fatal("a token was accepted for a target it was not issued for")
 			}
-			if err := store.redeem(userOne, token, "delete_app", target); err == nil {
+			if err := store.redeem(context.Background(), userOne, token, "delete_app", target); err == nil {
 				t.Fatal("a token refused for the wrong target stayed usable")
 			}
 		})
@@ -104,8 +105,8 @@ func TestConfirmationsAreBoundToTheirTarget(t *testing.T) {
 
 func TestConfirmationsAreBoundToTheirTool(t *testing.T) {
 	store, _ := newTestConfirmations()
-	token, _, _ := store.issue(userOne, "delete_app", target)
-	if err := store.redeem(userOne, token, "delete_function", target); err == nil {
+	token, _, _ := store.issue(context.Background(), userOne, "delete_app", target)
+	if err := store.redeem(context.Background(), userOne, token, "delete_function", target); err == nil {
 		t.Fatal("a delete_app token confirmed delete_function")
 	}
 }
@@ -118,11 +119,11 @@ func TestConfirmationsAreBoundToTheirCaller(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			store, _ := newTestConfirmations()
-			token, _, _ := store.issue(userOne, "delete_app", target)
-			if err := store.redeem(caller, token, "delete_app", target); err == nil {
+			token, _, _ := store.issue(context.Background(), userOne, "delete_app", target)
+			if err := store.redeem(context.Background(), caller, token, "delete_app", target); err == nil {
 				t.Fatal("a token was accepted from a caller it was not issued to")
 			}
-			if err := store.redeem(userOne, token, "delete_app", target); err != nil {
+			if err := store.redeem(context.Background(), userOne, token, "delete_app", target); err != nil {
 				t.Fatalf("a stranger's attempt used up the owner's token: %v", err)
 			}
 		})
@@ -131,11 +132,11 @@ func TestConfirmationsAreBoundToTheirCaller(t *testing.T) {
 
 func TestConfirmationsRefuseGuessesAndEmptyTokens(t *testing.T) {
 	store, _ := newTestConfirmations()
-	if _, _, err := store.issue(userOne, "delete_app", target); err != nil {
+	if _, _, err := store.issue(context.Background(), userOne, "delete_app", target); err != nil {
 		t.Fatal(err)
 	}
 	for _, guess := range []string{"", " ", "mcpc_", "not-a-token", "mcpc_" + strings.Repeat("A", 43)} {
-		if err := store.redeem(userOne, guess, "delete_app", target); err == nil {
+		if err := store.redeem(context.Background(), userOne, guess, "delete_app", target); err == nil {
 			t.Errorf("%q was accepted", guess)
 		}
 	}
@@ -143,14 +144,14 @@ func TestConfirmationsRefuseGuessesAndEmptyTokens(t *testing.T) {
 
 func TestConfirmationsRedeemOnceUnderRace(t *testing.T) {
 	store, _ := newTestConfirmations()
-	token, _, _ := store.issue(userOne, "delete_app", target)
+	token, _, _ := store.issue(context.Background(), userOne, "delete_app", target)
 	var accepted atomic.Int32
 	var wg sync.WaitGroup
 	for i := 0; i < 50; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if store.redeem(userOne, token, "delete_app", target) == nil {
+			if store.redeem(context.Background(), userOne, token, "delete_app", target) == nil {
 				accepted.Add(1)
 			}
 		}()
@@ -169,15 +170,15 @@ func callerNumber(n int) Caller {
 func TestConfirmationsAreBoundedInTotal(t *testing.T) {
 	store, clock := newTestConfirmations()
 	for i := 0; i < maxPendingConfirmations; i++ {
-		if _, _, err := store.issue(callerNumber(i), "delete_app", target); err != nil {
+		if _, _, err := store.issue(context.Background(), callerNumber(i), "delete_app", target); err != nil {
 			t.Fatalf("issue %d: %v", i, err)
 		}
 	}
-	if _, _, err := store.issue(callerNumber(maxPendingConfirmations), "delete_app", target); err == nil {
+	if _, _, err := store.issue(context.Background(), callerNumber(maxPendingConfirmations), "delete_app", target); err == nil {
 		t.Fatal("the store grew past its bound")
 	}
 	clock.now = clock.now.Add(confirmTTL + time.Second)
-	if _, _, err := store.issue(callerNumber(maxPendingConfirmations), "delete_app", target); err != nil {
+	if _, _, err := store.issue(context.Background(), callerNumber(maxPendingConfirmations), "delete_app", target); err != nil {
 		t.Fatalf("expired tokens were not given up: %v", err)
 	}
 }
@@ -186,14 +187,14 @@ func TestConfirmationsAreBoundedInTotal(t *testing.T) {
 func TestOneUserAtTheirCapDoesNotBlockAnother(t *testing.T) {
 	store, _ := newTestConfirmations()
 	for i := 0; i < maxPendingPerUser; i++ {
-		if _, _, err := store.issue(userOne, "delete_app", target); err != nil {
+		if _, _, err := store.issue(context.Background(), userOne, "delete_app", target); err != nil {
 			t.Fatalf("issue %d: %v", i, err)
 		}
 	}
-	if _, _, err := store.issue(userOne, "delete_app", target); err == nil {
+	if _, _, err := store.issue(context.Background(), userOne, "delete_app", target); err == nil {
 		t.Fatal("a user went past their cap")
 	}
-	if _, _, err := store.issue(userTwo, "delete_app", target); err != nil {
+	if _, _, err := store.issue(context.Background(), userTwo, "delete_app", target); err != nil {
 		t.Fatalf("one user at their cap blocked another: %v", err)
 	}
 }
@@ -201,12 +202,12 @@ func TestOneUserAtTheirCapDoesNotBlockAnother(t *testing.T) {
 func TestAUserAtTheirCapAsksAgainOnceTheirTokensExpire(t *testing.T) {
 	store, clock := newTestConfirmations()
 	for i := 0; i < maxPendingPerUser; i++ {
-		if _, _, err := store.issue(userOne, "delete_app", target); err != nil {
+		if _, _, err := store.issue(context.Background(), userOne, "delete_app", target); err != nil {
 			t.Fatal(err)
 		}
 	}
 	clock.now = clock.now.Add(confirmTTL + time.Second)
-	if _, _, err := store.issue(userOne, "delete_app", target); err != nil {
+	if _, _, err := store.issue(context.Background(), userOne, "delete_app", target); err != nil {
 		t.Fatalf("expired tokens still count against the user: %v", err)
 	}
 }
@@ -215,15 +216,15 @@ func TestAUserAtTheirCapAsksAgainOnceTheirTokensExpire(t *testing.T) {
 func TestExpiredTokensAreDroppedOnEveryIssue(t *testing.T) {
 	store, clock := newTestConfirmations()
 	for i := 0; i < 5; i++ {
-		if _, _, err := store.issue(userOne, "delete_app", target); err != nil {
+		if _, _, err := store.issue(context.Background(), userOne, "delete_app", target); err != nil {
 			t.Fatal(err)
 		}
 	}
 	clock.now = clock.now.Add(confirmTTL + time.Second)
-	if _, _, err := store.issue(userTwo, "delete_app", target); err != nil {
+	if _, _, err := store.issue(context.Background(), userTwo, "delete_app", target); err != nil {
 		t.Fatal(err)
 	}
-	if got := len(store.pending); got != 1 {
+	if got := len(store.store.(*memoryConfirmStore).pending); got != 1 {
 		t.Fatalf("%d tokens held, want only the new one", got)
 	}
 }

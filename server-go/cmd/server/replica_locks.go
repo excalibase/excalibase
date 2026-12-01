@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
 	"github.com/excalibase/provisioning-poc/internal/service"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/storagebudget"
 )
 
@@ -26,4 +27,13 @@ func shareHostMySQLRunLock(adapter *service.HostMySQLBackupAdapter, store any) {
 	if lock := lifecycleLockOf(store); adapter != nil && lock != nil {
 		adapter.SetRunLock(lock)
 	}
+}
+
+// mcpConfirmStoreOf is the platform store's confirmation-token table, nil for a
+// store without one (the tokens then stay in this process).
+func mcpConfirmStoreOf(store any) storage.MCPConfirmStore {
+	if tokens, ok := store.(storage.MCPConfirmStore); ok {
+		return tokens
+	}
+	return nil
 }
