@@ -59,10 +59,13 @@ type ClusterSettings struct {
 	// StorageStart is the disk the plan starts with, StorageLimit the most it
 	// may grow to; StorageUsedBytes is what the databases take, absent when
 	// it could not be read.
-	StorageStart      string            `json:"storageStart"`
-	StorageLimit      string            `json:"storageLimit"`
-	StorageUsedBytes  *int64            `json:"storageUsedBytes"`
-	Instances         int64             `json:"instances"`
+	StorageStart     string `json:"storageStart"`
+	StorageLimit     string `json:"storageLimit"`
+	StorageUsedBytes *int64 `json:"storageUsedBytes"`
+	Instances        int64  `json:"instances"`
+	// MaxCopies is the most copies one database may run on the organization's
+	// plan; 0 while per-database copies are off, when Studio offers no choice.
+	MaxCopies         int               `json:"maxCopies"`
 	CPU               string            `json:"cpu"`
 	Memory            string            `json:"memory"`
 	Parameters        map[string]string `json:"parameters"`
@@ -101,13 +104,17 @@ func (s *ProvisioningService) ClusterSettings(ctx context.Context, projectID str
 		return nil, err
 	}
 	instances, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "instances")
+	maxCopies, err := s.offeredCopies(ctx, orgTier)
+	if err != nil {
+		return nil, err
+	}
 	cpu, _, _ := unstructured.NestedString(cluster.Object, "spec", "resources", "limits", "cpu")
 	memory, _, _ := unstructured.NestedString(cluster.Object, "spec", "resources", "limits", "memory")
 	return &ClusterSettings{
 		ProjectID: projectID, Tier: inst.Tier, OrgTier: orgTier,
 		StorageSize: size.String(), StorageStart: tier.StorageSize, StorageLimit: tier.MaxStorageSize,
 		StorageUsedBytes: s.databasesSize(ctx, inst, cluster),
-		Instances:        instances, CPU: cpu, Memory: memory,
+		Instances:        instances, MaxCopies: maxCopies, CPU: cpu, Memory: memory,
 		Parameters:        k8s.TenantParameters(cluster),
 		TunableParameters: config.TenantTunableParameterNames(),
 	}, nil
@@ -235,11 +242,17 @@ func (s *ProvisioningService) applyOrgTier(ctx context.Context, projectID string
 	if err != nil {
 		return err
 	}
+	if plan, err = s.planKeepingCopies(ctx, inst, plan); err != nil {
+		return err
+	}
 	if err := k8s.ValidateTierSizing(plan); err != nil {
 		return err
 	}
 	if inst.DBType == domain.MySQL {
-		return s.applyMySQLTier(ctx, inst, orgTier, plan)
+		if err := s.applyMySQLTier(ctx, inst, orgTier, plan); err != nil {
+			return err
+		}
+		return s.recordPlanCopies(ctx, inst, plan)
 	}
 	cluster, err := s.projectCluster(ctx, inst)
 	if err != nil {
@@ -278,7 +291,7 @@ func (s *ProvisioningService) applyOrgTier(ctx context.Context, projectID string
 		putBack()
 		return errors.Join(fmt.Errorf("record the %s plan: %w", orgTier, err), s.restoreSizing(ctx, inst, cluster))
 	}
-	return nil
+	return s.recordPlanCopies(ctx, inst, plan)
 }
 
 // restoreSizing puts back the size a tier change replaced when the change

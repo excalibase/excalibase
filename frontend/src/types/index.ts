@@ -40,6 +40,8 @@ export interface PostgresSettings {
   documentDb?: boolean;
   // The owner password the customer chose; absent asks for a generated one.
   password?: string;
+  // How many copies run; absent is one (EXC-952).
+  copies?: number;
 }
 
 // A MySQL project (ADR 0041) names a version from the MySQL catalogue.
@@ -47,6 +49,7 @@ export interface MySQLSettings {
   databaseType: typeof DatabaseType.MYSQL;
   mysqlVersion: string;
   password?: string;
+  copies?: number;
 }
 
 export type DatabaseSettings = PostgresSettings | MySQLSettings;

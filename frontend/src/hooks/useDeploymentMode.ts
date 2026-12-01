@@ -26,6 +26,8 @@ export type Feature =
   | 'authmfa'
   | 'dballowlist'
   | 'dbreadaddress'
+  // Copies chosen per database (EXC-952).
+  | 'dbha'
   | 'dbcopy'
   | 'majorupgrade'
   | 'appgitbuilds'

@@ -17,6 +17,8 @@ export interface ClusterSettings {
   // Whether the caller may change size, plan or settings (Admin and up).
   canChange: boolean;
   instances: number;
+  // The most copies one database may run on the organization's plan; 0 while choosing copies is off (EXC-952).
+  maxCopies: number;
   cpu: string;
   memory: string;
   parameters: Record<string, string>;
@@ -57,6 +59,13 @@ export const useChangeTier = (projectId: string) =>
     projectId,
     async (tier) =>
       (await api.post<ClusterSettings>(`/provision/${projectId}/tier`, { tier })).data,
+  );
+
+export const useSetCopies = (projectId: string) =>
+  useClusterChange<number>(
+    projectId,
+    async (copies) =>
+      (await api.put<ClusterSettings>(`/provision/${projectId}/copies`, { copies })).data,
   );
 
 export const useTuneParameters = (projectId: string) =>

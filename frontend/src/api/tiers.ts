@@ -12,6 +12,8 @@ export interface TierConfig {
   version: number;
   maxProjects: number;
   instances: number;
+  // The most copies one database on the plan may run (EXC-952); 1 where choosing is off.
+  maxCopies?: number;
   storageSize: string;
   // The most a project on the plan may grow its disk to; storageSize is where it starts.
   maxStorageSize: string;

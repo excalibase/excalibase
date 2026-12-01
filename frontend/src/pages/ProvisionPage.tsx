@@ -73,6 +73,31 @@ function validateFields({ projectName, orgId, postgresVersion, needsVersion, eng
 const fieldErrorClass = 'text-xs text-color-error mt-1';
 const linkClass = 'text-accent-primary hover:underline font-medium';
 
+const COPY_MEANING: Record<number, string> = {
+  1: 'one copy, no standby',
+  2: 'one standby with automatic failover',
+  3: 'two standbys, no acknowledged write lost on failover',
+};
+
+// CopiesChoice picks how many copies the database runs; MySQL runs one or three.
+function CopiesChoice({ engine, max, value, onChange }: { readonly engine: Engine; readonly max: number; readonly value: number; readonly onChange: (copies: number) => void }) {
+  const options = Array.from({ length: max }, (_, index) => index + 1).filter((count) => engine !== 'MYSQL' || count % 2 === 1);
+  return (
+    <label className="block mt-3 text-xs text-text-secondary">
+      Copies
+      <select
+        data-testid="provision-copies"
+        value={value}
+        onChange={(event) => onChange(Number(event.target.value))}
+        className="ml-2 px-2 py-1 rounded border border-border-primary bg-surface-primary text-text-primary"
+      >
+        {options.map((count) => (<option key={count} value={count}>{count}</option>))}
+      </select>
+      <span className="block mt-1 text-text-tertiary">{COPY_MEANING[value]}. Each copy runs on its own machine and counts against the plan.</span>
+    </label>
+  );
+}
+
 function tierLabel(tier: string): string {
   return tier.charAt(0) + tier.slice(1).toLowerCase();
 }
@@ -116,6 +141,8 @@ export function ProvisionPage() {
   const { enabled: mysqlOn } = useFeatureEnabled('mysql');
   const mysqlCatalog = useMySQLCatalog(mysqlOn);
   const { enabled: choosePasswordOn } = useFeatureEnabled('onetimecredentials');
+  const { enabled: copiesOn } = useFeatureEnabled('dbha');
+  const [copies, setCopies] = useState(1);
   const [password, setPassword] = useState('');
   // The one-time password, held here only until the customer has saved it.
   const [issued, setIssued] = useState<{ projectId: string; password: string } | null>(null);
@@ -145,6 +172,7 @@ export function ProvisionPage() {
   // dropped on the DocumentDB card.
   const chooseEngine = (next: Engine) => {
     setEngine(next);
+    setCopies(1);
     setDocumentDb(false);
     if (next === 'DOCUMENTDB' && !findMajor(catalog.data, postgresVersion)?.documentDb) setPostgresVersion('');
     if (next === 'MYSQL' && !mysqlVersion) setMysqlVersion(mysqlCatalog.data?.defaultVersion ?? '');
@@ -156,15 +184,19 @@ export function ProvisionPage() {
   const typedPassword = choosePasswordOn && !withoutDatabase ? password : '';
   const passwordError = attempted ? passwordProblem(typedPassword) ?? undefined : undefined;
   const chosenPassword = typedPassword ? { password: typedPassword } : {};
-  const databaseSettings = (): DatabaseSettings =>
-    isMySQL
-      ? { databaseType: DatabaseType.MYSQL, mysqlVersion, ...chosenPassword }
-      : { databaseType: DatabaseType.POSTGRESQL, postgresVersion, documentDb: isDocumentDbEngine || documentDb, ...chosenPassword };
-
   // The organisation's plan decides the project's tier; the form only shows it.
   const { data: tierConfigs } = useTiers();
   const selectedOrg = orgs.find((org) => org.id === orgId);
   const planConfig = tierConfigs?.find((tc) => tc.tier === selectedOrg?.tier);
+
+  // One copy is the default and is not sent; more are an explicit choice the plan allows (EXC-952).
+  const copiesOffered = copiesOn && !withoutDatabase ? (planConfig?.maxCopies ?? 1) : 1;
+  const chosenCopies = copies > 1 && copies <= copiesOffered ? { copies } : {};
+  const databaseSettings = (): DatabaseSettings =>
+    isMySQL
+      ? { databaseType: DatabaseType.MYSQL, mysqlVersion, ...chosenPassword, ...chosenCopies }
+      : { databaseType: DatabaseType.POSTGRESQL, postgresVersion, documentDb: isDocumentDbEngine || documentDb, ...chosenPassword, ...chosenCopies };
+
 
   useEffect(() => {
     listMyOrgs()
@@ -380,6 +412,9 @@ export function ProvisionPage() {
                     </ul>
                   )}
                   <p className="text-xs text-text-tertiary mt-2">Projects take their organization&apos;s plan.</p>
+                  {copiesOffered > 1 && (
+                    <CopiesChoice engine={engine} max={copiesOffered} value={copies} onChange={setCopies} />
+                  )}
                 </div>
               ) : (
                 <p className="text-sm text-text-tertiary">Select an organization to see its plan.</p>

@@ -201,6 +201,8 @@ var darkWork = map[features.Feature]string{
 	// Off, rotation leaves sessions alone, credentials carry no reader and the
 	// read address names the owner (internal/service).
 	features.DBReadRole: "TestRotationLeavesSessionsAloneWhileTheFlagIsOff",
+	// Off, a copies request is refused and the plan's count stands (internal/service); the route is gated in main.go.
+	features.DBHA: "TestProvisionCopies_RefusedWhileTheFeatureIsOff",
 	// On unless switched off: off, an app and a sign-up are not checked (internal/handler).
 	features.ProxyBlock:  "TestAppCreate_AllowsANormalAppAndAnOffFlag",
 	features.SignupGuard: "TestRegister_OffFlagAcceptsADisposableAddress",

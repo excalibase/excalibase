@@ -1,0 +1,246 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/planbudget"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+// setupCopiesTest is the cluster-change project on a Standard org with the
+// feature on and three roomy nodes.
+func setupCopiesTest(t *testing.T) (*ProvisioningService, *storage.FileSystemStore, *k8s.MockClient) {
+	t.Helper()
+	svc, store, mock := setupClusterChangeTest(t)
+	setOrgTier(svc, "org1", domain.Standard)
+	svc.flags = features.NewStatic(features.DBHA)
+	mock.Capacity = roomyNodes(3)
+	if filled, err := store.FillCopiesIfUnset(testOpsDB, 1); err != nil || !filled {
+		t.Fatalf("record the project's copies: filled=%v err=%v", filled, err)
+	}
+	return svc, store, mock
+}
+
+// onSingleHost makes the project a single-host (Docker) one.
+func onSingleHost(svc *ProvisioningService) {
+	inst, _ := svc.store.FindByProjectID(testOpsDB)
+	inst.DeploymentMode = domain.ModeDocker
+	_ = svc.store.Update(inst)
+}
+
+func opsInstances(t *testing.T, mock *k8s.MockClient) int64 {
+	t.Helper()
+	instances, _, _ := unstructured.NestedInt64(opsCluster(t, mock).Object, "spec", "instances")
+	return instances
+}
+
+func recordedCopies(t *testing.T, store *storage.FileSystemStore) int {
+	t.Helper()
+	inst, _ := store.FindByProjectID(testOpsDB)
+	if inst == nil || inst.Copies == nil {
+		t.Fatal("the project has no recorded copies")
+	}
+	return *inst.Copies
+}
+
+func TestSetCopies_GrowsTheClusterAndRecordsIt(t *testing.T) {
+	svc, store, mock := setupCopiesTest(t)
+	if err := svc.SetCopies(context.Background(), testOpsDB, 3); err != nil {
+		t.Fatalf("SetCopies: %v", err)
+	}
+	cluster := opsCluster(t, mock)
+	if got := opsInstances(t, mock); got != 3 {
+		t.Errorf("instances = %d, want 3", got)
+	}
+	if _, found, _ := unstructured.NestedMap(cluster.Object, "spec", "affinity"); !found {
+		t.Error("three copies need the one-per-node affinity")
+	}
+	if got := recordedCopies(t, store); got != 3 {
+		t.Errorf("recorded copies = %d, want 3", got)
+	}
+	if clusterField(t, cluster, "resources", "limits", "memory") != "512Mi" {
+		t.Error("a copies change must not resize the copies' memory")
+	}
+}
+
+func TestSetCopies_ShrinkToOneDropsTheStandbys(t *testing.T) {
+	svc, store, mock := setupCopiesTest(t)
+	if err := svc.SetCopies(context.Background(), testOpsDB, 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetCopies(context.Background(), testOpsDB, 1); err != nil {
+		t.Fatalf("SetCopies down: %v", err)
+	}
+	if got := opsInstances(t, mock); got != 1 {
+		t.Errorf("instances = %d, want 1", got)
+	}
+	if _, found, _ := unstructured.NestedMap(opsCluster(t, mock).Object, "spec", "postgresql", "synchronous"); found {
+		t.Error("one copy kept a synchronous rule")
+	}
+	if got := recordedCopies(t, store); got != 1 {
+		t.Errorf("recorded copies = %d, want 1", got)
+	}
+}
+
+func TestSetCopies_RefusalsChangeNothing(t *testing.T) {
+	cases := map[string]struct {
+		prepare func(*ProvisioningService, *k8s.MockClient)
+		copies  int
+		check   func(error) bool
+	}{
+		"too few nodes": {func(_ *ProvisioningService, m *k8s.MockClient) { m.Capacity = roomyNodes(2) }, 3,
+			func(err error) bool { var n *NotEnoughNodesError; return errors.As(err, &n) }},
+		"above the plan": {func(s *ProvisioningService, _ *k8s.MockClient) { setOrgTier(s, "org1", domain.Free) }, 2,
+			func(err error) bool { return errors.Is(err, ErrCopiesAbovePlan) }},
+		"four copies": {func(*ProvisioningService, *k8s.MockClient) {}, 4,
+			func(err error) bool { return errors.Is(err, ErrInvalidCopies) }},
+		"feature off": {func(s *ProvisioningService, _ *k8s.MockClient) { s.flags = features.NewStatic() }, 2,
+			func(err error) bool { return errors.Is(err, ErrCopiesNotEnabled) }},
+		"single host": {func(s *ProvisioningService, _ *k8s.MockClient) { onSingleHost(s) }, 2,
+			func(err error) bool { return errors.Is(err, ErrCopiesSingleHost) }},
+	}
+	for name, c := range cases {
+		svc, store, mock := setupCopiesTest(t)
+		c.prepare(svc, mock)
+		err := svc.SetCopies(context.Background(), testOpsDB, c.copies)
+		if err == nil || !c.check(err) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		if got := opsInstances(t, mock); got != 1 {
+			t.Errorf("%s: a refusal changed the cluster to %d instances", name, got)
+		}
+		if got := recordedCopies(t, store); got != 1 {
+			t.Errorf("%s: a refusal changed the record to %d", name, got)
+		}
+	}
+}
+
+func TestSetCopies_SameCountTouchesNothing(t *testing.T) {
+	svc, _, mock := setupCopiesTest(t)
+	before := len(mock.Calls)
+	if err := svc.SetCopies(context.Background(), testOpsDB, 1); err != nil {
+		t.Fatalf("SetCopies: %v", err)
+	}
+	for _, call := range mock.Calls[before:] {
+		if len(call) >= 9 && call[:9] == "UpdateCRD" {
+			t.Errorf("an unchanged count wrote the cluster: %s", call)
+		}
+	}
+}
+
+// A failed patch puts the record back, so the row never says more than runs.
+func TestSetCopies_ARefusedPatchLeavesTheRecordAlone(t *testing.T) {
+	svc, store, mock := setupCopiesTest(t)
+	mock.UpdateCRDError = errors.New("conflict")
+	if err := svc.SetCopies(context.Background(), testOpsDB, 3); err == nil {
+		t.Fatal("a failed patch must fail the change")
+	}
+	if got := recordedCopies(t, store); got != 1 {
+		t.Errorf("recorded copies = %d after a failed patch, want 1", got)
+	}
+}
+
+// D7: with the feature on a plan change keeps the database's copies.
+func TestApplyOrgTier_KeepsTheDatabasesCopies(t *testing.T) {
+	svc, store, mock := setupCopiesTest(t)
+	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard); err != nil {
+		t.Fatalf("ApplyOrgTier: %v", err)
+	}
+	if got := opsInstances(t, mock); got != 1 {
+		t.Errorf("a plan change moved a 1-copy database to %d instances", got)
+	}
+	if got := recordedCopies(t, store); got != 1 {
+		t.Errorf("recorded copies = %d, want 1", got)
+	}
+}
+
+func TestApplyOrgTier_RefusesAPlanBelowTheDatabasesCopies(t *testing.T) {
+	svc, _, mock := setupCopiesTest(t)
+	if err := svc.SetCopies(context.Background(), testOpsDB, 3); err != nil {
+		t.Fatal(err)
+	}
+	setOrgTier(svc, "org1", domain.Free)
+	err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Free)
+	if !errors.Is(err, ErrCopiesAbovePlan) {
+		t.Fatalf("err = %v, want ErrCopiesAbovePlan", err)
+	}
+	if got := opsInstances(t, mock); got != 3 {
+		t.Errorf("a refused plan change left %d instances", got)
+	}
+}
+
+// Off, a plan change rescales to the plan's count as before and the row follows.
+func TestApplyOrgTier_FeatureOffFollowsThePlanAndRecordsIt(t *testing.T) {
+	svc, store, mock := setupCopiesTest(t)
+	svc.flags = features.NewStatic()
+	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Standard); err != nil {
+		t.Fatalf("ApplyOrgTier: %v", err)
+	}
+	if got := opsInstances(t, mock); got != 3 {
+		t.Errorf("instances = %d, want the plan's 3", got)
+	}
+	if got := recordedCopies(t, store); got != 3 {
+		t.Errorf("recorded copies = %d, want 3", got)
+	}
+}
+
+// R1: a row an older server wrote has no copies; they are read from the cluster once, never from the plan.
+func TestCopiesOf_ReadsAnUnrecordedRowFromTheClusterOnce(t *testing.T) {
+	svc, store, mock := setupClusterChangeTest(t)
+	svc.flags = features.NewStatic(features.DBHA)
+	setOrgTier(svc, "org1", domain.Enterprise)
+	cluster := opsCluster(t, mock)
+	_ = unstructured.SetNestedField(cluster.Object, int64(2), "spec", "instances")
+	if err := mock.UpdateCRD(context.Background(), k8s.CNPGClusterGVR, testOpsDBNS, cluster); err != nil {
+		t.Fatal(err)
+	}
+	inst, _ := store.FindByProjectID(testOpsDB)
+	got, err := svc.copiesOf(context.Background(), inst)
+	if err != nil || got != 2 {
+		t.Fatalf("copies = %d, %v; want the cluster's 2, not the plan's 5", got, err)
+	}
+	if recordedCopies(t, store) != 2 {
+		t.Error("the resolved copies were not recorded")
+	}
+}
+
+func TestClusterSettings_OffersCopiesOnlyWhileTheFeatureIsOn(t *testing.T) {
+	svc, _, _ := setupCopiesTest(t)
+	on, err := svc.ClusterSettings(context.Background(), testOpsDB)
+	if err != nil || on.MaxCopies != 3 || on.Instances != 1 {
+		t.Fatalf("on: %+v, %v; want max copies 3 and 1 instance", on, err)
+	}
+	svc.flags = features.NewStatic()
+	off, err := svc.ClusterSettings(context.Background(), testOpsDB)
+	if err != nil || off.MaxCopies != 0 {
+		t.Fatalf("off: %+v, %v; want no copies offered", off, err)
+	}
+}
+
+// The budget holds size x copies while the cluster is patched, and gives it
+// back when the patch fails, so an org is never charged for copies that do not run.
+func TestSetCopies_HoldsTheBudgetForTheNewCopiesAndPutsItBackOnAFailure(t *testing.T) {
+	svc, _, mock := setupCopiesTest(t)
+	reserver := &recordingReserver{held: planbudget.Reservation{PerCopy: planbudget.Size{CPUMilli: 500}, Copies: 1}}
+	svc.reserver = reserver
+	if err := svc.SetCopies(context.Background(), testOpsDB, 3); err != nil {
+		t.Fatalf("SetCopies: %v", err)
+	}
+	if len(reserver.asked) != 1 || reserver.asked[0].Copies != 3 {
+		t.Fatalf("reservations asked = %+v, want one for 3 copies", reserver.asked)
+	}
+
+	mock.UpdateCRDError = errors.New("conflict")
+	if err := svc.SetCopies(context.Background(), testOpsDB, 1); err == nil {
+		t.Fatal("a failed patch must fail the change")
+	}
+	if len(reserver.restored) != 1 || reserver.restored[0].Copies != 3 {
+		t.Errorf("restored = %+v, want the 3 copies put back after the failed patch", reserver.restored)
+	}
+}

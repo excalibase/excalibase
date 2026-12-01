@@ -269,3 +269,25 @@ func WithSizingOf(cluster, previous *unstructured.Unstructured) *unstructured.Un
 	}
 	return changed
 }
+
+// WithCopies is a copy of the cluster running that many instances and nothing
+// else changed: the spread, the update method and the replication rule move
+// with the count, the rule derived from how many instances are ready now, so a
+// standby still copying its data is not waited for (EXC-952).
+func WithCopies(cluster *unstructured.Unstructured, copies int) *unstructured.Unstructured {
+	changed := cluster.DeepCopy()
+	spec, _, _ := unstructured.NestedMap(changed.Object, "spec")
+	if spec == nil {
+		spec = map[string]interface{}{}
+	}
+	spec["instances"] = int64(copies)
+	delete(spec, "affinity")
+	if copies > 1 {
+		spec["affinity"] = oneInstancePerNode()
+	}
+	applyUpdatePolicy(spec, copies)
+	ready, _, _ := unstructured.NestedInt64(cluster.Object, "status", "readyInstances")
+	applyReplicationGuarantee(spec, copies, int(ready))
+	_ = unstructured.SetNestedMap(changed.Object, spec, "spec")
+	return changed
+}

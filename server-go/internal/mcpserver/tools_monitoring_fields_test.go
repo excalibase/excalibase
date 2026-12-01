@@ -50,9 +50,9 @@ func TestViewsKeepTheFieldsTheDescriptionsPromise(t *testing.T) {
 		{
 			tool: "get_database_info",
 			setup: func(f *fakeRoutes) {
-				f.on(http.MethodGet, provisionA+"/cluster", 200, `{"tier":"FREE","orgTier":"FREE","storageSize":"2Gi","storageStart":"1Gi","storageLimit":"5Gi","storageUsedBytes":5,"instances":1,"cpu":"1","memory":"1Gi","parameters":{"a":"b"},"tunableParameters":["a"]}`)
+				f.on(http.MethodGet, provisionA+"/cluster", 200, `{"tier":"FREE","orgTier":"FREE","storageSize":"2Gi","storageStart":"1Gi","storageLimit":"5Gi","storageUsedBytes":5,"instances":1,"maxCopies":3,"cpu":"1","memory":"1Gi","parameters":{"a":"b"},"tunableParameters":["a"]}`)
 			},
-			present: []string{"storageLimit", "storageUsedBytes", "cpu", "memory", "tunableParameters", "parameters", "tier"},
+			present: []string{"storageLimit", "storageUsedBytes", "cpu", "memory", "tunableParameters", "parameters", "tier", "instances", "maxCopies"},
 		},
 		{
 			tool: "get_db_endpoint",

@@ -44,6 +44,27 @@ func (h *ProvisioningHandler) ResizeStorage(w http.ResponseWriter, r *http.Reque
 	h.writeClusterSettings(w, r, projectID)
 }
 
+// SetCopies changes how many copies the database runs. Body: {"copies": 3}.
+// The answer is the cluster's settings, which show the copies once they run.
+func (h *ProvisioningHandler) SetCopies(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Copies *int `json:"copies"`
+	}
+	if !decodeStrict(w, r, &body) {
+		return
+	}
+	if body.Copies == nil {
+		httpError(w, "copies is required", http.StatusBadRequest)
+		return
+	}
+	projectID := chi.URLParam(r, "projectId")
+	if err := h.svc.SetCopies(r.Context(), projectID, *body.Copies); err != nil {
+		writeClusterChangeError(w, projectID, "copies change", err)
+		return
+	}
+	h.writeClusterSettings(w, r, projectID)
+}
+
 // ChangeTier moves the project onto its organization's plan. Body:
 // {"tier": "STANDARD"} — the plan the caller expects the org to be on; any
 // other is refused, because a project's tier follows its org (EXC-470).
@@ -139,10 +160,10 @@ func writeClusterError(w http.ResponseWriter, projectID, what, failed string, er
 func clusterChangeStatus(err error) int {
 	var nodes *service.NotEnoughNodesError
 	switch {
-	case errors.Is(err, service.ErrInvalidStorageSize), errors.Is(err, service.ErrStorageShrink),
+	case errors.Is(err, service.ErrInvalidStorageSize), errors.Is(err, service.ErrStorageShrink), errors.Is(err, service.ErrInvalidCopies),
 		errors.Is(err, config.ErrTenantParameter), errors.Is(err, service.ErrKubernetesOnly):
 		return http.StatusBadRequest
-	case errors.Is(err, k8s.ErrMySQLScaleDown), errors.Is(err, service.ErrNotForMySQL):
+	case errors.Is(err, k8s.ErrMySQLScaleDown), errors.Is(err, service.ErrNotForMySQL), isCopiesConflict(err):
 		return http.StatusConflict
 	case errors.Is(err, service.ErrStorageAbovePlan), errors.Is(err, service.ErrTierNotOrgPlan),
 		errors.Is(err, service.ErrDiskAbovePlanMax), errors.Is(err, service.ErrTierParametersOutOfBounds),
@@ -153,4 +174,10 @@ func clusterChangeStatus(err error) int {
 		return http.StatusServiceUnavailable
 	}
 	return unsettledOr(err, http.StatusInternalServerError)
+}
+
+// isCopiesConflict is a copies request the platform understood and will not do.
+func isCopiesConflict(err error) bool {
+	return errors.Is(err, service.ErrCopiesAbovePlan) || errors.Is(err, service.ErrCopiesSingleHost) ||
+		errors.Is(err, service.ErrCopiesMySQLNotYet) || errors.Is(err, service.ErrCopiesUnknown)
 }

@@ -1,0 +1,222 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+
+	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+// OperationCopies holds the project lease while its copies change (EXC-952).
+const OperationCopies ProjectOperation = "copies change"
+
+var (
+	// ErrCopiesUnknown is returned for a database whose copies are not recorded
+	// and cannot be read yet because its cluster does not exist.
+	ErrCopiesUnknown = errors.New("the database's copies are not known yet; retry once it is created")
+	// ErrCopiesMySQLNotYet refuses a copies change on a MySQL database.
+	ErrCopiesMySQLNotYet = errors.New("changing the copies of a MySQL database is not available yet")
+)
+
+// copiesOf is how many copies the database runs: the recorded count, or for a
+// row an older server wrote without one, the count its cluster runs, recorded
+// once. It is never read from the plan.
+func (s *ProvisioningService) copiesOf(ctx context.Context, inst *domain.DatabaseInstance) (int, error) {
+	if inst.Copies != nil {
+		return *inst.Copies, nil
+	}
+	copies, err := s.liveCopies(ctx, inst)
+	if err != nil {
+		return 0, err
+	}
+	if recorder, ok := s.store.(storage.ProjectCopiesStore); ok {
+		if _, err := recorder.FillCopiesIfUnset(inst.ProjectID, copies); err != nil {
+			log.Printf("WARN: record the copies of %s: %v", inst.ProjectID, err)
+		}
+	}
+	inst.Copies = &copies
+	return copies, nil
+}
+
+// liveCopies reads the copies from the running cluster. A project with no
+// cluster of its own (no database, a single host, one that failed) runs one.
+func (s *ProvisioningService) liveCopies(ctx context.Context, inst *domain.DatabaseInstance) (int, error) {
+	if inst.Status == string(domain.StatusProvisioning) {
+		return 0, ErrCopiesUnknown
+	}
+	if inst.NoDatabase || s.requireKubernetes(inst) != nil {
+		return 1, nil
+	}
+	gvr, name, field := k8s.CNPGClusterGVR, inst.ProjectID+postgresSuffix, "instances"
+	if inst.DBType == domain.MySQL {
+		gvr, name, field = k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.ProjectID), "replicas"
+	}
+	cluster, err := s.k8sClient.GetCRD(ctx, gvr, inst.Namespace, name)
+	if err != nil {
+		return 0, fmt.Errorf("read the copies of %s: %w", inst.ProjectID, err)
+	}
+	copies, _, _ := unstructured.NestedInt64(cluster.Object, "spec", field)
+	return max(int(copies), 1), nil
+}
+
+// planKeepingCopies is the plan sized to the database's own copies, refused when
+// the plan allows fewer. With per-database copies off the plan is returned as
+// it is, so a plan change rescales as it always did.
+func (s *ProvisioningService) planKeepingCopies(ctx context.Context, inst *domain.DatabaseInstance, plan config.TierConfig) (config.TierConfig, error) {
+	if !s.perDatabaseCopies(ctx) {
+		return plan, nil
+	}
+	copies, err := s.copiesOf(ctx, inst)
+	if err != nil {
+		return plan, err
+	}
+	if copies > plan.MaxCopies {
+		return plan, fmt.Errorf("%w: this database runs %d copies and the plan allows %d", ErrCopiesAbovePlan, copies, plan.MaxCopies)
+	}
+	return plan.WithCopies(copies), nil
+}
+
+// recordPlanCopies makes the row say what a plan change left running when
+// per-database copies are off, so the row never disagrees with the cluster.
+func (s *ProvisioningService) recordPlanCopies(ctx context.Context, inst *domain.DatabaseInstance, plan config.TierConfig) error {
+	if s.perDatabaseCopies(ctx) {
+		return nil
+	}
+	recorder, ok := s.store.(storage.ProjectCopiesStore)
+	if !ok {
+		return nil
+	}
+	if err := recorder.UpdateCopiesIfStatus(inst.ProjectID, plan.Instances, inst.Status); err != nil {
+		return fmt.Errorf("record the %d copies the plan runs: %w", plan.Instances, err)
+	}
+	return nil
+}
+
+// SetCopies changes how many copies a Postgres database runs, one per node. It
+// refuses before anything changes: the engine's counts, the plan's maximum,
+// the nodes and their room, then the plan budget, which it holds while the
+// cluster is patched and gives back if the patch fails.
+func (s *ProvisioningService) SetCopies(ctx context.Context, projectID string, copies int) error {
+	if !s.perDatabaseCopies(ctx) {
+		return ErrCopiesNotEnabled
+	}
+	if err := s.orgGuard.CheckProject(ctx, projectID); err != nil {
+		return err
+	}
+	inst, release, err := s.holdProject(ctx, projectID, OperationCopies, requireActive)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if inst.DeploymentMode == domain.ModeDocker {
+		return fmt.Errorf("%w (%d copies asked for)", ErrCopiesSingleHost, copies)
+	}
+	if err := s.requireKubernetes(inst); err != nil {
+		return err
+	}
+	if !domain.ValidCopies(inst.DBType, copies) {
+		return fmt.Errorf("%w: %w", ErrInvalidCopies, domain.CopiesError(inst.DBType, copies))
+	}
+	if inst.DBType == domain.MySQL {
+		return ErrCopiesMySQLNotYet
+	}
+	return s.changePostgresCopies(ctx, inst, copies)
+}
+
+func (s *ProvisioningService) changePostgresCopies(ctx context.Context, inst *domain.DatabaseInstance, copies int) error {
+	orgTier, err := s.orgTier(ctx, inst.OrgID)
+	if err != nil {
+		return err
+	}
+	plan, err := s.tierConfig(ctx, orgTier)
+	if err != nil {
+		return err
+	}
+	if copies > plan.MaxCopies {
+		return fmt.Errorf("%w: the %s plan allows %d", ErrCopiesAbovePlan, orgTier, plan.MaxCopies)
+	}
+	current, err := s.copiesOf(ctx, inst)
+	if err != nil || current == copies {
+		return err
+	}
+	cluster, err := s.projectCluster(ctx, inst)
+	if err != nil {
+		return err
+	}
+	shape, disk, err := clusterShape(cluster, copies)
+	if err != nil {
+		return err
+	}
+	if copies > current {
+		if err := s.admitMoreCopies(ctx, inst, cluster, shape, orgTier); err != nil {
+			return err
+		}
+	}
+	putBack, err := s.reserveResize(ctx, inst, shape, disk)
+	if err != nil {
+		return err
+	}
+	if err := s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, k8s.WithCopies(cluster, copies)); err != nil {
+		putBack()
+		return fmt.Errorf("change the database to %d copies: %w", copies, err)
+	}
+	return s.recordCopies(ctx, inst, copies, current, putBack)
+}
+
+// admitMoreCopies refuses more copies than the nodes can take, one per node.
+func (s *ProvisioningService) admitMoreCopies(ctx context.Context, inst *domain.DatabaseInstance,
+	cluster *unstructured.Unstructured, shape config.TierConfig, orgTier domain.TierType) error {
+	if err := s.RequireNodeCount(ctx, orgTier, shape.Instances); err != nil {
+		return err
+	}
+	return s.requireRoomForPlan(ctx, inst, cluster, shape)
+}
+
+// recordCopies writes the new count; when it cannot, the cluster and the
+// reservation go back to the previous count so the row never says more than runs.
+func (s *ProvisioningService) recordCopies(ctx context.Context, inst *domain.DatabaseInstance, copies, previous int, putBack func()) error {
+	recorder, ok := s.store.(storage.ProjectCopiesStore)
+	if !ok {
+		return errors.New("the project store cannot record the copies")
+	}
+	if err := recorder.UpdateCopiesIfStatus(inst.ProjectID, copies, inst.Status); err != nil {
+		putBack()
+		revert, getErr := s.projectCluster(ctx, inst)
+		if getErr != nil {
+			return errors.Join(fmt.Errorf("record %d copies: %w", copies, err), getErr)
+		}
+		return errors.Join(fmt.Errorf("record %d copies: %w", copies, err),
+			s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, k8s.WithCopies(revert, previous)))
+	}
+	return nil
+}
+
+// clusterShape is the size one copy of the cluster has now, as a plan for that many copies.
+func clusterShape(cluster *unstructured.Unstructured, copies int) (config.TierConfig, string, error) {
+	cpu, _, _ := unstructured.NestedString(cluster.Object, "spec", "resources", "limits", "cpu")
+	memory, _, _ := unstructured.NestedString(cluster.Object, "spec", "resources", "limits", "memory")
+	disk, err := k8s.ClusterStorageSize(cluster)
+	if err != nil {
+		return config.TierConfig{}, "", err
+	}
+	return config.TierConfig{CPU: cpu, Memory: memory, Instances: copies}, disk.String(), nil
+}
+
+// offeredCopies is the most copies the organization's plan lets one database
+// run, or 0 while per-database copies are off.
+func (s *ProvisioningService) offeredCopies(ctx context.Context, orgTier domain.TierType) (int, error) {
+	if !s.perDatabaseCopies(ctx) {
+		return 0, nil
+	}
+	plan, err := s.tierConfig(ctx, orgTier)
+	if err != nil {
+		return 0, err
+	}
+	return plan.MaxCopies, nil
+}
