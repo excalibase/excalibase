@@ -78,7 +78,7 @@ func (c *Client) LiveAppDeploy(ctx context.Context, namespace string, app *appho
 		return "", nil
 	}
 	if err != nil {
-		return "", fmt.Errorf("read app deployment: %w", err)
+		return "", fmt.Errorf("read the app's live deploy: %w", err)
 	}
 	return deployment.Annotations[appDeployAnnotation], nil
 }
