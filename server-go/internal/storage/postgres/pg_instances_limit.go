@@ -138,7 +138,8 @@ func (s *Store) CountOrgProjects(orgID string) (int, error) {
 	return countOrgProjectSlots(s.db, orgID, "")
 }
 
-// countOrgProjectSlots counts one organisation's slot-holding projects, plus
+// countOrgProjectSlots counts one organisation's slot-holding projects (its
+// containers: a project is one slot however many databases it holds), plus
 // one for each restore into a new project still running whose copy does not
 // hold a slot itself: that restore took its slot when it was submitted
 // (EXC-639), for the organisation recorded on the job.
@@ -149,8 +150,8 @@ func countOrgProjectSlots(q execQuerier, orgID, forProject string) (int, error) 
 	var held int
 	err := q.QueryRow(`
 		SELECT
-			(SELECT count(*) FROM database_instances
-			 WHERE org_id = $1 AND status <> ALL($2))
+			(SELECT count(*) FROM projects
+			 WHERE org_id = $1 AND deleted_at IS NULL AND status <> ALL($6))
 			+
 			(SELECT count(*) FROM restore_jobs j
 			 WHERE j.org_id = $1 AND j.status = $3 AND j.mode = $4
@@ -158,7 +159,8 @@ func countOrgProjectSlots(q execQuerier, orgID, forProject string) (int, error) 
 			   AND NOT EXISTS (SELECT 1 FROM database_instances t
 			                   WHERE t.project_id = j.new_project_id AND t.status <> ALL($2)))`,
 		orgID, pq.Array(storage.NonSlotStatuses()),
-		domain.RestoreStatusRunning, domain.RestoreModeNewProject, forProject).Scan(&held)
+		domain.RestoreStatusRunning, domain.RestoreModeNewProject, forProject,
+		pq.Array(storage.NonSlotContainerStatuses())).Scan(&held)
 	if err != nil {
 		return 0, fmt.Errorf("count org projects: %w", err)
 	}

@@ -3,6 +3,7 @@ package fakestore
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -141,6 +142,22 @@ func (w *fakeWriter) CreateProject(_ context.Context, project *domain.Project) e
 	project.CreatedAt, project.UpdatedAt = now, now
 	w.projects[project.ID] = *project
 	return nil
+}
+
+func (w *fakeWriter) CreateProjectWithinLimit(ctx context.Context, project *domain.Project, maxProjects int) error {
+	if !w.live {
+		return storage.ErrV2WriteOutsideTransaction
+	}
+	held := 0
+	for _, other := range w.projects {
+		if other.OrgID == project.OrgID && other.DeletedAt == nil && !slices.Contains(storage.NonSlotContainerStatuses(), string(other.Status)) {
+			held++
+		}
+	}
+	if err := storage.CheckOrgProjectSlot(held, maxProjects); err != nil {
+		return err
+	}
+	return w.CreateProject(ctx, project)
 }
 
 func (w *fakeWriter) UpdateProject(_ context.Context, project *domain.Project) error {
