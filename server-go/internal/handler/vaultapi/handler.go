@@ -163,7 +163,11 @@ func (h *VaultHandler) Rekey(w http.ResponseWriter, r *http.Request) {
 
 	result, err := h.v.Rekey(body.Shares, body.Threshold)
 	if err != nil {
-		httpError(w, err.Error(), http.StatusBadRequest)
+		status := http.StatusBadRequest
+		if errors.Is(err, vault.ErrBarrierChanged) {
+			status = http.StatusConflict
+		}
+		httpError(w, err.Error(), status)
 		return
 	}
 

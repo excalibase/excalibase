@@ -14,20 +14,26 @@ func TestMemoryStore_BarrierRoundTrip(t *testing.T) {
 		t.Fatalf("fresh store want (nil, nil, nil), got (%v, %v, %v)", barrier, meta, err)
 	}
 
-	if err := store.PutBarrier([]byte("enc"), []byte("meta")); err != nil {
-		t.Fatalf("PutBarrier: %v", err)
+	if created, err := store.PutBarrierIfAbsent([]byte("enc"), []byte("meta")); err != nil || !created {
+		t.Fatalf("PutBarrierIfAbsent: %v, %v", created, err)
+	}
+	if created, _ := store.PutBarrierIfAbsent([]byte("x"), []byte("x")); created {
+		t.Fatal("PutBarrierIfAbsent must not overwrite")
 	}
 	barrier, meta, err = store.GetBarrier()
 	if err != nil || string(barrier) != "enc" || string(meta) != "meta" {
 		t.Fatalf("GetBarrier after put: (%q, %q, %v)", barrier, meta, err)
 	}
 
-	if err := store.PutBarrier([]byte("enc2"), []byte("meta2")); err != nil {
-		t.Fatalf("PutBarrier overwrite: %v", err)
+	if replaced, _ := store.ReplaceBarrier([]byte("stale"), []byte("enc2"), []byte("meta2")); replaced {
+		t.Fatal("ReplaceBarrier from a stale barrier must be refused")
+	}
+	if replaced, err := store.ReplaceBarrier([]byte("enc"), []byte("enc2"), []byte("meta2")); err != nil || !replaced {
+		t.Fatalf("ReplaceBarrier: %v, %v", replaced, err)
 	}
 	barrier, meta, _ = store.GetBarrier()
 	if string(barrier) != "enc2" || string(meta) != "meta2" {
-		t.Fatalf("PutBarrier must overwrite, got (%q, %q)", barrier, meta)
+		t.Fatalf("ReplaceBarrier must replace, got (%q, %q)", barrier, meta)
 	}
 }
 

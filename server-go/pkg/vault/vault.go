@@ -17,6 +17,9 @@ var (
 	ErrNotInitialized = errors.New("vault is not initialized")
 	ErrAlreadyInit    = errors.New("vault is already initialized")
 	ErrNotFound       = errors.New("secret not found")
+	// ErrBarrierChanged: another replica rekeyed first. Nothing was written;
+	// read the vault's state again and retry if the rekey is still wanted.
+	ErrBarrierChanged = errors.New("another replica changed the unseal keys first")
 )
 
 type Vault struct {
@@ -159,8 +162,12 @@ func (v *Vault) InitWrapped(shares, threshold int, wrap ShareWrapper) (*InitResu
 		return nil, fmt.Errorf("wrap unseal shares: got %d wrapped shares for %d", len(wrapped), len(hexShares))
 	}
 
-	if err := v.storeBarrierMeta(encryptedBarrier, shares, threshold); err != nil {
+	created, err := v.storeBarrierMeta(encryptedBarrier, shares, threshold)
+	if err != nil {
 		return nil, err
+	}
+	if !created {
+		return nil, ErrAlreadyInit
 	}
 
 	// Unseal immediately after init
@@ -196,21 +203,26 @@ func generateBarrierKeys() (barrierKey, mek, encryptedBarrier []byte, err error)
 	return barrierKey, mek, encryptedBarrier, nil
 }
 
-// storeBarrierMeta persists the encrypted barrier and its metadata.
-func (v *Vault) storeBarrierMeta(encryptedBarrier []byte, shares, threshold int) error {
-	meta := barrierMeta{
-		EncryptedBarrier: encryptedBarrier,
-		Threshold:        threshold,
-		Shares:           shares,
-	}
-	metaBytes, err := json.Marshal(meta)
+// storeBarrierMeta persists the encrypted barrier and its metadata, and
+// reports false when another replica initialised the vault first.
+func (v *Vault) storeBarrierMeta(encryptedBarrier []byte, shares, threshold int) (bool, error) {
+	metaBytes, err := marshalMeta(encryptedBarrier, shares, threshold)
 	if err != nil {
-		return fmt.Errorf("marshal barrier meta: %w", err)
+		return false, err
 	}
-	if err := v.store.PutBarrier(encryptedBarrier, metaBytes); err != nil {
-		return fmt.Errorf("store barrier: %w", err)
+	created, err := v.store.PutBarrierIfAbsent(encryptedBarrier, metaBytes)
+	if err != nil {
+		return false, fmt.Errorf("store barrier: %w", err)
 	}
-	return nil
+	return created, nil
+}
+
+func marshalMeta(encryptedBarrier []byte, shares, threshold int) ([]byte, error) {
+	metaBytes, err := json.Marshal(barrierMeta{EncryptedBarrier: encryptedBarrier, Threshold: threshold, Shares: shares})
+	if err != nil {
+		return nil, fmt.Errorf("marshal barrier meta: %w", err)
+	}
+	return metaBytes, nil
 }
 
 // splitMEKToHex splits the MEK into Shamir shares and hex-encodes them.
@@ -267,7 +279,7 @@ func (v *Vault) Unseal(shareHex string) (*UnsealProgress, error) {
 		return nil, fmt.Errorf("invalid share hex: %w", err)
 	}
 
-	meta, err := v.getMeta()
+	encryptedBarrier, meta, err := v.readBarrier()
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +298,7 @@ func (v *Vault) Unseal(shareHex string) (*UnsealProgress, error) {
 		}, nil
 	}
 
-	if err := v.applyUnsealShares(*meta); err != nil {
+	if err := v.applyUnsealShares(*meta, encryptedBarrier); err != nil {
 		return nil, err
 	}
 
@@ -298,18 +310,13 @@ func (v *Vault) Unseal(shareHex string) (*UnsealProgress, error) {
 }
 
 // applyUnsealShares reconstructs the MEK from accumulated shares and decrypts
-// the barrier key. Must be called with v.mu held. Clears unsealShares on any error.
-func (v *Vault) applyUnsealShares(meta barrierMeta) error {
+// the barrier key, which the caller read together with meta so that another
+// replica's rekey cannot land between the two. Must be called with v.mu held. Clears unsealShares on any error.
+func (v *Vault) applyUnsealShares(meta barrierMeta, encryptedBarrier []byte) error {
 	mek, err := reconstructMEK(v.unsealShares, meta)
 	if err != nil {
 		v.unsealShares = nil
 		return err
-	}
-
-	encryptedBarrier, _, err := v.store.GetBarrier()
-	if err != nil {
-		v.unsealShares = nil
-		return fmt.Errorf("read barrier: %w", err)
 	}
 
 	barrierKey, err := decrypt(mek, encryptedBarrier)
@@ -342,7 +349,15 @@ func (v *Vault) ResetUnseal() {
 	v.unsealShares = nil
 }
 
+// Rekey replaces the unseal shares. The barrier key itself is unchanged, so a
+// replica that is already unsealed keeps working; only a replica unsealing
+// afterwards needs the new shares. The swap is made against the barrier read
+// here: if another replica rekeyed meanwhile this returns ErrBarrierChanged
+// rather than handing out shares the store no longer honours.
 func (v *Vault) Rekey(shares, threshold int) (*InitResult, error) {
+	if shares < 1 || threshold < 1 || threshold > shares {
+		return nil, fmt.Errorf("invalid shares=%d threshold=%d", shares, threshold)
+	}
 	v.mu.RLock()
 	if v.barrierKey == nil {
 		v.mu.RUnlock()
@@ -352,52 +367,34 @@ func (v *Vault) Rekey(shares, threshold int) (*InitResult, error) {
 	copy(currentBarrier, v.barrierKey)
 	v.mu.RUnlock()
 
-	// Generate new MEK
+	oldBarrier, _, err := v.store.GetBarrier()
+	if err != nil {
+		return nil, fmt.Errorf("read barrier: %w", err)
+	}
 	newMEK, err := randomBytes(32)
 	if err != nil {
 		return nil, err
 	}
-
-	// Re-encrypt barrier with new MEK
 	encryptedBarrier, err := encrypt(newMEK, currentBarrier)
 	if err != nil {
 		return nil, fmt.Errorf("encrypt barrier: %w", err)
 	}
-
-	meta := barrierMeta{
-		EncryptedBarrier: encryptedBarrier,
-		Threshold:        threshold,
-		Shares:           shares,
-	}
-	metaBytes, err := json.Marshal(meta)
+	hexShares, err := splitMEKToHex(newMEK, shares, threshold)
 	if err != nil {
-		return nil, fmt.Errorf("marshal barrier meta: %w", err)
+		return nil, err
 	}
-
-	if err := v.store.PutBarrier(encryptedBarrier, metaBytes); err != nil {
+	metaBytes, err := marshalMeta(encryptedBarrier, shares, threshold)
+	if err != nil {
+		return nil, err
+	}
+	replaced, err := v.store.ReplaceBarrier(oldBarrier, encryptedBarrier, metaBytes)
+	if err != nil {
 		return nil, fmt.Errorf("store barrier: %w", err)
 	}
-
-	// Split new MEK
-	var shareBytes [][]byte
-	if shares == 1 && threshold == 1 {
-		shareBytes = [][]byte{newMEK}
-	} else {
-		shareBytes, err = shamir.Split(newMEK, shares, threshold)
-		if err != nil {
-			return nil, fmt.Errorf("shamir split: %w", err)
-		}
+	if !replaced {
+		return nil, ErrBarrierChanged
 	}
-
-	hexShares := make([]string, len(shareBytes))
-	for i, s := range shareBytes {
-		hexShares[i] = hex.EncodeToString(s)
-	}
-
-	return &InitResult{
-		Shares:    hexShares,
-		Threshold: threshold,
-	}, nil
+	return &InitResult{Shares: hexShares, Threshold: threshold}, nil
 }
 
 // --- Secret operations ---
@@ -545,18 +542,24 @@ type secretEntry struct {
 }
 
 func (v *Vault) getMeta() (*barrierMeta, error) {
-	_, metaBytes, err := v.store.GetBarrier()
+	_, meta, err := v.readBarrier()
+	return meta, err
+}
+
+// readBarrier reads the encrypted barrier and its metadata in one store call.
+func (v *Vault) readBarrier() ([]byte, *barrierMeta, error) {
+	encryptedBarrier, metaBytes, err := v.store.GetBarrier()
 	if err != nil {
-		return nil, err
+		return nil, nil, fmt.Errorf("read barrier: %w", err)
 	}
 	if metaBytes == nil {
-		return nil, fmt.Errorf("barrier meta not found")
+		return nil, nil, fmt.Errorf("barrier meta not found")
 	}
 	var meta barrierMeta
 	if err := json.Unmarshal(metaBytes, &meta); err != nil {
-		return nil, fmt.Errorf("unmarshal meta: %w", err)
+		return nil, nil, fmt.Errorf("unmarshal meta: %w", err)
 	}
-	return &meta, nil
+	return encryptedBarrier, &meta, nil
 }
 
 func (v *Vault) autoUnseal(keyHex string) {

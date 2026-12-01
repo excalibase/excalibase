@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"bytes"
 	"fmt"
 	"sort"
 	"strings"
@@ -28,12 +29,26 @@ func (s *MemoryStore) GetBarrier() ([]byte, []byte, error) {
 	return cloneBytes(s.barrier), cloneBytes(s.meta), nil
 }
 
-func (s *MemoryStore) PutBarrier(encryptedBarrier []byte, meta []byte) error {
+func (s *MemoryStore) PutBarrierIfAbsent(encryptedBarrier, meta []byte) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.barrier != nil {
+		return false, nil
+	}
 	s.barrier = cloneBytes(encryptedBarrier)
 	s.meta = cloneBytes(meta)
-	return nil
+	return true, nil
+}
+
+func (s *MemoryStore) ReplaceBarrier(old, encryptedBarrier, meta []byte) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.barrier == nil || !bytes.Equal(s.barrier, old) {
+		return false, nil
+	}
+	s.barrier = cloneBytes(encryptedBarrier)
+	s.meta = cloneBytes(meta)
+	return true, nil
 }
 
 func (s *MemoryStore) GetSecret(path string) ([]byte, error) {

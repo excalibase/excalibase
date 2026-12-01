@@ -7,8 +7,15 @@ type VaultStore interface {
 	// Returns nil, nil, nil if not initialized.
 	GetBarrier() (encryptedBarrier []byte, meta []byte, err error)
 
-	// PutBarrier stores the encrypted barrier key and metadata.
-	PutBarrier(encryptedBarrier []byte, meta []byte) error
+	// PutBarrierIfAbsent stores the barrier only when none exists, atomically,
+	// and reports whether it wrote. It is how two replicas racing to initialise
+	// a fresh database end with exactly one winner.
+	PutBarrierIfAbsent(encryptedBarrier []byte, meta []byte) (bool, error)
+
+	// ReplaceBarrier swaps the barrier for a new one only while the stored
+	// barrier is still old, atomically, and reports whether it did. A replica
+	// that lost a race to another rekey gets false instead of overwriting it.
+	ReplaceBarrier(old, encryptedBarrier, meta []byte) (bool, error)
 
 	// GetSecret reads a secret entry by path.
 	// Returns nil, nil if not found.

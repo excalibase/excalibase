@@ -1752,6 +1752,26 @@ Whatever stops the process must wait longer than the drain delay plus `SHUTDOWN_
 
 A pod is not ready while its vault is initialized and sealed, so a vault someone sealed leaves the Service. A vault that is not initialized yet is ready (the bootstrap Job initializes it through the Service), and with `VAULT_UNSEAL_PROVIDER=manual` a sealed pod stays ready because the operator unseals it through the Service.
 
+### The vault with two provisioning replicas (EXC-915)
+
+The vault lives in the platform database (`vault_barrier`, `vault_secrets`), so every replica sees the same secrets the moment they are written. Nothing decrypted is cached by the vault: each read goes to the table, and the signing key and project logins are read per use. What each replica holds alone is its own unsealed state.
+
+| Behaviour | Verdict | How |
+|---|---|---|
+| Secret write on one replica, read on another | safe | one table, no vault-side cache |
+| Project login rotated by one replica | safe | the other replica's pool rereads the vault when a login is refused (`reauthConnector`) |
+| S3 key secret cache | safe | the secret never changes for an id, and each use rereads the key row |
+| First-boot init, two replicas racing | fixed: atomic | `PutBarrierIfAbsent` is one `INSERT ... ON CONFLICT DO NOTHING`; the loser gets `ErrAlreadyInit` (400), never a second barrier. Before, the second write replaced the first and the winner's signing key could no longer be read |
+| Docker auto-init and `unseal.key` | fixed | the loser waits up to 10s for the winner's key file; the file is written through a rename so it is never read half-written |
+| Rekey on two replicas at once | fixed: compare and swap | `ReplaceBarrier` writes only if the barrier is still the one read; the loser gets 409 and no shares |
+| Unseal reading meta and barrier separately | fixed | one read, so a rekey cannot land between them |
+| Rekey seen by another replica | safe | the barrier key does not change, so an unsealed replica keeps decrypting; only a replica unsealing later needs the new shares (the old share is refused) |
+| Unsealed state (barrier key in memory) | per replica | each pod unseals itself at boot from the KMS ciphertext; `/readyz` keeps a sealed pod out of the Service |
+| Seal, and manual unseal shares | per replica | a call through the Service reaches one pod. Seal every pod, or unseal each pod with `excalibase-provisioning vault unseal` inside it; shares of a threshold above 1 must all go to the same pod |
+| Init on first install | restart needed | the replica that did not serve the init stays sealed (and unready) until restarted with `VAULT_UNSEAL_KEY_CIPHERTEXT`; roll it after the bootstrap Job stores the ciphertext |
+| Key rotation and re-wrap jobs | none exist | a rekey is an operator call; there is no background job to make leader-only. Rekey is refused under KMS |
+| Files and volumes | none shared | the vault uses no volume; only the docker provisioner's `unseal.key` in `STORAGE_PATH`, which is per host |
+
 ## Suspending an account
 
 Suspend from the admin console (or by revoking an org); both use one operation
