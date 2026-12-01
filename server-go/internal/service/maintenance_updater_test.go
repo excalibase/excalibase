@@ -177,12 +177,15 @@ type fakeInstances struct{ all []*domain.DatabaseInstance }
 func (f fakeInstances) FindAll() ([]*domain.DatabaseInstance, error) { return f.all, nil }
 
 type fakeMaintenanceNotifier struct {
+	mu        sync.Mutex
 	sent      []domain.MaintenanceUpdate
 	attempts  int
 	failFirst int
 }
 
 func (n *fakeMaintenanceNotifier) NotifyMaintenance(_ context.Context, _ *domain.DatabaseInstance, run domain.MaintenanceUpdate) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
 	n.attempts++
 	if n.attempts <= n.failFirst {
 		return errors.New("mail provider down")
@@ -206,6 +209,9 @@ type maintenanceWorld struct {
 	allowed  error
 	held     []string
 	holdErr  error
+	// lease is the project claim Hold gives: one holder at a time, like the
+	// real lease, because a settler and the tick's own update may meet.
+	lease sync.Mutex
 	// heldRow replaces what Hold returns for a project: the row as it is by then.
 	heldRow map[string]*domain.DatabaseInstance
 	// onHold runs inside Hold: time passes, or the owner changes a setting.
@@ -231,21 +237,24 @@ func newMaintenanceWorld(leader bool, instances ...*domain.DatabaseInstance) *ma
 		Allowed: func(context.Context, string) error { return w.allowed },
 		Sleep:   func(context.Context, time.Duration) error { return nil },
 		Hold: func(_ context.Context, projectID string) (*domain.DatabaseInstance, func(), error) {
+			w.lease.Lock()
 			w.held = append(w.held, projectID)
 			if w.holdErr != nil {
+				w.lease.Unlock()
 				return nil, nil, w.holdErr
 			}
 			if w.onHold != nil {
 				w.onHold()
 			}
 			if row, ok := w.heldRow[projectID]; ok {
-				return row, func() { /* lease released */ }, nil
+				return row, w.lease.Unlock, nil
 			}
 			for _, inst := range instances {
 				if inst.ProjectID == projectID {
-					return inst, func() { /* lease released */ }, nil
+					return inst, w.lease.Unlock, nil
 				}
 			}
+			w.lease.Unlock()
 			return nil, nil, errors.New("no such project")
 		},
 		Busy: func(context.Context, string) (string, error) { return w.busy, w.busyErr },
