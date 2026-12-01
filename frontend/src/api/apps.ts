@@ -168,6 +168,8 @@ export interface DeployReport {
   preDeploy?: PreDeployRun;
   logTail?: string;
   rollback?: { outcome: RollbackOutcome; detail?: string };
+  // How long an app with a disk served nothing while its one writer was swapped (EXC-917).
+  switch?: { gapMillis: number };
 }
 
 export interface Deploy {

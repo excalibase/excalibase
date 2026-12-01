@@ -29,6 +29,10 @@ The three settings are frozen into each deploy, so redeploying an earlier deploy
 
 Putting the previous deploy back runs at the size the app has now (after a resize), within the plan's limit. It is a start like any other: if the organisation was suspended or the app was replaced meanwhile, nothing is started and the report says so.
 
+## The gap of an app with a disk
+
+A disk admits one writer, so the old copy stops before the new one starts. For an app with a disk that was serving, `spec.report.switch.gapMillis` is how long no copy was serving during the deploy (sampled about every 250 ms, so it is accurate to roughly that). Studio shows it under the deploy. Apps without a disk, and first deploys, have no switch report.
+
 ## Limits to know
 
 - The pre-deploy command is a short surge outside the plan budget, like the extra copy of a rolling update. It is bounded by its time limit and its pod size is the app's own.

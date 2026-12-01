@@ -63,6 +63,13 @@ type DeployReport struct {
 	PreDeploy *PreDeployRun   `json:"preDeploy,omitempty"`
 	LogTail   string          `json:"logTail,omitempty"`
 	Rollback  *RollbackReport `json:"rollback,omitempty"`
+	// Switch is how long an app with a disk served nothing while its one writer was swapped (EXC-917).
+	Switch *SwitchReport `json:"switch,omitempty"`
+}
+
+// SwitchReport is the measured gap of a deploy that had to stop the old copy before the new one could run.
+type SwitchReport struct {
+	GapMillis int64 `json:"gapMillis"`
 }
 
 // PreDeployRun is one run of the pre-deploy command.
