@@ -420,3 +420,21 @@ export const useAddDatabase = (projectId: string) => {
     },
   });
 };
+
+// Builds a failed project's database again (EXC-762). The build outlasts one
+// request, so the answer comes once the project is PROVISIONING; the project
+// page follows it. The new owner password is in the answer this once.
+export const useRetryFailedProject = (projectId: string) => {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const response = await api.post<WithPassword<DatabaseInstance>>(`/provision/${projectId}/retry`, undefined, RESPOND_ASYNC);
+      return response.data;
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: ['instances'] });
+      queryClient.invalidateQueries({ queryKey: ['instance', projectId] });
+      queryClient.invalidateQueries({ queryKey: ['project', projectId] });
+    },
+  });
+};

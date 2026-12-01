@@ -1,0 +1,72 @@
+import { useState } from 'react';
+import { Loader2, RotateCcw } from 'lucide-react';
+import { projectOperationMessage } from '../../../hooks/projectFollow';
+import { useFeatureEnabled, useStudioV2 } from '../../../hooks/useDeploymentMode';
+import { useProjectRole } from '../../../hooks/useProjectRole';
+import { useRetryFailedProject } from '../../../hooks/useProvisioning';
+import type { DatabaseInstance } from '../../../types';
+import { ConfirmModal } from '../../ui/ConfirmModal';
+import { card } from './sections';
+
+const CONNECTION_CHANGES =
+  'Retrying builds a new database. It gets a new database name and user, so your connection string changes.';
+const PASSWORD_SHOWN_ONCE = ' It also gets a new owner password, shown once.';
+const DEFAULTS_KEPT =
+  ' Pooler and parameter-group settings go back to the plan defaults. Your maintenance window and network settings are kept.';
+
+// Whether the person may be offered a retry: a failed database, an admin, and both flags on.
+function useMayRetry(project: DatabaseInstance): boolean {
+  const { canAdmin } = useProjectRole(project.projectId);
+  const { enabled: retryOn } = useFeatureEnabled('failedretry');
+  const { enabled: v2On } = useStudioV2();
+  const failed = project.currentStage === 'FAILED' && !project.noDatabase;
+  return failed && canAdmin && retryOn && v2On;
+}
+
+export function RetryFailedCard({ project }: { readonly project: DatabaseInstance }) {
+  const may = useMayRetry(project);
+  const retry = useRetryFailedProject(project.projectId);
+  const { enabled: oneTimePassword } = useFeatureEnabled('onetimecredentials');
+  const [asking, setAsking] = useState(false);
+  if (!may) return null;
+  const building = retry.isPending || project.status === 'PROVISIONING';
+  const password = retry.data?.password;
+  const confirm = () => {
+    setAsking(false);
+    retry.mutate();
+  };
+  return (
+    <section aria-labelledby="db-retry" className={card}>
+      <h3 id="db-retry" className="text-sm font-semibold text-text-primary">Build this database again</h3>
+      <p className="text-sm text-text-secondary">
+        The first attempt did not finish and was cleaned up. Your project, its apps and its settings are kept.
+      </p>
+      {retry.error != null && (
+        <p role="alert" className="break-words text-xs text-red-400">
+          {projectOperationMessage(retry.error, 'The database could not be built again')}
+        </p>
+      )}
+      {password && (
+        <p className="break-all text-sm text-text-secondary">
+          New owner password, shown once: <code className="font-mono text-text-primary">{password}</code>
+        </p>
+      )}
+      <button
+        type="button"
+        onClick={() => setAsking(true)}
+        disabled={building}
+        className="inline-flex items-center gap-2 rounded-lg bg-purple-500 px-4 py-2 text-sm font-medium text-white hover:bg-purple-600 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {building ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RotateCcw className="h-4 w-4" aria-hidden="true" />} Try again
+      </button>
+      <ConfirmModal
+        open={asking}
+        onClose={() => setAsking(false)}
+        onConfirm={confirm}
+        title="Build this database again?"
+        message={CONNECTION_CHANGES + (oneTimePassword ? PASSWORD_SHOWN_ONCE : '') + DEFAULTS_KEPT}
+        confirmLabel="Yes, build it again"
+      />
+    </section>
+  );
+}
