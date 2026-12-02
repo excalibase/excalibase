@@ -351,7 +351,7 @@ func TestNewAppPreviews_NeedsEveryPieceAndTakesTheInstallCap(t *testing.T) {
 	cfg := config.AppConfig{AppBuild: config.AppBuildConfig{MaxPreviews: 7}}
 	deploys := service.NewAppDeployService(nil, nil, nil, nil, nil, k8s.AppRenderOptions{})
 	whole := appBuildArgs{deploys: deploys, previews: appPreviewArgs{apps: apphost.NewPostgresAppStore(nil), limits: previewLimitsStub{},
-		route: apphost.Route{Domain: "apps.test"}}}
+		route: apphost.Route{Domain: "apps.test"}, gate: newTrustGate(cfg, nil, nil)}}
 	if _, err := newAppPreviews(cfg, whole); err != nil {
 		t.Fatalf("a whole set: %v", err)
 	}
@@ -362,6 +362,7 @@ func TestNewAppPreviews_NeedsEveryPieceAndTakesTheInstallCap(t *testing.T) {
 		"no app store": func(a *appBuildArgs) { a.previews.apps = nil },
 		"no limits":    func(a *appBuildArgs) { a.previews.limits = nil },
 		"no deploys":   func(a *appBuildArgs) { a.deploys = nil },
+		"no gate":      func(a *appBuildArgs) { a.previews.gate = nil },
 	} {
 		broken := whole
 		mutate(&broken)

@@ -140,7 +140,7 @@ func (s *Service) actOnAppPullRequest(ctx context.Context, event gitprovider.Eve
 		if !appPreviewAllowed(connection.Previews, sites.PreviewSourcePullRequest, state.FromFork) {
 			continue
 		}
-		created, err := s.queueAppPreview(ctx, connection, pr, event.DeliveryID)
+		created, err := s.queueAppPreview(ctx, connection, pr, event.DeliveryID, state.FromFork)
 		if err != nil {
 			failures = append(failures, err)
 		} else if created {
@@ -152,7 +152,7 @@ func (s *Service) actOnAppPullRequest(ctx context.Context, event gitprovider.Eve
 
 // queueAppPreview opens the pull request's preview within the caps and queues its build. A refusal, or a
 // preview that found no room, is recorded as a failed build and on the commit, so it is never silent.
-func (s *Service) queueAppPreview(ctx context.Context, connection *AppConnection, pr *gitprovider.PullRequest, delivery string) (bool, error) {
+func (s *Service) queueAppPreview(ctx context.Context, connection *AppConnection, pr *gitprovider.PullRequest, delivery string, fromFork bool) (bool, error) {
 	if err := s.checkConnector(ctx, connection); errors.Is(err, ErrConnectionInactive) {
 		return false, nil
 	} else if err != nil {
@@ -170,7 +170,7 @@ func (s *Service) queueAppPreview(ctx context.Context, connection *AppConnection
 	}
 	settings := connection.Previews.normalised()
 	snapshot := &PreviewBuild{Source: sites.PreviewSourcePullRequest, Ref: strconv.Itoa(pr.Number), Secrets: settings.Secrets,
-		APIAccess: settings.APIAccess, PublicLinks: settings.PublicLinks}
+		APIAccess: settings.APIAccess, PublicLinks: settings.PublicLinks, FromFork: fromFork}
 	noRoom := preview != nil && preview.Status == apppreviews.StatusFailed
 	build, created, err := s.enqueue(ctx, connection, pr.Commit, TriggerPreview, delivery, connection.ConnectedBy, func(build *Build) {
 		build.Preview = snapshot
@@ -190,7 +190,13 @@ func (s *Service) queueAppPreview(ctx context.Context, connection *AppConnection
 		}
 	}
 	if err == nil && created && build.Status == StatusFailed {
-		s.postAppStatus(ctx, build, gitprovider.StatusFailure, "", build.FailureReason)
+		// A refusal the preview did not make itself (a suspended org) leaves its row BUILDING and holding a slot.
+		if build.PreviewID != "" && !noRoom {
+			if failErr := s.apps.Previews.Fail(ctx, build.ProjectID, build.PreviewID, build.FailureReason); failErr != nil {
+				log.Printf("app builds: record the refused preview %s: %v", build.PreviewID, failErr)
+			}
+		}
+		s.postAppStatus(ctx, build, gitprovider.StatusFailure, "", refusedStatus(build))
 		return false, nil
 	}
 	return created, err

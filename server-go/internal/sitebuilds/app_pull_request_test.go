@@ -201,6 +201,9 @@ func TestPullRequest_ARefusedOpenIsAFailedBuildAndAFailureStatus(t *testing.T) {
 		if len(builds) != 1 || builds[0].Status != StatusFailed || builds[0].FailureReason == "" || builds[0].PreviewID != "" {
 			t.Errorf("%s: builds = %+v", name, builds)
 		}
+		if name == "limited" && len(builds) == 1 && builds[0].FailureReason != "previews need a verified account; see Studio" {
+			t.Errorf("a commit would read %q", builds[0].FailureReason)
+		}
 		if statuses := bed.provider.postedStatuses(); len(statuses) != 1 || statuses[0].State != gitprovider.StatusFailure {
 			t.Errorf("%s: statuses = %+v", name, statuses)
 		}
@@ -229,13 +232,16 @@ func TestPullRequest_APreviewThatFoundNoRoomIsAFailedBuildThatNeverRuns(t *testi
 }
 
 func TestPullRequest_ARedeliveredEventQueuesNothingTwice(t *testing.T) {
-	bed, _ := prBed(t, PreviewModePullRequests)
+	bed, previews := prBed(t, PreviewModePullRequests)
 	bed.pullRequestEvent(gitprovider.PullRequestOpened, 21, "d-pr-twice")
 	if queued := bed.deliver(t); queued != 1 {
 		t.Fatalf("first delivery queued %d", queued)
 	}
 	if queued := bed.deliver(t); queued != 0 {
 		t.Fatalf("a replay queued %d", queued)
+	}
+	if len(previews.opened) != 1 {
+		t.Fatalf("a replay opened the preview again (%d opens): it would put a READY preview back to BUILDING", len(previews.opened))
 	}
 }
 
@@ -339,5 +345,68 @@ func TestPreviewBuild_FlagTurnedOffWhileQueuedStopsIt(t *testing.T) {
 	bed.runAll()
 	if len(bed.apps.started()) != 0 || len(bed.publisher.published) != 0 {
 		t.Fatalf("a preview built with the flag off: %d starts", len(bed.apps.started()))
+	}
+}
+
+func TestPreviewBuild_SecretsWithdrawnWhileQueuedAreNotGiven(t *testing.T) {
+	bed, _ := prBed(t, PreviewModePullRequests)
+	bed.store.visible = []string{"API_KEY"}
+	if err := bed.store.SaveAppPreviewAccess(context.Background(), testProject, testApp, PreviewAccess{Secrets: true}); err != nil {
+		t.Fatal(err)
+	}
+	openedBuild(t, bed, 38)
+	if err := bed.store.SaveAppPreviewAccess(context.Background(), testProject, testApp, PreviewAccess{}); err != nil {
+		t.Fatal(err)
+	}
+	bed.runAll()
+	started := bed.apps.started()
+	if len(started) != 1 || len(started[0].Secrets) != 0 {
+		t.Fatalf("a build queued before the opt-in was withdrawn still got secrets: %+v", started)
+	}
+}
+
+func TestPreviewBuild_ModeTurnedOffWhileItRunsIsNotDeployed(t *testing.T) {
+	bed, previews := prBed(t, PreviewModePullRequests)
+	bed.apps.onStart = func() {
+		_ = bed.store.SaveAppPreviewMode(context.Background(), testProject, testApp, PreviewModeOff)
+	}
+	openedBuild(t, bed, 39)
+	bed.runAll()
+	if len(bed.publisher.published) != 0 {
+		t.Fatalf("a preview deployed after previews were turned off mid-build: %d publishes", len(bed.publisher.published))
+	}
+	if previews.failed["pv-id-1"] == "" {
+		t.Error("the stopped preview was not recorded as failed")
+	}
+}
+
+// A fork's build must carry that fact, so the run-time checks that read it can still refuse it.
+func TestQueueAppPreview_RecordsThatABuildCameFromAFork(t *testing.T) {
+	bed, _ := prBed(t, PreviewModePullRequests)
+	connection := bed.connectApp(AppSettings{})
+	bed.pullRequestEvent(gitprovider.PullRequestOpened, 40, "d-fork-flag")
+	if _, err := bed.service.queueAppPreview(context.Background(), connection, bed.provider.event.PullRequest, "d-fork-flag", true); err != nil {
+		t.Fatal(err)
+	}
+	builds := bed.store.queuedOf(KindApp)
+	if len(builds) == 0 || builds[len(builds)-1].Preview == nil || !builds[len(builds)-1].Preview.FromFork {
+		t.Fatalf("builds = %+v", builds)
+	}
+}
+
+// A delivery already queued for this app is not opened again, whatever the other targets of the event did.
+func TestQueueAppPreview_ADeliveryAlreadyQueuedOpensNothing(t *testing.T) {
+	bed, previews := prBed(t, PreviewModePullRequests)
+	connection := bed.connectApp(AppSettings{})
+	bed.pullRequestEvent(gitprovider.PullRequestOpened, 41, "d-queued-once")
+	pr := bed.provider.event.PullRequest
+	if created, err := bed.service.queueAppPreview(context.Background(), connection, pr, "d-queued-once", false); err != nil || !created {
+		t.Fatalf("first: %v, %v", created, err)
+	}
+	if created, err := bed.service.queueAppPreview(context.Background(), connection, pr, "d-queued-once", false); err != nil || created {
+		t.Fatalf("second: %v, %v", created, err)
+	}
+	if len(previews.opened) != 1 {
+		t.Fatalf("the preview was opened %d times", len(previews.opened))
 	}
 }

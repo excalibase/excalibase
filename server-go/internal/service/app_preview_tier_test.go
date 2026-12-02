@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
@@ -43,4 +44,21 @@ func deployedTier(t *testing.T, store *fakeDeployStore, app *apphost.App, id str
 		t.Fatalf("deploy %s: %v", id, err)
 	}
 	return deploy.Config.Tier
+}
+
+// A preview is one replica whatever its parent asked for or the plan allows.
+func TestDeployApp_APreviewAppCannotAskForMoreThanTheSmallestTiersReplicas(t *testing.T) {
+	svc, _, _, _, app := envDeployFixture(t)
+	app.PreviewOf = "app-parent"
+	svc.SetPlanTiers(fixedPlan{tier: domain.Enterprise})
+	free, err := config.GetAppTierConfig(domain.Free)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := svc.appTier(context.Background(), app, free.MaxReplicas+1); err == nil {
+		t.Fatalf("a preview app was allowed %d replicas on an Enterprise plan", free.MaxReplicas+1)
+	}
+	if _, _, err := svc.appTier(context.Background(), app, free.MaxReplicas); err != nil {
+		t.Fatalf("the smallest tier's own replicas were refused: %v", err)
+	}
 }

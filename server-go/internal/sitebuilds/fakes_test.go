@@ -591,9 +591,14 @@ type fakeAppRunner struct {
 	fakeJobs
 	runs     []AppRun
 	startErr error
+	// onStart runs as a build starts, for a test that changes the world while it runs.
+	onStart func()
 }
 
 func (f *fakeAppRunner) StartApp(_ context.Context, run AppRun) error {
+	if f.onStart != nil {
+		f.onStart()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.runs = append(f.runs, run)

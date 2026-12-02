@@ -116,8 +116,8 @@ func enableAppBuilds(cfg config.AppConfig, client *k8s.Client, files gitprovider
 // stops the boot rather than letting a limited account run a pull request's code.
 func newAppPreviews(cfg config.AppConfig, args appBuildArgs) (*apppreviews.Service, error) {
 	previews := args.previews
-	if previews.apps == nil || previews.limits == nil || args.deploys == nil {
-		return nil, errors.New("previews of apps need the app store, the plan's limits and the deploy service")
+	if previews.apps == nil || previews.limits == nil || args.deploys == nil || previews.gate == nil {
+		return nil, errors.New("previews of apps need the app store, the plan's limits, the deploy service and the trust gate: a missing gate would let every account run a pull request's code")
 	}
 	service := apppreviews.NewService(apppreviews.NewPostgresStore(args.platformDB), previews.apps, args.deploys, previews.limits,
 		apppreviews.Options{Route: previews.route, MaxInstall: cfg.AppBuild.MaxPreviews, Gate: previews.gate})

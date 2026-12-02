@@ -4,10 +4,13 @@ package sitebuilds_test
 
 import (
 	"context"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/gitprovider"
+	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 	"github.com/excalibase/provisioning-poc/internal/testutil/sitebuildstest"
 )
@@ -45,10 +48,15 @@ func TestAppPullRequestPreviewIsRebuiltOnPushAndRemovedOnClose(t *testing.T) {
 	if len(first) != 1 || first[0].Number != 12 || first[0].Status != apppreviews.StatusReady || first[0].DeployedSHA != prSHA {
 		t.Fatalf("preview = %+v", first)
 	}
-	published := h.AppPublisher.Published()
-	// The connect's first build is the app's own; the preview's is the one after it.
-	if len(published) != 2 || published[1].PreviewID != first[0].ID || published[1].AppID != appID || published[0].PreviewID != "" {
-		t.Fatalf("published = %+v", published)
+	// The app's own build and the preview's run side by side, so they are told apart by the preview, not by order.
+	var forPreview []sitebuilds.AppPublish
+	for _, publish := range h.AppPublisher.Published() {
+		if publish.PreviewID == first[0].ID {
+			forPreview = append(forPreview, publish)
+		}
+	}
+	if len(forPreview) != 1 || forPreview[0].AppID != appID {
+		t.Fatalf("published for the preview = %+v", forPreview)
 	}
 
 	h.GitHub.SetPullRequest(h.SiteRepo, pullRequest(12, true, prNewSHA, h.SiteRepo))
@@ -140,5 +148,39 @@ func TestAppPreviewsStopAtThePlansCapAndShowWhy(t *testing.T) {
 	}
 	if failed != 1 {
 		t.Fatalf("%d builds record the refusal, want 1", failed)
+	}
+}
+
+// A suspension is the platform's own refusal: the commit says no more than any failed preview, the build
+// record keeps the real reason, and the refused preview reads FAILED, not BUILDING for ever.
+func TestAppPreviewOfASuspendedOrgPostsNoSuspensionMessageAndReadsFailed(t *testing.T) {
+	var suspended atomic.Bool
+	suspended.Store(true)
+	h, appID := appPreviewHarness(t, sitebuildstest.Options{OwnerSuspended: &suspended})
+	h.GitHub.SetPullRequest(h.SiteRepo, pullRequest(15, true, prSHA, h.SiteRepo))
+	if _, err := h.DeliverPullRequest(gitprovider.PullRequestOpened, 15, prSHA, h.SiteRepo, "d-app-susp"); err != nil {
+		t.Fatal(err)
+	}
+	h.RunAll()
+	statuses := h.GitHub.Statuses(prSHA)
+	if len(statuses) != 1 || statuses[0].State != gitprovider.StatusFailure || strings.Contains(strings.ToLower(statuses[0].Description), "suspend") {
+		t.Fatalf("statuses = %+v", statuses)
+	}
+	builds, err := h.Service.ListAppBuilds(context.Background(), h.Project, appID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reasons := ""
+	for _, build := range builds {
+		if build.PreviewID != "" {
+			reasons += build.FailureReason
+		}
+	}
+	if reasons != orgguard.Message {
+		t.Fatalf("the build record keeps %q, want the real reason for Studio", reasons)
+	}
+	held := appPreviewsOf(t, h, appID)
+	if len(held) != 1 || held[0].Status != apppreviews.StatusFailed {
+		t.Fatalf("a refused preview must read FAILED and not hold a slot as BUILDING: %+v", held)
 	}
 }
