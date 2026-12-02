@@ -90,7 +90,7 @@ after=$(withheld "$RA" partial_image)
 [ "${after:-0}" != "${before:-0}" ] && [ -n "$after" ] && ok "the watcher counts it withheld ($before -> $after)" || ko "withheld count: '$before' -> '$after'"
 stop_listening "$RA"; stop_listening "$RB"
 
-echo "info: subscribers through the engine (two roles, a foreign project) are not walked: the engine does not serve document projects to the platform yet"
+echo "SKIP subscribers through the engine (two roles, a foreign project): the engine does not serve document projects to the platform yet, so nothing here stands in for them"
 
 echo "== documentdb realtime: deleting the project removes its document watcher"
 del=$(dapi -X DELETE "$DAPI/provision/$RB/" -o /dev/null -w '%{http_code}')
