@@ -148,6 +148,17 @@ func toolsAimedAtAProject(tools []mcpTool) []mcpTool {
 	return aimed
 }
 
+// toolsNamingNoProject is every offered tool that is not aimed at a project.
+func toolsNamingNoProject(tools []mcpTool) []mcpTool {
+	var unaimed []mcpTool
+	for _, tool := range tools {
+		if _, ok := tool.InputSchema.Properties["project_id"]; !ok {
+			unaimed = append(unaimed, tool)
+		}
+	}
+	return unaimed
+}
+
 // mcpVerdict is what a tool call came to, judged by the words of the gate.
 type mcpVerdict int
 
@@ -394,5 +405,46 @@ func (h *regressionHarness) suspendAll() {
 		for _, user := range h.platform.Users {
 			user.Active = false
 		}
+	}
+}
+
+// The tools that name no project are walked too, so every offered tool is
+// judged. The harness has no loopback to the control plane, so list_projects
+// stops at a 503 here: it must still be reached by every caller and leak no
+// project. What it lists per caller is pinned by the mcpserver unit tests and
+// the ListInstances handler tests (provisioning_test.go).
+func TestToolsThatNameNoProjectAreJudgedPerCaller(t *testing.T) {
+	h := newRegressionHarness(t)
+	owner := h.mcpPAT("mcp-owner", policyOwnerID, domain.AccessToken{})
+	all := h.mcpTools(t, owner)
+	unaimed := toolsNamingNoProject(all)
+	if len(unaimed)+len(toolsAimedAtAProject(all)) != len(all) || len(unaimed) < 2 {
+		t.Fatalf("the project split lost tools: %d unaimed of %d", len(unaimed), len(all))
+	}
+	callers := map[string]string{
+		"owner":      owner,
+		"other org":  h.mcpPAT("mcp-other", policyOtherOrgID, domain.AccessToken{}),
+		"bound to B": h.mcpPAT("mcp-bound", policyOwnerID, domain.AccessToken{ProjectID: matrixProjectB}),
+		"viewer":     h.mcpPAT("mcp-viewer", policyViewerID, domain.AccessToken{}),
+	}
+	for _, tool := range unaimed {
+		for who, token := range callers {
+			failed, text := h.mcpCall(t, token, tool)
+			checkProjectlessAnswer(t, who, tool.Name, failed, text)
+		}
+	}
+}
+
+// checkProjectlessAnswer judges one call of a tool that names no project.
+func checkProjectlessAnswer(t *testing.T, who, tool string, failed bool, text string) {
+	t.Helper()
+	if strings.Contains(text, matrixProjectA) {
+		t.Errorf("%s: %s names project A: %.160q", who, tool, text)
+	}
+	if tool == "get_dockerfile_template" && failed {
+		t.Errorf("%s: get_dockerfile_template was refused: %.120q", who, text)
+	}
+	if tool == "list_projects" && verdictOf(failed, text) == verdictRefused {
+		t.Errorf("%s: list_projects was stopped by a project gate: %.120q", who, text)
 	}
 }
