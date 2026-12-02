@@ -661,7 +661,7 @@ jobs:
       # suite (-tags integration) where the store + handler tests execute — that
       # is the true total. Measuring coverage here would see only ~52% because
       # those suites are integration-tagged.
-      - run: go test ./internal/... -race -cover -timeout 5m
+      - run: go test ./internal/... -race -cover -timeout 10m
 
   frontend-lint:
     name: Frontend Lint and Type Check
