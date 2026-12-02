@@ -1,5 +1,7 @@
--- Live previews of apps (EXC-660): one per pull request, at its own hostname. The hidden app row that runs
--- a preview is kept in preview_app_id once the next step makes it.
+-- preview is an apps row whose preview_of names its parent; it is hidden from the app list and the app cap.
+ALTER TABLE apps ADD COLUMN IF NOT EXISTS preview_of TEXT;
+CREATE INDEX IF NOT EXISTS idx_apps_preview_of ON apps(project_id, preview_of) WHERE preview_of IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS app_previews (
     id             TEXT PRIMARY KEY,
     app_id         TEXT NOT NULL,
@@ -10,7 +12,6 @@ CREATE TABLE IF NOT EXISTS app_previews (
     commit_sha     TEXT NOT NULL DEFAULT '',
     deployed_sha   TEXT,
     failure_reason TEXT,
-    preview_app_id TEXT,
     created_by     TEXT NOT NULL DEFAULT '',
     created_at     TIMESTAMPTZ NOT NULL,
     updated_at     TIMESTAMPTZ NOT NULL,
@@ -18,7 +19,3 @@ CREATE TABLE IF NOT EXISTS app_previews (
     UNIQUE (project_id, app_id, number)
 );
 CREATE INDEX IF NOT EXISTS idx_app_previews_project ON app_previews(project_id);
-
--- Live previews one project may hold; the plan's own number, edited with the rest of the plan.
-ALTER TABLE tier_configs ADD COLUMN IF NOT EXISTS max_app_previews INTEGER NOT NULL DEFAULT 1;
-UPDATE tier_configs SET max_app_previews = 3 WHERE tier IN ('STANDARD', 'ENTERPRISE');

@@ -11,7 +11,7 @@ import (
 const lockSpace = 6601
 
 const columns = `id, app_id, project_id, number, hostname, status, commit_sha, COALESCE(deployed_sha, ''),
-	COALESCE(failure_reason, ''), COALESCE(preview_app_id, ''), created_by, created_at, updated_at`
+	COALESCE(failure_reason, ''), created_by, created_at, updated_at`
 
 // PostgresStore keeps previews in app_previews.
 type PostgresStore struct{ db *sql.DB }
@@ -25,7 +25,7 @@ type scanner interface{ Scan(dest ...any) error }
 func scanPreview(row scanner) (*Preview, error) {
 	preview := &Preview{}
 	err := row.Scan(&preview.ID, &preview.AppID, &preview.ProjectID, &preview.Number, &preview.Hostname, &preview.Status, &preview.CommitSHA,
-		&preview.DeployedSHA, &preview.FailureReason, &preview.PreviewAppID, &preview.CreatedBy, &preview.CreatedAt, &preview.UpdatedAt)
+		&preview.DeployedSHA, &preview.FailureReason, &preview.CreatedBy, &preview.CreatedAt, &preview.UpdatedAt)
 	return preview, err
 }
 
@@ -114,6 +114,15 @@ func (s *PostgresStore) Count(ctx context.Context, projectID string) (int, error
 	var count int
 	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM app_previews WHERE project_id = $1`, projectID).Scan(&count)
 	return count, err
+}
+
+func (s *PostgresStore) Fail(ctx context.Context, projectID, id, reason string) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE app_previews SET status = $3, failure_reason = $4, updated_at = NOW()
+		WHERE project_id = $1 AND id = $2 AND status <> $5`, projectID, id, StatusFailed, reason, StatusRemoving)
+	if err != nil {
+		return fmt.Errorf("record why the preview failed: %w", err)
+	}
+	return touchedOne(result, ErrNotFound)
 }
 
 func (s *PostgresStore) MarkRemoving(ctx context.Context, projectID, id string) error {

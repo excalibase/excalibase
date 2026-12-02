@@ -62,8 +62,21 @@ type Store interface {
 	RecordLifecycleFailure(projectID, id string, failure *LifecycleFailure) error
 }
 
+// ErrPreviewAppPath is a preview app made through the ordinary create, or an ordinary app through the preview one.
+var ErrPreviewAppPath = errors.New("a preview app is made only by the preview path")
+
+// PreviewCreator makes the hidden app that runs a pull request's preview (EXC-660).
+type PreviewCreator interface {
+	// CreatePreview stores app, which names its parent in PreviewOf. It takes no slot of the app cap and is
+	// admitted by the plan budget like any app.
+	CreatePreview(app *App) error
+}
+
 // Compile-time check.
-var _ Store = (*PostgresAppStore)(nil)
+var (
+	_ Store          = (*PostgresAppStore)(nil)
+	_ PreviewCreator = (*PostgresAppStore)(nil)
+)
 
 // AppLimitError names the plan's limit the create ran into and the apps holding its slots.
 type AppLimitError struct {
