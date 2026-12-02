@@ -195,6 +195,8 @@ type MockClient struct {
 	AppAvailableErr error
 	// PrepareSwitchErr is what PrepareAppSwitch answers.
 	PrepareSwitchErr error
+	// OnPrepare runs while PrepareAppSwitch is waiting, without the mock's lock.
+	OnPrepare func()
 
 	// Lifecycle, keyed "namespace/appID".
 	AppPaused      map[string]bool
@@ -996,9 +998,13 @@ func (m *MockClient) WaitForAppRollout(ctx context.Context, namespace, name, dep
 // PrepareAppSwitch records the call and answers PrepareSwitchErr.
 func (m *MockClient) PrepareAppSwitch(_ context.Context, namespace, name string, _ *AppWorkload, _ time.Duration) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	m.Calls = append(m.Calls, "PrepareAppSwitch:"+namespace+"/"+name)
-	return m.PrepareSwitchErr
+	err, hook := m.PrepareSwitchErr, m.OnPrepare
+	m.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return err
 }
 
 // RunPreDeploy answers with PreDeployFunc when set, else with PreDeployResult.

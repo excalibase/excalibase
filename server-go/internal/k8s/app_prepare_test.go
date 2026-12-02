@@ -255,6 +255,21 @@ func TestPrepareAppSwitch_ASpareThatNeverRunsIsSkippedNotFatal(t *testing.T) {
 	}
 }
 
+// The client's rate limiter refuses a call that would pass the deadline before the deadline has: that is not a refused image.
+func TestPrepareAppSwitch_AFailedReadOfTheSpareIsNotAFailedDeploy(t *testing.T) {
+	workload := preparedDiskWorkload(t)
+	client, clientset := prepareClient(workload, "node-7", nil)
+	clientset.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		if action.(k8stesting.ListAction).GetListRestrictions().Labels.Matches(labels.Set{prepareLabel: deployIDOf(workload)}) {
+			return true, nil, errors.New("client rate limiter Wait returned an error: rate: Wait(n=1) would exceed context deadline")
+		}
+		return false, nil, nil
+	})
+	if err := client.PrepareAppSwitch(context.Background(), testNamespace, workload.Deployment.Name, workload, 50*time.Millisecond); err != nil {
+		t.Fatalf("a read that failed costs the saving, not the deploy: %v", err)
+	}
+}
+
 func init() { preparePollInterval = 5 * time.Millisecond }
 
 // podsMountingTheDisk counts, in the pods the client was asked to create, the ones that mount a claim.

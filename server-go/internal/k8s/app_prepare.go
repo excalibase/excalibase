@@ -157,7 +157,9 @@ func (c *Client) awaitSparePull(ctx context.Context, namespace, name, deployID s
 	err := wait.PollUntilContextCancel(waitCtx, preparePollInterval, true, func(pollCtx context.Context) (bool, error) {
 		spares, err := c.clientset.CoreV1().Pods(namespace).List(pollCtx, metav1.ListOptions{LabelSelector: prepareLabel + "=" + deployID})
 		if err != nil {
-			return false, fmt.Errorf("read the spare pod: %w", err)
+			// A failed read, a rate limit near the deadline included, is not a refused image: look again.
+			log.Printf("prepare %s/%s: read the spare pod: %v", namespace, name, err)
+			return false, nil
 		}
 		if len(spares.Items) == 0 {
 			return false, nil // the Job has not made its pod yet
@@ -173,9 +175,6 @@ func (c *Client) awaitSparePull(ctx context.Context, namespace, name, deployID s
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
-	}
-	if err != nil && !errors.Is(waitCtx.Err(), context.DeadlineExceeded) {
-		return err
 	}
 	if err != nil {
 		log.Printf("prepare %s/%s: the image was not on the node within %s; the switch goes on without it", namespace, name, timeout)

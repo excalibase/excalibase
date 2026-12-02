@@ -111,3 +111,32 @@ func TestPreparedSwitch_APreDeployCommandStillPreparesBeforeTheSwitch(t *testing
 		t.Errorf("command, then spare, then apply: %v", kube.Calls)
 	}
 }
+
+// The spare can wait two minutes; while it does, a domain change or a new deploy must be able to take the lease.
+func TestPreparedSwitch_TheLeaseIsFreeWhileTheSpareWaits(t *testing.T) {
+	for name, command := range map[string][]string{"no pre-deploy command": nil, "with a pre-deploy command": {"migrate"}} {
+		t.Run(name, func(t *testing.T) {
+			app := sampleDiskApp()
+			app.PreDeployCommand = command
+			svc, _, kube := newDiskDeployService(t, app, 20)
+			svc.SetFeatureFlags(features.NewStatic(features.AppDiskPreparedSwitch))
+			var held error
+			kube.OnPrepare = func() {
+				release, err := svc.holdApp(context.Background(), app.ProjectID, app.ID, OperationDeploy)
+				if err == nil {
+					release()
+				}
+				held = err
+			}
+			if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1"); err != nil {
+				t.Fatal(err)
+			}
+			if callIndex(kube.Calls, "PrepareAppSwitch:") < 0 {
+				t.Fatalf("the spare never ran: %v", kube.Calls)
+			}
+			if held != nil {
+				t.Errorf("the app's lease was held while the spare waited: %v", held)
+			}
+		})
+	}
+}
