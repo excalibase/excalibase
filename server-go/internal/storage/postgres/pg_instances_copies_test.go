@@ -85,7 +85,7 @@ func TestInstances_FillCopiesIfUnsetOnlyFillsNull(t *testing.T) {
 }
 
 // The row holds what runs: an Enterprise database of the days before per-database
-// copies runs 5, and its row must be writable (the most one can choose is 3).
+// copies runs 5, and its row must be writable (the server limits what one can choose).
 func TestInstances_ARowMayHoldTheFiveCopiesAnEnterprisePlanRuns(t *testing.T) {
 	store := testStore(t)
 	inst := instanceRow("proj-copies5", "org-copies")
@@ -95,8 +95,5 @@ func TestInstances_ARowMayHoldTheFiveCopiesAnEnterprisePlanRuns(t *testing.T) {
 	}
 	if err := store.UpdateCopiesIfStatus(inst.ProjectID, 3, inst.Status); err != nil {
 		t.Fatalf("UpdateCopiesIfStatus: %v", err)
-	}
-	if err := store.UpdateCopiesIfStatus(inst.ProjectID, 6, inst.Status); err == nil {
-		t.Error("6 copies were accepted")
 	}
 }
