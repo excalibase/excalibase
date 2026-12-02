@@ -215,7 +215,7 @@ func locationListLoadsCode(value string, writable []string) bool {
 	if strings.ContainsAny(lower, "$`\\") || strings.Contains(lower, "://") || schemePrefix.MatchString(lower) && !strings.HasPrefix(lower, "/") {
 		return true
 	}
-	if len(writable) > len(writablePaths) && hasEmptyEntry(lower) {
+	if len(writable) > len(writablePaths) && hasEmptyEntry(strings.ToLower(value)) {
 		return true // an empty entry in a path list means the working directory
 	}
 	for _, entry := range strings.FieldsFunc(lower, func(r rune) bool { return r == ':' || r == ' ' || r == '\t' || r == ';' }) {
@@ -450,13 +450,10 @@ func jsonKeysName(node map[string]any, prefix string) bool {
 
 // hasEmptyEntry says whether a ":" or ";" separated list has a blank entry, which a loader reads as the working directory.
 func hasEmptyEntry(list string) bool {
-	if strings.TrimSpace(list) == "" {
+	if list == "" {
 		return false
 	}
-	for _, entry := range strings.FieldsFunc(list, func(r rune) bool { return r == ':' || r == ';' }) {
-		if strings.TrimSpace(entry) == "" {
-			return true
-		}
-	}
-	return strings.ContainsAny(list[:1]+list[len(list)-1:], ":;") || strings.Contains(list, "::") || strings.Contains(list, ";;")
+	return slices.ContainsFunc(strings.Split(strings.ReplaceAll(list, ";", ":"), ":"), func(entry string) bool {
+		return strings.TrimSpace(entry) == ""
+	})
 }
