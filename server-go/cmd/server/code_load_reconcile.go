@@ -24,12 +24,13 @@ func codeLoadReconcileWanted(cfg config.AppConfig) bool { return cfg.AppHostingE
 type codeLoadReconcileDeps struct {
 	sqlStore storage.PlatformStore
 	deploys  *service.AppDeployService
+	alerts   *service.AlertingService
 }
 
 // startCodeLoadReconcile stops running apps whose stored environment loads outside code,
 // once at boot and then every minute while this replica leads.
 func startCodeLoadReconcile(cfg config.AppConfig, sqlStore storage.PlatformStore, deps *handlerDeps) func() {
-	return newCodeLoadReconcileStarter(cfg, codeLoadReconcileDeps{sqlStore: sqlStore, deploys: deps.appDeploySvc})
+	return newCodeLoadReconcileStarter(cfg, codeLoadReconcileDeps{sqlStore: sqlStore, deploys: deps.appDeploySvc, alerts: deps.alerts})
 }
 
 func newCodeLoadReconcileStarter(cfg config.AppConfig, deps codeLoadReconcileDeps) func() {
@@ -44,6 +45,9 @@ func newCodeLoadReconcileStarter(cfg config.AppConfig, deps codeLoadReconcileDep
 		sink = newCodeLoadReviews(tables, tables, behaviour.Rules{MuteDays: cfg.Behaviour.MuteDays, GrowthFactor: cfg.Behaviour.GrowthFactor})
 	}
 	reconciler := service.NewCodeLoadReconciler(apphost.NewPostgresAppStore(deps.sqlStore.DB()), deps.deploys, sink, deps.sqlStore)
+	if deps.alerts != nil {
+		reconciler.WithAlerts(deps.alerts)
+	}
 	log.Printf("code-load reconcile started: running apps that load outside code are stopped, every %s", codeLoadReconcileInterval)
 	return reconciler.Start(context.Background(), service.NewLeadership(leaderLock(deps.sqlStore, codeLoadReconcileLockID)), codeLoadReconcileInterval)
 }

@@ -66,3 +66,17 @@ func TestStopAppLoadingCode_DoesNotClaimAnAppAlreadyStopped(t *testing.T) {
 		t.Fatalf("stopped %v, err %v; an app already stopped was not stopped by us", stopped, err)
 	}
 }
+
+func TestCodeLoadVariables_ReadsTheNewestDeployWhateverItsStatus(t *testing.T) {
+	f := newLifecycleFixture(t, apphost.StatusFailed)
+	f.deploys.deploys = append(f.deploys.deploys, &apphost.Deploy{
+		ID: "failed", AppID: f.app.ID, ProjectID: f.app.ProjectID, Revision: 1, Status: apphost.DeployStatusFailed,
+		Config: apphost.DeployConfig{Image: f.app.Image, Env: []apphost.EnvVar{literal("LD_PRELOAD", "/tmp/x.so")}},
+	})
+
+	got, err := f.svc.CodeLoadVariables(f.app)
+
+	if err != nil || !reflect.DeepEqual(got, []string{"LD_PRELOAD"}) {
+		t.Fatalf("got %v, %v; an app left FAILED by a bad deploy must be found", got, err)
+	}
+}

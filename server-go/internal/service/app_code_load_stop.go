@@ -25,7 +25,22 @@ func (s *AppDeployService) CodeLoadVariables(app *apphost.App) ([]string, error)
 		cfg := last.Config
 		found = append(found, abuse.CodeLoadVariablesOf(appSubjectWithCommand(app, cfg.Image, cfg.Env, cfg.Args, cfg.PreDeployCommand, "", "reconcile"))...)
 	}
-	return uniqueSorted(found), nil
+	newest, err := s.newestDeployVariables(app)
+	return uniqueSorted(append(found, newest...)), err
+}
+
+// newestDeployVariables reads the newest deploy whatever its status: an app left FAILED
+// by a rollout holds pods of that deploy, not of the last one that succeeded.
+func (s *AppDeployService) newestDeployVariables(app *apphost.App) ([]string, error) {
+	latest, err := s.deploys.GetLatest(app.ProjectID, app.ID)
+	if err != nil {
+		return nil, fmt.Errorf("look up the newest deploy: %w", err)
+	}
+	if latest == nil {
+		return nil, nil
+	}
+	cfg := latest.Config
+	return abuse.CodeLoadVariablesOf(appSubjectWithCommand(app, cfg.Image, cfg.Env, cfg.Args, cfg.PreDeployCommand, "", "reconcile")), nil
 }
 
 func uniqueSorted(names []string) []string {

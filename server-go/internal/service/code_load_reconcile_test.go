@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -233,5 +234,77 @@ func TestReconcileDoesNotCountAnAppTheOwnerCleanedMeanwhile(t *testing.T) {
 
 	if stopped != 0 || err != nil || len(sink.seen) != 0 || len(audit.entries) != 0 {
 		t.Fatalf("stopped %d err %v sink %d audit %d; an app clean under the lease is left alone and unrecorded", stopped, err, len(sink.seen), len(audit.entries))
+	}
+}
+
+type breakerAlerts struct{ states []bool }
+
+func (b *breakerAlerts) Track(_, metric string, breached bool, newAlert func() domain.Alert) AlertChange {
+	b.states = append(b.states, breached)
+	if breached {
+		newAlert()
+	}
+	return AlertChange{}
+}
+
+func badApps(n int) []*apphost.App {
+	apps := make([]*apphost.App, 0, n)
+	for i := 0; i < n; i++ {
+		apps = append(apps, reconcileApp(fmt.Sprintf("bad%d", i), apphost.StatusRunning, literal("LD_PRELOAD", "/tmp/x.so")))
+	}
+	return apps
+}
+
+func TestReconcileStopsAtMostFiveAppsPerRunThenAlertsAndOnlyReviews(t *testing.T) {
+	stopper, sink, audit, alerts := &reconcileStopper{}, &reconcileSink{}, &reconcileAudit{}, &breakerAlerts{}
+	r := newReconciler(badApps(8), stopper, sink, audit).WithAlerts(alerts)
+
+	stopped, err := r.Reconcile(context.Background())
+
+	if stopped != MaxCodeLoadStopsPerRun || len(stopper.stopped) != MaxCodeLoadStopsPerRun {
+		t.Fatalf("stopped %d (%v); want %d", stopped, stopper.stopped, MaxCodeLoadStopsPerRun)
+	}
+	if err == nil {
+		t.Fatal("a tripped breaker must be returned so the run is logged as an error")
+	}
+	if len(sink.seen) != 8 {
+		t.Fatalf("every app found gets a review row, even the held back: %d", len(sink.seen))
+	}
+	if len(alerts.states) != 1 || !alerts.states[0] {
+		t.Fatalf("alert states %v; want one raised", alerts.states)
+	}
+}
+
+func TestReconcileResolvesTheBreakerAlertWhenARunIsUnderTheCap(t *testing.T) {
+	alerts := &breakerAlerts{}
+	r := newReconciler(badApps(2), &reconcileStopper{}, &reconcileSink{}, &reconcileAudit{}).WithAlerts(alerts)
+
+	if _, err := r.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(alerts.states) != 1 || alerts.states[0] {
+		t.Fatalf("alert states %v; want one resolve", alerts.states)
+	}
+}
+
+func TestReconcileAuditsAStopThatKeepsFailingOncePerHourPerApp(t *testing.T) {
+	stopper := &reconcileStopper{failFor: map[string]error{"bad0": errors.New("down")}}
+	sink, audit := &reconcileSink{}, &reconcileAudit{}
+	now := time.Date(2026, 12, 2, 8, 0, 0, 0, time.UTC)
+	r := newReconciler(badApps(1), stopper, sink, audit)
+	r.now = func() time.Time { return now }
+
+	for i := 0; i < 5; i++ {
+		_, _ = r.Reconcile(context.Background())
+		now = now.Add(time.Minute)
+	}
+	if len(audit.entries) != 1 || len(sink.seen) != 1 {
+		t.Fatalf("five failing minutes wrote %d audit and %d review rows; want 1 each", len(audit.entries), len(sink.seen))
+	}
+
+	now = now.Add(time.Hour)
+	_, _ = r.Reconcile(context.Background())
+	if len(audit.entries) != 2 {
+		t.Fatalf("an hour later it must write again: %d", len(audit.entries))
 	}
 }
