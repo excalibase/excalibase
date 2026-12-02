@@ -116,20 +116,7 @@ const mysqlDenied = `2026-12-02T10:00:00.000000Z 31 [Warning] [MY-010926] [Serve
 
 func TestRealLoki_FixedQueriesGroupFlowsAndLoginsPerNamespaceAndAddress(t *testing.T) {
 	lokiURL := startLoki(t)
-	push(t, lokiURL, map[string]string{"job": "hubble-flows", "namespace": "a-proj-1"},
-		hubbleFlow("203.0.113.9", "DROPPED", false, "a-proj-1"), hubbleFlow("203.0.113.9", "DROPPED", true, "a-proj-1"),
-		hubbleFlow("203.0.113.9", "FORWARDED", true, "a-proj-1"),
-		hubbleFlowFlags("203.0.113.9", "FORWARDED", `"SYN":true,"ACK":true`, "a-proj-1", "p1-postgres"))
-	push(t, lokiURL, map[string]string{"job": "hubble-flows", "namespace": "other-ns"}, hubbleFlow("203.0.113.9", "DROPPED", false, "other-ns"))
-	push(t, lokiURL, map[string]string{"namespace": "a-proj-1", "cnpg_io_cluster": "p1-postgres"}, cnpgLogin("203.0.113.9:40000"), cnpgLogin("203.0.113.9:40001"), "not json password authentication failed",
-		cnpgRecord("203.0.113.9:40002", "00000", "tenant RAISE LOG: password authentication failed"))
-	push(t, lokiURL, map[string]string{"namespace": "b-proj-2", "container": "mysqld", "app_kubernetes_io_instance": "p2-mysql"}, mysqlDenied, mysqlForged)
-	push(t, lokiURL, map[string]string{"namespace": "kube-system"}, cnpgLogin("192.0.2.1:1"))
-
-	push(t, lokiURL, map[string]string{"job": "hubble-flows", "namespace": "a-proj-1"}, hubbleFlowTo("203.0.113.77", "DROPPED", false, "a-proj-1", "p1b-postgres"),
-		hubbleFlowTo("203.0.113.78", "DROPPED", false, "a-proj-1", "no-such-postgres"))
-	push(t, lokiURL, map[string]string{"job": "hubble-flows", "namespace": "_none"},
-		edgeDrop("198.51.100.9", 30001), edgeDrop("198.51.100.9", 30001), edgeDrop("198.51.100.9", 30002), edgeDrop("198.51.100.9", 30999))
+	pushFixtures(t, lokiURL)
 	directory := mapDirectory{namespaces: map[string][]attackview.Database{"a-proj-1": {{ProjectID: "p1", Name: "alpha"}, {ProjectID: "p1b", Name: "alpha-two"}}, "b-proj-2": {{ProjectID: "p2", Name: "beta", MySQL: true}}}}
 	directory.ports = map[int]attackview.Database{30001: {ProjectID: "p1", Name: "alpha"}, 30002: {ProjectID: "p2", Name: "beta", MySQL: true}}
 	view := &attackview.Service{Reader: service.NewLokiReader(lokiURL, &http.Client{}), Directory: directory, ClusterOf: func(d attackview.Database) string {
@@ -166,11 +153,26 @@ func TestRealLoki_FixedQueriesGroupFlowsAndLoginsPerNamespaceAndAddress(t *testi
 	if beta.Address != "198.51.100.4" || beta.FailedLogins != 2 {
 		t.Errorf("beta source = %+v", beta)
 	}
-	for _, source := range byID["p2"].Sources {
-		if source.Address == "203.0.113.66" {
-			t.Errorf("a forged user name was credited as a source: %+v", byID["p2"].Sources)
-		}
-	}
+	requireNoSource(t, byID["p2"], "203.0.113.66", "a forged user name was credited as a source")
+}
+
+// pushFixtures stores every line the test reads: flows in a project namespace and
+// at the public edge, and database logs of two engines.
+func pushFixtures(t *testing.T, lokiURL string) {
+	t.Helper()
+	push(t, lokiURL, map[string]string{"job": "hubble-flows", "namespace": "a-proj-1"},
+		hubbleFlow("203.0.113.9", "DROPPED", false, "a-proj-1"), hubbleFlow("203.0.113.9", "DROPPED", true, "a-proj-1"),
+		hubbleFlow("203.0.113.9", "FORWARDED", true, "a-proj-1"),
+		hubbleFlowFlags("203.0.113.9", "FORWARDED", `"SYN":true,"ACK":true`, "a-proj-1", "p1-postgres"))
+	push(t, lokiURL, map[string]string{"job": "hubble-flows", "namespace": "other-ns"}, hubbleFlow("203.0.113.9", "DROPPED", false, "other-ns"))
+	push(t, lokiURL, map[string]string{"namespace": "a-proj-1", "cnpg_io_cluster": "p1-postgres"}, cnpgLogin("203.0.113.9:40000"), cnpgLogin("203.0.113.9:40001"), "not json password authentication failed",
+		cnpgRecord("203.0.113.9:40002", "00000", "tenant RAISE LOG: password authentication failed"))
+	push(t, lokiURL, map[string]string{"namespace": "b-proj-2", "container": "mysqld", "app_kubernetes_io_instance": "p2-mysql"}, mysqlDenied, mysqlForged)
+	push(t, lokiURL, map[string]string{"namespace": "kube-system"}, cnpgLogin("192.0.2.1:1"))
+	push(t, lokiURL, map[string]string{"job": "hubble-flows", "namespace": "a-proj-1"}, hubbleFlowTo("203.0.113.77", "DROPPED", false, "a-proj-1", "p1b-postgres"),
+		hubbleFlowTo("203.0.113.78", "DROPPED", false, "a-proj-1", "no-such-postgres"))
+	push(t, lokiURL, map[string]string{"job": "hubble-flows", "namespace": "_none"},
+		edgeDrop("198.51.100.9", 30001), edgeDrop("198.51.100.9", 30001), edgeDrop("198.51.100.9", 30002), edgeDrop("198.51.100.9", 30999))
 }
 
 type mapDirectory struct {
@@ -196,6 +198,13 @@ func (m mapDirectory) DatabasesByPort(_ context.Context, ports []int, _ time.Tim
 		}
 	}
 	return out, nil
+}
+
+func requireNoSource(t *testing.T, view attackview.DatabaseView, address, why string) {
+	t.Helper()
+	if sourceOf(view, address).Address != "" {
+		t.Errorf("%s: %+v", why, view.Sources)
+	}
 }
 
 func sourceOf(view attackview.DatabaseView, address string) attackview.Source {
