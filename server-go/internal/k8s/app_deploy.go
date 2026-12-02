@@ -35,6 +35,14 @@ func (c *Client) ApplyAppWorkload(ctx context.Context, namespace string, workloa
 	if err := c.applyAppFences(ctx, namespace, workload); err != nil {
 		return err
 	}
+	if err := c.applyDeploymentWithSecrets(ctx, namespace, workload); err != nil {
+		return err
+	}
+	return c.applyAppRoute(ctx, namespace, workload)
+}
+
+// applyDeploymentWithSecrets writes the workload's Secrets, disk and Deployment, and hands each Secret to the Deployment.
+func (c *Client) applyDeploymentWithSecrets(ctx context.Context, namespace string, workload *AppWorkload) error {
 	// The Secrets go before the Deployment: a pod started before they exist fails to start.
 	secrets := []struct {
 		name    string
@@ -65,7 +73,7 @@ func (c *Client) ApplyAppWorkload(ctx context.Context, namespace string, workloa
 			return err
 		}
 	}
-	return c.applyAppRoute(ctx, namespace, workload)
+	return nil
 }
 
 // applyAppFences writes the app's two policies. Nothing is written until the Deployment is known to
@@ -220,6 +228,13 @@ func (c *Client) applyAppService(ctx context.Context, namespace string, desired 
 	updated.Annotations = withEdgeLimit(updated.Annotations, desired.Annotations)
 	updated.Spec.Type = desired.Spec.Type
 	updated.Spec.Selector = desired.Spec.Selector
+	if live := desired.Annotations[liveSlotAnnotation]; live != "" {
+		updated.Annotations[liveSlotAnnotation] = live
+	}
+	// A switched app keeps selecting the slot that serves, whatever route apply or restore comes through.
+	if live := updated.Annotations[liveSlotAnnotation]; live != "" {
+		updated.Spec.Selector = withSlotLabel(desired.Spec.Selector, AppSlot(live))
+	}
 	updated.Spec.Ports = desired.Spec.Ports
 	if _, err := services.Update(ctx, updated, metav1.UpdateOptions{}); err != nil {
 		return fmt.Errorf("update app service: %w", err)

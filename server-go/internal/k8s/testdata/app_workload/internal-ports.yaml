@@ -37,6 +37,7 @@ spec:
         excalibase.io/app: app-01H
         excalibase.io/component: app
         excalibase.io/project: proj-abc
+        excalibase.io/slot: blue
         excalibase.io/tier: free
     spec:
       automountServiceAccountToken: false

@@ -472,7 +472,7 @@ func buildAppDeployment(
 			Selector:        &metav1.LabelSelector{MatchLabels: appSelectorLabels(app)},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
-					Labels:      appLabels(app),
+					Labels:      withSlotLabel(appLabels(app), SlotBlue),
 					Annotations: map[string]string{appConfigHashAnnotation: hash},
 				},
 				Spec: corev1.PodSpec{

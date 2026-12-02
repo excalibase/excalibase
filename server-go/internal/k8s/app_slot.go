@@ -2,10 +2,17 @@ package k8s
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
+	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/excalibase/provisioning-poc/internal/apphost"
 )
 
 // AppSlot is one of the two Deployments an app can run (EXC-918): blue is the
@@ -78,4 +85,231 @@ func (c *Client) slotDeploymentNames(ctx context.Context, namespace, appName, ap
 		}
 	}
 	return names, nil
+}
+
+const (
+	// slotLabel is on every app pod; a switched app's Service selects by it.
+	slotLabel = "excalibase.io/slot"
+	// standbyUntilAnnotation, on the slot that no longer serves, is when its copies may stop (RFC 3339).
+	standbyUntilAnnotation = "excalibase.io/standby-until"
+)
+
+// withSlotLabel copies labels and sets the slot.
+func withSlotLabel(labels map[string]string, slot AppSlot) map[string]string {
+	out := make(map[string]string, len(labels)+1)
+	maps.Copy(out, labels)
+	out[slotLabel] = string(slot)
+	return out
+}
+
+func otherSlot(slot AppSlot) AppSlot {
+	if slot == SlotGreen {
+		return SlotBlue
+	}
+	return SlotGreen
+}
+
+// IntoSlot is the workload as the given slot runs it: its own Deployment, env and pull Secrets (so a
+// standby always restarts with its own version's values) and pods labelled by slot. Green's selector
+// carries the slot too; blue's cannot, a Deployment's selector being immutable. The workload it is
+// called on is not changed. An app with a disk has one writer and cannot run in two slots.
+func (w *AppWorkload) IntoSlot(slot AppSlot) (*AppWorkload, error) {
+	if w.Disk != nil {
+		return nil, fmt.Errorf("%w: an app with a disk cannot run in two slots", ErrRenderApp)
+	}
+	out := *w
+	out.Deployment = w.Deployment.DeepCopy()
+	appName := out.Deployment.Labels["app.kubernetes.io/name"]
+	out.Deployment.Spec.Template.Labels = withSlotLabel(out.Deployment.Spec.Template.Labels, slot)
+	if slot == SlotBlue {
+		return &out, nil
+	}
+	name := AppSlotDeploymentName(appName, slot)
+	out.Deployment.Name = name
+	out.Deployment.Spec.Selector = &metav1.LabelSelector{MatchLabels: withSlotLabel(out.Deployment.Spec.Selector.MatchLabels, slot)}
+	pod := &out.Deployment.Spec.Template.Spec
+	if w.EnvSecret != nil {
+		out.EnvSecret = w.EnvSecret.DeepCopy()
+		out.EnvSecret.Name = name + appEnvSecretSuffix
+		for i := range pod.Containers {
+			renameSecretRefs(pod.Containers[i].Env, w.EnvSecret.Name, out.EnvSecret.Name)
+		}
+	}
+	if w.PullSecret != nil {
+		out.PullSecret = w.PullSecret.DeepCopy()
+		out.PullSecret.Name = name + appPullSecretSuffix
+		for i := range pod.ImagePullSecrets {
+			if pod.ImagePullSecrets[i].Name == w.PullSecret.Name {
+				pod.ImagePullSecrets[i].Name = out.PullSecret.Name
+			}
+		}
+	}
+	return &out, nil
+}
+
+func renameSecretRefs(env []corev1.EnvVar, from, to string) {
+	for i := range env {
+		if ref := env[i].ValueFrom; ref != nil && ref.SecretKeyRef != nil && ref.SecretKeyRef.Name == from {
+			ref.SecretKeyRef.Name = to
+		}
+	}
+}
+
+// AdoptBlueSlot brings an app made before slots into the two-slot model: its pods get the slot label
+// (a rolling update that never drops below the asked-for count) and its Service records blue as live
+// and selects it. An app already adopted is left alone.
+func (c *Client) AdoptBlueSlot(ctx context.Context, namespace string, app *apphost.App, timeout time.Duration) error {
+	name := AppObjectName(app.Name)
+	labelled := false
+	err := c.updateAppDeployment(ctx, namespace, name, func(dep *appsv1.Deployment) error {
+		if dep.Spec.Template.Labels[slotLabel] == string(SlotBlue) {
+			return errAlreadySlotted
+		}
+		dep.Spec.Template.Labels = withSlotLabel(dep.Spec.Template.Labels, SlotBlue)
+		labelled = true
+		return nil
+	})
+	if err != nil && !errors.Is(err, errAlreadySlotted) {
+		return err
+	}
+	if labelled {
+		if err := c.waitForApp(ctx, namespace, name, "", timeout); err != nil {
+			return err
+		}
+	}
+	return c.recordLiveSlot(ctx, namespace, app.Name, SlotBlue, false)
+}
+
+var errAlreadySlotted = errors.New("already slotted")
+
+// recordLiveSlot writes the live slot onto the Service with the selector that matches it. Unless force,
+// a Service that already records a slot is left as it is.
+func (c *Client) recordLiveSlot(ctx context.Context, namespace, appName string, slot AppSlot, force bool) error {
+	services := c.clientset.CoreV1().Services(namespace)
+	service, err := services.Get(ctx, AppServiceName(appName), metav1.GetOptions{})
+	if err != nil {
+		return fmt.Errorf("read the app's service: %w", err)
+	}
+	if !force && service.Annotations[liveSlotAnnotation] != "" {
+		return nil
+	}
+	if service.Annotations == nil {
+		service.Annotations = map[string]string{}
+	}
+	service.Annotations[liveSlotAnnotation] = string(slot)
+	service.Spec.Selector = withSlotLabel(service.Spec.Selector, slot)
+	if _, err := services.Update(ctx, service, metav1.UpdateOptions{}); err != nil {
+		return fmt.Errorf("record the app's live slot: %w", err)
+	}
+	return nil
+}
+
+// ApplyAppSlot runs the workload in its slot beside the one serving. It writes the slot's Deployment
+// and Secrets and nothing shared: the Service, the policies and the route move only at the flip.
+func (c *Client) ApplyAppSlot(ctx context.Context, namespace string, workload *AppWorkload) error {
+	if workload == nil || workload.Deployment == nil || workload.Disk != nil {
+		return fmt.Errorf("apply app slot: nothing rendered for a slot")
+	}
+	return c.applyDeploymentWithSecrets(ctx, namespace, workload)
+}
+
+// FlipAppSlot sends the app's traffic to the slot: the policies and the Service ports of the version
+// now serving, the selector and the live-slot record in one Service update, then the route. The slot
+// that stopped serving is marked to stay warm until standbyUntil.
+func (c *Client) FlipAppSlot(ctx context.Context, namespace string, workload *AppWorkload, to AppSlot, standbyUntil time.Time) error {
+	appName := workload.Deployment.Labels["app.kubernetes.io/name"]
+	if err := c.applyAppPolicy(ctx, namespace, workload.EgressPolicy, "egress"); err != nil {
+		return err
+	}
+	if err := c.applyAppPolicy(ctx, namespace, workload.IngressPolicy, "ingress"); err != nil {
+		return err
+	}
+	service := workload.Service.DeepCopy()
+	if service.Annotations == nil {
+		service.Annotations = map[string]string{}
+	}
+	service.Annotations[liveSlotAnnotation] = string(to)
+	if err := c.applyAppService(ctx, namespace, service); err != nil {
+		return err
+	}
+	if err := c.applyAppRoute(ctx, namespace, workload); err != nil {
+		return err
+	}
+	err := c.updateAppDeployment(ctx, namespace, AppSlotDeploymentName(appName, otherSlot(to)), func(dep *appsv1.Deployment) error {
+		if dep.Annotations == nil {
+			dep.Annotations = map[string]string{}
+		}
+		dep.Annotations[standbyUntilAnnotation] = standbyUntil.UTC().Format(time.RFC3339)
+		return nil
+	})
+	if errors.Is(err, ErrAppNotDeployed) {
+		return nil
+	}
+	return err
+}
+
+// RetireExpiredStandbys stops the copies of every standby slot in the namespace whose time has passed
+// and returns how many it stopped. It keeps the slot's spec, so it is a stop, not a delete. A slot that
+// serves is never touched, whatever its annotation says.
+func (c *Client) RetireExpiredStandbys(ctx context.Context, namespace string, now time.Time) (int, error) {
+	list, err := c.clientset.AppsV1().Deployments(namespace).List(ctx, metav1.ListOptions{LabelSelector: "excalibase.io/component=" + appComponentLabel})
+	if err != nil {
+		return 0, fmt.Errorf("list app deployments: %w", err)
+	}
+	retired := 0
+	for i := range list.Items {
+		dep := &list.Items[i]
+		raw, standby := dep.Annotations[standbyUntilAnnotation]
+		if !standby {
+			continue
+		}
+		until, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return retired, fmt.Errorf("deployment %s: unreadable standby time %q", dep.Name, raw)
+		}
+		if now.Before(until) {
+			continue
+		}
+		live, err := c.liveDeploymentName(ctx, namespace, dep.Labels["app.kubernetes.io/name"])
+		if err != nil {
+			return retired, err
+		}
+		if dep.Name == live {
+			continue
+		}
+		if err := c.updateAppDeployment(ctx, namespace, dep.Name, stopStandby); err != nil {
+			return retired, err
+		}
+		retired++
+	}
+	return retired, nil
+}
+
+func stopStandby(dep *appsv1.Deployment) error {
+	zero := int32(0)
+	dep.Spec.Replicas = &zero
+	delete(dep.Annotations, standbyUntilAnnotation)
+	return nil
+}
+
+// DiscardAppSlot removes a slot that never served, or no longer does, with its Secrets. The slot that
+// serves cannot be discarded.
+func (c *Client) DiscardAppSlot(ctx context.Context, namespace, appName string, slot AppSlot) error {
+	live, err := c.liveSlot(ctx, namespace, appName)
+	if err != nil {
+		return err
+	}
+	if slot == live {
+		return fmt.Errorf("the %s slot serves the app and cannot be discarded", slot)
+	}
+	name := AppSlotDeploymentName(appName, slot)
+	if err := c.clientset.AppsV1().Deployments(namespace).Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("delete app deployment: %w", err)
+	}
+	for _, secret := range []string{name + appEnvSecretSuffix, name + appPullSecretSuffix} {
+		if err := c.clientset.CoreV1().Secrets(namespace).Delete(ctx, secret, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
+			return fmt.Errorf("delete app secret %s: %w", secret, err)
+		}
+	}
+	return nil
 }
