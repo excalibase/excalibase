@@ -33,6 +33,9 @@ const (
 	liveSlotAnnotation = "excalibase.io/live-slot"
 )
 
+// validSlot is true for the two slots; anything else must never reach a name or a delete.
+func validSlot(slot AppSlot) bool { return slot == SlotBlue || slot == SlotGreen }
+
 // AppSlotDeploymentName is the name of the Deployment that holds slot for the app.
 func AppSlotDeploymentName(appName string, slot AppSlot) string {
 	if slot == SlotGreen {
@@ -54,7 +57,12 @@ func (c *Client) liveSlot(ctx context.Context, namespace, appName, appID string)
 	if service.Labels[AppLabelApp] != appID {
 		return "", fmt.Errorf("service %s/%s belongs to something other than this app", namespace, service.Name)
 	}
-	switch slot := AppSlot(service.Annotations[liveSlotAnnotation]); slot {
+	return parseLiveSlot(service.Annotations[liveSlotAnnotation])
+}
+
+// parseLiveSlot reads a recorded live slot: nothing recorded is blue, a value that is no slot fails.
+func parseLiveSlot(recorded string) (AppSlot, error) {
+	switch slot := AppSlot(recorded); slot {
 	case "", SlotBlue:
 		return SlotBlue, nil
 	case SlotGreen:
@@ -62,6 +70,11 @@ func (c *Client) liveSlot(ctx context.Context, namespace, appName, appID string)
 	default:
 		return "", fmt.Errorf("the app's service names an unknown live slot %q", slot)
 	}
+}
+
+// ownsApp is true for an object this platform made for the app.
+func ownsApp(labels map[string]string, appID string) bool {
+	return labels["app.kubernetes.io/managed-by"] == appManagedByValue && appID != "" && labels[AppLabelApp] == appID
 }
 
 // liveDeploymentName is the name of the Deployment that serves the app now.
@@ -162,6 +175,9 @@ func renameSecretRefs(env []corev1.EnvVar, from, to string) {
 func (c *Client) AdoptBlueSlot(ctx context.Context, namespace string, app *apphost.App, timeout time.Duration) error {
 	name := AppObjectName(app.Name)
 	err := c.updateAppDeployment(ctx, namespace, name, func(dep *appsv1.Deployment) error {
+		if !ownsApp(dep.Labels, app.ID) {
+			return fmt.Errorf("deployment %s/%s belongs to something other than this app; refusing to adopt it", namespace, name)
+		}
 		if dep.Spec.Template.Labels[slotLabel] == string(SlotBlue) {
 			return errAlreadySlotted
 		}
@@ -175,30 +191,44 @@ func (c *Client) AdoptBlueSlot(ctx context.Context, namespace string, app *appho
 	if err := c.waitForApp(ctx, namespace, name, "", timeout); err != nil {
 		return err
 	}
-	return c.recordLiveSlot(ctx, namespace, app.Name, SlotBlue, false)
+	return c.recordLiveSlot(ctx, namespace, app, SlotBlue)
 }
 
 var errAlreadySlotted = errors.New("already slotted")
 
-// recordLiveSlot writes the live slot onto the Service with the selector that matches it. Unless force,
-// a Service that already records a slot is left as it is.
-func (c *Client) recordLiveSlot(ctx context.Context, namespace, appName string, slot AppSlot, force bool) error {
+// recordLiveSlot writes the live slot onto the app's Service when it records none yet. A Service that
+// already records a slot is left as it is; one that is not this app's is refused.
+func (c *Client) recordLiveSlot(ctx context.Context, namespace string, app *apphost.App, slot AppSlot) error {
 	services := c.clientset.CoreV1().Services(namespace)
-	service, err := services.Get(ctx, AppServiceName(appName), metav1.GetOptions{})
+	service, err := services.Get(ctx, AppServiceName(app.Name), metav1.GetOptions{})
 	if err != nil {
 		return fmt.Errorf("read the app's service: %w", err)
 	}
-	if !force && service.Annotations[liveSlotAnnotation] != "" {
+	if !ownsApp(service.Labels, app.ID) {
+		return fmt.Errorf("service %s/%s belongs to something other than this app; refusing to record its live slot", namespace, service.Name)
+	}
+	if service.Annotations[liveSlotAnnotation] != "" {
 		return nil
+	}
+	if err := setLiveSlot(service, slot); err != nil {
+		return err
+	}
+	if _, err := services.Update(ctx, service, metav1.UpdateOptions{}); err != nil {
+		return fmt.Errorf("record the app's live slot: %w", err)
+	}
+	return nil
+}
+
+// setLiveSlot is the one writer of the live-slot record and the selector that matches it.
+func setLiveSlot(service *corev1.Service, slot AppSlot) error {
+	if !validSlot(slot) {
+		return fmt.Errorf("%q is not a slot", slot)
 	}
 	if service.Annotations == nil {
 		service.Annotations = map[string]string{}
 	}
 	service.Annotations[liveSlotAnnotation] = string(slot)
 	service.Spec.Selector = withSlotLabel(service.Spec.Selector, slot)
-	if _, err := services.Update(ctx, service, metav1.UpdateOptions{}); err != nil {
-		return fmt.Errorf("record the app's live slot: %w", err)
-	}
 	return nil
 }
 
@@ -231,7 +261,7 @@ func (c *Client) FlipAppSlot(ctx context.Context, namespace string, workload *Ap
 		return fmt.Errorf("flip app slot: the workload is not the one the %s slot runs", to)
 	}
 	target := AppSlotDeploymentName(appName, to)
-	standbyBefore, err := c.clearStandbyOfReadySlot(ctx, namespace, target)
+	standbyBefore, err := c.clearStandbyOfReadySlot(ctx, namespace, target, workload.Deployment)
 	if err != nil {
 		return err
 	}
@@ -240,6 +270,9 @@ func (c *Client) FlipAppSlot(ctx context.Context, namespace string, workload *Ap
 		return err
 	}
 	err = c.updateAppDeployment(ctx, namespace, AppSlotDeploymentName(appName, otherSlot(to)), func(dep *appsv1.Deployment) error {
+		if !ownsApp(dep.Labels, workload.Deployment.Labels[AppLabelApp]) {
+			return fmt.Errorf("%w: %s belongs to something other than this app", ErrAppRollout, dep.Name)
+		}
 		if dep.Annotations == nil {
 			dep.Annotations = map[string]string{}
 		}
@@ -254,9 +287,15 @@ func (c *Client) FlipAppSlot(ctx context.Context, namespace string, workload *Ap
 
 // clearStandbyOfReadySlot refuses a slot whose copies are not all ready and removes its standby time,
 // returning what it was.
-func (c *Client) clearStandbyOfReadySlot(ctx context.Context, namespace, name string) (string, error) {
+func (c *Client) clearStandbyOfReadySlot(ctx context.Context, namespace, name string, want *appsv1.Deployment) (string, error) {
 	before := ""
 	err := c.updateAppDeployment(ctx, namespace, name, func(dep *appsv1.Deployment) error {
+		if !ownsApp(dep.Labels, want.Labels[AppLabelApp]) {
+			return fmt.Errorf("%w: %s belongs to something other than this app", ErrAppRollout, name)
+		}
+		if dep.Annotations[appDeployAnnotation] != want.Annotations[appDeployAnnotation] {
+			return fmt.Errorf("%w: %s runs another version than the one to send traffic to", ErrAppRollout, name)
+		}
 		if dep.Spec.Replicas == nil || *dep.Spec.Replicas == 0 || !converged(dep) {
 			return fmt.Errorf("%w: %s has no ready copies to send traffic to", ErrAppRollout, name)
 		}
@@ -308,32 +347,45 @@ func (c *Client) RetireExpiredStandbys(ctx context.Context, namespace string, no
 		return 0, fmt.Errorf("list the standby slots: %w", err)
 	}
 	retired := 0
+	var failures []error
 	for i := range list.Items {
-		dep := &list.Items[i]
-		raw, standby := dep.Annotations[standbyUntilAnnotation]
-		if !standby {
-			continue
-		}
-		until, err := time.Parse(time.RFC3339, raw)
+		stopped, err := c.retireIfExpired(ctx, namespace, &list.Items[i], now)
 		if err != nil {
-			return retired, fmt.Errorf("deployment %s: unreadable standby time %q", dep.Name, raw)
-		}
-		if now.Before(until) {
+			failures = append(failures, err)
 			continue
 		}
-		live, err := c.liveDeploymentName(ctx, namespace, dep.Labels[AppLabelName], dep.Labels[AppLabelApp])
-		if err != nil {
-			return retired, err
+		if stopped {
+			retired++
 		}
-		if dep.Name == live {
-			continue
-		}
-		if err := c.updateAppDeployment(ctx, namespace, dep.Name, stopExpiredStandby(now)); err != nil {
-			return retired, err
-		}
-		retired++
 	}
-	return retired, nil
+	return retired, errors.Join(failures...)
+}
+
+// retireIfExpired stops one slot whose standby time has passed, unless it serves. A failure is the
+// slot's own: the sweep goes on to the others.
+func (c *Client) retireIfExpired(ctx context.Context, namespace string, dep *appsv1.Deployment, now time.Time) (bool, error) {
+	raw, standby := dep.Annotations[standbyUntilAnnotation]
+	if !standby {
+		return false, nil
+	}
+	until, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		return false, fmt.Errorf("deployment %s: unreadable standby time %q", dep.Name, raw)
+	}
+	if now.Before(until) {
+		return false, nil
+	}
+	live, err := c.liveDeploymentName(ctx, namespace, dep.Labels[AppLabelName], dep.Labels[AppLabelApp])
+	if err != nil {
+		return false, fmt.Errorf("deployment %s: %w", dep.Name, err)
+	}
+	if dep.Name == live {
+		return false, nil
+	}
+	if err := c.updateAppDeployment(ctx, namespace, dep.Name, stopExpiredStandby(now)); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // stopExpiredStandby stops the copies only if, on the copy it is handed, the standby time is still there
@@ -361,6 +413,9 @@ func stopExpiredStandby(now time.Time) func(*appsv1.Deployment) error {
 // DiscardAppSlot removes a slot that never served, or no longer does, with its Secrets. The slot that
 // serves cannot be discarded.
 func (c *Client) DiscardAppSlot(ctx context.Context, namespace, appName, appID string, slot AppSlot) error {
+	if !validSlot(slot) {
+		return fmt.Errorf("discard app slot: %q is not a slot", slot)
+	}
 	live, err := c.liveSlot(ctx, namespace, appName, appID)
 	if err != nil {
 		return err
@@ -369,13 +424,33 @@ func (c *Client) DiscardAppSlot(ctx context.Context, namespace, appName, appID s
 		return fmt.Errorf("the %s slot serves the app and cannot be discarded", slot)
 	}
 	name := AppSlotDeploymentName(appName, slot)
-	if err := c.clientset.AppsV1().Deployments(namespace).Delete(ctx, name, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
-		return fmt.Errorf("delete app deployment: %w", err)
+	if err := c.deleteOwnedDeployment(ctx, namespace, name, appID); err != nil {
+		return err
 	}
 	for _, secret := range []string{name + appEnvSecretSuffix, name + appPullSecretSuffix} {
 		if err := c.clientset.CoreV1().Secrets(namespace).Delete(ctx, secret, metav1.DeleteOptions{}); err != nil && !apierrors.IsNotFound(err) {
 			return fmt.Errorf("delete app secret %s: %w", secret, err)
 		}
+	}
+	return nil
+}
+
+// deleteOwnedDeployment deletes the Deployment only if it is still the one read and it is the app's.
+func (c *Client) deleteOwnedDeployment(ctx context.Context, namespace, name, appID string) error {
+	deployments := c.clientset.AppsV1().Deployments(namespace)
+	dep, err := deployments.Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read app deployment: %w", err)
+	}
+	if !ownsApp(dep.Labels, appID) {
+		return fmt.Errorf("deployment %s/%s belongs to something other than this app; refusing to delete it", namespace, name)
+	}
+	options := metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &dep.UID, ResourceVersion: &dep.ResourceVersion}}
+	if err := deployments.Delete(ctx, name, options); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("delete app deployment: %w", err)
 	}
 	return nil
 }

@@ -114,7 +114,7 @@ func TestFlipAppSlot_RefusesATargetWithNoReadyCopies(t *testing.T) {
 	c, clientset := newLifecycleFakeClient() // no controller: nothing ever becomes ready
 	app := fullApp()
 	deployedApp(t, c, app)
-	if err := c.recordLiveSlot(context.Background(), testNamespace, app.Name, SlotBlue, true); err != nil {
+	if err := c.recordLiveSlot(context.Background(), testNamespace, app, SlotBlue); err != nil {
 		t.Fatal(err)
 	}
 	green, _ := mustRender(t, app, newResolver()).IntoSlot(SlotGreen)

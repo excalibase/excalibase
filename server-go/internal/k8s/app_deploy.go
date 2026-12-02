@@ -103,7 +103,7 @@ func (c *Client) applyAppRoute(ctx context.Context, namespace string, workload *
 		return c.applyAppHostRoute(ctx, namespace, workload)
 	}
 	// The route and certificate carry the primary name whichever slot the workload runs in.
-	routeName := AppObjectName(workload.Deployment.Labels["app.kubernetes.io/name"])
+	routeName := AppObjectName(workload.Deployment.Labels[AppLabelName])
 	if err := c.removeAppIngress(ctx, namespace, routeName); err != nil {
 		return err
 	}
@@ -237,18 +237,32 @@ func (c *Client) applyAppService(ctx context.Context, namespace string, desired 
 	updated.Annotations = withEdgeLimit(updated.Annotations, desired.Annotations)
 	updated.Spec.Type = desired.Spec.Type
 	updated.Spec.Selector = desired.Spec.Selector
-	if live := desired.Annotations[liveSlotAnnotation]; live != "" {
-		updated.Annotations[liveSlotAnnotation] = live
-	}
-	// A switched app keeps selecting the slot that serves, whatever route apply or restore comes through.
-	if live := updated.Annotations[liveSlotAnnotation]; live != "" {
-		updated.Spec.Selector = withSlotLabel(desired.Spec.Selector, AppSlot(live))
+	if err := keepLiveSlot(updated, desired); err != nil {
+		return err
 	}
 	updated.Spec.Ports = desired.Spec.Ports
 	if _, err := services.Update(ctx, updated, metav1.UpdateOptions{}); err != nil {
 		return fmt.Errorf("update app service: %w", err)
 	}
 	return nil
+}
+
+// keepLiveSlot makes a switched app keep selecting the slot that serves, whatever route apply or
+// restore comes through; the slot a render names wins, and a value that is no slot fails.
+func keepLiveSlot(updated, desired *corev1.Service) error {
+	live := desired.Annotations[liveSlotAnnotation]
+	if live == "" {
+		live = updated.Annotations[liveSlotAnnotation]
+	}
+	if live == "" {
+		return nil
+	}
+	slot, err := parseLiveSlot(live)
+	if err != nil {
+		return err
+	}
+	updated.Spec.Selector = desired.Spec.Selector
+	return setLiveSlot(updated, slot)
 }
 
 // withEdgeLimit sets or clears the edge limit annotation to what the render wants.
