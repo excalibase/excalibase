@@ -33,6 +33,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/engineproxy"
+	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 )
 
@@ -76,7 +77,7 @@ func newBuildRig(t *testing.T, configure func(*Options)) *buildRig {
 	t.Cleanup(rig.cleanup)
 	options := Options{
 		NetworkPrefix: prefix + "-net-", VolumePrefix: prefix + "-vol-", EgressImage: egressImage,
-		PrepareImage: config.DefaultSiteBuildPrepareImage, EgressAllow: []string{rig.gitAddr}, DiskCheckEvery: 2 * time.Second,
+		PrepareImage: imagepull.Mirrored(config.DefaultSiteBuildPrepareImage), EgressAllow: []string{rig.gitAddr}, DiskCheckEvery: 2 * time.Second,
 	}
 	if configure != nil {
 		configure(&options)
@@ -277,7 +278,7 @@ fs.writeFileSync("dist/index.html", "<h1>" + process.env.GREETING + "</h1>");
 func (r *buildRig) spec(id string) sitebuilds.RunSpec {
 	return sitebuilds.RunSpec{
 		BuildID: "it-" + id + fmt.Sprint(time.Now().UnixNano()%100000), SiteID: "site-it", ProjectID: "proj-it",
-		Image: sitebuilds.NodeImage("", "22"), CloneURL: "http://" + r.gitAddr + "/site.git", Commit: r.commit,
+		Image: imagepull.Mirrored(sitebuilds.NodeImage("", "22")), CloneURL: "http://" + r.gitAddr + "/site.git", Commit: r.commit,
 		CloneToken: "unused-by-the-fixture", OutputDir: "dist", CPUMillis: 1000, Memory: "1Gi", Disk: "2Gi",
 		Timeout: 5 * time.Minute, Env: map[string]string{"GREETING": "hello from a single host"},
 	}
