@@ -137,6 +137,8 @@ env:
   # every column that differs (EXC-764); it never changes an answer. Off until "true".
   FEATURE_PROJECTSTORESHADOW: "false"
   FEATURE_PROJECTCONTAINERS: "false"
+  # New app disks are ReadWriteOncePod (EXC-917): the scheduler never runs two pods on one disk. Needs Kubernetes 1.29+; existing disks keep ReadWriteOnce. Off until "true".
+  FEATURE_APP_DISK_RWOP: "false"
 
 platformDB:
   enabled: true
