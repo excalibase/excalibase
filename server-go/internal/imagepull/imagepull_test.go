@@ -120,6 +120,7 @@ func TestEnsureLocal_PullsThroughTheDaemonTheEnvironmentNames(t *testing.T) {
 	// CI sets a mirror prefix; this test is about the names as given.
 	t.Setenv(hubPrefixEnv, "")
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("TESTCONTAINERS_RYUK_DISABLED", "false")
 	var pulled []string
 	mux := http.NewServeMux()
 	mux.HandleFunc("/_ping", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
@@ -274,6 +275,7 @@ func TestMirrored_PointsDockerHubImagesAtThePrefix(t *testing.T) {
 func TestEnsureLocal_PullsFromTheMirrorAndKeepsTheOriginalName(t *testing.T) {
 	ryukOnce = sync.Once{}
 	t.Setenv("HOME", t.TempDir())
+	t.Setenv("TESTCONTAINERS_RYUK_DISABLED", "false")
 	t.Setenv("TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX", "ghcr.io/excalibase/mirror/")
 	var pulled, tagged []string
 	mux := http.NewServeMux()
