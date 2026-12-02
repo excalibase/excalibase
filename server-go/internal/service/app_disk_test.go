@@ -8,9 +8,12 @@ import (
 	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
+
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -307,5 +310,45 @@ func TestAppDiskLimits_ReadTheOrganisationsPlan(t *testing.T) {
 		if _, err := limits.MaxDiskBytes(context.Background(), "p1"); !errors.Is(err, ErrOrgTierUnresolved) {
 			t.Errorf("%s: err = %v, want ErrOrgTierUnresolved", name, err)
 		}
+	}
+}
+
+func TestDeployApp_AnewDiskIsReadWriteOncePodWhenTheFlagIsOn(t *testing.T) {
+	app := sampleDiskApp()
+	svc, deploys, kube := newDiskDeployService(t, app, 20)
+	svc.SetFeatureFlags(features.NewStatic(features.AppDiskRWOP))
+	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
+	if err != nil || deploys.getByID(deploy.ID).Status != apphost.DeployStatusSucceeded {
+		t.Fatalf("deploy: %v", err)
+	}
+	modes := kube.AppWorkloads[rolloutKey(app, testDeployNamespace)].Disk.Spec.AccessModes
+	if len(modes) != 1 || modes[0] != corev1.ReadWriteOncePod {
+		t.Errorf("modes %v", modes)
+	}
+	if got := kube.AppDiskModes[testDeployNamespace+"/"+app.ID]; got != corev1.ReadWriteOncePod {
+		t.Errorf("the disk was created %v: the claim is made by CreateAppDisk, not by the render", got)
+	}
+}
+
+func TestDeployApp_AnewDiskIsReadWriteOnceWhenTheFlagIsOff(t *testing.T) {
+	app := sampleDiskApp()
+	svc, deploys, kube := newDiskDeployService(t, app, 20)
+	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
+	if err != nil || deploys.getByID(deploy.ID).Status != apphost.DeployStatusSucceeded {
+		t.Fatalf("deploy: %v", err)
+	}
+	if modes := kube.AppWorkloads[rolloutKey(app, testDeployNamespace)].Disk.Spec.AccessModes; modes[0] != corev1.ReadWriteOnce {
+		t.Errorf("modes %v", modes)
+	}
+}
+
+func TestDiskJobsFollowTheRWOPFlag(t *testing.T) {
+	svc, _, _ := newDiskDeployService(t, sampleDiskApp(), 20)
+	if svc.diskJobsFor(context.Background()).ReadWriteOncePod {
+		t.Error("flag off")
+	}
+	svc.SetFeatureFlags(features.NewStatic(features.AppDiskRWOP))
+	if !svc.diskJobsFor(context.Background()).ReadWriteOncePod {
+		t.Error("flag on: the copy that lowers a disk makes its new claim the safer kind")
 	}
 }

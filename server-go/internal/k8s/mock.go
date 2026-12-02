@@ -213,6 +213,8 @@ type MockClient struct {
 	// AppDiskCopies records "namespace/appID->size@generation" per CopyAppDisk that succeeded.
 	AppDiskCopies  []string
 	AppDiskCopyErr error
+	// AppDiskModes is the access mode CreateAppDisk was asked for, by "namespace/appID", and CopyAppDisk, by its AppDiskCopies entry.
+	AppDiskModes map[string]corev1.PersistentVolumeAccessMode
 	// AppDiskCreateErr fails CreateAppDisk.
 	AppDiskCreateErr error
 	AppDiskPruned    []string
@@ -1167,6 +1169,7 @@ func (m *MockClient) CopyAppDisk(ctx context.Context, namespace string, app *app
 	defer m.mu.Unlock()
 	record := fmt.Sprintf("%s/%s->%s@%d", namespace, app.ID, to.Size, to.Generation)
 	m.Calls = append(m.Calls, "CopyAppDisk:"+record)
+	m.recordDiskMode(record, opts)
 	if m.AppDiskCopyErr != nil {
 		return m.AppDiskCopyErr
 	}
@@ -1470,7 +1473,15 @@ func (m *MockClient) CreateAppDisk(ctx context.Context, namespace string, app *a
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.Calls = append(m.Calls, "CreateAppDisk:"+namespace+"/"+app.ID)
+	m.recordDiskMode(namespace+"/"+app.ID, opts)
 	return m.AppDiskCreateErr
+}
+
+func (m *MockClient) recordDiskMode(key string, opts DiskJobOptions) {
+	if m.AppDiskModes == nil {
+		m.AppDiskModes = map[string]corev1.PersistentVolumeAccessMode{}
+	}
+	m.AppDiskModes[key] = DiskAccessMode(opts.ReadWriteOncePod)
 }
 
 func (m *MockClient) EnsureNamespaceQuota(ctx context.Context, namespace string, quota NamespaceQuota) error {

@@ -33,6 +33,14 @@ Putting the previous deploy back runs at the size the app has now (after a resiz
 
 A disk admits one writer, so the old copy stops before the new one starts. For an app with a disk that was serving, `spec.report.switch.gapMillis` is how long no copy was serving during the deploy (sampled every 200 ms from just before the apply, so a single host's stop of the old copy inside the apply is counted; it starts at the first sample that finds no copy ready, so an image pull while the old copy serves is not in it, and it is under-counted by at most one sample). "Ready" is when traffic can reach the app: a ready pod on Kubernetes, the container the edge routes to on a single host. MCP's deploy status shows it as `switch`. Studio shows it under the deploy. Apps without a disk, first deploys, deploys that failed or were rolled back, and deploys resumed after a platform restart have no switch report.
 
+## One writer on the disk
+
+A claim that is `ReadWriteOnce` is mounted by one node, not one pod. If a pod is evicted, or deleted on its node, the replacement can be scheduled while the old pod is still terminating, and both mount the volume. With `FEATURE_APP_DISK_RWOP=true`, every disk claim made from then on is `ReadWriteOncePod`: the scheduler keeps the replacement pending until the old pod is gone. Use it only on a cluster that supports it (Kubernetes 1.29 or later, a CSI driver). The scheduler alone enforces it: a CSI driver that only offers single-node-writer (openebs lvm-localpv is one) still provisions the volume, and a pod created with `nodeName` set skips the scheduler and the check. A storage class that refuses the mode leaves the disk's first Job pending until the disk timeout, and the deploy then fails with the disk error; check the class before turning the flag on.
+
+This protects new disks only. Every disk made before the flag was on keeps `ReadWriteOnce` and the replacement-pod race above; the guarantee does not reach them until they are moved.
+
+Existing claims keep `ReadWriteOnce`: the access mode of a claim cannot change. A disk moves to a new claim whenever the platform copies it (lowering a disk already does, and the copy makes the new claim `ReadWriteOncePod` when the flag is on). Moving every existing disk is a separate, planned change: stop the app, copy the disk to a new generation of the same size, switch, delete the old claim. It is not done silently by this flag.
+
 ## Limits to know
 
 - The pre-deploy command is a short surge outside the plan budget, like the extra copy of a rolling update. It is bounded by its time limit and its pod size is the app's own.

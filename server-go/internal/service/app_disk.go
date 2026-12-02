@@ -10,6 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -90,6 +91,19 @@ func (s *AppDeployService) SetDiskLimits(limits apphost.DiskLimits) { s.diskLimi
 // SetDiskJobs sets how the usage probe and the lowering copy run.
 func (s *AppDeployService) SetDiskJobs(opts k8s.DiskJobOptions) { s.diskJobs = opts }
 
+// diskJobsFor are the disk job options with the claim mode the flag asks for.
+func (s *AppDeployService) diskJobsFor(ctx context.Context) k8s.DiskJobOptions {
+	jobs := s.diskJobs
+	jobs.ReadWriteOncePod = s.diskReadWriteOncePod(ctx)
+	return jobs
+}
+
+// diskReadWriteOncePod is the one place the flag is read: a new disk claim, from a deploy, a copy or a
+// render, is ReadWriteOncePod exactly when it is on.
+func (s *AppDeployService) diskReadWriteOncePod(ctx context.Context) bool {
+	return features.Enabled(ctx, s.flags, features.AppDiskRWOP)
+}
+
 func (s *AppDeployService) planDiskBytes(ctx context.Context, projectID string) (int64, error) {
 	if s.diskLimits == nil {
 		return 0, errNoDiskLimits
@@ -168,7 +182,7 @@ func (s *AppDeployService) moveDisk(ctx context.Context, namespace string, app *
 	if err := s.runtime.DeleteOtherAppDisks(ctx, namespace, app.ID, app.Disk.Generation, s.diskJobs.Timeout); err != nil {
 		return nil, fmt.Errorf("remove an unfinished copy of the app's disk: %w", err)
 	}
-	if err := s.runtime.CopyAppDisk(ctx, namespace, app, target, s.render.DiskStorageClass, s.diskJobs); err != nil {
+	if err := s.runtime.CopyAppDisk(ctx, namespace, app, target, s.render.DiskStorageClass, s.diskJobsFor(ctx)); err != nil {
 		return nil, fmt.Errorf("copy the app's disk onto a %s volume: %w", target.Size, err)
 	}
 	if err := s.runtime.RepointAppDisk(ctx, namespace, app.ID, k8s.AppDiskClaimName(app.ID, target.Generation)); err != nil {
