@@ -157,10 +157,11 @@ func TestRequireNodeCount_SingleHostIsOneNode(t *testing.T) {
 	}
 }
 
-// A plan with several copies runs them on separate nodes (the database operator requires anti-affinity on the
-// hostname), so the node-count rule holds with the plan budget on exactly as with it off. Only a plan with
-// one copy has nothing to spread.
-func TestPlanBudgetOnKeepsTheNodeCountRuleForAPlanWithSeveralCopies(t *testing.T) {
+// A database with several copies runs them on separate nodes (the database operator requires anti-affinity on
+// the hostname), so the node-count rule for a given count holds with the plan budget on exactly as with it off.
+// Only the plan-level check goes: with the plan budget on a plan has no copy count, each database has its own
+// and is checked against the nodes when it is created or resized (EXC-901).
+func TestPlanBudgetOnKeepsTheNodeCountRuleForADatabaseWithSeveralCopies(t *testing.T) {
 	ctx := context.Background()
 	standard, _ := config.GetTierConfig(domain.Standard)
 	for _, flags := range []features.Flags{features.NewStatic(), features.NewStatic(features.PlanBudget)} {
@@ -168,12 +169,23 @@ func TestPlanBudgetOnKeepsTheNodeCountRuleForAPlanWithSeveralCopies(t *testing.T
 		svc.SetFeatures(flags)
 		mock.Capacity = roomyNodes(2)
 		assertTooFewNodes(t, svc.RequireNodeCount(ctx, domain.Standard, 3), 3, 2)
-		assertTooFewNodes(t, svc.RequireNodesForTier(ctx, domain.Standard), 3, 2)
 		assertTooFewNodes(t, svc.RequireNodeSpread(ctx, domain.Standard, standard), 3, 2)
 		mock.Capacity = roomyNodes(3)
 		if err := svc.RequireNodeCount(ctx, domain.Standard, 3); err != nil {
 			t.Errorf("3 copies on 3 nodes: %v", err)
 		}
+	}
+}
+
+// The original EXC-901 bug: an admin could not put an org on Pro on a platform with one node.
+func TestPlanChangeNeedsNoNodesWithThePlanBudgetOnAndStillDoesWithItOff(t *testing.T) {
+	ctx := context.Background()
+	svc, _, mock := setupProvisioningTest(t)
+	mock.Capacity = roomyNodes(1)
+	assertTooFewNodes(t, svc.RequireNodesForTier(ctx, domain.Standard), 3, 1)
+	svc.SetFeatures(features.NewStatic(features.PlanBudget))
+	if err := svc.RequireNodesForTier(ctx, domain.Standard); err != nil {
+		t.Errorf("plan change on one node with the plan budget on: %v", err)
 	}
 }
 

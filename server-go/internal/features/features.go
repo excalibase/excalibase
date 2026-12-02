@@ -287,6 +287,21 @@ func Require(flags Flags, feature Feature) func(http.Handler) http.Handler {
 	}
 }
 
+// RequireAny answers a route as unmounted unless at least one of the features is on.
+func RequireAny(flags Flags, anyOf ...Feature) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			for _, feature := range anyOf {
+				if Enabled(r.Context(), flags, feature) {
+					next.ServeHTTP(w, r)
+					return
+				}
+			}
+			http.NotFound(w, r)
+		})
+	}
+}
+
 // WhenOn applies middleware only while the feature is on, decided per request.
 func WhenOn(flags Flags, feature Feature, middleware func(http.Handler) http.Handler) func(http.Handler) http.Handler {
 	return WhenAnyOn(flags, []Feature{feature}, middleware)

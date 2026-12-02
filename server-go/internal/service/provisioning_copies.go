@@ -24,9 +24,11 @@ var (
 	ErrCopiesSingleHost = errors.New("a single host runs one copy of each database; more copies need a Kubernetes cluster with a node per copy")
 )
 
-// perDatabaseCopies reports whether a database's copies are its own choice.
+// perDatabaseCopies reports whether a database's copies are its own choice:
+// with high availability on, or with the plan budget, which charges each copy
+// in full and so cannot take the plan's copy count for granted (EXC-901).
 func (s *ProvisioningService) perDatabaseCopies(ctx context.Context) bool {
-	return features.Enabled(ctx, s.flags, features.DBHA)
+	return features.Enabled(ctx, s.flags, features.DBHA) || features.Enabled(ctx, s.flags, features.PlanBudget)
 }
 
 // sizeByCopies fixes how many copies a new database runs, from the request when

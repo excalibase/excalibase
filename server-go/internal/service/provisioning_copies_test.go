@@ -168,3 +168,33 @@ func TestEnsureOrgCanTakeProject_FeatureOnChecksNoPlanNodes(t *testing.T) {
 		t.Errorf("a Standard org on one node must be able to take a project: %v", err)
 	}
 }
+
+// The plan budget charges size x copies, so while it is on a database's copies
+// are its own choice too, with one as the default (EXC-901).
+func TestProvisionCopies_PlanBudgetMakesCopiesTheDatabasesOwn(t *testing.T) {
+	svc, _, mock := setupProvisioningTest(t)
+	svc.flags = features.NewStatic(features.PlanBudget)
+	setOrgTier(svc, "org1", domain.Standard)
+	mock.Capacity = roomyNodes(1)
+
+	if _, err := svc.Provision(context.Background(), copiesRequest("org1", domain.PostgreSQL, nil)); err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	if got := clusterInstances(t, mock); got != 1 {
+		t.Errorf("cluster instances = %d, want 1: a Standard database no longer starts at the plan's 3 copies", got)
+	}
+}
+
+func TestProvisionCopies_PlanBudgetAcceptsAChosenCount(t *testing.T) {
+	svc, _, mock := setupProvisioningTest(t)
+	svc.flags = features.NewStatic(features.PlanBudget)
+	setOrgTier(svc, "org1", domain.Standard)
+	mock.Capacity = roomyNodes(3)
+
+	if _, err := svc.Provision(context.Background(), copiesRequest("org1", domain.PostgreSQL, copiesOf(3))); err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	if got := clusterInstances(t, mock); got != 3 {
+		t.Errorf("cluster instances = %d, want the 3 asked for", got)
+	}
+}
