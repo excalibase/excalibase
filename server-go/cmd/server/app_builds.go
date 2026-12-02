@@ -119,8 +119,11 @@ func newAppPreviews(cfg config.AppConfig, args appBuildArgs) (*apppreviews.Servi
 	if previews.apps == nil || previews.limits == nil || args.deploys == nil {
 		return nil, errors.New("previews of apps need the app store, the plan's limits and the deploy service")
 	}
-	return apppreviews.NewService(apppreviews.NewPostgresStore(args.platformDB), previews.apps, args.deploys, previews.limits,
-		apppreviews.Options{Route: previews.route, MaxInstall: cfg.AppBuild.MaxPreviews, Gate: previews.gate}), nil
+	service := apppreviews.NewService(apppreviews.NewPostgresStore(args.platformDB), previews.apps, args.deploys, previews.limits,
+		apppreviews.Options{Route: previews.route, MaxInstall: cfg.AppBuild.MaxPreviews, Gate: previews.gate})
+	// An app's previews refer to it, so deleting the app removes them first.
+	args.deploys.SetPreviewRemover(service)
+	return service, nil
 }
 
 // appBuildOptions share the site builds' slots, priority class and helper images; only the namespace and builders are the apps' own.

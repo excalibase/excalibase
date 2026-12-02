@@ -355,6 +355,9 @@ func TestNewAppPreviews_NeedsEveryPieceAndTakesTheInstallCap(t *testing.T) {
 	if _, err := newAppPreviews(cfg, whole); err != nil {
 		t.Fatalf("a whole set: %v", err)
 	}
+	if !deploys.PreviewRemoverWired() {
+		t.Error("deleting an app would leave its previews running: they must go first")
+	}
 	for name, mutate := range map[string]func(*appBuildArgs){
 		"no app store": func(a *appBuildArgs) { a.previews.apps = nil },
 		"no limits":    func(a *appBuildArgs) { a.previews.limits = nil },
