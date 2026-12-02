@@ -12,6 +12,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
 const liveSecretValue = "sk_live_k3s_env_5b7"
@@ -32,7 +33,7 @@ func (staticResolver) ResolveSecret(string, apphost.SecretRef) (string, error) {
 func TestK3sAppEnvSecret(t *testing.T) {
 	g := startGVisorK3s(t, gvisorPlatformSystrap)
 	namespace := g.createNamespace(t, "org1-proj2")
-	app := liveApp("envapp", "nginxinc/nginx-unprivileged:1.27", 8080)
+	app := liveApp("envapp", testimages.NginxUnprivileged127, 8080)
 	secret := apphost.AppSecretRef(app.ProjectID, app.ID, "API_KEY")
 	app.Env = []apphost.EnvVar{{Name: "API_KEY", Kind: apphost.KindSecret, Secret: &secret}}
 

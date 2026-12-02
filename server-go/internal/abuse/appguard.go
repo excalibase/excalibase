@@ -60,7 +60,9 @@ type AppSubject struct {
 	Args, PreDeploy []string
 	// OpaqueEnv are the variables whose value comes from a secret or a reference and cannot be read here.
 	OpaqueEnv []string
-	Actor     string
+	// DiskMounts are where the app's disk is mounted: anything written there is outside the image.
+	DiskMounts []string
+	Actor      string
 	// Surface names where the request came in: create, update, secret, deploy or template.
 	Surface string
 }
@@ -169,11 +171,12 @@ func (g *AppGuard) recordCodeLoad(ctx context.Context, subject AppSubject, varia
 
 // CodeLoadVariablesOf lists what in the subject loads code from outside the image: variable names, "args" or "preDeployCommand".
 func CodeLoadVariablesOf(subject AppSubject) []string {
-	found := CodeLoadVariables(subject.EnvValues)
-	if CommandLoadsCode(subject.Args) {
+	writable := writableSet(subject.DiskMounts)
+	found := codeLoadVariables(subject.EnvValues, writable)
+	if commandLoadsCode(subject.Args, subject.EnvValues, subject.OpaqueEnv, writable) {
 		found = append(found, "args")
 	}
-	if CommandLoadsCode(subject.PreDeploy) {
+	if commandLoadsCode(subject.PreDeploy, subject.EnvValues, subject.OpaqueEnv, writable) {
 		found = append(found, "preDeployCommand")
 	}
 	for _, name := range OpaqueCodeVariables(subject.OpaqueEnv) {

@@ -125,6 +125,7 @@ func buildMatrixPlatform(t *testing.T, cfg config.AppConfig, adjust func(*handle
 	deps.orgHandler = handler.NewOrgHandler(platform, nil)
 	deps.creditsHandler = matrixCreditsHandler(platform)
 	deps.planBudgetHandler = matrixPlanBudgetHandler(platform)
+	withPlatformContainers(deps, platform)
 	adjust(deps, platform)
 	return buildRouter(cfg, platform, instances, deps), who, admins, platform
 }
@@ -134,6 +135,7 @@ func buildMatrixPlatform(t *testing.T, cfg config.AppConfig, adjust func(*handle
 // gate lets a request through, fail inside the handler — which is still
 // distinguishable from a gate refusal.
 func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
+	containers := fakestore.NewProjects()
 	t.Helper()
 	dir := t.TempDir()
 	mock := k8s.NewMockClient()
@@ -143,6 +145,7 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 	console.SetNotices(notices)
 	return &handlerDeps{
 		provHandler:           handler.NewProvisioningHandler(provSvc, nil),
+		permissionHandler:     handler.NewPermissionHandler(emptyPermissionStore{}, instances, nil),
 		adminConsoleHandler:   console,
 		noticeHandler:         notices,
 		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(matrixAttention{})),
@@ -203,10 +206,21 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 			sitebuilds.Options{Mode: sitebuilds.ModeSingleHost}))},
 		// The matrix only asserts authz outcomes; a nil recorder makes the
 		// activity middleware a transparent pass-through.
-		activity: custommw.ProjectActivity(nil),
-		mcpAudit: &discardAudit{},
-		features: features.NewStatic(features.All()...),
+		activity:          custommw.ProjectActivity(nil),
+		mcpAudit:          &discardAudit{},
+		features:          features.NewStatic(features.All()...),
+		containerFinder:   containers,
+		containerProjects: handler.NewContainerProjectHandler(containers, fakestore.NewOrgs(), unlimitedProjects),
 	}
+}
+
+func unlimitedProjects(context.Context, string) (int, error) { return 0, nil }
+
+// withPlatformContainers has the container API read the same org memberships the gate does.
+func withPlatformContainers(deps *handlerDeps, platform *fakePlatform) {
+	containers := fakestore.NewProjects()
+	deps.containerFinder = containers
+	deps.containerProjects = handler.NewContainerProjectHandler(containers, platform.Orgs, unlimitedProjects)
 }
 
 func matrixRequest(router http.Handler, method, path, token string) int {
@@ -597,4 +611,33 @@ func TestForeignPlatformAdminGetsNothingFromOrgRoutes(t *testing.T) {
 	if seen < 8 {
 		t.Fatalf("walked only %d org routes; the router lost mounts", seen)
 	}
+}
+
+// emptyPermissionStore holds no permissions and accepts every write, so the
+// permission routes answer past the gates instead of dereferencing a nil store.
+type emptyPermissionStore struct{}
+
+func (emptyPermissionStore) Document(_ context.Context, projectID string) (*domain.PermissionDocument, error) {
+	return &domain.PermissionDocument{ProjectID: projectID, Tables: []domain.TablePermissions{},
+		Functions: []domain.TrackedFunction{}, FunctionPermissions: []domain.FunctionPermission{}}, nil
+}
+
+func (emptyPermissionStore) PutPermission(context.Context, domain.TablePermission) (bool, error) {
+	return true, nil
+}
+
+func (emptyPermissionStore) DeletePermission(context.Context, string, string, string, string) error {
+	return nil
+}
+
+func (emptyPermissionStore) TrackFunction(context.Context, domain.TrackedFunction) error { return nil }
+
+func (emptyPermissionStore) UntrackFunction(context.Context, string, string) error { return nil }
+
+func (emptyPermissionStore) PutFunctionPermission(context.Context, string, string, string) error {
+	return nil
+}
+
+func (emptyPermissionStore) DeleteFunctionPermission(context.Context, string, string, string) error {
+	return nil
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"net/http"
 	"path/filepath"
 	"runtime"
@@ -38,20 +39,22 @@ func startBundledLoki(t *testing.T) string {
 	if err := imagepull.EnsureLocal(ctx, lokiImage); err != nil {
 		t.Fatal(err)
 	}
-	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        lokiImage,
-			ExposedPorts: []string{"3100/tcp"},
-			Cmd:          []string{"-config.file=/etc/loki/loki.yaml", "-config.expand-env=true"},
-			Env:          map[string]string{"LOG_RETENTION": "168h", "LOG_RETENTION_FREE": "24h"},
-			// A tmpfs at /loki, as compose's volume: on the container's own disk Loki
-			// refuses pushes once the host disk is 90% full (EXC-678).
-			Tmpfs:      map[string]string{"/loki": "rw,uid=10001,gid=10001"},
-			Files:      []testcontainers.ContainerFile{{HostFilePath: config, ContainerFilePath: "/etc/loki/loki.yaml", FileMode: 0o644}},
-			WaitingFor: wait.ForHTTP("/ready").WithPort("3100/tcp").WithStartupTimeout(120 * time.Second),
-		},
-		Started: true,
-	})
+	container, err := containerstart.Start(ctx, func() (testcontainers.Container, error) {
+		return testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+			ContainerRequest: testcontainers.ContainerRequest{
+				Image:        lokiImage,
+				ExposedPorts: []string{"3100/tcp"},
+				Cmd:          []string{"-config.file=/etc/loki/loki.yaml", "-config.expand-env=true"},
+				Env:          map[string]string{"LOG_RETENTION": "168h", "LOG_RETENTION_FREE": "24h"},
+				// A tmpfs at /loki, as compose's volume: on the container's own disk Loki
+				// refuses pushes once the host disk is 90% full (EXC-678).
+				Tmpfs:      map[string]string{"/loki": "rw,uid=10001,gid=10001"},
+				Files:      []testcontainers.ContainerFile{{HostFilePath: config, ContainerFilePath: "/etc/loki/loki.yaml", FileMode: 0o644}},
+				WaitingFor: wait.ForHTTP("/ready").WithPort("3100/tcp").WithStartupTimeout(120 * time.Second),
+			},
+			Started: true,
+		})
+	}, terminateIfStarted)
 	if err != nil {
 		t.Fatalf("start loki: %v", err)
 	}
@@ -141,4 +144,11 @@ func searchUntilFound(svc *service.ProvisioningService, project, term string) st
 		time.Sleep(time.Second)
 	}
 	return ""
+}
+
+// terminateIfStarted removes what a failed start left behind.
+func terminateIfStarted(ctx context.Context, container testcontainers.Container) {
+	if container != nil {
+		_ = container.Terminate(ctx)
+	}
 }

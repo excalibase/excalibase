@@ -32,10 +32,7 @@ func (c *Client) ApplyAppWorkload(ctx context.Context, namespace string, workloa
 	if !workload.complete() {
 		return fmt.Errorf("apply app workload: nothing rendered")
 	}
-	if err := c.applyAppPolicy(ctx, namespace, workload.EgressPolicy, "egress"); err != nil {
-		return err
-	}
-	if err := c.applyAppPolicy(ctx, namespace, workload.IngressPolicy, "ingress"); err != nil {
+	if err := c.applyAppFences(ctx, namespace, workload); err != nil {
 		return err
 	}
 	// The Secrets go before the Deployment: a pod started before they exist fails to start.
@@ -69,6 +66,19 @@ func (c *Client) ApplyAppWorkload(ctx context.Context, namespace string, workloa
 		}
 	}
 	return c.applyAppRoute(ctx, namespace, workload)
+}
+
+// applyAppFences writes the app's two policies. Nothing is written until the Deployment is known to
+// be this app's: the policies and Secrets carry the same name and would otherwise be overwritten
+// before the Deployment refused.
+func (c *Client) applyAppFences(ctx context.Context, namespace string, workload *AppWorkload) error {
+	if err := c.requireDeploymentOwner(ctx, namespace, workload.Deployment); err != nil {
+		return err
+	}
+	if err := c.applyAppPolicy(ctx, namespace, workload.EgressPolicy, "egress"); err != nil {
+		return err
+	}
+	return c.applyAppPolicy(ctx, namespace, workload.IngressPolicy, "ingress")
 }
 
 // applyAppRoute routes a public app; an internal service loses the route and certificate it had while public.
@@ -106,17 +116,13 @@ func (c *Client) applyAppDeployment(ctx context.Context, namespace string, desir
 	deployments := c.clientset.AppsV1().Deployments(namespace)
 	existing, err := deployments.Get(ctx, desired.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		created, err := deployments.Create(ctx, desired, metav1.CreateOptions{})
-		if apierrors.IsAlreadyExists(err) {
-			return deployments.Get(ctx, desired.Name, metav1.GetOptions{})
-		}
-		if err != nil {
-			return nil, fmt.Errorf("create app deployment: %w", err)
-		}
-		return created, nil
+		return c.createAppDeployment(ctx, namespace, desired)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read app deployment: %w", err)
+	}
+	if err := requireSameOwner(existing, desired); err != nil {
+		return nil, err
 	}
 	updated := existing.DeepCopy()
 	updated.Labels = desired.Labels
@@ -148,6 +154,9 @@ func (c *Client) applyAppSecret(ctx context.Context, namespace string, desired *
 	}
 	if err != nil {
 		return fmt.Errorf("read app secret %s: %w", desired.Name, err)
+	}
+	if !sameAppOwner(existing.Labels, desired.Labels) {
+		return fmt.Errorf("secret %s/%s belongs to something other than this app; refusing to take it over", namespace, desired.Name)
 	}
 	updated := existing.DeepCopy()
 	updated.Labels = desired.Labels
@@ -262,6 +271,10 @@ func (c *Client) applyAppIngress(ctx context.Context, namespace string, desired 
 
 // A cluster without Cilium has no such kind, so the apply fails instead of leaving the app unfenced.
 func (c *Client) applyAppPolicy(ctx context.Context, namespace string, desired *unstructured.Unstructured, direction string) error {
+	existing, err := c.dynamicClient.Resource(CiliumNetworkPolicyGVR).Namespace(namespace).Get(ctx, desired.GetName(), metav1.GetOptions{})
+	if err == nil && !sameAppOwner(existing.GetLabels(), desired.GetLabels()) {
+		return fmt.Errorf("app %s policy %s/%s belongs to something other than this app; refusing to take it over", direction, namespace, desired.GetName())
+	}
 	return c.applyCiliumPolicy(ctx, namespace, desired, "app "+direction+" policy")
 }
 
@@ -488,4 +501,41 @@ func waitingReason(status corev1.ContainerStatus) (string, bool) {
 		return waiting.Reason, true
 	}
 	return "", false
+}
+
+// createAppDeployment creates the Deployment; one that appeared meanwhile is used only if it is this app's.
+func (c *Client) createAppDeployment(ctx context.Context, namespace string, desired *appsv1.Deployment) (*appsv1.Deployment, error) {
+	deployments := c.clientset.AppsV1().Deployments(namespace)
+	created, err := deployments.Create(ctx, desired, metav1.CreateOptions{})
+	if apierrors.IsAlreadyExists(err) {
+		raced, err := deployments.Get(ctx, desired.Name, metav1.GetOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("read app deployment: %w", err)
+		}
+		return raced, requireSameOwner(raced, desired)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("create app deployment: %w", err)
+	}
+	return created, nil
+}
+
+// requireSameOwner refuses a Deployment that holds the name but belongs to another app.
+func requireSameOwner(existing, desired *appsv1.Deployment) error {
+	if !sameAppOwner(existing.Labels, desired.Labels) {
+		return fmt.Errorf("deployment %s/%s belongs to something other than this app; refusing to take it over", desired.Namespace, desired.Name)
+	}
+	return nil
+}
+
+// requireDeploymentOwner refuses a Deployment that exists under the name but belongs to another app.
+func (c *Client) requireDeploymentOwner(ctx context.Context, namespace string, desired *appsv1.Deployment) error {
+	existing, err := c.clientset.AppsV1().Deployments(namespace).Get(ctx, desired.Name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read app deployment: %w", err)
+	}
+	return requireSameOwner(existing, desired)
 }

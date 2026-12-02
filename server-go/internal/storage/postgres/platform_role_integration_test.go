@@ -17,6 +17,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
 // The single-host stack runs its platform database as a role that owns the database but is no
@@ -28,7 +29,7 @@ const (
 	bootstrapRole    = "excalibase"
 	platformRole     = "platform"
 	// platformImage is the stack's own postgres, as deploy/single-host/compose.yaml pins it.
-	platformImage = "postgres:17-alpine"
+	platformImage = testimages.Postgres17Alpine
 )
 
 type platformServer struct {

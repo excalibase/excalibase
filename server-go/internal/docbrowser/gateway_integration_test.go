@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"os"
 	"strings"
 	"testing"
@@ -30,7 +31,7 @@ import (
 
 const (
 	protocolTestsEnv  = "EXCALIBASE_DOCUMENTDB_PROTOCOL_TESTS"
-	documentDBImage   = "ghcr.io/documentdb/documentdb/documentdb-local:latest"
+	documentDBImage   = testimages.DocumentDBLocal
 	localPostgresPort = "9712"
 	gatewayPort       = "10260/tcp"
 	appPassword       = "App-Role-Pass-9876"

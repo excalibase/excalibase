@@ -227,5 +227,6 @@ func Table() []Row {
 	rows = append(rows, siteBuildRows...)
 	rows = append(rows, appBuildRows...)
 	rows = append(rows, runtimeRows...)
+	rows = append(rows, containerRows...)
 	return rows
 }

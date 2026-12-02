@@ -9,6 +9,7 @@ import (
 	"errors"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -24,10 +25,10 @@ import (
 func setupSchedulerPG(t *testing.T) (*sql.DB, func()) {
 	t.Helper()
 	ctx := context.Background()
-	if err := imagepull.EnsureLocal(ctx, "postgres:16-alpine"); err != nil {
+	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		t.Fatal(err)
 	}
-	c, err := postgres.Run(ctx, "postgres:16-alpine",
+	c, err := postgres.Run(ctx, testimages.Postgres16Alpine,
 		postgres.WithDatabase("sched_test"),
 		postgres.WithUsername("postgres"),
 		postgres.WithPassword("postgres"),

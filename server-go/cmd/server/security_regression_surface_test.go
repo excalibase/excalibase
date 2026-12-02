@@ -1,11 +1,11 @@
 package main
 
 import (
-	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"net/http"
 	"strings"
 	"testing"
 
+	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 )
 
@@ -32,6 +32,21 @@ func TestPublicFunctionRoutesDoNotRevealWhichFunctionsExist(t *testing.T) {
 					t.Errorf("%s %s as %s: %d %.60q, but %s: %d %.60q", method, pair[0], caller.Name, presentCode, presentBody, pair[1], absentCode, absentBody)
 				}
 			}
+		}
+	}
+}
+
+// TestTheProjectsOwnEndUserStillSeesAMissingFunctionAs404: the gate hides a
+// function from strangers only; a token of this project is told it is not there.
+func TestTheProjectsOwnEndUserStillSeesAMissingFunctionAs404(t *testing.T) {
+	h := newRegressionHarness(t)
+	token := endUserToken(t, policySigningKey(t), matrixProjectA, nil)
+	for _, path := range []string{
+		"/functions/v1/" + matrixProjectA + "/ghost",
+		"/functions/v1/" + matrixProjectA + "/http/ghost",
+	} {
+		if code, body := h.send(http.MethodPost, path, token, nil); code != http.StatusNotFound {
+			t.Errorf("POST %s with this project's token: got %d %.80q, want 404", path, code, body)
 		}
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"io"
 	"os"
 	"os/exec"
@@ -51,10 +52,10 @@ func TestDockerBackupAdapter_R2_E2E(t *testing.T) {
 
 	// --- Postgres container -------------------------------------------------
 	pgPwd := testutil.FixturePassword("pg-bk-r2")
-	if err := imagepull.EnsureLocal(ctx, "postgres:16-alpine"); err != nil {
+	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		t.Fatal(err)
 	}
-	pgC, err := tcpg.Run(ctx, "postgres:16-alpine",
+	pgC, err := tcpg.Run(ctx, testimages.Postgres16Alpine,
 		tcpg.WithDatabase("app"),
 		tcpg.WithUsername("postgres"),
 		tcpg.WithPassword(pgPwd),

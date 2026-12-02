@@ -7,16 +7,19 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
 // EXC-821 reopened: Postgres 14 has no schema publications, so the platform
 // probe and repair must not read pg_publication_namespace. A project on 14
 // failed every reconcile with "relation pg_publication_namespace does not exist".
 // Every major the catalog ships runs the same probe.
+var probeMajorImages = map[string]string{"14": testimages.Postgres14, "15": testimages.Postgres15, "16": testimages.Postgres16, "17": testimages.Postgres17}
+
 func TestPlatformProbe_RunsOnEveryShippedMajor(t *testing.T) {
 	for _, major := range []string{"14", "15", "16", "17"} {
-		t.Run("postgres:"+major, func(t *testing.T) {
-			c := newPlatformSchemaCaseOn(t, startRolePostgresImage(t, "postgres:"+major))
+		t.Run("postgres "+major, func(t *testing.T) {
+			c := newPlatformSchemaCaseOn(t, startRolePostgresImage(t, probeMajorImages[major]))
 			c.register(t)
 			c.seedAuthUsers(t)
 
@@ -45,8 +48,8 @@ func TestPlatformProbe_SeesACustomerPublicationOfAPlatformTable(t *testing.T) {
 		{"15", "FOR TABLES IN SCHEMA auth"},
 		{"17", "FOR TABLES IN SCHEMA auth"},
 	} {
-		t.Run("postgres:"+tc.major+" "+tc.publication, func(t *testing.T) {
-			c := newPlatformSchemaCaseOn(t, startRolePostgresImage(t, "postgres:"+tc.major))
+		t.Run("postgres "+tc.major+" "+tc.publication, func(t *testing.T) {
+			c := newPlatformSchemaCaseOn(t, startRolePostgresImage(t, probeMajorImages[tc.major]))
 			c.register(t)
 			c.seedAuthUsers(t)
 			if c.probe(t) {

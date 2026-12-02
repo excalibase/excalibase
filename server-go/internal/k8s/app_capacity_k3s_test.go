@@ -9,6 +9,8 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
 // Run with: go test ./internal/k8s/ -tags=live -run TestK3sTerminatingPodHoldsItsRequest -v -timeout 30m
@@ -73,7 +75,7 @@ func (g *gvisorCluster) createPod(t *testing.T, namespace, name string, cpuMilli
 		Spec: corev1.PodSpec{
 			TerminationGracePeriodSeconds: &graceSeconds,
 			Containers: []corev1.Container{{
-				Name: "hold", Image: "busybox:1.36",
+				Name: "hold", Image: testimages.Busybox136,
 				Command:   []string{"sh", "-c", `trap "" TERM; while true; do sleep 1; done`},
 				Resources: corev1.ResourceRequirements{Requests: requests(cpuMilli, 16<<20)},
 			}},

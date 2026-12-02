@@ -8,6 +8,7 @@ package fakestore
 import (
 	"context"
 	"errors"
+	"sort"
 	"strings"
 	"time"
 
@@ -217,6 +218,25 @@ func (s *Orgs) FindOrgByID(_ context.Context, orgID string) (*domain.Org, error)
 	return &found, nil
 }
 
+// FindOrgsByUser lists the recorded orgs the user is a member of, with their role.
+func (s *Orgs) FindOrgsByUser(_ context.Context, userID string) ([]*domain.Org, error) {
+	if s.Err != nil {
+		return nil, s.Err
+	}
+	var orgs []*domain.Org
+	for orgID, members := range s.Members {
+		member, joined := members[userID]
+		org, known := s.ByID[orgID]
+		if joined && known {
+			found := *org
+			found.Role = member.Role
+			orgs = append(orgs, &found)
+		}
+	}
+	sort.Slice(orgs, func(i, j int) bool { return orgs[i].ID < orgs[j].ID })
+	return orgs, nil
+}
+
 // AddMember records userID as a member of orgID with the given role.
 func (s *Orgs) AddMember(orgID, userID, role string) {
 	if s.Members[orgID] == nil {
@@ -276,7 +296,6 @@ func (s *Orgs) recordOwned(org *domain.Org) {
 
 func (s *Orgs) CreateOrg(context.Context, *domain.Org) error                      { return nil }
 func (s *Orgs) FindOrgBySlug(context.Context, string) (*domain.Org, error)        { return nil, nil }
-func (s *Orgs) FindOrgsByUser(context.Context, string) ([]*domain.Org, error)     { return nil, nil }
 func (s *Orgs) FindAllOrgs(context.Context) ([]*domain.Org, error)                { return nil, nil }
 func (s *Orgs) UpdateOrg(context.Context, *domain.Org) error                      { return nil }
 func (s *Orgs) DeleteOrg(context.Context, string) error                           { return nil }

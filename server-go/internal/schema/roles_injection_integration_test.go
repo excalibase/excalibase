@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"net/url"
 	"testing"
 
@@ -16,10 +17,10 @@ import (
 
 func TestIntegration_CreateRoleStoresAHostilePasswordVerbatim(t *testing.T) {
 	ctx := context.Background()
-	if err := imagepull.EnsureLocal(ctx, "postgres:16-alpine"); err != nil {
+	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		t.Fatal(err)
 	}
-	pg, err := postgres.Run(ctx, "postgres:16-alpine",
+	pg, err := postgres.Run(ctx, testimages.Postgres16Alpine,
 		postgres.WithDatabase("testdb"),
 		postgres.WithUsername("superuser"),
 		postgres.WithPassword("superpass"),

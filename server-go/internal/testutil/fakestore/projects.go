@@ -76,6 +76,20 @@ func (p *Projects) DatabasesInProject(_ context.Context, projectID string) (int,
 	return count, nil
 }
 
+// ServicesOfProject lists the databases of a container; the fake holds no apps or sites.
+func (p *Projects) ServicesOfProject(_ context.Context, projectID string) ([]domain.ProjectService, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	services := []domain.ProjectService{}
+	for id, container := range p.databases {
+		if container == projectID {
+			services = append(services, domain.ProjectService{Kind: domain.ServiceDatabase, ID: id, Name: id, Status: "ACTIVE"})
+		}
+	}
+	sort.Slice(services, func(i, j int) bool { return services[i].ID < services[j].ID })
+	return services, nil
+}
+
 // WithV2Writer runs fn against a copy and keeps it only when fn succeeds.
 func (p *Projects) WithV2Writer(_ context.Context, fn func(storage.ProjectWriter) error) error {
 	p.mu.Lock()
@@ -180,6 +194,22 @@ func (w *fakeWriter) DeleteProject(_ context.Context, id string) error {
 	}
 	if _, ok := w.projects[id]; !ok {
 		return storage.ErrContainerNotFound
+	}
+	delete(w.projects, id)
+	return nil
+}
+
+func (w *fakeWriter) DeleteEmptyProject(_ context.Context, id string) error {
+	if !w.live {
+		return storage.ErrV2WriteOutsideTransaction
+	}
+	if _, ok := w.projects[id]; !ok {
+		return storage.ErrContainerNotFound
+	}
+	for _, container := range w.databases {
+		if container == id {
+			return storage.ErrContainerNotEmpty
+		}
 	}
 	delete(w.projects, id)
 	return nil

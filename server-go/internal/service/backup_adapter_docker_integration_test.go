@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"io"
 	"os/exec"
 	"strings"
@@ -40,10 +41,10 @@ func TestDockerBackupAdapter_IntegrationE2E(t *testing.T) {
 
 	// --- Postgres container -------------------------------------------------
 	pgPwd := testutil.FixturePassword("pg-bk-int")
-	if err := imagepull.EnsureLocal(ctx, "postgres:16-alpine"); err != nil {
+	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		t.Fatal(err)
 	}
-	pgC, err := tcpg.Run(ctx, "postgres:16-alpine",
+	pgC, err := tcpg.Run(ctx, testimages.Postgres16Alpine,
 		tcpg.WithDatabase("app"),
 		tcpg.WithUsername("postgres"),
 		tcpg.WithPassword(pgPwd),
@@ -63,10 +64,10 @@ func TestDockerBackupAdapter_IntegrationE2E(t *testing.T) {
 	}
 
 	// --- LocalStack S3 ------------------------------------------------------
-	if err := imagepull.EnsureLocal(ctx, "localstack/localstack:3.7"); err != nil {
+	if err := imagepull.EnsureLocal(ctx, testimages.Localstack37); err != nil {
 		t.Fatal(err)
 	}
-	lsC, err := tclocalstack.Run(ctx, "localstack/localstack:3.7",
+	lsC, err := tclocalstack.Run(ctx, testimages.Localstack37,
 		testcontainers.WithEnv(map[string]string{"SERVICES": "s3"}),
 	)
 	if err != nil {
