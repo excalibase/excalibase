@@ -277,7 +277,8 @@ func OpaqueCodeVariables(names []string) []string {
 var envRef = regexp.MustCompile(`\$\$|\$\(([^)]*)\)`)
 
 // expandEnvRefs replaces each $(NAME) with the literal value of that variable. It reports true when
-// an argument names a secret or a reference in a place its unknown value could become a flag.
+// an argument names a secret or a reference in a place its unknown value could become a flag,
+// or a variable whose value refers to another variable.
 // Names the app does not define stay as written, as they do at runtime.
 func expandEnvRefs(args []string, env map[string]string, opaque []string) ([]string, bool) {
 	opaqueUsed := false
@@ -287,10 +288,15 @@ func expandEnvRefs(args []string, env map[string]string, opaque []string) ([]str
 			opaqueUsed = true
 		}
 		expanded[i] = envRef.ReplaceAllStringFunc(arg, func(match string) string {
-			if value, known := env[match[2:max(2, len(match)-1)]]; known && match != "$$" {
-				return value
+			value, known := env[match[2:max(2, len(match)-1)]]
+			if !known || match == "$$" {
+				return match
 			}
-			return match
+			// Kubernetes expands a value that names an earlier variable too; that chain is not followed here.
+			if strings.Contains(value, "$(") {
+				opaqueUsed = true
+			}
+			return value
 		})
 	}
 	return expanded, opaqueUsed
