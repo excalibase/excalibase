@@ -100,7 +100,7 @@ func TestNormalize_NoSourcesIsFine(t *testing.T) {
 }
 
 func TestNormalize_RefusesInvisibleFormatCharacters(t *testing.T) {
-	for _, hidden := range []string{"‮", "​", "⁦"} {
+	for _, hidden := range []string{"\u202e", "\u200b", "\u2066"} {
 		report := validReport()
 		report.Summary = "safe" + hidden + "text"
 		if _, _, err := report.Normalize(); !errors.Is(err, ErrInvalidReport) {
