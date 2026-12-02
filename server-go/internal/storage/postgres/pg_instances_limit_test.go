@@ -280,3 +280,22 @@ func TestOrgProjectLimit_UnreachableDatabaseFails(t *testing.T) {
 		t.Fatal("CountOrgProjects must fail on a closed database")
 	}
 }
+
+// A database whose container the mirror trigger failed to make must still hold
+// its slot, or a failed sync would hand the org a free one.
+func TestCreateWithinOrgLimit_DatabaseWithoutContainerStillHoldsASlot(t *testing.T) {
+	store := testStore(t)
+	if err := store.Create(instanceRow("proj-orph0001", "org-orph")); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if _, err := store.db.Exec(`UPDATE database_instances SET container_id = NULL WHERE project_id = 'proj-orph0001'`); err != nil {
+		t.Fatalf("lose the container link: %v", err)
+	}
+	if _, err := store.db.Exec(`DELETE FROM projects WHERE org_id = 'org-orph'`); err != nil {
+		t.Fatalf("drop the container: %v", err)
+	}
+	err := store.CreateWithinOrgLimit(instanceRow("proj-orph0002", "org-orph"), 1)
+	if !errors.Is(err, storage.ErrOrgProjectLimitReached) {
+		t.Fatalf("CreateWithinOrgLimit = %v, want ErrOrgProjectLimitReached", err)
+	}
+}

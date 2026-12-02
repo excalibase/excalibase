@@ -153,6 +153,12 @@ func countOrgProjectSlots(q execQuerier, orgID, forProject string) (int, error) 
 			(SELECT count(*) FROM projects
 			 WHERE org_id = $1 AND deleted_at IS NULL AND status <> ALL($6))
 			+
+			-- A database whose container the mirror trigger failed to make still holds a slot,
+			-- so a failed sync never frees one.
+			(SELECT count(*) FROM database_instances d
+			 WHERE d.org_id = $1 AND d.status <> ALL($2)
+			   AND (d.container_id IS NULL OR NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = d.container_id)))
+			+
 			(SELECT count(*) FROM restore_jobs j
 			 WHERE j.org_id = $1 AND j.status = $3 AND j.mode = $4
 			   AND j.new_project_id <> $5
