@@ -24,6 +24,12 @@ func TestAppGuard_RefusesEnvExpandedIntoArgs(t *testing.T) {
 		"joined to the flag":   argsApp([]string{"node", "--import=$(A)", "server.js"}, map[string]string{"A": "data:text/javascript,x"}, nil),
 		"in the pre-deploy":    {Image: "node:20", EnvValues: map[string]string{"A": payload}, PreDeploy: []string{"node", "$(A)"}},
 		"secret in args":       argsApp([]string{"node", "$(A)", "server.js"}, nil, []string{"A"}),
+		"secret after a flag":  argsApp([]string{"node", "--no-warnings", "$(A)", "server.js"}, nil, []string{"A"}),
+		"secret inside a flag": argsApp([]string{"node", "-$(A)", "server.js"}, nil, []string{"A"}),
+		"after a plain word":   argsApp([]string{"--a", "word", "$(A)"}, nil, []string{"A"}),
+		"after a joined flag":  argsApp([]string{"--a=1", "$(A)"}, nil, []string{"A"}),
+		"prefixed after flag":  argsApp([]string{"--requirepass", "-$(A)"}, nil, []string{"A"}),
+		"secret mid token":     argsApp([]string{"sh", "-c", "echo a$(A)"}, nil, []string{"A"}),
 		"reference in args":    argsApp([]string{"$(A)"}, map[string]string{"B": "x"}, []string{"A"}),
 		"written path expands": argsApp([]string{"node", "--require=$(A)"}, map[string]string{"A": "/tmp/x.js"}, nil),
 	}
@@ -35,6 +41,8 @@ func TestAppGuard_RefusesEnvExpandedIntoArgs(t *testing.T) {
 	allowed := map[string]AppSubject{
 		"plain value":       argsApp([]string{"node", "server.js", "--port=$(PORT)"}, map[string]string{"PORT": "8080"}, nil),
 		"unknown reference": argsApp([]string{"sh", "-c", "echo $(HOME) && node server.js"}, nil, nil),
+		"template password": argsApp([]string{"--requirepass", "$(PW)", "--appendonly", "yes", "--dir", "/data"}, nil, []string{"PW"}),
+		"flag with value":   argsApp([]string{"--requirepass=$(PW)"}, nil, []string{"PW"}),
 		"image path":        argsApp([]string{"node", "--import", "$(REG)"}, map[string]string{"REG": "./register.mjs"}, nil),
 	}
 	for name, subject := range allowed {
