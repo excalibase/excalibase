@@ -51,7 +51,7 @@ func newAppPreviews(db *sql.DB, apps *apphost.PostgresAppStore, perProject int) 
 		perProject = 3
 	}
 	return apppreviews.NewService(apppreviews.NewPostgresStore(db), apps, storeTeardown{apps}, previewLimits{perProject},
-		apppreviews.Options{Domain: "apps.test", MaxInstall: 100_000})
+		apppreviews.Options{Route: apphost.Route{Domain: "apps.test"}, MaxInstall: 100_000})
 }
 
 // AddApp makes an app in project, as the apps API would, and answers its id.
