@@ -43,7 +43,7 @@ func newTrustGate(cfg config.AppConfig, projects, platform any) *trust.Gate {
 	if p, ok := projects.(trustProjects); ok {
 		instances = p
 	}
-	resolver := trust.NewResolver(cfg.Features(), store, instances, orgs)
+	resolver := trust.NewResolver(cfg.Features(), store, instances, orgs).WithContainers(containerFinderOf(platform))
 	return trust.NewGate(resolver, trustPolicy(cfg)).WithBypass(orgguard.Overridden)
 }
 

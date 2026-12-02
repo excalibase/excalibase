@@ -43,7 +43,7 @@ func ContainerWrite(method, path string) bool {
 func RequireVerifiedForContainers(gate *trust.Gate) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			projectID := chi.URLParam(r, "projectId")
+			projectID := chi.URLParam(r, projectIDParam)
 			if projectID == "" || !ContainerWrite(r.Method, r.URL.EscapedPath()) {
 				next.ServeHTTP(w, r)
 				return

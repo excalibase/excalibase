@@ -51,7 +51,7 @@ func SuspendedMayWrite(method, path string) bool {
 func RefuseSuspendedWrites(guard *orgguard.Guard) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			projectID := chi.URLParam(r, "projectId")
+			projectID := chi.URLParam(r, projectIDParam)
 			if guard == nil || projectID == "" || isSafeMethod(r.Method) || SuspendedMayWrite(r.Method, r.URL.Path) {
 				next.ServeHTTP(w, r)
 				return

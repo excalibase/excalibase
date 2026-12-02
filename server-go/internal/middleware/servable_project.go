@@ -28,7 +28,7 @@ func RequireServableProject(instances storage.InstanceStore, owners ...*orgguard
 				next.ServeHTTP(w, r)
 				return
 			}
-			projectID := chi.URLParam(r, "projectId")
+			projectID := chi.URLParam(r, projectIDParam)
 			if projectID == "" {
 				next.ServeHTTP(w, r)
 				return

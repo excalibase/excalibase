@@ -44,7 +44,7 @@ func ProjectActivity(rec ActivityRecorder) func(http.Handler) http.Handler {
 			return next
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			projectID := chi.URLParam(r, "projectId")
+			projectID := chi.URLParam(r, projectIDParam)
 			if projectID == "" {
 				next.ServeHTTP(w, r)
 				return

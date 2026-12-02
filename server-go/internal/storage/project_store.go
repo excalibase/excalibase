@@ -18,9 +18,14 @@ var ErrContainerExists = errors.New("project container already exists")
 // nothing outside one, so such a write would be mirrored twice (EXC-764 R2).
 var ErrV2WriteOutsideTransaction = errors.New("a project container write needs a v2 writer transaction")
 
+// ContainerFinder reads one container; ErrContainerNotFound when there is none.
+type ContainerFinder interface {
+	FindProject(ctx context.Context, id string) (*domain.Project, error)
+}
+
 // ProjectReader reads project containers.
 type ProjectReader interface {
-	FindProject(ctx context.Context, id string) (*domain.Project, error)
+	ContainerFinder
 	// ProjectForDatabase is the container that holds the database, however it is spelled.
 	ProjectForDatabase(ctx context.Context, databaseID string) (*domain.Project, error)
 	ProjectsOfOrg(ctx context.Context, orgID string) ([]domain.Project, error)
