@@ -119,7 +119,8 @@ func TestARowOfADeadReplicaIsTakenOverAfterItsLeaseAndTheOldOwnerCannotOverwrite
 	}
 	const lease = 1500 * time.Millisecond
 	stalled := &countingHandler{ran: map[string]int{}, next: time.Hour, block: 4 * time.Second, started: make(chan struct{})}
-	a := replica(store, "replica-a", stalled, lease, time.Hour) // never renews: as good as dead
+	// A stalled replica believes it renews, but its renewals never reach the database.
+	a := replica(silentRenewals{store}, "replica-a", stalled, lease, 100*time.Millisecond)
 	done := make(chan struct{})
 	go func() { a.Tick(ctx); close(done) }()
 	// The lease runs from the claim, which happened before the handler started.
@@ -157,3 +158,10 @@ func TestARowOfADeadReplicaIsTakenOverAfterItsLeaseAndTheOldOwnerCannotOverwrite
 type handlerFunc func(context.Context, storage.DueWork) duework.Outcome
 
 func (f handlerFunc) Handle(ctx context.Context, w storage.DueWork) duework.Outcome { return f(ctx, w) }
+
+// silentRenewals answers every lease renewal as granted without telling the database.
+type silentRenewals struct{ storage.DueWorkStore }
+
+func (silentRenewals) ExtendDueWork(context.Context, string, string, string, time.Time, time.Duration) (bool, error) {
+	return true, nil
+}
