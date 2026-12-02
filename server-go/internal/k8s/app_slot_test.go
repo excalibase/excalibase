@@ -192,8 +192,8 @@ func TestApplyAppWorkload_ANameClashChangesNothingTheOtherAppOwns(t *testing.T) 
 	if got := envSecretData(t, c, other.Name); got != secretBefore {
 		t.Error("the other app's env Secret was rewritten")
 	}
-	if dep := readDeployment(t, c, other); dep.Labels[AppLabelApp] != other.ID {
-		t.Errorf("the other app's Deployment now belongs to %q", dep.Labels[AppLabelApp])
+	if readDeployment(t, c, other).Labels[AppLabelApp] != other.ID {
+		t.Error("the other app's Deployment now belongs to someone else")
 	}
 }
 
