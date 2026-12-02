@@ -36,3 +36,10 @@ func writeNodePlacementError(w http.ResponseWriter, err error) bool {
 	}
 	return true
 }
+
+// copiesGuard refuses a plan that allows fewer copies than one of the org's
+// databases runs. *service.ProvisioningService implements it; a placement
+// that does not asks nothing about copies.
+type copiesGuard interface {
+	RequireOrgCopiesWithin(ctx context.Context, orgID string, tier domain.TierType) error
+}

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -242,5 +243,41 @@ func TestSetCopies_HoldsTheBudgetForTheNewCopiesAndPutsItBackOnAFailure(t *testi
 	}
 	if len(reserver.restored) != 1 || reserver.restored[0].Copies != 3 {
 		t.Errorf("restored = %+v, want the 3 copies put back after the failed patch", reserver.restored)
+	}
+}
+
+// An org's plan cannot drop below the copies one of its databases runs; the
+// platform answers before the plan changes, naming what is in the way.
+func TestRequireOrgCopiesWithin(t *testing.T) {
+	svc, _, _ := setupCopiesTest(t)
+	if err := svc.SetCopies(context.Background(), testOpsDB, 3); err != nil {
+		t.Fatal(err)
+	}
+	err := svc.RequireOrgCopiesWithin(context.Background(), "org1", domain.Free)
+	if !errors.Is(err, ErrCopiesAbovePlan) || !strings.Contains(err.Error(), testOpsDB) {
+		t.Fatalf("err = %v, want ErrCopiesAbovePlan naming the database", err)
+	}
+	if err := svc.RequireOrgCopiesWithin(context.Background(), "org1", domain.Standard); err != nil {
+		t.Errorf("a plan that allows 3 copies refused: %v", err)
+	}
+	if err := svc.RequireOrgCopiesWithin(context.Background(), "other-org", domain.Free); err != nil {
+		t.Errorf("another org's databases are not in the way: %v", err)
+	}
+	svc.flags = features.NewStatic()
+	if err := svc.RequireOrgCopiesWithin(context.Background(), "org1", domain.Free); err != nil {
+		t.Errorf("with copies off the plan decides as before: %v", err)
+	}
+}
+
+// A 5-copy Enterprise database of the flag-off days keeps working: the row holds what runs.
+func TestApplyOrgTier_EnterpriseFiveCopiesAreRecorded(t *testing.T) {
+	svc, store, mock := setupClusterChangeTest(t)
+	setOrgTier(svc, "org1", domain.Enterprise)
+	mock.Capacity = roomyNodes(5)
+	if err := svc.ApplyOrgTier(context.Background(), testOpsDB, domain.Enterprise); err != nil {
+		t.Fatalf("ApplyOrgTier: %v", err)
+	}
+	if got := recordedCopies(t, store); got != 5 {
+		t.Errorf("recorded copies = %d, want the 5 the plan runs", got)
 	}
 }

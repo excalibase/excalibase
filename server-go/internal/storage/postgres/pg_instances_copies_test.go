@@ -83,3 +83,20 @@ func TestInstances_FillCopiesIfUnsetOnlyFillsNull(t *testing.T) {
 		t.Errorf("a chosen value was overwritten with %d", *got.Copies)
 	}
 }
+
+// The row holds what runs: an Enterprise database of the days before per-database
+// copies runs 5, and its row must be writable (the most one can choose is 3).
+func TestInstances_ARowMayHoldTheFiveCopiesAnEnterprisePlanRuns(t *testing.T) {
+	store := testStore(t)
+	inst := instanceRow("proj-copies5", "org-copies")
+	inst.Copies = intPointer(5)
+	if err := store.Create(inst); err != nil {
+		t.Fatalf("Create with 5 copies: %v", err)
+	}
+	if err := store.UpdateCopiesIfStatus(inst.ProjectID, 3, inst.Status); err != nil {
+		t.Fatalf("UpdateCopiesIfStatus: %v", err)
+	}
+	if err := store.UpdateCopiesIfStatus(inst.ProjectID, 6, inst.Status); err == nil {
+		t.Error("6 copies were accepted")
+	}
+}

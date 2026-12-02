@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -37,5 +38,18 @@ func TestProjectCreationError_CopiesConflictsAreConflicts(t *testing.T) {
 	rec := httptest.NewRecorder()
 	if writeProjectCreationError(rec, errors.New("some other error")) && rec.Code == http.StatusConflict {
 		t.Error("an unrelated error became a conflict")
+	}
+}
+
+// The plan change is refused before the org moves when a database runs more copies than the plan allows.
+func TestUpdateOrgTier_RefusedWhenADatabaseRunsMoreCopiesThanThePlan(t *testing.T) {
+	nodes := &fakeNodes{nodes: 3, copiesErr: fmt.Errorf("proj-1 runs 3 copies: %w", service.ErrCopiesAbovePlan)}
+	w, _ := consoleTier(t, nodes, consoleAdmin, "org-plan", `{"tier":"FREE","reason":"plan agreed with the customer"}`)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "proj-1") {
+		t.Fatalf("got %d %s, want 409 naming the database", w.Code, w.Body.String())
+	}
+	nodes.copiesErr = nil
+	if w, _ := consoleTier(t, nodes, consoleAdmin, "org-plan", `{"tier":"FREE","reason":"plan agreed with the customer"}`); w.Code != http.StatusOK {
+		t.Fatalf("nothing in the way: got %d %s", w.Code, w.Body.String())
 	}
 }

@@ -17,7 +17,13 @@ import (
 type fakeNodes struct {
 	nodes int
 	err   error
-	asked []string
+	// copiesErr is what RequireOrgCopiesWithin answers (EXC-952).
+	copiesErr error
+	asked     []string
+}
+
+func (f *fakeNodes) RequireOrgCopiesWithin(context.Context, string, domain.TierType) error {
+	return f.copiesErr
 }
 
 func (f *fakeNodes) RequireNodeCount(_ context.Context, tier domain.TierType, instances int) error {

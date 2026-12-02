@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -47,7 +48,7 @@ func (s *ProvisioningService) copiesOf(ctx context.Context, inst *domain.Databas
 // liveCopies reads the copies from the running cluster. A project with no
 // cluster of its own (no database, a single host, one that failed) runs one.
 func (s *ProvisioningService) liveCopies(ctx context.Context, inst *domain.DatabaseInstance) (int, error) {
-	if inst.Status == string(domain.StatusProvisioning) {
+	if inst.Status == string(domain.StatusProvisioning) || inst.Status == string(domain.StatusRestoring) {
 		return 0, ErrCopiesUnknown
 	}
 	if inst.NoDatabase || s.requireKubernetes(inst) != nil {
@@ -219,4 +220,31 @@ func (s *ProvisioningService) offeredCopies(ctx context.Context, orgTier domain.
 		return 0, err
 	}
 	return plan.MaxCopies, nil
+}
+
+// RequireOrgCopiesWithin refuses a plan that allows fewer copies than one of the
+// organization's databases runs, naming the databases in the way. With
+// per-database copies off the plan decides as it always did.
+func (s *ProvisioningService) RequireOrgCopiesWithin(ctx context.Context, orgID string, tier domain.TierType) error {
+	if !s.perDatabaseCopies(ctx) {
+		return nil
+	}
+	plan, err := s.tierConfig(ctx, tier)
+	if err != nil {
+		return err
+	}
+	all, err := s.store.FindAll()
+	if err != nil {
+		return err
+	}
+	var over []string
+	for _, inst := range all {
+		if inst.OrgID == orgID && inst.Copies != nil && *inst.Copies > plan.MaxCopies {
+			over = append(over, fmt.Sprintf("%s runs %d", inst.ProjectID, *inst.Copies))
+		}
+	}
+	if len(over) > 0 {
+		return fmt.Errorf("%w: the %s plan allows %d, and %s", ErrCopiesAbovePlan, tier, plan.MaxCopies, strings.Join(over, ", "))
+	}
+	return nil
 }
