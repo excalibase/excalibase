@@ -77,7 +77,15 @@ type AdminSigningKeysHandler struct {
 	audit auditWriter
 	// notify tells auth to reload its keys now; nil means the timer alone does.
 	notify func(ctx context.Context) error
+	// After a change that drops a key, the answer waits up to settleFor, asking every pod each settleEvery,
+	// for the pods to stop serving it.
+	settleFor, settleEvery time.Duration
 }
+
+const (
+	defaultSettleFor   = 15 * time.Second
+	defaultSettleEvery = 500 * time.Millisecond
+)
 
 // WithNotify sets the signal sent after every change, so auth reloads at once instead of on its timer.
 func (h *AdminSigningKeysHandler) WithNotify(notify func(ctx context.Context) error) *AdminSigningKeysHandler {
@@ -86,7 +94,7 @@ func (h *AdminSigningKeysHandler) WithNotify(notify func(ctx context.Context) er
 }
 
 func NewAdminSigningKeysHandler(ring SigningKeyRing, served func(ctx context.Context, kid string) error, audit auditWriter) *AdminSigningKeysHandler {
-	return &AdminSigningKeysHandler{ring: ring, served: served, audit: audit}
+	return &AdminSigningKeysHandler{ring: ring, served: served, audit: audit, settleFor: defaultSettleFor, settleEvery: defaultSettleEvery}
 }
 
 // WithAuthPods sets how the status asks each auth pod which keys it serves.
@@ -120,10 +128,34 @@ func (h *AdminSigningKeysHandler) Status(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, h.withPods(r.Context(), status))
 }
 
+// settledPods is the status after a change that dropped a key: it asks every pod again until none serves a key
+// outside the ring or the deadline passes, and only then warns, because the pods reload within about a second.
+func (h *AdminSigningKeysHandler) settledPods(ctx context.Context, status vault.RingStatus) signingKeyStatus {
+	out := signingKeyStatus{RingStatus: status}
+	if h.pods == nil {
+		return out
+	}
+	deadline := time.Now().Add(h.settleFor)
+	for {
+		out.AuthPods, out.Warnings = flagRetiredKeys(h.pods(ctx), status)
+		if len(out.Warnings) == 0 || !time.Now().Before(deadline) || ctx.Err() != nil {
+			break
+		}
+		time.Sleep(h.settleEvery)
+	}
+	for _, warning := range out.Warnings {
+		log.Printf("ERROR: signing key: %s after %s", warning, h.settleFor)
+	}
+	return out
+}
+
 func (h *AdminSigningKeysHandler) withPods(ctx context.Context, status vault.RingStatus) signingKeyStatus {
 	out := signingKeyStatus{RingStatus: status}
 	if h.pods != nil {
 		out.AuthPods, out.Warnings = flagRetiredKeys(h.pods(ctx), status)
+		for _, warning := range out.Warnings {
+			log.Printf("WARN: signing key: %s", warning)
+		}
 	}
 	return out
 }
@@ -147,7 +179,6 @@ func flagRetiredKeys(pods []AuthPodKeys, status vault.RingStatus) ([]AuthPodKeys
 		}
 		if len(pod.Unexpected) > 0 {
 			warnings = append(warnings, fmt.Sprintf("auth pod %s still serves %s, which the ring no longer holds: it has not reloaded", pod.Pod, strings.Join(pod.Unexpected, ", ")))
-			log.Printf("WARN: signing key: %s", warnings[len(warnings)-1])
 		}
 		flagged = append(flagged, pod)
 	}
@@ -232,6 +263,10 @@ func (h *AdminSigningKeysHandler) run(op string, do func() error) http.HandlerFu
 			return
 		}
 		log.Printf("AUDIT signing key %s by %s from %s: current=%s", op, consoleActor(r).ID, consoleActor(r).IP, status.Current.KID)
+		if op == opEmergency || op == opRetire {
+			writeJSON(w, h.settledPods(r.Context(), status))
+			return
+		}
 		writeJSON(w, h.withPods(r.Context(), status))
 	}
 }

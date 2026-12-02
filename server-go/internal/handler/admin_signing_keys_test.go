@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"sync/atomic"
+	"time"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -290,7 +292,7 @@ func TestSigningKeysAnEmergencyAnswersWithTheWarningWhenAPodStillServesTheOldKey
 	rot := &fakeKeyRing{status: vault.RingStatus{Current: vault.KeyStatus{KID: "kid-new"}}}
 	r := chi.NewRouter()
 	r.Route("/api/admin/signing-key", func(r chi.Router) {
-		h := NewAdminSigningKeysHandler(rot, nil, &memoryAudit{})
+		h := fastSettle(NewAdminSigningKeysHandler(rot, nil, &memoryAudit{}))
 		h.pods = func(context.Context) []AuthPodKeys {
 			return []AuthPodKeys{{Pod: "10.0.0.2", Kids: []string{"kid-old"}}}
 		}
@@ -340,5 +342,76 @@ func TestSigningKeysAuditSurvivesAnAbandonedRequest(t *testing.T) {
 	h.record(req, "retire", "done", "")
 	if audit.cancelled {
 		t.Fatal("the audit write saw the cancelled request context")
+	}
+}
+
+func fastSettle(h *AdminSigningKeysHandler) *AdminSigningKeysHandler {
+	h.settleFor, h.settleEvery = 200*time.Millisecond, time.Millisecond
+	return h
+}
+
+// After an emergency the pods reload within about a second: the answer waits for them and warns only if one
+// still serves the dropped key when the deadline passes.
+func TestSigningKeysAnEmergencyWaitsForAPodThatReloadsOnTheSecondPollAndThenDoesNotWarn(t *testing.T) {
+	rot := &fakeKeyRing{status: vault.RingStatus{Current: vault.KeyStatus{KID: "kid-new"}}}
+	var polls atomic.Int32
+	r := chi.NewRouter()
+	r.Route("/api/admin/signing-key", func(r chi.Router) {
+		h := fastSettle(NewAdminSigningKeysHandler(rot, nil, &memoryAudit{}))
+		h.pods = func(context.Context) []AuthPodKeys {
+			if polls.Add(1) < 2 {
+				return []AuthPodKeys{{Pod: "10.0.0.2", Kids: []string{"kid-old", "kid-new"}}}
+			}
+			return []AuthPodKeys{{Pod: "10.0.0.2", Kids: []string{"kid-new"}}}
+		}
+		h.routes(r)
+	})
+	rec := postSigningKey(r, "emergency", `{"confirm":"expire-access-tokens"}`)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "warnings") || strings.Contains(rec.Body.String(), "unexpected") {
+		t.Fatalf("code=%d body=%s", rec.Code, rec.Body)
+	}
+	if polls.Load() != 2 {
+		t.Fatalf("polls = %d, want 2", polls.Load())
+	}
+}
+
+func TestSigningKeysAnEmergencyWarnsWhenAPodNeverDropsTheOldKeyBeforeTheDeadline(t *testing.T) {
+	rot := &fakeKeyRing{status: vault.RingStatus{Current: vault.KeyStatus{KID: "kid-new"}}}
+	var polls atomic.Int32
+	r := chi.NewRouter()
+	r.Route("/api/admin/signing-key", func(r chi.Router) {
+		h := fastSettle(NewAdminSigningKeysHandler(rot, nil, &memoryAudit{}))
+		h.pods = func(context.Context) []AuthPodKeys {
+			polls.Add(1)
+			return []AuthPodKeys{{Pod: "10.0.0.2", Kids: []string{"kid-old", "kid-new"}}}
+		}
+		h.routes(r)
+	})
+	rec := postSigningKey(r, "emergency", `{"confirm":"expire-access-tokens"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "kid-old") || !strings.Contains(rec.Body.String(), "warnings") {
+		t.Fatalf("code=%d body=%s", rec.Code, rec.Body)
+	}
+	if polls.Load() < 3 {
+		t.Fatalf("polls = %d: it must keep polling until the deadline", polls.Load())
+	}
+}
+
+// A plain status read is one look, never a wait.
+func TestSigningKeysStatusDoesNotWait(t *testing.T) {
+	rot := &fakeKeyRing{status: vault.RingStatus{Current: vault.KeyStatus{KID: "kid-new"}}}
+	var polls atomic.Int32
+	r := chi.NewRouter()
+	r.Route("/api/admin/signing-key", func(r chi.Router) {
+		h := fastSettle(NewAdminSigningKeysHandler(rot, nil, &memoryAudit{}))
+		h.pods = func(context.Context) []AuthPodKeys {
+			polls.Add(1)
+			return []AuthPodKeys{{Pod: "p", Kids: []string{"kid-old"}}}
+		}
+		h.routes(r)
+	})
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/admin/signing-key/status", nil))
+	if polls.Load() != 1 || !strings.Contains(rec.Body.String(), "warnings") {
+		t.Fatalf("polls=%d body=%s", polls.Load(), rec.Body)
 	}
 }

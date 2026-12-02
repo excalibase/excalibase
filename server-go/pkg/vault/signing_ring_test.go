@@ -466,3 +466,81 @@ func TestALateMirrorWritesTheRingsCurrentKeyNotItsOwn(t *testing.T) {
 		t.Fatal("the legacy leaves hold a key the emergency dropped")
 	}
 }
+
+// failGetStore fails reads of one path with an error that is not a 404.
+type failGetStore struct {
+	VaultStore
+	path string
+}
+
+func (s *failGetStore) GetSecret(path string) ([]byte, error) {
+	if path == s.path {
+		return nil, errors.New("store timeout")
+	}
+	return s.VaultStore.GetSecret(path)
+}
+
+// A ring that cannot be read (a store error, not a 404) while the legacy leaves are readable must be an error
+// everywhere: the legacy leaves can hold a key a rotation already retired.
+func TestARingReadErrorNeverFallsBackToTheReadableLegacyLeaves(t *testing.T) {
+	store := &failGetStore{VaultStore: NewMemoryStore()}
+	v := vaultOver(t, store)
+	if err := v.storePKIKeys(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.Get(legacyPublicPath); err != nil {
+		t.Fatalf("the legacy leaves must be readable for this test: %v", err)
+	}
+	store.path = signingRingPath
+	keys := NewSigningKeys(v, SigningKeyPolicy{AccessTTL: testAccessTTL, PublishWindow: testPublishWindow}, time.Now)
+
+	if _, err := LoadPublicKeys(v); err == nil {
+		t.Error("LoadPublicKeys fell back to the legacy leaf")
+	}
+	if _, err := LoadCurrentKey(v); err == nil {
+		t.Error("LoadCurrentKey fell back to the legacy leaf")
+	}
+	if _, err := keys.Load(); err == nil {
+		t.Error("Load fell back to the legacy leaf")
+	}
+	if err := keys.Stage(); err == nil {
+		t.Error("Stage ran against the legacy leaf")
+	}
+	if err := keys.Emergency(); err == nil {
+		t.Error("Emergency ran against the legacy leaf")
+	}
+}
+
+// retire_after is the promote time plus the access-token lifetime plus the margin, so the previous key outlives
+// every token it signed. The platform floors the configured lifetime at 60 s.
+func TestRetireAfterIsThePromoteTimePlusTheTokenLifetimePlusTheMargin(t *testing.T) {
+	for _, ttl := range []time.Duration{time.Hour, 60 * time.Second, 24 * time.Hour} {
+		clock := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+		v := unsealedVault(t)
+		if err := v.storePKIKeys(); err != nil {
+			t.Fatal(err)
+		}
+		keys := NewSigningKeys(v, SigningKeyPolicy{AccessTTL: ttl, PublishWindow: testPublishWindow}, func() time.Time { return clock })
+		if err := keys.Stage(); err != nil {
+			t.Fatal(err)
+		}
+		clock = clock.Add(testPublishWindow)
+		promotedAt := clock
+		if err := keys.Promote(); err != nil {
+			t.Fatal(err)
+		}
+		ring, _ := keys.Load()
+		want := promotedAt.Add(ttl + 5*time.Minute)
+		if !ring.RetireAfter.Equal(want) {
+			t.Errorf("ttl %v: retire_after = %v, want %v", ttl, ring.RetireAfter, want)
+		}
+		clock = want.Add(-time.Second)
+		if err := keys.Retire(); !errors.Is(err, ErrRetireTooEarly) {
+			t.Errorf("ttl %v: retire a second early = %v", ttl, err)
+		}
+		clock = want
+		if err := keys.Retire(); err != nil {
+			t.Errorf("ttl %v: retire at the time = %v", ttl, err)
+		}
+	}
+}
