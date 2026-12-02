@@ -70,6 +70,8 @@ func TestTheReplicaSafeguardsAreWired(t *testing.T) {
 		"MySQL backup naming":             "adapter.SetNameLock(nameLock)",
 		"name lock comes from inner pool": "innerLockOf(sqlStore)",
 		"connection budget at boot":       "checkConnectionBudget(context.Background(), pgStore.DB(), cfg.PlatformDBMaxConns, cfg.ProvisioningReplicas)",
+		"preview sweep leader":            "startPreviewSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, previewSweepLockID)))",
+		"custom-domain sweep leader":      "startHostnameSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, hostnameSweepLockID)))",
 		"MCP confirmation tokens":         "mcpConfirms: mcpConfirmStoreOf(sqlStore)",
 		"MCP settings get the tokens":     "settings.Confirmations = d.mcpConfirms",
 	} {

@@ -182,6 +182,7 @@ func probeDark(router http.Handler, probe darkProbe, token string) *httptest.Res
 // darkWork is every feature that gates background work or response fields,
 // not a route; its test proves nothing changes while it is off.
 var darkWork = map[features.Feature]string{
+	features.AppDiskRWOP:  "TestDeployApp_AnewDiskIsReadWriteOnceWhenTheFlagIsOff",
 	features.MySQLPITR:    "TestMySQLBinlogShippingStartsOnlyWithItsFeature",
 	features.LogRetention: "TestLogPlanSweepStartsOnlyWithItsFeature",
 	features.AuthOTP:      "TestAuthOTP_OffHidesTheSwitchEvenWithOAuthOn",
