@@ -5,11 +5,13 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/creditzero"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // orphanApp is an app whose database is gone: its project id names no database row, but
@@ -184,5 +186,99 @@ func TestHoldingsCarryTheContainerOfAnAppWithNoDatabase(t *testing.T) {
 	}
 	if got := heldByID(held, "a-orphan"); got.ContainerID != container {
 		t.Fatalf("the service names its container: %+v", got)
+	}
+}
+
+func TestTwoContainersKeepTheirOwnPauseOfTheSameServiceId(t *testing.T) {
+	store, org := zeroStore(t, "ct")
+	first := containerOnly(t, store, org, domain.ProjectActive)
+	second := containerOnly(t, store, org, domain.ProjectActive)
+	zero := NewCreditZeroStore(store)
+	ctx := context.Background()
+	for _, container := range []string{first, second} {
+		if err := zero.RecordPause(ctx, org, creditzero.Paused{Kind: "valkey", ContainerID: container, ServiceID: "cache", Name: "cache"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zero.ForgetPause(ctx, org, creditzero.Paused{Kind: "valkey", ContainerID: first, ServiceID: "cache"}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := zero.Paused(ctx, org)
+	if err != nil || len(rows) != 1 || rows[0].ContainerID != second {
+		t.Fatalf("forgetting one container's pause must leave the other's: %+v %v", rows, err)
+	}
+}
+
+// containerWithPause is an empty container with a pause row of a newer kind, as credit leaves it.
+func containerWithPause(t *testing.T, store *Store, org string) string {
+	t.Helper()
+	container := containerOnly(t, store, org, domain.ProjectActive)
+	pause := creditzero.Paused{Kind: "valkey", ContainerID: container, ServiceID: "vk-1", Name: "cache"}
+	if err := NewCreditZeroStore(store).RecordPause(context.Background(), org, pause); err != nil {
+		t.Fatal(err)
+	}
+	return container
+}
+
+func pauseRowsOf(t *testing.T, store *Store, container string) int {
+	t.Helper()
+	var rows int
+	mustScan(t, store, &rows, `SELECT count(*) FROM service_pauses WHERE container_id = $1`, container)
+	return rows
+}
+
+// A pause row means nothing once its container is gone, so each code path that deletes a
+// container removes its rows in the same transaction.
+func TestDeleteProjectRemovesThePauseRowsOfItsContainer(t *testing.T) {
+	store, org := zeroStore(t, "cd")
+	container := containerWithPause(t, store, org)
+	err := store.WithV2Writer(context.Background(), func(w storage.ProjectWriter) error { return w.DeleteProject(context.Background(), container) })
+	if err != nil {
+		t.Fatalf("a pause row must not keep its container from being deleted: %v", err)
+	}
+	if left := pauseRowsOf(t, store, container); left != 0 {
+		t.Fatalf("%d pause rows outlive their container", left)
+	}
+}
+
+func TestDeleteEmptyProjectRemovesThePauseRowsOfItsContainer(t *testing.T) {
+	store, org := zeroStore(t, "ce")
+	container := containerWithPause(t, store, org)
+	err := store.WithV2Writer(context.Background(), func(w storage.ProjectWriter) error { return w.DeleteEmptyProject(context.Background(), container) })
+	if err != nil {
+		t.Fatalf("a pause row must not keep an empty container from being deleted: %v", err)
+	}
+	if left := pauseRowsOf(t, store, container); left != 0 {
+		t.Fatalf("%d pause rows outlive their container", left)
+	}
+}
+
+// A refused delete leaves the container and its pause rows as they were.
+func TestDeleteEmptyProjectOfAContainerWithAnAppKeepsItsPauseRows(t *testing.T) {
+	store, org := zeroStore(t, "cf")
+	container := containerWithPause(t, store, org)
+	mustExec(t, store, `INSERT INTO apps (project_id, id, name, status, version, doc, container_id) VALUES ('db-held', 'a1', 'a1', 'RUNNING', 1, '{}'::jsonb, $1)`, container)
+	err := store.WithV2Writer(context.Background(), func(w storage.ProjectWriter) error { return w.DeleteEmptyProject(context.Background(), container) })
+	if !errors.Is(err, storage.ErrContainerNotEmpty) {
+		t.Fatalf("err = %v, want ErrContainerNotEmpty", err)
+	}
+	if left := pauseRowsOf(t, store, container); left != 1 {
+		t.Fatalf("a refused delete must keep the container's pause rows, found %d", left)
+	}
+}
+
+// The sweep never deletes a container a pause row holds; finish-teardown clears derived rows first.
+func TestSweepWaitsForPauseRowsUntilTheyAreCleared(t *testing.T) {
+	store, org := zeroStore(t, "cg")
+	container := containerWithPause(t, store, org)
+	mustExec(t, store, `UPDATE projects SET status = 'DELETED' WHERE id = $1`, container)
+	if removed, err := store.SweepContainer(context.Background(), container); err != nil || removed {
+		t.Fatalf("a container a pause row holds stays: removed=%v err=%v", removed, err)
+	}
+	if err := store.ClearDerivedRows(context.Background(), container); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := store.SweepContainer(context.Background(), container); err != nil || !removed {
+		t.Fatalf("once cleared the sweep removes it: removed=%v err=%v", removed, err)
 	}
 }
