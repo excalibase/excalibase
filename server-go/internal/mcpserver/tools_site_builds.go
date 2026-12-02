@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 )
 
 const siteBuildsUnavailableMessage = "git builds are not available on this install. Build the site yourself and deploy the output: " +
@@ -86,7 +87,8 @@ func connectSiteRepo(ctx context.Context, c *call, in connectSiteRepoArgs) (any,
 	}}
 	var result map[string]any
 	err = c.send(ctx, http.MethodPut, path+"/git", nil, body, &result)
-	if isStatus(err, http.StatusForbidden) {
+	// The route offers no stable code for this refusal, so its wording is what tells it apart from a role refusal.
+	if isStatus(err, http.StatusForbidden) && strings.Contains(err.Error(), "sign in to GitHub") {
 		return nil, errSignInFirst
 	}
 	if err != nil {

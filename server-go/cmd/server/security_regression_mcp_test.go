@@ -220,8 +220,6 @@ func mentionsAny(text string, phrases []string) bool {
 // data plane address). The routes they call are walked, per principal, by the
 // route suite; a tool leaving this list, or joining it, fails the test.
 var mcpBackendMissing = map[string]string{
-	"connect_app_repo":       "git builds are not offered on single-host installs",
-	"connect_site_repo":      "no site build backend",
 	"revoke_publishable_key": "lists the SDK keys first, and the key store is not wired",
 	"set_app_secret":         "looks the app up first, and the app store is offline",
 	"test_api_request":       "no data plane address is configured",

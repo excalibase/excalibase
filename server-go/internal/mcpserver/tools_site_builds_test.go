@@ -94,3 +94,15 @@ func TestListSiteBuilds_SingleHost(t *testing.T) {
 		t.Fatalf("result = %s", resultText(res))
 	}
 }
+
+// A role refusal is the route's own words; only the GitHub sign-in refusal sends the user to Studio.
+func TestConnectSiteRepo_SeparatesARoleRefusalFromTheSignIn(t *testing.T) {
+	f := newFakeRoutes()
+	f.on(http.MethodPut, projectsA+"/sites/s1/git", 403, `{"error":"insufficient project role"}`)
+	cs := session(t, f, &recordingAudit{}, writeCaller())
+	res := callTool(t, cs, "connect_site_repo", map[string]any{"project_id": testProjectA, "site_id": "s1", "repository": "acme/site",
+		"build_env": map[string]any{}})
+	if !res.IsError || !strings.Contains(resultText(res), "insufficient project role") || strings.Contains(resultText(res), "sign in with GitHub") {
+		t.Fatalf("result = %s", resultText(res))
+	}
+}
