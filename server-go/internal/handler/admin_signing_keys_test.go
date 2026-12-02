@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -253,5 +254,50 @@ func TestSigningKeysEveryChangeSignalsAuthAndASignalFailureDoesNotUndoIt(t *test
 	postSigningKey(r, "retire", "")
 	if signals != 1 {
 		t.Fatalf("signals = %d: an emergency signals, a refused retire does not", signals)
+	}
+}
+
+// After an emergency or a retire, a pod still serving a key the ring no longer holds is a pod that trusts a
+// retired key: the status names it so the operator sees it instead of assuming the signal arrived.
+func TestSigningKeysStatusFlagsPodsStillServingAKeyTheRingNoLongerHolds(t *testing.T) {
+	rot := &fakeKeyRing{status: vault.RingStatus{Current: vault.KeyStatus{KID: "kid-new"}}}
+	r := chi.NewRouter()
+	r.Route("/api/admin/signing-key", func(r chi.Router) {
+		h := NewAdminSigningKeysHandler(rot, nil, &memoryAudit{})
+		h.pods = func(context.Context) []AuthPodKeys {
+			return []AuthPodKeys{{Pod: "10.0.0.1", Kids: []string{"kid-new"}}, {Pod: "10.0.0.2", Kids: []string{"kid-new", "kid-old"}}}
+		}
+		h.routes(r)
+	})
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/admin/signing-key/status", nil))
+	var body struct {
+		Warnings []string      `json:"warnings"`
+		AuthPods []AuthPodKeys `json:"authPods"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Warnings) != 1 || !strings.Contains(body.Warnings[0], "10.0.0.2") || !strings.Contains(body.Warnings[0], "kid-old") {
+		t.Fatalf("warnings = %v", body.Warnings)
+	}
+	if len(body.AuthPods[0].Unexpected) != 0 || len(body.AuthPods[1].Unexpected) != 1 {
+		t.Fatalf("pods = %+v", body.AuthPods)
+	}
+}
+
+func TestSigningKeysAnEmergencyAnswersWithTheWarningWhenAPodStillServesTheOldKey(t *testing.T) {
+	rot := &fakeKeyRing{status: vault.RingStatus{Current: vault.KeyStatus{KID: "kid-new"}}}
+	r := chi.NewRouter()
+	r.Route("/api/admin/signing-key", func(r chi.Router) {
+		h := NewAdminSigningKeysHandler(rot, nil, &memoryAudit{})
+		h.pods = func(context.Context) []AuthPodKeys {
+			return []AuthPodKeys{{Pod: "10.0.0.2", Kids: []string{"kid-old"}}}
+		}
+		h.routes(r)
+	})
+	rec := postSigningKey(r, "emergency", `{"confirm":"expire-access-tokens"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "kid-old") || !strings.Contains(rec.Body.String(), "warnings") {
+		t.Fatalf("code=%d body=%s", rec.Code, rec.Body)
 	}
 }

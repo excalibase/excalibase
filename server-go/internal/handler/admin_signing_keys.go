@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -42,12 +44,15 @@ type AuthPodKeys struct {
 	Pod   string   `json:"pod"`
 	Kids  []string `json:"kids,omitempty"`
 	Error string   `json:"error,omitempty"`
+	// Unexpected are the key ids this pod serves that the ring no longer holds: it still trusts a retired key.
+	Unexpected []string `json:"unexpected,omitempty"`
 }
 
 // signingKeyStatus is the ring status plus what each auth pod serves right now.
 type signingKeyStatus struct {
 	vault.RingStatus
 	AuthPods []AuthPodKeys `json:"authPods,omitempty"`
+	Warnings []string      `json:"warnings,omitempty"`
 }
 
 const (
@@ -118,9 +123,35 @@ func (h *AdminSigningKeysHandler) Status(w http.ResponseWriter, r *http.Request)
 func (h *AdminSigningKeysHandler) withPods(ctx context.Context, status vault.RingStatus) signingKeyStatus {
 	out := signingKeyStatus{RingStatus: status}
 	if h.pods != nil {
-		out.AuthPods = h.pods(ctx)
+		out.AuthPods, out.Warnings = flagRetiredKeys(h.pods(ctx), status)
 	}
 	return out
+}
+
+// flagRetiredKeys marks each pod's key ids that the ring does not hold, and says so in a warning per pod.
+func flagRetiredKeys(pods []AuthPodKeys, status vault.RingStatus) ([]AuthPodKeys, []string) {
+	held := map[string]bool{status.Current.KID: true}
+	if status.Staged != nil {
+		held[status.Staged.KID] = true
+	}
+	if status.Previous != nil {
+		held[status.Previous.KID] = true
+	}
+	var warnings []string
+	flagged := make([]AuthPodKeys, 0, len(pods))
+	for _, pod := range pods {
+		for _, kid := range pod.Kids {
+			if !held[kid] {
+				pod.Unexpected = append(pod.Unexpected, kid)
+			}
+		}
+		if len(pod.Unexpected) > 0 {
+			warnings = append(warnings, fmt.Sprintf("auth pod %s still serves %s, which the ring no longer holds: it has not reloaded", pod.Pod, strings.Join(pod.Unexpected, ", ")))
+			log.Printf("WARN: signing key: %s", warnings[len(warnings)-1])
+		}
+		flagged = append(flagged, pod)
+	}
+	return flagged, warnings
 }
 
 // Stage waits for every auth pod to serve thumbprint key ids, so a rolled-back auth cannot meet a key it does not know.
