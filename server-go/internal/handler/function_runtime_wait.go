@@ -50,12 +50,13 @@ var errRuntimeNotRolledOut = errors.New("function runtime did not finish rolling
 // waitForRollout polls until the runtime runs its current spec on an
 // available pod, or the budget runs out.
 func (h *FunctionHandler) waitForRollout(ctx context.Context, namespace string, budget time.Duration) error {
-	if h.k8sClient == nil {
+	host := h.host()
+	if host == nil {
 		return nil
 	}
 	deadline := time.Now().Add(budget)
 	for {
-		state, err := h.k8sClient.DenoRuntimeRollout(ctx, namespace)
+		state, err := host.Rollout(ctx, namespace)
 		if err == nil && state == k8s.DenoRuntimeReady {
 			return nil
 		}
@@ -76,14 +77,15 @@ func (h *FunctionHandler) waitForRollout(ctx context.Context, namespace string, 
 // runtimeRestarting reports whether the project's runtime is replacing its
 // pod right now. Only a per-project runtime that exists can be.
 func (h *FunctionHandler) runtimeRestarting(ctx context.Context, projectID string) bool {
-	if h.k8sClient == nil {
+	host := h.host()
+	if host == nil {
 		return false
 	}
 	namespace := h.namespaceFor(projectID)
 	if namespace == "" {
 		return false
 	}
-	state, err := h.k8sClient.DenoRuntimeRollout(ctx, namespace)
+	state, err := host.Rollout(ctx, namespace)
 	if err != nil {
 		log.Printf("WARN: read function runtime rollout in %s: %v", namespace, err)
 		return false

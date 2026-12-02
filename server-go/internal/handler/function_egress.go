@@ -225,18 +225,19 @@ func (h *FunctionHandler) denoRuntimeSpecFor(projectID string) k8s.DenoRuntimeSp
 // docker runtime has no per-project pod — its workers get the allowlist on
 // each deploy payload instead.
 func (h *FunctionHandler) renderEgress(ctx context.Context, projectID string) error {
-	if h.k8sClient == nil {
+	host := h.host()
+	if host == nil {
 		return nil
 	}
 	namespace := h.namespaceFor(projectID)
 	if namespace == "" {
 		return errors.New("no namespace for project")
 	}
-	exists, err := h.k8sClient.GetDeployment(ctx, namespace, "deno-runtime")
+	exists, err := host.Exists(ctx, namespace)
 	if err != nil || !exists {
 		return err
 	}
-	if err := h.k8sClient.EnsureDenoRuntime(ctx, namespace, h.denoRuntimeSpecFor(projectID)); err != nil {
+	if err := host.Ensure(ctx, namespace, h.denoRuntimeSpecFor(projectID)); err != nil {
 		return err
 	}
 	// A changed allowlist replaces the pod: the redeploy that follows must
@@ -248,7 +249,7 @@ func (h *FunctionHandler) renderEgress(ctx context.Context, projectID string) er
 // its NetworkPolicy closes everything the egress allowlist does not open. The
 // shared docker runtime is not fenced that way, so it is not checked.
 func (h *FunctionHandler) unreachableImports(projectID, code string) []string {
-	if h.k8sClient == nil {
+	if h.host() == nil {
 		return nil
 	}
 	return edgefn.UnreachableImports(code, h.workerEgressHosts(projectID))

@@ -71,7 +71,9 @@ type FunctionHandler struct {
 	runtimeBudget storage.FunctionsRuntimeStore
 
 	// Per-project runtime fan-out
-	k8sClient     k8s.KubeClient
+	k8sClient k8s.KubeClient
+	// runtimeHost, when set, is where per-project runtimes live instead of the cluster k8sClient names.
+	runtimeHost   RuntimeHost
 	runtimeImage  string
 	runtimeSecret string
 	// corsStore is the per-project browser-origin allowlist (EXC-23).
@@ -332,7 +334,7 @@ func (h *FunctionHandler) runtimeClientFor(ctx context.Context, projectID string
 	}
 	shared, hasShared := h.clients[sharedClientKey]
 	h.clientMu.Unlock()
-	if hasShared && h.k8sClient == nil {
+	if hasShared && h.host() == nil {
 		// Shared-runtime (docker) mode. Nothing here had looked at the
 		// project, so a project the platform must not serve kept running its
 		// functions. The cost is one indexed read by primary key per call,
@@ -346,7 +348,7 @@ func (h *FunctionHandler) runtimeClientFor(ctx context.Context, projectID string
 	}
 
 	// Per-project path — need namespace and to ensure the runtime exists.
-	if h.k8sClient == nil {
+	if h.host() == nil {
 		return nil, fmt.Errorf("no runtime client available")
 	}
 	// Serving an org in good standing starts its runtime when there is none
@@ -385,13 +387,7 @@ func (h *FunctionHandler) runtimeClientFor(ctx context.Context, projectID string
 // newProjectClient builds a client for the project's in-namespace runtime
 // service, authenticated with the project-derived secret (SEC-C5).
 func (h *FunctionHandler) newProjectClient(projectID, namespace string) *edgefn.RuntimeClient {
-	var url string
-	if h.runtimeURLFn != nil {
-		url = h.runtimeURLFn(namespace)
-	} else {
-		url = fmt.Sprintf("http://deno-runtime.%s.svc.cluster.local:8000", namespace)
-	}
-	client := edgefn.NewRuntimeClient(url, edgefn.DeriveRuntimeSecret(h.runtimeSecret, projectID))
+	client := edgefn.NewRuntimeClient(h.runtimeURL(namespace), edgefn.DeriveRuntimeSecret(h.runtimeSecret, projectID))
 	client.SetRetryBudget(h.runtimeWait.retry)
 	return client
 }
