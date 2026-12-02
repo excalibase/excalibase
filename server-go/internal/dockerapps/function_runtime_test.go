@@ -3,6 +3,7 @@ package dockerapps
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -91,7 +92,7 @@ func TestFunctionRuntimeEnsureRunsTheProjectsRuntimeSandboxed(t *testing.T) {
 	if made.host.Runtime != "runsc" || made.state != "running" {
 		t.Errorf("runtime %q state %q, want runsc and running", made.host.Runtime, made.state)
 	}
-	if made.config.User != "1000" {
+	if made.config.User != "1000:1000" {
 		t.Errorf("runs as %q", made.config.User)
 	}
 	assertFunctionRuntimeHardened(t, made)
@@ -226,5 +227,125 @@ func TestFunctionRuntimeNeedsItsSettings(t *testing.T) {
 	}
 	if _, err := NewFunctionRuntime(nil, FunctionRuntimeOptions{Sandbox: "runsc", Provisioning: provisioning}); err == nil {
 		t.Error("no app runtime: want an error")
+	}
+}
+
+func TestWithdrawingAProjectStopsItsFunctionRuntimeAndRestartBringsItBack(t *testing.T) {
+	host, engine := functionRuntime(t, nil)
+	ctx := context.Background()
+	if err := host.Ensure(ctx, testDB, functionSpec()); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.apps.WithdrawProjectWorkloads(ctx, testDB, k8s.WithdrawOptions{}); err != nil {
+		t.Fatalf("withdraw: %v", err)
+	}
+	if state, _ := host.Rollout(ctx, testDB); state == k8s.DenoRuntimeReady {
+		t.Fatalf("a withdrawn project's runtime still runs tenant code: %v", engine.calls)
+	}
+	if err := host.apps.RestartFunctionRuntime(ctx, testDB); err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	if state, _ := host.Rollout(ctx, testDB); state != k8s.DenoRuntimeReady {
+		t.Fatalf("restart left the runtime %v", state)
+	}
+}
+
+func TestRestartingAFunctionRuntimeThatWasNeverMadeIsNotAnError(t *testing.T) {
+	host, _ := functionRuntime(t, nil)
+	if err := host.apps.RestartFunctionRuntime(context.Background(), testDB); err != nil {
+		t.Fatalf("restart with no runtime: %v", err)
+	}
+	if err := host.apps.WithdrawProjectWorkloads(context.Background(), testDB, k8s.WithdrawOptions{}); err != nil {
+		t.Fatalf("withdraw with no runtime: %v", err)
+	}
+}
+
+func TestTeardownRemovesTheFunctionRuntimeAndItsNetwork(t *testing.T) {
+	host, engine := functionRuntime(t, nil)
+	ctx := context.Background()
+	if err := host.Ensure(ctx, testDB, functionSpec()); err != nil {
+		t.Fatal(err)
+	}
+	netName := host.networkName(testDB)
+	if err := host.apps.TeardownProject(ctx, testProject, testDB); err != nil {
+		t.Fatalf("teardown: %v", err)
+	}
+	if exists, _ := host.Exists(ctx, testDB); exists {
+		t.Error("the deleted project's function runtime is still on the host")
+	}
+	if _, ok := engine.networks[netName]; ok {
+		t.Error("the deleted project's function network is still on the host")
+	}
+	if err := host.apps.TeardownProject(ctx, testProject, testDB); err != nil {
+		t.Fatalf("a second teardown: %v", err)
+	}
+}
+
+func TestEnsureAttachesProvisioningAgainAfterItsContainerWasRecreated(t *testing.T) {
+	host, engine := functionRuntime(t, nil)
+	ctx := context.Background()
+	if err := host.Ensure(ctx, functionScope, functionSpec()); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.NetworkDisconnect(ctx, host.networkName(functionScope), provisioning, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.Ensure(ctx, functionScope, functionSpec()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(engine.networks[host.networkName(functionScope)].members, "prov") {
+		t.Fatalf("provisioning cannot reach the runtime: %v", engine.calls)
+	}
+}
+
+func TestFunctionRuntimeIsReplacedWhenItsImageOrSecretChanges(t *testing.T) {
+	for name, change := range map[string]func(*k8s.DenoRuntimeSpec){
+		"image":  func(s *k8s.DenoRuntimeSpec) { s.Image = strings.Replace(s.Image, "0123", "4567", 1) },
+		"secret": func(s *k8s.DenoRuntimeSpec) { s.RuntimeSecret = "rotated" },
+		"tier":   func(s *k8s.DenoRuntimeSpec) { s.Tier = "PRO" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			host, engine := functionRuntime(t, nil)
+			spec := functionSpec()
+			if err := host.Ensure(context.Background(), functionScope, spec); err != nil {
+				t.Fatal(err)
+			}
+			change(&spec)
+			if err := host.Ensure(context.Background(), functionScope, spec); err != nil {
+				t.Fatal(err)
+			}
+			if len(engine.created) != 2 {
+				t.Fatalf("a changed %s must replace the runtime: %v", name, engine.calls)
+			}
+		})
+	}
+}
+
+func TestEnsureStartsAgainARuntimeThatStoppedWithTheSameConfig(t *testing.T) {
+	host, engine := functionRuntime(t, nil)
+	ctx := context.Background()
+	if err := host.Ensure(ctx, functionScope, functionSpec()); err != nil {
+		t.Fatal(err)
+	}
+	engine.created[0].state = "exited"
+	if err := host.Ensure(ctx, functionScope, functionSpec()); err != nil {
+		t.Fatal(err)
+	}
+	if state, _ := host.Rollout(ctx, functionScope); state != k8s.DenoRuntimeReady {
+		t.Fatalf("a stopped runtime stayed %v", state)
+	}
+}
+
+func TestFunctionRuntimeRunsAsTheClusterUserAndGroupWithSwapEqualToMemory(t *testing.T) {
+	host, engine := functionRuntime(t, nil)
+	if err := host.Ensure(context.Background(), functionScope, functionSpec()); err != nil {
+		t.Fatal(err)
+	}
+	made := engine.created[0]
+	if made.config.User != "1000:1000" {
+		t.Errorf("runs as %q, want 1000:1000", made.config.User)
+	}
+	if made.host.MemorySwap != made.host.Memory {
+		t.Errorf("swap %d, memory %d: swap must equal memory", made.host.MemorySwap, made.host.Memory)
 	}
 }

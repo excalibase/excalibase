@@ -369,6 +369,7 @@ func TestHandlerLetsTheFunctionCallerJoinOnlyFunctionRuntimeNetworks(t *testing.
 		"with an alias":     {fnNetwork + "/connect", `{"Container":"excalibase-provisioning","EndpointConfig":{"Aliases":["api.localhost"]}}`},
 		"another unmanaged": {fnNetwork + "/connect", `{"Container":"excalibase-postgres"}`},
 		"the prefix itself": {"/v1.47/networks/" + policy.NetworkPrefix + "fn/connect", `{"Container":"excalibase-provisioning"}`},
+		"fn- with no id":    {"/v1.47/networks/" + policy.NetworkPrefix + "fn-/connect", `{"Container":"excalibase-provisioning"}`},
 		"lookalike prefix":  {"/v1.47/networks/" + policy.NetworkPrefix + "fnx-1/connect", `{"Container":"excalibase-provisioning"}`},
 	} {
 		if resp := call(t, proxy.URL, http.MethodPost, tc.path, tc.body); resp.StatusCode != http.StatusForbidden {

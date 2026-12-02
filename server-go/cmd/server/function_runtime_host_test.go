@@ -17,9 +17,11 @@ const pinnedRuntimeImage = "excalibase/deno-runtime@sha256:0123456789abcdef01234
 
 type stubFunctionBackend struct{ sandboxErr error }
 
-func (s stubFunctionBackend) RequireSandbox(context.Context) error                    { return s.sandboxErr }
-func (stubFunctionBackend) Exists(context.Context, string) (bool, error)              { return true, nil }
-func (stubFunctionBackend) Ensure(context.Context, string, k8s.DenoRuntimeSpec) error { return nil }
+func (s stubFunctionBackend) RequireSandbox(context.Context) error       { return s.sandboxErr }
+func (stubFunctionBackend) Exists(context.Context, string) (bool, error) { return true, nil }
+func (s stubFunctionBackend) Ensure(context.Context, string, k8s.DenoRuntimeSpec) error {
+	return s.sandboxErr
+}
 func (stubFunctionBackend) Rollout(context.Context, string) (k8s.DenoRolloutState, error) {
 	return k8s.DenoRuntimeReady, nil
 }
@@ -55,8 +57,8 @@ func TestSingleHostFunctionHostReportsAMissingSandboxAsTheHandlersError(t *testi
 	if err := host.RequireSandbox(context.Background()); !errors.Is(err, handler.ErrSandboxUnavailable) {
 		t.Fatalf("RequireSandbox = %v, want the handler's ErrSandboxUnavailable so the route answers 503", err)
 	}
-	if err := host.Ensure(context.Background(), "ns", k8s.DenoRuntimeSpec{}); err != nil {
-		t.Fatal(err)
+	if err := host.Ensure(context.Background(), "ns", k8s.DenoRuntimeSpec{}); !errors.Is(err, handler.ErrSandboxUnavailable) {
+		t.Fatalf("Ensure = %v, want the handler's ErrSandboxUnavailable", err)
 	}
 	host.inner = stubFunctionBackend{sandboxErr: errors.New("engine down")}
 	if err := host.RequireSandbox(context.Background()); errors.Is(err, handler.ErrSandboxUnavailable) || err == nil {

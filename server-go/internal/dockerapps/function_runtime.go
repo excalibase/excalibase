@@ -24,7 +24,7 @@ var ErrNoFunctionSandbox = errors.New("the function sandbox is not available")
 const (
 	componentFunctionRuntime = "function-runtime"
 	labelFunctionConfig      = "excalibase.function-config"
-	functionRuntimeUser      = "1000"
+	functionRuntimeUser      = "1000:1000"
 	functionRuntimePort      = 8000
 	functionPidsLimit        = int64(256)
 	gvisorRuntime            = "runsc"
@@ -57,7 +57,9 @@ func NewFunctionRuntime(apps *Runtime, opts FunctionRuntimeOptions) (*FunctionRu
 	if opts.Provisioning == "" {
 		return nil, errors.New("function runtimes need provisioning's container name")
 	}
-	return &FunctionRuntime{apps: apps, engine: apps.engine, opts: opts}, nil
+	runtime := &FunctionRuntime{apps: apps, engine: apps.engine, opts: opts}
+	apps.functions = runtime
+	return runtime, nil
 }
 
 func functionContainerName(scope string) string { return managedPrefix + "fn-" + shortHash(scope, 12) }
@@ -124,6 +126,11 @@ func (f *FunctionRuntime) Ensure(ctx context.Context, scope string, spec k8s.Den
 	if err := imageref.RequirePinned(spec.Image); err != nil {
 		return fmt.Errorf("function runtime image: %w", err)
 	}
+	// Every time: provisioning's attachment is lost when its container is recreated, and an
+	// unchanged runtime must not leave it unreachable.
+	if err := f.ensureNetwork(ctx, scope); err != nil {
+		return err
+	}
 	name, config := functionContainerName(scope), functionConfigHash(spec)
 	current, err := f.engine.ContainerInspect(ctx, name)
 	switch {
@@ -135,9 +142,6 @@ func (f *FunctionRuntime) Ensure(ctx context.Context, scope string, spec k8s.Den
 		}
 	case !errdefs.IsNotFound(err):
 		return fmt.Errorf("read the function runtime: %w", err)
-	}
-	if err := f.ensureNetwork(ctx, scope); err != nil {
-		return err
 	}
 	return f.create(ctx, scope, spec, config)
 }
@@ -173,6 +177,41 @@ func (f *FunctionRuntime) ensureImage(ctx context.Context, ref string) error {
 		return fmt.Errorf("read the function runtime image: %w", err)
 	}
 	return pullToEnd(ctx, f.engine, ref, "")
+}
+
+// stop halts the runtime, as a suspension or a scheduled deletion does; a runtime never made is fine.
+func (f *FunctionRuntime) stop(ctx context.Context, scope string) error {
+	timeout := appStopSeconds
+	err := f.engine.ContainerStop(ctx, functionContainerName(scope), container.StopOptions{Timeout: &timeout})
+	if err != nil && !errdefs.IsNotFound(err) {
+		return fmt.Errorf("stop the function runtime: %w", err)
+	}
+	return nil
+}
+
+// start brings back a runtime stop halted; a runtime never made is fine.
+func (f *FunctionRuntime) start(ctx context.Context, scope string) error {
+	err := f.engine.ContainerStart(ctx, functionContainerName(scope), container.StartOptions{})
+	if err != nil && !errdefs.IsNotFound(err) {
+		return fmt.Errorf("start the function runtime: %w", err)
+	}
+	return nil
+}
+
+// remove deletes the runtime and its network when its project is deleted.
+func (f *FunctionRuntime) remove(ctx context.Context, scope string) error {
+	name := functionContainerName(scope)
+	if err := f.engine.ContainerRemove(ctx, name, container.RemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
+		return fmt.Errorf("remove the function runtime: %w", err)
+	}
+	netName := f.networkName(scope)
+	if err := f.engine.NetworkDisconnect(ctx, netName, f.opts.Provisioning, true); err != nil && !notMember(err) {
+		return fmt.Errorf("take provisioning off the function runtime's network: %w", err)
+	}
+	if err := f.engine.NetworkRemove(ctx, netName); err != nil && !errdefs.IsNotFound(err) {
+		return fmt.Errorf("remove the function runtime's network: %w", err)
+	}
+	return nil
 }
 
 // ensureNetwork makes the runtime's own network and puts provisioning on it. The network is
