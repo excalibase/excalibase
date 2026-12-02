@@ -55,3 +55,14 @@ func TestStopAppLoadingCode_LeavesACleanAppRunningAndUnmarked(t *testing.T) {
 		t.Fatalf("a refused stop must not leave a lifecycle failure: %+v", got)
 	}
 }
+
+func TestStopAppLoadingCode_DoesNotClaimAnAppAlreadyStopped(t *testing.T) {
+	f := newLifecycleFixture(t, apphost.StatusStopped)
+	succeededDeployWith(f, literal("LD_PRELOAD", "/tmp/x.so"))
+
+	_, stopped, err := f.svc.StopAppLoadingCode(context.Background(), f.app.ProjectID, f.app.ID)
+
+	if err != nil || stopped {
+		t.Fatalf("stopped %v, err %v; an app already stopped was not stopped by us", stopped, err)
+	}
+}

@@ -48,6 +48,9 @@ func (s *AppDeployService) StopAppLoadingCode(ctx context.Context, projectID, ap
 	var variables []string
 	from := append([]string{apphost.StatusCreated, apphost.StatusResuming}, pausableStatuses...)
 	_, err := s.pause(ctx, projectID, appID, from, func(app *apphost.App) error {
+		if app.Status == apphost.StatusStopped {
+			return errNoCodeLoad
+		}
 		found, err := s.CodeLoadVariables(app)
 		if err != nil && len(found) == 0 {
 			return err
