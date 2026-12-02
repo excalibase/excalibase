@@ -70,7 +70,7 @@ func (f *FunctionRuntime) networkName(scope string) string {
 
 // URL is where provisioning reaches the runtime: its name on the runtime's own network.
 func (f *FunctionRuntime) URL(scope string) string {
-	return "http://" + functionContainerName(scope) + ":" + strconv.Itoa(functionRuntimePort)
+	return "http://" + functionContainerName(scope) + ":" + strconv.Itoa(functionRuntimePort) //NOSONAR the runtime's name on its own internal network, where no certificate can be issued
 }
 
 // RequireSandbox is asked on every request, so a gVisor that goes away is noticed at once.

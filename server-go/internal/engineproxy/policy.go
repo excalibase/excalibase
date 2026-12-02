@@ -287,7 +287,7 @@ func (p Policy) checkOnTheWildcard(hostConfig map[string]any, endpoints map[stri
 	}
 	buildEgress := p.NetworkPrefix + BuildEgressNetwork
 	if _, joined := endpoints[buildEgress]; joined || mode == buildEgress {
-		return refuse("network %q is the builds' proxy's alone", buildEgress)
+		return refuse(buildEgressAlone, buildEgress)
 	}
 	return nil
 }
@@ -527,3 +527,6 @@ func isZero(value any) bool {
 	}
 	return false
 }
+
+// buildEgressAlone is the refusal for a network only the builds' proxy may join.
+const buildEgressAlone = "network %q is the builds' proxy's alone"
