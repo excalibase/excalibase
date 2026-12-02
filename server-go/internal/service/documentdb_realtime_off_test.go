@@ -64,3 +64,16 @@ func TestWithTheFeatureOnTheReconcileChangesNothing(t *testing.T) {
 		t.Fatalf("report %+v releases %v", report, h.kube.HelmReleases)
 	}
 }
+
+func TestTheReconcileLeavesAProjectWithoutDocumentsAlone(t *testing.T) {
+	h, inst, _ := clusterDocuments(t, documentDBAnswers{setUp: true})
+	inst.DocumentDB = false
+	if err := h.store.Update(inst); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.SetFeatures(features.NewStatic())
+	report := h.svc.ReconcileDocumentWatchers(context.Background())
+	if report.Removed != 0 || len(h.kube.Calls) != 0 && strings.Contains(strings.Join(h.kube.Calls, ","), "UninstallHelmChart") {
+		t.Fatalf("report %+v calls %v", report, h.kube.Calls)
+	}
+}
