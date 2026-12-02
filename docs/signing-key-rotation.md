@@ -38,6 +38,12 @@ Worst cases, from the moment `emergency` returns:
 
 So an emergency is closed everywhere in about 35 s normally and in about 105 s when the bus is down, and any component that cannot refresh at all stops trusting its keys after 5 minutes. An auth pod that is stale also answers 503 on the JWKS. Restarting auth, graphql and provisioning remains the fallback if a pod is not recovering.
 
+## A key-store outage longer than 5 minutes stops logins
+
+Every verifier refuses its keys once it has gone 5 minutes without a successful refresh: auth, the engine and the functions gateway. This is deliberate and fails closed. If the vault, provisioning or (for the engine) auth is unreachable for more than 5 minutes, **token verification and login stop** (auth answers 503 on the JWKS, the engine and the gateway reject every token) until the source is back. Nothing needs restarting: each component retries on its own (auth every 60 s, the engine and the gateway once the 10 s retry gap passes), and service resumes on the first successful refresh.
+
+To recover: bring the vault or provisioning back (unseal it if it restarted sealed: Studio `/setup`, or `excalibase-provisioning vault unseal`), then watch `GET status`; `authPods` shows each pod's key ids again once it has reloaded. Restart a pod only if it does not recover within a few minutes of the source returning. A planned vault maintenance window should stay under 5 minutes, or be scheduled when a login outage is acceptable.
+
 `status` shows `authPods`: the key ids each pod serves, so you can see when every pod is on the new key.
 
 If a promote or an emergency answers that the legacy leaves were not updated, the ring is already written and every key is published; repair the old leaves with `POST /api/admin/signing-key/mirror-legacy` (for example `curl -X POST -H "Cookie: ..." https://STUDIO_HOST/api/admin/signing-key/mirror-legacy`). The two legacy leaves are written together: if the second write fails the first is put back, so they never hold halves of two keys.
