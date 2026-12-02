@@ -209,7 +209,7 @@ func (s *MetricsService) collectCNPGMetrics(ctx context.Context, inst *domain.Da
 	totalActive := sumMetric(labeled, "cnpg_backends_total")
 	if tierInstances > 1 {
 		for i := 2; i <= tierInstances; i++ {
-			pod := fmt.Sprintf("%s-postgres-%d", inst.ProjectID, i)
+			pod := inst.Infra.PostgresPod(i)
 			replicaRaw, err := s.execMetricsFetch(ctx, inst.Namespace, pod)
 			if err == nil {
 				totalActive += sumMetric(parseLabeledMetrics(replicaRaw), "cnpg_backends_total")

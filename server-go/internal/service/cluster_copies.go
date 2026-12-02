@@ -52,7 +52,7 @@ func (s *ProvisioningService) liveCopies(ctx context.Context, inst *domain.Datab
 	if inst.NoDatabase || s.requireKubernetes(inst) != nil || inst.Status == string(domain.StageFailed) || domain.IsDeletionStatus(inst.Status) {
 		return 1, nil
 	}
-	gvr, name, field := k8s.CNPGClusterGVR, inst.ProjectID+postgresSuffix, cnpgInstancesField
+	gvr, name, field := k8s.CNPGClusterGVR, inst.Infra.PostgresCluster(), cnpgInstancesField
 	if inst.DBType == domain.MySQL {
 		gvr, name, field = k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.ProjectID), mocoReplicasField
 	}

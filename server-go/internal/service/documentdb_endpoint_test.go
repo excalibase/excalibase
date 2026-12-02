@@ -28,6 +28,7 @@ func newMongoEndpointFixture(t *testing.T, documentDB bool) *mongoEndpointFixtur
 	t.Helper()
 	inst := &domain.DatabaseInstance{
 		ProjectID:      "proj-mongo0001",
+		Infra:          domain.NewInfraNames("proj-mongo0001"),
 		Namespace:      "org-a-proj-mongo0001",
 		Host:           "proj-mongo0001-postgres-rw.org-a-proj-mongo0001.svc.cluster.local",
 		DatabaseName:   "appdb",

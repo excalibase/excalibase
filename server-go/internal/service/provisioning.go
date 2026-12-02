@@ -771,6 +771,7 @@ func (s *ProvisioningService) prepareProvisioning(ctx context.Context, req *doma
 	namespace := fmt.Sprintf("%s-%s", req.OrgID, projectRef)
 	inst := &domain.DatabaseInstance{
 		ProjectID:      projectRef,
+		Infra:          domain.NewInfraNames(projectRef),
 		ProjectName:    req.ProjectName,
 		OrgID:          req.OrgID,
 		OwnerID:        req.OwnerID,

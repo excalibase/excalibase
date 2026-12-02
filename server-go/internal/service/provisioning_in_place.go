@@ -101,7 +101,7 @@ func (s *ProvisioningService) ReapplyCredentials(ctx context.Context, inst *doma
 	case inst.DeploymentMode == domain.ModeDocker && s.dockerClient != nil:
 		_, err = s.dockerClient.ExecInContainerStdin(ctx, inst.Namespace, psql, statement)
 	case s.k8sClient != nil:
-		_, err = s.k8sClient.ExecInPodStdin(ctx, inst.Namespace, inst.ProjectID+primaryPodSuffix, "postgres", psql, statement)
+		_, err = s.k8sClient.ExecInPodStdin(ctx, inst.Namespace, inst.Infra.PostgresPrimaryPod(), "postgres", psql, statement)
 	default:
 		return ErrCredentialRotationUnavailable
 	}

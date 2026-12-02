@@ -112,7 +112,7 @@ func (s *ProvisioningService) rolesPending(ctx context.Context, inst *domain.Dat
 	if unfiled, err := s.missingRuntimeLogin(ctx, inst.ProjectID); err != nil || unfiled {
 		return unfiled, err
 	}
-	exec := s.roleSQLExecer(inst.Namespace, inst.ProjectID+primaryPodSuffix)
+	exec := s.roleSQLExecer(inst.Namespace, inst.Infra.PostgresPrimaryPod())
 	state, err := probePlatform(ctx, exec, inst)
 	if err != nil || state.appReachesAuth || state.schemasDrifted {
 		return err == nil, err
@@ -335,7 +335,7 @@ func (s *ProvisioningService) ensureClusterCertLogins(ctx context.Context, inst 
 	if s.k8sClient == nil || s.dockerClient != nil || inst.DeploymentMode == domain.ModeDocker {
 		return nil
 	}
-	name := inst.ProjectID + postgresClusterSuffix
+	name := inst.Infra.PostgresCluster()
 	var err error
 	for attempt := 0; attempt < clusterUpdateAttempts; attempt++ {
 		if err = s.rewriteClusterCertLogins(ctx, inst.Namespace, name); !apierrors.IsConflict(err) {

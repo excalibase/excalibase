@@ -117,7 +117,7 @@ func newK8sUpgradeWorld(t *testing.T) *k8sUpgradeWorld {
 	mock.CRDs["org-src/src-backups"] = store
 	w := &k8sUpgradeWorld{
 		mock: mock, now: time.Date(2026, 10, 29, 10, 0, 0, 0, time.UTC),
-		inst:     &domain.DatabaseInstance{ProjectID: "src", OrgID: "org", Namespace: "org-src", PostgresVersion: "16", Status: "UPGRADING"},
+		inst:     &domain.DatabaseInstance{ProjectID: "src", Infra: domain.NewInfraNames("src"), OrgID: "org", Namespace: "org-src", PostgresVersion: "16", Status: "UPGRADING"},
 		progress: &recordingProgress{},
 		backups:  &fakeSafetyBackups{},
 	}

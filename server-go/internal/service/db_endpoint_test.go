@@ -136,6 +136,7 @@ const (
 func endpointInstance(status string) *domain.DatabaseInstance {
 	return &domain.DatabaseInstance{
 		ProjectID:      endpointProject,
+		Infra:          domain.NewInfraNames(endpointProject),
 		Namespace:      endpointNamespace,
 		DeploymentMode: domain.ModeK8s,
 		Status:         status,

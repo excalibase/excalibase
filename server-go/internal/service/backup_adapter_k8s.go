@@ -143,7 +143,7 @@ func (a *K8sBackupAdapter) BackupMajor(ctx context.Context, src *domain.Database
 	if err != nil {
 		return "", fmt.Errorf("%w: %s: %w", ErrRestoreBackupUnusable, name, err)
 	}
-	if cluster, _, _ := unstructured.NestedString(obj.Object, "spec", "cluster", "name"); cluster != src.ProjectID+postgresClusterSuffix {
+	if cluster, _, _ := unstructured.NestedString(obj.Object, "spec", "cluster", "name"); cluster != src.Infra.PostgresCluster() {
 		return "", fmt.Errorf("%w: %s belongs to another cluster", ErrRestoreBackupUnusable, name)
 	}
 	if major, found, err := unstructured.NestedInt64(obj.Object, "status", "majorVersion"); found && err == nil && major > 0 {
@@ -212,7 +212,7 @@ func (a *K8sBackupAdapter) TriggerManual(ctx context.Context, inst *domain.Datab
 		clock = time.Now
 	}
 	backupName := func(at time.Time) string {
-		return fmt.Sprintf("%s-backup-%s", inst.ProjectID, at.Format("20060102-150405"))
+		return fmt.Sprintf("%s-backup-%s", inst.Infra.BackupPrefix, at.Format("20060102-150405"))
 	}
 	var created string
 	started, err := a.stamps.claim(ctx, a.nameLock, inst.ProjectID, clock(),
@@ -250,7 +250,7 @@ func (a *K8sBackupAdapter) List(ctx context.Context, inst *domain.DatabaseInstan
 	if err != nil {
 		return nil, fmt.Errorf("list backups of %s: %w", inst.ProjectID, err)
 	}
-	cluster := inst.ProjectID + postgresClusterSuffix
+	cluster := inst.Infra.PostgresCluster()
 	refs := make([]BackupRef, 0, len(objects))
 	for _, obj := range objects {
 		if name, _, _ := unstructured.NestedString(obj.Object, "spec", "cluster", "name"); name == cluster {
@@ -539,7 +539,7 @@ func (a *K8sBackupAdapter) createRestoreCluster(ctx context.Context, pc *provisi
 			return fmt.Errorf("apply restore object store %s: %w", store.GetName(), err)
 		}
 	}
-	clusterName := req.TargetProjectID + postgresClusterSuffix
+	clusterName := domain.NewInfraNames(req.TargetProjectID).PostgresCluster()
 	if err := a.k8sClient.ApplyCRD(ctx, k8s.CNPGClusterGVR, newNamespace, target.cluster); err != nil {
 		return fmt.Errorf("apply restore CRD: %w", err)
 	}
@@ -585,7 +585,7 @@ func (a *K8sBackupAdapter) scheduleBackups(ctx context.Context, target restoreTa
 // so an operator that never reconciles — or never installed — can only end
 // in the wait's timeout, never in a completed restore.
 func (a *K8sBackupAdapter) waitForRecoveredCluster(ctx context.Context, namespace, projectID string) error {
-	cluster := projectID + postgresClusterSuffix
+	cluster := domain.NewInfraNames(projectID).PostgresCluster()
 	return a.poller.WaitUntilReady(ctx, "recovered cluster "+cluster, func(ctx context.Context) (bool, error) {
 		obj, err := a.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, namespace, cluster)
 		if err != nil {
@@ -628,12 +628,13 @@ func isUnrecoverableClusterPhase(phase string) bool {
 // own CNPG secret; the password is left empty when there is none.
 func (a *K8sBackupAdapter) restoredInstance(ctx context.Context, src *domain.DatabaseInstance, req domain.RestoreRequest, target restoreTarget) *domain.DatabaseInstance {
 	newProject, newNamespace := target.project, target.namespace
+	newNames := domain.NewInfraNames(newProject)
 	dbName := src.DatabaseName
 	if dbName == "" {
 		dbName = defaultRestoreDatabase
 	}
 	username, password := src.Username, ""
-	if secret, err := a.k8sClient.GetSecret(ctx, newNamespace, newProject+"-postgres-app"); err == nil {
+	if secret, err := a.k8sClient.GetSecret(ctx, newNamespace, newNames.PostgresOwnerSecret()); err == nil {
 		if u := string(secret["username"]); u != "" {
 			username, password = u, string(secret["password"])
 		}
@@ -649,8 +650,9 @@ func (a *K8sBackupAdapter) restoredInstance(ctx context.Context, src *domain.Dat
 		Tier:                  target.plan.Tier,
 		DeploymentMode:        domain.ModeK8s,
 		Namespace:             newNamespace,
-		Host:                  fmt.Sprintf("%s-postgres-rw.%s.svc.cluster.local", newProject, newNamespace),
-		ReadOnlyHost:          fmt.Sprintf("%s-postgres-r.%s.svc.cluster.local", newProject, newNamespace),
+		Infra:                 newNames,
+		Host:                  newNames.PostgresService("rw") + ".svc.cluster.local",
+		ReadOnlyHost:          newNames.PostgresService("r") + ".svc.cluster.local",
 		Port:                  &port,
 		DatabaseName:          dbName,
 		Username:              username,

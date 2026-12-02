@@ -94,7 +94,7 @@ func (a *K8sBackupAdapter) completedBackupID(ctx context.Context, src *domain.Da
 	phase, _, _ := unstructured.NestedString(obj.Object, "status", "phase")
 	barmanID, _, _ := unstructured.NestedString(obj.Object, "status", "backupId")
 	switch {
-	case cluster != src.ProjectID+postgresClusterSuffix:
+	case cluster != src.Infra.PostgresCluster():
 		return "", fmt.Errorf("%w: %s belongs to another cluster", ErrRestoreBackupUnusable, name)
 	case phase != cnpgBackupCompleted:
 		return "", fmt.Errorf("%w: %s is %q", ErrRestoreBackupUnusable, name, phase)

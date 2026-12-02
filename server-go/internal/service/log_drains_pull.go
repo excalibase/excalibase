@@ -45,7 +45,7 @@ func drainLogSelector(inst *domain.DatabaseInstance) string {
 		return mysqlLogSelector(inst.Namespace, inst.ProjectID)
 	}
 	return fmt.Sprintf("{namespace=%s,cnpg_io_cluster=%s,container=%s}", strconv.Quote(inst.Namespace),
-		strconv.Quote(inst.ProjectID+postgresSuffix), strconv.Quote("postgres"))
+		strconv.Quote(inst.Infra.PostgresCluster()), strconv.Quote("postgres"))
 }
 
 // Pull leases at most one batch for each of up to limit due drains, within

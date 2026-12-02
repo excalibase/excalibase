@@ -223,7 +223,7 @@ func (s *ProvisioningService) primaryPodLog(ctx context.Context, inst *domain.Da
 		window = defaultLogSearchWindow
 	}
 	if inst.DBType != domain.MySQL {
-		return s.k8sClient.PodLogSince(ctx, inst.Namespace, inst.ProjectID+primaryPodSuffix, "postgres", lines, window)
+		return s.k8sClient.PodLogSince(ctx, inst.Namespace, inst.Infra.PostgresPrimaryPod(), "postgres", lines, window)
 	}
 	// MOCO moves the primary on failover; its cluster status names the current one.
 	cluster, err := s.k8sClient.GetCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.ProjectID))

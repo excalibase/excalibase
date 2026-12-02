@@ -188,7 +188,7 @@ func (h *AdminHandler) addUsage(ctx context.Context, row map[string]interface{},
 	if h.prom != nil {
 		// Prometheus container_* metrics use the project pod label;
 		// use a 5m rate so transients don't dominate.
-		pod := inst.ProjectID + "-postgres-1"
+		pod := inst.Infra.PostgresPrimaryPod()
 		cpu, cpuErr := h.prom.InstantValue(ctx,
 			fmt.Sprintf(`rate(container_cpu_usage_seconds_total{namespace=%q, pod=%q, container="postgres"}[5m])`, inst.Namespace, pod))
 		mem, memErr := h.prom.InstantValue(ctx,

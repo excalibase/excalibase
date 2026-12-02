@@ -331,7 +331,7 @@ func (r *DBReadAddressService) readerSpec(inst *domain.DatabaseInstance, port in
 	spec := k8s.PublicDBServiceSpec{
 		Name:             domain.DBReadAddressServiceName(inst.ProjectID, inst.DBType),
 		Port:             port,
-		ReadWriteService: inst.ProjectID + "-postgres-ro",
+		ReadWriteService: inst.Infra.PostgresService("ro"),
 		SharedIPKey:      r.inner.sharedIPKey,
 		ProjectID:        inst.ProjectID,
 	}
@@ -345,7 +345,7 @@ func (r *DBReadAddressService) readerSpec(inst *domain.DatabaseInstance, port in
 // replicas is the cluster's copies beside the primary, read from the cluster
 // itself: a plan change moves it, the tier does not say.
 func (r *DBReadAddressService) replicas(ctx context.Context, inst *domain.DatabaseInstance) (int, error) {
-	gvr, name, field := k8s.CNPGClusterGVR, inst.ProjectID+postgresClusterSuffix, "instances"
+	gvr, name, field := k8s.CNPGClusterGVR, inst.Infra.PostgresCluster(), "instances"
 	if inst.DBType == domain.MySQL {
 		gvr, name, field = k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.ProjectID), "replicas"
 	}
