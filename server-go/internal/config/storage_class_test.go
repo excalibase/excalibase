@@ -68,3 +68,22 @@ func TestValidateRefusesAStorageClassThatIsNotAName(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadReadsTheAppDiskStorageClass(t *testing.T) {
+	t.Setenv("CORS_ORIGINS", "https://app.example.com")
+	t.Setenv("TENANT_STORAGE_CLASS", "excalibase-tenant")
+	if got := Load().AppDiskClass(); got != "excalibase-tenant" {
+		t.Errorf("unset: app disks use %q, want the tenant class", got)
+	}
+	t.Setenv("APP_DISK_STORAGE_CLASS", " excalibase-tenant-noexec ")
+	cfg := Load()
+	if got := cfg.AppDiskClass(); got != "excalibase-tenant-noexec" || cfg.TenantStorageClass != "excalibase-tenant" {
+		t.Errorf("app disks use %q (tenant class %q): only app disks move", got, cfg.TenantStorageClass)
+	}
+}
+
+func TestValidateRefusesAnAppDiskClassThatIsNotAName(t *testing.T) {
+	if err := (AppConfig{ProvisionerMode: "k8s", AppDiskStorageClass: "Not A Class"}).Validate(); err == nil {
+		t.Error("an invalid app disk storage class name must be refused at boot")
+	}
+}

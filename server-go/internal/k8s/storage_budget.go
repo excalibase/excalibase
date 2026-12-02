@@ -23,6 +23,8 @@ var LVMNodeGVR = schema.GroupVersionResource{Group: "local.openebs.io", Version:
 var (
 	// ErrStorageNotSized refuses a tenant class whose volumes are not held to their size.
 	ErrStorageNotSized = errors.New("the tenant storage class does not enforce each volume's size")
+	// ErrStorageNotNoexec refuses an app-disk class whose volumes could hold a file that is run.
+	ErrStorageNotNoexec = errors.New("the app disk storage class does not mount noexec")
 	// ErrStorageCapacityUnknown: the storage layer did not report the storage to budget.
 	ErrStorageCapacityUnknown = errors.New("the storage layer does not report its capacity")
 )
@@ -46,6 +48,29 @@ type StorageAllocation struct {
 
 // Total is everything allocated.
 func (a StorageAllocation) Total() int64 { return a.TenantBytes + a.PlatformBytes + a.PendingBytes }
+
+// RequireNoexecStorageClass refuses an app-disk class whose volumes could be executed from: the
+// class must exist and mount with noexec, nosuid and nodev, and must not allow exec, suid or dev (EXC-844).
+func (c *Client) RequireNoexecStorageClass(ctx context.Context, name string) error {
+	class, err := c.clientset.StorageV1().StorageClasses().Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return fmt.Errorf("%w: StorageClass %q does not exist", ErrStorageNotNoexec, name)
+	}
+	if err != nil {
+		return fmt.Errorf("read StorageClass %q: %w", name, err)
+	}
+	for _, required := range []string{"noexec", "nosuid", "nodev"} {
+		if !slices.Contains(class.MountOptions, required) {
+			return fmt.Errorf("%w: StorageClass %q does not mount with %s", ErrStorageNotNoexec, name, required)
+		}
+	}
+	for _, refused := range []string{"exec", "suid", "dev"} {
+		if slices.Contains(class.MountOptions, refused) {
+			return fmt.Errorf("%w: StorageClass %q mounts with %s", ErrStorageNotNoexec, name, refused)
+		}
+	}
+	return nil
+}
 
 // RequireSizedStorageClass refuses a class that is missing, cannot grow, or
 // does not come from a provisioner known to make volumes of exactly their size.

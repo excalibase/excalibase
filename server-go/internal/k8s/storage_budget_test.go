@@ -143,6 +143,28 @@ func TestRequireSizedStorageClass(t *testing.T) {
 	}
 }
 
+func TestRequireNoexecStorageClass(t *testing.T) {
+	noexec := []string{"noexec", "nosuid", "nodev"}
+	c, _, _ := budgetFakeClient(
+		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "noexec"}, Provisioner: "local.csi.openebs.io", MountOptions: noexec},
+		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "noexec-extra"}, Provisioner: "local.csi.openebs.io", MountOptions: append([]string{"discard"}, noexec...)},
+		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "plain"}, Provisioner: "local.csi.openebs.io"},
+		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "no-nodev"}, Provisioner: "local.csi.openebs.io", MountOptions: []string{"noexec", "nosuid"}},
+		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "exec"}, Provisioner: "local.csi.openebs.io", MountOptions: []string{"noexec", "nosuid", "nodev", "exec"}},
+	)
+	ctx := context.Background()
+	for _, name := range []string{"noexec", "noexec-extra"} {
+		if err := c.RequireNoexecStorageClass(ctx, name); err != nil {
+			t.Errorf("%s refused: %v", name, err)
+		}
+	}
+	for _, name := range []string{"plain", "no-nodev", "exec", "missing"} {
+		if err := c.RequireNoexecStorageClass(ctx, name); !errors.Is(err, ErrStorageNotNoexec) {
+			t.Errorf("%s: err = %v, want ErrStorageNotNoexec", name, err)
+		}
+	}
+}
+
 // recordingReserver admits up to room bytes and records every reservation.
 type recordingReserver struct {
 	room  int64

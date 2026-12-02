@@ -224,6 +224,8 @@ type MockClient struct {
 	StorageErr error
 	// VolumeGroupBytes answers LVMVolumeGroupBytes; 0 is ErrStorageCapacityUnknown.
 	VolumeGroupBytes int64
+	// NoexecClassErr answers RequireNoexecStorageClass.
+	NoexecClassErr error
 	// SizedClassErr answers RequireSizedStorageClass.
 	SizedClassErr error
 	// PullSecretsDeleted records "namespace/registry" per DeleteRegistryPullSecrets call.
@@ -1463,7 +1465,14 @@ func (m *MockClient) LVMVolumeGroupBytes(ctx context.Context, namespace, volumeG
 }
 
 func (m *MockClient) RequireSizedStorageClass(ctx context.Context, name string, provisioners []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Calls = append(m.Calls, "RequireSizedStorageClass:"+name)
 	return m.SizedClassErr
+}
+
+func (m *MockClient) RequireNoexecStorageClass(ctx context.Context, name string) error {
+	return m.NoexecClassErr
 }
 
 func (m *MockClient) CreateAppDisk(ctx context.Context, namespace string, app *apphost.App, storageClass string, opts DiskJobOptions) error {
