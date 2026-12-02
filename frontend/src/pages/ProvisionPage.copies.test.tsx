@@ -20,10 +20,10 @@ function plan(tier: string, maxCopies: number) {
   return { tier, version: 1, maxProjects: 5, instances: 3, maxCopies, storageSize: '5Gi', memory: '512Mi', cpu: '0.5' };
 }
 
-function renderPage(options: { feature: boolean; tier: string; maxCopies: number }) {
+function renderPage(options: { feature: boolean; tier: string; maxCopies: number; singleHost?: boolean }) {
   vi.mocked(listMyOrgs).mockResolvedValue([{ id: 'org-1', name: 'Acme', slug: 'acme', tier: options.tier, ownerId: 'u1' }]);
   vi.mocked(api.get).mockImplementation(async (url: string) => {
-    if (url === '/config') return { data: { deploymentMode: 'cloud', features: { dbha: options.feature } } } as never;
+    if (url === '/config') return { data: { deploymentMode: 'cloud', features: { dbha: options.feature, hostmetrics: options.singleHost ?? false } } } as never;
     if (url === '/postgres/catalog') return { data: CATALOG } as never;
     if (url === '/tiers') return { data: [plan(options.tier, options.maxCopies)] } as never;
     throw new Error(`unexpected GET ${url}`);
@@ -44,6 +44,13 @@ async function loaded() {
 
 describe('ProvisionPage copies', () => {
   beforeEach(() => vi.clearAllMocks());
+
+  test('says a single host runs one copy and offers no choice', async () => {
+    renderPage({ feature: true, tier: 'STANDARD', maxCopies: 3, singleHost: true });
+    await loaded();
+    expect(await screen.findByTestId('provision-copies-single-host')).toBeInTheDocument();
+    expect(screen.queryByTestId('provision-copies')).not.toBeInTheDocument();
+  });
 
   test('offers one to the plan maximum when the feature is on', async () => {
     renderPage({ feature: true, tier: 'STANDARD', maxCopies: 3 });

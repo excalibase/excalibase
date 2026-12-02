@@ -142,6 +142,8 @@ export function ProvisionPage() {
   const mysqlCatalog = useMySQLCatalog(mysqlOn);
   const { enabled: choosePasswordOn } = useFeatureEnabled('onetimecredentials');
   const { enabled: copiesOn } = useFeatureEnabled('dbha');
+  // Only a single-host install has host metrics; it runs one copy of each database (ADR 0038).
+  const { enabled: singleHost } = useFeatureEnabled('hostmetrics');
   const [copies, setCopies] = useState(1);
   const [password, setPassword] = useState('');
   // The one-time password, held here only until the customer has saved it.
@@ -190,7 +192,7 @@ export function ProvisionPage() {
   const planConfig = tierConfigs?.find((tc) => tc.tier === selectedOrg?.tier);
 
   // One copy is the default and is not sent; more are an explicit choice the plan allows (EXC-952).
-  const copiesOffered = copiesOn && !withoutDatabase ? (planConfig?.maxCopies ?? 1) : 1;
+  const copiesOffered = copiesOn && !singleHost && !withoutDatabase ? (planConfig?.maxCopies ?? 1) : 1;
   const chosenCopies = copies > 1 && copies <= copiesOffered ? { copies } : {};
   const databaseSettings = (): DatabaseSettings =>
     isMySQL
@@ -412,6 +414,11 @@ export function ProvisionPage() {
                     </ul>
                   )}
                   <p className="text-xs text-text-tertiary mt-2">Projects take their organization&apos;s plan.</p>
+                  {copiesOn && singleHost && (
+                    <p className="mt-3 text-xs text-text-tertiary" data-testid="provision-copies-single-host">
+                      This installation runs one copy of each database. More copies need several machines.
+                    </p>
+                  )}
                   {copiesOffered > 1 && (
                     <CopiesChoice engine={engine} max={copiesOffered} value={copies} onChange={setCopies} />
                   )}

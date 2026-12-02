@@ -281,3 +281,84 @@ func TestApplyOrgTier_EnterpriseFiveCopiesAreRecorded(t *testing.T) {
 		t.Errorf("recorded copies = %d, want the 5 the plan runs", got)
 	}
 }
+
+// A restore or a copy comes back with the copies the source runs, not the plan's count.
+func TestRestorePlan_KeepsTheSourcesCopies(t *testing.T) {
+	svc, store, _ := setupCopiesTest(t)
+	withBackupTarget(t, svc)
+	source, _ := store.FindByProjectID(testOpsDB)
+	plan, err := svc.RestorePlan(context.Background(), source)
+	if err != nil || plan.Config.Instances != 1 {
+		t.Fatalf("a 1-copy source restored with %d copies (%v), want 1", plan.Config.Instances, err)
+	}
+	three := 3
+	source.Copies = &three
+	if plan, err = svc.RestorePlan(context.Background(), source); err != nil || plan.Config.Instances != 3 {
+		t.Fatalf("a 3-copy source restored with %d copies (%v), want 3", plan.Config.Instances, err)
+	}
+	svc.flags = features.NewStatic()
+	one := 1
+	source.Copies = &one
+	if plan, err = svc.RestorePlan(context.Background(), source); err != nil || plan.Config.Instances != 3 {
+		t.Fatalf("with copies off the plan decides: got %d (%v)", plan.Config.Instances, err)
+	}
+}
+
+func TestRestorePlan_ACapLowerThanTheSourceCapsTheRestore(t *testing.T) {
+	svc, store, _ := setupCopiesTest(t)
+	withBackupTarget(t, svc)
+	setOrgTier(svc, "org1", domain.Free)
+	source, _ := store.FindByProjectID(testOpsDB)
+	three := 3
+	source.Copies = &three
+	plan, err := svc.RestorePlan(context.Background(), source)
+	if err != nil || plan.Config.Instances != 1 {
+		t.Fatalf("a Free org restored a 3-copy source with %d copies (%v), want 1", plan.Config.Instances, err)
+	}
+}
+
+func TestRestorePlan_ASingleHostRestoresOneCopy(t *testing.T) {
+	svc, store, _ := setupCopiesTest(t)
+	withBackupTarget(t, svc)
+	onSingleHost(svc)
+	source, _ := store.FindByProjectID(testOpsDB)
+	three := 3
+	source.Copies = &three
+	plan, err := svc.RestorePlan(context.Background(), source)
+	if err != nil || plan.Config.Instances != 1 {
+		t.Fatalf("a single host restored with %d copies (%v), want 1", plan.Config.Instances, err)
+	}
+}
+
+// A row written before copies were recorded is read from its cluster, not skipped:
+// a plan cannot drop under a database whose copies nobody wrote down yet.
+func TestRequireOrgCopiesWithin_ReadsADatabaseWhoseCopiesAreNotRecorded(t *testing.T) {
+	svc, store, mock := setupClusterChangeTest(t)
+	svc.flags = features.NewStatic(features.DBHA)
+	setOrgTier(svc, "org1", domain.Standard)
+	cluster := opsCluster(t, mock)
+	_ = unstructured.SetNestedField(cluster.Object, int64(3), "spec", "instances")
+	if err := mock.UpdateCRD(context.Background(), k8s.CNPGClusterGVR, testOpsDBNS, cluster); err != nil {
+		t.Fatal(err)
+	}
+	if inst, _ := store.FindByProjectID(testOpsDB); inst.Copies != nil {
+		t.Fatal("precondition: the row records no copies")
+	}
+	err := svc.RequireOrgCopiesWithin(context.Background(), "org1", domain.Free)
+	if !errors.Is(err, ErrCopiesAbovePlan) {
+		t.Fatalf("err = %v, want ErrCopiesAbovePlan for a database running 3 copies", err)
+	}
+}
+
+// A database whose copies cannot be read stops the plan change instead of being skipped.
+func TestRequireOrgCopiesWithin_RefusesWhenACopiesCountCannotBeRead(t *testing.T) {
+	svc, store, _ := setupClusterChangeTest(t)
+	svc.flags = features.NewStatic(features.DBHA)
+	setOrgTier(svc, "org1", domain.Standard)
+	inst, _ := store.FindByProjectID(testOpsDB)
+	inst.Status = string(domain.StatusProvisioning)
+	_ = store.Update(inst)
+	if err := svc.RequireOrgCopiesWithin(context.Background(), "org1", domain.Free); !errors.Is(err, ErrCopiesUnknown) {
+		t.Fatalf("err = %v, want ErrCopiesUnknown", err)
+	}
+}

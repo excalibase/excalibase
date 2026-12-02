@@ -24,6 +24,10 @@ func ApplyDatabaseChoices(stored, choices *domain.DatabaseInstance, expected str
 	updated.StorageClass = choices.StorageClass
 	updated.Parameters = maps.Clone(choices.Parameters)
 	updated.StorageSize = choices.StorageSize
+	if choices.Copies != nil {
+		recorded := *choices.Copies
+		updated.Copies = &recorded
+	}
 	return updated, nil
 }
 

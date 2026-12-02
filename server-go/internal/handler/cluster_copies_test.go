@@ -53,3 +53,27 @@ func TestUpdateOrgTier_RefusedWhenADatabaseRunsMoreCopiesThanThePlan(t *testing.
 		t.Fatalf("nothing in the way: got %d %s", w.Code, w.Body.String())
 	}
 }
+
+// A copy count the engine does not run, or one asked for while the choice is off, is the caller's to fix.
+func TestProjectCreationError_ABadCopyCountIsABadRequest(t *testing.T) {
+	for _, refusal := range []error{service.ErrInvalidCopies, service.ErrCopiesNotEnabled} {
+		rec := httptest.NewRecorder()
+		if !writeProjectCreationError(rec, fmt.Errorf("create: %w", refusal)) || rec.Code != http.StatusBadRequest {
+			t.Errorf("%v: handled with %d, want 400", refusal, rec.Code)
+		}
+		rec = httptest.NewRecorder()
+		writeAddDatabaseError(rec, "p-1", fmt.Errorf("add: %w", refusal))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("add database, %v: %d, want 400", refusal, rec.Code)
+		}
+	}
+}
+
+// A copies check that could not run is not a conflict, and says nothing of why.
+func TestUpdateOrgTier_ACopiesCheckThatFailsRefusesWithoutDetail(t *testing.T) {
+	nodes := &fakeNodes{nodes: 3, copiesErr: fmt.Errorf("%w: read org rows: connection refused 10.0.0.5", service.ErrCopiesUnknown)}
+	w, _ := consoleTier(t, nodes, consoleAdmin, "org-plan", `{"tier":"FREE","reason":"plan agreed with the customer"}`)
+	if w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), "10.0.0.5") {
+		t.Fatalf("got %d %s, want 503 with no internal detail", w.Code, w.Body.String())
+	}
+}

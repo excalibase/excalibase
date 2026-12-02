@@ -12,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
+	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -308,7 +309,12 @@ func (h *OrgHandler) planFitsThePlatform(w http.ResponseWriter, r *http.Request,
 	}
 	if guard, ok := h.nodes.(copiesGuard); ok {
 		if err := guard.RequireOrgCopiesWithin(r.Context(), orgID, tier); err != nil {
-			httpError(w, safeError(err), http.StatusConflict)
+			if errors.Is(err, service.ErrCopiesAbovePlan) {
+				httpError(w, safeError(err), http.StatusConflict)
+				return false
+			}
+			log.Printf("plan change refused: copies check for org %s: %v", orgID, err)
+			httpError(w, errNodePlacementUnchecked, http.StatusServiceUnavailable)
 			return false
 		}
 	}

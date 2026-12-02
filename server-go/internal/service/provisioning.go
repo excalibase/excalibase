@@ -319,6 +319,9 @@ func (s *ProvisioningService) RestorePlan(ctx context.Context, source *domain.Da
 	if tier.StorageSize, err = restoreDisk(source, tier); err != nil {
 		return RestorePlan{}, err
 	}
+	if tier, err = s.restoreCopies(ctx, source, tier); err != nil {
+		return RestorePlan{}, err
+	}
 	if err := s.RequireNodeSpread(ctx, tierType, tier); err != nil {
 		return RestorePlan{}, err
 	}

@@ -292,3 +292,23 @@ func TestPauseService_Resume_ProceedsWhenPodSlotsCannotBeRead(t *testing.T) {
 		t.Errorf("resumeCalls = %d, want 1", pauser.resumeCalls)
 	}
 }
+
+// EXC-952: a resume needs slots for the copies the database runs, not the plan's count.
+func TestPauseService_Resume_NeedsSlotsForTheCopiesTheDatabaseRuns(t *testing.T) {
+	for _, c := range []struct {
+		copies int
+		free   int
+		refuse bool
+	}{{1, 2, false}, {3, 3, true}, {3, 4, false}} {
+		svc, store, _, _ := setupPauseTest(t)
+		store.Create(&domain.DatabaseInstance{
+			ProjectID: "p1", OrgID: "o", Status: string(domain.StatusPaused),
+			DeploymentMode: domain.ModeK8s, Tier: domain.Standard, Namespace: "o-p1", Copies: &c.copies,
+		})
+		svc.SetPodSlots(&fakePodSource{capacity: nodePods(110, int64(110-c.free))})
+		err := svc.Resume(context.Background(), "p1")
+		if c.refuse != errors.Is(err, ErrNoPodSlots) {
+			t.Errorf("%d copies with %d slots free: err = %v, refuse = %v", c.copies, c.free, err, c.refuse)
+		}
+	}
+}

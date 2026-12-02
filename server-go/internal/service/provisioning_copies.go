@@ -52,3 +52,22 @@ func (s *ProvisioningService) sizeByCopies(ctx context.Context, req *domain.Prov
 	}
 	return plan.WithCopies(copies), nil
 }
+
+// restoreCopies sizes a restored or copied database by the copies its source
+// runs, capped at what the plan allows now and at one on a single host, when
+// copies are a database's own choice; otherwise the plan decides as it did
+// (EXC-952).
+func (s *ProvisioningService) restoreCopies(ctx context.Context, source *domain.DatabaseInstance, plan config.TierConfig) (config.TierConfig, error) {
+	if !s.perDatabaseCopies(ctx) {
+		return plan, nil
+	}
+	copies, err := s.copiesOf(ctx, source)
+	if err != nil {
+		return plan, err
+	}
+	copies = min(copies, plan.MaxCopies)
+	if s.deploymentMode() == domain.ModeDocker || source.DeploymentMode == domain.ModeDocker {
+		copies = 1
+	}
+	return plan.WithCopies(max(copies, 1)), nil
+}

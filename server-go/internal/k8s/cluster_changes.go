@@ -262,11 +262,13 @@ func WithSizingOf(cluster, previous *unstructured.Unstructured) *unstructured.Un
 	}
 	maps.Copy(params, auditParameters(current))
 	_ = unstructured.SetNestedMap(changed.Object, params, "spec", "postgresql", "parameters")
-	if sync, found, _ := unstructured.NestedMap(previous.Object, "spec", "postgresql", "synchronous"); found {
-		_ = unstructured.SetNestedMap(changed.Object, sync, "spec", "postgresql", "synchronous")
-	} else {
-		unstructured.RemoveNestedField(changed.Object, "spec", "postgresql", "synchronous")
-	}
+	restored, _, _ := unstructured.NestedInt64(previous.Object, "spec", "instances")
+	ready, _, _ := unstructured.NestedInt64(cluster.Object, "status", "readyInstances")
+	spec, _, _ := unstructured.NestedMap(changed.Object, "spec")
+	// The rule is derived for the restored count and the copies ready now: copying
+	// a "required" back onto a cluster whose copies are not there yet would stall its writes.
+	applyReplicationGuarantee(spec, int(restored), int(ready))
+	_ = unstructured.SetNestedMap(changed.Object, spec, "spec")
 	return changed
 }
 

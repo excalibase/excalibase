@@ -239,8 +239,15 @@ func (s *ProvisioningService) RequireOrgCopiesWithin(ctx context.Context, orgID 
 	}
 	var over []string
 	for _, inst := range all {
-		if inst.OrgID == orgID && inst.Copies != nil && *inst.Copies > plan.MaxCopies {
-			over = append(over, fmt.Sprintf("%s runs %d", inst.ProjectID, *inst.Copies))
+		if inst.OrgID != orgID {
+			continue
+		}
+		copies, err := s.copiesOf(ctx, inst)
+		if err != nil {
+			return fmt.Errorf("%w: copies of %s are unknown: %w", ErrCopiesUnknown, inst.ProjectID, err)
+		}
+		if copies > plan.MaxCopies {
+			over = append(over, fmt.Sprintf("%s runs %d", inst.ProjectID, copies))
 		}
 	}
 	if len(over) > 0 {

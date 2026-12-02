@@ -127,7 +127,7 @@ func TestClusterChangeRefusalsAnswerWithTheirStatus(t *testing.T) {
 			}},
 		{name: "not the org's plan", method: "POST", path: "/tier", body: `{"tier":"ENTERPRISE"}`, want: 409, says: "FREE"},
 		{name: "no such tier", method: "POST", path: "/tier", body: `{"tier":"GOLD"}`, want: 400},
-		{name: "too few nodes", method: "POST", path: "/tier", body: `{"tier":"STANDARD"}`, want: 409, says: "node",
+		{name: "too few nodes", method: "POST", path: "/tier", body: `{"tier":"STANDARD"}`, want: 409, says: "machine",
 			setup: func(f *clusterChangeFixture) {
 				f.orgs.AddOrg("org1", domain.Standard)
 				f.mock.Capacity = k8s.ClusterCapacity{Nodes: []k8s.NodeCapacity{{Name: "one"}}}

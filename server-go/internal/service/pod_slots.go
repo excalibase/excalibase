@@ -45,6 +45,10 @@ func (s *PauseService) requirePodSlotsToResume(ctx context.Context, inst *domain
 	if tier, err := config.GetTierConfig(inst.Tier); err == nil {
 		instances = max(tier.Instances, 1)
 	}
+	if inst.Copies != nil {
+		// What the database runs is what it needs slots for, not what its plan offers (EXC-952).
+		instances = max(*inst.Copies, 1)
+	}
 	capacity, err := s.podSlots.GetClusterCapacity(ctx)
 	if err != nil {
 		log.Printf("resume %s: pod slots unknown: %v", inst.ProjectID, err)

@@ -39,10 +39,11 @@ func (s *Store) RecordDatabaseChoices(inst *domain.DatabaseInstance, expected st
 	res, err := tx.ExecContext(ctx, `
 		UPDATE database_instances
 		SET documentdb = $2, storage_class = $3, parameters = $4, storage_size = $5, updated_at = now(),
-		    reserved_cpu_milli = $8, reserved_memory_bytes = $9, reserved_disk_bytes = $10, reserved_copies = $11
+		    reserved_cpu_milli = $8, reserved_memory_bytes = $9, reserved_disk_bytes = $10, reserved_copies = $11,
+		    copies = COALESCE($12, copies)
 		WHERE project_id = $1 AND no_database AND status = $6 AND status <> ALL($7)`,
 		inst.ProjectID, inst.DocumentDB, inst.StorageClass, parameters, inst.StorageSize,
-		expected, pq.Array(deletionStatuses), perCopy.CPUMilli, perCopy.MemoryBytes, perCopy.DiskBytes, copies)
+		expected, pq.Array(deletionStatuses), perCopy.CPUMilli, perCopy.MemoryBytes, perCopy.DiskBytes, copies, copiesOfRow(inst))
 	if err != nil {
 		return fmt.Errorf("record database choices: %w", err)
 	}
@@ -90,7 +91,7 @@ func (s *Store) admitAddedDatabase(ctx context.Context, tx *sql.Tx, inst *domain
 	if err != nil {
 		return planbudget.Size{}, 0, err
 	}
-	perCopy, copies, err := tierReservation(ctx, tx, inst.Tier, inst.StorageSize)
+	perCopy, copies, err := tierReservation(ctx, tx, inst.Tier, inst.StorageSize, copiesOfRow(inst))
 	if err != nil {
 		if s.budget.Active(ctx) {
 			return planbudget.Size{}, 0, err

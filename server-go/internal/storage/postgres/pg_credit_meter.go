@@ -337,11 +337,12 @@ func billableServices(ctx context.Context, q planbudget.Querier, orgID string) (
 // unrecordedDefault is what a database would reserve at its plan's default size.
 func unrecordedDefault(ctx context.Context, q planbudget.Querier, projectID string) (planbudget.Size, error) {
 	var tier, status, storageSize string
-	err := q.QueryRowContext(ctx, `SELECT tier, status, COALESCE(storage_size, '') FROM database_instances WHERE project_id = $1`, projectID).Scan(&tier, &status, &storageSize)
+	var rowCopies sql.NullInt64
+	err := q.QueryRowContext(ctx, `SELECT tier, status, COALESCE(storage_size, ''), copies FROM database_instances WHERE project_id = $1`, projectID).Scan(&tier, &status, &storageSize, &rowCopies)
 	if err != nil {
 		return planbudget.Size{}, err
 	}
-	perCopy, copies, err := tierReservation(ctx, q, domain.TierType(tier), storageSize)
+	perCopy, copies, err := tierReservation(ctx, q, domain.TierType(tier), storageSize, rowCopies)
 	if err != nil {
 		return planbudget.Size{}, err
 	}
