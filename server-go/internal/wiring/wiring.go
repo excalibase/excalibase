@@ -58,6 +58,9 @@ type Deps struct {
 	SiteBuildRunner bool
 }
 
+// depProjectDB names the project database resolver in the requirements below.
+const depProjectDB = "project database resolver"
+
 // table declares, for every flag the platform has, what turning it on
 // requires. A flag that genuinely needs nothing says so with an empty list;
 // a flag missing from this map is undeclared, not dependency-free.
@@ -66,17 +69,17 @@ func table(deps Deps) map[string][]Dependency {
 		"EXCALIBASE_SCHEDULER_ENABLED": {
 			{Name: "function scheduler invoker", Wired: deps.SchedulerInvoker},
 			{Name: "project list", Wired: deps.SchedulerProjects},
-			{Name: "project database resolver", Wired: deps.ProjectDB},
+			{Name: depProjectDB, Wired: deps.ProjectDB},
 			{Name: "cron leader election", Wired: deps.CronLeader},
 		},
 		"EXCALIBASE_DUE_WORK_ENABLED": {
 			{Name: "due-work store", Wired: deps.DueWorkStore},
 			{Name: "function scheduler invoker", Wired: deps.SchedulerInvoker},
 			{Name: "project list", Wired: deps.SchedulerProjects},
-			{Name: "project database resolver", Wired: deps.ProjectDB},
+			{Name: depProjectDB, Wired: deps.ProjectDB},
 		},
 		"EXCALIBASE_AUTO_MIGRATE": {
-			{Name: "project database resolver", Wired: deps.ProjectDB},
+			{Name: depProjectDB, Wired: deps.ProjectDB},
 		},
 		"EXCALIBASE_AUTOPAUSE_ENABLED": {
 			{Name: "pause service", Wired: deps.PauseService},

@@ -194,7 +194,7 @@ func (cr *CronRunner) Sweep(ctx context.Context) (CronSweep, error) {
 		if !ok {
 			continue
 		}
-		enqueued, err := cr.enqueue(ctx, cr.projectID, name, moduleName, exportName, args, nextDue, lastEnqueued)
+		enqueued, err := cr.enqueue(ctx, cronJob{name: name, moduleName: moduleName, exportName: exportName, args: args, lastRead: lastEnqueued}, nextDue)
 		if err != nil {
 			cr.logger.Printf("scheduler: cron %s/%s enqueue: %v", projectID, name, err)
 			sweep.Failures++
@@ -277,17 +277,19 @@ func (cr *CronRunner) deployed(name, moduleName string) bool {
 	return true
 }
 
+// cronJob is one registry row being enqueued, with the last_enqueued_at it was read at.
+type cronJob struct {
+	name, moduleName, exportName string
+	args                         json.RawMessage
+	lastRead                     sql.NullTime
+}
+
 // enqueue adds the job's next task, but only if no other runner has advanced
 // last_enqueued_at since this one read it: the compare-and-set on that column is
 // what keeps two runners from both enqueuing one due job. It reports whether
 // this runner won.
-func (cr *CronRunner) enqueue(
-	ctx context.Context,
-	projectID, name, moduleName, exportName string,
-	args json.RawMessage,
-	nextDue time.Time,
-	lastRead sql.NullTime,
-) (bool, error) {
+func (cr *CronRunner) enqueue(ctx context.Context, job cronJob, nextDue time.Time) (bool, error) {
+	projectID := cr.projectID
 	tx, err := cr.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -298,7 +300,7 @@ func (cr *CronRunner) enqueue(
 		   SET last_enqueued_at = $3
 		 WHERE project_id = $1 AND name = $2
 		   AND last_enqueued_at IS NOT DISTINCT FROM $4
-	`, projectID, name, nextDue, lastRead)
+	`, projectID, job.name, nextDue, job.lastRead)
 	if err != nil {
 		return false, fmt.Errorf("bump last_enqueued_at: %w", err)
 	}
@@ -313,7 +315,7 @@ func (cr *CronRunner) enqueue(
 		INSERT INTO excalibase.excalibase_scheduled_functions
 		  (id, project_id, module_name, export_name, args, scheduled_for, status)
 		VALUES ($1, $2, $3, $4, $5, $6, 'pending')
-	`, id, projectID, moduleName, exportName, args, nextDue); err != nil {
+	`, id, projectID, job.moduleName, job.exportName, job.args, nextDue); err != nil {
 		return false, fmt.Errorf("insert task: %w", err)
 	}
 	return true, tx.Commit()
