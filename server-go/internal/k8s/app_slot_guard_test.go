@@ -187,6 +187,9 @@ func TestFlipAppSlot_AnOutgoingSlotAnotherAppOwnsStopsTheFlipBeforeTrafficMoves(
 	if _, marked := readSlotDeployment(t, c, app, SlotGreen).Annotations[standbyUntilAnnotation]; marked {
 		t.Error("another app's Deployment was marked as standby")
 	}
+	if readSlotDeployment(t, c, app, SlotBlue).Annotations[standbyUntilAnnotation] == "" {
+		t.Error("the refused flip left the target without its standby time")
+	}
 }
 
 func TestApplyAppService_ARecreatedServiceSelectsTheLiveSlotOnly(t *testing.T) {

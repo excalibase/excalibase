@@ -430,7 +430,8 @@ func stopExpiredStandby(now time.Time) func(*appsv1.Deployment) error {
 }
 
 // DiscardAppSlot removes a slot that never served, or no longer does, with its Secrets. The slot that
-// serves cannot be discarded.
+// serves cannot be discarded. The caller holds the app's lease: a flip finishing between the live-slot
+// read and the delete is excluded by that lease alone.
 func (c *Client) DiscardAppSlot(ctx context.Context, namespace, appName, appID string, slot AppSlot) error {
 	if !validSlot(slot) {
 		return fmt.Errorf("discard app slot: %q is not a slot", slot)
