@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/netmeter"
 	"github.com/excalibase/provisioning-poc/internal/storage/postgres"
 )
@@ -156,5 +157,42 @@ func TestNetMeter_ABrokenKubeletCAMeansTheCardKeepsReadingHostMonitoring(t *test
 	}
 	if postgres.NewAdminConsole(nil).WithNetSamples(netMeterRunning).ReadsNetSamples() {
 		t.Fatal("the flag is on but nothing is being measured: the card must not switch to an empty table")
+	}
+}
+
+type namespacedStore struct{ nullNetStore }
+
+func (namespacedStore) FindAll() ([]*domain.DatabaseInstance, error) {
+	return []*domain.DatabaseInstance{{ProjectID: "p1", Namespace: "ns-1"}, {ProjectID: "p2"}}, nil
+}
+
+func TestNamespacesMapToTheirProjectsAndUnnamedOnesAreLeftOut(t *testing.T) {
+	projects := namespaceProjectsOf(namespacedStore{})
+	if projects == nil {
+		t.Fatal("a store that lists instances must give a directory")
+	}
+	got, err := projects(context.Background())
+	if err != nil || len(got) != 1 || got["ns-1"] != "p1" {
+		t.Errorf("%v %v", got, err)
+	}
+	if namespaceProjectsOf(nullNetStore{}) != nil {
+		t.Error("a store with no project list gives no directory")
+	}
+}
+
+type functionCluster struct{ nullCluster }
+
+func (functionCluster) FunctionPods(context.Context) ([]netmeter.FunctionPod, error) { return nil, nil }
+
+func TestFunctionRuntimesAreMeteredOnlyWhenTheClusterAndStoreCanSayWhereTheyAre(t *testing.T) {
+	plain := nullCluster{}
+	if got := withFunctionRuntimes(plain, plain, namespacedStore{}); got != netmeter.ClusterReader(plain) {
+		t.Error("a cluster that cannot list function pods is metered as before")
+	}
+	if got := withFunctionRuntimes(plain, functionCluster{}, nullNetStore{}); got != netmeter.ClusterReader(plain) {
+		t.Error("a store that cannot map namespaces is metered as before")
+	}
+	if got := withFunctionRuntimes(plain, functionCluster{}, namespacedStore{}); got == netmeter.ClusterReader(plain) {
+		t.Error("both present: function runtimes are added")
 	}
 }
