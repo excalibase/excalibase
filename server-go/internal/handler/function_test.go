@@ -1138,8 +1138,11 @@ func TestFunctionHandler_PublicInvoke_NotFoundReturns404(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer x")
 	w := httptest.NewRecorder()
 	pub.ServeHTTP(w, req)
-	if w.Code != http.StatusNotFound {
-		t.Errorf("expected 404 for missing function, got %d", w.Code)
+	// A caller with a token is judged by the JWT gate before the function's
+	// existence is revealed; this vault cannot verify, so the gate answers 503
+	// exactly as it does on a function that exists.
+	if w.Code != http.StatusServiceUnavailable {
+		t.Errorf("expected the JWT gate's 503 for a missing function, got %d", w.Code)
 	}
 }
 

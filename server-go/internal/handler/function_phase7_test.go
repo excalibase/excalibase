@@ -59,13 +59,15 @@ func TestPublicInvoke_404OnInternalFunction(t *testing.T) {
 	req := httptest.NewRequest("POST", "/functions/v1/proj_p1/"+testInternalOnlyFnID, nil)
 	w := httptest.NewRecorder()
 	pub.ServeHTTP(w, req)
-	if w.Code != http.StatusNotFound {
-		t.Errorf("internal function via PublicInvoke: got %d, want 404 (body=%s)", w.Code, w.Body.String())
-	}
-	// Response body MUST mirror the regular not-found shape so callers can't
+	// The answer MUST equal the one for a missing function so callers can't
 	// tell "internal-only" apart from "missing".
-	if !bytes.Contains(w.Body.Bytes(), []byte(errFunctionNotFound)) {
-		t.Errorf("body should reuse not-found phrasing for parity, got %s", w.Body.String())
+	missing := httptest.NewRecorder()
+	pub.ServeHTTP(missing, httptest.NewRequest("POST", "/functions/v1/proj_p1/no_such_function", nil))
+	if w.Code != missing.Code || w.Body.String() != missing.Body.String() {
+		t.Errorf("internal function answered %d %s, a missing one %d %s", w.Code, w.Body.String(), missing.Code, missing.Body.String())
+	}
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("anonymous caller of an internal function: got %d, want the JWT gate's 401", w.Code)
 	}
 }
 
@@ -429,8 +431,8 @@ func TestPublicHttpInvoke_404OnEmptyProject(t *testing.T) {
 	req := httptest.NewRequest("GET", "/functions/v1/proj_p1/http/anything", nil)
 	w := httptest.NewRecorder()
 	rtr.ServeHTTP(w, req)
-	if w.Code != http.StatusNotFound {
-		t.Errorf("empty project: got %d, want 404", w.Code)
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("empty project, anonymous: got %d, want 401", w.Code)
 	}
 }
 
@@ -520,16 +522,16 @@ func TestPublicHttpRoute_MatchesRouterRoute(t *testing.T) {
 	req = httptest.NewRequest("GET", "/functions/v1/proj_p1/http/unknown", nil)
 	w = httptest.NewRecorder()
 	rtr.ServeHTTP(w, req)
-	if w.Code != http.StatusNotFound {
-		t.Errorf("router miss: got %d, want 404 body=%s", w.Code, w.Body.String())
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("router miss, anonymous: got %d, want 401 body=%s", w.Code, w.Body.String())
 	}
 
 	// /status with the wrong method (POST against a GET-only route) 404
 	req = httptest.NewRequest("POST", "/functions/v1/proj_p1/http/status", nil)
 	w = httptest.NewRecorder()
 	rtr.ServeHTTP(w, req)
-	if w.Code != http.StatusNotFound {
-		t.Errorf("router method mismatch: got %d, want 404", w.Code)
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("router method mismatch, anonymous: got %d, want 401", w.Code)
 	}
 }
 

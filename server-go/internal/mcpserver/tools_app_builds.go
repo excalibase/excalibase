@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 	"net/http"
 	"sort"
 	"strings"
@@ -91,6 +92,29 @@ func (a appConnectionAnswer) view() appConnectionView {
 		DockerfilePath: a.Settings.DockerfilePath, BuildArgNames: names, InactiveReason: a.InactiveReason}
 }
 
+// keptAppSettings is the build arguments, folder and Dockerfile a connect uses: what the call names, and for
+// what it leaves out, what the same repository's connection already holds, so a reconnect never wipes a
+// monorepo's folder or Dockerfile.
+func (c *call) keptAppSettings(ctx context.Context, path string, in connectAppRepoArgs) (map[string]string, string, string, error) {
+	buildArgs, rootDir, dockerfilePath := in.BuildArgs, in.RootDir, in.DockerfilePath
+	if buildArgs != nil && rootDir != "" && dockerfilePath != "" {
+		return buildArgs, rootDir, dockerfilePath, nil
+	}
+	var current struct {
+		Connection *appConnectionAnswer `json:"connection"`
+	}
+	if err := c.get(ctx, path+"/git", nil, &current); err != nil {
+		return nil, "", "", appBuildFailure(err)
+	}
+	if connection := current.Connection; connection != nil && strings.EqualFold(connection.Repository, in.Repository) {
+		if buildArgs == nil {
+			buildArgs = connection.Settings.BuildArgs
+		}
+		rootDir, dockerfilePath = defaultString(rootDir, connection.Settings.RootDir), defaultString(dockerfilePath, connection.Settings.DockerfilePath)
+	}
+	return buildArgs, rootDir, dockerfilePath, nil
+}
+
 func connectAppRepo(ctx context.Context, c *call, in connectAppRepoArgs) (any, error) {
 	path, err := appGitPath(c, in.appArgs)
 	if err != nil {
@@ -99,21 +123,9 @@ func connectAppRepo(ctx context.Context, c *call, in connectAppRepoArgs) (any, e
 	if in.Repository == "" {
 		return nil, errors.New("repository is required, as owner/name")
 	}
-	buildArgs, rootDir, dockerfilePath := in.BuildArgs, in.RootDir, in.DockerfilePath
-	if buildArgs == nil || rootDir == "" || dockerfilePath == "" {
-		// A reconnect of the same repository keeps what the call leaves out, so it never wipes a monorepo's folder or Dockerfile.
-		var current struct {
-			Connection *appConnectionAnswer `json:"connection"`
-		}
-		if err := c.get(ctx, path+"/git", nil, &current); err != nil {
-			return nil, appBuildFailure(err)
-		}
-		if connection := current.Connection; connection != nil && strings.EqualFold(connection.Repository, in.Repository) {
-			if buildArgs == nil {
-				buildArgs = connection.Settings.BuildArgs
-			}
-			rootDir, dockerfilePath = defaultString(rootDir, connection.Settings.RootDir), defaultString(dockerfilePath, connection.Settings.DockerfilePath)
-		}
+	buildArgs, rootDir, dockerfilePath, err := c.keptAppSettings(ctx, path, in)
+	if err != nil {
+		return nil, err
 	}
 	rootDir, dockerfilePath = clearedDot(rootDir), clearedDot(dockerfilePath)
 	body := map[string]any{"repository": in.Repository, "settings": map[string]any{
@@ -126,7 +138,7 @@ func connectAppRepo(ctx context.Context, c *call, in connectAppRepoArgs) (any, e
 	}
 	err = c.send(ctx, http.MethodPut, path+"/git", nil, body, &result)
 	// The route offers no stable code for this refusal, so its wording is what tells it apart from a role refusal.
-	if isStatus(err, http.StatusForbidden) && strings.Contains(err.Error(), "sign in to GitHub") {
+	if isStatus(err, http.StatusForbidden) && strings.Contains(err.Error(), sitebuilds.SignInRequired) {
 		return nil, errAppSignInFirst
 	}
 	if err != nil {

@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 	"net/http"
 	"strings"
 	"testing"
@@ -74,7 +75,7 @@ func siteBuildRouteCases() []routeCase {
 // Without a GitHub sign-in the tool sends the user to Studio, and starts no sign-in it could hand to someone else.
 func TestConnectSiteRepo_SendsTheUserToStudioToSignIn(t *testing.T) {
 	f := newFakeRoutes()
-	f.on(http.MethodPut, projectsA+"/sites/s1/git", 403, `{"error":"sign in to GitHub from this page first"}`)
+	f.on(http.MethodPut, projectsA+"/sites/s1/git", 403, `{"error":"`+sitebuilds.ErrNotAuthorized.Error()+`"}`)
 	cs := session(t, f, &recordingAudit{}, writeCaller())
 	res := callTool(t, cs, "connect_site_repo", map[string]any{"project_id": testProjectA, "site_id": "s1", "repository": "acme/site",
 		"build_env": map[string]any{}})
@@ -91,6 +92,18 @@ func TestListSiteBuilds_SingleHost(t *testing.T) {
 	res := callTool(t, cs, "list_site_builds", map[string]any{"project_id": testProjectA, "site_id": "s1"})
 	// get_ci_snippet defaults to an app, so a site agent is told which kind to ask for.
 	if !res.IsError || !strings.Contains(resultText(res), "single-host") || !strings.Contains(resultText(res), "get_ci_snippet with kind site") {
+		t.Fatalf("result = %s", resultText(res))
+	}
+}
+
+// A role refusal is the route's own words; only the GitHub sign-in refusal sends the user to Studio.
+func TestConnectSiteRepo_SeparatesARoleRefusalFromTheSignIn(t *testing.T) {
+	f := newFakeRoutes()
+	f.on(http.MethodPut, projectsA+"/sites/s1/git", 403, `{"error":"insufficient project role"}`)
+	cs := session(t, f, &recordingAudit{}, writeCaller())
+	res := callTool(t, cs, "connect_site_repo", map[string]any{"project_id": testProjectA, "site_id": "s1", "repository": "acme/site",
+		"build_env": map[string]any{}})
+	if !res.IsError || !strings.Contains(resultText(res), "insufficient project role") || strings.Contains(resultText(res), "sign in with GitHub") {
 		t.Fatalf("result = %s", resultText(res))
 	}
 }

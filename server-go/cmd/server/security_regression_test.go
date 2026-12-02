@@ -45,6 +45,15 @@ func (h *regressionHarness) who(t *testing.T, name string) principal {
 
 // send drives the router with a raw target and extra headers.
 func (h *regressionHarness) send(method, target, token string, headers map[string]string) (int, string) {
+	return h.sendTo(h.router, method, target, token, headers)
+}
+
+// sendVia is send through another listener's wrapping of the same router.
+func (h *regressionHarness) sendVia(serve http.Handler, method, target, token string) (int, string) {
+	return h.sendTo(serve, method, target, token, nil)
+}
+
+func (h *regressionHarness) sendTo(serve http.Handler, method, target, token string, headers map[string]string) (int, string) {
 	h.reseed()
 	req := httptest.NewRequest(method, "http://control.test"+target, strings.NewReader(`{"projectId":"`+matrixProjectA+`"}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -55,7 +64,7 @@ func (h *regressionHarness) send(method, target, token string, headers map[strin
 		req.Header.Set(name, value)
 	}
 	recorder := httptest.NewRecorder()
-	h.router.ServeHTTP(recorder, req)
+	serve.ServeHTTP(recorder, req)
 	return recorder.Code, recorder.Body.String()
 }
 

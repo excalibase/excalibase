@@ -356,7 +356,7 @@ func TestAppDomainsExplainAnInstallWithoutThem(t *testing.T) {
 func TestConnectAppRepoSendsTheUserToSignInFirst(t *testing.T) {
 	f := newFakeRoutes()
 	f.on(http.MethodGet, projectsA+"/apps/web/git", 200, `{"connected":false,"connection":null}`)
-	f.on(http.MethodPut, projectsA+"/apps/web/git", 403, `{"error":"sign in to GitHub from this site first: your sign-in has to show you can read that repository"}`)
+	f.on(http.MethodPut, projectsA+"/apps/web/git", 403, `{"error":"`+sitebuilds.ErrNotAuthorized.Error()+`"}`)
 	settings := testSettings
 	settings.Features = features.NewStatic(features.AppGitBuilds)
 	res := callTool(t, sessionWith(t, f, &recordingAudit{}, writeCaller(), settings), "connect_app_repo",
