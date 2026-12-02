@@ -28,7 +28,7 @@ END
 $$ LANGUAGE plpgsql;
 
 DROP TRIGGER IF EXISTS site_builds_preview_exists ON site_builds;
-CREATE TRIGGER site_builds_preview_exists BEFORE INSERT OR UPDATE OF preview_id, kind ON site_builds
+CREATE TRIGGER site_builds_preview_exists BEFORE INSERT OR UPDATE OF preview_id ON site_builds
     FOR EACH ROW EXECUTE FUNCTION site_builds_preview_exists();
 
 -- A preview's builds go with it, as the foreign key's cascade did for a site's.

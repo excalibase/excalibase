@@ -46,7 +46,8 @@ func TestAppPullRequestPreviewIsRebuiltOnPushAndRemovedOnClose(t *testing.T) {
 		t.Fatalf("preview = %+v", first)
 	}
 	published := h.AppPublisher.Published()
-	if len(published) != 1 || published[0].PreviewID != first[0].ID || published[0].AppID != appID {
+	// The connect's first build is the app's own; the preview's is the one after it.
+	if len(published) != 2 || published[1].PreviewID != first[0].ID || published[1].AppID != appID || published[0].PreviewID != "" {
 		t.Fatalf("published = %+v", published)
 	}
 
@@ -118,10 +119,10 @@ func TestAppPreviewsStopAtThePlansCapAndShowWhy(t *testing.T) {
 	h, appID := appPreviewHarness(t, sitebuildstest.Options{MaxAppPreviews: 1})
 	h.GitHub.SetPullRequest(h.SiteRepo, pullRequest(1, true, prSHA, h.SiteRepo))
 	h.GitHub.SetPullRequest(h.SiteRepo, pullRequest(2, true, prSHA, h.SiteRepo))
-	if queued, _ := h.DeliverPullRequest(gitprovider.PullRequestOpened, 1, prSHA, h.SiteRepo, "d-cap-1"); queued != 1 {
+	if queued, _ := h.DeliverPullRequest(gitprovider.PullRequestOpened, 1, prSHA, h.SiteRepo, "d-appcap-1"); queued != 1 {
 		t.Fatalf("first queued %d", queued)
 	}
-	if queued, _ := h.DeliverPullRequest(gitprovider.PullRequestOpened, 2, prSHA, h.SiteRepo, "d-cap-2"); queued != 0 {
+	if queued, _ := h.DeliverPullRequest(gitprovider.PullRequestOpened, 2, prSHA, h.SiteRepo, "d-appcap-2"); queued != 0 {
 		t.Fatalf("a second preview past the plan's cap queued %d", queued)
 	}
 	if len(appPreviewsOf(t, h, appID)) != 1 {
