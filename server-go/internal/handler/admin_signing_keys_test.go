@@ -2,14 +2,14 @@ package handler
 
 import (
 	"context"
-	"sync/atomic"
-	"time"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -413,5 +413,44 @@ func TestSigningKeysStatusDoesNotWait(t *testing.T) {
 	r.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/admin/signing-key/status", nil))
 	if polls.Load() != 1 || !strings.Contains(rec.Body.String(), "warnings") {
 		t.Fatalf("polls=%d body=%s", polls.Load(), rec.Body)
+	}
+}
+
+func TestSigningKeysARetireWaitsForPodsToDropThePreviousKeyToo(t *testing.T) {
+	rot := &fakeKeyRing{status: vault.RingStatus{Current: vault.KeyStatus{KID: "kid-new"}}}
+	var polls atomic.Int32
+	r := chi.NewRouter()
+	r.Route("/api/admin/signing-key", func(r chi.Router) {
+		h := fastSettle(NewAdminSigningKeysHandler(rot, nil, &memoryAudit{}))
+		h.pods = func(context.Context) []AuthPodKeys {
+			if polls.Add(1) < 2 {
+				return []AuthPodKeys{{Pod: "p", Kids: []string{"kid-new", "kid-previous"}}}
+			}
+			return []AuthPodKeys{{Pod: "p", Kids: []string{"kid-new"}}}
+		}
+		h.routes(r)
+	})
+	rec := postSigningKey(r, "retire", "")
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "warnings") || polls.Load() != 2 {
+		t.Fatalf("code=%d polls=%d body=%s", rec.Code, polls.Load(), rec.Body)
+	}
+}
+
+// A client that hangs up stops the wait: the polling must not run out the full deadline for nobody.
+func TestSigningKeysTheWaitStopsWhenTheRequestIsCancelled(t *testing.T) {
+	rot := &fakeKeyRing{status: vault.RingStatus{Current: vault.KeyStatus{KID: "kid-new"}}}
+	h := NewAdminSigningKeysHandler(rot, nil, &memoryAudit{})
+	h.settleFor, h.settleEvery = time.Minute, time.Minute
+	var polls atomic.Int32
+	h.pods = func(context.Context) []AuthPodKeys {
+		polls.Add(1)
+		return []AuthPodKeys{{Pod: "p", Kids: []string{"kid-old"}}}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { time.Sleep(50 * time.Millisecond); cancel() }()
+	started := time.Now()
+	h.settledPods(ctx, rot.status)
+	if time.Since(started) > 5*time.Second || polls.Load() < 1 {
+		t.Fatalf("waited %v with %d polls: the wait must end at the cancel", time.Since(started), polls.Load())
 	}
 }

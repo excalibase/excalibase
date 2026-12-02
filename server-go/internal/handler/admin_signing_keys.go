@@ -135,16 +135,20 @@ func (h *AdminSigningKeysHandler) settledPods(ctx context.Context, status vault.
 	if h.pods == nil {
 		return out
 	}
-	deadline := time.Now().Add(h.settleFor)
+	started := time.Now()
+	deadline := started.Add(h.settleFor)
 	for {
 		out.AuthPods, out.Warnings = flagRetiredKeys(h.pods(ctx), status)
 		if len(out.Warnings) == 0 || !time.Now().Before(deadline) || ctx.Err() != nil {
 			break
 		}
-		time.Sleep(h.settleEvery)
+		select {
+		case <-ctx.Done():
+		case <-time.After(h.settleEvery):
+		}
 	}
 	for _, warning := range out.Warnings {
-		log.Printf("ERROR: signing key: %s after %s", warning, h.settleFor)
+		log.Printf("ERROR: signing key: %s after %s", warning, time.Since(started).Round(time.Millisecond))
 	}
 	return out
 }
