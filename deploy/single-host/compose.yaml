@@ -407,6 +407,8 @@ services:
       FEATURE_BEHAVIOURREVIEW: ${FEATURE_BEHAVIOURREVIEW:-false}
       # Keys the triage agent's owner reference; required while the flag above is on (EXC-756).
       TRIAGE_OWNER_REF_KEY: ${TRIAGE_OWNER_REF_KEY:-}
+      # Must equal the auth service's ACCESS_TTL: how long a retired signing key stays published (EXC-17).
+      SIGNING_KEY_ACCESS_TTL_SECONDS: ${SIGNING_KEY_ACCESS_TTL_SECONDS:-3600}
       # Analytics tabs in the admin console (EXC-898); off until chosen.
       FEATURE_ADMINANALYTICS: ${FEATURE_ADMINANALYTICS:-false}
       # The admin Network tab (EXC-924); a single host answers "host-only".

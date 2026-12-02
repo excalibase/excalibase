@@ -21,7 +21,7 @@ All calls are `/api/admin/signing-key/...` on the Studio host (or the admin host
 5. Wait `ACCESS_TTL` plus 5 minutes (the promote records `retire_after`).
 6. `POST retire`: drops the previous key. Refused before `retire_after`.
 
-Set `SIGNING_KEY_ACCESS_TTL_SECONDS` on the platform to auth's `ACCESS_TTL` (default 3600) when auth runs a different value.
+Set the platform's `SIGNING_KEY_ACCESS_TTL_SECONDS` (chart: `signingKey.accessTtlSeconds`; single host: the same variable in `.env`) to auth's `ACCESS_TTL` (default 3600) when auth runs a different value.
 
 ## Key compromise
 
