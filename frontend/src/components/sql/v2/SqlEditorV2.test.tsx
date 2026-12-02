@@ -297,4 +297,23 @@ describe('SqlEditorV2 migration advice', () => {
     expect(within(panel).getByRole('button', { name: 'Run anyway' })).toBeInTheDocument();
     expect(within(panel).queryByRole('button', { name: 'Use the safe version' })).not.toBeInTheDocument();
   });
+
+  test('lists the GraphQL fields and REST endpoints a change breaks', async () => {
+    const apiAdvice = { advice: [{ code: 'api_column_dropped', severity: 'breaking', message: 'Column orders.note is dropped.', statement: 0, graphql: ['PublicOrders.note'], rest: ['GET /api/v1/orders?select=note'] }] };
+    vi.mocked(api.post).mockResolvedValueOnce({ data: apiAdvice } as never);
+    await runLocky();
+    const panel = await screen.findByTestId('sql-advice');
+    expect(panel).toHaveTextContent('PublicOrders.note');
+    expect(panel).toHaveTextContent('GET /api/v1/orders?select=note');
+  });
+
+  test('a note alone does not hold the run', async () => {
+    const noteOnly = { advice: [{ code: 'api_unchecked', severity: 'note', message: 'Not checked against the API: DO.', statement: 0 }] };
+    vi.mocked(api.post)
+      .mockResolvedValueOnce({ data: noteOnly } as never)
+      .mockResolvedValueOnce({ data: { command: 'EXEC', rows: [], columns: [] } } as never);
+    await runLocky();
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
+    expect(screen.queryByTestId('sql-advice')).not.toBeInTheDocument();
+  });
 });

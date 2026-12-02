@@ -47,11 +47,15 @@ export interface ColumnMeta {
 // A statement the checker flags as locking a table or breaking the application (EXC-933).
 export interface SqlFinding {
   code: string;
-  severity: 'lock' | 'breaking';
+  // A note is said beside the others but never holds a run on its own.
+  severity: 'lock' | 'breaking' | 'note';
   message: string;
   statement: number;
   safeSql?: string;
   followUp?: string;
+  // GraphQL fields and REST endpoints an API-breaking change touches (EXC-936).
+  graphql?: string[];
+  rest?: string[];
   // The safe version cannot run inside a transaction block.
   runOutsideTransaction?: boolean;
 }

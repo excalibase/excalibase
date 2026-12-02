@@ -25,6 +25,8 @@ export function SqlAdvicePanel({ held, onUseSafe, onRunAnyway, onDismiss }: SqlA
                 Run on its own, outside a transaction: {finding.safeSql}
               </span>
             )}
+            <ApiNames label="GraphQL" names={finding.graphql} />
+            <ApiNames label="REST" names={finding.rest} />
             {finding.followUp && (
               <span className="mt-1 block font-mono text-xs text-text-tertiary">Then run: {finding.followUp}</span>
             )}
@@ -41,5 +43,17 @@ export function SqlAdvicePanel({ held, onUseSafe, onRunAnyway, onDismiss }: SqlA
         <button type="button" className={BUTTON} onClick={onDismiss}>Cancel</button>
       </div>
     </section>
+  );
+}
+
+function ApiNames({ label, names }: { readonly label: string; readonly names?: string[] }) {
+  if (!names?.length) return null;
+  return (
+    <span className="mt-1 block text-xs text-text-tertiary">
+      {label}:
+      <ul className="ml-4 list-disc font-mono">
+        {names.map((name) => <li key={name}>{name}</li>)}
+      </ul>
+    </span>
   );
 }

@@ -27,9 +27,10 @@ func (h *SchemaHandler) ExecuteDDL(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errInvalidBody, http.StatusBadRequest)
 		return
 	}
+	advice := h.adviceFor(r, body.SQL)
 	result := catalog.ExecuteDDL(r.Context(), db, body.SQL)
-	result.Advice = h.adviceFor(r, body.SQL)
-	result.SafeSQL = migrationcheck.SafeScript(body.SQL, result.Advice)
+	result.Advice = advice
+	result.SafeSQL = migrationcheck.SafeScript(body.SQL, advice)
 	writeJSON(w, result)
 }
 
@@ -46,7 +47,7 @@ func (h *SchemaHandler) CheckSQL(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	advice := migrationcheck.Analyze(engine, query)
+	advice := h.adviceIn(r, engine, query)
 	writeJSON(w, schema.QueryResult{Advice: advice, SafeQuery: migrationcheck.SafeScript(query, advice)})
 }
 
@@ -78,9 +79,11 @@ func (h *SchemaHandler) ExecuteQuery(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Advice is read before the statement runs: the API diff compares the schema as it is now.
+	advice := h.adviceFor(r, query)
 	result := catalog.ExecuteQuery(r.Context(), db, query)
-	result.Advice = h.adviceFor(r, query)
-	result.SafeQuery = migrationcheck.SafeScript(query, result.Advice)
+	result.Advice = advice
+	result.SafeQuery = migrationcheck.SafeScript(query, advice)
 	writeJSON(w, result)
 }
 
@@ -91,7 +94,13 @@ func (h *SchemaHandler) adviceFor(r *http.Request, script string) []migrationche
 	if err != nil {
 		return nil
 	}
-	return migrationcheck.Analyze(engine, script)
+	return h.adviceIn(r, engine, script)
+}
+
+// adviceIn is what script would lock or break, then which GraphQL fields and
+// REST endpoints it would break. It runs nothing.
+func (h *SchemaHandler) adviceIn(r *http.Request, engine migrationcheck.Engine, script string) []migrationcheck.Finding {
+	return append(migrationcheck.Analyze(engine, script), h.apiAdvice(r, script, engine == migrationcheck.MySQL)...)
 }
 
 // engineFor is the dialect a project's SQL is read in. An invalid id or a
