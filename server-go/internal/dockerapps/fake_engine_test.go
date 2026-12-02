@@ -120,6 +120,8 @@ type fakeEngine struct {
 	removeErr error
 	// connectErr fails a network connect of the named container, as an engine does for one it is removing.
 	connectErr map[string]error
+	// disconnectErr fails a network disconnect of the named container, as an engine does for one it is removing.
+	disconnectErr map[string]error
 	// probeOK decides an exec of the probe; nil passes every probe.
 	probeOK func(c *fakeContainer) bool
 	// toolOutput is what a tool container prints for its command.
@@ -652,6 +654,9 @@ func (f *fakeEngine) NetworkDisconnect(_ context.Context, name, ref string, _ bo
 	net.members = slices.DeleteFunc(net.members, func(m string) bool { return m == c.id })
 	c.networks = slices.DeleteFunc(c.networks, func(n string) bool { return n == name })
 	delete(c.aliases, name)
+	if failure := f.disconnectErr[c.id]; failure != nil {
+		return failure
+	}
 	f.record("disconnect %s %s", name, c.name)
 	return nil
 }
