@@ -300,9 +300,10 @@ func TestArmReplacesWhateverTheRowHeldIncludingALaterTime(t *testing.T) {
 	}
 }
 
-// Re-saving a schedule while a replica holds its due row must not take the row
-// from that replica: its follow-up (the backup) would be skipped.
-func TestArmLeavesARowAReplicaIsRunningAlone(t *testing.T) {
+// Re-timing a schedule while a replica holds its due row must neither take the
+// row from that replica (its follow-up, the backup, would be skipped) nor be
+// overwritten by the time the holder worked out before the change.
+func TestArmOnARowAReplicaIsRunningTakesEffectWhenItCompletes(t *testing.T) {
 	s, ctx, now := dueStore(t), context.Background(), time.Now()
 	_ = s.SeedDueWork(ctx, dueKind, "p", now.Add(-time.Second), now)
 	claimOne(t, s, "a", now)
@@ -311,5 +312,11 @@ func TestArmLeavesARowAReplicaIsRunningAlone(t *testing.T) {
 	}
 	if ok, err := s.CompleteDueWork(ctx, dueKind, "p", "a", now.Add(time.Hour), now); err != nil || !ok {
 		t.Fatalf("the holder lost its row to a re-arm: ok=%v err=%v", ok, err)
+	}
+	if got := claimOne(t, s, "b", now.Add(2*time.Hour)); len(got) != 0 {
+		t.Fatalf("the holder's older time won over the re-timed schedule: %+v", got)
+	}
+	if got := claimOne(t, s, "b", now.Add(3*time.Hour+time.Second)); len(got) != 1 {
+		t.Fatal("not due at the re-timed schedule")
 	}
 }

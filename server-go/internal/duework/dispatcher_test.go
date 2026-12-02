@@ -262,7 +262,7 @@ func TestAHeartbeatCallThatHangsStillCancelsTheHandlerBeforeTheLeaseCanBeTaken(t
 	start := time.Now()
 	var cancelledAfter atomic.Int64
 	d := New(Config{
-		Store: store, Owner: "a", Lease: 200 * time.Millisecond, Heartbeat: 20 * time.Millisecond, Limit: 1, Concurrency: 1,
+		Store: store, Owner: "a", Lease: 600 * time.Millisecond, Heartbeat: 20 * time.Millisecond, Limit: 1, Concurrency: 1,
 		Logger: log.New(io.Discard, "", 0),
 		Handlers: map[string]Handler{"k": handlerFunc(func(ctx context.Context, _ storage.DueWork) Outcome {
 			select {
@@ -275,7 +275,14 @@ func TestAHeartbeatCallThatHangsStillCancelsTheHandlerBeforeTheLeaseCanBeTaken(t
 	})
 	d.Tick(context.Background())
 	got := time.Duration(cancelledAfter.Load())
-	if got == 0 || got >= 200*time.Millisecond {
-		t.Fatalf("handler cancelled after %v, want before the 200ms lease ran out", got)
+	if got == 0 || got >= 600*time.Millisecond {
+		t.Fatalf("handler cancelled after %v, want before the 600ms lease ran out", got)
+	}
+}
+
+func TestAHeartbeatLongerThanTheLeaseIsClampedSoRunsAreNotCancelledAtOnce(t *testing.T) {
+	d := New(Config{Store: newFakeStore(), Lease: time.Second, Heartbeat: 5 * time.Second})
+	if d.cfg.Heartbeat >= d.cfg.Lease {
+		t.Fatalf("heartbeat %v not below lease %v", d.cfg.Heartbeat, d.cfg.Lease)
 	}
 }

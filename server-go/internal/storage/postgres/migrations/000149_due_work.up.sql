@@ -7,6 +7,8 @@ CREATE TABLE IF NOT EXISTS due_work (
     due_at TIMESTAMPTZ NOT NULL,
     -- the earliest time work was announced while a replica held the row
     wake_due TIMESTAMPTZ,
+    -- a schedule re-timed while a replica held the row: its completion arms this
+    rearm_due TIMESTAMPTZ,
     lease_owner TEXT,
     lease_expires_at TIMESTAMPTZ,
     attempts INTEGER NOT NULL DEFAULT 0,

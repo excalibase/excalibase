@@ -78,7 +78,7 @@ func New(cfg Config) *Dispatcher {
 	if cfg.Lease <= 0 {
 		cfg.Lease = 2 * time.Minute
 	}
-	if cfg.Heartbeat <= 0 {
+	if cfg.Heartbeat <= 0 || cfg.Heartbeat >= cfg.Lease {
 		cfg.Heartbeat = cfg.Lease / 4
 	}
 	if cfg.Now == nil {
@@ -174,6 +174,7 @@ func (d *Dispatcher) keepLease(ctx context.Context, work storage.DueWork, claime
 				return
 			case <-ticker.C:
 				// A call that hangs must not outlast the point another replica may take the row.
+				issued := time.Now()
 				callCtx, endCall := context.WithDeadline(ctx, lastRenewed.Add(d.cfg.Lease-d.cfg.Heartbeat))
 				ok, err := d.cfg.Store.ExtendDueWork(callCtx, work.Kind, work.ProjectID, d.cfg.Owner, d.cfg.Now(), d.cfg.Lease)
 				endCall()
@@ -185,7 +186,7 @@ func (d *Dispatcher) keepLease(ctx context.Context, work storage.DueWork, claime
 					}
 					ok = false
 				} else if ok {
-					lastRenewed = time.Now()
+					lastRenewed = issued
 				}
 				if !ok {
 					lost.Store(true)

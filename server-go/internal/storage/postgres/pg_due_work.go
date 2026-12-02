@@ -55,7 +55,7 @@ func (s *Store) SeedDueWork(ctx context.Context, kind, projectID string, due, no
 // whose holder stopped.
 func (s *Store) ClaimDueWork(ctx context.Context, owner string, now time.Time, lease time.Duration, limit int, kinds []string) ([]storage.DueWork, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		UPDATE due_work SET lease_owner = $1, lease_expires_at = $2, attempts = attempts + 1, wake_due = NULL, updated_at = $3
+		UPDATE due_work SET lease_owner = $1, lease_expires_at = $2, attempts = attempts + 1, wake_due = NULL, rearm_due = NULL, updated_at = $3
 		WHERE (kind, project_id) IN (
 			SELECT kind, project_id FROM due_work
 			WHERE due_at <= $3 AND (lease_expires_at IS NULL OR lease_expires_at <= $3)
@@ -87,21 +87,30 @@ func kindFilter(kinds []string) any {
 }
 
 // ArmDueWork sets the row due at due and clears any announcement. A row a replica
-// is running right now is left alone: taking it would skip that run's follow-up
-// (a backup), and the run re-reads the schedule it re-arms from.
+// is running right now keeps its lease (taking it would skip that run's
+// follow-up, a backup) and remembers the new time in rearm_due, which the
+// holder's completion arms in place of the time it worked out before the change.
 func (s *Store) ArmDueWork(ctx context.Context, kind, projectID string, due, now time.Time) error {
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO due_work (kind, project_id, due_at, updated_at)
 		VALUES ($1, $2, GREATEST($3::timestamptz, $4::timestamptz), $4)
 		ON CONFLICT (kind, project_id) DO UPDATE SET
-			due_at = EXCLUDED.due_at, wake_due = NULL, lease_owner = NULL, lease_expires_at = NULL,
-			attempts = 0, last_error = '', updated_at = $4
-		WHERE due_work.lease_owner IS NULL OR due_work.lease_expires_at <= $4`, kind, projectID, due, now)
+			due_at = CASE WHEN `+heldSQL+` THEN due_work.due_at ELSE EXCLUDED.due_at END,
+			rearm_due = CASE WHEN `+heldSQL+` THEN EXCLUDED.due_at ELSE NULL END,
+			wake_due = CASE WHEN `+heldSQL+` THEN due_work.wake_due ELSE NULL END,
+			lease_owner = CASE WHEN `+heldSQL+` THEN due_work.lease_owner ELSE NULL END,
+			lease_expires_at = CASE WHEN `+heldSQL+` THEN due_work.lease_expires_at ELSE NULL END,
+			attempts = CASE WHEN `+heldSQL+` THEN due_work.attempts ELSE 0 END,
+			last_error = CASE WHEN `+heldSQL+` THEN due_work.last_error ELSE '' END,
+			updated_at = $4`, kind, projectID, due, now)
 	if err != nil {
 		return fmt.Errorf("arm due work: %w", err)
 	}
 	return nil
 }
+
+// heldSQL is a row a replica is running with a live lease ($4 is now).
+const heldSQL = `(due_work.lease_owner IS NOT NULL AND due_work.lease_expires_at > $4)`
 
 // RemoveDueWork deletes the owner's row unless work was announced during the run.
 func (s *Store) RemoveDueWork(ctx context.Context, kind, projectID, owner string) (bool, error) {
@@ -121,8 +130,8 @@ func (s *Store) ExtendDueWork(ctx context.Context, kind, projectID, owner string
 // owner's until someone else claims it, which is what lease_owner checks.
 func (s *Store) CompleteDueWork(ctx context.Context, kind, projectID, owner string, next, now time.Time) (bool, error) {
 	return s.ownedUpdate(ctx, `UPDATE due_work SET
-			due_at = LEAST(GREATEST($4::timestamptz, $5::timestamptz), COALESCE(wake_due, 'infinity'::timestamptz)),
-			wake_due = NULL, lease_owner = NULL, lease_expires_at = NULL, attempts = 0, last_error = '', updated_at = $5
+			due_at = COALESCE(rearm_due, LEAST(GREATEST($4::timestamptz, $5::timestamptz), COALESCE(wake_due, 'infinity'::timestamptz))),
+			rearm_due = NULL, wake_due = NULL, lease_owner = NULL, lease_expires_at = NULL, attempts = 0, last_error = '', updated_at = $5
 		WHERE kind = $1 AND project_id = $2 AND lease_owner = $3`,
 		kind, projectID, owner, next, now)
 }
@@ -130,8 +139,8 @@ func (s *Store) CompleteDueWork(ctx context.Context, kind, projectID, owner stri
 // FailDueWork re-arms the row at retryAt with the error and releases it.
 func (s *Store) FailDueWork(ctx context.Context, kind, projectID, owner string, retryAt, now time.Time, errText string) (bool, error) {
 	return s.ownedUpdate(ctx, `UPDATE due_work SET
-			due_at = LEAST(GREATEST($4::timestamptz, $5::timestamptz), COALESCE(wake_due, 'infinity'::timestamptz)),
-			wake_due = NULL, lease_owner = NULL, lease_expires_at = NULL, last_error = $6, updated_at = $5
+			due_at = COALESCE(rearm_due, LEAST(GREATEST($4::timestamptz, $5::timestamptz), COALESCE(wake_due, 'infinity'::timestamptz))),
+			rearm_due = NULL, wake_due = NULL, lease_owner = NULL, lease_expires_at = NULL, last_error = $6, updated_at = $5
 		WHERE kind = $1 AND project_id = $2 AND lease_owner = $3`,
 		kind, projectID, owner, retryAt, now, errText)
 }
