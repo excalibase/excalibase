@@ -5,6 +5,7 @@ import (
 	"go/types"
 	"path/filepath"
 	"sort"
+	"strings"
 	"testing"
 
 	"golang.org/x/tools/go/packages"
@@ -16,7 +17,7 @@ import (
 // outside containerexec.go fails, whatever its receiver, context variable or
 // options are called, and whether it is called or only taken as a value.
 func TestNoContainerExecOutsideRun(t *testing.T) {
-	uses := containerExecUses(t, filepath.Join("..", ".."), "./...")
+	uses := containerExecUses(t, filepath.Join("..", "..", ".."), "./...")
 	for _, position := range uses {
 		t.Errorf("%s: container Exec used directly; use containerexec.Run or Must", position)
 	}
@@ -26,8 +27,8 @@ func TestNoContainerExecOutsideRun(t *testing.T) {
 // would let an undrained Exec back in.
 func TestGuardFlagsEveryExecShape(t *testing.T) {
 	uses := containerExecUses(t, ".", "./testdata/shapes")
-	if len(uses) != 4 {
-		t.Fatalf("want the 4 uses in testdata/shapes flagged (renamed ctx, forwarded options, method value, drained), got %v", uses)
+	if len(uses) != 7 {
+		t.Fatalf("want the 7 uses in testdata/shapes flagged (renamed ctx, forwarded options, method value, drained, interface, goroutine, method expression), got %v", uses)
 	}
 }
 
@@ -49,12 +50,17 @@ func containerExecUses(t *testing.T, dir, pattern string) []string {
 			t.Fatalf("%s: %v", pkg.PkgPath, loadErr)
 		}
 		for _, file := range pkg.Syntax {
-			if filepath.Base(pkg.Fset.Position(file.Pos()).Filename) != "containerexec.go" {
+			if !isRunSource(pkg.Fset.Position(file.Pos()).Filename) {
 				found.add(execPositions(pkg, file))
 			}
 		}
 	}
 	return found.sorted()
+}
+
+// isRunSource is the one file allowed to call Exec: this package's own containerexec.go.
+func isRunSource(filename string) bool {
+	return strings.HasSuffix(filepath.ToSlash(filename), "/internal/testutil/containerexec/containerexec.go")
 }
 
 // uniquePositions keeps each position once: a package and its test variant share files.

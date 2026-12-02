@@ -29,3 +29,18 @@ func MethodValue(ctx context.Context, b box) {
 func Drained(ctx context.Context, b box) {
 	_, _, _ = b.Exec(ctx, []string{"x"}, tcexec.Multiplexed())
 }
+
+// Executor is how a test often holds a container: through an interface.
+type Executor interface {
+	Exec(context.Context, []string, ...tcexec.ProcessOption) (int, io.Reader, error)
+}
+
+func ThroughAnInterface(ctx context.Context, e Executor) { _, _, _ = e.Exec(ctx, []string{"x"}) }
+
+func InAGoroutine(ctx context.Context, b box) {
+	go func() { _, _, _ = b.Exec(ctx, []string{"x"}) }()
+}
+
+func MethodExpression(ctx context.Context, b box) {
+	_, _, _ = box.Exec(b, ctx, []string{"x"})
+}
