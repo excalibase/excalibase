@@ -23,6 +23,8 @@ func TestAppGuard_RefusesEnvExpandedIntoArgs(t *testing.T) {
 		"literal after flag":   argsApp([]string{"node", "--import", "$(A)", "server.js"}, map[string]string{"A": "data:text/javascript,x"}, nil),
 		"joined to the flag":   argsApp([]string{"node", "--import=$(A)", "server.js"}, map[string]string{"A": "data:text/javascript,x"}, nil),
 		"in the pre-deploy":    {Image: "node:20", EnvValues: map[string]string{"A": payload}, PreDeploy: []string{"node", "$(A)"}},
+		"chained literal":      argsApp([]string{"$(X)"}, map[string]string{"Y": "--require=/tmp/x.js", "X": "$(Y)"}, nil),
+		"chained secret":       argsApp([]string{"$(X)"}, map[string]string{"X": "$(S)"}, []string{"S"}),
 		"secret in args":       argsApp([]string{"node", "$(A)", "server.js"}, nil, []string{"A"}),
 		"secret after a flag":  argsApp([]string{"node", "--no-warnings", "$(A)", "server.js"}, nil, []string{"A"}),
 		"secret inside a flag": argsApp([]string{"node", "-$(A)", "server.js"}, nil, []string{"A"}),
@@ -39,11 +41,12 @@ func TestAppGuard_RefusesEnvExpandedIntoArgs(t *testing.T) {
 		}
 	}
 	allowed := map[string]AppSubject{
-		"plain value":       argsApp([]string{"node", "server.js", "--port=$(PORT)"}, map[string]string{"PORT": "8080"}, nil),
-		"unknown reference": argsApp([]string{"sh", "-c", "echo $(HOME) && node server.js"}, nil, nil),
-		"template password": argsApp([]string{"--requirepass", "$(PW)", "--appendonly", "yes", "--dir", "/data"}, nil, []string{"PW"}),
-		"flag with value":   argsApp([]string{"--requirepass=$(PW)"}, nil, []string{"PW"}),
-		"image path":        argsApp([]string{"node", "--import", "$(REG)"}, map[string]string{"REG": "./register.mjs"}, nil),
+		"literal with no ref": argsApp([]string{"node", "$(X)"}, map[string]string{"X": "./a.js"}, nil),
+		"plain value":         argsApp([]string{"node", "server.js", "--port=$(PORT)"}, map[string]string{"PORT": "8080"}, nil),
+		"unknown reference":   argsApp([]string{"sh", "-c", "echo $(HOME) && node server.js"}, nil, nil),
+		"template password":   argsApp([]string{"--requirepass", "$(PW)", "--appendonly", "yes", "--dir", "/data"}, nil, []string{"PW"}),
+		"flag with value":     argsApp([]string{"--requirepass=$(PW)"}, nil, []string{"PW"}),
+		"image path":          argsApp([]string{"node", "--import", "$(REG)"}, map[string]string{"REG": "./register.mjs"}, nil),
 	}
 	for name, subject := range allowed {
 		if err := guard.Check(context.Background(), subject); err != nil {
