@@ -261,6 +261,17 @@ func LiteralValues(env []EnvVar) map[string]string {
 	return values
 }
 
+// OpaqueNames are the variables whose value is not in the row: a secret or a reference.
+func OpaqueNames(env []EnvVar) []string {
+	var names []string
+	for _, variable := range env {
+		if variable.Kind == KindSecret || variable.Kind == KindReference {
+			names = append(names, variable.Name)
+		}
+	}
+	return names
+}
+
 // App is one customer application within a project.
 type App struct {
 	ID        string `json:"id"`

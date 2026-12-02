@@ -16,7 +16,7 @@ func proxySubject(r *http.Request, app *apphost.App, surface string) abuse.AppSu
 	}
 	return abuse.AppSubject{
 		ProjectID: app.ProjectID, AppID: app.ID, Name: app.Name, Image: app.Image,
-		EnvNames: names, EnvValues: apphost.LiteralValues(app.Env), Actor: actorID(r), Surface: surface,
+		EnvNames: names, EnvValues: apphost.LiteralValues(app.Env), OpaqueEnv: apphost.OpaqueNames(app.Env), Actor: actorID(r), Surface: surface,
 	}
 }
 

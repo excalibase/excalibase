@@ -134,3 +134,33 @@ func TestAppGuard_ANilGuardStillAllowsAndAFailingSinkStillRefuses(t *testing.T) 
 		t.Fatalf("without an audit or a sink the refusal stands: %v", err)
 	}
 }
+
+func TestOpaqueCodeVariables_RiskyNamesAreRefusedWhenTheValueCannotBeInspected(t *testing.T) {
+	risky := []string{"NODE_OPTIONS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS", "PYTHONSTARTUP", "LD_PRELOAD", "BASH_ENV"}
+	got := OpaqueCodeVariables(append([]string{"DATABASE_URL", "PORT", "node_options"}, risky...))
+	if strings.Join(got, ",") != "BASH_ENV,JAVA_TOOL_OPTIONS,JDK_JAVA_OPTIONS,LD_PRELOAD,NODE_OPTIONS,PYTHONSTARTUP,_JAVA_OPTIONS" {
+		t.Fatalf("got %v: every risky name, sorted, nothing else, names are case sensitive", got)
+	}
+	if len(OpaqueCodeVariables([]string{"DATABASE_URL", "SECRET_KEY"})) != 0 {
+		t.Fatal("ordinary secrets stay allowed")
+	}
+}
+
+func TestAppGuard_RefusesARiskyNameBehindASecretOrReference(t *testing.T) {
+	audit, sink := &recordedAudit{}, &sinkSpy{}
+	guard := NewAppGuard(features.NewStatic(), audit).WithCodeLoadSink(sink)
+	subject := codeLoadApp
+	subject.EnvValues = nil
+	subject.OpaqueEnv = []string{"NODE_OPTIONS"}
+	err := guard.Check(context.Background(), subject)
+	if !errors.Is(err, ErrEnvLoadsCode) || !strings.Contains(err.Error(), "NODE_OPTIONS") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(audit.entries) != 1 || len(sink.seen) != 1 {
+		t.Fatalf("audit %v sink %v", audit.entries, sink.seen)
+	}
+	subject.OpaqueEnv = []string{"DATABASE_URL"}
+	if err := guard.Check(context.Background(), subject); err != nil {
+		t.Fatalf("an ordinary secret is allowed: %v", err)
+	}
+}

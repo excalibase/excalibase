@@ -230,3 +230,16 @@ func TestDeploy_RefusesCodeLoadedFromTheEnvironmentOnEveryDeployPathWithNoFlag(t
 		t.Errorf("audit = %+v", audit.entries)
 	}
 }
+
+func TestDeploy_RefusesACodeLoadingNameBehindASecretWithNoFlag(t *testing.T) {
+	app := sampleDeployApp()
+	app.Env = []apphost.EnvVar{{Name: "LD_PRELOAD", Kind: apphost.KindSecret}}
+	svc, deploys, _ := newDeployTestService(t, app)
+	svc.SetProxyGuard(abuse.NewAppGuard(features.NewStatic(), &proxyAudit{}))
+	if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1"); !errors.Is(err, abuse.ErrEnvLoadsCode) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(deploys.deploys) != 0 {
+		t.Error("a refused deploy was recorded")
+	}
+}

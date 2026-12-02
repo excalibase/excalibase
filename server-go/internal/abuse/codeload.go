@@ -105,3 +105,24 @@ func CodeLoadVariables(values map[string]string) []string {
 	sort.Strings(found)
 	return found
 }
+
+// codeLoadNames are the variables that make a program run code from outside
+// the image. Their value cannot be inspected when it comes from a secret or a
+// reference, so the name alone is refused there.
+var codeLoadNames = map[string]bool{
+	"NODE_OPTIONS": true, "JAVA_TOOL_OPTIONS": true, "_JAVA_OPTIONS": true, "JDK_JAVA_OPTIONS": true,
+	"PYTHONSTARTUP": true, "LD_PRELOAD": true, "BASH_ENV": true,
+}
+
+// OpaqueCodeVariables are the code-loading names among variables whose value
+// comes from a secret or a reference, sorted.
+func OpaqueCodeVariables(names []string) []string {
+	var found []string
+	for _, name := range names {
+		if codeLoadNames[name] {
+			found = append(found, name)
+		}
+	}
+	sort.Strings(found)
+	return found
+}

@@ -233,3 +233,17 @@ func TestAppCreate_AnOrdinaryNodeOptionsIsAllowed(t *testing.T) {
 		t.Errorf("audit entries = %+v", audit.entries)
 	}
 }
+
+func TestAppCreate_RefusesCodeLoadingNamesBehindASecretWith400(t *testing.T) {
+	r, store, _ := proxyGuardRouter(t, false)
+	body := validAppBody()
+	body["image"] = "node:20-slim"
+	body["env"] = []map[string]any{{"name": "NODE_OPTIONS", "kind": "secret", "secret": map[string]any{"path": "apps/x/opts"}}}
+	w := doAppRequest(t, r, http.MethodPost, proxyAppsPath, body)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "NODE_OPTIONS") {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	if apps, _ := store.List(appTestProject); len(apps) != 0 {
+		t.Errorf("a refused app was stored")
+	}
+}

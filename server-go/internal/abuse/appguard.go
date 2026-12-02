@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -45,6 +47,8 @@ type AppSubject struct {
 	// EnvValues are the literal values, read only to refuse environments that load code from outside the image.
 	// A secret or a reference has no value here. Values are never stored or logged.
 	EnvValues map[string]string
+	// OpaqueEnv are the variables whose value comes from a secret or a reference and cannot be read here.
+	OpaqueEnv []string
 	Actor     string
 	// Surface names where the request came in: create, update, secret, deploy or template.
 	Surface string
@@ -84,7 +88,7 @@ func (g *AppGuard) Check(ctx context.Context, subject AppSubject) error {
 	if g == nil {
 		return nil
 	}
-	if variables := CodeLoadVariables(subject.EnvValues); len(variables) > 0 {
+	if variables := subjectCodeLoadVariables(subject); len(variables) > 0 {
 		g.recordCodeLoad(ctx, subject, variables)
 		return &CodeLoadRefusal{Variables: variables}
 	}
@@ -150,4 +154,15 @@ func (g *AppGuard) recordCodeLoad(ctx context.Context, subject AppSubject, varia
 	if err := g.audit.LogAudit(ctx, entry); err != nil {
 		log.Printf("ERROR: audit of a refused environment in project %s: %v", subject.ProjectID, err)
 	}
+}
+
+func subjectCodeLoadVariables(subject AppSubject) []string {
+	found := CodeLoadVariables(subject.EnvValues)
+	for _, name := range OpaqueCodeVariables(subject.OpaqueEnv) {
+		if !slices.Contains(found, name) {
+			found = append(found, name)
+		}
+	}
+	sort.Strings(found)
+	return found
 }
