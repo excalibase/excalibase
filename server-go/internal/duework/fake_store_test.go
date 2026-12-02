@@ -23,7 +23,9 @@ type fakeStore struct {
 	extendErr error
 	// removeBusy makes RemoveDueWork refuse, as when a wake arrived during the run.
 	removeBusy bool
-	claimKinds []string
+	// extendBlock makes ExtendDueWork hang until its context ends, as a stalled connection does.
+	extendBlock bool
+	claimKinds  []string
 }
 
 type call struct {
@@ -46,7 +48,14 @@ func (f *fakeStore) ClaimDueWork(_ context.Context, _ string, _ time.Time, _ tim
 	return out, nil
 }
 
-func (f *fakeStore) ExtendDueWork(context.Context, string, string, string, time.Time, time.Duration) (bool, error) {
+func (f *fakeStore) ExtendDueWork(ctx context.Context, _ string, _ string, _ string, _ time.Time, _ time.Duration) (bool, error) {
+	f.mu.Lock()
+	block := f.extendBlock
+	f.mu.Unlock()
+	if block {
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.extends++

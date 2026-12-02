@@ -124,16 +124,28 @@ func (s *BackupScheduler) Unregister(ctx context.Context, projectID string) erro
 	if err := s.store.DeleteSchedule(ctx, projectID); err != nil {
 		return err
 	}
-	if s.due != nil {
-		if err := s.due.DeleteDueWork(ctx, storage.DueBackup, projectID); err != nil {
-			return fmt.Errorf("drop due backup: %w", err)
-		}
-	}
+	dueErr := s.dropDue(ctx, projectID)
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if job, ok := s.jobs[projectID]; ok {
 		s.cron.Remove(job.id)
 		delete(s.jobs, projectID)
+	}
+	s.mu.Unlock()
+	if dueErr != nil && s.dueNeeded {
+		return dueErr
+	}
+	if dueErr != nil {
+		s.logger.Printf("scheduler: drop the due-work row of %s: %v", projectID, dueErr)
+	}
+	return nil
+}
+
+func (s *BackupScheduler) dropDue(ctx context.Context, projectID string) error {
+	if s.due == nil {
+		return nil
+	}
+	if err := s.due.DeleteDueWork(ctx, storage.DueBackup, projectID); err != nil {
+		return fmt.Errorf("drop due backup: %w", err)
 	}
 	return nil
 }

@@ -30,7 +30,7 @@ func (s *Store) NotifyDueWork(ctx context.Context, kind, projectID string, due, 
 			updated_at = $4
 		WHERE (due_work.lease_owner IS NOT NULL
 		       AND (due_work.wake_due IS NULL OR due_work.wake_due > EXCLUDED.due_at))
-		   OR (NOT due_work.lease_owner IS NOT NULL AND due_work.due_at > EXCLUDED.due_at)`,
+		   OR (due_work.lease_owner IS NULL AND due_work.due_at > EXCLUDED.due_at)`,
 		kind, projectID, due, now)
 	if err != nil {
 		return fmt.Errorf("notify due work: %w", err)
@@ -86,14 +86,17 @@ func kindFilter(kinds []string) any {
 	return pq.Array(kinds)
 }
 
-// ArmDueWork sets the row due at due and clears whatever lease or announcement it held.
+// ArmDueWork sets the row due at due and clears any announcement. A row a replica
+// is running right now is left alone: taking it would skip that run's follow-up
+// (a backup), and the run re-reads the schedule it re-arms from.
 func (s *Store) ArmDueWork(ctx context.Context, kind, projectID string, due, now time.Time) error {
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO due_work (kind, project_id, due_at, updated_at)
 		VALUES ($1, $2, GREATEST($3::timestamptz, $4::timestamptz), $4)
 		ON CONFLICT (kind, project_id) DO UPDATE SET
 			due_at = EXCLUDED.due_at, wake_due = NULL, lease_owner = NULL, lease_expires_at = NULL,
-			attempts = 0, last_error = '', updated_at = $4`, kind, projectID, due, now)
+			attempts = 0, last_error = '', updated_at = $4
+		WHERE due_work.lease_owner IS NULL OR due_work.lease_expires_at <= $4`, kind, projectID, due, now)
 	if err != nil {
 		return fmt.Errorf("arm due work: %w", err)
 	}

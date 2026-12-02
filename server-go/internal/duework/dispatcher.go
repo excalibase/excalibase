@@ -95,7 +95,8 @@ func New(cfg Config) *Dispatcher {
 }
 
 // Run claims on every tick until the context ends, then waits for the handlers
-// still running. A slow row never holds up the next tick: each handler owns one
+// still running, a backup's follow-up included (bounded by its own timeout; a
+// pod killed sooner skips that window, by design). A slow row never holds up the next tick: each handler owns one
 // slot until it is done, and a tick only claims what the free slots allow.
 func (d *Dispatcher) Run(ctx context.Context, every time.Duration) {
 	ticker := time.NewTicker(every)
@@ -148,7 +149,7 @@ func (d *Dispatcher) runOne(ctx context.Context, work storage.DueWork) {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	var lost atomic.Bool
-	stop := d.keepLease(runCtx, work, cancel, &lost)
+	stop := d.keepLease(runCtx, work, time.Now(), cancel, &lost)
 	outcome := d.safely(runCtx, handler, work)
 	stop()
 	if lost.Load() {
@@ -160,19 +161,22 @@ func (d *Dispatcher) runOne(ctx context.Context, work storage.DueWork) {
 }
 
 // keepLease renews the lease until stopped; when it cannot, the handler is cancelled.
-func (d *Dispatcher) keepLease(ctx context.Context, work storage.DueWork, cancel context.CancelFunc, lost *atomic.Bool) (stop func()) {
+func (d *Dispatcher) keepLease(ctx context.Context, work storage.DueWork, claimedAt time.Time, cancel context.CancelFunc, lost *atomic.Bool) (stop func()) {
 	done, finished := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(finished)
 		ticker := time.NewTicker(d.cfg.Heartbeat)
 		defer ticker.Stop()
-		lastRenewed := time.Now()
+		lastRenewed := claimedAt
 		for {
 			select {
 			case <-done:
 				return
 			case <-ticker.C:
-				ok, err := d.cfg.Store.ExtendDueWork(ctx, work.Kind, work.ProjectID, d.cfg.Owner, d.cfg.Now(), d.cfg.Lease)
+				// A call that hangs must not outlast the point another replica may take the row.
+				callCtx, endCall := context.WithDeadline(ctx, lastRenewed.Add(d.cfg.Lease-d.cfg.Heartbeat))
+				ok, err := d.cfg.Store.ExtendDueWork(callCtx, work.Kind, work.ProjectID, d.cfg.Owner, d.cfg.Now(), d.cfg.Lease)
+				endCall()
 				if err != nil {
 					d.cfg.Logger.Printf("due work: extend %s/%s: %v", work.Kind, work.ProjectID, err)
 					// Past the point another replica may take the row, stop acting on it.

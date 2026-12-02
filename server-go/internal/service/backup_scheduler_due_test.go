@@ -14,17 +14,18 @@ import (
 // fakeDue records the due-work calls a schedule change makes.
 type fakeDue struct {
 	storage.DueWorkStore
-	mu      sync.Mutex
-	events  []string
-	seedDue time.Time
-	armErr  error
+	mu        sync.Mutex
+	events    []string
+	seedDue   time.Time
+	armErr    error
+	deleteErr error
 }
 
 func (f *fakeDue) DeleteDueWork(_ context.Context, kind, project string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.events = append(f.events, "delete "+kind+" "+project)
-	return nil
+	return f.deleteErr
 }
 
 func (f *fakeDue) ArmDueWork(_ context.Context, kind, project string, due, _ time.Time) error {
@@ -97,5 +98,33 @@ func TestAFailedDueWriteFailsASaveOnceTheDispatcherOwnsBackups(t *testing.T) {
 	due := &fakeDue{armErr: errors.New("platform db down")}
 	if err := dueSchedulerRequired(due, true).Register(context.Background(), &domain.BackupSchedule{ProjectID: "p", Cron: "30 * * * *", Enabled: true}); err == nil {
 		t.Fatal("the schedule was reported saved with no row to fire it")
+	}
+}
+
+// The schedule is already deleted when the due row is dropped. With the legacy
+// cron owning backups, a due-table error must not leave that cron firing it.
+func TestAFailedDueDeleteStillRemovesTheLiveCronEntryWhileTheLegacyCronRuns(t *testing.T) {
+	due := &fakeDue{}
+	s := dueScheduler(due)
+	if err := s.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	if err := s.Register(context.Background(), &domain.BackupSchedule{ProjectID: "p", Cron: "30 * * * *", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	due.deleteErr = errors.New("platform db down")
+	if err := s.Unregister(context.Background(), "p"); err != nil {
+		t.Fatalf("legacy path failed on the due-work copy: %v", err)
+	}
+	if s.JobCount() != 0 {
+		t.Fatal("the deleted schedule's cron entry kept firing")
+	}
+}
+
+func TestAFailedDueDeleteFailsTheUnregisterOnceTheDispatcherOwnsBackups(t *testing.T) {
+	due := &fakeDue{deleteErr: errors.New("platform db down")}
+	if err := dueSchedulerRequired(due, true).Unregister(context.Background(), "p"); err == nil {
+		t.Fatal("the schedule was reported removed while its due row stays armed")
 	}
 }

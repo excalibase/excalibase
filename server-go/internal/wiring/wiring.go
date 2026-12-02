@@ -128,7 +128,7 @@ func Features(cfg config.AppConfig, deps Deps) []Feature {
 		requires, known := declared[flag.Env]
 		if flag.Env == "EXCALIBASE_DUE_WORK_ENABLED" && !cfg.SchedulerEnabled {
 			// Without the function scheduler the dispatcher runs backups only.
-			requires = requires[:1]
+			requires = onlyNamed(requires, "due-work store")
 		}
 		features = append(features, Feature{
 			Flag:       flag.Env,
@@ -274,4 +274,14 @@ func knownEmailProvider(provider string) bool {
 		return true
 	}
 	return false
+}
+
+// onlyNamed keeps the one requirement with the given name.
+func onlyNamed(requires []Dependency, name string) []Dependency {
+	for _, dep := range requires {
+		if dep.Name == name {
+			return []Dependency{dep}
+		}
+	}
+	return nil
 }

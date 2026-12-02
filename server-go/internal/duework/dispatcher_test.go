@@ -255,3 +255,27 @@ func TestTheDispatcherClaimsOnlyTheKindsItCanRun(t *testing.T) {
 		t.Fatalf("claimed kinds %v, want [a b]", got)
 	}
 }
+
+func TestAHeartbeatCallThatHangsStillCancelsTheHandlerBeforeTheLeaseCanBeTaken(t *testing.T) {
+	store := newFakeStore(row("k", "p", 1))
+	store.extendBlock = true
+	start := time.Now()
+	var cancelledAfter atomic.Int64
+	d := New(Config{
+		Store: store, Owner: "a", Lease: 200 * time.Millisecond, Heartbeat: 20 * time.Millisecond, Limit: 1, Concurrency: 1,
+		Logger: log.New(io.Discard, "", 0),
+		Handlers: map[string]Handler{"k": handlerFunc(func(ctx context.Context, _ storage.DueWork) Outcome {
+			select {
+			case <-ctx.Done():
+				cancelledAfter.Store(int64(time.Since(start)))
+			case <-time.After(3 * time.Second):
+			}
+			return Outcome{Next: clock}
+		})},
+	})
+	d.Tick(context.Background())
+	got := time.Duration(cancelledAfter.Load())
+	if got == 0 || got >= 200*time.Millisecond {
+		t.Fatalf("handler cancelled after %v, want before the 200ms lease ran out", got)
+	}
+}
