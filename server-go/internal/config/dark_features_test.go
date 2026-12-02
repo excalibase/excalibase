@@ -300,3 +300,17 @@ func TestDarkFeatures_MaintenanceUpdatesAreKubernetesOnlyAndOffByDefault(t *test
 		t.Fatal("on for a single host")
 	}
 }
+
+// The crash-loop guard reads container restarts from the Kubernetes API; Docker and Podman have no
+// source for it, so on a single host the switch would be on and do nothing. It is refused there.
+func TestDarkFeatures_CrashLoopGuardIsKubernetesOnly(t *testing.T) {
+	t.Setenv("FEATURE_CRASHLOOPGUARD", "true")
+	cfg := AppConfig{DarkFeatures: loadDarkFeatures(), ProvisionerMode: "k8s"}
+	if !cfg.Features().Enabled(context.Background(), features.CrashLoopGuard) {
+		t.Fatal("not on in Kubernetes mode when switched on")
+	}
+	cfg.ProvisionerMode = "docker"
+	if cfg.Features().Enabled(context.Background(), features.CrashLoopGuard) {
+		t.Fatal("on for a single host, where nothing can feed it")
+	}
+}

@@ -58,6 +58,8 @@ jobs:
           filters: |
             backend:
               - 'server-go/**'
+              # server-go/internal/config reads this file to check every feature flag is settable here.
+              - 'deploy/single-host/compose.yaml'
               - 'excalibase-vault/**'
               - 'shared-fixtures/**'
             presonar:
