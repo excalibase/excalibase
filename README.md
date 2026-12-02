@@ -18,7 +18,7 @@ docker compose up -d
 docker compose logs -f bootstrap   # prints the first admin's password once
 ```
 
-Open https://studio.localhost and sign in as `admin`. Rootless Podman, a real domain, container apps and what a single host does not do (high availability, edge functions, realtime) are in the [self-hosting guide](https://excalibase.io/docs/self-hosting). Kubernetes installs use the Helm charts in [`charts/`](charts).
+Open https://studio.localhost and sign in as `admin`. Rootless Podman, a real domain, container apps and what a single host does not do (high availability, edge functions) are in the [self-hosting guide](https://excalibase.io/docs/self-hosting). Kubernetes installs use the Helm charts in [`charts/`](charts).
 
 ## What the control plane does
 

@@ -1030,7 +1030,7 @@ What a `PUT` does, per mode:
 | Mode | Rendering | Rollout |
 |---|---|---|
 | k8s (per-project `deno-runtime` pod) | `ALLOWED_HOSTS` env on the Deployment + `excalibase.io/egress-hash` pod annotation; the `deno-runtime-egress` fence re-rendered in the same call: with `FUNCTION_EGRESS_POLICY=cilium` a CiliumNetworkPolicy admitting the allowlisted names (`toFQDNs`) on their ports, otherwise a NetworkPolicy opening public IPv4 on the allowlisted TCP ports; private ranges denied either way, nothing when the list is empty | Deployment rolls; the runtime replayer refills the pod |
-| docker (one shared runtime) | every deploy payload carries `allowedHosts`; the worker gets exactly that list | functions redeployed immediately |
+| docker (one shared runtime; the single-host bundle ships none, so functions are not available there today) | every deploy payload carries `allowedHosts`; the worker gets exactly that list | functions redeployed immediately |
 
 Verify on k8s:
 
