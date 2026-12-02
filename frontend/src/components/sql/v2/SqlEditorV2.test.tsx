@@ -16,11 +16,13 @@ interface World {
   roleFails?: boolean;
   tables?: unknown;
   databaseType?: string;
+  features?: Record<string, boolean>;
 }
 
-function renderPage({ role = 'developer', roleFails = false, tables, databaseType = 'POSTGRESQL' }: World = {}, path = '/project/p1/sql') {
+function renderPage({ role = 'developer', roleFails = false, tables, databaseType = 'POSTGRESQL', features = {} }: World = {}, path = '/project/p1/sql') {
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url.startsWith('/provision/')) return Promise.resolve({ data: { projectId: 'p1', orgId: 'o1', databaseType, status: 'ACTIVE' } } as never);
+    if (url === '/config') return Promise.resolve({ data: { deploymentMode: 'cloud', features } } as never);
     if (url === '/orgs' && roleFails) return Promise.reject(new Error('boom'));
     if (url === '/orgs') return Promise.resolve({ data: [{ id: 'o1', name: 'Acme', role }] } as never);
     if (url === '/schema/p1/tables') {
@@ -296,5 +298,32 @@ describe('SqlEditorV2 migration advice', () => {
     expect(within(panel).getByTestId('sql-advice-own-run')).toHaveTextContent(`Run on its own, outside a transaction: ${safeIndex}`);
     expect(within(panel).getByRole('button', { name: 'Run anyway' })).toBeInTheDocument();
     expect(within(panel).queryByRole('button', { name: 'Use the safe version' })).not.toBeInTheDocument();
+  });
+});
+
+// EXC-935: batched backfills are offered to Developers while the feature is on.
+describe('SqlEditorV2 backfills', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    useAuthStore.getState().setAuth({ id: 'u1', username: 'a', email: 'a@x.test', role: 'user' });
+  });
+
+  test('the panel is there for a Developer when the feature is on', async () => {
+    renderPage({ features: { backfill: true } });
+    expect(await screen.findByTestId('backfill-panel')).toBeInTheDocument();
+  });
+
+  test('the panel is absent while the feature is off, once the page has loaded', async () => {
+    renderPage({ features: { backfill: false } });
+    await waitFor(() => expect(run()).toBeEnabled());
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
+    expect(screen.queryByTestId('backfill-panel')).not.toBeInTheDocument();
+  });
+
+  test('a Viewer never sees it', async () => {
+    renderPage({ role: 'viewer', features: { backfill: true } });
+    expect(await screen.findByTestId('sql-readonly')).toBeInTheDocument();
+    expect(screen.queryByTestId('backfill-panel')).not.toBeInTheDocument();
   });
 });
