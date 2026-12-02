@@ -142,7 +142,7 @@ func (r *Runtime) hostConfig(spec containerSpec, probeVolume string, imageVolume
 		host.UsernsMode = spec.Userns.mode()
 	}
 	if spec.DiskClaim != "" {
-		host.Mounts = append(host.Mounts, mount.Mount{Type: mount.TypeVolume, Source: r.volumeName(spec.DiskClaim), Target: spec.DiskMountPath})
+		r.mountDisk(host, spec)
 	}
 	return host, nil
 }
@@ -295,4 +295,19 @@ func (r *Runtime) retire(ctx context.Context, containers []container.Summary) er
 // where keeps the containers keep accepts.
 func where(list []container.Summary, keep func(container.Summary) bool) []container.Summary {
 	return slices.DeleteFunc(slices.Clone(list), func(summary container.Summary) bool { return !keep(summary) })
+}
+
+// diskNoexecOptions are the per-mount options of an app disk on a runtime that takes them: a binary
+// the app wrote there cannot be run, so it cannot be the command, a preloaded library or an agent (EXC-844).
+const diskNoexecOptions = "noexec,nosuid,nodev"
+
+// mountDisk puts the app's disk in the host config. Podman takes the options per mount, as a bind
+// of the named volume; Docker has no such option and keeps the plain volume mount.
+func (r *Runtime) mountDisk(host *container.HostConfig, spec containerSpec) {
+	volume := r.volumeName(spec.DiskClaim)
+	if r.opts.DiskNoexec {
+		host.Binds = append(host.Binds, volume+":"+spec.DiskMountPath+":"+diskNoexecOptions)
+		return
+	}
+	host.Mounts = append(host.Mounts, mount.Mount{Type: mount.TypeVolume, Source: volume, Target: spec.DiskMountPath})
 }

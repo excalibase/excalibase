@@ -83,6 +83,19 @@ func TestCheckCreateRefuses(t *testing.T) {
 		"mounts as an object": {mutate: func(b map[string]any) {
 			hostConfig(b)["Mounts"] = map[string]any{"Type": "bind", "Source": "/etc", "Target": "/x"}
 		}, want: "Mounts"},
+		"bind that allows exec": {mutate: func(b map[string]any) { hostConfig(b)["Binds"] = []any{"excalibase-proj-p1-d:/data:exec"} }, want: "option"},
+		"bind with suid":        {mutate: func(b map[string]any) { hostConfig(b)["Binds"] = []any{"excalibase-proj-p1-d:/data:noexec,nodev,suid"} }, want: "option"},
+		"bind with dev":         {mutate: func(b map[string]any) { hostConfig(b)["Binds"] = []any{"excalibase-proj-p1-d:/data:noexec,nosuid,dev"} }, want: "option"},
+		"bind owned by the user": {mutate: func(b map[string]any) {
+			hostConfig(b)["Binds"] = []any{"excalibase-proj-p1-d:/data:noexec,nosuid,nodev,U"}
+		}, want: "option"},
+		"bind relabelled": {mutate: func(b map[string]any) {
+			hostConfig(b)["Binds"] = []any{"excalibase-proj-p1-d:/data:noexec,nosuid,nodev,Z"}
+		}, want: "option"},
+		"bind with only noexec": {mutate: func(b map[string]any) { hostConfig(b)["Binds"] = []any{"excalibase-proj-p1-d:/data:noexec"} }, want: "option"},
+		"bind with an unknown option": {mutate: func(b map[string]any) {
+			hostConfig(b)["Binds"] = []any{"excalibase-proj-p1-d:/data:noexec,nosuid,nodev,bind"}
+		}, want: "option"},
 		"host path bind":          {mutate: func(b map[string]any) { hostConfig(b)["Binds"] = []any{"/:/host"} }, want: "bind"},
 		"relative host path bind": {mutate: func(b map[string]any) { hostConfig(b)["Binds"] = []any{"./x:/host"} }, want: "bind"},
 		"bind mount": {mutate: func(b map[string]any) {
@@ -179,6 +192,15 @@ func TestCheckCreateAllowsWhatAHostedAppNeeds(t *testing.T) {
 	})
 	if err := testPolicy().CheckCreate("excalibase-p1-app-web", body); err != nil {
 		t.Fatalf("app create refused: %v", err)
+	}
+}
+
+func TestCheckCreateAdmitsANoexecDiskBind(t *testing.T) {
+	for _, bind := range []string{"excalibase-proj-p1-d:/data:noexec,nosuid,nodev", "excalibase-proj-p1-d:/data:rw,noexec,nosuid,nodev", "excalibase-proj-p1-d:/data:NOEXEC,nosuid,nodev"} {
+		body := createBody(t, func(b map[string]any) { hostConfig(b)["Binds"] = []any{bind} })
+		if err := testPolicy().CheckCreate("excalibase-p1-app-web", body); err != nil {
+			t.Errorf("%s refused: %v", bind, err)
+		}
 	}
 }
 

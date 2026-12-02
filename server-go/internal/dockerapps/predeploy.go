@@ -82,7 +82,7 @@ func (r *Runtime) createPreDeploy(ctx context.Context, spec containerSpec, limit
 	}
 	// Run once and never come back; nothing reads the probe, and the disk stays with the serving copy.
 	host.RestartPolicy = container.RestartPolicy{Name: container.RestartPolicyDisabled}
-	host.Mounts = nil
+	host.Mounts, host.Binds = nil, nil
 	// No alias: the siblings reach the app by its name, and this is not the app.
 	endpoints := &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{r.networkName(spec.Project): {}}}
 	name := appContainerName(spec.Project, spec.AppID, "predeploy-"+spec.DeployID, 0)

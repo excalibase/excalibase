@@ -64,6 +64,9 @@ type Options struct {
 	// TmpCopyUp keeps an image's own files in a VOLUME directory under its tmpfs; set on Podman,
 	// whose tmpfs supports tmpcopyup. Docker rejects the option, so there the tmpfs starts empty.
 	TmpCopyUp bool
+	// DiskNoexec mounts an app disk noexec, nosuid and nodev, so a file the app writes there cannot be run
+	// (EXC-844). Set on Podman, which takes the option per mount; Docker has no such option.
+	DiskNoexec bool
 	// LogMaxSize and LogMaxFiles rotate each app container's log (APP_LOG_MAX_SIZE, APP_LOG_MAX_FILES;
 	// empty and zero take DefaultLogMaxSize and DefaultLogMaxFiles).
 	LogMaxSize  string

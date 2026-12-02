@@ -396,6 +396,37 @@ func checkBinds(p Policy, value any) error {
 		if err := p.checkVolumeName(source); err != nil {
 			return err
 		}
+		if err := checkBindOptions(bind); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// bindOptions are what a bind may say about itself: a disk a customer can write is noexec, nosuid and
+// nodev, so a file on it cannot be run (EXC-844). Anything else, exec and suid and dev included, is refused.
+var (
+	bindOptionsAllowed  = map[string]bool{"rw": true, "ro": true, "noexec": true, "nosuid": true, "nodev": true}
+	bindOptionsRequired = []string{"noexec", "nosuid", "nodev"}
+)
+
+// checkBindOptions reads the options of "name:/target:options". A bind with none is the engine's plain mount.
+func checkBindOptions(bind string) error {
+	parts := strings.SplitN(bind, ":", 3)
+	if len(parts) < 3 {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, option := range strings.Split(strings.ToLower(parts[2]), ",") {
+		if !bindOptionsAllowed[option] {
+			return refuse("bind %q has the option %q; only rw, ro, noexec, nosuid and nodev are admitted", bind, option)
+		}
+		seen[option] = true
+	}
+	for _, option := range bindOptionsRequired {
+		if !seen[option] {
+			return refuse("bind %q lacks the option %q; a bind that sets options sets noexec, nosuid and nodev", bind, option)
+		}
 	}
 	return nil
 }

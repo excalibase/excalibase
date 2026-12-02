@@ -269,7 +269,7 @@ func (f *fakeEngine) ContainerCreate(_ context.Context, config *container.Config
 
 // checkVolumeMounts is the engine proxy's rule that a container mounts only a volume it owns (EXC-682).
 func (f *fakeEngine) checkVolumeMounts(config *container.Config, host *container.HostConfig) error {
-	for _, m := range host.Mounts {
+	for _, m := range volumeMounts(host) {
 		if m.Type != mount.TypeVolume || m.Source == "" {
 			continue
 		}
@@ -366,7 +366,7 @@ func (f *fakeEngine) ContainerInspect(_ context.Context, id string) (container.I
 		}
 		mounts = append(mounts, container.MountPoint{Type: mount.TypeVolume, Name: "anon-" + shortHash(target, 8), Destination: target})
 	}
-	for _, m := range host.Mounts {
+	for _, m := range volumeMounts(&host) {
 		mounts = append(mounts, container.MountPoint{Type: m.Type, Name: m.Source, Destination: m.Target})
 	}
 	return container.InspectResponse{
@@ -677,7 +677,7 @@ func (f *fakeEngine) VolumeRemove(_ context.Context, name string, _ bool) error 
 	}
 	// The engine refuses to remove a volume a container still mounts.
 	for _, c := range f.containers {
-		for _, m := range c.host.Mounts {
+		for _, m := range volumeMounts(&c.host) {
 			if m.Source == name {
 				return errdefs.ErrConflict.WithMessage("volume is in use")
 			}
@@ -758,4 +758,17 @@ func (f *fakeEngine) appContainers0() []*fakeContainer {
 		}
 	}
 	return out
+}
+
+// volumeMounts is every volume a container mounts, as the engine reports it: Mounts, and Binds
+// whose source is a named volume ("name:/target[:options]").
+func volumeMounts(host *container.HostConfig) []mount.Mount {
+	mounts := slices.Clone(host.Mounts)
+	for _, bind := range host.Binds {
+		parts := strings.SplitN(bind, ":", 3)
+		if len(parts) >= 2 {
+			mounts = append(mounts, mount.Mount{Type: mount.TypeVolume, Source: parts[0], Target: parts[1]})
+		}
+	}
+	return mounts
 }
