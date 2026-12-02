@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"sync"
 	"time"
@@ -47,7 +48,7 @@ func (l *AdvisoryLock) Acquire(ctx context.Context) (storage.LeaderLease, bool, 
 	}
 	var got bool
 	if err := conn.QueryRowContext(ctx, `SELECT pg_try_advisory_lock($1)`, l.key).Scan(&got); err != nil {
-		closeConn(conn)
+		discardConn(conn)
 		return nil, false, fmt.Errorf("pg_try_advisory_lock: %w", err)
 	}
 	if !got {
@@ -86,10 +87,12 @@ func (l *AdvisoryLease) Release(ctx context.Context) error {
 	}
 
 	_, err := conn.ExecContext(ctx, `SELECT pg_advisory_unlock($1)`, l.key)
-	closeConn(conn)
 	if err != nil {
+		// The lock may still be held: destroy the session, which frees it.
+		discardConn(conn)
 		return fmt.Errorf("pg_advisory_unlock: %w", err)
 	}
+	closeConn(conn)
 	return nil
 }
 
@@ -110,5 +113,12 @@ func (l *AdvisoryLease) Valid(ctx context.Context) bool {
 // one that is already gone — there is nothing a caller could do about it and
 // the connection is accounted for either way.
 func closeConn(conn *sql.Conn) {
+	_ = conn.Close()
+}
+
+// discardConn destroys a pinned connection instead of pooling it: a lock query
+// that failed may still have been granted, and closing the session is what frees it.
+func discardConn(conn *sql.Conn) {
+	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 	_ = conn.Close()
 }
