@@ -97,6 +97,8 @@ func Run(ctx context.Context, target Target, store Store, progress Progress, opt
 		case err == nil:
 			progress = advance(progress, bound, rows)
 			backoff = opts.LockBackoff
+		case ctx.Err() != nil:
+			return finish(ctx, store, progress, StatusStopped, "stopped on request", ctx.Err())
 		case target.IsLockTimeout(err):
 			progress.Status, progress.Message = StatusWaiting, "waiting for a lock the table is held by"
 			if saveErr := store.Save(ctx, progress); saveErr != nil {
@@ -191,7 +193,7 @@ func batch(ctx context.Context, target Target, progress Progress) (rows int64, b
 		return 0, "", fmt.Errorf("find the next batch: %w", err)
 	}
 	if !found {
-		bound = "999999"
+		bound = progress.End
 	}
 	rows, err = target.Apply(ctx, progress.Last, progress.HasLast, bound)
 	return rows, bound, err

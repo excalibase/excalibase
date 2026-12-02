@@ -203,3 +203,14 @@ func TestFraction(t *testing.T) {
 		}
 	}
 }
+
+func TestRunCancelledInsideABatchIsStoppedNotFailed(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	target, store := &fakeTarget{max: 100, size: 10}, &memStore{}
+	target.applyErr = context.Canceled
+	cancel()
+	got, err := Run(ctx, target, store, Progress{First: "1", End: "100"}, Options{Sleep: noSleep})
+	if err == nil || got.Status != StatusStopped {
+		t.Fatalf("got %+v %v", got, err)
+	}
+}
