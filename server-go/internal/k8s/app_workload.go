@@ -583,8 +583,6 @@ func appLifecycle() *corev1.Lifecycle {
 // crashes right after opening its port does not read as deployed.
 const appMinReadySeconds = 10
 
-// appReadinessProbe checks the declared port when no health path is given, never an invented path;
-// a health path is fetched over HTTP on the probe port, an internal service's first internal port.
 // appProbePort is the HTTP port, or an internal service's first internal port;
 // validation guarantees an internal service has one.
 func appProbePort(app *apphost.App) int {
@@ -594,6 +592,8 @@ func appProbePort(app *apphost.App) int {
 	return app.Port
 }
 
+// appReadinessProbe checks the declared port when no health path is given, never an invented path;
+// a health path is fetched over HTTP on the probe port.
 func appReadinessProbe(app *apphost.App) *corev1.Probe {
 	handler := corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt(appProbePort(app))}}
 	if app.HealthCheckPath != "" {

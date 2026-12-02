@@ -486,6 +486,13 @@ func refusesInternalHealthPath(app *apphost.App, req appUpdateRequest, wasIntern
 	return sentPath || keptPath
 }
 
+// keepsInternalHealthPath: a form edit of a template-made internal service sends an empty path,
+// which must not wipe the readiness path the template set.
+func keepsInternalHealthPath(app *apphost.App, req appUpdateRequest) bool {
+	staysInternal := req.Internal == nil || *req.Internal
+	return app.Internal && staysInternal && *req.HealthCheckPath == ""
+}
+
 // applyAppUpdate copies the fields the caller sent onto the stored record. The
 // status is left alone: an edit changes what the next deploy runs, not what
 // is running now.
@@ -510,7 +517,7 @@ func applyAppUpdate(app *apphost.App, req appUpdateRequest) {
 	if req.Port != nil {
 		app.Port = *req.Port
 	}
-	if req.HealthCheckPath != nil {
+	if req.HealthCheckPath != nil && !keepsInternalHealthPath(app, req) {
 		app.HealthCheckPath = *req.HealthCheckPath
 	}
 	if req.Replicas != nil {

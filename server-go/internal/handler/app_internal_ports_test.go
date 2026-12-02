@@ -123,3 +123,18 @@ func TestAppRefusesAHealthPathOnAnInternalService(t *testing.T) {
 		t.Fatalf("setting a path on an internal service must be refused: %d %s", w.Code, w.Body)
 	}
 }
+
+// A Studio edit of a template-made internal service sends an empty health path; it must not wipe /ready.
+func TestApplyAppUpdateKeepsAnInternalServicesHealthPathWhenSentEmpty(t *testing.T) {
+	empty := ""
+	app := &apphost.App{Internal: true, HealthCheckPath: "/ready"}
+	applyAppUpdate(app, appUpdateRequest{HealthCheckPath: &empty})
+	if app.HealthCheckPath != "/ready" {
+		t.Fatalf("health path = %q, want /ready", app.HealthCheckPath)
+	}
+	public := &apphost.App{HealthCheckPath: "/healthz"}
+	applyAppUpdate(public, appUpdateRequest{HealthCheckPath: &empty})
+	if public.HealthCheckPath != "" {
+		t.Fatalf("a public app can still clear its path, got %q", public.HealthCheckPath)
+	}
+}
