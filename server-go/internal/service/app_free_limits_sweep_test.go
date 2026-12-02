@@ -661,3 +661,51 @@ func TestTheLimitHookRunsOnlyWhileLeadingAndItsSweepRequestIsActedOnAtOnce(t *te
 		return bps == 64_000
 	})
 }
+
+// A rollback that was refused leaves the failed deploy's copies serving. The route is rebuilt from
+// what runs, not from the older deploy that last succeeded.
+func TestARefusedRollbackKeepsTheRouteOfTheDeployThatIsLive(t *testing.T) {
+	svc, plan, kube, app := runningOn(t, domain.Standard, true)
+	live := seedUnfinishedDeploy(t, svc.deploys.(*fakeDeployStore), app, apphost.DeployStatusFailed)
+	deploys := svc.deploys.(*fakeDeployStore)
+	deploys.mu.Lock()
+	for _, stored := range deploys.deploys {
+		if stored.ID == live.ID {
+			stored.Config.Port = app.Port + 1
+		}
+	}
+	deploys.mu.Unlock()
+	kube.SetLiveDeploy(testDeployNamespace, app.Name, live.ID)
+	plan.set(domain.Free)
+	svc.EnforceFreeLimits(context.Background())
+	got := kube.AppliedLimitsApp(testDeployNamespace, app.Name)
+	if got == nil || got.Port != app.Port+1 {
+		t.Errorf("route rebuilt from %+v, want the live deploy's port %d", got, app.Port+1)
+	}
+}
+
+func TestAnAppWhoseLiveDeployIsUnknownIsLeftForTheNextPass(t *testing.T) {
+	svc, plan, kube, app := runningOn(t, domain.Standard, true)
+	kube.SetLiveDeploy(testDeployNamespace, app.Name, "dep-gone")
+	plan.set(domain.Free)
+	svc.EnforceFreeLimits(context.Background())
+	if got := kubeCallsWith(kube, "ApplyAppLimits:"); got != 0 {
+		t.Errorf("applied %d times from a route that may not be what runs", got)
+	}
+}
+
+type failingLiveDeploy struct{ AppRuntime }
+
+func (failingLiveDeploy) LiveAppDeploy(context.Context, string, *apphost.App) (string, error) {
+	return "", errors.New("api down")
+}
+
+func TestAnAppWhoseLiveDeployCannotBeReadIsLeftForTheNextPass(t *testing.T) {
+	svc, plan, kube, _ := runningOn(t, domain.Standard, true)
+	svc.runtime = failingLiveDeploy{svc.runtime}
+	plan.set(domain.Free)
+	svc.EnforceFreeLimits(context.Background())
+	if got := kubeCallsWith(kube, "ApplyAppLimits:"); got != 0 {
+		t.Errorf("applied %d times without knowing what runs", got)
+	}
+}

@@ -372,3 +372,19 @@ func TestApplyAppLimitsDoesNotRollPodsAlreadyAtTheCap(t *testing.T) {
 		t.Errorf("the Deployment was updated %d times though the cap matched", updates)
 	}
 }
+
+func TestTheLiveDeployOfAnAppIsTheOneItsDeploymentWasAppliedFor(t *testing.T) {
+	c, _ := newLifecycleFakeClient()
+	app := minimalApp()
+	if id, err := c.LiveAppDeploy(context.Background(), testNamespace, app); err != nil || id != "" {
+		t.Fatalf("an app with no deployment has no live deploy: %q %v", id, err)
+	}
+	opts := testRenderOptions
+	opts.DeployID = "dep-live"
+	if err := c.ApplyAppWorkload(context.Background(), testNamespace, renderWithOptions(t, app, opts)); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if id, err := c.LiveAppDeploy(context.Background(), testNamespace, app); err != nil || id != "dep-live" {
+		t.Errorf("live deploy %q %v", id, err)
+	}
+}

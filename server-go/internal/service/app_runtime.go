@@ -66,4 +66,7 @@ type AppRuntime interface {
 	// Service and the pod template's cap (which rolls the pods; it waits for them), on a single host the
 	// route record and the containers' qdisc.
 	ApplyAppLimits(ctx context.Context, namespace string, app *apphost.App, limits config.PlanLimits, route k8s.AppRouteOptions) error
+	// LiveAppDeploy is the id of the deploy whose workload the app runs now; "" when none is recorded, which
+	// is an app made before deploys were recorded on its workload.
+	LiveAppDeploy(ctx context.Context, namespace string, app *apphost.App) (string, error)
 }
