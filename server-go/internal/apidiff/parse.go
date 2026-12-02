@@ -133,11 +133,11 @@ func (p *parser) part() (string, bool) {
 	return "", false
 }
 
-var harmlessDrops = map[string]bool{"index": true, "trigger": true, "policy": true, "role": true, "user": true,
+var harmlessDrops = map[string]bool{kwIndex: true, "trigger": true, "policy": true, "role": true, "user": true,
 	"sequence": true, "rule": true}
 
-var harmlessAlters = map[string]bool{"index": true, "sequence": true, "role": true, "user": true, "policy": true,
-	"trigger": true, "default": true, "system": true, "rule": true, "publication": true, "subscription": true}
+var harmlessAlters = map[string]bool{kwIndex: true, "sequence": true, "role": true, "user": true, "policy": true,
+	"trigger": true, kwDefault: true, "system": true, "rule": true, "publication": true, "subscription": true}
 
 func (p *parser) statement() {
 	if slices.ContainsFunc(p.toks, func(tok token) bool { return tok.text == executableComment }) {
@@ -150,14 +150,14 @@ func (p *parser) statement() {
 		p.drop()
 	case "alter":
 		p.skip()
-		if p.accept("table") {
+		if p.accept(kwTable) {
 			p.alterTable()
 		} else if !harmlessAlters[p.keyword()] {
 			p.unchecked()
 		}
 	case "rename":
 		p.skip()
-		if !p.dialect.MySQL || !p.accept("table") || !p.renameTables() {
+		if !p.dialect.MySQL || !p.accept(kwTable) || !p.renameTables() {
 			p.unchecked()
 		}
 	case "create":
@@ -173,7 +173,7 @@ func (p *parser) statement() {
 // drop reads what follows DROP.
 func (p *parser) drop() {
 	switch {
-	case p.accept("table"), p.accept("view"), p.acceptAll("materialized", "view"):
+	case p.accept(kwTable), p.accept("view"), p.acceptAll("materialized", "view"):
 		p.dropTables()
 	case harmlessDrops[p.keyword()]:
 	default:
@@ -182,7 +182,7 @@ func (p *parser) drop() {
 }
 
 func (p *parser) dropTables() {
-	p.acceptAll("if", "exists")
+	p.acceptAll("if", kwExists)
 	// CASCADE drops what depends on the table too, which is not followed here.
 	if slices.ContainsFunc(p.toks, func(tok token) bool { return tok.keyword() == "cascade" }) {
 		p.unchecked()

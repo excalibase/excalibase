@@ -3,9 +3,9 @@ package apidiff
 import "strings"
 
 // typeStops end a data type in a column definition.
-var typeStops = map[string]bool{"not": true, "null": true, "default": true, "primary": true, "unique": true,
-	"references": true, "check": true, "generated": true, "constraint": true, "collate": true,
-	"auto_increment": true, "comment": true, "as": true, "using": true, "first": true, "after": true,
+var typeStops = map[string]bool{"not": true, "null": true, kwDefault: true, "primary": true, "unique": true,
+	"references": true, kwCheck: true, "generated": true, kwConstraint: true, "collate": true,
+	kwAutoIncrement: true, "comment": true, "as": true, "using": true, "first": true, "after": true,
 	"on": true, "key": true, "set": true, "charset": true, "visible": true, "invisible": true}
 
 var serials = map[string]string{"serial": "integer", "serial4": "integer", "bigserial": "bigint",
@@ -51,7 +51,7 @@ func (p *parser) constraints(column *Column) {
 			column.Nullable = false
 		case tok.keyword() == "generated":
 			column.Nullable, column.HasDefault = false, true
-		case tok.keyword() == "default", tok.keyword() == "auto_increment":
+		case tok.keyword() == kwDefault, tok.keyword() == kwAutoIncrement:
 			column.HasDefault = true
 		}
 	}

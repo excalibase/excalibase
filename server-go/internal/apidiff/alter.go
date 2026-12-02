@@ -2,7 +2,7 @@ package apidiff
 
 // alterTable reads ALTER TABLE [IF EXISTS] [ONLY] name action[, action]...
 func (p *parser) alterTable() {
-	p.acceptAll("if", "exists")
+	p.acceptAll("if", kwExists)
 	p.accept("only")
 	table, ours, ok := p.name()
 	if !ok {
@@ -43,7 +43,7 @@ func (p *parser) actions() [][]token {
 // harmlessActions change nothing the API is built from.
 var harmlessActions = map[string]bool{"owner": true, "enable": true, "disable": true, "force": true, "no": true,
 	"validate": true, "cluster": true, "replica": true, "attach": true, "detach": true, "inherit": true,
-	"engine": true, "auto_increment": true, "comment": true, "algorithm": true, "lock": true,
+	"engine": true, kwAutoIncrement: true, "comment": true, "algorithm": true, "lock": true,
 	"row_format": true, "charset": true, "character": true, "collate": true, "convert": true}
 
 // action applies one ALTER TABLE action to the table; false when it is not understood.
@@ -83,13 +83,13 @@ func (p *parser) harmlessSet() bool {
 func (p *parser) addAction(table string) bool {
 	switch p.keyword() {
 	// A second key to the same table renames the relationship fields already there.
-	case "constraint", "foreign":
+	case kwConstraint, "foreign":
 		return false
-	case "primary", "unique", "check", "index", "key", "fulltext", "spatial", "exclude", "partition":
+	case "primary", "unique", kwCheck, kwIndex, "key", "fulltext", "spatial", "exclude", "partition":
 		return true
 	}
-	p.accept("column")
-	p.acceptAll("if", "not", "exists")
+	p.accept(kwColumn)
+	p.acceptAll("if", "not", kwExists)
 	column, ok := p.columnDefinition()
 	if ok {
 		p.add(AddColumn{Table: table, Column: column})
@@ -99,10 +99,10 @@ func (p *parser) addAction(table string) bool {
 
 func (p *parser) dropAction(table string) bool {
 	switch p.keyword() {
-	case "constraint", "foreign":
+	case kwConstraint, "foreign":
 		p.skip()
 		p.accept("key")
-		p.acceptAll("if", "exists")
+		p.acceptAll("if", kwExists)
 		name, _, ok := p.name()
 		if ok {
 			p.add(DropForeignKey{Table: table, Constraint: name})
@@ -110,11 +110,11 @@ func (p *parser) dropAction(table string) bool {
 		return ok
 	case "primary":
 		return false
-	case "index", "key", "check", "partition":
+	case kwIndex, "key", kwCheck, "partition":
 		return true
 	}
-	p.accept("column")
-	p.acceptAll("if", "exists")
+	p.accept(kwColumn)
+	p.acceptAll("if", kwExists)
 	column, ok := p.part()
 	if ok {
 		p.add(DropColumn{Table: table, Column: column})
@@ -131,12 +131,12 @@ func (p *parser) renameAction(table string) bool {
 			p.add(RenameTable{Table: table, NewName: name})
 		}
 		return ok
-	case "constraint":
+	case kwConstraint:
 		return false
-	case "index", "key":
+	case kwIndex, "key":
 		return true
 	}
-	p.accept("column")
+	p.accept(kwColumn)
 	from, ok := p.part()
 	if !ok || !p.accept("to") {
 		return false
@@ -150,7 +150,7 @@ func (p *parser) renameAction(table string) bool {
 
 // alterColumn reads ALTER [COLUMN] c TYPE | SET/DROP NOT NULL | SET/DROP DEFAULT.
 func (p *parser) alterColumn(table string) bool {
-	p.accept("column")
+	p.accept(kwColumn)
 	column, ok := p.part()
 	if !ok {
 		return false
@@ -165,9 +165,9 @@ func (p *parser) alterColumn(table string) bool {
 	case p.acceptAll("set", "not", "null"):
 		p.add(SetNotNull{Table: table, Column: column})
 	case p.acceptAll("drop", "not", "null"):
-	case p.acceptAll("drop", "default"):
+	case p.acceptAll("drop", kwDefault):
 		p.add(DropDefault{Table: table, Column: column})
-	case p.acceptAll("set", "default"):
+	case p.acceptAll("set", kwDefault):
 		p.add(SetDefault{Table: table, Column: column})
 	case p.keyword() == "set" && p.nextIs("statistics", "storage", "compression"):
 	default:
@@ -191,7 +191,7 @@ func (p *parser) nextIs(words ...string) bool {
 
 // redefine reads MySQL's MODIFY c definition and CHANGE old new definition.
 func (p *parser) redefine(table string, rename bool) bool {
-	p.accept("column")
+	p.accept(kwColumn)
 	old, ok := p.part()
 	if !ok {
 		return false
