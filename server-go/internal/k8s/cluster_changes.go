@@ -315,15 +315,15 @@ const (
 // never lowers the guarantee (EXC-532). Only growing starts at preferred.
 func holdRequiredRule(before *unstructured.Unstructured, spec map[string]interface{}, copies int) {
 	was, _, _ := unstructured.NestedInt64(before.Object, "spec", "instances")
-	sync, _, _ := unstructured.NestedMap(before.Object, "spec", "postgresql", "synchronous")
-	if int(was) != copies || copies < 3 || sync["dataDurability"] != "required" {
+	sync, _, _ := unstructured.NestedMap(before.Object, "spec", "postgresql", synchronousField)
+	if int(was) != copies || copies < 3 || sync[dataDurabilityField] != durabilityRequired {
 		return
 	}
 	postgresql, _ := spec["postgresql"].(map[string]interface{})
 	if postgresql == nil {
 		return
 	}
-	postgresql["synchronous"] = map[string]interface{}{"method": "any", "number": int64(1), "dataDurability": "required"}
+	postgresql["synchronous"] = map[string]interface{}{syncMethodField: "any", "number": int64(1), dataDurabilityField: durabilityRequired}
 }
 
 // RaiseSynchronousRule is a copy of the cluster whose rule is raised from
@@ -332,12 +332,20 @@ func holdRequiredRule(before *unstructured.Unstructured, spec map[string]interfa
 func RaiseSynchronousRule(cluster *unstructured.Unstructured) (*unstructured.Unstructured, bool) {
 	copies, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "instances")
 	ready, _, _ := unstructured.NestedInt64(cluster.Object, statusField, statusReadyInstances)
-	sync, found, _ := unstructured.NestedMap(cluster.Object, "spec", "postgresql", "synchronous")
-	if !found || sync["dataDurability"] != "preferred" || synchronousDurability(int(copies), int(ready)) != "required" {
+	sync, found, _ := unstructured.NestedMap(cluster.Object, "spec", "postgresql", synchronousField)
+	if !found || sync[dataDurabilityField] != durabilityPreferred || synchronousDurability(int(copies), int(ready)) != durabilityRequired {
 		return cluster, false
 	}
 	raised := cluster.DeepCopy()
-	sync["dataDurability"] = "required"
-	_ = unstructured.SetNestedMap(raised.Object, sync, "spec", "postgresql", "synchronous")
+	sync[dataDurabilityField] = durabilityRequired
+	_ = unstructured.SetNestedMap(raised.Object, sync, "spec", "postgresql", synchronousField)
 	return raised, true
 }
+
+const (
+	dataDurabilityField = "dataDurability"
+	durabilityRequired  = "required"
+	durabilityPreferred = "preferred"
+	syncMethodField     = "method"
+	synchronousField    = "synchronous"
+)

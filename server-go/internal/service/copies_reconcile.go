@@ -50,7 +50,7 @@ func (r *CopiesReconciler) ReconcileOnce(ctx context.Context) CopiesReport {
 	var report CopiesReport
 	instances, err := r.cfg.Instances.FindAll()
 	if err != nil {
-		report.Failed = append(report.Failed, fmt.Errorf("list projects: %w", err))
+		report.Failed = append(report.Failed, fmt.Errorf(errListProjects, err))
 		return report
 	}
 	for _, inst := range instances {
@@ -58,7 +58,7 @@ func (r *CopiesReconciler) ReconcileOnce(ctx context.Context) CopiesReport {
 			continue
 		}
 		if err := r.reconcile(ctx, inst, &report); err != nil {
-			report.Failed = append(report.Failed, fmt.Errorf("project %s: %w", inst.ProjectID, err))
+			report.Failed = append(report.Failed, fmt.Errorf(errProjectFmt, inst.ProjectID, err))
 		}
 	}
 	return report
@@ -71,9 +71,9 @@ func runsOwnCluster(inst *domain.DatabaseInstance) bool {
 }
 
 func (r *CopiesReconciler) reconcile(ctx context.Context, inst *domain.DatabaseInstance, report *CopiesReport) error {
-	gvr, name, field := k8s.CNPGClusterGVR, inst.ProjectID+postgresSuffix, "instances"
+	gvr, name, field := k8s.CNPGClusterGVR, inst.ProjectID+postgresSuffix, cnpgInstancesField
 	if inst.DBType == domain.MySQL {
-		gvr, name, field = k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.ProjectID), "replicas"
+		gvr, name, field = k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.ProjectID), mocoReplicasField
 	}
 	cluster, err := r.cfg.Kube.GetCRD(ctx, gvr, inst.Namespace, name)
 	if err != nil {
@@ -160,3 +160,8 @@ func (r *CopiesReconciler) reconcileIfLeader(ctx context.Context, leader LeaderC
 		log.Printf("INFO: copies reconcile: %d replication rules raised, %d rows repaired", report.Raised, report.Repaired)
 	}
 }
+
+const (
+	errListProjects = "list projects: %w"
+	errProjectFmt   = "project %s: %w"
+)

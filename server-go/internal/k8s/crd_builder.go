@@ -159,7 +159,7 @@ func synchronousDurability(copies, readyInstances int) string {
 	case copies < 2:
 		return ""
 	case copies >= 3 && readyInstances >= copies:
-		return "required"
+		return durabilityRequired
 	default:
 		return "preferred"
 	}
