@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS abuse_review_events (
 
 CREATE INDEX IF NOT EXISTS idx_abuse_review_events_review ON abuse_review_events(review_id, id);
 
+-- old-binary-safe: a new function only the new triggers on the new table call; the old release never touches this table
 CREATE OR REPLACE FUNCTION abuse_review_events_is_append_only() RETURNS trigger AS $$
 BEGIN
     RAISE EXCEPTION '% on % is not allowed: the review audit trail is append-only', TG_OP, TG_TABLE_NAME
@@ -21,9 +22,11 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+-- old-binary-safe: drops only a trigger on the table this file creates, so no old release has ever used it
 DROP TRIGGER IF EXISTS abuse_review_events_no_change ON abuse_review_events;
 CREATE TRIGGER abuse_review_events_no_change BEFORE UPDATE OR DELETE ON abuse_review_events
     FOR EACH ROW EXECUTE FUNCTION abuse_review_events_is_append_only();
+-- old-binary-safe: drops only a trigger on the table this file creates, so no old release has ever used it
 DROP TRIGGER IF EXISTS abuse_review_events_no_truncate ON abuse_review_events;
 CREATE TRIGGER abuse_review_events_no_truncate BEFORE TRUNCATE ON abuse_review_events
     FOR EACH STATEMENT EXECUTE FUNCTION abuse_review_events_is_append_only();
