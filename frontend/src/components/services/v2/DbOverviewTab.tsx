@@ -22,6 +22,7 @@ import { panelSearch } from './panelState';
 import { card, Fact } from './sections';
 import { formatInstant } from '../../../utils/instant';
 import { addCreditText } from '../../../utils/support';
+import { RetryFailedCard } from './RetryFailedCard';
 
 const NOT_AVAILABLE = 'Not available';
 
@@ -212,6 +213,7 @@ export function DbOverviewTab({ project }: { readonly project: DatabaseInstance 
   return (
     <div className="space-y-5">
       <LiveState project={project} />
+      <RetryFailedCard project={project} />
       <LastBackup projectId={project.projectId} />
       <PauseCard project={project} />
       <Danger project={project} />

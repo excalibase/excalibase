@@ -42,7 +42,9 @@ export type Feature =
   // The plan is a CPU/RAM/disk budget every growth step is held to (EXC-901).
   | 'planbudget'
   // The cloud-console layout of Studio (EXC-762); off until the owner turns it on.
-  | 'studio_v2';
+  | 'studio_v2'
+  // A failed, rolled-back database can be built again (EXC-762).
+  | 'failedretry';
 
 interface ConfigResponse {
   deploymentMode: DeploymentMode;
