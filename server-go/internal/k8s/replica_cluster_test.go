@@ -1,0 +1,131 @@
+package k8s
+
+import (
+	"errors"
+	"testing"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+func replicaOpts() ReadReplicaOpts {
+	return ReadReplicaOpts{
+		Cluster:         clusterOpts("rep-db", "org-rep"),
+		SourceProjectID: "src-db",
+		SourceNamespace: "org-src",
+		StreamingUser:   "replica_reader_rep",
+		PasswordSecret:  "rep-db-streaming",
+		CASecret:        "rep-db-source-ca",
+	}
+}
+
+func replicaSpec(t *testing.T, obj *unstructured.Unstructured) map[string]interface{} {
+	t.Helper()
+	return obj.Object["spec"].(map[string]interface{})
+}
+
+func TestBuildReadReplicaCluster_StreamsFromTheSourceAndIsReadOnly(t *testing.T) {
+	obj, err := BuildReadReplicaCluster(replicaOpts())
+	if err != nil {
+		t.Fatalf("BuildReadReplicaCluster: %v", err)
+	}
+	spec := replicaSpec(t, obj)
+	replica := spec["replica"].(map[string]interface{})
+	if replica["enabled"] != true || replica["source"] != "src-db-postgres" {
+		t.Errorf("replica block: %v", replica)
+	}
+	base := spec["bootstrap"].(map[string]interface{})["pg_basebackup"].(map[string]interface{})
+	if base["source"] != "src-db-postgres" {
+		t.Errorf("bootstrap: %v", base)
+	}
+	if _, initdb := spec["bootstrap"].(map[string]interface{})["initdb"]; initdb {
+		t.Error("a replica must not run initdb")
+	}
+	if meta := obj.Object["metadata"].(map[string]interface{}); meta["name"] != "rep-db-postgres" || meta["namespace"] != "org-rep" {
+		t.Errorf("metadata: %v", meta)
+	}
+}
+
+func TestBuildReadReplicaCluster_ReachesTheSourceOverVerifiedTLSWithAPasswordRole(t *testing.T) {
+	obj, _ := BuildReadReplicaCluster(replicaOpts())
+	external := replicaSpec(t, obj)["externalClusters"].([]interface{})
+	if len(external) != 1 {
+		t.Fatalf("externalClusters: %v", external)
+	}
+	source := external[0].(map[string]interface{})
+	params := source["connectionParameters"].(map[string]interface{})
+	want := map[string]string{
+		"host":    "src-db-postgres-rw.org-src.svc.cluster.local",
+		"user":    "replica_reader_rep",
+		"dbname":  "postgres",
+		"sslmode": "verify-full",
+	}
+	for key, value := range want {
+		if params[key] != value {
+			t.Errorf("connectionParameters[%s] = %v, want %s", key, params[key], value)
+		}
+	}
+	if source["name"] != "src-db-postgres" {
+		t.Errorf("name: %v", source["name"])
+	}
+	if pw := source["password"].(map[string]interface{}); pw["name"] != "rep-db-streaming" || pw["key"] != "password" {
+		t.Errorf("password secret: %v", pw)
+	}
+	if ca := source["sslRootCert"].(map[string]interface{}); ca["name"] != "rep-db-source-ca" || ca["key"] != "ca.crt" {
+		t.Errorf("ca secret: %v", ca)
+	}
+}
+
+func TestBuildReadReplicaCluster_OneCopyNoBackupsAndPreferredSpreadFromTheSource(t *testing.T) {
+	opts := replicaOpts()
+	opts.Cluster.Tier.Instances = 3
+	opts.Cluster.Backup = &BackupOpts{Schedule: "0 0 * * *", Bucket: "b", SecretName: "s"}
+	obj, err := BuildReadReplicaCluster(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := replicaSpec(t, obj)
+	if spec["instances"] != int64(1) {
+		t.Errorf("instances = %v, want 1: a replica is one copy", spec["instances"])
+	}
+	if _, has := spec["plugins"]; has {
+		t.Error("a replica must not archive WAL or back up while it is a replica")
+	}
+	affinity := spec["affinity"].(map[string]interface{})
+	if affinity["podAntiAffinityType"] != "preferred" {
+		t.Errorf("anti-affinity: %v", affinity)
+	}
+	preferred := affinity["additionalPodAntiAffinity"].(map[string]interface{})["preferredDuringSchedulingIgnoredDuringExecution"].([]interface{})
+	term := preferred[0].(map[string]interface{})["podAffinityTerm"].(map[string]interface{})
+	if term["topologyKey"] != "kubernetes.io/hostname" {
+		t.Errorf("term: %v", term)
+	}
+	labels := term["labelSelector"].(map[string]interface{})["matchLabels"].(map[string]interface{})
+	if labels["cnpg.io/cluster"] != "src-db-postgres" {
+		t.Errorf("must steer away from the source's pods: %v", labels)
+	}
+	if ns := term["namespaces"].([]interface{}); len(ns) != 1 || ns[0] != "org-src" {
+		t.Errorf("source namespace: %v", ns)
+	}
+}
+
+func TestBuildReadReplicaCluster_RefusesAnIncompleteSource(t *testing.T) {
+	for name, mutate := range map[string]func(*ReadReplicaOpts){
+		"no source project":  func(o *ReadReplicaOpts) { o.SourceProjectID = "" },
+		"no source ns":       func(o *ReadReplicaOpts) { o.SourceNamespace = "" },
+		"no streaming user":  func(o *ReadReplicaOpts) { o.StreamingUser = "" },
+		"no password secret": func(o *ReadReplicaOpts) { o.PasswordSecret = "" },
+		"no ca secret":       func(o *ReadReplicaOpts) { o.CASecret = "" },
+		"incomplete tier":    func(o *ReadReplicaOpts) { o.Cluster.Tier.CPU = "" },
+	} {
+		opts := replicaOpts()
+		mutate(&opts)
+		if _, err := BuildReadReplicaCluster(opts); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	opts := replicaOpts()
+	opts.Cluster.Tier.CPU = ""
+	if _, err := BuildReadReplicaCluster(opts); !errors.Is(err, ErrTierSizingIncomplete) {
+		t.Errorf("tier error = %v", err)
+	}
+}
