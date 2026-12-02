@@ -14,6 +14,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
+	"github.com/excalibase/provisioning-poc/pkg/vault"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -220,4 +221,45 @@ type failingInstances struct{ storage.InstanceStore }
 
 func (failingInstances) FindByProjectID(string) (*domain.DatabaseInstance, error) {
 	return nil, errors.New("store down")
+}
+
+// failingSecretStore reads like the memory store until a path is marked to fail.
+type failingSecretStore struct {
+	*vault.MemoryStore
+	failPath string
+}
+
+func (s *failingSecretStore) GetSecret(path string) ([]byte, error) {
+	if path == s.failPath {
+		return nil, errors.New("store unreachable")
+	}
+	return s.MemoryStore.GetSecret(path)
+}
+
+func TestAVaultReadFailureOnTheDocumentRecordIsAnErrorNotAFallback(t *testing.T) {
+	d := newDocumentVault(t, features.DocumentDBEngine)
+	store := &failingSecretStore{MemoryStore: vault.NewMemoryStore()}
+	v, err := vault.NewWithStore(store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.Init(1, 1); err != nil {
+		t.Fatal(err)
+	}
+	for path, record := range map[string]map[string]string{
+		appPath:      {"host": "pg", "password": postgresPassword},
+		documentPath: documentRecordFixture(declaredText),
+	} {
+		if err := v.Put(path, record); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d.h.v = v
+	if got := d.read(t, serviceVaultToken(), appPath); got["engine"] != "documentdb" {
+		t.Fatal("the control case was not served the document record")
+	}
+	store.failPath = documentPath
+	if got := d.status(t, appPath); got != http.StatusServiceUnavailable {
+		t.Errorf("a failed read of the document record answered %d, want 503, never the Postgres record", got)
+	}
 }

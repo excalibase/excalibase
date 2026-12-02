@@ -87,10 +87,6 @@ type documentTarget struct {
 	host, port, database, ca string
 }
 
-// fileDocumentEngineRecord is the registration step of a new DocumentDB
-// project: the engine's login and its record, with the collections the project
-// has declared (none for a project that has just been created). Off, nothing
-// is made. A failure is logged, not returned.
 // documentRecordProjectBudget bounds one project's sync, which holds its lease: it covers the
 // peer-line wait of a Kubernetes cluster and no more.
 const documentRecordProjectBudget = 3 * time.Minute
@@ -105,6 +101,10 @@ func (s *ProvisioningService) recordBudget() time.Duration {
 
 const undoDeadline = 30 * time.Second
 
+// fileDocumentEngineRecord is the registration step of a new DocumentDB
+// project: the engine's login and its record, with the collections the project
+// has declared (none for a project that has just been created). Off, nothing
+// is made. A failure is logged, not returned.
 func (s *ProvisioningService) fileDocumentEngineRecord(ctx context.Context, inst *domain.DatabaseInstance, primary string, pc *provisioner.ProvisionContext) error {
 	if !s.documentEngineOn() {
 		return nil
