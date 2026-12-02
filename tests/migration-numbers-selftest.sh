@@ -18,4 +18,9 @@ git checkout -qb low main && touch "$dir/000001_x.up.sql" && git add . && git co
 ! run || { echo "a duplicate number was accepted" >&2; exit 1; }
 git checkout -qb below main && git mv "$dir/000002_b.up.sql" "$dir/000002_b2.up.sql" && touch "$dir/000000_z.up.sql" && git add . && git commit -qm below
 ! run || { echo "a number below main's highest was accepted" >&2; exit 1; }
+# After a merge there is no base to compare with (BASE_REF=HEAD): a duplicate must still fail.
+git checkout -qb pushed ok && touch "$dir/000003_dup.up.sql" && git add . && git commit -qm dup
+! BASE_REF=HEAD bash tests/migration-numbers-test.sh >/dev/null 2>&1 || { echo "a duplicate on a pushed branch was accepted" >&2; exit 1; }
+git checkout -q ok
+BASE_REF=HEAD bash tests/migration-numbers-test.sh >/dev/null 2>&1 || { echo "a clean pushed branch was refused" >&2; exit 1; }
 echo "migration number check behaves"
