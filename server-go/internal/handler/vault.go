@@ -12,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
@@ -46,7 +47,12 @@ type VaultHandler struct {
 	// one address may make them. Both optional; main.go wires both.
 	audit          auditWriter
 	lifecycleLimit func(http.Handler) http.Handler
+	// flags are the dark-feature switches; nil reads as all off.
+	flags features.Flags
 }
+
+// SetFeatures gives the handler the dark-feature switches it consults.
+func (h *VaultHandler) SetFeatures(flags features.Flags) { h.flags = flags }
 
 // SetUnsealProvider names how this vault is unsealed (awskms, manual, plaintext).
 func (h *VaultHandler) SetUnsealProvider(provider string) { h.unsealProvider = provider }
@@ -151,7 +157,7 @@ func projectIDForSecretPrefix(prefix string) string {
 // are not the database's.
 func isDatabaseLogin(path, projectID string) bool {
 	switch strings.TrimPrefix(path, "projects/"+projectID+"/credentials/") {
-	case "admin", "auth_admin", "excalibase_app", "cdc_watcher", "excalibase_scheduler",
+	case "admin", "auth_admin", "excalibase_app", domain.DocumentRecordCredential, "cdc_watcher", "excalibase_scheduler",
 		pgroles.RuntimeRole, pgroles.ReaderRole:
 		return true
 	}
@@ -539,7 +545,33 @@ func (h *VaultHandler) GetSecret(w http.ResponseWriter, r *http.Request) {
 		httpError(w, safeError(err), http.StatusInternalServerError)
 		return
 	}
+	if document, ok := h.documentRecordInstead(r.Context(), path); ok {
+		data = document
+	}
 	writeJSON(w, data)
+}
+
+// documentRecordInstead is the engine's answer for a DocumentDB project's
+// database login (EXC-930): its document record in place of the Postgres one,
+// which the platform's own readers still use. Only a service principal is
+// answered so, only while the feature is on, and only for a project that is a
+// DocumentDB project and has declared its collections; anything else gets the
+// record filed under the path asked for.
+func (h *VaultHandler) documentRecordInstead(ctx context.Context, path string) (map[string]string, bool) {
+	projectID := projectIDForSecret(path)
+	if projectID == "" || h.instances == nil || path != "projects/"+projectID+"/credentials/excalibase_app" ||
+		!features.Enabled(ctx, h.flags, features.DocumentDBEngine) || !auth.IsCapabilityToken(auth.GetToken(ctx)) {
+		return nil, false
+	}
+	inst, err := h.instances.FindByProjectID(projectID)
+	if err != nil || inst == nil || !inst.DocumentDB {
+		return nil, false
+	}
+	record, err := h.v.Get("projects/" + projectID + "/credentials/" + domain.DocumentRecordCredential)
+	if err != nil || !domain.DocumentRecordServable(record) {
+		return nil, false
+	}
+	return record, true
 }
 
 func (h *VaultHandler) PutSecret(w http.ResponseWriter, r *http.Request) {

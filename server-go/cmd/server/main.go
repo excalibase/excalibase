@@ -445,6 +445,8 @@ func runServer(cfg config.AppConfig) {
 	defer stopMySQLTLS()
 	stopGatewayWatch := startDocumentDBGatewayWatch(cfg, sqlStore, provSvc)
 	defer stopGatewayWatch()
+	stopDocumentRecordSync := startDocumentRecordSync(cfg, sqlStore, provSvc)
+	defer stopDocumentRecordSync()
 	stopDomainSweep := startAppDomainSweeper(cfg, sqlStore, deps.appDomainSvc)
 	defer stopDomainSweep()
 
@@ -2056,6 +2058,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		// The engine and the auth service fetch tenant credentials here; a
 		// project the platform must not serve must not answer (EXC-401).
 		vaultHandler.SetInstanceStore(store)
+		vaultHandler.SetFeatures(cfg.Features())
 		vaultHandler.SetServingGuard(newOrgGuard(store, sqlStore))
 		// A human caller's read is bound to the project the path names, which
 		// needs the membership lookup as well as the project row (EXC-418).
@@ -2480,6 +2483,8 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			r.With(admin, db).Post("/credentials/rotate", d.provHandler.RotateCredentials)
 			// A DocumentDB project's own Mongo users hand out passwords (EXC-427).
 			r.With(admin, db).Route("/documentdb/users", d.provHandler.MongoUserRoutes)
+			// The collections the engine serves a DocumentDB project's documents from (EXC-930).
+			r.With(features.Require(d.features, features.DocumentDBEngine), admin, db).Route("/documentdb/collections", d.provHandler.DocumentCollectionRoutes)
 			r.With(admin).Post("/backups/purge", d.provHandler.PurgeBackups)
 			// Pausing stops the database; a project without one has nothing to pause.
 			r.With(admin, db).Post("/pause", d.provHandler.Pause)
