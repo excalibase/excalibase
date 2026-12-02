@@ -405,6 +405,7 @@ func runServer(cfg config.AppConfig) {
 	defer stopImageWatcher()
 	stopCrashGuard := startCrashGuard(cfg, sqlStore, store, k8sClient, deps)
 	defer stopCrashGuard()
+	defer startCodeLoadReconcile(cfg, sqlStore, deps)()
 	stopRegistrySweep := startRegistrySweeper(leaderLock(sqlStore, appRegistrySweepLockID), deps.appRegistry)
 	defer stopRegistrySweep()
 	stopCredentialRenewal := startBackupCredentialRenewer(cfg, sqlStore, store, k8sClient, provSvc, deps.alerts, deps.emailSender)

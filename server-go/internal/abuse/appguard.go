@@ -17,6 +17,9 @@ import (
 // AuditActionEnvCodeRefused is the audit action written when an environment that loads outside code is refused.
 const AuditActionEnvCodeRefused = "app.refused.env_code"
 
+// AuditActionEnvCodeStopped is written when a running app is stopped because its stored environment loads outside code.
+const AuditActionEnvCodeStopped = "app.stopped.env_code"
+
 // AuditActionProxyRefused is the audit action written when an app is refused as a proxy.
 const AuditActionProxyRefused = "app.refused.proxy"
 
@@ -90,7 +93,7 @@ func (g *AppGuard) Check(ctx context.Context, subject AppSubject) error {
 	if g == nil {
 		return nil
 	}
-	if variables := subjectCodeLoadVariables(subject); len(variables) > 0 {
+	if variables := CodeLoadVariablesOf(subject); len(variables) > 0 {
 		g.recordCodeLoad(ctx, subject, variables)
 		return &CodeLoadRefusal{Variables: variables}
 	}
@@ -158,7 +161,8 @@ func (g *AppGuard) recordCodeLoad(ctx context.Context, subject AppSubject, varia
 	}
 }
 
-func subjectCodeLoadVariables(subject AppSubject) []string {
+// CodeLoadVariablesOf lists what in the subject loads code from outside the image: variable names, "args" or "preDeployCommand".
+func CodeLoadVariablesOf(subject AppSubject) []string {
 	found := CodeLoadVariables(subject.EnvValues)
 	if CommandLoadsCode(subject.Args) {
 		found = append(found, "args")
