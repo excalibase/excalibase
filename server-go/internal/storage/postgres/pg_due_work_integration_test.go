@@ -320,3 +320,36 @@ func TestArmOnARowAReplicaIsRunningTakesEffectWhenItCompletes(t *testing.T) {
 		t.Fatal("not due at the re-timed schedule")
 	}
 }
+
+// Turning a schedule back on while a replica is deleting its row must keep the row.
+func TestRemoveKeepsARowThatWasReTimedDuringTheRun(t *testing.T) {
+	s, ctx, now := dueStore(t), context.Background(), time.Now()
+	_ = s.SeedDueWork(ctx, dueKind, "p", now.Add(-time.Second), now)
+	claimOne(t, s, "a", now)
+	if err := s.ArmDueWork(ctx, dueKind, "p", now.Add(2*time.Hour), now); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.RemoveDueWork(ctx, dueKind, "p", "a"); err != nil || ok {
+		t.Fatalf("the re-timed row was deleted: ok=%v err=%v", ok, err)
+	}
+	if ok, err := s.CompleteDueWork(ctx, dueKind, "p", "a", now, now); err != nil || !ok {
+		t.Fatalf("complete: ok=%v err=%v", ok, err)
+	}
+	if got := claimOne(t, s, "b", now.Add(2*time.Hour+time.Second)); len(got) != 1 {
+		t.Fatal("the re-armed schedule was lost")
+	}
+}
+
+// A failed run of a re-timed row follows the new schedule, not the retry backoff.
+func TestFailOnAReTimedRowFollowsTheNewSchedule(t *testing.T) {
+	s, ctx, now := dueStore(t), context.Background(), time.Now()
+	_ = s.SeedDueWork(ctx, dueKind, "p", now.Add(-time.Second), now)
+	claimOne(t, s, "a", now)
+	_ = s.ArmDueWork(ctx, dueKind, "p", now.Add(2*time.Hour), now)
+	if ok, err := s.FailDueWork(ctx, dueKind, "p", "a", now.Add(10*time.Second), now, "boom"); err != nil || !ok {
+		t.Fatalf("fail: ok=%v err=%v", ok, err)
+	}
+	if got := claimOne(t, s, "b", now.Add(time.Minute)); len(got) != 0 {
+		t.Fatalf("a failed re-timed row retried on the old backoff: %+v", got)
+	}
+}

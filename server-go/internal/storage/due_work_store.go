@@ -41,8 +41,9 @@ type DueWorkStore interface {
 	// now to owner. Two claimers never get the same row; a row whose lease has
 	// expired is taken over.
 	ClaimDueWork(ctx context.Context, owner string, now time.Time, lease time.Duration, limit int, kinds []string) ([]DueWork, error)
-	// RemoveDueWork deletes the owner's row unless work was announced during the
-	// run; false means it was kept (or is no longer the owner's).
+	// RemoveDueWork deletes the owner's row unless work was announced or the
+	// schedule was re-timed during the run; false means it was kept (or is no
+	// longer the owner's).
 	RemoveDueWork(ctx context.Context, kind, projectID, owner string) (bool, error)
 	// ExtendDueWork renews the owner's lease; false means the row is no longer theirs.
 	ExtendDueWork(ctx context.Context, kind, projectID, owner string, now time.Time, lease time.Duration) (bool, error)

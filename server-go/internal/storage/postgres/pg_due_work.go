@@ -112,10 +112,11 @@ func (s *Store) ArmDueWork(ctx context.Context, kind, projectID string, due, now
 // heldSQL is a row a replica is running with a live lease ($4 is now).
 const heldSQL = `(due_work.lease_owner IS NOT NULL AND due_work.lease_expires_at > $4)`
 
-// RemoveDueWork deletes the owner's row unless work was announced during the run.
+// RemoveDueWork deletes the owner's row unless work was announced (wake_due) or the
+// schedule was re-timed (rearm_due) during the run.
 func (s *Store) RemoveDueWork(ctx context.Context, kind, projectID, owner string) (bool, error) {
 	return s.ownedUpdate(ctx, `DELETE FROM due_work
-		WHERE kind = $1 AND project_id = $2 AND lease_owner = $3 AND wake_due IS NULL`, kind, projectID, owner)
+		WHERE kind = $1 AND project_id = $2 AND lease_owner = $3 AND wake_due IS NULL AND rearm_due IS NULL`, kind, projectID, owner)
 }
 
 // ExtendDueWork renews the owner's lease.
