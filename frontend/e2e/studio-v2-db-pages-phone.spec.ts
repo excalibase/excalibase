@@ -56,9 +56,14 @@ test('Indexes: an h1, and the index table scrolls inside its box', async ({ page
   expect(await page.locator('table').evaluate((table) => getComputedStyle(table.parentElement!).overflowX)).toBe('auto');
 });
 
-test('Functions: an h1 and the create button within the viewport', async ({ page }) => {
+test('Functions: an h1, and the create button wraps below the title and fits', async ({ page }) => {
   await open(page, '/project/test-project/database/functions');
-  await expect(page.getByRole('heading', { level: 1, name: 'Functions' })).toBeVisible();
-  const box = await page.getByTestId('create-function-btn').boundingBox();
-  expect(box!.x + box!.width).toBeLessThanOrEqual(PHONE);
+  const heading = await page.getByRole('heading', { level: 1, name: 'Functions' }).boundingBox();
+  const button = await page.getByTestId('create-function-btn').boundingBox();
+  // The title block and the button do not fit one row at this width, so the row wraps.
+  expect(button!.y).toBeGreaterThanOrEqual(heading!.y + heading!.height);
+  const description = await page.getByText('Functions and procedures defined in this database.').boundingBox();
+  expect(description!.width).toBeGreaterThan(250);
+  expect(button!.x).toBeGreaterThanOrEqual(0);
+  expect(button!.x + button!.width).toBeLessThanOrEqual(PHONE);
 });
