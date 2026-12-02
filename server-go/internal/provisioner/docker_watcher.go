@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/config"
 )
 
 // A single host runs each Postgres project's CDC watcher as a container of its
@@ -23,8 +25,11 @@ import (
 // runs no watcher.
 type DockerWatcherConfig struct {
 	// Image is the digest-pinned watcher image the engine proxy admits to Network.
-	Image   string
-	NatsURL string
+	Image string
+	// DocumentImage is the digest-pinned image a DocumentDB project's
+	// document watcher runs (EXC-929); empty refuses to run one.
+	DocumentImage string
+	NatsURL       string
 	// Network is the bus network NATS listens on.
 	Network string
 	Stream  string
@@ -61,17 +66,62 @@ func (p *DockerPostgreSQLProvisioner) DeployWatcher(ctx context.Context, spec Wa
 	if spec.ProjectID == "" || spec.DBName == "" || spec.Host == "" || spec.Username == "" || spec.Password == "" {
 		return errWatcherSpecIncomplete
 	}
-	config, err := watcherArchive(p.watcher, spec)
+	return p.runWatcher(ctx, WatcherContainerName(spec.ProjectID), p.watcher.Image, watcherConfigFile(p.watcher, spec))
+}
+
+// DeployDocumentWatcher (re)creates a DocumentDB project's document watcher
+// beside its row watcher (EXC-929), reading the DocumentDB database in the
+// watcher's documentdb mode. The caller has run the realtime SQL.
+func (p *DockerPostgreSQLProvisioner) DeployDocumentWatcher(ctx context.Context, spec WatcherSpec) error {
+	if p.watcher.DocumentImage == "" {
+		return ErrDocumentWatcherImageUnset
+	}
+	spec.DBName = config.DocumentDBDatabase
+	if spec.ProjectID == "" || spec.Host == "" || spec.Username == "" || spec.Password == "" {
+		return errWatcherSpecIncomplete
+	}
+	file := watcherConfigFile(p.watcher, spec)
+	file["postgres"] = documentWatcherFileSettings(file["postgres"])
+	return p.runWatcher(ctx, DocumentWatcherContainerName(spec.ProjectID), p.watcher.DocumentImage, file)
+}
+
+// documentWatcherFileSettings turns the row watcher's settings to document
+// mode, as documentWatcherPostgres does the chart's. A single host's NATS is
+// one server: the names bucket keeps one copy.
+func documentWatcherFileSettings(rows map[string]any) map[string]any {
+	documents := make(map[string]any, len(rows)+4)
+	for key, value := range rows {
+		documents[key] = value
+	}
+	documents["mode"] = documentWatcherMode
+	documents["slot_name"] = config.DocumentDBWatcherSlot
+	documents["publication_name"] = config.DocumentDBWatcherPublication
+	documents["create_publication"] = false
+	documents["capture_ddl"] = false
+	documents["snapshot_mode"] = "none"
+	documents["names_bucket"] = config.DocumentDBWatcherNamesBucket
+	documents["names_replicas"] = 1
+	return documents
+}
+
+// DocumentWatcherContainerName is a DocumentDB project's document watcher.
+func DocumentWatcherContainerName(projectID string) string {
+	return fmt.Sprintf("excalibase-%s-docwatcher", projectID)
+}
+
+// runWatcher replaces the named watcher container with one running image on
+// the given config.
+func (p *DockerPostgreSQLProvisioner) runWatcher(ctx context.Context, name, image string, file map[string]map[string]any) error {
+	archive, err := watcherArchive(file)
 	if err != nil {
 		return err
 	}
-	name := WatcherContainerName(spec.ProjectID)
 	if err := p.removeObserved(ctx, name); err != nil {
 		return fmt.Errorf("remove the previous watcher: %w", err)
 	}
 	id, err := p.docker.CreateContainerSpec(ctx, ContainerSpec{
 		Name:     name,
-		Image:    p.watcher.Image,
+		Image:    image,
 		Cmd:      []string{"--config", watcherConfigPath},
 		Limits:   watcherLimits,
 		Networks: []string{p.watcher.Network},
@@ -81,29 +131,30 @@ func (p *DockerPostgreSQLProvisioner) DeployWatcher(ctx context.Context, spec Wa
 	if err != nil {
 		return fmt.Errorf("create the watcher: %w", err)
 	}
-	if err := p.docker.CopyToContainer(ctx, id, "/", bytes.NewReader(config)); err != nil {
+	if err := p.docker.CopyToContainer(ctx, id, "/", bytes.NewReader(archive)); err != nil {
 		return fmt.Errorf("hand the watcher its config: %w", err)
 	}
 	if err := p.docker.StartContainer(ctx, id); err != nil {
 		return fmt.Errorf("start the watcher: %w", err)
 	}
-	log.Printf("watcher %s started for %s", name, spec.ProjectID)
+	log.Printf("watcher %s started", name)
 	return nil
 }
 
 // StopReplication stops the project's watcher, so its replication session
 // does not hold the database's shutdown open. A project without one is fine.
 func (p *DockerPostgreSQLProvisioner) StopReplication(ctx context.Context, _, projectID string) error {
-	name := WatcherContainerName(projectID)
-	status, err := p.docker.ContainerStatus(ctx, name)
-	if err != nil {
-		return fmt.Errorf("watcher status: %w", err)
-	}
-	if status == containerNotFound {
-		return nil
-	}
-	if err := p.docker.StopContainer(ctx, name); err != nil {
-		return fmt.Errorf("stop the watcher: %w", err)
+	for _, name := range []string{WatcherContainerName(projectID), DocumentWatcherContainerName(projectID)} {
+		status, err := p.docker.ContainerStatus(ctx, name)
+		if err != nil {
+			return fmt.Errorf("watcher status: %w", err)
+		}
+		if status == containerNotFound {
+			continue
+		}
+		if err := p.docker.StopContainer(ctx, name); err != nil {
+			return fmt.Errorf("stop the watcher: %w", err)
+		}
 	}
 	return nil
 }
@@ -111,8 +162,8 @@ func (p *DockerPostgreSQLProvisioner) StopReplication(ctx context.Context, _, pr
 // watcherArchive is the tar holding the watcher's config, readable by the
 // watcher's user alone. The cdc_watcher password lives in this file, not in
 // the container's environment, which any inspect prints.
-func watcherArchive(watcher DockerWatcherConfig, spec WatcherSpec) ([]byte, error) {
-	config, err := json.Marshal(watcherConfigFile(watcher, spec))
+func watcherArchive(file map[string]map[string]any) ([]byte, error) {
+	content, err := json.Marshal(file)
 	if err != nil {
 		return nil, err
 	}
@@ -121,14 +172,14 @@ func watcherArchive(watcher DockerWatcherConfig, spec WatcherSpec) ([]byte, erro
 	now := time.Now()
 	headers := []*tar.Header{
 		{Name: watcherConfigDir + "/", Typeflag: tar.TypeDir, Mode: 0o500, Uid: watcherUID, Gid: watcherUID, ModTime: now},
-		{Name: watcherConfigDir + "/config.json", Typeflag: tar.TypeReg, Mode: 0o400, Uid: watcherUID, Gid: watcherUID, ModTime: now, Size: int64(len(config))},
+		{Name: watcherConfigDir + "/config.json", Typeflag: tar.TypeReg, Mode: 0o400, Uid: watcherUID, Gid: watcherUID, ModTime: now, Size: int64(len(content))},
 	}
 	for _, header := range headers {
 		if err := writer.WriteHeader(header); err != nil {
 			return nil, err
 		}
 	}
-	if _, err := writer.Write(config); err != nil {
+	if _, err := writer.Write(content); err != nil {
 		return nil, err
 	}
 	if err := writer.Close(); err != nil {
@@ -138,7 +189,7 @@ func watcherArchive(watcher DockerWatcherConfig, spec WatcherSpec) ([]byte, erro
 }
 
 // watcherConfigFile mirrors the values Kubernetes hands the watcher chart.
-func watcherConfigFile(watcher DockerWatcherConfig, spec WatcherSpec) map[string]any {
+func watcherConfigFile(watcher DockerWatcherConfig, spec WatcherSpec) map[string]map[string]any {
 	port := spec.Port
 	if port == 0 {
 		port = 5432
@@ -149,8 +200,8 @@ func watcherConfigFile(watcher DockerWatcherConfig, spec WatcherSpec) map[string
 		Path:     "/" + spec.DBName,
 		RawQuery: url.Values{"sslmode": {"disable"}, "replication": {"database"}}.Encode(),
 	}
-	return map[string]any{
-		"postgres": map[string]any{
+	return map[string]map[string]any{
+		"postgres": {
 			"enabled":            true,
 			"url":                target.String(),
 			"username":           spec.Username,
@@ -161,13 +212,13 @@ func watcherConfigFile(watcher DockerWatcherConfig, spec WatcherSpec) map[string
 			"create_publication": false,
 			"capture_ddl":        false,
 		},
-		"nats": map[string]any{
+		"nats": {
 			"enabled":        true,
 			"url":            watcher.NatsURL,
 			"stream_name":    watcher.Stream,
 			"subject_prefix": "cdc." + spec.ProjectID,
 		},
-		"health":  map[string]any{"port": 8080, "bind_address": "127.0.0.1"},
-		"metrics": map[string]any{"enabled": true},
+		"health":  {"port": 8080, "bind_address": "127.0.0.1"},
+		"metrics": {"enabled": true},
 	}
 }

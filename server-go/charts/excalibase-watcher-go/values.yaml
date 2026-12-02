@@ -77,6 +77,14 @@ postgres:
   # Schema history directory (empty = disabled)
   schemaHistoryDir: ""
 
+  # "" reads plain rows; "documentdb" reads a DocumentDB cluster's collections
+  # as documents. In that mode the collection id to name map lives in the
+  # JetStream bucket namesBucket, kept on namesReplicas servers (1 to 5; a
+  # smaller cluster keeps one copy and the watcher logs a warning).
+  mode: ""
+  namesBucket: "WATCHER_PG_NAMES"
+  namesReplicas: 3
+
   # How often pg_replication_slots is sampled for the cdc_slot_* gauges and
   # cdc_lag_seconds is refreshed
   slotStatsIntervalSeconds: 15

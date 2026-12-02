@@ -178,3 +178,75 @@ func TestArchivingKeepsLogicalDecoding(t *testing.T) {
 		t.Fatalf("archive settings %s", joined)
 	}
 }
+
+const testDocumentWatcherImage = "docker.io/excalibase/excalibase-watcher-go@sha256:d22c859ef7ae3ae26b9d0f1d457109dad1bdb337ab1af5cb793201cd6f9d0157"
+
+func documentWatcherProvisioner(engine *fakeEngine) *DockerPostgreSQLProvisioner {
+	p := NewDockerPostgreSQLProvisioner(engine)
+	p.SetWatcher(DockerWatcherConfig{Image: testWatcherImage, DocumentImage: testDocumentWatcherImage,
+		NatsURL: "nats://nats:4222", Network: "excalibase-cdc", Stream: "CDC"})
+	return p
+}
+
+func documentWatcherConfig(t *testing.T, engine *fakeEngine) map[string]map[string]any {
+	t.Helper()
+	engine.copied["excalibase-p1-watcher:/"] = engine.copied[DocumentWatcherContainerName("p1")+":/"]
+	return watcherConfig(t, engine)
+}
+
+func TestDocumentWatcherRunsBesideTheRowWatcherInDocumentMode(t *testing.T) {
+	engine := newFakeEngine()
+	p := documentWatcherProvisioner(engine)
+	if err := p.DeployDocumentWatcher(context.Background(), dockerWatcherSpec()); err != nil {
+		t.Fatal(err)
+	}
+	name := DocumentWatcherContainerName("p1")
+	spec, ok := engine.specs[name]
+	if !ok || name == WatcherContainerName("p1") {
+		t.Fatalf("no document watcher container of its own: %v", engine.calls)
+	}
+	if spec.Image != testDocumentWatcherImage || !slices.Contains(spec.Networks, "excalibase-cdc") || !spec.Hardened {
+		t.Fatalf("spec %+v", spec)
+	}
+	postgres := documentWatcherConfig(t, engine)["postgres"]
+	for key, want := range map[string]any{
+		"mode": "documentdb", "slot_name": config.DocumentDBWatcherSlot, "publication_name": config.DocumentDBWatcherPublication,
+		"create_publication": false, "capture_ddl": false, "snapshot_mode": "none", "names_bucket": config.DocumentDBWatcherNamesBucket,
+		"names_replicas": float64(1),
+	} {
+		if postgres[key] != want {
+			t.Errorf("postgres.%s = %v, want %v", key, postgres[key], want)
+		}
+	}
+	if url, _ := postgres["url"].(string); !strings.Contains(url, "/"+config.DocumentDBDatabase+"?") {
+		t.Errorf("url %q does not reach the DocumentDB database", url)
+	}
+	if engine.indexOf("start:"+name) < 0 {
+		t.Fatalf("not started: %v", engine.calls)
+	}
+}
+
+func TestDocumentWatcherRefusesAnUnpinnedImageOnASingleHost(t *testing.T) {
+	engine := newFakeEngine()
+	err := watcherProvisioner(engine).DeployDocumentWatcher(context.Background(), dockerWatcherSpec())
+	if !errors.Is(err, ErrDocumentWatcherImageUnset) {
+		t.Fatalf("err %v", err)
+	}
+	if len(engine.specs) != 0 {
+		t.Fatalf("created anyway: %v", engine.calls)
+	}
+}
+
+func TestStopReplicationStopsTheDocumentWatcherToo(t *testing.T) {
+	engine := newFakeEngine()
+	p := documentWatcherProvisioner(engine)
+	if err := p.DeployDocumentWatcher(context.Background(), dockerWatcherSpec()); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.StopReplication(context.Background(), "", "p1"); err != nil {
+		t.Fatal(err)
+	}
+	if engine.indexOf("stop:"+DocumentWatcherContainerName("p1")) < 0 {
+		t.Fatalf("the document watcher kept streaming: %v", engine.calls)
+	}
+}
