@@ -94,6 +94,10 @@ type Store interface {
 	Open(ctx context.Context, preview *Preview, maxPerProject, maxInstall int) (*Preview, error)
 	// Get answers nil, no error, when the app holds no such preview.
 	Get(ctx context.Context, projectID, appID, id string) (*Preview, error)
+	// FindByNumber answers nil, no error, when the app holds no preview of that pull request.
+	FindByNumber(ctx context.Context, projectID, appID string, number int) (*Preview, error)
+	// MarkReady records the commit now served and that the preview runs, unless it is being removed.
+	MarkReady(ctx context.Context, projectID, id, deployedSHA string) error
 	// Fail records why the preview could not run, unless it is already being removed.
 	Fail(ctx context.Context, projectID, id, reason string) error
 	List(ctx context.Context, projectID, appID string) ([]*Preview, error)
@@ -339,4 +343,33 @@ func (s *Service) RemoveAllOf(ctx context.Context, projectID, appID string) erro
 		}
 	}
 	return nil
+}
+
+// RemoveByNumber removes the preview of a closed pull request; a pull request with none is nothing to remove.
+func (s *Service) RemoveByNumber(ctx context.Context, projectID, appID string, number int) error {
+	preview, err := s.store.FindByNumber(ctx, projectID, appID, number)
+	if err != nil || preview == nil {
+		return err
+	}
+	return s.Remove(ctx, projectID, appID, preview.ID)
+}
+
+// Ready records that the preview now serves deployedSHA and answers it, for its link.
+func (s *Service) Ready(ctx context.Context, projectID, appID, id, deployedSHA string) (*Preview, error) {
+	if err := s.store.MarkReady(ctx, projectID, id, deployedSHA); err != nil {
+		return nil, err
+	}
+	preview, err := s.store.Get(ctx, projectID, appID, id)
+	if err != nil {
+		return nil, err
+	}
+	if preview == nil {
+		return nil, ErrNotFound
+	}
+	return preview, nil
+}
+
+// Fail records why a preview could not be built or run.
+func (s *Service) Fail(ctx context.Context, projectID, id, reason string) error {
+	return s.store.Fail(ctx, projectID, id, reason)
 }

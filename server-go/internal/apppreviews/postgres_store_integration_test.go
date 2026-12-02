@@ -293,3 +293,34 @@ func TestStore_OpenWritesTheAppsContainerAndRefusesAnAppWithNone(t *testing.T) {
 		t.Errorf("an app with no container: %v", err)
 	}
 }
+
+func TestStore_FindByNumberAndMarkReady(t *testing.T) {
+	h := sitebuildstest.New(t, sitebuildstest.Options{AppsOn: true})
+	app := h.AddApp(h.Project)
+	store := apppreviews.NewPostgresStore(h.SQL())
+	ctx := context.Background()
+	opened, err := store.Open(ctx, candidate(h.Project, app, 14), 3, 100_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found, err := store.FindByNumber(ctx, h.Project, app, 14)
+	if err != nil || found == nil || found.ID != opened.ID {
+		t.Fatalf("found = %+v, %v", found, err)
+	}
+	if none, err := store.FindByNumber(ctx, h.Project, app, 15); err != nil || none != nil {
+		t.Fatalf("an unknown pull request found %+v, %v", none, err)
+	}
+	if err := store.MarkReady(ctx, h.Project, opened.ID, "deadbeef"); err != nil {
+		t.Fatal(err)
+	}
+	ready, _ := store.Get(ctx, h.Project, app, opened.ID)
+	if ready.Status != apppreviews.StatusReady || ready.DeployedSHA != "deadbeef" {
+		t.Fatalf("ready = %+v", ready)
+	}
+	if err := store.MarkRemoving(ctx, h.Project, opened.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkReady(ctx, h.Project, opened.ID, "cafe"); !errors.Is(err, apppreviews.ErrNotFound) {
+		t.Fatalf("a removed preview became ready: %v", err)
+	}
+}

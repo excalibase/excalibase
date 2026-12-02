@@ -33,6 +33,7 @@ type fakeStore struct {
 	openErr     error
 	openedCount int
 	listed      []*Preview
+	ready       map[string]string
 }
 
 func (f *fakeStore) Open(_ context.Context, preview *Preview, maxPerProject, maxInstall int) (*Preview, error) {
@@ -60,6 +61,19 @@ func (f *fakeStore) MarkRemoving(_ context.Context, _, id string) error {
 }
 func (f *fakeStore) Delete(_ context.Context, _, id string) error {
 	f.deleted = append(f.deleted, id)
+	return nil
+}
+func (f *fakeStore) FindByNumber(_ context.Context, _, _ string, number int) (*Preview, error) {
+	if f.held != nil && f.held.Number == number {
+		return f.held, nil
+	}
+	return nil, nil
+}
+func (f *fakeStore) MarkReady(_ context.Context, _, id, deployedSHA string) error {
+	if f.ready == nil {
+		f.ready = map[string]string{}
+	}
+	f.ready[id] = deployedSHA
 	return nil
 }
 func (f *fakeStore) Fail(_ context.Context, _, id, reason string) error {
@@ -512,5 +526,42 @@ func TestRemoveAllOf_APreviewAlreadyGoneIsDone(t *testing.T) {
 	store := &fakeStore{listed: []*Preview{gone}, getFn: func() *Preview { return nil }}
 	if err := newServiceWith(store, &fakeApps{name: "web"}, &fakeTeardown{}, 3, nil).RemoveAllOf(context.Background(), testProject, testApp); err != nil {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRemoveByNumber_FindsThePullRequestsPreviewAndRemovesIt(t *testing.T) {
+	store := &fakeStore{held: &Preview{ID: "pv1", AppID: testApp, ProjectID: testProject, Number: 9}}
+	apps := &fakeApps{name: "web", siblings: map[string]*apphost.App{"pv-pv1": {ID: "pv-pv1", ProjectID: testProject}}}
+	teardown := &fakeTeardown{}
+	service := newServiceWith(store, apps, teardown, 3, nil)
+	if err := service.RemoveByNumber(context.Background(), testProject, testApp, 9); err != nil {
+		t.Fatal(err)
+	}
+	if len(teardown.deleted) != 1 || len(store.deleted) != 1 {
+		t.Fatalf("teardown %v deleted %v", teardown.deleted, store.deleted)
+	}
+	// A pull request that never had a preview is nothing to remove.
+	if err := service.RemoveByNumber(context.Background(), testProject, testApp, 10); err != nil {
+		t.Fatalf("no preview for #10: %v", err)
+	}
+}
+
+func TestReady_RecordsTheCommitServed(t *testing.T) {
+	store := &fakeStore{}
+	if err := newService(store, "web", 3).Ready(context.Background(), testProject, "pv1", "abc123"); err != nil {
+		t.Fatal(err)
+	}
+	if store.ready["pv1"] != "abc123" {
+		t.Fatalf("ready = %v", store.ready)
+	}
+}
+
+func TestFail_RecordsAReasonForAPreview(t *testing.T) {
+	store := &fakeStore{}
+	if err := newService(store, "web", 3).Fail(context.Background(), testProject, "pv1", "the build failed"); err != nil {
+		t.Fatal(err)
+	}
+	if store.failed["pv1"] != "the build failed" {
+		t.Fatalf("failed = %v", store.failed)
 	}
 }

@@ -130,6 +130,24 @@ func (s *PostgresStore) Count(ctx context.Context, projectID string) (int, error
 	return count, err
 }
 
+func (s *PostgresStore) FindByNumber(ctx context.Context, projectID, appID string, number int) (*Preview, error) {
+	preview, err := scanPreview(s.db.QueryRowContext(ctx, `SELECT `+columns+` FROM app_previews
+		WHERE project_id = $1 AND app_id = $2 AND number = $3`, projectID, appID, number))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return preview, err
+}
+
+func (s *PostgresStore) MarkReady(ctx context.Context, projectID, id, deployedSHA string) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE app_previews SET status = $3, deployed_sha = $4, failure_reason = NULL, updated_at = NOW()
+		WHERE project_id = $1 AND id = $2 AND status <> $5`, projectID, id, StatusReady, deployedSHA, StatusRemoving)
+	if err != nil {
+		return fmt.Errorf("record the preview as ready: %w", err)
+	}
+	return touchedOne(result, ErrNotFound)
+}
+
 func (s *PostgresStore) Fail(ctx context.Context, projectID, id, reason string) error {
 	result, err := s.db.ExecContext(ctx, `UPDATE app_previews SET status = $3, failure_reason = $4, updated_at = NOW()
 		WHERE project_id = $1 AND id = $2 AND status <> $5`, projectID, id, StatusFailed, reason, StatusRemoving)
