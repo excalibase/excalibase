@@ -129,7 +129,7 @@ func (c *Client) AppDiskUsage(ctx context.Context, namespace, appID string, disk
 func (c *Client) requireNoAppPod(ctx context.Context, namespace, appID string) error {
 	pods, err := c.clientset.CoreV1().Pods(namespace).List(ctx, metav1.ListOptions{LabelSelector: appOwnedSelector(appID)})
 	if err != nil {
-		return fmt.Errorf("list app pods: %w", err)
+		return fmt.Errorf("check the app's pods: %w", err)
 	}
 	if len(pods.Items) > 0 {
 		return ErrAppDiskBusy
