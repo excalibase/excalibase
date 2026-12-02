@@ -24,6 +24,12 @@ const OperationDocumentDBRealtime ProjectOperation = "documentdb realtime"
 
 const documentDBRealtimeStep = "set up documentdb realtime"
 
+// The document watcher's requests, as the watcher chart sets them.
+const (
+	documentWatcherCPUMilli = 50
+	documentWatcherMemBytes = 128 * 1024 * 1024
+)
+
 var (
 	// ErrDocumentDBRealtimeNotDocumentDB refuses a project without documents.
 	ErrDocumentDBRealtimeNotDocumentDB = errors.New("realtime on documents needs a DocumentDB project")
@@ -73,6 +79,9 @@ func (s *ProvisioningService) EnableDocumentDBRealtime(ctx context.Context, proj
 	defer release()
 	if !inst.DocumentDB {
 		return DocumentDBRealtimeResult{}, ErrDocumentDBRealtimeNotDocumentDB
+	}
+	if err := s.requireRoomForDocumentWatcher(ctx, inst); err != nil {
+		return DocumentDBRealtimeResult{}, err
 	}
 	restarted, err := s.decodeDocumentsLogically(ctx, inst, allowRestart)
 	if err != nil {
@@ -180,4 +189,27 @@ func (s *ProvisioningService) singleHostDocumentDBRealtime() (dockerDocumentDBRe
 		return nil, err
 	}
 	return pg, nil
+}
+
+// requireRoomForDocumentWatcher refuses, on Kubernetes, a set-up the cluster
+// has no room for: it adds the document watcher's pod. Best-effort as the
+// provision's check: a capacity that cannot be read does not block.
+func (s *ProvisioningService) requireRoomForDocumentWatcher(ctx context.Context, inst *domain.DatabaseInstance) error {
+	if inst.DeploymentMode == domain.ModeDocker || s.k8sClient == nil {
+		return nil
+	}
+	capacity, err := s.k8sClient.GetClusterCapacity(ctx)
+	if err != nil || capacity.AllocatableCPUMilli == 0 || capacity.AllocatableMemBytes == 0 {
+		return nil
+	}
+	capacity.HeadroomPercent = s.capacityHeadroomPercent
+	if err := requirePodSlots(capacity, 1, "the document watcher"); err != nil {
+		return err
+	}
+	if capacity.FreeCPUMilli() < documentWatcherCPUMilli || capacity.FreeMemBytes() < documentWatcherMemBytes {
+		log.Printf("INFO: documentdb realtime refused for %s: no room for the document watcher (free %dm, %d bytes)",
+			inst.ProjectID, capacity.FreeCPUMilli(), capacity.FreeMemBytes())
+		return errNotEnoughCapacity
+	}
+	return nil
 }
