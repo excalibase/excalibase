@@ -43,26 +43,40 @@ func containerExecUses(t *testing.T, dir, pattern string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var found []string
-	seen := map[string]bool{}
+	found := newUniquePositions()
 	for _, pkg := range loaded {
 		for _, loadErr := range pkg.Errors {
 			t.Fatalf("%s: %v", pkg.PkgPath, loadErr)
 		}
 		for _, file := range pkg.Syntax {
-			if filepath.Base(pkg.Fset.Position(file.Pos()).Filename) == "containerexec.go" {
-				continue
-			}
-			for _, position := range execPositions(pkg, file) {
-				if !seen[position] {
-					seen[position] = true
-					found = append(found, position)
-				}
+			if filepath.Base(pkg.Fset.Position(file.Pos()).Filename) != "containerexec.go" {
+				found.add(execPositions(pkg, file))
 			}
 		}
 	}
-	sort.Strings(found)
-	return found
+	return found.sorted()
+}
+
+// uniquePositions keeps each position once: a package and its test variant share files.
+type uniquePositions struct {
+	seen  map[string]bool
+	found []string
+}
+
+func newUniquePositions() *uniquePositions { return &uniquePositions{seen: map[string]bool{}} }
+
+func (u *uniquePositions) add(positions []string) {
+	for _, position := range positions {
+		if !u.seen[position] {
+			u.seen[position] = true
+			u.found = append(u.found, position)
+		}
+	}
+}
+
+func (u *uniquePositions) sorted() []string {
+	sort.Strings(u.found)
+	return u.found
 }
 
 func execPositions(pkg *packages.Package, file *ast.File) []string {
