@@ -414,8 +414,8 @@ func (h *AppHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	attaching := existing.Disk == nil && req.Disk != nil
-	if existing.Disk != nil && req.Disk != nil && req.Disk.Size != existing.Disk.Size {
-		httpError(w, "a disk's size changes only by growing it with POST .../disk", http.StatusBadRequest)
+	if refusesDiskResize(existing, req) {
+		httpError(w, errDiskResize, http.StatusBadRequest)
 		return
 	}
 	// An app a git build deployed keeps its internal image; a caller cannot name one.
@@ -428,12 +428,8 @@ func (h *AppHandler) Update(w http.ResponseWriter, r *http.Request) {
 	wasInternal := existing.Internal
 	previousPath := existing.HealthCheckPath
 	applyAppUpdate(existing, req)
-	if refusesInternalHealthPath(existing, req, wasInternal, previousPath) {
-		httpError(w, errInternalHealthPath, http.StatusBadRequest)
-		return
-	}
-	if req.AutoDeploy != nil && *req.AutoDeploy && apphost.IsPinnedByDigest(existing.Image) {
-		httpError(w, "auto-deploy follows a tag, and this image is pinned by digest; name a tag such as ghcr.io/acme/web:main", http.StatusBadRequest)
+	if refusal := editRefusal(existing, req, wasInternal, previousPath); refusal != "" {
+		httpError(w, refusal, http.StatusBadRequest)
 		return
 	}
 	// The tier follows the project, so an app never keeps an envelope the
@@ -471,6 +467,26 @@ func (h *AppHandler) Update(w http.ResponseWriter, r *http.Request) {
 }
 
 // -------------------- helpers --------------------
+
+const (
+	errDiskResize       = "a disk's size changes only by growing it with POST .../disk"
+	errAutoDeployPinned = "auto-deploy follows a tag, and this image is pinned by digest; name a tag such as ghcr.io/acme/web:main"
+)
+
+func refusesDiskResize(app *apphost.App, req appUpdateRequest) bool {
+	return app.Disk != nil && req.Disk != nil && req.Disk.Size != app.Disk.Size
+}
+
+// editRefusal is why an edit, already applied to app, cannot stand; empty when it can.
+func editRefusal(app *apphost.App, req appUpdateRequest, wasInternal bool, previousPath string) string {
+	if refusesInternalHealthPath(app, req, wasInternal, previousPath) {
+		return errInternalHealthPath
+	}
+	if req.AutoDeploy != nil && *req.AutoDeploy && apphost.IsPinnedByDigest(app.Image) {
+		return errAutoDeployPinned
+	}
+	return ""
+}
 
 // errInternalHealthPath: an API caller's internal service declares raw TCP ports, so an HTTP
 // health path would never answer. Only a catalog template that knows its port speaks HTTP sets one.

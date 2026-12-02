@@ -371,22 +371,27 @@ func (t *Template) Facts() Facts {
 			bytes, _ := apphost.AppDisk{Size: app.Disk.Size}.Bytes()
 			facts.DiskBytes += bytes
 		}
-		for _, v := range app.Env {
-			parts, _ := parseValue(v.Value)
-			for _, p := range parts {
-				switch {
-				case p.expr == nil:
-				case p.expr.kind == exprDatabase:
-					facts.NeedsDatabase = true
-				case p.expr.kind == exprSecret:
-					facts.GeneratesSecrets = true
-				case (p.expr.kind == exprAppHost || p.expr.kind == exprAppPort) && p.expr.app != app.Name:
-					facts.NeedsPrivateNetwork = true
-				}
+		facts.addEnvFacts(app)
+	}
+	return facts
+}
+
+// addEnvFacts reads what the app's variable expressions need.
+func (f *Facts) addEnvFacts(app AppSpec) {
+	for _, v := range app.Env {
+		parts, _ := parseValue(v.Value)
+		for _, p := range parts {
+			switch {
+			case p.expr == nil:
+			case p.expr.kind == exprDatabase:
+				f.NeedsDatabase = true
+			case p.expr.kind == exprSecret:
+				f.GeneratesSecrets = true
+			case (p.expr.kind == exprAppHost || p.expr.kind == exprAppPort) && p.expr.app != app.Name:
+				f.NeedsPrivateNetwork = true
 			}
 		}
 	}
-	return facts
 }
 
 // ValidID reports whether id could name a template, so a path segment is checked before any lookup.
