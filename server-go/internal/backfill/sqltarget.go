@@ -51,7 +51,7 @@ func (t SQLTarget) KeyRange(ctx context.Context) (string, string, bool, error) {
 func (t SQLTarget) edgeKey(ctx context.Context, db *sql.DB, direction string) (string, bool, error) {
 	key := t.Plan.quote(t.Plan.Key)
 	var edge sql.NullString
-	err := db.QueryRowContext(ctx, fmt.Sprintf("SELECT %s FROM %s ORDER BY %s %s LIMIT 1", t.asText(key), t.Plan.table(), key, direction)).Scan(&edge)
+	err := db.QueryRowContext(ctx, fmt.Sprintf("SELECT %s FROM %s ORDER BY %s %s LIMIT 1", t.asText(key)+textAlias, t.Plan.table(), key, direction)).Scan(&edge)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -64,6 +64,10 @@ func (t SQLTarget) asText(key string) string {
 	}
 	return key + "::text"
 }
+
+// textAlias names the text output column so ORDER BY the real key cannot be
+// read as ORDER BY the output (Postgres prefers the output name on a clash).
+const textAlias = " AS excalibase_key_text"
 
 // NextBound finds the key a batch ends at.
 func (t SQLTarget) NextBound(ctx context.Context, last string, hasLast bool, end string) (string, bool, error) {
@@ -85,7 +89,7 @@ func (t SQLTarget) NextBound(ctx context.Context, last string, hasLast bool, end
 func (t SQLTarget) boundSQL(hasLast bool) string {
 	key := t.Plan.quote(t.Plan.Key)
 	return fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s LIMIT 1 OFFSET %d",
-		t.asText(key), t.Plan.table(), t.Plan.keyRange(hasLast), key, t.Plan.BatchSize-1)
+		t.asText(key)+textAlias, t.Plan.table(), t.Plan.keyRange(hasLast), key, t.Plan.BatchSize-1)
 }
 
 // Apply runs the statement over (last, bound] in one transaction on its own
@@ -188,11 +192,11 @@ func (t SQLTarget) refine(err error) error {
 		return err
 	}
 	var pgError *pq.Error
-	if errors.As(err, &pgError) {
+	if errors.As(err, &pgError) && statementClass(string(pgError.Code)) {
 		return reportedError{pgError.Message, err}
 	}
 	var myError *mysql.MySQLError
-	if errors.As(err, &myError) {
+	if errors.As(err, &myError) && statementNumbers[myError.Number] {
 		return reportedError{myError.Message, err}
 	}
 	log.Printf("backfill: %v", err)
@@ -208,3 +212,27 @@ type reportedError struct {
 
 func (e reportedError) Error() string { return e.message }
 func (e reportedError) Unwrap() error { return e.cause }
+
+// statementClass says a Postgres error is about the user's own statement
+// (data, constraint, syntax, lock, timeout) and not about the connection or
+// the account, whose text can carry an address or a user name.
+func statementClass(code string) bool {
+	switch code {
+	case "55P03", "57014":
+		return true
+	}
+	if len(code) < 2 {
+		return false
+	}
+	switch code[:2] {
+	case "21", "22", "23", "25", "40", "42", "44":
+		return true
+	}
+	return false
+}
+
+// statementNumbers are the MySQL errors that are about the statement itself.
+var statementNumbers = map[uint16]bool{
+	1048: true, 1054: true, 1062: true, 1064: true, 1146: true, 1205: true, 1213: true, 1264: true,
+	1265: true, 1292: true, 1366: true, 1406: true, 1451: true, 1452: true, 1690: true, 3819: true,
+}

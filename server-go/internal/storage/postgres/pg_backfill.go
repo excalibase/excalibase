@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/lib/pq"
@@ -61,16 +62,20 @@ func (b *BackfillJobs) List(ctx context.Context, projectID string) ([]backfill.J
 		return nil, fmt.Errorf("list backfills: %w", err)
 	}
 	defer rows.Close()
-	return scanBackfills(rows)
+	jobs, _, err := scanBackfills(rows, flagUnreadable)
+	return jobs, err
 }
 
 // Save records progress; it is the job owner's heartbeat.
 func (b *BackfillJobs) Save(ctx context.Context, id string, p backfill.Progress) error {
-	_, err := b.db.ExecContext(ctx, `UPDATE backfill_jobs SET status = $2, first_key = $3, last_key = $4, has_last = $5,
-		end_key = $6, rows_done = $7, batches = $8, message = $9, updated_at = now() WHERE id = $1`,
+	result, err := b.db.ExecContext(ctx, `UPDATE backfill_jobs SET status = $2, first_key = $3, last_key = $4, has_last = $5,
+		end_key = $6, rows_done = $7, batches = $8, message = $9, updated_at = now() WHERE id = $1 AND batches <= $8`,
 		id, p.Status, p.First, p.Last, p.HasLast, p.End, p.Rows, p.Batches, p.Message)
 	if err != nil {
 		return fmt.Errorf("save backfill progress: %w", err)
+	}
+	if n, err := result.RowsAffected(); err != nil || n == 0 {
+		return backfill.ErrSuperseded
 	}
 	return nil
 }
@@ -130,8 +135,14 @@ func (b *BackfillJobs) ClaimStale(ctx context.Context, olderThan time.Duration) 
 	if err != nil {
 		return nil, fmt.Errorf("claim backfills: %w", err)
 	}
-	defer rows.Close()
-	return scanBackfills(rows)
+	jobs, unreadable, scanErr := scanBackfills(rows, dropUnreadable)
+	rows.Close()
+	for _, id := range unreadable {
+		if _, err := b.db.ExecContext(ctx, `UPDATE backfill_jobs SET status = 'failed', message = $2 WHERE id = $1`, id, unreadableMessage); err != nil {
+			log.Printf("backfill %s: could not mark it failed: %v", id, err)
+		}
+	}
+	return jobs, scanErr
 }
 
 func requireOneRow(result sql.Result) error {
@@ -156,16 +167,41 @@ func newBackfillID() string {
 	return "bf-" + hex.EncodeToString(raw)
 }
 
-func scanBackfills(rows *sql.Rows) ([]backfill.Job, error) {
+// errUnreadable says a stored statement is one the parser now refuses.
+const unreadableMessage = "the stored statement is no longer accepted; start it again"
+
+var errUnreadable = errors.New("the stored statement is no longer accepted")
+
+// unreadablePolicy says what a listing does with a job it cannot read back.
+type unreadablePolicy int
+
+const (
+	flagUnreadable unreadablePolicy = iota // keep it, marked failed
+	dropUnreadable                         // leave it out
+)
+
+// scanBackfills reads every row. A job whose statement the parser now refuses
+// does not fail the rest: it is flagged as failed, or dropped, per policy.
+func scanBackfills(rows *sql.Rows, policy unreadablePolicy) ([]backfill.Job, []string, error) {
 	var jobs []backfill.Job
+	var unreadable []string
 	for rows.Next() {
 		job, err := scanBackfill(rows)
-		if err != nil {
-			return nil, err
+		switch {
+		case errors.Is(err, errUnreadable):
+			log.Printf("backfill %s: %v", job.ID, err)
+			unreadable = append(unreadable, job.ID)
+			if policy == flagUnreadable {
+				job.Progress.Status, job.Progress.Message = backfill.StatusFailed, unreadableMessage
+				jobs = append(jobs, job)
+			}
+		case err != nil:
+			return nil, nil, err
+		default:
+			jobs = append(jobs, job)
 		}
-		jobs = append(jobs, job)
 	}
-	return jobs, rows.Err()
+	return jobs, unreadable, rows.Err()
 }
 
 func scanBackfill(row rowScanner) (backfill.Job, error) {
@@ -183,9 +219,9 @@ func scanBackfill(row rowScanner) (backfill.Job, error) {
 		job.Dialect = backfill.MySQL
 	}
 	job.Plan.Dialect = job.Dialect
-	if err := job.Restore(); err != nil {
-		return backfill.Job{}, fmt.Errorf("backfill %s: %w", job.ID, err)
-	}
 	job.Pause = time.Duration(pauseMillis) * time.Millisecond
+	if err := job.Restore(); err != nil {
+		return job, fmt.Errorf("backfill %s: %w: %v", job.ID, errUnreadable, err)
+	}
 	return job, nil
 }

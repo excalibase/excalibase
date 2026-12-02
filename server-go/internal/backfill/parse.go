@@ -32,7 +32,7 @@ func ParseUpdate(sql string, d Dialect) (Statement, error) {
 	if n := len(tokens); n > 0 && tokens[n-1].isPunct(";") {
 		tokens = tokens[:n-1]
 	}
-	if err := checkShape(tokens); err != nil {
+	if err := checkShape(tokens, d); err != nil {
 		return Statement{}, err
 	}
 	statement, rest, err := readTable(tokens, d)
@@ -65,7 +65,7 @@ func endOf(rest []token, whereAt int) int {
 }
 
 // checkShape refuses a stray ';', unbalanced brackets and a non-UPDATE.
-func checkShape(tokens []token) error {
+func checkShape(tokens []token, d Dialect) error {
 	if len(tokens) == 0 || !tokens[0].isWord("update") {
 		return errors.New("only a single UPDATE statement can run as a backfill")
 	}
@@ -74,7 +74,7 @@ func checkShape(tokens []token) error {
 		switch {
 		case tok.isPunct(";"):
 			return errors.New("a backfill is one statement; remove the extra ';'")
-		case tok.isPunct("?") || isNumberedPlaceholder(tok):
+		case tok.isPunct("?") && d == MySQL, isNumberedPlaceholder(tok):
 			return errors.New("placeholders ($1, ?) are not supported in a backfill: each batch binds its own key range")
 		case tok.isPunct("("):
 			depth++

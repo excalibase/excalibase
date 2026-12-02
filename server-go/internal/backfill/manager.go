@@ -14,6 +14,8 @@ var (
 	ErrJobActive    = errors.New("this table already has a backfill running")
 	ErrTooMany      = errors.New("this project already has the most backfills it may run at once")
 	ErrNotResumable = errors.New("only a stopped or failed backfill can be resumed")
+	// ErrSuperseded says another runner has saved further progress for the job.
+	ErrSuperseded = errors.New("another runner has taken this backfill over")
 )
 
 // Job is one backfill as saved: what to run and where it is.

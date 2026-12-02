@@ -39,3 +39,17 @@ func TestWithoutQuotingModes(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestRefineHidesAuthAndConnectionErrorsFromTheDatabase(t *testing.T) {
+	target := SQLTarget{}
+	for _, cause := range []error{
+		&pq.Error{Code: "28P01", Message: `password authentication failed for user "app"`},
+		&pq.Error{Code: "08006", Message: "connection failure to 10.0.3.7"},
+		&mysql.MySQLError{Number: 1045, Message: "Access denied for user 'u'@'10.0.3.7'"},
+		&mysql.MySQLError{Number: 1130, Message: "Host '10.0.3.7' is not allowed to connect"},
+	} {
+		if got := target.refine(cause); got.Error() != unreachable {
+			t.Errorf("%v leaked: %q", cause, got)
+		}
+	}
+}

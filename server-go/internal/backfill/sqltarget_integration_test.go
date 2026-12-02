@@ -70,6 +70,7 @@ func mysqlDB(t *testing.T) *sql.DB {
 	config := mysql.NewConfig()
 	config.Net, config.Addr, config.User, config.Passwd, config.DBName = "tcp", fmt.Sprintf("%s:%s", host, port.Port()), "root", "pw", "app"
 	config.TLSConfig = "skip-verify"
+	config.Params = map[string]string{"cte_max_recursion_depth": "100000", "innodb_lock_wait_timeout": "1"}
 	connector, err := mysql.NewConnector(config)
 	if err != nil {
 		t.Fatal(err)
@@ -216,5 +217,30 @@ func TestBackfillWalksAUUIDKey(t *testing.T) {
 	got, err := Run(context.Background(), target, &memStore{}, Progress{}, Options{})
 	if err != nil || got.Status != StatusDone || got.Rows != 2300 {
 		t.Fatalf("got %+v %v", got, err)
+	}
+}
+
+// A MySQL session that starts in ANSI_QUOTES and NO_BACKSLASH_ESCAPES: the
+// batch pins its own mode so quotes read as the scanner read them, and the
+// connection goes back to the pool in the mode it came with.
+func TestBackfillPinsMySQLModeAndPutsItBack(t *testing.T) {
+	db := mysqlDB(t)
+	const mode = "ANSI_QUOTES,NO_BACKSLASH_ESCAPES"
+	mustExec(t, db, "SET GLOBAL sql_mode = '"+mode+"'")
+	db.SetMaxOpenConns(1)
+	db.SetConnMaxLifetime(0)
+	mustExec(t, db, "SET SESSION sql_mode = '"+mode+"'")
+	hostile := "UPDATE orders SET note = 'a\\'', total = 1 WHERE true -- '"
+	if statement, err := ParseUpdate(hostile, MySQL); err == nil {
+		plan := Plan{Dialect: MySQL, Statement: statement, Key: "id", BatchSize: 1000}
+		target := SQLTarget{Open: func(context.Context) (*sql.DB, error) { return db, nil }, Plan: plan, LockTimeout: time.Second}
+		_, _ = Run(context.Background(), target, &memStore{}, Progress{}, Options{})
+		if changed := countWhere(t, db, "total = 1"); changed != 0 {
+			t.Fatalf("%d rows changed outside the key range", changed)
+		}
+	}
+	var got string
+	if err := db.QueryRow("SELECT @@session.sql_mode").Scan(&got); err != nil || got != mode {
+		t.Fatalf("session mode is %q (%v), want %q", got, err, mode)
 	}
 }

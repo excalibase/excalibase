@@ -103,6 +103,9 @@ func TestParseUpdateRefusesPlaceholders(t *testing.T) {
 	if _, err := ParseUpdate(`UPDATE o SET a = 1 WHERE id = ?`, MySQL); err == nil {
 		t.Error("accepted ? on MySQL")
 	}
+	if _, err := ParseUpdate(`UPDATE o SET a = 1 WHERE data ? 'k'`, Postgres); err != nil {
+		t.Errorf("? is a jsonb operator on Postgres: %v", err)
+	}
 	if _, err := ParseUpdate(`UPDATE o SET a = '$1 ?'`, Postgres); err != nil {
 		t.Errorf("a placeholder inside a string is text: %v", err)
 	}

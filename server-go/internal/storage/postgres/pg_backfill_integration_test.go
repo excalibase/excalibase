@@ -115,3 +115,59 @@ func TestBackfillJobs_ClaimStaleTakesOnlyLiveAbandonedJobs(t *testing.T) {
 		t.Fatal("a claimed job is touched so another process does not take it")
 	}
 }
+
+// Two writers race on one job: the one that is behind cannot overwrite the
+// progress of the one that is ahead, and is told so.
+func TestBackfillJobs_ARunnerBehindCannotOverwriteOneAhead(t *testing.T) {
+	jobs := NewBackfillJobs(testStore(t).db)
+	ctx := context.Background()
+	job, _ := jobs.Create(ctx, newBackfill("p1", "orders"))
+	ahead := backfill.Progress{Status: backfill.StatusRunning, Rows: 3000, Batches: 3, Last: "3000", HasLast: true}
+	behind := backfill.Progress{Status: backfill.StatusRunning, Rows: 1000, Batches: 1, Last: "1000", HasLast: true}
+	errs := make(chan error, 2)
+	go func() { errs <- jobs.Save(ctx, job.ID, ahead) }()
+	go func() { errs <- jobs.Save(ctx, job.ID, behind) }()
+	<-errs
+	<-errs
+	if err := jobs.Save(ctx, job.ID, behind); !errors.Is(err, backfill.ErrSuperseded) {
+		t.Fatalf("a runner behind saved: %v", err)
+	}
+	got, _ := jobs.Get(ctx, "p1", job.ID)
+	if got.Progress.Batches != 3 || got.Progress.Last != "3000" {
+		t.Fatalf("progress went backwards: %+v", got.Progress)
+	}
+}
+
+// A stored statement that the parser now refuses must not take the whole list
+// down; it is shown as failed, and recovery leaves it alone and marks it failed.
+func TestBackfillJobs_AnUnreadableStatementIsFlaggedNotFatal(t *testing.T) {
+	store := testStore(t)
+	jobs := NewBackfillJobs(store.db)
+	ctx := context.Background()
+	good, _ := jobs.Create(ctx, newBackfill("p1", "a"))
+	bad, _ := jobs.Create(ctx, newBackfill("p1", "b"))
+	if _, err := store.db.ExecContext(ctx, `UPDATE backfill_jobs SET statement = 'DELETE FROM b', updated_at = now() - interval '10 minutes' WHERE id = $1`, bad.ID); err != nil {
+		t.Fatal(err)
+	}
+	list, err := jobs.List(ctx, "p1")
+	if err != nil || len(list) != 2 {
+		t.Fatalf("list %+v %v", list, err)
+	}
+	for _, job := range list {
+		if job.ID == bad.ID && job.Progress.Status != backfill.StatusFailed {
+			t.Fatalf("the unreadable job is not flagged: %+v", job.Progress)
+		}
+		if job.ID == good.ID && job.Progress.Status != backfill.StatusRunning {
+			t.Fatalf("the good job changed: %+v", job.Progress)
+		}
+	}
+	claimed, err := jobs.ClaimStale(ctx, time.Minute)
+	if err != nil || len(claimed) != 0 {
+		t.Fatalf("recovery launched or failed on it: %+v %v", claimed, err)
+	}
+	var status string
+	_ = store.db.QueryRowContext(ctx, `SELECT status FROM backfill_jobs WHERE id = $1`, bad.ID).Scan(&status)
+	if status != backfill.StatusFailed {
+		t.Fatalf("stored status %q", status)
+	}
+}
