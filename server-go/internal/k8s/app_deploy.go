@@ -97,11 +97,13 @@ func (c *Client) applyAppRoute(ctx context.Context, namespace string, workload *
 	if workload.Ingress != nil {
 		return c.applyAppHostRoute(ctx, namespace, workload)
 	}
-	if err := c.removeAppIngress(ctx, namespace, workload.Deployment.Name); err != nil {
+	// The route and certificate carry the primary name whichever slot the workload runs in.
+	routeName := AppObjectName(workload.Deployment.Labels["app.kubernetes.io/name"])
+	if err := c.removeAppIngress(ctx, namespace, routeName); err != nil {
 		return err
 	}
 	if workload.dropHostCertificate {
-		return c.dropAppHostCertificate(ctx, namespace, workload.Deployment.Name)
+		return c.dropAppHostCertificate(ctx, namespace, routeName)
 	}
 	return nil
 }
@@ -141,6 +143,8 @@ func (c *Client) applyAppDeployment(ctx context.Context, namespace string, desir
 		updated.Annotations[key] = value
 	}
 	delete(updated.Annotations, appPausedReplicasAnnotation)
+	// A new version in a slot that was on standby is not on standby any more.
+	delete(updated.Annotations, standbyUntilAnnotation)
 	updated.Spec = desired.Spec
 	applied, err := deployments.Update(ctx, updated, metav1.UpdateOptions{})
 	if err != nil {

@@ -87,7 +87,7 @@ func adoptedBlue(t *testing.T, c *Client, app *apphost.App) {
 
 func TestAdoptBlueSlot_LabelsTheRunningPodsAndRecordsBlueAsLive(t *testing.T) {
 	c, clientset := newLifecycleFakeClient()
-	convergeOnUpdate(clientset)
+	convergeSlots(clientset)
 	app := fullApp()
 	deployedApp(t, c, app)
 	dep := readDeployment(t, c, app)
@@ -113,7 +113,7 @@ func TestAdoptBlueSlot_LabelsTheRunningPodsAndRecordsBlueAsLive(t *testing.T) {
 
 func TestApplyAppSlot_RunsGreenBesideBlueAndTouchesNothingShared(t *testing.T) {
 	c, clientset := newLifecycleFakeClient()
-	convergeOnUpdate(clientset)
+	convergeSlots(clientset)
 	app := fullApp()
 	adoptedBlue(t, c, app)
 	before, _ := c.clientset.CoreV1().Services(testNamespace).Get(context.Background(), AppServiceName(app.Name), metav1.GetOptions{})
@@ -152,7 +152,7 @@ func TestApplyAppSlot_RunsGreenBesideBlueAndTouchesNothingShared(t *testing.T) {
 
 func TestFlipAppSlot_MovesTheServiceAndMarksTheOldSlotStandby(t *testing.T) {
 	c, clientset := newLifecycleFakeClient()
-	convergeOnUpdate(clientset)
+	convergeSlots(clientset)
 	app := fullApp()
 	adoptedBlue(t, c, app)
 	workload := mustRender(t, app, newResolver())
@@ -179,7 +179,7 @@ func TestFlipAppSlot_MovesTheServiceAndMarksTheOldSlotStandby(t *testing.T) {
 
 func TestApplyAppWorkload_AnAdoptedAppKeepsItsSlotSelector(t *testing.T) {
 	c, clientset := newLifecycleFakeClient()
-	convergeOnUpdate(clientset)
+	convergeSlots(clientset)
 	app := fullApp()
 	adoptedBlue(t, c, app)
 	if err := c.RestoreAppRoute(context.Background(), testNamespace, app, testRoute); err != nil {
@@ -196,7 +196,7 @@ func TestApplyAppWorkload_AnAdoptedAppKeepsItsSlotSelector(t *testing.T) {
 
 func TestRetireExpiredStandbys_ScalesOnlyTheOnesPastTheirTime(t *testing.T) {
 	c, clientset := newLifecycleFakeClient()
-	convergeOnUpdate(clientset)
+	convergeSlots(clientset)
 	app := fullApp()
 	adoptedBlue(t, c, app)
 	green, _ := mustRender(t, app, newResolver()).IntoSlot(SlotGreen)
@@ -228,7 +228,7 @@ func TestRetireExpiredStandbys_ScalesOnlyTheOnesPastTheirTime(t *testing.T) {
 
 func TestDiscardAppSlot_RemovesTheIdleSlotAndItsSecrets(t *testing.T) {
 	c, clientset := newLifecycleFakeClient()
-	convergeOnUpdate(clientset)
+	convergeSlots(clientset)
 	app := fullApp()
 	adoptedBlue(t, c, app)
 	green, _ := mustRender(t, app, newResolver()).IntoSlot(SlotGreen)
@@ -252,7 +252,7 @@ func TestDiscardAppSlot_RemovesTheIdleSlotAndItsSecrets(t *testing.T) {
 
 func TestRetireExpiredStandbys_NeverStopsTheSlotThatServes(t *testing.T) {
 	c, clientset := newLifecycleFakeClient()
-	convergeOnUpdate(clientset)
+	convergeSlots(clientset)
 	app := fullApp()
 	adoptedBlue(t, c, app)
 	dep := readDeployment(t, c, app)

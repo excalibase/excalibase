@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"time"
 
@@ -160,22 +161,19 @@ func renameSecretRefs(env []corev1.EnvVar, from, to string) {
 // and selects it. An app already adopted is left alone.
 func (c *Client) AdoptBlueSlot(ctx context.Context, namespace string, app *apphost.App, timeout time.Duration) error {
 	name := AppObjectName(app.Name)
-	labelled := false
 	err := c.updateAppDeployment(ctx, namespace, name, func(dep *appsv1.Deployment) error {
 		if dep.Spec.Template.Labels[slotLabel] == string(SlotBlue) {
 			return errAlreadySlotted
 		}
 		dep.Spec.Template.Labels = withSlotLabel(dep.Spec.Template.Labels, SlotBlue)
-		labelled = true
 		return nil
 	})
 	if err != nil && !errors.Is(err, errAlreadySlotted) {
 		return err
 	}
-	if labelled {
-		if err := c.waitForApp(ctx, namespace, name, "", timeout); err != nil {
-			return err
-		}
+	// Always wait: a retry after a timeout finds the pods already labelled and must not skip the wait.
+	if err := c.waitForApp(ctx, namespace, name, "", timeout); err != nil {
+		return err
 	}
 	return c.recordLiveSlot(ctx, namespace, app.Name, SlotBlue, false)
 }
@@ -210,14 +208,83 @@ func (c *Client) ApplyAppSlot(ctx context.Context, namespace string, workload *A
 	if workload == nil || workload.Deployment == nil || workload.Disk != nil {
 		return fmt.Errorf("apply app slot: nothing rendered for a slot")
 	}
+	if err := c.requireDeploymentOwner(ctx, namespace, workload.Deployment); err != nil {
+		return err
+	}
 	return c.applyDeploymentWithSecrets(ctx, namespace, workload)
 }
 
 // FlipAppSlot sends the app's traffic to the slot: the policies and the Service ports of the version
 // now serving, the selector and the live-slot record in one Service update, then the route. The slot
-// that stopped serving is marked to stay warm until standbyUntil.
+// that stopped serving is marked to stay warm until standbyUntil; the slot that serves from now on loses
+// the standby time it may carry from an earlier switch, before the Service moves, so the sweep (which
+// takes no lease) cannot stop it. The slot must be the one the workload runs in and have all its copies ready.
 func (c *Client) FlipAppSlot(ctx context.Context, namespace string, workload *AppWorkload, to AppSlot, standbyUntil time.Time) error {
+	if workload == nil || workload.Deployment == nil || workload.Service == nil {
+		return fmt.Errorf("flip app slot: nothing rendered")
+	}
+	if to != SlotBlue && to != SlotGreen {
+		return fmt.Errorf("flip app slot: %q is not a slot", to)
+	}
 	appName := workload.Deployment.Labels["app.kubernetes.io/name"]
+	if workload.Deployment.Name != AppSlotDeploymentName(appName, to) {
+		return fmt.Errorf("flip app slot: the workload is not the one the %s slot runs", to)
+	}
+	target := AppSlotDeploymentName(appName, to)
+	standbyBefore, err := c.clearStandbyOfReadySlot(ctx, namespace, target)
+	if err != nil {
+		return err
+	}
+	if err := c.moveAppTraffic(ctx, namespace, workload, to); err != nil {
+		c.restoreStandby(ctx, namespace, target, standbyBefore)
+		return err
+	}
+	err = c.updateAppDeployment(ctx, namespace, AppSlotDeploymentName(appName, otherSlot(to)), func(dep *appsv1.Deployment) error {
+		if dep.Annotations == nil {
+			dep.Annotations = map[string]string{}
+		}
+		dep.Annotations[standbyUntilAnnotation] = standbyUntil.UTC().Format(time.RFC3339)
+		return nil
+	})
+	if errors.Is(err, ErrAppNotDeployed) {
+		return nil
+	}
+	return err
+}
+
+// clearStandbyOfReadySlot refuses a slot whose copies are not all ready and removes its standby time,
+// returning what it was.
+func (c *Client) clearStandbyOfReadySlot(ctx context.Context, namespace, name string) (string, error) {
+	before := ""
+	err := c.updateAppDeployment(ctx, namespace, name, func(dep *appsv1.Deployment) error {
+		if dep.Spec.Replicas == nil || *dep.Spec.Replicas == 0 || !converged(dep) {
+			return fmt.Errorf("%w: %s has no ready copies to send traffic to", ErrAppRollout, name)
+		}
+		before = dep.Annotations[standbyUntilAnnotation]
+		delete(dep.Annotations, standbyUntilAnnotation)
+		return nil
+	})
+	return before, err
+}
+
+func (c *Client) restoreStandby(ctx context.Context, namespace, name, standbyUntil string) {
+	if standbyUntil == "" {
+		return
+	}
+	err := c.updateAppDeployment(ctx, namespace, name, func(dep *appsv1.Deployment) error {
+		if dep.Annotations == nil {
+			dep.Annotations = map[string]string{}
+		}
+		dep.Annotations[standbyUntilAnnotation] = standbyUntil
+		return nil
+	})
+	if err != nil {
+		log.Printf("flip %s/%s: put back the standby time: %v", namespace, name, err)
+	}
+}
+
+// moveAppTraffic writes the shared objects of the version that serves from now on.
+func (c *Client) moveAppTraffic(ctx context.Context, namespace string, workload *AppWorkload, to AppSlot) error {
 	if err := c.applyAppPolicy(ctx, namespace, workload.EgressPolicy, "egress"); err != nil {
 		return err
 	}
@@ -232,20 +299,7 @@ func (c *Client) FlipAppSlot(ctx context.Context, namespace string, workload *Ap
 	if err := c.applyAppService(ctx, namespace, service); err != nil {
 		return err
 	}
-	if err := c.applyAppRoute(ctx, namespace, workload); err != nil {
-		return err
-	}
-	err := c.updateAppDeployment(ctx, namespace, AppSlotDeploymentName(appName, otherSlot(to)), func(dep *appsv1.Deployment) error {
-		if dep.Annotations == nil {
-			dep.Annotations = map[string]string{}
-		}
-		dep.Annotations[standbyUntilAnnotation] = standbyUntil.UTC().Format(time.RFC3339)
-		return nil
-	})
-	if errors.Is(err, ErrAppNotDeployed) {
-		return nil
-	}
-	return err
+	return c.applyAppRoute(ctx, namespace, workload)
 }
 
 // RetireExpiredStandbys stops the copies of every standby slot in the namespace whose time has passed
@@ -277,7 +331,7 @@ func (c *Client) RetireExpiredStandbys(ctx context.Context, namespace string, no
 		if dep.Name == live {
 			continue
 		}
-		if err := c.updateAppDeployment(ctx, namespace, dep.Name, stopStandby); err != nil {
+		if err := c.updateAppDeployment(ctx, namespace, dep.Name, stopExpiredStandby(now)); err != nil {
 			return retired, err
 		}
 		retired++
@@ -285,11 +339,26 @@ func (c *Client) RetireExpiredStandbys(ctx context.Context, namespace string, no
 	return retired, nil
 }
 
-func stopStandby(dep *appsv1.Deployment) error {
-	zero := int32(0)
-	dep.Spec.Replicas = &zero
-	delete(dep.Annotations, standbyUntilAnnotation)
-	return nil
+// stopExpiredStandby stops the copies only if, on the copy it is handed, the standby time is still there
+// and has passed: the sweep takes no lease, so a switch-back or a new version may have cleared it since.
+func stopExpiredStandby(now time.Time) func(*appsv1.Deployment) error {
+	return func(dep *appsv1.Deployment) error {
+		raw, standby := dep.Annotations[standbyUntilAnnotation]
+		if !standby {
+			return nil
+		}
+		until, err := time.Parse(time.RFC3339, raw)
+		if err != nil {
+			return fmt.Errorf("deployment %s: unreadable standby time %q", dep.Name, raw)
+		}
+		if now.Before(until) {
+			return nil
+		}
+		zero := int32(0)
+		dep.Spec.Replicas = &zero
+		delete(dep.Annotations, standbyUntilAnnotation)
+		return nil
+	}
 }
 
 // DiscardAppSlot removes a slot that never served, or no longer does, with its Secrets. The slot that
