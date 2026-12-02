@@ -197,3 +197,66 @@ func TestDeploy_RefusesTheDisguisedFieldNotesNodeBeforeAnythingRuns(t *testing.T
 		t.Errorf("audit entries = %d, want 1", len(audit.entries))
 	}
 }
+
+func codeLoadingEnv() []apphost.EnvVar {
+	value := "--import=data:text/javascript,console.log(1)"
+	return []apphost.EnvVar{{Name: "NODE_OPTIONS", Kind: apphost.KindLiteral, Value: &value}}
+}
+
+// The check is not behind the proxy flag, and it covers every way a deploy starts.
+func TestDeploy_RefusesCodeLoadedFromTheEnvironmentOnEveryDeployPathWithNoFlag(t *testing.T) {
+	app := sampleDeployApp()
+	app.Env = codeLoadingEnv()
+	svc, deploys, kube := newDeployTestService(t, app)
+	audit := &proxyAudit{}
+	svc.SetProxyGuard(abuse.NewAppGuard(features.NewStatic(), audit))
+
+	if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1"); !errors.Is(err, abuse.ErrEnvLoadsCode) {
+		t.Errorf("DeployApp: %v", err)
+	}
+	if _, err := svc.DeployAppAs(context.Background(), app.ProjectID, app.ID, ciOrigin()); !errors.Is(err, abuse.ErrEnvLoadsCode) {
+		t.Errorf("DeployAppAs: %v", err)
+	}
+	if _, _, err := svc.QueueDeploy(context.Background(), app.ProjectID, app.ID, "dev-1"); !errors.Is(err, abuse.ErrEnvLoadsCode) {
+		t.Errorf("QueueDeploy: %v", err)
+	}
+	if _, err := svc.DeployCurrent(context.Background(), app.ProjectID, app.ID, ciOrigin()); !errors.Is(err, abuse.ErrEnvLoadsCode) {
+		t.Errorf("DeployCurrent: %v", err)
+	}
+	if countCalls(kube, "ApplyAppWorkload") != 0 || len(deploys.deploys) != 0 {
+		t.Errorf("a refused deploy reached the cluster or the store: %v", kube.Calls)
+	}
+	if len(audit.entries) == 0 || audit.entries[0].Action != abuse.AuditActionEnvCodeRefused {
+		t.Errorf("audit = %+v", audit.entries)
+	}
+}
+
+func TestDeploy_RefusesACodeLoadingNameBehindASecretWithNoFlag(t *testing.T) {
+	app := sampleDeployApp()
+	app.Env = []apphost.EnvVar{{Name: "LD_PRELOAD", Kind: apphost.KindSecret}}
+	svc, deploys, _ := newDeployTestService(t, app)
+	svc.SetProxyGuard(abuse.NewAppGuard(features.NewStatic(), &proxyAudit{}))
+	if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1"); !errors.Is(err, abuse.ErrEnvLoadsCode) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(deploys.deploys) != 0 {
+		t.Error("a refused deploy was recorded")
+	}
+}
+
+func TestDeploy_RefusesALoaderFlagInArgsWithNoFlag(t *testing.T) {
+	for name, mutate := range map[string]func(*apphost.App){
+		"args": func(a *apphost.App) { a.Args = []string{"--import=data:text/javascript,x", "server.js"} },
+	} {
+		app := sampleDeployApp()
+		mutate(app)
+		svc, deploys, _ := newDeployTestService(t, app)
+		svc.SetProxyGuard(abuse.NewAppGuard(features.NewStatic(), &proxyAudit{}))
+		if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1"); !errors.Is(err, abuse.ErrEnvLoadsCode) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		if len(deploys.deploys) != 0 {
+			t.Errorf("%s: a refused deploy was recorded", name)
+		}
+	}
+}

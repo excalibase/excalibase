@@ -415,3 +415,17 @@ func TestReviews_ADismissedBucketDoesNotMuteTheOwnersOtherBucket(t *testing.T) {
 		t.Fatalf("the same signal in the Standard bucket is its own finding: %v", got)
 	}
 }
+
+func TestProjectSubject_ReadsOneProjectWithItsOwnerAndTier(t *testing.T) {
+	store, _ := consoleFixture(t)
+	subject, found, err := store.ProjectSubject(context.Background(), "p-cust")
+	if err != nil || !found {
+		t.Fatalf("found %v err %v", found, err)
+	}
+	if subject.OwnerID != "u-cust" || subject.OrgID != "o-cust" || subject.ProjectID != "p-cust" || subject.Tier != "free" || subject.AppID != "" {
+		t.Fatalf("subject = %+v", subject)
+	}
+	if _, found, err := store.ProjectSubject(context.Background(), "p-nobody"); found || err != nil {
+		t.Fatalf("an unknown project is not found, not an error: %v %v", found, err)
+	}
+}

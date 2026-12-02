@@ -438,7 +438,7 @@ func (h *AppDeployHandler) writeError(w http.ResponseWriter, err error) {
 		writeStartRefusal(w, err)
 	case errors.Is(err, abuse.ErrProxyApp), errors.Is(err, abuse.ErrBlockedRegistry):
 		httpError(w, err.Error(), http.StatusForbidden)
-	case errors.Is(err, apphost.ErrInvalidImage), errors.Is(err, appregistry.ErrInternalImage):
+	case errors.Is(err, apphost.ErrInvalidImage), errors.Is(err, appregistry.ErrInternalImage), errors.Is(err, abuse.ErrEnvLoadsCode):
 		httpError(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, imagedigest.ErrNotPublic):
 		httpError(w, err.Error()+"; push the image to a public registry, or set it as the app's image and deploy with no image, which runs it as the node pulls it, without a pinned digest (with FEATURE_APPIMAGEPIN on that unpinned deploy is refused too: name the image by digest and list its registry in APP_LOCAL_REGISTRIES)", http.StatusUnprocessableEntity)
