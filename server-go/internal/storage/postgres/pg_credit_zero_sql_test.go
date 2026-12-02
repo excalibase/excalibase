@@ -10,9 +10,13 @@ import (
 // The credit queries carry the org join as plain text; it must stay the one planbudget defines.
 func TestCreditQueriesSpellOutThePlanbudgetOrgJoin(t *testing.T) {
 	flat := func(text string) string { return strings.Join(strings.Fields(text), " ") }
-	for name, query := range map[string]string{"inTransition": inTransitionSQL, "runningApps": runningAppsSQL} {
-		if !strings.Contains(flat(query), flat(planbudget.OrgAppsFrom)) || !strings.Contains(flat(query), planbudget.AppOrgID) {
-			t.Errorf("%s no longer spells out planbudget.OrgAppsFrom and AppOrgID", name)
+	for name, want := range map[string]struct {
+		query string
+		times int
+	}{"inTransition": {inTransitionSQL, 2}, "runningApps": {runningAppsSQL, 1}} {
+		query := flat(want.query)
+		if strings.Count(query, flat(planbudget.OrgAppsFrom)) != want.times || strings.Count(query, planbudget.AppOrgID) != want.times {
+			t.Errorf("%s must spell out planbudget.OrgAppsFrom and AppOrgID exactly %d time(s)", name, want.times)
 		}
 	}
 }
