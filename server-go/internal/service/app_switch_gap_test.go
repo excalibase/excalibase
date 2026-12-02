@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -117,6 +118,24 @@ func TestDiskDeploy_FirstDeployLeavesNoMeterOrSampler(t *testing.T) {
 	}
 }
 
+// slowApply is a runtime whose apply takes a while with the old copy already down, as on a single host,
+// and which counts reads of the ready copies.
+type slowApply struct {
+	AppRuntime
+	during func()
+	reads  atomic.Int32
+}
+
+func (r *slowApply) ApplyAppWorkload(ctx context.Context, namespace string, workload *k8s.AppWorkload) error {
+	r.during()
+	return r.AppRuntime.ApplyAppWorkload(ctx, namespace, workload)
+}
+
+func (r *slowApply) AppReadyReplicas(ctx context.Context, namespace, name string) (int32, error) {
+	r.reads.Add(1)
+	return r.AppRuntime.AppReadyReplicas(ctx, namespace, name)
+}
+
 // A single host stops the old copy inside the apply, and the route (so readiness) only moves as the
 // rollout wait ends: the gap must include the first and close on the last sample.
 func TestDiskDeploy_GapCoversTheApplyAndClosesOnTheLastSample(t *testing.T) {
@@ -125,11 +144,10 @@ func TestDiskDeploy_GapCoversTheApplyAndClosesOnTheLastSample(t *testing.T) {
 	svc.gapPoll = 5 * time.Millisecond
 	key := testDeployNamespace + "/" + k8s.AppObjectName(app.Name)
 	kube.AppAvailable[key] = 1
-	kube.ApplyAppWorkloadFunc = func(context.Context, string, *k8s.AppWorkload) error {
+	svc.runtime = &slowApply{AppRuntime: kube, during: func() {
 		kube.SetAppAvailable(key, 0)
 		time.Sleep(150 * time.Millisecond)
-		return nil
-	}
+	}}
 	kube.AppRolloutFunc = func(context.Context, string, string, string, time.Duration) error {
 		kube.SetAppAvailable(key, 1)
 		return nil
@@ -153,14 +171,84 @@ func TestDiskDeploy_ARolloutThatEndsLeavesNoSamplerRunning(t *testing.T) {
 	svc, deploys, kube := newDiskDeployService(t, app, 20)
 	svc.gapPoll = time.Millisecond
 	kube.AppAvailable[testDeployNamespace+"/"+k8s.AppObjectName(app.Name)] = 1
+	counter := &slowApply{AppRuntime: kube, during: func() {}}
+	svc.runtime = counter
 	returned, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	waitForDeployStatus(t, deploys, returned.ID, apphost.DeployStatusSucceeded)
-	before := kube.ReadyReplicaReads()
+	before := counter.reads.Load()
 	time.Sleep(30 * time.Millisecond)
-	if after := kube.ReadyReplicaReads(); after != before {
+	if after := counter.reads.Load(); after != before {
 		t.Errorf("the sampler kept reading after the rollout ended: %d reads", after-before)
+	}
+}
+
+func TestDiskDeploy_AnUnreadableAppBeforeTheSwitchGetsNoMeter(t *testing.T) {
+	app := sampleDiskApp()
+	svc, deploys, kube := newDiskDeployService(t, app, 20)
+	kube.AppAvailableErr = errors.New("api server down")
+	returned, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForDeployStatus(t, deploys, returned.ID, apphost.DeployStatusSucceeded)
+	svc.gapMu.Lock()
+	defer svc.gapMu.Unlock()
+	if len(svc.gapMeters) != 0 {
+		t.Errorf("no reading, no meter: %d left", len(svc.gapMeters))
+	}
+}
+
+// A meter whose deploy never reached its watch, and one left by an earlier try of the same deploy, are ended
+// when the next disk deploy begins; neither keeps a sampler.
+func TestBeginGapMeter_EndsStaleAndRepeatedMeters(t *testing.T) {
+	app := sampleDiskApp()
+	svc, _, kube := newDiskDeployService(t, app, 20)
+	kube.AppAvailable[testDeployNamespace+"/"+k8s.AppObjectName(app.Name)] = 1
+	finished := func(began time.Time) *gapMeter {
+		meter := newGapMeter(began)
+		close(meter.done)
+		return meter
+	}
+	stale, previous := finished(time.Now().Add(-2*gapMeterLifetime)), finished(time.Now())
+	svc.gapMeters = map[string]*gapMeter{"old-deploy": stale, "same-deploy": previous}
+	svc.beginGapMeter(context.Background(), "same-deploy", testDeployNamespace, k8s.AppObjectName(app.Name), app)
+	defer svc.dropGapMeter("same-deploy")
+	svc.gapMu.Lock()
+	defer svc.gapMu.Unlock()
+	if _, kept := svc.gapMeters["old-deploy"]; kept {
+		t.Error("a meter older than its lifetime is dropped")
+	}
+	if svc.gapMeters["same-deploy"] == previous {
+		t.Error("a retried deploy starts its meter over")
+	}
+	select {
+	case <-stale.stop:
+	default:
+		t.Error("the stale meter's sampler was not told to stop")
+	}
+	select {
+	case <-previous.stop:
+	default:
+		t.Error("the replaced meter's sampler was not told to stop")
+	}
+}
+
+func TestRecordSwitch_KeepsWhatTheReportAlreadySays(t *testing.T) {
+	app := sampleDiskApp()
+	svc, deploys, _ := newDiskDeployService(t, app, 20)
+	returned, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForDeployStatus(t, deploys, returned.ID, apphost.DeployStatusSucceeded)
+	deploy := deploys.getByID(returned.ID)
+	deploy.Spec.Report = &apphost.DeployReport{Stage: apphost.StageRollout}
+	svc.recordSwitch(deploy, 1500*time.Millisecond)
+	stored := deploys.getByID(returned.ID).Spec.Report
+	if stored == nil || stored.Stage != apphost.StageRollout || stored.Switch == nil || stored.Switch.GapMillis != 1500 {
+		t.Errorf("report %+v: the switch is added to what was there", stored)
 	}
 }

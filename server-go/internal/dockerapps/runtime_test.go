@@ -382,3 +382,22 @@ func TestAppReadyReplicasIgnoresARoutedCopyThatIsStopped(t *testing.T) {
 		t.Errorf("ready %d: a stopped container still named by the route serves nobody", got)
 	}
 }
+
+func TestAppReadyReplicas_AnUnknownNamespaceIsAnError(t *testing.T) {
+	h := newHarness(t, nil)
+	if _, err := h.rt.AppReadyReplicas(context.Background(), "no-such-db", "app-web"); err == nil {
+		t.Error("a namespace with no project is not zero copies")
+	}
+}
+
+func TestAppReadyReplicas_AnotherAppsRouteIsNotCounted(t *testing.T) {
+	h := newHarness(t, nil)
+	first := freeApp()
+	other := *freeApp()
+	other.ID, other.Name = "app-02", "other"
+	h.rollout(first, "dep-1")
+	h.rollout(&other, "dep-2")
+	if got, err := h.rt.AppReadyReplicas(context.Background(), testDB, k8s.AppObjectName(first.Name)); err != nil || got != 1 {
+		t.Errorf("ready %d, %v: one copy of this app, the other app's is not its", got, err)
+	}
+}
