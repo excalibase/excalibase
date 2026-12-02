@@ -160,10 +160,153 @@ func TestSafeToRunAgain(t *testing.T) {
 		"CALL migrate_everything()":                              false,
 		"DO $$ BEGIN PERFORM 1; END $$":                          false,
 		"SAVEPOINT s; ALTER TABLE t ADD c int":                   false,
+		"BEGIN; ALTER TABLE t ADD c int":                         false,
+		"start transaction; alter table t add c int":             false,
+		"SELECT starts FROM t":                                   true,
 	}
 	for script, want := range cases {
 		if got := safeToRunAgain(script); got != want {
 			t.Errorf("%q: got %v, want %v", script, got, want)
+		}
+	}
+}
+
+func TestLockPolicyRunExecGivesUpWithABusyErrorThatCarriesTheGuide(t *testing.T) {
+	attempts := 0
+	err := LockPolicy{Timeout: time.Second, Retries: 2}.runExec(context.Background(), true, "guide", isPostgresLockTimeout, func() error {
+		attempts++
+		return postgresLockTimeout
+	})
+	var busy *LockBusyError
+	if !errors.As(err, &busy) {
+		t.Fatalf("got %v, want a LockBusyError", err)
+	}
+	if attempts != 3 || !strings.Contains(busy.Message, "busy") || busy.Guide != "guide" {
+		t.Errorf("attempts=%d busy=%+v", attempts, busy)
+	}
+	if !strings.Contains(err.Error(), "busy") || !strings.Contains(err.Error(), "Guide: guide") {
+		t.Errorf("the error text names the guide: %q", err.Error())
+	}
+	var refusal *pq.Error
+	if !errors.As(err, &refusal) {
+		t.Error("the database's own error stays reachable")
+	}
+}
+
+func TestLockPolicyRunExecWithoutRetryKeepsTheOwnMessageAndAddsTheGuide(t *testing.T) {
+	attempts := 0
+	err := LockPolicy{Timeout: time.Second, Retries: 2}.runExec(context.Background(), false, "guide", isPostgresLockTimeout, func() error {
+		attempts++
+		return postgresLockTimeout
+	})
+	var busy *LockBusyError
+	if !errors.As(err, &busy) || attempts != 1 {
+		t.Fatalf("attempts=%d err=%v", attempts, err)
+	}
+	if strings.Contains(busy.Message, "busy") || !strings.Contains(busy.Message, "lock timeout") || busy.Guide != "guide" {
+		t.Errorf("got %+v", busy)
+	}
+}
+
+func TestLockPolicyRunExecLeavesOtherFailuresAndSuccessAlone(t *testing.T) {
+	syntax := &pq.Error{Code: "42601", Message: "syntax error"}
+	attempts := 0
+	err := LockPolicy{Timeout: time.Second, Retries: 2}.runExec(context.Background(), true, "guide", isPostgresLockTimeout, func() error {
+		attempts++
+		return syntax
+	})
+	if attempts != 1 || !errors.Is(err, syntax) {
+		t.Errorf("attempts=%d err=%v", attempts, err)
+	}
+	var busy *LockBusyError
+	if errors.As(err, &busy) {
+		t.Error("only a lock timeout is a busy error")
+	}
+	if err := (LockPolicy{Retries: 2}).runExec(context.Background(), true, "guide", isPostgresLockTimeout, func() error { return nil }); err != nil {
+		t.Errorf("success: got %v", err)
+	}
+}
+
+func TestRetryableScriptPostgres(t *testing.T) {
+	cases := map[string]bool{
+		"ALTER TABLE t ADD COLUMN c int":                           true,
+		"CREATE INDEX CONCURRENTLY i ON t (c)":                     false,
+		"SET lock_timeout = '1s'; ALTER TABLE t ADD c int":         false,
+		"CREATE TABLE a (id int); COMMIT; ALTER TABLE t ADD c int": false,
+		"CALL migrate()": false,
+	}
+	for script, want := range cases {
+		if got := retryablePostgresScript(script); got != want {
+			t.Errorf("%q: got %v, want %v", script, got, want)
+		}
+	}
+}
+
+func TestMySQLLockWaitsSetsBothWaits(t *testing.T) {
+	statement := mysqlLockWaits(LockPolicy{Timeout: 1500 * time.Millisecond})
+	for _, want := range []string{"lock_wait_timeout = 2", "innodb_lock_wait_timeout = 2"} {
+		if !strings.Contains(statement, want) {
+			t.Errorf("%q does not set %q", statement, want)
+		}
+	}
+}
+
+func TestPostgresLockSetting(t *testing.T) {
+	policy := LockPolicy{Timeout: 300 * time.Millisecond}
+	cases := []struct {
+		script string
+		want   string
+		set    bool
+	}{
+		{"ALTER TABLE t ADD COLUMN c int", "SET lock_timeout = 300", true},
+		// A concurrent build waits for older transactions under lock_timeout;
+		// cut short, it leaves an invalid index behind.
+		{"CREATE INDEX CONCURRENTLY i ON t (c)", "SET lock_timeout = 0", true},
+		{"SET lock_timeout = '1s'; ALTER TABLE t ADD c int", "", false},
+		// The word in a comment, a string or a longer script keeps the limit.
+		{"ALTER TABLE t ADD COLUMN c int; -- add the index concurrently later", "SET lock_timeout = 300", true},
+		{"/* concurrently */ ALTER TABLE t ADD COLUMN c int", "SET lock_timeout = 300", true},
+		{"COMMENT ON TABLE t IS 'build concurrently'", "SET lock_timeout = 300", true},
+		{"CREATE INDEX CONCURRENTLY i ON t (c); ALTER TABLE t ADD COLUMN d int", "SET lock_timeout = 300", true},
+		{"-- build it\nCREATE UNIQUE INDEX CONCURRENTLY i ON t (c);", "SET lock_timeout = 0", true},
+		{"REINDEX INDEX CONCURRENTLY i", "SET lock_timeout = 0", true},
+		{`CREATE INDEX i ON t ("concurrently")`, "SET lock_timeout = 300", true},
+		{`CREATE INDEX "concurrently" ON t (c)`, "SET lock_timeout = 300", true},
+		{"CREATE INDEX i ON t (c) WHERE d = $$concurrently$$", "SET lock_timeout = 300", true},
+		{`CREATE INDEX i ON t (c) WHERE d = E''' OR e = 'concurrently'`, "SET lock_timeout = 300", true},
+		{"DROP INDEX CONCURRENTLY IF EXISTS i", "SET lock_timeout = 0", true},
+		{"REINDEX (VERBOSE) INDEX CONCURRENTLY i", "SET lock_timeout = 0", true},
+		{"REINDEX (CONCURRENTLY) TABLE t", "SET lock_timeout = 0", true},
+		{"REINDEX (CONCURRENTLY true, VERBOSE) INDEX i", "SET lock_timeout = 0", true},
+		{"ALTER TABLE p DETACH PARTITION c CONCURRENTLY", "SET lock_timeout = 0", true},
+		{"ALTER TABLE p DETACH PARTITION c", "SET lock_timeout = 300", true},
+		{"ALTER TABLE IF EXISTS p DETACH PARTITION c CONCURRENTLY", "SET lock_timeout = 0", true},
+		{"REINDEX (CONCURRENTLY false) INDEX i", "SET lock_timeout = 300", true},
+		{"REINDEX (VERBOSE, CONCURRENTLY off) TABLE t", "SET lock_timeout = 300", true},
+		{"REINDEX (CONCURRENTLY 0) INDEX i", "SET lock_timeout = 300", true},
+		{"REINDEX (CONCURRENTLY 'false') INDEX i", "SET lock_timeout = 300", true},
+		{"REINDEX (CONCURRENTLY true, CONCURRENTLY false) INDEX i", "SET lock_timeout = 300", true},
+		{"REINDEX (CONCURRENTLY, CONCURRENTLY off) INDEX i", "SET lock_timeout = 300", true},
+		{"REINDEX (CONCURRENTLY) INDEX i; ALTER TABLE t ADD c int", "SET lock_timeout = 300", true},
+		{"REINDEX (CONCURRENTLY on) INDEX i", "SET lock_timeout = 0", true},
+		{"REINDEX (CONCURRENTLY, CONCURRENTLY/**/false) INDEX i", "SET lock_timeout = 300", true},
+		{`REINDEX (CONCURRENTLY, "concurrently" false) INDEX i`, "SET lock_timeout = 300", true},
+		{"REINDEX (VERBOSE, CONCURRENTLY) INDEX i", "SET lock_timeout = 0", true},
+	}
+	for _, tc := range cases {
+		got, set := policy.postgresLockSetting(tc.script)
+		if got != tc.want || set != tc.set {
+			t.Errorf("%q: got (%q, %v), want (%q, %v)", tc.script, got, set, tc.want, tc.set)
+		}
+	}
+}
+
+// A lock timeout of 0 is no limit in Postgres, so the policy never sends one.
+func TestPostgresLockMillisIsNeverZero(t *testing.T) {
+	cases := map[time.Duration]int64{0: 1, 500 * time.Microsecond: 1, 300 * time.Millisecond: 300}
+	for timeout, want := range cases {
+		if got := (LockPolicy{Timeout: timeout}).postgresLockMillis(); got != want {
+			t.Errorf("%s: got %d, want %d", timeout, got, want)
 		}
 	}
 }

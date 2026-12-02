@@ -350,6 +350,8 @@ func runServer(cfg config.AppConfig) {
 
 	fnSchedHandles := startFunctionScheduler(cfg, sqlStore, fnHandler, projectDB)
 	defer fnSchedHandles.Stop()
+	fnHandler.SetDueNotifier(dueNotifierOf(sqlStore))
+	defer startDueWork(cfg, sqlStore, store, fnHandler, projectDB, deps.backupHandler)()
 
 	// Runtimes made before the sandbox class was required move into it now,
 	// in the background: a cluster that cannot offer it fails functions, never boot.
@@ -454,6 +456,7 @@ func runServer(cfg config.AppConfig) {
 	defer stopSiteBuilds()
 
 	wiringDeps := featureWiringDeps(fnHandler, projectDB, pauseSvc)
+	wiringDeps.DueWorkStore = dueWorkStoreOf(sqlStore) != nil
 	wiringDeps.SitesAvailable, wiringDeps.SiteBuildRunner = cfg.SitesAvailable(), deps.siteBuilds.wired
 	checkFeatureWiring(cfg, wiringDeps)
 
@@ -991,10 +994,16 @@ func startBackupScheduler(cfg config.AppConfig, sqlStore storage.PlatformStore, 
 	}
 	lock := leaderLock(sqlStore, backupSchedulerLockID)
 	scheduler := service.NewBackupScheduler(service.BackupSchedulerConfig{
-		Schedules: sqlStore.BackupSchedules(),
-		Backups:   backupHandler.Service(),
-		Lock:      lock,
+		Schedules:   sqlStore.BackupSchedules(),
+		Backups:     backupHandler.Service(),
+		Lock:        lock,
+		Due:         dueWorkStoreOf(sqlStore),
+		DueRequired: !legacyBackupCronRuns(cfg),
 	})
+	if !legacyBackupCronRuns(cfg) {
+		// The dispatcher fires backups; the scheduler only records schedules.
+		return scheduler, scheduler.Stop
+	}
 	if err := scheduler.Start(context.Background()); err != nil {
 		log.Printf("WARN: backup scheduler start: %v", err)
 		return nil, func() {
@@ -1141,7 +1150,7 @@ func startFunctionScheduler(
 	projectDB *projectdb.Opener,
 ) *bootstrap.SchedulerHandles {
 	boot := bootstrap.SchedulerBootConfig{
-		Enabled:          cfg.SchedulerEnabled,
+		Enabled:          legacyFunctionSweepRuns(cfg),
 		PollInterval:     cfg.SchedulerPollInterval,
 		CronPollInterval: cfg.SchedulerCronInterval,
 		CronLeader:       service.NewLeadership(leaderLock(sqlStore, functionCronLockID)),
@@ -1849,10 +1858,16 @@ func newSchemaHandler(cfg config.AppConfig, vc vaultclient.VaultClient, instance
 	})
 	h := handler.NewSchemaHandler(pools, cfg.ProjectDBStatementTimeout)
 	h.SetInstanceStore(instances)
+	h.SetLockPolicy(sqlLockPolicy(cfg))
+	return h
+}
+
+// sqlLockPolicy is how long SQL run from Studio, the REST API or MCP waits
+// for a lock, and how often it is retried.
+func sqlLockPolicy(cfg config.AppConfig) schema.LockPolicy {
 	policy := schema.DefaultLockPolicy()
 	policy.Timeout, policy.Retries = cfg.SQLLockTimeout, cfg.SQLLockRetries
-	h.SetLockPolicy(policy)
-	return h
+	return policy
 }
 
 func newAppHandler(cfg config.AppConfig, store storage.InstanceStore, sqlStore storage.PlatformStore,
@@ -1957,7 +1972,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	auditSvc := service.NewAuditService(store, k8sClient, provSvc)
 	// Snapshot exports stay Kubernetes-only: no engine for the connector.
 	snapshotSvc := buildSnapshotService(cfg, lifecycleLockOf(sqlStore), store, k8sClient, buildDocumentConnector(k8sClient, nil, vc, store))
-	migrationSvc := service.NewMigrationService(store, vc, a.migrationHistory)
+	migrationSvc := service.NewMigrationService(store, vc, a.migrationHistory).WithLockPolicy(sqlLockPolicy(cfg))
 	alertSvc := service.NewAlertingService(cfg.StoragePath)
 	provSvc.SetSchemaAlerts(alertSvc)
 	requestMetricsSvc := newRequestMetricsService(cfg, sqlStore, store)

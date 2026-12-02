@@ -11,9 +11,11 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/scheduler"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // beginCronSync opens a transaction on the project DB as the scheduler's
@@ -68,9 +70,24 @@ func (h *FunctionHandler) beginCronSync(
 		if err := tx.Commit(); err != nil {
 			return fmt.Errorf("commit cron tx: %w", err)
 		}
+		h.wakeCron(ctx, projectID, len(rows))
 		return nil
 	}
 	return tx, commit, nil
+}
+
+// wakeCron marks the project's cron row due now after a deploy that declares
+// jobs, so the first run is not left to the safety interval. The deploy has
+// committed, so a failed wake is logged, not returned.
+func (h *FunctionHandler) wakeCron(ctx context.Context, projectID string, jobs int) {
+	if h.dueNotify == nil || jobs == 0 {
+		return
+	}
+	ctx, cancel := wakeContext(ctx)
+	defer cancel()
+	if err := h.dueNotify(ctx, storage.DueFunctionCron, projectID, time.Now()); err != nil {
+		log.Printf("scheduler: wake the cron row of %s: %v", projectID, err)
+	}
 }
 
 // rollbackCronSync is the cleanup path called when the runtime deploy
