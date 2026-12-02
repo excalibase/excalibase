@@ -4,10 +4,8 @@
 // failed, looked like a success. What makes the exit code final is
 // tcexec.Multiplexed, which waits for the command's output stream to end; Run
 // applies it and reads the output, so a test can also assert on what was said.
-// Some tests call Exec directly with tcexec.Multiplexed and read the output
-// themselves (role_sql, reader_role, role_reconcile, gvisor); they are safe.
-// A bare Exec that is neither is not; TestNoContainerExecTrustsAnExitCodeWithoutDrainingOutput
-// fails on one.
+// No test calls a container Exec directly: TestNoContainerExecOutsideRun fails on
+// any use of one outside this file, whatever it is named.
 package containerexec
 
 import (

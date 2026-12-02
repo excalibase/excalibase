@@ -2,88 +2,90 @@ package containerexec
 
 import (
 	"go/ast"
-	"go/parser"
-	"go/token"
-	"io/fs"
+	"go/types"
 	"path/filepath"
-	"strings"
+	"sort"
 	"testing"
+
+	"golang.org/x/tools/go/packages"
 )
 
-// A container Exec that is neither Multiplexed nor run through Run can report
-// exit 0 before the command has finished (EXC-495), so a failure passes.
-func TestNoContainerExecTrustsAnExitCodeWithoutDrainingOutput(t *testing.T) {
-	root := filepath.Join("..", "..")
-	var undrained []string
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || filepath.Base(filepath.Dir(path)) == "containerexec" {
-			return walkErr
-		}
-		found, err := undrainedExecs(path)
-		undrained = append(undrained, found...)
-		return err
-	})
+// A container Exec that is not run through Run can report exit 0 before the
+// command has finished (EXC-495), so a failure passes. The guard asks the type
+// checker, not the spelling: any use of a method shaped like a container's Exec
+// outside containerexec.go fails, whatever its receiver, context variable or
+// options are called, and whether it is called or only taken as a value.
+func TestNoContainerExecOutsideRun(t *testing.T) {
+	uses := containerExecUses(t, filepath.Join("..", ".."), "./...")
+	for _, position := range uses {
+		t.Errorf("%s: container Exec used directly; use containerexec.Run or Must", position)
+	}
+}
+
+// Each shape below drains nothing the guard can see; a guard that missed one
+// would let an undrained Exec back in.
+func TestGuardFlagsEveryExecShape(t *testing.T) {
+	uses := containerExecUses(t, ".", "./testdata/shapes")
+	if len(uses) != 4 {
+		t.Fatalf("want the 4 uses in testdata/shapes flagged (renamed ctx, forwarded options, method value, drained), got %v", uses)
+	}
+}
+
+func containerExecUses(t *testing.T, dir, pattern string) []string {
+	t.Helper()
+	cfg := &packages.Config{
+		Mode:       packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedImports | packages.NeedDeps,
+		Dir:        dir,
+		Tests:      true,
+		BuildFlags: []string{"-tags=integration,live"},
+	}
+	loaded, err := packages.Load(cfg, pattern)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, position := range undrained {
-		t.Errorf("%s: container Exec without tcexec.Multiplexed(); use containerexec.Run or Must", position)
-	}
-}
-
-func undrainedExecs(path string) ([]string, error) {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, path, nil, 0)
-	if err != nil {
-		return nil, err
-	}
 	var found []string
-	ast.Inspect(file, func(node ast.Node) bool {
-		call, ok := node.(*ast.CallExpr)
-		if ok && isContainerExec(call) && !drainsOutput(call) {
-			found = append(found, fset.Position(call.Pos()).String())
+	seen := map[string]bool{}
+	for _, pkg := range loaded {
+		for _, loadErr := range pkg.Errors {
+			t.Fatalf("%s: %v", pkg.PkgPath, loadErr)
 		}
-		return true
-	})
-	return found, nil
+		for _, file := range pkg.Syntax {
+			name := pkg.Fset.Position(file.Pos()).Filename
+			if filepath.Base(name) == "containerexec.go" {
+				continue
+			}
+			ast.Inspect(file, func(node ast.Node) bool {
+				selector, ok := node.(*ast.SelectorExpr)
+				if !ok || selector.Sel.Name != "Exec" || !isContainerExec(pkg.TypesInfo.Uses[selector.Sel]) {
+					return true
+				}
+				position := pkg.Fset.Position(selector.Pos()).String()
+				if !seen[position] {
+					seen[position] = true
+					found = append(found, position)
+				}
+				return true
+			})
+		}
+	}
+	sort.Strings(found)
+	return found
 }
 
-// isContainerExec matches X.Exec(ctx, ...): database/sql's Exec takes a query
-// first, and its context form is ExecContext.
-func isContainerExec(call *ast.CallExpr) bool {
-	selector, ok := call.Fun.(*ast.SelectorExpr)
-	if !ok || selector.Sel.Name != "Exec" || len(call.Args) < 2 {
-		return false
-	}
-	switch first := call.Args[0].(type) {
-	case *ast.Ident:
-		return first.Name == "ctx"
-	case *ast.CallExpr:
-		return isContextConstructor(first)
-	}
-	return false
-}
-
-func isContextConstructor(call *ast.CallExpr) bool {
-	selector, ok := call.Fun.(*ast.SelectorExpr)
+// isContainerExec matches Exec(context.Context, []string, ...ProcessOption) (int, io.Reader, error).
+func isContainerExec(object types.Object) bool {
+	method, ok := object.(*types.Func)
 	if !ok {
 		return false
 	}
-	return selector.Sel.Name == "Context" || selector.Sel.Name == "Background" || selector.Sel.Name == "TODO"
-}
-
-// drainsOutput accepts a call that names Multiplexed, or that forwards an
-// options slice built by a caller that does (options...).
-func drainsOutput(call *ast.CallExpr) bool {
-	if call.Ellipsis.IsValid() {
-		return true
+	signature := method.Type().(*types.Signature)
+	params, results := signature.Params(), signature.Results()
+	if params.Len() != 3 || results.Len() != 3 || !signature.Variadic() {
+		return false
 	}
-	for _, arg := range call.Args[2:] {
-		if inner, ok := arg.(*ast.CallExpr); ok {
-			if selector, ok := inner.Fun.(*ast.SelectorExpr); ok && selector.Sel.Name == "Multiplexed" {
-				return true
-			}
-		}
-	}
-	return false
+	return types.TypeString(params.At(0).Type(), nil) == "context.Context" &&
+		types.TypeString(params.At(1).Type(), nil) == "[]string" &&
+		types.TypeString(results.At(0).Type(), nil) == "int" &&
+		types.TypeString(results.At(1).Type(), nil) == "io.Reader" &&
+		types.TypeString(results.At(2).Type(), nil) == "error"
 }
