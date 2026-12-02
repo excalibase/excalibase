@@ -80,8 +80,8 @@ func orgConcretePath(pattern string) string {
 }
 
 func TestEveryOrgWriteIsGatedOrDecided(t *testing.T) {
-	suspended, token := suspendedMatrix(t, true)
-	unsuspended, _ := suspendedMatrix(t, false)
+	suspended, who := suspendedMatrixWho(t, true)
+	unsuspended, _ := suspendedMatrixWho(t, false)
 	orgWrites := 0
 	walk := func(method, pattern string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		if !writeMethod(method) || exemptByPrefix(pattern) {
@@ -91,7 +91,7 @@ func TestEveryOrgWriteIsGatedOrDecided(t *testing.T) {
 		switch {
 		case strings.HasPrefix(pattern, orgScopedPrefix):
 			orgWrites++
-			checkOrgWrite(t, suspended, unsuspended, token, method, pattern)
+			checkOrgWrite(t, suspended, unsuspended, who, method, pattern)
 		case strings.Contains(pattern, "{projectId}") && !isPublicProjectRoute(pattern):
 		case notOrgScoped[key] != "":
 		default:
@@ -107,8 +107,12 @@ func TestEveryOrgWriteIsGatedOrDecided(t *testing.T) {
 	}
 }
 
-func checkOrgWrite(t *testing.T, suspended, unsuspended http.Handler, token, method, pattern string) {
+func checkOrgWrite(t *testing.T, suspended, unsuspended http.Handler, who callers, method, pattern string) {
 	t.Helper()
+	token := who[callerDeveloper]
+	if method == http.MethodDelete && strings.Contains(pattern, "/members/") {
+		token = who[callerOrgAdmin]
+	}
 	path := orgConcretePath(pattern)
 	code, body := suspendedRequest(suspended, method, path, token)
 	refused := code == http.StatusForbidden && strings.Contains(body, orgguard.Message)

@@ -545,6 +545,9 @@ func (h *OrgHandler) RemoveOrgMember(w http.ResponseWriter, r *http.Request) {
 		h.denyOrgAction(w, r, orgID, user.ID, errInsufficientPerms)
 		return
 	}
+	if !h.orgAllowsChange(w, r, orgID) {
+		return
+	}
 
 	userID := chi.URLParam(r, "userId")
 	if err := h.orgStore.RemoveOrgMember(r.Context(), orgID, userID); err != nil {
