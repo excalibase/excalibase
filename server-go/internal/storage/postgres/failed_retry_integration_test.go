@@ -148,3 +148,34 @@ func TestReopenFailedForDatabaseClearsTheReservation(t *testing.T) {
 		t.Fatalf("reserved copies %d, %v; want 0", copies, err)
 	}
 }
+
+func TestReturnReopenedRefusesAProjectWithNoFailureOnRecord(t *testing.T) {
+	store := testStore(t)
+	bare := failedRow("p-bare")
+	bare.Status, bare.CurrentStage, bare.NoDatabase, bare.FailureReason = "ACTIVE", domain.StageCompleted, true, ""
+	if err := store.Create(bare); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReturnReopenedToFailed("p-bare"); !errors.Is(err, storage.ErrProjectStatusChanged) {
+		t.Fatalf("a project with no failure on record: %v, want ErrProjectStatusChanged", err)
+	}
+}
+
+func TestDeletingAProjectDropsItsRetryAttempts(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	if err := store.Create(failedRow("p-gone")); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now()
+	if err := store.RecordRetryAttempt(ctx, "p-gone", at); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete("p-gone"); err != nil {
+		t.Fatal(err)
+	}
+	left, err := store.RetryAttemptsSince(ctx, "p-gone", at.Add(-time.Hour))
+	if err != nil || len(left) != 0 {
+		t.Fatalf("attempts after delete: %v, err %v, want none", left, err)
+	}
+}

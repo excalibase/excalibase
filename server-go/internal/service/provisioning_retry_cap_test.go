@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -358,5 +359,20 @@ func (f *retryFixture) useUpTheAttempts(t *testing.T) {
 			t.Fatalf("during the cooldown: got %v, want it to name when to try again", err)
 		}
 		f.now = f.now.Add(RetryCooldown + time.Second)
+	}
+}
+
+// A retry that was audited as requested but never started is audited as ended
+// too, so the trail never holds a request with no outcome.
+func TestARetryThatDoesNotStartIsAuditedAsRefused(t *testing.T) {
+	f := newRetryFixture(t)
+	f.svc.store = rowMovesFirst{FileSystemStore: f.store, move: func() {
+		f.change(t, func(row *domain.DatabaseInstance) { row.Status, row.CurrentStage = rowActive, domain.StageCompleted })
+	}}
+	if _, err := f.retry(); !errors.Is(err, storage.ErrProjectStatusChanged) {
+		t.Fatalf("got %v, want ErrProjectStatusChanged", err)
+	}
+	if got, want := f.auditActions(t), []string{"retry_requested:", "retry_finished:refused"}; !slices.Equal(got, want) {
+		t.Fatalf("audit %v, want %v", got, want)
 	}
 }

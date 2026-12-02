@@ -35,6 +35,7 @@ const (
 	auditRetryFinished     = "retry_finished"
 	retryOutcomeActive     = "active"
 	retryOutcomeNoDatabase = "failed_no_database"
+	retryOutcomeRefused    = "refused"
 )
 
 var (
@@ -161,6 +162,7 @@ type retryRun struct {
 	actorID       string
 	namespaceOurs bool
 	reopened      bool
+	requested     bool // retry_requested is on the audit trail
 }
 
 func (s *ProvisioningService) startRetry(ctx context.Context, inst *domain.DatabaseInstance, actorID, ownerPassword string) (*admittedProject, error) {
@@ -322,6 +324,7 @@ func (s *ProvisioningService) rebuildProject(ctx context.Context, run *retryRun,
 	if err := s.auditRetryRequest(ctx, inst, run.actorID); err != nil {
 		return nil, err
 	}
+	run.requested = true
 	databases := s.store.(storage.ProjectDatabaseStore)
 	if err := databases.ReopenFailedForDatabase(inst.ProjectID, tier); err != nil {
 		return nil, err
@@ -393,6 +396,9 @@ func (s *ProvisioningService) clearRetryBackups(ctx context.Context, inst *domai
 // without the namespace its row names; a removal that cannot be sent is
 // recorded as a failed cleanup for the sweep that finishes rollbacks.
 func (s *ProvisioningService) revertRetry(ctx context.Context, run *retryRun) {
+	if run.requested {
+		s.auditRetryRefused(ctx, run)
+	}
 	if run.reopened {
 		if err := s.store.(storage.ProjectDatabaseStore).ReturnReopenedToFailed(run.inst.ProjectID); err != nil {
 			log.Printf("ERROR: return project %s to FAILED after a retry that did not start: %v", run.inst.ProjectID, err)
@@ -435,6 +441,17 @@ func (s *ProvisioningService) recordNamespaceCleanup(inst *domain.DatabaseInstan
 		return fmt.Errorf("encode the cleanup log: %w", err)
 	}
 	return s.store.RecordRollbackRetry(inst.ProjectID, encoded, inst.FailureReason, string(domain.StageFailed))
+}
+
+// auditRetryRefused closes the trail of a request that was audited and then never started.
+func (s *ProvisioningService) auditRetryRefused(ctx context.Context, run *retryRun) {
+	entry := storage.ProjectAuditEntry{
+		ProjectID: run.inst.ProjectID, OrgID: run.inst.OrgID, ActorUserID: run.actorID, Action: auditRetryFinished,
+		Outcome: retryOutcomeRefused, At: s.retryNow(),
+	}
+	if err := s.projectAudit.AppendProjectAudit(ctx, entry); err != nil {
+		log.Printf("ERROR: audit the refusal of the retry of %s: %v", run.inst.ProjectID, err)
+	}
 }
 
 // auditRetryEnd records how a build ended: the project has its database, or

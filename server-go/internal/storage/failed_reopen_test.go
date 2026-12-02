@@ -97,3 +97,20 @@ func TestFileSystemStore_ReturnReopenedToFailed(t *testing.T) {
 		t.Fatalf("a live project: got %v, want ErrProjectStatusChanged", err)
 	}
 }
+
+// A project with no database but no failure on record is not a reopened failed
+// one, so the return refuses it.
+func TestFileSystemStore_ReturnReopenedRefusesAProjectWithNoFailureOnRecord(t *testing.T) {
+	store, err := NewFileSystemStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	bare := failedProject("bare")
+	bare.Status, bare.CurrentStage, bare.NoDatabase, bare.FailureReason = rowActive, domain.StageCompleted, true, ""
+	if err := store.Create(bare); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReturnReopenedToFailed("bare"); !errors.Is(err, ErrProjectStatusChanged) {
+		t.Fatalf("got %v, want ErrProjectStatusChanged", err)
+	}
+}
