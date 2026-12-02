@@ -693,3 +693,19 @@ func TestAnAppWhoseLiveDeployIsUnknownIsLeftForTheNextPass(t *testing.T) {
 		t.Errorf("applied %d times from a route that may not be what runs", got)
 	}
 }
+
+type failingLiveDeploy struct{ AppRuntime }
+
+func (failingLiveDeploy) LiveAppDeploy(context.Context, string, *apphost.App) (string, error) {
+	return "", errors.New("api down")
+}
+
+func TestAnAppWhoseLiveDeployCannotBeReadIsLeftForTheNextPass(t *testing.T) {
+	svc, plan, kube, _ := runningOn(t, domain.Standard, true)
+	svc.runtime = failingLiveDeploy{svc.runtime}
+	plan.set(domain.Free)
+	svc.EnforceFreeLimits(context.Background())
+	if got := kubeCallsWith(kube, "ApplyAppLimits:"); got != 0 {
+		t.Errorf("applied %d times without knowing what runs", got)
+	}
+}
