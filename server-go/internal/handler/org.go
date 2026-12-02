@@ -843,11 +843,9 @@ func (h *OrgHandler) refuseSuspendedMemberWrites(next http.Handler) http.Handler
 			writeOrgGuardError(w, fmt.Errorf("%w: read the membership: %w", orgguard.ErrCheckUnavailable, err))
 			return
 		}
-		if err := h.orgGuard.CheckOrg(r.Context(), orgID); err != nil {
-			writeOrgGuardError(w, err)
-			return
+		if h.orgAllowsChange(w, r, orgID) {
+			next.ServeHTTP(w, r)
 		}
-		next.ServeHTTP(w, r)
 	})
 }
 
