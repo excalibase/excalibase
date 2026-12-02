@@ -121,6 +121,9 @@ func (c AppConfig) availableHere(feature features.Feature) bool {
 	switch feature {
 	case features.HostMetrics, features.HostLogs:
 		return singleHost
+	case features.CrashLoopGuard:
+		// It reads container restarts from the Kubernetes API; Docker and Podman have no such source.
+		return !singleHost
 	case features.MaintenanceUpdates:
 		// A single host runs the official image under a floating tag, with no
 		// operator to roll replicas or switch over a primary, so there is no
