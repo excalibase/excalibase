@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"maps"
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
@@ -153,8 +154,10 @@ func reportOverBudget(ctx context.Context, pg *pgstore.Store) {
 
 // reportedFeatures is the feature snapshot Studio reads: the plan budget shows as on only where it charges.
 func reportedFeatures(cfg config.AppConfig, snapshot map[string]bool) map[string]bool {
+	reported := make(map[string]bool, len(snapshot))
+	maps.Copy(reported, snapshot)
 	if !cfg.IsCloud() {
-		snapshot[string(features.PlanBudget)] = false
+		reported[string(features.PlanBudget)] = false
 	}
-	return snapshot
+	return reported
 }

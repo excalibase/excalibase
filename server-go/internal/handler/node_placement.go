@@ -23,6 +23,11 @@ type planEditGuard interface {
 	RequireNodesForPlanEdit(ctx context.Context, tier domain.TierType, instances int) error
 }
 
+var (
+	_ planEditGuard = (*service.ProvisioningService)(nil)
+	_ copiesGuard   = (*service.ProvisioningService)(nil)
+)
+
 // errNodePlacementUnchecked refuses a plan change nothing could check.
 const errNodePlacementUnchecked = "the platform's nodes could not be checked for this plan"
 
