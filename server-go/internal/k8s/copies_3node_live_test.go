@@ -180,6 +180,7 @@ func TestLive3NodePostgresCopies(t *testing.T) {
 	time.Sleep(10 * time.Second)
 
 	// 1 -> 3 with writes going.
+	primaryBefore := kubectlOut(t, "-n", haNamespace, "get", "cluster", haCluster, "-o", "jsonpath={.status.currentPrimary}")
 	start := haNow()
 	haChange(t, client, func(c *unstructured.Unstructured) *unstructured.Unstructured { return WithCopies(c, 3) })
 	if got := haDurability(t, client); got != "preferred" {
@@ -188,7 +189,8 @@ func TestLive3NodePostgresCopies(t *testing.T) {
 	haWaitReady(t, client, 3, 8*time.Minute)
 	grown := haNow()
 	w, gap := haWrites(t, start, grown)
-	t.Logf("1->3: %d ok, %d failed, longest gap without a write %.1fs, took %.0fs", w.ok, w.fail, gap, grown-start)
+	t.Logf("1->3: %d ok, %d failed, longest gap without a write %.1fs, took %.0fs; primary %s before, %s after", w.ok, w.fail, gap, grown-start, primaryBefore,
+		kubectlOut(t, "-n", haNamespace, "get", "cluster", haCluster, "-o", "jsonpath={.status.currentPrimary}"))
 	if w.fail > 0 {
 		t.Errorf("growing from 1 to 3 failed %d writes", w.fail)
 	}
@@ -209,6 +211,10 @@ func TestLive3NodePostgresCopies(t *testing.T) {
 	// Kill the primary's machine and time the failover.
 	primary := kubectlOut(t, "-n", haNamespace, "get", "cluster", haCluster, "-o", "jsonpath={.status.currentPrimary}")
 	node := kubectlOut(t, "-n", haNamespace, "get", "pod", primary, "-o", "jsonpath={.spec.nodeName}")
+	if node == os.Getenv("HA_WRITER_NODE") {
+		// The control-plane node must outlive the machine we stop: move the primary to an agent first.
+		primary, node = haMovePrimaryOffTheServer(t)
+	}
 	t.Logf("primary %s on %s; stopping that machine", primary, node)
 	killed := haNow()
 	if out, err := exec.Command("docker", "stop", "-t", "0", node).CombinedOutput(); err != nil {
@@ -272,4 +278,25 @@ func haEventually(t *testing.T, desc string, timeout time.Duration, cond func() 
 		}
 		time.Sleep(time.Second)
 	}
+}
+
+// haMovePrimaryOffTheServer promotes a standby that runs on an agent and returns it and its machine.
+func haMovePrimaryOffTheServer(t *testing.T) (string, string) {
+	t.Helper()
+	pods := strings.Fields(kubectlOut(t, "-n", haNamespace, "get", "pods", "-l", "cnpg.io/cluster="+haCluster, "-o", "jsonpath={range .items[*]}{.metadata.name}={.spec.nodeName} {end}"))
+	for _, pod := range pods {
+		name, node, _ := strings.Cut(pod, "=")
+		if node == os.Getenv("HA_WRITER_NODE") || node == "" {
+			continue
+		}
+		kubectlOut(t, "-n", haNamespace, "patch", "cluster", haCluster, "--type=merge", "--subresource=status", "-p", fmt.Sprintf(`{"status":{"targetPrimary":%q,"targetPrimaryTimestamp":%q}}`, name, time.Now().UTC().Format(time.RFC3339)))
+		haEventually(t, "the primary moved to "+name, 5*time.Minute, func() bool {
+			now, err := kubectlTry("-n", haNamespace, "get", "cluster", haCluster, "-o", "jsonpath={.status.currentPrimary}")
+			return err == nil && now == name
+		})
+		time.Sleep(20 * time.Second)
+		return name, node
+	}
+	t.Fatal("no standby runs on an agent")
+	return "", ""
 }
