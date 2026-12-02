@@ -315,3 +315,19 @@ func (s *Store) ReviewDirectory(ctx context.Context) ([]behaviour.Subject, map[s
 	}
 	return apps, projects, appRows.Err()
 }
+
+// ProjectSubject is one project with its org, owner and tier now, for a review row about it.
+func (s *Store) ProjectSubject(ctx context.Context, projectID string) (behaviour.Subject, bool, error) {
+	var subject behaviour.Subject
+	err := s.db.QueryRowContext(ctx, `SELECT di.project_id, COALESCE(di.project_name, ''), di.org_id, o.owner_id, o.tier
+		FROM database_instances di JOIN orgs o ON o.id = di.org_id WHERE di.project_id = $1`, projectID).
+		Scan(&subject.ProjectID, &subject.ProjectName, &subject.OrgID, &subject.OwnerID, &subject.Tier)
+	if errors.Is(err, sql.ErrNoRows) {
+		return subject, false, nil
+	}
+	if err != nil {
+		return subject, false, fmt.Errorf("project subject: %w", err)
+	}
+	subject.Tier = strings.ToLower(subject.Tier)
+	return subject, true, nil
+}

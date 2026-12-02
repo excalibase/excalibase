@@ -24,6 +24,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/appregistry"
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/behaviour"
 	"github.com/excalibase/provisioning-poc/internal/bootstrap"
 	"github.com/excalibase/provisioning-poc/internal/clientaddr"
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -404,6 +405,7 @@ func runServer(cfg config.AppConfig) {
 	defer stopImageWatcher()
 	stopCrashGuard := startCrashGuard(cfg, sqlStore, store, k8sClient, deps)
 	defer stopCrashGuard()
+	defer startCodeLoadReconcile(cfg, sqlStore, deps)()
 	stopRegistrySweep := startRegistrySweeper(leaderLock(sqlStore, appRegistrySweepLockID), deps.appRegistry)
 	defer stopRegistrySweep()
 	stopCredentialRenewal := startBackupCredentialRenewer(cfg, sqlStore, store, k8sClient, provSvc, deps.alerts, deps.emailSender)
@@ -1813,7 +1815,13 @@ func newAppHandler(cfg config.AppConfig, store storage.InstanceStore, sqlStore s
 
 // newProxyGuard refuses proxy and VPN nodes on every app path and records each refusal (EXC-755).
 func newProxyGuard(cfg config.AppConfig, audit abuse.AuditWriter) *abuse.AppGuard {
-	return abuse.NewAppGuard(cfg.Features(), audit)
+	guard := abuse.NewAppGuard(cfg.Features(), audit)
+	if tables, ok := audit.(codeLoadTables); ok {
+		guard.WithCodeLoadSink(newCodeLoadReviews(tables, tables, behaviour.Rules{MuteDays: cfg.Behaviour.MuteDays, GrowthFactor: cfg.Behaviour.GrowthFactor}))
+	} else {
+		log.Printf("app guard: the platform store keeps no review tables; refused environments are audited but not reviewed")
+	}
+	return guard
 }
 
 // newSignupGuard refuses throwaway mail and floods of sign-ups from one network (EXC-755).
