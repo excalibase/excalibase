@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"regexp"
 	"slices"
 	"strconv"
@@ -42,6 +43,10 @@ var (
 	ErrDocumentCAMissing = errors.New("the DocumentDB gateway's CA cannot be read")
 	// ErrDocumentCollectionsMissing is a project that has declared no collections.
 	ErrDocumentCollectionsMissing = errors.New("the project declares no collections")
+	// ErrDocumentHostIsIP is a gateway address that is an IP literal: the engine refuses those, because
+	// the driver would check the certificate against a reverse-DNS name. The host must be a DNS name the
+	// CA's certificate covers.
+	ErrDocumentHostIsIP = errors.New("the gateway host must be a DNS name, not an IP address")
 	// ErrDocumentDatabaseName is a project database name the engine would refuse.
 	ErrDocumentDatabaseName = errors.New("the project's database name is not one the engine accepts")
 )
@@ -161,6 +166,9 @@ func (s *ProvisioningService) documentTarget(ctx context.Context, inst *domain.D
 	if err != nil {
 		return documentTarget{}, err
 	}
+	if err := requireDNSName(target.host, inst.ProjectID); err != nil {
+		return documentTarget{}, err
+	}
 	if err := requireCertificate(target.ca, inst.ProjectID); err != nil {
 		return documentTarget{}, err
 	}
@@ -195,6 +203,13 @@ func (s *ProvisioningService) clusterGatewayCA(ctx context.Context, inst *domain
 // refusedFor names the project a refusal is about; the error keeps its identity.
 func refusedFor(refusal error, projectID string) error {
 	return fmt.Errorf("%w: project %s", refusal, projectID)
+}
+
+func requireDNSName(host, projectID string) error {
+	if net.ParseIP(host) != nil {
+		return refusedFor(ErrDocumentHostIsIP, projectID)
+	}
+	return nil
 }
 
 func requireCertificate(pem, projectID string) error {

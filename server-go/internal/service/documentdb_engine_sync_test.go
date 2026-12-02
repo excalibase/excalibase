@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -402,5 +403,26 @@ func TestASyncNeverReplacesAWorkingLoginBecauseACheckFailed(t *testing.T) {
 	}
 	if h.record()["password"] != password {
 		t.Error("the password was replaced")
+	}
+}
+
+func TestTheRecordNamesTheGatewayByDNSNameNeverByAnIP(t *testing.T) {
+	h := newMongoUsersHarness(t)
+	if err := h.declare(ordersCollection); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.sync(); err != nil {
+		t.Fatal(err)
+	}
+	if net.ParseIP(h.record()["host"]) != nil {
+		t.Errorf("host %q is an IP literal", h.record()["host"])
+	}
+	for _, ip := range []string{"10.1.2.3", "::1", "2001:db8::1", "127.0.0.1"} {
+		if err := requireDNSName(ip, "p"); !errors.Is(err, ErrDocumentHostIsIP) {
+			t.Errorf("%s: %v", ip, err)
+		}
+	}
+	if err := requireDNSName("gw.ns.svc.cluster.local", "p"); err != nil {
+		t.Errorf("a DNS name: %v", err)
 	}
 }

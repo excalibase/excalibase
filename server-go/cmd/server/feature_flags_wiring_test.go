@@ -122,6 +122,11 @@ var darkRoutes = map[features.Feature][]darkProbe{
 	features.DBCopy: {
 		{http.MethodPost, "/api/provision/" + matrixProjectA + "/backup/copy"},
 	},
+	// Off too, no login or record is made and the vault answers as before (internal/service, internal/handler).
+	features.DocumentDBEngine: {
+		{http.MethodGet, "/api/provision/" + matrixProjectA + "/documentdb/collections/"},
+		{http.MethodPut, "/api/provision/" + matrixProjectA + "/documentdb/collections/"},
+	},
 	features.MajorUpgrade: {
 		{http.MethodGet, "/api/provision/" + matrixProjectA + "/major-upgrade"},
 		{http.MethodPost, "/api/provision/" + matrixProjectA + "/major-upgrade"},
@@ -199,8 +204,6 @@ var darkWork = map[features.Feature]string{
 	features.ProjectStoreShadow: "TestShadowReadIsSilentWhenTheFlagIsOff",
 	// Off, no container route is mounted and the access gate gets no container store (cmd/server).
 	features.ProjectContainers: "TestContainerRoutesAreMountedOnlyWithTheirFeature",
-	// Off, no engine login or document record is made and the vault serves the Postgres record (internal/service, internal/handler).
-	features.DocumentDBEngine: "TestTheEngineIsServedTheDocumentRecordOnlyWhileTheFeatureIsOn",
 	// Only MCP's invoke_function reads it; no route is gated (internal/mcpserver).
 	features.FunctionInvoke: "TestDarkToolsFollowTheirFeature",
 	// Off, rotation leaves sessions alone, credentials carry no reader and the
