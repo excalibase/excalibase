@@ -175,7 +175,7 @@ func (m *MySQLCatalog) boundLockWaits(ctx context.Context, conn *sql.Conn, ownWa
 	if ownWaits {
 		return nil
 	}
-	if _, err := conn.ExecContext(ctx, mysqlLockWaits(m.lockPolicy)); err != nil {
+	if _, err := conn.ExecContext(ctx, mysqlLockWaits(m.lockPolicy)); err != nil { // NOSONAR: the waits are integers from lockWaitSeconds, no caller text
 		return fmt.Errorf("set lock wait timeout: %w", err)
 	}
 	return nil
