@@ -427,6 +427,8 @@ export const useAddDatabase = (projectId: string) => {
 export const useRetryFailedProject = (projectId: string) => {
   const queryClient = useQueryClient();
   return useMutation({
+    // The answer carries the password: drop it from the mutation cache as soon as nothing observes it.
+    gcTime: 0,
     mutationFn: async () => {
       const response = await api.post<WithPassword<DatabaseInstance>>(`/provision/${projectId}/retry`, undefined, RESPOND_ASYNC);
       return response.data;
