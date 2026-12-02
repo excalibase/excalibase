@@ -189,7 +189,7 @@ func TestApplyAppWorkload_ANameClashChangesNothingTheOtherAppOwns(t *testing.T) 
 	if got := policySelectors(t, c, other.Name); got != policiesBefore {
 		t.Errorf("the other app's policies were rewritten:\n%s\nwas\n%s", got, policiesBefore)
 	}
-	if got := envSecretData(t, c, other.Name); got != secretBefore {
+	if envSecretData(t, c, other.Name) != secretBefore {
 		t.Error("the other app's env Secret was rewritten")
 	}
 	if readDeployment(t, c, other).Labels[AppLabelApp] != other.ID {
