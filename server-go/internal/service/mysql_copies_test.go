@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -76,6 +77,26 @@ func TestSetCopies_MySQLGrowsToThreeAndRecordsIt(t *testing.T) {
 	}
 	if again, _ := store.FindByProjectID(inst.ProjectID); again.Copies == nil || *again.Copies != 3 {
 		t.Errorf("recorded copies = %v, want 3", again.Copies)
+	}
+}
+
+// With the plan budget charging and dbha off, copies are still the database's own choice.
+func TestSetCopies_MySQLGrowsWhenOnlyThePlanBudgetCharges(t *testing.T) {
+	svc, store, mock := setupMySQLTest(t)
+	svc.flags = features.NewStatic(features.PlanBudget)
+	svc.reserver = &recordingReserver{}
+	setOrgTier(svc, "org1", domain.Standard)
+	mock.Capacity = roomyNodes(3)
+	inst := provisionMySQL(t, svc, store, "")
+	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3, AcceptWritePause); err != nil {
+		t.Fatalf("SetCopies: %v", err)
+	}
+	if got := runningMySQLCopies(t, mock, inst); got != 3 {
+		t.Errorf("replicas = %d, want 3", got)
+	}
+	svc.reserver = &recordingReserver{inactive: true}
+	if err := svc.SetCopies(context.Background(), inst.ProjectID, 5, AcceptWritePause); !errors.Is(err, ErrCopiesNotEnabled) {
+		t.Errorf("a flag with no charging budget must refuse: %v", err)
 	}
 }
 
