@@ -137,31 +137,42 @@ func floatingImages(root string, repositories map[string]bool) ([]string, error)
 		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") {
 			return err
 		}
-		source, err := os.ReadFile(path)
-		if err != nil || !anyBuildTag.Match(source) {
-			return err
-		}
-		fileSet := token.NewFileSet()
-		parsed, err := parser.ParseFile(fileSet, path, source, 0)
-		if err != nil {
-			return err
-		}
-		ast.Inspect(parsed, func(node ast.Node) bool {
-			switch n := node.(type) {
-			case *ast.BasicLit:
-				if n.Kind == token.STRING && isFloatingImage(n.Value, repositories) {
-					found = append(found, path+":"+strconv.Itoa(fileSet.Position(n.Pos()).Line))
-				}
-			case *ast.BinaryExpr:
-				if isTagJoin(n, repositories) {
-					found = append(found, path+":"+strconv.Itoa(fileSet.Position(n.Pos()).Line))
-				}
-			}
-			return true
-		})
-		return nil
+		inFile, err := floatingInFile(path, repositories)
+		found = append(found, inFile...)
+		return err
 	})
 	return found, err
+}
+
+// floatingInFile is floatingImages for one file; a file without an integration or live tag has none.
+func floatingInFile(path string, repositories map[string]bool) ([]string, error) {
+	source, err := os.ReadFile(path)
+	if err != nil || !anyBuildTag.Match(source) {
+		return nil, err
+	}
+	fileSet := token.NewFileSet()
+	parsed, err := parser.ParseFile(fileSet, path, source, 0)
+	if err != nil {
+		return nil, err
+	}
+	var found []string
+	ast.Inspect(parsed, func(node ast.Node) bool {
+		if isFloatingNode(node, repositories) {
+			found = append(found, path+":"+strconv.Itoa(fileSet.Position(node.Pos()).Line))
+		}
+		return true
+	})
+	return found, nil
+}
+
+func isFloatingNode(node ast.Node, repositories map[string]bool) bool {
+	switch n := node.(type) {
+	case *ast.BasicLit:
+		return n.Kind == token.STRING && isFloatingImage(n.Value, repositories)
+	case *ast.BinaryExpr:
+		return isTagJoin(n, repositories)
+	}
+	return false
 }
 
 // isTagJoin is true for "repo:" + x where repo is a mirrored repository: the tag comes from a variable,
