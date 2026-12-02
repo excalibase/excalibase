@@ -158,6 +158,10 @@ func (h *AdminHandler) finishContainer(ctx context.Context, containerID string, 
 		return result, err
 	}
 	if !result.ContainerRemoved {
+		if h.reused(ctx, containerID) {
+			result.Status, result.Note = "partial", reusedNote
+			return result, nil
+		}
 		if result.HoldingBackups, err = h.teardownStore.HoldingBackups(ctx, containerID); err != nil {
 			return result, err
 		}
@@ -169,6 +173,13 @@ func (h *AdminHandler) finishContainer(ctx context.Context, containerID string, 
 		result.Status = "partial"
 	}
 	return result, nil
+}
+
+// reused says whether the container is no longer marked DELETED: a reuse made it active again
+// before the sweep, so what is left is live and not stuck.
+func (h *AdminHandler) reused(ctx context.Context, containerID string) bool {
+	container, err := h.teardownStore.FindProject(ctx, containerID)
+	return err == nil && container.Status != domain.ProjectDeleted
 }
 
 // removeStuckServices removes the apps and sites one at a time and carries on past a failure. It

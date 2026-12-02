@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/excalibase/provisioning-poc/internal/handler"
+	pgstore "github.com/excalibase/provisioning-poc/internal/storage/postgres"
 )
 
 // appDeleter and siteDeleter are the normal teardown of an app and of a site.
@@ -22,7 +23,10 @@ type stuckServiceRemover struct {
 	sites siteDeleter
 }
 
-var _ handler.StuckServiceRemover = stuckServiceRemover{}
+var (
+	_ handler.StuckServiceRemover    = stuckServiceRemover{}
+	_ handler.ContainerTeardownStore = (*pgstore.Store)(nil)
+)
 
 func (r stuckServiceRemover) DeleteApp(ctx context.Context, projectID, appID string, confirmDeleteDisk bool) error {
 	return r.apps.DeleteApp(ctx, projectID, appID, confirmDeleteDisk)

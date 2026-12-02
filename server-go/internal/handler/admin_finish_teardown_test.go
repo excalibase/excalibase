@@ -265,3 +265,12 @@ func TestFinishTeardownSaysWhenAnAppNeedsTheDiskConfirmed(t *testing.T) {
 		t.Fatalf("body %s", body)
 	}
 }
+
+func TestFinishTeardownSaysSoWhenTheContainerIsReusedBeforeTheSweep(t *testing.T) {
+	store := &fakeTeardownStore{container: markedContainer(), reusedAfter: 1}
+	router, _ := finishRig(store, &fakeRemover{})
+	body := post(router, stuckPath, stuckReason).Body.String()
+	if !strings.Contains(body, `"status":"partial"`) || !strings.Contains(body, "reused") || !strings.Contains(body, `"containerRemoved":false`) {
+		t.Fatalf("body %s", body)
+	}
+}
