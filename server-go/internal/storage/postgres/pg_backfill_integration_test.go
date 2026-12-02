@@ -55,7 +55,7 @@ func TestBackfillJobs_OneLiveJobPerTable(t *testing.T) {
 	if _, err := jobs.Create(ctx, newBackfill("p2", "orders")); err != nil {
 		t.Fatalf("another project: %v", err)
 	}
-	if err := jobs.Save(ctx, first.ID, backfill.Progress{Status: backfill.StatusDone, Rows: 10}); err != nil {
+	if err := jobs.Save(ctx, first.ID, first.Generation, backfill.Progress{Status: backfill.StatusDone, Rows: 10}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := jobs.Create(ctx, newBackfill("p1", "orders")); err != nil {
@@ -71,7 +71,7 @@ func TestBackfillJobs_StopResumeAndProgress(t *testing.T) {
 		t.Fatalf("a running job cannot be resumed: %v", err)
 	}
 	progress := backfill.Progress{Status: backfill.StatusStopped, First: "1", Last: "500", HasLast: true, End: "2500", Rows: 500, Batches: 1}
-	if err := jobs.Save(ctx, job.ID, progress); err != nil {
+	if err := jobs.Save(ctx, job.ID, job.Generation, progress); err != nil {
 		t.Fatal(err)
 	}
 	if err := jobs.RequestStop(ctx, "p1", job.ID); err != nil {
@@ -99,7 +99,7 @@ func TestBackfillJobs_ClaimStaleTakesOnlyLiveAbandonedJobs(t *testing.T) {
 	stale, _ := jobs.Create(ctx, newBackfill("p1", "a"))
 	fresh, _ := jobs.Create(ctx, newBackfill("p1", "b"))
 	done, _ := jobs.Create(ctx, newBackfill("p1", "c"))
-	_ = jobs.Save(ctx, done.ID, backfill.Progress{Status: backfill.StatusDone})
+	_ = jobs.Save(ctx, done.ID, done.Generation, backfill.Progress{Status: backfill.StatusDone})
 	if _, err := store.db.ExecContext(ctx, `UPDATE backfill_jobs SET updated_at = now() - interval '10 minutes' WHERE id IN ($1, $2)`, stale.ID, done.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -116,25 +116,65 @@ func TestBackfillJobs_ClaimStaleTakesOnlyLiveAbandonedJobs(t *testing.T) {
 	}
 }
 
-// Two writers race on one job: the one that is behind cannot overwrite the
-// progress of the one that is ahead, and is told so.
-func TestBackfillJobs_ARunnerBehindCannotOverwriteOneAhead(t *testing.T) {
-	jobs := NewBackfillJobs(testStore(t).db)
+// A runner whose job was claimed or reopened by another cannot save, even at
+// the same batch count: it can neither repeat a batch's progress nor flip a
+// stopped or failed job back to running.
+func TestBackfillJobs_ASupersededRunnerCannotSaveAtTheSameBatch(t *testing.T) {
+	store := testStore(t)
+	jobs := NewBackfillJobs(store.db)
 	ctx := context.Background()
 	job, _ := jobs.Create(ctx, newBackfill("p1", "orders"))
-	ahead := backfill.Progress{Status: backfill.StatusRunning, Rows: 3000, Batches: 3, Last: "3000", HasLast: true}
-	behind := backfill.Progress{Status: backfill.StatusRunning, Rows: 1000, Batches: 1, Last: "1000", HasLast: true}
-	errs := make(chan error, 2)
-	go func() { errs <- jobs.Save(ctx, job.ID, ahead) }()
-	go func() { errs <- jobs.Save(ctx, job.ID, behind) }()
-	<-errs
-	<-errs
-	if err := jobs.Save(ctx, job.ID, behind); !errors.Is(err, backfill.ErrSuperseded) {
-		t.Fatalf("a runner behind saved: %v", err)
+	atBatch := backfill.Progress{Status: backfill.StatusRunning, Rows: 1000, Batches: 1, Last: "1000", HasLast: true}
+	if err := jobs.Save(ctx, job.ID, job.Generation, atBatch); err != nil {
+		t.Fatal(err)
 	}
-	got, _ := jobs.Get(ctx, "p1", job.ID)
-	if got.Progress.Batches != 3 || got.Progress.Last != "3000" {
-		t.Fatalf("progress went backwards: %+v", got.Progress)
+	if _, err := store.db.ExecContext(ctx, `UPDATE backfill_jobs SET updated_at = now() - interval '10 minutes' WHERE id = $1`, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	claimed, err := jobs.ClaimStale(ctx, time.Minute)
+	if err != nil || len(claimed) != 1 || claimed[0].Generation == job.Generation {
+		t.Fatalf("claim %+v %v", claimed, err)
+	}
+	if err := jobs.Save(ctx, job.ID, job.Generation, atBatch); !errors.Is(err, backfill.ErrSuperseded) {
+		t.Fatalf("the old runner saved at the same batch: %v", err)
+	}
+	stopped := atBatch
+	stopped.Status = backfill.StatusStopped
+	if err := jobs.Save(ctx, job.ID, claimed[0].Generation, stopped); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := jobs.Reopen(ctx, "p1", job.ID)
+	if err != nil || reopened.Generation == claimed[0].Generation {
+		t.Fatalf("reopen %+v %v", reopened, err)
+	}
+	if err := jobs.Save(ctx, job.ID, claimed[0].Generation, atBatch); !errors.Is(err, backfill.ErrSuperseded) {
+		t.Fatalf("the runner before the resume saved: %v", err)
+	}
+	if err := jobs.Save(ctx, job.ID, reopened.Generation, atBatch); err != nil {
+		t.Fatalf("the current runner could not save: %v", err)
+	}
+}
+
+// Resuming a job whose stored statement is now refused says so and leaves the
+// job as it was, so it does not hold the table's slot.
+func TestBackfillJobs_ReopeningAnUnreadableJobLeavesItStopped(t *testing.T) {
+	store := testStore(t)
+	jobs := NewBackfillJobs(store.db)
+	ctx := context.Background()
+	job, _ := jobs.Create(ctx, newBackfill("p1", "orders"))
+	if _, err := store.db.ExecContext(ctx, `UPDATE backfill_jobs SET statement = 'DELETE FROM orders', status = 'stopped' WHERE id = $1`, job.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := jobs.Reopen(ctx, "p1", job.ID); !errors.Is(err, backfill.ErrStatementRefused) {
+		t.Fatalf("got %v", err)
+	}
+	var status string
+	_ = store.db.QueryRowContext(ctx, `SELECT status FROM backfill_jobs WHERE id = $1`, job.ID).Scan(&status)
+	if status != backfill.StatusStopped {
+		t.Fatalf("the job went to %q", status)
+	}
+	if _, err := jobs.Create(ctx, newBackfill("p1", "orders")); err != nil {
+		t.Fatalf("the table's slot is still held: %v", err)
 	}
 }
 
@@ -160,6 +200,9 @@ func TestBackfillJobs_AnUnreadableStatementIsFlaggedNotFatal(t *testing.T) {
 		if job.ID == good.ID && job.Progress.Status != backfill.StatusRunning {
 			t.Fatalf("the good job changed: %+v", job.Progress)
 		}
+	}
+	if _, err := jobs.Create(ctx, newBackfill("p1", "b")); err != nil {
+		t.Fatalf("listing left the unreadable job holding its table: %v", err)
 	}
 	claimed, err := jobs.ClaimStale(ctx, time.Minute)
 	if err != nil || len(claimed) != 0 {

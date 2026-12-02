@@ -221,26 +221,22 @@ func TestBackfillWalksAUUIDKey(t *testing.T) {
 }
 
 // A MySQL session that starts in ANSI_QUOTES and NO_BACKSLASH_ESCAPES: the
-// batch pins its own mode so quotes read as the scanner read them, and the
+// batch pins its own mode so a quote reads as the scanner read it, and the
 // connection goes back to the pool in the mode it came with.
 func TestBackfillPinsMySQLModeAndPutsItBack(t *testing.T) {
 	db := mysqlDB(t)
 	const mode = "ANSI_QUOTES,NO_BACKSLASH_ESCAPES"
-	mustExec(t, db, "SET GLOBAL sql_mode = '"+mode+"'")
 	db.SetMaxOpenConns(1)
-	db.SetConnMaxLifetime(0)
 	mustExec(t, db, "SET SESSION sql_mode = '"+mode+"'")
-	hostile := "UPDATE orders SET note = 'a\\'', total = 1 WHERE true -- '"
-	if statement, err := ParseUpdate(hostile, MySQL); err == nil {
-		plan := Plan{Dialect: MySQL, Statement: statement, Key: "id", BatchSize: 1000}
-		target := SQLTarget{Open: func(context.Context) (*sql.DB, error) { return db, nil }, Plan: plan, LockTimeout: time.Second}
-		_, _ = Run(context.Background(), target, &memStore{}, Progress{}, Options{})
-		if changed := countWhere(t, db, "total = 1"); changed != 0 {
-			t.Fatalf("%d rows changed outside the key range", changed)
-		}
+	got, err := Run(context.Background(), targetFor(t, MySQL, db, `UPDATE orders SET note = 'it\'s' WHERE total IS NULL`), &memStore{}, Progress{}, Options{})
+	if err != nil || got.Status != StatusDone || got.Rows != fixtureRows {
+		t.Fatalf("got %+v %v", got, err)
 	}
-	var got string
-	if err := db.QueryRow("SELECT @@session.sql_mode").Scan(&got); err != nil || got != mode {
-		t.Fatalf("session mode is %q (%v), want %q", got, err, mode)
+	if changed := countWhere(t, db, "note LIKE 'it_s'"); changed != fixtureRows {
+		t.Fatalf("%d rows read the quote as the scanner did, want %d", changed, fixtureRows)
+	}
+	var restored string
+	if err := db.QueryRow("SELECT @@session.sql_mode").Scan(&restored); err != nil || restored != mode {
+		t.Fatalf("session mode is %q (%v), want %q", restored, err, mode)
 	}
 }

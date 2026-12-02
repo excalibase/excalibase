@@ -26,7 +26,7 @@ func (matrixBackfillJobs) Get(context.Context, string, string) (backfill.Job, er
 func (matrixBackfillJobs) List(context.Context, string) ([]backfill.Job, error) {
 	return nil, errMatrixBackfills
 }
-func (matrixBackfillJobs) Save(context.Context, string, backfill.Progress) error { return nil }
+func (matrixBackfillJobs) Save(context.Context, string, int64, backfill.Progress) error { return nil }
 func (matrixBackfillJobs) RequestStop(context.Context, string, string) error {
 	return errMatrixBackfills
 }

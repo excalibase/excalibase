@@ -55,9 +55,12 @@ func (m *memJobs) List(_ context.Context, projectID string) ([]Job, error) {
 	return out, nil
 }
 
-func (m *memJobs) Save(_ context.Context, id string, progress Progress) error {
+func (m *memJobs) Save(_ context.Context, id string, generation int64, progress Progress) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.jobs[id].Generation != generation {
+		return ErrSuperseded
+	}
 	m.jobs[id].Progress = progress
 	return nil
 }
@@ -89,6 +92,7 @@ func (m *memJobs) Reopen(ctx context.Context, projectID, id string) (Job, error)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.jobs[id].StopRequested, m.jobs[id].Progress.Status = false, StatusRunning
+	m.jobs[id].Generation++
 	return *m.jobs[id], nil
 }
 

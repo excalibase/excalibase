@@ -59,7 +59,7 @@ func (m *memBackfills) List(_ context.Context, projectID string) ([]backfill.Job
 	return out, nil
 }
 
-func (m *memBackfills) Save(context.Context, string, backfill.Progress) error { return nil }
+func (m *memBackfills) Save(context.Context, string, int64, backfill.Progress) error { return nil }
 func (m *memBackfills) RequestStop(ctx context.Context, projectID, id string) error {
 	_, err := m.Get(ctx, projectID, id)
 	return err

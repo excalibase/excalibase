@@ -20,6 +20,8 @@ CREATE TABLE IF NOT EXISTS backfill_jobs (
     batches INTEGER NOT NULL DEFAULT 0,
     message TEXT NOT NULL DEFAULT '',
     stop_requested BOOLEAN NOT NULL DEFAULT FALSE,
+    -- Grows each time a runner takes the job over; a runner saves only under its own.
+    run_generation BIGINT NOT NULL DEFAULT 0,
     created_by TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()

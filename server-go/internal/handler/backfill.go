@@ -269,7 +269,7 @@ func (h *BackfillHandler) fail(w http.ResponseWriter, err error) {
 		httpError(w, refusal.Error(), http.StatusBadRequest)
 	case errors.Is(err, backfill.ErrJobNotFound):
 		httpError(w, "backfill not found", http.StatusNotFound)
-	case errors.Is(err, backfill.ErrJobActive), errors.Is(err, backfill.ErrNotResumable):
+	case errors.Is(err, backfill.ErrJobActive), errors.Is(err, backfill.ErrNotResumable), errors.Is(err, backfill.ErrStatementRefused):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, backfill.ErrTooMany):
 		httpError(w, err.Error(), http.StatusTooManyRequests)

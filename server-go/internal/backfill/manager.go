@@ -16,6 +16,8 @@ var (
 	ErrNotResumable = errors.New("only a stopped or failed backfill can be resumed")
 	// ErrSuperseded says another runner has saved further progress for the job.
 	ErrSuperseded = errors.New("another runner has taken this backfill over")
+	// ErrStatementRefused says the saved statement is one the parser no longer accepts.
+	ErrStatementRefused = errors.New("the stored statement is no longer accepted; start it again")
 )
 
 // Job is one backfill as saved: what to run and where it is.
@@ -25,6 +27,7 @@ type Job struct {
 	Dialect       Dialect
 	Plan          Plan
 	Statement     string // the user's UPDATE as given
+	Generation    int64  // grows each time a runner takes the job over; only the latest may save
 	Pause         time.Duration
 	Progress      Progress
 	StopRequested bool
@@ -44,8 +47,9 @@ type JobStore interface {
 	Create(ctx context.Context, job Job) (Job, error)
 	Get(ctx context.Context, projectID, id string) (Job, error)
 	List(ctx context.Context, projectID string) ([]Job, error)
-	// Save records progress and counts as the owner's heartbeat.
-	Save(ctx context.Context, id string, progress Progress) error
+	// Save records progress and counts as the owner's heartbeat. It returns
+	// ErrSuperseded when the generation is no longer the job's current one.
+	Save(ctx context.Context, id string, generation int64, progress Progress) error
 	RequestStop(ctx context.Context, projectID, id string) error
 	StopRequested(ctx context.Context, id string) (bool, error)
 	// Reopen makes a stopped or failed job running again and clears its stop request.
@@ -189,7 +193,7 @@ func (m *Manager) launch(job Job) {
 		}()
 		options := m.options
 		options.Pause = job.Pause
-		_, _ = Run(runCtx, m.newTarget(job), jobProgress{store: m.store, id: job.ID, enabled: m.enabled}, job.Progress, options)
+		_, _ = Run(runCtx, m.newTarget(job), jobProgress{store: m.store, id: job.ID, generation: job.Generation, enabled: m.enabled}, job.Progress, options)
 	}()
 }
 
@@ -204,13 +208,14 @@ func projectOf(key string) string {
 
 // jobProgress adapts a JobStore to the Store one run reads and writes.
 type jobProgress struct {
-	store   JobStore
-	id      string
-	enabled func() bool
+	store      JobStore
+	id         string
+	generation int64
+	enabled    func() bool
 }
 
 func (j jobProgress) Save(ctx context.Context, progress Progress) error {
-	return j.store.Save(ctx, j.id, progress)
+	return j.store.Save(ctx, j.id, j.generation, progress)
 }
 
 func (j jobProgress) StopRequested(ctx context.Context) (bool, error) {
