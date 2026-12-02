@@ -47,6 +47,16 @@ const (
 // a Standard → Free move is a restore into a new Free project (ADR 0041).
 var ErrMySQLScaleDown = errors.New("a MySQL project cannot run fewer instances; restore it into a new project on the smaller plan instead")
 
+// copiesScaleDown is ErrMySQLScaleDown for a copies change, where a restore is
+// no way out (it keeps the copies): the way that works is a new database.
+type copiesScaleDown struct{}
+
+func (copiesScaleDown) Error() string {
+	return "MOCO cannot remove copies from a running MySQL database, so it keeps the copies it has; to run one copy, create a new database with one copy and copy the data across"
+}
+
+func (copiesScaleDown) Is(target error) bool { return target == ErrMySQLScaleDown }
+
 // MySQLClusterOpts is what a project's MySQLCluster is built from.
 type MySQLClusterOpts struct {
 	ProjectID    string
@@ -435,7 +445,7 @@ func MySQLClusterResources(cluster *unstructured.Unstructured) (cpu, memory stri
 func WithMySQLCopies(cluster *unstructured.Unstructured, copies int) (*unstructured.Unstructured, error) {
 	current, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "replicas")
 	if int64(copies) < current {
-		return nil, ErrMySQLScaleDown
+		return nil, copiesScaleDown{}
 	}
 	if copies < 1 || copies%2 == 0 {
 		return nil, fmt.Errorf("MOCO runs 1, 3 or 5 instances; %d was asked for", copies)

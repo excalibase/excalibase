@@ -2,12 +2,15 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 // changeMySQLCopies grows a MySQL database to 3 copies, one per node (EXC-953).
@@ -46,13 +49,7 @@ func (s *ProvisioningService) changeMySQLCopies(ctx context.Context, inst *domai
 	if err != nil {
 		return err
 	}
-	if err := s.k8sClient.UpdateCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, next); err != nil {
-		putBack()
-		return fmt.Errorf("change the database to %d copies: %w", copies, err)
-	}
-	if err := s.recordCopies(ctx, inst, copies, putBack, func() error {
-		return s.k8sClient.UpdateCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, cluster)
-	}); err != nil {
+	if err := s.patchMySQLCopies(ctx, inst, next, current, copies, putBack); err != nil {
 		return err
 	}
 	namespace, projectID := inst.Namespace, inst.ProjectID
@@ -64,13 +61,36 @@ func (s *ProvisioningService) changeMySQLCopies(ctx context.Context, inst *domai
 	return nil
 }
 
+// patchMySQLCopies records the count and then patches the cluster: MOCO cannot
+// take a patch back, so a count that cannot be written must stop the change
+// before the cluster grows, and a patch that fails puts the record back.
+func (s *ProvisioningService) patchMySQLCopies(ctx context.Context, inst *domain.DatabaseInstance,
+	next *unstructured.Unstructured, current, copies int, putBack func()) error {
+	recorder, ok := s.store.(storage.ProjectCopiesStore)
+	if !ok {
+		putBack()
+		return errors.New("the project store cannot record the copies")
+	}
+	if err := recorder.UpdateCopiesIfStatus(inst.ProjectID, copies, inst.Status); err != nil {
+		putBack()
+		return fmt.Errorf("record %d copies: %w", copies, err)
+	}
+	patchErr := s.k8sClient.UpdateCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, next)
+	if patchErr == nil {
+		return nil
+	}
+	putBack()
+	undoErr := recorder.UpdateCopiesIfStatus(inst.ProjectID, current, inst.Status)
+	return errors.Join(fmt.Errorf("change the database to %d copies: %w", copies, patchErr), undoErr)
+}
+
 // admitMoreMySQLCopies refuses more copies than the nodes can take, one per node.
 func (s *ProvisioningService) admitMoreMySQLCopies(ctx context.Context, inst *domain.DatabaseInstance,
 	orgTier domain.TierType, shape config.TierConfig, cpu, memory string) error {
 	if err := s.RequireNodeCount(ctx, orgTier, shape.Instances); err != nil {
 		return err
 	}
-	hosts, err := s.podNodes(ctx, inst.Namespace, "app.kubernetes.io/name=mysql,app.kubernetes.io/instance="+k8s.MySQLClusterName(inst.ProjectID))
+	hosts, err := s.podNodes(ctx, inst.Namespace, k8s.MySQLPodSelector(inst.ProjectID))
 	if err != nil {
 		return err
 	}

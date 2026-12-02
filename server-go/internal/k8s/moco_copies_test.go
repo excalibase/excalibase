@@ -55,3 +55,18 @@ func TestWithMySQLCopiesRefusals(t *testing.T) {
 		t.Error("an even count was accepted: MOCO elects by majority")
 	}
 }
+
+func TestWithMySQLCopiesNeedsAPodTemplateAndKeepsOneCopyUnspread(t *testing.T) {
+	bare := mysqlClusterWithCopies(t, 1)
+	unstructured.RemoveNestedField(bare.Object, "spec", "podTemplate")
+	if _, err := WithMySQLCopies(bare, 3); err == nil {
+		t.Error("a cluster with no pod template was grown")
+	}
+	same, err := WithMySQLCopies(mysqlClusterWithCopies(t, 1), 1)
+	if err != nil {
+		t.Fatalf("one to one: %v", err)
+	}
+	if _, found, _ := unstructured.NestedMap(same.Object, "spec", "podTemplate", "spec", "affinity"); found {
+		t.Error("one copy carries a spread it cannot use")
+	}
+}

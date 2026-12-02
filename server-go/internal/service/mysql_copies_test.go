@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -144,5 +145,67 @@ func TestApplyOrgTier_MySQLKeepsItsCopies(t *testing.T) {
 	}
 	if again, _ := store.FindByProjectID(inst.ProjectID); *again.Copies != 1 {
 		t.Errorf("recorded copies = %d, want 1", *again.Copies)
+	}
+}
+
+// copiesStore is a project store that records copies.
+type copiesStore interface {
+	storage.InstanceStore
+	storage.ProjectCopiesStore
+}
+
+// copiesRecorderFailing is a project store whose copies write fails from the nth call on.
+type copiesRecorderFailing struct {
+	copiesStore
+	failFrom int
+	calls    int
+}
+
+func (r *copiesRecorderFailing) UpdateCopiesIfStatus(projectID string, copies int, expected string) error {
+	r.calls++
+	if r.calls >= r.failFrom {
+		return errors.New("write refused")
+	}
+	return r.copiesStore.UpdateCopiesIfStatus(projectID, copies, expected)
+}
+
+// The count is written before the cluster is patched, because MOCO cannot take the patch back.
+func TestSetCopies_MySQLRecordFailureLeavesTheClusterAndTheBudgetAlone(t *testing.T) {
+	svc, _, mock, inst := setupMySQLCopiesTest(t)
+	reserver := &recordingReserver{held: planbudget.Reservation{PerCopy: planbudget.Size{CPUMilli: 500}, Copies: 1}}
+	svc.reserver = reserver
+	svc.store = &copiesRecorderFailing{copiesStore: svc.store.(copiesStore), failFrom: 1}
+	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3); err == nil {
+		t.Fatal("a copies count that cannot be recorded must fail the change")
+	}
+	if got := runningMySQLCopies(t, mock, inst); got != 1 {
+		t.Errorf("replicas = %d: the cluster must not grow when the count cannot be recorded", got)
+	}
+	if len(reserver.restored) != 1 || reserver.restored[0].Copies != 1 {
+		t.Errorf("restored = %+v, want the one copy put back", reserver.restored)
+	}
+}
+
+func TestSetCopies_MySQLFailedPatchUndoesTheRecordAndSaysWhenItCannot(t *testing.T) {
+	svc, store, mock, inst := setupMySQLCopiesTest(t)
+	mock.UpdateCRDError = errors.New("conflict")
+	svc.store = &copiesRecorderFailing{copiesStore: svc.store.(copiesStore), failFrom: 2}
+	err := svc.SetCopies(context.Background(), inst.ProjectID, 3)
+	if err == nil || !strings.Contains(err.Error(), "write refused") || !strings.Contains(err.Error(), "conflict") {
+		t.Fatalf("a patch that fails and a record that cannot be undone must both be reported: %v", err)
+	}
+	if again, _ := store.FindByProjectID(inst.ProjectID); *again.Copies != 3 {
+		t.Errorf("recorded copies = %d: the stale record is reported, not hidden", *again.Copies)
+	}
+}
+
+func TestSetCopies_MySQLScaleDownNamesAWayThatExists(t *testing.T) {
+	svc, _, _, inst := setupMySQLCopiesTest(t)
+	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3); err != nil {
+		t.Fatal(err)
+	}
+	err := svc.SetCopies(context.Background(), inst.ProjectID, 1)
+	if !errors.Is(err, k8s.ErrMySQLScaleDown) || !strings.Contains(err.Error(), "create a new database") || strings.Contains(err.Error(), "restore") {
+		t.Fatalf("the way out must be one that works: %v", err)
 	}
 }

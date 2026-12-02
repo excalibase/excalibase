@@ -97,7 +97,7 @@ func (s *ProvisioningService) recordPlanCopies(ctx context.Context, inst *domain
 	return nil
 }
 
-// SetCopies changes how many copies a Postgres database runs, one per node. It
+// SetCopies changes how many copies a database runs, one per node. It
 // refuses before anything changes: the engine's counts, the plan's maximum,
 // the nodes and their room, then the plan budget, which it holds while the
 // cluster is patched and gives back if the patch fails.
