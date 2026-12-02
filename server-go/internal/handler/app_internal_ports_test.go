@@ -95,3 +95,31 @@ func TestAppUpdateTurnsAPublicAppIntoAnInternalService(t *testing.T) {
 		t.Fatalf("an internal service without ports must be refused: %d %s", w.Code, w.Body)
 	}
 }
+
+func TestAppRefusesAHealthPathOnAnInternalService(t *testing.T) {
+	r, _ := setupAppRouter(t)
+	collection := "/api/projects/" + appTestProject + "/apps/"
+	body := validAppBody()
+	delete(body, "port")
+	body["internal"] = true
+	body["internalPorts"] = []map[string]any{{"port": 6379, "protocol": "TCP"}}
+	body["healthCheckPath"] = "/ready"
+	if w := doAppRequest(t, r, http.MethodPost, collection, body); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "no HTTP port") {
+		t.Fatalf("create with a path: %d %s", w.Code, w.Body)
+	}
+
+	created := createAppForTest(t, r)
+	path := collection + created.ID + "/"
+	toInternal := map[string]any{"internal": true, "port": 0, "internalPorts": []map[string]any{{"port": 6379, "protocol": "TCP"}}}
+	if w := doAppRequest(t, r, http.MethodPatch, path, toInternal); w.Code != http.StatusBadRequest {
+		t.Fatalf("turning internal while keeping the stored path must be refused: %d %s", w.Code, w.Body)
+	}
+	toInternal["healthCheckPath"] = ""
+	if w := doAppRequest(t, r, http.MethodPatch, path, toInternal); w.Code != http.StatusOK {
+		t.Fatalf("clearing the path while turning internal: %d %s", w.Code, w.Body)
+	}
+	w := doAppRequestWithVersion(t, r, http.MethodPatch, path, map[string]any{"healthCheckPath": "/ready"}, 2)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("setting a path on an internal service must be refused: %d %s", w.Code, w.Body)
+	}
+}

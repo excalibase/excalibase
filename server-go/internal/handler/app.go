@@ -302,6 +302,10 @@ func (h *AppHandler) Create(w http.ResponseWriter, r *http.Request) {
 		httpError(w, "port is required (1-65535) for a public web app", http.StatusBadRequest)
 		return
 	}
+	if req.Internal && req.HealthCheckPath != "" {
+		httpError(w, errInternalHealthPath, http.StatusBadRequest)
+		return
+	}
 	if req.Replicas == nil {
 		httpError(w, "replicas is required (0-3; 0 means stopped)", http.StatusBadRequest)
 		return
@@ -421,7 +425,12 @@ func (h *AppHandler) Update(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	wasInternal := existing.Internal
 	applyAppUpdate(existing, req)
+	if refusesInternalHealthPath(existing, req, wasInternal) {
+		httpError(w, errInternalHealthPath, http.StatusBadRequest)
+		return
+	}
 	if req.AutoDeploy != nil && *req.AutoDeploy && apphost.IsPinnedByDigest(existing.Image) {
 		httpError(w, "auto-deploy follows a tag, and this image is pinned by digest; name a tag such as ghcr.io/acme/web:main", http.StatusBadRequest)
 		return
@@ -461,6 +470,21 @@ func (h *AppHandler) Update(w http.ResponseWriter, r *http.Request) {
 }
 
 // -------------------- helpers --------------------
+
+// errInternalHealthPath: an API caller's internal service declares raw TCP ports, so an HTTP
+// health path would never answer. Only a catalog template that knows its port speaks HTTP sets one.
+const errInternalHealthPath = "an internal service has no HTTP port, so it cannot have a health check path; it is checked on its first internal port"
+
+// refusesInternalHealthPath is true when this edit leaves an internal service with a health path
+// the caller chose: sent now, or kept from before it became internal.
+func refusesInternalHealthPath(app *apphost.App, req appUpdateRequest, wasInternal bool) bool {
+	if !app.Internal {
+		return false
+	}
+	sentPath := req.HealthCheckPath != nil && *req.HealthCheckPath != ""
+	keptPath := !wasInternal && app.HealthCheckPath != ""
+	return sentPath || keptPath
+}
 
 // applyAppUpdate copies the fields the caller sent onto the stored record. The
 // status is left alone: an edit changes what the next deploy runs, not what
