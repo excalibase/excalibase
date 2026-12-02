@@ -184,8 +184,20 @@ func (c *Client) waitForPodsGone(ctx context.Context, namespace, selector string
 		if err != nil {
 			return nil, fmt.Errorf("list app pods: %w", err)
 		}
-		return namesOf(list.Items), nil
+		return namesOf(stillCounted(list.Items)), nil
 	})
+}
+
+// stillCounted drops the pods that have ended: an evicted pod stays in the API until pod garbage
+// collection but runs nothing and holds no disk, so waiting for it only stalls a stop.
+func stillCounted(pods []corev1.Pod) []corev1.Pod {
+	kept := make([]corev1.Pod, 0, len(pods))
+	for i := range pods {
+		if phase := pods[i].Status.Phase; phase != corev1.PodFailed && phase != corev1.PodSucceeded {
+			kept = append(kept, pods[i])
+		}
+	}
+	return kept
 }
 
 func (c *Client) waitForReplicaSetsGone(ctx context.Context, namespace, selector string, timeout time.Duration) error {

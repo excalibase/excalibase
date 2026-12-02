@@ -78,6 +78,10 @@ Only the token's owner can rotate it, with one exception: a platform admin may r
 
 Off by default (Helm `env.FEATURE_PROJECTSTORESHADOW`, or `.env` on a single host; same on both). Nothing reads project containers yet (the reads move over in release R3); the flag is in place for that. Where a container fact (org, owner, name, namespace, status, deletion times) is read through a project container, the read is also compared with the database row the container mirrors, and every column that differs is logged as `project shadow mismatch` with both ids. The answer always comes from the container and a failed comparison never fails the read. Turn it on while the container reads are introduced (release R2 and after) and expect no lines; any line is drift the parity check should also have alerted on.
 
+#### App disks that one pod can mount (EXC-917, `FEATURE_APP_DISK_RWOP`)
+
+Off by default (Helm `env.FEATURE_APP_DISK_RWOP`, or `.env` on a single host; the single host ignores it, since Docker and Podman have no such mode). On, a new app disk on Kubernetes is made `ReadWriteOncePod`, so two pods can never mount it, even for a moment during a rollout or a restore. A disk that already exists keeps its mode (a claim's mode cannot change); only new disks get the new one. Turn it on only on a storage class that supports `ReadWriteOncePod`; try it on the real class (openebs lvm-localpv in prod) before enabling it there, because it was tested only on k3d with local-path.
+
 #### Access keys (EXC-763, `FEATURE_ACCESSKEYS`)
 
 Off by default (Helm `env.FEATURE_ACCESSKEYS`, or `.env` on a single host; same on both). On, `POST /api/auth/tokens` mints an **access key** instead of an `excb_` token: a public **access key ID** (`EXCK` and 16 characters, safe to log and show) and a **secret access key** (43 characters, shown once). Clients send one header, `Authorization: Bearer <accessKeyId>.<secretAccessKey>`, which is the `token` field of the response; nothing about MCP, the SDK or a script changes except the string.

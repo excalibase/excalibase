@@ -210,6 +210,35 @@ func TestWaitForAppPodsGone_ATerminatingPodStillCounts(t *testing.T) {
 	}
 }
 
+// An evicted pod stays in the API until pod garbage collection: it runs nothing and holds nothing.
+func TestWaitForAppPodsGone_FinishedAndEvictedPodsAreNotWaitedFor(t *testing.T) {
+	for _, phase := range []corev1.PodPhase{corev1.PodFailed, corev1.PodSucceeded} {
+		c, clientset := newLifecycleFakeClient()
+		app := fullApp()
+		pod := appPodObject(app, "web-1")
+		pod.Status.Phase = phase
+		if _, err := clientset.CoreV1().Pods(testNamespace).Create(context.Background(), pod, metav1.CreateOptions{}); err != nil {
+			t.Fatalf("seed pod: %v", err)
+		}
+		if err := c.WaitForAppPodsGone(context.Background(), testNamespace, app.ID, shortWait); err != nil {
+			t.Errorf("a %s pod held the stop: %v", phase, err)
+		}
+	}
+}
+
+func TestWaitForAppPodsGone_APendingPodStillCounts(t *testing.T) {
+	c, clientset := newLifecycleFakeClient()
+	app := fullApp()
+	pod := appPodObject(app, "web-1")
+	pod.Status.Phase = corev1.PodPending
+	if _, err := clientset.CoreV1().Pods(testNamespace).Create(context.Background(), pod, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("seed pod: %v", err)
+	}
+	if err := c.WaitForAppPodsGone(context.Background(), testNamespace, app.ID, shortWait); !errors.Is(err, ErrAppPodsRemain) {
+		t.Errorf("err = %v, a pod that has not run yet can still start", err)
+	}
+}
+
 func TestWaitForAppPodsGone_IgnoresOtherApps(t *testing.T) {
 	c, clientset := newLifecycleFakeClient()
 	other := fullApp()
