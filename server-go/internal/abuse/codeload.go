@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -24,13 +25,14 @@ func (e *CodeLoadRefusal) Error() string {
 func (e *CodeLoadRefusal) Unwrap() error { return ErrEnvLoadsCode }
 
 // writablePaths are where any process, or a download, can put a file.
-var writablePaths = []string{"/tmp", "/var/tmp", "/dev/shm", "/proc"}
+// The app's disk mount paths are added per app: a disk is as writable as /tmp.
+var writablePaths = []string{"/tmp", "/var/tmp", "/var/run", "/var/cache", "/dev/shm", "/proc"}
 
 var schemePrefix = regexp.MustCompile(`^[a-z][a-z0-9+.-]*:`)
 
 // nodeCodeFlags are the Node.js options that load a module before the program runs. Node reads
 // "_" and "-" alike in a flag name and drops double quotes anywhere in NODE_OPTIONS.
-var nodeCodeFlags = map[string]bool{"--import": true, "--require": true, "-r": true, "--loader": true, "--experimental-loader": true}
+var nodeCodeFlags = map[string]bool{"--import": true, "--require": true, "-r": true, "--loader": true, "--experimental-loader": true, "--openssl-config": true, "--env-file": true}
 
 // The variables the content rules read, by the kind of value they hold.
 var (
@@ -40,17 +42,28 @@ var (
 	locationVars = map[string]bool{
 		"PYTHONSTARTUP": true, "LD_PRELOAD": true, "BASH_ENV": true, "LD_AUDIT": true, "LD_LIBRARY_PATH": true,
 		"PYTHONPATH": true, "PYTHONHOME": true, "NODE_PATH": true, "RUBYLIB": true, "PERL5LIB": true,
-		"DOTNET_STARTUP_HOOKS": true, "CORECLR_PROFILER_PATH": true, "OPENSSL_CONF": true, "GCONV_PATH": true,
+		"DOTNET_STARTUP_HOOKS": true, "CORECLR_PROFILER_PATH": true, "OPENSSL_CONF": true, "GCONV_PATH": true, "PHP_INI_SCAN_DIR": true, "LOGGING_CONFIG": true,
 	}
 	otherCodeVars = map[string]bool{"PERL5OPT": true, "RUBYOPT": true, "PYTHONWARNINGS": true}
 )
 
-func untrustedPath(location string) bool {
+// writableSet is every path prefix an outside file can sit under: the fixed list and the app's disk mounts.
+func writableSet(mounts []string) []string {
+	set := slices.Clone(writablePaths)
+	for _, mount := range mounts {
+		if cleaned := path.Clean(strings.ToLower(strings.TrimSpace(mount))); cleaned != "." && cleaned != "/" {
+			set = append(set, cleaned)
+		}
+	}
+	return set
+}
+
+func untrustedPath(location string, writable []string) bool {
 	cleaned := path.Clean(location)
 	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
 		return true
 	}
-	for _, prefix := range writablePaths {
+	for _, prefix := range writable {
 		if cleaned == prefix || strings.HasPrefix(cleaned, prefix+"/") {
 			return true
 		}
@@ -60,16 +73,16 @@ func untrustedPath(location string) bool {
 
 // untrustedLocation says whether a location is inline, remote, expanded from a
 // variable, or a writable path. Any URL scheme counts; "file:" is read as a path.
-func untrustedLocation(location string) bool {
+func untrustedLocation(location string, writable []string) bool {
 	location = strings.ToLower(strings.TrimSpace(location))
 	if strings.ContainsAny(location, "$`\\") {
 		return true
 	}
 	if rest, isFile := strings.CutPrefix(location, "file:"); isFile {
 		rest = strings.TrimPrefix(strings.TrimPrefix(rest, "//localhost"), "//")
-		return strings.Contains(rest, "%") || untrustedPath("/"+strings.TrimLeft(rest, "/"))
+		return strings.Contains(rest, "%") || untrustedPath("/"+strings.TrimLeft(rest, "/"), writable)
 	}
-	return schemePrefix.MatchString(location) || untrustedPath(location)
+	return schemePrefix.MatchString(location) || untrustedPath(location, writable)
 }
 
 func dropQuotes(value string) string {
@@ -80,7 +93,9 @@ func dropQuotes(value string) string {
 // run code from outside the image: Node, JVM, Perl, Ruby and Python options,
 // preloaded libraries and startup files. Names are case sensitive, as they are
 // in the process environment.
-func LoadsCode(name, value string) bool {
+func LoadsCode(name, value string) bool { return loadsCode(name, value, writableSet(nil)) }
+
+func loadsCode(name, value string, writable []string) bool {
 	// k8s expands $(VAR) in a literal and docker does not, and shells expand more: a guarded value carries none of it.
 	if isCodeLoadName(name) && strings.ContainsAny(value, "$`") {
 		return true
@@ -88,12 +103,12 @@ func LoadsCode(name, value string) bool {
 	switch {
 	case nodeOptionVars[name]:
 		// inside quotes Node reads a backslash as an escape, so "--im\\port" is --import
-		return strings.Contains(value, "\\") || optionsLoadCode(strings.Fields(dropQuotes(value)), true, true)
+		return strings.Contains(value, "\\") || optionsLoadCode(strings.Fields(dropQuotes(value)), true, true, writable)
 	case javaOptionVars[name]:
 		// catalina.sh and other launchers pass these through a shell
-		return strings.ContainsAny(value, ";|&\\") || optionsLoadCode(strings.Fields(dropQuotes(value)), false, true)
+		return strings.ContainsAny(value, ";|&\\") || optionsLoadCode(strings.Fields(dropQuotes(value)), false, true, writable)
 	case locationVars[name]:
-		return locationListLoadsCode(value)
+		return locationListLoadsCode(value, writable)
 	case name == "PERL5OPT":
 		return perlOptionsLoadCode(value)
 	case name == "RUBYOPT":
@@ -108,6 +123,17 @@ func LoadsCode(name, value string) bool {
 // command, carries a loader or agent flag that points outside the image.
 // Only loader flags are read: a shell command line is not parsed.
 func CommandLoadsCode(args []string) bool {
+	return commandLoadsCode(args, nil, nil, writableSet(nil))
+}
+
+// commandLoadsCode reads the command as the runtime will run it: Kubernetes and Docker both
+// replace $(NAME) with the container's variable of that name before the process starts.
+// A name whose value is a secret or a reference cannot be read, so it is refused.
+func commandLoadsCode(args []string, env map[string]string, opaque []string, writable []string) bool {
+	args, opaqueUsed := expandEnvRefs(args, env, opaque)
+	if opaqueUsed {
+		return true
+	}
 	tokens := make([]string, 0, len(args))
 	for _, arg := range args {
 		if strings.HasPrefix(arg, "-") && strings.Contains(arg, `\`) {
@@ -115,23 +141,23 @@ func CommandLoadsCode(args []string) bool {
 		}
 		tokens = append(tokens, dropQuotes(arg))
 	}
-	return optionsLoadCode(tokens, true, false) || optionsLoadCode(tokens, false, false)
+	return optionsLoadCode(tokens, true, false, writable) || optionsLoadCode(tokens, false, false, writable)
 }
 
 // optionsLoadCode reads Node flags (node) or JVM flags (not node) from a token list.
-func optionsLoadCode(tokens []string, node, strict bool) bool {
+func optionsLoadCode(tokens []string, node, strict bool, writable []string) bool {
 	for i, token := range tokens {
-		if node && nodeFlagLoadsCode(tokens, i, strict) {
+		if node && nodeFlagLoadsCode(tokens, i, strict, writable) {
 			return true
 		}
-		if !node && javaFlagLoadsCode(token) {
+		if !node && javaFlagLoadsCode(token, writable) {
 			return true
 		}
 	}
 	return false
 }
 
-func nodeFlagLoadsCode(tokens []string, at int, strict bool) bool {
+func nodeFlagLoadsCode(tokens []string, at int, strict bool, writable []string) bool {
 	flag, argument, joined := strings.Cut(strings.ToLower(tokens[at]), "=")
 	flag = strings.ReplaceAll(flag, "_", "-")
 	if strings.HasPrefix(flag, "--inspect") || strings.HasPrefix(flag, "--debug") {
@@ -147,14 +173,14 @@ func nodeFlagLoadsCode(tokens []string, at int, strict bool) bool {
 		// a bare -r is also a common flag of other programs: only a URL or an expansion counts
 		return strings.ContainsAny(argument, "$`") || schemePrefix.MatchString(argument)
 	}
-	return untrustedLocation(argument)
+	return untrustedLocation(argument, writable)
 }
 
-func javaFlagLoadsCode(token string) bool {
+func javaFlagLoadsCode(token string, writable []string) bool {
 	lower := strings.ToLower(token)
-	for _, flag := range []string{"-javaagent:", "-agentpath:"} {
+	for _, flag := range []string{"-javaagent:", "-agentpath:", "-dlogging.config=", "--logging.config="} {
 		if rest, found := strings.CutPrefix(lower, flag); found {
-			return untrustedLocation(rest)
+			return untrustedLocation(rest, writable)
 		}
 	}
 	for _, flag := range []string{"-agentlib:", "-xrunjdwp", "-xbootclasspath", "-xx:onerror", "-xx:onoutofmemoryerror", "-xx:vmoptionsfile", "-xx:flags="} {
@@ -167,13 +193,13 @@ func javaFlagLoadsCode(token string) bool {
 
 // locationListLoadsCode reads a value that names files, alone or as a list
 // separated by ":" or blanks.
-func locationListLoadsCode(value string) bool {
+func locationListLoadsCode(value string, writable []string) bool {
 	lower := strings.ToLower(strings.TrimSpace(value))
 	if strings.ContainsAny(lower, "$`\\") || strings.Contains(lower, "://") || schemePrefix.MatchString(lower) && !strings.HasPrefix(lower, "/") {
 		return true
 	}
 	for _, entry := range strings.FieldsFunc(lower, func(r rune) bool { return r == ':' || r == ' ' || r == '\t' || r == ';' }) {
-		if untrustedPath(entry) {
+		if untrustedPath(entry, writable) {
 			return true
 		}
 	}
@@ -216,9 +242,13 @@ func pythonWarningsLoadCode(value string) bool {
 
 // CodeLoadVariables are the variables of an environment that load outside code, sorted.
 func CodeLoadVariables(values map[string]string) []string {
+	return codeLoadVariables(values, writableSet(nil))
+}
+
+func codeLoadVariables(values map[string]string, writable []string) []string {
 	var found []string
 	for name, value := range values {
-		if LoadsCode(name, value) {
+		if loadsCode(name, value, writable) {
 			found = append(found, name)
 		}
 	}
@@ -241,4 +271,31 @@ func OpaqueCodeVariables(names []string) []string {
 	}
 	sort.Strings(found)
 	return found
+}
+
+// envRef matches Kubernetes' $(NAME) and the "$$" that escapes it.
+var envRef = regexp.MustCompile(`\$\$|\$\(([^)]*)\)`)
+
+// expandEnvRefs replaces each $(NAME) with the literal value of that variable. It reports true when
+// an argument names a secret or a reference, whose value is unknown and could be a loader flag.
+// Names the app does not define stay as written, as they do at runtime.
+func expandEnvRefs(args []string, env map[string]string, opaque []string) ([]string, bool) {
+	opaqueUsed := false
+	expanded := make([]string, len(args))
+	for i, arg := range args {
+		expanded[i] = envRef.ReplaceAllStringFunc(arg, func(match string) string {
+			if match == "$$" {
+				return match
+			}
+			name := match[2 : len(match)-1]
+			if slices.Contains(opaque, name) {
+				opaqueUsed = true
+			}
+			if value, known := env[name]; known {
+				return value
+			}
+			return match
+		})
+	}
+	return expanded, opaqueUsed
 }
