@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"github.com/excalibase/provisioning-poc/internal/abusetriage"
 	"github.com/excalibase/provisioning-poc/internal/adminconsole"
 	"github.com/excalibase/provisioning-poc/internal/banner"
 	"net/http"
@@ -147,6 +148,7 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 		noticeHandler:         notices,
 		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(matrixAttention{})),
 		adminBehaviourHandler: handler.NewAdminBehaviourHandler(matrixReviews{}, 14),
+		abuseTriageHandler:    abusetriage.NewHandler(emptyTriageStore{}, abusetriage.Config{GrowthFactor: 2, DailyCap: 10, Now: time.Now}),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(matrixAnalytics{}, features.NewStatic(features.All()...)),
 		adminNetworkHandler:   handler.NewAdminNetworkHandler(matrixAttacks{}, features.NewStatic(features.All()...)),
 		adminAudit:            handler.NewAdminAuditHandler(adminconsole.NewAuditLog(matrixAudit{}), adminconsole.NewUserDetails(matrixAudit{}, nil)),

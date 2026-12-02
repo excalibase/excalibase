@@ -30,9 +30,11 @@ const (
 	capResourcePolicies = "policies"
 	capResourceProjects = "projects"
 	capResourceEmail    = "email"
+	capResourceTriage   = "triage"
 	capActionRead       = "read"
 	capActionInfo       = "info"
 	capActionSend       = "send"
+	capActionWrite      = "write"
 
 	errBodyCapability = `{"error":"token is not permitted to call this endpoint"}`
 
@@ -43,6 +45,8 @@ const (
 	vaultUnsealRoute     = "/api/vault/unseal"
 	serviceAccountsRoute = "/api/admin/service-accounts"
 	tokensRoute          = "/api/auth/tokens"
+	triageQueueRoute     = "/api/admin/triage/queue"
+	triageRunsRoute      = "/api/admin/triage/runs"
 )
 
 var (
@@ -57,6 +61,9 @@ var (
 	// permissionDocumentRoute is the engine's one read of a project's API
 	// permissions (EXC-370); nothing below it is readable with a capability.
 	permissionDocumentRoute = regexp.MustCompile(`^/api/provision/[^/]+/permissions$`)
+	// triageContextRoute and triageReportRoute are the abuse triage agent's per-review calls (EXC-756).
+	triageContextRoute = regexp.MustCompile(`^/api/admin/triage/reviews/[0-9]+/context$`)
+	triageReportRoute  = regexp.MustCompile(`^/api/admin/triage/reviews/[0-9]+/report$`)
 )
 
 // RequiredCapability returns the capability a request must be granted before a
@@ -77,8 +84,14 @@ func RequiredCapability(method, rawPath string) (auth.Capability, bool) {
 	if method == http.MethodPost && cleaned == vaultUnsealRoute {
 		return auth.VaultUnsealCapability(), true
 	}
+	if method == http.MethodPost && (triageReportRoute.MatchString(cleaned) || cleaned == triageRunsRoute) {
+		return TriageWriteCapability(), true
+	}
 	if method != http.MethodGet && method != http.MethodHead {
 		return auth.Capability{}, false
+	}
+	if cleaned == triageQueueRoute || triageContextRoute.MatchString(cleaned) {
+		return TriageReadCapability(), true
 	}
 	if secret, ok := strings.CutPrefix(cleaned, vaultSecretPrefix); ok {
 		if secret == "" {
@@ -117,6 +130,17 @@ func RequiresServiceTokenManager(method, rawPath string) bool {
 // EmailRelayCapability is the capability POST /internal/email/send demands.
 func EmailRelayCapability() auth.Capability {
 	return auth.Capability{Resource: capResourceEmail, Action: capActionSend}
+}
+
+// TriageReadCapability and TriageWriteCapability are what the abuse triage agent's
+// token holds: read the review queue and context, post a report and a heartbeat.
+// Neither can suspend, dismiss or change a review.
+func TriageReadCapability() auth.Capability {
+	return auth.Capability{Resource: capResourceTriage, Action: capActionRead}
+}
+
+func TriageWriteCapability() auth.Capability {
+	return auth.Capability{Resource: capResourceTriage, Action: capActionWrite}
 }
 
 // normalizePath resolves "." and ".." the way the router will, so the gate can
