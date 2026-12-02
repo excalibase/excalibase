@@ -26,7 +26,7 @@ func TestCopiesRoute_FollowsDbhaOrPlanBudgetOnTheRealRouter(t *testing.T) {
 				deps.features = features.NewStatic(tc.flags...)
 			})
 			code := matrixRequest(router, http.MethodPut, "/api/provision/proj-a/copies", who[callerDeveloper])
-			if mounted := code != http.StatusNotFound; mounted != tc.mounted {
+			if (code != http.StatusNotFound) != tc.mounted {
 				t.Errorf("PUT copies with %s = %d, mounted want %v", tc.name, code, tc.mounted)
 			}
 		})
