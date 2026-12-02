@@ -34,9 +34,6 @@ type ProjectReader interface {
 	ProjectsOfOrg(ctx context.Context, orgID string) ([]domain.Project, error)
 	// DatabasesInProject counts the databases (rows of database_instances) a container holds.
 	DatabasesInProject(ctx context.Context, projectID string) (int, error)
-	// ServicesOfProject lists what a container holds: its databases, apps and
-	// sites, oldest first. An empty container has none.
-	ServicesOfProject(ctx context.Context, projectID string) ([]domain.ProjectService, error)
 }
 
 // ProjectWriter writes containers and the database rows that point at them.
@@ -65,6 +62,9 @@ type ProjectWriter interface {
 // writer transaction.
 type ProjectWriteStore interface {
 	ProjectReader
+	// ServicesOfProject lists what a container holds: its databases, apps and
+	// sites, oldest first. An empty container has none.
+	ServicesOfProject(ctx context.Context, projectID string) ([]domain.ProjectService, error)
 	// WithV2Writer runs fn in one transaction with the mirror triggers told to
 	// stand aside; an error from fn rolls everything back.
 	WithV2Writer(ctx context.Context, fn func(ProjectWriter) error) error
