@@ -1,0 +1,37 @@
+# Cloudflare Tunnel connector (EXC-926): the customer's own cloudflared, so a
+# database is reached through their Cloudflare account with no public port.
+format: excalibase.template/v1
+id: cloudflare-tunnel
+name: Cloudflare Tunnel connector
+category: network
+license: Apache-2.0
+feature: tunneltemplate
+summary: Reach this project's database through your own Cloudflare Tunnel, with no public database port.
+description: >-
+  One app named cloudflared that dials out to Cloudflare with the token of a
+  tunnel in your own Cloudflare account. It reaches only Cloudflare's tunnel
+  edge (port 7844) and this project's database; it has no public address, and
+  no app of the project can connect to it or through it. In your Cloudflare
+  dashboard, give the tunnel a public hostname of type TCP that points at the
+  database's internal host and port, protect it with an Access policy, and
+  connect with cloudflared access tcp. Access, its users and its limits are
+  your Cloudflare account's. The connector runs at the plan's app size and its
+  traffic counts toward the plan's outbound bandwidth. Image
+  cloudflare/cloudflared 2026.11.2, pinned by digest; it does not update itself.
+inputs:
+  - name: TUNNEL_TOKEN
+    label: Tunnel token
+    description: >-
+      The token of a tunnel in your Cloudflare account (Zero Trust, Networks,
+      Tunnels). It is kept as this app's secret and never shown again.
+apps:
+  - name: cloudflared
+    image: cloudflare/cloudflared@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6
+    internal: true
+    internalPorts: [2000]
+    replicas: 1
+    egress: cloudflare-tunnel
+    args: ["tunnel", "--no-autoupdate", "--metrics", "0.0.0.0:2000", "run"]
+    env:
+      - name: TUNNEL_TOKEN
+        value: "${{ input.TUNNEL_TOKEN }}"

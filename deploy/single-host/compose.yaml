@@ -505,6 +505,8 @@ services:
       FEATURE_MAJORUPGRADE: ${FEATURE_MAJORUPGRADE:-false}
       # Self-managed service templates beside the starters (EXC-669).
       FEATURE_TEMPLATECATALOG: ${FEATURE_TEMPLATECATALOG:-false}
+      # The Cloudflare Tunnel connector template (EXC-926); needs APP_EGRESS to dial out.
+      FEATURE_TUNNELTEMPLATE: ${FEATURE_TUNNELTEMPLATE:-false}
       # Apps build on git push (EXC-547): plan limits only so far; builds
       # themselves are not offered on single-host until EXC-671's runner.
       FEATURE_APPGITBUILDS: ${FEATURE_APPGITBUILDS:-false}

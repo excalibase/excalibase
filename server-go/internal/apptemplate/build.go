@@ -52,6 +52,8 @@ type BuildInput struct {
 	DatabaseName string
 	NewID        func() string
 	Secret       func(n int) (string, error)
+	// Inputs are the values the deployer typed in, by input name.
+	Inputs InputValues
 }
 
 // SecretValues maps a vault path to the value stored there. It never prints its values.
@@ -96,6 +98,9 @@ type resolved struct {
 func (t *Template) Build(in BuildInput) (*Built, error) {
 	if in.NewID == nil || in.Secret == nil {
 		return nil, errors.New("a build needs an id source and a secret source")
+	}
+	if err := t.checkInputs(in.Inputs); err != nil {
+		return nil, err
 	}
 	specs := make(map[string]*AppSpec, len(t.Apps))
 	values := make(map[string]map[string]resolved, len(t.Apps))
@@ -173,6 +178,9 @@ func resolve(parts []part, in BuildInput, specs map[string]*AppSpec, values map[
 				return resolved{}, ErrSecretGeneration
 			}
 			b.WriteString(value)
+			out.secret = true
+		case exprInput:
+			b.WriteString(in.Inputs[p.expr.variable])
 			out.secret = true
 		case exprAppHost:
 			b.WriteString(p.expr.app)

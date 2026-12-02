@@ -45,23 +45,30 @@ const (
 )
 
 // Categories group the catalog in Studio.
-var Categories = []string{"starter", "database", "cache", "queue", "search", "monitoring", "analytics"}
+var Categories = []string{"starter", "database", "cache", "queue", "search", "monitoring", "analytics", "network"}
 
 // ErrInvalidTemplate marks a document that is not a valid template.
 var ErrInvalidTemplate = errors.New("invalid template")
 
-var validTemplateID = regexp.MustCompile(`^[a-z][a-z0-9-]{0,48}[a-z0-9]$`)
+var (
+	validTemplateID = regexp.MustCompile(`^[a-z][a-z0-9-]{0,48}[a-z0-9]$`)
+	validFeature    = regexp.MustCompile(`^[a-z0-9]{1,40}$`)
+)
 
 // Template is one parsed, validated template.
 type Template struct {
-	Format      string    `json:"format"`
-	ID          string    `json:"id"`
-	Name        string    `json:"name"`
-	Summary     string    `json:"summary"`
-	Description string    `json:"description,omitempty"`
-	Category    string    `json:"category,omitempty"`
-	License     string    `json:"license,omitempty"`
-	Apps        []AppSpec `json:"apps"`
+	Format      string `json:"format"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Summary     string `json:"summary"`
+	Description string `json:"description,omitempty"`
+	Category    string `json:"category,omitempty"`
+	License     string `json:"license,omitempty"`
+	// Feature names the flag that shows the template; empty is shown with its catalog.
+	Feature string `json:"feature,omitempty"`
+	// Inputs are values the deployer types in on deploy (EXC-926), kept as secrets.
+	Inputs []InputSpec `json:"inputs,omitempty"`
+	Apps   []AppSpec   `json:"apps"`
 	// Source is the document as written, shown on the details page.
 	Source string `json:"-"`
 	// Catalog marks a template of the flagged catalog (EXC-669), not a starter.
@@ -82,6 +89,8 @@ type AppSpec struct {
 	Env             []EnvSpec `json:"env,omitempty"`
 	// MinMemory is the least memory per copy the image runs in; a smaller plan is refused.
 	MinMemory string `json:"minMemory,omitempty"`
+	// Egress narrows where the app may connect to (apphost.Egress*).
+	Egress string `json:"egress,omitempty"`
 }
 
 // MinMemoryBytes is MinMemory in bytes, 0 when the app names none.
@@ -153,6 +162,12 @@ func (t *Template) validate() error {
 		return invalid("license exceeds %d characters", maxLicenseLength)
 	case len(t.Apps) == 0 || len(t.Apps) > MaxTemplateApps:
 		return invalid("a template declares 1 to at most %d apps", MaxTemplateApps)
+	case t.Feature != "" && !validFeature.MatchString(t.Feature):
+		return invalid("feature must be 1-40 lowercase letters or digits")
+	}
+	inputs, err := t.validateInputs()
+	if err != nil {
+		return err
 	}
 	byName := make(map[string]*AppSpec, len(t.Apps))
 	for i := range t.Apps {
@@ -166,11 +181,11 @@ func (t *Template) validate() error {
 		byName[app.Name] = app
 	}
 	for i := range t.Apps {
-		if err := t.Apps[i].validateEnv(byName); err != nil {
+		if err := t.Apps[i].validateEnv(byName, inputs); err != nil {
 			return err
 		}
 	}
-	return nil
+	return inputs.unused()
 }
 
 const appError = "app %q: %v"
@@ -192,7 +207,7 @@ func (a *AppSpec) validateShape() error {
 	return nil
 }
 
-func (a *AppSpec) validateEnv(apps map[string]*AppSpec) error {
+func (a *AppSpec) validateEnv(apps map[string]*AppSpec, inputs inputUse) error {
 	seen := make(map[string]bool, len(a.Env))
 	for _, v := range a.Env {
 		if err := apphost.ValidateEnvName(v.Name); err != nil {
@@ -202,14 +217,9 @@ func (a *AppSpec) validateEnv(apps map[string]*AppSpec) error {
 			return invalid("app %q declares %s twice", a.Name, v.Name)
 		}
 		seen[v.Name] = true
-		parts, err := parseValue(v.Value)
+		parts, err := checkedParts(v.Value, apps, inputs)
 		if err != nil {
 			return invalid("app %q, %s: %v", a.Name, v.Name, err)
-		}
-		for _, p := range parts {
-			if err := checkTarget(p.expr, apps); err != nil {
-				return invalid("app %q, %s: %v", a.Name, v.Name, err)
-			}
 		}
 		if v.ShowOnce && !generated(parts, apps) {
 			return invalid("app %q, %s: showOnce is only for a value holding a generated secret", a.Name, v.Name)
@@ -219,6 +229,23 @@ func (a *AppSpec) validateEnv(apps map[string]*AppSpec) error {
 		return invalid("app %q declares more than %d variables", a.Name, apphost.MaxEnvVars)
 	}
 	return nil
+}
+
+// checkedParts parses a value and holds each expression to the template's apps and inputs.
+func checkedParts(value string, apps map[string]*AppSpec, inputs inputUse) ([]part, error) {
+	parts, err := parseValue(value)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range parts {
+		if err := checkTarget(p.expr, apps); err != nil {
+			return nil, err
+		}
+		if err := inputs.use(p.expr); err != nil {
+			return nil, err
+		}
+	}
+	return parts, nil
 }
 
 // checkTarget: an app expression names an app of this template, and a
@@ -289,7 +316,7 @@ func (a *AppSpec) record(id, projectID string, tier domain.TierType) *apphost.Ap
 	app := &apphost.App{
 		ID: id, ProjectID: projectID, Name: a.Name, Image: a.Image,
 		Port: a.Port, Internal: a.Internal, HealthCheckPath: a.HealthCheckPath,
-		Args: cloneStrings(a.Args), Env: []apphost.EnvVar{}, Tier: tier,
+		Args: cloneStrings(a.Args), Env: []apphost.EnvVar{}, Tier: tier, Egress: a.Egress,
 	}
 	if a.Replicas != nil {
 		app.Replicas = *a.Replicas
@@ -327,14 +354,17 @@ type Facts struct {
 	// NeedsDatabase: a variable references the project's database.
 	NeedsDatabase bool `json:"needsDatabase"`
 	// GeneratesSecrets: a variable holds secret(n), so the deploy needs a vault.
-	GeneratesSecrets bool  `json:"generatesSecrets"`
-	DiskBytes        int64 `json:"diskBytes"`
+	GeneratesSecrets bool `json:"generatesSecrets"`
+	// TakesInputs: the deployer types in values, kept in the vault too.
+	TakesInputs bool  `json:"takesInputs"`
+	DiskBytes   int64 `json:"diskBytes"`
 }
 
 func (t *Template) Facts() Facts {
-	facts := Facts{Apps: len(t.Apps)}
+	facts := Facts{Apps: len(t.Apps), TakesInputs: len(t.Inputs) > 0}
 	for _, app := range t.Apps {
-		if app.Internal {
+		// A tunnel connector only dials out; nothing in the project connects to it.
+		if app.Internal && app.Egress != apphost.EgressCloudflareTunnel {
 			facts.NeedsPrivateNetwork = true
 		}
 		if app.Disk != nil {
