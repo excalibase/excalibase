@@ -59,7 +59,7 @@ func TestAnAllowanceCanBeZeroOrChangedAndABadOneStopsTheBoot(t *testing.T) {
 	}
 }
 
-func TestProBudgetHoldsOneStandardDatabaseCopy(t *testing.T) {
+func TestProBudgetNumbersHoldOneStandardCopy(t *testing.T) {
 	clearPlanBudgetEnv(t)
 	pro := Load().PlanBudget.Standard
 	standard, err := GetTierConfig("STANDARD")
