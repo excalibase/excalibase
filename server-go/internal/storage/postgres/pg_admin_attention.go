@@ -41,6 +41,28 @@ const (
 	failedTotalSQL = `SELECT COUNT(*) FROM database_instances di WHERE ` + failedFilter
 )
 
+const (
+	// A marked container is judged as the sweep judges it: an app or site holds it by container_id,
+	// or by the project id the container was made for. A container nothing holds is not stuck: the
+	// sweep removes it on its next pass.
+	stuckHeldBy = `(t.container_id = p.id OR (p.legacy_id IS NOT NULL AND t.project_id = p.legacy_id))`
+	stuckFilter = `p.status = 'DELETED' AND (EXISTS (SELECT 1 FROM apps t WHERE ` + stuckHeldBy + `) OR EXISTS (SELECT 1 FROM sites t WHERE ` + stuckHeldBy + `))`
+
+	stuckPageSQL = `
+		SELECT id, name, org_id, org_name, apps, sites, marked_at FROM (
+			SELECT p.id, p.name, p.org_id, COALESCE(o.name, '') AS org_name,
+			       (SELECT COUNT(*) FROM apps t WHERE ` + stuckHeldBy + `) AS apps,
+			       (SELECT COUNT(*) FROM sites t WHERE ` + stuckHeldBy + `) AS sites,
+			       COALESCE(p.deleted_at, p.updated_at) AS marked_at
+			FROM projects p LEFT JOIN orgs o ON o.id = p.org_id
+			WHERE ` + stuckFilter + `) marked
+		WHERE (NOT $1::bool OR (marked_at, id) < ($2::timestamptz, $3::text))
+		ORDER BY marked_at DESC, id DESC
+		LIMIT $4`
+
+	stuckTotalSQL = `SELECT COUNT(*) FROM projects p WHERE ` + stuckFilter
+)
+
 // cursorArgs are a cursor's time and id as query arguments; a nil time is SQL NULL.
 func cursorArgs(after *adminconsole.Cursor) (any, string) {
 	if after == nil || after.At == nil {
@@ -117,6 +139,36 @@ func (a *AdminConsole) ListFailedProjects(ctx context.Context, query adminconsol
 			cursor.At = &last.Time
 		}
 		page.NextCursor = adminconsole.EncodeCursor(cursor)
+	}
+	return page, nil
+}
+
+// ListStuckContainers pages the marked containers that apps or sites still hold, newest mark first.
+func (a *AdminConsole) ListStuckContainers(ctx context.Context, query adminconsole.AttentionQuery) (adminconsole.CursorPage[adminconsole.StuckContainerBrief], error) {
+	page := adminconsole.CursorPage[adminconsole.StuckContainerBrief]{Items: []adminconsole.StuckContainerBrief{}}
+	if err := a.db.QueryRowContext(ctx, stuckTotalSQL).Scan(&page.Total); err != nil {
+		return page, fmt.Errorf("count stuck containers: %w", err)
+	}
+	at, id := cursorArgs(query.After)
+	rows, err := a.db.QueryContext(ctx, stuckPageSQL, query.After != nil && at != nil, at, id, query.Limit+1)
+	if err != nil {
+		return page, fmt.Errorf("stuck containers page: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var brief adminconsole.StuckContainerBrief
+		if err := rows.Scan(&brief.ContainerID, &brief.ContainerName, &brief.OrgID, &brief.OrgName, &brief.Apps, &brief.Sites, &brief.MarkedAt); err != nil {
+			return page, err
+		}
+		page.Items = append(page.Items, brief)
+	}
+	if err := rows.Err(); err != nil {
+		return page, err
+	}
+	if len(page.Items) > query.Limit {
+		page.Items = page.Items[:query.Limit]
+		last := page.Items[query.Limit-1]
+		page.NextCursor = adminconsole.EncodeCursor(adminconsole.Cursor{At: &last.MarkedAt, ID: last.ContainerID})
 	}
 	return page, nil
 }

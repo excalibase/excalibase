@@ -80,6 +80,7 @@ func main() {
 	if err := cfg.Validate(); err != nil {
 		log.Fatalf("invalid configuration: %v", err)
 	}
+	log.Printf("deployment mode: %s", cfg.DeploymentMode)
 	unseal, err := config.LoadVaultUnseal()
 	if err == nil {
 		err = unseal.CheckDeployment(cfg.ProvisionerMode, cfg.VaultURL)
@@ -201,7 +202,8 @@ func runServer(cfg config.AppConfig) {
 	sqlStore := buildPlatformStore(cfg)
 	defer sqlStore.Close()
 	checkBootPolicy(cfg, sqlStore)
-	wirePlanBudget(cfg, sqlStore)
+	budgetGate := wirePlanBudget(cfg, sqlStore)
+	wireOverBudgetMail(cfg, sqlStore, budgetGate, buildEmailSender(cfg))
 
 	// Use platform store as InstanceStore (same interface)
 	var store storage.InstanceStore = sqlStore
@@ -2320,7 +2322,7 @@ func serveConfigAt(cfg config.AppConfig, flags features.Flags, now func() time.T
 	return func(w http.ResponseWriter, r *http.Request) {
 		body := configBody{DeploymentMode: cfg.DeploymentMode, AppHosting: cfg.AppHostingEnabled, Sites: cfg.SitesAvailable(),
 			SiteGitBuilds: cfg.SiteGitBuildsOn(),
-			CustomDomains: customDomainsOn(cfg), SiteCustomDomains: cfg.SitesCustomDomainsAvailable(), Features: features.Snapshot(r.Context(), flags),
+			CustomDomains: customDomainsOn(cfg), SiteCustomDomains: cfg.SitesCustomDomainsAvailable(), Features: reportedFeatures(cfg, features.Snapshot(r.Context(), flags)),
 			APIURL: strings.TrimRight(cfg.PublicBaseURL, "/"), AdminHost: cfg.AdminHost, AdminConsole: !cfg.AdminConsoleDisabled(), SupportEmail: cfg.SupportEmail,
 			SingleHost: cfg.ProvisionerMode == "docker"}
 		if features.Enabled(r.Context(), flags, features.Credits) {
@@ -2495,8 +2497,8 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			// Admin+ — resizing, re-tiering and tuning a running database (EXC-492).
 			r.With(admin, db).Post("/storage", d.provHandler.ResizeStorage)
 			r.With(admin, db).Post("/tier", d.provHandler.ChangeTier)
-			// Admin+ — how many copies the database runs, behind dbha (EXC-952).
-			r.With(features.Require(d.features, features.DBHA), admin, db).Put("/copies", d.provHandler.SetCopies)
+			// Admin+ — how many copies the database runs, behind dbha or planbudget (EXC-952); the service refuses it while neither charges.
+			r.With(features.RequireAny(d.features, features.DBHA, features.PlanBudget), admin, db).Put("/copies", d.provHandler.SetCopies)
 			r.With(admin, db).Put("/parameters", d.provHandler.TuneParameters)
 			// Admin+ — adding the database to a project created without one;
 			// it creates a cluster the same way creating a project does.

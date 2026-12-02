@@ -230,3 +230,27 @@ func TestEveryCurrentFreeAppShapeIsAdmittedUnderTheDefaultPlan(t *testing.T) {
 		}
 	}
 }
+
+// An app whose project id names no database (its container, or a database that is gone)
+// still belongs to its container's org and is admitted against that org's budget.
+func TestAnAppOfAContainerWithNoDatabaseIsAdmittedAgainstTheOrgBudget(t *testing.T) {
+	apps := newPGAppStore(t)
+	for _, statement := range []string{
+		`INSERT INTO users (id, username, email, password_hash) VALUES ('usr-cn', 'usr-cn', 'usr-cn@x.test', 'x')`,
+		`INSERT INTO orgs (id, name, slug, tier, owner_id) VALUES ('org-cn', 'org-cn', 'org-cn', 'STANDARD', 'usr-cn')`,
+		`INSERT INTO projects (id, org_id, name, status) VALUES ('prj-cnaaaaaaaaaa', 'org-cn', 'empty', 'ACTIVE')`,
+	} {
+		if _, err := sharedDB.Exec(statement); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+	apps.SetPlanBudget(budgetGate(1000, true))
+	first := sampleApp("prj-cnaaaaaaaaaa", "first", "first")
+	if err := apps.Create(first, 100); err != nil {
+		t.Fatalf("the first app fits: %v", err)
+	}
+	second := sampleApp("prj-cnaaaaaaaaaa", "second", "second")
+	if err := apps.Create(second, 100); !isBudgetRefusal(err) {
+		t.Fatalf("the second app is over the org's budget and must be refused, got %v", err)
+	}
+}

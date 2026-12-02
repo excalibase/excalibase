@@ -95,3 +95,65 @@ func TestAppUpdateTurnsAPublicAppIntoAnInternalService(t *testing.T) {
 		t.Fatalf("an internal service without ports must be refused: %d %s", w.Code, w.Body)
 	}
 }
+
+func TestAppRefusesAHealthPathOnAnInternalService(t *testing.T) {
+	r, _ := setupAppRouter(t)
+	collection := "/api/projects/" + appTestProject + "/apps/"
+	body := validAppBody()
+	delete(body, "port")
+	body["internal"] = true
+	body["internalPorts"] = []map[string]any{{"port": 6379, "protocol": "TCP"}}
+	body["healthCheckPath"] = "/ready"
+	if w := doAppRequest(t, r, http.MethodPost, collection, body); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "no HTTP port") {
+		t.Fatalf("create with a path: %d %s", w.Code, w.Body)
+	}
+
+	created := createAppForTest(t, r)
+	path := collection + created.ID + "/"
+	toInternal := map[string]any{"internal": true, "port": 0, "internalPorts": []map[string]any{{"port": 6379, "protocol": "TCP"}}}
+	if w := doAppRequest(t, r, http.MethodPatch, path, toInternal); w.Code != http.StatusBadRequest {
+		t.Fatalf("turning internal while keeping the stored path must be refused: %d %s", w.Code, w.Body)
+	}
+	toInternal["healthCheckPath"] = ""
+	if w := doAppRequest(t, r, http.MethodPatch, path, toInternal); w.Code != http.StatusOK {
+		t.Fatalf("clearing the path while turning internal: %d %s", w.Code, w.Body)
+	}
+	w := doAppRequestWithVersion(t, r, http.MethodPatch, path, map[string]any{"healthCheckPath": "/ready"}, 2)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("setting a path on an internal service must be refused: %d %s", w.Code, w.Body)
+	}
+}
+
+// A Studio edit of a template-made internal service sends an empty health path; it must not wipe /ready.
+func TestApplyAppUpdateKeepsAnInternalServicesHealthPathWhenSentEmpty(t *testing.T) {
+	empty := ""
+	app := &apphost.App{Internal: true, HealthCheckPath: "/ready"}
+	applyAppUpdate(app, appUpdateRequest{HealthCheckPath: &empty})
+	if app.HealthCheckPath != "/ready" {
+		t.Fatalf("health path = %q, want /ready", app.HealthCheckPath)
+	}
+	becomesPublic := false
+	turned := &apphost.App{Internal: true, HealthCheckPath: "/ready"}
+	applyAppUpdate(turned, appUpdateRequest{Internal: &becomesPublic, HealthCheckPath: &empty})
+	if turned.HealthCheckPath != "" {
+		t.Fatalf("an internal service turned public with an empty path must clear it, got %q", turned.HealthCheckPath)
+	}
+	public := &apphost.App{HealthCheckPath: "/healthz"}
+	applyAppUpdate(public, appUpdateRequest{HealthCheckPath: &empty})
+	if public.HealthCheckPath != "" {
+		t.Fatalf("a public app can still clear its path, got %q", public.HealthCheckPath)
+	}
+}
+
+// Studio sends the stored path back unchanged when it edits a template-made internal service.
+func TestRefusesInternalHealthPathAllowsTheStoredPathBack(t *testing.T) {
+	stored := apphost.App{Internal: true, HealthCheckPath: "/ready"}
+	same := "/ready"
+	other := "/other"
+	if refusesInternalHealthPath(&stored, appUpdateRequest{HealthCheckPath: &same}, true, "/ready") {
+		t.Fatal("the stored path sent back must pass")
+	}
+	if !refusesInternalHealthPath(&stored, appUpdateRequest{HealthCheckPath: &other}, true, "/ready") {
+		t.Fatal("a different path must be refused")
+	}
+}

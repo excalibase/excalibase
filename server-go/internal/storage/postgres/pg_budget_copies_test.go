@@ -6,7 +6,9 @@ import (
 	"context"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/planbudget"
 )
 
 // EXC-952: what a database reserves, and what the credit meter bills, follows the
@@ -106,5 +108,46 @@ func TestTheCreditMeterBillsTheRowsCopiesWhenNothingIsRecorded(t *testing.T) {
 	}
 	if three.CPUMilli != 3*one.CPUMilli || one.CPUMilli != freeDatabaseCPU {
 		t.Errorf("1 copy bills %d milli-CPU and 3 copies %d; want %d and three times it", one.CPUMilli, three.CPUMilli, freeDatabaseCPU)
+	}
+}
+
+// EXC-901: the shipped Pro budget defaults admit one Standard-sized database
+// (2 vCPU, 4 GiB, 50 GiB) at one copy, charges each further copy in full, and refuses three.
+func standardRow(projectID, orgID string) *domain.DatabaseInstance {
+	row := instanceRow(projectID, orgID)
+	row.Tier = domain.Standard
+	return row
+}
+
+func TestAStandardSizedDatabaseFitsTheDefaultProBudgetAtOneCopyButNotThree(t *testing.T) {
+	t.Setenv("CORS_ORIGINS", "https://app.test")
+	store := testStore(t)
+	store.SetPlanBudget(planbudget.NewGate(func(context.Context) bool { return true }, config.Load().PlanBudget))
+	org := orgOf(t, store, "probudget")
+	standard, err := config.GetTierConfig(domain.Standard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`UPDATE orgs SET tier = $2 WHERE id = $1`, org, string(domain.Standard)); err != nil {
+		t.Fatal(err)
+	}
+	setTierRow(t, store, domain.Standard, standard.CPU, standard.Memory, standard.StorageSize, standard.Instances)
+
+	if err := store.Create(withCopies(standardRow("proj-pro-one", org), 1)); err != nil {
+		t.Fatalf("one copy of a Standard-sized database must fit the Pro budget: %v", err)
+	}
+	if err := store.Create(withCopies(standardRow("proj-pro-two", org), 1)); err != nil {
+		t.Fatalf("a second copy's worth fits exactly (4 vCPU, 8 GiB, 100 GiB): %v", err)
+	}
+	err = store.Create(withCopies(standardRow("proj-pro-three", org), 1))
+	if !isRefusal(err) {
+		t.Fatalf("a third database's worth passes the budget and must be refused: %v", err)
+	}
+	other := orgOf(t, store, "probudget3")
+	if _, err := store.db.Exec(`UPDATE orgs SET tier = $2 WHERE id = $1`, other, string(domain.Standard)); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(withCopies(standardRow("proj-pro-ha", other), 3)); !isRefusal(err) {
+		t.Fatalf("three copies of one Standard-sized database are charged in full and must be refused: %v", err)
 	}
 }

@@ -291,8 +291,9 @@ func TestNetworkMembershipAnswersOfBothEngines(t *testing.T) {
 		}
 	}
 	for message, want := range map[string]bool{
-		"container edge is not connected to network n": true, // Podman, a repeated disconnect
-		"permission denied":                            false,
+		"container edge is not connected to network n":                                             true, // Podman, a repeated disconnect
+		"Container c is marked for removal and cannot be connected or disconnected to the network": true,
+		"permission denied": false,
 	} {
 		if got := notMember(errors.New(message)); got != want {
 			t.Errorf("notMember(%q) = %v", message, got)

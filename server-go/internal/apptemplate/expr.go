@@ -27,6 +27,7 @@ const (
 	exprAppHost
 	exprAppPort
 	exprAppEnv
+	exprInput
 )
 
 type expr struct {
@@ -47,6 +48,7 @@ var (
 	databaseExpr = regexp.MustCompile(`^db\.([A-Z_]+)$`)
 	appFieldExpr = regexp.MustCompile(`^apps\.([a-z][a-z0-9-]*)\.(host|port)$`)
 	appEnvExpr   = regexp.MustCompile(`^apps\.([a-z][a-z0-9-]*)\.env\.([A-Za-z_][A-Za-z0-9_]*)$`)
+	inputExpr    = regexp.MustCompile(`^input\.([A-Za-z_][A-Za-z0-9_]*)$`)
 )
 
 // parseValue splits a value into literal text and expressions. A database
@@ -110,7 +112,10 @@ func parseExpr(body string) (*expr, error) {
 	if m := appEnvExpr.FindStringSubmatch(body); m != nil {
 		return &expr{kind: exprAppEnv, app: m[1], variable: m[2]}, nil
 	}
-	return nil, fmt.Errorf("unknown expression %q (expected secret(n), db.<VAR>, apps.<name>.host, apps.<name>.port or apps.<name>.env.<VAR>)", body)
+	if m := inputExpr.FindStringSubmatch(body); m != nil {
+		return &expr{kind: exprInput, variable: m[1]}, nil
+	}
+	return nil, fmt.Errorf("unknown expression %q (expected secret(n), db.<VAR>, input.<NAME>, apps.<name>.host, apps.<name>.port or apps.<name>.env.<VAR>)", body)
 }
 
 // Where a variable's value comes from, as the details page names it.
@@ -119,6 +124,7 @@ const (
 	SourceGenerated = "generated"
 	SourceDatabase  = "database"
 	SourceApp       = "app"
+	SourceInput     = "input"
 )
 
 // ValueSource names the strongest source in a value: a generated secret, then
@@ -134,6 +140,8 @@ func ValueSource(value string) string {
 		case p.expr == nil:
 		case p.expr.kind == exprSecret:
 			return SourceGenerated
+		case p.expr.kind == exprInput:
+			source = SourceInput
 		case p.expr.kind == exprDatabase:
 			source = SourceDatabase
 		case source == SourceLiteral:

@@ -186,6 +186,16 @@ func TestDarkFeatures_TemplateCatalogVariable(t *testing.T) {
 	}
 }
 
+// EXC-926: the chart and the single-host compose file set this exact name; off unless set.
+func TestDarkFeatures_TunnelTemplateVariable(t *testing.T) {
+	if got := featureEnv[features.TunnelTemplate]; got != "FEATURE_TUNNELTEMPLATE" {
+		t.Errorf("tunnel template variable = %q", got)
+	}
+	if defaultOn[features.TunnelTemplate] {
+		t.Error("the tunnel template ships off")
+	}
+}
+
 // EXC-672: the single-host compose file sets this exact name; Kubernetes has its own Loki.
 func TestDarkFeatures_HostLogsIsOnOnlyOnASingleHost(t *testing.T) {
 	if got := featureEnv[features.HostLogs]; got != "FEATURE_HOSTLOGS" {

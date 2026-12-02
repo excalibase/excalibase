@@ -38,6 +38,7 @@ var appDeniedRanges = []string{
 type ciliumPolicySpec struct {
 	EndpointSelector metav1.LabelSelector `json:"endpointSelector"`
 	Ingress          []ciliumIngressRule  `json:"ingress,omitempty"`
+	IngressDeny      []ciliumIngressRule  `json:"ingressDeny,omitempty"`
 	Egress           []ciliumEgressRule   `json:"egress,omitempty"`
 	EgressDeny       []ciliumEgressRule   `json:"egressDeny,omitempty"`
 }
@@ -83,6 +84,9 @@ type ciliumPort struct {
 
 // Cilium deny rules win over every allow, so the denied ranges hold even inside world.
 func buildAppEgressPolicy(namespace string, app *apphost.App, extraDenyCIDRs []string, edge EdgePeer) (*unstructured.Unstructured, error) {
+	if app.Egress == apphost.EgressCloudflareTunnel {
+		return newCiliumPolicy(namespace, AppEgressPolicyName(app.Name), app, tunnelPolicySpec(app, extraDenyCIDRs))
+	}
 	allow := []ciliumEgressRule{appDNSRule()}
 	if referencesDatabase(app) {
 		allow = append(allow, appOwnDatabaseRule(), appOwnMySQLRule())

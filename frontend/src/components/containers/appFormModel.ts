@@ -316,7 +316,13 @@ function toEnvVar(row: EnvRow, databaseName?: string): EnvVar | undefined {
 const submittedDiskSize = (values: AppFormValues): string =>
   values.diskAttached ? values.diskSize : `${Number(values.diskSize)}Gi`;
 
-export const toAppSubmission = (values: AppFormValues, databaseName?: string): AppSubmission => ({
+// A service that was already internal keeps the readiness path it was stored with (a template sets it);
+// one that becomes internal now clears its public path.
+export const toAppSubmission = (
+  values: AppFormValues,
+  databaseName?: string,
+  wasInternal = false,
+): AppSubmission => ({
   input: {
     name: values.name,
     image: values.image,
@@ -324,7 +330,7 @@ export const toAppSubmission = (values: AppFormValues, databaseName?: string): A
     internal: values.internal,
     internalPorts: parseInternalPorts(values.internalPorts).map((part) => ({ port: Number(part), protocol: 'TCP' as const })),
     replicas: Number(values.replicas),
-    healthCheckPath: values.internal ? '' : values.healthCheckPath,
+    healthCheckPath: values.internal && !wasInternal ? '' : values.healthCheckPath,
     env: values.env.flatMap((row) => toEnvVar(row, databaseName) ?? []),
     ...(values.diskEnabled
       ? { disk: { mountPath: values.diskMountPath, size: submittedDiskSize(values) } }

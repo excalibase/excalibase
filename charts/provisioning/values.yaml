@@ -108,6 +108,9 @@ adminAccess:
   audience: ""
 
 env:
+  # Exactly "selfhosted" or "cloud"; any other value stops the boot. Cloud serves no /api/admin route on any
+  # host until adminConsole.host is set, so a cloud install must say so here and not rely on the default.
+  DEPLOYMENT_MODE: "selfhosted"
   PORT: "24005"
   LOG_LEVEL: "info"
   CORS_ORIGINS: "https://app.excalibase.io"

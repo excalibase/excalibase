@@ -249,7 +249,7 @@ export function AppForm({
     setErrors(found);
     if (hasErrors(found)) return;
     sent.current = true;
-    onSubmit(toAppSubmission(values, databaseName));
+    onSubmit(toAppSubmission(values, databaseName, initial?.internal === true));
   };
 
   return (
