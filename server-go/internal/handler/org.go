@@ -642,8 +642,7 @@ func (h *OrgHandler) projectMemberWriteAllowed(w http.ResponseWriter, projectID 
 func (h *OrgHandler) AddProjectMember(w http.ResponseWriter, r *http.Request) {
 	user := auth.GetUser(r.Context())
 	orgID := chi.URLParam(r, "orgId")
-	if err := h.orgGuard.CheckOrg(r.Context(), orgID); err != nil {
-		writeOrgGuardError(w, err)
+	if !h.orgAllowsChange(w, r, orgID) {
 		return
 	}
 
@@ -692,8 +691,7 @@ func (h *OrgHandler) AddProjectMember(w http.ResponseWriter, r *http.Request) {
 func (h *OrgHandler) UpdateProjectMemberRole(w http.ResponseWriter, r *http.Request) {
 	user := auth.GetUser(r.Context())
 	orgID := chi.URLParam(r, "orgId")
-	if err := h.orgGuard.CheckOrg(r.Context(), orgID); err != nil {
-		writeOrgGuardError(w, err)
+	if !h.orgAllowsChange(w, r, orgID) {
 		return
 	}
 
@@ -735,8 +733,7 @@ func (h *OrgHandler) UpdateProjectMemberRole(w http.ResponseWriter, r *http.Requ
 func (h *OrgHandler) RemoveProjectMember(w http.ResponseWriter, r *http.Request) {
 	user := auth.GetUser(r.Context())
 	orgID := chi.URLParam(r, "orgId")
-	if err := h.orgGuard.CheckOrg(r.Context(), orgID); err != nil {
-		writeOrgGuardError(w, err)
+	if !h.orgAllowsChange(w, r, orgID) {
 		return
 	}
 
@@ -867,4 +864,14 @@ func (h *OrgHandler) mountPlanBudgetRoutes(r chi.Router) {
 	if h != nil && h.planBudget != nil {
 		h.planBudget.OrgRoutes(r, h.planBudgetGate)
 	}
+}
+
+// orgAllowsChange answers the request and returns false when the org guard
+// refuses a change to the org (suspended or otherwise held).
+func (h *OrgHandler) orgAllowsChange(w http.ResponseWriter, r *http.Request, orgID string) bool {
+	if err := h.orgGuard.CheckOrg(r.Context(), orgID); err != nil {
+		writeOrgGuardError(w, err)
+		return false
+	}
+	return true
 }
