@@ -17,6 +17,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
+	"k8s.io/apimachinery/pkg/watch"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -202,30 +203,34 @@ func (g *gvisorCluster) watchSpare(t *testing.T, namespace string) *spareWatch {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go func() {
-		for event := range jobs.ResultChan() {
-			if job, ok := event.Object.(*batchv1.Job); ok {
-				seen.mu.Lock()
-				seen.jobs[job.Name] = true
-				seen.mu.Unlock()
-			}
-		}
-	}()
-	go func() {
-		for event := range pods.ResultChan() {
-			pod, ok := event.Object.(*corev1.Pod)
-			if !ok {
-				continue
-			}
-			seen.mu.Lock()
-			for _, status := range pod.Status.ContainerStatuses {
-				seen.pulled = seen.pulled || status.ImageID != ""
-				seen.everRunning = seen.everRunning || status.State.Running != nil
-			}
-			seen.mu.Unlock()
-		}
-	}()
+	go seen.recordJobs(jobs)
+	go seen.recordPods(pods)
 	return seen
+}
+
+func (s *spareWatch) recordJobs(watcher watch.Interface) {
+	for event := range watcher.ResultChan() {
+		if job, ok := event.Object.(*batchv1.Job); ok {
+			s.mu.Lock()
+			s.jobs[job.Name] = true
+			s.mu.Unlock()
+		}
+	}
+}
+
+func (s *spareWatch) recordPods(watcher watch.Interface) {
+	for event := range watcher.ResultChan() {
+		pod, ok := event.Object.(*corev1.Pod)
+		if !ok {
+			continue
+		}
+		s.mu.Lock()
+		for _, status := range pod.Status.ContainerStatuses {
+			s.pulled = s.pulled || status.ImageID != ""
+			s.everRunning = s.everRunning || status.State.Running != nil
+		}
+		s.mu.Unlock()
+	}
 }
 
 func (s *spareWatch) assertSpareRanAndNeverStartedItsContainer(t *testing.T) {
