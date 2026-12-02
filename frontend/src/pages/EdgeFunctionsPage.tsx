@@ -20,7 +20,7 @@ import { serverErrorMessage } from '../utils/serverError';
 import { formatInstant } from '../utils/instant';
 import { functionAnswer, parseEnv } from '../utils/edgeFunctions';
 import { PageTitle } from '../components/ui/v2/PageTitle';
-import { useStudioV2 } from '../hooks/useDeploymentMode';
+import { useFunctionsOffered, useStudioV2 } from '../hooks/useDeploymentMode';
 import { functionsLayout, headerRowLayout } from './phoneLayout';
 
 const DEFAULT_INDEX_TS = `export default async (req: Request): Promise<Response> => {
@@ -35,7 +35,23 @@ function runtimeBadgeColor(runtime: RuntimeStatus | undefined): string {
   return 'text-red-400';
 }
 
+// What every surface says when this install runs no function runtime (EXC-965).
+const FUNCTIONS_UNAVAILABLE = 'functions are not available on this install';
+
 export function EdgeFunctionsPage() {
+  const { offered } = useFunctionsOffered();
+  if (!offered) {
+    return (
+      <div data-testid="functions-unavailable" className="max-w-2xl p-6 text-sm text-text-secondary">
+        <p className="font-medium text-text-primary">{FUNCTIONS_UNAVAILABLE}</p>
+        <p className="mt-1">This install ships no function runtime, so functions cannot be deployed or called here.</p>
+      </div>
+    );
+  }
+  return <EdgeFunctionsContent />;
+}
+
+function EdgeFunctionsContent() {
   const { enabled: v2 } = useStudioV2();
   const layout = functionsLayout(v2);
   const { projectId = '' } = useParams<{ projectId: string }>();
