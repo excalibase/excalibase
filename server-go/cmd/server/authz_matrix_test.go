@@ -264,6 +264,7 @@ var projectRoutes = []projectRoute{
 	{"advisors", http.MethodGet, "/api/provision/proj-a/advisors", domain.OrgRoleDeveloper},
 	{"schema browse", http.MethodGet, "/api/schema/proj-a/tables", domain.OrgRoleViewer},
 	{"schema ddl", http.MethodPost, "/api/schema/proj-a/ddl", domain.OrgRoleDeveloper},
+	{"schema sql check", http.MethodPost, "/api/schema/proj-a/check", domain.OrgRoleDeveloper},
 	{"functions list", http.MethodGet, "/api/projects/proj-a/functions/", domain.OrgRoleViewer},
 	{"functions deploy", http.MethodPost, "/api/projects/proj-a/functions/", domain.OrgRoleDeveloper},
 	{"functions egress read", http.MethodGet, "/api/projects/proj-a/functions/egress", domain.OrgRoleDeveloper},

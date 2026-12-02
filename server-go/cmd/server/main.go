@@ -445,6 +445,8 @@ func runServer(cfg config.AppConfig) {
 	defer stopMySQLTLS()
 	stopGatewayWatch := startDocumentDBGatewayWatch(cfg, sqlStore, provSvc)
 	defer stopGatewayWatch()
+	stopDocumentRecordSync := startDocumentRecordSync(cfg, sqlStore, provSvc)
+	defer stopDocumentRecordSync()
 	stopDomainSweep := startAppDomainSweeper(cfg, sqlStore, deps.appDomainSvc)
 	defer stopDomainSweep()
 
@@ -2058,6 +2060,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		// The engine and the auth service fetch tenant credentials here; a
 		// project the platform must not serve must not answer (EXC-401).
 		vaultHandler.SetInstanceStore(store)
+		vaultHandler.SetFeatures(cfg.Features())
 		vaultHandler.SetServingGuard(newOrgGuard(store, sqlStore))
 		// A human caller's read is bound to the project the path names, which
 		// needs the membership lookup as well as the project row (EXC-418).
@@ -2318,13 +2321,15 @@ func serveConfigAt(cfg config.AppConfig, flags features.Flags, now func() time.T
 		SupportEmail string `json:"supportEmail,omitempty"`
 		// SingleHost is true on a Docker/Podman install, which runs one copy of each database (ADR 0038).
 		SingleHost bool `json:"singleHost,omitempty"`
+		// Functions is false on an install with no function runtime, so Studio says so instead of offering a deploy (EXC-965).
+		Functions bool `json:"functions"`
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		body := configBody{DeploymentMode: cfg.DeploymentMode, AppHosting: cfg.AppHostingEnabled, Sites: cfg.SitesAvailable(),
 			SiteGitBuilds: cfg.SiteGitBuildsOn(),
 			CustomDomains: customDomainsOn(cfg), SiteCustomDomains: cfg.SitesCustomDomainsAvailable(), Features: reportedFeatures(cfg, features.Snapshot(r.Context(), flags)),
 			APIURL: strings.TrimRight(cfg.PublicBaseURL, "/"), AdminHost: cfg.AdminHost, AdminConsole: !cfg.AdminConsoleDisabled(), SupportEmail: cfg.SupportEmail,
-			SingleHost: cfg.ProvisionerMode == "docker"}
+			SingleHost: cfg.ProvisionerMode == "docker", Functions: cfg.FunctionsAvailable()}
 		if features.Enabled(r.Context(), flags, features.Credits) {
 			body.Credits = &creditTermsBody{TermsVersion: cfg.Credits.TermsVersion, TermsURL: cfg.Credits.TermsURL, BillingStartsAt: announcedBillingStart(cfg, now())}
 		}
@@ -2412,8 +2417,9 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	// chi's router doesn't treat the literal segment "http" as a function id.
 	// A successful invoke is end-user traffic, the strongest "this project is
 	// alive" signal the platform sees — so it feeds project_activity too.
-	r.With(custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/http/*", d.fnHandler.PublicHttpInvoke)
-	r.With(custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/{fnId}", d.fnHandler.PublicInvoke)
+	functionsOffered := d.fnHandler.PublicRequireFunctions(cfg.FunctionsAvailable())
+	r.With(functionsOffered, custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/http/*", d.fnHandler.PublicHttpInvoke)
+	r.With(functionsOffered, custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/{fnId}", d.fnHandler.PublicInvoke)
 	// Internal runtime → provisioning callback for export metadata capture.
 	// Authenticates via X-Excalibase-Runtime-Token (shared runtime secret),
 	// not JWT — this is server-to-server only.
@@ -2482,6 +2488,8 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			r.With(admin, db).Post("/credentials/rotate", d.provHandler.RotateCredentials)
 			// A DocumentDB project's own Mongo users hand out passwords (EXC-427).
 			r.With(admin, db).Route("/documentdb/users", d.provHandler.MongoUserRoutes)
+			// The collections the engine serves a DocumentDB project's documents from (EXC-930).
+			r.With(features.Require(d.features, features.DocumentDBEngine), admin, db).Route("/documentdb/collections", d.provHandler.DocumentCollectionRoutes)
 			r.With(admin).Post("/backups/purge", d.provHandler.PurgeBackups)
 			// Pausing stops the database; a project without one has nothing to pause.
 			r.With(admin, db).Post("/pause", d.provHandler.Pause)
@@ -2811,25 +2819,33 @@ func mountVaultAndSchemaRoutes(r *chi.Mux, sqlStore storage.OrgStore, store stor
 		// Viewers may browse (GET); DDL / /query / row writes require Developer+ (RBAC gate).
 		r.Use(custommw.RequireProjectRoleForWrites(domain.OrgRoleDeveloper, store, sqlStore))
 		r.Use(custommw.RequireProjectDatabase(store))
-		r.Use(d.activity)
-		// A preview writes nothing, so it announces no schema change.
-		r.Post("/import/preview", d.tableImportHandler.Preview)
-		// Read-only SQL is a GET, so a read-only token reaches it, but only on
-		// the rung that may run SQL at all.
-		// It serves MCP's run_sql, so it is dark with MCP (EXC-554).
-		r.With(features.Require(d.features, features.MCP), custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore)).
-			Get("/query", d.schemaHandler.ExecuteReadOnlyQuery)
+		// A SQL check runs nothing: it announces no schema change and is no project activity.
+		r.With(custommw.LimitBody(custommw.SchemaBodyLimit)).Post("/check", d.schemaHandler.CheckSQL)
 		r.Group(func(r chi.Router) {
-			// An oversized body is refused before anything is announced.
-			r.Use(custommw.LimitBody(custommw.SchemaBodyLimit))
-			r.Use(d.schemaHandler.AnnounceSchemaChange)
-			d.schemaHandler.RoutesInner(r)
+			r.Use(d.activity)
+			mountSchemaRoutes(r, sqlStore, store, d)
 		})
-		r.Group(func(r chi.Router) {
-			// The import keeps its own, larger upload limit.
-			r.Use(d.schemaHandler.AnnounceSchemaChange)
-			r.Post("/import", d.tableImportHandler.Import)
-		})
+	})
+}
+
+func mountSchemaRoutes(r chi.Router, sqlStore storage.OrgStore, store storage.InstanceStore, d *handlerDeps) {
+	// A preview writes nothing, so it announces no schema change.
+	r.Post("/import/preview", d.tableImportHandler.Preview)
+	// Read-only SQL is a GET, so a read-only token reaches it, but only on
+	// the rung that may run SQL at all.
+	// It serves MCP's run_sql, so it is dark with MCP (EXC-554).
+	r.With(features.Require(d.features, features.MCP), custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore)).
+		Get("/query", d.schemaHandler.ExecuteReadOnlyQuery)
+	r.Group(func(r chi.Router) {
+		// An oversized body is refused before anything is announced.
+		r.Use(custommw.LimitBody(custommw.SchemaBodyLimit))
+		r.Use(d.schemaHandler.AnnounceSchemaChange)
+		d.schemaHandler.RoutesInner(r)
+	})
+	r.Group(func(r chi.Router) {
+		// The import keeps its own, larger upload limit.
+		r.Use(d.schemaHandler.AnnounceSchemaChange)
+		r.Post("/import", d.tableImportHandler.Import)
 	})
 }
 
@@ -2860,6 +2876,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 		r.Use(custommw.TenantContext)
 		r.Use(auth.RequireAuth)
 		r.Use(projectAccess(store, sqlStore, d)...)
+		r.Use(custommw.RequireFunctions(cfg.FunctionsAvailable()))
 		r.Use(d.activity)
 		// Edge functions are a tenant-developer feature (author + deploy via
 		// Studio), so gate on ORG role, not platform perms — a normal developer

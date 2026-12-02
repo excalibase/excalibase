@@ -44,6 +44,18 @@ export interface ColumnMeta {
   dataType: string;
 }
 
+// A statement the checker flags as locking a table or breaking the application (EXC-933).
+export interface SqlFinding {
+  code: string;
+  severity: 'lock' | 'breaking';
+  message: string;
+  statement: number;
+  safeSql?: string;
+  followUp?: string;
+  // The safe version cannot run inside a transaction block.
+  runOutsideTransaction?: boolean;
+}
+
 export interface QueryResult {
   columns?: ColumnMeta[];
   rows?: unknown[][];
@@ -56,6 +68,9 @@ export interface QueryResult {
   notice?: string;
   // A page that explains the failure; sent with a lock timeout.
   guide?: string;
+  advice?: SqlFinding[];
+  // The script with each flagged statement swapped for its safe version.
+  safeQuery?: string;
 }
 
 // Roles

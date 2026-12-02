@@ -153,6 +153,9 @@ env:
   FEATURE_PROJECTCONTAINERS: "false"
   # New app disks are ReadWriteOncePod (EXC-917): the scheduler never runs two pods on one disk. Needs Kubernetes 1.29+; existing disks keep ReadWriteOnce. Off until "true".
   FEATURE_APP_DISK_RWOP: "false"
+  # A DocumentDB project is served to the engine as a document database: its own Mongo login, the gateway
+  # address and CA, and the collections the project declares (EXC-930). Off until "true".
+  FEATURE_DOCUMENTDBENGINE: "false"
 
 platformDB:
   enabled: true
