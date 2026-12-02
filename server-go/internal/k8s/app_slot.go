@@ -120,7 +120,7 @@ func (w *AppWorkload) IntoSlot(slot AppSlot) (*AppWorkload, error) {
 	}
 	out := *w
 	out.Deployment = w.Deployment.DeepCopy()
-	appName := out.Deployment.Labels["app.kubernetes.io/name"]
+	appName := out.Deployment.Labels[AppLabelName]
 	out.Deployment.Spec.Template.Labels = withSlotLabel(out.Deployment.Spec.Template.Labels, slot)
 	if slot == SlotBlue {
 		return &out, nil
@@ -226,7 +226,7 @@ func (c *Client) FlipAppSlot(ctx context.Context, namespace string, workload *Ap
 	if to != SlotBlue && to != SlotGreen {
 		return fmt.Errorf("flip app slot: %q is not a slot", to)
 	}
-	appName := workload.Deployment.Labels["app.kubernetes.io/name"]
+	appName := workload.Deployment.Labels[AppLabelName]
 	if workload.Deployment.Name != AppSlotDeploymentName(appName, to) {
 		return fmt.Errorf("flip app slot: the workload is not the one the %s slot runs", to)
 	}
@@ -321,7 +321,7 @@ func (c *Client) RetireExpiredStandbys(ctx context.Context, namespace string, no
 		if now.Before(until) {
 			continue
 		}
-		live, err := c.liveDeploymentName(ctx, namespace, dep.Labels["app.kubernetes.io/name"], dep.Labels[AppLabelApp])
+		live, err := c.liveDeploymentName(ctx, namespace, dep.Labels[AppLabelName], dep.Labels[AppLabelApp])
 		if err != nil {
 			return retired, err
 		}

@@ -138,7 +138,7 @@ func TestApplyAppSlot_RunsGreenBesideBlueAndTouchesNothingShared(t *testing.T) {
 	if after.Spec.Selector[slotLabel] != string(SlotBlue) || after.Annotations[liveSlotAnnotation] != string(SlotBlue) || after.ResourceVersion != before.ResourceVersion {
 		t.Error("applying the idle slot must not move the Service")
 	}
-	if got := readSlotDeployment(t, c, app, SlotBlue).Spec.Template.Spec.Containers[0].Image; got == next.Image {
+	if readSlotDeployment(t, c, app, SlotBlue).Spec.Template.Spec.Containers[0].Image == next.Image {
 		t.Error("blue was changed by applying green")
 	}
 	secret, err := c.clientset.CoreV1().Secrets(testNamespace).Get(context.Background(), AppSlotDeploymentName(app.Name, SlotGreen)+appEnvSecretSuffix, metav1.GetOptions{})
