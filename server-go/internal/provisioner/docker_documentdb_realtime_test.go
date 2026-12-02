@@ -9,6 +9,8 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 const documentDBContainer = "excalibase-p1-postgres"
@@ -147,5 +149,28 @@ func TestExistingDocumentDBProjectAlreadyDecodingIsNotRestarted(t *testing.T) {
 	}
 	if engine.indexOf("stop:") >= 0 {
 		t.Fatalf("restarted anyway: %v", engine.calls)
+	}
+}
+
+// One SQL file, two callers: Kubernetes' initdb and a single host's bootstrap
+// run the same statements, in the same order.
+func TestDocumentDBRealtimeSQLIsTheSameOnKubernetesAndASingleHost(t *testing.T) {
+	cluster := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{
+		ProjectID: "p1", Namespace: "ns", DocumentDB: true, DocumentDBRealtime: true,
+		Tier: config.TierConfig{Memory: "1Gi", CPU: "1", Instances: 1, StorageSize: "10Gi"},
+	})
+	raw, _, _ := unstructured.NestedSlice(cluster.Object, "spec", "bootstrap", "initdb", "postInitSQL")
+	kubernetes := make([]string, 0, len(raw))
+	for _, statement := range raw {
+		kubernetes = append(kubernetes, statement.(string))
+	}
+	singleHost := strings.Join(kubernetes, ";\n") + ";\n"
+	if got := documentDBBootstrapScript(true); got != singleHost {
+		t.Fatalf("a single host bootstraps\n%s\nKubernetes runs\n%s", got, singleHost)
+	}
+	for _, statement := range config.DocumentDBRealtimeSQL() {
+		if !slices.Contains(kubernetes, statement) {
+			t.Fatalf("Kubernetes lacks %q", statement)
+		}
 	}
 }
