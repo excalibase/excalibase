@@ -124,6 +124,17 @@ func TestContext_ReturnsTheRedactedView(t *testing.T) {
 	}
 }
 
+func TestContext_OwnerRefIsKeyedWithTheConfiguredKey(t *testing.T) {
+	rec := call(newRouter(&fakeStore{facts: sampleFacts()}), http.MethodGet, "/triage/reviews/7/context", nil)
+	var view ContextView
+	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if want := ownerRef(testOwnerKey, sampleFacts().OwnerID); view.OwnerRef != want {
+		t.Fatalf("ownerRef %q, want the HMAC under the configured key %q", view.OwnerRef, want)
+	}
+}
+
 func TestContext_RefusesABadIDAndAnUnknownReview(t *testing.T) {
 	if rec := call(newRouter(&fakeStore{}), http.MethodGet, "/triage/reviews/abc/context", nil); rec.Code != http.StatusBadRequest {
 		t.Fatalf("a non-number id: %d", rec.Code)
