@@ -328,3 +328,36 @@ func TestLoadsCode_FourthRoundSpellings(t *testing.T) {
 		t.Error("an empty entry only matters when there is a disk")
 	}
 }
+
+func TestLoadsCode_FifthRoundLoggingListsAndBlankEntries(t *testing.T) {
+	disk := writableSet([]string{"/app/data"})
+	for _, c := range []struct{ name, value string }{
+		{"LOG4J_CONFIGURATION_FILE", "/app/log4j2.xml,/tmp/evil.xml"},
+		{"LOG4J2_CONFIGURATION_FILE", "/app/log4j2.xml,https://evil/x.xml"},
+		{"JAVA_TOOL_OPTIONS", "-Dlog4j2.configurationFile=/app/log4j2.xml,/tmp/evil.xml"},
+		{"LD_LIBRARY_PATH", "/usr/lib: :/lib"},
+		{"LD_LIBRARY_PATH", "/usr/lib;\t;/lib"},
+	} {
+		if !loadsCode(c.name, c.value, disk) {
+			t.Errorf("%s=%q should be refused", c.name, c.value)
+		}
+	}
+	for _, c := range []struct{ name, value string }{
+		{"LOGGING_CONFIG", "classpath:logback-spring.xml"},
+		{"JAVA_TOOL_OPTIONS", "-Dlogging.config=classpath:logback-spring.xml"},
+		{"LOG4J_CONFIGURATION_FILE", "/app/log4j2.xml,classpath:log4j2-extra.xml"},
+		{"LD_LIBRARY_PATH", "/usr/lib:/app/lib"},
+		{"LD_LIBRARY_PATH", ""},
+		{"LD_LIBRARY_PATH", "   "},
+	} {
+		if loadsCode(c.name, c.value, disk) {
+			t.Errorf("%s=%q must pass", c.name, c.value)
+		}
+	}
+	if CommandLoadsCode([]string{"java", "-jar", "app.jar", "--logging.config=classpath:logback-spring.xml"}) {
+		t.Error("a classpath logging config in args must pass")
+	}
+	if !CommandLoadsCode([]string{"java", "-jar", "app.jar", "--logging.config=/app/l.xml,/tmp/evil.xml"}) {
+		t.Error("a second logging config in /tmp is refused")
+	}
+}

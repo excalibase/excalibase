@@ -379,7 +379,7 @@ func javaPropertyLoadsCode(lower string, writable []string) (handled, loads bool
 	case "springconfiglocation", "springconfigimport", "springconfigadditionallocation":
 		return true, hasValue && springLocationLoadsCode(value, writable)
 	case "loggingconfig", "logbackconfigurationfile", "log4jconfigurationfile", "log4j2configurationfile":
-		return true, hasValue && untrustedLocation(value, writable)
+		return true, hasValue && springLocationLoadsCode(value, writable)
 	}
 	return false, false
 }
@@ -419,13 +419,10 @@ func springFamily(name string) string {
 }
 
 func springFamilyLoadsCode(kind, value string, writable []string) bool {
-	switch kind {
-	case "json":
+	if kind == "json" {
 		return springJSONLoadsCode(value)
-	case "spring":
-		return springLocationLoadsCode(value, writable)
 	}
-	return locationListLoadsCode(value, writable)
+	return springLocationLoadsCode(value, writable)
 }
 
 // springJSONLoadsCode refuses inline Spring settings that name a config or logging location,
@@ -451,7 +448,15 @@ func jsonKeysName(node map[string]any, prefix string) bool {
 	return false
 }
 
+// hasEmptyEntry says whether a ":" or ";" separated list has a blank entry, which a loader reads as the working directory.
 func hasEmptyEntry(list string) bool {
-	return strings.HasPrefix(list, ":") || strings.HasSuffix(list, ":") || strings.Contains(list, "::") ||
-		strings.HasPrefix(list, ";") || strings.HasSuffix(list, ";") || strings.Contains(list, ";;")
+	if strings.TrimSpace(list) == "" {
+		return false
+	}
+	for _, entry := range strings.FieldsFunc(list, func(r rune) bool { return r == ':' || r == ';' }) {
+		if strings.TrimSpace(entry) == "" {
+			return true
+		}
+	}
+	return strings.ContainsAny(list[:1]+list[len(list)-1:], ":;") || strings.Contains(list, "::") || strings.Contains(list, ";;")
 }
