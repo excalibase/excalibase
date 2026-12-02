@@ -84,7 +84,7 @@ function CopiesChoice({ engine, max, value, onChange }: { readonly engine: Engin
   const options = Array.from({ length: max }, (_, index) => index + 1).filter((count) => engine !== 'MYSQL' || count % 2 === 1);
   return (
     <label className="block mt-3 text-xs text-text-secondary">
-      Copies
+      <span>Copies</span>
       <select
         data-testid="provision-copies"
         value={value}

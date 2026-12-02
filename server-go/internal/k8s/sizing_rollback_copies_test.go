@@ -40,3 +40,18 @@ func TestWithSizingOfDerivesTheRuleForTheRestoredCopies(t *testing.T) {
 		}
 	}
 }
+
+func TestWithCopiesSetsTheCountTheSpreadAndTheRule(t *testing.T) {
+	grown := WithCopies(rollbackCluster(t, 1, 1, ""), 3)
+	instances, _, _ := unstructured.NestedInt64(grown.Object, "spec", "instances")
+	_, hasAffinity, _ := unstructured.NestedMap(grown.Object, "spec", "affinity")
+	if instances != 3 || !hasAffinity || durabilityOf(t, grown) != "preferred" {
+		t.Errorf("grown: instances %d affinity %v rule %q; want 3, true, preferred", instances, hasAffinity, durabilityOf(t, grown))
+	}
+	shrunk := WithCopies(rollbackCluster(t, 3, 3, "required"), 1)
+	instances, _, _ = unstructured.NestedInt64(shrunk.Object, "spec", "instances")
+	_, hasAffinity, _ = unstructured.NestedMap(shrunk.Object, "spec", "affinity")
+	if instances != 1 || hasAffinity || durabilityOf(t, shrunk) != "" {
+		t.Errorf("shrunk: instances %d affinity %v rule %q; want 1, false, none", instances, hasAffinity, durabilityOf(t, shrunk))
+	}
+}

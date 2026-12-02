@@ -12,6 +12,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
@@ -68,6 +69,7 @@ func newClusterChangeFixture(t *testing.T) *clusterChangeFixture {
 		r.Post("/storage", h.ResizeStorage)
 		r.Post("/tier", h.ChangeTier)
 		r.Put("/parameters", h.TuneParameters)
+		r.Put("/copies", h.SetCopies)
 	})
 	return &clusterChangeFixture{router: r, store: store, mock: mock, orgs: orgs, svc: svc}
 }
@@ -337,5 +339,46 @@ func TestClusterSettingsReadFailureDoesNotTalkOfAChange(t *testing.T) {
 	}
 	if strings.Contains(w.Body.String(), "change") || !strings.Contains(w.Body.String(), "read") {
 		t.Errorf("body = %s", w.Body.String())
+	}
+}
+
+// EXC-952: PUT /copies changes the count, and answers the settings with it.
+func TestSetCopiesGrowsTheClusterAndAnswersTheSettings(t *testing.T) {
+	f := newClusterChangeFixture(t)
+	f.orgs.AddOrg("org1", domain.Standard)
+	f.svc.SetFeatures(features.NewStatic(features.DBHA))
+	f.mock.Capacity = k8s.ClusterCapacity{Nodes: []k8s.NodeCapacity{
+		{Name: "a", AllocatableCPUMilli: 8000, AllocatableMemBytes: 32 << 30},
+		{Name: "b", AllocatableCPUMilli: 8000, AllocatableMemBytes: 32 << 30},
+		{Name: "c", AllocatableCPUMilli: 8000, AllocatableMemBytes: 32 << 30},
+	}}
+	w := doRequest(f.router, "PUT", clusterChangeProject+"/copies", `{"copies":3}`)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"instances":3`) {
+		t.Fatalf("got %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestSetCopiesRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		flag       bool
+		want       int
+	}{
+		{"off", `{"copies":2}`, false, 400},
+		{"no count", `{}`, true, 400},
+		{"unknown field", `{"copies":2,"x":1}`, true, 400},
+		{"not an allowed count", `{"copies":4}`, true, 400},
+		{"above the plan", `{"copies":3}`, true, 409},
+	} {
+		f := newClusterChangeFixture(t)
+		if tc.flag {
+			f.svc.SetFeatures(features.NewStatic(features.DBHA))
+		}
+		if w := doRequest(f.router, "PUT", clusterChangeProject+"/copies", tc.body); w.Code != tc.want {
+			t.Errorf("%s: got %d %s, want %d", tc.name, w.Code, w.Body.String(), tc.want)
+		}
+		if f.storageSize(t) != "2Gi" {
+			t.Errorf("%s: a refusal changed the cluster", tc.name)
+		}
 	}
 }

@@ -160,7 +160,7 @@ func writeClusterError(w http.ResponseWriter, projectID, what, failed string, er
 func clusterChangeStatus(err error) int {
 	var nodes *service.NotEnoughNodesError
 	switch {
-	case errors.Is(err, service.ErrInvalidStorageSize), errors.Is(err, service.ErrStorageShrink), errors.Is(err, service.ErrInvalidCopies),
+	case errors.Is(err, service.ErrInvalidStorageSize), errors.Is(err, service.ErrStorageShrink), errors.Is(err, service.ErrInvalidCopies), errors.Is(err, service.ErrCopiesNotEnabled),
 		errors.Is(err, config.ErrTenantParameter), errors.Is(err, service.ErrKubernetesOnly):
 		return http.StatusBadRequest
 	case errors.Is(err, k8s.ErrMySQLScaleDown), errors.Is(err, service.ErrNotForMySQL), isCopiesConflict(err):
