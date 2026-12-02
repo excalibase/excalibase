@@ -201,3 +201,51 @@ func TestStore_ADeletingParentTakesNoNewPreview(t *testing.T) {
 		t.Fatalf("a preview opened on a deleting app: %v", err)
 	}
 }
+
+// An open waiting on a delete in flight must take the delete's status, not the one it read before: the row
+// lock on the parent is what makes the delete's status change and the new preview row happen in one order.
+func TestStore_AnOpenThatWaitsOnADeleteTakesNoPreview(t *testing.T) {
+	h := sitebuildstest.New(t, sitebuildstest.Options{AppsOn: true})
+	app := h.AddApp(h.Project)
+	ctx := context.Background()
+	tx, err := h.SQL().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM apps WHERE project_id = $1 AND id = $2 FOR UPDATE`, h.Project, app); err != nil {
+		t.Fatal(err)
+	}
+	opened := make(chan error, 1)
+	go func() {
+		_, openErr := apppreviews.NewPostgresStore(h.SQL()).Open(ctx, candidate(h.Project, app, 80), 3, 100_000)
+		opened <- openErr
+	}()
+	waitUntilAnInsertWaits(t, h)
+	if _, err := tx.ExecContext(ctx, `UPDATE apps SET status = 'DELETING' WHERE project_id = $1 AND id = $2`, h.Project, app); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-opened; !errors.Is(err, apppreviews.ErrNotFound) {
+		t.Fatalf("an open that waited on a delete still took a preview: %v", err)
+	}
+}
+
+// waitUntilAnInsertWaits returns once an INSERT into app_previews is blocked on a lock.
+func waitUntilAnInsertWaits(t *testing.T, h *sitebuildstest.Harness) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		var waiting int
+		if err := h.SQL().QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'INSERT INTO app_previews%'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("the open never reached its insert")
+}
