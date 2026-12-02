@@ -36,6 +36,8 @@ func TestMirrorGuardCatchesAnUnmirroredPin(t *testing.T) {
 		"pinned map":             header + "var a = sitebuilds.PinnedNodeImages[\"22\"]\n",
 		"config constant":        header + "var a = config.DefaultSiteBuildPrepareImage\n",
 		"docker.io pin":          header + "var a = \"docker.io/library/busybox@sha256:aa\"\n",
+		"short hub pin":          header + "var a = \"busybox:1.37.0@sha256:aa\"\n",
+		"short hub pin with org": header + "var a = \"grafana/loki:3.7.8@sha256:aa\"\n",
 		"mirrored beside a bare": header + "var a = imagepull.Mirrored(config.DefaultAppRunImage)\nvar b = config.DefaultAppBuilderImage\n",
 	}
 	for name, source := range cases {
@@ -127,9 +129,20 @@ func isPinnedImage(node ast.Node) bool {
 	case *ast.SelectorExpr:
 		return n.Sel.Name == "PinnedNodeImages" || n.Sel.Name == "NodeImage" || pinnedConstant.MatchString(n.Sel.Name)
 	case *ast.BasicLit:
-		return n.Kind == token.STRING && strings.Contains(n.Value, "docker.io/") && strings.Contains(n.Value, "@sha256:")
+		return n.Kind == token.STRING && isHubDigestPin(n.Value)
 	}
 	return false
+}
+
+// isHubDigestPin is true for a string literal naming a Docker Hub image by digest, in the long form
+// (docker.io/library/busybox@sha256:..) and the short one (grafana/loki:3.7.8@sha256:..).
+func isHubDigestPin(literal string) bool {
+	reference, err := strconv.Unquote(literal)
+	if err != nil || !strings.Contains(reference, "@sha256:") || strings.ContainsAny(reference, " \n") {
+		return false
+	}
+	_, isHub := hubPath(reference)
+	return isHub
 }
 
 func insideMirrored(stack []ast.Node) bool {
