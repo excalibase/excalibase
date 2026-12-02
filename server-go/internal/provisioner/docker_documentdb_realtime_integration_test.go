@@ -138,6 +138,12 @@ func TestDockerDocumentDBRealtimeWatcherHasExactlyItsGrants(t *testing.T) {
 			t.Errorf("refused %s: %v", statement, err)
 		}
 	}
+	// USAGE on exactly these schemas: the planner hook's two, the catalog and the registry.
+	usable := project.sql(ctx, t, `SELECT string_agg(nspname, ',' ORDER BY nspname) FROM pg_namespace
+WHERE has_schema_privilege('cdc_watcher', oid, 'USAGE') AND nspname NOT IN ('pg_catalog', 'information_schema', 'public')`)
+	if want := "documentdb_api_catalog,documentdb_api_internal,documentdb_core,excalibase_cdc"; usable != want {
+		t.Errorf("cdc_watcher may use schemas %q, want %q", usable, want)
+	}
 	collection := project.sql(ctx, t, "SELECT collection_id FROM documentdb_api_catalog.collections WHERE collection_name = 'orders'")
 	refused := []string{
 		"SELECT count(*) FROM documentdb_data.documents_" + collection,
