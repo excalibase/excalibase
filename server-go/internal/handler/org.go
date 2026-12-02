@@ -639,25 +639,29 @@ func (h *OrgHandler) projectMemberWriteAllowed(w http.ResponseWriter, projectID 
 	return !refuseWhileNotServable(w, h.instanceStore, projectID)
 }
 
-func (h *OrgHandler) AddProjectMember(w http.ResponseWriter, r *http.Request) {
+// memberWriteTarget checks that the caller may change the members of the project in the
+// path and returns its org and project ids; when not it has already answered the request.
+func (h *OrgHandler) memberWriteTarget(w http.ResponseWriter, r *http.Request) (orgID, projectID string, ok bool) {
 	user := auth.GetUser(r.Context())
-	orgID := chi.URLParam(r, "orgId")
-	if err := h.orgGuard.CheckOrg(r.Context(), orgID); err != nil {
-		writeOrgGuardError(w, err)
-		return
+	orgID = chi.URLParam(r, "orgId")
+	if !h.orgAllowsChange(w, r, orgID) {
+		return "", "", false
 	}
-
 	if !h.hasOrgPermission(r, orgID, user.ID, auth.OrgPermManageMembers) {
 		h.denyOrgAction(w, r, orgID, user.ID, errInsufficientPerms)
-		return
+		return "", "", false
 	}
-
-	projectID := chi.URLParam(r, "projectId")
+	projectID = chi.URLParam(r, "projectId")
 	if !h.projectBelongsToOrg(projectID, orgID) {
 		httpError(w, errOrgNotFound, http.StatusNotFound)
-		return
+		return "", "", false
 	}
-	if !h.projectMemberWriteAllowed(w, projectID) {
+	return orgID, projectID, h.projectMemberWriteAllowed(w, projectID)
+}
+
+func (h *OrgHandler) AddProjectMember(w http.ResponseWriter, r *http.Request) {
+	orgID, projectID, ok := h.memberWriteTarget(w, r)
+	if !ok {
 		return
 	}
 
@@ -690,24 +694,8 @@ func (h *OrgHandler) AddProjectMember(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *OrgHandler) UpdateProjectMemberRole(w http.ResponseWriter, r *http.Request) {
-	user := auth.GetUser(r.Context())
-	orgID := chi.URLParam(r, "orgId")
-	if err := h.orgGuard.CheckOrg(r.Context(), orgID); err != nil {
-		writeOrgGuardError(w, err)
-		return
-	}
-
-	if !h.hasOrgPermission(r, orgID, user.ID, auth.OrgPermManageMembers) {
-		h.denyOrgAction(w, r, orgID, user.ID, errInsufficientPerms)
-		return
-	}
-
-	projectID := chi.URLParam(r, "projectId")
-	if !h.projectBelongsToOrg(projectID, orgID) {
-		httpError(w, errOrgNotFound, http.StatusNotFound)
-		return
-	}
-	if !h.projectMemberWriteAllowed(w, projectID) {
+	_, projectID, ok := h.memberWriteTarget(w, r)
+	if !ok {
 		return
 	}
 
@@ -733,20 +721,8 @@ func (h *OrgHandler) UpdateProjectMemberRole(w http.ResponseWriter, r *http.Requ
 }
 
 func (h *OrgHandler) RemoveProjectMember(w http.ResponseWriter, r *http.Request) {
-	user := auth.GetUser(r.Context())
-	orgID := chi.URLParam(r, "orgId")
-
-	if !h.hasOrgPermission(r, orgID, user.ID, auth.OrgPermManageMembers) {
-		h.denyOrgAction(w, r, orgID, user.ID, errInsufficientPerms)
-		return
-	}
-
-	projectID := chi.URLParam(r, "projectId")
-	if !h.projectBelongsToOrg(projectID, orgID) {
-		httpError(w, errOrgNotFound, http.StatusNotFound)
-		return
-	}
-	if !h.projectMemberWriteAllowed(w, projectID) {
+	_, projectID, ok := h.memberWriteTarget(w, r)
+	if !ok {
 		return
 	}
 	userID := chi.URLParam(r, "userId")
@@ -842,11 +818,9 @@ func (h *OrgHandler) refuseSuspendedMemberWrites(next http.Handler) http.Handler
 			writeOrgGuardError(w, fmt.Errorf("%w: read the membership: %w", orgguard.ErrCheckUnavailable, err))
 			return
 		}
-		if err := h.orgGuard.CheckOrg(r.Context(), orgID); err != nil {
-			writeOrgGuardError(w, err)
-			return
+		if h.orgAllowsChange(w, r, orgID) {
+			next.ServeHTTP(w, r)
 		}
-		next.ServeHTTP(w, r)
 	})
 }
 
@@ -863,4 +837,14 @@ func (h *OrgHandler) mountPlanBudgetRoutes(r chi.Router) {
 	if h != nil && h.planBudget != nil {
 		h.planBudget.OrgRoutes(r, h.planBudgetGate)
 	}
+}
+
+// orgAllowsChange answers the request and returns false when the org guard
+// refuses a change to the org (suspended or otherwise held).
+func (h *OrgHandler) orgAllowsChange(w http.ResponseWriter, r *http.Request, orgID string) bool {
+	if err := h.orgGuard.CheckOrg(r.Context(), orgID); err != nil {
+		writeOrgGuardError(w, err)
+		return false
+	}
+	return true
 }

@@ -290,3 +290,41 @@ func TestTwoSiblingDeletesRemoveTheMembers(t *testing.T) {
 		}
 	}
 }
+
+func TestDeleteDatabaseRefilesMembersToASibling(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	first, second, user := twoDatabases(t, store, "org-pr")
+	if err := store.AddProjectMember(ctx, &domain.ProjectMember{ProjectID: first, OrgID: "org-pr", UserID: user, Role: domain.ProjectRoleViewer}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(first); err != nil {
+		t.Fatal(err)
+	}
+	if got := syncInt(t, store, `SELECT count(*) FROM project_members WHERE project_id = $1`, first); got != 0 {
+		t.Fatalf("a member row still names the deleted database: %d", got)
+	}
+	members, err := store.ListProjectMembers(ctx, second)
+	if err != nil || len(members) != 1 || members[0].ProjectID != second {
+		t.Fatalf("the member is listed under the surviving database: %v %v", members, err)
+	}
+}
+
+// Rows from before the container allowed a user once can name the same user on two siblings;
+// deleting one database must still succeed and leave the user a single row.
+func TestDeleteDatabaseWithAMemberAlsoOnASiblingKeepsOneRow(t *testing.T) {
+	store := testStore(t)
+	first, second, user := twoDatabases(t, store, "org-dup")
+	for _, project := range []string{first, second} {
+		mustExec(t, store, `INSERT INTO project_members (project_id, org_id, user_id, role) VALUES ($1, 'org-dup', $2, 'viewer')`, project, user)
+	}
+	if err := store.Delete(first); err != nil {
+		t.Fatalf("the delete must not fail on a member the sibling already has: %v", err)
+	}
+	if rows := syncInt(t, store, `SELECT count(*) FROM project_members WHERE user_id = $1`, user); rows != 1 {
+		t.Fatalf("the user keeps one row, got %d", rows)
+	}
+	if got := syncInt(t, store, `SELECT count(*) FROM project_members WHERE project_id = $1`, first); got != 0 {
+		t.Fatalf("a member row still names the deleted database: %d", got)
+	}
+}

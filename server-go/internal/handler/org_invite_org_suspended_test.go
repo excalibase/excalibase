@@ -74,3 +74,18 @@ func TestProjectMembers_AddAndChangeRefusedWhileTheOrgOwnerIsSuspended(t *testin
 		}
 	}
 }
+
+// Removing a member is a membership write like adding one: the org guard answers first.
+func TestProjectMembers_RemoveRefusedWhileTheOrgOwnerIsSuspended(t *testing.T) {
+	h := NewOrgHandler(&inviteOrgStore{}, nil)
+	h.SetOrgGuard(suspendedOrgGuard("org1"))
+	r := chi.NewRouter()
+	r.Delete("/api/orgs/{orgId}/projects/{projectId}/members/{userId}", h.RemoveProjectMember)
+	req := httptest.NewRequest(http.MethodDelete, "/api/orgs/org1/projects/p1/members/u2", nil)
+	req = req.WithContext(auth.SetUser(req.Context(), &domain.User{ID: "u-admin", Role: "user"}))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), orgguard.Message) {
+		t.Errorf("%d %s, want 403 with the suspension message", w.Code, w.Body.String())
+	}
+}
