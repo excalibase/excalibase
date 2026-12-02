@@ -13,6 +13,8 @@ import (
 )
 
 // overBudgetEvery is how often one org is told it hit its budget, however many steps are refused.
+const overBudgetWarn = "WARN: over-budget mail for org %s: %v"
+
 const overBudgetEvery = 24 * time.Hour
 
 // OverBudgetAudience says who an org's budget mail goes to: its name and the addresses of its
@@ -67,7 +69,7 @@ func (m *OverBudgetMail) Refused(ctx context.Context, orgID string, refusal *pla
 		defer cancel()
 		claimed, err := m.throttle.Claim(ctx, orgID, overBudgetEvery)
 		if err != nil {
-			log.Printf("WARN: over-budget mail for org %s: %v", orgID, err)
+			log.Printf(overBudgetWarn, orgID, err)
 			return
 		}
 		if !claimed {
@@ -75,9 +77,9 @@ func (m *OverBudgetMail) Refused(ctx context.Context, orgID string, refusal *pla
 		}
 		if err := m.tell(ctx, orgID, refusal); err != nil {
 			if releaseErr := m.throttle.Release(ctx, orgID); releaseErr != nil {
-				log.Printf("WARN: over-budget mail for org %s: %v", orgID, releaseErr)
+				log.Printf(overBudgetWarn, orgID, releaseErr)
 			}
-			log.Printf("WARN: over-budget mail for org %s: %v", orgID, err)
+			log.Printf(overBudgetWarn, orgID, err)
 		}
 	})
 }
