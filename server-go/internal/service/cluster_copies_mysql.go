@@ -21,8 +21,11 @@ func (s *ProvisioningService) changeMySQLCopies(ctx context.Context, inst *domai
 		return err
 	}
 	current, err := s.copiesOf(ctx, inst)
-	if err != nil || current == copies {
+	if err != nil {
 		return err
+	}
+	if current == copies {
+		return s.followCopies(ctx, inst, copies)
 	}
 	mysql, err := s.mysqlProvisioner()
 	if err != nil {
@@ -61,7 +64,7 @@ func (s *ProvisioningService) changeMySQLCopies(ctx context.Context, inst *domai
 			log.Printf("WARN: %s on %d copies not observed serving: %v", projectID, copies, err)
 		}
 	})
-	return nil
+	return s.followCopies(ctx, inst, copies)
 }
 
 // patchMySQLCopies records the count and then patches the cluster: MOCO cannot

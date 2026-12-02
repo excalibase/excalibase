@@ -280,3 +280,15 @@ func TestSetCopies_MySQLNodesWithoutRoomRefuseTheGrowth(t *testing.T) {
 		}
 	}
 }
+
+func TestSetCopies_MySQLGrowthTellsTheReadAddress(t *testing.T) {
+	svc, _, _, inst := setupMySQLCopiesTest(t)
+	follower := &copiesFollower{}
+	svc.endpoints = follower
+	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3, AcceptWritePause); err != nil {
+		t.Fatal(err)
+	}
+	if len(follower.followed) != 1 || follower.followed[0] != 3 {
+		t.Fatalf("followed %v, want [3]", follower.followed)
+	}
+}

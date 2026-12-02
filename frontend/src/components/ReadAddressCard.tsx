@@ -23,6 +23,8 @@ const NOT_ACCESS_CONTROL =
 const NO_REPLICA =
   'This database runs one copy, so there is no replica to read from. A plan with more than one copy gets a read address.';
 
+const ADD_COPIES = " Change copies in the database's cluster settings to add replicas.";
+
 const SINGLE_HOST =
   'A single host runs one copy of the database, so there is no replica to read from. ' +
   'Read replicas need a multi-server installation with a server per copy.';
@@ -65,6 +67,7 @@ function ReadAddressBody({
   readonly view: ReadAddress;
 }) {
   const hostsApps = useHostsApps(projectId);
+  const choosingCopies = useFeatureEnabled('dbha').enabled;
   if (view.reason === 'single-host' || view.singleHost) {
     return (
       <p className="text-xs text-text-secondary" data-testid="read-address-none">
@@ -76,6 +79,7 @@ function ReadAddressBody({
     return (
       <p className="text-xs text-text-secondary" data-testid="read-address-none">
         {NO_REPLICA}
+        {choosingCopies && <span data-testid="read-address-add-copies">{ADD_COPIES}</span>}
       </p>
     );
   }

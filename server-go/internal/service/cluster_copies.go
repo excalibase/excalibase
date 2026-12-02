@@ -148,8 +148,11 @@ func (s *ProvisioningService) changePostgresCopies(ctx context.Context, inst *do
 		return err
 	}
 	current, err := s.copiesOf(ctx, inst)
-	if err != nil || current == copies {
+	if err != nil {
 		return err
+	}
+	if current == copies {
+		return s.followCopies(ctx, inst, copies)
 	}
 	cluster, err := s.projectCluster(ctx, inst)
 	if err != nil {
@@ -172,13 +175,34 @@ func (s *ProvisioningService) changePostgresCopies(ctx context.Context, inst *do
 		putBack()
 		return fmt.Errorf("change the database to %d copies: %w", copies, err)
 	}
-	return s.recordCopies(ctx, inst, copies, putBack, func() error {
+	if err := s.recordCopies(ctx, inst, copies, putBack, func() error {
 		revert, err := s.projectCluster(ctx, inst)
 		if err != nil {
 			return err
 		}
 		return s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, k8s.WithCopies(revert, current))
-	})
+	}); err != nil {
+		return err
+	}
+	return s.followCopies(ctx, inst, copies)
+}
+
+// CopiesFollower is a read address that follows a database's copies (EXC-954).
+type CopiesFollower interface {
+	FollowCopies(ctx context.Context, inst *domain.DatabaseInstance, copies int) error
+}
+
+// followCopies tells the read address the new count. A retry at the same count
+// runs it again, so a read address that could not follow catches up.
+func (s *ProvisioningService) followCopies(ctx context.Context, inst *domain.DatabaseInstance, copies int) error {
+	follower, ok := s.endpoints.(CopiesFollower)
+	if !ok {
+		return nil
+	}
+	if err := follower.FollowCopies(ctx, inst, copies); err != nil {
+		return fmt.Errorf("the database runs %d copies but its read address did not follow, retry the change: %w", copies, err)
+	}
+	return nil
 }
 
 // admitMoreCopies refuses more copies than the nodes can take, one per node.

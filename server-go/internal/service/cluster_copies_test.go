@@ -424,3 +424,56 @@ func TestSetCopies_PostgresRecordFailureRevertsTheClusterAndTheBudget(t *testing
 		t.Errorf("restored = %+v, want the one copy put back", reserver.restored)
 	}
 }
+
+// copiesFollower records what a copies change told the read address.
+type copiesFollower struct {
+	PublicEndpointReconciler
+	followed []int
+	err      error
+}
+
+func (f *copiesFollower) FollowCopies(_ context.Context, _ *domain.DatabaseInstance, copies int) error {
+	f.followed = append(f.followed, copies)
+	return f.err
+}
+
+func TestSetCopies_TellsTheReadAddressAboutTheNewCount(t *testing.T) {
+	svc, _, _ := setupCopiesTest(t)
+	follower := &copiesFollower{}
+	svc.endpoints = follower
+	ctx := context.Background()
+	if err := svc.SetCopies(ctx, testOpsDB, 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetCopies(ctx, testOpsDB, 1); err != nil {
+		t.Fatal(err)
+	}
+	if len(follower.followed) != 2 || follower.followed[0] != 3 || follower.followed[1] != 1 {
+		t.Fatalf("followed %v, want [3 1]", follower.followed)
+	}
+}
+
+func TestSetCopies_ARetryAtTheSameCountLetsTheReadAddressCatchUp(t *testing.T) {
+	svc, _, _ := setupCopiesTest(t)
+	follower := &copiesFollower{err: errors.New("service not observed")}
+	svc.endpoints = follower
+	ctx := context.Background()
+	if err := svc.SetCopies(ctx, testOpsDB, 3); err == nil || !strings.Contains(err.Error(), "read address") {
+		t.Fatalf("a read address that could not follow must be reported: %v", err)
+	}
+	follower.err = nil
+	if err := svc.SetCopies(ctx, testOpsDB, 3); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if len(follower.followed) != 2 {
+		t.Fatalf("the retry must follow again, followed %v", follower.followed)
+	}
+}
+
+func TestSetCopies_NoReadAddressWiredIsNotAnError(t *testing.T) {
+	svc, _, _ := setupCopiesTest(t)
+	svc.endpoints = nil
+	if err := svc.SetCopies(context.Background(), testOpsDB, 3); err != nil {
+		t.Fatalf("SetCopies: %v", err)
+	}
+}

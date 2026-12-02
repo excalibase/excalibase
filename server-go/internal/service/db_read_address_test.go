@@ -472,3 +472,54 @@ func TestReadAddress_AnUnreadableReaderRecordIsAnError(t *testing.T) {
 		t.Fatal("a vault that cannot answer read as no reader")
 	}
 }
+
+func TestReadAddress_FollowingOneCopyTakesTheServiceDownAndKeepsThePort(t *testing.T) {
+	h := newReadHarness(t, 3, true)
+	h.openPublic(t)
+	port := h.enable(t).Port
+
+	if err := h.reader.FollowCopies(context.Background(), h.instance, 1); err != nil {
+		t.Fatalf("follow one copy: %v", err)
+	}
+	if _, ok := h.kube.PublicDBServices[readerServiceKey()]; ok {
+		t.Fatal("the read Service stayed up with no replica behind it")
+	}
+	reader, _ := h.store.GetDatabaseEndpointForRole(context.Background(), endpointProject, domain.DBEndpointRoleReader)
+	if reader.Port != port || !reader.PublicEnabled {
+		t.Fatalf("the choice and port must survive a shrink: %+v", reader)
+	}
+}
+
+func TestReadAddress_FollowingMoreCopiesBringsTheServiceBackOnTheSamePort(t *testing.T) {
+	h := newReadHarness(t, 3, true)
+	h.openPublic(t)
+	port := h.enable(t).Port
+	ctx := context.Background()
+	if err := h.reader.FollowCopies(ctx, h.instance, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.reader.FollowCopies(ctx, h.instance, 3); err != nil {
+		t.Fatalf("follow three copies: %v", err)
+	}
+	if spec, ok := h.kube.PublicDBServices[readerServiceKey()]; !ok || spec.Port != port {
+		t.Fatalf("after growing: %+v (want port %d)", spec, port)
+	}
+}
+
+func TestReadAddress_FollowingCopiesOpensNothingNobodyAskedFor(t *testing.T) {
+	h := newReadHarness(t, 1, true)
+	h.openPublic(t)
+	if err := h.reader.FollowCopies(context.Background(), h.instance, 3); err != nil {
+		t.Fatalf("follow: %v", err)
+	}
+	if _, ok := h.kube.PublicDBServices[readerServiceKey()]; ok {
+		t.Fatal("growing opened a read port the Admin never enabled")
+	}
+}
+
+func TestReadAddress_FollowingCopiesOnAnInertProjectDoesNothing(t *testing.T) {
+	reader := NewDBReadAddressService(&DBEndpointService{}, nil, features.NewStatic())
+	if err := reader.FollowCopies(context.Background(), &domain.DatabaseInstance{}, 1); err != nil {
+		t.Fatalf("a platform without public ports: %v", err)
+	}
+}

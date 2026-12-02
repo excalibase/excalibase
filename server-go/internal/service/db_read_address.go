@@ -45,6 +45,7 @@ var (
 )
 
 var _ PublicEndpointReconciler = (*DBReadAddressService)(nil)
+var _ CopiesFollower = (*DBReadAddressService)(nil)
 
 // ReaderLogins reports whether a project has a SELECT-only login on file.
 type ReaderLogins interface {
@@ -157,6 +158,25 @@ func (r *DBReadAddressService) Publish(ctx context.Context, inst *domain.Databas
 	if r.inner.inert(inst) {
 		return nil
 	}
+	return r.republishReader(ctx, inst)
+}
+
+// FollowCopies keeps the read Service in step with a copies change (EXC-954):
+// with no replica left it comes down but its port and the Admin's choice stay;
+// once replicas return it comes back on the same port. Nothing is opened that
+// was not enabled.
+func (r *DBReadAddressService) FollowCopies(ctx context.Context, inst *domain.DatabaseInstance, copies int) error {
+	if r.inner.inert(inst) {
+		return nil
+	}
+	if domain.ReplicasOf(int64(copies)) == 0 {
+		return r.withdrawReader(ctx, inst)
+	}
+	return r.republishReader(ctx, inst)
+}
+
+// republishReader puts back the read Service of a project whose read port is open.
+func (r *DBReadAddressService) republishReader(ctx context.Context, inst *domain.DatabaseInstance) error {
 	if !features.Enabled(ctx, r.flags, features.DBReadAddress) {
 		// A read port left from before a flag rollback is released, not republished.
 		return r.closeReader(ctx, inst)
