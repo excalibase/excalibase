@@ -30,6 +30,7 @@ apps:
     image: cloudflare/cloudflared@sha256:55c7e3e8d89d5e8d20b75a82f3602cbf98e06db406e73e282073cfdc5a9a3af6
     internal: true
     internalPorts: [2000]
+    healthCheckPath: /ready
     replicas: 1
     egress: cloudflare-tunnel
     args: ["tunnel", "--no-autoupdate", "--metrics", "0.0.0.0:2000", "run"]

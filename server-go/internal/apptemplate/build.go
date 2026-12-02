@@ -99,7 +99,7 @@ func (t *Template) Build(in BuildInput) (*Built, error) {
 	if in.NewID == nil || in.Secret == nil {
 		return nil, errors.New("a build needs an id source and a secret source")
 	}
-	if err := t.checkInputs(in.Inputs); err != nil {
+	if err := t.CheckInputs(in.Inputs); err != nil {
 		return nil, err
 	}
 	specs := make(map[string]*AppSpec, len(t.Apps))

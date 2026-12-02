@@ -84,9 +84,9 @@ func (use inputUse) unused() error {
 	return nil
 }
 
-// checkInputs holds the typed-in values to the template's inputs: each one
+// CheckInputs holds the typed-in values to the template's inputs: each one
 // given, none other, each 1-MaxInputLength printable characters with no space.
-func (t *Template) checkInputs(given InputValues) error {
+func (t *Template) CheckInputs(given InputValues) error {
 	declared := make(map[string]bool, len(t.Inputs))
 	for _, input := range t.Inputs {
 		declared[input.Name] = true

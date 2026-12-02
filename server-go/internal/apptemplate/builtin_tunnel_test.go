@@ -51,11 +51,11 @@ func TestTunnelTemplateRequiresTheTunnelToken(t *testing.T) {
 	}
 }
 
-// No public route, no HTTP port, no disk; nothing in the project connects to it.
+// No public route, no HTTP port, no disk; ready only when the tunnel is connected (/ready on metrics); nothing in the project connects to it.
 func TestTunnelTemplateHasNoPublicIngress(t *testing.T) {
 	tpl := tunnelTemplate(t)
 	app := tpl.Apps[0]
-	if !app.Internal || app.Port != 0 || app.HealthCheckPath != "" || app.Disk != nil || *app.Replicas != 1 {
+	if !app.Internal || app.Port != 0 || app.HealthCheckPath != "/ready" || app.Disk != nil || *app.Replicas != 1 {
 		t.Fatalf("app %+v", app)
 	}
 	if !slices.Equal(app.InternalPorts, []int{2000}) || !slices.Contains(app.Args, "0.0.0.0:2000") {

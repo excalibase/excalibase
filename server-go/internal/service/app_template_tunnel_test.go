@@ -99,6 +99,17 @@ func TestTunnelTemplate_ADeployWithoutItsTokenChangesNothing(t *testing.T) {
 	rig.expectNothingDone(t)
 }
 
+// A bad token is the caller's mistake and is answered as one even when the project has no room either.
+func TestTunnelTemplate_ABadTokenIsRefusedBeforeTheRoomCheck(t *testing.T) {
+	rig := withFlags(newTemplateRig(t), features.TemplateCatalog, features.TunnelTemplate)
+	rig.deployer.admitErr = ErrAppCapacity
+	_, err := rig.svc.Deploy(context.Background(), tplProject, tunnelID, "dev", TemplateDeployOptions{})
+	if !errors.Is(err, apptemplate.ErrBadInput) {
+		t.Fatalf("want the missing-token refusal before the capacity one, got %v", err)
+	}
+	rig.expectNothingDone(t)
+}
+
 // Without a vault the token has nowhere to go: refused before anything is made.
 func TestTunnelTemplate_NoVaultIsRefused(t *testing.T) {
 	rig := withFlags(newTemplateRig(t), features.TemplateCatalog, features.TunnelTemplate)
