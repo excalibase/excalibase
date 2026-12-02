@@ -349,3 +349,39 @@ func TestHandlerConnectsNoUnmanagedContainerWithoutAnEdge(t *testing.T) {
 		t.Fatalf("connect of an unmanaged container = %d, want 403", resp.StatusCode)
 	}
 }
+
+// EXC-965: provisioning calls each project's function runtime, so it alone may join the runtime's
+// own network, and no other network.
+func TestHandlerLetsTheFunctionCallerJoinOnlyFunctionRuntimeNetworks(t *testing.T) {
+	policy := appsPolicy()
+	policy.FunctionCaller = "excalibase-provisioning"
+	engine, proxy := newProxyWith(t, policy)
+	engine.containers["excalibase-provisioning"] = map[string]string{}
+	engine.containers["excalibase-postgres"] = map[string]string{}
+	fnNetwork := "/v1.47/networks/" + policy.NetworkPrefix + "fn-0123456789ab"
+	for _, action := range []string{"/connect", "/disconnect"} {
+		if resp := call(t, proxy.URL, http.MethodPost, fnNetwork+action, `{"Container":"excalibase-provisioning"}`); resp.StatusCode != http.StatusOK {
+			t.Errorf("provisioning on a function network%s = %d, want forwarded", action, resp.StatusCode)
+		}
+	}
+	for name, tc := range map[string]struct{ path, body string }{
+		"a project network": {"/v1.47/networks/" + policy.NetworkPrefix + "p1/connect", `{"Container":"excalibase-provisioning"}`},
+		"with an alias":     {fnNetwork + "/connect", `{"Container":"excalibase-provisioning","EndpointConfig":{"Aliases":["api.localhost"]}}`},
+		"another unmanaged": {fnNetwork + "/connect", `{"Container":"excalibase-postgres"}`},
+		"the prefix itself": {"/v1.47/networks/" + policy.NetworkPrefix + "fn/connect", `{"Container":"excalibase-provisioning"}`},
+		"lookalike prefix":  {"/v1.47/networks/" + policy.NetworkPrefix + "fnx-1/connect", `{"Container":"excalibase-provisioning"}`},
+	} {
+		if resp := call(t, proxy.URL, http.MethodPost, tc.path, tc.body); resp.StatusCode != http.StatusForbidden {
+			t.Errorf("%s = %d, want refused", name, resp.StatusCode)
+		}
+	}
+}
+
+func TestHandlerNamesNoFunctionCallerByDefault(t *testing.T) {
+	engine, proxy := newProxyWith(t, appsPolicy())
+	engine.containers["excalibase-provisioning"] = map[string]string{}
+	resp := call(t, proxy.URL, http.MethodPost, "/v1.47/networks/excalibase-proj-fn-0123456789ab/connect", `{"Container":"excalibase-provisioning"}`)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("with no function caller named = %d, want refused", resp.StatusCode)
+	}
+}

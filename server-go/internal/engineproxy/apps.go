@@ -318,6 +318,15 @@ func (p Policy) requireManagedLabel(what string, raw any) error {
 	return nil
 }
 
+// checkFunctionCaller admits the function caller on a function runtime's own network alone.
+func (p Policy) checkFunctionCaller(network string) error {
+	prefix := p.NetworkPrefix + FunctionNetworkPrefix
+	if p.NetworkPrefix == "" || !strings.HasPrefix(network, prefix) || len(network) <= len(prefix) {
+		return refuse("%s may join only function runtime networks, not %q", p.FunctionCaller, network)
+	}
+	return nil
+}
+
 func (p Policy) underNetworkPrefix(name string) bool {
 	return p.NetworkPrefix != "" && strings.HasPrefix(name, p.NetworkPrefix) && len(name) > len(p.NetworkPrefix)
 }
@@ -427,6 +436,9 @@ func (h *Handler) checkMember(r *http.Request, network string, body []byte, disc
 	}
 	if h.policy.EdgeContainer != "" && container == h.policy.EdgeContainer {
 		return nil
+	}
+	if h.policy.FunctionCaller != "" && container == h.policy.FunctionCaller {
+		return h.policy.checkFunctionCaller(network)
 	}
 	if !disconnect && h.policy.FenceProjectBridges && network == h.policy.NetworkPrefix+BuildEgressNetwork {
 		found, err := h.inspectGuarded(r.Context(), container)

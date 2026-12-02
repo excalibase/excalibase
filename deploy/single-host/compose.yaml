@@ -277,6 +277,7 @@ services:
       PROXY_NETWORK_PREFIX: excalibase-net-
       PROXY_VOLUME_PREFIX: excalibase-vol-
       PROXY_EDGE_CONTAINER: excalibase-edge
+      PROXY_FUNCTION_CALLER: excalibase-provisioning
       # The platform's names the edge alone answers to on project networks (EXC-608).
       PROXY_EDGE_ALIASES: *edge_aliases
       PROXY_RUNTIMES: ${APP_SANDBOX_RUNTIME:-runsc}
@@ -446,6 +447,10 @@ services:
       FEATURE_APP_DISK_RWOP: ${FEATURE_APP_DISK_RWOP:-false}
       # DocumentDB projects served to the engine as document databases (EXC-930).
       FEATURE_DOCUMENTDBENGINE: ${FEATURE_DOCUMENTDBENGINE:-false}
+      FEATURE_FUNCTIONRUNTIMEDOCKER: ${FEATURE_FUNCTIONRUNTIMEDOCKER:-false}
+      DENO_RUNTIME_IMAGE: ${DENO_RUNTIME_IMAGE:-}
+      DENO_RUNTIME_SECRET: ${DENO_RUNTIME_SECRET:-}
+      DENO_PROVISIONING_URL: ${DENO_PROVISIONING_URL:-http://excalibase-provisioning:24005}
       FREELIMITS_FREE_EGRESS_BPS: ${FREELIMITS_FREE_EGRESS_BPS:-}
       FREELIMITS_FREE_DENY_WEBSOCKET: ${FREELIMITS_FREE_DENY_WEBSOCKET:-}
       FREELIMITS_STANDARD_EGRESS_BPS: ${FREELIMITS_STANDARD_EGRESS_BPS:-}
