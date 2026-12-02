@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/email"
@@ -37,59 +36,53 @@ type OverBudgetMailConfig struct {
 type OverBudgetMail struct {
 	sender   email.Sender
 	audience OverBudgetAudience
+	throttle OverBudgetThrottle
 	cfg      OverBudgetMailConfig
 	now      func() time.Time
 	// dispatch runs the send; the gate calls the hook under the org lock, so it must not wait on a provider.
 	dispatch func(send func())
-
-	mu   sync.Mutex
-	told map[string]time.Time
 }
 
-func NewOverBudgetMail(sender email.Sender, audience OverBudgetAudience, cfg OverBudgetMailConfig) *OverBudgetMail {
+// OverBudgetThrottle remembers, across restarts, when an org was last mailed.
+type OverBudgetThrottle interface {
+	// Claim takes the org's turn and says whether it was free: no mail within every.
+	Claim(ctx context.Context, orgID string, every time.Duration) (bool, error)
+	// Release gives the turn back after a mail that could not be sent.
+	Release(ctx context.Context, orgID string) error
+}
+
+func NewOverBudgetMail(sender email.Sender, audience OverBudgetAudience, throttle OverBudgetThrottle, cfg OverBudgetMailConfig) *OverBudgetMail {
 	cfg.StudioURL = strings.TrimRight(cfg.StudioURL, "/")
 	return &OverBudgetMail{
-		sender: sender, audience: audience, cfg: cfg, now: time.Now, told: map[string]time.Time{},
+		sender: sender, audience: audience, throttle: throttle, cfg: cfg, now: time.Now,
 		dispatch: func(send func()) { go send() },
 	}
 }
 
 // Refused is the plan budget gate's refusal hook.
 func (m *OverBudgetMail) Refused(ctx context.Context, orgID string, refusal *planbudget.Refusal) {
-	now := m.now()
-	if !m.claim(orgID, now) {
-		return
-	}
 	detached := context.WithoutCancel(ctx)
 	m.dispatch(func() {
-		if err := m.tell(detached, orgID, refusal); err != nil {
-			m.release(orgID)
+		ctx, cancel := context.WithTimeout(detached, adminMailTimeout)
+		defer cancel()
+		claimed, err := m.throttle.Claim(ctx, orgID, overBudgetEvery)
+		if err != nil {
+			log.Printf("WARN: over-budget mail for org %s: %v", orgID, err)
+			return
+		}
+		if !claimed {
+			return
+		}
+		if err := m.tell(ctx, orgID, refusal); err != nil {
+			if releaseErr := m.throttle.Release(ctx, orgID); releaseErr != nil {
+				log.Printf("WARN: over-budget mail for org %s: %v", orgID, releaseErr)
+			}
 			log.Printf("WARN: over-budget mail for org %s: %v", orgID, err)
 		}
 	})
 }
 
-// claim takes the org's day, and says false when it was already taken.
-func (m *OverBudgetMail) claim(orgID string, now time.Time) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if last, ok := m.told[orgID]; ok && now.Sub(last) < overBudgetEvery {
-		return false
-	}
-	m.told[orgID] = now
-	return true
-}
-
-// release gives the day back after a send that failed, so the next refusal tries again.
-func (m *OverBudgetMail) release(orgID string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	delete(m.told, orgID)
-}
-
 func (m *OverBudgetMail) tell(ctx context.Context, orgID string, refusal *planbudget.Refusal) error {
-	ctx, cancel := context.WithTimeout(ctx, adminMailTimeout)
-	defer cancel()
 	orgName, recipients, err := m.audience.OrgAudience(ctx, orgID)
 	if err != nil {
 		return fmt.Errorf("read who to tell: %w", err)

@@ -22,7 +22,31 @@ func (a *fixedAudience) OrgAudience(_ context.Context, orgID string) (string, []
 	return a.name, a.recipients, a.err
 }
 
+// memoryThrottle is the throttle's rule on a map, standing in for the table.
+type memoryThrottle struct {
+	last map[string]time.Time
+	now  func() time.Time
+	err  error
+}
+
+func (t *memoryThrottle) Claim(_ context.Context, orgID string, every time.Duration) (bool, error) {
+	if t.err != nil {
+		return false, t.err
+	}
+	if last, ok := t.last[orgID]; ok && t.now().Sub(last) < every {
+		return false, nil
+	}
+	t.last[orgID] = t.now()
+	return true, nil
+}
+
+func (t *memoryThrottle) Release(_ context.Context, orgID string) error {
+	delete(t.last, orgID)
+	return nil
+}
+
 type overBudgetFixture struct {
+	throttle *memoryThrottle
 	mail     *OverBudgetMail
 	sent     *sentMail
 	audience *fixedAudience
@@ -33,12 +57,14 @@ func newOverBudgetFixture() *overBudgetFixture {
 	sent := &sentMail{}
 	audience := &fixedAudience{name: "Acme", recipients: []string{"owner@example.test", "admin@example.test"}}
 	now := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
-	mail := NewOverBudgetMail(sent, audience, OverBudgetMailConfig{
+	clock := func() time.Time { return now }
+	throttle := &memoryThrottle{last: map[string]time.Time{}, now: clock}
+	mail := NewOverBudgetMail(sent, audience, throttle, OverBudgetMailConfig{
 		From: "noreply@example.test", FromName: "Excalibase", SupportEmail: "support@example.test", StudioURL: "https://app.example.test",
 	})
-	mail.now = func() time.Time { return now }
+	mail.now = clock
 	mail.dispatch = func(send func()) { send() }
-	return &overBudgetFixture{mail: mail, sent: sent, audience: audience, clock: &now}
+	return &overBudgetFixture{throttle: throttle, mail: mail, sent: sent, audience: audience, clock: &now}
 }
 
 func cpuRefusal() *planbudget.Refusal {
@@ -127,5 +153,26 @@ func TestOverBudgetMail_ACreditUsedUpRefusalSaysSo(t *testing.T) {
 	fx.mail.Refused(context.Background(), "org-1", refusal)
 	if !strings.Contains(fx.sent.messages[0].TextBody, "credit is used up") {
 		t.Fatalf("the mail must name the credit as the reason:\n%s", fx.sent.messages[0].TextBody)
+	}
+}
+
+func TestOverBudgetMail_ARestartedProcessDoesNotMailAgainTheSameDay(t *testing.T) {
+	fx := newOverBudgetFixture()
+	fx.mail.Refused(context.Background(), "org-1", cpuRefusal())
+	restarted := NewOverBudgetMail(fx.sent, fx.audience, fx.throttle, OverBudgetMailConfig{From: "noreply@example.test"})
+	restarted.now = fx.mail.now
+	restarted.dispatch = fx.mail.dispatch
+	restarted.Refused(context.Background(), "org-1", cpuRefusal())
+	if len(fx.sent.messages) != 2 {
+		t.Fatalf("a new process mailed again: %d messages", len(fx.sent.messages))
+	}
+}
+
+func TestOverBudgetMail_AThrottleThatCannotBeReadSendsNothing(t *testing.T) {
+	fx := newOverBudgetFixture()
+	fx.throttle.err = errors.New("db down")
+	fx.mail.Refused(context.Background(), "org-1", cpuRefusal())
+	if len(fx.sent.messages) != 0 {
+		t.Fatalf("mailed without knowing whether the org was told today: %d", len(fx.sent.messages))
 	}
 }
