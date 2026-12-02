@@ -37,3 +37,23 @@ func TestAWatcherImageWithoutItsBusIsRefused(t *testing.T) {
 		}
 	}
 }
+
+const pinnedDocumentWatcher = "docker.io/excalibase/excalibase-watcher-go@sha256:d22c859ef7ae3ae26b9d0f1d457109dad1bdb337ab1af5cb793201cd6f9d0157"
+
+func TestASingleHostRunsTheDocumentWatcherItIsGiven(t *testing.T) {
+	got, err := dockerWatcherConfig(config.AppConfig{WatcherImage: pinnedWatcher, DocumentDBWatcherImage: pinnedDocumentWatcher,
+		WatcherNatsURL: "nats://nats:4222", DockerCDCNetwork: "excalibase-cdc", NatsCDCStream: "CDC"})
+	if err != nil || got.DocumentImage != pinnedDocumentWatcher {
+		t.Fatalf("got %+v err %v", got, err)
+	}
+}
+
+func TestTheProvisionersFollowTheDocumentDBRealtimeFeature(t *testing.T) {
+	if documentDBRealtimeOn(config.AppConfig{}) {
+		t.Fatal("realtime on DocumentDB is on without its feature")
+	}
+	t.Setenv("FEATURE_DOCUMENTDB_REALTIME", "true")
+	if !documentDBRealtimeOn(config.Load()) {
+		t.Fatal("the feature does not turn it on")
+	}
+}

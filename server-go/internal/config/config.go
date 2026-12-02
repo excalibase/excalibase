@@ -43,6 +43,9 @@ type AppConfig struct {
 	// WatcherImage is the pinned reference every tenant watcher runs,
 	// e.g. excalibase/excalibase-watcher-go:1.0.0@sha256:… (EXC-346).
 	WatcherImage string
+	// DocumentDBWatcherImage is the pinned watcher a DocumentDB project's
+	// document watcher runs (EXC-929): a release that knows document mode.
+	DocumentDBWatcherImage string
 	// WatcherNatsURL and DockerCDCNetwork are where a single host's watchers
 	// reach NATS (EXC-612): its URL on the bus network, and that network.
 	WatcherNatsURL    string
@@ -609,6 +612,7 @@ func load() AppConfig {
 		CORSOrigins:                    parseCORSOrigins(envOr("CORS_ORIGINS", "https://app.excalibase.io")),
 		WatcherChartPath:               envOr("WATCHER_CHART_PATH", "/charts/excalibase-watcher"),
 		WatcherImage:                   os.Getenv("WATCHER_IMAGE"),
+		DocumentDBWatcherImage:         os.Getenv("DOCUMENTDB_WATCHER_IMAGE"),
 		WatcherNatsURL:                 os.Getenv("WATCHER_NATS_URL"),
 		DockerCDCNetwork:               os.Getenv("DOCKER_CDC_NETWORK"),
 		DenoRuntimeURL:                 envOr("DENO_RUNTIME_URL", "http://deno-runtime.serverless.svc.cluster.local:8000"),

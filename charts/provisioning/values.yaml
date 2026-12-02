@@ -147,6 +147,9 @@ env:
   FEATURE_PROJECTCONTAINERS: "false"
   # New app disks are ReadWriteOncePod (EXC-917): the scheduler never runs two pods on one disk. Needs Kubernetes 1.29+; existing disks keep ReadWriteOnce. Off until "true".
   FEATURE_APP_DISK_RWOP: "false"
+  # Realtime on DocumentDB projects (EXC-929): new ones decode logically, log whole old documents and run a
+  # document watcher on DOCUMENTDB_WATCHER_IMAGE; existing ones move by POST .../documentdb/realtime. Off until "true".
+  FEATURE_DOCUMENTDB_REALTIME: "false"
 
 platformDB:
   enabled: true

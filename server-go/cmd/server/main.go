@@ -2478,6 +2478,8 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			r.With(admin, db).Post("/credentials/rotate", d.provHandler.RotateCredentials)
 			// A DocumentDB project's own Mongo users hand out passwords (EXC-427).
 			r.With(admin, db).Route("/documentdb/users", d.provHandler.MongoUserRoutes)
+			// Sets an existing DocumentDB project up for realtime; may restart a single host's database once (EXC-929).
+			r.With(features.Require(d.features, features.DocumentDBRealtime), admin, db).Post("/documentdb/realtime", d.provHandler.EnableDocumentDBRealtime)
 			r.With(admin).Post("/backups/purge", d.provHandler.PurgeBackups)
 			// Pausing stops the database; a project without one has nothing to pause.
 			r.With(admin, db).Post("/pause", d.provHandler.Pause)
@@ -3725,6 +3727,7 @@ func newDockerPostgres(cfg config.AppConfig, client provisioner.DockerClient) *p
 	pg := provisioner.NewDockerPostgreSQLProvisioner(client)
 	pg.SetDeletionPoller(deletionPoller())
 	pg.SetQueryStats(queryStatsOn(cfg))
+	pg.SetDocumentDBRealtime(documentDBRealtimeOn(cfg))
 	return pg
 }
 
@@ -3738,8 +3741,15 @@ func dockerWatcherConfig(cfg config.AppConfig) (provisioner.DockerWatcherConfig,
 		return provisioner.DockerWatcherConfig{}, errors.New("WATCHER_IMAGE needs WATCHER_NATS_URL and DOCKER_CDC_NETWORK: where its watchers reach NATS")
 	}
 	return provisioner.DockerWatcherConfig{
-		Image: cfg.WatcherImage, NatsURL: cfg.WatcherNatsURL, Network: cfg.DockerCDCNetwork, Stream: cfg.NatsCDCStream,
+		Image: cfg.WatcherImage, DocumentImage: cfg.DocumentDBWatcherImage,
+		NatsURL: cfg.WatcherNatsURL, Network: cfg.DockerCDCNetwork, Stream: cfg.NatsCDCStream,
 	}, nil
+}
+
+// documentDBRealtimeOn is the documentdbrealtime feature: whether new
+// DocumentDB projects are set up for realtime (EXC-929).
+func documentDBRealtimeOn(cfg config.AppConfig) bool {
+	return features.Enabled(context.Background(), cfg.Features(), features.DocumentDBRealtime)
 }
 
 // buildK8sFactory registers CNPG for Postgres and MOCO for MySQL (ADR 0041).
@@ -3747,6 +3757,8 @@ func buildK8sFactory(cfg config.AppConfig, k8sClient k8s.KubeClient) *provisione
 	log.Println("Provisioner mode: k8s (CNPG)")
 	pgProvisioner := provisioner.NewPostgreSQLProvisioner(k8sClient, cfg.WatcherChartPath)
 	pgProvisioner.SetWatcherImage(cfg.WatcherImage)
+	pgProvisioner.SetDocumentWatcherImage(cfg.DocumentDBWatcherImage)
+	pgProvisioner.SetDocumentDBRealtime(documentDBRealtimeOn(cfg))
 	pgProvisioner.SetPublicDomainSuffix(cfg.DBEndpointDomain)
 	pgProvisioner.SetQueryStats(queryStatsOn(cfg))
 	pgProvisioner.SetDeletionPoller(deletionPoller())

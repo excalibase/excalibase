@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
@@ -620,6 +621,7 @@ func (s *ProvisioningService) deployWatcher(ctx context.Context, spec projectRol
 		return s.deployClusterWatcher(ctx, pg, spec, pc, watcherCert)
 	case *provisioner.DockerPostgreSQLProvisioner:
 		if spec.documentDB {
+			s.startSingleHostDocumentWatcher(ctx, pg, spec.projectID, spec.namespace, spec.host, spec.port, watcherPassword)
 			return nil
 		}
 		watcherSpec := singleHostWatcherSpec(spec.projectID, spec.host, spec.port, spec.databaseName, watcherPassword)
@@ -649,7 +651,27 @@ func (s *ProvisioningService) deployClusterWatcher(ctx context.Context, pg *prov
 	if err := pg.DeployWatcher(ctx, watcherSpec); err != nil {
 		log.Printf("WARN: watcher deployment for %s: %v", spec.projectID, err)
 	}
+	// A new cluster's initdb ran the realtime SQL while the feature was on.
+	primary := spec.projectID + primaryPodSuffix
+	err = s.deployDocumentWatcherIfSetUp(ctx, spec.documentDB, spec.namespace, primary, func() error {
+		return pg.DeployDocumentWatcher(ctx, watcherSpec)
+	})
+	if err != nil {
+		log.Printf("WARN: document watcher deployment for %s: %v", spec.projectID, err)
+	}
 	return nil
+}
+
+// startSingleHostDocumentWatcher starts a single host's document watcher
+// where the project is set up for it. Best-effort, as the row watcher's start.
+func (s *ProvisioningService) startSingleHostDocumentWatcher(ctx context.Context, pg *provisioner.DockerPostgreSQLProvisioner,
+	projectID, container, host string, port int, password string) {
+	err := s.deployDocumentWatcherIfSetUp(ctx, true, container, container, func() error {
+		return pg.DeployDocumentWatcher(ctx, singleHostWatcherSpec(projectID, host, port, config.DocumentDBDatabase, password))
+	})
+	if err != nil {
+		log.Printf("WARN: document watcher deployment for %s: %v", projectID, err)
+	}
 }
 
 // singleHostWatcherSpec is a single host's watcher login: its database serves
@@ -712,7 +734,7 @@ func (s *ProvisioningService) RestartReplication(ctx context.Context, inst *doma
 	if err != nil {
 		return fmt.Errorf("mint watcher nats credential: %w", err)
 	}
-	return pg.DeployWatcher(ctx, provisioner.WatcherSpec{
+	watcherSpec := provisioner.WatcherSpec{
 		Namespace:    inst.Namespace,
 		ProjectID:    inst.ProjectID,
 		DBName:       inst.DatabaseName,
@@ -720,6 +742,26 @@ func (s *ProvisioningService) RestartReplication(ctx context.Context, inst *doma
 		NatsUser:     natsUser,
 		NatsPassword: natsPass,
 		ClientCert:   watcherCert,
+	}
+	if err := pg.DeployWatcher(ctx, watcherSpec); err != nil {
+		return err
+	}
+	return s.restartClusterDocumentWatcher(ctx, pg, inst, watcherSpec)
+}
+
+// restartClusterDocumentWatcher puts a set-up DocumentDB project's document
+// watcher back with the row watcher's spec, on the cluster's current primary.
+func (s *ProvisioningService) restartClusterDocumentWatcher(ctx context.Context, pg *provisioner.PostgreSQLProvisioner,
+	inst *domain.DatabaseInstance, watcherSpec provisioner.WatcherSpec) error {
+	if !inst.DocumentDB || !s.documentDBRealtimeOn(ctx) {
+		return nil
+	}
+	primary, err := s.currentPrimary(ctx, inst)
+	if err != nil {
+		return err
+	}
+	return s.deployDocumentWatcherIfSetUp(ctx, true, inst.Namespace, primary, func() error {
+		return pg.DeployDocumentWatcher(ctx, watcherSpec)
 	})
 }
 
@@ -727,7 +769,7 @@ func (s *ProvisioningService) RestartReplication(ctx context.Context, inst *doma
 // vault filed for it; a DocumentDB project runs none (EXC-612).
 func (s *ProvisioningService) restartSingleHostWatcher(ctx context.Context, inst *domain.DatabaseInstance) error {
 	if inst.DocumentDB {
-		return nil
+		return s.restartSingleHostDocumentWatcher(ctx, inst)
 	}
 	pg, err := s.singleHostProvisioner()
 	if err != nil {
@@ -778,4 +820,30 @@ func (s *ProvisioningService) postgresProvisioner() (*provisioner.PostgreSQLProv
 		return nil, ErrReplicationRestartUnavailable
 	}
 	return pg, nil
+}
+
+// restartSingleHostDocumentWatcher recreates a set-up DocumentDB project's
+// document watcher from the login vault filed for cdc_watcher.
+func (s *ProvisioningService) restartSingleHostDocumentWatcher(ctx context.Context, inst *domain.DatabaseInstance) error {
+	if !s.documentDBRealtimeOn(ctx) {
+		return nil
+	}
+	pg, err := s.singleHostProvisioner()
+	if err != nil {
+		return err
+	}
+	if s.vault == nil {
+		return ErrReplicationRestartUnavailable
+	}
+	creds, err := s.vault.Get(vaultCredentialPath(inst.ProjectID, roleWatcher))
+	if err != nil {
+		return fmt.Errorf("read %s credentials: %w", roleWatcher, err)
+	}
+	port := 5432
+	if inst.Port != nil {
+		port = *inst.Port
+	}
+	return s.deployDocumentWatcherIfSetUp(ctx, true, inst.Namespace, inst.Namespace, func() error {
+		return pg.DeployDocumentWatcher(ctx, singleHostWatcherSpec(inst.ProjectID, inst.Host, port, config.DocumentDBDatabase, creds["password"]))
+	})
 }

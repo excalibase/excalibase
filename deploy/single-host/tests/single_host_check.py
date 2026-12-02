@@ -251,8 +251,12 @@ if {n for n, s in services.items() if "cdc" in (s.get("networks") or {})} != {"n
 watcher_image = penv.get("WATCHER_IMAGE", "")
 if not re.fullmatch(r"docker\.io/excalibase/excalibase-watcher-go@sha256:[0-9a-f]{64}", watcher_image):
     failures.append(f"WATCHER_IMAGE={watcher_image!r}, want the watcher pinned by digest")
-if penv_proxy.get("PROXY_CDC_IMAGES") != watcher_image or penv_proxy.get("PROXY_CDC_NETWORK") != bus.get("name"):
-    failures.append("the proxy does not admit exactly provisioning's watcher image to the bus network")
+# EXC-929: a DocumentDB project's document watcher runs an image of its own.
+document_watcher_image = penv.get("DOCUMENTDB_WATCHER_IMAGE", "")
+if not re.fullmatch(r"docker\.io/excalibase/excalibase-watcher-go@sha256:[0-9a-f]{64}", document_watcher_image):
+    failures.append(f"DOCUMENTDB_WATCHER_IMAGE={document_watcher_image!r}, want the watcher pinned by digest")
+if penv_proxy.get("PROXY_CDC_IMAGES") != f"{watcher_image},{document_watcher_image}" or penv_proxy.get("PROXY_CDC_NETWORK") != bus.get("name"):
+    failures.append("the proxy does not admit exactly provisioning's two watcher images to the bus network")
 if penv.get("DOCKER_CDC_NETWORK") != bus.get("name") or penv.get("WATCHER_NATS_URL") != "nats://nats:4222":
     failures.append("provisioning does not point watchers at NATS on the bus network")
 if bus.get("name") in penv_proxy.get("PROXY_NETWORKS", "").split(","):

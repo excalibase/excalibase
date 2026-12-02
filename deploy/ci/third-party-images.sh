@@ -79,6 +79,7 @@ list_single_host_smoke() {
   # built or pulled by the shard itself).
   sed -n 's/^ *image: \([^$ ]*\)$/\1/p' "$COMPOSE"
   sed -n 's/^x-watcher-image: &watcher_image \(.*\)$/\1/p' "$COMPOSE"
+  sed -n 's/^x-document-watcher-image: &document_watcher_image \(.*\)$/\1/p' "$COMPOSE"
   echo docker.io/library/python:3.12-alpine
   # The realtime journey runs this one in every smoke run.
   PREPULL_LIST=1 sh "$TESTS/prepull-provisioning-images.sh" | grep '^busybox:'

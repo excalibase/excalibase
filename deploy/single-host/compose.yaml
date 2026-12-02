@@ -15,6 +15,11 @@ x-edge-aliases: &edge_aliases studio.${EXCALIBASE_DOMAIN:?run ./init.sh first},a
 # to the bus network NATS listens on.
 # watcher 1.5.1
 x-watcher-image: &watcher_image docker.io/excalibase/excalibase-watcher-go@sha256:7b2f9feb21b2a92b34c3f7b136399c619d460bf5d296215b8662a7a334126d9e
+# The document watcher a DocumentDB project runs for realtime (EXC-929): a
+# watcher that knows document mode, admitted to the bus network beside the row
+# watcher. Provisioning refuses to start one without it.
+# watcher main-b1e6eae
+x-document-watcher-image: &document_watcher_image docker.io/excalibase/excalibase-watcher-go@sha256:d22c859ef7ae3ae26b9d0f1d457109dad1bdb337ab1af5cb793201cd6f9d0157
 # The networks the host firewall guards (EXC-683): their bridges drop new
 # connections to the host; the tenants' also drop metadata and private ranges.
 # Project networks with a route out or a host address are on bridges exnet<hash>, under
@@ -282,9 +287,10 @@ services:
       PROXY_RUNTIMES: ${APP_SANDBOX_RUNTIME:-runsc}
       # DocumentDB (EXC-576): the catalogue's gateway may join its project
       # database's network namespace, and only while DOCUMENTDB_ENABLED is set.
-      # Project watchers alone reach NATS on the bus network (EXC-612).
+      # Project watchers alone reach NATS on the bus network (EXC-612): the
+      # row watcher and the document watcher (EXC-929), exactly provisioning's two.
       PROXY_CDC_NETWORK: excalibase-cdc
-      PROXY_CDC_IMAGES: *watcher_image
+      PROXY_CDC_IMAGES: docker.io/excalibase/excalibase-watcher-go@sha256:7b2f9feb21b2a92b34c3f7b136399c619d460bf5d296215b8662a7a334126d9e,docker.io/excalibase/excalibase-watcher-go@sha256:d22c859ef7ae3ae26b9d0f1d457109dad1bdb337ab1af5cb793201cd6f9d0157
       # The one image that may hold NET_ADMIN, only in an app's network namespace, to cap its bandwidth (EXC-899).
       PROXY_LIMITER_IMAGES: ${APP_EGRESS_LIMITER_IMAGE:-}
       PROXY_NETNS_JOIN_IMAGES: ${DOCUMENTDB_ENABLED:+excalibase/documentdb-gateway:0.117.0@sha256:893e6085f202fa0c4b65f3205c84f9b343aa9defe978cf1650577040ef755e6c}
@@ -348,6 +354,9 @@ services:
       # Each Postgres project's watcher (EXC-612): this image, publishing to
       # NATS on the bus network. Must match the proxy's PROXY_CDC_* above.
       WATCHER_IMAGE: *watcher_image
+      # A DocumentDB project's document watcher (EXC-929), started only with
+      # FEATURE_DOCUMENTDB_REALTIME and only on a project set up for it.
+      DOCUMENTDB_WATCHER_IMAGE: *document_watcher_image
       WATCHER_NATS_URL: nats://nats:4222
       DOCKER_CDC_NETWORK: excalibase-cdc
       PROVISIONER_MODE: docker
@@ -439,6 +448,8 @@ services:
       FEATURE_PROJECTCONTAINERS: ${FEATURE_PROJECTCONTAINERS:-false}
       # New app disks are ReadWriteOncePod on Kubernetes (EXC-917); a single host has no such mode and ignores it.
       FEATURE_APP_DISK_RWOP: ${FEATURE_APP_DISK_RWOP:-false}
+      # Realtime on DocumentDB projects (EXC-929): new ones decode logically and run a document watcher.
+      FEATURE_DOCUMENTDB_REALTIME: ${FEATURE_DOCUMENTDB_REALTIME:-false}
       FREELIMITS_FREE_EGRESS_BPS: ${FREELIMITS_FREE_EGRESS_BPS:-}
       FREELIMITS_FREE_DENY_WEBSOCKET: ${FREELIMITS_FREE_DENY_WEBSOCKET:-}
       FREELIMITS_STANDARD_EGRESS_BPS: ${FREELIMITS_STANDARD_EGRESS_BPS:-}
