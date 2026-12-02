@@ -9,12 +9,12 @@ vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), put: vi.fn
 
 const settings = { projectId: 'p-1', canChange: true, maxCopies: 3, instances: 1 };
 
-function renderCard(options: { readerUsername?: string; settings?: object } = {}) {
+function renderCard(options: { readerUsername?: string; settings?: object; engine?: string } = {}) {
   vi.mocked(api.get).mockResolvedValue({ data: options.settings ?? settings } as never);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
-      <ReadOnlyLoginCard projectId="p-1" readerUsername={options.readerUsername} />
+      <ReadOnlyLoginCard projectId="p-1" readerUsername={options.readerUsername} engine={options.engine} />
     </QueryClientProvider>,
   );
   return client;
@@ -57,6 +57,12 @@ describe('read-only login card', () => {
     expect(await screen.findByTestId('read-login-password')).toHaveTextContent('pw-once-123');
     expect(api.post).toHaveBeenCalledWith('/provision/p-1/read-login');
     expect(screen.getByText(/shown once/i)).toBeInTheDocument();
+  });
+
+  test('asks nothing of the cluster for a MySQL project without the login', () => {
+    renderCard({ engine: 'mysql' });
+    expect(api.get).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('read-login-create-btn')).not.toBeInTheDocument();
   });
 
   test('says why when the login cannot be created', async () => {

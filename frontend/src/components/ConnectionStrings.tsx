@@ -154,7 +154,7 @@ export function ConnectionStrings({ projectId, documentDb, endpoint }: Connectio
         </div>
       </div>
 
-      <ReadOnlyLoginCard projectId={projectId} readerUsername={credentials.readerUsername} />
+      <ReadOnlyLoginCard projectId={projectId} readerUsername={credentials.readerUsername} engine={credentials.engine} />
 
       {credentials.engine === 'mysql' ? (
         <MySQLSection {...sectionProps} />

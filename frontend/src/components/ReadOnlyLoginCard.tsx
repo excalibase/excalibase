@@ -5,6 +5,8 @@ import { serverErrorMessage } from '../utils/serverError';
 interface ReadOnlyLoginCardProps {
   readonly projectId: string;
   readonly readerUsername?: string;
+  // MySQL has no cluster settings call to tell whether adding the login is on; its login is added through the API.
+  readonly engine?: string;
 }
 
 function LoginName({ username }: { readonly username: string }) {
@@ -69,8 +71,8 @@ function CreateLogin({ projectId }: { readonly projectId: string }) {
 // ReadOnlyLoginCard shows the login that can read and never write. It works on
 // one copy too: there it signs in at the database address; with more copies, at
 // the read address (EXC-955).
-export function ReadOnlyLoginCard({ projectId, readerUsername }: ReadOnlyLoginCardProps) {
-  if (!readerUsername) return <CreateLogin projectId={projectId} />;
+export function ReadOnlyLoginCard({ projectId, readerUsername, engine }: ReadOnlyLoginCardProps) {
+  if (!readerUsername) return engine === 'mysql' ? null : <CreateLogin projectId={projectId} />;
   return (
     <div data-testid="read-login-card">
       <p className="text-xs text-text-tertiary mb-2">
