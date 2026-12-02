@@ -25,10 +25,11 @@ var (
 )
 
 // perDatabaseCopies reports whether a database's copies are its own choice:
-// with high availability on, or with the plan budget, which charges each copy
-// in full and so cannot take the plan's copy count for granted (EXC-901).
+// with high availability on, or while the plan budget charges each copy in full
+// and so cannot take the plan's copy count for granted (EXC-901). The flag alone
+// is not enough: a self-hosted install with it set charges nothing.
 func (s *ProvisioningService) perDatabaseCopies(ctx context.Context) bool {
-	return features.Enabled(ctx, s.flags, features.DBHA) || features.Enabled(ctx, s.flags, features.PlanBudget)
+	return features.Enabled(ctx, s.flags, features.DBHA) || s.budgetCharges(ctx)
 }
 
 // sizeByCopies fixes how many copies a new database runs, from the request when
@@ -95,4 +96,9 @@ func newCopiesChoices(options []CopiesOption) copiesChoices {
 		option(&choices)
 	}
 	return choices
+}
+
+// budgetCharges reports whether the plan budget is on and admits steps now.
+func (s *ProvisioningService) budgetCharges(ctx context.Context) bool {
+	return features.Enabled(ctx, s.flags, features.PlanBudget) && s.reserver != nil && s.reserver.BudgetActive(ctx)
 }

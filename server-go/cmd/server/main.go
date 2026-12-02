@@ -2493,7 +2493,7 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			// Admin+ — resizing, re-tiering and tuning a running database (EXC-492).
 			r.With(admin, db).Post("/storage", d.provHandler.ResizeStorage)
 			r.With(admin, db).Post("/tier", d.provHandler.ChangeTier)
-			// Admin+ — how many copies the database runs, behind dbha (EXC-952).
+			// Admin+ — how many copies the database runs, behind dbha or planbudget (EXC-952); the service refuses it while neither charges.
 			r.With(features.RequireAny(d.features, features.DBHA, features.PlanBudget), admin, db).Put("/copies", d.provHandler.SetCopies)
 			r.With(admin, db).Put("/parameters", d.provHandler.TuneParameters)
 			// Admin+ — adding the database to a project created without one;

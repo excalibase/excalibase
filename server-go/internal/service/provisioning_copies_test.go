@@ -174,6 +174,7 @@ func TestEnsureOrgCanTakeProject_FeatureOnChecksNoPlanNodes(t *testing.T) {
 func TestProvisionCopies_PlanBudgetMakesCopiesTheDatabasesOwn(t *testing.T) {
 	svc, _, mock := setupProvisioningTest(t)
 	svc.flags = features.NewStatic(features.PlanBudget)
+	svc.reserver = &recordingReserver{}
 	setOrgTier(svc, "org1", domain.Standard)
 	mock.Capacity = roomyNodes(1)
 
@@ -188,6 +189,7 @@ func TestProvisionCopies_PlanBudgetMakesCopiesTheDatabasesOwn(t *testing.T) {
 func TestProvisionCopies_PlanBudgetAcceptsAChosenCount(t *testing.T) {
 	svc, _, mock := setupProvisioningTest(t)
 	svc.flags = features.NewStatic(features.PlanBudget)
+	svc.reserver = &recordingReserver{}
 	setOrgTier(svc, "org1", domain.Standard)
 	mock.Capacity = roomyNodes(3)
 
@@ -196,5 +198,24 @@ func TestProvisionCopies_PlanBudgetAcceptsAChosenCount(t *testing.T) {
 	}
 	if got := clusterInstances(t, mock); got != 3 {
 		t.Errorf("cluster instances = %d, want the 3 asked for", got)
+	}
+}
+
+// The flag alone charges nothing on a self-hosted install, so there the plan still sets the copies.
+func TestProvisionCopies_PlanBudgetFlagWithoutAnActiveBudgetLeavesCopiesToThePlan(t *testing.T) {
+	svc, _, mock := setupProvisioningTest(t)
+	svc.flags = features.NewStatic(features.PlanBudget)
+	svc.reserver = &recordingReserver{inactive: true}
+	setOrgTier(svc, "org1", domain.Standard)
+	mock.Capacity = roomyNodes(3)
+
+	if _, err := svc.Provision(context.Background(), copiesRequest("org1", domain.PostgreSQL, copiesOf(2))); !errors.Is(err, ErrCopiesNotEnabled) {
+		t.Fatalf("a copies request with no budget charging it: %v, want ErrCopiesNotEnabled", err)
+	}
+	if _, err := svc.Provision(context.Background(), copiesRequest("org1", domain.PostgreSQL, nil)); err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	if got := clusterInstances(t, mock); got != 3 {
+		t.Errorf("cluster instances = %d, want the plan's 3", got)
 	}
 }

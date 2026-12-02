@@ -184,6 +184,7 @@ func TestPlanChangeNeedsNoNodesWithThePlanBudgetOnAndStillDoesWithItOff(t *testi
 	mock.Capacity = roomyNodes(1)
 	assertTooFewNodes(t, svc.RequireNodesForTier(ctx, domain.Standard), 3, 1)
 	svc.SetFeatures(features.NewStatic(features.PlanBudget))
+	svc.reserver = &recordingReserver{}
 	if err := svc.RequireNodesForTier(ctx, domain.Standard); err != nil {
 		t.Errorf("plan change on one node with the plan budget on: %v", err)
 	}

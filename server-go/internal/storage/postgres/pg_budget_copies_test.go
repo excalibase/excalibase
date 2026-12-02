@@ -6,7 +6,9 @@ import (
 	"context"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/planbudget"
 )
 
 // EXC-952: what a database reserves, and what the credit meter bills, follows the
@@ -109,13 +111,18 @@ func TestTheCreditMeterBillsTheRowsCopiesWhenNothingIsRecorded(t *testing.T) {
 	}
 }
 
-// EXC-901: the default Pro budget (4 vCPU, 8 GiB, 100 GiB) admits one Standard-sized database
+// EXC-901: the shipped Pro budget defaults admit one Standard-sized database
 // (2 vCPU, 4 GiB, 50 GiB) at one copy, charges each further copy in full, and refuses three.
 func TestAStandardSizedDatabaseFitsTheDefaultProBudgetAtOneCopyButNotThree(t *testing.T) {
+	t.Setenv("CORS_ORIGINS", "https://app.test")
 	store := testStore(t)
-	store.SetPlanBudget(gateOf(4000, 8192, 100, 50, true))
+	store.SetPlanBudget(planbudget.NewGate(func(context.Context) bool { return true }, config.Load().PlanBudget))
 	org := orgOf(t, store, "probudget")
-	setTierRow(t, store, domain.Free, "2", "4Gi", "50Gi", 3)
+	standard, err := config.GetTierConfig(domain.Standard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setTierRow(t, store, domain.Free, standard.CPU, standard.Memory, standard.StorageSize, standard.Instances)
 
 	if err := store.Create(withCopies(instanceRow("proj-pro-one", org), 1)); err != nil {
 		t.Fatalf("one copy of a Standard-sized database must fit the Pro budget: %v", err)
@@ -123,7 +130,7 @@ func TestAStandardSizedDatabaseFitsTheDefaultProBudgetAtOneCopyButNotThree(t *te
 	if err := store.Create(withCopies(instanceRow("proj-pro-two", org), 1)); err != nil {
 		t.Fatalf("a second copy's worth fits exactly (4 vCPU, 8 GiB, 100 GiB): %v", err)
 	}
-	err := store.Create(withCopies(instanceRow("proj-pro-three", org), 1))
+	err = store.Create(withCopies(instanceRow("proj-pro-three", org), 1))
 	if !isRefusal(err) {
 		t.Fatalf("a third database's worth passes the budget and must be refused: %v", err)
 	}
