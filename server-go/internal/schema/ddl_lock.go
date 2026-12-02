@@ -26,7 +26,7 @@ const (
 var (
 	ownPostgresLockTimeout = regexp.MustCompile(`(?i)\block_timeout\b`)
 	concurrentStatement    = regexp.MustCompile(`(?i)\bconcurrently\b`)
-	concurrentBuild        = regexp.MustCompile(`(?is)^\s*(?:create\s+(?:unique\s+)?index|drop\s+index|reindex|refresh\s+materialized\s+view)\b.*\bconcurrently\b`)
+	concurrentBuild        = regexp.MustCompile(`(?is)^\s*(?:create\s+(?:unique\s+)?index|drop\s+index|reindex\s+(?:\([^)]*\)\s*)?(?:index|table|schema|database|system)|refresh\s+materialized\s+view)\s+concurrently\b`)
 	sqlCommentsAndStrings  = regexp.MustCompile(`(?s)--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'`)
 	ownMySQLLockTimeout    = regexp.MustCompile(`(?i)\b(?:innodb_)?lock_wait_timeout\b`)
 	// A script with its own transaction control or a procedure call may keep

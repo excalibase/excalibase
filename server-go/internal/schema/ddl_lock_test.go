@@ -270,6 +270,11 @@ func TestPostgresLockSetting(t *testing.T) {
 		{"CREATE INDEX CONCURRENTLY i ON t (c); ALTER TABLE t ADD COLUMN d int", "SET lock_timeout = 300", true},
 		{"-- build it\nCREATE UNIQUE INDEX CONCURRENTLY i ON t (c);", "SET lock_timeout = 0", true},
 		{"REINDEX INDEX CONCURRENTLY i", "SET lock_timeout = 0", true},
+		{`CREATE INDEX i ON t ("concurrently")`, "SET lock_timeout = 300", true},
+		{`CREATE INDEX "concurrently" ON t (c)`, "SET lock_timeout = 300", true},
+		{"CREATE INDEX i ON t (c) WHERE d = $$concurrently$$", "SET lock_timeout = 300", true},
+		{`CREATE INDEX i ON t (c) WHERE d = E''' OR e = 'concurrently'`, "SET lock_timeout = 300", true},
+		{"DROP INDEX CONCURRENTLY IF EXISTS i", "SET lock_timeout = 0", true},
 	}
 	for _, tc := range cases {
 		got, set := policy.postgresLockSetting(tc.script)
