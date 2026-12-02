@@ -225,3 +225,20 @@ func watcherConfigFile(watcher DockerWatcherConfig, spec WatcherSpec) map[string
 
 // watcherHealthBind keeps a watcher's health port inside its own container.
 const watcherHealthBind = "127.0.0.1"
+
+// StopDocumentWatcher stops and removes the project's document watcher
+// container; none is fine.
+func (p *DockerPostgreSQLProvisioner) StopDocumentWatcher(ctx context.Context, _, projectID string) error {
+	name := DocumentWatcherContainerName(projectID)
+	status, err := p.docker.ContainerStatus(ctx, name)
+	if err != nil {
+		return fmt.Errorf("document watcher status: %w", err)
+	}
+	if status == containerNotFound {
+		return nil
+	}
+	if err := p.docker.StopContainer(ctx, name); err != nil {
+		return fmt.Errorf("stop the document watcher: %w", err)
+	}
+	return p.docker.RemoveContainer(ctx, name)
+}

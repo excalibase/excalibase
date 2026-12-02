@@ -394,6 +394,7 @@ func (s *ProvisioningService) RunRoleReconcile(ctx context.Context, leader Leade
 	}
 	s.logPausedBackups(s.ReconcilePausedBackups(ctx))
 	logArchiveTimeouts(s.ReconcileArchiveTimeouts(ctx))
+	logDocumentWatchers(s.ReconcileDocumentWatchers(ctx))
 	report := s.ReconcileProjectRoles(ctx)
 	for _, failure := range report.Failed {
 		if errors.Is(failure, ErrProjectOperationRunning) {

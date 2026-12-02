@@ -36,6 +36,11 @@ func (a documentDBAnswers) answer(cmd []string) (string, error) {
 			return "t\n", nil
 		}
 		return "f\n", nil
+	case strings.Contains(joined, "pg_drop_replication_slot"):
+		if a.setUp {
+			return config.DocumentDBWatcherSlot + "\n", nil
+		}
+		return "", nil
 	case strings.Contains(joined, "SHOW wal_level"):
 		return a.walLevel + "\n", nil
 	}

@@ -79,3 +79,8 @@ func documentWatcherPostgres(rows map[string]interface{}) map[string]interface{}
 
 // documentWatcherMode is the watcher's postgres.mode for a DocumentDB cluster.
 const documentWatcherMode = "documentdb"
+
+// StopDocumentWatcher removes the project's document watcher; none is fine.
+func (p *PostgreSQLProvisioner) StopDocumentWatcher(ctx context.Context, namespace, _ string) error {
+	return p.client.UninstallHelmChart(ctx, namespace, documentWatcherReleaseName)
+}
