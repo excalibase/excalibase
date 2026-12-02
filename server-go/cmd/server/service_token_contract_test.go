@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -13,7 +12,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/handler"
-	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 	"github.com/excalibase/provisioning-poc/pkg/vault"
@@ -152,15 +150,6 @@ var forbiddenCalls = []serviceCall{
 	{svcAuth, http.MethodGet, "/api/admin/projects", "", "the platform admin surface"},
 }
 
-// emptyPermissionStore is a storage.PermissionStore holding nothing, so the
-// permission routes answer instead of panicking on a nil dependency.
-type emptyPermissionStore struct{ storage.PermissionStore }
-
-func (emptyPermissionStore) Document(_ context.Context, projectID string) (*domain.PermissionDocument, error) {
-	return &domain.PermissionDocument{ProjectID: projectID, Tables: []domain.TablePermissions{},
-		Functions: []domain.TrackedFunction{}, FunctionPermissions: []domain.FunctionPermission{}}, nil
-}
-
 // contractRouter builds the production router with every dependency the
 // inventory touches wired — vault seeded, permission store, mail relay — and
 // returns the raw bearer token of each service principal.
@@ -220,7 +209,6 @@ func contractRouterWithProjectStatus(t *testing.T, status string) (http.Handler,
 	deps := matrixDeps(t, instances)
 	deps.vaultHandler = handler.NewVaultHandler(localVault)
 	deps.vaultHandler.SetInstanceStore(instances)
-	deps.permissionHandler = handler.NewPermissionHandler(emptyPermissionStore{}, instances, nil)
 	deps.internalEmail = handler.NewInternalEmailHandler(&countingSender{})
 	cfg := config.AppConfig{DeploymentMode: "selfhosted"}
 	return buildRouter(cfg, platform, instances, deps), who
