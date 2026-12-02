@@ -29,3 +29,13 @@ func TestNewAttackView_LokiDownIsAFailureNotAnEmptyList(t *testing.T) {
 		t.Fatalf("err = %v, want ErrSourceFailed", err)
 	}
 }
+
+func TestNewAttackView_TakesTheEdgeAddressesFromConfig(t *testing.T) {
+	view := newAttackView(config.AppConfig{DBEdgeAddresses: []string{"203.0.113.10", "2001:db8::10"}}, nil)
+	if len(view.EdgeAddresses) != 2 || view.EdgeAddresses[0].String() != "203.0.113.10" {
+		t.Errorf("edge addresses %v", view.EdgeAddresses)
+	}
+	if len(newAttackView(config.AppConfig{}, nil).EdgeAddresses) != 0 {
+		t.Error("with none configured no address may be treated as an edge")
+	}
+}

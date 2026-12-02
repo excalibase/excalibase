@@ -3,6 +3,7 @@ package attackview
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"strconv"
 	"strings"
 	"testing"
@@ -94,7 +95,7 @@ func dir() fakeDirectory {
 }
 
 func newService(reader *fakeReader, d fakeDirectory) *Service {
-	return &Service{Reader: reader, Directory: d, ClusterOf: clusterName, Now: func() time.Time { return time.Unix(1_700_000_000, 0) }}
+	return &Service{Reader: reader, Directory: d, ClusterOf: clusterName, EdgeAddresses: []netip.Addr{netip.MustParseAddr(edgeIP)}, Now: func() time.Time { return time.Unix(1_700_000_000, 0) }}
 }
 
 func TestReport_GroupsEachSignalPerDatabaseAndAddress(t *testing.T) {
@@ -338,8 +339,12 @@ func TestQueries_CarryTheirGuards(t *testing.T) {
 	}
 }
 
-func portDrop(src, port string, value float64) Sample {
-	return Sample{Labels: map[string]string{"src": src, "port": port}, Value: value}
+const edgeIP = "203.0.113.10"
+
+func portDrop(src, port string, value float64) Sample { return portDropTo(src, port, edgeIP, value) }
+
+func portDropTo(src, port, dst string, value float64) Sample {
+	return Sample{Labels: map[string]string{"src": src, "port": port, "dst": dst}, Value: value}
 }
 
 // A drop at the public edge has no namespace: its destination is the node. Only
@@ -395,5 +400,43 @@ func TestReport_PortsMustHaveBeenHeldForTheWholeWindow(t *testing.T) {
 		if want := svc.Now().Add(-span); !asked.Equal(want) {
 			t.Errorf("%s: directory asked for ports held since %v, want %v", window, asked, want)
 		}
+	}
+}
+
+// The NodePort range overlaps the database ports: a drop on a node address that is
+// not one of the DB edge addresses, to a number a database happens to hold, is not
+// that database's.
+func TestReport_APortDropIsCreditedOnlyWhenAddressedToADBEdgeAddress(t *testing.T) {
+	held := dir()
+	held.ports = map[int]Database{30001: {ProjectID: "p1", Name: "alpha"}}
+	reader := &fakeReader{byQuery: map[string][]Sample{"destination_port": {
+		portDropTo("198.51.100.9", "30001", edgeIP, 5),
+		portDropTo("198.51.100.9", "30001", "192.0.2.77", 7),
+		portDropTo("198.51.100.9", "30001", "not-an-ip", 1),
+	}}}
+	report, err := newService(reader, held).Report(context.Background(), Window1h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Databases) != 1 || report.Databases[0].Sources[0].DroppedFlows != 5 {
+		t.Fatalf("databases %+v, want only the drop addressed to the edge", report.Databases)
+	}
+	if report.UnattributedSeries != 2 {
+		t.Errorf("unattributed = %d, want 2 (the other node address and the unreadable one)", report.UnattributedSeries)
+	}
+}
+
+func TestReport_WithNoEdgeAddressesNoPortDropIsAttributed(t *testing.T) {
+	held := dir()
+	held.ports = map[int]Database{30001: {ProjectID: "p1"}}
+	reader := &fakeReader{byQuery: map[string][]Sample{"destination_port": {portDrop("198.51.100.9", "30001", 5)}}}
+	svc := newService(reader, held)
+	svc.EdgeAddresses = nil
+	report, err := svc.Report(context.Background(), Window1h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Databases) != 0 || report.UnattributedSeries != 1 {
+		t.Errorf("report %+v, want no database and 1 unattributed", report)
 	}
 }

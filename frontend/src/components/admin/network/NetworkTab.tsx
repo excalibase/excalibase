@@ -12,7 +12,8 @@ const NO_DATA_SOURCE = 503;
 
 function WindowPicker({ value, onChange }: { readonly value: AttackWindow; readonly onChange: (next: AttackWindow) => void }) {
   return (
-    <div className="flex gap-1" role="group" aria-label="Window">
+    <fieldset className="flex gap-1 border-0 p-0 m-0">
+      <legend className="sr-only">Window</legend>
       {WINDOWS.map((option) => (
         <button
           key={option.id} type="button" aria-pressed={value === option.id} onClick={() => onChange(option.id)}
@@ -21,7 +22,7 @@ function WindowPicker({ value, onChange }: { readonly value: AttackWindow; reado
           {option.label}
         </button>
       ))}
-    </div>
+    </fieldset>
   );
 }
 

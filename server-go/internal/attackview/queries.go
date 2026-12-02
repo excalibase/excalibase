@@ -15,11 +15,12 @@ const (
 	labelMySQLCluster    = "cluster_my"
 	groupBy              = `sum by (namespace, src, ` + labelPostgresCluster + `, ` + labelMySQLCluster + `)`
 
-	labelPort = "port"
+	labelPort        = "port"
+	labelDestination = "dst"
 	// Drops at the public edge happen before DNAT, so their destination is the node
 	// and the exporter labels them namespace "_none"; only the public port names the database.
-	publicDropTemplate = `sum by (src, ` + labelPort + `) (count_over_time({job="hubble-flows", namespace="_none"}` +
-		` | json src="flow.IP.source", verdict="flow.verdict", ` + labelPort + `="flow.l4.TCP.destination_port"` +
+	publicDropTemplate = `sum by (src, ` + labelPort + `, ` + labelDestination + `) (count_over_time({job="hubble-flows", namespace="_none"}` +
+		` | json src="flow.IP.source", ` + labelDestination + `="flow.IP.destination", verdict="flow.verdict", ` + labelPort + `="flow.l4.TCP.destination_port"` +
 		` | verdict=~"DROPPED|ERROR" | ` + labelPort + `!="" [%s]))`
 
 	hubbleStream = `{job="hubble-flows", namespace=~".+-proj-.+"}`

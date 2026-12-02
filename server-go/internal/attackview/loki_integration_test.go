@@ -8,9 +8,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/netip"
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,7 +97,7 @@ func hubbleFlowFlags(source, verdict, flags, namespace, cluster string) string {
 // edgeDrop is a source-range drop at the public port: before DNAT, so the
 // destination is the node and the stream's namespace label is "_none".
 func edgeDrop(source string, port int) string {
-	return fmt.Sprintf(`{"flow":{"time":"2026-12-02T10:00:00Z","verdict":"DROPPED","drop_reason_desc":"DENIED_BY_LB_SRC_RANGE_CHECK","IP":{"source":%q},`+
+	return fmt.Sprintf(`{"flow":{"time":"2026-12-02T10:00:00Z","verdict":"DROPPED","drop_reason_desc":"DENIED_BY_LB_SRC_RANGE_CHECK","IP":{"source":%q,"destination":"203.0.113.10"},`+
 		`"l4":{"TCP":{"destination_port":%d,"flags":{"SYN":true}}},"destination":{"labels":["reserved:host","reserved:kube-apiserver"]}}}`, source, port)
 }
 
@@ -119,7 +121,7 @@ func TestRealLoki_FixedQueriesGroupFlowsAndLoginsPerNamespaceAndAddress(t *testi
 	pushFixtures(t, lokiURL)
 	directory := mapDirectory{namespaces: map[string][]attackview.Database{"a-proj-1": {{ProjectID: "p1", Name: "alpha"}, {ProjectID: "p1b", Name: "alpha-two"}}, "b-proj-2": {{ProjectID: "p2", Name: "beta", MySQL: true}}}}
 	directory.ports = map[int]attackview.Database{30001: {ProjectID: "p1", Name: "alpha"}, 30002: {ProjectID: "p2", Name: "beta", MySQL: true}}
-	view := &attackview.Service{Reader: service.NewLokiReader(lokiURL, &http.Client{}), Directory: directory, ClusterOf: func(d attackview.Database) string {
+	view := &attackview.Service{Reader: service.NewLokiReader(lokiURL, &http.Client{}), Directory: directory, EdgeAddresses: []netip.Addr{netip.MustParseAddr("203.0.113.10")}, ClusterOf: func(d attackview.Database) string {
 		if d.MySQL {
 			return d.ProjectID + "-mysql"
 		}
@@ -129,7 +131,7 @@ func TestRealLoki_FixedQueriesGroupFlowsAndLoginsPerNamespaceAndAddress(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !report.Sources.HubbleFlows || len(report.Databases) != 3 || report.UnattributedSeries != 2 {
+	if !report.Sources.HubbleFlows || len(report.Databases) != 3 || report.UnattributedSeries != 3 {
 		t.Fatalf("report %+v", report)
 	}
 	byID := map[string]attackview.DatabaseView{}
@@ -172,7 +174,8 @@ func pushFixtures(t *testing.T, lokiURL string) {
 	push(t, lokiURL, map[string]string{"job": "hubble-flows", "namespace": "a-proj-1"}, hubbleFlowTo("203.0.113.77", "DROPPED", false, "a-proj-1", "p1b-postgres"),
 		hubbleFlowTo("203.0.113.78", "DROPPED", false, "a-proj-1", "no-such-postgres"))
 	push(t, lokiURL, map[string]string{"job": "hubble-flows", "namespace": "_none"},
-		edgeDrop("198.51.100.9", 30001), edgeDrop("198.51.100.9", 30001), edgeDrop("198.51.100.9", 30002), edgeDrop("198.51.100.9", 30999))
+		edgeDrop("198.51.100.9", 30001), edgeDrop("198.51.100.9", 30001), edgeDrop("198.51.100.9", 30002), edgeDrop("198.51.100.9", 30999),
+		strings.Replace(edgeDrop("198.51.100.9", 30002), "203.0.113.10", "192.0.2.77", 1))
 }
 
 type mapDirectory struct {

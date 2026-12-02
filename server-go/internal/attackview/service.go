@@ -97,9 +97,13 @@ type Service struct {
 	Reader    Reader
 	Directory Directory
 	// ClusterOf names the workload cluster a database's pods carry, as provisioning names it.
-	ClusterOf  func(Database) string
-	SingleHost bool
-	Now        func() time.Time
+	ClusterOf func(Database) string
+	// EdgeAddresses are the IPs database public ports answer on. A drop at the
+	// public edge is credited to a port's holder only when addressed to one of
+	// them: the NodePort range overlaps the database ports. None: none credited.
+	EdgeAddresses []netip.Addr
+	SingleHost    bool
+	Now           func() time.Time
 }
 
 type OrgRef struct {
@@ -190,6 +194,7 @@ type series struct {
 	namespace string
 	// port is the public port of a drop at the edge, which has no namespace; 0 otherwise.
 	port     int
+	edge     netip.Addr
 	address  string
 	clusters []string
 	count    int64
@@ -225,6 +230,8 @@ func seriesOf(sample Sample, bump func(*Source, int64)) (series, bool) {
 			return series{}, false
 		}
 		entry.port = port
+		// An unreadable destination stays the zero Addr, which is no edge address.
+		entry.edge, _ = netip.ParseAddr(sample.Labels[labelDestination])
 		return entry, true
 	}
 	if namespace == "" {
@@ -306,6 +313,9 @@ func (s *Service) attribute(found []series, known map[string][]Database, held ma
 
 func (s *Service) databaseFor(entry series, known map[string][]Database, held map[int]Database) (Database, bool) {
 	if entry.port != 0 {
+		if !slices.Contains(s.EdgeAddresses, entry.edge) {
+			return Database{}, false
+		}
 		database, ok := held[entry.port]
 		return database, ok
 	}
