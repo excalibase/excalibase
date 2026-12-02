@@ -128,6 +128,9 @@ type DBEndpointService struct {
 	gonePoll    time.Duration
 	// orgGuard refuses to open a suspended owner's database to the internet (EXC-845); nil allows all.
 	orgGuard *orgguard.Guard
+	// extraSpecs lists public Services beside the project's own (the read port) so the
+	// allow-list and the bans reach them; nil means none.
+	extraSpecs func(ctx context.Context, inst *domain.DatabaseInstance) ([]k8s.PublicDBServiceSpec, error)
 }
 
 // SetOrgGuard makes opening a public port, a read address or an allow-list
@@ -534,18 +537,42 @@ func (s *DBEndpointService) publishServices(ctx context.Context, inst *domain.Da
 }
 
 func (s *DBEndpointService) publishServicesWith(ctx context.Context, inst *domain.DatabaseInstance, port, mongoPort int, policy sourcePolicy) error {
-	for _, spec := range s.publicSpecs(inst, port, mongoPort) {
-		spec.SourceRanges, spec.NoNodePorts, spec.DenySourceRanges = policy.ranges, policy.noNodePorts, policy.deny
-		if err := s.ensureServiceObserved(ctx, inst, spec); err != nil {
+	specs := s.publicSpecs(inst, port, mongoPort)
+	if s.extraSpecs != nil {
+		extra, err := s.extraSpecs(ctx, inst)
+		if err != nil {
 			return err
 		}
-		if policy.enforced || s.guardOn(ctx) {
-			if err := s.confirmSourceRanges(ctx, inst.Namespace, spec); err != nil {
-				return err
-			}
+		specs = append(specs, extra...)
+	}
+	for _, spec := range specs {
+		if err := s.publishWithPolicy(ctx, inst, spec, policy); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// publishWithPolicy creates one Service carrying the project's access policy and,
+// when the policy is enforced, reads it back.
+func (s *DBEndpointService) publishWithPolicy(ctx context.Context, inst *domain.DatabaseInstance, spec k8s.PublicDBServiceSpec, policy sourcePolicy) error {
+	spec.SourceRanges, spec.NoNodePorts, spec.DenySourceRanges = policy.ranges, policy.noNodePorts, policy.deny
+	if err := s.ensureServiceObserved(ctx, inst, spec); err != nil {
+		return err
+	}
+	if policy.enforced || s.guardOn(ctx) {
+		return s.confirmSourceRanges(ctx, inst.Namespace, spec)
+	}
+	return nil
+}
+
+// publishUnderPolicy is publishWithPolicy with the policy read from the project's stored rules.
+func (s *DBEndpointService) publishUnderPolicy(ctx context.Context, inst *domain.DatabaseInstance, spec k8s.PublicDBServiceSpec) error {
+	policy, err := s.servicePolicy(ctx, inst.ProjectID)
+	if err != nil {
+		return err
+	}
+	return s.publishWithPolicy(ctx, inst, spec, policy)
 }
 
 // openIngress lets outside traffic through the project's namespace isolation

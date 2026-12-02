@@ -698,3 +698,16 @@ func TestBansAreRefusedForASuspendedOrganisation(t *testing.T) {
 		t.Fatalf("RemoveBan: want ErrOrgSuspended, got %v", err)
 	}
 }
+
+func TestABanIsRefusedOnADatapathThatWouldReadItAsAnAllowList(t *testing.T) {
+	h := newEndpointHarness(t, "ACTIVE")
+	bans := guardOn(h.svc, true, "kube-proxy")
+	h.openPublic(t)
+	_, err := h.svc.AddBan(context.Background(), endpointProject, testBan(t, endpointProject, "203.0.113.7", 2))
+	if !errors.Is(err, ErrDBBanDatapath) {
+		t.Fatalf("want ErrDBBanDatapath, got %v", err)
+	}
+	if stored, _ := bans.ListDBBans(context.Background(), endpointProject, banTestNow); len(stored) != 0 {
+		t.Fatalf("stored %d bans on a refused datapath", len(stored))
+	}
+}
