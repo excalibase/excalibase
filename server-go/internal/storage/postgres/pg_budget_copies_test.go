@@ -108,3 +108,27 @@ func TestTheCreditMeterBillsTheRowsCopiesWhenNothingIsRecorded(t *testing.T) {
 		t.Errorf("1 copy bills %d milli-CPU and 3 copies %d; want %d and three times it", one.CPUMilli, three.CPUMilli, freeDatabaseCPU)
 	}
 }
+
+// EXC-901: the default Pro budget (4 vCPU, 8 GiB, 100 GiB) admits one Standard-sized database
+// (2 vCPU, 4 GiB, 50 GiB) at one copy, charges each further copy in full, and refuses three.
+func TestAStandardSizedDatabaseFitsTheDefaultProBudgetAtOneCopyButNotThree(t *testing.T) {
+	store := testStore(t)
+	store.SetPlanBudget(gateOf(4000, 8192, 100, 50, true))
+	org := orgOf(t, store, "probudget")
+	setTierRow(t, store, domain.Free, "2", "4Gi", "50Gi", 3)
+
+	if err := store.Create(withCopies(instanceRow("proj-pro-one", org), 1)); err != nil {
+		t.Fatalf("one copy of a Standard-sized database must fit the Pro budget: %v", err)
+	}
+	if err := store.Create(withCopies(instanceRow("proj-pro-two", org), 1)); err != nil {
+		t.Fatalf("a second copy's worth fits exactly (4 vCPU, 8 GiB, 100 GiB): %v", err)
+	}
+	err := store.Create(withCopies(instanceRow("proj-pro-three", org), 1))
+	if !isRefusal(err) {
+		t.Fatalf("a third database's worth passes the budget and must be refused: %v", err)
+	}
+	other := orgOf(t, store, "probudget3")
+	if err := store.Create(withCopies(instanceRow("proj-pro-ha", other), 3)); !isRefusal(err) {
+		t.Fatalf("three copies of one Standard-sized database are charged in full and must be refused: %v", err)
+	}
+}
