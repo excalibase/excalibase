@@ -11,12 +11,16 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// pausedDeployment reads the Deployment under the app's current name, once the app is known to have a workload.
+// pausedDeployment reads the Deployment of the slot that serves, once the app is known to have a workload.
 func (c *Client) pausedDeployment(ctx context.Context, namespace, appID, appName string) (*appsv1.Deployment, error) {
 	if _, err := c.appDeploymentNames(ctx, namespace, appID); err != nil {
 		return nil, err
 	}
-	dep, err := c.clientset.AppsV1().Deployments(namespace).Get(ctx, AppObjectName(appName), metav1.GetOptions{})
+	name, err := c.liveDeploymentName(ctx, namespace, appName)
+	if err != nil {
+		return nil, err
+	}
+	dep, err := c.clientset.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return nil, ErrAppNotDeployed
 	}

@@ -118,6 +118,9 @@ func (c *Client) applyAppDeployment(ctx context.Context, namespace string, desir
 	if err != nil {
 		return nil, fmt.Errorf("read app deployment: %w", err)
 	}
+	if !sameAppOwner(existing.Labels, desired.Labels) {
+		return nil, fmt.Errorf("deployment %s/%s belongs to something other than this app; refusing to take it over", namespace, desired.Name)
+	}
 	updated := existing.DeepCopy()
 	updated.Labels = desired.Labels
 	if updated.Annotations == nil {

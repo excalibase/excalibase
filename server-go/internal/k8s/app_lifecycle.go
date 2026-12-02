@@ -79,7 +79,11 @@ func (c *Client) ResumeAppWorkload(ctx context.Context, namespace, appID, appNam
 	if _, err := c.appDeploymentNames(ctx, namespace, appID); err != nil {
 		return err
 	}
-	return c.resumeDeployment(ctx, namespace, AppObjectName(appName), resources, timeout)
+	name, err := c.liveDeploymentName(ctx, namespace, appName)
+	if err != nil {
+		return err
+	}
+	return c.resumeDeployment(ctx, namespace, name, resources, timeout)
 }
 
 // PausedAppReplicas reads the replica count a resume would restore, so it can be admitted first.
