@@ -52,10 +52,10 @@ export function RetryFailedCard({ project }: { readonly project: DatabaseInstanc
         </p>
       )}
       {password && (
-        <div role="status" className="space-y-2 break-all text-sm text-text-secondary">
-          <p>
+        <div className="space-y-2 break-all text-sm text-text-secondary">
+          <output className="block">
             New owner password, shown once: <code className="font-mono text-text-primary">{password}</code>
-          </p>
+          </output>
           <button type="button" onClick={() => setCopied(true)} className="rounded-lg border border-border px-3 py-1.5 text-xs text-text-primary hover:bg-surface-hover">
             I have copied it
           </button>
