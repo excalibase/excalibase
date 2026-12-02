@@ -25,9 +25,9 @@ const (
 
 // TestPublicInvoke_InternalFunctionAnswersLikeAMissingOne confirms that a function persisted
 // with IsInternal=true is answered on the public route exactly as a missing
-// function is (401 from the JWT gate for an anonymous caller). The deny goes ahead of any other check (no
-// rate-limit accounting, no JWT validation, no runtime forwarding) so an
-// attacker can't enumerate internal fnIDs via timing or side-channels.
+// function is (401 from the JWT gate for an anonymous caller), so an attacker
+// can't enumerate internal fnIDs. It never reaches rate-limit accounting or
+// runtime forwarding.
 func TestPublicInvoke_InternalFunctionAnswersLikeAMissingOne(t *testing.T) {
 	store := edgefn.NewFunctionStore(t.TempDir())
 	v := newFakeVault()

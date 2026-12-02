@@ -412,7 +412,7 @@ func (h *regressionHarness) suspendAll() {
 // judged. The harness has no loopback to the control plane, so list_projects
 // stops at a 503 here: it must still be reached by every caller and leak no
 // project. What it lists per caller is pinned by the mcpserver unit tests and
-// by the /api/projects route walk.
+// the ListInstances handler tests (provisioning_test.go).
 func TestToolsThatNameNoProjectAreJudgedPerCaller(t *testing.T) {
 	h := newRegressionHarness(t)
 	owner := h.mcpPAT("mcp-owner", policyOwnerID, domain.AccessToken{})
