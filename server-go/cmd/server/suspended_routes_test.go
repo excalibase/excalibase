@@ -8,10 +8,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
+	"github.com/excalibase/provisioning-poc/internal/testutil"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 	"github.com/go-chi/chi/v5"
 )
@@ -23,11 +25,15 @@ import (
 
 // suspendedMayWrite is the whole list of writes a suspended org's member keeps,
 // decided once and kept here beside the test, not derived from the code under test.
-//   - any DELETE: removing a project, app, site, function or key starts and
-//     exposes nothing, and lets the member clean up;
+//   - any DELETE except removing a member of the org or a project: removing a project, app, site,
+//     function or key starts and exposes nothing, and lets the member clean up;
+//     membership is a write like adding one, so the org guard answers first;
 //   - POST .../pause: stopping compute is what the suspension wants.
 func suspendedMayWrite(method, path string) bool {
-	return method == http.MethodDelete || (method == http.MethodPost && strings.HasSuffix(strings.TrimSuffix(path, "/"), "/pause"))
+	if method == http.MethodDelete {
+		return !strings.Contains(path, "/members/")
+	}
+	return method == http.MethodPost && strings.HasSuffix(strings.TrimSuffix(path, "/"), "/pause")
 }
 
 func suspendedMatrix(t *testing.T, suspended bool) (*chi.Mux, string) {
@@ -41,7 +47,7 @@ func suspendedMatrixWho(t *testing.T, suspended bool) (*chi.Mux, callers) {
 	// App hosting on and the optional handlers wired, so the routes the
 	// default matrix leaves unmounted are walked too.
 	cfg := config.AppConfig{DeploymentMode: "selfhosted", AppHostingEnabled: true}
-	router, who, _, _ := buildMatrixPlatform(t, cfg, func(deps *handlerDeps, platform *fakePlatform) {
+	router, who, _, platform := buildMatrixPlatform(t, cfg, func(deps *handlerDeps, platform *fakePlatform) {
 		instances := fakestore.NewInstances()
 		instances.Create(&domain.DatabaseInstance{ProjectID: matrixProjectA, OrgID: matrixOrgA, Status: "ACTIVE"})
 		deps.documentsHandler = handler.NewDocumentBrowserHandler(nil)
@@ -60,7 +66,19 @@ func suspendedMatrixWho(t *testing.T, suspended bool) (*chi.Mux, callers) {
 	if !ok {
 		t.Fatal("buildRouter must return a *chi.Mux")
 	}
+	who[callerOrgAdmin] = addOrgAdmin(platform)
 	return mux, who
+}
+
+// addOrgAdmin makes an admin of the matrix org, who is no platform role, and
+// returns its session token.
+func addOrgAdmin(platform *fakePlatform) string {
+	platform.AddMember(matrixOrgA, callerOrgAdminID, domain.OrgRoleAdmin)
+	platform.Users[callerOrgAdminID] = &domain.User{ID: callerOrgAdminID, Role: "user", Active: true}
+	raw := testutil.FixtureToken(callerOrgAdmin)
+	hash := auth.HashToken(raw)
+	platform.ByHash[hash] = &domain.AccessToken{TokenHash: hash, UserID: callerOrgAdminID, Scopes: auth.ScopeSession}
+	return raw
 }
 
 func suspendedRequest(router http.Handler, method, path, token string) (int, string) {

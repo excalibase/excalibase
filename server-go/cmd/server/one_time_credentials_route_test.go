@@ -6,7 +6,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
@@ -14,7 +13,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/service"
-	"github.com/excalibase/provisioning-poc/internal/testutil"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 	"github.com/excalibase/provisioning-poc/internal/vaultclient"
 )
@@ -53,12 +51,7 @@ func passwordRouter(t *testing.T) (http.Handler, callers, callers) {
 		deps.provHandler = handler.NewProvisioningHandler(svc, nil)
 	})
 	// An org admin may read credentials and reset the password, but is no platform role.
-	platform.AddMember(matrixOrgA, callerOrgAdminID, domain.OrgRoleAdmin)
-	platform.Users[callerOrgAdminID] = &domain.User{ID: callerOrgAdminID, Role: "user", Active: true}
-	raw := testutil.FixtureToken(callerOrgAdmin)
-	hash := auth.HashToken(raw)
-	platform.ByHash[hash] = &domain.AccessToken{TokenHash: hash, UserID: callerOrgAdminID, Scopes: auth.ScopeSession}
-	who[callerOrgAdmin] = raw
+	who[callerOrgAdmin] = addOrgAdmin(platform)
 	return router, who, admins
 }
 

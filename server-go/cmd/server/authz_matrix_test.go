@@ -145,6 +145,7 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 	console.SetNotices(notices)
 	return &handlerDeps{
 		provHandler:           handler.NewProvisioningHandler(provSvc, nil),
+		permissionHandler:     handler.NewPermissionHandler(emptyPermissionStore{}, instances, nil),
 		adminConsoleHandler:   console,
 		noticeHandler:         notices,
 		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(matrixAttention{})),
@@ -611,4 +612,33 @@ func TestForeignPlatformAdminGetsNothingFromOrgRoutes(t *testing.T) {
 	if seen < 8 {
 		t.Fatalf("walked only %d org routes; the router lost mounts", seen)
 	}
+}
+
+// emptyPermissionStore holds no permissions and accepts every write, so the
+// permission routes answer past the gates instead of dereferencing a nil store.
+type emptyPermissionStore struct{}
+
+func (emptyPermissionStore) Document(_ context.Context, projectID string) (*domain.PermissionDocument, error) {
+	return &domain.PermissionDocument{ProjectID: projectID, Tables: []domain.TablePermissions{},
+		Functions: []domain.TrackedFunction{}, FunctionPermissions: []domain.FunctionPermission{}}, nil
+}
+
+func (emptyPermissionStore) PutPermission(context.Context, domain.TablePermission) (bool, error) {
+	return true, nil
+}
+
+func (emptyPermissionStore) DeletePermission(context.Context, string, string, string, string) error {
+	return nil
+}
+
+func (emptyPermissionStore) TrackFunction(context.Context, domain.TrackedFunction) error { return nil }
+
+func (emptyPermissionStore) UntrackFunction(context.Context, string, string) error { return nil }
+
+func (emptyPermissionStore) PutFunctionPermission(context.Context, string, string, string) error {
+	return nil
+}
+
+func (emptyPermissionStore) DeleteFunctionPermission(context.Context, string, string, string) error {
+	return nil
 }
