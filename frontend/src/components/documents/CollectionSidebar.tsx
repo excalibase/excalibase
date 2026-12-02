@@ -12,11 +12,13 @@ interface CollectionSidebarProps {
   readonly collection: string;
   readonly onDatabase: (database: string) => void;
   readonly onCollection: (collection: string) => void;
+  // The sidebar's width classes; the new console stacks it above the documents on a phone.
+  readonly sideClass?: string;
 }
 
 const inputClass = 'w-full px-2 py-1.5 rounded-md text-sm bg-surface-card border border-border-primary text-text-primary';
 
-export function CollectionSidebar({ projectId, databases, database, collection, onDatabase, onCollection }: CollectionSidebarProps) {
+export function CollectionSidebar({ projectId, databases, database, collection, onDatabase, onCollection, sideClass = 'w-64' }: CollectionSidebarProps) {
   const collections = useDocumentCollections(projectId, database);
   const create = useCreateCollection(projectId, database);
   const drop = useDropCollection(projectId, database);
@@ -65,7 +67,7 @@ export function CollectionSidebar({ projectId, databases, database, collection, 
   const knownDatabases = databases.includes(database) || !database ? databases : [...databases, database];
 
   return (
-    <aside className="w-64 flex-shrink-0 space-y-4" data-testid="collection-sidebar">
+    <aside className={`${sideClass} flex-shrink-0 space-y-4`} data-testid="collection-sidebar">
       <label className="flex flex-col gap-1 text-xs font-medium text-text-secondary">
         <span>Database</span>
         <select aria-label="Database" value={database} onChange={(e) => onDatabase(e.target.value)} className={inputClass}>

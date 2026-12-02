@@ -44,3 +44,9 @@ export function tabBarLayout(v2: boolean): TabBarLayout {
 
 // A wide table in a bordered box: it scrolls inside the box on a phone instead of being cut off.
 export const tableBoxOverflow = (v2: boolean): string => (v2 ? 'overflow-x-auto' : 'overflow-hidden');
+
+// A list beside its detail (collections beside documents): stacked on a phone with studio_v2, as it always was without.
+export function splitLayout(v2: boolean): { readonly root: string; readonly side: string } {
+  if (!v2) return { root: 'flex gap-6', side: 'w-64' };
+  return { root: 'flex flex-col gap-6 md:flex-row', side: 'w-full md:w-64' };
+}
