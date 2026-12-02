@@ -200,8 +200,8 @@ func (s *ProvisioningService) recordCopies(ctx context.Context, inst *domain.Dat
 
 // clusterShape is the size one copy of the cluster has now, as a plan for that many copies.
 func clusterShape(cluster *unstructured.Unstructured, copies int) (config.TierConfig, string, error) {
-	cpu, _, _ := unstructured.NestedString(cluster.Object, "spec", "resources", resourceLimits, "cpu")
-	memory, _, _ := unstructured.NestedString(cluster.Object, "spec", "resources", resourceLimits, resourceMemory)
+	cpu, _, _ := unstructured.NestedString(cluster.Object, "spec", resourcesField, resourceLimits, "cpu")
+	memory, _, _ := unstructured.NestedString(cluster.Object, "spec", resourcesField, resourceLimits, resourceMemory)
 	disk, err := k8s.ClusterStorageSize(cluster)
 	if err != nil {
 		return config.TierConfig{}, "", err
@@ -261,5 +261,6 @@ const (
 	wrappedPair       = "%w: %w"
 	mocoReplicasField = "replicas"
 	resourceLimits    = "limits"
+	resourcesField    = "resources"
 	resourceMemory    = "memory"
 )
