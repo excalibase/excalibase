@@ -154,3 +154,29 @@ func TestSchemaHandler_MySQLDialectKnowsTheProjectsDatabase(t *testing.T) {
 		t.Errorf("got %+v", got)
 	}
 }
+
+// The check route reads a MySQL project's SQL in its own database: a table of
+// another database is not ours and is not reported as unchecked, while a
+// project with no database on record cannot tell and says so.
+func TestSchemaHandler_CheckReadsQualifiedMySQLNamesInTheProjectsDatabase(t *testing.T) {
+	const dropOther = `{"query":"DROP TABLE other.orders"}`
+	unchecked := func(router http.Handler) bool {
+		w := postToSchema(router, "/api/schema/proj-my/check", dropOther)
+		var result schema.QueryResult
+		if err := json.NewDecoder(w.Body).Decode(&result); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("%d %v", w.Code, err)
+		}
+		for _, finding := range result.Advice {
+			if finding.Code == "api_unchecked" {
+				return true
+			}
+		}
+		return false
+	}
+	if unchecked(mysqlSchemaRouterIn(t, &fakeProjectDB{}, "shop")) {
+		t.Error("another database's table was reported as unchecked in a project that knows its database")
+	}
+	if !unchecked(mysqlSchemaRouterIn(t, &fakeProjectDB{}, "")) {
+		t.Error("a qualified name with no known database was not reported as unchecked")
+	}
+}
