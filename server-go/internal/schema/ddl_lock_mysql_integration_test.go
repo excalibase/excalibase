@@ -114,3 +114,32 @@ func TestIntegration_MySQL_ARetryDoesNotRerunAScript(t *testing.T) {
 		t.Fatalf("the first statement ran once and stayed applied: %q", again.Error)
 	}
 }
+
+// A procedure that commits part of its work and then times out on a lock must
+// not be run again: its committed insert would repeat.
+func TestIntegration_MySQL_ACallThatCommitsPartIsNotRetried(t *testing.T) {
+	single, script := mysqlKV(t)
+	for _, statement := range []string{
+		"CREATE TABLE audit_log (n int)",
+		"CREATE PROCEDURE migrate() BEGIN INSERT INTO audit_log VALUES (1); COMMIT; ALTER TABLE kv ADD COLUMN note text; END",
+	} {
+		if _, err := script.ExecContext(context.Background(), statement); err != nil {
+			t.Fatalf("%s: %v", statement, err)
+		}
+	}
+	holdKVLock(t, single)
+
+	policy := LockPolicy{Timeout: time.Second, Retries: 2, Backoff: 20 * time.Millisecond}
+	result := NewMySQLCatalog().WithLockPolicy(policy).ExecuteQuery(context.Background(), script, "CALL migrate()")
+
+	if result.Error == "" {
+		t.Fatal("expected the lock timeout to fail the call")
+	}
+	var rows int
+	if err := single.QueryRow("SELECT count(*) FROM audit_log").Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 1 {
+		t.Fatalf("the committed insert ran %d times, want 1", rows)
+	}
+}

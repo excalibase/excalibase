@@ -90,8 +90,8 @@ func (m *MySQLCatalog) runScript(ctx context.Context, db *sql.DB, query string) 
 		}
 	}
 	// A script that fails part way keeps what ran, so only one statement,
-	// which a lock timeout leaves unapplied, is run again.
-	retry := !ownWait && len(mysqlStatements(query)) == 1
+	// which a lock timeout leaves unapplied, is run again; a CALL may commit part of its work.
+	retry := !ownWait && len(mysqlStatements(query)) == 1 && safeToRunAgain(query)
 	return m.lockPolicy.run(ctx, retry, MySQLSchemaChangeGuide, func() QueryResult {
 		return runMySQLScript(ctx, conn, query)
 	})
