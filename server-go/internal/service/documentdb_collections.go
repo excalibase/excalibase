@@ -171,7 +171,7 @@ func validateCollections(text string) error {
 
 // reservedGraphQLNames are the type names the engine's schema owns.
 var reservedGraphQLNames = []string{"Query", "SortDirection", "Subscription", "ChangeEvent", "String", "Int", "Float", "Boolean", "ID",
-	"Long", "Mutation", "StringFilter", "IdFilter", "IntFilter", "LongFilter", "FloatFilter", "BooleanFilter", "DateTimeFilter"}
+	"Long", "JSON", "Mutation", "StringFilter", "IdFilter", "IntFilter", "LongFilter", "FloatFilter", "BooleanFilter", "DateTimeFilter"}
 
 // validateGraphQLNames refuses what the engine refuses when it builds the schema: a
 // collection whose type or root names collide with another's or a built-in.

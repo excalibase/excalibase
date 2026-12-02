@@ -106,6 +106,7 @@ func TestInvalidCollectionDeclarationsAreRefusedAndFileNothing(t *testing.T) {
 		"null":                    `null`,
 		"case clash":              `[{"name":"orders"},{"name":"Orders"}]`,
 		"built-in name":           `[{"name":"query"}]`,
+		"built-in JSON":           `[{"name":"jSON"}]`,
 		"built-in String":         `[{"name":"string"}]`,
 		"byId clash":              `[{"name":"a"},{"name":"aById"}]`,
 		"derived type clash":      `[{"name":"orders"},{"name":"ordersWhere"}]`,

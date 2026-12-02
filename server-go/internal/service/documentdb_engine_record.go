@@ -219,9 +219,10 @@ func refusedFor(refusal error, projectID string) error {
 	return fmt.Errorf("%w: project %s", refusal, projectID)
 }
 
-// documentHostPattern is a DNS name whose every label starts with a letter, so no
-// spelling of an address passes: dotted, short ("127.1"), decimal, hex, octal, IPv6.
-var documentHostPattern = regexp.MustCompile(`^[A-Za-z]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
+// documentHostPattern is an RFC 1123 DNS name. Its last label must start with a letter, so no
+// spelling of an address passes (dotted, short "127.1", decimal, hex, octal, IPv6), while a
+// Kubernetes namespace that starts with a digit (an org UUID) still does.
+var documentHostPattern = regexp.MustCompile(`^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)*[A-Za-z]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
 
 func requireDNSName(host, projectID string) error {
 	if net.ParseIP(host) != nil || len(host) > 253 || !documentHostPattern.MatchString(host) {

@@ -497,12 +497,12 @@ func TestTheRecordNamesTheGatewayByDNSNameNeverByAnIP(t *testing.T) {
 	if net.ParseIP(h.record()["host"]) != nil {
 		t.Errorf("host %q is an IP literal", h.record()["host"])
 	}
-	for _, ip := range []string{"10.1.2.3", "::1", "2001:db8::1", "127.0.0.1", "127.1", "2130706433", "0x7f000001", "0177.0.0.1", "fe80::1%eth0", "[::1]", "::ffff:10.0.0.1", "10.1.2.3.", "gw..svc", "-gw", ""} {
+	for _, ip := range []string{"10.1.2.3", "::1", "2001:db8::1", "127.0.0.1", "127.1", "2130706433", "0x7f000001", "0177.0.0.1", "fe80::1%eth0", "[::1]", "::ffff:10.0.0.1", "10.1.2.3.", "gw..svc", "-gw", "", "1.2.3.4.5", "9a.0b"} {
 		if err := requireDNSName(ip, "p"); !errors.Is(err, ErrDocumentHostIsIP) {
 			t.Errorf("%s: %v", ip, err)
 		}
 	}
-	for _, name := range []string{"gw.ns.svc.cluster.local", "excalibase-proj-abc123-db", "proj-x-documentdb.org-doc-proj-x.svc.cluster.local"} {
+	for _, name := range []string{"gw.ns.svc.cluster.local", "excalibase-proj-abc123-db", "proj-x-documentdb.org-doc-proj-x.svc.cluster.local", "proj-x-documentdb.3f2a9c1e-7b4d-4e8a-9a10-5c6d7e8f9a0b-proj-x.svc.cluster.local", "9a.0b.svc"} {
 		if err := requireDNSName(name, "p"); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
@@ -625,5 +625,20 @@ func TestASyncPutsBackAPeerLineTheClusterLost(t *testing.T) {
 	}
 	if len(kept) >= before || !strings.Contains(strings.Join(h.peerLines(t), "\n"), domain.DocumentEngineLogin) {
 		t.Error("the engine login's peer line was not put back")
+	}
+}
+
+func TestAStandingThatCannotBeReadRefusesTheProjectAndTouchesNothing(t *testing.T) {
+	h := newMongoUsersHarness(t)
+	if err := h.declare(ordersCollection); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.SetOrgGuard(orgguard.New(h.store, func(context.Context) (map[string]bool, error) { return nil, errors.New("lookup down") }))
+	byProject, _ := backfillByProject(t, h)
+	if got := byProject[mongoProject]; got.Outcome != DocumentRecordRefused || !strings.Contains(got.Reason, "standing unavailable") {
+		t.Errorf("standing unreadable: %+v", got)
+	}
+	if h.record() != nil || len(h.kube.ExecStdin) != 0 {
+		t.Error("a project whose standing could not be read was touched")
 	}
 }
