@@ -10,7 +10,9 @@ import (
 // stopped a step.
 type OverBudgetMailStore struct{ store *Store }
 
-func NewOverBudgetMailStore(store *Store) *OverBudgetMailStore { return &OverBudgetMailStore{store: store} }
+func NewOverBudgetMailStore(store *Store) *OverBudgetMailStore {
+	return &OverBudgetMailStore{store: store}
+}
 
 // Claim takes the org's turn to be mailed and says whether it was free: the last mail was longer ago
 // than every, or there was none. Two callers racing for one org never both win. The database clock decides.
