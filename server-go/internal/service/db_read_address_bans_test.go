@@ -5,6 +5,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
@@ -93,6 +94,36 @@ func TestAReadPortWithTheFlagOffIsNotRepublishedByABan(t *testing.T) {
 	if _, ok := h.kube.PublicDBServices[readerServiceKey()]; ok {
 		if got := h.readerSpec(); got.DenySourceRanges {
 			t.Fatalf("reader Service %+v: a ban touched a read port the flag no longer offers", got)
+		}
+	}
+}
+
+func TestABanSurvivesAPauseAndResumeOfTheReadPort(t *testing.T) {
+	h := newGuardedReadHarness(t)
+	h.openPublic(t)
+	h.enable(t)
+	h.ban(t, bannedClient)
+	ctx, inst := context.Background(), h.instance
+	if err := h.reader.Withdraw(ctx, inst); err != nil {
+		t.Fatalf("Withdraw: %v", err)
+	}
+	if err := h.reader.Publish(ctx, inst); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	if got := h.readerSpec(); !got.DenySourceRanges || !slices.Equal(got.SourceRanges, []string{bannedClient + "/32"}) {
+		t.Fatalf("reader Service %+v: a resume reopened the read port to a banned address", got)
+	}
+}
+
+func TestABanIsReadBackFromTheReadPort(t *testing.T) {
+	h := newGuardedReadHarness(t)
+	h.openPublic(t)
+	h.enable(t)
+	h.ban(t, bannedClient)
+	readerName := endpointNamespace + "/" + domain.DBReadAddressServiceName(endpointProject, domain.PostgreSQL)
+	for _, call := range []string{"PublicDBServiceSourceRanges:" + readerName, "PublicDBServiceSourceDeny:" + readerName} {
+		if !slices.Contains(h.kube.Calls, call) {
+			t.Errorf("the reader Service was never read back with %s", call)
 		}
 	}
 }
