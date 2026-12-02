@@ -443,12 +443,21 @@ func TestSetCopies_MySQLGrowsOnlyWhenTheBodyAcceptsTheWritePause(t *testing.T) {
 	if refused.Code != http.StatusConflict || !strings.Contains(refused.Body.String(), "acceptWritePause") {
 		t.Fatalf("without the flag: got %d %s", refused.Code, refused.Body.String())
 	}
+	if replicas := mysqlReplicas(mock, "my-db"); replicas != 1 {
+		t.Fatalf("a refused growth left %d replicas, want 1", replicas)
+	}
 	accepted := doRequest(r, "PUT", "/api/provision/my-db/copies", `{"copies":3,"acceptWritePause":true}`)
 	if accepted.Code != http.StatusOK {
 		t.Fatalf("with the flag: got %d %s", accepted.Code, accepted.Body.String())
 	}
-	replicas, _, _ := unstructured.NestedInt64(mock.CRDs["org1-my-db/"+k8s.MySQLClusterName("my-db")].Object, "spec", "replicas")
-	if replicas != 3 {
+	if replicas := mysqlReplicas(mock, "my-db"); replicas != 3 {
 		t.Errorf("replicas = %d, want 3", replicas)
 	}
+}
+
+// mysqlReplicas reads spec.replicas of the project's MOCO cluster in org1.
+func mysqlReplicas(mock *k8s.MockClient, projectID string) int64 {
+	cluster := mock.CRDs["org1-"+projectID+"/"+k8s.MySQLClusterName(projectID)]
+	replicas, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "replicas")
+	return replicas
 }
