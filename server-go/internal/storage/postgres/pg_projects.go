@@ -238,7 +238,7 @@ func (w *projectWriter) DeleteEmptyProject(ctx context.Context, id string) error
 	if err := w.lockOrgOfProject(ctx, id); err != nil {
 		return err
 	}
-	if err := w.clearPauseRowsOfEmpty(ctx, id); err != nil {
+	if err := w.clearPauseRows(ctx, id); err != nil {
 		return err
 	}
 	res, err := w.tx.ExecContext(ctx, `DELETE FROM projects WHERE id = $1
@@ -263,22 +263,10 @@ func (w *projectWriter) DeleteEmptyProject(ctx context.Context, id string) error
 
 // clearPauseRows removes a container's credit pause records. They mean nothing once the container
 // is gone, and the foreign key would refuse the delete while one remained. It runs in the delete's
-// own transaction, so a refused or failed delete leaves them as they were.
+// own transaction, so a refused or failed delete rolls it back and leaves them as they were.
 func (w *projectWriter) clearPauseRows(ctx context.Context, containerID string) error {
 	if _, err := w.tx.ExecContext(ctx, `DELETE FROM service_pauses WHERE container_id = $1`, containerID); err != nil {
 		return fmt.Errorf(whatFailed, "clear the pause rows of a project container", err)
-	}
-	return nil
-}
-
-// clearPauseRowsOfEmpty is clearPauseRows for a container holding no database, app or site, the
-// only kind DeleteEmptyProject removes.
-func (w *projectWriter) clearPauseRowsOfEmpty(ctx context.Context, containerID string) error {
-	if _, err := w.tx.ExecContext(ctx, `DELETE FROM service_pauses WHERE container_id = $1
-		AND NOT EXISTS (SELECT 1 FROM database_instances WHERE container_id = $1)
-		AND NOT EXISTS (SELECT 1 FROM apps WHERE container_id = $1)
-		AND NOT EXISTS (SELECT 1 FROM sites WHERE container_id = $1)`, containerID); err != nil {
-		return fmt.Errorf(whatFailed, "clear the pause rows of an empty project container", err)
 	}
 	return nil
 }
