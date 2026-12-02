@@ -16,6 +16,10 @@ import { sqlDialectFor } from '../utils/engineSql';
 import { SqlEngineNote } from '../components/sql/SqlEngineNote';
 import { ResultPanel } from '../components/sql/ResultPanel';
 import { SqlAdvicePanel } from '../components/sql/SqlAdvicePanel';
+import { BackfillPanel } from '../components/sql/BackfillPanel';
+import { useFeatureEnabled } from '../hooks/useDeploymentMode';
+import { useProjectRole } from '../hooks/useProjectRole';
+import { selectedOrWhole } from '../utils/editorSelection';
 
 const TABS_KEY = 'sql_editor_tabs';
 const HISTORY_KEY = 'sql_editor_history';
@@ -61,6 +65,8 @@ export function SqlEditorPage() {
   const { data: tableList = [] } = useTables(projectId ?? '');
   const { data: project } = useInstance(projectId ?? '');
   const dialect = sqlDialectFor(project);
+  const backfillOn = useFeatureEnabled('backfill').enabled;
+  const { canDevelop } = useProjectRole(projectId ?? '');
 
   // Build schema object for autocomplete
   const [schemaMap, setSchemaMap] = useState<Record<string, string[]>>({});
@@ -275,6 +281,8 @@ export function SqlEditorPage() {
           onDismiss={executeQuery.dismiss}
         />
       )}
+
+      {backfillOn && canDevelop && <BackfillPanel projectId={projectId ?? ''} getSql={() => selectedOrWhole(viewRef.current)} />}
 
       {result && <ResultPanel result={result} />}
     </div>

@@ -11,6 +11,7 @@ interface BackfillPanelProps {
 
 const FIELD = 'w-28 rounded-lg border border-border-primary bg-surface-secondary px-2 py-1 text-sm text-text-primary';
 const BUTTON = 'rounded-lg border border-border-primary px-3 py-1.5 text-xs font-medium text-text-primary hover:bg-surface-hover disabled:opacity-50';
+const ALERT = 'mt-2 text-xs text-red-400';
 const STATUS: Record<Backfill['status'], string> = {
   running: 'Running',
   waiting_for_lock: 'Waiting for a lock',
@@ -30,9 +31,18 @@ export function BackfillPanel({ projectId, getSql }: BackfillPanelProps) {
   const stop = useStopBackfill(projectId);
   const resume = useContinueBackfill(projectId);
 
+  const reportTo = (fallback: string) => ({ onError: (err: unknown) => setError(serverErrorMessage(err, fallback)) });
   const begin = () => {
     setError('');
-    start.mutate({ sql: getSql().trim(), batchSize, pauseMs }, { onError: (err) => setError(serverErrorMessage(err, 'The backfill could not start')) });
+    start.mutate({ sql: getSql().trim(), batchSize, pauseMs }, reportTo('The backfill could not start'));
+  };
+  const stopOne = (id: string) => {
+    setError('');
+    stop.mutate(id, reportTo('The backfill could not stop'));
+  };
+  const continueOne = (id: string) => {
+    setError('');
+    resume.mutate(id, reportTo('The backfill could not continue'));
   };
 
   return (
@@ -50,34 +60,58 @@ export function BackfillPanel({ projectId, getSql }: BackfillPanelProps) {
         </label>
         <button type="button" className={BUTTON} onClick={begin} disabled={start.isPending} data-testid="start-backfill">Run in batches</button>
       </div>
-      {error && <p role="alert" className="mt-2 text-xs text-red-400">{error}</p>}
+      {error && <p role="alert" className={ALERT}>{error}</p>}
+      {backfills.isError && <p role="alert" className={ALERT}>{serverErrorMessage(backfills.error, 'The backfills could not be loaded')}</p>}
       <ul className="mt-3 space-y-2">
         {(backfills.data ?? []).map((backfill) => (
-          <BackfillRow key={backfill.id} backfill={backfill} onStop={() => stop.mutate(backfill.id)} onContinue={() => resume.mutate(backfill.id)} />
+          <BackfillRow
+            key={backfill.id}
+            backfill={backfill}
+            stopping={stop.isPending && stop.variables === backfill.id}
+            continuing={resume.isPending && resume.variables === backfill.id}
+            onStop={() => stopOne(backfill.id)}
+            onContinue={() => continueOne(backfill.id)}
+          />
         ))}
       </ul>
     </section>
   );
 }
 
-function BackfillRow({ backfill, onStop, onContinue }: { readonly backfill: Backfill; readonly onStop: () => void; readonly onContinue: () => void }) {
+interface BackfillRowProps {
+  readonly backfill: Backfill;
+  readonly stopping: boolean;
+  readonly continuing: boolean;
+  readonly onStop: () => void;
+  readonly onContinue: () => void;
+}
+
+const canContinue = (backfill: Backfill) => backfill.status === 'stopped' || backfill.status === 'failed';
+
+function BackfillRow({ backfill, stopping, continuing, onStop, onContinue }: BackfillRowProps) {
   const percent = backfill.progress === null ? null : Math.round(backfill.progress * 100);
+  const progressNote = percent === null ? '' : `, ${percent}%`;
+  const stoppingNote = backfill.stopRequested && isActive(backfill) ? ' (stopping)' : '';
   return (
     <li className="rounded-lg bg-surface-secondary p-3" data-testid="backfill-row">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="font-mono text-xs text-text-primary">{backfill.table}</span>
-        <span className="text-xs text-text-secondary">{STATUS[backfill.status]}{backfill.stopRequested && isActive(backfill) ? ' (stopping)' : ''}</span>
+        <span className="text-xs text-text-secondary">{STATUS[backfill.status]}{stoppingNote}</span>
       </div>
       {percent !== null && (
-        <div role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} className="mt-2 h-2 overflow-hidden rounded bg-border-primary">
+        <div role="progressbar" aria-label={`Progress of ${backfill.table}`} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} className="mt-2 h-2 overflow-hidden rounded bg-border-primary">
           <div className="h-full bg-purple-500" style={{ width: `${percent}%` }} />
         </div>
       )}
-      <p className="mt-1 text-xs text-text-tertiary">{backfill.rowsDone.toLocaleString()} rows changed in {backfill.batches} batches{percent === null ? '' : `, ${percent}%`}</p>
+      <p className="mt-1 text-xs text-text-tertiary">{backfill.rowsDone.toLocaleString()} rows changed in {backfill.batches} batches{progressNote}</p>
       {backfill.message && <p className="mt-1 text-xs text-text-secondary">{backfill.message}</p>}
       <div className="mt-2 flex gap-2">
-        {isActive(backfill) && <button type="button" className={BUTTON} onClick={onStop} disabled={backfill.stopRequested}>Stop</button>}
-        {(backfill.status === 'stopped' || backfill.status === 'failed') && <button type="button" className={BUTTON} onClick={onContinue}>Continue</button>}
+        {isActive(backfill) && (
+          <button type="button" className={BUTTON} onClick={onStop} disabled={backfill.stopRequested || stopping} aria-label={`Stop backfill of ${backfill.table}`}>Stop</button>
+        )}
+        {canContinue(backfill) && (
+          <button type="button" className={BUTTON} onClick={onContinue} disabled={continuing} aria-label={`Continue backfill of ${backfill.table}`}>Continue</button>
+        )}
       </div>
     </li>
   );

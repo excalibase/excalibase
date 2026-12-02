@@ -19,6 +19,7 @@ import { ResultPanel } from '../ResultPanel';
 import { SqlAdvicePanel } from '../SqlAdvicePanel';
 import { BackfillPanel } from '../BackfillPanel';
 import { useFeatureEnabled } from '../../../hooks/useDeploymentMode';
+import { selectedOrWhole } from '../../../utils/editorSelection';
 import { SqlEngineNote } from '../SqlEngineNote';
 import { SqlSidebar } from './SqlSidebar';
 import { loadHistory, loadTabs, MAX_HISTORY, saveHistory, saveTabs, selectAllFrom, type SqlScope, type SqlTab } from './sqlStorage';
@@ -86,13 +87,6 @@ function SqlWorkbench({ projectId, scope }: { readonly projectId: string; readon
   const runHandlers = {
     onSuccess: showResult,
     onError: (err: unknown) => showResult({ columns: [], rows: [], error: serverErrorMessage(err, 'The query could not run') }),
-  };
-
-  const selectedOrWholeSql = () => {
-    const editor = view.current;
-    if (!editor) return '';
-    const { from, to } = editor.state.selection.main;
-    return from < to ? editor.state.sliceDoc(from, to) : editor.state.doc.toString();
   };
 
   const runRef = useRef<() => void>(() => undefined);
@@ -223,7 +217,7 @@ function SqlWorkbench({ projectId, scope }: { readonly projectId: string; readon
               onDismiss={execute.dismiss}
             />
           )}
-          {backfills && <BackfillPanel projectId={projectId} getSql={selectedOrWholeSql} />}
+          {backfills && <BackfillPanel projectId={projectId} getSql={() => selectedOrWhole(view.current)} />}
           <div aria-live="polite">{activeTab?.result && <ResultPanel result={activeTab.result} />}</div>
         </section>
       </div>
