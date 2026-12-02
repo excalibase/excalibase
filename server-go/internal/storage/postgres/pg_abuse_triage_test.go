@@ -62,7 +62,7 @@ func TestTriage_QueueIsBoundedAndSkipsClosedReviews(t *testing.T) {
 		openReview(t, store, app, 60)
 	}
 	closed := openReview(t, store, "a4", 60)
-	if err := store.DismissReview(context.Background(), closed, "admin", "fine", triageNow, 14); err != nil {
+	if err := store.DismissReviews(context.Background(), []int64{closed}, "admin", "fine", triageNow, 14); err != nil {
 		t.Fatal(err)
 	}
 	items, err := store.Queue(context.Background(), triageGrowth, 2)
@@ -101,7 +101,7 @@ func TestTriage_SaveWritesTheNoteAndNeverChangesTheStatus(t *testing.T) {
 	if err != nil || saved.Duplicate || saved.ID == 0 {
 		t.Fatalf("saved %+v err %v", saved, err)
 	}
-	reviews, _ := store.ListReviews(context.Background(), "open", false)
+	reviews, _, _ := store.ListReviews(context.Background(), "open", false, 0)
 	if len(reviews) != 1 || reviews[0].TriageNote == nil || *reviews[0].TriageNote == "" {
 		t.Fatalf("the review carries the note: %+v", reviews)
 	}
@@ -129,7 +129,7 @@ func TestTriage_ARetriedReportIsADuplicate(t *testing.T) {
 func TestTriage_RefusesAClosedOrUnknownReview(t *testing.T) {
 	store := testStore(t)
 	id := openReview(t, store, "a1", 60)
-	if err := store.DismissReview(context.Background(), id, "admin", "fine", triageNow, 14); err != nil {
+	if err := store.DismissReviews(context.Background(), []int64{id}, "admin", "fine", triageNow, 14); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := save(t, store, id, triageReport()); !errors.Is(err, abusetriage.ErrNotOpen) {

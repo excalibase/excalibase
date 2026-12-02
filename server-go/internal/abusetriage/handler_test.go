@@ -14,6 +14,8 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
+const reportPath = "/triage/reviews/7/report"
+
 type fakeStore struct {
 	queue    []QueueItem
 	facts    Facts
@@ -138,14 +140,14 @@ func TestContext_AStoreFailureNeverShowsItsText(t *testing.T) {
 
 func TestReport_StoresAValidReportAndAnswers201(t *testing.T) {
 	store := &fakeStore{saved: Saved{ID: 5}}
-	rec := call(newRouter(store), http.MethodPost, "/triage/reviews/7/report", validReport())
+	rec := call(newRouter(store), http.MethodPost, reportPath, validReport())
 	if rec.Code != http.StatusCreated || store.saveCall.id != 7 || store.saveCall.cap != 1000 || store.saveCall.growth != 2 {
 		t.Fatalf("code %d call %+v", rec.Code, store.saveCall)
 	}
 }
 
 func TestReport_ARetryIsIdempotent(t *testing.T) {
-	rec := call(newRouter(&fakeStore{saved: Saved{ID: 5, Duplicate: true}}), http.MethodPost, "/triage/reviews/7/report", validReport())
+	rec := call(newRouter(&fakeStore{saved: Saved{ID: 5, Duplicate: true}}), http.MethodPost, reportPath, validReport())
 	if rec.Code != http.StatusOK {
 		t.Fatalf("a duplicate answers 200, got %d", rec.Code)
 	}
@@ -163,7 +165,7 @@ func TestReport_StatusMapping(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			rec := call(newRouter(&fakeStore{saveErr: c.err}), http.MethodPost, "/triage/reviews/7/report", validReport())
+			rec := call(newRouter(&fakeStore{saveErr: c.err}), http.MethodPost, reportPath, validReport())
 			if rec.Code != c.want {
 				t.Fatalf("got %d, want %d", rec.Code, c.want)
 			}
@@ -175,7 +177,7 @@ func TestReport_RefusesWhatTheSchemaRefusesAndStoresNothing(t *testing.T) {
 	store := &fakeStore{}
 	bad := validReport()
 	bad.Verdict = "suspend"
-	if rec := call(newRouter(store), http.MethodPost, "/triage/reviews/7/report", bad); rec.Code != http.StatusUnprocessableEntity {
+	if rec := call(newRouter(store), http.MethodPost, reportPath, bad); rec.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("schema violation: %d", rec.Code)
 	}
 	if store.saveCall.id != 0 {
@@ -186,10 +188,10 @@ func TestReport_RefusesWhatTheSchemaRefusesAndStoresNothing(t *testing.T) {
 func TestReport_RefusesUnknownFieldsAndBrokenJSON(t *testing.T) {
 	router := newRouter(&fakeStore{})
 	withExtra := []byte(`{"model":"m","verdict":"unclear","family":"unknown","confidence":"low","basis":"none","summary":"x","sources":[],"action":"suspend"}`)
-	if rec := call(router, http.MethodPost, "/triage/reviews/7/report", withExtra); rec.Code != http.StatusBadRequest {
+	if rec := call(router, http.MethodPost, reportPath, withExtra); rec.Code != http.StatusBadRequest {
 		t.Fatalf("an unknown field: %d", rec.Code)
 	}
-	if rec := call(router, http.MethodPost, "/triage/reviews/7/report", []byte(`{`)); rec.Code != http.StatusBadRequest {
+	if rec := call(router, http.MethodPost, reportPath, []byte(`{`)); rec.Code != http.StatusBadRequest {
 		t.Fatalf("broken json: %d", rec.Code)
 	}
 }
@@ -198,7 +200,7 @@ func TestReport_ANameSearchCapIsReported(t *testing.T) {
 	store := &fakeStore{saved: Saved{ID: 1}}
 	report := validReport()
 	report.Basis = BasisNameSearch
-	rec := call(newRouter(store), http.MethodPost, "/triage/reviews/7/report", report)
+	rec := call(newRouter(store), http.MethodPost, reportPath, report)
 	var got map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &got)
 	if got["capped"] != true || store.saveCall.report.Verdict != VerdictUnclear {
