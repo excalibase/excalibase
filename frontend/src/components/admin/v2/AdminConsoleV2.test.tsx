@@ -179,7 +179,7 @@ describe('AdminConsoleV2', () => {
 
   test('the Network tab follows the attackview flag, for a platform admin only', () => {
     const ids = (network: boolean, canMutate = true) => adminTabs(canMutate, false, {}, false, false, network).map((t) => t.id);
-    expect(ids(true)).toEqual(['attention', 'projects', 'users', 'orgs', 'network', 'platform']);
+    expect(ids(true)).toEqual(['attention', 'projects', 'users', 'orgs', 'network', 'notices', 'platform']);
     expect(ids(false)).not.toContain('network');
     expect(ids(true, false)).toEqual(['projects', 'platform']);
   });
