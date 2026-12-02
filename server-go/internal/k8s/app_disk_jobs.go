@@ -131,8 +131,10 @@ func (c *Client) requireNoAppPod(ctx context.Context, namespace, appID string) e
 	if err != nil {
 		return fmt.Errorf("check the app's pods: %w", err)
 	}
-	if len(pods.Items) > 0 {
-		return ErrAppDiskBusy
+	for _, pod := range pods.Items {
+		if pod.Status.Phase != corev1.PodSucceeded && pod.Status.Phase != corev1.PodFailed { // finished pods hold no volume
+			return ErrAppDiskBusy
+		}
 	}
 	return nil
 }

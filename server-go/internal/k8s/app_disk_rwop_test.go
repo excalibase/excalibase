@@ -97,3 +97,21 @@ func TestAppDiskUsage_DoesNotProbeWhileAnAppPodIsSwitching(t *testing.T) {
 		t.Fatalf("err %v with %d probe jobs: a pod that is not running yet owns the disk", err, len(*jobs))
 	}
 }
+
+// A pod that has finished (a pre-deploy run for five minutes, an evicted app pod for good) holds no volume.
+func TestAppDiskUsage_AFinishedPodDoesNotMakeTheDiskBusy(t *testing.T) {
+	for _, phase := range []corev1.PodPhase{corev1.PodSucceeded, corev1.PodFailed} {
+		c, clientset := newLifecycleFakeClient()
+		app := diskApp()
+		deployedApp(t, c, app)
+		jobs := runJobsAs(clientset, 0, "")
+		pod := appPodObject(app, "web-done")
+		pod.Status.Phase = phase
+		if _, err := clientset.CoreV1().Pods(testNamespace).Create(context.Background(), pod, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.AppDiskUsage(context.Background(), testNamespace, app.ID, *app.Disk, testDiskJobs); errors.Is(err, ErrAppDiskBusy) || len(*jobs) != 1 {
+			t.Errorf("%s pod: err %v, %d probe jobs, want the probe to run", phase, err, len(*jobs))
+		}
+	}
+}
