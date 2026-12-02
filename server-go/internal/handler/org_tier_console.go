@@ -55,7 +55,7 @@ func (h *OrgHandler) SetOrgTier(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errOrgNotFound, http.StatusNotFound)
 		return
 	}
-	if !h.planFitsThePlatform(w, r, req.Tier) {
+	if !h.planFitsThePlatform(w, r, org.ID, req.Tier) {
 		return
 	}
 	previous := org.Tier

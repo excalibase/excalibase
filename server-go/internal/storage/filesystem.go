@@ -244,6 +244,43 @@ func (s *FileSystemStore) UpdateStorageSizeIfStatus(projectID, size, expected st
 	return s.write(grown)
 }
 
+// UpdateCopiesIfStatus records the copies a database runs. See ProjectCopiesStore.
+func (s *FileSystemStore) UpdateCopiesIfStatus(projectID string, copies int, expected string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	stored, ok := s.cache[projectID]
+	if !ok {
+		return ErrProjectNotFound
+	}
+	if err := CheckUpdatable(stored); err != nil {
+		return err
+	}
+	if stored.Status != expected {
+		return fmt.Errorf("%w: %s is %s, expected %s", ErrProjectStatusChanged, projectID, stored.Status, expected)
+	}
+	changed := stored.Clone()
+	changed.Copies = &copies
+	return s.write(changed)
+}
+
+// FillCopiesIfUnset records copies only on a row that has none. See ProjectCopiesStore.
+func (s *FileSystemStore) FillCopiesIfUnset(projectID string, copies int) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	stored, ok := s.cache[projectID]
+	if !ok {
+		return false, ErrProjectNotFound
+	}
+	if stored.Copies != nil {
+		return false, nil
+	}
+	changed := stored.Clone()
+	changed.Copies = &copies
+	return true, s.write(changed)
+}
+
 // RecordPauseAttempt counts a pause attempt. See InstanceStore.
 func (s *FileSystemStore) RecordPauseAttempt(projectID string, at time.Time) (int, error) {
 	s.mu.Lock()

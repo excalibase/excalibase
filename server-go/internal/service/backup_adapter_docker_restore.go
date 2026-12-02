@@ -281,6 +281,7 @@ func restoredDockerInstance(src *domain.DatabaseInstance, spec restoredDockerSpe
 		OwnerID:        src.OwnerID,
 		DBType:         src.DBType,
 		DeploymentMode: domain.ModeDocker,
+		Copies:         intPtr(1), // a single host runs one copy (ADR 0038)
 		// The restored container serves no TLS, like the one the provisioner builds.
 		SSLMode:               domain.SSLModeDisable,
 		Namespace:             spec.containerID,

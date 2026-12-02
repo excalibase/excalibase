@@ -124,14 +124,14 @@ func ClusterDataMajor(cluster *unstructured.Unstructured) (int64, bool) {
 // instance ready.
 func ClusterPrimaryServing(cluster *unstructured.Unstructured) bool {
 	phase, _, _ := unstructured.NestedString(cluster.Object, "status", "phase")
-	ready, _, _ := unstructured.NestedInt64(cluster.Object, "status", "readyInstances")
+	ready, _, _ := unstructured.NestedInt64(cluster.Object, statusField, statusReadyInstances)
 	return phase == cnpgHealthyPhase && ready > 0
 }
 
 // ClusterFullyServing: healthy, with every instance ready.
 func ClusterFullyServing(cluster *unstructured.Unstructured) bool {
 	instances, _, _ := unstructured.NestedInt64(cluster.Object, "status", "instances")
-	ready, _, _ := unstructured.NestedInt64(cluster.Object, "status", "readyInstances")
+	ready, _, _ := unstructured.NestedInt64(cluster.Object, statusField, statusReadyInstances)
 	return ClusterPrimaryServing(cluster) && instances > 0 && ready >= instances
 }
 

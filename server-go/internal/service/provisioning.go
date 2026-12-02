@@ -319,6 +319,9 @@ func (s *ProvisioningService) RestorePlan(ctx context.Context, source *domain.Da
 	if tier.StorageSize, err = restoreDisk(source, tier); err != nil {
 		return RestorePlan{}, err
 	}
+	if tier, err = s.restoreCopies(ctx, source, tier); err != nil {
+		return RestorePlan{}, err
+	}
 	if err := s.RequireNodeSpread(ctx, tierType, tier); err != nil {
 		return RestorePlan{}, err
 	}
@@ -793,6 +796,9 @@ func (s *ProvisioningService) databaseTier(ctx context.Context, req *domain.Prov
 	if err != nil {
 		return config.TierConfig{}, err
 	}
+	if tier, err = s.sizeByCopies(ctx, req, tier); err != nil {
+		return config.TierConfig{}, err
+	}
 	if req.DBType == domain.MySQL {
 		return config.MySQLPlan(tier)
 	}
@@ -877,6 +883,8 @@ func applyDatabaseChoices(inst *domain.DatabaseInstance, req domain.Provisioning
 	inst.DocumentDB = req.DocumentDB
 	inst.StorageClass = req.StorageClass
 	inst.StorageSize = tier.StorageSize
+	copies := tier.Instances
+	inst.Copies = &copies
 	inst.Parameters = maps.Clone(req.Parameters)
 	if req.Backup != nil {
 		inst.BackupEnabled = boolPtr(req.Backup.Enabled)

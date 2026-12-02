@@ -12,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
+	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -282,7 +283,7 @@ func (h *OrgHandler) UpdateOrg(w http.ResponseWriter, r *http.Request) {
 			httpError(w, "invalid tier: must be FREE, STANDARD, or ENTERPRISE", http.StatusBadRequest)
 			return
 		}
-		if !h.planFitsThePlatform(w, r, *req.Tier) {
+		if !h.planFitsThePlatform(w, r, org.ID, *req.Tier) {
 			return
 		}
 		org.Tier = *req.Tier
@@ -301,10 +302,21 @@ func (h *OrgHandler) UpdateOrg(w http.ResponseWriter, r *http.Request) {
 // planFitsThePlatform refuses a plan whose instances the platform's nodes
 // cannot spread, and reports whether the change may go ahead. Projects the
 // org creates or restores next are built at this plan.
-func (h *OrgHandler) planFitsThePlatform(w http.ResponseWriter, r *http.Request, tier domain.TierType) bool {
+func (h *OrgHandler) planFitsThePlatform(w http.ResponseWriter, r *http.Request, orgID string, tier domain.TierType) bool {
 	if h.nodes == nil {
 		httpError(w, errNodePlacementUnchecked, http.StatusServiceUnavailable)
 		return false
+	}
+	if guard, ok := h.nodes.(copiesGuard); ok {
+		if err := guard.RequireOrgCopiesWithin(r.Context(), orgID, tier); err != nil {
+			if errors.Is(err, service.ErrCopiesAbovePlan) {
+				httpError(w, safeError(err), http.StatusConflict)
+				return false
+			}
+			log.Printf("plan change refused: copies check for org %s: %v", orgID, err)
+			httpError(w, errNodePlacementUnchecked, http.StatusServiceUnavailable)
+			return false
+		}
 	}
 	err := h.nodes.RequireNodesForTier(r.Context(), tier)
 	if err == nil {

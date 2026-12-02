@@ -19,6 +19,7 @@ const settings: ClusterSettings = {
   storageUsedBytes: 1073741824,
   canChange: true,
   instances: 1,
+  maxCopies: 0,
   cpu: '0.5',
   memory: '512Mi',
   parameters: { work_mem: '4MB' },

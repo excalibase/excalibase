@@ -206,7 +206,7 @@ func mysqlRestoredRow(src *domain.DatabaseInstance, req domain.RestoreRequest, t
 		ReadOnlyHost: k8s.MySQLReplicaHost(target.project, target.namespace),
 		Port:         &port, DatabaseName: database, Username: provisioner.MySQLUserAdmin, SSLMode: domain.MySQLSSLMode,
 		MySQLVersion: src.MySQLVersion, StorageClass: src.StorageClass, StorageSize: target.plan.Config.StorageSize,
-		RestoredFromProjectID: src.ProjectID, RestoredFromBackupID: req.BackupID,
+		Copies: intPtr(target.plan.Config.Instances), RestoredFromProjectID: src.ProjectID, RestoredFromBackupID: req.BackupID,
 		CreatedAt: &domain.FlexTime{Time: time.Now()},
 	}
 	if backup := target.plan.Backup; backup != nil {

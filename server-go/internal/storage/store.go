@@ -113,6 +113,15 @@ type ProjectDiskStore interface {
 	UpdateStorageSizeIfStatus(projectID, size, expected string) error
 }
 
+// ProjectCopiesStore records how many copies a database runs (EXC-952). A general
+// Update never changes it. UpdateCopiesIfStatus is the change; FillCopiesIfUnset
+// is the one-time fill of a row an older server wrote without it, and writes only
+// into a NULL, so it can never overwrite a choice.
+type ProjectCopiesStore interface {
+	UpdateCopiesIfStatus(projectID string, copies int, expected string) error
+	FillCopiesIfUnset(projectID string, copies int) (bool, error)
+}
+
 // ProjectBudgetStore admits and records what a database reserves against its
 // org's plan budget (EXC-901), before the cluster is changed. Growth the org's
 // budget cannot hold is refused with a *planbudget.Refusal; a resize down passes.

@@ -22,7 +22,7 @@ type NotEnoughNodesError struct {
 }
 
 func (e *NotEnoughNodesError) Error() string {
-	return fmt.Sprintf("the %s plan runs %d database instances, each on its own node, but this platform has only %d node(s) that can take one",
+	return fmt.Sprintf("the %s plan runs %d database copies, each on a machine of its own, but this platform has only %d machine(s) that can take one",
 		e.Tier, e.Instances, e.Nodes)
 }
 
@@ -32,6 +32,10 @@ var ErrNodePlacementUnknown = errors.New("could not check that the platform has 
 
 // RequireNodesForTier is RequireNodeCount at the tier's current configuration.
 func (s *ProvisioningService) RequireNodesForTier(ctx context.Context, tierType domain.TierType) error {
+	if s.perDatabaseCopies(ctx) {
+		// Each database's own copies are checked against the nodes when it is created or resized.
+		return nil
+	}
 	tier, err := s.tierConfig(ctx, tierType)
 	if err != nil {
 		return err

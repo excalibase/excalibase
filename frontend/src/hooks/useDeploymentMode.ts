@@ -26,6 +26,8 @@ export type Feature =
   | 'authmfa'
   | 'dballowlist'
   | 'dbreadaddress'
+  // Copies chosen per database (EXC-952).
+  | 'dbha'
   | 'dbcopy'
   | 'majorupgrade'
   | 'appgitbuilds'
@@ -67,6 +69,8 @@ interface ConfigResponse {
   supportEmail?: string;
   // False when the server has the console switched off (a cloud install with no admin host).
   adminConsole?: boolean;
+  // A Docker/Podman single-host install: one copy of each database (ADR 0038).
+  singleHost?: boolean;
 }
 
 // Browser tests start the dev server with VITE_FORCE_V2=1 to run the whole suite on
@@ -86,6 +90,12 @@ function useStudioConfig() {
     select: withForcedStudioV2,
     staleTime: Infinity, // mode doesn't change at runtime
   });
+}
+
+// Whether this is a single-host install, from the server's own mode.
+export function useSingleHost(): boolean {
+  const { data } = useStudioConfig();
+  return data?.singleHost === true;
 }
 
 export function useDeploymentMode(): DeploymentMode {

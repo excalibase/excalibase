@@ -17,7 +17,13 @@ import (
 type fakeNodes struct {
 	nodes int
 	err   error
-	asked []string
+	// copiesErr is what RequireOrgCopiesWithin answers (EXC-952).
+	copiesErr error
+	asked     []string
+}
+
+func (f *fakeNodes) RequireOrgCopiesWithin(context.Context, string, domain.TierType) error {
+	return f.copiesErr
 }
 
 func (f *fakeNodes) RequireNodeCount(_ context.Context, tier domain.TierType, instances int) error {
@@ -65,7 +71,7 @@ func patchOrgTierWith(t *testing.T, nodes *fakeNodes, tier string) *httptest.Res
 
 func TestUpdateOrgTier_RefusedWhenThePlatformCannotSpreadThePlan(t *testing.T) {
 	w := patchOrgTierWith(t, &fakeNodes{nodes: 1}, "STANDARD")
-	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "own node") {
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "machine of its own") {
 		t.Fatalf("got %d %s, want 409 naming the node requirement", w.Code, w.Body.String())
 	}
 	if w := patchOrgTierWith(t, &fakeNodes{nodes: 3}, "STANDARD"); w.Code != http.StatusOK {

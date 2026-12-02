@@ -660,6 +660,7 @@ func (a *K8sBackupAdapter) restoredInstance(ctx context.Context, src *domain.Dat
 		DocumentDB:            src.DocumentDB,
 		StorageClass:          src.StorageClass,
 		StorageSize:           target.plan.Config.StorageSize,
+		Copies:                intPtr(target.plan.Config.Instances),
 		Parameters:            maps.Clone(src.Parameters),
 		RestoredFromProjectID: src.ProjectID,
 		RestoredFromBackupID:  req.BackupID,

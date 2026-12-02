@@ -199,6 +199,10 @@ func writeProjectCreationError(w http.ResponseWriter, err error) bool {
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrNoPodSlots):
 		httpError(w, service.ErrNoPodSlots.Error(), http.StatusServiceUnavailable)
+	case isCopiesConflict(err):
+		httpError(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, service.ErrInvalidCopies), errors.Is(err, service.ErrCopiesNotEnabled):
+		httpError(w, safeError(err), http.StatusBadRequest)
 	case errors.Is(err, service.ErrDocumentDBNotInstalled):
 		httpError(w, service.ErrDocumentDBNotInstalled.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrProjectStoreUnavailable):

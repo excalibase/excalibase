@@ -482,6 +482,8 @@ services:
       FEATURE_DBREADADDRESS: ${FEATURE_DBREADADDRESS:-false}
       # The read address signs in with a read-only login; a rotation ends old sessions (EXC-675).
       FEATURE_DBREADROLE: ${FEATURE_DBREADROLE:-false}
+      # Copies chosen per database; a single host runs one copy and says so (EXC-952, ADR 0038).
+      FEATURE_DBHA: ${FEATURE_DBHA:-false}
       # Copy a database into a new project from its backups (EXC-667).
       FEATURE_DBCOPY: ${FEATURE_DBCOPY:-false}
       # Database major version upgrade in Studio (EXC-668): one-way, backup first.

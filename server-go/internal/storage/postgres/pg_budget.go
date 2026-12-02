@@ -50,9 +50,10 @@ func readReservedRow(ctx context.Context, tx *sql.Tx, projectID string) (reserve
 }
 
 // tierReservation is the size one copy of a database on the tier reserves, and
-// how many copies the tier runs. The tier's stored row decides, the built-in
-// tier when none is stored.
-func tierReservation(ctx context.Context, tx execQueryer, tier domain.TierType, storageSize string) (planbudget.Size, int64, error) {
+// how many copies it holds: the row's own count when it has one, the tier's
+// when it has none yet (EXC-952). The tier's stored row decides the size, the
+// built-in tier when none is stored.
+func tierReservation(ctx context.Context, tx execQueryer, tier domain.TierType, storageSize string, rowCopies sql.NullInt64) (planbudget.Size, int64, error) {
 	plan, err := tierPlan(ctx, tx, tier)
 	if err != nil {
 		return planbudget.Size{}, 0, err
@@ -73,6 +74,9 @@ func tierReservation(ctx context.Context, tx execQueryer, tier domain.TierType, 
 		return planbudget.Size{}, 0, fmt.Errorf("plan %s disk: %w", tier, err)
 	}
 	copies := int64(plan.Instances)
+	if rowCopies.Valid && rowCopies.Int64 >= 1 {
+		copies = rowCopies.Int64
+	}
 	if copies < 1 {
 		copies = 1
 	}
@@ -122,7 +126,7 @@ func releaseSettledReservation(q execQuerier, inst *domain.DatabaseInstance) err
 
 // admitInsert admits a new row's reservation, writes the row and records what it holds.
 func (s *Store) admitInsert(ctx context.Context, tx *sql.Tx, inst *domain.DatabaseInstance) error {
-	perCopy, copies, err := tierReservation(ctx, tx, inst.Tier, inst.StorageSize)
+	perCopy, copies, err := tierReservation(ctx, tx, inst.Tier, inst.StorageSize, copiesOfRow(inst))
 	if err != nil {
 		if s.budget.Active(ctx) {
 			return err
@@ -247,15 +251,18 @@ func (s *Store) BackfillReservations(ctx context.Context) (int, []BackfillFailur
 	if !s.budget.Active(ctx) {
 		return 0, nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT project_id, tier, COALESCE(storage_size, '') FROM database_instances WHERE reserved_copies = 0 AND NOT no_database`)
+	rows, err := s.db.QueryContext(ctx, `SELECT project_id, tier, COALESCE(storage_size, ''), copies FROM database_instances WHERE reserved_copies = 0 AND NOT no_database`)
 	if err != nil {
 		return 0, nil, fmt.Errorf("find unrecorded reservations: %w", err)
 	}
-	type pending struct{ projectID, tier, storage string }
+	type pending struct {
+		projectID, tier, storage string
+		copies                   sql.NullInt64
+	}
 	var todo []pending
 	for rows.Next() {
 		var p pending
-		if err := rows.Scan(&p.projectID, &p.tier, &p.storage); err != nil {
+		if err := rows.Scan(&p.projectID, &p.tier, &p.storage, &p.copies); err != nil {
 			rows.Close()
 			return 0, nil, err
 		}
@@ -267,15 +274,15 @@ func (s *Store) BackfillReservations(ctx context.Context) (int, []BackfillFailur
 	}
 	var failed []BackfillFailure
 	for _, p := range todo {
-		if err := s.backfillOne(ctx, p.projectID, domain.TierType(p.tier), p.storage); err != nil {
+		if err := s.backfillOne(ctx, p.projectID, domain.TierType(p.tier), p.storage, p.copies); err != nil {
 			failed = append(failed, BackfillFailure{ProjectID: p.projectID, Err: err})
 		}
 	}
 	return len(todo) - len(failed), failed, nil
 }
 
-func (s *Store) backfillOne(ctx context.Context, projectID string, tier domain.TierType, storageSize string) error {
-	perCopy, copies, err := tierReservation(ctx, s.db, tier, storageSize)
+func (s *Store) backfillOne(ctx context.Context, projectID string, tier domain.TierType, storageSize string, rowCopies sql.NullInt64) error {
+	perCopy, copies, err := tierReservation(ctx, s.db, tier, storageSize, rowCopies)
 	if err != nil {
 		return fmt.Errorf("backfill %s: %w", projectID, err)
 	}
@@ -385,4 +392,12 @@ func (s *Store) OrgsOverBudget(ctx context.Context) ([]OverBudgetOrg, error) {
 		}
 	}
 	return over, rows.Err()
+}
+
+// copiesOfRow is the copies a row records, as a nullable number.
+func copiesOfRow(inst *domain.DatabaseInstance) sql.NullInt64 {
+	if inst.Copies == nil {
+		return sql.NullInt64{}
+	}
+	return sql.NullInt64{Int64: int64(*inst.Copies), Valid: true}
 }
