@@ -913,6 +913,22 @@ func (m *MockClient) EnsureDenoRuntime(ctx context.Context, namespace string, sp
 	return nil
 }
 
+func (m *MockClient) ApplyFunctionRuntimeCap(_ context.Context, namespace string, bitsPerSecond int64) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Calls = append(m.Calls, "ApplyFunctionRuntimeCap:"+namespace)
+	if !m.DenoRuntimes[namespace] {
+		return false, nil
+	}
+	spec := m.DenoSpecs[namespace]
+	if spec.EgressBitsPerSecond == bitsPerSecond {
+		return false, nil
+	}
+	spec.EgressBitsPerSecond = bitsPerSecond
+	m.DenoSpecs[namespace] = spec
+	return true, nil
+}
+
 func (m *MockClient) DenoRuntimeRollout(ctx context.Context, namespace string) (DenoRolloutState, error) {
 	m.mu.Lock()
 	m.Calls = append(m.Calls, "DenoRuntimeRollout:"+namespace)

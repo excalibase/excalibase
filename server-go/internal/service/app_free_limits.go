@@ -104,7 +104,22 @@ func (s *AppDeployService) EnforceFreeLimits(ctx context.Context) {
 	}
 }
 
+// RuntimeLimiter brings the per-project function runtimes to their plan's limits (EXC-899).
+type RuntimeLimiter interface {
+	EnforceRuntimeLimits(ctx context.Context)
+}
+
+// SetRuntimeLimiter makes every limits pass also bring function runtimes to their plan's limits.
+func (s *AppDeployService) SetRuntimeLimiter(limiter RuntimeLimiter) { s.runtimeLimiter = limiter }
+
 func (s *AppDeployService) enforceFreeLimitsPass(ctx context.Context) {
+	s.enforceAppLimits(ctx)
+	if s.runtimeLimiter != nil && ctx.Err() == nil {
+		s.runtimeLimiter.EnforceRuntimeLimits(ctx)
+	}
+}
+
+func (s *AppDeployService) enforceAppLimits(ctx context.Context) {
 	instances, err := s.instances.FindAll()
 	if err != nil {
 		log.Printf("app plan limits: list projects: %v", err)

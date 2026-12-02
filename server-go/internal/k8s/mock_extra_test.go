@@ -103,6 +103,22 @@ func TestMockClient_ErrorInjection(t *testing.T) {
 	}
 }
 
+func TestTheMockCapsAFunctionRuntimeOnlyWhereOneExists(t *testing.T) {
+	m := NewMockClient()
+	ctx := context.Background()
+	if changed, _ := m.ApplyFunctionRuntimeCap(ctx, "ns", 5); changed {
+		t.Error("no runtime, nothing to cap")
+	}
+	m.DenoRuntimes["ns"] = true
+	m.DenoSpecs["ns"] = DenoRuntimeSpec{}
+	if changed, _ := m.ApplyFunctionRuntimeCap(ctx, "ns", 5); !changed || m.DenoSpecs["ns"].EgressBitsPerSecond != 5 {
+		t.Error("the cap must be set")
+	}
+	if changed, _ := m.ApplyFunctionRuntimeCap(ctx, "ns", 5); changed {
+		t.Error("the same cap is no change")
+	}
+}
+
 func TestTheMockReadsTheLiveDeployFromTheWorkloadOrFromWhatATestSets(t *testing.T) {
 	m := NewMockClient()
 	ctx := context.Background()

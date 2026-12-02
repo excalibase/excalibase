@@ -399,7 +399,7 @@ func runServer(cfg config.AppConfig) {
 	stopAppRollouts := startAppRolloutSweeper(cfg, sqlStore, deps.appDeploySvc)
 	defer stopAppRollouts()
 	wireEgressCap(cfg, sqlStore, deps.appDeploySvc, deps.emailSender)
-	defer startFreeLimitSweeper(cfg, sqlStore, deps.appDeploySvc)()
+	defer startFreeLimitSweeper(cfg, sqlStore, deps.appDeploySvc, deps.fnHandler)()
 	stopImageWatcher := startImageWatcher(cfg, deps.features, sqlStore, deps.appDeploySvc)
 	defer stopImageWatcher()
 	stopCrashGuard := startCrashGuard(cfg, sqlStore, store, k8sClient, deps)
@@ -1380,7 +1380,7 @@ func buildFunctionHandler(
 	fnHandler := handler.NewFunctionHandler(fnStore, fnSecrets, fnClient, store, sqlStore, cfg.PublicBaseURL)
 	fnHandler.SetOrgGuard(newOrgGuard(store, sqlStore))
 	fnHandler.SetContainerGate(newTrustGate(cfg, store, sqlStore))
-	wireFunctionFreeLimits(cfg, fnHandler)
+	wireFunctionFreeLimits(cfg, fnHandler, store, sqlStore, egressCapsOf(cfg, sqlStore))
 	if pg, ok := sqlStore.(*pgstore.Store); ok {
 		fnHandler.SetRuntimeBudget(pg)
 		recordFunctionRuntimes(cfg, pg, fnStore)
