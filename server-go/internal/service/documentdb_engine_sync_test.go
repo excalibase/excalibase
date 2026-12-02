@@ -1,0 +1,406 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testca"
+)
+
+// EXC-930: a DocumentDB project that existed before the engine record is given
+// one by a sync that can be run again and again, and by a backfill over every
+// DocumentDB project.
+
+func (h *mongoUsersHarness) sync() (DocumentRecordOutcome, error) {
+	return h.svc.EnsureDocumentEngineRecord(context.Background(), mongoProject)
+}
+
+func (h *mongoUsersHarness) record() map[string]string {
+	return h.vault.data[documentRecordVaultPath(mongoProject)]
+}
+
+// loginChangesSince is whether any statement after the first n made or dropped a role.
+func (h *mongoUsersHarness) loginChangesSince(n int) bool {
+	for _, statement := range h.kube.ExecStdin[n:] {
+		if strings.Contains(statement, "CREATE ROLE") || strings.Contains(statement, "DROP ROLE") {
+			return true
+		}
+	}
+	return false
+}
+
+func TestASyncRefusesAProjectThatDeclaredNoCollectionsAndTouchesNothing(t *testing.T) {
+	h := newMongoUsersHarness(t)
+	if _, err := h.sync(); !errors.Is(err, ErrDocumentCollectionsMissing) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(h.kube.ExecStdin) != 0 || h.record() != nil {
+		t.Errorf("a refused sync changed something: %d statements, record %v", len(h.kube.ExecStdin), h.record() != nil)
+	}
+}
+
+func TestASyncRefusesAProjectWhoseGatewayCAIsMissing(t *testing.T) {
+	h := newMongoUsersHarness(t)
+	if err := h.declare(ordersCollection); err != nil {
+		t.Fatal(err)
+	}
+	h.kube.NoClusterCA = true
+	if _, err := h.sync(); !errors.Is(err, ErrDocumentCAMissing) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(h.kube.ExecStdin) != 0 || h.record() != nil {
+		t.Error("a sync with no CA made a login or a record")
+	}
+}
+
+func TestASyncCreatesTheRecordWithTheDeclaredCollectionsAndIsIdempotent(t *testing.T) {
+	h := newMongoUsersHarness(t)
+	if err := h.declare(ordersCollection); err != nil {
+		t.Fatal(err)
+	}
+	outcome, err := h.sync()
+	if err != nil || outcome != DocumentRecordCreated {
+		t.Fatalf("outcome %q err %v", outcome, err)
+	}
+	record := h.record()
+	if record["collections"] != ordersCollection || record["username"] != domain.DocumentEngineLogin || !domain.DocumentRecordServable(record) {
+		t.Fatalf("record = %v", redactPassword(record))
+	}
+	password, statements := record["password"], len(h.kube.ExecStdin)
+	for range 3 {
+		outcome, err := h.sync()
+		if err != nil || outcome != DocumentRecordUnchanged {
+			t.Fatalf("a re-run: outcome %q err %v", outcome, err)
+		}
+	}
+	if h.record()["password"] != password || h.loginChangesSince(statements) {
+		t.Error("a re-run replaced the login")
+	}
+}
+
+func TestASyncRefreshesARecordWhoseCAOrAddressWentStale(t *testing.T) {
+	for name, stale := range map[string]func(h *mongoUsersHarness){
+		"the cluster's CA changed": func(h *mongoUsersHarness) {
+			h.kube.Secrets[mongoNamespace+"/"+mongoProject+"-postgres-ca"] = map[string][]byte{"ca.crt": []byte(testca.New(t, "rotated").PEM)}
+		},
+		"the host changed":     func(h *mongoUsersHarness) { h.record()["host"] = "old.example" },
+		"the database changed": func(h *mongoUsersHarness) { h.record()["database"] = "olddb" },
+		"the login changed":    func(h *mongoUsersHarness) { h.record()["username"] = "someone" },
+		"the password is gone": func(h *mongoUsersHarness) { delete(h.record(), "password") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newMongoUsersHarness(t)
+			if err := h.declare(ordersCollection); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.sync(); err != nil {
+				t.Fatal(err)
+			}
+			before := h.record()["password"]
+			stale(h)
+			outcome, err := h.sync()
+			if err != nil || outcome != DocumentRecordUpdated {
+				t.Fatalf("outcome %q err %v", outcome, err)
+			}
+			if h.record()["password"] == before || h.record()["collections"] != ordersCollection {
+				t.Errorf("not rebuilt: %v", redactPassword(h.record()))
+			}
+		})
+	}
+}
+
+func TestASyncPutsNewlyDeclaredCollectionsWithoutReplacingTheLogin(t *testing.T) {
+	h := newMongoUsersHarness(t)
+	if err := h.declare(ordersCollection); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.sync(); err != nil {
+		t.Fatal(err)
+	}
+	password, statements := h.record()["password"], len(h.kube.ExecStdin)
+	h.vault.data[documentCollectionsVaultPath(mongoProject)] = map[string]string{"collections": `[{"name":"users"}]`}
+	outcome, err := h.sync()
+	if err != nil || outcome != DocumentRecordUpdated {
+		t.Fatalf("outcome %q err %v", outcome, err)
+	}
+	if h.record()["password"] != password || h.loginChangesSince(statements) || h.record()["collections"] != `[{"name":"users"}]` {
+		t.Errorf("record = %v", redactPassword(h.record()))
+	}
+}
+
+func TestASyncOnlyServesAnActiveDocumentDBProject(t *testing.T) {
+	h := newMongoUsersHarness(t)
+	if err := h.declare(ordersCollection); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.EnsureDocumentEngineRecord(context.Background(), "proj-unknown"); err == nil {
+		t.Error("an unknown project was synced")
+	}
+	inst, _ := h.store.FindByProjectID(mongoProject)
+	inst.Status = "PAUSED"
+	if err := h.store.Update(inst); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.sync(); err == nil {
+		t.Error("a paused project was synced")
+	}
+	if len(h.kube.ExecStdin) != 0 {
+		t.Error("statements ran against a project that was refused")
+	}
+}
+
+func TestASyncPutsNoSecretInItsErrors(t *testing.T) {
+	h := newMongoUsersHarness(t)
+	if err := h.declare(ordersCollection); err != nil {
+		t.Fatal(err)
+	}
+	h.vault.failPath = documentRecordVaultPath(mongoProject)
+	_, err := h.sync()
+	if err == nil {
+		t.Fatal("an unfiled record was reported as synced")
+	}
+	last := h.kube.ExecStdin[len(h.kube.ExecStdin)-1]
+	if !strings.Contains(last, "DROP ROLE") || strings.Contains(last, "CREATE ROLE") {
+		t.Errorf("the unfiled login was not taken back: %s", last)
+	}
+}
+
+func TestBackfillSyncsEveryDocumentDBProjectAndNoOther(t *testing.T) {
+	h := newMongoUsersHarness(t)
+	if err := h.declare(ordersCollection); err != nil {
+		t.Fatal(err)
+	}
+	refused := documentDBProject()
+	refused.ProjectID, refused.Namespace, refused.Status = "proj-nodecl001", "org-doc-proj-nodecl001", "ACTIVE"
+	plain := documentDBProject()
+	plain.ProjectID, plain.Namespace, plain.Status, plain.DocumentDB = "proj-plain0001", "org-doc-proj-plain0001", "ACTIVE", false
+	paused := documentDBProject()
+	paused.ProjectID, paused.Namespace, paused.Status = "proj-paused001", "org-doc-proj-paused001", "PAUSED"
+	for _, inst := range []*domain.DatabaseInstance{refused, plain, paused} {
+		if err := h.store.Create(inst); err != nil {
+			t.Fatal(err)
+		}
+	}
+	results, err := h.svc.BackfillDocumentEngineRecords(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	byProject := map[string]DocumentBackfillResult{}
+	for _, result := range results {
+		byProject[result.ProjectID] = result
+	}
+	if len(byProject) != 3 || byProject["proj-plain0001"].ProjectID != "" {
+		t.Fatalf("results = %+v", results)
+	}
+	if byProject[mongoProject].Outcome != DocumentRecordCreated {
+		t.Errorf("declared project: %+v", byProject[mongoProject])
+	}
+	if got := byProject["proj-nodecl001"]; got.Outcome != DocumentRecordRefused || !strings.Contains(got.Reason, ErrDocumentCollectionsMissing.Error()) {
+		t.Errorf("project with no collections: %+v", got)
+	}
+	if got := byProject["proj-paused001"]; got.Outcome != DocumentRecordSkipped {
+		t.Errorf("paused project: %+v", got)
+	}
+	for _, path := range []string{documentRecordVaultPath("proj-plain0001"), documentRecordVaultPath("proj-nodecl001"), documentRecordVaultPath("proj-paused001")} {
+		if _, has := h.vault.data[path]; has {
+			t.Errorf("a record was filed for %s", path)
+		}
+	}
+	if strings.Contains(fmt.Sprintf("%+v", results), h.record()["password"]) {
+		t.Error("a result carries the password")
+	}
+	again, err := h.svc.BackfillDocumentEngineRecords(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, result := range again {
+		if result.ProjectID == mongoProject && result.Outcome != DocumentRecordUnchanged {
+			t.Errorf("a re-run: %+v", result)
+		}
+	}
+}
+
+func (h *mongoUsersHarness) withEngine() *mongoUsersHarness {
+	h.svc.SetFeatures(features.NewStatic(features.DocumentDBEngine))
+	return h
+}
+
+func TestDeclaringCollectionsMakesTheRecordAtOnceWhileTheFeatureIsOn(t *testing.T) {
+	h := newMongoUsersHarness(t).withEngine()
+	if err := h.declare(ordersCollection); err != nil {
+		t.Fatal(err)
+	}
+	if !domain.DocumentRecordServable(h.record()) || h.record()["collections"] != ordersCollection {
+		t.Fatalf("record = %v", redactPassword(h.record()))
+	}
+}
+
+func TestDeclaringCollectionsStandsEvenWhenTheRecordCannotBeMadeYet(t *testing.T) {
+	h := newMongoUsersHarness(t).withEngine()
+	h.kube.NoClusterCA = true
+	if err := h.declare(ordersCollection); err != nil {
+		t.Fatalf("a declaration failed because the gateway is not ready: %v", err)
+	}
+	if got, _ := h.svc.DeclaredDocumentCollections(mongoProject); got != ordersCollection {
+		t.Error("the declaration was not kept")
+	}
+	if h.record() != nil {
+		t.Error("a record was made without a CA")
+	}
+}
+
+func TestDeclaringNoCollectionsMakesNoRecord(t *testing.T) {
+	h := newMongoUsersHarness(t).withEngine()
+	if err := h.declare(`[]`); err != nil {
+		t.Fatal(err)
+	}
+	if h.record() != nil || len(h.kube.ExecStdin) != 0 {
+		t.Error("an empty declaration made a login")
+	}
+}
+
+type documentRecordLeader struct {
+	leads bool
+	err   error
+}
+
+func (l documentRecordLeader) IsLeader(context.Context) (bool, error) { return l.leads, l.err }
+
+func TestTheRecordSyncRunsOnlyOnTheLeaderAndOnlyWithTheFeature(t *testing.T) {
+	cases := []struct {
+		name   string
+		leader documentRecordLeader
+		on     bool
+		want   bool
+	}{
+		{"leader, feature on", documentRecordLeader{leads: true}, true, true},
+		{"not the leader", documentRecordLeader{}, true, false},
+		{"leadership unknown", documentRecordLeader{err: errors.New("lock lost")}, true, false},
+		{"feature off", documentRecordLeader{leads: true}, false, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newMongoUsersHarness(t)
+			if err := h.declare(ordersCollection); err != nil {
+				t.Fatal(err)
+			}
+			if c.on {
+				h.withEngine()
+			}
+			h.svc.syncDocumentRecordsIfLeader(context.Background(), c.leader)
+			if made := h.record() != nil; made != c.want {
+				t.Errorf("record made = %v, want %v", made, c.want)
+			}
+		})
+	}
+}
+
+func TestTheRecordSyncReportsRefusalsOncePerProject(t *testing.T) {
+	h := newMongoUsersHarness(t).withEngine()
+	var logged []string
+	h.svc.syncLog = func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) }
+	for range 3 {
+		h.svc.syncDocumentRecordsIfLeader(context.Background(), documentRecordLeader{leads: true})
+	}
+	refusals := 0
+	for _, line := range logged {
+		if strings.Contains(line, mongoProject) && strings.Contains(line, "refused") {
+			refusals++
+		}
+	}
+	if refusals != 1 {
+		t.Errorf("%d refusal lines, want 1: %q", refusals, logged)
+	}
+}
+
+func TestTheRecordSyncStopsWithItsContext(t *testing.T) {
+	h := newMongoUsersHarness(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	stop := h.svc.StartDocumentRecordSync(ctx, documentRecordLeader{}, time.Millisecond)
+	cancel()
+	stop()
+}
+
+func TestASyncRefusesADatabaseNameTheEngineWouldRefuse(t *testing.T) {
+	for _, name := range []string{"bad name", "", "a.b", strings.Repeat("d", 64), "db;drop"} {
+		h := newMongoUsersHarness(t)
+		if err := h.declare(ordersCollection); err != nil {
+			t.Fatal(err)
+		}
+		inst, _ := h.store.FindByProjectID(mongoProject)
+		inst.DatabaseName = name
+		if err := h.store.Update(inst); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := h.sync(); !errors.Is(err, ErrDocumentDatabaseName) {
+			t.Errorf("%q: err = %v", name, err)
+		}
+		if len(h.kube.ExecStdin) != 0 || h.record() != nil {
+			t.Errorf("%q: a refused name changed something", name)
+		}
+	}
+}
+
+func TestASyncRefusesACAThatHoldsNoCertificate(t *testing.T) {
+	h := newMongoUsersHarness(t)
+	if err := h.declare(ordersCollection); err != nil {
+		t.Fatal(err)
+	}
+	h.kube.Secrets[mongoNamespace+"/"+mongoProject+"-postgres-ca"] = map[string][]byte{"ca.crt": []byte("not a certificate")}
+	if _, err := h.sync(); !errors.Is(err, ErrDocumentCAMissing) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(h.kube.ExecStdin) != 0 || h.record() != nil {
+		t.Error("a CA with no certificate changed something")
+	}
+}
+
+func TestASyncReplacesAnEngineLoginThatTheDatabaseNoLongerHas(t *testing.T) {
+	h := newMongoUsersHarness(t)
+	if err := h.declare(ordersCollection); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.sync(); err != nil {
+		t.Fatal(err)
+	}
+	before := len(h.kube.ExecStdin)
+	// A database restored in place from an older backup has no such login.
+	h.kube.ExecError[mongoPrimary] = errors.New("ERROR: " + notAMongoUserMessage)
+	_, err := h.sync()
+	if err == nil {
+		t.Fatal("the mock fails every statement, so the rebuild cannot finish")
+	}
+	rebuilt := h.kube.ExecStdin[before:]
+	if len(rebuilt) < 2 || !strings.Contains(rebuilt[len(rebuilt)-1], "CREATE ROLE") {
+		t.Errorf("no rebuild was tried: %d statements after the check", len(rebuilt))
+	}
+}
+
+func TestASyncNeverReplacesAWorkingLoginBecauseACheckFailed(t *testing.T) {
+	h := newMongoUsersHarness(t)
+	if err := h.declare(ordersCollection); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.sync(); err != nil {
+		t.Fatal(err)
+	}
+	password, before := h.record()["password"], len(h.kube.ExecStdin)
+	h.kube.ExecError[mongoPrimary] = errors.New("connection refused")
+	if _, err := h.sync(); err == nil {
+		t.Fatal("a failed check was reported as synced")
+	}
+	for _, statement := range h.kube.ExecStdin[before:] {
+		if strings.Contains(statement, "CREATE ROLE") || strings.Contains(statement, "DROP ROLE") {
+			t.Errorf("a failed check was followed by a change: %s", statement)
+		}
+	}
+	if h.record()["password"] != password {
+		t.Error("the password was replaced")
+	}
+}

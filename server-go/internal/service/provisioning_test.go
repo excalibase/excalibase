@@ -790,6 +790,8 @@ type fakeVault struct {
 	data    map[string]map[string]string
 	deletes []string
 	putErr  error
+	// failPath makes a Put to exactly this path fail.
+	failPath string
 }
 
 func newFakeVault() *fakeVault { return &fakeVault{data: map[string]map[string]string{}} }
@@ -803,6 +805,9 @@ func (f *fakeVault) Get(p string) (map[string]string, error) {
 func (f *fakeVault) Put(p string, d map[string]string) error {
 	if f.putErr != nil {
 		return f.putErr
+	}
+	if f.failPath != "" && p == f.failPath {
+		return errors.New("vault put failed")
 	}
 	f.data[p] = d
 	return nil
