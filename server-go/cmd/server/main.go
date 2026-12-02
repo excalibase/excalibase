@@ -140,6 +140,7 @@ Commands:
 }
 
 // checkBootConfig refuses to start on a configuration the server must not run with.
+// Add new config-only boot checks here, at the end, instead of growing runServer.
 func checkBootConfig(cfg config.AppConfig) {
 	if err := cfg.CheckStudioURL(); err != nil {
 		log.Fatal(err)
@@ -169,11 +170,8 @@ func checkBootConfig(cfg config.AppConfig) {
 	}
 }
 
-// runServer initialises all dependencies and starts the HTTP server.
-func runServer(cfg config.AppConfig) {
-	checkBootConfig(cfg)
-	sqlStore := buildPlatformStore(cfg)
-	defer sqlStore.Close()
+// checkBootState refuses to start when the flags or stored state disagree with each other.
+func checkBootState(cfg config.AppConfig, sqlStore storage.PlatformStore) {
 	if err := trustBackfillCheck(cfg, sqlStore); err != nil {
 		log.Fatal(err)
 	}
@@ -183,6 +181,24 @@ func runServer(cfg config.AppConfig) {
 	if err := measurementFlagsError(netMeterOn(cfg), behaviourReviewOn(cfg)); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// verifyHostingRuntime refuses to start when app hosting or custom domains cannot work.
+func verifyHostingRuntime(cfg config.AppConfig, k8sClient k8s.KubeClient) {
+	if err := verifyAppRuntime(context.Background(), cfg, k8sClient); err != nil {
+		log.Fatalf("app hosting: %v", err)
+	}
+	if err := verifyAppDomainIssuer(context.Background(), cfg, k8sClient); err != nil {
+		log.Fatalf("custom domains: %v", err)
+	}
+}
+
+// runServer initialises all dependencies and starts the HTTP server.
+func runServer(cfg config.AppConfig) {
+	checkBootConfig(cfg)
+	sqlStore := buildPlatformStore(cfg)
+	defer sqlStore.Close()
+	checkBootState(cfg, sqlStore)
 	wirePlanBudget(cfg, sqlStore)
 
 	// Use platform store as InstanceStore (same interface)
@@ -213,12 +229,7 @@ func runServer(cfg config.AppConfig) {
 	holdClientToBudget(k8sClient, storageBudget)
 	shareReplicaLocks(sqlStore, storageBudget)
 	startStorageMetrics(context.Background(), storageBudget)
-	if err := verifyAppRuntime(context.Background(), cfg, k8sClient); err != nil {
-		log.Fatalf("app hosting: %v", err)
-	}
-	if err := verifyAppDomainIssuer(context.Background(), cfg, k8sClient); err != nil {
-		log.Fatalf("custom domains: %v", err)
-	}
+	verifyHostingRuntime(cfg, k8sClient)
 	factory, dockerClientRef := buildProvisionerFactory(cfg, k8sClient, sqlStore)
 	singleHostApps, err := buildSingleHostAppRuntime(context.Background(), cfg, dockerClientRef, store)
 	if err != nil {
