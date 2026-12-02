@@ -194,17 +194,19 @@ jobs:
 
   migration-numbers:
     name: Migration numbers
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - name: Added migrations are numbered above main's highest
+      # Two PRs can each pass while the other is unmerged, so a push to main or a release
+      # branch re-checks the merged tree for a number used twice.
+      - name: Added migrations are numbered above main's highest, and no number is used twice
         run: |
           bash tests/migration-numbers-selftest.sh
-          BASE_REF=origin/${{ github.base_ref }} bash tests/migration-numbers-test.sh
+          BASE_REF=${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || 'HEAD' }} bash tests/migration-numbers-test.sh
       - name: Added migrations are backward compatible (expand/contract)
+        if: github.event_name == 'pull_request'
         run: |
           bash tests/migration-compat-selftest.sh
           BASE_REF=origin/${{ github.base_ref }} bash tests/migration-compat-test.sh
