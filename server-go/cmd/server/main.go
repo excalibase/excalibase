@@ -139,8 +139,8 @@ Commands:
 `
 }
 
-// runServer initialises all dependencies and starts the HTTP server.
-func runServer(cfg config.AppConfig) {
+// checkBootConfig refuses to start on a configuration the server must not run with.
+func checkBootConfig(cfg config.AppConfig) {
 	if err := cfg.CheckStudioURL(); err != nil {
 		log.Fatal(err)
 	}
@@ -167,6 +167,11 @@ func runServer(cfg config.AppConfig) {
 	if err := cfg.CheckDenoProvisioningURL(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// runServer initialises all dependencies and starts the HTTP server.
+func runServer(cfg config.AppConfig) {
+	checkBootConfig(cfg)
 	sqlStore := buildPlatformStore(cfg)
 	defer sqlStore.Close()
 	if err := trustBackfillCheck(cfg, sqlStore); err != nil {
