@@ -20,8 +20,9 @@ const (
 	// raises a platform alert and leaves the rest as review rows.
 	MaxCodeLoadStopsPerRun = 5
 	// stopFailedAuditEvery bounds the rows a stop that keeps failing writes, per app.
-	stopFailedAuditEvery = time.Hour
-	breakerMetric        = "codeLoadReconcileBreaker"
+	stopFailedAuditEvery  = time.Hour
+	breakerMetric         = "codeLoadReconcileBreaker"
+	codeLoadAlertSeverity = "CRITICAL"
 )
 
 // ErrCodeLoadBreakerTripped: a run found more apps than it may stop on its own.
@@ -138,7 +139,7 @@ func (r *CodeLoadReconciler) trackBreaker(tripped bool, flagged int) {
 	r.alerts.Track("", breakerMetric, tripped, func() domain.Alert {
 		return domain.Alert{
 			ID:       fmt.Sprintf("%s-%d", breakerMetric, r.now().UnixNano()),
-			Severity: "CRITICAL",
+			Severity: codeLoadAlertSeverity,
 			Message:  fmt.Sprintf("%d apps load code from outside their image. More than %d at once is held for a person: none were stopped. Review them in the behaviour review list.", flagged, MaxCodeLoadStopsPerRun),
 		}
 	})

@@ -16,14 +16,14 @@ var errNoCodeLoad = errors.New("the app does not load outside code")
 // CodeLoadVariables lists what loads outside code in the app as stored and in the
 // config of the deploy that last succeeded, which is what the pods actually run.
 func (s *AppDeployService) CodeLoadVariables(app *apphost.App) ([]string, error) {
-	found := abuse.CodeLoadVariablesOf(appSubject(app, app.Image, app.Env, "", "reconcile"))
+	found := abuse.CodeLoadVariablesOf(appSubject(app, app.Image, app.Env, "", reconcileSurface))
 	last, err := s.deploys.GetLastSucceeded(app.ProjectID, app.ID)
 	if err != nil {
 		return found, fmt.Errorf("look up the last deploy: %w", err)
 	}
 	if last != nil {
 		cfg := last.Config
-		found = append(found, abuse.CodeLoadVariablesOf(appSubjectWithCommand(app, cfg.Image, cfg.Env, cfg.Args, cfg.PreDeployCommand, "", "reconcile"))...)
+		found = append(found, abuse.CodeLoadVariablesOf(appSubjectWithCommand(app, cfg.Image, cfg.Env, cfg.Args, cfg.PreDeployCommand, "", reconcileSurface))...)
 	}
 	newest, err := s.newestDeployVariables(app)
 	return uniqueSorted(append(found, newest...)), err
@@ -40,7 +40,7 @@ func (s *AppDeployService) newestDeployVariables(app *apphost.App) ([]string, er
 		return nil, nil
 	}
 	cfg := latest.Config
-	return abuse.CodeLoadVariablesOf(appSubjectWithCommand(app, cfg.Image, cfg.Env, cfg.Args, cfg.PreDeployCommand, "", "reconcile")), nil
+	return abuse.CodeLoadVariablesOf(appSubjectWithCommand(app, cfg.Image, cfg.Env, cfg.Args, cfg.PreDeployCommand, "", reconcileSurface)), nil
 }
 
 func uniqueSorted(names []string) []string {
