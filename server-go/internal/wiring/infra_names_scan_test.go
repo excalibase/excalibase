@@ -56,30 +56,7 @@ var inlineNameBaseline = map[string]int{
 }
 
 func TestNoNewInlineNameBuilders(t *testing.T) {
-	root := filepath.Join("..", "..")
-	found := map[string]int{}
-	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(root, path)
-		rel = filepath.ToSlash(rel)
-		if info.IsDir() || !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
-			return nil
-		}
-		if _, ok := inlineNameAllowList[rel]; ok {
-			return nil
-		}
-		source, readErr := os.ReadFile(path)
-		if readErr != nil {
-			return readErr
-		}
-		found[rel] = countInlineBuilders(string(source))
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	found := scanInlineBuilders(t)
 	for rel, count := range found {
 		if count > inlineNameBaseline[rel] {
 			t.Errorf("%s builds %d infra names from the project id (baseline %d); use the stored name from domain.InfraNames", rel, count, inlineNameBaseline[rel])
@@ -90,6 +67,30 @@ func TestNoNewInlineNameBuilders(t *testing.T) {
 			t.Errorf("%s now builds %d (baseline %d): lower the baseline", rel, found[rel], allowed)
 		}
 	}
+}
+
+// scanInlineBuilders counts, per non-test source file, the lines that build a name from a project id.
+func scanInlineBuilders(t *testing.T) map[string]int {
+	t.Helper()
+	root := filepath.Join("..", "..")
+	found := map[string]int{}
+	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		if err != nil || info.IsDir() || !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") {
+			return err
+		}
+		if _, ok := inlineNameAllowList[rel]; ok {
+			return nil
+		}
+		source, readErr := os.ReadFile(path)
+		found[rel] = countInlineBuilders(string(source))
+		return readErr
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return found
 }
 
 func countInlineBuilders(source string) int {

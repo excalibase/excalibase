@@ -90,7 +90,7 @@ func (a *K8sBackupAdapter) completedBackupID(ctx context.Context, src *domain.Da
 	if err != nil {
 		return "", fmt.Errorf("%w: %s: %v", ErrRestoreBackupUnusable, name, err)
 	}
-	cluster, _, _ := unstructured.NestedString(obj.Object, "spec", "cluster", "name")
+	cluster := backupClusterName(obj)
 	phase, _, _ := unstructured.NestedString(obj.Object, "status", "phase")
 	barmanID, _, _ := unstructured.NestedString(obj.Object, "status", "backupId")
 	switch {

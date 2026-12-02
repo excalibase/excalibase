@@ -143,7 +143,7 @@ func (a *K8sBackupAdapter) BackupMajor(ctx context.Context, src *domain.Database
 	if err != nil {
 		return "", fmt.Errorf("%w: %s: %w", ErrRestoreBackupUnusable, name, err)
 	}
-	if cluster, _, _ := unstructured.NestedString(obj.Object, "spec", "cluster", "name"); cluster != src.Infra.PostgresCluster() {
+	if backupClusterName(obj) != src.Infra.PostgresCluster() {
 		return "", fmt.Errorf("%w: %s belongs to another cluster", ErrRestoreBackupUnusable, name)
 	}
 	if major, found, err := unstructured.NestedInt64(obj.Object, "status", "majorVersion"); found && err == nil && major > 0 {
@@ -253,7 +253,7 @@ func (a *K8sBackupAdapter) List(ctx context.Context, inst *domain.DatabaseInstan
 	cluster := inst.Infra.PostgresCluster()
 	refs := make([]BackupRef, 0, len(objects))
 	for _, obj := range objects {
-		if name, _, _ := unstructured.NestedString(obj.Object, "spec", "cluster", "name"); name == cluster {
+		if backupClusterName(obj) == cluster {
 			refs = append(refs, backupRefOf(inst.ProjectID, obj))
 		}
 	}
@@ -683,4 +683,10 @@ func (a *K8sBackupAdapter) backupStorage() (*domain.S3Credentials, bool) {
 		return nil, false
 	}
 	return a.storage.BackupStorage()
+}
+
+// backupClusterName is the cluster a CNPG Backup belongs to.
+func backupClusterName(backup *unstructured.Unstructured) string {
+	name, _, _ := unstructured.NestedString(backup.Object, "spec", "cluster", "name")
+	return name
 }
