@@ -31,8 +31,10 @@ type fakeTeardownStore struct {
 	sweepErr  error
 	// reusedAfter turns the container ACTIVE once FindProject has been called this many times.
 	reusedAfter int
-	finds       int
-	backups     []string
+	// failFindAfter makes FindProject fail once it has been called this many times.
+	failFindAfter int
+	finds         int
+	backups       []string
 }
 
 func (f *fakeTeardownStore) FindProject(_ context.Context, id string) (*domain.Project, error) {
@@ -40,6 +42,9 @@ func (f *fakeTeardownStore) FindProject(_ context.Context, id string) (*domain.P
 		return nil, storage.ErrContainerNotFound
 	}
 	f.finds++
+	if f.failFindAfter > 0 && f.finds > f.failFindAfter {
+		return nil, errors.New("lookup failed")
+	}
 	if f.reusedAfter > 0 && f.finds > f.reusedAfter {
 		reused := *f.container
 		reused.Status = domain.ProjectActive
@@ -272,5 +277,14 @@ func TestFinishTeardownSaysSoWhenTheContainerIsReusedBeforeTheSweep(t *testing.T
 	body := post(router, stuckPath, stuckReason).Body.String()
 	if !strings.Contains(body, `"status":"partial"`) || !strings.Contains(body, "reused") || !strings.Contains(body, `"containerRemoved":false`) {
 		t.Fatalf("body %s", body)
+	}
+}
+
+func TestFinishTeardownDoesNotClaimAReuseWhenTheLookupFails(t *testing.T) {
+	store := &fakeTeardownStore{container: markedContainer(), failFindAfter: 1}
+	router, _ := finishRig(store, &fakeRemover{})
+	body := post(router, stuckPath, stuckReason).Body.String()
+	if strings.Contains(body, "reused") || !strings.Contains(body, `"containerRemoved":false`) {
+		t.Fatalf("a failed lookup is not a reuse: %s", body)
 	}
 }

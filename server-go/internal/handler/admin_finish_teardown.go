@@ -179,7 +179,11 @@ func (h *AdminHandler) finishContainer(ctx context.Context, containerID string, 
 // before the sweep, so what is left is live and not stuck.
 func (h *AdminHandler) reused(ctx context.Context, containerID string) bool {
 	container, err := h.teardownStore.FindProject(ctx, containerID)
-	return err == nil && container.Status != domain.ProjectDeleted
+	if err != nil {
+		log.Printf("WARN: finish teardown of %s could not look the container up again: %v", containerID, err)
+		return false
+	}
+	return container.Status != domain.ProjectDeleted
 }
 
 // removeStuckServices removes the apps and sites one at a time and carries on past a failure. It
