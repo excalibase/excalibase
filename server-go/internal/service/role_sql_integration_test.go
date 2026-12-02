@@ -7,15 +7,14 @@ import (
 	"database/sql"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
-	"io"
 	"net/url"
 	"testing"
 
 	_ "github.com/lib/pq"
 	"github.com/testcontainers/testcontainers-go"
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
 	"github.com/testcontainers/testcontainers-go/modules/postgres"
 
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
@@ -81,26 +80,24 @@ func startRolePostgresImage(t *testing.T, image string) *rolePostgres {
 // Multiplexed drains output first: undrained, Exec can report exit 0 before dockerd has started psql.
 func (p *rolePostgres) psql(t *testing.T, sqlText string) {
 	t.Helper()
-	code, out, err := p.container.Exec(context.Background(),
-		[]string{"psql", "-U", "postgres", "-d", "app", "-c", sqlText}, tcexec.Multiplexed())
+	code, body, err := containerexec.Run(context.Background(), p.container,
+		[]string{"psql", "-U", "postgres", "-d", "app", "-c", sqlText})
 	if err != nil {
 		t.Fatalf("exec psql: %v", err)
 	}
 	if code != 0 {
-		body, _ := io.ReadAll(out)
 		t.Fatalf("psql exit %d: %s", code, body)
 	}
 }
 
 // psqlErr runs sqlText like psql, returning a failure instead of stopping the test.
 func (p *rolePostgres) psqlErr(sqlText string) error {
-	code, out, err := p.container.Exec(context.Background(),
-		[]string{"psql", "-U", "postgres", "-d", "app", "-v", "ON_ERROR_STOP=1", "-c", sqlText}, tcexec.Multiplexed())
+	code, body, err := containerexec.Run(context.Background(), p.container,
+		[]string{"psql", "-U", "postgres", "-d", "app", "-v", "ON_ERROR_STOP=1", "-c", sqlText})
 	if err != nil {
 		return err
 	}
 	if code != 0 {
-		body, _ := io.ReadAll(out)
 		return fmt.Errorf("psql exit %d: %s", code, body)
 	}
 	return nil
