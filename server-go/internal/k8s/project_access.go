@@ -201,11 +201,16 @@ func (c *Client) BackfillProjectAccess(ctx context.Context) (BackfillReport, err
 	return report, errors.Join(errs...)
 }
 
+// errListingProjectNamespaces is what every caller says when the namespace list fails.
+func errListingProjectNamespaces(err error) error {
+	return fmt.Errorf("list project namespaces: %w", err)
+}
+
 // listProjectNamespaces names the project namespaces that are not being deleted.
 func (c *Client) listProjectNamespaces(ctx context.Context) ([]string, error) {
 	namespaces, err := c.clientset.CoreV1().Namespaces().List(ctx, metav1.ListOptions{LabelSelector: projectNamespaceSelector})
 	if err != nil {
-		return nil, fmt.Errorf("list project namespaces: %w", err)
+		return nil, errListingProjectNamespaces(err)
 	}
 	var names []string
 	for _, ns := range namespaces.Items {

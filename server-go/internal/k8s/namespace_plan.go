@@ -16,9 +16,9 @@ var namespacePlans = map[string]bool{"free": true, "standard": true, "enterprise
 
 // ProjectNamespacePlans maps every project namespace to its plan label, empty when unset.
 func (c *Client) ProjectNamespacePlans(ctx context.Context) (map[string]string, error) {
-	list, err := c.clientset.CoreV1().Namespaces().List(ctx, metav1.ListOptions{LabelSelector: "excalibase.io/type=project"})
+	list, err := c.clientset.CoreV1().Namespaces().List(ctx, metav1.ListOptions{LabelSelector: projectNamespaceSelector})
 	if err != nil {
-		return nil, fmt.Errorf("list project namespaces: %w", err)
+		return nil, errListingProjectNamespaces(err)
 	}
 	plans := make(map[string]string, len(list.Items))
 	for _, ns := range list.Items {

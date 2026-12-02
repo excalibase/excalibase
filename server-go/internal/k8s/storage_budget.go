@@ -108,9 +108,9 @@ func (c *Client) StorageAllocated(ctx context.Context) (StorageAllocation, error
 	if err != nil {
 		return StorageAllocation{}, fmt.Errorf("list volume claims: %w", err)
 	}
-	projects, err := c.clientset.CoreV1().Namespaces().List(ctx, metav1.ListOptions{LabelSelector: "excalibase.io/type=project"})
+	projects, err := c.clientset.CoreV1().Namespaces().List(ctx, metav1.ListOptions{LabelSelector: projectNamespaceSelector})
 	if err != nil {
-		return StorageAllocation{}, fmt.Errorf("list project namespaces: %w", err)
+		return StorageAllocation{}, errListingProjectNamespaces(err)
 	}
 	isProject := map[string]bool{}
 	live := []string{}

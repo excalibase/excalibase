@@ -26,7 +26,9 @@ type blockingBinder struct {
 	// listRetried is whether the namespace list was asked for again, and listed what it answered.
 	listRetried bool
 	listed      []string
-	backfillErr error
+	// the backoffs the retries were given, to see that what still fails is reported.
+	listBackoff, retryBackoff k8s.Backoff
+	backfillErr               error
 }
 
 func newBlockingBinder() *blockingBinder {
@@ -35,13 +37,15 @@ func newBlockingBinder() *blockingBinder {
 
 func (b *blockingBinder) ArmProjectAccessGate() { b.armed = true }
 
-func (b *blockingBinder) RetryListProjectNamespaces(context.Context, k8s.Backoff) ([]string, error) {
+func (b *blockingBinder) RetryListProjectNamespaces(_ context.Context, backoff k8s.Backoff) ([]string, error) {
 	b.listRetried = true
+	b.listBackoff = backoff
 	return b.listed, nil
 }
 
-func (b *blockingBinder) RetryProjectAccess(_ context.Context, names []string, _ k8s.Backoff) []error {
+func (b *blockingBinder) RetryProjectAccess(_ context.Context, names []string, backoff k8s.Backoff) []error {
 	b.retried = names
+	b.retryBackoff = backoff
 	close(b.retryDone)
 	return nil
 }
@@ -176,6 +180,41 @@ func TestLogRetryRound_LogsTheFirstRoundAndEveryTenth(t *testing.T) {
 	for _, want := range []string{"org-a", "busy", "org-b", "forbidden"} {
 		if !strings.Contains(lines[0], want) {
 			t.Errorf("round 1 line %q does not name %q", lines[0], want)
+		}
+	}
+}
+
+// Each retry reports what still fails through the backoff it is given: without that a fault
+// that never clears retries in silence.
+func TestRetryProjectAccess_ReportsStillFailingNamespacesThroughTheBackoff(t *testing.T) {
+	binder := newBlockingBinder()
+	binder.report = k8s.BackfillReport{ListFailed: true}
+	binder.backfillErr = errors.New("list project namespaces: busy")
+	binder.listed = []string{"org-a"}
+	close(binder.release)
+	logged := make(chan string, 32)
+	startProjectAccessBackfill(binder, "excalibase-provisioning-project", func(format string, args ...any) { logged <- fmt.Sprintf(format, args...) })
+	select {
+	case <-binder.retryDone:
+	case <-time.After(time.Second):
+		t.Fatal("never retried")
+	}
+
+	for name, backoff := range map[string]k8s.Backoff{"the list retry": binder.listBackoff, "the bind retry": binder.retryBackoff} {
+		if backoff.OnRound == nil {
+			t.Fatalf("%s was given no way to report what still fails", name)
+		}
+	}
+	binder.retryBackoff.OnRound(1, map[string]error{"org-a": errors.New("forbidden")})
+	deadline := time.After(time.Second)
+	for {
+		select {
+		case line := <-logged:
+			if strings.Contains(line, "forbidden") {
+				return
+			}
+		case <-deadline:
+			t.Fatal("the round was not logged with its error")
 		}
 	}
 }
