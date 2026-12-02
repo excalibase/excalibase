@@ -1225,7 +1225,9 @@ jobs:
       # (Go) or score its files 0.0% (frontend, Deno). The scan still runs, but
       # the run says which coverage is missing so the numbers are not misread.
       - name: Check coverage files
-        run: scripts/check-coverage-files.sh "${{ needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true' }}"
+        run: |
+          scripts/check-coverage-files.test.sh
+          scripts/check-coverage-files.sh "${{ needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true' }}"
       # SonarSource/sonarqube-scan-action v6 wraps sonar-scanner-cli 8.x —
       # the same engine SonarCloud runs, so local/CI scans match cloud
       # results. Local validation: ./scripts/sonar-local.sh
