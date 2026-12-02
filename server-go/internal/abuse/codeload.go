@@ -26,13 +26,13 @@ func (e *CodeLoadRefusal) Unwrap() error { return ErrEnvLoadsCode }
 
 // writablePaths are where any process, or a download, can put a file.
 // The app's disk mount paths are added per app: a disk is as writable as /tmp.
-var writablePaths = []string{"/tmp", "/var/tmp", "/var/run", "/var/cache", "/dev/shm", "/proc"}
+var writablePaths = []string{"/tmp", "/var/tmp", "/var/run", "/var/cache", "/run", "/dev/shm", "/proc"}
 
 var schemePrefix = regexp.MustCompile(`^[a-z][a-z0-9+.-]*:`)
 
 // nodeCodeFlags are the Node.js options that load a module before the program runs. Node reads
 // "_" and "-" alike in a flag name and drops double quotes anywhere in NODE_OPTIONS.
-var nodeCodeFlags = map[string]bool{"--import": true, "--require": true, "-r": true, "--loader": true, "--experimental-loader": true, "--openssl-config": true, "--env-file": true}
+var nodeCodeFlags = map[string]bool{"--import": true, "--require": true, "-r": true, "--loader": true, "--experimental-loader": true, "--openssl-config": true, "--env-file": true, "--env-file-if-exists": true}
 
 // The variables the content rules read, by the kind of value they hold.
 var (
@@ -43,7 +43,10 @@ var (
 		"PYTHONSTARTUP": true, "LD_PRELOAD": true, "BASH_ENV": true, "LD_AUDIT": true, "LD_LIBRARY_PATH": true,
 		"PYTHONPATH": true, "PYTHONHOME": true, "NODE_PATH": true, "RUBYLIB": true, "PERL5LIB": true,
 		"DOTNET_STARTUP_HOOKS": true, "CORECLR_PROFILER_PATH": true, "OPENSSL_CONF": true, "GCONV_PATH": true, "PHP_INI_SCAN_DIR": true, "LOGGING_CONFIG": true,
+		"logging.config": true, "logging_config": true, "LOG4J_CONFIGURATION_FILE": true, "LOG4J2_CONFIGURATION_FILE": true,
 	}
+	// springVars name Spring Boot config locations; SPRING_APPLICATION_JSON can carry them inline.
+	springVars    = map[string]bool{"SPRING_CONFIG_LOCATION": true, "SPRING_CONFIG_IMPORT": true, "SPRING_CONFIG_ADDITIONAL_LOCATION": true, "SPRING_APPLICATION_JSON": true}
 	otherCodeVars = map[string]bool{"PERL5OPT": true, "RUBYOPT": true, "PYTHONWARNINGS": true}
 )
 
@@ -58,7 +61,15 @@ func writableSet(mounts []string) []string {
 	return set
 }
 
+// isDotRelative is a path spelled from the working directory: "." or "./x" ("../x" is refused as a path anyway).
+func isDotRelative(location string) bool {
+	return location == "." || strings.HasPrefix(location, "./")
+}
+
 func untrustedPath(location string, writable []string) bool {
+	if len(writable) > len(writablePaths) && isDotRelative(location) {
+		return true // with a disk, a path from the working directory may be a file on it
+	}
 	cleaned := path.Clean(location)
 	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
 		return true
@@ -109,6 +120,10 @@ func loadsCode(name, value string, writable []string) bool {
 		return strings.ContainsAny(value, ";|&\\") || optionsLoadCode(strings.Fields(dropQuotes(value)), false, true, writable)
 	case locationVars[name]:
 		return locationListLoadsCode(value, writable)
+	case name == "SPRING_APPLICATION_JSON":
+		return springJSONLoadsCode(value)
+	case springVars[name]:
+		return springLocationLoadsCode(value, writable)
 	case name == "PERL5OPT":
 		return perlOptionsLoadCode(value)
 	case name == "RUBYOPT":
@@ -178,10 +193,14 @@ func nodeFlagLoadsCode(tokens []string, at int, strict bool, writable []string) 
 
 func javaFlagLoadsCode(token string, writable []string) bool {
 	lower := strings.ToLower(token)
-	for _, flag := range []string{"-javaagent:", "-agentpath:", "-dlogging.config=", "-dlogback.configurationfile=", "-dlog4j.configurationfile=", "-dlog4j2.configurationfile=", "--logging.config="} {
-		if rest, found := strings.CutPrefix(lower, flag); found {
-			return untrustedLocation(rest, writable)
-		}
+	if loadsSpringLocation(lower, writable) {
+		return true
+	}
+	if rest, found := cutJavaPathFlag(lower); found && len(writable) > len(writablePaths) && !strings.HasPrefix(rest, "/") && !schemePrefix.MatchString(rest) {
+		return true // a relative agent or config path starts from the working directory, which may hold the disk
+	}
+	if rest, found := cutJavaPathFlag(lower); found {
+		return untrustedLocation(rest, writable)
 	}
 	for _, flag := range []string{"-agentlib:", "-xrunjdwp", "-xbootclasspath", "-xx:onerror", "-xx:onoutofmemoryerror", "-xx:vmoptionsfile", "-xx:flags="} {
 		if strings.HasPrefix(lower, flag) {
@@ -257,7 +276,7 @@ func codeLoadVariables(values map[string]string, writable []string) []string {
 }
 
 func isCodeLoadName(name string) bool {
-	return nodeOptionVars[name] || javaOptionVars[name] || locationVars[name] || otherCodeVars[name]
+	return nodeOptionVars[name] || javaOptionVars[name] || locationVars[name] || springVars[name] || otherCodeVars[name]
 }
 
 // OpaqueCodeVariables are the code-loading names among variables whose value
@@ -328,4 +347,50 @@ func isFlagValueToken(args []string, at int, wholeToken bool) bool {
 	}
 	previous := args[at-1]
 	return strings.HasPrefix(previous, "-") && !strings.Contains(previous, "=") && strings.HasPrefix(args[0], "-")
+}
+
+var springLocationFlags = []string{
+	"--spring.config.location=", "--spring.config.additional-location=", "--spring.config.import=",
+	"-dspring.config.location=", "-dspring.config.additional-location=", "-dspring.config.import=",
+}
+
+var javaPathFlags = []string{"-javaagent:", "-agentpath:", "-dlogging.config=", "-dlogback.configurationfile=", "-dlog4j.configurationfile=", "-dlog4j2.configurationfile=", "--logging.config="}
+
+func cutJavaPathFlag(lower string) (string, bool) {
+	for _, flag := range javaPathFlags {
+		if rest, found := strings.CutPrefix(lower, flag); found {
+			return rest, true
+		}
+	}
+	return "", false
+}
+
+func loadsSpringLocation(lower string, writable []string) bool {
+	for _, flag := range springLocationFlags {
+		if rest, found := strings.CutPrefix(lower, flag); found {
+			return springLocationLoadsCode(rest, writable)
+		}
+	}
+	return false
+}
+
+// springLocationLoadsCode reads a Spring config location list. classpath: is the image's;
+// file: and bare paths are read as paths; any other scheme is a remote source.
+func springLocationLoadsCode(value string, writable []string) bool {
+	for _, entry := range strings.FieldsFunc(strings.ToLower(value), func(r rune) bool { return r == ',' || r == ';' }) {
+		entry = strings.TrimPrefix(strings.TrimSpace(entry), "optional:")
+		if strings.HasPrefix(entry, "classpath:") {
+			continue
+		}
+		if untrustedLocation(entry, writable) {
+			return true
+		}
+	}
+	return false
+}
+
+// springJSONLoadsCode refuses inline Spring settings that name a config or logging location.
+func springJSONLoadsCode(value string) bool {
+	lower := strings.ToLower(value)
+	return strings.Contains(lower, "logging.config") || strings.Contains(lower, "spring.config") || strings.Contains(lower, "logging_config")
 }

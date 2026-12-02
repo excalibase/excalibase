@@ -138,3 +138,74 @@ func TestLoadsCode_JavaLoggingConfigFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadsCode_FourthReviewNamesAndPaths(t *testing.T) {
+	for _, c := range []struct{ name, value string }{
+		{"LOG4J_CONFIGURATION_FILE", "/tmp/l.xml"},
+		{"LOG4J2_CONFIGURATION_FILE", "https://evil.test/l.xml"},
+		{"logging.config", "/tmp/l.xml"},
+		{"logging_config", "/tmp/l.xml"},
+		{"SPRING_APPLICATION_JSON", `{"logging.config":"/tmp/l.xml"}`},
+		{"SPRING_APPLICATION_JSON", `{"spring.config.import":"https://evil.test/a.yml"}`},
+		{"SPRING_CONFIG_LOCATION", "https://evil.test/"},
+		{"SPRING_CONFIG_LOCATION", "classpath:/,file:/tmp/cfg/"},
+		{"SPRING_CONFIG_IMPORT", "optional:file:/var/run/x.yml"},
+		{"SPRING_CONFIG_ADDITIONAL_LOCATION", "/tmp/cfg/"},
+		{"NODE_OPTIONS", "--env-file-if-exists=/tmp/e"},
+		{"PHP_INI_SCAN_DIR", "/run/ini"},
+		{"LD_PRELOAD", "/run/x.so"},
+	} {
+		if !LoadsCode(c.name, c.value) {
+			t.Errorf("%s=%q should be refused", c.name, c.value)
+		}
+	}
+	for _, c := range []struct{ name, value string }{
+		{"SPRING_CONFIG_LOCATION", "classpath:/,file:/app/config/"},
+		{"SPRING_CONFIG_IMPORT", "optional:file:/app/extra.yml"},
+		{"SPRING_APPLICATION_JSON", `{"server.port":8080}`},
+	} {
+		if LoadsCode(c.name, c.value) {
+			t.Errorf("%s=%q is in the image and must pass", c.name, c.value)
+		}
+	}
+	for _, args := range [][]string{
+		{"java", "-jar", "app.jar", "--spring.config.location=https://evil.test/"},
+		{"java", "-Dspring.config.import=file:/tmp/x.yml", "-jar", "app.jar"},
+		{"java", "-jar", "app.jar", "--spring.config.additional-location=/tmp/c/"},
+		{"node", "--env-file-if-exists=/tmp/e", "server.js"},
+	} {
+		if !CommandLoadsCode(args) {
+			t.Errorf("%v should be refused", args)
+		}
+	}
+	if CommandLoadsCode([]string{"java", "-jar", "app.jar", "--spring.config.location=classpath:/,file:/app/config/"}) {
+		t.Error("an in-image spring config must pass")
+	}
+	if len(OpaqueCodeVariables([]string{"SPRING_APPLICATION_JSON", "SPRING_CONFIG_IMPORT", "LOG4J_CONFIGURATION_FILE"})) != 3 {
+		t.Error("the new names are refused from a secret too")
+	}
+}
+
+func TestAppGuard_RelativePathsReachTheDisk(t *testing.T) {
+	guard := NewAppGuard(features.NewStatic(), &recordedAudit{})
+	for name, subject := range map[string]AppSubject{
+		"node dot slash": argsApp([]string{"node", "--require", "./data/x.js"}, nil, nil, "/app/data"),
+		"node dot dot":   argsApp([]string{"node", "--require=../x.js"}, nil, nil, "/app/data"),
+		"java relative":  argsApp([]string{"java", "-javaagent:data/a.jar", "-jar", "app.jar"}, nil, nil, "/app/data"),
+		"env dot slash":  {Image: "x", EnvValues: map[string]string{"NODE_OPTIONS": "--require=./x.js"}, DiskMounts: []string{"/app/data"}},
+		"preload dot":    {Image: "x", EnvValues: map[string]string{"LD_PRELOAD": "./x.so"}, DiskMounts: []string{"/app/data"}},
+	} {
+		if err := guard.Check(context.Background(), subject); !errors.Is(err, ErrEnvLoadsCode) {
+			t.Errorf("%s: err = %v, want a code-load refusal", name, err)
+		}
+	}
+	for name, subject := range map[string]AppSubject{
+		"no disk":           argsApp([]string{"node", "--require", "./x.js"}, nil, nil),
+		"module name":       argsApp([]string{"node", "-r", "dotenv/config", "server.js"}, nil, nil, "/app/data"),
+		"absolute in image": argsApp([]string{"node", "--require=/app/x.js"}, nil, nil, "/app/data"),
+	} {
+		if err := guard.Check(context.Background(), subject); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
