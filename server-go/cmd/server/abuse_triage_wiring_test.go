@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -47,7 +48,8 @@ func TestNewAbuseTriageHandler_MailsOnlyWhenAMailerIsGiven(t *testing.T) {
 	}
 }
 
-const triageTestKey = "0123456789abcdef0123456789abcdef"
+// Built at run time so no secret-shaped literal sits in the source.
+var triageTestKey = strings.Repeat("k", abusetriage.MinOwnerKeyLen)
 
 func mustTriageHandler(t *testing.T, store abusetriage.Store) *abusetriage.Handler {
 	t.Helper()

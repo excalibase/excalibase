@@ -1,6 +1,7 @@
 package abusetriage
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -75,10 +76,10 @@ func TestBuildContext_APublicDomainIsMatchedWithoutCaseOrTrailingNoise(t *testin
 	}
 }
 
-var testOwnerKey = []byte("0123456789abcdef0123456789abcdef")
+var testOwnerKey = bytes.Repeat([]byte("k"), MinOwnerKeyLen)
 
 func TestBuildContext_OwnerRefDependsOnTheServerKey(t *testing.T) {
-	otherKey := []byte("fedcba9876543210fedcba9876543210")
+	otherKey := bytes.Repeat([]byte("z"), MinOwnerKeyLen)
 	if BuildContext(sampleFacts(), contextNow, testOwnerKey).OwnerRef == BuildContext(sampleFacts(), contextNow, otherKey).OwnerRef {
 		t.Fatal("the same id must give a different reference under a different key")
 	}
