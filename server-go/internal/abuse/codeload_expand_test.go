@@ -337,6 +337,9 @@ func TestLoadsCode_FifthRoundLoggingListsAndBlankEntries(t *testing.T) {
 		{"JAVA_TOOL_OPTIONS", "-Dlog4j2.configurationFile=/app/log4j2.xml,/tmp/evil.xml"},
 		{"LD_LIBRARY_PATH", "/usr/lib: :/lib"},
 		{"LD_LIBRARY_PATH", "/usr/lib;\t;/lib"},
+		{"LD_LIBRARY_PATH", "/a:;/b"},
+		{"LD_LIBRARY_PATH", "/a;:/b"},
+		{"LD_LIBRARY_PATH", "   "},
 	} {
 		if !loadsCode(c.name, c.value, disk) {
 			t.Errorf("%s=%q should be refused", c.name, c.value)
@@ -348,7 +351,6 @@ func TestLoadsCode_FifthRoundLoggingListsAndBlankEntries(t *testing.T) {
 		{"LOG4J_CONFIGURATION_FILE", "/app/log4j2.xml,classpath:log4j2-extra.xml"},
 		{"LD_LIBRARY_PATH", "/usr/lib:/app/lib"},
 		{"LD_LIBRARY_PATH", ""},
-		{"LD_LIBRARY_PATH", "   "},
 	} {
 		if loadsCode(c.name, c.value, disk) {
 			t.Errorf("%s=%q must pass", c.name, c.value)
