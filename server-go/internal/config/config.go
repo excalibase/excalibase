@@ -261,6 +261,10 @@ type AppConfig struct {
 	// are the bounds the tenant cannot outlast.
 	ProjectDBStatementTimeout time.Duration
 	ProjectDBLockTimeout      time.Duration
+	// SQLLockTimeout and SQLLockRetries bound how long SQL run from Studio or
+	// MCP waits for a lock before it says the table is busy (EXC-934).
+	SQLLockTimeout time.Duration
+	SQLLockRetries int
 
 	// WALArchiveAlertAfter is how long a database's WAL archiving may fail
 	// before the platform raises an alert (EXC-784).
@@ -681,6 +685,8 @@ func load() AppConfig {
 		ProjectDBMaxPools:              envPositiveInt("EXCALIBASE_PROJECT_DB_MAX_POOLS", 64),
 		ProjectDBStatementTimeout:      envMillis("EXCALIBASE_PROJECT_DB_STATEMENT_TIMEOUT_MS", defaultProjectDBStatementTimeout),
 		ProjectDBLockTimeout:           envMillis("EXCALIBASE_PROJECT_DB_LOCK_TIMEOUT_MS", defaultProjectDBLockTimeout),
+		SQLLockTimeout:                 envMillis("EXCALIBASE_SQL_LOCK_TIMEOUT_MS", defaultSQLLockTimeout),
+		SQLLockRetries:                 max(0, envInt("EXCALIBASE_SQL_LOCK_RETRIES", defaultSQLLockRetries)),
 		EmailProvider:                  strings.ToLower(strings.TrimSpace(os.Getenv("EMAIL_PROVIDER"))),
 		SESAccessKeyID:                 os.Getenv("SES_ACCESS_KEY_ID"),
 		SESSecretAccessKey:             os.Getenv("SES_SECRET_ACCESS_KEY"),
@@ -760,6 +766,8 @@ const (
 	defaultSchedulerProjectTimeout   = 30 * time.Second
 	defaultProjectDBStatementTimeout = 30 * time.Second
 	defaultProjectDBLockTimeout      = 5 * time.Second
+	defaultSQLLockTimeout            = 5 * time.Second
+	defaultSQLLockRetries            = 3
 	// Comfortably past the 40s invocation timeout, so a lease only expires
 	// on a replica that died or a runtime that never answered.
 	defaultSchedulerClaimLease = 5 * time.Minute

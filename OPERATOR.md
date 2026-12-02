@@ -887,6 +887,12 @@ off rather than stalling every other tenant's tasks. A claimed task that no
 replica finishes is taken back after `EXCALIBASE_SCHEDULER_CLAIM_LEASE_MS`
 (default 300000), spending one attempt so a poison task ends `failed`.
 
+SQL run from Studio's editor or MCP waits `EXCALIBASE_SQL_LOCK_TIMEOUT_MS` (default 5000) for a
+lock, is retried `EXCALIBASE_SQL_LOCK_RETRIES` times (default 3, 0 turns retries off) with a
+doubling backoff, then answers that the table is busy. SQL that sets `lock_timeout` (Postgres)
+or `lock_wait_timeout` (MySQL) itself keeps its own value and is not retried.
+See `docs/schema-changes-postgres.md` and `docs/schema-changes-mysql.md`.
+
 Taking a lease waits at most 2s for a pool connection. A burst of lifecycle
 calls therefore degrades into `409 project is busy` rather than parking every
 request on a drained pool.

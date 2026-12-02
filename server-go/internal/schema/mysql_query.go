@@ -82,14 +82,36 @@ func (m *MySQLCatalog) runScript(ctx context.Context, db *sql.DB, query string) 
 		return QueryResult{Error: mysqlMessage(err)}
 	}
 	defer m.release(ctx, db, conn, connectionID)
+	ownWait := setsOwnMySQLLockTimeout(query)
+	if !ownWait {
+		wait := fmt.Sprintf("SET SESSION lock_wait_timeout = %d", lockWaitSeconds(m.lockPolicy.Timeout))
+		if _, err := conn.ExecContext(ctx, wait); err != nil {
+			return QueryResult{Error: mysqlMessage(fmt.Errorf("set lock wait timeout: %w", err))}
+		}
+	}
+	// A script that fails part way keeps what ran, so only one statement,
+	// which a lock timeout leaves unapplied, is run again.
+	retry := !ownWait && len(mysqlStatements(query)) == 1
+	return m.lockPolicy.run(ctx, retry, MySQLSchemaChangeGuide, func() QueryResult {
+		return runMySQLScript(ctx, conn, query)
+	})
+}
+
+func runMySQLScript(ctx context.Context, conn *sql.Conn, query string) QueryResult {
 	if mysqlScriptReturnsRows(query) {
 		return readScript(ctx, conn, query)
 	}
 	affected, err := execScript(ctx, conn, query)
 	if err != nil {
-		return QueryResult{Error: mysqlMessage(err)}
+		return mysqlFailure(err)
 	}
 	return QueryResult{Command: "EXEC", AffectedRows: affected}
+}
+
+// mysqlFailure is a failed statement as the SQL editor shows it, marked when
+// a lock wait timeout caused it.
+func mysqlFailure(err error) QueryResult {
+	return QueryResult{Error: mysqlMessage(err), lockTimedOut: isMySQLLockTimeout(err)}
 }
 
 // ExecuteDDL runs a script for its effect.
@@ -199,7 +221,7 @@ func KillMySQLQuery(ctx context.Context, connector driver.Connector, threadID in
 func readScript(ctx context.Context, conn *sql.Conn, query string) QueryResult {
 	rows, err := conn.QueryContext(ctx, query)
 	if err != nil {
-		return QueryResult{Error: mysqlMessage(err)}
+		return mysqlFailure(err)
 	}
 	defer rows.Close()
 	last := QueryResult{Command: "EXEC"}

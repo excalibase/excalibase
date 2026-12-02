@@ -1,0 +1,151 @@
+package schema
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-sql-driver/mysql"
+	"github.com/lib/pq"
+)
+
+var postgresLockTimeout = &pq.Error{Code: "55P03", Message: "canceling statement due to lock timeout"}
+
+func TestIsPostgresLockTimeout(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"lock timeout", postgresLockTimeout, true},
+		{"wrapped", fmt.Errorf("commit: %w", postgresLockTimeout), true},
+		{"NOWAIT is the user's own choice", &pq.Error{Code: "55P03", Message: "could not obtain lock on row in relation \"t\""}, false},
+		{"another condition quoting the words", &pq.Error{Code: "40P01", Message: "deadlock detected after a lock timeout"}, false},
+		{"statement timeout", &pq.Error{Code: "57014", Message: "canceling statement due to statement timeout"}, false},
+		{"not postgres", errors.New("connection reset"), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := isPostgresLockTimeout(tc.err); got != tc.want {
+				t.Errorf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestIsMySQLLockTimeout(t *testing.T) {
+	if !isMySQLLockTimeout(fmt.Errorf("exec: %w", &mysql.MySQLError{Number: 1205})) {
+		t.Error("error 1205 is a lock wait timeout")
+	}
+	if isMySQLLockTimeout(&mysql.MySQLError{Number: 1062}) || isMySQLLockTimeout(errors.New("x")) {
+		t.Error("only 1205 is a lock wait timeout")
+	}
+}
+
+func TestSetsOwnLockTimeout(t *testing.T) {
+	cases := []struct {
+		query    string
+		postgres bool
+		mysql    bool
+	}{
+		{"ALTER TABLE t ADD COLUMN c int", false, false},
+		{"SET LOCAL lock_timeout = '10s'; ALTER TABLE t ADD c int", true, false},
+		{"set lock_timeout to 0", true, false},
+		{"SELECT set_config('lock_timeout', '1s', true)", true, false},
+		{"SHOW deadlock_timeout", false, false},
+		{"SET SESSION lock_wait_timeout = 60", false, true},
+		{"SET innodb_lock_wait_timeout = 60", false, true},
+	}
+	for _, tc := range cases {
+		if got := setsOwnPostgresLockTimeout(tc.query); got != tc.postgres {
+			t.Errorf("postgres %q: got %v, want %v", tc.query, got, tc.postgres)
+		}
+		if got := setsOwnMySQLLockTimeout(tc.query); got != tc.mysql {
+			t.Errorf("mysql %q: got %v, want %v", tc.query, got, tc.mysql)
+		}
+	}
+}
+
+func lockTimedOut() QueryResult { return QueryResult{Error: "waited", lockTimedOut: true} }
+
+func TestLockPolicyRetriesABoundedNumberOfTimes(t *testing.T) {
+	policy := LockPolicy{Timeout: 5 * time.Second, Retries: 3}
+	attempts := 0
+	result := policy.run(context.Background(), true, "guide", func() QueryResult {
+		attempts++
+		return lockTimedOut()
+	})
+	if attempts != 4 {
+		t.Errorf("attempts: got %d, want the first try and 3 retries", attempts)
+	}
+	for _, want := range []string{"busy", "lock timeout", "5s", "4"} {
+		if !strings.Contains(result.Error, want) {
+			t.Errorf("error %q does not say %q", result.Error, want)
+		}
+	}
+	if result.Guide != "guide" {
+		t.Errorf("guide: got %q", result.Guide)
+	}
+}
+
+func TestLockPolicyStopsOnceItSucceeds(t *testing.T) {
+	policy := LockPolicy{Timeout: time.Second, Retries: 3}
+	attempts := 0
+	result := policy.run(context.Background(), true, "guide", func() QueryResult {
+		attempts++
+		if attempts < 3 {
+			return lockTimedOut()
+		}
+		return QueryResult{Command: "EXEC"}
+	})
+	if attempts != 3 || result.Error != "" || result.Command != "EXEC" {
+		t.Errorf("attempts=%d result=%+v", attempts, result)
+	}
+}
+
+func TestLockPolicyLeavesOtherFailuresAlone(t *testing.T) {
+	attempts := 0
+	result := LockPolicy{Timeout: time.Second, Retries: 3}.run(context.Background(), true, "guide", func() QueryResult {
+		attempts++
+		return QueryResult{Error: `syntax error at or near "selec"`}
+	})
+	if attempts != 1 || result.Error != `syntax error at or near "selec"` || result.Guide != "" {
+		t.Errorf("attempts=%d result=%+v", attempts, result)
+	}
+}
+
+func TestLockPolicyDoesNotRetryWhatTheCallerMarksUnsafe(t *testing.T) {
+	attempts := 0
+	result := LockPolicy{Timeout: time.Second, Retries: 3}.run(context.Background(), false, "guide", func() QueryResult {
+		attempts++
+		return lockTimedOut()
+	})
+	if attempts != 1 {
+		t.Errorf("attempts: got %d, want 1", attempts)
+	}
+	if result.Error != "waited" || result.Guide != "guide" {
+		t.Errorf("the original message stays and the guide is offered: %+v", result)
+	}
+}
+
+func TestLockPolicyBacksOffBetweenRetriesAndStopsWhenCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	attempts := 0
+	policy := LockPolicy{Timeout: time.Second, Retries: 3, Backoff: time.Hour}
+	started := time.Now()
+	go func() { time.Sleep(50 * time.Millisecond); cancel() }()
+	policy.run(ctx, true, "guide", func() QueryResult { attempts++; return lockTimedOut() })
+	if attempts != 1 || time.Since(started) > 5*time.Second {
+		t.Errorf("attempts=%d after %s: a cancelled call must not wait out its backoff", attempts, time.Since(started))
+	}
+}
+
+func TestLockPolicyDefaults(t *testing.T) {
+	policy := DefaultLockPolicy()
+	if policy.Timeout != 5*time.Second || policy.Retries != 3 || policy.Backoff <= 0 {
+		t.Errorf("got %+v", policy)
+	}
+}

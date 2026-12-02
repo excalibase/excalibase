@@ -54,6 +54,8 @@ export interface QueryResult {
   truncated?: boolean;
   // What the engine does not undo or bound, said by the server (MySQL).
   notice?: string;
+  // A page that explains the failure; sent with a lock timeout.
+  guide?: string;
 }
 
 // Roles
