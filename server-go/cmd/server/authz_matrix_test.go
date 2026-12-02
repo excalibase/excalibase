@@ -433,6 +433,7 @@ var permissionRoutes = []permissionRoute{
 	{group: "admin attention suspensions", method: http.MethodGet, path: "/api/admin/attention/suspensions", unrestrictedOnly: true},
 	{group: "admin behaviour reviews", method: http.MethodGet, path: "/api/admin/behaviour/reviews", unrestrictedOnly: true},
 	{group: "admin behaviour dismiss", method: http.MethodPost, path: "/api/admin/behaviour/reviews/dismiss", unrestrictedOnly: true},
+	{group: "admin attention stuck containers", method: http.MethodGet, path: "/api/admin/attention/stuck-containers", unrestrictedOnly: true},
 	{group: "admin attention failed projects", method: http.MethodGet, path: "/api/admin/attention/failed-projects", unrestrictedOnly: true},
 	{group: "admin console suspend", method: http.MethodPost, path: "/api/admin/console/users/u-1/suspend", unrestrictedOnly: true},
 }
@@ -552,6 +553,9 @@ func (matrixAttention) ListSuspended(context.Context, adminconsole.AttentionQuer
 }
 func (matrixAttention) ListFailedProjects(context.Context, adminconsole.AttentionQuery) (adminconsole.CursorPage[adminconsole.ProjectBrief], error) {
 	return adminconsole.CursorPage[adminconsole.ProjectBrief]{Items: []adminconsole.ProjectBrief{}}, nil
+}
+func (matrixAttention) ListStuckContainers(context.Context, adminconsole.AttentionQuery) (adminconsole.CursorPage[adminconsole.StuckContainerBrief], error) {
+	return adminconsole.CursorPage[adminconsole.StuckContainerBrief]{Items: []adminconsole.StuckContainerBrief{}}, nil
 }
 
 // matrixReviews answers the behaviour review routes from nothing, like matrixConsole.
