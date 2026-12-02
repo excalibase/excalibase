@@ -64,8 +64,8 @@ func buildContainerProjects(sqlStore storage.PlatformStore, provSvc *service.Pro
 		return nil
 	}
 	limit := func(ctx context.Context, orgID string) (int, error) {
-		max, _, err := provSvc.OrgProjectLimit(ctx, orgID)
-		return max, err
+		limit, _, err := provSvc.OrgProjectLimit(ctx, orgID)
+		return limit, err
 	}
 	return handler.NewContainerProjectHandler(projects, sqlStore, limit)
 }

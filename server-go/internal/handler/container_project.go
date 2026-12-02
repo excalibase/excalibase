@@ -52,6 +52,7 @@ func NewContainerProjectHandler(projects storage.ProjectWriteStore, orgs Contain
 func (h *ContainerProjectHandler) SetOrgGuard(guard *orgguard.Guard) { h.guard = guard }
 
 const (
+	statusDeletedWord    = "deleted"
 	errContainerNotEmpty = "this project still holds services; delete them first"
 	errContainerFailed   = "the project request failed"
 )
@@ -164,7 +165,7 @@ func (h *ContainerProjectHandler) Delete(w http.ResponseWriter, r *http.Request)
 	case err != nil:
 		httpError(w, errContainerFailed, http.StatusInternalServerError)
 	default:
-		writeJSON(w, map[string]string{"status": "deleted"})
+		writeJSON(w, map[string]string{"status": statusDeletedWord})
 	}
 }
 
@@ -173,7 +174,7 @@ func (h *ContainerProjectHandler) Delete(w http.ResponseWriter, r *http.Request)
 // else is the same 404.
 func (h *ContainerProjectHandler) containerForCaller(w http.ResponseWriter, r *http.Request, minRole string) (*domain.Project, bool) {
 	user := auth.GetUser(r.Context())
-	id := chi.URLParam(r, "projectId")
+	id := chi.URLParam(r, snapshotProjectParam)
 	var container *domain.Project
 	var err error
 	if domain.IsContainerID(id) {
