@@ -66,10 +66,11 @@ func NewAdminBehaviourHandler(reviews BehaviourReviews, audit AuditLogger, muteD
 // Routes mounts under /api/admin/behaviour; the caller has authenticated the request.
 func (h *AdminBehaviourHandler) Routes(r chi.Router) {
 	r.Use(auth.RequirePermission(auth.PermManageOrgs))
-	// The list may also be read with a token that is not bound to a project, such as a read-only one for a
-	// triage agent (EXC-756); dismissing needs the signed-in session.
-	r.With(auth.RequireSessionOrUnboundCredential).Get("/reviews", h.List)
-	r.With(requireSession).Post("/reviews/{id}/dismiss", h.Dismiss)
+	// The list names owners by address, so reading it needs a signed-in session too, until a read-only
+	// capability exists for a triage reader (EXC-756).
+	r.Use(requireSession)
+	r.Get("/reviews", h.List)
+	r.Post("/reviews/{id}/dismiss", h.Dismiss)
 }
 
 type reviewView struct {

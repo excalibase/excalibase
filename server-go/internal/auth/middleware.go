@@ -256,20 +256,6 @@ func RequireUnrestrictedCredentialForWrites(next http.Handler) http.Handler {
 	})
 }
 
-// RequireSessionOrUnboundCredential lets a session through, and a PAT that is
-// bound to no project. It guards cross-tenant reads that a triage reader may
-// make with a read-only token; a project-bound token must never see every tenant.
-func RequireSessionOrUnboundCredential(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token := GetToken(r.Context())
-		if !IsSessionToken(token) && (token == nil || token.ProjectID != "") {
-			writeForbidden(w, "this route needs a Studio sign-in or a token that is not bound to one project")
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
 // RequireUnboundCredential refuses a project-bound PAT. It guards the routes
 // that make a new project: a credential narrowed to one project must not
 // create another, but an unbound token with write scope may (Studio mints

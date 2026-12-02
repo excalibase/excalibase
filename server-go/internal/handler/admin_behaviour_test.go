@@ -88,25 +88,26 @@ func TestAdminBehaviour_OnlyAPlatformAdminSessionGetsIn(t *testing.T) {
 	}
 }
 
-func TestAdminBehaviour_AReadOnlyTokenMayListButNeverDismiss(t *testing.T) {
+// The list names owners by address, so only a signed-in session reads it until a real read-only capability exists.
+func TestAdminBehaviour_NoTokenMayListOrDismiss(t *testing.T) {
 	reviews, audit := &fakeReviews{}, &fakeAudit{}
-	read := behaviourRouter(adminRole, auth.ScopeRead, reviews, audit)
-	if w := behaviourDo(read, http.MethodGet, reviewsPath, ""); w.Code != http.StatusOK {
-		t.Fatalf("read-only token list = %d", w.Code)
+	tokens := map[string]*domain.AccessToken{
+		"read only":   {Scopes: auth.ScopeRead},
+		"read, write": {Scopes: "read,write"},
+		"legacy":      {},
+		"bound":       {Scopes: auth.ScopeRead, ProjectID: "p1"},
 	}
-	if w := behaviourDo(read, http.MethodPost, reviewsPath+"/7/dismiss", `{"reason":"checked, fine"}`); w.Code != http.StatusForbidden {
-		t.Fatalf("read-only token dismiss = %d, want 403", w.Code)
+	for name, token := range tokens {
+		router := behaviourRouterFor(token, adminRole, reviews, audit)
+		if w := behaviourDo(router, http.MethodGet, reviewsPath, ""); w.Code != http.StatusForbidden {
+			t.Errorf("%s: list = %d, want 403", name, w.Code)
+		}
+		if w := behaviourDo(router, http.MethodPost, reviewsPath+"/7/dismiss", `{"reason":"checked, fine"}`); w.Code != http.StatusForbidden {
+			t.Errorf("%s: dismiss = %d, want 403", name, w.Code)
+		}
 	}
-	bound := behaviourRouterFor(&domain.AccessToken{Scopes: auth.ScopeRead, ProjectID: "p1"}, adminRole, reviews, audit)
-	if w := behaviourDo(bound, http.MethodGet, reviewsPath, ""); w.Code != http.StatusForbidden {
-		t.Fatalf("a token bound to one project must not read every tenant's reviews: %d", w.Code)
-	}
-	customer := behaviourRouter("user", auth.ScopeRead, reviews, audit)
-	if w := behaviourDo(customer, http.MethodGet, reviewsPath, ""); w.Code != http.StatusForbidden {
-		t.Fatalf("a customer's read token = %d, want 403", w.Code)
-	}
-	if len(reviews.dismissed) != 0 || len(audit.entries) != 0 {
-		t.Fatal("nothing was dismissed")
+	if len(reviews.dismissed) != 0 || len(audit.entries) != 0 || reviews.listed != "" {
+		t.Fatal("nothing was read or dismissed")
 	}
 }
 
