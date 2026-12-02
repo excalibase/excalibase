@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -205,6 +206,35 @@ func (r *Runtime) AppAvailableReplicas(ctx context.Context, namespace, name stri
 		}
 	}
 	return available, nil
+}
+
+// AppReadyReplicas counts the containers the edge routes to that are running: the copies traffic reaches now.
+// The route moves when a rollout is done, or earlier for a prepared switch, so this is the window a gap is measured in.
+func (r *Runtime) AppReadyReplicas(ctx context.Context, namespace, name string) (int32, error) {
+	project, err := r.opts.Projects.ProjectOf(namespace)
+	if err != nil {
+		return 0, err
+	}
+	records, err := r.projectRecords(project)
+	if err != nil {
+		return 0, err
+	}
+	list, err := r.listApps(ctx, labelProject, project, labelAppName, appObjectAppName(name))
+	if err != nil {
+		return 0, err
+	}
+	var ready int32
+	for _, record := range records {
+		if record.AppName != appObjectAppName(name) {
+			continue
+		}
+		for _, summary := range list {
+			if summary.State == container.StateRunning && slices.Contains(record.Serving, nameOf(summary)) {
+				ready++
+			}
+		}
+	}
+	return ready, nil
 }
 
 // PruneAppWorkload removes what the app still runs under any name but keepName.

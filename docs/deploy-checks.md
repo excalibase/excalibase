@@ -29,6 +29,10 @@ The three settings are frozen into each deploy, so redeploying an earlier deploy
 
 Putting the previous deploy back runs at the size the app has now (after a resize), within the plan's limit. It is a start like any other: if the organisation was suspended or the app was replaced meanwhile, nothing is started and the report says so.
 
+## The gap of an app with a disk
+
+A disk admits one writer, so the old copy stops before the new one starts. For an app with a disk that was serving, `spec.report.switch.gapMillis` is how long no copy was serving during the deploy (sampled every 200 ms from just before the apply, so a single host's stop of the old copy inside the apply is counted; it starts at the first sample that finds no copy ready, so an image pull while the old copy serves is not in it, and it is under-counted by at most one sample). "Ready" is when traffic can reach the app: a ready pod on Kubernetes, the container the edge routes to on a single host. MCP's deploy status shows it as `switch`. Studio shows it under the deploy. Apps without a disk, first deploys, deploys that failed or were rolled back, and deploys resumed after a platform restart have no switch report.
+
 ## Limits to know
 
 - The pre-deploy command is a short surge outside the plan budget, like the extra copy of a rolling update. It is bounded by its time limit and its pod size is the app's own.

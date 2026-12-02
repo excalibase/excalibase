@@ -104,7 +104,22 @@ func (s *AppDeployService) EnforceFreeLimits(ctx context.Context) {
 	}
 }
 
+// RuntimeLimiter brings the per-project function runtimes to their plan's limits (EXC-899).
+type RuntimeLimiter interface {
+	EnforceRuntimeLimits(ctx context.Context)
+}
+
+// SetRuntimeLimiter makes every limits pass also bring function runtimes to their plan's limits.
+func (s *AppDeployService) SetRuntimeLimiter(limiter RuntimeLimiter) { s.runtimeLimiter = limiter }
+
 func (s *AppDeployService) enforceFreeLimitsPass(ctx context.Context) {
+	s.enforceAppLimits(ctx)
+	if s.runtimeLimiter != nil && ctx.Err() == nil {
+		s.runtimeLimiter.EnforceRuntimeLimits(ctx)
+	}
+}
+
+func (s *AppDeployService) enforceAppLimits(ctx context.Context) {
 	instances, err := s.instances.FindAll()
 	if err != nil {
 		log.Printf("app plan limits: list projects: %v", err)
@@ -221,7 +236,11 @@ func (s *AppDeployService) applyFreeLimits(ctx context.Context, app *apphost.App
 	if !ok {
 		return false
 	}
-	target := served.Config.ToApp(app.ID, app.ProjectID, app.Name)
+	running, ok := s.liveDeploy(ctx, app, namespace, served)
+	if !ok {
+		return false
+	}
+	target := running.Config.ToApp(app.ID, app.ProjectID, app.Name)
 	target.Disk = app.Disk
 	route := s.routeOptions(ctx, app.ProjectID)
 	limits := s.limits.ForProject(ctx, app.ProjectID)
@@ -235,4 +254,24 @@ func (s *AppDeployService) applyFreeLimits(ctx context.Context, app *apphost.App
 		}
 	}
 	return true
+}
+
+// liveDeploy is the deploy whose workload runs, so the route is rebuilt from what is deployed. A deploy
+// that failed after its rollback was refused keeps serving its own copies, which the last succeeded deploy
+// no longer describes. A live deploy that cannot be read or found is left for the next pass.
+func (s *AppDeployService) liveDeploy(ctx context.Context, app *apphost.App, namespace string, served *apphost.Deploy) (*apphost.Deploy, bool) {
+	id, err := s.runtime.LiveAppDeploy(ctx, namespace, app)
+	if err != nil {
+		log.Printf("app plan limits: %s/%s: read the live deploy: %v", app.ProjectID, app.ID, err)
+		return nil, false
+	}
+	if id == "" || id == served.ID {
+		return served, true
+	}
+	live, err := s.deploys.Get(app.ProjectID, app.ID, id)
+	if err != nil || live == nil {
+		log.Printf("app plan limits: %s/%s: the live deploy %s is not on record", app.ProjectID, app.ID, id)
+		return nil, false
+	}
+	return live, true
 }

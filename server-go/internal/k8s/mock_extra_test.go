@@ -5,6 +5,11 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/config"
+
+	appsv1 "k8s.io/api/apps/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 )
@@ -95,5 +100,46 @@ func TestMockClient_ErrorInjection(t *testing.T) {
 	m.CapacityError = errors.New("cap boom")
 	if _, err := m.GetClusterCapacity(ctx); err == nil {
 		t.Error("expected injected capacity error")
+	}
+}
+
+func TestTheMockCapsAFunctionRuntimeOnlyWhereOneExists(t *testing.T) {
+	m := NewMockClient()
+	ctx := context.Background()
+	if changed, _ := m.ApplyFunctionRuntimeCap(ctx, "ns", 5); changed {
+		t.Error("no runtime, nothing to cap")
+	}
+	m.DenoRuntimes["ns"] = true
+	m.DenoSpecs["ns"] = DenoRuntimeSpec{}
+	if changed, _ := m.ApplyFunctionRuntimeCap(ctx, "ns", 5); !changed || m.DenoSpecs["ns"].EgressBitsPerSecond != 5 {
+		t.Error("the cap must be set")
+	}
+	if changed, _ := m.ApplyFunctionRuntimeCap(ctx, "ns", 5); changed {
+		t.Error("the same cap is no change")
+	}
+}
+
+func TestTheMockReadsTheLiveDeployFromTheWorkloadOrFromWhatATestSets(t *testing.T) {
+	m := NewMockClient()
+	ctx := context.Background()
+	app := &apphost.App{Name: "shop"}
+	if id, _ := m.LiveAppDeploy(ctx, "ns", app); id != "" {
+		t.Errorf("no workload, no deploy: %q", id)
+	}
+	deployment := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: AppObjectName("shop"), Annotations: map[string]string{appDeployAnnotation: "dep-a"}}}
+	m.AppWorkloads["ns/"+AppObjectName("shop")] = &AppWorkload{Deployment: deployment}
+	if id, _ := m.LiveAppDeploy(ctx, "ns", app); id != "dep-a" {
+		t.Errorf("annotation: %q", id)
+	}
+	m.SetLiveDeploy("ns", "shop", "dep-b")
+	if id, _ := m.LiveAppDeploy(ctx, "ns", app); id != "dep-b" {
+		t.Errorf("set: %q", id)
+	}
+	if m.AppliedLimitsApp("ns", "shop") != nil {
+		t.Error("nothing applied yet")
+	}
+	_ = m.ApplyAppLimits(ctx, "ns", app, config.PlanLimits{}, AppRouteOptions{})
+	if m.AppliedLimitsApp("ns", "shop") != app {
+		t.Error("the app given must be the one kept")
 	}
 }

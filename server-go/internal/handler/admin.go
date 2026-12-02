@@ -520,6 +520,9 @@ func (h *AdminHandler) QueryLogs(w http.ResponseWriter, r *http.Request) {
 	io.Copy(w, resp.Body)
 }
 
+// notHubbleFlows keeps the attack view's flow lines (EXC-924) out of the log views.
+const notHubbleFlows = `job!="hubble-flows"`
+
 // buildLogQL maps the friendly params to a Loki selector. We always anchor
 // on namespace + app to avoid accidental cluster-wide scans, and keep the
 // regex filter optional. Returns error for unknown service names.
@@ -543,9 +546,9 @@ func buildLogQL(svc, projectID, search string) (string, error) {
 		if projectID == "" {
 			return "", fmt.Errorf("service=cnpg requires projectId")
 		}
-		selector = fmt.Sprintf(`{namespace=~".*-%s"} |~ "postgres"`, escapeLokiValue(projectID))
+		selector = fmt.Sprintf(`{namespace=~".*-%s",%s} |~ "postgres"`, escapeLokiValue(projectID), notHubbleFlows)
 	case "all":
-		selector = `{namespace=~"excalibase-platform|.*-proj-.*"}`
+		selector = `{namespace=~"excalibase-platform|.*-proj-.*",` + notHubbleFlows + `}`
 	default:
 		return "", fmt.Errorf("unknown service: %s (try auth|graphql|provisioning|watcher|deno|cnpg|all)", svc)
 	}

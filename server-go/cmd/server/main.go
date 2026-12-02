@@ -10,10 +10,12 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/adminaccess"
 	"github.com/excalibase/provisioning-poc/internal/storagebudget"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -24,6 +26,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/appregistry"
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/behaviour"
 	"github.com/excalibase/provisioning-poc/internal/bootstrap"
 	"github.com/excalibase/provisioning-poc/internal/clientaddr"
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -399,11 +402,12 @@ func runServer(cfg config.AppConfig) {
 	stopAppRollouts := startAppRolloutSweeper(cfg, sqlStore, deps.appDeploySvc)
 	defer stopAppRollouts()
 	wireEgressCap(cfg, sqlStore, deps.appDeploySvc, deps.emailSender)
-	defer startFreeLimitSweeper(cfg, sqlStore, deps.appDeploySvc)()
+	defer startFreeLimitSweeper(cfg, sqlStore, deps.appDeploySvc, deps.fnHandler)()
 	stopImageWatcher := startImageWatcher(cfg, deps.features, sqlStore, deps.appDeploySvc)
 	defer stopImageWatcher()
 	stopCrashGuard := startCrashGuard(cfg, sqlStore, store, k8sClient, deps)
 	defer stopCrashGuard()
+	defer startCodeLoadReconcile(cfg, sqlStore, deps)()
 	stopRegistrySweep := startRegistrySweeper(leaderLock(sqlStore, appRegistrySweepLockID), deps.appRegistry)
 	defer stopRegistrySweep()
 	stopCredentialRenewal := startBackupCredentialRenewer(cfg, sqlStore, store, k8sClient, provSvc, deps.alerts, deps.emailSender)
@@ -1183,6 +1187,8 @@ type handlerDeps struct {
 	adminConsoleHandler *handler.AdminConsoleHandler
 	// adminAnalyticsHandler is the read-only numbers behind the console's analytics tabs (EXC-898).
 	adminAnalyticsHandler *handler.AdminAnalyticsHandler
+	// adminNetworkHandler is the Network tab's attack view (EXC-924).
+	adminNetworkHandler *handler.AdminNetworkHandler
 	// adminAttentionHandler pages the lists of the console's needs-attention card (EXC-898).
 	adminAttentionHandler *handler.AdminAttentionHandler
 	// adminAudit serves the console's audit log and account page (EXC-856); nil leaves the routes unmounted.
@@ -1380,7 +1386,7 @@ func buildFunctionHandler(
 	fnHandler := handler.NewFunctionHandler(fnStore, fnSecrets, fnClient, store, sqlStore, cfg.PublicBaseURL)
 	fnHandler.SetOrgGuard(newOrgGuard(store, sqlStore))
 	fnHandler.SetContainerGate(newTrustGate(cfg, store, sqlStore))
-	wireFunctionFreeLimits(cfg, fnHandler)
+	wireFunctionFreeLimits(cfg, fnHandler, store, sqlStore, egressCapsOf(cfg, sqlStore))
 	if pg, ok := sqlStore.(*pgstore.Store); ok {
 		fnHandler.SetRuntimeBudget(pg)
 		recordFunctionRuntimes(cfg, pg, fnStore)
@@ -1813,7 +1819,13 @@ func newAppHandler(cfg config.AppConfig, store storage.InstanceStore, sqlStore s
 
 // newProxyGuard refuses proxy and VPN nodes on every app path and records each refusal (EXC-755).
 func newProxyGuard(cfg config.AppConfig, audit abuse.AuditWriter) *abuse.AppGuard {
-	return abuse.NewAppGuard(cfg.Features(), audit)
+	guard := abuse.NewAppGuard(cfg.Features(), audit)
+	if tables, ok := audit.(codeLoadTables); ok {
+		guard.WithCodeLoadSink(newCodeLoadReviews(tables, tables, behaviour.Rules{MuteDays: cfg.Behaviour.MuteDays, GrowthFactor: cfg.Behaviour.GrowthFactor}))
+	} else {
+		log.Printf("app guard: the platform store keeps no review tables; refused environments are audited but not reviewed")
+	}
+	return guard
 }
 
 // newSignupGuard refuses throwaway mail and floods of sign-ups from one network (EXC-755).
@@ -2106,6 +2118,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		adminConsoleHandler:   adminConsole,
 		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(pgstore.NewAdminConsole(sqlStore.DB()))),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(pgstore.NewAdminConsole(sqlStore.DB()), cfg.Features()),
+		adminNetworkHandler:   handler.NewAdminNetworkHandler(newAttackView(cfg, pgstore.NewAdminConsole(sqlStore.DB())), cfg.Features()),
 		adminAudit:            wireAdminAudit(sqlStore),
 		noticeHandler:         notices,
 		authHandler:           authHandler,
@@ -2677,6 +2690,7 @@ func mountOrgAndAdminRoutes(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 		// these routes must not answer anyone but a platform admin's session differently from a missing one.
 		mountAdminAudit(r, d)
 		r.Route("/analytics", func(r chi.Router) { d.adminAnalyticsHandler.Routes(r) })
+		r.Route("/network", func(r chi.Router) { d.adminNetworkHandler.Routes(r) })
 		r.Group(func(r chi.Router) {
 			r.Use(auth.RequireUnrestrictedCredentialForWrites)
 			r.Group(func(r chi.Router) { d.adminHandler.Routes(r) })
@@ -3419,6 +3433,8 @@ func buildK8sClient(cfg config.AppConfig) k8s.KubeClient {
 type projectAccessBackfiller interface {
 	ArmProjectAccessGate()
 	BackfillProjectAccess(ctx context.Context) (k8s.BackfillReport, error)
+	RetryListProjectNamespaces(ctx context.Context, backoff k8s.Backoff) ([]string, error)
+	RetryProjectAccess(ctx context.Context, namespaces []string, backoff k8s.Backoff) []error
 }
 
 // startProjectAccessBackfill binds provisioning in project namespaces that
@@ -3439,7 +3455,51 @@ func startProjectAccessBackfill(client projectAccessBackfiller, role string, log
 		if err != nil {
 			logf("WARN: project namespace access backfill: %v", err)
 		}
+		retryProjectAccess(client, report, logf)
 	}()
+}
+
+// retryProjectAccess keeps binding what the backfill could not, for as long as
+// the process runs: an unbound namespace makes the storage budget refuse every
+// reservation until it is bound. A boot whose list failed binds nothing, so the
+// list is retried first. A configuration error is not retried: waiting does not fix it.
+func retryProjectAccess(client projectAccessBackfiller, report k8s.BackfillReport, logf func(string, ...any)) {
+	backoff := k8s.DefaultRetryBackoff
+	backoff.OnRound = logRetryRound(logf)
+	namespaces := report.FailedNamespaces
+	if report.ListFailed {
+		logf("project namespace access: retrying the namespace list")
+		listed, err := client.RetryListProjectNamespaces(context.Background(), backoff)
+		if err != nil {
+			logf("WARN: project namespace access: the namespace list never worked: %v", err)
+			return
+		}
+		namespaces = listed
+	}
+	if len(namespaces) == 0 {
+		return
+	}
+	logf("project namespace access: retrying %d namespace(s) that could not be bound", len(namespaces))
+	remaining := client.RetryProjectAccess(context.Background(), namespaces, backoff)
+	logf("project namespace access: retry finished, %d namespace(s) still unbound: %v", len(remaining), remaining)
+}
+
+// retryLogEvery is how often a round that left namespaces unbound is logged after the first.
+const retryLogEvery = 10
+
+// logRetryRound logs what still fails on the first round and every retryLogEvery-th after it,
+// so a fault that never clears is visible without a line per round.
+func logRetryRound(logf func(string, ...any)) func(round int, failed map[string]error) {
+	return func(round int, failed map[string]error) {
+		if round%retryLogEvery != 1 {
+			return
+		}
+		var reasons []string
+		for _, name := range slices.Sorted(maps.Keys(failed)) {
+			reasons = append(reasons, fmt.Sprintf("%s: %v", name, failed[name]))
+		}
+		logf("WARN: project namespace access: round %d, %d namespace(s) still unbound: %s", round, len(failed), strings.Join(reasons, "; "))
+	}
 }
 
 // projectAccessBackfillBudget bounds the background binding of existing project namespaces.

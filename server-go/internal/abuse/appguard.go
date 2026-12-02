@@ -5,12 +5,26 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 )
+
+// AuditActionEnvCodeRefused is the audit action written when an environment that loads outside code is refused.
+const AuditActionEnvCodeRefused = "app.refused.env_code"
+
+// AuditActionEnvCodeStopped is written when a running app is stopped because its stored environment loads outside code.
+const AuditActionEnvCodeStopped = "app.stopped.env_code"
+
+// AuditActionEnvCodeStopFailed is written when stopping such an app failed; it is still running.
+const AuditActionEnvCodeStopFailed = "app.stop_failed.env_code"
+
+// AuditActionEnvCodeHeldBack is written when the circuit breaker left such an app running for a person to review.
+const AuditActionEnvCodeHeldBack = "app.held_back.env_code"
 
 // AuditActionProxyRefused is the audit action written when an app is refused as a proxy.
 const AuditActionProxyRefused = "app.refused.proxy"
@@ -37,9 +51,16 @@ type AuditWriter interface {
 // AppSubject is what is known of an app at the point it is created, changed or deployed.
 type AppSubject struct {
 	ProjectID, AppID, Name, Image string
-	// EnvNames are variable names only; values are never read.
+	// EnvNames are variable names; the proxy rules read names only.
 	EnvNames []string
-	Actor    string
+	// EnvValues are the literal values, read only to refuse environments that load code from outside the image.
+	// A secret or a reference has no value here. Values are never stored or logged.
+	EnvValues map[string]string
+	// Args and PreDeploy replace the image's command; they are read only for loader flags that point outside the image.
+	Args, PreDeploy []string
+	// OpaqueEnv are the variables whose value comes from a secret or a reference and cannot be read here.
+	OpaqueEnv []string
+	Actor     string
 	// Surface names where the request came in: create, update, secret, deploy or template.
 	Surface string
 }
@@ -48,6 +69,24 @@ type AppSubject struct {
 type AppGuard struct {
 	flags features.Flags
 	audit AuditWriter
+	sink  CodeLoadSink
+}
+
+// CodeLoadSighting is an environment that loads outside code, for a person to review.
+type CodeLoadSighting struct {
+	Subject   AppSubject
+	Variables []string
+}
+
+// CodeLoadSink is told of each refused environment; it must not block or fail the refusal.
+type CodeLoadSink interface {
+	CodeLoadSeen(ctx context.Context, sighting CodeLoadSighting)
+}
+
+// WithCodeLoadSink sets where a refused environment is reported for review.
+func (g *AppGuard) WithCodeLoadSink(sink CodeLoadSink) *AppGuard {
+	g.sink = sink
+	return g
 }
 
 // NewAppGuard: a nil audit still refuses, it only records nothing.
@@ -59,6 +98,10 @@ func NewAppGuard(flags features.Flags, audit AuditWriter) *AppGuard {
 func (g *AppGuard) Check(ctx context.Context, subject AppSubject) error {
 	if g == nil {
 		return nil
+	}
+	if variables := CodeLoadVariablesOf(subject); len(variables) > 0 {
+		g.recordCodeLoad(ctx, subject, variables)
+		return &CodeLoadRefusal{Variables: variables}
 	}
 	if BlockedRegistry(subject.Image) {
 		g.recordRegistry(ctx, subject)
@@ -103,4 +146,41 @@ func (g *AppGuard) recordRegistry(ctx context.Context, subject AppSubject) {
 	if err := g.audit.LogAudit(ctx, entry); err != nil {
 		log.Printf("ERROR: audit of a refused registry in project %s: %v", subject.ProjectID, err)
 	}
+}
+
+// recordCodeLoad audits the refusal by variable names, never values, and hands it to the review sink.
+func (g *AppGuard) recordCodeLoad(ctx context.Context, subject AppSubject, variables []string) {
+	if g.sink != nil {
+		g.sink.CodeLoadSeen(ctx, CodeLoadSighting{Subject: subject, Variables: variables})
+	}
+	if g.audit == nil {
+		return
+	}
+	now := time.Now().UTC()
+	details := fmt.Sprintf("surface=%s name=%q image=%q variables=%s", subject.Surface, subject.Name, subject.Image, strings.Join(variables, ","))
+	entry := &domain.AuditEntry{
+		UserID: subject.Actor, Action: AuditActionEnvCodeRefused, Resource: "app", ResourceID: subject.AppID,
+		ProjectID: subject.ProjectID, Details: details, Timestamp: &now,
+	}
+	if err := g.audit.LogAudit(ctx, entry); err != nil {
+		log.Printf("ERROR: audit of a refused environment in project %s: %v", subject.ProjectID, err)
+	}
+}
+
+// CodeLoadVariablesOf lists what in the subject loads code from outside the image: variable names, "args" or "preDeployCommand".
+func CodeLoadVariablesOf(subject AppSubject) []string {
+	found := CodeLoadVariables(subject.EnvValues)
+	if CommandLoadsCode(subject.Args) {
+		found = append(found, "args")
+	}
+	if CommandLoadsCode(subject.PreDeploy) {
+		found = append(found, "preDeployCommand")
+	}
+	for _, name := range OpaqueCodeVariables(subject.OpaqueEnv) {
+		if !slices.Contains(found, name) {
+			found = append(found, name)
+		}
+	}
+	sort.Strings(found)
+	return found
 }

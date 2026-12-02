@@ -104,3 +104,55 @@ func TestLokiReader_MalformedAnswerIsAnError(t *testing.T) {
 		server.Close()
 	}
 }
+
+func TestLokiReader_InstantVectorReadsLabelsAndValues(t *testing.T) {
+	var got url.Values
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.Query()
+		_, _ = w.Write([]byte(`{"data":{"resultType":"vector","result":[{"metric":{"namespace":"a-proj-1","src":"203.0.113.9"},"value":[1700000000,"42"]}]}}`))
+	}))
+	defer server.Close()
+	samples, err := NewLokiReader(server.URL, server.Client()).InstantVector(context.Background(), "sum(x)", 99)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(samples) != 1 || samples[0].Labels["src"] != "203.0.113.9" || samples[0].Value != 42 {
+		t.Errorf("samples %+v", samples)
+	}
+	if got.Get("query") != "sum(x)" || got.Get("time") != "99" {
+		t.Errorf("params %v", got)
+	}
+}
+
+func TestLokiReader_InstantVectorRefusesWhatIsNotAVector(t *testing.T) {
+	for name, body := range map[string]string{
+		"streams":   `{"data":{"resultType":"streams","result":[]}}`,
+		"bad value": `{"data":{"resultType":"vector","result":[{"metric":{},"value":[1,"nope"]}]}}`,
+		"no value":  `{"data":{"resultType":"vector","result":[{"metric":{},"value":[1]}]}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(body)) }))
+			defer server.Close()
+			if _, err := NewLokiReader(server.URL, server.Client()).InstantVector(context.Background(), "q", 1); err == nil {
+				t.Error("want an error")
+			}
+		})
+	}
+}
+
+func TestLokiReader_InstantVectorSurfacesLokiFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))
+	defer server.Close()
+	if _, err := NewLokiReader(server.URL, server.Client()).InstantVector(context.Background(), "q", 1); err == nil {
+		t.Error("want an error")
+	}
+}
+
+func TestDatabaseClusterNameMatchesTheLogSelectors(t *testing.T) {
+	if got := `{namespace="n",cnpg_io_cluster="` + DatabaseClusterName(false, "p1") + `"}`; got != postgresLogSelector("n", "p1") {
+		t.Errorf("postgres cluster %s does not match the log selector %s", got, postgresLogSelector("n", "p1"))
+	}
+	if got := `{namespace="n",app_kubernetes_io_instance="` + DatabaseClusterName(true, "p1") + `",container="mysqld"}`; got != mysqlLogSelector("n", "p1") {
+		t.Errorf("mysql cluster %s does not match the log selector %s", got, mysqlLogSelector("n", "p1"))
+	}
+}

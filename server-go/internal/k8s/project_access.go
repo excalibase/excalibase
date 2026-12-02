@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -158,11 +160,19 @@ func (c *Client) canManagePolicies(ctx context.Context, namespace string) (bool,
 // without crowding the API server.
 const backfillWorkers = 8
 
+// projectNamespaceSelector picks the namespaces that belong to projects.
+const projectNamespaceSelector = "excalibase.io/type=project"
+
 // BackfillReport is what a backfill did, for the boot log.
 type BackfillReport struct {
 	Bound    int
 	Failed   int
 	Duration time.Duration
+	// FailedNamespaces are the ones to retry.
+	FailedNamespaces []string
+	// ListFailed is set when the namespaces could not be listed at all, so none was tried:
+	// RetryListProjectNamespaces finds them again.
+	ListFailed bool
 }
 
 // BackfillProjectAccess binds provisioning in every project namespace that has
@@ -176,9 +186,31 @@ func (c *Client) BackfillProjectAccess(ctx context.Context) (BackfillReport, err
 	if err := c.projectAccess.validate(); err != nil {
 		return BackfillReport{}, err
 	}
-	namespaces, err := c.clientset.CoreV1().Namespaces().List(ctx, metav1.ListOptions{LabelSelector: "excalibase.io/type=project"})
+	names, err := c.listProjectNamespaces(ctx)
 	if err != nil {
-		return BackfillReport{}, fmt.Errorf("list project namespaces: %w", err)
+		return BackfillReport{ListFailed: true}, err
+	}
+	c.gate.expect(names)
+	failures := bindAll(ctx, names, c.backfillBinder().bindProjectAccess, c.gate)
+	report := BackfillReport{Bound: len(names) - len(failures), Failed: len(failures), Duration: time.Since(started)}
+	errs := make([]error, 0, len(failures))
+	for _, name := range slices.Sorted(maps.Keys(failures)) {
+		report.FailedNamespaces = append(report.FailedNamespaces, name)
+		errs = append(errs, failures[name])
+	}
+	return report, errors.Join(errs...)
+}
+
+// errListingProjectNamespaces is what every caller says when the namespace list fails.
+func errListingProjectNamespaces(err error) error {
+	return fmt.Errorf("list project namespaces: %w", err)
+}
+
+// listProjectNamespaces names the project namespaces that are not being deleted.
+func (c *Client) listProjectNamespaces(ctx context.Context) ([]string, error) {
+	namespaces, err := c.clientset.CoreV1().Namespaces().List(ctx, metav1.ListOptions{LabelSelector: projectNamespaceSelector})
+	if err != nil {
+		return nil, errListingProjectNamespaces(err)
 	}
 	var names []string
 	for _, ns := range namespaces.Items {
@@ -186,18 +218,15 @@ func (c *Client) BackfillProjectAccess(ctx context.Context) (BackfillReport, err
 			names = append(names, ns.Name)
 		}
 	}
-	c.gate.expect(names)
-	failures := bindAll(ctx, names, c.backfillBinder().bindProjectAccess, c.gate)
-	report := BackfillReport{Bound: len(names) - len(failures), Failed: len(failures), Duration: time.Since(started)}
-	return report, errors.Join(failures...)
+	return names, nil
 }
 
-// bindAll binds each namespace on a small worker pool and returns what failed.
-func bindAll(ctx context.Context, names []string, bind func(context.Context, string) error, gate *accessGate) []error {
+// bindAll binds each namespace on a small worker pool and returns why each failure failed.
+func bindAll(ctx context.Context, names []string, bind func(context.Context, string) error, gate *accessGate) map[string]error {
 	jobs := make(chan string)
 	var (
 		mu       sync.Mutex
-		failures []error
+		failures = map[string]error{}
 		wg       sync.WaitGroup
 	)
 	for range min(backfillWorkers, len(names)) {
@@ -207,7 +236,7 @@ func bindAll(ctx context.Context, names []string, bind func(context.Context, str
 				gate.release(name)
 				if err != nil {
 					mu.Lock()
-					failures = append(failures, err)
+					failures[name] = err
 					mu.Unlock()
 				}
 			}
@@ -235,4 +264,136 @@ func (c *Client) backfillBinder() *Client {
 	fast := *c
 	fast.clientset = c.backfillClientset
 	return &fast
+}
+
+// Backoff is the wait between rounds of retries: Initial, doubling up to Max.
+type Backoff struct {
+	Initial, Max time.Duration
+	// OnRound, when set, is told after each round that left namespaces unbound which ones
+	// and why, so a fault that never clears does not retry in silence. Rounds count from 1.
+	OnRound func(round int, failed map[string]error)
+}
+
+// nextWait doubles wait, up to ceiling.
+func nextWait(wait, ceiling time.Duration) time.Duration {
+	if doubled := wait * 2; doubled < ceiling {
+		return doubled
+	}
+	return ceiling
+}
+
+// RetryListProjectNamespaces lists the project namespaces, trying again with backoff
+// until the list works or ctx ends. It is what a boot whose list failed falls back on.
+func (c *Client) RetryListProjectNamespaces(ctx context.Context, backoff Backoff) ([]string, error) {
+	wait := backoff.Initial
+	for round := 1; ; round++ {
+		names, err := c.listProjectNamespaces(ctx)
+		if err == nil {
+			return names, nil
+		}
+		if backoff.OnRound != nil {
+			backoff.OnRound(round, map[string]error{"(namespace list)": err})
+		}
+		select {
+		case <-ctx.Done():
+			return nil, errors.Join(ctx.Err(), err)
+		case <-time.After(wait):
+		}
+		wait = nextWait(wait, backoff.Max)
+	}
+}
+
+// DefaultRetryBackoff is what the boot backfill's retries wait between rounds.
+var DefaultRetryBackoff = Backoff{Initial: 5 * time.Second, Max: 2 * time.Minute}
+
+// RetryProjectAccess keeps binding the namespaces the backfill could not, with
+// backoff. Until they are bound the storage budget cannot read them, and it
+// refuses every reservation, so waiting for the next restart is not an option.
+// A namespace that is gone or terminating is dropped, and so is one whose binding
+// is foreign, which no retry will fix. It returns the errors of what is still
+// unbound when it stops: the foreign bindings, or what the context cut short.
+func (c *Client) RetryProjectAccess(ctx context.Context, namespaces []string, backoff Backoff) []error {
+	binder := c.backfillBinder()
+	pending := slices.Clone(namespaces)
+	lastError := map[string]error{}
+	var abandoned []error
+	wait := backoff.Initial
+	for round := 1; len(pending) > 0; round++ {
+		var next []string
+		for _, name := range pending {
+			outcome, err := binder.retryOne(ctx, name)
+			switch outcome {
+			case retryAgain:
+				next = append(next, name)
+				lastError[name] = err
+			case retryAbandon:
+				abandoned = append(abandoned, err)
+			}
+		}
+		pending = next
+		if len(pending) == 0 {
+			break
+		}
+		if backoff.OnRound != nil {
+			backoff.OnRound(round, still(pending, lastError))
+		}
+		select {
+		case <-ctx.Done():
+			for _, name := range pending {
+				abandoned = append(abandoned, errors.Join(ctx.Err(), lastError[name]))
+			}
+			return abandoned
+		case <-time.After(wait):
+		}
+		wait = nextWait(wait, backoff.Max)
+	}
+	return abandoned
+}
+
+// stillBindable reads the namespace afresh: one that is gone, terminating or no longer a
+// project's is not bound, whatever the caller's list said.
+func (c *Client) stillBindable(ctx context.Context, name string) (bool, error) {
+	ns, err := c.clientset.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("get namespace %s: %w", name, err)
+	}
+	return ns.DeletionTimestamp == nil && ns.Labels["excalibase.io/type"] == "project", nil
+}
+
+// still is the last error of each namespace in pending.
+func still(pending []string, lastError map[string]error) map[string]error {
+	failed := make(map[string]error, len(pending))
+	for _, name := range pending {
+		failed[name] = lastError[name]
+	}
+	return failed
+}
+
+type retryOutcome int
+
+const (
+	retryDone retryOutcome = iota
+	retryAgain
+	retryAbandon
+)
+
+func (c *Client) retryOne(ctx context.Context, namespace string) (retryOutcome, error) {
+	bindable, err := c.stillBindable(ctx, namespace)
+	if err != nil {
+		return retryAgain, err
+	}
+	if !bindable {
+		return retryDone, nil
+	}
+	switch err := c.bindProjectAccess(ctx, namespace); {
+	case err == nil:
+		return retryDone, nil
+	case errors.Is(err, ErrForeignProjectBinding):
+		return retryAbandon, err
+	default:
+		return retryAgain, err
+	}
 }

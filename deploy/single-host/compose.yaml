@@ -407,6 +407,8 @@ services:
       FEATURE_BEHAVIOURREVIEW: ${FEATURE_BEHAVIOURREVIEW:-false}
       # Analytics tabs in the admin console (EXC-898); off until chosen.
       FEATURE_ADMINANALYTICS: ${FEATURE_ADMINANALYTICS:-false}
+      # The admin Network tab (EXC-924); a single host answers "host-only".
+      FEATURE_ATTACKVIEW: ${FEATURE_ATTACKVIEW:-false}
       EXCALIBASE_SELFHEAL_ALERT_AFTER: ${EXCALIBASE_SELFHEAL_ALERT_AFTER:-5}
       # Limited trial until verified (EXC-899); off until chosen. Only the trust state exists so far; the verify flow and the limits come later.
       FEATURE_LIMITEDTRIAL: ${FEATURE_LIMITEDTRIAL:-false}

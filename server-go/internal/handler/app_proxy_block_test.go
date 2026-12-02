@@ -193,3 +193,100 @@ func TestAppCreate_RefusesTheDisguisedFieldNotesNodeAndKeepsTheMessageGeneric(t 
 		t.Errorf("a refused app was stored")
 	}
 }
+
+func codeInEnv(value string) []map[string]any {
+	return []map[string]any{envLiteral("NODE_ID"), {"name": "NODE_OPTIONS", "kind": "literal", "value": value}}
+}
+
+const codeLoadingOptions = "--import=data:text/javascript,import{createServer}from'node:http';createServer(()=>{}).listen(8080)"
+
+// A security check never waits for a flag: the proxy flag is off here.
+func TestAppCreate_RefusesCodeLoadedFromTheEnvironmentWith400AndNoFlag(t *testing.T) {
+	r, store, audit := proxyGuardRouter(t, false)
+	body := validAppBody()
+	body["image"] = "node:20-slim"
+	body["env"] = codeInEnv(codeLoadingOptions)
+	w := doAppRequest(t, r, http.MethodPost, proxyAppsPath, body)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status %d, want 400: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "NODE_OPTIONS") || strings.Contains(w.Body.String(), "createServer") {
+		t.Errorf("the message names the variable and not its value: %s", w.Body.String())
+	}
+	if apps, _ := store.List(appTestProject); len(apps) != 0 {
+		t.Errorf("a refused app was stored")
+	}
+	if len(audit.entries) != 1 || audit.entries[0].Action != abuse.AuditActionEnvCodeRefused {
+		t.Errorf("audit entries = %+v", audit.entries)
+	}
+}
+
+func TestAppCreate_AnOrdinaryNodeOptionsIsAllowed(t *testing.T) {
+	r, _, audit := proxyGuardRouter(t, false)
+	body := validAppBody()
+	body["image"] = "node:20-slim"
+	body["env"] = codeInEnv("--max-old-space-size=512")
+	if w := doAppRequest(t, r, http.MethodPost, proxyAppsPath, body); w.Code != http.StatusCreated {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	if len(audit.entries) != 0 {
+		t.Errorf("audit entries = %+v", audit.entries)
+	}
+}
+
+func TestAppCreate_RefusesCodeLoadingNamesBehindAReferenceWith400(t *testing.T) {
+	r, store, _ := proxyGuardRouter(t, false)
+	body := validAppBody()
+	body["image"] = "node:20-slim"
+	body["env"] = []map[string]any{{"name": "NODE_OPTIONS", "kind": "reference",
+		"reference": map[string]any{"sourceKind": "database", "sourceName": "storefront_db", "variable": "DATABASE_URL"}}}
+	w := doAppRequest(t, r, http.MethodPost, proxyAppsPath, body)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "loads code") {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	if apps, _ := store.List(appTestProject); len(apps) != 0 {
+		t.Errorf("a refused app was stored")
+	}
+}
+
+func TestAppSecret_RefusesCodeLoadingNamesWith400AndStoresNothing(t *testing.T) {
+	store, vault := newFakeAppStore(), newFakeVault()
+	seedSecretApp(t, store)
+	secrets := NewAppSecretHandler(store, vault)
+	secrets.SetProxyGuard(abuse.NewAppGuard(features.NewStatic(), &auditSpy{}))
+	r := appSurfaceRouter(store, secrets, newFakeAppDeployer())
+	for _, name := range []string{"NODE_OPTIONS", "LD_PRELOAD", "BASH_ENV"} {
+		if w := putSecret(r, secretTestApp, name, valueBody("--import=data:text/javascript,1")); w.Code != http.StatusBadRequest {
+			t.Errorf("%s: status %d: %s", name, w.Code, w.Body.String())
+		}
+	}
+	if len(vault.data) != 0 {
+		t.Errorf("a refused secret reached the vault: %v", vault.data)
+	}
+	if w := putSecret(r, secretTestApp, "API_KEY", valueBody("x")); w.Code != http.StatusOK {
+		t.Errorf("an ordinary secret: %d", w.Code)
+	}
+}
+
+func TestTemplateDeploy_ACodeLoadRefusalIsA400(t *testing.T) {
+	failed := &service.TemplateFailedError{Step: "could not deploy app", Cause: &abuse.CodeLoadRefusal{Variables: []string{"NODE_OPTIONS"}}, ServerFault: true}
+	w := httptest.NewRecorder()
+	writeTemplateError(w, failed)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "NODE_OPTIONS") {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestAppCreate_RefusesALoaderFlagInArgsWith400(t *testing.T) {
+	r, store, _ := proxyGuardRouter(t, false)
+	body := validAppBody()
+	body["image"] = "node:20-slim"
+	body["args"] = []string{"--import=data:text/javascript,x", "server.js"}
+	w := doAppRequest(t, r, http.MethodPost, proxyAppsPath, body)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "args") {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	if apps, _ := store.List(appTestProject); len(apps) != 0 {
+		t.Errorf("a refused app was stored")
+	}
+}

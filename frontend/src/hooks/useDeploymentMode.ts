@@ -35,6 +35,8 @@ export type Feature =
   | 'onetimecredentials'
   // Analytics tabs in the admin console (EXC-898); staff only, off until turned on.
   | 'adminanalytics'
+  // The admin console's Network tab: who hit which database (EXC-924).
+  | 'attackview'
   // The credit ledger: the sign-up credit, the balance and the statement (EXC-866).
   | 'credits'
   // Unverified accounts cannot run containers until they verify with GitHub (EXC-899).

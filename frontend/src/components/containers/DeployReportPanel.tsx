@@ -31,6 +31,13 @@ function preDeployLine(run: PreDeployRun): string {
   }
 }
 
+const MIN_REPORTED_GAP_MILLIS = 100;
+
+function gapLine(gapMillis: number): string {
+  const seconds = (gapMillis / 1000).toFixed(1);
+  return `Your app's disk admits one writer, so the old copy stopped before the new one started: nothing was served for ${seconds} seconds.`;
+}
+
 function OutputBlock({ testId, title, text }: { readonly testId: string; readonly title: string; readonly text: string }) {
   return (
     <div className="space-y-1">
@@ -80,6 +87,11 @@ export function DeployReportPanel({ deploy }: { readonly deploy: Deploy }) {
         >
           {ROLLBACK_HEADLINE[rollback.outcome]}
           {rollback.detail && <span className="block text-xs text-text-tertiary">{rollback.detail}</span>}
+        </p>
+      )}
+      {report.switch && report.switch.gapMillis >= MIN_REPORTED_GAP_MILLIS && (
+        <p className="text-sm text-text-secondary" data-testid="switch-gap">
+          {gapLine(report.switch.gapMillis)}
         </p>
       )}
       {report.logTail && (

@@ -72,18 +72,28 @@ func (r *Resolver) ForTier(ctx context.Context, tier domain.TierType) config.Pla
 // ForProject reads the project's plan. When it cannot be read the answer is the
 // Free limits, never none.
 func (r *Resolver) ForProject(ctx context.Context, projectID string) config.PlanLimits {
+	limits, _ := r.ForProjectChecked(ctx, projectID)
+	return limits
+}
+
+// ForProjectChecked is ForProject and whether the answer can be trusted: false when the plan or the
+// monthly cap state could not be read, so a sweeper leaves a running workload alone instead of rolling it on a guess.
+func (r *Resolver) ForProjectChecked(ctx context.Context, projectID string) (config.PlanLimits, bool) {
 	if !r.enabled(ctx) {
-		return config.PlanLimits{}
+		return config.PlanLimits{}, true
 	}
 	if r.plans == nil {
-		return r.table.For("")
+		return r.table.For(""), true
 	}
 	tier, err := r.plans.ProjectPlanTier(ctx, projectID)
 	if err != nil {
-		tier = ""
+		return r.ForProjectTier(ctx, projectID, ""), false
 	}
-	return r.ForProjectTier(ctx, projectID, tier)
+	return r.ForProjectTierChecked(ctx, projectID, tier)
 }
+
+// Enabled says whether plan limits are on.
+func (r *Resolver) Enabled(ctx context.Context) bool { return r.enabled(ctx) }
 
 // ForProjectTier is the limits of a project on a plan the caller already read: the plan's, and, once the
 // project has passed its monthly egress allowance, no faster than the plan's throttle rate. A throttle

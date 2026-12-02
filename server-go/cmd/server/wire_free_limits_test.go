@@ -52,18 +52,29 @@ func TestASingleHostWithoutALimiterImageIsFlaggedWhenLimitsAreOn(t *testing.T) {
 
 func TestTheLimitSweeperStartsOnlyWithTheFlagOn(t *testing.T) {
 	// Off, or without the service, nothing starts and the stop is safe to call.
-	startFreeLimitSweeper(config.AppConfig{AppTmpPercent: 25, AppHostingEnabled: true}, nil, nil)()
+	startFreeLimitSweeper(config.AppConfig{AppTmpPercent: 25, AppHostingEnabled: true}, nil, nil, nil)()
 	apps := &service.AppDeployService{}
-	startFreeLimitSweeper(config.AppConfig{AppTmpPercent: 25, AppHostingEnabled: true}, nil, apps)()
+	startFreeLimitSweeper(config.AppConfig{AppTmpPercent: 25, AppHostingEnabled: true}, nil, apps, nil)()
 }
 
 func TestTheLimitSweeperRunsWithTheFlagOnAndStopsOnRequest(t *testing.T) {
 	cfg := config.AppConfig{AppTmpPercent: 25, AppHostingEnabled: true, DarkFeatures: []features.Feature{features.FreeLimits}}
-	stop := startFreeLimitSweeper(cfg, nil, service.NewAppDeployService(nil, nil, nil, nil, nil, k8s.AppRenderOptions{}))
+	stop := startFreeLimitSweeper(cfg, nil, service.NewAppDeployService(nil, nil, nil, nil, nil, k8s.AppRenderOptions{}), nil)
 	stop()
 }
 
 func TestAppsAreWiredToTheirPlansLimits(t *testing.T) {
 	apps := service.NewAppDeployService(nil, nil, nil, nil, nil, k8s.AppRenderOptions{})
 	wireAppFreeLimits(config.AppConfig{AppTmpPercent: 25}, apps, nil, nil, nil)
+}
+
+func TestASingleHostSaysItsSharedFunctionRuntimeCannotBeCapped(t *testing.T) {
+	warnIfLimitsCannotBeEnforced(config.AppConfig{ProvisionerMode: "docker"})
+	if !metrics.FreeLimitsUnenforced(reasonSharedFunctionRuntime) {
+		t.Error("a single host must report that function traffic is not capped per project")
+	}
+	warnIfLimitsCannotBeEnforced(config.AppConfig{ProvisionerMode: "k8s"})
+	if metrics.FreeLimitsUnenforced(reasonSharedFunctionRuntime) {
+		t.Error("a cluster caps each project's runtime, so nothing to report")
+	}
 }

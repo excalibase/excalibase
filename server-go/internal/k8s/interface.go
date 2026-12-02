@@ -88,6 +88,9 @@ type KubeClient interface {
 	// The runtime is reachable at http://deno-runtime.{namespace}.svc.cluster.local:8000
 	// once DenoRuntimeRollout reports it ready.
 	EnsureDenoRuntime(ctx context.Context, namespace string, spec DenoRuntimeSpec) error
+	// ApplyFunctionRuntimeCap sets, or with 0 clears, a live runtime's egress cap in place and says whether it
+	// changed; a project with no runtime is left alone (EXC-899).
+	ApplyFunctionRuntimeCap(ctx context.Context, namespace string, bitsPerSecond int64) (bool, error)
 	// DenoRuntimeRollout reports whether that runtime has finished rolling
 	// out its current spec: a changed allowlist replaces the pod (EXC-569).
 	DenoRuntimeRollout(ctx context.Context, namespace string) (DenoRolloutState, error)
@@ -133,6 +136,8 @@ type KubeClient interface {
 	ApplyAppWorkload(ctx context.Context, namespace string, workload *AppWorkload) error
 	WaitForAppRollout(ctx context.Context, namespace, name, deployID string, timeout time.Duration) error
 	AppAvailableReplicas(ctx context.Context, namespace, name string) (int32, error)
+	// AppReadyReplicas counts the copies traffic can reach now, without the settling time AppAvailableReplicas waits out.
+	AppReadyReplicas(ctx context.Context, namespace, name string) (int32, error)
 	// RunPreDeploy runs the deploy's pre-deploy command to its end or to timeout, in a one-off container.
 	RunPreDeploy(ctx context.Context, namespace string, workload *AppWorkload, timeout time.Duration) (PreDeployResult, error)
 	// DeployLogTail is the end of the log of the copies a deploy started.
@@ -177,6 +182,9 @@ type KubeClient interface {
 	RuntimeClassPlacement(ctx context.Context, name string) (RuntimePlacement, error)
 	AppliedLimits(ctx context.Context, namespace string, app *apphost.App) (config.PlanLimits, bool, error)
 	ApplyAppLimits(ctx context.Context, namespace string, app *apphost.App, limits config.PlanLimits, opts AppRouteOptions) error
+	// LiveAppDeploy is the id of the deploy whose workload the app runs now; "" when none is recorded, which
+	// is an app made before deploys were recorded on its workload.
+	LiveAppDeploy(ctx context.Context, namespace string, app *apphost.App) (string, error)
 	PausedAppReplicas(ctx context.Context, namespace, appID, appName string) (int, error)
 	PausedAppImages(ctx context.Context, namespace, appID, appName string) ([]string, error)
 	SyncAppDomains(ctx context.Context, namespace string, app *apphost.App, hosts []string, opts AppDomainOptions) error

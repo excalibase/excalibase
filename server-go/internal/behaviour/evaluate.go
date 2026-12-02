@@ -13,6 +13,9 @@ const (
 	SignalRelayDay        = "relay_symmetry_day"
 	SignalVolumeDaily     = "volume_daily"
 	SignalVolume30d       = "volume_30d"
+	// SignalCodeInEnv is raised when a deploy is refused because an environment variable loads code from
+	// outside the image (EXC-844). Its evidence is the number of such variables.
+	SignalCodeInEnv = "code_in_env"
 	// SignalMonthlyEgressCap is raised when a project passes its plan's monthly egress allowance (EXC-844).
 	SignalMonthlyEgressCap = "monthly_egress_cap"
 )
@@ -48,7 +51,7 @@ var evidenceKeys = map[string]bool{
 	"percentOfReference": true, "referenceBps": true, "ratio": true, "txBytes": true, "rxBytes": true,
 	"percentOfPeriodReference": true, "periodHours": true, "apps": true,
 	"windowHours": true, "activeHours": true, "floorBps": true,
-	"capBytes": true, "percentOfCap": true, "throttleBps": true,
+	"matches": true, "capBytes": true, "percentOfCap": true, "throttleBps": true,
 }
 
 func evidenceKeysAllowed(evidence map[string]float64) bool {
