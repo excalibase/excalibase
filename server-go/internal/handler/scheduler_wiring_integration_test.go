@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -39,7 +40,7 @@ const (
 // excalibase_app, excalibase_scheduler and auth_admin logins.
 func startProjectPG(t *testing.T) (*sql.DB, map[string]map[string]string) {
 	t.Helper()
-	return startProjectPGImage(t, "postgres:16-alpine")
+	return startProjectPGImage(t, testimages.Postgres16Alpine)
 }
 
 // startProjectPGImage is startProjectPG on the given Postgres image.

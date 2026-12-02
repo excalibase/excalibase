@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
 // EXC-761: a project registered before the role functions were closed to
@@ -48,8 +49,8 @@ func TestRoleFunctions_ReregistrationRevokesAnOlderProjectsAppGrants(t *testing.
 // login's memberships as they were made there, with SET. The reconcile's probe
 // finds them and the registration SQL, run again, takes SET away.
 func TestRuntimeLogin_ProbeFindsAMembershipThatCanSetRole(t *testing.T) {
-	t.Run("postgres:16", func(t *testing.T) {
-		c, runtimeSQL := runtimeProbeCase(t, "postgres:16")
+	t.Run("postgres 16", func(t *testing.T) {
+		c, runtimeSQL := runtimeProbeCase(t, testimages.Postgres16)
 		// A role the owner's customers gave it is not what the check is about.
 		mustExec(t, c.admin, `GRANT other_role TO excalibase_runtime WITH SET TRUE`)
 		expectProbe(t, c, false, "a customer role it can SET")
@@ -66,8 +67,8 @@ func TestRuntimeLogin_ProbeFindsAMembershipThatCanSetRole(t *testing.T) {
 		mustExec(t, c.admin, pgroles.RuntimeLockSQL())
 		expectProbe(t, c, false, "a locked login")
 	})
-	t.Run("postgres:15", func(t *testing.T) {
-		runtimeProbeCase(t, "postgres:15")
+	t.Run("postgres 15", func(t *testing.T) {
+		runtimeProbeCase(t, testimages.Postgres15)
 	})
 }
 

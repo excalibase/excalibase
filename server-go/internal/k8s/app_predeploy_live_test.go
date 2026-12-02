@@ -11,9 +11,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
-const livePreDeployImage = "nginxinc/nginx-unprivileged:1.27"
+const livePreDeployImage = testimages.NginxUnprivileged127
 
 func (g *gvisorCluster) renderLive(t *testing.T, namespace string, app *apphost.App, deployID string) *AppWorkload {
 	t.Helper()

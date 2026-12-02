@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
 // Run with: go test ./internal/k8s/ -tags=integration -run TestK3sAppDeploy -v -timeout 30m
@@ -32,7 +34,7 @@ func exerciseAppDeploy(t *testing.T, platform string) {
 // EXC-651: the kubelet's own probe events carry the answer; the deploy fails
 // with it once the window has passed, long before a 10-minute deadline.
 func checkRejectedHealthPathFailsFast(t *testing.T, g *gvisorCluster, namespace string) {
-	app := liveApp("wrongpath", "nginxinc/nginx-unprivileged:1.27", 8080)
+	app := liveApp("wrongpath", testimages.NginxUnprivileged127, 8080)
 	app.HealthCheckPath = "/nope"
 	start := time.Now()
 	err := g.deployApp(t, namespace, app, 10*time.Minute)
@@ -51,7 +53,7 @@ func checkRejectedHealthPathFailsFast(t *testing.T, g *gvisorCluster, namespace 
 }
 
 func checkGoodImageRollsOut(t *testing.T, g *gvisorCluster, namespace string) {
-	if err := g.deployApp(t, namespace, liveApp("good", "nginxinc/nginx-unprivileged:1.27", 8080), 3*time.Minute); err != nil {
+	if err := g.deployApp(t, namespace, liveApp("good", testimages.NginxUnprivileged127, 8080), 3*time.Minute); err != nil {
 		t.Fatalf("want success, got %v", err)
 	}
 }
@@ -70,7 +72,7 @@ func checkMissingImageFailsFast(t *testing.T, g *gvisorCluster, namespace string
 
 func checkCrashLoopTolerance(t *testing.T, g *gvisorCluster, namespace string) {
 	start := time.Now()
-	err := g.deployApp(t, namespace, liveApp("crashing", "busybox:1.36", 8080), 4*time.Minute)
+	err := g.deployApp(t, namespace, liveApp("crashing", testimages.Busybox136, 8080), 4*time.Minute)
 	t.Logf("crashing image after %s: %v", time.Since(start).Round(time.Second), err)
 	if !errors.Is(err, ErrAppRollout) || !strings.Contains(err.Error(), "CrashLoopBackOff") {
 		t.Fatalf("want a crash-loop failure, got %v", err)
@@ -86,7 +88,7 @@ func checkRecoveryAfterFailure(t *testing.T, g *gvisorCluster, namespace string)
 	if err := g.deployApp(t, namespace, liveApp("flaky", "docker.io/excalibase/does-not-exist:0", 8080), time.Minute); err == nil {
 		t.Fatal("setup: want the bad deploy to fail")
 	}
-	if err := g.deployApp(t, namespace, liveApp("flaky", "nginxinc/nginx-unprivileged:1.27", 8080), 3*time.Minute); err != nil {
+	if err := g.deployApp(t, namespace, liveApp("flaky", testimages.NginxUnprivileged127, 8080), 3*time.Minute); err != nil {
 		t.Fatalf("want the fixed deploy to succeed, got %v", err)
 	}
 }

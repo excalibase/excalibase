@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
 func createdApp(t *testing.T, projectID, appID string) (*apphost.PostgresAppStore, *apphost.App) {
@@ -180,7 +181,7 @@ func TestPGAppStore_LifecycleFailureIsRecordedAndKeptByEdits(t *testing.T) {
 	}
 
 	got.LifecycleFailure = nil
-	got.Image = "nginx:1.27"
+	got.Image = testimages.Nginx127
 	if err := s.Update(got, got.Version); err != nil {
 		t.Fatalf("update: %v", err)
 	}

@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/storage/postgres"
@@ -30,10 +31,10 @@ func New(t *testing.T) *postgres.Store {
 	ctx := context.Background()
 
 	containerPwd := testutil.FixturePassword("pg-container")
-	if err := imagepull.EnsureLocal(ctx, "postgres:16-alpine"); err != nil {
+	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		t.Fatal(err)
 	}
-	pgContainer, err := pgmod.Run(ctx, "postgres:16-alpine",
+	pgContainer, err := pgmod.Run(ctx, testimages.Postgres16Alpine,
 		pgmod.WithDatabase("platform_test"),
 		pgmod.WithUsername("platform"),
 		pgmod.WithPassword(containerPwd),

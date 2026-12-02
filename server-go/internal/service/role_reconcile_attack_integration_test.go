@@ -12,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -23,7 +24,7 @@ import (
 // taken back from excalibase_app before anything the owner can break.
 
 func TestRoleReconcileWithstandsTheOwner_Postgres15(t *testing.T) {
-	roleReconcileAttackSuite(t, func(t *testing.T) *rolePostgres { return startRolePostgresImage(t, "postgres:15-alpine") }, "15")
+	roleReconcileAttackSuite(t, func(t *testing.T) *rolePostgres { return startRolePostgresImage(t, testimages.Postgres15Alpine) }, "15")
 }
 
 func TestRoleReconcileWithstandsTheOwner_CNPGPostgres17(t *testing.T) {
@@ -205,7 +206,7 @@ func (p *rolePostgres) execOutput(ctx context.Context, cmd []string) (string, er
 // "admin", a dependent object in another schema, and a catalog row the second
 // script needs.
 func TestRoleReconcileTerminatesALockHolder_Postgres15(t *testing.T) {
-	lockHolderSuite(t, func(t *testing.T) *rolePostgres { return startRolePostgresImage(t, "postgres:15-alpine") }, 15)
+	lockHolderSuite(t, func(t *testing.T) *rolePostgres { return startRolePostgresImage(t, testimages.Postgres15Alpine) }, 15)
 }
 
 func TestRoleReconcileTerminatesALockHolder_CNPGPostgres17(t *testing.T) {

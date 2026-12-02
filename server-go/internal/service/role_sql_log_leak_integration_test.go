@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"io"
 	"strings"
 	"testing"
@@ -90,7 +91,7 @@ func recordingExecer(exec roleSQLExecer, argv *[]string) roleSQLExecer {
 }
 
 func logLeakImages(t *testing.T, run func(t *testing.T, start func(*testing.T) *rolePostgres)) {
-	for _, image := range []string{"postgres:14", "postgres:17", "postgres:18"} {
+	for _, image := range []string{testimages.Postgres14, testimages.Postgres17, testimages.Postgres18} {
 		t.Run(image, func(t *testing.T) {
 			run(t, func(t *testing.T) *rolePostgres { return startRolePostgresImage(t, image) })
 		})
@@ -295,7 +296,7 @@ func TestRotationLeavesNothingInALogThatRecordsEveryStatement(t *testing.T) {
 // a customer on the role being rotated can hold its row until that fires.
 // query_canceled is not among PL/pgSQL's OTHERS.
 func TestRotationTimingOutNamesNothing(t *testing.T) {
-	pg := startRolePostgresImage(t, "postgres:17")
+	pg := startRolePostgresImage(t, testimages.Postgres17)
 	pg.psql(t, "CREATE ROLE rotated LOGIN PASSWORD 'Held-Password-1'")
 	session := pg.connect(t, "rotated", "Held-Password-1")
 	tx, err := session.Begin()
@@ -320,7 +321,7 @@ func TestRotationTimingOutNamesNothing(t *testing.T) {
 // open to a dictionary. The functions run as the customer's session, which
 // cannot silence the log, so the handlers have to drop the context themselves.
 func TestCustomerRoleFunctionsTimingOutNameNothing(t *testing.T) {
-	pg := startRolePostgresImage(t, "postgres:17")
+	pg := startRolePostgresImage(t, testimages.Postgres17)
 	c := newPlatformSchemaCaseOn(t, pg)
 	c.register(t)
 	ctx := context.Background()
@@ -426,7 +427,7 @@ func blockedRoleScript(t *testing.T, major string) (*rolePostgres, *platformSche
 // The customer's backend is the deadlock victim, under the customer's settings,
 // and its DETAIL prints what the other process is running.
 func TestDeadlockVictimDoesNotLogTheRoleScript(t *testing.T) {
-	pg, c, tx, done := blockedRoleScript(t, "postgres:14")
+	pg, c, tx, done := blockedRoleScript(t, testimages.Postgres14)
 	waitForBlockedScript(t, c.admin)
 	time.Sleep(1300 * time.Millisecond) // past the script's own deadlock check
 	_, err := tx.Exec("GRANT CONNECT ON DATABASE app TO PUBLIC")
@@ -443,7 +444,7 @@ func TestDeadlockVictimDoesNotLogTheRoleScript(t *testing.T) {
 
 // A FATAL cannot be caught in PL/pgSQL, so the context reaches the client.
 func TestFatalDuringTheRoleScriptReturnsNoVerifier(t *testing.T) {
-	pg, c, _, done := blockedRoleScript(t, "postgres:14")
+	pg, c, _, done := blockedRoleScript(t, testimages.Postgres14)
 	pid := waitForBlockedScript(t, c.admin)
 	if _, err := c.admin.Exec("SELECT pg_terminate_backend($1)", pid); err != nil {
 		t.Fatal(err)
@@ -459,7 +460,7 @@ func TestFatalDuringTheRoleScriptReturnsNoVerifier(t *testing.T) {
 // stdin that stops short leaves psql at EOF inside a transaction: it rolls back
 // and exits 0, which must not read as success.
 func TestRoleScriptCutShortIsAFailure(t *testing.T) {
-	pg := startRolePostgresImage(t, "postgres:17")
+	pg := startRolePostgresImage(t, testimages.Postgres17)
 	cutShort := func(ctx context.Context, cmd []string, stdin string) (string, error) {
 		if stdin != "" {
 			stdin = stdin[:strings.Index(stdin, "CREATE ROLE cut_short;")+len("CREATE ROLE cut_short;")] + "\n"
@@ -474,7 +475,7 @@ func TestRoleScriptCutShortIsAFailure(t *testing.T) {
 // The engine stops reading stdin when psql exits, so a large script that fails
 // early must still report the SQL error rather than a broken pipe.
 func TestRealExecReportsTheSQLErrorOfALargeScript(t *testing.T) {
-	pg := startRolePostgresImage(t, "postgres:17")
+	pg := startRolePostgresImage(t, testimages.Postgres17)
 	padding := "-- " + strings.Repeat("x", 1000) + "\n"
 	for _, size := range []int{1 << 20, 8 << 20} {
 		_, err := pg.execer()(context.Background(), superuserPsqlCommand("app", 170000), "SELECT 1/0;\n"+strings.Repeat(padding, size/len(padding)))
@@ -487,7 +488,7 @@ func TestRealExecReportsTheSQLErrorOfALargeScript(t *testing.T) {
 // A verifier we compute has to open the door with whatever the password holds,
 // for a client that normalizes it as Postgres does (libpq).
 func TestPasswordsWithHostileBytesSignInThroughTheirVerifier(t *testing.T) {
-	pg := startRolePostgresImage(t, "postgres:17")
+	pg := startRolePostgresImage(t, testimages.Postgres17)
 	passwords := []string{"a$$; SELECT 1; --", `\'"`, "tab\tnewline\nend;", "pässwörd-ß", "ﬀ-composed-ℌ"}
 	for i, password := range passwords {
 		role := "hostile_" + string(rune('a'+i))

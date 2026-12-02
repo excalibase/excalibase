@@ -15,6 +15,7 @@ import (
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
 // EXC-675 on real Postgres: the reader reads every user table, now and
@@ -23,9 +24,9 @@ import (
 
 const readerPassword = "Reader-Password-1"
 
-func TestReaderRoleOnPostgres14(t *testing.T) { readerRoleSuite(t, "postgres:14-alpine") }
+func TestReaderRoleOnPostgres14(t *testing.T) { readerRoleSuite(t, testimages.Postgres14Alpine) }
 
-func TestReaderRoleOnPostgres17(t *testing.T) { readerRoleSuite(t, "postgres:17-alpine") }
+func TestReaderRoleOnPostgres17(t *testing.T) { readerRoleSuite(t, testimages.Postgres17Alpine) }
 
 type readerCase struct {
 	pg     *rolePostgres
@@ -263,7 +264,7 @@ func (c *readerCase) unfiledReaderIsLocked(t *testing.T) {
 // A session the role opened before the change ends; the caller's own and
 // other roles' sessions stay.
 func TestTerminateRoleSessionsEndsOnlyThatRole(t *testing.T) {
-	pg := startRolePostgresImage(t, "postgres:16-alpine")
+	pg := startRolePostgresImage(t, testimages.Postgres16Alpine)
 	pg.psql(t, "CREATE ROLE held LOGIN PASSWORD 'Held-1'; CREATE ROLE other LOGIN PASSWORD 'Other-1'")
 	held := heldConn(t, pg.connect(t, "held", "Held-1"))
 	other := heldConn(t, pg.connect(t, "other", "Other-1"))
@@ -282,7 +283,7 @@ func TestTerminateRoleSessionsEndsOnlyThatRole(t *testing.T) {
 // On a standby, the script waits until it has replayed past the change and
 // then ends the role's sessions there; a position it never reaches fails.
 func TestAwaitReplayThenTerminateOnAStandby(t *testing.T) {
-	pg := startRolePostgresImage(t, "postgres:16-alpine")
+	pg := startRolePostgresImage(t, testimages.Postgres16Alpine)
 	pg.psql(t, "CREATE ROLE held LOGIN PASSWORD 'Held-1'")
 	pg.startStandby(t)
 	pg.mustRun(t, []string{"sh", "-c", "nohup su-exec postgres psql -p 5433 -U held -d app -c 'SELECT pg_sleep(120)' >/dev/null 2>&1 &"}, "PGPASSWORD=Held-1")

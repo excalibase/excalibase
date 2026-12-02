@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"strings"
 	"sync"
 	"testing"
@@ -19,7 +20,7 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-const mysqlTestImage = "mysql:8.4"
+const mysqlTestImage = testimages.MySQL84
 
 // mysqlProject starts MySQL 8.4 with an app database and an excalibase_app
 // login like a provisioned project's, and opens it the way projectdb does:

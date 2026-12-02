@@ -8,6 +8,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"os/exec"
 	"strings"
 	"testing"
@@ -30,12 +31,12 @@ import (
 // Extracted so the PITR tests share one setup path with low cognitive load.
 func startArchivingPostgres(ctx context.Context, t *testing.T, pgPwd string) (testcontainers.Container, string) {
 	t.Helper()
-	if err := imagepull.EnsureLocal(ctx, "postgres:17"); err != nil {
+	if err := imagepull.EnsureLocal(ctx, testimages.Postgres17); err != nil {
 		t.Fatal(err)
 	}
 	pgC, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
-			Image: "postgres:17",
+			Image: testimages.Postgres17,
 			Env: map[string]string{
 				"POSTGRES_DB":       "app",
 				"POSTGRES_USER":     "postgres",
@@ -90,10 +91,10 @@ func restartPostgres(ctx context.Context, t *testing.T, pgC testcontainers.Conta
 // pointed at it, and creates the named bucket. Returns the ready uploader.
 func newLocalStackUploader(ctx context.Context, t *testing.T, bucket string) *AWSS3Uploader {
 	t.Helper()
-	if err := imagepull.EnsureLocal(ctx, "localstack/localstack:3.7"); err != nil {
+	if err := imagepull.EnsureLocal(ctx, testimages.Localstack37); err != nil {
 		t.Fatal(err)
 	}
-	lsC, err := tclocalstack.Run(ctx, "localstack/localstack:3.7",
+	lsC, err := tclocalstack.Run(ctx, testimages.Localstack37,
 		testcontainers.WithEnv(map[string]string{"SERVICES": "s3"}))
 	if err != nil {
 		t.Fatalf("start localstack: %v", err)

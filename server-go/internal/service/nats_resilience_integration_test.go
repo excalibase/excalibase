@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"net"
 	"net/netip"
 	"strconv"
@@ -88,12 +89,12 @@ func reserveHostPort(t *testing.T) int {
 func startNATSOnHostPort(t *testing.T, port int) {
 	t.Helper()
 	ctx := context.Background()
-	if err := imagepull.EnsureLocal(ctx, "nats:2.10-alpine"); err != nil {
+	if err := imagepull.EnsureLocal(ctx, testimages.NATS210Alpine); err != nil {
 		t.Fatal(err)
 	}
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        "nats:2.10-alpine",
+			Image:        testimages.NATS210Alpine,
 			ExposedPorts: []string{"4222/tcp"},
 			WaitingFor:   wait.ForLog("Server is ready").WithStartupTimeout(60 * time.Second),
 			// The publisher is pointed at its bus before the bus exists, so

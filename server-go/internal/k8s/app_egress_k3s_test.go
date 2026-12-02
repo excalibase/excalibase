@@ -6,6 +6,7 @@ import (
 	"context"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"maps"
 	"strings"
 	"testing"
@@ -25,7 +26,7 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 )
 
-const agnhostImage = "registry.k8s.io/e2e-test-images/agnhost:2.47"
+const agnhostImage = testimages.Agnhost247
 
 // Run with: go test ./internal/k8s/ -tags=integration -run 'TestK3sAppEgress$' -v -count=1 -timeout 15m
 func TestK3sAppEgress(t *testing.T) {
@@ -153,10 +154,10 @@ func (lab *egressLab) startCluster(t *testing.T) {
 
 func (lab *egressLab) startClusterWith(t *testing.T, extra ...testcontainers.ContainerCustomizer) {
 	t.Helper()
-	if err := imagepull.EnsureLocal(lab.ctx, "rancher/k3s:v1.31.6-k3s1"); err != nil {
+	if err := imagepull.EnsureLocal(lab.ctx, testimages.K3S1316); err != nil {
 		t.Fatal(err)
 	}
-	container, err := k3s.Run(lab.ctx, "rancher/k3s:v1.31.6-k3s1", append(extra, k3smirror.Option())...)
+	container, err := k3s.Run(lab.ctx, testimages.K3S1316, append(extra, k3smirror.Option())...)
 	if err != nil {
 		t.Fatalf("k3s start: %v", err)
 	}
@@ -234,7 +235,7 @@ func (lab *egressLab) render(t *testing.T, pod string) *AppWorkload {
 }
 
 func egressApp(id, name string) *apphost.App {
-	return &apphost.App{ID: id, ProjectID: "proja", Name: name, Image: "registry.k8s.io/pause:3.10", Port: 8080,
+	return &apphost.App{ID: id, ProjectID: "proja", Name: name, Image: testimages.Pause310, Port: 8080,
 		Replicas: 1, Tier: domain.Free, Status: apphost.StatusCreated}
 }
 

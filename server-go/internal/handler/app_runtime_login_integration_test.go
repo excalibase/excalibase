@@ -14,6 +14,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
 	"github.com/excalibase/provisioning-poc/internal/pgscram"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
 // EXC-765: apps and functions connect with excalibase_runtime, never the
@@ -65,18 +66,18 @@ func startRuntimeProject(t *testing.T, image string) *runtimeProject {
 }
 
 func TestRuntimeLogin_CannotManageRolesOnPostgres16(t *testing.T) {
-	runtimeCannotManageRoles(t, "postgres:16-alpine")
+	runtimeCannotManageRoles(t, testimages.Postgres16Alpine)
 }
 
 func TestRuntimeLogin_CannotManageRolesOnPostgres15(t *testing.T) {
-	runtimeCannotManageRoles(t, "postgres:15-alpine")
+	runtimeCannotManageRoles(t, testimages.Postgres15Alpine)
 }
 
 func runtimeCannotManageRoles(t *testing.T, image string) {
 	p := startRuntimeProject(t, image)
 
 	// The attack is real: on Postgres 16 and later the owner's own login creates a role.
-	if strings.Contains(image, "postgres:16") {
+	if image == testimages.Postgres16Alpine {
 		if _, err := p.owner.Exec(`CREATE ROLE control_made LOGIN PASSWORD 'x'`); err != nil {
 			t.Fatalf("control: the owner cannot create a role, so the attack below proves nothing: %v", err)
 		}
@@ -133,7 +134,7 @@ func runtimeCannotManageRoles(t *testing.T, image string) {
 // What an app does: reads and writes, sequences, and migrations of its own
 // tables, including the ones built before the runtime login existed.
 func TestRuntimeLogin_AppStillWorksItsOwnTables(t *testing.T) {
-	p := startRuntimeProject(t, "postgres:16-alpine")
+	p := startRuntimeProject(t, testimages.Postgres16Alpine)
 	for _, statement := range []string{
 		`INSERT INTO public.legacy_orders (item) VALUES ('after')`,
 		`UPDATE public.legacy_orders SET item = 'changed' WHERE item = 'before'`,
@@ -171,7 +172,7 @@ func TestRuntimeLogin_AppStillWorksItsOwnTables(t *testing.T) {
 // Re-running the registration SQL is idempotent and takes the password the
 // platform files, so a reconcile or a restore leaves the login as it was.
 func TestRuntimeLogin_RegistrationSQLIsIdempotentAndResetsThePassword(t *testing.T) {
-	p := startRuntimeProject(t, "postgres:16-alpine")
+	p := startRuntimeProject(t, testimages.Postgres16Alpine)
 	verifier, err := pgscram.Verifier("second-pass")
 	if err != nil {
 		t.Fatal(err)
@@ -200,7 +201,7 @@ func TestRuntimeLogin_RegistrationSQLIsIdempotentAndResetsThePassword(t *testing
 // A function's EXCALIBASE_DB_URL is the runtime login, and what it can do is
 // what an app can do: its URL cannot mint a login.
 func TestFunctionDBURL_IsTheRuntimeLoginAndCannotMintALogin(t *testing.T) {
-	p := startRuntimeProject(t, "postgres:16-alpine")
+	p := startRuntimeProject(t, testimages.Postgres16Alpine)
 	app := p.logins["excalibase_app"]
 	v := newFakeVault()
 	v.data["projects/"+wiringProjectID+"/credentials/admin"] = map[string]string{
@@ -239,7 +240,7 @@ func TestFunctionDBURL_IsTheRuntimeLoginAndCannotMintALogin(t *testing.T) {
 // default) runs as whichever session fires it. When the owner's session fires
 // it, the role functions must still refuse, whichever way they are reached.
 func TestRuntimeLogin_PlantedCodeCannotMintARoleThroughTheOwnersSession(t *testing.T) {
-	for _, image := range []string{"postgres:16-alpine", "postgres:15-alpine"} {
+	for _, image := range []string{testimages.Postgres16Alpine, testimages.Postgres15Alpine} {
 		t.Run(image, func(t *testing.T) {
 			p := startRuntimeProject(t, image)
 			mustExecE2E(t, p.owner, `SELECT excalibase.create_role('victim', 'victim-pass', false)`)
@@ -292,7 +293,7 @@ func TestRuntimeLogin_PlantedCodeCannotMintARoleThroughTheOwnersSession(t *testi
 // objects at all. When this is fixed, the owner's read below is refused and
 // this test fails: change it to assert the refusal.
 func TestRuntimeLogin_KnownResidual_PlantedViewMintsARoleWhenTheOwnerReadsIt(t *testing.T) {
-	for _, image := range []string{"postgres:16-alpine", "postgres:15-alpine"} {
+	for _, image := range []string{testimages.Postgres16Alpine, testimages.Postgres15Alpine} {
 		t.Run(image, func(t *testing.T) {
 			p := startRuntimeProject(t, image)
 			mustExecE2E(t, p.runtime, `CREATE VIEW public.planted AS SELECT excalibase.create_role('view_made', 'x', true) IS NULL AS minted`)

@@ -13,6 +13,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
 // k3s ships local-path as its default StorageClass: the storage the platform runs on.
@@ -23,7 +24,7 @@ func TestK3sAppDiskUnderGVisor(t *testing.T) {
 	g := startGVisorK3s(t, gvisorPlatformSystrap)
 	namespace := g.createNamespace(t, "org1-proj-disk")
 	// A non-root image: its uid has to be able to write to the volume.
-	app := liveApp("keeper", "nginxinc/nginx-unprivileged:1.27", 8080)
+	app := liveApp("keeper", testimages.NginxUnprivileged127, 8080)
 	app.Disk = &apphost.AppDisk{MountPath: "/data", Size: "1Gi"}
 	deploy := func(deployID string) {
 		t.Helper()

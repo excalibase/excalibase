@@ -5,15 +5,17 @@ package service
 import (
 	"database/sql"
 	"testing"
+
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
 // Migrations and Studio run as excalibase_app, so it owns what they create.
 // The project's own login (the one DATABASE_URL carries into its containers)
 // must be able to use those tables, and still reach nothing of the platform.
 
-func TestOwnerAccessOnPostgres15(t *testing.T) { ownerAccessSuite(t, "postgres:15-alpine") }
+func TestOwnerAccessOnPostgres15(t *testing.T) { ownerAccessSuite(t, testimages.Postgres15Alpine) }
 
-func TestOwnerAccessOnPostgres17(t *testing.T) { ownerAccessSuite(t, "postgres:17-alpine") }
+func TestOwnerAccessOnPostgres17(t *testing.T) { ownerAccessSuite(t, testimages.Postgres17Alpine) }
 
 type ownerAccessCase struct {
 	pg    *rolePostgres
