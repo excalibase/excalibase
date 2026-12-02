@@ -158,6 +158,7 @@ function applies the column.
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `EXCALIBASE_SCHEDULER_ENABLED` | `true` | run the sweep in this process |
+| `EXCALIBASE_DUE_WORK_ENABLED` | `false` | run function tasks, function cron and scheduled backups from the shared `due_work` table instead of the per-project sweep and the per-replica backup cron (see below) |
 | `EXCALIBASE_SCHEDULER_POLL_MS` | `5000` | task sweep cadence |
 | `EXCALIBASE_CRON_POLL_MS` | `60000` | cron sweep cadence |
 
@@ -196,3 +197,29 @@ provider with its credentials, object storage and the backup destination,
 each refused when named but only half configured. Environment reads live in
 `internal/config`; a test scans the tree and fails when a setting is read
 anywhere else without an allow-list entry.
+
+## Due-work table (EXC-424)
+
+The per-project sweep opens every servable project's database every few
+seconds to find out whether anything is due. The `due_work` table in the
+platform database replaces that: one row per kind (`function_tasks`,
+`function_cron`, `backup`) and project says when the project next needs
+attention.
+
+- **Who writes it.** The platform already sees every enqueue: the runtime's
+  `ctx.scheduler` calls arrive at `InternalSchedule`, a deploy runs the cron
+  sync, and backup schedules are saved through `BackupScheduler.Register`.
+  Each wakes its row. The row is re-armed after every run from what the
+  project's own database says is waiting, and never further out than five
+  minutes, so a lost wake-up delays work by at most that.
+- **Who runs it.** Every replica claims due rows with `FOR UPDATE SKIP LOCKED`
+  under a two-minute lease it renews while the handler runs. Two replicas never
+  hold a row; a replica that dies loses it when the lease runs out. Cron
+  enqueues are additionally a compare-and-set on `last_enqueued_at`, and a
+  backup row is re-armed before the backup starts, so a window is backed up at
+  most once.
+- **Cutover.** `EXCALIBASE_DUE_WORK_ENABLED=true` starts the dispatcher and
+  stops the old sweep and the backup cron in the same process; the table is
+  kept current either way. Flip it on every replica in one rollout. During the
+  rolling update an old and a new replica can both fire a backup once; the cron
+  path cannot double-enqueue.

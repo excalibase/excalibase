@@ -629,6 +629,7 @@ var projectOwnedTables = []projectOwnedTable{
 	{"edge_functions", `DELETE FROM edge_functions WHERE project_id = $1`},
 	{"edge_shared_files", `DELETE FROM edge_shared_files WHERE project_id = $1`},
 	{"backup_schedules", `DELETE FROM backup_schedules WHERE project_id = $1`},
+	{"due_work", `DELETE FROM due_work WHERE project_id = $1`},
 	{"nats_credentials", `DELETE FROM nats_credentials WHERE project_id = $1`},
 	{"storage_buckets", `DELETE FROM storage_buckets WHERE project_id = $1`}, // storage_objects cascade from these
 	{"storage_quota", `DELETE FROM storage_quota WHERE project_id = $1`},
