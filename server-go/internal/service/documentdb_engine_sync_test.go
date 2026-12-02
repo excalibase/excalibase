@@ -651,14 +651,19 @@ func (b blockingExec) ExecInPodStdin(ctx context.Context, _, _, _ string, _ []st
 	return "", ctx.Err()
 }
 
-func returnsWithin(t *testing.T, limit time.Duration, work func()) {
+// returnsWithin runs work off the test goroutine and hands its result back, so the test
+// goroutine alone calls t.Fatal and t.Error.
+func returnsWithin[T any](t *testing.T, limit time.Duration, work func() T) T {
 	t.Helper()
-	done := make(chan struct{})
-	go func() { defer close(done); work() }()
+	done := make(chan T, 1)
+	go func() { done <- work() }()
 	select {
-	case <-done:
+	case result := <-done:
+		return result
 	case <-time.After(limit):
 		t.Fatal("the work outlived its budget and kept the project lease")
+		var none T
+		return none
 	}
 }
 
@@ -669,12 +674,17 @@ func TestAHungExecDoesNotOutliveTheProjectBudget(t *testing.T) {
 	}
 	h.svc.k8sClient = blockingExec{h.kube}
 	h.svc.documentRecordBudget = 50 * time.Millisecond
-	returnsWithin(t, 5*time.Second, func() {
-		byProject, _ := backfillByProject(t, h)
-		if got := byProject[mongoProject]; got.Outcome != DocumentRecordRefused {
-			t.Errorf("hung sync: %+v", got)
-		}
+	results := returnsWithin(t, 5*time.Second, func() []DocumentBackfillResult {
+		found, _ := h.svc.BackfillDocumentEngineRecords(context.Background())
+		return found
 	})
+	refused := false
+	for _, result := range results {
+		refused = refused || (result.ProjectID == mongoProject && result.Outcome == DocumentRecordRefused)
+	}
+	if !refused {
+		t.Errorf("hung sync: %+v", results)
+	}
 	if _, release, err := h.svc.holdMongoUsers(context.Background(), mongoProject); err != nil {
 		t.Errorf("the project lease was kept: %v", err)
 	} else {
@@ -686,9 +696,8 @@ func TestAHungExecDoesNotHoldADeclareBeyondTheBudget(t *testing.T) {
 	h := newMongoUsersHarness(t).withEngine()
 	h.svc.k8sClient = blockingExec{h.kube}
 	h.svc.documentRecordBudget = 50 * time.Millisecond
-	returnsWithin(t, 5*time.Second, func() {
-		if err := h.declare(ordersCollection); err != nil {
-			t.Errorf("the declaration must stand when the record cannot be made: %v", err)
-		}
-	})
+	err := returnsWithin(t, 5*time.Second, func() error { return h.declare(ordersCollection) })
+	if err != nil {
+		t.Errorf("the declaration must stand when the record cannot be made: %v", err)
+	}
 }
