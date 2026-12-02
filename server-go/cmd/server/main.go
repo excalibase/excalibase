@@ -1832,6 +1832,9 @@ func newSchemaHandler(cfg config.AppConfig, vc vaultclient.VaultClient, instance
 	})
 	h := handler.NewSchemaHandler(pools, cfg.ProjectDBStatementTimeout)
 	h.SetInstanceStore(instances)
+	policy := schema.DefaultLockPolicy()
+	policy.Timeout, policy.Retries = cfg.SQLLockTimeout, cfg.SQLLockRetries
+	h.SetLockPolicy(policy)
 	return h
 }
 

@@ -108,6 +108,13 @@ func NewSchemaHandler(pools projectPools, statementTimeout time.Duration) *Schem
 	}
 }
 
+// SetLockPolicy sets how long SQL run from Studio waits for a lock, on
+// Postgres and MySQL projects, and how often it is retried.
+func (h *SchemaHandler) SetLockPolicy(policy schema.LockPolicy) {
+	h.introspector.WithLockPolicy(policy)
+	h.mysql.WithLockPolicy(policy)
+}
+
 // ProjectDeleting is the teardown hook (service.DeletionObserver). An open
 // session stops the tenant's Postgres shutting down, so its namespace never
 // terminates and the teardown times out (EXC-431).

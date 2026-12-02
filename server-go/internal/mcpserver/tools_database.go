@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -81,10 +82,14 @@ func executeReadOnlySQL(ctx context.Context, c *call, in sqlArgs) (any, error) {
 
 func queryOutput(result schema.QueryResult) (any, error) {
 	if result.Error != "" {
+		refusal := "the database refused the statement: " + result.Error
 		if result.Notice != "" {
-			return nil, fmt.Errorf("the database refused the statement: %s. %s", result.Error, result.Notice)
+			refusal += ". " + result.Notice
 		}
-		return nil, fmt.Errorf("the database refused the statement: %s", result.Error)
+		if result.Guide != "" {
+			refusal += " Guide: " + result.Guide
+		}
+		return nil, errors.New(refusal)
 	}
 	rows := result.Rows
 	if rows == nil {

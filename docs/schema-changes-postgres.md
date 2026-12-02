@@ -1,0 +1,124 @@
+# Changing a Postgres schema without downtime
+
+A schema change that needs a strong lock on a busy table queues behind every open
+transaction that touches it, and then everything that arrives after it queues behind the
+change. Studio's SQL editor and MCP protect you from the worst of it: each run sets
+`lock_timeout` (5 seconds by default), retries a statement that timed out waiting for a
+lock up to 3 more times, and then answers "The table is busy" and applies nothing. A script that commits by itself
+(`COMMIT`, `CALL`, `DO`) is not retried, so what it committed before the timeout stays. This
+page is how to write the change so it needs little or no lock to begin with.
+
+Every statement below is checked against the PostgreSQL documentation for
+[ALTER TABLE](https://www.postgresql.org/docs/current/sql-altertable.html),
+[CREATE INDEX](https://www.postgresql.org/docs/current/sql-createindex.html) and
+[lock_timeout](https://www.postgresql.org/docs/current/runtime-config-client.html).
+Behaviour changes between major versions; read the page for your version.
+
+## When Studio says the table is busy
+
+Another session holds a lock your statement needs, often a transaction that was left
+open. Find it and end it, or run the change later:
+
+```sql
+SELECT pid, state, xact_start, left(query, 80) AS query
+FROM pg_stat_activity
+WHERE datname = current_database() AND state <> 'idle'
+ORDER BY xact_start;
+```
+
+If you set `lock_timeout` yourself in the SQL you run (`SET LOCAL lock_timeout = '30s'`),
+Studio uses your value and does not retry.
+
+## Add a column
+
+Add it nullable, without a default that has to be computed per row:
+
+```sql
+ALTER TABLE orders ADD COLUMN shipped_at timestamptz;
+```
+
+A constant (non-volatile) `DEFAULT` is stored in the table's metadata and needs no
+rewrite. A volatile default such as `clock_timestamp()`, a stored generated column or an
+identity column rewrites the whole table and its indexes, so add the column without it and
+fill the values in afterwards.
+
+## Backfill in batches
+
+Fill the new column in small committed batches so no row stays locked for long:
+
+```sql
+UPDATE orders SET shipped_at = created_at
+WHERE id IN (SELECT id FROM orders WHERE shipped_at IS NULL ORDER BY id LIMIT 5000);
+```
+
+Run it again until it updates 0 rows.
+
+## Add a constraint in two steps
+
+Adding a `CHECK` or foreign key normally scans the table while holding a strong lock.
+`NOT VALID` skips the scan; the constraint still applies to new and changed rows. Then
+`VALIDATE CONSTRAINT` checks the old rows holding only a `SHARE UPDATE EXCLUSIVE` lock,
+which does not block reads or writes:
+
+```sql
+ALTER TABLE orders ADD CONSTRAINT orders_shipped_after_created
+  CHECK (shipped_at >= created_at) NOT VALID;
+ALTER TABLE orders VALIDATE CONSTRAINT orders_shipped_after_created;
+
+ALTER TABLE orders ADD CONSTRAINT orders_customer_fk
+  FOREIGN KEY (customer_id) REFERENCES customers (id) NOT VALID;
+ALTER TABLE orders VALIDATE CONSTRAINT orders_customer_fk;
+```
+
+Run the two statements as separate runs, not in one transaction: in one transaction the
+strong lock from the first would be held through the long scan of the second.
+
+For `NOT NULL`, `SET NOT NULL` scans the table unless a valid `CHECK` constraint already
+proves no row is null. So add the check as `NOT VALID`, validate it, then set not null:
+
+```sql
+ALTER TABLE orders ADD CONSTRAINT orders_shipped_at_not_null CHECK (shipped_at IS NOT NULL) NOT VALID;
+ALTER TABLE orders VALIDATE CONSTRAINT orders_shipped_at_not_null;
+ALTER TABLE orders ALTER COLUMN shipped_at SET NOT NULL;
+ALTER TABLE orders DROP CONSTRAINT orders_shipped_at_not_null;
+```
+
+## Create an index without blocking writes
+
+A plain `CREATE INDEX` blocks inserts, updates and deletes until it finishes.
+`CONCURRENTLY` builds it without locking out writes, at the cost of two table scans and a
+wait for older transactions:
+
+```sql
+CREATE INDEX CONCURRENTLY orders_shipped_at_idx ON orders (shipped_at);
+```
+
+Two limits from the documentation:
+
+- It cannot run inside a transaction block. Studio's SQL editor and MCP run each
+  submission in a transaction, so run this one over a direct `psql` connection instead.
+- If it fails, it leaves an `INVALID` index behind that still costs write overhead. Drop it
+  and run the statement again.
+
+## Rename a column or table: expand, then contract
+
+`ALTER TABLE ... RENAME COLUMN` is quick, but it breaks every query that still uses the
+old name the moment it commits. Roll the change out in steps instead:
+
+1. Expand: add the new column (see above) and make the application write to both.
+2. Backfill the new column from the old one in batches.
+3. Move reads to the new column, and deploy.
+4. Contract: once nothing reads the old column, stop writing it, then drop it.
+
+```sql
+ALTER TABLE orders DROP COLUMN old_status;
+```
+
+`DROP COLUMN` needs a brief strong lock, so do it when the table is quiet.
+
+## Keep each step short
+
+- Run one change per run, so a lock timeout leaves nothing half-done.
+- Try the statement on a copy of your data first; table size decides how long a scan takes.
+- A change that will not get its lock after the retries is not broken. Try again when
+  traffic is lower.
