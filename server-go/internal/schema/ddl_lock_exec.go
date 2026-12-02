@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 )
 
 // LockBusyError is a schema change a lock timeout stopped. Message says the
@@ -78,10 +79,18 @@ func (p LockPolicy) postgresLockSetting(script string) (string, bool) {
 	if setsOwnPostgresLockTimeout(script) {
 		return "", false
 	}
-	if concurrentStatement.MatchString(script) {
+	if isSingleConcurrentStatement(script) {
 		return "SET lock_timeout = 0", true
 	}
 	return fmt.Sprintf("SET lock_timeout = %d", p.postgresLockMillis()), true
+}
+
+// isSingleConcurrentStatement is a script that is one concurrent index build,
+// drop or reindex once comments and strings are set aside: the only kind that
+// may run with no lock limit of ours, and one Postgres refuses inside a longer script.
+func isSingleConcurrentStatement(script string) bool {
+	statement := strings.TrimRight(strings.TrimSpace(sqlCommentsAndStrings.ReplaceAllString(script, " ")), "; \t\r\n")
+	return concurrentBuild.MatchString(statement) && !strings.Contains(statement, ";")
 }
 
 // postgresLockMillis is the policy's wait in whole milliseconds, at least one:

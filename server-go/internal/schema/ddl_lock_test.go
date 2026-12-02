@@ -263,6 +263,13 @@ func TestPostgresLockSetting(t *testing.T) {
 		// cut short, it leaves an invalid index behind.
 		{"CREATE INDEX CONCURRENTLY i ON t (c)", "SET lock_timeout = 0", true},
 		{"SET lock_timeout = '1s'; ALTER TABLE t ADD c int", "", false},
+		// The word in a comment, a string or a longer script keeps the limit.
+		{"ALTER TABLE t ADD COLUMN c int; -- add the index concurrently later", "SET lock_timeout = 300", true},
+		{"/* concurrently */ ALTER TABLE t ADD COLUMN c int", "SET lock_timeout = 300", true},
+		{"COMMENT ON TABLE t IS 'build concurrently'", "SET lock_timeout = 300", true},
+		{"CREATE INDEX CONCURRENTLY i ON t (c); ALTER TABLE t ADD COLUMN d int", "SET lock_timeout = 300", true},
+		{"-- build it\nCREATE UNIQUE INDEX CONCURRENTLY i ON t (c);", "SET lock_timeout = 0", true},
+		{"REINDEX INDEX CONCURRENTLY i", "SET lock_timeout = 0", true},
 	}
 	for _, tc := range cases {
 		got, set := policy.postgresLockSetting(tc.script)
