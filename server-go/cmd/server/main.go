@@ -1172,6 +1172,10 @@ type handlerDeps struct {
 	streams *streamGate
 	// orgGuard refuses writes on a suspended owner's projects at the project gate (EXC-845); nil allows all.
 	orgGuard *orgguard.Guard
+	// containerFinder and containerProjects are the project container API's store
+	// and handler (EXC-764 P4); nil leaves it unmounted.
+	containerFinder   storage.ContainerFinder
+	containerProjects *handler.ContainerProjectHandler
 	// trustGate refuses container writes on a limited owner's projects (EXC-899); nil allows all.
 	trustGate         *trust.Gate
 	suspensions       *adminconsole.SuspensionService
@@ -2111,6 +2115,8 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	return &handlerDeps{
 		stopMetricsHistory:    stopMetricsHistory,
 		orgGuard:              newOrgGuard(store, sqlStore),
+		containerFinder:       containerFinderOf(sqlStore),
+		containerProjects:     buildContainerProjects(sqlStore, a.provSvc),
 		trustGate:             newTrustGate(cfg, store, sqlStore),
 		suspensions:           suspensions,
 		appRegistry:           appRegistry,
@@ -2957,6 +2963,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 	})
 	mountMetricsEndpoint(r, sqlStore, store, d)
 	mountProjectContainers(r, sqlStore, store, d)
+	mountContainerProjects(r, sqlStore, store, d)
 	mountLogDrains(r, sqlStore, store, d)
 	mountDBReadAddress(r, sqlStore, store, d)
 	mountRegistryToken(r, d)

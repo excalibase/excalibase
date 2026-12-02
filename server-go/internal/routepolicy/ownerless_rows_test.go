@@ -25,6 +25,8 @@ var ownerlessSessionRoutes = map[string]string{
 	"POST /api/auth/mfa/enroll/confirm": "the caller confirms their own set-up with a code",
 	"POST /api/auth/mfa/disable":        "the caller turns off their own two-step sign-in with a code",
 	"GET /api/orgs/":                    "the caller's own orgs",
+	"GET /api/projects":                 "lists only the containers of the caller's own orgs",
+	"POST /api/projects":                "the handler needs the create-project right in the named org and a free slot",
 	"POST /api/orgs/":                   "the creator becomes the owner",
 	"POST /api/orgs/invites/accept":     "the invite token is the credential",
 	"GET /api/provision/":               "the handler scopes the list to the caller's orgs",

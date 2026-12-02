@@ -84,6 +84,31 @@ func (s *Store) DatabasesInProject(ctx context.Context, projectID string) (int, 
 	return count, nil
 }
 
+// ServicesOfProject lists the databases, apps and sites that point at a container.
+func (s *Store) ServicesOfProject(ctx context.Context, projectID string) ([]domain.ProjectService, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT kind, id, name, status FROM (
+			SELECT 'database' AS kind, project_id AS id, project_name AS name, status, created_at FROM database_instances WHERE container_id = $1
+			UNION ALL
+			SELECT 'app', id, name, status, created_at FROM apps WHERE container_id = $1
+			UNION ALL
+			SELECT 'site', id, name, '' , created_at FROM sites WHERE container_id = $1
+		) services ORDER BY created_at, id`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("list services of %s: %w", projectID, err)
+	}
+	defer rows.Close()
+	services := []domain.ProjectService{}
+	for rows.Next() {
+		var service domain.ProjectService
+		if err := rows.Scan(&service.Kind, &service.ID, &service.Name, &service.Status); err != nil {
+			return nil, fmt.Errorf("read a service of %s: %w", projectID, err)
+		}
+		services = append(services, service)
+	}
+	return services, rows.Err()
+}
+
 // WithV2Writer runs fn in one transaction, with the mirror triggers told to
 // stand aside, and commits when fn returns nil.
 func (s *Store) WithV2Writer(ctx context.Context, fn func(storage.ProjectWriter) error) error {
@@ -199,6 +224,30 @@ func (w *projectWriter) DeleteProject(ctx context.Context, id string) error {
 	}
 	res, err := w.tx.ExecContext(ctx, `DELETE FROM projects WHERE id = $1`, id)
 	return requireRow(res, err, "delete project container")
+}
+
+func (w *projectWriter) DeleteEmptyProject(ctx context.Context, id string) error {
+	if w.tx == nil {
+		return storage.ErrV2WriteOutsideTransaction
+	}
+	res, err := w.tx.ExecContext(ctx, `DELETE FROM projects WHERE id = $1
+		AND NOT EXISTS (SELECT 1 FROM database_instances WHERE container_id = $1)
+		AND NOT EXISTS (SELECT 1 FROM apps WHERE container_id = $1)
+		AND NOT EXISTS (SELECT 1 FROM sites WHERE container_id = $1)`, id)
+	if err != nil {
+		return fmt.Errorf(whatFailed, "delete empty project container", err)
+	}
+	if affected, _ := res.RowsAffected(); affected > 0 {
+		return nil
+	}
+	var exists bool
+	if err := w.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1)`, id).Scan(&exists); err != nil {
+		return fmt.Errorf(whatFailed, "delete empty project container", err)
+	}
+	if exists {
+		return storage.ErrContainerNotEmpty
+	}
+	return storage.ErrContainerNotFound
 }
 
 func requireRow(res sql.Result, err error, what string) error {
