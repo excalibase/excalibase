@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -442,12 +443,15 @@ func TestSigningKeysTheWaitStopsWhenTheRequestIsCancelled(t *testing.T) {
 	h := NewAdminSigningKeysHandler(rot, nil, &memoryAudit{})
 	h.settleFor, h.settleEvery = time.Minute, time.Minute
 	var polls atomic.Int32
+	firstPoll := make(chan struct{})
+	var once sync.Once
 	h.pods = func(context.Context) []AuthPodKeys {
 		polls.Add(1)
+		once.Do(func() { close(firstPoll) })
 		return []AuthPodKeys{{Pod: "p", Kids: []string{"kid-old"}}}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() { time.Sleep(50 * time.Millisecond); cancel() }()
+	go func() { <-firstPoll; cancel() }()
 	started := time.Now()
 	h.settledPods(ctx, rot.status)
 	if time.Since(started) > 5*time.Second || polls.Load() < 1 {
