@@ -101,30 +101,13 @@ func (c *Client) WithMySQL(installed bool) *Client {
 	return &configured
 }
 
-// StorageAllocated counts every claim in the cluster, and what each project's
-// clusters will still claim, so an allocation in flight is never free space.
-func (c *Client) StorageAllocated(ctx context.Context) (StorageAllocation, error) {
-	claims, err := c.clientset.CoreV1().PersistentVolumeClaims("").List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return StorageAllocation{}, fmt.Errorf("list volume claims: %w", err)
-	}
-	projects, err := c.clientset.CoreV1().Namespaces().List(ctx, metav1.ListOptions{LabelSelector: "excalibase.io/type=project"})
-	if err != nil {
-		return StorageAllocation{}, fmt.Errorf("list project namespaces: %w", err)
-	}
-	isProject := map[string]bool{}
-	live := []string{}
-	for _, ns := range projects.Items {
-		isProject[ns.Name] = true
-		// A terminating namespace takes no new claims, and its clusters may be unreadable.
-		if ns.DeletionTimestamp == nil {
-			live = append(live, ns.Name)
-		}
-	}
+// sumClaims adds up every claim by who holds it: a project's tenants or the platform. It also
+// returns the bytes each cluster's claims hold, keyed namespace/cluster.
+func sumClaims(claims []corev1.PersistentVolumeClaim, isProject map[string]bool) (StorageAllocation, map[string]int64) {
 	var allocation StorageAllocation
-	claimed := map[string]int64{} // namespace/cluster -> bytes its claims hold
-	for i := range claims.Items {
-		pvc := &claims.Items[i]
+	claimed := map[string]int64{}
+	for i := range claims {
+		pvc := &claims[i]
 		bytes := claimBytes(pvc)
 		if isProject[pvc.Namespace] {
 			allocation.TenantBytes += bytes
@@ -138,6 +121,30 @@ func (c *Client) StorageAllocated(ctx context.Context) (StorageAllocation, error
 			claimed[pvc.Namespace+"/mysql/"+cluster] += bytes
 		}
 	}
+	return allocation, claimed
+}
+
+// StorageAllocated counts every claim in the cluster, and what each project's
+// clusters will still claim, so an allocation in flight is never free space.
+func (c *Client) StorageAllocated(ctx context.Context) (StorageAllocation, error) {
+	claims, err := c.clientset.CoreV1().PersistentVolumeClaims("").List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return StorageAllocation{}, fmt.Errorf("list volume claims: %w", err)
+	}
+	projects, err := c.clientset.CoreV1().Namespaces().List(ctx, metav1.ListOptions{LabelSelector: projectNamespaceSelector})
+	if err != nil {
+		return StorageAllocation{}, errListingProjectNamespaces(err)
+	}
+	isProject := map[string]bool{}
+	live := []string{}
+	for _, ns := range projects.Items {
+		isProject[ns.Name] = true
+		// A terminating namespace takes no new claims, and its clusters may be unreadable.
+		if ns.DeletionTimestamp == nil {
+			live = append(live, ns.Name)
+		}
+	}
+	allocation, claimed := sumClaims(claims.Items, isProject)
 	for _, namespace := range live {
 		pending, err := c.clusterBytesStillToClaim(ctx, namespace, claimed)
 		if err != nil {
