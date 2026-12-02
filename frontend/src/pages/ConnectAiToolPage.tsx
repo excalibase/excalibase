@@ -5,6 +5,7 @@ import { Button } from '../components/Button';
 import { useCreateAccessToken, type CreatedAccessToken, type TokenAccess } from '../api/accessTokens';
 import { AI_TOOLS, mcpSetup, mcpUrl, type AiToolId } from '../utils/mcpConfig';
 import { AiActivityFeed } from '../components/AiActivityFeed';
+import { PageTitle } from '../components/ui/v2/PageTitle';
 
 const FIELD = 'px-3 py-2 bg-bg-secondary border border-border-primary rounded-lg text-text-primary';
 
@@ -117,7 +118,7 @@ export function ConnectAiToolPage() {
   return (
     <div className="space-y-6 max-w-4xl" data-testid="connect-ai-tool-page">
       <div>
-        <h3 className="flex items-center gap-2 text-lg font-semibold text-text-primary"><Bot className="w-5 h-5" /> Connect your AI tool</h3>
+        <PageTitle><Bot className="w-5 h-5" /> Connect your AI tool</PageTitle>
         <p className="text-sm text-text-secondary mt-1">
           Let an AI coding tool read this project's schema, run SQL and migrations, generate types and deploy, over MCP.
           It acts with a new personal access token bound to this project, never with more than your own role allows.

@@ -5,6 +5,7 @@ import { useVaultSecretsList, useVaultSecret, useDeleteVaultSecret, useVaultStat
 import { ConfirmModal } from '../components/ui/ConfirmModal';
 import { serverErrorMessage } from '../utils/serverError';
 import { toast } from '../utils/toast';
+import { PageTitle } from '../components/ui/v2/PageTitle';
 
 const PKI_PREFIX = 'pki/';
 
@@ -70,7 +71,7 @@ export function VaultPage() {
     <div data-testid="vault-page">
       <div className="flex items-center justify-between mb-6">
         <div>
-          <h3 className="text-lg font-semibold text-text-primary">Vault Secrets</h3>
+          <PageTitle>Vault Secrets</PageTitle>
           <p className="text-sm text-text-secondary mt-1">
             {filteredPaths.length} secret{filteredPaths.length === 1 ? '' : 's'}
           </p>

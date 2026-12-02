@@ -50,3 +50,17 @@ export function splitLayout(v2: boolean): { readonly root: string; readonly side
   if (!v2) return { root: 'flex gap-6', side: 'w-64' };
   return { root: 'flex flex-col gap-6 md:flex-row', side: 'w-full md:w-64' };
 }
+
+// A title with its buttons on one row: the row wraps on a phone with studio_v2, as it never did without.
+export const headerRowLayout = (v2: boolean): string =>
+  v2 ? 'flex flex-wrap items-center justify-between gap-3' : 'flex items-center justify-between';
+
+// The functions list beside the selected function's detail: stacked on a phone with studio_v2; side by side, as it always was, without.
+export function functionsLayout(v2: boolean): { readonly root: string; readonly list: string; readonly detail: string } {
+  if (!v2) return { root: 'flex gap-4 h-[calc(100vh-220px)]', list: 'w-72 flex-shrink-0', detail: 'flex-1' };
+  return {
+    root: 'flex flex-col gap-4 md:h-[calc(100vh-220px)] md:flex-row',
+    list: 'max-h-60 w-full md:max-h-none md:w-72 md:flex-shrink-0',
+    detail: 'min-h-[50vh] min-w-0 flex-1 md:min-h-0',
+  };
+}

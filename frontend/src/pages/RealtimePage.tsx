@@ -10,10 +10,14 @@ import {
   useDisableAllRealtime,
 } from '../hooks/useRealtime';
 import { ConfirmModal } from '../components/ui/ConfirmModal';
+import { PageTitle } from '../components/ui/v2/PageTitle';
+import { useStudioV2 } from '../hooks/useDeploymentMode';
+import { headerRowLayout } from './phoneLayout';
 
 type ConfirmKind = 'enable-all' | 'disable-all' | null;
 
 export function RealtimePage() {
+  const { enabled: v2 } = useStudioV2();
   const { projectId = '' } = useParams<{ projectId: string }>();
   const { data: tables, isLoading } = useRealtimeTables(projectId);
   const enableTable = useEnableRealtimeTable(projectId);
@@ -50,13 +54,13 @@ export function RealtimePage() {
 
   return (
     <div data-testid="realtime-page">
-      <div className="flex items-center justify-between mb-6">
+      <div className={`${headerRowLayout(v2)} mb-6`}>
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-lg bg-purple-500/10 border border-purple-500/30 flex items-center justify-center">
             <Radio className="w-5 h-5 text-purple-400" />
           </div>
           <div>
-            <h3 className="text-lg font-semibold text-text-primary">Realtime</h3>
+            <PageTitle>Realtime</PageTitle>
             <p className="text-sm text-text-secondary">
               Stream row-level changes for the tables you opt in. Subscribers receive
               INSERT/UPDATE/DELETE events via WebSocket.

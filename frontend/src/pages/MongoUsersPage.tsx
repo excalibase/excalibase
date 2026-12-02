@@ -18,6 +18,7 @@ import {
   type MongoUserRole,
 } from '../api/mongoUsers';
 import { formatInstant } from '../utils/instant';
+import { PageTitle } from '../components/ui/v2/PageTitle';
 
 function errorText(err: unknown, fallback: string): string {
   const axiosErr = err as { response?: { data?: { error?: string } } };
@@ -180,9 +181,9 @@ export function MongoUsersPage() {
   return (
     <div className="space-y-6 max-w-4xl" data-testid="mongo-users-page">
       <div>
-        <h3 className="flex items-center gap-2 text-lg font-semibold text-text-primary">
+        <PageTitle>
           <UserCog className="w-5 h-5" /> Mongo Users
-        </h3>
+        </PageTitle>
         <p className="text-sm text-text-secondary mt-1">
           Extra logins for Mongo drivers and tools, one per application or service. They connect
           over the MongoDB protocol only and cannot log in with psql or any SQL client. A restored
