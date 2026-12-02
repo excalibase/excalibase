@@ -255,23 +255,59 @@ func badApps(n int) []*apphost.App {
 	return apps
 }
 
-func TestReconcileStopsAtMostFiveAppsPerRunThenAlertsAndOnlyReviews(t *testing.T) {
+func TestReconcileStopsNothingWhenMoreThanFiveAppsAreFlagged(t *testing.T) {
 	stopper, sink, audit, alerts := &reconcileStopper{}, &reconcileSink{}, &reconcileAudit{}, &breakerAlerts{}
 	r := newReconciler(badApps(8), stopper, sink, audit).WithAlerts(alerts)
 
-	stopped, err := r.Reconcile(context.Background())
-
-	if stopped != MaxCodeLoadStopsPerRun || len(stopper.stopped) != MaxCodeLoadStopsPerRun {
-		t.Fatalf("stopped %d (%v); want %d", stopped, stopper.stopped, MaxCodeLoadStopsPerRun)
-	}
-	if err == nil {
-		t.Fatal("a tripped breaker must be returned so the run is logged as an error")
+	for run := 0; run < 3; run++ {
+		stopped, err := r.Reconcile(context.Background())
+		if stopped != 0 || len(stopper.stopped) != 0 {
+			t.Fatalf("run %d stopped %d (%v); a mass match is for a person to review, never stopped in batches", run, stopped, stopper.stopped)
+		}
+		if err == nil {
+			t.Fatal("a tripped breaker must be returned so the run is logged as an error")
+		}
 	}
 	if len(sink.seen) != 8 {
-		t.Fatalf("every app found gets a review row, even the held back: %d", len(sink.seen))
+		t.Fatalf("each held-back app gets one review row per hour: %d", len(sink.seen))
 	}
-	if len(alerts.states) != 1 || !alerts.states[0] {
-		t.Fatalf("alert states %v; want one raised", alerts.states)
+	for _, entry := range audit.entries {
+		if entry.Action != abuse.AuditActionEnvCodeHeldBack {
+			t.Fatalf("a held-back app is audited as held back, got %q", entry.Action)
+		}
+	}
+	if len(audit.entries) != 8 {
+		t.Fatalf("audit rows %d; want 8, once an hour per app", len(audit.entries))
+	}
+	for _, raised := range alerts.states {
+		if !raised {
+			t.Fatalf("alert states %v; the alert must stay raised while the breaker is tripped", alerts.states)
+		}
+	}
+}
+
+func TestReconcileStopsUpToTheCap(t *testing.T) {
+	stopper := &reconcileStopper{}
+	r := newReconciler(badApps(MaxCodeLoadStopsPerRun), stopper, &reconcileSink{}, &reconcileAudit{})
+
+	stopped, err := r.Reconcile(context.Background())
+
+	if err != nil || stopped != MaxCodeLoadStopsPerRun {
+		t.Fatalf("stopped %d, err %v; at the cap it still acts", stopped, err)
+	}
+}
+
+func TestReconcileForgetsAppsThatAreNoLongerFlagged(t *testing.T) {
+	stopper := &reconcileStopper{failFor: map[string]error{"bad0": errors.New("down")}}
+	apps := &mutableApps{}
+	apps.set(badApps(1)...)
+	r := NewCodeLoadReconciler(apps, stopper, nil, nil)
+	_, _ = r.Reconcile(context.Background())
+	apps.set()
+	_, _ = r.Reconcile(context.Background())
+
+	if len(r.failedSeen) != 0 {
+		t.Fatalf("failedSeen keeps %v for an app that is gone", r.failedSeen)
 	}
 }
 

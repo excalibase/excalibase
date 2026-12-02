@@ -2,9 +2,11 @@ package service
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/abuse"
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 )
 
@@ -78,5 +80,20 @@ func TestCodeLoadVariables_ReadsTheNewestDeployWhateverItsStatus(t *testing.T) {
 
 	if err != nil || !reflect.DeepEqual(got, []string{"LD_PRELOAD"}) {
 		t.Fatalf("got %v, %v; an app left FAILED by a bad deploy must be found", got, err)
+	}
+}
+
+func TestResume_RefusesAnAppWhoseNewestDeployLoadsCode(t *testing.T) {
+	f := newLifecycleFixture(t, apphost.StatusStopped)
+	f.svc.SetProxyGuard(abuse.NewAppGuard(nil, nil))
+	f.deploys.deploys = append(f.deploys.deploys, &apphost.Deploy{
+		ID: "failed", AppID: f.app.ID, ProjectID: f.app.ProjectID, Revision: 1, Status: apphost.DeployStatusFailed,
+		Config: apphost.DeployConfig{Image: f.app.Image, Env: []apphost.EnvVar{literal("LD_PRELOAD", "/tmp/x.so")}},
+	})
+
+	_, err := f.svc.ResumeApp(context.Background(), f.app.ProjectID, f.app.ID, "owner")
+
+	if !errors.Is(err, abuse.ErrEnvLoadsCode) {
+		t.Fatalf("resume = %v; want a refusal, or the reconcile stops the app again every minute", err)
 	}
 }

@@ -62,6 +62,15 @@ func (s *AppDeployService) refuseProxyOnResume(ctx context.Context, namespace st
 			return err
 		}
 	}
+	newest, err := s.deploys.GetLatest(app.ProjectID, app.ID)
+	if err != nil {
+		return fmt.Errorf("look up the newest deploy: %w", err)
+	}
+	if newest != nil {
+		if err := s.proxyGuard.Check(ctx, appSubjectWithCommand(app, newest.Config.Image, newest.Config.Env, newest.Config.Args, newest.Config.PreDeployCommand, actor, "resume")); err != nil {
+			return err
+		}
+	}
 	return s.refusePausedImages(ctx, namespace, app, actor)
 }
 

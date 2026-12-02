@@ -65,96 +65,137 @@ func NewCodeLoadReconciler(apps CrashGuardApps, target CodeLoadTarget, sink abus
 	return &CodeLoadReconciler{apps: apps, target: target, sink: sink, audit: audit, now: time.Now, failedSeen: map[string]time.Time{}}
 }
 
-// Reconcile stops every running or failed app that fails the guard, up to
-// MaxCodeLoadStopsPerRun, and returns how many it stopped. A failure is returned
-// (joined) and the rest still run. Past the cap it only writes review rows.
+// flaggedApp is an app found loading outside code, with what it loads it through.
+type flaggedApp struct {
+	app       *apphost.App
+	variables []string
+}
+
+// Reconcile finds the running or failed apps that fail the guard and stops them,
+// unless more than MaxCodeLoadStopsPerRun are flagged: then it stops none, leaves
+// every one as a review row and raises a platform alert, and stays that way until
+// a run finds the cap or fewer. A mass match is a wrong matcher more often than an
+// attack, so it is for a person to decide. Returns how many it stopped; a failure
+// is returned (joined) and the rest still run.
 func (r *CodeLoadReconciler) Reconcile(ctx context.Context) (int, error) {
 	apps, err := r.apps.ListSuspendable()
 	if err != nil {
 		return 0, fmt.Errorf("list apps to reconcile: %w", err)
 	}
-	var failures []error
-	stopped, heldBack := 0, 0
-	for _, app := range apps {
+	flagged, failures := r.findFlagged(ctx, apps)
+	tripped := len(flagged) > MaxCodeLoadStopsPerRun
+	r.trackBreaker(tripped, len(flagged))
+	r.forgetUnflagged(flagged)
+	if tripped {
+		for _, item := range flagged {
+			metrics.CodeLoadReconciled("held_back")
+			r.recordHourly(ctx, item.app, item.variables, abuse.AuditActionEnvCodeHeldBack)
+		}
+		failures = append(failures, fmt.Errorf("%w: %d apps flagged, none stopped", ErrCodeLoadBreakerTripped, len(flagged)))
+		return 0, errors.Join(failures...)
+	}
+	stopped := 0
+	for _, item := range flagged {
 		if ctx.Err() != nil {
 			return stopped, errors.Join(append(failures, ctx.Err())...)
 		}
-		if app.Status != apphost.StatusRunning && app.Status != apphost.StatusFailed {
-			continue
-		}
-		did, held, err := r.reconcileApp(ctx, app, stopped >= MaxCodeLoadStopsPerRun)
+		did, err := r.stop(ctx, item)
 		if err != nil {
 			failures = append(failures, err)
 		}
 		if did {
 			stopped++
 		}
-		if held {
-			heldBack++
-		}
-	}
-	if r.trackBreaker(heldBack) {
-		failures = append(failures, fmt.Errorf("%w: %d stopped, %d left running for a person to review", ErrCodeLoadBreakerTripped, stopped, heldBack))
 	}
 	return stopped, errors.Join(failures...)
 }
 
-// trackBreaker raises the platform alert while a run holds apps back and resolves it when one does not.
-func (r *CodeLoadReconciler) trackBreaker(heldBack int) bool {
-	tripped := heldBack > 0
-	if r.alerts != nil {
-		r.alerts.Track("", breakerMetric, tripped, func() domain.Alert {
-			return domain.Alert{
-				ID:       fmt.Sprintf("%s-%d", breakerMetric, r.now().UnixNano()),
-				Severity: "CRITICAL",
-				Message:  fmt.Sprintf("%d apps load code from outside their image and were left running: the automatic stop is capped at %d a run. Review them in the behaviour review list.", heldBack, MaxCodeLoadStopsPerRun),
-			}
-		})
+func (r *CodeLoadReconciler) findFlagged(ctx context.Context, apps []*apphost.App) ([]flaggedApp, []error) {
+	var flagged []flaggedApp
+	var failures []error
+	for _, app := range apps {
+		if ctx.Err() != nil {
+			return flagged, append(failures, ctx.Err())
+		}
+		if app.Status != apphost.StatusRunning && app.Status != apphost.StatusFailed {
+			continue
+		}
+		variables, err := r.target.CodeLoadVariables(app)
+		if len(variables) > 0 {
+			flagged = append(flagged, flaggedApp{app: app, variables: variables})
+		} else if err != nil {
+			failures = append(failures, fmt.Errorf("read app %s/%s: %w", app.ProjectID, app.ID, err))
+		}
 	}
-	return tripped
+	return flagged, failures
 }
 
-// reconcileApp returns whether it stopped the app and whether the breaker held it back.
-func (r *CodeLoadReconciler) reconcileApp(ctx context.Context, app *apphost.App, breakerOpen bool) (stopped, heldBack bool, err error) {
-	variables, err := r.target.CodeLoadVariables(app)
-	if len(variables) == 0 {
-		if err != nil {
-			return false, false, fmt.Errorf("read app %s/%s: %w", app.ProjectID, app.ID, err)
+// trackBreaker raises the platform alert while a run holds apps back and resolves it when one does not.
+func (r *CodeLoadReconciler) trackBreaker(tripped bool, flagged int) {
+	if r.alerts == nil {
+		return
+	}
+	r.alerts.Track("", breakerMetric, tripped, func() domain.Alert {
+		return domain.Alert{
+			ID:       fmt.Sprintf("%s-%d", breakerMetric, r.now().UnixNano()),
+			Severity: "CRITICAL",
+			Message:  fmt.Sprintf("%d apps load code from outside their image. More than %d at once is held for a person: none were stopped. Review them in the behaviour review list.", flagged, MaxCodeLoadStopsPerRun),
 		}
-		return false, false, nil
-	}
-	subject := appSubject(app, app.Image, app.Env, "system:code-load-reconcile", reconcileSurface)
-	if breakerOpen {
-		metrics.CodeLoadReconciled("held_back")
-		r.record(ctx, subject, variables, abuse.AuditActionEnvCodeStopFailed)
-		return false, true, nil
-	}
+	})
+}
+
+func (r *CodeLoadReconciler) stop(ctx context.Context, item flaggedApp) (bool, error) {
+	app := item.app
 	stoppedVariables, did, err := r.target.StopAppLoadingCode(ctx, app.ProjectID, app.ID)
 	switch {
 	case err != nil:
 		metrics.CodeLoadReconciled("stop_failed")
-		if r.dueForFailureRecord(app.ID) {
-			r.record(ctx, subject, variables, abuse.AuditActionEnvCodeStopFailed)
-		}
-		return false, false, fmt.Errorf("stop app %s/%s: %w", app.ProjectID, app.ID, err)
+		r.recordHourly(ctx, app, item.variables, abuse.AuditActionEnvCodeStopFailed)
+		return false, fmt.Errorf("stop app %s/%s: %w", app.ProjectID, app.ID, err)
 	case !did:
-		return false, false, nil
+		return false, nil
 	}
 	metrics.CodeLoadReconciled("stopped")
 	log.Printf("code-load reconcile: stopped app %s/%s, it loads code through %s", app.ProjectID, app.ID, strings.Join(stoppedVariables, ","))
-	r.record(ctx, subject, stoppedVariables, abuse.AuditActionEnvCodeStopped)
-	return true, false, nil
+	r.record(ctx, r.subject(app), stoppedVariables, abuse.AuditActionEnvCodeStopped)
+	return true, nil
 }
 
-// dueForFailureRecord is true at most once an hour per app, so a stop that fails every minute is one row an hour.
-func (r *CodeLoadReconciler) dueForFailureRecord(appID string) bool {
+func (r *CodeLoadReconciler) subject(app *apphost.App) abuse.AppSubject {
+	return appSubject(app, app.Image, app.Env, "system:code-load-reconcile", reconcileSurface)
+}
+
+// recordHourly writes a review and audit row for an app left running, at most once an hour per app and action.
+func (r *CodeLoadReconciler) recordHourly(ctx context.Context, app *apphost.App, variables []string, action string) {
+	if r.dueForRecord(action + "/" + app.ID) {
+		r.record(ctx, r.subject(app), variables, action)
+	}
+}
+
+// forgetUnflagged drops the hourly limits of apps that are no longer flagged.
+func (r *CodeLoadReconciler) forgetUnflagged(flagged []flaggedApp) {
+	still := make(map[string]bool, len(flagged))
+	for _, item := range flagged {
+		still[item.app.ID] = true
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for key := range r.failedSeen {
+		if !still[key[strings.Index(key, "/")+1:]] {
+			delete(r.failedSeen, key)
+		}
+	}
+}
+
+// dueForRecord is true at most once an hour per key, so a stop that fails every minute is one row an hour.
+func (r *CodeLoadReconciler) dueForRecord(key string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now()
-	if last, ok := r.failedSeen[appID]; ok && now.Sub(last) < stopFailedAuditEvery {
+	if last, ok := r.failedSeen[key]; ok && now.Sub(last) < stopFailedAuditEvery {
 		return false
 	}
-	r.failedSeen[appID] = now
+	r.failedSeen[key] = now
 	return true
 }
 

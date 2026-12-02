@@ -23,6 +23,9 @@ const AuditActionEnvCodeStopped = "app.stopped.env_code"
 // AuditActionEnvCodeStopFailed is written when stopping such an app failed; it is still running.
 const AuditActionEnvCodeStopFailed = "app.stop_failed.env_code"
 
+// AuditActionEnvCodeHeldBack is written when the circuit breaker left such an app running for a person to review.
+const AuditActionEnvCodeHeldBack = "app.held_back.env_code"
+
 // AuditActionProxyRefused is the audit action written when an app is refused as a proxy.
 const AuditActionProxyRefused = "app.refused.proxy"
 
