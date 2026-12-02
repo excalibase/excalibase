@@ -61,6 +61,7 @@ func TestLive3NodeMySQLCopies(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
+	haDumpNamespace = mysqlHANamespace
 	tier := config.TierConfig{Instances: 1, StorageSize: "1Gi", MaxStorageSize: "2Gi", Memory: "512Mi", CPU: "250m"}
 	opts := MySQLClusterOpts{ProjectID: mysqlHAProject, Namespace: mysqlHANamespace, Tier: tier, Image: mysqlHAImage, StorageClass: "local-path"}
 	_, _ = kubectlTry("create", "namespace", mysqlHANamespace)

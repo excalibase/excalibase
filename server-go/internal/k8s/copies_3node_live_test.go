@@ -30,6 +30,9 @@ const (
 	haCluster   = haProject + postgresSuffix
 )
 
+// haDumpNamespace is the namespace a failed wait prints; the MySQL test sets it.
+var haDumpNamespace string
+
 func kubectlOut(t *testing.T, args ...string) string {
 	t.Helper()
 	out, err := exec.Command("kubectl", args...).CombinedOutput()
@@ -284,7 +287,11 @@ func haEventually(t *testing.T, desc string, timeout time.Duration, cond func() 
 	deadline := time.Now().Add(timeout)
 	for !cond() {
 		if time.Now().After(deadline) {
-			for _, args := range [][]string{{"-n", haNamespace, "get", "pods", "-o", "wide"}, {"-n", haNamespace, "describe", "cluster", haCluster}, {"-n", haNamespace, "get", "events", "--sort-by=.lastTimestamp"}} {
+			ns := haNamespace
+			if haDumpNamespace != "" {
+				ns = haDumpNamespace
+			}
+			for _, args := range [][]string{{"-n", ns, "get", "pods", "-o", "wide"}, {"-n", ns, "get", "mysqlclusters,clusters", "-o", "yaml"}, {"-n", ns, "get", "events", "--sort-by=.lastTimestamp"}} {
 				out, _ := kubectlTry(args...)
 				if len(out) > 6000 {
 					out = out[len(out)-6000:]
