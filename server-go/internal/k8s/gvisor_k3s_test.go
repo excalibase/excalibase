@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"io"
 	"os"
 	"testing"
@@ -31,7 +32,7 @@ import (
 )
 
 const (
-	gvisorK3sImage     = "rancher/k3s:v1.31.6-k3s1"
+	gvisorK3sImage     = testimages.K3S1316
 	gvisorRuntimeClass = "gvisor"
 	gvisorNodeLabel    = "excalibase.io/gvisor"
 

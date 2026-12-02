@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"testing"
 	"time"
 
@@ -142,7 +143,7 @@ func (lab *appLiveLab) claim(t *testing.T, i int) {
 func (lab *appLiveLab) tryPausePod(i int) error {
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("pause-%d", i), Namespace: quotaLiveNamespace},
-		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "pause", Image: "registry.k8s.io/pause:3.10"}}},
+		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "pause", Image: testimages.Pause310}}},
 	}
 	_, err := lab.cs.CoreV1().Pods(quotaLiveNamespace).Create(lab.ctx, pod, metav1.CreateOptions{})
 	return err

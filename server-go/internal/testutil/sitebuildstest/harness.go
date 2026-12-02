@@ -34,7 +34,12 @@ import (
 	pgmod "github.com/testcontainers/testcontainers-go/modules/postgres"
 )
 
+// FakeNodeMirror is the node image mirror the harness configures: no build pulls it, a run only records it,
+// and sitebuilds.NodeImage joins it with the Node major into FakeBuildImage.
 const (
+	FakeNodeMirror = "node"
+	FakeBuildImage = "node:22-bookworm"
+
 	HeadSHA     = "1111111111111111111111111111111111111111"
 	CallbackURL = "https://api.example.com/api/sites/github/callback"
 	// siteRepoName is the repository the harness site builds from.
@@ -224,7 +229,7 @@ func New(t *testing.T, options Options) *Harness {
 	installation, siteRepo, privateRepo := ids, ids+1, ids+2
 	fake, client := fakeGitHub(t, installation, siteRepo, privateRepo)
 	store := sitebuilds.NewPostgresStore(db.DB())
-	serviceOptions := sitebuilds.Options{Mode: sitebuilds.ModeOn, CallbackURL: CallbackURL, NodeImage: "node"}
+	serviceOptions := sitebuilds.Options{Mode: sitebuilds.ModeOn, CallbackURL: CallbackURL, NodeImage: FakeNodeMirror}
 	if options.Members != nil {
 		serviceOptions.Members = options.Members
 	}

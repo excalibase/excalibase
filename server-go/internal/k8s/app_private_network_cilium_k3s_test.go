@@ -17,6 +17,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
 const (
@@ -24,15 +25,15 @@ const (
 	netOtherProject = "org2-proj-netb"
 	netEdge         = "edge-controller"
 	netPlatform     = "excalibase-platform"
-	netAppImage     = "nginxinc/nginx-unprivileged:1.27"
+	netAppImage     = testimages.NginxUnprivileged127
 	netAppPort      = 8080
 	netDBPort       = 5432
 	// NATS serves HTTP monitoring on 8222 and its client protocol on 4222 (EXC-525).
-	netQueueImage    = "nats:2.10-alpine"
+	netQueueImage    = testimages.NATS210Alpine
 	netQueueHTTPPort = 8222
 	netQueueTCPPort  = 4222
 	// An internal-only Redis: no HTTP port, no route (EXC-525).
-	netCacheImage = "redis:7.4-alpine"
+	netCacheImage = testimages.Redis74Alpine
 	netCachePort  = 6379
 )
 

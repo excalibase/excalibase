@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"os/exec"
 	"strings"
 	"testing"
@@ -52,10 +53,10 @@ func TestDockerBackupAdapter_RestoreE2E(t *testing.T) {
 
 	// --- Source postgres + seed -------------------------------------------
 	pgPwd := testutil.FixturePassword("pg-restore-int")
-	if err := imagepull.EnsureLocal(ctx, "postgres:16-alpine"); err != nil {
+	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		t.Fatal(err)
 	}
-	pgC, err := tcpg.Run(ctx, "postgres:16-alpine",
+	pgC, err := tcpg.Run(ctx, testimages.Postgres16Alpine,
 		tcpg.WithDatabase("app"),
 		tcpg.WithUsername("postgres"),
 		tcpg.WithPassword(pgPwd),
@@ -190,10 +191,10 @@ func TestDockerBackupAdapter_RestoreRejectedCredentialsE2E(t *testing.T) {
 	defer cancel()
 
 	pgPwd := testutil.FixturePassword("pg-restore-reject")
-	if err := imagepull.EnsureLocal(ctx, "postgres:16-alpine"); err != nil {
+	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		t.Fatal(err)
 	}
-	pgC, err := tcpg.Run(ctx, "postgres:16-alpine",
+	pgC, err := tcpg.Run(ctx, testimages.Postgres16Alpine,
 		tcpg.WithDatabase("app"),
 		tcpg.WithUsername("postgres"),
 		tcpg.WithPassword(pgPwd),

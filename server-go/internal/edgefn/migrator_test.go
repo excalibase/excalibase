@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"testing"
 
 	_ "github.com/lib/pq"
@@ -17,10 +18,10 @@ import (
 func setupMigratorPG(t *testing.T) (*sql.DB, func()) {
 	t.Helper()
 	ctx := context.Background()
-	if err := imagepull.EnsureLocal(ctx, "postgres:16-alpine"); err != nil {
+	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		t.Fatal(err)
 	}
-	c, err := postgres.Run(ctx, "postgres:16-alpine",
+	c, err := postgres.Run(ctx, testimages.Postgres16Alpine,
 		postgres.WithDatabase("migrate_test"),
 		postgres.WithUsername("postgres"),
 		postgres.WithPassword("postgres"),
@@ -270,10 +271,10 @@ func TestApplySchema_IndexRemovedIsNoOp(t *testing.T) {
 func setupMigratorPGWithVector(t *testing.T) (*sql.DB, func()) {
 	t.Helper()
 	ctx := context.Background()
-	if err := imagepull.EnsureLocal(ctx, "pgvector/pgvector:pg16"); err != nil {
+	if err := imagepull.EnsureLocal(ctx, testimages.PGVectorPG16); err != nil {
 		t.Fatal(err)
 	}
-	c, err := postgres.Run(ctx, "pgvector/pgvector:pg16",
+	c, err := postgres.Run(ctx, testimages.PGVectorPG16,
 		postgres.WithDatabase("migrate_test"),
 		postgres.WithUsername("postgres"),
 		postgres.WithPassword("postgres"),

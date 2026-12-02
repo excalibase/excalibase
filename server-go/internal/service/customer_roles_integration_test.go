@@ -11,6 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
 	"github.com/excalibase/provisioning-poc/internal/pgscram"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"github.com/lib/pq"
 )
 
@@ -26,9 +27,13 @@ const (
 	mongoWriter           = "mongo_writer"
 )
 
-func TestCustomerRolesOnPostgres15(t *testing.T) { customerRoleSuite(t, "postgres:15-alpine", false) }
+func TestCustomerRolesOnPostgres15(t *testing.T) {
+	customerRoleSuite(t, testimages.Postgres15Alpine, false)
+}
 
-func TestCustomerRolesOnPostgres17(t *testing.T) { customerRoleSuite(t, "postgres:17-alpine", true) }
+func TestCustomerRolesOnPostgres17(t *testing.T) {
+	customerRoleSuite(t, testimages.Postgres17Alpine, true)
+}
 
 // protectedRoles are what a project database holds that is not the owner's:
 // the platform's roles, the DocumentDB roles and a Mongo user.

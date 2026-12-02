@@ -5,15 +5,21 @@ package service
 import (
 	"database/sql"
 	"testing"
+
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
 // The engine withholds a delete whose event lacks the full old row (it cannot
 // judge the subscriber's permission on a key alone), so every published table
 // must keep REPLICA IDENTITY FULL for as long as it is published.
 
-func TestRealtimeIdentityOnPostgres15(t *testing.T) { realtimeIdentitySuite(t, "postgres:15-alpine") }
+func TestRealtimeIdentityOnPostgres15(t *testing.T) {
+	realtimeIdentitySuite(t, testimages.Postgres15Alpine)
+}
 
-func TestRealtimeIdentityOnPostgres17(t *testing.T) { realtimeIdentitySuite(t, "postgres:17-alpine") }
+func TestRealtimeIdentityOnPostgres17(t *testing.T) {
+	realtimeIdentitySuite(t, testimages.Postgres17Alpine)
+}
 
 type realtimeIdentityCase struct {
 	pg    *rolePostgres

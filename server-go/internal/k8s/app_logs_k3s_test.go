@@ -8,14 +8,15 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
 // Run with: go test ./internal/k8s/ -tags=live -run TestK3sAppLogs -v -timeout 30m
 func TestK3sAppLogs(t *testing.T) {
 	g := startGVisorK3s(t, gvisorPlatformSystrap)
 	namespace := g.createNamespace(t, "org1-proj-logs")
-	web := liveApp("web", "nginxinc/nginx-unprivileged:1.27", 8080)
-	other := liveApp("other", "nginxinc/nginx-unprivileged:1.27", 8080)
+	web := liveApp("web", testimages.NginxUnprivileged127, 8080)
+	other := liveApp("other", testimages.NginxUnprivileged127, 8080)
 	for _, app := range []*apphost.App{web, other} {
 		if err := g.deployApp(t, namespace, app, 3*time.Minute); err != nil {
 			t.Fatalf("deploy %s: %v", app.Name, err)

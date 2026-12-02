@@ -22,8 +22,10 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/sites"
 )
 
+// siteBuildTestImage is the build image the product offers for Node 22, pinned by digest.
+var siteBuildTestImage = sitebuilds.PinnedNodeImages["22"]
+
 const (
-	siteBuildTestImage = "node:22-bookworm"
 	gitServerNamespace = "gitsrv"
 	gitServerPort      = 9418
 	siteBuildWait      = 12 * time.Minute

@@ -234,7 +234,7 @@ func checkBuildSpec(t *testing.T, spec sitebuilds.RunSpec) {
 	if _, leaked := spec.Env["DB_PASSWORD"]; leaked {
 		t.Error("a secret not marked build-visible reached the build")
 	}
-	if spec.Image != "node:22-bookworm" || spec.Commit != sitebuildstest.HeadSHA || spec.CloneToken == "" || spec.Memory != "2Gi" ||
+	if spec.Image != sitebuildstest.FakeBuildImage || spec.Commit != sitebuildstest.HeadSHA || spec.CloneToken == "" || spec.Memory != "2Gi" ||
 		spec.Timeout != 10*time.Minute || !strings.HasSuffix(spec.CloneURL, "/acme/site.git") {
 		t.Errorf("spec %+v", spec)
 	}

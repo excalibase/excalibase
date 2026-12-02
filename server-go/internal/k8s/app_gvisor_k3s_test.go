@@ -15,11 +15,12 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
 // rootImage runs as root and serves :80 from /tmp, so it holds up under the read-only root every app gets
 // (stock nginx writes /var/cache/nginx and crashloops there, EXC-732).
-const rootImage = "busybox:1.36"
+const rootImage = testimages.Busybox136
 
 const rootPage = "Welcome to the root app"
 
@@ -193,7 +194,7 @@ func assertUnschedulableFailsFast(t *testing.T, g *gvisorCluster, namespace stri
 func TestK3sGVisorStockNginx(t *testing.T) {
 	g := startGVisorK3s(t, gvisorPlatformSystrap)
 	namespace := g.createNamespace(t, "org1-proj1")
-	app := liveApp("web", "nginx:1.29-alpine", 80)
+	app := liveApp("web", testimages.Nginx129Alpine, 80)
 	app.HealthCheckPath = "/"
 	if err := g.deployApp(t, namespace, app, 4*time.Minute); err != nil {
 		t.Logf("nginx log: %s", g.podLog(t, namespace, "web"))

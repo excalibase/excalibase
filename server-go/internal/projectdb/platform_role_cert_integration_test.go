@@ -13,6 +13,7 @@ import (
 	"encoding/pem"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"math/big"
 	"net/url"
 	"strings"
@@ -127,10 +128,10 @@ func startCertPostgres(t *testing.T) certPostgres {
 	file := func(name string, content []byte, mode int64) testcontainers.ContainerFile {
 		return testcontainers.ContainerFile{Reader: strings.NewReader(string(content)), ContainerFilePath: name, FileMode: mode}
 	}
-	if err := imagepull.EnsureLocal(ctx, "postgres:17-alpine"); err != nil {
+	if err := imagepull.EnsureLocal(ctx, testimages.Postgres17Alpine); err != nil {
 		t.Fatal(err)
 	}
-	pg, err := postgres.Run(ctx, "postgres:17-alpine",
+	pg, err := postgres.Run(ctx, testimages.Postgres17Alpine,
 		postgres.WithDatabase("app"), postgres.WithUsername("postgres"), postgres.WithPassword("super-pw"),
 		testcontainers.WithFiles(
 			file("/tls/server.crt", serverCert, 0o644),

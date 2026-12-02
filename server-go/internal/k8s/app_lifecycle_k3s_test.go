@@ -8,13 +8,15 @@ import (
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
 // Run with: go test ./internal/k8s/ -tags=live -run TestK3sAppLifecycle -v -timeout 30m
 func TestK3sAppLifecycle(t *testing.T) {
 	g := startGVisorK3s(t, gvisorPlatformSystrap)
 	namespace := g.createNamespace(t, "org1-proj-life")
-	app := liveApp("life", "nginxinc/nginx-unprivileged:1.27", 8080)
+	app := liveApp("life", testimages.NginxUnprivileged127, 8080)
 	app.Replicas = 1
 	if err := g.deployApp(t, namespace, app, 3*time.Minute); err != nil {
 		t.Fatalf("deploy: %v", err)

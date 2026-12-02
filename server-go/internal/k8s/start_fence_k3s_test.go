@@ -22,6 +22,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fenceprobe"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
 // EXC-622: a pod's egress fence is programmed after the pod starts on some
@@ -39,7 +40,7 @@ const (
 	// A fenced deploy is repeated: a window may open on some starts only.
 	fenceDeploysPerRuntime = 3
 	// The current production chart's runtime image.
-	fenceDenoImage = "excalibase/deno-runtime:1.5.1"
+	fenceDenoImage = testimages.DenoRuntime151
 	fenceDenoPort  = "8000"
 	// The production Cilium release (excalibase-service rke2/versions.env).
 	productionCiliumChartVersion = "1.19.6"

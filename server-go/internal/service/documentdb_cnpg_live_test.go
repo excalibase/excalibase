@@ -8,6 +8,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -28,7 +29,7 @@ import (
 
 const (
 	// Inside CloudNativePG 1.30's supported Kubernetes range.
-	documentDBLiveK3s    = "rancher/k3s:v1.35.5-k3s1"
+	documentDBLiveK3s    = testimages.K3S1355
 	documentDBLiveOrg    = "org1"
 	documentDBLiveName   = "ddbproj"
 	documentDBLiveNS     = documentDBLiveOrg + "-" + documentDBLiveName
@@ -36,7 +37,7 @@ const (
 	documentDBLiveAppPW  = "App-Role-Password-1"
 	certManagerManifest  = "https://github.com/cert-manager/cert-manager/releases/download/v1.16.2/cert-manager.yaml"
 	injectorManifestPath = "testdata/documentdb-sidecar-injector.yaml"
-	mongoClientImage     = "mongo:7"
+	mongoClientImage     = testimages.Mongo7
 	mongoProbeScript     = `const r = db.getSiblingDB("probe").items.insertOne({k: "exc-454", n: 1});
 const f = db.getSiblingDB("probe").items.findOne({k: "exc-454"});
 print("inserted=" + r.acknowledged + " found=" + f.k + "/" + f.n);`
