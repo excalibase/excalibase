@@ -218,6 +218,7 @@ describe('SqlEditorPage backfills', () => {
     renderWith('viewer', true);
     await waitFor(() => expect(api.get).toHaveBeenCalledWith(CONFIG));
     await waitFor(() => expect(api.get).toHaveBeenCalledWith(ORGS));
+    expect(await screen.findByTestId('run-query-btn')).toBeInTheDocument();
     expect(screen.queryByTestId('backfill-panel')).not.toBeInTheDocument();
   });
 });

@@ -102,11 +102,7 @@ export function SqlEditorPage() {
   runQueryRef.current = () => {
     if (!viewRef.current) return;
     // Run selected text if any, otherwise full editor content
-    const sel = viewRef.current.state.selection.main;
-    const hasSelection = sel.from < sel.to;
-    const queryText = hasSelection
-      ? viewRef.current.state.sliceDoc(sel.from, sel.to).trim()
-      : viewRef.current.state.doc.toString().trim();
+    const queryText = selectedOrWhole(viewRef.current).trim();
     if (!queryText) {
       applyQueryResult({ columns: [], rows: [], error: 'Write a query first' });
       return;
