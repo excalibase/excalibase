@@ -4,7 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"sort"
+	"strings"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/abuse"
 	"github.com/excalibase/provisioning-poc/internal/apphost"
@@ -79,5 +82,22 @@ func (s *AppDeployService) StopAppLoadingCode(ctx context.Context, projectID, ap
 	if errors.Is(err, errNoCodeLoad) {
 		return nil, false, nil
 	}
-	return variables, err == nil, err
+	if err != nil {
+		return variables, false, err
+	}
+	s.markEnvCodeStop(ctx, projectID, appID, variables)
+	return variables, true, nil
+}
+
+// markEnvCodeStop leaves the reason on the app, for the Studio banner. The app is
+// already stopped, so a failure is logged and the stop stands.
+func (s *AppDeployService) markEnvCodeStop(ctx context.Context, projectID, appID string, variables []string) {
+	suspension := &apphost.Suspension{
+		Kind:   apphost.SuspensionEnvCode,
+		Reason: fmt.Sprintf("its settings load code from outside its image (%s)", strings.Join(variables, ", ")),
+		At:     time.Now().UTC(),
+	}
+	if err := s.markSuspended(ctx, projectID, appID, suspension); err != nil {
+		log.Printf("app %s/%s is stopped for loading code, but not marked: %v", projectID, appID, err)
+	}
 }

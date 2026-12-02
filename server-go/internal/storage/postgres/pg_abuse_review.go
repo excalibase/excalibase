@@ -88,7 +88,7 @@ func recordFindingIn(ctx context.Context, tx *sql.Tx, f behaviour.Finding, evide
 	if !inserted {
 		return behaviour.OutcomeUpdated, nil
 	}
-	if err := appendReviewEvent(ctx, tx, reviewID, now, "", behaviour.EventOpened, "", evidence); err != nil {
+	if err := appendReviewEvent(ctx, tx, reviewEntry{reviewID: reviewID, at: now, action: behaviour.EventOpened, evidence: evidence}); err != nil {
 		return "", err
 	}
 	return behaviour.OutcomeOpened, nil
@@ -114,15 +114,23 @@ func (s *Store) DismissReview(ctx context.Context, id int64, actor, reason strin
 	if err != nil {
 		return fmt.Errorf("dismiss review: %w", err)
 	}
-	if err := appendReviewEvent(ctx, tx, id, now, actor, behaviour.EventDismissed, reason, evidence); err != nil {
+	if err := appendReviewEvent(ctx, tx, reviewEntry{reviewID: id, at: now, actor: actor, action: behaviour.EventDismissed, note: reason, evidence: evidence}); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func appendReviewEvent(ctx context.Context, tx *sql.Tx, reviewID int64, at time.Time, actor, action, note string, evidence []byte) error {
+// reviewEntry is one row of a review's audit trail.
+type reviewEntry struct {
+	reviewID            int64
+	at                  time.Time
+	actor, action, note string
+	evidence            []byte
+}
+
+func appendReviewEvent(ctx context.Context, tx *sql.Tx, entry reviewEntry) error {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO abuse_review_events (review_id, at, actor, action, note, evidence)
-		VALUES ($1, $2, $3, $4, $5, $6)`, reviewID, at, actor, action, note, evidence); err != nil {
+		VALUES ($1, $2, $3, $4, $5, $6)`, entry.reviewID, entry.at, entry.actor, entry.action, entry.note, entry.evidence); err != nil {
 		return fmt.Errorf("record review event: %w", err)
 	}
 	return nil

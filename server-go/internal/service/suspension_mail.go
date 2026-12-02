@@ -92,6 +92,9 @@ func (m *SuspensionMail) send(ctx context.Context, notice adminconsole.Suspensio
 	return nil
 }
 
+// mailSignOff ends every mail these types send.
+const mailSignOff = "\nThe Excalibase team\n"
+
 // SuspendedDataKeptDays is how long the mail promises a suspended account's
 // data stays untouched. Nothing deletes it by itself when the days pass: the
 // promise is a floor, and the mail says so rather than naming a deletion date.
@@ -132,7 +135,7 @@ func (m *SuspensionMail) closureBody() string {
 	} else {
 		b.WriteString(m.supportContact() + " We will review the decision.\n")
 	}
-	b.WriteString("\nThe Excalibase team\n")
+	b.WriteString(mailSignOff)
 	return b.String()
 }
 
@@ -163,7 +166,7 @@ func (m *SuspensionMail) body(rule string, notice adminconsole.SuspensionNotice)
 		SuspendedDataKeptDays, SuspendedDataKeptDays)
 	b.WriteString("\nHow to get unblocked\n" + supportTicketAsk + m.supportContact())
 	b.WriteString(" Tell us what your apps do. If the use is legitimate, we review it and unblock your account.\n")
-	b.WriteString("\nThe Excalibase team\n")
+	b.WriteString(mailSignOff)
 	return b.String()
 }
 

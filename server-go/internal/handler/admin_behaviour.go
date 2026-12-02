@@ -96,8 +96,14 @@ type reviewView struct {
 
 var reviewStatuses = map[string]bool{behaviour.StatusOpen: true, behaviour.StatusDismissed: true, behaviour.StatusActioned: true}
 
+// statusKey is the query parameter that picks which reviews are listed, and the key a dismissal answers with.
+const statusKey = "status"
+
+// stateUnknown is the run state before any detection run is on record.
+const stateUnknown = "unknown"
+
 func (h *AdminBehaviourHandler) List(w http.ResponseWriter, r *http.Request) {
-	status := r.URL.Query().Get("status")
+	status := r.URL.Query().Get(statusKey)
 	if status == "" {
 		status = behaviour.StatusOpen
 	}
@@ -157,7 +163,7 @@ func (h *AdminBehaviourHandler) Dismiss(w http.ResponseWriter, r *http.Request) 
 	if err := h.audit.LogAudit(r.Context(), entry); err != nil {
 		log.Printf("ERROR: audit %s %d: %v", auditActionReviewDismiss, id, err)
 	}
-	writeJSON(w, map[string]any{"id": id, "status": behaviour.StatusDismissed})
+	writeJSON(w, map[string]any{"id": id, statusKey: behaviour.StatusDismissed})
 }
 
 // detectionView is whether detection can see, for the admin banner. State is
@@ -173,12 +179,12 @@ func (h *AdminBehaviourHandler) detection(ctx context.Context) detectionView {
 		return detectionView{Health: behaviour.Health{State: "off"}, UnmeasuredApps: []behaviour.Unmeasured{}}
 	}
 	if h.runs == nil {
-		return detectionView{Health: behaviour.Health{State: "unknown"}, UnmeasuredApps: []behaviour.Unmeasured{}}
+		return detectionView{Health: behaviour.Health{State: stateUnknown}, UnmeasuredApps: []behaviour.Unmeasured{}}
 	}
 	state, err := h.runs.LatestRunState(ctx)
 	if err != nil {
 		log.Printf("ERROR: admin behaviour: read the run ledger: %v", err)
-		return detectionView{Health: behaviour.Health{State: "unknown"}, UnmeasuredApps: []behaviour.Unmeasured{}}
+		return detectionView{Health: behaviour.Health{State: stateUnknown}, UnmeasuredApps: []behaviour.Unmeasured{}}
 	}
 	view := detectionView{Health: behaviour.Assess(state, h.now(), h.staleAfter), UnmeasuredApps: []behaviour.Unmeasured{}}
 	if state.Latest != nil && state.Latest.Unmeasured != nil {

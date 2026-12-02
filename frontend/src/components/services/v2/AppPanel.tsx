@@ -8,6 +8,7 @@ import { useProjectRole } from '../../../hooks/useProjectRole';
 import { CurrentDeploy, DiskStopBanner, RestartsBanner, Settings, Variables } from '../../../pages/ContainerDetailPage';
 import { AppDiskCard } from '../../containers/AppDiskCard';
 import { CrashLoopNotice } from '../../containers/CrashLoopNotice';
+import { EnvCodeNotice } from '../../containers/EnvCodeNotice';
 import { DeployPolicyCard } from '../../containers/DeployPolicyCard';
 import { VerifyAccountCard } from '../../trust/VerifyAccountCard';
 import { AppDomains, HostCertificateBadge } from '../../containers/AppDomains';
@@ -69,6 +70,7 @@ function Overview({ projectId, app, deploys }: DeploysProps) {
       {isTrustRequired(actionError) && <VerifyAccountCard />}
       <DiskStopBanner reason={diskStopReason(app, newest)} />
       <CrashLoopNotice app={app} canStart={canDevelop} onError={setLifecycleError} followMs={POLL_MS} />
+      <EnvCodeNotice app={app} />
       <RestartsBanner app={app} />
       <CurrentDeploy deploy={newest} />
       {newest?.finishedAt && <p className="text-xs text-text-tertiary">Last finished {formatWhen(newest.finishedAt)}</p>}

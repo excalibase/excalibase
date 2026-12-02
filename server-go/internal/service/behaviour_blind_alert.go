@@ -28,7 +28,7 @@ func (b *BehaviourBlindAlert) SetBlind(ctx context.Context, blind bool, detail s
 	now := b.now()
 	change := b.alerts.Track("", BehaviourBlindMetric, blind, func() domain.Alert {
 		return domain.Alert{
-			ID: "behaviour.detection-" + now.UTC().Format("20060102T150405"), Severity: "CRITICAL",
+			ID: "behaviour.detection-" + now.UTC().Format("20060102T150405"), Severity: alertSeverityCritical,
 			Message:   detail + ": no app is being checked for abuse until it recovers",
 			Timestamp: &domain.FlexTime{Time: now},
 		}

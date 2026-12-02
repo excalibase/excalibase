@@ -22,7 +22,7 @@ const (
 	// stopFailedAuditEvery bounds the rows a stop that keeps failing writes, per app.
 	stopFailedAuditEvery  = time.Hour
 	breakerMetric         = "codeLoadReconcileBreaker"
-	codeLoadAlertSeverity = "CRITICAL"
+	alertSeverityCritical = "CRITICAL"
 )
 
 // ErrCodeLoadBreakerTripped: a run found more apps than it may stop on its own.
@@ -39,6 +39,11 @@ type CodeLoadTarget interface {
 	StopAppLoadingCode(ctx context.Context, projectID, appID string) ([]string, bool, error)
 }
 
+// CodeLoadNotifier tells the app's owners it was stopped. Optional.
+type CodeLoadNotifier interface {
+	AppStoppedForCode(ctx context.Context, app *apphost.App, variables []string)
+}
+
 // CodeLoadReconciler stops running apps whose stored environment, args or
 // pre-deploy command, or those of their last deploy, fail the code-load guard
 // (EXC-844). The guard refuses at deploy time, so an app deployed before it,
@@ -49,10 +54,17 @@ type CodeLoadReconciler struct {
 	sink   abuse.CodeLoadSink
 	audit  abuse.AuditWriter
 	alerts CrashAlerter
+	notify CodeLoadNotifier
 	now    func() time.Time
 
 	mu         sync.Mutex
 	failedSeen map[string]time.Time
+}
+
+// WithNotifier sets who tells the owners an app was stopped.
+func (r *CodeLoadReconciler) WithNotifier(notify CodeLoadNotifier) *CodeLoadReconciler {
+	r.notify = notify
+	return r
 }
 
 // WithAlerts sets where the circuit breaker raises its platform alert.
@@ -139,7 +151,7 @@ func (r *CodeLoadReconciler) trackBreaker(tripped bool, flagged int) {
 	r.alerts.Track("", breakerMetric, tripped, func() domain.Alert {
 		return domain.Alert{
 			ID:       fmt.Sprintf("%s-%d", breakerMetric, r.now().UnixNano()),
-			Severity: codeLoadAlertSeverity,
+			Severity: alertSeverityCritical,
 			Message:  fmt.Sprintf("%d apps load code from outside their image. More than %d at once is held for a person: none were stopped. Review them in the behaviour review list.", flagged, MaxCodeLoadStopsPerRun),
 		}
 	})
@@ -159,6 +171,9 @@ func (r *CodeLoadReconciler) stop(ctx context.Context, item flaggedApp) (bool, e
 	metrics.CodeLoadReconciled("stopped")
 	log.Printf("code-load reconcile: stopped app %s/%s, it loads code through %s", app.ProjectID, app.ID, strings.Join(stoppedVariables, ","))
 	r.record(ctx, r.subject(app), stoppedVariables, abuse.AuditActionEnvCodeStopped)
+	if r.notify != nil {
+		r.notify.AppStoppedForCode(ctx, app, stoppedVariables)
+	}
 	return true, nil
 }
 
