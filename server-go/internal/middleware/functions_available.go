@@ -5,6 +5,12 @@ import (
 	"net/http"
 )
 
+const (
+	headerContentType = "Content-Type"
+	jsonContentType   = "application/json"
+	jsonErrorKey      = "error"
+)
+
 // FunctionsUnavailableMessage is what every surface says when this install runs no function runtime.
 const FunctionsUnavailableMessage = "functions are not available on this install"
 
@@ -16,9 +22,9 @@ func RequireFunctions(available bool) func(http.Handler) http.Handler {
 			return next
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set(headerContentType, jsonContentType)
 			w.WriteHeader(http.StatusServiceUnavailable)
-			_ = json.NewEncoder(w).Encode(map[string]string{"error": FunctionsUnavailableMessage, "code": "functions_unavailable"})
+			_ = json.NewEncoder(w).Encode(map[string]string{jsonErrorKey: FunctionsUnavailableMessage, "code": "functions_unavailable"})
 		})
 	}
 }
