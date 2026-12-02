@@ -38,6 +38,6 @@ func TestAppPreviewSettings_SaveByKeyInPostgres(t *testing.T) {
 	if err != nil || got.Previews.Mode != sitebuilds.PreviewModePullRequests || !got.Previews.PublicLinks {
 		t.Errorf("stored %+v %v", got, err)
 	}
-	checkMigrationDownAndUp(t, h, "000150_app_previews", `SELECT COUNT(*) FROM information_schema.columns
+	checkMigrationDownAndUp(t, h, "000151_app_previews", `SELECT COUNT(*) FROM information_schema.columns
 		WHERE table_name = 'app_git_connections' AND column_name = 'preview_settings'`)
 }
