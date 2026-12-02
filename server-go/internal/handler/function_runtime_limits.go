@@ -15,7 +15,7 @@ const runtimeLimitPause = 5 * time.Second
 // only sets the cap on a runtime that exists, in place. A project whose monthly state cannot be read is
 // left as it is. A single host has one shared runtime, with no per-project pod to cap.
 func (h *FunctionHandler) EnforceRuntimeLimits(ctx context.Context) {
-	if h.k8sClient == nil || h.instanceStore == nil || !h.limits.Enabled(ctx) {
+	if h.host() == nil || h.instanceStore == nil || !h.limits.Enabled(ctx) {
 		return
 	}
 	instances, err := h.instanceStore.FindAll()
@@ -46,7 +46,7 @@ func (h *FunctionHandler) capRuntime(ctx context.Context, projectID, namespace s
 	if !known {
 		return false
 	}
-	changed, err := h.k8sClient.ApplyFunctionRuntimeCap(ctx, namespace, want.EgressBitsPerSecond)
+	changed, err := h.host().ApplyCap(ctx, namespace, want.EgressBitsPerSecond)
 	if err != nil {
 		log.Printf("function plan limits: %s: %v", projectID, err)
 		return false
