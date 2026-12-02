@@ -7,6 +7,9 @@ import { api } from '../api/client';
 import { RolesPage } from './RolesPage';
 import { ExtensionsPage } from './ExtensionsPage';
 import { TypesPage } from './TypesPage';
+import { TriggersPage } from './TriggersPage';
+import { IndexesPage } from './IndexesPage';
+import { FunctionsPage } from './FunctionsPage';
 
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 
@@ -29,6 +32,9 @@ const PAGES: [string, ComponentType, string, string][] = [
   ['Roles', RolesPage, 'Roles', 'Database Roles'],
   ['Extensions', ExtensionsPage, 'Extensions', 'Extensions'],
   ['Types', TypesPage, 'Types', 'User-Defined Types'],
+  ['Triggers', TriggersPage, 'Triggers', 'Triggers'],
+  ['Indexes', IndexesPage, 'Indexes', 'Indexes'],
+  ['Functions', FunctionsPage, 'Functions', 'Database Functions'],
 ];
 
 describe.each(PAGES)('%s page title', (_name, Page, title, oldTitle) => {
