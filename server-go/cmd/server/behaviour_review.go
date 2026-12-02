@@ -11,6 +11,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/service"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // reviewTables is what the detector needs from the platform store.
@@ -56,7 +57,7 @@ func newAdminBehaviourHandler(cfg config.AppConfig, store any) *handler.AdminBeh
 		log.Printf("behaviour review: the platform store keeps no review tables; the admin routes are not mounted")
 		return nil
 	}
-	staleAfter := 3 * cfg.Behaviour.EvalEvery
+	staleAfter := behaviourStaleAfter(cfg)
 	runs, _ := store.(handler.RunStates)
 	return handler.NewAdminBehaviourHandler(reviews, reviews, cfg.Behaviour.MuteDays).
 		WithDetection(runs, behaviourReviewOn(cfg), staleAfter, time.Now)
@@ -97,4 +98,27 @@ func measurementBuiltError(meterOn, reviewOn, meterBuilt, detectorBuilt, tablesK
 		return errors.New("FEATURE_BEHAVIOURREVIEW is on but the detector could not be built (see the behaviour review log line above)")
 	}
 	return nil
+}
+
+const (
+	behaviourWatchdogLockID   int64 = 0x6168_0acb_b0a7_c4d0
+	behaviourWatchdogInterval       = time.Minute
+)
+
+// behaviourStaleAfter is how long without a run before detection counts as stopped.
+func behaviourStaleAfter(cfg config.AppConfig) time.Duration { return 3 * cfg.Behaviour.EvalEvery }
+
+// startBehaviourWatchdog raises the blind alert when the detection loop has stopped running,
+// which the detector cannot do itself. It is idle while the review flag is off or nothing can alert.
+func startBehaviourWatchdog(cfg config.AppConfig, store any, blind behaviour.BlindAlert) func() {
+	idle := func() {
+		// detection off, or no ledger or alert to watch
+	}
+	runs, hasRuns := store.(behaviour.RunStates)
+	locked, hasLock := store.(storage.PlatformStore)
+	if !behaviourReviewOn(cfg) || blind == nil || !hasRuns || !hasLock {
+		return idle
+	}
+	watchdog := behaviour.NewWatchdog(runs, blind, behaviourStaleAfter(cfg), time.Now)
+	return watchdog.Start(context.Background(), service.NewLeadership(leaderLock(locked, behaviourWatchdogLockID)), behaviourWatchdogInterval)
 }

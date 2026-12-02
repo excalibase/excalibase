@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
@@ -21,12 +22,18 @@ const (
 	maxDismissReason         = 500
 	// maxReviewsListed keeps one response small; the total says how many there are.
 	maxReviewsListed = 500
+	// maxDismissIDs bounds one dismissal; the transaction holds a row lock for each.
+	maxDismissIDs = 200
+	// maxDismissBody holds 200 ids and a 500-character reason with room to spare.
+	maxDismissBody = 16 << 10
 )
 
 // BehaviourReviews is what the behaviour column reads and writes.
 type BehaviourReviews interface {
-	ListReviews(ctx context.Context, status string, untriaged bool) ([]behaviour.Review, error)
-	DismissReview(ctx context.Context, id int64, actor, reason string, now time.Time, muteDays int) error
+	// ListReviews returns at most limit reviews and how many match in all.
+	ListReviews(ctx context.Context, status string, untriaged bool, limit int) ([]behaviour.Review, int, error)
+	// DismissReviews closes every id or none.
+	DismissReviews(ctx context.Context, ids []int64, actor, reason string, now time.Time, muteDays int) error
 }
 
 // AdminBehaviourHandler serves the behaviour reviews to staff (EXC-844). It has
@@ -70,7 +77,7 @@ func (h *AdminBehaviourHandler) Routes(r chi.Router) {
 	// capability exists for a triage reader (EXC-756).
 	r.Use(requireSession)
 	r.Get("/reviews", h.List)
-	r.Post("/reviews/{id}/dismiss", h.Dismiss)
+	r.Post("/reviews/dismiss", h.Dismiss)
 }
 
 type reviewView struct {
@@ -116,13 +123,13 @@ func (h *AdminBehaviourHandler) List(w http.ResponseWriter, r *http.Request) {
 		httpError(w, "untriaged must be true or false", http.StatusBadRequest)
 		return
 	}
-	reviews, err := h.reviews.ListReviews(r.Context(), status, untriaged)
+	reviews, total, err := h.reviews.ListReviews(r.Context(), status, untriaged, maxReviewsListed)
 	if err != nil {
 		consoleFailure(w, "behaviour reviews", err)
 		return
 	}
-	items := make([]reviewView, 0, min(len(reviews), maxReviewsListed))
-	for _, review := range reviews[:min(len(reviews), maxReviewsListed)] {
+	items := make([]reviewView, 0, len(reviews))
+	for _, review := range reviews {
 		items = append(items, reviewView{
 			ID: review.ID, OwnerID: review.OwnerID, OwnerEmail: review.OwnerEmail, OrgID: review.OrgID,
 			ProjectID: review.ProjectID, ProjectName: review.ProjectName, AppID: review.AppID, AppName: review.AppName,
@@ -130,40 +137,69 @@ func (h *AdminBehaviourHandler) List(w http.ResponseWriter, r *http.Request) {
 			LastSeen: review.LastSeen, Peak: review.Peak, Evidence: review.Evidence, TriageNote: review.TriageNote,
 		})
 	}
-	writeJSON(w, map[string]any{"items": items, "total": len(reviews), "detection": h.detection(r.Context())})
+	writeJSON(w, map[string]any{"items": items, "total": total, "muteDays": h.muteDays, "detection": h.detection(r.Context())})
 }
 
+// dismissRequest closes the reviews in ids with one written reason.
+type dismissRequest struct {
+	IDs    []int64 `json:"ids"`
+	Reason string  `json:"reason"`
+}
+
+// Dismiss closes every review in the request or none of them.
 func (h *AdminBehaviourHandler) Dismiss(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
-	if err != nil || id <= 0 {
-		httpError(w, "the review id must be a number", http.StatusBadRequest)
+	var req dismissRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxDismissBody)).Decode(&req); err != nil {
+		httpError(w, "the body must be JSON with ids and a reason", http.StatusBadRequest)
 		return
 	}
-	reason, ok := decodeReason(w, r)
-	reason = strings.TrimSpace(reason)
-	if !ok {
-		return
-	}
+	reason := strings.TrimSpace(req.Reason)
 	if reason == "" || len(reason) > maxDismissReason {
 		httpError(w, "a reason of 1 to 500 characters is required", http.StatusBadRequest)
 		return
 	}
+	ids, ok := uniqueReviewIDs(req.IDs)
+	if !ok {
+		httpError(w, "ids must hold 1 to 200 review ids", http.StatusBadRequest)
+		return
+	}
 	actor := consoleActor(r)
-	err = h.reviews.DismissReview(r.Context(), id, actor.ID, reason, time.Now(), h.muteDays)
+	err := h.reviews.DismissReviews(r.Context(), ids, actor.ID, reason, time.Now(), h.muteDays)
 	if errors.Is(err, behaviour.ErrReviewNotOpen) {
 		httpError(w, err.Error(), http.StatusNotFound)
 		return
 	}
 	if err != nil {
-		consoleFailure(w, "dismiss behaviour review", err)
+		consoleFailure(w, "dismiss behaviour reviews", err)
 		return
 	}
-	entry := &domain.AuditEntry{UserID: actor.ID, Action: auditActionReviewDismiss, Resource: auditResourceReview,
-		ResourceID: strconv.FormatInt(id, 10), Details: reason, IPAddress: actor.IP}
-	if err := h.audit.LogAudit(r.Context(), entry); err != nil {
-		log.Printf("ERROR: audit %s %d: %v", auditActionReviewDismiss, id, err)
+	for _, id := range ids {
+		entry := &domain.AuditEntry{UserID: actor.ID, Action: auditActionReviewDismiss, Resource: auditResourceReview,
+			ResourceID: strconv.FormatInt(id, 10), Details: reason, IPAddress: actor.IP}
+		if err := h.audit.LogAudit(r.Context(), entry); err != nil {
+			log.Printf("ERROR: audit %s %d: %v", auditActionReviewDismiss, id, err)
+		}
 	}
-	writeJSON(w, map[string]any{"id": id, statusKey: behaviour.StatusDismissed})
+	writeJSON(w, map[string]any{"ids": ids, statusKey: behaviour.StatusDismissed})
+}
+
+// uniqueReviewIDs keeps the first of each id in order; false when the list is empty, too long or holds a non-positive id.
+func uniqueReviewIDs(ids []int64) ([]int64, bool) {
+	if len(ids) == 0 || len(ids) > maxDismissIDs {
+		return nil, false
+	}
+	seen := make(map[int64]bool, len(ids))
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			return nil, false
+		}
+		if !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out, true
 }
 
 // detectionView is whether detection can see, for the admin banner. State is

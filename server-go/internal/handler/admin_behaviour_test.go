@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -19,24 +20,30 @@ import (
 type fakeReviews struct {
 	listed    string
 	untriaged bool
+	limit     int
 	dismissed []dismissCall
 	err       error
 	rows      []behaviour.Review
 }
 
 type dismissCall struct {
-	id            int64
+	ids           []int64
 	actor, reason string
 	muteDays      int
 }
 
-func (f *fakeReviews) ListReviews(_ context.Context, status string, untriaged bool) ([]behaviour.Review, error) {
-	f.listed, f.untriaged = status, untriaged
-	return f.rows, f.err
+// ListReviews answers like the store: at most limit rows, and the count of every match.
+func (f *fakeReviews) ListReviews(_ context.Context, status string, untriaged bool, limit int) ([]behaviour.Review, int, error) {
+	f.listed, f.untriaged, f.limit = status, untriaged, limit
+	rows := f.rows
+	if limit > 0 && len(rows) > limit {
+		rows = rows[:limit]
+	}
+	return rows, len(f.rows), f.err
 }
 
-func (f *fakeReviews) DismissReview(_ context.Context, id int64, actor, reason string, _ time.Time, muteDays int) error {
-	f.dismissed = append(f.dismissed, dismissCall{id, actor, reason, muteDays})
+func (f *fakeReviews) DismissReviews(_ context.Context, ids []int64, actor, reason string, _ time.Time, muteDays int) error {
+	f.dismissed = append(f.dismissed, dismissCall{ids, actor, reason, muteDays})
 	return f.err
 }
 
@@ -49,6 +56,7 @@ func (f *fakeAudit) LogAudit(_ context.Context, e *domain.AuditEntry) error {
 
 const (
 	reviewsPath = "/api/admin/behaviour/reviews"
+	dismissPath = reviewsPath + "/dismiss"
 	adminRole   = "platform_admin"
 )
 
@@ -82,7 +90,7 @@ func TestAdminBehaviour_OnlyAPlatformAdminSessionGetsIn(t *testing.T) {
 		if w := behaviourDo(router, http.MethodGet, reviewsPath, ""); w.Code != http.StatusForbidden {
 			t.Errorf("list as %s = %d, want 403", role, w.Code)
 		}
-		if w := behaviourDo(router, http.MethodPost, reviewsPath+"/1/dismiss", `{"reason":"checked, fine"}`); w.Code != http.StatusForbidden {
+		if w := behaviourDo(router, http.MethodPost, dismissPath, `{"ids":[1],"reason":"checked, fine"}`); w.Code != http.StatusForbidden {
 			t.Errorf("dismiss as %s = %d, want 403", role, w.Code)
 		}
 	}
@@ -102,7 +110,7 @@ func TestAdminBehaviour_NoTokenMayListOrDismiss(t *testing.T) {
 		if w := behaviourDo(router, http.MethodGet, reviewsPath, ""); w.Code != http.StatusForbidden {
 			t.Errorf("%s: list = %d, want 403", name, w.Code)
 		}
-		if w := behaviourDo(router, http.MethodPost, reviewsPath+"/7/dismiss", `{"reason":"checked, fine"}`); w.Code != http.StatusForbidden {
+		if w := behaviourDo(router, http.MethodPost, dismissPath, `{"ids":[7],"reason":"checked, fine"}`); w.Code != http.StatusForbidden {
 			t.Errorf("%s: dismiss = %d, want 403", name, w.Code)
 		}
 	}
@@ -162,37 +170,41 @@ func TestAdminBehaviour_AnEmptyListIsAnArrayNotNull(t *testing.T) {
 	}
 }
 
-func TestAdminBehaviour_DismissNeedsAReasonAndWritesTheAuditRow(t *testing.T) {
+func TestAdminBehaviour_DismissNeedsAReasonAndIdsAndWritesAnAuditRowEach(t *testing.T) {
 	reviews, audit := &fakeReviews{}, &fakeAudit{}
 	router := behaviourRouter(adminRole, auth.ScopeSession, reviews, audit)
-	if w := behaviourDo(router, http.MethodPost, reviewsPath+"/7/dismiss", `{"reason":"  "}`); w.Code != http.StatusBadRequest {
-		t.Fatalf("blank reason = %d, want 400", w.Code)
-	}
-	if w := behaviourDo(router, http.MethodPost, reviewsPath+"/x/dismiss", `{"reason":"fine"}`); w.Code != http.StatusBadRequest {
-		t.Fatalf("bad id = %d, want 400", w.Code)
-	}
-	if w := behaviourDo(router, http.MethodPost, reviewsPath+"/7/dismiss", `{"reason":"`+strings.Repeat("a", 501)+`"}`); w.Code != http.StatusBadRequest {
-		t.Fatalf("long reason = %d, want 400", w.Code)
+	for name, body := range map[string]string{
+		"blank reason": `{"ids":[7],"reason":"  "}`,
+		"long reason":  `{"ids":[7],"reason":"` + strings.Repeat("a", 501) + `"}`,
+		"no ids":       `{"ids":[],"reason":"fine"}`,
+		"bad id":       `{"ids":[0],"reason":"fine"}`,
+		"too many ids": `{"ids":[` + strings.TrimSuffix(strings.Repeat("1,", maxDismissIDs+1), ",") + `],"reason":"fine"}`,
+	} {
+		if w := behaviourDo(router, http.MethodPost, dismissPath, body); w.Code != http.StatusBadRequest {
+			t.Fatalf("%s = %d, want 400", name, w.Code)
+		}
 	}
 	if len(reviews.dismissed) != 0 || len(audit.entries) != 0 {
 		t.Fatal("a refused request must change nothing")
 	}
-	w := behaviourDo(router, http.MethodPost, reviewsPath+"/7/dismiss", `{"reason":"customer runs a CDN, checked"}`)
+	w := behaviourDo(router, http.MethodPost, dismissPath, `{"ids":[7,8,7],"reason":"customer runs a CDN, checked"}`)
 	if w.Code != http.StatusOK {
 		t.Fatalf("dismiss = %d: %s", w.Code, w.Body.String())
 	}
-	if got := reviews.dismissed; len(got) != 1 || got[0] != (dismissCall{7, "boss", "customer runs a CDN, checked", 14}) {
-		t.Fatalf("dismissed = %+v", got)
+	got := reviews.dismissed
+	if len(got) != 1 || !reflect.DeepEqual(got[0], dismissCall{[]int64{7, 8}, "boss", "customer runs a CDN, checked", 14}) {
+		t.Fatalf("dismissed = %+v; want one call with the ids once each", got)
 	}
-	if len(audit.entries) != 1 || audit.entries[0].Action != "behaviour.review.dismiss" || audit.entries[0].ResourceID != "7" || audit.entries[0].UserID != "boss" {
-		t.Fatalf("audit = %+v", audit.entries)
+	if len(audit.entries) != 2 || audit.entries[0].Action != "behaviour.review.dismiss" || audit.entries[0].ResourceID != "7" ||
+		audit.entries[1].ResourceID != "8" || audit.entries[0].UserID != "boss" {
+		t.Fatalf("audit = %+v; want one row per review", audit.entries)
 	}
 }
 
 func TestAdminBehaviour_DismissOfAClosedReviewIs404AndWritesNoAudit(t *testing.T) {
 	reviews, audit := &fakeReviews{err: behaviour.ErrReviewNotOpen}, &fakeAudit{}
 	router := behaviourRouter(adminRole, auth.ScopeSession, reviews, audit)
-	if w := behaviourDo(router, http.MethodPost, reviewsPath+"/7/dismiss", `{"reason":"fine"}`); w.Code != http.StatusNotFound {
+	if w := behaviourDo(router, http.MethodPost, dismissPath, `{"ids":[7,8],"reason":"fine"}`); w.Code != http.StatusNotFound {
 		t.Fatalf("code = %d", w.Code)
 	}
 	if len(audit.entries) != 0 {
@@ -285,7 +297,8 @@ func TestAdminBehaviour_TheListIsCappedButTheTotalIsWhole(t *testing.T) {
 	for i := range rows {
 		rows[i] = behaviour.Review{ID: int64(i + 1), Status: "open"}
 	}
-	router := behaviourRouter(adminRole, auth.ScopeSession, &fakeReviews{rows: rows}, &fakeAudit{})
+	reviews := &fakeReviews{rows: rows}
+	router := behaviourRouter(adminRole, auth.ScopeSession, reviews, &fakeAudit{})
 	var body struct {
 		Items []map[string]any `json:"items"`
 		Total int              `json:"total"`
@@ -295,5 +308,21 @@ func TestAdminBehaviour_TheListIsCappedButTheTotalIsWhole(t *testing.T) {
 	}
 	if len(body.Items) != maxReviewsListed || body.Total != maxReviewsListed+3 {
 		t.Fatalf("listed %d of %d", len(body.Items), body.Total)
+	}
+	if reviews.limit != maxReviewsListed {
+		t.Fatalf("the store was asked for %d rows; the limit belongs in the SQL", reviews.limit)
+	}
+}
+
+func TestAdminBehaviour_TheListSaysHowLongADismissalMutes(t *testing.T) {
+	router := behaviourRouter(adminRole, auth.ScopeSession, &fakeReviews{}, &fakeAudit{})
+	var body struct {
+		MuteDays int `json:"muteDays"`
+	}
+	if err := json.Unmarshal(behaviourDo(router, http.MethodGet, reviewsPath, "").Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.MuteDays != 14 {
+		t.Fatalf("muteDays = %d; the dialog must read it, not hardcode two weeks", body.MuteDays)
 	}
 }

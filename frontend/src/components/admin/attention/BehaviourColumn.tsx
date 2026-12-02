@@ -75,6 +75,11 @@ function emptyText(state: DetectionState | undefined) {
   return state === 'partial' ? 'Nothing flagged among the measured apps.' : '';
 }
 
+const muteWords = (days: number | undefined) => {
+  if (days === undefined) return 'a while';
+  return days === 1 ? '1 day' : `${days} days`;
+};
+
 // The detector looks and records; this column is where a person decides. It acts on nothing.
 export function BehaviourColumn() {
   const query = useBehaviourReviews();
@@ -100,7 +105,7 @@ export function BehaviourColumn() {
       {pending && (
         <ReasonDialog
           title="Dismiss behaviour review"
-          description="The finding is muted for two weeks unless it grows. Nothing is stopped or changed."
+          description={`The finding is muted for ${muteWords(query.data?.muteDays)} unless it grows. Nothing is stopped or changed.`}
           confirmLabel="Dismiss"
           busy={dismiss.isPending}
           error={dismiss.error ? serverErrorMessage(dismiss.error, 'The review could not be dismissed') : undefined}

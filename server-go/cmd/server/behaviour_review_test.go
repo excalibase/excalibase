@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/behaviour"
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/netmeter"
 )
 
@@ -54,4 +55,9 @@ func TestBehaviourSampler_NeedsTheStoreToKeepTheTables(t *testing.T) {
 	if behaviourSampler(netMeterConfig(t, "", ""), struct{}{}, nil) != nil {
 		t.Fatal("a store without the review tables: off, and it says so")
 	}
+}
+
+func TestBehaviourWatchdogStaysIdleWithTheReviewFlagOff(t *testing.T) {
+	stop := startBehaviourWatchdog(config.AppConfig{}, nil, nil)
+	stop()
 }

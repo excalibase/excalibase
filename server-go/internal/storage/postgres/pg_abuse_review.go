@@ -94,18 +94,27 @@ func recordFindingIn(ctx context.Context, tx *sql.Tx, f behaviour.Finding, evide
 	return behaviour.OutcomeOpened, nil
 }
 
-// DismissReview closes an open review and mutes its key for muteDays, or until
-// the finding grows past the peak it had when dismissed. The event row that
-// records it is written in the same transaction.
-func (s *Store) DismissReview(ctx context.Context, id int64, actor, reason string, now time.Time, muteDays int) error {
+// DismissReviews closes open reviews and mutes each key for muteDays, or until
+// the finding grows past the peak it had when dismissed. All of them or none:
+// a review that is not open refuses the lot. Each event row is written in the same transaction.
+func (s *Store) DismissReviews(ctx context.Context, ids []int64, actor, reason string, now time.Time, muteDays int) error {
 	now = now.UTC()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin dismiss: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	for _, id := range ids {
+		if err := dismissOne(ctx, tx, id, actor, reason, now, muteDays); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func dismissOne(ctx context.Context, tx *sql.Tx, id int64, actor, reason string, now time.Time, muteDays int) error {
 	var evidence []byte
-	err = tx.QueryRowContext(ctx, `UPDATE abuse_review SET status = 'dismissed', dismissed_at = $2, dismissed_by = $3,
+	err := tx.QueryRowContext(ctx, `UPDATE abuse_review SET status = 'dismissed', dismissed_at = $2, dismissed_by = $3,
 		dismissed_peak = peak, mute_until = $4 WHERE id = $1 AND status = 'open' RETURNING evidence`,
 		id, now, actor, now.Add(time.Duration(muteDays)*24*time.Hour)).Scan(&evidence)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -114,10 +123,7 @@ func (s *Store) DismissReview(ctx context.Context, id int64, actor, reason strin
 	if err != nil {
 		return fmt.Errorf("dismiss review: %w", err)
 	}
-	if err := appendReviewEvent(ctx, tx, reviewEntry{reviewID: id, at: now, actor: actor, action: behaviour.EventDismissed, note: reason, evidence: evidence}); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return appendReviewEvent(ctx, tx, reviewEntry{reviewID: id, at: now, actor: actor, action: behaviour.EventDismissed, note: reason, evidence: evidence})
 }
 
 // reviewEntry is one row of a review's audit trail.
@@ -160,28 +166,29 @@ func (s *Store) ListReviewEvents(ctx context.Context, reviewID int64) ([]behavio
 	return out, rows.Err()
 }
 
-// ListReviews reads reviews, newest activity first; an empty status reads every one, and untriaged keeps only
-// those with no triage note.
-func (s *Store) ListReviews(ctx context.Context, status string, untriaged bool) ([]behaviour.Review, error) {
+// ListReviews reads up to limit reviews (0 reads every one), newest activity first, and how many match in all;
+// an empty status reads every status, and untriaged keeps only those with no triage note.
+func (s *Store) ListReviews(ctx context.Context, status string, untriaged bool, limit int) ([]behaviour.Review, int, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT r.id, r.owner_id, COALESCE(u.email, ''), r.org_id, r.project_id, r.project_name, r.app_id, r.app_name, r.tier, r.signal, r.status,
-		r.first_seen, r.last_seen, r.peak, r.evidence, r.triage_note, r.dismissed_at, r.dismissed_by, r.dismissed_peak, r.mute_until
+		r.first_seen, r.last_seen, r.peak, r.evidence, r.triage_note, r.dismissed_at, r.dismissed_by, r.dismissed_peak, r.mute_until, COUNT(*) OVER()
 		FROM abuse_review r LEFT JOIN users u ON u.id = r.owner_id
-		WHERE ($1 = '' OR r.status = $1) AND (NOT $2 OR r.triage_note IS NULL) ORDER BY r.last_seen DESC, r.id DESC`, status, untriaged)
+		WHERE ($1 = '' OR r.status = $1) AND (NOT $2 OR r.triage_note IS NULL) ORDER BY r.last_seen DESC, r.id DESC LIMIT NULLIF($3, 0)`, status, untriaged, limit)
 	if err != nil {
-		return nil, fmt.Errorf("list reviews: %w", err)
+		return nil, 0, fmt.Errorf("list reviews: %w", err)
 	}
 	defer rows.Close()
 	var out []behaviour.Review
+	total := 0
 	for rows.Next() {
 		var r behaviour.Review
 		var evidence []byte
 		var dismissedAt, muteUntil sql.NullTime
 		if err := rows.Scan(&r.ID, &r.OwnerID, &r.OwnerEmail, &r.OrgID, &r.ProjectID, &r.ProjectName, &r.AppID, &r.AppName, &r.Tier, &r.Signal, &r.Status,
-			&r.FirstSeen, &r.LastSeen, &r.Peak, &evidence, &r.TriageNote, &dismissedAt, &r.DismissedBy, &r.DismissedPeak, &muteUntil); err != nil {
-			return nil, err
+			&r.FirstSeen, &r.LastSeen, &r.Peak, &evidence, &r.TriageNote, &dismissedAt, &r.DismissedBy, &r.DismissedPeak, &muteUntil, &total); err != nil {
+			return nil, 0, err
 		}
 		if err := json.Unmarshal(evidence, &r.Evidence); err != nil {
-			return nil, fmt.Errorf("review %d evidence: %w", r.ID, err)
+			return nil, 0, fmt.Errorf("review %d evidence: %w", r.ID, err)
 		}
 		r.FirstSeen, r.LastSeen = r.FirstSeen.UTC(), r.LastSeen.UTC()
 		if dismissedAt.Valid {
@@ -194,7 +201,7 @@ func (s *Store) ListReviews(ctx context.Context, status string, untriaged bool) 
 		}
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
 }
 
 // PruneReviews drops dismissed reviews older than the retention. Open and

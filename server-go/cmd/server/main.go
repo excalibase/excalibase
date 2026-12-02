@@ -747,8 +747,13 @@ func wireMetricsHistory(cfg config.AppConfig, sqlStore storage.PlatformStore, k8
 	if sampler != nil {
 		metrics.SetRequestSampler(sampler)
 	}
+	stopWatchdog := startBehaviourWatchdog(cfg, sqlStore, behaviourBlindAlert(alerts, notifier))
 	lock := leaderLock(sqlStore, metricsSampleLockID)
-	return metrics.StartSampler(context.Background(), service.NewLeadership(lock), metricsSampleInterval)
+	stopSampler := metrics.StartSampler(context.Background(), service.NewLeadership(lock), metricsSampleInterval)
+	return func() {
+		stopWatchdog()
+		stopSampler()
+	}
 }
 
 // metricsLoopRuns is Kubernetes, or a single host with host monitoring or

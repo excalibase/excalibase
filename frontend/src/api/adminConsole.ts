@@ -285,10 +285,13 @@ export interface BehaviourDetection {
 export interface BehaviourReviews {
   items: BehaviourReview[];
   total: number;
+  // Days a dismissal mutes a finding, as the server is configured.
+  muteDays: number;
   detection: BehaviourDetection;
 }
 
 export const getBehaviourReviews = async () => (await api.get<BehaviourReviews>('/admin/behaviour/reviews')).data;
 
-export const dismissBehaviourReview = async (id: number, reason: string) =>
-  (await api.post(`/admin/behaviour/reviews/${id}/dismiss`, { reason })).data;
+// All of the ids or none: the server refuses the lot if one is no longer open.
+export const dismissBehaviourReviews = async (ids: number[], reason: string) =>
+  (await api.post('/admin/behaviour/reviews/dismiss', { ids, reason })).data;

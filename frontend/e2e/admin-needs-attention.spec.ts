@@ -30,10 +30,10 @@ async function stub(page: Page) {
   await page.route('**/api/admin/console/overview', (route) => route.fulfill(json({ newlySuspended: [], signups24h: 31, signupDomains: [{ domain: 'gmail.com', count: 20 }, { domain: 'proton.me', count: 11 }], failedProjects: [], topCpu: [], topMemory: [], topEgress: [] })));
   let dismissed = false;
   await page.route('**/api/admin/behaviour/reviews', (route) => route.fulfill(json({
-    items: dismissed ? [] : behaviourReviews, total: dismissed ? 0 : 1,
+    items: dismissed ? [] : behaviourReviews, total: dismissed ? 0 : 1, muteDays: 14,
     detection: { state: 'partial', unmeasured: 1, unmeasuredApps: [{ projectId: 'p-lab', appId: 'a-quiet', appName: 'quiet', ownerId: 'u-relay' }] },
   })));
-  await page.route('**/api/admin/behaviour/reviews/*/dismiss', (route) => { dismissed = true; return route.fulfill(json({ status: 'dismissed' })); });
+  await page.route('**/api/admin/behaviour/reviews/dismiss', (route) => { dismissed = true; return route.fulfill(json({ status: 'dismissed' })); });
   await page.route('**/api/admin/attention/failed-projects**', (route) => route.fulfill(json({ items: failed, total: failed.length })));
   await page.route('**/api/admin/attention/suspensions**', async (route) => {
     const params = new URL(route.request().url()).searchParams;

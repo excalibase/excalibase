@@ -13,8 +13,8 @@ const review = (over: object) => ({
 });
 const OK = { state: 'ok', unmeasured: 0, unmeasuredApps: [] };
 
-function serve(items: object[], detection: object = OK) {
-  vi.mocked(api.get).mockResolvedValue({ data: { items, detection } } as never);
+function serve(items: object[], detection: object = OK, muteDays = 14) {
+  vi.mocked(api.get).mockResolvedValue({ data: { items, detection, muteDays } } as never);
 }
 function renderColumn() {
   return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><BehaviourColumn /></QueryClientProvider>);
@@ -41,7 +41,7 @@ describe('Behaviour column', () => {
     expect(await screen.findByText('All of owner@x.test’s apps')).toBeInTheDocument();
   });
 
-  test('dismissing asks for a reason, posts one dismissal per review and reloads', async () => {
+  test('dismissing asks for a reason, sends every review of the app in one request and reloads', async () => {
     serve([review({ id: 1 }), review({ id: 2, signal: 'sustained_egress' })]);
     vi.mocked(api.post).mockResolvedValue({ data: { status: 'dismissed' } } as never);
     renderColumn();
@@ -51,11 +51,17 @@ describe('Behaviour column', () => {
     expect(confirm).toBeDisabled();
     await userEvent.type(within(dialog).getByRole('textbox'), 'a CDN, checked with the owner');
     await userEvent.click(confirm);
-    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
-    expect(api.post).toHaveBeenCalledWith('/admin/behaviour/reviews/1/dismiss', { reason: 'a CDN, checked with the owner' });
-    expect(api.post).toHaveBeenCalledWith('/admin/behaviour/reviews/2/dismiss', { reason: 'a CDN, checked with the owner' });
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    expect(api.post).toHaveBeenCalledWith('/admin/behaviour/reviews/dismiss', { ids: [1, 2], reason: 'a CDN, checked with the owner' });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(vi.mocked(api.get).mock.calls.length).toBeGreaterThan(1);
+  });
+
+  test('the dialog says how long a dismissal mutes, as configured', async () => {
+    serve([review({ id: 1 })], OK, 7);
+    renderColumn();
+    await userEvent.click(await screen.findByRole('button', { name: 'Dismiss' }));
+    expect(within(screen.getByRole('dialog')).getByText(/muted for 7 days unless it grows/)).toBeInTheDocument();
   });
 
   test('a failed dismissal keeps the dialog open with the error', async () => {

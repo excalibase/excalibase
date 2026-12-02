@@ -1,7 +1,10 @@
-import { describe, test, expect } from 'vitest';
+import { describe, test, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { EnvCodeNotice } from './EnvCodeNotice';
 import type { App } from '../../api/apps';
+import { useSupportEmail } from '../../hooks/useDeploymentMode';
+
+vi.mock('../../hooks/useDeploymentMode', () => ({ useSupportEmail: vi.fn() }));
 
 const stopped: App = {
   id: 'app-1',
@@ -27,15 +30,24 @@ const stopped: App = {
 
 describe('EnvCodeNotice', () => {
   test('says why the app was stopped, how to fix it and where to write', () => {
+    vi.mocked(useSupportEmail).mockReturnValue('help@selfhost.example');
     render(<EnvCodeNotice app={stopped} />);
     expect(screen.getByTestId('env-code-text')).toHaveTextContent(
       'Stopped: its settings load code from outside its image (NODE_OPTIONS)',
     );
     expect(screen.getByTestId('env-code-help')).toHaveTextContent('support ticket');
-    expect(screen.getByRole('link', { name: 'support@excalibase.io' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'help@selfhost.example' })).toHaveAttribute(
       'href',
-      'mailto:support@excalibase.io',
+      'mailto:help@selfhost.example',
     );
+  });
+
+  test('names no address the server did not give', () => {
+    vi.mocked(useSupportEmail).mockReturnValue(undefined);
+    render(<EnvCodeNotice app={stopped} />);
+    expect(screen.getByTestId('env-code-help')).toHaveTextContent('support ticket');
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+    expect(screen.getByTestId('env-code-help')).not.toHaveTextContent('excalibase.io');
   });
 
   test('shows nothing for a crash-loop stop, which has its own notice', () => {

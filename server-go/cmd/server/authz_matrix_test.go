@@ -417,7 +417,7 @@ var permissionRoutes = []permissionRoute{
 	{group: "admin console users", method: http.MethodGet, path: "/api/admin/console/users", unrestrictedOnly: true},
 	{group: "admin attention suspensions", method: http.MethodGet, path: "/api/admin/attention/suspensions", unrestrictedOnly: true},
 	{group: "admin behaviour reviews", method: http.MethodGet, path: "/api/admin/behaviour/reviews", unrestrictedOnly: true},
-	{group: "admin behaviour dismiss", method: http.MethodPost, path: "/api/admin/behaviour/reviews/1/dismiss", unrestrictedOnly: true},
+	{group: "admin behaviour dismiss", method: http.MethodPost, path: "/api/admin/behaviour/reviews/dismiss", unrestrictedOnly: true},
 	{group: "admin attention failed projects", method: http.MethodGet, path: "/api/admin/attention/failed-projects", unrestrictedOnly: true},
 	{group: "admin console suspend", method: http.MethodPost, path: "/api/admin/console/users/u-1/suspend", unrestrictedOnly: true},
 }
@@ -542,10 +542,10 @@ func (matrixAttention) ListFailedProjects(context.Context, adminconsole.Attentio
 // matrixReviews answers the behaviour review routes from nothing, like matrixConsole.
 type matrixReviews struct{}
 
-func (matrixReviews) ListReviews(context.Context, string, bool) ([]behaviour.Review, error) {
-	return nil, nil
+func (matrixReviews) ListReviews(context.Context, string, bool, int) ([]behaviour.Review, int, error) {
+	return nil, 0, nil
 }
-func (matrixReviews) DismissReview(context.Context, int64, string, string, time.Time, int) error {
+func (matrixReviews) DismissReviews(context.Context, []int64, string, string, time.Time, int) error {
 	return nil
 }
 func (matrixReviews) LogAudit(context.Context, *domain.AuditEntry) error { return nil }
