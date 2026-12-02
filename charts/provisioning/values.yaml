@@ -150,6 +150,8 @@ env:
   # Realtime on DocumentDB projects (EXC-929): new ones decode logically, log whole old documents and run a
   # document watcher on DOCUMENTDB_WATCHER_IMAGE; existing ones move by POST .../documentdb/realtime. Off until "true".
   FEATURE_DOCUMENTDB_REALTIME: "false"
+  # The document watcher's image, a watcher release with document mode, pinned by digest (watcher main-b1e6eae).
+  DOCUMENTDB_WATCHER_IMAGE: "docker.io/excalibase/excalibase-watcher-go:main-b1e6eae@sha256:d22c859ef7ae3ae26b9d0f1d457109dad1bdb337ab1af5cb793201cd6f9d0157"
 
 platformDB:
   enabled: true
