@@ -163,3 +163,11 @@ func TestSchemaHandler_DDLCarriesTheAdviceToo(t *testing.T) {
 		t.Fatalf("got %+v", result)
 	}
 }
+
+// A check reads ?schema= like every other schema route, so a bad one is refused.
+func TestSchemaHandler_CheckRefusesAnInvalidSchemaParam(t *testing.T) {
+	w := postToSchema(checkRouter(&fakeProjectDB{}), checkPath+"?schema=bad%20name", `{"query":"`+lockyIndex+`"}`)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("got %d %s", w.Code, w.Body.String())
+	}
+}
