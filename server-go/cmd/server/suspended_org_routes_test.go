@@ -135,6 +135,21 @@ func TestSuspendedOrgIsNotRevealedToANonMember(t *testing.T) {
 	}
 }
 
+func TestSuspendedOrgIsNotRevealedToANonMemberOnProjectMembers(t *testing.T) {
+	suspended, who := suspendedMatrixWho(t, true)
+	base := "/api/orgs/" + matrixOrgA + "/projects/" + matrixProjectA + "/members/"
+	for _, call := range []struct{ method, path string }{
+		{http.MethodPost, base},
+		{http.MethodPatch, base + "x"},
+		{http.MethodDelete, base + "x"},
+	} {
+		code, body := suspendedRequest(suspended, call.method, call.path, who[callerOtherOrg])
+		if strings.Contains(body, orgguard.Message) {
+			t.Errorf("%s %s: a non-member got %d %q, which reveals the suspension", call.method, call.path, code, body)
+		}
+	}
+}
+
 // goodStandingGuard is the production guard over a world with no suspension.
 func goodStandingGuard(instances storage.InstanceStore) *orgguard.Guard {
 	return orgguard.New(instances, func(context.Context) (map[string]bool, error) { return map[string]bool{}, nil })

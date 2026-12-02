@@ -56,7 +56,7 @@ func TestAcceptInvite_RefusedWhileTheOrgOwnerIsSuspended(t *testing.T) {
 
 // Giving someone access to a project of a suspended owner's org is growth too.
 func TestProjectMembers_AddAndChangeRefusedWhileTheOrgOwnerIsSuspended(t *testing.T) {
-	h := NewOrgHandler(&inviteOrgStore{}, nil)
+	h := NewOrgHandler(&memberLookupStore{members: map[string]bool{"u-admin": true}}, nil)
 	h.SetOrgGuard(suspendedOrgGuard("org1"))
 	r := chi.NewRouter()
 	r.Post("/api/orgs/{orgId}/projects/{projectId}/members/", h.AddProjectMember)
@@ -77,7 +77,7 @@ func TestProjectMembers_AddAndChangeRefusedWhileTheOrgOwnerIsSuspended(t *testin
 
 // Removing a member is a membership write like adding one: the org guard answers first.
 func TestProjectMembers_RemoveRefusedWhileTheOrgOwnerIsSuspended(t *testing.T) {
-	h := NewOrgHandler(&inviteOrgStore{}, nil)
+	h := NewOrgHandler(&memberLookupStore{members: map[string]bool{"u-admin": true}}, nil)
 	h.SetOrgGuard(suspendedOrgGuard("org1"))
 	r := chi.NewRouter()
 	r.Delete("/api/orgs/{orgId}/projects/{projectId}/members/{userId}", h.RemoveProjectMember)

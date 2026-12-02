@@ -647,11 +647,11 @@ func (h *OrgHandler) projectMemberWriteAllowed(w http.ResponseWriter, projectID 
 func (h *OrgHandler) memberWriteTarget(w http.ResponseWriter, r *http.Request) (orgID, projectID string, ok bool) {
 	user := auth.GetUser(r.Context())
 	orgID = chi.URLParam(r, "orgId")
-	if !h.orgAllowsChange(w, r, orgID) {
-		return "", "", false
-	}
 	if !h.hasOrgPermission(r, orgID, user.ID, auth.OrgPermManageMembers) {
 		h.denyOrgAction(w, r, orgID, user.ID, errInsufficientPerms)
+		return "", "", false
+	}
+	if !h.orgAllowsChange(w, r, orgID) {
 		return "", "", false
 	}
 	projectID = chi.URLParam(r, "projectId")
