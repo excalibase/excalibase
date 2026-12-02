@@ -528,3 +528,18 @@ func TestApplyAppLimitsLeavesAStoppedContainerStopped(t *testing.T) {
 		t.Errorf("the replacement must carry the new cap: %v", now[0].config.Labels)
 	}
 }
+
+func TestTheLiveDeployOfASingleHostAppIsTheOneItsContainersRun(t *testing.T) {
+	h := newHarness(t, withLimiter)
+	app := freeApp()
+	if id, err := h.rt.LiveAppDeploy(context.Background(), testDB, app); err != nil || id != "" {
+		t.Fatalf("nothing deployed: %q %v", id, err)
+	}
+	if err := h.deployLimited(config.PlanLimits{EgressBitsPerSecond: 1_000_000}, "dep-1"); err != nil {
+		t.Fatal(err)
+	}
+	h.waitServing("dep-1")
+	if id, err := h.rt.LiveAppDeploy(context.Background(), testDB, app); err != nil || id != "dep-1" {
+		t.Errorf("live deploy %q %v", id, err)
+	}
+}

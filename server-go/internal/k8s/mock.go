@@ -85,6 +85,9 @@ type MockClient struct {
 	// ExecAnswerInPod answers by pod as well as command; it is asked before ExecAnswer.
 	ExecAnswerInPod func(pod string, cmd []string) (string, error)
 
+	liveDeploys map[string]string
+	limitApps   map[string]*apphost.App
+
 	// DenoRuntimes — set of namespaces where EnsureDenoRuntime has been called.
 	DenoRuntimes map[string]bool
 	// DenoSpecs — the last spec EnsureDenoRuntime received per namespace.
@@ -1255,6 +1258,37 @@ func (m *MockClient) AppliedLimits(_ context.Context, namespace string, app *app
 	return workload.Limits, true, nil
 }
 
+// LiveAppDeploy is the deploy the app's workload was last applied for; "" when it has none recorded.
+func (m *MockClient) LiveAppDeploy(_ context.Context, namespace string, app *apphost.App) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if id, ok := m.liveDeploys[namespace+"/"+AppObjectName(app.Name)]; ok {
+		return id, nil
+	}
+	workload := m.AppWorkloads[namespace+"/"+AppObjectName(app.Name)]
+	if workload == nil || workload.Deployment == nil {
+		return "", nil
+	}
+	return workload.Deployment.Annotations[appDeployAnnotation], nil
+}
+
+// SetLiveDeploy makes the app read as running the given deploy.
+func (m *MockClient) SetLiveDeploy(namespace, appName, deployID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.liveDeploys == nil {
+		m.liveDeploys = map[string]string{}
+	}
+	m.liveDeploys[namespace+"/"+AppObjectName(appName)] = deployID
+}
+
+// AppliedLimitsApp is the app ApplyAppLimits was last given, nil when it was never called.
+func (m *MockClient) AppliedLimitsApp(namespace, appName string) *apphost.App {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.limitApps[namespace+"/"+AppObjectName(appName)]
+}
+
 // AppLimitsOf are the limits of the last workload applied for the app, read under the mock's lock.
 func (m *MockClient) AppLimitsOf(namespace, appName string) config.PlanLimits {
 	m.mu.Lock()
@@ -1270,6 +1304,10 @@ func (m *MockClient) ApplyAppLimits(ctx context.Context, namespace string, app *
 	name := AppObjectName(app.Name)
 	m.mu.Lock()
 	m.Calls = append(m.Calls, "ApplyAppLimits:"+namespace+"/"+name)
+	if m.limitApps == nil {
+		m.limitApps = map[string]*apphost.App{}
+	}
+	m.limitApps[namespace+"/"+name] = app
 	if m.ApplyAppLimitsErr != nil {
 		err := m.ApplyAppLimitsErr
 		m.mu.Unlock()
