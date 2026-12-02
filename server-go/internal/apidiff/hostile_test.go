@@ -6,10 +6,11 @@ import (
 	"time"
 )
 
-// hostileBudget is far above what a linear pass over 1 MiB takes (well
-// under half a second of CPU), with room for a busy CI runner, and far below
-// the minutes a quadratic one takes.
-const hostileBudget = 5 * time.Second
+// hostileBudget is far above what a linear pass over 1 MiB takes (under a
+// second of CPU, measured at 0.7s with the race detector), with room for a
+// CI runner that is busy with other jobs, and far below the minutes a
+// quadratic one takes.
+const hostileBudget = 30 * time.Second
 
 func repeatTo(size int, prefix, unit string) string {
 	return prefix + strings.Repeat(unit, (size-len(prefix))/len(unit))
