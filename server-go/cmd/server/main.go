@@ -2316,13 +2316,15 @@ func serveConfigAt(cfg config.AppConfig, flags features.Flags, now func() time.T
 		SupportEmail string `json:"supportEmail,omitempty"`
 		// SingleHost is true on a Docker/Podman install, which runs one copy of each database (ADR 0038).
 		SingleHost bool `json:"singleHost,omitempty"`
+		// Functions is false on an install with no function runtime, so Studio says so instead of offering a deploy (EXC-965).
+		Functions bool `json:"functions"`
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		body := configBody{DeploymentMode: cfg.DeploymentMode, AppHosting: cfg.AppHostingEnabled, Sites: cfg.SitesAvailable(),
 			SiteGitBuilds: cfg.SiteGitBuildsOn(),
 			CustomDomains: customDomainsOn(cfg), SiteCustomDomains: cfg.SitesCustomDomainsAvailable(), Features: reportedFeatures(cfg, features.Snapshot(r.Context(), flags)),
 			APIURL: strings.TrimRight(cfg.PublicBaseURL, "/"), AdminHost: cfg.AdminHost, AdminConsole: !cfg.AdminConsoleDisabled(), SupportEmail: cfg.SupportEmail,
-			SingleHost: cfg.ProvisionerMode == "docker"}
+			SingleHost: cfg.ProvisionerMode == "docker", Functions: cfg.FunctionsAvailable()}
 		if features.Enabled(r.Context(), flags, features.Credits) {
 			body.Credits = &creditTermsBody{TermsVersion: cfg.Credits.TermsVersion, TermsURL: cfg.Credits.TermsURL, BillingStartsAt: announcedBillingStart(cfg, now())}
 		}
@@ -2410,8 +2412,9 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	// chi's router doesn't treat the literal segment "http" as a function id.
 	// A successful invoke is end-user traffic, the strongest "this project is
 	// alive" signal the platform sees — so it feeds project_activity too.
-	r.With(custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/http/*", d.fnHandler.PublicHttpInvoke)
-	r.With(custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/{fnId}", d.fnHandler.PublicInvoke)
+	functionsOffered := d.fnHandler.PublicRequireFunctions(cfg.FunctionsAvailable())
+	r.With(functionsOffered, custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/http/*", d.fnHandler.PublicHttpInvoke)
+	r.With(functionsOffered, custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/{fnId}", d.fnHandler.PublicInvoke)
 	// Internal runtime → provisioning callback for export metadata capture.
 	// Authenticates via X-Excalibase-Runtime-Token (shared runtime secret),
 	// not JWT — this is server-to-server only.
@@ -2856,6 +2859,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 		r.Use(custommw.TenantContext)
 		r.Use(auth.RequireAuth)
 		r.Use(projectAccess(store, sqlStore, d)...)
+		r.Use(custommw.RequireFunctions(cfg.FunctionsAvailable()))
 		r.Use(d.activity)
 		// Edge functions are a tenant-developer feature (author + deploy via
 		// Studio), so gate on ORG role, not platform perms — a normal developer

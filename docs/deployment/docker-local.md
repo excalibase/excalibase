@@ -801,7 +801,7 @@ the code.
 | Request charts, slow queries | yes, with `FEATURE_REQUESTMETRICS` / `FEATURE_SLOWQUERIES` (see Request charts and slow queries); not for DocumentDB slow queries |
 | Sites: upload deploys, and git builds with `FEATURE_SINGLEHOSTBUILDS` | where Cloudflare is configured (see Git builds of sites) |
 | Realtime (Postgres projects) | yes: a watcher per project publishes changes over NATS; not for DocumentDB or MySQL projects |
-| Edge functions | no: the bundle ships no Deno runtime |
+| Edge functions | no: the bundle ships no Deno runtime, and Studio, the API and MCP answer "functions are not available on this install" |
 | High availability (3/5 copies) | no — one machine has one disk and one kernel (ADR 0038); a tier with more than one copy is refused. Use Kubernetes across nodes |
 
 ## Checking a change

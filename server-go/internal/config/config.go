@@ -45,9 +45,11 @@ type AppConfig struct {
 	WatcherImage string
 	// WatcherNatsURL and DockerCDCNetwork are where a single host's watchers
 	// reach NATS (EXC-612): its URL on the bus network, and that network.
-	WatcherNatsURL    string
-	DockerCDCNetwork  string
-	DenoRuntimeURL    string
+	WatcherNatsURL   string
+	DockerCDCNetwork string
+	DenoRuntimeURL   string
+	// DenoRuntimeURLEnv is what the operator named as the runtime, empty when nothing; a single host has none unless it does (EXC-965).
+	DenoRuntimeURLEnv string
 	DenoRuntimeSecret string
 	DenoNamespace     string
 	DenoRuntimeImage  string
@@ -642,6 +644,7 @@ func load() AppConfig {
 		WatcherNatsURL:                 os.Getenv("WATCHER_NATS_URL"),
 		DockerCDCNetwork:               os.Getenv("DOCKER_CDC_NETWORK"),
 		DenoRuntimeURL:                 envOr("DENO_RUNTIME_URL", "http://deno-runtime.serverless.svc.cluster.local:8000"),
+		DenoRuntimeURLEnv:              os.Getenv("DENO_RUNTIME_URL"),
 		DenoRuntimeSecret:              envOr("DENO_RUNTIME_SECRET", ""),
 		DenoNamespace:                  envOr("DENO_NAMESPACE", "serverless"),
 		DenoRuntimeImage:               os.Getenv("DENO_RUNTIME_IMAGE"),
