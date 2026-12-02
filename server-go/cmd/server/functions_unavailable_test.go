@@ -8,6 +8,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 )
 
@@ -38,5 +39,25 @@ func TestFunctionsRoutes_SingleHostWithARuntimeIsNotRefused(t *testing.T) {
 	router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/functions/v1/"+matrixProjectA+"/hello", nil))
 	if w.Code == http.StatusServiceUnavailable && strings.Contains(w.Body.String(), "not available on this install") {
 		t.Fatalf("refused although a runtime is named: %s", w.Body.String())
+	}
+}
+
+// The project-scoped gate comes after sign-in and project access: a caller who is not allowed in
+// is told so first, and only a member learns that this install runs no function runtime.
+func TestFunctionsProjectRoutes_RefuseOnlyAfterAuthAndAccess(t *testing.T) {
+	cfg := config.AppConfig{DeploymentMode: "selfhosted", ProvisionerMode: "docker"}
+	router, who, _ := buildMatrixWith(t, cfg, func(deps *handlerDeps) {
+		deps.fnHandler = handler.NewFunctionHandler(nil, nil, nil, nil, nil, "")
+	})
+	path := "/api/projects/" + matrixProjectA + "/functions/"
+	member := send(router, http.MethodGet, path, who[callerDeveloper], "")
+	if member.Code != http.StatusServiceUnavailable || !strings.Contains(member.Body.String(), "functions_unavailable") {
+		t.Fatalf("a member: %d %s, want 503 functions_unavailable", member.Code, member.Body.String())
+	}
+	if got := send(router, http.MethodGet, path, who[callerAnonymous], ""); got.Code != http.StatusUnauthorized {
+		t.Errorf("anonymous: %d, want 401 before the install's shape is told", got.Code)
+	}
+	if got := send(router, http.MethodGet, path, who[callerOtherOrg], ""); got.Code == http.StatusServiceUnavailable {
+		t.Errorf("a caller outside the project learned the install has no runtime: %d", got.Code)
 	}
 }

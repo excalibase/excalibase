@@ -48,7 +48,7 @@ type AppConfig struct {
 	WatcherNatsURL   string
 	DockerCDCNetwork string
 	DenoRuntimeURL   string
-	// DenoRuntimeURLSet is what the operator named as the runtime, empty when nothing; a single host has none unless it does (EXC-965).
+	// DenoRuntimeURLEnv is what the operator named as the runtime, empty when nothing; a single host has none unless it does (EXC-965).
 	DenoRuntimeURLEnv string
 	DenoRuntimeSecret string
 	DenoNamespace     string
