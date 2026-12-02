@@ -89,6 +89,11 @@ It flags, on Postgres: `CREATE INDEX` without `CONCURRENTLY`; `ADD CONSTRAINT` (
 `CREATE INDEX` that does not name an `ALGORITHM`, adding an `AUTO_INCREMENT` column or a `FULLTEXT` index, `DROP TABLE`,
 and `DROP`, `RENAME` or `CHANGE` of a column. The guides are `docs/schema-changes-postgres.md` and `docs/schema-changes-mysql.md`.
 
+It also names the GraphQL fields and REST endpoints a change breaks (codes starting `api_`, with `graphql` and `rest`
+lists): a dropped or renamed table or column, a changed GraphQL type, a newly required input and a relationship field
+that goes away. A statement it cannot read comes back as an `api_unchecked` note, and nothing is claimed about it.
+DDL that a function or procedure runs is invisible to the checker, so calling one is never checked.
+
 ## Tools
 
 | Tool | Route |
