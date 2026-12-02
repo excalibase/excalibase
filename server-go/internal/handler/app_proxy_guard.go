@@ -17,7 +17,7 @@ func proxySubject(r *http.Request, app *apphost.App, surface string) abuse.AppSu
 	return abuse.AppSubject{
 		ProjectID: app.ProjectID, AppID: app.ID, Name: app.Name, Image: app.Image,
 		EnvNames: names, EnvValues: apphost.LiteralValues(app.Env), OpaqueEnv: apphost.OpaqueNames(app.Env),
-		Args: app.Args, PreDeploy: app.PreDeployCommand, Actor: actorID(r), Surface: surface,
+		Args: app.Args, PreDeploy: app.PreDeployCommand, DiskMounts: appDiskMounts(app), Actor: actorID(r), Surface: surface,
 	}
 }
 
@@ -44,3 +44,11 @@ func (h *AppHandler) SetProxyGuard(guard *abuse.AppGuard) { h.proxyGuard = guard
 
 // SetProxyGuard refuses a secret that would complete a proxy node's environment (EXC-755).
 func (h *AppSecretHandler) SetProxyGuard(guard *abuse.AppGuard) { h.proxyGuard = guard }
+
+// appDiskMounts are the paths the app's disk is mounted at, which the code-load rules treat as writable.
+func appDiskMounts(app *apphost.App) []string {
+	if app.Disk == nil {
+		return nil
+	}
+	return []string{app.Disk.MountPath}
+}
