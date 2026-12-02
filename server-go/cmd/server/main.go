@@ -290,6 +290,7 @@ func runServer(cfg config.AppConfig) {
 		deps.dbAllowListHandler.SetAPI(dbEndpointSvc)
 		deps.dbReadAddressHandler.SetAPI(withReadAddress)
 		provSvc.SetPublicEndpointReconciler(withReadAddress)
+		wireDBIsolation(cfg, deps, sqlStore, dbEndpointSvc, withReadAddress)
 		deps.suspensions.AddServingSteps(service.NewSuspendedEndpoints(store, withReadAddress, newOrgGuard(store, sqlStore)))
 	}
 	if singleHostEndpoints := buildSingleHostEndpoints(cfg, store, dockerClientRef); singleHostEndpoints != nil {
@@ -1208,6 +1209,8 @@ type handlerDeps struct {
 	adminAnalyticsHandler *handler.AdminAnalyticsHandler
 	// adminNetworkHandler is the Network tab's attack view (EXC-924).
 	adminNetworkHandler *handler.AdminNetworkHandler
+	// dbIsolationHandler is the admin's isolate / restore of a database under attack (EXC-921).
+	dbIsolationHandler *handler.AdminDBIsolationHandler
 	// adminAttentionHandler pages the lists of the console's needs-attention card (EXC-898).
 	adminAttentionHandler *handler.AdminAttentionHandler
 	// adminBehaviourHandler lists and dismisses behaviour reviews (EXC-844); nil when the store keeps none.
@@ -2142,6 +2145,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		adminBehaviourHandler: newAdminBehaviourHandler(cfg, sqlStore),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(pgstore.NewAdminConsole(sqlStore.DB()), cfg.Features()),
 		adminNetworkHandler:   handler.NewAdminNetworkHandler(newAttackView(cfg, pgstore.NewAdminConsole(sqlStore.DB())), cfg.Features()),
+		dbIsolationHandler:    handler.NewAdminDBIsolationHandler(newDBIsolationAPI(cfg), sqlStore, cfg.Features()),
 		adminAudit:            wireAdminAudit(sqlStore),
 		noticeHandler:         notices,
 		authHandler:           authHandler,
@@ -2717,6 +2721,9 @@ func mountOrgAndAdminRoutes(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 		mountAdminAudit(r, d)
 		r.Route("/analytics", func(r chi.Router) { d.adminAnalyticsHandler.Routes(r) })
 		r.Route("/network", func(r chi.Router) { d.adminNetworkHandler.Routes(r) })
+		if d.dbIsolationHandler != nil {
+			r.Route("/db-isolation", func(r chi.Router) { d.dbIsolationHandler.Routes(r) })
+		}
 		r.Group(func(r chi.Router) {
 			r.Use(auth.RequireUnrestrictedCredentialForWrites)
 			r.Group(func(r chi.Router) { d.adminHandler.Routes(r) })

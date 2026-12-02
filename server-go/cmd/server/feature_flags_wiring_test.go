@@ -233,6 +233,8 @@ var darkWork = map[features.Feature]string{
 	features.AdminAnalytics: "TestAdminAnalytics_RoutesFollowTheirFlagOnTheRealRouter",
 	// Admin-only route: probed with an admin session (cmd/server).
 	features.AttackView: "TestAttackView_RoutesFollowTheirFlagOnTheRealRouter",
+	// Admin-only routes: probed with an admin session (cmd/server).
+	features.DBIsolate: "TestDBIsolation_RoutesFollowTheirFlagOnTheRealRouter",
 	// Off, no budget is read and no growth step is checked (internal/storage/postgres, internal/planbudget).
 	features.PlanBudget: "TestAdmissionIsOffWhileTheFlagIsOff",
 	features.CreditBurn: "TestMeteringRunsOnlyOnACloudInstallWithTheFlagOn",

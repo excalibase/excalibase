@@ -28,6 +28,10 @@ const (
 	// allocator guarantees).
 	metalLBSharedIPAnnotation = "metallb.universe.tf/allow-shared-ip"
 
+	// metalLBAddressPoolAnnotation pins a Service to one named pool, which is
+	// how an isolated database moves to its own address (EXC-921).
+	metalLBAddressPoolAnnotation = "metallb.universe.tf/address-pool"
+
 	// postgresPort is the port inside the pod. Only the published port
 	// varies per project; the database always listens on 5432.
 	postgresPort = 5432
@@ -50,8 +54,11 @@ type PublicDBServiceSpec struct {
 	Name             string // the Service to create, domain.DBEndpointServiceName
 	Port             int    // the public TCP port this project holds
 	ReadWriteService string // the CNPG read-write Service to copy the selector from
-	SharedIPKey      string // MetalLB sharing key, common to every project
-	ProjectID        string
+	SharedIPKey      string // MetalLB sharing key, common to every project in a pool
+	// AddressPool is the MetalLB pool the Service must take its address from;
+	// empty leaves the choice to MetalLB, as every Service had before EXC-921.
+	AddressPool string
+	ProjectID   string
 	// TargetPort is the port inside the pod. Zero means Postgres, which is
 	// every project. A DocumentDB project has a second Service pointed at the
 	// gateway's port instead (EXC-409) — the same pod and therefore the same
@@ -128,6 +135,21 @@ func (c *Client) PublicDBServiceSourceRanges(ctx context.Context, namespace, nam
 	return svc.Spec.LoadBalancerSourceRanges, nil
 }
 
+// PublicDBServiceAddress reads back the address MetalLB assigned, empty while
+// none is. A missing Service is an error, never an empty answer.
+func (c *Client) PublicDBServiceAddress(ctx context.Context, namespace, name string) (string, error) {
+	svc, err := c.clientset.CoreV1().Services(namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return "", fmt.Errorf("read public database service: %w", err)
+	}
+	for _, ingress := range svc.Status.LoadBalancer.Ingress {
+		if ingress.IP != "" {
+			return ingress.IP, nil
+		}
+	}
+	return "", nil
+}
+
 // DeletePublicDBService removes the project's Service so the port stops
 // answering. Deleting one that is already gone succeeds: a teardown or a
 // pause may be retried.
@@ -198,6 +220,9 @@ func buildPublicDBService(namespace string, spec PublicDBServiceSpec, selector m
 				Protocol:   corev1.ProtocolTCP,
 			}},
 		},
+	}
+	if spec.AddressPool != "" {
+		svc.Annotations[metalLBAddressPoolAnnotation] = spec.AddressPool
 	}
 	if len(spec.SourceRanges) > 0 {
 		svc.Spec.LoadBalancerSourceRanges = slices.Clone(spec.SourceRanges)

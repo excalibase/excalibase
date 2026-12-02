@@ -124,6 +124,9 @@ type DBEndpointService struct {
 	gonePoll    time.Duration
 	// orgGuard refuses to open a suspended owner's database to the internet (EXC-845); nil allows all.
 	orgGuard *orgguard.Guard
+	// pools and quarantinePool place each Service on its project's address pool (EXC-921); nil places none.
+	pools          storage.DBAddressPoolStore
+	quarantinePool string
 }
 
 // SetOrgGuard makes opening a public port, a read address or an allow-list
@@ -586,6 +589,10 @@ func (s *DBEndpointService) openIngress(ctx context.Context, inst *domain.Databa
 
 // ensureServiceObserved creates one Service and confirms it exists.
 func (s *DBEndpointService) ensureServiceObserved(ctx context.Context, inst *domain.DatabaseInstance, spec k8s.PublicDBServiceSpec) error {
+	spec, err := s.placed(ctx, inst.ProjectID, spec)
+	if err != nil {
+		return err
+	}
 	if err := s.kube.EnsurePublicDBService(ctx, inst.Namespace, spec); err != nil {
 		return fmt.Errorf("publish database endpoint: %w", err)
 	}

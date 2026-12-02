@@ -110,6 +110,9 @@ type MockClient struct {
 	// SourceRangesReadBack, when set, is what every read-back reports, so a
 	// test can model a Service that did not take the list.
 	SourceRangesReadBack []string
+	// PoolAddresses is the address each MetalLB pool hands out, keyed by the
+	// pool a spec names ("" for none); a Service reads back its pool's address.
+	PoolAddresses map[string]string
 
 	// GatewayReady is what DocumentDBGatewayReady reports, keyed
 	// "namespace/pod". A missing key means the gateway is not serving,
@@ -388,6 +391,19 @@ func (m *MockClient) EnsurePublicDBService(ctx context.Context, namespace string
 	}
 	m.PublicDBServices[namespace+"/"+spec.Name] = spec
 	return nil
+}
+
+// PublicDBServiceAddress answers the address of the pool the Service was
+// rendered into; a missing Service is an error, as on a real cluster.
+func (m *MockClient) PublicDBServiceAddress(ctx context.Context, namespace, name string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Calls = append(m.Calls, "PublicDBServiceAddress:"+namespace+"/"+name)
+	spec, ok := m.PublicDBServices[namespace+"/"+name]
+	if !ok {
+		return "", fmt.Errorf("public database service %s/%s not found", namespace, name)
+	}
+	return m.PoolAddresses[spec.AddressPool], nil
 }
 
 // PublicDBServiceExists answers truthfully from what Ensure/Delete recorded.

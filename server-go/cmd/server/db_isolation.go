@@ -1,0 +1,58 @@
+package main
+
+import (
+	"log"
+
+	"github.com/excalibase/provisioning-poc/internal/cfworkers"
+	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/dbdns"
+	"github.com/excalibase/provisioning-poc/internal/service"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+)
+
+// newDBIsolationAPI is what the admin isolation routes answer before the
+// endpoints are built (EXC-921): host-only on a single host, and "no public
+// endpoints" on Kubernetes until wireDBIsolation replaces it.
+func newDBIsolationAPI(cfg config.AppConfig) service.DBIsolationAPI {
+	if cfg.ProvisionerMode == "docker" {
+		return service.NewSingleHostIsolation()
+	}
+	return service.NewDBIsolationService(service.DBIsolationConfig{})
+}
+
+// newDBIsolationDNS builds the per-project record client from the scoped
+// token; none configured, none built, and isolate is refused with the reason.
+func newDBIsolationDNS(cfg config.AppConfig) (service.DBHostRecords, error) {
+	if !cfg.DBIsolation.DNSConfigured() || cfg.DBEndpointDomain == "" {
+		return nil, nil
+	}
+	zone, err := cfworkers.NewZoneClient(cfworkers.ZoneConfig{APIToken: cfg.DBIsolation.DNSToken, ZoneID: cfg.DBIsolation.DNSZoneID})
+	if err != nil {
+		return nil, err
+	}
+	records, err := dbdns.New(zone, cfg.DBEndpointDomain)
+	if err != nil {
+		return nil, err
+	}
+	return records, nil
+}
+
+// wireDBIsolation places every Service on its project's recorded pool, which
+// renders exactly as before for the default pool, and serves the real API.
+func wireDBIsolation(cfg config.AppConfig, deps *handlerDeps, sqlStore storage.PlatformStore,
+	endpoints *service.DBEndpointService, republish service.PublicEndpointReconciler) {
+	pools, ok := sqlStore.(storage.DBAddressPoolStore)
+	if !ok {
+		log.Print("WARN: database isolation disabled: the platform store does not hold address pools")
+		return
+	}
+	endpoints.UseAddressPools(pools, cfg.DBIsolation.Pool)
+	records, err := newDBIsolationDNS(cfg)
+	if err != nil {
+		log.Fatalf("database isolation DNS: %v", err)
+	}
+	deps.dbIsolationHandler.SetAPI(service.NewDBIsolationService(service.DBIsolationConfig{
+		Endpoints: endpoints, Republish: republish, Pools: pools, DNS: records,
+		Pool: cfg.DBIsolation.Pool, Address: cfg.DBIsolation.Address,
+	}))
+}

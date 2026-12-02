@@ -69,6 +69,7 @@ var featureEnv = map[features.Feature]string{
 	features.AccessKeys:         "FEATURE_ACCESSKEYS",
 	features.ProjectStoreShadow: "FEATURE_PROJECTSTORESHADOW",
 	features.AttackView:         "FEATURE_ATTACKVIEW",
+	features.DBIsolate:          "FEATURE_DBISOLATE",
 }
 
 // defaultOn are the features that are on until their variable says "false":

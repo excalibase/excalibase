@@ -142,6 +142,8 @@ type AppConfig struct {
 	// (DB_EDGE_ADDRESSES, EXC-924). Only a drop addressed to one of them is
 	// credited to the database holding the port; none listed, none credited.
 	DBEdgeAddresses []string
+	// DBIsolation moves a database under attack to its own address (EXC-921).
+	DBIsolation DBIsolation
 	// HostMetrics is where single-host monitoring reads (EXC-670).
 	HostMetrics HostMetrics
 	// NetMeter is where per-app network metering reads the kubelet (EXC-844).
@@ -520,6 +522,7 @@ func (c AppConfig) Validate() error {
 		c.validateAppRegistry,
 		func() error { return validateRequestMetricsTargets(c.RequestMetricsTargets) },
 		func() error { return validateDBEdgeAddresses(c.DBEdgeAddresses) },
+		c.DBIsolation.validate,
 		c.validateSites,
 		c.validateTrust,
 		c.validatePlanBudget,
@@ -641,6 +644,7 @@ func load() AppConfig {
 		LogForwarderToken:              os.Getenv("LOG_FORWARDER_TOKEN"),
 		RequestMetricsTargets:          loadRequestMetricsTargets(),
 		DBEdgeAddresses:                loadDBEdgeAddresses(),
+		DBIsolation:                    loadDBIsolation(),
 		HostMetrics:                    loadHostMetrics(),
 		NetMeter:                       loadNetMeter(),
 		HostLogs:                       loadHostLogs(),

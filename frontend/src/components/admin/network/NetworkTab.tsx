@@ -5,6 +5,7 @@ import { useNetworkAttacks } from '../../../hooks/useAdminNetwork';
 import { cn } from '../../../utils/cn';
 import { serverErrorMessage } from '../../../utils/serverError';
 import { Lede, Notice, Panel, Pill } from '../analytics/AnalyticsKit';
+import { IsolationPanel, RowIsolation, isolationUsable, useIsolationState, type IsolationState } from './IsolationControls';
 
 const WINDOWS: { id: AttackWindow; label: string }[] = [{ id: '1h', label: 'Last hour' }, { id: '24h', label: 'Last 24 hours' }];
 const SOURCE_HEADERS = ['Address', 'Dropped flows', 'SYNs', 'Failed logins'];
@@ -50,7 +51,7 @@ function SourcesTable({ database }: { readonly database: AttackedDatabase }) {
 
 const hits = (source: AttackSource) => source.droppedFlows + source.synFlows + source.failedLogins;
 
-function DatabaseRow({ database }: { readonly database: AttackedDatabase }) {
+function DatabaseRow({ database, isolation }: { readonly database: AttackedDatabase; readonly isolation: IsolationState }) {
   const [open, setOpen] = useState(false);
   const worst = database.sources[0];
   const Chevron = open ? ChevronDown : ChevronRight;
@@ -68,22 +69,26 @@ function DatabaseRow({ database }: { readonly database: AttackedDatabase }) {
         <td className="py-2 font-mono text-xs">{worst.address}</td>
         <td className="py-2 tabular-nums">{hits(worst)}</td>
         <td className="py-2 tabular-nums">{database.sources.length}</td>
+        {isolationUsable(isolation) && <td className="py-2"><RowIsolation state={isolation} projectId={database.projectId} label={database.name} /></td>}
       </tr>
-      {open && <tr><td colSpan={5} className="pb-3 pl-5"><SourcesTable database={database} /></td></tr>}
+      {open && <tr><td colSpan={6} className="pb-3 pl-5"><SourcesTable database={database} /></td></tr>}
     </Fragment>
   );
 }
 
-function Databases({ databases }: { readonly databases: readonly AttackedDatabase[] }) {
+const DATABASE_HEADERS = ['Database', 'Organization', 'Top source', 'Its hits', 'Sources'];
+
+function Databases({ databases, isolation }: { readonly databases: readonly AttackedDatabase[]; readonly isolation: IsolationState }) {
+  const headers = isolationUsable(isolation) ? [...DATABASE_HEADERS, 'Isolation'] : DATABASE_HEADERS;
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm" aria-label="Attacked databases">
         <thead>
           <tr className="text-left text-xs text-text-tertiary border-b border-border-primary">
-            {['Database', 'Organization', 'Top source', 'Its hits', 'Sources'].map((header) => <th key={header} className="py-2 font-medium">{header}</th>)}
+            {headers.map((header) => <th key={header} className="py-2 font-medium">{header}</th>)}
           </tr>
         </thead>
-        <tbody>{databases.map((database) => <DatabaseRow key={database.projectId} database={database} />)}</tbody>
+        <tbody>{databases.map((database) => <DatabaseRow key={database.projectId} database={database} isolation={isolation} />)}</tbody>
       </table>
     </div>
   );
@@ -105,9 +110,14 @@ function SharedSources({ report }: { readonly report: AttackReport }) {
   );
 }
 
-function Body({ report }: { readonly report: AttackReport }) {
+function Body({ report, isolation }: { readonly report: AttackReport; readonly isolation: IsolationState }) {
   if (report.mode === 'host-only') {
-    return <Notice title="Nothing to show on a single host">{report.reason}</Notice>;
+    return (
+      <div className="space-y-4">
+        <Notice title="Nothing to show on a single host">{report.reason}</Notice>
+        <IsolationPanel state={isolation} />
+      </div>
+    );
   }
   return (
     <div className="space-y-4">
@@ -119,19 +129,20 @@ function Body({ report }: { readonly report: AttackReport }) {
           A flow or login line that names no database, or more than one, is left out of the table rather than guessed.
         </Notice>
       )}
+      <IsolationPanel state={isolation} />
       <SharedSources report={report} />
       {report.databases.length === 0
         ? <p className="text-sm text-text-tertiary">No attacks seen in this window.</p>
         : (
           <Panel title="Databases by attack traffic" hint="Dropped flows and SYNs have no handshake, so their addresses may be spoofed; failed logins are proof of a real client.">
-            <Databases databases={report.databases} />
+            <Databases databases={report.databases} isolation={isolation} />
           </Panel>
         )}
     </div>
   );
 }
 
-function Result({ query }: { readonly query: ReturnType<typeof useNetworkAttacks> }) {
+function Result({ query, isolation }: { readonly query: ReturnType<typeof useNetworkAttacks>; readonly isolation: IsolationState }) {
   if (query.isLoading) return <p className="text-sm text-text-tertiary">Reading flows and logs...</p>;
   if (query.error || !query.data) {
     const status = (query.error as { response?: { status?: number } } | null)?.response?.status;
@@ -139,7 +150,7 @@ function Result({ query }: { readonly query: ReturnType<typeof useNetworkAttacks
     if (status === NO_DATA_SOURCE) return <Notice title="No data source" tone="bad">{reason}</Notice>;
     return <p role="alert" className="text-sm text-red-400">{reason}</p>;
   }
-  return <Body report={query.data} />;
+  return <Body report={query.data} isolation={isolation} />;
 }
 
 // Who hit which database, from Hubble flows and failed logins in Loki (EXC-924).
@@ -147,13 +158,14 @@ function Result({ query }: { readonly query: ReturnType<typeof useNetworkAttacks
 export function NetworkTab() {
   const [span, setSpan] = useState<AttackWindow>('1h');
   const query = useNetworkAttacks(span);
+  const isolation = useIsolationState();
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <Lede title="Network">Dropped flows, SYNs and failed logins per database, by source address.</Lede>
         <WindowPicker value={span} onChange={setSpan} />
       </div>
-      <Result query={query} />
+      <Result query={query} isolation={isolation} />
     </div>
   );
 }
