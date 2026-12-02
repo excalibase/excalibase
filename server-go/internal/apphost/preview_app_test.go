@@ -33,17 +33,18 @@ func parentApp() *App {
 	}
 }
 
-func TestNewPreviewApp_CarriesNoSecretNorDatabaseEnv(t *testing.T) {
-	preview, err := NewPreviewApp(parentApp(), "0123456789abcdef0123", testLabel)
+// EXC-660: a name or value filter never converges on what holds a credential, so a preview copies no variable at all.
+func TestNewPreviewApp_CopiesNoVariableWhateverItIsCalled(t *testing.T) {
+	parent := parentApp()
+	for name, value := range map[string]string{"DB_PASS": "hunter2", "STRIPE_SK": "sk_live_abc", "AUTH": "Bearer abc", "DB_ADDR": "jdbc:postgresql://h/db?password=p"} {
+		parent.Env = append(parent.Env, literal(name, value))
+	}
+	preview, err := NewPreviewApp(parent, "0123456789abcdef0123", testLabel)
 	if err != nil {
 		t.Fatal(err)
 	}
-	names := map[string]bool{}
-	for _, variable := range preview.Env {
-		names[variable.Name] = true
-	}
-	if len(names) != 2 || !names["LOG_LEVEL"] || !names["PUBLIC_API"] {
-		t.Fatalf("env = %+v, want only LOG_LEVEL and PUBLIC_API: a connection string with a password is a credential whatever it is called", preview.Env)
+	if preview.Env == nil || len(preview.Env) != 0 {
+		t.Fatalf("env = %+v, want an empty list", preview.Env)
 	}
 }
 
@@ -58,7 +59,7 @@ func TestNewPreviewApp_IsSmallAndNothingLikeItsParent(t *testing.T) {
 	if preview.Disk != nil || len(preview.InternalPorts) != 0 || len(preview.PreDeployCommand) != 0 || preview.AutoDeploy {
 		t.Errorf("preview kept the parent's disk, internal ports, pre-deploy command or auto deploy: %+v", preview)
 	}
-	if preview.Port != 8080 || preview.HealthCheckPath != "/healthz" || preview.DeployTimeoutSeconds != 120 || len(preview.Args) != 1 {
+	if preview.Port != 8080 || preview.HealthCheckPath != "/healthz" || preview.DeployTimeoutSeconds != 120 {
 		t.Errorf("preview lost how the parent starts: %+v", preview)
 	}
 	if preview.PreviewOf != "app-1" || preview.ProjectID != "proj-abc" || preview.Status != StatusCreated {
@@ -109,15 +110,15 @@ func TestValidate_APreviewNameMustBeThePreviewShape(t *testing.T) {
 	}
 }
 
-func TestNewPreviewApp_DropsArgumentsThatCarryACredential(t *testing.T) {
+func TestNewPreviewApp_CopiesNoArgument(t *testing.T) {
 	parent := parentApp()
-	parent.Args = []string{"serve", "--password=hunter2"}
+	parent.Args = []string{"serve", "--password", "hunter2", "--db", "postgres://u:p@h/db"}
 	preview, err := NewPreviewApp(parent, "0123456789abcdef0123", testLabel)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(preview.Args) != 0 {
-		t.Errorf("args = %v: a credential in an argument reached a pull request's code", preview.Args)
+		t.Errorf("args = %v: an argument reached a pull request's code", preview.Args)
 	}
 }
 

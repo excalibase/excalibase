@@ -132,3 +132,36 @@ func TestStore_FailNeverTakesAPreviewOutOfRemoving(t *testing.T) {
 		t.Fatalf("held = %+v, %v", held, err)
 	}
 }
+
+// A removal waits for an open in flight, so a pull request's reopening and removal never interleave.
+func TestStore_RemovalWaitsForTheLockAnOpenHolds(t *testing.T) {
+	h := sitebuildstest.New(t, sitebuildstest.Options{AppsOn: true})
+	app := h.AddApp(h.Project)
+	store := apppreviews.NewPostgresStore(h.SQL())
+	ctx := context.Background()
+	opened, err := store.Open(ctx, candidate(h.Project, app, 50), 3, 100_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := h.SQL().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(6601)`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- store.MarkRemoving(ctx, h.Project, opened.ID) }()
+	select {
+	case err := <-done:
+		t.Fatalf("the removal went ahead of an open holding the lock: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("the removal after the lock was released: %v", err)
+	}
+}

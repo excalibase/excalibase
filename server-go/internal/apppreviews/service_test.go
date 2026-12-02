@@ -32,6 +32,7 @@ type fakeStore struct {
 	maxInstall  int
 	openErr     error
 	openedCount int
+	listed      []*Preview
 }
 
 func (f *fakeStore) Open(_ context.Context, preview *Preview, maxPerProject, maxInstall int) (*Preview, error) {
@@ -51,7 +52,7 @@ func (f *fakeStore) Get(context.Context, string, string, string) (*Preview, erro
 	}
 	return f.held, nil
 }
-func (f *fakeStore) List(context.Context, string, string) ([]*Preview, error) { return nil, nil }
+func (f *fakeStore) List(context.Context, string, string) ([]*Preview, error) { return f.listed, nil }
 func (f *fakeStore) Count(context.Context, string) (int, error)               { return 0, nil }
 func (f *fakeStore) MarkRemoving(_ context.Context, _, id string) error {
 	f.removing = append(f.removing, id)
@@ -402,5 +403,50 @@ func TestOpen_ARemovalBeforeTheSiblingIsMadeLeavesNothingBehind(t *testing.T) {
 		if !errors.Is(err, ErrRemoving) || len(teardown.deleted) != 1 {
 			t.Errorf("%s: err = %v, teardown %v", name, err, teardown.deleted)
 		}
+	}
+}
+
+// A reopen that finds the app already made is held to the same re-read: a removal that began meanwhile wins.
+func TestOpen_AnExistingSiblingOfAPreviewBeingRemovedIsTakenBack(t *testing.T) {
+	apps := &fakeApps{name: "web"}
+	service := newServiceWith(&fakeStore{}, apps, &fakeTeardown{}, 3, nil)
+	first, err := service.Open(context.Background(), openRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &fakeStore{held: first, getFn: func() *Preview { return &Preview{Status: StatusRemoving} }}
+	teardown := &fakeTeardown{}
+	_, err = newServiceWith(store, apps, teardown, 3, nil).Open(context.Background(), openRequest())
+	if !errors.Is(err, ErrRemoving) || len(teardown.deleted) != 1 {
+		t.Fatalf("err = %v, teardown %v", err, teardown.deleted)
+	}
+}
+
+func TestRemoveAllOf_RemovesEveryPreviewOfTheApp(t *testing.T) {
+	one := &Preview{ID: "pv1", AppID: testApp, ProjectID: testProject, Number: 1}
+	two := &Preview{ID: "pv2", AppID: testApp, ProjectID: testProject, Number: 2}
+	store := &fakeStore{listed: []*Preview{one, two}, getFn: func() *Preview { return one }}
+	teardown := &fakeTeardown{}
+	if err := newServiceWith(store, &fakeApps{name: "web"}, teardown, 3, nil).RemoveAllOf(context.Background(), testProject, testApp); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.removing) != 2 || len(store.deleted) != 2 {
+		t.Fatalf("removing %v deleted %v", store.removing, store.deleted)
+	}
+}
+
+func TestRemoveAllOf_OnePreviewThatStaysStopsItWithTheError(t *testing.T) {
+	one := &Preview{ID: "pv1", AppID: testApp, ProjectID: testProject, Number: 7}
+	store := &fakeStore{listed: []*Preview{one}, getFn: func() *Preview { return one }}
+	apps := &fakeApps{name: "web", siblings: map[string]*apphost.App{"pv-pv1": {ID: "pv-pv1", ProjectID: testProject}}}
+	err := newServiceWith(store, apps, &fakeTeardown{err: errors.New("pods remain")}, 3, nil).RemoveAllOf(context.Background(), testProject, testApp)
+	if err == nil || !strings.Contains(err.Error(), "#7") || len(store.deleted) != 0 {
+		t.Fatalf("err = %v, deleted %v", err, store.deleted)
+	}
+}
+
+func TestLabelOf_AMalformedHostnameIsRefusedNotAPanic(t *testing.T) {
+	if label := (&Preview{Hostname: "pv-short.apps.test"}).labelOf(); label != "" {
+		t.Errorf("label = %q", label)
 	}
 }

@@ -143,10 +143,10 @@ const (
 		               WHERE a.project_id = x.project_id AND a.id = x.app_id AND COALESCE(pc.org_id, d.org_id) = $1 AND x.status IN ($5, $6) AND x.created_at > now() - make_interval(secs => $4))`
 
 	runningAppsSQL = `
-		SELECT a.project_id, a.id, a.name, a.doc, a.created_at, COALESCE(pc.id, '')
+		SELECT a.project_id, a.id, ` + planbudget.AppDisplayName + `, a.doc, a.created_at, COALESCE(pc.id, '')
 		FROM apps a
 			LEFT JOIN projects pc ON pc.id = COALESCE(a.container_id, a.project_id)
-			LEFT JOIN database_instances d ON d.project_id = a.project_id
+			LEFT JOIN database_instances d ON d.project_id = a.project_id ` + planbudget.AppDisplayJoins + `
 		WHERE COALESCE(pc.org_id, d.org_id) = $1 AND a.status = $2 AND COALESCE((a.doc->>'replicas')::int, 0) > 0`
 )
 

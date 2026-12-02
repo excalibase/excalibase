@@ -573,3 +573,57 @@ func TestStopApp_TakesAnAppStillRollingOut(t *testing.T) {
 		}
 	}
 }
+
+type fakePreviewRemover struct {
+	calls []string
+	err   error
+	order *[]string
+}
+
+func (f *fakePreviewRemover) RemoveAllOf(_ context.Context, projectID, appID string) error {
+	f.calls = append(f.calls, projectID+"/"+appID)
+	if f.order != nil {
+		*f.order = append(*f.order, "previews")
+	}
+	return f.err
+}
+
+// EXC-660: an app's previews go before the app, which they refer to; one that cannot go refuses the delete.
+func TestDeleteApp_RemovesItsPreviewsFirst(t *testing.T) {
+	f := newLifecycleFixture(t, apphost.StatusRunning)
+	removed := &fakePreviewRemover{}
+	f.svc.SetPreviewRemover(removed)
+	if err := f.svc.DeleteApp(context.Background(), f.app.ProjectID, f.app.ID, false); err != nil {
+		t.Fatalf("DeleteApp: %v", err)
+	}
+	if want := []string{f.app.ProjectID + "/" + f.app.ID}; !slices.Equal(removed.calls, want) {
+		t.Fatalf("previews removed for %v, want %v", removed.calls, want)
+	}
+}
+
+func TestDeleteApp_APreviewThatStaysKeepsTheAppAndItsWorkload(t *testing.T) {
+	f := newLifecycleFixture(t, apphost.StatusRunning)
+	f.svc.SetPreviewRemover(&fakePreviewRemover{err: errors.New("pods remain")})
+	if err := f.svc.DeleteApp(context.Background(), f.app.ProjectID, f.app.ID, false); err == nil {
+		t.Fatal("the app was deleted with a preview still running")
+	}
+	if f.kube.AppDeleted[f.key()] {
+		t.Error("the parent's workload was torn down while a preview remained")
+	}
+	if got, _ := f.apps.Get(f.app.ProjectID, f.app.ID); got == nil {
+		t.Error("the parent row went with a preview left")
+	}
+}
+
+func TestDeleteApp_APreviewsOwnAppHasNoPreviewsToRemove(t *testing.T) {
+	f := newLifecycleFixture(t, apphost.StatusRunning)
+	f.app.PreviewOf = "app-parent"
+	removed := &fakePreviewRemover{}
+	f.svc.SetPreviewRemover(removed)
+	if err := f.svc.DeleteApp(context.Background(), f.app.ProjectID, f.app.ID, false); err != nil {
+		t.Fatalf("DeleteApp: %v", err)
+	}
+	if len(removed.calls) != 0 {
+		t.Errorf("a preview's app looked for previews of its own: %v", removed.calls)
+	}
+}

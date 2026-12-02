@@ -72,8 +72,7 @@ type Preview struct {
 // PreviewAppID is the hidden app that runs the preview; its id follows from the preview's, so a retry finds it.
 func (p *Preview) PreviewAppID() string { return apphost.PreviewAppID(p.ID) }
 
-// FailureNoRoom is what a preview says when the plan's budget has no room for its container. It names
-// no number: the budget's figures belong to the account page.
+// FailureStart is what a preview says when its app could not be made for a reason that is not the plan's.
 const FailureStart = "the preview could not be started; push again to try once more"
 
 // FailureNoRoom is what a preview says when the plan's budget has no room for its container. It names
@@ -226,8 +225,14 @@ func newLabel() (string, error) {
 // labelOf is the random part of a preview's address, which is the first label of its hostname.
 func (p *Preview) labelOf() string {
 	first, _, _ := strings.Cut(p.Hostname, ".")
-	return strings.TrimPrefix(first, "pv-")[:26]
+	label := strings.TrimPrefix(first, "pv-")
+	if len(label) < labelLength {
+		return "" // NewPreviewApp refuses it, rather than this panicking on a malformed row
+	}
+	return label[:labelLength]
 }
+
+const labelLength = 26
 
 // ensureSibling makes the preview's hidden app unless an earlier open already did. The row is read again once
 // the app exists: a removal that came in between must not leave an app no row owns.
@@ -237,7 +242,7 @@ func (s *Service) ensureSibling(ctx context.Context, parent *apphost.App, previe
 		return nil, err
 	}
 	if held != nil {
-		return preview, nil
+		return s.stillWanted(ctx, preview)
 	}
 	sibling, err := apphost.NewPreviewApp(parent, preview.ID, preview.labelOf())
 	if err != nil {
@@ -306,4 +311,20 @@ func (s *Service) Remove(ctx context.Context, projectID, appID, id string) error
 		}
 	}
 	return s.store.Delete(ctx, projectID, id)
+}
+
+// RemoveAllOf removes every preview of an app, for the app's own delete: its previews go first, because a
+// preview's app refers to it. It stops at the first one that cannot be removed, so the delete is refused rather
+// than leaving a container nothing owns.
+func (s *Service) RemoveAllOf(ctx context.Context, projectID, appID string) error {
+	previews, err := s.store.List(ctx, projectID, appID)
+	if err != nil {
+		return err
+	}
+	for _, preview := range previews {
+		if err := s.Remove(ctx, projectID, appID, preview.ID); err != nil {
+			return fmt.Errorf("remove the preview of pull request #%d: %w", preview.Number, err)
+		}
+	}
+	return nil
 }

@@ -83,7 +83,7 @@ func (f fixture) open(t *testing.T, number int) *apppreviews.Preview {
 	return preview
 }
 
-func TestService_OpenMakesAHiddenSiblingWithNoSecretOrDatabaseEnv(t *testing.T) {
+func TestService_OpenMakesAHiddenSiblingWithNoEnv(t *testing.T) {
 	f := newFixture(t)
 	preview := f.open(t, 7)
 	if preview.Status != apppreviews.StatusBuilding {
@@ -93,8 +93,8 @@ func TestService_OpenMakesAHiddenSiblingWithNoSecretOrDatabaseEnv(t *testing.T) 
 	if err != nil || sibling == nil {
 		t.Fatalf("sibling = %+v, %v", sibling, err)
 	}
-	if len(sibling.Env) != 1 || sibling.Env[0].Name != "LOG_LEVEL" {
-		t.Errorf("sibling env = %+v, want only LOG_LEVEL", sibling.Env)
+	if len(sibling.Env) != 0 {
+		t.Errorf("sibling env = %+v, want none", sibling.Env)
 	}
 	if listed, _ := f.apps.ListOwn(f.project); len(listed) != 1 || listed[0].ID != f.parent {
 		t.Errorf("the project's app list shows the sibling: %v", listed)
