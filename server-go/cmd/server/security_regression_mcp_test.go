@@ -430,19 +430,21 @@ func TestToolsThatNameNoProjectAreJudgedPerCaller(t *testing.T) {
 	for _, tool := range unaimed {
 		for who, token := range callers {
 			failed, text := h.mcpCall(t, token, tool)
-			if strings.Contains(text, matrixProjectA) {
-				t.Errorf("%s: %s names project A: %.160q", who, tool.Name, text)
-			}
-			switch tool.Name {
-			case "get_dockerfile_template":
-				if failed {
-					t.Errorf("%s: get_dockerfile_template was refused: %.120q", who, text)
-				}
-			case "list_projects":
-				if verdictOf(failed, text) == verdictRefused {
-					t.Errorf("%s: list_projects was stopped by a project gate: %.120q", who, text)
-				}
-			}
+			checkProjectlessAnswer(t, who, tool.Name, failed, text)
 		}
+	}
+}
+
+// checkProjectlessAnswer judges one call of a tool that names no project.
+func checkProjectlessAnswer(t *testing.T, who, tool string, failed bool, text string) {
+	t.Helper()
+	if strings.Contains(text, matrixProjectA) {
+		t.Errorf("%s: %s names project A: %.160q", who, tool, text)
+	}
+	if tool == "get_dockerfile_template" && failed {
+		t.Errorf("%s: get_dockerfile_template was refused: %.120q", who, text)
+	}
+	if tool == "list_projects" && verdictOf(failed, text) == verdictRefused {
+		t.Errorf("%s: list_projects was stopped by a project gate: %.120q", who, text)
 	}
 }
