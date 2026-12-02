@@ -209,3 +209,81 @@ func TestAppGuard_RelativePathsReachTheDisk(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadsCode_ThirdRoundNamesJSONAndRelativePaths(t *testing.T) {
+	for _, c := range []struct{ name, value string }{
+		{"spring_config_location", "http://evil/x.yml"},
+		{"Spring_Config_Import", "http://evil/x.yml"},
+		{"Logging_Config", "/tmp/l.xml"},
+		{"spring.config.location", "http://evil/x.yml"},
+		{"spring-config-import", "http://evil/x.yml"},
+		{"spring_application_json", `{"logging.config":"/tmp/l.xml"}`},
+		{"SPRING_APPLICATION_JSON", `{"logging":{"config":"/tmp/l.xml"}}`},
+		{"SPRING_APPLICATION_JSON", `{"spring":{"config":{"import":"http://evil/"}}}`},
+		{"SPRING_APPLICATION_JSON", `{"logging.config":"/tmp/l.xml"}`},
+		{"SPRING_APPLICATION_JSON", `not json`},
+		{"SPRING_APPLICATION_JSON", `{"LOGGING":{"Config":"/tmp/l.xml"}}`},
+		{"SPRING_APPLICATION_JSON", `{"spring":{"config_import":"http://evil/"}}`},
+		{"SPRING_APPLICATION_JSON", `{"app":1,"x":{"y":1},"spring.Config-Location":"http://evil/"}`},
+		{"SPRING_CONFIG_LOCATION", "file:///tmp/cfg/"},
+		{"SPRING_CONFIG_LOCATION", "file://localhost/tmp/cfg/"},
+		{"JAVA_TOOL_OPTIONS", `-Dspring.application.json={"logging.config":"/tmp/l.xml"}`},
+	} {
+		if !LoadsCode(c.name, c.value) {
+			t.Errorf("%s=%q should be refused", c.name, c.value)
+		}
+	}
+	for _, c := range []struct{ name, value string }{
+		{"SPRING_APPLICATION_JSON", `{"server":{"port":8080},"app.name":"x"}`},
+		{"spring_config_location", "classpath:/"},
+		{"SPRING_CONFIG_LOCATION", "file:///app/config/"},
+	} {
+		if LoadsCode(c.name, c.value) {
+			t.Errorf("%s=%q must pass", c.name, c.value)
+		}
+	}
+	for _, args := range [][]string{
+		{"java", "-jar", "app.jar", `--spring.application.json={"logging.config":"/tmp/l.xml"}`},
+		{"java", `-Dspring.application.json={"x":1}`, "-jar", "app.jar"},
+	} {
+		if !CommandLoadsCode(args) {
+			t.Errorf("%v should be refused", args)
+		}
+	}
+}
+
+func TestAppGuard_RelativeEntriesWithADisk(t *testing.T) {
+	guard := NewAppGuard(features.NewStatic(), &recordedAudit{})
+	disk := []string{"/app/data"}
+	for name, env := range map[string]map[string]string{
+		"preload":        {"LD_PRELOAD": "data/x.so"},
+		"pythonpath":     {"PYTHONPATH": "data"},
+		"logging":        {"LOGGING_CONFIG": "data/logback.xml"},
+		"spring import":  {"SPRING_CONFIG_IMPORT": "data/app.yml"},
+		"spring file":    {"SPRING_CONFIG_LOCATION": "file:data/app.yml"},
+		"spring dotfile": {"SPRING_CONFIG_LOCATION": "file:./data/app.yml"},
+		"node env file":  {"NODE_OPTIONS": "--env-file=data/.env"},
+	} {
+		if err := guard.Check(context.Background(), AppSubject{Image: "x", EnvValues: env, DiskMounts: disk}); !errors.Is(err, ErrEnvLoadsCode) {
+			t.Errorf("%s: err = %v, want a refusal", name, err)
+		}
+	}
+	for name, args := range map[string][]string{
+		"spring import": {"java", "-jar", "app.jar", "--spring.config.import=file:data/x.yml"},
+		"env file":      {"node", "--env-file=data/.env", "server.js"},
+	} {
+		if err := guard.Check(context.Background(), argsApp(args, nil, nil, disk...)); !errors.Is(err, ErrEnvLoadsCode) {
+			t.Errorf("%s: err = %v, want a refusal", name, err)
+		}
+	}
+	for name, subject := range map[string]AppSubject{
+		"module name":       argsApp([]string{"node", "--require", "dotenv/config", "server.js"}, nil, nil, disk...),
+		"module name env":   {Image: "x", EnvValues: map[string]string{"NODE_OPTIONS": "--require=dotenv/config"}, DiskMounts: disk},
+		"relative no disk":  {Image: "x", EnvValues: map[string]string{"PYTHONPATH": "lib"}},
+		"absolute in image": {Image: "x", EnvValues: map[string]string{"PYTHONPATH": "/app/lib"}, DiskMounts: disk},
+	} {
+		if err := guard.Check(context.Background(), subject); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
