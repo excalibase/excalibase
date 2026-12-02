@@ -122,6 +122,11 @@ var darkRoutes = map[features.Feature][]darkProbe{
 	features.DBCopy: {
 		{http.MethodPost, "/api/provision/" + matrixProjectA + "/backup/copy"},
 	},
+	// Off too, no login or record is made and the vault answers as before (internal/service, internal/handler).
+	features.DocumentDBEngine: {
+		{http.MethodGet, "/api/provision/" + matrixProjectA + "/documentdb/collections/"},
+		{http.MethodPut, "/api/provision/" + matrixProjectA + "/documentdb/collections/"},
+	},
 	features.MajorUpgrade: {
 		{http.MethodGet, "/api/provision/" + matrixProjectA + "/major-upgrade"},
 		{http.MethodPost, "/api/provision/" + matrixProjectA + "/major-upgrade"},
