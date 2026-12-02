@@ -7,8 +7,9 @@ ALTER TABLE projects ADD COLUMN IF NOT EXISTS native BOOLEAN NOT NULL DEFAULT TR
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS add_failure_reason TEXT NOT NULL DEFAULT '';
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS add_failure_at TIMESTAMPTZ;
 
--- Containers a trigger made are not native: they carry a legacy id or hold (or held) a database. Every other
--- container was made empty by the API. A container made by v2 CreateProject gets the default, TRUE, and the
+-- Containers a trigger made are not native: they carry a legacy id or still hold a database. Every other
+-- container is classed native: the empty ones the API made, and, harmlessly, a trigger-made one with no legacy id
+-- whose databases are all gone (it is DELETED, and nothing looks it up again). A container made by v2 CreateProject gets the default, TRUE, and the
 -- triggers insert native = FALSE explicitly.
 -- old-binary-safe: a backfill of the new column only
 UPDATE projects SET native = FALSE
