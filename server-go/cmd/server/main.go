@@ -2119,6 +2119,9 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	adminConsole.SetNotices(notices)
 	// Revoking an org suspends its owner through the same operation the console uses.
 	adminHandler.SetOwnerSuspender(suspensions)
+	if teardown, ok := sqlStore.(handler.ContainerTeardownStore); ok {
+		adminHandler.SetContainerTeardown(teardown, stuckServiceRemover{apps: appDeploySvc, sites: sitesSvc})
+	}
 	// A suspension also takes the account's sites, functions and public database
 	// ports offline (EXC-845); the database endpoint step joins in runServer.
 	servingGuard := newOrgGuard(store, sqlStore)
