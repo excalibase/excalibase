@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/golang-jwt/jwt/v5"
 )
 
@@ -155,5 +156,28 @@ func TestGate_DisabledConsoleAnswers404EverywhereExceptServiceAccounts(t *testin
 		if got := call(h, host, "/api/projects/p1", ""); got != http.StatusOK {
 			t.Errorf("host %q customer traffic: got %d, want 200", host, got)
 		}
+	}
+}
+
+// A self-hosted install (single host included) never sets ADMIN_HOST, so the
+// gate stays out of the way and the triage routes answer there: the agent
+// reaches them with its service token on the Studio host.
+func TestGate_SelfHostedWithoutAdminHostReachesTheTriageRoutes(t *testing.T) {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	cfg := config.AppConfig{DeploymentMode: "selfhosted"}
+	h := Gate(GateConfig{Disabled: cfg.AdminConsoleDisabled(), AdminHost: cfg.AdminHost})(ok)
+	for _, path := range []string{"/api/admin/triage/queue", "/api/admin/triage/reviews/7/context", "/api/admin/triage/reviews/7/report"} {
+		if got := call(h, "studio.example.test", path, ""); got != http.StatusOK {
+			t.Errorf("%s: got %d, want the request to pass the gate", path, got)
+		}
+	}
+}
+
+func TestGate_CloudWithoutAdminHostHidesTheTriageRoutes(t *testing.T) {
+	ok := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	cfg := config.AppConfig{DeploymentMode: "cloud"}
+	h := Gate(GateConfig{Disabled: cfg.AdminConsoleDisabled(), AdminHost: cfg.AdminHost})(ok)
+	if got := call(h, "app.example.test", "/api/admin/triage/queue", ""); got != http.StatusNotFound {
+		t.Fatalf("got %d, want 404", got)
 	}
 }

@@ -500,7 +500,7 @@ type AppConfig struct {
 //   - Uses Postgres for platform store + vault backend, auto-init/unseal at boot
 //   - Single default org, no tier enforcement, no billing endpoints
 func (c AppConfig) IsCloud() bool {
-	return c.DeploymentMode == "cloud"
+	return c.DeploymentMode == modeCloud
 }
 
 // Validate rejects unsupported config combinations at boot (fail-fast).
@@ -509,6 +509,9 @@ func (c AppConfig) IsCloud() bool {
 // a multi-tenant control plane on a runtime with no cross-tenant isolation, so
 // it is refused rather than silently insecure.
 func (c AppConfig) Validate() error {
+	if err := validateDeploymentMode(c.DeploymentMode); err != nil {
+		return err
+	}
 	if c.ProvisionerMode == "docker" && c.IsCloud() {
 		return errDockerCloudUnsupported
 	}
@@ -581,8 +584,35 @@ func Load() AppConfig {
 	return cfg
 }
 
+const (
+	modeSelfHosted = "selfhosted"
+	modeCloud      = "cloud"
+	// emptyModeSet stands for DEPLOYMENT_MODE set to an empty string, which must not pass for unset.
+	emptyModeSet = "<empty>"
+)
+
+// loadDeploymentMode is selfhosted only when the variable is unset. Any value that is set is kept as
+// written, so a typo or stray space reaches Validate and stops the boot instead of running as self-hosted.
+func loadDeploymentMode() string {
+	value, set := os.LookupEnv("DEPLOYMENT_MODE")
+	switch {
+	case !set:
+		return modeSelfHosted
+	case value == "":
+		return emptyModeSet
+	}
+	return value
+}
+
+func validateDeploymentMode(mode string) error {
+	if mode == "" || mode == modeSelfHosted || mode == modeCloud {
+		return nil // "" is the zero value of a config nothing loaded
+	}
+	return fmt.Errorf("DEPLOYMENT_MODE %q is not %q or %q: a mode nothing recognises must not run as self-hosted, which serves /api/admin on every host", mode, modeSelfHosted, modeCloud)
+}
+
 func load() AppConfig {
-	deploymentMode := envOr("DEPLOYMENT_MODE", "selfhosted")
+	deploymentMode := loadDeploymentMode()
 	return AppConfig{
 		AutoPauseEnabled:         envBool("EXCALIBASE_AUTOPAUSE_ENABLED", deploymentMode == "cloud"),
 		AutoPauseInterval:        envDuration("EXCALIBASE_AUTOPAUSE_INTERVAL", defaultAutoPauseInterval),
