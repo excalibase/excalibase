@@ -42,7 +42,7 @@ func checkRouter(pools projectPools) http.Handler {
 	return r
 }
 
-func post(router http.Handler, path, body string) *httptest.ResponseRecorder {
+func postToSchema(router http.Handler, path, body string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))
 	return w
@@ -51,7 +51,7 @@ func post(router http.Handler, path, body string) *httptest.ResponseRecorder {
 // EXC-933: a caller can ask what a statement would lock or break without running it.
 func TestSchemaHandler_CheckReadsTheStatementWithoutRunningIt(t *testing.T) {
 	pools := &fakeProjectDB{}
-	w := post(checkRouter(pools), checkPath, `{"query":"`+lockyIndex+`"}`)
+	w := postToSchema(checkRouter(pools), checkPath, `{"query":"`+lockyIndex+`"}`)
 
 	var result schema.QueryResult
 	if err := json.NewDecoder(w.Body).Decode(&result); err != nil || w.Code != http.StatusOK {
@@ -67,7 +67,7 @@ func TestSchemaHandler_CheckReadsTheStatementWithoutRunningIt(t *testing.T) {
 
 func TestSchemaHandler_CheckReadsMySQLAsMySQL(t *testing.T) {
 	pools := &fakeProjectDB{}
-	w := post(mysqlSchemaRouter(t, pools), "/api/schema/proj-my/check", `{"query":"ALTER TABLE orders ADD COLUMN note text"}`)
+	w := postToSchema(mysqlSchemaRouter(t, pools), "/api/schema/proj-my/check", `{"query":"ALTER TABLE orders ADD COLUMN note text"}`)
 
 	var result schema.QueryResult
 	_ = json.NewDecoder(w.Body).Decode(&result)
@@ -81,7 +81,7 @@ func TestSchemaHandler_CheckReadsMySQLAsMySQL(t *testing.T) {
 }
 
 func TestSchemaHandler_CheckOfASafeStatementSaysNothing(t *testing.T) {
-	w := post(checkRouter(&fakeProjectDB{}), checkPath, `{"query":"SELECT 1"}`)
+	w := postToSchema(checkRouter(&fakeProjectDB{}), checkPath, `{"query":"SELECT 1"}`)
 	var result schema.QueryResult
 	_ = json.NewDecoder(w.Body).Decode(&result)
 	if len(result.Advice) != 0 || result.SafeQuery != "" {
@@ -93,14 +93,14 @@ func TestSchemaHandler_CheckOfASafeStatementSaysNothing(t *testing.T) {
 // instead of reading the SQL as Postgres.
 func TestSchemaHandler_CheckRefusesAnUnknownProject(t *testing.T) {
 	pools := &fakeProjectDB{}
-	w := post(mysqlSchemaRouter(t, pools), "/api/schema/proj-gone/check", `{"query":"`+lockyIndex+`"}`)
+	w := postToSchema(mysqlSchemaRouter(t, pools), "/api/schema/proj-gone/check", `{"query":"`+lockyIndex+`"}`)
 	if w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "index_locks_writes") {
 		t.Errorf("got %d %s", w.Code, w.Body.String())
 	}
 }
 
 func TestSchemaHandler_CheckRefusesAnInvalidProjectID(t *testing.T) {
-	w := post(checkRouter(&fakeProjectDB{}), "/api/schema/bad%20id/check", `{"query":"`+lockyIndex+`"}`)
+	w := postToSchema(checkRouter(&fakeProjectDB{}), "/api/schema/bad%20id/check", `{"query":"`+lockyIndex+`"}`)
 	if w.Code == http.StatusOK || strings.Contains(w.Body.String(), "index_locks_writes") {
 		t.Errorf("got %d %s", w.Code, w.Body.String())
 	}
@@ -108,7 +108,7 @@ func TestSchemaHandler_CheckRefusesAnInvalidProjectID(t *testing.T) {
 
 func TestSchemaHandler_CheckNeedsAQuery(t *testing.T) {
 	for _, body := range []string{`{}`, `not json`} {
-		if w := post(checkRouter(&fakeProjectDB{}), checkPath, body); w.Code != http.StatusBadRequest {
+		if w := postToSchema(checkRouter(&fakeProjectDB{}), checkPath, body); w.Code != http.StatusBadRequest {
 			t.Errorf("%s: got %d", body, w.Code)
 		}
 	}
@@ -128,7 +128,7 @@ func TestSchemaHandler_QueryRunsTheOriginalAndCarriesTheAdvice(t *testing.T) {
 	mock.ExpectExec(`DROP COLUMN`).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectCommit()
 
-	w := post(checkRouter(&livePools{db: db}), checkQueryPath, `{"query":"ALTER TABLE orders DROP COLUMN old"}`)
+	w := postToSchema(checkRouter(&livePools{db: db}), checkQueryPath, `{"query":"ALTER TABLE orders DROP COLUMN old"}`)
 
 	var result schema.QueryResult
 	_ = json.NewDecoder(w.Body).Decode(&result)
@@ -153,7 +153,7 @@ func TestSchemaHandler_DDLCarriesTheAdviceToo(t *testing.T) {
 	mock.ExpectExec(`CREATE INDEX`).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec(`RESET lock_timeout`).WillReturnResult(sqlmock.NewResult(0, 0))
 
-	w := post(checkRouter(&livePools{db: db}), checkDDLPath, `{"sql":"`+lockyIndex+`"}`)
+	w := postToSchema(checkRouter(&livePools{db: db}), checkDDLPath, `{"sql":"`+lockyIndex+`"}`)
 
 	var result schema.DDLResult
 	_ = json.NewDecoder(w.Body).Decode(&result)
