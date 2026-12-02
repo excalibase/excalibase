@@ -12,9 +12,9 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
 )
 
-// overBudgetEvery is how often one org is told it hit its budget, however many steps are refused.
 const overBudgetWarn = "WARN: over-budget mail for org %s: %v"
 
+// overBudgetEvery is how often one org is told it hit its budget, however many steps are refused.
 const overBudgetEvery = 24 * time.Hour
 
 // OverBudgetAudience says who an org's budget mail goes to: its name and the addresses of its
@@ -75,24 +75,33 @@ func (m *OverBudgetMail) Refused(ctx context.Context, orgID string, refusal *pla
 		if !claimed {
 			return
 		}
-		if err := m.tell(ctx, orgID, refusal); err != nil {
+		sent, err := m.tell(ctx, orgID, refusal)
+		if err != nil {
+			log.Printf(overBudgetWarn, orgID, err)
+		}
+		if sent == 0 && err != nil {
 			if releaseErr := m.throttle.Release(ctx, orgID); releaseErr != nil {
 				log.Printf(overBudgetWarn, orgID, releaseErr)
 			}
-			log.Printf(overBudgetWarn, orgID, err)
 		}
 	})
 }
 
-func (m *OverBudgetMail) tell(ctx context.Context, orgID string, refusal *planbudget.Refusal) error {
+// tell mails each owner and admin and returns how many got it. A failed address is logged and the rest
+// still go out, so the caller keeps the day's turn once anyone was told. An org with no verified address
+// is not an error: the turn is kept so the lookup is not repeated on every refusal.
+func (m *OverBudgetMail) tell(ctx context.Context, orgID string, refusal *planbudget.Refusal) (int, error) {
 	orgName, recipients, err := m.audience.OrgAudience(ctx, orgID)
 	if err != nil {
-		return fmt.Errorf("read who to tell: %w", err)
+		return 0, fmt.Errorf("read who to tell: %w", err)
 	}
 	if len(recipients) == 0 {
-		return errors.New("no owner or admin with a verified email")
+		log.Printf(overBudgetWarn, orgID, errors.New("no owner or admin with a verified email"))
+		return 0, nil
 	}
 	body := m.body(orgName, refusal)
+	sent := 0
+	var failures []error
 	for _, recipient := range recipients {
 		msg := email.Message{
 			To: []string{recipient}, From: m.cfg.From, FromName: m.cfg.FromName, ReplyTo: m.cfg.SupportEmail,
@@ -101,10 +110,12 @@ func (m *OverBudgetMail) tell(ctx context.Context, orgID string, refusal *planbu
 			IdempotencyKey: fmt.Sprintf("plan-budget-full/%s/%s/%s", orgID, recipient, m.now().UTC().Format("2006-01-02")),
 		}
 		if _, err := m.sender.Send(ctx, msg); err != nil {
-			return fmt.Errorf("send to one recipient: %w", err)
+			failures = append(failures, fmt.Errorf("send to one recipient: %w", err))
+			continue
 		}
+		sent++
 	}
-	return nil
+	return sent, errors.Join(failures...)
 }
 
 func (m *OverBudgetMail) body(orgName string, refusal *planbudget.Refusal) string {
