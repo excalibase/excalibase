@@ -113,6 +113,11 @@ function Body({ report }: { readonly report: AttackReport }) {
       {!report.sources.hubbleFlows && (
         <Notice title="Hubble is not shipping flows">There were no flow lines in the last 24 hours, so dropped flows and SYNs are unknown. Failed logins below are still read from the database logs.</Notice>
       )}
+      {report.unattributedSeries > 0 && (
+        <Notice title={`${report.unattributedSeries} series not tied to one database`}>
+          A flow or login line that names no database, or more than one, is left out of the table rather than guessed.
+        </Notice>
+      )}
       <SharedSources report={report} />
       {report.databases.length === 0
         ? <p className="text-sm text-text-tertiary">No attacks seen in this window.</p>
@@ -135,13 +140,13 @@ function Result({ query }: { readonly query: ReturnType<typeof useNetworkAttacks
 // Who hit which database, from Hubble flows and failed logins in Loki (EXC-924).
 // It only reads: banning an address belongs to the ban API, not to this tab.
 export function NetworkTab() {
-  const [window, setWindow] = useState<AttackWindow>('1h');
-  const query = useNetworkAttacks(window);
+  const [span, setSpan] = useState<AttackWindow>('1h');
+  const query = useNetworkAttacks(span);
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <Lede title="Network">Dropped flows, SYNs and failed logins per database, by source address.</Lede>
-        <WindowPicker value={window} onChange={setWindow} />
+        <WindowPicker value={span} onChange={setSpan} />
       </div>
       <Result query={query} />
     </div>

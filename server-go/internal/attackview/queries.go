@@ -24,13 +24,18 @@ const (
 		` | regexp "app[.]kubernetes[.]io/instance=(?P<` + labelMySQLCluster + `>[a-z0-9-]+)"`
 	flowFields      = ` | json src="flow.IP.source", verdict="flow.verdict", dlabels="flow.destination.labels"`
 	droppedTemplate = groupBy + `(count_over_time(` + hubbleStream + flowFields + ` | verdict=~"DROPPED|ERROR"` + destinationCluster + ` [%s]))`
-	synTemplate     = groupBy + `(count_over_time(` + hubbleStream + ` | json src="flow.IP.source", syn="flow.l4.TCP.flags.SYN", dlabels="flow.destination.labels" | syn="true"` + destinationCluster + ` [%s]))`
+	// A SYN counts when it was let through: a dropped one is already a dropped flow,
+	// and a SYN-ACK (ACK set) answers a connection, it does not open one.
+	synTemplate = groupBy + `(count_over_time(` + hubbleStream + ` | json src="flow.IP.source", verdict="flow.verdict", syn="flow.l4.TCP.flags.SYN", ack="flow.l4.TCP.flags.ACK", dlabels="flow.destination.labels"` +
+		` | syn="true" | ack!="true" | verdict!~"DROPPED|ERROR"` + destinationCluster + ` [%s]))`
 	// CNPG writes a JSON line whose record.connection_from is "host:port"; its
-	// stream carries the cluster in cnpg_io_cluster.
-	postgresTemplate = groupBy + `(count_over_time(` + projectLogs + ` |= "password authentication failed" | json conn="record.connection_from" | __error__="" | line_format "{{.conn}}" | regexp "^(?P<src>.+):[0-9]+$" | src!="" | label_format ` + labelPostgresCluster + `="{{.cnpg_io_cluster}}" [%s]))`
+	// stream carries the cluster in cnpg_io_cluster. Only SQLSTATE 28P01 (invalid
+	// password) counts, so a tenant's own RAISE LOG text cannot add to it.
+	postgresTemplate = groupBy + `(count_over_time(` + projectLogs + ` |= "password authentication failed" | json conn="record.connection_from", sqlstate="record.sql_state_code" | __error__="" | sqlstate="28P01" | line_format "{{.conn}}" | regexp "^(?P<src>.+):[0-9]+$" | src!="" | label_format ` + labelPostgresCluster + `="{{.cnpg_io_cluster}}" [%s]))`
 	// mysqld logs: Access denied for user 'name'@'host' (using password: YES);
-	// MOCO's stream carries the cluster in app_kubernetes_io_instance.
-	mysqlTemplate = groupBy + `(count_over_time(` + projectLogs + ` |= "Access denied for user" | regexp "@'(?P<src>[^']+)'" | src!="" | label_format ` + labelMySQLCluster + `="{{.app_kubernetes_io_instance}}" [%s]))`
+	// MOCO's stream carries the cluster in app_kubernetes_io_instance. A user
+	// name may contain @'host', so the host is the last one before "(using password".
+	mysqlTemplate = groupBy + `(count_over_time(` + projectLogs + ` |= "Access denied for user" | regexp ".*@'(?P<src>[^']+)' [(]using password: (YES|NO)[)]" | src!="" | label_format ` + labelMySQLCluster + `="{{.app_kubernetes_io_instance}}" [%s]))`
 )
 
 func signals(window Window) []signal {

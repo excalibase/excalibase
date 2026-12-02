@@ -80,7 +80,7 @@ func newService(reader *fakeReader, d fakeDirectory) *Service {
 
 func TestReport_GroupsEachSignalPerDatabaseAndAddress(t *testing.T) {
 	reader := &fakeReader{hubbleCnt: 5, byQuery: map[string][]Sample{
-		"verdict":                        {sample("a-proj-1", "203.0.113.9", 40)},
+		"verdict=~":                      {sample("a-proj-1", "203.0.113.9", 40)},
 		"flags.SYN":                      {sample("a-proj-1", "203.0.113.9", 7)},
 		"password authentication failed": {sample("a-proj-1", "203.0.113.9", 3), sample("b-proj-2", "198.51.100.4", 2)},
 		"Access denied":                  {sample("b-proj-2", "198.51.100.4", 5)},
@@ -110,7 +110,7 @@ func TestReport_GroupsEachSignalPerDatabaseAndAddress(t *testing.T) {
 }
 
 func TestReport_SharedSourceNeedsThreeDatabases(t *testing.T) {
-	reader := &fakeReader{byQuery: map[string][]Sample{"verdict": {
+	reader := &fakeReader{byQuery: map[string][]Sample{"verdict=~": {
 		sample("a-proj-1", "203.0.113.9", 1), sample("b-proj-2", "203.0.113.9", 1),
 		sample("c-proj-3", "203.0.113.9", 1), sample("a-proj-1", "198.51.100.4", 1), sample("b-proj-2", "198.51.100.4", 1),
 	}}}
@@ -129,7 +129,7 @@ func TestReport_CapsSourcesPerDatabaseButStillCountsThemForSharing(t *testing.T)
 		samples = append(samples, sample("a-proj-1", "203.0.113."+strconv.Itoa(i), float64(100-i)))
 	}
 	samples = append(samples, sample("b-proj-2", "203.0.113.30", 1), sample("c-proj-3", "203.0.113.30", 1))
-	report, err := newService(&fakeReader{byQuery: map[string][]Sample{"verdict": samples}}, dir()).Report(context.Background(), Window1h)
+	report, err := newService(&fakeReader{byQuery: map[string][]Sample{"verdict=~": samples}}, dir()).Report(context.Background(), Window1h)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestReport_CapsSourcesPerDatabaseButStillCountsThemForSharing(t *testing.T)
 }
 
 func TestReport_DropsAddressesThatAreNotIPsAndUnknownNamespaces(t *testing.T) {
-	reader := &fakeReader{byQuery: map[string][]Sample{"verdict": {
+	reader := &fakeReader{byQuery: map[string][]Sample{"verdict=~": {
 		sample("a-proj-1", "<script>alert(1)</script>", 9), sample("a-proj-1", "", 9),
 		sample("z-proj-9", "203.0.113.9", 9), sample("a-proj-1", "2001:db8::1", 2),
 	}}}
@@ -177,7 +177,7 @@ func TestReport_LokiFailureIsAnErrorNotAnEmptyList(t *testing.T) {
 }
 
 func TestReport_DirectoryFailureIsAnError(t *testing.T) {
-	reader := &fakeReader{byQuery: map[string][]Sample{"verdict": {sample("a-proj-1", "203.0.113.9", 1)}}}
+	reader := &fakeReader{byQuery: map[string][]Sample{"verdict=~": {sample("a-proj-1", "203.0.113.9", 1)}}}
 	if _, err := newService(reader, fakeDirectory{err: errors.New("db down")}).Report(context.Background(), Window1h); err == nil {
 		t.Fatal("want an error")
 	}
@@ -244,7 +244,7 @@ func TestReport_TwoDatabasesInOneNamespaceAreToldApartByCluster(t *testing.T) {
 		{ProjectID: "p1", Name: "alpha"}, {ProjectID: "p2", Name: "beta"}, {ProjectID: "p3", Name: "mine", MySQL: true},
 	}}}
 	reader := &fakeReader{byQuery: map[string][]Sample{
-		"verdict": {
+		"verdict=~": {
 			{Labels: map[string]string{"namespace": "a-proj-1", "src": "203.0.113.9", labelPostgresCluster: "p1-postgres"}, Value: 5},
 			{Labels: map[string]string{"namespace": "a-proj-1", "src": "203.0.113.9", labelPostgresCluster: "p2-postgres"}, Value: 2},
 		},
@@ -274,7 +274,7 @@ func TestReport_AmbiguousFlowsAreCountedUnattributedAndShownUnderNoDatabase(t *t
 		labels["namespace"], labels["src"] = "a-proj-1", "203.0.113.9"
 		return Sample{Labels: labels, Value: 9}
 	}
-	reader := &fakeReader{byQuery: map[string][]Sample{"verdict": {
+	reader := &fakeReader{byQuery: map[string][]Sample{"verdict=~": {
 		flow(map[string]string{}),
 		flow(map[string]string{labelPostgresCluster: "ghost-postgres"}),
 		flow(map[string]string{labelPostgresCluster: "p1-postgres", labelMySQLCluster: "p2-postgres"}),
@@ -290,11 +290,30 @@ func TestReport_AmbiguousFlowsAreCountedUnattributedAndShownUnderNoDatabase(t *t
 
 // A pod carrying both cluster labels is fine while only one of them is a database here.
 func TestReport_OneKnownClusterAmongTwoLabelsStillAttributes(t *testing.T) {
-	reader := &fakeReader{byQuery: map[string][]Sample{"verdict": {
+	reader := &fakeReader{byQuery: map[string][]Sample{"verdict=~": {
 		{Labels: map[string]string{"namespace": "a-proj-1", "src": "203.0.113.9", labelPostgresCluster: "p1-postgres", labelMySQLCluster: "other"}, Value: 1},
 	}}}
 	report, err := newService(reader, dir()).Report(context.Background(), Window1h)
 	if err != nil || len(report.Databases) != 1 || report.UnattributedSeries != 0 {
 		t.Fatalf("report %+v err %v", report, err)
+	}
+}
+
+// The query text is the guard against forged log lines and double counting:
+// real Loki checks what it matches, this pins that the guards stay in it.
+func TestQueries_CarryTheirGuards(t *testing.T) {
+	all := ""
+	for _, signal := range signals(Window1h) {
+		all += signal.query + "\n"
+	}
+	for _, guard := range []string{
+		`sqlstate="28P01"`,
+		`.*@'(?P<src>[^']+)' [(]using password: (YES|NO)[)]`,
+		`ack!="true"`,
+		`verdict!~"DROPPED|ERROR"`,
+	} {
+		if !strings.Contains(all, guard) {
+			t.Errorf("queries lack %s", guard)
+		}
 	}
 }

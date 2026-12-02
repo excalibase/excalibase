@@ -34,6 +34,7 @@ export interface AttackReport {
   sources: { hubbleFlows: boolean };
   databases: AttackedDatabase[];
   sharedSources: SharedSource[];
+  // Address rows that could not be tied to exactly one database; shown under none.
   unattributedSeries: number;
 }
 

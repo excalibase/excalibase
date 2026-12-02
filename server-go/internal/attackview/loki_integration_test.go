@@ -82,16 +82,28 @@ func hubbleFlow(source, verdict string, syn bool, namespace string) string {
 }
 
 func hubbleFlowTo(source, verdict string, syn bool, namespace, cluster string) string {
+	return hubbleFlowFlags(source, verdict, fmt.Sprintf(`"SYN":%t`, syn), namespace, cluster)
+}
+
+func hubbleFlowFlags(source, verdict, flags, namespace, cluster string) string {
 	return fmt.Sprintf(`{"flow":{"time":"2026-12-02T10:00:00Z","verdict":%q,"IP":{"source":%q,"destination":"10.42.0.7","ipVersion":"IPv4"},`+
-		`"l4":{"TCP":{"source_port":51000,"destination_port":5432,"flags":{"SYN":%t}}},"destination":{"namespace":%q,"pod_name":%q,"labels":["k8s:cnpg.io/cluster=%s","k8s:cnpg.io/podRole=instance","k8s:io.kubernetes.pod.namespace=a-proj-1"]},`+
+		`"l4":{"TCP":{"source_port":51000,"destination_port":5432,"flags":{%s}}},"destination":{"namespace":%q,"pod_name":%q,"labels":["k8s:cnpg.io/cluster=%s","k8s:cnpg.io/podRole=instance","k8s:io.kubernetes.pod.namespace=a-proj-1"]},`+
 		`"Type":"L3_L4","node_name":"node-1","drop_reason_desc":"DROP_NOT_IN_SRC_RANGE"},"node_name":"node-1","time":"2026-12-02T10:00:00Z"}`,
-		verdict, source, syn, namespace, cluster+"-1", cluster)
+		verdict, source, flags, namespace, cluster+"-1", cluster)
 }
 
 func cnpgLogin(from string) string {
-	return fmt.Sprintf(`{"level":"info","ts":"2026-12-02T10:00:00Z","logger":"postgres","msg":"record","record":{"connection_from":%q,`+
-		`"error_severity":"FATAL","message":"password authentication failed for user \"app\""}}`, from)
+	return cnpgRecord(from, "28P01", `password authentication failed for user \"app\"`)
 }
+
+// cnpgRecord is CNPG's JSON log line for one server log record.
+func cnpgRecord(from, sqlState, message string) string {
+	return fmt.Sprintf(`{"level":"info","ts":"2026-12-02T10:00:00Z","logger":"postgres","msg":"record","record":{"connection_from":%q,`+
+		`"error_severity":"FATAL","sql_state_code":%q,"message":"%s"}}`, from, sqlState, message)
+}
+
+// mysqlForged is a login whose user name is built to look like an address: only the last host is the caller's.
+const mysqlForged = `2026-12-02T10:00:01.000000Z 32 [Warning] [MY-010926] [Server] Access denied for user 'a'@'203.0.113.66'@'198.51.100.4' (using password: NO)`
 
 const mysqlDenied = `2026-12-02T10:00:00.000000Z 31 [Warning] [MY-010926] [Server] Access denied for user 'root'@'198.51.100.4' (using password: YES)`
 
@@ -99,10 +111,12 @@ func TestRealLoki_FixedQueriesGroupFlowsAndLoginsPerNamespaceAndAddress(t *testi
 	lokiURL := startLoki(t)
 	push(t, lokiURL, map[string]string{"job": "hubble-flows", "namespace": "a-proj-1"},
 		hubbleFlow("203.0.113.9", "DROPPED", false, "a-proj-1"), hubbleFlow("203.0.113.9", "DROPPED", true, "a-proj-1"),
-		hubbleFlow("203.0.113.9", "FORWARDED", true, "a-proj-1"))
+		hubbleFlow("203.0.113.9", "FORWARDED", true, "a-proj-1"),
+		hubbleFlowFlags("203.0.113.9", "FORWARDED", `"SYN":true,"ACK":true`, "a-proj-1", "p1-postgres"))
 	push(t, lokiURL, map[string]string{"job": "hubble-flows", "namespace": "other-ns"}, hubbleFlow("203.0.113.9", "DROPPED", false, "other-ns"))
-	push(t, lokiURL, map[string]string{"namespace": "a-proj-1", "cnpg_io_cluster": "p1-postgres"}, cnpgLogin("203.0.113.9:40000"), cnpgLogin("203.0.113.9:40001"), "not json password authentication failed")
-	push(t, lokiURL, map[string]string{"namespace": "b-proj-2", "container": "mysqld", "app_kubernetes_io_instance": "p2-mysql"}, mysqlDenied)
+	push(t, lokiURL, map[string]string{"namespace": "a-proj-1", "cnpg_io_cluster": "p1-postgres"}, cnpgLogin("203.0.113.9:40000"), cnpgLogin("203.0.113.9:40001"), "not json password authentication failed",
+		cnpgRecord("203.0.113.9:40002", "00000", "tenant RAISE LOG: password authentication failed"))
+	push(t, lokiURL, map[string]string{"namespace": "b-proj-2", "container": "mysqld", "app_kubernetes_io_instance": "p2-mysql"}, mysqlDenied, mysqlForged)
 	push(t, lokiURL, map[string]string{"namespace": "kube-system"}, cnpgLogin("192.0.2.1:1"))
 
 	push(t, lokiURL, map[string]string{"job": "hubble-flows", "namespace": "a-proj-1"}, hubbleFlowTo("203.0.113.77", "DROPPED", false, "a-proj-1", "p1b-postgres"),
@@ -129,12 +143,17 @@ func TestRealLoki_FixedQueriesGroupFlowsAndLoginsPerNamespaceAndAddress(t *testi
 		t.Errorf("second database in the namespace = %+v, want only its own flow", two)
 	}
 	alpha := byID["p1"].Sources[0]
-	if alpha.Address != "203.0.113.9" || alpha.DroppedFlows != 2 || alpha.SynFlows != 2 || alpha.FailedLogins != 2 {
-		t.Errorf("alpha source = %+v, want 2 drops, 2 SYNs, 2 failed logins (the not-JSON line and other namespaces are not counted)", alpha)
+	if alpha.Address != "203.0.113.9" || alpha.DroppedFlows != 2 || alpha.SynFlows != 1 || alpha.FailedLogins != 2 {
+		t.Errorf("alpha source = %+v, want 2 drops, 1 SYN (a dropped SYN is a drop, a SYN-ACK is no SYN), 2 failed logins (not-JSON, non-28P01 and other namespaces are not counted)", alpha)
 	}
 	beta := byID["p2"].Sources[0]
-	if beta.Address != "198.51.100.4" || beta.FailedLogins != 1 {
+	if beta.Address != "198.51.100.4" || beta.FailedLogins != 2 {
 		t.Errorf("beta source = %+v", beta)
+	}
+	for _, source := range byID["p2"].Sources {
+		if source.Address == "203.0.113.66" {
+			t.Errorf("a forged user name was credited as a source: %+v", byID["p2"].Sources)
+		}
 	}
 }
 

@@ -55,6 +55,15 @@ describe('NetworkTab', () => {
     expect(within(shared).getByText(/3 databases/)).toBeInTheDocument();
   });
 
+  test('says how many series were not tied to one database, and nothing when none', async () => {
+    const { unmount } = renderTab({ ...report, unattributedSeries: 4 });
+    expect(await screen.findByText('4 series not tied to one database')).toBeInTheDocument();
+    unmount();
+    renderTab(report);
+    await screen.findByText('alpha');
+    expect(screen.queryByText(/not tied to one database/)).toBeNull();
+  });
+
   test('has no ban control until the ban API exists', async () => {
     renderTab(report);
     await screen.findByText('alpha');

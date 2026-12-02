@@ -191,9 +191,9 @@ describe('AdminConsoleV2', () => {
   });
 
   test('with attackview off there is no Network tab, its address is ignored and nothing is requested', async () => {
-    renderConsole(true, '/admin?tab=network', { attackview: false });
-    await waitFor(() => expect(vi.mocked(api.get)).toHaveBeenCalledWith('/config'));
-    expect(await screen.findByText('attention')).toBeInTheDocument();
+    renderConsole(true, '/admin?tab=network', { attackview: false, adminanalytics: true });
+    await screen.findByRole('tab', { name: /Sign-ups/ });
+    expect(screen.getByText('attention')).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Network' })).toBeNull();
     expect(vi.mocked(api.get).mock.calls.some(([url]) => String(url).includes('network'))).toBe(false);
   });
