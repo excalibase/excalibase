@@ -6,7 +6,8 @@
 // applies it and reads the output, so a test can also assert on what was said.
 // Some tests call Exec directly with tcexec.Multiplexed and read the output
 // themselves (role_sql, reader_role, role_reconcile, gvisor); they are safe.
-// A bare Exec that is neither is not.
+// A bare Exec that is neither is not; TestNoContainerExecTrustsAnExitCodeWithoutDrainingOutput
+// fails on one.
 package containerexec
 
 import (
