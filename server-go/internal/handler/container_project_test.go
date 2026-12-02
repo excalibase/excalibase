@@ -158,14 +158,12 @@ func TestListLeavesOutADeletedContainer(t *testing.T) {
 	kept := f.create(t)
 	gone := f.create(t)
 	ctx := context.Background()
-	if err := f.projects.WithV2Writer(ctx, func(w storage.ProjectWriter) error {
-		project, err := f.projects.FindProject(ctx, gone)
-		if err != nil {
-			return err
-		}
-		project.Status = domain.ProjectDeleted
-		return w.UpdateProject(ctx, project)
-	}); err != nil {
+	project, err := f.projects.FindProject(ctx, gone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.Status = domain.ProjectDeleted
+	if err := f.projects.WithV2Writer(ctx, func(w storage.ProjectWriter) error { return w.UpdateProject(ctx, project) }); err != nil {
 		t.Fatal(err)
 	}
 	w := f.do(http.MethodGet, "/api/projects", "")
