@@ -265,6 +265,10 @@ func (c *Client) FlipAppSlot(ctx context.Context, namespace string, workload *Ap
 	if err != nil {
 		return err
 	}
+	if err := c.requireOutgoingSlotOwned(ctx, namespace, AppSlotDeploymentName(appName, otherSlot(to)), workload.Deployment.Labels[AppLabelApp]); err != nil {
+		c.restoreStandby(ctx, namespace, target, standbyBefore)
+		return err
+	}
 	if err := c.moveAppTraffic(ctx, namespace, workload, to); err != nil {
 		c.restoreStandby(ctx, namespace, target, standbyBefore)
 		return err
@@ -283,6 +287,21 @@ func (c *Client) FlipAppSlot(ctx context.Context, namespace string, workload *Ap
 		return nil
 	}
 	return err
+}
+
+// requireOutgoingSlotOwned refuses a flip whose other slot's Deployment is another app's, before traffic moves.
+func (c *Client) requireOutgoingSlotOwned(ctx context.Context, namespace, name, appID string) error {
+	dep, err := c.clientset.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read app deployment: %w", err)
+	}
+	if !ownsApp(dep.Labels, appID) {
+		return fmt.Errorf("%w: %s belongs to something other than this app", ErrAppRollout, name)
+	}
+	return nil
 }
 
 // clearStandbyOfReadySlot refuses a slot whose copies are not all ready and removes its standby time,

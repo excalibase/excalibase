@@ -129,7 +129,7 @@ func TestFlipAppSlot_ATargetAnotherAppOwnsOrOfAnotherVersionIsRefused(t *testing
 	}
 	for name, change := range cases {
 		t.Run(name, func(t *testing.T) {
-			c, app, green := switchedToGreen(t)
+			c, app, _ := switchedToGreen(t)
 			blueWorkload, _ := mustRender(t, app, newResolver()).IntoSlot(SlotBlue)
 			blueWorkload.Deployment.Annotations = map[string]string{appDeployAnnotation: "blue-deploy"}
 			blue := readSlotDeployment(t, c, app, SlotBlue)
@@ -147,7 +147,6 @@ func TestFlipAppSlot_ATargetAnotherAppOwnsOrOfAnotherVersionIsRefused(t *testing
 			if got := slotService(t, c, app).Annotations[liveSlotAnnotation]; got != string(SlotGreen) {
 				t.Errorf("traffic moved to %q", got)
 			}
-			_ = green
 		})
 	}
 }
@@ -168,5 +167,37 @@ func TestRetireExpiredStandbys_OneBadSlotDoesNotStopTheRest(t *testing.T) {
 	}
 	if retired != 1 {
 		t.Errorf("retired %d: the good expired standby of %s was held back by the bad one", retired, app.Name)
+	}
+}
+
+func TestFlipAppSlot_AnOutgoingSlotAnotherAppOwnsStopsTheFlipBeforeTrafficMoves(t *testing.T) {
+	c, app, _ := switchedToGreen(t)
+	green := readSlotDeployment(t, c, app, SlotGreen)
+	ownedByAnotherApp(green.Labels)
+	if _, err := c.clientset.AppsV1().Deployments(testNamespace).Update(context.Background(), green, metav1.UpdateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	blue, _ := mustRender(t, app, newResolver()).IntoSlot(SlotBlue)
+	if err := c.FlipAppSlot(context.Background(), testNamespace, blue, SlotBlue, standbyEnds); err == nil {
+		t.Fatal("the flip went ahead over another app's Deployment")
+	}
+	if got := slotService(t, c, app).Annotations[liveSlotAnnotation]; got != string(SlotGreen) {
+		t.Errorf("traffic moved to %q before the refusal", got)
+	}
+	if _, marked := readSlotDeployment(t, c, app, SlotGreen).Annotations[standbyUntilAnnotation]; marked {
+		t.Error("another app's Deployment was marked as standby")
+	}
+}
+
+func TestApplyAppService_ARecreatedServiceSelectsTheLiveSlotOnly(t *testing.T) {
+	c, _ := newLifecycleFakeClient()
+	app := fullApp()
+	desired := mustRender(t, app, newResolver()).Service.DeepCopy()
+	desired.Annotations = map[string]string{liveSlotAnnotation: string(SlotGreen)}
+	if err := c.applyAppService(context.Background(), testNamespace, desired); err != nil {
+		t.Fatal(err)
+	}
+	if got := slotService(t, c, app).Spec.Selector[slotLabel]; got != string(SlotGreen) {
+		t.Errorf("a new Service selects slot %q, which matches both slots' pods when empty", got)
 	}
 }

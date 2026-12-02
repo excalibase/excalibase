@@ -220,7 +220,11 @@ func (c *Client) applyAppService(ctx context.Context, namespace string, desired 
 	services := c.clientset.CoreV1().Services(namespace)
 	existing, err := services.Get(ctx, desired.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		if _, err := services.Create(ctx, desired, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+		created := desired.DeepCopy()
+		if err := keepLiveSlot(created, desired); err != nil {
+			return err
+		}
+		if _, err := services.Create(ctx, created, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 			return fmt.Errorf("create app service: %w", err)
 		}
 		return nil
