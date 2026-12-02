@@ -382,3 +382,28 @@ func TestSetCopiesRefusals(t *testing.T) {
 		}
 	}
 }
+
+// The write pause is a refusal the caller can fix by repeating the request.
+func TestWritePauseRefusalIsAConflictThatNamesTheFlag(t *testing.T) {
+	w := httptest.NewRecorder()
+	writeClusterChangeError(w, "p1", "copies change", fmt.Errorf("wrapped: %w", service.ErrWritePauseNotAccepted))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "acceptWritePause") {
+		t.Fatalf("got %d %s", w.Code, w.Body.String())
+	}
+}
+
+// Postgres grows without a pause, so the field is accepted and changes nothing there.
+func TestSetCopiesTakesAcceptWritePause(t *testing.T) {
+	f := newClusterChangeFixture(t)
+	f.orgs.AddOrg("org1", domain.Standard)
+	f.svc.SetFeatures(features.NewStatic(features.DBHA))
+	f.mock.Capacity = k8s.ClusterCapacity{Nodes: []k8s.NodeCapacity{
+		{Name: "a", AllocatableCPUMilli: 8000, AllocatableMemBytes: 32 << 30},
+		{Name: "b", AllocatableCPUMilli: 8000, AllocatableMemBytes: 32 << 30},
+		{Name: "c", AllocatableCPUMilli: 8000, AllocatableMemBytes: 32 << 30},
+	}}
+	w := doRequest(f.router, "PUT", clusterChangeProject+"/copies", `{"copies":3,"acceptWritePause":true}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("got %d: %s", w.Code, w.Body.String())
+	}
+}

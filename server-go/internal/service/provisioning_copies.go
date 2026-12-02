@@ -17,6 +17,9 @@ var (
 	ErrInvalidCopies = errors.New("the number of copies is not one the database engine runs")
 	// ErrCopiesAbovePlan refuses more copies than the plan allows one database.
 	ErrCopiesAbovePlan = errors.New("the plan does not allow that many copies of one database")
+	// ErrWritePauseNotAccepted refuses growing a MySQL database until the caller has agreed to the
+	// write pause and to the one-way change (owner question Q7 is still open).
+	ErrWritePauseNotAccepted = errors.New("growing a MySQL database may make writes stall while the new copies fill, and MOCO cannot remove copies afterwards; repeat the request with acceptWritePause set to accept both")
 	// ErrCopiesSingleHost refuses more than one copy on a single Docker or Podman host (ADR 0038).
 	ErrCopiesSingleHost = errors.New("a single host runs one copy of each database; more copies need a Kubernetes cluster with a node per copy")
 )
@@ -74,4 +77,20 @@ func (s *ProvisioningService) restoreCopies(ctx context.Context, source *domain.
 		copies = 1
 	}
 	return plan.WithCopies(max(copies, 1)), nil
+}
+
+// CopiesOption adjusts a copies change.
+type CopiesOption func(*copiesChoices)
+
+type copiesChoices struct{ acceptWritePause bool }
+
+// AcceptWritePause records the caller's yes to the write pause of growing a MySQL database.
+func AcceptWritePause(choices *copiesChoices) { choices.acceptWritePause = true }
+
+func newCopiesChoices(options []CopiesOption) copiesChoices {
+	var choices copiesChoices
+	for _, option := range options {
+		option(&choices)
+	}
+	return choices
 }

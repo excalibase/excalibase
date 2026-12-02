@@ -68,7 +68,7 @@ func TestMySQLCopies_AnEvenCountIsRefusedAtCreate(t *testing.T) {
 
 func TestSetCopies_MySQLGrowsToThreeAndRecordsIt(t *testing.T) {
 	svc, store, mock, inst := setupMySQLCopiesTest(t)
-	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3); err != nil {
+	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3, AcceptWritePause); err != nil {
 		t.Fatalf("SetCopies: %v", err)
 	}
 	if got := runningMySQLCopies(t, mock, inst); got != 3 {
@@ -107,7 +107,7 @@ func TestSetCopies_MySQLRefusalsChangeNothing(t *testing.T) {
 // MOCO cannot remove replicas, so three back to one is refused with the way out.
 func TestSetCopies_MySQLCannotGoBackDown(t *testing.T) {
 	svc, _, mock, inst := setupMySQLCopiesTest(t)
-	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3); err != nil {
+	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3, AcceptWritePause); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.SetCopies(context.Background(), inst.ProjectID, 1); !errors.Is(err, k8s.ErrMySQLScaleDown) {
@@ -123,7 +123,7 @@ func TestSetCopies_MySQLFailedPatchGivesTheBudgetBack(t *testing.T) {
 	reserver := &recordingReserver{held: planbudget.Reservation{PerCopy: planbudget.Size{CPUMilli: 500}, Copies: 1}}
 	svc.reserver = reserver
 	mock.UpdateCRDError = errors.New("conflict")
-	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3); err == nil {
+	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3, AcceptWritePause); err == nil {
 		t.Fatal("a failed patch must fail the change")
 	}
 	if len(reserver.restored) != 1 || reserver.restored[0].Copies != 1 {
@@ -175,7 +175,7 @@ func TestSetCopies_MySQLRecordFailureLeavesTheClusterAndTheBudgetAlone(t *testin
 	reserver := &recordingReserver{held: planbudget.Reservation{PerCopy: planbudget.Size{CPUMilli: 500}, Copies: 1}}
 	svc.reserver = reserver
 	svc.store = &copiesRecorderFailing{copiesStore: svc.store.(copiesStore), failFrom: 1}
-	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3); err == nil {
+	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3, AcceptWritePause); err == nil {
 		t.Fatal("a copies count that cannot be recorded must fail the change")
 	}
 	if got := runningMySQLCopies(t, mock, inst); got != 1 {
@@ -190,7 +190,7 @@ func TestSetCopies_MySQLFailedPatchUndoesTheRecordAndSaysWhenItCannot(t *testing
 	svc, store, mock, inst := setupMySQLCopiesTest(t)
 	mock.UpdateCRDError = errors.New("conflict")
 	svc.store = &copiesRecorderFailing{copiesStore: svc.store.(copiesStore), failFrom: 2}
-	err := svc.SetCopies(context.Background(), inst.ProjectID, 3)
+	err := svc.SetCopies(context.Background(), inst.ProjectID, 3, AcceptWritePause)
 	if err == nil || !strings.Contains(err.Error(), "write refused") || !strings.Contains(err.Error(), "conflict") {
 		t.Fatalf("a patch that fails and a record that cannot be undone must both be reported: %v", err)
 	}
@@ -201,11 +201,61 @@ func TestSetCopies_MySQLFailedPatchUndoesTheRecordAndSaysWhenItCannot(t *testing
 
 func TestSetCopies_MySQLScaleDownNamesAWayThatExists(t *testing.T) {
 	svc, _, _, inst := setupMySQLCopiesTest(t)
-	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3); err != nil {
+	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3, AcceptWritePause); err != nil {
 		t.Fatal(err)
 	}
 	err := svc.SetCopies(context.Background(), inst.ProjectID, 1)
 	if !errors.Is(err, k8s.ErrMySQLScaleDown) || !strings.Contains(err.Error(), "create a new database") || strings.Contains(err.Error(), "restore") {
 		t.Fatalf("the way out must be one that works: %v", err)
+	}
+}
+
+// MOCO may stall writes while new copies fill and cannot remove them again, so growing needs a yes.
+func TestSetCopies_MySQLGrowthNeedsTheWritePauseAccepted(t *testing.T) {
+	svc, store, mock, inst := setupMySQLCopiesTest(t)
+	err := svc.SetCopies(context.Background(), inst.ProjectID, 3)
+	if !errors.Is(err, ErrWritePauseNotAccepted) {
+		t.Fatalf("err = %v, want ErrWritePauseNotAccepted", err)
+	}
+	for _, words := range []string{"writes stall", "cannot remove"} {
+		if !strings.Contains(err.Error(), words) {
+			t.Errorf("the refusal must say %q: %v", words, err)
+		}
+	}
+	if got := runningMySQLCopies(t, mock, inst); got != 1 {
+		t.Errorf("a refused growth left %d replicas", got)
+	}
+	if again, _ := store.FindByProjectID(inst.ProjectID); *again.Copies != 1 {
+		t.Errorf("recorded copies = %d, want 1", *again.Copies)
+	}
+	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3, AcceptWritePause); err != nil {
+		t.Fatalf("accepted growth: %v", err)
+	}
+	if got := runningMySQLCopies(t, mock, inst); got != 3 {
+		t.Errorf("replicas = %d, want 3", got)
+	}
+}
+
+// Three nodes exist, but two lack the CPU or the memory for one more copy.
+func TestSetCopies_MySQLNodesWithoutRoomRefuseTheGrowth(t *testing.T) {
+	cases := map[string]k8s.NodeCapacity{
+		"no cpu":    {AllocatableCPUMilli: 10, AllocatableMemBytes: 64 << 30},
+		"no memory": {AllocatableCPUMilli: 32000, AllocatableMemBytes: 1 << 20},
+	}
+	for name, cramped := range cases {
+		svc, _, mock, inst := setupMySQLCopiesTest(t)
+		nodes := roomyNodes(3)
+		for i := 1; i < 3; i++ {
+			cramped.Name = nodes.Nodes[i].Name
+			nodes.Nodes[i] = cramped
+		}
+		mock.Capacity = nodes
+		err := svc.SetCopies(context.Background(), inst.ProjectID, 3, AcceptWritePause)
+		if !errors.Is(err, ErrPlanDoesNotFit) {
+			t.Errorf("%s: err = %v, want ErrPlanDoesNotFit", name, err)
+		}
+		if got := runningMySQLCopies(t, mock, inst); got != 1 {
+			t.Errorf("%s: a refusal left %d replicas", name, got)
+		}
 	}
 }

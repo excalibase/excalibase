@@ -101,7 +101,7 @@ func (s *ProvisioningService) recordPlanCopies(ctx context.Context, inst *domain
 // refuses before anything changes: the engine's counts, the plan's maximum,
 // the nodes and their room, then the plan budget, which it holds while the
 // cluster is patched and gives back if the patch fails.
-func (s *ProvisioningService) SetCopies(ctx context.Context, projectID string, copies int) error {
+func (s *ProvisioningService) SetCopies(ctx context.Context, projectID string, copies int, options ...CopiesOption) error {
 	if !s.perDatabaseCopies(ctx) {
 		return ErrCopiesNotEnabled
 	}
@@ -123,7 +123,7 @@ func (s *ProvisioningService) SetCopies(ctx context.Context, projectID string, c
 		return fmt.Errorf(wrappedPair, ErrInvalidCopies, domain.CopiesError(inst.DBType, copies))
 	}
 	if inst.DBType == domain.MySQL {
-		return s.changeMySQLCopies(ctx, inst, copies)
+		return s.changeMySQLCopies(ctx, inst, copies, newCopiesChoices(options))
 	}
 	return s.changePostgresCopies(ctx, inst, copies)
 }

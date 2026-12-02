@@ -15,7 +15,7 @@ import (
 
 // changeMySQLCopies grows a MySQL database to 3 copies, one per node (EXC-953).
 // MOCO cannot remove replicas, so fewer copies are refused with the way out.
-func (s *ProvisioningService) changeMySQLCopies(ctx context.Context, inst *domain.DatabaseInstance, copies int) error {
+func (s *ProvisioningService) changeMySQLCopies(ctx context.Context, inst *domain.DatabaseInstance, copies int, choices copiesChoices) error {
 	orgTier, err := s.copiesPlan(ctx, inst, copies)
 	if err != nil {
 		return err
@@ -44,6 +44,9 @@ func (s *ProvisioningService) changeMySQLCopies(ctx context.Context, inst *domai
 	shape := config.TierConfig{CPU: cpu, Memory: memory, Instances: copies}
 	if err := s.admitMoreMySQLCopies(ctx, inst, orgTier, shape, cpu, memory); err != nil {
 		return err
+	}
+	if copies > current && !choices.acceptWritePause {
+		return ErrWritePauseNotAccepted
 	}
 	putBack, err := s.reserveResize(ctx, inst, shape, disk.String())
 	if err != nil {
