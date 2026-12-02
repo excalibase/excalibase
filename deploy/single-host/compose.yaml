@@ -424,6 +424,17 @@ services:
       # New personal access tokens become access keys: a public ID plus a secret shown once (EXC-763); off until chosen.
       FEATURE_ACCESSKEYS: ${FEATURE_ACCESSKEYS:-false}
       FEATURE_PROJECTSTORESHADOW: ${FEATURE_PROJECTSTORESHADOW:-false}
+      # Switches the server reads that this file once left out, so a single host sets them like a cluster does.
+      FEATURE_APPSTORAGE: ${FEATURE_APPSTORAGE:-false}
+      FEATURE_METRICSENDPOINT: ${FEATURE_METRICSENDPOINT:-false}
+      FEATURE_S3: ${FEATURE_S3:-false}
+      FEATURE_APPIMAGEPIN: ${FEATURE_APPIMAGEPIN:-false}
+      FEATURE_CRASHLOOPGUARD: ${FEATURE_CRASHLOOPGUARD:-false}
+      FEATURE_SUSPENSIONEMAILS: ${FEATURE_SUSPENSIONEMAILS:-false}
+      # On unless set to false: the WAL guards (EXC-784) and the sign-in a customer's app runs with.
+      FEATURE_WALARCHIVEALERT: ${FEATURE_WALARCHIVEALERT:-true}
+      FEATURE_FREEWALUPLOAD: ${FEATURE_FREEWALUPLOAD:-true}
+      FEATURE_APPRUNTIMELOGIN: ${FEATURE_APPRUNTIMELOGIN:-true}
       FREELIMITS_FREE_EGRESS_BPS: ${FREELIMITS_FREE_EGRESS_BPS:-}
       FREELIMITS_FREE_DENY_WEBSOCKET: ${FREELIMITS_FREE_DENY_WEBSOCKET:-}
       FREELIMITS_STANDARD_EGRESS_BPS: ${FREELIMITS_STANDARD_EGRESS_BPS:-}
