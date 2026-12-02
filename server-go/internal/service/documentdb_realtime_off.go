@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -10,6 +11,10 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
+
+// OperationDocumentWatcherReconcile is the lease the realtime-off reconcile
+// holds on a project while it removes the document watcher.
+const OperationDocumentWatcherReconcile ProjectOperation = "document watcher reconcile"
 
 // DocumentWatcherReport is what one pass with the documentdbrealtime feature
 // off did.
@@ -45,7 +50,10 @@ func (s *ProvisioningService) ReconcileDocumentWatchers(ctx context.Context) Doc
 		if inst == nil || !inst.DocumentDB || inst.Status != string(domain.StatusActive) {
 			continue
 		}
-		removed, err := s.removeDocumentWatcher(ctx, inst)
+		removed, err := s.removeDocumentWatcherHeld(ctx, inst.ProjectID)
+		if errors.Is(err, ErrProjectOperationRunning) {
+			continue // the next pass converges
+		}
 		if err != nil {
 			report.Failed = append(report.Failed, fmt.Errorf(projectStepFailed, inst.ProjectID, err))
 			continue
@@ -55,6 +63,17 @@ func (s *ProvisioningService) ReconcileDocumentWatchers(ctx context.Context) Doc
 		}
 	}
 	return report
+}
+
+// removeDocumentWatcherHeld holds the project, so a restore or resume in
+// flight is left to finish.
+func (s *ProvisioningService) removeDocumentWatcherHeld(ctx context.Context, projectID string) (bool, error) {
+	inst, release, err := s.holdProject(ctx, projectID, OperationDocumentWatcherReconcile, requireActive)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	return s.removeDocumentWatcher(ctx, inst)
 }
 
 func (s *ProvisioningService) removeDocumentWatcher(ctx context.Context, inst *domain.DatabaseInstance) (bool, error) {
