@@ -220,6 +220,7 @@ func TestLive3NodePostgresCopies(t *testing.T) {
 	if out, err := exec.Command("docker", "stop", "-t", "0", node).CombinedOutput(); err != nil {
 		t.Fatalf("docker stop %s: %v: %s", node, err, out)
 	}
+	killed = haNow() // after docker returned: the stop itself takes a moment
 	t.Cleanup(func() { _ = exec.Command("docker", "start", node).Run() })
 	var promoted float64
 	haEventually(t, "a new primary", 6*time.Minute, func() bool {
@@ -235,15 +236,24 @@ func TestLive3NodePostgresCopies(t *testing.T) {
 		return w.ok > 0
 	})
 	log := kubectlOut(t, "-n", haNamespace, "logs", "writer")
-	firstOK := 0.0
+	firstFail, firstOK := 0.0, 0.0
 	for _, line := range strings.Split(log, "\n") {
 		f := strings.Fields(line)
-		if len(f) == 3 && f[0] == "ok" {
-			if at, _ := strconv.ParseFloat(f[2], 64); at > killed && (firstOK == 0 || at < firstOK) {
-				firstOK = at
-			}
+		if len(f) != 3 {
+			continue
+		}
+		at, _ := strconv.ParseFloat(f[2], 64)
+		if at < killed {
+			continue
+		}
+		if f[0] == "fail" && firstFail == 0 {
+			firstFail = at
+		}
+		if f[0] == "ok" && firstFail != 0 && firstOK == 0 {
+			firstOK = at
 		}
 	}
+	t.Logf("first write refused %.1fs after the stop", firstFail-killed)
 	t.Logf("FAILOVER: machine stopped -> new primary reported %.1fs; -> first write accepted %.1fs", promoted-killed, firstOK-killed)
 
 	// Bring the machine back, then 3 -> 1 with writes going.
@@ -252,10 +262,12 @@ func TestLive3NodePostgresCopies(t *testing.T) {
 	}
 	haWaitReady(t, client, 3, 10*time.Minute)
 	start = haNow()
+	t.Logf("primary before the shrink: %s", kubectlOut(t, "-n", haNamespace, "get", "cluster", haCluster, "-o", "jsonpath={.status.currentPrimary}"))
 	haChange(t, client, func(c *unstructured.Unstructured) *unstructured.Unstructured { return WithCopies(c, 1) })
 	haWaitReady(t, client, 1, 8*time.Minute)
 	shrunk := haNow()
 	w, gap = haWrites(t, start, shrunk)
+	t.Logf("primary after the shrink: %s", kubectlOut(t, "-n", haNamespace, "get", "cluster", haCluster, "-o", "jsonpath={.status.currentPrimary}"))
 	t.Logf("3->1: %d ok, %d failed, longest gap %.1fs, took %.0fs; rule now %q", w.ok, w.fail, gap, shrunk-start, haDurability(t, client))
 	if haDurability(t, client) != "" {
 		t.Errorf("one copy keeps a replication rule %q", haDurability(t, client))
