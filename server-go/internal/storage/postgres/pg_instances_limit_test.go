@@ -121,32 +121,10 @@ func TestCreateWithinOrgLimit_ConcurrentCreatesTakeOneSlot(t *testing.T) {
 		}
 
 		const racers = 8
-		var start sync.WaitGroup
-		var done sync.WaitGroup
-		start.Add(1)
-		results := make([]error, racers)
-		for i := 0; i < racers; i++ {
-			done.Add(1)
-			go func(i int) {
-				defer done.Done()
-				start.Wait()
-				results[i] = store.CreateWithinOrgLimit(instanceRow(fmt.Sprintf("proj-r%d-racer%d", round, i), org), limit)
-			}(i)
-		}
-		start.Done()
-		done.Wait()
-
-		admitted, refused := 0, 0
-		for i, err := range results {
-			switch {
-			case err == nil:
-				admitted++
-			case errors.Is(err, storage.ErrOrgProjectLimitReached):
-				refused++
-			default:
-				t.Fatalf("racer %d: unexpected error %v", i, err)
-			}
-		}
+		results := raceAtABarrier(racers, func(i int) error {
+			return store.CreateWithinOrgLimit(instanceRow(fmt.Sprintf("proj-r%d-racer%d", round, i), org), limit)
+		})
+		admitted, refused := tallyLimitRace(t, results)
 		if admitted != 1 || refused != racers-1 {
 			t.Fatalf("admitted %d, refused %d; want 1 and %d", admitted, refused, racers-1)
 		}
@@ -230,34 +208,13 @@ func TestUpdateIfStatusWithinOrgLimit_RestoreAndCreatesRaceForTheLastSlot(t *tes
 			t.Fatalf("seed: %v", err)
 		}
 		const creators = 4
-		var start, done sync.WaitGroup
-		start.Add(1)
-		results := make([]error, creators+1)
-		for i := 0; i <= creators; i++ {
-			done.Add(1)
-			go func(i int) {
-				defer done.Done()
-				start.Wait()
-				if i == creators {
-					results[i] = store.UpdateIfStatusWithinOrgLimit(restoredRow(old, org), string(domain.StatusPendingDeletion), 1)
-					return
-				}
-				results[i] = store.CreateWithinOrgLimit(instanceRow(fmt.Sprintf("proj-rr%d-new%d", round, i), org), 1)
-			}(i)
-		}
-		start.Done()
-		done.Wait()
-
-		admitted := 0
-		for i, err := range results {
-			switch {
-			case err == nil:
-				admitted++
-			case errors.Is(err, storage.ErrOrgProjectLimitReached):
-			default:
-				t.Fatalf("racer %d: unexpected error %v", i, err)
+		results := raceAtABarrier(creators+1, func(i int) error {
+			if i == creators {
+				return store.UpdateIfStatusWithinOrgLimit(restoredRow(old, org), string(domain.StatusPendingDeletion), 1)
 			}
-		}
+			return store.CreateWithinOrgLimit(instanceRow(fmt.Sprintf("proj-rr%d-new%d", round, i), org), 1)
+		})
+		admitted, _ := tallyLimitRace(t, results)
 		count, err := store.CountOrgProjects(org)
 		if admitted != 1 || err != nil || count != 1 {
 			t.Fatalf("round %d: admitted %d, count %d (%v); want one slot taken once", round, admitted, count, err)
@@ -279,4 +236,57 @@ func TestOrgProjectLimit_UnreachableDatabaseFails(t *testing.T) {
 	if _, err := store.CountOrgProjects("org-closed"); err == nil {
 		t.Fatal("CountOrgProjects must fail on a closed database")
 	}
+}
+
+// A database whose container the mirror trigger failed to make must still hold
+// its slot, or a failed sync would hand the org a free one.
+func TestCreateWithinOrgLimit_DatabaseWithoutContainerStillHoldsASlot(t *testing.T) {
+	store := testStore(t)
+	if err := store.Create(instanceRow("proj-orph0001", "org-orph")); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if _, err := store.db.Exec(`UPDATE database_instances SET container_id = NULL WHERE project_id = 'proj-orph0001'`); err != nil {
+		t.Fatalf("lose the container link: %v", err)
+	}
+	if _, err := store.db.Exec(`DELETE FROM projects WHERE org_id = 'org-orph'`); err != nil {
+		t.Fatalf("drop the container: %v", err)
+	}
+	err := store.CreateWithinOrgLimit(instanceRow("proj-orph0002", "org-orph"), 1)
+	if !errors.Is(err, storage.ErrOrgProjectLimitReached) {
+		t.Fatalf("CreateWithinOrgLimit = %v, want ErrOrgProjectLimitReached", err)
+	}
+}
+
+// raceAtABarrier runs step on count goroutines released together and returns each result.
+func raceAtABarrier(count int, step func(i int) error) []error {
+	var start, done sync.WaitGroup
+	start.Add(1)
+	results := make([]error, count)
+	for i := range results {
+		done.Add(1)
+		go func() {
+			defer done.Done()
+			start.Wait()
+			results[i] = step(i)
+		}()
+	}
+	start.Done()
+	done.Wait()
+	return results
+}
+
+// tallyLimitRace counts the admitted and the limit-refused results; any other error fails the test.
+func tallyLimitRace(t *testing.T, results []error) (admitted, refused int) {
+	t.Helper()
+	for i, err := range results {
+		switch {
+		case err == nil:
+			admitted++
+		case errors.Is(err, storage.ErrOrgProjectLimitReached):
+			refused++
+		default:
+			t.Fatalf("racer %d: unexpected error %v", i, err)
+		}
+	}
+	return admitted, refused
 }
