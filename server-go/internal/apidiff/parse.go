@@ -15,7 +15,7 @@ type Dialect struct {
 }
 
 var (
-	Postgres = Dialect{Schema: "public"}
+	Postgres = Dialect{Schema: defaultSchema}
 	MySQL    = Dialect{MySQL: true}
 )
 

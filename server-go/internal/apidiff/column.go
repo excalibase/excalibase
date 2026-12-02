@@ -3,7 +3,7 @@ package apidiff
 import "strings"
 
 // typeStops end a data type in a column definition.
-var typeStops = map[string]bool{"not": true, "null": true, kwDefault: true, "primary": true, "unique": true,
+var typeStops = map[string]bool{"not": true, "null": true, kwDefault: true, kwPrimary: true, "unique": true,
 	"references": true, kwCheck: true, "generated": true, kwConstraint: true, "collate": true,
 	kwAutoIncrement: true, "comment": true, "as": true, "using": true, "first": true, "after": true,
 	"on": true, "key": true, "set": true, "charset": true, "visible": true, "invisible": true}
@@ -47,7 +47,7 @@ func (p *parser) constraints(column *Column) {
 		case tok.isPunct(")"):
 			depth--
 		case depth > 0:
-		case p.acceptNext("not", "null"), p.acceptNext("primary", "key"):
+		case p.acceptNext("not", "null"), p.acceptNext(kwPrimary, "key"):
 			column.Nullable = false
 		case tok.keyword() == "generated":
 			column.Nullable, column.HasDefault = false, true

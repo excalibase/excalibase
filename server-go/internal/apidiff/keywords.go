@@ -11,4 +11,8 @@ const (
 	kwDefault       = "default"
 	kwIndex         = "index"
 	kwTable         = "table"
+	kwPrimary       = "primary"
+
+	// defaultSchema is the Postgres schema a bare name falls into.
+	defaultSchema = "public"
 )

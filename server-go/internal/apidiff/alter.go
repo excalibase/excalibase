@@ -89,7 +89,7 @@ func (p *parser) addAction(table string) bool {
 	// A second key to the same table renames the relationship fields already there.
 	case kwConstraint, "foreign":
 		return false
-	case "primary", "unique", kwCheck, kwIndex, "key", "fulltext", "spatial", "exclude", "partition":
+	case kwPrimary, "unique", kwCheck, kwIndex, "key", "fulltext", "spatial", "exclude", "partition":
 		return true
 	}
 	p.accept(kwColumn)
@@ -158,7 +158,7 @@ func (p *parser) dropAction(table string) bool {
 		// that point at it: neither is followed.
 		primaryKey := !p.dialect.MySQL && strings.HasSuffix(name.name, "_pkey")
 		return !primaryKey && !p.accept(kwCascade)
-	case "primary":
+	case kwPrimary:
 		return false
 	case kwIndex, "key", kwCheck, "partition":
 		return true

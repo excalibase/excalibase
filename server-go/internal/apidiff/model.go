@@ -56,7 +56,7 @@ type TypeName struct {
 func (s Snapshot) enumLabels(schema, name string) (string, bool) {
 	searched := []string{schema}
 	if schema == "" {
-		searched = []string{s.Schema, "public"}
+		searched = []string{s.Schema, defaultSchema}
 	}
 	for _, in := range searched {
 		if labels, found := s.Enums[TypeName{Schema: in, Name: name}]; found {

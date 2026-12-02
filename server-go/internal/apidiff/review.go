@@ -91,7 +91,7 @@ func Load(ctx context.Context, db *sql.DB, source Source, d Dialect, touched []s
 	if err := loadEnums(ctx, db, source, &snapshot); err != nil {
 		return Snapshot{}, err
 	}
-	if snapshot.Schema != "public" {
+	if snapshot.Schema != defaultSchema {
 		snapshot.Profile = snapshot.Schema
 	}
 	return snapshot, nil
