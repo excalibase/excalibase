@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
-import { loginAs, mockProject, mockProjectRole, mockSchemaEndpoints } from './helpers';
+import { FORCED_V2, loginAs, mockProject, mockProjectRole, mockSchemaEndpoints, openSite } from './helpers';
 
 // Sites (EXC-353): static frontend hosting, shown only when /api/config reports sites.
 const SITES_PATH = '/api/projects/test-project/sites';
@@ -274,9 +274,8 @@ test.describe('Sites', () => {
     await mockSchemaEndpoints(page);
   });
 
-  test('create a site, deploy a build, roll back, change routing and delete it', async ({
-    page,
-  }) => {
+  test('create a site from the list and see its empty page', async ({ page }) => {
+    test.skip(FORCED_V2, 'the list and form are the v1 pages; the new console has its own create form (studio-v2-create-forms)');
     await mockProjectRole(page, 'developer');
     await mockConfig(page, true);
     const recorded = await mockSitesApi(page);
@@ -301,39 +300,50 @@ test.describe('Sites', () => {
     await expect(page.getByTestId('site-ci-snippet')).toContainText(
       '/projects/test-project/sites/site-1/deploy',
     );
+  });
 
-    const archive = {
-      name: 'dist.tgz',
-      mimeType: 'application/gzip',
-      buffer: Buffer.from([0x1f, 0x8b, 0x08, 0x00]),
+  // The old page shows everything at once; the new console's site panel splits it over tabs.
+  test('upload a build, roll back, change routing and delete a site', async ({ page }) => {
+    await mockProjectRole(page, 'developer');
+    await mockConfig(page, true);
+    const recorded = await mockSitesApi(
+      page,
+      [{ id: 'dep-1', status: 'SUCCEEDED', fileCount: 3, totalBytes: 2048, spaFallback: true, createdBy: 'dev', createdAt: '2026-10-11T10:00:00Z' }],
+      { id: 'site-1', name: 'shop', hostname: 'shop.example.app', url: 'https://shop.example.app', spaFallback: true, liveDeployId: 'dep-1' },
+    );
+    const onTab = async (name: string) => {
+      if (FORCED_V2) await page.getByRole('tab', { name }).click();
     };
+    await openSite(page, 'test-project', 'site-1', 'overview', { ownList: true });
+    await expect(page.getByTestId('site-url')).toHaveAttribute('href', 'https://shop.example.app');
+
+    const archive = { name: 'dist.tgz', mimeType: 'application/gzip', buffer: Buffer.from([0x1f, 0x8b, 0x08, 0x00]) };
     await page.getByTestId('site-upload-file').setInputFiles(archive);
     await expect(page.getByTestId('site-upload-done')).toBeVisible();
-    await page.getByTestId('site-upload-file').setInputFiles({ ...archive, name: 'dist2.tgz' });
-    await expect(page.getByTestId('site-deploy-status-dep-2')).toHaveText('Live');
-    expect(recorded.uploads).toEqual([
-      { contentType: 'application/gzip', bytes: 4 },
-      { contentType: 'application/gzip', bytes: 4 },
-    ]);
+    expect(recorded.uploads).toEqual([{ contentType: 'application/gzip', bytes: 4 }]);
 
+    await onTab('Deploys');
+    await expect(page.getByTestId('site-deploy-status-dep-2')).toHaveText('Live');
     await page.getByTestId('site-rollback-dep-1').click();
     await page.getByTestId('site-rollback-confirm-dep-1').click();
     await expect(page.getByTestId('site-deploy-status-dep-1')).toHaveText('Live');
     expect(recorded.rollbacks).toEqual(['dep-1']);
 
+    await onTab('Overview');
     await page.getByTestId('site-spa-toggle').uncheck();
     await expect(page.getByTestId('site-spa-toggle')).not.toBeChecked();
     await expect.poll(() => recorded.patches).toEqual([{ spaFallback: false }]);
 
+    await onTab('Settings');
     await page.getByTestId('site-delete').click();
     await expect(page.getByTestId('modal-confirm')).toBeDisabled();
     await page.getByTestId('confirm-input').fill('shop');
     await page.getByTestId('modal-confirm').click();
-    await expect(page.getByTestId('sites-empty')).toBeVisible();
     await expect.poll(() => recorded.deleted).toBe(true);
+    if (FORCED_V2) await expect(page).not.toHaveURL(/service=site/);
+    else await expect(page.getByTestId('sites-empty')).toBeVisible();
   });
 
-  // EXC-620: CI deploys with a token that can only deploy this site, shown once.
   test('make a deploy token for CI, see it once, and revoke it', async ({ page }) => {
     await mockProjectRole(page, 'developer');
     await mockConfig(page, true);
@@ -344,7 +354,7 @@ test.describe('Sites', () => {
       url: 'https://shop.example.app',
       spaFallback: true,
     });
-    await page.goto('/project/test-project/sites/site-1');
+    await openSite(page, 'test-project', 'site-1', 'deploys');
     await expect(page.getByTestId('site-ci-snippet')).toContainText('$EXCALIBASE_DEPLOY_TOKEN');
     await expect(page.getByTestId('site-deploy-tokens-empty')).toBeVisible();
 
@@ -397,9 +407,11 @@ test.describe('Sites', () => {
     await expect(page.getByTestId('site-row-site-1')).toBeVisible();
     await expect(page.getByTestId('sites-new')).toHaveCount(0);
 
-    await page.goto('/project/test-project/sites/site-1');
-    await expect(page.getByTestId('site-deploy-row-dep-1')).toBeVisible();
+    await openSite(page, 'test-project', 'site-1', 'overview');
     await expect(page.getByTestId('site-spa-state')).toContainText('on');
+    // The new console splits the page: routing is on Overview, the history on Deploys.
+    await openSite(page, 'test-project', 'site-1', 'deploys');
+    await expect(page.getByTestId('site-deploy-row-dep-1')).toBeVisible();
     for (const id of [
       'site-upload',
       'site-delete',
@@ -429,7 +441,7 @@ test.describe('Sites', () => {
     });
     const recorded = await mockSiteDomainsApi(page);
 
-    await page.goto('/project/test-project/sites/site-1');
+    await openSite(page, 'test-project', 'site-1', 'settings');
     await page.getByTestId('site-domain-input').fill('www.example.com');
     await page.getByTestId('site-domain-validation').selectOption('txt');
     await page.getByTestId('site-domain-add').click();

@@ -33,7 +33,7 @@ function Overview({ projectId, site }: SiteProps) {
   return (
     <div className="space-y-5" data-testid="site-overview">
       <p className="text-sm">
-        <a href={site.url} target="_blank" rel="noreferrer" className="text-purple-400 hover:underline">{site.url}</a>
+        <a href={site.url} target="_blank" rel="noreferrer" className="text-purple-400 hover:underline" data-testid="site-url">{site.url}</a>
       </p>
       {canDevelop && (
         <Section title="Deploy">

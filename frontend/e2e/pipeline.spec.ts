@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { loginAs, mockProject, mockSchemaEndpoints } from './helpers';
+import { loginAs, mockProject, mockSchemaEndpoints, openApp } from './helpers';
 
 const DIGEST_OLD = `sha256:${'11'.repeat(32)}`;
 const DIGEST_NEW = `sha256:${'22'.repeat(32)}`;
@@ -125,7 +125,7 @@ test.describe('Container pipeline', () => {
     await page.route(new RegExp(`${APP_PATH}/(domains/|certificate|disk)$`), (route) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
     );
-    await page.goto('/project/test-project/containers/app-1');
+    await openApp(page, 'test-project', 'app-1');
     await page.getByTestId('pipeline-link').click();
     await expect(page.getByTestId('container-pipeline-page')).toBeVisible();
   });
@@ -135,7 +135,7 @@ test.describe('Container pipeline', () => {
     await page.route(new RegExp(`${APP_PATH}/(domains/|certificate|disk)$`), (route) =>
       route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }),
     );
-    await page.goto('/project/test-project/containers/app-1');
+    await openApp(page, 'test-project', 'app-1');
     await expect(page.getByTestId('deploy-button')).toBeVisible();
     await expect(page.getByTestId('pipeline-link')).toHaveCount(0);
     await page.goto('/project/test-project/containers/app-1/pipeline');
