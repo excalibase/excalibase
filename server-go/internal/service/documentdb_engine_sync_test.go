@@ -85,13 +85,59 @@ func TestASyncCreatesTheRecordWithTheDeclaredCollectionsAndIsIdempotent(t *testi
 	}
 }
 
-func TestASyncRefreshesARecordWhoseCAOrAddressWentStale(t *testing.T) {
-	for name, stale := range map[string]func(h *mongoUsersHarness){
-		"the cluster's CA changed": func(h *mongoUsersHarness) {
-			h.kube.Secrets[mongoNamespace+"/"+mongoProject+"-postgres-ca"] = map[string][]byte{"ca.crt": []byte(testca.New(t, "rotated").PEM)}
+func TestASyncRefreshesAStaleAddressAndKeepsTheLogin(t *testing.T) {
+	staleCases := map[string]struct {
+		stale func(h *mongoUsersHarness)
+		fixed func(record map[string]string) bool
+	}{
+		"the cluster's CA changed": {
+			func(h *mongoUsersHarness) {
+				h.kube.Secrets[mongoNamespace+"/"+mongoProject+"-postgres-ca"] = map[string][]byte{"ca.crt": []byte(testca.New(t, "rotated").PEM)}
+			},
+			func(record map[string]string) bool {
+				return strings.Contains(record["sslrootcert"], "BEGIN CERTIFICATE") && !strings.Contains(record["sslrootcert"], "mock-cluster-ca")
+			},
 		},
-		"the host changed":     func(h *mongoUsersHarness) { h.record()["host"] = "old.example" },
-		"the database changed": func(h *mongoUsersHarness) { h.record()["database"] = "olddb" },
+		"the host changed": {
+			func(h *mongoUsersHarness) { h.record()["host"] = "old.example" },
+			func(record map[string]string) bool { return record["host"] != "old.example" },
+		},
+		"the port changed": {
+			func(h *mongoUsersHarness) { h.record()["port"] = "1" },
+			func(record map[string]string) bool { return record["port"] == "10260" },
+		},
+		"the database changed": {
+			func(h *mongoUsersHarness) { h.record()["database"] = "olddb" },
+			func(record map[string]string) bool { return record["database"] != "olddb" },
+		},
+	}
+	for name, c := range staleCases {
+		t.Run(name, func(t *testing.T) {
+			h := newMongoUsersHarness(t)
+			if err := h.declare(ordersCollection); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.sync(); err != nil {
+				t.Fatal(err)
+			}
+			before, statements := h.record()["password"], len(h.kube.ExecStdin)
+			c.stale(h)
+			outcome, err := h.sync()
+			if err != nil || outcome != DocumentRecordUpdated {
+				t.Fatalf("outcome %q err %v", outcome, err)
+			}
+			if h.record()["password"] != before || h.loginChangesSince(statements) {
+				t.Error("an address change replaced the login")
+			}
+			if !c.fixed(h.record()) {
+				t.Errorf("not refreshed: %v", redactPassword(h.record()))
+			}
+		})
+	}
+}
+
+func TestASyncReplacesARecordThatIsNotUsable(t *testing.T) {
+	for name, broken := range map[string]func(h *mongoUsersHarness){
 		"the login changed":    func(h *mongoUsersHarness) { h.record()["username"] = "someone" },
 		"the password is gone": func(h *mongoUsersHarness) { delete(h.record(), "password") },
 	} {
@@ -104,15 +150,36 @@ func TestASyncRefreshesARecordWhoseCAOrAddressWentStale(t *testing.T) {
 				t.Fatal(err)
 			}
 			before := h.record()["password"]
-			stale(h)
+			broken(h)
 			outcome, err := h.sync()
 			if err != nil || outcome != DocumentRecordUpdated {
 				t.Fatalf("outcome %q err %v", outcome, err)
 			}
-			if h.record()["password"] == before || h.record()["collections"] != ordersCollection {
+			if h.record()["password"] == before || !domain.DocumentRecordServable(h.record()) {
 				t.Errorf("not rebuilt: %v", redactPassword(h.record()))
 			}
 		})
+	}
+}
+
+func TestASyncSetsTheFiledPasswordOnALoginThatKeptAnOldOne(t *testing.T) {
+	h := newMongoUsersHarness(t)
+	if err := h.declare(ordersCollection); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.sync(); err != nil {
+		t.Fatal(err)
+	}
+	statements := len(h.kube.ExecStdin)
+	if _, err := h.sync(); err != nil {
+		t.Fatal(err)
+	}
+	reset := false
+	for _, statement := range h.kube.ExecStdin[statements:] {
+		reset = reset || strings.Contains(statement, "ALTER ROLE")
+	}
+	if !reset {
+		t.Error("the login was left with whatever password it had, not the filed one")
 	}
 }
 
@@ -424,5 +491,28 @@ func TestTheRecordNamesTheGatewayByDNSNameNeverByAnIP(t *testing.T) {
 	}
 	if err := requireDNSName("gw.ns.svc.cluster.local", "p"); err != nil {
 		t.Errorf("a DNS name: %v", err)
+	}
+}
+
+func TestEveryRecordWriteAnnouncesACredentialChange(t *testing.T) {
+	h := newMongoUsersHarness(t).withEngine()
+	events := &fakePolicyPublisher{}
+	h.svc.SetProjectEventPublisher(events)
+	if err := h.declare(ordersCollection); err != nil {
+		t.Fatal(err)
+	}
+	created := len(events.events)
+	if created == 0 || events.events[0].Kind != domain.CredentialChangeKind || events.events[0].Resource != domain.DocumentRecordCredential {
+		t.Fatalf("filing the record announced %v", events.events)
+	}
+	if err := h.declare(`[{"name":"users"}]`); err != nil {
+		t.Fatal(err)
+	}
+	if len(events.events) <= created {
+		t.Error("new collections in a filed record were not announced, the engine would keep serving the old ones")
+	}
+	settled := len(events.events)
+	if _, err := h.sync(); err != nil || len(events.events) != settled {
+		t.Errorf("a sync that changed nothing announced something: %v", err)
 	}
 }

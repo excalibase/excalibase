@@ -76,20 +76,31 @@ func TestOnlyADocumentDBProjectDeclaresCollections(t *testing.T) {
 
 func TestInvalidCollectionDeclarationsAreRefusedAndFileNothing(t *testing.T) {
 	cases := map[string]string{
-		"not json":            `orders`,
-		"not an array":        `{"name":"orders"}`,
-		"no name":             `[{"fields":{"a":"string"}}]`,
-		"bad name":            `[{"name":"or ders"}]`,
-		"name with a dot":     `[{"name":"a.b"}]`,
-		"name starts digit":   `[{"name":"1orders"}]`,
-		"duplicate":           `[{"name":"a"},{"name":"a"}]`,
-		"unknown key":         `[{"name":"a","permissions":"*"}]`,
-		"unknown id type":     `[{"name":"a","id":"uuid"}]`,
-		"unknown field type":  `[{"name":"a","fields":{"x":"blob"}}]`,
-		"field type not text": `[{"name":"a","fields":{"x":1}}]`,
-		"fields not object":   `[{"name":"a","fields":["x"]}]`,
-		"item not object":     `["a"]`,
-		"too many":            manyCollections(maxDeclaredCollections + 1),
+		"not json":             `orders`,
+		"not an array":         `{"name":"orders"}`,
+		"no name":              `[{"fields":{"a":"string"}}]`,
+		"bad name":             `[{"name":"or ders"}]`,
+		"name with a dot":      `[{"name":"a.b"}]`,
+		"name starts digit":    `[{"name":"1orders"}]`,
+		"duplicate":            `[{"name":"a"},{"name":"a"}]`,
+		"unknown key":          `[{"name":"a","permissions":"*"}]`,
+		"unknown id type":      `[{"name":"a","id":"uuid"}]`,
+		"unknown field type":   `[{"name":"a","fields":{"x":"blob"}}]`,
+		"field type not text":  `[{"name":"a","fields":{"x":1}}]`,
+		"fields not object":    `[{"name":"a","fields":["x"]}]`,
+		"item not object":      `["a"]`,
+		"too many":             manyCollections(maxDeclaredCollections + 1),
+		"name over 63":         `[{"name":"a` + strings.Repeat("b", 63) + `"}]`,
+		"field named id":       `[{"name":"a","fields":{"id":"string"}}]`,
+		"field bad name":       `[{"name":"a","fields":{"x-y":"string"}}]`,
+		"relation no to":       `[{"name":"a","relations":{"r":{"field":"x"}}}]`,
+		"relation both ways":   `[{"name":"a","relations":{"r":{"to":"a","field":"x","mappedBy":"y"}}}]`,
+		"relation neither":     `[{"name":"a","relations":{"r":{"to":"a"}}}]`,
+		"array with mappedBy":  `[{"name":"a","relations":{"r":{"to":"a","mappedBy":"y","array":true}}}]`,
+		"relation unknown key": `[{"name":"a","relations":{"r":{"to":"a","field":"x","cascade":true}}}]`,
+		"relation to nothing":  `[{"name":"a","relations":{"r":{"to":"ghost","field":"x"}}}]`,
+		"relation as a field":  `[{"name":"a","fields":{"r":"string"},"relations":{"r":{"to":"a","field":"x"}}}]`,
+		"relations not map":    `[{"name":"a","relations":["r"]}]`,
 	}
 	for name, text := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -110,6 +121,8 @@ func TestValidCollectionDeclarationsAreAccepted(t *testing.T) {
 		`[{"name":"orders"}]`,
 		`[{"name":"orders","id":"string","fields":{"a":"string","b":"objectId","c":"int","d":"long","e":"double","f":"boolean","g":"datetime"}}]`,
 		`[{"name":"orders","fields":{"customerId":"objectId"},"relations":{"customer":{"to":"users","field":"customerId"}}},{"name":"users","fields":{"name":"string"}}]`,
+		`[{"name":"a` + strings.Repeat("b", 62) + `"}]`,
+		`[{"name":"users","relations":{"orders":{"to":"orders","mappedBy":"customerId"},"tags":{"to":"orders","field":"orderIds","array":true}}},{"name":"orders"}]`,
 	}
 	for _, text := range cases {
 		h := newMongoUsersHarness(t)
@@ -141,5 +154,23 @@ func TestExactlyTheMostCollectionsAreAccepted(t *testing.T) {
 	h := newMongoUsersHarness(t)
 	if err := h.declare(manyCollections(maxDeclaredCollections)); err != nil {
 		t.Fatalf("%d collections: %v", maxDeclaredCollections, err)
+	}
+}
+
+func TestOnlyAnActiveDocumentProjectIsDeclaredForAndNothingIsFiledOtherwise(t *testing.T) {
+	h := newMongoUsersHarness(t)
+	inst, err := h.svc.GetInstance(mongoProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst.Status = string(domain.StatusPaused)
+	if err := h.store.Update(inst); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.declare(ordersCollection); err == nil {
+		t.Fatal("a project that is not active was declared for")
+	}
+	if got, _ := h.svc.DeclaredDocumentCollections(mongoProject); got != "" {
+		t.Errorf("a refused declaration was filed: %q", got)
 	}
 }

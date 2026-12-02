@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 
@@ -23,13 +24,15 @@ var ErrDocumentCollectionsInvalid = errors.New("invalid collections declaration"
 const (
 	maxDeclaredCollections = 200
 	collectionsKey         = "collections"
+	maxFieldsPerCollection = 200
 )
 
 var (
-	collectionNamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,63}$`)
+	collectionNamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,62}$`)
 	collectionIDTypes     = []string{"objectId", "string", "int", "long"}
 	collectionFieldTypes  = []string{"string", "objectId", "int", "long", "double", "boolean", "datetime"}
 	collectionKeys        = []string{"name", "id", "fields", "relations"}
+	relationKeys          = []string{"to", "field", "mappedBy", "array"}
 )
 
 func documentCollectionsVaultPath(projectID string) string {
@@ -56,30 +59,44 @@ func (s *ProvisioningService) declaredCollections(projectID string) (string, err
 	return record[collectionsKey], nil
 }
 
-// DeclareDocumentCollections files the declaration, and puts it into the
-// project's engine record when one exists. It makes no record and no login: a
-// record is made at registration, or by the sync.
+// DeclareDocumentCollections files the declaration under the project lease, and
+// puts it into the project's engine record when one exists, so it cannot
+// interleave with a sync that is filing the record. It needs an active
+// DocumentDB project. It makes no record and no login of its own: a record is
+// made at registration, or by the sync.
 func (s *ProvisioningService) DeclareDocumentCollections(ctx context.Context, projectID, collections string) error {
+	if err := validateCollections(collections); err != nil {
+		return err
+	}
+	if err := s.fileDeclaration(ctx, projectID, collections); err != nil {
+		return err
+	}
+	s.recordAfterDeclaring(ctx, projectID, collections)
+	return nil
+}
+
+func (s *ProvisioningService) fileDeclaration(ctx context.Context, projectID, collections string) error {
 	if s.vault == nil || s.vault.Sealed() {
 		return ErrMongoUsersUnavailable
 	}
-	inst, err := s.GetInstance(projectID)
+	inst, release, err := s.holdProject(ctx, projectID, OperationMongoUsers, requireActive)
 	if err != nil {
 		return err
 	}
+	defer release()
 	if !inst.DocumentDB {
 		return ErrNotDocumentDBProject
-	}
-	if err := validateCollections(collections); err != nil {
-		return err
 	}
 	if err := s.vault.Put(documentCollectionsVaultPath(projectID), map[string]string{collectionsKey: collections}); err != nil {
 		return fmt.Errorf("file the declared collections of %s: %w", projectID, err)
 	}
-	if err := s.putCollectionsInRecord(projectID, collections); err != nil {
+	changed, err := s.putCollectionsInRecord(projectID, collections)
+	if err != nil {
 		return err
 	}
-	s.recordAfterDeclaring(ctx, projectID, collections)
+	if changed {
+		s.announceCredentialRotation(ctx, projectID, domain.DocumentRecordCredential)
+	}
 	return nil
 }
 
@@ -95,25 +112,26 @@ func (s *ProvisioningService) recordAfterDeclaring(ctx context.Context, projectI
 	}
 }
 
-// putCollectionsInRecord changes only the collections of a filed record.
-func (s *ProvisioningService) putCollectionsInRecord(projectID, collections string) error {
+// putCollectionsInRecord changes only the collections of a filed record, and
+// says whether it wrote one.
+func (s *ProvisioningService) putCollectionsInRecord(projectID, collections string) (bool, error) {
 	path := documentRecordVaultPath(projectID)
 	record, err := s.vault.Get(path)
 	if errors.Is(err, vault.ErrNotFound) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return fmt.Errorf("read the engine record of %s: %w", projectID, err)
+		return false, fmt.Errorf("read the engine record of %s: %w", projectID, err)
 	}
-	updated := make(map[string]string, len(record))
-	for key, value := range record {
-		updated[key] = value
+	if record[domain.CredentialCollectionsKey] == collections {
+		return false, nil
 	}
+	updated := maps.Clone(record)
 	updated[domain.CredentialCollectionsKey] = collections
 	if err := s.vault.Put(path, updated); err != nil {
-		return fmt.Errorf("update the engine record of %s: %w", projectID, err)
+		return false, fmt.Errorf("update the engine record of %s: %w", projectID, err)
 	}
-	return nil
+	return true, nil
 }
 
 func invalidCollections(format string, args ...any) error {
@@ -141,6 +159,25 @@ func validateCollections(text string) error {
 		}
 		seen[name] = true
 	}
+	return validateRelationTargets(declared, seen)
+}
+
+// validateRelationTargets refuses a relation that points at a collection the
+// declaration does not hold, which the engine would refuse at start.
+func validateRelationTargets(declared []map[string]json.RawMessage, names map[string]bool) error {
+	for _, collection := range declared {
+		var relations map[string]map[string]json.RawMessage
+		if raw, ok := collection["relations"]; ok {
+			_ = json.Unmarshal(raw, &relations)
+		}
+		for relation, body := range relations {
+			var target string
+			_ = json.Unmarshal(body["to"], &target)
+			if !names[target] {
+				return invalidCollections("relation %s points at %q, which is not declared", relation, target)
+			}
+		}
+	}
 	return nil
 }
 
@@ -160,22 +197,88 @@ func validateCollection(collection map[string]json.RawMessage) (string, error) {
 			return "", invalidCollections("collection %s: id must be one of %v", name, collectionIDTypes)
 		}
 	}
-	if raw, ok := collection["fields"]; ok {
-		if err := validateFields(name, raw); err != nil {
+	fields, err := validateFields(name, collection["fields"])
+	if err != nil {
+		return "", err
+	}
+	if raw, ok := collection["relations"]; ok {
+		if err := validateRelations(name, raw, fields); err != nil {
 			return "", err
 		}
 	}
 	return name, nil
 }
 
-func validateFields(collection string, raw json.RawMessage) error {
+func validateFields(collection string, raw json.RawMessage) (map[string]string, error) {
+	if raw == nil {
+		return nil, nil
+	}
 	var fields map[string]string
 	if json.Unmarshal(raw, &fields) != nil {
-		return invalidCollections("collection %s: fields map a name to a type", collection)
+		return nil, invalidCollections("collection %s: fields map a name to a type", collection)
+	}
+	if len(fields) > maxFieldsPerCollection {
+		return nil, invalidCollections("collection %s: at most %d fields", collection, maxFieldsPerCollection)
 	}
 	for field, fieldType := range fields {
+		if field == "id" {
+			return nil, invalidCollections("collection %s declares a field \"id\": declare the id type with \"id\" instead", collection)
+		}
+		if !collectionNamePattern.MatchString(field) {
+			return nil, invalidCollections("collection %s: field name %q is letters, digits and underscores, starting with a letter", collection, field)
+		}
 		if !slices.Contains(collectionFieldTypes, fieldType) {
-			return invalidCollections("collection %s: field %s has type %q, use one of %v", collection, field, fieldType, collectionFieldTypes)
+			return nil, invalidCollections("collection %s: field %s has type %q, use one of %v", collection, field, fieldType, collectionFieldTypes)
+		}
+	}
+	return fields, nil
+}
+
+func validateRelations(collection string, raw json.RawMessage, fields map[string]string) error {
+	var relations map[string]map[string]json.RawMessage
+	if json.Unmarshal(raw, &relations) != nil {
+		return invalidCollections("collection %s: relations map a name to a declaration", collection)
+	}
+	if len(relations) > maxFieldsPerCollection {
+		return invalidCollections("collection %s: at most %d relations", collection, maxFieldsPerCollection)
+	}
+	for name, body := range relations {
+		if name == "id" || !collectionNamePattern.MatchString(name) {
+			return invalidCollections("collection %s: relation name %q is not usable", collection, name)
+		}
+		if _, clash := fields[name]; clash {
+			return invalidCollections("collection %s: relation %s has the name of a field", collection, name)
+		}
+		if err := validateRelation(collection+"."+name, body); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateRelation mirrors the engine: "to" and exactly one of "field" and
+// "mappedBy", and "array" only with "field".
+func validateRelation(where string, body map[string]json.RawMessage) error {
+	for key := range body {
+		if !slices.Contains(relationKeys, key) {
+			return invalidCollections("relation %s: unknown key %q", where, key)
+		}
+	}
+	var to, field, mappedBy string
+	for key, target := range map[string]*string{"to": &to, "field": &field, "mappedBy": &mappedBy} {
+		if raw, ok := body[key]; ok && (json.Unmarshal(raw, target) != nil || !collectionNamePattern.MatchString(*target)) {
+			return invalidCollections("relation %s: %s must be a name", where, key)
+		}
+	}
+	_, hasField := body["field"]
+	_, hasMappedBy := body["mappedBy"]
+	if to == "" || hasField == hasMappedBy {
+		return invalidCollections("relation %s needs \"to\" and exactly one of \"field\" and \"mappedBy\"", where)
+	}
+	if raw, ok := body["array"]; ok {
+		var array bool
+		if json.Unmarshal(raw, &array) != nil || (array && hasMappedBy) {
+			return invalidCollections("relation %s: \"array\" is a boolean and goes with \"field\"", where)
 		}
 	}
 	return nil

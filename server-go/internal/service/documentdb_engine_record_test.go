@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -139,11 +138,11 @@ func TestRegistrationUndoesTheEngineRecordOnFailure(t *testing.T) {
 	}
 }
 
-func TestAProjectWhoseGatewayCAIsMissingIsNotRegisteredWithTheEngineOn(t *testing.T) {
+func TestAProjectWhoseGatewayCAIsMissingIsRegisteredWithoutARecordForTheSyncToMake(t *testing.T) {
 	h := newDocBrowserHarness(t).withEngine()
 	h.kube.NoClusterCA = true
-	if err := h.enable(t); !errors.Is(err, ErrDocumentCAMissing) {
-		t.Fatalf("err = %v", err)
+	if err := h.enable(t); err != nil {
+		t.Fatalf("a gateway that is not ready failed the project: %v", err)
 	}
 	if _, err := h.engineRecord(); err == nil {
 		t.Error("a record without a CA was filed")
@@ -158,8 +157,11 @@ func TestTheEngineLoginIsDroppedWhenItsRecordCannotBeFiled(t *testing.T) {
 	inst := documentDBProject()
 	// The browser login files first; only the engine's record fails.
 	h.vault.failPath = documentRecordVaultPath(inst.ProjectID)
-	if err := h.enable(t); err == nil {
-		t.Fatal("an unfiled engine login was reported as created")
+	if err := h.enable(t); err != nil {
+		t.Fatalf("a record that cannot be filed failed the project: %v", err)
+	}
+	if _, err := h.engineRecord(); err == nil {
+		t.Fatal("a record that cannot be filed was reported filed")
 	}
 	last := h.kube.ExecStdin[len(h.kube.ExecStdin)-1]
 	if !strings.Contains(last, "DROP ROLE") || strings.Contains(last, "CREATE ROLE") || !slices.Contains(decodedLiterals(last), domain.DocumentEngineLogin) {
@@ -192,7 +194,11 @@ func TestASingleHostProjectGetsTheEngineRecordFromItsGateway(t *testing.T) {
 func TestASingleHostProjectWithNoGatewayCAIsRefused(t *testing.T) {
 	h := newSingleHostHarness(t)
 	h.svc.SetFeatures(features.NewStatic(features.DocumentDBEngine))
-	if err := h.svc.enableDocumentDB(context.Background(), singleHostDocumentDBProject(), idleContext()); !errors.Is(err, ErrDocumentCAMissing) {
+	inst := singleHostDocumentDBProject()
+	if err := h.svc.enableDocumentDB(context.Background(), inst, idleContext()); err != nil {
 		t.Fatalf("err = %v", err)
+	}
+	if _, err := h.vault.Get(documentRecordVaultPath(inst.ProjectID)); err == nil {
+		t.Error("a record without a CA was filed")
 	}
 }

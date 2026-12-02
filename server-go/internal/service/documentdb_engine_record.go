@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net"
 	"regexp"
 	"slices"
@@ -85,18 +86,21 @@ type documentTarget struct {
 // fileDocumentEngineRecord is the registration step of a new DocumentDB
 // project: the engine's login and its record, with the collections the project
 // has declared (none for a project that has just been created). Off, nothing
-// is made.
+// is made. A failure is logged, not returned.
 func (s *ProvisioningService) fileDocumentEngineRecord(ctx context.Context, inst *domain.DatabaseInstance, primary string, pc *provisioner.ProvisionContext) error {
 	if !s.documentEngineOn() {
 		return nil
 	}
 	pc.SetStep(documentEngineStep)
+	// The record matters once collections are declared, and the sync makes it then, so a
+	// gateway that is not ready at registration never fails the project.
 	target, err := s.documentTarget(ctx, inst)
-	if err != nil {
-		return pc.Fail(err)
+	if err == nil {
+		err = s.createDocumentRecord(ctx, inst, primary, target, s.declaredCollectionsOrNone(inst.ProjectID))
 	}
-	if err := s.createDocumentRecord(ctx, inst, primary, target, s.declaredCollectionsOrNone(inst.ProjectID)); err != nil {
-		return pc.Fail(err)
+	if err != nil {
+		log.Printf("WARN: engine record of %s not made at registration, the sync will retry: %v", inst.ProjectID, err)
+		return nil
 	}
 	path := documentRecordVaultPath(inst.ProjectID)
 	pc.RegisterCleanup("delete vault "+path, func(context.Context) error {
@@ -120,12 +124,12 @@ func (s *ProvisioningService) createDocumentRecord(ctx context.Context, inst *do
 		return fmt.Errorf("create the engine login in %s: %w", inst.ProjectID, err)
 	}
 	if err := s.mapMongoUser(ctx, inst, primary, login); err != nil {
-		s.undoMongoUser(ctx, inst, primary, login)
+		s.undoMongoUser(context.WithoutCancel(ctx), inst, primary, login)
 		return fmt.Errorf("map the engine login in %s: %w", inst.ProjectID, err)
 	}
 	record := documentRecord(target, login, password, collections)
 	if err := s.vault.Put(documentRecordVaultPath(inst.ProjectID), record); err != nil {
-		s.undoMongoUser(ctx, inst, primary, login)
+		s.undoMongoUser(context.WithoutCancel(ctx), inst, primary, login)
 		return fmt.Errorf("file the engine record of %s: %w", inst.ProjectID, err)
 	}
 	return nil
@@ -235,25 +239,28 @@ func (s *ProvisioningService) declaredCollectionsOrNone(projectID string) string
 }
 
 // EnsureDocumentEngineRecord brings one DocumentDB project's engine record up
-// to date, and is safe to run again: a record that is complete and agrees with
-// the gateway as it is now is left alone, down to the password. It refuses a
-// project that has declared no collections or whose gateway CA cannot be read
-// before it touches anything, and it only ever changes this project's own
-// login and vault paths.
+// to date, and is safe to run again. A project that has declared nothing is
+// refused before the project lease is taken, so the sync does not lease every
+// DocumentDB project every pass. A filed record whose login still works keeps its
+// password: the password is set again from the vault, so a database restored to an
+// older state or a lost update is repaired without being replaced, and a changed
+// CA, host, port or database is written into the record alone. Only a missing
+// login or an unusable record makes a new password. It only ever changes this
+// project's own login and vault paths.
 func (s *ProvisioningService) EnsureDocumentEngineRecord(ctx context.Context, projectID string) (DocumentRecordOutcome, error) {
+	if err := s.mongoUsersAvailable(); err != nil {
+		return "", err
+	}
+	declared, err := s.declaredForDocumentProject(projectID)
+	if err != nil {
+		return "", err
+	}
 	inst, release, err := s.holdMongoUsers(ctx, projectID)
 	if err != nil {
 		return "", err
 	}
 	defer release()
 
-	collections, err := s.declaredCollections(projectID)
-	if err != nil {
-		return "", err
-	}
-	if !domain.HasDeclaredCollections(collections) {
-		return "", fmt.Errorf("%w: %s", ErrDocumentCollectionsMissing, projectID)
-	}
 	target, err := s.documentTarget(ctx, inst)
 	if err != nil {
 		return "", err
@@ -266,20 +273,41 @@ func (s *ProvisioningService) EnsureDocumentEngineRecord(ctx context.Context, pr
 	if err != nil {
 		return "", err
 	}
-	if filed != nil && documentRecordMatches(filed, target) {
-		present, err := s.engineLoginPresent(ctx, inst, primary)
+	if documentRecordUsable(filed) {
+		present, err := s.reassertEngineLogin(ctx, inst, primary, filed["password"])
 		if err != nil {
 			return "", err
 		}
 		if present {
-			return s.syncCollections(projectID, filed, collections)
+			return s.syncRecord(ctx, projectID, filed, target, declared)
 		}
 	}
-	if err := s.createDocumentRecord(ctx, inst, primary, target, collections); err != nil {
+	if err := s.createDocumentRecord(ctx, inst, primary, target, declared); err != nil {
 		return "", err
 	}
+	s.announceCredentialRotation(ctx, projectID, domain.DocumentRecordCredential)
 	log.Printf("DocumentDB engine record of %s filed", projectID)
 	return filingOutcome(filed), nil
+}
+
+// declaredForDocumentProject is the project's declared collections, refusing a
+// project that is not DocumentDB or has declared none.
+func (s *ProvisioningService) declaredForDocumentProject(projectID string) (string, error) {
+	inst, err := s.GetInstance(projectID)
+	if err != nil {
+		return "", err
+	}
+	if !inst.DocumentDB {
+		return "", ErrNotDocumentDBProject
+	}
+	collections, err := s.declaredCollections(projectID)
+	if err != nil {
+		return "", err
+	}
+	if !domain.HasDeclaredCollections(collections) {
+		return "", fmt.Errorf("%w: %s", ErrDocumentCollectionsMissing, projectID)
+	}
+	return collections, nil
 }
 
 // filingOutcome names what filing a record did.
@@ -301,12 +329,16 @@ func (s *ProvisioningService) filedDocumentRecord(projectID string) (map[string]
 	return record, nil
 }
 
-// engineLoginPresent is whether the project's database still holds the engine's
-// login: a database restored in place from a backup older than the login does not.
-// Only the database saying so counts; an exec that failed for any other reason is
-// an error, never a reason to replace a working password.
-func (s *ProvisioningService) engineLoginPresent(ctx context.Context, inst *domain.DatabaseInstance, primary string) (bool, error) {
-	err := s.execMongoUserSQL(ctx, inst, primary, mongoUserBlock(domain.DocumentEngineLogin, notAMongoUserGuard))
+// reassertEngineLogin sets the filed password on the engine's login and says
+// whether the login exists. Only the database saying it is not there counts as
+// missing; an exec that failed for any other reason is an error, never a reason
+// to replace a working password.
+func (s *ProvisioningService) reassertEngineLogin(ctx context.Context, inst *domain.DatabaseInstance, primary, password string) (bool, error) {
+	verifier, err := newScramVerifier(password)
+	if err != nil {
+		return false, err
+	}
+	err = s.execMongoUserSQL(ctx, inst, primary, rotateMongoUserSQL(domain.DocumentEngineLogin, verifier))
 	if err == nil {
 		return true, nil
 	}
@@ -316,23 +348,28 @@ func (s *ProvisioningService) engineLoginPresent(ctx context.Context, inst *doma
 	return false, fmt.Errorf("check the engine login of %s: %w", inst.ProjectID, err)
 }
 
-// documentRecordMatches is whether a filed record still names the gateway as
-// it is now and holds a login to it.
-func documentRecordMatches(record map[string]string, target documentTarget) bool {
-	return record[domain.CredentialEngineKey] == domain.CredentialEngineDocumentDB &&
+// documentRecordUsable is whether a filed record is one this platform made and
+// holds a login to keep: what the gateway is now is judged separately.
+func documentRecordUsable(record map[string]string) bool {
+	return record != nil &&
+		record[domain.CredentialEngineKey] == domain.CredentialEngineDocumentDB &&
 		record[domain.CredentialTLSKey] == domain.CredentialTLSRequired &&
-		record["host"] == target.host && record["port"] == target.port && record["database"] == target.database &&
-		record[domain.CredentialServerCAKey] == target.ca &&
 		record["username"] == domain.DocumentEngineLogin && record["password"] != ""
 }
 
-func (s *ProvisioningService) syncCollections(projectID string, filed map[string]string, collections string) (DocumentRecordOutcome, error) {
-	if filed[domain.CredentialCollectionsKey] == collections {
+// syncRecord writes what changed into a usable record, keeping its login.
+func (s *ProvisioningService) syncRecord(ctx context.Context, projectID string, filed map[string]string, target documentTarget, collections string) (DocumentRecordOutcome, error) {
+	updated := maps.Clone(filed)
+	updated["host"], updated["port"], updated["database"] = target.host, target.port, target.database
+	updated[domain.CredentialServerCAKey] = target.ca
+	updated[domain.CredentialCollectionsKey] = collections
+	if maps.Equal(updated, filed) {
 		return DocumentRecordUnchanged, nil
 	}
-	if err := s.putCollectionsInRecord(projectID, collections); err != nil {
-		return "", err
+	if err := s.vault.Put(documentRecordVaultPath(projectID), updated); err != nil {
+		return "", fmt.Errorf("update the engine record of %s: %w", projectID, err)
 	}
+	s.announceCredentialRotation(ctx, projectID, domain.DocumentRecordCredential)
 	return DocumentRecordUpdated, nil
 }
 

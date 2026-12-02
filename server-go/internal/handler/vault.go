@@ -25,7 +25,10 @@ import (
 const (
 	errVaultSealed    = "vault is sealed"
 	errSecretNotFound = "secret not found"
+	vaultProjectRoot  = "projects/"
 )
+
+var errDocumentRecordUnservable = errors.New("the document record is not servable")
 
 type VaultHandler struct {
 	v *vault.Vault
@@ -545,7 +548,12 @@ func (h *VaultHandler) GetSecret(w http.ResponseWriter, r *http.Request) {
 		httpError(w, safeError(err), http.StatusInternalServerError)
 		return
 	}
-	if document, ok := h.documentRecordInstead(r.Context(), path); ok {
+	document, substituted, err := h.documentRecordInstead(r.Context(), path)
+	if err != nil {
+		httpError(w, "the engine record of this project cannot be served", http.StatusServiceUnavailable)
+		return
+	}
+	if substituted {
 		data = document
 	}
 	writeJSON(w, data)
@@ -554,24 +562,37 @@ func (h *VaultHandler) GetSecret(w http.ResponseWriter, r *http.Request) {
 // documentRecordInstead is the engine's answer for a DocumentDB project's
 // database login (EXC-930): its document record in place of the Postgres one,
 // which the platform's own readers still use. Only a service principal is
-// answered so, only while the feature is on, and only for a project that is a
-// DocumentDB project and has declared its collections; anything else gets the
-// record filed under the path asked for.
-func (h *VaultHandler) documentRecordInstead(ctx context.Context, path string) (map[string]string, bool) {
+// answered so, only while the feature is on, and only for a DocumentDB project.
+// A project with no document record, or one with nothing declared yet, gets the record filed
+// under the path asked for; a declared record that is unreadable or unservable
+// is an error, never a fallback to the Postgres record.
+func (h *VaultHandler) documentRecordInstead(ctx context.Context, path string) (map[string]string, bool, error) {
 	projectID := projectIDForSecret(path)
-	if projectID == "" || h.instances == nil || path != "projects/"+projectID+"/credentials/excalibase_app" ||
+	if projectID == "" || h.instances == nil || path != vaultProjectRoot+projectID+"/credentials/excalibase_app" ||
 		!features.Enabled(ctx, h.flags, features.DocumentDBEngine) || !auth.IsCapabilityToken(auth.GetToken(ctx)) {
-		return nil, false
+		return nil, false, nil
 	}
 	inst, err := h.instances.FindByProjectID(projectID)
-	if err != nil || inst == nil || !inst.DocumentDB {
-		return nil, false
+	if err != nil {
+		return nil, false, err
 	}
-	record, err := h.v.Get("projects/" + projectID + "/credentials/" + domain.DocumentRecordCredential)
-	if err != nil || !domain.DocumentRecordServable(record) {
-		return nil, false
+	if inst == nil || !inst.DocumentDB {
+		return nil, false, nil
 	}
-	return record, true
+	record, err := h.v.Get(vaultProjectRoot + projectID + "/credentials/" + domain.DocumentRecordCredential)
+	if errors.Is(err, vault.ErrNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if !domain.HasDeclaredCollections(record[domain.CredentialCollectionsKey]) {
+		return nil, false, nil
+	}
+	if !domain.DocumentRecordServable(record) {
+		return nil, false, errDocumentRecordUnservable
+	}
+	return record, true, nil
 }
 
 func (h *VaultHandler) PutSecret(w http.ResponseWriter, r *http.Request) {

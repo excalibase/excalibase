@@ -91,18 +91,18 @@ func TestTheEngineIsServedTheDocumentRecordOnlyWhileTheFeatureIsOn(t *testing.T)
 func TestOnlyAServicePrincipalIsServedTheDocumentRecord(t *testing.T) {
 	d := newDocumentVault(t, features.DocumentDBEngine)
 	asHuman := auth.SetToken(context.Background(), humanToken())
-	if _, served := d.h.documentRecordInstead(asHuman, appPath); served {
+	if _, served, _ := d.h.documentRecordInstead(asHuman, appPath); served {
 		t.Error("a caller that is not a service principal was handed the engine's login")
 	}
-	if _, served := d.h.documentRecordInstead(context.Background(), appPath); served {
+	if _, served, _ := d.h.documentRecordInstead(context.Background(), appPath); served {
 		t.Error("a caller with no token was handed the engine's login")
 	}
 	asService := auth.SetToken(context.Background(), serviceVaultToken())
-	if _, served := d.h.documentRecordInstead(asService, appPath); !served {
+	if _, served, _ := d.h.documentRecordInstead(asService, appPath); !served {
 		t.Error("the service principal was not served")
 	}
 	for _, other := range []string{documentPath, "projects/" + documentProject + "/credentials/admin"} {
-		if _, served := d.h.documentRecordInstead(asService, other); served {
+		if _, served, _ := d.h.documentRecordInstead(asService, other); served {
 			t.Errorf("%s was answered with the document record", other)
 		}
 	}
@@ -170,10 +170,37 @@ func TestAHandlerWithNoProjectStoreNeverServesADocumentRecord(t *testing.T) {
 	d := newDocumentVault(t, features.DocumentDBEngine)
 	d.h.instances = nil
 	asService := auth.SetToken(context.Background(), serviceVaultToken())
-	if _, served := d.h.documentRecordInstead(asService, appPath); served {
+	if _, served, _ := d.h.documentRecordInstead(asService, appPath); served {
 		t.Error("a record was served with no way to know the project is DocumentDB")
 	}
-	if _, served := d.h.documentRecordInstead(asService, "projects//credentials/excalibase_app"); served {
+	if _, served, _ := d.h.documentRecordInstead(asService, "projects//credentials/excalibase_app"); served {
 		t.Error("an empty project id was answered")
+	}
+}
+
+func (d documentVault) status(t *testing.T, path string) int {
+	t.Helper()
+	r := chi.NewRouter()
+	r.Get("/api/vault/secrets/*", d.h.GetSecret)
+	req := httptest.NewRequest(http.MethodGet, "/api/vault/secrets/"+path, nil)
+	ctx := auth.SetUser(req.Context(), &domain.User{ID: "op", Role: "platform_admin", Active: true})
+	ctx = auth.SetToken(ctx, serviceVaultToken())
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req.WithContext(ctx))
+	if strings.Contains(w.Body.String(), "mongo-password") || strings.Contains(w.Body.String(), postgresPassword) {
+		t.Fatalf("an error body carried a secret: %s", w.Body.String())
+	}
+	return w.Code
+}
+
+func TestADeclaredRecordThatCannotBeServedFailsInsteadOfFallingBack(t *testing.T) {
+	broken := documentRecordFixture(declaredText)
+	delete(broken, "sslrootcert")
+	d := newDocumentVault(t, features.DocumentDBEngine)
+	if err := d.h.v.Put(documentPath, broken); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.status(t, appPath); got != http.StatusServiceUnavailable {
+		t.Errorf("a declared but unservable record answered %d, want 503, never the Postgres record", got)
 	}
 }
