@@ -27,7 +27,7 @@ func TestIntoSlot_TheSecondCopyRunsWhatTheFirstRuns(t *testing.T) {
 	app.Args = []string{"serve", "--port=$(PORT)"}
 	options := testRenderOptions
 	options.Limits = config.PlanLimits{EgressBitsPerSecond: 1_000_000, DenyWebSocket: true}
-	options.PullAuth = &RegistryAuth{Registry: "ghcr.io", Username: "robot", Password: "pull-secret"}
+	options.PullAuth = testPullAuth
 	render := func() *AppWorkload {
 		workload, err := RenderAppWorkload(testNamespace, app, newResolver(), options)
 		if err != nil {
