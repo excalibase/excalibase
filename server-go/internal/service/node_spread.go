@@ -22,7 +22,7 @@ type NotEnoughNodesError struct {
 }
 
 func (e *NotEnoughNodesError) Error() string {
-	return fmt.Sprintf("%d database copies, each on a machine of its own, but this platform has only %d machine(s) that can take one",
+	return fmt.Sprintf("%d database copies need a machine each, but this platform has only %d machine(s) that can take one",
 		e.Instances, e.Nodes)
 }
 

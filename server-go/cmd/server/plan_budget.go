@@ -150,3 +150,11 @@ func reportOverBudget(ctx context.Context, pg *pgstore.Store) {
 			org.Budget.CPUMilli, org.Budget.MemoryBytes>>20, org.Budget.DiskBytes>>30, org.Budget.Services)
 	}
 }
+
+// reportedFeatures is the feature snapshot Studio reads: the plan budget shows as on only where it charges.
+func reportedFeatures(cfg config.AppConfig, snapshot map[string]bool) map[string]bool {
+	if !cfg.IsCloud() {
+		snapshot[string(features.PlanBudget)] = false
+	}
+	return snapshot
+}
