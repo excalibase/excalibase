@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 	"net/http"
 	"sort"
 	"strings"
@@ -126,7 +127,7 @@ func connectAppRepo(ctx context.Context, c *call, in connectAppRepoArgs) (any, e
 	}
 	err = c.send(ctx, http.MethodPut, path+"/git", nil, body, &result)
 	// The route offers no stable code for this refusal, so its wording is what tells it apart from a role refusal.
-	if isStatus(err, http.StatusForbidden) && strings.Contains(err.Error(), "sign in to GitHub") {
+	if isStatus(err, http.StatusForbidden) && strings.Contains(err.Error(), sitebuilds.SignInRequired) {
 		return nil, errAppSignInFirst
 	}
 	if err != nil {

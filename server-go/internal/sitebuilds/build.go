@@ -25,6 +25,10 @@ const (
 	TriggerPreview = "preview"
 )
 
+// SignInRequired is the words a refusal for a missing git-host sign-in starts with; the MCP
+// tools tell it apart from a role refusal by them.
+const SignInRequired = "sign in to GitHub"
+
 var (
 	ErrNotConnected  = errors.New("no repository is connected here")
 	ErrBuildNotFound = errors.New("build not found")
@@ -36,7 +40,7 @@ var (
 	// ErrNotDeveloper is a connect by a member below the developer rung; the route gates it too.
 	ErrNotDeveloper = errors.New("connecting a repository needs the developer role on this project")
 	// ErrNotAuthorized is a repository the caller's own git-host sign-in did not show them.
-	ErrNotAuthorized = errors.New("sign in to GitHub from this page first: your sign-in has to show you can read that repository")
+	ErrNotAuthorized = errors.New(SignInRequired + " from this page first: your sign-in has to show you can read that repository")
 	ErrStateInvalid  = errors.New("that sign-in link has expired or was already used; start again from the page you began on")
 	// ErrConnectionInactive is a connection whose connector can no longer deploy the project.
 	ErrConnectionInactive = errors.New("the member who connected this repository can no longer deploy this project; " +
