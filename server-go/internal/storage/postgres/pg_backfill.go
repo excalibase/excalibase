@@ -163,7 +163,7 @@ func (b *BackfillJobs) ClaimStale(ctx context.Context, olderThan time.Duration) 
 // stop holding their tables.
 func (b *BackfillJobs) markFailed(ctx context.Context, ids []string) {
 	for _, id := range ids {
-		if _, err := b.db.ExecContext(ctx, `UPDATE backfill_jobs SET status = 'failed', message = $2
+		if _, err := b.db.ExecContext(ctx, `UPDATE backfill_jobs SET status = 'failed', message = $2, run_generation = run_generation + 1
 			WHERE id = $1 AND status IN ('running', 'waiting_for_lock')`, id, backfill.ErrStatementRefused.Error()); err != nil {
 			log.Printf("backfill %s: could not mark it failed: %v", id, err)
 		}

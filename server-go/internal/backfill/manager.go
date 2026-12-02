@@ -14,7 +14,7 @@ var (
 	ErrJobActive    = errors.New("this table already has a backfill running")
 	ErrTooMany      = errors.New("this project already has the most backfills it may run at once")
 	ErrNotResumable = errors.New("only a stopped or failed backfill can be resumed")
-	// ErrSuperseded says another runner has saved further progress for the job.
+	// ErrSuperseded says another runner has taken the job over under a newer generation.
 	ErrSuperseded = errors.New("another runner has taken this backfill over")
 	// ErrStatementRefused says the saved statement is one the parser no longer accepts.
 	ErrStatementRefused = errors.New("the stored statement is no longer accepted; start it again")
