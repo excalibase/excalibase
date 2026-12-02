@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -21,6 +23,10 @@ type blockingBinder struct {
 	// retried is what the retry was asked to bind.
 	retried   []string
 	retryDone chan struct{}
+	// listRetried is whether the namespace list was asked for again, and listed what it answered.
+	listRetried bool
+	listed      []string
+	backfillErr error
 }
 
 func newBlockingBinder() *blockingBinder {
@@ -28,6 +34,11 @@ func newBlockingBinder() *blockingBinder {
 }
 
 func (b *blockingBinder) ArmProjectAccessGate() { b.armed = true }
+
+func (b *blockingBinder) RetryListProjectNamespaces(context.Context, k8s.Backoff) ([]string, error) {
+	b.listRetried = true
+	return b.listed, nil
+}
 
 func (b *blockingBinder) RetryProjectAccess(_ context.Context, names []string, _ k8s.Backoff) []error {
 	b.retried = names
@@ -41,7 +52,7 @@ func (b *blockingBinder) BackfillProjectAccess(ctx context.Context) (k8s.Backfil
 	case <-b.release:
 	case <-ctx.Done():
 	}
-	return b.report, nil
+	return b.report, b.backfillErr
 }
 
 // The upgrade to 1.8.0 bound 149 namespaces before listening, outlasted the
@@ -106,5 +117,65 @@ func TestStartProjectAccessBackfill_SkipsWithoutATenantRole(t *testing.T) {
 	}
 	if binder.armed {
 		t.Error("gate armed with nothing to wait for")
+	}
+}
+
+// A boot whose list failed binds nothing: the list is retried, and what it finds is retried too.
+func TestStartProjectAccessBackfill_RetriesAFailedList(t *testing.T) {
+	binder := newBlockingBinder()
+	binder.report = k8s.BackfillReport{ListFailed: true}
+	binder.backfillErr = errors.New("list project namespaces: the API server is busy")
+	binder.listed = []string{"org-a", "org-b"}
+	close(binder.release)
+
+	startProjectAccessBackfill(binder, "excalibase-provisioning-project", func(string, ...any) {})
+
+	select {
+	case <-binder.retryDone:
+	case <-time.After(time.Second):
+		t.Fatal("the namespaces a failed list left unbound were never retried")
+	}
+	if !binder.listRetried || len(binder.retried) != 2 {
+		t.Errorf("list retried %v, namespaces retried %v, want the list asked again and both namespaces bound", binder.listRetried, binder.retried)
+	}
+}
+
+// A config error cannot be fixed by waiting, so it is logged and nothing is retried.
+func TestStartProjectAccessBackfill_DoesNotRetryAConfigError(t *testing.T) {
+	binder := newBlockingBinder()
+	binder.report = k8s.BackfillReport{}
+	binder.backfillErr = errors.New("project access: no cluster role")
+	close(binder.release)
+
+	startProjectAccessBackfill(binder, "excalibase-provisioning-project", func(string, ...any) {})
+
+	select {
+	case <-binder.retryDone:
+		t.Fatal("a config error was retried")
+	case <-time.After(100 * time.Millisecond):
+	}
+	if binder.listRetried {
+		t.Error("the list was retried for a config error")
+	}
+}
+
+// The retry runs for as long as the process does, so what keeps failing is logged
+// on the first round and then now and then, not every round.
+func TestLogRetryRound_LogsTheFirstRoundAndEveryTenth(t *testing.T) {
+	var lines []string
+	logRound := logRetryRound(func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) })
+	failed := map[string]error{"org-b": errors.New("forbidden"), "org-a": errors.New("busy")}
+
+	for round := 1; round <= 21; round++ {
+		logRound(round, failed)
+	}
+
+	if len(lines) != 3 {
+		t.Fatalf("%d rounds logged, want rounds 1, 11 and 21: %v", len(lines), lines)
+	}
+	for _, want := range []string{"org-a", "busy", "org-b", "forbidden"} {
+		if !strings.Contains(lines[0], want) {
+			t.Errorf("round 1 line %q does not name %q", lines[0], want)
+		}
 	}
 }

@@ -160,6 +160,9 @@ func (c *Client) canManagePolicies(ctx context.Context, namespace string) (bool,
 // without crowding the API server.
 const backfillWorkers = 8
 
+// projectNamespaceSelector picks the namespaces that belong to projects.
+const projectNamespaceSelector = "excalibase.io/type=project"
+
 // BackfillReport is what a backfill did, for the boot log.
 type BackfillReport struct {
 	Bound    int
@@ -167,6 +170,9 @@ type BackfillReport struct {
 	Duration time.Duration
 	// FailedNamespaces are the ones to retry.
 	FailedNamespaces []string
+	// ListFailed is set when the namespaces could not be listed at all, so none was tried:
+	// RetryListProjectNamespaces finds them again.
+	ListFailed bool
 }
 
 // BackfillProjectAccess binds provisioning in every project namespace that has
@@ -180,15 +186,9 @@ func (c *Client) BackfillProjectAccess(ctx context.Context) (BackfillReport, err
 	if err := c.projectAccess.validate(); err != nil {
 		return BackfillReport{}, err
 	}
-	namespaces, err := c.clientset.CoreV1().Namespaces().List(ctx, metav1.ListOptions{LabelSelector: "excalibase.io/type=project"})
+	names, err := c.listProjectNamespaces(ctx)
 	if err != nil {
-		return BackfillReport{}, fmt.Errorf("list project namespaces: %w", err)
-	}
-	var names []string
-	for _, ns := range namespaces.Items {
-		if ns.DeletionTimestamp == nil {
-			names = append(names, ns.Name)
-		}
+		return BackfillReport{ListFailed: true}, err
 	}
 	c.gate.expect(names)
 	failures := bindAll(ctx, names, c.backfillBinder().bindProjectAccess, c.gate)
@@ -199,6 +199,21 @@ func (c *Client) BackfillProjectAccess(ctx context.Context) (BackfillReport, err
 		errs = append(errs, failures[name])
 	}
 	return report, errors.Join(errs...)
+}
+
+// listProjectNamespaces names the project namespaces that are not being deleted.
+func (c *Client) listProjectNamespaces(ctx context.Context) ([]string, error) {
+	namespaces, err := c.clientset.CoreV1().Namespaces().List(ctx, metav1.ListOptions{LabelSelector: projectNamespaceSelector})
+	if err != nil {
+		return nil, fmt.Errorf("list project namespaces: %w", err)
+	}
+	var names []string
+	for _, ns := range namespaces.Items {
+		if ns.DeletionTimestamp == nil {
+			names = append(names, ns.Name)
+		}
+	}
+	return names, nil
 }
 
 // bindAll binds each namespace on a small worker pool and returns why each failure failed.
@@ -249,6 +264,9 @@ func (c *Client) backfillBinder() *Client {
 // Backoff is the wait between rounds of retries: Initial, doubling up to Max.
 type Backoff struct {
 	Initial, Max time.Duration
+	// OnRound, when set, is told after each round that left namespaces unbound which ones
+	// and why, so a fault that never clears does not retry in silence. Rounds count from 1.
+	OnRound func(round int, failed map[string]error)
 }
 
 // nextWait doubles wait, up to ceiling.
@@ -257,6 +275,27 @@ func nextWait(wait, ceiling time.Duration) time.Duration {
 		return doubled
 	}
 	return ceiling
+}
+
+// RetryListProjectNamespaces lists the project namespaces, trying again with backoff
+// until the list works or ctx ends. It is what a boot whose list failed falls back on.
+func (c *Client) RetryListProjectNamespaces(ctx context.Context, backoff Backoff) ([]string, error) {
+	wait := backoff.Initial
+	for round := 1; ; round++ {
+		names, err := c.listProjectNamespaces(ctx)
+		if err == nil {
+			return names, nil
+		}
+		if backoff.OnRound != nil {
+			backoff.OnRound(round, map[string]error{"(namespace list)": err})
+		}
+		select {
+		case <-ctx.Done():
+			return nil, errors.Join(ctx.Err(), err)
+		case <-time.After(wait):
+		}
+		wait = nextWait(wait, backoff.Max)
+	}
 }
 
 // DefaultRetryBackoff is what the boot backfill's retries wait between rounds.
@@ -274,7 +313,7 @@ func (c *Client) RetryProjectAccess(ctx context.Context, namespaces []string, ba
 	lastError := map[string]error{}
 	var abandoned []error
 	wait := backoff.Initial
-	for len(pending) > 0 {
+	for round := 1; len(pending) > 0; round++ {
 		var next []string
 		for _, name := range pending {
 			outcome, err := binder.retryOne(ctx, name)
@@ -290,6 +329,9 @@ func (c *Client) RetryProjectAccess(ctx context.Context, namespaces []string, ba
 		if len(pending) == 0 {
 			break
 		}
+		if backoff.OnRound != nil {
+			backoff.OnRound(round, still(pending, lastError))
+		}
 		select {
 		case <-ctx.Done():
 			for _, name := range pending {
@@ -303,6 +345,28 @@ func (c *Client) RetryProjectAccess(ctx context.Context, namespaces []string, ba
 	return abandoned
 }
 
+// stillBindable reads the namespace afresh: one that is gone, terminating or no longer a
+// project's is not bound, whatever the caller's list said.
+func (c *Client) stillBindable(ctx context.Context, name string) (bool, error) {
+	ns, err := c.clientset.CoreV1().Namespaces().Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("get namespace %s: %w", name, err)
+	}
+	return ns.DeletionTimestamp == nil && ns.Labels["excalibase.io/type"] == "project", nil
+}
+
+// still is the last error of each namespace in pending.
+func still(pending []string, lastError map[string]error) map[string]error {
+	failed := make(map[string]error, len(pending))
+	for _, name := range pending {
+		failed[name] = lastError[name]
+	}
+	return failed
+}
+
 type retryOutcome int
 
 const (
@@ -312,11 +376,11 @@ const (
 )
 
 func (c *Client) retryOne(ctx context.Context, namespace string) (retryOutcome, error) {
-	gone, err := c.NamespaceDeleting(ctx, namespace)
+	bindable, err := c.stillBindable(ctx, namespace)
 	if err != nil {
 		return retryAgain, err
 	}
-	if gone {
+	if !bindable {
 		return retryDone, nil
 	}
 	switch err := c.bindProjectAccess(ctx, namespace); {
