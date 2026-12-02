@@ -167,15 +167,43 @@ func (s *PostgresAppStore) Get(projectID, id string) (*App, error) {
 	return decodeApp(blob)
 }
 
-// List returns the project's apps, ordered by name so the response is stable.
+// List returns every app of the project, previews included, ordered by name so the response is stable.
+// It is what the platform reads: a preview is a real workload, so quota, stop, limits and clean-up see it.
 func (s *PostgresAppStore) List(projectID string) ([]*App, error) {
+	if err := ValidateProjectID(projectID); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(
+		`SELECT doc FROM apps WHERE project_id = $1 ORDER BY name`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("list apps: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]*App, 0)
+	for rows.Next() {
+		var blob []byte
+		if err := rows.Scan(&blob); err != nil {
+			return nil, fmt.Errorf("scan app: %w", err)
+		}
+		app, err := decodeApp(blob)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, app)
+	}
+	return out, rows.Err()
+}
+
+// ListOwn returns the apps a person made, ordered by name: no preview. It is what a person is shown and counted by.
+func (s *PostgresAppStore) ListOwn(projectID string) ([]*App, error) {
 	if err := ValidateProjectID(projectID); err != nil {
 		return nil, err
 	}
 	rows, err := s.db.Query(
 		`SELECT doc FROM apps WHERE project_id = $1 AND preview_of IS NULL ORDER BY name`, projectID)
 	if err != nil {
-		return nil, fmt.Errorf("list apps: %w", err)
+		return nil, fmt.Errorf("list own apps: %w", err)
 	}
 	defer rows.Close()
 

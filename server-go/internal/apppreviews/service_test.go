@@ -14,12 +14,15 @@ import (
 )
 
 const (
+	testSHA     = "1111111111111111111111111111111111111111"
 	testProject = "proj-abc"
 	testApp     = "app-1"
 	testDomain  = "apps.example.test"
 )
 
 type fakeStore struct {
+	// getFn, when set, answers every Get.
+	getFn       func() *Preview
 	failed      map[string]string
 	removing    []string
 	deleted     []string
@@ -40,6 +43,12 @@ func (f *fakeStore) Open(_ context.Context, preview *Preview, maxPerProject, max
 	return preview, f.openErr
 }
 func (f *fakeStore) Get(context.Context, string, string, string) (*Preview, error) {
+	if f.getFn != nil {
+		return f.getFn(), nil
+	}
+	if f.held == nil && f.opened != nil {
+		return f.opened, nil
+	}
 	return f.held, nil
 }
 func (f *fakeStore) List(context.Context, string, string) ([]*Preview, error) { return nil, nil }
@@ -64,6 +73,8 @@ type fakeApps struct {
 	name      string
 	siblings  map[string]*apphost.App
 	createErr error
+	// createFunc, when set, answers each create.
+	createFunc func(*apphost.App) error
 }
 
 func (f *fakeApps) Get(projectID, id string) (*apphost.App, error) {
@@ -78,9 +89,13 @@ func (f *fakeApps) Get(projectID, id string) (*apphost.App, error) {
 }
 
 func (f *fakeApps) CreatePreview(app *apphost.App) error {
+	if f.createFunc != nil {
+		return f.createFunc(app)
+	}
 	if f.createErr != nil {
 		return f.createErr
 	}
+
 	if f.siblings == nil {
 		f.siblings = map[string]*apphost.App{}
 	}
@@ -108,7 +123,7 @@ func newService(store *fakeStore, appName string, perProject int) *Service {
 
 func newServiceWith(store *fakeStore, apps *fakeApps, teardown *fakeTeardown, perProject int, gate *trust.Gate) *Service {
 	return NewService(store, apps, teardown, fakeLimits{perProject: perProject},
-		Options{Domain: testDomain, MaxInstall: 50, Gate: gate, Now: func() time.Time { return time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC) }})
+		Options{Route: apphost.Route{Domain: testDomain}, MaxInstall: 50, Gate: gate, Now: func() time.Time { return time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC) }})
 }
 
 type stubTrust struct{ state trust.State }
@@ -116,12 +131,12 @@ type stubTrust struct{ state trust.State }
 func (s stubTrust) ForProject(context.Context, string) (trust.State, error) { return s.state, nil }
 
 func openRequest() Request {
-	return Request{ProjectID: testProject, AppID: testApp, Number: 5, CommitSHA: "abc", Actor: "u1"}
+	return Request{ProjectID: testProject, AppID: testApp, Number: 5, CommitSHA: testSHA, Actor: "u1"}
 }
 
 func TestOpen_RefusesAForkBeforeTouchingTheStore(t *testing.T) {
 	store := &fakeStore{}
-	_, err := newService(store, "web", 1).Open(context.Background(), Request{ProjectID: testProject, AppID: testApp, Number: 7, CommitSHA: "abc", FromFork: true})
+	_, err := newService(store, "web", 1).Open(context.Background(), Request{ProjectID: testProject, AppID: testApp, Number: 7, CommitSHA: testSHA, FromFork: true})
 	if !errors.Is(err, ErrForkPreview) || store.openedCount != 0 {
 		t.Fatalf("err = %v, store opened %d", err, store.openedCount)
 	}
@@ -142,7 +157,7 @@ func TestOpen_ValidatesTheRequest(t *testing.T) {
 }
 
 func TestOpen_AnAppTheProjectDoesNotHoldIsNotFound(t *testing.T) {
-	_, err := newService(&fakeStore{}, "web", 1).Open(context.Background(), Request{ProjectID: "proj-other", AppID: testApp, Number: 1})
+	_, err := newService(&fakeStore{}, "web", 1).Open(context.Background(), Request{ProjectID: "proj-other", AppID: testApp, Number: 1, CommitSHA: testSHA})
 	if !errors.Is(err, apphost.ErrAppNotFound) {
 		t.Fatalf("err = %v", err)
 	}
@@ -150,38 +165,45 @@ func TestOpen_AnAppTheProjectDoesNotHoldIsNotFound(t *testing.T) {
 
 func TestOpen_PassesThePlanCapAndTheInstallCapToTheStore(t *testing.T) {
 	store := &fakeStore{}
-	preview, err := newService(store, "web", 3).Open(context.Background(), Request{ProjectID: testProject, AppID: testApp, Number: 12, CommitSHA: "abc123", Actor: "u1"})
+	preview, err := newService(store, "web", 3).Open(context.Background(), Request{ProjectID: testProject, AppID: testApp, Number: 12, CommitSHA: testSHA, Actor: "u1"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if store.maxProject != 3 || store.maxInstall != 50 {
 		t.Errorf("caps = %d and %d, want 3 and 50", store.maxProject, store.maxInstall)
 	}
-	if preview.Number != 12 || preview.Status != StatusBuilding || preview.CommitSHA != "abc123" || preview.CreatedBy != "u1" || preview.AppID != testApp {
+	if preview.Number != 12 || preview.Status != StatusBuilding || preview.CommitSHA != testSHA || preview.CreatedBy != "u1" || preview.AppID != testApp {
 		t.Errorf("preview %+v", preview)
 	}
 }
 
 func TestOpen_APlanThatOffersNoPreviewsRefuses(t *testing.T) {
 	store := &fakeStore{}
-	_, err := newService(store, "web", 0).Open(context.Background(), Request{ProjectID: testProject, AppID: testApp, Number: 1})
+	_, err := newService(store, "web", 0).Open(context.Background(), Request{ProjectID: testProject, AppID: testApp, Number: 1, CommitSHA: testSHA})
 	if !errors.Is(err, ErrLimitReached) || store.openedCount != 0 {
 		t.Fatalf("err = %v, store opened %d", err, store.openedCount)
 	}
 }
 
-// The link cannot be guessed and carries no more of the app's name than a label allows.
-func TestOpen_HostnameIsUnguessableAndAValidLabel(t *testing.T) {
-	long := strings.Repeat("a", 40)
-	first, err := newService(&fakeStore{}, long, 1).Open(context.Background(), Request{ProjectID: testProject, AppID: testApp, Number: 1})
+// The link cannot be guessed: its first label is the preview app's own name, which carries 128 random bits.
+func TestOpen_HostnameIsTheSiblingsUnguessableAddress(t *testing.T) {
+	apps := &fakeApps{name: "web"}
+	first, err := newServiceWith(&fakeStore{}, apps, &fakeTeardown{}, 1, nil).Open(context.Background(), openRequest())
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, _ := newService(&fakeStore{}, long, 1).Open(context.Background(), Request{ProjectID: testProject, AppID: testApp, Number: 1})
-	label, domain, _ := strings.Cut(first.Hostname, ".")
-	prefix, random, found := strings.Cut(label, "--")
-	if !found || domain != testDomain || len(prefix) > 30 || len(random) != 26 || len(label) > 63 {
-		t.Fatalf("hostname %q", first.Hostname)
+	second, err := newServiceWith(&fakeStore{}, &fakeApps{name: "web"}, &fakeTeardown{}, 1, nil).Open(context.Background(), openRequest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sibling := apps.siblings[first.PreviewAppID()]
+	want, err := apphost.Route{Domain: testDomain}.Hostname(sibling.Name, testProject)
+	if err != nil || first.Hostname != want {
+		t.Fatalf("hostname %q, want the route of %q = %q (%v)", first.Hostname, sibling.Name, want, err)
+	}
+	label, _, _ := strings.Cut(first.Hostname, ".")
+	if len(label) > 63 || strings.Contains(label[2:4], "--") || len(sibling.Name) != 29 {
+		t.Errorf("label %q, name %q", label, sibling.Name)
 	}
 	if first.Hostname == second.Hostname {
 		t.Error("two previews share a hostname")
@@ -190,7 +212,7 @@ func TestOpen_HostnameIsUnguessableAndAValidLabel(t *testing.T) {
 
 func TestOpen_PassesTheStoresRefusalOn(t *testing.T) {
 	for _, refusal := range []error{ErrLimitReached, ErrInstallFull, ErrRemoving} {
-		_, err := newService(&fakeStore{openErr: refusal}, "web", 1).Open(context.Background(), Request{ProjectID: testProject, AppID: testApp, Number: 1})
+		_, err := newService(&fakeStore{openErr: refusal}, "web", 1).Open(context.Background(), Request{ProjectID: testProject, AppID: testApp, Number: 1, CommitSHA: testSHA})
 		if !errors.Is(err, refusal) {
 			t.Errorf("err = %v, want %v", err, refusal)
 		}
@@ -320,5 +342,65 @@ func TestRemove_APreviewThatNeverGotItsSiblingJustGoes(t *testing.T) {
 func TestRemove_UnknownPreviewIsNotFound(t *testing.T) {
 	if err := newService(&fakeStore{}, "web", 3).Remove(context.Background(), testProject, testApp, "nope"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestOpen_ACommitMustBeAGitObjectName(t *testing.T) {
+	for _, bad := range []string{"", "abc", "zzzz1111111111111111111111111111111111", strings.Repeat("a", 41)} {
+		request := openRequest()
+		request.CommitSHA = bad
+		var input *InputError
+		if _, err := newService(&fakeStore{}, "web", 3).Open(context.Background(), request); !errors.As(err, &input) {
+			t.Errorf("commit %q: err = %v, want an InputError", bad, err)
+		}
+	}
+}
+
+func TestOpen_NoAppsDomainMeansNoPreview(t *testing.T) {
+	store := &fakeStore{}
+	service := NewService(store, &fakeApps{name: "web"}, &fakeTeardown{}, fakeLimits{perProject: 3}, Options{MaxInstall: 50})
+	if _, err := service.Open(context.Background(), openRequest()); !errors.Is(err, apphost.ErrNoRoute) || store.openedCount != 0 {
+		t.Fatalf("err = %v, opened %d", err, store.openedCount)
+	}
+}
+
+// The sibling failing for any reason other than the plan's budget leaves a FAILED row, not a BUILDING one that holds a slot for nothing.
+func TestOpen_AnotherSiblingFailureFailsTheRow(t *testing.T) {
+	store := &fakeStore{}
+	apps := &fakeApps{name: "web", createErr: errors.New("database is down")}
+	preview, err := newServiceWith(store, apps, &fakeTeardown{}, 3, nil).Open(context.Background(), openRequest())
+	if err == nil || preview != nil {
+		t.Fatalf("preview %+v, err %v", preview, err)
+	}
+	if len(store.failed) != 1 {
+		t.Fatalf("the row was not failed: %v", store.failed)
+	}
+}
+
+// Two opens of one pull request race to make the sibling; the loser finds it made and carries on.
+func TestOpen_ADuplicateSiblingIsTheOtherOpensWork(t *testing.T) {
+	apps := &fakeApps{name: "web"}
+	service := newServiceWith(&fakeStore{}, apps, &fakeTeardown{}, 3, nil)
+	apps.createFunc = func(app *apphost.App) error {
+		apps.siblings = map[string]*apphost.App{app.ID: app}
+		return apphost.ErrAppNameTaken
+	}
+	if _, err := service.Open(context.Background(), openRequest()); err != nil {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// A removal that lands between the row's reopening and the app's making must not leave an app no row owns.
+func TestOpen_ARemovalBeforeTheSiblingIsMadeLeavesNothingBehind(t *testing.T) {
+	for name, after := range map[string]func() *Preview{
+		"being removed": func() *Preview { return &Preview{Status: StatusRemoving} },
+		"row gone":      func() *Preview { return nil },
+	} {
+		store := &fakeStore{getFn: after}
+		teardown := &fakeTeardown{}
+		_, err := newServiceWith(store, &fakeApps{name: "web"}, teardown, 3, nil).Open(context.Background(), openRequest())
+		if !errors.Is(err, ErrRemoving) || len(teardown.deleted) != 1 {
+			t.Errorf("%s: err = %v, teardown %v", name, err, teardown.deleted)
+		}
 	}
 }

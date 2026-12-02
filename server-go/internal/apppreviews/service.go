@@ -8,6 +8,7 @@ import (
 	"encoding/base32"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -27,9 +28,7 @@ const (
 )
 
 const (
-	randomBytes   = 16
-	prefixMax     = 30
-	maxCommitSize = 255
+	randomBytes = 16
 )
 
 var (
@@ -45,6 +44,9 @@ var (
 type InputError struct{ Reason string }
 
 func (e *InputError) Error() string { return e.Reason }
+
+// commitName is a git object name, SHA-1 or SHA-256, as the host reports it.
+var commitName = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 // encoding is lowercase RFC 4648 base32 without padding: DNS-safe, 26 characters for 16 bytes.
 var encoding = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
@@ -69,6 +71,10 @@ type Preview struct {
 
 // PreviewAppID is the hidden app that runs the preview; its id follows from the preview's, so a retry finds it.
 func (p *Preview) PreviewAppID() string { return apphost.PreviewAppID(p.ID) }
+
+// FailureNoRoom is what a preview says when the plan's budget has no room for its container. It names
+// no number: the budget's figures belong to the account page.
+const FailureStart = "the preview could not be started; push again to try once more"
 
 // FailureNoRoom is what a preview says when the plan's budget has no room for its container. It names
 // no number: the budget's figures belong to the account page.
@@ -114,9 +120,9 @@ type Limits interface {
 
 // Options are the install's settings.
 type Options struct {
-	// Domain is the apps' base domain a preview hostname sits under.
-	Domain string
-	// MaxInstall is how many live previews the whole install holds.
+	// Route is where apps are served; a preview's address is its app's, so it follows from the app's name.
+	Route apphost.Route
+	// MaxInstall is how many live previews the whole install holds; zero refuses every preview.
 	MaxInstall int
 	// Gate refuses a limited (unverified) account: a preview runs code from a pull request. Nil allows all.
 	Gate *trust.Gate
@@ -156,7 +162,7 @@ func (r Request) validate() error {
 	if r.Number <= 0 {
 		return &InputError{Reason: "an app preview needs the pull request's number"}
 	}
-	if len(r.CommitSHA) > maxCommitSize {
+	if !commitName.MatchString(r.CommitSHA) {
 		return &InputError{Reason: "that is not a commit"}
 	}
 	return nil
@@ -185,14 +191,18 @@ func (s *Service) Open(ctx context.Context, request Request) (*Preview, error) {
 	if allowed <= 0 {
 		return nil, ErrLimitReached
 	}
-	hostname, err := s.hostname(app)
+	label, err := newLabel()
+	if err != nil {
+		return nil, err
+	}
+	hostname, err := s.options.Route.Hostname(previewName(label), app.ProjectID)
 	if err != nil {
 		return nil, err
 	}
 	now := s.options.Now().UTC()
 	candidate := &Preview{ID: uuid.NewString(), AppID: app.ID, ProjectID: app.ProjectID, Number: request.Number, Hostname: hostname,
 		Status: StatusBuilding, CommitSHA: request.CommitSHA, CreatedBy: request.Actor, CreatedAt: now, UpdatedAt: now}
-	if _, err := apphost.NewPreviewApp(app, candidate.ID); err != nil {
+	if _, err := apphost.NewPreviewApp(app, candidate.ID, label); err != nil {
 		return nil, &InputError{Reason: err.Error()}
 	}
 	preview, err := s.store.Open(ctx, candidate, allowed, s.options.MaxInstall)
@@ -202,7 +212,25 @@ func (s *Service) Open(ctx context.Context, request Request) (*Preview, error) {
 	return s.ensureSibling(ctx, app, preview)
 }
 
-// ensureSibling makes the preview's hidden app unless an earlier open already did.
+func previewName(label string) string { return "pv-" + label }
+
+// newLabel is 128 random bits as 26 base32 characters.
+func newLabel() (string, error) {
+	random := make([]byte, randomBytes)
+	if _, err := rand.Read(random); err != nil {
+		return "", fmt.Errorf("make a preview address: %w", err)
+	}
+	return encoding.EncodeToString(random), nil
+}
+
+// labelOf is the random part of a preview's address, which is the first label of its hostname.
+func (p *Preview) labelOf() string {
+	first, _, _ := strings.Cut(p.Hostname, ".")
+	return strings.TrimPrefix(first, "pv-")[:26]
+}
+
+// ensureSibling makes the preview's hidden app unless an earlier open already did. The row is read again once
+// the app exists: a removal that came in between must not leave an app no row owns.
 func (s *Service) ensureSibling(ctx context.Context, parent *apphost.App, preview *Preview) (*Preview, error) {
 	held, err := s.apps.Get(preview.ProjectID, preview.PreviewAppID())
 	if err != nil {
@@ -211,24 +239,48 @@ func (s *Service) ensureSibling(ctx context.Context, parent *apphost.App, previe
 	if held != nil {
 		return preview, nil
 	}
-	sibling, err := apphost.NewPreviewApp(parent, preview.ID)
+	sibling, err := apphost.NewPreviewApp(parent, preview.ID, preview.labelOf())
 	if err != nil {
 		return nil, &InputError{Reason: err.Error()}
 	}
-	err = s.apps.CreatePreview(sibling)
 	var refusal *planbudget.Refusal
-	switch {
-	case err == nil:
-		return preview, nil
+	switch err = s.apps.CreatePreview(sibling); {
+	case err == nil, errors.Is(err, apphost.ErrAppNameTaken):
+		// A taken id is the other open of this pull request having made it.
 	case errors.As(err, &refusal):
-		if failErr := s.store.Fail(ctx, preview.ProjectID, preview.ID, FailureNoRoom); failErr != nil {
+		return s.failed(ctx, preview, FailureNoRoom)
+	default:
+		if _, failErr := s.failed(ctx, preview, FailureStart); failErr != nil {
 			return nil, failErr
 		}
-		preview.Status, preview.FailureReason = StatusFailed, FailureNoRoom
-		return preview, nil
-	default:
 		return nil, fmt.Errorf("make the preview's app: %w", err)
 	}
+	return s.stillWanted(ctx, preview)
+}
+
+// failed records why the preview cannot run and answers it as FAILED.
+func (s *Service) failed(ctx context.Context, preview *Preview, reason string) (*Preview, error) {
+	if err := s.store.Fail(ctx, preview.ProjectID, preview.ID, reason); err != nil {
+		return nil, err
+	}
+	preview.Status, preview.FailureReason = StatusFailed, reason
+	return preview, nil
+}
+
+// stillWanted answers the preview while its row is held and not being removed; otherwise it takes the app it
+// just made away again.
+func (s *Service) stillWanted(ctx context.Context, preview *Preview) (*Preview, error) {
+	row, err := s.store.Get(ctx, preview.ProjectID, preview.AppID, preview.ID)
+	if err != nil {
+		return nil, err
+	}
+	if row != nil && row.Status != StatusRemoving {
+		return preview, nil
+	}
+	if err := s.teardown.DeleteApp(ctx, preview.ProjectID, preview.PreviewAppID(), true); err != nil {
+		return nil, fmt.Errorf("take back the preview's app: %w", err)
+	}
+	return nil, ErrRemoving
 }
 
 // Remove takes a preview away: its hidden app, workload and route first, then its row. A teardown that
@@ -254,17 +306,4 @@ func (s *Service) Remove(ctx context.Context, projectID, appID, id string) error
 		}
 	}
 	return s.store.Delete(ctx, projectID, id)
-}
-
-// hostname is <app name, at most 30>--<128 random bits>; the random part alone makes it unique and unguessable.
-func (s *Service) hostname(app *apphost.App) (string, error) {
-	random := make([]byte, randomBytes)
-	if _, err := rand.Read(random); err != nil {
-		return "", fmt.Errorf("make a preview hostname: %w", err)
-	}
-	prefix := app.Name
-	if len(prefix) > prefixMax {
-		prefix = strings.TrimRight(prefix[:prefixMax], "-")
-	}
-	return prefix + "--" + encoding.EncodeToString(random) + "." + s.options.Domain, nil
 }

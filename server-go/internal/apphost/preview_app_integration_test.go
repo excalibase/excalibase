@@ -9,9 +9,12 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 )
 
+const itestLabel = "abcdefghijklmnopqrstuvwxyz"
+
 func previewOf(t *testing.T, parent *apphost.App, id string) *apphost.App {
 	t.Helper()
-	preview, err := apphost.NewPreviewApp(parent, id)
+	label := id[:1] + itestLabel[1:]
+	preview, err := apphost.NewPreviewApp(parent, id, label)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,9 +30,14 @@ func TestCreatePreview_IsHiddenFromTheListAndTheAppCap(t *testing.T) {
 	if err := f.apps.CreatePreview(preview); err != nil {
 		t.Fatalf("CreatePreview: %v", err)
 	}
-	listed, err := f.apps.List(f.project)
-	if err != nil || len(listed) != 1 || listed[0].ID != parent.ID {
-		t.Fatalf("List = %v, %v; want only the parent", listed, err)
+	own, err := f.apps.ListOwn(f.project)
+	if err != nil || len(own) != 1 || own[0].ID != parent.ID {
+		t.Fatalf("ListOwn = %v, %v; want only the parent", own, err)
+	}
+	// The platform's own reads see the preview: it holds a container, so quota, stop and limits must reach it.
+	all, err := f.apps.List(f.project)
+	if err != nil || len(all) != 2 {
+		t.Fatalf("List = %v, %v; want the parent and the preview", all, err)
 	}
 	if err := f.apps.Create(sampleApp(f.project, "second", "second"), 2); err != nil {
 		t.Fatalf("a preview took a slot of the project's app cap: %v", err)
@@ -52,8 +60,9 @@ func TestCreatePreview_StaysHiddenAfterAnUpdate(t *testing.T) {
 	if err := f.apps.Update(stored, stored.Version); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	if listed, _ := f.apps.List(f.project); len(listed) != 1 {
-		t.Fatalf("an updated preview app is listed: %v", listed)
+	own, err := f.apps.ListOwn(f.project)
+	if err != nil || len(own) != 1 {
+		t.Fatalf("an updated preview app is listed (%v): %v", err, own)
 	}
 }
 
@@ -65,8 +74,8 @@ func TestCreatePreview_PlanBudgetCountsItAndRefuses(t *testing.T) {
 	if !isBudgetRefusal(err) {
 		t.Fatalf("err = %v, want a plan budget refusal", err)
 	}
-	if got, _ := f.apps.Get(f.project, "pv-zzzzzzzzzz0123456789"); got != nil {
-		t.Errorf("a refused preview app was stored: %+v", got)
+	if got, err := f.apps.Get(f.project, "pv-zzzzzzzzzz0123456789"); err != nil || got != nil {
+		t.Errorf("a refused preview app was stored (%v): %+v", err, got)
 	}
 }
 
@@ -80,5 +89,35 @@ func TestCreate_OnlyThePreviewPathMakesAPreviewApp(t *testing.T) {
 	ordinary := sampleApp(f.project, "ordinary", "ordinary")
 	if err := f.apps.CreatePreview(ordinary); !errors.Is(err, apphost.ErrPreviewAppPath) {
 		t.Errorf("CreatePreview of an ordinary app: err = %v", err)
+	}
+}
+
+// A parent cannot be deleted while a preview app of it exists, but a project's apps go together.
+func TestPreviewApp_ParentStaysWhileItsPreviewDoes(t *testing.T) {
+	f := newBudgetFixture(t, "pvparent", 10000)
+	parent := f.add(t, "parent", 1, apphost.StatusRunning)
+	preview := previewOf(t, parent, "mmmmmmmmmm0123456789")
+	if err := f.apps.CreatePreview(preview); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sharedDB.Exec(`DELETE FROM apps WHERE project_id = $1 AND id = $2`, f.project, parent.ID); err == nil {
+		t.Fatal("the parent of a running preview was deleted, leaving an app nothing owns")
+	}
+	removed, err := f.apps.PurgeProjectApps(f.project)
+	if err != nil || removed != 2 {
+		t.Fatalf("purge removed %d, %v; want the parent and its preview together", removed, err)
+	}
+}
+
+func TestSlotHolders_NameNoPreview(t *testing.T) {
+	f := newBudgetFixture(t, "pvholders", 10000)
+	parent := f.add(t, "parent", 1, apphost.StatusRunning)
+	if err := f.apps.CreatePreview(previewOf(t, parent, "hhhhhhhhhh0123456789")); err != nil {
+		t.Fatal(err)
+	}
+	err := f.apps.Create(sampleApp(f.project, "extra", "extra"), 1)
+	var limit apphost.AppLimitError
+	if !errors.As(err, &limit) || len(limit.Holders) != 1 || limit.Holders[0].Name != parent.Name {
+		t.Fatalf("err = %v, want the cap naming only the parent", err)
 	}
 }

@@ -8,6 +8,9 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
+// testLabel is the 26 random characters a preview's name and address carry.
+const testLabel = "abcdefghijklmnopqrstuvwxyz"
+
 func literal(name, value string) EnvVar {
 	return EnvVar{Name: name, Kind: KindLiteral, Value: &value}
 }
@@ -21,6 +24,9 @@ func parentApp() *App {
 		Env: []EnvVar{
 			literal("LOG_LEVEL", "debug"),
 			literal("API_KEY", "sk-live"),
+			literal("DATABASE_URL", "postgres://app:pw@db.example.test:5432/app"),
+			literal("CACHE_ADDR", "redis://:hunter2@cache.example.test:6379"),
+			literal("PUBLIC_API", "https://api.example.test/v1"),
 			{Name: "DATABASE_URL", Kind: KindReference, Reference: &ReferenceTarget{SourceKind: SourceDatabase, SourceName: "main", Variable: "DATABASE_URL"}},
 			{Name: "STRIPE", Kind: KindSecret, Secret: &SecretRef{Path: "projects/proj-abc/apps/app-1/stripe", Key: "v"}},
 		},
@@ -28,17 +34,21 @@ func parentApp() *App {
 }
 
 func TestNewPreviewApp_CarriesNoSecretNorDatabaseEnv(t *testing.T) {
-	preview, err := NewPreviewApp(parentApp(), "0123456789abcdef0123")
+	preview, err := NewPreviewApp(parentApp(), "0123456789abcdef0123", testLabel)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(preview.Env) != 1 || preview.Env[0].Name != "LOG_LEVEL" || preview.Env[0].Kind != KindLiteral {
-		t.Fatalf("env = %+v, want only the LOG_LEVEL literal", preview.Env)
+	names := map[string]bool{}
+	for _, variable := range preview.Env {
+		names[variable.Name] = true
+	}
+	if len(names) != 2 || !names["LOG_LEVEL"] || !names["PUBLIC_API"] {
+		t.Fatalf("env = %+v, want only LOG_LEVEL and PUBLIC_API: a connection string with a password is a credential whatever it is called", preview.Env)
 	}
 }
 
 func TestNewPreviewApp_IsSmallAndNothingLikeItsParent(t *testing.T) {
-	preview, err := NewPreviewApp(parentApp(), "0123456789abcdef0123")
+	preview, err := NewPreviewApp(parentApp(), "0123456789abcdef0123", testLabel)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,11 +70,11 @@ func TestNewPreviewApp_IsSmallAndNothingLikeItsParent(t *testing.T) {
 }
 
 func TestNewPreviewApp_NameIsReservedAndDerivedFromTheID(t *testing.T) {
-	preview, err := NewPreviewApp(parentApp(), "0123456789abcdef0123")
+	preview, err := NewPreviewApp(parentApp(), "0123456789abcdef0123", testLabel)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if preview.Name != "pv--0123456789ab" {
+	if preview.Name != "pv-"+testLabel {
 		t.Errorf("name = %q", preview.Name)
 	}
 	if err := ValidateName(preview.Name); err == nil {
@@ -75,26 +85,60 @@ func TestNewPreviewApp_NameIsReservedAndDerivedFromTheID(t *testing.T) {
 func TestNewPreviewApp_RefusesAPreviewOfAPreviewAndOfAServiceWithNoPage(t *testing.T) {
 	internal := parentApp()
 	internal.Internal, internal.Port = true, 0
-	if _, err := NewPreviewApp(internal, "0123456789abcdef0123"); !errors.Is(err, ErrNoPreviewOfService) {
+	if _, err := NewPreviewApp(internal, "0123456789abcdef0123", testLabel); !errors.Is(err, ErrNoPreviewOfService) {
 		t.Errorf("internal service: err = %v", err)
 	}
 	sibling := parentApp()
 	sibling.PreviewOf = "app-0"
-	if _, err := NewPreviewApp(sibling, "0123456789abcdef0123"); !errors.Is(err, ErrNoPreviewOfService) {
+	if _, err := NewPreviewApp(sibling, "0123456789abcdef0123", testLabel); !errors.Is(err, ErrNoPreviewOfService) {
 		t.Errorf("preview of a preview: err = %v", err)
 	}
 }
 
 func TestValidate_APreviewNameMustBeThePreviewShape(t *testing.T) {
-	preview, _ := NewPreviewApp(parentApp(), "0123456789abcdef0123")
-	preview.Name = "pv--" + strings.Repeat("z", 3)
+	preview, _ := NewPreviewApp(parentApp(), "0123456789abcdef0123", testLabel)
+	preview.Name = "pv-" + strings.Repeat("z", 3)
 	if err := preview.Validate(); err == nil {
 		t.Error("a preview app took a name that is not the preview shape")
 	}
 	ordinary := parentApp()
 	ordinary.Status = StatusCreated
-	ordinary.Name = "pv--0123456789ab"
+	ordinary.Name = "pv-" + testLabel
 	if err := ordinary.Validate(); err == nil {
 		t.Error("an ordinary app took the reserved preview name")
+	}
+}
+
+func TestNewPreviewApp_DropsArgumentsThatCarryACredential(t *testing.T) {
+	parent := parentApp()
+	parent.Args = []string{"serve", "--password=hunter2"}
+	preview, err := NewPreviewApp(parent, "0123456789abcdef0123", testLabel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(preview.Args) != 0 {
+		t.Errorf("args = %v: a credential in an argument reached a pull request's code", preview.Args)
+	}
+}
+
+func TestRoute_AnswersAPreviewsOwnUnguessableAddress(t *testing.T) {
+	preview, _ := NewPreviewApp(parentApp(), "0123456789abcdef0123", testLabel)
+	host, err := Route{Domain: "apps.example.test"}.Hostname(preview.Name, "proj-abc")
+	if err != nil || host != "pv-"+testLabel+"-abc.apps.example.test" {
+		t.Fatalf("host = %q, %v", host, err)
+	}
+	if label, _, _ := strings.Cut(host, "."); strings.Contains(label[2:4], "--") || len(label) > 63 {
+		t.Errorf("label %q is not an ordinary DNS label", label)
+	}
+}
+
+func TestIsPreviewName_OnlyTheExactShape(t *testing.T) {
+	for name, want := range map[string]bool{"pv-" + testLabel: true, "pv-abc": false, "pv-" + testLabel + "x": false, "pv-" + strings.ToUpper(testLabel): false, "web": false} {
+		if got := IsPreviewName(name); got != want {
+			t.Errorf("IsPreviewName(%q) = %v", name, got)
+		}
+	}
+	if err := ValidateName("pv-abc"); err != nil {
+		t.Errorf("an ordinary name that starts with pv-: %v", err)
 	}
 }

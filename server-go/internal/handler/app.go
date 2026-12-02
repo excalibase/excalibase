@@ -253,7 +253,7 @@ func (h *AppHandler) List(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	apps, err := h.store.List(projectID)
+	apps, err := h.store.ListOwn(projectID)
 	if err != nil {
 		httpError(w, safeError(err), http.StatusInternalServerError)
 		return

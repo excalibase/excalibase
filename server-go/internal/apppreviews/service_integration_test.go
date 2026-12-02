@@ -70,13 +70,13 @@ func newFixture(t *testing.T) fixture {
 		t.Fatalf("seed the parent app: %v", err)
 	}
 	service := apppreviews.NewService(apppreviews.NewPostgresStore(db), apps, storeTeardown{apps}, plans{perProject: 3},
-		apppreviews.Options{Domain: "apps.test", MaxInstall: 50})
+		apppreviews.Options{Route: apphost.Route{Domain: "apps.test"}, MaxInstall: 50})
 	return fixture{service: service, apps: apps, db: db, project: project, parent: parent.ID}
 }
 
 func (f fixture) open(t *testing.T, number int) *apppreviews.Preview {
 	t.Helper()
-	preview, err := f.service.Open(context.Background(), apppreviews.Request{ProjectID: f.project, AppID: f.parent, Number: number, CommitSHA: "sha", Actor: "u1"})
+	preview, err := f.service.Open(context.Background(), apppreviews.Request{ProjectID: f.project, AppID: f.parent, Number: number, CommitSHA: "1111111111111111111111111111111111111111", Actor: "u1"})
 	if err != nil {
 		t.Fatalf("open %d: %v", number, err)
 	}
@@ -121,8 +121,24 @@ func TestService_NoRoomInThePlanIsAFailedRowThatStaysCounted(t *testing.T) {
 	if err != nil || stored == nil || stored.Status != apppreviews.StatusFailed || stored.FailureReason != apppreviews.FailureNoRoom {
 		t.Fatalf("stored = %+v, %v", stored, err)
 	}
-	if sibling, _ := f.apps.Get(f.project, second.PreviewAppID()); sibling != nil {
-		t.Errorf("a refused preview left an app: %+v", sibling)
+	if sibling, err := f.apps.Get(f.project, second.PreviewAppID()); err != nil || sibling != nil {
+		t.Errorf("a refused preview left an app (%v): %+v", err, sibling)
+	}
+	if used, err := apppreviews.NewPostgresStore(f.db).Count(context.Background(), f.project); err != nil || used != 2 {
+		t.Errorf("count = %d, %v; a FAILED preview still holds its slot", used, err)
+	}
+}
+
+func TestService_APreviewHasItsOwnAddressNotTheParents(t *testing.T) {
+	f := newFixture(t)
+	preview := f.open(t, 6)
+	sibling, err := f.apps.Get(f.project, preview.PreviewAppID())
+	if err != nil || sibling == nil {
+		t.Fatalf("sibling %+v, %v", sibling, err)
+	}
+	want, err := apphost.Route{Domain: "apps.test"}.Hostname(sibling.Name, f.project)
+	if err != nil || preview.Hostname != want {
+		t.Fatalf("hostname %q, want the app's own route %q (%v)", preview.Hostname, want, err)
 	}
 }
 
@@ -145,11 +161,11 @@ func TestService_RemoveTakesTheRowAndTheApp(t *testing.T) {
 	if err := f.service.Remove(context.Background(), f.project, f.parent, preview.ID); err != nil {
 		t.Fatal(err)
 	}
-	if sibling, _ := f.apps.Get(f.project, preview.PreviewAppID()); sibling != nil {
-		t.Errorf("the app stays: %+v", sibling)
+	if sibling, err := f.apps.Get(f.project, preview.PreviewAppID()); err != nil || sibling != nil {
+		t.Errorf("the app stays (%v): %+v", err, sibling)
 	}
-	if stored, _ := apppreviews.NewPostgresStore(f.db).Get(context.Background(), f.project, f.parent, preview.ID); stored != nil {
-		t.Errorf("the row stays: %+v", stored)
+	if stored, err := apppreviews.NewPostgresStore(f.db).Get(context.Background(), f.project, f.parent, preview.ID); err != nil || stored != nil {
+		t.Errorf("the row stays (%v): %+v", err, stored)
 	}
 	f.open(t, 5)
 }

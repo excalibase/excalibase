@@ -76,9 +76,13 @@ func reopen(ctx context.Context, tx *sql.Tx, held, asked *Preview) (*Preview, er
 	if held.Status == StatusRemoving {
 		return nil, ErrRemoving
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE app_previews SET status = $2, commit_sha = $3, failure_reason = NULL, updated_at = $4
-		WHERE id = $1`, held.ID, StatusBuilding, asked.CommitSHA, asked.UpdatedAt); err != nil {
+	result, err := tx.ExecContext(ctx, `UPDATE app_previews SET status = $2, commit_sha = $3, failure_reason = NULL, updated_at = $4
+		WHERE id = $1 AND status <> $5`, held.ID, StatusBuilding, asked.CommitSHA, asked.UpdatedAt, StatusRemoving)
+	if err != nil {
 		return nil, fmt.Errorf("reopen the preview: %w", err)
+	}
+	if err := touchedOne(result, ErrRemoving); err != nil {
+		return nil, err
 	}
 	held.Status, held.CommitSHA, held.FailureReason, held.UpdatedAt = StatusBuilding, asked.CommitSHA, "", asked.UpdatedAt
 	return held, tx.Commit()
@@ -125,13 +129,25 @@ func (s *PostgresStore) Fail(ctx context.Context, projectID, id, reason string) 
 	return touchedOne(result, ErrNotFound)
 }
 
+// MarkRemoving takes the same lock as Open, so a removal and a reopening of one pull request never interleave.
 func (s *PostgresStore) MarkRemoving(ctx context.Context, projectID, id string) error {
-	result, err := s.db.ExecContext(ctx, `UPDATE app_previews SET status = $3, updated_at = NOW() WHERE project_id = $1 AND id = $2`,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin the removal: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, lockSpace); err != nil {
+		return fmt.Errorf("lock preview counts: %w", err)
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE app_previews SET status = $3, updated_at = NOW() WHERE project_id = $1 AND id = $2`,
 		projectID, id, StatusRemoving)
 	if err != nil {
 		return fmt.Errorf("mark the preview removing: %w", err)
 	}
-	return touchedOne(result, ErrNotFound)
+	if err := touchedOne(result, ErrNotFound); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *PostgresStore) Delete(ctx context.Context, projectID, id string) error {

@@ -111,3 +111,24 @@ func TestStore_DeletingTheAppTakesItsPreviewsRows(t *testing.T) {
 		t.Errorf("rows stay after the app: %d", used)
 	}
 }
+
+func TestStore_FailNeverTakesAPreviewOutOfRemoving(t *testing.T) {
+	h := sitebuildstest.New(t, sitebuildstest.Options{AppsOn: true})
+	app := h.AddApp(h.Project)
+	store := apppreviews.NewPostgresStore(h.SQL())
+	ctx := context.Background()
+	opened, err := store.Open(ctx, candidate(h.Project, app, 40), 3, 100_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkRemoving(ctx, h.Project, opened.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Fail(ctx, h.Project, opened.ID, "late failure"); !errors.Is(err, apppreviews.ErrNotFound) {
+		t.Fatalf("Fail on a removing preview: %v", err)
+	}
+	held, err := store.Get(ctx, h.Project, app, opened.ID)
+	if err != nil || held.Status != apppreviews.StatusRemoving {
+		t.Fatalf("held = %+v, %v", held, err)
+	}
+}

@@ -563,7 +563,7 @@ func ValidateName(name string) error {
 		return fmt.Errorf("invalid app name: must be %d-%d lowercase letters, digits or hyphens, starting with a letter and ending with a letter or digit",
 			minNameLength, MaxNameLength)
 	}
-	if strings.HasPrefix(name, platformServicePrefix) || strings.HasPrefix(name, platformContainerPrefix) || strings.HasPrefix(name, previewNamePrefix) ||
+	if strings.HasPrefix(name, platformServicePrefix) || strings.HasPrefix(name, platformContainerPrefix) || IsPreviewName(name) ||
 		reservedNames[name] {
 		return fmt.Errorf("invalid app name: %q is reserved for the platform's own services", name)
 	}

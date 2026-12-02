@@ -40,8 +40,10 @@ type Store interface {
 	Create(app *App, maxApps int) error
 	// Get returns nil (no error) when the project holds no such app.
 	Get(projectID, id string) (*App, error)
-	// List returns the project's apps (empty slice, not nil, when none).
+	// List returns every app of the project, previews included (empty slice, not nil, when none).
 	List(projectID string) ([]*App, error)
+	// ListOwn returns the apps a person made: List without the previews. What a person is shown or counted by.
+	ListOwn(projectID string) ([]*App, error)
 	// Update replaces the stored record and bumps its version. expectedVersion
 	// is the version the caller read: the write applies only while the stored
 	// row still holds it, and otherwise reports ErrAppVersionConflict without
