@@ -25,12 +25,13 @@ const (
 	maxDeclaredCollections = 200
 	collectionsKey         = "collections"
 	maxFieldsPerCollection = 200
+	objectIDType           = "objectId"
 )
 
 var (
 	collectionNamePattern = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,62}$`)
-	collectionIDTypes     = []string{"objectId", "string", "int", "long"}
-	collectionFieldTypes  = []string{"string", "objectId", "int", "long", "double", "boolean", "datetime"}
+	collectionIDTypes     = []string{objectIDType, "string", "int", "long"}
+	collectionFieldTypes  = []string{"string", objectIDType, "int", "long", "double", "boolean", "datetime"}
 	collectionKeys        = []string{"name", "id", "fields", "relations"}
 	relationKeys          = []string{"to", "field", "mappedBy", "array"}
 )
@@ -135,7 +136,7 @@ func (s *ProvisioningService) putCollectionsInRecord(projectID, collections stri
 }
 
 func invalidCollections(format string, args ...any) error {
-	return fmt.Errorf("%w: %s", ErrDocumentCollectionsInvalid, fmt.Sprintf(format, args...))
+	return fmt.Errorf("%w: "+format, append([]any{ErrDocumentCollectionsInvalid}, args...)...)
 }
 
 // validateCollections accepts the collections file's shape and nothing more:
@@ -162,21 +163,72 @@ func validateCollections(text string) error {
 	return validateRelationTargets(declared, seen)
 }
 
-// validateRelationTargets refuses a relation that points at a collection the
-// declaration does not hold, which the engine would refuse at start.
+type parsedCollection struct {
+	idKind    string
+	fields    map[string]string
+	relations map[string]map[string]json.RawMessage
+}
+
+func parseCollection(collection map[string]json.RawMessage) parsedCollection {
+	parsed := parsedCollection{idKind: objectIDType}
+	if raw, ok := collection["id"]; ok {
+		_ = json.Unmarshal(raw, &parsed.idKind)
+	}
+	_ = json.Unmarshal(collection["fields"], &parsed.fields)
+	_ = json.Unmarshal(collection["relations"], &parsed.relations)
+	return parsed
+}
+
+// validateRelationTargets applies what the engine checks when it starts, so a
+// declaration it would refuse is refused here: the target exists, a reference
+// field is a declared field of the very kind of the id it points at, and an
+// array of ids is not a declared field.
 func validateRelationTargets(declared []map[string]json.RawMessage, names map[string]bool) error {
+	byName := map[string]parsedCollection{}
 	for _, collection := range declared {
-		var relations map[string]map[string]json.RawMessage
-		if raw, ok := collection["relations"]; ok {
-			_ = json.Unmarshal(raw, &relations)
-		}
-		for relation, body := range relations {
-			var target string
-			_ = json.Unmarshal(body["to"], &target)
-			if !names[target] {
-				return invalidCollections("relation %s points at %q, which is not declared", relation, target)
+		var name string
+		_ = json.Unmarshal(collection["name"], &name)
+		byName[name] = parseCollection(collection)
+	}
+	for name, owner := range byName {
+		for relation, body := range owner.relations {
+			if err := checkRelationAgainstTarget(name+"."+relation, owner, body, byName); err != nil {
+				return err
 			}
 		}
+	}
+	return nil
+}
+
+func checkRelationAgainstTarget(where string, owner parsedCollection, body map[string]json.RawMessage, byName map[string]parsedCollection) error {
+	var to, field, mappedBy string
+	var array bool
+	_ = json.Unmarshal(body["to"], &to)
+	_ = json.Unmarshal(body["field"], &field)
+	_ = json.Unmarshal(body["mappedBy"], &mappedBy)
+	_ = json.Unmarshal(body["array"], &array)
+	target, ok := byName[to]
+	switch {
+	case !ok:
+		return invalidCollections("relation %s points at %q, which is not declared", where, to)
+	case mappedBy != "":
+		return requireIDColumn(where, target.fields[mappedBy], mappedBy, owner.idKind)
+	case array:
+		if _, declared := owner.fields[field]; declared {
+			return invalidCollections("relation %s: %q is a declared field, and an array of ids is not one", where, field)
+		}
+		return nil
+	default:
+		return requireIDColumn(where, owner.fields[field], field, target.idKind)
+	}
+}
+
+func requireIDColumn(where, kind, column, idKind string) error {
+	if kind == "" {
+		return invalidCollections("relation %s: %q is not a declared field", where, column)
+	}
+	if kind != idKind {
+		return invalidCollections("relation %s: %q is %s but the ids it points at are %s", where, column, kind, idKind)
 	}
 	return nil
 }

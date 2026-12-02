@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 	"github.com/go-chi/chi/v5"
 )
@@ -203,4 +205,19 @@ func TestADeclaredRecordThatCannotBeServedFailsInsteadOfFallingBack(t *testing.T
 	if got := d.status(t, appPath); got != http.StatusServiceUnavailable {
 		t.Errorf("a declared but unservable record answered %d, want 503, never the Postgres record", got)
 	}
+}
+
+func TestAnInstanceLookupFailureForTheEngineIsAnErrorNotAFallback(t *testing.T) {
+	d := newDocumentVault(t, features.DocumentDBEngine)
+	d.h.instances = failingInstances{d.instances}
+	asService := auth.SetToken(context.Background(), serviceVaultToken())
+	if _, served, err := d.h.documentRecordInstead(asService, appPath); err == nil || served {
+		t.Errorf("a failed lookup answered served=%v err=%v", served, err)
+	}
+}
+
+type failingInstances struct{ storage.InstanceStore }
+
+func (failingInstances) FindByProjectID(string) (*domain.DatabaseInstance, error) {
+	return nil, errors.New("store down")
 }

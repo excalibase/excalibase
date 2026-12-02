@@ -34,10 +34,13 @@ import (
 // only once the collections are declared (internal/handler/vault.go).
 //
 // The engine login is a Mongo user of the project's own cluster, like the
-// document browser's. DocumentDB grants it documentdb_admin_role, upstream's
-// readWriteAnyDatabase, because that is the only read-write role the pinned
-// gateway has; isolation between projects is the cluster: each project has its
-// own gateway, CA, certificate and login, and this one reaches no other.
+// document browser's. DocumentDB grants it documentdb_admin_role (upstream's
+// readWriteAnyDatabase plus clusterAdmin). A narrower role was tried on the pinned
+// extension (v0.117-0): documentdb_readwrite_role alone is refused on the catalog
+// and on every collection's data table, so the engine could neither create a
+// collection nor write one, and documentdb_admin_role is the only role that can.
+// Isolation between projects is the cluster, not the role: each project has its
+// own gateway, CA, certificate and login, and this one reaches no other project.
 
 var (
 	// ErrDocumentCAMissing is a gateway whose CA cannot be read or holds no certificate.
@@ -87,6 +90,8 @@ type documentTarget struct {
 // project: the engine's login and its record, with the collections the project
 // has declared (none for a project that has just been created). Off, nothing
 // is made. A failure is logged, not returned.
+const undoDeadline = 30 * time.Second
+
 func (s *ProvisioningService) fileDocumentEngineRecord(ctx context.Context, inst *domain.DatabaseInstance, primary string, pc *provisioner.ProvisionContext) error {
 	if !s.documentEngineOn() {
 		return nil
@@ -124,12 +129,12 @@ func (s *ProvisioningService) createDocumentRecord(ctx context.Context, inst *do
 		return fmt.Errorf("create the engine login in %s: %w", inst.ProjectID, err)
 	}
 	if err := s.mapMongoUser(ctx, inst, primary, login); err != nil {
-		s.undoMongoUser(context.WithoutCancel(ctx), inst, primary, login)
+		s.undoWithDeadline(ctx, inst, primary, login)
 		return fmt.Errorf("map the engine login in %s: %w", inst.ProjectID, err)
 	}
 	record := documentRecord(target, login, password, collections)
 	if err := s.vault.Put(documentRecordVaultPath(inst.ProjectID), record); err != nil {
-		s.undoMongoUser(context.WithoutCancel(ctx), inst, primary, login)
+		s.undoWithDeadline(ctx, inst, primary, login)
 		return fmt.Errorf("file the engine record of %s: %w", inst.ProjectID, err)
 	}
 	return nil
@@ -142,9 +147,9 @@ func documentRecord(target documentTarget, login, password, collections string) 
 		domain.CredentialEngineKey:      domain.CredentialEngineDocumentDB,
 		"host":                          target.host,
 		"port":                          target.port,
-		"database":                      target.database,
-		"username":                      login,
-		"password":                      password,
+		recordDatabaseKey:               target.database,
+		recordUsernameKey:               login,
+		recordPasswordKey:               password,
 		domain.CredentialTLSKey:         domain.CredentialTLSRequired,
 		domain.CredentialServerCAKey:    target.ca,
 		domain.CredentialCollectionsKey: collections,
@@ -251,8 +256,7 @@ func (s *ProvisioningService) EnsureDocumentEngineRecord(ctx context.Context, pr
 	if err := s.mongoUsersAvailable(); err != nil {
 		return "", err
 	}
-	declared, err := s.declaredForDocumentProject(projectID)
-	if err != nil {
+	if _, err := s.declaredForDocumentProject(projectID); err != nil {
 		return "", err
 	}
 	inst, release, err := s.holdMongoUsers(ctx, projectID)
@@ -260,6 +264,11 @@ func (s *ProvisioningService) EnsureDocumentEngineRecord(ctx context.Context, pr
 		return "", err
 	}
 	defer release()
+	// Read again under the lease: a declaration filed since the first read is the one to serve.
+	declared, err := s.declaredForDocumentProject(projectID)
+	if err != nil {
+		return "", err
+	}
 
 	target, err := s.documentTarget(ctx, inst)
 	if err != nil {
@@ -305,7 +314,7 @@ func (s *ProvisioningService) declaredForDocumentProject(projectID string) (stri
 		return "", err
 	}
 	if !domain.HasDeclaredCollections(collections) {
-		return "", fmt.Errorf("%w: %s", ErrDocumentCollectionsMissing, projectID)
+		return "", collectionsMissing(projectID)
 	}
 	return collections, nil
 }
@@ -397,7 +406,7 @@ func (s *ProvisioningService) BackfillDocumentEngineRecords(ctx context.Context)
 	}
 	instances, err := s.store.FindAll()
 	if err != nil {
-		return nil, fmt.Errorf("list projects: %w", err)
+		return nil, fmt.Errorf(listProjectsFailed, err)
 	}
 	var results []DocumentBackfillResult
 	for _, inst := range instances {
@@ -515,4 +524,23 @@ func (s *ProvisioningService) reportSyncResult(result DocumentBackfillResult) {
 	default:
 		s.documentSync.forget(result.ProjectID)
 	}
+}
+
+// undoWithDeadline takes a login back even when the request is gone, but not
+// forever: the project lease is held while it runs.
+func (s *ProvisioningService) undoWithDeadline(ctx context.Context, inst *domain.DatabaseInstance, primary, login string) {
+	undoCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoDeadline)
+	defer cancel()
+	s.undoMongoUser(undoCtx, inst, primary, login)
+}
+
+const (
+	recordDatabaseKey  = "database"
+	recordUsernameKey  = "username"
+	recordPasswordKey  = "password"
+	listProjectsFailed = "list projects: %w"
+)
+
+func collectionsMissing(projectID string) error {
+	return fmt.Errorf("%w (project %s)", ErrDocumentCollectionsMissing, projectID)
 }

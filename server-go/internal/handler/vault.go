@@ -25,7 +25,6 @@ import (
 const (
 	errVaultSealed    = "vault is sealed"
 	errSecretNotFound = "secret not found"
-	vaultProjectRoot  = "projects/"
 )
 
 var errDocumentRecordUnservable = errors.New("the document record is not servable")
@@ -118,7 +117,12 @@ func (h *VaultHandler) SetUnsealKMS(enc kmsseal.Encrypter, keyID string) {
 func (h *VaultHandler) SetOrgStore(s storage.OrgStore) { h.orgs = s }
 
 // vaultProjectPrefix is the path every project's secrets are filed under.
-const vaultProjectPrefix = "projects/"
+const (
+	vaultProjectPrefix  = "projects/"
+	credentialsPath     = "/credentials/"
+	appCredentialPath   = credentialsPath + "excalibase_app"
+	roleAdminCredential = "admin"
+)
 
 // projectIDForSecret returns the project a secret path belongs to, or "" for
 // a path that is not a project's (pki/…, backup/…).
@@ -160,7 +164,7 @@ func projectIDForSecretPrefix(prefix string) string {
 // are not the database's.
 func isDatabaseLogin(path, projectID string) bool {
 	switch strings.TrimPrefix(path, "projects/"+projectID+"/credentials/") {
-	case "admin", "auth_admin", "excalibase_app", domain.DocumentRecordCredential, "cdc_watcher", "excalibase_scheduler",
+	case roleAdminCredential, "auth_admin", "excalibase_app", domain.DocumentRecordCredential, "cdc_watcher", "excalibase_scheduler",
 		pgroles.RuntimeRole, pgroles.ReaderRole:
 		return true
 	}
@@ -550,6 +554,7 @@ func (h *VaultHandler) GetSecret(w http.ResponseWriter, r *http.Request) {
 	}
 	document, substituted, err := h.documentRecordInstead(r.Context(), path)
 	if err != nil {
+		log.Printf("WARN: document record of %s not servable: %v", projectIDForSecret(path), err)
 		httpError(w, "the engine record of this project cannot be served", http.StatusServiceUnavailable)
 		return
 	}
@@ -568,7 +573,7 @@ func (h *VaultHandler) GetSecret(w http.ResponseWriter, r *http.Request) {
 // is an error, never a fallback to the Postgres record.
 func (h *VaultHandler) documentRecordInstead(ctx context.Context, path string) (map[string]string, bool, error) {
 	projectID := projectIDForSecret(path)
-	if projectID == "" || h.instances == nil || path != vaultProjectRoot+projectID+"/credentials/excalibase_app" ||
+	if projectID == "" || h.instances == nil || path != vaultProjectPrefix+projectID+appCredentialPath ||
 		!features.Enabled(ctx, h.flags, features.DocumentDBEngine) || !auth.IsCapabilityToken(auth.GetToken(ctx)) {
 		return nil, false, nil
 	}
@@ -579,7 +584,7 @@ func (h *VaultHandler) documentRecordInstead(ctx context.Context, path string) (
 	if inst == nil || !inst.DocumentDB {
 		return nil, false, nil
 	}
-	record, err := h.v.Get(vaultProjectRoot + projectID + "/credentials/" + domain.DocumentRecordCredential)
+	record, err := h.v.Get(vaultProjectPrefix + projectID + credentialsPath + domain.DocumentRecordCredential)
 	if errors.Is(err, vault.ErrNotFound) {
 		return nil, false, nil
 	}

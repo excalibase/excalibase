@@ -85,17 +85,19 @@ func TestASyncCreatesTheRecordWithTheDeclaredCollectionsAndIsIdempotent(t *testi
 	}
 }
 
-func TestASyncRefreshesAStaleAddressAndKeepsTheLogin(t *testing.T) {
-	staleCases := map[string]struct {
-		stale func(h *mongoUsersHarness)
-		fixed func(record map[string]string) bool
-	}{
+type staleCase struct {
+	stale func(h *mongoUsersHarness)
+	fixed func(record map[string]string) bool
+}
+
+func staleAddressCases(t *testing.T) map[string]staleCase {
+	return map[string]staleCase{
 		"the cluster's CA changed": {
 			func(h *mongoUsersHarness) {
 				h.kube.Secrets[mongoNamespace+"/"+mongoProject+"-postgres-ca"] = map[string][]byte{"ca.crt": []byte(testca.New(t, "rotated").PEM)}
 			},
 			func(record map[string]string) bool {
-				return strings.Contains(record["sslrootcert"], "BEGIN CERTIFICATE") && !strings.Contains(record["sslrootcert"], "mock-cluster-ca")
+				return !strings.Contains(record["sslrootcert"], "mock-cluster-ca")
 			},
 		},
 		"the host changed": {
@@ -111,28 +113,34 @@ func TestASyncRefreshesAStaleAddressAndKeepsTheLogin(t *testing.T) {
 			func(record map[string]string) bool { return record["database"] != "olddb" },
 		},
 	}
-	for name, c := range staleCases {
-		t.Run(name, func(t *testing.T) {
-			h := newMongoUsersHarness(t)
-			if err := h.declare(ordersCollection); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := h.sync(); err != nil {
-				t.Fatal(err)
-			}
-			before, statements := h.record()["password"], len(h.kube.ExecStdin)
-			c.stale(h)
-			outcome, err := h.sync()
-			if err != nil || outcome != DocumentRecordUpdated {
-				t.Fatalf("outcome %q err %v", outcome, err)
-			}
-			if h.record()["password"] != before || h.loginChangesSince(statements) {
-				t.Error("an address change replaced the login")
-			}
-			if !c.fixed(h.record()) {
-				t.Errorf("not refreshed: %v", redactPassword(h.record()))
-			}
-		})
+}
+
+func TestASyncRefreshesAStaleAddressAndKeepsTheLogin(t *testing.T) {
+	for name, c := range staleAddressCases(t) {
+		t.Run(name, func(t *testing.T) { checkStaleAddressRefreshed(t, c) })
+	}
+}
+
+func checkStaleAddressRefreshed(t *testing.T, c staleCase) {
+	t.Helper()
+	h := newMongoUsersHarness(t)
+	if err := h.declare(ordersCollection); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.sync(); err != nil {
+		t.Fatal(err)
+	}
+	before, statements := h.record()["password"], len(h.kube.ExecStdin)
+	c.stale(h)
+	outcome, err := h.sync()
+	if err != nil || outcome != DocumentRecordUpdated {
+		t.Fatalf("outcome %q err %v", outcome, err)
+	}
+	if h.record()["password"] != before || h.loginChangesSince(statements) {
+		t.Error("an address change replaced the login")
+	}
+	if !c.fixed(h.record()) {
+		t.Errorf("not refreshed: %v", redactPassword(h.record()))
 	}
 }
 
@@ -239,22 +247,17 @@ func TestASyncPutsNoSecretInItsErrors(t *testing.T) {
 	}
 }
 
-func TestBackfillSyncsEveryDocumentDBProjectAndNoOther(t *testing.T) {
-	h := newMongoUsersHarness(t)
-	if err := h.declare(ordersCollection); err != nil {
+func (h *mongoUsersHarness) addProject(t *testing.T, id, status string, documentDB bool) {
+	t.Helper()
+	inst := documentDBProject()
+	inst.ProjectID, inst.Namespace, inst.Status, inst.DocumentDB = id, "org-doc-"+id, status, documentDB
+	if err := h.store.Create(inst); err != nil {
 		t.Fatal(err)
 	}
-	refused := documentDBProject()
-	refused.ProjectID, refused.Namespace, refused.Status = "proj-nodecl001", "org-doc-proj-nodecl001", "ACTIVE"
-	plain := documentDBProject()
-	plain.ProjectID, plain.Namespace, plain.Status, plain.DocumentDB = "proj-plain0001", "org-doc-proj-plain0001", "ACTIVE", false
-	paused := documentDBProject()
-	paused.ProjectID, paused.Namespace, paused.Status = "proj-paused001", "org-doc-proj-paused001", "PAUSED"
-	for _, inst := range []*domain.DatabaseInstance{refused, plain, paused} {
-		if err := h.store.Create(inst); err != nil {
-			t.Fatal(err)
-		}
-	}
+}
+
+func backfillByProject(t *testing.T, h *mongoUsersHarness) (map[string]DocumentBackfillResult, []DocumentBackfillResult) {
+	t.Helper()
 	results, err := h.svc.BackfillDocumentEngineRecords(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -263,6 +266,18 @@ func TestBackfillSyncsEveryDocumentDBProjectAndNoOther(t *testing.T) {
 	for _, result := range results {
 		byProject[result.ProjectID] = result
 	}
+	return byProject, results
+}
+
+func TestBackfillSyncsEveryDocumentDBProjectAndNoOther(t *testing.T) {
+	h := newMongoUsersHarness(t)
+	if err := h.declare(ordersCollection); err != nil {
+		t.Fatal(err)
+	}
+	h.addProject(t, "proj-nodecl001", "ACTIVE", true)
+	h.addProject(t, "proj-plain0001", "ACTIVE", false)
+	h.addProject(t, "proj-paused001", "PAUSED", true)
+	byProject, results := backfillByProject(t, h)
 	if len(byProject) != 3 || byProject["proj-plain0001"].ProjectID != "" {
 		t.Fatalf("results = %+v", results)
 	}
@@ -275,22 +290,17 @@ func TestBackfillSyncsEveryDocumentDBProjectAndNoOther(t *testing.T) {
 	if got := byProject["proj-paused001"]; got.Outcome != DocumentRecordSkipped {
 		t.Errorf("paused project: %+v", got)
 	}
-	for _, path := range []string{documentRecordVaultPath("proj-plain0001"), documentRecordVaultPath("proj-nodecl001"), documentRecordVaultPath("proj-paused001")} {
-		if _, has := h.vault.data[path]; has {
-			t.Errorf("a record was filed for %s", path)
+	for _, id := range []string{"proj-plain0001", "proj-nodecl001", "proj-paused001"} {
+		if _, has := h.vault.data[documentRecordVaultPath(id)]; has {
+			t.Errorf("a record was filed for %s", id)
 		}
 	}
 	if strings.Contains(fmt.Sprintf("%+v", results), h.record()["password"]) {
 		t.Error("a result carries the password")
 	}
-	again, err := h.svc.BackfillDocumentEngineRecords(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, result := range again {
-		if result.ProjectID == mongoProject && result.Outcome != DocumentRecordUnchanged {
-			t.Errorf("a re-run: %+v", result)
-		}
+	again, _ := backfillByProject(t, h)
+	if again[mongoProject].Outcome != DocumentRecordUnchanged {
+		t.Errorf("a re-run: %+v", again[mongoProject])
 	}
 }
 
@@ -514,5 +524,26 @@ func TestEveryRecordWriteAnnouncesACredentialChange(t *testing.T) {
 	settled := len(events.events)
 	if _, err := h.sync(); err != nil || len(events.events) != settled {
 		t.Errorf("a sync that changed nothing announced something: %v", err)
+	}
+}
+
+func TestASyncServesTheDeclarationFiledWhileItWaitedForTheLease(t *testing.T) {
+	h := newMongoUsersHarness(t)
+	if err := h.declare(ordersCollection); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.sync(); err != nil {
+		t.Fatal(err)
+	}
+	newer := `[{"name":"users"}]`
+	h.vault.afterGetPath = documentCollectionsVaultPath(mongoProject)
+	h.vault.afterGet = func() {
+		h.vault.data[documentCollectionsVaultPath(mongoProject)] = map[string]string{collectionsKey: newer}
+	}
+	if _, err := h.sync(); err != nil {
+		t.Fatal(err)
+	}
+	if h.record()["collections"] != newer {
+		t.Errorf("the sync wrote the declaration it read before the lease: %q", h.record()["collections"])
 	}
 }

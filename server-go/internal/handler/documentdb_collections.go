@@ -22,7 +22,7 @@ func (h *ProvisioningHandler) DocumentCollectionRoutes(r chi.Router) {
 }
 
 func (h *ProvisioningHandler) GetDocumentCollections(w http.ResponseWriter, r *http.Request) {
-	collections, err := h.svc.DeclaredDocumentCollections(chi.URLParam(r, "projectId"))
+	collections, err := h.svc.DeclaredDocumentCollections(chi.URLParam(r, snapshotProjectParam))
 	if err != nil {
 		writeCollectionsError(w, err)
 		return
@@ -44,7 +44,7 @@ func (h *ProvisioningHandler) PutDocumentCollections(w http.ResponseWriter, r *h
 		httpError(w, errInvalidRequestBody, http.StatusBadRequest)
 		return
 	}
-	if err := h.svc.DeclareDocumentCollections(r.Context(), chi.URLParam(r, "projectId"), string(body)); err != nil {
+	if err := h.svc.DeclareDocumentCollections(r.Context(), chi.URLParam(r, snapshotProjectParam), string(body)); err != nil {
 		writeCollectionsError(w, err)
 		return
 	}

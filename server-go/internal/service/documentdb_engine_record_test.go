@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"github.com/excalibase/provisioning-poc/internal/config"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -200,5 +202,36 @@ func TestASingleHostProjectWithNoGatewayCAIsRefused(t *testing.T) {
 	}
 	if _, err := h.vault.Get(documentRecordVaultPath(inst.ProjectID)); err == nil {
 		t.Error("a record without a CA was filed")
+	}
+}
+
+// The engine login is granted the Mongo users group and documentdb_admin_role
+// and nothing else. Spiked on the pinned extension (v0.117-0): documentdb_admin_role
+// is the only role that can create a collection or write one, documentdb_readwrite_role
+// alone is refused on the catalog and every data table, and the engine writes.
+func TestTheEngineLoginIsGrantedExactlyTheGroupAndTheAdminRole(t *testing.T) {
+	h := newDocBrowserHarness(t).withEngine()
+	if err := h.enable(t); err != nil {
+		t.Fatal(err)
+	}
+	creating := ""
+	for _, statement := range h.kube.ExecStdin {
+		if strings.Contains(statement, "CREATE ROLE") && slices.Contains(decodedLiterals(statement), domain.DocumentEngineLogin) {
+			creating = statement
+		}
+	}
+	if creating == "" {
+		t.Fatal("the engine login was not created")
+	}
+	var granted []string
+	for _, match := range regexp.MustCompile(`'GRANT %I TO %I', '([a-z_]+)'`).FindAllStringSubmatch(creating, -1) {
+		granted = append(granted, match[1])
+	}
+	want := []string{config.DocumentDBMongoUsersGroup, config.DocumentDBExtension + "_admin_role"}
+	if !slices.Equal(granted, want) {
+		t.Errorf("the engine login is granted %v, want exactly %v", granted, want)
+	}
+	if strings.Contains(creating, "SUPERUSER") || strings.Contains(creating, "CREATEROLE") || strings.Contains(creating, "CREATEDB") {
+		t.Error("the engine login carries a role attribute")
 	}
 }
