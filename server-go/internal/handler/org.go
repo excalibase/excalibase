@@ -845,6 +845,10 @@ func (h *OrgHandler) mountPlanBudgetRoutes(r chi.Router) {
 // orgAllowsChange answers the request and returns false when the org guard
 // refuses a change to the org (suspended or otherwise held).
 func (h *OrgHandler) orgAllowsChange(w http.ResponseWriter, r *http.Request, orgID string) bool {
+	if h.orgGuard == nil {
+		writeOrgGuardError(w, orgguard.ErrCheckUnavailable)
+		return false
+	}
 	if err := h.orgGuard.CheckOrg(r.Context(), orgID); err != nil {
 		writeOrgGuardError(w, err)
 		return false
