@@ -1,0 +1,151 @@
+package provisioner
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/domain"
+)
+
+const documentDBContainer = "excalibase-p1-postgres"
+
+var realtimeTier = config.TierConfig{Memory: "512Mi", CPU: "0.5", StorageSize: "10Gi"}
+
+// answerWALLevel makes SHOW wal_level answer level until a restart, then logical.
+func answerWALLevel(engine *fakeEngine, level string) {
+	engine.stdinAnswer = func(_ string, _ []string, stdin string) (string, error) {
+		if strings.Contains(stdin, "SHOW wal_level") {
+			if slices.ContainsFunc(engine.calls, func(call string) bool { return strings.HasPrefix(call, "stop:"+documentDBContainer) }) {
+				return "logical\n", nil
+			}
+			return level + "\n", nil
+		}
+		return "", nil
+	}
+}
+
+func provisionRealtimeDocumentDB(t *testing.T, engine *fakeEngine, realtime bool) {
+	t.Helper()
+	p := NewDockerPostgreSQLProvisioner(engine)
+	p.SetDocumentDBRealtime(realtime)
+	if _, err := p.Provision(context.Background(), dockerDocumentDBRequest(), realtimeTier, noStages); err != nil {
+		t.Fatalf("Provision: %v (calls %v)", err, engine.calls)
+	}
+}
+
+func noStages(domain.ProvisioningStage) {}
+
+func stdinWith(engine *fakeEngine, fragment string) (int, string) {
+	for i, stdin := range engine.stdin {
+		if strings.Contains(stdin, fragment) {
+			return i, stdin
+		}
+	}
+	return -1, ""
+}
+
+func TestNewDocumentDBProjectWithRealtimeDecodesLogicallyBeforeTheGatewayStarts(t *testing.T) {
+	engine := newFakeEngine()
+	answerWALLevel(engine, "replica")
+	provisionRealtimeDocumentDB(t, engine, true)
+
+	_, settings := stdinWith(engine, "ALTER SYSTEM SET wal_level")
+	for _, want := range []string{"ALTER SYSTEM SET wal_level = 'logical'", "ALTER SYSTEM SET max_replication_slots = '32'",
+		"ALTER SYSTEM SET max_slot_wal_keep_size = '2048MB'"} {
+		if !strings.Contains(settings, want) {
+			t.Errorf("settings script lacks %q: %q", want, settings)
+		}
+	}
+	stop := engine.indexOf("stop:" + documentDBContainer)
+	gateway := engine.indexOf("create:" + DocumentDBGatewayName("p1"))
+	if stop < 0 || gateway < 0 || stop > gateway {
+		t.Fatalf("postgres was not restarted for logical decoding before the gateway started: %v", engine.calls)
+	}
+}
+
+func TestNewDocumentDBProjectWithRealtimeBootstrapsTheSharedSQL(t *testing.T) {
+	engine := newFakeEngine()
+	answerWALLevel(engine, "logical")
+	provisionRealtimeDocumentDB(t, engine, true)
+	_, bootstrap := stdinWith(engine, config.DocumentDBBootstrapSQL()[0])
+	for _, statement := range config.DocumentDBRealtimeSQL() {
+		if !strings.Contains(bootstrap, statement+";\n") {
+			t.Fatalf("bootstrap lacks realtime statement %q", statement)
+		}
+	}
+	if engine.indexOf("stop:"+documentDBContainer) >= 0 {
+		t.Fatalf("a server already decoding logically was restarted: %v", engine.calls)
+	}
+}
+
+func TestNewDocumentDBProjectWithoutRealtimeIsUnchanged(t *testing.T) {
+	engine := newFakeEngine()
+	answerWALLevel(engine, "replica")
+	provisionRealtimeDocumentDB(t, engine, false)
+	if i, _ := stdinWith(engine, "wal_level"); i >= 0 {
+		t.Fatalf("realtime off still touched wal_level: %q", engine.stdin[i])
+	}
+	if i, _ := stdinWith(engine, config.DocumentDBWatcherPublication); i >= 0 {
+		t.Fatalf("realtime off still ran the realtime SQL: %q", engine.stdin[i])
+	}
+	if engine.indexOf("stop:"+documentDBContainer) >= 0 {
+		t.Fatalf("realtime off restarted postgres: %v", engine.calls)
+	}
+}
+
+func TestExistingDocumentDBProjectRefusesARestartItWasNotAllowed(t *testing.T) {
+	engine := newFakeEngine()
+	provisionRealtimeDocumentDB(t, engine, false)
+	answerWALLevel(engine, "replica")
+	engine.calls, engine.stdin = nil, nil
+
+	p := NewDockerPostgreSQLProvisioner(engine)
+	restarted, err := p.EnableDocumentDBRealtime(context.Background(), "p1", documentDBContainer, "1024MB", false)
+	if !errors.Is(err, ErrDocumentDBRealtimeNeedsRestart) || restarted {
+		t.Fatalf("restarted %v err %v, want a refusal naming the restart", restarted, err)
+	}
+	if i, _ := stdinWith(engine, "ALTER SYSTEM"); i >= 0 || engine.indexOf("stop:") >= 0 {
+		t.Fatalf("a refused step changed the server: %v %q", engine.calls, engine.stdin)
+	}
+}
+
+func TestExistingDocumentDBProjectRestartsOnceAndBringsItsGatewayBack(t *testing.T) {
+	engine := newFakeEngine()
+	provisionRealtimeDocumentDB(t, engine, false)
+	answerWALLevel(engine, "replica")
+	engine.calls, engine.stdin = nil, nil
+
+	p := NewDockerPostgreSQLProvisioner(engine)
+	restarted, err := p.EnableDocumentDBRealtime(context.Background(), "p1", documentDBContainer, "1024MB", true)
+	if err != nil || !restarted {
+		t.Fatalf("restarted %v err %v", restarted, err)
+	}
+	stopDatabase := engine.indexOf("stop:" + documentDBContainer)
+	stopGateway := engine.indexOf("stop:" + DocumentDBGatewayName("p1"))
+	if stopDatabase < 0 || stopGateway < stopDatabase {
+		t.Fatalf("the gateway was not restarted into the new namespace: %v", engine.calls)
+	}
+}
+
+func TestExistingDocumentDBProjectAlreadyDecodingIsNotRestarted(t *testing.T) {
+	engine := newFakeEngine()
+	provisionRealtimeDocumentDB(t, engine, false)
+	answerWALLevel(engine, "logical")
+	engine.calls, engine.stdin = nil, nil
+
+	p := NewDockerPostgreSQLProvisioner(engine)
+	restarted, err := p.EnableDocumentDBRealtime(context.Background(), "p1", documentDBContainer, "1024MB", false)
+	if err != nil || restarted {
+		t.Fatalf("restarted %v err %v", restarted, err)
+	}
+	if _, settings := stdinWith(engine, "max_slot_wal_keep_size"); !strings.Contains(settings, "pg_reload_conf()") {
+		t.Fatalf("the WAL cap was not written and reloaded: %q", engine.stdin)
+	}
+	if engine.indexOf("stop:") >= 0 {
+		t.Fatalf("restarted anyway: %v", engine.calls)
+	}
+}

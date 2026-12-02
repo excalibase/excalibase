@@ -141,7 +141,7 @@ func DocumentDBHBA(owner, dbName string) []string {
 // bootstrapDocumentDB creates what the gateway logs in as, before it starts,
 // as CloudNativePG's initdb does on Kubernetes. Idempotent.
 func (p *DockerPostgreSQLProvisioner) bootstrapDocumentDB(ctx context.Context, containerID string) error {
-	script := strings.Join(config.DocumentDBBootstrapSQL(), ";\n") + ";\n"
+	script := documentDBBootstrapScript(p.documentDBRealtime)
 	_, err := p.docker.ExecInContainerStdin(ctx, containerID, psqlScript(config.DocumentDBDatabase), script)
 	if err != nil {
 		return fmt.Errorf("bootstrap %s: %w", config.DocumentDBExtension, err)
@@ -191,6 +191,11 @@ func (p *DockerPostgreSQLProvisioner) provisionDocumentDB(ctx context.Context, r
 	cb(domain.StageCredentialGeneration)
 	if err := p.enableArchive(ctx, req, containerID, dbName, DocumentDBImageOwner, documentDBReadyTimeout, tier); err != nil {
 		return nil, err
+	}
+	if p.documentDBRealtime {
+		if err := p.decodeLogically(ctx, containerID, slotWALCap(tier)); err != nil {
+			return nil, err
+		}
 	}
 	if err := p.bootstrapDocumentDB(ctx, containerID); err != nil {
 		return nil, err

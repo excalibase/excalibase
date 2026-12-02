@@ -85,6 +85,8 @@ type DockerPostgreSQLProvisioner struct {
 	watcher DockerWatcherConfig
 	// queryStats turns pg_stat_statements on in the projects it creates (EXC-673).
 	queryStats bool
+	// documentDBRealtime sets new DocumentDB projects up for realtime (EXC-929).
+	documentDBRealtime bool
 }
 
 func NewDockerPostgreSQLProvisioner(docker DockerClient) *DockerPostgreSQLProvisioner {
