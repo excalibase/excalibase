@@ -33,6 +33,8 @@ func Run(t *testing.T, newStore func(t *testing.T) storage.ProjectWriteStore) {
 		"update":                                   update,
 		"a write outside a transaction is refused": writeOutsideTransactionRefused,
 		"an error rolls the whole write back":      errorRollsBack,
+		"only an empty container is deleted":       onlyEmptyContainerIsDeleted,
+		"services of a container":                  servicesOfAContainer,
 		"a container takes a slot":                 containerTakesASlot,
 		"a teardown frees the slot":                teardownFreesTheSlot,
 		"a database in a container takes no slot":  databaseTakesNoSlot,
@@ -270,5 +272,46 @@ func databaseTakesNoSlot(t *testing.T, store storage.ProjectWriteStore) {
 	}
 	if err := createWithinLimit(store, orgOne, 2); !errors.Is(err, storage.ErrOrgProjectLimitReached) {
 		t.Fatalf("two containers fill a limit of two: %v", err)
+	}
+}
+
+func servicesOfAContainer(t *testing.T, store storage.ProjectWriteStore) {
+	ctx := context.Background()
+	project := newProject(orgOne)
+	write(t, store, func(w storage.ProjectWriter) error { return w.CreateProject(ctx, project) })
+	if got, err := store.ServicesOfProject(ctx, project.ID); err != nil || len(got) != 0 {
+		t.Fatalf("an empty container lists nothing: %v %v", got, err)
+	}
+	write(t, store, func(w storage.ProjectWriter) error {
+		return w.InsertDatabase(ctx, newDatabase("db-one", orgOne), project.ID)
+	})
+	got, err := store.ServicesOfProject(ctx, project.ID)
+	if err != nil || len(got) != 1 || got[0].Kind != domain.ServiceDatabase || got[0].ID != "db-one" {
+		t.Fatalf("services: %v %v", got, err)
+	}
+}
+
+func onlyEmptyContainerIsDeleted(t *testing.T, store storage.ProjectWriteStore) {
+	ctx := context.Background()
+	project := newProject(orgOne)
+	write(t, store, func(w storage.ProjectWriter) error {
+		if err := w.CreateProject(ctx, project); err != nil {
+			return err
+		}
+		return w.InsertDatabase(ctx, newDatabase("db-one", orgOne), project.ID)
+	})
+	err := store.WithV2Writer(ctx, func(w storage.ProjectWriter) error { return w.DeleteEmptyProject(ctx, project.ID) })
+	if !errors.Is(err, storage.ErrContainerNotEmpty) {
+		t.Fatalf("a container with a database is refused: %v", err)
+	}
+	err = store.WithV2Writer(ctx, func(w storage.ProjectWriter) error { return w.DeleteEmptyProject(ctx, someID) })
+	if !errors.Is(err, storage.ErrContainerNotFound) {
+		t.Fatalf("a missing container: %v", err)
+	}
+	empty := newProject(orgOne)
+	write(t, store, func(w storage.ProjectWriter) error { return w.CreateProject(ctx, empty) })
+	write(t, store, func(w storage.ProjectWriter) error { return w.DeleteEmptyProject(ctx, empty.ID) })
+	if _, err := store.FindProject(ctx, empty.ID); !errors.Is(err, storage.ErrContainerNotFound) {
+		t.Fatalf("the empty container is gone: %v", err)
 	}
 }
