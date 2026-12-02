@@ -84,3 +84,20 @@ type ReviewEvent struct {
 	// Evidence is the review's numbers when the event happened.
 	Evidence map[string]float64
 }
+
+// Dismissal asks to close open reviews. Its audit rows are written with the
+// reviews, so the audit is as all-or-nothing as the dismissal.
+type Dismissal struct {
+	IDs      []int64
+	Actor    string
+	ActorIP  string
+	Reason   string
+	Now      time.Time
+	MuteDays int
+}
+
+const (
+	// AuditActionDismiss and AuditResourceReview name a dismissal in the audit log.
+	AuditActionDismiss  = "behaviour.review.dismiss"
+	AuditResourceReview = "abuse_review"
+)

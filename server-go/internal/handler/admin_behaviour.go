@@ -6,20 +6,16 @@ import (
 	"errors"
 	"log"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/behaviour"
-	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/go-chi/chi/v5"
 )
 
 const (
-	auditActionReviewDismiss = "behaviour.review.dismiss"
-	auditResourceReview      = "abuse_review"
-	maxDismissReason         = 500
+	maxDismissReason = 500
 	// maxReviewsListed keeps one response small; the total says how many there are.
 	maxReviewsListed = 500
 	// maxDismissIDs bounds one dismissal; the transaction holds a row lock for each.
@@ -33,7 +29,7 @@ type BehaviourReviews interface {
 	// ListReviews returns at most limit reviews and how many match in all.
 	ListReviews(ctx context.Context, status string, untriaged bool, limit int) ([]behaviour.Review, int, error)
 	// DismissReviews closes every id or none.
-	DismissReviews(ctx context.Context, ids []int64, actor, reason string, now time.Time, muteDays int) error
+	DismissReviews(ctx context.Context, dismissal behaviour.Dismissal) error
 }
 
 // AdminBehaviourHandler serves the behaviour reviews to staff (EXC-844). It has
@@ -41,7 +37,6 @@ type BehaviourReviews interface {
 // accounts by address. Dismissing is the only write; it can stop or limit nothing.
 type AdminBehaviourHandler struct {
 	reviews  BehaviourReviews
-	audit    AuditLogger
 	muteDays int
 
 	runs       RunStates
@@ -61,13 +56,8 @@ func (h *AdminBehaviourHandler) WithDetection(runs RunStates, detecting bool, st
 	return h
 }
 
-// AuditLogger records an admin's action.
-type AuditLogger interface {
-	LogAudit(ctx context.Context, entry *domain.AuditEntry) error
-}
-
-func NewAdminBehaviourHandler(reviews BehaviourReviews, audit AuditLogger, muteDays int) *AdminBehaviourHandler {
-	return &AdminBehaviourHandler{reviews: reviews, audit: audit, muteDays: muteDays, now: time.Now}
+func NewAdminBehaviourHandler(reviews BehaviourReviews, muteDays int) *AdminBehaviourHandler {
+	return &AdminBehaviourHandler{reviews: reviews, muteDays: muteDays, now: time.Now}
 }
 
 // Routes mounts under /api/admin/behaviour; the caller has authenticated the request.
@@ -164,7 +154,7 @@ func (h *AdminBehaviourHandler) Dismiss(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	actor := consoleActor(r)
-	err := h.reviews.DismissReviews(r.Context(), ids, actor.ID, reason, time.Now(), h.muteDays)
+	err := h.reviews.DismissReviews(r.Context(), behaviour.Dismissal{IDs: ids, Actor: actor.ID, ActorIP: actor.IP, Reason: reason, Now: h.now(), MuteDays: h.muteDays})
 	if errors.Is(err, behaviour.ErrReviewNotOpen) {
 		httpError(w, err.Error(), http.StatusNotFound)
 		return
@@ -172,13 +162,6 @@ func (h *AdminBehaviourHandler) Dismiss(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		consoleFailure(w, "dismiss behaviour reviews", err)
 		return
-	}
-	for _, id := range ids {
-		entry := &domain.AuditEntry{UserID: actor.ID, Action: auditActionReviewDismiss, Resource: auditResourceReview,
-			ResourceID: strconv.FormatInt(id, 10), Details: reason, IPAddress: actor.IP}
-		if err := h.audit.LogAudit(r.Context(), entry); err != nil {
-			log.Printf("ERROR: audit %s %d: %v", auditActionReviewDismiss, id, err)
-		}
 	}
 	writeJSON(w, map[string]any{"ids": ids, statusKey: behaviour.StatusDismissed})
 }

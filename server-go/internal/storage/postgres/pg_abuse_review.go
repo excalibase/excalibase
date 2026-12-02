@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -94,36 +96,48 @@ func recordFindingIn(ctx context.Context, tx *sql.Tx, f behaviour.Finding, evide
 	return behaviour.OutcomeOpened, nil
 }
 
-// DismissReviews closes open reviews and mutes each key for muteDays, or until
+// DismissReviews closes open reviews and mutes each key for the mute days, or until
 // the finding grows past the peak it had when dismissed. All of them or none:
-// a review that is not open refuses the lot. Each event row is written in the same transaction.
-func (s *Store) DismissReviews(ctx context.Context, ids []int64, actor, reason string, now time.Time, muteDays int) error {
-	now = now.UTC()
+// a review that is not open refuses the lot. The reviews are locked in id order, so two
+// overlapping dismissals cannot deadlock, and each event row and audit row is written in
+// the same transaction.
+func (s *Store) DismissReviews(ctx context.Context, d behaviour.Dismissal) error {
+	now := d.Now.UTC()
+	ids := slices.Sorted(slices.Values(d.IDs))
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin dismiss: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, id := range ids {
-		if err := dismissOne(ctx, tx, id, actor, reason, now, muteDays); err != nil {
+		if err := dismissOne(ctx, tx, id, d, now); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
 }
 
-func dismissOne(ctx context.Context, tx *sql.Tx, id int64, actor, reason string, now time.Time, muteDays int) error {
+func dismissOne(ctx context.Context, tx *sql.Tx, id int64, d behaviour.Dismissal, now time.Time) error {
 	var evidence []byte
 	err := tx.QueryRowContext(ctx, `UPDATE abuse_review SET status = 'dismissed', dismissed_at = $2, dismissed_by = $3,
 		dismissed_peak = peak, mute_until = $4 WHERE id = $1 AND status = 'open' RETURNING evidence`,
-		id, now, actor, now.Add(time.Duration(muteDays)*24*time.Hour)).Scan(&evidence)
+		id, now, d.Actor, now.Add(time.Duration(d.MuteDays)*24*time.Hour)).Scan(&evidence)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrReviewNotOpen
 	}
 	if err != nil {
 		return fmt.Errorf("dismiss review: %w", err)
 	}
-	return appendReviewEvent(ctx, tx, reviewEntry{reviewID: id, at: now, actor: actor, action: behaviour.EventDismissed, note: reason, evidence: evidence})
+	if err := appendReviewEvent(ctx, tx, reviewEntry{reviewID: id, at: now, actor: d.Actor, action: behaviour.EventDismissed, note: d.Reason, evidence: evidence}); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO audit_log (user_id, action, resource, resource_id, details, ip_address, timestamp)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		d.Actor, behaviour.AuditActionDismiss, behaviour.AuditResourceReview, strconv.FormatInt(id, 10), d.Reason, d.ActorIP, now)
+	if err != nil {
+		return fmt.Errorf("audit dismiss: %w", err)
+	}
+	return nil
 }
 
 // reviewEntry is one row of a review's audit trail.

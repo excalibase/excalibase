@@ -27,9 +27,9 @@ type fakeReviews struct {
 }
 
 type dismissCall struct {
-	ids           []int64
-	actor, reason string
-	muteDays      int
+	ids               []int64
+	actor, ip, reason string
+	muteDays          int
 }
 
 // ListReviews answers like the store: at most limit rows, and the count of every match.
@@ -42,16 +42,9 @@ func (f *fakeReviews) ListReviews(_ context.Context, status string, untriaged bo
 	return rows, len(f.rows), f.err
 }
 
-func (f *fakeReviews) DismissReviews(_ context.Context, ids []int64, actor, reason string, _ time.Time, muteDays int) error {
-	f.dismissed = append(f.dismissed, dismissCall{ids, actor, reason, muteDays})
+func (f *fakeReviews) DismissReviews(_ context.Context, d behaviour.Dismissal) error {
+	f.dismissed = append(f.dismissed, dismissCall{d.IDs, d.Actor, d.ActorIP, d.Reason, d.MuteDays})
 	return f.err
-}
-
-type fakeAudit struct{ entries []*domain.AuditEntry }
-
-func (f *fakeAudit) LogAudit(_ context.Context, e *domain.AuditEntry) error {
-	f.entries = append(f.entries, e)
-	return nil
 }
 
 const (
@@ -60,12 +53,12 @@ const (
 	adminRole   = "platform_admin"
 )
 
-func behaviourRouter(role, scopes string, reviews *fakeReviews, audit *fakeAudit) http.Handler {
-	return behaviourRouterFor(&domain.AccessToken{Scopes: scopes}, role, reviews, audit)
+func behaviourRouter(role, scopes string, reviews *fakeReviews) http.Handler {
+	return behaviourRouterFor(&domain.AccessToken{Scopes: scopes}, role, reviews)
 }
 
-func behaviourRouterFor(token *domain.AccessToken, role string, reviews *fakeReviews, audit *fakeAudit) http.Handler {
-	h := NewAdminBehaviourHandler(reviews, audit, 14)
+func behaviourRouterFor(token *domain.AccessToken, role string, reviews *fakeReviews) http.Handler {
+	h := NewAdminBehaviourHandler(reviews, 14)
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -86,7 +79,7 @@ func behaviourDo(router http.Handler, method, path, body string) *httptest.Respo
 
 func TestAdminBehaviour_OnlyAPlatformAdminSessionGetsIn(t *testing.T) {
 	for _, role := range []string{"platform_operator", "platform_viewer", "user"} {
-		router := behaviourRouter(role, auth.ScopeSession, &fakeReviews{}, &fakeAudit{})
+		router := behaviourRouter(role, auth.ScopeSession, &fakeReviews{})
 		if w := behaviourDo(router, http.MethodGet, reviewsPath, ""); w.Code != http.StatusForbidden {
 			t.Errorf("list as %s = %d, want 403", role, w.Code)
 		}
@@ -98,7 +91,7 @@ func TestAdminBehaviour_OnlyAPlatformAdminSessionGetsIn(t *testing.T) {
 
 // The list names owners by address, so only a signed-in session reads it until a real read-only capability exists.
 func TestAdminBehaviour_NoTokenMayListOrDismiss(t *testing.T) {
-	reviews, audit := &fakeReviews{}, &fakeAudit{}
+	reviews := &fakeReviews{}
 	tokens := map[string]*domain.AccessToken{
 		"read only":   {Scopes: auth.ScopeRead},
 		"read, write": {Scopes: "read,write"},
@@ -106,7 +99,7 @@ func TestAdminBehaviour_NoTokenMayListOrDismiss(t *testing.T) {
 		"bound":       {Scopes: auth.ScopeRead, ProjectID: "p1"},
 	}
 	for name, token := range tokens {
-		router := behaviourRouterFor(token, adminRole, reviews, audit)
+		router := behaviourRouterFor(token, adminRole, reviews)
 		if w := behaviourDo(router, http.MethodGet, reviewsPath, ""); w.Code != http.StatusForbidden {
 			t.Errorf("%s: list = %d, want 403", name, w.Code)
 		}
@@ -114,7 +107,7 @@ func TestAdminBehaviour_NoTokenMayListOrDismiss(t *testing.T) {
 			t.Errorf("%s: dismiss = %d, want 403", name, w.Code)
 		}
 	}
-	if len(reviews.dismissed) != 0 || len(audit.entries) != 0 || reviews.listed != "" {
+	if len(reviews.dismissed) != 0 || reviews.listed != "" {
 		t.Fatal("nothing was read or dismissed")
 	}
 }
@@ -122,7 +115,7 @@ func TestAdminBehaviour_NoTokenMayListOrDismiss(t *testing.T) {
 func TestAdminBehaviour_UntriagedFilterAndTheTriageNoteSlot(t *testing.T) {
 	note := "looks like a CDN"
 	reviews := &fakeReviews{rows: []behaviour.Review{{ID: 1, Status: "open", TriageNote: &note}, {ID: 2, Status: "open"}}}
-	router := behaviourRouter(adminRole, auth.ScopeSession, reviews, &fakeAudit{})
+	router := behaviourRouter(adminRole, auth.ScopeSession, reviews)
 	w := behaviourDo(router, http.MethodGet, reviewsPath+"?untriaged=true", "")
 	if w.Code != http.StatusOK || !reviews.untriaged {
 		t.Fatalf("%d untriaged=%v", w.Code, reviews.untriaged)
@@ -145,7 +138,7 @@ func TestAdminBehaviour_ListsOpenReviewsByDefaultAndPassesTheStatus(t *testing.T
 		Signal: "relay_symmetry", Status: "open", Peak: 80, OwnerEmail: "owner@example.test",
 		FirstSeen: time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC), Evidence: map[string]float64{"ratio": 1},
 	}}}
-	router := behaviourRouter(adminRole, auth.ScopeSession, reviews, &fakeAudit{})
+	router := behaviourRouter(adminRole, auth.ScopeSession, reviews)
 	w := behaviourDo(router, http.MethodGet, reviewsPath, "")
 	if w.Code != http.StatusOK || reviews.listed != "open" {
 		t.Fatalf("code %d, status read %q", w.Code, reviews.listed)
@@ -164,15 +157,15 @@ func TestAdminBehaviour_ListsOpenReviewsByDefaultAndPassesTheStatus(t *testing.T
 }
 
 func TestAdminBehaviour_AnEmptyListIsAnArrayNotNull(t *testing.T) {
-	router := behaviourRouter(adminRole, auth.ScopeSession, &fakeReviews{}, &fakeAudit{})
+	router := behaviourRouter(adminRole, auth.ScopeSession, &fakeReviews{})
 	if body := behaviourDo(router, http.MethodGet, reviewsPath, "").Body.String(); !strings.Contains(body, `"items":[]`) {
 		t.Errorf("body = %s", body)
 	}
 }
 
-func TestAdminBehaviour_DismissNeedsAReasonAndIdsAndWritesAnAuditRowEach(t *testing.T) {
-	reviews, audit := &fakeReviews{}, &fakeAudit{}
-	router := behaviourRouter(adminRole, auth.ScopeSession, reviews, audit)
+func TestAdminBehaviour_DismissNeedsAReasonAndIds(t *testing.T) {
+	reviews := &fakeReviews{}
+	router := behaviourRouter(adminRole, auth.ScopeSession, reviews)
 	for name, body := range map[string]string{
 		"blank reason": `{"ids":[7],"reason":"  "}`,
 		"long reason":  `{"ids":[7],"reason":"` + strings.Repeat("a", 501) + `"}`,
@@ -184,7 +177,7 @@ func TestAdminBehaviour_DismissNeedsAReasonAndIdsAndWritesAnAuditRowEach(t *test
 			t.Fatalf("%s = %d, want 400", name, w.Code)
 		}
 	}
-	if len(reviews.dismissed) != 0 || len(audit.entries) != 0 {
+	if len(reviews.dismissed) != 0 {
 		t.Fatal("a refused request must change nothing")
 	}
 	w := behaviourDo(router, http.MethodPost, dismissPath, `{"ids":[7,8,7],"reason":"customer runs a CDN, checked"}`)
@@ -192,28 +185,21 @@ func TestAdminBehaviour_DismissNeedsAReasonAndIdsAndWritesAnAuditRowEach(t *test
 		t.Fatalf("dismiss = %d: %s", w.Code, w.Body.String())
 	}
 	got := reviews.dismissed
-	if len(got) != 1 || !reflect.DeepEqual(got[0], dismissCall{[]int64{7, 8}, "boss", "customer runs a CDN, checked", 14}) {
+	if len(got) != 1 || !reflect.DeepEqual(got[0], dismissCall{[]int64{7, 8}, "boss", "192.0.2.1", "customer runs a CDN, checked", 14}) {
 		t.Fatalf("dismissed = %+v; want one call with the ids once each", got)
-	}
-	if len(audit.entries) != 2 || audit.entries[0].Action != "behaviour.review.dismiss" || audit.entries[0].ResourceID != "7" ||
-		audit.entries[1].ResourceID != "8" || audit.entries[0].UserID != "boss" {
-		t.Fatalf("audit = %+v; want one row per review", audit.entries)
 	}
 }
 
-func TestAdminBehaviour_DismissOfAClosedReviewIs404AndWritesNoAudit(t *testing.T) {
-	reviews, audit := &fakeReviews{err: behaviour.ErrReviewNotOpen}, &fakeAudit{}
-	router := behaviourRouter(adminRole, auth.ScopeSession, reviews, audit)
+func TestAdminBehaviour_DismissOfAClosedReviewIs404(t *testing.T) {
+	reviews := &fakeReviews{err: behaviour.ErrReviewNotOpen}
+	router := behaviourRouter(adminRole, auth.ScopeSession, reviews)
 	if w := behaviourDo(router, http.MethodPost, dismissPath, `{"ids":[7,8],"reason":"fine"}`); w.Code != http.StatusNotFound {
 		t.Fatalf("code = %d", w.Code)
-	}
-	if len(audit.entries) != 0 {
-		t.Fatal("nothing was dismissed, so nothing is audited")
 	}
 }
 
 func TestAdminBehaviour_AStoreFailureIsABare500(t *testing.T) {
-	router := behaviourRouter(adminRole, auth.ScopeSession, &fakeReviews{err: errors.New("pq: secret detail")}, &fakeAudit{})
+	router := behaviourRouter(adminRole, auth.ScopeSession, &fakeReviews{err: errors.New("pq: secret detail")})
 	w := behaviourDo(router, http.MethodGet, reviewsPath, "")
 	if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "secret detail") {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
@@ -242,7 +228,7 @@ func detectionOf(t *testing.T, router http.Handler) map[string]any {
 }
 
 func behaviourRouterWithDetection(on bool, runs RunStates) http.Handler {
-	h := NewAdminBehaviourHandler(&fakeReviews{}, &fakeAudit{}, 14).WithDetection(runs, on, 15*time.Minute, func() time.Time { return time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC) })
+	h := NewAdminBehaviourHandler(&fakeReviews{}, 14).WithDetection(runs, on, 15*time.Minute, func() time.Time { return time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC) })
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -298,7 +284,7 @@ func TestAdminBehaviour_TheListIsCappedButTheTotalIsWhole(t *testing.T) {
 		rows[i] = behaviour.Review{ID: int64(i + 1), Status: "open"}
 	}
 	reviews := &fakeReviews{rows: rows}
-	router := behaviourRouter(adminRole, auth.ScopeSession, reviews, &fakeAudit{})
+	router := behaviourRouter(adminRole, auth.ScopeSession, reviews)
 	var body struct {
 		Items []map[string]any `json:"items"`
 		Total int              `json:"total"`
@@ -315,7 +301,7 @@ func TestAdminBehaviour_TheListIsCappedButTheTotalIsWhole(t *testing.T) {
 }
 
 func TestAdminBehaviour_TheListSaysHowLongADismissalMutes(t *testing.T) {
-	router := behaviourRouter(adminRole, auth.ScopeSession, &fakeReviews{}, &fakeAudit{})
+	router := behaviourRouter(adminRole, auth.ScopeSession, &fakeReviews{})
 	var body struct {
 		MuteDays int `json:"muteDays"`
 	}

@@ -146,7 +146,7 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 		adminConsoleHandler:   console,
 		noticeHandler:         notices,
 		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(matrixAttention{})),
-		adminBehaviourHandler: handler.NewAdminBehaviourHandler(matrixReviews{}, matrixReviews{}, 14),
+		adminBehaviourHandler: handler.NewAdminBehaviourHandler(matrixReviews{}, 14),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(matrixAnalytics{}, features.NewStatic(features.All()...)),
 		adminNetworkHandler:   handler.NewAdminNetworkHandler(matrixAttacks{}, features.NewStatic(features.All()...)),
 		adminAudit:            handler.NewAdminAuditHandler(adminconsole.NewAuditLog(matrixAudit{}), adminconsole.NewUserDetails(matrixAudit{}, nil)),
@@ -545,10 +545,7 @@ type matrixReviews struct{}
 func (matrixReviews) ListReviews(context.Context, string, bool, int) ([]behaviour.Review, int, error) {
 	return nil, 0, nil
 }
-func (matrixReviews) DismissReviews(context.Context, []int64, string, string, time.Time, int) error {
-	return nil
-}
-func (matrixReviews) LogAudit(context.Context, *domain.AuditEntry) error { return nil }
+func (matrixReviews) DismissReviews(context.Context, behaviour.Dismissal) error { return nil }
 
 // matrixAnalytics answers the analytics routes from nothing, like matrixConsole.
 type matrixAnalytics struct{}

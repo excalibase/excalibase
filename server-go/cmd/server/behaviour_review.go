@@ -42,24 +42,18 @@ func behaviourSampler(cfg config.AppConfig, store any, blind behaviour.BlindAler
 	return behaviour.NewDetector(behaviour.DetectorDeps{History: tables, Directory: tables, Reviews: tables, Runs: tables, Blind: blind}, cfg.Behaviour)
 }
 
-// auditedReviews is what the staff review routes need from the platform store.
-type auditedReviews interface {
-	handler.BehaviourReviews
-	handler.AuditLogger
-}
-
 // newAdminBehaviourHandler serves the review list and dismissals to staff, or
 // is nil when the store keeps no review tables. It reads whatever the detector
 // wrote, so it needs no flag: with the detector off the list is empty.
 func newAdminBehaviourHandler(cfg config.AppConfig, store any) *handler.AdminBehaviourHandler {
-	reviews, ok := store.(auditedReviews)
+	reviews, ok := store.(handler.BehaviourReviews)
 	if !ok {
 		log.Printf("behaviour review: the platform store keeps no review tables; the admin routes are not mounted")
 		return nil
 	}
 	staleAfter := behaviourStaleAfter(cfg)
 	runs, _ := store.(handler.RunStates)
-	return handler.NewAdminBehaviourHandler(reviews, reviews, cfg.Behaviour.MuteDays).
+	return handler.NewAdminBehaviourHandler(reviews, cfg.Behaviour.MuteDays).
 		WithDetection(runs, behaviourReviewOn(cfg), staleAfter, time.Now)
 }
 

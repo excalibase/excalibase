@@ -5,6 +5,8 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -99,7 +101,7 @@ func TestReviews_DismissMutesForDaysUnlessTheFindingGrows(t *testing.T) {
 	t0 := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
 	record(t, store, reviewFinding("a1", 60), t0)
 	id := listAll(t, store)[0].ID
-	if err := store.DismissReviews(ctx, []int64{id}, "admin-1", "checked", t0.Add(time.Hour), 14); err != nil {
+	if err := store.DismissReviews(ctx, behaviour.Dismissal{IDs: []int64{id}, Actor: "admin-1", Reason: "checked", Now: t0.Add(time.Hour), MuteDays: 14}); err != nil {
 		t.Fatal(err)
 	}
 	if got := record(t, store, reviewFinding("a1", 70), t0.Add(2*time.Hour)); got != behaviour.OutcomeSuppressed {
@@ -133,7 +135,7 @@ func TestReviews_AfterTheMuteAnyFindingOpensANewReview(t *testing.T) {
 	store := testStore(t)
 	t0 := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
 	record(t, store, reviewFinding("a1", 60), t0)
-	if err := store.DismissReviews(context.Background(), []int64{listAll(t, store)[0].ID}, "admin-1", "checked", t0, 14); err != nil {
+	if err := store.DismissReviews(context.Background(), behaviour.Dismissal{IDs: []int64{listAll(t, store)[0].ID}, Actor: "admin-1", Reason: "checked", Now: t0, MuteDays: 14}); err != nil {
 		t.Fatal(err)
 	}
 	if got := record(t, store, reviewFinding("a1", 50), t0.Add(15*24*time.Hour)); got != behaviour.OutcomeOpened {
@@ -145,15 +147,15 @@ func TestReviews_DismissOfAnUnknownOrClosedReviewIsAnError(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
 	t0 := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
-	if err := store.DismissReviews(ctx, []int64{999}, "admin-1", "checked", t0, 14); err == nil {
+	if err := store.DismissReviews(ctx, behaviour.Dismissal{IDs: []int64{999}, Actor: "admin-1", Reason: "checked", Now: t0, MuteDays: 14}); err == nil {
 		t.Fatal("an unknown review cannot be dismissed")
 	}
 	record(t, store, reviewFinding("a1", 60), t0)
 	id := listAll(t, store)[0].ID
-	if err := store.DismissReviews(ctx, []int64{id}, "admin-1", "checked", t0, 14); err != nil {
+	if err := store.DismissReviews(ctx, behaviour.Dismissal{IDs: []int64{id}, Actor: "admin-1", Reason: "checked", Now: t0, MuteDays: 14}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.DismissReviews(ctx, []int64{id}, "admin-2", "checked", t0, 14); err == nil {
+	if err := store.DismissReviews(ctx, behaviour.Dismissal{IDs: []int64{id}, Actor: "admin-2", Reason: "checked", Now: t0, MuteDays: 14}); err == nil {
 		t.Fatal("a review already dismissed is not dismissed twice")
 	}
 }
@@ -200,10 +202,10 @@ func TestReviews_PruneDropsOldDismissedOnlyKeepsOpenAndActioned(t *testing.T) {
 	for _, r := range listAll(t, store) {
 		ids[r.AppID] = r.ID
 	}
-	if err := store.DismissReviews(ctx, []int64{ids["old-dismissed"]}, "a", "checked", t0.Add(-200*24*time.Hour), 14); err != nil {
+	if err := store.DismissReviews(ctx, behaviour.Dismissal{IDs: []int64{ids["old-dismissed"]}, Actor: "a", Reason: "checked", Now: t0.Add(-200 * 24 * time.Hour), MuteDays: 14}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.DismissReviews(ctx, []int64{ids["new-dismissed"]}, "a", "checked", t0.Add(-10*24*time.Hour), 14); err != nil {
+	if err := store.DismissReviews(ctx, behaviour.Dismissal{IDs: []int64{ids["new-dismissed"]}, Actor: "a", Reason: "checked", Now: t0.Add(-10 * 24 * time.Hour), MuteDays: 14}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.db.ExecContext(ctx, `UPDATE abuse_review SET status = 'actioned', dismissed_at = $2 WHERE id = $1`, ids["actioned"], t0.Add(-400*24*time.Hour)); err != nil {
@@ -227,7 +229,7 @@ func TestReviews_ListFiltersByStatus(t *testing.T) {
 	t0 := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
 	record(t, store, reviewFinding("a1", 60), t0)
 	record(t, store, reviewFinding("a2", 60), t0)
-	if err := store.DismissReviews(ctx, []int64{listAll(t, store)[0].ID}, "x", "checked", t0, 14); err != nil {
+	if err := store.DismissReviews(ctx, behaviour.Dismissal{IDs: []int64{listAll(t, store)[0].ID}, Actor: "x", Reason: "checked", Now: t0, MuteDays: 14}); err != nil {
 		t.Fatal(err)
 	}
 	open, _, _ := store.ListReviews(ctx, behaviour.StatusOpen, false, 0)
@@ -391,7 +393,7 @@ func TestReviews_AnOwnerLevelFindingIsOneRowPerTierBucket(t *testing.T) {
 	}
 	for _, r := range reviews {
 		if r.Tier == "free" {
-			if err := store.DismissReviews(context.Background(), []int64{r.ID}, "a", "checked", t0, 14); err != nil {
+			if err := store.DismissReviews(context.Background(), behaviour.Dismissal{IDs: []int64{r.ID}, Actor: "a", Reason: "checked", Now: t0, MuteDays: 14}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -412,7 +414,7 @@ func TestReviews_ADismissedBucketDoesNotMuteTheOwnersOtherBucket(t *testing.T) {
 	free, standard := reviewFinding("", 90), reviewFinding("", 90)
 	free.Tier, standard.Tier = "free", "standard"
 	record(t, store, free, t0)
-	if err := store.DismissReviews(context.Background(), []int64{listAll(t, store)[0].ID}, "a", "checked", t0, 14); err != nil {
+	if err := store.DismissReviews(context.Background(), behaviour.Dismissal{IDs: []int64{listAll(t, store)[0].ID}, Actor: "a", Reason: "checked", Now: t0, MuteDays: 14}); err != nil {
 		t.Fatal(err)
 	}
 	if got := record(t, store, standard, t0.Add(time.Hour)); got != behaviour.OutcomeOpened {
@@ -456,7 +458,7 @@ func TestReviewEvents_OpenedAndDismissedAreWrittenOnceWithTheirEvidence(t *testi
 	if got := eventActions(t, store, id); len(got) != 1 || got[0] != "opened" {
 		t.Fatalf("a repeat is not a new event: %v", got)
 	}
-	if err := store.DismissReviews(context.Background(), []int64{id}, "admin-1", "checked, it is a CDN", t0.Add(time.Hour), 14); err != nil {
+	if err := store.DismissReviews(context.Background(), behaviour.Dismissal{IDs: []int64{id}, Actor: "admin-1", Reason: "checked, it is a CDN", Now: t0.Add(time.Hour), MuteDays: 14}); err != nil {
 		t.Fatal(err)
 	}
 	events, _ := store.ListReviewEvents(context.Background(), id)
@@ -471,7 +473,7 @@ func TestReviewEvents_OpenedAndDismissedAreWrittenOnceWithTheirEvidence(t *testi
 func TestReviewEvents_ARefusedDismissalWritesNoEvent(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
-	_ = store.DismissReviews(ctx, []int64{999}, "admin-1", "x", time.Now(), 14)
+	_ = store.DismissReviews(ctx, behaviour.Dismissal{IDs: []int64{999}, Actor: "admin-1", Reason: "x", Now: time.Now(), MuteDays: 14})
 	events, err := store.ListReviewEvents(ctx, 999)
 	if err != nil || len(events) != 0 {
 		t.Fatalf("events %v err %v", events, err)
@@ -493,7 +495,7 @@ func TestReviewEvents_AreAppendOnlyAndOutliveTheReview(t *testing.T) {
 	if _, err := store.db.ExecContext(ctx, `TRUNCATE abuse_review_events`); err == nil {
 		t.Error("the table may not be truncated")
 	}
-	if err := store.DismissReviews(ctx, []int64{id}, "a", "r", t0.Add(-200*24*time.Hour), 14); err != nil {
+	if err := store.DismissReviews(ctx, behaviour.Dismissal{IDs: []int64{id}, Actor: "a", Reason: "r", Now: t0.Add(-200 * 24 * time.Hour), MuteDays: 14}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.PruneReviews(ctx, t0, 180); err != nil {
@@ -634,11 +636,11 @@ func TestReviews_DismissManyIsAllOrNothing(t *testing.T) {
 	record(t, store, reviewFinding("a3", 50), t0)
 	all := listAll(t, store)
 	closed := all[0].ID
-	if err := store.DismissReviews(ctx, []int64{closed}, "admin-1", "checked", t0, 14); err != nil {
+	if err := store.DismissReviews(ctx, behaviour.Dismissal{IDs: []int64{closed}, Actor: "admin-1", Reason: "checked", Now: t0, MuteDays: 14}); err != nil {
 		t.Fatal(err)
 	}
 
-	err := store.DismissReviews(ctx, []int64{all[1].ID, closed, all[2].ID}, "admin-1", "checked", t0, 14)
+	err := store.DismissReviews(ctx, behaviour.Dismissal{IDs: []int64{all[1].ID, closed, all[2].ID}, Actor: "admin-1", Reason: "checked", Now: t0, MuteDays: 14})
 
 	if !errors.Is(err, behaviour.ErrReviewNotOpen) {
 		t.Fatalf("err = %v; want ErrReviewNotOpen", err)
@@ -651,10 +653,72 @@ func TestReviews_DismissManyIsAllOrNothing(t *testing.T) {
 		t.Fatalf("a rolled-back dismissal wrote events: %v", got)
 	}
 
-	if err := store.DismissReviews(ctx, []int64{all[1].ID, all[2].ID}, "admin-1", "checked", t0, 14); err != nil {
+	if err := store.DismissReviews(ctx, behaviour.Dismissal{IDs: []int64{all[1].ID, all[2].ID}, Actor: "admin-1", Reason: "checked", Now: t0, MuteDays: 14}); err != nil {
 		t.Fatal(err)
 	}
 	if open, _, _ := store.ListReviews(ctx, behaviour.StatusOpen, false, 0); len(open) != 0 {
 		t.Fatalf("%d still open after dismissing the rest", len(open))
+	}
+}
+
+func auditedDismissals(t *testing.T, store *Store) []string {
+	t.Helper()
+	rows, err := store.db.Query(`SELECT user_id || '|' || ip_address || '|' || resource_id || '|' || details FROM audit_log WHERE action = $1 ORDER BY id`, behaviour.AuditActionDismiss)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var row string
+		if err := rows.Scan(&row); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
+func TestReviews_DismissAuditsEachReviewInIdOrder(t *testing.T) {
+	store := testStore(t)
+	t0 := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
+	record(t, store, reviewFinding("a1", 60), t0)
+	record(t, store, reviewFinding("a2", 60), t0)
+	reviews := listAll(t, store)
+	low, high := reviews[0].ID, reviews[1].ID
+	if low > high {
+		low, high = high, low
+	}
+
+	err := store.DismissReviews(context.Background(), behaviour.Dismissal{IDs: []int64{high, low}, Actor: "admin-1", ActorIP: "203.0.113.9", Reason: "checked", Now: t0, MuteDays: 14})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{
+		fmt.Sprintf("admin-1|203.0.113.9|%d|checked", low),
+		fmt.Sprintf("admin-1|203.0.113.9|%d|checked", high),
+	}
+	if got := auditedDismissals(t, store); !reflect.DeepEqual(got, want) {
+		t.Fatalf("audit = %v; want one row per review, locked and written in id order %v", got, want)
+	}
+}
+
+func TestReviews_ARefusedDismissLeavesNoAuditRow(t *testing.T) {
+	store := testStore(t)
+	t0 := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
+	record(t, store, reviewFinding("a1", 60), t0)
+	id := listAll(t, store)[0].ID
+
+	err := store.DismissReviews(context.Background(), behaviour.Dismissal{IDs: []int64{id, 999999}, Actor: "admin-1", Reason: "checked", Now: t0, MuteDays: 14})
+
+	if !errors.Is(err, behaviour.ErrReviewNotOpen) {
+		t.Fatalf("err = %v", err)
+	}
+	if got := auditedDismissals(t, store); len(got) != 0 {
+		t.Fatalf("audit = %v; a refused dismissal audits nothing", got)
+	}
+	if got := listAll(t, store)[0]; got.Status != behaviour.StatusOpen {
+		t.Fatalf("status = %s; all or none", got.Status)
 	}
 }
