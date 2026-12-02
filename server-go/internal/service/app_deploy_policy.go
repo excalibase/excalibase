@@ -17,10 +17,13 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
+// switchHooks are the two steps of a switch: readying the new copy, then committing it.
+type switchHooks struct{ prepare, commit func(context.Context) error }
+
 // startWithPreDeploy records the deploy as waiting on its command and hands the
 // run, then the switch, to the watch: nothing runs inside the request.
 func (s *AppDeployService) startWithPreDeploy(ctx context.Context, deploy *apphost.Deploy, target *apphost.App,
-	render k8s.AppRenderOptions, prepare, commit func(context.Context) error, namespace, name string) (*apphost.Deploy, func(), error) {
+	render k8s.AppRenderOptions, hooks switchHooks, namespace, name string) (*apphost.Deploy, func(), error) {
 	oneOff, err := k8s.RenderPreDeploy(namespace, target, s.resolver, render)
 	if err != nil {
 		s.fail(ctx, deploy, err, namespace, name)
@@ -31,7 +34,7 @@ func (s *AppDeployService) startWithPreDeploy(ctx context.Context, deploy *appho
 		Status: apphost.PreDeployRunning, StartedAt: time.Now().UTC(), TimeoutSeconds: int(timeout / time.Second)}})
 	watched := *deploy
 	before := func(ctx context.Context, d *apphost.Deploy) bool {
-		return s.preDeployThenSwitch(ctx, d, oneOff, prepare, commit, namespace, name)
+		return s.preDeployThenSwitch(ctx, d, oneOff, hooks, namespace, name)
 	}
 	return deploy, func() { s.watchAfter(ctx, watched, namespace, target.Name, before) }, nil
 }
@@ -39,7 +42,7 @@ func (s *AppDeployService) startWithPreDeploy(ctx context.Context, deploy *appho
 // preDeployThenSwitch runs the command; only when it passes does it take the
 // app's lease and switch. It answers false once the deploy has ended or been replaced.
 func (s *AppDeployService) preDeployThenSwitch(ctx context.Context, deploy *apphost.Deploy, oneOff *k8s.AppWorkload,
-	prepare, commit func(context.Context) error, namespace, name string) bool {
+	hooks switchHooks, namespace, name string) bool {
 	run := *deploy.Spec.Report.PreDeploy
 	result, err := s.runtime.RunPreDeploy(ctx, namespace, oneOff, deploy.Config.PreDeployTimeout())
 	if ctx.Err() != nil {
@@ -55,13 +58,13 @@ func (s *AppDeployService) preDeployThenSwitch(ctx context.Context, deploy *apph
 	}
 	s.saveReport(deploy, &apphost.DeployReport{Stage: apphost.StagePreDeploy, PreDeploy: &run})
 	// The wait for the image on the node must not hold the app's lease: a new deploy or a domain change would be refused.
-	if err := prepare(ctx); err != nil {
+	if err := hooks.prepare(ctx); err != nil {
 		if ctx.Err() == nil {
 			s.fail(ctx, deploy, err, namespace, name)
 		}
 		return false
 	}
-	return s.switchUnderLease(ctx, deploy, commit, namespace, name)
+	return s.switchUnderLease(ctx, deploy, hooks.commit, namespace, name)
 }
 
 // describePreDeploy fills in the run from what happened and returns why the deploy must stop, or "" to go on.
