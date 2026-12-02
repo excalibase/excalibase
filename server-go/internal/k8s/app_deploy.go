@@ -527,7 +527,10 @@ func (c *Client) createAppDeployment(ctx context.Context, namespace string, desi
 		if err != nil {
 			return nil, fmt.Errorf("read app deployment: %w", err)
 		}
-		return raced, requireSameOwner(raced, desired)
+		if err := requireSameOwner(raced, desired); err != nil {
+			return nil, err
+		}
+		return raced, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("create app deployment: %w", err)
