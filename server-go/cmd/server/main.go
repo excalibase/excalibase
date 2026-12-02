@@ -201,7 +201,7 @@ func runServer(cfg config.AppConfig) {
 	sqlStore := buildPlatformStore(cfg)
 	defer sqlStore.Close()
 	checkBootPolicy(cfg, sqlStore)
-	wirePlanBudget(cfg, sqlStore)
+	budgetGate := wirePlanBudget(cfg, sqlStore)
 
 	// Use platform store as InstanceStore (same interface)
 	var store storage.InstanceStore = sqlStore
@@ -422,6 +422,7 @@ func runServer(cfg config.AppConfig) {
 	defer startCreditMeter(cfg, sqlStore, deps.credits)()
 	defer startCreditZero(cfg, sqlStore, deps, pauseSvc)()
 	defer startCreditNotice(cfg, sqlStore, deps.emailSender)()
+	wireOverBudgetMail(cfg, sqlStore, budgetGate, deps.emailSender)
 	stopAppRollouts := startAppRolloutSweeper(cfg, sqlStore, deps.appDeploySvc)
 	defer stopAppRollouts()
 	wireEgressCap(cfg, sqlStore, deps.appDeploySvc, deps.emailSender)

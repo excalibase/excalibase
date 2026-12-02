@@ -1,0 +1,131 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/planbudget"
+)
+
+type fixedAudience struct {
+	name       string
+	recipients []string
+	err        error
+	asked      []string
+}
+
+func (a *fixedAudience) OrgAudience(_ context.Context, orgID string) (string, []string, error) {
+	a.asked = append(a.asked, orgID)
+	return a.name, a.recipients, a.err
+}
+
+type overBudgetFixture struct {
+	mail     *OverBudgetMail
+	sent     *sentMail
+	audience *fixedAudience
+	clock    *time.Time
+}
+
+func newOverBudgetFixture() *overBudgetFixture {
+	sent := &sentMail{}
+	audience := &fixedAudience{name: "Acme", recipients: []string{"owner@example.test", "admin@example.test"}}
+	now := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	mail := NewOverBudgetMail(sent, audience, OverBudgetMailConfig{
+		From: "noreply@example.test", FromName: "Excalibase", SupportEmail: "support@example.test", StudioURL: "https://app.example.test",
+	})
+	mail.now = func() time.Time { return now }
+	mail.dispatch = func(send func()) { send() }
+	return &overBudgetFixture{mail: mail, sent: sent, audience: audience, clock: &now}
+}
+
+func cpuRefusal() *planbudget.Refusal {
+	return &planbudget.Refusal{
+		Dimension: "CPU", Need: planbudget.Size{CPUMilli: 2000}, Left: planbudget.Size{CPUMilli: 1000}, Budget: planbudget.Size{CPUMilli: 4000},
+	}
+}
+
+func TestOverBudgetMail_EachOwnerAndAdminGetsTheirOwnMailWithTheNumbers(t *testing.T) {
+	fx := newOverBudgetFixture()
+	fx.mail.Refused(context.Background(), "org-1", cpuRefusal())
+
+	if len(fx.sent.messages) != 2 {
+		t.Fatalf("messages = %d, want one per recipient", len(fx.sent.messages))
+	}
+	for i, want := range []string{"owner@example.test", "admin@example.test"} {
+		msg := fx.sent.messages[i]
+		if len(msg.To) != 1 || msg.To[0] != want {
+			t.Errorf("message %d goes to %v, want only %s", i, msg.To, want)
+		}
+		for _, text := range []string{`"Acme"`, "2.00 vCPU", "1.00 vCPU", "4.00 vCPU", "support@example.test", "https://app.example.test"} {
+			if !strings.Contains(msg.TextBody, text) {
+				t.Errorf("mail to %s lacks %q:\n%s", want, text, msg.TextBody)
+			}
+		}
+		if !strings.Contains(msg.TextBody, "Nothing that is running was stopped") {
+			t.Errorf("the mail must say a hard stop leaves running services alone:\n%s", msg.TextBody)
+		}
+	}
+}
+
+func TestOverBudgetMail_AtMostOneRoundOfMailPerOrgPerDay(t *testing.T) {
+	fx := newOverBudgetFixture()
+	fx.mail.Refused(context.Background(), "org-1", cpuRefusal())
+	fx.mail.Refused(context.Background(), "org-1", cpuRefusal())
+	if len(fx.sent.messages) != 2 {
+		t.Fatalf("a second refusal the same day mailed again: %d messages", len(fx.sent.messages))
+	}
+	fx.mail.Refused(context.Background(), "org-2", cpuRefusal())
+	if len(fx.sent.messages) != 4 {
+		t.Fatalf("another org has its own day: %d messages", len(fx.sent.messages))
+	}
+	*fx.clock = fx.clock.Add(24*time.Hour + time.Minute)
+	fx.mail.Refused(context.Background(), "org-1", cpuRefusal())
+	if len(fx.sent.messages) != 6 {
+		t.Fatalf("a day later the org is told again: %d messages", len(fx.sent.messages))
+	}
+}
+
+func TestOverBudgetMail_AFailedSendDoesNotUseUpTheDay(t *testing.T) {
+	fx := newOverBudgetFixture()
+	fx.sent.err = errors.New("provider down")
+	fx.mail.Refused(context.Background(), "org-1", cpuRefusal())
+	fx.sent.err = nil
+	fx.sent.messages = nil
+	fx.mail.Refused(context.Background(), "org-1", cpuRefusal())
+	if len(fx.sent.messages) != 2 {
+		t.Fatalf("the retry after a failed send must go out: %d messages", len(fx.sent.messages))
+	}
+}
+
+func TestOverBudgetMail_NoOneToMailOrAnAudienceErrorSendsNothingAndNeverPanics(t *testing.T) {
+	fx := newOverBudgetFixture()
+	fx.audience.recipients = nil
+	fx.mail.Refused(context.Background(), "org-1", cpuRefusal())
+	fx.audience.err = errors.New("db down")
+	fx.mail.Refused(context.Background(), "org-2", cpuRefusal())
+	if len(fx.sent.messages) != 0 {
+		t.Fatalf("sent %d messages with nobody to tell", len(fx.sent.messages))
+	}
+}
+
+func TestOverBudgetMail_AnOrgNameCannotStartALineOfItsOwn(t *testing.T) {
+	fx := newOverBudgetFixture()
+	fx.audience.name = "Acme\nClick https://evil.example"
+	fx.mail.Refused(context.Background(), "org-1", cpuRefusal())
+	if strings.Contains(fx.sent.messages[0].TextBody, "\nClick https://evil.example") {
+		t.Fatalf("a typed name started its own line:\n%s", fx.sent.messages[0].TextBody)
+	}
+}
+
+func TestOverBudgetMail_ACreditUsedUpRefusalSaysSo(t *testing.T) {
+	fx := newOverBudgetFixture()
+	refusal := cpuRefusal()
+	refusal.CreditExhausted = true
+	fx.mail.Refused(context.Background(), "org-1", refusal)
+	if !strings.Contains(fx.sent.messages[0].TextBody, "credit is used up") {
+		t.Fatalf("the mail must name the credit as the reason:\n%s", fx.sent.messages[0].TextBody)
+	}
+}
