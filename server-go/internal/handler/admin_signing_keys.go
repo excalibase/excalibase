@@ -6,10 +6,12 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/pkg/vault"
 )
 
@@ -31,19 +33,60 @@ type SigningKeyRing interface {
 	Promote() error
 	Retire() error
 	Emergency() error
+	MirrorLegacy() error
 	Status() (vault.RingStatus, error)
 }
+
+// AuthPodKeys is the key ids one auth pod serves, as asked of that pod directly.
+type AuthPodKeys struct {
+	Pod   string   `json:"pod"`
+	Kids  []string `json:"kids,omitempty"`
+	Error string   `json:"error,omitempty"`
+}
+
+// signingKeyStatus is the ring status plus what each auth pod serves right now.
+type signingKeyStatus struct {
+	vault.RingStatus
+	AuthPods []AuthPodKeys `json:"authPods,omitempty"`
+}
+
+const (
+	auditActionPrefix   = "signing_key."
+	auditResourceSigKey = "signing_key"
+	sigKeyDone          = "done"
+	sigKeyRefused       = "refused"
+	opRetire            = "retire"
+	opEmergency         = "emergency"
+	opMirrorLegacy      = "mirror-legacy"
+)
 
 // AdminSigningKeysHandler rotates the platform's token-signing key (EXC-17).
 // Platform admin session only; the response carries key ids and times, never key material.
 type AdminSigningKeysHandler struct {
 	ring SigningKeyRing
-	// served reports an error unless the auth service publishes the key id; nil skips the check.
+	// served reports an error unless EVERY auth pod publishes the key id; nil skips the check.
 	served func(ctx context.Context, kid string) error
+	// pods lists what each auth pod serves, for the status; nil lists none.
+	pods  func(ctx context.Context) []AuthPodKeys
+	audit auditWriter
+	// notify tells auth to reload its keys now; nil means the timer alone does.
+	notify func(ctx context.Context) error
 }
 
-func NewAdminSigningKeysHandler(ring SigningKeyRing, served func(ctx context.Context, kid string) error) *AdminSigningKeysHandler {
-	return &AdminSigningKeysHandler{ring: ring, served: served}
+// WithNotify sets the signal sent after every change, so auth reloads at once instead of on its timer.
+func (h *AdminSigningKeysHandler) WithNotify(notify func(ctx context.Context) error) *AdminSigningKeysHandler {
+	h.notify = notify
+	return h
+}
+
+func NewAdminSigningKeysHandler(ring SigningKeyRing, served func(ctx context.Context, kid string) error, audit auditWriter) *AdminSigningKeysHandler {
+	return &AdminSigningKeysHandler{ring: ring, served: served, audit: audit}
+}
+
+// WithAuthPods sets how the status asks each auth pod which keys it serves.
+func (h *AdminSigningKeysHandler) WithAuthPods(pods func(ctx context.Context) []AuthPodKeys) *AdminSigningKeysHandler {
+	h.pods = pods
+	return h
 }
 
 // Routes mounts under /api/admin/signing-key behind the console's gates.
@@ -57,44 +100,53 @@ func (h *AdminSigningKeysHandler) routes(r chi.Router) {
 	r.Get(statusRoute, h.Status)
 	r.Post("/"+opStage, h.Stage)
 	r.Post("/"+opPromote, h.Promote)
-	r.Post("/retire", h.run("retire", h.ring.Retire))
-	r.Post("/emergency", h.Emergency)
+	r.Post("/"+opRetire, h.run(opRetire, h.ring.Retire))
+	r.Post("/"+opEmergency, h.Emergency)
+	r.Post("/"+opMirrorLegacy, h.run(opMirrorLegacy, h.ring.MirrorLegacy))
 }
 
-func (h *AdminSigningKeysHandler) Status(w http.ResponseWriter, _ *http.Request) {
+func (h *AdminSigningKeysHandler) Status(w http.ResponseWriter, r *http.Request) {
 	status, err := h.ring.Status()
 	if err != nil {
 		signingKeyFailure(w, opStatus, err)
 		return
 	}
-	writeJSON(w, status)
+	writeJSON(w, h.withPods(r.Context(), status))
 }
 
-// Stage waits for auth to serve thumbprint key ids, so a rolled-back auth cannot meet a key it does not know.
+func (h *AdminSigningKeysHandler) withPods(ctx context.Context, status vault.RingStatus) signingKeyStatus {
+	out := signingKeyStatus{RingStatus: status}
+	if h.pods != nil {
+		out.AuthPods = h.pods(ctx)
+	}
+	return out
+}
+
+// Stage waits for every auth pod to serve thumbprint key ids, so a rolled-back auth cannot meet a key it does not know.
 func (h *AdminSigningKeysHandler) Stage(w http.ResponseWriter, r *http.Request) {
 	status, err := h.ring.Status()
 	if err != nil {
-		signingKeyFailure(w, opStage, err)
+		h.fail(w, r, opStage, err)
 		return
 	}
-	if !h.authServes(w, r, status.Current.KID) {
+	if !h.authServes(w, r, opStage, status.Current.KID) {
 		return
 	}
 	h.run(opStage, h.ring.Stage)(w, r)
 }
 
-// Promote waits for auth to publish the staged key, so every verifier can know it before it signs.
+// Promote waits for every auth pod to publish the staged key, so every verifier can know it before it signs.
 func (h *AdminSigningKeysHandler) Promote(w http.ResponseWriter, r *http.Request) {
 	status, err := h.ring.Status()
 	if err != nil {
-		signingKeyFailure(w, opPromote, err)
+		h.fail(w, r, opPromote, err)
 		return
 	}
 	if status.Staged == nil {
-		signingKeyFailure(w, opPromote, vault.ErrNothingStaged)
+		h.fail(w, r, opPromote, vault.ErrNothingStaged)
 		return
 	}
-	if !h.authServes(w, r, status.Staged.KID) {
+	if !h.authServes(w, r, opPromote, status.Staged.KID) {
 		return
 	}
 	h.run(opPromote, h.ring.Promote)(w, r)
@@ -106,37 +158,80 @@ func (h *AdminSigningKeysHandler) Emergency(w http.ResponseWriter, r *http.Reque
 		Confirm string `json:"confirm"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<10)).Decode(&body); err != nil || body.Confirm != emergencyConfirmation {
+		h.record(r, opEmergency, sigKeyRefused, "missing confirmation")
 		httpError(w, `send {"confirm":"`+emergencyConfirmation+`"}: this expires every access token at once`, http.StatusBadRequest)
 		return
 	}
-	h.run("emergency", h.ring.Emergency)(w, r)
+	h.run(opEmergency, h.ring.Emergency)(w, r)
 }
 
-func (h *AdminSigningKeysHandler) authServes(w http.ResponseWriter, r *http.Request, kid string) bool {
+func (h *AdminSigningKeysHandler) authServes(w http.ResponseWriter, r *http.Request, op, kid string) bool {
 	if h.served == nil {
 		return true
 	}
 	if err := h.served(r.Context(), kid); err != nil {
 		log.Printf("signing key: auth does not serve %s yet: %v", kid, err)
-		httpError(w, "the auth service does not publish that key yet; retry once every auth pod runs the new version", http.StatusConflict)
+		h.record(r, op, sigKeyRefused, "auth does not serve the key on every pod")
+		httpError(w, "the auth service does not publish that key on every pod yet; retry once every auth pod runs the new version", http.StatusConflict)
 		return false
 	}
 	return true
 }
 
+// run does the operation, audits it, and only then reads the status for the answer.
 func (h *AdminSigningKeysHandler) run(op string, do func() error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := do(); err != nil {
-			signingKeyFailure(w, op, err)
+			h.fail(w, r, op, err)
 			return
 		}
+		h.record(r, op, sigKeyDone, "")
+		h.signal(r.Context(), op)
 		status, err := h.ring.Status()
 		if err != nil {
 			signingKeyFailure(w, op, err)
 			return
 		}
 		log.Printf("AUDIT signing key %s by %s from %s: current=%s", op, consoleActor(r).ID, consoleActor(r).IP, status.Current.KID)
-		writeJSON(w, status)
+		writeJSON(w, h.withPods(r.Context(), status))
+	}
+}
+
+// signal is best effort: the change is already stored and auth reloads on its timer anyway.
+func (h *AdminSigningKeysHandler) signal(ctx context.Context, op string) {
+	if h.notify == nil {
+		return
+	}
+	if err := h.notify(ctx); err != nil {
+		log.Printf("WARN: signing key %s: auth was not told to reload, its timer will pick it up: %v", op, err)
+	}
+}
+
+// fail audits a refused or failed attempt, then answers it.
+func (h *AdminSigningKeysHandler) fail(w http.ResponseWriter, r *http.Request, op string, err error) {
+	if isSigningKeyRefusal(err) {
+		h.record(r, op, sigKeyRefused, err.Error())
+	} else {
+		h.record(r, op, "failed", "internal error; see the server log")
+	}
+	signingKeyFailure(w, op, err)
+}
+
+// record writes one row to the admin audit log. A store that cannot take the row is logged and the
+// operation stands: rotation must stay possible while the audit store is down.
+func (h *AdminSigningKeysHandler) record(r *http.Request, op, outcome, reason string) {
+	if h.audit == nil {
+		return
+	}
+	actor := consoleActor(r)
+	details, _ := json.Marshal(map[string]string{"outcome": outcome, "op": op, "reason": reason})
+	now := time.Now()
+	entry := &domain.AuditEntry{
+		UserID: actor.ID, Action: auditActionPrefix + op, Resource: auditResourceSigKey,
+		Details: string(details), IPAddress: actor.IP, Timestamp: &now,
+	}
+	if err := h.audit.LogAudit(r.Context(), entry); err != nil {
+		log.Printf("ERROR: audit signing key %s: %v", op, err)
 	}
 }
 
@@ -144,12 +239,25 @@ func (h *AdminSigningKeysHandler) run(op string, do func() error) http.HandlerFu
 var signingKeyRefusals = []error{vault.ErrAlreadyStaged, vault.ErrNothingStaged, vault.ErrPublishWindowOpen,
 	vault.ErrPreviousStillLive, vault.ErrNoPrevious, vault.ErrRetireTooEarly, vault.ErrRingChanged}
 
+func isSigningKeyRefusal(err error) bool {
+	for _, refusal := range signingKeyRefusals {
+		if errors.Is(err, refusal) {
+			return true
+		}
+	}
+	return false
+}
+
 func signingKeyFailure(w http.ResponseWriter, op string, err error) {
 	for _, refusal := range signingKeyRefusals {
 		if errors.Is(err, refusal) {
 			httpError(w, refusal.Error(), http.StatusConflict)
 			return
 		}
+	}
+	if errors.Is(err, vault.ErrLegacyNotMirrored) {
+		httpError(w, vault.ErrLegacyNotMirrored.Error(), http.StatusInternalServerError)
+		return
 	}
 	log.Printf("ERROR: signing key %s: %v", op, err)
 	httpError(w, "signing key request failed", http.StatusInternalServerError)

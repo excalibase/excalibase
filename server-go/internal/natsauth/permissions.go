@@ -31,6 +31,8 @@ const tenantWatcherPrefix = "tenant-watcher:"
 const (
 	subjectCDCAll      = "cdc.>"
 	subjectPoliciesAll = "policies.>"
+	// subjectSigningKeysChanged tells auth to reload its signing keys now (EXC-17).
+	subjectSigningKeysChanged = "signing-keys.changed"
 
 	subjectJSInfo        = "$JS.API.INFO"
 	subjectJSStreamAll   = "$JS.API.STREAM.>"
@@ -93,7 +95,7 @@ func PermissionsFor(principal, cdcStream string) (Permissions, error) {
 		// Control plane: announces policy changes and provisions the
 		// shared CDC stream. Reads no tenant traffic.
 		return withInbox(principal, Permissions{
-			Publish: []string{subjectPoliciesAll, subjectJSInfo, subjectJSStreamAll},
+			Publish: []string{subjectPoliciesAll, subjectSigningKeysChanged, subjectJSInfo, subjectJSStreamAll},
 		}), nil
 	}
 

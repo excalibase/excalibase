@@ -151,7 +151,7 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 		noticeHandler:         notices,
 		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(matrixAttention{})),
 		adminBehaviourHandler: handler.NewAdminBehaviourHandler(matrixReviews{}, 14),
-		adminSigningKeys:      handler.NewAdminSigningKeysHandler(matrixSigningKeys{}, nil),
+		adminSigningKeys:      handler.NewAdminSigningKeysHandler(matrixSigningKeys{}, nil, nil),
 		abuseTriageHandler:    mustTriageHandler(t, emptyTriageStore{}),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(matrixAnalytics{}, features.NewStatic(features.All()...)),
 		adminNetworkHandler:   handler.NewAdminNetworkHandler(matrixAttacks{}, features.NewStatic(features.All()...)),
@@ -438,7 +438,10 @@ var permissionRoutes = []permissionRoute{
 	{group: "admin attention stuck containers", method: http.MethodGet, path: "/api/admin/attention/stuck-containers", unrestrictedOnly: true},
 	{group: "admin signing key status", method: http.MethodGet, path: "/api/admin/signing-key/status", unrestrictedOnly: true},
 	{group: "admin signing key stage", method: http.MethodPost, path: "/api/admin/signing-key/stage", unrestrictedOnly: true},
+	{group: "admin signing key promote", method: http.MethodPost, path: "/api/admin/signing-key/promote", unrestrictedOnly: true},
+	{group: "admin signing key retire", method: http.MethodPost, path: "/api/admin/signing-key/retire", unrestrictedOnly: true},
 	{group: "admin signing key emergency", method: http.MethodPost, path: "/api/admin/signing-key/emergency", unrestrictedOnly: true},
+	{group: "admin signing key mirror legacy", method: http.MethodPost, path: "/api/admin/signing-key/mirror-legacy", unrestrictedOnly: true},
 	{group: "admin attention failed projects", method: http.MethodGet, path: "/api/admin/attention/failed-projects", unrestrictedOnly: true},
 	{group: "admin console suspend", method: http.MethodPost, path: "/api/admin/console/users/u-1/suspend", unrestrictedOnly: true},
 }
@@ -655,10 +658,11 @@ func (emptyPermissionStore) DeleteFunctionPermission(context.Context, string, st
 // matrixSigningKeys answers the signing-key routes from nothing, like matrixConsole.
 type matrixSigningKeys struct{}
 
-func (matrixSigningKeys) Stage() error     { return nil }
-func (matrixSigningKeys) Promote() error   { return nil }
-func (matrixSigningKeys) Retire() error    { return nil }
-func (matrixSigningKeys) Emergency() error { return nil }
+func (matrixSigningKeys) Stage() error        { return nil }
+func (matrixSigningKeys) Promote() error      { return nil }
+func (matrixSigningKeys) Retire() error       { return nil }
+func (matrixSigningKeys) Emergency() error    { return nil }
+func (matrixSigningKeys) MirrorLegacy() error { return nil }
 func (matrixSigningKeys) Status() (vault.RingStatus, error) {
 	return vault.RingStatus{}, nil
 }

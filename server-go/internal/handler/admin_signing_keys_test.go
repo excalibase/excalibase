@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/pkg/vault"
 )
 
@@ -24,14 +25,29 @@ func (f *fakeKeyRing) Stage() error           { return f.record("stage") }
 func (f *fakeKeyRing) Promote() error         { return f.record("promote") }
 func (f *fakeKeyRing) Retire() error          { return f.record("retire") }
 func (f *fakeKeyRing) Emergency() error       { return f.record("emergency") }
+func (f *fakeKeyRing) MirrorLegacy() error    { return f.record("mirror-legacy") }
 func (f *fakeKeyRing) Status() (vault.RingStatus, error) {
 	return f.status, f.err
 }
 
+type memoryAudit struct {
+	entries []domain.AuditEntry
+	err     error
+}
+
+func (m *memoryAudit) LogAudit(_ context.Context, entry *domain.AuditEntry) error {
+	m.entries = append(m.entries, *entry)
+	return m.err
+}
+
 func signingKeysRouter(rot *fakeKeyRing, published func(context.Context, string) error) http.Handler {
+	return signingKeysRouterAudited(rot, published, &memoryAudit{})
+}
+
+func signingKeysRouterAudited(rot *fakeKeyRing, published func(context.Context, string) error, audit auditWriter) http.Handler {
 	r := chi.NewRouter()
 	r.Route("/api/admin/signing-key", func(r chi.Router) {
-		NewAdminSigningKeysHandler(rot, published).routes(r)
+		NewAdminSigningKeysHandler(rot, published, audit).routes(r)
 	})
 	return r
 }
@@ -125,5 +141,117 @@ func TestSigningKeysPromoteWithNothingStagedIsAConflictNotAPanic(t *testing.T) {
 	h := signingKeysRouter(rot, func(context.Context, string) error { return nil })
 	if rec := postSigningKey(h, "promote", ""); rec.Code != http.StatusConflict || len(rot.calls) != 0 {
 		t.Fatalf("code = %d calls=%v", rec.Code, rot.calls)
+	}
+}
+
+// The audit row is written once the operation has run and before the follow-up status read, so a status
+// failure cannot lose it; a refused attempt is audited too, with the reason.
+func TestSigningKeysAuditTheOperationBeforeTheStatusReadAndRefusalsToo(t *testing.T) {
+	rot := &fakeKeyRing{status: vault.RingStatus{Current: vault.KeyStatus{KID: "kid-now"}}}
+	audit := &memoryAudit{}
+	h := signingKeysRouterAudited(rot, nil, audit)
+	if rec := postSigningKey(h, "retire", ""); rec.Code != http.StatusOK {
+		t.Fatalf("code = %d", rec.Code)
+	}
+	rot.err = vault.ErrRetireTooEarly
+	if rec := postSigningKey(h, "retire", ""); rec.Code != http.StatusConflict {
+		t.Fatalf("code = %d", rec.Code)
+	}
+	if len(audit.entries) != 2 {
+		t.Fatalf("entries = %+v", audit.entries)
+	}
+	ok, refused := audit.entries[0], audit.entries[1]
+	if ok.Action != "signing_key.retire" || ok.Resource != "signing_key" || !strings.Contains(ok.Details, `"outcome":"done"`) {
+		t.Errorf("ok entry = %+v", ok)
+	}
+	if refused.Action != "signing_key.retire" || !strings.Contains(refused.Details, `"outcome":"refused"`) || !strings.Contains(refused.Details, "retire") {
+		t.Errorf("refused entry = %+v", refused)
+	}
+}
+
+func TestSigningKeysAuditSurvivesAFailingStatusRead(t *testing.T) {
+	rot := &statusFailsAfterDo{}
+	audit := &memoryAudit{}
+	h := signingKeysRouterAudited(&rot.fakeKeyRing, nil, audit)
+	_ = h
+	r := chi.NewRouter()
+	r.Route("/api/admin/signing-key", func(r chi.Router) { NewAdminSigningKeysHandler(rot, nil, audit).routes(r) })
+	rec := postSigningKey(r, "retire", "")
+	if len(audit.entries) != 1 || !strings.Contains(audit.entries[0].Details, `"outcome":"done"`) {
+		t.Fatalf("entries = %+v code=%d", audit.entries, rec.Code)
+	}
+}
+
+type statusFailsAfterDo struct{ fakeKeyRing }
+
+func (s *statusFailsAfterDo) Status() (vault.RingStatus, error) {
+	return vault.RingStatus{}, errors.New("store down")
+}
+
+func TestSigningKeysEmergencyDeniedWithoutConfirmationIsAudited(t *testing.T) {
+	audit := &memoryAudit{}
+	h := signingKeysRouterAudited(&fakeKeyRing{}, nil, audit)
+	postSigningKey(h, "emergency", `{}`)
+	if len(audit.entries) != 1 || !strings.Contains(audit.entries[0].Details, `"outcome":"refused"`) {
+		t.Fatalf("entries = %+v", audit.entries)
+	}
+}
+
+func TestSigningKeysMirrorLegacyRunsAndAHalfDoneRotationNamesTheRepair(t *testing.T) {
+	rot := &fakeKeyRing{}
+	h := signingKeysRouter(rot, nil)
+	if rec := postSigningKey(h, "mirror-legacy", ""); rec.Code != http.StatusOK || len(rot.calls) != 1 || rot.calls[0] != "mirror-legacy" {
+		t.Fatalf("code = %d calls=%v", rec.Code, rot.calls)
+	}
+	half := &fakeKeyRing{err: vault.ErrLegacyNotMirrored}
+	rec := postSigningKey(signingKeysRouter(half, nil), "promote", "")
+	if rec.Code == http.StatusOK || !strings.Contains(rec.Body.String(), "mirror-legacy") {
+		t.Fatalf("code = %d body=%s", rec.Code, rec.Body)
+	}
+}
+
+// Every auth pod must publish the key before a stage or promote goes on; the status lists what each serves.
+func TestSigningKeysStatusListsWhatEachAuthPodServes(t *testing.T) {
+	rot := &fakeKeyRing{status: vault.RingStatus{Current: vault.KeyStatus{KID: "kid-now"}}}
+	r := chi.NewRouter()
+	r.Route("/api/admin/signing-key", func(r chi.Router) {
+		h := NewAdminSigningKeysHandler(rot, nil, &memoryAudit{})
+		h.pods = func(context.Context) []AuthPodKeys {
+			return []AuthPodKeys{{Pod: "10.0.0.1", Kids: []string{"kid-now"}}, {Pod: "10.0.0.2", Error: "unreachable"}}
+		}
+		h.routes(r)
+	})
+	req := httptest.NewRequest(http.MethodGet, "/api/admin/signing-key/status", nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, "10.0.0.1") || !strings.Contains(body, "unreachable") || !strings.Contains(body, "authPods") {
+		t.Fatalf("code = %d body=%s", rec.Code, body)
+	}
+}
+
+func TestSigningKeysEveryChangeSignalsAuthAndASignalFailureDoesNotUndoIt(t *testing.T) {
+	for _, op := range []string{"stage", "promote", "retire", "mirror-legacy"} {
+		rot := &fakeKeyRing{status: vault.RingStatus{Staged: &vault.KeyStatus{KID: "kid-next"}}}
+		signals := 0
+		r := chi.NewRouter()
+		r.Route("/api/admin/signing-key", func(r chi.Router) {
+			NewAdminSigningKeysHandler(rot, nil, &memoryAudit{}).WithNotify(func(context.Context) error { signals++; return errors.New("bus down") }).routes(r)
+		})
+		if rec := postSigningKey(r, op, ""); rec.Code != http.StatusOK || signals != 1 {
+			t.Errorf("%s: code = %d signals = %d", op, rec.Code, signals)
+		}
+	}
+	rot := &fakeKeyRing{}
+	signals := 0
+	r := chi.NewRouter()
+	r.Route("/api/admin/signing-key", func(r chi.Router) {
+		NewAdminSigningKeysHandler(rot, nil, &memoryAudit{}).WithNotify(func(context.Context) error { signals++; return nil }).routes(r)
+	})
+	postSigningKey(r, "emergency", `{"confirm":"expire-access-tokens"}`)
+	rot.err = vault.ErrRetireTooEarly
+	postSigningKey(r, "retire", "")
+	if signals != 1 {
+		t.Fatalf("signals = %d: an emergency signals, a refused retire does not", signals)
 	}
 }

@@ -17,6 +17,10 @@ const (
 	verifierKeysTTL = 30 * time.Second
 	// verifierKeysRetryGap bounds how often tokens naming an unknown kid can reach the vault.
 	verifierKeysRetryGap = 10 * time.Second
+	// verifierKeysMaxStale is how long keys that cannot be refreshed are still trusted. Past it every token is
+	// refused: after an emergency a retired key must not verify forever behind a vault outage. Five minutes
+	// rides out a vault restart and a leader election, and bounds the worst case of this verifier.
+	verifierKeysMaxStale = 5 * time.Minute
 )
 
 type keyReader interface {
@@ -71,13 +75,21 @@ func (c *verifierKeys) keyfunc(token *jwt.Token) (any, error) {
 func (c *verifierKeys) keysFor(kid string) ([]vault.PublicKey, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.keys == nil || c.now().Sub(c.loaded) >= c.ttl {
+	now := c.now()
+	canTry := c.attempted.IsZero() || now.Sub(c.attempted) >= c.retryGap
+	switch {
+	case c.keys == nil:
 		c.refresh()
-	} else if kid != "" && !c.holds(kid) && c.now().Sub(c.attempted) >= c.retryGap {
+	case now.Sub(c.loaded) >= c.ttl && canTry:
+		c.refresh()
+	case kid != "" && !c.holds(kid) && canTry:
 		c.refresh()
 	}
 	if len(c.keys) == 0 {
 		return nil, errors.New("no signing keys are loaded")
+	}
+	if c.now().Sub(c.loaded) >= verifierKeysMaxStale {
+		return nil, errors.New("the signing keys are too old to trust and could not be refreshed")
 	}
 	return c.keys, nil
 }

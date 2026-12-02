@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"testing"
 	"time"
 
@@ -173,5 +174,74 @@ func TestVerifierKeysFailClosedWithNothingLoaded(t *testing.T) {
 	current := newRingKeyPair(t)
 	if _, err := cache.keyfunc(signedWith(t, current, current.kid)); err == nil {
 		t.Fatal("no keys must fail closed")
+	}
+}
+
+type countingReader struct {
+	inner keyReader
+	reads int
+	down  bool
+}
+
+func (c *countingReader) Get(path string) (map[string]string, error) {
+	c.reads++
+	if c.down {
+		return nil, errors.New("vault down")
+	}
+	return c.inner.Get(path)
+}
+
+// A vault that is down must not be hit by every request once the cache is old: one try per retry gap.
+func TestVerifierKeysBackOffWhileTheVaultIsDown(t *testing.T) {
+	v := newFakeVault()
+	pair := newRingKeyPair(t)
+	putRing(t, v, pair)
+	reader := &countingReader{inner: v}
+	clock := &cacheClock{now: time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)}
+	cache := newVerifierKeys(reader, 30*time.Second, 10*time.Second, clock.Now)
+	if _, err := cache.keysFor(pair.kid); err != nil {
+		t.Fatal(err)
+	}
+	reader.down = true
+	clock.now = clock.now.Add(40 * time.Second)
+	reader.reads = 0
+	for range 50 {
+		_, _ = cache.keysFor(pair.kid)
+	}
+	if reader.reads != 1 {
+		t.Fatalf("vault read %d times in one retry gap, want 1", reader.reads)
+	}
+	clock.now = clock.now.Add(11 * time.Second)
+	_, _ = cache.keysFor(pair.kid)
+	if reader.reads != 2 {
+		t.Fatalf("reads = %d after the gap, want 2", reader.reads)
+	}
+}
+
+// Keys that cannot be refreshed past the bound are not trusted: after an emergency a retired key must not
+// stay valid forever behind a vault outage.
+func TestVerifierKeysFailClosedOnceStalerThanTheBound(t *testing.T) {
+	v := newFakeVault()
+	pair := newRingKeyPair(t)
+	putRing(t, v, pair)
+	reader := &countingReader{inner: v}
+	clock := &cacheClock{now: time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)}
+	cache := newVerifierKeys(reader, 30*time.Second, 10*time.Second, clock.Now)
+	if _, err := cache.keysFor(pair.kid); err != nil {
+		t.Fatal(err)
+	}
+	reader.down = true
+	clock.now = clock.now.Add(verifierKeysMaxStale - time.Second)
+	if _, err := cache.keysFor(pair.kid); err != nil {
+		t.Fatalf("inside the bound the held keys still verify: %v", err)
+	}
+	clock.now = clock.now.Add(2 * time.Second)
+	if _, err := cache.keysFor(pair.kid); err == nil {
+		t.Fatal("keys older than the bound must not verify")
+	}
+	reader.down = false
+	clock.now = clock.now.Add(verifierKeysRetryGap)
+	if _, err := cache.keysFor(pair.kid); err != nil {
+		t.Fatalf("a recovered vault must restore verification: %v", err)
 	}
 }

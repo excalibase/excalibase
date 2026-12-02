@@ -340,6 +340,10 @@ func runServer(cfg config.AppConfig) {
 		defer suspensionAnnouncer.Close()
 		deps.suspensions.SetAnnouncer(suspensionAnnouncer)
 		suspensionCatchUp.ready()
+		if deps.adminSigningKeys != nil {
+			// A rotation tells every auth pod to reload at once (EXC-17).
+			deps.adminSigningKeys.WithNotify(policyPub.PublishSigningKeysChanged)
+		}
 	}
 	defer suspensionCatchUp.stop()
 	defer deps.stopMetricsHistory()
@@ -2177,7 +2181,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		adminConsoleHandler:   adminConsole,
 		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(pgstore.NewAdminConsole(sqlStore.DB()))),
 		adminBehaviourHandler: newAdminBehaviourHandler(cfg, sqlStore),
-		adminSigningKeys:      newAdminSigningKeysHandler(cfg, vc),
+		adminSigningKeys:      newAdminSigningKeysHandler(cfg, vc, sqlStore),
 		abuseTriageHandler:    newAbuseTriageHandler(cfg, sqlStore, triageMailerOf(cfg, sqlStore, emailSender)),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(pgstore.NewAdminConsole(sqlStore.DB()), cfg.Features()),
 		adminNetworkHandler:   handler.NewAdminNetworkHandler(newAttackView(cfg, pgstore.NewAdminConsole(sqlStore.DB())), cfg.Features()),

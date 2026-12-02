@@ -410,3 +410,36 @@ func TestMirrorFailingBetweenTheLeavesLeavesTheOldPairWhole(t *testing.T) {
 		t.Fatal("repair did not write the matching new pair")
 	}
 }
+
+// An emergency straight after a promote must drop the previous key and its retire time, or the compromised
+// key would stay published and a later stage would be refused for a window that no longer means anything.
+func TestEmergencyAfterAPromoteClearsPreviousAndRetireAfter(t *testing.T) {
+	f := newRingFixture(t)
+	if err := f.keys.Stage(); err != nil {
+		t.Fatal(err)
+	}
+	f.advance(testPublishWindow)
+	if err := f.keys.Promote(); err != nil {
+		t.Fatal(err)
+	}
+	promoted := f.load()
+	if promoted.Previous == nil || promoted.RetireAfter.IsZero() {
+		t.Fatalf("promote left %+v", promoted)
+	}
+	if err := f.keys.Emergency(); err != nil {
+		t.Fatal(err)
+	}
+	ring := f.load()
+	if ring.Previous != nil || !ring.RetireAfter.IsZero() || ring.Staged != nil {
+		t.Fatalf("emergency left previous/retire/staged: %+v", ring)
+	}
+	if ring.Current.KID == promoted.Current.KID || ring.Current.KID == promoted.Previous.KID {
+		t.Fatal("emergency must sign with a brand new key")
+	}
+	if err := f.keys.Stage(); err != nil {
+		t.Fatalf("stage after an emergency must not wait for a window that is gone: %v", err)
+	}
+	if f.legacyPublic() != ring.Current.PublicPEM {
+		t.Fatal("legacy leaves still hold a compromised key")
+	}
+}
