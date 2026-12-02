@@ -25,7 +25,7 @@ func newOrgGuard(instances storage.InstanceStore, sqlStore storage.PlatformStore
 // a limited owner's project (EXC-899).
 func projectAccess(store storage.InstanceStore, orgs storage.OrgStore, d *handlerDeps) []func(http.Handler) http.Handler {
 	return []func(http.Handler) http.Handler{
-		custommw.RequireProjectAccess(store, orgs),
+		custommw.RequireProjectAccess(store, orgs, containerAccessOptions(d)...),
 		custommw.RefuseSuspendedWrites(d.orgGuard),
 		custommw.RequireVerifiedForContainers(d.trustGate),
 	}

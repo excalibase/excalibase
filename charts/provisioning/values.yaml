@@ -144,6 +144,7 @@ env:
   # Compare each project container with its database row wherever a container fact is read, and log
   # every column that differs (EXC-764); it never changes an answer. Off until "true".
   FEATURE_PROJECTSTORESHADOW: "false"
+  FEATURE_PROJECTCONTAINERS: "false"
 
 platformDB:
   enabled: true

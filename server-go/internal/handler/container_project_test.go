@@ -1,0 +1,174 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
+)
+
+const (
+	containerOrg    = "org-1"
+	containerUser   = "u-1"
+	containerCreate = `{"orgId":"org-1","name":"Shop"}`
+)
+
+type containerFixture struct {
+	handler  *ContainerProjectHandler
+	projects *fakestore.Projects
+	orgs     *fakestore.Orgs
+	router   chi.Router
+}
+
+func newContainerFixture(t *testing.T, role string, limit int) *containerFixture {
+	t.Helper()
+	orgs := fakestore.NewOrgs()
+	orgs.AddOrg(containerOrg, domain.Free)
+	orgs.AddMember(containerOrg, containerUser, role)
+	projects := fakestore.NewProjects()
+	h := NewContainerProjectHandler(projects, orgs, func(context.Context, string) (int, error) { return limit, nil })
+	router := chi.NewRouter()
+	router.Post("/api/projects", h.Create)
+	router.Get("/api/projects", h.List)
+	router.Get("/api/projects/{projectId}/services", h.Services)
+	router.Delete("/api/projects/{projectId}", h.Delete)
+	return &containerFixture{handler: h, projects: projects, orgs: orgs, router: router}
+}
+
+func (f *containerFixture) do(method, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req = req.WithContext(auth.SetUser(req.Context(), &domain.User{ID: containerUser, Role: "user"}))
+	w := httptest.NewRecorder()
+	f.router.ServeHTTP(w, req)
+	return w
+}
+
+func (f *containerFixture) create(t *testing.T) string {
+	t.Helper()
+	w := f.do(http.MethodPost, "/api/projects", containerCreate)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	var view ContainerProjectView
+	if err := json.Unmarshal(w.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	return view.ID
+}
+
+func TestCreateEmptyProject(t *testing.T) {
+	f := newContainerFixture(t, domain.OrgRoleAdmin, 1)
+	id := f.create(t)
+	if !domain.IsContainerID(id) {
+		t.Fatalf("a container id, got %q", id)
+	}
+	stored, err := f.projects.FindProject(context.Background(), id)
+	if err != nil || stored.Name != "Shop" || stored.OrgID != containerOrg || stored.OwnerID != containerUser || stored.Namespace != containerOrg+"-"+id {
+		t.Fatalf("stored: %+v %v", stored, err)
+	}
+}
+
+func TestDeveloperCannotCreateProject(t *testing.T) {
+	for _, role := range []string{domain.OrgRoleDeveloper, domain.OrgRoleViewer} {
+		f := newContainerFixture(t, role, 1)
+		if w := f.do(http.MethodPost, "/api/projects", containerCreate); w.Code != http.StatusForbidden {
+			t.Errorf("%s: %d, want 403", role, w.Code)
+		}
+	}
+}
+
+func TestCreateProjectRefusals(t *testing.T) {
+	f := newContainerFixture(t, domain.OrgRoleOwner, 1)
+	f.create(t)
+	cases := map[string]struct {
+		body string
+		want int
+	}{
+		"limit reached":    {containerCreate, http.StatusConflict},
+		"no name":          {`{"orgId":"org-1","name":" "}`, http.StatusBadRequest},
+		"no org":           {`{"name":"x"}`, http.StatusBadRequest},
+		"not a member":     {`{"orgId":"org-2","name":"x"}`, http.StatusForbidden},
+		"malformed":        {`{`, http.StatusBadRequest},
+		"unknown property": {`{"orgId":"org-1","name":"x","id":"prj-aaaaaaaaaaaa"}`, http.StatusBadRequest},
+	}
+	for name, tc := range cases {
+		if w := f.do(http.MethodPost, "/api/projects", tc.body); w.Code != tc.want {
+			t.Errorf("%s: %d %s, want %d", name, w.Code, w.Body, tc.want)
+		}
+	}
+}
+
+func TestSuspendedOrgCannotCreateProject(t *testing.T) {
+	f := newContainerFixture(t, domain.OrgRoleOwner, 0)
+	f.handler.SetOrgGuard(suspendedOrgGuard(containerOrg))
+	if w := f.do(http.MethodPost, "/api/projects", containerCreate); w.Code != http.StatusForbidden {
+		t.Errorf("%d, want 403", w.Code)
+	}
+}
+
+func TestListShowsContainersOfTheCallersOrgs(t *testing.T) {
+	f := newContainerFixture(t, domain.OrgRoleViewer, 0)
+	mine := &domain.Project{ID: "prj-aaaaaaaaaaaa", OrgID: containerOrg, Name: "Mine"}
+	theirs := &domain.Project{ID: "prj-bbbbbbbbbbbb", OrgID: "org-2", Name: "Theirs"}
+	for _, project := range []*domain.Project{mine, theirs} {
+		_ = f.projects.WithV2Writer(context.Background(), func(w storage.ProjectWriter) error {
+			return w.CreateProject(context.Background(), project)
+		})
+	}
+	w := f.do(http.MethodGet, "/api/projects", "")
+	var views []ContainerProjectView
+	if err := json.Unmarshal(w.Body.Bytes(), &views); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if len(views) != 1 || views[0].ID != mine.ID || views[0].Services == nil {
+		t.Fatalf("only the caller's org: %+v", views)
+	}
+}
+
+func TestDeleteRefusesAProjectWithServices(t *testing.T) {
+	f := newContainerFixture(t, domain.OrgRoleAdmin, 0)
+	id := f.create(t)
+	_ = f.projects.WithV2Writer(context.Background(), func(w storage.ProjectWriter) error {
+		return w.InsertDatabase(context.Background(), &domain.DatabaseInstance{ProjectID: "db-one", OrgID: containerOrg}, id)
+	})
+	if w := f.do(http.MethodDelete, "/api/projects/"+id, ""); w.Code != http.StatusConflict {
+		t.Fatalf("%d, want 409", w.Code)
+	}
+	f2 := newContainerFixture(t, domain.OrgRoleAdmin, 0)
+	empty := f2.create(t)
+	if w := f2.do(http.MethodDelete, "/api/projects/"+empty, ""); w.Code != http.StatusOK {
+		t.Fatalf("an empty project is deletable: %d %s", w.Code, w.Body)
+	}
+	if _, err := f2.projects.FindProject(context.Background(), empty); err == nil {
+		t.Fatal("the container must be gone")
+	}
+}
+
+func TestListLeavesOutADeletedContainer(t *testing.T) {
+	f := newContainerFixture(t, domain.OrgRoleAdmin, 5)
+	kept := f.create(t)
+	gone := f.create(t)
+	ctx := context.Background()
+	project, err := f.projects.FindProject(ctx, gone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	project.Status = domain.ProjectDeleted
+	if err := f.projects.WithV2Writer(ctx, func(w storage.ProjectWriter) error { return w.UpdateProject(ctx, project) }); err != nil {
+		t.Fatal(err)
+	}
+	w := f.do(http.MethodGet, "/api/projects", "")
+	var views []ContainerProjectView
+	if err := json.Unmarshal(w.Body.Bytes(), &views); err != nil || len(views) != 1 || views[0].ID != kept {
+		t.Fatalf("only the live container is listed: %s %v", w.Body, err)
+	}
+}

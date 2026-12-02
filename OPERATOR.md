@@ -78,6 +78,10 @@ Only the token's owner can rotate it, with one exception: a platform admin may r
 
 Off by default (Helm `env.FEATURE_PROJECTSTORESHADOW`, or `.env` on a single host; same on both). Nothing reads project containers yet (the reads move over in release R3); the flag is in place for that. Where a container fact (org, owner, name, namespace, status, deletion times) is read through a project container, the read is also compared with the database row the container mirrors, and every column that differs is logged as `project shadow mismatch` with both ids. The answer always comes from the container and a failed comparison never fails the read. Turn it on while the container reads are introduced (release R2 and after) and expect no lines; any line is drift the parity check should also have alerted on.
 
+#### Project containers API (EXC-764 P4, `FEATURE_PROJECTCONTAINERS`)
+
+Off by default (Helm `features.projectContainers`, or `.env` on a single host; same on both). On, a project can be created empty (`POST /api/projects`), listed with what it holds (`GET /api/projects`, `GET /api/projects/{id}/services`) and deleted while it holds nothing (`DELETE /api/projects/{id}`). Creating takes a project slot of the org's plan. Off, none of these routes is mounted and a `prj-` id is an unknown project everywhere. Turn it on only once every instance runs the release that counts slots by container (R3), because an older binary does not see an empty container and would hand out its slot again.
+
 #### Access keys (EXC-763, `FEATURE_ACCESSKEYS`)
 
 Off by default (Helm `env.FEATURE_ACCESSKEYS`, or `.env` on a single host; same on both). On, `POST /api/auth/tokens` mints an **access key** instead of an `excb_` token: a public **access key ID** (`EXCK` and 16 characters, safe to log and show) and a **secret access key** (43 characters, shown once). Clients send one header, `Authorization: Bearer <accessKeyId>.<secretAccessKey>`, which is the `token` field of the response; nothing about MCP, the SDK or a script changes except the string.

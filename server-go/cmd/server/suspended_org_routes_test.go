@@ -42,6 +42,7 @@ var notOrgScoped = map[string]string{
 	"POST /api/email/verify/send":                      "own account, no org",
 	"POST /api/orgs/invites/accept":                    "refused in the handler for a suspended org (org_invite_org_suspended_test)",
 	"POST /api/provision/":                             "refused in the service for a suspended org (provisioning guard)",
+	"POST /api/projects":                               "refused in the handler for a suspended org (TestSuspendedOrgCannotCreateProject)",
 	"POST /api/provision/estimate":                     "computes a price, starts nothing",
 	"POST /api/sites/github/webhook":                   "signed webhook; the builds it queues are guarded at queue and run time",
 	"POST /internal/log-forwarder/ack":                 "service identity, internal listener",

@@ -125,6 +125,7 @@ func buildMatrixPlatform(t *testing.T, cfg config.AppConfig, adjust func(*handle
 	deps.orgHandler = handler.NewOrgHandler(platform, nil)
 	deps.creditsHandler = matrixCreditsHandler(platform)
 	deps.planBudgetHandler = matrixPlanBudgetHandler(platform)
+	withPlatformContainers(deps, platform)
 	adjust(deps, platform)
 	return buildRouter(cfg, platform, instances, deps), who, admins, platform
 }
@@ -134,6 +135,7 @@ func buildMatrixPlatform(t *testing.T, cfg config.AppConfig, adjust func(*handle
 // gate lets a request through, fail inside the handler — which is still
 // distinguishable from a gate refusal.
 func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
+	containers := fakestore.NewProjects()
 	t.Helper()
 	dir := t.TempDir()
 	mock := k8s.NewMockClient()
@@ -204,10 +206,21 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 			sitebuilds.Options{Mode: sitebuilds.ModeSingleHost}))},
 		// The matrix only asserts authz outcomes; a nil recorder makes the
 		// activity middleware a transparent pass-through.
-		activity: custommw.ProjectActivity(nil),
-		mcpAudit: &discardAudit{},
-		features: features.NewStatic(features.All()...),
+		activity:          custommw.ProjectActivity(nil),
+		mcpAudit:          &discardAudit{},
+		features:          features.NewStatic(features.All()...),
+		containerFinder:   containers,
+		containerProjects: handler.NewContainerProjectHandler(containers, fakestore.NewOrgs(), unlimitedProjects),
 	}
+}
+
+func unlimitedProjects(context.Context, string) (int, error) { return 0, nil }
+
+// withPlatformContainers has the container API read the same org memberships the gate does.
+func withPlatformContainers(deps *handlerDeps, platform *fakePlatform) {
+	containers := fakestore.NewProjects()
+	deps.containerFinder = containers
+	deps.containerProjects = handler.NewContainerProjectHandler(containers, platform.Orgs, unlimitedProjects)
 }
 
 func matrixRequest(router http.Handler, method, path, token string) int {

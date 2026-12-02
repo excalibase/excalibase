@@ -139,9 +139,8 @@ Commands:
 `
 }
 
-// checkBootConfig refuses to start on a configuration the server must not run with.
-// Add new config-only boot checks here, at the end, instead of growing runServer.
-func checkBootConfig(cfg config.AppConfig) {
+// checkListenerConfig stops the boot on a cookie, listener, admin host or runtime-image setting that cannot work.
+func checkListenerConfig(cfg config.AppConfig) {
 	if err := cfg.CheckStudioURL(); err != nil {
 		log.Fatal(err)
 	}
@@ -173,8 +172,8 @@ func checkBootConfig(cfg config.AppConfig) {
 	}
 }
 
-// checkBootState refuses to start when the flags or stored state disagree with each other.
-func checkBootState(cfg config.AppConfig, sqlStore storage.PlatformStore) {
+// checkBootPolicy stops the boot on a trust, credits or measurement setting that cannot work.
+func checkBootPolicy(cfg config.AppConfig, sqlStore storage.PlatformStore) {
 	if err := trustBackfillCheck(cfg, sqlStore); err != nil {
 		log.Fatal(err)
 	}
@@ -198,10 +197,10 @@ func verifyHostingRuntime(cfg config.AppConfig, k8sClient k8s.KubeClient) {
 
 // runServer initialises all dependencies and starts the HTTP server.
 func runServer(cfg config.AppConfig) {
-	checkBootConfig(cfg)
+	checkListenerConfig(cfg)
 	sqlStore := buildPlatformStore(cfg)
 	defer sqlStore.Close()
-	checkBootState(cfg, sqlStore)
+	checkBootPolicy(cfg, sqlStore)
 	wirePlanBudget(cfg, sqlStore)
 
 	// Use platform store as InstanceStore (same interface)
@@ -1192,6 +1191,10 @@ type handlerDeps struct {
 	streams *streamGate
 	// orgGuard refuses writes on a suspended owner's projects at the project gate (EXC-845); nil allows all.
 	orgGuard *orgguard.Guard
+	// containerFinder and containerProjects are the project container API's store
+	// and handler (EXC-764 P4); nil leaves it unmounted.
+	containerFinder   storage.ContainerFinder
+	containerProjects *handler.ContainerProjectHandler
 	// trustGate refuses container writes on a limited owner's projects (EXC-899); nil allows all.
 	trustGate         *trust.Gate
 	suspensions       *adminconsole.SuspensionService
@@ -2133,6 +2136,8 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	return &handlerDeps{
 		stopMetricsHistory:    stopMetricsHistory,
 		orgGuard:              newOrgGuard(store, sqlStore),
+		containerFinder:       containerFinderOf(sqlStore),
+		containerProjects:     buildContainerProjects(sqlStore, a.provSvc),
 		trustGate:             newTrustGate(cfg, store, sqlStore),
 		suspensions:           suspensions,
 		appRegistry:           appRegistry,
@@ -2993,6 +2998,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 	})
 	mountMetricsEndpoint(r, sqlStore, store, d)
 	mountProjectContainers(r, sqlStore, store, d)
+	mountContainerProjects(r, sqlStore, store, d)
 	mountLogDrains(r, sqlStore, store, d)
 	mountDBReadAddress(r, sqlStore, store, d)
 	mountRegistryToken(r, d)

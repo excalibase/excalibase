@@ -1,0 +1,218 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/orgguard"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+)
+
+// ContainerOrgs is the part of the org store the container routes use.
+type ContainerOrgs interface {
+	GetOrgMember(ctx context.Context, orgID, userID string) (*domain.OrgMember, error)
+	FindOrgsByUser(ctx context.Context, userID string) ([]*domain.Org, error)
+}
+
+// ProjectLimit says how many projects the org's plan allows; zero or less is unlimited.
+type ProjectLimit func(ctx context.Context, orgID string) (int, error)
+
+// ContainerProjectView is a project container as the API shows it.
+type ContainerProjectView struct {
+	ID        string                  `json:"id"`
+	OrgID     string                  `json:"orgId"`
+	Name      string                  `json:"name"`
+	Status    domain.ProjectStatus    `json:"status"`
+	Namespace string                  `json:"namespace"`
+	CreatedAt time.Time               `json:"createdAt"`
+	Services  []domain.ProjectService `json:"services"`
+}
+
+// ContainerProjectHandler is the API of project containers (EXC-764 P4): create
+// one empty, list them, list what one holds, delete an empty one.
+type ContainerProjectHandler struct {
+	projects storage.ProjectWriteStore
+	orgs     ContainerOrgs
+	limit    ProjectLimit
+	guard    *orgguard.Guard
+}
+
+func NewContainerProjectHandler(projects storage.ProjectWriteStore, orgs ContainerOrgs, limit ProjectLimit) *ContainerProjectHandler {
+	return &ContainerProjectHandler{projects: projects, orgs: orgs, limit: limit}
+}
+
+// SetOrgGuard refuses creating a project in the org of a suspended owner.
+func (h *ContainerProjectHandler) SetOrgGuard(guard *orgguard.Guard) { h.guard = guard }
+
+const (
+	errContainerNotEmpty = "this project still holds services; delete them first"
+	errContainerFailed   = "the project request failed"
+)
+
+type createContainerRequest struct {
+	OrgID string `json:"orgId"`
+	Name  string `json:"name"`
+}
+
+func (h *ContainerProjectHandler) Create(w http.ResponseWriter, r *http.Request) {
+	user := auth.GetUser(r.Context())
+	var req createContainerRequest
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&req); err != nil {
+		httpError(w, errInvalidRequest, http.StatusBadRequest)
+		return
+	}
+	name, ok := domain.NormalizeProjectName(req.Name)
+	if !ok || req.OrgID == "" {
+		httpError(w, "a project needs an org and a name", http.StatusBadRequest)
+		return
+	}
+	member, err := h.orgs.GetOrgMember(r.Context(), req.OrgID, user.ID)
+	if err != nil || member == nil || !auth.HasOrgPermission(member.Role, auth.OrgPermCreateProject) {
+		httpError(w, "insufficient org role to create a project (owner/admin required)", http.StatusForbidden)
+		return
+	}
+	if err := h.guard.CheckOrg(r.Context(), req.OrgID); err != nil {
+		writeOrgGuardError(w, err)
+		return
+	}
+	project, err := h.createProject(r.Context(), req.OrgID, user.ID, name)
+	switch {
+	case errors.Is(err, storage.ErrOrgProjectLimitReached):
+		httpError(w, "your plan's project limit is reached", http.StatusConflict)
+	case err != nil:
+		httpError(w, errContainerFailed, http.StatusInternalServerError)
+	default:
+		writeJSONStatus(w, http.StatusCreated, containerView(project, []domain.ProjectService{}))
+	}
+}
+
+func (h *ContainerProjectHandler) createProject(ctx context.Context, orgID, ownerID, name string) (*domain.Project, error) {
+	limit, err := h.limit(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
+	project := &domain.Project{OrgID: orgID, OwnerID: ownerID, Name: name, Status: domain.ProjectActive}
+	err = h.projects.WithV2Writer(ctx, func(w storage.ProjectWriter) error {
+		if err := w.CreateProjectWithinLimit(ctx, project, limit); err != nil {
+			return err
+		}
+		project.Namespace = orgID + "-" + project.ID
+		return w.UpdateProject(ctx, project)
+	})
+	return project, err
+}
+
+func (h *ContainerProjectHandler) List(w http.ResponseWriter, r *http.Request) {
+	user := auth.GetUser(r.Context())
+	orgs, err := h.orgs.FindOrgsByUser(r.Context(), user.ID)
+	if err != nil {
+		httpError(w, errContainerFailed, http.StatusInternalServerError)
+		return
+	}
+	views := []ContainerProjectView{}
+	for _, org := range orgs {
+		projects, err := h.projects.ProjectsOfOrg(r.Context(), org.ID)
+		if err != nil {
+			httpError(w, errContainerFailed, http.StatusInternalServerError)
+			return
+		}
+		for i := range projects {
+			if projects[i].Status == domain.ProjectDeleted {
+				continue // a container the sweep has yet to remove answers 404 everywhere
+			}
+			services, err := h.projects.ServicesOfProject(r.Context(), projects[i].ID)
+			if err != nil {
+				httpError(w, errContainerFailed, http.StatusInternalServerError)
+				return
+			}
+			views = append(views, containerView(&projects[i], services))
+		}
+	}
+	writeJSON(w, views)
+}
+
+func (h *ContainerProjectHandler) Services(w http.ResponseWriter, r *http.Request) {
+	container, ok := h.containerForCaller(w, r, domain.OrgRoleViewer)
+	if !ok {
+		return
+	}
+	services, err := h.projects.ServicesOfProject(r.Context(), container.ID)
+	if err != nil {
+		httpError(w, errContainerFailed, http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, services)
+}
+
+func (h *ContainerProjectHandler) Delete(w http.ResponseWriter, r *http.Request) {
+	container, ok := h.containerForCaller(w, r, domain.OrgRoleAdmin)
+	if !ok {
+		return
+	}
+	err := h.projects.WithV2Writer(r.Context(), func(writer storage.ProjectWriter) error {
+		return writer.DeleteEmptyProject(r.Context(), container.ID)
+	})
+	switch {
+	case errors.Is(err, storage.ErrContainerNotEmpty):
+		httpError(w, errContainerNotEmpty, http.StatusConflict)
+	case err != nil:
+		httpError(w, errContainerFailed, http.StatusInternalServerError)
+	default:
+		writeJSON(w, deletedBody)
+	}
+}
+
+// containerForCaller resolves the path id (a container id, or the id of one of
+// its databases) to a container the caller holds at least minRole in. Anything
+// else is the same 404.
+func (h *ContainerProjectHandler) containerForCaller(w http.ResponseWriter, r *http.Request, minRole string) (*domain.Project, bool) {
+	user := auth.GetUser(r.Context())
+	id := chi.URLParam(r, snapshotProjectParam)
+	var container *domain.Project
+	var err error
+	if domain.IsContainerID(id) {
+		container, err = h.projects.FindProject(r.Context(), id)
+	} else {
+		container, err = h.projects.ProjectForDatabase(r.Context(), id)
+	}
+	if errors.Is(err, storage.ErrContainerNotFound) {
+		httpError(w, errNotFound, http.StatusNotFound)
+		return nil, false
+	}
+	if err != nil {
+		httpError(w, errContainerFailed, http.StatusInternalServerError)
+		return nil, false
+	}
+	member, err := h.orgs.GetOrgMember(r.Context(), container.OrgID, user.ID)
+	if err != nil || member == nil || !auth.OrgRoleAtLeast(member.Role, minRole) {
+		code := http.StatusNotFound
+		if err == nil && member != nil {
+			code = http.StatusForbidden
+		}
+		httpError(w, errNotFound, code)
+		return nil, false
+	}
+	return container, true
+}
+
+func containerView(project *domain.Project, services []domain.ProjectService) ContainerProjectView {
+	return ContainerProjectView{ID: project.ID, OrgID: project.OrgID, Name: project.Name, Status: project.Status,
+		Namespace: project.Namespace, CreatedAt: project.CreatedAt, Services: services}
+}
+
+type deletedResponse struct {
+	Status string `json:"status"`
+}
+
+const statusDeleted = "deleted"
+
+var deletedBody = deletedResponse{Status: statusDeleted}
