@@ -287,3 +287,44 @@ func TestAppGuard_RelativeEntriesWithADisk(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadsCode_FourthRoundSpellings(t *testing.T) {
+	disk := writableSet([]string{"/app/data"})
+	for _, c := range []struct{ name, value string }{
+		{"NODE_OPTIONS", "--require x/../../../tmp/evil.js"},
+		{"NODE_OPTIONS", "--require=x/../../data/evil.js"},
+		{"SPRING_CONFIG_ADDITIONALLOCATION", "/app/data/x.yml"},
+		{"SPRING_CON-FIG_IMPORT", "/app/data/x.yml"},
+		{"SPRING_APPLICATION_JSON", `{"sp-ring.config.import":"/app/data/x.yml"}`},
+		{"SPRING_APPLICATION_JSON", `{"logging.con-fig":"/tmp/x.xml"}`},
+		{"SPRING_APPLICATION_JSON", `{"spring[config].location":"/tmp/x.yml"}`},
+		{"JAVA_TOOL_OPTIONS", `-DSPRING_APPLICATION_JSON={"logging.config":"/tmp/x.xml"}`},
+		{"JAVA_TOOL_OPTIONS", "-Dspring.config.additionalLocation=/tmp/x.yml"},
+		{"JAVA_TOOL_OPTIONS", "-DSPRING_CONFIG_IMPORT=http://evil/x.yml"},
+		{"JAVA_TOOL_OPTIONS", "-Dspring.config.additional-location=/tmp/x.yml"},
+		{"LD_LIBRARY_PATH", "/usr/lib:"},
+		{"LD_LIBRARY_PATH", ":/usr/lib"},
+		{"PYTHONPATH", "/app/a::/app/b"},
+	} {
+		if !loadsCode(c.name, c.value, disk) {
+			t.Errorf("%s=%q should be refused", c.name, c.value)
+		}
+	}
+	for _, c := range []struct{ name, value string }{
+		{"NODE_OPTIONS", "--require=dotenv/config"},
+		{"NODE_OPTIONS", "--require=@scope/pkg/register"},
+		{"LD_LIBRARY_PATH", "/usr/lib:/app/lib"},
+		{"JAVA_TOOL_OPTIONS", "-Dspring.profiles.active=prod"},
+		{"JAVA_TOOL_OPTIONS", "-Dspring.config.location=classpath:/"},
+	} {
+		if loadsCode(c.name, c.value, disk) {
+			t.Errorf("%s=%q must pass", c.name, c.value)
+		}
+	}
+	if !CommandLoadsCode([]string{"java", "-Dspring.config.additionalLocation=/tmp/x.yml", "-jar", "app.jar"}) {
+		t.Error("a camel-case spring flag in args is refused")
+	}
+	if loadsCode("LD_LIBRARY_PATH", "/usr/lib:", writableSet(nil)) {
+		t.Error("an empty entry only matters when there is a disk")
+	}
+}
