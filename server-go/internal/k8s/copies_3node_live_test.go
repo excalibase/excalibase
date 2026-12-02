@@ -261,6 +261,13 @@ func haEventually(t *testing.T, desc string, timeout time.Duration, cond func() 
 	deadline := time.Now().Add(timeout)
 	for !cond() {
 		if time.Now().After(deadline) {
+			for _, args := range [][]string{{"-n", haNamespace, "get", "pods", "-o", "wide"}, {"-n", haNamespace, "describe", "cluster", haCluster}, {"-n", haNamespace, "get", "events", "--sort-by=.lastTimestamp"}} {
+				out, _ := kubectlTry(args...)
+				if len(out) > 6000 {
+					out = out[len(out)-6000:]
+				}
+				t.Logf("kubectl %s:\n%s", strings.Join(args, " "), out)
+			}
 			t.Fatalf("%s: not true after %s", desc, timeout)
 		}
 		time.Sleep(time.Second)
