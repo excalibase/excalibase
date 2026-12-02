@@ -230,6 +230,11 @@ func (w *projectWriter) DeleteEmptyProject(ctx context.Context, id string) error
 	if w.tx == nil {
 		return storage.ErrV2WriteOutsideTransaction
 	}
+	// The org lock is the one every add of a database takes, so the emptiness check and the delete
+	// cannot interleave with an add that commits between them.
+	if err := w.lockOrgOfProject(ctx, id); err != nil {
+		return err
+	}
 	res, err := w.tx.ExecContext(ctx, `DELETE FROM projects WHERE id = $1
 		AND NOT EXISTS (SELECT 1 FROM database_instances WHERE container_id = $1)
 		AND NOT EXISTS (SELECT 1 FROM apps WHERE container_id = $1)
@@ -248,6 +253,23 @@ func (w *projectWriter) DeleteEmptyProject(ctx context.Context, id string) error
 		return storage.ErrContainerNotEmpty
 	}
 	return storage.ErrContainerNotFound
+}
+
+// lockOrgOfProject takes the org's slot lock for the org that owns the container; a missing
+// container takes none and is left for the caller's delete to report.
+func (w *projectWriter) lockOrgOfProject(ctx context.Context, id string) error {
+	var orgID string
+	err := w.tx.QueryRowContext(ctx, `SELECT org_id FROM projects WHERE id = $1`, id).Scan(&orgID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf(whatFailed, "read the container's org", err)
+	}
+	if err := lockOrgProjectSlots(ctx, w.tx, orgID); err != nil {
+		return fmt.Errorf("lock the org before deleting a container: %w", err)
+	}
+	return nil
 }
 
 func requireRow(res sql.Result, err error, what string) error {

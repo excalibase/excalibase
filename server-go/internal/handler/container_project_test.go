@@ -152,3 +152,25 @@ func TestDeleteRefusesAProjectWithServices(t *testing.T) {
 		t.Fatal("the container must be gone")
 	}
 }
+
+func TestListLeavesOutADeletedContainer(t *testing.T) {
+	f := newContainerFixture(t, domain.OrgRoleAdmin, 5)
+	kept := f.create(t)
+	gone := f.create(t)
+	ctx := context.Background()
+	if err := f.projects.WithV2Writer(ctx, func(w storage.ProjectWriter) error {
+		project, err := f.projects.FindProject(ctx, gone)
+		if err != nil {
+			return err
+		}
+		project.Status = domain.ProjectDeleted
+		return w.UpdateProject(ctx, project)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	w := f.do(http.MethodGet, "/api/projects", "")
+	var views []ContainerProjectView
+	if err := json.Unmarshal(w.Body.Bytes(), &views); err != nil || len(views) != 1 || views[0].ID != kept {
+		t.Fatalf("only the live container is listed: %s %v", w.Body, err)
+	}
+}

@@ -126,6 +126,9 @@ func (h *ContainerProjectHandler) List(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for i := range projects {
+			if projects[i].Status == domain.ProjectDeleted {
+				continue // a container the sweep has yet to remove answers 404 everywhere
+			}
 			services, err := h.projects.ServicesOfProject(r.Context(), projects[i].ID)
 			if err != nil {
 				httpError(w, errContainerFailed, http.StatusInternalServerError)
@@ -210,4 +213,6 @@ type deletedResponse struct {
 	Status string `json:"status"`
 }
 
-var deletedBody = deletedResponse{Status: "deleted"}
+const statusDeleted = "deleted"
+
+var deletedBody = deletedResponse{Status: statusDeleted}
