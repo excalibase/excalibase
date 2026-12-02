@@ -25,7 +25,9 @@ const (
 	errQueryRequired = "query is required"
 )
 
-var errInvalidProjectID = errors.New("invalid project id")
+const invalidProjectIDMessage = "invalid project id"
+
+var errInvalidProjectID = errors.New(invalidProjectIDMessage)
 
 // projectPools hands out a bounded pool per project whose sessions carry the
 // platform's statement and lock timeouts (projectdb.Opener).
