@@ -95,6 +95,14 @@ type documentTarget struct {
 // peer-line wait of a Kubernetes cluster and no more.
 const documentRecordProjectBudget = 3 * time.Minute
 
+// recordBudget is the time one project's record work may take.
+func (s *ProvisioningService) recordBudget() time.Duration {
+	if s.documentRecordBudget > 0 {
+		return s.documentRecordBudget
+	}
+	return documentRecordProjectBudget
+}
+
 const undoDeadline = 30 * time.Second
 
 func (s *ProvisioningService) fileDocumentEngineRecord(ctx context.Context, inst *domain.DatabaseInstance, primary string, pc *provisioner.ProvisionContext) error {
@@ -434,7 +442,7 @@ func (s *ProvisioningService) backfillOne(ctx context.Context, inst *domain.Data
 		result.Outcome, result.Reason = DocumentRecordRefused, "standing unavailable: "+err.Error()
 		return result
 	}
-	projectCtx, cancel := context.WithTimeout(ctx, documentRecordProjectBudget)
+	projectCtx, cancel := context.WithTimeout(ctx, s.recordBudget())
 	defer cancel()
 	outcome, err := s.EnsureDocumentEngineRecord(projectCtx, inst.ProjectID)
 	if err != nil {

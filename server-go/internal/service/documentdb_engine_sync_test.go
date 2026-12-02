@@ -642,3 +642,53 @@ func TestAStandingThatCannotBeReadRefusesTheProjectAndTouchesNothing(t *testing.
 		t.Error("a project whose standing could not be read was touched")
 	}
 }
+
+// blockingExec is a Kubernetes client whose exec hangs until its context ends.
+type blockingExec struct{ *k8s.MockClient }
+
+func (b blockingExec) ExecInPodStdin(ctx context.Context, _, _, _ string, _ []string, _ string) (string, error) {
+	<-ctx.Done()
+	return "", ctx.Err()
+}
+
+func returnsWithin(t *testing.T, limit time.Duration, work func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() { defer close(done); work() }()
+	select {
+	case <-done:
+	case <-time.After(limit):
+		t.Fatal("the work outlived its budget and kept the project lease")
+	}
+}
+
+func TestAHungExecDoesNotOutliveTheProjectBudget(t *testing.T) {
+	h := newMongoUsersHarness(t)
+	if err := h.declare(ordersCollection); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.k8sClient = blockingExec{h.kube}
+	h.svc.documentRecordBudget = 50 * time.Millisecond
+	returnsWithin(t, 5*time.Second, func() {
+		byProject, _ := backfillByProject(t, h)
+		if got := byProject[mongoProject]; got.Outcome != DocumentRecordRefused {
+			t.Errorf("hung sync: %+v", got)
+		}
+	})
+	if _, release, err := h.svc.holdMongoUsers(context.Background(), mongoProject); err != nil {
+		t.Errorf("the project lease was kept: %v", err)
+	} else {
+		release()
+	}
+}
+
+func TestAHungExecDoesNotHoldADeclareBeyondTheBudget(t *testing.T) {
+	h := newMongoUsersHarness(t).withEngine()
+	h.svc.k8sClient = blockingExec{h.kube}
+	h.svc.documentRecordBudget = 50 * time.Millisecond
+	returnsWithin(t, 5*time.Second, func() {
+		if err := h.declare(ordersCollection); err != nil {
+			t.Errorf("the declaration must stand when the record cannot be made: %v", err)
+		}
+	})
+}

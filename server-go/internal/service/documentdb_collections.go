@@ -109,7 +109,7 @@ func (s *ProvisioningService) recordAfterDeclaring(ctx context.Context, projectI
 	if !s.documentEngineOn() || !domain.HasDeclaredCollections(collections) {
 		return
 	}
-	budgeted, cancel := context.WithTimeout(ctx, documentRecordProjectBudget)
+	budgeted, cancel := context.WithTimeout(ctx, s.recordBudget())
 	defer cancel()
 	if _, err := s.EnsureDocumentEngineRecord(budgeted, projectID); err != nil {
 		s.syncReport("INFO: DocumentDB engine record of %s is not made yet, the sync will retry: %v", projectID, err)
