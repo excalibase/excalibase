@@ -29,6 +29,8 @@ const (
 	managedByLabel   = "app.kubernetes.io/managed-by"
 	prepareAppLabel  = "excalibase.io/app-prepare"
 	preparePodPrefix = "prepare-"
+	// spareMemory is enough for a gVisor sandbox to start; 16Mi was not.
+	spareMemory = "128Mi"
 	// prepareCleanup bounds the removal of the spare pod, which must not hang a deploy.
 	prepareCleanup = 30 * time.Second
 	// sparePodDeadline ends a spare the platform did not get to remove: the kubelet fails it after this long.
@@ -114,7 +116,7 @@ func spareJob(namespace string, workload *AppWorkload, node string, owner *appsv
 	app := template.Spec.Containers[0]
 	deployID := deployIDOf(workload)
 	name := preparePodPrefix + deployID
-	small := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("10m"), corev1.ResourceMemory: resource.MustParse("128Mi")}
+	small := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("10m"), corev1.ResourceMemory: resource.MustParse(spareMemory)}
 	automount, links, grace, deadline := false, false, int64(0), int64(sparePodDeadline/time.Second)
 	// Not the app's own label: restarts and capacity read pods by that one, and the spare is neither.
 	podLabels := map[string]string{managedByLabel: appManagedByValue, prepareLabel: deployID,
