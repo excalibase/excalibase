@@ -9,6 +9,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 )
 
@@ -103,5 +105,45 @@ func TestAppPreviews_AccessIsAudited(t *testing.T) {
 	if len(audit.entries) != 1 || audit.entries[0].Action != "app_preview.access.update" || audit.entries[0].ResourceID != "a1" ||
 		audit.entries[0].ProjectID != "p1" || !strings.Contains(audit.entries[0].Details, "publicLinks") {
 		t.Errorf("audit = %+v", audit.entries)
+	}
+}
+
+// previewStore is the one connection the settings routes read and write.
+type previewStore struct {
+	sitebuilds.Store
+	connection *sitebuilds.AppConnection
+}
+
+func (s *previewStore) GetAppConnection(context.Context, string, string) (*sitebuilds.AppConnection, error) {
+	return s.connection, nil
+}
+
+func (s *previewStore) SaveAppPreviewAccess(_ context.Context, _, _ string, access sitebuilds.PreviewAccess) error {
+	s.connection.Previews.PreviewAccess = access
+	return nil
+}
+
+type previewApps struct{}
+
+func (previewApps) Get(projectID, id string) (*apphost.App, error) {
+	return &apphost.App{ID: id, ProjectID: projectID, Name: id}, nil
+}
+
+// Changing the opt-ins through the route leaves an audit entry, and a refused change leaves none.
+func TestAppPreviews_AccessRouteWritesTheAuditEntry(t *testing.T) {
+	store := &previewStore{connection: &sitebuilds.AppConnection{}}
+	service := sitebuilds.NewService(store, nil, nil, nil, nil, sitebuilds.Options{Mode: sitebuilds.ModeOn})
+	service.EnableApps(sitebuilds.AppSupport{Apps: previewApps{}, Flags: features.NewStatic(features.AppGitBuilds, features.AppPreviews)})
+	audit := &recordedAudit{}
+	router := appPreviewRouter(service, true, audit)
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, appPreviewRequest("PUT", "/api/projects/p1/apps/a1/previews/access", "admin", `{"publicLinks":true}`))
+	if recorder.Code != http.StatusOK || len(audit.entries) != 1 || audit.entries[0].Action != "app_preview.access.update" {
+		t.Fatalf("status %d, audit %+v, body %s", recorder.Code, audit.entries, recorder.Body.String())
+	}
+	recorder = httptest.NewRecorder()
+	router.ServeHTTP(recorder, appPreviewRequest("PUT", "/api/projects/p1/apps/a1/previews/access", "admin", `{"forks":true}`))
+	if recorder.Code == http.StatusOK || len(audit.entries) != 1 {
+		t.Fatalf("a refused change: status %d, audit entries %d", recorder.Code, len(audit.entries))
 	}
 }

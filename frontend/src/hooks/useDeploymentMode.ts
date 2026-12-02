@@ -21,6 +21,7 @@ export type Feature =
   | 'authuser'
   | 'authguest'
   | 'sitepreviews'
+  | 'apppreviews'
   // On only on a single-host Docker/Podman install (EXC-670).
   | 'hostmetrics'
   | 'sitesserver'

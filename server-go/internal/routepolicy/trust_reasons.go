@@ -6,7 +6,7 @@ package routepolicy
 const (
 	whySitesExemptInV1        = "exempt in v1: site builds run on our own infrastructure (gVisor, behind the build egress proxy) and server-rendered sites run Workers under our Cloudflare account, so the app edge limits do not reach them; egress for builds and Workers is the EXC-844 follow-up"
 	whyGitSourceOnly          = "stores or removes the app's git source, or starts a git provider sign-in; renders nothing"
-	whyPreviewSetting         = "stores a preview setting; no container starts until a pull request opens, and that deploy is trust-gated"
+	whyPreviewSetting         = "stores the setting that lets pull requests start containers, so a limited account may not change it"
 	whyNeverRefusedForTrust   = "resuming or unsuspending is never refused for trust; the workload is rendered with the owner's class"
 	whyFunctionNoNewReach     = "removes a function or stores a secret; no new reach"
 	whyFunctionCode           = "creates or runs function code, or sets its egress list; a limited owner gets an empty allow-list"
