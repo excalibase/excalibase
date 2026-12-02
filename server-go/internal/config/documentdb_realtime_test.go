@@ -76,6 +76,8 @@ func TestDocumentDBRealtimeSQLGrantsTheWatcherNoDocumentTable(t *testing.T) {
 	for _, want := range []string{
 		"GRANT SELECT, INSERT, UPDATE ON " + DocumentDBSlotOwnersTable + " TO cdc_watcher",
 		"GRANT SELECT ON documentdb_api_catalog.collections TO cdc_watcher",
+		// DocumentDB's planner hook resolves its own types on every function call (EXC-929).
+		"GRANT USAGE ON SCHEMA documentdb_core, documentdb_api_internal TO cdc_watcher",
 	} {
 		if !strings.Contains(grants, want) {
 			t.Errorf("grants lack %q", want)

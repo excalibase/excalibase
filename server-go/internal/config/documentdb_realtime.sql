@@ -98,6 +98,9 @@ BEGIN
     GRANT SELECT, INSERT, UPDATE ON excalibase_cdc.excalibase_cdc_slot_owners TO cdc_watcher;
     GRANT USAGE ON SCHEMA documentdb_api_catalog TO cdc_watcher;
     GRANT SELECT ON documentdb_api_catalog.collections TO cdc_watcher;
+    -- DocumentDB's planner hook resolves its types in these on any function
+    -- call. They hold no table the role can read and no SECURITY DEFINER function.
+    GRANT USAGE ON SCHEMA documentdb_core, documentdb_api_internal TO cdc_watcher;
   END IF;
 END
 $grants$;
