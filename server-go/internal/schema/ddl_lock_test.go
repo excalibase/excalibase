@@ -289,6 +289,8 @@ func TestPostgresLockSetting(t *testing.T) {
 		{"REINDEX (CONCURRENTLY, CONCURRENTLY off) INDEX i", "SET lock_timeout = 300", true},
 		{"REINDEX (CONCURRENTLY) INDEX i; ALTER TABLE t ADD c int", "SET lock_timeout = 300", true},
 		{"REINDEX (CONCURRENTLY on) INDEX i", "SET lock_timeout = 0", true},
+		{"REINDEX (CONCURRENTLY, CONCURRENTLY/**/false) INDEX i", "SET lock_timeout = 300", true},
+		{`REINDEX (CONCURRENTLY, "concurrently" false) INDEX i`, "SET lock_timeout = 300", true},
 		{"REINDEX (VERBOSE, CONCURRENTLY) INDEX i", "SET lock_timeout = 0", true},
 	}
 	for _, tc := range cases {
