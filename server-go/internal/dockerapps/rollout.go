@@ -48,7 +48,13 @@ func (r *Runtime) ApplyAppWorkload(ctx context.Context, namespace string, worklo
 	}
 	// A retried apply starts this deploy over; Recreate also clears every other deploy.
 	if spec.Prepared && spec.Recreate {
-		return r.swapPrepared(ctx, spec, existing)
+		createFirst, err := r.canCreateBeforeStop(ctx)
+		if err != nil {
+			return err
+		}
+		if createFirst {
+			return r.swapPrepared(ctx, spec, existing)
+		}
 	}
 	stale := where(existing, func(c container.Summary) bool { return spec.Recreate || c.Labels[labelDeploy] == spec.DeployID })
 	if err := r.retire(ctx, stale); err != nil {
@@ -79,6 +85,20 @@ func (r *Runtime) swapPrepared(ctx context.Context, spec containerSpec, existing
 		return err
 	}
 	return r.start(ctx, ids)
+}
+
+// canCreateBeforeStop is whether a container made while the old one still runs is safe to leave created.
+// Podman's restart service starts every container with a restart policy, a created one too
+// (`podman start --all --filter restart-policy=unless-stopped` was run to see it), so a reboot between
+// the create and the stop of the old would run two writers on the disk. There the old copy stops first,
+// as in an unprepared deploy. Docker's daemon restarts only what was running before it went down; that
+// is read from its restore code, not run here.
+func (r *Runtime) canCreateBeforeStop(ctx context.Context) (bool, error) {
+	podman, err := IsPodman(ctx, r.engine)
+	if err != nil {
+		return false, err
+	}
+	return !podman, nil
 }
 
 func (r *Runtime) createReplicas(ctx context.Context, spec containerSpec) ([]string, error) {

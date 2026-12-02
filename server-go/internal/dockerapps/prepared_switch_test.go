@@ -93,3 +93,29 @@ func TestUnpreparedSwitch_StopsTheOldCopyFirst(t *testing.T) {
 		t.Errorf("with the flag off the old copy stops before the new is created: %v", calls)
 	}
 }
+
+// Podman's restart service starts a created container with a restart policy, so a reboot between creating the
+// new copy and stopping the old would run two writers: on Podman the old copy stops before the new is created.
+func TestPreparedSwitch_OnPodmanTheOldCopyStopsBeforeTheNewIsCreated(t *testing.T) {
+	h := startedDiskHarness(t)
+	h.engine.podman = true
+	before := len(h.engine.calls)
+	preparedDeploy(h, "dep-2")
+	calls := h.engine.calls[before:]
+	oldName, newName := appContainerName(testProject, "app-01", "dep-1", 0), appContainerName(testProject, "app-01", "dep-2", 0)
+	stopped, created := -1, -1
+	for i, call := range calls {
+		switch {
+		case stopped < 0 && strings.HasPrefix(call, "stop") && strings.Contains(call, oldName):
+			stopped = i
+		case created < 0 && strings.HasPrefix(call, "create") && strings.Contains(call, newName):
+			created = i
+		}
+	}
+	if stopped < 0 || created < 0 || stopped > created {
+		t.Errorf("on Podman the old copy must be gone before the new one exists: %v", calls)
+	}
+	if h.engine.mostWriters > 1 {
+		t.Errorf("%d containers ran on the disk at once", h.engine.mostWriters)
+	}
+}
