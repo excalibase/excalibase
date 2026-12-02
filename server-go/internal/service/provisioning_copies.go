@@ -42,7 +42,7 @@ func (s *ProvisioningService) sizeByCopies(ctx context.Context, req *domain.Prov
 		copies = *req.Copies
 	}
 	if !domain.ValidCopies(req.DBType, copies) {
-		return plan, fmt.Errorf("%w: %w", ErrInvalidCopies, domain.CopiesError(req.DBType, copies))
+		return plan, fmt.Errorf(wrappedPair, ErrInvalidCopies, domain.CopiesError(req.DBType, copies))
 	}
 	if copies > plan.MaxCopies {
 		return plan, fmt.Errorf("%w: the plan allows %d", ErrCopiesAbovePlan, plan.MaxCopies)

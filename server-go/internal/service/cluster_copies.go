@@ -54,9 +54,9 @@ func (s *ProvisioningService) liveCopies(ctx context.Context, inst *domain.Datab
 	if inst.NoDatabase || s.requireKubernetes(inst) != nil || inst.Status == string(domain.StageFailed) || domain.IsDeletionStatus(inst.Status) {
 		return 1, nil
 	}
-	gvr, name, field := k8s.CNPGClusterGVR, inst.ProjectID+postgresSuffix, "instances"
+	gvr, name, field := k8s.CNPGClusterGVR, inst.ProjectID+postgresSuffix, cnpgInstancesField
 	if inst.DBType == domain.MySQL {
-		gvr, name, field = k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.ProjectID), "replicas"
+		gvr, name, field = k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.ProjectID), mocoReplicasField
 	}
 	cluster, err := s.k8sClient.GetCRD(ctx, gvr, inst.Namespace, name)
 	if err != nil {
@@ -122,7 +122,7 @@ func (s *ProvisioningService) SetCopies(ctx context.Context, projectID string, c
 		return err
 	}
 	if !domain.ValidCopies(inst.DBType, copies) {
-		return fmt.Errorf("%w: %w", ErrInvalidCopies, domain.CopiesError(inst.DBType, copies))
+		return fmt.Errorf(wrappedPair, ErrInvalidCopies, domain.CopiesError(inst.DBType, copies))
 	}
 	if inst.DBType == domain.MySQL {
 		return ErrCopiesMySQLNotYet
@@ -200,8 +200,8 @@ func (s *ProvisioningService) recordCopies(ctx context.Context, inst *domain.Dat
 
 // clusterShape is the size one copy of the cluster has now, as a plan for that many copies.
 func clusterShape(cluster *unstructured.Unstructured, copies int) (config.TierConfig, string, error) {
-	cpu, _, _ := unstructured.NestedString(cluster.Object, "spec", "resources", "limits", "cpu")
-	memory, _, _ := unstructured.NestedString(cluster.Object, "spec", "resources", "limits", "memory")
+	cpu, _, _ := unstructured.NestedString(cluster.Object, "spec", "resources", resourceLimits, "cpu")
+	memory, _, _ := unstructured.NestedString(cluster.Object, "spec", "resources", resourceLimits, resourceMemory)
 	disk, err := k8s.ClusterStorageSize(cluster)
 	if err != nil {
 		return config.TierConfig{}, "", err
@@ -255,3 +255,11 @@ func (s *ProvisioningService) RequireOrgCopiesWithin(ctx context.Context, orgID 
 	}
 	return nil
 }
+
+const (
+	// wrappedPair joins a sentinel to the detail that explains it.
+	wrappedPair       = "%w: %w"
+	mocoReplicasField = "replicas"
+	resourceLimits    = "limits"
+	resourceMemory    = "memory"
+)

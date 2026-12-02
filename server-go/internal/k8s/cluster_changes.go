@@ -113,7 +113,7 @@ func WithTier(cluster *unstructured.Unstructured, tier config.TierConfig, disk s
 	}
 	storageClass, _, _ := unstructured.NestedString(spec, "storage", "storageClass")
 	delete(spec, "affinity")
-	ready, _, _ := unstructured.NestedInt64(cluster.Object, "status", "readyInstances")
+	ready, _, _ := unstructured.NestedInt64(cluster.Object, "status", statusReadyInstances)
 	applyTierSizing(spec, tier, storageClass, int(ready))
 	_ = unstructured.SetNestedField(spec, disk, "storage", "size")
 	params := postgresParameters(spec)
@@ -263,7 +263,7 @@ func WithSizingOf(cluster, previous *unstructured.Unstructured) *unstructured.Un
 	maps.Copy(params, auditParameters(current))
 	_ = unstructured.SetNestedMap(changed.Object, params, "spec", "postgresql", "parameters")
 	restored, _, _ := unstructured.NestedInt64(previous.Object, "spec", "instances")
-	ready, _, _ := unstructured.NestedInt64(cluster.Object, "status", "readyInstances")
+	ready, _, _ := unstructured.NestedInt64(cluster.Object, "status", statusReadyInstances)
 	spec, _, _ := unstructured.NestedMap(changed.Object, "spec")
 	// The rule is derived for the restored count and the copies ready now: copying
 	// a "required" back onto a cluster whose copies are not there yet would stall its writes.
@@ -288,8 +288,11 @@ func WithCopies(cluster *unstructured.Unstructured, copies int) *unstructured.Un
 		spec["affinity"] = oneInstancePerNode()
 	}
 	applyUpdatePolicy(spec, copies)
-	ready, _, _ := unstructured.NestedInt64(cluster.Object, "status", "readyInstances")
+	ready, _, _ := unstructured.NestedInt64(cluster.Object, "status", statusReadyInstances)
 	applyReplicationGuarantee(spec, copies, int(ready))
 	_ = unstructured.SetNestedMap(changed.Object, spec, "spec")
 	return changed
 }
+
+// statusReadyInstances is the cluster status field counting the instances that serve.
+const statusReadyInstances = "readyInstances"
