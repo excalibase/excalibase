@@ -114,7 +114,7 @@ func spareJob(namespace string, workload *AppWorkload, node string, owner *appsv
 	app := template.Spec.Containers[0]
 	deployID := deployIDOf(workload)
 	name := preparePodPrefix + deployID
-	small := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("10m"), corev1.ResourceMemory: resource.MustParse("16Mi")}
+	small := corev1.ResourceList{corev1.ResourceCPU: resource.MustParse("10m"), corev1.ResourceMemory: resource.MustParse("128Mi")}
 	automount, links, grace, deadline := false, false, int64(0), int64(sparePodDeadline/time.Second)
 	// Not the app's own label: restarts and capacity read pods by that one, and the spare is neither.
 	podLabels := map[string]string{managedByLabel: appManagedByValue, prepareLabel: deployID,
