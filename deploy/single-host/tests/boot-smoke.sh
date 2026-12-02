@@ -18,6 +18,8 @@
 # DocumentDB projects (EXC-930, documentdb-engine-journey.sh): the platform files each project's engine
 # record, a project's key reads and writes its own collections, and another project's key reaches none of
 # them. Needs GRAPHQL_IMAGE to be an engine that serves document projects.
+# DOCUMENTDB_REALTIME=1 (with DOCUMENTDB=1) turns realtime on
+# and walks document watchers (EXC-929, documentdb-realtime-journey.sh).
 # PG_BACKUPS=1 walks the Postgres project's default backups (EXC-593,
 # postgres-backup-journey.sh): schedule, WAL archive, point-in-time and
 # in-place restore, pause, purge.
@@ -158,6 +160,7 @@ sed -i '/^EDGE_HTTP_PORT=\|^EDGE_HTTPS_PORT=/d; s|^FILES_PUBLIC_URL=.*|FILES_PUB
 [ -n "${APPS:-}" ] && echo "APP_DOMAIN_RESOLVER=$SMOKE_DNS:53" >> "$W/.env"
 [ -n "${MYSQL:-}" ] && echo "FEATURE_MYSQL=true" >> "$W/.env"
 [ -n "${DOCUMENTDB_ENGINE:-}" ] && echo "FEATURE_DOCUMENTDBENGINE=true" >> "$W/.env"
+[ -n "${DOCUMENTDB_REALTIME:-}" ] && echo "FEATURE_DOCUMENTDB_REALTIME=true" >> "$W/.env"
 [ -n "${MAJOR_UPGRADE:-}" ] && echo "FEATURE_MAJORUPGRADE=true" >> "$W/.env"
 echo "FEATURE_DBREADADDRESS=true" >> "$W/.env"
 # The read-only login and rotation ending old sessions (EXC-675, rotation-journey.sh).
@@ -380,6 +383,7 @@ fi
 [ -n "${FUNCTIONS:-}" ] && . "$TESTS/functions-journey.sh"
 [ -n "${DOCUMENTDB:-}" ] && . "$TESTS/documentdb-journey.sh"
 [ -n "${DOCUMENTDB:-}" ] && [ -n "${DOCUMENTDB_ENGINE:-}" ] && . "$TESTS/documentdb-engine-journey.sh"
+[ -n "${DOCUMENTDB:-}" ] && [ -n "${DOCUMENTDB_REALTIME:-}" ] && . "$TESTS/documentdb-realtime-journey.sh"
 [ -n "${MYSQL:-}" ] && . "$TESTS/mysql-journey.sh"
 [ -n "${PG_BACKUPS:-}" ] && . "$TESTS/postgres-backup-journey.sh"
 [ -n "${MAJOR_UPGRADE:-}" ] && . "$TESTS/major-upgrade-journey.sh"
