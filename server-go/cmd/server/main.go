@@ -168,11 +168,8 @@ func checkListenerConfig(cfg config.AppConfig) {
 	}
 }
 
-// runServer initialises all dependencies and starts the HTTP server.
-func runServer(cfg config.AppConfig) {
-	checkListenerConfig(cfg)
-	sqlStore := buildPlatformStore(cfg)
-	defer sqlStore.Close()
+// checkBootPolicy stops the boot on a trust, credits or measurement setting that cannot work.
+func checkBootPolicy(cfg config.AppConfig, sqlStore storage.PlatformStore) {
 	if err := trustBackfillCheck(cfg, sqlStore); err != nil {
 		log.Fatal(err)
 	}
@@ -182,6 +179,14 @@ func runServer(cfg config.AppConfig) {
 	if err := measurementFlagsError(netMeterOn(cfg), behaviourReviewOn(cfg)); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// runServer initialises all dependencies and starts the HTTP server.
+func runServer(cfg config.AppConfig) {
+	checkListenerConfig(cfg)
+	sqlStore := buildPlatformStore(cfg)
+	defer sqlStore.Close()
+	checkBootPolicy(cfg, sqlStore)
 	wirePlanBudget(cfg, sqlStore)
 
 	// Use platform store as InstanceStore (same interface)
