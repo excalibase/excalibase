@@ -106,6 +106,14 @@ func WithStorageSize(cluster *unstructured.Unstructured, size string) *unstructu
 // way a new cluster of that tier is, on a disk of disk. Its storage class and
 // tenant settings are kept. The caller has checked disk is within the tier.
 func WithTier(cluster *unstructured.Unstructured, tier config.TierConfig, disk string) *unstructured.Unstructured {
+	ready, _, _ := unstructured.NestedInt64(cluster.Object, statusField, statusReadyInstances)
+	return WithTierReady(cluster, tier, disk, int(ready))
+}
+
+// WithTierReady is WithTier with the ready count the replication rule is derived
+// from named by the caller: a plan change with per-database copies off passes the
+// plan's own count, so it keeps the rule it always had.
+func WithTierReady(cluster *unstructured.Unstructured, tier config.TierConfig, disk string, ready int) *unstructured.Unstructured {
 	changed := cluster.DeepCopy()
 	spec, _, _ := unstructured.NestedMap(changed.Object, "spec")
 	if spec == nil {
@@ -113,8 +121,7 @@ func WithTier(cluster *unstructured.Unstructured, tier config.TierConfig, disk s
 	}
 	storageClass, _, _ := unstructured.NestedString(spec, "storage", "storageClass")
 	delete(spec, "affinity")
-	ready, _, _ := unstructured.NestedInt64(cluster.Object, statusField, statusReadyInstances)
-	applyTierSizing(spec, tier, storageClass, int(ready))
+	applyTierSizing(spec, tier, storageClass, ready)
 	_ = unstructured.SetNestedField(spec, disk, "storage", "size")
 	params := postgresParameters(spec)
 	// The plan owns the upload interval: one that names none gets the operator's, not the last plan's.

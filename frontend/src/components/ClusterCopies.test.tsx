@@ -75,6 +75,22 @@ describe('copies control', () => {
     );
   });
 
+  test('the confirmation says how long writes fail when copies go down', async () => {
+    const user = userEvent.setup();
+    renderCard({ ...settings, instances: 3 });
+    await user.selectOptions(await screen.findByTestId('copies-select'), '1');
+    await user.click(screen.getByTestId('copies-apply-btn'));
+    expect(await screen.findByText(/Writes fail for about 20 seconds/)).toBeInTheDocument();
+  });
+
+  test('the confirmation says three copies restart the primary once when they are ready', async () => {
+    const user = userEvent.setup();
+    renderCard(settings);
+    await user.selectOptions(await screen.findByTestId('copies-select'), '3');
+    await user.click(screen.getByTestId('copies-apply-btn'));
+    expect(await screen.findByText(/fails writes for about 10 seconds/)).toBeInTheDocument();
+  });
+
   test('the same count cannot be applied', async () => {
     renderCard(settings);
     expect(await screen.findByTestId('copies-apply-btn')).toBeDisabled();

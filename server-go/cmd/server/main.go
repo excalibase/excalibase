@@ -2255,12 +2255,15 @@ func serveConfigAt(cfg config.AppConfig, flags features.Flags, now func() time.T
 		Credits *creditTermsBody `json:"credits,omitempty"`
 		// SupportEmail is where a customer writes to add credit or appeal; the same address the mails give.
 		SupportEmail string `json:"supportEmail,omitempty"`
+		// SingleHost is true on a Docker/Podman install, which runs one copy of each database (ADR 0038).
+		SingleHost bool `json:"singleHost,omitempty"`
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		body := configBody{DeploymentMode: cfg.DeploymentMode, AppHosting: cfg.AppHostingEnabled, Sites: cfg.SitesAvailable(),
 			SiteGitBuilds: cfg.SiteGitBuildsOn(),
 			CustomDomains: customDomainsOn(cfg), SiteCustomDomains: cfg.SitesCustomDomainsAvailable(), Features: features.Snapshot(r.Context(), flags),
-			APIURL: strings.TrimRight(cfg.PublicBaseURL, "/"), AdminHost: cfg.AdminHost, AdminConsole: !cfg.AdminConsoleDisabled(), SupportEmail: cfg.SupportEmail}
+			APIURL: strings.TrimRight(cfg.PublicBaseURL, "/"), AdminHost: cfg.AdminHost, AdminConsole: !cfg.AdminConsoleDisabled(), SupportEmail: cfg.SupportEmail,
+			SingleHost: cfg.ProvisionerMode == "docker"}
 		if features.Enabled(r.Context(), flags, features.Credits) {
 			body.Credits = &creditTermsBody{TermsVersion: cfg.Credits.TermsVersion, TermsURL: cfg.Credits.TermsURL, BillingStartsAt: announcedBillingStart(cfg, now())}
 		}

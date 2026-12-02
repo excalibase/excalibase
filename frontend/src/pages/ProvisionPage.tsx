@@ -10,7 +10,7 @@ import { usePostgresCatalog, findMajor, type PostgresMajor } from '../api/postgr
 import { PostgresVersionPicker } from '../components/PostgresVersionPicker';
 import { MySQLVersionPicker } from '../components/MySQLVersionPicker';
 import { useMySQLCatalog } from '../api/mysqlCatalog';
-import { useFeatureEnabled } from '../hooks/useDeploymentMode';
+import { useFeatureEnabled, useSingleHost } from '../hooks/useDeploymentMode';
 import type { DatabaseSettings } from '../types';
 import { DOCUMENTDB_LABEL } from '../utils/engine';
 import { serverErrorMessage } from '../utils/serverError';
@@ -142,8 +142,7 @@ export function ProvisionPage() {
   const mysqlCatalog = useMySQLCatalog(mysqlOn);
   const { enabled: choosePasswordOn } = useFeatureEnabled('onetimecredentials');
   const { enabled: copiesOn } = useFeatureEnabled('dbha');
-  // Only a single-host install has host metrics; it runs one copy of each database (ADR 0038).
-  const { enabled: singleHost } = useFeatureEnabled('hostmetrics');
+  const singleHost = useSingleHost();
   const [copies, setCopies] = useState(1);
   const [password, setPassword] = useState('');
   // The one-time password, held here only until the customer has saved it.

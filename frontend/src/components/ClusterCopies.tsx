@@ -10,8 +10,19 @@ const inputClass =
 const MEANING: Record<number, string> = {
   1: 'one copy: no standby, so a machine failure means downtime until restore',
   2: 'one standby: automatic failover, a write may be lost if the standby is down at the time',
-  3: 'two standbys: automatic failover and no acknowledged write is lost',
+  3: 'two standbys: automatic failover, and once all three copies are ready no acknowledged write is lost',
 };
+
+// Measured on a three-node cluster: dropping to one copy restarts the primary,
+// and three copies restart it once more when all are ready.
+function writeNote(from: number, to: number): string {
+  if (to < from) {
+    return 'The extra copies and their disks are removed. Writes fail for about 20 seconds while the primary restarts.';
+  }
+  return to === 3
+    ? 'New copies take time to catch up. Once all three are ready the database restarts its primary once, which fails writes for about 10 seconds.'
+    : 'New copies take time to catch up.';
+}
 
 const copiesWord = (count: number) => (count === 1 ? 'copy' : 'copies');
 
@@ -78,7 +89,7 @@ export function ClusterCopies({ projectId, settings, busy }: ClusterCopiesProps)
           change.mutate(wanted);
         }}
         title={`Run ${wanted} ${copiesWord(wanted)}`}
-        message={`The database goes from ${settings.instances} to ${wanted} ${copiesWord(wanted)} of ${settings.cpu} CPU and ${settings.memory} memory each, one per machine, while it keeps running. ${wanted > settings.instances ? 'New copies take time to catch up.' : 'The extra copies and their disks are removed.'}`}
+        message={`The database goes from ${settings.instances} to ${wanted} ${copiesWord(wanted)} of ${settings.cpu} CPU and ${settings.memory} memory each, one per machine, while it keeps running. ${writeNote(settings.instances, wanted)}`}
         confirmLabel="Change"
         loading={change.isPending}
       />

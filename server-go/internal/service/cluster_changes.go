@@ -272,6 +272,9 @@ func (s *ProvisioningService) applyOrgTier(ctx context.Context, projectID string
 		return err
 	}
 	retiered := k8s.WithTier(cluster, plan, disk)
+	if !s.perDatabaseCopies(ctx) {
+		retiered = k8s.WithTierReady(cluster, plan, disk, plan.Instances)
+	}
 	putBack, err := s.reserveResize(ctx, inst, plan, disk)
 	if err != nil {
 		return err

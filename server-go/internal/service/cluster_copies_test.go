@@ -189,6 +189,10 @@ func TestApplyOrgTier_FeatureOffFollowsThePlanAndRecordsIt(t *testing.T) {
 	if got := recordedCopies(t, store); got != 3 {
 		t.Errorf("recorded copies = %d, want 3", got)
 	}
+	sync, found, _ := unstructured.NestedMap(opsCluster(t, mock).Object, "spec", "postgresql", "synchronous")
+	if !found || sync["dataDurability"] != "required" {
+		t.Errorf("a plan change with the choice off must keep today's required rule, got %v", sync)
+	}
 }
 
 // R1: a row an older server wrote has no copies; they are read from the cluster once, never from the plan.
@@ -387,5 +391,18 @@ func TestRestorePlan_ASourceWithNoCountedCopiesRestoresWithOne(t *testing.T) {
 	plan, err := svc.RestorePlan(context.Background(), source)
 	if err != nil || plan.Config.Instances != 1 {
 		t.Fatalf("restored with %d copies (%v), want 1", plan.Config.Instances, err)
+	}
+}
+
+// A single host runs one copy, and a restored row records it, so the budget does not bill the plan's three.
+func TestSingleHostRestoredRowsRecordOneCopy(t *testing.T) {
+	src := &domain.DatabaseInstance{ProjectID: "src", OrgID: "org1", DBType: domain.PostgreSQL, DatabaseName: "app"}
+	docker := restoredDockerInstance(src, restoredDockerSpec{projectID: "dst", containerID: "c", containerName: "n", dbName: "app"})
+	if docker.Copies == nil || *docker.Copies != 1 {
+		t.Errorf("a restored Postgres container records %v copies, want 1", docker.Copies)
+	}
+	mysqlRow := hostMySQLRestoredRow(src, domain.RestoreRequest{TargetProjectID: "dst2", NewProjectName: "n"}, "c", RestorePlan{})
+	if mysqlRow.Copies == nil || *mysqlRow.Copies != 1 {
+		t.Errorf("a restored MySQL container records %v copies, want 1", mysqlRow.Copies)
 	}
 }

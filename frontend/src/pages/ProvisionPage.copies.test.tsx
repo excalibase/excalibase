@@ -23,7 +23,7 @@ function plan(tier: string, maxCopies: number) {
 function renderPage(options: { feature: boolean; tier: string; maxCopies: number; singleHost?: boolean }) {
   vi.mocked(listMyOrgs).mockResolvedValue([{ id: 'org-1', name: 'Acme', slug: 'acme', tier: options.tier, ownerId: 'u1' }]);
   vi.mocked(api.get).mockImplementation(async (url: string) => {
-    if (url === '/config') return { data: { deploymentMode: 'cloud', features: { dbha: options.feature, hostmetrics: options.singleHost ?? false } } } as never;
+    if (url === '/config') return { data: { deploymentMode: 'cloud', singleHost: options.singleHost ?? false, features: { dbha: options.feature } } } as never;
     if (url === '/postgres/catalog') return { data: CATALOG } as never;
     if (url === '/tiers') return { data: [plan(options.tier, options.maxCopies)] } as never;
     throw new Error(`unexpected GET ${url}`);
