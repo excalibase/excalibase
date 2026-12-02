@@ -1,0 +1,268 @@
+//go:build live3node
+
+package k8s
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/domain"
+)
+
+// EXC-904: copies on a real three-node cluster with the real CloudNativePG operator.
+// Needs a k3d cluster with three nodes (k3d cluster create ha --agents 2) and the
+// operator installed; KUBECONFIG names it and HA_AGENT_PREFIX the k3d node containers.
+//
+//	go test ./internal/k8s/ -tags=live3node -run TestLive3NodePostgresCopies -v -count=1 -timeout 40m
+
+const (
+	haNamespace = "ha-lab"
+	haProject   = "hapg"
+	haCluster   = haProject + postgresSuffix
+)
+
+func kubectlOut(t *testing.T, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("kubectl", args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("kubectl %s: %v: %s", strings.Join(args, " "), err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func kubectlTry(args ...string) (string, error) {
+	out, err := exec.Command("kubectl", args...).CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+func haStatusInt(c *unstructured.Unstructured, fields ...string) int {
+	v, _, _ := unstructured.NestedInt64(c.Object, fields...)
+	return int(v)
+}
+
+func haWaitReady(t *testing.T, client *Client, want int, within time.Duration) {
+	t.Helper()
+	haEventually(t, fmt.Sprintf("%d instances ready", want), within, func() bool {
+		c, err := client.GetCRD(context.Background(), CNPGClusterGVR, haNamespace, haCluster)
+		return err == nil && haStatusInt(c, "status", "readyInstances") == want && haStatusInt(c, "spec", "instances") == want
+	})
+}
+
+func haDurability(t *testing.T, client *Client) string {
+	t.Helper()
+	c, err := client.GetCRD(context.Background(), CNPGClusterGVR, haNamespace, haCluster)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sync, _, _ := unstructured.NestedMap(c.Object, "spec", "postgresql", "synchronous")
+	rule, _ := sync["dataDurability"].(string)
+	return rule
+}
+
+func haChange(t *testing.T, client *Client, change func(*unstructured.Unstructured) *unstructured.Unstructured) {
+	t.Helper()
+	ctx := context.Background()
+	for attempt := 0; attempt < 5; attempt++ {
+		c, err := client.GetCRD(ctx, CNPGClusterGVR, haNamespace, haCluster)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = client.UpdateCRD(ctx, CNPGClusterGVR, haNamespace, change(c)); err == nil {
+			return
+		}
+		time.Sleep(time.Second)
+	}
+	t.Fatal("the change was not accepted")
+}
+
+const haWriter = `
+export PGCONNECT_TIMEOUT=2
+psql -qAt -c "create table if not exists w(n int, t timestamptz)" >/dev/null 2>&1
+i=0
+while true; do
+  i=$((i+1))
+  if psql -v ON_ERROR_STOP=1 -qAt -c "insert into w values ($i, now())" >/dev/null 2>&1; then echo "ok $i $(date +%s.%N)"; else echo "fail $i $(date +%s.%N)"; fi
+  sleep 0.2
+done
+`
+
+type writes struct{ ok, fail int }
+
+func haStartWriter(t *testing.T) {
+	t.Helper()
+	manifest := fmt.Sprintf(`apiVersion: v1
+kind: Pod
+metadata: {name: writer, namespace: %s}
+spec:
+  nodeSelector: {kubernetes.io/hostname: %s}
+  containers:
+  - name: w
+    image: ghcr.io/cloudnative-pg/postgresql:17
+    command: ["bash","-c"]
+    args: [%q]
+    env:
+    - {name: PGHOST, value: %s-rw}
+    - {name: PGDATABASE, value: app}
+    - {name: PGUSER, valueFrom: {secretKeyRef: {name: %s-app, key: username}}}
+    - {name: PGPASSWORD, valueFrom: {secretKeyRef: {name: %s-app, key: password}}}
+`, haNamespace, os.Getenv("HA_WRITER_NODE"), haWriter, haCluster, haCluster, haCluster)
+	cmd := exec.Command("kubectl", "apply", "-f", "-")
+	cmd.Stdin = strings.NewReader(manifest)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("writer: %v: %s", err, out)
+	}
+	haEventually(t, "writer running", 3*time.Minute, func() bool {
+		out, _ := kubectlTry("-n", haNamespace, "get", "pod", "writer", "-o", "jsonpath={.status.phase}")
+		return out == "Running"
+	})
+}
+
+// haWrites counts the writer's outcomes between two unix times and the longest stretch with no success.
+func haWrites(t *testing.T, from, to float64) (writes, float64) {
+	t.Helper()
+	log := kubectlOut(t, "-n", haNamespace, "logs", "writer", "--timestamps=false")
+	var w writes
+	var lastOK, longest float64
+	for _, line := range strings.Split(log, "\n") {
+		f := strings.Fields(line)
+		if len(f) != 3 {
+			continue
+		}
+		at, err := strconv.ParseFloat(f[2], 64)
+		if err != nil || at < from || at > to {
+			continue
+		}
+		if f[0] == "ok" {
+			w.ok++
+			if lastOK > 0 && at-lastOK > longest {
+				longest = at - lastOK
+			}
+			lastOK = at
+		} else {
+			w.fail++
+		}
+	}
+	return w, longest
+}
+
+func haNow() float64 { return float64(time.Now().UnixNano()) / 1e9 }
+
+func TestLive3NodePostgresCopies(t *testing.T) {
+	client, err := NewClientWith(ClientOptions{KubeconfigPath: os.Getenv("KUBECONFIG")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	tier, _ := config.GetTierConfig(domain.Standard)
+	tier.Instances, tier.CPU, tier.Memory, tier.StorageSize = 1, "250m", "512Mi", "1Gi"
+	cluster := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
+		ProjectID: haProject, Namespace: haNamespace, Tier: tier, StorageClass: "local-path",
+		ImageName: "ghcr.io/cloudnative-pg/postgresql:17", AllowPlaintext: true,
+	})
+	_, _ = kubectlTry("create", "namespace", haNamespace)
+	// The first copy lands on an agent: the control-plane node must outlive the machine we stop.
+	kubectlOut(t, "cordon", os.Getenv("HA_WRITER_NODE"))
+	if err := client.ApplyCRD(ctx, CNPGClusterGVR, haNamespace, cluster); err != nil {
+		t.Fatalf("create the cluster: %v", err)
+	}
+	haWaitReady(t, client, 1, 6*time.Minute)
+	kubectlOut(t, "uncordon", os.Getenv("HA_WRITER_NODE"))
+	haStartWriter(t)
+	time.Sleep(10 * time.Second)
+
+	// 1 -> 3 with writes going.
+	start := haNow()
+	haChange(t, client, func(c *unstructured.Unstructured) *unstructured.Unstructured { return WithCopies(c, 3) })
+	if got := haDurability(t, client); got != "preferred" {
+		t.Errorf("growing started at %q, want preferred", got)
+	}
+	haWaitReady(t, client, 3, 8*time.Minute)
+	grown := haNow()
+	w, gap := haWrites(t, start, grown)
+	t.Logf("1->3: %d ok, %d failed, longest gap without a write %.1fs, took %.0fs", w.ok, w.fail, gap, grown-start)
+	if w.fail > 0 {
+		t.Errorf("growing from 1 to 3 failed %d writes", w.fail)
+	}
+
+	// The reconcile's step: required once all three are ready, never before.
+	haChange(t, client, func(c *unstructured.Unstructured) *unstructured.Unstructured {
+		raised, changed := RaiseSynchronousRule(c)
+		if !changed {
+			t.Error("RaiseSynchronousRule did nothing with all three ready")
+		}
+		return raised
+	})
+	if got := haDurability(t, client); got != "required" {
+		t.Errorf("after the reconcile the rule is %q, want required", got)
+	}
+	time.Sleep(15 * time.Second)
+
+	// Kill the primary's machine and time the failover.
+	primary := kubectlOut(t, "-n", haNamespace, "get", "cluster", haCluster, "-o", "jsonpath={.status.currentPrimary}")
+	node := kubectlOut(t, "-n", haNamespace, "get", "pod", primary, "-o", "jsonpath={.spec.nodeName}")
+	t.Logf("primary %s on %s; stopping that machine", primary, node)
+	killed := haNow()
+	if out, err := exec.Command("docker", "stop", "-t", "0", node).CombinedOutput(); err != nil {
+		t.Fatalf("docker stop %s: %v: %s", node, err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command("docker", "start", node).Run() })
+	var promoted float64
+	haEventually(t, "a new primary", 6*time.Minute, func() bool {
+		now, err := kubectlTry("-n", haNamespace, "get", "cluster", haCluster, "-o", "jsonpath={.status.currentPrimary}")
+		if err == nil && now != "" && now != primary {
+			promoted = haNow()
+			return true
+		}
+		return false
+	})
+	haEventually(t, "writes again", 6*time.Minute, func() bool {
+		w, _ := haWrites(t, killed, haNow())
+		return w.ok > 0
+	})
+	log := kubectlOut(t, "-n", haNamespace, "logs", "writer")
+	firstOK := 0.0
+	for _, line := range strings.Split(log, "\n") {
+		f := strings.Fields(line)
+		if len(f) == 3 && f[0] == "ok" {
+			if at, _ := strconv.ParseFloat(f[2], 64); at > killed && (firstOK == 0 || at < firstOK) {
+				firstOK = at
+			}
+		}
+	}
+	t.Logf("FAILOVER: machine stopped -> new primary reported %.1fs; -> first write accepted %.1fs", promoted-killed, firstOK-killed)
+
+	// Bring the machine back, then 3 -> 1 with writes going.
+	if out, err := exec.Command("docker", "start", node).CombinedOutput(); err != nil {
+		t.Fatalf("docker start %s: %v: %s", node, err, out)
+	}
+	haWaitReady(t, client, 3, 10*time.Minute)
+	start = haNow()
+	haChange(t, client, func(c *unstructured.Unstructured) *unstructured.Unstructured { return WithCopies(c, 1) })
+	haWaitReady(t, client, 1, 8*time.Minute)
+	shrunk := haNow()
+	w, gap = haWrites(t, start, shrunk)
+	t.Logf("3->1: %d ok, %d failed, longest gap %.1fs, took %.0fs; rule now %q", w.ok, w.fail, gap, shrunk-start, haDurability(t, client))
+	if haDurability(t, client) != "" {
+		t.Errorf("one copy keeps a replication rule %q", haDurability(t, client))
+	}
+}
+
+func haEventually(t *testing.T, desc string, timeout time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("%s: not true after %s", desc, timeout)
+		}
+		time.Sleep(time.Second)
+	}
+}
