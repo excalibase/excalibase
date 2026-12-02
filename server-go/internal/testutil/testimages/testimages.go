@@ -6,6 +6,7 @@
 package testimages
 
 const (
+	NginxUnprivileged128 = "nginxinc/nginx-unprivileged:1.28@sha256:0b31859f91f223bd3f741a25946839012740b31dcb4b7f29a79f229ed4e0c5d6"
 	Postgres14Alpine     = "postgres:14-alpine@sha256:e7d9e6aac7fe3232f7661da103aebc0ce38b04105b46af5e9edd5ef6bc343f20"
 	Postgres15Alpine     = "postgres:15-alpine@sha256:71280c83ff4f237f613c69f706729310e1ab65f70f6c06824bc53ba6b7480875"
 	Postgres16Alpine     = "postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d"

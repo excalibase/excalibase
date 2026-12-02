@@ -28,6 +28,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 	"github.com/excalibase/provisioning-poc/internal/testutil/gvisortest"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgstore"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"github.com/excalibase/provisioning-poc/pkg/vault"
 )
 
@@ -40,16 +41,16 @@ const (
 )
 
 // A template of three apps: FREE holds two.
-const threeAppTemplate = `
+var threeAppTemplate = strings.ReplaceAll(`
 format: excalibase.template/v1
 id: three
 name: Three apps
 summary: More apps than FREE holds.
 apps:
-  - {name: one, image: "nginxinc/nginx-unprivileged:1.27@sha256:f9dfa9c20b2b0b7c5cc830374f22f23dee3f750b6c5291ca7e0330b5c88e6403", port: 8080, replicas: 1}
-  - {name: two, image: "nginxinc/nginx-unprivileged:1.27@sha256:f9dfa9c20b2b0b7c5cc830374f22f23dee3f750b6c5291ca7e0330b5c88e6403", port: 8080, replicas: 1}
-  - {name: three, image: "nginxinc/nginx-unprivileged:1.27@sha256:f9dfa9c20b2b0b7c5cc830374f22f23dee3f750b6c5291ca7e0330b5c88e6403", port: 8080, replicas: 1}
-`
+  - {name: one, image: "IMAGE", port: 8080, replicas: 1}
+  - {name: two, image: "IMAGE", port: 8080, replicas: 1}
+  - {name: three, image: "IMAGE", port: 8080, replicas: 1}
+`, "IMAGE", testimages.NginxUnprivileged127)
 
 // failingKube fails the apply of one app's workload, after the apps before it were applied.
 type failingKube struct {

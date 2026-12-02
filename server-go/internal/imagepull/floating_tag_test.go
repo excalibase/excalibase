@@ -56,6 +56,17 @@ func TestFloatingImageGuardCatchesATagOnly(t *testing.T) {
 	}
 }
 
+func TestFloatingImageGuardReadsTaggedHelpersToo(t *testing.T) {
+	dir := t.TempDir()
+	source := integrationTagLine + "package x\n\nvar a = \"postgres:16-alpine\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "helper.go"), []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := floatingImages(dir, map[string]bool{"postgres": true}); err != nil || len(found) != 1 {
+		t.Errorf("want one finding in a tagged helper, got %v %v", found, err)
+	}
+}
+
 func TestFloatingImageGuardAcceptsPinsAndTestData(t *testing.T) {
 	repositories := map[string]bool{"postgres": true}
 	declarations := []string{
@@ -100,11 +111,12 @@ func mirroredRepositories(t *testing.T) map[string]bool {
 }
 
 // floatingImages lists "path:line" for each string literal in an integration or live test that names
-// a mirrored repository, or any other registry's image, by tag without a digest.
+// a mirrored repository, or any other registry's image, by tag without a digest. Helpers that carry an
+// integration or live build tag count too: a shared test database image is started by many tests.
 func floatingImages(root string, repositories map[string]bool) ([]string, error) {
 	var found []string
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || !strings.HasSuffix(path, "_test.go") {
+		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") {
 			return err
 		}
 		source, err := os.ReadFile(path)
@@ -163,20 +175,17 @@ func TestEveryTestImageIsListedForTheMirrorAtItsDigest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, match := range regexp.MustCompile(`= "([^"@]+)"`).FindAllStringSubmatch(string(constants), -1) {
+		t.Errorf("testimages names %s without a digest", match[1])
+	}
 	pinned := regexp.MustCompile(`= "([^"]+@sha256:[0-9a-f]+)"`).FindAllStringSubmatch(string(constants), -1)
 	if len(pinned) == 0 {
 		t.Fatal("no pinned image found in testimages")
 	}
 	for _, match := range pinned {
 		reference := match[1]
-		if _, isHub := hubPath(strings.SplitN(reference, "@", 2)[0]); isHub && !listed[reference] && !isOtherRegistry(reference) {
+		if _, isHub := hubPath(strings.SplitN(reference, "@", 2)[0]); isHub && !listed[reference] {
 			t.Errorf("%s is not in %s with that digest", reference, mirrorList)
 		}
 	}
-}
-
-// isOtherRegistry is true for a reference that names a registry host: the Docker Hub mirror does not hold those.
-func isOtherRegistry(reference string) bool {
-	first, _, hasPath := strings.Cut(reference, "/")
-	return hasPath && strings.ContainsAny(first, ".:")
 }

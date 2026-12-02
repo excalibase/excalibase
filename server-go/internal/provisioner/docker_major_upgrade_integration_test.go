@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
 // EXC-668: recovery reads the data directory's major through PGDATA, which
@@ -25,6 +27,9 @@ func TestDataMajorScriptReadsTheMajorOnRealImages(t *testing.T) {
 	}
 }
 
+// majorImages are the Postgres images a major is tested on, pinned by digest.
+var majorImages = map[string]string{"17": testimages.Postgres17, "18": testimages.Postgres18}
+
 // dataMajorOn runs DataMajorScript in a fresh postgres:major container once
 // its server answers.
 func dataMajorOn(t *testing.T, docker *RealDockerClient, major string) (string, error) {
@@ -32,7 +37,7 @@ func dataMajorOn(t *testing.T, docker *RealDockerClient, major string) (string, 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	name := fmt.Sprintf("it-major-%s-%d", major, time.Now().UnixNano()%1_000_000)
-	id, err := docker.CreateContainerSpec(ctx, ContainerSpec{Name: name, Image: "postgres:" + major,
+	id, err := docker.CreateContainerSpec(ctx, ContainerSpec{Name: name, Image: majorImages[major],
 		Env: map[string]string{"POSTGRES_PASSWORD": "it-only"}})
 	if err != nil {
 		t.Fatalf("create: %v", err)
