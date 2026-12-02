@@ -17,6 +17,9 @@ import type { QueryResult } from '../../../types/schema';
 import { useAuthStore } from '../../../stores/auth-store';
 import { ResultPanel } from '../ResultPanel';
 import { SqlAdvicePanel } from '../SqlAdvicePanel';
+import { BackfillPanel } from '../BackfillPanel';
+import { useFeatureEnabled } from '../../../hooks/useDeploymentMode';
+import { selectedOrWhole } from '../../../utils/editorSelection';
 import { SqlEngineNote } from '../SqlEngineNote';
 import { SqlSidebar } from './SqlSidebar';
 import { loadHistory, loadTabs, MAX_HISTORY, saveHistory, saveTabs, selectAllFrom, type SqlScope, type SqlTab } from './sqlStorage';
@@ -65,6 +68,7 @@ function SqlWorkbench({ projectId, scope }: { readonly projectId: string; readon
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
   const blocked = readOnlyReason(role);
   const canRun = canDevelop && !execute.isPending;
+  const backfills = useFeatureEnabled('backfill').enabled && canDevelop;
 
   const schemaMap = useMemo(() => Object.fromEntries((tables.data ?? []).map((table) => [table.name, [] as string[]])), [tables.data]);
 
@@ -213,6 +217,7 @@ function SqlWorkbench({ projectId, scope }: { readonly projectId: string; readon
               onDismiss={execute.dismiss}
             />
           )}
+          {backfills && <BackfillPanel projectId={projectId} getSql={() => selectedOrWhole(view.current)} />}
           <div aria-live="polite">{activeTab?.result && <ResultPanel result={activeTab.result} />}</div>
         </section>
       </div>

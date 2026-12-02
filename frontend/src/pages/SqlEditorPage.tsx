@@ -16,6 +16,10 @@ import { sqlDialectFor } from '../utils/engineSql';
 import { SqlEngineNote } from '../components/sql/SqlEngineNote';
 import { ResultPanel } from '../components/sql/ResultPanel';
 import { SqlAdvicePanel } from '../components/sql/SqlAdvicePanel';
+import { BackfillPanel } from '../components/sql/BackfillPanel';
+import { useFeatureEnabled } from '../hooks/useDeploymentMode';
+import { useProjectRole } from '../hooks/useProjectRole';
+import { selectedOrWhole } from '../utils/editorSelection';
 
 const TABS_KEY = 'sql_editor_tabs';
 const HISTORY_KEY = 'sql_editor_history';
@@ -61,6 +65,8 @@ export function SqlEditorPage() {
   const { data: tableList = [] } = useTables(projectId ?? '');
   const { data: project } = useInstance(projectId ?? '');
   const dialect = sqlDialectFor(project);
+  const backfillOn = useFeatureEnabled('backfill').enabled;
+  const { canDevelop } = useProjectRole(projectId ?? '');
 
   // Build schema object for autocomplete
   const [schemaMap, setSchemaMap] = useState<Record<string, string[]>>({});
@@ -96,11 +102,7 @@ export function SqlEditorPage() {
   runQueryRef.current = () => {
     if (!viewRef.current) return;
     // Run selected text if any, otherwise full editor content
-    const sel = viewRef.current.state.selection.main;
-    const hasSelection = sel.from < sel.to;
-    const queryText = hasSelection
-      ? viewRef.current.state.sliceDoc(sel.from, sel.to).trim()
-      : viewRef.current.state.doc.toString().trim();
+    const queryText = selectedOrWhole(viewRef.current).trim();
     if (!queryText) {
       applyQueryResult({ columns: [], rows: [], error: 'Write a query first' });
       return;
@@ -275,6 +277,8 @@ export function SqlEditorPage() {
           onDismiss={executeQuery.dismiss}
         />
       )}
+
+      {backfillOn && canDevelop && <BackfillPanel projectId={projectId ?? ''} getSql={() => selectedOrWhole(viewRef.current)} />}
 
       {result && <ResultPanel result={result} />}
     </div>

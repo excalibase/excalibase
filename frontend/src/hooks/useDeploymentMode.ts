@@ -10,6 +10,8 @@ export type Feature =
   | 'appstorage'
   | 'mysql'
   | 'slowqueries'
+  // Batched backfills of a table in the SQL editor (EXC-935).
+  | 'backfill'
   | 'requestmetrics'
   | 'advisors'
   | 'metricsendpoint'
