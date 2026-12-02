@@ -47,6 +47,9 @@ var (
 
 func untrustedPath(location string) bool {
 	cleaned := path.Clean(location)
+	if cleaned == ".." || strings.HasPrefix(cleaned, "../") {
+		return true
+	}
 	for _, prefix := range writablePaths {
 		if cleaned == prefix || strings.HasPrefix(cleaned, prefix+"/") {
 			return true
@@ -63,7 +66,8 @@ func untrustedLocation(location string) bool {
 		return true
 	}
 	if rest, isFile := strings.CutPrefix(location, "file:"); isFile {
-		return untrustedPath(rest)
+		rest = strings.TrimPrefix(strings.TrimPrefix(rest, "//localhost"), "//")
+		return strings.Contains(rest, "%") || untrustedPath("/"+strings.TrimLeft(rest, "/"))
 	}
 	return schemePrefix.MatchString(location) || untrustedPath(location)
 }
@@ -77,11 +81,17 @@ func dropQuotes(value string) string {
 // preloaded libraries and startup files. Names are case sensitive, as they are
 // in the process environment.
 func LoadsCode(name, value string) bool {
+	// k8s expands $(VAR) in a literal and docker does not, and shells expand more: a guarded value carries none of it.
+	if isCodeLoadName(name) && strings.ContainsAny(value, "$`") {
+		return true
+	}
 	switch {
 	case nodeOptionVars[name]:
-		return strings.ContainsAny(value, "$`") || optionsLoadCode(strings.Fields(dropQuotes(value)), true)
+		// inside quotes Node reads a backslash as an escape, so "--im\\port" is --import
+		return strings.Contains(value, "\\") || optionsLoadCode(strings.Fields(dropQuotes(value)), true, true)
 	case javaOptionVars[name]:
-		return optionsLoadCode(strings.Fields(dropQuotes(value)), false)
+		// catalina.sh and other launchers pass these through a shell
+		return strings.ContainsAny(value, ";|&\\") || optionsLoadCode(strings.Fields(dropQuotes(value)), false, true)
 	case locationVars[name]:
 		return locationListLoadsCode(value)
 	case name == "PERL5OPT":
@@ -100,15 +110,18 @@ func LoadsCode(name, value string) bool {
 func CommandLoadsCode(args []string) bool {
 	tokens := make([]string, 0, len(args))
 	for _, arg := range args {
+		if strings.HasPrefix(arg, "-") && strings.Contains(arg, `\`) {
+			return true // a flag spelled with an escape is read differently by the runtime than by us
+		}
 		tokens = append(tokens, dropQuotes(arg))
 	}
-	return optionsLoadCode(tokens, true) || optionsLoadCode(tokens, false)
+	return optionsLoadCode(tokens, true, false) || optionsLoadCode(tokens, false, false)
 }
 
 // optionsLoadCode reads Node flags (node) or JVM flags (not node) from a token list.
-func optionsLoadCode(tokens []string, node bool) bool {
+func optionsLoadCode(tokens []string, node, strict bool) bool {
 	for i, token := range tokens {
-		if node && nodeFlagLoadsCode(tokens, i) {
+		if node && nodeFlagLoadsCode(tokens, i, strict) {
 			return true
 		}
 		if !node && javaFlagLoadsCode(token) {
@@ -118,7 +131,7 @@ func optionsLoadCode(tokens []string, node bool) bool {
 	return false
 }
 
-func nodeFlagLoadsCode(tokens []string, at int) bool {
+func nodeFlagLoadsCode(tokens []string, at int, strict bool) bool {
 	flag, argument, joined := strings.Cut(strings.ToLower(tokens[at]), "=")
 	flag = strings.ReplaceAll(flag, "_", "-")
 	if strings.HasPrefix(flag, "--inspect") || strings.HasPrefix(flag, "--debug") {
@@ -130,7 +143,7 @@ func nodeFlagLoadsCode(tokens []string, at int) bool {
 	if !joined && at+1 < len(tokens) {
 		argument = strings.ToLower(tokens[at+1])
 	}
-	if flag == "-r" && !joined {
+	if flag == "-r" && !joined && !strict {
 		// a bare -r is also a common flag of other programs: only a URL or an expansion counts
 		return strings.ContainsAny(argument, "$`") || schemePrefix.MatchString(argument)
 	}
@@ -144,7 +157,7 @@ func javaFlagLoadsCode(token string) bool {
 			return untrustedLocation(rest)
 		}
 	}
-	for _, flag := range []string{"-agentlib:", "-xrunjdwp", "-xbootclasspath", "-xx:onerror", "-xx:onoutofmemoryerror"} {
+	for _, flag := range []string{"-agentlib:", "-xrunjdwp", "-xbootclasspath", "-xx:onerror", "-xx:onoutofmemoryerror", "-xx:vmoptionsfile", "-xx:flags="} {
 		if strings.HasPrefix(lower, flag) {
 			return true
 		}

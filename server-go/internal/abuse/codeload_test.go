@@ -307,3 +307,32 @@ func TestAppGuard_RefusesALoaderFlagInArgsAndPreDeployCommand(t *testing.T) {
 		t.Fatalf("ordinary args: %v", err)
 	}
 }
+
+func TestLoadsCode_SecondReviewPayloads(t *testing.T) {
+	refused := []struct{ name, value string }{
+		{"NODE_OPTIONS", `"--im\port=data:text/javascript,x"`},
+		{"NODE_OPTIONS", "-r /tmp/x.js"},
+		{"NODE_OPTIONS", "--import=file://localhost/tmp/x.mjs"},
+		{"NODE_OPTIONS", "--import=file:///%74mp/x.mjs"},
+		{"NODE_OPTIONS", "--require=../../tmp/x.js"},
+		{"LD_PRELOAD", "../../tmp/x.so"},
+		{"JAVA_TOOL_OPTIONS", "$(A)"},
+		{"PYTHONWARNINGS", "$(A)"},
+		{"PERL5OPT", "$(A)"},
+		{"RUBYOPT", "$(A)"},
+		{"JAVA_OPTS", "$(cmd)"},
+		{"CATALINA_OPTS", "`id`"},
+		{"JAVA_OPTS", "-Xmx1m; id"},
+		{"JAVA_TOOL_OPTIONS", "-XX:VMOptionsFile=/tmp/o"},
+		{"JAVA_OPTS", "-Xmx1m | id"},
+		{"JAVA_OPTS", "-Xmx1m && id"},
+	}
+	for _, c := range refused {
+		if !LoadsCode(c.name, c.value) {
+			t.Errorf("%s=%q should be refused", c.name, c.value)
+		}
+	}
+	if !CommandLoadsCode([]string{"node", `--im\port=data:x`}) {
+		t.Error("a backslash in a loader flag is refused in args too")
+	}
+}
