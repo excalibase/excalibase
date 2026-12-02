@@ -251,3 +251,62 @@ func TestSweepContinuesPastARowThatFails(t *testing.T) {
 		t.Fatalf("removed %d: the other row must still go", removed)
 	}
 }
+
+func TestStuckServicesListsTheAppsAndSitesAMarkedContainerStillHolds(t *testing.T) {
+	store := testStore(t)
+	id := markedWithApp(t, store, "proj-stuck-list")
+	mustExec(t, store, `INSERT INTO sites (id, project_id, name, hostname, created_by, container_id) VALUES ('s1', 'proj-stuck-list', 'site', 'h.stuck.test', 'u-1', $1)`, id)
+	stuck, err := store.StuckServices(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, service := range stuck {
+		got[service.Kind] = service.ProjectID + "/" + service.ID
+	}
+	if got["app"] != "proj-stuck-list/a1" || got["site"] != "proj-stuck-list/s1" || len(stuck) != 2 {
+		t.Fatalf("stuck services %+v", stuck)
+	}
+	other, err := store.StuckServices(context.Background(), "prj-aaaaaaaaaaaa")
+	if err != nil || len(other) != 0 {
+		t.Fatalf("another container holds nothing of this one's: %+v %v", other, err)
+	}
+}
+
+func TestClearDerivedRowsLeavesBackupsAndOnlyActsOnAMarkedContainer(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	id := markedWithApp(t, store, "proj-derived")
+	mustExec(t, store, `DELETE FROM apps WHERE project_id = 'proj-derived'`)
+	mustExec(t, store, `INSERT INTO service_metrics (container_id, kind, service_id) VALUES ($1, 'valkey', 'v1')`, id)
+	mustExec(t, store, `INSERT INTO service_pauses (org_id, container_id, kind, service_id) VALUES ('org-1', $1, 'valkey', 'v1')`, id)
+	mustExec(t, store, `INSERT INTO service_backups (id, container_id, kind, service_id, status) VALUES ('bk-keep', $1, 'valkey', 'v1', 'COMPLETED')`, id)
+
+	live := containerOnly(t, store, "org-1", domain.ProjectActive)
+	mustExec(t, store, `INSERT INTO service_metrics (container_id, kind, service_id) VALUES ($1, 'valkey', 'v2')`, live)
+	if err := store.ClearDerivedRows(ctx, live); err != nil {
+		t.Fatal(err)
+	}
+	if syncInt(t, store, `SELECT count(*) FROM service_metrics WHERE container_id = $1`, live) != 1 {
+		t.Fatal("a container that is not marked DELETED keeps its metrics")
+	}
+
+	if err := store.ClearDerivedRows(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if syncInt(t, store, `SELECT count(*) FROM service_metrics WHERE container_id = $1`, id) != 0 ||
+		syncInt(t, store, `SELECT count(*) FROM service_pauses WHERE container_id = $1`, id) != 0 {
+		t.Fatal("a marked container's metrics and pauses go")
+	}
+	backups, err := store.HoldingBackups(ctx, id)
+	if err != nil || len(backups) != 1 || backups[0] != "bk-keep" {
+		t.Fatalf("the backup is never deleted: %v %v", backups, err)
+	}
+	if sweep(t, store) != 0 || !containerExists(t, store, id) {
+		t.Fatal("a backup holds the container until it is deleted its own way")
+	}
+	mustExec(t, store, `DELETE FROM service_backups WHERE id = 'bk-keep'`)
+	if sweep(t, store) != 1 || containerExists(t, store, id) {
+		t.Fatal("once the backup is gone the sweep removes the container")
+	}
+}
