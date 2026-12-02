@@ -38,7 +38,7 @@ func (s *ProvisioningService) ReconcileDocumentWatchers(ctx context.Context) Doc
 	}
 	instances, err := s.store.FindAll()
 	if err != nil {
-		report.Failed = append(report.Failed, fmt.Errorf("list projects: %w", err))
+		report.Failed = append(report.Failed, fmt.Errorf(listProjectsFailed, err))
 		return report
 	}
 	for _, inst := range instances {
@@ -47,7 +47,7 @@ func (s *ProvisioningService) ReconcileDocumentWatchers(ctx context.Context) Doc
 		}
 		removed, err := s.removeDocumentWatcher(ctx, inst)
 		if err != nil {
-			report.Failed = append(report.Failed, fmt.Errorf("project %s: %w", inst.ProjectID, err))
+			report.Failed = append(report.Failed, fmt.Errorf(projectStepFailed, inst.ProjectID, err))
 			continue
 		}
 		if removed {
@@ -71,6 +71,11 @@ func (s *ProvisioningService) removeDocumentWatcher(ctx context.Context, inst *d
 	}
 	return strings.Contains(out, config.DocumentDBWatcherSlot), nil
 }
+
+const (
+	listProjectsFailed = "list projects: %w"
+	projectStepFailed  = "project %s: %w"
+)
 
 // documentWatcherStopper is either platform's way to stop a document watcher.
 type documentWatcherStopper interface {
