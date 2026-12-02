@@ -270,7 +270,7 @@ func (c *Client) RetireExpiredStandbys(ctx context.Context, namespace string, no
 		if now.Before(until) {
 			continue
 		}
-		live, err := c.liveDeploymentName(ctx, namespace, dep.Labels["app.kubernetes.io/name"])
+		live, err := c.liveDeploymentName(ctx, namespace, dep.Labels["app.kubernetes.io/name"], dep.Labels[AppLabelApp])
 		if err != nil {
 			return retired, err
 		}
@@ -294,8 +294,8 @@ func stopStandby(dep *appsv1.Deployment) error {
 
 // DiscardAppSlot removes a slot that never served, or no longer does, with its Secrets. The slot that
 // serves cannot be discarded.
-func (c *Client) DiscardAppSlot(ctx context.Context, namespace, appName string, slot AppSlot) error {
-	live, err := c.liveSlot(ctx, namespace, appName)
+func (c *Client) DiscardAppSlot(ctx context.Context, namespace, appName, appID string, slot AppSlot) error {
+	live, err := c.liveSlot(ctx, namespace, appName, appID)
 	if err != nil {
 		return err
 	}

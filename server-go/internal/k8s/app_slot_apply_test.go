@@ -236,7 +236,7 @@ func TestDiscardAppSlot_RemovesTheIdleSlotAndItsSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := c.DiscardAppSlot(context.Background(), testNamespace, app.Name, SlotGreen); err != nil {
+	if err := c.DiscardAppSlot(context.Background(), testNamespace, app.Name, app.ID, SlotGreen); err != nil {
 		t.Fatalf("discard: %v", err)
 	}
 	if _, err := c.clientset.AppsV1().Deployments(testNamespace).Get(context.Background(), AppSlotDeploymentName(app.Name, SlotGreen), metav1.GetOptions{}); err == nil {
@@ -245,7 +245,7 @@ func TestDiscardAppSlot_RemovesTheIdleSlotAndItsSecrets(t *testing.T) {
 	if _, err := c.clientset.CoreV1().Secrets(testNamespace).Get(context.Background(), green.EnvSecret.Name, metav1.GetOptions{}); err == nil {
 		t.Error("the green Secret is still there")
 	}
-	if err := c.DiscardAppSlot(context.Background(), testNamespace, app.Name, SlotBlue); err == nil {
+	if err := c.DiscardAppSlot(context.Background(), testNamespace, app.Name, app.ID, SlotBlue); err == nil {
 		t.Error("discarding the live slot must fail")
 	}
 }
