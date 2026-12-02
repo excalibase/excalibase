@@ -250,3 +250,14 @@ func TestStopReplicationStopsTheDocumentWatcherToo(t *testing.T) {
 		t.Fatalf("the document watcher kept streaming: %v", engine.calls)
 	}
 }
+
+func TestTheDocumentWatcherImageCheckOnASingleHost(t *testing.T) {
+	if err := watcherProvisioner(newFakeEngine()).DocumentWatcherImageSet(); !errors.Is(err, ErrDocumentWatcherImageUnset) {
+		t.Fatalf("err %v", err)
+	}
+	prov := watcherProvisioner(newFakeEngine())
+	prov.watcher.DocumentImage = "excalibase/excalibase-watcher-go@sha256:d22c859ef7ae3ae26b9d0f1d457109dad1bdb337ab1af5cb793201cd6f9d0157"
+	if err := prov.DocumentWatcherImageSet(); err != nil {
+		t.Fatalf("a pinned image refused: %v", err)
+	}
+}

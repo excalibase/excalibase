@@ -80,6 +80,9 @@ func (s *ProvisioningService) EnableDocumentDBRealtime(ctx context.Context, proj
 	if !inst.DocumentDB {
 		return DocumentDBRealtimeResult{}, ErrDocumentDBRealtimeNotDocumentDB
 	}
+	if err := s.documentWatcherImageSet(); err != nil {
+		return DocumentDBRealtimeResult{}, err
+	}
 	if err := s.requireRoomForDocumentWatcher(ctx, inst); err != nil {
 		return DocumentDBRealtimeResult{}, err
 	}
@@ -212,4 +215,22 @@ func (s *ProvisioningService) requireRoomForDocumentWatcher(ctx context.Context,
 		return errNotEnoughCapacity
 	}
 	return nil
+}
+
+// documentWatcherImageChecker is either platform's check for a pinned
+// document watcher image.
+type documentWatcherImageChecker interface {
+	DocumentWatcherImageSet() error
+}
+
+func (s *ProvisioningService) documentWatcherImageSet() error {
+	prov, ok := s.factory.Get(domain.PostgreSQL)
+	if !ok {
+		return nil
+	}
+	checker, ok := prov.(documentWatcherImageChecker)
+	if !ok {
+		return nil
+	}
+	return checker.DocumentWatcherImageSet()
 }

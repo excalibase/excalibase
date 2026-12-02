@@ -32,6 +32,15 @@ func (p *PostgreSQLProvisioner) SetDocumentWatcherImage(reference string) {
 	p.documentWatcherImage = reference
 }
 
+// DocumentWatcherImageSet refuses before any change when no document watcher
+// image is pinned: the set-up could not finish.
+func (p *PostgreSQLProvisioner) DocumentWatcherImageSet() error {
+	if p.watcherChartPath != "" && p.documentWatcherImage == "" {
+		return ErrDocumentWatcherImageUnset
+	}
+	return nil
+}
+
 // DeployDocumentWatcher installs or upgrades the project's document watcher.
 // The caller has run the realtime SQL: the publication and the watcher's
 // grants exist, and every collection table logs whole old rows.

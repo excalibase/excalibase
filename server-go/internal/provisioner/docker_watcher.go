@@ -69,6 +69,15 @@ func (p *DockerPostgreSQLProvisioner) DeployWatcher(ctx context.Context, spec Wa
 	return p.runWatcher(ctx, WatcherContainerName(spec.ProjectID), p.watcher.Image, watcherConfigFile(p.watcher, spec))
 }
 
+// DocumentWatcherImageSet refuses before any change when no document watcher
+// image is pinned: the set-up could not finish.
+func (p *DockerPostgreSQLProvisioner) DocumentWatcherImageSet() error {
+	if p.watcher.DocumentImage == "" {
+		return ErrDocumentWatcherImageUnset
+	}
+	return nil
+}
+
 // DeployDocumentWatcher (re)creates a DocumentDB project's document watcher
 // beside its row watcher (EXC-929), reading the DocumentDB database in the
 // watcher's documentdb mode. The caller has run the realtime SQL.

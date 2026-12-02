@@ -176,3 +176,17 @@ func TestDocumentWatcherRefusesAMalformedImage(t *testing.T) {
 		t.Fatalf("err %v releases %v", err, mock.HelmReleases)
 	}
 }
+
+func TestTheDocumentWatcherImageCheckNamesAMissingImage(t *testing.T) {
+	prov := NewPostgreSQLProvisioner(k8s.NewMockClient(), watcherChartDir)
+	if err := prov.DocumentWatcherImageSet(); !errors.Is(err, ErrDocumentWatcherImageUnset) {
+		t.Fatalf("err %v", err)
+	}
+	prov.SetDocumentWatcherImage(pinnedDocumentWatcher)
+	if err := prov.DocumentWatcherImageSet(); err != nil {
+		t.Fatalf("a pinned image refused: %v", err)
+	}
+	if err := NewPostgreSQLProvisioner(k8s.NewMockClient(), "").DocumentWatcherImageSet(); err != nil {
+		t.Fatalf("no watcher chart runs no watcher, so needs no image: %v", err)
+	}
+}
