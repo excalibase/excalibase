@@ -4,7 +4,7 @@
   "source": "https://excalidraw.com",
   "elements": [
     {
-      "id": "fCTi0ps72X8mzIpMseaJO",
+      "id": "YrSQ0uv4cRCG3zIrr8YLx",
       "type": "text",
       "x": 40,
       "y": 24,
@@ -22,12 +22,12 @@
       "frameId": null,
       "index": "a0",
       "roundness": null,
-      "seed": 1215186786,
+      "seed": 1721786751,
       "version": 2,
-      "versionNonce": 1325644222,
+      "versionNonce": 1179777265,
       "isDeleted": false,
       "boundElements": null,
-      "updated": 1796206159029,
+      "updated": 1796206570063,
       "link": null,
       "locked": false,
       "text": "Auth: sign-in for your app's end users",
@@ -41,7 +41,7 @@
       "lineHeight": 1.15
     },
     {
-      "id": "wGGLcqL9_Yyd9IDYRIm8s",
+      "id": "F0b_LufsQqKqMCyu4wZLK",
       "type": "text",
       "x": 40,
       "y": 66,
@@ -59,12 +59,12 @@
       "frameId": null,
       "index": "a1",
       "roundness": null,
-      "seed": 1912985534,
+      "seed": 456112625,
       "version": 2,
-      "versionNonce": 1601980706,
+      "versionNonce": 2056981151,
       "isDeleted": false,
       "boundElements": null,
-      "updated": 1796206159029,
+      "updated": 1796206570063,
       "link": null,
       "locked": false,
       "text": "Separate from Studio logins: those are for you and your team, these are for the people who use your app.",
@@ -98,17 +98,17 @@
       "roundness": {
         "type": 3
       },
-      "seed": 2075331362,
+      "seed": 1010162079,
       "version": 2,
-      "versionNonce": 471978494,
+      "versionNonce": 1483190993,
       "isDeleted": false,
       "boundElements": [
         {
           "type": "text",
-          "id": "TZ8IQdshtErl5LPmrkfBA"
+          "id": "gAYvA7lGLIKwRgZhDNeAj"
         }
       ],
-      "updated": 1796206159029,
+      "updated": 1796206570063,
       "link": null,
       "locked": false
     },
@@ -133,25 +133,25 @@
       "roundness": {
         "type": 3
       },
-      "seed": 355479550,
+      "seed": 770003921,
       "version": 4,
-      "versionNonce": 1371229922,
+      "versionNonce": 1706922431,
       "isDeleted": false,
       "boundElements": [
         {
           "type": "text",
-          "id": "LV2zrQgVxHmnVzHdTRHng"
+          "id": "YYmB2KVuaGxUfrmnT383E"
         },
         {
-          "id": "fP7zd4SUw3Kz-Dp5JIxal",
+          "id": "r2ussqpnGMQScJ68NxT3n",
           "type": "arrow"
         },
         {
-          "id": "GmbY9FfOD-akNt60GahNj",
+          "id": "kQPkSkpw9OayXsz-OkkAY",
           "type": "arrow"
         }
       ],
-      "updated": 1796206159030,
+      "updated": 1796206570064,
       "link": null,
       "locked": false
     },
@@ -176,25 +176,25 @@
       "roundness": {
         "type": 3
       },
-      "seed": 959010530,
+      "seed": 212291007,
       "version": 4,
-      "versionNonce": 580796258,
+      "versionNonce": 1907860863,
       "isDeleted": false,
       "boundElements": [
         {
           "type": "text",
-          "id": "Z6d3eXNPE8qxG_iQEuivT"
+          "id": "GYXtTOs5ZbErbOo7jy2Qs"
         },
         {
-          "id": "fP7zd4SUw3Kz-Dp5JIxal",
+          "id": "r2ussqpnGMQScJ68NxT3n",
           "type": "arrow"
         },
         {
-          "id": "JyeHMMYA2YLFW6A3TNIpw",
+          "id": "jFCjPVmKTsmy6w1eK-Tlu",
           "type": "arrow"
         }
       ],
-      "updated": 1796206159030,
+      "updated": 1796206570064,
       "link": null,
       "locked": false
     },
@@ -219,21 +219,21 @@
       "roundness": {
         "type": 3
       },
-      "seed": 1239777342,
+      "seed": 1854714289,
       "version": 3,
-      "versionNonce": 1203438498,
+      "versionNonce": 610675039,
       "isDeleted": false,
       "boundElements": [
         {
           "type": "text",
-          "id": "Sx37U8EUmq7yJuoE5g6C0"
+          "id": "jEpxBKe5TBUq59XVbnUBK"
         },
         {
-          "id": "JyeHMMYA2YLFW6A3TNIpw",
+          "id": "jFCjPVmKTsmy6w1eK-Tlu",
           "type": "arrow"
         }
       ],
-      "updated": 1796206159030,
+      "updated": 1796206570064,
       "link": null,
       "locked": false
     },
@@ -243,7 +243,7 @@
       "x": 400,
       "y": 330,
       "width": 270,
-      "height": 190,
+      "height": 210,
       "angle": 0,
       "strokeColor": "#c2255c",
       "backgroundColor": "#ffdeeb",
@@ -258,21 +258,21 @@
       "roundness": {
         "type": 3
       },
-      "seed": 1365256866,
+      "seed": 320159199,
       "version": 3,
-      "versionNonce": 2099512098,
+      "versionNonce": 1808047519,
       "isDeleted": false,
       "boundElements": [
         {
           "type": "text",
-          "id": "RyIXlMfX7_4u2BUEuhAWx"
+          "id": "HUbiWJ6tC8_YOvxPTDvW2"
         },
         {
-          "id": "GmbY9FfOD-akNt60GahNj",
+          "id": "kQPkSkpw9OayXsz-OkkAY",
           "type": "arrow"
         }
       ],
-      "updated": 1796206159030,
+      "updated": 1796206570064,
       "link": null,
       "locked": false
     },
@@ -297,17 +297,17 @@
       "roundness": {
         "type": 3
       },
-      "seed": 335988862,
+      "seed": 1112363921,
       "version": 3,
-      "versionNonce": 1530082622,
+      "versionNonce": 2009124657,
       "isDeleted": false,
       "boundElements": [
         {
           "type": "text",
-          "id": "235xM9PpVHMopWfNhKe-I"
+          "id": "pW-SJZow1MnegkiWNdjQ9"
         }
       ],
-      "updated": 1796206159030,
+      "updated": 1796206570063,
       "link": null,
       "locked": false
     },
@@ -332,26 +332,26 @@
       "roundness": {
         "type": 3
       },
-      "seed": 721847906,
+      "seed": 1385179647,
       "version": 3,
-      "versionNonce": 1366982242,
+      "versionNonce": 1172663807,
       "isDeleted": false,
       "boundElements": [
         {
           "type": "text",
-          "id": "zJA8wo814i2Vj0wTrcOvS"
+          "id": "PxqByLM9LN3hLT8YLTZYP"
         },
         {
-          "id": "5u6690GgyGEcJjhHyzESr",
+          "id": "fJXK074yW6QIOUre9pxXK",
           "type": "arrow"
         }
       ],
-      "updated": 1796206159030,
+      "updated": 1796206570064,
       "link": null,
       "locked": false
     },
     {
-      "id": "Nrl3b9jCxdgARgdlnuhVP",
+      "id": "6D_3AmnDF-Wyni0I0Bymm",
       "type": "arrow",
       "x": 250,
       "y": 166,
@@ -369,17 +369,17 @@
       "frameId": null,
       "index": "a9",
       "roundness": null,
-      "seed": 1398081726,
+      "seed": 2103359857,
       "version": 2,
-      "versionNonce": 1831184418,
+      "versionNonce": 903693087,
       "isDeleted": false,
       "boundElements": [
         {
           "type": "text",
-          "id": "3OvO4fx4oA81htS7FyZc2"
+          "id": "qK7KaVQ7AVUZTkAvp8QGx"
         }
       ],
-      "updated": 1796206159029,
+      "updated": 1796206570063,
       "link": null,
       "locked": false,
       "points": [
@@ -400,7 +400,7 @@
       "elbowed": false
     },
     {
-      "id": "_eCvR6MhaOIKlzftREZv0",
+      "id": "n5K3vghnf43xcSXpQ4oae",
       "type": "arrow",
       "x": 400,
       "y": 210,
@@ -418,17 +418,17 @@
       "frameId": null,
       "index": "aA",
       "roundness": null,
-      "seed": 2129357346,
+      "seed": 404263455,
       "version": 2,
-      "versionNonce": 528605950,
+      "versionNonce": 333660753,
       "isDeleted": false,
       "boundElements": [
         {
           "type": "text",
-          "id": "Wl_ueJfthQxmozctLudFl"
+          "id": "hpLJt3OSMNE5nPgJTPUNz"
         }
       ],
-      "updated": 1796206159029,
+      "updated": 1796206570063,
       "link": null,
       "locked": false,
       "points": [
@@ -449,7 +449,7 @@
       "elbowed": false
     },
     {
-      "id": "fP7zd4SUw3Kz-Dp5JIxal",
+      "id": "r2ussqpnGMQScJ68NxT3n",
       "type": "arrow",
       "x": 670,
       "y": 188,
@@ -467,17 +467,17 @@
       "frameId": null,
       "index": "aB",
       "roundness": null,
-      "seed": 1198604542,
+      "seed": 17326929,
       "version": 4,
-      "versionNonce": 700821182,
+      "versionNonce": 2016540273,
       "isDeleted": false,
       "boundElements": [
         {
           "type": "text",
-          "id": "o60GWp7kijwvOccxdo9WC"
+          "id": "elCUrL2I1aJ5zUN3_wtEP"
         }
       ],
-      "updated": 1796206159030,
+      "updated": 1796206570064,
       "link": null,
       "locked": false,
       "points": [
@@ -506,7 +506,7 @@
       "elbowed": false
     },
     {
-      "id": "JyeHMMYA2YLFW6A3TNIpw",
+      "id": "jFCjPVmKTsmy6w1eK-Tlu",
       "type": "arrow",
       "x": 1160,
       "y": 188,
@@ -524,17 +524,17 @@
       "frameId": null,
       "index": "aC",
       "roundness": null,
-      "seed": 335402466,
+      "seed": 1017050687,
       "version": 4,
-      "versionNonce": 1747058558,
+      "versionNonce": 1534255121,
       "isDeleted": false,
       "boundElements": [
         {
           "type": "text",
-          "id": "R3BDFGykAYSm6AyCRR-sj"
+          "id": "SQGutxvDMRzSLiEM4akxk"
         }
       ],
-      "updated": 1796206159030,
+      "updated": 1796206570064,
       "link": null,
       "locked": false,
       "points": [
@@ -563,7 +563,7 @@
       "elbowed": false
     },
     {
-      "id": "GmbY9FfOD-akNt60GahNj",
+      "id": "kQPkSkpw9OayXsz-OkkAY",
       "type": "arrow",
       "x": 535,
       "y": 330,
@@ -581,12 +581,12 @@
       "frameId": null,
       "index": "aD",
       "roundness": null,
-      "seed": 333214014,
+      "seed": 430035249,
       "version": 4,
-      "versionNonce": 1500166142,
+      "versionNonce": 378851281,
       "isDeleted": false,
       "boundElements": null,
-      "updated": 1796206159030,
+      "updated": 1796206570064,
       "link": null,
       "locked": false,
       "points": [
@@ -615,7 +615,7 @@
       "elbowed": false
     },
     {
-      "id": "5u6690GgyGEcJjhHyzESr",
+      "id": "fJXK074yW6QIOUre9pxXK",
       "type": "arrow",
       "x": 145,
       "y": 236,
@@ -633,17 +633,17 @@
       "frameId": null,
       "index": "aE",
       "roundness": null,
-      "seed": 2068629922,
+      "seed": 654562911,
       "version": 3,
-      "versionNonce": 1631539326,
+      "versionNonce": 709742481,
       "isDeleted": false,
       "boundElements": [
         {
           "type": "text",
-          "id": "6-McXtbViwkAdCkKA0r0H"
+          "id": "LHrPsNGWaEx8s8p4cxfNK"
         }
       ],
-      "updated": 1796206159030,
+      "updated": 1796206570064,
       "link": null,
       "locked": false,
       "points": [
@@ -676,7 +676,7 @@
       "elbowed": false
     },
     {
-      "id": "Bi8W7W2FYg1yuM_2HQ1o4",
+      "id": "nzPdMxN96zJORthHZxddF",
       "type": "text",
       "x": 40,
       "y": 610,
@@ -694,12 +694,12 @@
       "frameId": null,
       "index": "aF",
       "roundness": null,
-      "seed": 1140300158,
+      "seed": 479363857,
       "version": 2,
-      "versionNonce": 138560354,
+      "versionNonce": 1013842815,
       "isDeleted": false,
       "boundElements": null,
-      "updated": 1796206159029,
+      "updated": 1796206570063,
       "link": null,
       "locked": false,
       "text": "The token carries the user's role; permissions (features-08) decide what that role may read and write.",
@@ -713,7 +713,7 @@
       "lineHeight": 1.15
     },
     {
-      "id": "AjMxlmPtE495Pmd5w7XSb",
+      "id": "3XEq93bpmTx8PQKs6d-G6",
       "type": "text",
       "x": 40,
       "y": 638,
@@ -731,12 +731,12 @@
       "frameId": null,
       "index": "aG",
       "roundness": null,
-      "seed": 1275544930,
+      "seed": 236434047,
       "version": 2,
-      "versionNonce": 1182768062,
+      "versionNonce": 201668593,
       "isDeleted": false,
       "boundElements": null,
-      "updated": 1796206159029,
+      "updated": 1796206570063,
       "link": null,
       "locked": false,
       "text": "Amber tag: off in a fresh install. The operator switches it on with the flag or setting named in the box.",
@@ -750,7 +750,7 @@
       "lineHeight": 1.15
     },
     {
-      "id": "TZ8IQdshtErl5LPmrkfBA",
+      "id": "gAYvA7lGLIKwRgZhDNeAj",
       "type": "text",
       "x": 62.3046875,
       "y": 169.6,
@@ -768,12 +768,12 @@
       "frameId": null,
       "index": "aH",
       "roundness": null,
-      "seed": 396855074,
+      "seed": 201276319,
       "version": 3,
-      "versionNonce": 2017235134,
+      "versionNonce": 133150065,
       "isDeleted": false,
       "boundElements": null,
-      "updated": 1796206159030,
+      "updated": 1796206570064,
       "link": null,
       "locked": false,
       "text": "Your app\nbrowser, mobile, server",
@@ -787,7 +787,7 @@
       "lineHeight": 1.15
     },
     {
-      "id": "LV2zrQgVxHmnVzHdTRHng",
+      "id": "YYmB2KVuaGxUfrmnT383E",
       "type": "text",
       "x": 450.06640625,
       "y": 151.2,
@@ -805,12 +805,12 @@
       "frameId": null,
       "index": "aI",
       "roundness": null,
-      "seed": 1496208098,
+      "seed": 552890303,
       "version": 3,
-      "versionNonce": 606102050,
+      "versionNonce": 2015712799,
       "isDeleted": false,
       "boundElements": null,
-      "updated": 1796206159030,
+      "updated": 1796206570064,
       "link": null,
       "locked": false,
       "text": "Auth service\n/auth/{org}/{project}/...\nsign up, sign in, refresh,\nemail verification",
@@ -824,7 +824,7 @@
       "lineHeight": 1.15
     },
     {
-      "id": "Z6d3eXNPE8qxG_iQEuivT",
+      "id": "GYXtTOs5ZbErbOo7jy2Qs",
       "type": "text",
       "x": 831.40625,
       "y": 160.4,
@@ -842,12 +842,12 @@
       "frameId": null,
       "index": "aJ",
       "roundness": null,
-      "seed": 526755490,
+      "seed": 627974111,
       "version": 3,
-      "versionNonce": 1982318846,
+      "versionNonce": 135913297,
       "isDeleted": false,
       "boundElements": null,
-      "updated": 1796206159030,
+      "updated": 1796206570064,
       "link": null,
       "locked": false,
       "text": "Control plane\nProject's auth settings;\nsecrets stay in the vault",
@@ -861,7 +861,7 @@
       "lineHeight": 1.15
     },
     {
-      "id": "Sx37U8EUmq7yJuoE5g6C0",
+      "id": "jEpxBKe5TBUq59XVbnUBK",
       "type": "text",
       "x": 1191.28515625,
       "y": 160.4,
@@ -879,31 +879,31 @@
       "frameId": null,
       "index": "aK",
       "roundness": null,
-      "seed": 318538338,
+      "seed": 729598975,
       "version": 3,
-      "versionNonce": 936627682,
+      "versionNonce": 108214847,
       "isDeleted": false,
       "boundElements": null,
-      "updated": 1796206159030,
+      "updated": 1796206570064,
       "link": null,
       "locked": false,
-      "text": "Studio: Auth settings, Users\nRedirect URLs, new users\non or off, set a user's role",
+      "text": "Studio: Auth settings, Users\nNew users on or off; set a\nuser's role (Admin)",
       "fontSize": 16,
       "fontFamily": 2,
       "textAlign": "center",
       "verticalAlign": "middle",
       "containerId": "studio",
-      "originalText": "Studio: Auth settings, Users\nRedirect URLs, new users\non or off, set a user's role",
+      "originalText": "Studio: Auth settings, Users\nNew users on or off; set a\nuser's role (Admin)",
       "autoResize": true,
       "lineHeight": 1.15
     },
     {
-      "id": "RyIXlMfX7_4u2BUEuhAWx",
+      "id": "HUbiWJ6tC8_YOvxPTDvW2",
       "type": "text",
-      "x": 437.00390625,
-      "y": 360.6,
-      "width": 195.9921875,
-      "height": 128.79999999999998,
+      "x": 424.2890625,
+      "y": 361.4,
+      "width": 221.421875,
+      "height": 147.2,
       "angle": 0,
       "strokeColor": "#7a1038",
       "backgroundColor": "transparent",
@@ -916,26 +916,26 @@
       "frameId": null,
       "index": "aL",
       "roundness": null,
-      "seed": 1858201122,
+      "seed": 790688799,
       "version": 3,
-      "versionNonce": 981596478,
+      "versionNonce": 958647601,
       "isDeleted": false,
       "boundElements": null,
-      "updated": 1796206159030,
+      "updated": 1796206570064,
       "link": null,
       "locked": false,
-      "text": "More sign-in options\nGoogle, GitHub: authoauth\nEmail link or code: authotp\nGuest accounts: authguest\nTwo-step sign-in: authmfa\nYour own hooks: authhooks\nUser self-service: authuser",
+      "text": "More sign-in options\nRedirect URLs (any flag below)\nGoogle, GitHub: authoauth\nEmail link or code: authotp\nGuest accounts: authguest\nTwo-step sign-in: authmfa\nYour own hooks: authhooks\nUser self-service: authuser",
       "fontSize": 16,
       "fontFamily": 2,
       "textAlign": "center",
       "verticalAlign": "middle",
       "containerId": "more",
-      "originalText": "More sign-in options\nGoogle, GitHub: authoauth\nEmail link or code: authotp\nGuest accounts: authguest\nTwo-step sign-in: authmfa\nYour own hooks: authhooks\nUser self-service: authuser",
+      "originalText": "More sign-in options\nRedirect URLs (any flag below)\nGoogle, GitHub: authoauth\nEmail link or code: authotp\nGuest accounts: authguest\nTwo-step sign-in: authmfa\nYour own hooks: authhooks\nUser self-service: authuser",
       "autoResize": true,
       "lineHeight": 1.15
     },
     {
-      "id": "235xM9PpVHMopWfNhKe-I",
+      "id": "pW-SJZow1MnegkiWNdjQ9",
       "type": "text",
       "x": 586.6416015625,
       "y": 321.1,
@@ -953,12 +953,12 @@
       "frameId": null,
       "index": "aM",
       "roundness": null,
-      "seed": 1000657378,
+      "seed": 1481316415,
       "version": 3,
-      "versionNonce": 564380066,
+      "versionNonce": 900700767,
       "isDeleted": false,
       "boundElements": null,
-      "updated": 1796206159030,
+      "updated": 1796206570064,
       "link": null,
       "locked": false,
       "text": "behind flag",
@@ -972,7 +972,7 @@
       "lineHeight": 1.15
     },
     {
-      "id": "zJA8wo814i2Vj0wTrcOvS",
+      "id": "PxqByLM9LN3hLT8YLTZYP",
       "type": "text",
       "x": 1208.171875,
       "y": 370.4,
@@ -990,12 +990,12 @@
       "frameId": null,
       "index": "aN",
       "roundness": null,
-      "seed": 2077613438,
+      "seed": 438419729,
       "version": 3,
-      "versionNonce": 212607358,
+      "versionNonce": 1920270097,
       "isDeleted": false,
       "boundElements": null,
-      "updated": 1796206159030,
+      "updated": 1796206570064,
       "link": null,
       "locked": false,
       "text": "API engine\nChecks the token, then\napplies permissions",
@@ -1009,7 +1009,7 @@
       "lineHeight": 1.15
     },
     {
-      "id": "3OvO4fx4oA81htS7FyZc2",
+      "id": "qK7KaVQ7AVUZTkAvp8QGx",
       "type": "text",
       "x": 304.765625,
       "y": 157.95,
@@ -1027,12 +1027,12 @@
       "frameId": null,
       "index": "aO",
       "roundness": null,
-      "seed": 2054782398,
+      "seed": 189363953,
       "version": 3,
-      "versionNonce": 2092907874,
+      "versionNonce": 1521153663,
       "isDeleted": false,
       "boundElements": null,
-      "updated": 1796206159030,
+      "updated": 1796206570064,
       "link": null,
       "locked": false,
       "text": "sign in",
@@ -1040,13 +1040,13 @@
       "fontFamily": 2,
       "textAlign": "center",
       "verticalAlign": "middle",
-      "containerId": "Nrl3b9jCxdgARgdlnuhVP",
+      "containerId": "6D_3AmnDF-Wyni0I0Bymm",
       "originalText": "sign in",
       "autoResize": true,
       "lineHeight": 1.15
     },
     {
-      "id": "Wl_ueJfthQxmozctLudFl",
+      "id": "hpLJt3OSMNE5nPgJTPUNz",
       "type": "text",
       "x": 307.8759765625,
       "y": 201.95,
@@ -1064,12 +1064,12 @@
       "frameId": null,
       "index": "aP",
       "roundness": null,
-      "seed": 1547638270,
+      "seed": 1304391889,
       "version": 3,
-      "versionNonce": 535249342,
+      "versionNonce": 847574257,
       "isDeleted": false,
       "boundElements": null,
-      "updated": 1796206159030,
+      "updated": 1796206570064,
       "link": null,
       "locked": false,
       "text": "token",
@@ -1077,17 +1077,17 @@
       "fontFamily": 2,
       "textAlign": "center",
       "verticalAlign": "middle",
-      "containerId": "_eCvR6MhaOIKlzftREZv0",
+      "containerId": "n5K3vghnf43xcSXpQ4oae",
       "originalText": "token",
       "autoResize": true,
       "lineHeight": 1.15
     },
     {
-      "id": "o60GWp7kijwvOccxdo9WC",
+      "id": "elCUrL2I1aJ5zUN3_wtEP",
       "type": "text",
-      "x": 705.8759765625,
+      "x": 686.4208984375,
       "y": 179.95,
-      "width": 48.248046875,
+      "width": 87.158203125,
       "height": 16.099999999999998,
       "angle": 0,
       "strokeColor": "#343a40",
@@ -1101,26 +1101,26 @@
       "frameId": null,
       "index": "aQ",
       "roundness": null,
-      "seed": 1512547902,
+      "seed": 656092849,
       "version": 3,
-      "versionNonce": 645218594,
+      "versionNonce": 1545981599,
       "isDeleted": false,
       "boundElements": null,
-      "updated": 1796206159030,
+      "updated": 1796206570064,
       "link": null,
       "locked": false,
-      "text": "settings",
+      "text": "reads settings",
       "fontSize": 14,
       "fontFamily": 2,
       "textAlign": "center",
       "verticalAlign": "middle",
-      "containerId": "fP7zd4SUw3Kz-Dp5JIxal",
-      "originalText": "settings",
+      "containerId": "r2ussqpnGMQScJ68NxT3n",
+      "originalText": "reads settings",
       "autoResize": true,
       "lineHeight": 1.15
     },
     {
-      "id": "R3BDFGykAYSm6AyCRR-sj",
+      "id": "SQGutxvDMRzSLiEM4akxk",
       "type": "text",
       "x": 1071.20361328125,
       "y": 179.95,
@@ -1138,12 +1138,12 @@
       "frameId": null,
       "index": "aR",
       "roundness": null,
-      "seed": 350037758,
+      "seed": 409731153,
       "version": 3,
-      "versionNonce": 391404030,
+      "versionNonce": 1020997329,
       "isDeleted": false,
       "boundElements": null,
-      "updated": 1796206159030,
+      "updated": 1796206570064,
       "link": null,
       "locked": false,
       "text": "configure",
@@ -1151,13 +1151,13 @@
       "fontFamily": 2,
       "textAlign": "center",
       "verticalAlign": "middle",
-      "containerId": "JyeHMMYA2YLFW6A3TNIpw",
+      "containerId": "jFCjPVmKTsmy6w1eK-Tlu",
       "originalText": "configure",
       "autoResize": true,
       "lineHeight": 1.15
     },
     {
-      "id": "6-McXtbViwkAdCkKA0r0H",
+      "id": "LHrPsNGWaEx8s8p4cxfNK",
       "type": "text",
       "x": 669.05029296875,
       "y": 561.95,
@@ -1175,12 +1175,12 @@
       "frameId": null,
       "index": "aS",
       "roundness": null,
-      "seed": 898566206,
+      "seed": 200060337,
       "version": 3,
-      "versionNonce": 2050280674,
+      "versionNonce": 1959830207,
       "isDeleted": false,
       "boundElements": null,
-      "updated": 1796206159030,
+      "updated": 1796206570064,
       "link": null,
       "locked": false,
       "text": "request + token",
@@ -1188,7 +1188,7 @@
       "fontFamily": 2,
       "textAlign": "center",
       "verticalAlign": "middle",
-      "containerId": "5u6690GgyGEcJjhHyzESr",
+      "containerId": "fJXK074yW6QIOUre9pxXK",
       "originalText": "request + token",
       "autoResize": true,
       "lineHeight": 1.15
