@@ -138,8 +138,8 @@ Commands:
 `
 }
 
-// runServer initialises all dependencies and starts the HTTP server.
-func runServer(cfg config.AppConfig) {
+// checkListenerConfig stops the boot on a cookie, listener, admin host or runtime-image setting that cannot work.
+func checkListenerConfig(cfg config.AppConfig) {
 	if err := cfg.CheckStudioURL(); err != nil {
 		log.Fatal(err)
 	}
@@ -166,6 +166,11 @@ func runServer(cfg config.AppConfig) {
 	if err := cfg.CheckDenoProvisioningURL(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// runServer initialises all dependencies and starts the HTTP server.
+func runServer(cfg config.AppConfig) {
+	checkListenerConfig(cfg)
 	sqlStore := buildPlatformStore(cfg)
 	defer sqlStore.Close()
 	if err := trustBackfillCheck(cfg, sqlStore); err != nil {
