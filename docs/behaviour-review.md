@@ -96,7 +96,11 @@ Reference rates (Mbit/s) default to Free 10, Standard 100, Enterprise 1000, and
 
 ## Where the triage routes answer
 
-A self-hosted install, single host included, sets no `ADMIN_HOST` and keeps `/api/admin` mounted on its Studio host: the triage agent reaches the routes there with its service token. Only a cloud install with no `ADMIN_HOST` answers 404 on `/api/admin`; set `ADMIN_HOST` (behind Cloudflare Access) and give the agent the Access service token there. Pinned by `TestGate_SelfHostedWithoutAdminHostReachesTheTriageRoutes`.
+The four triage routes (`/api/admin/triage/queue`, `reviews/{id}/context`, `reviews/{id}/report`, `runs`) are service-only: they take the triage agent's service token (`triage:read` or `triage:write`) and refuse every session, PAT and other token.
+
+A self-hosted install, single host included, sets no `ADMIN_HOST` and keeps `/api/admin` mounted on its Studio host: the agent reaches the routes there with its token. A cloud install with no `ADMIN_HOST` answers 404 on `/api/admin` on every host; set `ADMIN_HOST` (behind Cloudflare Access) and give the agent the Access service token there.
+
+`DEPLOYMENT_MODE` must be exactly `selfhosted` or `cloud`; unset means `selfhosted`. Any other value (`Cloud`, `cloud `, an empty string) stops the boot, because an unrecognised mode would otherwise run as self-hosted and serve `/api/admin` on every host. The chart renders it explicitly. Pinned by `TestAdminGate_*` in `cmd/server` and `TestValidate_DeploymentMode*` in `internal/config`.
 
 ## Settings
 

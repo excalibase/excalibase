@@ -80,6 +80,7 @@ func main() {
 	if err := cfg.Validate(); err != nil {
 		log.Fatalf("invalid configuration: %v", err)
 	}
+	log.Printf("deployment mode: %s", cfg.DeploymentMode)
 	unseal, err := config.LoadVaultUnseal()
 	if err == nil {
 		err = unseal.CheckDeployment(cfg.ProvisionerMode, cfg.VaultURL)
