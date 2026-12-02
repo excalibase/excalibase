@@ -83,13 +83,18 @@ func previewsDark(cfg config.AppConfig) bool {
 // previewSweepInterval spaces the passes that remove idle previews and retry failed removals.
 const previewSweepInterval = time.Hour
 
-// startPreviewSweep removes previews idle past their lifetime and finishes removals that failed.
-func startPreviewSweep(ctx context.Context, service *sites.Service) {
-	if !service.KeepsPreviews() {
-		return
-	}
+// previewSweepLockID and hostnameSweepLockID lead those sweeps across replicas:
+// each removes previews or calls Cloudflare, which N replicas would repeat.
+const (
+	previewSweepLockID  int64 = 0x6168_0acb_5173_9e01
+	hostnameSweepLockID int64 = 0x6168_0acb_5173_9e02
+)
+
+// runLeading calls pass every interval while this replica holds the leadership;
+// a replica that does not lead skips the pass and tries again next time.
+func runLeading(ctx context.Context, leadership *service.Leadership, interval time.Duration, pass func(context.Context)) {
 	go func() {
-		ticker := time.NewTicker(previewSweepInterval)
+		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
 			select {
@@ -97,11 +102,28 @@ func startPreviewSweep(ctx context.Context, service *sites.Service) {
 				return
 			case <-ticker.C:
 			}
-			if report := service.SweepPreviews(ctx); report.Removed > 0 || report.Failed > 0 {
-				log.Printf("sites: previews removed=%d failed=%d", report.Removed, report.Failed)
+			leader, err := leadership.IsLeader(ctx)
+			if err != nil {
+				log.Printf("ERROR sites: sweep leadership: %v", err)
+				continue
+			}
+			if leader {
+				pass(ctx)
 			}
 		}
 	}()
+}
+
+// startPreviewSweep removes previews idle past their lifetime and finishes removals that failed.
+func startPreviewSweep(ctx context.Context, sitesSvc *sites.Service, leadership *service.Leadership) {
+	if !sitesSvc.KeepsPreviews() {
+		return
+	}
+	runLeading(ctx, leadership, previewSweepInterval, func(ctx context.Context) {
+		if report := sitesSvc.SweepPreviews(ctx); report.Removed > 0 || report.Failed > 0 {
+			log.Printf("sites: previews removed=%d failed=%d", report.Removed, report.Failed)
+		}
+	})
 }
 
 // newSiteHandler serves Sites and audits its deploy tokens (EXC-620).
@@ -242,26 +264,17 @@ func reconcileServerSitesIfLeading(ctx context.Context, reconciler serverSitesRe
 }
 
 // startHostnameSweep routes custom domains once their DNS is in place and drops abandoned ones.
-func startHostnameSweep(ctx context.Context, service *sites.Service) {
-	if !service.CustomDomainsAvailable() {
+func startHostnameSweep(ctx context.Context, sitesSvc *sites.Service, leadership *service.Leadership) {
+	if !sitesSvc.CustomDomainsAvailable() {
 		return
 	}
-	go func() {
-		ticker := time.NewTicker(hostnameSweepInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-			}
-			report := service.RefreshPendingHostnames(ctx)
-			if report.Activated > 0 || report.Expired > 0 || report.Failed > 0 {
-				log.Printf("sites: custom domains checked=%d activated=%d expired=%d failed=%d",
-					report.Checked, report.Activated, report.Expired, report.Failed)
-			}
+	runLeading(ctx, leadership, hostnameSweepInterval, func(ctx context.Context) {
+		report := sitesSvc.RefreshPendingHostnames(ctx)
+		if report.Activated > 0 || report.Expired > 0 || report.Failed > 0 {
+			log.Printf("sites: custom domains checked=%d activated=%d expired=%d failed=%d",
+				report.Checked, report.Activated, report.Expired, report.Failed)
 		}
-	}()
+	})
 }
 
 // siteSecretReader reads the project secrets server sites are bound with; with no vault, none are offered.
