@@ -30,7 +30,7 @@ const (
 // scratchMounts are the only writable places an app has besides its disk: /tmp, the system paths (/var/cache, /var/cache/nginx, /var/run) and any VOLUME
 // the image declares, which the engine would otherwise make an anonymous, uncapped host volume.
 // All of them are tmpfs, charged to the container's memory limit, so together they get one
-// share of it (the operator's percentage): an eighth for each system path, the rest split evenly. A path the app's own disk covers keeps the disk.
+// share of it (the operator's percentage): an eighth for each cache path, 1 MiB for /var/run, the rest split evenly. A path the app's own disk covers keeps the disk.
 func (r *Runtime) scratchMounts(spec containerSpec, imageVolumes []string) (map[string]string, error) {
 	paths := []string{}
 	for _, declared := range imageVolumes {
@@ -51,7 +51,7 @@ func (r *Runtime) scratchMounts(spec containerSpec, imageVolumes []string) (map[
 	size := ",size=" + strconv.FormatInt(each, 10)
 	mounts := map[string]string{tmpPath: scratchOptions + ",mode=1777" + size}
 	for _, systemPath := range apphost.SystemScratchPaths {
-		mounts[systemPath] = systemScratchOptions + ",mode=1777,size=" + strconv.FormatInt(system, 10)
+		mounts[systemPath] = systemScratchOptions + ",mode=1777,size=" + strconv.FormatInt(apphost.SystemScratchSize(systemPath, system), 10)
 	}
 	for _, volumePath := range paths {
 		mounts[volumePath] = scratchOptions + size

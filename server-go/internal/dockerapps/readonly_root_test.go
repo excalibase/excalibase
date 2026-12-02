@@ -54,7 +54,7 @@ func TestSystemScratchPathsAreCappedNoexecTmpfs(t *testing.T) {
 	for _, path := range apphost.SystemScratchPaths {
 		opts := c.host.Tmpfs[path]
 		flags := strings.Split(opts, ",")
-		for _, want := range []string{"rw", "noexec", "nosuid", "nodev", "size=" + strconv.FormatInt(system, 10)} {
+		for _, want := range []string{"rw", "noexec", "nosuid", "nodev", "size=" + strconv.FormatInt(apphost.SystemScratchSize(path, system), 10)} {
 			if !slices.Contains(flags, want) {
 				t.Errorf("%s tmpfs options %q lack %s", path, opts, want)
 			}
@@ -196,8 +196,8 @@ func TestProbeFillerUsesThePlatformsToolsImage(t *testing.T) {
 }
 
 func TestTmpShareFollowsTheOperatorsPercentage(t *testing.T) {
-	// 256 MiB of memory; /tmp is what is left after an eighth each for the three system paths.
-	for percent, want := range map[int]string{10: "size=16777216", 50: "size=83886080", 100: "size=167772160"} {
+	// 256 MiB of memory; /tmp is what is left after an eighth each for the two cache paths and 1 MiB for /var/run.
+	for percent, want := range map[int]string{10: "size=19084083", 50: "size=99614720", 100: "size=200278016"} {
 		h := newHarness(t, func(o *Options) { o.TmpPercent = percent })
 		h.deploy(freeApp(), "dep-1")
 		if got := h.engine.appContainers("app-01")[0].host.Tmpfs["/tmp"]; !strings.Contains(got, want) {
@@ -313,8 +313,12 @@ func TestTmpSizeNeverRoundsToUnlimited(t *testing.T) {
 	if _, err := r.scratchMounts(containerSpec{MemoryBytes: 3}, nil); err == nil {
 		t.Error("a share of 0 bytes produced a tmpfs")
 	}
-	if mounts, err := r.scratchMounts(containerSpec{MemoryBytes: 1 << 20}, nil); err != nil || strings.Contains(mounts["/tmp"], "size=0") {
-		t.Errorf("1 MiB: %v %v", mounts, err)
+	// A budget under the fixed 1 MiB /var/run leaves /tmp nothing.
+	if _, err := r.scratchMounts(containerSpec{MemoryBytes: 4 << 20}, nil); err == nil {
+		t.Error("a share smaller than the fixed /var/run produced a tmpfs")
+	}
+	if mounts, err := r.scratchMounts(containerSpec{MemoryBytes: 8 << 20}, nil); err != nil || strings.Contains(mounts["/tmp"], "size=0") {
+		t.Errorf("8 MiB: %v %v", mounts, err)
 	}
 }
 
