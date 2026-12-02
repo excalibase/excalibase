@@ -161,3 +161,19 @@ func TestDatabaseRouteWithPrjIdIs409(t *testing.T) {
 		}
 	}
 }
+
+func TestDeletedContainerIsNotFoundForEveryMethod(t *testing.T) {
+	memberID := testutil.FixturePassword("member")
+	orgs := fakestore.NewOrgs()
+	orgs.AddMember(testOrg, memberID, domain.OrgRoleOwner)
+	projects := storedContainers(t, domain.Project{ID: testContainer, OrgID: testOrg, Name: "shop", Status: domain.ProjectDeleted})
+	for _, method := range []string{http.MethodGet, http.MethodPost, http.MethodDelete} {
+		t.Run(method, func(t *testing.T) {
+			r := projectRequest(method, testContainer, memberUser(memberID), nil)
+			r.URL.Path = "/api/projects/" + testContainer
+			if code := serve(t, RequireProjectAccess(fakestore.NewInstances(), orgs, WithContainers(projects)), r); code != http.StatusNotFound {
+				t.Errorf("got %d want 404", code)
+			}
+		})
+	}
+}

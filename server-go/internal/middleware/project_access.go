@@ -271,7 +271,8 @@ func findContainer(ctx context.Context, containers storage.ContainerFinder, cont
 	if storage.IsUnavailable(err) {
 		return nil, err
 	}
-	if err != nil {
+	if err != nil || container == nil || container.Status == domain.ProjectDeleted {
+		// A deleted container waits only for the sweep: it is gone to callers.
 		return nil, nil
 	}
 	return container, nil
