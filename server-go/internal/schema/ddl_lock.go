@@ -28,9 +28,9 @@ var (
 	concurrentStatement    = regexp.MustCompile(`(?i)\bconcurrently\b`)
 	ownMySQLLockTimeout    = regexp.MustCompile(`(?i)\b(?:innodb_)?lock_wait_timeout\b`)
 	// A script with its own transaction control or a procedure call may keep
-	// part of its work when a later statement times out; a false match only
-	// means no retry.
-	keepsPartialWork = regexp.MustCompile(`(?i)\b(?:commit|end|rollback|abort|savepoint|call|do)\b`)
+	// part of its work when a later statement times out, or leave its
+	// transaction aborted; a false match only means no retry.
+	keepsPartialWork = regexp.MustCompile(`(?i)\b(?:begin|start\s+transaction|commit|end|rollback|abort|savepoint|call|do)\b`)
 )
 
 // LockPolicy keeps SQL run from Studio and MCP from queueing behind a lock the

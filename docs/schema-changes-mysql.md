@@ -3,8 +3,8 @@
 On MySQL, a schema change waits for a metadata lock on the table. A transaction that read
 the table and was never committed holds one, and the change then blocks every statement
 that arrives after it. Excalibase protects you from the worst of it on every way it runs
-SQL for you: Studio's SQL editor, Studio's table, column and index editors, the REST API
-behind them, and MCP's `execute_sql`. Each run sets `lock_wait_timeout` (metadata locks,
+SQL for you: Studio's SQL editor, Studio's table, column, index and row editors, the REST
+API behind them, and MCP's `execute_sql`. Each run sets `lock_wait_timeout` (metadata locks,
 which DDL waits for) and `innodb_lock_wait_timeout` (row locks, which `UPDATE`, `DELETE`
 and `INSERT` wait for) to 5 seconds by default, retries a single statement that timed out
 up to 3 more times, and then answers "The table is busy" and links this page. The

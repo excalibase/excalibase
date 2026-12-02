@@ -225,7 +225,7 @@ func (i *Introspector) runInTransaction(ctx context.Context, db *sql.DB, query s
 		return QueryResult{Error: userMessage(fmt.Errorf("set timeout: %w", err))}
 	}
 	if boundLock {
-		lock := fmt.Sprintf("SET LOCAL lock_timeout = %d", i.lockPolicy.Timeout.Milliseconds())
+		lock := fmt.Sprintf("SET LOCAL lock_timeout = %d", i.lockPolicy.postgresLockMillis())
 		if _, err := tx.ExecContext(ctx, lock); err != nil {
 			return QueryResult{Error: userMessage(fmt.Errorf("set lock timeout: %w", err))}
 		}

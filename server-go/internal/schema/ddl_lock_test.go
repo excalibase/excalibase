@@ -160,6 +160,9 @@ func TestSafeToRunAgain(t *testing.T) {
 		"CALL migrate_everything()":                              false,
 		"DO $$ BEGIN PERFORM 1; END $$":                          false,
 		"SAVEPOINT s; ALTER TABLE t ADD c int":                   false,
+		"BEGIN; ALTER TABLE t ADD c int":                         false,
+		"start transaction; alter table t add c int":             false,
+		"SELECT starts FROM t":                                   true,
 	}
 	for script, want := range cases {
 		if got := safeToRunAgain(script); got != want {
@@ -244,6 +247,37 @@ func TestMySQLLockWaitsSetsBothWaits(t *testing.T) {
 	for _, want := range []string{"lock_wait_timeout = 2", "innodb_lock_wait_timeout = 2"} {
 		if !strings.Contains(statement, want) {
 			t.Errorf("%q does not set %q", statement, want)
+		}
+	}
+}
+
+func TestPostgresLockSetting(t *testing.T) {
+	policy := LockPolicy{Timeout: 300 * time.Millisecond}
+	cases := []struct {
+		script string
+		want   string
+		set    bool
+	}{
+		{"ALTER TABLE t ADD COLUMN c int", "SET lock_timeout = 300", true},
+		// A concurrent build waits for older transactions under lock_timeout;
+		// cut short, it leaves an invalid index behind.
+		{"CREATE INDEX CONCURRENTLY i ON t (c)", "SET lock_timeout = 0", true},
+		{"SET lock_timeout = '1s'; ALTER TABLE t ADD c int", "", false},
+	}
+	for _, tc := range cases {
+		got, set := policy.postgresLockSetting(tc.script)
+		if got != tc.want || set != tc.set {
+			t.Errorf("%q: got (%q, %v), want (%q, %v)", tc.script, got, set, tc.want, tc.set)
+		}
+	}
+}
+
+// A lock timeout of 0 is no limit in Postgres, so the policy never sends one.
+func TestPostgresLockMillisIsNeverZero(t *testing.T) {
+	cases := map[time.Duration]int64{0: 1, 500 * time.Microsecond: 1, 300 * time.Millisecond: 300}
+	for timeout, want := range cases {
+		if got := (LockPolicy{Timeout: timeout}).postgresLockMillis(); got != want {
+			t.Errorf("%s: got %d, want %d", timeout, got, want)
 		}
 	}
 }

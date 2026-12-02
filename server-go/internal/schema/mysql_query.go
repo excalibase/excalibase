@@ -82,7 +82,7 @@ func (m *MySQLCatalog) runScript(ctx context.Context, db *sql.DB, query string) 
 		return QueryResult{Error: mysqlMessage(err)}
 	}
 	defer m.release(ctx, db, conn, connectionID)
-	if err := m.boundLockWaits(ctx, conn, query); err != nil {
+	if err := m.boundLockWaits(ctx, conn, setsOwnMySQLLockTimeout(query)); err != nil {
 		return QueryResult{Error: mysqlMessage(err)}
 	}
 	return m.lockPolicy.run(ctx, retryableMySQLScript(query), MySQLSchemaChangeGuide, func() QueryResult {

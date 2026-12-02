@@ -53,8 +53,7 @@ func (p LockPolicy) ExecPostgres(ctx context.Context, db *sql.DB, script string)
 		return 0, fmt.Errorf(openConnectionFormat, err)
 	}
 	defer conn.Close()
-	if !setsOwnPostgresLockTimeout(script) {
-		lock := fmt.Sprintf("SET lock_timeout = %d", p.Timeout.Milliseconds())
+	if lock, set := p.postgresLockSetting(script); set {
 		if _, err := conn.ExecContext(ctx, lock); err != nil {
 			return 0, fmt.Errorf("set lock timeout: %w", err)
 		}
@@ -70,6 +69,46 @@ func (p LockPolicy) ExecPostgres(ctx context.Context, db *sql.DB, script string)
 		return nil
 	})
 	return affected, err
+}
+
+// postgresLockSetting is the lock_timeout a script runs under, unless it sets
+// its own. A concurrent build waits for older transactions under lock_timeout
+// and, cut short, leaves an invalid index, so it gets no limit of ours.
+func (p LockPolicy) postgresLockSetting(script string) (string, bool) {
+	if setsOwnPostgresLockTimeout(script) {
+		return "", false
+	}
+	if concurrentStatement.MatchString(script) {
+		return "SET lock_timeout = 0", true
+	}
+	return fmt.Sprintf("SET lock_timeout = %d", p.postgresLockMillis()), true
+}
+
+// postgresLockMillis is the policy's wait in whole milliseconds, at least one:
+// Postgres reads 0 as no limit.
+func (p LockPolicy) postgresLockMillis() int64 { return max(1, p.Timeout.Milliseconds()) }
+
+// writeRow runs one row write in a transaction of its own under the policy's
+// lock timeout. A lock timeout rolls the write back whole, so it is tried again.
+func (i *Introspector) writeRow(ctx context.Context, db *sql.DB, write func(*sql.Tx) error) error {
+	return i.lockPolicy.runExec(ctx, true, PostgresSchemaChangeGuide, isPostgresLockTimeout, func() error {
+		return i.lockPolicy.inLockedTx(ctx, db, write)
+	})
+}
+
+func (p LockPolicy) inLockedTx(ctx context.Context, db *sql.DB, write func(*sql.Tx) error) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("SET LOCAL lock_timeout = %d", p.postgresLockMillis())); err != nil {
+		return fmt.Errorf("set lock timeout: %w", err)
+	}
+	if err := write(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // execDDL runs one statement a structured route built, under the lock policy.
@@ -97,9 +136,9 @@ func mysqlLockWaits(p LockPolicy) string {
 }
 
 // boundLockWaits sets the policy's waits on a session the caller discards
-// afterwards, unless the script sets its own.
-func (m *MySQLCatalog) boundLockWaits(ctx context.Context, conn *sql.Conn, script string) error {
-	if setsOwnMySQLLockTimeout(script) {
+// afterwards, unless the statement sets its own.
+func (m *MySQLCatalog) boundLockWaits(ctx context.Context, conn *sql.Conn, ownWaits bool) error {
+	if ownWaits {
 		return nil
 	}
 	if _, err := conn.ExecContext(ctx, mysqlLockWaits(m.lockPolicy)); err != nil {
@@ -125,16 +164,41 @@ func (m *MySQLCatalog) exec(ctx context.Context, db *sql.DB, action, statement s
 // execLocked runs a statement on a session of its own with the policy's lock
 // waits; the session is discarded afterwards, so they reach no other caller.
 func (m *MySQLCatalog) execLocked(ctx context.Context, db *sql.DB, statement string) error {
+	_, err := m.execOnSession(ctx, db, mysqlExec{
+		statement: statement, retry: retryableMySQLScript(statement), ownWaits: setsOwnMySQLLockTimeout(statement),
+	})
+	return err
+}
+
+// execRow runs one row write as execLocked runs a statement. A single
+// statement a lock wait stopped applied nothing, so it is tried again.
+func (m *MySQLCatalog) execRow(ctx context.Context, db *sql.DB, statement string, args ...any) (sql.Result, error) {
+	return m.execOnSession(ctx, db, mysqlExec{statement: statement, args: args, retry: true})
+}
+
+// mysqlExec is one statement for execOnSession: whether a lock wait timeout
+// may run it again, and whether it sets its own lock waits.
+type mysqlExec struct {
+	statement string
+	args      []any
+	retry     bool
+	ownWaits  bool
+}
+
+func (m *MySQLCatalog) execOnSession(ctx context.Context, db *sql.DB, exec mysqlExec) (sql.Result, error) {
 	conn, connectionID, err := m.session(ctx, db)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer m.release(ctx, db, conn, connectionID)
-	if err := m.boundLockWaits(ctx, conn, statement); err != nil {
-		return err
+	if err := m.boundLockWaits(ctx, conn, exec.ownWaits); err != nil {
+		return nil, err
 	}
-	return m.lockPolicy.runExec(ctx, retryableMySQLScript(statement), MySQLSchemaChangeGuide, isMySQLLockTimeout, func() error {
-		_, err := conn.ExecContext(ctx, statement)
-		return err
+	var result sql.Result
+	err = m.lockPolicy.runExec(ctx, exec.retry, MySQLSchemaChangeGuide, isMySQLLockTimeout, func() error {
+		var execErr error
+		result, execErr = conn.ExecContext(ctx, exec.statement, exec.args...)
+		return execErr
 	})
+	return result, err
 }
