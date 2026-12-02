@@ -370,19 +370,25 @@ func (s *ProvisioningService) databasesSize(ctx context.Context, inst *domain.Da
 // instances needs room only for the growth; its current requests are counted.
 func (s *ProvisioningService) requireRoomForPlan(ctx context.Context, inst *domain.DatabaseInstance,
 	cluster *unstructured.Unstructured, plan config.TierConfig) error {
+	cpu, _, _ := unstructured.NestedString(cluster.Object, "spec", "resources", "requests", "cpu")
+	memory, _, _ := unstructured.NestedString(cluster.Object, "spec", "resources", "requests", "memory")
+	hosts, err := s.instanceNodes(ctx, inst.Namespace, cluster.GetName())
+	if err != nil {
+		return err
+	}
+	return s.requireRoomOnNodes(ctx, hosts, plan, cpu, memory)
+}
+
+// requireRoomOnNodes counts the untainted nodes that can take one instance of
+// the plan's size, given the nodes already running one with the requests it has now.
+func (s *ProvisioningService) requireRoomOnNodes(ctx context.Context, hosts map[string]bool, plan config.TierConfig, cpu, memory string) error {
 	wantCPU, wantMemory, err := quantities(plan.CPU, plan.Memory)
 	if err != nil {
 		return fmt.Errorf("plan size: %w", err)
 	}
-	cpu, _, _ := unstructured.NestedString(cluster.Object, "spec", "resources", "requests", "cpu")
-	memory, _, _ := unstructured.NestedString(cluster.Object, "spec", "resources", "requests", "memory")
 	hasCPU, hasMemory, err := quantities(cpu, memory)
 	if err != nil {
 		hasCPU, hasMemory = 0, 0
-	}
-	hosts, err := s.instanceNodes(ctx, inst.Namespace, cluster.GetName())
-	if err != nil {
-		return err
 	}
 	capacity, err := s.k8sClient.GetClusterCapacity(ctx)
 	if err != nil {
@@ -409,7 +415,12 @@ func (s *ProvisioningService) requireRoomForPlan(ctx context.Context, inst *doma
 
 // instanceNodes names the nodes the cluster's instances run on now.
 func (s *ProvisioningService) instanceNodes(ctx context.Context, namespace, clusterName string) (map[string]bool, error) {
-	pods, err := s.k8sClient.GetPods(ctx, namespace, "cnpg.io/cluster="+clusterName+",cnpg.io/podRole=instance")
+	return s.podNodes(ctx, namespace, "cnpg.io/cluster="+clusterName+",cnpg.io/podRole=instance")
+}
+
+// podNodes names the nodes the pods a selector matches run on.
+func (s *ProvisioningService) podNodes(ctx context.Context, namespace, selector string) (map[string]bool, error) {
+	pods, err := s.k8sClient.GetPods(ctx, namespace, selector)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrNodePlacementUnknown, err)
 	}

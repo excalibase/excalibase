@@ -21,8 +21,6 @@ var (
 	// ErrCopiesUnknown is returned for a database whose copies are not recorded
 	// and cannot be read yet because its cluster does not exist.
 	ErrCopiesUnknown = errors.New("the database's copies are not known yet; retry once it is created")
-	// ErrCopiesMySQLNotYet refuses a copies change on a MySQL database.
-	ErrCopiesMySQLNotYet = errors.New("changing the copies of a MySQL database is not available yet")
 )
 
 // copiesOf is how many copies the database runs: the recorded count, or for a
@@ -125,22 +123,31 @@ func (s *ProvisioningService) SetCopies(ctx context.Context, projectID string, c
 		return fmt.Errorf(wrappedPair, ErrInvalidCopies, domain.CopiesError(inst.DBType, copies))
 	}
 	if inst.DBType == domain.MySQL {
-		return ErrCopiesMySQLNotYet
+		return s.changeMySQLCopies(ctx, inst, copies)
 	}
 	return s.changePostgresCopies(ctx, inst, copies)
 }
 
-func (s *ProvisioningService) changePostgresCopies(ctx context.Context, inst *domain.DatabaseInstance, copies int) error {
+// copiesPlan is the organization's plan for a copies change, refusing a count above its maximum.
+func (s *ProvisioningService) copiesPlan(ctx context.Context, inst *domain.DatabaseInstance, copies int) (domain.TierType, error) {
 	orgTier, err := s.orgTier(ctx, inst.OrgID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	plan, err := s.tierConfig(ctx, orgTier)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if copies > plan.MaxCopies {
-		return fmt.Errorf("%w: the %s plan allows %d", ErrCopiesAbovePlan, orgTier, plan.MaxCopies)
+		return "", fmt.Errorf("%w: the %s plan allows %d", ErrCopiesAbovePlan, orgTier, plan.MaxCopies)
+	}
+	return orgTier, nil
+}
+
+func (s *ProvisioningService) changePostgresCopies(ctx context.Context, inst *domain.DatabaseInstance, copies int) error {
+	orgTier, err := s.copiesPlan(ctx, inst, copies)
+	if err != nil {
+		return err
 	}
 	current, err := s.copiesOf(ctx, inst)
 	if err != nil || current == copies {
@@ -167,7 +174,13 @@ func (s *ProvisioningService) changePostgresCopies(ctx context.Context, inst *do
 		putBack()
 		return fmt.Errorf("change the database to %d copies: %w", copies, err)
 	}
-	return s.recordCopies(ctx, inst, copies, current, putBack)
+	return s.recordCopies(ctx, inst, copies, putBack, func() error {
+		revert, err := s.projectCluster(ctx, inst)
+		if err != nil {
+			return err
+		}
+		return s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, k8s.WithCopies(revert, current))
+	})
 }
 
 // admitMoreCopies refuses more copies than the nodes can take, one per node.
@@ -179,21 +192,17 @@ func (s *ProvisioningService) admitMoreCopies(ctx context.Context, inst *domain.
 	return s.requireRoomForPlan(ctx, inst, cluster, shape)
 }
 
-// recordCopies writes the new count; when it cannot, the cluster and the
-// reservation go back to the previous count so the row never says more than runs.
-func (s *ProvisioningService) recordCopies(ctx context.Context, inst *domain.DatabaseInstance, copies, previous int, putBack func()) error {
+// recordCopies writes the new count; when it cannot, the reservation and the
+// cluster go back to the previous count so the row never says more than runs.
+func (s *ProvisioningService) recordCopies(ctx context.Context, inst *domain.DatabaseInstance, copies int, putBack func(), revertCluster func() error) error {
 	recorder, ok := s.store.(storage.ProjectCopiesStore)
 	if !ok {
-		return errors.New("the project store cannot record the copies")
+		putBack()
+		return errors.Join(errors.New("the project store cannot record the copies"), revertCluster())
 	}
 	if err := recorder.UpdateCopiesIfStatus(inst.ProjectID, copies, inst.Status); err != nil {
 		putBack()
-		revert, getErr := s.projectCluster(ctx, inst)
-		if getErr != nil {
-			return errors.Join(fmt.Errorf("record %d copies: %w", copies, err), getErr)
-		}
-		return errors.Join(fmt.Errorf("record %d copies: %w", copies, err),
-			s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, k8s.WithCopies(revert, previous)))
+		return errors.Join(fmt.Errorf("record %d copies: %w", copies, err), revertCluster())
 	}
 	return nil
 }

@@ -1,0 +1,148 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/planbudget"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+)
+
+// setupMySQLCopiesTest is a one-copy MySQL project of a Standard org with the feature on.
+func setupMySQLCopiesTest(t *testing.T) (*ProvisioningService, *storage.FileSystemStore, *k8s.MockClient, *domain.DatabaseInstance) {
+	t.Helper()
+	svc, store, mock := setupMySQLTest(t)
+	withHA(svc)
+	setOrgTier(svc, "org1", domain.Standard)
+	mock.Capacity = roomyNodes(3)
+	return svc, store, mock, provisionMySQL(t, svc, store, "")
+}
+
+func runningMySQLCopies(t *testing.T, mock *k8s.MockClient, inst *domain.DatabaseInstance) int64 {
+	t.Helper()
+	cluster := mock.CRDs[inst.Namespace+"/"+k8s.MySQLClusterName(inst.ProjectID)]
+	replicas, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "replicas")
+	return replicas
+}
+
+func TestMySQLCopies_CreateWithThreeAndOneByDefault(t *testing.T) {
+	svc, store, mock := setupMySQLTest(t)
+	withHA(svc)
+	setOrgTier(svc, "org1", domain.Standard)
+	mock.Capacity = roomyNodes(3)
+
+	one := provisionMySQL(t, svc, store, "")
+	if runningMySQLCopies(t, mock, one) != 1 || one.Copies == nil || *one.Copies != 1 {
+		t.Fatalf("a request naming no copies runs one: replicas %d, recorded %v", runningMySQLCopies(t, mock, one), one.Copies)
+	}
+	req := mysqlProvisionRequest("")
+	req.Copies = copiesOf(3)
+	resp, err := svc.Provision(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Provision: %v", err)
+	}
+	three, _ := store.FindByProjectID(resp.ProjectID)
+	if runningMySQLCopies(t, mock, three) != 3 || three.Copies == nil || *three.Copies != 3 {
+		t.Errorf("3 copies asked: replicas %d, recorded %v", runningMySQLCopies(t, mock, three), three.Copies)
+	}
+}
+
+func TestMySQLCopies_AnEvenCountIsRefusedAtCreate(t *testing.T) {
+	svc, _, mock := setupMySQLTest(t)
+	withHA(svc)
+	setOrgTier(svc, "org1", domain.Standard)
+	req := mysqlProvisionRequest("")
+	req.Copies = copiesOf(2)
+	if _, err := svc.Provision(context.Background(), req); !errors.Is(err, ErrInvalidCopies) {
+		t.Fatalf("err = %v, want ErrInvalidCopies", err)
+	}
+	if len(mock.CRDs) != 0 {
+		t.Errorf("a refused request created %d objects", len(mock.CRDs))
+	}
+}
+
+func TestSetCopies_MySQLGrowsToThreeAndRecordsIt(t *testing.T) {
+	svc, store, mock, inst := setupMySQLCopiesTest(t)
+	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3); err != nil {
+		t.Fatalf("SetCopies: %v", err)
+	}
+	if got := runningMySQLCopies(t, mock, inst); got != 3 {
+		t.Errorf("replicas = %d, want 3", got)
+	}
+	if again, _ := store.FindByProjectID(inst.ProjectID); again.Copies == nil || *again.Copies != 3 {
+		t.Errorf("recorded copies = %v, want 3", again.Copies)
+	}
+}
+
+func TestSetCopies_MySQLRefusalsChangeNothing(t *testing.T) {
+	cases := map[string]struct {
+		prepare func(*ProvisioningService, *k8s.MockClient)
+		copies  int
+		want    func(error) bool
+	}{
+		"too few nodes": {func(_ *ProvisioningService, m *k8s.MockClient) { m.Capacity = roomyNodes(2) }, 3,
+			func(err error) bool { var n *NotEnoughNodesError; return errors.As(err, &n) }},
+		"an even count": {func(*ProvisioningService, *k8s.MockClient) {}, 2,
+			func(err error) bool { return errors.Is(err, ErrInvalidCopies) }},
+		"above the plan": {func(s *ProvisioningService, _ *k8s.MockClient) { setOrgTier(s, "org1", domain.Free) }, 3,
+			func(err error) bool { return errors.Is(err, ErrCopiesAbovePlan) }},
+	}
+	for name, c := range cases {
+		svc, _, mock, inst := setupMySQLCopiesTest(t)
+		c.prepare(svc, mock)
+		if err := svc.SetCopies(context.Background(), inst.ProjectID, c.copies); err == nil || !c.want(err) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		if got := runningMySQLCopies(t, mock, inst); got != 1 {
+			t.Errorf("%s: a refusal left %d replicas", name, got)
+		}
+	}
+}
+
+// MOCO cannot remove replicas, so three back to one is refused with the way out.
+func TestSetCopies_MySQLCannotGoBackDown(t *testing.T) {
+	svc, _, mock, inst := setupMySQLCopiesTest(t)
+	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetCopies(context.Background(), inst.ProjectID, 1); !errors.Is(err, k8s.ErrMySQLScaleDown) {
+		t.Fatalf("err = %v, want ErrMySQLScaleDown", err)
+	}
+	if got := runningMySQLCopies(t, mock, inst); got != 3 {
+		t.Errorf("replicas = %d after a refused scale down, want 3", got)
+	}
+}
+
+func TestSetCopies_MySQLFailedPatchGivesTheBudgetBack(t *testing.T) {
+	svc, store, mock, inst := setupMySQLCopiesTest(t)
+	reserver := &recordingReserver{held: planbudget.Reservation{PerCopy: planbudget.Size{CPUMilli: 500}, Copies: 1}}
+	svc.reserver = reserver
+	mock.UpdateCRDError = errors.New("conflict")
+	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3); err == nil {
+		t.Fatal("a failed patch must fail the change")
+	}
+	if len(reserver.restored) != 1 || reserver.restored[0].Copies != 1 {
+		t.Errorf("restored = %+v, want the one copy put back", reserver.restored)
+	}
+	if again, _ := store.FindByProjectID(inst.ProjectID); *again.Copies != 1 {
+		t.Errorf("recorded copies = %d, want 1", *again.Copies)
+	}
+}
+
+// A plan change keeps a MySQL database's copies like a Postgres one's.
+func TestApplyOrgTier_MySQLKeepsItsCopies(t *testing.T) {
+	svc, store, mock, inst := setupMySQLCopiesTest(t)
+	if err := svc.ApplyOrgTier(context.Background(), inst.ProjectID, domain.Standard); err != nil {
+		t.Fatalf("ApplyOrgTier: %v", err)
+	}
+	if got := runningMySQLCopies(t, mock, inst); got != 1 {
+		t.Errorf("a plan change moved a one-copy MySQL to %d replicas", got)
+	}
+	if again, _ := store.FindByProjectID(inst.ProjectID); *again.Copies != 1 {
+		t.Errorf("recorded copies = %d, want 1", *again.Copies)
+	}
+}

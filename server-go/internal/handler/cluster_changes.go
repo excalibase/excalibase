@@ -179,5 +179,5 @@ func clusterChangeStatus(err error) int {
 // isCopiesConflict is a copies request the platform understood and will not do.
 func isCopiesConflict(err error) bool {
 	return errors.Is(err, service.ErrCopiesAbovePlan) || errors.Is(err, service.ErrCopiesSingleHost) ||
-		errors.Is(err, service.ErrCopiesMySQLNotYet) || errors.Is(err, service.ErrCopiesUnknown)
+		errors.Is(err, service.ErrCopiesUnknown)
 }
