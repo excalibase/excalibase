@@ -547,12 +547,13 @@ func TestRemoveByNumber_FindsThePullRequestsPreviewAndRemovesIt(t *testing.T) {
 }
 
 func TestReady_RecordsTheCommitServed(t *testing.T) {
-	store := &fakeStore{}
-	if err := newService(store, "web", 3).Ready(context.Background(), testProject, "pv1", "abc123"); err != nil {
+	store := &fakeStore{held: &Preview{ID: "pv1", AppID: testApp, ProjectID: testProject, Hostname: "pv--x-a.apps.test"}}
+	preview, err := newService(store, "web", 3).Ready(context.Background(), testProject, testApp, "pv1", "abc123")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if store.ready["pv1"] != "abc123" {
-		t.Fatalf("ready = %v", store.ready)
+	if store.ready["pv1"] != "abc123" || preview.URL() != "https://pv--x-a.apps.test" {
+		t.Fatalf("ready = %v, preview %+v", store.ready, preview)
 	}
 }
 

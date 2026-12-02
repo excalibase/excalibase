@@ -3,9 +3,14 @@ package sitebuilds
 import (
 	"context"
 	"errors"
+	"log"
+	"strconv"
 
+	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/gitprovider"
 	"github.com/excalibase/provisioning-poc/internal/sites"
+	"github.com/excalibase/provisioning-poc/internal/trust"
 )
 
 // ErrAppPreviewsOff is an install where previews of apps are not switched on (flag apppreviews).
@@ -80,4 +85,152 @@ func (s *Service) SetAppPreviewAccess(ctx context.Context, projectID, appID stri
 		return PreviewSettings{}, err
 	}
 	return s.AppPreviewSettings(ctx, projectID, appID)
+}
+
+// AppPreviews keeps the previews of apps (apppreviews.Service).
+type AppPreviews interface {
+	Open(ctx context.Context, request apppreviews.Request) (*apppreviews.Preview, error)
+	RemoveByNumber(ctx context.Context, projectID, appID string, number int) error
+	// Ready and Fail record a preview build's outcome on its row.
+	Ready(ctx context.Context, projectID, appID, id, deployedSHA string) (*apppreviews.Preview, error)
+	Fail(ctx context.Context, projectID, id, reason string) error
+}
+
+// appPreviewsWired is whether this service can make and remove previews of apps at all.
+func (s *Service) appPreviewsWired() bool { return s.apps != nil && s.apps.Previews != nil }
+
+// appPullRequestConnections are the repository's app connections a pull request event concerns: those with
+// previews on, and for a close every one, so a preview outlives neither its pull request nor a switch to off.
+func (s *Service) appPullRequestConnections(ctx context.Context, installationID, repositoryID int64, closed bool) ([]*AppConnection, error) {
+	if !s.appPreviewsWired() || !s.appsOn(ctx) {
+		return nil, nil
+	}
+	all, err := s.store.AppConnectionsForRepository(ctx, s.provider.Name(), installationID, repositoryID)
+	if err != nil {
+		return nil, err
+	}
+	var concerned []*AppConnection
+	for _, connection := range all {
+		if closed || connection.Previews.normalised().Mode != PreviewModeOff {
+			concerned = append(concerned, connection)
+		}
+	}
+	return concerned, nil
+}
+
+// actOnAppPullRequest previews an open pull request for each app connection that allows it, or removes
+// the previews of one that reads closed.
+func (s *Service) actOnAppPullRequest(ctx context.Context, event gitprovider.Event, state gitprovider.PullRequestState, connections []*AppConnection) (int, error) {
+	pr := event.PullRequest
+	var failures []error
+	if pr.Action == gitprovider.PullRequestClosed {
+		if state.Open {
+			return 0, nil
+		}
+		for _, connection := range connections {
+			failures = append(failures, s.apps.Previews.RemoveByNumber(ctx, connection.ProjectID, connection.AppID, pr.Number))
+		}
+		return 0, errors.Join(failures...)
+	}
+	if !s.appPreviewsOn(ctx) || !state.Open || state.HeadSHA != pr.Commit.SHA {
+		return 0, nil
+	}
+	queued := 0
+	for _, connection := range connections {
+		if !appPreviewAllowed(connection.Previews, sites.PreviewSourcePullRequest, state.FromFork) {
+			continue
+		}
+		created, err := s.queueAppPreview(ctx, connection, pr, event.DeliveryID)
+		if err != nil {
+			failures = append(failures, err)
+		} else if created {
+			queued++
+		}
+	}
+	return queued, errors.Join(failures...)
+}
+
+// queueAppPreview opens the pull request's preview within the caps and queues its build. A refusal, or a
+// preview that found no room, is recorded as a failed build and on the commit, so it is never silent.
+func (s *Service) queueAppPreview(ctx context.Context, connection *AppConnection, pr *gitprovider.PullRequest, delivery string) (bool, error) {
+	if err := s.checkConnector(ctx, connection); errors.Is(err, ErrConnectionInactive) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	if delivery != "" {
+		if queued, err := s.store.DeliveryQueued(ctx, connection.target(), delivery); err != nil || queued {
+			return false, err
+		}
+	}
+	preview, openErr := s.apps.Previews.Open(ctx, apppreviews.Request{ProjectID: connection.ProjectID, AppID: connection.AppID,
+		Number: pr.Number, CommitSHA: pr.Commit.SHA, Actor: connection.ConnectedBy})
+	if openErr != nil && !refusedAppPreview(openErr) {
+		return false, openErr
+	}
+	settings := connection.Previews.normalised()
+	snapshot := &PreviewBuild{Source: sites.PreviewSourcePullRequest, Ref: strconv.Itoa(pr.Number), Secrets: settings.Secrets,
+		APIAccess: settings.APIAccess, PublicLinks: settings.PublicLinks}
+	noRoom := preview != nil && preview.Status == apppreviews.StatusFailed
+	build, created, err := s.enqueue(ctx, connection, pr.Commit, TriggerPreview, delivery, connection.ConnectedBy, func(build *Build) {
+		build.Preview = snapshot
+		switch {
+		case openErr != nil:
+			build.Status, build.FailureKind, build.FailureReason = StatusFailed, FailPreviewLimit, refusalText(openErr)
+		case noRoom:
+			build.PreviewID = preview.ID
+			build.Status, build.FailureKind, build.FailureReason = StatusFailed, FailPreviewLimit, preview.FailureReason
+		default:
+			build.PreviewID = preview.ID
+		}
+	})
+	if err != nil && preview != nil && !noRoom {
+		if failErr := s.apps.Previews.Fail(ctx, connection.ProjectID, preview.ID, userMessage(err)); failErr != nil {
+			log.Printf("app builds: record the unqueued preview %s: %v", preview.ID, failErr)
+		}
+	}
+	if err == nil && created && build.Status == StatusFailed {
+		s.postAppStatus(ctx, build, gitprovider.StatusFailure, "", build.FailureReason)
+		return false, nil
+	}
+	return created, err
+}
+
+// refusedAppPreview is a refusal the pull request is told about instead of an error to retry.
+func refusedAppPreview(err error) bool {
+	return errors.Is(err, apppreviews.ErrLimitReached) || errors.Is(err, apppreviews.ErrInstallFull) ||
+		errors.Is(err, apppreviews.ErrRemoving) || errors.Is(err, trust.ErrVerificationRequired)
+}
+
+// refusalText is a refusal in words that are safe on a commit, which anyone who reads a public repository sees.
+func refusalText(err error) string {
+	if errors.Is(err, trust.ErrVerificationRequired) {
+		return "previews need a verified account; see Studio"
+	}
+	return err.Error()
+}
+
+// postAppStatus puts the preview's outcome on its commit; failing to is logged, never a build failure.
+func (s *Service) postAppStatus(ctx context.Context, build *Build, state, link, description string) {
+	if build.Preview == nil || !s.appsOn(ctx) {
+		return
+	}
+	app, err := s.apps.Apps.Get(build.ProjectID, build.AppID)
+	if err != nil || app == nil {
+		log.Printf("app build %s: read the app for its status: %v", build.ID, err)
+		return
+	}
+	if !build.Preview.privateRepo && !build.Preview.PublicLinks {
+		link = ""
+	}
+	if runes := []rune(description); len(runes) > maxStatusDescription {
+		description = string(runes[:maxStatusDescription-1]) + "…"
+	}
+	statusCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), statusTimeout)
+	defer cancel()
+	repository := gitprovider.Repository{ID: build.RepositoryID, FullName: build.Repository}
+	status := gitprovider.CommitStatus{State: state, TargetURL: link, Description: description, Context: statusContext + ": " + app.Name}
+	if err := s.provider.SetCommitStatus(statusCtx, build.InstallationID, repository, build.CommitSHA, status); err != nil {
+		log.Printf("app build %s: post the preview status: %v", build.ID, err)
+	}
 }

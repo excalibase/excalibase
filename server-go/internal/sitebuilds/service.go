@@ -517,7 +517,7 @@ func (s *Service) HandleWebhook(ctx context.Context, header map[string][]string,
 	case event.Push != nil:
 		return s.handlePush(ctx, event)
 	case event.PullRequest != nil:
-		if s.options.Previews == nil {
+		if s.options.Previews == nil && !s.appPreviewsWired() {
 			return 0, nil
 		}
 		return s.handlePullRequest(ctx, event)

@@ -34,6 +34,9 @@ func (k *appKind) connection(ctx context.Context) (connected, error) {
 	if !service.appsOn(ctx) {
 		return nil, ErrAppBuildsOff
 	}
+	if build.Preview != nil && !service.appPreviewsOn(ctx) {
+		return nil, ErrAppPreviewsOff
+	}
 	connection, err := service.store.GetAppConnection(ctx, build.ProjectID, build.AppID)
 	if err != nil || connection == nil {
 		return nil, err
@@ -100,7 +103,7 @@ func (k *appKind) failureMessage(status RunStatus) string {
 func (k *appKind) start(ctx context.Context, credential gitprovider.CloneCredential) error {
 	run := k.execution
 	service, build := run.dispatcher.service, run.build
-	secrets, err := run.visibleSecrets(ctx)
+	secrets, err := k.buildSecrets(ctx)
 	if err != nil {
 		return err
 	}
@@ -112,6 +115,14 @@ func (k *appKind) start(ctx context.Context, credential gitprovider.CloneCredent
 	repository := gitprovider.Repository{ID: build.RepositoryID, FullName: build.Repository}
 	return k.runner.StartApp(ctx, AppRun{Build: build, RunID: run.runID, Builder: k.builder, CloneURL: service.provider.CloneURL(repository),
 		CloneToken: credential.Token, Secrets: secrets, LargestPlan: largest})
+}
+
+// buildSecrets are the build-visible project secrets; a preview build gets them only on the Admin's opt-in.
+func (k *appKind) buildSecrets(ctx context.Context) (map[string]string, error) {
+	if preview := k.execution.build.Preview; preview != nil && !preview.seesSecrets() {
+		return map[string]string{}, nil
+	}
+	return k.execution.visibleSecrets(ctx)
 }
 
 // deliver hands the finished build to the publisher. A refusal for want of room waits here while the lease still
@@ -165,7 +176,7 @@ func (k *appKind) jobHoldsImage(ctx context.Context) bool {
 func (k *appKind) publish(ctx context.Context) (string, error) {
 	build := k.execution.build
 	deployID, err := k.publisher.PublishBuild(ctx, AppPublish{BuildID: build.ID, RunID: k.execution.runID, ProjectID: build.ProjectID, AppID: build.AppID,
-		CommitSHA: build.CommitSHA, MaxImageBytes: build.App.MaxImageBytes})
+		PreviewID: build.PreviewID, CommitSHA: build.CommitSHA, MaxImageBytes: build.App.MaxImageBytes})
 	k.execution.refreshLog(ctx)
 	return deployID, err
 }
