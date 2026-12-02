@@ -22,17 +22,22 @@ func (s *AppDeployService) refuseProxy(ctx context.Context, app *apphost.App, cf
 	if cfg.Replicas == 0 {
 		return nil
 	}
-	return s.proxyGuard.Check(ctx, appSubject(app, cfg.Image, cfg.Env, actor, "deploy"))
+	return s.proxyGuard.Check(ctx, appSubjectWithCommand(app, cfg.Image, cfg.Env, cfg.Args, nil, actor, "deploy"))
 }
 
 func appSubject(app *apphost.App, image string, env []apphost.EnvVar, actor, surface string) abuse.AppSubject {
+	return appSubjectWithCommand(app, image, env, app.Args, nil, actor, surface)
+}
+
+func appSubjectWithCommand(app *apphost.App, image string, env []apphost.EnvVar, args, preDeploy []string, actor, surface string) abuse.AppSubject {
 	names := make([]string, 0, len(env))
 	for _, variable := range env {
 		names = append(names, variable.Name)
 	}
 	return abuse.AppSubject{
 		ProjectID: app.ProjectID, AppID: app.ID, Name: app.Name, Image: image,
-		EnvNames: names, Actor: actor, Surface: surface,
+		EnvNames: names, EnvValues: apphost.LiteralValues(env), OpaqueEnv: apphost.OpaqueNames(env),
+		Args: args, PreDeploy: preDeploy, Actor: actor, Surface: surface,
 	}
 }
 
@@ -53,7 +58,16 @@ func (s *AppDeployService) refuseProxyOnResume(ctx context.Context, namespace st
 		return fmt.Errorf("look up the last deploy: %w", err)
 	}
 	if last != nil {
-		if err := s.proxyGuard.Check(ctx, appSubject(app, last.Config.Image, last.Config.Env, actor, "resume")); err != nil {
+		if err := s.proxyGuard.Check(ctx, appSubjectWithCommand(app, last.Config.Image, last.Config.Env, last.Config.Args, nil, actor, "resume")); err != nil {
+			return err
+		}
+	}
+	newest, err := s.deploys.GetLatest(app.ProjectID, app.ID)
+	if err != nil {
+		return fmt.Errorf("look up the newest deploy: %w", err)
+	}
+	if newest != nil {
+		if err := s.proxyGuard.Check(ctx, appSubjectWithCommand(app, newest.Config.Image, newest.Config.Env, newest.Config.Args, nil, actor, "resume")); err != nil {
 			return err
 		}
 	}
