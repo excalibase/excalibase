@@ -2,10 +2,12 @@ package k8s
 
 import (
 	"encoding/json"
+	"maps"
 	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/config"
 )
 
 func asJSON(t *testing.T, value any) string {
@@ -17,26 +19,52 @@ func asJSON(t *testing.T, value any) string {
 	return string(raw)
 }
 
-// A second copy must run what the first runs: any field the render derives from the app (limits, probes,
-// runtime class, sandbox settings, ports, arguments) has to reach it, or a switch changes behaviour silently.
+// A second copy must run what the first runs: any field the render derives from the app or its options (limits,
+// the bandwidth cap, probes, runtime class, sandbox settings, ports, arguments, pull login) has to reach it, or a
+// switch changes behaviour silently.
 func TestIntoSlot_TheSecondCopyRunsWhatTheFirstRuns(t *testing.T) {
 	app := fullApp()
 	app.Args = []string{"serve", "--port=$(PORT)"}
-	blue, err := mustRender(t, app, newResolver()).IntoSlot(SlotBlue)
+	options := testRenderOptions
+	options.Limits = config.PlanLimits{EgressBitsPerSecond: 1_000_000, DenyWebSocket: true}
+	options.PullAuth = &RegistryAuth{Registry: "ghcr.io", Username: "robot", Password: "pull-secret"}
+	render := func() *AppWorkload {
+		workload, err := RenderAppWorkload(testNamespace, app, newResolver(), options)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return workload
+	}
+	blue, err := render().IntoSlot(SlotBlue)
 	if err != nil {
 		t.Fatal(err)
 	}
-	green, err := mustRender(t, app, newResolver()).IntoSlot(SlotGreen)
+	green, err := render().IntoSlot(SlotGreen)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if blue.PullSecret == nil || green.PullSecret == nil {
+		t.Fatal("the pull login was not rendered: the test would not see a slot that drops it")
+	}
+	if blue.Deployment.Spec.Template.Annotations[egressBandwidthAnnotation] == "" {
+		t.Fatal("the bandwidth cap was not rendered: the test would not see a slot that drops it")
 	}
 	greenPod := asJSON(t, green.Deployment.Spec.Template.Spec)
 	greenPod = strings.ReplaceAll(greenPod, green.EnvSecret.Name, blue.EnvSecret.Name)
-	if green.PullSecret != nil {
-		greenPod = strings.ReplaceAll(greenPod, green.PullSecret.Name, blue.PullSecret.Name)
-	}
+	greenPod = strings.ReplaceAll(greenPod, green.PullSecret.Name, blue.PullSecret.Name)
 	if got, want := greenPod, asJSON(t, blue.Deployment.Spec.Template.Spec); got != want {
 		t.Errorf("the green pod differs from the blue pod beyond its own secrets:\n green %s\n blue  %s", got, want)
+	}
+	if !strings.Contains(asJSON(t, green.Deployment.Spec.Template.Spec.ImagePullSecrets), green.PullSecret.Name) {
+		t.Error("the green pods do not pull with the green copy's own login")
+	}
+	if got, want := asJSON(t, green.Deployment.Spec.Template.Annotations), asJSON(t, blue.Deployment.Spec.Template.Annotations); got != want {
+		t.Errorf("pod annotations (env revision, bandwidth cap) differ: green %s, blue %s", got, want)
+	}
+	greenLabels := maps.Clone(green.Deployment.Spec.Template.Labels)
+	greenLabels[slotLabel] = string(SlotBlue)
+	if got, want := asJSON(t, greenLabels), asJSON(t, blue.Deployment.Spec.Template.Labels); got != want {
+		t.Errorf("pod labels differ beyond the slot: green %s, blue %s", got, want)
 	}
 	if got, want := asJSON(t, green.Deployment.Spec.Strategy)+asJSON(t, green.Deployment.Spec.Replicas), asJSON(t, blue.Deployment.Spec.Strategy)+asJSON(t, blue.Deployment.Spec.Replicas); got != want {
 		t.Errorf("rollout settings differ: %s vs %s", got, want)
