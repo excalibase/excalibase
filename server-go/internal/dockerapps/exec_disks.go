@@ -23,9 +23,6 @@ type ExecDiskScan struct {
 	Stale bool
 }
 
-// ExecDiskApps is what the last successful scan found, in a stable order; empty when noexec is off here.
-func (r *Runtime) ExecDiskApps() []ExecDiskApp { return r.ExecDiskScan().Apps }
-
 // ExecDiskScan is the last scan with its time and whether the latest attempt failed.
 func (r *Runtime) ExecDiskScan() ExecDiskScan {
 	r.execDisksMu.Lock()

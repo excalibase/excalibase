@@ -83,3 +83,6 @@ func TestTheExecDiskScanRunsAlthoughTheNetworkPassFailsAndMarksAFailureStale(t *
 		t.Errorf("a failed scan must be stale and keep the last list: %+v", scan)
 	}
 }
+
+// ExecDiskApps is what the last successful scan found, in a stable order; empty when noexec is off here.
+func (r *Runtime) ExecDiskApps() []ExecDiskApp { return r.ExecDiskScan().Apps }

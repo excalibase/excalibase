@@ -204,6 +204,17 @@ func TestCheckCreateRefusesADiskBindOptionPodmanWouldRefuse(t *testing.T) {
 	}
 }
 
+// A disk bind that also says exec, suid or dev would undo the three it must carry.
+func TestCheckCreateRefusesADiskBindThatAlsoAllowsExecSuidOrDev(t *testing.T) {
+	for _, undo := range []string{"exec", "suid", "dev"} {
+		bind := "excalibase-proj-p1-d:/data:noexec,nosuid,nodev," + undo
+		body := createBody(t, func(b map[string]any) { hostConfig(b)["Binds"] = []any{bind} })
+		if err := testPolicy().CheckCreate("excalibase-p1-app-web", body); err == nil {
+			t.Errorf("%s was admitted", bind)
+		}
+	}
+}
+
 func TestCheckCreateAdmitsANoexecDiskBind(t *testing.T) {
 	for _, bind := range []string{"excalibase-proj-p1-d:/data:noexec,nosuid,nodev", "excalibase-proj-p1-d:/data:rw,noexec,nosuid,nodev"} {
 		body := createBody(t, func(b map[string]any) { hostConfig(b)["Binds"] = []any{bind} })
