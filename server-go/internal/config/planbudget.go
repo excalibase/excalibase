@@ -72,7 +72,7 @@ func loadPlanBudget() PlanBudgetConfig {
 	}
 	cfg := PlanBudgetConfig{
 		Free:     plan("PLANBUDGET_FREE", PlanNumbers{CPUMilli: 2000, MemoryMiB: 4096, DiskGiB: 20, MaxProjects: 1, MaxServices: 6, AllowanceCPUMilli: 1000, AllowanceMemoryMiB: 1024, AllowanceDiskGiB: 10}),
-		Standard: plan("PLANBUDGET_STANDARD", PlanNumbers{CPUMilli: 4000, MemoryMiB: 8192, DiskGiB: 30, MaxProjects: 5, MaxServices: 50}),
+		Standard: plan("PLANBUDGET_STANDARD", PlanNumbers{CPUMilli: 4000, MemoryMiB: 8192, DiskGiB: 100, MaxProjects: 5, MaxServices: 50}),
 	}
 	if len(errs) > 0 {
 		cfg.err = fmt.Errorf("plan budget settings: %s", strings.Join(errs, "; "))
