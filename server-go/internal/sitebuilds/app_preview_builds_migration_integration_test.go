@@ -133,29 +133,33 @@ func TestMigration_AnAppAndItsPreviewMayBothBuildButNotTwiceEach(t *testing.T) {
 	}
 }
 
-// Each kind's cleanup takes only its own kind's builds, even where a site preview and an app preview share an id.
+// Each kind's cleanup takes only its own kind's builds, even where a site preview and an app preview share an id,
+// whichever of the two is deleted first.
 func TestMigration_ACleanupNeverTakesTheOtherKindsBuilds(t *testing.T) {
-	h, appID, sitePreview, appPreview := previewsOfBothKinds(t)
-	if _, err := h.SQL().Exec(`UPDATE app_previews SET id = $1 WHERE id = $2`, sitePreview, appPreview); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.SQL().Exec(insertPreviewBuild, uuid.NewString(), "site", h.Site.ID, nil, h.Project, sitePreview); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.SQL().Exec(insertPreviewBuild, uuid.NewString(), "app", nil, appID, h.Project, sitePreview); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.SQL().Exec(`DELETE FROM app_previews WHERE id = $1`, sitePreview); err != nil {
-		t.Fatal(err)
-	}
-	if got := count(t, h, `SELECT COUNT(*) FROM site_builds WHERE kind = 'site' AND preview_id = $1`, sitePreview); got == 0 {
-		t.Error("deleting an app preview took a site build with the same id")
-	}
-	if _, err := h.SQL().Exec(`DELETE FROM site_previews WHERE id = $1`, sitePreview); err != nil {
-		t.Fatal(err)
-	}
-	if got := count(t, h, `SELECT COUNT(*) FROM site_builds WHERE preview_id = $1 AND kind = 'site'`, sitePreview); got != 0 {
-		t.Errorf("%d site builds of a deleted site preview remain", got)
+	for _, deleteFirst := range []string{"site_previews", "app_previews"} {
+		t.Run(deleteFirst+" first", func(t *testing.T) {
+			h, appID, sitePreview, appPreview := previewsOfBothKinds(t)
+			if _, err := h.SQL().Exec(`UPDATE app_previews SET id = $1 WHERE id = $2`, sitePreview, appPreview); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.SQL().Exec(insertPreviewBuild, uuid.NewString(), "site", h.Site.ID, nil, h.Project, sitePreview); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.SQL().Exec(insertPreviewBuild, uuid.NewString(), "app", nil, appID, h.Project, sitePreview); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := h.SQL().Exec(`DELETE FROM `+deleteFirst+` WHERE id = $1`, sitePreview); err != nil {
+				t.Fatal(err)
+			}
+			survivor := map[string]string{"site_previews": "app", "app_previews": "site"}[deleteFirst]
+			if got := count(t, h, `SELECT COUNT(*) FROM site_builds WHERE kind = $1 AND preview_id = $2`, survivor, sitePreview); got == 0 {
+				t.Errorf("deleting a %s row took the %s build with the same id", deleteFirst, survivor)
+			}
+			taken := map[string]string{"site_previews": "site", "app_previews": "app"}[deleteFirst]
+			if got := count(t, h, `SELECT COUNT(*) FROM site_builds WHERE kind = $1 AND preview_id = $2`, taken, sitePreview); got != 0 {
+				t.Errorf("%d %s builds of the deleted preview remain", got, taken)
+			}
+		})
 	}
 }
 
