@@ -94,3 +94,16 @@ func TestValidateRefusesAnAppDiskClassThatIsNotAName(t *testing.T) {
 		t.Errorf("an invalid app disk storage class name must be refused at boot for that reason: %v", err)
 	}
 }
+
+func TestLoadReadsTheAppDiskClassSettings(t *testing.T) {
+	t.Setenv("APP_DISK_STORAGE_CLASS", " excalibase-tenant-noexec ")
+	t.Setenv("APP_DISK_NOEXEC_GVISOR_VERIFIED", "true")
+	cfg := Load()
+	if cfg.AppDiskStorageClass != "excalibase-tenant-noexec" || !cfg.AppDiskGVisorVerified {
+		t.Errorf("class %q, verified %v", cfg.AppDiskStorageClass, cfg.AppDiskGVisorVerified)
+	}
+	t.Setenv("APP_DISK_NOEXEC_GVISOR_VERIFIED", "")
+	if Load().AppDiskGVisorVerified {
+		t.Error("verified without being set")
+	}
+}

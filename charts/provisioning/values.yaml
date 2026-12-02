@@ -111,8 +111,8 @@ env:
   TENANT_STORAGE_CLASSES: ""
   # StorageClass app disks are claimed on (EXC-844); empty = TENANT_STORAGE_CLASS. When set, boot refuses
   # unless the class mounts noexec, nosuid and nodev (and lists no exec, suid, dev or defaults), and it is
-  # checked at boot only: a class edited later is not seen until the next start. Under the gVisor runtime
-  # class it is refused too, until APP_DISK_NOEXEC_GVISOR_VERIFIED="true" says the option was measured to
+  # checked at boot only: a class edited later is not seen until the next start. Apps run under gVisor
+  # here, so it is refused until APP_DISK_NOEXEC_GVISOR_VERIFIED="true" says the option was measured to
   # hold in the sandbox. A claim's class cannot change, so existing disks stay on their class.
   APP_DISK_STORAGE_CLASS: ""
   # Credit ledger, the sign-up credit and admin grants (EXC-866); off until "true".

@@ -89,6 +89,8 @@ func table(deps Deps) map[string][]Dependency {
 		// The app handler is always constructed; the flag only decides
 		// whether its routes are mounted.
 		"APP_HOSTING_ENABLED": {},
+		// The operator's word, read by the boot check of the app-disk storage class; nothing to wire.
+		"APP_DISK_NOEXEC_GVISOR_VERIFIED": {},
 		// Its Cloudflare settings are checked with the providers below.
 		"SITES_ENABLED": {},
 		// Its GitHub App settings are checked with the providers below.

@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"strings"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -74,9 +73,10 @@ func verifyAppDiskStorage(ctx context.Context, cfg config.AppConfig, kube k8s.Ku
 	if cfg.AppDiskStorageClass == "" {
 		return nil
 	}
-	if runsInGVisor(cfg.AppRuntimeClass) && !cfg.AppDiskGVisorVerified {
-		return fmt.Errorf("APP_DISK_STORAGE_CLASS under the %q runtime class is unverified: gVisor takes mount options only from a per-pod annotation, "+
-			"so the class's noexec may not reach the sandbox; set APP_DISK_NOEXEC_GVISOR_VERIFIED=true once it was measured here", cfg.AppRuntimeClass)
+	// Apps here always run under gVisor (verifyAppRuntime refuses any other handler), whatever the class is named.
+	if !cfg.AppDiskGVisorVerified {
+		return fmt.Errorf("APP_DISK_STORAGE_CLASS is unverified under gVisor, which takes mount options only from a per-pod annotation, " +
+			"so the class's noexec may not reach the sandbox; set APP_DISK_NOEXEC_GVISOR_VERIFIED=true once it was measured here")
 	}
 	if kube == nil {
 		return fmt.Errorf("APP_DISK_STORAGE_CLASS needs a Kubernetes client to check the app disk storage class")
@@ -85,12 +85,6 @@ func verifyAppDiskStorage(ctx context.Context, cfg config.AppConfig, kube k8s.Ku
 		return fmt.Errorf("app disk storage: %w", err)
 	}
 	return nil
-}
-
-// runsInGVisor is whether a RuntimeClass name is gVisor's.
-func runsInGVisor(runtimeClass string) bool {
-	name := strings.ToLower(runtimeClass)
-	return strings.Contains(name, "gvisor") || strings.Contains(name, "runsc")
 }
 
 // holdClientToBudget makes every cluster, app disk and growth the client
