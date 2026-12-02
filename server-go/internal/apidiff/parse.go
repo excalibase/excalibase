@@ -1,6 +1,7 @@
 package apidiff
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 )
@@ -23,30 +24,63 @@ func (d Dialect) In(schema string) Dialect {
 	return d
 }
 
+// Limits that keep a hostile script cheap to read and its answer small.
+const (
+	MaxScriptBytes = 1 << 20
+	maxOps         = 200
+	maxUnchecked   = 20
+	excerptLength  = 100
+)
+
 // Analysis is what SQL does to the schema, as far as it could be read.
-// Unchecked lists the statements that change a schema in ways it does not
-// understand (or runs SQL it cannot see into): nothing is claimed about them.
+// Statements[i] is the statement, from 1, that Ops[i] comes from. Unchecked
+// lists the statements that change a schema in ways it does not understand
+// (or run SQL it cannot see into): nothing is claimed about them.
 type Analysis struct {
-	Ops       []Op
-	Unchecked []string
+	Ops        []Op
+	Statements []int
+	Unchecked  []Unread
+	skipped    int
+	// lastReported is the last statement put in Unchecked, so each is put once.
+	lastReported int
+}
+
+// Unread is a statement the analysis makes no claim about.
+type Unread struct {
+	Statement int
+	SQL       string
 }
 
 // Analyze reads the schema changes in sql. It never fails: what it cannot
 // read goes to Unchecked.
 func Analyze(sql string, d Dialect) Analysis {
+	if len(sql) > MaxScriptBytes {
+		return Analysis{Unchecked: []Unread{{Statement: 1, SQL: "the script is over 1 MiB, so none of it was read"}}}
+	}
 	var out Analysis
-	for _, statement := range tokenize(sql, d) {
-		p := &parser{toks: statement, dialect: d, out: &out}
+	for index, statement := range tokenize(sql, d) {
+		p := &parser{toks: statement, whole: statement, dialect: d, out: &out, number: index + 1}
 		p.statement()
+	}
+	if out.skipped > 0 {
+		out.Unchecked = append(out.Unchecked, Unread{Statement: out.Unchecked[len(out.Unchecked)-1].Statement,
+			SQL: fmt.Sprintf("and %d more statements", out.skipped)})
 	}
 	return out
 }
 
+// parser reads toks, a statement or one part of it (whole).
 type parser struct {
-	toks    []token
-	at      int
-	dialect Dialect
-	out     *Analysis
+	toks, whole []token
+	at          int
+	dialect     Dialect
+	out         *Analysis
+	number      int
+}
+
+// sub is a parser for one part of the same statement.
+func (p *parser) sub(toks []token) *parser {
+	return &parser{toks: toks, whole: p.whole, dialect: p.dialect, out: p.out, number: p.number}
 }
 
 func (p *parser) done() bool { return p.at >= len(p.toks) }
@@ -85,39 +119,99 @@ func (p *parser) acceptAll(words ...string) bool {
 	return true
 }
 
+// unchecked reports the statement once, however many parts of it are unread.
 func (p *parser) unchecked() {
-	words := make([]string, 0, len(p.toks))
-	for _, tok := range p.toks {
-		words = append(words, tok.text)
+	if p.out.lastReported == p.number {
+		return
 	}
-	text := strings.Join(words, " ")
-	if len(text) > 100 {
-		text = text[:100] + "..."
+	p.out.lastReported = p.number
+	if len(p.out.Unchecked) >= maxUnchecked {
+		p.out.skipped++
+		return
 	}
-	p.out.Unchecked = append(p.out.Unchecked, text)
+	p.out.Unchecked = append(p.out.Unchecked, Unread{Statement: p.number, SQL: excerpt(p.whole)})
 }
 
-func (p *parser) add(op Op) { p.out.Ops = append(p.out.Ops, op) }
+// excerpt is the statement's start, rebuilt from its tokens.
+func excerpt(toks []token) string {
+	var text strings.Builder
+	for _, tok := range toks {
+		if text.Len() > 0 {
+			text.WriteByte(' ')
+		}
+		text.WriteString(tok.text)
+		if text.Len() > excerptLength {
+			return text.String()[:excerptLength] + "..."
+		}
+	}
+	return text.String()
+}
 
-// name reads a possibly qualified name. Unquoted Postgres names fold to lower
-// case. ours is false for a name in another schema.
-func (p *parser) name() (name string, ours, ok bool) {
-	first, ok := p.part()
+// add records op; past maxOps the statement is reported unchecked instead.
+func (p *parser) add(op Op) {
+	if len(p.out.Ops) >= maxOps {
+		p.unchecked()
+		return
+	}
+	p.out.Ops = append(p.out.Ops, op)
+	p.out.Statements = append(p.out.Statements, p.number)
+}
+
+// qualifiedName is a name as written, with its schema when one is given.
+type qualifiedName struct {
+	schema, name string
+}
+
+// name reads a possibly qualified name. Unquoted Postgres names fold to lower case.
+func (p *parser) name() (qualifiedName, bool) {
+	first, ok := p.identifier()
 	if !ok {
-		return "", false, false
+		return qualifiedName{}, false
 	}
 	if !p.peek().isPunct(".") {
-		return first, true, true
+		return qualifiedName{name: first}, true
 	}
 	p.skip()
-	second, ok := p.part()
-	if !ok {
-		return "", false, false
-	}
-	return second, p.dialect.Schema == "" || strings.EqualFold(first, p.dialect.Schema), true
+	second, ok := p.identifier()
+	return qualifiedName{schema: first, name: second}, ok
 }
 
-func (p *parser) part() (string, bool) {
+// ours is false for a name in another schema.
+func (p *parser) ours(n qualifiedName) bool {
+	return n.schema == "" || p.dialect.Schema == "" || strings.EqualFold(n.schema, p.dialect.Schema)
+}
+
+// staysIn says whether renaming from to to keeps the table in the same
+// schema; known is false when that cannot be told without the catalogue.
+func (p *parser) staysIn(from, to qualifiedName) (stays, known bool) {
+	switch {
+	case to.schema == "":
+		return true, true
+	case p.dialect.Schema != "":
+		return strings.EqualFold(to.schema, p.dialect.Schema), true
+	case strings.EqualFold(from.schema, to.schema):
+		return true, true
+	}
+	return false, false
+}
+
+// renameTo records a rename, or the table leaving the API when it moves to
+// another schema; false when where it goes cannot be told.
+func (p *parser) renameTo(from, to qualifiedName) bool {
+	stays, known := p.staysIn(from, to)
+	switch {
+	case !known:
+		return false
+	case !p.ours(from):
+	case stays:
+		p.add(RenameTable{Table: from.name, NewName: to.name})
+	default:
+		p.add(DropTable{Table: from.name})
+	}
+	return true
+}
+
+func (p *parser) identifier() (string, bool) {
 	tok := p.peek()
 	switch tok.kind {
 	case tokenQuoted:
@@ -184,17 +278,17 @@ func (p *parser) drop() {
 func (p *parser) dropTables() {
 	p.acceptAll("if", kwExists)
 	// CASCADE drops what depends on the table too, which is not followed here.
-	if slices.ContainsFunc(p.toks, func(tok token) bool { return tok.keyword() == "cascade" }) {
+	if slices.ContainsFunc(p.toks, func(tok token) bool { return tok.keyword() == kwCascade }) {
 		p.unchecked()
 	}
 	for {
-		name, ours, ok := p.name()
+		table, ok := p.name()
 		if !ok {
 			p.unchecked()
 			return
 		}
-		if ours {
-			p.add(DropTable{Table: name})
+		if p.ours(table) {
+			p.add(DropTable{Table: table.name})
 		}
 		if !p.peek().isPunct(",") {
 			return
@@ -206,16 +300,13 @@ func (p *parser) dropTables() {
 // renameTables reads MySQL's a TO b[, c TO d]; false when it does not parse.
 func (p *parser) renameTables() bool {
 	for {
-		from, ours, ok := p.name()
+		from, ok := p.name()
 		if !ok || !p.accept("to") {
 			return false
 		}
-		to, _, ok := p.name()
-		if !ok {
+		to, ok := p.name()
+		if !ok || !p.renameTo(from, to) {
 			return false
-		}
-		if ours {
-			p.add(RenameTable{Table: from, NewName: to})
 		}
 		if !p.peek().isPunct(",") {
 			return true

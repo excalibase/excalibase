@@ -31,14 +31,18 @@ type Table struct {
 }
 
 // Snapshot is one schema as the engine sees it. Profile is the schema's name
-// when REST needs an Accept-Profile header to reach it, else empty.
+// when REST needs a profile header to reach it, else empty. Project is the
+// id the engine serves REST under.
 type Snapshot struct {
 	Schema  string
 	Profile string
+	Project string
 	// MySQL says DataType holds MySQL's column_type.
 	MySQL  bool
 	Tables map[string]Table
 	Keys   []schema.RelationshipInfo
+	// Enums maps each Postgres enum type a column may take to its labels.
+	Enums map[string]string
 }
 
 // clone copies everything an Op may change, so a snapshot is never mutated.

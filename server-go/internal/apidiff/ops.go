@@ -2,6 +2,7 @@ package apidiff
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/schema"
 )
@@ -15,6 +16,8 @@ const addedColumn = "\x00added"
 // ignored: the database will refuse the statement with its own message.
 type Op interface {
 	apply(*state)
+	// tables names the tables the op reads or changes.
+	tables() []string
 }
 
 type (
@@ -35,7 +38,21 @@ type (
 		Definition    Column
 	}
 	DropForeignKey struct{ Table, Constraint string }
+	AddForeignKey  struct{ Table, Column, Constraint, TargetTable, TargetColumn string }
 )
+
+func (op DropTable) tables() []string      { return []string{op.Table} }
+func (op RenameTable) tables() []string    { return []string{op.Table, op.NewName} }
+func (op AddColumn) tables() []string      { return []string{op.Table} }
+func (op DropColumn) tables() []string     { return []string{op.Table} }
+func (op RenameColumn) tables() []string   { return []string{op.Table} }
+func (op SetColumnType) tables() []string  { return []string{op.Table} }
+func (op SetNotNull) tables() []string     { return []string{op.Table} }
+func (op DropDefault) tables() []string    { return []string{op.Table} }
+func (op SetDefault) tables() []string     { return []string{op.Table} }
+func (op RedefineColumn) tables() []string { return []string{op.Table} }
+func (op DropForeignKey) tables() []string { return []string{op.Table} }
+func (op AddForeignKey) tables() []string  { return []string{op.Table, op.TargetTable} }
 
 // state is a snapshot while ops are applied, with where each table and
 // column came from, so a rename is told apart from a drop plus an add.
@@ -166,12 +183,25 @@ func (op RenameColumn) apply(s *state) {
 	}
 }
 
+// apply retypes the column; a Postgres enum type is known by its name.
 func (op SetColumnType) apply(s *state) {
-	s.editColumn(op.Table, op.Column, func(c *Column) { c.DataType, c.ElementType = op.DataType, op.ElementType })
+	udt := strings.TrimPrefix(op.DataType, s.snap.Schema+" ")
+	labels, isEnum := s.snap.Enums[udt]
+	s.editColumn(op.Table, op.Column, func(c *Column) {
+		c.DataType, c.ElementType, c.Udt, c.Labels = op.DataType, op.ElementType, "", ""
+		if isEnum && op.ElementType == "" {
+			c.Udt, c.Labels = udt, labels
+		}
+	})
 }
 
 func (op SetNotNull) apply(s *state) {
 	s.editColumn(op.Table, op.Column, func(c *Column) { c.Nullable = false })
+}
+
+func (op AddForeignKey) apply(s *state) {
+	s.snap.Keys = append(s.snap.Keys, keyRow{ConstraintName: op.Constraint, SourceTable: op.Table,
+		SourceColumn: op.Column, TargetTable: op.TargetTable, TargetColumn: op.TargetColumn})
 }
 
 func (op DropForeignKey) apply(s *state) {

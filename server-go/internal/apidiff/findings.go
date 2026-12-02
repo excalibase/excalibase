@@ -7,31 +7,59 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/graphqlnames"
 )
 
-var allMethods = []string{"GET", "POST", "PATCH", "PUT", "DELETE"}
+const (
+	methodGet    = "GET"
+	methodPost   = "POST"
+	methodPatch  = "PATCH"
+	methodPut    = "PUT"
+	methodDelete = "DELETE"
+)
 
-// rest is one endpoint line; the profile header says which schema it is in.
-func rest(snap Snapshot, line string) string {
-	if snap.Profile == "" {
+var allMethods = []string{methodGet, methodPost, methodPatch, methodPut, methodDelete}
+
+// endpoint is one REST line. Outside the default schema a read names the
+// schema in Accept-Profile and a write in Content-Profile, as the engine reads them.
+func endpoint(snap Snapshot, method, target string) string {
+	line := method + " " + target
+	switch {
+	case snap.Profile == "":
 		return line
+	case method == methodGet:
+		return line + " (Accept-Profile: " + snap.Profile + ")"
 	}
-	return line + " (Accept-Profile: " + snap.Profile + ")"
+	return line + " (Content-Profile: " + snap.Profile + ")"
 }
 
-func restPath(table string) string { return "/api/v1/" + table }
+// restPath is where the engine serves a table: under the project's id.
+func restPath(snap Snapshot, table string) string {
+	project := snap.Project
+	if project == "" {
+		project = "{projectId}"
+	}
+	return "/" + project + "/api/v1/" + table
+}
+
+// qualified puts prefix before each name.
+func qualified(prefix string, names ...string) []string {
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		out = append(out, prefix+name)
+	}
+	return out
+}
 
 func tableGone(snap Snapshot, table Table, renamedTo string) Finding {
 	names := graphqlnames.RootFields(snap.Schema, table.Name, table.View)
-	graphql := []string{"Query." + names.Query, "Query." + names.Connection, "Query." + names.Aggregate,
-		"Subscription." + names.Subscription, "type " + names.Type}
-	methods := []string{"GET"}
+	graphql := append(qualified("Query.", names.Query, names.Connection, names.Aggregate),
+		"Subscription."+names.Subscription, "type "+names.Type)
+	methods := []string{methodGet}
 	if !table.View {
-		graphql = append(graphql, "Mutation."+names.Insert, "Mutation."+names.InsertMany,
-			"Mutation."+names.Update, "Mutation."+names.Delete)
+		graphql = append(graphql, qualified("Mutation.", names.Insert, names.InsertMany, names.Update, names.Delete)...)
 		methods = allMethods
 	}
 	endpoints := make([]string, 0, len(methods))
 	for _, method := range methods {
-		endpoints = append(endpoints, rest(snap, method+" "+restPath(table.Name)))
+		endpoints = append(endpoints, endpoint(snap, method, restPath(snap, table.Name)))
 	}
 	finding := Finding{Kind: KindTableDropped, Table: table.Name, GraphQL: graphql, REST: endpoints,
 		Summary: fmt.Sprintf("Table %s is dropped: its GraphQL fields and REST endpoints stop working.", table.Name)}
@@ -45,15 +73,15 @@ func tableGone(snap Snapshot, table Table, renamedTo string) Finding {
 // columnUses lists where clients name a column: the type, filters, ordering and inputs.
 func columnUses(snap Snapshot, table Table, column string) (graphql, endpoints []string) {
 	typeName := graphqlnames.RootFields(snap.Schema, table.Name, table.View).Type
-	path := restPath(table.Name)
+	path := restPath(snap, table.Name)
 	graphql = []string{typeName + "." + column, typeName + "WhereInput." + column, typeName + "OrderByInput." + column}
-	endpoints = []string{"GET " + path + "?select=" + column, "GET " + path + "?" + column + "=eq.<value>", "GET " + path + "?order=" + column}
+	endpoints = []string{endpoint(snap, methodGet, path+"?select="+column), endpoint(snap, methodGet, path+"?"+column+"=eq.<value>"),
+		endpoint(snap, methodGet, path+"?order="+column)}
 	if !table.View {
 		graphql = append(graphql, typeName+"CreateInput."+column, typeName+"UpdateInput."+column)
-		endpoints = append(endpoints, "POST "+path+" body "+column, "PATCH "+path+" body "+column, "PUT "+path+" body "+column)
-	}
-	for at := range endpoints {
-		endpoints[at] = rest(snap, endpoints[at])
+		for _, method := range []string{methodPost, methodPatch, methodPut} {
+			endpoints = append(endpoints, endpoint(snap, method, path+" body "+column))
+		}
 	}
 	return graphql, endpoints
 }
@@ -92,7 +120,8 @@ func typeChanged(snap Snapshot, table Table, column, from, to string) Finding {
 	}
 	var endpoints []string
 	if before, after := restKind(from), restKind(to); before != after || strings.HasPrefix(from, "[") != strings.HasPrefix(to, "[") {
-		endpoints = append(endpoints, rest(snap, fmt.Sprintf("GET %s: %s is a %s today and becomes a %s", restPath(table.Name), column, before, after)))
+		endpoints = append(endpoints, endpoint(snap, methodGet,
+			fmt.Sprintf("%s: %s is a %s today and becomes a %s", restPath(snap, table.Name), column, before, after)))
 	}
 	return Finding{Kind: KindTypeChanged, Table: table.Name, Column: column, From: from, To: to, GraphQL: graphql, REST: endpoints,
 		Summary: fmt.Sprintf("Column %s.%s changes GraphQL type from %s to %s.", table.Name, column, from, to)}
@@ -110,14 +139,14 @@ func defaultDropped(snap Snapshot, table Table, column string) Finding {
 
 func requiredInput(snap Snapshot, table Table, column, kind, summary string) Finding {
 	names := graphqlnames.RootFields(snap.Schema, table.Name, table.View)
-	path := restPath(table.Name)
+	path := restPath(snap, table.Name)
 	return Finding{Kind: kind, Table: table.Name, Column: column, Summary: summary,
 		GraphQL: []string{
 			fmt.Sprintf("Mutation.%s: input.%s is now required", names.Insert, column),
 			fmt.Sprintf("Mutation.%s: inputs[].%s is now required", names.InsertMany, column)},
 		REST: []string{
-			rest(snap, fmt.Sprintf("POST %s body %s is now required", path, column)),
-			rest(snap, fmt.Sprintf("PUT %s body %s is now required", path, column))},
+			endpoint(snap, methodPost, fmt.Sprintf("%s body %s is now required", path, column)),
+			endpoint(snap, methodPut, fmt.Sprintf("%s body %s is now required", path, column))},
 	}
 }
 
@@ -131,6 +160,6 @@ func relationRemoved(snap Snapshot, table Table, field graphqlnames.Relationship
 		graphql = append(graphql, names.Type+"CreateInput."+name)
 	}
 	return Finding{Kind: KindRelationRemoved, Table: table.Name, Field: name, GraphQL: graphql,
-		REST:    []string{rest(snap, fmt.Sprintf("GET %s?select=*,%s(*)", restPath(table.Name), field.Table))},
+		REST:    []string{endpoint(snap, methodGet, fmt.Sprintf("%s?select=*,%s(*)", restPath(snap, table.Name), field.Table))},
 		Summary: fmt.Sprintf("The link from %s to %s (field %s) is removed: queries that follow it stop working.", table.Name, field.Table, name)}
 }

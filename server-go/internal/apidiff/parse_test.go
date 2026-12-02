@@ -32,7 +32,7 @@ func TestParsePostgres(t *testing.T) {
 		{"rename table", `ALTER TABLE orders RENAME TO purchases`, []Op{RenameTable{Table: "orders", NewName: "purchases"}}},
 		{"rename column", `ALTER TABLE ONLY orders RENAME COLUMN total TO amount`, []Op{RenameColumn{Table: "orders", Column: "total", NewName: "amount"}}},
 		{"rename column without keyword", `ALTER TABLE orders RENAME total TO amount`, []Op{RenameColumn{Table: "orders", Column: "total", NewName: "amount"}}},
-		{"drop column", `ALTER TABLE orders DROP COLUMN IF EXISTS total CASCADE`, []Op{DropColumn{Table: "orders", Column: "total"}}},
+		{"drop column", `ALTER TABLE orders DROP COLUMN IF EXISTS total RESTRICT`, []Op{DropColumn{Table: "orders", Column: "total"}}},
 		{"drop column without keyword", `ALTER TABLE orders DROP total`, []Op{DropColumn{Table: "orders", Column: "total"}}},
 		{"type", `ALTER TABLE orders ALTER COLUMN total TYPE bigint USING total::bigint`,
 			[]Op{SetColumnType{Table: "orders", Column: "total", DataType: "bigint"}}},
@@ -72,6 +72,15 @@ func TestParsePostgres(t *testing.T) {
 		{"comments and strings hide statements", "-- DROP TABLE a\n/* DROP TABLE b /* nested */ DROP TABLE c */ SELECT 'DROP TABLE d; ALTER TABLE x DROP COLUMN y'", nil},
 		{"dollar quote hides statements", `SELECT $q$ DROP TABLE a; $q$`, nil},
 		{"escape string", `SELECT E'it\'s; DROP TABLE a'; DROP TABLE z`, []Op{DropTable{Table: "z"}}},
+		{"add column with a key", `ALTER TABLE orders ADD COLUMN referrer_id int REFERENCES customers(id)`,
+			[]Op{AddColumn{Table: "orders", Column: Column{Name: "referrer_id", DataType: "int", Nullable: true}},
+				AddForeignKey{Table: "orders", Column: "referrer_id", Constraint: "orders_referrer_id_fkey", TargetTable: "customers", TargetColumn: "id"}}},
+		{"add column with a named key", `ALTER TABLE orders ADD r int NOT NULL CONSTRAINT fk_r REFERENCES public."Customers" ("Id") ON DELETE CASCADE`,
+			[]Op{AddColumn{Table: "orders", Column: Column{Name: "r", DataType: "int"}},
+				AddForeignKey{Table: "orders", Column: "r", Constraint: "fk_r", TargetTable: "Customers", TargetColumn: "Id"}}},
+		{"key to another schema adds no relationship", `ALTER TABLE orders ADD COLUMN r int REFERENCES other.customers(id)`,
+			[]Op{AddColumn{Table: "orders", Column: Column{Name: "r", DataType: "int", Nullable: true}}}},
+		{"rename into another schema leaves the API", `ALTER TABLE orders RENAME TO other.orders`, []Op{DropTable{Table: "orders"}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -103,6 +112,13 @@ func TestParseMySQL(t *testing.T) {
 		{"double dash needs a space", "SELECT 1--1; DROP TABLE a", []Op{DropTable{Table: "a"}}},
 		{"backslash escape", `SELECT 'it\'s; DROP TABLE a'; DROP TABLE z`, []Op{DropTable{Table: "z"}}},
 		{"drop schema qualified own database", "DROP TABLE shop.orders", []Op{DropTable{Table: "orders"}}},
+		{"rename into another database leaves the API", "RENAME TABLE orders TO other.orders, a TO shop.b",
+			[]Op{DropTable{Table: "orders"}, RenameTable{Table: "a", NewName: "b"}}},
+		{"alter rename into another database", "ALTER TABLE orders RENAME TO other.x", []Op{DropTable{Table: "orders"}}},
+		{"a MySQL constraint name ending in _pkey is only a name", "ALTER TABLE orders DROP CONSTRAINT orders_pkey",
+			[]Op{DropForeignKey{Table: "orders", Constraint: "orders_pkey"}}},
+		{"inline references is ignored by MySQL", "ALTER TABLE orders ADD COLUMN r int REFERENCES customers(id)",
+			[]Op{AddColumn{Table: "orders", Column: Column{Name: "r", DataType: "int", Nullable: true}}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -129,6 +145,11 @@ func TestUnrecognisedSchemaChangesAreReportedUnchecked(t *testing.T) {
 		`ALTER TABLE orders RENAME CONSTRAINT fk_u TO fk_user`,
 		`ALTER TABLE orders DROP CONSTRAINT orders_pkey, DROP PRIMARY KEY`,
 		`DROP TABLE users CASCADE`,
+		`ALTER TABLE orders DROP CONSTRAINT orders_pkey`,
+		`ALTER TABLE orders DROP CONSTRAINT orders_email_key CASCADE`,
+		`ALTER TABLE orders DROP COLUMN total CASCADE`,
+		`ALTER TABLE orders ADD COLUMN r int REFERENCES customers`,
+		`ALTER TABLE orders ADD COLUMN r int REFERENCES customers (a, b)`,
 	} {
 		got := Analyze(sql, Postgres)
 		if len(got.Unchecked) == 0 {
@@ -156,5 +177,33 @@ func TestMySQLExecutableCommentsAreReportedUnchecked(t *testing.T) {
 	}
 	if got := Analyze("ALTER TABLE t /* DROP COLUMN c */ ADD COLUMN d int", MySQL); len(got.Unchecked) != 0 {
 		t.Errorf("a plain comment is not code: %v", got.Unchecked)
+	}
+}
+
+func TestDropColumnCascadeKeepsTheColumnButIsUnchecked(t *testing.T) {
+	got := Analyze(`ALTER TABLE orders DROP COLUMN total CASCADE`, Postgres)
+	if !reflect.DeepEqual(got.Ops, []Op{DropColumn{Table: "orders", Column: "total"}}) || len(got.Unchecked) != 1 {
+		t.Fatalf("ops %v unchecked %v", got.Ops, got.Unchecked)
+	}
+}
+
+func TestMySQLRenameIntoAnUnknownDatabaseIsUnchecked(t *testing.T) {
+	for _, sql := range []string{"RENAME TABLE orders TO other.orders", "ALTER TABLE orders RENAME TO other.orders",
+		"RENAME TABLE shop.orders TO other.orders"} {
+		if got := Analyze(sql, MySQL); len(got.Unchecked) != 1 || len(got.Ops) != 0 {
+			t.Errorf("%q: ops %v unchecked %v", sql, got.Ops, got.Unchecked)
+		}
+	}
+	got := Analyze("RENAME TABLE shop.a TO shop.b", MySQL)
+	wantOps(t, got, RenameTable{Table: "a", NewName: "b"})
+}
+
+func TestOpsAndUncheckedCarryTheirStatement(t *testing.T) {
+	got := Analyze("SELECT 1;\nALTER TABLE a DROP COLUMN x, DROP COLUMN y; DROP TYPE t", Postgres)
+	if !reflect.DeepEqual(got.Statements, []int{2, 2}) {
+		t.Fatalf("statements %v", got.Statements)
+	}
+	if len(got.Unchecked) != 1 || got.Unchecked[0].Statement != 3 || got.Unchecked[0].SQL != "DROP TYPE t" {
+		t.Fatalf("unchecked %v", got.Unchecked)
 	}
 }

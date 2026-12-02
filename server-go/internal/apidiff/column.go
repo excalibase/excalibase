@@ -13,7 +13,7 @@ var serials = map[string]string{"serial": "integer", "serial4": "integer", "bigs
 
 // columnDefinition reads name type [constraints].
 func (p *parser) columnDefinition() (Column, bool) {
-	name, ok := p.part()
+	name, ok := p.identifier()
 	if !ok {
 		return Column{}, false
 	}

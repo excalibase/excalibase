@@ -135,7 +135,7 @@ func TestSchemaHandler_QueryRunsTheOriginalAndCarriesTheAdvice(t *testing.T) {
 	if result.Error != "" || result.Command != "EXEC" {
 		t.Fatalf("the original did not run: %+v", result)
 	}
-	if len(result.Advice) != 1 || result.Advice[0].Severity != "breaking" {
+	if len(result.Advice) == 0 || result.Advice[0].Code != "breaks_the_application" {
 		t.Errorf("advice: %+v", result.Advice)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {

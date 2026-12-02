@@ -23,7 +23,9 @@ const (
 // GraphQL fields and REST endpoints it touches. Names are the ones clients
 // use today, so they are what stops working.
 type Finding struct {
-	Kind      string   `json:"kind"`
+	Kind string `json:"kind"`
+	// Statement is the statement, from 1, after which the break first shows.
+	Statement int      `json:"statement"`
 	Table     string   `json:"table"`
 	Column    string   `json:"column,omitempty"`
 	Field     string   `json:"field,omitempty"`
@@ -35,23 +37,48 @@ type Finding struct {
 	REST      []string `json:"rest"`
 }
 
-// Check applies ops to before, in order, and lists what the result breaks
-// for the API the engine generates. It reads nothing but its arguments.
-func Check(before Snapshot, ops []Op) []Finding {
-	after := newState(before)
-	for _, op := range ops {
-		op.apply(after)
-	}
-	run := checker{
-		before: before, after: after, current: currentNames(after),
-		beforeRels: relationships(before), afterRels: relationships(after.snap),
-	}
+// Check applies the analysed ops to before, in order, and lists what the
+// result breaks for the API the engine generates. Each finding names the
+// statement after which it first shows and stays. It reads nothing but its
+// arguments.
+func Check(before Snapshot, analysis Analysis) []Finding {
+	run := checker{before: before, after: newState(before), beforeRels: relationships(before)}
 	var findings []Finding
-	for _, name := range sortedNames(before.Tables) {
-		findings = append(findings, run.table(before.Tables[name])...)
+	firstSeen := map[string]int{}
+	for start := 0; start < len(analysis.Ops); {
+		statement := analysis.Statements[start]
+		end := start
+		for ; end < len(analysis.Ops) && analysis.Statements[end] == statement; end++ {
+			analysis.Ops[end].apply(run.after)
+		}
+		findings = run.findings()
+		firstSeen = seenSince(firstSeen, findings, statement)
+		start = end
+	}
+	for at := range findings {
+		findings[at].Statement = firstSeen[identity(findings[at])]
 	}
 	slices.SortFunc(findings, func(a, b Finding) int { return strings.Compare(sortKey(a), sortKey(b)) })
 	return findings
+}
+
+// seenSince keeps when each finding still present first showed; one that
+// went away and came back counts from its return.
+func seenSince(before map[string]int, findings []Finding, statement int) map[string]int {
+	seen := make(map[string]int, len(findings))
+	for _, finding := range findings {
+		key := identity(finding)
+		if first, ok := before[key]; ok {
+			seen[key] = first
+		} else {
+			seen[key] = statement
+		}
+	}
+	return seen
+}
+
+func identity(f Finding) string {
+	return strings.Join([]string{f.Kind, f.Table, f.Column, f.Field, f.RenamedTo, f.From, f.To}, "|")
 }
 
 func sortKey(f Finding) string { return f.Kind + ":" + f.Table + "." + f.Column + "." + f.Field }
@@ -74,6 +101,16 @@ type checker struct {
 	after                 *state
 	current               map[string]string
 	beforeRels, afterRels map[string][]graphqlnames.Relationship
+}
+
+// findings compares the state now with before.
+func (c *checker) findings() []Finding {
+	c.current, c.afterRels = currentNames(c.after), relationships(c.after.snap)
+	var findings []Finding
+	for _, name := range sortedNames(c.before.Tables) {
+		findings = append(findings, c.table(c.before.Tables[name])...)
+	}
+	return findings
 }
 
 func (c *checker) table(was Table) []Finding {

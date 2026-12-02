@@ -3,6 +3,7 @@ package apidiff
 import (
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 type tokenKind int
@@ -33,7 +34,7 @@ func (t token) isPunct(p string) bool { return t.kind == tokenPunct && t.text ==
 // string or quoted name is one token, so words inside them are never read as
 // SQL. Postgres and MySQL differ in comment and string-escape rules.
 func tokenize(sql string, d Dialect) [][]token {
-	lex := lexer{src: []rune(sql), dialect: d}
+	lex := lexer{src: sql, dialect: d}
 	var statements [][]token
 	var current []token
 	for tok, ok := lex.next(); ok; tok, ok = lex.next() {
@@ -53,22 +54,29 @@ func appendStatement(statements [][]token, statement []token) [][]token {
 	return append(statements, statement)
 }
 
+// lexer walks src by byte offset; every character it matches on is ASCII,
+// so only the characters it keeps need decoding.
 type lexer struct {
-	src     []rune
+	src     string
 	at      int
 	dialect Dialect
 }
 
-func (l *lexer) peekIs(offset int, want rune) bool {
+func (l *lexer) peekIs(offset int, want byte) bool {
 	return l.at+offset < len(l.src) && l.src[l.at+offset] == want
+}
+
+// runeAt is the character at offset from the cursor and its width in bytes.
+func (l *lexer) runeAt(offset int) (rune, int) {
+	return utf8.DecodeRuneInString(l.src[l.at+offset:])
 }
 
 func (l *lexer) next() (token, bool) {
 	for l.at < len(l.src) {
-		ch := l.src[l.at]
+		ch, width := l.runeAt(0)
 		switch {
 		case unicode.IsSpace(ch):
-			l.at++
+			l.at += width
 		case l.dialect.MySQL && l.peekIs(0, '/') && l.peekIs(1, '*') && l.peekIs(2, '!'):
 			l.at += 3
 			return token{kind: tokenPunct, text: executableComment}, true
@@ -76,14 +84,14 @@ func (l *lexer) next() (token, bool) {
 		case ch == '\'':
 			return l.quotedString(l.dialect.MySQL), true
 		case ch == '"' || ch == '`':
-			return l.quotedName(ch), true
+			return l.quotedName(l.src[l.at]), true
 		case ch == '$' && l.dollarTag() != "":
 			return l.dollarString(), true
 		case isWordStart(ch):
 			return l.word(), true
 		default:
-			l.at++
-			return token{kind: tokenPunct, text: string(ch)}, true
+			l.at += width
+			return token{kind: tokenPunct, text: l.src[l.at-width : l.at]}, true
 		}
 	}
 	return token{}, false
@@ -106,13 +114,19 @@ func (l *lexer) skipComment() bool {
 
 // commentGap: MySQL starts a -- comment only when a space or control character follows.
 func (l *lexer) commentGap(offset int) bool {
-	return l.at+offset >= len(l.src) || unicode.IsSpace(l.src[l.at+offset]) || unicode.IsControl(l.src[l.at+offset])
+	if l.at+offset >= len(l.src) {
+		return true
+	}
+	ch, _ := l.runeAt(offset)
+	return unicode.IsSpace(ch) || unicode.IsControl(ch)
 }
 
 func (l *lexer) skipLine() {
-	for l.at < len(l.src) && l.src[l.at] != '\n' {
-		l.at++
+	if end := strings.IndexByte(l.src[l.at:], '\n'); end >= 0 {
+		l.at += end
+		return
 	}
+	l.at = len(l.src)
 }
 
 // skipBlock consumes a /* */ comment; Postgres nests them, MySQL does not.
@@ -141,40 +155,40 @@ func (l *lexer) quotedString(backslashEscapes bool) token {
 	var text strings.Builder
 	l.at++
 	for l.at < len(l.src) {
-		ch := l.src[l.at]
 		switch {
-		case backslashEscapes && ch == '\\' && l.at+1 < len(l.src):
-			text.WriteRune(l.src[l.at+1])
+		case backslashEscapes && l.peekIs(0, '\\') && l.at+1 < len(l.src):
+			ch, width := l.runeAt(1)
+			text.WriteRune(ch)
+			l.at += 1 + width
+		case l.peekIs(0, '\'') && l.peekIs(1, '\''):
+			text.WriteByte('\'')
 			l.at += 2
-		case ch == '\'' && l.peekIs(1, '\''):
-			text.WriteRune('\'')
-			l.at += 2
-		case ch == '\'':
+		case l.peekIs(0, '\''):
 			l.at++
 			return token{kind: tokenString, text: text.String()}
 		default:
-			text.WriteRune(ch)
+			text.WriteByte(l.src[l.at])
 			l.at++
 		}
 	}
 	return token{kind: tokenString, text: text.String()}
 }
 
-func (l *lexer) quotedName(quote rune) token {
+func (l *lexer) quotedName(quote byte) token {
 	var text strings.Builder
 	l.at++
 	for l.at < len(l.src) {
-		ch := l.src[l.at]
-		if ch == quote && l.peekIs(1, quote) {
-			text.WriteRune(quote)
+		if l.peekIs(0, quote) && l.peekIs(1, quote) {
+			text.WriteByte(quote)
 			l.at += 2
 			continue
 		}
+		ch := l.src[l.at]
 		l.at++
 		if ch == quote {
 			break
 		}
-		text.WriteRune(ch)
+		text.WriteByte(ch)
 	}
 	return token{kind: tokenQuoted, text: text.String()}
 }
@@ -182,36 +196,46 @@ func (l *lexer) quotedName(quote rune) token {
 // dollarTag is the $tag$ that opens a dollar-quoted string at the cursor, or "".
 func (l *lexer) dollarTag() string {
 	end := l.at + 1
-	for end < len(l.src) && (unicode.IsLetter(l.src[end]) || unicode.IsDigit(l.src[end]) || l.src[end] == '_') {
-		end++
+	for end < len(l.src) {
+		ch, width := utf8.DecodeRuneInString(l.src[end:])
+		if !unicode.IsLetter(ch) && !unicode.IsDigit(ch) && ch != '_' {
+			break
+		}
+		end += width
 	}
 	if l.dialect.MySQL || end >= len(l.src) || l.src[end] != '$' {
 		return ""
 	}
-	return string(l.src[l.at : end+1])
+	return l.src[l.at : end+1]
 }
 
+// dollarString reads $tag$text$tag$, searching for the closing tag in place.
 func (l *lexer) dollarString() token {
 	tag := l.dollarTag()
-	l.at += len([]rune(tag))
-	rest := string(l.src[l.at:])
-	end := strings.Index(rest, tag)
+	l.at += len(tag)
+	end := strings.Index(l.src[l.at:], tag)
 	if end < 0 {
+		text := l.src[l.at:]
 		l.at = len(l.src)
-		return token{kind: tokenString, text: rest}
+		return token{kind: tokenString, text: text}
 	}
-	l.at += len([]rune(rest[:end])) + len([]rune(tag))
-	return token{kind: tokenString, text: rest[:end]}
+	text := l.src[l.at : l.at+end]
+	l.at += end + len(tag)
+	return token{kind: tokenString, text: text}
 }
 
 func isWordStart(ch rune) bool { return unicode.IsLetter(ch) || ch == '_' || unicode.IsDigit(ch) }
 
 func (l *lexer) word() token {
 	start := l.at
-	for l.at < len(l.src) && (isWordStart(l.src[l.at]) || l.src[l.at] == '$') {
-		l.at++
+	for l.at < len(l.src) {
+		ch, width := l.runeAt(0)
+		if !isWordStart(ch) && ch != '$' {
+			break
+		}
+		l.at += width
 	}
-	text := string(l.src[start:l.at])
+	text := l.src[start:l.at]
 	if (text == "e" || text == "E") && l.peekIs(0, '\'') && !l.dialect.MySQL {
 		return l.quotedString(true)
 	}

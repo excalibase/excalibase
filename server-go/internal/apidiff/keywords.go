@@ -5,6 +5,7 @@ const (
 	kwExists        = "exists"
 	kwAutoIncrement = "auto_increment"
 	kwConstraint    = "constraint"
+	kwCascade       = "cascade"
 	kwCheck         = "check"
 	kwColumn        = "column"
 	kwDefault       = "default"

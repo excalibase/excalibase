@@ -1,43 +1,43 @@
 package apidiff
 
+import "strings"
+
 // alterTable reads ALTER TABLE [IF EXISTS] [ONLY] name action[, action]...
 func (p *parser) alterTable() {
 	p.acceptAll("if", kwExists)
 	p.accept("only")
-	table, ours, ok := p.name()
+	table, ok := p.name()
 	if !ok {
 		p.unchecked()
 		return
 	}
-	for _, action := range p.actions() {
-		if !ours {
-			continue
-		}
-		sub := &parser{toks: action, dialect: p.dialect, out: p.out}
-		if !sub.action(table) {
+	if !p.ours(table) {
+		return
+	}
+	rest := p.toks[p.at:]
+	for len(rest) > 0 {
+		end := actionEnd(rest)
+		if !p.sub(rest[:end]).action(table) {
 			p.unchecked()
 		}
+		rest = rest[min(end+1, len(rest)):]
 	}
 }
 
-// actions splits the rest of the statement at commas outside parentheses.
-func (p *parser) actions() [][]token {
-	var actions [][]token
-	var current []token
+// actionEnd is where the first action in toks ends: at a comma outside parentheses.
+func actionEnd(toks []token) int {
 	depth := 0
-	for _, tok := range p.toks[p.at:] {
+	for at, tok := range toks {
 		switch {
 		case tok.isPunct("("):
 			depth++
 		case tok.isPunct(")"):
 			depth--
 		case tok.isPunct(",") && depth == 0:
-			actions, current = append(actions, current), nil
-			continue
+			return at
 		}
-		current = append(current, tok)
 	}
-	return append(actions, current)
+	return len(toks)
 }
 
 // harmlessActions change nothing the API is built from.
@@ -47,26 +47,26 @@ var harmlessActions = map[string]bool{"owner": true, "enable": true, "disable": 
 	"row_format": true, "charset": true, "character": true, "collate": true, "convert": true}
 
 // action applies one ALTER TABLE action to the table; false when it is not understood.
-func (p *parser) action(table string) bool {
+func (p *parser) action(table qualifiedName) bool {
 	switch word := p.keyword(); word {
 	case "add":
 		p.skip()
-		return p.addAction(table)
+		return p.addAction(table.name)
 	case "drop":
 		p.skip()
-		return p.dropAction(table)
+		return p.dropAction(table.name)
 	case "rename":
 		p.skip()
 		return p.renameAction(table)
 	case "alter":
 		p.skip()
-		return p.alterColumn(table)
+		return p.alterColumn(table.name)
 	case "modify", "change":
 		if !p.dialect.MySQL {
 			return false
 		}
 		p.skip()
-		return p.redefine(table, word == "change")
+		return p.redefine(table.name, word == "change")
 	default:
 		return harmlessActions[word] || p.harmlessSet()
 	}
@@ -90,11 +90,52 @@ func (p *parser) addAction(table string) bool {
 	}
 	p.accept(kwColumn)
 	p.acceptAll("if", "not", kwExists)
+	start := p.at
 	column, ok := p.columnDefinition()
-	if ok {
-		p.add(AddColumn{Table: table, Column: column})
+	if !ok {
+		return false
 	}
-	return ok
+	p.add(AddColumn{Table: table, Column: column})
+	return p.sub(p.toks[start:]).inlineKey(table, column.Name)
+}
+
+// inlineKey records the key a column's REFERENCES clause adds, which names
+// new relationship fields on both tables. MySQL ignores the clause.
+func (p *parser) inlineKey(table, column string) bool {
+	constraint := table + "_" + column + "_fkey"
+	for depth := 0; !p.done(); p.skip() {
+		switch {
+		case p.peek().isPunct("("):
+			depth++
+		case p.peek().isPunct(")"):
+			depth--
+		case depth > 0:
+		case p.keyword() == kwConstraint && p.at+1 < len(p.toks):
+			constraint = p.toks[p.at+1].text
+		case p.keyword() == "references":
+			p.skip()
+			return p.dialect.MySQL || p.reference(AddForeignKey{Table: table, Column: column, Constraint: constraint})
+		}
+	}
+	return true
+}
+
+// reference reads target (column) after REFERENCES into key; false when the
+// target column is left to the target's primary key or there are several.
+func (p *parser) reference(key AddForeignKey) bool {
+	target, ok := p.name()
+	if !ok || !p.peek().isPunct("(") {
+		return false
+	}
+	p.skip()
+	if key.TargetColumn, ok = p.identifier(); !ok || !p.peek().isPunct(")") {
+		return false
+	}
+	if p.ours(target) {
+		key.TargetTable = target.name
+		p.add(key)
+	}
+	return true
 }
 
 func (p *parser) dropAction(table string) bool {
@@ -103,11 +144,15 @@ func (p *parser) dropAction(table string) bool {
 		p.skip()
 		p.accept("key")
 		p.acceptAll("if", kwExists)
-		name, _, ok := p.name()
-		if ok {
-			p.add(DropForeignKey{Table: table, Constraint: name})
+		name, ok := p.name()
+		if !ok {
+			return false
 		}
-		return ok
+		p.add(DropForeignKey{Table: table, Constraint: name.name})
+		// Postgres names a primary key <table>_pkey, and CASCADE drops the keys
+		// that point at it: neither is followed.
+		primaryKey := !p.dialect.MySQL && strings.HasSuffix(name.name, "_pkey")
+		return !primaryKey && !p.accept(kwCascade)
 	case "primary":
 		return false
 	case kwIndex, "key", kwCheck, "partition":
@@ -115,35 +160,34 @@ func (p *parser) dropAction(table string) bool {
 	}
 	p.accept(kwColumn)
 	p.acceptAll("if", kwExists)
-	column, ok := p.part()
-	if ok {
-		p.add(DropColumn{Table: table, Column: column})
+	column, ok := p.identifier()
+	if !ok {
+		return false
 	}
-	return ok
+	p.add(DropColumn{Table: table, Column: column})
+	// CASCADE drops the views that use the column too, which is not followed.
+	return !p.accept(kwCascade)
 }
 
-func (p *parser) renameAction(table string) bool {
+func (p *parser) renameAction(table qualifiedName) bool {
 	switch p.keyword() {
 	case "to", "as":
 		p.skip()
-		name, _, ok := p.name()
-		if ok {
-			p.add(RenameTable{Table: table, NewName: name})
-		}
-		return ok
+		name, ok := p.name()
+		return ok && p.renameTo(table, name)
 	case kwConstraint:
 		return false
 	case kwIndex, "key":
 		return true
 	}
 	p.accept(kwColumn)
-	from, ok := p.part()
+	from, ok := p.identifier()
 	if !ok || !p.accept("to") {
 		return false
 	}
-	to, ok := p.part()
+	to, ok := p.identifier()
 	if ok {
-		p.add(RenameColumn{Table: table, Column: from, NewName: to})
+		p.add(RenameColumn{Table: table.name, Column: from, NewName: to})
 	}
 	return ok
 }
@@ -151,7 +195,7 @@ func (p *parser) renameAction(table string) bool {
 // alterColumn reads ALTER [COLUMN] c TYPE | SET/DROP NOT NULL | SET/DROP DEFAULT.
 func (p *parser) alterColumn(table string) bool {
 	p.accept(kwColumn)
-	column, ok := p.part()
+	column, ok := p.identifier()
 	if !ok {
 		return false
 	}
@@ -192,13 +236,13 @@ func (p *parser) nextIs(words ...string) bool {
 // redefine reads MySQL's MODIFY c definition and CHANGE old new definition.
 func (p *parser) redefine(table string, rename bool) bool {
 	p.accept(kwColumn)
-	old, ok := p.part()
+	old, ok := p.identifier()
 	if !ok {
 		return false
 	}
 	newName := old
 	if rename {
-		if newName, ok = p.part(); !ok {
+		if newName, ok = p.identifier(); !ok {
 			return false
 		}
 	}

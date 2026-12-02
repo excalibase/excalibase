@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -14,12 +15,57 @@ import (
 func expectShopSchema(mock sqlmock.Sqlmock) {
 	mock.ExpectQuery(`FROM information_schema.tables`).WithArgs("public").
 		WillReturnRows(sqlmock.NewRows([]string{"name", "schema", "type"}).AddRow("orders", "public", "BASE TABLE"))
+	mock.ExpectQuery(`pg_constraint`).WithArgs("public").
+		WillReturnRows(sqlmock.NewRows([]string{"c", "st", "sc", "tt", "tc", "od", "ou"}))
 	mock.ExpectQuery(`FROM information_schema.columns`).WithArgs("public", "orders").
 		WillReturnRows(sqlmock.NewRows([]string{"c", "t", "n", "d", "o", "l", "p", "s", "e", "pk", "u"}).
 			AddRow("id", "integer", "NO", nil, 1, nil, nil, nil, "", true, false).
-			AddRow("note", "text", "YES", nil, 2, nil, nil, nil, "", false, false))
-	mock.ExpectQuery(`pg_constraint`).WithArgs("public").
-		WillReturnRows(sqlmock.NewRows([]string{"c", "st", "sc", "tt", "tc", "od", "ou"}))
+			AddRow("note", "text", "YES", nil, 2, nil, nil, nil, "", false, false).
+			AddRow("total", "integer", "YES", nil, 3, nil, nil, nil, "", false, false))
+	mock.ExpectQuery(`pg_enum`).WithArgs("public").
+		WillReturnRows(sqlmock.NewRows([]string{"type", "labels", "table", "column"}))
+}
+
+func apiAdvice(t *testing.T, body string) []migrationcheck.Finding {
+	t.Helper()
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	expectShopSchema(mock)
+	w := post(checkRouter(&livePools{db: db}), checkQueryPath, body)
+	var result schema.QueryResult
+	if err := json.NewDecoder(w.Body).Decode(&result); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("%d %v", w.Code, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+	var api []migrationcheck.Finding
+	for _, finding := range result.Advice {
+		if strings.HasPrefix(finding.Code, "api_") {
+			api = append(api, finding)
+		}
+	}
+	return api
+}
+
+// EXC-936: each API finding names its statement, so two of a kind stay apart.
+func TestSchemaHandler_APIFindingsNameTheirStatement(t *testing.T) {
+	api := apiAdvice(t, `{"query":"SELECT 1; ALTER TABLE orders DROP COLUMN note, DROP COLUMN total; DROP TYPE mood","check":true}`)
+	for _, finding := range api {
+		if finding.Code == "api_column_dropped" && finding.Statement != 2 {
+			t.Fatalf("%+v", finding)
+		}
+	}
+	last := api[len(api)-1]
+	if len(api) != 3 || last.Code != "api_unchecked" || last.Statement != 3 {
+		t.Fatalf("%+v", api)
+	}
+	if !strings.Contains(api[0].REST[0], "/proj-pg/api/v1/orders") {
+		t.Fatalf("REST path without the project: %v", api[0].REST)
+	}
 }
 
 // EXC-936: a check says which GraphQL fields and REST endpoints a change breaks, before it runs.
