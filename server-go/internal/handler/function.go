@@ -1255,9 +1255,9 @@ func (h *FunctionHandler) PublicInvoke(w http.ResponseWriter, r *http.Request) {
 
 	fn, err := h.store.Get(projectID, fnID)
 	if err != nil || fn == nil {
-		// Don't distinguish project-missing from function-missing — both 404 to
-		// avoid leaking which projects exist.
-		httpError(w, errFunctionNotFound, http.StatusNotFound)
+		// Don't distinguish project-missing from function-missing — both look
+		// the same to a caller who cannot pass the JWT gate.
+		h.notFoundBehindGate(w, r, projectID)
 		return
 	}
 
@@ -1267,7 +1267,7 @@ func (h *FunctionHandler) PublicInvoke(w http.ResponseWriter, r *http.Request) {
 	// functions via ctx.runX, admin tools) reach the handler via
 	// /internal/invoke/{projectId}/{fnId} instead.
 	if fn.IsInternal {
-		httpError(w, errFunctionNotFound, http.StatusNotFound)
+		h.notFoundBehindGate(w, r, projectID)
 		return
 	}
 
@@ -1824,6 +1824,19 @@ func (h *FunctionHandler) PublicHttpInvoke(w http.ResponseWriter, r *http.Reques
 			auth = authVerified
 		}
 		h.forwardToRuntime(w, r, fn, auth)
+		return
+	}
+	h.notFoundBehindGate(w, r, projectID)
+}
+
+// notFoundBehindGate answers a call that matched no public function. Most
+// functions require a project JWT, so an unauthenticated caller meets the JWT
+// gate first, exactly as it does on a function that exists: a 404 for a name
+// that is not there against a 401 for one that is would let anyone list
+// function names. Only a caller holding a valid token for this project learns
+// the function is missing.
+func (h *FunctionHandler) notFoundBehindGate(w http.ResponseWriter, r *http.Request, projectID string) {
+	if !h.enforceJWT(w, r, projectID) {
 		return
 	}
 	httpError(w, errFunctionNotFound, http.StatusNotFound)

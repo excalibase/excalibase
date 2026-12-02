@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 	"github.com/excalibase/provisioning-poc/internal/sites"
 )
@@ -39,7 +40,7 @@ func TestNextjsPreset_BuildsAPlainRepoWithRealTools(t *testing.T) {
 	}
 	run := exec.Command("docker", "run", "--rm", "-u", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()), "-e", "HOME=/work/home", "-e", "CI=true",
 		"-e", "npm_config_cache=/work/npm-cache", "-e", "NEXT_TELEMETRY_DISABLED=1", "-e", "FRAMEWORK=nextjs", "-e", "ROOT_DIR=", "-e", "OUTPUT_DIR=",
-		"-e", "HOLD_SECONDS=0", "-v", work+":/work", "-v", scripts+":/scripts:ro", "-w", "/work", sitebuilds.PinnedNodeImages["22"],
+		"-e", "HOLD_SECONDS=0", "-v", work+":/work", "-v", scripts+":/scripts:ro", "-w", "/work", imagepull.Mirrored(sitebuilds.PinnedNodeImages["22"]),
 		"bash", "-c", "bash /scripts/build.sh; code=$?; echo BUILD_EXIT=$code; [ $code -eq 0 ] && bash /scripts/collect.sh; echo COLLECT_EXIT=$?")
 	out, err := run.CombinedOutput()
 	log := string(out)

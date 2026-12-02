@@ -7,6 +7,9 @@ import { ConfirmModal } from '../components/ui/ConfirmModal';
 import { useInstance } from '../hooks/useProvisioning';
 import { isMySQLProject } from '../utils/engine';
 import { indexTypesFor } from '../utils/engineSql';
+import { PageTitleRow } from '../components/ui/v2/PageTitleRow';
+import { useStudioV2 } from '../hooks/useDeploymentMode';
+import { tableBoxOverflow } from './phoneLayout';
 
 interface IndexForm {
   name: string;
@@ -17,6 +20,7 @@ interface IndexForm {
 }
 
 export function IndexesPage() {
+  const { enabled: v2 } = useStudioV2();
   const { projectId } = useParams<{ projectId: string }>();
   const { data: tables = [] } = useTables(projectId ?? '');
   const { data: project } = useInstance(projectId ?? '');
@@ -73,8 +77,7 @@ export function IndexesPage() {
 
   return (
     <div data-testid="indexes-page">
-      <div className="flex items-center justify-between mb-4">
-        <h3 className="text-lg font-semibold text-text-primary">Indexes</h3>
+      <PageTitleRow oldTitle="Indexes" title="Indexes" description="Indexes on the tables of this database.">
         <button
           onClick={openCreate}
           className="flex items-center gap-2 px-3 py-2 bg-purple-500 hover:bg-purple-600 text-white text-sm font-medium rounded-lg transition-colors"
@@ -82,7 +85,7 @@ export function IndexesPage() {
         >
           <Plus className="w-4 h-4" /> Create Index
         </button>
-      </div>
+      </PageTitleRow>
 
       {/* Table selector */}
       <div className="mb-4">
@@ -106,7 +109,7 @@ export function IndexesPage() {
         <div className="flex justify-center py-16"><Loader2 className="w-8 h-8 animate-spin text-purple-400" /></div>
       )}
       {selectedTable !== '' && !isLoading && (
-        <div className="rounded-lg border border-border-primary bg-surface-card overflow-hidden">
+        <div className={`rounded-lg border border-border-primary bg-surface-card ${tableBoxOverflow(v2)}`}>
           <div className="px-4 py-3 border-b border-border-primary flex items-center gap-2 bg-bg-secondary">
             <List className="w-4 h-4 text-purple-400" />
             <span className="text-sm font-medium text-text-primary">Indexes on {selectedTable}</span>

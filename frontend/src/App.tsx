@@ -62,10 +62,10 @@ const ContainersPage = lazy(() => import('./pages/ContainersPage').then(m => ({ 
 const ContainerTemplatesPage = lazy(() => import('./pages/ContainerTemplatesPage').then(m => ({ default: m.ContainerTemplatesPage })));
 const NewContainerRoute = lazy(() => import('./pages/V2CreateRoutes').then(m => ({ default: m.NewContainerRoute })));
 const ContainerFormPage = lazy(() => import('./pages/ContainerFormPage').then(m => ({ default: m.ContainerFormPage })));
-const ContainerDetailPage = lazy(() => import('./pages/ContainerDetailPage').then(m => ({ default: m.ContainerDetailPage })));
+const AppDetailRoute = lazy(() => import('./pages/V2ServiceRoutes').then(m => ({ default: m.AppDetailRoute })));
 const SitesPage = lazy(() => import('./pages/SitesPage').then(m => ({ default: m.SitesPage })));
 const NewSiteRoute = lazy(() => import('./pages/V2CreateRoutes').then(m => ({ default: m.NewSiteRoute })));
-const SiteDetailPage = lazy(() => import('./pages/SiteDetailPage').then(m => ({ default: m.SiteDetailPage })));
+const SiteDetailRoute = lazy(() => import('./pages/V2ServiceRoutes').then(m => ({ default: m.SiteDetailRoute })));
 const ContainerPipelinePage = lazy(() => import('./pages/ContainerPipelinePage').then(m => ({ default: m.ContainerPipelinePage })));
 const ConnectAiToolPage = lazy(() => import('./pages/ConnectAiToolPage').then(m => ({ default: m.ConnectAiToolPage })));
 const SdkKeysPage = lazy(() => import('./pages/SdkKeysPage').then(m => ({ default: m.SdkKeysPage })));
@@ -180,13 +180,13 @@ export default function App() {
             <Route path="containers" element={<ContainersPage />} />
             <Route path="containers/new" element={<NewContainerRoute />} />
             <Route path="containers/templates" element={<ContainerTemplatesPage />} />
-            <Route path="containers/:appId" element={<ContainerDetailPage />} />
+            <Route path="containers/:appId" element={<AppDetailRoute />} />
             <Route path="containers/:appId/edit" element={<ContainerFormPage />} />
             <Route path="containers/:appId/pipeline" element={<FeatureGate feature="pipeline"><ContainerPipelinePage /></FeatureGate>} />
             {/* Sites (EXC-353): each page explains itself when the server has Sites off */}
             <Route path="sites" element={<SitesPage />} />
             <Route path="sites/new" element={<NewSiteRoute />} />
-            <Route path="sites/:siteId" element={<SiteDetailPage />} />
+            <Route path="sites/:siteId" element={<SiteDetailRoute />} />
             {/* Edge Functions */}
             <Route path="edge-functions" element={<EdgeFunctionsPage />} />
             {/* Storage */}

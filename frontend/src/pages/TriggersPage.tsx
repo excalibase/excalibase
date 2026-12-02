@@ -4,6 +4,9 @@ import { Plus, Trash2, Loader2, Zap } from 'lucide-react';
 import { useTriggers, useCreateTrigger, useDropTrigger, useTables, useFunctions } from '../hooks/useSchema';
 import { SidePanel } from '../components/ui/SidePanel';
 import { ConfirmModal } from '../components/ui/ConfirmModal';
+import { PageTitleRow } from '../components/ui/v2/PageTitleRow';
+import { useStudioV2 } from '../hooks/useDeploymentMode';
+import { tableBoxOverflow } from './phoneLayout';
 
 interface TriggerForm {
   name: string;
@@ -17,6 +20,7 @@ const EVENTS = ['INSERT', 'UPDATE', 'DELETE', 'TRUNCATE'];
 const TIMINGS = ['BEFORE', 'AFTER', 'INSTEAD OF'];
 
 export function TriggersPage() {
+  const { enabled: v2 } = useStudioV2();
   const { projectId } = useParams<{ projectId: string }>();
   const { data: triggers = [], isLoading } = useTriggers(projectId ?? '');
   const { data: tables = [] } = useTables(projectId ?? '');
@@ -67,8 +71,7 @@ export function TriggersPage() {
 
   return (
     <div data-testid="triggers-page">
-      <div className="flex items-center justify-between mb-4">
-        <h3 className="text-lg font-semibold text-text-primary">Triggers</h3>
+      <PageTitleRow oldTitle="Triggers" title="Triggers" description="Triggers defined on tables of this database.">
         <button
           onClick={() => setShowCreate(true)}
           className="flex items-center gap-2 px-3 py-2 bg-purple-500 hover:bg-purple-600 text-white text-sm font-medium rounded-lg transition-colors"
@@ -76,7 +79,7 @@ export function TriggersPage() {
         >
           <Plus className="w-4 h-4" /> Create Trigger
         </button>
-      </div>
+      </PageTitleRow>
 
       {triggers.length === 0 ? (
         <div className="rounded-lg border border-border-primary bg-surface-card p-12 text-center text-text-tertiary text-sm">
@@ -85,7 +88,7 @@ export function TriggersPage() {
       ) : (
         <div className="space-y-4">
           {Object.entries(grouped).map(([tableName, tableTriggers]) => (
-            <div key={tableName} className="rounded-lg border border-border-primary bg-surface-card overflow-hidden">
+            <div key={tableName} className={`rounded-lg border border-border-primary bg-surface-card ${tableBoxOverflow(v2)}`}>
               <div className="px-4 py-3 border-b border-border-primary flex items-center gap-2 bg-bg-secondary">
                 <Zap className="w-4 h-4 text-purple-400" />
                 <span className="text-sm font-medium text-text-primary">{tableName}</span>

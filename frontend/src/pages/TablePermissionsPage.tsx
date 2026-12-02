@@ -9,9 +9,11 @@ import { PermissionEditor } from '../components/permissions/PermissionEditor';
 import { apiErrorMessage, type Operation } from '../api/permissions';
 import { gridRoles, permissionFor, tableKey } from '../utils/permissionModel';
 import { validatePermissionRole } from '../utils/permissionRules';
+import { useStudioV2 } from '../hooks/useDeploymentMode';
 
 /** Hasura-style permissions of one table: a role × operation grid (EXC-370). */
 export function TablePermissionsPage() {
+  const { enabled: v2 } = useStudioV2();
   const { projectId = '', schema = 'public', table = '' } = useParams();
   const key = tableKey(schema, table);
   const { canDevelop, isLoading: roleLoading } = useProjectRole(projectId);
@@ -33,9 +35,11 @@ export function TablePermissionsPage() {
           <ArrowLeft className="w-4 h-4" />
         </Link>
         <ShieldCheck className="w-5 h-5 text-purple-400" />
-        <h3 className="text-lg font-semibold text-text-primary">
-          API permissions <span className="font-mono text-text-secondary">{key}</span>
-        </h3>
+        {v2
+          ? <h1 className="min-w-0 break-words text-xl font-semibold text-text-primary">API permissions <span className="font-mono text-text-secondary">{key}</span></h1>
+          : <h3 className="text-lg font-semibold text-text-primary">
+            API permissions <span className="font-mono text-text-secondary">{key}</span>
+          </h3>}
       </div>
 
       <div data-testid="permissions-notes" className="flex gap-3 rounded-lg border border-blue-500/30 bg-blue-500/5 px-4 py-3 text-xs text-text-secondary">
@@ -117,6 +121,7 @@ interface AddRoleFormProps {
 }
 
 function AddRoleForm({ roles, onAdd }: AddRoleFormProps) {
+  const { enabled: v2 } = useStudioV2();
   const [name, setName] = useState('');
   const [error, setError] = useState<string | null>(null);
 
@@ -132,13 +137,13 @@ function AddRoleForm({ roles, onAdd }: AddRoleFormProps) {
 
   return (
     <form onSubmit={submit} className="space-y-1">
-      <div className="flex items-center gap-2">
+      <div className={v2 ? 'flex flex-wrap items-center gap-2' : 'flex items-center gap-2'}>
         <input
           aria-label="New role"
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="custom role, e.g. editor"
-          className="w-64 px-3 py-2 rounded-lg border border-border-primary bg-bg-primary text-text-primary text-sm font-mono focus:outline-none focus:ring-2 focus:ring-purple-500"
+          className={`${v2 ? 'w-full sm:w-64' : 'w-64'} px-3 py-2 rounded-lg border border-border-primary bg-bg-primary text-text-primary text-sm font-mono focus:outline-none focus:ring-2 focus:ring-purple-500`}
         />
         <button
           type="submit"

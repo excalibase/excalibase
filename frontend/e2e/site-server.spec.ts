@@ -1,5 +1,5 @@
 import { test, expect, type Page, type Route } from '@playwright/test';
-import { loginAs, mockProject, mockProjectRole, mockSchemaEndpoints } from './helpers';
+import { loginAs, mockProject, mockProjectRole, mockSchemaEndpoints, openSite } from './helpers';
 
 // Server-rendered sites (EXC-661): the kind choice shows only while /api/config reports sitesserver,
 // a server site connects a repository with the Next.js preset, and a build the preset refuses points to a container.
@@ -82,7 +82,7 @@ test.describe('Server-rendered sites', () => {
     await page.getByTestId('site-create').click();
     await expect.poll(() => recorded.created).toEqual([{ name: 'shop', kind: 'server', spaFallback: false }]);
 
-    await page.goto('/project/test-project/sites/site-1');
+    await openSite(page, 'test-project', 'site-1', 'deploys');
     await page.getByTestId('git-repository').selectOption('1');
     await expect(page.getByTestId('build-framework')).toHaveValue('nextjs');
     await expect(page.getByTestId('build-output')).toHaveCount(0);

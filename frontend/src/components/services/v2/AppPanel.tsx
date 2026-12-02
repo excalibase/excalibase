@@ -45,12 +45,12 @@ function Overview({ projectId, app, deploys }: DeploysProps) {
   return (
     <div className="space-y-4" data-testid="app-overview">
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" onClick={() => deployApp.mutate()} disabled={busy} className={primaryButton}>
+        <button type="button" onClick={() => deployApp.mutate()} disabled={busy} className={primaryButton} data-testid="deploy-button">
           <Rocket className="h-4 w-4" aria-hidden="true" /> Deploy
         </button>
         <LifecycleActions app={app} deployed={newest !== undefined} onError={setLifecycleError} followMs={POLL_MS} />
         {pipeline && (
-          <Link to={`/project/${projectId}/containers/${app.id}/pipeline`} className={secondaryButton}>
+          <Link to={`/project/${projectId}/containers/${app.id}/pipeline`} className={secondaryButton} data-testid="pipeline-link">
             <Workflow className="h-4 w-4" aria-hidden="true" /> Pipeline
           </Link>
         )}
