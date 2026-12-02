@@ -167,3 +167,83 @@ func TestSafeToRunAgain(t *testing.T) {
 		}
 	}
 }
+
+func TestLockPolicyRunExecGivesUpWithABusyErrorThatCarriesTheGuide(t *testing.T) {
+	attempts := 0
+	err := LockPolicy{Timeout: time.Second, Retries: 2}.runExec(context.Background(), true, "guide", isPostgresLockTimeout, func() error {
+		attempts++
+		return postgresLockTimeout
+	})
+	var busy *LockBusyError
+	if !errors.As(err, &busy) {
+		t.Fatalf("got %v, want a LockBusyError", err)
+	}
+	if attempts != 3 || !strings.Contains(busy.Message, "busy") || busy.Guide != "guide" {
+		t.Errorf("attempts=%d busy=%+v", attempts, busy)
+	}
+	if !strings.Contains(err.Error(), "busy") || !strings.Contains(err.Error(), "Guide: guide") {
+		t.Errorf("the error text names the guide: %q", err.Error())
+	}
+	var refusal *pq.Error
+	if !errors.As(err, &refusal) {
+		t.Error("the database's own error stays reachable")
+	}
+}
+
+func TestLockPolicyRunExecWithoutRetryKeepsTheOwnMessageAndAddsTheGuide(t *testing.T) {
+	attempts := 0
+	err := LockPolicy{Timeout: time.Second, Retries: 2}.runExec(context.Background(), false, "guide", isPostgresLockTimeout, func() error {
+		attempts++
+		return postgresLockTimeout
+	})
+	var busy *LockBusyError
+	if !errors.As(err, &busy) || attempts != 1 {
+		t.Fatalf("attempts=%d err=%v", attempts, err)
+	}
+	if strings.Contains(busy.Message, "busy") || !strings.Contains(busy.Message, "lock timeout") || busy.Guide != "guide" {
+		t.Errorf("got %+v", busy)
+	}
+}
+
+func TestLockPolicyRunExecLeavesOtherFailuresAndSuccessAlone(t *testing.T) {
+	syntax := &pq.Error{Code: "42601", Message: "syntax error"}
+	attempts := 0
+	err := LockPolicy{Timeout: time.Second, Retries: 2}.runExec(context.Background(), true, "guide", isPostgresLockTimeout, func() error {
+		attempts++
+		return syntax
+	})
+	if attempts != 1 || !errors.Is(err, syntax) {
+		t.Errorf("attempts=%d err=%v", attempts, err)
+	}
+	var busy *LockBusyError
+	if errors.As(err, &busy) {
+		t.Error("only a lock timeout is a busy error")
+	}
+	if err := (LockPolicy{Retries: 2}).runExec(context.Background(), true, "guide", isPostgresLockTimeout, func() error { return nil }); err != nil {
+		t.Errorf("success: got %v", err)
+	}
+}
+
+func TestRetryableScriptPostgres(t *testing.T) {
+	cases := map[string]bool{
+		"ALTER TABLE t ADD COLUMN c int":                           true,
+		"CREATE INDEX CONCURRENTLY i ON t (c)":                     false,
+		"SET lock_timeout = '1s'; ALTER TABLE t ADD c int":         false,
+		"CREATE TABLE a (id int); COMMIT; ALTER TABLE t ADD c int": false,
+		"CALL migrate()": false,
+	}
+	for script, want := range cases {
+		if got := retryablePostgresScript(script); got != want {
+			t.Errorf("%q: got %v, want %v", script, got, want)
+		}
+	}
+}
+
+func TestMySQLLockWaitsSetsBothWaits(t *testing.T) {
+	statement := mysqlLockWaits(LockPolicy{Timeout: 1500 * time.Millisecond})
+	for _, want := range []string{"lock_wait_timeout = 2", "innodb_lock_wait_timeout = 2"} {
+		if !strings.Contains(statement, want) {
+			t.Errorf("%q does not set %q", statement, want)
+		}
+	}
+}

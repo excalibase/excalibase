@@ -1845,10 +1845,16 @@ func newSchemaHandler(cfg config.AppConfig, vc vaultclient.VaultClient, instance
 	})
 	h := handler.NewSchemaHandler(pools, cfg.ProjectDBStatementTimeout)
 	h.SetInstanceStore(instances)
+	h.SetLockPolicy(sqlLockPolicy(cfg))
+	return h
+}
+
+// sqlLockPolicy is how long SQL run from Studio, the REST API or MCP waits
+// for a lock, and how often it is retried.
+func sqlLockPolicy(cfg config.AppConfig) schema.LockPolicy {
 	policy := schema.DefaultLockPolicy()
 	policy.Timeout, policy.Retries = cfg.SQLLockTimeout, cfg.SQLLockRetries
-	h.SetLockPolicy(policy)
-	return h
+	return policy
 }
 
 func newAppHandler(cfg config.AppConfig, store storage.InstanceStore, sqlStore storage.PlatformStore,
@@ -1953,7 +1959,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	auditSvc := service.NewAuditService(store, k8sClient, provSvc)
 	// Snapshot exports stay Kubernetes-only: no engine for the connector.
 	snapshotSvc := buildSnapshotService(cfg, lifecycleLockOf(sqlStore), store, k8sClient, buildDocumentConnector(k8sClient, nil, vc, store))
-	migrationSvc := service.NewMigrationService(store, vc, a.migrationHistory)
+	migrationSvc := service.NewMigrationService(store, vc, a.migrationHistory).WithLockPolicy(sqlLockPolicy(cfg))
 	alertSvc := service.NewAlertingService(cfg.StoragePath)
 	provSvc.SetSchemaAlerts(alertSvc)
 	requestMetricsSvc := newRequestMetricsService(cfg, sqlStore, store)

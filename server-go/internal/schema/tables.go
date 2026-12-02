@@ -21,16 +21,11 @@ func (i *Introspector) CreateTable(ctx context.Context, db *sql.DB, req CreateTa
 	if err != nil {
 		return err
 	}
-	if _, err := db.ExecContext(ctx, sql); err != nil {
-		return fmt.Errorf("create table: %w", err)
-	}
-
+	steps := []ddlStep{{sql: sql, what: "create table"}}
 	if req.Comment != "" {
-		if _, err := db.ExecContext(ctx, buildTableCommentSQL(schema, req.Name, req.Comment)); err != nil { // NOSONAR: identifiers quoted by QuoteIdent, the comment by QuoteLiteral
-			return fmt.Errorf("set table comment: %w", err)
-		}
+		steps = append(steps, ddlStep{sql: buildTableCommentSQL(schema, req.Name, req.Comment), what: "set table comment"})
 	}
-	return nil
+	return i.execSteps(ctx, db, steps)
 }
 
 // buildCreateTableSQL constructs the CREATE TABLE DDL without executing it.
@@ -118,7 +113,7 @@ func (i *Introspector) UpdateTable(ctx context.Context, db *sql.DB, schema, name
 	if err := checkOptionalIdentifier("schema", req.NewSchema); err != nil {
 		return err
 	}
-	return execSteps(ctx, db, buildUpdateTableSQL(schema, name, req))
+	return i.execSteps(ctx, db, buildUpdateTableSQL(schema, name, req))
 }
 
 // buildTableCommentSQL constructs COMMENT ON TABLE; the comment is a quoted literal.
@@ -153,10 +148,7 @@ func buildUpdateTableSQL(schema, name string, req UpdateTableRequest) []ddlStep 
 
 // DropTable drops a table, optionally with CASCADE.
 func (i *Introspector) DropTable(ctx context.Context, db *sql.DB, schema, name string, cascade bool) error {
-	if _, err := db.ExecContext(ctx, buildDropTableSQL(schema, name, cascade)); err != nil { // NOSONAR: identifiers quoted by QuoteIdent; DDL cannot bind identifiers
-		return fmt.Errorf("drop table: %w", err)
-	}
-	return nil
+	return i.execDDL(ctx, db, "drop table", buildDropTableSQL(schema, name, cascade))
 }
 
 func buildDropTableSQL(schema, name string, cascade bool) string {
