@@ -100,14 +100,10 @@ func Run(ctx context.Context, target Target, store Store, progress Progress, opt
 		case ctx.Err() != nil:
 			return finish(ctx, store, progress, StatusStopped, "stopped on request", ctx.Err())
 		case target.IsLockTimeout(err):
-			progress.Status, progress.Message = StatusWaiting, "waiting for a lock the table is held by"
-			if saveErr := store.Save(ctx, progress); saveErr != nil {
-				return progress, saveErr
+			var stopped error
+			if progress, backoff, stopped = waitForLock(ctx, store, progress, backoff, opts); stopped != nil {
+				return progress, stopped
 			}
-			if !opts.Sleep(ctx, backoff) {
-				return finish(ctx, store, progress, StatusStopped, "stopped on request", ctx.Err())
-			}
-			backoff = min(backoff*2, opts.MaxBackoff)
 			continue
 		default:
 			return finish(ctx, store, progress, StatusFailed, err.Error(), err)
@@ -122,6 +118,20 @@ func Run(ctx context.Context, target Target, store Store, progress Progress, opt
 			return finish(ctx, store, progress, StatusStopped, "stopped on request", ctx.Err())
 		}
 	}
+}
+
+// waitForLock says the batch is waiting, sleeps, and grows the wait; it
+// returns an error when the run ended during the wait.
+func waitForLock(ctx context.Context, store Store, progress Progress, backoff time.Duration, opts Options) (Progress, time.Duration, error) {
+	progress.Status, progress.Message = StatusWaiting, "waiting for a lock the table is held by"
+	if err := store.Save(ctx, progress); err != nil {
+		return progress, backoff, err
+	}
+	if !opts.Sleep(ctx, backoff) {
+		stopped, err := finish(ctx, store, progress, StatusStopped, "stopped on request", ctx.Err())
+		return stopped, backoff, err
+	}
+	return progress, min(backoff*2, opts.MaxBackoff), nil
 }
 
 func (o Options) withDefaults() Options {

@@ -21,6 +21,7 @@ const (
 	maxBatchSize        = 100000
 	maxPauseMillis      = 60000
 	backfillJobParam    = "jobId"
+	projectParam        = "projectId"
 	defaultSchemaName   = "public"
 	backfillBodyInvalid = "invalid request body"
 )
@@ -126,7 +127,7 @@ func (h *BackfillHandler) plan(r *http.Request, body startBackfill) (backfill.Jo
 	if err != nil {
 		return backfill.Job{}, err
 	}
-	projectID := chi.URLParam(r, "projectId")
+	projectID := chi.URLParam(r, projectParam)
 	mysql, err := h.schema.isMySQL(projectID)
 	if err != nil {
 		return backfill.Job{}, projectDBFailure{err}
@@ -199,7 +200,7 @@ func (h *BackfillHandler) keyOf(r *http.Request, dialect backfill.Dialect, state
 
 // List is GET /backfills.
 func (h *BackfillHandler) List(w http.ResponseWriter, r *http.Request) {
-	jobs, err := h.jobs.List(r.Context(), chi.URLParam(r, "projectId"))
+	jobs, err := h.jobs.List(r.Context(), chi.URLParam(r, projectParam))
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -213,7 +214,7 @@ func (h *BackfillHandler) List(w http.ResponseWriter, r *http.Request) {
 
 // Get is GET /backfills/{jobId}.
 func (h *BackfillHandler) Get(w http.ResponseWriter, r *http.Request) {
-	job, err := h.jobs.Get(r.Context(), chi.URLParam(r, "projectId"), chi.URLParam(r, backfillJobParam))
+	job, err := h.jobs.Get(r.Context(), chi.URLParam(r, projectParam), chi.URLParam(r, backfillJobParam))
 	if err != nil {
 		h.fail(w, err)
 		return
@@ -223,7 +224,7 @@ func (h *BackfillHandler) Get(w http.ResponseWriter, r *http.Request) {
 
 // Stop is POST /backfills/{jobId}/stop: the job ends after its current batch.
 func (h *BackfillHandler) Stop(w http.ResponseWriter, r *http.Request) {
-	if err := h.manager.Stop(r.Context(), chi.URLParam(r, "projectId"), chi.URLParam(r, backfillJobParam)); err != nil {
+	if err := h.manager.Stop(r.Context(), chi.URLParam(r, projectParam), chi.URLParam(r, backfillJobParam)); err != nil {
 		h.fail(w, err)
 		return
 	}
@@ -234,7 +235,7 @@ func (h *BackfillHandler) Stop(w http.ResponseWriter, r *http.Request) {
 // Resume is POST /backfills/{jobId}/continue: a stopped or failed job goes on
 // from its last committed batch.
 func (h *BackfillHandler) Resume(w http.ResponseWriter, r *http.Request) {
-	job, err := h.manager.Resume(r.Context(), chi.URLParam(r, "projectId"), chi.URLParam(r, backfillJobParam))
+	job, err := h.manager.Resume(r.Context(), chi.URLParam(r, projectParam), chi.URLParam(r, backfillJobParam))
 	if err != nil {
 		h.fail(w, err)
 		return
