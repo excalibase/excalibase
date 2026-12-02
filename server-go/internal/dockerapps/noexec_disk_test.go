@@ -126,3 +126,37 @@ func TestTheNoexecBindFollowsTheDisksMountPath(t *testing.T) {
 		t.Errorf("binds %v, want %s", c.host.Binds, want)
 	}
 }
+
+// A container made before the upgrade has an executable disk; the resume that follows makes it noexec,
+// and a container that is already noexec is kept as it is.
+func TestResumeMakesAnOlderDiskNoexecAndKeepsACurrentOne(t *testing.T) {
+	h := newHarness(t, nil)
+	h.engine.toolOutput = func([]string) (string, int) { return "", 0 }
+	ctx := context.Background()
+	app := diskApp()
+	if err := h.rt.CreateAppDisk(ctx, testDB, app, "", diskJobs); err != nil {
+		t.Fatal(err)
+	}
+	h.rollout(app, "dep-1")
+	if err := h.rt.PauseAppWorkload(ctx, testDB, "app-01"); err != nil {
+		t.Fatal(err)
+	}
+	h.rt.opts.DiskNoexec = true
+	if err := h.rt.ResumeAppWorkload(ctx, testDB, "app-01", app.Name, app.Tier, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	c := h.engine.appContainers("app-01")[0]
+	if !slices.Contains(c.host.Binds, noexecDiskBind) {
+		t.Fatalf("a resumed older container keeps an executable disk: binds %v mounts %+v", c.host.Binds, c.host.Mounts)
+	}
+	id := c.id
+	if err := h.rt.PauseAppWorkload(ctx, testDB, "app-01"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.rt.ResumeAppWorkload(ctx, testDB, "app-01", app.Name, app.Tier, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if again := h.engine.appContainers("app-01")[0]; again.id != id {
+		t.Errorf("a container that is already noexec was replaced: %s then %s", id, again.id)
+	}
+}

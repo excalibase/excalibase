@@ -92,6 +92,9 @@ func (r *Runtime) appLabels(spec containerSpec, replica int) map[string]string {
 	}
 	if spec.DiskClaim != "" {
 		labels[labelDisk], labels[labelDiskMount] = spec.DiskClaim, spec.DiskMountPath
+		if r.opts.DiskNoexec {
+			labels[labelDiskNoexec] = "true"
+		}
 	}
 	if spec.EgressBitsPerSecond > 0 {
 		labels[labelEgressBPS] = strconv.FormatInt(spec.EgressBitsPerSecond, 10)
