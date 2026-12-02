@@ -1472,6 +1472,9 @@ func (m *MockClient) RequireSizedStorageClass(ctx context.Context, name string, 
 }
 
 func (m *MockClient) RequireNoexecStorageClass(ctx context.Context, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Calls = append(m.Calls, "RequireNoexecStorageClass:"+name)
 	return m.NoexecClassErr
 }
 

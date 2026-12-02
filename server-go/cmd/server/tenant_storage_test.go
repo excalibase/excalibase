@@ -118,10 +118,13 @@ func bootProjectNamespace(name string, terminating bool) *corev1.Namespace {
 // EXC-844: an app-disk class that is not noexec would leave every new disk executable without a word,
 // so a start that names one verifies it, sized storage required or not.
 func TestVerifyTenantStorageRequiresTheAppDiskClassToBeNoexec(t *testing.T) {
-	cfg := config.AppConfig{ProvisionerMode: "k8s", AppDiskStorageClass: "excalibase-tenant-noexec"}
+	cfg := config.AppConfig{ProvisionerMode: "k8s", TenantStorageClass: "excalibase-tenant", AppDiskStorageClass: "excalibase-tenant-noexec"}
 	kube := k8s.NewMockClient()
 	if err := verifyTenantStorage(context.Background(), cfg, kube, nil); err != nil {
 		t.Fatalf("a noexec class refused: %v", err)
+	}
+	if !slices.Contains(kube.Calls, "RequireNoexecStorageClass:excalibase-tenant-noexec") {
+		t.Errorf("the app-disk class was not the one checked: %v", kube.Calls)
 	}
 	kube.NoexecClassErr = k8s.ErrStorageNotNoexec
 	if err := verifyTenantStorage(context.Background(), cfg, kube, nil); !errors.Is(err, k8s.ErrStorageNotNoexec) {
