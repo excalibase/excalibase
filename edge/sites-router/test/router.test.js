@@ -228,9 +228,10 @@ describe("response headers", () => {
     headers.append("set-cookie", "c=3; Domain=");
     headers.append("set-cookie", `d=4; Domain=shop.${BASE}.`);
     headers.append("set-cookie", `e=5; Domain=SHOP.${BASE}`);
+    headers.append("set-cookie", `f=6; Domain= .shop.${BASE}`);
     const { env } = fakeEnv({ site: async () => new Response("ok", { headers }) });
     const response = await router.fetch(new Request(`https://shop.${BASE}/`), env);
-    expect(response.headers.getSetCookie()).toEqual([`e=5; Domain=SHOP.${BASE}`]);
+    expect(response.headers.getSetCookie()).toEqual([`e=5; Domain=SHOP.${BASE}`, `f=6; Domain= .shop.${BASE}`]);
   });
 });
 
