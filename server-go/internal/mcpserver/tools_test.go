@@ -1018,13 +1018,13 @@ func TestEveryToolCallIsAudited(t *testing.T) {
 // a run's answer carries the same advice.
 func TestExecuteSQLCheckOnlyAsksTheRouteToReadWithoutRunning(t *testing.T) {
 	routes := newFakeRoutes()
-	routes.on(http.MethodPost, schemaA+"/query", 200,
+	routes.on(http.MethodPost, schemaA+"/check", 200,
 		`{"advice":[{"code":"index_locks_writes","severity":"lock","message":"blocks writes","statement":1}],"safeQuery":"CREATE INDEX CONCURRENTLY i ON t (a)"}`)
 	cs := session(t, routes, &recordingAudit{}, writeCaller())
 	out := structured(t, callTool(t, cs, "execute_sql", map[string]any{
 		"project_id": testProjectA, "query": "CREATE INDEX i ON t (a)", "check_only": true}))
 
-	if len(routes.calls) != 1 || !strings.Contains(routes.calls[0].Body, `"check":true`) {
+	if len(routes.calls) != 1 || routes.calls[0].Path != schemaA+"/check" {
 		t.Fatalf("calls = %+v", routes.calls)
 	}
 	if out["safeQuery"] != "CREATE INDEX CONCURRENTLY i ON t (a)" {
@@ -1042,7 +1042,7 @@ func TestExecuteSQLRunKeepsTheAdviceBesideTheRows(t *testing.T) {
 	cs := session(t, routes, &recordingAudit{}, writeCaller())
 	out := structured(t, callTool(t, cs, "execute_sql", map[string]any{"project_id": testProjectA, "query": "ALTER TABLE t DROP COLUMN a"}))
 
-	if strings.Contains(routes.calls[0].Body, "check") {
+	if routes.calls[0].Path != schemaA+"/query" || strings.Contains(routes.calls[0].Body, "check") {
 		t.Errorf("a run must not ask for a check: %s", routes.calls[0].Body)
 	}
 	if advice, _ := out["advice"].([]any); len(advice) != 1 || out["command"] != "EXEC" {
@@ -1052,7 +1052,7 @@ func TestExecuteSQLRunKeepsTheAdviceBesideTheRows(t *testing.T) {
 
 func TestExecuteSQLCheckOnlyOfSafeSQLSaysThereIsNoAdvice(t *testing.T) {
 	routes := newFakeRoutes()
-	routes.on(http.MethodPost, schemaA+"/query", 200, `{}`)
+	routes.on(http.MethodPost, schemaA+"/check", 200, `{}`)
 	cs := session(t, routes, &recordingAudit{}, writeCaller())
 	out := structured(t, callTool(t, cs, "execute_sql", map[string]any{"project_id": testProjectA, "query": "select 1", "check_only": true}))
 	if advice, ok := out["advice"].([]any); !ok || len(advice) != 0 {

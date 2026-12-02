@@ -20,6 +20,11 @@ export function SqlAdvicePanel({ held, onUseSafe, onRunAnyway, onDismiss }: SqlA
           <li key={`${finding.statement}-${finding.code}`}>
             <span className="text-text-primary">Statement {finding.statement}: </span>
             {finding.message}
+            {finding.runOutsideTransaction && finding.safeSql && (
+              <span data-testid="sql-advice-own-run" className="mt-1 block font-mono text-xs text-text-tertiary">
+                Run on its own, outside a transaction: {finding.safeSql}
+              </span>
+            )}
             {finding.followUp && (
               <span className="mt-1 block font-mono text-xs text-text-tertiary">Then run: {finding.followUp}</span>
             )}

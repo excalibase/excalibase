@@ -213,7 +213,7 @@ describe('SqlEditorV2 migration advice', () => {
     await runLocky();
     expect(await screen.findByTestId('sql-advice')).toHaveTextContent('CREATE INDEX blocks writes on the table.');
     expect(api.post).toHaveBeenCalledTimes(1);
-    expect(api.post).toHaveBeenCalledWith('/schema/p1/query', { query: lockyIndex, check: true });
+    expect(api.post).toHaveBeenCalledWith('/schema/p1/check', { query: lockyIndex });
   });
 
   test('"Use the safe version" puts it in the editor without running it', async () => {
@@ -272,5 +272,29 @@ describe('SqlEditorV2 migration advice', () => {
     await userEvent.click(run());
     expect(await screen.findByTestId('query-success')).toBeInTheDocument();
     expect(api.post).toHaveBeenLastCalledWith('/schema/p1/ddl', { sql: safeIndex });
+  });
+
+  test('a SELECT that only mentions concurrently in a literal runs through the SQL route', async () => {
+    const select = "SELECT * FROM notes WHERE body LIKE '%concurrently%'";
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { columns: [], rows: [] } } as never);
+    const { container } = renderPage();
+    await waitFor(() => expect(run()).toBeEnabled());
+    typeIntoEditor(container, select);
+    await userEvent.click(run());
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    expect(api.post).toHaveBeenCalledWith('/schema/p1/query', { query: select });
+  });
+
+  test('a statement that must run on its own says so, and a script holding it offers no safe version', async () => {
+    const script = 'CREATE INDEX i ON users (a);\nCREATE TABLE u (id int);';
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { advice: [{ ...advice.advice[0] }] } } as never);
+    const { container } = renderPage();
+    await waitFor(() => expect(run()).toBeEnabled());
+    typeIntoEditor(container, script);
+    await userEvent.click(run());
+    const panel = await screen.findByTestId('sql-advice');
+    expect(within(panel).getByTestId('sql-advice-own-run')).toHaveTextContent(`Run on its own, outside a transaction: ${safeIndex}`);
+    expect(within(panel).getByRole('button', { name: 'Run anyway' })).toBeInTheDocument();
+    expect(within(panel).queryByRole('button', { name: 'Use the safe version' })).not.toBeInTheDocument();
   });
 });

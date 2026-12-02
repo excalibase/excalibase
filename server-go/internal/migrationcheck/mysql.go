@@ -17,6 +17,9 @@ var (
 )
 
 func checkMySQL(s statement) []Finding {
+	if dropTable.MatchString(s.masked) {
+		return []Finding{mysqlBreakingFinding()}
+	}
 	if idx := mysqlCreateIdx.FindStringSubmatch(s.masked); idx != nil {
 		return mysqlIndex(s, idx[1])
 	}
@@ -44,7 +47,7 @@ func mysqlIndex(s statement, kind string) []Finding {
 		return nil
 	}
 	finding := mysqlUnnamed(s, false)
-	finding.SafeSQL = strings.TrimSpace(s.original) + " ALGORITHM=INPLACE LOCK=NONE"
+	finding.SafeSQL = s.withSuffix(" ALGORITHM=INPLACE LOCK=NONE")
 	return []Finding{finding}
 }
 
@@ -63,7 +66,7 @@ func mysqlUnnamed(s statement, instant bool) Finding {
 		Code: CodeMySQLNoAlgorithm, Severity: SeverityLock,
 		Message: "This ALTER does not name an ALGORITHM, so MySQL may copy the whole table and block writes. " +
 			"Naming one makes MySQL refuse the statement instead of copying.",
-		SafeSQL: strings.TrimSpace(s.original) + options,
+		SafeSQL: s.withSuffix(options),
 	}
 }
 

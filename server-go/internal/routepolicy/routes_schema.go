@@ -71,6 +71,8 @@ func schemaWriteRows() []Row {
 		schemaWrite(http.MethodPost, "/import"),
 		schemaWrite(http.MethodPost, "/import/preview"),
 		mysqlCapable(schemaWrite(http.MethodPost, "/query")),
+		mysqlCapable(withNote(schemaWrite(http.MethodPost, "/check"),
+			"reads SQL for what it would lock or break and runs nothing (EXC-933); on the rung that may run it")),
 		refusedOnMySQL(schemaWrite(http.MethodPost, "/extensions"), mysqlNoExtensions),
 		refusedOnMySQL(schemaWrite(http.MethodPost, "/functions"), MySQLNoTrackedFunctions),
 		mysqlCapable(schemaWrite(http.MethodPost, "/indexes")),

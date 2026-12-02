@@ -165,8 +165,8 @@ func TestMySQLFlagsWhatNoOnlineAlgorithmCanDo(t *testing.T) {
 }
 
 func TestSafeScriptReplacesOnlyTheFlaggedStatements(t *testing.T) {
-	script := "SELECT 1;\nCREATE INDEX a ON t (x);\nALTER TABLE t DROP COLUMN y;"
-	want := "SELECT 1;\nCREATE INDEX CONCURRENTLY a ON t (x);\nALTER TABLE t DROP COLUMN y;"
+	script := "SELECT 1;\nALTER TABLE t ADD CONSTRAINT c CHECK (x > 0);\nALTER TABLE t DROP COLUMN y;"
+	want := "SELECT 1;\nALTER TABLE t ADD CONSTRAINT c CHECK (x > 0) NOT VALID;\nALTER TABLE t DROP COLUMN y;"
 	if got := SafeScript(script, Analyze(Postgres, script)); got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
@@ -209,8 +209,8 @@ func TestRenamingAConstraintIsNotBreaking(t *testing.T) {
 }
 
 func TestSafeScriptKeepsLeadingSpace(t *testing.T) {
-	script := "SELECT 1;\n\n  CREATE INDEX a ON t (x)"
-	want := "SELECT 1;\n\n  CREATE INDEX CONCURRENTLY a ON t (x)"
+	script := "SELECT 1;\n\n  ALTER TABLE t ADD CONSTRAINT c CHECK (x > 0)"
+	want := "SELECT 1;\n\n  ALTER TABLE t ADD CONSTRAINT c CHECK (x > 0) NOT VALID"
 	if got := SafeScript(script, Analyze(Postgres, script)); got != want {
 		t.Errorf("got %q", got)
 	}

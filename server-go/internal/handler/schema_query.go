@@ -2,9 +2,11 @@ package handler
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/migrationcheck"
 	"github.com/excalibase/provisioning-poc/internal/schema"
 	"github.com/go-chi/chi/v5"
@@ -22,7 +24,7 @@ func (h *SchemaHandler) ExecuteDDL(w http.ResponseWriter, r *http.Request) {
 		SQL string `json:"sql"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-		httpError(w, "invalid request body", http.StatusBadRequest)
+		httpError(w, errInvalidBody, http.StatusBadRequest)
 		return
 	}
 	result := catalog.ExecuteDDL(r.Context(), db, body.SQL)
@@ -31,49 +33,87 @@ func (h *SchemaHandler) ExecuteDDL(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, result)
 }
 
-// ExecuteQuery is POST /query. With check set it only reads the statement
-// for what it would lock or break and runs nothing; otherwise it runs the
-// statement as written and returns the same advice beside the answer.
-func (h *SchemaHandler) ExecuteQuery(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Query string `json:"query"`
-		Check bool   `json:"check"`
-	}
-	decodeErr := json.NewDecoder(r.Body).Decode(&body)
-	if decodeErr == nil && body.Check && body.Query != "" {
-		advice := h.adviceFor(r, body.Query)
-		writeJSON(w, schema.QueryResult{Advice: advice, SafeQuery: migrationcheck.SafeScript(body.Query, advice)})
+// CheckSQL is POST /check: it reads the statement for what it would lock or
+// break and runs nothing. It is its own route so it sits outside the group
+// that announces a schema change after every accepted write.
+func (h *SchemaHandler) CheckSQL(w http.ResponseWriter, r *http.Request) {
+	engine, err := h.engineFor(chi.URLParam(r, snapshotProjectParam))
+	if err != nil {
+		h.handleDBError(w, err)
 		return
 	}
+	query, ok := readQuery(w, r)
+	if !ok {
+		return
+	}
+	advice := migrationcheck.Analyze(engine, query)
+	writeJSON(w, schema.QueryResult{Advice: advice, SafeQuery: migrationcheck.SafeScript(query, advice)})
+}
+
+// readQuery is the body's query, or false once the request has been refused.
+func readQuery(w http.ResponseWriter, r *http.Request) (string, bool) {
+	var body struct {
+		Query string `json:"query"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		httpError(w, errInvalidBody, http.StatusBadRequest)
+		return "", false
+	}
+	if body.Query == "" {
+		httpError(w, errQueryRequired, http.StatusBadRequest)
+		return "", false
+	}
+	return body.Query, true
+}
+
+// ExecuteQuery is POST /query: it runs the statement as written and returns
+// beside the answer what it would lock or break.
+func (h *SchemaHandler) ExecuteQuery(w http.ResponseWriter, r *http.Request) {
 	catalog, db, err := h.catalogFor(r, true)
 	if err != nil {
 		h.handleDBError(w, err)
 		return
 	}
-	if decodeErr != nil {
-		httpError(w, "invalid request body", http.StatusBadRequest)
+	query, ok := readQuery(w, r)
+	if !ok {
 		return
 	}
-	if body.Query == "" {
-		httpError(w, "query is required", http.StatusBadRequest)
-		return
-	}
-	result := catalog.ExecuteQuery(r.Context(), db, body.Query)
-	result.Advice = h.adviceFor(r, body.Query)
-	result.SafeQuery = migrationcheck.SafeScript(body.Query, result.Advice)
+	result := catalog.ExecuteQuery(r.Context(), db, query)
+	result.Advice = h.adviceFor(r, query)
+	result.SafeQuery = migrationcheck.SafeScript(query, result.Advice)
 	writeJSON(w, result)
 }
 
 // adviceFor reads script as its project's engine does. A project whose
 // engine cannot be read gets no advice: the run itself reports that.
 func (h *SchemaHandler) adviceFor(r *http.Request, script string) []migrationcheck.Finding {
-	engine := migrationcheck.Postgres
-	if mysql, err := h.isMySQL(chi.URLParam(r, snapshotProjectParam)); err != nil {
+	engine, err := h.engineFor(chi.URLParam(r, snapshotProjectParam))
+	if err != nil {
 		return nil
-	} else if mysql {
-		engine = migrationcheck.MySQL
 	}
 	return migrationcheck.Analyze(engine, script)
+}
+
+// engineFor is the dialect a project's SQL is read in. An invalid id or a
+// project the store does not hold fails as a run would.
+func (h *SchemaHandler) engineFor(projectID string) (migrationcheck.Engine, error) {
+	if !isValidID(projectID) {
+		return "", errInvalidProjectID
+	}
+	if h.instances == nil {
+		return migrationcheck.Postgres, nil
+	}
+	inst, err := h.instances.FindByProjectID(projectID)
+	if err != nil {
+		return "", fmt.Errorf("read project %s: %w", projectID, err)
+	}
+	if inst == nil {
+		return "", fmt.Errorf("unknown project %s", projectID)
+	}
+	if inst.DBType == domain.MySQL {
+		return migrationcheck.MySQL, nil
+	}
+	return migrationcheck.Postgres, nil
 }
 
 // ExecuteReadOnlyQuery is GET /query: one statement in a read-only

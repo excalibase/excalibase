@@ -20,9 +20,12 @@ import (
 )
 
 const (
-	routeTableRows = "/tables/{tableName}/rows"
-	errInvalidBody = "invalid request body"
+	routeTableRows   = "/tables/{tableName}/rows"
+	errInvalidBody   = "invalid request body"
+	errQueryRequired = "query is required"
 )
+
+var errInvalidProjectID = errors.New("invalid project id")
 
 // projectPools hands out a bounded pool per project whose sessions carry the
 // platform's statement and lock timeouts (projectdb.Opener).
@@ -162,7 +165,10 @@ func requireValidSchemaParam(next http.Handler) http.Handler {
 // already bind {projectId} (and apply RequireProjectAccess) at the mount should
 // use RoutesInner instead so the ownership guard runs where {projectId} exists.
 func (h *SchemaHandler) Routes(r chi.Router) {
-	r.Route("/{projectId}", h.RoutesInner)
+	r.Route("/{projectId}", func(r chi.Router) {
+		r.Post("/check", h.CheckSQL)
+		h.RoutesInner(r)
+	})
 }
 
 // RoutesInner registers the schema endpoints relative to an already-bound
@@ -453,7 +459,7 @@ var (
 func (h *SchemaHandler) catalogFor(r *http.Request, script bool) (schemaCatalog, *sql.DB, error) {
 	projectID := chi.URLParam(r, "projectId")
 	if !isValidID(projectID) {
-		return nil, nil, fmt.Errorf("invalid project id")
+		return nil, nil, errInvalidProjectID
 	}
 	mysqlProject, err := h.isMySQL(projectID)
 	if err != nil {
@@ -482,14 +488,14 @@ func (h *SchemaHandler) isMySQL(projectID string) (bool, error) {
 
 func (h *SchemaHandler) getDB(projectId string) (*sql.DB, error) {
 	if !isValidID(projectId) {
-		return nil, fmt.Errorf("invalid project id")
+		return nil, errInvalidProjectID
 	}
 	return h.pools.Open(context.Background(), projectId)
 }
 
 func (h *SchemaHandler) getOwnerDB(projectId string) (*sql.DB, error) {
 	if !isValidID(projectId) {
-		return nil, fmt.Errorf("invalid project id")
+		return nil, errInvalidProjectID
 	}
 	return h.pools.OpenOwner(context.Background(), projectId)
 }

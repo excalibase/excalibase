@@ -62,12 +62,12 @@ func executeSQL(ctx context.Context, c *call, in sqlArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	body := map[string]any{"query": in.Query}
+	route := "/query"
 	if in.CheckOnly {
-		body["check"] = true
+		route = "/check"
 	}
 	var result schema.QueryResult
-	if err := c.send(ctx, http.MethodPost, schemaAPI+projectID+"/query", nil, body, &result); err != nil {
+	if err := c.send(ctx, http.MethodPost, schemaAPI+projectID+route, nil, map[string]string{"query": in.Query}, &result); err != nil {
 		return nil, err
 	}
 	out, err := queryOutput(result)

@@ -18,6 +18,7 @@ const (
 	CodeConstraintScansTable = "constraint_scans_table"
 	CodeColumnRewritesTable  = "column_rewrites_table"
 	CodeTypeChangeRewrites   = "type_change_rewrites_table"
+	CodeNotNullScansTable    = "not_null_scans_table"
 	CodeBreaking             = "breaks_the_application"
 	CodeMySQLNoAlgorithm     = "mysql_algorithm_unnamed"
 	CodeMySQLBlocksWrites    = "mysql_blocks_writes"
@@ -43,13 +44,16 @@ type Finding struct {
 	RunOutsideTransaction bool `json:"runOutsideTransaction,omitempty"`
 
 	start, end int
+	// statements is how many statements the script holds.
+	statements int
 }
 
 // Analyze flags what each statement of script would lock or break.
 func Analyze(engine Engine, script string) []Finding {
 	masked := mask(engine, script)
+	spans := splitStatements(masked)
 	var findings []Finding
-	for index, span := range splitStatements(masked) {
+	for index, span := range spans {
 		statement := statement{
 			original: script[span.start:span.end],
 			masked:   masked[span.start:span.end],
@@ -63,6 +67,7 @@ func Analyze(engine Engine, script string) []Finding {
 		for _, finding := range found {
 			finding.Statement = index + 1
 			finding.start, finding.end = span.start, span.end
+			finding.statements = len(spans)
 			findings = append(findings, finding)
 		}
 	}
@@ -70,8 +75,13 @@ func Analyze(engine Engine, script string) []Finding {
 }
 
 // SafeScript is script with each flagged statement swapped for its safe
-// version, or "" when no finding has one.
+// version, or "" when no finding has one. A script whose safe version must
+// run outside a transaction gets none when it holds other statements: they
+// would run together in one implicit transaction, which Postgres refuses.
 func SafeScript(script string, findings []Finding) string {
+	if needsItsOwnRun(findings) {
+		return ""
+	}
 	var out strings.Builder
 	last, changed := 0, false
 	for _, finding := range findings {
@@ -92,6 +102,15 @@ func SafeScript(script string, findings []Finding) string {
 	return out.String()
 }
 
+func needsItsOwnRun(findings []Finding) bool {
+	for _, finding := range findings {
+		if finding.RunOutsideTransaction && finding.SafeSQL != "" && finding.statements > 1 {
+			return true
+		}
+	}
+	return false
+}
+
 // statement is one statement twice: as written, and with strings and
 // comments blanked so a keyword inside them never matches.
 type statement struct {
@@ -101,4 +120,10 @@ type statement struct {
 // with is the statement with insert placed at offset, without the space around it.
 func (s statement) with(offset int, insert string) string {
 	return strings.TrimSpace(s.original[:offset] + insert + s.original[offset:])
+}
+
+// withSuffix places suffix after the statement's last character of code, so
+// a trailing comment keeps its place after it instead of swallowing it.
+func (s statement) withSuffix(suffix string) string {
+	return s.with(len(strings.TrimRight(s.masked, " \t\r\n")), suffix)
 }

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { api } from '../api/client';
 import type { QueryResult, SqlFinding } from '../types/schema';
+import { runsOutsideTransaction } from '../utils/sqlOutsideTransaction';
 
 interface DdlResult {
   success: boolean;
@@ -12,10 +13,7 @@ interface DdlResult {
 
 // Only DDL can lock or break a schema, so only it is read before it runs.
 const SCHEMA_CHANGE = /\b(create|alter|drop)\b/i;
-// A CONCURRENTLY build cannot run inside the transaction the SQL route wraps a run in.
-const OUTSIDE_TRANSACTION = /\bconcurrently\b/i;
-
-async function runOutsideTransaction(projectId: string, sql: string): Promise<QueryResult> {
+async function runThroughDdlRoute(projectId: string, sql: string): Promise<QueryResult> {
   const res = await api.post<DdlResult>(`/schema/${projectId}/ddl`, { sql });
   const { success, updateCount, error, guide } = res.data;
   if (!success) return { error, guide };
@@ -25,7 +23,7 @@ async function runOutsideTransaction(projectId: string, sql: string): Promise<Qu
 export function useExecuteQuery(projectId: string) {
   return useMutation({
     mutationFn: async (query: string) => {
-      if (OUTSIDE_TRANSACTION.test(query)) return runOutsideTransaction(projectId, query);
+      if (runsOutsideTransaction(query)) return runThroughDdlRoute(projectId, query);
       const res = await api.post<QueryResult>(`/schema/${projectId}/query`, { query });
       return res.data;
     },
@@ -35,7 +33,7 @@ export function useExecuteQuery(projectId: string) {
 function useCheckQuery(projectId: string) {
   return useMutation({
     mutationFn: async (query: string) => {
-      const res = await api.post<QueryResult>(`/schema/${projectId}/query`, { query, check: true });
+      const res = await api.post<QueryResult>(`/schema/${projectId}/check`, { query });
       return res.data;
     },
   });

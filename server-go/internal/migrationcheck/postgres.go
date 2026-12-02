@@ -25,12 +25,14 @@ var (
 	renameTbl  = regexp.MustCompile(`(?is)\brename\s+to\b`)
 	serialOnly = regexp.MustCompile(`(?i)^(?:small|big)?serial$`)
 	renameCon  = regexp.MustCompile(`(?is)\brename\s+constraint\b`)
+	dropTable  = regexp.MustCompile(`(?is)^\s*drop\s+table\b`)
+	setNotNull = regexp.MustCompile(`(?is)\balter\s+(?:column\s+)?` + name + `\s+set\s+not\s+null\b`)
 )
 
 func checkPostgres(s statement) []Finding {
 	var findings []Finding
 	for _, rule := range []func(statement) *Finding{
-		indexRule, constraintRule, columnRule, typeRule, breakingRule,
+		indexRule, constraintRule, columnRule, typeRule, notNullRule, breakingRule,
 	} {
 		if finding := rule(s); finding != nil {
 			findings = append(findings, *finding)
@@ -67,7 +69,7 @@ func constraintRule(s statement) *Finding {
 	if hasTopLevelComma(s.masked) {
 		return finding
 	}
-	finding.SafeSQL = s.with(len(strings.TrimRight(s.original, " \t\r\n")), " NOT VALID")
+	finding.SafeSQL = s.withSuffix(" NOT VALID")
 	if add[1] != "" {
 		finding.FollowUp = fmt.Sprintf("ALTER TABLE %s VALIDATE CONSTRAINT %s", table[1], add[1])
 	}
@@ -113,14 +115,32 @@ func typeRule(s statement) *Finding {
 	}
 }
 
+// notNullRule offers the Postgres 12+ path: a CHECK that SET NOT NULL can
+// trust, validated without blocking writes.
+func notNullRule(s statement) *Finding {
+	table := alterTable.FindStringSubmatch(s.masked)
+	column := setNotNull.FindStringSubmatch(s.masked)
+	if table == nil || column == nil {
+		return nil
+	}
+	finding := &Finding{
+		Code: CodeNotNullScansTable, Severity: SeverityLock,
+		Message: "SET NOT NULL scans the whole table while holding an ACCESS EXCLUSIVE lock, which blocks reads and writes. " +
+			"On Postgres 12 and later, add CHECK (column IS NOT NULL) NOT VALID, validate it without blocking writes, " +
+			"then SET NOT NULL uses the check instead of scanning; drop the check afterwards.",
+	}
+	if hasTopLevelComma(s.masked) || strings.ContainsAny(column[1], `".`) {
+		return finding
+	}
+	check := column[1] + "_not_null"
+	finding.SafeSQL = fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT %s CHECK (%s IS NOT NULL) NOT VALID", table[1], check, column[1])
+	finding.FollowUp = fmt.Sprintf("ALTER TABLE %[1]s VALIDATE CONSTRAINT %[2]s; ALTER TABLE %[1]s ALTER COLUMN %[3]s SET NOT NULL; "+
+		"ALTER TABLE %[1]s DROP CONSTRAINT %[2]s", table[1], check, column[1])
+	return finding
+}
+
 func breakingRule(s statement) *Finding {
-	if alterTable.FindString(s.masked) == "" {
-		return nil
-	}
-	if !dropCol.MatchString(s.masked) && !renameCol.MatchString(s.masked) && !renameTbl.MatchString(s.masked) {
-		return nil
-	}
-	if renameCon.MatchString(s.masked) && !dropCol.MatchString(s.masked) {
+	if !dropTable.MatchString(s.masked) && !breakingAlter(s.masked) {
 		return nil
 	}
 	return &Finding{
@@ -128,4 +148,14 @@ func breakingRule(s statement) *Finding {
 		Message: "Dropping or renaming a column or table breaks every query and deployed version that still uses the old name. " +
 			"Add the new name, move the application over, and drop the old one only once nothing reads it.",
 	}
+}
+
+func breakingAlter(masked string) bool {
+	if alterTable.FindString(masked) == "" {
+		return false
+	}
+	if dropCol.MatchString(masked) {
+		return true
+	}
+	return !renameCon.MatchString(masked) && (renameCol.MatchString(masked) || renameTbl.MatchString(masked))
 }

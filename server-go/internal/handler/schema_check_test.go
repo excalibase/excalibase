@@ -18,6 +18,7 @@ import (
 
 const (
 	checkQueryPath = "/api/schema/proj-pg/query"
+	checkPath      = "/api/schema/proj-pg/check"
 	checkDDLPath   = "/api/schema/proj-pg/ddl"
 	lockyIndex     = "CREATE INDEX orders_idx ON orders (a)"
 	safeIndex      = "CREATE INDEX CONCURRENTLY orders_idx ON orders (a)"
@@ -50,7 +51,7 @@ func post(router http.Handler, path, body string) *httptest.ResponseRecorder {
 // EXC-933: a caller can ask what a statement would lock or break without running it.
 func TestSchemaHandler_CheckReadsTheStatementWithoutRunningIt(t *testing.T) {
 	pools := &fakeProjectDB{}
-	w := post(checkRouter(pools), checkQueryPath, `{"query":"`+lockyIndex+`","check":true}`)
+	w := post(checkRouter(pools), checkPath, `{"query":"`+lockyIndex+`"}`)
 
 	var result schema.QueryResult
 	if err := json.NewDecoder(w.Body).Decode(&result); err != nil || w.Code != http.StatusOK {
@@ -66,7 +67,7 @@ func TestSchemaHandler_CheckReadsTheStatementWithoutRunningIt(t *testing.T) {
 
 func TestSchemaHandler_CheckReadsMySQLAsMySQL(t *testing.T) {
 	pools := &fakeProjectDB{}
-	w := post(mysqlSchemaRouter(t, pools), "/api/schema/proj-my/query", `{"query":"ALTER TABLE orders ADD COLUMN note text","check":true}`)
+	w := post(mysqlSchemaRouter(t, pools), "/api/schema/proj-my/check", `{"query":"ALTER TABLE orders ADD COLUMN note text"}`)
 
 	var result schema.QueryResult
 	_ = json.NewDecoder(w.Body).Decode(&result)
@@ -80,11 +81,36 @@ func TestSchemaHandler_CheckReadsMySQLAsMySQL(t *testing.T) {
 }
 
 func TestSchemaHandler_CheckOfASafeStatementSaysNothing(t *testing.T) {
-	w := post(checkRouter(&fakeProjectDB{}), checkQueryPath, `{"query":"SELECT 1","check":true}`)
+	w := post(checkRouter(&fakeProjectDB{}), checkPath, `{"query":"SELECT 1"}`)
 	var result schema.QueryResult
 	_ = json.NewDecoder(w.Body).Decode(&result)
 	if len(result.Advice) != 0 || result.SafeQuery != "" {
 		t.Errorf("got %+v", result)
+	}
+}
+
+// EXC-933: a check of a project that does not exist fails as a run would,
+// instead of reading the SQL as Postgres.
+func TestSchemaHandler_CheckRefusesAnUnknownProject(t *testing.T) {
+	pools := &fakeProjectDB{}
+	w := post(mysqlSchemaRouter(t, pools), "/api/schema/proj-gone/check", `{"query":"`+lockyIndex+`"}`)
+	if w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "index_locks_writes") {
+		t.Errorf("got %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestSchemaHandler_CheckRefusesAnInvalidProjectID(t *testing.T) {
+	w := post(checkRouter(&fakeProjectDB{}), "/api/schema/bad%20id/check", `{"query":"`+lockyIndex+`"}`)
+	if w.Code == http.StatusOK || strings.Contains(w.Body.String(), "index_locks_writes") {
+		t.Errorf("got %d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestSchemaHandler_CheckNeedsAQuery(t *testing.T) {
+	for _, body := range []string{`{}`, `not json`} {
+		if w := post(checkRouter(&fakeProjectDB{}), checkPath, body); w.Code != http.StatusBadRequest {
+			t.Errorf("%s: got %d", body, w.Code)
+		}
 	}
 }
 
