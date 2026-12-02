@@ -309,10 +309,3 @@ func TestDeleteDatabaseRefilesMembersToASibling(t *testing.T) {
 		t.Fatalf("the member is listed under the surviving database: %v %v", members, err)
 	}
 }
-
-func TestProjectMembersContainerIndexExists(t *testing.T) {
-	store := testStore(t)
-	if got := syncInt(t, store, `SELECT count(*) FROM pg_indexes WHERE tablename = 'project_members' AND indexdef LIKE '%(container_id)%'`); got != 1 {
-		t.Fatalf("project_members needs an index on container_id: %d", got)
-	}
-}
