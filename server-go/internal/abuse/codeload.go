@@ -189,16 +189,13 @@ var nodeModuleFlags = map[string]bool{"--import": true, "--require": true, "-r":
 
 func isBareModule(argument string) bool {
 	return argument != "" && !strings.HasPrefix(argument, ".") && !strings.HasPrefix(argument, "/") &&
-		!schemePrefix.MatchString(argument) && !strings.ContainsAny(argument, "$`\\")
+		!slices.Contains(strings.Split(argument, "/"), "..") && !schemePrefix.MatchString(argument) && !strings.ContainsAny(argument, "$`\\")
 }
 
 func javaFlagLoadsCode(token string, writable []string) bool {
 	lower := strings.ToLower(token)
-	if loadsSpringLocation(lower, writable) {
-		return true
-	}
-	if strings.HasPrefix(lower, "--spring.application.json=") || strings.HasPrefix(lower, "-dspring.application.json=") {
-		return true // inline Spring settings can name any config or logging location; use a file in the image
+	if handled, loads := javaPropertyLoadsCode(lower, writable); handled {
+		return loads
 	}
 	if rest, found := cutJavaPathFlag(lower); found {
 		return untrustedLocation(rest, writable)
@@ -217,6 +214,9 @@ func locationListLoadsCode(value string, writable []string) bool {
 	lower := strings.ToLower(strings.TrimSpace(value))
 	if strings.ContainsAny(lower, "$`\\") || strings.Contains(lower, "://") || schemePrefix.MatchString(lower) && !strings.HasPrefix(lower, "/") {
 		return true
+	}
+	if len(writable) > len(writablePaths) && hasEmptyEntry(lower) {
+		return true // an empty entry in a path list means the working directory
 	}
 	for _, entry := range strings.FieldsFunc(lower, func(r rune) bool { return r == ':' || r == ' ' || r == '\t' || r == ';' }) {
 		if untrustedPath(entry, writable) {
@@ -350,12 +350,7 @@ func isFlagValueToken(args []string, at int, wholeToken bool) bool {
 	return strings.HasPrefix(previous, "-") && !strings.Contains(previous, "=") && strings.HasPrefix(args[0], "-")
 }
 
-var springLocationFlags = []string{
-	"--spring.config.location=", "--spring.config.additional-location=", "--spring.config.import=",
-	"-dspring.config.location=", "-dspring.config.additional-location=", "-dspring.config.import=",
-}
-
-var javaPathFlags = []string{"-javaagent:", "-agentpath:", "-dlogging.config=", "-dlogback.configurationfile=", "-dlog4j.configurationfile=", "-dlog4j2.configurationfile=", "--logging.config="}
+var javaPathFlags = []string{"-javaagent:", "-agentpath:"}
 
 func cutJavaPathFlag(lower string) (string, bool) {
 	for _, flag := range javaPathFlags {
@@ -366,13 +361,32 @@ func cutJavaPathFlag(lower string) (string, bool) {
 	return "", false
 }
 
-func loadsSpringLocation(lower string, writable []string) bool {
-	for _, flag := range springLocationFlags {
-		if rest, found := strings.CutPrefix(lower, flag); found {
-			return springLocationLoadsCode(rest, writable)
-		}
+// javaPropertyLoadsCode reads a "-Dname=value" or "--name=value" token whose property is one of the
+// Spring or logging settings. Spring compares names ignoring case, dashes and dots, so the same is done here.
+func javaPropertyLoadsCode(lower string, writable []string) (handled, loads bool) {
+	property, value, hasValue := strings.Cut(lower, "=")
+	switch {
+	case strings.HasPrefix(property, "--"):
+		property = property[2:]
+	case strings.HasPrefix(property, "-d"):
+		property = property[2:]
+	default:
+		return false, false
 	}
-	return false
+	switch squashName(property) {
+	case "springapplicationjson":
+		return true, true // inline settings can name any config or logging location; use a file in the image
+	case "springconfiglocation", "springconfigimport", "springconfigadditionallocation":
+		return true, hasValue && springLocationLoadsCode(value, writable)
+	case "loggingconfig", "logbackconfigurationfile", "log4jconfigurationfile", "log4j2configurationfile":
+		return true, hasValue && untrustedLocation(value, writable)
+	}
+	return false, false
+}
+
+// squashName lower-cases a name and drops "-", "_" and ".".
+func squashName(name string) string {
+	return strings.ToLower(strings.NewReplacer("-", "", "_", "", ".", "").Replace(name))
 }
 
 // springLocationLoadsCode reads a Spring config location list. classpath: is the image's;
@@ -391,15 +405,14 @@ func springLocationLoadsCode(value string, writable []string) bool {
 }
 
 // springFamily names the settings Spring and the logging libraries read from the environment.
-// Spring reads them case-insensitively and with "." or "-" for "_", so the name is normalised.
+// Spring ignores case, dashes, dots and underscores in these names, so the name is squashed.
 func springFamily(name string) string {
-	normal := strings.ToUpper(strings.NewReplacer(".", "_", "-", "_").Replace(name))
-	switch normal {
-	case "SPRING_CONFIG_LOCATION", "SPRING_CONFIG_IMPORT", "SPRING_CONFIG_ADDITIONAL_LOCATION":
+	switch squashName(name) {
+	case "springconfiglocation", "springconfigimport", "springconfigadditionallocation":
 		return "spring"
-	case "SPRING_APPLICATION_JSON":
+	case "springapplicationjson":
 		return "json"
-	case "LOGGING_CONFIG", "LOG4J_CONFIGURATION_FILE", "LOG4J2_CONFIGURATION_FILE":
+	case "loggingconfig", "log4jconfigurationfile", "log4j2configurationfile":
 		return "location"
 	}
 	return ""
@@ -427,7 +440,7 @@ func springJSONLoadsCode(value string) bool {
 
 func jsonKeysName(node map[string]any, prefix string) bool {
 	for key, child := range node {
-		full := strings.ToLower(prefix + key)
+		full := strings.NewReplacer("-", "", "[", ".", "]", ".").Replace(strings.ToLower(prefix + key))
 		if strings.HasPrefix(full, "spring.config") || strings.HasPrefix(full, "logging.config") {
 			return true
 		}
@@ -436,4 +449,9 @@ func jsonKeysName(node map[string]any, prefix string) bool {
 		}
 	}
 	return false
+}
+
+func hasEmptyEntry(list string) bool {
+	return strings.HasPrefix(list, ":") || strings.HasSuffix(list, ":") || strings.Contains(list, "::") ||
+		strings.HasPrefix(list, ";") || strings.HasSuffix(list, ";") || strings.Contains(list, ";;")
 }
