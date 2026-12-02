@@ -118,7 +118,7 @@ func mysqlFailure(err error) QueryResult {
 func (m *MySQLCatalog) ExecuteDDL(ctx context.Context, db *sql.DB, ddl string) DDLResult {
 	result := m.ExecuteQuery(ctx, db, ddl)
 	if result.Error != "" {
-		return DDLResult{Success: false, Error: result.Error}
+		return DDLResult{Success: false, Error: result.Error, Guide: result.Guide}
 	}
 	return DDLResult{Success: true, UpdateCount: int(result.AffectedRows)}
 }

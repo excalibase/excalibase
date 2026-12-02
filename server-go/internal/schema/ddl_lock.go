@@ -27,6 +27,10 @@ var (
 	ownPostgresLockTimeout = regexp.MustCompile(`(?i)\block_timeout\b`)
 	concurrentStatement    = regexp.MustCompile(`(?i)\bconcurrently\b`)
 	ownMySQLLockTimeout    = regexp.MustCompile(`(?i)\b(?:innodb_)?lock_wait_timeout\b`)
+	// A script with its own transaction control or a procedure call may keep
+	// part of its work when a later statement times out; a false match only
+	// means no retry.
+	keepsPartialWork = regexp.MustCompile(`(?i)\b(?:commit|end|rollback|abort|savepoint|call|do)\b`)
 )
 
 // LockPolicy keeps SQL run from Studio and MCP from queueing behind a lock the
@@ -100,6 +104,9 @@ func isMySQLLockTimeout(err error) bool {
 // setsOwnPostgresLockTimeout is a statement that mentions lock_timeout: its
 // author chose the wait, so ours is not applied.
 func setsOwnPostgresLockTimeout(query string) bool { return ownPostgresLockTimeout.MatchString(query) }
+
+// safeToRunAgain is a script a lock timeout leaves wholly unapplied.
+func safeToRunAgain(script string) bool { return !keepsPartialWork.MatchString(script) }
 
 func setsOwnMySQLLockTimeout(query string) bool { return ownMySQLLockTimeout.MatchString(query) }
 

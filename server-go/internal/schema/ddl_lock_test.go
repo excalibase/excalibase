@@ -149,3 +149,21 @@ func TestLockPolicyDefaults(t *testing.T) {
 		t.Errorf("got %+v", policy)
 	}
 }
+
+func TestSafeToRunAgain(t *testing.T) {
+	cases := map[string]bool{
+		"ALTER TABLE t ADD COLUMN c int":                         true,
+		"CREATE INDEX i ON t (c)":                                true,
+		"INSERT INTO a VALUES (1); COMMIT; ALTER TABLE t DROP c": false,
+		"begin; alter table t add c int; end":                    false,
+		"ROLLBACK; ALTER TABLE t ADD c int":                      false,
+		"CALL migrate_everything()":                              false,
+		"DO $$ BEGIN PERFORM 1; END $$":                          false,
+		"SAVEPOINT s; ALTER TABLE t ADD c int":                   false,
+	}
+	for script, want := range cases {
+		if got := safeToRunAgain(script); got != want {
+			t.Errorf("%q: got %v, want %v", script, got, want)
+		}
+	}
+}

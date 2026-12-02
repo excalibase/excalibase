@@ -186,7 +186,7 @@ func (i *Introspector) ExecuteDDL(ctx context.Context, db *sql.DB, ddl string) D
 		defer resetLockTimeout(conn)
 	}
 	// A CONCURRENTLY build that fails part way leaves an invalid index, so it is not run again.
-	retry := !ownTimeout && !concurrentStatement.MatchString(ddl)
+	retry := !ownTimeout && !concurrentStatement.MatchString(ddl) && safeToRunAgain(ddl)
 	outcome := i.lockPolicy.run(ctx, retry, PostgresSchemaChangeGuide, func() QueryResult {
 		result, err := conn.ExecContext(ctx, ddl)
 		if err != nil {
@@ -224,13 +224,13 @@ func (i *Introspector) ExecuteQuery(ctx context.Context, db *sql.DB, query strin
 	ctx, cancel := i.bounded(ctx)
 	defer cancel()
 	ownTimeout := setsOwnPostgresLockTimeout(query)
-	return i.lockPolicy.run(ctx, !ownTimeout, PostgresSchemaChangeGuide, func() QueryResult {
+	return i.lockPolicy.run(ctx, !ownTimeout && safeToRunAgain(query), PostgresSchemaChangeGuide, func() QueryResult {
 		return i.runInTransaction(ctx, db, query, !ownTimeout)
 	})
 }
 
-// runInTransaction is one try of a query. A failure leaves nothing applied,
-// so the lock policy may run it again.
+// runInTransaction is one try of a query. A failure leaves nothing applied
+// unless the script commits itself, which the lock policy checks before it runs it again.
 func (i *Introspector) runInTransaction(ctx context.Context, db *sql.DB, query string, boundLock bool) QueryResult {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {

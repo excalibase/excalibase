@@ -4,7 +4,8 @@ A schema change that needs a strong lock on a busy table queues behind every ope
 transaction that touches it, and then everything that arrives after it queues behind the
 change. Studio's SQL editor and MCP protect you from the worst of it: each run sets
 `lock_timeout` (5 seconds by default), retries a statement that timed out waiting for a
-lock up to 3 more times, and then answers "The table is busy" and applies nothing. This
+lock up to 3 more times, and then answers "The table is busy" and applies nothing. A script that commits by itself
+(`COMMIT`, `CALL`, `DO`) is not retried, so what it committed before the timeout stays. This
 page is how to write the change so it needs little or no lock to begin with.
 
 Every statement below is checked against the PostgreSQL documentation for
