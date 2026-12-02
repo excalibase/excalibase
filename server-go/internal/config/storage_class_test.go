@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -83,7 +84,13 @@ func TestLoadReadsTheAppDiskStorageClass(t *testing.T) {
 }
 
 func TestValidateRefusesAnAppDiskClassThatIsNotAName(t *testing.T) {
-	if err := (AppConfig{ProvisionerMode: "k8s", AppDiskStorageClass: "Not A Class"}).Validate(); err == nil {
-		t.Error("an invalid app disk storage class name must be refused at boot")
+	valid := AppConfig{ProvisionerMode: "k8s", AppTmpPercent: 25, AppDiskStorageClass: "excalibase-tenant-noexec"}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("a valid app disk class refused: %v", err)
+	}
+	bad := valid
+	bad.AppDiskStorageClass = "Not A Class"
+	if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "StorageClass name") {
+		t.Errorf("an invalid app disk storage class name must be refused at boot for that reason: %v", err)
 	}
 }
