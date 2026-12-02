@@ -1,6 +1,7 @@
 package abuse
 
 import (
+	"encoding/json"
 	"errors"
 	"path"
 	"regexp"
@@ -42,11 +43,8 @@ var (
 	locationVars = map[string]bool{
 		"PYTHONSTARTUP": true, "LD_PRELOAD": true, "BASH_ENV": true, "LD_AUDIT": true, "LD_LIBRARY_PATH": true,
 		"PYTHONPATH": true, "PYTHONHOME": true, "NODE_PATH": true, "RUBYLIB": true, "PERL5LIB": true,
-		"DOTNET_STARTUP_HOOKS": true, "CORECLR_PROFILER_PATH": true, "OPENSSL_CONF": true, "GCONV_PATH": true, "PHP_INI_SCAN_DIR": true, "LOGGING_CONFIG": true,
-		"logging.config": true, "logging_config": true, "LOG4J_CONFIGURATION_FILE": true, "LOG4J2_CONFIGURATION_FILE": true,
+		"DOTNET_STARTUP_HOOKS": true, "CORECLR_PROFILER_PATH": true, "OPENSSL_CONF": true, "GCONV_PATH": true, "PHP_INI_SCAN_DIR": true,
 	}
-	// springVars name Spring Boot config locations; SPRING_APPLICATION_JSON can carry them inline.
-	springVars    = map[string]bool{"SPRING_CONFIG_LOCATION": true, "SPRING_CONFIG_IMPORT": true, "SPRING_CONFIG_ADDITIONAL_LOCATION": true, "SPRING_APPLICATION_JSON": true}
 	otherCodeVars = map[string]bool{"PERL5OPT": true, "RUBYOPT": true, "PYTHONWARNINGS": true}
 )
 
@@ -61,13 +59,8 @@ func writableSet(mounts []string) []string {
 	return set
 }
 
-// isDotRelative is a path spelled from the working directory: "." or "./x" ("../x" is refused as a path anyway).
-func isDotRelative(location string) bool {
-	return location == "." || strings.HasPrefix(location, "./")
-}
-
 func untrustedPath(location string, writable []string) bool {
-	if len(writable) > len(writablePaths) && isDotRelative(location) {
+	if len(writable) > len(writablePaths) && location != "" && !path.IsAbs(location) {
 		return true // with a disk, a path from the working directory may be a file on it
 	}
 	cleaned := path.Clean(location)
@@ -90,8 +83,8 @@ func untrustedLocation(location string, writable []string) bool {
 		return true
 	}
 	if rest, isFile := strings.CutPrefix(location, "file:"); isFile {
-		rest = strings.TrimPrefix(strings.TrimPrefix(rest, "//localhost"), "//")
-		return strings.Contains(rest, "%") || untrustedPath("/"+strings.TrimLeft(rest, "/"), writable)
+		rest = strings.TrimPrefix(rest, "//localhost")
+		return strings.Contains(rest, "%") || untrustedPath(rest, writable)
 	}
 	return schemePrefix.MatchString(location) || untrustedPath(location, writable)
 }
@@ -120,10 +113,8 @@ func loadsCode(name, value string, writable []string) bool {
 		return strings.ContainsAny(value, ";|&\\") || optionsLoadCode(strings.Fields(dropQuotes(value)), false, true, writable)
 	case locationVars[name]:
 		return locationListLoadsCode(value, writable)
-	case name == "SPRING_APPLICATION_JSON":
-		return springJSONLoadsCode(value)
-	case springVars[name]:
-		return springLocationLoadsCode(value, writable)
+	case springFamily(name) != "":
+		return springFamilyLoadsCode(springFamily(name), value, writable)
 	case name == "PERL5OPT":
 		return perlOptionsLoadCode(value)
 	case name == "RUBYOPT":
@@ -188,7 +179,17 @@ func nodeFlagLoadsCode(tokens []string, at int, strict bool, writable []string) 
 		// a bare -r is also a common flag of other programs: only a URL or an expansion counts
 		return strings.ContainsAny(argument, "$`") || schemePrefix.MatchString(argument)
 	}
+	if nodeModuleFlags[flag] && isBareModule(argument) {
+		return false // resolved from node_modules in the image, not from the working directory
+	}
 	return untrustedLocation(argument, writable)
+}
+
+var nodeModuleFlags = map[string]bool{"--import": true, "--require": true, "-r": true, "--loader": true, "--experimental-loader": true}
+
+func isBareModule(argument string) bool {
+	return argument != "" && !strings.HasPrefix(argument, ".") && !strings.HasPrefix(argument, "/") &&
+		!schemePrefix.MatchString(argument) && !strings.ContainsAny(argument, "$`\\")
 }
 
 func javaFlagLoadsCode(token string, writable []string) bool {
@@ -196,8 +197,8 @@ func javaFlagLoadsCode(token string, writable []string) bool {
 	if loadsSpringLocation(lower, writable) {
 		return true
 	}
-	if rest, found := cutJavaPathFlag(lower); found && len(writable) > len(writablePaths) && !strings.HasPrefix(rest, "/") && !schemePrefix.MatchString(rest) {
-		return true // a relative agent or config path starts from the working directory, which may hold the disk
+	if strings.HasPrefix(lower, "--spring.application.json=") || strings.HasPrefix(lower, "-dspring.application.json=") {
+		return true // inline Spring settings can name any config or logging location; use a file in the image
 	}
 	if rest, found := cutJavaPathFlag(lower); found {
 		return untrustedLocation(rest, writable)
@@ -276,7 +277,7 @@ func codeLoadVariables(values map[string]string, writable []string) []string {
 }
 
 func isCodeLoadName(name string) bool {
-	return nodeOptionVars[name] || javaOptionVars[name] || locationVars[name] || springVars[name] || otherCodeVars[name]
+	return nodeOptionVars[name] || javaOptionVars[name] || locationVars[name] || springFamily(name) != "" || otherCodeVars[name]
 }
 
 // OpaqueCodeVariables are the code-loading names among variables whose value
@@ -389,8 +390,50 @@ func springLocationLoadsCode(value string, writable []string) bool {
 	return false
 }
 
-// springJSONLoadsCode refuses inline Spring settings that name a config or logging location.
+// springFamily names the settings Spring and the logging libraries read from the environment.
+// Spring reads them case-insensitively and with "." or "-" for "_", so the name is normalised.
+func springFamily(name string) string {
+	normal := strings.ToUpper(strings.NewReplacer(".", "_", "-", "_").Replace(name))
+	switch normal {
+	case "SPRING_CONFIG_LOCATION", "SPRING_CONFIG_IMPORT", "SPRING_CONFIG_ADDITIONAL_LOCATION":
+		return "spring"
+	case "SPRING_APPLICATION_JSON":
+		return "json"
+	case "LOGGING_CONFIG", "LOG4J_CONFIGURATION_FILE", "LOG4J2_CONFIGURATION_FILE":
+		return "location"
+	}
+	return ""
+}
+
+func springFamilyLoadsCode(kind, value string, writable []string) bool {
+	switch kind {
+	case "json":
+		return springJSONLoadsCode(value)
+	case "spring":
+		return springLocationLoadsCode(value, writable)
+	}
+	return locationListLoadsCode(value, writable)
+}
+
+// springJSONLoadsCode refuses inline Spring settings that name a config or logging location,
+// however the key is nested or escaped. A value that is not JSON is refused.
 func springJSONLoadsCode(value string) bool {
-	lower := strings.ToLower(value)
-	return strings.Contains(lower, "logging.config") || strings.Contains(lower, "spring.config") || strings.Contains(lower, "logging_config")
+	var settings map[string]any
+	if err := json.Unmarshal([]byte(value), &settings); err != nil {
+		return true
+	}
+	return jsonKeysName(settings, "")
+}
+
+func jsonKeysName(node map[string]any, prefix string) bool {
+	for key, child := range node {
+		full := strings.ToLower(prefix + key)
+		if strings.HasPrefix(full, "spring.config") || strings.HasPrefix(full, "logging.config") {
+			return true
+		}
+		if nested, isMap := child.(map[string]any); isMap && jsonKeysName(nested, full+".") {
+			return true
+		}
+	}
+	return false
 }
