@@ -661,9 +661,17 @@ func deleteMembersOfLastDatabase(tx *sql.Tx, projectID string) error {
 }
 
 // refileMembersToSibling moves the member rows that stayed under a deleted
-// database's id to a surviving sibling, so no row names an id that is gone.
-// The container allows a user once, so the move cannot meet a duplicate.
+// database's id to a surviving sibling, so no row names an id that is gone. A user
+// the container already has on a sibling keeps that row; this one is dropped, since
+// the primary key is (project_id, user_id) and the move would otherwise fail the delete.
 func refileMembersToSibling(tx *sql.Tx, projectID string) error {
+	if _, err := tx.Exec(`
+		DELETE FROM project_members m
+		WHERE m.project_id = $1 AND m.container_id IS NOT NULL
+		  AND EXISTS (SELECT 1 FROM project_members x
+		              WHERE x.container_id = m.container_id AND x.user_id = m.user_id AND x.project_id <> $1)`, projectID); err != nil {
+		return fmt.Errorf("drop duplicate project_members rows: %w", err)
+	}
 	_, err := tx.Exec(`
 		UPDATE project_members m SET project_id = (
 			SELECT o.project_id FROM database_instances o
