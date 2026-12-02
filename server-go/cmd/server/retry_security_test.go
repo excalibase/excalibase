@@ -88,9 +88,9 @@ func TestAMemberOfASuspendedOwnersOrgCannotRetry(t *testing.T) {
 	}
 }
 
-// The retry takes no project from its body: the path names the project, and an
-// id of another tenant in the body changes nothing.
-func TestTheRetryIgnoresAProjectNamedInItsBody(t *testing.T) {
+// The path names the project: an admin of org A asking for org B's project is
+// answered as if it did not exist.
+func TestTheRetryOfAnotherOrgsProjectInThePathIsNotFound(t *testing.T) {
 	h, who := failedProjectHarness(t)
 	code, body := h.send(http.MethodPost, "/api/provision/"+matrixProjectB+"/retry", who("orgAdmin").token, nil)
 	if !refusedAs(http.StatusNotFound, code, body) {

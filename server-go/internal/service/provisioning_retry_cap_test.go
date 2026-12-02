@@ -335,8 +335,8 @@ func TestARetryIsRefusedWhileTheFailedAttemptsBackupsCannotBeCleared(t *testing.
 			if f.mock.Namespaces[f.namespace] || f.row(t).Status != rowFailed {
 				t.Fatal("the refused retry left the cluster or the row changed")
 			}
-			if got := f.auditActions(t); len(got) != 1 || got[0] != "retry_requested:" {
-				t.Fatalf("audit %v, want only the request", got)
+			if got := f.auditActions(t); len(got) != 0 {
+				t.Fatalf("audit %v, want nothing for a refusal that was not counted", got)
 			}
 		})
 	}

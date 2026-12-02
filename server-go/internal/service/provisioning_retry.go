@@ -158,6 +158,7 @@ func (s *ProvisioningService) admitRetry(ctx context.Context, projectID, actorID
 // failure can put both back.
 type retryRun struct {
 	inst          *domain.DatabaseInstance
+	actorID       string
 	namespaceOurs bool
 	reopened      bool
 }
@@ -170,10 +171,10 @@ func (s *ProvisioningService) startRetry(ctx context.Context, inst *domain.Datab
 	if err := s.admitRetryRequest(req); err != nil {
 		return nil, err
 	}
-	if err := s.admitRetryAttempt(ctx, inst, actorID); err != nil {
+	if err := s.admitRetryAttempt(ctx, inst); err != nil {
 		return nil, err
 	}
-	run := &retryRun{inst: inst}
+	run := &retryRun{inst: inst, actorID: actorID}
 	add, err := s.rebuildProject(ctx, run, req)
 	if err != nil {
 		s.revertRetry(ctx, run)
@@ -248,9 +249,9 @@ func (s *ProvisioningService) admitRetryRequest(req domain.ProvisioningRequest) 
 	return s.requireDocumentDBInstalled(req)
 }
 
-// admitRetryAttempt refuses the request when it comes too soon or too often, and audits it otherwise. It does not count the attempt: that waits until the namespace
-// and backups are ready, so a refusal for cleanup still finishing costs nothing.
-func (s *ProvisioningService) admitRetryAttempt(ctx context.Context, inst *domain.DatabaseInstance, actorID string) error {
+// admitRetryAttempt refuses the request when it comes too soon or too often. It does not count or audit the attempt:
+// that waits until the namespace and backups are ready, so a refusal for cleanup still finishing costs nothing.
+func (s *ProvisioningService) admitRetryAttempt(ctx context.Context, inst *domain.DatabaseInstance) error {
 	now := s.retryNow()
 	attempts, err := s.retryAttempts.RetryAttemptsSince(ctx, inst.ProjectID, now.Add(-RetryAttemptWindow))
 	if err != nil {
@@ -262,9 +263,15 @@ func (s *ProvisioningService) admitRetryAttempt(ctx context.Context, inst *domai
 		metrics.FailedRetryCapRefused()
 		return err
 	}
+	return nil
+}
+
+// auditRetryRequest records an attempt the cap let through and the cleanup checks passed, so a caller repeating a
+// refused request cannot grow the audit table.
+func (s *ProvisioningService) auditRetryRequest(ctx context.Context, inst *domain.DatabaseInstance, actorID string) error {
 	entry := storage.ProjectAuditEntry{
 		ProjectID: inst.ProjectID, OrgID: inst.OrgID, ActorUserID: actorID, Action: auditRetryRequested,
-		DetailKind: string(domain.ClassifyFailure(inst.FailureReason)), At: now,
+		DetailKind: string(domain.ClassifyFailure(inst.FailureReason)), At: s.retryNow(),
 	}
 	if err := s.projectAudit.AppendProjectAudit(ctx, entry); err != nil {
 		return fmt.Errorf("audit the retry: %w", err)
@@ -297,6 +304,10 @@ func (s *ProvisioningService) rebuildProject(ctx context.Context, run *retryRun,
 	if err != nil {
 		return nil, err
 	}
+	// Before anything is purged: the old cluster may still be terminating and archiving WAL.
+	if err := s.requireNamespaceGone(ctx, inst); err != nil {
+		return nil, err
+	}
 	if err := s.clearRetryBackups(ctx, inst); err != nil {
 		return nil, err
 	}
@@ -308,6 +319,9 @@ func (s *ProvisioningService) rebuildProject(ctx context.Context, run *retryRun,
 	if err := s.retryAttempts.RecordRetryAttempt(ctx, inst.ProjectID, s.retryNow()); err != nil {
 		return nil, fmt.Errorf("record the retry attempt: %w", err)
 	}
+	if err := s.auditRetryRequest(ctx, inst, run.actorID); err != nil {
+		return nil, err
+	}
 	databases := s.store.(storage.ProjectDatabaseStore)
 	if err := databases.ReopenFailedForDatabase(inst.ProjectID, tier); err != nil {
 		return nil, err
@@ -318,6 +332,18 @@ func (s *ProvisioningService) rebuildProject(ctx context.Context, run *retryRun,
 		return nil, err
 	}
 	return s.startDatabaseAdd(ctx, reopened, req)
+}
+
+// requireNamespaceGone refuses while the failed attempt's namespace still exists.
+func (s *ProvisioningService) requireNamespaceGone(ctx context.Context, inst *domain.DatabaseInstance) error {
+	exists, err := s.k8sClient.NamespaceExists(ctx, inst.Namespace)
+	if err != nil {
+		return fmt.Errorf("look for the project's namespace: %w", err)
+	}
+	if exists {
+		return ErrRetryCleanupPending
+	}
+	return nil
 }
 
 // makeRetryNamespace creates the project's namespace with its binding, fence

@@ -57,6 +57,26 @@ func TestARetryWaitsOutATerminatingNamespaceAndThenBuilds(t *testing.T) {
 	}
 }
 
+// A namespace stuck terminating refuses forever: repeating the request must not
+// grow the audit table or purge the backups of a cluster that may still archive.
+func TestARepeatedRefusalForATerminatingNamespaceWritesNoAuditAndPurgesNothing(t *testing.T) {
+	f := newRetryFixture(t)
+	f.mock.Namespaces[f.namespace] = true
+	f.deleter.keys = append(f.deleter.keys, f.projectID+"/cloud/wals/1")
+
+	for range 3 {
+		if _, err := f.retry(); !errors.Is(err, ErrRetryCleanupPending) {
+			t.Fatalf("got %v, want ErrRetryCleanupPending", err)
+		}
+	}
+	if got := f.auditActions(t); len(got) != 0 {
+		t.Fatalf("audit %v, want nothing", got)
+	}
+	if len(f.deleter.remaining()) != 1 {
+		t.Fatalf("backups were purged under a namespace that still exists: %v", f.deleter.remaining())
+	}
+}
+
 func TestANamespaceThatAppearsBetweenTheCheckAndTheCreateIsNotAdoptedOrDeleted(t *testing.T) {
 	f := newRetryFixture(t)
 	f.mock.NamespaceError = apierrors.NewAlreadyExists(schema.GroupResource{Resource: "namespaces"}, f.namespace)
