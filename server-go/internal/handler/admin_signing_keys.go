@@ -54,6 +54,7 @@ const (
 	auditActionPrefix   = "signing_key."
 	auditResourceSigKey = "signing_key"
 	sigKeyDone          = "done"
+	auditKeyOutcome     = "outcome"
 	sigKeyRefused       = "refused"
 	opRetire            = "retire"
 	opEmergency         = "emergency"
@@ -212,7 +213,7 @@ func (h *AdminSigningKeysHandler) fail(w http.ResponseWriter, r *http.Request, o
 	if isSigningKeyRefusal(err) {
 		h.record(r, op, sigKeyRefused, err.Error())
 	} else {
-		h.record(r, op, "failed", "internal error; see the server log")
+		h.record(r, op, reasonFailed, "internal error; see the server log")
 	}
 	signingKeyFailure(w, op, err)
 }
@@ -224,7 +225,7 @@ func (h *AdminSigningKeysHandler) record(r *http.Request, op, outcome, reason st
 		return
 	}
 	actor := consoleActor(r)
-	details, _ := json.Marshal(map[string]string{"outcome": outcome, "op": op, "reason": reason})
+	details, _ := json.Marshal(map[string]string{auditKeyOutcome: outcome, "op": op, "reason": reason})
 	now := time.Now()
 	entry := &domain.AuditEntry{
 		UserID: actor.ID, Action: auditActionPrefix + op, Resource: auditResourceSigKey,
