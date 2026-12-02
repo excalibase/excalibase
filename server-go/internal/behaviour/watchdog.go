@@ -32,20 +32,21 @@ func NewWatchdog(runs RunStates, blind BlindAlert, staleAfter time.Duration, now
 	return &Watchdog{runs: runs, blind: blind, staleAfter: staleAfter, now: now}
 }
 
-// Check reads the ledger once. A ledger it cannot read is blind; no run yet says nothing.
+// Check reads the ledger once. A ledger it cannot read is blind; no run yet says nothing. It only raises:
+// a fresh good run does not prove the detector could write its ledger, so the detector clears its own alert.
 func (w *Watchdog) Check(ctx context.Context) {
 	state, err := w.runs.LatestRunState(ctx)
+	if ctx.Err() != nil {
+		return
+	}
 	if err != nil {
 		log.Printf("ERROR: behaviour watchdog: read the run ledger: %v", err)
 		w.blind.SetBlind(ctx, true, "behaviour detection's run ledger cannot be read")
 		return
 	}
 	health := Assess(state, w.now(), w.staleAfter)
-	switch health.State {
-	case HealthBlind:
+	if health.State == HealthBlind {
 		w.blind.SetBlind(ctx, true, w.detail(health))
-	case HealthOK, HealthPartial:
-		w.blind.SetBlind(ctx, false, "")
 	}
 }
 

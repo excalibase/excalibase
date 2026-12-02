@@ -119,6 +119,10 @@ func startBehaviourWatchdog(cfg config.AppConfig, store any, blind behaviour.Bli
 	if !behaviourReviewOn(cfg) || blind == nil || !hasRuns || !hasLock {
 		return idle
 	}
+	return runBehaviourWatchdog(cfg, runs, blind, service.NewLeadership(leaderLock(locked, behaviourWatchdogLockID)), behaviourWatchdogInterval)
+}
+
+func runBehaviourWatchdog(cfg config.AppConfig, runs behaviour.RunStates, blind behaviour.BlindAlert, leader behaviour.Leader, every time.Duration) func() {
 	watchdog := behaviour.NewWatchdog(runs, blind, behaviourStaleAfter(cfg), time.Now)
-	return watchdog.Start(context.Background(), service.NewLeadership(leaderLock(locked, behaviourWatchdogLockID)), behaviourWatchdogInterval)
+	return watchdog.Start(context.Background(), leader, every)
 }

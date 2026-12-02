@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -60,4 +61,39 @@ func TestBehaviourSampler_NeedsTheStoreToKeepTheTables(t *testing.T) {
 func TestBehaviourWatchdogStaysIdleWithTheReviewFlagOff(t *testing.T) {
 	stop := startBehaviourWatchdog(config.AppConfig{}, nil, nil)
 	stop()
+}
+
+type staleLedger struct{}
+
+func (staleLedger) LatestRunState(context.Context) (behaviour.RunState, error) {
+	return behaviour.RunState{Latest: &behaviour.Run{StartedAt: time.Now().Add(-24 * time.Hour), Outcome: behaviour.RunOK}}, nil
+}
+
+type alwaysLeader struct{}
+
+func (alwaysLeader) IsLeader(context.Context) (bool, error) { return true, nil }
+
+type raisedCount struct{ raised atomic.Int32 }
+
+func (r *raisedCount) SetBlind(_ context.Context, blind bool, _ string) {
+	if blind {
+		r.raised.Add(1)
+	}
+}
+
+func TestBehaviourWatchdog_RaisesWhenTheLoopHasGoneSilent(t *testing.T) {
+	cfg := config.AppConfig{}
+	cfg.Behaviour.EvalEvery = time.Minute
+	blind := &raisedCount{}
+
+	stop := runBehaviourWatchdog(cfg, staleLedger{}, blind, alwaysLeader{}, 5*time.Millisecond)
+	defer stop()
+
+	deadline := time.Now().Add(2 * time.Second)
+	for blind.raised.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if blind.raised.Load() == 0 {
+		t.Fatal("a day without a run never raised the blind alert")
+	}
 }

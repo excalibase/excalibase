@@ -321,6 +321,7 @@ func runServer(cfg config.AppConfig) {
 		suspensionCatchUp.ready()
 	}
 	defer suspensionCatchUp.stop()
+	defer deps.stopMetricsHistory()
 
 	scheduler, schedulerStop := startBackupScheduler(cfg, sqlStore, deps.backupHandler)
 	defer schedulerStop()
@@ -1163,6 +1164,8 @@ func schedulerLimits(cfg config.AppConfig) scheduler.Limits {
 // handlerDeps groups all wired handlers + middleware used during route mounting.
 // Centralising the bag keeps buildRouter focused on routing rather than wiring.
 type handlerDeps struct {
+	// stopMetricsHistory ends the metrics sampler and the behaviour watchdog at shutdown.
+	stopMetricsHistory func()
 	// ready answers /readyz: draining, the platform database and the vault. Nil answers not ready.
 	ready *readiness.Checker
 	// streams ends event streams and upgraded requests as shutdown begins; nil never does.
@@ -1934,7 +1937,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	if shipper := wireHostLogs(hostLogDeps{cfg: cfg, sqlStore: sqlStore, instances: store, provisioning: provSvc}); shipper != nil {
 		go shipper.Run(context.Background())
 	}
-	wireMetricsHistory(cfg, sqlStore, k8sClient, metricsSvc, alertSvc, requestMetricsSvc, emailSender)
+	stopMetricsHistory := wireMetricsHistory(cfg, sqlStore, k8sClient, metricsSvc, alertSvc, requestMetricsSvc, emailSender)
 	startPoolPressureMonitor(cfg, sqlStore, alertSvc, emailSender)
 	startContainerParity(sqlStore, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))
 	startHostPostgresWAL(backupSvc.DockerPostgres(), store, hostWALAlertsOf(cfg, sqlStore, alertSvc, emailSender), leaderLock(sqlStore, hostPostgresWALLockID))
@@ -2106,6 +2109,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	oauthHandler, trustVerify := buildStudioOAuthHandlers(cfg, vc, sqlStore, authHandler)
 	studioMFAHandler.SetAfterSignIn(oauthHandler.AfterSecondStep)
 	return &handlerDeps{
+		stopMetricsHistory:    stopMetricsHistory,
 		orgGuard:              newOrgGuard(store, sqlStore),
 		trustGate:             newTrustGate(cfg, store, sqlStore),
 		suspensions:           suspensions,
