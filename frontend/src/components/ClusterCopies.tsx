@@ -8,7 +8,7 @@ const inputClass =
   'px-2 py-1 text-xs rounded border border-border-primary bg-surface-primary text-text-primary';
 
 const MEANING: Record<number, string> = {
-  1: 'one copy: no standby, so a node failure means downtime until restore',
+  1: 'one copy: no standby, so a machine failure means downtime until restore',
   2: 'one standby: automatic failover, a write may be lost if the standby is down at the time',
   3: 'two standbys: automatic failover and no acknowledged write is lost',
 };

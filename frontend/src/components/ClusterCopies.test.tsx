@@ -3,6 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ClusterSettingsCard } from './ClusterSettingsCard';
+import { ClusterCopies } from './ClusterCopies';
 import { api } from '../api/client';
 import type { DatabaseInstance } from '../types';
 import type { ClusterSettings } from '../api/clusterSettings';
@@ -97,5 +98,17 @@ describe('copies control', () => {
     expect(await screen.findByTestId('cluster-settings-error')).toHaveTextContent(
       '3 copies need 3 machines',
     );
+  });
+});
+
+describe('ClusterCopies on its own', () => {
+  test('renders nothing while choosing copies is off', () => {
+    const client = new QueryClient();
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <ClusterCopies projectId="p-1" settings={{ ...settings, maxCopies: 0 }} busy={false} />
+      </QueryClientProvider>,
+    );
+    expect(container).toBeEmptyDOMElement();
   });
 });
