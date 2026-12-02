@@ -27,13 +27,13 @@ func (s *quietSender) Send(context.Context, email.Message) (string, error) {
 }
 
 func TestOverBudgetHookNeedsAMailSender(t *testing.T) {
-	if hook := overBudgetHook(config.AppConfig{}, noAudience{}, noThrottle{}, email.NewNoopSender()); hook != nil {
+	if overBudgetHook(config.AppConfig{}, noAudience{}, noThrottle{}, email.NewNoopSender()) != nil {
 		t.Error("with no sender configured there is nothing to hook")
 	}
-	if hook := overBudgetHook(config.AppConfig{}, noAudience{}, noThrottle{}, nil); hook != nil {
+	if overBudgetHook(config.AppConfig{}, noAudience{}, noThrottle{}, nil) != nil {
 		t.Error("a missing sender is not a sender")
 	}
-	if hook := overBudgetHook(config.AppConfig{}, noAudience{}, noThrottle{}, &quietSender{}); hook == nil {
+	if overBudgetHook(config.AppConfig{}, noAudience{}, noThrottle{}, &quietSender{}) == nil {
 		t.Error("a configured sender gets the hook")
 	}
 }
