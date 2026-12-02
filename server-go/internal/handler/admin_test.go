@@ -22,8 +22,8 @@ func TestBuildLogQL_KnownServices(t *testing.T) {
 		{"provisioning", "", "ERROR", `{namespace="excalibase-platform",app="provisioning"} |~ "ERROR"`},
 		{"watcher", testProjABC123, "", `{namespace=~".*-proj-abc123",app="excalibase-watcher"}`},
 		{"deno", testProjABC123, "", `{namespace=~".*-proj-abc123",app="deno-runtime"}`},
-		{"cnpg", testProjABC123, "", `{namespace=~".*-proj-abc123"} |~ "postgres"`},
-		{"all", "", "", `{namespace=~"excalibase-platform|.*-proj-.*"}`},
+		{"cnpg", testProjABC123, "", `{namespace=~".*-proj-abc123",job!="hubble-flows"} |~ "postgres"`},
+		{"all", "", "", `{namespace=~"excalibase-platform|.*-proj-.*",job!="hubble-flows"}`},
 	}
 	for _, c := range cases {
 		t.Run(c.svc, func(t *testing.T) {

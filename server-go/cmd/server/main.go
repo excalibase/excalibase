@@ -1185,6 +1185,8 @@ type handlerDeps struct {
 	adminConsoleHandler *handler.AdminConsoleHandler
 	// adminAnalyticsHandler is the read-only numbers behind the console's analytics tabs (EXC-898).
 	adminAnalyticsHandler *handler.AdminAnalyticsHandler
+	// adminNetworkHandler is the Network tab's attack view (EXC-924).
+	adminNetworkHandler *handler.AdminNetworkHandler
 	// adminAttentionHandler pages the lists of the console's needs-attention card (EXC-898).
 	adminAttentionHandler *handler.AdminAttentionHandler
 	// adminAudit serves the console's audit log and account page (EXC-856); nil leaves the routes unmounted.
@@ -2114,6 +2116,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		adminConsoleHandler:   adminConsole,
 		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(pgstore.NewAdminConsole(sqlStore.DB()))),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(pgstore.NewAdminConsole(sqlStore.DB()), cfg.Features()),
+		adminNetworkHandler:   handler.NewAdminNetworkHandler(newAttackView(cfg, pgstore.NewAdminConsole(sqlStore.DB())), cfg.Features()),
 		adminAudit:            wireAdminAudit(sqlStore),
 		noticeHandler:         notices,
 		authHandler:           authHandler,
@@ -2683,6 +2686,7 @@ func mountOrgAndAdminRoutes(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 		// these routes must not answer anyone but a platform admin's session differently from a missing one.
 		mountAdminAudit(r, d)
 		r.Route("/analytics", func(r chi.Router) { d.adminAnalyticsHandler.Routes(r) })
+		r.Route("/network", func(r chi.Router) { d.adminNetworkHandler.Routes(r) })
 		r.Group(func(r chi.Router) {
 			r.Use(auth.RequireUnrestrictedCredentialForWrites)
 			r.Group(func(r chi.Router) { d.adminHandler.Routes(r) })

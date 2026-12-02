@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useFeatureEnabled, useStudioV2 } from '../../../hooks/useDeploymentMode';
 import { useAbuseAnalytics, useCreditAnalytics, useUserAnalytics } from '../../../hooks/useAdminAnalytics';
+import { NetworkTab } from '../network/NetworkTab';
 import { NeedsAttention } from '../NeedsAttention';
 import { AbuseAnalyticsTab } from '../analytics/AbuseAnalyticsTab';
 import { AttentionChips } from '../analytics/AttentionChips';
@@ -16,6 +17,9 @@ import { NoticeTab } from './NoticeTab';
 import { OrgsAdminTable } from './OrgsAdminTable';
 import { ProjectsAdminTable } from './ProjectsAdminTable';
 import { UsersAdminTable } from './UsersAdminTable';
+
+// Not an analytics tab: it reads Loki, not the platform database, and has its own flag (EXC-924).
+const NETWORK_TAB = 'network';
 
 interface AdminConsoleV2Props {
   readonly canMutate: boolean;
@@ -40,7 +44,7 @@ function countBadge(count: number | undefined, alarming: boolean): AdminTab['bad
 // cards. The analytics tabs sit between the lists and the platform cards and
 // exist only for a platform admin while FEATURE_ADMINANALYTICS is on. The
 // audit log tab is part of Studio v2 and shows only with that flag.
-export function adminTabs(canMutate: boolean, analytics = false, badges: AnalyticsBadges = {}, auditLog = false, credits = false): AdminTab[] {
+export function adminTabs(canMutate: boolean, analytics = false, badges: AnalyticsBadges = {}, auditLog = false, credits = false, network = false): AdminTab[] {
   const analyticsTabs: AdminTab[] = canMutate && analytics
     ? [
       { id: ANALYTICS_TABS.users, label: 'Sign-ups', startsGroup: true, badge: countBadge(badges.signups, false) },
@@ -56,6 +60,7 @@ export function adminTabs(canMutate: boolean, analytics = false, badges: Analyti
     ...(canMutate ? [{ id: 'users', label: 'Users' }, { id: 'orgs', label: 'Organizations' }] : []),
     ...(canMutate && auditLog ? [{ id: 'audit', label: 'Audit log' }] : []),
     ...analyticsTabs,
+    ...(canMutate && network ? [{ id: NETWORK_TAB, label: 'Network', startsGroup: true }] : []),
     ...(canMutate ? [{ id: 'notices', label: 'Notice' }] : []),
     { id: 'platform', label: 'Platform' },
   ];
@@ -78,7 +83,8 @@ export function AdminConsoleV2({ canMutate, platform }: AdminConsoleV2Props) {
   const { enabled: studioV2 } = useStudioV2();
   const { enabled: creditsOn } = useFeatureEnabled('credits');
   const orgsAtZero = useCreditAnalytics(analytics && creditsOn).data?.orgsAtZero;
-  const tabs = adminTabs(canMutate, analytics, { signups, stillActive, orgsAtZero }, studioV2, creditsOn);
+  const { enabled: networkOn } = useFeatureEnabled('attackview');
+  const tabs = adminTabs(canMutate, analytics, { signups, stillActive, orgsAtZero }, studioV2, creditsOn, networkOn);
   const active = initialTab(tabs, params.get('tab'), params.get('project'));
   const select = (id: string) => {
     const next = new URLSearchParams(params);
@@ -106,6 +112,7 @@ export function AdminConsoleV2({ canMutate, platform }: AdminConsoleV2Props) {
         {active === ANALYTICS_TABS.traffic && <TrafficAnalyticsTab />}
         {active === ANALYTICS_TABS.storage && <StorageAnalyticsTab />}
         {active === ANALYTICS_TABS.credits && <CreditAnalyticsTab />}
+        {active === NETWORK_TAB && <NetworkTab />}
         {active === 'platform' && platform}
       </div>
     </div>
