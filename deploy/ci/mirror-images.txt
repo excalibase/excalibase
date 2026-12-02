@@ -45,6 +45,7 @@ excalibase/excalibase-auth:main-8449290
 excalibase/excalibase-graphql:1.5.0
 excalibase/excalibase-graphql:main-72a7b22
 excalibase/excalibase-watcher-go@sha256:7b2f9feb21b2a92b34c3f7b136399c619d460bf5d296215b8662a7a334126d9e
+excalibase/excalibase-watcher-go@sha256:d22c859ef7ae3ae26b9d0f1d457109dad1bdb337ab1af5cb793201cd6f9d0157
 excalibase/postgresql@sha256:78ed31b7fbf9a07375ff22aee8da3e12c072cd72c5f5464cd0df2c390b1bb664
 excalibase/provisioning:latest
 mongo@sha256:d0d926f94df099bff534b7ee5b5986458131a22489dfff8664509af0c1e2ca9c
