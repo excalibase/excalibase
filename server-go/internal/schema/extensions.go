@@ -54,10 +54,7 @@ func (i *Introspector) CreateExtension(ctx context.Context, db *sql.DB, name, ex
 	if extSchema != "" {
 		stmt += " SCHEMA " + QuoteIdent(extSchema)
 	}
-	if _, err := db.ExecContext(ctx, stmt); err != nil {
-		return fmt.Errorf("create extension: %w", err)
-	}
-	return nil
+	return i.execDDL(ctx, db, "create extension", stmt)
 }
 
 // DropExtension removes a PostgreSQL extension.
@@ -66,10 +63,7 @@ func (i *Introspector) DropExtension(ctx context.Context, db *sql.DB, name strin
 	if cascade {
 		stmt += " CASCADE"
 	}
-	if _, err := db.ExecContext(ctx, stmt); err != nil {
-		return fmt.Errorf("drop extension: %w", err)
-	}
-	return nil
+	return i.execDDL(ctx, db, "drop extension", stmt)
 }
 
 const extensionsQuery = `
