@@ -55,12 +55,12 @@ func CheckOrgProjectSlot(held, maxProjects int) error {
 	return fmt.Errorf("%w: %d of %d slots held", ErrOrgProjectLimitReached, held, maxProjects)
 }
 
-// CountOrgProjectSlots counts the slot-holding projects of one organisation,
+// CountOrgProjectSlots counts the slot-holding projects of one organisation (a read replica holds none, EXC-956),
 // for the stores that hold every instance in memory keyed by project id.
 func CountOrgProjectSlots(instances map[string]*domain.DatabaseInstance, orgID string) int {
 	held := 0
 	for _, inst := range instances {
-		if inst.OrgID == orgID && HoldsOrgProjectSlot(inst.Status) {
+		if inst.OrgID == orgID && !inst.IsReadReplica() && HoldsOrgProjectSlot(inst.Status) {
 			held++
 		}
 	}
@@ -73,6 +73,9 @@ func CountOrgProjectSlots(instances map[string]*domain.DatabaseInstance, orgID s
 func AdmitOrgProject(instances map[string]*domain.DatabaseInstance, inst *domain.DatabaseInstance, maxProjects int) error {
 	if _, taken := instances[inst.ProjectID]; taken {
 		return ErrProjectExists
+	}
+	if inst.IsReadReplica() {
+		return nil
 	}
 	return CheckOrgProjectSlot(CountOrgProjectSlots(instances, inst.OrgID), maxProjects)
 }
@@ -92,7 +95,7 @@ func AdmitOrgProjectUpdate(instances map[string]*domain.DatabaseInstance, inst *
 	if stored.Status != expected {
 		return fmt.Errorf("%w: %s is %s, expected %s", ErrProjectStatusChanged, inst.ProjectID, stored.Status, expected)
 	}
-	if !HoldsOrgProjectSlot(inst.Status) || HoldsOrgProjectSlot(stored.Status) {
+	if inst.IsReadReplica() || !HoldsOrgProjectSlot(inst.Status) || HoldsOrgProjectSlot(stored.Status) {
 		return nil
 	}
 	return CheckOrgProjectSlot(CountOrgProjectSlots(instances, stored.OrgID), maxProjects)

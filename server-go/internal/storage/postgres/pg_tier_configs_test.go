@@ -77,7 +77,7 @@ func TestTierConfigs_UpsertRoundTrip(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
 
-	want := config.TierConfig{MaxProjects: 10, Instances: 3, MaxCopies: 2, MaxAppPreviews: 5, StorageSize: "100Gi", MaxStorageSize: "300Gi", MaxAppDiskSize: "40Gi", MaxApps: 7, Memory: "8Gi", CPU: "4", BackupEnabled: true,
+	want := config.TierConfig{MaxProjects: 10, Instances: 3, MaxCopies: 2, MaxAppPreviews: 5, MaxReplicas: 1, StorageSize: "100Gi", MaxStorageSize: "300Gi", MaxAppDiskSize: "40Gi", MaxApps: 7, Memory: "8Gi", CPU: "4", BackupEnabled: true,
 		Sites: config.SiteTierLimits{MaxSites: 9, MaxDeployBytes: 200 << 20, MaxFiles: 30_000, MaxFileBytes: 10 << 20, MaxDeploysPerHour: 45, MaxCustomDomains: 6, MaxPreviews: 7,
 			MaxServerSites: 2, MaxServerBundleBytes: 20 << 20, MaxServerCPUMillis: 150, MaxServerSubrequests: 40},
 		SiteBuilds: config.SiteBuildTierLimits{CPUMillis: 3000, Memory: "6Gi", Disk: "12Gi", TimeoutSeconds: 1500, Concurrency: 3},
@@ -108,6 +108,21 @@ func TestTierConfigs_SeededMaxCopies(t *testing.T) {
 		}
 		if tc.MaxCopies != copies {
 			t.Errorf("%s max copies = %d, want %d", tier, tc.MaxCopies, copies)
+		}
+	}
+}
+
+// EXC-956: the migration seeds how many read replicas a plan allows; Free runs none, and an upsert leaves it alone.
+func TestTierConfigs_SeededMaxReplicas(t *testing.T) {
+	store := testStore(t)
+	want := map[domain.TierType]int{domain.Free: 0, domain.Standard: 1, domain.Enterprise: 1}
+	for tier, replicas := range want {
+		tc, ok, err := store.GetTierConfig(context.Background(), tier)
+		if err != nil || !ok {
+			t.Fatalf("GetTierConfig %s: ok=%v err=%v", tier, ok, err)
+		}
+		if tc.MaxReplicas != replicas {
+			t.Errorf("%s max replicas = %d, want %d", tier, tc.MaxReplicas, replicas)
 		}
 	}
 }

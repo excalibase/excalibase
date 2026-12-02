@@ -16,7 +16,7 @@ func (s *Store) ListTierConfigs(ctx context.Context) (map[domain.TierType]config
 		max_sites, max_site_deploy_bytes, max_site_files, max_site_file_bytes, max_site_deploys_per_hour, max_site_custom_domains, max_site_previews,
 		site_build_cpu_millis, site_build_memory, site_build_disk, site_build_timeout_seconds, site_build_concurrency, version,
 		max_server_sites, max_site_server_bundle_bytes, site_server_cpu_ms, site_server_subrequests,
-		app_build_cpu_millis, app_build_memory, app_build_disk, app_build_timeout_seconds, app_build_concurrency, app_build_max_image, app_build_max_per_hour, max_copies, max_app_previews FROM tier_configs`)
+		app_build_cpu_millis, app_build_memory, app_build_disk, app_build_timeout_seconds, app_build_concurrency, app_build_max_image, app_build_max_per_hour, max_copies, max_app_previews, max_replicas FROM tier_configs`)
 	if err != nil {
 		return nil, err
 	}
@@ -39,7 +39,7 @@ func (s *Store) GetTierConfig(ctx context.Context, tier domain.TierType) (config
 		max_sites, max_site_deploy_bytes, max_site_files, max_site_file_bytes, max_site_deploys_per_hour, max_site_custom_domains, max_site_previews,
 		site_build_cpu_millis, site_build_memory, site_build_disk, site_build_timeout_seconds, site_build_concurrency, version,
 		max_server_sites, max_site_server_bundle_bytes, site_server_cpu_ms, site_server_subrequests,
-		app_build_cpu_millis, app_build_memory, app_build_disk, app_build_timeout_seconds, app_build_concurrency, app_build_max_image, app_build_max_per_hour, max_copies, max_app_previews FROM tier_configs WHERE tier = $1`, tier)
+		app_build_cpu_millis, app_build_memory, app_build_disk, app_build_timeout_seconds, app_build_concurrency, app_build_max_image, app_build_max_per_hour, max_copies, max_app_previews, max_replicas FROM tier_configs WHERE tier = $1`, tier)
 	_, tc, err := scanTierConfig(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return config.TierConfig{}, false, nil
@@ -131,6 +131,6 @@ func scanTierConfig(r tierRowScanner) (domain.TierType, config.TierConfig, error
 		&tc.Sites.MaxSites, &tc.Sites.MaxDeployBytes, &tc.Sites.MaxFiles, &tc.Sites.MaxFileBytes, &tc.Sites.MaxDeploysPerHour, &tc.Sites.MaxCustomDomains, &tc.Sites.MaxPreviews,
 		&tc.SiteBuilds.CPUMillis, &tc.SiteBuilds.Memory, &tc.SiteBuilds.Disk, &tc.SiteBuilds.TimeoutSeconds, &tc.SiteBuilds.Concurrency, &tc.Version,
 		&tc.Sites.MaxServerSites, &tc.Sites.MaxServerBundleBytes, &tc.Sites.MaxServerCPUMillis, &tc.Sites.MaxServerSubrequests,
-		&tc.AppBuilds.CPUMillis, &tc.AppBuilds.Memory, &tc.AppBuilds.Disk, &tc.AppBuilds.TimeoutSeconds, &tc.AppBuilds.Concurrency, &tc.AppBuilds.MaxImage, &tc.AppBuilds.MaxBuildsPerHour, &tc.MaxCopies, &tc.MaxAppPreviews)
+		&tc.AppBuilds.CPUMillis, &tc.AppBuilds.Memory, &tc.AppBuilds.Disk, &tc.AppBuilds.TimeoutSeconds, &tc.AppBuilds.Concurrency, &tc.AppBuilds.MaxImage, &tc.AppBuilds.MaxBuildsPerHour, &tc.MaxCopies, &tc.MaxAppPreviews, &tc.MaxReplicas)
 	return tier, tc, err
 }
