@@ -31,6 +31,9 @@ var (
 	ErrNoPrevious        = errors.New("there is no previous signing key to retire")
 	ErrRetireTooEarly    = errors.New("tokens signed by the previous key may still be live")
 	ErrRingChanged       = errors.New("the signing keys changed while this ran; read them again")
+	// ErrLegacyNotMirrored: the ring is written and every key is published, but the old leaves still hold the
+	// previous key. Repair with POST /api/admin/signing-key/mirror-legacy.
+	ErrLegacyNotMirrored = errors.New("the ring is written but the legacy key leaves are not updated; run mirror-legacy to repair")
 )
 
 // RingKey is one signing key. Its private half is held only so the key can
@@ -210,7 +213,7 @@ func (k *SigningKeys) apply(change func(*SigningRing) error) error {
 	}
 	if ring.Current.KID != currentBefore {
 		if err := k.mirror(ring.Current); err != nil {
-			return fmt.Errorf("ring written, legacy leaves not mirrored (run mirror-legacy): %w", err)
+			return fmt.Errorf("%w: %v", ErrLegacyNotMirrored, err)
 		}
 	}
 	return nil
@@ -237,11 +240,22 @@ func (k *SigningKeys) write(version SecretVersion, ring SigningRing) error {
 	return nil
 }
 
+// mirrorLegacy writes the private half then the public one. When the second write fails the first is put
+// back, so the leaves old readers use never hold halves of two different keys.
 func (k *SigningKeys) mirrorLegacy(key RingKey) error {
+	oldPrivate, readErr := k.v.Get(legacyPrivatePath)
 	if err := k.v.Put(legacyPrivatePath, legacyLeaf(key.PrivatePEM)); err != nil {
 		return err
 	}
-	return k.v.Put(legacyPublicPath, legacyLeaf(key.PublicPEM))
+	if err := k.v.Put(legacyPublicPath, legacyLeaf(key.PublicPEM)); err != nil {
+		if readErr == nil {
+			if restoreErr := k.v.Put(legacyPrivatePath, oldPrivate); restoreErr != nil {
+				return fmt.Errorf("%w; restoring the private leaf also failed: %v", err, restoreErr)
+			}
+		}
+		return err
+	}
+	return nil
 }
 
 func legacyLeaf(pemText string) map[string]string {

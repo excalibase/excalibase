@@ -357,3 +357,56 @@ func TestLoadCurrentKeyRefusesAnUnreadableRing(t *testing.T) {
 		t.Fatal("must not fall back to the legacy key")
 	}
 }
+
+// failPutStore refuses writes to one path.
+type failPutStore struct {
+	VaultStore
+	path string
+}
+
+func (s *failPutStore) PutSecret(path string, entry []byte) error {
+	if path == s.path {
+		return errors.New("store down")
+	}
+	return s.VaultStore.PutSecret(path, entry)
+}
+
+// A mirror that fails between the two leaves must not leave an old public half beside a new private one.
+func TestMirrorFailingBetweenTheLeavesLeavesTheOldPairWhole(t *testing.T) {
+	store := &failPutStore{VaultStore: NewMemoryStore()}
+	v := vaultOver(t, store)
+	if err := v.storePKIKeys(); err != nil {
+		t.Fatal(err)
+	}
+	clock := time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)
+	keys := NewSigningKeys(v, SigningKeyPolicy{AccessTTL: testAccessTTL, PublishWindow: testPublishWindow}, func() time.Time { return clock })
+	before, err := keys.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := keys.Stage(); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(testPublishWindow)
+	store.path = legacyPublicPath
+
+	err = keys.Promote()
+	if !errors.Is(err, ErrLegacyNotMirrored) {
+		t.Fatalf("promote error = %v, want ErrLegacyNotMirrored", err)
+	}
+	priv, _ := v.Get(legacyPrivatePath)
+	pub, _ := v.Get(legacyPublicPath)
+	if priv["key"] != before.Current.PrivatePEM || pub["key"] != before.Current.PublicPEM {
+		t.Fatal("legacy halves are not the old matching pair")
+	}
+	store.path = ""
+	if err := keys.MirrorLegacy(); err != nil {
+		t.Fatal(err)
+	}
+	ring, _ := keys.Load()
+	priv, _ = v.Get(legacyPrivatePath)
+	pub, _ = v.Get(legacyPublicPath)
+	if priv["key"] != ring.Current.PrivatePEM || pub["key"] != ring.Current.PublicPEM {
+		t.Fatal("repair did not write the matching new pair")
+	}
+}
