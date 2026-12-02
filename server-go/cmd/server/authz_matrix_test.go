@@ -148,7 +148,7 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 		permissionHandler:     handler.NewPermissionHandler(emptyPermissionStore{}, instances, nil),
 		adminConsoleHandler:   console,
 		noticeHandler:         notices,
-		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(matrixAttention{})).WithExecDisks(func() []handler.ExecDiskApp { return nil }),
+		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(matrixAttention{})).WithExecDisks(func() handler.ExecDiskScan { return handler.ExecDiskScan{ScannedAt: time.Now()} }),
 		adminBehaviourHandler: handler.NewAdminBehaviourHandler(matrixReviews{}, 14),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(matrixAnalytics{}, features.NewStatic(features.All()...)),
 		adminNetworkHandler:   handler.NewAdminNetworkHandler(matrixAttacks{}, features.NewStatic(features.All()...)),

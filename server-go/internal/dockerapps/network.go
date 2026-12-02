@@ -154,6 +154,11 @@ func notMember(err error) bool {
 // is public, back on the project's network: a recreated container (an upgrade)
 // comes back on none of them.
 func (r *Runtime) Reconcile(ctx context.Context) error {
+	// Apart from the networks: a record that cannot be read must not stop the count of executable disks.
+	return errors.Join(r.scanExecDisks(ctx), r.reconcileNetworks(ctx))
+}
+
+func (r *Runtime) reconcileNetworks(ctx context.Context) error {
 	records, err := r.projectRecords("")
 	if err != nil {
 		return err
@@ -180,7 +185,7 @@ func (r *Runtime) Reconcile(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("project %s: %w", project, err))
 		}
 	}
-	errs = append(errs, r.sweepPreDeploys(ctx), r.scanExecDisks(ctx))
+	errs = append(errs, r.sweepPreDeploys(ctx))
 	return errors.Join(append(errs, r.remakeLeftover(ctx, public))...)
 }
 

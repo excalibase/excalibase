@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"strings"
+	"time"
 )
 
 // ExecDiskApp is an app whose running container still mounts its disk executable: it was made before
@@ -13,11 +14,25 @@ type ExecDiskApp struct {
 	AppID     string
 }
 
-// ExecDiskApps is what the last reconcile pass found, in a stable order; empty when noexec is off here.
-func (r *Runtime) ExecDiskApps() []ExecDiskApp {
+// ExecDiskScan is what the reconcile pass last found. An empty list means "none" only when a scan has
+// succeeded (ScannedAt is set) and the latest one did too (Stale is false).
+type ExecDiskScan struct {
+	Apps      []ExecDiskApp
+	ScannedAt time.Time
+	// Stale: the latest scan failed, so Apps is from ScannedAt or from no scan at all.
+	Stale bool
+}
+
+// ExecDiskApps is what the last successful scan found, in a stable order; empty when noexec is off here.
+func (r *Runtime) ExecDiskApps() []ExecDiskApp { return r.ExecDiskScan().Apps }
+
+// ExecDiskScan is the last scan with its time and whether the latest attempt failed.
+func (r *Runtime) ExecDiskScan() ExecDiskScan {
 	r.execDisksMu.Lock()
 	defer r.execDisksMu.Unlock()
-	return slices.Clone(r.execDisks)
+	scan := r.execScan
+	scan.Apps = slices.Clone(scan.Apps)
+	return scan
 }
 
 // scanExecDisks records the apps with a running container whose disk mount is not noexec. A paused app
@@ -27,6 +42,9 @@ func (r *Runtime) scanExecDisks(ctx context.Context) error {
 	if r.opts.DiskNoexec {
 		list, err := r.listApps(ctx)
 		if err != nil {
+			r.execDisksMu.Lock()
+			r.execScan.Stale = true
+			r.execDisksMu.Unlock()
 			return err
 		}
 		for _, summary := range list {
@@ -40,7 +58,7 @@ func (r *Runtime) scanExecDisks(ctx context.Context) error {
 	})
 	found = slices.Compact(found)
 	r.execDisksMu.Lock()
-	r.execDisks = found
+	r.execScan = ExecDiskScan{Apps: found, ScannedAt: time.Now()}
 	r.execDisksMu.Unlock()
 	return nil
 }

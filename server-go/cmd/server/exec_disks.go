@@ -8,17 +8,17 @@ import (
 
 // execDiskSource lists the apps whose running container still mounts its disk executable (EXC-844);
 // nil where the runtime does not mount noexec, so the admin route is not mounted there.
-func execDiskSource(runtime *dockerapps.Runtime) func() []handler.ExecDiskApp {
+func execDiskSource(runtime *dockerapps.Runtime) func() handler.ExecDiskScan {
 	if runtime == nil || !runtime.TracksExecDisks() {
 		return nil
 	}
-	return func() []handler.ExecDiskApp {
-		found := runtime.ExecDiskApps()
-		apps := make([]handler.ExecDiskApp, len(found))
-		for i, app := range found {
+	return func() handler.ExecDiskScan {
+		scan := runtime.ExecDiskScan()
+		apps := make([]handler.ExecDiskApp, len(scan.Apps))
+		for i, app := range scan.Apps {
 			apps[i] = handler.ExecDiskApp{ProjectID: app.ProjectID, AppID: app.AppID}
 		}
-		return apps
+		return handler.ExecDiskScan{Apps: apps, ScannedAt: scan.ScannedAt, Stale: scan.Stale}
 	}
 }
 

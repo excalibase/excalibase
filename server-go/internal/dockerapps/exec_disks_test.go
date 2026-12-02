@@ -55,3 +55,31 @@ func TestAnAppWithoutADiskIsNeverListedAndNothingIsListedWhereNoexecIsOff(t *tes
 		t.Errorf("listed %+v where the runtime does not mount noexec", got)
 	}
 }
+
+// A record that cannot be read stops the network pass; it must not stop the count of executable disks, and
+// a failed scan must say the list is stale instead of reading as none.
+func TestTheExecDiskScanRunsAlthoughTheNetworkPassFailsAndMarksAFailureStale(t *testing.T) {
+	h := noexecHarness(t)
+	h.engine.toolOutput = func([]string) (string, int) { return "", 0 }
+	ctx := context.Background()
+	app := diskApp()
+	h.rt.opts.DiskNoexec = false
+	if err := h.rt.CreateAppDisk(ctx, testDB, app, "", diskJobs); err != nil {
+		t.Fatal(err)
+	}
+	h.rollout(app, "dep-1")
+	h.rt.opts.DiskNoexec = true
+	if scan := h.rt.ExecDiskScan(); !scan.ScannedAt.IsZero() {
+		t.Fatalf("a scan before any pass: %+v", scan)
+	}
+	h.rt.opts.RoutesDir = "/nonexistent-routes-dir/never"
+	_ = h.rt.Reconcile(ctx)
+	if scan := h.rt.ExecDiskScan(); len(scan.Apps) != 1 || scan.ScannedAt.IsZero() || scan.Stale {
+		t.Fatalf("the scan did not run beside a failing network pass: %+v", scan)
+	}
+	h.engine.failList = true
+	_ = h.rt.Reconcile(ctx)
+	if scan := h.rt.ExecDiskScan(); !scan.Stale || len(scan.Apps) != 1 {
+		t.Errorf("a failed scan must be stale and keep the last list: %+v", scan)
+	}
+}

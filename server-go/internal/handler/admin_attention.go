@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/adminconsole"
 	"github.com/excalibase/provisioning-poc/internal/auth"
@@ -14,7 +15,7 @@ import (
 // session, since the rows name accounts by address.
 type AdminAttentionHandler struct {
 	attention *adminconsole.Attention
-	execDisks func() []ExecDiskApp
+	execDisks func() ExecDiskScan
 }
 
 // ExecDiskApp is an app whose running container still mounts its disk executable (EXC-844).
@@ -23,9 +24,18 @@ type ExecDiskApp struct {
 	AppID     string `json:"appId"`
 }
 
+// ExecDiskScan is the runtime's last look at the disks. Without a successful scan the route answers
+// 503, not a count of 0 that nothing checked.
+type ExecDiskScan struct {
+	Apps      []ExecDiskApp
+	ScannedAt time.Time
+	// Stale: the latest scan failed; Apps is from ScannedAt.
+	Stale bool
+}
+
 // WithExecDisks adds the list of apps whose disk is not yet noexec, where the runtime can tell; without
 // it the route is not mounted.
-func (h *AdminAttentionHandler) WithExecDisks(source func() []ExecDiskApp) *AdminAttentionHandler {
+func (h *AdminAttentionHandler) WithExecDisks(source func() ExecDiskScan) *AdminAttentionHandler {
 	h.execDisks = source
 	return h
 }
@@ -33,14 +43,21 @@ func (h *AdminAttentionHandler) WithExecDisks(source func() []ExecDiskApp) *Admi
 // ExecDisks answers how many apps still run on an executable disk, and which: the rollout of noexec
 // is finished when the count reaches 0.
 func (h *AdminAttentionHandler) ExecDisks(w http.ResponseWriter, _ *http.Request) {
-	apps := h.execDisks()
+	scan := h.execDisks()
+	if scan.ScannedAt.IsZero() {
+		httpError(w, "no scan of the app disks has succeeded yet", http.StatusServiceUnavailable)
+		return
+	}
+	apps := scan.Apps
 	if apps == nil {
 		apps = []ExecDiskApp{}
 	}
 	writeJSON(w, struct {
-		Count int           `json:"count"`
-		Apps  []ExecDiskApp `json:"apps"`
-	}{len(apps), apps})
+		Count     int           `json:"count"`
+		Apps      []ExecDiskApp `json:"apps"`
+		ScannedAt time.Time     `json:"scannedAt"`
+		Stale     bool          `json:"stale"`
+	}{len(apps), apps, scan.ScannedAt, scan.Stale})
 }
 
 func NewAdminAttentionHandler(attention *adminconsole.Attention) *AdminAttentionHandler {

@@ -120,6 +120,8 @@ type fakeEngine struct {
 	removeErr error
 	// probeOK decides an exec of the probe; nil passes every probe.
 	probeOK func(c *fakeContainer) bool
+	// failList makes ContainerList fail.
+	failList bool
 	// toolOutput is what a tool container prints for its command.
 	toolOutput func(cmd []string) (string, int)
 	// waitHang makes a wait for a container's exit never answer, as a command that never ends.
@@ -203,6 +205,9 @@ func (f *fakeEngine) ServerVersion(context.Context) (types.Version, error) {
 }
 
 func (f *fakeEngine) ContainerList(_ context.Context, options container.ListOptions) ([]container.Summary, error) {
+	if f.failList {
+		return nil, errors.New("engine unavailable")
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []container.Summary

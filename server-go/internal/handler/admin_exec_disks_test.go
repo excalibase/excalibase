@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/adminconsole"
 	"github.com/excalibase/provisioning-poc/internal/auth"
@@ -12,9 +13,13 @@ import (
 	"strings"
 )
 
+func scanOf(apps ...ExecDiskApp) func() ExecDiskScan {
+	return func() ExecDiskScan { return ExecDiskScan{Apps: apps, ScannedAt: time.Now()} }
+}
+
 const execDisksPath = "/api/admin/attention/exec-disks"
 
-func execDisksRouter(role, scopes string, source func() []ExecDiskApp) http.Handler {
+func execDisksRouter(role, scopes string, source func() ExecDiskScan) http.Handler {
 	h := NewAdminAttentionHandler(adminconsole.NewAttention(&fakeAttentionReader{}))
 	if source != nil {
 		h = h.WithExecDisks(source)
@@ -26,9 +31,7 @@ func execDisksRouter(role, scopes string, source func() []ExecDiskApp) http.Hand
 }
 
 func TestAdminExecDisks_CountAndListForAPlatformAdminSession(t *testing.T) {
-	source := func() []ExecDiskApp {
-		return []ExecDiskApp{{ProjectID: "p1", AppID: "a1"}, {ProjectID: "p2", AppID: "a2"}}
-	}
+	source := scanOf(ExecDiskApp{ProjectID: "p1", AppID: "a1"}, ExecDiskApp{ProjectID: "p2", AppID: "a2"})
 	w := attentionGet(execDisksRouter("platform_admin", auth.ScopeSession, source), execDisksPath)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, w.Body.String())
@@ -43,14 +46,14 @@ func TestAdminExecDisks_CountAndListForAPlatformAdminSession(t *testing.T) {
 	if report.Count != 2 || len(report.Apps) != 2 || report.Apps[1].AppID != "a2" {
 		t.Errorf("report %+v", report)
 	}
-	empty := attentionGet(execDisksRouter("platform_admin", auth.ScopeSession, func() []ExecDiskApp { return nil }), execDisksPath)
+	empty := attentionGet(execDisksRouter("platform_admin", auth.ScopeSession, scanOf()), execDisksPath)
 	if !strings.Contains(empty.Body.String(), `"apps":[]`) || !strings.Contains(empty.Body.String(), `"count":0`) {
 		t.Errorf("an empty list must read count 0 and an empty array: %s", empty.Body.String())
 	}
 }
 
 func TestAdminExecDisks_SameGateAsTheConsoleAndUnmountedWithoutASource(t *testing.T) {
-	source := func() []ExecDiskApp { return nil }
+	source := scanOf()
 	for _, role := range []string{"platform_operator", "platform_viewer", "user"} {
 		if w := attentionGet(execDisksRouter(role, auth.ScopeSession, source), execDisksPath); w.Code != http.StatusForbidden {
 			t.Errorf("%s = %d, want 403", role, w.Code)
@@ -66,5 +69,17 @@ func TestAdminExecDisks_SameGateAsTheConsoleAndUnmountedWithoutASource(t *testin
 	execDisksRouter("platform_admin", auth.ScopeSession, source).ServeHTTP(post, httptest.NewRequest(http.MethodPost, execDisksPath, nil))
 	if post.Code == http.StatusOK {
 		t.Error("a write was answered")
+	}
+}
+
+func TestAdminExecDisks_NoSuccessfulScanIsNotACountOfZero(t *testing.T) {
+	never := func() ExecDiskScan { return ExecDiskScan{} }
+	if w := attentionGet(execDisksRouter("platform_admin", auth.ScopeSession, never), execDisksPath); w.Code != http.StatusServiceUnavailable {
+		t.Errorf("no scan yet = %d, want 503, not a count nothing checked", w.Code)
+	}
+	stale := func() ExecDiskScan { return ExecDiskScan{ScannedAt: time.Now(), Stale: true} }
+	w := attentionGet(execDisksRouter("platform_admin", auth.ScopeSession, stale), execDisksPath)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"stale":true`) {
+		t.Errorf("a failed latest scan must say so: %d %s", w.Code, w.Body.String())
 	}
 }
