@@ -267,3 +267,26 @@ func TestAppSecret_RefusesCodeLoadingNamesWith400AndStoresNothing(t *testing.T) 
 		t.Errorf("an ordinary secret: %d", w.Code)
 	}
 }
+
+func TestTemplateDeploy_ACodeLoadRefusalIsA400(t *testing.T) {
+	failed := &service.TemplateFailedError{Step: "could not deploy app", Cause: &abuse.CodeLoadRefusal{Variables: []string{"NODE_OPTIONS"}}, ServerFault: true}
+	w := httptest.NewRecorder()
+	writeTemplateError(w, failed)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "NODE_OPTIONS") {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+}
+
+func TestAppCreate_RefusesALoaderFlagInArgsWith400(t *testing.T) {
+	r, store, _ := proxyGuardRouter(t, false)
+	body := validAppBody()
+	body["image"] = "node:20-slim"
+	body["args"] = []string{"--import=data:text/javascript,x", "server.js"}
+	w := doAppRequest(t, r, http.MethodPost, proxyAppsPath, body)
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "args") {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	if apps, _ := store.List(appTestProject); len(apps) != 0 {
+		t.Errorf("a refused app was stored")
+	}
+}

@@ -141,6 +141,8 @@ func writeTemplateError(w http.ResponseWriter, err error) {
 		httpError(w, proxy.Error(), http.StatusForbidden)
 	case errors.As(err, &registry):
 		httpError(w, registry.Error(), http.StatusForbidden)
+	case errors.Is(err, abuse.ErrEnvLoadsCode):
+		httpError(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, service.ErrTemplateNotFound):
 		httpError(w, "template not found", http.StatusNotFound)
 	case errors.Is(err, service.ErrTemplateProjectNotFound):

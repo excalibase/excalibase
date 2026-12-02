@@ -2,6 +2,8 @@ package abuse
 
 import (
 	"errors"
+	"path"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -21,74 +23,179 @@ func (e *CodeLoadRefusal) Error() string {
 
 func (e *CodeLoadRefusal) Unwrap() error { return ErrEnvLoadsCode }
 
-// remoteSchemes load code that is not in the image.
-var remoteSchemes = []string{"data:", "http://", "https://", "ftp://"}
-
 // writablePaths are where any process, or a download, can put a file.
-var writablePaths = []string{"/tmp/", "/var/tmp/", "/dev/shm/", "/proc/"}
+var writablePaths = []string{"/tmp", "/var/tmp", "/dev/shm", "/proc"}
 
-// nodeCodeFlags are the Node.js options that load a module before the program runs.
+var schemePrefix = regexp.MustCompile(`^[a-z][a-z0-9+.-]*:`)
+
+// nodeCodeFlags are the Node.js options that load a module before the program runs. Node reads
+// "_" and "-" alike in a flag name and drops double quotes anywhere in NODE_OPTIONS.
 var nodeCodeFlags = map[string]bool{"--import": true, "--require": true, "-r": true, "--loader": true, "--experimental-loader": true}
 
-// javaCodeFlags are the JVM options that load an agent before main.
-var javaCodeFlags = []string{"-javaagent:", "-agentpath:"}
-
-// untrustedLocation says whether a location is inline, remote, or a writable path.
-func untrustedLocation(location string) bool {
-	location = strings.ToLower(strings.Trim(strings.TrimSpace(location), `"'`))
-	location = strings.TrimPrefix(location, "file://")
-	for _, prefix := range remoteSchemes {
-		if strings.HasPrefix(location, prefix) {
-			return true
-		}
+// The variables the content rules read, by the kind of value they hold.
+var (
+	nodeOptionVars = map[string]bool{"NODE_OPTIONS": true}
+	javaOptionVars = map[string]bool{"JAVA_TOOL_OPTIONS": true, "JDK_JAVA_OPTIONS": true, "_JAVA_OPTIONS": true, "JAVA_OPTS": true, "CATALINA_OPTS": true}
+	// locationVars hold file names or lists of them that a runtime loads code from.
+	locationVars = map[string]bool{
+		"PYTHONSTARTUP": true, "LD_PRELOAD": true, "BASH_ENV": true, "LD_AUDIT": true, "LD_LIBRARY_PATH": true,
+		"PYTHONPATH": true, "PYTHONHOME": true, "NODE_PATH": true, "RUBYLIB": true, "PERL5LIB": true,
+		"DOTNET_STARTUP_HOOKS": true, "CORECLR_PROFILER_PATH": true, "OPENSSL_CONF": true, "GCONV_PATH": true,
 	}
+	otherCodeVars = map[string]bool{"PERL5OPT": true, "RUBYOPT": true, "PYTHONWARNINGS": true}
+)
+
+func untrustedPath(location string) bool {
+	cleaned := path.Clean(location)
 	for _, prefix := range writablePaths {
-		if strings.HasPrefix(location, prefix) {
+		if cleaned == prefix || strings.HasPrefix(cleaned, prefix+"/") {
 			return true
 		}
 	}
 	return false
+}
+
+// untrustedLocation says whether a location is inline, remote, expanded from a
+// variable, or a writable path. Any URL scheme counts; "file:" is read as a path.
+func untrustedLocation(location string) bool {
+	location = strings.ToLower(strings.TrimSpace(location))
+	if strings.ContainsAny(location, "$`\\") {
+		return true
+	}
+	if rest, isFile := strings.CutPrefix(location, "file:"); isFile {
+		return untrustedPath(rest)
+	}
+	return schemePrefix.MatchString(location) || untrustedPath(location)
+}
+
+func dropQuotes(value string) string {
+	return strings.NewReplacer(`"`, "", `'`, "").Replace(value)
 }
 
 // LoadsCode says whether setting the variable to the value makes a program
-// run code from outside the image: Node's NODE_OPTIONS preload flags, a JVM
-// agent, Python's startup file, a preloaded library or Bash's startup file.
-// Names are case sensitive, as they are in the process environment.
+// run code from outside the image: Node, JVM, Perl, Ruby and Python options,
+// preloaded libraries and startup files. Names are case sensitive, as they are
+// in the process environment.
 func LoadsCode(name, value string) bool {
-	switch name {
-	case "NODE_OPTIONS":
-		return nodeOptionsLoadCode(value)
-	case "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS":
-		return javaOptionsLoadCode(value)
-	case "PYTHONSTARTUP", "LD_PRELOAD", "BASH_ENV":
-		return untrustedLocation(value)
+	switch {
+	case nodeOptionVars[name]:
+		return strings.ContainsAny(value, "$`") || optionsLoadCode(strings.Fields(dropQuotes(value)), true)
+	case javaOptionVars[name]:
+		return optionsLoadCode(strings.Fields(dropQuotes(value)), false)
+	case locationVars[name]:
+		return locationListLoadsCode(value)
+	case name == "PERL5OPT":
+		return perlOptionsLoadCode(value)
+	case name == "RUBYOPT":
+		return rubyOptionsLoadCode(value)
+	case name == "PYTHONWARNINGS":
+		return pythonWarningsLoadCode(value)
 	}
 	return false
 }
 
-func nodeOptionsLoadCode(value string) bool {
-	fields := strings.Fields(value)
-	for i, field := range fields {
-		flag, argument, joined := strings.Cut(field, "=")
-		if !nodeCodeFlags[strings.ToLower(flag)] {
-			continue
+// CommandLoadsCode says whether a command line, an app's args or its pre-deploy
+// command, carries a loader or agent flag that points outside the image.
+// Only loader flags are read: a shell command line is not parsed.
+func CommandLoadsCode(args []string) bool {
+	tokens := make([]string, 0, len(args))
+	for _, arg := range args {
+		tokens = append(tokens, dropQuotes(arg))
+	}
+	return optionsLoadCode(tokens, true) || optionsLoadCode(tokens, false)
+}
+
+// optionsLoadCode reads Node flags (node) or JVM flags (not node) from a token list.
+func optionsLoadCode(tokens []string, node bool) bool {
+	for i, token := range tokens {
+		if node && nodeFlagLoadsCode(tokens, i) {
+			return true
 		}
-		if !joined && i+1 < len(fields) {
-			argument = fields[i+1]
-		}
-		if untrustedLocation(argument) {
+		if !node && javaFlagLoadsCode(token) {
 			return true
 		}
 	}
 	return false
 }
 
-func javaOptionsLoadCode(value string) bool {
-	for _, field := range strings.Fields(value) {
-		for _, flag := range javaCodeFlags {
-			if rest, found := strings.CutPrefix(field, flag); found && untrustedLocation(rest) {
-				return true
-			}
+func nodeFlagLoadsCode(tokens []string, at int) bool {
+	flag, argument, joined := strings.Cut(strings.ToLower(tokens[at]), "=")
+	flag = strings.ReplaceAll(flag, "_", "-")
+	if strings.HasPrefix(flag, "--inspect") || strings.HasPrefix(flag, "--debug") {
+		return true
+	}
+	if !nodeCodeFlags[flag] {
+		return false
+	}
+	if !joined && at+1 < len(tokens) {
+		argument = strings.ToLower(tokens[at+1])
+	}
+	if flag == "-r" && !joined {
+		// a bare -r is also a common flag of other programs: only a URL or an expansion counts
+		return strings.ContainsAny(argument, "$`") || schemePrefix.MatchString(argument)
+	}
+	return untrustedLocation(argument)
+}
+
+func javaFlagLoadsCode(token string) bool {
+	lower := strings.ToLower(token)
+	for _, flag := range []string{"-javaagent:", "-agentpath:"} {
+		if rest, found := strings.CutPrefix(lower, flag); found {
+			return untrustedLocation(rest)
+		}
+	}
+	for _, flag := range []string{"-agentlib:", "-xrunjdwp", "-xbootclasspath", "-xx:onerror", "-xx:onoutofmemoryerror"} {
+		if strings.HasPrefix(lower, flag) {
+			return true
+		}
+	}
+	return false
+}
+
+// locationListLoadsCode reads a value that names files, alone or as a list
+// separated by ":" or blanks.
+func locationListLoadsCode(value string) bool {
+	lower := strings.ToLower(strings.TrimSpace(value))
+	if strings.ContainsAny(lower, "$`\\") || strings.Contains(lower, "://") || schemePrefix.MatchString(lower) && !strings.HasPrefix(lower, "/") {
+		return true
+	}
+	for _, entry := range strings.FieldsFunc(lower, func(r rune) bool { return r == ':' || r == ' ' || r == '\t' || r == ';' }) {
+		if untrustedPath(entry) {
+			return true
+		}
+	}
+	return false
+}
+
+func perlOptionsLoadCode(value string) bool {
+	if strings.Contains(value, ";") {
+		return true
+	}
+	for _, token := range strings.Fields(value) {
+		if len(token) > 1 && strings.ContainsRune("MmdDI", rune(token[1])) {
+			return true
+		}
+	}
+	return false
+}
+
+func rubyOptionsLoadCode(value string) bool {
+	for _, token := range strings.Fields(value) {
+		if len(token) > 1 && token[0] == '-' && strings.ContainsRune("rIexC", rune(token[1])) {
+			return true
+		}
+	}
+	return false
+}
+
+var plainWarningCategory = regexp.MustCompile(`^[A-Za-z]*$`)
+
+// pythonWarningsLoadCode refuses a warning category that names a module, which Python imports.
+func pythonWarningsLoadCode(value string) bool {
+	for _, filter := range strings.Split(value, ",") {
+		parts := strings.Split(filter, ":")
+		if len(parts) >= 3 && !plainWarningCategory.MatchString(strings.TrimSpace(parts[2])) {
+			return true
 		}
 	}
 	return false
@@ -106,20 +213,16 @@ func CodeLoadVariables(values map[string]string) []string {
 	return found
 }
 
-// codeLoadNames are the variables that make a program run code from outside
-// the image. Their value cannot be inspected when it comes from a secret or a
-// reference, so the name alone is refused there.
-var codeLoadNames = map[string]bool{
-	"NODE_OPTIONS": true, "JAVA_TOOL_OPTIONS": true, "_JAVA_OPTIONS": true, "JDK_JAVA_OPTIONS": true,
-	"PYTHONSTARTUP": true, "LD_PRELOAD": true, "BASH_ENV": true,
+func isCodeLoadName(name string) bool {
+	return nodeOptionVars[name] || javaOptionVars[name] || locationVars[name] || otherCodeVars[name]
 }
 
 // OpaqueCodeVariables are the code-loading names among variables whose value
-// comes from a secret or a reference, sorted.
+// comes from a secret or a reference, which cannot be inspected; sorted.
 func OpaqueCodeVariables(names []string) []string {
 	var found []string
 	for _, name := range names {
-		if codeLoadNames[name] {
+		if isCodeLoadName(name) {
 			found = append(found, name)
 		}
 	}

@@ -47,6 +47,8 @@ type AppSubject struct {
 	// EnvValues are the literal values, read only to refuse environments that load code from outside the image.
 	// A secret or a reference has no value here. Values are never stored or logged.
 	EnvValues map[string]string
+	// Args and PreDeploy replace the image's command; they are read only for loader flags that point outside the image.
+	Args, PreDeploy []string
 	// OpaqueEnv are the variables whose value comes from a secret or a reference and cannot be read here.
 	OpaqueEnv []string
 	Actor     string
@@ -158,6 +160,12 @@ func (g *AppGuard) recordCodeLoad(ctx context.Context, subject AppSubject, varia
 
 func subjectCodeLoadVariables(subject AppSubject) []string {
 	found := CodeLoadVariables(subject.EnvValues)
+	if CommandLoadsCode(subject.Args) {
+		found = append(found, "args")
+	}
+	if CommandLoadsCode(subject.PreDeploy) {
+		found = append(found, "preDeployCommand")
+	}
 	for _, name := range OpaqueCodeVariables(subject.OpaqueEnv) {
 		if !slices.Contains(found, name) {
 			found = append(found, name)

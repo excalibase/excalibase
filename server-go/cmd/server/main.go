@@ -1815,7 +1815,7 @@ func newAppHandler(cfg config.AppConfig, store storage.InstanceStore, sqlStore s
 // newProxyGuard refuses proxy and VPN nodes on every app path and records each refusal (EXC-755).
 func newProxyGuard(cfg config.AppConfig, audit abuse.AuditWriter) *abuse.AppGuard {
 	guard := abuse.NewAppGuard(cfg.Features(), audit)
-	if tables, ok := audit.(reviewTables); ok {
+	if tables, ok := audit.(codeLoadTables); ok {
 		guard.WithCodeLoadSink(newCodeLoadReviews(tables, tables, behaviour.Rules{MuteDays: cfg.Behaviour.MuteDays, GrowthFactor: cfg.Behaviour.GrowthFactor}))
 	} else {
 		log.Printf("app guard: the platform store keeps no review tables; refused environments are audited but not reviewed")
