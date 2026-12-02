@@ -100,6 +100,21 @@ func (s *PostgresStore) PutSecretIfAbsent(path string, data []byte) (bool, error
 	return rows == 1, nil
 }
 
+func (s *PostgresStore) ReplaceSecretIf(path string, old, data []byte) (bool, error) {
+	result, err := s.db.Exec(
+		`UPDATE vault_secrets SET entry = $3 WHERE path = $1 AND entry = $2`,
+		path, old, data,
+	)
+	if err != nil {
+		return false, fmt.Errorf("replace secret if unchanged: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("replace secret if unchanged: %w", err)
+	}
+	return rows == 1, nil
+}
+
 func (s *PostgresStore) DeleteSecret(path string) error {
 	_, err := s.db.Exec(`DELETE FROM vault_secrets WHERE path = $1`, path)
 	if err != nil {

@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -415,6 +416,49 @@ func (v *Vault) PutIfAbsent(path string, data map[string]string) (bool, error) {
 		return false, err
 	}
 	return v.store.PutSecretIfAbsent(path, entry)
+}
+
+// SecretVersion names one stored write of a secret; it changes on every write.
+type SecretVersion string
+
+// GetVersioned reads a secret together with the version a later PutIfVersion
+// must present.
+func (v *Vault) GetVersioned(path string) (map[string]string, SecretVersion, error) {
+	data, err := v.Get(path)
+	if err != nil {
+		return nil, "", err
+	}
+	entryBytes, err := v.store.GetSecret(path)
+	if err != nil {
+		return nil, "", err
+	}
+	if entryBytes == nil {
+		return nil, "", ErrNotFound
+	}
+	return data, versionOf(entryBytes), nil
+}
+
+// PutIfVersion writes data only while the secret is still at version, so two
+// writers that read the same state cannot both win; won is false for the
+// loser, which must read again.
+func (v *Vault) PutIfVersion(path string, version SecretVersion, data map[string]string) (won bool, err error) {
+	current, err := v.store.GetSecret(path)
+	if err != nil {
+		return false, err
+	}
+	if current == nil || versionOf(current) != version {
+		return false, nil
+	}
+	entry, err := v.sealEntry(data)
+	if err != nil {
+		return false, err
+	}
+	return v.store.ReplaceSecretIf(path, current, entry)
+}
+
+func versionOf(entry []byte) SecretVersion {
+	sum := sha256.Sum256(entry)
+	return SecretVersion(hex.EncodeToString(sum[:]))
 }
 
 // sealEntry encrypts data under a fresh DEK, itself encrypted with the barrier key.
