@@ -201,3 +201,33 @@ func toStrings(values []interface{}) []string {
 	}
 	return out
 }
+
+// EnsureReaderLogin adds the SELECT-only login's pg_hba lines to a cluster
+// rendered before the login existed, right after the app role's password line,
+// and reports whether it changed anything (EXC-955). The lines take the app
+// line's connection type, so a cluster that requires TLS keeps requiring it.
+func EnsureReaderLogin(cluster *unstructured.Unstructured, database string) (bool, error) {
+	lines, found, err := unstructured.NestedStringSlice(cluster.Object, "spec", "postgresql", "pg_hba")
+	if err != nil {
+		return false, err
+	}
+	if !found || len(lines) == 0 {
+		return false, ErrClusterHasNoHBA
+	}
+	appAt, connType := -1, ""
+	for i, line := range lines {
+		fields := strings.Fields(line)
+		if len(fields) >= 5 && fields[2] == "app" && fields[len(fields)-1] == "scram-sha-256" && (fields[0] == hbaHost || fields[0] == hbaHostSSL) {
+			appAt, connType = i, fields[0]
+		}
+		if len(fields) >= 3 && fields[2] == pgroles.ReaderRole {
+			return false, nil
+		}
+	}
+	if appAt < 0 {
+		return false, ErrClusterHasNoHBA
+	}
+	block := pgroles.ReaderHBA(connType, database)
+	rewritten := append(append(append([]string{}, lines[:appAt+1]...), block...), lines[appAt+1:]...)
+	return true, unstructured.SetNestedStringSlice(cluster.Object, rewritten, "spec", "postgresql", "pg_hba")
+}

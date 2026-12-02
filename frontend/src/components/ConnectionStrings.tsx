@@ -9,6 +9,7 @@ import { ResetPasswordButton } from './ResetPasswordButton';
 import { useHostsApps } from '../hooks/useHostsApps';
 import { MySQLSection } from './MySQLConnection';
 import { AppsConnectionNote } from './AppsConnectionNote';
+import { ReadOnlyLoginCard } from './ReadOnlyLoginCard';
 
 interface ConnectionStringsProps {
   readonly projectId: string;
@@ -153,14 +154,7 @@ export function ConnectionStrings({ projectId, documentDb, endpoint }: Connectio
         </div>
       </div>
 
-      {credentials.readerUsername && (
-        <div>
-          <p className="text-xs text-text-tertiary mb-2">
-            Read-only login: it can read every table and change nothing. The read address signs in with it.
-          </p>
-          <CredentialField testId="conn-reader-username" label="Read-only username" value={credentials.readerUsername} />
-        </div>
-      )}
+      <ReadOnlyLoginCard projectId={projectId} readerUsername={credentials.readerUsername} />
 
       {credentials.engine === 'mysql' ? (
         <MySQLSection {...sectionProps} />
