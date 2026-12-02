@@ -129,7 +129,7 @@ func CommandLoadsCode(args []string) bool {
 // commandLoadsCode reads the command as the runtime will run it: Kubernetes and Docker both
 // replace $(NAME) with the container's variable of that name before the process starts.
 // A name whose value is a secret or a reference cannot be read, so it is refused.
-func commandLoadsCode(args []string, env map[string]string, opaque []string, writable []string) bool {
+func commandLoadsCode(args []string, env map[string]string, opaque, writable []string) bool {
 	args, opaqueUsed := expandEnvRefs(args, env, opaque)
 	if opaqueUsed {
 		return true
@@ -277,25 +277,49 @@ func OpaqueCodeVariables(names []string) []string {
 var envRef = regexp.MustCompile(`\$\$|\$\(([^)]*)\)`)
 
 // expandEnvRefs replaces each $(NAME) with the literal value of that variable. It reports true when
-// an argument names a secret or a reference, whose value is unknown and could be a loader flag.
+// an argument names a secret or a reference in a place its unknown value could become a flag.
 // Names the app does not define stay as written, as they do at runtime.
 func expandEnvRefs(args []string, env map[string]string, opaque []string) ([]string, bool) {
 	opaqueUsed := false
 	expanded := make([]string, len(args))
 	for i, arg := range args {
+		if !opaqueUsed && opaqueRefCanBeAFlag(args, i, opaque) {
+			opaqueUsed = true
+		}
 		expanded[i] = envRef.ReplaceAllStringFunc(arg, func(match string) string {
-			if match == "$$" {
-				return match
-			}
-			name := match[2 : len(match)-1]
-			if slices.Contains(opaque, name) {
-				opaqueUsed = true
-			}
-			if value, known := env[name]; known {
+			if value, known := env[match[2:max(2, len(match)-1)]]; known && match != "$$" {
 				return value
 			}
 			return match
 		})
 	}
 	return expanded, opaqueUsed
+}
+
+// opaqueRefCanBeAFlag says whether args[at] holds a secret or reference where its value could
+// start or complete a flag. Allowed: a value after "--flag=", and a whole-token value after a
+// flag when the list is itself a flag list for the image's entrypoint (--requirepass $(PASSWORD)).
+func opaqueRefCanBeAFlag(args []string, at int, opaque []string) bool {
+	arg := args[at]
+	for _, ref := range envRef.FindAllStringSubmatchIndex(arg, -1) {
+		if ref[2] < 0 || !slices.Contains(opaque, arg[ref[2]:ref[3]]) {
+			continue
+		}
+		if strings.HasPrefix(arg, "-") && strings.Contains(arg[:ref[0]], "=") {
+			continue
+		}
+		if !isFlagValueToken(args, at, ref[1] == len(arg) && ref[0] == 0) {
+			return true
+		}
+	}
+	return false
+}
+
+// isFlagValueToken is true for a whole-token value that follows a "--flag" in a list that starts with flags.
+func isFlagValueToken(args []string, at int, wholeToken bool) bool {
+	if !wholeToken || at == 0 {
+		return false
+	}
+	previous := args[at-1]
+	return strings.HasPrefix(previous, "-") && !strings.Contains(previous, "=") && strings.HasPrefix(args[0], "-")
 }
