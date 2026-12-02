@@ -469,7 +469,11 @@ func (h *TierHandler) instancesFitThePlatform(w http.ResponseWriter, r *http.Req
 		httpError(w, errNodePlacementUnchecked, http.StatusServiceUnavailable)
 		return false
 	}
-	err := h.nodes.RequireNodeCount(r.Context(), tier, instances)
+	check := h.nodes.RequireNodeCount
+	if editor, ok := h.nodes.(planEditGuard); ok {
+		check = editor.RequireNodesForPlanEdit
+	}
+	err := check(r.Context(), tier, instances)
 	if err == nil {
 		return true
 	}
