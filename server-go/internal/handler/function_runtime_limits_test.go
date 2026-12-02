@@ -155,3 +155,18 @@ func TestAPassStopsWhenItsContextEnds(t *testing.T) {
 	go func() { time.Sleep(30 * time.Millisecond); cancel() }()
 	h.EnforceRuntimeLimits(ctx)
 }
+
+type unreadablePlan struct{}
+
+func (unreadablePlan) ProjectPlanTier(context.Context, string) (domain.TierType, error) {
+	return "", errors.New("platform db blip")
+}
+
+func TestARuntimeIsLeftAloneWhenItsPlanCannotBeRead(t *testing.T) {
+	h, mock := runtimeLimitsHandler(t, features.NewStatic(features.FreeLimits), domain.Standard, fixedCaps{}, 0)
+	h.SetFreeLimits(freelimits.New(features.NewStatic(features.FreeLimits), runtimeLimitsTable, unreadablePlan{}))
+	h.EnforceRuntimeLimits(context.Background())
+	if got := liveCapOf(mock); got != 0 {
+		t.Errorf("cap %d: a paid project's runtime must not be rolled to the Free cap on a database blip", got)
+	}
+}

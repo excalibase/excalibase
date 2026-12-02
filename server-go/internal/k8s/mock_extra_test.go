@@ -103,7 +103,6 @@ func TestMockClient_ErrorInjection(t *testing.T) {
 	}
 }
 
-<<<<<<< HEAD
 func TestTheMockCapsAFunctionRuntimeOnlyWhereOneExists(t *testing.T) {
 	m := NewMockClient()
 	ctx := context.Background()
@@ -117,7 +116,9 @@ func TestTheMockCapsAFunctionRuntimeOnlyWhereOneExists(t *testing.T) {
 	}
 	if changed, _ := m.ApplyFunctionRuntimeCap(ctx, "ns", 5); changed {
 		t.Error("the same cap is no change")
-=======
+	}
+}
+
 func TestTheMockReadsTheLiveDeployFromTheWorkloadOrFromWhatATestSets(t *testing.T) {
 	m := NewMockClient()
 	ctx := context.Background()
@@ -140,6 +141,5 @@ func TestTheMockReadsTheLiveDeployFromTheWorkloadOrFromWhatATestSets(t *testing.
 	_ = m.ApplyAppLimits(ctx, "ns", app, config.PlanLimits{}, AppRouteOptions{})
 	if m.AppliedLimitsApp("ns", "shop") != app {
 		t.Error("the app given must be the one kept")
->>>>>>> origin/main
 	}
 }

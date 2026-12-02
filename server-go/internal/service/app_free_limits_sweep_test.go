@@ -675,6 +675,9 @@ func TestEveryLimitsPassAlsoHoldsFunctionRuntimesToTheirPlan(t *testing.T) {
 	if got := limiter.passes.Load(); got != 1 {
 		t.Errorf("function runtimes were limited %d times in one pass, want 1", got)
 
+	}
+}
+
 // A rollback that was refused leaves the failed deploy's copies serving. The route is rebuilt from
 // what runs, not from the older deploy that last succeeded.
 func TestARefusedRollbackKeepsTheRouteOfTheDeployThatIsLive(t *testing.T) {
