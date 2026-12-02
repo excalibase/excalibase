@@ -67,6 +67,24 @@ func TestFloatingImageGuardReadsTaggedHelpersToo(t *testing.T) {
 	}
 }
 
+func TestFloatingImageGuardCatchesATagJoinedFromAVariable(t *testing.T) {
+	dir := t.TempDir()
+	source := integrationTagLine + "package x\n\nfunc image(major string) string { return \"postgres:\" + major }\n"
+	if err := os.WriteFile(filepath.Join(dir, integrationFile), []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := floatingImages(dir, map[string]bool{"postgres": true}); err != nil || len(found) != 1 {
+		t.Errorf("want one finding for a joined tag, got %v %v", found, err)
+	}
+	other := integrationTagLine + "package x\n\nfunc url(port string) string { return \"localhost:\" + port }\n"
+	if err := os.WriteFile(filepath.Join(dir, integrationFile), []byte(other), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if found, err := floatingImages(dir, map[string]bool{"postgres": true}); err != nil || len(found) != 0 {
+		t.Errorf("an address join is not an image, got %v %v", found, err)
+	}
+}
+
 func TestFloatingImageGuardAcceptsPinsAndTestData(t *testing.T) {
 	repositories := map[string]bool{"postgres": true}
 	declarations := []string{
@@ -129,15 +147,36 @@ func floatingImages(root string, repositories map[string]bool) ([]string, error)
 			return err
 		}
 		ast.Inspect(parsed, func(node ast.Node) bool {
-			literal, ok := node.(*ast.BasicLit)
-			if ok && literal.Kind == token.STRING && isFloatingImage(literal.Value, repositories) {
-				found = append(found, path+":"+strconv.Itoa(fileSet.Position(literal.Pos()).Line))
+			switch n := node.(type) {
+			case *ast.BasicLit:
+				if n.Kind == token.STRING && isFloatingImage(n.Value, repositories) {
+					found = append(found, path+":"+strconv.Itoa(fileSet.Position(n.Pos()).Line))
+				}
+			case *ast.BinaryExpr:
+				if isTagJoin(n, repositories) {
+					found = append(found, path+":"+strconv.Itoa(fileSet.Position(n.Pos()).Line))
+				}
 			}
 			return true
 		})
 		return nil
 	})
 	return found, err
+}
+
+// isTagJoin is true for "repo:" + x where repo is a mirrored repository: the tag comes from a variable,
+// so the image is floating whatever x holds.
+func isTagJoin(expression *ast.BinaryExpr, repositories map[string]bool) bool {
+	literal, ok := expression.X.(*ast.BasicLit)
+	if expression.Op != token.ADD || !ok || literal.Kind != token.STRING {
+		return false
+	}
+	prefix, err := strconv.Unquote(literal.Value)
+	if err != nil || !strings.HasSuffix(prefix, ":") {
+		return false
+	}
+	path, isHub := hubPath(strings.TrimSuffix(prefix, ":"))
+	return isHub && repositories[path]
 }
 
 func isFloatingImage(quoted string, repositories map[string]bool) bool {
