@@ -13,6 +13,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"testing"
@@ -34,12 +35,14 @@ func New(t *testing.T) *postgres.Store {
 	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		t.Fatal(err)
 	}
-	pgContainer, err := pgmod.Run(ctx, testimages.Postgres16Alpine,
-		pgmod.WithDatabase("platform_test"),
-		pgmod.WithUsername("platform"),
-		pgmod.WithPassword(containerPwd),
-		pgready.Wait(),
-	)
+	pgContainer, err := containerstart.Start(ctx, func() (*pgmod.PostgresContainer, error) {
+		return pgmod.Run(ctx, testimages.Postgres16Alpine,
+			pgmod.WithDatabase("platform_test"),
+			pgmod.WithUsername("platform"),
+			pgmod.WithPassword(containerPwd),
+			pgready.Wait(),
+		)
+	}, terminatePostgres)
 	if err != nil {
 		t.Fatalf("start postgres container: %v", err)
 	}
@@ -60,4 +63,11 @@ func New(t *testing.T) *postgres.Store {
 		t.Fatal(err)
 	}
 	return store
+}
+
+// terminatePostgres removes what a failed start left behind.
+func terminatePostgres(ctx context.Context, container *pgmod.PostgresContainer) {
+	if container != nil {
+		_ = container.Terminate(ctx)
+	}
 }
