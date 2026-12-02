@@ -194,8 +194,33 @@ func TestMySQLRenameIntoAnUnknownDatabaseIsUnchecked(t *testing.T) {
 			t.Errorf("%q: ops %v unchecked %v", sql, got.Ops, got.Unchecked)
 		}
 	}
-	got := Analyze("RENAME TABLE shop.a TO shop.b", MySQL)
-	wantOps(t, got, RenameTable{Table: "a", NewName: "b"})
+}
+
+// The MySQL dialect is not told the project's database, so a name qualified
+// with any database may be another one's: nothing is claimed about it.
+func TestMySQLNameInAnUnknownDatabaseIsUnchecked(t *testing.T) {
+	cases := []struct {
+		sql  string
+		want []Op
+	}{
+		{"DROP TABLE otherdb.users", nil},
+		{"DROP TABLE orders, otherdb.users", []Op{DropTable{Table: "orders"}}},
+		{"ALTER TABLE otherdb.users DROP COLUMN email", nil},
+		{"RENAME TABLE shop.a TO shop.b", nil},
+		{"ALTER TABLE orders ADD CONSTRAINT fk_u FOREIGN KEY (u) REFERENCES otherdb.users (id)", nil},
+	}
+	for _, tc := range cases {
+		got := Analyze(tc.sql, MySQL)
+		if !reflect.DeepEqual(got.Ops, tc.want) || len(got.Unchecked) != 1 {
+			t.Errorf("%q: ops %v unchecked %v", tc.sql, got.Ops, got.Unchecked)
+		}
+	}
+	wantOps(t, Analyze("DROP TABLE users", MySQL), DropTable{Table: "users"})
+	wantOps(t, Analyze("DROP TABLE otherdb.users", MySQL.In("shop")))
+	key := Analyze("ALTER TABLE orders ADD COLUMN r int REFERENCES other.customers (id)", Postgres.In(""))
+	if len(key.Unchecked) != 1 {
+		t.Errorf("a key into an unknown schema: ops %v unchecked %v", key.Ops, key.Unchecked)
+	}
 }
 
 func TestOpsAndUncheckedCarryTheirStatement(t *testing.T) {

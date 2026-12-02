@@ -1,6 +1,7 @@
 package apidiff
 
 import (
+	"maps"
 	"slices"
 	"testing"
 
@@ -307,7 +308,7 @@ func TestARenameRedoneLaterNamesTheLaterStatement(t *testing.T) {
 }
 
 func enumShop() Snapshot {
-	return Snapshot{Schema: "public", Enums: map[string]string{"mood": "happy,sad"}, Tables: map[string]Table{"t": {Name: "t", Columns: []Column{
+	return Snapshot{Schema: "public", Enums: map[TypeName]string{{Schema: "public", Name: "mood"}: "happy,sad"}, Tables: map[string]Table{"t": {Name: "t", Columns: []Column{
 		{Name: "mood", DataType: "USER-DEFINED", Udt: "mood", Labels: "happy,sad", Nullable: true},
 		{Name: "note", DataType: "text", Nullable: true}}}}}
 }
@@ -320,11 +321,21 @@ func TestEnumColumnRetypedToTextChangesType(t *testing.T) {
 }
 
 func TestTextColumnRetypedToEnumChangesType(t *testing.T) {
-	for _, dataType := range []string{"mood", "public mood"} {
-		f := find(t, checkOps(enumShop(), []Op{SetColumnType{Table: "t", Column: "note", DataType: dataType}}), KindTypeChanged, "t", "note")
-		if f.To != "enum mood(happy,sad)" {
-			t.Fatalf("%s: to %q", dataType, f.To)
+	for _, typeSchema := range []string{"", "public"} {
+		retype := SetColumnType{Table: "t", Column: "note", DataType: "mood", TypeSchema: typeSchema}
+		if f := find(t, checkOps(enumShop(), []Op{retype}), KindTypeChanged, "t", "note"); f.To != "enum mood(happy,sad)" {
+			t.Fatalf("%q: to %q", typeSchema, f.To)
 		}
+	}
+	inApp := enumShop()
+	inApp.Schema = "app"
+	if f := find(t, checkOps(inApp, []Op{SetColumnType{Table: "t", Column: "note", DataType: "mood"}}), KindTypeChanged, "t", "note"); f.To != "enum mood(happy,sad)" {
+		t.Fatalf("a bare name found on the default search path: to %q", f.To)
+	}
+	inApp.Enums = maps.Clone(inApp.Enums)
+	inApp.Enums[TypeName{Schema: "app", Name: "mood"}] = "calm"
+	if f := find(t, checkOps(inApp, []Op{SetColumnType{Table: "t", Column: "note", DataType: "mood"}}), KindTypeChanged, "t", "note"); f.To != "enum mood(calm)" {
+		t.Fatalf("a bare name is first looked for in the snapshot's schema: to %q", f.To)
 	}
 	if got := checkOps(enumShop(), []Op{SetColumnType{Table: "t", Column: "mood", DataType: "mood"}}); len(got) != 0 {
 		t.Fatalf("same enum: %v", kinds(got))

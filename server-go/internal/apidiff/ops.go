@@ -2,7 +2,6 @@ package apidiff
 
 import (
 	"slices"
-	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/schema"
 )
@@ -27,9 +26,13 @@ type (
 		Table  string
 		Column Column
 	}
-	DropColumn     struct{ Table, Column string }
-	RenameColumn   struct{ Table, Column, NewName string }
-	SetColumnType  struct{ Table, Column, DataType, ElementType string }
+	DropColumn    struct{ Table, Column string }
+	RenameColumn  struct{ Table, Column, NewName string }
+	SetColumnType struct {
+		Table, Column, DataType, ElementType string
+		// TypeSchema is the schema the type is qualified with, if any.
+		TypeSchema string
+	}
 	SetNotNull     struct{ Table, Column string }
 	DropDefault    struct{ Table, Column string }
 	SetDefault     struct{ Table, Column string }
@@ -183,14 +186,13 @@ func (op RenameColumn) apply(s *state) {
 	}
 }
 
-// apply retypes the column; a Postgres enum type is known by its name.
+// apply retypes the column; a Postgres enum type is known by its schema and name.
 func (op SetColumnType) apply(s *state) {
-	udt := strings.TrimPrefix(op.DataType, s.snap.Schema+" ")
-	labels, isEnum := s.snap.Enums[udt]
+	labels, isEnum := s.snap.enumLabels(op.TypeSchema, op.DataType)
 	s.editColumn(op.Table, op.Column, func(c *Column) {
 		c.DataType, c.ElementType, c.Udt, c.Labels = op.DataType, op.ElementType, "", ""
 		if isEnum && op.ElementType == "" {
-			c.Udt, c.Labels = udt, labels
+			c.Udt, c.Labels = op.DataType, labels
 		}
 	})
 }

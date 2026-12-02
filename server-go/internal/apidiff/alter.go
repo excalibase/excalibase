@@ -11,7 +11,11 @@ func (p *parser) alterTable() {
 		p.unchecked()
 		return
 	}
-	if !p.ours(table) {
+	switch ours, known := p.ours(table); {
+	case !known:
+		p.unchecked()
+		return
+	case !ours:
 		return
 	}
 	rest := p.toks[p.at:]
@@ -131,11 +135,12 @@ func (p *parser) reference(key AddForeignKey) bool {
 	if key.TargetColumn, ok = p.identifier(); !ok || !p.peek().isPunct(")") {
 		return false
 	}
-	if p.ours(target) {
+	ours, known := p.ours(target)
+	if ours {
 		key.TargetTable = target.name
 		p.add(key)
 	}
-	return true
+	return known
 }
 
 func (p *parser) dropAction(table string) bool {
@@ -201,9 +206,10 @@ func (p *parser) alterColumn(table string) bool {
 	}
 	switch {
 	case p.accept("type"), p.acceptAll("set", "data", "type"):
-		dataType, element, typed := p.dataType()
+		written, typed := p.dataType()
 		if typed {
-			p.add(SetColumnType{Table: table, Column: column, DataType: dataType, ElementType: element})
+			p.add(SetColumnType{Table: table, Column: column, DataType: written.name, ElementType: written.element,
+				TypeSchema: written.schema})
 		}
 		return typed
 	case p.acceptAll("set", "not", "null"):

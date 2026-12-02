@@ -17,7 +17,8 @@ type enumSource interface {
 
 // enumUse is one enum type with its labels and, when a column uses it, that column.
 type enumUse struct {
-	typeName, labels, table, column string
+	typeName              TypeName
+	labels, table, column string
 }
 
 type postgresSource struct {
@@ -30,15 +31,16 @@ func PostgresSource(introspector *schema.Introspector) Source {
 }
 
 const enumsQuery = `
-SELECT t.typname, string_agg(e.enumlabel, ',' ORDER BY e.enumsortorder),
+SELECT n.nspname, t.typname, string_agg(e.enumlabel, ',' ORDER BY e.enumsortorder),
        coalesce(c.table_name, ''), coalesce(c.column_name, '')
 FROM pg_type t
 JOIN pg_namespace n ON n.oid = t.typnamespace
 JOIN pg_enum e ON e.enumtypid = t.oid
 LEFT JOIN information_schema.columns c
        ON c.udt_schema = n.nspname AND c.udt_name = t.typname AND c.table_schema = $1
-WHERE n.nspname = $1 OR c.table_name IS NOT NULL
-GROUP BY t.typname, c.table_name, c.column_name`
+WHERE n.nspname IN ($1, 'public') OR c.table_name IS NOT NULL
+GROUP BY n.nspname, t.typname, c.table_name, c.column_name
+ORDER BY n.nspname, t.typname, c.table_name, c.column_name`
 
 func (postgresSource) enums(ctx context.Context, db *sql.DB, schemaName string) ([]enumUse, error) {
 	rows, err := db.QueryContext(ctx, enumsQuery, schemaName)
@@ -49,7 +51,7 @@ func (postgresSource) enums(ctx context.Context, db *sql.DB, schemaName string) 
 	var uses []enumUse
 	for rows.Next() {
 		var use enumUse
-		if err := rows.Scan(&use.typeName, &use.labels, &use.table, &use.column); err != nil {
+		if err := rows.Scan(&use.typeName.Schema, &use.typeName.Name, &use.labels, &use.table, &use.column); err != nil {
 			return nil, fmt.Errorf("scan enum: %w", err)
 		}
 		uses = append(uses, use)
@@ -67,12 +69,12 @@ func loadEnums(ctx context.Context, db *sql.DB, source Source, snapshot *Snapsho
 	if err != nil {
 		return err
 	}
-	snapshot.Enums = make(map[string]string, len(uses))
+	snapshot.Enums = make(map[TypeName]string, len(uses))
 	for _, use := range uses {
 		snapshot.Enums[use.typeName] = use.labels
 		table, loaded := snapshot.Tables[use.table]
 		if at, found := table.column(use.column); loaded && found {
-			table.Columns[at].Udt, table.Columns[at].Labels = use.typeName, use.labels
+			table.Columns[at].Udt, table.Columns[at].Labels = use.typeName.Name, use.labels
 		}
 	}
 	return nil

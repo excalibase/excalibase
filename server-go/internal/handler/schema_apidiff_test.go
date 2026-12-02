@@ -23,7 +23,7 @@ func expectShopSchema(mock sqlmock.Sqlmock) {
 			AddRow("note", "text", "YES", nil, 2, nil, nil, nil, "", false, false).
 			AddRow("total", "integer", "YES", nil, 3, nil, nil, nil, "", false, false))
 	mock.ExpectQuery(`pg_enum`).WithArgs("public").
-		WillReturnRows(sqlmock.NewRows([]string{"type", "labels", "table", "column"}))
+		WillReturnRows(sqlmock.NewRows([]string{"schema", "type", "labels", "table", "column"}))
 }
 
 func apiAdvice(t *testing.T, body string) []migrationcheck.Finding {

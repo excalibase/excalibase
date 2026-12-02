@@ -146,8 +146,10 @@ func TestRunNumbersFindingsAndUncheckedByStatement(t *testing.T) {
 	}
 }
 
-// The enum labels come from the catalogue the handler really reads.
-func TestPostgresEnumColumnsLoadThroughTheIntrospector(t *testing.T) {
+// enumReview runs script against table t (mood USER-DEFINED, note text) in
+// public, through the catalogue the handler really reads, with the given enum rows.
+func enumReview(t *testing.T, script string, enumRows *sqlmock.Rows) Review {
+	t.Helper()
 	db, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatal(err)
@@ -161,22 +163,69 @@ func TestPostgresEnumColumnsLoadThroughTheIntrospector(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"c", "t", "n", "d", "o", "l", "p", "s", "e", "pk", "u"}).
 			AddRow("mood", "USER-DEFINED", "YES", nil, 1, nil, nil, nil, "", false, false).
 			AddRow("note", "text", "YES", nil, 2, nil, nil, nil, "", false, false))
-	mock.ExpectQuery(`pg_enum`).WithArgs("public").
-		WillReturnRows(sqlmock.NewRows([]string{"type", "labels", "table", "column"}).
-			AddRow("mood", "happy,sad", "t", "mood").AddRow("level", "low,high", "", ""))
+	mock.ExpectQuery(`pg_enum[\s\S]*ORDER BY n.nspname, t.typname`).WithArgs("public").WillReturnRows(enumRows)
 	open := func() (*sql.DB, error) { return db, nil }
 	review, err := Run(context.Background(), Request{Open: open, Source: PostgresSource(schema.NewIntrospector()),
-		Script: `ALTER TABLE t ALTER COLUMN mood TYPE text, ALTER COLUMN note TYPE level USING note::level`, Dialect: Postgres})
+		Script: script, Dialect: Postgres})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+	return review
+}
+
+func enumRows() *sqlmock.Rows {
+	return sqlmock.NewRows([]string{"schema", "type", "labels", "table", "column"})
+}
+
+// The enum labels come from the catalogue the handler really reads.
+func TestPostgresEnumColumnsLoadThroughTheIntrospector(t *testing.T) {
+	review := enumReview(t, `ALTER TABLE t ALTER COLUMN mood TYPE text, ALTER COLUMN note TYPE level USING note::level`,
+		enumRows().AddRow("public", "mood", "happy,sad", "t", "mood").AddRow("public", "level", "low,high", "", ""))
 	if f := find(t, review.Findings, KindTypeChanged, "t", "mood"); f.From != "enum mood(happy,sad)" || f.To != "String" {
 		t.Fatalf("%+v", f)
 	}
 	if f := find(t, review.Findings, KindTypeChanged, "t", "note"); f.To != "enum level(low,high)" {
 		t.Fatalf("%+v", f)
 	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatal(err)
+}
+
+// Two enum types may share a name in different schemas: a bare name is the
+// one in the snapshot's schema, a qualified name the one it names.
+func TestEnumsOfTheSameNameInTwoSchemasStayApart(t *testing.T) {
+	rows := func() *sqlmock.Rows {
+		return enumRows().AddRow("public", "level", "low,high", "", "").AddRow("audit", "level", "info,warn", "t", "mood")
+	}
+	review := enumReview(t, `ALTER TABLE t ALTER COLUMN note TYPE level`, rows())
+	if f := find(t, review.Findings, KindTypeChanged, "t", "note"); f.To != "enum level(low,high)" {
+		t.Fatalf("bare name: %+v", f)
+	}
+	review = enumReview(t, `ALTER TABLE t ALTER COLUMN note TYPE audit.level`, rows())
+	if f := find(t, review.Findings, KindTypeChanged, "t", "note"); f.To != "enum level(info,warn)" {
+		t.Fatalf("qualified name: %+v", f)
+	}
+	if review := enumReview(t, `ALTER TABLE t ALTER COLUMN mood TYPE audit.level`, rows()); len(review.Findings) != 0 {
+		t.Fatalf("same enum: %+v", review.Findings)
+	}
+	review = enumReview(t, `ALTER TABLE t ALTER COLUMN mood TYPE other.level`, rows())
+	if f := find(t, review.Findings, KindTypeChanged, "t", "mood"); f.To != "String" {
+		t.Fatalf("a schema with no such enum: %+v", f)
+	}
+}
+
+// A quoted type name keeps its case, as Postgres keeps it; an unquoted one folds.
+func TestAQuotedEnumNameKeepsItsCase(t *testing.T) {
+	rows := func() *sqlmock.Rows { return enumRows().AddRow("public", "Mood", "happy,sad", "t", "mood") }
+	if review := enumReview(t, `ALTER TABLE t ALTER COLUMN mood TYPE "Mood"`, rows()); len(review.Findings) != 0 {
+		t.Fatalf("same enum: %+v", review.Findings)
+	}
+	if review := enumReview(t, `ALTER TABLE t ALTER COLUMN mood TYPE public."Mood"`, rows()); len(review.Findings) != 0 {
+		t.Fatalf("same enum, qualified: %+v", review.Findings)
+	}
+	review := enumReview(t, `ALTER TABLE t ALTER COLUMN mood TYPE Mood`, rows())
+	if f := find(t, review.Findings, KindTypeChanged, "t", "mood"); f.To != "String" {
+		t.Fatalf("unquoted folds to mood, which is no enum: %+v", f)
 	}
 }

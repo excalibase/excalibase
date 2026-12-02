@@ -7,7 +7,8 @@ import (
 )
 
 // Dialect says how SQL is read. Schema is the schema (MySQL: database) the
-// snapshot covers: a name qualified with another one is not in it.
+// snapshot covers: a name qualified with another one is not in it. Without
+// it, a qualified name cannot be placed and its statement is left unchecked.
 type Dialect struct {
 	MySQL  bool
 	Schema string
@@ -176,9 +177,17 @@ func (p *parser) name() (qualifiedName, bool) {
 	return qualifiedName{schema: first, name: second}, ok
 }
 
-// ours is false for a name in another schema.
-func (p *parser) ours(n qualifiedName) bool {
-	return n.schema == "" || p.dialect.Schema == "" || strings.EqualFold(n.schema, p.dialect.Schema)
+// ours is false for a name in another schema. known is false for a
+// qualified name when the dialect is not told its own schema (MySQL: the
+// project's database), so the two cannot be compared.
+func (p *parser) ours(n qualifiedName) (ours, known bool) {
+	switch {
+	case n.schema == "":
+		return true, true
+	case p.dialect.Schema == "":
+		return false, false
+	}
+	return strings.EqualFold(n.schema, p.dialect.Schema), true
 }
 
 // staysIn says whether renaming from to to keeps the table in the same
@@ -199,10 +208,11 @@ func (p *parser) staysIn(from, to qualifiedName) (stays, known bool) {
 // another schema; false when where it goes cannot be told.
 func (p *parser) renameTo(from, to qualifiedName) bool {
 	stays, known := p.staysIn(from, to)
+	ours, fromKnown := p.ours(from)
 	switch {
-	case !known:
+	case !known, !fromKnown:
 		return false
-	case !p.ours(from):
+	case !ours:
 	case stays:
 		p.add(RenameTable{Table: from.name, NewName: to.name})
 	default:
@@ -287,7 +297,10 @@ func (p *parser) dropTables() {
 			p.unchecked()
 			return
 		}
-		if p.ours(table) {
+		switch ours, known := p.ours(table); {
+		case !known:
+			p.unchecked()
+		case ours:
 			p.add(DropTable{Table: table.name})
 		}
 		if !p.peek().isPunct(",") {

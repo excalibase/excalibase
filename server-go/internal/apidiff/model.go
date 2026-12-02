@@ -42,7 +42,28 @@ type Snapshot struct {
 	Tables map[string]Table
 	Keys   []schema.RelationshipInfo
 	// Enums maps each Postgres enum type a column may take to its labels.
-	Enums map[string]string
+	Enums map[TypeName]string
+}
+
+// TypeName is a Postgres type's schema and name.
+type TypeName struct {
+	Schema, Name string
+}
+
+// enumLabels finds the enum type a retype names: a qualified name in its own
+// schema, a bare one in the snapshot's schema and then in public, the schema
+// Postgres' default search path reaches.
+func (s Snapshot) enumLabels(schema, name string) (string, bool) {
+	searched := []string{schema}
+	if schema == "" {
+		searched = []string{s.Schema, "public"}
+	}
+	for _, in := range searched {
+		if labels, found := s.Enums[TypeName{Schema: in, Name: name}]; found {
+			return labels, true
+		}
+	}
+	return "", false
 }
 
 // clone copies everything an Op may change, so a snapshot is never mutated.
