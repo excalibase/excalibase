@@ -89,6 +89,15 @@ func TestTheLimitSweeperAlsoRunsWithAppHostingOffSoFunctionRuntimesAreCapped(t *
 	}
 }
 
+func TestTheLimitSweeperWaitsForRolloutsWhileAppHostingIsOn(t *testing.T) {
+	cfg := config.AppConfig{AppTmpPercent: 25, AppHostingEnabled: true, DarkFeatures: []features.Feature{features.FreeLimits}}
+	apps := service.NewAppDeployService(nil, nil, nil, nil, nil, k8s.AppRenderOptions{})
+	startFreeLimitSweeper(cfg, nil, apps, nil)()
+	if apps.RolloutsSettled() {
+		t.Error("with app hosting on, deploys still have to settle before the limits sweep")
+	}
+}
+
 func TestTheLimitSweeperDoesNotMarkRolloutsSettledWhileTheFlagIsOff(t *testing.T) {
 	apps := service.NewAppDeployService(nil, nil, nil, nil, nil, k8s.AppRenderOptions{})
 	startFreeLimitSweeper(config.AppConfig{AppTmpPercent: 25}, nil, apps, nil)()

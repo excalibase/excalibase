@@ -113,7 +113,9 @@ type RuntimeLimiter interface {
 func (s *AppDeployService) SetRuntimeLimiter(limiter RuntimeLimiter) { s.runtimeLimiter = limiter }
 
 func (s *AppDeployService) enforceFreeLimitsPass(ctx context.Context) {
-	s.enforceAppLimits(ctx)
+	if !s.appHostingOff.Load() {
+		s.enforceAppLimits(ctx)
+	}
 	if s.runtimeLimiter != nil && ctx.Err() == nil {
 		s.runtimeLimiter.EnforceRuntimeLimits(ctx)
 	}

@@ -77,7 +77,7 @@ func startFreeLimitSweeper(cfg config.AppConfig, sqlStore storage.PlatformStore,
 	}
 	warnIfLimitsCannotBeEnforced(cfg)
 	if !cfg.AppHostingEnabled {
-		apps.NoRolloutsToSettle() // function runtimes are still capped; there are no deploys to wait for
+		apps.AppHostingOff() // function runtimes are still capped; apps and their deploys are not
 	}
 	if functions != nil {
 		apps.SetRuntimeLimiter(functions)

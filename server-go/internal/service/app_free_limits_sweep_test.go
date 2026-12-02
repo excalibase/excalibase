@@ -726,13 +726,36 @@ func TestAnAppWhoseLiveDeployCannotBeReadIsLeftForTheNextPass(t *testing.T) {
 	}
 }
 
-func TestWithNoRolloutsToSettleTheLimitsSweepMayRunAtOnce(t *testing.T) {
+func TestWithAppHostingOffTheLimitsSweepMayRunAtOnce(t *testing.T) {
 	svc := NewAppDeployService(nil, nil, nil, nil, nil, k8s.AppRenderOptions{})
 	if svc.RolloutsSettled() {
 		t.Fatal("a new service has settled nothing")
 	}
-	svc.NoRolloutsToSettle()
+	svc.AppHostingOff()
 	if !svc.RolloutsSettled() {
 		t.Error("app hosting off means there are no deploys to wait for")
 	}
+}
+
+func TestWithAppHostingOffAPassHoldsFunctionRuntimesAndLeavesAppsAlone(t *testing.T) {
+	svc, plan, kube, _ := runningOn(t, domain.Standard, true)
+	limiter := &countingRuntimeLimiter{}
+	svc.SetRuntimeLimiter(limiter)
+	svc.AppHostingOff()
+	plan.set(domain.Free)
+	svc.EnforceFreeLimits(context.Background())
+	if got := kubeCallsWith(kube, "ApplyAppLimits:"); got != 0 {
+		t.Errorf("an app was limited %d times with app hosting off", got)
+	}
+	if got := limiter.passes.Load(); got != 1 {
+		t.Errorf("function runtimes were limited %d times, want 1", got)
+	}
+}
+
+func TestWithAppHostingOffAnAppLeftRunningWithoutARuntimeDoesNotCrashAPass(t *testing.T) {
+	svc, plan, _, _ := runningOn(t, domain.Standard, true)
+	svc.runtime = nil
+	svc.AppHostingOff()
+	plan.set(domain.Free)
+	svc.EnforceFreeLimits(context.Background())
 }
