@@ -13,6 +13,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
 	"github.com/excalibase/provisioning-poc/internal/scheduler"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -82,7 +83,38 @@ func (h *FunctionHandler) InternalSchedule(w http.ResponseWriter, r *http.Reques
 		httpError(w, "could not record the scheduler calls", http.StatusInternalServerError)
 		return
 	}
+	h.wakeTasks(r.Context(), projectID, ops)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// DueNotifier tells the shared due-work table that a project's work of one kind
+// is due at the given time.
+type DueNotifier func(ctx context.Context, kind, projectID string, due time.Time) error
+
+// wakeTasks marks the project's task row due at its earliest new task. The tasks
+// are committed already, so a failed wake is logged, not returned: the row's
+// safety interval picks the tasks up, and an error here would make the runtime
+// retry calls that took effect.
+func (h *FunctionHandler) wakeTasks(ctx context.Context, projectID string, ops []scheduleOp) {
+	if h.dueNotify == nil {
+		return
+	}
+	var earliest *time.Time
+	for _, op := range ops {
+		if op.Op != "schedule" || op.ScheduledForMs == nil {
+			continue
+		}
+		due := time.UnixMilli(*op.ScheduledForMs).UTC()
+		if earliest == nil || due.Before(*earliest) {
+			earliest = &due
+		}
+	}
+	if earliest == nil {
+		return
+	}
+	if err := h.dueNotify(ctx, storage.DueFunctionTasks, projectID, *earliest); err != nil {
+		log.Printf("scheduler: wake the task row of %s: %v", projectID, err)
+	}
 }
 
 func decodeScheduleOps(w http.ResponseWriter, r *http.Request) ([]scheduleOp, error) {

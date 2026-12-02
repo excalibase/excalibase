@@ -225,6 +225,12 @@ type AppConfig struct {
 	// EXCALIBASE_SCHEDULER_ENABLED=false leaves it off (operators running
 	// the worker out of process don't want a replica competing for claims).
 	SchedulerEnabled bool
+	// DueWorkEnabled runs function tasks, function cron and scheduled backups
+	// from the shared due-work table (EXC-424) instead of the per-project sweep
+	// and the per-replica backup cron. Off keeps those, so the cutover is one
+	// switch; the table is kept current either way.
+	// EXCALIBASE_DUE_WORK_ENABLED.
+	DueWorkEnabled bool
 	// SchedulerPollInterval is the task-queue cadence
 	// (EXCALIBASE_SCHEDULER_POLL_MS) and SchedulerCronInterval the cron
 	// registry cadence (EXCALIBASE_CRON_POLL_MS).
@@ -702,6 +708,7 @@ func load() AppConfig {
 		PlatformDBMaxConns:             envPlatformDBMaxConns(),
 		ProvisioningReplicas:           envPositiveInt("PROVISIONING_REPLICAS", 1),
 		SchedulerEnabled:               envBool("EXCALIBASE_SCHEDULER_ENABLED", true),
+		DueWorkEnabled:                 envBool("EXCALIBASE_DUE_WORK_ENABLED", false),
 		SchedulerPollInterval:          envMillis("EXCALIBASE_SCHEDULER_POLL_MS", defaultSchedulerPoll),
 		SchedulerCronInterval:          envMillis("EXCALIBASE_CRON_POLL_MS", defaultSchedulerCronPoll),
 		AutoMigrate:                    envBool("EXCALIBASE_AUTO_MIGRATE", true),
@@ -848,6 +855,7 @@ type Flag struct {
 func (c AppConfig) FeatureFlags() []Flag {
 	return []Flag{
 		{Env: "EXCALIBASE_SCHEDULER_ENABLED", Field: "SchedulerEnabled", Enabled: c.SchedulerEnabled},
+		{Env: "EXCALIBASE_DUE_WORK_ENABLED", Field: "DueWorkEnabled", Enabled: c.DueWorkEnabled},
 		{Env: "EXCALIBASE_AUTO_MIGRATE", Field: "AutoMigrate", Enabled: c.AutoMigrate},
 		{Env: "MIGRATIONS_AT_BOOT", Field: "MigrationsAtBoot", Enabled: c.MigrationsAtBoot},
 		{Env: "EXCALIBASE_AUTOPAUSE_ENABLED", Field: "AutoPauseEnabled", Enabled: c.AutoPauseEnabled},

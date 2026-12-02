@@ -350,6 +350,8 @@ func runServer(cfg config.AppConfig) {
 
 	fnSchedHandles := startFunctionScheduler(cfg, sqlStore, fnHandler, projectDB)
 	defer fnSchedHandles.Stop()
+	fnHandler.SetDueNotifier(dueNotifierOf(sqlStore))
+	defer startDueWork(cfg, sqlStore, store, fnHandler, projectDB, deps.backupHandler)()
 
 	// Runtimes made before the sandbox class was required move into it now,
 	// in the background: a cluster that cannot offer it fails functions, never boot.
@@ -452,6 +454,7 @@ func runServer(cfg config.AppConfig) {
 	defer stopSiteBuilds()
 
 	wiringDeps := featureWiringDeps(fnHandler, projectDB, pauseSvc)
+	wiringDeps.DueWorkStore = dueWorkStoreOf(sqlStore) != nil
 	wiringDeps.SitesAvailable, wiringDeps.SiteBuildRunner = cfg.SitesAvailable(), deps.siteBuilds.wired
 	checkFeatureWiring(cfg, wiringDeps)
 
@@ -992,7 +995,12 @@ func startBackupScheduler(cfg config.AppConfig, sqlStore storage.PlatformStore, 
 		Schedules: sqlStore.BackupSchedules(),
 		Backups:   backupHandler.Service(),
 		Lock:      lock,
+		Due:       dueWorkStoreOf(sqlStore),
 	})
+	if !legacyBackupCronRuns(cfg) {
+		// The dispatcher fires backups; the scheduler only records schedules.
+		return scheduler, scheduler.Stop
+	}
 	if err := scheduler.Start(context.Background()); err != nil {
 		log.Printf("WARN: backup scheduler start: %v", err)
 		return nil, func() {
@@ -1139,7 +1147,7 @@ func startFunctionScheduler(
 	projectDB *projectdb.Opener,
 ) *bootstrap.SchedulerHandles {
 	boot := bootstrap.SchedulerBootConfig{
-		Enabled:          cfg.SchedulerEnabled,
+		Enabled:          legacyFunctionSweepRuns(cfg),
 		PollInterval:     cfg.SchedulerPollInterval,
 		CronPollInterval: cfg.SchedulerCronInterval,
 		CronLeader:       service.NewLeadership(leaderLock(sqlStore, functionCronLockID)),

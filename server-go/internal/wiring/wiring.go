@@ -52,6 +52,8 @@ type Deps struct {
 	FunctionRuntime bool
 	// SitesAvailable is Sites switched on with a complete Cloudflare account.
 	SitesAvailable bool
+	// DueWorkStore is the platform store's shared due-work table (EXC-424).
+	DueWorkStore bool
 	// SiteBuildRunner runs git builds of sites as Jobs, or is single-host, where they are refused by name.
 	SiteBuildRunner bool
 }
@@ -66,6 +68,12 @@ func table(deps Deps) map[string][]Dependency {
 			{Name: "project list", Wired: deps.SchedulerProjects},
 			{Name: "project database resolver", Wired: deps.ProjectDB},
 			{Name: "cron leader election", Wired: deps.CronLeader},
+		},
+		"EXCALIBASE_DUE_WORK_ENABLED": {
+			{Name: "due-work store", Wired: deps.DueWorkStore},
+			{Name: "function scheduler invoker", Wired: deps.SchedulerInvoker},
+			{Name: "project list", Wired: deps.SchedulerProjects},
+			{Name: "project database resolver", Wired: deps.ProjectDB},
 		},
 		"EXCALIBASE_AUTO_MIGRATE": {
 			{Name: "project database resolver", Wired: deps.ProjectDB},
