@@ -52,7 +52,6 @@ func NewContainerProjectHandler(projects storage.ProjectWriteStore, orgs Contain
 func (h *ContainerProjectHandler) SetOrgGuard(guard *orgguard.Guard) { h.guard = guard }
 
 const (
-	statusDeletedWord    = "deleted"
 	errContainerNotEmpty = "this project still holds services; delete them first"
 	errContainerFailed   = "the project request failed"
 )
@@ -165,7 +164,7 @@ func (h *ContainerProjectHandler) Delete(w http.ResponseWriter, r *http.Request)
 	case err != nil:
 		httpError(w, errContainerFailed, http.StatusInternalServerError)
 	default:
-		writeJSON(w, map[string]string{"status": statusDeletedWord})
+		writeJSON(w, deletedBody)
 	}
 }
 
@@ -206,3 +205,5 @@ func containerView(project *domain.Project, services []domain.ProjectService) Co
 	return ContainerProjectView{ID: project.ID, OrgID: project.OrgID, Name: project.Name, Status: project.Status,
 		Namespace: project.Namespace, CreatedAt: project.CreatedAt, Services: services}
 }
+
+var deletedBody = map[string]string{"status": "deleted"}
