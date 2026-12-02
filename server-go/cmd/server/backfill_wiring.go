@@ -34,6 +34,7 @@ func newBackfillHandler(ctx context.Context, cfg config.AppConfig, schema *handl
 	backfills := handler.NewBackfillHandler(schema, jobs, cfg.ProjectDBLockTimeout)
 	manager := backfill.NewManager(ctx, jobs, backfills.Target,
 		backfill.Options{LockBackoff: backfillLockBackoff, MaxBackoff: backfillMaxBackoff}, backfillsPerProject)
+	manager.SetEnabled(func() bool { return features.Enabled(ctx, cfg.Features(), features.Backfill) })
 	backfills.UseManager(manager)
 	go func() {
 		ticker := time.NewTicker(backfillRecoverEvery)
@@ -65,7 +66,7 @@ func mountBackfills(r chi.Router, backfills *handler.BackfillHandler, flags feat
 	reader := r.With(gate, custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore))
 	reader.Get("/backfills", backfills.List)
 	reader.Get("/backfills/{jobId}", backfills.Get)
-	writer := r.With(gate)
+	writer := r.With(gate, custommw.LimitBody(custommw.SchemaBodyLimit))
 	writer.Post("/backfills", backfills.Start)
 	writer.Post("/backfills/{jobId}/stop", backfills.Stop)
 	writer.Post("/backfills/{jobId}/continue", backfills.Resume)

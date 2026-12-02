@@ -80,3 +80,40 @@ func TestParseUpdateMySQLHashIsAComment(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A MySQL double quote is a string with backslash escapes, so a quote escaped
+// inside it cannot hide the end of the statement from the scanner.
+func TestParseUpdateMySQLDoubleQuoteHidesNoComment(t *testing.T) {
+	hostile := `UPDATE t SET a = "\"" , b = 1 WHERE id > 1 OR true -- "`
+	if got, err := ParseUpdate(hostile, MySQL); err == nil {
+		t.Fatalf("accepted %+v", got)
+	}
+	got, err := ParseUpdate(`UPDATE t SET a = "x\"y" WHERE b = 1`, MySQL)
+	if err != nil || got.Set != `a = "x\"y"` {
+		t.Fatalf("%+v %v", got, err)
+	}
+}
+
+func TestParseUpdateRefusesPlaceholders(t *testing.T) {
+	for _, sql := range []string{`UPDATE o SET a = 1 WHERE id = $2`, `UPDATE o SET a = $1`} {
+		if _, err := ParseUpdate(sql, Postgres); err == nil {
+			t.Errorf("accepted %q", sql)
+		}
+	}
+	if _, err := ParseUpdate(`UPDATE o SET a = 1 WHERE id = ?`, MySQL); err == nil {
+		t.Error("accepted ? on MySQL")
+	}
+	if _, err := ParseUpdate(`UPDATE o SET a = '$1 ?'`, Postgres); err != nil {
+		t.Errorf("a placeholder inside a string is text: %v", err)
+	}
+}
+
+func TestParseUpdateMySQLKeepsTheCaseOfNames(t *testing.T) {
+	got, err := ParseUpdate("UPDATE Orders SET Total = 1", MySQL)
+	if err != nil || got.Table != "Orders" {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if pg, _ := ParseUpdate("UPDATE Orders SET Total = 1", Postgres); pg.Table != "orders" {
+		t.Fatalf("Postgres folds unquoted names: %+v", pg)
+	}
+}

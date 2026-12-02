@@ -6,6 +6,8 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"log"
+	"strings"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
@@ -15,6 +17,8 @@ import (
 const (
 	postgresLockNotAvailable = "55P03"
 	mysqlLockWaitTimeout     = 1205
+	// What a caller is told when the database could not be reached; the cause is logged.
+	unreachable = "the project's database could not be reached"
 )
 
 // SQLTarget runs a Plan against a customer database. Every call takes its
@@ -32,24 +36,40 @@ type SQLTarget struct {
 func (t SQLTarget) KeyRange(ctx context.Context) (string, string, bool, error) {
 	db, err := t.Open(ctx)
 	if err != nil {
-		return "", "", false, err
+		return "", "", false, t.refine(err)
 	}
-	var first, last sql.NullString
-	row := db.QueryRowContext(ctx, fmt.Sprintf("SELECT CAST(min(%[1]s) AS CHAR), CAST(max(%[1]s) AS CHAR) FROM %[2]s", t.Plan.quote(t.Plan.Key), t.Plan.table()))
-	if t.Plan.Dialect == Postgres {
-		row = db.QueryRowContext(ctx, fmt.Sprintf("SELECT min(%[1]s)::text, max(%[1]s)::text FROM %[2]s", t.Plan.quote(t.Plan.Key), t.Plan.table()))
+	first, foundFirst, err := t.edgeKey(ctx, db, "ASC")
+	if err != nil || !foundFirst {
+		return "", "", false, t.refine(err)
 	}
-	if err := row.Scan(&first, &last); err != nil {
-		return "", "", false, fmt.Errorf("read the key range: %w", err)
+	last, _, err := t.edgeKey(ctx, db, "DESC")
+	return first, last, err == nil, t.refine(err)
+}
+
+// edgeKey is the smallest or largest key, read as text. It orders and limits
+// rather than using min/max, which uuid has none of.
+func (t SQLTarget) edgeKey(ctx context.Context, db *sql.DB, direction string) (string, bool, error) {
+	key := t.Plan.quote(t.Plan.Key)
+	var edge sql.NullString
+	err := db.QueryRowContext(ctx, fmt.Sprintf("SELECT %s FROM %s ORDER BY %s %s LIMIT 1", t.asText(key), t.Plan.table(), key, direction)).Scan(&edge)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
 	}
-	return first.String, last.String, first.Valid && last.Valid, nil
+	return edge.String, edge.Valid, err
+}
+
+func (t SQLTarget) asText(key string) string {
+	if t.Plan.Dialect == MySQL {
+		return "CAST(" + key + " AS CHAR)"
+	}
+	return key + "::text"
 }
 
 // NextBound finds the key a batch ends at.
 func (t SQLTarget) NextBound(ctx context.Context, last string, hasLast bool, end string) (string, bool, error) {
 	db, err := t.Open(ctx)
 	if err != nil {
-		return "", false, err
+		return "", false, t.refine(err)
 	}
 	var bound sql.NullString
 	err = db.QueryRowContext(ctx, t.boundSQL(hasLast), t.args(last, hasLast, end)...).Scan(&bound)
@@ -57,81 +77,91 @@ func (t SQLTarget) NextBound(ctx context.Context, last string, hasLast bool, end
 		return "", false, nil
 	}
 	if err != nil {
-		return "", false, err
+		return "", false, t.refine(err)
 	}
 	return bound.String, bound.Valid, nil
 }
 
-// boundSQL reads the key as text so uuid and integer keys travel alike.
 func (t SQLTarget) boundSQL(hasLast bool) string {
 	key := t.Plan.quote(t.Plan.Key)
-	cast := key + "::text"
-	if t.Plan.Dialect == MySQL {
-		cast = "CAST(" + key + " AS CHAR)"
-	}
 	return fmt.Sprintf("SELECT %s FROM %s WHERE %s ORDER BY %s LIMIT 1 OFFSET %d",
-		cast, t.Plan.table(), t.Plan.keyRange(hasLast), key, t.Plan.BatchSize-1)
+		t.asText(key), t.Plan.table(), t.Plan.keyRange(hasLast), key, t.Plan.BatchSize-1)
 }
 
 // Apply runs the statement over (last, bound] in one transaction on its own
-// connection, whose lock wait settings are put back before it is returned.
+// connection. The session is set up so the statement reads as the scanner
+// read it, and put back before the connection returns to the pool.
 func (t SQLTarget) Apply(ctx context.Context, last string, hasLast bool, bound string) (int64, error) {
 	db, err := t.Open(ctx)
 	if err != nil {
-		return 0, err
+		return 0, t.refine(err)
 	}
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return 0, err
+		return 0, t.refine(err)
 	}
 	defer conn.Close()
-	if t.Plan.Dialect == MySQL {
-		if err := t.setMySQLLockWait(ctx, conn); err != nil {
-			return 0, err
-		}
-		defer t.resetMySQLLockWait(conn)
+	restore, err := t.pinSession(ctx, conn)
+	if err != nil {
+		return 0, t.refine(err)
 	}
+	defer restore()
 	tx, err := conn.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return 0, t.refine(err)
 	}
 	defer tx.Rollback()
 	if t.Plan.Dialect == Postgres {
-		lock := fmt.Sprintf("SET LOCAL lock_timeout = %d", max(1, t.LockTimeout.Milliseconds()))
-		if _, err := tx.ExecContext(ctx, lock); err != nil {
-			return 0, fmt.Errorf("bound the lock wait: %w", err)
+		for _, setting := range []string{
+			fmt.Sprintf("SET LOCAL lock_timeout = %d", max(1, t.LockTimeout.Milliseconds())),
+			"SET LOCAL standard_conforming_strings = on",
+		} {
+			if _, err := tx.ExecContext(ctx, setting); err != nil {
+				return 0, t.refine(err)
+			}
 		}
 	}
 	result, err := tx.ExecContext(ctx, t.Plan.UpdateSQL(hasLast), t.args(last, hasLast, bound)...)
 	if err != nil {
-		return 0, err
+		return 0, t.refine(err)
 	}
 	rows, err := result.RowsAffected()
 	if err != nil {
-		return 0, err
+		return 0, t.refine(err)
 	}
-	return rows, tx.Commit()
+	return rows, t.refine(tx.Commit())
 }
 
-func (t SQLTarget) setMySQLLockWait(ctx context.Context, conn *sql.Conn) error {
-	seconds := max(1, int64(t.LockTimeout/time.Second))
-	for _, variable := range []string{"innodb_lock_wait_timeout", "lock_wait_timeout"} {
-		if _, err := conn.ExecContext(ctx, fmt.Sprintf("SET SESSION %s = %d", variable, seconds)); err != nil {
-			return fmt.Errorf("bound the lock wait: %w", err)
-		}
+// pinSession makes a MySQL connection read double quotes as strings with
+// backslash escapes, as the scanner does, and returns what puts the previous
+// mode back. The pool already bounds lock waits, so those are left alone.
+func (t SQLTarget) pinSession(ctx context.Context, conn *sql.Conn) (func(), error) {
+	if t.Plan.Dialect != MySQL {
+		return func() {}, nil
 	}
-	return nil
-}
-
-// resetMySQLLockWait drops the connection when it cannot be put back, so a
-// short wait never reaches the next user of the pool.
-func (t SQLTarget) resetMySQLLockWait(conn *sql.Conn) {
-	for _, variable := range []string{"innodb_lock_wait_timeout", "lock_wait_timeout"} {
-		if _, err := conn.ExecContext(context.Background(), "SET SESSION "+variable+" = DEFAULT"); err != nil {
+	var previous string
+	if err := conn.QueryRowContext(ctx, "SELECT @@session.sql_mode").Scan(&previous); err != nil {
+		return nil, err
+	}
+	if _, err := conn.ExecContext(ctx, "SET SESSION sql_mode = ?", withoutQuotingModes(previous)); err != nil {
+		return nil, err
+	}
+	return func() {
+		if _, err := conn.ExecContext(context.Background(), "SET SESSION sql_mode = ?", previous); err != nil {
 			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-			return
+		}
+	}, nil
+}
+
+// withoutQuotingModes drops the sql_mode flags that change how a quote reads.
+func withoutQuotingModes(mode string) string {
+	var kept []string
+	for _, flag := range strings.Split(mode, ",") {
+		if flag = strings.TrimSpace(flag); flag != "" && flag != "ANSI_QUOTES" && flag != "NO_BACKSLASH_ESCAPES" {
+			kept = append(kept, flag)
 		}
 	}
+	return strings.Join(kept, ",")
 }
 
 func (t SQLTarget) args(last string, hasLast bool, bound string) []any {
@@ -150,3 +180,31 @@ func (t SQLTarget) IsLockTimeout(err error) bool {
 	var myError *mysql.MySQLError
 	return errors.As(err, &myError) && myError.Number == mysqlLockWaitTimeout
 }
+
+// refine keeps what the database said about the user's own statement and
+// hides anything else, such as connection detail; the cause is logged.
+func (t SQLTarget) refine(err error) error {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	var pgError *pq.Error
+	if errors.As(err, &pgError) {
+		return reportedError{pgError.Message, err}
+	}
+	var myError *mysql.MySQLError
+	if errors.As(err, &myError) {
+		return reportedError{myError.Message, err}
+	}
+	log.Printf("backfill: %v", err)
+	return reportedError{unreachable, err}
+}
+
+// reportedError reads as the message that is safe to show, and still unwraps
+// to the driver's error so a lock timeout is recognised.
+type reportedError struct {
+	message string
+	cause   error
+}
+
+func (e reportedError) Error() string { return e.message }
+func (e reportedError) Unwrap() error { return e.cause }

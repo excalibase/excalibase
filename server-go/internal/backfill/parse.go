@@ -35,7 +35,7 @@ func ParseUpdate(sql string, d Dialect) (Statement, error) {
 	if err := checkShape(tokens); err != nil {
 		return Statement{}, err
 	}
-	statement, rest, err := readTable(tokens)
+	statement, rest, err := readTable(tokens, d)
 	if err != nil {
 		return Statement{}, err
 	}
@@ -74,6 +74,8 @@ func checkShape(tokens []token) error {
 		switch {
 		case tok.isPunct(";"):
 			return errors.New("a backfill is one statement; remove the extra ';'")
+		case tok.isPunct("?") || isNumberedPlaceholder(tok):
+			return errors.New("placeholders ($1, ?) are not supported in a backfill: each batch binds its own key range")
 		case tok.isPunct("("):
 			depth++
 		case tok.isPunct(")"):
@@ -89,15 +91,24 @@ func checkShape(tokens []token) error {
 	return nil
 }
 
+// nameOf is a table name as the database folds it: Postgres lower-cases an
+// unquoted one, MySQL keeps the case it was written in.
+func nameOf(tok token, d Dialect) string {
+	if tok.kind == wordToken && d == MySQL {
+		return tok.original
+	}
+	return tok.text
+}
+
 // readTable reads the table name after UPDATE and returns what follows it.
-func readTable(tokens []token) (Statement, []token, error) {
+func readTable(tokens []token, d Dialect) (Statement, []token, error) {
 	var parts []string
 	at := 1
 	for at < len(tokens) {
 		if tokens[at].kind != wordToken && tokens[at].kind != nameToken {
 			return Statement{}, nil, errors.New("UPDATE needs a table name")
 		}
-		parts = append(parts, tokens[at].text)
+		parts = append(parts, nameOf(tokens[at], d))
 		at++
 		if at < len(tokens) && tokens[at].isPunct(".") {
 			at++
@@ -199,4 +210,8 @@ func splitAssignment(assignment []token) (string, []token, error) {
 		return "", nil, errors.New("each SET item must be column = value; a (a, b) = (...) list is not supported")
 	}
 	return strings.ToLower(target.text), assignment[end+2:], nil
+}
+
+func isNumberedPlaceholder(tok token) bool {
+	return tok.kind == wordToken && len(tok.text) > 1 && tok.text[0] == '$' && tok.text[1] >= '0' && tok.text[1] <= '9'
 }

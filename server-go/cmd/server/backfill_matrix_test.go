@@ -34,6 +34,7 @@ func (matrixBackfillJobs) StopRequested(context.Context, string) (bool, error) {
 func (matrixBackfillJobs) Reopen(context.Context, string, string) (backfill.Job, error) {
 	return backfill.Job{}, errMatrixBackfills
 }
+func (matrixBackfillJobs) RequestStopProject(context.Context, string) error { return nil }
 func (matrixBackfillJobs) ClaimStale(context.Context, time.Duration) ([]backfill.Job, error) {
 	return nil, nil
 }

@@ -182,3 +182,39 @@ func TestBackfillSurvivesAWrongColumnAsAFailureNotAHang(t *testing.T) {
 		}
 	})
 }
+
+// A project owner can switch standard_conforming_strings off for their
+// database; the batch pins it on, so the scanner's reading of a quote is the
+// server's, and no statement widens its key range.
+func TestBackfillIsNotWidenedByANonStandardStringSetting(t *testing.T) {
+	db := postgresDB(t)
+	mustExec(t, db, "ALTER DATABASE app SET standard_conforming_strings = off")
+	db.SetConnMaxLifetime(time.Nanosecond)
+	hostile := `UPDATE orders SET note = 'a\'' , total = 1 WHERE true --'`
+	statement, err := ParseUpdate(hostile, Postgres)
+	if err != nil {
+		return // refused outright is as good
+	}
+	plan := Plan{Dialect: Postgres, Statement: statement, Key: "id", BatchSize: 1000}
+	target := SQLTarget{Open: func(context.Context) (*sql.DB, error) { return db, nil }, Plan: plan, LockTimeout: time.Second}
+	_, _ = Run(context.Background(), target, &memStore{}, Progress{}, Options{})
+	if changed := countWhere(t, db, "total = 1"); changed != 0 {
+		t.Fatalf("%d rows changed outside the key range", changed)
+	}
+}
+
+func TestBackfillWalksAUUIDKey(t *testing.T) {
+	db := postgresDB(t)
+	mustExec(t, db, "CREATE TABLE tokens (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), used boolean)")
+	mustExec(t, db, "INSERT INTO tokens (used) SELECT NULL FROM generate_series(1, 2300)")
+	statement, err := ParseUpdate("UPDATE tokens SET used = false WHERE used IS NULL", Postgres)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := Plan{Dialect: Postgres, Statement: statement, Key: "id", BatchSize: 1000}
+	target := SQLTarget{Open: func(context.Context) (*sql.DB, error) { return db, nil }, Plan: plan, LockTimeout: time.Second}
+	got, err := Run(context.Background(), target, &memStore{}, Progress{}, Options{})
+	if err != nil || got.Status != StatusDone || got.Rows != 2300 {
+		t.Fatalf("got %+v %v", got, err)
+	}
+}

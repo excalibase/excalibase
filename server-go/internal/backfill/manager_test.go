@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -89,6 +90,17 @@ func (m *memJobs) Reopen(ctx context.Context, projectID, id string) (Job, error)
 	defer m.mu.Unlock()
 	m.jobs[id].StopRequested, m.jobs[id].Progress.Status = false, StatusRunning
 	return *m.jobs[id], nil
+}
+
+func (m *memJobs) RequestStopProject(_ context.Context, projectID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, job := range m.jobs {
+		if job.ProjectID == projectID && job.Active() {
+			job.StopRequested = true
+		}
+	}
+	return nil
 }
 
 func (m *memJobs) ClaimStale(context.Context, time.Duration) ([]Job, error) { return m.stale, nil }
@@ -247,3 +259,44 @@ func (b *blockingTarget) Apply(ctx context.Context, _ string, _ bool, _ string) 
 	}
 }
 func (b *blockingTarget) IsLockTimeout(error) bool { return false }
+
+func TestManagerStopProjectAlsoAsksOtherReplicasToStop(t *testing.T) {
+	store := newMemJobs()
+	live, _ := store.Create(context.Background(), jobFor("p1", "orders"))
+	manager := newTestManager(store, func(Job) Target { return &fakeTarget{max: 5, size: 10} }, 2)
+	manager.StopProject("p1")
+	if stop, _ := store.StopRequested(context.Background(), live.ID); !stop {
+		t.Fatal("a job another replica runs is told to stop through the store")
+	}
+}
+
+func TestManagerStopsRunsWhenTheFeatureGoesOff(t *testing.T) {
+	store := newMemJobs()
+	var on atomic.Bool
+	on.Store(true)
+	manager := newTestManager(store, func(Job) Target { return &fakeTarget{max: 100000, size: 1} }, 2)
+	manager.SetEnabled(on.Load)
+	job, _ := manager.Start(context.Background(), jobFor("p1", "orders"))
+	on.Store(false)
+	manager.Wait()
+	if got := store.status(job.ID); got != StatusStopped {
+		t.Fatalf("status %s", got)
+	}
+}
+
+func TestManagerDoesNotRunTheSameJobTwiceInOneProcess(t *testing.T) {
+	store := newMemJobs()
+	block := make(chan struct{})
+	var calls atomic.Int32
+	manager := newTestManager(store, func(Job) Target { calls.Add(1); return &blockingTarget{release: block} }, 2)
+	job, _ := manager.Start(context.Background(), jobFor("p1", "orders"))
+	store.stale = []Job{job}
+	if err := manager.Recover(context.Background(), time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	close(block)
+	manager.Wait()
+	if calls.Load() != 1 {
+		t.Fatalf("the job started %d times", calls.Load())
+	}
+}

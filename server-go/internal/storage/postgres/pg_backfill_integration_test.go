@@ -5,6 +5,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -80,6 +81,9 @@ func TestBackfillJobs_StopResumeAndProgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got := reopened.Plan.UpdateSQL(true); !strings.Contains(got, "SET a = 1 WHERE") {
+		t.Fatalf("a reopened job lost its statement: %s", got)
+	}
 	if reopened.StopRequested || reopened.Progress.Status != backfill.StatusRunning || reopened.Progress.Last != "500" || !reopened.Progress.HasLast || reopened.Progress.Rows != 500 {
 		t.Fatalf("resume must keep its place and clear the stop: %+v", reopened)
 	}
@@ -102,6 +106,9 @@ func TestBackfillJobs_ClaimStaleTakesOnlyLiveAbandonedJobs(t *testing.T) {
 	claimed, err := jobs.ClaimStale(ctx, time.Minute)
 	if err != nil || len(claimed) != 1 || claimed[0].ID != stale.ID {
 		t.Fatalf("claimed %+v %v (fresh %s)", claimed, err, fresh.ID)
+	}
+	if got := claimed[0].Plan.UpdateSQL(false); !strings.Contains(got, "SET a = 1") {
+		t.Fatalf("a recovered job lost its statement: %s", got)
 	}
 	again, _ := jobs.ClaimStale(ctx, time.Minute)
 	if len(again) != 0 {

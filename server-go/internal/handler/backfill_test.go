@@ -72,6 +72,7 @@ func (m *memBackfills) Reopen(ctx context.Context, projectID, id string) (backfi
 	}
 	return job, backfill.ErrNotResumable
 }
+func (m *memBackfills) RequestStopProject(context.Context, string) error { return nil }
 func (m *memBackfills) ClaimStale(context.Context, time.Duration) ([]backfill.Job, error) {
 	return nil, nil
 }

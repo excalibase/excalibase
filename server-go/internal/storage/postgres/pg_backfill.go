@@ -84,6 +84,16 @@ func (b *BackfillJobs) RequestStop(ctx context.Context, projectID, id string) er
 	return requireOneRow(result)
 }
 
+// RequestStopProject asks every live job of the project to stop.
+func (b *BackfillJobs) RequestStopProject(ctx context.Context, projectID string) error {
+	_, err := b.db.ExecContext(ctx, `UPDATE backfill_jobs SET stop_requested = TRUE
+		WHERE project_id = $1 AND status IN ('running', 'waiting_for_lock')`, projectID)
+	if err != nil {
+		return fmt.Errorf("stop the project's backfills: %w", err)
+	}
+	return nil
+}
+
 // StopRequested reads the stop flag of a job.
 func (b *BackfillJobs) StopRequested(ctx context.Context, id string) (bool, error) {
 	var requested bool
@@ -173,6 +183,9 @@ func scanBackfill(row rowScanner) (backfill.Job, error) {
 		job.Dialect = backfill.MySQL
 	}
 	job.Plan.Dialect = job.Dialect
+	if err := job.Restore(); err != nil {
+		return backfill.Job{}, fmt.Errorf("backfill %s: %w", job.ID, err)
+	}
 	job.Pause = time.Duration(pauseMillis) * time.Millisecond
 	return job, nil
 }

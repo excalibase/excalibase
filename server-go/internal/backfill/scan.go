@@ -27,6 +27,8 @@ type token struct {
 	kind       tokenKind
 	text       string
 	start, end int
+	// original is a word as written, for MySQL names that keep their case.
+	original string
 }
 
 func (t token) isPunct(p string) bool { return t.kind == punctToken && t.text == p }
@@ -64,6 +66,10 @@ func nextToken(src []rune, at int, d Dialect) (token, error) {
 	case ch == '\'':
 		end, err := quotedEnd(src, at, '\'', d == MySQL || escapeStringBefore(src, at))
 		return stringOf(src, at, end, err)
+	case ch == '"' && d == MySQL:
+		// Without ANSI_QUOTES, which each batch's session pins, this is a string.
+		end, err := quotedEnd(src, at, '"', true)
+		return stringOf(src, at, end, err)
 	case ch == '"' || ch == '`':
 		return quotedName(src, at, ch)
 	case ch == '$' && d == Postgres && dollarTag(src, at) != "":
@@ -74,16 +80,17 @@ func nextToken(src []rune, at int, d Dialect) (token, error) {
 		for end < len(src) && isWordRune(src[end]) {
 			end++
 		}
-		return token{wordToken, strings.ToLower(string(src[at:end])), at, end}, nil
+		word := string(src[at:end])
+		return token{kind: wordToken, text: strings.ToLower(word), start: at, end: end, original: word}, nil
 	}
-	return token{punctToken, string(ch), at, at + 1}, nil
+	return token{kind: punctToken, text: string(ch), start: at, end: at + 1}, nil
 }
 
 func stringOf(src []rune, at, end int, err error) (token, error) {
 	if err != nil {
 		return token{}, err
 	}
-	return token{stringToken, string(src[at:end]), at, end}, nil
+	return token{kind: stringToken, text: string(src[at:end]), start: at, end: end}, nil
 }
 
 func quotedName(src []rune, at int, quote rune) (token, error) {
@@ -92,7 +99,7 @@ func quotedName(src []rune, at int, quote rune) (token, error) {
 		return token{}, err
 	}
 	name := strings.ReplaceAll(string(src[at+1:end-1]), string([]rune{quote, quote}), string(quote))
-	return token{nameToken, name, at, end}, nil
+	return token{kind: nameToken, text: name, start: at, end: end}, nil
 }
 
 func isWordRune(ch rune) bool {

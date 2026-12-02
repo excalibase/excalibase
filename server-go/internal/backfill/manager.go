@@ -3,6 +3,7 @@ package backfill
 import (
 	"context"
 	"errors"
+	"log"
 	"sync"
 	"time"
 )
@@ -47,6 +48,9 @@ type JobStore interface {
 	StopRequested(ctx context.Context, id string) (bool, error)
 	// Reopen makes a stopped or failed job running again and clears its stop request.
 	Reopen(ctx context.Context, projectID, id string) (Job, error)
+	// RequestStopProject asks every live job of the project to stop, for the
+	// replicas that do not run them.
+	RequestStopProject(ctx context.Context, projectID string) error
 	// ClaimStale takes the active jobs nobody has saved for olderThan.
 	ClaimStale(ctx context.Context, olderThan time.Duration) ([]Job, error)
 }
@@ -62,6 +66,7 @@ type Manager struct {
 	running map[string]context.CancelFunc
 	group   sync.WaitGroup
 	newRun  func() (context.Context, context.CancelFunc)
+	enabled func() bool
 }
 
 // NewManager makes a manager whose jobs end when base ends.
@@ -70,6 +75,10 @@ func NewManager(base context.Context, store JobStore, newTarget func(Job) Target
 		running: map[string]context.CancelFunc{},
 		newRun:  func() (context.Context, context.CancelFunc) { return context.WithCancel(base) }}
 }
+
+// SetEnabled makes every run check the feature switch before each batch and
+// stop once it is off.
+func (m *Manager) SetEnabled(enabled func() bool) { m.enabled = enabled }
 
 // Start saves job and runs it. A second job on the same table, or more than
 // the project's share, is refused.
@@ -126,12 +135,22 @@ func (m *Manager) Resume(ctx context.Context, projectID, id string) (Job, error)
 // a deletion or a credential change: each keeps its place and can resume.
 func (m *Manager) StopProject(projectID string) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	for key, cancel := range m.running {
 		if projectOf(key) == projectID {
 			cancel()
 		}
 	}
+	m.mu.Unlock()
+	// Another replica may run the project's jobs: it sees this at its next batch.
+	if err := m.store.RequestStopProject(m.baseContext(), projectID); err != nil {
+		log.Printf("backfill: stop the jobs of project %s: %v", projectID, err)
+	}
+}
+
+func (m *Manager) baseContext() context.Context {
+	ctx, cancel := m.newRun()
+	cancel()
+	return context.WithoutCancel(ctx)
 }
 
 // Recover runs the jobs a stopped process left active.
@@ -150,6 +169,11 @@ func (m *Manager) launch(job Job) {
 	runCtx, cancel := m.newRun()
 	key := job.ProjectID + "/" + job.ID
 	m.mu.Lock()
+	if _, already := m.running[key]; already {
+		m.mu.Unlock()
+		cancel()
+		return
+	}
 	m.running[key] = cancel
 	m.mu.Unlock()
 	m.group.Add(1)
@@ -163,7 +187,7 @@ func (m *Manager) launch(job Job) {
 		}()
 		options := m.options
 		options.Pause = job.Pause
-		_, _ = Run(runCtx, m.newTarget(job), jobProgress{store: m.store, id: job.ID}, job.Progress, options)
+		_, _ = Run(runCtx, m.newTarget(job), jobProgress{store: m.store, id: job.ID, enabled: m.enabled}, job.Progress, options)
 	}()
 }
 
@@ -178,8 +202,9 @@ func projectOf(key string) string {
 
 // jobProgress adapts a JobStore to the Store one run reads and writes.
 type jobProgress struct {
-	store JobStore
-	id    string
+	store   JobStore
+	id      string
+	enabled func() bool
 }
 
 func (j jobProgress) Save(ctx context.Context, progress Progress) error {
@@ -187,5 +212,20 @@ func (j jobProgress) Save(ctx context.Context, progress Progress) error {
 }
 
 func (j jobProgress) StopRequested(ctx context.Context) (bool, error) {
+	if j.enabled != nil && !j.enabled() {
+		return true, nil
+	}
 	return j.store.StopRequested(ctx, j.id)
+}
+
+// Restore reads the UPDATE a stored job was started with back into its plan:
+// the store keeps the statement as written, and what it was cut into is
+// derived again whenever the job is loaded.
+func (j *Job) Restore() error {
+	parsed, err := ParseUpdate(j.Statement, j.Dialect)
+	if err != nil {
+		return err
+	}
+	j.Plan.Statement.Set, j.Plan.Statement.Where, j.Plan.Statement.Targets = parsed.Set, parsed.Where, parsed.Targets
+	return nil
 }

@@ -140,6 +140,9 @@ func (h *BackfillHandler) plan(r *http.Request, body startBackfill) (backfill.Jo
 	if err != nil {
 		return backfill.Job{}, badBackfill(err.Error())
 	}
+	if mysql && statement.Schema == defaultSchemaName {
+		statement.Schema = "" // the catalogue reads public as the current database; the batch must not
+	}
 	if statement.Schema == "" && !mysql {
 		statement.Schema = defaultSchemaName
 	}
