@@ -5,11 +5,14 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/migrationcheck"
 	"github.com/excalibase/provisioning-poc/internal/schema"
+	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 )
 
 func expectShopSchema(mock sqlmock.Sqlmock) {
@@ -123,5 +126,31 @@ func TestSchemaHandler_CheckReportsStatementsItCannotRead(t *testing.T) {
 	last := result.Advice[len(result.Advice)-1]
 	if last.Code != "api_unchecked" || last.Severity != "note" {
 		t.Fatalf("%+v", result.Advice)
+	}
+}
+
+// A MySQL project's statements are read in its own database, so `db.table`
+// is ours and `other.table` is not; a project with no database name on record
+// reads no qualified name as its own.
+func TestSchemaHandler_MySQLDialectKnowsTheProjectsDatabase(t *testing.T) {
+	instances := fakestore.NewInstances()
+	for _, inst := range []*domain.DatabaseInstance{
+		{ProjectID: "proj-shop", Status: string(domain.StatusActive), DBType: domain.MySQL, DatabaseName: "shop"},
+		{ProjectID: "proj-bare", Status: string(domain.StatusActive), DBType: domain.MySQL},
+	} {
+		if err := instances.Create(inst); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := NewSchemaHandler(&fakeProjectDB{}, time.Second)
+	h.SetInstanceStore(instances)
+	if got := h.mysqlDialect("proj-shop"); got.Schema != "shop" || !got.MySQL {
+		t.Errorf("got %+v", got)
+	}
+	if got := h.mysqlDialect("proj-bare"); got.Schema != "" || !got.MySQL {
+		t.Errorf("got %+v", got)
+	}
+	if got := h.mysqlDialect("proj-unknown"); got.Schema != "" || !got.MySQL {
+		t.Errorf("got %+v", got)
 	}
 }

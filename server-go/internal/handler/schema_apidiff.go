@@ -24,7 +24,7 @@ func (h *SchemaHandler) apiAdvice(r *http.Request, script string, mysql bool) []
 	req := apidiff.Request{Script: script, Dialect: apidiff.Postgres.In(schemaParam(r)),
 		Source: apidiff.PostgresSource(h.introspector), Project: chi.URLParam(r, snapshotProjectParam)}
 	if mysql {
-		req.Dialect, req.Source = apidiff.MySQL, h.mysql
+		req.Dialect, req.Source = h.mysqlDialect(req.Project), h.mysql
 	}
 	req.Open = func() (*sql.DB, error) {
 		_, db, err := h.catalogFor(r, false)
@@ -51,4 +51,19 @@ func (h *SchemaHandler) apiAdvice(r *http.Request, script string, mysql bool) []
 		})
 	}
 	return advice
+}
+
+// mysqlDialect reads a MySQL project's SQL in its own database, so a name
+// qualified with that database is ours and one qualified with another is not.
+// A project with no database on record gets the dialect with no schema, which
+// leaves every qualified name unchecked.
+func (h *SchemaHandler) mysqlDialect(projectID string) apidiff.Dialect {
+	if h.instances == nil {
+		return apidiff.MySQL
+	}
+	inst, err := h.instances.FindByProjectID(projectID)
+	if err != nil || inst == nil {
+		return apidiff.MySQL
+	}
+	return apidiff.MySQL.In(inst.DatabaseName)
 }
