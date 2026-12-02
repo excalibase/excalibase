@@ -51,12 +51,14 @@ type Finding struct {
 // Analyze flags what each statement of script would lock or break.
 func Analyze(engine Engine, script string) []Finding {
 	masked := mask(engine, script)
+	code := maskComments(engine, script)
 	spans := splitStatements(masked)
 	var findings []Finding
 	for index, span := range spans {
 		statement := statement{
 			original: script[span.start:span.end],
 			masked:   masked[span.start:span.end],
+			code:     code[span.start:span.end],
 		}
 		var found []Finding
 		if engine == MySQL {
@@ -115,6 +117,8 @@ func needsItsOwnRun(findings []Finding) bool {
 // comments blanked so a keyword inside them never matches.
 type statement struct {
 	original, masked string
+	// code is the statement with only its comments blanked.
+	code string
 }
 
 // with is the statement with insert placed at offset, without the space around it.
@@ -125,5 +129,5 @@ func (s statement) with(offset int, insert string) string {
 // withSuffix places suffix after the statement's last character of code, so
 // a trailing comment keeps its place after it instead of swallowing it.
 func (s statement) withSuffix(suffix string) string {
-	return s.with(len(strings.TrimRight(s.masked, " \t\r\n")), suffix)
+	return s.with(len(strings.TrimRight(s.code, " \t\r\n")), suffix)
 }

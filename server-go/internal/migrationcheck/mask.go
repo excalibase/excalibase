@@ -29,6 +29,28 @@ func mask(engine Engine, script string) string {
 	return string(out)
 }
 
+// maskComments blanks only comments, so the end of a statement's code is
+// found even when it ends in a string.
+func maskComments(engine Engine, script string) string {
+	out := []byte(script)
+	for index := 0; index < len(script); index++ {
+		end := maskedEnd(engine, script, index)
+		if end <= index {
+			continue
+		}
+		if isCommentStart(engine, script, index) {
+			blank(out, index, end)
+		}
+		index = end - 1
+	}
+	return string(out)
+}
+
+func isCommentStart(engine Engine, script string, index int) bool {
+	return strings.HasPrefix(script[index:], "--") || strings.HasPrefix(script[index:], "/*") ||
+		(engine == MySQL && script[index] == '#')
+}
+
 // maskedEnd is where the quoted text or comment opening at index ends, or
 // index when none opens there.
 func maskedEnd(engine Engine, script string, index int) int {
