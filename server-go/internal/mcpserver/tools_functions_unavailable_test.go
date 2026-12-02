@@ -27,3 +27,23 @@ func TestFunctionTools_SayFunctionsAreNotAvailableOnThisInstall(t *testing.T) {
 		t.Fatal("a refusal must be an error result")
 	}
 }
+
+// An install with no function runtime does not hand an agent a functions URL that answers 503.
+func TestProjectInfoOmitsTheFunctionsURLWhenTheInstallHasNoRuntime(t *testing.T) {
+	routes := newFakeRoutes()
+	routes.on(http.MethodGet, projectsA+"/info/", 200, `{"projectId":"proj-a","projectName":"A","corsAllowedOrigins":[]}`)
+	routes.on(http.MethodGet, schemaA+"/tables", 200, `[]`)
+	routes.on(http.MethodGet, projectsA+"/sdk-keys/", 200, `{"keys":[]}`)
+	for name, noRuntime := range map[string]bool{"no runtime": true, "runtime": false} {
+		settings := testSettings
+		settings.FunctionsUnavailable = noRuntime
+		cs := sessionWith(t, routes, &recordingAudit{}, readOnlyCaller(), settings)
+		urls, _ := structured(t, callTool(t, cs, "get_project_info", map[string]any{"project_id": testProjectA}))["endpoints"].(map[string]any)
+		if _, listed := urls["functions"]; listed == noRuntime {
+			t.Errorf("%s: functions URL listed = %v, endpoints %v", name, listed, urls)
+		}
+		if urls["graphql"] == nil {
+			t.Errorf("%s: the other endpoints must stay: %v", name, urls)
+		}
+	}
+}

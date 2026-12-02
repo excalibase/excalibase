@@ -39,7 +39,9 @@ function runtimeBadgeColor(runtime: RuntimeStatus | undefined): string {
 const FUNCTIONS_UNAVAILABLE = 'functions are not available on this install';
 
 export function EdgeFunctionsPage() {
-  const { offered } = useFunctionsOffered();
+  const { offered, isLoading } = useFunctionsOffered();
+  // Until the install says what it offers, no function request is made.
+  if (isLoading) return null;
   if (!offered) {
     return (
       <div data-testid="functions-unavailable" className="max-w-2xl p-6 text-sm text-text-secondary">

@@ -25,10 +25,14 @@ const refusal = (reason: string) => ({
   response: { status: 409, data: { error: reason, status: 409 } },
 });
 
+// The install's own answer about what it offers; the page asks nothing about functions before it arrives.
+const CONFIG = Promise.resolve({ data: { deploymentMode: 'selfhosted' } } as never);
+
 const pending = () => new Promise<never>(() => {});
 
 function stubReads() {
   vi.mocked(api.get).mockImplementation((url: string) => {
+    if (url === '/config') return CONFIG;
     if (url === BASE) return Promise.resolve({ data: [HELLO] } as never);
     if (url === `${BASE}/runtime/status`) return Promise.resolve({ data: { status: 'running', healthy: true } } as never);
     if (url === `${BASE}/secrets`) return Promise.resolve({ data: [{ key: 'STRIPE_KEY' }] } as never);
@@ -368,6 +372,7 @@ describe('EdgeFunctionsPage — outbound hosts', () => {
 
   test('shows the hosts the functions may call', async () => {
     vi.mocked(api.get).mockImplementation((url: string) => {
+    if (url === '/config') return CONFIG;
       if (url === `${BASE}/egress`) {
         return Promise.resolve({ data: { allowedHosts: ['api.stripe.com:443'], defaultHosts: [], effectiveHosts: [] } } as never);
       }

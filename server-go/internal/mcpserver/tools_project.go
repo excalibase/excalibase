@@ -80,6 +80,9 @@ func getProjectInfo(ctx context.Context, c *call, in projectArg) (any, error) {
 	}
 	// The org segment is a label auth ignores; the SDK and Studio use the project id, so every snippet agrees.
 	urls := endpoints(c.settings.PublicBaseURL, "", projectID)
+	if c.settings.FunctionsUnavailable {
+		delete(urls, "functions")
+	}
 	setup := sdkSetup(c.settings.PublicBaseURL, projectID)
 	setup["fetchExample"] = fetchExample(urls)
 	origins := currentOrigins(ctx, c, projectID, info.CorsAllowedOrigins)

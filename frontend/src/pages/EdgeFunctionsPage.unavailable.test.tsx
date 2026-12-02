@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { EdgeFunctionsPage } from './EdgeFunctionsPage';
@@ -50,5 +50,13 @@ describe('EdgeFunctionsPage without a runtime', () => {
     renderPage();
     expect(await screen.findByTestId('create-fn-btn')).toBeInTheDocument();
     expect(screen.queryByTestId('functions-unavailable')).toBeNull();
+  });
+
+  test('asks nothing about functions until the install says what it offers', async () => {
+    vi.mocked(api.get).mockImplementation((url: string) => (url === '/config' ? new Promise<never>(() => {}) : Promise.reject(new Error(`unexpected GET ${url}`))));
+    renderPage();
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 30)); });
+    expect(vi.mocked(api.get)).toHaveBeenCalledWith('/config');
+    expect(vi.mocked(api.get).mock.calls.map(([url]) => url).filter((url) => url !== '/config')).toEqual([]);
   });
 });

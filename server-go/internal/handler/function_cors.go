@@ -5,7 +5,10 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -85,4 +88,22 @@ func projectCorsGrant(r *http.Request, projectID string, store storage.ProjectCo
 		}
 	}
 	return ""
+}
+
+// PublicRequireFunctions is middleware.RequireFunctions for the public /functions/v1 routes: those skip
+// the global CORS, so a refusal answers the project's own CORS grant first (EXC-965).
+func (h *FunctionHandler) PublicRequireFunctions(available bool) func(http.Handler) http.Handler {
+	refuse := custommw.RequireFunctions(available)
+	return func(next http.Handler) http.Handler {
+		refusal := refuse(next)
+		if available {
+			return refusal
+		}
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if h.answerCORS(w, r, chi.URLParam(r, "projectId")) {
+				return
+			}
+			refusal.ServeHTTP(w, r)
+		})
+	}
 }

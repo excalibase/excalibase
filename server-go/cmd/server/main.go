@@ -2410,7 +2410,7 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	// chi's router doesn't treat the literal segment "http" as a function id.
 	// A successful invoke is end-user traffic, the strongest "this project is
 	// alive" signal the platform sees — so it feeds project_activity too.
-	functionsOffered := custommw.RequireFunctions(cfg.FunctionsAvailable())
+	functionsOffered := d.fnHandler.PublicRequireFunctions(cfg.FunctionsAvailable())
 	r.With(functionsOffered, custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/http/*", d.fnHandler.PublicHttpInvoke)
 	r.With(functionsOffered, custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/{fnId}", d.fnHandler.PublicInvoke)
 	// Internal runtime → provisioning callback for export metadata capture.
