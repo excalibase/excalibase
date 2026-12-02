@@ -197,9 +197,37 @@ func TestStuckContainersListMarkedOnesWithTheOrgTheyBlockAndWhatHoldsThem(t *tes
 	if err != nil || len(rest.Items) != 1 || rest.NextCursor != "" {
 		t.Fatalf("second page: %+v, %v", rest, err)
 	}
+	found := false
 	for _, item := range append(page.Items, rest.Items...) {
-		if item.ContainerID == held && (item.OrgID != "org-a" || item.OrgName != "Acme" || item.Apps != 2 || item.Sites != 1) {
-			t.Fatalf("held container = %+v", item)
+		if item.ContainerID == held {
+			found = true
+			if item.OrgID != "org-a" || item.OrgName != "Acme" || item.Apps != 2 || item.Sites != 1 {
+				t.Fatalf("held container = %+v", item)
+			}
 		}
+	}
+	if !found {
+		t.Fatalf("the held container %s is on neither page", held)
+	}
+}
+
+// Held is judged as the sweep judges it: by container_id, or by the project id the container was made for.
+func TestStuckContainersAreHeldByEitherLinkAlone(t *testing.T) {
+	store := testStore(t)
+	byProjectID := seedStuckContainer(t, store, "proj-by-pid", "org-a", "Acme", 1, 0)
+	mustExec(t, store, `UPDATE apps SET container_id = NULL WHERE project_id = 'proj-by-pid'`)
+	byContainerID := seedStuckContainer(t, store, "proj-by-cid", "org-b", "Beta", 0, 1)
+	mustExec(t, store, `UPDATE projects SET legacy_id = NULL WHERE id = $1`, byContainerID)
+
+	page, err := store.AdminConsole().ListStuckContainers(context.Background(), adminconsole.AttentionQuery{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]adminconsole.StuckContainerBrief{}
+	for _, item := range page.Items {
+		listed[item.ContainerID] = item
+	}
+	if page.Total != 2 || listed[byProjectID].Apps != 1 || listed[byContainerID].Sites != 1 {
+		t.Fatalf("a container held by one link alone must be listed with its count: %+v", page)
 	}
 }
