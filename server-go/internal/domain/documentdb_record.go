@@ -2,6 +2,7 @@ package domain
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 )
 
@@ -26,15 +27,32 @@ const (
 	NoCollections = "[]"
 )
 
+// The keys of a document record that the platform also reads back.
+const (
+	recordHost     = "host"
+	recordPort     = "port"
+	recordDatabase = "database"
+	recordUsername = "username"
+	recordPassword = "password"
+)
+
+// documentRecordKeys are the only keys the engine's contract allows in a document record.
+var documentRecordKeys = []string{CredentialEngineKey, recordHost, recordPort, recordDatabase, recordUsername, recordPassword, CredentialTLSKey, CredentialServerCAKey, CredentialCollectionsKey}
+
 // DocumentRecordServable reports whether a filed record may be handed to the
 // engine: a complete document record whose collections are declared. The engine
 // refuses a record without collections, so one without them stays unserved and
 // the engine keeps reading the project's Postgres record.
 func DocumentRecordServable(record map[string]string) bool {
+	for key := range record {
+		if !slices.Contains(documentRecordKeys, key) {
+			return false
+		}
+	}
 	if record[CredentialEngineKey] != CredentialEngineDocumentDB || record[CredentialTLSKey] != CredentialTLSRequired {
 		return false
 	}
-	for _, key := range []string{"host", "port", "database", "username", "password", CredentialServerCAKey} {
+	for _, key := range []string{recordHost, recordPort, recordDatabase, recordUsername, recordPassword, CredentialServerCAKey} {
 		if strings.TrimSpace(record[key]) == "" {
 			return false
 		}

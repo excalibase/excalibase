@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"net"
 	"strings"
 	"testing"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testca"
 )
 
@@ -494,9 +497,14 @@ func TestTheRecordNamesTheGatewayByDNSNameNeverByAnIP(t *testing.T) {
 	if net.ParseIP(h.record()["host"]) != nil {
 		t.Errorf("host %q is an IP literal", h.record()["host"])
 	}
-	for _, ip := range []string{"10.1.2.3", "::1", "2001:db8::1", "127.0.0.1"} {
+	for _, ip := range []string{"10.1.2.3", "::1", "2001:db8::1", "127.0.0.1", "127.1", "2130706433", "0x7f000001", "0177.0.0.1", "fe80::1%eth0", "[::1]", "::ffff:10.0.0.1", "10.1.2.3.", "gw..svc", "-gw", ""} {
 		if err := requireDNSName(ip, "p"); !errors.Is(err, ErrDocumentHostIsIP) {
 			t.Errorf("%s: %v", ip, err)
+		}
+	}
+	for _, name := range []string{"gw.ns.svc.cluster.local", "excalibase-proj-abc123-db", "proj-x-documentdb.org-doc-proj-x.svc.cluster.local"} {
+		if err := requireDNSName(name, "p"); err != nil {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 	if err := requireDNSName("gw.ns.svc.cluster.local", "p"); err != nil {
@@ -545,5 +553,77 @@ func TestASyncServesTheDeclarationFiledWhileItWaitedForTheLease(t *testing.T) {
 	}
 	if h.record()["collections"] != newer {
 		t.Errorf("the sync wrote the declaration it read before the lease: %q", h.record()["collections"])
+	}
+}
+
+func TestASuspendedOrganisationsProjectIsSkippedByTheBackfill(t *testing.T) {
+	h := newMongoUsersHarness(t)
+	if err := h.declare(ordersCollection); err != nil {
+		t.Fatal(err)
+	}
+	inst, err := h.svc.GetInstance(mongoProject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	suspended := map[string]bool{inst.OrgID: true}
+	h.svc.SetOrgGuard(orgguard.New(h.store, func(context.Context) (map[string]bool, error) { return suspended, nil }))
+	byProject, _ := backfillByProject(t, h)
+	if got := byProject[mongoProject]; got.Outcome != DocumentRecordSkipped || !strings.Contains(got.Reason, "suspended") {
+		t.Errorf("suspended organisation: %+v", got)
+	}
+	if h.record() != nil || len(h.kube.ExecStdin) != 0 {
+		t.Error("a suspended organisation's cluster was touched")
+	}
+}
+
+func TestASyncRebuildsARecordThatCarriesAKeyTheEngineRefuses(t *testing.T) {
+	h := newMongoUsersHarness(t)
+	if err := h.declare(ordersCollection); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.sync(); err != nil {
+		t.Fatal(err)
+	}
+	password := h.record()["password"]
+	h.record()["uri"] = "mongodb://elsewhere"
+	outcome, err := h.sync()
+	if err != nil || outcome != DocumentRecordUpdated {
+		t.Fatalf("outcome %q err %v", outcome, err)
+	}
+	if _, has := h.record()["uri"]; has || h.record()["password"] != password {
+		t.Errorf("record = %v", redactPassword(h.record()))
+	}
+}
+
+func TestASyncPutsBackAPeerLineTheClusterLost(t *testing.T) {
+	h := newMongoUsersHarness(t)
+	if err := h.declare(ordersCollection); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.sync(); err != nil {
+		t.Fatal(err)
+	}
+	cluster, err := h.kube.GetCRD(context.Background(), k8s.CNPGClusterGVR, mongoNamespace, mongoProject+"-postgres")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := len(h.peerLines(t))
+	kept := []string{}
+	for _, line := range h.peerLines(t) {
+		if !strings.Contains(line, domain.DocumentEngineLogin) {
+			kept = append(kept, line)
+		}
+	}
+	if err := unstructured.SetNestedStringSlice(cluster.Object, kept, "spec", "postgresql", "pg_ident"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.kube.UpdateCRD(context.Background(), k8s.CNPGClusterGVR, mongoNamespace, cluster); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.sync(); err != nil {
+		t.Fatal(err)
+	}
+	if len(kept) >= before || !strings.Contains(strings.Join(h.peerLines(t), "\n"), domain.DocumentEngineLogin) {
+		t.Error("the engine login's peer line was not put back")
 	}
 }

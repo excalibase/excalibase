@@ -8,6 +8,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/pkg/vault"
@@ -108,7 +109,9 @@ func (s *ProvisioningService) recordAfterDeclaring(ctx context.Context, projectI
 	if !s.documentEngineOn() || !domain.HasDeclaredCollections(collections) {
 		return
 	}
-	if _, err := s.EnsureDocumentEngineRecord(ctx, projectID); err != nil {
+	budgeted, cancel := context.WithTimeout(ctx, documentRecordProjectBudget)
+	defer cancel()
+	if _, err := s.EnsureDocumentEngineRecord(budgeted, projectID); err != nil {
 		s.syncReport("INFO: DocumentDB engine record of %s is not made yet, the sync will retry: %v", projectID, err)
 	}
 }
@@ -143,7 +146,7 @@ func invalidCollections(format string, args ...any) error {
 // names, id and field types, relations (checked by the engine itself).
 func validateCollections(text string) error {
 	var declared []map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(text), &declared); err != nil {
+	if !strings.HasPrefix(strings.TrimSpace(text), "[") || json.Unmarshal([]byte(text), &declared) != nil {
 		return invalidCollections("not a JSON list of collections")
 	}
 	if len(declared) > maxDeclaredCollections {
@@ -160,7 +163,43 @@ func validateCollections(text string) error {
 		}
 		seen[name] = true
 	}
+	if err := validateGraphQLNames(declared); err != nil {
+		return err
+	}
 	return validateRelationTargets(declared, seen)
+}
+
+// reservedGraphQLNames are the type names the engine's schema owns.
+var reservedGraphQLNames = []string{"Query", "SortDirection", "Subscription", "ChangeEvent", "String", "Int", "Float", "Boolean", "ID",
+	"Long", "Mutation", "StringFilter", "IdFilter", "IntFilter", "LongFilter", "FloatFilter", "BooleanFilter", "DateTimeFilter"}
+
+// validateGraphQLNames refuses what the engine refuses when it builds the schema: a
+// collection whose type or root names collide with another's or a built-in.
+func validateGraphQLNames(declared []map[string]json.RawMessage) error {
+	taken := map[string]bool{}
+	for _, name := range reservedGraphQLNames {
+		taken[name] = true
+	}
+	roots := map[string]bool{}
+	for _, collection := range declared {
+		var name string
+		_ = json.Unmarshal(collection["name"], &name)
+		typeName := strings.ToUpper(name[:1]) + name[1:]
+		derived := []string{typeName, typeName + "Where", typeName + "OrderBy", typeName + "Field", typeName + "CreateInput", typeName + "UpdateInput", typeName + "_InsertResult"}
+		for _, derivedName := range derived {
+			if taken[derivedName] {
+				return invalidCollections("collection %s has a name that collides with another collection or a built-in GraphQL name", name)
+			}
+			taken[derivedName] = true
+		}
+		for _, root := range []string{name, name + "ById"} {
+			if roots[root] {
+				return invalidCollections("collection %s has a name that collides with another collection or a built-in GraphQL name", name)
+			}
+			roots[root] = true
+		}
+	}
+	return nil
 }
 
 type parsedCollection struct {

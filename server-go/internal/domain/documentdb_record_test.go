@@ -36,3 +36,20 @@ func TestDocumentRecordServable(t *testing.T) {
 		t.Error("no record is servable")
 	}
 }
+
+func TestARecordWithAKeyOutsideTheContractIsNotServable(t *testing.T) {
+	record := map[string]string{
+		CredentialEngineKey: CredentialEngineDocumentDB, "host": "h", "port": "1", "database": "d", "username": "u", "password": "p",
+		CredentialTLSKey: CredentialTLSRequired, CredentialServerCAKey: "ca", CredentialCollectionsKey: `[{"name":"a"}]`,
+	}
+	if !DocumentRecordServable(record) {
+		t.Fatal("a complete record was refused")
+	}
+	for _, extra := range []string{"uri", "permissions", "policies"} {
+		record[extra] = "x"
+		if DocumentRecordServable(record) {
+			t.Errorf("a record carrying %s was served", extra)
+		}
+		delete(record, extra)
+	}
+}

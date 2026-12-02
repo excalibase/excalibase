@@ -19,6 +19,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/pkg/vault"
 )
@@ -90,6 +91,10 @@ type documentTarget struct {
 // project: the engine's login and its record, with the collections the project
 // has declared (none for a project that has just been created). Off, nothing
 // is made. A failure is logged, not returned.
+// documentRecordProjectBudget bounds one project's sync, which holds its lease: it covers the
+// peer-line wait of a Kubernetes cluster and no more.
+const documentRecordProjectBudget = 3 * time.Minute
+
 const undoDeadline = 30 * time.Second
 
 func (s *ProvisioningService) fileDocumentEngineRecord(ctx context.Context, inst *domain.DatabaseInstance, primary string, pc *provisioner.ProvisionContext) error {
@@ -214,8 +219,12 @@ func refusedFor(refusal error, projectID string) error {
 	return fmt.Errorf("%w: project %s", refusal, projectID)
 }
 
+// documentHostPattern is a DNS name whose every label starts with a letter, so no
+// spelling of an address passes: dotted, short ("127.1"), decimal, hex, octal, IPv6.
+var documentHostPattern = regexp.MustCompile(`^[A-Za-z]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$`)
+
 func requireDNSName(host, projectID string) error {
-	if net.ParseIP(host) != nil {
+	if net.ParseIP(host) != nil || len(host) > 253 || !documentHostPattern.MatchString(host) {
 		return refusedFor(ErrDocumentHostIsIP, projectID)
 	}
 	return nil
@@ -282,14 +291,8 @@ func (s *ProvisioningService) EnsureDocumentEngineRecord(ctx context.Context, pr
 	if err != nil {
 		return "", err
 	}
-	if documentRecordUsable(filed) {
-		present, err := s.reassertEngineLogin(ctx, inst, primary, filed["password"])
-		if err != nil {
-			return "", err
-		}
-		if present {
-			return s.syncRecord(ctx, projectID, filed, target, declared)
-		}
+	if outcome, kept, err := s.refreshFiledRecord(ctx, inst, primary, filed, target, declared); err != nil || kept {
+		return outcome, err
 	}
 	if err := s.createDocumentRecord(ctx, inst, primary, target, declared); err != nil {
 		return "", err
@@ -368,10 +371,8 @@ func documentRecordUsable(record map[string]string) bool {
 
 // syncRecord writes what changed into a usable record, keeping its login.
 func (s *ProvisioningService) syncRecord(ctx context.Context, projectID string, filed map[string]string, target documentTarget, collections string) (DocumentRecordOutcome, error) {
-	updated := maps.Clone(filed)
-	updated["host"], updated["port"], updated["database"] = target.host, target.port, target.database
-	updated[domain.CredentialServerCAKey] = target.ca
-	updated[domain.CredentialCollectionsKey] = collections
+	// Rebuilt from the contract's keys, so a key the engine refuses never survives a sync.
+	updated := documentRecord(target, filed[recordUsernameKey], filed[recordPasswordKey], collections)
 	if maps.Equal(updated, filed) {
 		return DocumentRecordUnchanged, nil
 	}
@@ -425,7 +426,16 @@ func (s *ProvisioningService) backfillOne(ctx context.Context, inst *domain.Data
 		result.Outcome, result.Reason = DocumentRecordSkipped, "project is "+inst.Status
 		return result
 	}
-	outcome, err := s.EnsureDocumentEngineRecord(ctx, inst.ProjectID)
+	if err := s.orgGuard.CheckServingFresh(ctx, inst.ProjectID); errors.Is(err, orgguard.ErrOrgSuspended) {
+		result.Outcome, result.Reason = DocumentRecordSkipped, "organisation is suspended"
+		return result
+	} else if err != nil {
+		result.Outcome, result.Reason = DocumentRecordRefused, "standing unavailable: "+err.Error()
+		return result
+	}
+	projectCtx, cancel := context.WithTimeout(ctx, documentRecordProjectBudget)
+	defer cancel()
+	outcome, err := s.EnsureDocumentEngineRecord(projectCtx, inst.ProjectID)
 	if err != nil {
 		result.Outcome, result.Reason = DocumentRecordRefused, err.Error()
 		return result
@@ -543,4 +553,22 @@ const (
 
 func collectionsMissing(projectID string) error {
 	return fmt.Errorf("%w (project %s)", ErrDocumentCollectionsMissing, projectID)
+}
+
+// refreshFiledRecord keeps a usable record whose login is still there: it sets the
+// filed password and the peer line again and writes what changed. kept is false when
+// there is nothing to keep and a new login is to be made.
+func (s *ProvisioningService) refreshFiledRecord(ctx context.Context, inst *domain.DatabaseInstance, primary string, filed map[string]string, target documentTarget, collections string) (DocumentRecordOutcome, bool, error) {
+	if !documentRecordUsable(filed) {
+		return "", false, nil
+	}
+	present, err := s.reassertEngineLogin(ctx, inst, primary, filed[recordPasswordKey])
+	if err != nil || !present {
+		return "", false, err
+	}
+	if err := s.setMongoUserPeerLine(ctx, inst, domain.DocumentEngineLogin, true); err != nil {
+		return "", false, fmt.Errorf("map the engine login in %s: %w", inst.ProjectID, err)
+	}
+	outcome, err := s.syncRecord(ctx, inst.ProjectID, filed, target, collections)
+	return outcome, true, err
 }

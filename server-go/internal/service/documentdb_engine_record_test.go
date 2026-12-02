@@ -231,7 +231,12 @@ func TestTheEngineLoginIsGrantedExactlyTheGroupAndTheAdminRole(t *testing.T) {
 	if !slices.Equal(granted, want) {
 		t.Errorf("the engine login is granted %v, want exactly %v", granted, want)
 	}
-	if strings.Contains(creating, "SUPERUSER") || strings.Contains(creating, "CREATEROLE") || strings.Contains(creating, "CREATEDB") {
-		t.Error("the engine login carries a role attribute")
+	for _, attribute := range []string{"SUPERUSER", "CREATEROLE", "CREATEDB", "REPLICATION", "BYPASSRLS", "ALTER ROLE"} {
+		if strings.Contains(creating, attribute) {
+			t.Errorf("the engine login's creation carries %s", attribute)
+		}
+	}
+	if strings.Count(creating, "CREATE ROLE") != 1 || strings.Count(creating, "GRANT") != len(want) {
+		t.Errorf("the engine login is made with other statements than one CREATE ROLE and %d grants", len(want))
 	}
 }
