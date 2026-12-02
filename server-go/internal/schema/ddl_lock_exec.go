@@ -89,8 +89,33 @@ func (p LockPolicy) postgresLockSetting(script string) (string, bool) {
 // drop or reindex once comments and strings are set aside: the only kind that
 // may run with no lock limit of ours, and one Postgres refuses inside a longer script.
 func isSingleConcurrentStatement(script string) bool {
+	if reindexOptionsConcurrent(script) {
+		return true
+	}
 	statement := strings.TrimRight(strings.TrimSpace(sqlCommentsAndStrings.ReplaceAllString(script, " ")), "; \t\r\n")
 	return concurrentBuild.MatchString(statement) && !strings.Contains(statement, ";")
+}
+
+// reindexOptionsConcurrent is REINDEX (CONCURRENTLY [true|on|1], ...) read from
+// the raw script: the option must appear once and plain, since a repeated
+// option, a quoted value or a comment can make Postgres read it as false.
+func reindexOptionsConcurrent(script string) bool {
+	match := reindexWithOptions.FindStringSubmatch(script)
+	if match == nil {
+		return false
+	}
+	concurrent := 0
+	for _, option := range strings.Split(match[1], ",") {
+		fields := strings.Fields(strings.ToLower(option))
+		if len(fields) == 0 || fields[0] != "concurrently" {
+			continue
+		}
+		concurrent++
+		if len(fields) > 2 || (len(fields) == 2 && fields[1] != "true" && fields[1] != "on" && fields[1] != "1") {
+			return false
+		}
+	}
+	return concurrent == 1
 }
 
 // postgresLockMillis is the policy's wait in whole milliseconds, at least one:
