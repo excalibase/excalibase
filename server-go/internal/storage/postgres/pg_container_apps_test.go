@@ -206,3 +206,20 @@ func TestTwoContainersKeepTheirOwnPauseOfTheSameServiceId(t *testing.T) {
 		t.Fatalf("forgetting one container's pause must leave the other's: %+v %v", rows, err)
 	}
 }
+
+func TestDeletingAContainerTakesItsPauseRowsWithIt(t *testing.T) {
+	store, org := zeroStore(t, "cd")
+	container := containerOnly(t, store, org, domain.ProjectActive)
+	zero := NewCreditZeroStore(store)
+	if err := zero.RecordPause(context.Background(), org, creditzero.Paused{Kind: "valkey", ContainerID: container, ServiceID: "vk-1", Name: "cache"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`DELETE FROM projects WHERE id = $1`, container); err != nil {
+		t.Fatalf("a pause row must not keep its container from being deleted: %v", err)
+	}
+	var left int
+	mustScan(t, store, &left, `SELECT count(*) FROM service_pauses WHERE container_id = $1`, container)
+	if left != 0 {
+		t.Fatalf("%d pause rows outlive their container", left)
+	}
+}
