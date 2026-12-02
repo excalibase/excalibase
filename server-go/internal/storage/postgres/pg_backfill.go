@@ -131,11 +131,13 @@ func requireOneRow(result sql.Result) error {
 	return nil
 }
 
+const dialectPostgres = "postgres"
+
 func dialectName(d backfill.Dialect) string {
 	if d == backfill.MySQL {
 		return "mysql"
 	}
-	return "postgres"
+	return dialectPostgres
 }
 
 func newBackfillID() string {

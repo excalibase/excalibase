@@ -75,6 +75,8 @@ type Options struct {
 	Sleep       func(context.Context, time.Duration) bool
 }
 
+const stoppedMessage = "stopped on request"
+
 // ErrStopped says the run ended on a stop request, with progress saved.
 var ErrStopped = errors.New("backfill stopped")
 
@@ -89,35 +91,48 @@ func Run(ctx context.Context, target Target, store Store, progress Progress, opt
 	}
 	backoff := opts.LockBackoff
 	for {
-		if stop, err := shouldStop(ctx, store); stop || err != nil {
-			return finish(ctx, store, progress, StatusStopped, "stopped on request", errOr(err, ErrStopped))
-		}
-		rows, bound, err := batch(ctx, target, progress)
-		switch {
-		case err == nil:
-			progress = advance(progress, bound, rows)
-			backoff = opts.LockBackoff
-		case ctx.Err() != nil:
-			return finish(ctx, store, progress, StatusStopped, "stopped on request", ctx.Err())
-		case target.IsLockTimeout(err):
-			var stopped error
-			if progress, backoff, stopped = waitForLock(ctx, store, progress, backoff, opts); stopped != nil {
-				return progress, stopped
-			}
-			continue
-		default:
-			return finish(ctx, store, progress, StatusFailed, err.Error(), err)
-		}
-		if progress.Last == progress.End {
-			return finish(ctx, store, progress, StatusDone, "", nil)
-		}
-		if err := store.Save(ctx, progress); err != nil {
+		var finished bool
+		if progress, backoff, finished, err = step(ctx, target, store, progress, backoff, opts); finished {
 			return progress, err
 		}
-		if !opts.Sleep(ctx, opts.Pause) {
-			return finish(ctx, store, progress, StatusStopped, "stopped on request", ctx.Err())
-		}
 	}
+}
+
+// step is one batch, or one wait for a lock; finished says the run is over.
+func step(ctx context.Context, target Target, store Store, progress Progress, backoff time.Duration, opts Options) (Progress, time.Duration, bool, error) {
+	if stop, err := shouldStop(ctx, store); stop || err != nil {
+		ended, endErr := finish(ctx, store, progress, StatusStopped, stoppedMessage, errOr(err, ErrStopped))
+		return ended, backoff, true, endErr
+	}
+	rows, bound, err := batch(ctx, target, progress)
+	switch {
+	case err == nil:
+		return afterBatch(ctx, store, advance(progress, bound, rows), opts)
+	case ctx.Err() != nil:
+		ended, endErr := finish(ctx, store, progress, StatusStopped, stoppedMessage, ctx.Err())
+		return ended, backoff, true, endErr
+	case target.IsLockTimeout(err):
+		waited, next, waitErr := waitForLock(ctx, store, progress, backoff, opts)
+		return waited, next, waitErr != nil, waitErr
+	}
+	failed, failErr := finish(ctx, store, progress, StatusFailed, err.Error(), err)
+	return failed, backoff, true, failErr
+}
+
+// afterBatch saves progress, then pauses before the next batch.
+func afterBatch(ctx context.Context, store Store, progress Progress, opts Options) (Progress, time.Duration, bool, error) {
+	if progress.Last == progress.End {
+		done, err := finish(ctx, store, progress, StatusDone, "", nil)
+		return done, opts.LockBackoff, true, err
+	}
+	if err := store.Save(ctx, progress); err != nil {
+		return progress, opts.LockBackoff, true, err
+	}
+	if !opts.Sleep(ctx, opts.Pause) {
+		stopped, err := finish(ctx, store, progress, StatusStopped, stoppedMessage, ctx.Err())
+		return stopped, opts.LockBackoff, true, err
+	}
+	return progress, opts.LockBackoff, false, nil
 }
 
 // waitForLock says the batch is waiting, sleeps, and grows the wait; it
@@ -128,7 +143,7 @@ func waitForLock(ctx context.Context, store Store, progress Progress, backoff ti
 		return progress, backoff, err
 	}
 	if !opts.Sleep(ctx, backoff) {
-		stopped, err := finish(ctx, store, progress, StatusStopped, "stopped on request", ctx.Err())
+		stopped, err := finish(ctx, store, progress, StatusStopped, stoppedMessage, ctx.Err())
 		return stopped, backoff, err
 	}
 	return progress, min(backoff*2, opts.MaxBackoff), nil

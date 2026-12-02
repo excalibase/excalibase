@@ -61,13 +61,14 @@ type Manager struct {
 	mu      sync.Mutex
 	running map[string]context.CancelFunc
 	group   sync.WaitGroup
-	base    context.Context
+	newRun  func() (context.Context, context.CancelFunc)
 }
 
 // NewManager makes a manager whose jobs end when base ends.
 func NewManager(base context.Context, store JobStore, newTarget func(Job) Target, options Options, maxPerProject int) *Manager {
 	return &Manager{store: store, newTarget: newTarget, options: options, maxPerOwner: maxPerProject,
-		running: map[string]context.CancelFunc{}, base: base}
+		running: map[string]context.CancelFunc{},
+		newRun:  func() (context.Context, context.CancelFunc) { return context.WithCancel(base) }}
 }
 
 // Start saves job and runs it. A second job on the same table, or more than
@@ -146,7 +147,7 @@ func (m *Manager) Recover(ctx context.Context, olderThan time.Duration) error {
 func (m *Manager) Wait() { m.group.Wait() }
 
 func (m *Manager) launch(job Job) {
-	runCtx, cancel := context.WithCancel(m.base)
+	runCtx, cancel := m.newRun()
 	key := job.ProjectID + "/" + job.ID
 	m.mu.Lock()
 	m.running[key] = cancel

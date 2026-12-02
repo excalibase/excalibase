@@ -229,7 +229,7 @@ func (h *BackfillHandler) Stop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
-	writeJSON(w, map[string]string{"status": "stopping"})
+	writeJSON(w, map[string]string{statusKey: "stopping"})
 }
 
 // Resume is POST /backfills/{jobId}/continue: a stopped or failed job goes on
