@@ -1,8 +1,12 @@
 package netmeter
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log"
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -37,6 +41,20 @@ func TestAFunctionRuntimeInAnUnknownNamespaceIsNotAttributed(t *testing.T) {
 	pods, err := cluster.AppPods(context.Background())
 	if err != nil || len(pods) != 0 {
 		t.Fatalf("a pod that names no project cannot be attributed: %+v %v", pods, err)
+	}
+}
+
+func TestAnUnattributedFunctionRuntimeIsSaidNotSilentlyDropped(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	functions := fakeFunctionPods{pods: []FunctionPod{{UID: "fn-pod", Namespace: "stranger"}}}
+	cluster := WithFunctionRuntimes(fakeCluster{}, functions, projectsByNamespace(map[string]string{"ns-1": "p1"}))
+	if _, err := cluster.AppPods(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logged.String(), "stranger") || !strings.Contains(logged.String(), "fn-pod") {
+		t.Errorf("an unmetered runtime must be named in the log: %q", logged.String())
 	}
 }
 

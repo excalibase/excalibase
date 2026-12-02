@@ -102,12 +102,26 @@ func namespaceProjectsOf(store any) netmeter.NamespaceProjects {
 		if err != nil {
 			return nil, err
 		}
-		byNamespace := make(map[string]string, len(all))
-		for _, instance := range all {
-			if instance.Namespace != "" {
-				byNamespace[instance.Namespace] = instance.ProjectID
-			}
-		}
-		return byNamespace, nil
+		return uniqueNamespaceProjects(all), nil
 	}
+}
+
+// uniqueNamespaceProjects leaves out a namespace that two projects claim: its bytes cannot be charged to either.
+func uniqueNamespaceProjects(instances []*domain.DatabaseInstance) map[string]string {
+	byNamespace := make(map[string]string, len(instances))
+	claimedTwice := map[string]bool{}
+	for _, instance := range instances {
+		if instance.Namespace == "" {
+			continue
+		}
+		if owner, seen := byNamespace[instance.Namespace]; seen && owner != instance.ProjectID {
+			claimedTwice[instance.Namespace] = true
+		}
+		byNamespace[instance.Namespace] = instance.ProjectID
+	}
+	for namespace := range claimedTwice {
+		log.Printf("net meter: namespace %q is claimed by more than one project; its function runtime is not metered", namespace)
+		delete(byNamespace, namespace)
+	}
+	return byNamespace
 }

@@ -52,9 +52,12 @@ func (c clusterWithFunctions) AppPods(ctx context.Context) ([]AppPod, error) {
 		return pods, nil
 	}
 	for _, pod := range functionPods {
-		if project := byNamespace[pod.Namespace]; project != "" {
-			pods = append(pods, AppPod{UID: pod.UID, ProjectID: project, AppID: FunctionsAppID, NodeName: pod.NodeName})
+		project := byNamespace[pod.Namespace]
+		if project == "" {
+			log.Printf("net meter: function runtime %s in namespace %q names no project and is not metered", pod.UID, pod.Namespace)
+			continue
 		}
+		pods = append(pods, AppPod{UID: pod.UID, ProjectID: project, AppID: FunctionsAppID, NodeName: pod.NodeName})
 	}
 	return pods, nil
 }

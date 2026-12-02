@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -8,9 +9,11 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"log"
 	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -164,6 +167,34 @@ type namespacedStore struct{ nullNetStore }
 
 func (namespacedStore) FindAll() ([]*domain.DatabaseInstance, error) {
 	return []*domain.DatabaseInstance{{ProjectID: "p1", Namespace: "ns-1"}, {ProjectID: "p2"}}, nil
+}
+
+type sharedNamespaceStore struct{ nullNetStore }
+
+func (sharedNamespaceStore) FindAll() ([]*domain.DatabaseInstance, error) {
+	return []*domain.DatabaseInstance{
+		{ProjectID: "p1", Namespace: "ns-1"}, {ProjectID: "p1", Namespace: "ns-1"},
+		{ProjectID: "p1", Namespace: "ns-shared"}, {ProjectID: "p2", Namespace: "ns-shared"},
+	}, nil
+}
+
+func TestANamespaceClaimedByTwoProjectsIsLeftOutAndSaid(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	got, err := namespaceProjectsOf(sharedNamespaceStore{})(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["ns-1"] != "p1" {
+		t.Errorf("two instances of one project in a namespace still map to it: %v", got)
+	}
+	if _, present := got["ns-shared"]; present {
+		t.Errorf("a namespace two projects claim must not be charged to either: %v", got)
+	}
+	if !strings.Contains(logged.String(), "ns-shared") {
+		t.Errorf("the conflict is not said: %q", logged.String())
+	}
 }
 
 func TestNamespacesMapToTheirProjectsAndUnnamedOnesAreLeftOut(t *testing.T) {
