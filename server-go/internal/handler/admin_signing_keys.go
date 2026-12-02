@@ -17,6 +17,14 @@ import (
 // access token at once.
 const emergencyConfirmation = "expire-access-tokens"
 
+// The operation names the audit line and the error log carry.
+const (
+	opStatus    = statusKey
+	opPromote   = "promote"
+	opStage     = "stage"
+	statusRoute = "/" + opStatus
+)
+
 // SigningKeyRing is the rotation the platform admin drives; *vault.SigningKeys is the real one.
 type SigningKeyRing interface {
 	Stage() error
@@ -46,9 +54,9 @@ func (h *AdminSigningKeysHandler) Routes(r chi.Router) {
 }
 
 func (h *AdminSigningKeysHandler) routes(r chi.Router) {
-	r.Get("/status", h.Status)
-	r.Post("/stage", h.Stage)
-	r.Post("/promote", h.Promote)
+	r.Get(statusRoute, h.Status)
+	r.Post("/"+opStage, h.Stage)
+	r.Post("/"+opPromote, h.Promote)
 	r.Post("/retire", h.run("retire", h.ring.Retire))
 	r.Post("/emergency", h.Emergency)
 }
@@ -56,7 +64,7 @@ func (h *AdminSigningKeysHandler) routes(r chi.Router) {
 func (h *AdminSigningKeysHandler) Status(w http.ResponseWriter, _ *http.Request) {
 	status, err := h.ring.Status()
 	if err != nil {
-		signingKeyFailure(w, "status", err)
+		signingKeyFailure(w, opStatus, err)
 		return
 	}
 	writeJSON(w, status)
@@ -66,30 +74,30 @@ func (h *AdminSigningKeysHandler) Status(w http.ResponseWriter, _ *http.Request)
 func (h *AdminSigningKeysHandler) Stage(w http.ResponseWriter, r *http.Request) {
 	status, err := h.ring.Status()
 	if err != nil {
-		signingKeyFailure(w, "stage", err)
+		signingKeyFailure(w, opStage, err)
 		return
 	}
 	if !h.authServes(w, r, status.Current.KID) {
 		return
 	}
-	h.run("stage", h.ring.Stage)(w, r)
+	h.run(opStage, h.ring.Stage)(w, r)
 }
 
 // Promote waits for auth to publish the staged key, so every verifier can know it before it signs.
 func (h *AdminSigningKeysHandler) Promote(w http.ResponseWriter, r *http.Request) {
 	status, err := h.ring.Status()
 	if err != nil {
-		signingKeyFailure(w, "promote", err)
+		signingKeyFailure(w, opPromote, err)
 		return
 	}
 	if status.Staged == nil {
-		signingKeyFailure(w, "promote", vault.ErrNothingStaged)
+		signingKeyFailure(w, opPromote, vault.ErrNothingStaged)
 		return
 	}
 	if !h.authServes(w, r, status.Staged.KID) {
 		return
 	}
-	h.run("promote", h.ring.Promote)(w, r)
+	h.run(opPromote, h.ring.Promote)(w, r)
 }
 
 // Emergency drops every key but a new one: every access token stops verifying; clients refresh unseen.

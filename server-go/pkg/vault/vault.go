@@ -251,10 +251,10 @@ func (v *Vault) storePKIKeys() error {
 	if err != nil {
 		return fmt.Errorf("generate PKI: %w", err)
 	}
-	if err := v.Put("pki/signing/private", map[string]string{"key": privPEM, "algorithm": "EC-P256"}); err != nil {
+	if err := v.Put(legacyPrivatePath, legacyLeaf(privPEM)); err != nil {
 		return fmt.Errorf("store pki private key: %w", err)
 	}
-	if err := v.Put("pki/signing/public", map[string]string{"key": pubPEM, "algorithm": "EC-P256"}); err != nil {
+	if err := v.Put(legacyPublicPath, legacyLeaf(pubPEM)); err != nil {
 		return fmt.Errorf("store pki public key: %w", err)
 	}
 	return nil

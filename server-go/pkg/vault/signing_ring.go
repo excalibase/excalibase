@@ -14,6 +14,8 @@ import (
 
 const (
 	signingRingPath   = "pki/signing/ring"
+	keyAlgorithm      = "EC-P256"
+	errDecodeRing     = "decode signing ring: %w"
 	legacyPrivatePath = "pki/signing/private"
 	legacyPublicPath  = "pki/signing/public"
 	// RetireMargin covers what the access-token lifetime does not: auth's
@@ -121,7 +123,7 @@ func (k *SigningKeys) read() (ringState, error) {
 	}
 	var ring SigningRing
 	if err := json.Unmarshal([]byte(data["ring"]), &ring); err != nil {
-		return ringState{}, fmt.Errorf("decode signing ring: %w", err)
+		return ringState{}, fmt.Errorf(errDecodeRing, err)
 	}
 	return ringState{ring: ring, version: version}, nil
 }
@@ -163,7 +165,7 @@ func LoadCurrentKey(g secretGetter) (RingKey, error) {
 	}
 	var ring SigningRing
 	if err := json.Unmarshal([]byte(data["ring"]), &ring); err != nil {
-		return RingKey{}, fmt.Errorf("decode signing ring: %w", err)
+		return RingKey{}, fmt.Errorf(errDecodeRing, err)
 	}
 	return ring.Current, nil
 }
@@ -236,10 +238,14 @@ func (k *SigningKeys) write(version SecretVersion, ring SigningRing) error {
 }
 
 func (k *SigningKeys) mirrorLegacy(key RingKey) error {
-	if err := k.v.Put(legacyPrivatePath, map[string]string{"key": key.PrivatePEM, "algorithm": "EC-P256"}); err != nil {
+	if err := k.v.Put(legacyPrivatePath, legacyLeaf(key.PrivatePEM)); err != nil {
 		return err
 	}
-	return k.v.Put(legacyPublicPath, map[string]string{"key": key.PublicPEM, "algorithm": "EC-P256"})
+	return k.v.Put(legacyPublicPath, legacyLeaf(key.PublicPEM))
+}
+
+func legacyLeaf(pemText string) map[string]string {
+	return map[string]string{"key": pemText, "algorithm": keyAlgorithm}
 }
 
 // MirrorLegacy repairs the legacy leaves from the ring's current key.

@@ -32,7 +32,7 @@ func LoadPublicKeys(vault secretGetter) ([]PublicKey, error) {
 	}
 	var ring SigningRing
 	if err := json.Unmarshal([]byte(data["ring"]), &ring); err != nil {
-		return nil, fmt.Errorf("decode signing ring: %w", err)
+		return nil, fmt.Errorf(errDecodeRing, err)
 	}
 	pems := []string{ring.Current.PublicPEM}
 	for _, key := range []*RingKey{ring.Staged, ring.Previous} {
