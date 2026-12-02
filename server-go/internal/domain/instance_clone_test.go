@@ -71,10 +71,11 @@ func fullyPopulatedInstance() *DatabaseInstance {
 	yes := true
 	days := 7
 	minutes := 30
+	copies := 3
 	epoch := &FlexTime{Time: time.Unix(0, 0).UTC()}
 	return &DatabaseInstance{
 		ID: &id, ProjectID: "proj-1", OrgID: "org-1",
-		Port: &port, DeletionProtection: &yes, PoolerEnabled: &yes,
+		Port: &port, Copies: &copies, DeletionProtection: &yes, PoolerEnabled: &yes,
 		NetworkPolicyEnabled: &yes, AutoMinorVersionUpgrade: &yes, BackupEnabled: &yes,
 		MaintenanceWindowDurationMinutes: &minutes, BackupRetentionDays: &days,
 		LastActiveAt: epoch, CreatedAt: epoch, UpdatedAt: epoch, LastHealthCheck: epoch,
