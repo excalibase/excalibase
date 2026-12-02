@@ -16,7 +16,10 @@ if [ -n "$dupes" ]; then
   exit 1
 fi
 
-highest=$(git ls-tree --name-only "$base" "$dir/" | grep '\.up\.sql$' | numbers | tail -1)
+# A file this change removes or renames no longer holds main's number, so a repair that
+# moves a duplicate up is not an addition below the highest.
+removed=$(git diff --name-only --no-renames --diff-filter=D "$base"...HEAD -- "$dir" | grep '\.up\.sql$' || true)
+highest=$(git ls-tree --name-only "$base" "$dir/" | grep '\.up\.sql$' | grep -vxF -f <(printf '%s\n' "$removed") | numbers | tail -1)
 added=$(git diff --name-only --no-renames --diff-filter=A "$base"...HEAD -- "$dir" | grep '\.up\.sql$' | numbers || true)
 for number in $added; do
   if [ "$((10#$number))" -le "$((10#$highest))" ]; then

@@ -42,6 +42,8 @@ type Config struct {
 	// MuteDays is how long a dismissal silences a finding, unless it grows GrowthFactor times past the dismissed peak.
 	MuteDays     int
 	GrowthFactor float64
+	// UnmeasuredAfter is how long a running app may go without a meter sample before it counts as unmeasured.
+	UnmeasuredAfter time.Duration
 	// DismissedRetentionDays is how long dismissed reviews are kept.
 	DismissedRetentionDays int
 }
@@ -55,7 +57,7 @@ func DefaultConfig() Config {
 		DailyVolumePercent: 30, MonthlyVolumePercent: 20,
 		ReferenceMbps:        map[string]float64{"free": 10, "standard": 100, "enterprise": 1000},
 		DefaultReferenceMbps: 100,
-		EvalEvery:            5 * time.Minute, MuteDays: 14, GrowthFactor: 2, DismissedRetentionDays: 180,
+		EvalEvery:            5 * time.Minute, MuteDays: 14, GrowthFactor: 2, DismissedRetentionDays: 180, UnmeasuredAfter: 15 * time.Minute,
 	}
 }
 

@@ -133,6 +133,23 @@ func (w *projectWriter) CreateProject(ctx context.Context, project *domain.Proje
 	return fmt.Errorf("mint a container id: %d minted ids were taken", mintAttempts)
 }
 
+func (w *projectWriter) CreateProjectWithinLimit(ctx context.Context, project *domain.Project, maxProjects int) error {
+	if w.tx == nil {
+		return storage.ErrV2WriteOutsideTransaction
+	}
+	if err := lockOrgProjectSlots(ctx, w.tx, project.OrgID); err != nil {
+		return fmt.Errorf("lock the org before creating a container: %w", err)
+	}
+	held, err := countOrgProjectSlots(w.tx, project.OrgID, "")
+	if err != nil {
+		return err
+	}
+	if err := storage.CheckOrgProjectSlot(held, maxProjects); err != nil {
+		return err
+	}
+	return w.CreateProject(ctx, project)
+}
+
 func (w *projectWriter) insertProject(ctx context.Context, project *domain.Project) error {
 	status := project.Status
 	if status == "" {

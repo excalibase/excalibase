@@ -18,7 +18,7 @@ func TestPlanBudgetDefaultsAreTheDecidedNumbers(t *testing.T) {
 	if got.Free != (PlanNumbers{CPUMilli: 2000, MemoryMiB: 4096, DiskGiB: 20, MaxProjects: 1, MaxServices: 6, AllowanceCPUMilli: 1000, AllowanceMemoryMiB: 1024, AllowanceDiskGiB: 10}) {
 		t.Errorf("free %+v: 2 vCPU, 4 GiB, 20 GiB, one project (the owner's), six services, a free allowance of 1 vCPU, 1 GiB, 10 GiB", got.Free)
 	}
-	if got.Standard != (PlanNumbers{CPUMilli: 4000, MemoryMiB: 8192, DiskGiB: 30, MaxProjects: 5, MaxServices: 50}) {
+	if got.Standard != (PlanNumbers{CPUMilli: 4000, MemoryMiB: 8192, DiskGiB: 100, MaxProjects: 5, MaxServices: 50}) {
 		t.Errorf("standard %+v", got.Standard)
 	}
 	if err := Load().Validate(); err != nil {
@@ -56,5 +56,21 @@ func TestAnAllowanceCanBeZeroOrChangedAndABadOneStopsTheBoot(t *testing.T) {
 		if Load().Validate() == nil {
 			t.Errorf("PLANBUDGET_FREE_ALLOWANCE_DISK_GIB=%q was accepted", bad)
 		}
+	}
+}
+
+func TestProBudgetNumbersHoldOneStandardCopy(t *testing.T) {
+	clearPlanBudgetEnv(t)
+	pro := Load().PlanBudget.Standard
+	standard, err := GetTierConfig("STANDARD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyGiB := 50
+	if standard.StorageSize != "50Gi" || standard.CPU != "2" || standard.Memory != "4Gi" {
+		t.Fatalf("the Standard database copy is no longer 2 vCPU, 4 GiB, 50 GiB: %+v", standard)
+	}
+	if pro.CPUMilli < 2000 || pro.MemoryMiB < 4096 || pro.DiskGiB < copyGiB {
+		t.Errorf("the Pro budget %+v cannot hold one Standard database copy", pro)
 	}
 }

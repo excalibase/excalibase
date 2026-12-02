@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -8,13 +9,16 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"log"
 	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/netmeter"
 	"github.com/excalibase/provisioning-poc/internal/storage/postgres"
 )
@@ -156,5 +160,70 @@ func TestNetMeter_ABrokenKubeletCAMeansTheCardKeepsReadingHostMonitoring(t *test
 	}
 	if postgres.NewAdminConsole(nil).WithNetSamples(netMeterRunning).ReadsNetSamples() {
 		t.Fatal("the flag is on but nothing is being measured: the card must not switch to an empty table")
+	}
+}
+
+type namespacedStore struct{ nullNetStore }
+
+func (namespacedStore) FindAll() ([]*domain.DatabaseInstance, error) {
+	return []*domain.DatabaseInstance{{ProjectID: "p1", Namespace: "ns-1"}, {ProjectID: "p2"}}, nil
+}
+
+type sharedNamespaceStore struct{ nullNetStore }
+
+func (sharedNamespaceStore) FindAll() ([]*domain.DatabaseInstance, error) {
+	return []*domain.DatabaseInstance{
+		{ProjectID: "p1", Namespace: "ns-1"}, {ProjectID: "p1", Namespace: "ns-1"},
+		{ProjectID: "p1", Namespace: "ns-shared"}, {ProjectID: "p2", Namespace: "ns-shared"},
+	}, nil
+}
+
+func TestANamespaceClaimedByTwoProjectsIsLeftOutAndSaid(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	got, err := namespaceProjectsOf(sharedNamespaceStore{})(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["ns-1"] != "p1" {
+		t.Errorf("two instances of one project in a namespace still map to it: %v", got)
+	}
+	if _, present := got["ns-shared"]; present {
+		t.Errorf("a namespace two projects claim must not be charged to either: %v", got)
+	}
+	if !strings.Contains(logged.String(), "ns-shared") {
+		t.Errorf("the conflict is not said: %q", logged.String())
+	}
+}
+
+func TestNamespacesMapToTheirProjectsAndUnnamedOnesAreLeftOut(t *testing.T) {
+	projects := namespaceProjectsOf(namespacedStore{})
+	if projects == nil {
+		t.Fatal("a store that lists instances must give a directory")
+	}
+	got, err := projects(context.Background())
+	if err != nil || len(got) != 1 || got["ns-1"] != "p1" {
+		t.Errorf("%v %v", got, err)
+	}
+	if namespaceProjectsOf(nullNetStore{}) != nil {
+		t.Error("a store with no project list gives no directory")
+	}
+}
+
+type functionCluster struct{ nullCluster }
+
+func (functionCluster) FunctionPods(context.Context) ([]netmeter.FunctionPod, error) { return nil, nil }
+
+func TestFunctionRuntimesAreMeteredOnlyWhenTheClusterAndStoreCanSayWhereTheyAre(t *testing.T) {
+	plain := nullCluster{}
+	if withFunctionRuntimes(plain, plain, namespacedStore{}) != netmeter.ClusterReader(plain) {
+		t.Error("a cluster that cannot list function pods is metered as before")
+	}
+	if withFunctionRuntimes(plain, functionCluster{}, nullNetStore{}) != netmeter.ClusterReader(plain) {
+		t.Error("a store that cannot map namespaces is metered as before")
+	}
+	if withFunctionRuntimes(plain, functionCluster{}, namespacedStore{}) == netmeter.ClusterReader(plain) {
+		t.Error("both present: function runtimes are added")
 	}
 }

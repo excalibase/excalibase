@@ -39,6 +39,11 @@ type ProjectReader interface {
 type ProjectWriter interface {
 	// CreateProject stores the container; an empty ID is minted and filled in.
 	CreateProject(ctx context.Context, project *domain.Project) error
+	// CreateProjectWithinLimit is CreateProject that takes one of the org's
+	// project slots first: ErrOrgProjectLimitReached when none is free, and a
+	// maxProjects of zero or less is unlimited. The count and the insert happen
+	// under the org lock, so two creates cannot both take the last slot.
+	CreateProjectWithinLimit(ctx context.Context, project *domain.Project, maxProjects int) error
 	UpdateProject(ctx context.Context, project *domain.Project) error
 	DeleteProject(ctx context.Context, id string) error
 	// InsertDatabase stores the database row inside the container.

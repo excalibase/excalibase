@@ -10,11 +10,12 @@ vi.mock('../../api/client', () => ({ api: { get: vi.fn() } }));
 const brief = (over: object) => ({ projectId: 'p1', projectName: 'shop', orgId: 'o1', ownerEmail: 'o@x.test', ownerStatus: 'active', status: 'ACTIVE', ...over });
 
 // The overview carries the day's numbers; the two lists are read a page at a time from their own routes.
-function renderCard(data: object, lists: { suspended?: object[]; failed?: object[] } = {}) {
+function renderCard(data: object, lists: { suspended?: object[]; failed?: object[]; behaviour?: object[]; detection?: object } = {}) {
   const page = (items: object[] = []) => ({ data: { items, total: items.length } });
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === '/admin/attention/suspensions') return Promise.resolve(page(lists.suspended) as never);
     if (url === '/admin/attention/failed-projects') return Promise.resolve(page(lists.failed) as never);
+    if (url === '/admin/behaviour/reviews') return Promise.resolve({ data: { items: lists.behaviour ?? [], detection: lists.detection ?? { state: 'ok', unmeasured: 0, unmeasuredApps: [] } } } as never);
     return Promise.resolve({ data } as never);
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -61,6 +62,19 @@ describe('NeedsAttention', () => {
   test('says so when nothing needs attention', async () => {
     renderCard(empty);
     expect(await screen.findByText('Nothing needs attention.')).toBeInTheDocument();
+  });
+
+  test('has a Behaviour column beside the others', async () => {
+    renderCard(empty, { behaviour: [{ id: 1, ownerId: 'u1', ownerEmail: 'o@x.test', projectId: 'p1', projectName: 'Lab', appId: 'a1', appName: 'relay', level: 'review', signal: 'relay_symmetry', firstSeen: '2026-11-20T08:00:00Z' }] });
+    expect(await screen.findByRole('heading', { name: 'Behaviour · 1' })).toBeInTheDocument();
+    expect(screen.getByText('Lab / relay')).toBeInTheDocument();
+    expect(screen.queryByText('Nothing needs attention.')).not.toBeInTheDocument();
+  });
+
+  test('never says nothing needs attention while detection is blind', async () => {
+    renderCard(empty, { detection: { state: 'blind', since: '2026-12-02T08:00:00Z', unmeasured: 0, unmeasuredApps: [] } });
+    expect(await screen.findByText(/Detection is blind since/)).toBeInTheDocument();
+    expect(screen.queryByText('Nothing needs attention.')).not.toBeInTheDocument();
   });
 
   test('egress is explained as single-host only when none is recorded', async () => {

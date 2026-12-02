@@ -9,6 +9,8 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/behaviour"
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/email"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
@@ -25,12 +27,13 @@ type codeLoadReconcileDeps struct {
 	sqlStore storage.PlatformStore
 	deploys  *service.AppDeployService
 	alerts   *service.AlertingService
+	mail     email.Sender
 }
 
 // startCodeLoadReconcile stops running apps whose stored environment loads outside code,
 // once at boot and then every minute while this replica leads.
 func startCodeLoadReconcile(cfg config.AppConfig, sqlStore storage.PlatformStore, deps *handlerDeps) func() {
-	return newCodeLoadReconcileStarter(cfg, codeLoadReconcileDeps{sqlStore: sqlStore, deploys: deps.appDeploySvc, alerts: deps.alerts})
+	return newCodeLoadReconcileStarter(cfg, codeLoadReconcileDeps{sqlStore: sqlStore, deploys: deps.appDeploySvc, alerts: deps.alerts, mail: deps.emailSender})
 }
 
 func newCodeLoadReconcileStarter(cfg config.AppConfig, deps codeLoadReconcileDeps) func() {
@@ -48,6 +51,25 @@ func newCodeLoadReconcileStarter(cfg config.AppConfig, deps codeLoadReconcileDep
 	if deps.alerts != nil {
 		reconciler.WithAlerts(deps.alerts)
 	}
+	if notifier := codeLoadStopNotifier(cfg, deps); notifier != nil {
+		reconciler.WithNotifier(notifier)
+	}
 	log.Printf("code-load reconcile started: running apps that load outside code are stopped, every %s", codeLoadReconcileInterval)
 	return reconciler.Start(context.Background(), service.NewLeadership(leaderLock(deps.sqlStore, codeLoadReconcileLockID)), codeLoadReconcileInterval)
+}
+
+// codeLoadStopNotifier mails the owners of a stopped app while FEATURE_SUSPENSIONEMAILS is on.
+// Without a mail sender the stop is still recorded and shown on the app in Studio.
+func codeLoadStopNotifier(cfg config.AppConfig, deps codeLoadReconcileDeps) service.CodeLoadNotifier {
+	members, hasMembers := deps.sqlStore.(service.OrgMemberLister)
+	orgs, hasOrgs := deps.sqlStore.(service.ProjectOrgs)
+	if !email.Configured(deps.mail) || !hasMembers || !hasOrgs {
+		log.Printf("code-load reconcile: no mail sender configured, owners are not emailed when an app is stopped")
+		return nil
+	}
+	return service.NewCodeLoadStopMail(members, orgs, deps.mail, service.SuspensionMailConfig{
+		From: cfg.EmailFromAddress, FromName: cfg.EmailFromName, SupportEmail: cfg.SupportEmail,
+	}, cfg.StudioURL, func(ctx context.Context) bool {
+		return features.Enabled(ctx, cfg.Features(), features.SuspensionEmails)
+	})
 }

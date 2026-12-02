@@ -332,6 +332,9 @@ type App struct {
 // SuspensionCrashLoop is the Suspension kind of an app stopped for crashing.
 const SuspensionCrashLoop = "crash-loop"
 
+// SuspensionEnvCode is the Suspension kind of an app stopped for loading code from outside its image (EXC-844).
+const SuspensionEnvCode = "env-code"
+
 // Suspension records that the platform stopped an app, in words safe to show
 // the app's developers. Start again (a resume) or a deploy clears it.
 type Suspension struct {

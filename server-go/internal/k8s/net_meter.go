@@ -53,3 +53,23 @@ func (c *Client) Nodes(ctx context.Context) ([]netmeter.Node, error) {
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Name < nodes[j].Name })
 	return nodes, nil
 }
+
+// meteredFunctionPods matches the per-project function runtime pods and nothing else.
+const meteredFunctionPods = "app=" + denoRuntimeName + ",excalibase.io/component=edgefn"
+
+// FunctionPods lists the function runtime pods in every namespace that have not finished (EXC-899 metering).
+func (c *Client) FunctionPods(ctx context.Context) ([]netmeter.FunctionPod, error) {
+	list, err := c.clientset.CoreV1().Pods(metav1.NamespaceAll).List(ctx, metav1.ListOptions{LabelSelector: meteredFunctionPods})
+	if err != nil {
+		return nil, fmt.Errorf("list function runtime pods: %w", err)
+	}
+	pods := make([]netmeter.FunctionPod, 0, len(list.Items))
+	for i := range list.Items {
+		pod := &list.Items[i]
+		if pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+			continue
+		}
+		pods = append(pods, netmeter.FunctionPod{UID: string(pod.UID), Namespace: pod.Namespace, NodeName: pod.Spec.NodeName})
+	}
+	return pods, nil
+}
