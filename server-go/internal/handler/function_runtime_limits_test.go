@@ -102,3 +102,56 @@ func TestASingleHostWithNoKubernetesChangesNothing(t *testing.T) {
 	h.SetK8sClient(nil, "", "")
 	h.EnforceRuntimeLimits(context.Background())
 }
+
+func TestAFailingProjectListChangesNoRuntime(t *testing.T) {
+	h, mock := runtimeLimitsHandler(t, features.NewStatic(features.FreeLimits), domain.Free, fixedCaps{}, 0)
+	h.instanceStore = &inMemoryInstanceStore{findAllErr: errors.New("platform db down")}
+	h.EnforceRuntimeLimits(context.Background())
+	if got := liveCapOf(mock); got != 0 {
+		t.Errorf("cap %d", got)
+	}
+}
+
+type failingCapKube struct{ *k8s.MockClient }
+
+func (failingCapKube) ApplyFunctionRuntimeCap(context.Context, string, int64) (bool, error) {
+	return false, errors.New("api down")
+}
+
+func TestARuntimeThatCannotBeCappedDoesNotStopTheNext(t *testing.T) {
+	h, mock := runtimeLimitsHandler(t, features.NewStatic(features.FreeLimits), domain.Free, fixedCaps{}, 0)
+	h.k8sClient = failingCapKube{mock}
+	h.EnforceRuntimeLimits(context.Background())
+	if got := liveCapOf(mock); got != 0 {
+		t.Errorf("cap %d", got)
+	}
+}
+
+func TestEachChangedRuntimeIsFollowedByAPauseBeforeTheNext(t *testing.T) {
+	h, mock := runtimeLimitsHandler(t, features.NewStatic(features.FreeLimits), domain.Free, fixedCaps{}, 0)
+	store := h.instanceStore.(*inMemoryInstanceStore)
+	store.insts["proj_b"] = &domain.DatabaseInstance{ProjectID: "proj_b", Namespace: "ns-b"}
+	mock.DenoRuntimes["ns-b"] = true
+	mock.DenoSpecs["ns-b"] = k8s.DenoRuntimeSpec{}
+	h.runtimeLimitWait = 40 * time.Millisecond
+	started := time.Now()
+	h.EnforceRuntimeLimits(context.Background())
+	if time.Since(started) < h.runtimeLimitWait {
+		t.Error("two changed runtimes must be separated by the pause")
+	}
+	if mock.DenoSpecs["ns-b"].EgressBitsPerSecond != 1_000_000 || liveCapOf(mock) != 1_000_000 {
+		t.Error("both runtimes must be capped")
+	}
+}
+
+func TestAPassStopsWhenItsContextEnds(t *testing.T) {
+	h, mock := runtimeLimitsHandler(t, features.NewStatic(features.FreeLimits), domain.Free, fixedCaps{}, 0)
+	store := h.instanceStore.(*inMemoryInstanceStore)
+	store.insts["proj_b"] = &domain.DatabaseInstance{ProjectID: "proj_b", Namespace: "ns-b"}
+	mock.DenoRuntimes["ns-b"] = true
+	mock.DenoSpecs["ns-b"] = k8s.DenoRuntimeSpec{}
+	h.runtimeLimitWait = time.Hour
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { time.Sleep(30 * time.Millisecond); cancel() }()
+	h.EnforceRuntimeLimits(ctx)
+}

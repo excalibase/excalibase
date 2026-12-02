@@ -55,8 +55,12 @@ func (h *FunctionHandler) capRuntime(ctx context.Context, projectID, namespace s
 }
 
 func (h *FunctionHandler) pauseBetweenRuntimes(ctx context.Context) {
+	pause := runtimeLimitPause
+	if h.runtimeLimitWait > 0 {
+		pause = h.runtimeLimitWait
+	}
 	select {
 	case <-ctx.Done():
-	case <-time.After(runtimeLimitPause):
+	case <-time.After(pause):
 	}
 }

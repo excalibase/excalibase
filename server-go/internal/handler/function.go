@@ -58,12 +58,14 @@ type FunctionHandler struct {
 	orgGuard      *orgguard.Guard
 	containerGate *trust.Gate
 	// limits caps the function runtime at its plan's egress limit; nil caps nothing (EXC-899).
-	limits        *freelimits.Resolver
-	secrets       *edgefn.SecretsStore
-	vault         vaultclient.VaultClient // optional, for reading DB_URL
-	instanceStore storage.InstanceStore
-	orgStore      storage.OrgStore
-	publicBaseURL string
+	limits *freelimits.Resolver
+	// runtimeLimitWait overrides the pause between two runtimes a limits pass changed; zero keeps the default.
+	runtimeLimitWait time.Duration
+	secrets          *edgefn.SecretsStore
+	vault            vaultclient.VaultClient // optional, for reading DB_URL
+	instanceStore    storage.InstanceStore
+	orgStore         storage.OrgStore
+	publicBaseURL    string
 
 	// runtimeBudget admits a project's functions runtime against its org's plan (EXC-901); nil admits all.
 	runtimeBudget storage.FunctionsRuntimeStore
