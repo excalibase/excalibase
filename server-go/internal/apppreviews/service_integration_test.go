@@ -96,7 +96,7 @@ func TestService_OpenMakesAHiddenSiblingWithNoSecretOrDatabaseEnv(t *testing.T) 
 	if len(sibling.Env) != 1 || sibling.Env[0].Name != "LOG_LEVEL" {
 		t.Errorf("sibling env = %+v, want only LOG_LEVEL", sibling.Env)
 	}
-	if listed, _ := f.apps.List(f.project); len(listed) != 1 || listed[0].ID != f.parent {
+	if listed, _ := f.apps.ListOwn(f.project); len(listed) != 1 || listed[0].ID != f.parent {
 		t.Errorf("the project's app list shows the sibling: %v", listed)
 	}
 	var doc string

@@ -9,11 +9,22 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 )
 
-const itestLabel = "abcdefghijklmnopqrstuvwxyz"
+// labelOf maps an id to a valid 26-character label, distinct per id.
+func labelOf(id string) string {
+	const alphabet = "abcdefghijklmnopqrstuvwxyz234567"
+	out := make([]byte, 26)
+	for i := range out {
+		out[i] = 'a'
+		if i < len(id) {
+			out[i] = alphabet[int(id[i])%32]
+		}
+	}
+	return string(out)
+}
 
 func previewOf(t *testing.T, parent *apphost.App, id string) *apphost.App {
 	t.Helper()
-	label := id[:1] + itestLabel[1:]
+	label := labelOf(id)
 	preview, err := apphost.NewPreviewApp(parent, id, label)
 	if err != nil {
 		t.Fatal(err)
