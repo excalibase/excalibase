@@ -57,7 +57,7 @@ func TestSuspensionMail_SaysWhatWasStoppedHowToAppealAndWhatHappensToData(t *tes
 		t.Fatal(err)
 	}
 	body := sender.messages[0].TextBody
-	for _, want := range []string{"Shop", "web", "worker", "Lab", "miner", "support@example.test", "not deleted", "kept as they are"} {
+	for _, want := range []string{"Shop", "web", "worker", "Lab", "miner", "support@example.test"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body lacks %q:\n%s", want, body)
 		}
@@ -183,7 +183,7 @@ func TestClosureMail_NamesTheBackupRetentionWhenBackupsAreKept(t *testing.T) {
 	days := int(RetainedBackupPeriod.Hours() / 24)
 	for _, want := range []string{
 		fmt.Sprintf("Backups of the databases are kept for %d days after that, then permanently removed.", days),
-		fmt.Sprintf("write to support@example.test within those %d days", days),
+		fmt.Sprintf("Write to support@example.test within those %d days", days),
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("lacks %q:\n%s", want, body)
@@ -213,5 +213,74 @@ func TestSuspensionMail_NamesAreCappedAtOneHundredCharacters(t *testing.T) {
 	body := sender.messages[0].TextBody
 	if want := fmt.Sprintf("- Project %q: %q\n", atCap, strings.Repeat("b", 100)+"..."); !strings.Contains(body, want) {
 		t.Fatalf("want %s in:\n%s", want, body)
+	}
+}
+
+func suspensionBody(t *testing.T, code adminconsole.ReasonCode) string {
+	t.Helper()
+	mail, sender, notice := suspensionMailFixture(code)
+	if err := mail.Suspended(context.Background(), notice); err != nil {
+		t.Fatal(err)
+	}
+	return sender.messages[0].TextBody
+}
+
+func TestSuspensionMail_SectionsComeInTheAgreedOrder(t *testing.T) {
+	for _, code := range suspensionCodes {
+		body := suspensionBody(t, code)
+		last := -1
+		for _, heading := range []string{"\nWhat we did\n", "\nWhy\n", "\nYour data\n", "\nHow to get unblocked\n"} {
+			at := strings.Index(body, heading)
+			if at <= last {
+				t.Fatalf("%s: heading %q missing or out of order:\n%s", code, heading, body)
+			}
+			last = at
+		}
+	}
+}
+
+func TestSuspensionMail_UnblockSectionAsksForASupportTicketExplainingUse(t *testing.T) {
+	body := suspensionBody(t, adminconsole.ReasonProxyVPN)
+	section := body[strings.Index(body, "How to get unblocked"):]
+	for _, want := range []string{"support ticket", "support@example.test", "Reply to this email", "what your apps do", "unblock"} {
+		if !strings.Contains(section, want) {
+			t.Errorf("unblock section lacks %q:\n%s", want, section)
+		}
+	}
+}
+
+func TestSuspensionMail_DataPromiseIsTheConstantAndIsFirm(t *testing.T) {
+	if SuspendedDataKeptDays != 30 {
+		t.Fatalf("SuspendedDataKeptDays = %d, the owner promised 30", SuspendedDataKeptDays)
+	}
+	body := suspensionBody(t, adminconsole.ReasonCryptoMining)
+	section := body[strings.Index(body, "Your data"):strings.Index(body, "How to get unblocked")]
+	for _, want := range []string{fmt.Sprintf("at least %d days", SuspendedDataKeptDays), "untouched"} {
+		if !strings.Contains(section, want) {
+			t.Errorf("data section lacks %q:\n%s", want, section)
+		}
+	}
+}
+
+// Nothing deletes a suspended account's data by itself, so the mail may not
+// promise a deletion date or a deletion notice; it says what is true.
+func TestSuspensionMail_DoesNotPromiseWhatTheCodeDoesNot(t *testing.T) {
+	body := strings.ToLower(suspensionBody(t, adminconsole.ReasonOther))
+	for _, banned := range []string{"will be deleted on", "we will email you before", "permanently deleted after"} {
+		if strings.Contains(body, banned) {
+			t.Errorf("mail promises %q", banned)
+		}
+	}
+	if !strings.Contains(body, "does not delete anything by itself") {
+		t.Errorf("mail must say plainly that the suspension itself deletes nothing:\n%s", body)
+	}
+}
+
+func TestClosureMail_SaysWhatWeDidWhyAndHowToSendASupportTicket(t *testing.T) {
+	body := closureMessage(t, SuspensionMailConfig{SupportEmail: "support@example.test", PolicyURL: "https://example.test/aup"})
+	for _, want := range []string{"What we did", "Why", "support ticket", "what your apps do"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("closure mail lacks %q:\n%s", want, body)
+		}
 	}
 }

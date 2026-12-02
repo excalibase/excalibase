@@ -92,6 +92,25 @@ func (m *SuspensionMail) send(ctx context.Context, notice adminconsole.Suspensio
 	return nil
 }
 
+// mailSignOff ends every mail these types send.
+const mailSignOff = "\nThe Excalibase team\n"
+
+// SuspendedDataKeptDays is how long the mail promises a suspended account's
+// data stays untouched. Nothing deletes it by itself when the days pass: the
+// promise is a floor, and the mail says so rather than naming a deletion date.
+const SuspendedDataKeptDays = 30
+
+// supportTicketAsk is the sentence every mail ends its help section with.
+const supportTicketAsk = "Send us a support ticket that explains what your apps do. "
+
+// supportContact names where the ticket goes: a reply, or the support address.
+func (m *SuspensionMail) supportContact() string {
+	if m.cfg.SupportEmail != "" {
+		return "Reply to this email or write to " + m.cfg.SupportEmail + "."
+	}
+	return "Reply to this email."
+}
+
 // closureBody is the mail for an organisation closed for a policy breach. A
 // revoke deletes the projects at once, with no grace period. Their backups are
 // kept RetainedBackupPeriod before being purged, if a backup target exists.
@@ -99,7 +118,8 @@ func (m *SuspensionMail) closureBody() string {
 	days := int(RetainedBackupPeriod.Hours() / 24)
 	backups := m.cfg.BackupsKept != nil && m.cfg.BackupsKept()
 	var b strings.Builder
-	b.WriteString("Hello,\n\nWe have closed your Excalibase organisation and deactivated your account, because use of it broke our Acceptable Use Policy.\n")
+	b.WriteString("Hello,\n\nWhat we did\nWe closed your Excalibase organisation and deactivated your account.\n")
+	b.WriteString("\nWhy\nUse of your account broke our Acceptable Use Policy.\n")
 	if m.cfg.PolicyURL != "" {
 		fmt.Fprintf(&b, "The policy is here: %s\n", m.cfg.PolicyURL)
 	}
@@ -109,42 +129,44 @@ func (m *SuspensionMail) closureBody() string {
 	} else {
 		b.WriteString("No backups of the databases exist, so the data cannot be recovered.\n")
 	}
-	window := ""
+	b.WriteString("\nIf you think this is a mistake\n" + supportTicketAsk)
 	if backups {
-		window = fmt.Sprintf(" within those %d days", days)
-	}
-	b.WriteString("\nIf you think this is a mistake\n")
-	if m.cfg.SupportEmail != "" {
-		fmt.Fprintf(&b, "Reply to this email or write to %s%s. Tell us what your apps did and we will review the decision.\n", m.cfg.SupportEmail, window)
+		fmt.Fprintf(&b, "Write to %s within those %d days, so a backup can still be restored if we find the decision was wrong.\n", m.supportAddress(), days)
 	} else {
-		fmt.Fprintf(&b, "Reply to this email%s and tell us what your apps did. We will review the decision.\n", window)
+		b.WriteString(m.supportContact() + " We will review the decision.\n")
 	}
-	b.WriteString("\nThe Excalibase team\n")
+	b.WriteString(mailSignOff)
 	return b.String()
+}
+
+func (m *SuspensionMail) supportAddress() string {
+	if m.cfg.SupportEmail != "" {
+		return m.cfg.SupportEmail
+	}
+	return "us by replying to this email"
 }
 
 func (m *SuspensionMail) body(rule string, notice adminconsole.SuspensionNotice) string {
 	var b strings.Builder
-	b.WriteString("Hello,\n\nWe have suspended your Excalibase account, so you cannot sign in for now.\n\n")
-	b.WriteString("Why\n" + rule + "\n")
-	if m.cfg.PolicyURL != "" {
-		fmt.Fprintf(&b, "The rule is in our Acceptable Use Policy: %s#%s\n", m.cfg.PolicyURL, notice.Code)
-	}
-	b.WriteString("\nWhat we stopped\n")
+	b.WriteString("Hello,\n\nWhat we did\nWe suspended your Excalibase account, so you cannot sign in for now.\n")
 	if len(notice.Projects) == 0 {
 		b.WriteString("Your account is deactivated. No apps were running, so none were stopped.\n")
+	} else {
+		b.WriteString("We stopped these apps:\n")
 	}
 	for _, project := range notice.Projects {
 		fmt.Fprintf(&b, "- Project %q: %s\n", cleanName(project.Name), quotedList(project.Apps))
 	}
-	b.WriteString("\nYour data\nWe have not deleted your data. Your databases, files and backups are kept as they are while your account is suspended.\n")
-	b.WriteString("\nIf you think this is a mistake\n")
-	if m.cfg.SupportEmail != "" {
-		fmt.Fprintf(&b, "Reply to this email or write to %s. Tell us what your apps do and we will review the suspension.\n", m.cfg.SupportEmail)
-	} else {
-		b.WriteString("Reply to this email and tell us what your apps do. We will review the suspension.\n")
+	b.WriteString("\nWhy\n" + rule + "\n")
+	if m.cfg.PolicyURL != "" {
+		fmt.Fprintf(&b, "The rule is in our Acceptable Use Policy: %s#%s\n", m.cfg.PolicyURL, notice.Code)
 	}
-	b.WriteString("\nThe Excalibase team\n")
+	fmt.Fprintf(&b, "\nYour data\nYour databases, files and backups are kept untouched for at least %d days while your account is suspended. "+
+		"The suspension does not delete anything by itself, but we may close the account and delete its data after that, so please contact us within %d days.\n",
+		SuspendedDataKeptDays, SuspendedDataKeptDays)
+	b.WriteString("\nHow to get unblocked\n" + supportTicketAsk + m.supportContact())
+	b.WriteString(" Tell us what your apps do. If the use is legitimate, we review it and unblock your account.\n")
+	b.WriteString(mailSignOff)
 	return b.String()
 }
 

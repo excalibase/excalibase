@@ -29,6 +29,7 @@ import { useCustomDomainsEnabled, useFeatureEnabled } from '../hooks/useDeployme
 import { isTrustRequired } from '../api/trust';
 import { VerifyAccountCard } from '../components/trust/VerifyAccountCard';
 import { CrashLoopNotice } from '../components/containers/CrashLoopNotice';
+import { EnvCodeNotice } from '../components/containers/EnvCodeNotice';
 import { LifecycleActions } from '../components/containers/LifecycleActions';
 import { AppLogs } from '../components/containers/AppLogs';
 import { AppDiskCard } from '../components/containers/AppDiskCard';
@@ -258,6 +259,7 @@ function Detail({
       {isTrustRequired(actionError) && <div className="mb-4"><VerifyAccountCard /></div>}
       <DiskStopBanner reason={diskStopReason(app, newest)} />
       <CrashLoopNotice app={app} canStart={canDevelop} onError={setLifecycleError} />
+      <EnvCodeNotice app={app} />
       <RestartsBanner app={app} />
       <CurrentDeploy deploy={newest} />
       <div className="grid gap-6 lg:grid-cols-2 mb-6">

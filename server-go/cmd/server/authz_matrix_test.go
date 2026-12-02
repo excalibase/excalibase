@@ -14,6 +14,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/appregistry"
 	"github.com/excalibase/provisioning-poc/internal/apptemplate"
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/behaviour"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
@@ -145,6 +146,7 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 		adminConsoleHandler:   console,
 		noticeHandler:         notices,
 		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(matrixAttention{})),
+		adminBehaviourHandler: handler.NewAdminBehaviourHandler(matrixReviews{}, 14),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(matrixAnalytics{}, features.NewStatic(features.All()...)),
 		adminNetworkHandler:   handler.NewAdminNetworkHandler(matrixAttacks{}, features.NewStatic(features.All()...)),
 		adminAudit:            handler.NewAdminAuditHandler(adminconsole.NewAuditLog(matrixAudit{}), adminconsole.NewUserDetails(matrixAudit{}, nil)),
@@ -414,6 +416,8 @@ var permissionRoutes = []permissionRoute{
 	{group: "admin force drop", method: http.MethodDelete, path: "/api/admin/projects/proj-a", unrestrictedOnly: true},
 	{group: "admin console users", method: http.MethodGet, path: "/api/admin/console/users", unrestrictedOnly: true},
 	{group: "admin attention suspensions", method: http.MethodGet, path: "/api/admin/attention/suspensions", unrestrictedOnly: true},
+	{group: "admin behaviour reviews", method: http.MethodGet, path: "/api/admin/behaviour/reviews", unrestrictedOnly: true},
+	{group: "admin behaviour dismiss", method: http.MethodPost, path: "/api/admin/behaviour/reviews/dismiss", unrestrictedOnly: true},
 	{group: "admin attention failed projects", method: http.MethodGet, path: "/api/admin/attention/failed-projects", unrestrictedOnly: true},
 	{group: "admin console suspend", method: http.MethodPost, path: "/api/admin/console/users/u-1/suspend", unrestrictedOnly: true},
 }
@@ -534,6 +538,14 @@ func (matrixAttention) ListSuspended(context.Context, adminconsole.AttentionQuer
 func (matrixAttention) ListFailedProjects(context.Context, adminconsole.AttentionQuery) (adminconsole.CursorPage[adminconsole.ProjectBrief], error) {
 	return adminconsole.CursorPage[adminconsole.ProjectBrief]{Items: []adminconsole.ProjectBrief{}}, nil
 }
+
+// matrixReviews answers the behaviour review routes from nothing, like matrixConsole.
+type matrixReviews struct{}
+
+func (matrixReviews) ListReviews(context.Context, string, bool, int) ([]behaviour.Review, int, error) {
+	return nil, 0, nil
+}
+func (matrixReviews) DismissReviews(context.Context, behaviour.Dismissal) error { return nil }
 
 // matrixAnalytics answers the analytics routes from nothing, like matrixConsole.
 type matrixAnalytics struct{}

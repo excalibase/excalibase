@@ -1,5 +1,5 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { getFailedProjects, getOverview, getSuspensions, getUserDetail, listAudit, listConsoleOrgs, listConsoleUsers, suspendUser, unsuspendUser, type AuditFilter, type AuditPage, type ListQuery } from '../api/adminConsole';
+import { dismissBehaviourReviews, getBehaviourReviews, getFailedProjects, getOverview, getSuspensions, getUserDetail, listAudit, listConsoleOrgs, listConsoleUsers, suspendUser, unsuspendUser, type AuditFilter, type AuditPage, type ListQuery } from '../api/adminConsole';
 
 export const useOverview = () => useQuery({ queryKey: ['admin', 'console', 'overview'], queryFn: getOverview, staleTime: 15_000 });
 
@@ -58,3 +58,17 @@ export const useAuditLog = (filter: AuditFilter) =>
 
 export const useUserDetail = (userId: string) =>
   useQuery({ queryKey: ['admin', 'account', userId], queryFn: () => getUserDetail(userId), staleTime: 10_000 });
+
+export const useBehaviourReviews = () =>
+  useQuery({ queryKey: ['admin', 'console', 'behaviour'], queryFn: getBehaviourReviews, staleTime: 15_000 });
+
+// One request for every review id of a group, closed all together or not at all.
+export const useDismissBehaviour = () => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ ids, reason }: { ids: number[]; reason: string }) => {
+      await dismissBehaviourReviews(ids, reason);
+    },
+    onSettled: () => client.invalidateQueries({ queryKey: ['admin', 'console', 'behaviour'] }),
+  });
+};

@@ -26,3 +26,9 @@ func TestCodeLoadReconcileSweepsEveryMinute(t *testing.T) {
 		t.Fatalf("a running abuser must not wait more than a minute, got %v", codeLoadReconcileInterval)
 	}
 }
+
+func TestCodeLoadStopNotifierIsOffWithoutAMailSender(t *testing.T) {
+	if got := codeLoadStopNotifier(config.AppConfig{}, codeLoadReconcileDeps{}); got != nil {
+		t.Fatalf("notifier = %v; with no mail sender the stop is shown in Studio only", got)
+	}
+}
