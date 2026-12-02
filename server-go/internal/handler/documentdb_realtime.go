@@ -20,7 +20,7 @@ type documentDBRealtimeRequest struct {
 // EnableDocumentDBRealtime sets an existing DocumentDB project up for
 // realtime (EXC-929): POST /api/provision/{projectId}/documentdb/realtime.
 func (h *ProvisioningHandler) EnableDocumentDBRealtime(w http.ResponseWriter, r *http.Request) {
-	projectID := chi.URLParam(r, "projectId")
+	projectID := chi.URLParam(r, snapshotProjectParam)
 	var request documentDBRealtimeRequest
 	if err := decodeOptionalJSON(w, r, &request); err != nil {
 		httpError(w, "the body must be {\"confirmRestart\": true|false}", http.StatusBadRequest)

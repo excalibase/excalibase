@@ -134,7 +134,7 @@ func slotWALCapOf(inst *domain.DatabaseInstance) string {
 func (s *ProvisioningService) applyDocumentDBRealtimeSQL(ctx context.Context, namespace, primary string) error {
 	for _, statement := range config.DocumentDBRealtimeSQL() {
 		if err := s.execRoleSQL(ctx, namespace, primary, documentDBPsql(config.DocumentDBDatabase, statement)); err != nil {
-			return fmt.Errorf("%s: %w", documentDBRealtimeStep, err)
+			return fmt.Errorf(documentDBRealtimeStep+": %w", err)
 		}
 	}
 	return nil

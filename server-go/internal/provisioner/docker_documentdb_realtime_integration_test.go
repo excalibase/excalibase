@@ -102,9 +102,14 @@ func TestDockerDocumentDBRealtimeNewProjectLogsWholeDocuments(t *testing.T) {
 	}
 
 	published := project.sql(ctx, t, `SELECT string_agg(coalesce(schemaname || '.' || tablename, ''), ',' ORDER BY schemaname, tablename)
-FROM pg_publication_tables WHERE pubname = '`+config.DocumentDBWatcherPublication+`' AND tablename NOT LIKE 'documents_%'`)
+FROM pg_publication_tables WHERE pubname = '`+config.DocumentDBWatcherPublication+`' AND schemaname <> 'documentdb_data'`)
 	if published != "documentdb_api_catalog.collections" {
-		t.Fatalf("the publication holds %q beside the collections", published)
+		t.Fatalf("the publication holds %q beside the document schema", published)
+	}
+	// The whole schema is published; its tables that hold no collection (retryable_writes) the watcher withholds.
+	if got := project.sql(ctx, t, `SELECT count(*) FROM pg_publication_tables WHERE pubname = '`+config.DocumentDBWatcherPublication+`'
+AND schemaname = 'documentdb_data' AND tablename LIKE 'documents_%'`); got == "0" {
+		t.Fatal("no collection table is published")
 	}
 	if set := project.sql(ctx, t, config.DocumentDBRealtimePublicationCheckSQL); set != "t" {
 		t.Fatalf("the project does not read as set up: %q", set)

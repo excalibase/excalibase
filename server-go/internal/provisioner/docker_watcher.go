@@ -218,7 +218,10 @@ func watcherConfigFile(watcher DockerWatcherConfig, spec WatcherSpec) map[string
 			"stream_name":    watcher.Stream,
 			"subject_prefix": "cdc." + spec.ProjectID,
 		},
-		"health":  {"port": 8080, "bind_address": "127.0.0.1"},
+		"health":  {"port": 8080, "bind_address": watcherHealthBind},
 		"metrics": {"enabled": true},
 	}
 }
+
+// watcherHealthBind keeps a watcher's health port inside its own container.
+const watcherHealthBind = "127.0.0.1"
