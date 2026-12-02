@@ -274,7 +274,7 @@ func appServices(ctx context.Context, q Querier, orgID string) ([]ServiceUse, er
 	apps, err := q.QueryContext(ctx, `
 		SELECT a.project_id, a.doc,
 		       EXISTS (SELECT 1 FROM app_deploys r WHERE r.project_id = a.project_id AND r.app_id = a.id AND r.status IN ('pending', 'rolling'))
-		FROM apps a JOIN database_instances d ON d.project_id = a.project_id WHERE d.org_id = $1 ORDER BY a.project_id, a.id`, orgID)
+		FROM `+OrgAppsFrom+` WHERE `+AppOrgID+` = $1 ORDER BY a.project_id, a.id`, orgID)
 	if err != nil {
 		return nil, fmt.Errorf("read org apps: %w", err)
 	}

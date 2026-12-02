@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/lib/pq"
@@ -136,10 +137,10 @@ func (z *CreditZeroStore) inTransition(ctx context.Context, orgID string) (bool,
 		SELECT EXISTS (SELECT 1 FROM database_instances
 		               WHERE org_id = $1 AND status = ANY($2)
 		                 AND COALESCE(updated_at, created_at, 'epoch'::timestamptz) > now() - make_interval(secs => $4))
-		    OR EXISTS (SELECT 1 FROM apps a JOIN database_instances d ON d.project_id = a.project_id
-		               WHERE d.org_id = $1 AND a.status = ANY($3) AND a.updated_at > now() - make_interval(secs => $4))
-		    OR EXISTS (SELECT 1 FROM app_deploys x JOIN database_instances d ON d.project_id = x.project_id
-		               WHERE d.org_id = $1 AND x.status IN ($5, $6) AND x.created_at > now() - make_interval(secs => $4))`,
+		    OR EXISTS (SELECT 1 FROM `+planbudget.OrgAppsFrom+`
+		               WHERE `+planbudget.AppOrgID+` = $1 AND a.status = ANY($3) AND a.updated_at > now() - make_interval(secs => $4))
+		    OR EXISTS (SELECT 1 FROM app_deploys x, `+planbudget.OrgAppsFrom+`
+		               WHERE a.project_id = x.project_id AND a.id = x.app_id AND `+planbudget.AppOrgID+` = $1 AND x.status IN ($5, $6) AND x.created_at > now() - make_interval(secs => $4))`,
 		orgID, pq.Array(transitionalDatabaseStatuses), pq.Array(transitionalAppStatuses), z.transitionAge.Seconds(),
 		apphost.DeployStatusPending, apphost.DeployStatusRolling).Scan(&moving)
 	return moving, err
@@ -152,7 +153,7 @@ var (
 
 func (z *CreditZeroStore) runningDatabases(ctx context.Context, orgID string) ([]creditzero.Service, error) {
 	rows, err := z.db.QueryContext(ctx, `
-		SELECT project_id, project_name, reserved_cpu_milli, reserved_memory_bytes, reserved_disk_bytes, reserved_copies, COALESCE(created_at, 'epoch'::timestamptz)
+		SELECT project_id, project_name, COALESCE(container_id, ''), reserved_cpu_milli, reserved_memory_bytes, reserved_disk_bytes, reserved_copies, COALESCE(created_at, 'epoch'::timestamptz)
 		FROM database_instances
 		WHERE org_id = $1 AND status = $2 AND NOT no_database AND reserved_copies > 0`, orgID, string(domain.StatusActive))
 	if err != nil {
@@ -163,7 +164,7 @@ func (z *CreditZeroStore) runningDatabases(ctx context.Context, orgID string) ([
 	for rows.Next() {
 		var service creditzero.Service
 		var db planbudget.Database
-		if err := rows.Scan(&service.ProjectID, &service.Name, &db.PerCopy.CPUMilli, &db.PerCopy.MemoryBytes, &db.PerCopy.DiskBytes, &db.Copies, &service.CreatedAt); err != nil {
+		if err := rows.Scan(&service.ProjectID, &service.Name, &service.ContainerID, &db.PerCopy.CPUMilli, &db.PerCopy.MemoryBytes, &db.PerCopy.DiskBytes, &db.Copies, &service.CreatedAt); err != nil {
 			return nil, err
 		}
 		db.Status = string(domain.StatusActive)
@@ -177,9 +178,9 @@ func (z *CreditZeroStore) runningDatabases(ctx context.Context, orgID string) ([
 
 func (z *CreditZeroStore) runningApps(ctx context.Context, orgID string) ([]creditzero.Service, error) {
 	rows, err := z.db.QueryContext(ctx, `
-		SELECT a.project_id, a.id, a.name, a.doc, a.created_at
-		FROM apps a JOIN database_instances d ON d.project_id = a.project_id
-		WHERE d.org_id = $1 AND a.status = $2 AND COALESCE((a.doc->>'replicas')::int, 0) > 0`, orgID, apphost.StatusRunning)
+		SELECT a.project_id, a.id, a.name, a.doc, a.created_at, COALESCE(pc.id, '')
+		FROM `+planbudget.OrgAppsFrom+`
+		WHERE `+planbudget.AppOrgID+` = $1 AND a.status = $2 AND COALESCE((a.doc->>'replicas')::int, 0) > 0`, orgID, apphost.StatusRunning)
 	if err != nil {
 		return nil, fmt.Errorf("read running apps: %w", err)
 	}
@@ -188,7 +189,7 @@ func (z *CreditZeroStore) runningApps(ctx context.Context, orgID string) ([]cred
 	for rows.Next() {
 		var service creditzero.Service
 		var doc []byte
-		if err := rows.Scan(&service.ProjectID, &service.ServiceID, &service.Name, &doc, &service.CreatedAt); err != nil {
+		if err := rows.Scan(&service.ProjectID, &service.ServiceID, &service.Name, &doc, &service.CreatedAt, &service.ContainerID); err != nil {
 			return nil, err
 		}
 		size, err := planbudget.ReservedApp(doc)
@@ -201,18 +202,48 @@ func (z *CreditZeroStore) runningApps(ctx context.Context, orgID string) ([]cred
 	return services, rows.Err()
 }
 
+// nativeKinds are the kinds credit_paused_services accepts; every other kind is
+// recorded in service_pauses, keyed by its container.
+var nativeKinds = []string{creditzero.KindDatabase, creditzero.KindApp, creditzero.KindFunctions}
+
+func isNativeKind(kind string) bool { return slices.Contains(nativeKinds, kind) }
+
 // RecordPause writes down a service the credit is about to pause; recording it again refreshes the row.
 func (z *CreditZeroStore) RecordPause(ctx context.Context, orgID string, row creditzero.Paused) error {
+	if !isNativeKind(row.Kind) {
+		return z.recordServicePause(ctx, orgID, row)
+	}
 	_, err := z.db.ExecContext(ctx, `
-		INSERT INTO credit_paused_services (org_id, kind, project_id, service_id, service_name)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO credit_paused_services (org_id, kind, project_id, service_id, service_name, container_id)
+		VALUES ($1, $2, $3, $4, $5, COALESCE(NULLIF($6, ''),
+			(SELECT container_id FROM apps WHERE $2 = 'app' AND project_id = $3 AND id = $4),
+			(SELECT container_id FROM database_instances WHERE project_id = $3)))
 		ON CONFLICT (org_id, kind, project_id, service_id)
 		DO UPDATE SET service_name = EXCLUDED.service_name, paused_at = now()`,
-		orgID, row.Kind, row.ProjectID, row.ServiceID, row.Name)
+		orgID, row.Kind, row.ProjectID, row.ServiceID, row.Name, row.ContainerID)
+	return err
+}
+
+func (z *CreditZeroStore) recordServicePause(ctx context.Context, orgID string, row creditzero.Paused) error {
+	if row.ContainerID == "" {
+		return fmt.Errorf("record the pause of a %s: its project container is not named", row.Kind)
+	}
+	_, err := z.db.ExecContext(ctx, `
+		INSERT INTO service_pauses (org_id, container_id, kind, service_id, service_name)
+		VALUES ($1, $2, $3, $4, $5)
+		ON CONFLICT (org_id, kind, container_id, service_id)
+		DO UPDATE SET service_name = EXCLUDED.service_name, paused_at = now()`,
+		orgID, row.ContainerID, row.Kind, row.ServiceID, row.Name)
 	return err
 }
 
 func (z *CreditZeroStore) ForgetPause(ctx context.Context, orgID string, row creditzero.Paused) error {
+	if !isNativeKind(row.Kind) {
+		_, err := z.db.ExecContext(ctx,
+			`DELETE FROM service_pauses WHERE org_id = $1 AND kind = $2 AND container_id = $3 AND service_id = $4`,
+			orgID, row.Kind, row.ContainerID, row.ServiceID)
+		return err
+	}
 	_, err := z.db.ExecContext(ctx,
 		`DELETE FROM credit_paused_services WHERE org_id = $1 AND kind = $2 AND project_id = $3 AND service_id = $4`,
 		orgID, row.Kind, row.ProjectID, row.ServiceID)
@@ -220,9 +251,19 @@ func (z *CreditZeroStore) ForgetPause(ctx context.Context, orgID string, row cre
 }
 
 // Paused lists the org's recorded services, each with what became of it, read from the live service.
+// A service of a newer kind has no live state to read here: its row stands until its owner forgets it.
 func (z *CreditZeroStore) Paused(ctx context.Context, orgID string) ([]creditzero.Paused, error) {
+	paused, err := z.pausedNative(ctx, orgID)
+	if err != nil {
+		return nil, err
+	}
+	newer, err := z.pausedNewerKinds(ctx, orgID)
+	return append(paused, newer...), err
+}
+
+func (z *CreditZeroStore) pausedNative(ctx context.Context, orgID string) ([]creditzero.Paused, error) {
 	rows, err := z.db.QueryContext(ctx, `
-		SELECT p.kind, p.project_id, p.service_id, p.service_name, p.paused_at,
+		SELECT p.kind, p.project_id, COALESCE(p.container_id, ''), p.service_id, p.service_name, p.paused_at,
 		       d.status, COALESCE(d.pause_reason, ''), a.status
 		FROM credit_paused_services p
 		LEFT JOIN database_instances d ON p.kind = 'database' AND d.project_id = p.project_id
@@ -237,11 +278,32 @@ func (z *CreditZeroStore) Paused(ctx context.Context, orgID string) ([]creditzer
 		var row creditzero.Paused
 		var databaseStatus, appStatus sql.NullString
 		var reason string
-		if err := rows.Scan(&row.Kind, &row.ProjectID, &row.ServiceID, &row.Name, &row.PausedAt, &databaseStatus, &reason, &appStatus); err != nil {
+		if err := rows.Scan(&row.Kind, &row.ProjectID, &row.ContainerID, &row.ServiceID, &row.Name, &row.PausedAt, &databaseStatus, &reason, &appStatus); err != nil {
 			return nil, err
 		}
 		row.PausedAt = row.PausedAt.UTC()
 		row.State = holdOf(row.Kind, databaseStatus, reason, appStatus)
+		paused = append(paused, row)
+	}
+	return paused, rows.Err()
+}
+
+func (z *CreditZeroStore) pausedNewerKinds(ctx context.Context, orgID string) ([]creditzero.Paused, error) {
+	rows, err := z.db.QueryContext(ctx, `
+		SELECT kind, container_id, service_id, service_name, paused_at FROM service_pauses
+		WHERE org_id = $1 ORDER BY paused_at, service_id`, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var paused []creditzero.Paused
+	for rows.Next() {
+		var row creditzero.Paused
+		if err := rows.Scan(&row.Kind, &row.ContainerID, &row.ServiceID, &row.Name, &row.PausedAt); err != nil {
+			return nil, err
+		}
+		row.PausedAt = row.PausedAt.UTC()
+		row.State = creditzero.HoldPaused
 		paused = append(paused, row)
 	}
 	return paused, rows.Err()
@@ -296,11 +358,15 @@ func (z *CreditZeroStore) Warned(ctx context.Context, orgID string, graceStart t
 // PurgeOrphans drops what outlived its org: the ledger keeps accounts for deleted
 // orgs, and nothing else may keep their rows.
 func (z *CreditZeroStore) PurgeOrphans(ctx context.Context) error {
-	_, err := z.db.ExecContext(ctx, `DELETE FROM credit_paused_services p WHERE NOT EXISTS (SELECT 1 FROM orgs o WHERE o.id = p.org_id)`)
-	if err != nil {
-		return err
+	for _, purge := range []string{
+		`DELETE FROM credit_paused_services p WHERE NOT EXISTS (SELECT 1 FROM orgs o WHERE o.id = p.org_id)`,
+		`DELETE FROM service_pauses p WHERE NOT EXISTS (SELECT 1 FROM orgs o WHERE o.id = p.org_id)`,
+	} {
+		if _, err := z.db.ExecContext(ctx, purge); err != nil {
+			return err
+		}
 	}
-	_, err = z.db.ExecContext(ctx, `DELETE FROM credit_zero_orgs z WHERE NOT EXISTS (SELECT 1 FROM orgs o WHERE o.id = z.org_id)`)
+	_, err := z.db.ExecContext(ctx, `DELETE FROM credit_zero_orgs z WHERE NOT EXISTS (SELECT 1 FROM orgs o WHERE o.id = z.org_id)`)
 	return err
 }
 
