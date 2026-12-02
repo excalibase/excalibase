@@ -94,8 +94,8 @@ Costs and limits, to tell customers:
 
 - **WAL.** With `REPLICA IDENTITY FULL` every update and delete writes the whole old document to the WAL, which grows with document size; the slot's WAL is capped at 20% of the disk (`max_slot_wal_keep_size`), as for every project.
 - **Partial images are withheld, never sent.** A table that is not FULL (an owner ran `ALTER TABLE ... REPLICA IDENTITY DEFAULT` over SQL) delivers inserts only; the watcher counts what it withholds (`cdc_documentdb_events_withheld_total`). `documentdb.enablePreImages` stays off, so `collMod changeStreamPreAndPostImages` through the gateway leaves tables FULL.
-- **Turning the flag off** stops new set-ups and no longer starts document watchers on resume; watchers already running keep running until the project is paused or deleted, and a set-up project keeps its trigger and publication.
-- **Sizing.** The document watcher is one more pod of 50m/128Mi (limit 200m/256Mi) per set-up project; the capacity check does not count it yet.
+- **Turning the flag off** stops new set-ups, and the leader's reconcile pass (with the role reconcile) removes every running document watcher and drops its slot `cdc_documentdb`, so no slot holds WAL for a watcher that will not come back. The trigger, publication and grants stay (tables keep logging whole old documents). Turning it on again needs no restart: the next resume or set-up starts a watcher on a new slot; changes made while it was off are not delivered.
+- **Sizing.** The document watcher is one more pod requesting 50m/128Mi (limit 200m/256Mi) per set-up project; the capacity check counts it for a new DocumentDB project while the flag is on, and the set-up step refuses on Kubernetes when the cluster has no room for it.
 
 #### Access keys (EXC-763, `FEATURE_ACCESSKEYS`)
 
