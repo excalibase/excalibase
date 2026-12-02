@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/lib/pq"
@@ -129,5 +130,66 @@ func TestMigration_AnAppAndItsPreviewMayBothBuildButNotTwiceEach(t *testing.T) {
 		if !step.ok && (!errors.As(err, &refused) || refused.Code != "23505") {
 			t.Errorf("%s: %v, want a unique violation", step.name, err)
 		}
+	}
+}
+
+// Each kind's cleanup takes only its own kind's builds, even where a site preview and an app preview share an id.
+func TestMigration_ACleanupNeverTakesTheOtherKindsBuilds(t *testing.T) {
+	h, appID, sitePreview, appPreview := previewsOfBothKinds(t)
+	if _, err := h.SQL().Exec(`UPDATE app_previews SET id = $1 WHERE id = $2`, sitePreview, appPreview); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.SQL().Exec(insertPreviewBuild, uuid.NewString(), "site", h.Site.ID, nil, h.Project, sitePreview); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.SQL().Exec(insertPreviewBuild, uuid.NewString(), "app", nil, appID, h.Project, sitePreview); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.SQL().Exec(`DELETE FROM app_previews WHERE id = $1`, sitePreview); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(t, h, `SELECT COUNT(*) FROM site_builds WHERE kind = 'site' AND preview_id = $1`, sitePreview); got == 0 {
+		t.Error("deleting an app preview took a site build with the same id")
+	}
+	if _, err := h.SQL().Exec(`DELETE FROM site_previews WHERE id = $1`, sitePreview); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(t, h, `SELECT COUNT(*) FROM site_builds WHERE preview_id = $1 AND kind = 'site'`, sitePreview); got != 0 {
+		t.Errorf("%d site builds of a deleted site preview remain", got)
+	}
+}
+
+// The check on a build's preview holds the preview's row: a preview deleted while the build is still being
+// written waits for it, then takes the build with it, so no build is left pointing at nothing.
+func TestMigration_APreviewDeletedWhileABuildIsBeingWrittenTakesThatBuild(t *testing.T) {
+	h, appID, _, appPreview := previewsOfBothKinds(t)
+	ctx := context.Background()
+	tx, err := h.SQL().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	buildID := uuid.NewString()
+	if _, err := tx.ExecContext(ctx, insertPreviewBuild, buildID, "app", nil, appID, h.Project, appPreview); err != nil {
+		t.Fatal(err)
+	}
+	deleted := make(chan error, 1)
+	go func() {
+		_, deleteErr := h.SQL().Exec(`DELETE FROM app_previews WHERE id = $1`, appPreview)
+		deleted <- deleteErr
+	}()
+	select {
+	case err := <-deleted:
+		t.Fatalf("the preview was deleted while a build naming it was uncommitted: %v", err)
+	case <-time.After(700 * time.Millisecond):
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleted; err != nil {
+		t.Fatal(err)
+	}
+	if got := count(t, h, `SELECT COUNT(*) FROM site_builds WHERE id = $1`, buildID); got != 0 {
+		t.Error("a build was left pointing at a deleted preview")
 	}
 }
