@@ -62,6 +62,10 @@ func (s *ProvisioningService) restoreCopies(ctx context.Context, source *domain.
 		return plan, nil
 	}
 	copies, err := s.copiesOf(ctx, source)
+	if errors.Is(err, ErrCopiesUnknown) {
+		// A source being created or restored has no count to keep: the copy starts with one.
+		copies, err = 1, nil
+	}
 	if err != nil {
 		return plan, err
 	}

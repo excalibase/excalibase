@@ -362,3 +362,30 @@ func TestRequireOrgCopiesWithin_RefusesWhenACopiesCountCannotBeRead(t *testing.T
 		t.Fatalf("err = %v, want ErrCopiesUnknown", err)
 	}
 }
+
+// Databases that run nothing count as one copy and never hold an org's plan change.
+func TestRequireOrgCopiesWithin_SkipsDatabasesThatRunNothing(t *testing.T) {
+	for _, status := range []string{string(domain.StageFailed), string(domain.StatusPendingDeletion), "BACKUPS_PENDING_DELETE"} {
+		svc, store, _ := setupClusterChangeTest(t)
+		svc.flags = features.NewStatic(features.DBHA)
+		setOrgTier(svc, "org1", domain.Standard)
+		inst, _ := store.FindByProjectID(testOpsDB)
+		inst.Status = status
+		_ = store.Update(inst)
+		if err := svc.RequireOrgCopiesWithin(context.Background(), "org1", domain.Free); err != nil {
+			t.Errorf("%s: a database with no cluster held the plan change: %v", status, err)
+		}
+	}
+}
+
+func TestRestorePlan_ASourceWithNoCountedCopiesRestoresWithOne(t *testing.T) {
+	svc, store, _ := setupCopiesTest(t)
+	withBackupTarget(t, svc)
+	source, _ := store.FindByProjectID(testOpsDB)
+	source.Copies = nil
+	source.Status = string(domain.StatusRestoring)
+	plan, err := svc.RestorePlan(context.Background(), source)
+	if err != nil || plan.Config.Instances != 1 {
+		t.Fatalf("restored with %d copies (%v), want 1", plan.Config.Instances, err)
+	}
+}

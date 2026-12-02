@@ -51,7 +51,7 @@ func (s *ProvisioningService) liveCopies(ctx context.Context, inst *domain.Datab
 	if inst.Status == string(domain.StatusProvisioning) || inst.Status == string(domain.StatusRestoring) {
 		return 0, ErrCopiesUnknown
 	}
-	if inst.NoDatabase || s.requireKubernetes(inst) != nil {
+	if inst.NoDatabase || s.requireKubernetes(inst) != nil || inst.Status == string(domain.StageFailed) || domain.IsDeletionStatus(inst.Status) {
 		return 1, nil
 	}
 	gvr, name, field := k8s.CNPGClusterGVR, inst.ProjectID+postgresSuffix, "instances"
