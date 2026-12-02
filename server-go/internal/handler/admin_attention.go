@@ -14,6 +14,33 @@ import (
 // session, since the rows name accounts by address.
 type AdminAttentionHandler struct {
 	attention *adminconsole.Attention
+	execDisks func() []ExecDiskApp
+}
+
+// ExecDiskApp is an app whose running container still mounts its disk executable (EXC-844).
+type ExecDiskApp struct {
+	ProjectID string `json:"projectId"`
+	AppID     string `json:"appId"`
+}
+
+// WithExecDisks adds the list of apps whose disk is not yet noexec, where the runtime can tell; without
+// it the route is not mounted.
+func (h *AdminAttentionHandler) WithExecDisks(source func() []ExecDiskApp) *AdminAttentionHandler {
+	h.execDisks = source
+	return h
+}
+
+// ExecDisks answers how many apps still run on an executable disk, and which: the rollout of noexec
+// is finished when the count reaches 0.
+func (h *AdminAttentionHandler) ExecDisks(w http.ResponseWriter, _ *http.Request) {
+	apps := h.execDisks()
+	if apps == nil {
+		apps = []ExecDiskApp{}
+	}
+	writeJSON(w, struct {
+		Count int           `json:"count"`
+		Apps  []ExecDiskApp `json:"apps"`
+	}{len(apps), apps})
 }
 
 func NewAdminAttentionHandler(attention *adminconsole.Attention) *AdminAttentionHandler {
@@ -26,6 +53,9 @@ func (h *AdminAttentionHandler) Routes(r chi.Router) {
 	r.Use(requireSession)
 	r.Get("/suspensions", attentionRead(h.attention.Suspensions, "attention suspensions"))
 	r.Get("/failed-projects", attentionRead(h.attention.FailedProjects, "attention failed projects"))
+	if h.execDisks != nil {
+		r.Get("/exec-disks", h.ExecDisks)
+	}
 }
 
 func attentionRead[T any](read func(ctx context.Context, cursor string, limit int) (adminconsole.CursorPage[T], error), what string) http.HandlerFunc {

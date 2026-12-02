@@ -148,7 +148,7 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 		permissionHandler:     handler.NewPermissionHandler(emptyPermissionStore{}, instances, nil),
 		adminConsoleHandler:   console,
 		noticeHandler:         notices,
-		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(matrixAttention{})),
+		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(matrixAttention{})).WithExecDisks(func() []handler.ExecDiskApp { return nil }),
 		adminBehaviourHandler: handler.NewAdminBehaviourHandler(matrixReviews{}, 14),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(matrixAnalytics{}, features.NewStatic(features.All()...)),
 		adminNetworkHandler:   handler.NewAdminNetworkHandler(matrixAttacks{}, features.NewStatic(features.All()...)),
@@ -432,6 +432,7 @@ var permissionRoutes = []permissionRoute{
 	{group: "admin attention suspensions", method: http.MethodGet, path: "/api/admin/attention/suspensions", unrestrictedOnly: true},
 	{group: "admin behaviour reviews", method: http.MethodGet, path: "/api/admin/behaviour/reviews", unrestrictedOnly: true},
 	{group: "admin behaviour dismiss", method: http.MethodPost, path: "/api/admin/behaviour/reviews/dismiss", unrestrictedOnly: true},
+	{group: "admin attention exec disks", method: http.MethodGet, path: "/api/admin/attention/exec-disks", unrestrictedOnly: true},
 	{group: "admin attention failed projects", method: http.MethodGet, path: "/api/admin/attention/failed-projects", unrestrictedOnly: true},
 	{group: "admin console suspend", method: http.MethodPost, path: "/api/admin/console/users/u-1/suspend", unrestrictedOnly: true},
 }

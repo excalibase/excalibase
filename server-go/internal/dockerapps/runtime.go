@@ -103,6 +103,9 @@ type Runtime struct {
 	opts   Options
 	// mu serialises the per-app records and route files.
 	mu sync.Mutex
+	// execDisks is what the last reconcile found with a disk that is not noexec (exec_disks.go).
+	execDisksMu sync.Mutex
+	execDisks   []ExecDiskApp
 	// probeMu serialises making the probe volume.
 	probeMu sync.Mutex
 	// networkMu serialises making, remaking and removing project networks.

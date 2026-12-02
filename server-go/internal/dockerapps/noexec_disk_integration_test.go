@@ -29,7 +29,7 @@ func TestRealPodmanDiskIsNoexec(t *testing.T) {
 	checks := []struct{ what, command, want string }{
 		{"the disk mount", "grep ' /data ' /proc/mounts", "noexec"},
 		{"a binary copied to the disk", "cp /bin/busybox /data/echo && /data/echo ran 2>&1; echo refused-$?", "refused-126"},
-		{"the loader on a file on the disk", "cp /bin/busybox /data/ld && sh -c '/lib/ld-musl-*.so.1 /data/ld true' 2>&1; echo status-$?", "status-"},
+		{"the loader on a file on the disk", "cp /bin/busybox /data/ld && sh -c '/lib/ld-musl-*.so.1 /data/ld true' >/dev/null 2>&1 && echo ran-anyway || echo refused-loader", "refused-loader"},
 		{"data written to the disk", "echo kept > /data/note && cat /data/note", "kept"},
 		{"a binary copied to /tmp", "cp /bin/busybox /tmp/echo && /tmp/echo ran", "ran"},
 	}

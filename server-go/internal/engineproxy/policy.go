@@ -417,7 +417,7 @@ func checkBindOptions(bind string) error {
 		return nil
 	}
 	seen := map[string]bool{}
-	for _, option := range strings.Split(strings.ToLower(parts[2]), ",") {
+	for _, option := range strings.Split(parts[2], ",") {
 		if !bindOptionsAllowed[option] {
 			return refuse("bind %q has the option %q; only rw, ro, noexec, nosuid and nodev are admitted", bind, option)
 		}

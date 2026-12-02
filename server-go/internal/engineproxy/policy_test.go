@@ -195,8 +195,17 @@ func TestCheckCreateAllowsWhatAHostedAppNeeds(t *testing.T) {
 	}
 }
 
+func TestCheckCreateRefusesADiskBindOptionPodmanWouldRefuse(t *testing.T) {
+	body := createBody(t, func(b map[string]any) {
+		hostConfig(b)["Binds"] = []any{"excalibase-proj-p1-d:/data:NOEXEC,nosuid,nodev"}
+	})
+	if err := testPolicy().CheckCreate("excalibase-p1-app-web", body); err == nil {
+		t.Error("a bind option spelled in capitals was admitted")
+	}
+}
+
 func TestCheckCreateAdmitsANoexecDiskBind(t *testing.T) {
-	for _, bind := range []string{"excalibase-proj-p1-d:/data:noexec,nosuid,nodev", "excalibase-proj-p1-d:/data:rw,noexec,nosuid,nodev", "excalibase-proj-p1-d:/data:NOEXEC,nosuid,nodev"} {
+	for _, bind := range []string{"excalibase-proj-p1-d:/data:noexec,nosuid,nodev", "excalibase-proj-p1-d:/data:rw,noexec,nosuid,nodev"} {
 		body := createBody(t, func(b map[string]any) { hostConfig(b)["Binds"] = []any{bind} })
 		if err := testPolicy().CheckCreate("excalibase-p1-app-web", body); err != nil {
 			t.Errorf("%s refused: %v", bind, err)

@@ -2154,7 +2154,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		documentsHandler:      buildDocumentBrowser(k8sClient, a.dockerClient, vc, store),
 		adminHandler:          adminHandler,
 		adminConsoleHandler:   adminConsole,
-		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(pgstore.NewAdminConsole(sqlStore.DB()))),
+		adminAttentionHandler: attentionHandler(pgstore.NewAdminConsole(sqlStore.DB()), a.singleHostApps),
 		adminBehaviourHandler: newAdminBehaviourHandler(cfg, sqlStore),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(pgstore.NewAdminConsole(sqlStore.DB()), cfg.Features()),
 		adminNetworkHandler:   handler.NewAdminNetworkHandler(newAttackView(cfg, pgstore.NewAdminConsole(sqlStore.DB())), cfg.Features()),
