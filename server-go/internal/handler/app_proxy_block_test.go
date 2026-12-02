@@ -234,16 +234,36 @@ func TestAppCreate_AnOrdinaryNodeOptionsIsAllowed(t *testing.T) {
 	}
 }
 
-func TestAppCreate_RefusesCodeLoadingNamesBehindASecretWith400(t *testing.T) {
+func TestAppCreate_RefusesCodeLoadingNamesBehindAReferenceWith400(t *testing.T) {
 	r, store, _ := proxyGuardRouter(t, false)
 	body := validAppBody()
 	body["image"] = "node:20-slim"
-	body["env"] = []map[string]any{{"name": "NODE_OPTIONS", "kind": "secret", "secret": map[string]any{"path": "apps/x/opts"}}}
+	body["env"] = []map[string]any{{"name": "NODE_OPTIONS", "kind": "reference",
+		"reference": map[string]any{"sourceKind": "database", "sourceName": "storefront_db", "variable": "DATABASE_URL"}}}
 	w := doAppRequest(t, r, http.MethodPost, proxyAppsPath, body)
-	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "NODE_OPTIONS") {
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "loads code") {
 		t.Fatalf("status %d: %s", w.Code, w.Body.String())
 	}
 	if apps, _ := store.List(appTestProject); len(apps) != 0 {
 		t.Errorf("a refused app was stored")
+	}
+}
+
+func TestAppSecret_RefusesCodeLoadingNamesWith400AndStoresNothing(t *testing.T) {
+	store, vault := newFakeAppStore(), newFakeVault()
+	seedSecretApp(t, store)
+	secrets := NewAppSecretHandler(store, vault)
+	secrets.SetProxyGuard(abuse.NewAppGuard(features.NewStatic(), &auditSpy{}))
+	r := appSurfaceRouter(store, secrets, newFakeAppDeployer())
+	for _, name := range []string{"NODE_OPTIONS", "LD_PRELOAD", "BASH_ENV"} {
+		if w := putSecret(r, secretTestApp, name, valueBody("--import=data:text/javascript,1")); w.Code != http.StatusBadRequest {
+			t.Errorf("%s: status %d: %s", name, w.Code, w.Body.String())
+		}
+	}
+	if len(vault.data) != 0 {
+		t.Errorf("a refused secret reached the vault: %v", vault.data)
+	}
+	if w := putSecret(r, secretTestApp, "API_KEY", valueBody("x")); w.Code != http.StatusOK {
+		t.Errorf("an ordinary secret: %d", w.Code)
 	}
 }
