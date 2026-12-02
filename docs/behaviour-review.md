@@ -94,6 +94,10 @@ is what a person is there to look at.
 Reference rates (Mbit/s) default to Free 10, Standard 100, Enterprise 1000, and
 100 for any other tier.
 
+## Where the triage routes answer
+
+A self-hosted install, single host included, sets no `ADMIN_HOST` and keeps `/api/admin` mounted on its Studio host: the triage agent reaches the routes there with its service token. Only a cloud install with no `ADMIN_HOST` answers 404 on `/api/admin`; set `ADMIN_HOST` (behind Cloudflare Access) and give the agent the Access service token there. Pinned by `TestGate_SelfHostedWithoutAdminHostReachesTheTriageRoutes`.
+
 ## Settings
 
 | Variable | Default |
