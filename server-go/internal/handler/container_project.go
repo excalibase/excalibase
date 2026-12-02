@@ -206,4 +206,8 @@ func containerView(project *domain.Project, services []domain.ProjectService) Co
 		Namespace: project.Namespace, CreatedAt: project.CreatedAt, Services: services}
 }
 
-var deletedBody = map[string]string{"status": "deleted"}
+type deletedResponse struct {
+	Status string `json:"status"`
+}
+
+var deletedBody = deletedResponse{Status: "deleted"}
