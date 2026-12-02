@@ -186,3 +186,23 @@ func TestHoldingsCarryTheContainerOfAnAppWithNoDatabase(t *testing.T) {
 		t.Fatalf("the service names its container: %+v", got)
 	}
 }
+
+func TestTwoContainersKeepTheirOwnPauseOfTheSameServiceId(t *testing.T) {
+	store, org := zeroStore(t, "ct")
+	first := containerOnly(t, store, org, domain.ProjectActive)
+	second := containerOnly(t, store, org, domain.ProjectActive)
+	zero := NewCreditZeroStore(store)
+	ctx := context.Background()
+	for _, container := range []string{first, second} {
+		if err := zero.RecordPause(ctx, org, creditzero.Paused{Kind: "valkey", ContainerID: container, ServiceID: "cache", Name: "cache"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zero.ForgetPause(ctx, org, creditzero.Paused{Kind: "valkey", ContainerID: first, ServiceID: "cache"}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := zero.Paused(ctx, org)
+	if err != nil || len(rows) != 1 || rows[0].ContainerID != second {
+		t.Fatalf("forgetting one container's pause must leave the other's: %+v %v", rows, err)
+	}
+}

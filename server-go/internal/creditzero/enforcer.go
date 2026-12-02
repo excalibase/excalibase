@@ -252,7 +252,7 @@ var (
 )
 
 func (e *Enforcer) stuck(service Service) bool {
-	return e.backoff[Paused{Kind: service.Kind, ProjectID: service.ProjectID, ServiceID: service.ServiceID}.Key()].atCap
+	return e.backoff[Paused{Kind: service.Kind, ProjectID: service.ProjectID, ContainerID: service.ContainerID, ServiceID: service.ServiceID}.Key()].atCap
 }
 
 func newestFirst(a, b Service) int {
