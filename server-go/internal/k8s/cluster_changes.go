@@ -122,6 +122,7 @@ func WithTierReady(cluster *unstructured.Unstructured, tier config.TierConfig, d
 	storageClass, _, _ := unstructured.NestedString(spec, "storage", "storageClass")
 	delete(spec, "affinity")
 	applyTierSizing(spec, tier, storageClass, ready)
+	holdRequiredRule(cluster, spec, tier.Instances)
 	_ = unstructured.SetNestedField(spec, disk, "storage", "size")
 	params := postgresParameters(spec)
 	// The plan owns the upload interval: one that names none gets the operator's, not the last plan's.
@@ -297,6 +298,7 @@ func WithCopies(cluster *unstructured.Unstructured, copies int) *unstructured.Un
 	applyUpdatePolicy(spec, copies)
 	ready, _, _ := unstructured.NestedInt64(cluster.Object, statusField, statusReadyInstances)
 	applyReplicationGuarantee(spec, copies, int(ready))
+	holdRequiredRule(cluster, spec, copies)
 	_ = unstructured.SetNestedMap(changed.Object, spec, "spec")
 	return changed
 }
@@ -306,3 +308,35 @@ const (
 	statusReadyInstances = "readyInstances"
 	statusField          = "status"
 )
+
+// holdRequiredRule keeps a settled cluster's required rule through a rebuild of
+// its spec: with the same copies as before, a standby that is down for a moment
+// never lowers the guarantee (EXC-532). Only growing starts at preferred.
+func holdRequiredRule(before *unstructured.Unstructured, spec map[string]interface{}, copies int) {
+	was, _, _ := unstructured.NestedInt64(before.Object, "spec", "instances")
+	sync, _, _ := unstructured.NestedMap(before.Object, "spec", "postgresql", "synchronous")
+	if int(was) != copies || copies < 3 || sync["dataDurability"] != "required" {
+		return
+	}
+	postgresql, _ := spec["postgresql"].(map[string]interface{})
+	if postgresql == nil {
+		return
+	}
+	postgresql["synchronous"] = map[string]interface{}{"method": "any", "number": int64(1), "dataDurability": "required"}
+}
+
+// RaiseSynchronousRule is a copy of the cluster whose rule is raised from
+// preferred to required once all three copies are ready, and whether it was.
+// It never lowers a rule: only a growth starts at preferred.
+func RaiseSynchronousRule(cluster *unstructured.Unstructured) (*unstructured.Unstructured, bool) {
+	copies, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "instances")
+	ready, _, _ := unstructured.NestedInt64(cluster.Object, statusField, statusReadyInstances)
+	sync, found, _ := unstructured.NestedMap(cluster.Object, "spec", "postgresql", "synchronous")
+	if !found || sync["dataDurability"] != "preferred" || synchronousDurability(int(copies), int(ready)) != "required" {
+		return cluster, false
+	}
+	raised := cluster.DeepCopy()
+	sync["dataDurability"] = "required"
+	_ = unstructured.SetNestedMap(raised.Object, sync, "spec", "postgresql", "synchronous")
+	return raised, true
+}
