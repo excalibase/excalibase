@@ -206,7 +206,11 @@ func TestLive3NodePostgresCopies(t *testing.T) {
 	if got := haDurability(t, client); got != "required" {
 		t.Errorf("after the reconcile the rule is %q, want required", got)
 	}
-	time.Sleep(15 * time.Second)
+	raisedAt := haNow()
+	haWaitHealthy(t, 3, 10*time.Minute)
+	settled := haNow()
+	w, gap = haWrites(t, raisedAt, settled)
+	t.Logf("raise to required: cluster settled after %.0fs; %d ok, %d failed writes, longest gap %.1fs", settled-raisedAt, w.ok, w.fail, gap)
 
 	// Kill the primary's machine and time the failover.
 	primary := kubectlOut(t, "-n", haNamespace, "get", "cluster", haCluster, "-o", "jsonpath={.status.currentPrimary}")
@@ -261,6 +265,7 @@ func TestLive3NodePostgresCopies(t *testing.T) {
 		t.Fatalf("docker start %s: %v: %s", node, err, out)
 	}
 	haWaitReady(t, client, 3, 10*time.Minute)
+	haWaitHealthy(t, 3, 10*time.Minute)
 	start = haNow()
 	t.Logf("primary before the shrink: %s", kubectlOut(t, "-n", haNamespace, "get", "cluster", haCluster, "-o", "jsonpath={.status.currentPrimary}"))
 	haChange(t, client, func(c *unstructured.Unstructured) *unstructured.Unstructured { return WithCopies(c, 1) })
@@ -311,4 +316,19 @@ func haMovePrimaryOffTheServer(t *testing.T) (string, string) {
 	}
 	t.Fatal("no standby runs on an agent")
 	return "", ""
+}
+
+// haWaitHealthy waits until the operator calls the cluster healthy with that many instances ready, twice in a row.
+func haWaitHealthy(t *testing.T, ready int, within time.Duration) {
+	t.Helper()
+	seen := 0
+	haEventually(t, "a healthy cluster", within, func() bool {
+		phase, _ := kubectlTry("-n", haNamespace, "get", "cluster", haCluster, "-o", "jsonpath={.status.phase}|{.status.readyInstances}")
+		if phase == fmt.Sprintf("Cluster in healthy state|%d", ready) {
+			seen++
+		} else {
+			seen = 0
+		}
+		return seen >= 5
+	})
 }
