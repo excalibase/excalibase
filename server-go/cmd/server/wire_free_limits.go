@@ -72,10 +72,13 @@ func startFreeLimitSweeper(cfg config.AppConfig, sqlStore storage.PlatformStore,
 	noop := func() {
 		// nothing to hold apps to
 	}
-	if apps == nil || !cfg.AppHostingEnabled || !features.Enabled(context.Background(), cfg.Features(), features.FreeLimits) {
+	if apps == nil || !features.Enabled(context.Background(), cfg.Features(), features.FreeLimits) {
 		return noop
 	}
 	warnIfLimitsCannotBeEnforced(cfg)
+	if !cfg.AppHostingEnabled {
+		apps.NoRolloutsToSettle() // function runtimes are still capped; there are no deploys to wait for
+	}
 	if functions != nil {
 		apps.SetRuntimeLimiter(functions)
 	}

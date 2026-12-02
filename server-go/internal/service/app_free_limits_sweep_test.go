@@ -725,3 +725,14 @@ func TestAnAppWhoseLiveDeployCannotBeReadIsLeftForTheNextPass(t *testing.T) {
 		t.Errorf("applied %d times without knowing what runs", got)
 	}
 }
+
+func TestWithNoRolloutsToSettleTheLimitsSweepMayRunAtOnce(t *testing.T) {
+	svc := NewAppDeployService(nil, nil, nil, nil, nil, k8s.AppRenderOptions{})
+	if svc.RolloutsSettled() {
+		t.Fatal("a new service has settled nothing")
+	}
+	svc.NoRolloutsToSettle()
+	if !svc.RolloutsSettled() {
+		t.Error("app hosting off means there are no deploys to wait for")
+	}
+}

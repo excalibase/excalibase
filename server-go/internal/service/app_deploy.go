@@ -738,6 +738,13 @@ func (s *AppDeployService) sweepIfLeader(ctx context.Context, leader LeaderCheck
 	s.rolloutsResumed.Store(true)
 }
 
+// NoRolloutsToSettle says there are no unfinished deploys to wait for, as when app hosting is off, so the
+// limits sweep need not wait for the rollout sweeper that never starts.
+func (s *AppDeployService) NoRolloutsToSettle() { s.rolloutsResumed.Store(true) }
+
+// RolloutsSettled is whether the unfinished deploys have been looked at once.
+func (s *AppDeployService) RolloutsSettled() bool { return s.rolloutsResumed.Load() }
+
 func (s *AppDeployService) cancelActive(appID string) {
 	s.mu.Lock()
 	prev, ok := s.active[appID]

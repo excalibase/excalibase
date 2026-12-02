@@ -78,3 +78,21 @@ func TestASingleHostSaysItsSharedFunctionRuntimeCannotBeCapped(t *testing.T) {
 		t.Error("a cluster caps each project's runtime, so nothing to report")
 	}
 }
+
+func TestTheLimitSweeperAlsoRunsWithAppHostingOffSoFunctionRuntimesAreCapped(t *testing.T) {
+	cfg := config.AppConfig{AppTmpPercent: 25, AppHostingEnabled: false, DarkFeatures: []features.Feature{features.FreeLimits}}
+	apps := service.NewAppDeployService(nil, nil, nil, nil, nil, k8s.AppRenderOptions{})
+	stop := startFreeLimitSweeper(cfg, nil, apps, nil)
+	stop()
+	if !apps.RolloutsSettled() {
+		t.Error("with app hosting off there are no deploys to settle, so the limits sweep must not wait for them")
+	}
+}
+
+func TestTheLimitSweeperDoesNotMarkRolloutsSettledWhileTheFlagIsOff(t *testing.T) {
+	apps := service.NewAppDeployService(nil, nil, nil, nil, nil, k8s.AppRenderOptions{})
+	startFreeLimitSweeper(config.AppConfig{AppTmpPercent: 25}, nil, apps, nil)()
+	if apps.RolloutsSettled() {
+		t.Error("nothing starts with the flag off")
+	}
+}
