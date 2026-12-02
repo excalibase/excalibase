@@ -83,6 +83,11 @@ func (c *Client) applyAppFences(ctx context.Context, namespace string, workload 
 	if err := c.requireDeploymentOwner(ctx, namespace, workload.Deployment); err != nil {
 		return err
 	}
+	return c.applyAppPolicies(ctx, namespace, workload)
+}
+
+// applyAppPolicies writes the app's egress and ingress policies.
+func (c *Client) applyAppPolicies(ctx context.Context, namespace string, workload *AppWorkload) error {
 	if err := c.applyAppPolicy(ctx, namespace, workload.EgressPolicy, "egress"); err != nil {
 		return err
 	}

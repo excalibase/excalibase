@@ -285,10 +285,7 @@ func (c *Client) restoreStandby(ctx context.Context, namespace, name, standbyUnt
 
 // moveAppTraffic writes the shared objects of the version that serves from now on.
 func (c *Client) moveAppTraffic(ctx context.Context, namespace string, workload *AppWorkload, to AppSlot) error {
-	if err := c.applyAppPolicy(ctx, namespace, workload.EgressPolicy, "egress"); err != nil {
-		return err
-	}
-	if err := c.applyAppPolicy(ctx, namespace, workload.IngressPolicy, "ingress"); err != nil {
+	if err := c.applyAppPolicies(ctx, namespace, workload); err != nil {
 		return err
 	}
 	service := workload.Service.DeepCopy()
@@ -308,7 +305,7 @@ func (c *Client) moveAppTraffic(ctx context.Context, namespace string, workload 
 func (c *Client) RetireExpiredStandbys(ctx context.Context, namespace string, now time.Time) (int, error) {
 	list, err := c.clientset.AppsV1().Deployments(namespace).List(ctx, metav1.ListOptions{LabelSelector: "excalibase.io/component=" + appComponentLabel})
 	if err != nil {
-		return 0, fmt.Errorf("list app deployments: %w", err)
+		return 0, fmt.Errorf("list the standby slots: %w", err)
 	}
 	retired := 0
 	for i := range list.Items {
