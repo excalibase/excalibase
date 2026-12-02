@@ -93,6 +93,9 @@ stop_listening "$RA"; stop_listening "$RB"
 echo "info: subscribers through the engine (two roles, a foreign project) are not walked: the engine does not serve document projects to the platform yet"
 
 echo "== documentdb realtime: deleting the project removes its document watcher"
-dapi -X DELETE "$DAPI/provision/$RB" -o /dev/null
-for i in $(seq 40); do [ -z "$($DOCKER ps -aq --filter name="$(docwatcher_of "$RB")")" ] && break; sleep 3; done
-[ -z "$($DOCKER ps -aq --filter name="$(docwatcher_of "$RB")")" ] && ok "a deleted project's document watcher is gone" || ko "$(docwatcher_of "$RB") outlived its project"
+del=$(dapi -X DELETE "$DAPI/provision/$RB/" -o /dev/null -w '%{http_code}')
+[ "$del" = 202 ] || ko "deleting $RB answered $del"
+# An unreachable engine also lists nothing, so the surviving project's watcher must still be listed.
+gone() { [ -z "$($DOCKER ps -aq --filter name="$(docwatcher_of "$RB")")" ] && [ -n "$($DOCKER ps -q --filter name="$(docwatcher_of "$RA")")" ]; }
+for i in $(seq 40); do gone && break; sleep 3; done
+gone && ok "a deleted project's document watcher is gone, the other's still runs" || ko "$(docwatcher_of "$RB") outlived its project, or $(docwatcher_of "$RA") stopped"
