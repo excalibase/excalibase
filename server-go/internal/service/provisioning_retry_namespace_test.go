@@ -217,7 +217,7 @@ func TestACreatedNamespaceIsRecordedForTheSweepBeforeAnythingElseRuns(t *testing
 	if spy.snapshot == nil {
 		t.Fatal("the namespace was never created")
 	}
-	if f.svc.leftoverOf(spy.snapshot) != leftoverNamespace || rollbackProven(spy.snapshot) {
+	if f.svc.leftoverOf(spy.snapshot) != leftoverNamespace || rollbackProven(spy.snapshot, deleteNamespaceCleanup(spy.snapshot.Namespace)) {
 		t.Fatalf("a restart now would leak the namespace: log %s", spy.snapshot.RollbackLog)
 	}
 }
@@ -225,7 +225,7 @@ func TestACreatedNamespaceIsRecordedForTheSweepBeforeAnythingElseRuns(t *testing
 func TestAMissingProjectOrNonK8sRowIsNotRetried(t *testing.T) {
 	f := newRetryFixture(t)
 	f.change(t, func(row *domain.DatabaseInstance) { row.DeploymentMode = "" })
-	if _, err := f.retry(); !errors.Is(err, ErrRetryNeedsKubernetes) {
+	if _, err := f.retry(); !errors.Is(err, ErrRetryWrongMode) {
 		t.Fatalf("empty deployment mode: got %v", err)
 	}
 	f.change(t, func(row *domain.DatabaseInstance) {

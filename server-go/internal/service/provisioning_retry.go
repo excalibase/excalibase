@@ -194,9 +194,6 @@ func (s *ProvisioningService) vetFailedProject(inst *domain.DatabaseInstance) er
 		return fmt.Errorf("project %s is not failed: %w", inst.ProjectID, ErrProjectNotFailed)
 	}
 	mode := inst.DeploymentMode
-	if mode == "" {
-		mode = domain.ModeK8s
-	}
 	if mode != s.deploymentMode() || (mode == domain.ModeK8s && s.k8sClient == nil) {
 		return ErrRetryWrongMode
 	}
