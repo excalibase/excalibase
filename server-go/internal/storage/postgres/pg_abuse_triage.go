@@ -152,7 +152,7 @@ func saveReportIn(ctx context.Context, tx *sql.Tx, reviewID int64, report abuset
 	}
 	peakBucket := abusetriage.PeakBucket(key.peak, growth)
 	if existing, found, err := existingReport(ctx, tx, key, peakBucket); err != nil || found {
-		return abusetriage.Saved{ID: existing, Duplicate: found}, err
+		return abusetriage.Saved{ID: existing, Duplicate: found, Signal: key.signal}, err
 	}
 	var today int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM abuse_triage WHERE at > $1`, now.Add(-triageDay)).Scan(&today); err != nil {
@@ -194,7 +194,7 @@ func insertReport(ctx context.Context, tx *sql.Tx, reviewID int64, key reviewKey
 	if _, err := tx.ExecContext(ctx, `UPDATE abuse_review SET triage_note = $2 WHERE id = $1`, reviewID, note); err != nil {
 		return abusetriage.Saved{}, fmt.Errorf("write review note: %w", err)
 	}
-	return abusetriage.Saved{ID: id}, nil
+	return abusetriage.Saved{ID: id, Signal: key.signal}, nil
 }
 
 // RecordTriageRun stores one heartbeat of the agent's job.

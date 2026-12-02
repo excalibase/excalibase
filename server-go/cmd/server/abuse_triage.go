@@ -14,7 +14,7 @@ const triageDailyCap = 1000
 // newAbuseTriageHandler serves the read-only triage agent's routes (EXC-756), or is nil while
 // FEATURE_BEHAVIOURREVIEW is off or the store keeps no triage tables. The agent can read the
 // review queue and post reports; it can stop, limit or dismiss nothing.
-func newAbuseTriageHandler(cfg config.AppConfig, store any) *abusetriage.Handler {
+func newAbuseTriageHandler(cfg config.AppConfig, store any, mailer *triageMailer) *abusetriage.Handler {
 	if !behaviourReviewOn(cfg) {
 		return nil
 	}
@@ -23,5 +23,10 @@ func newAbuseTriageHandler(cfg config.AppConfig, store any) *abusetriage.Handler
 		log.Printf("abuse triage: the platform store keeps no triage tables; the agent routes are not mounted")
 		return nil
 	}
-	return abusetriage.NewHandler(reports, abusetriage.Config{GrowthFactor: cfg.Behaviour.GrowthFactor, DailyCap: triageDailyCap, Now: time.Now})
+	config := abusetriage.Config{GrowthFactor: cfg.Behaviour.GrowthFactor, DailyCap: triageDailyCap, Now: time.Now}
+	// A typed nil pointer would read as a configured notifier.
+	if mailer != nil {
+		config.Notifier = mailer
+	}
+	return abusetriage.NewHandler(reports, config)
 }

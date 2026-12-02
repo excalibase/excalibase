@@ -2143,7 +2143,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		adminConsoleHandler:   adminConsole,
 		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(pgstore.NewAdminConsole(sqlStore.DB()))),
 		adminBehaviourHandler: newAdminBehaviourHandler(cfg, sqlStore),
-		abuseTriageHandler:    newAbuseTriageHandler(cfg, sqlStore),
+		abuseTriageHandler:    newAbuseTriageHandler(cfg, sqlStore, triageMailerOf(cfg, sqlStore, emailSender)),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(pgstore.NewAdminConsole(sqlStore.DB()), cfg.Features()),
 		adminNetworkHandler:   handler.NewAdminNetworkHandler(newAttackView(cfg, pgstore.NewAdminConsole(sqlStore.DB())), cfg.Features()),
 		adminAudit:            wireAdminAudit(sqlStore),

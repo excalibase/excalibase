@@ -138,3 +138,12 @@ func checkSources(sources []string) error {
 	}
 	return nil
 }
+
+// Families is the set of family names a report may carry.
+func Families() map[string]bool {
+	out := make(map[string]bool, len(families))
+	for name := range families {
+		out[name] = true
+	}
+	return out
+}

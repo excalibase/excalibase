@@ -98,7 +98,7 @@ func TestTriage_SaveWritesTheNoteAndNeverChangesTheStatus(t *testing.T) {
 	store := testStore(t)
 	id := openReview(t, store, "a1", 60)
 	saved, err := save(t, store, id, triageReport())
-	if err != nil || saved.Duplicate || saved.ID == 0 {
+	if err != nil || saved.Duplicate || saved.ID == 0 || saved.Signal != "relay_symmetry" {
 		t.Fatalf("saved %+v err %v", saved, err)
 	}
 	reviews, _, _ := store.ListReviews(context.Background(), "open", false, 0)

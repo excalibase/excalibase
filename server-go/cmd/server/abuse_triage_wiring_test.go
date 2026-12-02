@@ -29,13 +29,20 @@ func (emptyTriageStore) RecordTriageRun(context.Context, abusetriage.Run) error 
 
 func TestNewAbuseTriageHandler_NeedsTheFlagAndAStoreThatKeepsReports(t *testing.T) {
 	on := config.AppConfig{DarkFeatures: []features.Feature{features.BehaviourReview}}
-	if newAbuseTriageHandler(config.AppConfig{}, emptyTriageStore{}) != nil {
+	if newAbuseTriageHandler(config.AppConfig{}, emptyTriageStore{}, nil) != nil {
 		t.Fatal("with the flag off nothing is mounted")
 	}
-	if newAbuseTriageHandler(on, struct{}{}) != nil {
+	if newAbuseTriageHandler(on, struct{}{}, nil) != nil {
 		t.Fatal("a store without triage tables mounts nothing")
 	}
-	if newAbuseTriageHandler(on, emptyTriageStore{}) == nil {
+	if newAbuseTriageHandler(on, emptyTriageStore{}, nil) == nil {
 		t.Fatal("flag on and a store that keeps reports mounts the routes")
+	}
+}
+
+func TestNewAbuseTriageHandler_MailsOnlyWhenAMailerIsGiven(t *testing.T) {
+	on := config.AppConfig{DarkFeatures: []features.Feature{features.BehaviourReview}}
+	if newAbuseTriageHandler(on, emptyTriageStore{}, newTriageMailer(&triageMailSender{}, fixedAdmins{})) == nil {
+		t.Fatal("a handler with a mailer is mounted")
 	}
 }

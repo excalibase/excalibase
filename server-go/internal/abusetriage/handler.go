@@ -43,6 +43,8 @@ type QueueItem struct {
 type Saved struct {
 	ID        int64
 	Duplicate bool
+	// Signal is the stored review's signal, for the notification.
+	Signal string
 }
 
 // Store is what the triage routes read and write. SaveReport never changes a review's status.
@@ -58,6 +60,8 @@ type Config struct {
 	GrowthFactor float64
 	DailyCap     int
 	Now          func() time.Time
+	// Notifier mails a high-severity report; nil sends nothing.
+	Notifier Notifier
 }
 
 // Handler serves the triage agent's three reads and two writes.
@@ -144,6 +148,7 @@ func (h *Handler) Report(w http.ResponseWriter, r *http.Request) {
 		storeError(w, "report", err)
 		return
 	}
+	h.notify(r.Context(), id, normalized, saved)
 	status := http.StatusCreated
 	if saved.Duplicate {
 		status = http.StatusOK
