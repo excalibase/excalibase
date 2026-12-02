@@ -78,9 +78,12 @@ type AppConfig struct {
 	StudioURL             string // Studio origin that emailed verification and reset links open
 	// InsecureCookies (STUDIO_INSECURE_COOKIES=true) drops the __Host- prefix and Secure flag
 	// from Studio's cookies so a plain-http install on a LAN address can sign in. Never on https.
-	InsecureCookies  bool
-	AuthInternalURL  string // excalibase-auth inside the platform network; SDK key management calls it
-	RegistrationMode string // "open" (default) or "invite" — invite closes open studio signup
+	InsecureCookies bool
+	// SigningKeyAccessTTL is the longest an access token the platform key signed lives; it must match auth's ACCESS_TTL.
+	// A retired key stays published this long (EXC-17).
+	SigningKeyAccessTTL time.Duration
+	AuthInternalURL     string // excalibase-auth inside the platform network; SDK key management calls it
+	RegistrationMode    string // "open" (default) or "invite" — invite closes open studio signup
 	// PublicPort serves the edge only; Port serves in-cluster callers and
 	// never believes X-Forwarded-For.
 	PublicPort string
@@ -657,6 +660,7 @@ func load() AppConfig {
 		AdminAccessAud:                 strings.TrimSpace(os.Getenv("ADMIN_ACCESS_AUD")),
 		InsecureCookies:                os.Getenv("STUDIO_INSECURE_COOKIES") == "true",
 		StudioURL:                      strings.TrimRight(strings.TrimSpace(os.Getenv("STUDIO_URL")), "/"),
+		SigningKeyAccessTTL:            time.Duration(max(60, envInt("SIGNING_KEY_ACCESS_TTL_SECONDS", 3600))) * time.Second,
 		AuthInternalURL:                strings.TrimRight(strings.TrimSpace(os.Getenv("AUTH_INTERNAL_URL")), "/"),
 		KubeconfigPath:                 envOr("KUBECONFIG_PATH", ""),
 		KubeAPIURL:                     envOr("KUBE_API_URL", ""),

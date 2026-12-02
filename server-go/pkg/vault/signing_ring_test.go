@@ -75,9 +75,12 @@ func TestKIDIsTheRFC7638ThumbprintOfThePublicKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	pub := parsed.(*ecdsa.PublicKey)
+	point, err := pub.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
 	canonical := fmt.Sprintf(`{"crv":"P-256","kty":"EC","x":"%s","y":"%s"}`,
-		base64.RawURLEncoding.EncodeToString(pub.X.FillBytes(make([]byte, 32))),
-		base64.RawURLEncoding.EncodeToString(pub.Y.FillBytes(make([]byte, 32))))
+		base64.RawURLEncoding.EncodeToString(point[1:33]), base64.RawURLEncoding.EncodeToString(point[33:65]))
 	sum := sha256.Sum256([]byte(canonical))
 	if want := base64.RawURLEncoding.EncodeToString(sum[:]); ring.Current.KID != want {
 		t.Fatalf("kid = %q want %q", ring.Current.KID, want)
@@ -287,5 +290,70 @@ func TestConcurrentPromoteAgainstAnEmergencyOneWins(t *testing.T) {
 	}
 	if ring := f.load(); ring.Staged != nil || ring.Previous != nil {
 		t.Fatalf("the emergency must stand: %+v", ring)
+	}
+}
+
+func TestPublicKeysListsEveryPublishedKeyWithoutPrivateMaterial(t *testing.T) {
+	f := newRingFixture(t)
+	_ = f.keys.Stage()
+	f.advance(testPublishWindow)
+	_ = f.keys.Promote()
+	_ = f.keys.apply(func(ring *SigningRing) error {
+		staged, err := f.keys.newKey()
+		ring.Staged, ring.StagedAt = &staged, f.clock
+		return err
+	})
+	keys, err := LoadPublicKeys(f.v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ring := f.load()
+	want := map[string]bool{ring.Current.KID: true, ring.Staged.KID: true, ring.Previous.KID: true}
+	if len(keys) != 3 {
+		t.Fatalf("keys = %d", len(keys))
+	}
+	for _, key := range keys {
+		if !want[key.KID] || key.Key == nil {
+			t.Fatalf("unexpected key %+v", key)
+		}
+	}
+}
+
+func TestPublicKeysOnAPreRotationInstallIsTheLegacyKey(t *testing.T) {
+	f := newRingFixture(t)
+	keys, err := LoadPublicKeys(f.v)
+	if err != nil || len(keys) != 1 || keys[0].KID != f.load().Current.KID {
+		t.Fatalf("keys=%v err=%v", keys, err)
+	}
+}
+
+func TestPublicKeysRefusesAnUnreadableRing(t *testing.T) {
+	f := newRingFixture(t)
+	_ = f.v.Put(signingRingPath, map[string]string{"ring": "{not json"})
+	if _, err := LoadPublicKeys(f.v); err == nil {
+		t.Fatal("a broken ring must not fall back to the legacy key")
+	}
+}
+
+func TestLoadCurrentKeyFollowsThePromotion(t *testing.T) {
+	f := newRingFixture(t)
+	before, err := LoadCurrentKey(f.v)
+	if err != nil || before.PrivatePEM == "" {
+		t.Fatalf("legacy: %+v err=%v", before, err)
+	}
+	_ = f.keys.Stage()
+	f.advance(testPublishWindow)
+	_ = f.keys.Promote()
+	after, err := LoadCurrentKey(f.v)
+	if err != nil || after.KID == before.KID || after.KID != f.load().Current.KID {
+		t.Fatalf("after = %+v err=%v", after, err)
+	}
+}
+
+func TestLoadCurrentKeyRefusesAnUnreadableRing(t *testing.T) {
+	f := newRingFixture(t)
+	_ = f.v.Put(signingRingPath, map[string]string{"ring": "{nope"})
+	if _, err := LoadCurrentKey(f.v); err == nil {
+		t.Fatal("must not fall back to the legacy key")
 	}
 }

@@ -57,9 +57,18 @@ type SigningKeyPolicy struct {
 	PublishWindow time.Duration // how long a staged key is published before it may sign
 }
 
+// RingVault is the part of the vault the ring needs; *Vault is the real one.
+type RingVault interface {
+	Get(path string) (map[string]string, error)
+	Put(path string, data map[string]string) error
+	PutIfAbsent(path string, data map[string]string) (bool, error)
+	GetVersioned(path string) (map[string]string, SecretVersion, error)
+	PutIfVersion(path string, version SecretVersion, data map[string]string) (bool, error)
+}
+
 // SigningKeys rotates the platform signing key held in the vault.
 type SigningKeys struct {
-	v           *Vault
+	v           RingVault
 	policy      SigningKeyPolicy
 	now         func() time.Time
 	generate    func() (priv, pub string, err error)
@@ -67,7 +76,7 @@ type SigningKeys struct {
 	beforeWrite func()
 }
 
-func NewSigningKeys(v *Vault, policy SigningKeyPolicy, now func() time.Time) *SigningKeys {
+func NewSigningKeys(v RingVault, policy SigningKeyPolicy, now func() time.Time) *SigningKeys {
 	k := &SigningKeys{v: v, policy: policy, now: now, generate: generatePKI}
 	k.mirror = k.mirrorLegacy
 	return k
@@ -87,8 +96,12 @@ func KIDFromPublicPEM(publicPEM string) (string, error) {
 	if !ok || pub.Curve.Params().Name != "P-256" {
 		return "", errors.New("signing key is not an EC P-256 key")
 	}
-	x := base64.RawURLEncoding.EncodeToString(pub.X.FillBytes(make([]byte, 32)))
-	y := base64.RawURLEncoding.EncodeToString(pub.Y.FillBytes(make([]byte, 32)))
+	point, err := pub.Bytes() // 0x04, then X and Y as 32 bytes each
+	if err != nil {
+		return "", fmt.Errorf("encode public key: %w", err)
+	}
+	x := base64.RawURLEncoding.EncodeToString(point[1:33])
+	y := base64.RawURLEncoding.EncodeToString(point[33:65])
 	sum := sha256.Sum256([]byte(`{"crv":"P-256","kty":"EC","x":"` + x + `","y":"` + y + `"}`))
 	return base64.RawURLEncoding.EncodeToString(sum[:]), nil
 }
@@ -114,19 +127,45 @@ func (k *SigningKeys) read() (ringState, error) {
 }
 
 func (k *SigningKeys) readLegacy() (ringState, error) {
-	priv, err := k.v.Get(legacyPrivatePath)
-	if err != nil {
-		return ringState{}, fmt.Errorf("read signing key: %w", err)
-	}
-	pub, err := k.v.Get(legacyPublicPath)
-	if err != nil {
-		return ringState{}, fmt.Errorf("read signing key: %w", err)
-	}
-	kid, err := KIDFromPublicPEM(pub["key"])
+	current, err := legacyCurrentKey(k.v)
 	if err != nil {
 		return ringState{}, err
 	}
-	return ringState{ring: SigningRing{Current: RingKey{KID: kid, PrivatePEM: priv["key"], PublicPEM: pub["key"]}}}, nil
+	return ringState{ring: SigningRing{Current: current}}, nil
+}
+
+func legacyCurrentKey(g secretGetter) (RingKey, error) {
+	priv, err := g.Get(legacyPrivatePath)
+	if err != nil {
+		return RingKey{}, fmt.Errorf("read signing key: %w", err)
+	}
+	pub, err := g.Get(legacyPublicPath)
+	if err != nil {
+		return RingKey{}, fmt.Errorf("read signing key: %w", err)
+	}
+	kid, err := KIDFromPublicPEM(pub["key"])
+	if err != nil {
+		return RingKey{}, err
+	}
+	return RingKey{KID: kid, PrivatePEM: priv["key"], PublicPEM: pub["key"]}, nil
+}
+
+// LoadCurrentKey is the key that signs now, from the ring or, on an install
+// that never rotated, the legacy leaves. A ring that cannot be read is an
+// error, never a fallback to the legacy key.
+func LoadCurrentKey(g secretGetter) (RingKey, error) {
+	data, err := g.Get(signingRingPath)
+	if errors.Is(err, ErrNotFound) {
+		return legacyCurrentKey(g)
+	}
+	if err != nil {
+		return RingKey{}, err
+	}
+	var ring SigningRing
+	if err := json.Unmarshal([]byte(data["ring"]), &ring); err != nil {
+		return RingKey{}, fmt.Errorf("decode signing ring: %w", err)
+	}
+	return ring.Current, nil
 }
 
 // Load returns the ring, or the single legacy key on an install that has
