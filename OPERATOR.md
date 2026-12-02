@@ -253,8 +253,9 @@ off) and Studio shows the button only with `studio_v2` on as well.
   (a failed restore or upgrade, a project running without a database, a
   deletion-protected one) is refused with `409`.
 - Cleanup still finishing: while the old namespace is terminating, or the failed
-  attempt's backup files are not cleared yet, the answer is `409` and nothing
-  changes. This does not count toward the cap.
+  attempt's backup files are not cleared yet, the answer is `409` and the
+  project is unchanged (a `retry_requested` audit row is written). This does not
+  count toward the cap.
 - The cap: 3 attempts an hour per project, at least 5 minutes apart, kept in the
   platform database (`retry_attempts`). Over it the answer is `429` with
   `Retry-After`. `POST /api/provision/{id}/database` does not share it.
@@ -266,7 +267,7 @@ off) and Studio shows the button only with `studio_v2` on as well.
   Kubernetes (running without a database, the failure on the row) and as a
   create does on a single host (`FAILED`).
 - Audit: `project_audit` holds `retry_requested` (every admitted request, with
-  the failure kind) and `retry_finished` (`active` or `no_database`).
+  the failure kind) and `retry_finished` (`active` or `failed_no_database`).
   Staff steps are in `docs/runbooks/failed-project-retry.md`.
 
 ### Deleting a project that is still being provisioned
