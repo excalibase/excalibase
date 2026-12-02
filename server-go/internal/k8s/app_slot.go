@@ -35,13 +35,16 @@ func AppSlotDeploymentName(appName string, slot AppSlot) string {
 
 // liveSlot reads which slot serves. Nothing recorded is blue; a value that is
 // not a slot fails, since guessing could point a resume at the standby.
-func (c *Client) liveSlot(ctx context.Context, namespace, appName string) (AppSlot, error) {
+func (c *Client) liveSlot(ctx context.Context, namespace, appName, appID string) (AppSlot, error) {
 	service, err := c.clientset.CoreV1().Services(namespace).Get(ctx, AppServiceName(appName), metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return SlotBlue, nil
 	}
 	if err != nil {
 		return "", fmt.Errorf("read the app's service: %w", err)
+	}
+	if service.Labels[AppLabelApp] != appID {
+		return "", fmt.Errorf("service %s/%s belongs to something other than this app", namespace, service.Name)
 	}
 	switch slot := AppSlot(service.Annotations[liveSlotAnnotation]); slot {
 	case "", SlotBlue:
@@ -54,8 +57,8 @@ func (c *Client) liveSlot(ctx context.Context, namespace, appName string) (AppSl
 }
 
 // liveDeploymentName is the name of the Deployment that serves the app now.
-func (c *Client) liveDeploymentName(ctx context.Context, namespace, appName string) (string, error) {
-	slot, err := c.liveSlot(ctx, namespace, appName)
+func (c *Client) liveDeploymentName(ctx context.Context, namespace, appName, appID string) (string, error) {
+	slot, err := c.liveSlot(ctx, namespace, appName, appID)
 	if err != nil {
 		return "", err
 	}
@@ -63,8 +66,8 @@ func (c *Client) liveDeploymentName(ctx context.Context, namespace, appName stri
 }
 
 // slotDeploymentNames are the names an app's Deployments may hold, live slot first.
-func (c *Client) slotDeploymentNames(ctx context.Context, namespace, appName string) ([]string, error) {
-	live, err := c.liveDeploymentName(ctx, namespace, appName)
+func (c *Client) slotDeploymentNames(ctx context.Context, namespace, appName, appID string) ([]string, error) {
+	live, err := c.liveDeploymentName(ctx, namespace, appName, appID)
 	if err != nil {
 		return nil, err
 	}

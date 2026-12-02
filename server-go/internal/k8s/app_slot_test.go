@@ -2,12 +2,12 @@ package k8s
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
-	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
@@ -64,11 +64,11 @@ func TestAppSlotDeploymentName_GreenCannotBeAnotherAppsPrimary(t *testing.T) {
 func TestLiveSlot_DefaultsToBlueOnlyWhereNothingIsRecorded(t *testing.T) {
 	c, _ := newLifecycleFakeClient()
 	app := fullApp()
-	if slot, err := c.liveSlot(context.Background(), testNamespace, app.Name); err != nil || slot != SlotBlue {
+	if slot, err := c.liveSlot(context.Background(), testNamespace, app.Name, app.ID); err != nil || slot != SlotBlue {
 		t.Fatalf("an app with no service: slot %q, err %v; want blue", slot, err)
 	}
 	deployedApp(t, c, app)
-	if slot, err := c.liveSlot(context.Background(), testNamespace, app.Name); err != nil || slot != SlotBlue {
+	if slot, err := c.liveSlot(context.Background(), testNamespace, app.Name, app.ID); err != nil || slot != SlotBlue {
 		t.Fatalf("an app never switched: slot %q, err %v; want blue", slot, err)
 	}
 }
@@ -77,7 +77,7 @@ func TestLiveSlot_ReadsGreenAndRefusesAnUnknownSlot(t *testing.T) {
 	c, _ := newLifecycleFakeClient()
 	app := fullApp()
 	withGreenLive(t, c, app)
-	if slot, err := c.liveSlot(context.Background(), testNamespace, app.Name); err != nil || slot != SlotGreen {
+	if slot, err := c.liveSlot(context.Background(), testNamespace, app.Name, app.ID); err != nil || slot != SlotGreen {
 		t.Fatalf("slot %q, err %v; want green", slot, err)
 	}
 	service, _ := c.clientset.CoreV1().Services(testNamespace).Get(context.Background(), AppServiceName(app.Name), metav1.GetOptions{})
@@ -85,7 +85,7 @@ func TestLiveSlot_ReadsGreenAndRefusesAnUnknownSlot(t *testing.T) {
 	if _, err := c.clientset.CoreV1().Services(testNamespace).Update(context.Background(), service, metav1.UpdateOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if slot, err := c.liveSlot(context.Background(), testNamespace, app.Name); err == nil {
+	if slot, err := c.liveSlot(context.Background(), testNamespace, app.Name, app.ID); err == nil {
 		t.Fatalf("an unknown slot must fail, got %q", slot)
 	}
 }
@@ -167,22 +167,63 @@ func TestApplyAppLimits_CapsBothSlotsSoASwitchBackIsCappedToo(t *testing.T) {
 	}
 }
 
-func TestApplyAppWorkload_RefusesToOverwriteAnotherAppsDeployment(t *testing.T) {
+func TestApplyAppWorkload_ANameClashChangesNothingTheOtherAppOwns(t *testing.T) {
 	c, _ := newLifecycleFakeClient()
-	mine, other := minimalApp(), minimalApp()
-	other.ID, other.Name = "other-app-id", "web-other"
+	other := fullApp()
+	other.ID = "other-app-id"
+	for i := range other.Env {
+		if other.Env[i].Kind == apphost.KindSecret {
+			other.Env[i].Secret = ownSecret(other, other.Env[i].Name)
+		}
+	}
 	deployedApp(t, c, other)
+	policiesBefore := policySelectors(t, c, other.Name)
+	secretBefore := envSecretData(t, c, other.Name)
 
-	mine.Name = other.Name // the same object name, a different app
+	mine := fullApp() // the same name, a different app
+	mine.Env[0].Value = literal("mine")
 	err := c.ApplyAppWorkload(context.Background(), testNamespace, mustRender(t, mine, newResolver()))
 	if err == nil {
-		t.Fatal("a deploy over a Deployment another app owns must fail")
+		t.Fatal("a deploy over objects another app owns must fail")
 	}
-	if _, getErr := c.clientset.AppsV1().Deployments(testNamespace).Get(context.Background(), AppObjectName(other.Name), metav1.GetOptions{}); apierrors.IsNotFound(getErr) {
-		t.Fatal("the other app's Deployment is gone")
+	if got := policySelectors(t, c, other.Name); got != policiesBefore {
+		t.Errorf("the other app's policies were rewritten:\n%s\nwas\n%s", got, policiesBefore)
 	}
-	dep := readDeployment(t, c, other)
-	if dep.Labels[AppLabelApp] != other.ID {
+	if got := envSecretData(t, c, other.Name); got != secretBefore {
+		t.Error("the other app's env Secret was rewritten")
+	}
+	if dep := readDeployment(t, c, other); dep.Labels[AppLabelApp] != other.ID {
 		t.Errorf("the other app's Deployment now belongs to %q", dep.Labels[AppLabelApp])
+	}
+}
+
+func policySelectors(t *testing.T, c *Client, appName string) string {
+	t.Helper()
+	var out strings.Builder
+	for _, name := range []string{AppEgressPolicyName(appName), AppIngressPolicyName(appName)} {
+		policy, err := c.dynamicClient.Resource(CiliumNetworkPolicyGVR).Namespace(testNamespace).Get(context.Background(), name, metav1.GetOptions{})
+		if err != nil {
+			t.Fatalf("read policy %s: %v", name, err)
+		}
+		fmt.Fprintf(&out, "%s %v %v\n", name, policy.GetLabels(), policy.Object["spec"])
+	}
+	return out.String()
+}
+
+func envSecretData(t *testing.T, c *Client, appName string) string {
+	t.Helper()
+	secret, err := c.clientset.CoreV1().Secrets(testNamespace).Get(context.Background(), AppEnvSecretName(appName), metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("read the env Secret: %v", err)
+	}
+	return fmt.Sprintf("%v %v", secret.Labels, secret.Data)
+}
+
+func TestLiveSlot_RefusesAServiceAnotherAppOwns(t *testing.T) {
+	c, _ := newLifecycleFakeClient()
+	app := fullApp()
+	withGreenLive(t, c, app)
+	if _, err := c.liveSlot(context.Background(), testNamespace, app.Name, "someone-else"); err == nil {
+		t.Fatal("a Service that belongs to another app must not name this app's live slot")
 	}
 }

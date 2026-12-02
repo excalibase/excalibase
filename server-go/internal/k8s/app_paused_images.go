@@ -16,7 +16,7 @@ func (c *Client) pausedDeployment(ctx context.Context, namespace, appID, appName
 	if _, err := c.appDeploymentNames(ctx, namespace, appID); err != nil {
 		return nil, err
 	}
-	name, err := c.liveDeploymentName(ctx, namespace, appName)
+	name, err := c.liveDeploymentName(ctx, namespace, appName, appID)
 	if err != nil {
 		return nil, err
 	}

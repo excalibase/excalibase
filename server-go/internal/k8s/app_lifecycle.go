@@ -79,7 +79,7 @@ func (c *Client) ResumeAppWorkload(ctx context.Context, namespace, appID, appNam
 	if _, err := c.appDeploymentNames(ctx, namespace, appID); err != nil {
 		return err
 	}
-	name, err := c.liveDeploymentName(ctx, namespace, appName)
+	name, err := c.liveDeploymentName(ctx, namespace, appName, appID)
 	if err != nil {
 		return err
 	}

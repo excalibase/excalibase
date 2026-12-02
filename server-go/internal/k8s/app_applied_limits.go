@@ -17,7 +17,7 @@ import (
 // AppliedLimits are the plan limits the app's pods and route carry now (EXC-899): the cap on its
 // pod template and whether its Ingress refuses upgrades. False when the app has no Deployment.
 func (c *Client) AppliedLimits(ctx context.Context, namespace string, app *apphost.App) (config.PlanLimits, bool, error) {
-	name, err := c.liveDeploymentName(ctx, namespace, app.Name)
+	name, err := c.liveDeploymentName(ctx, namespace, app.Name, app.ID)
 	if err != nil {
 		return config.PlanLimits{}, false, err
 	}
@@ -57,7 +57,7 @@ func (c *Client) ApplyAppLimits(ctx context.Context, namespace string, app *apph
 	if err := c.RestoreAppRoute(ctx, namespace, app, opts); err != nil {
 		return fmt.Errorf("patch the app's route: %w", err)
 	}
-	names, err := c.slotDeploymentNames(ctx, namespace, app.Name)
+	names, err := c.slotDeploymentNames(ctx, namespace, app.Name, app.ID)
 	if err != nil {
 		return err
 	}
@@ -97,7 +97,7 @@ func (c *Client) capAppDeployment(ctx context.Context, namespace, name string, l
 
 // LiveAppDeploy is the deploy the app's Deployment was last applied for.
 func (c *Client) LiveAppDeploy(ctx context.Context, namespace string, app *apphost.App) (string, error) {
-	name, err := c.liveDeploymentName(ctx, namespace, app.Name)
+	name, err := c.liveDeploymentName(ctx, namespace, app.Name, app.ID)
 	if err != nil {
 		return "", err
 	}
