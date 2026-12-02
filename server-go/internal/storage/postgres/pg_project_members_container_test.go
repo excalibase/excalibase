@@ -316,21 +316,3 @@ func TestProjectMembersContainerIndexExists(t *testing.T) {
 		t.Fatalf("project_members needs an index on container_id: %d", got)
 	}
 }
-
-func TestDeleteDatabaseKeepsContainerLogDrainsAndAppNetwork(t *testing.T) {
-	store := testStore(t)
-	first, second, _ := twoDatabases(t, store, "org-pq")
-	mustExec(t, store, `INSERT INTO project_app_network (project_id, private_network) VALUES ($1, true)`, first)
-	if err := store.Delete(first); err != nil {
-		t.Fatal(err)
-	}
-	if got := syncInt(t, store, `SELECT count(*) FROM project_app_network WHERE project_id = $1`, first); got != 1 {
-		t.Fatalf("the app network is the container's and stays while %s remains: %d", second, got)
-	}
-	if err := store.Delete(second); err != nil {
-		t.Fatal(err)
-	}
-	if got := syncInt(t, store, `SELECT count(*) FROM project_app_network WHERE project_id = $1`, first); got != 0 {
-		t.Fatalf("the last database takes the container's rows with it: %d", got)
-	}
-}

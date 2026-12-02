@@ -624,7 +624,7 @@ func (s *Store) FindAll() ([]*domain.DatabaseInstance, error) {
 // what happened rather than what the project can do.
 var projectOwnedTables = []projectOwnedTable{
 	{"project_cors_settings", `DELETE FROM project_cors_settings WHERE project_id = $1`},
-	{"project_app_network", `DELETE FROM project_app_network WHERE (project_id = $1 OR container_id = (SELECT container_id FROM database_instances WHERE project_id = $1)) AND ` + noSiblingDatabase},
+	{"project_app_network", `DELETE FROM project_app_network WHERE project_id = $1`},
 	{"edge_function_settings", `DELETE FROM edge_function_settings WHERE project_id = $1`},
 	{"edge_functions", `DELETE FROM edge_functions WHERE project_id = $1`},
 	{"edge_shared_files", `DELETE FROM edge_shared_files WHERE project_id = $1`},
@@ -635,14 +635,8 @@ var projectOwnedTables = []projectOwnedTable{
 	{"access_tokens", `DELETE FROM access_tokens WHERE project_id = $1`},
 	// Running counters, not history: a later project with this id starts from zero.
 	{"request_metric_totals", `DELETE FROM request_metric_totals WHERE project_id = $1`},
-	{"log_drains", `DELETE FROM log_drains WHERE (project_id = $1 OR container_id = (SELECT container_id FROM database_instances WHERE project_id = $1)) AND ` + noSiblingDatabase},
+	{"log_drains", `DELETE FROM log_drains WHERE project_id = $1`},
 }
-
-// noSiblingDatabase is true when the database $1 is the last of its container.
-// The container-level tables below are the container's, so a database delete
-// leaves them while another database remains.
-const noSiblingDatabase = `NOT EXISTS (SELECT 1 FROM database_instances o
-	WHERE o.project_id <> $1 AND o.container_id = (SELECT container_id FROM database_instances WHERE project_id = $1))`
 
 // projectOwnedTable pairs a table with its constant delete statement.
 type projectOwnedTable struct {
