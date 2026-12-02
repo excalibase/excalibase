@@ -214,6 +214,13 @@ func (h *AdminSigningKeysHandler) authServes(w http.ResponseWriter, r *http.Requ
 func (h *AdminSigningKeysHandler) run(op string, do func() error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := do(); err != nil {
+			if errors.Is(err, vault.ErrLegacyNotMirrored) {
+				// The ring is already rotated: auth must hear it and the audit must say it happened.
+				h.record(r, op, sigKeyDone, "legacy leaves not mirrored; run mirror-legacy")
+				h.signal(r.Context(), op)
+				signingKeyFailure(w, op, err)
+				return
+			}
 			h.fail(w, r, op, err)
 			return
 		}
@@ -262,7 +269,7 @@ func (h *AdminSigningKeysHandler) record(r *http.Request, op, outcome, reason st
 		UserID: actor.ID, Action: auditActionPrefix + op, Resource: auditResourceSigKey,
 		Details: string(details), IPAddress: actor.IP, Timestamp: &now,
 	}
-	if err := h.audit.LogAudit(r.Context(), entry); err != nil {
+	if err := h.audit.LogAudit(context.WithoutCancel(r.Context()), entry); err != nil {
 		log.Printf("ERROR: audit signing key %s: %v", op, err)
 	}
 }

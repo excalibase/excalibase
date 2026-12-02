@@ -245,3 +245,23 @@ func TestVerifierKeysFailClosedOnceStalerThanTheBound(t *testing.T) {
 		t.Fatalf("a recovered vault must restore verification: %v", err)
 	}
 }
+
+// Before the first successful load the vault must still be asked once per retry gap, not once per request.
+func TestVerifierKeysBackOffBeforeTheFirstSuccessfulLoad(t *testing.T) {
+	reader := &countingReader{inner: newFakeVault(), down: true}
+	clock := &cacheClock{now: time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)}
+	cache := newVerifierKeys(reader, 30*time.Second, 10*time.Second, clock.Now)
+	for range 100 {
+		if _, err := cache.keysFor("k"); err == nil {
+			t.Fatal("no keys are loaded: must fail")
+		}
+	}
+	if reader.reads != 1 {
+		t.Fatalf("vault read %d times inside one retry gap, want 1", reader.reads)
+	}
+	clock.now = clock.now.Add(11 * time.Second)
+	_, _ = cache.keysFor("k")
+	if reader.reads != 2 {
+		t.Fatalf("reads = %d after the gap, want 2", reader.reads)
+	}
+}

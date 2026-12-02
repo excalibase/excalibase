@@ -301,3 +301,44 @@ func TestSigningKeysAnEmergencyAnswersWithTheWarningWhenAPodStillServesTheOldKey
 		t.Fatalf("code=%d body=%s", rec.Code, rec.Body)
 	}
 }
+
+// The ring is rotated even when only the legacy mirror failed: auth must still be told, and the audit says so.
+func TestSigningKeysAHalfDoneRotationStillSignalsAndAuditsDone(t *testing.T) {
+	rot := &fakeKeyRing{err: vault.ErrLegacyNotMirrored}
+	audit := &memoryAudit{}
+	signals := 0
+	r := chi.NewRouter()
+	r.Route("/api/admin/signing-key", func(r chi.Router) {
+		NewAdminSigningKeysHandler(rot, nil, audit).WithNotify(func(context.Context) error { signals++; return nil }).routes(r)
+	})
+	rec := postSigningKey(r, "emergency", `{"confirm":"expire-access-tokens"}`)
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "mirror-legacy") {
+		t.Fatalf("code=%d body=%s", rec.Code, rec.Body)
+	}
+	if signals != 1 {
+		t.Fatalf("signals = %d, want 1", signals)
+	}
+	if len(audit.entries) != 1 || !strings.Contains(audit.entries[0].Details, `"outcome":"done"`) || !strings.Contains(audit.entries[0].Details, "legacy") {
+		t.Fatalf("audit = %+v", audit.entries)
+	}
+}
+
+type cancelAwareAudit struct{ cancelled bool }
+
+func (c *cancelAwareAudit) LogAudit(ctx context.Context, _ *domain.AuditEntry) error {
+	c.cancelled = ctx.Err() != nil
+	return nil
+}
+
+// A client that hangs up after the change must not cancel the audit row.
+func TestSigningKeysAuditSurvivesAnAbandonedRequest(t *testing.T) {
+	audit := &cancelAwareAudit{}
+	h := NewAdminSigningKeysHandler(&fakeKeyRing{}, nil, audit)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodPost, "/x", nil).WithContext(ctx)
+	h.record(req, "retire", "done", "")
+	if audit.cancelled {
+		t.Fatal("the audit write saw the cancelled request context")
+	}
+}

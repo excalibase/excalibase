@@ -73,12 +73,13 @@ type RingVault interface {
 
 // SigningKeys rotates the platform signing key held in the vault.
 type SigningKeys struct {
-	v           RingVault
-	policy      SigningKeyPolicy
-	now         func() time.Time
-	generate    func() (priv, pub string, err error)
-	mirror      func(RingKey) error
-	beforeWrite func()
+	v            RingVault
+	policy       SigningKeyPolicy
+	now          func() time.Time
+	generate     func() (priv, pub string, err error)
+	mirror       func(RingKey) error
+	beforeMirror func()
+	beforeWrite  func()
 }
 
 func NewSigningKeys(v RingVault, policy SigningKeyPolicy, now func() time.Time) *SigningKeys {
@@ -212,7 +213,15 @@ func (k *SigningKeys) apply(change func(*SigningRing) error) error {
 		return err
 	}
 	if ring.Current.KID != currentBefore {
-		if err := k.mirror(ring.Current); err != nil {
+		if k.beforeMirror != nil {
+			k.beforeMirror()
+		}
+		// Mirror what the ring holds now: a rival step may have replaced the key this step wrote.
+		latest, err := k.Load()
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrLegacyNotMirrored, err)
+		}
+		if err := k.mirror(latest.Current); err != nil {
 			return fmt.Errorf("%w: %v", ErrLegacyNotMirrored, err)
 		}
 	}

@@ -78,7 +78,7 @@ func (c *verifierKeys) keysFor(kid string) ([]vault.PublicKey, error) {
 	now := c.now()
 	canTry := c.attempted.IsZero() || now.Sub(c.attempted) >= c.retryGap
 	switch {
-	case c.keys == nil:
+	case c.keys == nil && canTry:
 		c.refresh()
 	case now.Sub(c.loaded) >= c.ttl && canTry:
 		c.refresh()

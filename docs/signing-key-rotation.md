@@ -27,6 +27,8 @@ Set the platform's `SIGNING_KEY_ACCESS_TTL_SECONDS` to auth's `ACCESS_TTL` (defa
 
 `POST emergency` with `{"confirm":"expire-access-tokens"}` makes a new key current at once and drops every other. Every access token stops verifying; clients refresh with their refresh token. The platform then publishes `signing-keys.changed` on NATS and every auth pod reloads within about a second.
 
+These numbers hold only with the matching releases: excalibase-auth with the key ring and rotation signal (auth #68) and the engine with the bounded JWKS cache (graphql #277). The engine before #277 keeps keys for 15 minutes with no stale bound, so an emergency is not closed there until the engine is upgraded. On Kubernetes the per-pod check also needs the headless auth Service from excalibase-service #266.
+
 Worst cases, from the moment `emergency` returns:
 
 | Verifier | Signal received | Signal lost (NATS down) | Cut off from its source |

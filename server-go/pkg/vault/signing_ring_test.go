@@ -443,3 +443,26 @@ func TestEmergencyAfterAPromoteClearsPreviousAndRetireAfter(t *testing.T) {
 		t.Fatal("legacy leaves still hold a compromised key")
 	}
 }
+
+// A slow mirror must never write a key a later step already dropped: it mirrors what the ring holds when it
+// writes, not what its own step produced.
+func TestALateMirrorWritesTheRingsCurrentKeyNotItsOwn(t *testing.T) {
+	f := newRingFixture(t)
+	if err := f.keys.Stage(); err != nil {
+		t.Fatal(err)
+	}
+	f.advance(testPublishWindow)
+	f.keys.beforeMirror = func() {
+		f.keys.beforeMirror = nil
+		if err := f.keys.Emergency(); err != nil {
+			t.Errorf("emergency: %v", err)
+		}
+	}
+	if err := f.keys.Promote(); err != nil {
+		t.Fatal(err)
+	}
+	ring := f.load()
+	if f.legacyPublic() != ring.Current.PublicPEM {
+		t.Fatal("the legacy leaves hold a key the emergency dropped")
+	}
+}
