@@ -184,3 +184,93 @@ describe('SqlEditorV2', () => {
     expect(localStorage.getItem(sqlTabsKey('u1', 'p1')) ?? '').not.toContain('only_p2');
   });
 });
+
+// EXC-933: DDL is read for what it would lock or break before it runs. Advisory: the original can still run.
+describe('SqlEditorV2 migration advice', () => {
+  const lockyIndex = 'CREATE INDEX i ON users (a)';
+  const safeIndex = 'CREATE INDEX CONCURRENTLY i ON users (a)';
+  const advice = {
+    advice: [{ code: 'index_locks_writes', severity: 'lock', message: 'CREATE INDEX blocks writes on the table.', statement: 1, safeSql: safeIndex, runOutsideTransaction: true }],
+    safeQuery: safeIndex,
+  };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    useAuthStore.getState().setAuth({ id: 'u1', username: 'a', email: 'a@x.test', role: 'user' });
+  });
+
+  async function runLocky() {
+    const view = renderPage();
+    await waitFor(() => expect(run()).toBeEnabled());
+    typeIntoEditor(view.container, lockyIndex);
+    await userEvent.click(run());
+    return view;
+  }
+
+  test('holds a risky statement, shows why, and runs nothing yet', async () => {
+    vi.mocked(api.post).mockResolvedValueOnce({ data: advice } as never);
+    await runLocky();
+    expect(await screen.findByTestId('sql-advice')).toHaveTextContent('CREATE INDEX blocks writes on the table.');
+    expect(api.post).toHaveBeenCalledTimes(1);
+    expect(api.post).toHaveBeenCalledWith('/schema/p1/query', { query: lockyIndex, check: true });
+  });
+
+  test('"Use the safe version" puts it in the editor without running it', async () => {
+    vi.mocked(api.post).mockResolvedValueOnce({ data: advice } as never);
+    const { container } = await runLocky();
+    await userEvent.click(await screen.findByRole('button', { name: 'Use the safe version' }));
+    expect(editorText(container)).toBe(safeIndex);
+    expect(screen.queryByTestId('sql-advice')).not.toBeInTheDocument();
+    expect(api.post).toHaveBeenCalledTimes(1);
+  });
+
+  test('"Run anyway" runs the original', async () => {
+    vi.mocked(api.post)
+      .mockResolvedValueOnce({ data: advice } as never)
+      .mockResolvedValueOnce({ data: { command: 'EXEC', affectedRows: 0 } } as never);
+    await runLocky();
+    await userEvent.click(await screen.findByRole('button', { name: 'Run anyway' }));
+    expect(await screen.findByTestId('query-success')).toBeInTheDocument();
+    expect(api.post).toHaveBeenLastCalledWith('/schema/p1/query', { query: lockyIndex });
+  });
+
+  test('a safe statement runs at once', async () => {
+    vi.mocked(api.post)
+      .mockResolvedValueOnce({ data: {} } as never)
+      .mockResolvedValueOnce({ data: { command: 'EXEC', affectedRows: 0 } } as never);
+    await runLocky();
+    expect(await screen.findByTestId('query-success')).toBeInTheDocument();
+    expect(screen.queryByTestId('sql-advice')).not.toBeInTheDocument();
+  });
+
+  test('a check that cannot be made does not stop the run', async () => {
+    vi.mocked(api.post)
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValueOnce({ data: { command: 'EXEC', affectedRows: 0 } } as never);
+    await runLocky();
+    expect(await screen.findByTestId('query-success')).toBeInTheDocument();
+  });
+
+  test('a read is never checked', async () => {
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { columns: [], rows: [] } } as never);
+    const { container } = renderPage();
+    await waitFor(() => expect(run()).toBeEnabled());
+    typeIntoEditor(container, 'SELECT 1');
+    await userEvent.click(run());
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    expect(api.post).toHaveBeenCalledWith('/schema/p1/query', { query: 'SELECT 1' });
+  });
+
+  test('the safe CONCURRENTLY statement runs outside a transaction, through the DDL route', async () => {
+    vi.mocked(api.post)
+      .mockResolvedValueOnce({ data: { advice: [] } } as never)
+      .mockResolvedValueOnce({ data: { success: true, updateCount: 0 } } as never);
+    const { container } = renderPage();
+    await waitFor(() => expect(run()).toBeEnabled());
+    typeIntoEditor(container, safeIndex);
+    await userEvent.click(run());
+    expect(await screen.findByTestId('query-success')).toBeInTheDocument();
+    expect(api.post).toHaveBeenLastCalledWith('/schema/p1/ddl', { sql: safeIndex });
+  });
+});

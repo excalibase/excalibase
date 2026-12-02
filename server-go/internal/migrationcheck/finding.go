@@ -1,0 +1,104 @@
+// Package migrationcheck reads SQL before it runs and flags the statements
+// that lock a table or break the application, with a safer version when one
+// exists. It only advises: the caller may run the original.
+package migrationcheck
+
+import "strings"
+
+// Engine says which dialect a script is read as.
+type Engine string
+
+const (
+	Postgres Engine = "postgres"
+	MySQL    Engine = "mysql"
+)
+
+const (
+	CodeIndexLocksWrites     = "index_locks_writes"
+	CodeConstraintScansTable = "constraint_scans_table"
+	CodeColumnRewritesTable  = "column_rewrites_table"
+	CodeTypeChangeRewrites   = "type_change_rewrites_table"
+	CodeBreaking             = "breaks_the_application"
+	CodeMySQLNoAlgorithm     = "mysql_algorithm_unnamed"
+	CodeMySQLBlocksWrites    = "mysql_blocks_writes"
+)
+
+const (
+	SeverityLock     = "lock"
+	SeverityBreaking = "breaking"
+)
+
+// Finding is one statement the checker flags.
+type Finding struct {
+	Code     string `json:"code"`
+	Severity string `json:"severity"`
+	Message  string `json:"message"`
+	// Statement is the statement's place in the script, from 1.
+	Statement int `json:"statement"`
+	// SafeSQL is the statement rewritten to avoid the problem, when it can be.
+	SafeSQL string `json:"safeSql,omitempty"`
+	// FollowUp is the statement to run afterwards to finish the change.
+	FollowUp string `json:"followUp,omitempty"`
+	// RunOutsideTransaction says SafeSQL cannot run inside a transaction block.
+	RunOutsideTransaction bool `json:"runOutsideTransaction,omitempty"`
+
+	start, end int
+}
+
+// Analyze flags what each statement of script would lock or break.
+func Analyze(engine Engine, script string) []Finding {
+	masked := mask(engine, script)
+	var findings []Finding
+	for index, span := range splitStatements(masked) {
+		statement := statement{
+			original: script[span.start:span.end],
+			masked:   masked[span.start:span.end],
+		}
+		var found []Finding
+		if engine == MySQL {
+			found = checkMySQL(statement)
+		} else {
+			found = checkPostgres(statement)
+		}
+		for _, finding := range found {
+			finding.Statement = index + 1
+			finding.start, finding.end = span.start, span.end
+			findings = append(findings, finding)
+		}
+	}
+	return findings
+}
+
+// SafeScript is script with each flagged statement swapped for its safe
+// version, or "" when no finding has one.
+func SafeScript(script string, findings []Finding) string {
+	var out strings.Builder
+	last, changed := 0, false
+	for _, finding := range findings {
+		if finding.SafeSQL == "" || finding.start < last {
+			continue
+		}
+		original := script[finding.start:finding.end]
+		leading := len(original) - len(strings.TrimLeft(original, " \t\r\n"))
+		out.WriteString(script[last : finding.start+leading])
+		out.WriteString(finding.SafeSQL)
+		last = finding.start + leading + len(strings.TrimSpace(original))
+		changed = true
+	}
+	if !changed {
+		return ""
+	}
+	out.WriteString(script[last:])
+	return out.String()
+}
+
+// statement is one statement twice: as written, and with strings and
+// comments blanked so a keyword inside them never matches.
+type statement struct {
+	original, masked string
+}
+
+// with is the statement with insert placed at offset, without the space around it.
+func (s statement) with(offset int, insert string) string {
+	return strings.TrimSpace(s.original[:offset] + insert + s.original[offset:])
+}

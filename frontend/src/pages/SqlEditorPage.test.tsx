@@ -155,4 +155,18 @@ describe('SqlEditorPage', () => {
     expect(screen.getByRole('button', { name: /^Query 1/ })).toBeInTheDocument();
     expect(screen.getByTestId('history-btn')).toHaveTextContent('History (0)');
   });
+
+  // EXC-933
+  test('holds a schema change that locks, and runs the original when asked', async () => {
+    vi.mocked(api.post)
+      .mockResolvedValueOnce({ data: { advice: [{ code: 'index_locks_writes', severity: 'lock', message: 'CREATE INDEX blocks writes.', statement: 1 }] } } as never)
+      .mockResolvedValueOnce({ data: { command: 'EXEC', affectedRows: 0 } } as never);
+    const { container } = renderPage();
+    await run(container, 'CREATE INDEX i ON users (a)');
+    expect(await screen.findByTestId('sql-advice')).toHaveTextContent('CREATE INDEX blocks writes.');
+    expect(screen.queryByRole('button', { name: 'Use the safe version' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Run anyway' }));
+    expect(await screen.findByTestId('query-success')).toBeInTheDocument();
+    expect(api.post).toHaveBeenLastCalledWith('/schema/p1/query', { query: 'CREATE INDEX i ON users (a)' });
+  });
 });

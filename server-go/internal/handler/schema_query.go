@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/migrationcheck"
 	"github.com/excalibase/provisioning-poc/internal/schema"
 	"github.com/go-chi/chi/v5"
 )
@@ -25,19 +26,31 @@ func (h *SchemaHandler) ExecuteDDL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result := catalog.ExecuteDDL(r.Context(), db, body.SQL)
+	result.Advice = h.adviceFor(r, body.SQL)
+	result.SafeSQL = migrationcheck.SafeScript(body.SQL, result.Advice)
 	writeJSON(w, result)
 }
 
+// ExecuteQuery is POST /query. With check set it only reads the statement
+// for what it would lock or break and runs nothing; otherwise it runs the
+// statement as written and returns the same advice beside the answer.
 func (h *SchemaHandler) ExecuteQuery(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Query string `json:"query"`
+		Check bool   `json:"check"`
+	}
+	decodeErr := json.NewDecoder(r.Body).Decode(&body)
+	if decodeErr == nil && body.Check && body.Query != "" {
+		advice := h.adviceFor(r, body.Query)
+		writeJSON(w, schema.QueryResult{Advice: advice, SafeQuery: migrationcheck.SafeScript(body.Query, advice)})
+		return
+	}
 	catalog, db, err := h.catalogFor(r, true)
 	if err != nil {
 		h.handleDBError(w, err)
 		return
 	}
-	var body struct {
-		Query string `json:"query"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	if decodeErr != nil {
 		httpError(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
@@ -46,7 +59,21 @@ func (h *SchemaHandler) ExecuteQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result := catalog.ExecuteQuery(r.Context(), db, body.Query)
+	result.Advice = h.adviceFor(r, body.Query)
+	result.SafeQuery = migrationcheck.SafeScript(body.Query, result.Advice)
 	writeJSON(w, result)
+}
+
+// adviceFor reads script as its project's engine does. A project whose
+// engine cannot be read gets no advice: the run itself reports that.
+func (h *SchemaHandler) adviceFor(r *http.Request, script string) []migrationcheck.Finding {
+	engine := migrationcheck.Postgres
+	if mysql, err := h.isMySQL(chi.URLParam(r, snapshotProjectParam)); err != nil {
+		return nil
+	} else if mysql {
+		engine = migrationcheck.MySQL
+	}
+	return migrationcheck.Analyze(engine, script)
 }
 
 // ExecuteReadOnlyQuery is GET /query: one statement in a read-only

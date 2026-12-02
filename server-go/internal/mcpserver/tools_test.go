@@ -1013,3 +1013,58 @@ func TestEveryToolCallIsAudited(t *testing.T) {
 		t.Errorf("the audit must not keep the call's arguments: %s", refused.Details)
 	}
 }
+
+// EXC-933: an agent can read what a statement would lock or break first, and
+// a run's answer carries the same advice.
+func TestExecuteSQLCheckOnlyAsksTheRouteToReadWithoutRunning(t *testing.T) {
+	routes := newFakeRoutes()
+	routes.on(http.MethodPost, schemaA+"/query", 200,
+		`{"advice":[{"code":"index_locks_writes","severity":"lock","message":"blocks writes","statement":1}],"safeQuery":"CREATE INDEX CONCURRENTLY i ON t (a)"}`)
+	cs := session(t, routes, &recordingAudit{}, writeCaller())
+	out := structured(t, callTool(t, cs, "execute_sql", map[string]any{
+		"project_id": testProjectA, "query": "CREATE INDEX i ON t (a)", "check_only": true}))
+
+	if len(routes.calls) != 1 || !strings.Contains(routes.calls[0].Body, `"check":true`) {
+		t.Fatalf("calls = %+v", routes.calls)
+	}
+	if out["safeQuery"] != "CREATE INDEX CONCURRENTLY i ON t (a)" {
+		t.Errorf("out = %v", out)
+	}
+	if advice, _ := out["advice"].([]any); len(advice) != 1 {
+		t.Errorf("advice = %v", out["advice"])
+	}
+}
+
+func TestExecuteSQLRunKeepsTheAdviceBesideTheRows(t *testing.T) {
+	routes := newFakeRoutes()
+	routes.on(http.MethodPost, schemaA+"/query", 200,
+		`{"command":"EXEC","advice":[{"code":"breaks_the_application","severity":"breaking","message":"m","statement":1}]}`)
+	cs := session(t, routes, &recordingAudit{}, writeCaller())
+	out := structured(t, callTool(t, cs, "execute_sql", map[string]any{"project_id": testProjectA, "query": "ALTER TABLE t DROP COLUMN a"}))
+
+	if strings.Contains(routes.calls[0].Body, "check") {
+		t.Errorf("a run must not ask for a check: %s", routes.calls[0].Body)
+	}
+	if advice, _ := out["advice"].([]any); len(advice) != 1 || out["command"] != "EXEC" {
+		t.Errorf("out = %v", out)
+	}
+}
+
+func TestExecuteSQLCheckOnlyOfSafeSQLSaysThereIsNoAdvice(t *testing.T) {
+	routes := newFakeRoutes()
+	routes.on(http.MethodPost, schemaA+"/query", 200, `{}`)
+	cs := session(t, routes, &recordingAudit{}, writeCaller())
+	out := structured(t, callTool(t, cs, "execute_sql", map[string]any{"project_id": testProjectA, "query": "select 1", "check_only": true}))
+	if advice, ok := out["advice"].([]any); !ok || len(advice) != 0 {
+		t.Errorf("out = %v", out)
+	}
+}
+
+func TestReadOnlyExecuteSQLRefusesCheckOnly(t *testing.T) {
+	routes := newFakeRoutes()
+	cs := session(t, routes, &recordingAudit{}, readOnlyCaller())
+	res := callTool(t, cs, "execute_sql", map[string]any{"project_id": testProjectA, "query": "select 1", "check_only": true})
+	if !res.IsError || len(routes.calls) != 0 {
+		t.Fatalf("res = %+v calls = %+v", res, routes.calls)
+	}
+}

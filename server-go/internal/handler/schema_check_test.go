@@ -1,0 +1,137 @@
+package handler
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/go-chi/chi/v5"
+
+	"github.com/excalibase/provisioning-poc/internal/schema"
+)
+
+const (
+	checkQueryPath = "/api/schema/proj-pg/query"
+	checkDDLPath   = "/api/schema/proj-pg/ddl"
+	lockyIndex     = "CREATE INDEX orders_idx ON orders (a)"
+	safeIndex      = "CREATE INDEX CONCURRENTLY orders_idx ON orders (a)"
+)
+
+// livePools hands out one Postgres database.
+type livePools struct {
+	fakeProjectDB
+	db *sql.DB
+}
+
+func (p *livePools) Open(_ context.Context, projectID string) (*sql.DB, error) {
+	p.opened = append(p.opened, projectID)
+	return p.db, nil
+}
+
+func checkRouter(pools projectPools) http.Handler {
+	h := NewSchemaHandler(pools, time.Second)
+	r := chi.NewRouter()
+	r.Route("/api/schema", h.Routes)
+	return r
+}
+
+func post(router http.Handler, path, body string) *httptest.ResponseRecorder {
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))
+	return w
+}
+
+// EXC-933: a caller can ask what a statement would lock or break without running it.
+func TestSchemaHandler_CheckReadsTheStatementWithoutRunningIt(t *testing.T) {
+	pools := &fakeProjectDB{}
+	w := post(checkRouter(pools), checkQueryPath, `{"query":"`+lockyIndex+`","check":true}`)
+
+	var result schema.QueryResult
+	if err := json.NewDecoder(w.Body).Decode(&result); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("%d %v", w.Code, err)
+	}
+	if len(result.Advice) != 1 || result.Advice[0].Code != "index_locks_writes" || result.SafeQuery != safeIndex {
+		t.Fatalf("got %+v", result)
+	}
+	if len(pools.opened) != 0 || result.Command != "" {
+		t.Errorf("a check opened the database or ran something: %v %+v", pools.opened, result)
+	}
+}
+
+func TestSchemaHandler_CheckReadsMySQLAsMySQL(t *testing.T) {
+	pools := &fakeProjectDB{}
+	w := post(mysqlSchemaRouter(t, pools), "/api/schema/proj-my/query", `{"query":"ALTER TABLE orders ADD COLUMN note text","check":true}`)
+
+	var result schema.QueryResult
+	_ = json.NewDecoder(w.Body).Decode(&result)
+	if len(result.Advice) != 1 || result.Advice[0].Code != "mysql_algorithm_unnamed" ||
+		result.SafeQuery != "ALTER TABLE orders ADD COLUMN note text, ALGORITHM=INSTANT" {
+		t.Fatalf("got %d %+v", w.Code, result)
+	}
+	if len(pools.mysqlOpened) != 0 {
+		t.Errorf("a check opened the database: %v", pools.mysqlOpened)
+	}
+}
+
+func TestSchemaHandler_CheckOfASafeStatementSaysNothing(t *testing.T) {
+	w := post(checkRouter(&fakeProjectDB{}), checkQueryPath, `{"query":"SELECT 1","check":true}`)
+	var result schema.QueryResult
+	_ = json.NewDecoder(w.Body).Decode(&result)
+	if len(result.Advice) != 0 || result.SafeQuery != "" {
+		t.Errorf("got %+v", result)
+	}
+}
+
+// The original still runs, and its answer carries the advice for callers
+// (API, MCP) that cannot be asked first.
+func TestSchemaHandler_QueryRunsTheOriginalAndCarriesTheAdvice(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mock.ExpectBegin()
+	mock.ExpectExec(`SET LOCAL statement_timeout`).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(`SET LOCAL lock_timeout`).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(`DROP COLUMN`).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectCommit()
+
+	w := post(checkRouter(&livePools{db: db}), checkQueryPath, `{"query":"ALTER TABLE orders DROP COLUMN old"}`)
+
+	var result schema.QueryResult
+	_ = json.NewDecoder(w.Body).Decode(&result)
+	if result.Error != "" || result.Command != "EXEC" {
+		t.Fatalf("the original did not run: %+v", result)
+	}
+	if len(result.Advice) != 1 || result.Advice[0].Severity != "breaking" {
+		t.Errorf("advice: %+v", result.Advice)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSchemaHandler_DDLCarriesTheAdviceToo(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mock.ExpectExec(`SET lock_timeout`).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(`CREATE INDEX`).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(`RESET lock_timeout`).WillReturnResult(sqlmock.NewResult(0, 0))
+
+	w := post(checkRouter(&livePools{db: db}), checkDDLPath, `{"sql":"`+lockyIndex+`"}`)
+
+	var result schema.DDLResult
+	_ = json.NewDecoder(w.Body).Decode(&result)
+	if !result.Success || len(result.Advice) != 1 || result.SafeSQL != safeIndex {
+		t.Fatalf("got %+v", result)
+	}
+}
