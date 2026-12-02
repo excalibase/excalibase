@@ -249,10 +249,7 @@ func (s *ProvisioningService) applyOrgTier(ctx context.Context, projectID string
 		return err
 	}
 	if inst.DBType == domain.MySQL {
-		if err := s.applyMySQLTier(ctx, inst, orgTier, plan); err != nil {
-			return err
-		}
-		return s.recordPlanCopies(ctx, inst, plan)
+		return s.applyMySQLPlan(ctx, inst, orgTier, plan)
 	}
 	cluster, err := s.projectCluster(ctx, inst)
 	if err != nil {
@@ -271,10 +268,7 @@ func (s *ProvisioningService) applyOrgTier(ctx context.Context, projectID string
 	if err := s.requireRoomForPlan(ctx, inst, cluster, plan); err != nil {
 		return err
 	}
-	retiered := k8s.WithTier(cluster, plan, disk)
-	if !s.perDatabaseCopies(ctx) {
-		retiered = k8s.WithTierReady(cluster, plan, disk, plan.Instances)
-	}
+	retiered := s.retieredCluster(ctx, cluster, plan, disk)
 	putBack, err := s.reserveResize(ctx, inst, plan, disk)
 	if err != nil {
 		return err
@@ -295,6 +289,24 @@ func (s *ProvisioningService) applyOrgTier(ctx context.Context, projectID string
 		return errors.Join(fmt.Errorf("record the %s plan: %w", orgTier, err), s.restoreSizing(ctx, inst, cluster))
 	}
 	return s.recordPlanCopies(ctx, inst, plan)
+}
+
+// applyMySQLPlan moves a MySQL database onto the plan and records the copies it now runs.
+func (s *ProvisioningService) applyMySQLPlan(ctx context.Context, inst *domain.DatabaseInstance, orgTier domain.TierType, plan config.TierConfig) error {
+	if err := s.applyMySQLTier(ctx, inst, orgTier, plan); err != nil {
+		return err
+	}
+	return s.recordPlanCopies(ctx, inst, plan)
+}
+
+// retieredCluster is the cluster on the plan. With per-database copies off the
+// replication rule follows the plan's own count, as it always did; on, it follows
+// the copies that are ready.
+func (s *ProvisioningService) retieredCluster(ctx context.Context, cluster *unstructured.Unstructured, plan config.TierConfig, disk string) *unstructured.Unstructured {
+	if !s.perDatabaseCopies(ctx) {
+		return k8s.WithTierReady(cluster, plan, disk, plan.Instances)
+	}
+	return k8s.WithTier(cluster, plan, disk)
 }
 
 // restoreSizing puts back the size a tier change replaced when the change
