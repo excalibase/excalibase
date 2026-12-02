@@ -30,12 +30,18 @@ type countingHandler struct {
 	ran   map[string]int
 	next  time.Duration
 	block time.Duration
+	// started, when set, is closed the first time a row starts running.
+	started chan struct{}
+	once    sync.Once
 }
 
 func (h *countingHandler) Handle(_ context.Context, w storage.DueWork) duework.Outcome {
 	h.mu.Lock()
 	h.ran[w.ProjectID]++
 	h.mu.Unlock()
+	if h.started != nil {
+		h.once.Do(func() { close(h.started) })
+	}
 	time.Sleep(h.block)
 	return duework.Outcome{Next: time.Now().Add(h.next)}
 }
@@ -111,23 +117,30 @@ func TestARowOfADeadReplicaIsTakenOverAfterItsLeaseAndTheOldOwnerCannotOverwrite
 	if err := store.SeedDueWork(ctx, testKind, "p", time.Now().Add(-time.Second), time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	stalled := &countingHandler{ran: map[string]int{}, next: time.Hour, block: 1500 * time.Millisecond}
-	a := replica(store, "replica-a", stalled, 400*time.Millisecond, time.Hour) // never renews: as good as dead
+	const lease = 1500 * time.Millisecond
+	stalled := &countingHandler{ran: map[string]int{}, next: time.Hour, block: 4 * time.Second, started: make(chan struct{})}
+	a := replica(store, "replica-a", stalled, lease, time.Hour) // never renews: as good as dead
 	done := make(chan struct{})
 	go func() { a.Tick(ctx); close(done) }()
-	time.Sleep(100 * time.Millisecond)
+	// The lease runs from the claim, which happened before the handler started.
+	select {
+	case <-stalled.started:
+	case <-time.After(30 * time.Second):
+		t.Fatal("replica a never started the row")
+	}
+	startedAt := time.Now()
 
 	var took atomic.Int32
 	taker := &countingHandler{ran: map[string]int{}, next: 2 * time.Hour}
 	b := replica(store, "replica-b", handlerFunc(func(c context.Context, w storage.DueWork) duework.Outcome {
 		took.Add(1)
 		return taker.Handle(c, w)
-	}), 400*time.Millisecond, time.Hour)
+	}), lease, time.Hour)
 	b.Tick(ctx) // inside a's lease: nothing to take
 	if took.Load() != 0 {
 		t.Fatal("b took a row whose lease was still live")
 	}
-	time.Sleep(450 * time.Millisecond)
+	time.Sleep(time.Until(startedAt.Add(lease + 200*time.Millisecond)))
 	b.Tick(ctx) // a's lease has run out
 	if took.Load() != 1 {
 		t.Fatalf("b ran the row %d times after the lease expired, want 1", took.Load())
