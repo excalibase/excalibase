@@ -514,7 +514,7 @@ func (s *AppDeployService) apply(ctx context.Context, app *apphost.App, planned 
 	}
 	prepare := s.preparer(target, workload, namespace)
 	if len(cfg.PreDeployCommand) > 0 && cfg.Replicas > 0 {
-		return s.startWithPreDeploy(ctx, deploy, target, render, switchHooks{prepare: prepare, commit: commit}, namespace, name)
+		return s.startWithPreDeploy(ctx, deploy, target, render, switchHooks{prepare: prepare, commit: commit, prepares: s.preparesSwitch(ctx, target)}, namespace, name)
 	}
 	if s.preparesSwitch(ctx, target) {
 		return s.startPrepared(ctx, deploy, target, prepare, commit, namespace, name)

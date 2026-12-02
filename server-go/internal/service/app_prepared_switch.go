@@ -39,6 +39,8 @@ func (s *AppDeployService) preparer(target *apphost.App, workload *k8s.AppWorklo
 // and must not sit inside the deploy request, where it would hold the app's lease and the caller's connection.
 func (s *AppDeployService) startPrepared(ctx context.Context, deploy *apphost.Deploy, target *apphost.App,
 	prepare, commit func(context.Context) error, namespace, name string) (*apphost.Deploy, func(), error) {
+	// A restart while the image is pulled finds this stage and fails the deploy without a rollback.
+	s.saveReport(deploy, &apphost.DeployReport{Stage: apphost.StagePrepare})
 	watched := *deploy
 	before := func(ctx context.Context, d *apphost.Deploy) bool {
 		if err := prepare(ctx); err != nil {

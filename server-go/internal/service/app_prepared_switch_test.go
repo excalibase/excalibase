@@ -140,3 +140,27 @@ func TestPreparedSwitch_TheLeaseIsFreeWhileTheSpareWaits(t *testing.T) {
 		})
 	}
 }
+
+// A restart while the spare waits must find the stage, or recovery would roll back a deploy that never switched.
+func TestPreparedSwitch_TheReportSaysPrepareWhileTheSpareWaits(t *testing.T) {
+	for name, command := range map[string][]string{"no pre-deploy command": nil, "with a pre-deploy command": {"migrate"}} {
+		t.Run(name, func(t *testing.T) {
+			app := sampleDiskApp()
+			app.PreDeployCommand = command
+			svc, deploys, kube := newDiskDeployService(t, app, 20)
+			svc.SetFeatureFlags(features.NewStatic(features.AppDiskPreparedSwitch))
+			stageWhileWaiting := ""
+			kube.OnPrepare = func() {
+				if report := deploys.getByID(latestDeployID(t, deploys, app)).Spec.Report; report != nil {
+					stageWhileWaiting = report.Stage
+				}
+			}
+			if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1"); err != nil {
+				t.Fatal(err)
+			}
+			if stageWhileWaiting != apphost.StagePrepare {
+				t.Errorf("stage %q while the spare waited", stageWhileWaiting)
+			}
+		})
+	}
+}
