@@ -5,7 +5,6 @@ import (
 	"go/types"
 	"path/filepath"
 	"sort"
-	"strings"
 	"testing"
 
 	"golang.org/x/tools/go/packages"
@@ -58,9 +57,10 @@ func containerExecUses(t *testing.T, dir, pattern string) []string {
 	return found.sorted()
 }
 
-// isRunSource is the one file allowed to call Exec: this package's own containerexec.go.
+// isRunSource is the one file allowed to call Exec: this package's own containerexec.go, by exact path.
 func isRunSource(filename string) bool {
-	return strings.HasSuffix(filepath.ToSlash(filename), "/internal/testutil/containerexec/containerexec.go")
+	own, err := filepath.Abs("containerexec.go")
+	return err == nil && filepath.Clean(filename) == own
 }
 
 // uniquePositions keeps each position once: a package and its test variant share files.
