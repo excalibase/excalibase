@@ -55,7 +55,7 @@ func (m *triageMailer) HighSeverity(ctx context.Context, finding abusetriage.Fin
 		To: to, From: m.from, FromName: m.fromName, Subject: "Likely abuse found by the triage agent",
 		TextBody: text, HTMLBody: "<pre>" + html.EscapeString(text) + "</pre>",
 		Tags:           map[string]string{"template": "triage_high_severity"},
-		IdempotencyKey: fmt.Sprintf("triage-high-%d", finding.ReviewID),
+		IdempotencyKey: fmt.Sprintf("triage-high-%d", finding.ReportID),
 	})
 	if err != nil {
 		return fmt.Errorf("send triage mail: %w", err)

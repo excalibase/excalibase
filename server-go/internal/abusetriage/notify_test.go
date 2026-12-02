@@ -41,7 +41,7 @@ func TestNotify_OnlyAHighConfidenceAbuseVerdictSendsOne(t *testing.T) {
 		t.Fatalf("want one notification, got %d", len(notifier.findings))
 	}
 	got := notifier.findings[0]
-	if got.Signal != testSignal || got.Family != "vless-ws" || got.ReviewID != 7 {
+	if got.Signal != testSignal || got.Family != "vless-ws" || got.ReviewID != 7 || got.ReportID != 5 {
 		t.Fatalf("finding %+v", got)
 	}
 }
@@ -93,5 +93,20 @@ func TestNotify_AFailedMailNeverFailsTheStoredReport(t *testing.T) {
 func TestNotify_NoNotifierIsFine(t *testing.T) {
 	if code := postReport(t, &fakeStore{saved: Saved{ID: 5, Signal: testSignal}}, nil, nil); code != http.StatusCreated {
 		t.Fatalf("code %d", code)
+	}
+}
+
+type slowNotifier struct{ deadline bool }
+
+func (s *slowNotifier) HighSeverity(ctx context.Context, _ Finding) error {
+	_, s.deadline = ctx.Deadline()
+	return nil
+}
+
+func TestNotify_TheMailIsBoundedInTime(t *testing.T) {
+	notifier := &slowNotifier{}
+	postReport(t, &fakeStore{saved: Saved{ID: 5, Signal: testSignal}}, notifier, nil)
+	if !notifier.deadline {
+		t.Fatal("a slow mail sender must not hold the agent's request open")
 	}
 }

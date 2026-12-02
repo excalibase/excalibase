@@ -1,6 +1,9 @@
 package abusetriage
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Outcomes of one run of the agent's job.
 const (
@@ -31,6 +34,8 @@ func (run Run) Validate(now time.Time) error {
 		return invalid("an error outcome needs an error text")
 	case len(run.Error) > maxRunError:
 		return invalid("error may be at most %d characters", maxRunError)
+	case strings.ContainsFunc(run.Error, hiddenChar):
+		return invalid("error may not hold control or invisible characters")
 	case run.FinishedAt.Before(run.StartedAt):
 		return invalid("the run finished before it started")
 	case run.FinishedAt.After(now.Add(clockSkew)):

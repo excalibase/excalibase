@@ -3,12 +3,18 @@ package abusetriage
 import (
 	"context"
 	"log"
+	"time"
 )
+
+// notifyTimeout bounds the mail, so a slow sender cannot hold the agent's request open.
+const notifyTimeout = 10 * time.Second
 
 // Finding is all a notification may say: which review, which signal, which family. It holds no
 // name, address, id of an owner or app, or value, and none of the report's free text.
 type Finding struct {
 	ReviewID int64
+	// ReportID keys the mail, so a re-triage of the same review is a new message.
+	ReportID int64
 	Signal   string
 	Family   string
 }
@@ -30,8 +36,10 @@ func (h *Handler) notify(ctx context.Context, reviewID int64, report Report, sav
 	if h.cfg.Notifier == nil || saved.Duplicate || !highSeverity(report) {
 		return
 	}
-	finding := Finding{ReviewID: reviewID, Signal: saved.Signal, Family: report.Family}
+	finding := Finding{ReviewID: reviewID, ReportID: saved.ID, Signal: saved.Signal, Family: report.Family}
+	ctx, cancel := context.WithTimeout(ctx, notifyTimeout)
+	defer cancel()
 	if err := h.cfg.Notifier.HighSeverity(ctx, finding); err != nil {
-		log.Printf("abuse triage: the high-severity mail was not sent: %v", err)
+		log.Printf("abuse triage: the high-severity mail was not sent")
 	}
 }

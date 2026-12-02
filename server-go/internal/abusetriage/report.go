@@ -82,6 +82,9 @@ func (r Report) Normalize() (normalized Report, capped bool, err error) {
 		return Report{}, false, invalid("model must be 1 to %d letters, digits, dot, dash or underscore", maxModelLen)
 	}
 	r.Summary = summary
+	if r.Sources == nil {
+		r.Sources = []string{}
+	}
 	if r.Basis == BasisNameSearch && r.Verdict == VerdictLikelyAbuse {
 		r.Verdict, r.Confidence, capped = VerdictUnclear, ConfidenceLow, true
 	}
@@ -109,7 +112,7 @@ func invalid(format string, args ...any) error {
 // plainSummary drops markup and refuses control characters, so the console can show it as text.
 func plainSummary(raw string) (string, error) {
 	for _, char := range raw {
-		if unicode.IsControl(char) && char != '\n' && char != '\t' {
+		if hiddenChar(char) && char != '\n' && char != '\t' {
 			return "", invalid("summary may not hold control characters")
 		}
 	}
@@ -122,6 +125,10 @@ func plainSummary(raw string) (string, error) {
 	}
 	return text, nil
 }
+
+// hiddenChar is a control or invisible format character (bidi overrides, zero-width): it could
+// disguise text in the console.
+func hiddenChar(char rune) bool { return unicode.IsControl(char) || unicode.Is(unicode.Cf, char) }
 
 func checkSources(sources []string) error {
 	if len(sources) > MaxSources {

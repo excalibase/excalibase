@@ -39,7 +39,7 @@ func newTriageMailer(sender email.Sender, admins fixedAdmins) *triageMailer {
 func TestTriageMail_GoesToEveryAdminWithNoValuesInIt(t *testing.T) {
 	sender := &triageMailSender{}
 	mailer := newTriageMailer(sender, fixedAdmins{addresses: []string{"owner@example.test", "second@example.test"}})
-	if err := mailer.HighSeverity(context.Background(), abusetriage.Finding{ReviewID: 4242, Signal: "relay_symmetry", Family: "vless-ws"}); err != nil {
+	if err := mailer.HighSeverity(context.Background(), abusetriage.Finding{ReviewID: 4242, ReportID: 99, Signal: "relay_symmetry", Family: "vless-ws"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(sender.sent) != 1 || len(sender.sent[0].To) != 2 {
@@ -57,8 +57,8 @@ func TestTriageMail_GoesToEveryAdminWithNoValuesInIt(t *testing.T) {
 			t.Errorf("the mail carries %q", forbidden)
 		}
 	}
-	if msg.IdempotencyKey == "" {
-		t.Error("a repeat of the same finding must reach the owner once")
+	if msg.IdempotencyKey != "triage-high-99" {
+		t.Errorf("one key per report, so a re-triage of the same review is not swallowed: %q", msg.IdempotencyKey)
 	}
 }
 

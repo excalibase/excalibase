@@ -11,50 +11,54 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/abusetriage"
 )
 
-// maxQueueScan bounds how many open reviews one queue read looks at.
-const maxQueueScan = 1000
+const (
+	triageDay     = 24 * time.Hour
+	triageCapLock = 7560001
+)
 
-const triageDay = 24 * time.Hour
+// triageBucketSQL is PeakBucket in SQL, so the queue filters before it limits.
+const triageBucketSQL = `CASE WHEN $1::float8 <= 1 THEN 0 WHEN r.peak <= 0 THEN -1000
+	ELSE floor(ln(r.peak) / ln($1::float8) + 1e-9)::int END`
 
 // Queue lists open reviews that have no report at their current peak bucket, oldest activity
 // first. A review that was reported at a lower bucket comes back marked for re-triage.
 func (s *Store) Queue(ctx context.Context, growth float64, limit int) ([]abusetriage.QueueItem, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT r.id, r.signal, r.peak, r.last_seen,
-		(SELECT max(t.peak_bucket) FROM abuse_triage t
-			WHERE t.owner_id = r.owner_id AND t.app_id = r.app_id AND t.bucket = r.bucket AND t.signal = r.signal)
-		FROM abuse_review r WHERE r.status = 'open' ORDER BY r.last_seen, r.id LIMIT $1`, maxQueueScan)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, signal, peak, last_seen, reported IS NOT NULL FROM (
+		SELECT r.id, r.signal, r.peak, r.last_seen, `+triageBucketSQL+` AS current_bucket,
+			(SELECT max(t.peak_bucket) FROM abuse_triage t
+				WHERE t.owner_id = r.owner_id AND t.app_id = r.app_id AND t.bucket = r.bucket AND t.signal = r.signal) AS reported
+		FROM abuse_review r WHERE r.status = 'open') pending
+		WHERE reported IS NULL OR reported < current_bucket ORDER BY last_seen, id LIMIT $2`, growth, limit)
 	if err != nil {
 		return nil, fmt.Errorf("triage queue: %w", err)
 	}
 	defer rows.Close()
 	items := []abusetriage.QueueItem{}
-	for rows.Next() && len(items) < limit {
+	for rows.Next() {
 		var item abusetriage.QueueItem
-		var reported sql.NullInt64
-		if err := rows.Scan(&item.ID, &item.Signal, &item.Peak, &item.LastSeen, &reported); err != nil {
+		if err := rows.Scan(&item.ID, &item.Signal, &item.Peak, &item.LastSeen, &item.Retriage); err != nil {
 			return nil, err
 		}
-		if reported.Valid && int(reported.Int64) >= abusetriage.PeakBucket(item.Peak, growth) {
-			continue
-		}
-		item.Retriage = reported.Valid
 		item.LastSeen = item.LastSeen.UTC()
 		items = append(items, item)
 	}
 	return items, rows.Err()
 }
 
-// appRecord is the part of an app's stored record the agent may see: names, never values.
+// appRecord is what the store reads of an app: names and numbers, never a variable's value.
 type appRecord struct {
-	Image         string `json:"image"`
-	Port          int    `json:"port"`
-	InternalPorts []struct {
-		Port int `json:"port"`
-	} `json:"internalPorts"`
-	Env []struct {
-		Name string `json:"name"`
-	} `json:"env"`
+	Image         string   `json:"image"`
+	Port          int      `json:"port"`
+	InternalPorts []int    `json:"internalPorts"`
+	EnvNames      []string `json:"envNames"`
 }
+
+const appRecordSQL = `SELECT jsonb_build_object(
+	'image', coalesce(doc->>'image', ''),
+	'port', coalesce((doc->>'port')::int, 0),
+	'internalPorts', coalesce((SELECT jsonb_agg((p->>'port')::int) FROM jsonb_array_elements(coalesce(doc->'internalPorts', '[]'::jsonb)) p), '[]'::jsonb),
+	'envNames', coalesce((SELECT jsonb_agg(e->>'name') FROM jsonb_array_elements(coalesce(doc->'env', '[]'::jsonb)) e), '[]'::jsonb))
+	FROM apps WHERE project_id = $1 AND id = $2`
 
 // Facts reads what BuildContext reduces for one review. The app's variables come back as names only.
 func (s *Store) Facts(ctx context.Context, reviewID int64) (abusetriage.Facts, error) {
@@ -90,10 +94,10 @@ func (s *Store) Facts(ctx context.Context, reviewID int64) (abusetriage.Facts, e
 	return facts, err
 }
 
-// appFacts is nil when the app was deleted.
+// appFacts is nil when the app was deleted. The database extracts names, so a value never reaches this process.
 func (s *Store) appFacts(ctx context.Context, projectID, appID string) (*abusetriage.AppFacts, error) {
-	var doc []byte
-	err := s.db.QueryRowContext(ctx, `SELECT doc FROM apps WHERE project_id = $1 AND id = $2`, projectID, appID).Scan(&doc)
+	var raw []byte
+	err := s.db.QueryRowContext(ctx, appRecordSQL, projectID, appID).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -101,19 +105,14 @@ func (s *Store) appFacts(ctx context.Context, projectID, appID string) (*abusetr
 		return nil, fmt.Errorf("triage app: %w", err)
 	}
 	var record appRecord
-	if err := json.Unmarshal(doc, &record); err != nil {
+	if err := json.Unmarshal(raw, &record); err != nil {
 		return nil, fmt.Errorf("triage app record: %w", err)
 	}
-	app := &abusetriage.AppFacts{Image: record.Image}
+	app := &abusetriage.AppFacts{Image: record.Image, EnvNames: record.EnvNames}
 	if record.Port > 0 {
 		app.Ports = append(app.Ports, record.Port)
 	}
-	for _, port := range record.InternalPorts {
-		app.Ports = append(app.Ports, port.Port)
-	}
-	for _, variable := range record.Env {
-		app.EnvNames = append(app.EnvNames, variable.Name)
-	}
+	app.Ports = append(app.Ports, record.InternalPorts...)
 	return app, nil
 }
 
@@ -153,6 +152,10 @@ func saveReportIn(ctx context.Context, tx *sql.Tx, reviewID int64, report abuset
 	peakBucket := abusetriage.PeakBucket(key.peak, growth)
 	if existing, found, err := existingReport(ctx, tx, key, peakBucket); err != nil || found {
 		return abusetriage.Saved{ID: existing, Duplicate: found, Signal: key.signal}, err
+	}
+	// One cap check at a time, so parallel posts on different reviews cannot all read just under it.
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, triageCapLock); err != nil {
+		return abusetriage.Saved{}, fmt.Errorf("lock report cap: %w", err)
 	}
 	var today int
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM abuse_triage WHERE at > $1`, now.Add(-triageDay)).Scan(&today); err != nil {

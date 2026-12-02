@@ -96,3 +96,22 @@ func TestNormalize_NoSourcesIsFine(t *testing.T) {
 		t.Fatalf("no public source is a valid report: %v", err)
 	}
 }
+
+func TestNormalize_RefusesInvisibleFormatCharacters(t *testing.T) {
+	for _, hidden := range []string{"‮", "​", "⁦"} {
+		report := validReport()
+		report.Summary = "safe" + hidden + "text"
+		if _, _, err := report.Normalize(); !errors.Is(err, ErrInvalidReport) {
+			t.Errorf("%U must be refused: %v", []rune(hidden)[0], err)
+		}
+	}
+}
+
+func TestNormalize_NoSourcesIsAnEmptyListNotNull(t *testing.T) {
+	report := validReport()
+	report.Sources = nil
+	got, _, err := report.Normalize()
+	if err != nil || got.Sources == nil {
+		t.Fatalf("sources %#v err %v", got.Sources, err)
+	}
+}

@@ -224,13 +224,14 @@ func TestRuns_RecordsAHeartbeat(t *testing.T) {
 
 func TestRuns_RefusesNonsense(t *testing.T) {
 	cases := map[string]func(*Run){
-		"finished before started":       func(r *Run) { r.FinishedAt = r.StartedAt.Add(-time.Second) },
-		"negative count":                func(r *Run) { r.Seen = -1 },
-		"huge count":                    func(r *Run) { r.Reported = 1_000_000 },
-		"unknown outcome":               func(r *Run) { r.Outcome = "fine" },
-		"error text too long":           func(r *Run) { r.Error = strings.Repeat("e", maxRunError+1) },
-		"a run from the future":         func(r *Run) { r.FinishedAt = contextNow.Add(time.Hour) },
-		"an error outcome without text": func(r *Run) { r.Outcome, r.Error = RunError, "" },
+		"finished before started":             func(r *Run) { r.FinishedAt = r.StartedAt.Add(-time.Second) },
+		"negative count":                      func(r *Run) { r.Seen = -1 },
+		"huge count":                          func(r *Run) { r.Reported = 1_000_000 },
+		"unknown outcome":                     func(r *Run) { r.Outcome = "fine" },
+		"error text too long":                 func(r *Run) { r.Error = strings.Repeat("e", maxRunError+1) },
+		"a run from the future":               func(r *Run) { r.FinishedAt = contextNow.Add(time.Hour) },
+		"an error outcome without text":       func(r *Run) { r.Outcome, r.Error = RunError, "" },
+		"an invisible character in the error": func(r *Run) { r.Outcome, r.Error = RunError, "boom\u202e" },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
