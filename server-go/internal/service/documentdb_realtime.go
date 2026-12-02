@@ -205,6 +205,9 @@ func (s *ProvisioningService) requireRoomForDocumentWatcher(ctx context.Context,
 	if err != nil || capacity.AllocatableCPUMilli == 0 || capacity.AllocatableMemBytes == 0 {
 		return nil
 	}
+	if s.documentWatcherAlreadyPlaced(ctx, inst) {
+		return nil
+	}
 	capacity.HeadroomPercent = s.capacityHeadroomPercent
 	if err := requirePodSlots(capacity, 1, "the document watcher"); err != nil {
 		return err
@@ -215,6 +218,17 @@ func (s *ProvisioningService) requireRoomForDocumentWatcher(ctx context.Context,
 		return errNotEnoughCapacity
 	}
 	return nil
+}
+
+// documentWatcherAlreadyPlaced says a set-up project's watcher already has its
+// room, so running the set-up again is not refused on a full cluster.
+func (s *ProvisioningService) documentWatcherAlreadyPlaced(ctx context.Context, inst *domain.DatabaseInstance) bool {
+	primary, err := s.currentPrimary(ctx, inst)
+	if err != nil {
+		return false
+	}
+	setUp, err := s.documentDBRealtimeSetUp(ctx, inst.Namespace, primary)
+	return err == nil && setUp
 }
 
 // documentWatcherImageChecker is either platform's check for a pinned
