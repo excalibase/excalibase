@@ -99,6 +99,7 @@ Reference rates (Mbit/s) default to Free 10, Standard 100, Enterprise 1000, and
 | Variable | Default |
 |---|---|
 | `FEATURE_BEHAVIOURREVIEW` | `false` |
+| `TRIAGE_OWNER_REF_KEY` | none; 32 or more characters, required while the flag is on (the boot stops without it). Keys the HMAC behind the owner reference the triage agent reads. Helm: `triageOwnerRef.existingSecret`; single host: written by `init.sh` |
 | `BEHAVIOUR_WINDOW_MINUTES` | 60 |
 | `BEHAVIOUR_SUSTAINED_PERCENT` | 80 |
 | `BEHAVIOUR_SUSTAINED_MINUTES` | 45 |

@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/abusetriage"
 	"github.com/excalibase/provisioning-poc/internal/adminconsole"
 	"github.com/excalibase/provisioning-poc/internal/advisors"
 	"github.com/excalibase/provisioning-poc/internal/apphost"
@@ -166,6 +167,9 @@ func checkListenerConfig(cfg config.AppConfig) {
 	if err := cfg.CheckDenoProvisioningURL(); err != nil {
 		log.Fatal(err)
 	}
+	if err := triageKeyError(cfg); err != nil {
+		log.Fatal(err)
+	}
 }
 
 // checkBootPolicy stops the boot on a trust, credits or measurement setting that cannot work.
@@ -178,6 +182,16 @@ func checkBootPolicy(cfg config.AppConfig, sqlStore storage.PlatformStore) {
 	}
 	if err := measurementFlagsError(netMeterOn(cfg), behaviourReviewOn(cfg)); err != nil {
 		log.Fatal(err)
+	}
+}
+
+// verifyHostingRuntime refuses to start when app hosting or custom domains cannot work.
+func verifyHostingRuntime(cfg config.AppConfig, k8sClient k8s.KubeClient) {
+	if err := verifyAppRuntime(context.Background(), cfg, k8sClient); err != nil {
+		log.Fatalf("app hosting: %v", err)
+	}
+	if err := verifyAppDomainIssuer(context.Background(), cfg, k8sClient); err != nil {
+		log.Fatalf("custom domains: %v", err)
 	}
 }
 
@@ -217,12 +231,7 @@ func runServer(cfg config.AppConfig) {
 	holdClientToBudget(k8sClient, storageBudget)
 	shareReplicaLocks(sqlStore, storageBudget)
 	startStorageMetrics(context.Background(), storageBudget)
-	if err := verifyAppRuntime(context.Background(), cfg, k8sClient); err != nil {
-		log.Fatalf("app hosting: %v", err)
-	}
-	if err := verifyAppDomainIssuer(context.Background(), cfg, k8sClient); err != nil {
-		log.Fatalf("custom domains: %v", err)
-	}
+	verifyHostingRuntime(cfg, k8sClient)
 	factory, dockerClientRef := buildProvisionerFactory(cfg, k8sClient, sqlStore)
 	singleHostApps, err := buildSingleHostAppRuntime(context.Background(), cfg, dockerClientRef, store)
 	if err != nil {
@@ -1226,6 +1235,8 @@ type handlerDeps struct {
 	adminAttentionHandler *handler.AdminAttentionHandler
 	// adminBehaviourHandler lists and dismisses behaviour reviews (EXC-844); nil when the store keeps none.
 	adminBehaviourHandler *handler.AdminBehaviourHandler
+	// abuseTriageHandler serves the read-only triage agent (EXC-756); nil while behaviour review is off.
+	abuseTriageHandler *abusetriage.Handler
 	// adminAudit serves the console's audit log and account page (EXC-856); nil leaves the routes unmounted.
 	adminAudit *handler.AdminAuditHandler
 	// noticeHandler serves the Studio notice banner's read route (EXC-950); nil leaves it unmounted.
@@ -2162,6 +2173,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		adminConsoleHandler:   adminConsole,
 		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(pgstore.NewAdminConsole(sqlStore.DB()))),
 		adminBehaviourHandler: newAdminBehaviourHandler(cfg, sqlStore),
+		abuseTriageHandler:    newAbuseTriageHandler(cfg, sqlStore, triageMailerOf(cfg, sqlStore, emailSender)),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(pgstore.NewAdminConsole(sqlStore.DB()), cfg.Features()),
 		adminNetworkHandler:   handler.NewAdminNetworkHandler(newAttackView(cfg, pgstore.NewAdminConsole(sqlStore.DB())), cfg.Features()),
 		adminAudit:            wireAdminAudit(sqlStore),
@@ -2739,6 +2751,7 @@ func mountOrgAndAdminRoutes(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 		mountAdminAudit(r, d)
 		r.Route("/analytics", func(r chi.Router) { d.adminAnalyticsHandler.Routes(r) })
 		r.Route("/network", func(r chi.Router) { d.adminNetworkHandler.Routes(r) })
+		mountAbuseTriage(r, d)
 		r.Group(func(r chi.Router) {
 			r.Use(auth.RequireUnrestrictedCredentialForWrites)
 			r.Group(func(r chi.Router) { d.adminHandler.Routes(r) })
@@ -2761,6 +2774,18 @@ func mountOrgAndAdminRoutes(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 				d.ssoHandler.Routes(r)
 			})
 		})
+	})
+}
+
+// mountAbuseTriage mounts the triage agent's four routes. They take a service token that holds the
+// triage capabilities and refuse every session and every other token, so they sit before the
+// unrestricted-write gate, which would answer the agent's POSTs with a 403 of its own.
+func mountAbuseTriage(r chi.Router, d *handlerDeps) {
+	if d.abuseTriageHandler == nil {
+		return
+	}
+	r.Route("/triage", func(r chi.Router) {
+		d.abuseTriageHandler.Routes(r, custommw.RequireCapability(custommw.TriageReadCapability()), custommw.RequireCapability(custommw.TriageWriteCapability()))
 	})
 }
 
