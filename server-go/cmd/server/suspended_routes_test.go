@@ -23,11 +23,15 @@ import (
 
 // suspendedMayWrite is the whole list of writes a suspended org's member keeps,
 // decided once and kept here beside the test, not derived from the code under test.
-//   - any DELETE: removing a project, app, site, function or key starts and
-//     exposes nothing, and lets the member clean up;
+//   - any DELETE except removing a project member: removing a project, app, site,
+//     function or key starts and exposes nothing, and lets the member clean up;
+//     membership is a write like adding one, so the org guard answers first;
 //   - POST .../pause: stopping compute is what the suspension wants.
 func suspendedMayWrite(method, path string) bool {
-	return method == http.MethodDelete || (method == http.MethodPost && strings.HasSuffix(strings.TrimSuffix(path, "/"), "/pause"))
+	if method == http.MethodDelete {
+		return !(strings.Contains(path, "/projects/") && strings.Contains(path, "/members/"))
+	}
+	return method == http.MethodPost && strings.HasSuffix(strings.TrimSuffix(path, "/"), "/pause")
 }
 
 func suspendedMatrix(t *testing.T, suspended bool) (*chi.Mux, string) {
