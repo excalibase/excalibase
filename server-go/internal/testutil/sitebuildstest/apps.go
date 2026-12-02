@@ -10,6 +10,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 )
@@ -18,18 +20,46 @@ import (
 var FreeAppLimits = sitebuilds.AppLimits{Limits: sitebuilds.Limits{CPUMillis: 2000, Memory: "4Gi", Disk: "10Gi", TimeoutSeconds: 900,
 	ProjectConcurrency: 1}, MaxImageBytes: 2 << 30, MaxBuildsPerHour: 30}
 
-func appFlags(on bool) features.Flags {
+func appFlags(on, previews bool) features.Flags {
+	var enabled []features.Feature
 	if on {
-		return features.NewStatic(features.AppGitBuilds)
+		enabled = append(enabled, features.AppGitBuilds)
 	}
-	return features.NewStatic()
+	if previews {
+		enabled = append(enabled, features.AppPreviews)
+	}
+	return features.NewStatic(enabled...)
+}
+
+// previewLimits caps every project's app previews at one number.
+type previewLimits struct{ perProject int }
+
+func (l previewLimits) MaxAppPreviews(context.Context, string) (int, error) { return l.perProject, nil }
+
+// storeTeardown deletes an app row as the app delete does once its workload is gone.
+type storeTeardown struct{ apps *apphost.PostgresAppStore }
+
+func (s storeTeardown) DeleteApp(_ context.Context, projectID, appID string, _ bool) error {
+	if _, err := s.apps.Transition(projectID, appID, apphost.AllStatuses(), apphost.StatusDeleting); err != nil {
+		return err
+	}
+	return s.apps.Delete(projectID, appID)
+}
+
+func newAppPreviews(db *sql.DB, apps *apphost.PostgresAppStore, perProject int) *apppreviews.Service {
+	if perProject == 0 {
+		perProject = 3
+	}
+	return apppreviews.NewService(apppreviews.NewPostgresStore(db), apps, storeTeardown{apps}, previewLimits{perProject},
+		apppreviews.Options{Domain: "apps.test", MaxInstall: 100_000})
 }
 
 // AddApp makes an app in project, as the apps API would, and answers its id.
 func (h *Harness) AddApp(project string) string {
 	h.t.Helper()
 	id := "app-" + uuid.NewString()[:8]
-	doc, err := json.Marshal(map[string]string{"id": id, "projectId": project, "name": id, "image": "nginx", "status": "RUNNING"})
+	doc, err := json.Marshal(map[string]any{"id": id, "projectId": project, "name": id, "image": "nginx:1", "status": "RUNNING", "port": 8080,
+		"replicas": 1, "tier": "FREE", "env": []any{}})
 	if err != nil {
 		h.t.Fatal(err)
 	}
