@@ -15,6 +15,9 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
+// singleHostMode is PROVISIONER_MODE on a Docker or Podman host.
+const singleHostMode = "docker"
+
 // functionRuntimeBackend is what the single host offers the function handler.
 type functionRuntimeBackend interface {
 	RequireSandbox(ctx context.Context) error
@@ -54,7 +57,7 @@ func (h singleHostFunctionHost) URL(scope string) string { return h.inner.URL(sc
 
 func asHandlerSandboxError(err error) error {
 	if errors.Is(err, dockerapps.ErrNoFunctionSandbox) {
-		return fmt.Errorf("%w: %v", handler.ErrSandboxUnavailable, err)
+		return fmt.Errorf("%w; %v", handler.ErrSandboxUnavailable, err)
 	}
 	return err
 }
@@ -62,7 +65,7 @@ func asHandlerSandboxError(err error) error {
 // functionRuntimeHostFor is the single host's place for per-project function runtimes: none unless
 // FEATURE_FUNCTIONRUNTIMEDOCKER is on, and then it needs app hosting's engine, gVisor and a pinned image.
 func functionRuntimeHostFor(cfg config.AppConfig, apps *dockerapps.Runtime) (handler.RuntimeHost, error) {
-	if cfg.ProvisionerMode != "docker" || !slices.Contains(cfg.DarkFeatures, features.FunctionRuntimeDocker) {
+	if cfg.ProvisionerMode != singleHostMode || !slices.Contains(cfg.DarkFeatures, features.FunctionRuntimeDocker) {
 		return nil, nil
 	}
 	if cfg.DenoRuntimeSecret == "" {

@@ -95,6 +95,16 @@ func TestFunctionRuntimeEnsureRunsTheProjectsRuntimeSandboxed(t *testing.T) {
 			t.Errorf("env lacks %q: %s", want, env)
 		}
 	}
+	if got := host.URL(functionScope); got != "http://"+made.name+":8000" {
+		t.Errorf("URL = %s", got)
+	}
+}
+
+func TestFunctionRuntimeLivesOnItsOwnFencedNetworkWithProvisioning(t *testing.T) {
+	host, engine := functionRuntime(t, nil)
+	if err := host.Ensure(context.Background(), functionScope, functionSpec()); err != nil {
+		t.Fatalf("Ensure: %v", err)
+	}
 	netName := "excalibase-net-fn-" + shortHash(functionScope, 12)
 	net := engine.networks[netName]
 	if net == nil || !net.options.Internal {
@@ -105,9 +115,6 @@ func TestFunctionRuntimeEnsureRunsTheProjectsRuntimeSandboxed(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(engine.calls, "\n"), "connect "+netName+" "+provisioning) {
 		t.Errorf("provisioning is not on the runtime's network: %v", engine.calls)
-	}
-	if got := host.URL(functionScope); got != "http://"+made.name+":8000" {
-		t.Errorf("URL = %s", got)
 	}
 }
 

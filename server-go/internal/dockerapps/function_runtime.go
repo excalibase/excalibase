@@ -28,6 +28,7 @@ const (
 	functionRuntimePort      = 8000
 	functionPidsLimit        = int64(256)
 	gvisorRuntime            = "runsc"
+	noNewPrivileges          = "no-new-privileges"
 )
 
 // FunctionRuntimeOptions are the operator's settings for per-project function runtimes.
@@ -153,7 +154,7 @@ func (f *FunctionRuntime) create(ctx context.Context, scope string, spec k8s.Den
 		Labels: map[string]string{labelManaged: "true", labelComponent: componentFunctionRuntime, labelFunctionConfig: config},
 	}, &container.HostConfig{
 		NetworkMode: container.NetworkMode(netName), Runtime: f.opts.Sandbox,
-		CapDrop: []string{"ALL"}, SecurityOpt: []string{"no-new-privileges"}, RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
+		CapDrop: []string{"ALL"}, SecurityOpt: []string{noNewPrivileges}, RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
 		Resources: container.Resources{Memory: memory, MemorySwap: memory, NanoCPUs: nanoCPUs, PidsLimit: &pids},
 	}, &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{netName: {}}}, nil, functionContainerName(scope))
 	if err != nil {
