@@ -25,8 +25,9 @@ func TestCopiesRoute_FollowsDbhaOrPlanBudgetOnTheRealRouter(t *testing.T) {
 			router, who, _ := buildMatrixWith(t, config.AppConfig{DeploymentMode: "selfhosted"}, func(deps *handlerDeps) {
 				deps.features = features.NewStatic(tc.flags...)
 			})
-			if code := matrixRequest(router, http.MethodPut, "/api/provision/proj-a/copies", who[callerDeveloper]); (code != http.StatusNotFound) != tc.mounted {
-				t.Errorf("PUT copies with %s = %d, mounted want %v", tc.name, code, tc.mounted)
+			mounted := matrixRequest(router, http.MethodPut, "/api/provision/proj-a/copies", who[callerDeveloper]) != http.StatusNotFound
+			if mounted != tc.mounted {
+				t.Errorf("PUT copies with %s: mounted = %v, want %v", tc.name, mounted, tc.mounted)
 			}
 		})
 	}
