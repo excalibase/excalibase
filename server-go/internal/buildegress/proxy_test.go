@@ -248,15 +248,15 @@ func TestProxyNamesAnUnreachableDestination(t *testing.T) {
 	status, _ := bufio.NewReader(conn).ReadString('\n')
 	conn.Close()
 	if !strings.Contains(status, "502") {
-		t.Fatalf("CONNECT to a closed port answered %q", status)
+		t.Fatalf("CONNECT to an unreachable destination answered %q", status)
 	}
 	resp, err := proxiedClient(proxy.URL).Get("http://down.example/")
 	if err != nil {
 		t.Fatalf("request: %v", err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusBadGateway || !strings.Contains(logs.String(), "could not reach") {
-		t.Fatalf("plain HTTP to a closed port: %d %q", resp.StatusCode, logs.String())
+	if resp.StatusCode != http.StatusBadGateway || strings.Count(logs.String(), "could not reach") != 2 {
+		t.Fatalf("plain HTTP to an unreachable destination: %d %q", resp.StatusCode, logs.String())
 	}
 }
 
