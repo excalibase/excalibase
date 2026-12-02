@@ -108,4 +108,14 @@ describe('DeployReportPanel', () => {
     );
     expect(screen.getByTestId('predeploy-output').querySelector('img')).toBeNull();
   });
+
+  test('a disk app says how long it served nothing while its one writer was swapped', () => {
+    render(<DeployReportPanel deploy={deploy('succeeded', { switch: { gapMillis: 4200 } })} />);
+    expect(screen.getByTestId('switch-gap')).toHaveTextContent('4.2 seconds');
+  });
+
+  test('a switch under a tenth of a second is not worth a line', () => {
+    render(<DeployReportPanel deploy={deploy('succeeded', { switch: { gapMillis: 40 } })} />);
+    expect(screen.queryByTestId('switch-gap')).not.toBeInTheDocument();
+  });
 });

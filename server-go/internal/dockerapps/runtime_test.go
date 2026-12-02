@@ -3,6 +3,7 @@ package dockerapps
 import (
 	"context"
 	"errors"
+	dockercontainer "github.com/docker/docker/api/types/container"
 	"os"
 	"path/filepath"
 	"slices"
@@ -351,5 +352,52 @@ func TestIsPodmanReadsTheEnginesComponents(t *testing.T) {
 	engine.podman = true
 	if podman, err := IsPodman(context.Background(), engine); err != nil || !podman {
 		t.Fatalf("Podman: %v (%v)", podman, err)
+	}
+}
+
+func TestAppReadyReplicasCountsOnlyTheCopiesTheEdgeRoutesTo(t *testing.T) {
+	h := newHarness(t, nil)
+	app := freeApp()
+	h.rollout(app, "dep-1")
+	name := k8s.AppObjectName(app.Name)
+	if got, err := h.rt.AppReadyReplicas(context.Background(), testDB, name); err != nil || got != 1 {
+		t.Fatalf("ready %d, %v: the routed copy is up", got, err)
+	}
+	h.deploy(app, "dep-2") // a second copy runs beside it, not routed yet
+	if got, _ := h.rt.AppReadyReplicas(context.Background(), testDB, name); got != 1 {
+		t.Errorf("ready %d: a copy the route does not name serves nobody", got)
+	}
+}
+
+func TestAppReadyReplicasIgnoresARoutedCopyThatIsStopped(t *testing.T) {
+	h := newHarness(t, nil)
+	app := freeApp()
+	h.rollout(app, "dep-1")
+	for _, serving := range h.engine.appContainers(app.ID) {
+		if err := h.engine.ContainerStop(context.Background(), serving.id, dockercontainer.StopOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, _ := h.rt.AppReadyReplicas(context.Background(), testDB, k8s.AppObjectName(app.Name)); got != 0 {
+		t.Errorf("ready %d: a stopped container still named by the route serves nobody", got)
+	}
+}
+
+func TestAppReadyReplicas_AnUnknownNamespaceIsAnError(t *testing.T) {
+	h := newHarness(t, nil)
+	if _, err := h.rt.AppReadyReplicas(context.Background(), "no-such-db", "app-web"); err == nil {
+		t.Error("a namespace with no project is not zero copies")
+	}
+}
+
+func TestAppReadyReplicas_AnotherAppsRouteIsNotCounted(t *testing.T) {
+	h := newHarness(t, nil)
+	first := freeApp()
+	other := *freeApp()
+	other.ID, other.Name = "app-02", "other"
+	h.rollout(first, "dep-1")
+	h.rollout(&other, "dep-2")
+	if got, err := h.rt.AppReadyReplicas(context.Background(), testDB, k8s.AppObjectName(first.Name)); err != nil || got != 1 {
+		t.Errorf("ready %d, %v: one copy of this app, the other app's is not its", got, err)
 	}
 }

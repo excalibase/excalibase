@@ -78,3 +78,11 @@ func TestCreateAppWithoutAPolicySendsNone(t *testing.T) {
 		t.Errorf("a create that names no policy must send none: %s", body)
 	}
 }
+
+func TestDeployStatusTellsAnAgentHowLongADiskAppStoodStill(t *testing.T) {
+	out := statusSession(t, `{"id":"web","status":"ACTIVE"}`, `[{"id":"d3","status":"succeeded","spec":{"report":{"switch":{"gapMillis":4200}}}}]`, nil)
+	gap, _ := out["switch"].(map[string]any)
+	if gap == nil || gap["gapMillis"] != float64(4200) {
+		t.Fatalf("out = %v", out)
+	}
+}

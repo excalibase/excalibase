@@ -348,6 +348,19 @@ func (c *Client) AppAvailableReplicas(ctx context.Context, namespace, name strin
 	return dep.Status.AvailableReplicas, nil
 }
 
+// AppReadyReplicas counts the app's pods that are ready now. Unlike AppAvailableReplicas it does not wait
+// out minReadySeconds, so it is when traffic can reach the app, which is what a gap is measured in.
+func (c *Client) AppReadyReplicas(ctx context.Context, namespace, name string) (int32, error) {
+	dep, err := c.clientset.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read app deployment: %w", err)
+	}
+	return dep.Status.ReadyReplicas, nil
+}
+
 func (c *Client) rolloutDone(ctx context.Context, namespace, name string, dep *appsv1.Deployment) (bool, error) {
 	if converged(dep) {
 		return true, nil

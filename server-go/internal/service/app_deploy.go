@@ -137,6 +137,11 @@ type AppDeployService struct {
 
 	mu     sync.Mutex
 	active map[string]*activeRollout // keyed by app id
+	// gapMeters measure the switch of disk apps' deploys, keyed by deploy id; gapPoll is the sampling interval.
+	gapMu       sync.Mutex
+	gapMeters   map[string]*gapMeter
+	gapPoll     time.Duration
+	gapLifetime time.Duration
 	// enforcing lets one plan-change sweep run at a time.
 	enforcing sync.Mutex
 }
@@ -524,6 +529,7 @@ func (s *AppDeployService) commitWorkload(ctx context.Context, app, target *apph
 	if err := s.runtime.CreateAppDisk(ctx, namespace, target, s.render.DiskStorageClass, s.diskJobs); err != nil {
 		return fmt.Errorf("create the app's disk: %w", err)
 	}
+	s.beginGapMeter(ctx, render.DeployID, namespace, k8s.AppObjectName(target.Name), target)
 	if err := s.runtime.ApplyAppWorkload(ctx, namespace, workload); err != nil {
 		return fmt.Errorf("apply app workload: %w", err)
 	}
@@ -565,6 +571,7 @@ func (s *AppDeployService) watchAfter(ctx context.Context, deploy apphost.Deploy
 	name := k8s.AppObjectName(appName)
 	seq, claimed := s.claimWatch(deploy.ID)
 	if !claimed {
+		s.dropGapMeter(deploy.ID)
 		return
 	}
 	rolloutCtx, cancelCause := context.WithCancelCause(context.WithoutCancel(ctx))
@@ -584,7 +591,7 @@ func (s *AppDeployService) watchAfter(ctx context.Context, deploy apphost.Deploy
 		if before != nil && !before(rolloutCtx, &deploy) {
 			return
 		}
-		err := s.runtime.WaitForAppRollout(rolloutCtx, namespace, name, deploy.ID, timeout)
+		err := s.waitMeasured(rolloutCtx, &deploy, namespace, name, timeout)
 		if rolloutCtx.Err() != nil {
 			return // superseded; the store would refuse this write anyway
 		}
@@ -781,6 +788,7 @@ func (s *AppDeployService) namespaceFor(projectID string) (string, error) {
 // fail leaves the app ACTIVE while anything, such as the previous version, is
 // still serving; only a failure that left nothing serving fails the app.
 func (s *AppDeployService) fail(ctx context.Context, deploy *apphost.Deploy, err error, namespace, name string) {
+	s.dropGapMeter(deploy.ID)
 	s.finish(deploy, apphost.DeployStatusFailed, err.Error(), s.statusAfterFailure(ctx, namespace, name))
 }
 
