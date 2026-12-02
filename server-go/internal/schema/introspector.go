@@ -216,7 +216,7 @@ func (i *Introspector) ExecuteQuery(ctx context.Context, db *sql.DB, query strin
 func (i *Introspector) runInTransaction(ctx context.Context, db *sql.DB, query string, boundLock bool) QueryResult {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return QueryResult{Error: userMessage(fmt.Errorf("begin tx: %w", err))}
+		return QueryResult{Error: userMessage(fmt.Errorf(beginTxFormat, err))}
 	}
 	defer tx.Rollback()
 
@@ -227,7 +227,7 @@ func (i *Introspector) runInTransaction(ctx context.Context, db *sql.DB, query s
 	if boundLock {
 		lock := fmt.Sprintf("SET LOCAL lock_timeout = %d", i.lockPolicy.postgresLockMillis())
 		if _, err := tx.ExecContext(ctx, lock); err != nil {
-			return QueryResult{Error: userMessage(fmt.Errorf("set lock timeout: %w", err))}
+			return QueryResult{Error: userMessage(fmt.Errorf(setLockTimeoutFormat, err))}
 		}
 	}
 

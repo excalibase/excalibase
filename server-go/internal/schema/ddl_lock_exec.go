@@ -56,7 +56,7 @@ func (p LockPolicy) ExecPostgres(ctx context.Context, db *sql.DB, script string)
 	defer conn.Close()
 	if lock, set := p.postgresLockSetting(script); set {
 		if _, err := conn.ExecContext(ctx, lock); err != nil {
-			return 0, fmt.Errorf("set lock timeout: %w", err)
+			return 0, fmt.Errorf(setLockTimeoutFormat, err)
 		}
 		defer resetLockTimeout(conn)
 	}
@@ -108,11 +108,11 @@ func (i *Introspector) writeRow(ctx context.Context, db *sql.DB, write func(*sql
 func (p LockPolicy) inLockedTx(ctx context.Context, db *sql.DB, write func(*sql.Tx) error) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
+		return fmt.Errorf(beginTxFormat, err)
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, fmt.Sprintf("SET LOCAL lock_timeout = %d", p.postgresLockMillis())); err != nil {
-		return fmt.Errorf("set lock timeout: %w", err)
+		return fmt.Errorf(setLockTimeoutFormat, err)
 	}
 	if err := write(tx); err != nil {
 		return err

@@ -21,6 +21,8 @@ const (
 	mysqlLockWaitTimeoutNumber = 1205
 
 	openConnectionFormat = "open connection: %w"
+	setLockTimeoutFormat = "set lock timeout: %w"
+	beginTxFormat        = "begin tx: %w"
 )
 
 var (

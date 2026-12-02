@@ -132,7 +132,7 @@ func (m *MySQLCatalog) ExecuteReadOnlyQuery(ctx context.Context, db *sql.DB, que
 	defer m.release(ctx, db, conn, connectionID)
 	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return QueryResult{Error: mysqlMessage(fmt.Errorf("begin tx: %w", err))}
+		return QueryResult{Error: mysqlMessage(fmt.Errorf(beginTxFormat, err))}
 	}
 	defer tx.Rollback()
 	statement, err := tx.PrepareContext(ctx, query)
