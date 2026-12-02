@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"os/exec"
 	"reflect"
 	"testing"
@@ -36,10 +37,10 @@ func TestSingleHostRestoredCopyCarriesTheSourcesAPISettings(t *testing.T) {
 	defer cancel()
 
 	pgPwd := testutil.FixturePassword("pg-restore-settings")
-	if err := imagepull.EnsureLocal(ctx, "postgres:16-alpine"); err != nil {
+	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		t.Fatal(err)
 	}
-	pgC, err := tcpg.Run(ctx, "postgres:16-alpine",
+	pgC, err := tcpg.Run(ctx, testimages.Postgres16Alpine,
 		tcpg.WithDatabase("app"), tcpg.WithUsername("postgres"), tcpg.WithPassword(pgPwd),
 		pgready.Wait(),
 	)

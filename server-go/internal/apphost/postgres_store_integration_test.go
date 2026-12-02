@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"slices"
 	"strings"
 	"sync"
@@ -45,10 +46,10 @@ func newPGAppStore(t *testing.T) *apphost.PostgresAppStore {
 
 func startPlatformDB() (*sql.DB, error) {
 	ctx := context.Background()
-	if err := imagepull.EnsureLocal(ctx, "postgres:16-alpine"); err != nil {
+	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		return nil, err
 	}
-	c, err := postgres.Run(ctx, "postgres:16-alpine",
+	c, err := postgres.Run(ctx, testimages.Postgres16Alpine,
 		postgres.WithDatabase("platform_test"),
 		postgres.WithUsername("platform"),
 		postgres.WithPassword("apphost-itest"),

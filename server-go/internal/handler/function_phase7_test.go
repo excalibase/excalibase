@@ -21,14 +21,14 @@ const (
 	testHTTPRouterFnID      = "api_http"
 )
 
-// --- Phase 7: PublicInvoke must 404 for internal-only functions ---
+// --- Phase 7: PublicInvoke answers an internal-only function like a missing one ---
 
-// TestPublicInvoke_404OnInternalFunction confirms that a function persisted
-// with IsInternal=true returns 404 on the public route, indistinguishable
-// from a missing function. The deny goes ahead of any other check (no
-// rate-limit accounting, no JWT validation, no runtime forwarding) so an
-// attacker can't enumerate internal fnIDs via timing or side-channels.
-func TestPublicInvoke_404OnInternalFunction(t *testing.T) {
+// TestPublicInvoke_InternalFunctionAnswersLikeAMissingOne confirms that a function persisted
+// with IsInternal=true is answered on the public route exactly as a missing
+// function is (401 from the JWT gate for an anonymous caller), so an attacker
+// can't enumerate internal fnIDs. It never reaches rate-limit accounting or
+// runtime forwarding.
+func TestPublicInvoke_InternalFunctionAnswersLikeAMissingOne(t *testing.T) {
 	store := edgefn.NewFunctionStore(t.TempDir())
 	v := newFakeVault()
 	secrets := edgefn.NewSecretsStore(v)

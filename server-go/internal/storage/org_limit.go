@@ -40,6 +40,12 @@ func NonSlotStatuses() []string {
 	}
 }
 
+// NonSlotContainerStatuses is NonSlotStatuses for a project container, which also
+// has the DELETED mark the previous binary's delete leaves while apps remain.
+func NonSlotContainerStatuses() []string {
+	return append(NonSlotStatuses(), string(domain.ProjectDeleted))
+}
+
 // CheckOrgProjectSlot reports whether an organisation already holding `held`
 // slots may take one more. maxProjects of zero or less means unlimited.
 func CheckOrgProjectSlot(held, maxProjects int) error {

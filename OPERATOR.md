@@ -78,6 +78,10 @@ Only the token's owner can rotate it, with one exception: a platform admin may r
 
 Off by default (Helm `env.FEATURE_PROJECTSTORESHADOW`, or `.env` on a single host; same on both). Nothing reads project containers yet (the reads move over in release R3); the flag is in place for that. Where a container fact (org, owner, name, namespace, status, deletion times) is read through a project container, the read is also compared with the database row the container mirrors, and every column that differs is logged as `project shadow mismatch` with both ids. The answer always comes from the container and a failed comparison never fails the read. Turn it on while the container reads are introduced (release R2 and after) and expect no lines; any line is drift the parity check should also have alerted on.
 
+#### Project containers API (EXC-764 P4, `FEATURE_PROJECTCONTAINERS`)
+
+Off by default (Helm `features.projectContainers`, or `.env` on a single host; same on both). On, a project can be created empty (`POST /api/projects`), listed with what it holds (`GET /api/projects`, `GET /api/projects/{id}/services`) and deleted while it holds nothing (`DELETE /api/projects/{id}`). Creating takes a project slot of the org's plan. Off, none of these routes is mounted and a `prj-` id is an unknown project everywhere. Turn it on only once every instance runs the release that counts slots by container (R3), because an older binary does not see an empty container and would hand out its slot again.
+
 #### Access keys (EXC-763, `FEATURE_ACCESSKEYS`)
 
 Off by default (Helm `env.FEATURE_ACCESSKEYS`, or `.env` on a single host; same on both). On, `POST /api/auth/tokens` mints an **access key** instead of an `excb_` token: a public **access key ID** (`EXCK` and 16 characters, safe to log and show) and a **secret access key** (43 characters, shown once). Clients send one header, `Authorization: Bearer <accessKeyId>.<secretAccessKey>`, which is the `token` field of the response; nothing about MCP, the SDK or a script changes except the string.
@@ -883,6 +887,12 @@ off rather than stalling every other tenant's tasks. A claimed task that no
 replica finishes is taken back after `EXCALIBASE_SCHEDULER_CLAIM_LEASE_MS`
 (default 300000), spending one attempt so a poison task ends `failed`.
 
+SQL run from Studio's editor or MCP waits `EXCALIBASE_SQL_LOCK_TIMEOUT_MS` (default 5000) for a
+lock, is retried `EXCALIBASE_SQL_LOCK_RETRIES` times (default 3, 0 turns retries off) with a
+doubling backoff, then answers that the table is busy. SQL that sets `lock_timeout` (Postgres)
+or `lock_wait_timeout` (MySQL) itself keeps its own value and is not retried.
+See `docs/schema-changes-postgres.md` and `docs/schema-changes-mysql.md`.
+
 Taking a lease waits at most 2s for a pool connection. A burst of lifecycle
 calls therefore degrades into `409 project is busy` rather than parking every
 request on a drained pool.
@@ -1030,7 +1040,7 @@ What a `PUT` does, per mode:
 | Mode | Rendering | Rollout |
 |---|---|---|
 | k8s (per-project `deno-runtime` pod) | `ALLOWED_HOSTS` env on the Deployment + `excalibase.io/egress-hash` pod annotation; the `deno-runtime-egress` fence re-rendered in the same call: with `FUNCTION_EGRESS_POLICY=cilium` a CiliumNetworkPolicy admitting the allowlisted names (`toFQDNs`) on their ports, otherwise a NetworkPolicy opening public IPv4 on the allowlisted TCP ports; private ranges denied either way, nothing when the list is empty | Deployment rolls; the runtime replayer refills the pod |
-| docker (one shared runtime) | every deploy payload carries `allowedHosts`; the worker gets exactly that list | functions redeployed immediately |
+| docker (one shared runtime; the single-host bundle ships none, so functions are not available there today) | every deploy payload carries `allowedHosts`; the worker gets exactly that list | functions redeployed immediately |
 
 Verify on k8s:
 

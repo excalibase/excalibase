@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"strings"
 	"testing"
 	"time"
@@ -27,10 +28,10 @@ var statsServerArgs = []string{"-c", "shared_preload_libraries=pg_stat_statement
 func startStatsPostgres(t *testing.T) *rolePostgres {
 	t.Helper()
 	ctx := context.Background()
-	if err := imagepull.EnsureLocal(ctx, "postgres:16-alpine"); err != nil {
+	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		t.Fatal(err)
 	}
-	pg, err := postgres.Run(ctx, "postgres:16-alpine",
+	pg, err := postgres.Run(ctx, testimages.Postgres16Alpine,
 		postgres.WithDatabase("app"), postgres.WithUsername("postgres"), postgres.WithPassword("p"),
 		testcontainers.WithCmd(append([]string{"postgres"}, statsServerArgs...)...),
 		pgready.Wait(),

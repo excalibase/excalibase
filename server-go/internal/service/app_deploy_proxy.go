@@ -37,7 +37,7 @@ func appSubjectWithCommand(app *apphost.App, image string, env []apphost.EnvVar,
 	return abuse.AppSubject{
 		ProjectID: app.ProjectID, AppID: app.ID, Name: app.Name, Image: image,
 		EnvNames: names, EnvValues: apphost.LiteralValues(env), OpaqueEnv: apphost.OpaqueNames(env),
-		Args: args, PreDeploy: preDeploy, Actor: actor, Surface: surface,
+		Args: args, PreDeploy: preDeploy, DiskMounts: diskMounts(app), Actor: actor, Surface: surface,
 	}
 }
 
@@ -91,4 +91,12 @@ func (s *AppDeployService) refusePausedImages(ctx context.Context, namespace str
 		}
 	}
 	return nil
+}
+
+// diskMounts are the paths the app's disk is mounted at, which anyone with a shell in the app can write.
+func diskMounts(app *apphost.App) []string {
+	if app.Disk == nil {
+		return nil
+	}
+	return []string{app.Disk.MountPath}
 }

@@ -125,6 +125,8 @@ type AppRenderOptions struct {
 	// DiskStorageClass is the tenant storage class an app disk is made on;
 	// empty is the cluster's default, as for a database.
 	DiskStorageClass string
+	// DiskReadWriteOncePod makes a new disk claim ReadWriteOncePod (EXC-917); the storage class must support it.
+	DiskReadWriteOncePod bool
 	// TmpPercent sizes the scratch /tmp, in memory, as a percent of the app's
 	// memory limit (1..100). The root filesystem is read-only, so this and the
 	// disk are the only places an app can write.
@@ -181,7 +183,7 @@ func RenderAppWorkload(namespace string, app *apphost.App, resolver Resolver, op
 	}
 	deployment.Annotations = map[string]string{appDeployAnnotation: opts.DeployID}
 	limitEgress(deployment, opts.Limits)
-	disk, err := buildAppDisk(namespace, app, opts.DiskStorageClass)
+	disk, err := buildAppDisk(namespace, app, opts.DiskStorageClass, DiskAccessMode(opts.DiskReadWriteOncePod))
 	if err != nil {
 		return nil, err
 	}

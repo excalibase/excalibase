@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"net"
 	"strconv"
 	"sync"
@@ -173,10 +174,10 @@ func failsFastThenReconnects(t *testing.T, proxy *stallingProxy, db *sql.DB, fai
 func startPlainPostgres(t *testing.T) (host, port string) {
 	t.Helper()
 	ctx := context.Background()
-	if err := imagepull.EnsureLocal(ctx, "postgres:16-alpine"); err != nil {
+	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		t.Fatal(err)
 	}
-	container, err := postgres.Run(ctx, "postgres:16-alpine",
+	container, err := postgres.Run(ctx, testimages.Postgres16Alpine,
 		postgres.WithDatabase("app"), postgres.WithUsername("excalibase_app"), postgres.WithPassword("app-pw"),
 		pgready.Wait())
 	if err != nil {

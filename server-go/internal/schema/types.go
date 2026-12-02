@@ -52,6 +52,9 @@ type DDLResult struct {
 	Success     bool   `json:"success"`
 	UpdateCount int    `json:"updateCount,omitempty"`
 	Error       string `json:"error,omitempty"`
+	// Guide is a page that explains the failure, set when a lock timeout
+	// stopped the statement.
+	Guide string `json:"guide,omitempty"`
 }
 
 type ColumnMeta struct {
@@ -70,6 +73,11 @@ type QueryResult struct {
 	// Notice is what the engine wants the caller to know about how the SQL
 	// ran: on MySQL, that DDL is not transactional (EXC-619).
 	Notice string `json:"notice,omitempty"`
+	// Guide is a page that explains the failure, set when a lock timeout
+	// stopped the statement.
+	Guide string `json:"guide,omitempty"`
+	// lockTimedOut marks a failure the lock policy may retry.
+	lockTimedOut bool
 }
 
 // --- Table CRUD types ---

@@ -49,7 +49,7 @@ func (i *Introspector) ExecuteReadOnlyQuery(ctx context.Context, db *sql.DB, que
 	defer cancel()
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return QueryResult{Error: userMessage(fmt.Errorf("open connection: %w", err))}
+		return QueryResult{Error: userMessage(fmt.Errorf(openConnectionFormat, err))}
 	}
 	defer discard(conn)
 	return i.readOnly(ctx, conn, query)

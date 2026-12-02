@@ -23,6 +23,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
 const (
@@ -34,7 +35,6 @@ const (
 	routeOtherTenant    = "org2-proj-routeb"
 	routePlatform       = "excalibase-platform"
 	routeDatabasePort   = 5432
-	routeAppImage       = "nginxinc/nginx-unprivileged"
 	routeRequestsPerSec = 20
 	podIntruder         = "intruder"
 	podNeighbour        = "neighbour"
@@ -81,7 +81,7 @@ func TestK3sCiliumAppRoute(t *testing.T) {
 		lab.redeployUnderLoad(t, route, app)
 	})
 	t.Run("a redeploy to a new image tag drops no request", func(t *testing.T) {
-		app.Image = routeAppImage + ":1.28"
+		app.Image = testimages.NginxUnprivileged128
 		lab.redeployUnderLoad(t, route, app)
 	})
 	t.Run("the app accepts only the edge and kubelet probes", func(t *testing.T) { lab.checkIngressFence(t, app, route) })
@@ -153,7 +153,7 @@ func (lab *egressLab) expectNothingLabelled(t *testing.T, selector string) {
 func stringPtr(v string) *string { return &v }
 
 func routeApp() *apphost.App {
-	return &apphost.App{ID: "app-route", ProjectID: "proj-routea", Name: "web", Image: routeAppImage + ":1.27",
+	return &apphost.App{ID: "app-route", ProjectID: "proj-routea", Name: "web", Image: testimages.NginxUnprivileged127,
 		Port: 8080, Replicas: 1, Tier: domain.Free, Status: apphost.StatusCreated}
 }
 

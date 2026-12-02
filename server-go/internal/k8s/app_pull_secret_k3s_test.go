@@ -15,6 +15,8 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
+
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
 const (
@@ -23,9 +25,9 @@ const (
 	liveRegistryPass    = "pull-secret-live"
 	livePrivateImage    = liveRegistry + "/private/web:1"
 	liveRegistryNS      = "registry"
-	liveRegistryImage   = "registry:2.8.3"
-	liveCraneImage      = "gcr.io/go-containerregistry/crane:debug"
-	livePublicSourceRef = "nginxinc/nginx-unprivileged:1.27"
+	liveRegistryImage   = testimages.Registry283
+	liveCraneImage      = testimages.CraneDebug
+	livePublicSourceRef = testimages.NginxUnprivileged127
 )
 
 // Run with: go test ./internal/k8s/ -tags=live -run TestK3sPrivateRegistryPull -v -timeout 30m

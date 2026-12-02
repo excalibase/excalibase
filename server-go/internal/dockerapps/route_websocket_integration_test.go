@@ -12,9 +12,10 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
-var itCaddy = imagepull.Mirrored("docker.io/library/caddy:2.11")
+var itCaddy = imagepull.Mirrored(testimages.Caddy211)
 
 // The refusal block as the route writes it, on the Caddy the single host runs: a client that
 // sends no Upgrade header but a Connection that asks for one, a tunnel and a CONNECT get 403 too.

@@ -8,7 +8,9 @@ import (
 	"context"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"io"
 	"net/http"
 	"net/url"
@@ -34,7 +36,12 @@ import (
 	pgmod "github.com/testcontainers/testcontainers-go/modules/postgres"
 )
 
+// FakeNodeMirror is the node image mirror the harness configures: no build pulls it, a run only records it,
+// and sitebuilds.NodeImage joins it with the Node major into FakeBuildImage.
 const (
+	FakeNodeMirror = "node"
+	FakeBuildImage = FakeNodeMirror + ":22-bookworm"
+
 	HeadSHA     = "1111111111111111111111111111111111111111"
 	CallbackURL = "https://api.example.com/api/sites/github/callback"
 	// siteRepoName is the repository the harness site builds from.
@@ -60,11 +67,17 @@ func platformDB(t *testing.T) *postgres.Store {
 func startPlatformDB() (*postgres.Store, error) {
 	ctx := context.Background()
 	password := testutil.FixturePassword("sitebuilds-itest")
-	if err := imagepull.EnsureLocal(ctx, "postgres:16-alpine"); err != nil {
+	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		return nil, err
 	}
-	container, err := pgmod.Run(ctx, "postgres:16-alpine", pgmod.WithDatabase("platform_test"), pgmod.WithUsername("platform"),
-		pgmod.WithPassword(password), pgready.Wait())
+	container, err := containerstart.Start(ctx, func() (*pgmod.PostgresContainer, error) {
+		return pgmod.Run(ctx, testimages.Postgres16Alpine, pgmod.WithDatabase("platform_test"), pgmod.WithUsername("platform"),
+			pgmod.WithPassword(password), pgready.Wait())
+	}, func(ctx context.Context, failed *pgmod.PostgresContainer) {
+		if failed != nil {
+			_ = failed.Terminate(ctx)
+		}
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -224,7 +237,7 @@ func New(t *testing.T, options Options) *Harness {
 	installation, siteRepo, privateRepo := ids, ids+1, ids+2
 	fake, client := fakeGitHub(t, installation, siteRepo, privateRepo)
 	store := sitebuilds.NewPostgresStore(db.DB())
-	serviceOptions := sitebuilds.Options{Mode: sitebuilds.ModeOn, CallbackURL: CallbackURL, NodeImage: "node"}
+	serviceOptions := sitebuilds.Options{Mode: sitebuilds.ModeOn, CallbackURL: CallbackURL, NodeImage: FakeNodeMirror}
 	if options.Members != nil {
 		serviceOptions.Members = options.Members
 	}

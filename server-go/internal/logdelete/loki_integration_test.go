@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -35,19 +36,21 @@ func startLoki(t *testing.T) string {
 	if err := imagepull.EnsureLocal(ctx, lokiImage); err != nil {
 		t.Fatal(err)
 	}
-	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        lokiImage,
-			ExposedPorts: []string{"3100/tcp"},
-			Cmd:          []string{"-config.file=/etc/loki/loki.yaml", "-target=all"},
-			// The chart mounts its volume at /var/loki; Loki runs as 10001.
-			Tmpfs: map[string]string{"/var/loki": "rw,uid=10001,gid=10001"},
-			Files: []testcontainers.ContainerFile{{HostFilePath: filepath.Join(filepath.Dir(here), "testdata", "loki.yaml"),
-				ContainerFilePath: "/etc/loki/loki.yaml", FileMode: 0o644}},
-			WaitingFor: wait.ForHTTP("/ready").WithPort("3100/tcp").WithStartupTimeout(120 * time.Second),
-		},
-		Started: true,
-	})
+	container, err := containerstart.Start(ctx, func() (testcontainers.Container, error) {
+		return testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+			ContainerRequest: testcontainers.ContainerRequest{
+				Image:        lokiImage,
+				ExposedPorts: []string{"3100/tcp"},
+				Cmd:          []string{"-config.file=/etc/loki/loki.yaml", "-target=all"},
+				// The chart mounts its volume at /var/loki; Loki runs as 10001.
+				Tmpfs: map[string]string{"/var/loki": "rw,uid=10001,gid=10001"},
+				Files: []testcontainers.ContainerFile{{HostFilePath: filepath.Join(filepath.Dir(here), "testdata", "loki.yaml"),
+					ContainerFilePath: "/etc/loki/loki.yaml", FileMode: 0o644}},
+				WaitingFor: wait.ForHTTP("/ready").WithPort("3100/tcp").WithStartupTimeout(120 * time.Second),
+			},
+			Started: true,
+		})
+	}, terminateIfStarted)
 	if err != nil {
 		t.Fatalf("start loki: %v", err)
 	}
@@ -237,5 +240,12 @@ func TestRealLokiNeverSeesAWildcard(t *testing.T) {
 	var requests []deleteRequest
 	if err := json.NewDecoder(resp.Body).Decode(&requests); err != nil || len(requests) != 0 {
 		t.Fatalf("Loki holds %+v (%v)", requests, err)
+	}
+}
+
+// terminateIfStarted removes what a failed start left behind.
+func terminateIfStarted(ctx context.Context, container testcontainers.Container) {
+	if container != nil {
+		_ = container.Terminate(ctx)
 	}
 }

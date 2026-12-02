@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"io"
 	"net/url"
 	"testing"
@@ -46,7 +47,7 @@ type rolePostgres struct {
 
 func startRolePostgres(t *testing.T) *rolePostgres {
 	t.Helper()
-	return startRolePostgresImage(t, "postgres:16-alpine")
+	return startRolePostgresImage(t, testimages.Postgres16Alpine)
 }
 
 func startRolePostgresImage(t *testing.T, image string) *rolePostgres {

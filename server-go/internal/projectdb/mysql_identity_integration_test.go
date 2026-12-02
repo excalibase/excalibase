@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"strings"
 	"testing"
 	"time"
@@ -43,12 +44,12 @@ func startProvisionedMySQL(t *testing.T) mysqlServer {
 	ctx := context.Background()
 	ca := testca.New(t, "proj_my MySQL CA")
 	server := ca.Issue(t, "localhost")
-	if err := imagepull.EnsureLocal(ctx, "mysql:8.4"); err != nil {
+	if err := imagepull.EnsureLocal(ctx, testimages.MySQL84); err != nil {
 		t.Fatal(err)
 	}
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        "mysql:8.4",
+			Image:        testimages.MySQL84,
 			Env:          map[string]string{"MYSQL_ROOT_PASSWORD": "root-pw", "MYSQL_DATABASE": "app"},
 			ExposedPorts: []string{"3306/tcp"},
 			Files: []testcontainers.ContainerFile{

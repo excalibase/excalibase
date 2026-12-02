@@ -10,6 +10,9 @@ import (
 // ErrContainerNotFound is a project container that does not exist (or is gone).
 var ErrContainerNotFound = errors.New("project container not found")
 
+// ErrContainerNotEmpty is a delete of a container that still holds a database, app or site.
+var ErrContainerNotEmpty = errors.New("project container still holds services")
+
 // ErrContainerExists is a container whose id or legacy id is already taken.
 var ErrContainerExists = errors.New("project container already exists")
 
@@ -39,8 +42,16 @@ type ProjectReader interface {
 type ProjectWriter interface {
 	// CreateProject stores the container; an empty ID is minted and filled in.
 	CreateProject(ctx context.Context, project *domain.Project) error
+	// CreateProjectWithinLimit is CreateProject that takes one of the org's
+	// project slots first: ErrOrgProjectLimitReached when none is free, and a
+	// maxProjects of zero or less is unlimited. The count and the insert happen
+	// under the org lock, so two creates cannot both take the last slot.
+	CreateProjectWithinLimit(ctx context.Context, project *domain.Project, maxProjects int) error
 	UpdateProject(ctx context.Context, project *domain.Project) error
 	DeleteProject(ctx context.Context, id string) error
+	// DeleteEmptyProject is DeleteProject that refuses, with ErrContainerNotEmpty,
+	// a container holding a database, app or site; the check and the delete are one statement.
+	DeleteEmptyProject(ctx context.Context, id string) error
 	// InsertDatabase stores the database row inside the container.
 	InsertDatabase(ctx context.Context, inst *domain.DatabaseInstance, projectID string) error
 	// UpdateDatabase rewrites the database row the way InstanceStore.Update does.
@@ -51,6 +62,9 @@ type ProjectWriter interface {
 // writer transaction.
 type ProjectWriteStore interface {
 	ProjectReader
+	// ServicesOfProject lists what a container holds: its databases, apps and
+	// sites, oldest first. An empty container has none.
+	ServicesOfProject(ctx context.Context, projectID string) ([]domain.ProjectService, error)
 	// WithV2Writer runs fn in one transaction with the mirror triggers told to
 	// stand aside; an error from fn rolls everything back.
 	WithV2Writer(ctx context.Context, fn func(ProjectWriter) error) error

@@ -8,6 +8,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"io"
 	"net"
 	"net/http"
@@ -36,7 +37,7 @@ import (
 )
 
 const (
-	appLiveK3s          = "rancher/k3s:v1.31.6-k3s1"
+	appLiveK3s          = testimages.K3S1316
 	appLiveCiliumRepo   = "https://helm.cilium.io"
 	appLiveCiliumChart  = "1.18.14"
 	appLiveHAProxyRepo  = "https://haproxytech.github.io/helm-charts"
@@ -45,7 +46,7 @@ const (
 	appLiveNodePort     = 30080
 	// The sandbox is proven by the gVisor live tests; here any runtime class the node can run will do.
 	appLiveRuntimeClass = "live-runc"
-	appLiveGoodImage    = "nginxinc/nginx-unprivileged:1.27"
+	appLiveGoodImage    = testimages.NginxUnprivileged127
 	appLiveBadImage     = "nginxinc/nginx-unprivileged:0.0.0-never-published"
 )
 

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"os"
 	"strings"
 	"testing"
@@ -38,7 +39,7 @@ const (
 	protocolTestsEnv = "EXCALIBASE_DOCUMENTDB_PROTOCOL_TESTS"
 	// documentDBLocalImage carries the extension, the gateway and mongosh.
 	// Upstream publishes no gateway-and-extension pair any other way.
-	documentDBLocalImage = "ghcr.io/documentdb/documentdb/documentdb-local:latest"
+	documentDBLocalImage = testimages.DocumentDBLocal
 	// localPostgresPort is the port documentdb-local runs Postgres on.
 	localPostgresPort = "9712"
 	// localGatewayPort is the port its gateway listens on.

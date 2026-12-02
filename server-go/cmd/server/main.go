@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/abusetriage"
 	"github.com/excalibase/provisioning-poc/internal/adminconsole"
 	"github.com/excalibase/provisioning-poc/internal/advisors"
 	"github.com/excalibase/provisioning-poc/internal/apphost"
@@ -138,8 +139,8 @@ Commands:
 `
 }
 
-// runServer initialises all dependencies and starts the HTTP server.
-func runServer(cfg config.AppConfig) {
+// checkListenerConfig stops the boot on a cookie, listener, admin host or runtime-image setting that cannot work.
+func checkListenerConfig(cfg config.AppConfig) {
 	if err := cfg.CheckStudioURL(); err != nil {
 		log.Fatal(err)
 	}
@@ -166,8 +167,13 @@ func runServer(cfg config.AppConfig) {
 	if err := cfg.CheckDenoProvisioningURL(); err != nil {
 		log.Fatal(err)
 	}
-	sqlStore := buildPlatformStore(cfg)
-	defer sqlStore.Close()
+	if err := triageKeyError(cfg); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// checkBootPolicy stops the boot on a trust, credits or measurement setting that cannot work.
+func checkBootPolicy(cfg config.AppConfig, sqlStore storage.PlatformStore) {
 	if err := trustBackfillCheck(cfg, sqlStore); err != nil {
 		log.Fatal(err)
 	}
@@ -177,6 +183,24 @@ func runServer(cfg config.AppConfig) {
 	if err := measurementFlagsError(netMeterOn(cfg), behaviourReviewOn(cfg)); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// verifyHostingRuntime refuses to start when app hosting or custom domains cannot work.
+func verifyHostingRuntime(cfg config.AppConfig, k8sClient k8s.KubeClient) {
+	if err := verifyAppRuntime(context.Background(), cfg, k8sClient); err != nil {
+		log.Fatalf("app hosting: %v", err)
+	}
+	if err := verifyAppDomainIssuer(context.Background(), cfg, k8sClient); err != nil {
+		log.Fatalf("custom domains: %v", err)
+	}
+}
+
+// runServer initialises all dependencies and starts the HTTP server.
+func runServer(cfg config.AppConfig) {
+	checkListenerConfig(cfg)
+	sqlStore := buildPlatformStore(cfg)
+	defer sqlStore.Close()
+	checkBootPolicy(cfg, sqlStore)
 	wirePlanBudget(cfg, sqlStore)
 
 	// Use platform store as InstanceStore (same interface)
@@ -207,12 +231,7 @@ func runServer(cfg config.AppConfig) {
 	holdClientToBudget(k8sClient, storageBudget)
 	shareReplicaLocks(sqlStore, storageBudget)
 	startStorageMetrics(context.Background(), storageBudget)
-	if err := verifyAppRuntime(context.Background(), cfg, k8sClient); err != nil {
-		log.Fatalf("app hosting: %v", err)
-	}
-	if err := verifyAppDomainIssuer(context.Background(), cfg, k8sClient); err != nil {
-		log.Fatalf("custom domains: %v", err)
-	}
+	verifyHostingRuntime(cfg, k8sClient)
 	factory, dockerClientRef := buildProvisionerFactory(cfg, k8sClient, sqlStore)
 	singleHostApps, err := buildSingleHostAppRuntime(context.Background(), cfg, dockerClientRef, store)
 	if err != nil {
@@ -1172,6 +1191,10 @@ type handlerDeps struct {
 	streams *streamGate
 	// orgGuard refuses writes on a suspended owner's projects at the project gate (EXC-845); nil allows all.
 	orgGuard *orgguard.Guard
+	// containerFinder and containerProjects are the project container API's store
+	// and handler (EXC-764 P4); nil leaves it unmounted.
+	containerFinder   storage.ContainerFinder
+	containerProjects *handler.ContainerProjectHandler
 	// trustGate refuses container writes on a limited owner's projects (EXC-899); nil allows all.
 	trustGate         *trust.Gate
 	suspensions       *adminconsole.SuspensionService
@@ -1212,6 +1235,8 @@ type handlerDeps struct {
 	adminAttentionHandler *handler.AdminAttentionHandler
 	// adminBehaviourHandler lists and dismisses behaviour reviews (EXC-844); nil when the store keeps none.
 	adminBehaviourHandler *handler.AdminBehaviourHandler
+	// abuseTriageHandler serves the read-only triage agent (EXC-756); nil while behaviour review is off.
+	abuseTriageHandler *abusetriage.Handler
 	// adminAudit serves the console's audit log and account page (EXC-856); nil leaves the routes unmounted.
 	adminAudit *handler.AdminAuditHandler
 	// noticeHandler serves the Studio notice banner's read route (EXC-950); nil leaves it unmounted.
@@ -1820,6 +1845,9 @@ func newSchemaHandler(cfg config.AppConfig, vc vaultclient.VaultClient, instance
 	})
 	h := handler.NewSchemaHandler(pools, cfg.ProjectDBStatementTimeout)
 	h.SetInstanceStore(instances)
+	policy := schema.DefaultLockPolicy()
+	policy.Timeout, policy.Retries = cfg.SQLLockTimeout, cfg.SQLLockRetries
+	h.SetLockPolicy(policy)
 	return h
 }
 
@@ -2104,6 +2132,9 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	adminConsole.SetNotices(notices)
 	// Revoking an org suspends its owner through the same operation the console uses.
 	adminHandler.SetOwnerSuspender(suspensions)
+	if teardown, ok := sqlStore.(handler.ContainerTeardownStore); ok {
+		adminHandler.SetContainerTeardown(teardown, stuckServiceRemover{apps: appDeploySvc, sites: sitesSvc})
+	}
 	// A suspension also takes the account's sites, functions and public database
 	// ports offline (EXC-845); the database endpoint step joins in runServer.
 	servingGuard := newOrgGuard(store, sqlStore)
@@ -2113,6 +2144,8 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	return &handlerDeps{
 		stopMetricsHistory:    stopMetricsHistory,
 		orgGuard:              newOrgGuard(store, sqlStore),
+		containerFinder:       containerFinderOf(sqlStore),
+		containerProjects:     buildContainerProjects(sqlStore, a.provSvc),
 		trustGate:             newTrustGate(cfg, store, sqlStore),
 		suspensions:           suspensions,
 		appRegistry:           appRegistry,
@@ -2142,6 +2175,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		adminConsoleHandler:   adminConsole,
 		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(pgstore.NewAdminConsole(sqlStore.DB()))),
 		adminBehaviourHandler: newAdminBehaviourHandler(cfg, sqlStore),
+		abuseTriageHandler:    newAbuseTriageHandler(cfg, sqlStore, triageMailerOf(cfg, sqlStore, emailSender)),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(pgstore.NewAdminConsole(sqlStore.DB()), cfg.Features()),
 		adminNetworkHandler:   handler.NewAdminNetworkHandler(newAttackView(cfg, pgstore.NewAdminConsole(sqlStore.DB())), cfg.Features()),
 		adminAudit:            wireAdminAudit(sqlStore),
@@ -2721,6 +2755,7 @@ func mountOrgAndAdminRoutes(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 		mountAdminAudit(r, d)
 		r.Route("/analytics", func(r chi.Router) { d.adminAnalyticsHandler.Routes(r) })
 		r.Route("/network", func(r chi.Router) { d.adminNetworkHandler.Routes(r) })
+		mountAbuseTriage(r, d)
 		r.Group(func(r chi.Router) {
 			r.Use(auth.RequireUnrestrictedCredentialForWrites)
 			r.Group(func(r chi.Router) { d.adminHandler.Routes(r) })
@@ -2743,6 +2778,18 @@ func mountOrgAndAdminRoutes(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 				d.ssoHandler.Routes(r)
 			})
 		})
+	})
+}
+
+// mountAbuseTriage mounts the triage agent's four routes. They take a service token that holds the
+// triage capabilities and refuse every session and every other token, so they sit before the
+// unrestricted-write gate, which would answer the agent's POSTs with a 403 of its own.
+func mountAbuseTriage(r chi.Router, d *handlerDeps) {
+	if d.abuseTriageHandler == nil {
+		return
+	}
+	r.Route("/triage", func(r chi.Router) {
+		d.abuseTriageHandler.Routes(r, custommw.RequireCapability(custommw.TriageReadCapability()), custommw.RequireCapability(custommw.TriageWriteCapability()))
 	})
 }
 
@@ -2961,6 +3008,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 	})
 	mountMetricsEndpoint(r, sqlStore, store, d)
 	mountProjectContainers(r, sqlStore, store, d)
+	mountContainerProjects(r, sqlStore, store, d)
 	mountLogDrains(r, sqlStore, store, d)
 	mountDBReadAddress(r, sqlStore, store, d)
 	mountRegistryToken(r, d)

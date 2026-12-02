@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"strings"
 	"testing"
 	"time"
@@ -24,12 +25,12 @@ type statsMySQL struct{ addr string }
 func startStatsMySQL(t *testing.T) statsMySQL {
 	t.Helper()
 	ctx := context.Background()
-	if err := imagepull.EnsureLocal(ctx, "mysql:8.4"); err != nil {
+	if err := imagepull.EnsureLocal(ctx, testimages.MySQL84); err != nil {
 		t.Fatal(err)
 	}
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        "mysql:8.4",
+			Image:        testimages.MySQL84,
 			Env:          map[string]string{"MYSQL_ROOT_PASSWORD": "root-pw", "MYSQL_DATABASE": "shop"},
 			ExposedPorts: []string{"3306/tcp"},
 			WaitingFor:   wait.ForLog("port: 3306  MySQL Community Server").WithStartupTimeout(3 * time.Minute),

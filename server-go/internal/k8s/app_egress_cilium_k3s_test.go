@@ -6,6 +6,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"maps"
 	"net"
 	"os"
@@ -81,10 +82,10 @@ func (lab *egressLab) startCiliumClusterWith(t *testing.T, extra ...testcontaine
 		// The module waits for a node sync that never comes while no CNI is installed.
 		testcontainers.WithWaitStrategyAndDeadline(3*time.Minute, wait.ForLog("k3s is up and running").WithStartupTimeout(3*time.Minute)),
 	}, extra...)
-	if err := imagepull.EnsureLocal(lab.ctx, "rancher/k3s:v1.31.6-k3s1"); err != nil {
+	if err := imagepull.EnsureLocal(lab.ctx, testimages.K3S1316); err != nil {
 		t.Fatal(err)
 	}
-	container, err := k3s.Run(lab.ctx, "rancher/k3s:v1.31.6-k3s1", append(options, k3smirror.Option())...)
+	container, err := k3s.Run(lab.ctx, testimages.K3S1316, append(options, k3smirror.Option())...)
 	// Registered before the error check: a container that failed to become ready still runs.
 	testcontainers.CleanupContainer(t, container)
 	if err != nil {

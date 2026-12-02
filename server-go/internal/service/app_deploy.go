@@ -479,6 +479,7 @@ func (s *AppDeployService) apply(ctx context.Context, app *apphost.App, planned 
 	render.Limits = s.limits.ForProjectTier(ctx, app.ProjectID, tierType)
 	render.EnvRevision = strconv.Itoa(deploy.Revision)
 	render.DeployID = deploy.ID
+	render.DiskReadWriteOncePod = s.diskReadWriteOncePod(ctx)
 	render.ReusePinnedImages = s.pinningOn(ctx) && cfg.ImagePull == apphost.ImagePullPublic
 	if render.PullAuth, err = s.pullAuth(app, cfg.Image); err != nil {
 		s.fail(ctx, deploy, err, namespace, name)
@@ -530,7 +531,7 @@ func (s *AppDeployService) commitWorkload(ctx context.Context, app, target *apph
 	if err := s.releaseDiskFromEarlierNames(ctx, namespace, target); err != nil {
 		return err
 	}
-	if err := s.runtime.CreateAppDisk(ctx, namespace, target, s.render.DiskStorageClass, s.diskJobs); err != nil {
+	if err := s.runtime.CreateAppDisk(ctx, namespace, target, s.render.DiskStorageClass, s.diskJobsFor(ctx)); err != nil {
 		return fmt.Errorf("create the app's disk: %w", err)
 	}
 	s.beginGapMeter(ctx, render.DeployID, namespace, k8s.AppObjectName(target.Name), target)

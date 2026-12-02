@@ -70,6 +70,8 @@ var featureEnv = map[features.Feature]string{
 	features.ProjectStoreShadow: "FEATURE_PROJECTSTORESHADOW",
 	features.AttackView:         "FEATURE_ATTACKVIEW",
 	features.FailedRetry:        "FEATURE_FAILEDRETRY",
+	features.ProjectContainers:  "FEATURE_PROJECTCONTAINERS",
+	features.AppDiskRWOP:        "FEATURE_APP_DISK_RWOP",
 }
 
 // defaultOn are the features that are on until their variable says "false":

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"os"
 	"strings"
 	"testing"
@@ -129,10 +130,10 @@ func TestK3sDenoRuntimeRestartWindow(t *testing.T) {
 
 func startRestartCluster(ctx context.Context, t *testing.T, image string) *Client {
 	t.Helper()
-	if err := imagepull.EnsureLocal(ctx, "rancher/k3s:v1.31.6-k3s1"); err != nil {
+	if err := imagepull.EnsureLocal(ctx, testimages.K3S1316); err != nil {
 		t.Fatal(err)
 	}
-	container, err := k3s.Run(ctx, "rancher/k3s:v1.31.6-k3s1", k3smirror.Option())
+	container, err := k3s.Run(ctx, testimages.K3S1316, k3smirror.Option())
 	if err != nil {
 		t.Fatalf("k3s start: %v", err)
 	}

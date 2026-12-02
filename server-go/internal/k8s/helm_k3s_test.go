@@ -9,6 +9,7 @@ import (
 	"context"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"os"
 	"path/filepath"
 	"testing"
@@ -22,7 +23,7 @@ import (
 
 const (
 	testK3SStartMsg   = "Starting k3s container..."
-	testK3SImage      = "rancher/k3s:v1.31.6-k3s1"
+	testK3SImage      = testimages.K3S1316
 	testK3SStartFmt   = "k3s start: %v"
 	testKubeconfigFmt = "get kubeconfig: %v"
 	testHelmE2E       = "helm-e2e"
@@ -89,7 +90,7 @@ func TestK3sHelmInstallUninstall(t *testing.T) {
 	values := map[string]interface{}{
 		"replicaCount": 1,
 		"name":         testHelmE2E,
-		"image":        "busybox:1.36",
+		"image":        testimages.Busybox136,
 	}
 
 	if err := client.InstallHelmChart(ctx, ns, "my-release", chartPath, values); err != nil {
@@ -187,7 +188,7 @@ func TestK3sHelmInstallWithOverrides(t *testing.T) {
 	values := map[string]interface{}{
 		"replicaCount": 2,
 		"name":         "custom-app",
-		"image":        "busybox:1.36",
+		"image":        testimages.Busybox136,
 	}
 
 	if err := client.InstallHelmChart(ctx, ns, "override-test", chartPath, values); err != nil {

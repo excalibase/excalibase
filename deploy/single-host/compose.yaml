@@ -405,6 +405,8 @@ services:
       FEATURE_SELFHEAL: ${FEATURE_SELFHEAL:-false}
       FEATURE_NETMETER: ${FEATURE_NETMETER:-false}
       FEATURE_BEHAVIOURREVIEW: ${FEATURE_BEHAVIOURREVIEW:-false}
+      # Keys the triage agent's owner reference; required while the flag above is on (EXC-756).
+      TRIAGE_OWNER_REF_KEY: ${TRIAGE_OWNER_REF_KEY:-}
       # Analytics tabs in the admin console (EXC-898); off until chosen.
       FEATURE_ADMINANALYTICS: ${FEATURE_ADMINANALYTICS:-false}
       # The admin Network tab (EXC-924); a single host answers "host-only".
@@ -436,6 +438,9 @@ services:
       FEATURE_APPRUNTIMELOGIN: ${FEATURE_APPRUNTIMELOGIN:-true}
       # Retrying a failed project's database build (EXC-762); off until chosen.
       FEATURE_FAILEDRETRY: ${FEATURE_FAILEDRETRY:-false}
+      FEATURE_PROJECTCONTAINERS: ${FEATURE_PROJECTCONTAINERS:-false}
+      # New app disks are ReadWriteOncePod on Kubernetes (EXC-917); a single host has no such mode and ignores it.
+      FEATURE_APP_DISK_RWOP: ${FEATURE_APP_DISK_RWOP:-false}
       FREELIMITS_FREE_EGRESS_BPS: ${FREELIMITS_FREE_EGRESS_BPS:-}
       FREELIMITS_FREE_DENY_WEBSOCKET: ${FREELIMITS_FREE_DENY_WEBSOCKET:-}
       FREELIMITS_STANDARD_EGRESS_BPS: ${FREELIMITS_STANDARD_EGRESS_BPS:-}

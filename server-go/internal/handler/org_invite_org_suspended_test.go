@@ -56,7 +56,7 @@ func TestAcceptInvite_RefusedWhileTheOrgOwnerIsSuspended(t *testing.T) {
 
 // Giving someone access to a project of a suspended owner's org is growth too.
 func TestProjectMembers_AddAndChangeRefusedWhileTheOrgOwnerIsSuspended(t *testing.T) {
-	h := NewOrgHandler(&inviteOrgStore{}, nil)
+	h := NewOrgHandler(&memberLookupStore{members: map[string]bool{"u-admin": true}}, nil)
 	h.SetOrgGuard(suspendedOrgGuard("org1"))
 	r := chi.NewRouter()
 	r.Post("/api/orgs/{orgId}/projects/{projectId}/members/", h.AddProjectMember)
@@ -71,6 +71,38 @@ func TestProjectMembers_AddAndChangeRefusedWhileTheOrgOwnerIsSuspended(t *testin
 		r.ServeHTTP(w, req)
 		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), orgguard.Message) {
 			t.Errorf("%s %s: %d %s, want 403 with the suspension message", call.method, call.path, w.Code, w.Body.String())
+		}
+	}
+}
+
+// Removing a member is a membership write like adding one: the org guard answers first.
+func TestProjectMembers_RemoveRefusedWhileTheOrgOwnerIsSuspended(t *testing.T) {
+	h := NewOrgHandler(&memberLookupStore{members: map[string]bool{"u-admin": true}}, nil)
+	h.SetOrgGuard(suspendedOrgGuard("org1"))
+	r := chi.NewRouter()
+	r.Delete("/api/orgs/{orgId}/projects/{projectId}/members/{userId}", h.RemoveProjectMember)
+	req := httptest.NewRequest(http.MethodDelete, "/api/orgs/org1/projects/p1/members/u2", nil)
+	req = req.WithContext(auth.SetUser(req.Context(), &domain.User{ID: "u-admin", Role: "user"}))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), orgguard.Message) {
+		t.Errorf("%d %s, want 403 with the suspension message", w.Code, w.Body.String())
+	}
+}
+
+// A handler built without an org guard must refuse membership writes, never pass them.
+func TestMemberRemovals_RefusedWhenNoOrgGuardIsWired(t *testing.T) {
+	h := NewOrgHandler(&memberLookupStore{members: map[string]bool{"u-admin": true}}, nil)
+	r := chi.NewRouter()
+	r.Delete("/api/orgs/{orgId}/members/{userId}", h.RemoveOrgMember)
+	r.Delete("/api/orgs/{orgId}/projects/{projectId}/members/{userId}", h.RemoveProjectMember)
+	for _, path := range []string{"/api/orgs/org1/members/u2", "/api/orgs/org1/projects/p1/members/u2"} {
+		req := httptest.NewRequest(http.MethodDelete, path, nil)
+		req = req.WithContext(auth.SetUser(req.Context(), &domain.User{ID: "u-admin", Role: "user"}))
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusServiceUnavailable {
+			t.Errorf("%s: %d %s, want the guard-unavailable refusal", path, w.Code, w.Body.String())
 		}
 	}
 }
