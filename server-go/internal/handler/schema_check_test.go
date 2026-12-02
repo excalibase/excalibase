@@ -122,20 +122,22 @@ func TestSchemaHandler_QueryRunsTheOriginalAndCarriesTheAdvice(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	// The schema is read for the API advice before the statement runs.
+	expectShopSchema(mock)
 	mock.ExpectBegin()
 	mock.ExpectExec(`SET LOCAL statement_timeout`).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec(`SET LOCAL lock_timeout`).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec(`DROP COLUMN`).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectCommit()
 
-	w := postToSchema(checkRouter(&livePools{db: db}), checkQueryPath, `{"query":"ALTER TABLE orders DROP COLUMN old"}`)
+	w := postToSchema(checkRouter(&livePools{db: db}), checkQueryPath, `{"query":"ALTER TABLE orders DROP COLUMN note"}`)
 
 	var result schema.QueryResult
 	_ = json.NewDecoder(w.Body).Decode(&result)
 	if result.Error != "" || result.Command != "EXEC" {
 		t.Fatalf("the original did not run: %+v", result)
 	}
-	if len(result.Advice) == 0 || result.Advice[0].Code != "breaks_the_application" {
+	if len(result.Advice) != 2 || result.Advice[0].Code != "breaks_the_application" || result.Advice[1].Code != "api_column_dropped" {
 		t.Errorf("advice: %+v", result.Advice)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {

@@ -92,6 +92,7 @@ and `DROP`, `RENAME` or `CHANGE` of a column. The guides are `docs/schema-change
 It also names the GraphQL fields and REST endpoints a change breaks (codes starting `api_`, with `graphql` and `rest`
 lists): a dropped or renamed table or column, a changed GraphQL type, a newly required input and a relationship field
 that goes away. A statement it cannot read comes back as an `api_unchecked` note, and nothing is claimed about it.
+`/query`, `/ddl` and `/check` all return these, read from the schema as it is before anything runs; `/check` still runs nothing.
 DDL that a function or procedure runs is invisible to the checker, so calling one is never checked.
 
 ## Tools

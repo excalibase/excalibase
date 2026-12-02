@@ -34,7 +34,7 @@ func apiAdvice(t *testing.T, body string) []migrationcheck.Finding {
 	}
 	defer db.Close()
 	expectShopSchema(mock)
-	w := post(checkRouter(&livePools{db: db}), checkQueryPath, body)
+	w := postToSchema(checkRouter(&livePools{db: db}), checkPath, body)
 	var result schema.QueryResult
 	if err := json.NewDecoder(w.Body).Decode(&result); err != nil || w.Code != http.StatusOK {
 		t.Fatalf("%d %v", w.Code, err)
@@ -53,7 +53,7 @@ func apiAdvice(t *testing.T, body string) []migrationcheck.Finding {
 
 // EXC-936: each API finding names its statement, so two of a kind stay apart.
 func TestSchemaHandler_APIFindingsNameTheirStatement(t *testing.T) {
-	api := apiAdvice(t, `{"query":"SELECT 1; ALTER TABLE orders DROP COLUMN note, DROP COLUMN total; DROP TYPE mood","check":true}`)
+	api := apiAdvice(t, `{"query":"SELECT 1; ALTER TABLE orders DROP COLUMN note, DROP COLUMN total; DROP TYPE mood"}`)
 	for _, finding := range api {
 		if finding.Code == "api_column_dropped" && finding.Statement != 2 {
 			t.Fatalf("%+v", finding)
@@ -77,7 +77,7 @@ func TestSchemaHandler_CheckNamesTheAPIAChangeBreaks(t *testing.T) {
 	defer db.Close()
 	expectShopSchema(mock)
 
-	w := post(checkRouter(&livePools{db: db}), checkQueryPath, `{"query":"ALTER TABLE orders DROP COLUMN note","check":true}`)
+	w := postToSchema(checkRouter(&livePools{db: db}), checkPath, `{"query":"ALTER TABLE orders DROP COLUMN note"}`)
 	var result schema.QueryResult
 	if err := json.NewDecoder(w.Body).Decode(&result); err != nil || w.Code != http.StatusOK {
 		t.Fatalf("%d %v", w.Code, err)
@@ -90,6 +90,9 @@ func TestSchemaHandler_CheckNamesTheAPIAChangeBreaks(t *testing.T) {
 	}
 	if api == nil || api.Severity != "breaking" || len(api.GraphQL) == 0 || len(api.REST) == 0 {
 		t.Fatalf("got %+v", result.Advice)
+	}
+	if result.Command != "" || result.Error != "" {
+		t.Fatalf("a check ran the statement: %+v", result)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
@@ -104,7 +107,7 @@ func TestSchemaHandler_CheckSaysSoWhenTheSchemaCannotBeRead(t *testing.T) {
 	defer db.Close()
 	mock.ExpectQuery(`FROM information_schema.tables`).WillReturnError(http.ErrServerClosed)
 
-	w := post(checkRouter(&livePools{db: db}), checkQueryPath, `{"query":"DROP TABLE orders","check":true}`)
+	w := postToSchema(checkRouter(&livePools{db: db}), checkPath, `{"query":"DROP TABLE orders"}`)
 	var result schema.QueryResult
 	_ = json.NewDecoder(w.Body).Decode(&result)
 	last := result.Advice[len(result.Advice)-1]
@@ -114,7 +117,7 @@ func TestSchemaHandler_CheckSaysSoWhenTheSchemaCannotBeRead(t *testing.T) {
 }
 
 func TestSchemaHandler_CheckReportsStatementsItCannotRead(t *testing.T) {
-	w := post(checkRouter(&fakeProjectDB{}), checkQueryPath, `{"query":"ALTER TABLE orders SET SCHEMA archive","check":true}`)
+	w := postToSchema(checkRouter(&fakeProjectDB{}), checkPath, `{"query":"ALTER TABLE orders SET SCHEMA archive"}`)
 	var result schema.QueryResult
 	_ = json.NewDecoder(w.Body).Decode(&result)
 	last := result.Advice[len(result.Advice)-1]
