@@ -276,6 +276,7 @@ func WithSizingOf(cluster, previous *unstructured.Unstructured) *unstructured.Un
 	// The rule is derived for the restored count and the copies ready now: copying
 	// a "required" back onto a cluster whose copies are not there yet would stall its writes.
 	applyReplicationGuarantee(spec, int(restored), int(ready))
+	holdRequiredRule(cluster, spec, int(restored))
 	_ = unstructured.SetNestedMap(changed.Object, spec, "spec")
 	return changed
 }
