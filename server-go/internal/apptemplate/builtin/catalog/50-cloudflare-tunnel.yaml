@@ -9,9 +9,10 @@ feature: tunneltemplate
 summary: Reach this project's database through your own Cloudflare Tunnel, with no public database port.
 description: >-
   One app named cloudflared that dials out to Cloudflare with the token of a
-  tunnel in your own Cloudflare account. It reaches only Cloudflare's tunnel
-  edge (port 7844) and this project's database; it has no public address, and
-  no app of the project can connect to it or through it. In your Cloudflare
+  tunnel in your own Cloudflare account. On Kubernetes it reaches only
+  Cloudflare's tunnel edge (port 7844) and this project's database, and no app
+  of the project can connect to it or through it; single-host Docker has no such
+  network fence. It has no public address. In your Cloudflare
   dashboard, give the tunnel a public hostname of type TCP that points at the
   database's internal host and port, protect it with an Access policy, and
   connect with cloudflared access tcp. Access, its users and its limits are

@@ -6,13 +6,12 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/config"
 )
 
 const (
 	// cloudflareTunnelPort is where cloudflared dials Cloudflare's edge, over QUIC (UDP) or HTTP/2 (TCP).
 	cloudflareTunnelPort = 7844
-	// documentDBGatewayPort is the Mongo wire protocol of a DocumentDB project's CNPG pod.
-	documentDBGatewayPort = 10260
 )
 
 // cloudflareTunnelCIDRs are region1 and region2.v2.argotunnel.com, from
@@ -38,7 +37,7 @@ func tunnelDatabaseRule() ciliumEgressRule {
 		ToEndpoints: []metav1.LabelSelector{{MatchLabels: databasePodLabels()}},
 		ToPorts: []ciliumPortRule{{Ports: []ciliumPort{
 			{Port: strconv.Itoa(postgresPortNumber), Protocol: protocolTCP},
-			{Port: strconv.Itoa(documentDBGatewayPort), Protocol: protocolTCP},
+			{Port: strconv.Itoa(config.DocumentDBGatewayPort), Protocol: protocolTCP},
 		}}},
 	}
 }
