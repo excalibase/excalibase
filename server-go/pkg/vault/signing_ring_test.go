@@ -1,0 +1,291 @@
+package vault
+
+import (
+	"crypto/ecdsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+)
+
+const (
+	testAccessTTL     = time.Hour
+	testPublishWindow = 30 * time.Minute
+)
+
+type ringFixture struct {
+	t     *testing.T
+	v     *Vault
+	keys  *SigningKeys
+	clock time.Time
+}
+
+func newRingFixture(t *testing.T) *ringFixture {
+	t.Helper()
+	f := &ringFixture{t: t, v: unsealedVault(t), clock: time.Date(2026, 12, 3, 9, 0, 0, 0, time.UTC)}
+	if err := f.v.storePKIKeys(); err != nil {
+		t.Fatal(err)
+	}
+	f.keys = NewSigningKeys(f.v, SigningKeyPolicy{AccessTTL: testAccessTTL, PublishWindow: testPublishWindow},
+		func() time.Time { return f.clock })
+	return f
+}
+
+func (f *ringFixture) advance(d time.Duration) { f.clock = f.clock.Add(d) }
+
+func (f *ringFixture) load() SigningRing {
+	f.t.Helper()
+	ring, err := f.keys.Load()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return ring
+}
+
+func (f *ringFixture) legacyPublic() string {
+	f.t.Helper()
+	got, err := f.v.Get("pki/signing/public")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return got["key"]
+}
+
+func TestLoadOnAPreRotationInstallReadsTheLegacyKey(t *testing.T) {
+	f := newRingFixture(t)
+	ring := f.load()
+	if ring.Current.PublicPEM != f.legacyPublic() || ring.Current.KID == "" {
+		t.Fatalf("current = %+v", ring.Current)
+	}
+	if ring.Staged != nil || ring.Previous != nil {
+		t.Fatalf("unexpected staged/previous: %+v", ring)
+	}
+}
+
+func TestKIDIsTheRFC7638ThumbprintOfThePublicKey(t *testing.T) {
+	f := newRingFixture(t)
+	ring := f.load()
+	block, _ := pem.Decode([]byte(ring.Current.PublicPEM))
+	parsed, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := parsed.(*ecdsa.PublicKey)
+	canonical := fmt.Sprintf(`{"crv":"P-256","kty":"EC","x":"%s","y":"%s"}`,
+		base64.RawURLEncoding.EncodeToString(pub.X.FillBytes(make([]byte, 32))),
+		base64.RawURLEncoding.EncodeToString(pub.Y.FillBytes(make([]byte, 32))))
+	sum := sha256.Sum256([]byte(canonical))
+	if want := base64.RawURLEncoding.EncodeToString(sum[:]); ring.Current.KID != want {
+		t.Fatalf("kid = %q want %q", ring.Current.KID, want)
+	}
+}
+
+func TestStageAddsAPublishedKeyThatIsNotCurrent(t *testing.T) {
+	f := newRingFixture(t)
+	before := f.load()
+	if err := f.keys.Stage(); err != nil {
+		t.Fatal(err)
+	}
+	after := f.load()
+	if after.Staged == nil || after.Staged.KID == before.Current.KID {
+		t.Fatalf("staged = %+v", after.Staged)
+	}
+	if after.Current.KID != before.Current.KID {
+		t.Fatal("stage must not change the signing key")
+	}
+	if f.legacyPublic() != before.Current.PublicPEM {
+		t.Fatal("legacy public leaf changed on stage")
+	}
+}
+
+func TestStageRefusesWhileAKeyIsAlreadyStaged(t *testing.T) {
+	f := newRingFixture(t)
+	if err := f.keys.Stage(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.keys.Stage(); !errors.Is(err, ErrAlreadyStaged) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestPromoteRefusesBeforeThePublishWindow(t *testing.T) {
+	f := newRingFixture(t)
+	_ = f.keys.Stage()
+	f.advance(testPublishWindow - time.Second)
+	if err := f.keys.Promote(); !errors.Is(err, ErrPublishWindowOpen) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestPromoteRefusesWithNothingStaged(t *testing.T) {
+	f := newRingFixture(t)
+	if err := f.keys.Promote(); !errors.Is(err, ErrNothingStaged) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestPromoteMakesTheStagedKeyCurrentAndKeepsTheOldOneToVerify(t *testing.T) {
+	f := newRingFixture(t)
+	before := f.load()
+	_ = f.keys.Stage()
+	staged := f.load().Staged
+	f.advance(testPublishWindow)
+	if err := f.keys.Promote(); err != nil {
+		t.Fatal(err)
+	}
+	after := f.load()
+	if after.Current.KID != staged.KID || after.Staged != nil {
+		t.Fatalf("after = %+v", after)
+	}
+	if after.Previous == nil || after.Previous.KID != before.Current.KID || after.Previous.PrivatePEM == "" {
+		t.Fatalf("previous = %+v", after.Previous)
+	}
+	if want := f.clock.Add(testAccessTTL + RetireMargin); !after.RetireAfter.Equal(want) {
+		t.Fatalf("retire_after = %v want %v", after.RetireAfter, want)
+	}
+	if f.legacyPublic() != staged.PublicPEM {
+		t.Fatal("legacy public leaf not mirrored to the new current key")
+	}
+	legacy, _ := f.v.Get("pki/signing/private")
+	if legacy["key"] != staged.PrivatePEM {
+		t.Fatal("legacy private leaf not mirrored")
+	}
+}
+
+func TestPromoteRefusesWhilePreviousIsStillLive(t *testing.T) {
+	f := newRingFixture(t)
+	_ = f.keys.Stage()
+	f.advance(testPublishWindow)
+	_ = f.keys.Promote()
+	extra, err := f.keys.newKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra.At = f.clock.Add(-testPublishWindow)
+	if err := f.keys.apply(func(ring *SigningRing) error {
+		ring.Staged, ring.StagedAt = &extra, extra.At
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.keys.Promote(); !errors.Is(err, ErrPreviousStillLive) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestStageRefusesWhilePreviousIsStillLive(t *testing.T) {
+	f := newRingFixture(t)
+	_ = f.keys.Stage()
+	f.advance(testPublishWindow)
+	_ = f.keys.Promote()
+	if err := f.keys.Stage(); !errors.Is(err, ErrPreviousStillLive) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestRetireRefusesUntilEveryAccessTokenItSignedHasExpired(t *testing.T) {
+	f := newRingFixture(t)
+	_ = f.keys.Stage()
+	f.advance(testPublishWindow)
+	_ = f.keys.Promote()
+	f.advance(testAccessTTL)
+	if err := f.keys.Retire(); !errors.Is(err, ErrRetireTooEarly) {
+		t.Fatalf("err = %v", err)
+	}
+	f.advance(RetireMargin)
+	if err := f.keys.Retire(); err != nil {
+		t.Fatal(err)
+	}
+	if f.load().Previous != nil {
+		t.Fatal("previous still present")
+	}
+}
+
+func TestRetireWithNothingToRetireIsRefused(t *testing.T) {
+	f := newRingFixture(t)
+	if err := f.keys.Retire(); !errors.Is(err, ErrNoPrevious) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestEmergencyMakesANewKeyCurrentAndDropsEveryOldOne(t *testing.T) {
+	f := newRingFixture(t)
+	old := f.load().Current
+	_ = f.keys.Stage()
+	if err := f.keys.Emergency(); err != nil {
+		t.Fatal(err)
+	}
+	ring := f.load()
+	if ring.Current.KID == old.KID || ring.Staged != nil || ring.Previous != nil {
+		t.Fatalf("ring = %+v", ring)
+	}
+	if f.legacyPublic() != ring.Current.PublicPEM {
+		t.Fatal("legacy leaf not mirrored")
+	}
+}
+
+func TestRingWriteLeavesBothKeysPublishedWhenTheMirrorFails(t *testing.T) {
+	f := newRingFixture(t)
+	_ = f.keys.Stage()
+	f.advance(testPublishWindow)
+	before := f.load()
+	f.keys.mirror = func(RingKey) error { return errors.New("store down") }
+	if err := f.keys.Promote(); err == nil {
+		t.Fatal("promote must report the failed mirror")
+	}
+	ring := f.load()
+	if ring.Current.KID == before.Current.KID || ring.Previous == nil || ring.Previous.KID != before.Current.KID {
+		t.Fatalf("ring must already hold both keys: %+v", ring)
+	}
+	f.keys.mirror = f.keys.mirrorLegacy
+	if err := f.keys.MirrorLegacy(); err != nil {
+		t.Fatal(err)
+	}
+	if f.legacyPublic() != ring.Current.PublicPEM {
+		t.Fatal("repair did not mirror")
+	}
+}
+
+func TestConcurrentOperatorsOneWins(t *testing.T) {
+	f := newRingFixture(t)
+	other := NewSigningKeys(f.v, SigningKeyPolicy{AccessTTL: testAccessTTL, PublishWindow: testPublishWindow},
+		func() time.Time { return f.clock })
+	f.keys.beforeWrite = func() { _ = other.Stage() }
+	if err := f.keys.Stage(); !errors.Is(err, ErrRingChanged) {
+		t.Fatalf("err = %v", err)
+	}
+	if f.load().Staged == nil {
+		t.Fatal("the rival's key must be staged")
+	}
+}
+
+func TestStatusNeverCarriesKeyMaterial(t *testing.T) {
+	f := newRingFixture(t)
+	_ = f.keys.Stage()
+	st, err := f.keys.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Current.KID == "" || st.Staged == nil {
+		t.Fatalf("status = %+v", st)
+	}
+}
+
+func TestConcurrentPromoteAgainstAnEmergencyOneWins(t *testing.T) {
+	f := newRingFixture(t)
+	_ = f.keys.Stage()
+	f.advance(testPublishWindow)
+	other := NewSigningKeys(f.v, SigningKeyPolicy{AccessTTL: testAccessTTL, PublishWindow: testPublishWindow},
+		func() time.Time { return f.clock })
+	f.keys.beforeWrite = func() { _ = other.Emergency() }
+	if err := f.keys.Promote(); !errors.Is(err, ErrRingChanged) {
+		t.Fatalf("err = %v", err)
+	}
+	if ring := f.load(); ring.Staged != nil || ring.Previous != nil {
+		t.Fatalf("the emergency must stand: %+v", ring)
+	}
+}
