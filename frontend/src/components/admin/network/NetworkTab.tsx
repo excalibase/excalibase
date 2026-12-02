@@ -121,7 +121,11 @@ function Body({ report }: { readonly report: AttackReport }) {
       <SharedSources report={report} />
       {report.databases.length === 0
         ? <p className="text-sm text-text-tertiary">No attacks seen in this window.</p>
-        : <Panel title="Databases by attack traffic"><Databases databases={report.databases} /></Panel>}
+        : (
+          <Panel title="Databases by attack traffic" hint="Dropped flows and SYNs have no handshake, so their addresses may be spoofed; failed logins are proof of a real client.">
+            <Databases databases={report.databases} />
+          </Panel>
+        )}
     </div>
   );
 }

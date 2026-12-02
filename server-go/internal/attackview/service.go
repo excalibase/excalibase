@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"slices"
 	"sort"
+	"strconv"
 	"time"
 )
 
@@ -84,6 +85,12 @@ type Database struct {
 // does not know is left out of the answer.
 type Directory interface {
 	DatabasesByNamespace(ctx context.Context, namespaces []string) (map[string][]Database, error)
+	// DatabasesByPort names the one database holding each public port; the
+	// allocator keeps ports unique. A port is answered only if its holder has not
+	// touched the endpoint since heldSince, so it held the port for the whole
+	// window: a flow line can outlive a port that was freed and issued again. A
+	// port nobody holds that long is absent.
+	DatabasesByPort(ctx context.Context, ports []int, heldSince time.Time) (map[int]Database, error)
 }
 
 type Service struct {
@@ -162,7 +169,11 @@ func (s *Service) Report(ctx context.Context, window Window) (*Report, error) {
 	if err != nil {
 		return nil, err
 	}
-	attributed, unattributed := s.attribute(found, known)
+	held, err := s.heldPorts(ctx, found, now.Add(-window.duration()))
+	if err != nil {
+		return nil, err
+	}
+	attributed, unattributed := s.attribute(found, known, held)
 	report.UnattributedSeries = unattributed
 	report.Databases, report.SharedSources = assemble(attributed)
 	flows, err := s.Reader.CountLines(ctx, hubbleSelector, now.Add(-24*time.Hour).UnixNano(), now.UnixNano())
@@ -177,10 +188,12 @@ func (s *Service) Report(ctx context.Context, window Window) (*Report, error) {
 // (clusters) the flow or log line named.
 type series struct {
 	namespace string
-	address   string
-	clusters  []string
-	count     int64
-	bump      func(*Source, int64)
+	// port is the public port of a drop at the edge, which has no namespace; 0 otherwise.
+	port     int
+	address  string
+	clusters []string
+	count    int64
+	bump     func(*Source, int64)
 }
 
 func (s *Service) collect(ctx context.Context, window Window, now time.Time) ([]series, error) {
@@ -202,10 +215,21 @@ func (s *Service) collect(ctx context.Context, window Window, now time.Time) ([]
 func seriesOf(sample Sample, bump func(*Source, int64)) (series, bool) {
 	namespace := sample.Labels["namespace"]
 	parsed, err := netip.ParseAddr(sample.Labels["src"])
-	if namespace == "" || err != nil {
+	if err != nil {
 		return series{}, false
 	}
 	entry := series{namespace: namespace, address: parsed.String(), count: int64(sample.Value), bump: bump}
+	if raw, isPort := sample.Labels[labelPort]; isPort {
+		port, err := strconv.Atoi(raw)
+		if err != nil || port < 1 || port > 65535 {
+			return series{}, false
+		}
+		entry.port = port
+		return entry, true
+	}
+	if namespace == "" {
+		return series{}, false
+	}
 	for _, label := range []string{labelPostgresCluster, labelMySQLCluster} {
 		if cluster := sample.Labels[label]; cluster != "" {
 			entry.clusters = append(entry.clusters, cluster)
@@ -218,7 +242,7 @@ func (s *Service) known(ctx context.Context, found []series) (map[string][]Datab
 	seen := map[string]bool{}
 	var namespaces []string
 	for _, entry := range found {
-		if !seen[entry.namespace] {
+		if entry.port == 0 && !seen[entry.namespace] {
 			seen[entry.namespace] = true
 			namespaces = append(namespaces, entry.namespace)
 		}
@@ -230,20 +254,37 @@ func (s *Service) known(ctx context.Context, found []series) (map[string][]Datab
 	return s.Directory.DatabasesByNamespace(ctx, namespaces)
 }
 
+func (s *Service) heldPorts(ctx context.Context, found []series, since time.Time) (map[int]Database, error) {
+	seen := map[int]bool{}
+	var ports []int
+	for _, entry := range found {
+		if entry.port != 0 && !seen[entry.port] {
+			seen[entry.port] = true
+			ports = append(ports, entry.port)
+		}
+	}
+	if len(ports) == 0 {
+		return map[int]Database{}, nil
+	}
+	sort.Ints(ports)
+	return s.Directory.DatabasesByPort(ctx, ports, since)
+}
+
 type attributedSource struct {
 	database Database
 	sources  map[string]*Source
 }
 
-// attribute ties each series to exactly one database by the cluster it named.
+// attribute ties each series to exactly one database: by the port it hit when it
+// was dropped at the public edge, otherwise by the cluster it named.
 // A namespace may hold several databases, so the namespace alone is never
 // enough: a series naming no cluster, an unknown one, or more than one
 // database is counted as unattributed and shown under no database.
-func (s *Service) attribute(found []series, known map[string][]Database) (map[string]*attributedSource, int) {
+func (s *Service) attribute(found []series, known map[string][]Database, held map[int]Database) (map[string]*attributedSource, int) {
 	byProject := map[string]*attributedSource{}
 	unattributed := 0
 	for _, entry := range found {
-		database, ok := s.databaseOf(entry, known[entry.namespace])
+		database, ok := s.databaseFor(entry, known, held)
 		if !ok {
 			unattributed++
 			continue
@@ -261,6 +302,14 @@ func (s *Service) attribute(found []series, known map[string][]Database) (map[st
 		entry.bump(source, entry.count)
 	}
 	return byProject, unattributed
+}
+
+func (s *Service) databaseFor(entry series, known map[string][]Database, held map[int]Database) (Database, bool) {
+	if entry.port != 0 {
+		database, ok := held[entry.port]
+		return database, ok
+	}
+	return s.databaseOf(entry, known[entry.namespace])
 }
 
 func (s *Service) databaseOf(entry series, candidates []Database) (Database, bool) {

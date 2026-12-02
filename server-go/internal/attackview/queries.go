@@ -15,6 +15,13 @@ const (
 	labelMySQLCluster    = "cluster_my"
 	groupBy              = `sum by (namespace, src, ` + labelPostgresCluster + `, ` + labelMySQLCluster + `)`
 
+	labelPort = "port"
+	// Drops at the public edge happen before DNAT, so their destination is the node
+	// and the exporter labels them namespace "_none"; only the public port names the database.
+	publicDropTemplate = `sum by (src, ` + labelPort + `) (count_over_time({job="hubble-flows", namespace="_none"}` +
+		` | json src="flow.IP.source", verdict="flow.verdict", ` + labelPort + `="flow.l4.TCP.destination_port"` +
+		` | verdict=~"DROPPED|ERROR" | ` + labelPort + `!="" [%s]))`
+
 	hubbleStream = `{job="hubble-flows", namespace=~".+-proj-.+"}`
 	projectLogs  = `{namespace=~".+-proj-.+"}`
 	// A flow's destination labels are Cilium's "k8s:cnpg.io/cluster=<name>" and
@@ -43,6 +50,7 @@ func signals(window Window) []signal {
 	return []signal{
 		{fmt.Sprintf(droppedTemplate, span), func(src *Source, n int64) { src.DroppedFlows += n }},
 		{fmt.Sprintf(synTemplate, span), func(src *Source, n int64) { src.SynFlows += n }},
+		{fmt.Sprintf(publicDropTemplate, span), func(src *Source, n int64) { src.DroppedFlows += n }},
 		{fmt.Sprintf(postgresTemplate, span), addFailedLogin},
 		{fmt.Sprintf(mysqlTemplate, span), addFailedLogin},
 	}

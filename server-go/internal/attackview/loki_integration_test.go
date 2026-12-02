@@ -75,8 +75,9 @@ func push(t *testing.T, lokiURL string, labels map[string]string, lines ...strin
 	}
 }
 
-// hubbleFlow is a line of Cilium's static exporter: a flow in protojson, as
-// api/v1/flow/flow.proto names it (IP, l4.TCP, destination.namespace).
+// hubbleFlow is a line of Cilium's static exporter as the collector trims it:
+// time, verdict, IP.source, l4.TCP.destination_port, flags, destination.namespace
+// and labels. An admitted flow keeps the project namespace and the pod's labels.
 func hubbleFlow(source, verdict string, syn bool, namespace string) string {
 	return hubbleFlowTo(source, verdict, syn, namespace, "p1-postgres")
 }
@@ -86,10 +87,16 @@ func hubbleFlowTo(source, verdict string, syn bool, namespace, cluster string) s
 }
 
 func hubbleFlowFlags(source, verdict, flags, namespace, cluster string) string {
-	return fmt.Sprintf(`{"flow":{"time":"2026-12-02T10:00:00Z","verdict":%q,"IP":{"source":%q,"destination":"10.42.0.7","ipVersion":"IPv4"},`+
-		`"l4":{"TCP":{"source_port":51000,"destination_port":5432,"flags":{%s}}},"destination":{"namespace":%q,"pod_name":%q,"labels":["k8s:cnpg.io/cluster=%s","k8s:cnpg.io/podRole=instance","k8s:io.kubernetes.pod.namespace=a-proj-1"]},`+
-		`"Type":"L3_L4","node_name":"node-1","drop_reason_desc":"DROP_NOT_IN_SRC_RANGE"},"node_name":"node-1","time":"2026-12-02T10:00:00Z"}`,
-		verdict, source, flags, namespace, cluster+"-1", cluster)
+	return fmt.Sprintf(`{"flow":{"time":"2026-12-02T10:00:00Z","verdict":%q,"IP":{"source":%q},`+
+		`"l4":{"TCP":{"destination_port":5432,"flags":{%s}}},"destination":{"namespace":%q,"labels":["k8s:cnpg.io/cluster=%s"]}}}`,
+		verdict, source, flags, namespace, cluster)
+}
+
+// edgeDrop is a source-range drop at the public port: before DNAT, so the
+// destination is the node and the stream's namespace label is "_none".
+func edgeDrop(source string, port int) string {
+	return fmt.Sprintf(`{"flow":{"time":"2026-12-02T10:00:00Z","verdict":"DROPPED","drop_reason_desc":"DENIED_BY_LB_SRC_RANGE_CHECK","IP":{"source":%q},`+
+		`"l4":{"TCP":{"destination_port":%d,"flags":{"SYN":true}}},"destination":{"labels":["reserved:host","reserved:kube-apiserver"]}}}`, source, port)
 }
 
 func cnpgLogin(from string) string {
@@ -121,7 +128,10 @@ func TestRealLoki_FixedQueriesGroupFlowsAndLoginsPerNamespaceAndAddress(t *testi
 
 	push(t, lokiURL, map[string]string{"job": "hubble-flows", "namespace": "a-proj-1"}, hubbleFlowTo("203.0.113.77", "DROPPED", false, "a-proj-1", "p1b-postgres"),
 		hubbleFlowTo("203.0.113.78", "DROPPED", false, "a-proj-1", "no-such-postgres"))
-	directory := mapDirectory{"a-proj-1": {{ProjectID: "p1", Name: "alpha"}, {ProjectID: "p1b", Name: "alpha-two"}}, "b-proj-2": {{ProjectID: "p2", Name: "beta", MySQL: true}}}
+	push(t, lokiURL, map[string]string{"job": "hubble-flows", "namespace": "_none"},
+		edgeDrop("198.51.100.9", 30001), edgeDrop("198.51.100.9", 30001), edgeDrop("198.51.100.9", 30002), edgeDrop("198.51.100.9", 30999))
+	directory := mapDirectory{namespaces: map[string][]attackview.Database{"a-proj-1": {{ProjectID: "p1", Name: "alpha"}, {ProjectID: "p1b", Name: "alpha-two"}}, "b-proj-2": {{ProjectID: "p2", Name: "beta", MySQL: true}}}}
+	directory.ports = map[int]attackview.Database{30001: {ProjectID: "p1", Name: "alpha"}, 30002: {ProjectID: "p2", Name: "beta", MySQL: true}}
 	view := &attackview.Service{Reader: service.NewLokiReader(lokiURL, &http.Client{}), Directory: directory, ClusterOf: func(d attackview.Database) string {
 		if d.MySQL {
 			return d.ProjectID + "-mysql"
@@ -132,7 +142,7 @@ func TestRealLoki_FixedQueriesGroupFlowsAndLoginsPerNamespaceAndAddress(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !report.Sources.HubbleFlows || len(report.Databases) != 3 || report.UnattributedSeries != 1 {
+	if !report.Sources.HubbleFlows || len(report.Databases) != 3 || report.UnattributedSeries != 2 {
 		t.Fatalf("report %+v", report)
 	}
 	byID := map[string]attackview.DatabaseView{}
@@ -142,7 +152,13 @@ func TestRealLoki_FixedQueriesGroupFlowsAndLoginsPerNamespaceAndAddress(t *testi
 	if two := byID["p1b"]; len(two.Sources) != 1 || two.Sources[0].Address != "203.0.113.77" || two.Sources[0].DroppedFlows != 1 {
 		t.Errorf("second database in the namespace = %+v, want only its own flow", two)
 	}
-	alpha := byID["p1"].Sources[0]
+	if edge := sourceOf(byID["p1"], "198.51.100.9"); edge.DroppedFlows != 2 || edge.SynFlows != 0 {
+		t.Errorf("edge drops on p1's held port = %+v, want 2 drops", edge)
+	}
+	if edge := sourceOf(byID["p2"], "198.51.100.9"); edge.DroppedFlows != 1 {
+		t.Errorf("edge drop on the MySQL database's held port = %+v, want 1 drop (30999 is held by nobody and is unattributed)", edge)
+	}
+	alpha := sourceOf(byID["p1"], "203.0.113.9")
 	if alpha.Address != "203.0.113.9" || alpha.DroppedFlows != 2 || alpha.SynFlows != 1 || alpha.FailedLogins != 2 {
 		t.Errorf("alpha source = %+v, want 2 drops, 1 SYN (a dropped SYN is a drop, a SYN-ACK is no SYN), 2 failed logins (not-JSON, non-28P01 and other namespaces are not counted)", alpha)
 	}
@@ -157,14 +173,36 @@ func TestRealLoki_FixedQueriesGroupFlowsAndLoginsPerNamespaceAndAddress(t *testi
 	}
 }
 
-type mapDirectory map[string][]attackview.Database
+type mapDirectory struct {
+	namespaces map[string][]attackview.Database
+	ports      map[int]attackview.Database
+}
 
 func (m mapDirectory) DatabasesByNamespace(_ context.Context, namespaces []string) (map[string][]attackview.Database, error) {
 	out := map[string][]attackview.Database{}
 	for _, ns := range namespaces {
-		if dbs, ok := m[ns]; ok {
+		if dbs, ok := m.namespaces[ns]; ok {
 			out[ns] = dbs
 		}
 	}
 	return out, nil
+}
+
+func (m mapDirectory) DatabasesByPort(_ context.Context, ports []int, _ time.Time) (map[int]attackview.Database, error) {
+	out := map[int]attackview.Database{}
+	for _, port := range ports {
+		if db, ok := m.ports[port]; ok {
+			out[port] = db
+		}
+	}
+	return out, nil
+}
+
+func sourceOf(view attackview.DatabaseView, address string) attackview.Source {
+	for _, source := range view.Sources {
+		if source.Address == address {
+			return source
+		}
+	}
+	return attackview.Source{}
 }

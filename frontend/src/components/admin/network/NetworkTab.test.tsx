@@ -48,6 +48,12 @@ describe('NetworkTab', () => {
     expect(within(detail).getByText('3')).toBeInTheDocument();
   });
 
+  test('warns next to the counts that flow addresses may be spoofed and logins are not', async () => {
+    renderTab(report);
+    await screen.findByText('alpha');
+    expect(screen.getByText(/may be spoofed; failed logins are proof of a real client/)).toBeInTheDocument();
+  });
+
   test('names the addresses that hit three or more databases', async () => {
     renderTab(report);
     const shared = (await screen.findByRole('heading', { name: 'Shared sources' })).closest('section') as HTMLElement;

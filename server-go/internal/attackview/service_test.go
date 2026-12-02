@@ -35,7 +35,26 @@ func (f *fakeReader) CountLines(context.Context, string, int64, int64) (int64, e
 
 type fakeDirectory struct {
 	known map[string][]Database
+	ports map[int]Database
 	err   error
+	// heldSince records what the service asked for, through a pointer shared by copies.
+	heldSince *time.Time
+}
+
+func (d fakeDirectory) DatabasesByPort(_ context.Context, ports []int, heldSince time.Time) (map[int]Database, error) {
+	if d.heldSince != nil {
+		*d.heldSince = heldSince
+	}
+	if d.err != nil {
+		return nil, d.err
+	}
+	out := map[int]Database{}
+	for _, port := range ports {
+		if db, ok := d.ports[port]; ok {
+			out[port] = db
+		}
+	}
+	return out, nil
 }
 
 func (d fakeDirectory) DatabasesByNamespace(_ context.Context, namespaces []string) (map[string][]Database, error) {
@@ -80,7 +99,7 @@ func newService(reader *fakeReader, d fakeDirectory) *Service {
 
 func TestReport_GroupsEachSignalPerDatabaseAndAddress(t *testing.T) {
 	reader := &fakeReader{hubbleCnt: 5, byQuery: map[string][]Sample{
-		"verdict=~":                      {sample("a-proj-1", "203.0.113.9", 40)},
+		droppedNeedle:                    {sample("a-proj-1", "203.0.113.9", 40)},
 		"flags.SYN":                      {sample("a-proj-1", "203.0.113.9", 7)},
 		"password authentication failed": {sample("a-proj-1", "203.0.113.9", 3), sample("b-proj-2", "198.51.100.4", 2)},
 		"Access denied":                  {sample("b-proj-2", "198.51.100.4", 5)},
@@ -110,7 +129,7 @@ func TestReport_GroupsEachSignalPerDatabaseAndAddress(t *testing.T) {
 }
 
 func TestReport_SharedSourceNeedsThreeDatabases(t *testing.T) {
-	reader := &fakeReader{byQuery: map[string][]Sample{"verdict=~": {
+	reader := &fakeReader{byQuery: map[string][]Sample{droppedNeedle: {
 		sample("a-proj-1", "203.0.113.9", 1), sample("b-proj-2", "203.0.113.9", 1),
 		sample("c-proj-3", "203.0.113.9", 1), sample("a-proj-1", "198.51.100.4", 1), sample("b-proj-2", "198.51.100.4", 1),
 	}}}
@@ -129,7 +148,7 @@ func TestReport_CapsSourcesPerDatabaseButStillCountsThemForSharing(t *testing.T)
 		samples = append(samples, sample("a-proj-1", "203.0.113."+strconv.Itoa(i), float64(100-i)))
 	}
 	samples = append(samples, sample("b-proj-2", "203.0.113.30", 1), sample("c-proj-3", "203.0.113.30", 1))
-	report, err := newService(&fakeReader{byQuery: map[string][]Sample{"verdict=~": samples}}, dir()).Report(context.Background(), Window1h)
+	report, err := newService(&fakeReader{byQuery: map[string][]Sample{droppedNeedle: samples}}, dir()).Report(context.Background(), Window1h)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +164,7 @@ func TestReport_CapsSourcesPerDatabaseButStillCountsThemForSharing(t *testing.T)
 }
 
 func TestReport_DropsAddressesThatAreNotIPsAndUnknownNamespaces(t *testing.T) {
-	reader := &fakeReader{byQuery: map[string][]Sample{"verdict=~": {
+	reader := &fakeReader{byQuery: map[string][]Sample{droppedNeedle: {
 		sample("a-proj-1", "<script>alert(1)</script>", 9), sample("a-proj-1", "", 9),
 		sample("z-proj-9", "203.0.113.9", 9), sample("a-proj-1", "2001:db8::1", 2),
 	}}}
@@ -177,7 +196,7 @@ func TestReport_LokiFailureIsAnErrorNotAnEmptyList(t *testing.T) {
 }
 
 func TestReport_DirectoryFailureIsAnError(t *testing.T) {
-	reader := &fakeReader{byQuery: map[string][]Sample{"verdict=~": {sample("a-proj-1", "203.0.113.9", 1)}}}
+	reader := &fakeReader{byQuery: map[string][]Sample{droppedNeedle: {sample("a-proj-1", "203.0.113.9", 1)}}}
 	if _, err := newService(reader, fakeDirectory{err: errors.New("db down")}).Report(context.Background(), Window1h); err == nil {
 		t.Fatal("want an error")
 	}
@@ -204,11 +223,11 @@ func TestReport_QueriesAreFixedAndCarryOnlyTheWindowFromTheEnum(t *testing.T) {
 	if _, err := newService(reader, dir()).Report(context.Background(), Window24h); err != nil {
 		t.Fatal(err)
 	}
-	if len(reader.queries) != 4 {
-		t.Fatalf("queries = %d, want 4", len(reader.queries))
+	if len(reader.queries) != 5 {
+		t.Fatalf("queries = %d, want 5", len(reader.queries))
 	}
 	for _, query := range reader.queries {
-		if !strings.Contains(query, "[24h]") || !strings.Contains(query, `.+-proj-.+`) {
+		if !strings.Contains(query, "[24h]") || !(strings.Contains(query, `.+-proj-.+`) || strings.Contains(query, `namespace="_none"`)) {
 			t.Errorf("query not scoped to project namespaces and the window: %s", query)
 		}
 	}
@@ -244,7 +263,7 @@ func TestReport_TwoDatabasesInOneNamespaceAreToldApartByCluster(t *testing.T) {
 		{ProjectID: "p1", Name: "alpha"}, {ProjectID: "p2", Name: "beta"}, {ProjectID: "p3", Name: "mine", MySQL: true},
 	}}}
 	reader := &fakeReader{byQuery: map[string][]Sample{
-		"verdict=~": {
+		droppedNeedle: {
 			{Labels: map[string]string{"namespace": "a-proj-1", "src": "203.0.113.9", labelPostgresCluster: "p1-postgres"}, Value: 5},
 			{Labels: map[string]string{"namespace": "a-proj-1", "src": "203.0.113.9", labelPostgresCluster: "p2-postgres"}, Value: 2},
 		},
@@ -274,7 +293,7 @@ func TestReport_AmbiguousFlowsAreCountedUnattributedAndShownUnderNoDatabase(t *t
 		labels["namespace"], labels["src"] = "a-proj-1", "203.0.113.9"
 		return Sample{Labels: labels, Value: 9}
 	}
-	reader := &fakeReader{byQuery: map[string][]Sample{"verdict=~": {
+	reader := &fakeReader{byQuery: map[string][]Sample{droppedNeedle: {
 		flow(map[string]string{}),
 		flow(map[string]string{labelPostgresCluster: "ghost-postgres"}),
 		flow(map[string]string{labelPostgresCluster: "p1-postgres", labelMySQLCluster: "p2-postgres"}),
@@ -290,7 +309,7 @@ func TestReport_AmbiguousFlowsAreCountedUnattributedAndShownUnderNoDatabase(t *t
 
 // A pod carrying both cluster labels is fine while only one of them is a database here.
 func TestReport_OneKnownClusterAmongTwoLabelsStillAttributes(t *testing.T) {
-	reader := &fakeReader{byQuery: map[string][]Sample{"verdict=~": {
+	reader := &fakeReader{byQuery: map[string][]Sample{droppedNeedle: {
 		{Labels: map[string]string{"namespace": "a-proj-1", "src": "203.0.113.9", labelPostgresCluster: "p1-postgres", labelMySQLCluster: "other"}, Value: 1},
 	}}}
 	report, err := newService(reader, dir()).Report(context.Background(), Window1h)
@@ -307,6 +326,7 @@ func TestQueries_CarryTheirGuards(t *testing.T) {
 		all += signal.query + "\n"
 	}
 	for _, guard := range []string{
+		`namespace="_none"`,
 		`sqlstate="28P01"`,
 		`.*@'(?P<src>[^']+)' [(]using password: (YES|NO)[)]`,
 		`ack!="true"`,
@@ -314,6 +334,66 @@ func TestQueries_CarryTheirGuards(t *testing.T) {
 	} {
 		if !strings.Contains(all, guard) {
 			t.Errorf("queries lack %s", guard)
+		}
+	}
+}
+
+func portDrop(src, port string, value float64) Sample {
+	return Sample{Labels: map[string]string{"src": src, "port": port}, Value: value}
+}
+
+// A drop at the public edge has no namespace: its destination is the node. Only
+// the port a database holds ties it to that database.
+func TestReport_PublicPortDropsGoToTheDatabaseHoldingThePort(t *testing.T) {
+	held := dir()
+	held.ports = map[int]Database{30001: {ProjectID: "p1", Name: "alpha"}, 30002: {ProjectID: "p9", Name: "mine", MySQL: true}}
+	reader := &fakeReader{byQuery: map[string][]Sample{"destination_port": {
+		portDrop("198.51.100.9", "30001", 6), portDrop("198.51.100.9", "30002", 3), portDrop("198.51.100.9", "30999", 8),
+		portDrop("198.51.100.9", "notaport", 1), portDrop("198.51.100.9", "70000", 1),
+	}}}
+	report, err := newService(reader, held).Report(context.Background(), Window1h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]int64{}
+	for _, database := range report.Databases {
+		got[database.ProjectID] = database.Sources[0].DroppedFlows
+	}
+	if len(got) != 2 || got["p1"] != 6 || got["p9"] != 3 {
+		t.Fatalf("got %+v", got)
+	}
+	if report.UnattributedSeries != 1 {
+		t.Errorf("unattributed = %d, want 1 (the port nobody holds; malformed ports are dropped)", report.UnattributedSeries)
+	}
+}
+
+func TestReport_PortLookupFailureIsAnError(t *testing.T) {
+	failing := dir()
+	failing.err = errors.New("db down")
+	reader := &fakeReader{byQuery: map[string][]Sample{"destination_port": {portDrop("198.51.100.9", "30001", 1)}}}
+	if _, err := newService(reader, failing).Report(context.Background(), Window1h); err == nil {
+		t.Fatal("want an error")
+	}
+}
+
+// droppedNeedle picks the namespace-scoped dropped-flow query, not the public-edge one.
+const droppedNeedle = `verdict=~"DROPPED|ERROR" | line_format`
+
+// A port may have been freed and issued again while its old flow lines are still
+// in Loki, so the directory is asked only for ports held for the whole window.
+func TestReport_PortsMustHaveBeenHeldForTheWholeWindow(t *testing.T) {
+	for window, span := range map[Window]time.Duration{Window1h: time.Hour, Window24h: 24 * time.Hour} {
+		var asked time.Time
+		held := dir()
+		held.ports = map[int]Database{30001: {ProjectID: "p1"}}
+		held.heldSince = &asked
+		reader := &fakeReader{byQuery: map[string][]Sample{"destination_port": {portDrop("198.51.100.9", "30001", 1)}}}
+		svc := newService(reader, held)
+		if _, err := svc.Report(context.Background(), window); err != nil {
+			t.Fatal(err)
+		}
+		if want := svc.Now().Add(-span); !asked.Equal(want) {
+			t.Errorf("%s: directory asked for ports held since %v, want %v", window, asked, want)
 		}
 	}
 }
