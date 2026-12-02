@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/enginestats"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/netmeter"
@@ -37,7 +38,7 @@ func netMeterSampler(cfg config.AppConfig, store, cluster any) service.LoopSampl
 		log.Printf("net meter: the platform store keeps no metering tables; off")
 		return nil
 	}
-	source := netMeterSource(cfg, cluster)
+	source := netMeterSource(cfg, cluster, store)
 	if source == nil {
 		return nil
 	}
@@ -52,7 +53,7 @@ func netMeterSampler(cfg config.AppConfig, store, cluster any) service.LoopSampl
 	return meter
 }
 
-func netMeterSource(cfg config.AppConfig, cluster any) netmeter.Source {
+func netMeterSource(cfg config.AppConfig, cluster, store any) netmeter.Source {
 	if cfg.ProvisionerMode == "docker" {
 		engine, err := enginestats.New(cfg.DockerHost)
 		if err != nil {
@@ -71,5 +72,56 @@ func netMeterSource(cfg config.AppConfig, cluster any) netmeter.Source {
 		log.Printf("net meter: %v; off", err)
 		return nil
 	}
-	return netmeter.NewKubeSource(reader, fetcher)
+	return netmeter.NewKubeSource(withFunctionRuntimes(reader, cluster, store), fetcher)
+}
+
+// withFunctionRuntimes adds each project's function runtime to what is metered, so its egress counts toward the
+// owner's monthly allowance (EXC-899). Without a way to list the runtimes or to map a namespace to its project
+// the apps are metered as before, and that is said at boot.
+func withFunctionRuntimes(reader netmeter.ClusterReader, cluster, store any) netmeter.ClusterReader {
+	lister, listerOK := cluster.(netmeter.FunctionPodLister)
+	projects := namespaceProjectsOf(store)
+	if !listerOK || projects == nil {
+		log.Printf("net meter: function runtimes are not metered: the cluster client or the project store cannot list them")
+		return reader
+	}
+	return netmeter.WithFunctionRuntimes(reader, lister, projects)
+}
+
+// namespaceProjectsOf maps each project namespace to its project from the platform store; nil when the store
+// keeps no project list.
+func namespaceProjectsOf(store any) netmeter.NamespaceProjects {
+	instances, ok := store.(interface {
+		FindAll() ([]*domain.DatabaseInstance, error)
+	})
+	if !ok {
+		return nil
+	}
+	return func(context.Context) (map[string]string, error) {
+		all, err := instances.FindAll()
+		if err != nil {
+			return nil, err
+		}
+		return uniqueNamespaceProjects(all), nil
+	}
+}
+
+// uniqueNamespaceProjects leaves out a namespace that two projects claim: its bytes cannot be charged to either.
+func uniqueNamespaceProjects(instances []*domain.DatabaseInstance) map[string]string {
+	byNamespace := make(map[string]string, len(instances))
+	claimedTwice := map[string]bool{}
+	for _, instance := range instances {
+		if instance.Namespace == "" {
+			continue
+		}
+		if owner, seen := byNamespace[instance.Namespace]; seen && owner != instance.ProjectID {
+			claimedTwice[instance.Namespace] = true
+		}
+		byNamespace[instance.Namespace] = instance.ProjectID
+	}
+	for namespace := range claimedTwice {
+		log.Printf("net meter: namespace %q is claimed by more than one project; its function runtime is not metered", namespace)
+		delete(byNamespace, namespace)
+	}
+	return byNamespace
 }
