@@ -274,3 +274,29 @@ func TestStorageAllocated_SkipsTerminatingNamespaces(t *testing.T) {
 		t.Errorf("tenant bytes = %d, want the terminating namespace's volume still counted (%d)", got.TenantBytes, want)
 	}
 }
+
+func TestRequireNoexecStorageClassDoesNotTakeAReadFailureForNoexec(t *testing.T) {
+	c, clientset, _ := budgetFakeClient()
+	clientset.PrependReactor("get", "storageclasses", func(k8stesting.Action) (bool, runtime.Object, error) {
+		return true, nil, errors.New("api down")
+	})
+	err := c.RequireNoexecStorageClass(context.Background(), "noexec")
+	if err == nil || errors.Is(err, ErrStorageNotNoexec) {
+		t.Errorf("err = %v, want a read failure that is not a verdict on the class", err)
+	}
+}
+
+func TestMockStorageClassChecksAnswerWhatTheyAreTold(t *testing.T) {
+	mock := NewMockClient()
+	ctx := context.Background()
+	if mock.RequireNoexecStorageClass(ctx, "c") != nil || mock.RequireSizedStorageClass(ctx, "c", nil) != nil {
+		t.Fatal("a fresh mock refused a class")
+	}
+	mock.NoexecClassErr, mock.SizedClassErr = ErrStorageNotNoexec, ErrStorageNotSized
+	if !errors.Is(mock.RequireNoexecStorageClass(ctx, "c"), ErrStorageNotNoexec) || !errors.Is(mock.RequireSizedStorageClass(ctx, "c", nil), ErrStorageNotSized) {
+		t.Error("the mock did not answer the errors it was given")
+	}
+	if len(mock.Calls) != 2 || mock.Calls[0] != "RequireSizedStorageClass:c" {
+		t.Errorf("calls %v", mock.Calls)
+	}
+}
