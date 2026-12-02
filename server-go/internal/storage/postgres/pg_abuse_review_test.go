@@ -430,6 +430,7 @@ func TestProjectSubject_ReadsOneProjectWithItsOwnerAndTier(t *testing.T) {
 	}
 	if _, found, err := store.ProjectSubject(context.Background(), "p-nobody"); found || err != nil {
 		t.Fatalf("an unknown project is not found, not an error: %v %v", found, err)
+	}
 }
 
 func eventActions(t *testing.T, store *Store, reviewID int64) []string {
