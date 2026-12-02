@@ -126,6 +126,24 @@ func (z *CreditZeroStore) Holdings(ctx context.Context, orgID string) (creditzer
 	return held, err
 }
 
+// The two queries join planbudget's constants and bind every value; they are constants so no
+// formatted text reaches the driver.
+const (
+	inTransitionSQL = `
+		SELECT EXISTS (SELECT 1 FROM database_instances
+		               WHERE org_id = $1 AND status = ANY($2)
+		                 AND COALESCE(updated_at, created_at, 'epoch'::timestamptz) > now() - make_interval(secs => $4))
+		    OR EXISTS (SELECT 1 FROM ` + planbudget.OrgAppsFrom + `
+		               WHERE ` + planbudget.AppOrgID + ` = $1 AND a.status = ANY($3) AND a.updated_at > now() - make_interval(secs => $4))
+		    OR EXISTS (SELECT 1 FROM app_deploys x, ` + planbudget.OrgAppsFrom + `
+		               WHERE a.project_id = x.project_id AND a.id = x.app_id AND ` + planbudget.AppOrgID + ` = $1 AND x.status IN ($5, $6) AND x.created_at > now() - make_interval(secs => $4))`
+
+	runningAppsSQL = `
+		SELECT a.project_id, a.id, a.name, a.doc, a.created_at, COALESCE(pc.id, '')
+		FROM ` + planbudget.OrgAppsFrom + `
+		WHERE ` + planbudget.AppOrgID + ` = $1 AND a.status = $2 AND COALESCE((a.doc->>'replicas')::int, 0) > 0`
+)
+
 // inTransition says whether a database or app of the org is starting, stopping, resuming or being
 // restored right now. A state that is meant to pass but has lasted longer than the transition age
 // (a provision that failed, a restore that never ended) no longer counts: it must not hold the org
@@ -133,14 +151,7 @@ func (z *CreditZeroStore) Holdings(ctx context.Context, orgID string) (creditzer
 // pauses or resumes: one that was created and never deployed sits in PROVISIONING indefinitely.
 func (z *CreditZeroStore) inTransition(ctx context.Context, orgID string) (bool, error) {
 	var moving bool
-	err := z.db.QueryRowContext(ctx, `
-		SELECT EXISTS (SELECT 1 FROM database_instances
-		               WHERE org_id = $1 AND status = ANY($2)
-		                 AND COALESCE(updated_at, created_at, 'epoch'::timestamptz) > now() - make_interval(secs => $4))
-		    OR EXISTS (SELECT 1 FROM `+planbudget.OrgAppsFrom+`
-		               WHERE `+planbudget.AppOrgID+` = $1 AND a.status = ANY($3) AND a.updated_at > now() - make_interval(secs => $4))
-		    OR EXISTS (SELECT 1 FROM app_deploys x, `+planbudget.OrgAppsFrom+`
-		               WHERE a.project_id = x.project_id AND a.id = x.app_id AND `+planbudget.AppOrgID+` = $1 AND x.status IN ($5, $6) AND x.created_at > now() - make_interval(secs => $4))`,
+	err := z.db.QueryRowContext(ctx, inTransitionSQL,
 		orgID, pq.Array(transitionalDatabaseStatuses), pq.Array(transitionalAppStatuses), z.transitionAge.Seconds(),
 		apphost.DeployStatusPending, apphost.DeployStatusRolling).Scan(&moving)
 	return moving, err
@@ -177,10 +188,7 @@ func (z *CreditZeroStore) runningDatabases(ctx context.Context, orgID string) ([
 }
 
 func (z *CreditZeroStore) runningApps(ctx context.Context, orgID string) ([]creditzero.Service, error) {
-	rows, err := z.db.QueryContext(ctx, `
-		SELECT a.project_id, a.id, a.name, a.doc, a.created_at, COALESCE(pc.id, '')
-		FROM `+planbudget.OrgAppsFrom+`
-		WHERE `+planbudget.AppOrgID+` = $1 AND a.status = $2 AND COALESCE((a.doc->>'replicas')::int, 0) > 0`, orgID, apphost.StatusRunning)
+	rows, err := z.db.QueryContext(ctx, runningAppsSQL, orgID, apphost.StatusRunning)
 	if err != nil {
 		return nil, fmt.Errorf("read running apps: %w", err)
 	}
