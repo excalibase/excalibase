@@ -52,10 +52,10 @@ export function BackfillPanel({ projectId, getSql }: BackfillPanelProps) {
         Walks the table by primary key, commits each batch on its own and waits out a busy lock. Write the UPDATE so running it twice is harmless, for example SET col = value WHERE col IS NULL.
       </p>
       <div className="mt-3 flex flex-wrap items-end gap-3">
-        <label className="text-xs text-text-secondary">Rows per batch
+        <label className="text-xs text-text-secondary"><span>Rows per batch</span>
           <input type="number" min={1} max={100000} value={batchSize} onChange={(e) => setBatchSize(Number(e.target.value))} className={`${FIELD} mt-1 block`} />
         </label>
-        <label className="text-xs text-text-secondary">Pause between batches (ms)
+        <label className="text-xs text-text-secondary"><span>Pause between batches (ms)</span>
           <input type="number" min={0} max={60000} value={pauseMs} onChange={(e) => setPauseMs(Number(e.target.value))} className={`${FIELD} mt-1 block`} />
         </label>
         <button type="button" className={BUTTON} onClick={begin} disabled={start.isPending} data-testid="start-backfill">Run in batches</button>
@@ -99,9 +99,7 @@ function BackfillRow({ backfill, stopping, continuing, onStop, onContinue }: Bac
         <span className="text-xs text-text-secondary">{STATUS[backfill.status]}{stoppingNote}</span>
       </div>
       {percent !== null && (
-        <div role="progressbar" aria-label={`Progress of ${backfill.table}`} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} className="mt-2 h-2 overflow-hidden rounded bg-border-primary">
-          <div className="h-full bg-purple-500" style={{ width: `${percent}%` }} />
-        </div>
+        <progress aria-label={`Progress of ${backfill.table}`} value={percent} max={100} className="mt-2 block h-2 w-full overflow-hidden rounded accent-purple-500" />
       )}
       <p className="mt-1 text-xs text-text-tertiary">{backfill.rowsDone.toLocaleString()} rows changed in {backfill.batches} batches{progressNote}</p>
       {backfill.message && <p className="mt-1 text-xs text-text-secondary">{backfill.message}</p>}

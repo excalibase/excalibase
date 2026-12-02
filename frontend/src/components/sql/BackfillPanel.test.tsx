@@ -47,7 +47,7 @@ describe('BackfillPanel', () => {
   test('shows progress for a running backfill and stops it', async () => {
     renderPanel([job()]);
     const bar = await screen.findByRole('progressbar', { name: 'Progress of orders' });
-    expect(bar).toHaveAttribute('aria-valuenow', '40');
+    expect(bar).toHaveValue(40);
     expect(screen.getByText(/1,500 rows changed in 3 batches, 40%/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: STOP }));
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(`${BASE}/bf-1/stop`));
