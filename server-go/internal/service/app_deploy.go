@@ -138,9 +138,10 @@ type AppDeployService struct {
 	mu     sync.Mutex
 	active map[string]*activeRollout // keyed by app id
 	// gapMeters measure the switch of disk apps' deploys, keyed by deploy id; gapPoll is the sampling interval.
-	gapMu     sync.Mutex
-	gapMeters map[string]*gapMeter
-	gapPoll   time.Duration
+	gapMu       sync.Mutex
+	gapMeters   map[string]*gapMeter
+	gapPoll     time.Duration
+	gapLifetime time.Duration
 	// enforcing lets one plan-change sweep run at a time.
 	enforcing sync.Mutex
 }
@@ -530,7 +531,6 @@ func (s *AppDeployService) commitWorkload(ctx context.Context, app, target *apph
 	}
 	s.beginGapMeter(ctx, render.DeployID, namespace, k8s.AppObjectName(target.Name), target)
 	if err := s.runtime.ApplyAppWorkload(ctx, namespace, workload); err != nil {
-		s.dropGapMeter(render.DeployID)
 		return fmt.Errorf("apply app workload: %w", err)
 	}
 	if err := s.confirmPullAuth(ctx, app.ProjectID, namespace, render.PullAuth); err != nil {

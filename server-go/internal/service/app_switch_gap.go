@@ -77,7 +77,7 @@ func (s *AppDeployService) beginGapMeter(ctx context.Context, deployID, namespac
 	}
 	var stale []*gapMeter
 	for id, old := range s.gapMeters { // a meter whose deploy never reached its watch must not stay forever
-		if now.Sub(old.began) > gapMeterLifetime {
+		if now.Sub(old.began) > s.meterLifetime() {
 			stale = append(stale, old)
 			delete(s.gapMeters, id)
 		}
@@ -95,6 +95,13 @@ func (s *AppDeployService) beginGapMeter(ctx context.Context, deployID, namespac
 
 // gapMeterLifetime bounds a meter, and its sampler, whose deploy never reaches its watch.
 const gapMeterLifetime = time.Hour
+
+func (s *AppDeployService) meterLifetime() time.Duration {
+	if s.gapLifetime > 0 {
+		return s.gapLifetime
+	}
+	return gapMeterLifetime
+}
 
 // gapSampleTimeout bounds one read, so a hung API call cannot hold the watch.
 const gapSampleTimeout = 5 * time.Second
@@ -122,7 +129,7 @@ func (s *AppDeployService) sampleGap(meter *gapMeter, namespace, name string) {
 	}
 	ticker := time.NewTicker(poll)
 	defer ticker.Stop()
-	expiry := time.NewTimer(gapMeterLifetime)
+	expiry := time.NewTimer(s.meterLifetime())
 	defer expiry.Stop()
 	sample := func() {
 		ctx, cancel := context.WithTimeout(context.Background(), gapSampleTimeout)

@@ -141,12 +141,12 @@ func (r *slowApply) AppReadyReplicas(ctx context.Context, namespace, name string
 func TestDiskDeploy_GapCoversTheApplyAndClosesOnTheLastSample(t *testing.T) {
 	app := sampleDiskApp()
 	svc, deploys, kube := newDiskDeployService(t, app, 20)
-	svc.gapPoll = 5 * time.Millisecond
+	svc.gapPoll = 40 * time.Millisecond // a tick cannot see the end of the rollout before the last sample does
 	key := testDeployNamespace + "/" + k8s.AppObjectName(app.Name)
 	kube.AppAvailable[key] = 1
 	svc.runtime = &slowApply{AppRuntime: kube, during: func() {
 		kube.SetAppAvailable(key, 0)
-		time.Sleep(150 * time.Millisecond)
+		time.Sleep(250 * time.Millisecond)
 	}}
 	kube.AppRolloutFunc = func(context.Context, string, string, string, time.Duration) error {
 		kube.SetAppAvailable(key, 1)
@@ -161,8 +161,8 @@ func TestDiskDeploy_GapCoversTheApplyAndClosesOnTheLastSample(t *testing.T) {
 	if report == nil || report.Switch == nil {
 		t.Fatalf("a disk app's deploy reports its switch: %+v", report)
 	}
-	if got := report.Switch.GapMillis; got < 120 {
-		t.Errorf("gap %d ms: the copy was down for 150 ms inside the apply", got)
+	if got := report.Switch.GapMillis; got < 150 {
+		t.Errorf("gap %d ms: the copy was down for 250 ms inside the apply", got)
 	}
 }
 
@@ -178,11 +178,7 @@ func TestDiskDeploy_ARolloutThatEndsLeavesNoSamplerRunning(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForDeployStatus(t, deploys, returned.ID, apphost.DeployStatusSucceeded)
-	before := counter.reads.Load()
-	time.Sleep(30 * time.Millisecond)
-	if after := counter.reads.Load(); after != before {
-		t.Errorf("the sampler kept reading after the rollout ended: %d reads", after-before)
-	}
+	assertSamplerStopped(t, counter)
 }
 
 func TestDiskDeploy_AnUnreadableAppBeforeTheSwitchGetsNoMeter(t *testing.T) {
@@ -250,5 +246,63 @@ func TestRecordSwitch_KeepsWhatTheReportAlreadySays(t *testing.T) {
 	stored := deploys.getByID(returned.ID).Spec.Report
 	if stored == nil || stored.Stage != apphost.StageRollout || stored.Switch == nil || stored.Switch.GapMillis != 1500 {
 		t.Errorf("report %+v: the switch is added to what was there", stored)
+	}
+}
+
+func TestDiskDeploy_AFailureAfterTheApplyStopsTheSampler(t *testing.T) {
+	app := sampleDiskApp()
+	svc, deploys, kube := newDiskDeployService(t, app, 20)
+	svc.gapPoll = time.Millisecond
+	kube.AppAvailable[testDeployNamespace+"/"+k8s.AppObjectName(app.Name)] = 1
+	counter := &slowApply{AppRuntime: kube, during: func() {}}
+	svc.runtime = counter
+	svc.domainSync = func(context.Context, string, *apphost.App) error { return errors.New("route refused") }
+	returned, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForDeployStatus(t, deploys, returned.ID, apphost.DeployStatusFailed)
+	assertSamplerStopped(t, counter)
+}
+
+func TestDiskDeploy_AWatchThisReplicaDoesNotHoldStopsTheSampler(t *testing.T) {
+	app := sampleDiskApp()
+	svc, _, kube := newDiskDeployService(t, app, 20)
+	svc.gapPoll = time.Millisecond
+	key := testDeployNamespace + "/" + k8s.AppObjectName(app.Name)
+	kube.AppAvailable[key] = 1
+	counter := &slowApply{AppRuntime: kube, during: func() {}}
+	svc.runtime = counter
+	svc.beginGapMeter(context.Background(), "dep-x", testDeployNamespace, k8s.AppObjectName(app.Name), app)
+	svc.releasing.Store(true) // a stopping replica refuses to claim the watch
+	svc.watch(context.Background(), apphost.Deploy{ID: "dep-x", AppID: app.ID, ProjectID: app.ProjectID}, testDeployNamespace, app.Name)
+	assertSamplerStopped(t, counter)
+	svc.gapMu.Lock()
+	defer svc.gapMu.Unlock()
+	if len(svc.gapMeters) != 0 {
+		t.Errorf("%d meters left", len(svc.gapMeters))
+	}
+}
+
+func TestBeginGapMeter_ASamplerEndsOnItsOwnAtTheLifetime(t *testing.T) {
+	app := sampleDiskApp()
+	svc, _, kube := newDiskDeployService(t, app, 20)
+	svc.gapLifetime = 20 * time.Millisecond
+	kube.AppAvailable[testDeployNamespace+"/"+k8s.AppObjectName(app.Name)] = 1
+	svc.beginGapMeter(context.Background(), "dep-y", testDeployNamespace, k8s.AppObjectName(app.Name), app)
+	meter := svc.takeGapMeter("dep-y")
+	select {
+	case <-meter.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a sampler nobody ended must stop at its lifetime")
+	}
+}
+
+func assertSamplerStopped(t *testing.T, counter *slowApply) {
+	t.Helper()
+	before := counter.reads.Load()
+	time.Sleep(30 * time.Millisecond)
+	if after := counter.reads.Load(); after != before {
+		t.Errorf("the sampler kept reading: %d reads", after-before)
 	}
 }
