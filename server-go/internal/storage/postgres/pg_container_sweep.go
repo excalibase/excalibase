@@ -103,7 +103,7 @@ func (s *Store) StuckServices(ctx context.Context, containerID string) ([]domain
 // Service backups are never touched: a backup is deleted through its own retention and delete path.
 func (s *Store) ClearDerivedRows(ctx context.Context, containerID string) error {
 	for _, table := range []string{"service_metrics", "service_pauses"} {
-		if _, err := s.db.ExecContext(ctx, `DELETE FROM `+table+` t USING projects p WHERE p.id = t.container_id AND p.id = $1 AND p.status = 'DELETED'`, containerID); err != nil {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM `+table+` t USING projects p WHERE p.id = t.container_id AND p.id = $1 AND p.status = 'DELETED'`, containerID); err != nil { //nolint:gosec // the table is from the fixed pair above, never from input
 			return fmt.Errorf("clear %s of %s: %w", table, containerID, err)
 		}
 	}

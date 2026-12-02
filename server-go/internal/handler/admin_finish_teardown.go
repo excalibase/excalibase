@@ -18,8 +18,10 @@ import (
 )
 
 const (
-	serviceKindApp  = "app"
-	serviceKindSite = "site"
+	statusPartial        = "partial"
+	auditResourceProject = "project"
+	serviceKindApp       = "app"
+	serviceKindSite      = "site"
 )
 
 // ContainerTeardownStore is what finishing a stuck container reads and sweeps.
@@ -89,7 +91,7 @@ func (h *AdminHandler) FinishTeardown(w http.ResponseWriter, r *http.Request) {
 		httpError(w, "finish teardown is not available", http.StatusServiceUnavailable)
 		return
 	}
-	containerID := chi.URLParam(r, "projectId")
+	containerID := chi.URLParam(r, snapshotProjectParam)
 	if !domain.IsContainerID(containerID) {
 		httpError(w, errNotFound, http.StatusNotFound)
 		return
@@ -114,7 +116,7 @@ func (h *AdminHandler) FinishTeardown(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := h.finishContainer(r.Context(), containerID, body.ConfirmDeleteDisk)
 	h.auditFireAndForget(r, &domain.AuditEntry{
-		UserID: auditUserID(r), Action: "admin.finish_teardown", Resource: "project", ResourceID: containerID,
+		UserID: auditUserID(r), Action: "admin.finish_teardown", Resource: auditResourceProject, ResourceID: containerID,
 		Details: fmt.Sprintf("org=%s apps=%d sites=%d failed=%d error=%t reason=%q", container.OrgID, result.RemovedApps, result.RemovedSites, len(result.Failed), err != nil, cleanAdminReason(body.Reason)),
 	})
 	if err != nil {
@@ -148,7 +150,7 @@ func (h *AdminHandler) finishContainer(ctx context.Context, containerID string, 
 		return result, err
 	}
 	if !stillMarked {
-		result.Status, result.Note = "partial", reusedNote
+		result.Status, result.Note = statusPartial, reusedNote
 		return result, nil
 	}
 	if err := h.teardownStore.ClearDerivedRows(ctx, containerID); err != nil {
@@ -159,7 +161,7 @@ func (h *AdminHandler) finishContainer(ctx context.Context, containerID string, 
 	}
 	if !result.ContainerRemoved {
 		if h.reused(ctx, containerID) {
-			result.Status, result.Note = "partial", reusedNote
+			result.Status, result.Note = statusPartial, reusedNote
 			return result, nil
 		}
 		if result.HoldingBackups, err = h.teardownStore.HoldingBackups(ctx, containerID); err != nil {
@@ -170,7 +172,7 @@ func (h *AdminHandler) finishContainer(ctx context.Context, containerID string, 
 		}
 	}
 	if len(result.Failed) > 0 || !result.ContainerRemoved {
-		result.Status = "partial"
+		result.Status = statusPartial
 	}
 	return result, nil
 }
