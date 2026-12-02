@@ -122,8 +122,10 @@ type AppDeployService struct {
 	runtimeLimiter RuntimeLimiter
 	// rolloutsResumed: the rollout sweeper has looked at the deploys left unfinished once.
 	rolloutsResumed atomic.Bool
-	lastLimitSweep  time.Time
-	limitPause      time.Duration
+	// appHostingOff: limits passes leave apps alone; only function runtimes are held to their plan.
+	appHostingOff  atomic.Bool
+	lastLimitSweep time.Time
+	limitPause     time.Duration
 
 	// owner names this replica in the claims it holds on the deploys it watches; claimLease is
 	// how long a claim lives unrenewed, claimRenew how often a watch renews it.
@@ -737,6 +739,16 @@ func (s *AppDeployService) sweepIfLeader(ctx context.Context, leader LeaderCheck
 	}
 	s.rolloutsResumed.Store(true)
 }
+
+// AppHostingOff says app hosting is off: there are no unfinished deploys to wait for, so the limits sweep
+// need not wait for the rollout sweeper that never starts, and apps left behind are not touched.
+func (s *AppDeployService) AppHostingOff() {
+	s.appHostingOff.Store(true)
+	s.rolloutsResumed.Store(true)
+}
+
+// RolloutsSettled is whether the unfinished deploys have been looked at once.
+func (s *AppDeployService) RolloutsSettled() bool { return s.rolloutsResumed.Load() }
 
 func (s *AppDeployService) cancelActive(appID string) {
 	s.mu.Lock()
