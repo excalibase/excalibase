@@ -7,8 +7,8 @@ shows no "Try again". The customer retries from the database Overview. Staff ste
    attempt's backups could not be cleared yet": the old namespace is terminating or the backups are not
    cleared; wait a few minutes and retry. `429`: three attempts an hour, five minutes apart; the
    `Retry-After` header or the message says when. `409` "this project cannot be retried automatically": the
-   rollback was not proven complete, or the project is protected, a failed restore or upgrade, or already
-   runs without a database. `409` "only a failed project can be retried": the project is not failed.
+   rollback was not proven complete, or the project is protected, a failed restore or upgrade, a project restored from another project, or already
+   runs without a database. `409` "only a failed project can be retried": the project is not failed. On Kubernetes this is also the answer after a retry whose build failed (the project then runs without a database): use `POST /api/provision/{id}/database` for the next attempt.
    `409` "created in another deployment mode": the project belongs to a Kubernetes install and this one is a
    single host, or the other way round. `503` "not available on this install": the attempt or audit store is
    not wired.
@@ -21,4 +21,5 @@ shows no "Try again". The customer retries from the database Overview. Staff ste
 4. **Never raise the cap with SQL.** The attempts are the customer's protection and ours against a build
    loop; if a project truly needs another attempt, wait for the hour to pass.
 5. **After a retry that fails again** the failure reason on the project is the new one; send the customer
-   to contact support only after two attempts with the same kind.
+   to contact support only after two attempts with the same kind (staff policy, not enforced in code).
+   On Kubernetes a second attempt goes through `POST /api/provision/{id}/database`, not `/retry`.

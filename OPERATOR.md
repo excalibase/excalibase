@@ -243,7 +243,7 @@ It is behind the server flag `failedretry` (off by default: `FEATURE_FAILEDRETRY
 in the chart's `env` or the single-host `.env`; the route answers `404` while
 off) and Studio shows the button only with `studio_v2` on as well.
 
-- Who: an Admin of the project's organisation. The request has no body; the
+- Who: an Admin of the project's organisation. The request has no body (`{}` is accepted, anything else is `400`; `Prefer: respond-async` answers `202`); the
   project's own recorded choices (engine, version, storage class, parameters,
   backup settings) are the request. Tags are not kept (they are not written on
   create either).
@@ -264,7 +264,10 @@ off) and Studio shows the button only with `studio_v2` on as well.
   is returned once.
 - A retry that fails again leaves the project as the add-database path does on
   Kubernetes (running without a database, the failure on the row) and as a
-  create does on a single host (`FAILED`).
+  create does on a single host (`FAILED`). On Kubernetes the project is then no
+  longer failed, so `/retry` answers `409`; build again with
+  `POST /api/provision/{id}/database`. On a single host the audit outcome is
+  still `failed_no_database` although the project stays `FAILED`.
 - Audit: `project_audit` holds `retry_requested` (every attempt that counts toward the cap, with
   the failure kind) and `retry_finished` (`active` or `failed_no_database`).
   Staff steps are in `docs/runbooks/failed-project-retry.md`.
