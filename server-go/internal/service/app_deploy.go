@@ -512,8 +512,17 @@ func (s *AppDeployService) apply(ctx context.Context, app *apphost.App, planned 
 	commit := func(ctx context.Context) error {
 		return s.commitWorkload(ctx, app, target, workload, render, namespace)
 	}
+	prepare := s.preparer(target, workload, namespace)
 	if len(cfg.PreDeployCommand) > 0 && cfg.Replicas > 0 {
-		return s.startWithPreDeploy(ctx, deploy, target, render, commit, namespace, name)
+		return s.startWithPreDeploy(ctx, deploy, target, render, func(ctx context.Context) error {
+			if err := prepare(ctx); err != nil {
+				return err
+			}
+			return commit(ctx)
+		}, namespace, name)
+	}
+	if s.preparesSwitch(ctx, target) {
+		return s.startPrepared(ctx, deploy, target, prepare, commit, namespace, name)
 	}
 	if err := commit(ctx); err != nil {
 		s.fail(ctx, deploy, err, namespace, name)
@@ -533,9 +542,6 @@ func (s *AppDeployService) commitWorkload(ctx context.Context, app, target *apph
 	}
 	if err := s.runtime.CreateAppDisk(ctx, namespace, target, s.render.DiskStorageClass, s.diskJobsFor(ctx)); err != nil {
 		return fmt.Errorf("create the app's disk: %w", err)
-	}
-	if err := s.prepareSwitch(ctx, target, workload, namespace); err != nil {
-		return err
 	}
 	s.beginGapMeter(ctx, render.DeployID, namespace, k8s.AppObjectName(target.Name), target)
 	if err := s.runtime.ApplyAppWorkload(ctx, namespace, workload); err != nil {

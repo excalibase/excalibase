@@ -437,6 +437,8 @@ services:
       FEATURE_PROJECTCONTAINERS: ${FEATURE_PROJECTCONTAINERS:-false}
       # New app disks are ReadWriteOncePod on Kubernetes (EXC-917); a single host has no such mode and ignores it.
       FEATURE_APP_DISK_RWOP: ${FEATURE_APP_DISK_RWOP:-false}
+      # An app with a disk gets its next version ready while the old copy serves, so the gap is only the stop and the start (EXC-917).
+      FEATURE_APP_DISK_PREPARED_SWITCH: ${FEATURE_APP_DISK_PREPARED_SWITCH:-false}
       FREELIMITS_FREE_EGRESS_BPS: ${FREELIMITS_FREE_EGRESS_BPS:-}
       FREELIMITS_FREE_DENY_WEBSOCKET: ${FREELIMITS_FREE_DENY_WEBSOCKET:-}
       FREELIMITS_STANDARD_EGRESS_BPS: ${FREELIMITS_STANDARD_EGRESS_BPS:-}

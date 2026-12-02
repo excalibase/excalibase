@@ -82,6 +82,10 @@ Off by default (Helm `env.FEATURE_PROJECTSTORESHADOW`, or `.env` on a single hos
 
 Off by default (Helm `features.projectContainers`, or `.env` on a single host; same on both). On, a project can be created empty (`POST /api/projects`), listed with what it holds (`GET /api/projects`, `GET /api/projects/{id}/services`) and deleted while it holds nothing (`DELETE /api/projects/{id}`). Creating takes a project slot of the org's plan. Off, none of these routes is mounted and a `prj-` id is an unknown project everywhere. Turn it on only once every instance runs the release that counts slots by container (R3), because an older binary does not see an empty container and would hand out its slot again.
 
+#### Prepared switch for apps with a disk (EXC-917, `FEATURE_APP_DISK_PREPARED_SWITCH`)
+
+Off by default (Helm `env.FEATURE_APP_DISK_PREPARED_SWITCH`, or `.env` on a single host; same on both). On, a deploy of an app with a disk gets the new version ready while the old copy still serves: on Kubernetes a short-lived Job pulls the new image onto the node the old pod runs on (the container is made but never started, so no code of the image runs), on a single host the new container is created before the old one stops. The old copy still stops before the new one starts, so there is one writer. An image that cannot be pulled fails the deploy before anything stops. See `docs/deploy-checks.md`.
+
 #### Access keys (EXC-763, `FEATURE_ACCESSKEYS`)
 
 Off by default (Helm `env.FEATURE_ACCESSKEYS`, or `.env` on a single host; same on both). On, `POST /api/auth/tokens` mints an **access key** instead of an `excb_` token: a public **access key ID** (`EXCK` and 16 characters, safe to log and show) and a **secret access key** (43 characters, shown once). Clients send one header, `Authorization: Bearer <accessKeyId>.<secretAccessKey>`, which is the `token` field of the response; nothing about MCP, the SDK or a script changes except the string.

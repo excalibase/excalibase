@@ -139,6 +139,8 @@ env:
   FEATURE_PROJECTCONTAINERS: "false"
   # New app disks are ReadWriteOncePod (EXC-917): the scheduler never runs two pods on one disk. Needs Kubernetes 1.29+; existing disks keep ReadWriteOnce. Off until "true".
   FEATURE_APP_DISK_RWOP: "false"
+  # An app with a disk gets its next version ready while the old copy serves, so the gap is only the stop and the start (EXC-917). Off until "true".
+  FEATURE_APP_DISK_PREPARED_SWITCH: "false"
 
 platformDB:
   enabled: true

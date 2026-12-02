@@ -76,3 +76,38 @@ func TestPreparedSwitch_AnImageThatCannotBePulledStopsTheDeployBeforeAnythingCha
 		t.Fatal("setup")
 	}
 }
+
+// The wait for the pull can take minutes: it belongs to the watch, not to the deploy request that holds the lease.
+func TestPreparedSwitch_TheWaitForThePullIsNotInTheRequest(t *testing.T) {
+	app := sampleDiskApp()
+	svc, deploys, kube := newDiskDeployService(t, app, 20)
+	svc.SetFeatureFlags(features.NewStatic(features.AppDiskPreparedSwitch))
+	var watch func()
+	svc.async = func(f func()) { watch = f }
+	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if callIndex(kube.Calls, "PrepareAppSwitch:") >= 0 || deploys.getByID(deploy.ID).Status != apphost.DeployStatusPending {
+		t.Fatalf("the request must return before the spare runs: %v, status %s", kube.Calls, deploys.getByID(deploy.ID).Status)
+	}
+	watch()
+	prepare, apply := callIndex(kube.Calls, "PrepareAppSwitch:"), callIndex(kube.Calls, "ApplyAppWorkload:")
+	if prepare < 0 || apply < prepare {
+		t.Errorf("the watch prepares, then applies: %v", kube.Calls)
+	}
+}
+
+func TestPreparedSwitch_APreDeployCommandStillPreparesBeforeTheSwitch(t *testing.T) {
+	app := sampleDiskApp()
+	app.PreDeployCommand = []string{"migrate"}
+	svc, _, kube := newDiskDeployService(t, app, 20)
+	svc.SetFeatureFlags(features.NewStatic(features.AppDiskPreparedSwitch))
+	if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1"); err != nil {
+		t.Fatal(err)
+	}
+	run, prepare, apply := callIndex(kube.Calls, "RunPreDeploy:"), callIndex(kube.Calls, "PrepareAppSwitch:"), callIndex(kube.Calls, "ApplyAppWorkload:")
+	if run < 0 || prepare < run || apply < prepare {
+		t.Errorf("command, then spare, then apply: %v", kube.Calls)
+	}
+}

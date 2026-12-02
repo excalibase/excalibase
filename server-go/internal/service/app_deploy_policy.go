@@ -117,7 +117,11 @@ func (s *AppDeployService) switchUnderLease(ctx context.Context, deploy *apphost
 		return false
 	}
 	s.setStatus(deploy, apphost.DeployStatusRolling, "", nil)
-	s.saveReport(deploy, &apphost.DeployReport{Stage: apphost.StageRollout, PreDeploy: deploy.Spec.Report.PreDeploy})
+	var preDeploy *apphost.PreDeployRun
+	if deploy.Spec.Report != nil {
+		preDeploy = deploy.Spec.Report.PreDeploy
+	}
+	s.saveReport(deploy, &apphost.DeployReport{Stage: apphost.StageRollout, PreDeploy: preDeploy})
 	return true
 }
 
