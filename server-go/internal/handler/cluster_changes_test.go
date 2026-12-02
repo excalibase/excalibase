@@ -407,3 +407,48 @@ func TestSetCopiesTakesAcceptWritePause(t *testing.T) {
 		t.Fatalf("got %d: %s", w.Code, w.Body.String())
 	}
 }
+
+// The flag must travel from the body to the service: without it a MySQL database cannot grow.
+func TestSetCopies_MySQLGrowsOnlyWhenTheBodyAcceptsTheWritePause(t *testing.T) {
+	store, _ := storage.NewFileSystemStore(t.TempDir())
+	if err := store.Create(&domain.DatabaseInstance{
+		ProjectID: "my-db", OrgID: "org1", DBType: domain.MySQL, Tier: domain.Standard,
+		Namespace: "org1-my-db", Status: "ACTIVE", MySQLVersion: "8.4.10",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	mock := k8s.NewMockClient()
+	image, _ := config.MySQLImage("8.4.10")
+	cluster, _ := k8s.BuildMySQLCluster(k8s.MySQLClusterOpts{ProjectID: "my-db", Namespace: "org1-my-db", Image: image,
+		Tier: config.TierConfig{Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5"}})
+	if err := mock.ApplyCRD(context.Background(), k8s.MOCOClusterGVR, "org1-my-db", cluster); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		mock.Capacity.Nodes = append(mock.Capacity.Nodes, k8s.NodeCapacity{
+			Name: fmt.Sprintf("node-%d", i), AllocatableCPUMilli: 8000, AllocatableMemBytes: 32 << 30})
+	}
+	orgs := fakestore.NewOrgs()
+	orgs.AddOrg("org1", domain.Standard)
+	svc := service.NewProvisioningService(store, provisioner.NewFactory(provisioner.NewMySQLProvisioner(mock)), mock)
+	svc.SetOrgStore(orgs)
+	svc.SetFeatures(features.NewStatic(features.DBHA))
+	svc.SetBackgroundRunner(func(func()) {})
+	h := NewProvisioningHandler(svc, &adminOrgStore{})
+	h.SetInstanceStore(store)
+	r := chi.NewRouter()
+	r.Put("/api/provision/{projectId}/copies", h.SetCopies)
+
+	refused := doRequest(r, "PUT", "/api/provision/my-db/copies", `{"copies":3}`)
+	if refused.Code != http.StatusConflict || !strings.Contains(refused.Body.String(), "acceptWritePause") {
+		t.Fatalf("without the flag: got %d %s", refused.Code, refused.Body.String())
+	}
+	accepted := doRequest(r, "PUT", "/api/provision/my-db/copies", `{"copies":3,"acceptWritePause":true}`)
+	if accepted.Code != http.StatusOK {
+		t.Fatalf("with the flag: got %d %s", accepted.Code, accepted.Body.String())
+	}
+	replicas, _, _ := unstructured.NestedInt64(mock.CRDs["org1-my-db/"+k8s.MySQLClusterName("my-db")].Object, "spec", "replicas")
+	if replicas != 3 {
+		t.Errorf("replicas = %d, want 3", replicas)
+	}
+}
