@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS abuse_triage (
 CREATE INDEX IF NOT EXISTS idx_abuse_triage_at ON abuse_triage(at);
 CREATE INDEX IF NOT EXISTS idx_abuse_triage_review ON abuse_triage(review_id);
 
+-- old-binary-safe: a new function only the new triggers on the new table call; the old release never touches this table
 CREATE OR REPLACE FUNCTION abuse_triage_is_append_only() RETURNS trigger AS $$
 BEGIN
     RAISE EXCEPTION '% on % is not allowed: triage reports are append-only', TG_OP, TG_TABLE_NAME
@@ -31,9 +32,11 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+-- old-binary-safe: drops only a trigger on the table this file creates, so no old release has ever used it
 DROP TRIGGER IF EXISTS abuse_triage_no_change ON abuse_triage;
 CREATE TRIGGER abuse_triage_no_change BEFORE UPDATE OR DELETE ON abuse_triage
     FOR EACH ROW EXECUTE FUNCTION abuse_triage_is_append_only();
+-- old-binary-safe: drops only a trigger on the table this file creates, so no old release has ever used it
 DROP TRIGGER IF EXISTS abuse_triage_no_truncate ON abuse_triage;
 CREATE TRIGGER abuse_triage_no_truncate BEFORE TRUNCATE ON abuse_triage
     FOR EACH STATEMENT EXECUTE FUNCTION abuse_triage_is_append_only();

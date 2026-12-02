@@ -62,7 +62,7 @@ func TestTriage_QueueIsBoundedAndSkipsClosedReviews(t *testing.T) {
 		openReview(t, store, app, 60)
 	}
 	closed := openReview(t, store, "a4", 60)
-	if err := store.DismissReviews(context.Background(), []int64{closed}, "admin", "fine", triageNow, 14); err != nil {
+	if err := store.DismissReviews(context.Background(), behaviour.Dismissal{IDs: []int64{closed}, Actor: "admin", Reason: "fine", Now: triageNow, MuteDays: 14}); err != nil {
 		t.Fatal(err)
 	}
 	items, err := store.Queue(context.Background(), triageGrowth, 2)
@@ -129,7 +129,7 @@ func TestTriage_ARetriedReportIsADuplicate(t *testing.T) {
 func TestTriage_RefusesAClosedOrUnknownReview(t *testing.T) {
 	store := testStore(t)
 	id := openReview(t, store, "a1", 60)
-	if err := store.DismissReviews(context.Background(), []int64{id}, "admin", "fine", triageNow, 14); err != nil {
+	if err := store.DismissReviews(context.Background(), behaviour.Dismissal{IDs: []int64{id}, Actor: "admin", Reason: "fine", Now: triageNow, MuteDays: 14}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := save(t, store, id, triageReport()); !errors.Is(err, abusetriage.ErrNotOpen) {

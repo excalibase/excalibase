@@ -84,14 +84,11 @@ func RequiredCapability(method, rawPath string) (auth.Capability, bool) {
 	if method == http.MethodPost && cleaned == vaultUnsealRoute {
 		return auth.VaultUnsealCapability(), true
 	}
-	if method == http.MethodPost && (triageReportRoute.MatchString(cleaned) || cleaned == triageRunsRoute) {
-		return TriageWriteCapability(), true
+	if want, ok := triageCapability(method, cleaned); ok {
+		return want, true
 	}
 	if method != http.MethodGet && method != http.MethodHead {
 		return auth.Capability{}, false
-	}
-	if cleaned == triageQueueRoute || triageContextRoute.MatchString(cleaned) {
-		return TriageReadCapability(), true
 	}
 	if secret, ok := strings.CutPrefix(cleaned, vaultSecretPrefix); ok {
 		if secret == "" {
@@ -107,6 +104,17 @@ func RequiredCapability(method, rawPath string) (auth.Capability, bool) {
 	}
 	if m := serviceAccountTokensRoute.FindStringSubmatch(cleaned); m != nil {
 		return auth.ManageServiceTokensCapability(m[1]), true
+	}
+	return auth.Capability{}, false
+}
+
+// triageCapability names the capability of the abuse triage agent's four routes (EXC-756).
+func triageCapability(method, cleaned string) (auth.Capability, bool) {
+	switch {
+	case method == http.MethodPost && (triageReportRoute.MatchString(cleaned) || cleaned == triageRunsRoute):
+		return TriageWriteCapability(), true
+	case (method == http.MethodGet || method == http.MethodHead) && (cleaned == triageQueueRoute || triageContextRoute.MatchString(cleaned)):
+		return TriageReadCapability(), true
 	}
 	return auth.Capability{}, false
 }
