@@ -165,3 +165,22 @@ func TestVerifyTenantStorageChecksTheAppDiskClassIsSizedToo(t *testing.T) {
 		}
 	}
 }
+
+// Mount options reach a gVisor sandbox only through a per-pod annotation, so a class's noexec is not known to
+// hold there. Naming a class under gVisor is refused unless the operator says they verified it.
+func TestAnAppDiskClassUnderGVisorNeedsTheOperatorsWord(t *testing.T) {
+	for _, runtimeClass := range []string{"gvisor", "gvisor-ptrace", "runsc", "GVisor"} {
+		cfg := config.AppConfig{ProvisionerMode: "k8s", AppDiskStorageClass: "excalibase-tenant-noexec", AppRuntimeClass: runtimeClass}
+		if err := verifyTenantStorage(context.Background(), cfg, k8s.NewMockClient(), nil); err == nil {
+			t.Errorf("%s: an app-disk class was accepted under gVisor with nobody saying it was verified", runtimeClass)
+		}
+		cfg.AppDiskGVisorVerified = true
+		if err := verifyTenantStorage(context.Background(), cfg, k8s.NewMockClient(), nil); err != nil {
+			t.Errorf("%s: refused although verified: %v", runtimeClass, err)
+		}
+	}
+	plain := config.AppConfig{ProvisionerMode: "k8s", AppDiskStorageClass: "excalibase-tenant-noexec", AppRuntimeClass: "kata"}
+	if err := verifyTenantStorage(context.Background(), plain, k8s.NewMockClient(), nil); err != nil {
+		t.Errorf("another runtime class was refused: %v", err)
+	}
+}

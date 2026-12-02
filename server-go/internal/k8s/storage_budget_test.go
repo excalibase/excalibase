@@ -150,15 +150,18 @@ func TestRequireNoexecStorageClass(t *testing.T) {
 		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "noexec-extra"}, Provisioner: "local.csi.openebs.io", MountOptions: append([]string{"discard"}, noexec...)},
 		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "plain"}, Provisioner: "local.csi.openebs.io"},
 		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "no-nodev"}, Provisioner: "local.csi.openebs.io", MountOptions: []string{"noexec", "nosuid"}},
+		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "joined-exec"}, Provisioner: "local.csi.openebs.io", MountOptions: []string{"noexec", "nosuid", "nodev", "rw,exec"}},
+		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "defaults"}, Provisioner: "local.csi.openebs.io", MountOptions: []string{"noexec,nosuid,nodev", "defaults"}},
+		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "joined-noexec"}, Provisioner: "local.csi.openebs.io", MountOptions: []string{"noexec,nosuid,nodev,discard"}},
 		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "exec"}, Provisioner: "local.csi.openebs.io", MountOptions: []string{"noexec", "nosuid", "nodev", "exec"}},
 	)
 	ctx := context.Background()
-	for _, name := range []string{"noexec", "noexec-extra"} {
+	for _, name := range []string{"noexec", "noexec-extra", "joined-noexec"} {
 		if err := c.RequireNoexecStorageClass(ctx, name); err != nil {
 			t.Errorf("%s refused: %v", name, err)
 		}
 	}
-	for _, name := range []string{"plain", "no-nodev", "exec", "missing"} {
+	for _, name := range []string{"plain", "no-nodev", "exec", "missing", "joined-exec", "defaults"} {
 		if err := c.RequireNoexecStorageClass(ctx, name); !errors.Is(err, ErrStorageNotNoexec) {
 			t.Errorf("%s: err = %v, want ErrStorageNotNoexec", name, err)
 		}
@@ -296,7 +299,7 @@ func TestMockStorageClassChecksAnswerWhatTheyAreTold(t *testing.T) {
 	if !errors.Is(mock.RequireNoexecStorageClass(ctx, "c"), ErrStorageNotNoexec) || !errors.Is(mock.RequireSizedStorageClass(ctx, "c", nil), ErrStorageNotSized) {
 		t.Error("the mock did not answer the errors it was given")
 	}
-	if len(mock.Calls) != 2 || mock.Calls[0] != "RequireSizedStorageClass:c" {
+	if len(mock.Calls) != 4 || mock.Calls[1] != "RequireSizedStorageClass:c" {
 		t.Errorf("calls %v", mock.Calls)
 	}
 }

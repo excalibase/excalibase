@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -59,17 +60,29 @@ func (c *Client) RequireNoexecStorageClass(ctx context.Context, name string) err
 	if err != nil {
 		return fmt.Errorf("read StorageClass %q: %w", name, err)
 	}
+	options := mountOptionList(class.MountOptions)
 	for _, required := range []string{"noexec", "nosuid", "nodev"} {
-		if !slices.Contains(class.MountOptions, required) {
+		if !slices.Contains(options, required) {
 			return fmt.Errorf("%w: StorageClass %q does not mount with %s", ErrStorageNotNoexec, name, required)
 		}
 	}
-	for _, refused := range []string{"exec", "suid", "dev"} {
-		if slices.Contains(class.MountOptions, refused) {
+	for _, refused := range []string{"exec", "suid", "dev", "defaults"} {
+		if slices.Contains(options, refused) {
 			return fmt.Errorf("%w: StorageClass %q mounts with %s", ErrStorageNotNoexec, name, refused)
 		}
 	}
 	return nil
+}
+
+// mountOptionList is every option a class lists: an entry may hold several, joined by commas, as mount's -o does.
+func mountOptionList(entries []string) []string {
+	var options []string
+	for _, entry := range entries {
+		for option := range strings.SplitSeq(entry, ",") {
+			options = append(options, strings.TrimSpace(option))
+		}
+	}
+	return options
 }
 
 // RequireSizedStorageClass refuses a class that is missing, cannot grow, or
