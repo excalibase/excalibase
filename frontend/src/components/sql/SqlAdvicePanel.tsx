@@ -17,7 +17,7 @@ export function SqlAdvicePanel({ held, onUseSafe, onRunAnyway, onDismiss }: SqlA
       <h2 className="font-medium text-amber-400">Before this runs</h2>
       <ul className="mt-2 space-y-2 text-text-secondary">
         {held.advice.map((finding) => (
-          <li key={`${finding.statement}-${finding.code}`}>
+          <li key={`${finding.statement}-${finding.code}-${finding.message}`}>
             <span className="text-text-primary">Statement {finding.statement}: </span>
             {finding.message}
             {finding.runOutsideTransaction && finding.safeSql && (
