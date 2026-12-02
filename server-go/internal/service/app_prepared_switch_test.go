@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/features"
@@ -162,5 +163,89 @@ func TestPreparedSwitch_TheReportSaysPrepareWhileTheSpareWaits(t *testing.T) {
 				t.Errorf("stage %q while the spare waited", stageWhileWaiting)
 			}
 		})
+	}
+}
+
+// A crash while the switch is applied must not be settled as "nothing was switched".
+func TestPreparedSwitch_TheReportLeavesPrepareBeforeTheWorkloadIsApplied(t *testing.T) {
+	cases := map[string]struct {
+		command []string
+		stage   string
+	}{
+		"no pre-deploy command":     {nil, apphost.StageRollout},
+		"with a pre-deploy command": {[]string{"migrate"}, apphost.StagePreDeploy},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			app := sampleDiskApp()
+			app.PreDeployCommand = tc.command
+			svc, deploys, kube := newDiskDeployService(t, app, 20)
+			svc.SetFeatureFlags(features.NewStatic(features.AppDiskPreparedSwitch))
+			stageAtApply := ""
+			kube.ApplyAppWorkloadFunc = func(context.Context, string, *k8s.AppWorkload) error {
+				if report := deploys.getByID(latestDeployID(t, deploys, app)).Spec.Report; report != nil {
+					stageAtApply = report.Stage
+				}
+				return nil
+			}
+			if _, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1"); err != nil {
+				t.Fatal(err)
+			}
+			if stageAtApply != tc.stage {
+				t.Errorf("stage %q while the workload was applied, want %q", stageAtApply, tc.stage)
+			}
+		})
+	}
+}
+
+func TestStillPreparing_OnlyAPendingDeployInThePrepareStageCountsAsLost(t *testing.T) {
+	app := sampleDeployApp()
+	svc, deploys, _ := newDeployTestService(t, app)
+	pending := seedUnfinishedDeploy(t, deploys, app, apphost.DeployStatusPending)
+	deploys.UpdateReport(pending.ID, &apphost.DeployReport{Stage: apphost.StagePrepare})
+	if !svc.stillPreparing(pending) {
+		t.Error("a pending deploy in the prepare stage is the lost one")
+	}
+	deploys.UpdateReport(pending.ID, &apphost.DeployReport{Stage: apphost.StageRollout})
+	if svc.stillPreparing(pending) {
+		t.Error("another replica moved the deploy on: it must be left alone")
+	}
+}
+
+// movedOnStore answers every read of the deploy as one another replica has already switched.
+type movedOnStore struct {
+	apphost.DeployStore
+	movedID string
+}
+
+func (m movedOnStore) Get(projectID, appID, id string) (*apphost.Deploy, error) {
+	deploy, err := m.DeployStore.Get(projectID, appID, id)
+	if err != nil || deploy == nil || deploy.ID != m.movedID {
+		return deploy, err
+	}
+	moved := *deploy
+	moved.Status = apphost.DeployStatusRolling
+	moved.Spec.Report = &apphost.DeployReport{Stage: apphost.StageRollout}
+	return &moved, nil
+}
+
+func TestResume_ADeployAnotherReplicaSwitchedMeanwhileIsNotFailedAsLost(t *testing.T) {
+	app := sampleDeployApp()
+	svc, deploys, kube := newDeployTestService(t, app)
+	seedServingDeploy(t, deploys, app, "ghcr.io/acme/storefront:1.4.1")
+	deploy := seedUnfinishedDeploy(t, deploys, app, apphost.DeployStatusPending)
+	deploys.UpdateReport(deploy.ID, &apphost.DeployReport{Stage: apphost.StagePrepare})
+	svc.deploys = movedOnStore{DeployStore: deploys, movedID: deploy.ID}
+	if err := svc.ResumeRollouts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// A deploy wrongly settled fails within a few milliseconds; give it the same window to do so.
+	for until := time.Now().Add(300 * time.Millisecond); time.Now().Before(until); time.Sleep(5 * time.Millisecond) {
+		if got := deploys.getByID(deploy.ID).Status; got == apphost.DeployStatusFailed {
+			t.Fatal("a deploy another replica had switched was failed as lost")
+		}
+	}
+	if len(kube.RollBacks) != 0 {
+		t.Errorf("rolled back: %v", kube.RollBacks)
 	}
 }

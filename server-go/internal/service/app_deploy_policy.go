@@ -129,6 +129,7 @@ func (s *AppDeployService) switchUnderLease(ctx context.Context, deploy *apphost
 		s.fail(ctx, deploy, err, namespace, name)
 		return false
 	}
+	s.leavePrepareStage(deploy)
 	if err := commit(ctx); err != nil {
 		s.fail(ctx, deploy, err, namespace, name)
 		return false
@@ -140,6 +141,21 @@ func (s *AppDeployService) switchUnderLease(ctx context.Context, deploy *apphost
 	}
 	s.saveReport(deploy, &apphost.DeployReport{Stage: apphost.StageRollout, PreDeploy: preDeploy})
 	return true
+}
+
+// leavePrepareStage moves a deploy off the stage that recovery fails without a rollback, before the
+// switch starts: from here a crash may have changed what runs, so recovery must roll back (after a command
+// that passed) or watch the rollout (without one), as it always did.
+func (s *AppDeployService) leavePrepareStage(deploy *apphost.Deploy) {
+	report := deploy.Spec.Report
+	if report == nil || report.Stage != apphost.StagePrepare {
+		return
+	}
+	next := apphost.DeployReport{Stage: apphost.StageRollout, PreDeploy: report.PreDeploy}
+	if report.PreDeploy != nil {
+		next.Stage = apphost.StagePreDeploy
+	}
+	s.saveReport(deploy, &next)
 }
 
 // preDeployResumeGrace is how long past its limit a pre-deploy run nobody ever claimed is still
@@ -167,7 +183,7 @@ func stillInsideItsTime(run *apphost.PreDeployRun) bool {
 // and cancellable by a pause or a newer deploy.
 func (s *AppDeployService) resumePreDeploy(ctx context.Context, deploy *apphost.Deploy, namespace string) bool {
 	report := deploy.Spec.Report
-	if report != nil && report.Stage == apphost.StagePrepare {
+	if report != nil && report.Stage == apphost.StagePrepare && deploy.Status == apphost.DeployStatusPending {
 		return s.resumePrepare(ctx, deploy, namespace)
 	}
 	if report == nil || report.PreDeploy == nil || report.Stage != apphost.StagePreDeploy {
@@ -200,6 +216,9 @@ func (s *AppDeployService) resumePreDeploy(ctx context.Context, deploy *apphost.
 func (s *AppDeployService) resumePrepare(ctx context.Context, deploy *apphost.Deploy, namespace string) bool {
 	name := k8s.AppObjectName(deploy.Spec.AppName)
 	s.watchAfter(ctx, *deploy, namespace, deploy.Spec.AppName, func(ctx context.Context, d *apphost.Deploy) bool {
+		if !s.stillPreparing(d) {
+			return false
+		}
 		report := apphost.DeployReport{Stage: apphost.StagePrepare,
 			Rollback: &apphost.RollbackReport{Outcome: apphost.RollbackNotNeeded, Detail: "The new copy was still being made ready, so nothing was switched."}}
 		if d.Spec.Report != nil {
@@ -210,6 +229,17 @@ func (s *AppDeployService) resumePrepare(ctx context.Context, deploy *apphost.De
 		return false
 	})
 	return true
+}
+
+// stillPreparing is whether the store, read under the claim, still has the deploy pending and getting
+// its copy ready: another replica may have switched it since the sweeper listed it.
+func (s *AppDeployService) stillPreparing(deploy *apphost.Deploy) bool {
+	current, err := s.deploys.Get(deploy.ProjectID, deploy.AppID, deploy.ID)
+	if err != nil || current == nil {
+		return false
+	}
+	report := current.Spec.Report
+	return current.Status == apphost.DeployStatusPending && report != nil && report.Stage == apphost.StagePrepare
 }
 
 // settleUnfinishedRun fails a deploy whose pre-deploy command never reported back.

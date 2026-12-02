@@ -301,6 +301,21 @@ func TestResume_APreparingDeployKeepsItsPreDeployResultAndIsNotRolledBack(t *tes
 	}
 }
 
+func TestResume_ARollingDeployStillShowingPrepareIsWatchedNotFailed(t *testing.T) {
+	app := sampleDeployApp()
+	svc, deploys, kube := newDeployTestService(t, app)
+	seedServingDeploy(t, deploys, app, "ghcr.io/acme/storefront:1.4.1")
+	deploy := seedUnfinishedDeploy(t, deploys, app, apphost.DeployStatusRolling)
+	deploys.UpdateReport(deploy.ID, &apphost.DeployReport{Stage: apphost.StagePrepare})
+	if err := svc.ResumeRollouts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitForDeployStatus(t, deploys, deploy.ID, apphost.DeployStatusSucceeded)
+	if len(kube.RollBacks) != 0 {
+		t.Errorf("a deploy that had begun switching was rolled back: %v", kube.RollBacks)
+	}
+}
+
 func TestPreDeploy_TheReportSaysRolloutOnlyOnceTheSwitchHappened(t *testing.T) {
 	app := appWithPreDeploy()
 	svc, deploys, kube := newDeployTestService(t, app)
