@@ -70,7 +70,9 @@ type AppConfig struct {
 	// are set too, every request on that host must carry a valid Cloudflare
 	// Access assertion, so a forged Host header sent straight to the origin
 	// gets nothing.
-	AdminHost             string
+	AdminHost string
+	// TriageOwnerRefKey keys the owner reference the abuse triage agent reads (EXC-756); required while behaviour review is on.
+	TriageOwnerRefKey     string
 	AdminAccessTeamDomain string
 	AdminAccessAud        string
 	StudioURL             string // Studio origin that emailed verification and reset links open
@@ -616,6 +618,7 @@ func load() AppConfig {
 		PublicBaseURL:                  envOr("PUBLIC_BASE_URL", "https://api.excalibase.io"),
 		MCPDataPlaneURL:                mcpDataPlaneURL(),
 		AdminHost:                      strings.ToLower(strings.TrimSpace(os.Getenv("ADMIN_HOST"))),
+		TriageOwnerRefKey:              strings.TrimSpace(os.Getenv("TRIAGE_OWNER_REF_KEY")),
 		AdminAccessTeamDomain:          strings.ToLower(strings.TrimSpace(os.Getenv("ADMIN_ACCESS_TEAM_DOMAIN"))),
 		AdminAccessAud:                 strings.TrimSpace(os.Getenv("ADMIN_ACCESS_AUD")),
 		InsecureCookies:                os.Getenv("STUDIO_INSECURE_COOKIES") == "true",

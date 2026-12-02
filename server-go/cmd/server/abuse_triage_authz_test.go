@@ -78,7 +78,11 @@ func triageRouter(t *testing.T, store abusetriage.Store) (http.Handler, callers)
 	issue(triageCallerAgent, triageServiceID, domain.AccessToken{Name: "svc-triage", Permissions: []string{"triage:read", "triage:write"}})
 
 	deps := matrixDeps(t, instances)
-	deps.abuseTriageHandler = abusetriage.NewHandler(store, abusetriage.Config{GrowthFactor: 2, DailyCap: 10, Now: time.Now})
+	triageHandler, err := abusetriage.NewHandler(store, abusetriage.Config{GrowthFactor: 2, DailyCap: 10, Now: time.Now, OwnerRefKey: []byte(triageTestKey)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deps.abuseTriageHandler = triageHandler
 	return buildRouter(config.AppConfig{DeploymentMode: "selfhosted"}, platform, instances, deps), who
 }
 

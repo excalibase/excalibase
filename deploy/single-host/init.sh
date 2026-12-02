@@ -368,6 +368,7 @@ STUDIO_ALLOW_CIDRS=$studio_allow
 ADMIN_EMAIL=$admin_email
 POSTGRES_PASSWORD=$(secret)
 SETUP_TOKEN=$(secret)
+TRIAGE_OWNER_REF_KEY=$(secret)
 # The bundled object store (backups, customer files): its root key and one key per bucket.
 OBJECTSTORE_ROOT_SECRET=$(secret)
 OBJECTSTORE_BACKUPS_SECRET=$(secret)

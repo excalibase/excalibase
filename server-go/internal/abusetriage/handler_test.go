@@ -53,7 +53,10 @@ func (f *fakeStore) RecordTriageRun(_ context.Context, run Run) error {
 func newRouter(store Store) http.Handler { return newRouterWith(store, nil) }
 
 func newRouterWith(store Store, notifier Notifier) http.Handler {
-	h := NewHandler(store, Config{GrowthFactor: 2, DailyCap: 1000, Now: func() time.Time { return contextNow }, Notifier: notifier})
+	h, err := NewHandler(store, Config{GrowthFactor: 2, DailyCap: 1000, Now: func() time.Time { return contextNow }, Notifier: notifier, OwnerRefKey: testOwnerKey})
+	if err != nil {
+		panic(err)
+	}
 	router := chi.NewRouter()
 	router.Route("/triage", func(r chi.Router) { h.Routes(r, passThrough, passThrough) })
 	return router

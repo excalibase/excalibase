@@ -135,6 +135,9 @@ func checkSources(sources []string) error {
 		return invalid("at most %d sources", MaxSources)
 	}
 	for _, source := range sources {
+		if strings.IndexFunc(source, hiddenChar) >= 0 {
+			return invalid("a source may not hold control or invisible characters")
+		}
 		parsed, err := url.Parse(source)
 		if err != nil || len(source) > maxSourceLen || parsed.Scheme != "https" || parsed.User != nil || !sourceHosts[parsed.Host] {
 			return invalid("a source must be an https link on github.com or hub.docker.com")

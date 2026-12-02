@@ -17,13 +17,13 @@ sh "$DIR/../init.sh" --env-file "$WORK/.env" --domain example.com --admin-email 
 [ "$(stat -c %a "$WORK/.env")" = 600 ] || fail ".env is readable by others"
 
 value() { sed -n "s/^$1=//p" "$WORK/.env"; }
-for key in POSTGRES_PASSWORD SETUP_TOKEN; do
+for key in POSTGRES_PASSWORD SETUP_TOKEN TRIAGE_OWNER_REF_KEY; do
   echo "$(value $key)" | grep -Eq '^[0-9a-f]{64}$' || fail "$key is not 64 random hex characters"
 done
 for key in OBJECTSTORE_ROOT_SECRET OBJECTSTORE_BACKUPS_SECRET OBJECTSTORE_FILES_SECRET; do
   echo "$(value $key)" | grep -Eq '^[0-9a-f]{64}$' || fail "$key is not 64 random hex characters"
 done
-[ "$(for key in POSTGRES_PASSWORD SETUP_TOKEN OBJECTSTORE_ROOT_SECRET OBJECTSTORE_BACKUPS_SECRET OBJECTSTORE_FILES_SECRET; do value $key; done | sort -u | wc -l)" = 5 ] \
+[ "$(for key in POSTGRES_PASSWORD SETUP_TOKEN TRIAGE_OWNER_REF_KEY OBJECTSTORE_ROOT_SECRET OBJECTSTORE_BACKUPS_SECRET OBJECTSTORE_FILES_SECRET; do value $key; done | sort -u | wc -l)" = 6 ] \
   || fail "two secrets are equal"
 [ "$(value FILES_PUBLIC_URL)" = https://files.example.com ] || fail "file links are not served at files.<domain>"
 ! grep -q '^VAULT_UNSEAL_PROVIDER' "$WORK/.env" || fail "manual unseal chosen without --manual-unseal"

@@ -28,7 +28,7 @@ func (emptyTriageStore) SaveReport(context.Context, int64, abusetriage.Report, f
 func (emptyTriageStore) RecordTriageRun(context.Context, abusetriage.Run) error { return nil }
 
 func TestNewAbuseTriageHandler_NeedsTheFlagAndAStoreThatKeepsReports(t *testing.T) {
-	on := config.AppConfig{DarkFeatures: []features.Feature{features.BehaviourReview}}
+	on := config.AppConfig{DarkFeatures: []features.Feature{features.BehaviourReview}, TriageOwnerRefKey: triageTestKey}
 	if newAbuseTriageHandler(config.AppConfig{}, emptyTriageStore{}, nil) != nil {
 		t.Fatal("with the flag off nothing is mounted")
 	}
@@ -41,8 +41,36 @@ func TestNewAbuseTriageHandler_NeedsTheFlagAndAStoreThatKeepsReports(t *testing.
 }
 
 func TestNewAbuseTriageHandler_MailsOnlyWhenAMailerIsGiven(t *testing.T) {
-	on := config.AppConfig{DarkFeatures: []features.Feature{features.BehaviourReview}}
+	on := config.AppConfig{DarkFeatures: []features.Feature{features.BehaviourReview}, TriageOwnerRefKey: triageTestKey}
 	if newAbuseTriageHandler(on, emptyTriageStore{}, newTriageMailer(&triageMailSender{}, fixedAdmins{})) == nil {
 		t.Fatal("a handler with a mailer is mounted")
+	}
+}
+
+const triageTestKey = "0123456789abcdef0123456789abcdef"
+
+func mustTriageHandler(t *testing.T, store abusetriage.Store) *abusetriage.Handler {
+	t.Helper()
+	handler, err := abusetriage.NewHandler(store, abusetriage.Config{GrowthFactor: 2, DailyCap: 10, Now: time.Now, OwnerRefKey: []byte(triageTestKey)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return handler
+}
+
+func TestNewAbuseTriageHandler_MissingKeyMountsNothingAndBootRefuses(t *testing.T) {
+	keyless := config.AppConfig{DarkFeatures: []features.Feature{features.BehaviourReview}}
+	if newAbuseTriageHandler(keyless, emptyTriageStore{}, nil) != nil {
+		t.Fatal("without the owner-reference key nothing is mounted")
+	}
+	if triageKeyError(keyless) == nil {
+		t.Fatal("boot must refuse while behaviour review is on and the key is missing")
+	}
+	if triageKeyError(config.AppConfig{}) != nil {
+		t.Fatal("with behaviour review off no key is needed")
+	}
+	keyless.TriageOwnerRefKey = triageTestKey
+	if triageKeyError(keyless) != nil {
+		t.Fatal("a long enough key boots")
 	}
 }

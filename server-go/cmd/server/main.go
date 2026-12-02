@@ -168,6 +168,9 @@ func checkBootConfig(cfg config.AppConfig) {
 	if err := cfg.CheckDenoProvisioningURL(); err != nil {
 		log.Fatal(err)
 	}
+	if err := triageKeyError(cfg); err != nil {
+		log.Fatal(err)
+	}
 }
 
 // checkBootState refuses to start when the flags or stored state disagree with each other.

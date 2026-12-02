@@ -60,6 +60,8 @@ type Config struct {
 	GrowthFactor float64
 	DailyCap     int
 	Now          func() time.Time
+	// OwnerRefKey keys the HMAC behind the owner reference; the server holds it, the agent never sees it.
+	OwnerRefKey []byte
 	// Notifier mails a high-severity report; nil sends nothing.
 	Notifier Notifier
 }
@@ -70,11 +72,15 @@ type Handler struct {
 	cfg   Config
 }
 
-func NewHandler(store Store, cfg Config) *Handler {
+// NewHandler refuses to build without an owner-reference key, so the routes cannot run with a guessable reference.
+func NewHandler(store Store, cfg Config) (*Handler, error) {
+	if err := CheckOwnerKey(string(cfg.OwnerRefKey)); err != nil {
+		return nil, err
+	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Handler{store: store, cfg: cfg}
+	return &Handler{store: store, cfg: cfg}, nil
 }
 
 // Routes mounts the routes on r. read guards the two GETs and write the two POSTs.
@@ -125,7 +131,7 @@ func (h *Handler) Context(w http.ResponseWriter, r *http.Request) {
 		storeError(w, "context", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, BuildContext(facts, h.cfg.Now()))
+	writeJSON(w, http.StatusOK, BuildContext(facts, h.cfg.Now(), h.cfg.OwnerRefKey))
 }
 
 // Report stores one report; it answers 200 for a report already stored for this review and peak.

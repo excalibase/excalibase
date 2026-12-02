@@ -1,8 +1,10 @@
 package abusetriage
 
 import (
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"regexp"
 	"sort"
 	"strings"
@@ -93,11 +95,11 @@ type ContextView struct {
 var untrustedFields = []string{"projectName", "appName", "app.image", "app.envNames"}
 
 // BuildContext reduces the facts to what the agent may read.
-func BuildContext(facts Facts, now time.Time) ContextView {
+func BuildContext(facts Facts, now time.Time, ownerKey []byte) ContextView {
 	view := ContextView{
 		ReviewID: facts.ReviewID, Signal: facts.Signal, Status: facts.Status, Tier: facts.Tier, Peak: facts.Peak,
 		FirstSeen: facts.FirstSeen, LastSeen: facts.LastSeen, Evidence: facts.Evidence,
-		OwnerRef: ownerRef(facts.OwnerID), ProjectName: capText(facts.ProjectName, maxNameLen), AppName: capText(facts.AppName, maxNameLen),
+		OwnerRef: ownerRef(ownerKey, facts.OwnerID), ProjectName: capText(facts.ProjectName, maxNameLen), AppName: capText(facts.AppName, maxNameLen),
 		Untrusted: untrustedFields, Resolved: true,
 	}
 	if facts.OwnerCreatedAt == nil {
@@ -115,9 +117,22 @@ func BuildContext(facts Facts, now time.Time) ContextView {
 	return view
 }
 
-func ownerRef(ownerID string) string {
-	sum := sha256.Sum256([]byte("excalibase-triage-owner:" + ownerID))
-	return hex.EncodeToString(sum[:])[:ownerRefLen]
+// ownerRef is a keyed HMAC of the owner id: without the server's key nobody can compute or confirm it from an id.
+func ownerRef(ownerKey []byte, ownerID string) string {
+	mac := hmac.New(sha256.New, ownerKey)
+	mac.Write([]byte(ownerID))
+	return hex.EncodeToString(mac.Sum(nil))[:ownerRefLen]
+}
+
+// MinOwnerKeyLen is the shortest owner-reference key the server accepts.
+const MinOwnerKeyLen = 32
+
+// CheckOwnerKey refuses a missing or short owner-reference key; the message never holds the key.
+func CheckOwnerKey(key string) error {
+	if len(key) < MinOwnerKeyLen {
+		return fmt.Errorf("TRIAGE_OWNER_REF_KEY must be at least %d characters (openssl rand -hex 32)", MinOwnerKeyLen)
+	}
+	return nil
 }
 
 // emailDomain is the sign-up domain when it is a public provider, else "custom"; "" without an address.

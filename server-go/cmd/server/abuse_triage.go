@@ -23,10 +23,24 @@ func newAbuseTriageHandler(cfg config.AppConfig, store any, mailer *triageMailer
 		log.Printf("abuse triage: the platform store keeps no triage tables; the agent routes are not mounted")
 		return nil
 	}
-	config := abusetriage.Config{GrowthFactor: cfg.Behaviour.GrowthFactor, DailyCap: triageDailyCap, Now: time.Now}
+	config := abusetriage.Config{GrowthFactor: cfg.Behaviour.GrowthFactor, DailyCap: triageDailyCap, Now: time.Now, OwnerRefKey: []byte(cfg.TriageOwnerRefKey)}
 	// A typed nil pointer would read as a configured notifier.
 	if mailer != nil {
 		config.Notifier = mailer
 	}
-	return abusetriage.NewHandler(reports, config)
+	handler, err := abusetriage.NewHandler(reports, config)
+	if err != nil {
+		log.Printf("abuse triage: %v; the agent routes are not mounted", err)
+		return nil
+	}
+	return handler
+}
+
+// triageKeyError is the boot refusal while behaviour review is on and the owner-reference key is
+// missing or short: the agent's routes would otherwise stay silently unmounted.
+func triageKeyError(cfg config.AppConfig) error {
+	if !behaviourReviewOn(cfg) {
+		return nil
+	}
+	return abusetriage.CheckOwnerKey(cfg.TriageOwnerRefKey)
 }

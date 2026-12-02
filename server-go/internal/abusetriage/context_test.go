@@ -1,6 +1,9 @@
 package abusetriage
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -22,7 +25,7 @@ func sampleFacts() Facts {
 }
 
 func TestBuildContext_CarriesTheMetadataTheAgentNeeds(t *testing.T) {
-	view := BuildContext(sampleFacts(), contextNow)
+	view := BuildContext(sampleFacts(), contextNow, testOwnerKey)
 	if !view.Resolved || view.ReviewID != 7 || view.Signal != "relay_symmetry" || view.Tier != "free" {
 		t.Fatalf("review numbers: %+v", view)
 	}
@@ -39,7 +42,7 @@ func TestBuildContext_CarriesTheMetadataTheAgentNeeds(t *testing.T) {
 
 func TestBuildContext_NeverCarriesAnIdentifierOrAnAddress(t *testing.T) {
 	facts := sampleFacts()
-	body, err := json.Marshal(BuildContext(facts, contextNow))
+	body, err := json.Marshal(BuildContext(facts, contextNow, testOwnerKey))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +56,7 @@ func TestBuildContext_NeverCarriesAnIdentifierOrAnAddress(t *testing.T) {
 func TestBuildContext_ACustomEmailDomainIsOnlyCalledCustom(t *testing.T) {
 	facts := sampleFacts()
 	facts.OwnerEmail = "founder@acme-private.example"
-	view := BuildContext(facts, contextNow)
+	view := BuildContext(facts, contextNow, testOwnerKey)
 	body, _ := json.Marshal(view)
 	if view.EmailDomain != "custom" || strings.Contains(string(body), "acme-private") {
 		t.Fatalf("a company domain names a person: %s", body)
@@ -63,20 +66,46 @@ func TestBuildContext_ACustomEmailDomainIsOnlyCalledCustom(t *testing.T) {
 func TestBuildContext_APublicDomainIsMatchedWithoutCaseOrTrailingNoise(t *testing.T) {
 	facts := sampleFacts()
 	facts.OwnerEmail = "X@Outlook.COM"
-	if got := BuildContext(facts, contextNow).EmailDomain; got != "outlook.com" {
+	if got := BuildContext(facts, contextNow, testOwnerKey).EmailDomain; got != "outlook.com" {
 		t.Fatalf("got %q", got)
 	}
 	facts.OwnerEmail = "not-an-address"
-	if got := BuildContext(facts, contextNow).EmailDomain; got != "custom" {
+	if got := BuildContext(facts, contextNow, testOwnerKey).EmailDomain; got != "custom" {
 		t.Fatalf("an unparsable address is custom, got %q", got)
 	}
 }
 
+var testOwnerKey = []byte("0123456789abcdef0123456789abcdef")
+
+func TestBuildContext_OwnerRefDependsOnTheServerKey(t *testing.T) {
+	otherKey := []byte("fedcba9876543210fedcba9876543210")
+	if BuildContext(sampleFacts(), contextNow, testOwnerKey).OwnerRef == BuildContext(sampleFacts(), contextNow, otherKey).OwnerRef {
+		t.Fatal("the same id must give a different reference under a different key")
+	}
+}
+
+func TestBuildContext_OwnerRefIsAnHMACOfTheID(t *testing.T) {
+	mac := hmac.New(sha256.New, testOwnerKey)
+	mac.Write([]byte(sampleFacts().OwnerID))
+	want := hex.EncodeToString(mac.Sum(nil))[:ownerRefLen]
+	if got := BuildContext(sampleFacts(), contextNow, testOwnerKey).OwnerRef; got != want {
+		t.Fatalf("ref %q, want the HMAC-SHA256 %q", got, want)
+	}
+}
+
+func TestNewHandler_RefusesAMissingOrShortKey(t *testing.T) {
+	for _, key := range []string{"", "short"} {
+		if handler, err := NewHandler(&fakeStore{}, Config{OwnerRefKey: []byte(key)}); err == nil || handler != nil {
+			t.Fatalf("key %q must be refused, got %v", key, err)
+		}
+	}
+}
+
 func TestBuildContext_OwnerRefIsStableAndNotTheID(t *testing.T) {
-	first, second := BuildContext(sampleFacts(), contextNow), BuildContext(sampleFacts(), contextNow)
+	first, second := BuildContext(sampleFacts(), contextNow, testOwnerKey), BuildContext(sampleFacts(), contextNow, testOwnerKey)
 	other := sampleFacts()
 	other.OwnerID = "usr-other"
-	if first.OwnerRef != second.OwnerRef || first.OwnerRef == BuildContext(other, contextNow).OwnerRef {
+	if first.OwnerRef != second.OwnerRef || first.OwnerRef == BuildContext(other, contextNow, testOwnerKey).OwnerRef {
 		t.Fatal("the reference must be stable per owner and differ between owners")
 	}
 	if first.OwnerRef == "usr-secret-id" || len(first.OwnerRef) != 16 {
@@ -92,7 +121,7 @@ func TestBuildContext_TextFromTheCustomerIsCapped(t *testing.T) {
 	for i := 0; i < 300; i++ {
 		facts.App.EnvNames = append(facts.App.EnvNames, "NAME")
 	}
-	view := BuildContext(facts, contextNow)
+	view := BuildContext(facts, contextNow, testOwnerKey)
 	if len(view.AppName) > maxNameLen || len(view.ProjectName) > maxNameLen || len(view.App.Image) > maxImageLen || len(view.App.EnvNames) > maxEnvNames {
 		t.Fatalf("caps ignored: %d %d %d %d", len(view.AppName), len(view.ProjectName), len(view.App.Image), len(view.App.EnvNames))
 	}
@@ -101,7 +130,7 @@ func TestBuildContext_TextFromTheCustomerIsCapped(t *testing.T) {
 func TestBuildContext_ARegistryCredentialInTheImageStringIsDropped(t *testing.T) {
 	facts := sampleFacts()
 	facts.App.Image = "deploy:hunter2@registry.example.com/acme/app:1"
-	body, _ := json.Marshal(BuildContext(facts, contextNow))
+	body, _ := json.Marshal(BuildContext(facts, contextNow, testOwnerKey))
 	if strings.Contains(string(body), "hunter2") || strings.Contains(string(body), "deploy:") {
 		t.Fatalf("credential leaked: %s", body)
 	}
@@ -110,7 +139,7 @@ func TestBuildContext_ARegistryCredentialInTheImageStringIsDropped(t *testing.T)
 func TestBuildContext_ADigestSeparatorIsNotACredential(t *testing.T) {
 	facts := sampleFacts()
 	facts.App.Image = "ghcr.io/acme/app@sha256:abcd"
-	if got := BuildContext(facts, contextNow).App.Image; got != facts.App.Image {
+	if got := BuildContext(facts, contextNow, testOwnerKey).App.Image; got != facts.App.Image {
 		t.Fatalf("a digest reference must survive, got %q", got)
 	}
 }
@@ -118,13 +147,13 @@ func TestBuildContext_ADigestSeparatorIsNotACredential(t *testing.T) {
 func TestBuildContext_AMissingAppOrOwnerIsUnresolvedNeverGuessed(t *testing.T) {
 	gone := sampleFacts()
 	gone.App = nil
-	view := BuildContext(gone, contextNow)
+	view := BuildContext(gone, contextNow, testOwnerKey)
 	if view.Resolved || view.Reason == "" || view.App != nil || view.Signal != "relay_symmetry" {
 		t.Fatalf("a finding about an app that is gone: %+v", view)
 	}
 	noOwner := sampleFacts()
 	noOwner.OwnerCreatedAt = nil
-	if view := BuildContext(noOwner, contextNow); view.Resolved || view.EmailDomain != "" {
+	if view := BuildContext(noOwner, contextNow, testOwnerKey); view.Resolved || view.EmailDomain != "" {
 		t.Fatalf("an owner that is gone: %+v", view)
 	}
 }
@@ -132,7 +161,7 @@ func TestBuildContext_AMissingAppOrOwnerIsUnresolvedNeverGuessed(t *testing.T) {
 func TestBuildContext_AnOwnerLevelFindingNeedsNoApp(t *testing.T) {
 	facts := sampleFacts()
 	facts.AppID, facts.AppName, facts.App = "", "", nil
-	if view := BuildContext(facts, contextNow); !view.Resolved || view.App != nil {
+	if view := BuildContext(facts, contextNow, testOwnerKey); !view.Resolved || view.App != nil {
 		t.Fatalf("owner-level: %+v", view)
 	}
 }
