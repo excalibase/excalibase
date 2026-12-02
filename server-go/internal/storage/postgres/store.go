@@ -6,6 +6,7 @@ import (
 	"embed"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -28,7 +29,7 @@ type Store struct {
 	// infraNames hears of each database read with or without its stored infra names.
 	infraNames storage.InfraNamesWatch
 	// aliasChanged hears of each database created or deleted (SetAliasListener).
-	aliasChanged func(databaseKey string)
+	aliasChanged atomic.Pointer[func(databaseKey string)]
 	// schemaVersion is what the migrator left the schema at; the migrator
 	// itself is closed once it has run (see migrate).
 	schemaVersion    uint

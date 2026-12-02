@@ -24,11 +24,11 @@ func (s *Store) DatabaseKey(ctx context.Context, alias string) (string, bool, er
 // SetAliasListener is told the key of every database created or deleted, so a
 // cache of resolved ids can drop what the change made stale.
 func (s *Store) SetAliasListener(changed func(databaseKey string)) {
-	s.aliasChanged = changed
+	s.aliasChanged.Store(&changed)
 }
 
 func (s *Store) notifyAliasChange(databaseKey string) {
-	if s.aliasChanged != nil {
-		s.aliasChanged(databaseKey)
+	if changed := s.aliasChanged.Load(); changed != nil {
+		(*changed)(databaseKey)
 	}
 }
