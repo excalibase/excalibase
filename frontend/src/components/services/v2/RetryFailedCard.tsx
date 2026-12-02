@@ -19,7 +19,7 @@ function useMayRetry(project: DatabaseInstance): boolean {
   const { canAdmin } = useProjectRole(project.projectId);
   const { enabled: retryOn } = useFeatureEnabled('failedretry');
   const { enabled: v2On } = useStudioV2();
-  const failed = project.currentStage === 'FAILED' && !project.noDatabase;
+  const failed = project.currentStage === 'FAILED' && !project.noDatabase && !project.restoredFromProjectId;
   return failed && canAdmin && retryOn && v2On;
 }
 
@@ -28,12 +28,12 @@ export function RetryFailedCard({ project }: { readonly project: DatabaseInstanc
   const retry = useRetryFailedProject(project.projectId);
   const { enabled: oneTimePassword } = useFeatureEnabled('onetimecredentials');
   const [asking, setAsking] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const password = copied ? undefined : retry.data?.password;
+  const password = retry.data?.password;
   // The row stops being FAILED as soon as the build starts, so the password is
   // shown whatever the stage is, until the person says they have it.
   if (!may && !password) return null;
-  const building = retry.isPending || project.status === 'PROVISIONING';
+  // A password still on screen blocks another attempt: a second one would replace it before it was copied.
+  const building = retry.isPending || project.status === 'PROVISIONING' || password != null;
   const confirm = () => {
     setAsking(false);
     retry.mutate();
@@ -43,7 +43,7 @@ export function RetryFailedCard({ project }: { readonly project: DatabaseInstanc
       <h3 id="db-retry" className="text-sm font-semibold text-text-primary">{may ? 'Build this database again' : 'Your new database password'}</h3>
       {may && (
         <p className="text-sm text-text-secondary">
-          The first attempt did not finish and was cleaned up. Your project, its apps and its settings are kept.
+          The first attempt did not finish. Your project, its apps and its settings are kept.
         </p>
       )}
       {retry.error != null && (
@@ -56,7 +56,7 @@ export function RetryFailedCard({ project }: { readonly project: DatabaseInstanc
           <output className="block">
             New owner password, shown once: <code className="font-mono text-text-primary">{password}</code>
           </output>
-          <button type="button" onClick={() => setCopied(true)} className="rounded-lg border border-border px-3 py-1.5 text-xs text-text-primary hover:bg-surface-hover">
+          <button type="button" onClick={() => retry.reset()} className="rounded-lg border border-border px-3 py-1.5 text-xs text-text-primary hover:bg-surface-hover">
             I have copied it
           </button>
         </div>

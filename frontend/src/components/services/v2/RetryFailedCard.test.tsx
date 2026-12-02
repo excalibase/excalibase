@@ -138,4 +138,38 @@ describe('retrying a failed database', () => {
     await userEvent.click(screen.getByRole('button', { name: /i have copied it/i }));
     expect(screen.queryByText('new-secret-1234')).toBeNull();
   });
+
+  test('a restored project has no button: the server always refuses it', async () => {
+    await show(failed({ restoredFromProjectId: 'src' }));
+    expect(tryAgain()).toBeNull();
+  });
+
+  test('the button is disabled while the request is in flight', async () => {
+    await show();
+    vi.mocked(api.post).mockReturnValue(new Promise(() => undefined) as never);
+    await userEvent.click(tryAgain()!);
+    await userEvent.click(await screen.findByRole('button', { name: /yes, build it again/i }));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    expect(tryAgain()).toBeDisabled();
+  });
+
+  test('a password still on screen blocks a second attempt, and the next one shows its own password once the first is dismissed', async () => {
+    plane.features = { studio_v2: true, failedretry: true, onetimecredentials: true };
+    plane.routes['/provision/p1'] = failed();
+    vi.mocked(api.post)
+      .mockResolvedValueOnce({ status: 202, data: { projectId: 'p1', status: 'PROVISIONING', password: 'pw-one-1234' } } as never)
+      .mockResolvedValueOnce({ status: 202, data: { projectId: 'p1', status: 'PROVISIONING', password: 'pw-two-5678' } } as never);
+    renderTab(<DbOverviewTab project={failed()} />);
+    await userEvent.click(await screen.findByRole('button', { name: /try again/i }));
+    await userEvent.click(await screen.findByRole('button', { name: /yes, build it again/i }));
+    expect(await screen.findByText('pw-one-1234')).toBeInTheDocument();
+    // The row is still FAILED here (the refetch has not landed); the card must not offer another attempt.
+    expect(tryAgain()).toBeDisabled();
+
+    await userEvent.click(screen.getByRole('button', { name: /i have copied it/i }));
+    expect(screen.queryByText('pw-one-1234')).toBeNull();
+    await userEvent.click(tryAgain()!);
+    await userEvent.click(await screen.findByRole('button', { name: /yes, build it again/i }));
+    expect(await screen.findByText('pw-two-5678')).toBeInTheDocument();
+  });
 });

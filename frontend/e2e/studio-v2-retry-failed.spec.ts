@@ -61,7 +61,10 @@ test.describe('Studio v2, a failed database', () => {
 
   test('without the server flag there is no button', async ({ page }) => {
     await mockWorld(page, { studio_v2: true }, { status: 404, body: {} }, []);
+    // The role comes from /api/orgs: wait for it, or the absence below proves nothing.
+    const rolesLoaded = page.waitForResponse((response) => response.url().endsWith('/api/orgs'));
     await page.goto('/project/p1?service=database&tab=overview');
+    await rolesLoaded;
     await expect(page.getByText('Live state')).toBeVisible();
     await expect(page.getByRole('button', { name: /try again/i })).toHaveCount(0);
   });
