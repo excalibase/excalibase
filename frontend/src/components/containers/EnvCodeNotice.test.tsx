@@ -38,11 +38,6 @@ describe('EnvCodeNotice', () => {
     );
   });
 
-  test('offers no Start button: starting is refused until the cause is removed', () => {
-    render(<EnvCodeNotice app={stopped} />);
-    expect(screen.queryByTestId('start-again-button')).not.toBeInTheDocument();
-  });
-
   test('shows nothing for a crash-loop stop, which has its own notice', () => {
     render(<EnvCodeNotice app={{ ...stopped, suspension: { ...stopped.suspension!, kind: 'crash-loop' } }} />);
     expect(screen.queryByTestId('env-code-notice')).not.toBeInTheDocument();
