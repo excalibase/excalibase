@@ -112,7 +112,7 @@ func (s *ProvisioningService) ensureReaderHBA(ctx context.Context, inst *domain.
 func (s *ProvisioningService) admitReaderOnCluster(ctx context.Context, inst *domain.DatabaseInstance, name string) error {
 	current, err := s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, name)
 	if err != nil {
-		return fmt.Errorf("read cluster %s: %w", name, err)
+		return fmt.Errorf(errReadClusterFmt, name, err)
 	}
 	cluster := current.DeepCopy()
 	changed, err := k8s.EnsureReaderLogin(cluster, inst.DatabaseName)
@@ -145,3 +145,5 @@ func (s *ProvisioningService) createMySQLReader(ctx context.Context, inst *domai
 	}
 	return nil
 }
+
+const errReadClusterFmt = "read cluster %s: %w"

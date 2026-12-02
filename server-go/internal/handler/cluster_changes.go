@@ -207,6 +207,12 @@ func (h *ProvisioningHandler) CreateReaderLogin(w http.ResponseWriter, r *http.R
 }
 
 func writeReaderLogin(w http.ResponseWriter, login *service.ReaderLogin) {
-	w.Header().Set("Cache-Control", "no-store")
-	writeJSONStatus(w, http.StatusCreated, map[string]string{"username": login.Username, "password": login.Password})
+	w.Header().Set(cacheControlHeader, cacheNoStore)
+	writeJSONStatus(w, http.StatusCreated, map[string]string{jsonUsernameField: login.Username, "password": login.Password})
 }
+
+const (
+	jsonUsernameField  = "username"
+	cacheControlHeader = "Cache-Control"
+	cacheNoStore       = "no-store"
+)
