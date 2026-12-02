@@ -23,6 +23,7 @@ const (
 
 var (
 	ownPostgresLockTimeout = regexp.MustCompile(`(?i)\block_timeout\b`)
+	concurrentStatement    = regexp.MustCompile(`(?i)\bconcurrently\b`)
 	ownMySQLLockTimeout    = regexp.MustCompile(`(?i)\b(?:innodb_)?lock_wait_timeout\b`)
 )
 

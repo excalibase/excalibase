@@ -126,3 +126,88 @@ func TestIntegration_ExecuteQuery_WithoutALockTheStatementRunsOnce(t *testing.T)
 		t.Fatalf("got %+v", result)
 	}
 }
+
+func TestIntegration_ExecuteDDL_BehindALockFailsFast(t *testing.T) {
+	superDB, appDB, cleanup := setupPG(t)
+	defer cleanup()
+	ownedTable(t, appDB)
+	holdWidgetsLock(t, superDB)
+
+	started := time.Now()
+	result := NewIntrospector().WithLockPolicy(quickPolicy).ExecuteDDL(context.Background(), appDB, addColumn)
+
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("DDL hung behind a lock for %s", elapsed)
+	}
+	if result.Success || !strings.Contains(result.Error, "busy") || !strings.Contains(result.Error, "lock timeout") {
+		t.Errorf("got %+v", result)
+	}
+	if result.Guide != PostgresSchemaChangeGuide {
+		t.Errorf("guide: got %q", result.Guide)
+	}
+}
+
+func TestIntegration_ExecuteDDL_RetrySucceedsOnceTheLockIsReleased(t *testing.T) {
+	superDB, appDB, cleanup := setupPG(t)
+	defer cleanup()
+	ownedTable(t, appDB)
+	release := holdWidgetsLock(t, superDB)
+	time.AfterFunc(500*time.Millisecond, release)
+
+	policy := LockPolicy{Timeout: 200 * time.Millisecond, Retries: 10, Backoff: 100 * time.Millisecond}
+	result := NewIntrospector().WithLockPolicy(policy).ExecuteDDL(context.Background(), appDB, addColumn)
+
+	if !result.Success || !hasColumn(t, appDB, "nickname") {
+		t.Fatalf("got %+v", result)
+	}
+}
+
+func TestIntegration_ExecuteDDL_TheUsersOwnLockTimeoutIsRespected(t *testing.T) {
+	superDB, appDB, cleanup := setupPG(t)
+	defer cleanup()
+	ownedTable(t, appDB)
+	holdWidgetsLock(t, superDB)
+
+	started := time.Now()
+	result := NewIntrospector().WithLockPolicy(quickPolicy).
+		ExecuteDDL(context.Background(), appDB, "SET lock_timeout = '1500ms'; "+addColumn)
+
+	elapsed := time.Since(started)
+	if elapsed < 1400*time.Millisecond || elapsed > 3*time.Second {
+		t.Errorf("took %s, want the user's 1500ms and no retry", elapsed)
+	}
+	if result.Success || strings.Contains(result.Error, "busy") {
+		t.Errorf("the user's own failure keeps its message: %+v", result)
+	}
+}
+
+// The runner's lock timeout must not stay on a pooled connection for the next caller.
+func TestIntegration_ExecuteDDL_LeavesNoLockTimeoutOnTheConnection(t *testing.T) {
+	_, appDB, cleanup := setupPG(t)
+	defer cleanup()
+	appDB.SetMaxOpenConns(1)
+	ownedTable(t, appDB)
+
+	if result := NewIntrospector().WithLockPolicy(quickPolicy).ExecuteDDL(context.Background(), appDB, addColumn); !result.Success {
+		t.Fatalf("got %+v", result)
+	}
+	var setting string
+	if err := appDB.QueryRow("SHOW lock_timeout").Scan(&setting); err != nil {
+		t.Fatal(err)
+	}
+	if setting != "0" {
+		t.Errorf("lock_timeout left at %q on the pooled connection", setting)
+	}
+}
+
+func TestIntegration_ExecuteDDL_ConcurrentIndexIsNotRetried(t *testing.T) {
+	_, appDB, cleanup := setupPG(t)
+	defer cleanup()
+	ownedTable(t, appDB)
+
+	result := NewIntrospector().WithLockPolicy(quickPolicy).
+		ExecuteDDL(context.Background(), appDB, "CREATE INDEX CONCURRENTLY widgets_id_idx ON widgets (id)")
+	if !result.Success {
+		t.Fatalf("a statement that cannot run in a transaction still runs: %+v", result)
+	}
+}

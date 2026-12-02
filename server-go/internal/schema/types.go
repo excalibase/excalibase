@@ -52,6 +52,9 @@ type DDLResult struct {
 	Success     bool   `json:"success"`
 	UpdateCount int    `json:"updateCount,omitempty"`
 	Error       string `json:"error,omitempty"`
+	// Guide is a page that explains the failure, set when a lock timeout
+	// stopped the statement.
+	Guide string `json:"guide,omitempty"`
 }
 
 type ColumnMeta struct {

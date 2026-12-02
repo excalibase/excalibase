@@ -3,6 +3,7 @@ package schema
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"fmt"
 	"strings"
 	"time"
@@ -164,15 +165,48 @@ JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
 WHERE con.contype = 'c' AND nsp.nspname = $1 AND rel.relname = $2
 ORDER BY con.conname`
 
+// ExecuteDDL runs statements for their effect outside a transaction block, so
+// CONCURRENTLY and VACUUM stay possible. The lock policy is set on the
+// session, and taken off again before the connection returns to the pool.
 func (i *Introspector) ExecuteDDL(ctx context.Context, db *sql.DB, ddl string) DDLResult {
 	ctx, cancel := i.bounded(ctx)
 	defer cancel()
-	result, err := db.ExecContext(ctx, ddl)
+	conn, err := db.Conn(ctx)
 	if err != nil {
-		return DDLResult{Success: false, Error: userMessage(err)}
+		return DDLResult{Error: userMessage(fmt.Errorf("open connection: %w", err))}
 	}
-	rowsAffected, _ := result.RowsAffected()
-	return DDLResult{Success: true, UpdateCount: int(rowsAffected)}
+	defer conn.Close()
+
+	ownTimeout := setsOwnPostgresLockTimeout(ddl)
+	if !ownTimeout {
+		lock := fmt.Sprintf("SET lock_timeout = %d", i.lockPolicy.Timeout.Milliseconds())
+		if _, err := conn.ExecContext(ctx, lock); err != nil {
+			return DDLResult{Error: userMessage(fmt.Errorf("set lock timeout: %w", err))}
+		}
+		defer resetLockTimeout(conn)
+	}
+	// A CONCURRENTLY build that fails part way leaves an invalid index, so it is not run again.
+	retry := !ownTimeout && !concurrentStatement.MatchString(ddl)
+	outcome := i.lockPolicy.run(ctx, retry, PostgresSchemaChangeGuide, func() QueryResult {
+		result, err := conn.ExecContext(ctx, ddl)
+		if err != nil {
+			return postgresFailure(err)
+		}
+		affected, _ := result.RowsAffected()
+		return QueryResult{AffectedRows: affected}
+	})
+	if outcome.Error != "" {
+		return DDLResult{Error: outcome.Error, Guide: outcome.Guide}
+	}
+	return DDLResult{Success: true, UpdateCount: int(outcome.AffectedRows)}
+}
+
+// resetLockTimeout returns the session to the pool's own setting. A
+// connection that cannot be reset is dropped rather than reused.
+func resetLockTimeout(conn *sql.Conn) {
+	if _, err := conn.ExecContext(context.Background(), "RESET lock_timeout"); err != nil {
+		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+	}
 }
 
 // isReadQuery returns true if the query starts with a read-only SQL keyword.
