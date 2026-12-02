@@ -2,18 +2,17 @@
 -- status, name or namespace (T2) and never deletes it (T3); a container a trigger made, legacy or not, keeps
 -- mirroring. The add-failure columns keep why an add failed after the failed row is removed.
 
--- old-binary-safe: a new column with a default; the previous binary never reads it
-ALTER TABLE projects ADD COLUMN IF NOT EXISTS native BOOLEAN NOT NULL DEFAULT FALSE;
+-- old-binary-safe: new columns with defaults; the previous binary never reads them
+ALTER TABLE projects ADD COLUMN IF NOT EXISTS native BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS add_failure_reason TEXT NOT NULL DEFAULT '';
 ALTER TABLE projects ADD COLUMN IF NOT EXISTS add_failure_at TIMESTAMPTZ;
 
--- Every trigger-made container has or had a database, so an empty one with no legacy id was made by the API.
-UPDATE projects SET native = TRUE
-WHERE legacy_id IS NULL AND NOT native
-  AND NOT EXISTS (SELECT 1 FROM database_instances d WHERE d.container_id = projects.id);
-
--- A container made by v2 CreateProject is native; the triggers insert native = FALSE explicitly.
-ALTER TABLE projects ALTER COLUMN native SET DEFAULT TRUE;
+-- Containers a trigger made are not native: they carry a legacy id or hold (or held) a database. Every other
+-- container was made empty by the API. A container made by v2 CreateProject gets the default, TRUE, and the
+-- triggers insert native = FALSE explicitly.
+-- old-binary-safe: a backfill of the new column only
+UPDATE projects SET native = FALSE
+WHERE legacy_id IS NOT NULL OR EXISTS (SELECT 1 FROM database_instances d WHERE d.container_id = projects.id);
 
 -- old-binary-safe: mints a container for the previous binary's insert, as before, marked not native
 CREATE OR REPLACE FUNCTION dbi_ensure_container(r database_instances) RETURNS TEXT AS $$
@@ -57,11 +56,11 @@ BEGIN
     IF current_setting('excalibase.writer', true) = 'v2' THEN
         RETURN NEW;
     END IF;
-    -- A container the API made empty is native: its database never drives its status, name or namespace.
-    IF EXISTS (SELECT 1 FROM projects WHERE id = NEW.container_id AND native) THEN
-        RETURN NEW;
-    END IF;
     BEGIN
+        -- A container the API made empty is native: its database never drives its status, name or namespace.
+        IF EXISTS (SELECT 1 FROM projects WHERE id = NEW.container_id AND native) THEN
+            RETURN NEW;
+        END IF;
         IF NEW.container_id IS NULL OR NOT EXISTS (SELECT 1 FROM projects WHERE id = NEW.container_id) THEN
             NEW.container_id := dbi_ensure_container(NEW);
         END IF;

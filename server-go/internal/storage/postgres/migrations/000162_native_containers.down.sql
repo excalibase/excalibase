@@ -89,7 +89,6 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-ALTER TABLE projects ALTER COLUMN native SET DEFAULT FALSE;
 ALTER TABLE projects DROP COLUMN IF EXISTS add_failure_at;
 ALTER TABLE projects DROP COLUMN IF EXISTS add_failure_reason;
 ALTER TABLE projects DROP COLUMN IF EXISTS native;
