@@ -178,7 +178,7 @@ func nodeFlagLoadsCode(tokens []string, at int, strict bool, writable []string) 
 
 func javaFlagLoadsCode(token string, writable []string) bool {
 	lower := strings.ToLower(token)
-	for _, flag := range []string{"-javaagent:", "-agentpath:", "-dlogging.config=", "--logging.config="} {
+	for _, flag := range []string{"-javaagent:", "-agentpath:", "-dlogging.config=", "-dlogback.configurationfile=", "-dlog4j.configurationfile=", "-dlog4j2.configurationfile=", "--logging.config="} {
 		if rest, found := strings.CutPrefix(lower, flag); found {
 			return untrustedLocation(rest, writable)
 		}
