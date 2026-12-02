@@ -16,29 +16,32 @@ import (
 // reconcileSurface names where a sighting came from, apart from a deploy request.
 const reconcileSurface = "reconcile"
 
-// CodeLoadStopper stops an app on the platform's say-so.
-type CodeLoadStopper interface {
-	StopApp(ctx context.Context, projectID, appID string) (*apphost.App, error)
+// CodeLoadTarget reads what an app loads and stops it. AppDeployService is one.
+type CodeLoadTarget interface {
+	// CodeLoadVariables covers the stored app and the config of its last succeeded deploy.
+	CodeLoadVariables(app *apphost.App) ([]string, error)
+	// StopAppLoadingCode re-checks under the app's lease; the bool is whether it stopped the app.
+	StopAppLoadingCode(ctx context.Context, projectID, appID string) ([]string, bool, error)
 }
 
 // CodeLoadReconciler stops running apps whose stored environment, args or
-// pre-deploy command now fail the code-load guard (EXC-844). The guard refuses
-// at deploy time, so an app that was deployed before it, or by a path it did
-// not see, keeps running until this finds it.
+// pre-deploy command, or those of their last deploy, fail the code-load guard
+// (EXC-844). The guard refuses at deploy time, so an app deployed before it,
+// or by a path it did not see, keeps running until this finds it.
 type CodeLoadReconciler struct {
-	apps    CrashGuardApps
-	stopper CodeLoadStopper
-	sink    abuse.CodeLoadSink
-	audit   abuse.AuditWriter
+	apps   CrashGuardApps
+	target CodeLoadTarget
+	sink   abuse.CodeLoadSink
+	audit  abuse.AuditWriter
 }
 
 // NewCodeLoadReconciler: a nil sink or audit only records less; the stop still happens.
-func NewCodeLoadReconciler(apps CrashGuardApps, stopper CodeLoadStopper, sink abuse.CodeLoadSink, audit abuse.AuditWriter) *CodeLoadReconciler {
-	return &CodeLoadReconciler{apps: apps, stopper: stopper, sink: sink, audit: audit}
+func NewCodeLoadReconciler(apps CrashGuardApps, target CodeLoadTarget, sink abuse.CodeLoadSink, audit abuse.AuditWriter) *CodeLoadReconciler {
+	return &CodeLoadReconciler{apps: apps, target: target, sink: sink, audit: audit}
 }
 
 // Reconcile stops every running or failed app that fails the guard and returns
-// how many it stopped. A stop that fails is returned (joined) and the rest still run.
+// how many it stopped. A failure is returned (joined) and the rest still run.
 func (r *CodeLoadReconciler) Reconcile(ctx context.Context) (int, error) {
 	apps, err := r.apps.ListSuspendable()
 	if err != nil {
@@ -53,23 +56,41 @@ func (r *CodeLoadReconciler) Reconcile(ctx context.Context) (int, error) {
 		if app.Status != apphost.StatusRunning && app.Status != apphost.StatusFailed {
 			continue
 		}
-		subject := appSubject(app, app.Image, app.Env, "system:code-load-reconcile", reconcileSurface)
-		variables := abuse.CodeLoadVariablesOf(subject)
-		if len(variables) == 0 {
-			continue
+		did, err := r.reconcileApp(ctx, app)
+		if err != nil {
+			failures = append(failures, err)
 		}
-		if _, err := r.stopper.StopApp(ctx, app.ProjectID, app.ID); err != nil {
-			failures = append(failures, fmt.Errorf("stop app %s/%s: %w", app.ProjectID, app.ID, err))
-			continue
+		if did {
+			stopped++
 		}
-		stopped++
-		log.Printf("code-load reconcile: stopped app %s/%s, it loads code through %s", app.ProjectID, app.ID, strings.Join(variables, ","))
-		r.record(ctx, subject, variables)
 	}
 	return stopped, errors.Join(failures...)
 }
 
-func (r *CodeLoadReconciler) record(ctx context.Context, subject abuse.AppSubject, variables []string) {
+func (r *CodeLoadReconciler) reconcileApp(ctx context.Context, app *apphost.App) (bool, error) {
+	variables, err := r.target.CodeLoadVariables(app)
+	if len(variables) == 0 {
+		if err != nil {
+			return false, fmt.Errorf("read app %s/%s: %w", app.ProjectID, app.ID, err)
+		}
+		return false, nil
+	}
+	subject := appSubject(app, app.Image, app.Env, "system:code-load-reconcile", reconcileSurface)
+	stoppedVariables, stopped, err := r.target.StopAppLoadingCode(ctx, app.ProjectID, app.ID)
+	switch {
+	case err != nil:
+		r.record(ctx, subject, variables, abuse.AuditActionEnvCodeStopFailed)
+		return false, fmt.Errorf("stop app %s/%s: %w", app.ProjectID, app.ID, err)
+	case !stopped:
+		return false, nil
+	}
+	log.Printf("code-load reconcile: stopped app %s/%s, it loads code through %s", app.ProjectID, app.ID, strings.Join(stoppedVariables, ","))
+	r.record(ctx, subject, stoppedVariables, abuse.AuditActionEnvCodeStopped)
+	return true, nil
+}
+
+// record writes the review and the audit row for an app found loading code, stopped or not.
+func (r *CodeLoadReconciler) record(ctx context.Context, subject abuse.AppSubject, variables []string, action string) {
 	if r.sink != nil {
 		r.sink.CodeLoadSeen(ctx, abuse.CodeLoadSighting{Subject: subject, Variables: variables})
 	}
@@ -78,12 +99,12 @@ func (r *CodeLoadReconciler) record(ctx context.Context, subject abuse.AppSubjec
 	}
 	now := time.Now().UTC()
 	entry := &domain.AuditEntry{
-		UserID: subject.Actor, Action: abuse.AuditActionEnvCodeStopped, Resource: "app", ResourceID: subject.AppID,
+		UserID: subject.Actor, Action: action, Resource: "app", ResourceID: subject.AppID,
 		ProjectID: subject.ProjectID, Timestamp: &now,
 		Details: fmt.Sprintf("name=%q image=%q variables=%s", subject.Name, subject.Image, strings.Join(variables, ",")),
 	}
 	if err := r.audit.LogAudit(ctx, entry); err != nil {
-		log.Printf("ERROR: audit of a stopped app in project %s: %v", subject.ProjectID, err)
+		log.Printf("ERROR: audit of an app that loads code in project %s: %v", subject.ProjectID, err)
 	}
 }
 

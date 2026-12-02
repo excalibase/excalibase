@@ -13,19 +13,29 @@ import (
 )
 
 type reconcileStopper struct {
-	mu      sync.Mutex
-	stopped []string
-	failFor map[string]error
+	mu         sync.Mutex
+	stopped    []string
+	failFor    map[string]error
+	cleanNow   map[string]bool // clean when re-read under the lease
+	lastDeploy map[string][]string
 }
 
-func (s *reconcileStopper) StopApp(_ context.Context, projectID, appID string) (*apphost.App, error) {
+func (s *reconcileStopper) CodeLoadVariables(app *apphost.App) ([]string, error) {
+	found := abuse.CodeLoadVariablesOf(appSubject(app, app.Image, app.Env, "", "reconcile"))
+	return append(found, s.lastDeploy[app.ID]...), nil
+}
+
+func (s *reconcileStopper) StopAppLoadingCode(_ context.Context, projectID, appID string) ([]string, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.failFor[appID]; err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	if s.cleanNow[appID] {
+		return nil, false, nil
 	}
 	s.stopped = append(s.stopped, projectID+"/"+appID)
-	return &apphost.App{ID: appID, ProjectID: projectID}, nil
+	return []string{"found"}, true, nil
 }
 
 type reconcileSink struct{ seen []abuse.CodeLoadSighting }
@@ -124,8 +134,11 @@ func TestReconcileReportsAFailedStopAndKeepsGoing(t *testing.T) {
 	if stopped != 1 || len(stopper.stopped) != 1 || stopper.stopped[0] != "proj/second" {
 		t.Fatalf("stopped %d %v; want the second app stopped despite the first failing", stopped, stopper.stopped)
 	}
-	if len(sink.seen) != 1 || len(audit.entries) != 1 {
-		t.Fatalf("only the stopped app is reviewed and audited: sink %d, audit %d", len(sink.seen), len(audit.entries))
+	if len(sink.seen) != 2 || len(audit.entries) != 2 {
+		t.Fatalf("both apps are reviewed and audited: sink %d, audit %d", len(sink.seen), len(audit.entries))
+	}
+	if audit.entries[0].Action != abuse.AuditActionEnvCodeStopFailed || audit.entries[1].Action != abuse.AuditActionEnvCodeStopped {
+		t.Fatalf("audit actions %q, %q; want a failed stop then a stop", audit.entries[0].Action, audit.entries[1].Action)
 	}
 }
 
@@ -198,4 +211,27 @@ func (m *mutableApps) ListSuspendable() ([]*apphost.App, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.apps, nil
+}
+
+func TestReconcileStopsAnAppWhoseLastDeployLoadsCodeEvenIfItsRecordIsClean(t *testing.T) {
+	stopper := &reconcileStopper{lastDeploy: map[string][]string{"edited": {"NODE_OPTIONS"}}}
+	edited := reconcileApp("edited", apphost.StatusRunning, literal("PORT", "8080"))
+
+	stopped, _ := newReconciler([]*apphost.App{edited}, stopper, &reconcileSink{}, &reconcileAudit{}).Reconcile(context.Background())
+
+	if stopped != 1 {
+		t.Fatalf("what the pods run is what counts; stopped %d", stopped)
+	}
+}
+
+func TestReconcileDoesNotCountAnAppTheOwnerCleanedMeanwhile(t *testing.T) {
+	stopper := &reconcileStopper{cleanNow: map[string]bool{"bad": true}}
+	sink, audit := &reconcileSink{}, &reconcileAudit{}
+	bad := reconcileApp("bad", apphost.StatusRunning, literal("LD_PRELOAD", "/tmp/x.so"))
+
+	stopped, err := newReconciler([]*apphost.App{bad}, stopper, sink, audit).Reconcile(context.Background())
+
+	if stopped != 0 || err != nil || len(sink.seen) != 0 || len(audit.entries) != 0 {
+		t.Fatalf("stopped %d err %v sink %d audit %d; an app clean under the lease is left alone and unrecorded", stopped, err, len(sink.seen), len(audit.entries))
+	}
 }
