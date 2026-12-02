@@ -282,3 +282,40 @@ func TestSettingUpAClusterThatDoesNotDecodeLogicallyIsRefused(t *testing.T) {
 		t.Fatal("a refused set-up changed the project")
 	}
 }
+
+func TestSettingUpAClusterWhoseWALLevelCannotBeReadFails(t *testing.T) {
+	h, inst, _ := clusterDocuments(t, documentDBAnswers{walLevel: "logical"})
+	h.kube.ExecAnswer = func(cmd []string) (string, error) { return "", errors.New("exec: pod gone") }
+	if _, err := h.svc.EnableDocumentDBRealtime(context.Background(), inst.ProjectID, false); err == nil || !strings.Contains(err.Error(), "wal_level") {
+		t.Fatalf("err %v", err)
+	}
+	if len(h.kube.HelmReleases) != 0 {
+		t.Fatal("a failed set-up started a watcher")
+	}
+}
+
+func TestResumeOfASetUpClusterSaysWhenTheProbeFails(t *testing.T) {
+	h, inst, _ := clusterDocuments(t, documentDBAnswers{setUp: true})
+	h.kube.ExecAnswer = func(cmd []string) (string, error) { return "", errors.New("exec: pod gone") }
+	if err := h.svc.RestartReplication(context.Background(), inst); err == nil || !strings.Contains(err.Error(), "documentdb realtime") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestSettingUpAnUnknownProjectIsRefused(t *testing.T) {
+	h, _, _ := clusterDocuments(t, documentDBAnswers{walLevel: "logical"})
+	if _, err := h.svc.EnableDocumentDBRealtime(context.Background(), "proj-nope", false); err == nil {
+		t.Fatal("set up a project that does not exist")
+	}
+}
+
+func TestASingleHostResumeWithoutTheWatcherLoginFails(t *testing.T) {
+	h, _ := singleHostDocuments(t, documentDBAnswers{setUp: true}, true)
+	inst := singleHostDocumentProject(t, h)
+	if err := h.vault.Delete(vaultCredentialPath(inst.ProjectID, roleWatcher)); err != nil {
+		t.Skip("vault cannot delete:", err)
+	}
+	if err := h.svc.RestartReplication(context.Background(), inst); err == nil {
+		t.Fatal("resumed a document watcher with no login")
+	}
+}

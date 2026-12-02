@@ -174,3 +174,49 @@ func TestDocumentDBRealtimeSQLIsTheSameOnKubernetesAndASingleHost(t *testing.T) 
 		}
 	}
 }
+
+// Each step that fails stops the set-up and says which step it was.
+func TestASingleHostRealtimeStepThatFailsIsNamed(t *testing.T) {
+	cases := map[string]struct {
+		failOn string
+		answer func(string) (string, error)
+		want   string
+	}{
+		"reading wal_level": {answer: func(stdin string) (string, error) {
+			return "", errors.New("psql: boom")
+		}, want: "read wal_level"},
+		"writing the settings": {answer: func(stdin string) (string, error) {
+			if strings.Contains(stdin, "ALTER SYSTEM") {
+				return "", errors.New("psql: boom")
+			}
+			return "replica\n", nil
+		}, want: "write the realtime settings"},
+		"stopping":          {failOn: "stop:" + documentDBContainer, want: "stop to decode logically"},
+		"starting":          {failOn: "start:" + documentDBContainer, want: "start to decode logically"},
+		"the gateway after": {failOn: "stop:" + DocumentDBGatewayName("p1"), want: "restart the gateway"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			engine := newFakeEngine()
+			provisionRealtimeDocumentDB(t, engine, false)
+			answerWALLevel(engine, "replica")
+			if tc.answer != nil {
+				engine.stdinAnswer = func(_ string, _ []string, stdin string) (string, error) { return tc.answer(stdin) }
+			}
+			engine.failOn = tc.failOn
+			_, err := NewDockerPostgreSQLProvisioner(engine).EnableDocumentDBRealtime(context.Background(), "p1", documentDBContainer, "", true)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestASingleHostWithoutADiskSizeKeepsPostgresWALLimit(t *testing.T) {
+	if got := slotWALCap(config.TierConfig{}); got != "" {
+		t.Fatalf("cap %q", got)
+	}
+	if strings.Contains(documentDBRealtimeSettingsSQL(""), "max_slot_wal_keep_size") {
+		t.Fatal("a cap was written without a disk size")
+	}
+}

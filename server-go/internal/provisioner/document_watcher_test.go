@@ -157,3 +157,22 @@ func TestRemovingTheDatabaseRemovesTheDocumentWatcher(t *testing.T) {
 		t.Fatal("the document watcher outlived its database")
 	}
 }
+
+func TestDocumentWatcherWithoutAChartInstallsNothing(t *testing.T) {
+	mock := k8s.NewMockClient()
+	prov := NewPostgreSQLProvisioner(mock, "")
+	prov.SetDocumentWatcherImage(pinnedDocumentWatcher)
+	if err := prov.DeployDocumentWatcher(context.Background(), watcherSpecForTest()); err != nil || len(mock.HelmReleases) != 0 {
+		t.Fatalf("err %v releases %v", err, mock.HelmReleases)
+	}
+}
+
+func TestDocumentWatcherRefusesAMalformedImage(t *testing.T) {
+	mock := k8s.NewMockClient()
+	prov := NewPostgreSQLProvisioner(mock, watcherChartDir)
+	prov.SetDocumentWatcherImage("not a reference@@")
+	err := prov.DeployDocumentWatcher(context.Background(), watcherSpecForTest())
+	if err == nil || !strings.Contains(err.Error(), "DOCUMENTDB_WATCHER_IMAGE") || len(mock.HelmReleases) != 0 {
+		t.Fatalf("err %v releases %v", err, mock.HelmReleases)
+	}
+}

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -90,6 +91,17 @@ func TestDocumentDBRealtimeSaysWhetherTheDatabaseRestarted(t *testing.T) {
 
 func TestDocumentDBRealtimeStatusNamesTheRestartItNeeds(t *testing.T) {
 	if got := documentDBRealtimeStatus(service.ErrDocumentDBRealtimeNeedsRestart); got != http.StatusConflict {
+		t.Fatalf("status %d", got)
+	}
+}
+
+func TestDocumentDBRealtimeHidesAnInternalFailure(t *testing.T) {
+	r := documentRealtimeRouter(t, "logical", documentProject("rt-5"))
+	w := postDocumentRealtime(r, "rt-6", "")
+	if w.Code < http.StatusBadRequest || strings.Contains(w.Body.String(), "rt-6/") {
+		t.Fatalf("status %d body %s", w.Code, w.Body.String())
+	}
+	if got := documentDBRealtimeStatus(errors.New("psql: connection refused")); got != http.StatusInternalServerError {
 		t.Fatalf("status %d", got)
 	}
 }
