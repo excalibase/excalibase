@@ -22,12 +22,12 @@ func (a creditAudience) OrgAudience(ctx context.Context, orgID string) (string, 
 
 // overBudgetHook is the refusal hook that mails an org when the plan budget stops a step; nil
 // without a mail sender, where the stop still stands.
-func overBudgetHook(cfg config.AppConfig, audience service.OverBudgetAudience, mail email.Sender) planbudget.RefusalHook {
+func overBudgetHook(cfg config.AppConfig, audience service.OverBudgetAudience, throttle service.OverBudgetThrottle, mail email.Sender) planbudget.RefusalHook {
 	if !email.Configured(mail) {
 		log.Printf("WARN: over-budget mail: no mail sender is configured, so orgs are NOT told when their plan budget stops a step")
 		return nil
 	}
-	return service.NewOverBudgetMail(mail, audience, service.OverBudgetMailConfig{
+	return service.NewOverBudgetMail(mail, audience, throttle, service.OverBudgetMailConfig{
 		From: cfg.EmailFromAddress, FromName: cfg.EmailFromName, SupportEmail: cfg.SupportEmail, StudioURL: cfg.StudioURL,
 	}).Refused
 }
@@ -39,7 +39,7 @@ func wireOverBudgetMail(cfg config.AppConfig, sqlStore storage.PlatformStore, ga
 	if !ok || gate == nil {
 		return
 	}
-	if hook := overBudgetHook(cfg, creditAudience{store: pgstore.NewCreditNoticeStore(pg)}, mail); hook != nil {
+	if hook := overBudgetHook(cfg, creditAudience{store: pgstore.NewCreditNoticeStore(pg)}, pgstore.NewOverBudgetMailStore(pg), mail); hook != nil {
 		gate.SetRefusalHook(hook)
 	}
 }
