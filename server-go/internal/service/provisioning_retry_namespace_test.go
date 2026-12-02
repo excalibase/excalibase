@@ -30,13 +30,12 @@ func TestAnExistingNamespaceIsNeverAdopted(t *testing.T) {
 	if f.row(t).Status != rowFailed {
 		t.Fatal("a refused retry moved the project")
 	}
-	// A refusal for cleanup still finishing is asked for and audited, but it
-	// is not an attempt: it must not count toward the cap.
+	// A refusal for cleanup still finishing is neither an attempt nor audited.
 	if f.attempts(t) != 0 {
 		t.Fatalf("a refusal for cleanup still finishing counted as %d attempts", f.attempts(t))
 	}
-	if got := f.auditActions(t); len(got) != 1 || got[0] != "retry_requested:" {
-		t.Fatalf("audit %v, want the request recorded", got)
+	if got := f.auditActions(t); len(got) != 0 {
+		t.Fatalf("audit %v, want nothing", got)
 	}
 }
 
