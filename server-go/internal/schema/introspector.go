@@ -173,7 +173,7 @@ func (i *Introspector) ExecuteDDL(ctx context.Context, db *sql.DB, ddl string) D
 	defer cancel()
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return DDLResult{Error: userMessage(fmt.Errorf("open connection: %w", err))}
+		return DDLResult{Error: userMessage(fmt.Errorf(openConnectionFormat, err))}
 	}
 	defer conn.Close()
 

@@ -19,6 +19,8 @@ const (
 	MySQLSchemaChangeGuide    = "https://github.com/excalibase/excalibase/blob/main/docs/schema-changes-mysql.md"
 
 	mysqlLockWaitTimeoutNumber = 1205
+
+	openConnectionFormat = "open connection: %w"
 )
 
 var (

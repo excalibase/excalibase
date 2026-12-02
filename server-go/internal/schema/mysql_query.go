@@ -159,12 +159,12 @@ func (m *MySQLCatalog) ExecuteReadOnlyQuery(ctx context.Context, db *sql.DB, que
 func (m *MySQLCatalog) session(ctx context.Context, db *sql.DB) (*sql.Conn, int64, error) {
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return nil, 0, fmt.Errorf("open connection: %w", err)
+		return nil, 0, fmt.Errorf(openConnectionFormat, err)
 	}
 	var connectionID int64
 	if err := conn.QueryRowContext(ctx, "SELECT CONNECTION_ID()").Scan(&connectionID); err != nil {
 		discard(conn)
-		return nil, 0, fmt.Errorf("open connection: %w", err)
+		return nil, 0, fmt.Errorf(openConnectionFormat, err)
 	}
 	return conn, connectionID, nil
 }
