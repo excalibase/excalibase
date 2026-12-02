@@ -51,7 +51,7 @@ func (t SQLTarget) KeyRange(ctx context.Context) (string, string, bool, error) {
 func (t SQLTarget) edgeKey(ctx context.Context, db *sql.DB, direction string) (string, bool, error) {
 	key := t.Plan.quote(t.Plan.Key)
 	var edge sql.NullString
-	err := db.QueryRowContext(ctx, fmt.Sprintf("SELECT %s FROM %s ORDER BY %s %s LIMIT 1", t.asText(key)+textAlias, t.Plan.table(), key, direction)).Scan(&edge)
+	err := db.QueryRowContext(ctx, fmt.Sprintf("SELECT %s FROM %s ORDER BY %s %s LIMIT 1", t.asText(key)+textAlias, t.Plan.table(), key, direction)).Scan(&edge) // NOSONAR: identifiers are quoted by the plan, values are bound
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -76,7 +76,7 @@ func (t SQLTarget) NextBound(ctx context.Context, last string, hasLast bool, end
 		return "", false, t.refine(err)
 	}
 	var bound sql.NullString
-	err = db.QueryRowContext(ctx, t.boundSQL(hasLast), t.args(last, hasLast, end)...).Scan(&bound)
+	err = db.QueryRowContext(ctx, t.boundSQL(hasLast), t.args(last, hasLast, end)...).Scan(&bound) // NOSONAR: identifiers are quoted by the plan, values are bound
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, nil
 	}
@@ -125,7 +125,7 @@ func (t SQLTarget) Apply(ctx context.Context, last string, hasLast bool, bound s
 			}
 		}
 	}
-	result, err := tx.ExecContext(ctx, t.Plan.UpdateSQL(hasLast), t.args(last, hasLast, bound)...)
+	result, err := tx.ExecContext(ctx, t.Plan.UpdateSQL(hasLast), t.args(last, hasLast, bound)...) // NOSONAR: the statement is parsed and rewritten by the plan, values are bound
 	if err != nil {
 		return 0, t.refine(err)
 	}
@@ -136,12 +136,17 @@ func (t SQLTarget) Apply(ctx context.Context, last string, hasLast bool, bound s
 	return rows, t.refine(tx.Commit())
 }
 
+// noRestore is what a dialect that needs no session pinning puts back: nothing.
+func noRestore() {
+	// Postgres sets its options per transaction, so the connection is untouched.
+}
+
 // pinSession makes a MySQL connection read double quotes as strings with
 // backslash escapes, as the scanner does, and returns what puts the previous
 // mode back. The pool already bounds lock waits, so those are left alone.
 func (t SQLTarget) pinSession(ctx context.Context, conn *sql.Conn) (func(), error) {
 	if t.Plan.Dialect != MySQL {
-		return func() {}, nil
+		return noRestore, nil
 	}
 	var previous string
 	if err := conn.QueryRowContext(ctx, "SELECT @@session.sql_mode").Scan(&previous); err != nil {

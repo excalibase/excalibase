@@ -125,14 +125,14 @@ func (h *SchemaHandler) SetLockPolicy(policy schema.LockPolicy) {
 // ProjectDeleting is the teardown hook (service.DeletionObserver). An open
 // session stops the tenant's Postgres shutting down, so its namespace never
 // terminates and the teardown times out (EXC-431).
-func (h *SchemaHandler) ProjectDeleting(projectID string) {
-	h.stopBackfills(projectID)
-	h.pools.Evict(projectID)
-}
+func (h *SchemaHandler) ProjectDeleting(projectID string) { h.dropProjectSessions(projectID) }
 
 // CredentialsRotated is the rotation hook (service.CredentialObserver): this
 // handler's pools hold the old password, and a rotation ends their sessions.
-func (h *SchemaHandler) CredentialsRotated(projectID string) {
+func (h *SchemaHandler) CredentialsRotated(projectID string) { h.dropProjectSessions(projectID) }
+
+// dropProjectSessions stops the project's backfills and closes its pools.
+func (h *SchemaHandler) dropProjectSessions(projectID string) {
 	h.stopBackfills(projectID)
 	h.pools.Evict(projectID)
 }

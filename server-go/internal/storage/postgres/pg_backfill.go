@@ -20,6 +20,15 @@ const (
 	status, first_key, last_key, has_last, end_key, rows_done, batches, message, stop_requested, created_by, created_at, updated_at, run_generation`
 )
 
+const reopenSQL = `UPDATE backfill_jobs SET status = 'running', stop_requested = FALSE, message = '', updated_at = now(),
+	run_generation = run_generation + 1
+	WHERE project_id = $1 AND id = $2 AND status IN ('stopped', 'failed') RETURNING ` + backfillColumns
+
+const claimStaleSQL = `UPDATE backfill_jobs SET updated_at = now(), run_generation = run_generation + 1
+	WHERE id IN (SELECT id FROM backfill_jobs WHERE status IN ('running', 'waiting_for_lock')
+		AND updated_at < now() - make_interval(secs => $1) FOR UPDATE SKIP LOCKED)
+	RETURNING ` + backfillColumns
+
 // BackfillJobs is the platform-database store of batched backfills.
 type BackfillJobs struct{ db *sql.DB }
 
@@ -118,9 +127,7 @@ func (b *BackfillJobs) Reopen(ctx context.Context, projectID, id string) (backfi
 		return backfill.Job{}, fmt.Errorf("resume backfill: %w", err)
 	}
 	defer tx.Rollback()
-	row := tx.QueryRowContext(ctx, `UPDATE backfill_jobs SET status = 'running', stop_requested = FALSE, message = '', updated_at = now(),
-		run_generation = run_generation + 1
-		WHERE project_id = $1 AND id = $2 AND status IN ('stopped', 'failed') RETURNING `+backfillColumns, projectID, id)
+	row := tx.QueryRowContext(ctx, reopenSQL, projectID, id)
 	job, err := scanBackfill(row)
 	var violation *pq.Error
 	switch {
@@ -146,10 +153,7 @@ func (b *BackfillJobs) Reopen(ctx context.Context, projectID, id string) (backfi
 // them so another process does not take them too, and gives each a new
 // generation so a runner that is merely slow can no longer save.
 func (b *BackfillJobs) ClaimStale(ctx context.Context, olderThan time.Duration) ([]backfill.Job, error) {
-	rows, err := b.db.QueryContext(ctx, `UPDATE backfill_jobs SET updated_at = now(), run_generation = run_generation + 1
-		WHERE id IN (SELECT id FROM backfill_jobs WHERE status IN ('running', 'waiting_for_lock')
-			AND updated_at < now() - make_interval(secs => $1) FOR UPDATE SKIP LOCKED)
-		RETURNING `+backfillColumns, olderThan.Seconds())
+	rows, err := b.db.QueryContext(ctx, claimStaleSQL, olderThan.Seconds())
 	if err != nil {
 		return nil, fmt.Errorf("claim backfills: %w", err)
 	}
