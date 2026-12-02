@@ -126,22 +126,28 @@ func (z *CreditZeroStore) Holdings(ctx context.Context, orgID string) (creditzer
 	return held, err
 }
 
-// The two queries join planbudget's constants and bind every value; they are constants so no
-// formatted text reaches the driver.
+// The two queries spell out planbudget.OrgAppsFrom and AppOrgID as plain text, so no joined
+// text reaches the driver; TestCreditQueriesSpellOutThePlanbudgetOrgJoin pins them equal.
 const (
 	inTransitionSQL = `
 		SELECT EXISTS (SELECT 1 FROM database_instances
 		               WHERE org_id = $1 AND status = ANY($2)
 		                 AND COALESCE(updated_at, created_at, 'epoch'::timestamptz) > now() - make_interval(secs => $4))
-		    OR EXISTS (SELECT 1 FROM ` + planbudget.OrgAppsFrom + `
-		               WHERE ` + planbudget.AppOrgID + ` = $1 AND a.status = ANY($3) AND a.updated_at > now() - make_interval(secs => $4))
-		    OR EXISTS (SELECT 1 FROM app_deploys x, ` + planbudget.OrgAppsFrom + `
-		               WHERE a.project_id = x.project_id AND a.id = x.app_id AND ` + planbudget.AppOrgID + ` = $1 AND x.status IN ($5, $6) AND x.created_at > now() - make_interval(secs => $4))`
+		    OR EXISTS (SELECT 1 FROM apps a
+			LEFT JOIN projects pc ON pc.id = COALESCE(a.container_id, a.project_id)
+			LEFT JOIN database_instances d ON d.project_id = a.project_id
+		               WHERE COALESCE(pc.org_id, d.org_id) = $1 AND a.status = ANY($3) AND a.updated_at > now() - make_interval(secs => $4))
+		    OR EXISTS (SELECT 1 FROM app_deploys x, apps a
+			LEFT JOIN projects pc ON pc.id = COALESCE(a.container_id, a.project_id)
+			LEFT JOIN database_instances d ON d.project_id = a.project_id
+		               WHERE a.project_id = x.project_id AND a.id = x.app_id AND COALESCE(pc.org_id, d.org_id) = $1 AND x.status IN ($5, $6) AND x.created_at > now() - make_interval(secs => $4))`
 
 	runningAppsSQL = `
 		SELECT a.project_id, a.id, a.name, a.doc, a.created_at, COALESCE(pc.id, '')
-		FROM ` + planbudget.OrgAppsFrom + `
-		WHERE ` + planbudget.AppOrgID + ` = $1 AND a.status = $2 AND COALESCE((a.doc->>'replicas')::int, 0) > 0`
+		FROM apps a
+			LEFT JOIN projects pc ON pc.id = COALESCE(a.container_id, a.project_id)
+			LEFT JOIN database_instances d ON d.project_id = a.project_id
+		WHERE COALESCE(pc.org_id, d.org_id) = $1 AND a.status = $2 AND COALESCE((a.doc->>'replicas')::int, 0) > 0`
 )
 
 // inTransition says whether a database or app of the org is starting, stopping, resuming or being
