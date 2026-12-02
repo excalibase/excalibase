@@ -426,8 +426,9 @@ func (h *AppHandler) Update(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	wasInternal := existing.Internal
+	previousPath := existing.HealthCheckPath
 	applyAppUpdate(existing, req)
-	if refusesInternalHealthPath(existing, req, wasInternal) {
+	if refusesInternalHealthPath(existing, req, wasInternal, previousPath) {
 		httpError(w, errInternalHealthPath, http.StatusBadRequest)
 		return
 	}
@@ -477,11 +478,11 @@ const errInternalHealthPath = "an internal service has no HTTP port, so it canno
 
 // refusesInternalHealthPath is true when this edit leaves an internal service with a health path
 // the caller chose: sent now, or kept from before it became internal.
-func refusesInternalHealthPath(app *apphost.App, req appUpdateRequest, wasInternal bool) bool {
+func refusesInternalHealthPath(app *apphost.App, req appUpdateRequest, wasInternal bool, previousPath string) bool {
 	if !app.Internal {
 		return false
 	}
-	sentPath := req.HealthCheckPath != nil && *req.HealthCheckPath != ""
+	sentPath := req.HealthCheckPath != nil && *req.HealthCheckPath != "" && !(wasInternal && *req.HealthCheckPath == previousPath)
 	keptPath := !wasInternal && app.HealthCheckPath != ""
 	return sentPath || keptPath
 }

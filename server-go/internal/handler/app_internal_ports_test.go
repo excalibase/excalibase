@@ -138,3 +138,16 @@ func TestApplyAppUpdateKeepsAnInternalServicesHealthPathWhenSentEmpty(t *testing
 		t.Fatalf("a public app can still clear its path, got %q", public.HealthCheckPath)
 	}
 }
+
+// Studio sends the stored path back unchanged when it edits a template-made internal service.
+func TestRefusesInternalHealthPathAllowsTheStoredPathBack(t *testing.T) {
+	stored := apphost.App{Internal: true, HealthCheckPath: "/ready"}
+	same := "/ready"
+	other := "/other"
+	if refusesInternalHealthPath(&stored, appUpdateRequest{HealthCheckPath: &same}, true, "/ready") {
+		t.Fatal("the stored path sent back must pass")
+	}
+	if !refusesInternalHealthPath(&stored, appUpdateRequest{HealthCheckPath: &other}, true, "/ready") {
+		t.Fatal("a different path must be refused")
+	}
+}
