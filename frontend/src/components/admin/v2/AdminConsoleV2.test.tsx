@@ -13,14 +13,15 @@ vi.mock('./ProjectsAdminTable', () => ({ ProjectsAdminTable: () => <div>projects
 vi.mock('./UsersAdminTable', () => ({ UsersAdminTable: () => <div>users list</div> }));
 vi.mock('./OrgsAdminTable', () => ({ OrgsAdminTable: () => <div>orgs list</div> }));
 vi.mock('./AuditLogTab', () => ({ AuditLogTab: () => <div>audit log list</div> }));
+vi.mock('./NoticeTab', () => ({ NoticeTab: () => <div>notice panel</div> }));
 
 describe('which tabs an admin sees', () => {
   test('a platform admin sees every section', () => {
-    expect(adminTabs(true).map((t) => t.id)).toEqual(['attention', 'projects', 'users', 'orgs', 'platform']);
+    expect(adminTabs(true).map((t) => t.id)).toEqual(['attention', 'projects', 'users', 'orgs', 'notices', 'platform']);
   });
 
   test('the audit log tab is for a platform admin on studio v2 only', () => {
-    expect(adminTabs(true, false, {}, true).map((t) => t.id)).toEqual(['attention', 'projects', 'users', 'orgs', 'audit', 'platform']);
+    expect(adminTabs(true, false, {}, true).map((t) => t.id)).toEqual(['attention', 'projects', 'users', 'orgs', 'audit', 'notices', 'platform']);
     expect(adminTabs(true).map((t) => t.id)).not.toContain('audit');
     expect(adminTabs(false, false, {}, true).map((t) => t.id)).toEqual(['projects', 'platform']);
   });
@@ -35,7 +36,7 @@ describe('which tabs an admin sees', () => {
 
   test('the analytics tabs sit before the platform cards and only for a platform admin', () => {
     expect(adminTabs(true, true).map((t) => t.id)).toEqual([
-      'attention', 'projects', 'users', 'orgs', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'platform',
+      'attention', 'projects', 'users', 'orgs', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'notices', 'platform',
     ]);
     expect(adminTabs(false, true).map((t) => t.id)).toEqual(['projects', 'platform']);
   });
@@ -43,7 +44,7 @@ describe('which tabs an admin sees', () => {
   test('the credit tab follows the storage tab, for a platform admin with credits on', () => {
     const ids = (credits: boolean, canMutate = true) => adminTabs(canMutate, true, {}, false, credits).map((t) => t.id);
     expect(ids(true)).toEqual([
-      'attention', 'projects', 'users', 'orgs', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'analytics-credits', 'platform',
+      'attention', 'projects', 'users', 'orgs', 'analytics-users', ANALYTICS_TABS.abuse, 'analytics-traffic', 'analytics-storage', 'analytics-credits', 'notices', 'platform',
     ]);
     expect(ids(false)).not.toContain('analytics-credits');
     expect(ids(true, false)).toEqual(['projects', 'platform']);
@@ -102,6 +103,15 @@ describe('AdminConsoleV2', () => {
     expect(screen.getByText('attention')).toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Audit log' })).toBeNull();
     expect(screen.queryByText('audit log list')).toBeNull();
+  });
+
+  test('the notice panel is a tab for a platform admin, with the flag off too, and absent for an operator', async () => {
+    const { unmount } = renderConsole(true, '/admin?tab=notices', { studio_v2: false });
+    expect(await screen.findByText('notice panel')).toBeInTheDocument();
+    unmount();
+    renderConsole(false, '/admin?tab=notices', { studio_v2: false });
+    expect(await screen.findByText('projects list')).toBeInTheDocument();
+    expect(screen.queryByText('notice panel')).toBeNull();
   });
 
   test('the audit log is a tab for a platform admin and absent for an operator', async () => {

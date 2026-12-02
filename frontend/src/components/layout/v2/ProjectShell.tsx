@@ -7,6 +7,7 @@ import { PROJECT_NAV, sectionLabel } from '../navigation';
 import { useDocumentTitle } from '../../../hooks/useDocumentTitle';
 import { useRouteProjectId } from '../../../hooks/useRouteProjectId';
 import { TopBar } from './TopBar';
+import { NoticeBar } from './NoticeBar';
 import { ProjectCrumb, ProjectTabs } from './ProjectBar';
 import { CommandPalette } from './CommandPalette';
 import { MobileNavBar, NavDrawer, useIsPhone } from './MobileNav';
@@ -52,6 +53,7 @@ export function ProjectShell() {
   return (
     <div data-testid="studio-shell" className="flex h-screen flex-col overflow-hidden bg-bg-primary">
       <TopBar left={<ProjectCrumb />} onSearch={() => changeSearching(true)} />
+      <NoticeBar />
       <ProjectTabs />
       {phone && (
         <MobileNavBar open={drawerShown} label={currentLabel}

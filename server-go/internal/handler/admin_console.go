@@ -35,11 +35,15 @@ type ConsoleActions interface {
 type AdminConsoleHandler struct {
 	reads   ConsoleReads
 	actions ConsoleActions
+	notices *NoticeHandler
 }
 
 func NewAdminConsoleHandler(reads ConsoleReads, actions ConsoleActions) *AdminConsoleHandler {
 	return &AdminConsoleHandler{reads: reads, actions: actions}
 }
+
+// SetNotices adds the Studio notice banner's admin routes (EXC-950) to the console, behind its gate.
+func (h *AdminConsoleHandler) SetNotices(notices *NoticeHandler) { h.notices = notices }
 
 // Routes mounts under /api/admin; the caller has authenticated the request.
 func (h *AdminConsoleHandler) Routes(r chi.Router) {
@@ -55,6 +59,9 @@ func (h *AdminConsoleHandler) Routes(r chi.Router) {
 		r.Get("/projects/{projectId}", h.Project)
 		r.Post("/users/{userId}/suspend", h.Suspend)
 		r.Post("/users/{userId}/unsuspend", h.Unsuspend)
+		if h.notices != nil {
+			h.notices.AdminRoutes(r)
+		}
 	})
 }
 

@@ -12,6 +12,7 @@ import { TrafficAnalyticsTab } from '../analytics/TrafficAnalyticsTab';
 import { UsersAnalyticsTab } from '../analytics/UsersAnalyticsTab';
 import { AdminTabs, type AdminTab } from './AdminTabs';
 import { AuditLogTab } from './AuditLogTab';
+import { NoticeTab } from './NoticeTab';
 import { OrgsAdminTable } from './OrgsAdminTable';
 import { ProjectsAdminTable } from './ProjectsAdminTable';
 import { UsersAdminTable } from './UsersAdminTable';
@@ -55,6 +56,7 @@ export function adminTabs(canMutate: boolean, analytics = false, badges: Analyti
     ...(canMutate ? [{ id: 'users', label: 'Users' }, { id: 'orgs', label: 'Organizations' }] : []),
     ...(canMutate && auditLog ? [{ id: 'audit', label: 'Audit log' }] : []),
     ...analyticsTabs,
+    ...(canMutate ? [{ id: 'notices', label: 'Notice' }] : []),
     { id: 'platform', label: 'Platform' },
   ];
 }
@@ -98,6 +100,7 @@ export function AdminConsoleV2({ canMutate, platform }: AdminConsoleV2Props) {
         {active === 'users' && <UsersAdminTable />}
         {active === 'orgs' && <OrgsAdminTable canMutate={canMutate} />}
         {active === 'audit' && <AuditLogTab />}
+        {active === 'notices' && <NoticeTab />}
         {active === ANALYTICS_TABS.users && <UsersAnalyticsTab />}
         {active === ANALYTICS_TABS.abuse && <AbuseAnalyticsTab />}
         {active === ANALYTICS_TABS.traffic && <TrafficAnalyticsTab />}

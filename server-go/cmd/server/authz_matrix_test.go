@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"github.com/excalibase/provisioning-poc/internal/adminconsole"
+	"github.com/excalibase/provisioning-poc/internal/banner"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -136,9 +137,13 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 	dir := t.TempDir()
 	mock := k8s.NewMockClient()
 	provSvc := service.NewProvisioningService(instances, provisioner.NewFactory(), mock)
+	notices := handler.NewNoticeHandler(matrixNotices{})
+	console := handler.NewAdminConsoleHandler(matrixConsole{}, matrixConsole{})
+	console.SetNotices(notices)
 	return &handlerDeps{
 		provHandler:           handler.NewProvisioningHandler(provSvc, nil),
-		adminConsoleHandler:   handler.NewAdminConsoleHandler(matrixConsole{}, matrixConsole{}),
+		adminConsoleHandler:   console,
+		noticeHandler:         notices,
 		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(matrixAttention{})),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(matrixAnalytics{}, features.NewStatic(features.All()...)),
 		adminAudit:            handler.NewAdminAuditHandler(adminconsole.NewAuditLog(matrixAudit{}), adminconsole.NewUserDetails(matrixAudit{}, nil)),
@@ -486,6 +491,18 @@ func matrixLogDrains(instances *fakestore.Instances) *service.LogDrainService {
 // matrixConsole answers the admin console from nothing: the matrix asserts
 // who is let through, so a request past the gates must reach a handler that
 // answers instead of panicking on a missing store.
+// matrixNotices answers the Studio notice banner's routes without a database (EXC-950).
+type matrixNotices struct{}
+
+func (matrixNotices) Create(context.Context, banner.Actor, banner.Input) (banner.Notice, error) {
+	return banner.Notice{ID: "n1"}, nil
+}
+func (matrixNotices) End(context.Context, banner.Actor, string) error { return nil }
+func (matrixNotices) Recent(context.Context) ([]banner.Notice, error) {
+	return []banner.Notice{}, nil
+}
+func (matrixNotices) Active(context.Context) (*banner.Notice, error) { return nil, nil }
+
 type matrixConsole struct{}
 
 func (matrixConsole) Users(context.Context, adminconsole.UserQuery) (adminconsole.Page[adminconsole.UserRow], error) {
