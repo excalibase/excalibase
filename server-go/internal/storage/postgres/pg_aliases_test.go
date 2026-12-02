@@ -46,13 +46,13 @@ func legacyRow(t *testing.T, store *Store, key string) {
 // spellings resolve. Same rows give the same ids.
 func TestPublicIdBackfillIsUniqueAndDeterministic(t *testing.T) {
 	store := testStore(t)
-	if err := store.migrateTo(156); err != nil {
+	if err := store.migrateTo(155); err != nil {
 		t.Fatal(err)
 	}
 	legacyRow(t, store, "proj-aaa")
 	legacyRow(t, store, "proj-bbb")
 	legacyRow(t, store, "db-bbb") // takes the derivation of proj-bbb
-	if err := store.migrateTo(157); err != nil {
+	if err := store.migrateTo(162); err != nil {
 		t.Fatal(err)
 	}
 	if got := publicIDOf(t, store, "proj-aaa"); got != "db-aaa" {
