@@ -17,7 +17,9 @@ func functionsRouter(t *testing.T, cfg config.AppConfig) http.Handler {
 	instances := fakestore.NewInstances()
 	instances.Create(&domain.DatabaseInstance{ProjectID: matrixProjectA, OrgID: matrixOrgA, Status: "ACTIVE"})
 	platform := &fakePlatform{Orgs: fakestore.NewOrgs(), Tokens: fakestore.NewTokens()}
-	return buildRouter(cfg, platform, instances, matrixDeps(t, instances))
+	deps := matrixDeps(t, instances)
+	deps.fnHandler = handler.NewFunctionHandler(nil, nil, nil, nil, nil, "")
+	return buildRouter(cfg, platform, instances, deps)
 }
 
 // EXC-965: a single host with no function runtime says so, with the same words on every route.

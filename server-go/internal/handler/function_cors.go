@@ -100,7 +100,7 @@ func (h *FunctionHandler) PublicRequireFunctions(available bool) func(http.Handl
 			return refusal
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if h.answerCORS(w, r, chi.URLParam(r, "projectId")) {
+			if h.answerCORS(w, r, chi.URLParam(r, snapshotProjectParam)) {
 				return
 			}
 			refusal.ServeHTTP(w, r)

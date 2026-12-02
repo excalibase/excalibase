@@ -81,7 +81,7 @@ func getProjectInfo(ctx context.Context, c *call, in projectArg) (any, error) {
 	// The org segment is a label auth ignores; the SDK and Studio use the project id, so every snippet agrees.
 	urls := endpoints(c.settings.PublicBaseURL, "", projectID)
 	if c.settings.FunctionsUnavailable {
-		delete(urls, "functions")
+		delete(urls, endpointFunctions)
 	}
 	setup := sdkSetup(c.settings.PublicBaseURL, projectID)
 	setup["fetchExample"] = fetchExample(urls)
@@ -176,6 +176,9 @@ func publishableKeys(ctx context.Context, c *call, projectID string) ([]sdkKey, 
 	return keys, nil
 }
 
+// endpointFunctions names the edge functions URL in a project's endpoints.
+const endpointFunctions = "functions"
+
 func endpoints(base, orgSlug, projectID string) map[string]string {
 	base = strings.TrimRight(base, "/")
 	if orgSlug == "" {
@@ -183,12 +186,12 @@ func endpoints(base, orgSlug, projectID string) map[string]string {
 	}
 	realtime := strings.Replace(base, "http", "ws", 1) + "/" + projectID + "/graphql"
 	return map[string]string{
-		"baseUrl":   base,
-		"graphql":   base + "/" + projectID + "/graphql",
-		"rest":      base + "/" + projectID + "/api/v1",
-		"auth":      base + "/auth/" + orgSlug + "/" + projectID,
-		"functions": base + "/functions/v1/" + projectID,
-		"realtime":  realtime,
+		"baseUrl":         base,
+		"graphql":         base + "/" + projectID + "/graphql",
+		"rest":            base + "/" + projectID + "/api/v1",
+		"auth":            base + "/auth/" + orgSlug + "/" + projectID,
+		endpointFunctions: base + "/functions/v1/" + projectID,
+		"realtime":        realtime,
 	}
 }
 
