@@ -103,7 +103,7 @@ func lineCommentLength(text string) int {
 	return len(text)
 }
 
-// quotedLength spans a single-quoted literal; ” is an escaped quote.
+// quotedLength spans a single-quoted literal; a doubled quote is an escaped one.
 func quotedLength(text string) int {
 	for i := 1; i < len(text); i++ {
 		if text[i] != '\'' {
