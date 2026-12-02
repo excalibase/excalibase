@@ -41,6 +41,9 @@ type scheduleOp struct {
 	compactArgs []byte
 }
 
+// opSchedule is the op that records a task; the other op cancels one.
+const opSchedule = "schedule"
+
 var errBadScheduleOp = errors.New("invalid scheduler call")
 
 // errArgsTooLarge is a schedule op whose args, measured as the sweep measures
@@ -107,7 +110,7 @@ func (h *FunctionHandler) wakeTasks(ctx context.Context, projectID string, ops [
 	}
 	var earliest *time.Time
 	for _, op := range ops {
-		if op.Op != "schedule" || op.ScheduledForMs == nil {
+		if op.Op != opSchedule || op.ScheduledForMs == nil {
 			continue
 		}
 		due := time.UnixMilli(*op.ScheduledForMs).UTC()
@@ -142,7 +145,7 @@ func decodeScheduleOps(w http.ResponseWriter, r *http.Request) ([]scheduleOp, er
 		if err := validScheduleOp(body.Ops[i]); err != nil {
 			return nil, fmt.Errorf("call %d: %w", i, err)
 		}
-		if body.Ops[i].Op != "schedule" {
+		if body.Ops[i].Op != opSchedule {
 			continue
 		}
 		// Normalise the args; the authoritative size limit is measured in
@@ -164,7 +167,7 @@ func validScheduleOp(op scheduleOp) error {
 	switch op.Op {
 	case "cancel":
 		return nil
-	case "schedule":
+	case opSchedule:
 	default:
 		return fmt.Errorf("%w: op", errBadScheduleOp)
 	}

@@ -48,7 +48,7 @@ func (f *fakeStore) ClaimDueWork(_ context.Context, _ string, _ time.Time, _ tim
 	return out, nil
 }
 
-func (f *fakeStore) ExtendDueWork(ctx context.Context, _ string, _ string, _ string, _ time.Time, _ time.Duration) (bool, error) {
+func (f *fakeStore) ExtendDueWork(ctx context.Context, _, _, _ string, _ time.Time, _ time.Duration) (bool, error) {
 	f.mu.Lock()
 	block := f.extendBlock
 	f.mu.Unlock()

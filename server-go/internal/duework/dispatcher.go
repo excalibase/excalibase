@@ -173,30 +173,36 @@ func (d *Dispatcher) keepLease(ctx context.Context, work storage.DueWork, claime
 			case <-done:
 				return
 			case <-ticker.C:
-				// A call that hangs must not outlast the point another replica may take the row.
-				issued := time.Now()
-				callCtx, endCall := context.WithDeadline(ctx, lastRenewed.Add(d.cfg.Lease-d.cfg.Heartbeat))
-				ok, err := d.cfg.Store.ExtendDueWork(callCtx, work.Kind, work.ProjectID, d.cfg.Owner, d.cfg.Now(), d.cfg.Lease)
-				endCall()
-				if err != nil {
-					d.cfg.Logger.Printf("due work: extend %s/%s: %v", work.Kind, work.ProjectID, err)
-					// Past the point another replica may take the row, stop acting on it.
-					if time.Since(lastRenewed) < d.cfg.Lease-d.cfg.Heartbeat {
-						continue
-					}
-					ok = false
-				} else if ok {
-					lastRenewed = issued
-				}
-				if !ok {
+				renewed, stillHeld := d.renew(ctx, work, lastRenewed)
+				if !stillHeld {
 					lost.Store(true)
 					cancel()
 					return
 				}
+				lastRenewed = renewed
 			}
 		}
 	}()
 	return func() { close(done); <-finished }
+}
+
+// renew extends the lease once and returns when it was last good. A call that
+// hangs is cut off before the point another replica may take the row; an error
+// past that point, or a refusal, means the row is no longer ours to act on.
+func (d *Dispatcher) renew(ctx context.Context, work storage.DueWork, lastRenewed time.Time) (time.Time, bool) {
+	safeUntil := lastRenewed.Add(d.cfg.Lease - d.cfg.Heartbeat)
+	issued := time.Now()
+	callCtx, endCall := context.WithDeadline(ctx, safeUntil)
+	defer endCall()
+	ok, err := d.cfg.Store.ExtendDueWork(callCtx, work.Kind, work.ProjectID, d.cfg.Owner, d.cfg.Now(), d.cfg.Lease)
+	if err != nil {
+		d.cfg.Logger.Printf("due work: extend %s/%s: %v", work.Kind, work.ProjectID, err)
+		return lastRenewed, time.Now().Before(safeUntil)
+	}
+	if !ok {
+		return lastRenewed, false
+	}
+	return issued, true
 }
 
 func (d *Dispatcher) safely(ctx context.Context, handler Handler, work storage.DueWork) (outcome Outcome) {
