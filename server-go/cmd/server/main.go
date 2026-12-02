@@ -335,6 +335,7 @@ func runServer(cfg config.AppConfig) {
 		deps.dbReadAddressHandler.SetAPI(withReadAddress)
 		provSvc.SetPublicEndpointReconciler(withReadAddress)
 		wireDBIsolation(cfg, deps, sqlStore, dbEndpointSvc, withReadAddress)
+		wireDBIPv6(cfg, sqlStore, dbEndpointSvc)
 		deps.suspensions.AddServingSteps(service.NewSuspendedEndpoints(store, withReadAddress, newOrgGuard(store, sqlStore)))
 	}
 	if singleHostEndpoints := buildSingleHostEndpoints(cfg, store, dockerClientRef); singleHostEndpoints != nil {

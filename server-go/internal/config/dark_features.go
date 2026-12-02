@@ -81,6 +81,7 @@ var featureEnv = map[features.Feature]string{
 	features.FunctionRuntimeDocker: "FEATURE_FUNCTIONRUNTIMEDOCKER",
 	features.AppDiskPreparedSwitch: "FEATURE_APP_DISK_PREPARED_SWITCH",
 	features.DBIsolate:             "FEATURE_DBISOLATE",
+	features.DBIPv6:                "FEATURE_DBIPV6",
 }
 
 // defaultOn are the features that are on until their variable says "false":

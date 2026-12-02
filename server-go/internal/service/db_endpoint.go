@@ -137,6 +137,8 @@ type DBEndpointService struct {
 	// extraSpecs lists public Services beside the project's own (the read port) so the
 	// allow-list and the bans reach them; nil means none.
 	extraSpecs func(ctx context.Context, inst *domain.DatabaseInstance) ([]k8s.PublicDBServiceSpec, error)
+	// ipv6 gives each public database its own IPv6 address (EXC-925); nil renders none.
+	ipv6 *dbIPv6
 }
 
 // SetOrgGuard makes opening a public port, a read address or an allow-list
@@ -223,6 +225,9 @@ type DBEndpointView struct {
 	SingleHost bool
 	// Engine is "mysql" for a MySQL project, empty for Postgres.
 	Engine string
+	// IPv6Address is the database's own IPv6 address (EXC-925), empty unless
+	// the dbipv6 flag is on and the project holds one.
+	IPv6Address string
 }
 
 // DBEndpointConnectionStrings is every string a client might need for this
@@ -467,6 +472,9 @@ func (s *DBEndpointService) Release(ctx context.Context, inst *domain.DatabaseIn
 	if err := s.clearIsolationRecord(ctx, inst.ProjectID); err != nil {
 		return err
 	}
+	if err := s.retireIPv6(ctx, inst); err != nil {
+		return err
+	}
 	return s.endpoints.DeleteDatabaseEndpoint(ctx, inst.ProjectID)
 }
 
@@ -479,6 +487,9 @@ func (s *DBEndpointService) disable(ctx context.Context, inst *domain.DatabaseIn
 		return DBEndpointView{}, err
 	}
 	if err := s.releasePorts(ctx, inst); err != nil {
+		return DBEndpointView{}, err
+	}
+	if err := s.retireIPv6(ctx, inst); err != nil {
 		return DBEndpointView{}, err
 	}
 	endpoint, err := s.endpoints.GetDatabaseEndpoint(ctx, inst.ProjectID)
@@ -546,6 +557,10 @@ func (s *DBEndpointService) publishServices(ctx context.Context, inst *domain.Da
 }
 
 func (s *DBEndpointService) publishServicesWith(ctx context.Context, inst *domain.DatabaseInstance, port, mongoPort int, policy sourcePolicy) error {
+	ipv6Address, err := s.allocateIPv6(ctx, inst)
+	if err != nil {
+		return err
+	}
 	specs := s.publicSpecs(inst, port, mongoPort)
 	if s.extraSpecs != nil {
 		extra, err := s.extraSpecs(ctx, inst)
@@ -559,7 +574,7 @@ func (s *DBEndpointService) publishServicesWith(ctx context.Context, inst *domai
 			return err
 		}
 	}
-	return nil
+	return s.publishIPv6(ctx, inst, ipv6Address, port, mongoPort, policy)
 }
 
 // publishWithPolicy creates one Service carrying the project's access policy and,
@@ -636,6 +651,9 @@ func (s *DBEndpointService) deleteObserved(ctx context.Context, inst *domain.Dat
 		if err := s.awaitServiceGone(ctx, inst.Namespace, name); err != nil {
 			return err
 		}
+	}
+	if err := s.withdrawIPv6Services(ctx, inst); err != nil {
+		return err
 	}
 	if err := s.kube.DeletePublicDBIngressPolicy(ctx, inst.Namespace, inst.ProjectID); err != nil {
 		return fmt.Errorf("close public database ingress: %w", err)
@@ -744,6 +762,9 @@ func (s *DBEndpointService) addPublicEndpoint(
 	view.Port = endpoint.Port
 	view.Connection.RequireTLS = postgresStrings.RequireTLS
 	view.Connection.AllowPlaintext = postgresStrings.AllowPlaintext
+	if err := s.addIPv6View(ctx, inst, view); err != nil {
+		return err
+	}
 	return s.addPublicMongoEndpoint(ctx, inst, host, view)
 }
 

@@ -82,13 +82,16 @@ func (f *fakePoolStore) ListIsolatedDatabases(context.Context) ([]string, error)
 	return projects, nil
 }
 
-// fakeHostRecords is the DNS zone: one address per name.
+// fakeHostRecords is the DNS zone: one A and one AAAA address per name.
 type fakeHostRecords struct {
 	records  map[string]string
+	aaaa     map[string]string
 	pointErr error
 	clearErr error
 	// stale makes every read-back answer this instead of what was written.
 	stale *string
+	// staleIPv6 does the same for the AAAA read-back.
+	staleIPv6 *string
 }
 
 func (f *fakeHostRecords) PointHost(_ context.Context, host, address string) error {
@@ -111,6 +114,32 @@ func (f *fakeHostRecords) ClearHost(_ context.Context, host string) error {
 		return f.clearErr
 	}
 	delete(f.records, host)
+	return nil
+}
+
+func (f *fakeHostRecords) PointHostIPv6(_ context.Context, host, address string) error {
+	if f.pointErr != nil {
+		return f.pointErr
+	}
+	if f.aaaa == nil {
+		f.aaaa = map[string]string{}
+	}
+	f.aaaa[host] = address
+	return nil
+}
+
+func (f *fakeHostRecords) HostIPv6Address(_ context.Context, host string) (string, error) {
+	if f.staleIPv6 != nil {
+		return *f.staleIPv6, nil
+	}
+	return f.aaaa[host], nil
+}
+
+func (f *fakeHostRecords) ClearHostIPv6(_ context.Context, host string) error {
+	if f.clearErr != nil {
+		return f.clearErr
+	}
+	delete(f.aaaa, host)
 	return nil
 }
 
