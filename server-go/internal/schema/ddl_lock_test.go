@@ -280,6 +280,11 @@ func TestPostgresLockSetting(t *testing.T) {
 		{"REINDEX (CONCURRENTLY true, VERBOSE) INDEX i", "SET lock_timeout = 0", true},
 		{"ALTER TABLE p DETACH PARTITION c CONCURRENTLY", "SET lock_timeout = 0", true},
 		{"ALTER TABLE p DETACH PARTITION c", "SET lock_timeout = 300", true},
+		{"ALTER TABLE IF EXISTS p DETACH PARTITION c CONCURRENTLY", "SET lock_timeout = 0", true},
+		{"REINDEX (CONCURRENTLY false) INDEX i", "SET lock_timeout = 300", true},
+		{"REINDEX (VERBOSE, CONCURRENTLY off) TABLE t", "SET lock_timeout = 300", true},
+		{"REINDEX (CONCURRENTLY 0) INDEX i", "SET lock_timeout = 300", true},
+		{"REINDEX (VERBOSE, CONCURRENTLY) INDEX i", "SET lock_timeout = 0", true},
 	}
 	for _, tc := range cases {
 		got, set := policy.postgresLockSetting(tc.script)
