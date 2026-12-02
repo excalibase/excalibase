@@ -186,13 +186,13 @@ func (functionCluster) FunctionPods(context.Context) ([]netmeter.FunctionPod, er
 
 func TestFunctionRuntimesAreMeteredOnlyWhenTheClusterAndStoreCanSayWhereTheyAre(t *testing.T) {
 	plain := nullCluster{}
-	if got := withFunctionRuntimes(plain, plain, namespacedStore{}); got != netmeter.ClusterReader(plain) {
+	if withFunctionRuntimes(plain, plain, namespacedStore{}) != netmeter.ClusterReader(plain) {
 		t.Error("a cluster that cannot list function pods is metered as before")
 	}
-	if got := withFunctionRuntimes(plain, functionCluster{}, nullNetStore{}); got != netmeter.ClusterReader(plain) {
+	if withFunctionRuntimes(plain, functionCluster{}, nullNetStore{}) != netmeter.ClusterReader(plain) {
 		t.Error("a store that cannot map namespaces is metered as before")
 	}
-	if got := withFunctionRuntimes(plain, functionCluster{}, namespacedStore{}); got == netmeter.ClusterReader(plain) {
+	if withFunctionRuntimes(plain, functionCluster{}, namespacedStore{}) == netmeter.ClusterReader(plain) {
 		t.Error("both present: function runtimes are added")
 	}
 }
