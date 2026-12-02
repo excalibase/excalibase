@@ -1,0 +1,137 @@
+//go:build integration
+
+package postgres
+
+import (
+	"context"
+	"testing"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+)
+
+func aliasRows(t *testing.T, store *Store) map[string]string {
+	t.Helper()
+	rows, err := store.db.Query(`SELECT alias_id, database_key FROM database_aliases`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	got := map[string]string{}
+	for rows.Next() {
+		var alias, key string
+		if err := rows.Scan(&alias, &key); err != nil {
+			t.Fatal(err)
+		}
+		got[alias] = key
+	}
+	return got
+}
+
+func publicIDOf(t *testing.T, store *Store, key string) string {
+	t.Helper()
+	var id string
+	if err := store.db.QueryRow(`SELECT public_id FROM database_instances WHERE project_id = $1`, key).Scan(&id); err != nil {
+		t.Fatalf("public id of %s: %v", key, err)
+	}
+	return id
+}
+
+func legacyRow(t *testing.T, store *Store, key string) {
+	t.Helper()
+	mustExec(t, store, `INSERT INTO database_instances (project_id, org_id, owner_id, status, project_name, namespace, storage_size, no_database)
+		VALUES ($1, 'org-1', 'u-1', 'ACTIVE', 'Legacy', 'ns-legacy', '1Gi', FALSE)`, key)
+}
+
+// Backfill: proj-X becomes db-X, a taken derivation gets a random db- id, and both
+// spellings resolve. Same rows give the same ids.
+func TestPublicIdBackfillIsUniqueAndDeterministic(t *testing.T) {
+	store := testStore(t)
+	if err := store.migrateTo(156); err != nil {
+		t.Fatal(err)
+	}
+	legacyRow(t, store, "proj-aaa")
+	legacyRow(t, store, "proj-bbb")
+	legacyRow(t, store, "db-bbb") // takes the derivation of proj-bbb
+	if err := store.migrateTo(157); err != nil {
+		t.Fatal(err)
+	}
+	if got := publicIDOf(t, store, "proj-aaa"); got != "db-aaa" {
+		t.Errorf("proj-aaa public id = %s, want db-aaa", got)
+	}
+	if got := publicIDOf(t, store, "db-bbb"); got != "db-bbb" {
+		t.Errorf("a db- key keeps itself, got %s", got)
+	}
+	collided := publicIDOf(t, store, "proj-bbb")
+	if collided == "db-bbb" || !domain.IsCanonicalDatabaseID(collided) {
+		t.Errorf("proj-bbb must get a different db- id, got %s", collided)
+	}
+	aliases := aliasRows(t, store)
+	for alias, key := range map[string]string{"proj-aaa": "proj-aaa", "db-aaa": "proj-aaa", "proj-bbb": "proj-bbb", collided: "proj-bbb", "db-bbb": "db-bbb"} {
+		if aliases[alias] != key {
+			t.Errorf("alias %s -> %q, want %s", alias, aliases[alias], key)
+		}
+	}
+	if len(aliases) != 5 {
+		t.Errorf("%d aliases, want 5: %v", len(aliases), aliases)
+	}
+}
+
+// A new database's aliases land in the transaction of its insert.
+func TestNewDbKeyAliasInsertedInSameTransaction(t *testing.T) {
+	store := testStore(t)
+	if err := store.Create(instanceRow("db-fresh0001", "org-a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(instanceRow("proj-legacy01", "org-a")); err != nil {
+		t.Fatal(err)
+	}
+	aliases := aliasRows(t, store)
+	for alias, key := range map[string]string{"db-fresh0001": "db-fresh0001", "proj-legacy01": "proj-legacy01", "db-legacy01": "proj-legacy01"} {
+		if aliases[alias] != key {
+			t.Errorf("alias %s -> %q, want %s", alias, aliases[alias], key)
+		}
+	}
+}
+
+// The primary key refuses a new db- key that a legacy database already holds as its public id.
+func TestANewDbKeyCannotTakeALegacyDatabasesPublicId(t *testing.T) {
+	store := testStore(t)
+	if err := store.Create(instanceRow("proj-taken01", "org-a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(instanceRow("db-taken01", "org-a")); err == nil {
+		t.Fatal("db-taken01 collides with the public id of proj-taken01 and must be refused")
+	}
+	if _, err := store.FindByProjectID("db-taken01"); err != nil {
+		t.Errorf("the refused insert must leave no row: %v", err)
+	}
+}
+
+func TestDeletingADatabaseDropsItsAliases(t *testing.T) {
+	store := testStore(t)
+	if err := store.Create(instanceRow("proj-gone0001", "org-a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete("proj-gone0001"); err != nil {
+		t.Fatal(err)
+	}
+	if aliases := aliasRows(t, store); len(aliases) != 0 {
+		t.Errorf("aliases left after delete: %v", aliases)
+	}
+}
+
+func TestDatabaseKeyResolvesEitherSpelling(t *testing.T) {
+	store := testStore(t)
+	if err := store.Create(instanceRow("proj-look0001", "org-a")); err != nil {
+		t.Fatal(err)
+	}
+	for _, alias := range []string{"proj-look0001", "db-look0001"} {
+		key, found, err := store.DatabaseKey(context.Background(), alias)
+		if err != nil || !found || key != "proj-look0001" {
+			t.Errorf("DatabaseKey(%s) = %q %v %v", alias, key, found, err)
+		}
+	}
+	if _, found, err := store.DatabaseKey(context.Background(), "db-nothere"); found || err != nil {
+		t.Errorf("unknown: found=%v err=%v", found, err)
+	}
+}

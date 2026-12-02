@@ -60,7 +60,7 @@ func (s *Store) CreateWithinOrgLimit(inst *domain.DatabaseInstance, maxProjects 
 	if err := s.admitInsert(context.Background(), tx, inst, ""); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return s.announceCreated(inst, tx.Commit())
 }
 
 // UpdateIfStatusWithinOrgLimit writes a project back into a slot-holding
