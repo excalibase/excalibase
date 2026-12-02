@@ -18,11 +18,17 @@ var defaultBudget *planbudget.Gate
 // Call it once at boot, before any store is built.
 func SetDefaultPlanBudget(gate *planbudget.Gate) { defaultBudget = gate }
 
-// projectOrg reads the organisation a project belongs to; a project with no row
-// has no budget to hold.
+// projectOrg reads the organisation a project belongs to: the org of its database, of the
+// project container the id names, or of the container an app of that id already sits in (its
+// database may be gone). A project with no row has no budget to hold.
 func projectOrg(ctx context.Context, tx *sql.Tx, projectID string) (string, error) {
 	var orgID string
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(org_id, '') FROM database_instances WHERE project_id = $1`, projectID).Scan(&orgID)
+	err := tx.QueryRowContext(ctx, `
+		SELECT COALESCE(
+			(SELECT org_id FROM database_instances WHERE project_id = $1),
+			(SELECT org_id FROM projects WHERE id = $1),
+			(SELECT pc.org_id FROM apps a JOIN projects pc ON pc.id = a.container_id WHERE a.project_id = $1 LIMIT 1), '')`,
+		projectID).Scan(&orgID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

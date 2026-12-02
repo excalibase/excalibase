@@ -1,0 +1,188 @@
+//go:build integration
+
+package postgres
+
+import (
+	"context"
+	"database/sql"
+	"testing"
+
+	"github.com/excalibase/provisioning-poc/internal/creditzero"
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/planbudget"
+)
+
+// orphanApp is an app whose database is gone: its project id names no database row, but
+// its container is the org's, so it still holds the org's CPU and memory.
+func orphanApp(t *testing.T, store *Store, org, appID, status string, replicas int) string {
+	t.Helper()
+	container := containerOnly(t, store, org, domain.ProjectActive)
+	doc := `{"tier":"FREE","replicas":` + string(rune('0'+replicas)) + `}`
+	mustExec(t, store, `INSERT INTO apps (project_id, id, name, status, version, doc, container_id, created_at)
+		VALUES ($1, $2, $2, $3, 1, $4::jsonb, $5, now() - interval '1 day')`, "db-gone-"+appID, appID, status, doc, container)
+	return container
+}
+
+func TestBudgetSumsAnAppOfAContainerWithNoDatabase(t *testing.T) {
+	store, org := zeroStore(t, "cb")
+	orphanApp(t, store, org, "a-orphan", "ACTIVE", 2)
+	used, err := planbudget.OrgUsage(context.Background(), store.db, org)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if used.CPUMilli <= 0 || used.MemoryBytes <= 0 {
+		t.Fatalf("an app with no database row still reserves compute: %+v", used)
+	}
+}
+
+func TestBudgetDoesNotSumAnAppOfAnotherOrgsContainer(t *testing.T) {
+	store, org := zeroStore(t, "cc")
+	other := creditPerson(t, store, "cd")
+	orphanApp(t, store, other, "a-theirs", "ACTIVE", 2)
+	used, err := planbudget.OrgUsage(context.Background(), store.db, org)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if used.CPUMilli != 0 || used.MemoryBytes != 0 {
+		t.Fatalf("another org's app counted: %+v", used)
+	}
+}
+
+func TestHoldingsListAnAppOfAContainerWithNoDatabase(t *testing.T) {
+	store, org := zeroStore(t, "ch")
+	fund(t, store, org, 5)
+	orphanApp(t, store, org, "a-orphan", "ACTIVE", 1)
+	held, err := NewCreditZeroStore(store).Holdings(context.Background(), org)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := heldByID(held, "a-orphan"); got.ServiceID == "" || got.CPUMilli <= 0 {
+		t.Fatalf("credit must be able to pause an app that has no database: %+v", held.Pausable)
+	}
+}
+
+func TestACreditTransitionIsSeenForAnAppOfAContainerWithNoDatabase(t *testing.T) {
+	store, org := zeroStore(t, "ct")
+	fund(t, store, org, 5)
+	orphanApp(t, store, org, "a-orphan", "RESUMING", 1)
+	held, err := NewCreditZeroStore(store).Holdings(context.Background(), org)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !held.Transitioning {
+		t.Fatal("an app resuming in a container with no database holds the org's pass")
+	}
+}
+
+func TestAbuseSuspensionAppsRead(t *testing.T) {
+	_, console := consoleFixture(t)
+	store := &Store{db: console.db}
+	container := containerOnly(t, store, "o-cust", domain.ProjectActive)
+	mustExec(t, store, `INSERT INTO apps (project_id, id, name, status, doc, container_id) VALUES ('db-gone', 'a-orphan', 'a-orphan', 'ACTIVE', '{"replicas":1}'::jsonb, $1)`, container)
+	apps, err := console.OwnedApps(context.Background(), "u-cust")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, app := range apps {
+		if app.AppID == "a-orphan" {
+			return
+		}
+	}
+	t.Fatalf("a suspended owner's app in a container with no database must be stopped too: %+v", apps)
+}
+
+func TestAbuseSuspensionDoesNotListAnotherOrgsContainerApp(t *testing.T) {
+	_, console := consoleFixture(t)
+	store := &Store{db: console.db}
+	container := containerOnly(t, store, "o-other", domain.ProjectActive)
+	mustExec(t, store, `INSERT INTO apps (project_id, id, name, status, doc, container_id) VALUES ('db-gone', 'a-theirs', 'a-theirs', 'ACTIVE', '{"replicas":1}'::jsonb, $1)`, container)
+	apps, err := console.OwnedApps(context.Background(), "u-cust")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, app := range apps {
+		if app.AppID == "a-theirs" {
+			t.Fatalf("another org's app listed for the suspension: %+v", app)
+		}
+	}
+}
+
+func pausedContainer(t *testing.T, store *Store, serviceID string) string {
+	t.Helper()
+	var container sql.NullString
+	if err := store.db.QueryRow(`SELECT container_id FROM credit_paused_services WHERE service_id = $1`, serviceID).Scan(&container); err != nil {
+		t.Fatalf("read the pause row of %s: %v", serviceID, err)
+	}
+	return container.String
+}
+
+func TestOldCreditPauseRowsKeepNativeIds(t *testing.T) {
+	store, org := zeroStore(t, "cn")
+	container := orphanApp(t, store, org, "a-orphan", "ACTIVE", 1)
+	zero := NewCreditZeroStore(store)
+	row := creditzero.Paused{Kind: creditzero.KindApp, ProjectID: "db-gone-a-orphan", ServiceID: "a-orphan", Name: "web"}
+	if err := zero.RecordPause(context.Background(), org, row); err != nil {
+		t.Fatal(err)
+	}
+	if got := pausedContainer(t, store, "a-orphan"); got != container {
+		t.Fatalf("an app row carries its container even when its database is gone: %q want %q", got, container)
+	}
+	rows, err := zero.Paused(context.Background(), org)
+	if err != nil || len(rows) != 1 || rows[0].ProjectID != "db-gone-a-orphan" || rows[0].ServiceID != "a-orphan" || rows[0].ContainerID != container {
+		t.Fatalf("native ids are kept and the container is read: %+v %v", rows, err)
+	}
+}
+
+func TestCreditPauseNewKindsUseServicePauses(t *testing.T) {
+	store, org := zeroStore(t, "cs")
+	container := containerOnly(t, store, org, domain.ProjectActive)
+	zero := NewCreditZeroStore(store)
+	ctx := context.Background()
+	row := creditzero.Paused{Kind: "valkey", ContainerID: container, ServiceID: "vk-1", Name: "cache"}
+	if err := zero.RecordPause(ctx, org, row); err != nil {
+		t.Fatal(err)
+	}
+	var native int
+	mustScan(t, store, &native, `SELECT count(*) FROM credit_paused_services WHERE service_id = 'vk-1'`)
+	if native != 0 {
+		t.Fatal("a kind the old table does not allow must not be written to it")
+	}
+	rows, err := zero.Paused(ctx, org)
+	if err != nil || len(rows) != 1 || rows[0].Kind != "valkey" || rows[0].ContainerID != container || rows[0].State != creditzero.HoldPaused {
+		t.Fatalf("the new kind is listed from service_pauses: %+v %v", rows, err)
+	}
+	if err := zero.ForgetPause(ctx, org, row); err != nil {
+		t.Fatal(err)
+	}
+	if rows, _ := zero.Paused(ctx, org); len(rows) != 0 {
+		t.Fatalf("forgotten: %+v", rows)
+	}
+}
+
+func TestANewKindWithNoContainerIsRefused(t *testing.T) {
+	store, org := zeroStore(t, "cr")
+	err := NewCreditZeroStore(store).RecordPause(context.Background(), org, creditzero.Paused{Kind: "valkey", ServiceID: "vk-1"})
+	if err == nil {
+		t.Fatal("a pause of a new kind names its container: none is a refusal, never a row with no owner")
+	}
+}
+
+func mustScan(t *testing.T, store *Store, dest any, query string, args ...any) {
+	t.Helper()
+	if err := store.db.QueryRow(query, args...).Scan(dest); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHoldingsCarryTheContainerOfAnAppWithNoDatabase(t *testing.T) {
+	store, org := zeroStore(t, "cq")
+	fund(t, store, org, 5)
+	container := orphanApp(t, store, org, "a-orphan", "ACTIVE", 1)
+	held, err := NewCreditZeroStore(store).Holdings(context.Background(), org)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := heldByID(held, "a-orphan"); got.ContainerID != container {
+		t.Fatalf("the service names its container: %+v", got)
+	}
+}
