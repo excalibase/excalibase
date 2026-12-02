@@ -50,26 +50,31 @@ func containerExecUses(t *testing.T, dir, pattern string) []string {
 			t.Fatalf("%s: %v", pkg.PkgPath, loadErr)
 		}
 		for _, file := range pkg.Syntax {
-			name := pkg.Fset.Position(file.Pos()).Filename
-			if filepath.Base(name) == "containerexec.go" {
+			if filepath.Base(pkg.Fset.Position(file.Pos()).Filename) == "containerexec.go" {
 				continue
 			}
-			ast.Inspect(file, func(node ast.Node) bool {
-				selector, ok := node.(*ast.SelectorExpr)
-				if !ok || selector.Sel.Name != "Exec" || !isContainerExec(pkg.TypesInfo.Uses[selector.Sel]) {
-					return true
-				}
-				position := pkg.Fset.Position(selector.Pos()).String()
+			for _, position := range execPositions(pkg, file) {
 				if !seen[position] {
 					seen[position] = true
 					found = append(found, position)
 				}
-				return true
-			})
+			}
 		}
 	}
 	sort.Strings(found)
 	return found
+}
+
+func execPositions(pkg *packages.Package, file *ast.File) []string {
+	var positions []string
+	ast.Inspect(file, func(node ast.Node) bool {
+		selector, ok := node.(*ast.SelectorExpr)
+		if ok && selector.Sel.Name == "Exec" && isContainerExec(pkg.TypesInfo.Uses[selector.Sel]) {
+			positions = append(positions, pkg.Fset.Position(selector.Pos()).String())
+		}
+		return true
+	})
+	return positions
 }
 
 // isContainerExec matches Exec(context.Context, []string, ...ProcessOption) (int, io.Reader, error).
