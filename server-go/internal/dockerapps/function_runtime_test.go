@@ -62,6 +62,20 @@ func TestFunctionRuntimeRefusesToRunWithoutGVisor(t *testing.T) {
 	}
 }
 
+// assertFunctionRuntimeHardened: no capabilities, no new privileges, limits, and the proxy's managed marks.
+func assertFunctionRuntimeHardened(t *testing.T, made *fakeContainer) {
+	t.Helper()
+	if len(made.host.CapDrop) != 1 || made.host.CapDrop[0] != "ALL" || !strings.Contains(strings.Join(made.host.SecurityOpt, " "), "no-new-privileges") {
+		t.Errorf("capabilities %v security %v", made.host.CapDrop, made.host.SecurityOpt)
+	}
+	if made.host.Memory == 0 || made.host.NanoCPUs == 0 || made.host.PidsLimit == nil {
+		t.Errorf("limits missing: %+v", made.host.Resources)
+	}
+	if made.config.Labels[labelManaged] != "true" || !strings.HasPrefix(made.name, managedPrefix) {
+		t.Errorf("not managed: %q %v", made.name, made.config.Labels)
+	}
+}
+
 func TestFunctionRuntimeEnsureRunsTheProjectsRuntimeSandboxed(t *testing.T) {
 	host, engine := functionRuntime(t, nil)
 	if err := host.RequireSandbox(context.Background()); err != nil {
@@ -80,15 +94,7 @@ func TestFunctionRuntimeEnsureRunsTheProjectsRuntimeSandboxed(t *testing.T) {
 	if made.config.User != "1000" {
 		t.Errorf("runs as %q", made.config.User)
 	}
-	if len(made.host.CapDrop) != 1 || made.host.CapDrop[0] != "ALL" || !strings.Contains(strings.Join(made.host.SecurityOpt, " "), "no-new-privileges") {
-		t.Errorf("capabilities %v security %v", made.host.CapDrop, made.host.SecurityOpt)
-	}
-	if made.host.Memory == 0 || made.host.NanoCPUs == 0 || made.host.PidsLimit == nil {
-		t.Errorf("limits missing: %+v", made.host.Resources)
-	}
-	if made.config.Labels[labelManaged] != "true" || !strings.HasPrefix(made.name, managedPrefix) {
-		t.Errorf("not managed: %q %v", made.name, made.config.Labels)
-	}
+	assertFunctionRuntimeHardened(t, made)
 	env := strings.Join(made.config.Env, "\n")
 	for _, want := range []string{"RUNTIME_SECRET=s3cret", "ALLOWED_HOSTS=api.example.com:443", "EXCALIBASE_FUNCTIONS_V2=1"} {
 		if !strings.Contains(env, want) {
