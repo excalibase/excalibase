@@ -518,6 +518,7 @@ func applyAppUpdate(app *apphost.App, req appUpdateRequest) {
 	if req.Port != nil {
 		app.Port = *req.Port
 	}
+	// Order matters: the health path is applied while app.Internal still holds the stored value.
 	if req.HealthCheckPath != nil && !keepsInternalHealthPath(app, req) {
 		app.HealthCheckPath = *req.HealthCheckPath
 	}

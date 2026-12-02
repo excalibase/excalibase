@@ -132,6 +132,12 @@ func TestApplyAppUpdateKeepsAnInternalServicesHealthPathWhenSentEmpty(t *testing
 	if app.HealthCheckPath != "/ready" {
 		t.Fatalf("health path = %q, want /ready", app.HealthCheckPath)
 	}
+	becomesPublic := false
+	turned := &apphost.App{Internal: true, HealthCheckPath: "/ready"}
+	applyAppUpdate(turned, appUpdateRequest{Internal: &becomesPublic, HealthCheckPath: &empty})
+	if turned.HealthCheckPath != "" {
+		t.Fatalf("an internal service turned public with an empty path must clear it, got %q", turned.HealthCheckPath)
+	}
 	public := &apphost.App{HealthCheckPath: "/healthz"}
 	applyAppUpdate(public, appUpdateRequest{HealthCheckPath: &empty})
 	if public.HealthCheckPath != "" {

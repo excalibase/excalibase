@@ -25,11 +25,11 @@ Everything else is closed: the internet at large, private ranges, and every othe
 
 The image is `cloudflare/cloudflared` 2026.11.2, pinned by digest. Excalibase bumps the digest; the connector never updates itself. Its only port is the metrics listener on 2000, used as the health probe and reachable by nothing in the project.
 
-On a single host (Docker or Podman) the same template deploys the same app: no route, no published port, no edge. Three differences, stated plainly:
+On a single host (Docker or Podman) the same template deploys the same app: no route, no published port, no edge. Two differences, stated plainly, and one thing that is the same:
 
 - The connector can reach Cloudflare only if the host gives apps egress (`APP_EGRESS`); with `APP_EGRESS=none` it starts and cannot connect.
 - Egress there is the host's, for every app alike: the connector is **not** fenced to Cloudflare's ranges and the database as it is on Kubernetes.
-- On Kubernetes the app is ready only when cloudflared's `/ready` answers, so a wrong token never shows as running; the single-host runtime has no readiness check, so a wrong token there shows as running until you read the connector's logs.
+- Readiness is the same on both: the single-host runtime builds its check from the same probe, so the app is ready only when cloudflared's `/ready` answers and a wrong token never shows as running.
 
 ## Set it up
 
