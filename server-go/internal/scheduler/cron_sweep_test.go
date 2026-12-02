@@ -5,6 +5,7 @@ package scheduler
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -120,5 +121,20 @@ func TestNextTaskDueIsTheEarliestPendingOrTheClaimLeaseOfARunningTask(t *testing
 	due, _, _ = NextTaskDue(ctx, db, time.Minute)
 	if !due.Before(soon) || due.Before(time.Now().Add(-time.Second)) {
 		t.Fatalf("due=%v, want about 10s from now for the running task's lease", due)
+	}
+}
+
+func TestASweepCountsAJobItCouldNotEnqueue(t *testing.T) {
+	db, teardown := setupSchedulerPG(t)
+	defer teardown()
+	seedDailyCron(t, db, "digest")
+	cr := NewCronRunner(CronRunnerConfig{DB: db, ProjectID: sweepProject, Functions: allModules{},
+		IDGen: func() (string, error) { return "", errors.New("entropy exhausted") }})
+	sweep, err := cr.Sweep(context.Background())
+	if err != nil || sweep.Failures != 1 || !sweep.Enqueued.IsZero() {
+		t.Fatalf("sweep %+v err %v, want one failure and nothing enqueued", sweep, err)
+	}
+	if n := countTasks(t, db); n != 0 {
+		t.Fatalf("%d tasks enqueued by a failing runner", n)
 	}
 }

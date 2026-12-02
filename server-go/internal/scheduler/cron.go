@@ -149,6 +149,8 @@ type CronSweep struct {
 	// Next is when a job next needs enqueuing again: the earliest last_enqueued_at
 	// still ahead among the jobs the platform accepts; zero when there are none.
 	Next time.Time
+	// Failures counts jobs whose enqueue failed; the caller should look again soon.
+	Failures int
 }
 
 // Tick walks the registry once. Exported so tests can drive a deterministic
@@ -195,6 +197,7 @@ func (cr *CronRunner) Sweep(ctx context.Context) (CronSweep, error) {
 		enqueued, err := cr.enqueue(ctx, cr.projectID, name, moduleName, exportName, args, nextDue, lastEnqueued)
 		if err != nil {
 			cr.logger.Printf("scheduler: cron %s/%s enqueue: %v", projectID, name, err)
+			sweep.Failures++
 			continue
 		}
 		if enqueued {

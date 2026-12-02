@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/lib/pq"
+
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -20,15 +22,15 @@ func (s *Store) NotifyDueWork(ctx context.Context, kind, projectID string, due, 
 		INSERT INTO due_work (kind, project_id, due_at, updated_at)
 		VALUES ($1, $2, GREATEST($3::timestamptz, $4::timestamptz), $4)
 		ON CONFLICT (kind, project_id) DO UPDATE SET
-			due_at = CASE WHEN COALESCE(due_work.lease_expires_at > $4, FALSE)
+			due_at = CASE WHEN due_work.lease_owner IS NOT NULL
 			              THEN due_work.due_at ELSE LEAST(due_work.due_at, EXCLUDED.due_at) END,
-			wake_due = CASE WHEN COALESCE(due_work.lease_expires_at > $4, FALSE)
+			wake_due = CASE WHEN due_work.lease_owner IS NOT NULL
 			                THEN LEAST(COALESCE(due_work.wake_due, EXCLUDED.due_at), EXCLUDED.due_at)
 			                ELSE due_work.wake_due END,
 			updated_at = $4
-		WHERE (COALESCE(due_work.lease_expires_at > $4, FALSE)
+		WHERE (due_work.lease_owner IS NOT NULL
 		       AND (due_work.wake_due IS NULL OR due_work.wake_due > EXCLUDED.due_at))
-		   OR (NOT COALESCE(due_work.lease_expires_at > $4, FALSE) AND due_work.due_at > EXCLUDED.due_at)`,
+		   OR (NOT due_work.lease_owner IS NOT NULL AND due_work.due_at > EXCLUDED.due_at)`,
 		kind, projectID, due, now)
 	if err != nil {
 		return fmt.Errorf("notify due work: %w", err)
@@ -51,15 +53,16 @@ func (s *Store) SeedDueWork(ctx context.Context, kind, projectID string, due, no
 // ClaimDueWork leases the rows due at now. SKIP LOCKED keeps concurrent claimers
 // on different rows; the lease condition lets another replica take over a row
 // whose holder stopped.
-func (s *Store) ClaimDueWork(ctx context.Context, owner string, now time.Time, lease time.Duration, limit int) ([]storage.DueWork, error) {
+func (s *Store) ClaimDueWork(ctx context.Context, owner string, now time.Time, lease time.Duration, limit int, kinds []string) ([]storage.DueWork, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		UPDATE due_work SET lease_owner = $1, lease_expires_at = $2, attempts = attempts + 1, wake_due = NULL, updated_at = $3
 		WHERE (kind, project_id) IN (
 			SELECT kind, project_id FROM due_work
 			WHERE due_at <= $3 AND (lease_expires_at IS NULL OR lease_expires_at <= $3)
+			  AND ($5::text[] IS NULL OR kind = ANY($5))
 			ORDER BY due_at LIMIT $4 FOR UPDATE SKIP LOCKED)
 		RETURNING kind, project_id, due_at, attempts`,
-		owner, now.Add(lease), now, limit)
+		owner, now.Add(lease), now, limit, kindFilter(kinds))
 	if err != nil {
 		return nil, fmt.Errorf("claim due work: %w", err)
 	}
@@ -73,6 +76,34 @@ func (s *Store) ClaimDueWork(ctx context.Context, owner string, now time.Time, l
 		claimed = append(claimed, w)
 	}
 	return claimed, rows.Err()
+}
+
+// kindFilter is nil (no filter) or the kinds as an array argument.
+func kindFilter(kinds []string) any {
+	if kinds == nil {
+		return nil
+	}
+	return pq.Array(kinds)
+}
+
+// ArmDueWork sets the row due at due and clears whatever lease or announcement it held.
+func (s *Store) ArmDueWork(ctx context.Context, kind, projectID string, due, now time.Time) error {
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO due_work (kind, project_id, due_at, updated_at)
+		VALUES ($1, $2, GREATEST($3::timestamptz, $4::timestamptz), $4)
+		ON CONFLICT (kind, project_id) DO UPDATE SET
+			due_at = EXCLUDED.due_at, wake_due = NULL, lease_owner = NULL, lease_expires_at = NULL,
+			attempts = 0, last_error = '', updated_at = $4`, kind, projectID, due, now)
+	if err != nil {
+		return fmt.Errorf("arm due work: %w", err)
+	}
+	return nil
+}
+
+// RemoveDueWork deletes the owner's row unless work was announced during the run.
+func (s *Store) RemoveDueWork(ctx context.Context, kind, projectID, owner string) (bool, error) {
+	return s.ownedUpdate(ctx, `DELETE FROM due_work
+		WHERE kind = $1 AND project_id = $2 AND lease_owner = $3 AND wake_due IS NULL`, kind, projectID, owner)
 }
 
 // ExtendDueWork renews the owner's lease.

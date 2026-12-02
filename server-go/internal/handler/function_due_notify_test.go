@@ -150,3 +150,24 @@ func TestADeployWithCronJobsWakesTheCronRowOnlyAfterTheCommit(t *testing.T) {
 		t.Fatalf("woke %+v, want the cron row of proj_a", list)
 	}
 }
+
+func TestAWakeSurvivesTheRequestThatCausedItBeingCancelled(t *testing.T) {
+	h := &FunctionHandler{}
+	var sawLive bool
+	h.SetDueNotifier(func(ctx context.Context, _, _ string, _ time.Time) error {
+		sawLive = ctx.Err() == nil
+		return nil
+	})
+	gone, cancel := context.WithCancel(context.Background())
+	cancel()
+	when := int64(1000)
+	h.wakeTasks(gone, "proj_a", []scheduleOp{{Op: "schedule", ScheduledForMs: &when}})
+	if !sawLive {
+		t.Fatal("a client hang-up cancelled the announcement of tasks that were already committed")
+	}
+	sawLive = false
+	h.wakeCron(gone, "proj_a", 1)
+	if !sawLive {
+		t.Fatal("a client hang-up cancelled the cron announcement")
+	}
+}

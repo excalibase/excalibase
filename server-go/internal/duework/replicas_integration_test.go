@@ -133,10 +133,10 @@ func TestARowOfADeadReplicaIsTakenOverAfterItsLeaseAndTheOldOwnerCannotOverwrite
 		t.Fatalf("b ran the row %d times after the lease expired, want 1", took.Load())
 	}
 	<-done // a finishes late and tries to report
-	if early, err := store.ClaimDueWork(ctx, "probe", time.Now().Add(90*time.Minute), time.Minute, 5); err != nil || len(early) != 0 {
+	if early, err := store.ClaimDueWork(ctx, "probe", time.Now().Add(90*time.Minute), time.Minute, 5, nil); err != nil || len(early) != 0 {
 		t.Fatalf("row due again after 90 minutes (%+v, %v): the late owner overwrote the taker's two-hour due time", early, err)
 	}
-	if late, err := store.ClaimDueWork(ctx, "probe", time.Now().Add(150*time.Minute), time.Minute, 5); err != nil || len(late) != 1 {
+	if late, err := store.ClaimDueWork(ctx, "probe", time.Now().Add(150*time.Minute), time.Minute, 5, nil); err != nil || len(late) != 1 {
 		t.Fatalf("row not due after the taker's two hours: %+v, %v", late, err)
 	}
 }

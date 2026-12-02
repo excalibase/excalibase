@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -144,5 +145,113 @@ func TestRunClaimsOnATickerAndStopsWhenCancelled(t *testing.T) {
 	case <-stopped:
 	case <-time.After(2 * time.Second):
 		t.Fatal("Run did not return after cancel")
+	}
+}
+
+func TestTheFollowUpRunsWithoutTheSettleDeadline(t *testing.T) {
+	store := newFakeStore(row("k", "p", 1))
+	var hadDeadline atomic.Bool
+	d := newDispatcher(store, map[string]Handler{"k": handlerFunc(func(context.Context, storage.DueWork) Outcome {
+		return Outcome{Next: clock, Then: func(ctx context.Context) {
+			_, ok := ctx.Deadline()
+			hadDeadline.Store(ok)
+		}}
+	})})
+	d.Tick(context.Background())
+	if hadDeadline.Load() {
+		t.Fatal("the follow-up inherited the 30-second settle deadline, which cuts a backup short")
+	}
+}
+
+func TestAPanicInTheFollowUpDoesNotTakeTheProcessDown(t *testing.T) {
+	store := newFakeStore(row("k", "p", 1))
+	d := newDispatcher(store, map[string]Handler{"k": handlerFunc(func(context.Context, storage.DueWork) Outcome {
+		return Outcome{Next: clock, Then: func(context.Context) { panic("backup adapter") }}
+	})})
+	d.Tick(context.Background())
+}
+
+func TestARowStillRunningDoesNotKeepTheReplicaFromClaimingMore(t *testing.T) {
+	store := newFakeStore(row("k", "slow", 1), row("k", "quick", 1))
+	release := make(chan struct{})
+	quickRan := make(chan struct{})
+	var slowFinished atomic.Bool
+	d := New(Config{
+		Store: store, Owner: "a", Lease: time.Minute, Heartbeat: time.Hour, Limit: 1, Concurrency: 4,
+		Now: func() time.Time { return clock }, Logger: log.New(io.Discard, "", 0),
+		Handlers: map[string]Handler{"k": handlerFunc(func(_ context.Context, w storage.DueWork) Outcome {
+			if w.ProjectID == "slow" {
+				<-release
+				time.Sleep(50 * time.Millisecond)
+				slowFinished.Store(true)
+			} else {
+				close(quickRan)
+			}
+			return Outcome{Next: clock}
+		})},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { d.Run(ctx, 5*time.Millisecond); close(stopped) }()
+	select {
+	case <-quickRan:
+	case <-time.After(2 * time.Second):
+		t.Fatal("a second row waited for the first, so one backup stalls every project on the replica")
+	}
+	close(release)
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run never returned after cancel")
+	}
+	if !slowFinished.Load() {
+		t.Fatal("Run returned while a handler was still running, so shutdown would cut it off")
+	}
+}
+
+func TestAHeartbeatThatKeepsFailingCancelsTheHandlerBeforeTheLeaseCanBeTaken(t *testing.T) {
+	store := newFakeStore(row("k", "p", 1))
+	store.extendErr = errors.New("platform db down")
+	var cancelled atomic.Bool
+	d := New(Config{
+		Store: store, Owner: "a", Lease: 80 * time.Millisecond, Heartbeat: 10 * time.Millisecond, Limit: 1, Concurrency: 1,
+		Logger: log.New(io.Discard, "", 0),
+		Handlers: map[string]Handler{"k": handlerFunc(func(ctx context.Context, _ storage.DueWork) Outcome {
+			select {
+			case <-ctx.Done():
+				cancelled.Store(true)
+			case <-time.After(2 * time.Second):
+			}
+			return Outcome{Next: clock}
+		})},
+	})
+	d.Tick(context.Background())
+	if !cancelled.Load() {
+		t.Fatal("the handler kept running past the point its lease could have been taken over")
+	}
+	if done, _, _, _ := store.snapshot(); len(done) != 0 {
+		t.Fatalf("a replica that could not renew still reported: %+v", done)
+	}
+}
+
+func TestADeleteIsRefusedWhenAWakeArrivedDuringTheRun(t *testing.T) {
+	store := newFakeStore(row("k", "p", 1))
+	store.removeBusy = true
+	d := newDispatcher(store, map[string]Handler{"k": handlerFunc(func(context.Context, storage.DueWork) Outcome { return Outcome{Delete: true} })})
+	d.Tick(context.Background())
+	done, _, _, deleted := store.snapshot()
+	if len(deleted) != 0 || len(done) != 1 || !done[0].at.Equal(clock) {
+		t.Fatalf("deleted=%+v completed=%+v, want the row kept and due now", deleted, done)
+	}
+}
+
+func TestTheDispatcherClaimsOnlyTheKindsItCanRun(t *testing.T) {
+	store := newFakeStore()
+	newDispatcher(store, map[string]Handler{"a": handlerFunc(nil), "b": handlerFunc(nil)}).Tick(context.Background())
+	got := append([]string(nil), store.claimKinds...)
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"a", "b"}) {
+		t.Fatalf("claimed kinds %v, want [a b]", got)
 	}
 }

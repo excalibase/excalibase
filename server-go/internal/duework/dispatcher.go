@@ -61,8 +61,10 @@ type Config struct {
 
 // Dispatcher claims due rows and runs their handlers.
 type Dispatcher struct {
-	cfg  Config
-	slot chan struct{}
+	cfg      Config
+	slot     chan struct{}
+	kinds    []string
+	inflight sync.WaitGroup
 }
 
 // New builds a dispatcher; zero Limit, Concurrency, Lease and Heartbeat take defaults.
@@ -85,45 +87,56 @@ func New(cfg Config) *Dispatcher {
 	if cfg.Logger == nil {
 		cfg.Logger = log.Default()
 	}
-	return &Dispatcher{cfg: cfg, slot: make(chan struct{}, cfg.Concurrency)}
+	kinds := make([]string, 0, len(cfg.Handlers))
+	for kind := range cfg.Handlers {
+		kinds = append(kinds, kind)
+	}
+	return &Dispatcher{cfg: cfg, slot: make(chan struct{}, cfg.Concurrency), kinds: kinds}
 }
 
-// Run claims on every tick until the context ends, then waits for running handlers.
+// Run claims on every tick until the context ends, then waits for the handlers
+// still running. A slow row never holds up the next tick: each handler owns one
+// slot until it is done, and a tick only claims what the free slots allow.
 func (d *Dispatcher) Run(ctx context.Context, every time.Duration) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
+	defer d.inflight.Wait()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			d.Tick(ctx)
+			d.dispatch(ctx)
 		}
 	}
 }
 
 // Tick claims what is due and runs it, returning when every claimed row is done.
 func (d *Dispatcher) Tick(ctx context.Context) {
+	d.dispatch(ctx)
+	d.inflight.Wait()
+}
+
+// dispatch claims as many due rows as there are free slots and starts them.
+func (d *Dispatcher) dispatch(ctx context.Context) {
 	free := cap(d.slot) - len(d.slot)
 	if free <= 0 {
 		return
 	}
-	rows, err := d.cfg.Store.ClaimDueWork(ctx, d.cfg.Owner, d.cfg.Now(), d.cfg.Lease, min(d.cfg.Limit, free))
+	rows, err := d.cfg.Store.ClaimDueWork(ctx, d.cfg.Owner, d.cfg.Now(), d.cfg.Lease, min(d.cfg.Limit, free), d.kinds)
 	if err != nil {
 		d.cfg.Logger.Printf("due work: claim: %v", err)
 		return
 	}
-	var wg sync.WaitGroup
 	for _, work := range rows {
 		d.slot <- struct{}{}
-		wg.Add(1)
+		d.inflight.Add(1)
 		go func() {
-			defer wg.Done()
+			defer d.inflight.Done()
 			defer func() { <-d.slot }()
 			d.runOne(ctx, work)
 		}()
 	}
-	wg.Wait()
 }
 
 func (d *Dispatcher) runOne(ctx context.Context, work storage.DueWork) {
@@ -153,6 +166,7 @@ func (d *Dispatcher) keepLease(ctx context.Context, work storage.DueWork, cancel
 		defer close(finished)
 		ticker := time.NewTicker(d.cfg.Heartbeat)
 		defer ticker.Stop()
+		lastRenewed := time.Now()
 		for {
 			select {
 			case <-done:
@@ -161,7 +175,13 @@ func (d *Dispatcher) keepLease(ctx context.Context, work storage.DueWork, cancel
 				ok, err := d.cfg.Store.ExtendDueWork(ctx, work.Kind, work.ProjectID, d.cfg.Owner, d.cfg.Now(), d.cfg.Lease)
 				if err != nil {
 					d.cfg.Logger.Printf("due work: extend %s/%s: %v", work.Kind, work.ProjectID, err)
-					continue
+					// Past the point another replica may take the row, stop acting on it.
+					if time.Since(lastRenewed) < d.cfg.Lease-d.cfg.Heartbeat {
+						continue
+					}
+					ok = false
+				} else if ok {
+					lastRenewed = time.Now()
 				}
 				if !ok {
 					lost.Store(true)
@@ -183,29 +203,53 @@ func (d *Dispatcher) safely(ctx context.Context, handler Handler, work storage.D
 	return handler.Handle(ctx, work)
 }
 
-// settle writes the outcome with a context that outlives a cancelled run.
+// settle writes the outcome with a context that outlives a cancelled run, then
+// runs the follow-up, which has no deadline of its own to inherit.
 func (d *Dispatcher) settle(ctx context.Context, work storage.DueWork, outcome Outcome) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	detached := context.WithoutCancel(ctx)
+	writeCtx, cancel := context.WithTimeout(detached, 30*time.Second)
 	defer cancel()
 	now := d.cfg.Now()
 	var err error
+	settled := true
 	switch {
 	case outcome.Err != nil:
-		_, err = d.cfg.Store.FailDueWork(ctx, work.Kind, work.ProjectID, d.cfg.Owner, now.Add(backoff(work.Attempts)), now, outcome.Err.Error())
+		_, err = d.cfg.Store.FailDueWork(writeCtx, work.Kind, work.ProjectID, d.cfg.Owner, now.Add(backoff(work.Attempts)), now, outcome.Err.Error())
 	case outcome.Delete:
-		err = d.cfg.Store.DeleteDueWork(ctx, work.Kind, work.ProjectID)
+		settled, err = d.remove(writeCtx, work, now)
 	case outcome.Release:
-		_, err = d.cfg.Store.ReleaseDueWork(ctx, work.Kind, work.ProjectID, d.cfg.Owner)
+		_, err = d.cfg.Store.ReleaseDueWork(writeCtx, work.Kind, work.ProjectID, d.cfg.Owner)
 	default:
-		var settled bool
-		settled, err = d.cfg.Store.CompleteDueWork(ctx, work.Kind, work.ProjectID, d.cfg.Owner, outcome.Next, now)
-		if settled && err == nil && outcome.Then != nil {
-			outcome.Then(ctx)
-		}
+		settled, err = d.cfg.Store.CompleteDueWork(writeCtx, work.Kind, work.ProjectID, d.cfg.Owner, outcome.Next, now)
 	}
 	if err != nil {
 		d.cfg.Logger.Printf("due work: settle %s/%s: %v", work.Kind, work.ProjectID, err)
+		return
 	}
+	if settled && outcome.Err == nil && !outcome.Delete && !outcome.Release && outcome.Then != nil {
+		d.followUp(detached, work, outcome.Then)
+	}
+}
+
+// remove drops the row unless work was announced during the run, in which case
+// the row stays, due now.
+func (d *Dispatcher) remove(ctx context.Context, work storage.DueWork, now time.Time) (bool, error) {
+	removed, err := d.cfg.Store.RemoveDueWork(ctx, work.Kind, work.ProjectID, d.cfg.Owner)
+	if err != nil || removed {
+		return removed, err
+	}
+	return d.cfg.Store.CompleteDueWork(ctx, work.Kind, work.ProjectID, d.cfg.Owner, now, now)
+}
+
+// followUp runs work that must happen once the row is re-armed. A panic in it
+// is logged, not allowed to take the process down.
+func (d *Dispatcher) followUp(ctx context.Context, work storage.DueWork, then func(context.Context)) {
+	defer func() {
+		if r := recover(); r != nil {
+			d.cfg.Logger.Printf("due work: follow-up of %s/%s panicked: %v", work.Kind, work.ProjectID, r)
+		}
+	}()
+	then(ctx)
 }
 
 // backoff doubles from minBackoff per failed attempt up to maxBackoff.

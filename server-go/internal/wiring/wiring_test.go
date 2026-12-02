@@ -226,3 +226,15 @@ func TestCheck_KubernetesBackupsNeedATemporaryCredentialProvider(t *testing.T) {
 		}
 	}
 }
+
+// Due work without the function scheduler runs backups only, so it needs the
+// store and nothing of the function runtime.
+func TestCheck_DueWorkWithoutTheFunctionSchedulerNeedsOnlyItsStore(t *testing.T) {
+	cfg := config.AppConfig{DueWorkEnabled: true}
+	if err := Check(Features(cfg, Deps{DueWorkStore: true})); err != nil {
+		t.Fatalf("backup-only due work refused: %v", err)
+	}
+	if err := Check(Features(cfg, Deps{})); err == nil {
+		t.Fatal("due work with no store must still fail the boot")
+	}
+}

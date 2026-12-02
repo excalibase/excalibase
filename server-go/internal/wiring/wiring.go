@@ -126,6 +126,10 @@ func Features(cfg config.AppConfig, deps Deps) []Feature {
 	features := make([]Feature, 0, len(flags))
 	for _, flag := range flags {
 		requires, known := declared[flag.Env]
+		if flag.Env == "EXCALIBASE_DUE_WORK_ENABLED" && !cfg.SchedulerEnabled {
+			// Without the function scheduler the dispatcher runs backups only.
+			requires = requires[:1]
+		}
 		features = append(features, Feature{
 			Flag:       flag.Env,
 			Enabled:    flag.Enabled,

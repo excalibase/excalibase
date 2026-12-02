@@ -91,6 +91,12 @@ func (h *FunctionHandler) InternalSchedule(w http.ResponseWriter, r *http.Reques
 // is due at the given time.
 type DueNotifier func(ctx context.Context, kind, projectID string, due time.Time) error
 
+// wakeContext detaches a wake-up from the request that caused it: the tasks are
+// committed, and a client that hung up must not cancel the announcement.
+func wakeContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+}
+
 // wakeTasks marks the project's task row due at its earliest new task. The tasks
 // are committed already, so a failed wake is logged, not returned: the row's
 // safety interval picks the tasks up, and an error here would make the runtime
@@ -112,6 +118,8 @@ func (h *FunctionHandler) wakeTasks(ctx context.Context, projectID string, ops [
 	if earliest == nil {
 		return
 	}
+	ctx, cancel := wakeContext(ctx)
+	defer cancel()
 	if err := h.dueNotify(ctx, storage.DueFunctionTasks, projectID, *earliest); err != nil {
 		log.Printf("scheduler: wake the task row of %s: %v", projectID, err)
 	}

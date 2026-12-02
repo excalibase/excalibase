@@ -154,3 +154,21 @@ func TestAFailedWakeOfTheTaskRowFailsTheCronRunSoItIsNotLost(t *testing.T) {
 		t.Fatalf("outcome %+v, want the wake failure surfaced", out)
 	}
 }
+
+func TestAFarFutureTaskDoesNotParkTheRowBeyondTheSafetyInterval(t *testing.T) {
+	sw := &fakeSweeper{present: true, tasksWaiting: true, tasksNext: handlerClock.Add(365 * 24 * time.Hour)}
+	var notes []notified
+	tasks, _ := handlerFor(sw, ProjectServable, &notes)
+	if out := tasks.Handle(context.Background(), work(storage.DueFunctionTasks)); !out.Next.Equal(handlerClock.Add(5 * time.Minute)) {
+		t.Fatalf("next %v, want the safety interval", out.Next)
+	}
+}
+
+func TestACronJobThatCouldNotBeEnqueuedBacksTheRowOffInsteadOfIdlingForAnHour(t *testing.T) {
+	sw := &fakeSweeper{present: true, cron: scheduler.CronSweep{Failures: 1}}
+	var notes []notified
+	_, cron := handlerFor(sw, ProjectServable, &notes)
+	if out := cron.Handle(context.Background(), work(storage.DueFunctionCron)); out.Err == nil {
+		t.Fatalf("outcome %+v, want a failure so the row retries", out)
+	}
+}

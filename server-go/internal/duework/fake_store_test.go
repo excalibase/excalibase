@@ -18,8 +18,12 @@ type fakeStore struct {
 	released  []call
 	deleted   []call
 	extends   int
-	// extendOK is what ExtendDueWork answers.
-	extendOK bool
+	// extendOK is what ExtendDueWork answers; extendErr, when set, is its error.
+	extendOK  bool
+	extendErr error
+	// removeBusy makes RemoveDueWork refuse, as when a wake arrived during the run.
+	removeBusy bool
+	claimKinds []string
 }
 
 type call struct {
@@ -32,9 +36,10 @@ func newFakeStore(rows ...storage.DueWork) *fakeStore {
 	return &fakeStore{queue: rows, extendOK: true}
 }
 
-func (f *fakeStore) ClaimDueWork(_ context.Context, _ string, _ time.Time, _ time.Duration, limit int) ([]storage.DueWork, error) {
+func (f *fakeStore) ClaimDueWork(_ context.Context, _ string, _ time.Time, _ time.Duration, limit int, kinds []string) ([]storage.DueWork, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.claimKinds = kinds
 	n := min(limit, len(f.queue))
 	out := f.queue[:n]
 	f.queue = f.queue[n:]
@@ -45,7 +50,7 @@ func (f *fakeStore) ExtendDueWork(context.Context, string, string, string, time.
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.extends++
-	return f.extendOK, nil
+	return f.extendOK, f.extendErr
 }
 
 func (f *fakeStore) CompleteDueWork(_ context.Context, kind, project, _ string, next, _ time.Time) (bool, error) {
@@ -69,11 +74,14 @@ func (f *fakeStore) ReleaseDueWork(_ context.Context, kind, project, _ string) (
 	return true, nil
 }
 
-func (f *fakeStore) DeleteDueWork(_ context.Context, kind, project string) error {
+func (f *fakeStore) RemoveDueWork(_ context.Context, kind, project, _ string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.removeBusy {
+		return false, nil
+	}
 	f.deleted = append(f.deleted, call{kind: kind, project: project})
-	return nil
+	return true, nil
 }
 
 func (f *fakeStore) snapshot() (completed, failed, released, deleted []call) {

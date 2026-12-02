@@ -83,6 +83,8 @@ func (h *FunctionHandler) wakeCron(ctx context.Context, projectID string, jobs i
 	if h.dueNotify == nil || jobs == 0 {
 		return
 	}
+	ctx, cancel := wakeContext(ctx)
+	defer cancel()
 	if err := h.dueNotify(ctx, storage.DueFunctionCron, projectID, time.Now()); err != nil {
 		log.Printf("scheduler: wake the cron row of %s: %v", projectID, err)
 	}

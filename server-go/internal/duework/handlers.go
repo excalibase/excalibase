@@ -92,7 +92,9 @@ func (h taskHandler) Handle(ctx context.Context, work storage.DueWork) Outcome {
 	case !waiting:
 		return Outcome{Next: h.cfg.now().Add(h.cfg.Safety)}
 	}
-	return Outcome{Next: next}
+	// A task far in the future must not park the row beyond the safety interval,
+	// or a lost wake-up would no longer be bounded by it.
+	return Outcome{Next: earliest(next, h.cfg.now().Add(h.cfg.Safety))}
 }
 
 func (h cronHandler) Handle(ctx context.Context, work storage.DueWork) Outcome {
@@ -114,8 +116,18 @@ func (h cronHandler) Handle(ctx context.Context, work storage.DueWork) Outcome {
 			return Outcome{Err: fmt.Errorf("wake task row: %w", err)}
 		}
 	}
+	if sweep.Failures > 0 {
+		return Outcome{Err: fmt.Errorf("%d cron jobs could not be enqueued", sweep.Failures)}
+	}
 	if sweep.Next.IsZero() {
 		return Outcome{Next: h.cfg.now().Add(h.cfg.Idle)}
 	}
 	return Outcome{Next: sweep.Next}
+}
+
+func earliest(a, b time.Time) time.Time {
+	if b.Before(a) {
+		return b
+	}
+	return a
 }

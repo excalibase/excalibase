@@ -34,9 +34,16 @@ type DueWorkStore interface {
 	NotifyDueWork(ctx context.Context, kind, projectID string, due, now time.Time) error
 	// SeedDueWork creates the row when absent and touches nothing otherwise.
 	SeedDueWork(ctx context.Context, kind, projectID string, due, now time.Time) error
-	// ClaimDueWork leases up to limit rows due at now to owner. Two claimers
-	// never get the same row; a row whose lease has expired is taken over.
-	ClaimDueWork(ctx context.Context, owner string, now time.Time, lease time.Duration, limit int) ([]DueWork, error)
+	// ArmDueWork sets the row due at due whatever it held before, clearing any
+	// lease and announcement: a schedule that changed is a new plan.
+	ArmDueWork(ctx context.Context, kind, projectID string, due, now time.Time) error
+	// ClaimDueWork leases up to limit rows of the given kinds (nil: any) due at
+	// now to owner. Two claimers never get the same row; a row whose lease has
+	// expired is taken over.
+	ClaimDueWork(ctx context.Context, owner string, now time.Time, lease time.Duration, limit int, kinds []string) ([]DueWork, error)
+	// RemoveDueWork deletes the owner's row unless work was announced during the
+	// run; false means it was kept (or is no longer the owner's).
+	RemoveDueWork(ctx context.Context, kind, projectID, owner string) (bool, error)
 	// ExtendDueWork renews the owner's lease; false means the row is no longer theirs.
 	ExtendDueWork(ctx context.Context, kind, projectID, owner string, now time.Time, lease time.Duration) (bool, error)
 	// CompleteDueWork re-arms the row at next (never earlier than now) and

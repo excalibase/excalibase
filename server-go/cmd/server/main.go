@@ -992,10 +992,11 @@ func startBackupScheduler(cfg config.AppConfig, sqlStore storage.PlatformStore, 
 	}
 	lock := leaderLock(sqlStore, backupSchedulerLockID)
 	scheduler := service.NewBackupScheduler(service.BackupSchedulerConfig{
-		Schedules: sqlStore.BackupSchedules(),
-		Backups:   backupHandler.Service(),
-		Lock:      lock,
-		Due:       dueWorkStoreOf(sqlStore),
+		Schedules:   sqlStore.BackupSchedules(),
+		Backups:     backupHandler.Service(),
+		Lock:        lock,
+		Due:         dueWorkStoreOf(sqlStore),
+		DueRequired: !legacyBackupCronRuns(cfg),
 	})
 	if !legacyBackupCronRuns(cfg) {
 		// The dispatcher fires backups; the scheduler only records schedules.

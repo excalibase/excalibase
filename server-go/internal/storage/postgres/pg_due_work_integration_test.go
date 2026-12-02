@@ -20,7 +20,7 @@ func dueStore(t *testing.T) *Store { return testStore(t) }
 
 func claimOne(t *testing.T, s *Store, owner string, now time.Time) []storage.DueWork {
 	t.Helper()
-	got, err := s.ClaimDueWork(context.Background(), owner, now, dueLease, 10)
+	got, err := s.ClaimDueWork(context.Background(), owner, now, dueLease, 10, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestManyClaimersNeverShareARow(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			rows, err := s.ClaimDueWork(ctx, "replica-"+string(rune('0'+r)), now, dueLease, 7)
+			rows, err := s.ClaimDueWork(ctx, "replica-"+string(rune('0'+r)), now, dueLease, 7, nil)
 			if err != nil {
 				t.Error(err)
 				return
@@ -234,8 +234,68 @@ func TestAClaimDoesNotWaitForARowAnotherTransactionHolds(t *testing.T) {
 	}
 	claimCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	got, err := s.ClaimDueWork(claimCtx, "a", now, dueLease, 10)
+	got, err := s.ClaimDueWork(claimCtx, "a", now, dueLease, 10, nil)
 	if err != nil || len(got) != 1 || got[0].ProjectID != "free" {
 		t.Fatalf("claimed %+v err %v, want only the free row without waiting", got, err)
+	}
+}
+
+func TestAClaimTakesOnlyTheKindsAskedFor(t *testing.T) {
+	s, ctx, now := dueStore(t), context.Background(), time.Now()
+	_ = s.SeedDueWork(ctx, storage.DueFunctionTasks, "p", now.Add(-time.Second), now)
+	_ = s.SeedDueWork(ctx, storage.DueBackup, "p", now.Add(-time.Second), now)
+	got, err := s.ClaimDueWork(ctx, "a", now, dueLease, 10, []string{storage.DueBackup})
+	if err != nil || len(got) != 1 || got[0].Kind != storage.DueBackup {
+		t.Fatalf("claimed %+v err %v, want only the backup row", got, err)
+	}
+	if none, _ := s.ClaimDueWork(ctx, "a", now, dueLease, 10, []string{}); len(none) != 0 {
+		t.Fatalf("an empty kind list claimed %+v", none)
+	}
+}
+
+// The holder's lease can run out without anyone taking the row over; an
+// announcement then must still survive the holder's late completion.
+func TestAnAnnouncementOnARowWhoseLeaseRanOutIsNotLostWhenTheHolderCompletes(t *testing.T) {
+	s, ctx, now := dueStore(t), context.Background(), time.Now()
+	_ = s.SeedDueWork(ctx, dueKind, "p", now.Add(-time.Second), now)
+	claimOne(t, s, "a", now)
+	late := now.Add(dueLease + time.Minute)
+	_ = s.NotifyDueWork(ctx, dueKind, "p", late.Add(time.Minute), late)
+	if ok, err := s.CompleteDueWork(ctx, dueKind, "p", "a", late.Add(time.Hour), late); err != nil || !ok {
+		t.Fatalf("complete: ok=%v err=%v", ok, err)
+	}
+	if got := claimOne(t, s, "b", late.Add(2*time.Minute)); len(got) != 1 {
+		t.Fatal("the announcement was lost: the row waited for the holder's far due time")
+	}
+}
+
+func TestRemoveDeletesTheOwnersRowUnlessWorkWasAnnouncedDuringTheRun(t *testing.T) {
+	s, ctx, now := dueStore(t), context.Background(), time.Now()
+	_ = s.SeedDueWork(ctx, dueKind, "idle", now.Add(-time.Second), now)
+	_ = s.SeedDueWork(ctx, dueKind, "woken", now.Add(-time.Second), now)
+	claimOne(t, s, "a", now)
+	_ = s.NotifyDueWork(ctx, dueKind, "woken", now.Add(time.Minute), now)
+	if ok, err := s.RemoveDueWork(ctx, dueKind, "idle", "a"); err != nil || !ok {
+		t.Fatalf("idle row not removed: ok=%v err=%v", ok, err)
+	}
+	if ok, _ := s.RemoveDueWork(ctx, dueKind, "woken", "a"); ok {
+		t.Fatal("a row with an announcement was deleted")
+	}
+	if ok, _ := s.RemoveDueWork(ctx, dueKind, "woken", "someone-else"); ok {
+		t.Fatal("a non-owner deleted the row")
+	}
+}
+
+func TestArmReplacesWhateverTheRowHeldIncludingALaterTime(t *testing.T) {
+	s, ctx, now := dueStore(t), context.Background(), time.Now()
+	_ = s.SeedDueWork(ctx, dueKind, "p", now.Add(time.Hour), now)
+	if err := s.ArmDueWork(ctx, dueKind, "p", now.Add(3*time.Hour), now); err != nil {
+		t.Fatal(err)
+	}
+	if got := claimOne(t, s, "a", now.Add(2*time.Hour)); len(got) != 0 {
+		t.Fatalf("re-timed to a later hour but claimed an hour early: %+v", got)
+	}
+	if got := claimOne(t, s, "a", now.Add(3*time.Hour+time.Second)); len(got) != 1 {
+		t.Fatal("not due at the new time")
 	}
 }
