@@ -189,3 +189,15 @@ func TestStore_ReopenRefusesARowThatBecameRemovingAfterItWasRead(t *testing.T) {
 		t.Fatalf("reopen over a removal: %v", err)
 	}
 }
+
+// A parent that began its delete takes no new preview, whatever Open read a moment before.
+func TestStore_ADeletingParentTakesNoNewPreview(t *testing.T) {
+	h := sitebuildstest.New(t, sitebuildstest.Options{AppsOn: true})
+	app := h.AddApp(h.Project)
+	if _, err := h.SQL().Exec(`UPDATE apps SET status = 'DELETING' WHERE project_id = $1 AND id = $2`, h.Project, app); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := apppreviews.NewPostgresStore(h.SQL()).Open(context.Background(), candidate(h.Project, app, 70), 3, 100_000); !errors.Is(err, apppreviews.ErrNotFound) {
+		t.Fatalf("a preview opened on a deleting app: %v", err)
+	}
+}

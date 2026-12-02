@@ -58,7 +58,7 @@ func (s *PostgresStore) Open(ctx context.Context, preview *Preview, maxPerProjec
 		return nil, ErrInstallFull
 	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO app_previews (id, app_id, project_id, number, hostname, status, commit_sha, created_by, created_at, updated_at)
-		SELECT $1, id, project_id, $4, $5, $6, $7, $8, $9, $10 FROM apps WHERE id = $2 AND project_id = $3`,
+		SELECT $1, id, project_id, $4, $5, $6, $7, $8, $9, $10 FROM apps WHERE id = $2 AND project_id = $3 AND status <> 'DELETING' FOR SHARE`,
 		preview.ID, preview.AppID, preview.ProjectID, preview.Number, preview.Hostname, preview.Status, preview.CommitSHA,
 		preview.CreatedBy, preview.CreatedAt, preview.UpdatedAt)
 	if err != nil {

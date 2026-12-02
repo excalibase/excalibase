@@ -636,3 +636,15 @@ func TestDeleteApp_APreviewsOwnAppHasNoPreviewsToRemove(t *testing.T) {
 		t.Errorf("a preview's app looked for previews of its own: %v", removed.calls)
 	}
 }
+
+// The guard that keeps a preview from outliving its app is false until the remover is set.
+func TestPreviewRemoverWired_OnlyOnceItIsSet(t *testing.T) {
+	f := newLifecycleFixture(t, apphost.StatusRunning)
+	if f.svc.PreviewRemoverWired() {
+		t.Fatal("wired before SetPreviewRemover")
+	}
+	f.svc.SetPreviewRemover(&fakePreviewRemover{})
+	if !f.svc.PreviewRemoverWired() {
+		t.Fatal("not wired after SetPreviewRemover")
+	}
+}
