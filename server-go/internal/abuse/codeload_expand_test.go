@@ -111,3 +111,19 @@ func TestLoadsCode_NamesAndFlagsOfTheThirdReview(t *testing.T) {
 		t.Error("the new names are refused from a secret too")
 	}
 }
+
+func TestLoadsCode_JavaLoggingConfigFiles(t *testing.T) {
+	for _, flag := range []string{"-Dlogback.configurationFile=", "-Dlog4j.configurationFile=", "-Dlog4j2.configurationFile="} {
+		for _, location := range []string{"http://evil.test/c.xml", "/tmp/c.xml", "/data/c.xml", "$(CONF)"} {
+			if !loadsCode("JAVA_TOOL_OPTIONS", flag+location, writableSet([]string{"/data"})) {
+				t.Errorf("JAVA_TOOL_OPTIONS %s%s should be refused", flag, location)
+			}
+			if !commandLoadsCode([]string{"java", flag + location, "-jar", "app.jar"}, nil, nil, writableSet([]string{"/data"})) {
+				t.Errorf("args %s%s should be refused", flag, location)
+			}
+		}
+		if LoadsCode("JAVA_TOOL_OPTIONS", flag+"/app/c.xml") || CommandLoadsCode([]string{"java", flag + "/app/c.xml", "-jar", "app.jar"}) {
+			t.Errorf("%s in the image must pass", flag)
+		}
+	}
+}
