@@ -6,7 +6,7 @@ import { EditorState } from '@codemirror/state';
 import { sql } from '@codemirror/lang-sql';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { basicSetup } from 'codemirror';
-import { useExecuteQuery, useTables } from '../hooks/useSchema';
+import { useAdvisedQuery, useTables } from '../hooks/useSchema';
 import type { QueryResult } from '../types/schema';
 import { cn } from '../utils/cn';
 import { serverErrorMessage } from '../utils/serverError';
@@ -15,6 +15,7 @@ import { isMySQLProject } from '../utils/engine';
 import { sqlDialectFor } from '../utils/engineSql';
 import { SqlEngineNote } from '../components/sql/SqlEngineNote';
 import { ResultPanel } from '../components/sql/ResultPanel';
+import { SqlAdvicePanel } from '../components/sql/SqlAdvicePanel';
 
 const TABS_KEY = 'sql_editor_tabs';
 const HISTORY_KEY = 'sql_editor_history';
@@ -56,7 +57,7 @@ export function SqlEditorPage() {
   const [showHistory, setShowHistory] = useState(false);
   const editorRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
-  const executeQuery = useExecuteQuery(projectId ?? '');
+  const executeQuery = useAdvisedQuery(projectId ?? '');
   const { data: tableList = [] } = useTables(projectId ?? '');
   const { data: project } = useInstance(projectId ?? '');
   const dialect = sqlDialectFor(project);
@@ -85,6 +86,12 @@ export function SqlEditorPage() {
     });
   }, [activeTabId]);
 
+  // A refused request is shown where a SQL error would be, with the server's reason.
+  const runHandlers = {
+    onSuccess: applyQueryResult,
+    onError: (err: unknown) => applyQueryResult({ columns: [], rows: [], error: serverErrorMessage(err, 'The query could not run') }),
+  };
+
   const runQueryRef = useRef<() => void>(() => {});
   runQueryRef.current = () => {
     if (!viewRef.current) return;
@@ -105,11 +112,7 @@ export function SqlEditorPage() {
       return next;
     });
 
-    executeQuery.mutate(queryText, {
-      onSuccess: applyQueryResult,
-      // A refused request is shown where a SQL error would be, with the server's reason.
-      onError: (err) => applyQueryResult({ columns: [], rows: [], error: serverErrorMessage(err, 'The query could not run') }),
-    });
+    executeQuery.run(queryText, runHandlers);
   };
 
   const runQuery = useCallback(() => runQueryRef.current(), []);
@@ -171,6 +174,11 @@ export function SqlEditorPage() {
   };
 
   const result = activeTab?.result ?? null;
+
+  const swapInSafeVersion = (safeQuery: string) => {
+    executeQuery.dismiss();
+    viewRef.current?.dispatch({ changes: { from: 0, to: viewRef.current.state.doc.length, insert: safeQuery } });
+  };
 
   const loadFromHistory = (q: string) => {
     if (viewRef.current) {
@@ -257,6 +265,15 @@ export function SqlEditorPage() {
             <Trash2 className="w-3.5 h-3.5" /> Clear history
           </button>
         </div>
+      )}
+
+      {executeQuery.held && (
+        <SqlAdvicePanel
+          held={executeQuery.held}
+          onUseSafe={swapInSafeVersion}
+          onRunAnyway={() => executeQuery.runHeld(runHandlers)}
+          onDismiss={executeQuery.dismiss}
+        />
       )}
 
       {result && <ResultPanel result={result} />}

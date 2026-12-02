@@ -2810,25 +2810,33 @@ func mountVaultAndSchemaRoutes(r *chi.Mux, sqlStore storage.OrgStore, store stor
 		// Viewers may browse (GET); DDL / /query / row writes require Developer+ (RBAC gate).
 		r.Use(custommw.RequireProjectRoleForWrites(domain.OrgRoleDeveloper, store, sqlStore))
 		r.Use(custommw.RequireProjectDatabase(store))
-		r.Use(d.activity)
-		// A preview writes nothing, so it announces no schema change.
-		r.Post("/import/preview", d.tableImportHandler.Preview)
-		// Read-only SQL is a GET, so a read-only token reaches it, but only on
-		// the rung that may run SQL at all.
-		// It serves MCP's run_sql, so it is dark with MCP (EXC-554).
-		r.With(features.Require(d.features, features.MCP), custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore)).
-			Get("/query", d.schemaHandler.ExecuteReadOnlyQuery)
+		// A SQL check runs nothing: it announces no schema change and is no project activity.
+		r.With(custommw.LimitBody(custommw.SchemaBodyLimit)).Post("/check", d.schemaHandler.CheckSQL)
 		r.Group(func(r chi.Router) {
-			// An oversized body is refused before anything is announced.
-			r.Use(custommw.LimitBody(custommw.SchemaBodyLimit))
-			r.Use(d.schemaHandler.AnnounceSchemaChange)
-			d.schemaHandler.RoutesInner(r)
+			r.Use(d.activity)
+			mountSchemaRoutes(r, sqlStore, store, d)
 		})
-		r.Group(func(r chi.Router) {
-			// The import keeps its own, larger upload limit.
-			r.Use(d.schemaHandler.AnnounceSchemaChange)
-			r.Post("/import", d.tableImportHandler.Import)
-		})
+	})
+}
+
+func mountSchemaRoutes(r chi.Router, sqlStore storage.OrgStore, store storage.InstanceStore, d *handlerDeps) {
+	// A preview writes nothing, so it announces no schema change.
+	r.Post("/import/preview", d.tableImportHandler.Preview)
+	// Read-only SQL is a GET, so a read-only token reaches it, but only on
+	// the rung that may run SQL at all.
+	// It serves MCP's run_sql, so it is dark with MCP (EXC-554).
+	r.With(features.Require(d.features, features.MCP), custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore)).
+		Get("/query", d.schemaHandler.ExecuteReadOnlyQuery)
+	r.Group(func(r chi.Router) {
+		// An oversized body is refused before anything is announced.
+		r.Use(custommw.LimitBody(custommw.SchemaBodyLimit))
+		r.Use(d.schemaHandler.AnnounceSchemaChange)
+		d.schemaHandler.RoutesInner(r)
+	})
+	r.Group(func(r chi.Router) {
+		// The import keeps its own, larger upload limit.
+		r.Use(d.schemaHandler.AnnounceSchemaChange)
+		r.Post("/import", d.tableImportHandler.Import)
 	})
 }
 

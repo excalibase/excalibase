@@ -1,5 +1,7 @@
 package schema
 
+import "github.com/excalibase/provisioning-poc/internal/migrationcheck"
+
 type TableInfo struct {
 	Name    string  `json:"name"`
 	Schema  string  `json:"schema"`
@@ -55,6 +57,10 @@ type DDLResult struct {
 	// Guide is a page that explains the failure, set when a lock timeout
 	// stopped the statement.
 	Guide string `json:"guide,omitempty"`
+	// Advice flags what the statement locks or breaks, and SafeSQL is the
+	// script with the safer versions swapped in (EXC-933).
+	Advice  []migrationcheck.Finding `json:"advice,omitempty"`
+	SafeSQL string                   `json:"safeSql,omitempty"`
 }
 
 type ColumnMeta struct {
@@ -76,6 +82,10 @@ type QueryResult struct {
 	// Guide is a page that explains the failure, set when a lock timeout
 	// stopped the statement.
 	Guide string `json:"guide,omitempty"`
+	// Advice flags what the statement locks or breaks, and SafeQuery is the
+	// script with the safer versions swapped in (EXC-933). Advisory only.
+	Advice    []migrationcheck.Finding `json:"advice,omitempty"`
+	SafeQuery string                   `json:"safeQuery,omitempty"`
 	// lockTimedOut marks a failure the lock policy may retry.
 	lockTimedOut bool
 }
