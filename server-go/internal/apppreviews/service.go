@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
 	"github.com/excalibase/provisioning-poc/internal/trust"
 )
@@ -110,6 +111,9 @@ type Apps interface {
 // Teardown stops and deletes a project's app, workload and route included (service.AppDeployService).
 type Teardown interface {
 	DeleteApp(ctx context.Context, projectID, appID string, confirmDeleteDisk bool) error
+	// PreviewRemoverWired says whether deleting an app removes its previews first. Without it a preview would
+	// outlive its parent, so no preview is opened.
+	PreviewRemoverWired() bool
 }
 
 // Limits answers how many live previews a project's plan allows; zero offers none.
@@ -182,6 +186,12 @@ func (s *Service) Open(ctx context.Context, request Request) (*Preview, error) {
 	}
 	if app == nil {
 		return nil, apphost.ErrAppNotFound
+	}
+	if domain.IsDeletionStatus(app.Status) {
+		return nil, &InputError{Reason: "the app is being deleted"}
+	}
+	if !s.teardown.PreviewRemoverWired() {
+		return nil, errors.New("previews are not wired to be removed with their app")
 	}
 	allowed, err := s.limits.MaxAppPreviews(ctx, request.ProjectID)
 	if err != nil {
@@ -282,7 +292,7 @@ func (s *Service) stillWanted(ctx context.Context, preview *Preview) (*Preview, 
 	if row != nil && row.Status != StatusRemoving {
 		return preview, nil
 	}
-	if err := s.teardown.DeleteApp(ctx, preview.ProjectID, preview.PreviewAppID(), true); err != nil {
+	if err := s.teardown.DeleteApp(ctx, preview.ProjectID, preview.PreviewAppID(), true); err != nil && !errors.Is(err, apphost.ErrAppNotFound) {
 		return nil, fmt.Errorf("take back the preview's app: %w", err)
 	}
 	return nil, ErrRemoving
@@ -306,7 +316,7 @@ func (s *Service) Remove(ctx context.Context, projectID, appID, id string) error
 		return err
 	}
 	if sibling != nil {
-		if err := s.teardown.DeleteApp(ctx, projectID, sibling.ID, true); err != nil {
+		if err := s.teardown.DeleteApp(ctx, projectID, sibling.ID, true); err != nil && !errors.Is(err, apphost.ErrAppNotFound) {
 			return fmt.Errorf("remove the preview's app: %w", err)
 		}
 	}
@@ -322,7 +332,7 @@ func (s *Service) RemoveAllOf(ctx context.Context, projectID, appID string) erro
 		return err
 	}
 	for _, preview := range previews {
-		if err := s.Remove(ctx, projectID, appID, preview.ID); err != nil {
+		if err := s.Remove(ctx, projectID, appID, preview.ID); err != nil && !errors.Is(err, ErrNotFound) {
 			return fmt.Errorf("remove the preview of pull request #%d: %w", preview.Number, err)
 		}
 	}

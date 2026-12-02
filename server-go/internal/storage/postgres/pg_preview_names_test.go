@@ -66,9 +66,15 @@ func TestCreditPausesAPreviewUnderItsPullRequestName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var names []string
 	for _, service := range held.Pausable {
+		names = append(names, service.Name)
 		if strings.HasPrefix(service.Name, "pv-") {
 			t.Errorf("a pausable preview is named by its address: %q", service.Name)
 		}
+	}
+	// The preview must be there at all, or the check above would pass over an empty list.
+	if !slices.Contains(names, "preview of web #12") || !slices.Contains(names, "web") {
+		t.Fatalf("pausable = %v, want web and preview of web #12", names)
 	}
 }

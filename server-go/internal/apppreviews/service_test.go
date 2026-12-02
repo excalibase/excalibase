@@ -76,6 +76,8 @@ type fakeApps struct {
 	createErr error
 	// createFunc, when set, answers each create.
 	createFunc func(*apphost.App) error
+	// parentStatus is the parent's status; empty is running.
+	parentStatus string
 }
 
 func (f *fakeApps) Get(projectID, id string) (*apphost.App, error) {
@@ -84,7 +86,7 @@ func (f *fakeApps) Get(projectID, id string) (*apphost.App, error) {
 	}
 	if id == testApp {
 		return &apphost.App{ID: id, ProjectID: projectID, Name: f.name, Image: "registry.test/acme/web:1", Port: 8080, Replicas: 2, Tier: domain.Standard,
-			Status: apphost.StatusRunning}, nil
+			Status: cmpOr(f.parentStatus, apphost.StatusRunning)}, nil
 	}
 	return f.siblings[id], nil
 }
@@ -104,10 +106,21 @@ func (f *fakeApps) CreatePreview(app *apphost.App) error {
 	return nil
 }
 
+func cmpOr(value, fallback string) string {
+	if value == "" {
+		return fallback
+	}
+	return value
+}
+
 type fakeTeardown struct {
 	deleted []string
 	err     error
+	// unwired is a delete that would not remove an app's previews first.
+	unwired bool
 }
+
+func (f *fakeTeardown) PreviewRemoverWired() bool { return !f.unwired }
 
 func (f *fakeTeardown) DeleteApp(_ context.Context, _, appID string, _ bool) error {
 	f.deleted = append(f.deleted, appID)
@@ -448,5 +461,56 @@ func TestRemoveAllOf_OnePreviewThatStaysStopsItWithTheError(t *testing.T) {
 func TestLabelOf_AMalformedHostnameIsRefusedNotAPanic(t *testing.T) {
 	if label := (&Preview{Hostname: "pv-short.apps.test"}).labelOf(); label != "" {
 		t.Errorf("label = %q", label)
+	}
+}
+
+// A webhook arriving while the parent is being deleted must not open a preview the delete would then strand.
+func TestOpen_RefusesAParentThatIsBeingDeleted(t *testing.T) {
+	store := &fakeStore{}
+	apps := &fakeApps{name: "web", parentStatus: apphost.StatusDeleting}
+	_, err := newServiceWith(store, apps, &fakeTeardown{}, 3, nil).Open(context.Background(), openRequest())
+	var input *InputError
+	if !errors.As(err, &input) || store.openedCount != 0 || len(apps.siblings) != 0 {
+		t.Fatalf("err = %v, opened %d, siblings %v", err, store.openedCount, apps.siblings)
+	}
+}
+
+// Previews that outlive their app's delete are a leak, so a service wired without the remover opens none.
+func TestOpen_RefusesWhenAnAppsDeleteWouldLeaveItsPreviews(t *testing.T) {
+	store := &fakeStore{}
+	_, err := newServiceWith(store, &fakeApps{name: "web"}, &fakeTeardown{unwired: true}, 3, nil).Open(context.Background(), openRequest())
+	if err == nil || store.openedCount != 0 {
+		t.Fatalf("err = %v, opened %d", err, store.openedCount)
+	}
+}
+
+// An app already gone is what a take-back or a removal wants, so it is done, not a failure.
+func TestOpen_APreviewsAppAlreadyGoneIsTakenBackWithoutAnError(t *testing.T) {
+	store := &fakeStore{getFn: func() *Preview { return &Preview{Status: StatusRemoving} }}
+	teardown := &fakeTeardown{err: apphost.ErrAppNotFound}
+	_, err := newServiceWith(store, &fakeApps{name: "web"}, teardown, 3, nil).Open(context.Background(), openRequest())
+	if !errors.Is(err, ErrRemoving) {
+		t.Fatalf("err = %v, want ErrRemoving", err)
+	}
+}
+
+func TestRemove_AnAppAlreadyGoneStillDropsTheRow(t *testing.T) {
+	store := &fakeStore{held: &Preview{ID: "pv1", AppID: testApp, ProjectID: testProject}}
+	apps := &fakeApps{name: "web", siblings: map[string]*apphost.App{"pv-pv1": {ID: "pv-pv1", ProjectID: testProject}}}
+	teardown := &fakeTeardown{err: apphost.ErrAppNotFound}
+	if err := newServiceWith(store, apps, teardown, 3, nil).Remove(context.Background(), testProject, testApp, "pv1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.deleted) != 1 {
+		t.Fatalf("deleted %v", store.deleted)
+	}
+}
+
+// A preview that went between the list and its removal is already what the delete wanted.
+func TestRemoveAllOf_APreviewAlreadyGoneIsDone(t *testing.T) {
+	gone := &Preview{ID: "pv1", AppID: testApp, ProjectID: testProject, Number: 1}
+	store := &fakeStore{listed: []*Preview{gone}, getFn: func() *Preview { return nil }}
+	if err := newServiceWith(store, &fakeApps{name: "web"}, &fakeTeardown{}, 3, nil).RemoveAllOf(context.Background(), testProject, testApp); err != nil {
+		t.Fatalf("err = %v", err)
 	}
 }

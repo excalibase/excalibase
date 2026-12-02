@@ -206,6 +206,9 @@ type PreviewRemover interface {
 // SetPreviewRemover makes deleting an app remove its previews first.
 func (s *AppDeployService) SetPreviewRemover(previews PreviewRemover) { s.previews = previews }
 
+// PreviewRemoverWired says whether deleting an app removes its previews first.
+func (s *AppDeployService) PreviewRemoverWired() bool { return s.previews != nil }
+
 // pullAuth fails rather than pull anonymously when the credential cannot be
 // read. Every rollout passes here, so it is also where an image on the
 // platform's registry is held to the app's own repository, by digest.

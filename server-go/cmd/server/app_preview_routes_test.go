@@ -31,7 +31,8 @@ func TestAppRoutes_AnswerNotFoundForAPreviewsOwnApp(t *testing.T) {
 	base := "/api/projects/" + matrixProjectA + "/apps/"
 	for _, route := range []struct{ method, suffix string }{
 		{http.MethodGet, ""}, {http.MethodPatch, ""}, {http.MethodDelete, ""}, {http.MethodPost, "/deploy"},
-		{http.MethodPost, "/pause"}, {http.MethodGet, "/deploys"}, {http.MethodGet, "/logs"}, {http.MethodGet, "/secrets"},
+		{http.MethodPost, "/pause"}, {http.MethodPost, "/resume"}, {http.MethodPost, "/disk"}, {http.MethodGet, "/deploys"},
+		{http.MethodGet, "/logs"}, {http.MethodPut, "/secrets/API_KEY"},
 	} {
 		got := matrixRequest(router, route.method, base+previewAppID+route.suffix, who[callerDeveloper])
 		if got != http.StatusNotFound {

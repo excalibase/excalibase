@@ -24,6 +24,8 @@ func (p plans) MaxAppPreviews(context.Context, string) (int, error) { return p.p
 // storeTeardown deletes the app row as the app delete does once its workload is gone.
 type storeTeardown struct{ apps *apphost.PostgresAppStore }
 
+func (s storeTeardown) PreviewRemoverWired() bool { return true }
+
 func (s storeTeardown) DeleteApp(_ context.Context, projectID, appID string, _ bool) error {
 	if _, err := s.apps.Transition(projectID, appID, apphost.AllStatuses(), apphost.StatusDeleting); err != nil {
 		return err

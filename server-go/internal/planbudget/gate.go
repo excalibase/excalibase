@@ -318,7 +318,7 @@ func appServices(ctx context.Context, q Querier, orgID string) ([]ServiceUse, er
 // name, or for a pull request preview's hidden app "preview of <app> #<number>", never its raw address (EXC-660).
 const (
 	AppDisplayJoins = `LEFT JOIN apps pa ON pa.project_id = a.project_id AND pa.id = a.preview_of
-		LEFT JOIN app_previews pp ON pp.project_id = a.project_id AND 'pv-' || pp.id = a.id`
+		LEFT JOIN app_previews pp ON pp.project_id = a.project_id AND a.preview_of IS NOT NULL AND pp.id = substr(a.id, 4)`
 	AppDisplayName = `CASE WHEN a.preview_of IS NULL THEN a.name
 		ELSE 'preview of ' || COALESCE(pa.name, 'an app') || COALESCE(' #' || pp.number, '') END`
 )

@@ -235,14 +235,15 @@ func (s *AppDeployService) DeleteApp(ctx context.Context, projectID, appID strin
 	if app.Disk != nil && !confirmDeleteDisk {
 		return ErrAppDiskDeleteUnconfirmed
 	}
-	// A preview's app refers to its parent, so the previews go first; one that stays refuses the delete.
+	if _, err := s.apps.Transition(projectID, appID, apphost.AllStatuses(), apphost.StatusDeleting); err != nil {
+		return err
+	}
+	// DELETING first: a pull request that opens now finds the app going and gets no preview. A preview's app
+	// refers to its parent, so the previews go before the workload; one that stays leaves the delete to retry.
 	if s.previews != nil && app.PreviewOf == "" {
 		if err := s.previews.RemoveAllOf(ctx, projectID, appID); err != nil {
 			return fmt.Errorf("remove the app's previews: %w", err)
 		}
-	}
-	if _, err := s.apps.Transition(projectID, appID, apphost.AllStatuses(), apphost.StatusDeleting); err != nil {
-		return err
 	}
 	s.cancelActive(appID)
 	if err := s.deleteWorkload(ctx, projectID, appID); err != nil {

@@ -71,15 +71,19 @@ func (s *PostgresStore) Open(ctx context.Context, preview *Preview, maxPerProjec
 	return &created, tx.Commit()
 }
 
-// reopen marks a held preview BUILDING at the new commit; one being removed is refused. The row was read under the
-// lock every removal takes, so it cannot become REMOVING between the read and this write.
+// reopen marks a held preview BUILDING at the new commit; one being removed is refused. The write also names the
+// status it must not find, so a removal that lands after the row was read is refused, not overwritten.
 func reopen(ctx context.Context, tx *sql.Tx, held, asked *Preview) (*Preview, error) {
 	if held.Status == StatusRemoving {
 		return nil, ErrRemoving
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE app_previews SET status = $2, commit_sha = $3, failure_reason = NULL, updated_at = $4
-		WHERE id = $1`, held.ID, StatusBuilding, asked.CommitSHA, asked.UpdatedAt); err != nil {
+	result, err := tx.ExecContext(ctx, `UPDATE app_previews SET status = $2, commit_sha = $3, failure_reason = NULL, updated_at = $4
+		WHERE id = $1 AND status <> $5`, held.ID, StatusBuilding, asked.CommitSHA, asked.UpdatedAt, StatusRemoving)
+	if err != nil {
 		return nil, fmt.Errorf("reopen the preview: %w", err)
+	}
+	if err := touchedOne(result, ErrRemoving); err != nil {
+		return nil, err
 	}
 	held.Status, held.CommitSHA, held.FailureReason, held.UpdatedAt = StatusBuilding, asked.CommitSHA, "", asked.UpdatedAt
 	return held, tx.Commit()

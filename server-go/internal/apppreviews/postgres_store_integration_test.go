@@ -165,3 +165,27 @@ func TestStore_RemovalWaitsForTheLockAnOpenHolds(t *testing.T) {
 		t.Fatalf("the removal after the lock was released: %v", err)
 	}
 }
+
+// A row read before a removal landed must not be reopened over it, whatever status the stale read held.
+func TestStore_ReopenRefusesARowThatBecameRemovingAfterItWasRead(t *testing.T) {
+	h := sitebuildstest.New(t, sitebuildstest.Options{AppsOn: true})
+	app := h.AddApp(h.Project)
+	store := apppreviews.NewPostgresStore(h.SQL())
+	ctx := context.Background()
+	opened, err := store.Open(ctx, candidate(h.Project, app, 60), 3, 100_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := *opened // read while BUILDING
+	if err := store.MarkRemoving(ctx, h.Project, opened.ID); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := h.SQL().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := apppreviews.ReopenForTest(ctx, tx, &stale, candidate(h.Project, app, 60)); !errors.Is(err, apppreviews.ErrRemoving) {
+		t.Fatalf("reopen over a removal: %v", err)
+	}
+}
