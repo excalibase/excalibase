@@ -2,12 +2,15 @@
 # Say which coverage the Sonar scan is missing instead of letting a number
 # mislead: a missing Go report drops Go lines from the analysis, a missing
 # frontend or Deno lcov scores those files 0.0%.
-#   usage: check-coverage-files.sh <go-expected: true|false>
-# Frontend and Deno coverage are expected whenever the scan runs (their jobs run
-# on backend changes too). A missing or empty file is an error annotation and a
-# step-summary line, but never fails the step: the scan runs on what exists.
+#   usage: check-coverage-files.sh <go-expected> <frontend-expected> <deno-expected>   (each true|false)
+# A language is expected when its job ran: its own paths changed, or a backend or CI
+# change (their jobs run then too). A missing or empty expected file is an error
+# annotation and a step-summary line; one that was not expected is a notice. The
+# step never fails: the scan runs on what exists.
 set -uo pipefail
 go_expected="${1:-false}"
+frontend_expected="${2:-false}"
+deno_expected="${3:-false}"
 missing=()
 
 # usable <path> <kind>: a Go profile needs a line after its "mode:" header, an
@@ -34,8 +37,8 @@ check() {
 }
 
 check "Go" server-go/coverage.out go "$go_expected" "Go lines are left out of this analysis"
-check "Deno" deno-server/coverage/lcov.info lcov true "Deno files read 0.0% coverage"
-check "Frontend" frontend/coverage/lcov.info lcov true "frontend files read 0.0% coverage"
+check "Deno" deno-server/coverage/lcov.info lcov "$deno_expected" "Deno files read 0.0% coverage"
+check "Frontend" frontend/coverage/lcov.info lcov "$frontend_expected" "frontend files read 0.0% coverage"
 
 if [ "${#missing[@]}" -gt 0 ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   echo "Sonar coverage is partial: no coverage file for ${missing[*]}." >>"$GITHUB_STEP_SUMMARY"

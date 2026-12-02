@@ -80,6 +80,7 @@ jobs:
               - 'scripts/release-*.sh'
               - 'tests/cd-*.sh'
               - 'tests/release-*.sh'
+              - 'scripts/check-coverage-files*.sh'
               - 'scripts/check-platform-owned.sh'
               - 'tests/platform-owned-check-test.sh'
               - 'scripts/k3d-import-image.sh'
@@ -1227,7 +1228,10 @@ jobs:
       - name: Check coverage files
         run: |
           scripts/check-coverage-files.test.sh
-          scripts/check-coverage-files.sh "${{ needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true' }}"
+          scripts/check-coverage-files.sh \
+            "${{ needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true' }}" \
+            "${{ needs.changes.outputs.frontend == 'true' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true' }}" \
+            "${{ needs.changes.outputs.deno == 'true' || needs.changes.outputs.backend == 'true' || needs.changes.outputs.ci == 'true' }}"
       # SonarSource/sonarqube-scan-action v6 wraps sonar-scanner-cli 8.x —
       # the same engine SonarCloud runs, so local/CI scans match cloud
       # results. Local validation: ./scripts/sonar-local.sh
