@@ -12,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -27,12 +28,22 @@ type fakeTeardownStore struct {
 	sweeps    int
 	err       error
 	cleared   int
-	backups   []string
+	sweepErr  error
+	// reusedAfter turns the container ACTIVE once FindProject has been called this many times.
+	reusedAfter int
+	finds       int
+	backups     []string
 }
 
 func (f *fakeTeardownStore) FindProject(_ context.Context, id string) (*domain.Project, error) {
 	if f.container == nil || f.container.ID != id {
 		return nil, storage.ErrContainerNotFound
+	}
+	f.finds++
+	if f.reusedAfter > 0 && f.finds > f.reusedAfter {
+		reused := *f.container
+		reused.Status = domain.ProjectActive
+		return &reused, nil
 	}
 	return f.container, nil
 }
@@ -50,12 +61,15 @@ func (f *fakeTeardownStore) HoldingBackups(context.Context, string) ([]string, e
 	return f.backups, nil
 }
 
-func (f *fakeTeardownStore) SweepDeletedContainers(context.Context) (int, error) {
+func (f *fakeTeardownStore) SweepContainer(context.Context, string) (bool, error) {
 	f.sweeps++
+	if f.sweepErr != nil {
+		return false, f.sweepErr
+	}
 	if f.swept > 0 {
 		f.container = nil
 	}
-	return f.swept, nil
+	return f.swept > 0, nil
 }
 
 type fakeRemover struct {
@@ -206,5 +220,48 @@ func TestFinishTeardownNeverDeletesBackupsAndNamesWhatHoldsTheContainer(t *testi
 	}
 	if store.cleared != 1 {
 		t.Fatalf("metrics and pauses are cleared once: %d", store.cleared)
+	}
+}
+
+func TestFinishTeardownStopsWhenTheContainerIsReusedMidWay(t *testing.T) {
+	store := &fakeTeardownStore{container: markedContainer(), reusedAfter: 2, services: []domain.StuckService{
+		{Kind: "app", ProjectID: "p", ID: "a1"}, {Kind: "app", ProjectID: "p", ID: "a2"}}}
+	remover := &fakeRemover{}
+	router, _ := finishRig(store, remover)
+	w := post(router, stuckPath, stuckReason)
+	body := w.Body.String()
+	if w.Code != http.StatusOK || !strings.Contains(body, `"status":"partial"`) || !strings.Contains(body, "reused") {
+		t.Fatalf("status %d: %s", w.Code, body)
+	}
+	if len(remover.deleted) != 1 || store.sweeps != 0 || store.cleared != 0 {
+		t.Fatalf("removed %v, swept %d, cleared %d: once the project is active again its apps are live and nothing more is touched", remover.deleted, store.sweeps, store.cleared)
+	}
+}
+
+func TestFinishTeardownAuditsEvenWhenALaterStepFails(t *testing.T) {
+	store := &fakeTeardownStore{container: markedContainer(), sweepErr: errors.New("boom"), services: []domain.StuckService{{Kind: "app", ProjectID: "p", ID: "a1"}}}
+	remover := &fakeRemover{}
+	router, audit := finishRig(store, remover)
+	if w := post(router, stuckPath, stuckReason); w.Code != http.StatusInternalServerError {
+		t.Fatalf("status %d", w.Code)
+	}
+	select {
+	case entry := <-audit.entries:
+		if !strings.Contains(entry.Details, "apps=1") || !strings.Contains(entry.Details, "error=true") {
+			t.Fatalf("audit entry %+v", entry)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("apps were removed and nothing was audited")
+	}
+}
+
+func TestFinishTeardownSaysWhenAnAppNeedsTheDiskConfirmed(t *testing.T) {
+	store := &fakeTeardownStore{container: markedContainer(), services: []domain.StuckService{
+		{Kind: "app", ProjectID: "p", ID: "a1"}, {Kind: "app", ProjectID: "p", ID: "a2"}}}
+	remover := &fakeRemover{failures: map[string]error{"a1": service.ErrAppDiskDeleteUnconfirmed, "a2": errors.New("other")}}
+	router, _ := finishRig(store, remover)
+	body := post(router, stuckPath, stuckReason).Body.String()
+	if !strings.Contains(body, `{"kind":"app","id":"a1","reason":"disk_unconfirmed"}`) || !strings.Contains(body, `{"kind":"app","id":"a2","reason":"failed"}`) {
+		t.Fatalf("body %s", body)
 	}
 }

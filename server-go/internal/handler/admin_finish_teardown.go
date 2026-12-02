@@ -13,6 +13,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -31,7 +32,8 @@ type ContainerTeardownStore interface {
 	ClearDerivedRows(ctx context.Context, containerID string) error
 	// HoldingBackups lists the ids of the service backups that still hold the container.
 	HoldingBackups(ctx context.Context, containerID string) ([]string, error)
-	SweepDeletedContainers(ctx context.Context) (int, error)
+	// SweepContainer removes this one container if nothing holds it any more, and says whether it did.
+	SweepContainer(ctx context.Context, containerID string) (bool, error)
 }
 
 // StuckServiceRemover removes an app or a site through its normal teardown.
@@ -50,9 +52,18 @@ type finishTeardownBody struct {
 	ConfirmDeleteDisk bool   `json:"confirmDeleteDisk"`
 }
 
+// reasonDiskUnconfirmed and reasonFailed are the fixed codes a failed removal is reported with, so an
+// admin knows a retry with confirmDeleteDisk is what an app with a disk needs, without internal text.
+const (
+	reasonDiskUnconfirmed = "disk_unconfirmed"
+	reasonFailed          = "failed"
+	reusedNote            = "the project was reused and is active again; nothing more was removed"
+)
+
 type stuckFailure struct {
-	Kind string `json:"kind"`
-	ID   string `json:"id"`
+	Kind   string `json:"kind"`
+	ID     string `json:"id"`
+	Reason string `json:"reason"`
 }
 
 type finishTeardownResult struct {
@@ -102,15 +113,15 @@ func (h *AdminHandler) FinishTeardown(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := h.finishContainer(r.Context(), containerID, body.ConfirmDeleteDisk)
+	h.auditFireAndForget(r, &domain.AuditEntry{
+		UserID: auditUserID(r), Action: "admin.finish_teardown", Resource: "project", ResourceID: containerID,
+		Details: fmt.Sprintf("org=%s apps=%d sites=%d failed=%d error=%t reason=%q", container.OrgID, result.RemovedApps, result.RemovedSites, len(result.Failed), err != nil, cleanAdminReason(body.Reason)),
+	})
 	if err != nil {
 		log.Printf("ERROR: finish teardown of %s: %v", containerID, err)
 		httpError(w, errContainerFailed, http.StatusInternalServerError)
 		return
 	}
-	h.auditFireAndForget(r, &domain.AuditEntry{
-		UserID: auditUserID(r), Action: "admin.finish_teardown", Resource: "project", ResourceID: containerID,
-		Details: fmt.Sprintf("org=%s apps=%d sites=%d failed=%d reason=%q", container.OrgID, result.RemovedApps, result.RemovedSites, len(result.Failed), cleanAdminReason(body.Reason)),
-	})
 	writeJSON(w, result)
 }
 
@@ -128,36 +139,27 @@ func decodeFinishTeardown(w http.ResponseWriter, r *http.Request) (finishTeardow
 	return body, true
 }
 
-// finishContainer removes what it can, in order, and reports what would not go.
+// finishContainer removes what it can, in order, and reports what would not go. The result is
+// never nil, so the caller can audit what was done even when a later step failed.
 func (h *AdminHandler) finishContainer(ctx context.Context, containerID string, confirmDisk bool) (*finishTeardownResult, error) {
-	services, err := h.teardownStore.StuckServices(ctx, containerID)
-	if err != nil {
-		return nil, err
-	}
 	result := &finishTeardownResult{Status: "finished", ContainerID: containerID, Failed: []stuckFailure{}, HoldingBackups: []string{}}
-	for _, service := range services {
-		if err := h.removeStuck(ctx, service, confirmDisk); err != nil {
-			log.Printf("ERROR: finish teardown of %s: remove %s %s: %v", containerID, service.Kind, service.ID, err)
-			result.Failed = append(result.Failed, stuckFailure{Kind: service.Kind, ID: service.ID})
-			continue
-		}
-		if service.Kind == serviceKindApp {
-			result.RemovedApps++
-		} else {
-			result.RemovedSites++
-		}
+	stillMarked, err := h.removeStuckServices(ctx, containerID, confirmDisk, result)
+	if err != nil {
+		return result, err
+	}
+	if !stillMarked {
+		result.Status, result.Note = "partial", reusedNote
+		return result, nil
 	}
 	if err := h.teardownStore.ClearDerivedRows(ctx, containerID); err != nil {
-		return nil, err
+		return result, err
 	}
-	if _, err := h.teardownStore.SweepDeletedContainers(ctx); err != nil {
-		return nil, err
+	if result.ContainerRemoved, err = h.teardownStore.SweepContainer(ctx, containerID); err != nil {
+		return result, err
 	}
-	_, findErr := h.teardownStore.FindProject(ctx, containerID)
-	result.ContainerRemoved = errors.Is(findErr, storage.ErrContainerNotFound)
 	if !result.ContainerRemoved {
 		if result.HoldingBackups, err = h.teardownStore.HoldingBackups(ctx, containerID); err != nil {
-			return nil, err
+			return result, err
 		}
 		if len(result.HoldingBackups) > 0 {
 			result.Note = backupsHoldNote
@@ -167,6 +169,43 @@ func (h *AdminHandler) finishContainer(ctx context.Context, containerID string, 
 		result.Status = "partial"
 	}
 	return result, nil
+}
+
+// removeStuckServices removes the apps and sites one at a time and carries on past a failure. It
+// looks at the container again before each removal and stops, saying so, when a reuse made it
+// active: its apps and sites are then live, not stuck.
+func (h *AdminHandler) removeStuckServices(ctx context.Context, containerID string, confirmDisk bool, result *finishTeardownResult) (bool, error) {
+	services, err := h.teardownStore.StuckServices(ctx, containerID)
+	if err != nil {
+		return true, err
+	}
+	for _, service := range services {
+		container, err := h.teardownStore.FindProject(ctx, containerID)
+		if err != nil {
+			return true, err
+		}
+		if container.Status != domain.ProjectDeleted {
+			return false, nil
+		}
+		if err := h.removeStuck(ctx, service, confirmDisk); err != nil {
+			log.Printf("ERROR: finish teardown of %s: remove %s %s: %v", containerID, service.Kind, service.ID, err)
+			result.Failed = append(result.Failed, stuckFailure{Kind: service.Kind, ID: service.ID, Reason: failureReason(err)})
+			continue
+		}
+		if service.Kind == serviceKindApp {
+			result.RemovedApps++
+		} else {
+			result.RemovedSites++
+		}
+	}
+	return true, nil
+}
+
+func failureReason(err error) string {
+	if errors.Is(err, service.ErrAppDiskDeleteUnconfirmed) {
+		return reasonDiskUnconfirmed
+	}
+	return reasonFailed
 }
 
 func (h *AdminHandler) removeStuck(ctx context.Context, service domain.StuckService, confirmDisk bool) error {

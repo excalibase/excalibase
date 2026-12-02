@@ -310,3 +310,30 @@ func TestClearDerivedRowsLeavesBackupsAndOnlyActsOnAMarkedContainer(t *testing.T
 		t.Fatal("once the backup is gone the sweep removes the container")
 	}
 }
+
+func TestStuckServicesListsNothingForAContainerThatIsActiveAgain(t *testing.T) {
+	store := testStore(t)
+	id := markedWithApp(t, store, "proj-reused")
+	oldInsert(t, store, "proj-reused", "org-1")
+	if containerByID(t, store, id).Status != "ACTIVE" {
+		t.Fatal("setup: the reuse should make the container active")
+	}
+	stuck, err := store.StuckServices(context.Background(), id)
+	if err != nil || len(stuck) != 0 {
+		t.Fatalf("an active container's apps are live, not stuck: %+v %v", stuck, err)
+	}
+	if removed, err := store.SweepContainer(context.Background(), id); err != nil || removed {
+		t.Fatalf("an active container is never swept: %v %v", removed, err)
+	}
+}
+
+func TestSweepContainerRemovesOnlyThatContainer(t *testing.T) {
+	store := testStore(t)
+	first := markedWithApp(t, store, "proj-sweep-one")
+	second := markedWithApp(t, store, "proj-sweep-two")
+	mustExec(t, store, `DELETE FROM apps WHERE project_id = 'proj-sweep-one'`)
+	removed, err := store.SweepContainer(context.Background(), first)
+	if err != nil || !removed || containerExists(t, store, first) || !containerExists(t, store, second) {
+		t.Fatalf("removed=%v err=%v: only the named container goes", removed, err)
+	}
+}

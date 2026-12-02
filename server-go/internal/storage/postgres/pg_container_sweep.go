@@ -72,15 +72,16 @@ func (s *Store) SweepDeletedContainers(ctx context.Context) (int, error) {
 	return removed, errors.Join(failed...)
 }
 
-// StuckServices lists the apps and sites still hanging on a container, found as the sweep and
-// T3 find them: by container_id, or by the project id the container was made for.
+// StuckServices lists the apps and sites still hanging on a container marked DELETED, found as the
+// sweep and T3 find them: by container_id, or by the project id the container was made for. A container
+// a reuse made ACTIVE again holds nothing that is stuck.
 func (s *Store) StuckServices(ctx context.Context, containerID string) ([]domain.StuckService, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT kind, project_id, id FROM (
-			SELECT 'app' AS kind, t.project_id, t.id FROM apps t JOIN projects p ON p.id = $1
+			SELECT 'app' AS kind, t.project_id, t.id FROM apps t JOIN projects p ON p.id = $1 AND p.status = 'DELETED'
 			  WHERE t.container_id = p.id OR (p.legacy_id IS NOT NULL AND t.project_id = p.legacy_id)
 			UNION ALL
-			SELECT 'site', t.project_id, t.id FROM sites t JOIN projects p ON p.id = $1
+			SELECT 'site', t.project_id, t.id FROM sites t JOIN projects p ON p.id = $1 AND p.status = 'DELETED'
 			  WHERE t.container_id = p.id OR (p.legacy_id IS NOT NULL AND t.project_id = p.legacy_id)
 		) stuck ORDER BY kind, project_id, id`, containerID)
 	if err != nil {
@@ -125,4 +126,15 @@ func (s *Store) HoldingBackups(ctx context.Context, containerID string) ([]strin
 		ids = append(ids, id)
 	}
 	return ids, rows.Err()
+}
+
+// SweepContainer removes one container marked DELETED when nothing holds it any more and says
+// whether it did; another marked container's failure never reaches this call.
+func (s *Store) SweepContainer(ctx context.Context, containerID string) (bool, error) {
+	result, err := s.db.ExecContext(ctx, deleteMarkedContainerSQL, containerID) //nolint:gosec // built from the table lists above, never from input
+	if err != nil {
+		return false, fmt.Errorf("remove marked container %s: %w", containerID, err)
+	}
+	affected, err := result.RowsAffected()
+	return affected > 0, err
 }
