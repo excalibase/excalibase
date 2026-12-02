@@ -424,16 +424,13 @@ type SecretVersion string
 // GetVersioned reads a secret together with the version a later PutIfVersion
 // must present.
 func (v *Vault) GetVersioned(path string) (map[string]string, SecretVersion, error) {
-	data, err := v.Get(path)
+	entryBytes, err := v.readEntry(path)
 	if err != nil {
 		return nil, "", err
 	}
-	entryBytes, err := v.store.GetSecret(path)
+	data, err := v.openEntry(entryBytes)
 	if err != nil {
 		return nil, "", err
-	}
-	if entryBytes == nil {
-		return nil, "", ErrNotFound
 	}
 	return data, versionOf(entryBytes), nil
 }
@@ -496,6 +493,33 @@ func (v *Vault) sealEntry(data map[string]string) ([]byte, error) {
 }
 
 func (v *Vault) Get(path string) (map[string]string, error) {
+	entryBytes, err := v.readEntry(path)
+	if err != nil {
+		return nil, err
+	}
+	return v.openEntry(entryBytes)
+}
+
+// readEntry reads the stored bytes once; a sealed vault refuses before touching the store.
+func (v *Vault) readEntry(path string) ([]byte, error) {
+	v.mu.RLock()
+	sealed := v.barrierKey == nil
+	v.mu.RUnlock()
+	if sealed {
+		return nil, ErrSealed
+	}
+	entryBytes, err := v.store.GetSecret(path)
+	if err != nil {
+		return nil, err
+	}
+	if entryBytes == nil {
+		return nil, ErrNotFound
+	}
+	return entryBytes, nil
+}
+
+// openEntry decrypts one stored entry with the barrier key.
+func (v *Vault) openEntry(entryBytes []byte) (map[string]string, error) {
 	v.mu.RLock()
 	if v.barrierKey == nil {
 		v.mu.RUnlock()
@@ -505,31 +529,18 @@ func (v *Vault) Get(path string) (map[string]string, error) {
 	copy(key, v.barrierKey)
 	v.mu.RUnlock()
 
-	entryBytes, err := v.store.GetSecret(path)
-	if err != nil {
-		return nil, err
-	}
-	if entryBytes == nil {
-		return nil, ErrNotFound
-	}
-
 	var entry secretEntry
 	if err := json.Unmarshal(entryBytes, &entry); err != nil {
 		return nil, fmt.Errorf("unmarshal entry: %w", err)
 	}
-
-	// Decrypt DEK with barrier key
 	dek, err := decrypt(key, entry.EncryptedDEK)
 	if err != nil {
 		return nil, fmt.Errorf("decrypt dek: %w", err)
 	}
-
-	// Decrypt data with DEK
 	plaintext, err := decrypt(dek, entry.EncryptedData)
 	if err != nil {
 		return nil, fmt.Errorf("decrypt data: %w", err)
 	}
-
 	var data map[string]string
 	if err := json.Unmarshal(plaintext, &data); err != nil {
 		return nil, fmt.Errorf("unmarshal data: %w", err)
