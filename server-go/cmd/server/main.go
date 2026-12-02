@@ -1274,6 +1274,7 @@ type handlerDeps struct {
 	credits         *credits.Service
 	vaultHandler    *handler.VaultHandler
 	schemaHandler   *handler.SchemaHandler
+	backfillHandler *handler.BackfillHandler
 	realtimeHandler *handler.RealtimeHandler
 	fnHandler       *handler.FunctionHandler
 	// tableImportHandler loads CSV, XLSX and Google Sheets into a table (EXC-368).
@@ -2131,6 +2132,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	appDeploySvc.SetFeatureFlags(cfg.Features())
 	appNetworkSvc := newAppNetworkService(sqlStore, store, appRuntime, a.claimer)
 	schemaHandler := newSchemaHandler(cfg, vc, store)
+	backfillHandler := newBackfillHandler(context.Background(), cfg, schemaHandler, sqlStore.DB())
 	sitesSvc := newSitesService(cfg, sqlStore, service.NewSiteLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc), a.claimer, siteSecretReader(vc))
 	startHostnameSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, hostnameSweepLockID)))
 	startServerSitesSweep(context.Background(), sitesSvc, sqlStore)
@@ -2212,6 +2214,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		planBudgetHandler:     newPlanBudgetHandler(sqlStore),
 		vaultHandler:          vaultHandler,
 		schemaHandler:         schemaHandler,
+		backfillHandler:       backfillHandler,
 		tableImportHandler:    newTableImportHandler(cfg, schemaHandler, store, sqlStore),
 		realtimeHandler:       realtimeHandler,
 		permissionHandler:     newPermissionHandler(cfg, sqlStore, store, a.projectDB),
@@ -2838,6 +2841,7 @@ func mountVaultAndSchemaRoutes(r *chi.Mux, sqlStore storage.OrgStore, store stor
 		r.With(custommw.LimitBody(custommw.SchemaBodyLimit), d.schemaHandler.RequireValidSchema).Post("/check", d.schemaHandler.CheckSQL)
 		r.Group(func(r chi.Router) {
 			r.Use(d.activity)
+			mountBackfills(r, d.backfillHandler, d.features, store, sqlStore)
 			mountSchemaRoutes(r, sqlStore, store, d)
 		})
 	})

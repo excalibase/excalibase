@@ -17,7 +17,7 @@ func newBackfill(project, table string) backfill.Job {
 }
 
 func TestBackfillJobs_RoundTripAndProjectScoping(t *testing.T) {
-	jobs := testStore(t).BackfillJobs()
+	jobs := NewBackfillJobs(testStore(t).db)
 	ctx := context.Background()
 	created, err := jobs.Create(ctx, newBackfill("p1", "orders"))
 	if err != nil {
@@ -42,7 +42,7 @@ func TestBackfillJobs_RoundTripAndProjectScoping(t *testing.T) {
 }
 
 func TestBackfillJobs_OneLiveJobPerTable(t *testing.T) {
-	jobs := testStore(t).BackfillJobs()
+	jobs := NewBackfillJobs(testStore(t).db)
 	ctx := context.Background()
 	first, err := jobs.Create(ctx, newBackfill("p1", "orders"))
 	if err != nil {
@@ -63,7 +63,7 @@ func TestBackfillJobs_OneLiveJobPerTable(t *testing.T) {
 }
 
 func TestBackfillJobs_StopResumeAndProgress(t *testing.T) {
-	jobs := testStore(t).BackfillJobs()
+	jobs := NewBackfillJobs(testStore(t).db)
 	ctx := context.Background()
 	job, _ := jobs.Create(ctx, newBackfill("p1", "orders"))
 	if _, err := jobs.Reopen(ctx, "p1", job.ID); !errors.Is(err, backfill.ErrNotResumable) {
@@ -90,7 +90,7 @@ func TestBackfillJobs_StopResumeAndProgress(t *testing.T) {
 
 func TestBackfillJobs_ClaimStaleTakesOnlyLiveAbandonedJobs(t *testing.T) {
 	store := testStore(t)
-	jobs := store.BackfillJobs()
+	jobs := NewBackfillJobs(store.db)
 	ctx := context.Background()
 	stale, _ := jobs.Create(ctx, newBackfill("p1", "a"))
 	fresh, _ := jobs.Create(ctx, newBackfill("p1", "b"))

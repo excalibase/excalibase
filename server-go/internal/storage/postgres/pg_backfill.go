@@ -24,8 +24,8 @@ type BackfillJobs struct{ db *sql.DB }
 
 var _ backfill.JobStore = (*BackfillJobs)(nil)
 
-// BackfillJobs is the store of this platform database's backfills.
-func (s *Store) BackfillJobs() *BackfillJobs { return &BackfillJobs{db: s.db} }
+// NewBackfillJobs is the store of backfills in the platform database db.
+func NewBackfillJobs(db *sql.DB) *BackfillJobs { return &BackfillJobs{db: db} }
 
 // Create saves a new running job; a live job on the same table refuses it.
 func (b *BackfillJobs) Create(ctx context.Context, job backfill.Job) (backfill.Job, error) {
