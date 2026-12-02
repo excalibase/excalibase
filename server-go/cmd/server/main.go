@@ -202,7 +202,8 @@ func runServer(cfg config.AppConfig) {
 	sqlStore := buildPlatformStore(cfg)
 	defer sqlStore.Close()
 	checkBootPolicy(cfg, sqlStore)
-	wirePlanBudget(cfg, sqlStore)
+	budgetGate := wirePlanBudget(cfg, sqlStore)
+	wireOverBudgetMail(cfg, sqlStore, budgetGate, buildEmailSender(cfg))
 
 	// Use platform store as InstanceStore (same interface)
 	var store storage.InstanceStore = sqlStore
