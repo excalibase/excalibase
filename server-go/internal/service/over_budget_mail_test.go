@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
 )
 
@@ -123,6 +124,53 @@ func TestOverBudgetMail_AFailedSendDoesNotUseUpTheDay(t *testing.T) {
 	fx.mail.Refused(context.Background(), "org-1", cpuRefusal())
 	if len(fx.sent.messages) != 2 {
 		t.Fatalf("the retry after a failed send must go out: %d messages", len(fx.sent.messages))
+	}
+}
+
+// failingFor refuses one address and takes the rest.
+type failingFor struct {
+	bad  string
+	sent []string
+}
+
+func (f *failingFor) Send(_ context.Context, msg email.Message) (string, error) {
+	if msg.To[0] == f.bad {
+		return "", errors.New("mailbox refused")
+	}
+	f.sent = append(f.sent, msg.To[0])
+	return "id", nil
+}
+
+func TestOverBudgetMail_OneRecipientFailingDoesNotMailTheOthersAgain(t *testing.T) {
+	fx := newOverBudgetFixture()
+	sender := &failingFor{bad: "admin@example.test"}
+	fx.mail.sender = sender
+	for range 3 {
+		fx.mail.Refused(context.Background(), "org-1", cpuRefusal())
+	}
+	if len(sender.sent) != 1 || sender.sent[0] != "owner@example.test" {
+		t.Fatalf("sent = %v, want the owner told once and nobody twice", sender.sent)
+	}
+}
+
+func TestOverBudgetMail_AFailedFirstRecipientStillTellsTheRest(t *testing.T) {
+	fx := newOverBudgetFixture()
+	sender := &failingFor{bad: "owner@example.test"}
+	fx.mail.sender = sender
+	fx.mail.Refused(context.Background(), "org-1", cpuRefusal())
+	if len(sender.sent) != 1 || sender.sent[0] != "admin@example.test" {
+		t.Fatalf("sent = %v, want the admin told despite the owner's failure", sender.sent)
+	}
+}
+
+func TestOverBudgetMail_NoVerifiedEmailIsAskedOnceADayNotOnEveryRefusal(t *testing.T) {
+	fx := newOverBudgetFixture()
+	fx.audience.recipients = nil
+	for range 3 {
+		fx.mail.Refused(context.Background(), "org-1", cpuRefusal())
+	}
+	if len(fx.audience.asked) != 1 {
+		t.Fatalf("audience read %d times, want once until the day is over", len(fx.audience.asked))
 	}
 }
 

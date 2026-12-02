@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -30,7 +31,7 @@ type Gate struct {
 	plans    config.PlanBudgetConfig
 	observer Observer
 	zero     ZeroCheck
-	refused  RefusalHook
+	refused  atomic.Pointer[RefusalHook]
 }
 
 // ZeroCheck says whether an org's credit is used up. It runs under the org lock,
@@ -55,8 +56,9 @@ func (g *Gate) SetObserver(observer Observer) { g.observer = observer }
 // transaction under the org lock, so it must return at once and never fail the step.
 type RefusalHook func(ctx context.Context, orgID string, refusal *Refusal)
 
-// SetRefusalHook is set once at boot, before the gate takes requests.
-func (g *Gate) SetRefusalHook(hook RefusalHook) { g.refused = hook }
+// SetRefusalHook is wired once at boot, right after the gate is built; the hook is read atomically, so a
+// step that races the wiring sees either none or the whole hook.
+func (g *Gate) SetRefusalHook(hook RefusalHook) { g.refused.Store(&hook) }
 
 // NewGate reads the plan numbers once; on says whether the feature is on now.
 func NewGate(on func(context.Context) bool, plans config.PlanBudgetConfig) *Gate {
@@ -143,8 +145,8 @@ func (g *Gate) Admit(ctx context.Context, tx Querier, orgID string, delta Delta)
 // report passes a refusal to the hook and returns err unchanged.
 func (g *Gate) report(ctx context.Context, orgID string, err error) error {
 	var refusal *Refusal
-	if g.refused != nil && errors.As(err, &refusal) {
-		g.refused(ctx, orgID, refusal)
+	if hook := g.refused.Load(); hook != nil && *hook != nil && errors.As(err, &refusal) {
+		(*hook)(ctx, orgID, refusal)
 	}
 	return err
 }
