@@ -15,6 +15,7 @@ import { RealtimePage } from './RealtimePage';
 import { ApiInfoPage } from './ApiInfoPage';
 import { EdgeFunctionsPage } from './EdgeFunctionsPage';
 import { ConnectAiToolPage } from './ConnectAiToolPage';
+import { VaultPage } from './VaultPage';
 
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() } }));
 
@@ -45,6 +46,7 @@ const PAGES: [string, ComponentType, string, string][] = [
   ['API', ApiInfoPage, 'API', 'API'],
   ['Edge functions', EdgeFunctionsPage, 'Edge Functions', 'Edge Functions'],
   ['AI tool', ConnectAiToolPage, 'Connect your AI tool', 'Connect your AI tool'],
+  ['Vault', VaultPage, 'Vault Secrets', 'Vault Secrets'],
 ];
 
 describe.each(PAGES)('%s page title', (_name, Page, title, oldTitle) => {

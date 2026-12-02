@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { headerRowLayout, splitLayout, tabBarLayout, tableBoxOverflow, tablesLayout } from './phoneLayout';
+import { functionsLayout, headerRowLayout, splitLayout, tabBarLayout, tableBoxOverflow, tablesLayout } from './phoneLayout';
 
 describe('tablesLayout', () => {
   test('flag off: the list stays beside the rows and nothing wraps', () => {
@@ -72,5 +72,19 @@ describe('headerRowLayout', () => {
   test('flag on: the row wraps with a gap', () => {
     expect(headerRowLayout(true)).toContain('flex-wrap');
     expect(headerRowLayout(true)).toContain('gap-3');
+  });
+});
+
+describe('functionsLayout', () => {
+  test('flag off: the list stays beside the detail at its fixed width', () => {
+    expect(functionsLayout(false)).toEqual({ root: 'flex gap-4 h-[calc(100vh-220px)]', list: 'w-72 flex-shrink-0', detail: 'flex-1' });
+  });
+
+  test('flag on: stacked on a phone, side by side from md', () => {
+    const layout = functionsLayout(true);
+    expect(layout.root).toContain('flex-col');
+    expect(layout.root).toContain('md:flex-row');
+    expect(layout.list).toContain('w-full');
+    expect(layout.detail).toContain('min-w-0');
   });
 });

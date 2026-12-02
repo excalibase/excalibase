@@ -13,12 +13,35 @@ const REALTIME_TABLES = [
   { schema: 'public', table: 'orders', enabled: false },
 ];
 
+const EDGE_FUNCTION = {
+  id: 'hello',
+  projectId: 'test-project',
+  name: 'Hello World',
+  files: [],
+  active: true,
+  version: 1,
+  createdAt: '2026-01-01T00:00:00Z',
+  updatedAt: '2026-01-01T00:00:00Z',
+};
+
+const WIDE_POLICY = {
+  name: 'owners_only',
+  table: 'orders',
+  command: 'ALL',
+  roles: 'authenticated',
+  using: "((auth.jwt() ->> 'sub'::text) = (owner_id)::text) AND (status = 'open'::text) AND (region = 'ap-southeast-1'::text)",
+  withCheck: "((auth.jwt() ->> 'sub'::text) = (owner_id)::text) AND (status = 'open'::text) AND (region = 'ap-southeast-1'::text)",
+  permissive: true,
+};
+
 async function open(page: Page, path: string, size: { width: number; height: number }) {
   await page.setViewportSize(size);
   await loginAs(page);
   await mockProject(page);
   await mockSchemaEndpoints(page);
   await page.route('**/api/config', (route) => route.fulfill({ json: { deploymentMode: 'cloud', features: { studio_v2: true } } }));
+  await page.route('**/api/schema/*/policies*', (route) => route.fulfill({ json: [WIDE_POLICY] }));
+  await page.route('**/api/projects/*/functions', (route) => route.fulfill({ json: [EDGE_FUNCTION] }));
   await page.route('**/api/projects/*/realtime/tables', (route) => route.fulfill({ json: REALTIME_TABLES }));
   await page.goto(path);
 }
@@ -40,3 +63,26 @@ for (const { name, path, h1 } of PAGES) {
     });
   }
 }
+
+test('edge functions at phone: the detail panel gets the width of the page, below the list', async ({ page }) => {
+  await open(page, '/project/test-project/edge-functions', WIDTHS[1]);
+  const hint = page.getByText('Select a function to view its source, test, and logs');
+  await expect(hint).toBeVisible();
+  const detail = await hint.evaluate((el) => el.parentElement!.getBoundingClientRect().toJSON());
+  const list = await page.getByTestId('fn-item-hello').evaluate((el) => el.closest('div.overflow-hidden')!.getBoundingClientRect().toJSON());
+  expect(detail.width).toBeGreaterThan(300);
+  expect(detail.top).toBeGreaterThanOrEqual(list.bottom);
+});
+
+test('rls at phone: a wide policy table scrolls inside its box, not the page', async ({ page }) => {
+  await open(page, '/project/test-project/database/rls', WIDTHS[1]);
+  const row = page.getByTestId('policy-row-owners_only');
+  await expect(row).toBeVisible();
+  const box = await row.evaluate((el) => {
+    const scroller = el.closest('div.overflow-x-auto')!;
+    return { scrolls: scroller.scrollWidth > scroller.clientWidth, width: scroller.getBoundingClientRect().width };
+  });
+  expect(box.scrolls).toBe(true);
+  expect(box.width).toBeLessThanOrEqual(390);
+  expect(await page.locator('main').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});

@@ -21,7 +21,7 @@ import { formatInstant } from '../utils/instant';
 import { functionAnswer, parseEnv } from '../utils/edgeFunctions';
 import { PageTitle } from '../components/ui/v2/PageTitle';
 import { useStudioV2 } from '../hooks/useDeploymentMode';
-import { headerRowLayout } from './phoneLayout';
+import { functionsLayout, headerRowLayout } from './phoneLayout';
 
 const DEFAULT_INDEX_TS = `export default async (req: Request): Promise<Response> => {
   const { name = 'world' } = await req.json().catch(() => ({}));
@@ -37,6 +37,7 @@ function runtimeBadgeColor(runtime: RuntimeStatus | undefined): string {
 
 export function EdgeFunctionsPage() {
   const { enabled: v2 } = useStudioV2();
+  const layout = functionsLayout(v2);
   const { projectId = '' } = useParams<{ projectId: string }>();
   const { data: functions = [], isLoading } = useEdgeFunctions(projectId);
   const { data: runtime } = useRuntimeStatus(projectId);
@@ -240,8 +241,8 @@ export function EdgeFunctionsPage() {
         </p>
       )}
 
-      <div className="flex gap-4 h-[calc(100vh-220px)]">
-        <div className="w-72 flex-shrink-0 border border-border-primary rounded-lg bg-surface-card overflow-hidden flex flex-col">
+      <div className={layout.root}>
+        <div className={`${layout.list} border border-border-primary rounded-lg bg-surface-card overflow-hidden flex flex-col`}>
           <div className="px-4 py-3 border-b border-border-primary text-sm font-medium text-text-primary">
             Functions ({functions.length})
           </div>
@@ -273,7 +274,7 @@ export function EdgeFunctionsPage() {
           </div>
         </div>
 
-        <div className="flex-1 border border-border-primary rounded-lg bg-surface-card overflow-hidden flex flex-col">
+        <div className={`${layout.detail} border border-border-primary rounded-lg bg-surface-card overflow-hidden flex flex-col`}>
           {!selected && (
             <div className="flex-1 flex items-center justify-center text-text-tertiary text-sm">
               Select a function to view its source, test, and logs
