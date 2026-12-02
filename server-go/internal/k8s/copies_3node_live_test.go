@@ -332,3 +332,11 @@ func haWaitHealthy(t *testing.T, ready int, within time.Duration) {
 		return seen >= 5
 	})
 }
+
+// kubectlApply applies a manifest read from stdin.
+func kubectlApply(manifest string) (string, error) {
+	cmd := exec.Command("kubectl", "apply", "-f", "-")
+	cmd.Stdin = strings.NewReader(manifest)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
