@@ -18,6 +18,7 @@ import (
 	"github.com/docker/docker/pkg/stdcopy"
 	"github.com/docker/go-connections/nat"
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
 
 // EXC-683 on a real engine: a tenant database made before NET_RAW was dropped is found, and recreated on the
@@ -67,12 +68,12 @@ func (h *legacyHarness) dbName() string { return "excalibase-" + h.project + "-p
 func (h *legacyHarness) legacyDatabase() string {
 	h.t.Helper()
 	ctx := context.Background()
-	if err := h.dc.ensureImage(ctx, "postgres:17"); err != nil {
+	if err := h.dc.ensureImage(ctx, testimages.Postgres17); err != nil {
 		h.t.Fatalf("image: %v", err)
 	}
 	port := nat.Port("5432/tcp")
 	created, err := h.dc.c.ContainerCreate(ctx, &container.Config{
-		Image: "postgres:17", Env: []string{"POSTGRES_PASSWORD=pw", "POSTGRES_DB=app"},
+		Image: testimages.Postgres17, Env: []string{"POSTGRES_PASSWORD=pw", "POSTGRES_DB=app"},
 		Labels:       map[string]string{excalibaseLabel: "true", projectLabel: h.project},
 		ExposedPorts: nat.PortSet{port: {}},
 	}, &container.HostConfig{
@@ -311,7 +312,7 @@ func TestRecreateWithoutNetRawReplacesWhatRunsInTheDatabasesNetwork(t *testing.T
 	listen := fmt.Sprintf(`use IO::Socket::INET; my $s = IO::Socket::INET->new(Listen => 5, LocalPort => %d, ReuseAddr => 1) or die; sleep 100000 while 1`, config.DocumentDBGatewayPort)
 	gateway := "excalibase-" + h.project + "-documentdb"
 	created, err := h.dc.c.ContainerCreate(ctx, &container.Config{
-		Image: "postgres:17", Entrypoint: []string{"perl", "-e", listen}, Labels: map[string]string{excalibaseLabel: "true", projectLabel: h.project},
+		Image: testimages.Postgres17, Entrypoint: []string{"perl", "-e", listen}, Labels: map[string]string{excalibaseLabel: "true", projectLabel: h.project},
 	}, &container.HostConfig{NetworkMode: container.NetworkMode("container:" + h.dbName())}, nil, nil, gateway)
 	if err != nil {
 		t.Fatalf("create the gateway: %v", err)

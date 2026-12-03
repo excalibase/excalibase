@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
@@ -88,12 +89,13 @@ func tenantsCLI(args []string) int {
 }
 
 func tenantsCLICaps() (handler.TenantCapabilities, error) {
+	cfg := config.Load()
 	docker, err := provisioner.NewRealDockerClient(provisioner.DockerClientOptions{
-		Host:              os.Getenv("DOCKER_HOST"),
-		CertPath:          os.Getenv("DOCKER_CERT_PATH"),
-		TLSVerify:         os.Getenv("DOCKER_TLS_VERIFY") != "",
-		Network:           os.Getenv("DOCKER_NETWORK"),
-		FirewallContainer: hostFirewallContainer(os.Getenv),
+		Host:              cfg.DockerHost,
+		CertPath:          cfg.DockerCertPath,
+		TLSVerify:         cfg.DockerTLSVerify,
+		Network:           cfg.DockerNetwork,
+		FirewallContainer: cfg.HostFirewallContainer,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("no engine: %w", err)
