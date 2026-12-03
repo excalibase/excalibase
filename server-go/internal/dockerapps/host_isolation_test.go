@@ -379,4 +379,27 @@ func TestAFailedRemakeDoesNotBlameAnAppTheEngineIsRemoving(t *testing.T) {
 	if strings.Contains(err.Error(), "put ") && strings.Contains(err.Error(), "marked for removal") {
 		t.Fatalf("the app being removed was reported as a failure of its own: %v", err)
 	}
+	if !strings.Contains(err.Error(), "remove the older project network") {
+		t.Fatalf("the remake's own failure was not the one reported: %v", err)
+	}
+}
+
+// Any other refusal to put a member back is still a failure to report.
+func TestAFailedRemakeStillReportsAMemberThatCannotBePutBack(t *testing.T) {
+	h := newHarness(t, nil)
+	h.rollout(freeApp(), "dep-1")
+	verified(t, h)
+	h.engine.removeErr = errors.New("network has active endpoints")
+	for id, c := range h.engine.containers {
+		if c.config.Labels[labelComponent] == componentApp {
+			h.engine.connectErr = map[string]error{id: errors.New("refused by the engine proxy")}
+		}
+	}
+	if h.engine.connectErr == nil {
+		t.Fatal("the harness has no app container")
+	}
+	err := h.rt.Reconcile(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "put ") || !strings.Contains(err.Error(), "refused by the engine proxy") {
+		t.Fatalf("a member that could not be put back was not reported: %v", err)
+	}
 }
