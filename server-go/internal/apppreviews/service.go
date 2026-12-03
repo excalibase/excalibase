@@ -46,6 +46,9 @@ var (
 // InputError is a request refused for what it names.
 type InputError struct{ Reason string }
 
+// ErrAppDeleting is the refusal to open a preview of an app that is being deleted.
+var ErrAppDeleting = &InputError{Reason: "the app is being deleted"}
+
 func (e *InputError) Error() string { return e.Reason }
 
 // commitName is a git object name, SHA-1 or SHA-256, as the host reports it.
@@ -194,7 +197,7 @@ func (s *Service) Open(ctx context.Context, request Request) (*Preview, error) {
 		return nil, apphost.ErrAppNotFound
 	}
 	if domain.IsDeletionStatus(app.Status) {
-		return nil, &InputError{Reason: "the app is being deleted"}
+		return nil, ErrAppDeleting
 	}
 	if !s.teardown.PreviewRemoverWired() {
 		return nil, errors.New("previews are not wired to be removed with their app")

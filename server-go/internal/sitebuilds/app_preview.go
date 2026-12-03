@@ -6,6 +6,7 @@ import (
 	"log"
 	"strconv"
 
+	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/gitprovider"
@@ -158,8 +159,8 @@ func (s *Service) queueAppPreview(ctx context.Context, connection *AppConnection
 	}
 	preview, openErr := s.apps.Previews.Open(ctx, apppreviews.Request{ProjectID: connection.ProjectID, AppID: connection.AppID,
 		Number: pr.Number, CommitSHA: pr.Commit.SHA, Actor: connection.ConnectedBy})
-	if errors.Is(openErr, apppreviews.ErrNotFound) {
-		return false, nil // the app is gone or being deleted: nothing to preview
+	if appGone(openErr) {
+		return false, nil // the app is gone or being deleted: nothing to preview, and nothing to retry
 	}
 	if openErr != nil && !refusedAppPreview(openErr) {
 		return false, openErr
@@ -219,6 +220,11 @@ func (s *Service) failPreviewRow(ctx context.Context, projectID, previewID, reas
 	if err := s.apps.Previews.Fail(ctx, projectID, previewID, reason); err != nil {
 		log.Printf("app builds: %s %s: %v", doing, previewID, err)
 	}
+}
+
+// appGone is an open refused because the app is missing, being deleted, or went while the preview was made.
+func appGone(err error) bool {
+	return errors.Is(err, apppreviews.ErrNotFound) || errors.Is(err, apphost.ErrAppNotFound) || errors.Is(err, apppreviews.ErrAppDeleting)
 }
 
 // refusedAppPreview is a refusal the pull request is told about instead of an error to retry.

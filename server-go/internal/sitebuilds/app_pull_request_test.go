@@ -7,6 +7,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/gitprovider"
@@ -212,14 +213,16 @@ func TestPullRequest_ARefusedOpenIsAFailedBuildAndAFailureStatus(t *testing.T) {
 }
 
 func TestPullRequest_AnAppThatIsGoneGetsNoBuildAndNoError(t *testing.T) {
-	bed, previews := prBed(t, PreviewModePullRequests)
-	previews.openErr = apppreviews.ErrNotFound
-	bed.pullRequestEvent(gitprovider.PullRequestOpened, 22, "d-pr-gone")
-	if queued := bed.deliver(t); queued != 0 {
-		t.Fatalf("queued %d", queued)
-	}
-	if builds := bed.store.queuedOf(KindApp); len(builds) != 0 {
-		t.Errorf("a build for an app that is gone: %+v", builds)
+	for name, gone := range map[string]error{"racing delete": apppreviews.ErrNotFound, "missing": apphost.ErrAppNotFound, "deleting": apppreviews.ErrAppDeleting} {
+		bed, previews := prBed(t, PreviewModePullRequests)
+		previews.openErr = gone
+		bed.pullRequestEvent(gitprovider.PullRequestOpened, 22, "d-pr-gone-"+name)
+		if queued := bed.deliver(t); queued != 0 {
+			t.Fatalf("%s: queued %d", name, queued)
+		}
+		if builds := bed.store.queuedOf(KindApp); len(builds) != 0 {
+			t.Errorf("%s: a build for an app that is gone: %+v", name, builds)
+		}
 	}
 }
 

@@ -74,6 +74,27 @@ func TestEnqueue_ABuildOfAnAppPreviewThatIsGoneIsNotQueued(t *testing.T) {
 	}
 }
 
+// A build holds only the preview of its own project and app: a preview named from another project or another app of
+// the same project is not held, so a build can neither reach nor keep alive a preview that is not its own.
+func TestHoldAppPreview_OnlyTheBuildsOwnProjectAndApp(t *testing.T) {
+	h, appID, _, appPreview := previewsOfBothKinds(t)
+	otherApp := h.AddApp(h.Project)
+	for name, tc := range map[string]struct {
+		project, app string
+		held         bool
+	}{
+		"its own project and app":         {h.Project, appID, true},
+		"another project":                 {"proj-other-" + uuid.NewString()[:8], appID, false},
+		"another app of the same project": {h.Project, otherApp, false},
+	} {
+		build := &sitebuilds.Build{Kind: sitebuilds.KindApp, ProjectID: tc.project, AppID: tc.app, PreviewID: appPreview}
+		held, err := sitebuilds.HoldAppPreviewForTest(context.Background(), h.SQL(), build)
+		if err != nil || held != tc.held {
+			t.Errorf("%s: held %v, %v; want %v", name, held, err, tc.held)
+		}
+	}
+}
+
 // An app preview's builds go with it, and only its own: a site preview's builds are not touched.
 func TestAppPreviewStore_DeleteTakesItsOwnBuildsWithIt(t *testing.T) {
 	h, appID, sitePreview, appPreview := previewsOfBothKinds(t)
