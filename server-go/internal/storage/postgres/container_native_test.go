@@ -14,7 +14,7 @@ import (
 
 const (
 	nativeOrg       = "org-native"
-	nativeMigration = 162
+	nativeMigration = 156
 )
 
 // versionBeforeNative is the highest migration below the native one.
