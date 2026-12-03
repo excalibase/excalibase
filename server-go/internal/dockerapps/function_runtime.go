@@ -476,16 +476,18 @@ func (f *FunctionRuntime) copySecret(ctx context.Context, id, secret string) err
 	writer := tar.NewWriter(&archive)
 	header := tar.Header{Name: functionSecretName, Mode: functionSecretMode, Uid: functionUID, Gid: functionUID, Typeflag: tar.TypeReg, Size: int64(len(secret))}
 	if err := writer.WriteHeader(&header); err != nil {
-		return fmt.Errorf("pack the function runtime's secret: %w", err)
+		return packErr(err)
 	}
 	if _, err := writer.Write([]byte(secret)); err != nil {
-		return fmt.Errorf("pack the function runtime's secret: %w", err)
+		return packErr(err)
 	}
 	if err := writer.Close(); err != nil {
-		return fmt.Errorf("pack the function runtime's secret: %w", err)
+		return packErr(err)
 	}
 	if err := f.engine.CopyToContainer(ctx, id, functionSecretDir, &archive, container.CopyToContainerOptions{}); err != nil {
 		return fmt.Errorf("write the function runtime's secret: %w", err)
 	}
 	return nil
 }
+
+func packErr(err error) error { return fmt.Errorf("pack the function runtime's secret: %w", err) }
