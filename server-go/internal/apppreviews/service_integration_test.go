@@ -62,7 +62,7 @@ func newFixture(t *testing.T) fixture {
 	apps.SetPlanBudget(gate)
 
 	secret, literal := "sk-live", "debug"
-	parent := &apphost.App{ID: "app-parent", ProjectID: project, Name: "web", Image: "registry.test/acme/web:1", Port: 8080, Replicas: 1, Tier: domain.Standard,
+	parent := &apphost.App{ID: "app-parent", ProjectID: project, Name: "web", Image: "ghcr.io/acme/web:1", Port: 8080, Replicas: 1, Tier: domain.Standard,
 		Status: apphost.StatusRunning, Env: []apphost.EnvVar{
 			{Name: "LOG_LEVEL", Kind: apphost.KindLiteral, Value: &literal},
 			{Name: "API_KEY", Kind: apphost.KindLiteral, Value: &secret},

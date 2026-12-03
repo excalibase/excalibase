@@ -67,7 +67,7 @@ func TestCreatePreview_StaysHiddenAfterAnUpdate(t *testing.T) {
 		t.Fatal(err)
 	}
 	stored, _ := f.apps.Get(f.project, preview.ID)
-	stored.Image = "registry.test/acme/web:2"
+	stored.Image = "ghcr.io/acme/web:2"
 	if err := f.apps.Update(stored, stored.Version); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
