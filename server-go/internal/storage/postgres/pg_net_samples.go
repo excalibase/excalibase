@@ -28,8 +28,8 @@ func (s *Store) AppendNetSamples(ctx context.Context, samples []netmeter.Sample)
 	}
 	defer func() { _ = tx.Rollback() }()
 	statement, err := tx.PrepareContext(ctx, `INSERT INTO app_net_samples
-		(ts, project_id, app_id, instances, rx_bps, tx_bps, max_instance_tx_bps, owner_id, tier)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+		(ts, project_id, app_id, instances, rx_bps, tx_bps, max_instance_tx_bps, owner_id, tier, container_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9, (SELECT container_id FROM database_instances WHERE project_id = $2))
 		ON CONFLICT (project_id, app_id, ts) DO NOTHING`)
 	if err != nil {
 		return fmt.Errorf("prepare net samples: %w", err)
@@ -89,9 +89,9 @@ func (s *Store) ListNetHourly(ctx context.Context, projectID, appID string, sinc
 // be partly gone by then, and a rebuild from what is left would overwrite the
 // complete row, so a conflict does nothing.
 const rollupNetHoursSQL = `
-	INSERT INTO app_net_hourly (hour, project_id, app_id, samples, avg_rx_bps, avg_tx_bps, max_tx_bps, max_instance_tx_bps, owner_id, tier)
+	INSERT INTO app_net_hourly (hour, project_id, app_id, samples, avg_rx_bps, avg_tx_bps, max_tx_bps, max_instance_tx_bps, owner_id, tier, container_id)
 	SELECT date_trunc('hour', ts AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', project_id, app_id,
-	       COUNT(*), AVG(rx_bps), AVG(tx_bps), MAX(tx_bps), MAX(max_instance_tx_bps), MAX(owner_id), MAX(tier)
+	       COUNT(*), AVG(rx_bps), AVG(tx_bps), MAX(tx_bps), MAX(max_instance_tx_bps), MAX(owner_id), MAX(tier), MAX(container_id)
 	FROM app_net_samples
 	WHERE ts >= COALESCE((SELECT MAX(hour) + INTERVAL '1 hour' FROM app_net_hourly), '-infinity'::timestamptz)
 	  AND ts < $1

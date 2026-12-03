@@ -138,7 +138,7 @@ func TestAReleasedClaimIsClosedForTheCooldown(t *testing.T) {
 	if err := verifications(store).Record(ctx, passing("gone", "999")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`DELETE FROM users WHERE id = 'gone'`); err != nil {
+	if _, err := store.seed().Exec(`DELETE FROM users WHERE id = 'gone'`); err != nil {
 		t.Fatal(err)
 	}
 	if user, released := claimRow(t, store, trust.ClaimKey("999")); user != nil || released == nil {
@@ -147,7 +147,7 @@ func TestAReleasedClaimIsClosedForTheCooldown(t *testing.T) {
 	if err := verifications(store).Record(ctx, passing("later", "999")); !errors.Is(err, trust.ErrGitHubClaimed) {
 		t.Fatalf("inside the cooldown: %v", err)
 	}
-	if _, err := store.db.Exec(`UPDATE trust_claims SET released_at = now() - interval '31 days' WHERE claim_key = $1`, trust.ClaimKey("999")); err != nil {
+	if _, err := store.seed().Exec(`UPDATE trust_claims SET released_at = now() - interval '31 days' WHERE claim_key = $1`, trust.ClaimKey("999")); err != nil {
 		t.Fatal(err)
 	}
 	if err := verifications(store).Record(ctx, passing("later", "999")); err != nil {

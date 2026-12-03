@@ -125,14 +125,14 @@ func releaseSettledReservation(q execQuerier, inst *domain.DatabaseInstance) err
 }
 
 // admitInsert admits a new row's reservation, writes the row and records what it holds.
-func (s *Store) admitInsert(ctx context.Context, tx *sql.Tx, inst *domain.DatabaseInstance) error {
+func (s *Store) admitInsert(ctx context.Context, tx *sql.Tx, inst *domain.DatabaseInstance, containerID string) error {
 	perCopy, copies, err := tierReservation(ctx, tx, inst.Tier, inst.StorageSize, copiesOfRow(inst))
 	if err != nil {
 		if s.budget.Active(ctx) {
 			return err
 		}
 		log.Printf("WARN: plan budget: %s is left unrecorded while the budget is off: %v", inst.ProjectID, err)
-		return insertInstance(tx, inst)
+		return insertInstance(tx, inst, containerID)
 	}
 	if inst.NoDatabase {
 		copies = 0
@@ -141,7 +141,7 @@ func (s *Store) admitInsert(ctx context.Context, tx *sql.Tx, inst *domain.Databa
 	if err := s.budget.Admit(ctx, tx, inst.OrgID, func(context.Context) (planbudget.Size, error) { return held, nil }); err != nil {
 		return err
 	}
-	if err := insertInstance(tx, inst); err != nil {
+	if err := insertInstance(tx, inst, containerID); err != nil {
 		return err
 	}
 	return recordReservation(ctx, tx, inst.ProjectID, perCopy, copies)

@@ -61,10 +61,12 @@ const (
 	// insertBuildSQL writes the build only when the project holds the site or app it names.
 	insertBuildSQL = `INSERT INTO site_builds (id, kind, site_id, app_id, project_id, status, trigger, commit_sha, commit_message,
 		settings, delivery_id, cpu_millis, memory, disk, timeout_seconds, project_concurrency, requested_by, created_at,
-		failure_kind, failure_reason, finished_at, preview_id, app_preview_id)
+		failure_kind, failure_reason, finished_at, preview_id, app_preview_id, container_id)
 		SELECT $4, $2, CASE WHEN $2 = 'site' THEN $3 END, CASE WHEN $2 = 'app' THEN $3 END, $1, $5, $6, $7, NULLIF($8, ''), $9,
 		NULLIF($10, ''), $11, $12, $13, $14, $15, $16, $17, NULLIF($18, ''), NULLIF($19, ''), CASE WHEN $5 = 'QUEUED' THEN NULL ELSE NOW() END,
-		CASE WHEN $2 = 'site' THEN NULLIF($20, '') END, CASE WHEN $2 = 'app' THEN NULLIF($20, '') END
+		CASE WHEN $2 = 'site' THEN NULLIF($20, '') END, CASE WHEN $2 = 'app' THEN NULLIF($20, '') END,
+		CASE WHEN $2 = 'site' THEN (SELECT container_id FROM sites WHERE id = $3 AND project_id = $1)
+		     ELSE (SELECT container_id FROM apps WHERE id = $3 AND project_id = $1) END
 		WHERE EXISTS (SELECT 1 FROM sites WHERE $2 = 'site' AND id = $3 AND project_id = $1)
 		   OR EXISTS (SELECT 1 FROM apps WHERE $2 = 'app' AND id = $3 AND project_id = $1)`
 	// claimableSQL finds the longest-waiting queued build of the kinds asked for that fits. A build sent back with a

@@ -29,6 +29,7 @@ func seedSite(t *testing.T, store *sites.PostgresStore, site *sites.Site) {
 }
 
 func TestPostgresSiteNameIsGlobalAndTheLimitHolds(t *testing.T) {
+	ensureProjects(t, "proj-limit-a", "proj-limit-b")
 	store := sites.NewPostgresStore(platformDB(t).DB())
 	ctx := context.Background()
 	if err := store.Create(ctx, newSite("limit-1", "proj-limit-a", "limit-shop"), 2, 0); err != nil {
@@ -46,6 +47,7 @@ func TestPostgresSiteNameIsGlobalAndTheLimitHolds(t *testing.T) {
 }
 
 func TestPostgresSiteReadsAndWritesAreScopedByProject(t *testing.T) {
+	ensureProjects(t, "proj-scope-a", "proj-scope-b")
 	store := sites.NewPostgresStore(platformDB(t).DB())
 	ctx := context.Background()
 	seedSite(t, store, newSite("scope-1", "proj-scope-a", "scope-shop"))
@@ -69,6 +71,7 @@ func TestPostgresSiteReadsAndWritesAreScopedByProject(t *testing.T) {
 }
 
 func TestPostgresSiteSettingsAndCorsClaim(t *testing.T) {
+	ensureProjects(t, "proj-settings")
 	store := sites.NewPostgresStore(platformDB(t).DB())
 	ctx := context.Background()
 	seedSite(t, store, newSite("settings-1", "proj-settings", "settings-shop"))
@@ -85,6 +88,7 @@ func TestPostgresSiteSettingsAndCorsClaim(t *testing.T) {
 }
 
 func TestPostgresSiteLease(t *testing.T) {
+	ensureProjects(t, "proj-lease", "proj-other")
 	store := sites.NewPostgresStore(platformDB(t).DB())
 	ctx := context.Background()
 	seedSite(t, store, newSite("lease-1", "proj-lease", "lease-shop"))
@@ -117,6 +121,7 @@ func TestPostgresSiteLease(t *testing.T) {
 
 // A deploy whose lease expired and was taken over may not move the live pointer or delete the site.
 func TestPostgresSiteStaleLeaseCannotWrite(t *testing.T) {
+	ensureProjects(t, "proj-stale")
 	store := sites.NewPostgresStore(platformDB(t).DB())
 	ctx := context.Background()
 	seedSite(t, store, newSite("stale-1", "proj-stale", "stale-shop"))
@@ -151,6 +156,7 @@ func TestPostgresSiteStaleLeaseCannotWrite(t *testing.T) {
 }
 
 func TestPostgresSiteDeploysAndLivePointer(t *testing.T) {
+	ensureProjects(t, "proj-deploys", "proj-other")
 	store := sites.NewPostgresStore(platformDB(t).DB())
 	ctx := context.Background()
 	seedSite(t, store, newSite("deploys-1", "proj-deploys", "deploys-shop"))
@@ -178,6 +184,7 @@ func TestPostgresSiteDeploysAndLivePointer(t *testing.T) {
 }
 
 func TestPostgresSiteDeployForAnotherProjectIsRefused(t *testing.T) {
+	ensureProjects(t, "proj-foreign", "proj-intruder")
 	store := sites.NewPostgresStore(platformDB(t).DB())
 	seedSite(t, store, newSite("foreign-1", "proj-foreign", "foreign-shop"))
 	deploy := &sites.Deploy{ID: "foreign-d1", SiteID: "foreign-1", ProjectID: "proj-intruder", Status: sites.DeployPending,
@@ -188,6 +195,7 @@ func TestPostgresSiteDeployForAnotherProjectIsRefused(t *testing.T) {
 }
 
 func TestPostgresSiteDeleteRemovesTheHistory(t *testing.T) {
+	ensureProjects(t, "proj-delete")
 	store := sites.NewPostgresStore(platformDB(t).DB())
 	ctx := context.Background()
 	seedSite(t, store, newSite("delete-1", "proj-delete", "delete-shop"))
@@ -232,6 +240,7 @@ func finishDeploy(t *testing.T, store *sites.PostgresStore, deploy *sites.Deploy
 
 // The whole service against Postgres with a fake CDN: deploy, roll back, delete.
 func TestServiceAgainstPostgres(t *testing.T) {
+	ensureProjects(t, "proj-int")
 	platform := platformDB(t)
 	service, err := sites.NewService(sites.NewPostgresStore(platform.DB()), &acceptingPublisher{}, platform,
 		sites.Options{BaseDomain: "example.app", SpoolDir: t.TempDir()})
