@@ -3,6 +3,7 @@ package sitebuilds
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -424,5 +425,20 @@ func TestQueueAppPreview_ADeliveryAlreadyQueuedOpensNothing(t *testing.T) {
 	}
 	if len(previews.opened) != 1 {
 		t.Fatalf("the preview was opened %d times", len(previews.opened))
+	}
+}
+
+// A project that is suspended or going away opens no preview, and a push is not retried for it: nothing is queued, nothing recorded.
+func TestAppGone_AProjectThatIsNotServingIsNothingToRetry(t *testing.T) {
+	for name, err := range map[string]error{
+		"the project is not serving": fmt.Errorf("open: %w", apppreviews.ErrProjectNotServing),
+		"the app is gone":            apphost.ErrAppNotFound,
+	} {
+		if !appGone(err) {
+			t.Errorf("%s: a late push would be retried or recorded as a failure", name)
+		}
+	}
+	if appGone(errors.New("db down")) {
+		t.Error("a database error is not a gone app")
 	}
 }

@@ -89,7 +89,7 @@ func TestCountOrgProjects_LiveDatabaseOfADeletedContainerStillHoldsASlot(t *test
 	if err := store.Create(instanceRow("proj-live0001", "org-livedel")); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if _, err := store.db.Exec(`UPDATE projects SET status = 'DELETED', deleted_at = now() WHERE org_id = 'org-livedel'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE projects SET status = 'DELETED', deleted_at = now() WHERE org_id = 'org-livedel'`); err != nil {
 		t.Fatalf("mark the container deleted: %v", err)
 	}
 	held, err := store.CountOrgProjects("org-livedel")

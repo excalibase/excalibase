@@ -34,6 +34,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/testutil/appregistrytest"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
+	"github.com/excalibase/provisioning-poc/internal/testutil/locktest"
 )
 
 const (
@@ -342,6 +343,10 @@ func TestAlertWebhookReadsTheAppsDenyList(t *testing.T) {
 	}
 }
 
+type standingStub struct{}
+
+func (standingStub) Serving(context.Context, string) (bool, error) { return true, nil }
+
 type previewLimitsStub struct{}
 
 func (previewLimitsStub) MaxAppPreviews(context.Context, string) (int, error) { return 1, nil }
@@ -351,7 +356,8 @@ func TestNewAppPreviews_NeedsEveryPieceAndTakesTheInstallCap(t *testing.T) {
 	cfg := config.AppConfig{AppBuild: config.AppBuildConfig{MaxPreviews: 7}}
 	deploys := service.NewAppDeployService(nil, nil, nil, nil, nil, k8s.AppRenderOptions{})
 	whole := appBuildArgs{deploys: deploys, previews: appPreviewArgs{apps: apphost.NewPostgresAppStore(nil), limits: previewLimitsStub{},
-		route: apphost.Route{Domain: "apps.test"}, gate: newTrustGate(cfg, nil, nil)}}
+		route: apphost.Route{Domain: "apps.test"}, gate: newTrustGate(cfg, nil, nil),
+		leadership: service.NewLeadership(locktest.NewSource().Lock(appPreviewSweepLockID)), standing: standingStub{}}}
 	if _, err := newAppPreviews(cfg, whole); err != nil {
 		t.Fatalf("a whole set: %v", err)
 	}
@@ -363,6 +369,8 @@ func TestNewAppPreviews_NeedsEveryPieceAndTakesTheInstallCap(t *testing.T) {
 		"no limits":    func(a *appBuildArgs) { a.previews.limits = nil },
 		"no deploys":   func(a *appBuildArgs) { a.deploys = nil },
 		"no gate":      func(a *appBuildArgs) { a.previews.gate = nil },
+		"no leader":    func(a *appBuildArgs) { a.previews.leadership = nil },
+		"no standing":  func(a *appBuildArgs) { a.previews.standing = nil },
 	} {
 		broken := whole
 		mutate(&broken)

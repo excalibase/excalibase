@@ -48,8 +48,8 @@ func previewsOfBothKinds(t *testing.T) (h *sitebuildstest.Harness, appID, sitePr
 }
 
 const insertAppPreviewBuild = `INSERT INTO site_builds (id, kind, app_id, project_id, status, trigger, commit_sha, settings,
-	cpu_millis, memory, disk, timeout_seconds, project_concurrency, requested_by, app_preview_id)
-	VALUES ($1, 'app', $2, $3, $4, 'preview', 'x', '{}', 1, '1Gi', '1Gi', 1, 1, 'u', $5)`
+	cpu_millis, memory, disk, timeout_seconds, project_concurrency, requested_by, app_preview_id, container_id)
+	VALUES ($1, 'app', $2, $3, $4, 'preview', 'x', '{}', 1, '1Gi', '1Gi', 1, 1, 'u', $5, (SELECT container_id FROM apps WHERE project_id = $3 AND id = $2))`
 
 // A build of an app preview that is already gone is not queued: nothing is built for a deleted preview.
 func TestEnqueue_ABuildOfAnAppPreviewThatIsGoneIsNotQueued(t *testing.T) {

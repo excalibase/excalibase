@@ -77,21 +77,6 @@ func TestReviewDirectoryNamesAnAppOfAContainerWithNoDatabase(t *testing.T) {
 	}
 }
 
-func TestReviewDirectoryKeepsAppOfADeletedContainerOut(t *testing.T) {
-	store, _ := consoleFixture(t)
-	mustExec(t, store, `INSERT INTO apps (project_id, id, name, status, doc, container_id)
-		VALUES ('prj-gonegonegone', 'a-lost', 'a-lost', 'ACTIVE', '{}'::jsonb, 'prj-gonegonegone')`)
-	apps, _, err := store.ReviewDirectory(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, app := range apps {
-		if app.AppID == "a-lost" {
-			t.Fatalf("an app whose container is gone has no org: %+v", app)
-		}
-	}
-}
-
 func TestProjectOwnersNamesAContainerWithNoDatabase(t *testing.T) {
 	store, _ := consoleFixture(t)
 	container := containerApp(t, store, "o-cust", "a-nodb")

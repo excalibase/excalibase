@@ -22,7 +22,7 @@ func TestCreditLedgerRefusesUpdateDeleteAndTruncate(t *testing.T) {
 	if _, err := store.DebitCredit(context.Background(), credits.DebitRequest{OrgID: "org-ledger", Amount: 10, PeriodStart: creditsNow, PeriodEnd: creditsNow.Add(time.Hour), IdempotencyKey: "u-1"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`INSERT INTO credit_grant_claims (claim_kind, claim_value, user_id, org_id) VALUES ('user', 'u-ledger', 'u-ledger', 'org-ledger')`); err != nil {
+	if _, err := store.seed().Exec(`INSERT INTO credit_grant_claims (claim_kind, claim_value, user_id, org_id) VALUES ('user', 'u-ledger', 'u-ledger', 'org-ledger')`); err != nil {
 		t.Fatal(err)
 	}
 	statements := []string{
@@ -31,13 +31,13 @@ func TestCreditLedgerRefusesUpdateDeleteAndTruncate(t *testing.T) {
 		`UPDATE credit_grant_claims SET user_id = 'x'`, `DELETE FROM credit_grant_claims`, `TRUNCATE credit_grant_claims`,
 	}
 	for _, statement := range statements {
-		_, err := store.db.Exec(statement)
+		_, err := store.seed().Exec(statement)
 		var pqErr *pq.Error
 		if !errors.As(err, &pqErr) || pqErr.Code.Name() != "restrict_violation" {
 			t.Errorf("%s: want the append-only refusal, got %v", statement, err)
 		}
 	}
-	if _, err := store.db.Exec(`UPDATE credit_accounts SET balance_micros = -1 WHERE org_id = 'org-ledger'`); err == nil {
+	if _, err := store.seed().Exec(`UPDATE credit_accounts SET balance_micros = -1 WHERE org_id = 'org-ledger'`); err == nil {
 		t.Error("a negative balance was accepted by the table")
 	}
 }

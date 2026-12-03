@@ -11,9 +11,8 @@ import (
 // the foreign key would otherwise let refuse the delete. A new path fails this test until it is added
 // here with the reason it is safe, or it clears the rows like the two writer methods do.
 var projectDeletePaths = map[string]string{
-	"pg_projects.go":        "DeleteProject and DeleteEmptyProject clear the pause rows in the same transaction",
-	"pg_container_sweep.go": "the sweep removes a marked container only while no pause row holds it; finish-teardown clears them first",
-	"container_t4_gen.go":   "the T3 delete trigger also runs on Store.Delete, the database teardown, which is not a v2 writer; a pause row makes its container delete fail, the trigger records a sync error and the container stays ACTIVE, so nothing is lost",
+	"pg_projects.go":      "DeleteProject and DeleteEmptyProject clear the pause rows in the same transaction",
+	"container_legacy.go": "the database teardown (Store.Delete) and the sweep (through deleteContainerSQL) remove a container only while no pause, backup, metric, app or site holds it; otherwise it marks the container DELETED and the sweep finishes the removal",
 }
 
 func TestEveryProjectContainerDeleteIsKnownToHandlePauseRows(t *testing.T) {

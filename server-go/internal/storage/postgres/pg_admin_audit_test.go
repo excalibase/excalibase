@@ -93,7 +93,7 @@ func seedFullAccount(t *testing.T, store *Store) {
 	t.Helper()
 	exec := func(query string) {
 		t.Helper()
-		if _, err := store.db.ExecContext(context.Background(), query); err != nil {
+		if _, err := store.seed().ExecContext(context.Background(), query); err != nil {
 			t.Fatal(err)
 		}
 	}

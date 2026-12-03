@@ -576,10 +576,17 @@ func TestStopApp_TakesAnAppStillRollingOut(t *testing.T) {
 
 type fakePreviewRemover struct {
 	calls []string
-	err   error
+	// projectCalls are the projects whose previews were all removed.
+	projectCalls []string
+	err          error
 	// statusAtCall reads the parent's status when its previews are removed.
 	statusAtCall func() string
 	seenStatus   string
+}
+
+func (f *fakePreviewRemover) RemoveAllInProject(_ context.Context, projectID string) error {
+	f.projectCalls = append(f.projectCalls, projectID)
+	return f.err
 }
 
 func (f *fakePreviewRemover) RemoveAllOf(_ context.Context, projectID, appID string) error {

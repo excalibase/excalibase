@@ -31,10 +31,10 @@ func TestAdminGrantWritesItsAuditRowInTheSameTransaction(t *testing.T) {
 		t.Fatal("the grant has no audit row")
 	}
 
-	if _, err := store.db.Exec(`CREATE FUNCTION refuse_credit_audit() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'audit is down'; END $$ LANGUAGE plpgsql`); err != nil {
+	if _, err := store.seed().Exec(`CREATE FUNCTION refuse_credit_audit() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'audit is down'; END $$ LANGUAGE plpgsql`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`CREATE TRIGGER refuse_credit_audit BEFORE INSERT ON audit_log FOR EACH ROW WHEN (NEW.action = 'admin.credit_refused') EXECUTE FUNCTION refuse_credit_audit()`); err != nil {
+	if _, err := store.seed().Exec(`CREATE TRIGGER refuse_credit_audit BEFORE INSERT ON audit_log FOR EACH ROW WHEN (NEW.action = 'admin.credit_refused') EXECUTE FUNCTION refuse_credit_audit()`); err != nil {
 		t.Fatal(err)
 	}
 	_, err := store.AdjustCredit(ctx, credits.Adjustment{OrgID: "org-a", Amount: 700, Actor: "admin-1", Reason: "this one must roll back", IdempotencyKey: "k-2",

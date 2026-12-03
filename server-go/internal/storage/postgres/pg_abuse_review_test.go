@@ -174,10 +174,10 @@ func TestReviews_SurviveTheAppProjectAndAccountBeingDeleted(t *testing.T) {
 	ctx := context.Background()
 	t0 := time.Date(2026, 11, 26, 10, 0, 0, 0, time.UTC)
 	record(t, store, reviewFinding("a-run", 60), t0)
-	if _, err := store.db.ExecContext(ctx, `DELETE FROM apps WHERE project_id = 'p-cust'`); err != nil {
+	if _, err := store.seed().ExecContext(ctx, `DELETE FROM apps WHERE project_id = 'p-cust'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.ExecContext(ctx, `DELETE FROM database_instances WHERE project_id = 'p-cust'`); err != nil {
+	if _, err := store.seed().ExecContext(ctx, `DELETE FROM database_instances WHERE project_id = 'p-cust'`); err != nil {
 		t.Fatal(err)
 	}
 	reviews := listAll(t, store)
@@ -208,7 +208,7 @@ func TestReviews_PruneDropsOldDismissedOnlyKeepsOpenAndActioned(t *testing.T) {
 	if err := store.DismissReviews(ctx, behaviour.Dismissal{IDs: []int64{ids["new-dismissed"]}, Actor: "a", Reason: "checked", Now: t0.Add(-10 * 24 * time.Hour), MuteDays: 14}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.ExecContext(ctx, `UPDATE abuse_review SET status = 'actioned', dismissed_at = $2 WHERE id = $1`, ids["actioned"], t0.Add(-400*24*time.Hour)); err != nil {
+	if _, err := store.seed().ExecContext(ctx, `UPDATE abuse_review SET status = 'actioned', dismissed_at = $2 WHERE id = $1`, ids["actioned"], t0.Add(-400*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.PruneReviews(ctx, t0, 180); err != nil {
@@ -244,7 +244,7 @@ func TestNetHistory_RecentMinutesAndVolumes(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 11, 26, 12, 30, 0, 0, time.UTC)
 	hour := now.Add(-5 * time.Hour).Truncate(time.Hour) // a finished, rolled-up hour
-	if _, err := store.db.ExecContext(ctx, `INSERT INTO app_net_hourly (hour, project_id, app_id, samples, avg_rx_bps, avg_tx_bps, max_tx_bps, max_instance_tx_bps)
+	if _, err := store.seed().ExecContext(ctx, `INSERT INTO app_net_hourly (hour, project_id, app_id, samples, avg_rx_bps, avg_tx_bps, max_tx_bps, max_instance_tx_bps)
 		VALUES ($1, 'p-cust', 'a-run', 30, 100, 200, 300, 300), ($2, 'p-cust', 'a-run', 30, 100, 200, 300, 300)`,
 		hour, now.Add(-20*24*time.Hour).Truncate(time.Hour)); err != nil {
 		t.Fatal(err)
@@ -326,7 +326,7 @@ func TestNetHistory_AnOwnersTrafficSurvivesTheProjectBeingDeleted(t *testing.T) 
 	ctx := context.Background()
 	now := time.Date(2026, 11, 26, 12, 30, 0, 0, time.UTC)
 	rolledHour := now.Add(-5 * time.Hour).Truncate(time.Hour)
-	if _, err := store.db.ExecContext(ctx, `INSERT INTO app_net_hourly (hour, project_id, app_id, samples, avg_rx_bps, avg_tx_bps, max_tx_bps, max_instance_tx_bps, owner_id, tier)
+	if _, err := store.seed().ExecContext(ctx, `INSERT INTO app_net_hourly (hour, project_id, app_id, samples, avg_rx_bps, avg_tx_bps, max_tx_bps, max_instance_tx_bps, owner_id, tier)
 		VALUES ($1, 'p-cust', 'a-run', 60, 100, 200, 300, 300, 'u-cust', 'free')`, rolledHour); err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +334,7 @@ func TestNetHistory_AnOwnersTrafficSurvivesTheProjectBeingDeleted(t *testing.T) 
 		t.Fatal(err)
 	}
 	for _, statement := range []string{`DELETE FROM apps WHERE project_id = 'p-cust'`, `DELETE FROM database_instances WHERE project_id = 'p-cust'`} {
-		if _, err := store.db.ExecContext(ctx, statement); err != nil {
+		if _, err := store.seed().ExecContext(ctx, statement); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -486,13 +486,13 @@ func TestReviewEvents_AreAppendOnlyAndOutliveTheReview(t *testing.T) {
 	t0 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
 	record(t, store, reviewFinding("a1", 60), t0)
 	id := listAll(t, store)[0].ID
-	if _, err := store.db.ExecContext(ctx, `UPDATE abuse_review_events SET actor = 'x' WHERE review_id = $1`, id); err == nil {
+	if _, err := store.seed().ExecContext(ctx, `UPDATE abuse_review_events SET actor = 'x' WHERE review_id = $1`, id); err == nil {
 		t.Error("an event may not be changed")
 	}
-	if _, err := store.db.ExecContext(ctx, `DELETE FROM abuse_review_events WHERE review_id = $1`, id); err == nil {
+	if _, err := store.seed().ExecContext(ctx, `DELETE FROM abuse_review_events WHERE review_id = $1`, id); err == nil {
 		t.Error("an event may not be deleted")
 	}
-	if _, err := store.db.ExecContext(ctx, `TRUNCATE abuse_review_events`); err == nil {
+	if _, err := store.seed().ExecContext(ctx, `TRUNCATE abuse_review_events`); err == nil {
 		t.Error("the table may not be truncated")
 	}
 	if err := store.DismissReviews(ctx, behaviour.Dismissal{IDs: []int64{id}, Actor: "a", Reason: "r", Now: t0.Add(-200 * 24 * time.Hour), MuteDays: 14}); err != nil {
@@ -509,7 +509,7 @@ func TestReviewEvents_AreAppendOnlyAndOutliveTheReview(t *testing.T) {
 func TestReviews_ListNamesTheOwnerByAddress(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
-	if _, err := store.db.ExecContext(ctx, `INSERT INTO users (id, username, email, password_hash, role) VALUES ('u-cust', 'owner', 'owner@example.test', 'x', 'user')`); err != nil {
+	if _, err := store.seed().ExecContext(ctx, `INSERT INTO users (id, username, email, password_hash, role) VALUES ('u-cust', 'owner', 'owner@example.test', 'x', 'user')`); err != nil {
 		t.Fatal(err)
 	}
 	record(t, store, reviewFinding("a1", 60), time.Now())
@@ -591,7 +591,7 @@ func TestReviews_UntriagedKeepsOnlyReviewsWithNoTriageNote(t *testing.T) {
 	if all[0].TriageNote != nil {
 		t.Fatalf("a new review has no note: %v", all[0].TriageNote)
 	}
-	if _, err := store.db.ExecContext(ctx, `UPDATE abuse_review SET triage_note = 'a CDN' WHERE id = $1`, all[0].ID); err != nil {
+	if _, err := store.seed().ExecContext(ctx, `UPDATE abuse_review SET triage_note = 'a CDN' WHERE id = $1`, all[0].ID); err != nil {
 		t.Fatal(err)
 	}
 	untriaged, _, err := store.ListReviews(ctx, "open", true, 0)

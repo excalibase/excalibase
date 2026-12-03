@@ -18,10 +18,16 @@ type recordingStopper struct {
 	stopErr         error
 	restartErr      error
 	stopErrAfterOne bool
+	// statusAt reads the project's status when a stop is called.
+	statusAt func() string
+	statuses []string
 }
 
 func (r *recordingStopper) StopProjectWorkloads(_ context.Context, projectID string) error {
 	r.stops = append(r.stops, projectID)
+	if r.statusAt != nil {
+		r.statuses = append(r.statuses, r.statusAt())
+	}
 	r.pausesAtStop = append(r.pausesAtStop, len(r.pauser.calls))
 	if r.stopErrAfterOne && len(r.stops) == 1 {
 		return nil
@@ -38,6 +44,7 @@ func newStoppingGrace(t *testing.T) (*graceHarness, *recordingStopper) {
 	t.Helper()
 	h := newGraceHarness(t)
 	stopper := &recordingStopper{pauser: h.pauser}
+	stopper.statusAt = func() string { return h.row(t).Status }
 	h.svc.SetProjectWorkloadStopper(stopper)
 	return h, stopper
 }
@@ -64,8 +71,22 @@ func TestScheduleDeletionStopsTheAppsAgainWhenItMarksTheProject(t *testing.T) {
 	if _, err := h.svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{}); err != nil {
 		t.Fatalf("ScheduleDeletion: %v", err)
 	}
-	if len(stopper.stops) != 2 || stopper.pausesAtStop[1] != 1 {
+	if len(stopper.stops) < 2 || stopper.pausesAtStop[1] != 1 {
 		t.Fatalf("stops %v at pauses %v, want a second stop after the database pause", stopper.stops, stopper.pausesAtStop)
+	}
+}
+
+// EXC-660: a preview opened after the last stop looked, and before the grace began, would run the whole grace: a stop
+// once the project reads PENDING_DELETION removes it, because from then on no new preview opens.
+func TestScheduleDeletionStopsOnceMoreWhenTheProjectReadsPendingDeletion(t *testing.T) {
+	h, stopper := newStoppingGrace(t)
+
+	if _, err := h.svc.ScheduleDeletion(context.Background(), graceProject, DeprovisionOptions{}); err != nil {
+		t.Fatalf("ScheduleDeletion: %v", err)
+	}
+	last := len(stopper.statuses) - 1
+	if last < 2 || stopper.statuses[last] != string(domain.StatusPendingDeletion) {
+		t.Fatalf("stops saw statuses %v, want a last stop after the grace began", stopper.statuses)
 	}
 }
 
@@ -139,8 +160,8 @@ func TestScheduleDeletionInBackgroundStopsTheAppsBeforeItAnswers(t *testing.T) {
 		t.Fatalf("stops = %v, want the apps stopped in the answer", stopper.stops)
 	}
 	(*h.runs)[0]()
-	if len(stopper.stops) != 2 || h.row(t).Status != string(domain.StatusPendingDeletion) {
-		t.Fatalf("stops %v status %s, want a second stop and PENDING_DELETION", stopper.stops, h.row(t).Status)
+	if len(stopper.stops) != 3 || h.row(t).Status != string(domain.StatusPendingDeletion) {
+		t.Fatalf("stops %v status %s, want a second stop, one after the grace began, and PENDING_DELETION", stopper.stops, h.row(t).Status)
 	}
 }
 

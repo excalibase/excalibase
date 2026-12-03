@@ -44,6 +44,7 @@ func sampleDeploy(projectID, appID, createdBy string) *apphost.Deploy {
 }
 
 func TestPGDeployStore_CreateAssignsRevision(t *testing.T) {
+	ensureProjects(t, "proj_deploy_rt")
 	appStore := newPGAppStore(t)
 	deployStore := apphost.NewPostgresDeployStore(sharedDB)
 
@@ -89,6 +90,7 @@ func TestPGDeployStore_CreateAssignsRevision(t *testing.T) {
 }
 
 func TestPGDeployStore_CreateSupersedesEarlierPendingOrRolling(t *testing.T) {
+	ensureProjects(t, "proj_deploy_supersede")
 	appStore := newPGAppStore(t)
 	deployStore := apphost.NewPostgresDeployStore(sharedDB)
 
@@ -134,6 +136,7 @@ func TestPGDeployStore_CreateSupersedesEarlierPendingOrRolling(t *testing.T) {
 }
 
 func TestPGDeployStore_GetLatest_NoDeploysIsNil(t *testing.T) {
+	ensureProjects(t, "proj_deploy_empty")
 	appStore := newPGAppStore(t)
 	deployStore := apphost.NewPostgresDeployStore(sharedDB)
 
@@ -169,6 +172,7 @@ func TestPGDeployStore_UpdateStatus_UnknownIDIsNoop(t *testing.T) {
 }
 
 func TestPGDeployStore_Create_RejectsNonPendingStatus(t *testing.T) {
+	ensureProjects(t, "proj_deploy_badstatus")
 	appStore := newPGAppStore(t)
 	deployStore := apphost.NewPostgresDeployStore(sharedDB)
 
@@ -185,6 +189,7 @@ func TestPGDeployStore_Create_RejectsNonPendingStatus(t *testing.T) {
 }
 
 func TestPGDeployStore_ConfigAndRedeployOfRoundTrip(t *testing.T) {
+	ensureProjects(t, "proj_deploy_config")
 	appStore := newPGAppStore(t)
 	deployStore := apphost.NewPostgresDeployStore(sharedDB)
 
@@ -231,6 +236,7 @@ func TestPGDeployStore_ConfigAndRedeployOfRoundTrip(t *testing.T) {
 }
 
 func TestPGDeployStore_Get_CrossAppAndCrossProjectAreNotFound(t *testing.T) {
+	ensureProjects(t, "proj_deploy_get_a", "proj_deploy_get_b")
 	appStore := newPGAppStore(t)
 	deployStore := apphost.NewPostgresDeployStore(sharedDB)
 
@@ -296,6 +302,7 @@ func timePtr(t time.Time) *time.Time { return &t }
 // A finished deploy and the app's status land together, and the status is
 // observed state: it moves no version a developer's edit is checked against.
 func TestPGDeployStore_FinishSetsTheAppStatus(t *testing.T) {
+	ensureProjects(t, "proj_deploy_finish")
 	appStore := newPGAppStore(t)
 	deployStore := apphost.NewPostgresDeployStore(sharedDB)
 	app := sampleApp("proj_deploy_finish", "app_deploy_finish", "storefront")
@@ -333,6 +340,7 @@ func TestPGDeployStore_FinishSetsTheAppStatus(t *testing.T) {
 
 // A superseded deploy finishing late must not speak for the app.
 func TestPGDeployStore_FinishOfASupersededDeployLeavesTheApp(t *testing.T) {
+	ensureProjects(t, "proj_deploy_late")
 	appStore := newPGAppStore(t)
 	deployStore := apphost.NewPostgresDeployStore(sharedDB)
 	app := sampleApp("proj_deploy_late", "app_deploy_late", "storefront")
@@ -362,6 +370,7 @@ func TestPGDeployStore_FinishOfASupersededDeployLeavesTheApp(t *testing.T) {
 
 // A failure whose effect on serving could not be observed leaves the app as it was.
 func TestPGDeployStore_FinishWithNoAppStatusLeavesTheApp(t *testing.T) {
+	ensureProjects(t, "proj_deploy_unobserved")
 	appStore := newPGAppStore(t)
 	deployStore := apphost.NewPostgresDeployStore(sharedDB)
 	app := sampleApp("proj_deploy_unobserved", "app_deploy_unobserved", "storefront")
@@ -393,6 +402,7 @@ func TestPGDeployStore_FinishRefusesAnUnknownAppStatus(t *testing.T) {
 }
 
 func TestPGDeployStore_ListUnfinished(t *testing.T) {
+	ensureProjects(t, "proj_deploy_unfinished")
 	appStore := newPGAppStore(t)
 	deployStore := apphost.NewPostgresDeployStore(sharedDB)
 	app := sampleApp("proj_deploy_unfinished", "app_deploy_unfinished", "storefront")
@@ -459,6 +469,7 @@ func resizeOf(from *apphost.Deploy, tier domain.TierType) *apphost.Deploy {
 // A resized resume is one history entry and the app's recorded size, in one
 // write, and only while the app is resuming.
 func TestPGDeployStore_RecordResize(t *testing.T) {
+	ensureProjects(t, "proj_deploy_resize")
 	appStore, app := createdApp(t, "proj_deploy_resize", "app_deploy_resize")
 	deployStore := apphost.NewPostgresDeployStore(sharedDB)
 	first := sampleDeploy(app.ProjectID, app.ID, "dev-1")
@@ -506,6 +517,7 @@ func TestPGDeployStore_RecordResize(t *testing.T) {
 // What an app runs is its newest succeeded deploy, however many failed after
 // it: the registry sweep keeps that image (EXC-540).
 func TestPGDeployStore_GetLastSucceeded_BehindAnyNumberOfFailures(t *testing.T) {
+	ensureProjects(t, "proj_deploy_lastok", "proj_deploy_lastok2", "proj_deploy_other")
 	appStore := newPGAppStore(t)
 	deployStore := apphost.NewPostgresDeployStore(sharedDB)
 	app := sampleApp("proj_deploy_lastok", "app_deploy_lastok", "storefront")
@@ -563,6 +575,7 @@ func TestPGDeployStore_GetLastSucceeded_RefusesBadIDsAndReportsAClosedDB(t *test
 }
 
 func TestPGDeployStore_UpdateReportKeepsTheSpecAndTheStatus(t *testing.T) {
+	ensureProjects(t, "proj_deploy_report")
 	appStore := newPGAppStore(t)
 	deployStore := apphost.NewPostgresDeployStore(sharedDB)
 	app := sampleApp("proj_deploy_report", "app_deploy_report", "storefront")
@@ -613,6 +626,7 @@ func newClaimableDeploy(t *testing.T, name string) (*apphost.PostgresDeployStore
 	t.Helper()
 	appStore := newPGAppStore(t)
 	deployStore := apphost.NewPostgresDeployStore(sharedDB)
+	ensureProjects(t, "proj_claim_"+name)
 	app := sampleApp("proj_claim_"+name, "app_claim_"+name, "storefront")
 	if err := appStore.Create(app, 1); err != nil {
 		t.Fatalf("create app: %v", err)
