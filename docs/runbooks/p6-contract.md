@@ -14,6 +14,10 @@ This is a contract step (`scripts/check-migration-compat.py` classifies 000163 s
 
 `helm rollback` is not a way back: the older release refuses to start above the floor. Restore the backup (see "After a restore").
 
+## Pre-deploy step: run the migration once on the platform chart
+
+The restore rehearsal (knowledge runbook `runbooks/p6-restore-rehearsal.md`) ran the migration as a one-off Job with this repo's `charts/provisioning`, which has no pre-upgrade migrate Job. Before prod, run the same rehearsal once with the platform chart in excalibase-service (its `provisioning-migrate` pre-upgrade Job, with the old Deployment scaled to zero first), on a throwaway cluster and a copy of the platform database, and write the timings down. Do not deploy P6 until that has been done; P6 is also not to be deployed without the owner's yes.
+
 ## Before
 
 1. **Take a platform database backup** and note its time. This is the only way back.
