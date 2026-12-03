@@ -35,9 +35,6 @@ import (
 // app replicas, and one-shot build and disk steps, which are not restarted.
 const componentLabel = "excalibase.component"
 
-// ComponentFunctionRuntime marks a project's function runtime and the network made for it.
-const ComponentFunctionRuntime = "function-runtime"
-
 // componentApp is an app replica.
 const componentApp = "app"
 

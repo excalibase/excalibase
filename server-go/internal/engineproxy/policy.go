@@ -69,6 +69,9 @@ type Policy struct {
 	FenceProjectBridges bool
 }
 
+// ComponentFunctionRuntime marks a project's function runtime and the network made for it.
+const ComponentFunctionRuntime = "function-runtime"
+
 // FunctionNetworkPrefix follows the network prefix in the name of every function runtime's own network.
 const FunctionNetworkPrefix = "fn-"
 
