@@ -215,6 +215,18 @@ func (h *legacyHarness) requireSameSettings(before, after container.InspectRespo
 	if holdsNetRaw(after.HostConfig) {
 		h.t.Fatalf("the replacement still holds NET_RAW: drop %v", after.HostConfig.CapDrop)
 	}
+	// The kernel's view, not only Docker's settings: CAP_NET_RAW is bit 13 of the effective set.
+	effective, err := h.execOut(after.ID, "sh", "-c", `awk '/^CapEff/ {print $2}' /proc/1/status`)
+	if err != nil {
+		h.t.Fatalf("read capabilities: %v", err)
+	}
+	bits, err := strconv.ParseUint(strings.TrimSpace(effective), 16, 64)
+	if err != nil {
+		h.t.Fatalf("capabilities %q: %v", effective, err)
+	}
+	if bits&(1<<13) != 0 {
+		h.t.Fatalf("the replacement's process holds CAP_NET_RAW: CapEff %x", bits)
+	}
 	if want, got := before.NetworkSettings.Ports["5432/tcp"][0].HostPort, after.NetworkSettings.Ports["5432/tcp"][0].HostPort; got != want {
 		h.t.Fatalf("host port %s became %s", want, got)
 	}
