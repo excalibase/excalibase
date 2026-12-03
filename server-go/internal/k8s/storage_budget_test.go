@@ -156,6 +156,10 @@ func TestRequireNoexecStorageClass(t *testing.T) {
 		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "defaults"}, Provisioner: "local.csi.openebs.io", MountOptions: []string{"noexec,nosuid,nodev", "defaults"}},
 		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "joined-noexec"}, Provisioner: "local.csi.openebs.io", MountOptions: []string{"noexec,nosuid,nodev,discard"}},
 		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "exec"}, Provisioner: "local.csi.openebs.io", MountOptions: []string{"noexec", "nosuid", "nodev", "exec"}},
+		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "no-noexec"}, Provisioner: "local.csi.openebs.io", MountOptions: []string{"nosuid", "nodev"}},
+		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "no-nosuid"}, Provisioner: "local.csi.openebs.io", MountOptions: []string{"noexec", "nodev"}},
+		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "suid"}, Provisioner: "local.csi.openebs.io", MountOptions: []string{"noexec,nosuid,nodev", "suid"}},
+		&storagev1.StorageClass{ObjectMeta: metav1.ObjectMeta{Name: "dev"}, Provisioner: "local.csi.openebs.io", MountOptions: []string{"noexec,nosuid,nodev", "dev"}},
 	)
 	ctx := context.Background()
 	for _, name := range []string{"noexec", "noexec-extra", "joined-noexec", "spaced"} {
@@ -163,7 +167,7 @@ func TestRequireNoexecStorageClass(t *testing.T) {
 			t.Errorf("%s refused: %v", name, err)
 		}
 	}
-	for _, name := range []string{"plain", "no-nodev", "exec", "missing", "joined-exec", "defaults", "spaced-exec"} {
+	for _, name := range []string{"plain", "no-nodev", "exec", "missing", "joined-exec", "defaults", "spaced-exec", "no-noexec", "no-nosuid", "suid", "dev"} {
 		if err := c.RequireNoexecStorageClass(ctx, name); !errors.Is(err, ErrStorageNotNoexec) {
 			t.Errorf("%s: err = %v, want ErrStorageNotNoexec", name, err)
 		}
