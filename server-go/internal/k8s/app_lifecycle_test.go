@@ -574,3 +574,18 @@ func TestDeleteDiskJob_StillWaitsForAnEndedPod(t *testing.T) {
 		t.Errorf("err = %v, the old job's pod is still in the API", err)
 	}
 }
+
+// Deleting an app waits for every pod it owns, ended ones too: its disk goes right after.
+func TestDeleteAppObjects_StillWaitsForAnEndedPod(t *testing.T) {
+	c, clientset := newLifecycleFakeClient()
+	app := fullApp()
+	pod := appPodObject(app, "web-1")
+	pod.Status.Phase = corev1.PodFailed
+	if _, err := clientset.CoreV1().Pods(testNamespace).Create(context.Background(), pod, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("seed pod: %v", err)
+	}
+	err := c.deleteAppObjects(context.Background(), testNamespace, appOwnedSelector(app.ID), shortWait)
+	if !errors.Is(err, ErrAppPodsRemain) {
+		t.Errorf("err = %v, the ended pod is still in the API", err)
+	}
+}
