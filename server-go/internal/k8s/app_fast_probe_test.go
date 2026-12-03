@@ -6,7 +6,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 )
 
-func renderWithFastProbes(t *testing.T, disk bool, fast bool) *AppWorkload {
+func renderWithFastProbes(t *testing.T, disk, fast bool) *AppWorkload {
 	t.Helper()
 	app := minimalApp()
 	app.ID = "app-01h"
