@@ -251,7 +251,7 @@ func (w *projectWriter) DeleteEmptyProject(ctx context.Context, id string) error
 		return err
 	}
 	var empty string
-	err := w.tx.QueryRowContext(ctx, `SELECT id FROM projects WHERE id = $1 AND NOT (`+containerHoldsSomethingSQL+`) FOR UPDATE`, id).Scan(&empty)
+	err := w.tx.QueryRowContext(ctx, lockEmptyContainerSQL, id).Scan(&empty)
 	if err == nil {
 		if err := w.clearPauseRows(ctx, id); err != nil {
 			return err

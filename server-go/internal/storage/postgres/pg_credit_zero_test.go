@@ -261,26 +261,37 @@ func TestHoldingsAreWhatTheBudgetSumsAndListOnlyServicesThatCanBePaused(t *testi
 	if held.CPUMilli != used.CPUMilli || held.MemoryBytes != used.MemoryBytes {
 		t.Fatalf("the totals are the budget's own sum: %+v vs %+v", held, used)
 	}
-	var ids []string
-	for _, s := range held.Pausable {
-		ids = append(ids, s.ServiceID)
-	}
-	slices.Sort(ids)
+	ids := pausableIDs(held)
 	want := []string{"app-run", "proj-zh-a", "proj-zh-new"}
 	if !slices.Equal(ids, want) {
 		t.Fatalf("running databases and running apps with replicas only; a paused database, a stopped app, a failed one, one with no replicas and one still starting are not candidates: %v", ids)
 	}
 	for _, s := range held.Pausable {
-		if s.ServiceID == "app-run" && (s.CPUMilli <= 0 || s.MemoryBytes <= 0 || s.Kind != creditzero.KindApp || s.ProjectID != "proj-zh-a") {
-			t.Fatalf("an app carries its size: %+v", s)
-		}
-		if s.ServiceID == "proj-zh-a" && (s.Kind != creditzero.KindDatabase || s.CPUMilli != 500) {
-			t.Fatalf("a database carries its size: %+v", s)
-		}
+		requirePausableCarriesItsSize(t, s)
 	}
 	oldest := heldByID(held, "proj-zh-a").CreatedAt
 	if !oldest.Before(heldByID(held, "proj-zh-new").CreatedAt) {
 		t.Fatal("creation times are read, so newest-first is real")
+	}
+}
+
+// pausableIDs are the ids of the services that can be paused, sorted.
+func pausableIDs(held creditzero.Holdings) []string {
+	var ids []string
+	for _, s := range held.Pausable {
+		ids = append(ids, s.ServiceID)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+func requirePausableCarriesItsSize(t *testing.T, s creditzero.Service) {
+	t.Helper()
+	if s.ServiceID == "app-run" && (s.CPUMilli <= 0 || s.MemoryBytes <= 0 || s.Kind != creditzero.KindApp || s.ProjectID != "proj-zh-a") {
+		t.Fatalf("an app carries its size: %+v", s)
+	}
+	if s.ServiceID == "proj-zh-a" && (s.Kind != creditzero.KindDatabase || s.CPUMilli != 500) {
+		t.Fatalf("a database carries its size: %+v", s)
 	}
 }
 

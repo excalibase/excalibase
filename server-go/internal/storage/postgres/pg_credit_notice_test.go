@@ -147,6 +147,15 @@ func deliveryStatus(t *testing.T, store *Store, recipient string) string {
 	return status
 }
 
+// expectAbandoned says how many unknown sends went back to the queue and how many were given up.
+func expectAbandoned(t *testing.T, notices *CreditNoticeStore, requeued, lost int, why string) {
+	t.Helper()
+	gotRequeued, gotLost, err := notices.AbandonUnknown(context.Background(), time.Hour)
+	if err != nil || gotRequeued != requeued || gotLost != lost {
+		t.Fatalf("%s: %d %d %v", why, gotRequeued, gotLost, err)
+	}
+}
+
 func TestAWarningThatCrashedMidSendIsSentOnceMoreAndAPausedMailIsNeverSentAgain(t *testing.T) {
 	store, org := zeroStore(t, "nd")
 	ctx := context.Background()
@@ -166,22 +175,16 @@ func TestAWarningThatCrashedMidSendIsSentOnceMoreAndAPausedMailIsNeverSentAgain(
 	if again, _, _ := restarted.ClaimNext(ctx); again.Recipient != "" {
 		t.Fatalf("a claimed send is not due: %v", again)
 	}
-	if requeued, lost, err := restarted.AbandonUnknown(ctx, time.Hour); err != nil || requeued != 0 || lost != 0 {
-		t.Fatalf("a send claimed a moment ago is not yet called lost: %d %d %v", requeued, lost, err)
-	}
+	expectAbandoned(t, restarted, 0, 0, "a send claimed a moment ago is not yet called lost")
 	ageDeliveries(t, store)
-	if requeued, lost, err := restarted.AbandonUnknown(ctx, time.Hour); err != nil || requeued != 1 || lost != 1 {
-		t.Fatalf("the warning goes back once, the paused mail is given up: %d %d %v", requeued, lost, err)
-	}
+	expectAbandoned(t, restarted, 1, 1, "the warning goes back once, the paused mail is given up")
 	again := claimAll(t, restarted)
 	if len(again) != 1 || again[0].Recipient != "warn@x.test" || again[0].Attempts != 2 {
 		t.Fatalf("only the warning is sent again, as attempt 2: %+v", again)
 	}
 	// It crashes a second time: it is not put back twice.
 	ageDeliveries(t, store)
-	if requeued, lost, err := restarted.AbandonUnknown(ctx, time.Hour); err != nil || requeued != 0 || lost != 1 {
-		t.Fatalf("a second crash gives it up: %d %d %v", requeued, lost, err)
-	}
+	expectAbandoned(t, restarted, 0, 1, "a second crash gives it up")
 	if rest := claimAll(t, restarted); len(rest) != 0 {
 		t.Fatalf("never sent again: %v", rest)
 	}
