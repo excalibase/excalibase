@@ -5,7 +5,7 @@ export const MAX_STATUS_RETRIES = 4;
 
 const FIRST_BACKOFF_MS = 1_000;
 const MAX_BACKOFF_MS = 8_000;
-const MAX_WAIT_MS = 60_000;
+const MAX_WAIT_MS = 20_000;
 const TOO_MANY_REQUESTS = 429;
 const SERVER_ERROR = 500;
 

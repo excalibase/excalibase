@@ -456,6 +456,16 @@ func (s *Users) FindAllUsers(context.Context) ([]*domain.User, error) {
 	return out, nil
 }
 
+// HasHumanUser reports whether any registered user is not a service principal.
+func (s *Users) HasHumanUser(context.Context) (bool, error) {
+	for _, u := range s.ByID {
+		if !u.IsService() {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (s *Users) CreateUser(_ context.Context, u *domain.User) error {
 	s.ByID[u.ID] = u
 	return nil

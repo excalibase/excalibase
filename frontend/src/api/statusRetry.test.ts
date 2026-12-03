@@ -30,8 +30,8 @@ describe('statusRetryDelay', () => {
     expect(statusRetryDelay(3, refused(429, '12'))).toBe(12_000);
   });
 
-  test('never waits past a minute, whatever the header says', () => {
-    expect(statusRetryDelay(0, refused(429, '3600'))).toBe(60_000);
+  test('never waits past twenty seconds, whatever the header says', () => {
+    expect(statusRetryDelay(0, refused(429, '3600'))).toBe(20_000);
   });
 
   test('ignores a Retry-After that is not a number of seconds', () => {

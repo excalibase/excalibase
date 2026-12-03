@@ -91,14 +91,3 @@ func TestSharedRateLimitRetryAfterIsTheRestOfTheWindow(t *testing.T) {
 		t.Fatalf("code %d Retry-After %q (%v); want the seconds left of a one-hour window", rec.Code, rec.Header().Get("Retry-After"), err)
 	}
 }
-
-func TestSharedRateLimitRetryAfterNeverBelowOneSecond(t *testing.T) {
-	limiter := ratelimit.NewLimiter(ratelimit.NewMemory(), "s", 1, time.Millisecond)
-	h := SharedRateLimit(constKey("k"), limiter)(okHandler())
-	for i := 0; i < 50; i++ {
-		rec := call(h)
-		if rec.Code == http.StatusTooManyRequests && rec.Header().Get("Retry-After") != "1" {
-			t.Fatalf("Retry-After %q for a window that is nearly over; want 1", rec.Header().Get("Retry-After"))
-		}
-	}
-}

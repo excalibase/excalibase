@@ -26,6 +26,7 @@ func (f *fakeUserStore) FindUserByEmail(context.Context, string) (*domain.User, 
 	return nil, nil
 }
 func (f *fakeUserStore) FindAllUsers(context.Context) ([]*domain.User, error)     { return nil, nil }
+func (f *fakeUserStore) HasHumanUser(context.Context) (bool, error)               { return false, nil }
 func (f *fakeUserStore) DeleteUser(context.Context, string) error                 { return nil }
 func (f *fakeUserStore) UpdateUserPassword(context.Context, string, string) error { return nil }
 

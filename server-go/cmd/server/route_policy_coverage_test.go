@@ -698,7 +698,7 @@ func TestStatusReadsKeepToTheirOwnBucket(t *testing.T) {
 	}
 }
 
-// The credential budget keeps its strict limit, and a status read does not widen it.
+// The status reads are still limited, by their own budget.
 func TestStatusReadsAreStillLimitedOnTheirOwn(t *testing.T) {
 	instances := fakestore.NewInstances()
 	platform := &fakePlatform{Orgs: fakestore.NewOrgs(), Tokens: fakestore.NewTokens()}
@@ -713,6 +713,29 @@ func TestStatusReadsAreStillLimitedOnTheirOwn(t *testing.T) {
 	}
 	if last != http.StatusTooManyRequests {
 		t.Fatalf("four setup-status reads answered %d at the end; the status bucket must refuse past its budget", last)
+	}
+}
+
+// The credential routes stay on the strict credential bucket, whatever the status bucket allows.
+func TestCredentialRoutesStayOnTheCredentialBucket(t *testing.T) {
+	for _, route := range []string{"/api/auth/register", "/api/auth/login", "/api/auth/login/mfa"} {
+		t.Run(route, func(t *testing.T) {
+			instances := fakestore.NewInstances()
+			platform := &fakePlatform{Orgs: fakestore.NewOrgs(), Tokens: fakestore.NewTokens()}
+			deps := policyDeps(t, instances, platform, edgefn.NewFunctionStore(t.TempDir()))
+			deps.rlUnauth = custommw.RateLimit(custommw.PerIP, 1, time.Minute)
+			deps.rlStatus = custommw.RateLimit(custommw.PerIP, 1_000, time.Minute)
+			router := buildRouter(config.AppConfig{DeploymentMode: "cloud"}, platform, instances, deps)
+			post := func() int {
+				w := httptest.NewRecorder()
+				router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, route, strings.NewReader(`{"username":"nobody@example.test","password":"x"}`)))
+				return w.Code
+			}
+			post()
+			if got := post(); got != http.StatusTooManyRequests {
+				t.Fatalf("the second POST %s answered %d; it must spend the credential budget of 1", route, got)
+			}
+		})
 	}
 }
 
