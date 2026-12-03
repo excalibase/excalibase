@@ -199,6 +199,17 @@ expect_reach tf-watcher tf-tenant-a OPEN
 expect_reach tf-tenant-b tf-tenant-a dropped
 on_machine 'kill $(cat /tmp/fw-tick.pid) 2>/dev/null; :'
 publish_members tf-platform
+# The passes match by address, so a tenant must not be able to forge one: provisioning creates databases without
+# NET_RAW (raw sockets and ARP spoofing need it). A container with Docker's defaults can open one, one without cannot.
+RAW='import socket
+try:
+    socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_RAW); print("raw-socket allowed")
+except PermissionError:
+    print("raw-socket refused")'
+d run -d --name tf-default-caps --network excalibase-tenants "$IMG" sleep 100000 >/dev/null
+d run -d --name tf-no-net-raw --cap-drop NET_RAW --network excalibase-tenants "$IMG" sleep 100000 >/dev/null
+[ "$(d exec tf-default-caps python -c "$RAW")" = "raw-socket allowed" ] && ok "control: Docker's default capabilities allow a raw socket" || ko "control: no raw socket with default capabilities"
+[ "$(d exec tf-no-net-raw python -c "$RAW")" = "raw-socket refused" ] && ok "a container without NET_RAW cannot forge a source address" || ko "a container without NET_RAW opened a raw socket"
 # Same-bridge frames reach iptables only with bridge-nf-call-iptables on: with it off the fence does not hold,
 # so the firewall must not call itself healthy.
 BRNF=/proc/sys/net/bridge/bridge-nf-call-iptables
