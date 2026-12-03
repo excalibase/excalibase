@@ -64,10 +64,10 @@ func newLegacyHarness(t *testing.T) *legacyHarness {
 
 func (h *legacyHarness) dbName() string { return "excalibase-" + h.project + "-postgres" }
 
-// legacyDatabase creates a Postgres container as provisioning did before NET_RAW was dropped, and starts it.
 // postgresPort is the port the legacy database publishes.
 const postgresPort = nat.Port("5432/tcp")
 
+// legacyDatabase creates a Postgres container as provisioning did before NET_RAW was dropped, and starts it.
 func (h *legacyHarness) legacyDatabase() string {
 	h.t.Helper()
 	ctx := context.Background()
