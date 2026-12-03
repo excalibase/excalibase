@@ -123,6 +123,8 @@ if [ -n "${APPS:-}" ]; then
   [ "$mnets" = "excalibase-net-$MPID " ] && ok "the app is on its project's network only" || ko "mysql project app networks: $mnets"
   $DOCKER exec "$MAC" nc -z -w 3 "excalibase-$MPID-mysql" 3306 && ok "the app reaches its MySQL over the project network" || ko "the app cannot reach excalibase-$MPID-mysql:3306"
   api -X DELETE -H 'Prefer: respond-async' "$API/projects/$MPID/apps/$MAID/" -d '{"confirmDeleteDisk":true}' -o /dev/null
+else
+  echo "info: mysql app leg skipped, APPS is not set"
 fi
 
 echo "== mysql backups and restores"
