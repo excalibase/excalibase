@@ -129,7 +129,28 @@ func (p Policy) CheckName(name string) error {
 // renameSuffix is what a rename may give a container after the prefix: a
 // project's database container or the one a major upgrade sets aside
 // (EXC-668). No platform service is named like either.
-var renameSuffix = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*-postgres(-pre-upgrade-[a-z0-9-]+)?$`)
+var renameSuffix = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*-(postgres|documentdb|mysql)(-pre-(upgrade|recreate)-[a-z0-9-]+)?$`)
+
+// recreateRun is the run id a recreate adds to the name it sets a container aside under.
+var recreateRun = regexp.MustCompile(`^[a-z0-9]{6,20}$`)
+
+// checkVolumesFrom admits one volumes-from: the container set aside by a recreate of this very container
+// (EXC-683), so its replacement keeps the data, anonymous volumes included. Nothing else may take another
+// container's volumes, and the set-aside name can only come from a rename of a managed container to this shape.
+func checkVolumesFrom(name string, value any) error {
+	entries, err := stringList("VolumesFrom", value)
+	if err != nil {
+		return err
+	}
+	if len(entries) != 1 {
+		return refuse("HostConfig.VolumesFrom may name one container, the one set aside by a recreate")
+	}
+	run, ok := strings.CutPrefix(entries[0], name+"-pre-recreate-")
+	if !ok || !recreateRun.MatchString(run) {
+		return refuse("HostConfig.VolumesFrom %q is not the container a recreate of %s set aside", entries[0], name)
+	}
+	return nil
+}
 
 // CheckRename decides whether a managed container may be renamed to name.
 func (p Policy) CheckRename(name string) error {
@@ -192,6 +213,12 @@ func (p Policy) CheckCreate(name string, body []byte) error {
 	}
 	for field, value := range create.HostConfig {
 		if field == "CapAdd" && netAdmin {
+			continue
+		}
+		if field == "VolumesFrom" && !isUnset(value) {
+			if err := checkVolumesFrom(name, value); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := p.checkHostConfigField(field, value); err != nil {
