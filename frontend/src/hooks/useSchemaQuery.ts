@@ -66,7 +66,7 @@ export function useAdvisedQuery(projectId: string) {
     }
     check.mutate(text, {
       onSuccess: (result) => {
-        if (result.advice?.length) setHeld({ text, advice: result.advice, safeQuery: result.safeQuery });
+        if (result.advice?.some((finding) => finding.severity !== 'note')) setHeld({ text, advice: result.advice, safeQuery: result.safeQuery });
         else execute.mutate(text, handlers);
       },
       onError: () => execute.mutate(text, handlers),

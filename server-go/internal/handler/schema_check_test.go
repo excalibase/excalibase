@@ -122,20 +122,22 @@ func TestSchemaHandler_QueryRunsTheOriginalAndCarriesTheAdvice(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	// The schema is read for the API advice before the statement runs.
+	expectShopSchema(mock)
 	mock.ExpectBegin()
 	mock.ExpectExec(`SET LOCAL statement_timeout`).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec(`SET LOCAL lock_timeout`).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectExec(`DROP COLUMN`).WillReturnResult(sqlmock.NewResult(0, 0))
 	mock.ExpectCommit()
 
-	w := postToSchema(checkRouter(&livePools{db: db}), checkQueryPath, `{"query":"ALTER TABLE orders DROP COLUMN old"}`)
+	w := postToSchema(checkRouter(&livePools{db: db}), checkQueryPath, `{"query":"ALTER TABLE orders DROP COLUMN note"}`)
 
 	var result schema.QueryResult
 	_ = json.NewDecoder(w.Body).Decode(&result)
 	if result.Error != "" || result.Command != "EXEC" {
 		t.Fatalf("the original did not run: %+v", result)
 	}
-	if len(result.Advice) != 1 || result.Advice[0].Severity != "breaking" {
+	if len(result.Advice) != 2 || result.Advice[0].Code != "breaks_the_application" || result.Advice[1].Code != "api_column_dropped" {
 		t.Errorf("advice: %+v", result.Advice)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -159,5 +161,13 @@ func TestSchemaHandler_DDLCarriesTheAdviceToo(t *testing.T) {
 	_ = json.NewDecoder(w.Body).Decode(&result)
 	if !result.Success || len(result.Advice) != 1 || result.SafeSQL != safeIndex {
 		t.Fatalf("got %+v", result)
+	}
+}
+
+// A check reads ?schema= like every other schema route, so a bad one is refused.
+func TestSchemaHandler_CheckRefusesAnInvalidSchemaParam(t *testing.T) {
+	w := postToSchema(checkRouter(&fakeProjectDB{}), checkPath+"?schema=bad%20name", `{"query":"`+lockyIndex+`"}`)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("got %d %s", w.Code, w.Body.String())
 	}
 }

@@ -2831,7 +2831,7 @@ func mountVaultAndSchemaRoutes(r *chi.Mux, sqlStore storage.OrgStore, store stor
 		r.Use(custommw.RequireProjectRoleForWrites(domain.OrgRoleDeveloper, store, sqlStore))
 		r.Use(custommw.RequireProjectDatabase(store))
 		// A SQL check runs nothing: it announces no schema change and is no project activity.
-		r.With(custommw.LimitBody(custommw.SchemaBodyLimit)).Post("/check", d.schemaHandler.CheckSQL)
+		r.With(custommw.LimitBody(custommw.SchemaBodyLimit), d.schemaHandler.RequireValidSchema).Post("/check", d.schemaHandler.CheckSQL)
 		r.Group(func(r chi.Router) {
 			r.Use(d.activity)
 			mountSchemaRoutes(r, sqlStore, store, d)

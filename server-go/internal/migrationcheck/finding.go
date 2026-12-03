@@ -40,6 +40,9 @@ type Finding struct {
 	SafeSQL string `json:"safeSql,omitempty"`
 	// FollowUp is the statement to run afterwards to finish the change.
 	FollowUp string `json:"followUp,omitempty"`
+	// GraphQL and REST list the fields and endpoints an API-breaking change touches.
+	GraphQL []string `json:"graphql,omitempty"`
+	REST    []string `json:"rest,omitempty"`
 	// RunOutsideTransaction says SafeSQL cannot run inside a transaction block.
 	RunOutsideTransaction bool `json:"runOutsideTransaction,omitempty"`
 
