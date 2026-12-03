@@ -6,6 +6,7 @@ package sitebuildstest
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
@@ -24,6 +25,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/gitprovider"
 	"github.com/excalibase/provisioning-poc/internal/gitprovider/githubapp"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
@@ -208,6 +210,17 @@ type Options struct {
 	OwnerSuspended *atomic.Bool
 }
 
+// appSupportFor wires the apps a harness builds, and the previews of them when the options ask.
+func appSupportFor(db *sql.DB, appStore *apphost.PostgresAppStore, options Options, limits fixedLimits, files gitprovider.FileChecker) (sitebuilds.AppSupport, *apppreviews.Service) {
+	support := sitebuilds.AppSupport{Apps: appStore, Limits: limits, Files: files, Flags: appFlags(options.AppsOn, options.AppPreviews)}
+	if !options.AppPreviews {
+		return support, nil
+	}
+	previews := newAppPreviews(db, appStore, options.MaxAppPreviews)
+	support.Previews = previews
+	return support, previews
+}
+
 func New(t *testing.T, options Options) *Harness {
 	t.Helper()
 	db := platformDB(t)
@@ -260,12 +273,7 @@ func New(t *testing.T, options Options) *Harness {
 	}
 	limits := fixedLimits{limits: options.Limits, app: options.AppLimits}
 	appStore := apphost.NewPostgresAppStore(db.DB())
-	appSupport := sitebuilds.AppSupport{Apps: appStore, Limits: limits, Files: client, Flags: appFlags(options.AppsOn, options.AppPreviews)}
-	var appPreviews *apppreviews.Service
-	if options.AppPreviews {
-		appPreviews = newAppPreviews(db.DB(), appStore, options.MaxAppPreviews)
-		appSupport.Previews = appPreviews
-	}
+	appSupport, appPreviews := appSupportFor(db.DB(), appStore, options, limits, client)
 	service := sitebuilds.NewService(store, client, siteService, limits, memorySecrets{values: options.Secrets}, serviceOptions)
 	service.EnableApps(appSupport)
 	runner := newFakeRunner(t)
@@ -423,6 +431,28 @@ func (h *Harness) Build(id string) *sitebuilds.Build {
 func (h *Harness) RunAll() {
 	h.Dispatcher.Tick(context.Background())
 	h.Dispatcher.Wait()
+}
+
+// RunUntilQuiet runs builds until a pass starts none: an app builds one thing at a time, its previews included, so
+// the build behind the running one is claimed on the pass after it.
+func (h *Harness) RunUntilQuiet() {
+	h.t.Helper()
+	const passes = 6
+	for range passes {
+		before := h.queuedBuilds()
+		h.RunAll()
+		if h.queuedBuilds() == before {
+			return
+		}
+	}
+}
+
+func (h *Harness) queuedBuilds() int {
+	var queued int
+	if err := h.db.DB().QueryRow(`SELECT count(*) FROM site_builds WHERE status = 'QUEUED'`).Scan(&queued); err != nil {
+		h.t.Fatal(err)
+	}
+	return queued
 }
 
 // FakeMembers answers who connected a repository; a user listed in gone lost the developer rung.

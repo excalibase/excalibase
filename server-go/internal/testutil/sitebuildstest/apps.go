@@ -61,7 +61,7 @@ func newAppPreviews(db *sql.DB, apps *apphost.PostgresAppStore, perProject int) 
 func (h *Harness) AddApp(project string) string {
 	h.t.Helper()
 	id := "app-" + uuid.NewString()[:8]
-	doc, err := json.Marshal(map[string]any{"id": id, "projectId": project, "name": id, "image": "nginx:1", "status": "RUNNING", "port": 8080,
+	doc, err := json.Marshal(map[string]any{"id": id, "projectId": project, "name": id, "image": "ghcr.io/acme/web:1", "status": "RUNNING", "port": 8080,
 		"replicas": 1, "tier": "FREE", "env": []any{}})
 	if err != nil {
 		h.t.Fatal(err)

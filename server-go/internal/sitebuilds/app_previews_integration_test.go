@@ -43,18 +43,13 @@ func TestAppPullRequestPreviewIsRebuiltOnPushAndRemovedOnClose(t *testing.T) {
 	if queued, err := h.DeliverPullRequest(gitprovider.PullRequestOpened, 12, prSHA, h.SiteRepo, "d-app-pr-1"); err != nil || queued != 1 {
 		t.Fatalf("opened queued %d, %v", queued, err)
 	}
-	h.RunAll()
+	h.RunUntilQuiet()
 	first := appPreviewsOf(t, h, appID)
 	if len(first) != 1 || first[0].Number != 12 || first[0].Status != apppreviews.StatusReady || first[0].DeployedSHA != prSHA {
 		t.Fatalf("preview = %+v", first)
 	}
 	// The app's own build and the preview's run side by side, so they are told apart by the preview, not by order.
-	var forPreview []sitebuilds.AppPublish
-	for _, publish := range h.AppPublisher.Published() {
-		if publish.PreviewID == first[0].ID {
-			forPreview = append(forPreview, publish)
-		}
-	}
+	forPreview := publishedForPreview(h, first[0].ID)
 	if len(forPreview) != 1 || forPreview[0].AppID != appID {
 		t.Fatalf("published for the preview = %+v", forPreview)
 	}
@@ -63,7 +58,7 @@ func TestAppPullRequestPreviewIsRebuiltOnPushAndRemovedOnClose(t *testing.T) {
 	if _, err := h.DeliverPullRequest(gitprovider.PullRequestSynchronize, 12, prNewSHA, h.SiteRepo, "d-app-pr-2"); err != nil {
 		t.Fatal(err)
 	}
-	h.RunAll()
+	h.RunUntilQuiet()
 	second := appPreviewsOf(t, h, appID)
 	if len(second) != 1 || second[0].ID != first[0].ID || second[0].Hostname != first[0].Hostname || second[0].DeployedSHA != prNewSHA {
 		t.Fatalf("after a push the preview is %+v, was %+v", second, first)
@@ -72,6 +67,11 @@ func TestAppPullRequestPreviewIsRebuiltOnPushAndRemovedOnClose(t *testing.T) {
 		t.Fatal("the project lost its app")
 	}
 
+	assertCloseRemovesOnlyAClosedPullRequestsPreview(t, h, appID, first[0].ID)
+}
+
+func assertCloseRemovesOnlyAClosedPullRequestsPreview(t *testing.T, h *sitebuildstest.Harness, appID, previewID string) {
+	t.Helper()
 	if _, err := h.DeliverPullRequest(gitprovider.PullRequestClosed, 12, prNewSHA, h.SiteRepo, "d-app-pr-3"); err != nil {
 		t.Fatal(err)
 	}
@@ -85,17 +85,35 @@ func TestAppPullRequestPreviewIsRebuiltOnPushAndRemovedOnClose(t *testing.T) {
 	if got := appPreviewsOf(t, h, appID); len(got) != 0 {
 		t.Fatalf("previews after close = %+v", got)
 	}
-	var left int
-	if err := h.SQL().QueryRow(`SELECT count(*) FROM apps WHERE project_id = $1 AND preview_of IS NOT NULL`, h.Project).Scan(&left); err != nil || left != 0 {
-		t.Fatalf("preview apps left = %d, %v", left, err)
+	if left := rowCount(t, h, `SELECT count(*) FROM apps WHERE project_id = $1 AND preview_of IS NOT NULL`, h.Project); left != 0 {
+		t.Fatalf("preview apps left = %d", left)
 	}
-	var builds int
-	if err := h.SQL().QueryRow(`SELECT count(*) FROM site_builds WHERE project_id = $1 AND preview_id = $2`, h.Project, first[0].ID).Scan(&builds); err != nil || builds != 0 {
-		t.Fatalf("builds of the removed preview left = %d, %v", builds, err)
+	if builds := rowCount(t, h, `SELECT count(*) FROM site_builds WHERE project_id = $1 AND preview_id = $2`, h.Project, previewID); builds != 0 {
+		t.Fatalf("builds of the removed preview left = %d", builds)
 	}
 }
 
-func TestAppPreviewBuildRunsBesideTheAppsOwnBuild(t *testing.T) {
+func publishedForPreview(h *sitebuildstest.Harness, previewID string) []sitebuilds.AppPublish {
+	var found []sitebuilds.AppPublish
+	for _, publish := range h.AppPublisher.Published() {
+		if publish.PreviewID == previewID {
+			found = append(found, publish)
+		}
+	}
+	return found
+}
+
+func rowCount(t *testing.T, h *sitebuildstest.Harness, query string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := h.SQL().QueryRow(query, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// An app builds one thing at a time, its previews included, so a preview waits for the app's own build and still runs after it.
+func TestAppPreviewBuildRunsAfterTheAppsOwnBuild(t *testing.T) {
 	h, appID := appPreviewHarness(t, sitebuildstest.Options{})
 	if _, err := h.Service.RebuildApp(context.Background(), h.Project, appID, h.User); err != nil {
 		t.Fatal(err)
@@ -106,9 +124,9 @@ func TestAppPreviewBuildRunsBesideTheAppsOwnBuild(t *testing.T) {
 	}
 	h.Dispatcher.Tick(context.Background())
 	h.Dispatcher.Wait()
-	h.RunAll()
+	h.RunUntilQuiet()
 	if got := len(h.AppRunner.Runs()); got != 2 {
-		t.Fatalf("%d app builds ran, want the app's own and the preview's", got)
+		t.Fatalf("%d app builds ran, want the app's own and then the preview's", got)
 	}
 }
 
@@ -161,7 +179,7 @@ func TestAppPreviewOfASuspendedOrgPostsNoSuspensionMessageAndReadsFailed(t *test
 	if _, err := h.DeliverPullRequest(gitprovider.PullRequestOpened, 15, prSHA, h.SiteRepo, "d-app-susp"); err != nil {
 		t.Fatal(err)
 	}
-	h.RunAll()
+	h.RunUntilQuiet()
 	statuses := h.GitHub.Statuses(prSHA)
 	if len(statuses) != 1 || statuses[0].State != gitprovider.StatusFailure || strings.Contains(strings.ToLower(statuses[0].Description), "suspend") {
 		t.Fatalf("statuses = %+v", statuses)

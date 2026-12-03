@@ -179,12 +179,25 @@ func (s *PostgresStore) MarkRemoving(ctx context.Context, projectID, id string) 
 	return tx.Commit()
 }
 
+// Delete removes the preview and its builds. The row goes first: a build being queued holds it, so the delete waits
+// for that build to commit and the builds are deleted after it, none left naming a preview that is gone.
 func (s *PostgresStore) Delete(ctx context.Context, projectID, id string) error {
-	result, err := s.db.ExecContext(ctx, `DELETE FROM app_previews WHERE project_id = $1 AND id = $2`, projectID, id)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin preview delete: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	result, err := tx.ExecContext(ctx, `DELETE FROM app_previews WHERE project_id = $1 AND id = $2`, projectID, id)
 	if err != nil {
 		return fmt.Errorf("delete the preview: %w", err)
 	}
-	return touchedOne(result, ErrNotFound)
+	if err := touchedOne(result, ErrNotFound); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM site_builds WHERE kind = 'app' AND app_preview_id = $1`, id); err != nil {
+		return fmt.Errorf("delete the preview's builds: %w", err)
+	}
+	return tx.Commit()
 }
 
 func touchedOne(result sql.Result, none error) error {

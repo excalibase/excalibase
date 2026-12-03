@@ -28,18 +28,18 @@ const (
 		WHERE id = $1 RETURNING id, kind, COALESCE(site_id, ''), COALESCE(app_id, ''), project_id, status, trigger, commit_sha,
 	COALESCE(commit_message, ''), settings, COALESCE(delivery_id, ''), cpu_millis, memory, disk, timeout_seconds,
 	project_concurrency, COALESCE(deploy_id, ''), COALESCE(failure_kind, ''), COALESCE(failure_reason, ''), requested_by,
-	created_at, started_at, finished_at, COALESCE(preview_id, ''), requeues,
+	created_at, started_at, finished_at, COALESCE(preview_id, app_preview_id, ''), requeues,
 	CASE WHEN status = 'QUEUED' THEN COALESCE(wait_reason, '') ELSE '' END`
 	listBuildsSQL = `SELECT id, kind, COALESCE(site_id, ''), COALESCE(app_id, ''), project_id, status, trigger, commit_sha,
 	COALESCE(commit_message, ''), settings, COALESCE(delivery_id, ''), cpu_millis, memory, disk, timeout_seconds,
 	project_concurrency, COALESCE(deploy_id, ''), COALESCE(failure_kind, ''), COALESCE(failure_reason, ''), requested_by,
-	created_at, started_at, finished_at, COALESCE(preview_id, ''), requeues,
+	created_at, started_at, finished_at, COALESCE(preview_id, app_preview_id, ''), requeues,
 	CASE WHEN status = 'QUEUED' THEN COALESCE(wait_reason, '') ELSE '' END
 		FROM site_builds WHERE project_id = $1 AND kind = $2 AND (site_id = $3 OR app_id = $3) ORDER BY created_at DESC LIMIT $4`
 	getBuildSQL = `SELECT id, kind, COALESCE(site_id, ''), COALESCE(app_id, ''), project_id, status, trigger, commit_sha,
 	COALESCE(commit_message, ''), settings, COALESCE(delivery_id, ''), cpu_millis, memory, disk, timeout_seconds,
 	project_concurrency, COALESCE(deploy_id, ''), COALESCE(failure_kind, ''), COALESCE(failure_reason, ''), requested_by,
-	created_at, started_at, finished_at, COALESCE(preview_id, ''), requeues,
+	created_at, started_at, finished_at, COALESCE(preview_id, app_preview_id, ''), requeues,
 	CASE WHEN status = 'QUEUED' THEN COALESCE(wait_reason, '') ELSE '' END, COALESCE(log, '')
 		FROM site_builds WHERE project_id = $1 AND kind = $2 AND (site_id = $3 OR app_id = $3) AND id = $4`
 	deliverySQL = `SELECT EXISTS (SELECT 1 FROM site_builds
@@ -47,22 +47,22 @@ const (
 	// A preview build supersedes only its own preview's; a production build only production's ($5 the preview id).
 	supersedeSQL = `UPDATE site_builds SET status = 'CANCELLED', failure_reason = $4, finished_at = NOW()
 		WHERE project_id = $1 AND kind = $2 AND (site_id = $3 OR app_id = $3) AND status = 'QUEUED'
-		AND preview_id IS NOT DISTINCT FROM NULLIF($5, '')`
+		AND COALESCE(preview_id, app_preview_id) IS NOT DISTINCT FROM NULLIF($5, '')`
 	// Production and each preview keep their own history, so a busy pull request never pushes out the site's.
 	// A preview refused before it opened has no preview id; trigger $6 keeps those apart from production.
 	trimSQL = `DELETE FROM site_builds WHERE project_id = $1 AND kind = $2 AND (site_id = $3 OR app_id = $3)
-		AND preview_id IS NOT DISTINCT FROM NULLIF($5, '') AND (trigger = 'preview') = ($6 = 'preview')
+		AND COALESCE(preview_id, app_preview_id) IS NOT DISTINCT FROM NULLIF($5, '') AND (trigger = 'preview') = ($6 = 'preview')
 		AND status IN ('SUCCEEDED', 'FAILED', 'CANCELLED')
 		AND id NOT IN (SELECT id FROM site_builds WHERE project_id = $1 AND kind = $2 AND (site_id = $3 OR app_id = $3)
-			AND preview_id IS NOT DISTINCT FROM NULLIF($5, '') AND (trigger = 'preview') = ($6 = 'preview')
+			AND COALESCE(preview_id, app_preview_id) IS NOT DISTINCT FROM NULLIF($5, '') AND (trigger = 'preview') = ($6 = 'preview')
 			ORDER BY created_at DESC LIMIT $4)`
 	// insertBuildSQL writes the build only when the project holds the site or app it names.
 	insertBuildSQL = `INSERT INTO site_builds (id, kind, site_id, app_id, project_id, status, trigger, commit_sha, commit_message,
 		settings, delivery_id, cpu_millis, memory, disk, timeout_seconds, project_concurrency, requested_by, created_at,
-		failure_kind, failure_reason, finished_at, preview_id)
+		failure_kind, failure_reason, finished_at, preview_id, app_preview_id)
 		SELECT $4, $2, CASE WHEN $2 = 'site' THEN $3 END, CASE WHEN $2 = 'app' THEN $3 END, $1, $5, $6, $7, NULLIF($8, ''), $9,
 		NULLIF($10, ''), $11, $12, $13, $14, $15, $16, $17, NULLIF($18, ''), NULLIF($19, ''), CASE WHEN $5 = 'QUEUED' THEN NULL ELSE NOW() END,
-		NULLIF($20, '')
+		CASE WHEN $2 = 'site' THEN NULLIF($20, '') END, CASE WHEN $2 = 'app' THEN NULLIF($20, '') END
 		WHERE EXISTS (SELECT 1 FROM sites WHERE $2 = 'site' AND id = $3 AND project_id = $1)
 		   OR EXISTS (SELECT 1 FROM apps WHERE $2 = 'app' AND id = $3 AND project_id = $1)`
 	// claimableSQL finds the longest-waiting queued build of the kinds asked for that fits. A build sent back with a
@@ -89,8 +89,8 @@ const (
 		      AND running.project_id = queued.project_id AND (running.site_id = queued.site_id OR running.app_id = queued.app_id)
 		      AND running.preview_id IS NOT DISTINCT FROM queued.preview_id)
 		  AND (SELECT COUNT(*) FROM site_builds WHERE status = 'RUNNING' AND project_id = queued.project_id
-		      AND kind = queued.kind AND (preview_id IS NULL) = (queued.preview_id IS NULL))
-		      < CASE WHEN queued.preview_id IS NULL THEN queued.project_concurrency ELSE $3 END
+		      AND kind = queued.kind AND (COALESCE(preview_id, app_preview_id) IS NULL) = (COALESCE(queued.preview_id, queued.app_preview_id) IS NULL))
+		      < CASE WHEN COALESCE(queued.preview_id, queued.app_preview_id) IS NULL THEN queued.project_concurrency ELSE $3 END
 		ORDER BY COALESCE(queued.retry_at, queued.created_at) LIMIT 1 FOR UPDATE SKIP LOCKED`
 	// requeueSQL sends a running build back, or cancels it when a newer one waits: $4 is added to its count,
 	// $5 seconds is its delay (NULL keeps its place in line) and $6 what it tells the customer meanwhile.
@@ -105,7 +105,7 @@ const (
 		FROM site_builds AS this
 		LEFT JOIN LATERAL (SELECT id FROM site_builds WHERE kind = this.kind AND project_id = this.project_id
 			AND (site_id = this.site_id OR app_id = this.app_id) AND status = 'QUEUED'
-			AND preview_id IS NOT DISTINCT FROM this.preview_id LIMIT 1) AS newer ON TRUE
+			AND COALESCE(preview_id, app_preview_id) IS NOT DISTINCT FROM COALESCE(this.preview_id, this.app_preview_id) LIMIT 1) AS newer ON TRUE
 		WHERE running.id = $1 AND this.id = $1 AND running.status = 'RUNNING' AND running.lease_holder = $2`
 )
 
@@ -132,16 +132,13 @@ func (s *PostgresStore) Enqueue(ctx context.Context, build *Build, keep int) (bo
 		buildTargetLock, target.ProjectID, target.Kind, target.ID); err != nil {
 		return false, fmt.Errorf("lock the %s's builds: %w", target.Kind, err)
 	}
-	if build.DeliveryID != "" {
-		var seen bool
-		if err := tx.QueryRowContext(ctx, deliverySQL, targetArgs(target, build.DeliveryID)...).Scan(&seen); err != nil {
-			return false, fmt.Errorf("check the delivery: %w", err)
-		}
-		if seen {
-			return false, nil
-		}
+	if seen, err := deliverySeen(ctx, tx, target, build.DeliveryID); err != nil || seen {
+		return false, err
 	}
 	if err := takeAppBuildSlot(ctx, tx, build); err != nil {
+		return false, err
+	}
+	if held, err := holdAppPreview(ctx, tx, build); err != nil || !held {
 		return false, err
 	}
 	if build.Status == StatusQueued {
@@ -163,6 +160,36 @@ func (s *PostgresStore) Enqueue(ctx context.Context, build *Build, keep int) (bo
 		return false, fmt.Errorf("trim the build history: %w", err)
 	}
 	return true, tx.Commit()
+}
+
+// deliverySeen says whether the target already queued a build for this webhook delivery.
+func deliverySeen(ctx context.Context, tx *sql.Tx, target Target, delivery string) (bool, error) {
+	if delivery == "" {
+		return false, nil
+	}
+	var seen bool
+	if err := tx.QueryRowContext(ctx, deliverySQL, targetArgs(target, delivery)...).Scan(&seen); err != nil {
+		return false, fmt.Errorf("check the delivery: %w", err)
+	}
+	return seen, nil
+}
+
+// holdAppPreview takes a key-share lock on the app preview a build names, so the preview cannot be deleted before the
+// build commits: its removal waits, then takes the build. A preview already gone is no build to queue. A build with
+// no app preview holds nothing.
+func holdAppPreview(ctx context.Context, tx *sql.Tx, build *Build) (bool, error) {
+	if build.Kind != KindApp || build.PreviewID == "" {
+		return true, nil
+	}
+	var one int
+	err := tx.QueryRowContext(ctx, `SELECT 1 FROM app_previews WHERE id = $1 FOR KEY SHARE`, build.PreviewID).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("hold the app preview: %w", err)
+	}
+	return true, nil
 }
 
 func (s *PostgresStore) ClaimNext(ctx context.Context, slots int, holder string, leaseUntil time.Time, kinds []string) (*Build, error) {
