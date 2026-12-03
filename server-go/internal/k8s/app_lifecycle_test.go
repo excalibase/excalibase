@@ -561,3 +561,16 @@ func TestResumeAppWorkload_AnUnknownPlanChangesNothing(t *testing.T) {
 		t.Fatalf("replicas = %d, the app must stay paused", got)
 	}
 }
+
+// A disk job's pod carries the job's result; the next run must not start while the old one is still in the API.
+func TestDeleteDiskJob_StillWaitsForAnEndedPod(t *testing.T) {
+	c, clientset := newLifecycleFakeClient()
+	pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "disk-job-1", Namespace: testNamespace, Labels: map[string]string{"job-name": "disk-job"}}}
+	pod.Status.Phase = corev1.PodSucceeded
+	if _, err := clientset.CoreV1().Pods(testNamespace).Create(context.Background(), pod, metav1.CreateOptions{}); err != nil {
+		t.Fatalf("seed pod: %v", err)
+	}
+	if err := c.deleteDiskJob(context.Background(), testNamespace, "disk-job", shortWait); !errors.Is(err, ErrAppPodsRemain) {
+		t.Errorf("err = %v, the old job's pod is still in the API", err)
+	}
+}
