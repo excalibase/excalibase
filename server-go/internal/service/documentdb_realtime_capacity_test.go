@@ -102,7 +102,7 @@ func TestProvisioningADocumentDBProjectCountsTheDocumentWatcher(t *testing.T) {
 			capacity.Pods = capacity.AllocatablePods - int64(5+projectSidecarPods)
 			svc.k8sClient.(*k8s.MockClient).Capacity = capacity
 			_, err := svc.Provision(context.Background(), documentDBRequest("docs", true))
-			if refused := errors.Is(err, ErrNoPodSlots); refused != on {
+			if errors.Is(err, ErrNoPodSlots) != on {
 				t.Fatalf("err = %v, want refused=%t", err, on)
 			}
 		})

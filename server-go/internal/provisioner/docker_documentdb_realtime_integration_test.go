@@ -107,8 +107,8 @@ FROM pg_publication_tables WHERE pubname = '`+config.DocumentDBWatcherPublicatio
 		t.Fatalf("the publication holds %q beside the document schema", published)
 	}
 	// The whole schema is published; its tables that hold no collection (retryable_writes) the watcher withholds.
-	if got := project.sql(ctx, t, `SELECT count(*) FROM pg_publication_tables WHERE pubname = '`+config.DocumentDBWatcherPublication+`'
-AND schemaname = 'documentdb_data' AND tablename LIKE 'documents_%'`); got == "0" {
+	if project.sql(ctx, t, `SELECT count(*) FROM pg_publication_tables WHERE pubname = '`+config.DocumentDBWatcherPublication+`'
+AND schemaname = 'documentdb_data' AND tablename LIKE 'documents_%'`) == "0" {
 		t.Fatal("no collection table is published")
 	}
 	if set := project.sql(ctx, t, config.DocumentDBRealtimePublicationCheckSQL); set != "t" {
@@ -167,7 +167,7 @@ func TestDockerDocumentDBRealtimeExistingProjectRestartsOnlyWhenAllowed(t *testi
 	defer cancel()
 	project := realtimeDocumentDB(ctx, t, "it-ddbex", false)
 	project.sql(ctx, t, `SELECT documentdb_api.create_collection('shop', 'orders')`)
-	if got := project.replicaIdentity(ctx, t, "orders"); got == "f" {
+	if project.replicaIdentity(ctx, t, "orders") == "f" {
 		t.Fatal("realtime off, yet the collection logs whole documents")
 	}
 
@@ -176,7 +176,7 @@ func TestDockerDocumentDBRealtimeExistingProjectRestartsOnlyWhenAllowed(t *testi
 	if !errors.Is(err, ErrDocumentDBRealtimeNeedsRestart) {
 		t.Fatalf("err %v, want the restart named", err)
 	}
-	if level := project.sql(ctx, t, "SHOW wal_level"); level == "logical" {
+	if project.sql(ctx, t, "SHOW wal_level") == "logical" {
 		t.Fatal("a refused step changed the server")
 	}
 	restarted, err := project.p.EnableDocumentDBRealtime(ctx, project.projectID, project.result.Namespace, walCap, true)
