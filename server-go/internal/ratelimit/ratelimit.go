@@ -62,6 +62,18 @@ func (l *Limiter) Take(ctx context.Context, key string) (Result, error) {
 	return l.counter.Take(ctx, l.scope+"|"+key, l.limit, l.window)
 }
 
+// RetryAfter is how long a refused caller waits for its window to end: whole seconds, at least one
+// and at most the window. A refusal that names no window (WindowStart zero, a hit that raced the
+// window's creation) says one second, since the window's end is unknown.
+func (l *Limiter) RetryAfter(refused Result, now time.Time) time.Duration {
+	if refused.WindowStart.IsZero() {
+		return time.Second
+	}
+	left := refused.WindowStart.Add(l.window).Sub(now)
+	left = min(max(left, 0), l.window)
+	return max(time.Second, (left+time.Second-1)/time.Second*time.Second)
+}
+
 // Refund gives back the hit a Take returned, if its window is still open.
 func (l *Limiter) Refund(ctx context.Context, key string, taken Result) error {
 	return l.counter.Refund(ctx, l.scope+"|"+key, taken.WindowStart)
