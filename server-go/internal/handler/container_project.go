@@ -53,6 +53,7 @@ func (h *ContainerProjectHandler) SetOrgGuard(guard *orgguard.Guard) { h.guard =
 
 const (
 	errContainerNotEmpty = "this project still holds services; delete them first"
+	errContainerBackups  = "this project still has service backups; delete them first"
 	errContainerFailed   = "the project request failed"
 )
 
@@ -164,6 +165,8 @@ func (h *ContainerProjectHandler) Delete(w http.ResponseWriter, r *http.Request)
 	switch {
 	case errors.Is(err, storage.ErrContainerNotEmpty):
 		httpError(w, errContainerNotEmpty, http.StatusConflict)
+	case errors.Is(err, storage.ErrContainerHasBackups):
+		httpError(w, errContainerBackups, http.StatusConflict)
 	case err != nil:
 		httpError(w, errContainerFailed, http.StatusInternalServerError)
 	default:
