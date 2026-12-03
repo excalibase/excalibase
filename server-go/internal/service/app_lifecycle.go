@@ -240,15 +240,31 @@ func (s *AppDeployService) DeleteApp(ctx context.Context, projectID, appID strin
 	}
 	// DELETING first: a pull request that opens now finds the app going and gets no preview. A preview's app
 	// refers to its parent, so the previews go before the workload; one that stays leaves the delete to retry.
-	if s.previews != nil && app.PreviewOf == "" {
-		if err := s.previews.RemoveAllOf(ctx, projectID, appID); err != nil {
-			return fmt.Errorf("remove the app's previews: %w", err)
-		}
+	if err := s.removePreviewsOf(ctx, app); err != nil {
+		return err
 	}
 	s.cancelActive(appID)
 	if err := s.deleteWorkload(ctx, projectID, appID); err != nil {
 		return err
 	}
+	if err := s.releaseAppReferences(ctx, projectID, appID); err != nil {
+		return err
+	}
+	return s.apps.Delete(projectID, appID)
+}
+
+func (s *AppDeployService) removePreviewsOf(ctx context.Context, app *apphost.App) error {
+	if s.previews == nil || app.PreviewOf != "" {
+		return nil
+	}
+	if err := s.previews.RemoveAllOf(ctx, app.ProjectID, app.ID); err != nil {
+		return fmt.Errorf("remove the app's previews: %w", err)
+	}
+	return nil
+}
+
+// releaseAppReferences drops what outlives the workload: secret values and the CORS origin.
+func (s *AppDeployService) releaseAppReferences(ctx context.Context, projectID, appID string) error {
 	if s.secrets != nil {
 		if _, err := s.secrets.DeletePrefix(apphost.AppSecretPrefix(projectID, appID)); err != nil {
 			return fmt.Errorf("delete the app's secret values: %w", err)
@@ -259,7 +275,7 @@ func (s *AppDeployService) DeleteApp(ctx context.Context, projectID, appID strin
 			return fmt.Errorf("remove the app's origin from the CORS allowlist: %w", err)
 		}
 	}
-	return s.apps.Delete(projectID, appID)
+	return nil
 }
 
 // deleteWorkload treats a project with no namespace as holding no workload: nothing was ever deployed into it.
