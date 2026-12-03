@@ -97,6 +97,21 @@ func TestAFunctionRuntimeThatCannotBeCappedIsStopped(t *testing.T) {
 	}
 }
 
+func TestApplyCapWithTheSameCapLeavesTheRuntimeAlone(t *testing.T) {
+	host, engine := functionRuntime(t, withLimiter)
+	ctx := context.Background()
+	if err := host.Ensure(ctx, functionScope, cappedSpec(functionCap)); err != nil {
+		t.Fatal(err)
+	}
+	oldID := onlyFunctionRuntime(t, engine).id
+	if changed, err := host.ApplyCap(ctx, functionScope, functionCap); err != nil || changed {
+		t.Fatalf("the same cap: changed = %v, %v", changed, err)
+	}
+	if onlyFunctionRuntime(t, engine).id != oldID {
+		t.Fatal("an unchanged cap must leave the runtime alone")
+	}
+}
+
 func TestApplyCapChangesTheCapByReplacingTheRuntimeWithTheSameConfiguration(t *testing.T) {
 	host, engine := functionRuntime(t, withLimiter)
 	ctx := context.Background()
@@ -104,18 +119,7 @@ func TestApplyCapChangesTheCapByReplacingTheRuntimeWithTheSameConfiguration(t *t
 		t.Fatal(err)
 	}
 	before := onlyFunctionRuntime(t, engine)
-	oldID, config, secret := before.id, before.config.Labels[labelFunctionConfig], ""
-	for _, env := range before.config.Env {
-		if strings.HasPrefix(env, "RUNTIME_SECRET=") {
-			secret = env
-		}
-	}
-	if changed, err := host.ApplyCap(ctx, functionScope, functionCap); err != nil || changed {
-		t.Fatalf("the same cap: changed = %v, %v", changed, err)
-	}
-	if onlyFunctionRuntime(t, engine).id != oldID {
-		t.Fatal("an unchanged cap must leave the runtime alone")
-	}
+	oldID, config, secret := before.id, before.config.Labels[labelFunctionConfig], secretEnvOf(before)
 	changed, err := host.ApplyCap(ctx, functionScope, 2*functionCap)
 	if err != nil || !changed {
 		t.Fatalf("a new cap: changed = %v, %v", changed, err)
@@ -130,7 +134,21 @@ func TestApplyCapChangesTheCapByReplacingTheRuntimeWithTheSameConfiguration(t *t
 	if !slices.Contains(after.config.Env, secret) || after.host.Runtime != "runsc" || !slices.Equal(after.networks, []string{host.networkName(functionScope)}) {
 		t.Errorf("the replacement lost its secret, sandbox or network: env %v, runtime %q, networks %v", after.config.Env, after.host.Runtime, after.networks)
 	}
-	command := strings.Join(limiterCommand(2*functionCap), " ")
+	assertCapSet(t, engine, 2*functionCap)
+}
+
+func secretEnvOf(runtime *fakeContainer) string {
+	for _, env := range runtime.config.Env {
+		if strings.HasPrefix(env, "RUNTIME_SECRET=") {
+			return env
+		}
+	}
+	return ""
+}
+
+func assertCapSet(t *testing.T, engine *fakeEngine, bitsPerSecond int64) {
+	t.Helper()
+	command := strings.Join(limiterCommand(bitsPerSecond), " ")
 	if shaped := engine.theLimiterCreated(); shaped == nil || !strings.Contains(strings.Join(append(slices.Clone(shaped.config.Entrypoint), shaped.config.Cmd...), " "), command) {
 		t.Errorf("the new cap is not set: %v", engine.calls)
 	}
