@@ -9,6 +9,8 @@
 //	PROXY_PORT_BIND_IPS   host addresses ports may publish on (default 127.0.0.1)
 //	PROXY_RUNTIMES        OCI runtimes containers may ask for (optional, e.g. runsc)
 //	PROXY_EDGE_CONTAINER  the edge, the one unmanaged container that may join project networks (optional)
+//	PROXY_FUNCTION_CALLER provisioning, the one unmanaged container that may join each project's
+//	function runtime network (needs PROXY_NETWORK_PREFIX; optional)
 //	PROXY_LIMITER_IMAGES digest-pinned images that may hold NET_ADMIN, only in an app's
 //	network namespace, to cap its outbound bandwidth (EXC-899); unset gives NET_ADMIN to nobody.
 //	PROXY_NETNS_JOIN_IMAGES digest-pinned images that may join a managed
@@ -224,6 +226,13 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if edge != "" && !containerName.MatchString(edge) {
 		return config{}, fmt.Errorf("PROXY_EDGE_CONTAINER %q is not a container name", edge)
 	}
+	functionCaller := getenv("PROXY_FUNCTION_CALLER")
+	if functionCaller != "" && !containerName.MatchString(functionCaller) {
+		return config{}, fmt.Errorf("PROXY_FUNCTION_CALLER %q is not a container name", functionCaller)
+	}
+	if functionCaller != "" && networkPrefix == "" {
+		return config{}, errors.New("PROXY_FUNCTION_CALLER needs PROXY_NETWORK_PREFIX: the runtime networks are named under it")
+	}
 	aliases, err := edgeAliases(getenv("PROXY_EDGE_ALIASES"), edge)
 	if err != nil {
 		return config{}, err
@@ -277,6 +286,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 			Runtimes:        splitList(getenv("PROXY_RUNTIMES")),
 			ContainerPrefix: containerPrefix,
 			EdgeContainer:   edge,
+			FunctionCaller:  functionCaller,
 			EdgeAliases:     aliases,
 			NetnsJoinImages: joinImages,
 			LimiterImages:   limiterImages,

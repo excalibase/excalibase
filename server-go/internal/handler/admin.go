@@ -45,6 +45,9 @@ type AdminHandler struct {
 	prom      promQuerier // nil-safe — usage stats fall back to "unknown" if Prometheus is unreachable
 	// facts names each project's org and owner and supplies stored usage; nil leaves them out.
 	facts ProjectFactsLookup
+	// teardownStore and teardownRemover finish a container the old binary left marked DELETED; nil answers 503.
+	teardownStore   ContainerTeardownStore
+	teardownRemover StuckServiceRemover
 }
 
 // ProjectFactsLookup reads every project's org, owner and latest stored usage.
@@ -100,6 +103,10 @@ func (h *AdminHandler) Routes(r chi.Router) {
 	// credential scoped to one project must not reach platform-wide authority.
 	r.With(auth.RequirePermission(auth.PermDelete), auth.RequireUnrestrictedCredential).
 		Delete("/projects/{projectId}", h.ForceDropProject)
+	// Finishing a stuck container deletes apps and sites of a tenant the caller is never bound to,
+	// so it refuses a narrowed PAT as a force drop does.
+	r.With(auth.RequirePermission(auth.PermDelete), auth.RequireUnrestrictedCredential).
+		Post("/projects/{projectId}/finish-teardown", h.FinishTeardown)
 	r.With(auth.RequirePermission(auth.PermManageOrgs)).Delete("/orgs/{orgId}", h.RevokeOrg)
 }
 

@@ -45,17 +45,22 @@ type AppConfig struct {
 	WatcherImage string
 	// WatcherNatsURL and DockerCDCNetwork are where a single host's watchers
 	// reach NATS (EXC-612): its URL on the bus network, and that network.
-	WatcherNatsURL    string
-	DockerCDCNetwork  string
-	DenoRuntimeURL    string
+	WatcherNatsURL   string
+	DockerCDCNetwork string
+	DenoRuntimeURL   string
+	// DenoRuntimeURLEnv is what the operator named as the runtime, empty when nothing; a single host has none unless it does (EXC-965).
+	DenoRuntimeURLEnv string
 	DenoRuntimeSecret string
 	DenoNamespace     string
 	DenoRuntimeImage  string
 	// DenoProvisioningURL is provisioning's in-cluster address a project's
 	// function runtime calls for ctx.storage (EXC-518).
 	DenoProvisioningURL string
-	VaultURL            string
-	VaultPAT            string
+	// FunctionCallerContainer is provisioning's own container, which joins each project's
+	// function runtime network on a single host (FUNCTION_CALLER_CONTAINER, EXC-965).
+	FunctionCallerContainer string
+	VaultURL                string
+	VaultPAT                string
 	// VaultUnseal is how the in-process vault unseals at boot; main loads and
 	// validates it with LoadVaultUnseal (EXC-485).
 	VaultUnseal VaultUnseal
@@ -70,7 +75,9 @@ type AppConfig struct {
 	// are set too, every request on that host must carry a valid Cloudflare
 	// Access assertion, so a forged Host header sent straight to the origin
 	// gets nothing.
-	AdminHost             string
+	AdminHost string
+	// TriageOwnerRefKey keys the owner reference the abuse triage agent reads (EXC-756); required while behaviour review is on.
+	TriageOwnerRefKey     string
 	AdminAccessTeamDomain string
 	AdminAccessAud        string
 	StudioURL             string // Studio origin that emailed verification and reset links open
@@ -223,6 +230,12 @@ type AppConfig struct {
 	// EXCALIBASE_SCHEDULER_ENABLED=false leaves it off (operators running
 	// the worker out of process don't want a replica competing for claims).
 	SchedulerEnabled bool
+	// DueWorkEnabled runs function tasks, function cron and scheduled backups
+	// from the shared due-work table (EXC-424) instead of the per-project sweep
+	// and the per-replica backup cron. Off keeps those, so the cutover is one
+	// switch; the table is kept current either way.
+	// EXCALIBASE_DUE_WORK_ENABLED.
+	DueWorkEnabled bool
 	// SchedulerPollInterval is the task-queue cadence
 	// (EXCALIBASE_SCHEDULER_POLL_MS) and SchedulerCronInterval the cron
 	// registry cadence (EXCALIBASE_CRON_POLL_MS).
@@ -261,6 +274,10 @@ type AppConfig struct {
 	// are the bounds the tenant cannot outlast.
 	ProjectDBStatementTimeout time.Duration
 	ProjectDBLockTimeout      time.Duration
+	// SQLLockTimeout and SQLLockRetries bound how long SQL run from Studio or
+	// MCP waits for a lock before it says the table is busy (EXC-934).
+	SQLLockTimeout time.Duration
+	SQLLockRetries int
 
 	// WALArchiveAlertAfter is how long a database's WAL archiving may fail
 	// before the platform raises an alert (EXC-784).
@@ -494,7 +511,7 @@ type AppConfig struct {
 //   - Uses Postgres for platform store + vault backend, auto-init/unseal at boot
 //   - Single default org, no tier enforcement, no billing endpoints
 func (c AppConfig) IsCloud() bool {
-	return c.DeploymentMode == "cloud"
+	return c.DeploymentMode == modeCloud
 }
 
 // Validate rejects unsupported config combinations at boot (fail-fast).
@@ -503,6 +520,9 @@ func (c AppConfig) IsCloud() bool {
 // a multi-tenant control plane on a runtime with no cross-tenant isolation, so
 // it is refused rather than silently insecure.
 func (c AppConfig) Validate() error {
+	if err := validateDeploymentMode(c.DeploymentMode); err != nil {
+		return err
+	}
 	if c.ProvisionerMode == "docker" && c.IsCloud() {
 		return errDockerCloudUnsupported
 	}
@@ -575,8 +595,35 @@ func Load() AppConfig {
 	return cfg
 }
 
+const (
+	modeSelfHosted = "selfhosted"
+	modeCloud      = "cloud"
+	// emptyModeSet stands for DEPLOYMENT_MODE set to an empty string, which must not pass for unset.
+	emptyModeSet = "<empty>"
+)
+
+// loadDeploymentMode is selfhosted only when the variable is unset. Any value that is set is kept as
+// written, so a typo or stray space reaches Validate and stops the boot instead of running as self-hosted.
+func loadDeploymentMode() string {
+	value, set := os.LookupEnv("DEPLOYMENT_MODE")
+	switch {
+	case !set:
+		return modeSelfHosted
+	case value == "":
+		return emptyModeSet
+	}
+	return value
+}
+
+func validateDeploymentMode(mode string) error {
+	if mode == "" || mode == modeSelfHosted || mode == modeCloud {
+		return nil // "" is the zero value of a config nothing loaded
+	}
+	return fmt.Errorf("DEPLOYMENT_MODE %q is not %q or %q: a mode nothing recognises must not run as self-hosted, which serves /api/admin on every host", mode, modeSelfHosted, modeCloud)
+}
+
 func load() AppConfig {
-	deploymentMode := envOr("DEPLOYMENT_MODE", "selfhosted")
+	deploymentMode := loadDeploymentMode()
 	return AppConfig{
 		AutoPauseEnabled:         envBool("EXCALIBASE_AUTOPAUSE_ENABLED", deploymentMode == "cloud"),
 		AutoPauseInterval:        envDuration("EXCALIBASE_AUTOPAUSE_INTERVAL", defaultAutoPauseInterval),
@@ -606,16 +653,19 @@ func load() AppConfig {
 		WatcherNatsURL:                 os.Getenv("WATCHER_NATS_URL"),
 		DockerCDCNetwork:               os.Getenv("DOCKER_CDC_NETWORK"),
 		DenoRuntimeURL:                 envOr("DENO_RUNTIME_URL", "http://deno-runtime.serverless.svc.cluster.local:8000"),
+		DenoRuntimeURLEnv:              os.Getenv("DENO_RUNTIME_URL"),
 		DenoRuntimeSecret:              envOr("DENO_RUNTIME_SECRET", ""),
 		DenoNamespace:                  envOr("DENO_NAMESPACE", "serverless"),
 		DenoRuntimeImage:               os.Getenv("DENO_RUNTIME_IMAGE"),
 		DenoProvisioningURL:            os.Getenv("DENO_PROVISIONING_URL"),
+		FunctionCallerContainer:        envOr("FUNCTION_CALLER_CONTAINER", "excalibase-provisioning"),
 		VaultURL:                       envOr("VAULT_URL", ""),
 		VaultPAT:                       envOr("VAULT_PAT", ""),
 		DeploymentMode:                 deploymentMode,
 		PublicBaseURL:                  envOr("PUBLIC_BASE_URL", "https://api.excalibase.io"),
 		MCPDataPlaneURL:                mcpDataPlaneURL(),
 		AdminHost:                      strings.ToLower(strings.TrimSpace(os.Getenv("ADMIN_HOST"))),
+		TriageOwnerRefKey:              strings.TrimSpace(os.Getenv("TRIAGE_OWNER_REF_KEY")),
 		AdminAccessTeamDomain:          strings.ToLower(strings.TrimSpace(os.Getenv("ADMIN_ACCESS_TEAM_DOMAIN"))),
 		AdminAccessAud:                 strings.TrimSpace(os.Getenv("ADMIN_ACCESS_AUD")),
 		InsecureCookies:                os.Getenv("STUDIO_INSECURE_COOKIES") == "true",
@@ -665,6 +715,7 @@ func load() AppConfig {
 		PlatformDBMaxConns:             envPlatformDBMaxConns(),
 		ProvisioningReplicas:           envPositiveInt("PROVISIONING_REPLICAS", 1),
 		SchedulerEnabled:               envBool("EXCALIBASE_SCHEDULER_ENABLED", true),
+		DueWorkEnabled:                 envBool("EXCALIBASE_DUE_WORK_ENABLED", false),
 		SchedulerPollInterval:          envMillis("EXCALIBASE_SCHEDULER_POLL_MS", defaultSchedulerPoll),
 		SchedulerCronInterval:          envMillis("EXCALIBASE_CRON_POLL_MS", defaultSchedulerCronPoll),
 		AutoMigrate:                    envBool("EXCALIBASE_AUTO_MIGRATE", true),
@@ -681,6 +732,8 @@ func load() AppConfig {
 		ProjectDBMaxPools:              envPositiveInt("EXCALIBASE_PROJECT_DB_MAX_POOLS", 64),
 		ProjectDBStatementTimeout:      envMillis("EXCALIBASE_PROJECT_DB_STATEMENT_TIMEOUT_MS", defaultProjectDBStatementTimeout),
 		ProjectDBLockTimeout:           envMillis("EXCALIBASE_PROJECT_DB_LOCK_TIMEOUT_MS", defaultProjectDBLockTimeout),
+		SQLLockTimeout:                 envMillis("EXCALIBASE_SQL_LOCK_TIMEOUT_MS", defaultSQLLockTimeout),
+		SQLLockRetries:                 max(0, envInt("EXCALIBASE_SQL_LOCK_RETRIES", defaultSQLLockRetries)),
 		EmailProvider:                  strings.ToLower(strings.TrimSpace(os.Getenv("EMAIL_PROVIDER"))),
 		SESAccessKeyID:                 os.Getenv("SES_ACCESS_KEY_ID"),
 		SESSecretAccessKey:             os.Getenv("SES_SECRET_ACCESS_KEY"),
@@ -760,6 +813,8 @@ const (
 	defaultSchedulerProjectTimeout   = 30 * time.Second
 	defaultProjectDBStatementTimeout = 30 * time.Second
 	defaultProjectDBLockTimeout      = 5 * time.Second
+	defaultSQLLockTimeout            = 5 * time.Second
+	defaultSQLLockRetries            = 3
 	// Comfortably past the 40s invocation timeout, so a lease only expires
 	// on a replica that died or a runtime that never answered.
 	defaultSchedulerClaimLease = 5 * time.Minute
@@ -807,6 +862,7 @@ type Flag struct {
 func (c AppConfig) FeatureFlags() []Flag {
 	return []Flag{
 		{Env: "EXCALIBASE_SCHEDULER_ENABLED", Field: "SchedulerEnabled", Enabled: c.SchedulerEnabled},
+		{Env: "EXCALIBASE_DUE_WORK_ENABLED", Field: "DueWorkEnabled", Enabled: c.DueWorkEnabled},
 		{Env: "EXCALIBASE_AUTO_MIGRATE", Field: "AutoMigrate", Enabled: c.AutoMigrate},
 		{Env: "MIGRATIONS_AT_BOOT", Field: "MigrationsAtBoot", Enabled: c.MigrationsAtBoot},
 		{Env: "EXCALIBASE_AUTOPAUSE_ENABLED", Field: "AutoPauseEnabled", Enabled: c.AutoPauseEnabled},

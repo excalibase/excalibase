@@ -403,6 +403,7 @@ func (s *AppDeployService) renderRestore(ctx context.Context, app *apphost.App, 
 	render := s.render
 	render.EnvRevision = strconv.Itoa(previous.Revision)
 	render.DeployID = previous.ID
+	render.DiskReadWriteOncePod = s.diskReadWriteOncePod(ctx)
 	render.ReusePinnedImages = s.pinningOn(ctx) && cfg.ImagePull == apphost.ImagePullPublic
 	if render.PullAuth, err = s.pullAuth(app, cfg.Image); err != nil {
 		return nil, err

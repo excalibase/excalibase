@@ -26,3 +26,28 @@ func TestServeConfig_SaysWhetherThisIsASingleHost(t *testing.T) {
 		}
 	}
 }
+
+// EXC-965: Studio learns whether this install offers functions, so a single host without a runtime says so up front.
+func TestServeConfig_SaysWhetherFunctionsAreOffered(t *testing.T) {
+	cases := map[string]struct {
+		cfg  config.AppConfig
+		want bool
+	}{
+		"kubernetes":                 {config.AppConfig{ProvisionerMode: "kubernetes"}, true},
+		"single host, no runtime":    {config.AppConfig{ProvisionerMode: "docker"}, false},
+		"single host with a runtime": {config.AppConfig{ProvisionerMode: "docker", DenoRuntimeURLEnv: "http://deno-runtime:8000"}, true},
+	}
+	for name, tc := range cases {
+		w := httptest.NewRecorder()
+		serveConfig(tc.cfg, features.NewStatic())(w, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+		var body struct {
+			Functions bool `json:"functions"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if body.Functions != tc.want {
+			t.Errorf("%s: functions = %v, want %v", name, body.Functions, tc.want)
+		}
+	}
+}

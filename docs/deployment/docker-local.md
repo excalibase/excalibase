@@ -130,7 +130,7 @@ SSH tunnel).
 | `EDGE_HTTP_PORT` / `EDGE_HTTPS_PORT` | `80` / `443` | Host ports of the edge |
 | `REGISTRATION_MODE` | `invite` | `open` lets anyone who reaches Studio sign up |
 | `ADMIN_PASSWORD` | generated | First admin's password (12+ characters). Set it again when the bootstrap log warns that the service tokens need re-minting after an upgrade |
-| `TAG` | the release this bundle came with (`1.8.0`) | Image tag of the platform services; set it to move to another release |
+| `TAG` | the release this bundle came with (`1.8.3`) | Image tag of the platform services; set it to move to another release |
 | `AIO_EDGE_SUBNET` / `AIO_DATAPLANE_SUBNET` | `10.203.250.0/28` / `10.203.250.16/28` | Change if they clash with your network |
 
 ## Object storage
@@ -728,6 +728,7 @@ as on Kubernetes (EXC-673), each behind its own setting in `.env`:
 ```bash
 FEATURE_REQUESTMETRICS=true   # Requests: calls, errors, latency per project
 FEATURE_SLOWQUERIES=true      # Slow queries: the project's costliest statements
+FEATURE_BACKFILL=true         # Batched backfills: run an UPDATE over a big table in key-range batches
 ```
 
 then `docker compose up -d`. Requests: graphql and auth count each project's
@@ -752,6 +753,7 @@ single host. On Kubernetes it restarts the database to preload the library (OPER
 | `.env` | Default | Meaning |
 |---|---|---|
 | `FEATURE_REQUESTMETRICS` | on (set `false` to turn it off) | request counting in graphql and auth, and the Requests page |
+| `FEATURE_BACKFILL` | unset (off) | batched backfills of a table's rows, with progress, stop and resume, in Studio, the API and MCP |
 | `FEATURE_SLOWQUERIES` | unset (off) | statement statistics for new Postgres projects, and the Slow queries page |
 
 ## MCP function invoke
@@ -801,7 +803,7 @@ the code.
 | Request charts, slow queries | yes, with `FEATURE_REQUESTMETRICS` / `FEATURE_SLOWQUERIES` (see Request charts and slow queries); not for DocumentDB slow queries |
 | Sites: upload deploys, and git builds with `FEATURE_SINGLEHOSTBUILDS` | where Cloudflare is configured (see Git builds of sites) |
 | Realtime (Postgres projects) | yes: a watcher per project publishes changes over NATS; not for DocumentDB or MySQL projects |
-| Edge functions | no: the bundle ships no Deno runtime |
+| Edge functions | no: the bundle ships no Deno runtime, and Studio, the API and MCP answer "functions are not available on this install" |
 | High availability (3/5 copies) | no — one machine has one disk and one kernel (ADR 0038); a tier with more than one copy is refused. Use Kubernetes across nodes |
 
 ## Checking a change

@@ -42,6 +42,9 @@ type Policy struct {
 	// EdgeContainer is the one unmanaged container that may join and leave
 	// project networks, to route to their apps; empty admits none.
 	EdgeContainer string
+	// FunctionCaller is the one unmanaged container, provisioning, that may join and leave the
+	// per-project function runtime networks (FunctionNetworkPrefix) and no others (EXC-965); empty admits none.
+	FunctionCaller string
 	// EdgeAliases are the platform's hostnames the edge alone may answer to on a
 	// project network, so apps reach api.<domain> through it (EXC-608).
 	EdgeAliases []string
@@ -61,6 +64,9 @@ type Policy struct {
 	// FenceProjectBridges admits a project network only where the host firewall covers it (EXC-687).
 	FenceProjectBridges bool
 }
+
+// FunctionNetworkPrefix follows the network prefix in the name of every function runtime's own network.
+const FunctionNetworkPrefix = "fn-"
 
 // ErrRefused wraps every policy refusal.
 var ErrRefused = errors.New("refused by the engine proxy")
@@ -281,7 +287,7 @@ func (p Policy) checkOnTheWildcard(hostConfig map[string]any, endpoints map[stri
 	}
 	buildEgress := p.NetworkPrefix + BuildEgressNetwork
 	if _, joined := endpoints[buildEgress]; joined || mode == buildEgress {
-		return refuse("network %q is the builds' proxy's alone", buildEgress)
+		return refuse(buildEgressAlone, buildEgress)
 	}
 	return nil
 }
@@ -521,3 +527,6 @@ func isZero(value any) bool {
 	}
 	return false
 }
+
+// buildEgressAlone is the refusal for a network only the builds' proxy may join.
+const buildEgressAlone = "network %q is the builds' proxy's alone"

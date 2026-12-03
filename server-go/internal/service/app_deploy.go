@@ -81,6 +81,8 @@ type AppDeployService struct {
 	registries RegistryCredentialFinder
 	// corsOrigins releases the allowlist origin an app added; nil leaves it.
 	corsOrigins CorsOriginReleaser
+	// previews removes an app's pull request previews before the app goes; nil where there are none (EXC-660).
+	previews PreviewRemover
 	// images resolves a named image to the digest a deploy pins.
 	images ImageResolver
 	// volumes reads an image's declared VOLUMEs at deploy; nil in tests that do not need them.
@@ -195,6 +197,17 @@ type CorsOriginReleaser interface {
 func (s *AppDeployService) SetCorsOriginReleaser(origins CorsOriginReleaser) {
 	s.corsOrigins = origins
 }
+
+// PreviewRemover removes every pull request preview of an app: their hidden apps refer to it, so they go first.
+type PreviewRemover interface {
+	RemoveAllOf(ctx context.Context, projectID, appID string) error
+}
+
+// SetPreviewRemover makes deleting an app remove its previews first.
+func (s *AppDeployService) SetPreviewRemover(previews PreviewRemover) { s.previews = previews }
+
+// PreviewRemoverWired says whether deleting an app removes its previews first.
+func (s *AppDeployService) PreviewRemoverWired() bool { return s.previews != nil }
 
 // pullAuth fails rather than pull anonymously when the credential cannot be
 // read. Every rollout passes here, so it is also where an image on the
@@ -479,6 +492,7 @@ func (s *AppDeployService) apply(ctx context.Context, app *apphost.App, planned 
 	render.Limits = s.limits.ForProjectTier(ctx, app.ProjectID, tierType)
 	render.EnvRevision = strconv.Itoa(deploy.Revision)
 	render.DeployID = deploy.ID
+	render.DiskReadWriteOncePod = s.diskReadWriteOncePod(ctx)
 	render.ReusePinnedImages = s.pinningOn(ctx) && cfg.ImagePull == apphost.ImagePullPublic
 	if render.PullAuth, err = s.pullAuth(app, cfg.Image); err != nil {
 		s.fail(ctx, deploy, err, namespace, name)
@@ -530,7 +544,7 @@ func (s *AppDeployService) commitWorkload(ctx context.Context, app, target *apph
 	if err := s.releaseDiskFromEarlierNames(ctx, namespace, target); err != nil {
 		return err
 	}
-	if err := s.runtime.CreateAppDisk(ctx, namespace, target, s.render.DiskStorageClass, s.diskJobs); err != nil {
+	if err := s.runtime.CreateAppDisk(ctx, namespace, target, s.render.DiskStorageClass, s.diskJobsFor(ctx)); err != nil {
 		return fmt.Errorf("create the app's disk: %w", err)
 	}
 	s.beginGapMeter(ctx, render.DeployID, namespace, k8s.AppObjectName(target.Name), target)

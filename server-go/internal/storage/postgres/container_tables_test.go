@@ -36,7 +36,7 @@ func TestNoContainerTableHasItsTargetColumnBeforeTheMigration(t *testing.T) {
 
 func TestContainerTablesGainTheirColumnAndTrigger(t *testing.T) {
 	store := testStore(t)
-	for _, table := range ContainerTables() {
+	for _, table := range append(ContainerTables(), LaterContainerTables()...) {
 		column := "container_id"
 		if syncInt(t, store, `SELECT count(*) FROM information_schema.columns WHERE table_name = $1 AND column_name = $2 AND data_type = 'text' AND is_nullable = 'YES'`, table, column) != 1 {
 			t.Errorf("%s.%s must exist, nullable text", table, column)

@@ -318,6 +318,15 @@ func (p Policy) requireManagedLabel(what string, raw any) error {
 	return nil
 }
 
+// checkFunctionCaller admits the function caller on a function runtime's own network alone.
+func (p Policy) checkFunctionCaller(network string) error {
+	prefix := p.NetworkPrefix + FunctionNetworkPrefix
+	if p.NetworkPrefix == "" || !strings.HasPrefix(network, prefix) || len(network) <= len(prefix) {
+		return refuse("%s may join only function runtime networks, not %q", p.FunctionCaller, network)
+	}
+	return nil
+}
+
 func (p Policy) underNetworkPrefix(name string) bool {
 	return p.NetworkPrefix != "" && strings.HasPrefix(name, p.NetworkPrefix) && len(name) > len(p.NetworkPrefix)
 }
@@ -428,16 +437,30 @@ func (h *Handler) checkMember(r *http.Request, network string, body []byte, disc
 	if h.policy.EdgeContainer != "" && container == h.policy.EdgeContainer {
 		return nil
 	}
-	if !disconnect && h.policy.FenceProjectBridges && network == h.policy.NetworkPrefix+BuildEgressNetwork {
-		found, err := h.inspectGuarded(r.Context(), container)
-		if err != nil {
+	if h.policy.FunctionCaller != "" && container == h.policy.FunctionCaller {
+		return h.policy.checkFunctionCaller(network)
+	}
+	if !disconnect {
+		if err := h.checkBuildEgressMember(r, network, container); err != nil {
 			return err
-		}
-		if len(found.Config.Entrypoint) == 0 || found.Config.Entrypoint[0] != BuildEgressEntrypoint {
-			return refuse("network %q is the builds' proxy's alone", network)
 		}
 	}
 	return h.requireManaged(r.Context(), container)
+}
+
+// checkBuildEgressMember keeps the builds' egress network to the builds' proxy.
+func (h *Handler) checkBuildEgressMember(r *http.Request, network, container string) error {
+	if !h.policy.FenceProjectBridges || network != h.policy.NetworkPrefix+BuildEgressNetwork {
+		return nil
+	}
+	found, err := h.inspectGuarded(r.Context(), container)
+	if err != nil {
+		return err
+	}
+	if len(found.Config.Entrypoint) == 0 || found.Config.Entrypoint[0] != BuildEgressEntrypoint {
+		return refuse(buildEgressAlone, network)
+	}
+	return nil
 }
 
 // appNameLabel names an app on a container: its service name is that, under AppServiceDomain.
@@ -477,7 +500,7 @@ func (h *Handler) checkAppRejoin(r *http.Request, network string, body []byte) (
 		return true, refuse("%s may rejoin only its own network under its own service name", name)
 	}
 	if network == h.policy.NetworkPrefix+BuildEgressNetwork {
-		return true, refuse("network %q is the builds' proxy's alone", network)
+		return true, refuse(buildEgressAlone, network)
 	}
 	own, err := h.onItsOwnNetwork(r.Context(), found, network)
 	if err != nil {

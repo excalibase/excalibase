@@ -142,15 +142,33 @@ const cronListSQL = `
 		 LIMIT $2
 	`
 
-// Tick walks the registry and enqueues each job whose next due time has
-// arrived since `last_enqueued_at`. Exported so tests can drive a
-// deterministic cycle without waiting for the 60s ticker.
+// CronSweep is what one walk of a project's registry found.
+type CronSweep struct {
+	// Enqueued is the earliest due time of a task this walk added; zero when none.
+	Enqueued time.Time
+	// Next is when a job next needs enqueuing again: the earliest last_enqueued_at
+	// still ahead among the jobs the platform accepts; zero when there are none.
+	Next time.Time
+	// Failures counts jobs whose enqueue failed; the caller should look again soon.
+	Failures int
+}
+
+// Tick walks the registry once. Exported so tests can drive a deterministic
+// cycle without waiting for the 60s ticker.
 func (cr *CronRunner) Tick(ctx context.Context) error {
+	_, err := cr.Sweep(ctx)
+	return err
+}
+
+// Sweep walks the registry and enqueues each job whose next due time has
+// arrived since `last_enqueued_at`, and reports what it did.
+func (cr *CronRunner) Sweep(ctx context.Context) (CronSweep, error) {
+	var sweep CronSweep
 	rows, err := cr.db.QueryContext(ctx, cronListSQL,
 		cr.projectID, cr.maxJobs,
 		cr.maxArgsBytes, maxCronNameLen, maxModuleNameLen, maxExportNameLen)
 	if err != nil {
-		return fmt.Errorf("list cron jobs: %w", err)
+		return sweep, fmt.Errorf("list cron jobs: %w", err)
 	}
 	defer rows.Close()
 	now := cr.now()
@@ -161,7 +179,7 @@ func (cr *CronRunner) Tick(ctx context.Context) error {
 			lastEnqueued                            sql.NullTime
 		)
 		if err := rows.Scan(&name, &projectID, &moduleName, &exportName, &args, &scheduleRaw, &lastEnqueued); err != nil {
-			return fmt.Errorf("scan cron row: %w", err)
+			return sweep, fmt.Errorf("scan cron row: %w", err)
 		}
 		if !cr.admissible(name, projectID, moduleName, exportName) {
 			continue
@@ -169,23 +187,33 @@ func (cr *CronRunner) Tick(ctx context.Context) error {
 		// A run is already queued for the future: the next one is computed
 		// only after it passes, or a moving "now" re-enqueues every tick.
 		if lastEnqueued.Valid && lastEnqueued.Time.After(now) {
+			sweep.Next = earlierOf(sweep.Next, lastEnqueued.Time)
 			continue
 		}
 		nextDue, ok := cr.nextEnqueue(projectID, name, scheduleRaw, now)
 		if !ok {
 			continue
 		}
-		// Insert the row and bump last_enqueued_at in a single transaction
-		// so the enqueue + bookkeeping advance together.
-		if err := cr.enqueue(ctx, cr.projectID, name, moduleName, exportName, args, nextDue); err != nil {
+		enqueued, err := cr.enqueue(ctx, cronJob{name: name, moduleName: moduleName, exportName: exportName, args: args, lastRead: lastEnqueued}, nextDue)
+		if err != nil {
 			cr.logger.Printf("scheduler: cron %s/%s enqueue: %v", projectID, name, err)
+			sweep.Failures++
 			continue
 		}
+		if enqueued {
+			sweep.Enqueued = earlierOf(sweep.Enqueued, nextDue)
+			sweep.Next = earlierOf(sweep.Next, nextDue)
+		}
 	}
-	if err := rows.Err(); err != nil {
-		return err
+	return sweep, rows.Err()
+}
+
+// earlierOf is the sooner of two times, where a zero time means none.
+func earlierOf(a, b time.Time) time.Time {
+	if a.IsZero() || b.Before(a) {
+		return b
 	}
-	return nil
+	return a
 }
 
 // admissible applies the rules for tenant-written registry rows: the row may
@@ -249,36 +277,48 @@ func (cr *CronRunner) deployed(name, moduleName string) bool {
 	return true
 }
 
-func (cr *CronRunner) enqueue(
-	ctx context.Context,
-	projectID, name, moduleName, exportName string,
-	args json.RawMessage,
-	nextDue time.Time,
-) error {
+// cronJob is one registry row being enqueued, with the last_enqueued_at it was read at.
+type cronJob struct {
+	name, moduleName, exportName string
+	args                         json.RawMessage
+	lastRead                     sql.NullTime
+}
+
+// enqueue adds the job's next task, but only if no other runner has advanced
+// last_enqueued_at since this one read it: the compare-and-set on that column is
+// what keeps two runners from both enqueuing one due job. It reports whether
+// this runner won.
+func (cr *CronRunner) enqueue(ctx context.Context, job cronJob, nextDue time.Time) (bool, error) {
+	projectID := cr.projectID
 	tx, err := cr.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `
+		UPDATE excalibase.excalibase_cron_jobs
+		   SET last_enqueued_at = $3
+		 WHERE project_id = $1 AND name = $2
+		   AND last_enqueued_at IS NOT DISTINCT FROM $4
+	`, projectID, job.name, nextDue, job.lastRead)
+	if err != nil {
+		return false, fmt.Errorf("bump last_enqueued_at: %w", err)
+	}
+	if won, err := res.RowsAffected(); err != nil || won == 0 {
+		return false, err
+	}
 	id, err := cr.idGen()
 	if err != nil {
-		return err
+		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO excalibase.excalibase_scheduled_functions
 		  (id, project_id, module_name, export_name, args, scheduled_for, status)
 		VALUES ($1, $2, $3, $4, $5, $6, 'pending')
-	`, id, projectID, moduleName, exportName, args, nextDue); err != nil {
-		return fmt.Errorf("insert task: %w", err)
+	`, id, projectID, job.moduleName, job.exportName, job.args, nextDue); err != nil {
+		return false, fmt.Errorf("insert task: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE excalibase.excalibase_cron_jobs
-		   SET last_enqueued_at = $3
-		 WHERE project_id = $1 AND name = $2
-	`, projectID, name, nextDue); err != nil {
-		return fmt.Errorf("bump last_enqueued_at: %w", err)
-	}
-	return tx.Commit()
+	return true, tx.Commit()
 }
 
 // nextDueAt translates a registry schedule into the absolute timestamp

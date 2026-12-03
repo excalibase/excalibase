@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/projectdb"
+	"github.com/excalibase/provisioning-poc/internal/schema"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/vaultclient"
 )
@@ -21,6 +23,7 @@ type MigrationService struct {
 	history   *MigrationHistory
 	overrides dsnOverrides
 	now       func() time.Time
+	locks     schema.LockPolicy
 }
 
 // dsnOverrides lets local dev point the tenant connection at a port-forward
@@ -37,12 +40,19 @@ func NewMigrationService(store storage.InstanceStore, vault vaultclient.VaultCli
 		vault:   vault,
 		history: history,
 		now:     time.Now,
+		locks:   schema.DefaultLockPolicy(),
 		overrides: dsnOverrides{
 			host:    os.Getenv("SCHEMA_DB_HOST"),
 			port:    os.Getenv("SCHEMA_DB_PORT"),
 			sslmode: os.Getenv("SCHEMA_DB_SSLMODE"),
 		},
 	}
+}
+
+// WithLockPolicy sets how long a migration waits for a lock and how often it is retried.
+func (s *MigrationService) WithLockPolicy(policy schema.LockPolicy) *MigrationService {
+	s.locks = policy
+	return s
 }
 
 // withProjectSSLMode lets a single host's own row state that it serves no TLS.
@@ -97,8 +107,9 @@ func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string,
 
 	start := time.Now()
 	// Runs as excalibase_app (non-superuser). lib/pq sends the whole SQL as a
-	// simple query, so multi-statement migrations execute together.
-	_, execErr := db.ExecContext(ctx, req.SQL)
+	// simple query, so multi-statement migrations execute together, and wait
+	// for locks as SQL run from Studio does (EXC-934).
+	_, execErr := s.locks.ExecPostgres(ctx, db, req.SQL)
 	elapsed := time.Since(start).Milliseconds()
 
 	// Display-only fingerprint (truncated SHA-256), not a security control.
@@ -119,6 +130,10 @@ func (s *MigrationService) ApplyMigration(ctx context.Context, projectID string,
 		record.Status = "FAILED"
 		record.ErrorMessage = execErr.Error()
 		record.Output = execErr.Error()
+		var busy *schema.LockBusyError
+		if errors.As(execErr, &busy) {
+			record.Guide = busy.Guide
+		}
 	} else {
 		record.Status = "APPLIED"
 		record.Output = "ok"

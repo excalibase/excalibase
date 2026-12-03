@@ -55,7 +55,13 @@ func TestAdvisoryLock_CancelledCallersLeakNeitherConnectionsNorLocks(t *testing.
 	if held := store.DB().Stats().InUse; held != baseline {
 		t.Fatalf("connections in use after every caller finished = %d, want the baseline %d", held, baseline)
 	}
-	if held := advisoryLocksHeld(t, store); held != 0 {
+	// A destroyed session frees its locks only once the backend notices the close.
+	var held int
+	lockDeadline := time.Now().Add(lockTestTimeout)
+	for held = advisoryLocksHeld(t, store); held != 0 && time.Now().Before(lockDeadline); held = advisoryLocksHeld(t, store) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if held != 0 {
 		t.Fatalf("%d advisory locks are parked on pooled connections nobody owns", held)
 	}
 }

@@ -44,11 +44,13 @@ func (h *ProvisioningHandler) ResizeStorage(w http.ResponseWriter, r *http.Reque
 	h.writeClusterSettings(w, r, projectID)
 }
 
-// SetCopies changes how many copies the database runs. Body: {"copies": 3}.
+// SetCopies changes how many copies the database runs. Body: {"copies": 3}; a MySQL
+// database grows only with "acceptWritePause": true (writes may stall, no way back).
 // The answer is the cluster's settings, which show the copies once they run.
 func (h *ProvisioningHandler) SetCopies(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Copies *int `json:"copies"`
+		Copies           *int `json:"copies"`
+		AcceptWritePause bool `json:"acceptWritePause"`
 	}
 	if !decodeStrict(w, r, &body) {
 		return
@@ -58,7 +60,11 @@ func (h *ProvisioningHandler) SetCopies(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	projectID := chi.URLParam(r, "projectId")
-	if err := h.svc.SetCopies(r.Context(), projectID, *body.Copies); err != nil {
+	var options []service.CopiesOption
+	if body.AcceptWritePause {
+		options = append(options, service.AcceptWritePause)
+	}
+	if err := h.svc.SetCopies(r.Context(), projectID, *body.Copies, options...); err != nil {
 		writeClusterChangeError(w, projectID, "copies change", err)
 		return
 	}
@@ -163,7 +169,7 @@ func clusterChangeStatus(err error) int {
 	case errors.Is(err, service.ErrInvalidStorageSize), errors.Is(err, service.ErrStorageShrink), errors.Is(err, service.ErrInvalidCopies), errors.Is(err, service.ErrCopiesNotEnabled),
 		errors.Is(err, config.ErrTenantParameter), errors.Is(err, service.ErrKubernetesOnly):
 		return http.StatusBadRequest
-	case errors.Is(err, k8s.ErrMySQLScaleDown), errors.Is(err, service.ErrNotForMySQL), isCopiesConflict(err):
+	case errors.Is(err, k8s.ErrMySQLScaleDown), errors.Is(err, service.ErrNotForMySQL), errors.Is(err, service.ErrWritePauseNotAccepted), isCopiesConflict(err):
 		return http.StatusConflict
 	case errors.Is(err, service.ErrStorageAbovePlan), errors.Is(err, service.ErrTierNotOrgPlan),
 		errors.Is(err, service.ErrDiskAbovePlanMax), errors.Is(err, service.ErrTierParametersOutOfBounds),
@@ -179,5 +185,5 @@ func clusterChangeStatus(err error) int {
 // isCopiesConflict is a copies request the platform understood and will not do.
 func isCopiesConflict(err error) bool {
 	return errors.Is(err, service.ErrCopiesAbovePlan) || errors.Is(err, service.ErrCopiesSingleHost) ||
-		errors.Is(err, service.ErrCopiesMySQLNotYet) || errors.Is(err, service.ErrCopiesUnknown)
+		errors.Is(err, service.ErrCopiesUnknown)
 }

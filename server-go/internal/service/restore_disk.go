@@ -35,7 +35,21 @@ func (s *ProvisioningService) RequireRestoreDiskFits(ctx context.Context, source
 	if err != nil {
 		return err
 	}
-	return s.RequireStorageForDatabase(ctx, tier.Instances, disk)
+	instances, err := s.restoreInstances(ctx, source, tier)
+	if err != nil {
+		return err
+	}
+	return s.RequireStorageForDatabase(ctx, instances, disk)
+}
+
+// restoreInstances is how many volumes a restore of source takes: the copies its source runs when copies
+// are the database's own choice, otherwise the plan's count.
+func (s *ProvisioningService) restoreInstances(ctx context.Context, source *domain.DatabaseInstance, tier config.TierConfig) (int, error) {
+	sized, err := s.restoreCopies(ctx, source, tier)
+	if err != nil {
+		return 0, err
+	}
+	return sized.Instances, nil
 }
 
 // restoreDisk is the disk a project restored from source gets on tier: the

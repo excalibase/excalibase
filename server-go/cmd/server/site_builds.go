@@ -116,8 +116,10 @@ func newSiteBuilds(args siteBuildArgs) siteBuilds {
 	dispatcher := sitebuilds.NewDispatcher(service, runner, siteBuildDispatcherOptions(cfg))
 	gitHandler := handler.NewSiteGitHandler(service, cfg.StudioURL)
 	gitHandler.SetAuditLog(args.sqlStore)
+	appHandler := handler.NewAppGitHandler(service)
+	appHandler.SetAuditLog(args.sqlStore)
 	return siteBuilds{handler: gitHandler, dispatcher: dispatcher, service: service, wired: true,
-		apps: handler.NewAppGitHandler(service), appsWired: wireClusterAppBuilds(args, provider, service, dispatcher)}
+		apps: appHandler, appsWired: wireClusterAppBuilds(args, provider, service, dispatcher)}
 }
 
 // wireClusterAppBuilds wires app builds beside a cluster's site builds; a single host's site builds run without them (EXC-677).

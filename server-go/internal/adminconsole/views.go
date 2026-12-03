@@ -106,6 +106,18 @@ type SuspendedBrief struct {
 	SuspendedAt time.Time `json:"suspendedAt"`
 }
 
+// StuckContainerBrief is a project container the old binary's delete left marked DELETED
+// because apps or sites still hang on it. It keeps its org from being deleted until they go.
+type StuckContainerBrief struct {
+	ContainerID   string    `json:"containerId"`
+	ContainerName string    `json:"containerName"`
+	OrgID         string    `json:"orgId"`
+	OrgName       string    `json:"orgName"`
+	Apps          int       `json:"apps"`
+	Sites         int       `json:"sites"`
+	MarkedAt      time.Time `json:"markedAt"`
+}
+
 // Overview is "needs attention", first on the page.
 type Overview struct {
 	NewlySuspended []SuspendedBrief `json:"newlySuspended"`

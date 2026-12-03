@@ -229,6 +229,9 @@ jobs:
       - name: Chart requires the first-admin setup token
         run: sh charts/provisioning/tests/setup-token.sh
 
+      - name: Chart always renders DEPLOYMENT_MODE
+        run: sh charts/provisioning/tests/deployment-mode.sh
+
       - name: First-admin setup token Secret
         run: |
           kubectl -n "$NS" create secret generic first-admin-token --from-literal=token="$(openssl rand -hex 32)"

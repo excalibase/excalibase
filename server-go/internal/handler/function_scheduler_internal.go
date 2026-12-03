@@ -13,6 +13,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
 	"github.com/excalibase/provisioning-poc/internal/scheduler"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -39,6 +40,9 @@ type scheduleOp struct {
 	// limit is measured against what jsonb stores rather than the wire bytes.
 	compactArgs []byte
 }
+
+// opSchedule is the op that records a task; the other op cancels one.
+const opSchedule = "schedule"
 
 var errBadScheduleOp = errors.New("invalid scheduler call")
 
@@ -82,7 +86,46 @@ func (h *FunctionHandler) InternalSchedule(w http.ResponseWriter, r *http.Reques
 		httpError(w, "could not record the scheduler calls", http.StatusInternalServerError)
 		return
 	}
+	h.wakeTasks(r.Context(), projectID, ops)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// DueNotifier tells the shared due-work table that a project's work of one kind
+// is due at the given time.
+type DueNotifier func(ctx context.Context, kind, projectID string, due time.Time) error
+
+// wakeContext detaches a wake-up from the request that caused it: the tasks are
+// committed, and a client that hung up must not cancel the announcement.
+func wakeContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+}
+
+// wakeTasks marks the project's task row due at its earliest new task. The tasks
+// are committed already, so a failed wake is logged, not returned: the row's
+// safety interval picks the tasks up, and an error here would make the runtime
+// retry calls that took effect.
+func (h *FunctionHandler) wakeTasks(ctx context.Context, projectID string, ops []scheduleOp) {
+	if h.dueNotify == nil {
+		return
+	}
+	var earliest *time.Time
+	for _, op := range ops {
+		if op.Op != opSchedule || op.ScheduledForMs == nil {
+			continue
+		}
+		due := time.UnixMilli(*op.ScheduledForMs).UTC()
+		if earliest == nil || due.Before(*earliest) {
+			earliest = &due
+		}
+	}
+	if earliest == nil {
+		return
+	}
+	ctx, cancel := wakeContext(ctx)
+	defer cancel()
+	if err := h.dueNotify(ctx, storage.DueFunctionTasks, projectID, *earliest); err != nil {
+		log.Printf("scheduler: wake the task row of %s: %v", projectID, err)
+	}
 }
 
 func decodeScheduleOps(w http.ResponseWriter, r *http.Request) ([]scheduleOp, error) {
@@ -102,7 +145,7 @@ func decodeScheduleOps(w http.ResponseWriter, r *http.Request) ([]scheduleOp, er
 		if err := validScheduleOp(body.Ops[i]); err != nil {
 			return nil, fmt.Errorf("call %d: %w", i, err)
 		}
-		if body.Ops[i].Op != "schedule" {
+		if body.Ops[i].Op != opSchedule {
 			continue
 		}
 		// Normalise the args; the authoritative size limit is measured in
@@ -124,7 +167,7 @@ func validScheduleOp(op scheduleOp) error {
 	switch op.Op {
 	case "cancel":
 		return nil
-	case "schedule":
+	case opSchedule:
 	default:
 		return fmt.Errorf("%w: op", errBadScheduleOp)
 	}

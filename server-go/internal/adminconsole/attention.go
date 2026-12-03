@@ -69,6 +69,7 @@ type AttentionQuery struct {
 type AttentionReader interface {
 	ListSuspended(ctx context.Context, query AttentionQuery) (CursorPage[SuspendedBrief], error)
 	ListFailedProjects(ctx context.Context, query AttentionQuery) (CursorPage[ProjectBrief], error)
+	ListStuckContainers(ctx context.Context, query AttentionQuery) (CursorPage[StuckContainerBrief], error)
 }
 
 // Attention serves the card's lists: validated cursor, capped page size.
@@ -119,6 +120,19 @@ func (a *Attention) FailedProjects(ctx context.Context, token string, limit int)
 	page, err := a.reader.ListFailedProjects(ctx, query)
 	if err != nil {
 		return CursorPage[ProjectBrief]{}, fmt.Errorf("list failed projects: %w", err)
+	}
+	return page, nil
+}
+
+// StuckContainers pages the containers marked DELETED that apps or sites still hold, newest first.
+func (a *Attention) StuckContainers(ctx context.Context, token string, limit int) (CursorPage[StuckContainerBrief], error) {
+	query, err := a.query(token, limit)
+	if err != nil {
+		return CursorPage[StuckContainerBrief]{}, err
+	}
+	page, err := a.reader.ListStuckContainers(ctx, query)
+	if err != nil {
+		return CursorPage[StuckContainerBrief]{}, fmt.Errorf("list stuck containers: %w", err)
 	}
 	return page, nil
 }
