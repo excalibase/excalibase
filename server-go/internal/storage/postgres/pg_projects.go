@@ -222,6 +222,15 @@ func (w *projectWriter) DeleteProject(ctx context.Context, id string) error {
 	if w.tx == nil {
 		return storage.ErrV2WriteOutsideTransaction
 	}
+	if err := w.refuseWhileBackupsRemain(ctx, id); err != nil {
+		return err
+	}
+	if err := w.clearPauseRows(ctx, id); err != nil {
+		return err
+	}
+	if err := w.clearMetricRows(ctx, id); err != nil {
+		return err
+	}
 	res, err := w.tx.ExecContext(ctx, `DELETE FROM projects WHERE id = $1`, id)
 	return requireRow(res, err, "delete project container")
 }
@@ -233,6 +242,15 @@ func (w *projectWriter) DeleteEmptyProject(ctx context.Context, id string) error
 	// The org lock is the one every add of a database takes, so the emptiness check and the delete
 	// cannot interleave with an add that commits between them.
 	if err := w.lockOrgOfProject(ctx, id); err != nil {
+		return err
+	}
+	if err := w.refuseWhileBackupsRemain(ctx, id); err != nil {
+		return err
+	}
+	if err := w.clearPauseRows(ctx, id); err != nil {
+		return err
+	}
+	if err := w.clearMetricRows(ctx, id); err != nil {
 		return err
 	}
 	res, err := w.tx.ExecContext(ctx, `DELETE FROM projects WHERE id = $1
@@ -253,6 +271,40 @@ func (w *projectWriter) DeleteEmptyProject(ctx context.Context, id string) error
 		return storage.ErrContainerNotEmpty
 	}
 	return storage.ErrContainerNotFound
+}
+
+// clearPauseRows removes a container's credit pause records. They mean nothing once the container
+// is gone, and the foreign key would refuse the delete while one remained. It runs in the delete's
+// own transaction, so a refused or failed delete rolls it back and leaves them as they were.
+func (w *projectWriter) clearPauseRows(ctx context.Context, containerID string) error {
+	if _, err := w.tx.ExecContext(ctx, `DELETE FROM service_pauses WHERE container_id = $1`, containerID); err != nil {
+		return fmt.Errorf(whatFailed, "clear the pause rows of a project container", err)
+	}
+	return nil
+}
+
+// clearMetricRows removes a container's service metric samples: derived readings of services that
+// are gone. Like the pause rows, they go in the delete's own transaction.
+func (w *projectWriter) clearMetricRows(ctx context.Context, containerID string) error {
+	if _, err := w.tx.ExecContext(ctx, `DELETE FROM service_metrics WHERE container_id = $1`, containerID); err != nil {
+		return fmt.Errorf(whatFailed, "clear the metric samples of a project container", err)
+	}
+	return nil
+}
+
+// refuseWhileBackupsRemain stops a delete while a service backup record belongs to the container.
+// The record points at stored objects only the backup path may purge, so it is never deleted here:
+// the container stays until retention or an explicit backup delete has cleared them, as the sweep
+// already waits for. A backup added between this check and the delete still hits the foreign key.
+func (w *projectWriter) refuseWhileBackupsRemain(ctx context.Context, containerID string) error {
+	var remain bool
+	if err := w.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM service_backups WHERE container_id = $1)`, containerID).Scan(&remain); err != nil {
+		return fmt.Errorf(whatFailed, "look for the service backups of a project container", err)
+	}
+	if remain {
+		return storage.ErrContainerHasBackups
+	}
+	return nil
 }
 
 // lockOrgOfProject takes the org's slot lock for the org that owns the container; a missing

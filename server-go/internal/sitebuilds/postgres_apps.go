@@ -16,11 +16,14 @@ import (
 // The two connection reads select the columns scanAppConnection reads, in its order.
 const (
 	appConnectionSQL = `SELECT app_id, project_id, provider, installation_id, repository_id, repository, branch, builder,
-	root_dir, dockerfile_path, build_args, connected_by, COALESCE(inactive_reason, ''), created_at, updated_at
+	root_dir, dockerfile_path, build_args, connected_by, COALESCE(inactive_reason, ''), created_at, updated_at, preview_settings
 	FROM app_git_connections WHERE project_id = $1 AND app_id = $2`
 	appConnectionsForPushSQL = `SELECT app_id, project_id, provider, installation_id, repository_id, repository, branch, builder,
-	root_dir, dockerfile_path, build_args, connected_by, COALESCE(inactive_reason, ''), created_at, updated_at
+	root_dir, dockerfile_path, build_args, connected_by, COALESCE(inactive_reason, ''), created_at, updated_at, preview_settings
 	FROM app_git_connections WHERE provider = $1 AND installation_id = $2 AND repository_id = $3 AND branch = $4`
+	appConnectionsForRepositorySQL = `SELECT app_id, project_id, provider, installation_id, repository_id, repository, branch, builder,
+	root_dir, dockerfile_path, build_args, connected_by, COALESCE(inactive_reason, ''), created_at, updated_at, preview_settings
+	FROM app_git_connections WHERE provider = $1 AND installation_id = $2 AND repository_id = $3`
 )
 
 // cancelAppBuildsSQL stops apps' queued and running builds, named by matching project and app id arrays.
@@ -30,14 +33,18 @@ const cancelAppBuildsSQL = `UPDATE site_builds SET status = 'CANCELLED', failure
 
 func scanAppConnection(row scanner) (*AppConnection, error) {
 	var connection AppConnection
-	var args []byte
+	var args, previews []byte
 	settings := &connection.Settings
 	err := row.Scan(&connection.AppID, &connection.ProjectID, &connection.Provider, &connection.InstallationID, &connection.RepositoryID,
 		&connection.Repository, &settings.Branch, &settings.Builder, &settings.RootDir, &settings.DockerfilePath, &args,
-		&connection.ConnectedBy, &connection.InactiveReason, &connection.CreatedAt, &connection.UpdatedAt)
+		&connection.ConnectedBy, &connection.InactiveReason, &connection.CreatedAt, &connection.UpdatedAt, &previews)
 	if err != nil {
 		return nil, err
 	}
+	if err := json.Unmarshal(previews, &connection.Previews); err != nil {
+		return nil, fmt.Errorf("decode preview settings: %w", err)
+	}
+	connection.Previews = connection.Previews.normalised()
 	if err := json.Unmarshal(args, &settings.BuildArgs); err != nil {
 		return nil, fmt.Errorf("decode build arguments: %w", err)
 	}
@@ -75,6 +82,28 @@ func (s *PostgresStore) SaveAppConnection(ctx context.Context, connection *AppCo
 	return requireTouched(result, apphost.ErrAppNotFound)
 }
 
+func (s *PostgresStore) SaveAppPreviewMode(ctx context.Context, projectID, appID, mode string) error {
+	return s.mergeAppPreviewSettings(ctx, projectID, appID, map[string]string{"mode": mode})
+}
+
+func (s *PostgresStore) SaveAppPreviewAccess(ctx context.Context, projectID, appID string, access PreviewAccess) error {
+	return s.mergeAppPreviewSettings(ctx, projectID, appID, access)
+}
+
+// mergeAppPreviewSettings writes the given keys in one statement, leaving the others as they are.
+func (s *PostgresStore) mergeAppPreviewSettings(ctx context.Context, projectID, appID string, keys any) error {
+	encoded, err := json.Marshal(keys)
+	if err != nil {
+		return fmt.Errorf("encode preview settings: %w", err)
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE app_git_connections SET preview_settings = preview_settings || $3::jsonb, updated_at = NOW()
+		WHERE app_id = $1 AND project_id = $2`, appID, projectID, encoded)
+	if err != nil {
+		return fmt.Errorf("save preview settings: %w", err)
+	}
+	return requireTouched(result, ErrNotConnected)
+}
+
 func (s *PostgresStore) DeleteAppConnection(ctx context.Context, projectID, appID string) error {
 	result, err := s.db.ExecContext(ctx, `DELETE FROM app_git_connections WHERE project_id = $1 AND app_id = $2`, projectID, appID)
 	if err != nil {
@@ -87,6 +116,24 @@ func (s *PostgresStore) AppConnectionsForPush(ctx context.Context, provider stri
 	rows, err := s.db.QueryContext(ctx, appConnectionsForPushSQL, provider, installationID, repositoryID, branch)
 	if err != nil {
 		return nil, fmt.Errorf("find the apps a push builds: %w", err)
+	}
+	defer rows.Close()
+	var found []*AppConnection
+	for rows.Next() {
+		connection, err := scanAppConnection(rows)
+		if err != nil {
+			return nil, err
+		}
+		found = append(found, connection)
+	}
+	return found, rows.Err()
+}
+
+// AppConnectionsForRepository answers every app connected to the repository, whatever its branch (EXC-660).
+func (s *PostgresStore) AppConnectionsForRepository(ctx context.Context, provider string, installationID, repositoryID int64) ([]*AppConnection, error) {
+	rows, err := s.db.QueryContext(ctx, appConnectionsForRepositorySQL, provider, installationID, repositoryID)
+	if err != nil {
+		return nil, fmt.Errorf("find the apps connected to a repository: %w", err)
 	}
 	defer rows.Close()
 	var found []*AppConnection

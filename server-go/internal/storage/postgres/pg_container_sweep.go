@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 // ownedTables hold the things a container is made of, found by container_id or by the project
@@ -68,4 +70,71 @@ func (s *Store) SweepDeletedContainers(ctx context.Context) (int, error) {
 		}
 	}
 	return removed, errors.Join(failed...)
+}
+
+// StuckServices lists the apps and sites still hanging on a container marked DELETED, found as the
+// sweep and T3 find them: by container_id, or by the project id the container was made for. A container
+// a reuse made ACTIVE again holds nothing that is stuck.
+func (s *Store) StuckServices(ctx context.Context, containerID string) ([]domain.StuckService, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT kind, project_id, id FROM (
+			SELECT 'app' AS kind, t.project_id, t.id FROM apps t JOIN projects p ON p.id = $1 AND p.status = 'DELETED'
+			  WHERE t.container_id = p.id OR (p.legacy_id IS NOT NULL AND t.project_id = p.legacy_id)
+			UNION ALL
+			SELECT 'site', t.project_id, t.id FROM sites t JOIN projects p ON p.id = $1 AND p.status = 'DELETED'
+			  WHERE t.container_id = p.id OR (p.legacy_id IS NOT NULL AND t.project_id = p.legacy_id)
+		) stuck ORDER BY kind, project_id, id`, containerID)
+	if err != nil {
+		return nil, fmt.Errorf("list what holds %s: %w", containerID, err)
+	}
+	defer rows.Close()
+	var stuck []domain.StuckService
+	for rows.Next() {
+		var service domain.StuckService
+		if err := rows.Scan(&service.Kind, &service.ProjectID, &service.ID); err != nil {
+			return nil, fmt.Errorf("read what holds %s: %w", containerID, err)
+		}
+		stuck = append(stuck, service)
+	}
+	return stuck, rows.Err()
+}
+
+// ClearDerivedRows deletes the metric samples and pause records of a container marked DELETED.
+// Service backups are never touched: a backup is deleted through its own retention and delete path.
+func (s *Store) ClearDerivedRows(ctx context.Context, containerID string) error {
+	for _, table := range []string{"service_metrics", "service_pauses"} {
+		if _, err := s.db.ExecContext(ctx, `DELETE FROM `+table+` t USING projects p WHERE p.id = t.container_id AND p.id = $1 AND p.status = 'DELETED'`, containerID); err != nil { //nolint:gosec // the table is from the fixed pair above, never from input
+			return fmt.Errorf("clear %s of %s: %w", table, containerID, err)
+		}
+	}
+	return nil
+}
+
+// HoldingBackups lists the ids of the service backups that keep a container alive.
+func (s *Store) HoldingBackups(ctx context.Context, containerID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM service_backups WHERE container_id = $1 ORDER BY id`, containerID)
+	if err != nil {
+		return nil, fmt.Errorf("list backups of %s: %w", containerID, err)
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("read a backup of %s: %w", containerID, err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+// SweepContainer removes one container marked DELETED when nothing holds it any more and says
+// whether it did; another marked container's failure never reaches this call.
+func (s *Store) SweepContainer(ctx context.Context, containerID string) (bool, error) {
+	result, err := s.db.ExecContext(ctx, deleteMarkedContainerSQL, containerID) //nolint:gosec // built from the table lists above, never from input
+	if err != nil {
+		return false, fmt.Errorf("remove marked container %s: %w", containerID, err)
+	}
+	affected, err := result.RowsAffected()
+	return affected > 0, err
 }

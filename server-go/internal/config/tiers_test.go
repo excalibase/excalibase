@@ -119,6 +119,20 @@ func TestTiersCapAppsPerProject(t *testing.T) {
 	}
 }
 
+// Owner 2026-12-02 (EXC-660): live previews of one app's pull requests, Free 1 and Standard 3.
+func TestTiersCapAppPreviewsPerProject(t *testing.T) {
+	want := map[domain.TierType]int{domain.Free: 1, domain.Standard: 3, domain.Enterprise: 10}
+	for tier, limit := range want {
+		tc, err := GetTierConfig(tier)
+		if err != nil {
+			t.Fatalf("%s: %v", tier, err)
+		}
+		if tc.MaxAppPreviews != limit {
+			t.Errorf("%s: max app previews %d, want %d", tier, tc.MaxAppPreviews, limit)
+		}
+	}
+}
+
 // EXC-620: a plan's Sites limits. FREE keeps the numbers Sites shipped with
 // (ADR 0043 decision 11); 25 MiB a file is Cloudflare's own ceiling on every plan.
 func TestTiersCarryTheirSiteLimits(t *testing.T) {

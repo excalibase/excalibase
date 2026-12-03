@@ -1,0 +1,1 @@
+DROP TABLE IF EXISTS due_work;

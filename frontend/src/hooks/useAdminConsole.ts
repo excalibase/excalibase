@@ -1,5 +1,5 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { dismissBehaviourReviews, getBehaviourReviews, getFailedProjects, getOverview, getSuspensions, getUserDetail, listAudit, listConsoleOrgs, listConsoleUsers, suspendUser, unsuspendUser, type AuditFilter, type AuditPage, type ListQuery } from '../api/adminConsole';
+import { dismissBehaviourReviews, getBehaviourReviews, getNetRawContainers, recreateNetRawContainer, getFailedProjects, getOverview, getStuckContainers, getSuspensions, getUserDetail, listAudit, listConsoleOrgs, listConsoleUsers, suspendUser, unsuspendUser, type AuditFilter, type AuditPage, type ListQuery } from '../api/adminConsole';
 
 export const useOverview = () => useQuery({ queryKey: ['admin', 'console', 'overview'], queryFn: getOverview, staleTime: 15_000 });
 
@@ -15,6 +15,7 @@ const attentionList = <T,>(key: string, read: (cursor?: string) => Promise<{ ite
 
 export const useSuspensions = () => useInfiniteQuery(attentionList('suspensions', getSuspensions));
 export const useFailedProjects = () => useInfiniteQuery(attentionList('failed-projects', getFailedProjects));
+export const useStuckContainers = () => useInfiniteQuery(attentionList('stuck-containers', getStuckContainers));
 
 export const useConsoleUsers = (query: ListQuery) =>
   useQuery({
@@ -70,5 +71,18 @@ export const useDismissBehaviour = () => {
       await dismissBehaviourReviews(ids, reason);
     },
     onSettled: () => client.invalidateQueries({ queryKey: ['admin', 'console', 'behaviour'] }),
+  });
+};
+
+// The single host's tenant containers that still hold NET_RAW; off a single host the route is absent and this reads as none.
+export const useNetRawContainers = () =>
+  useQuery({ queryKey: ['admin', 'tenant-containers', 'net-raw'], queryFn: getNetRawContainers, staleTime: 15_000, retry: false });
+
+// A recreate restarts one database, so it is asked for one container at a time and the list is read again after it.
+export const useRecreateNetRaw = () => {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (name: string) => recreateNetRawContainer(name),
+    onSettled: () => client.invalidateQueries({ queryKey: ['admin', 'tenant-containers'] }),
   });
 };

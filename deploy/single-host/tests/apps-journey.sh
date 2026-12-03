@@ -308,6 +308,27 @@ rm -f "$W/redis.pw" "$W/redis.cmd"
 $DOCKER inspect --format '{{.Config.Image}}' "$RC" 2>/dev/null | grep -q 'valkey/valkey@' && ok "the redis starter runs Valkey" || ko "the redis starter's image is not Valkey"
 remove_app "$RID"
 
+echo "== apps: the Cloudflare Tunnel connector template (EXC-926)"
+# A well-formed token for a tunnel that does not exist: the connector is made and fenced, never connected.
+( umask 077; printf '{"a":"%s","t":"%s","s":"%s"}' "$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')" \
+    "$(python3 -c 'import uuid;print(uuid.uuid4())')" "$(head -c 32 /dev/urandom | base64 | tr -d '\n')" | base64 | tr -d '\n' > "$W/tunnel.token"
+  printf '{"inputs":{"TUNNEL_TOKEN":"%s"}}' "$(cat "$W/tunnel.token")" > "$W/tunnel.body" )
+tcode=$(api -X POST "$API/projects/$PID/app-templates/cloudflare-tunnel/deploy" -d '{}' -o /dev/null -w '%{http_code}')
+[ "$tcode" = 400 ] && ok "the connector is refused without its token" || ko "deploy without a token answered $tcode"
+api -X POST "$API/projects/$PID/app-templates/cloudflare-tunnel/deploy" --data-binary "@$W/tunnel.body" > "$W/tunnel.json"
+TID=$(json 'd["apps"][0]["id"]' < "$W/tunnel.json")
+[ -n "$TID" ] && [ "$(json 'len(d.get("credentials") or [])' < "$W/tunnel.json")" = 0 ] && ok "the connector was accepted and shows nothing back" || ko "tunnel deploy: $(head -c 300 "$W/tunnel.json")"
+shape=$(api "$API/projects/$PID/apps/$TID/" | json '"%s %s %s" % (d.get("internal"), d.get("egress"), d.get("url") or "-")')
+[ "$shape" = "True cloudflare-tunnel -" ] && ok "the connector is internal, fenced and has no URL" || ko "connector shape: $shape"
+tc=
+for i in $(seq 40); do tc=$($DOCKER ps -a -q --filter "label=excalibase.app=$TID" --filter label=excalibase.component=app | head -1); [ -n "$tc" ] && break; sleep 3; done
+published=$([ -n "$tc" ] && $DOCKER inspect "$tc" --format '{{len .HostConfig.PortBindings}} {{.HostConfig.PublishAllPorts}}')
+[ "$published" = "0 false" ] && ok "the connector's container publishes no port" || ko "connector container '$tc' publishes: '$published'"
+wait_deploy "$PID" "$TID" > /dev/null
+no_platform_log_has "$W/tunnel.token" && ok "the tunnel token is in no platform log" || ko "the tunnel token leaked into a log (or was empty)"
+rm -f "$W/tunnel.token" "$W/tunnel.body" "$W/tunnel.json"
+remove_app "$TID"
+
 echo "== apps: another project cannot reach this one"
 # The single host's one organisation is on the Free plan, one project; the operator raises it.
 FREE=$(api "$API/admin/tiers/" | json 'json.dumps(dict([t for t in (d if isinstance(d,list) else d.get("tiers")) if t["tier"]=="FREE"][0], maxProjects=2))')

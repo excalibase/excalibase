@@ -1,7 +1,7 @@
 import { useState, type ComponentType } from 'react';
 import { Link } from 'react-router-dom';
 import type { UseInfiniteQueryResult, InfiniteData } from '@tanstack/react-query';
-import type { CursorPage, DomainCount, ProjectBrief, SuspendedBrief } from '../../../api/adminConsole';
+import type { CursorPage, DomainCount, ProjectBrief, StuckContainerBrief, SuspendedBrief } from '../../../api/adminConsole';
 import { serverErrorMessage } from '../../../utils/serverError';
 import { formatInstant } from '../../../utils/instant';
 import { relativeTime } from '../../../utils/relativeTime';
@@ -90,6 +90,30 @@ export function FailedColumn({ query }: { readonly query: PagedQuery<ProjectBrie
   return (
     <InfiniteColumn title="Failed projects" emptyText="None." {...columnProps(query, items)}>
       <Runs runs={runs} tone="text-red-400" Row={FailedRow} idOf={(item) => item.projectId} />
+    </InfiniteColumn>
+  );
+}
+
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+
+function StuckRow({ item }: { readonly item: StuckContainerBrief }) {
+  const name = item.containerName || item.containerId;
+  return (
+    <li className="px-1 py-0.5 text-sm" title={`${name} was marked at ${formatInstant(item.markedAt)}`}>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="truncate font-medium">{name}</span>
+        <span className="shrink-0 text-xs text-text-tertiary">{plural(item.apps, 'app')}, {plural(item.sites, 'site')}</span>
+      </div>
+      <p className="truncate text-xs text-red-400" title={item.orgId}>Blocks {item.orgName || item.orgId}</p>
+    </li>
+  );
+}
+
+export function StuckColumn({ query }: { readonly query: PagedQuery<StuckContainerBrief> }) {
+  const items = flatten(query);
+  return (
+    <InfiniteColumn title="Stuck deletions" emptyText="None." {...columnProps(query, items)}>
+      {items.map((item) => <StuckRow key={item.containerId} item={item} />)}
     </InfiniteColumn>
   );
 }

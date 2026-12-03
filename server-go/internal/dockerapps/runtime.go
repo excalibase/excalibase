@@ -98,6 +98,8 @@ type Options struct {
 type Runtime struct {
 	engine Engine
 	opts   Options
+	// functions is the per-project function runtime, set when one is wired (EXC-965); nil otherwise.
+	functions *FunctionRuntime
 	// mu serialises the per-app records and route files.
 	mu sync.Mutex
 	// probeMu serialises making the probe volume.

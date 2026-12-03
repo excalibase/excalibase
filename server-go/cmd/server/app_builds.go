@@ -13,6 +13,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/appbuilds"
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/appregistry"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/features"
@@ -20,6 +21,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
+	"github.com/excalibase/provisioning-poc/internal/trust"
 )
 
 const (
@@ -36,6 +38,17 @@ type appBuildArgs struct {
 	limits   sitebuilds.AppLimitsSource
 	// platformDB holds each project's publish lock (apphost.PostgresPublishLock).
 	platformDB *sql.DB
+	// previews is what the previews of pull requests need (EXC-660); they are used only while apppreviews is on.
+	previews appPreviewArgs
+}
+
+// appPreviewArgs are the pieces of the previews of apps that main builds.
+type appPreviewArgs struct {
+	apps   apppreviews.Apps
+	limits apppreviews.Limits
+	// gate refuses a limited account; the same gate as the builds' own, so a preview never runs where a build would not.
+	gate  *trust.Gate
+	route apphost.Route
 }
 
 // appBuildsWanted: the flag on, a registry that issues, and site git builds running in a cluster.
@@ -82,10 +95,35 @@ func enableAppBuilds(cfg config.AppConfig, client *k8s.Client, files gitprovider
 	runner := k8s.NewAppBuildRunner(client, options)
 	publisher := service.NewAppBuildPublisher(args.internal, runner, args.registry.client, args.registry.sweeper,
 		apphost.NewPostgresPublishLock(args.platformDB), args.deploys, spool)
-	builds.EnableApps(sitebuilds.AppSupport{Apps: args.apps, Limits: args.limits, Files: files, Flags: cfg.Features()})
+	support := sitebuilds.AppSupport{Apps: args.apps, Limits: args.limits, Files: files, Flags: cfg.Features()}
+	if args.previews.route.Domain == "" {
+		log.Printf("WARN: the apps have no domain (APP_DOMAIN), so previews of pull requests cannot be served and are off")
+	} else {
+		previews, err := newAppPreviews(cfg, args)
+		if err != nil {
+			return err
+		}
+		support.Previews = previews
+	}
+	builds.EnableApps(support)
 	dispatcher.EnableApps(appbuilds.NewRunner(runner), service.NewAppBuildQueuePublisher(publisher, args.apps))
 	log.Printf("INFO: app git builds on in namespace %s, sharing the site builds' %d slot(s)", cfg.AppBuild.Namespace, cfg.SiteGit.BuildSlots)
 	return nil
+}
+
+// newAppPreviews keeps the previews of pull requests (EXC-660): their rows, the hidden app each runs in, and its removal
+// through the same delete an app's owner has. Every piece is required, and the gate is the builds' own, so a missing one
+// stops the boot rather than letting a limited account run a pull request's code.
+func newAppPreviews(cfg config.AppConfig, args appBuildArgs) (*apppreviews.Service, error) {
+	previews := args.previews
+	if previews.apps == nil || previews.limits == nil || args.deploys == nil || previews.gate == nil {
+		return nil, errors.New("previews of apps need the app store, the plan's limits, the deploy service and the trust gate: a missing gate would let every account run a pull request's code")
+	}
+	service := apppreviews.NewService(apppreviews.NewPostgresStore(args.platformDB), previews.apps, args.deploys, previews.limits,
+		apppreviews.Options{Route: previews.route, MaxInstall: cfg.AppBuild.MaxPreviews, Gate: previews.gate})
+	// An app's previews refer to it, so deleting the app removes them first.
+	args.deploys.SetPreviewRemover(service)
+	return service, nil
 }
 
 // appBuildOptions share the site builds' slots, priority class and helper images; only the namespace and builders are the apps' own.

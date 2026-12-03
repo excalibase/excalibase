@@ -48,10 +48,13 @@ func (h *AppTemplateHandler) ReadRoutes(r chi.Router) {
 	r.Get("/{templateId}", h.Get)
 }
 
-const maxTemplateDeployBody = 1024
+// maxTemplateDeployBody holds every input a template may take at its longest, with room for the JSON around them.
+const maxTemplateDeployBody = apptemplate.MaxInputs*(apptemplate.MaxInputLength+128) + 1024
 
 type templateDeployRequest struct {
 	ConfirmPrivateNetwork bool `json:"confirmPrivateNetwork"`
+	// Inputs are the template's typed-in values (EXC-926), by input name.
+	Inputs apptemplate.InputValues `json:"inputs"`
 }
 
 func (h *AppTemplateHandler) List(w http.ResponseWriter, r *http.Request) {
@@ -90,12 +93,13 @@ func (h *AppTemplateHandler) Deploy(w http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&req); err != nil && !errors.Is(err, io.EOF) {
-		httpError(w, `body must be {"confirmPrivateNetwork": true|false}`, http.StatusBadRequest)
+		httpError(w, `body must be {"confirmPrivateNetwork": true|false, "inputs": {"NAME": "value"}}`, http.StatusBadRequest)
 		return
 	}
 	result, err := h.api.Deploy(r.Context(), projectID, templateID, actorID(r), service.TemplateDeployOptions{
 		ConfirmPrivateNetwork:   req.ConfirmPrivateNetwork,
 		MayChangePrivateNetwork: mayChangeNetwork(r),
+		Inputs:                  req.Inputs,
 	})
 	if err != nil {
 		writeTemplateError(w, err)
@@ -141,7 +145,7 @@ func writeTemplateError(w http.ResponseWriter, err error) {
 		httpError(w, proxy.Error(), http.StatusForbidden)
 	case errors.As(err, &registry):
 		httpError(w, registry.Error(), http.StatusForbidden)
-	case errors.Is(err, abuse.ErrEnvLoadsCode):
+	case errors.Is(err, abuse.ErrEnvLoadsCode), errors.Is(err, apptemplate.ErrBadInput):
 		httpError(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, service.ErrTemplateNotFound):
 		httpError(w, "template not found", http.StatusNotFound)

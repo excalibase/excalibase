@@ -269,7 +269,7 @@ func (h *AppDeployHandler) appPath(w http.ResponseWriter, r *http.Request) (stri
 	if !ok {
 		return "", "", false
 	}
-	appID := chi.URLParam(r, "appId")
+	appID := chi.URLParam(r, appIDParam)
 	if err := apphost.ValidateID(appID); err != nil {
 		httpError(w, "invalid appId", http.StatusBadRequest)
 		return "", "", false
@@ -390,7 +390,7 @@ func (h *AppDeployHandler) writeDiskError(w http.ResponseWriter, err error) {
 	case errors.Is(err, apphost.ErrDiskAbovePlan), errors.Is(err, service.ErrAppHasNoDisk),
 		errors.Is(err, k8s.ErrAppDiskNotExpandable), errors.Is(err, service.ErrAppDiskBelowUsage),
 		errors.Is(err, service.ErrAppDiskLowerNeedsStop), errors.Is(err, service.ErrAppDiskUsageAbovePlan),
-		errors.Is(err, storagebudget.ErrExceeded), errors.Is(err, k8s.ErrAppDiskUsageUnavailable):
+		errors.Is(err, storagebudget.ErrExceeded), errors.Is(err, k8s.ErrAppDiskUsageUnavailable), errors.Is(err, k8s.ErrAppDiskBusy):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, k8s.ErrAppDiskJob):
 		log.Printf("app disk: %v", err)
@@ -468,6 +468,8 @@ func (h *AppDeployHandler) writeError(w http.ResponseWriter, err error) {
 		errors.Is(err, storage.ErrProjectBusy),
 		errors.Is(err, k8s.ErrAppNotDeployed), errors.Is(err, k8s.ErrAppNotPaused), errors.Is(err, k8s.ErrAppImageUnreadable):
 		httpError(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, apphost.ErrPreviewsRemain):
+		httpError(w, err.Error()+"; delete again to finish", http.StatusConflict)
 	case errors.Is(err, k8s.ErrAppPodsRemain):
 		httpError(w, err.Error()+"; retry to finish", http.StatusGatewayTimeout)
 	case errors.Is(err, k8s.ErrAppRollout):

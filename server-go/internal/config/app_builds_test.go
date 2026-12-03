@@ -47,3 +47,21 @@ func TestValidateAppBuilds(t *testing.T) {
 		t.Errorf("defaults: %v", err)
 	}
 }
+
+// EXC-660: how many pull request previews the whole install holds is its own setting, 50 by default.
+func TestLoadAppBuilds_PreviewsOfAppsHaveAnInstallCap(t *testing.T) {
+	if got := loadAppBuilds().MaxPreviews; got != DefaultMaxAppPreviews {
+		t.Fatalf("default = %d, want %d", got, DefaultMaxAppPreviews)
+	}
+	t.Setenv("APP_PREVIEWS_MAX", " 12 ")
+	if got := loadAppBuilds().MaxPreviews; got != 12 {
+		t.Errorf("set = %d, want 12", got)
+	}
+	for _, bad := range []string{"0", "-3", "many"} {
+		t.Setenv("APP_PREVIEWS_MAX", bad)
+		config := AppConfig{AppTmpPercent: 25, DarkFeatures: []features.Feature{features.AppGitBuilds}, AppBuild: loadAppBuilds()}
+		if err := config.validateAppBuilds(); err == nil {
+			t.Errorf("APP_PREVIEWS_MAX=%q was accepted", bad)
+		}
+	}
+}

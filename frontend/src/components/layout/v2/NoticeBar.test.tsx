@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { NoticeBar } from './NoticeBar';
@@ -12,12 +12,12 @@ const FAR = '2099-01-01T00:00:00Z';
 const notice = (over: object = {}) => ({ id: 'n1', text: 'Stock nginx images crash until 1.8.1 ships.', level: 'incident', endsAt: FAR, ...over });
 
 // Reports when the notice request has been answered, so "the bar is absent" is only asserted afterwards.
-async function renderBar(answer: unknown) {
+async function renderBar(answer: unknown, settle: () => Promise<unknown> = () => new Promise((resolve) => setTimeout(resolve, 20))) {
   const get = vi.mocked(api.get);
   get.mockImplementation((() => (answer instanceof Error ? Promise.reject(answer) : Promise.resolve({ data: { notice: answer } }))) as never);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><NoticeBar /></QueryClientProvider>);
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  await act(async () => { await settle(); });
   expect(get).toHaveBeenCalledWith('/notices/active');
 }
 
@@ -25,7 +25,7 @@ const bar = () => screen.queryByTestId('notice-bar');
 
 describe('the notice bar', () => {
   beforeEach(() => { localStorage.clear(); vi.clearAllMocks(); });
-  afterEach(() => { vi.restoreAllMocks(); });
+  afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
   test('shows the open notice with its level', async () => {
     await renderBar(notice());
@@ -79,9 +79,13 @@ describe('the notice bar', () => {
   });
 
   test('hides itself when the notice expires', async () => {
-    await renderBar(notice({ endsAt: new Date(Date.now() + 400).toISOString() }));
+    // The clock is the test's, so a slow machine cannot let the notice expire before the first look.
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    await renderBar(notice({ endsAt: '2026-01-01T00:00:00.400Z' }), () => vi.advanceTimersByTimeAsync(20));
     expect(bar()).not.toBeNull();
-    await waitFor(() => expect(bar()).toBeNull(), { timeout: 3000 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    expect(bar()).toBeNull();
   });
 
   test('does not show a notice that has already ended', async () => {

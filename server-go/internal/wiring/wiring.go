@@ -52,9 +52,14 @@ type Deps struct {
 	FunctionRuntime bool
 	// SitesAvailable is Sites switched on with a complete Cloudflare account.
 	SitesAvailable bool
+	// DueWorkStore is the platform store's shared due-work table (EXC-424).
+	DueWorkStore bool
 	// SiteBuildRunner runs git builds of sites as Jobs, or is single-host, where they are refused by name.
 	SiteBuildRunner bool
 }
+
+// depProjectDB names the project database resolver in the requirements below.
+const depProjectDB = "project database resolver"
 
 // table declares, for every flag the platform has, what turning it on
 // requires. A flag that genuinely needs nothing says so with an empty list;
@@ -64,11 +69,17 @@ func table(deps Deps) map[string][]Dependency {
 		"EXCALIBASE_SCHEDULER_ENABLED": {
 			{Name: "function scheduler invoker", Wired: deps.SchedulerInvoker},
 			{Name: "project list", Wired: deps.SchedulerProjects},
-			{Name: "project database resolver", Wired: deps.ProjectDB},
+			{Name: depProjectDB, Wired: deps.ProjectDB},
 			{Name: "cron leader election", Wired: deps.CronLeader},
 		},
+		"EXCALIBASE_DUE_WORK_ENABLED": {
+			{Name: "due-work store", Wired: deps.DueWorkStore},
+			{Name: "function scheduler invoker", Wired: deps.SchedulerInvoker},
+			{Name: "project list", Wired: deps.SchedulerProjects},
+			{Name: depProjectDB, Wired: deps.ProjectDB},
+		},
 		"EXCALIBASE_AUTO_MIGRATE": {
-			{Name: "project database resolver", Wired: deps.ProjectDB},
+			{Name: depProjectDB, Wired: deps.ProjectDB},
 		},
 		"EXCALIBASE_AUTOPAUSE_ENABLED": {
 			{Name: "pause service", Wired: deps.PauseService},
@@ -120,6 +131,10 @@ func Features(cfg config.AppConfig, deps Deps) []Feature {
 	features := make([]Feature, 0, len(flags))
 	for _, flag := range flags {
 		requires, known := declared[flag.Env]
+		if flag.Env == "EXCALIBASE_DUE_WORK_ENABLED" && !cfg.SchedulerEnabled {
+			// Without the function scheduler the dispatcher runs backups only.
+			requires = onlyNamed(requires, "due-work store")
+		}
 		features = append(features, Feature{
 			Flag:       flag.Env,
 			Enabled:    flag.Enabled,
@@ -264,4 +279,14 @@ func knownEmailProvider(provider string) bool {
 		return true
 	}
 	return false
+}
+
+// onlyNamed keeps the one requirement with the given name.
+func onlyNamed(requires []Dependency, name string) []Dependency {
+	for _, dep := range requires {
+		if dep.Name == name {
+			return []Dependency{dep}
+		}
+	}
+	return nil
 }
