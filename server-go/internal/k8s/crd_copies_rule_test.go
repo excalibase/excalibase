@@ -40,6 +40,14 @@ func TestGrowingStartsPreferredEvenFromARequiredRule(t *testing.T) {
 	}
 }
 
+// Status that still describes an older spec proves nothing about the new copies.
+func staleStatus(t *testing.T) *unstructured.Unstructured {
+	t.Helper()
+	cluster := clusterWith(t, 3, 3, "preferred")
+	_ = unstructured.SetNestedField(cluster.Object, int64(1), "status", "instances")
+	return cluster
+}
+
 func TestRaiseSynchronousRule(t *testing.T) {
 	cases := []struct {
 		name      string
@@ -52,12 +60,15 @@ func TestRaiseSynchronousRule(t *testing.T) {
 		{"already required", clusterWith(t, 3, 3, "required"), false, "required"},
 		{"required is never lowered", clusterWith(t, 3, 1, "required"), false, "required"},
 		{"two copies stay preferred", clusterWith(t, 2, 2, "preferred"), false, "preferred"},
+		{"status still on the old spec", staleStatus(t), false, "preferred"},
 		{"one copy has no rule", clusterWith(t, 1, 1, ""), false, ""},
 	}
 	for _, c := range cases {
-		out, raised := RaiseSynchronousRule(c.cluster)
-		if raised != c.raised || durabilityOf(t, out) != c.wantAfter {
-			t.Errorf("%s: raised %v rule %q; want %v %q", c.name, raised, durabilityOf(t, out), c.raised, c.wantAfter)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			out, raised := RaiseSynchronousRule(c.cluster)
+			if raised != c.raised || durabilityOf(t, out) != c.wantAfter {
+				t.Errorf("raised %v rule %q; want %v %q", raised, durabilityOf(t, out), c.raised, c.wantAfter)
+			}
+		})
 	}
 }

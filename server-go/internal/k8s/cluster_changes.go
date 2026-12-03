@@ -323,7 +323,13 @@ func holdRequiredRule(before *unstructured.Unstructured, spec map[string]interfa
 	if postgresql == nil {
 		return
 	}
-	postgresql["synchronous"] = map[string]interface{}{syncMethodField: "any", "number": int64(1), dataDurabilityField: durabilityRequired}
+	postgresql[synchronousField] = synchronousRule(durabilityRequired)
+}
+
+// synchronousRule is the replication rule a cluster carries: one standby of any
+// must confirm, as strictly as durability says.
+func synchronousRule(durability string) map[string]interface{} {
+	return map[string]interface{}{syncMethodField: "any", "number": int64(1), dataDurabilityField: durability}
 }
 
 // RaiseSynchronousRule is a copy of the cluster whose rule is raised from
@@ -332,6 +338,11 @@ func holdRequiredRule(before *unstructured.Unstructured, spec map[string]interfa
 func RaiseSynchronousRule(cluster *unstructured.Unstructured) (*unstructured.Unstructured, bool) {
 	copies, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "instances")
 	ready, _, _ := unstructured.NestedInt64(cluster.Object, statusField, statusReadyInstances)
+	// Status counts the instances the operator has settled on: right after a
+	// resize it can still describe the old spec, and readiness then proves nothing.
+	if settled, found, _ := unstructured.NestedInt64(cluster.Object, statusField, "instances"); found && settled != copies {
+		return cluster, false
+	}
 	sync, found, _ := unstructured.NestedMap(cluster.Object, "spec", "postgresql", synchronousField)
 	if !found || sync[dataDurabilityField] != durabilityPreferred || synchronousDurability(int(copies), int(ready)) != durabilityRequired {
 		return cluster, false

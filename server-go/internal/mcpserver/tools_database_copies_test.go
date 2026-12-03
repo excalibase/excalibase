@@ -68,3 +68,33 @@ func TestSetDatabaseCopiesIsDarkWhileTheFeatureIsOff(t *testing.T) {
 		t.Error("a dark tool answered")
 	}
 }
+
+// A count that is no count is not met with a request for consent to remove copies: the server's own refusal is what the caller reads.
+func TestSetDatabaseCopiesLeavesAnInvalidCountToTheServer(t *testing.T) {
+	for _, copies := range []int{0, -1} {
+		routes := newFakeRoutes()
+		routes.on(http.MethodGet, provisionA+"/cluster", 200, `{"instances":3}`)
+		routes.on(http.MethodPut, copiesA, 400, `{"error":"invalid copies"}`)
+		settings := testSettings
+		settings.Features = features.NewStatic(features.DBHA)
+		cs := sessionWith(t, routes, &recordingAudit{}, writeCaller(), settings)
+		res := callTool(t, cs, "set_database_copies", map[string]any{"project_id": testProjectA, "copies": copies})
+		if !res.IsError || strings.Contains(resultText(res), "accept_removing_copies") {
+			t.Errorf("copies %d: error %v, text %q; want the server's refusal, not a request for consent", copies, res.IsError, resultText(res))
+		}
+	}
+}
+
+// Only an Admin may change copies: the server says no and the tool passes that on.
+func TestSetDatabaseCopiesPassesOnTheServersRefusalOfAMember(t *testing.T) {
+	const one = `{"tier":"STANDARD","orgTier":"STANDARD","storageSize":"5Gi","storageStart":"5Gi","storageLimit":"50Gi","storageUsedBytes":5,"instances":1,"maxCopies":3,"cpu":"1","memory":"1Gi","parameters":{},"tunableParameters":[]}`
+	routes := newFakeRoutes()
+	routes.on(http.MethodGet, provisionA+"/cluster", 200, one)
+	routes.on(http.MethodPut, copiesA, 403, `{"error":"forbidden"}`)
+	settings := testSettings
+	settings.Features = features.NewStatic(features.DBHA)
+	cs := sessionWith(t, routes, &recordingAudit{}, writeCaller(), settings)
+	if res := callTool(t, cs, "set_database_copies", map[string]any{"project_id": testProjectA, "copies": 3}); !res.IsError {
+		t.Error("a refused member change came back as a success")
+	}
+}

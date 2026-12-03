@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -17,7 +16,12 @@ import (
 type CopiesReconcilerConfig struct {
 	Instances storage.InstanceStore
 	Kube      k8s.KubeClient
-	Flags     features.Flags
+	// CopiesOn reports whether a database's copies are its own choice (the same
+	// answer the service gives): only then is a replication rule raised, and a
+	// row that disagrees with its cluster is reported, not overwritten.
+	CopiesOn func(ctx context.Context) bool
+	// Claimer is the lease user operations hold; a project it refuses is skipped this pass.
+	Claimer ProjectOperationClaimer
 }
 
 // CopiesReconciler keeps what a database records about its copies true to its
@@ -50,18 +54,32 @@ func (r *CopiesReconciler) ReconcileOnce(ctx context.Context) CopiesReport {
 	var report CopiesReport
 	instances, err := r.cfg.Instances.FindAll()
 	if err != nil {
-		report.Failed = append(report.Failed, fmt.Errorf(errListProjects, err))
+		report.Failed = append(report.Failed, fmt.Errorf(listProjectsFailed, err))
 		return report
 	}
 	for _, inst := range instances {
 		if !runsOwnCluster(inst) {
 			continue
 		}
-		if err := r.reconcile(ctx, inst, &report); err != nil {
+		if err := r.reconcileClaimed(ctx, inst, &report); err != nil {
 			report.Failed = append(report.Failed, fmt.Errorf(errProjectFmt, inst.ProjectID, err))
 		}
 	}
 	return report
+}
+
+// reconcileClaimed visits one project while holding its lease, so a resize or a
+// copies change under way is not raced; a busy project waits for the next pass.
+func (r *CopiesReconciler) reconcileClaimed(ctx context.Context, inst *domain.DatabaseInstance, report *CopiesReport) error {
+	release, claimed, err := r.cfg.Claimer.Claim(ctx, inst.ProjectID, OperationCopiesReconcile)
+	if err != nil {
+		return fmt.Errorf("claim the project: %w", err)
+	}
+	if !claimed {
+		return nil
+	}
+	defer release()
+	return r.reconcile(ctx, inst, report)
 }
 
 // runsOwnCluster is a running Kubernetes database: paused ones are hibernated
@@ -71,17 +89,15 @@ func runsOwnCluster(inst *domain.DatabaseInstance) bool {
 }
 
 func (r *CopiesReconciler) reconcile(ctx context.Context, inst *domain.DatabaseInstance, report *CopiesReport) error {
-	gvr, name, field := k8s.CNPGClusterGVR, inst.ProjectID+postgresSuffix, cnpgInstancesField
-	if inst.DBType == domain.MySQL {
-		gvr, name, field = k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.ProjectID), mocoReplicasField
-	}
+	gvr, name, field := copiesCluster(inst)
 	cluster, err := r.cfg.Kube.GetCRD(ctx, gvr, inst.Namespace, name)
 	if err != nil {
 		return fmt.Errorf(errGetCRDFmt, err)
 	}
 	running, _, _ := unstructured.NestedInt64(cluster.Object, "spec", field)
-	r.recordCopies(inst, max(int(running), 1), report)
-	if inst.DBType != domain.PostgreSQL {
+	copiesOn := r.cfg.CopiesOn(ctx)
+	r.recordCopies(inst, int(max(running, 1)), copiesOn, report)
+	if inst.DBType != domain.PostgreSQL || !copiesOn {
 		return nil
 	}
 	raised, changed := k8s.RaiseSynchronousRule(cluster)
@@ -96,7 +112,7 @@ func (r *CopiesReconciler) reconcile(ctx context.Context, inst *domain.DatabaseI
 }
 
 // recordCopies fills an unrecorded row and handles one that disagrees with its cluster.
-func (r *CopiesReconciler) recordCopies(inst *domain.DatabaseInstance, running int, report *CopiesReport) {
+func (r *CopiesReconciler) recordCopies(inst *domain.DatabaseInstance, running int, copiesOn bool, report *CopiesReport) {
 	recorder, ok := r.cfg.Instances.(storage.ProjectCopiesStore)
 	if !ok {
 		return
@@ -110,7 +126,7 @@ func (r *CopiesReconciler) recordCopies(inst *domain.DatabaseInstance, running i
 	if *inst.Copies == running {
 		return
 	}
-	if features.Enabled(context.Background(), r.cfg.Flags, features.DBHA) {
+	if copiesOn {
 		report.Drift = append(report.Drift, fmt.Sprintf("%s records %d copies and runs %d", inst.ProjectID, *inst.Copies, running))
 		return
 	}
@@ -161,7 +177,7 @@ func (r *CopiesReconciler) reconcileIfLeader(ctx context.Context, leader LeaderC
 	}
 }
 
-const (
-	errListProjects = "list projects: %w"
-	errProjectFmt   = "project %s: %w"
-)
+// OperationCopiesReconcile holds the project lease while the copies reconcile visits it.
+const OperationCopiesReconcile ProjectOperation = "copies reconcile"
+
+const errProjectFmt = "project %s: %w"

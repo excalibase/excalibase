@@ -5,22 +5,24 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
 func reconcilerFor(store storage.InstanceStore, mock *k8s.MockClient, on bool) *CopiesReconciler {
-	flags := features.NewStatic()
-	if on {
-		flags = features.NewStatic(features.DBHA)
-	}
-	return NewCopiesReconciler(CopiesReconcilerConfig{Instances: store, Kube: mock, Flags: flags})
+	return reconcilerClaiming(store, mock, on, newInProcessOperationClaimer())
 }
 
-// shape puts the ops project's cluster at copies instances with ready of them
-// up and the given rule, and returns the project's row.
+func reconcilerClaiming(store storage.InstanceStore, mock *k8s.MockClient, on bool, claimer ProjectOperationClaimer) *CopiesReconciler {
+	return NewCopiesReconciler(CopiesReconcilerConfig{
+		Instances: store, Kube: mock, Claimer: claimer,
+		CopiesOn: func(context.Context) bool { return on },
+	})
+}
+
+// shapeCluster puts the ops project's cluster at copies instances with ready of
+// them up and the given rule.
 func shapeCluster(t *testing.T, mock *k8s.MockClient, copies, ready int64, durability string) {
 	t.Helper()
 	cluster := opsCluster(t, mock)
@@ -56,14 +58,16 @@ func TestCopiesReconciler_RaisesPreferredToRequiredOnlyWhenAllThreeAreReady(t *t
 		{"two copies stay preferred", 2, 2, "preferred", "preferred", 0},
 	}
 	for _, c := range cases {
-		_, store, mock := setupClusterChangeTest(t)
-		_ = store.UpdateStorageSizeIfStatus(testOpsDB, "2Gi", "ACTIVE")
-		_, _ = store.FillCopiesIfUnset(testOpsDB, int(c.copies))
-		shapeCluster(t, mock, c.copies, c.ready, c.before)
-		report := reconcilerFor(store, mock, true).ReconcileOnce(context.Background())
-		if report.Raised != c.raised || ruleOf(t, mock) != c.wantAfter {
-			t.Errorf("%s: raised %d rule %q; want %d %q (failed: %v)", c.name, report.Raised, ruleOf(t, mock), c.raised, c.wantAfter, report.Failed)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			_, store, mock := setupClusterChangeTest(t)
+			_ = store.UpdateStorageSizeIfStatus(testOpsDB, "2Gi", "ACTIVE")
+			_, _ = store.FillCopiesIfUnset(testOpsDB, int(c.copies))
+			shapeCluster(t, mock, c.copies, c.ready, c.before)
+			report := reconcilerFor(store, mock, true).ReconcileOnce(context.Background())
+			if report.Raised != c.raised || ruleOf(t, mock) != c.wantAfter {
+				t.Errorf("%s: raised %d rule %q; want %d %q (failed: %v)", c.name, report.Raised, ruleOf(t, mock), c.raised, c.wantAfter, report.Failed)
+			}
+		})
 	}
 }
 
@@ -107,4 +111,66 @@ func TestCopiesReconciler_FillsAnUnrecordedRowFromTheCluster(t *testing.T) {
 	}
 }
 
-var _ = domain.PostgreSQL
+// With per-database copies off nothing is raised: only a plan change or a copies
+// change may move a cluster's rule, as before this reconcile existed.
+func TestCopiesReconciler_RaisesNothingWhileCopiesAreOff(t *testing.T) {
+	_, store, mock := setupClusterChangeTest(t)
+	_, _ = store.FillCopiesIfUnset(testOpsDB, 3)
+	shapeCluster(t, mock, 3, 3, "preferred")
+	if report := reconcilerFor(store, mock, false).ReconcileOnce(context.Background()); report.Raised != 0 || ruleOf(t, mock) != "preferred" {
+		t.Errorf("raised %d, rule %q; want the rule untouched", report.Raised, ruleOf(t, mock))
+	}
+}
+
+// A project a user operation holds is left for the next pass.
+func TestCopiesReconciler_SkipsAProjectAnOperationHolds(t *testing.T) {
+	_, store, mock := setupClusterChangeTest(t)
+	_, _ = store.FillCopiesIfUnset(testOpsDB, 3)
+	shapeCluster(t, mock, 3, 3, "preferred")
+	claimer := newInProcessOperationClaimer()
+	release, claimed, _ := claimer.Claim(context.Background(), testOpsDB, OperationResize)
+	if !claimed {
+		t.Fatal("could not hold the project")
+	}
+	report := reconcilerClaiming(store, mock, true, claimer).ReconcileOnce(context.Background())
+	if report.Raised != 0 || len(report.Failed) != 0 || ruleOf(t, mock) != "preferred" {
+		t.Errorf("busy project: raised %d failed %v rule %q", report.Raised, report.Failed, ruleOf(t, mock))
+	}
+	release()
+	if report := reconcilerClaiming(store, mock, true, claimer).ReconcileOnce(context.Background()); report.Raised != 1 {
+		t.Errorf("once free: raised %d, want 1", report.Raised)
+	}
+}
+
+// Only a running Kubernetes database has a cluster to visit.
+func TestRunsOwnCluster(t *testing.T) {
+	active := string(domain.StatusActive)
+	cases := map[string]struct {
+		inst *domain.DatabaseInstance
+		want bool
+	}{
+		"running":     {&domain.DatabaseInstance{Status: active}, true},
+		"docker":      {&domain.DatabaseInstance{Status: active, DeploymentMode: domain.ModeDocker}, false},
+		"no database": {&domain.DatabaseInstance{Status: active, NoDatabase: true}, false},
+		"paused":      {&domain.DatabaseInstance{Status: "PAUSED"}, false},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := runsOwnCluster(c.inst); got != c.want {
+				t.Errorf("runsOwnCluster = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+// A cluster that cannot be read is reported, not swallowed.
+func TestCopiesReconciler_ReportsAClusterItCannotRead(t *testing.T) {
+	_, store, mock := setupClusterChangeTest(t)
+	_, _ = store.FillCopiesIfUnset(testOpsDB, 3)
+	if err := mock.DeleteCRD(context.Background(), k8s.CNPGClusterGVR, testOpsDBNS, testOpsDBPostgres); err != nil {
+		t.Fatal(err)
+	}
+	if report := reconcilerFor(store, mock, true).ReconcileOnce(context.Background()); len(report.Failed) != 1 {
+		t.Errorf("failed %v; want the missing cluster reported", report.Failed)
+	}
+}

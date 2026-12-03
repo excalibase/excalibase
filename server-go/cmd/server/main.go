@@ -448,7 +448,7 @@ func runServer(cfg config.AppConfig) {
 	defer stopRoleReconcile()
 	stopRoleCertRenewal := startRoleCertificateRenewer(cfg, sqlStore, store, k8sClient, vc, provSvc, alertRoute{alerts: deps.alerts, mail: deps.emailSender})
 	defer stopRoleCertRenewal()
-	stopCopiesReconcile := startCopiesReconciler(cfg, sqlStore, store, k8sClient, deps.features)
+	stopCopiesReconcile := startCopiesReconciler(cfg, sqlStore, store, k8sClient, provSvc)
 	defer stopCopiesReconcile()
 	stopMySQLTLS := startMySQLTLSMaintenance(cfg, sqlStore, vc, provSvc)
 	defer stopMySQLTLS()
@@ -653,13 +653,13 @@ const (
 // every copy is ready and keeps the recorded copies true (EXC-952); one replica
 // runs it, and it never lowers a rule.
 func startCopiesReconciler(cfg config.AppConfig, sqlStore storage.PlatformStore, store storage.InstanceStore,
-	k8sClient k8s.KubeClient, flags features.Flags) func() {
+	k8sClient k8s.KubeClient, provSvc *service.ProvisioningService) func() {
 	if k8sClient == nil || cfg.ProvisionerMode == "docker" {
 		return func() {
 			// a single host runs one copy, which has nothing to raise
 		}
 	}
-	reconciler := service.NewCopiesReconciler(service.CopiesReconcilerConfig{Instances: store, Kube: k8sClient, Flags: flags})
+	reconciler := service.NewCopiesReconciler(service.CopiesReconcilerConfig{Instances: store, Kube: k8sClient, CopiesOn: provSvc.PerDatabaseCopies, Claimer: provSvc})
 	log.Printf("Copies reconcile started (every %s)", copiesReconcileInterval)
 	return reconciler.Start(context.Background(), service.NewLeadership(leaderLock(sqlStore, copiesReconcileLockID)), copiesReconcileInterval)
 }

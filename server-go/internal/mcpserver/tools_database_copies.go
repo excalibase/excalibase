@@ -31,7 +31,10 @@ func setDatabaseCopies(ctx context.Context, c *call, in databaseCopiesArgs) (any
 	if err := c.get(ctx, provisionAPI+projectID+"/cluster", nil, &current); err != nil {
 		return nil, err
 	}
-	if int64(in.Copies) < current.Instances && !in.AcceptRemovingCopies {
+	// Removing copies loses no primary data, so a plain consent flag is enough here
+	// (no two-call token); the server still refuses anyone but an Admin.
+	// A count below one is no removal: the server refuses it with the real reason.
+	if in.Copies >= 1 && int64(in.Copies) < current.Instances && !in.AcceptRemovingCopies {
 		return nil, errors.New("this lowers the copies and removes standby copies and their disks; run it again with accept_removing_copies true to go ahead")
 	}
 	var changed clusterView
