@@ -96,6 +96,22 @@ func (s *AppDeployService) planTier(ctx context.Context, projectID string, repli
 	return tierType, tier, nil
 }
 
+// appTier is the size an app runs at: the plan's, except a pull request preview, which stays at the smallest tier
+// however large the plan is, so a push can never grow it (EXC-660).
+func (s *AppDeployService) appTier(ctx context.Context, app *apphost.App, replicas int) (domain.TierType, config.AppTierConfig, error) {
+	if app.PreviewOf == "" {
+		return s.planTier(ctx, app.ProjectID, replicas)
+	}
+	tier, err := config.GetAppTierConfig(domain.Free)
+	if err != nil {
+		return "", config.AppTierConfig{}, fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+	}
+	if replicas > tier.MaxReplicas {
+		return "", config.AppTierConfig{}, &overPlanError{tier: domain.Free, allowed: tier.MaxReplicas}
+	}
+	return domain.Free, tier, nil
+}
+
 // admit refuses a rollout the cluster has no room for, and anything the cluster
 // cannot answer refuses rather than admits. A rolling update runs at most one
 // pod over the replica count, so the peak is that many pods of the larger of

@@ -515,6 +515,8 @@ type MigrationRecord struct {
 	ErrorMessage    string   `json:"errorMessage,omitempty"`
 	Checksum        string   `json:"checksum,omitempty"`
 	Output          string   `json:"output,omitempty"`
+	// Guide explains the failure when a lock timeout stopped the migration.
+	Guide string `json:"guide,omitempty"`
 }
 
 type MigrationRequest struct {

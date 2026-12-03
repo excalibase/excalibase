@@ -190,7 +190,7 @@ func (m *MySQLCatalog) InsertRow(ctx context.Context, db *sql.DB, schemaName, ta
 	if err != nil {
 		return nil, err
 	}
-	result, err := db.ExecContext(ctx, statement, args...)
+	result, err := m.execRow(ctx, db, statement, args...)
 	if err != nil {
 		return nil, fmt.Errorf("insert row: %w", err)
 	}
@@ -277,7 +277,7 @@ func (m *MySQLCatalog) UpdateRow(ctx context.Context, db *sql.DB, schemaName, ta
 	if err != nil {
 		return err
 	}
-	if _, err := db.ExecContext(ctx, statement, append(args, keyValue)...); err != nil {
+	if _, err := m.execRow(ctx, db, statement, append(args, keyValue)...); err != nil {
 		return fmt.Errorf("update row: %w", err)
 	}
 	return nil
@@ -305,7 +305,7 @@ func (m *MySQLCatalog) DeleteRow(ctx context.Context, db *sql.DB, schemaName, ta
 	if err != nil {
 		return err
 	}
-	if _, err := db.ExecContext(ctx, statement, keyValue); err != nil {
+	if _, err := m.execRow(ctx, db, statement, keyValue); err != nil {
 		return fmt.Errorf("delete row: %w", err)
 	}
 	return nil

@@ -118,6 +118,10 @@ type fakeEngine struct {
 	gatewayMode string
 	// removeErr fails every network removal.
 	removeErr error
+	// connectErr fails a network connect of the named container, as an engine does for one it is removing.
+	connectErr map[string]error
+	// disconnectErr fails a network disconnect of the named container, as an engine does for one it is removing.
+	disconnectErr map[string]error
 	// probeOK decides an exec of the probe; nil passes every probe.
 	probeOK func(c *fakeContainer) bool
 	// toolOutput is what a tool container prints for its command.
@@ -650,6 +654,9 @@ func (f *fakeEngine) NetworkConnect(_ context.Context, name, ref string, setting
 	if err != nil {
 		return err
 	}
+	if failure := f.connectErr[c.id]; failure != nil {
+		return failure
+	}
 	if slices.Contains(net.members, c.id) {
 		return errdefs.ErrPermissionDenied.WithMessage("endpoint with name " + c.name + " already exists in network " + name)
 	}
@@ -679,6 +686,11 @@ func (f *fakeEngine) NetworkDisconnect(_ context.Context, name, ref string, _ bo
 	net.members = slices.DeleteFunc(net.members, func(m string) bool { return m == c.id })
 	c.networks = slices.DeleteFunc(c.networks, func(n string) bool { return n == name })
 	delete(c.aliases, name)
+	// A disconnect error is returned after the detach: the container being removed is already
+	// stopped, so it holds no live connection to the network, as on a real engine.
+	if failure := f.disconnectErr[c.id]; failure != nil {
+		return failure
+	}
 	f.record("disconnect %s %s", name, c.name)
 	return nil
 }

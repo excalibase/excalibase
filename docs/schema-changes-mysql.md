@@ -2,10 +2,15 @@
 
 On MySQL, a schema change waits for a metadata lock on the table. A transaction that read
 the table and was never committed holds one, and the change then blocks every statement
-that arrives after it. Studio's SQL editor and MCP protect you from the worst of it: each
-run sets `lock_wait_timeout` (5 seconds by default), retries a single statement that timed
-out up to 3 more times, and then answers "The table is busy". This page is how to write
-the change so it needs little or no lock to begin with.
+that arrives after it. Excalibase protects you from the worst of it on every way it runs
+SQL for you: Studio's SQL editor, Studio's table, column, index and row editors, the REST
+API behind them, and MCP's `execute_sql`. Each run sets `lock_wait_timeout` (metadata locks,
+which DDL waits for) and `innodb_lock_wait_timeout` (row locks, which `UPDATE`, `DELETE`
+and `INSERT` wait for) to 5 seconds by default, retries a single statement that timed out
+up to 3 more times, and then answers "The table is busy" and links this page. The
+settings live on a connection that is thrown away after the run, so they never reach
+your application's sessions. This page is how to write the change so it needs little or
+no lock to begin with.
 
 Every statement below is checked against the MySQL 8.4 reference manual:
 [Online DDL operations](https://dev.mysql.com/doc/refman/8.4/en/innodb-online-ddl-operations.html),
@@ -17,8 +22,9 @@ and [ALTER TABLE](https://dev.mysql.com/doc/refman/8.4/en/alter-table.html).
 - MySQL commits each DDL statement as it runs, so a script that fails part way keeps
   what ran before. Studio retries only a script of one statement; run each change on its
   own.
-- If you set `lock_wait_timeout` yourself in the SQL you run, Studio uses your value and
-  does not retry.
+- If you set `lock_wait_timeout` or `innodb_lock_wait_timeout` yourself in the SQL you
+  run, Excalibase sets neither, so the other keeps the server's default, and does not
+  retry.
 
 ## Ask for the online way, and fail if it is not possible
 
@@ -99,3 +105,13 @@ SHOW FULL PROCESSLIST;
 
 A waiting statement shows `Waiting for table metadata lock`. Commit or end the long-lived
 or idle transaction that holds the lock in your application, then run the change again.
+
+An `UPDATE` or `DELETE` that says the table is busy waited for a row another transaction
+has locked. The `sys` schema lists who waits for whom:
+
+```sql
+SELECT waiting_query, blocking_pid, blocking_query, wait_age
+FROM sys.innodb_lock_waits;
+```
+
+End the blocking transaction in your application, or run the change again when it is done.

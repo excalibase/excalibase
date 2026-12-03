@@ -19,6 +19,15 @@ type BackupSchedulerConfig struct {
 	Schedules storage.BackupScheduleStore
 	Backups   *BackupService
 	Lock      storage.LeaderLock
+	// Due, when set, keeps each project's backup row in the shared due-work
+	// table in step with its schedule (EXC-424).
+	Due storage.DueWorkStore
+	// DueRequired says the dispatcher fires backups, so a row that cannot be
+	// armed fails the save; otherwise the table is a copy kept warm and its
+	// errors are logged.
+	DueRequired bool
+	// Now is the clock; defaults to time.Now.
+	Now func() time.Time
 	// Logger is optional; defaults to the std log package.
 	Logger *log.Logger
 }
@@ -31,6 +40,9 @@ type BackupScheduler struct {
 	backups    *BackupService
 	leadership *Leadership
 	logger     *log.Logger
+	due        storage.DueWorkStore
+	dueNeeded  bool
+	now        func() time.Time
 
 	mu     sync.Mutex
 	cron   *cron.Cron
@@ -67,7 +79,14 @@ func NewBackupScheduler(c BackupSchedulerConfig) *BackupScheduler {
 	if logger == nil {
 		logger = log.Default()
 	}
+	now := c.Now
+	if now == nil {
+		now = time.Now
+	}
 	return &BackupScheduler{
+		due:           c.Due,
+		dueNeeded:     c.DueRequired,
+		now:           now,
 		store:         c.Schedules,
 		backups:       c.Backups,
 		leadership:    NewLeadership(c.Lock),
@@ -86,6 +105,12 @@ func (s *BackupScheduler) Register(ctx context.Context, sched *domain.BackupSche
 	if err := s.store.UpsertSchedule(ctx, sched); err != nil {
 		return fmt.Errorf("persist schedule: %w", err)
 	}
+	if err := s.rearmDue(ctx, sched); err != nil {
+		if s.dueNeeded {
+			return err
+		}
+		s.logger.Printf("scheduler: keep the due-work row of %s: %v", sched.ProjectID, err)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.cron != nil {
@@ -99,11 +124,53 @@ func (s *BackupScheduler) Unregister(ctx context.Context, projectID string) erro
 	if err := s.store.DeleteSchedule(ctx, projectID); err != nil {
 		return err
 	}
+	dueErr := s.dropDue(ctx, projectID)
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if job, ok := s.jobs[projectID]; ok {
 		s.cron.Remove(job.id)
 		delete(s.jobs, projectID)
+	}
+	s.mu.Unlock()
+	if dueErr != nil && s.dueNeeded {
+		return dueErr
+	}
+	if dueErr != nil {
+		s.logger.Printf("scheduler: drop the due-work row of %s: %v", projectID, dueErr)
+	}
+	return nil
+}
+
+func (s *BackupScheduler) dropDue(ctx context.Context, projectID string) error {
+	if s.due == nil {
+		return nil
+	}
+	if err := s.due.DeleteDueWork(ctx, storage.DueBackup, projectID); err != nil {
+		return fmt.Errorf("drop due backup: %w", err)
+	}
+	return nil
+}
+
+// rearmDue points the project's due-work row at the schedule's next fire in one
+// statement, or removes it when the schedule does not run. Replacing the row
+// (rather than only moving it sooner) is what lets a schedule be re-timed to a
+// later hour.
+func (s *BackupScheduler) rearmDue(ctx context.Context, sched *domain.BackupSchedule) error {
+	if s.due == nil {
+		return nil
+	}
+	if !sched.Enabled {
+		if err := s.due.DeleteDueWork(ctx, storage.DueBackup, sched.ProjectID); err != nil {
+			return fmt.Errorf("drop due backup: %w", err)
+		}
+		return nil
+	}
+	parsed, err := s.parser.Parse(sched.Cron)
+	if err != nil {
+		return fmt.Errorf("schedule %q: %w", sched.Cron, err)
+	}
+	now := s.now()
+	if err := s.due.ArmDueWork(ctx, storage.DueBackup, sched.ProjectID, parsed.Next(now), now); err != nil {
+		return fmt.Errorf("arm due backup: %w", err)
 	}
 	return nil
 }

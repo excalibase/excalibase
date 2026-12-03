@@ -94,11 +94,20 @@ is what a person is there to look at.
 Reference rates (Mbit/s) default to Free 10, Standard 100, Enterprise 1000, and
 100 for any other tier.
 
+## Where the triage routes answer
+
+The four triage routes (`/api/admin/triage/queue`, `reviews/{id}/context`, `reviews/{id}/report`, `runs`) are service-only: they take the triage agent's service token (`triage:read` or `triage:write`) and refuse every session, PAT and other token.
+
+A self-hosted install, single host included, sets no `ADMIN_HOST` and keeps `/api/admin` mounted on its Studio host: the agent reaches the routes there with its token. A cloud install with no `ADMIN_HOST` answers 404 on `/api/admin` on every host; set `ADMIN_HOST` (behind Cloudflare Access) and give the agent the Access service token there.
+
+`DEPLOYMENT_MODE` must be exactly `selfhosted` or `cloud`; unset means `selfhosted`. Any other value (`Cloud`, `cloud `, an empty string) stops the boot, because an unrecognised mode would otherwise run as self-hosted and serve `/api/admin` on every host. The chart renders it explicitly. Pinned by `TestAdminGate_*` in `cmd/server` and `TestValidate_DeploymentMode*` in `internal/config`.
+
 ## Settings
 
 | Variable | Default |
 |---|---|
 | `FEATURE_BEHAVIOURREVIEW` | `false` |
+| `TRIAGE_OWNER_REF_KEY` | none; 32 or more characters, required while the flag is on (the boot stops without it). Keys the HMAC behind the owner reference the triage agent reads. Helm: `triageOwnerRef.existingSecret`; single host: written by `init.sh` |
 | `BEHAVIOUR_WINDOW_MINUTES` | 60 |
 | `BEHAVIOUR_SUSTAINED_PERCENT` | 80 |
 | `BEHAVIOUR_SUSTAINED_MINUTES` | 45 |

@@ -82,17 +82,10 @@ func (m *MySQLCatalog) runScript(ctx context.Context, db *sql.DB, query string) 
 		return QueryResult{Error: mysqlMessage(err)}
 	}
 	defer m.release(ctx, db, conn, connectionID)
-	ownWait := setsOwnMySQLLockTimeout(query)
-	if !ownWait {
-		wait := fmt.Sprintf("SET SESSION lock_wait_timeout = %d", lockWaitSeconds(m.lockPolicy.Timeout))
-		if _, err := conn.ExecContext(ctx, wait); err != nil {
-			return QueryResult{Error: mysqlMessage(fmt.Errorf("set lock wait timeout: %w", err))}
-		}
+	if err := m.boundLockWaits(ctx, conn, setsOwnMySQLLockTimeout(query)); err != nil {
+		return QueryResult{Error: mysqlMessage(err)}
 	}
-	// A script that fails part way keeps what ran, so only one statement,
-	// which a lock timeout leaves unapplied, is run again; a CALL may commit part of its work.
-	retry := !ownWait && len(mysqlStatements(query)) == 1 && safeToRunAgain(query)
-	return m.lockPolicy.run(ctx, retry, MySQLSchemaChangeGuide, func() QueryResult {
+	return m.lockPolicy.run(ctx, retryableMySQLScript(query), MySQLSchemaChangeGuide, func() QueryResult {
 		return runMySQLScript(ctx, conn, query)
 	})
 }
@@ -139,7 +132,7 @@ func (m *MySQLCatalog) ExecuteReadOnlyQuery(ctx context.Context, db *sql.DB, que
 	defer m.release(ctx, db, conn, connectionID)
 	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return QueryResult{Error: mysqlMessage(fmt.Errorf("begin tx: %w", err))}
+		return QueryResult{Error: mysqlMessage(fmt.Errorf(beginTxFormat, err))}
 	}
 	defer tx.Rollback()
 	statement, err := tx.PrepareContext(ctx, query)

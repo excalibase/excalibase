@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -30,6 +31,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/testutil/appregistrytest"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 )
@@ -337,5 +339,35 @@ func TestAlertWebhookReadsTheAppsDenyList(t *testing.T) {
 	got := alertWebhookDenyList(cfg)
 	if len(got) != 1 || got[0].String() != "198.51.100.1/32" {
 		t.Fatalf("alert webhook denies %v, want the apps' list only", got)
+	}
+}
+
+type previewLimitsStub struct{}
+
+func (previewLimitsStub) MaxAppPreviews(context.Context, string) (int, error) { return 1, nil }
+
+// EXC-660: previews of apps are wired from the same gate as the builds, and a missing piece stops the boot.
+func TestNewAppPreviews_NeedsEveryPieceAndTakesTheInstallCap(t *testing.T) {
+	cfg := config.AppConfig{AppBuild: config.AppBuildConfig{MaxPreviews: 7}}
+	deploys := service.NewAppDeployService(nil, nil, nil, nil, nil, k8s.AppRenderOptions{})
+	whole := appBuildArgs{deploys: deploys, previews: appPreviewArgs{apps: apphost.NewPostgresAppStore(nil), limits: previewLimitsStub{},
+		route: apphost.Route{Domain: "apps.test"}, gate: newTrustGate(cfg, nil, nil)}}
+	if _, err := newAppPreviews(cfg, whole); err != nil {
+		t.Fatalf("a whole set: %v", err)
+	}
+	if !deploys.PreviewRemoverWired() {
+		t.Error("deleting an app would leave its previews running: they must go first")
+	}
+	for name, mutate := range map[string]func(*appBuildArgs){
+		"no app store": func(a *appBuildArgs) { a.previews.apps = nil },
+		"no limits":    func(a *appBuildArgs) { a.previews.limits = nil },
+		"no deploys":   func(a *appBuildArgs) { a.deploys = nil },
+		"no gate":      func(a *appBuildArgs) { a.previews.gate = nil },
+	} {
+		broken := whole
+		mutate(&broken)
+		if _, err := newAppPreviews(cfg, broken); err == nil {
+			t.Errorf("%s: previews were wired without it", name)
+		}
 	}
 }

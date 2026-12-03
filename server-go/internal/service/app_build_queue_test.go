@@ -153,3 +153,23 @@ func TestAppBuildQueuePublisher_CheckCapacityNamesASpoolTooSmall(t *testing.T) {
 		t.Errorf("an unread capacity stays the dispatcher's to word: %v", err)
 	}
 }
+
+// A pull request's build goes to the preview's own app, never to the app it previews.
+func TestAppBuildQueuePublisher_APreviewBuildDeploysToThePreviewApp(t *testing.T) {
+	parent := &apphost.App{ID: "app-1", ProjectID: "p1", Name: "api"}
+	sibling := &apphost.App{ID: "pv-prev-9", ProjectID: "p1", Name: "pv--prev9", PreviewOf: "app-1"}
+	inner := &fakeAppPublisher{}
+	queue := newAppBuildQueuePublisher(inner, fakeAppGetter{"p1/app-1": parent, "p1/pv-prev-9": sibling})
+	publish := sitebuilds.AppPublish{BuildID: "b1", ProjectID: "p1", AppID: "app-1", PreviewID: "prev-9", CommitSHA: "abc", MaxImageBytes: 1 << 30}
+	if _, err := queue.PublishBuild(context.Background(), publish); err != nil {
+		t.Fatal(err)
+	}
+	if inner.result.App != sibling {
+		t.Fatalf("published to %+v, want the preview's app", inner.result.App)
+	}
+	publish.PreviewID = "gone"
+	var failure *sitebuilds.BuildFailure
+	if _, err := queue.PublishBuild(context.Background(), publish); !errors.As(err, &failure) || failure.Kind != sitebuilds.FailDeploy {
+		t.Errorf("a preview removed mid-build: %v", err)
+	}
+}

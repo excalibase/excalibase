@@ -284,26 +284,43 @@ func (f *Fanout) Run(ctx context.Context) error {
 	}
 }
 
+// newWorker is one project's task worker, sharing this replica's limits.
+func (f *Fanout) newWorker(projectID string, db *sql.DB) *Worker {
+	return NewWorker(WorkerConfig{
+		DB:            db,
+		ProjectID:     projectID,
+		Invoker:       f.invoker,
+		Functions:     f.functions,
+		PollInterval:  f.poll,
+		Batch:         f.limits.Batch,
+		MaxAttempts:   f.limits.MaxAttempts,
+		MaxArgsBytes:  f.limits.MaxArgsBytes,
+		MaxConcurrent: f.limits.ProjectConcurrency,
+		ClaimLease:    f.limits.ClaimLease,
+		Global:        f.global,
+		Local:         f.projectSlots(projectID),
+		Logger:        f.logger,
+	})
+}
+
+// newCronRunner is one project's registry walker.
+func (f *Fanout) newCronRunner(projectID string, db *sql.DB) *CronRunner {
+	return NewCronRunner(CronRunnerConfig{
+		DB:           db,
+		ProjectID:    projectID,
+		MinInterval:  f.limits.CronMinInterval,
+		MaxJobs:      f.limits.CronMaxJobs,
+		MaxArgsBytes: f.limits.MaxArgsBytes,
+		Functions:    f.functions,
+		Logger:       f.logger,
+	})
+}
+
 // TaskTick drains each project's due tasks once. Exported so tests and
 // operators can drive a deterministic cycle.
 func (f *Fanout) TaskTick(ctx context.Context) error {
 	return f.forEachProject(ctx, "task", func(ctx context.Context, projectID string, db *sql.DB) error {
-		worker := NewWorker(WorkerConfig{
-			DB:            db,
-			ProjectID:     projectID,
-			Invoker:       f.invoker,
-			Functions:     f.functions,
-			PollInterval:  f.poll,
-			Batch:         f.limits.Batch,
-			MaxAttempts:   f.limits.MaxAttempts,
-			MaxArgsBytes:  f.limits.MaxArgsBytes,
-			MaxConcurrent: f.limits.ProjectConcurrency,
-			ClaimLease:    f.limits.ClaimLease,
-			Global:        f.global,
-			Local:         f.projectSlots(projectID),
-			Logger:        f.logger,
-		})
-		return worker.Tick(ctx)
+		return f.newWorker(projectID, db).Tick(ctx)
 	})
 }
 
@@ -317,16 +334,42 @@ func (f *Fanout) CronTick(ctx context.Context) error {
 		return nil
 	}
 	return f.forEachProject(ctx, "cron", func(ctx context.Context, projectID string, db *sql.DB) error {
-		return NewCronRunner(CronRunnerConfig{
-			DB:           db,
-			ProjectID:    projectID,
-			MinInterval:  f.limits.CronMinInterval,
-			MaxJobs:      f.limits.CronMaxJobs,
-			MaxArgsBytes: f.limits.MaxArgsBytes,
-			Functions:    f.functions,
-			Logger:       f.logger,
-		}).Tick(ctx)
+		return f.newCronRunner(projectID, db).Tick(ctx)
 	})
+}
+
+// SweepTasks drains one project's due tasks and reports when its table next
+// needs a look (false: nothing is waiting). present is false when the project's
+// database has no scheduler tables.
+func (f *Fanout) SweepTasks(ctx context.Context, projectID string) (next time.Time, waiting, present bool, err error) {
+	present, err = f.withProject(ctx, projectID, func(ctx context.Context, db *sql.DB) error {
+		if err := f.newWorker(projectID, db).Tick(ctx); err != nil {
+			return err
+		}
+		var lookErr error
+		next, waiting, lookErr = NextTaskDue(ctx, db, f.claimLease())
+		return lookErr
+	})
+	return next, waiting, present, err
+}
+
+// SweepCron walks one project's registry. present is false when the project's
+// database has no scheduler tables.
+func (f *Fanout) SweepCron(ctx context.Context, projectID string) (sweep CronSweep, present bool, err error) {
+	present, err = f.withProject(ctx, projectID, func(ctx context.Context, db *sql.DB) error {
+		var walkErr error
+		sweep, walkErr = f.newCronRunner(projectID, db).Sweep(ctx)
+		return walkErr
+	})
+	return sweep, present, err
+}
+
+// claimLease is how long a claimed task may stay running before it is taken back.
+func (f *Fanout) claimLease() time.Duration {
+	if f.limits.ClaimLease > 0 {
+		return f.limits.ClaimLease
+	}
+	return DefaultClaimLease
 }
 
 // forEachProject resolves every servable project's database and runs sweep
@@ -366,23 +409,30 @@ type sweepFn func(context.Context, string, *sql.DB) error
 // A deadline that expires is returned as an error precisely so the backoff
 // fires — a tenant that simply answers slowly never errors otherwise.
 func (f *Fanout) sweepProject(ctx context.Context, projectID string, sweep sweepFn) error {
+	_, err := f.withProject(ctx, projectID, func(ctx context.Context, db *sql.DB) error {
+		return sweep(ctx, projectID, db)
+	})
+	return err
+}
+
+// withProject runs fn against the project's own database under the project's
+// deadline, when that database carries the scheduler tables; present says
+// whether it did.
+func (f *Fanout) withProject(ctx context.Context, projectID string, fn func(context.Context, *sql.DB) error) (present bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, f.projectTimeout)
 	defer cancel()
 	db, err := f.db(ctx, projectID)
 	if err != nil {
-		return err
+		return false, err
 	}
-	ready, err := f.hasSchedulerTables(ctx, projectID, db)
-	if err != nil {
-		return err
+	present, err = f.hasSchedulerTables(ctx, projectID, db)
+	if err != nil || !present {
+		return false, err
 	}
-	if !ready {
-		return nil
+	if err := fn(ctx, db); err != nil {
+		return true, err
 	}
-	if err := sweep(ctx, projectID, db); err != nil {
-		return err
-	}
-	return ctx.Err()
+	return true, ctx.Err()
 }
 
 // hasSchedulerTables reports whether the project's database carries the

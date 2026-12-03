@@ -16,6 +16,7 @@ var featureEnv = map[features.Feature]string{
 	features.MySQL:           "FEATURE_MYSQL",
 	features.MySQLPITR:       "FEATURE_MYSQLPITR",
 	features.SlowQueries:     "FEATURE_SLOWQUERIES",
+	features.Backfill:        "FEATURE_BACKFILL",
 	features.RequestMetrics:  "FEATURE_REQUESTMETRICS",
 	features.Advisors:        "FEATURE_ADVISORS",
 	features.MetricsEndpoint: "FEATURE_METRICSENDPOINT",
@@ -43,6 +44,7 @@ var featureEnv = map[features.Feature]string{
 	features.LogDeletion:           "FEATURE_LOGDELETION",
 	features.S3:                    "FEATURE_S3",
 	features.SitePreviews:          "FEATURE_SITEPREVIEWS",
+	features.AppPreviews:           "FEATURE_APPPREVIEWS",
 	features.ProxyBlock:            "FEATURE_PROXYBLOCK",
 	features.SignupGuard:           "FEATURE_SIGNUPGUARD",
 	features.OneTimeCredentials:    "FEATURE_ONETIMECREDENTIALS",
@@ -69,8 +71,12 @@ var featureEnv = map[features.Feature]string{
 	features.AccessKeys:            "FEATURE_ACCESSKEYS",
 	features.ProjectStoreShadow:    "FEATURE_PROJECTSTORESHADOW",
 	features.AttackView:            "FEATURE_ATTACKVIEW",
+	features.FailedRetry:           "FEATURE_FAILEDRETRY",
 	features.ProjectContainers:     "FEATURE_PROJECTCONTAINERS",
 	features.AppDiskRWOP:           "FEATURE_APP_DISK_RWOP",
+	features.TunnelTemplate:        "FEATURE_TUNNELTEMPLATE",
+	features.DocumentDBEngine:      "FEATURE_DOCUMENTDBENGINE",
+	features.FunctionRuntimeDocker: "FEATURE_FUNCTIONRUNTIMEDOCKER",
 	features.AppDiskPreparedSwitch: "FEATURE_APP_DISK_PREPARED_SWITCH",
 }
 

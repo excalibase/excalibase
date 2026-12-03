@@ -24,6 +24,8 @@ var ErrNoLongerDue = fmt.Errorf("%w: the org is no longer due a credit pause", E
 const (
 	KindDatabase = "database"
 	KindApp      = "app"
+	// KindFunctions is the functions runtime of a database; the older table allows it, nothing records it yet.
+	KindFunctions = "functions"
 )
 
 // OrgState is where one org stands with its credit.
@@ -42,9 +44,11 @@ type OrgState struct {
 type Service struct {
 	Kind      string
 	ProjectID string
-	ServiceID string
-	Name      string
-	CPUMilli  int64
+	// ContainerID is the project container the service lives in.
+	ContainerID string
+	ServiceID   string
+	Name        string
+	CPUMilli    int64
 	// MemoryBytes is what the service reserves while it runs.
 	MemoryBytes int64
 	CreatedAt   time.Time
@@ -81,15 +85,26 @@ const (
 type Paused struct {
 	Kind      string
 	ProjectID string
-	ServiceID string
-	Name      string
-	PausedAt  time.Time
+	// ContainerID is the project container of the service. A kind with no row of its
+	// own in credit_paused_services needs it; the older kinds are read back from the
+	// service when it is empty.
+	ContainerID string
+	ServiceID   string
+	Name        string
+	PausedAt    time.Time
 	// State is read from the live service, not stored.
 	State Hold
 }
 
-// Key identifies the row.
-func (p Paused) Key() string { return p.Kind + "/" + p.ProjectID + "/" + p.ServiceID }
+// Key identifies the row. A kind with no project id of its own (a service of a newer
+// kind) is told apart by its container, so two containers' services never share a key.
+func (p Paused) Key() string {
+	owner := p.ProjectID
+	if owner == "" {
+		owner = p.ContainerID
+	}
+	return p.Kind + "/" + owner + "/" + p.ServiceID
+}
 
 // Store is what the enforcer reads and writes. Every time in it is the database clock.
 type Store interface {

@@ -84,11 +84,11 @@ func TestCronRunner_ClipsSchedulesFinerThanTheMinimum(t *testing.T) {
 		"fast", "proj_a", "jobs", "sweep", []byte(`{}`), []byte(`{"kind":"interval","seconds":1}`), nil))
 	mock.ExpectBegin()
 	var scheduledFor time.Time
+	mock.ExpectExec("UPDATE excalibase.excalibase_cron_jobs").
+		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("INSERT INTO excalibase.excalibase_scheduled_functions").
 		WithArgs("generated", "proj_a", "jobs", "sweep", sqlmock.AnyArg(),
 			matchTime{&scheduledFor}).
-		WillReturnResult(sqlmock.NewResult(0, 1))
-	mock.ExpectExec("UPDATE excalibase.excalibase_cron_jobs").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 

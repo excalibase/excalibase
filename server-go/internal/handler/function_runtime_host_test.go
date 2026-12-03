@@ -12,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/freelimits"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/trust"
 )
 
 // fakeRuntimeHost stands in for any place a project's function runtime can live.
@@ -19,6 +20,7 @@ type fakeRuntimeHost struct {
 	mu         sync.Mutex
 	sandboxErr error
 	exists     bool
+	existsErr  error
 	ensureErr  error
 	state      k8s.DenoRolloutState
 	capChanged bool
@@ -40,7 +42,7 @@ func (f *fakeRuntimeHost) RequireSandbox(context.Context) error {
 
 func (f *fakeRuntimeHost) Exists(_ context.Context, ns string) (bool, error) {
 	f.record("exists:" + ns)
-	return f.exists, nil
+	return f.exists, f.existsErr
 }
 
 func (f *fakeRuntimeHost) Ensure(_ context.Context, ns string, _ k8s.DenoRuntimeSpec) error {
@@ -104,6 +106,20 @@ func TestARuntimeHostWithoutItsSandboxStopsTheRuntimeBeingCreated(t *testing.T) 
 	}
 	if host.called("ensure:" + runtimeLimitsNS) {
 		t.Error("a runtime was created without its sandbox")
+	}
+}
+
+// A limited owner gets no new runtime, and a host that cannot say whether one exists is not
+// read as "it exists": the lookup failing closes the door too.
+func TestARuntimeHostWhoseLookupFailsCreatesNothingForALimitedOwner(t *testing.T) {
+	host := &fakeRuntimeHost{existsErr: errors.New("engine unreachable"), exists: true}
+	h := hostHandler(t, host)
+	h.SetContainerGate(trustGateOf(trust.Limited))
+	if err := h.ensureRuntime(context.Background(), "proj_a", runtimeLimitsNS, time.Second); !errors.Is(err, trust.ErrVerificationRequired) {
+		t.Fatalf("got %v, want the verification refusal", err)
+	}
+	if host.called("ensure:" + runtimeLimitsNS) {
+		t.Error("a runtime was created although the host could not say whether one exists")
 	}
 }
 

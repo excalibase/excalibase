@@ -168,21 +168,24 @@ func (i *Introspector) InsertRow(ctx context.Context, db *sql.DB, schema, table 
 		return nil, err
 	}
 
-	rows, err := db.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("insert row: %w", err)
-	}
-	defer rows.Close()
-
-	columns, resultRows, err := scanQueryRows(rows)
+	var inserted *QueryResult
+	err = i.writeRow(ctx, db, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, query, args...)
+		if err != nil {
+			return fmt.Errorf("insert row: %w", err)
+		}
+		defer rows.Close()
+		columns, resultRows, err := scanQueryRows(rows)
+		if err != nil {
+			return err
+		}
+		inserted = &QueryResult{Columns: columns, Rows: resultRows}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-
-	return &QueryResult{
-		Columns: columns,
-		Rows:    resultRows,
-	}, nil
+	return inserted, nil
 }
 
 // buildInsertQuery constructs the INSERT ... RETURNING * SQL and its arguments
@@ -247,10 +250,12 @@ func (i *Introspector) UpdateRow(ctx context.Context, db *sql.DB, schema, table,
 	if err != nil {
 		return err
 	}
-	if _, err := db.ExecContext(ctx, query, args...); err != nil {
-		return fmt.Errorf("update row: %w", err)
-	}
-	return nil
+	return i.writeRow(ctx, db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, query, args...); err != nil {
+			return fmt.Errorf("update row: %w", err)
+		}
+		return nil
+	})
 }
 
 // buildUpdateQuery constructs UPDATE ... SET with every value and the key bound.
@@ -286,10 +291,12 @@ func buildUpdateQuery(schema, table, pkColumn, pkValue string, data map[string]i
 
 // DeleteRow deletes a row by primary key.
 func (i *Introspector) DeleteRow(ctx context.Context, db *sql.DB, schema, table, pkColumn, pkValue string) error {
-	if _, err := db.ExecContext(ctx, buildDeleteQuery(schema, table, pkColumn), pkValue); err != nil { // NOSONAR: identifiers quoted by QuoteIdent, the key bound as $1
-		return fmt.Errorf("delete row: %w", err)
-	}
-	return nil
+	return i.writeRow(ctx, db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, buildDeleteQuery(schema, table, pkColumn), pkValue); err != nil { // NOSONAR: identifiers quoted by QuoteIdent, the key bound as $1
+			return fmt.Errorf("delete row: %w", err)
+		}
+		return nil
+	})
 }
 
 // buildDeleteQuery constructs DELETE ... WHERE with the key bound as $1.

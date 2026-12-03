@@ -241,6 +241,32 @@ func TestTierHandler_Update_MaxAppDiskSize(t *testing.T) {
 	}
 }
 
+func TestTierHandler_Update_MaxAppPreviews(t *testing.T) {
+	base := `"instances":1,"storageSize":"5Gi","maxStorageSize":"5Gi","maxAppDiskSize":"1Gi","maxApps":2,"memory":"512Mi","cpu":"0.5"`
+	for name, field := range map[string]string{"negative": `,"maxAppPreviews":-1`, "too many": `,"maxAppPreviews":101`} {
+		t.Run(name, func(t *testing.T) {
+			store := &fakeTierStore{m: map[domain.TierType]config.TierConfig{}}
+			rec := httptest.NewRecorder()
+			NewTierHandler(store).Update(rec, newTierReqWithParam("PUT", "{"+base+field+"}", string(domain.Free)))
+			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "maxAppPreviews") {
+				t.Errorf("got %d %s, want 400 naming maxAppPreviews", rec.Code, rec.Body.String())
+			}
+		})
+	}
+	free, _ := config.GetTierConfig(domain.Free)
+	store := &fakeTierStore{m: map[domain.TierType]config.TierConfig{domain.Free: free}}
+	rec := httptest.NewRecorder()
+	NewTierHandler(store).Update(rec, newTierReqWithParam("PUT", "{"+base+`,"maxAppPreviews":4}`, string(domain.Free)))
+	if rec.Code != http.StatusOK || store.m[domain.Free].MaxAppPreviews != 4 || !strings.Contains(rec.Body.String(), `"maxAppPreviews":4`) {
+		t.Errorf("an edit was not kept: %d %s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	NewTierHandler(store).Update(rec, newTierReqWithParam("PUT", "{"+base+"}", string(domain.Free)))
+	if rec.Code != http.StatusOK || store.m[domain.Free].MaxAppPreviews != 4 {
+		t.Errorf("an edit that left the field out changed it: %d %+v", rec.Code, store.m[domain.Free])
+	}
+}
+
 func TestTierHandler_Update_MaxApps(t *testing.T) {
 	base := `"instances":1,"storageSize":"5Gi","maxStorageSize":"5Gi","maxAppDiskSize":"1Gi","memory":"512Mi","cpu":"0.5"`
 	for name, field := range map[string]string{

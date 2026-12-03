@@ -143,3 +143,62 @@ func TestIntegration_MySQL_ACallThatCommitsPartIsNotRetried(t *testing.T) {
 		t.Fatalf("the committed insert ran %d times, want 1", rows)
 	}
 }
+
+const mysqlUpdateRow = "UPDATE kv SET v = 2 WHERE k = 1"
+
+// holdKVRow keeps row k=1 locked, as a long transaction of live traffic
+// would. A DML waits on it for innodb_lock_wait_timeout, 50s by default.
+func holdKVRow(t *testing.T, single, script *sql.DB) (release func()) {
+	t.Helper()
+	if seeded := NewMySQLCatalog().ExecuteQuery(context.Background(), script, "INSERT INTO kv VALUES (1, 1)"); seeded.Error != "" {
+		t.Fatal(seeded.Error)
+	}
+	conn, err := single.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(context.Background(), "START TRANSACTION"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(context.Background(), "SELECT * FROM kv WHERE k = 1 FOR UPDATE"); err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	release = func() {
+		if !released {
+			released = true
+			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+			_ = conn.Close()
+		}
+	}
+	t.Cleanup(release)
+	return release
+}
+
+func TestIntegration_MySQL_RowLockedDMLFailsFast(t *testing.T) {
+	single, script := mysqlKV(t)
+	holdKVRow(t, single, script)
+
+	started := time.Now()
+	result := NewMySQLCatalog().WithLockPolicy(mysqlQuickPolicy).ExecuteQuery(context.Background(), script, mysqlUpdateRow)
+
+	// Two tries of the policy's 1s, not of the pool's own 5s row-lock wait.
+	if elapsed := time.Since(started); elapsed > 4*time.Second {
+		t.Fatalf("an UPDATE waited %s on a row lock", elapsed)
+	}
+	if !strings.Contains(result.Error, "busy") || result.Guide != MySQLSchemaChangeGuide {
+		t.Errorf("got %+v", result)
+	}
+}
+
+func TestIntegration_MySQL_RowLockedDMLRetrySucceedsOnceReleased(t *testing.T) {
+	single, script := mysqlKV(t)
+	release := holdKVRow(t, single, script)
+	time.AfterFunc(1500*time.Millisecond, release)
+
+	policy := LockPolicy{Timeout: time.Second, Retries: 5, Backoff: 100 * time.Millisecond}
+	result := NewMySQLCatalog().WithLockPolicy(policy).ExecuteQuery(context.Background(), script, mysqlUpdateRow)
+	if result.Error != "" || result.AffectedRows != 1 {
+		t.Fatalf("a row lock released within the retries still failed: %+v", result)
+	}
+}

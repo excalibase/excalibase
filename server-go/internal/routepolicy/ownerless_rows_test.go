@@ -33,6 +33,11 @@ var ownerlessSessionRoutes = map[string]string{
 	"POST /api/provision/":              "the handler checks the caller's org",
 	"POST /api/provision/estimate":      "a price calculation over the request's own numbers",
 	"POST /internal/email/send":         "refused to anyone but the auth service's token in the handler",
+
+	"GET /api/admin/triage/queue":                "refused to anyone but the triage agent's token (triage:read) by RequireCapability",
+	"GET /api/admin/triage/reviews/{id}/context": "refused to anyone but the triage agent's token (triage:read) by RequireCapability",
+	"POST /api/admin/triage/reviews/{id}/report": "refused to anyone but the triage agent's token (triage:write) by RequireCapability",
+	"POST /api/admin/triage/runs":                "refused to anyone but the triage agent's token (triage:write) by RequireCapability",
 }
 
 func TestOwnerlessSessionRoutesAreAnExplicitList(t *testing.T) {

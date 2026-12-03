@@ -47,6 +47,16 @@ const (
 // a Standard → Free move is a restore into a new Free project (ADR 0041).
 var ErrMySQLScaleDown = errors.New("a MySQL project cannot run fewer instances; restore it into a new project on the smaller plan instead")
 
+// copiesScaleDown is ErrMySQLScaleDown for a copies change, where a restore is
+// no way out (it keeps the copies): the way that works is a new database.
+type copiesScaleDown struct{}
+
+func (copiesScaleDown) Error() string {
+	return "MOCO cannot remove copies from a running MySQL database, so it keeps the copies it has; to run one copy, create a new database with one copy and copy the data across"
+}
+
+func (copiesScaleDown) Is(target error) bool { return target == ErrMySQLScaleDown }
+
 // MySQLClusterOpts is what a project's MySQLCluster is built from.
 type MySQLClusterOpts struct {
 	ProjectID    string
@@ -427,4 +437,34 @@ func MySQLClusterResources(cluster *unstructured.Unstructured) (cpu, memory stri
 	}
 	limits, _, _ := unstructured.NestedStringMap(mysqld, "resources", "limits")
 	return limits["cpu"], limits["memory"]
+}
+
+// WithMySQLCopies is a copy of the cluster running that many instances and
+// nothing else changed: the replicas and the one-per-node spread. MOCO elects by
+// a majority, so the count is odd, and it cannot remove replicas (EXC-953).
+func WithMySQLCopies(cluster *unstructured.Unstructured, copies int) (*unstructured.Unstructured, error) {
+	current, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "replicas")
+	if int64(copies) < current {
+		return nil, copiesScaleDown{}
+	}
+	if copies < 1 || copies%2 == 0 {
+		return nil, fmt.Errorf("MOCO runs 1, 3 or 5 instances; %d was asked for", copies)
+	}
+	out := cluster.DeepCopy()
+	podSpec, _, _ := unstructured.NestedMap(out.Object, "spec", "podTemplate", "spec")
+	if podSpec == nil {
+		return nil, fmt.Errorf("cluster %s has no pod template", cluster.GetName())
+	}
+	if copies > 1 {
+		podSpec["affinity"] = mysqlOneInstancePerNode(out.GetName())
+	} else {
+		delete(podSpec, "affinity")
+	}
+	if err := unstructured.SetNestedMap(out.Object, podSpec, "spec", "podTemplate", "spec"); err != nil {
+		return nil, err
+	}
+	if err := unstructured.SetNestedField(out.Object, int64(copies), "spec", "replicas"); err != nil {
+		return nil, err
+	}
+	return out, nil
 }

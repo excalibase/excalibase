@@ -14,11 +14,17 @@ import (
 // narrowPreview reads the repository's visibility into a preview build and keeps only the opt-ins the
 // site's connection still grants; it answers why the build may not go on at all, or "".
 func (e *execution) narrowPreview(connection connected) string {
-	site, isSite := connection.(*Connection)
-	if e.build.Preview == nil || !isSite {
+	if e.build.Preview == nil {
 		return ""
 	}
-	e.build.Preview.privateRepo = site.private
+	e.build.Preview.privateRepo = connection.source().private
+	if app, isApp := connection.(*AppConnection); isApp {
+		return e.build.Preview.narrowTo(app.Previews, appPreviewAllowed)
+	}
+	site, isSite := connection.(*Connection)
+	if !isSite {
+		return ""
+	}
 	return e.build.Preview.narrow(site.Previews)
 }
 
@@ -26,6 +32,9 @@ func (e *execution) narrowPreview(connection connected) string {
 func (e *execution) previewStillDeployable(connection connected) string {
 	if e.build.Preview == nil {
 		return ""
+	}
+	if app, isApp := connection.(*AppConnection); isApp {
+		return e.build.Preview.narrowTo(app.Previews, appPreviewAllowed)
 	}
 	if e.dispatcher.service.options.Previews == nil {
 		return "previews were turned off while this build ran; nothing was deployed"
@@ -78,6 +87,10 @@ func previewMessage(err error) string {
 // reportPreview records a failed preview build on the preview and posts the outcome on the commit.
 func (e *execution) reportPreview(ctx context.Context, result outcome) {
 	service, build := e.dispatcher.service, e.build
+	if build.Preview != nil && build.Kind == KindApp {
+		e.reportAppPreview(ctx, result)
+		return
+	}
 	if build.Preview == nil || service.options.Previews == nil {
 		return
 	}
@@ -107,4 +120,27 @@ func publicFailure(kind FailureKind) string {
 		return "The build settings do not match the repository; see Studio"
 	}
 	return "The preview could not be built or deployed; see Studio"
+}
+
+// reportAppPreview records an app preview build's outcome on the preview and posts it on the commit. A refused
+// build never opened a preview (no id), and the commit already carries its refusal.
+func (e *execution) reportAppPreview(ctx context.Context, result outcome) {
+	service, build := e.dispatcher.service, e.build
+	if build.PreviewID == "" || !service.appPreviewsWired() {
+		return
+	}
+	previews := service.apps.Previews
+	if result.status == StatusSucceeded {
+		preview, err := previews.Ready(ctx, build.ProjectID, build.AppID, build.PreviewID, build.CommitSHA)
+		if err != nil {
+			log.Printf("app build %s: record the preview ready: %v", build.ID, err)
+			return
+		}
+		service.postAppStatus(ctx, build, gitprovider.StatusSuccess, preview.URL(), "Preview deployed")
+		return
+	}
+	if err := previews.Fail(ctx, build.ProjectID, build.PreviewID, result.reason); err != nil {
+		log.Printf("app build %s: record the failed preview: %v", build.ID, err)
+	}
+	service.postAppStatus(ctx, build, gitprovider.StatusFailure, "", publicFailure(result.kind))
 }
