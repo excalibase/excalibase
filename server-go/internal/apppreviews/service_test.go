@@ -43,6 +43,8 @@ type fakeStore struct {
 	stuckFor  time.Duration
 	deleteErr error
 	inProject []*Preview
+	// projects are those holding previews.
+	projects []string
 	// getByID, when set, answers Get by preview id.
 	getByID map[string]*Preview
 }
@@ -63,6 +65,7 @@ func (f *fakeStore) Claim(_ context.Context, _, id string, _, _ time.Duration) e
 	f.claimed = append(f.claimed, id)
 	return nil
 }
+func (f *fakeStore) Projects(context.Context) ([]string, error)              { return f.projects, nil }
 func (f *fakeStore) ListProject(context.Context, string) ([]*Preview, error) { return f.inProject, nil }
 
 func (f *fakeStore) Open(_ context.Context, preview *Preview, maxPerProject, maxInstall int) (*Preview, error) {
@@ -637,6 +640,9 @@ func (f *fakeStanding) Serving(context.Context, string) (bool, error) {
 	f.calls++
 	if f.err != nil {
 		return false, f.err
+	}
+	if len(f.answers) == 0 {
+		return true, nil
 	}
 	return f.answers[min(f.calls, len(f.answers))-1], nil
 }

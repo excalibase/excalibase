@@ -47,6 +47,9 @@ const DefaultMaxAppPreviews = 50
 // DefaultAppPreviewTTLDays is how long a preview lives without a push when APP_PREVIEW_TTL_DAYS is not set.
 const DefaultAppPreviewTTLDays = 14
 
+// MaxAppPreviewTTLDays keeps the lifetime far inside what a duration holds.
+const MaxAppPreviewTTLDays = 365
+
 func loadAppBuilds() AppBuildConfig {
 	return AppBuildConfig{
 		Namespace:      strings.TrimSpace(envOr("APP_BUILD_NAMESPACE", "excalibase-app-builds")),
@@ -74,8 +77,8 @@ func (c AppConfig) validateAppBuilds() error {
 	if c.AppBuild.MaxPreviews < 1 {
 		return fmt.Errorf("APP_PREVIEWS_MAX must be a whole number above 0 (default %d)", DefaultMaxAppPreviews)
 	}
-	if c.AppBuild.PreviewTTLDays < 1 {
-		return fmt.Errorf("APP_PREVIEW_TTL_DAYS must be a whole number above 0 (default %d)", DefaultAppPreviewTTLDays)
+	if c.AppBuild.PreviewTTLDays < 1 || c.AppBuild.PreviewTTLDays > MaxAppPreviewTTLDays {
+		return fmt.Errorf("APP_PREVIEW_TTL_DAYS must be a whole number from 1 to %d (default %d)", MaxAppPreviewTTLDays, DefaultAppPreviewTTLDays)
 	}
 	return nil
 }

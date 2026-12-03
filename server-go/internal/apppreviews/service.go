@@ -117,6 +117,8 @@ type Store interface {
 	// Count answers the project's previews, REMOVING ones included: they still hold a container.
 	Count(ctx context.Context, projectID string) (int, error)
 	MarkRemoving(ctx context.Context, projectID, id string) error
+	// Projects answers the projects that hold a preview.
+	Projects(ctx context.Context) ([]string, error)
 	// ListProject answers every preview of every app of the project.
 	ListProject(ctx context.Context, projectID string) ([]*Preview, error)
 	// Due answers previews to sweep, oldest first: those not pushed to for idleFor and removals stuck for stuckFor.
@@ -271,8 +273,8 @@ func (s *Service) Open(ctx context.Context, request Request) (*Preview, error) {
 // earlier shows here, and this open takes its own row back.
 func (s *Service) stillServing(ctx context.Context, preview *Preview) error {
 	err := s.requireServing(ctx, preview.ProjectID)
-	if err == nil {
-		return nil
+	if !errors.Is(err, ErrProjectNotServing) {
+		return err // served, or unread: an unread look judges nothing, and the sweep removes what a stopped project holds
 	}
 	if removeErr := s.Remove(ctx, preview.ProjectID, preview.AppID, preview.ID); removeErr != nil && !errors.Is(removeErr, ErrNotFound) {
 		return errors.Join(err, fmt.Errorf("take back the preview: %w", removeErr))
@@ -427,6 +429,7 @@ func (s *Service) Sweep(ctx context.Context) SweepReport {
 		report.Failed++
 		return report
 	}
+	report.merge(s.sweepStoppedProjects(ctx))
 	for _, preview := range due {
 		if ctx.Err() != nil {
 			break // leadership went with the context; the next leader takes the rest
@@ -444,6 +447,40 @@ func (s *Service) Sweep(ctx context.Context) SweepReport {
 			log.Printf("app previews: remove preview %s: %v", preview.ID, err)
 			report.Failed++
 		}
+	}
+	return report
+}
+
+func (r *SweepReport) merge(other SweepReport) {
+	r.Removed += other.Removed
+	r.Failed += other.Failed
+}
+
+// sweepStoppedProjects removes the previews of projects that are suspended or going away: a backstop for a stop that
+// failed, or one that listed its rows before a late open made its own. A project whose standing cannot be read is left.
+func (s *Service) sweepStoppedProjects(ctx context.Context) SweepReport {
+	var report SweepReport
+	if s.options.Standing == nil {
+		return report
+	}
+	projects, err := s.store.Projects(ctx)
+	if err != nil {
+		log.Printf("app previews: list the projects holding previews: %v", err)
+		report.Failed++
+		return report
+	}
+	for _, projectID := range projects {
+		serving, err := s.options.Standing.Serving(ctx, projectID)
+		if err != nil || serving || ctx.Err() != nil {
+			continue
+		}
+		held, _ := s.store.ListProject(ctx, projectID)
+		if err := s.RemoveAllInProject(ctx, projectID); err != nil {
+			log.Printf("app previews: remove the previews of stopped project %s: %v", projectID, err)
+			report.Failed++
+			continue
+		}
+		report.Removed += len(held)
 	}
 	return report
 }

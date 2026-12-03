@@ -75,7 +75,7 @@ func TestLoadAppBuilds_PreviewsOfAppsHaveALifetime(t *testing.T) {
 	if got := loadAppBuilds().PreviewTTLDays; got != 3 {
 		t.Errorf("set = %d, want 3", got)
 	}
-	for _, bad := range []string{"0", "-3", "soon"} {
+	for _, bad := range []string{"0", "-3", "soon", "366", "999999999"} {
 		t.Setenv("APP_PREVIEW_TTL_DAYS", bad)
 		config := AppConfig{AppTmpPercent: 25, DarkFeatures: []features.Feature{features.AppGitBuilds}, AppBuild: loadAppBuilds()}
 		if err := config.validateAppBuilds(); err == nil {

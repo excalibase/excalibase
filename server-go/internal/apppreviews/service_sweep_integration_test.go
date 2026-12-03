@@ -366,6 +366,7 @@ func TestOpen_AProjectStoppedBetweenTheFirstLookAndTheRowLeavesNothing(t *testin
 }
 
 // A push racing the project's stop (the state turns, then every preview is removed): whichever wins, nothing is left.
+// It is probabilistic; the deterministic guard is the test above that flips the standing between the two looks.
 func TestOpen_APushRacingAProjectStopLeavesNoPreviewBehind(t *testing.T) {
 	f := newFixture(t).alone(t)
 	for number := 1; number <= 25; number++ {
@@ -394,5 +395,26 @@ func TestOpen_APushRacingAProjectStopLeavesNoPreviewBehind(t *testing.T) {
 		if rows, apps := f.leftBehind(t); rows != 0 || apps != 0 {
 			t.Fatalf("round %d: rows %d, preview apps %d left after the stop", number, rows, apps)
 		}
+	}
+}
+
+// A stop that listed its rows before a late open made its own, or failed, leaves a row: the sweep takes it once the project is down.
+func TestSweep_RemovesAPreviewOfAProjectThatStoppedServing(t *testing.T) {
+	f := newFixture(t).alone(t)
+	standing := &toggleStanding{}
+	service := f.withStanding(standing)
+	preview := f.open(t, 1)
+	if err := f.openAt(service, 2); err != nil {
+		t.Fatal(err)
+	}
+	if report := service.Sweep(context.Background()); report.Removed != 0 {
+		t.Fatalf("a serving project lost previews: %+v", report)
+	}
+	standing.off.Store(true)
+	if report := service.Sweep(context.Background()); report.Failed != 0 || report.Removed != 2 {
+		t.Fatalf("report = %+v", report)
+	}
+	if rows, apps := f.leftBehind(t); rows != 0 || apps != 0 || !f.gone(t, preview) {
+		t.Fatalf("rows %d, preview apps %d left", rows, apps)
 	}
 }

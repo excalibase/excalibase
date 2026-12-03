@@ -195,6 +195,24 @@ func (s *PostgresStore) Delete(ctx context.Context, projectID, id string) error 
 	return tx.Commit()
 }
 
+// Projects answers the projects that hold at least one preview.
+func (s *PostgresStore) Projects(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT project_id FROM app_previews ORDER BY project_id`)
+	if err != nil {
+		return nil, fmt.Errorf("list the projects holding previews: %w", err)
+	}
+	defer rows.Close()
+	var projects []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		projects = append(projects, id)
+	}
+	return projects, rows.Err()
+}
+
 // ListProject answers every preview of the project, oldest first.
 func (s *PostgresStore) ListProject(ctx context.Context, projectID string) ([]*Preview, error) {
 	return s.query(ctx, "list the project's previews", `SELECT `+previewColumns+` FROM app_previews WHERE project_id = $1 ORDER BY created_at`, projectID)

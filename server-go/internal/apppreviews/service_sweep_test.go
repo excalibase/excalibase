@@ -148,3 +148,52 @@ func TestRemoveAllInProject_TriesEveryPreviewAndReportsTheFailure(t *testing.T) 
 		t.Fatalf("err %v deleted %v", err, store.deleted)
 	}
 }
+
+// A project that stopped serving while a preview was being opened, or whose stop failed, keeps no preview past the next pass.
+func TestSweep_RemovesThePreviewsOfAProjectThatIsNotServing(t *testing.T) {
+	preview := &Preview{ID: "pv1", AppID: testApp, ProjectID: testProject}
+	store := &fakeStore{projects: []string{testProject}, inProject: []*Preview{preview}, getByID: map[string]*Preview{"pv1": preview}}
+	teardown := &fakeTeardown{}
+	service := NewService(store, &fakeApps{siblings: siblingOf("pv1")}, teardown, fakeLimits{perProject: 3},
+		Options{Route: apphost.Route{Domain: testDomain}, MaxInstall: 50, Standing: &fakeStanding{answers: []bool{false}}})
+	if report := service.Sweep(context.Background()); report.Removed != 1 || report.Failed != 0 {
+		t.Fatalf("report = %+v", report)
+	}
+	if len(teardown.deleted) != 1 || len(store.deleted) != 1 {
+		t.Fatalf("teardown %v deleted %v", teardown.deleted, store.deleted)
+	}
+}
+
+func TestSweep_LeavesAServingProjectsPreviewsAndRefusesToGuessWhenTheStandingIsUnreadable(t *testing.T) {
+	for name, standing := range map[string]*fakeStanding{"serving": {answers: []bool{true}}, "unreadable": {err: errors.New("db down")}} {
+		preview := &Preview{ID: "pv1", AppID: testApp, ProjectID: testProject}
+		store := &fakeStore{projects: []string{testProject}, inProject: []*Preview{preview}, getByID: map[string]*Preview{"pv1": preview}}
+		teardown := &fakeTeardown{}
+		service := NewService(store, &fakeApps{siblings: siblingOf("pv1")}, teardown, fakeLimits{perProject: 3},
+			Options{Route: apphost.Route{Domain: testDomain}, MaxInstall: 50, Standing: standing})
+		report := service.Sweep(context.Background())
+		if len(teardown.deleted) != 0 || report.Removed != 0 {
+			t.Errorf("%s: removed %v, report %+v", name, teardown.deleted, report)
+		}
+	}
+}
+
+// An open whose second look cannot be read leaves a row it did not make unjudged: only a project known to be down takes it back.
+func TestOpen_AnUnreadableSecondLookKeepsTheRowForTheSweep(t *testing.T) {
+	store := &fakeStore{}
+	standing := &failingSecondLook{}
+	_, err := serviceWithStanding(store, &fakeApps{name: "web"}, &fakeTeardown{}, standing).Open(context.Background(), openRequest())
+	if err == nil || errors.Is(err, ErrProjectNotServing) || len(store.deleted) != 0 {
+		t.Fatalf("err %v deleted %v", err, store.deleted)
+	}
+}
+
+type failingSecondLook struct{ calls int }
+
+func (f *failingSecondLook) Serving(context.Context, string) (bool, error) {
+	f.calls++
+	if f.calls > 1 {
+		return false, errors.New("db down")
+	}
+	return true, nil
+}

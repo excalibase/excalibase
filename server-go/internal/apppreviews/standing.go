@@ -26,12 +26,11 @@ func NewProjectStanding(guard *orgguard.Guard, instances storage.InstanceStore, 
 
 // Serving answers false for a project that is suspended or going away, and an error for one it cannot read.
 func (p ProjectStanding) Serving(ctx context.Context, projectID string) (bool, error) {
-	for _, check := range []func(context.Context, string) error{p.guard.CheckServingFresh, p.guard.CheckProject} {
-		if err := check(ctx, projectID); errors.Is(err, orgguard.ErrOrgSuspended) {
-			return false, nil
-		} else if err != nil {
-			return false, err
-		}
+	// CheckProject reads the suspension lists afresh and refuses a suspended org owner and a suspended creator alike.
+	if err := p.guard.CheckProject(ctx, projectID); errors.Is(err, orgguard.ErrOrgSuspended) {
+		return false, nil
+	} else if err != nil {
+		return false, err
 	}
 	status, err := p.status(ctx, projectID)
 	if err != nil {
@@ -43,6 +42,9 @@ func (p ProjectStanding) Serving(ctx context.Context, projectID string) (bool, e
 // status is the project's lifecycle status, or "" for a project that is not known: the app lookup says so itself.
 func (p ProjectStanding) status(ctx context.Context, projectID string) (string, error) {
 	if domain.IsContainerID(projectID) {
+		if p.containers == nil {
+			return "", errors.New("no container store to read the project from")
+		}
 		container, err := p.containers.FindProject(ctx, projectID)
 		if errors.Is(err, storage.ErrContainerNotFound) {
 			return "", nil
