@@ -57,7 +57,7 @@ func (s *Store) sweepMarked(ctx context.Context, id string) (bool, error) {
 	if err := removeContainerRows(tx, id); err != nil {
 		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = $1`, id); err != nil {
+	if _, err := tx.ExecContext(ctx, deleteContainerSQL, id); err != nil {
 		return false, fmt.Errorf("remove marked container %s: %w", id, err)
 	}
 	return true, tx.Commit()

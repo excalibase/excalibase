@@ -266,14 +266,31 @@ func TestContainerFkAndNotNull(t *testing.T) {
 	if got := len(contractTables()); got != 24 {
 		t.Fatalf("the contract covers database_instances and the 23 container-level tables that are not history, got %d", got)
 	}
-	oldProject := "proj-fk"
 	seedOrg(t, store, liveOrg)
 	mustExec(t, store, `INSERT INTO projects (id, org_id) VALUES ('prj-aaaaaaaaaaaa', $1)`, liveOrg)
+	requireContainerColumnsNotNull(t, store)
+	requireEvidenceTablesUnkeyed(t, store)
+	requireEveryRowNamesARealContainer(t, store)
+	if _, err := store.seed().Exec(`DELETE FROM projects WHERE id = 'prj-aaaaaaaaaaaa'`); err == nil || !strings.Contains(err.Error(), "violates foreign key") {
+		t.Errorf("a container still referenced cannot be deleted (RESTRICT): %v", err)
+	}
+	if _, err := store.seed().Exec(`INSERT INTO database_instances (project_id, org_id, owner_id, status, project_name, namespace, storage_size, no_database, created_at) VALUES ('proj-nocontainer', $1, '', 'ACTIVE', 'nc', 'ns-nc', '1Gi', FALSE, NOW())`, liveOrg); err == nil || !strings.Contains(err.Error(), "container_id") {
+		t.Error("a database row with no container must be refused")
+	}
+}
+
+func requireContainerColumnsNotNull(t *testing.T, store *Store) {
+	t.Helper()
 	for _, table := range contractTables() {
 		if syncInt(t, store, `SELECT count(*) FROM information_schema.columns WHERE table_name = $1 AND column_name = 'container_id' AND is_nullable = 'NO'`, table) != 1 {
 			t.Errorf("%s.container_id must be NOT NULL", table)
 		}
 	}
+}
+
+// The two network sample tables hold abuse evidence that outlives the project, so they stay unkeyed and nullable.
+func requireEvidenceTablesUnkeyed(t *testing.T, store *Store) {
+	t.Helper()
 	for _, table := range []string{"app_net_samples", "app_net_hourly"} {
 		if syncInt(t, store, `SELECT count(*) FROM information_schema.columns WHERE table_name = $1 AND column_name = 'container_id' AND is_nullable = 'YES'`, table) != 1 {
 			t.Errorf("%s keeps abuse evidence after its project is gone: container_id stays nullable", table)
@@ -282,11 +299,15 @@ func TestContainerFkAndNotNull(t *testing.T) {
 			t.Errorf("%s has no foreign key: a key would delete the evidence with the project", table)
 		}
 	}
+}
+
+func requireEveryRowNamesARealContainer(t *testing.T, store *Store) {
+	t.Helper()
 	constrained := map[string]bool{}
 	for _, table := range contractTables() {
 		constrained[table] = true
 	}
-	for _, row := range seedRowsOf(oldProject, liveOrg) {
+	for _, row := range seedRowsOf("proj-fk", liveOrg) {
 		if !constrained[row.table] {
 			continue
 		}
@@ -299,12 +320,6 @@ func TestContainerFkAndNotNull(t *testing.T) {
 			t.Errorf("%s: a row naming a container that does not exist must be refused, got %v", row.table, err)
 		}
 		insertSeed(t, store, row, "prj-aaaaaaaaaaaa")
-	}
-	if _, err := store.seed().Exec(`DELETE FROM projects WHERE id = 'prj-aaaaaaaaaaaa'`); err == nil || !strings.Contains(err.Error(), "violates foreign key") {
-		t.Errorf("a container still referenced cannot be deleted (RESTRICT): %v", err)
-	}
-	if _, err := store.seed().Exec(`INSERT INTO database_instances (project_id, org_id, owner_id, status, project_name, namespace, storage_size, no_database, created_at) VALUES ('proj-nocontainer', $1, '', 'ACTIVE', 'nc', 'ns-nc', '1Gi', FALSE, NOW())`, liveOrg); err == nil || !strings.Contains(err.Error(), "container_id") {
-		t.Error("a database row with no container must be refused")
 	}
 }
 

@@ -42,7 +42,7 @@ END;
 $$ LANGUAGE plpgsql`); err != nil {
 		return err
 	}
-	for _, table := range append([]string{"database_instances"}, ConstrainedContainerTables()...) {
+	for _, table := range append([]string{testDatabaseTable}, ConstrainedContainerTables()...) {
 		if _, err := s.db.Exec(fmt.Sprintf(`DROP TRIGGER IF EXISTS test_seed_container_id ON %[1]s; CREATE TRIGGER test_seed_container_id BEFORE INSERT ON %[1]s FOR EACH ROW EXECUTE FUNCTION test_seed_container_id()`, table)); err != nil { //nolint:gosec // the table is from the fixed classification
 			return err
 		}
@@ -52,13 +52,18 @@ $$ LANGUAGE plpgsql`); err != nil {
 
 // DropContainerDefaultsForTests removes what SeedContainerDefaultsForTests added, as in production.
 func (s *Store) DropContainerDefaultsForTests() error {
-	for _, table := range append([]string{"database_instances"}, ConstrainedContainerTables()...) {
+	for _, table := range append([]string{testDatabaseTable}, ConstrainedContainerTables()...) {
 		if _, err := s.db.Exec(fmt.Sprintf(`DROP TRIGGER IF EXISTS test_seed_container_id ON %s`, table)); err != nil { //nolint:gosec // the table is from the fixed classification
 			return err
 		}
 	}
 	return nil
 }
+
+const (
+	testPlatformDriver = "postgres"
+	testDatabaseTable  = "database_instances"
+)
 
 var seedPools sync.Map
 
@@ -74,7 +79,7 @@ func (s *Store) SeedDB() (*sql.DB, error) {
 	query := parsed.Query()
 	query.Set("application_name", "test-seed")
 	parsed.RawQuery = query.Encode()
-	pool, err := sql.Open("postgres", parsed.String())
+	pool, err := sql.Open(testPlatformDriver, parsed.String())
 	if err != nil {
 		return nil, fmt.Errorf("open the seed pool: %w", err)
 	}

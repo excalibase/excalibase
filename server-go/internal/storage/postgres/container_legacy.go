@@ -13,9 +13,21 @@ import (
 
 const containerMintAttempts = 5
 
+const (
+	tableSites         = "sites"
+	deleteContainerSQL = `DELETE FROM projects WHERE id = $1`
+)
+
+// newContainer is what a new database row says about its container.
+type newContainer struct {
+	projectID, orgID, ownerID, name, namespace, status string
+	created                                            any
+}
+
 // ensureContainer returns the container for a new database row: the one a retry of the same id left behind
 // (same org, no live database holding it), else a new one that carries the row's id as legacy_id.
-func ensureContainer(q execQuerier, projectID, orgID, ownerID, name, namespace, status string, created any) (string, error) {
+func ensureContainer(q execQuerier, c newContainer) (string, error) {
+	projectID, orgID, ownerID, name, namespace, status, created := c.projectID, c.orgID, c.ownerID, c.name, c.namespace, c.status, c.created
 	var existingID, existingOrg string
 	err := q.QueryRow(`SELECT id, org_id FROM projects WHERE legacy_id = $1 FOR UPDATE`, projectID).Scan(&existingID, &existingOrg)
 	legacyTaken := false
@@ -101,7 +113,7 @@ const containerHeldBy = `
 // table except apps and sites (which hold it). The foreign keys then let the container go.
 func removeContainerRows(q execQuerier, containerID string) error {
 	for _, table := range ConstrainedContainerTables() {
-		if table == "apps" || table == "sites" {
+		if table == "apps" || table == tableSites {
 			continue
 		}
 		unfinished := ""
@@ -148,7 +160,7 @@ func settleContainerAfterDelete(q execQuerier, projectID, containerID string) er
 	if err := removeContainerRows(q, containerID); err != nil {
 		return err
 	}
-	if _, err := q.Exec(`DELETE FROM projects WHERE id = $1`, containerID); err != nil {
+	if _, err := q.Exec(deleteContainerSQL, containerID); err != nil {
 		return fmt.Errorf("delete container %s: %w", containerID, err)
 	}
 	return nil

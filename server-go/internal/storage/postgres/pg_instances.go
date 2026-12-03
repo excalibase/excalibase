@@ -48,7 +48,7 @@ func insertInstance(q execQuerier, inst *domain.DatabaseInstance, containerID st
 		return err
 	}
 	if containerID == "" {
-		containerID, err = ensureContainer(q, inst.ProjectID, inst.OrgID, inst.OwnerID, inst.ProjectName, inst.Namespace, inst.Status, flexTimePtr(inst.CreatedAt))
+		containerID, err = ensureContainer(q, newContainer{projectID: inst.ProjectID, orgID: inst.OrgID, ownerID: inst.OwnerID, name: inst.ProjectName, namespace: inst.Namespace, status: inst.Status, created: flexTimePtr(inst.CreatedAt)})
 		if err != nil {
 			return err
 		}
