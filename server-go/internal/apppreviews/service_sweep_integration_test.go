@@ -12,6 +12,9 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/apppreviews"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/service"
+	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 )
 
 var apphostRoute = apphost.Route{Domain: "apps.test"}
@@ -19,9 +22,8 @@ var apphostRoute = apphost.Route{Domain: "apps.test"}
 // countingTeardown counts the deletes of an app that took effect, and can fail them.
 type countingTeardown struct {
 	inner storeTeardown
-	// calls counts every delete asked for; took those that found the app and deleted it.
-	calls atomic.Int32
-	took  atomic.Int32
+	// took counts the deletes that found the app and deleted it.
+	took atomic.Int32
 	// lease serialises deletes of one app, as the app's lease does.
 	lease sync.Mutex
 	mu    sync.Mutex
@@ -37,7 +39,6 @@ func (c *countingTeardown) DeleteApp(ctx context.Context, projectID, appID strin
 	if failure != nil {
 		return failure
 	}
-	c.calls.Add(1)
 	c.lease.Lock()
 	defer c.lease.Unlock()
 	if app, err := c.inner.apps.Get(projectID, appID); err != nil || app == nil {
@@ -173,7 +174,7 @@ func TestRemove_ConcurrentTeardownDeletesTheAppOnce(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			if err := do(); err != nil && !errors.Is(err, apppreviews.ErrNotFound) && !errors.Is(err, apppreviews.ErrRemoving) {
+			if err := do(); err != nil && !errors.Is(err, apppreviews.ErrNotFound) {
 				t.Errorf("a caller reported: %v", err)
 			}
 		}()
@@ -194,8 +195,8 @@ func TestRemove_ConcurrentTeardownDeletesTheAppOnce(t *testing.T) {
 	if !f.gone(t, preview) {
 		t.Fatal("the preview was not removed whole by the callers alone")
 	}
-	if took := teardown.took.Load(); took != 1 || teardown.calls.Load() < 1 {
-		t.Fatalf("the app was deleted %d times in %d calls, want once", took, teardown.calls.Load())
+	if took := teardown.took.Load(); took != 1 {
+		t.Fatalf("the app was deleted %d times, want once", took)
 	}
 	if err := service.Remove(context.Background(), f.project, f.parent, preview.ID); !errors.Is(err, apppreviews.ErrNotFound) {
 		t.Errorf("removing it again: %v", err)
@@ -244,5 +245,154 @@ func TestRemoveAllInProject_TakesEveryPreviewAndNoOtherProjects(t *testing.T) {
 	}
 	if err := f.service.RemoveAllInProject(context.Background(), f.project); err != nil {
 		t.Errorf("a second pass: %v", err)
+	}
+}
+
+// realTeardown is the app delete a preview's removal runs in production, over the real app store; it counts the
+// deletes that took effect.
+type realTeardown struct {
+	deploys *service.AppDeployService
+	took    atomic.Int32
+}
+
+func (r *realTeardown) PreviewRemoverWired() bool { return r.deploys.PreviewRemoverWired() }
+
+func (r *realTeardown) DeleteApp(ctx context.Context, projectID, appID string, confirm bool) error {
+	err := r.deploys.DeleteApp(ctx, projectID, appID, confirm)
+	if err == nil {
+		r.took.Add(1)
+	}
+	return err
+}
+
+// Two removals of one preview through the real AppDeployService.DeleteApp (its per-app lease, its status moves and its
+// store delete) delete the app once and leave neither row nor builds.
+func TestRemove_TwoRemovalsThroughTheRealAppDeleteDeleteOnce(t *testing.T) {
+	f := newFixture(t).alone(t)
+	deploys := service.NewAppDeployService(f.apps, apphost.NewPostgresDeployStore(f.db), k8s.NewMockClient(), fakestore.NewInstances(), nil, k8s.AppRenderOptions{})
+	teardown := &realTeardown{deploys: deploys}
+	svc := apppreviews.NewService(apppreviews.NewPostgresStore(f.db), f.apps, teardown, plans{perProject: 3},
+		apppreviews.Options{Route: apphostRoute, MaxInstall: 50})
+	deploys.SetPreviewRemover(svc)
+	preview, err := svc.Open(context.Background(), apppreviews.Request{ProjectID: f.project, AppID: f.parent, Number: 1,
+		CommitSHA: "1111111111111111111111111111111111111111", Actor: "u1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.addBuild(t, preview.ID, "build-real")
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for _, remove := range []func() error{
+		func() error { return svc.Remove(context.Background(), f.project, f.parent, preview.ID) },
+		func() error { return svc.RemoveByNumber(context.Background(), f.project, f.parent, preview.Number) },
+	} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if err := remove(); err != nil && !errors.Is(err, apppreviews.ErrNotFound) {
+				t.Errorf("a removal reported: %v", err)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if !f.gone(t, preview) {
+		t.Fatal("the preview's row, app or builds remain")
+	}
+	if took := teardown.took.Load(); took != 1 {
+		t.Fatalf("the real app delete took effect %d times, want once", took)
+	}
+}
+
+// toggleStanding says serving until switched off, or until flipAfter looks have been made (zero: never flips).
+type toggleStanding struct {
+	off       atomic.Bool
+	looks     atomic.Int32
+	flipAfter int32
+}
+
+func (s *toggleStanding) Serving(context.Context, string) (bool, error) {
+	if s.flipAfter > 0 && s.looks.Add(1) > s.flipAfter {
+		s.off.Store(true)
+	}
+	return !s.off.Load(), nil
+}
+
+func (f fixture) withStanding(standing apppreviews.Standing) *apppreviews.Service {
+	return apppreviews.NewService(apppreviews.NewPostgresStore(f.db), f.apps, storeTeardown{f.apps}, plans{perProject: 3},
+		apppreviews.Options{Route: apphostRoute, MaxInstall: 50, Standing: standing})
+}
+
+func (f fixture) leftBehind(t *testing.T) (rows, apps int) {
+	t.Helper()
+	if err := f.db.QueryRow(`SELECT count(*) FROM app_previews WHERE project_id = $1`, f.project).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.db.QueryRow(`SELECT count(*) FROM apps WHERE project_id = $1 AND preview_of IS NOT NULL`, f.project).Scan(&apps); err != nil {
+		t.Fatal(err)
+	}
+	return rows, apps
+}
+
+func (f fixture) openAt(service *apppreviews.Service, number int) error {
+	_, err := service.Open(context.Background(), apppreviews.Request{ProjectID: f.project, AppID: f.parent, Number: number,
+		CommitSHA: "1111111111111111111111111111111111111111", Actor: "u1"})
+	return err
+}
+
+func TestOpen_AProjectNotServingOpensNothing(t *testing.T) {
+	f := newFixture(t).alone(t)
+	standing := &toggleStanding{}
+	standing.off.Store(true)
+	if err := f.openAt(f.withStanding(standing), 1); !errors.Is(err, apppreviews.ErrProjectNotServing) {
+		t.Fatalf("err = %v", err)
+	}
+	if rows, apps := f.leftBehind(t); rows != 0 || apps != 0 {
+		t.Fatalf("rows %d, preview apps %d", rows, apps)
+	}
+}
+
+// A stop that began after the open's first look but before its row: the open's second look takes the row back.
+func TestOpen_AProjectStoppedBetweenTheFirstLookAndTheRowLeavesNothing(t *testing.T) {
+	f := newFixture(t).alone(t)
+	standing := &toggleStanding{flipAfter: 1}
+	if err := f.openAt(f.withStanding(standing), 1); !errors.Is(err, apppreviews.ErrProjectNotServing) {
+		t.Fatalf("err = %v", err)
+	}
+	if rows, apps := f.leftBehind(t); rows != 0 || apps != 0 {
+		t.Fatalf("rows %d, preview apps %d: a late push outlived the stop", rows, apps)
+	}
+}
+
+// A push racing the project's stop (the state turns, then every preview is removed): whichever wins, nothing is left.
+func TestOpen_APushRacingAProjectStopLeavesNoPreviewBehind(t *testing.T) {
+	f := newFixture(t).alone(t)
+	for number := 1; number <= 25; number++ {
+		standing := &toggleStanding{}
+		service := f.withStanding(standing)
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			<-start
+			if err := f.openAt(service, number); err != nil && !errors.Is(err, apppreviews.ErrProjectNotServing) && !errors.Is(err, apppreviews.ErrRemoving) {
+				t.Errorf("push %d: %v", number, err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			standing.off.Store(true)
+			if err := service.RemoveAllInProject(context.Background(), f.project); err != nil {
+				t.Errorf("stop %d: %v", number, err)
+			}
+		}()
+		close(start)
+		wg.Wait()
+		if rows, apps := f.leftBehind(t); rows != 0 || apps != 0 {
+			t.Fatalf("round %d: rows %d, preview apps %d left after the stop", number, rows, apps)
+		}
 	}
 }

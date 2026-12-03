@@ -625,3 +625,54 @@ func TestOpen_AParentThatIsGoneWhileTheSiblingIsMadeIsARemovedPreviewNotAFailure
 		t.Errorf("the preview was marked failed: %v", store.failed)
 	}
 }
+
+type fakeStanding struct {
+	// answers is what each call says, in order; the last one repeats.
+	answers []bool
+	err     error
+	calls   int
+}
+
+func (f *fakeStanding) Serving(context.Context, string) (bool, error) {
+	f.calls++
+	if f.err != nil {
+		return false, f.err
+	}
+	return f.answers[min(f.calls, len(f.answers))-1], nil
+}
+
+func serviceWithStanding(store *fakeStore, apps *fakeApps, teardown *fakeTeardown, standing Standing) *Service {
+	return NewService(store, apps, teardown, fakeLimits{perProject: 3},
+		Options{Route: apphost.Route{Domain: testDomain}, MaxInstall: 50, Standing: standing})
+}
+
+func TestOpen_AProjectThatIsNotServingGetsNoPreview(t *testing.T) {
+	store := &fakeStore{}
+	apps := &fakeApps{name: "web"}
+	_, err := serviceWithStanding(store, apps, &fakeTeardown{}, &fakeStanding{answers: []bool{false}}).Open(context.Background(), openRequest())
+	if !errors.Is(err, ErrProjectNotServing) || store.openedCount != 0 || len(apps.siblings) != 0 {
+		t.Fatalf("err %v, store opened %d, siblings %v", err, store.openedCount, apps.siblings)
+	}
+}
+
+func TestOpen_AStandingThatCannotBeReadRefuses(t *testing.T) {
+	store := &fakeStore{}
+	_, err := serviceWithStanding(store, &fakeApps{name: "web"}, &fakeTeardown{}, &fakeStanding{err: errors.New("db down")}).Open(context.Background(), openRequest())
+	if err == nil || errors.Is(err, ErrProjectNotServing) || store.openedCount != 0 {
+		t.Fatalf("err %v, store opened %d: an unreadable standing must refuse, and say why", err, store.openedCount)
+	}
+}
+
+// The project went down between the first look and the row: the stop may have listed no row, so this open takes its own back.
+func TestOpen_AProjectStoppedWhileTheRowWasMadeTakesTheRowBack(t *testing.T) {
+	store := &fakeStore{}
+	apps := &fakeApps{name: "web"}
+	standing := &fakeStanding{answers: []bool{true, false}}
+	_, err := serviceWithStanding(store, apps, &fakeTeardown{}, standing).Open(context.Background(), openRequest())
+	if !errors.Is(err, ErrProjectNotServing) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(store.removing) != 1 || len(store.deleted) != 1 || len(apps.siblings) != 0 {
+		t.Fatalf("removing %v deleted %v siblings %v: the row must not outlive the refusal", store.removing, store.deleted, apps.siblings)
+	}
+}

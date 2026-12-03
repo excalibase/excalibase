@@ -45,6 +45,8 @@ var (
 	ErrInstallFull  = errors.New("this install has no room for another preview right now; try again later or ask its operator")
 	ErrRemoving     = errors.New("this preview is being removed; push again once it is gone")
 	ErrNotFound     = errors.New("preview not found")
+	// ErrProjectNotServing: the project is suspended or going away, so it runs no new preview.
+	ErrProjectNotServing = errors.New("the project is suspended or being deleted, so it runs no previews")
 	// ErrNoContainer: the app has no container, so a preview of it could not be placed in one.
 	ErrNoContainer = errors.New("the app has no container")
 	// ErrForkPreview: an app preview is a running process, so a fork's code never gets one.
@@ -140,6 +142,12 @@ type Teardown interface {
 	PreviewRemoverWired() bool
 }
 
+// Standing says whether a project may run previews now: not while it is suspended, in its deletion grace or being
+// removed. Fail closed: an error refuses.
+type Standing interface {
+	Serving(ctx context.Context, projectID string) (bool, error)
+}
+
 // Limits answers how many live previews a project's plan allows; zero offers none.
 type Limits interface {
 	MaxAppPreviews(ctx context.Context, projectID string) (int, error)
@@ -153,6 +161,8 @@ type Options struct {
 	MaxInstall int
 	// Gate refuses a limited (unverified) account: a preview runs code from a pull request. Nil allows all.
 	Gate *trust.Gate
+	// Standing refuses a preview of a project that is suspended or going away. Nil allows all.
+	Standing Standing
 	// Lifetime is how long a preview may go without a push; zero is DefaultLifetime.
 	Lifetime time.Duration
 	Now      func() time.Time
@@ -209,6 +219,9 @@ func (s *Service) Open(ctx context.Context, request Request) (*Preview, error) {
 	if err := s.options.Gate.CheckProject(ctx, request.ProjectID); err != nil {
 		return nil, err
 	}
+	if err := s.requireServing(ctx, request.ProjectID); err != nil {
+		return nil, err
+	}
 	app, err := s.apps.Get(request.ProjectID, request.AppID)
 	if err != nil {
 		return nil, err
@@ -247,7 +260,38 @@ func (s *Service) Open(ctx context.Context, request Request) (*Preview, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := s.stillServing(ctx, preview); err != nil {
+		return nil, err
+	}
 	return s.ensureSibling(ctx, app, preview)
+}
+
+// stillServing asks about the project again now the preview's row exists: a stop that began before this open removes
+// every row it lists, so the row must be there before the last look. One that lists the row sweeps it; one that began
+// earlier shows here, and this open takes its own row back.
+func (s *Service) stillServing(ctx context.Context, preview *Preview) error {
+	err := s.requireServing(ctx, preview.ProjectID)
+	if err == nil {
+		return nil
+	}
+	if removeErr := s.Remove(ctx, preview.ProjectID, preview.AppID, preview.ID); removeErr != nil && !errors.Is(removeErr, ErrNotFound) {
+		return errors.Join(err, fmt.Errorf("take back the preview: %w", removeErr))
+	}
+	return err
+}
+
+func (s *Service) requireServing(ctx context.Context, projectID string) error {
+	if s.options.Standing == nil {
+		return nil
+	}
+	serving, err := s.options.Standing.Serving(ctx, projectID)
+	if err != nil {
+		return fmt.Errorf("read the project's standing: %w", err)
+	}
+	if !serving {
+		return ErrProjectNotServing
+	}
+	return nil
 }
 
 func previewName(label string) string { return "pv-" + label }

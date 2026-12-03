@@ -49,6 +49,8 @@ type appPreviewArgs struct {
 	// gate refuses a limited account; the same gate as the builds' own, so a preview never runs where a build would not.
 	gate  *trust.Gate
 	route apphost.Route
+	// standing refuses a preview of a project that is suspended or going away; required, as a missing one would let a late push outlive its project's stop.
+	standing apppreviews.Standing
 	// leadership picks the one replica that sweeps idle previews and finishes removals that stopped half way.
 	leadership *service.Leadership
 }
@@ -139,11 +141,12 @@ func enableAppBuilds(cfg config.AppConfig, client *k8s.Client, files gitprovider
 // stops the boot rather than letting a limited account run a pull request's code.
 func newAppPreviews(cfg config.AppConfig, args appBuildArgs) (*apppreviews.Service, error) {
 	previews := args.previews
-	if previews.apps == nil || previews.limits == nil || args.deploys == nil || previews.gate == nil || previews.leadership == nil {
-		return nil, errors.New("previews of apps need the app store, the plan's limits, the deploy service, the trust gate and a sweep leader: a missing gate would let every account run a pull request's code, and a missing leader would leave idle previews running")
+	if previews.apps == nil || previews.limits == nil || args.deploys == nil || previews.gate == nil || previews.leadership == nil || previews.standing == nil {
+		return nil, errors.New("previews of apps need the app store, the plan's limits, the deploy service, the trust gate, the project standing and a sweep leader: a missing gate would let every account run a pull request's code, and a missing leader would leave idle previews running")
 	}
 	service := apppreviews.NewService(apppreviews.NewPostgresStore(args.platformDB), previews.apps, args.deploys, previews.limits,
-		apppreviews.Options{Route: previews.route, MaxInstall: cfg.AppBuild.MaxPreviews, Gate: previews.gate})
+		apppreviews.Options{Route: previews.route, MaxInstall: cfg.AppBuild.MaxPreviews, Gate: previews.gate, Standing: previews.standing,
+			Lifetime: time.Duration(cfg.AppBuild.PreviewTTLDays) * 24 * time.Hour})
 	// An app's previews refer to it, so deleting the app removes them first.
 	args.deploys.SetPreviewRemover(service)
 	return service, nil

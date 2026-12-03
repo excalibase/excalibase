@@ -65,3 +65,21 @@ func TestLoadAppBuilds_PreviewsOfAppsHaveAnInstallCap(t *testing.T) {
 		}
 	}
 }
+
+// EXC-660: how long a preview may sit without a push is its own setting, 14 days by default.
+func TestLoadAppBuilds_PreviewsOfAppsHaveALifetime(t *testing.T) {
+	if got := loadAppBuilds().PreviewTTLDays; got != DefaultAppPreviewTTLDays {
+		t.Fatalf("default = %d, want %d", got, DefaultAppPreviewTTLDays)
+	}
+	t.Setenv("APP_PREVIEW_TTL_DAYS", " 3 ")
+	if got := loadAppBuilds().PreviewTTLDays; got != 3 {
+		t.Errorf("set = %d, want 3", got)
+	}
+	for _, bad := range []string{"0", "-3", "soon"} {
+		t.Setenv("APP_PREVIEW_TTL_DAYS", bad)
+		config := AppConfig{AppTmpPercent: 25, DarkFeatures: []features.Feature{features.AppGitBuilds}, AppBuild: loadAppBuilds()}
+		if err := config.validateAppBuilds(); err == nil {
+			t.Errorf("APP_PREVIEW_TTL_DAYS=%q was accepted", bad)
+		}
+	}
+}
