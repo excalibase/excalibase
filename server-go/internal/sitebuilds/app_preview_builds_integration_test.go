@@ -98,7 +98,7 @@ func TestHoldAppPreview_OnlyTheBuildsOwnProjectAndApp(t *testing.T) {
 // An app preview's builds go with it, and only its own: a site preview's builds are not touched.
 func TestAppPreviewStore_DeleteTakesItsOwnBuildsWithIt(t *testing.T) {
 	h, appID, sitePreview, appPreview := previewsOfBothKinds(t)
-	if got := count(t, h, `SELECT COUNT(*) FROM site_builds WHERE preview_id = $1`, sitePreview); got == 0 {
+	if count(t, h, `SELECT COUNT(*) FROM site_builds WHERE preview_id = $1`, sitePreview) == 0 {
 		t.Fatal("the site preview has no build to keep")
 	}
 	if _, err := h.SQL().Exec(insertAppPreviewBuild, uuid.NewString(), appID, h.Project, "SUCCEEDED", appPreview); err != nil {
@@ -110,7 +110,7 @@ func TestAppPreviewStore_DeleteTakesItsOwnBuildsWithIt(t *testing.T) {
 	if got := count(t, h, `SELECT COUNT(*) FROM site_builds WHERE app_preview_id = $1`, appPreview); got != 0 {
 		t.Errorf("%d builds of a deleted app preview remain", got)
 	}
-	if got := count(t, h, `SELECT COUNT(*) FROM site_builds WHERE preview_id = $1`, sitePreview); got == 0 {
+	if count(t, h, `SELECT COUNT(*) FROM site_builds WHERE preview_id = $1`, sitePreview) == 0 {
 		t.Error("deleting an app preview took a site preview's builds")
 	}
 }
@@ -180,7 +180,7 @@ func TestAppPreviewStore_DeleteWaitsForABuildBeingQueuedThenTakesIt(t *testing.T
 	if err := <-deleted; err != nil {
 		t.Fatal(err)
 	}
-	if got := count(t, h, `SELECT COUNT(*) FROM site_builds WHERE id = $1`, buildID); got != 0 {
+	if count(t, h, `SELECT COUNT(*) FROM site_builds WHERE id = $1`, buildID) != 0 {
 		t.Error("a build was left naming a deleted preview")
 	}
 }
