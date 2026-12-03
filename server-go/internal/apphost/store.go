@@ -67,6 +67,12 @@ type Store interface {
 // ErrPreviewAppPath is a preview app made through the ordinary create, or an ordinary app through the preview one.
 var ErrPreviewAppPath = errors.New("a preview app is made only by the preview path")
 
+// ErrPreviewsRemain is a parent app that cannot be forgotten while an app that runs a preview of it exists.
+var ErrPreviewsRemain = errors.New("the app still has previews running")
+
+// ErrPreviewParentGone is a preview app whose parent is not there, or is being deleted.
+var ErrPreviewParentGone = errors.New("the app a preview belongs to is gone or being deleted")
+
 // PreviewCreator makes the hidden app that runs a pull request's preview (EXC-660).
 type PreviewCreator interface {
 	// CreatePreview stores app, which names its parent in PreviewOf. It takes no slot of the app cap and is

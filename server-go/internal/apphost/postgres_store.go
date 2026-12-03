@@ -97,6 +97,8 @@ func (s *PostgresAppStore) insert(app *App, maxApps int) error {
 		if err := checkAppSlot(tx, app.ProjectID, maxApps); err != nil {
 			return err
 		}
+	} else if err := lockLiveParent(tx, app); err != nil {
+		return err
 	}
 
 	blob, err := json.Marshal(app)
@@ -370,14 +372,33 @@ func (s *PostgresAppStore) Delete(projectID, id string) error {
 	if err := ValidateID(id); err != nil {
 		return err
 	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin app delete: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
+	// The row lock orders this against a preview app being made for it: one of the two sees the other.
+	if _, err := tx.Exec(`SELECT 1 FROM apps WHERE project_id = $1 AND id = $2 FOR UPDATE`, projectID, id); err != nil {
+		return fmt.Errorf("lock app for delete: %w", err)
+	}
+	var previews int
+	if err := tx.QueryRow(`SELECT count(*) FROM apps WHERE project_id = $1 AND preview_of = $2`, projectID, id).Scan(&previews); err != nil {
+		return fmt.Errorf("count the app's previews: %w", err)
+	}
+	if previews > 0 {
+		return ErrPreviewsRemain
+	}
 	var status string
-	err := s.db.QueryRow(
+	err = tx.QueryRow(
 		`WITH target AS (SELECT status FROM apps WHERE project_id = $1 AND id = $2),
 		      removed AS (DELETE FROM apps WHERE project_id = $1 AND id = $2 AND status = $3 RETURNING status)
 		 SELECT COALESCE((SELECT status FROM removed), (SELECT status FROM target), '')`,
 		projectID, id, StatusDeleting).Scan(&status)
 	if err != nil {
 		return fmt.Errorf("delete app: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit app delete: %w", err)
 	}
 	switch status {
 	case "":
@@ -510,4 +531,18 @@ FROM apps a WHERE a.project_id = $1 AND a.preview_of IS NULL ORDER BY a.created_
 		holders = append(holders, holder)
 	}
 	return holders, rows.Err()
+}
+
+// lockLiveParent takes a share lock on a preview app's parent and refuses one that is gone or being deleted, so
+// a delete that has begun is never given a new preview app it would then have to remove.
+func lockLiveParent(tx *sql.Tx, app *App) error {
+	var status string
+	err := tx.QueryRow(`SELECT status FROM apps WHERE project_id = $1 AND id = $2 FOR SHARE`, app.ProjectID, app.PreviewOf).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && status == StatusDeleting) {
+		return ErrPreviewParentGone
+	}
+	if err != nil {
+		return fmt.Errorf("lock the preview's parent: %w", err)
+	}
+	return nil
 }

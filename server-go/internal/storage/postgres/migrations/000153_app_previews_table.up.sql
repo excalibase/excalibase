@@ -1,10 +1,7 @@
 -- preview is an apps row whose preview_of names its parent; it is hidden from the app list and the app cap.
 ALTER TABLE apps ADD COLUMN IF NOT EXISTS preview_of TEXT;
--- A parent app cannot go while a preview app of it exists: the preview holds a container, so the previews
--- are removed first and a delete that could not clean them stops here instead of leaving an app no row owns.
--- NO ACTION, not RESTRICT: dropping a project's apps in one statement still works, parent and previews together.
-ALTER TABLE apps DROP CONSTRAINT IF EXISTS apps_preview_of_fk;
-ALTER TABLE apps ADD CONSTRAINT apps_preview_of_fk FOREIGN KEY (project_id, preview_of) REFERENCES apps(project_id, id);
+-- No foreign key from a preview app to its parent: a new constraint on apps would stop the previous release from running
+-- against this schema. The store orders a parent delete against a preview being made by a row lock instead.
 CREATE INDEX IF NOT EXISTS idx_apps_preview_of ON apps(project_id, preview_of) WHERE preview_of IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS app_previews (

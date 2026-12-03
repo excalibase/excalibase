@@ -103,7 +103,8 @@ func TestCreate_OnlyThePreviewPathMakesAPreviewApp(t *testing.T) {
 	}
 }
 
-// A parent cannot be deleted while a preview app of it exists, but a project's apps go together.
+// A parent cannot be deleted while a preview app of it exists, but a project's apps go together. The store holds
+// this itself (no foreign key: the previous release must run against the schema).
 func TestPreviewApp_ParentStaysWhileItsPreviewDoes(t *testing.T) {
 	f := newBudgetFixture(t, "pvparent", 10000)
 	parent := f.add(t, "parent", 1, apphost.StatusRunning)
@@ -111,12 +112,36 @@ func TestPreviewApp_ParentStaysWhileItsPreviewDoes(t *testing.T) {
 	if err := f.apps.CreatePreview(preview); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := sharedDB.Exec(`DELETE FROM apps WHERE project_id = $1 AND id = $2`, f.project, parent.ID); err == nil {
-		t.Fatal("the parent of a running preview was deleted, leaving an app nothing owns")
+	if _, err := f.apps.Transition(f.project, parent.ID, apphost.AllStatuses(), apphost.StatusDeleting); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.apps.Delete(f.project, parent.ID); !errors.Is(err, apphost.ErrPreviewsRemain) {
+		t.Fatalf("deleting the parent of a running preview: %v, want ErrPreviewsRemain", err)
+	}
+	if got, _ := f.apps.Get(f.project, parent.ID); got == nil {
+		t.Fatal("the parent row went with its preview left")
 	}
 	removed, err := f.apps.PurgeProjectApps(f.project)
 	if err != nil || removed != 2 {
 		t.Fatalf("purge removed %d, %v; want the parent and its preview together", removed, err)
+	}
+}
+
+// A preview app is made only while its parent is there and not being deleted: the row lock on the parent
+// orders it against the delete.
+func TestCreatePreview_RefusesAParentThatIsGoneOrBeingDeleted(t *testing.T) {
+	f := newBudgetFixture(t, "pvgone", 10000)
+	parent := f.add(t, "parent", 1, apphost.StatusRunning)
+	if _, err := f.apps.Transition(f.project, parent.ID, apphost.AllStatuses(), apphost.StatusDeleting); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.apps.CreatePreview(previewOf(t, parent, "dddddddddd0123456789")); !errors.Is(err, apphost.ErrPreviewParentGone) {
+		t.Fatalf("a preview of a deleting parent: %v", err)
+	}
+	orphan := previewOf(t, parent, "eeeeeeeeee0123456789")
+	orphan.PreviewOf = "app-never-existed"
+	if err := f.apps.CreatePreview(orphan); !errors.Is(err, apphost.ErrPreviewParentGone) {
+		t.Fatalf("a preview of a parent that does not exist: %v", err)
 	}
 }
 

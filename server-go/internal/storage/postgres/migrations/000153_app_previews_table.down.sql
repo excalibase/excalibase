@@ -7,5 +7,4 @@ BEGIN
 END $$;
 DROP TABLE IF EXISTS app_previews;
 DROP INDEX IF EXISTS idx_apps_preview_of;
-ALTER TABLE apps DROP CONSTRAINT IF EXISTS apps_preview_of_fk;
 ALTER TABLE apps DROP COLUMN IF EXISTS preview_of;
