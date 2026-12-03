@@ -2937,6 +2937,8 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 			r.Get("/", d.appHandler.List)
 			r.With(dev).Post("/", d.appHandler.Create)
 			r.Route("/{appId}", func(r chi.Router) {
+				// A pull request preview's own app is the platform's: no route under here reaches it (EXC-660).
+				r.Use(d.appHandler.HidePreviewApps())
 				r.Get("/", d.appHandler.Get)
 				r.With(dev).Patch("/", d.appHandler.Update)
 				r.With(dev).Delete("/", d.appDeployHandler.Delete)
