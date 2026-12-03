@@ -84,6 +84,20 @@ func (f *fakeAppStore) Get(projectID, id string) (*apphost.App, error) {
 	return &copied, nil
 }
 
+func (f *fakeAppStore) ListOwn(projectID string) ([]*apphost.App, error) {
+	all, err := f.List(projectID)
+	if err != nil {
+		return nil, err
+	}
+	own := all[:0]
+	for _, app := range all {
+		if app.PreviewOf == "" {
+			own = append(own, app)
+		}
+	}
+	return own, nil
+}
+
 func (f *fakeAppStore) List(projectID string) ([]*apphost.App, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -622,6 +636,21 @@ func TestAppGetAndList(t *testing.T) {
 	}
 	if len(list) != 1 || list[0].ID != created.ID {
 		t.Errorf("list must hold the created app, got %+v", list)
+	}
+}
+
+// A preview app is the platform's, not one the project made: the list leaves it out.
+func TestAppListLeavesOutPreviewApps(t *testing.T) {
+	r, store := setupAppRouter(t)
+	created := createAppForTest(t, r)
+	store.apps[appTestProject+"/pv-1"] = apphost.App{ID: "pv-1", ProjectID: appTestProject, Name: "pv-abcdefghijklmnopqrstuvwxyz", PreviewOf: created.ID}
+	w := doAppRequest(t, r, http.MethodGet, "/api/projects/"+appTestProject+"/apps/", nil)
+	var list []apphost.App
+	if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil {
+		t.Fatalf("decode list: %v", err)
+	}
+	if len(list) != 1 || list[0].ID != created.ID {
+		t.Errorf("list = %+v, want only the app a person made", list)
 	}
 }
 

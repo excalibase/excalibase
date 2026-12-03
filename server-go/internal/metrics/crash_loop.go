@@ -30,3 +30,13 @@ var suspensionMails = promauto.NewCounterVec(
 
 // SuspensionMail records one suspension mail's outcome.
 func SuspensionMail(outcome string) { suspensionMails.WithLabelValues(outcome).Inc() }
+
+// failedRetryRefusals counts the retries of a failed project the attempt cap
+// refused. They write no audit row, so this is where a hammered route shows.
+var failedRetryRefusals = promauto.NewCounter(prometheus.CounterOpts{
+	Name: "excalibase_failed_retry_cap_refusals_total",
+	Help: "Retries of a failed project refused by the attempt cap or the cooldown (EXC-762).",
+})
+
+// FailedRetryCapRefused records one refusal by the cap.
+func FailedRetryCapRefused() { failedRetryRefusals.Inc() }

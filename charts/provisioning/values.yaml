@@ -108,6 +108,9 @@ adminAccess:
   audience: ""
 
 env:
+  # Exactly "selfhosted" or "cloud"; any other value stops the boot. Cloud serves no /api/admin route on any
+  # host until adminConsole.host is set, so a cloud install must say so here and not rely on the default.
+  DEPLOYMENT_MODE: "selfhosted"
   PORT: "24005"
   LOG_LEVEL: "info"
   CORS_ORIGINS: "https://app.excalibase.io"
@@ -144,6 +147,9 @@ env:
   # Compare each project container with its database row wherever a container fact is read, and log
   # every column that differs (EXC-764); it never changes an answer. Off until "true".
   FEATURE_PROJECTSTORESHADOW: "false"
+  # POST /api/provision/{id}/retry: a failed, fully rolled-back project builds its database again under
+  # its own id and namespace (EXC-762); off until "true", and the route answers 404 while off.
+  FEATURE_FAILEDRETRY: "false"
   FEATURE_PROJECTCONTAINERS: "false"
   # New app disks are ReadWriteOncePod (EXC-917): the scheduler never runs two pods on one disk. Needs Kubernetes 1.29+; existing disks keep ReadWriteOnce. Off until "true".
   FEATURE_APP_DISK_RWOP: "false"
@@ -152,6 +158,9 @@ env:
   FEATURE_DOCUMENTDB_REALTIME: "false"
   # The document watcher's image, a watcher release with document mode, pinned by digest (watcher main-b1e6eae).
   DOCUMENTDB_WATCHER_IMAGE: "docker.io/excalibase/excalibase-watcher-go:main-b1e6eae@sha256:d22c859ef7ae3ae26b9d0f1d457109dad1bdb337ab1af5cb793201cd6f9d0157"
+  # A DocumentDB project is served to the engine as a document database: its own Mongo login, the gateway
+  # address and CA, and the collections the project declares (EXC-930). Off until "true".
+  FEATURE_DOCUMENTDBENGINE: "false"
 
 platformDB:
   enabled: true

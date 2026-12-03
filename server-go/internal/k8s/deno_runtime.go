@@ -542,3 +542,11 @@ func denoInternetRule(ports []int) networkingv1.NetworkPolicyEgressRule {
 		Ports: policyPorts,
 	}
 }
+
+// DenoTierLimits is the CPU (in nano-CPUs) and memory (bytes) a project's runtime may use on a
+// host with no scheduler, the same limits the cluster's pod gets.
+func DenoTierLimits(tier string) (nanoCPUs, memoryBytes int64) {
+	_, cpuLimit, _, memoryLimit := denoTierResources(tier)
+	cpu, memory := resource.MustParse(cpuLimit), resource.MustParse(memoryLimit)
+	return cpu.MilliValue() * 1_000_000, memory.Value()
+}

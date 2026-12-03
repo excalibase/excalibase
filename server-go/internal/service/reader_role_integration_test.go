@@ -6,7 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"io"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"net/url"
 	"strings"
 	"testing"
@@ -348,15 +348,14 @@ func waitForStandbySession(t *testing.T, p *rolePostgres, role string) {
 // mustRun runs argv in the container, with env as KEY=VALUE when given.
 func (p *rolePostgres) mustRun(t *testing.T, argv []string, env string) string {
 	t.Helper()
-	options := []tcexec.ProcessOption{tcexec.Multiplexed()}
+	var options []tcexec.ProcessOption
 	if env != "" {
 		options = append(options, tcexec.WithEnv([]string{env}))
 	}
-	code, out, err := p.container.Exec(context.Background(), argv, options...)
+	code, body, err := containerexec.Run(context.Background(), p.container, argv, options...)
 	if err != nil {
 		t.Fatalf("exec %v: %v", argv, err)
 	}
-	body := readAll(out)
 	if code != 0 {
 		t.Fatalf("exec %v exit %d: %s", argv, code, body)
 	}
@@ -366,20 +365,14 @@ func (p *rolePostgres) mustRun(t *testing.T, argv []string, env string) string {
 // execOutputStdin runs argv with stdin, as provisioning does through a pod or container.
 func (p *rolePostgres) execOutputStdin(argv []string, stdin string) (string, error) {
 	shell := []string{"sh", "-c", `printf '%s' "$SCRIPT" | ` + strings.Join(quoteArgs(argv), " ")}
-	code, out, err := p.container.Exec(context.Background(), shell, tcexec.Multiplexed(), tcexec.WithEnv([]string{"SCRIPT=" + stdin}))
+	code, body, err := containerexec.Run(context.Background(), p.container, shell, tcexec.WithEnv([]string{"SCRIPT=" + stdin}))
 	if err != nil {
 		return "", err
 	}
-	body := readAll(out)
 	if code != 0 {
 		return body, &execFailure{code: code, output: body}
 	}
 	return body, nil
-}
-
-func readAll(out io.Reader) string {
-	body, _ := io.ReadAll(out)
-	return string(body)
 }
 
 func quoteArgs(argv []string) []string {

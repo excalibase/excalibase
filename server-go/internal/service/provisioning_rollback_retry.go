@@ -403,7 +403,8 @@ func rollbackLogWithCleanupDone(rollbackLog, name string) string {
 	updated := make([]provisioner.CleanupResult, 0, len(results))
 	for _, result := range results {
 		if result.Name == name {
-			result = provisioner.CleanupResult{Name: name, OK: true}
+			// The scope stays: the cleanup finished for the failure it was a rollback for.
+			result = provisioner.CleanupResult{Name: name, OK: true, ForFailure: result.ForFailure}
 		}
 		updated = append(updated, result)
 	}

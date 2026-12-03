@@ -56,10 +56,7 @@ func (i *Introspector) CreateTrigger(ctx context.Context, db *sql.DB, req Create
 	if err != nil {
 		return err
 	}
-	if _, err := db.ExecContext(ctx, stmt); err != nil {
-		return fmt.Errorf("create trigger: %w", err)
-	}
-	return nil
+	return i.execDDL(ctx, db, "create trigger", stmt)
 }
 
 func buildCreateTriggerSQL(req CreateTriggerRequest) (string, error) {
@@ -107,10 +104,7 @@ func buildCreateTriggerSQL(req CreateTriggerRequest) (string, error) {
 
 // DropTrigger drops a trigger from a table.
 func (i *Introspector) DropTrigger(ctx context.Context, db *sql.DB, schema, table, name string) error {
-	if _, err := db.ExecContext(ctx, buildDropTriggerSQL(schema, table, name)); err != nil { // NOSONAR: identifiers quoted by QuoteIdent; DDL cannot bind identifiers
-		return fmt.Errorf("drop trigger: %w", err)
-	}
-	return nil
+	return i.execDDL(ctx, db, "drop trigger", buildDropTriggerSQL(schema, table, name))
 }
 
 func buildDropTriggerSQL(schema, table, name string) string {

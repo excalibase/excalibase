@@ -48,17 +48,22 @@ type AppConfig struct {
 	DocumentDBWatcherImage string
 	// WatcherNatsURL and DockerCDCNetwork are where a single host's watchers
 	// reach NATS (EXC-612): its URL on the bus network, and that network.
-	WatcherNatsURL    string
-	DockerCDCNetwork  string
-	DenoRuntimeURL    string
+	WatcherNatsURL   string
+	DockerCDCNetwork string
+	DenoRuntimeURL   string
+	// DenoRuntimeURLEnv is what the operator named as the runtime, empty when nothing; a single host has none unless it does (EXC-965).
+	DenoRuntimeURLEnv string
 	DenoRuntimeSecret string
 	DenoNamespace     string
 	DenoRuntimeImage  string
 	// DenoProvisioningURL is provisioning's in-cluster address a project's
 	// function runtime calls for ctx.storage (EXC-518).
 	DenoProvisioningURL string
-	VaultURL            string
-	VaultPAT            string
+	// FunctionCallerContainer is provisioning's own container, which joins each project's
+	// function runtime network on a single host (FUNCTION_CALLER_CONTAINER, EXC-965).
+	FunctionCallerContainer string
+	VaultURL                string
+	VaultPAT                string
 	// VaultUnseal is how the in-process vault unseals at boot; main loads and
 	// validates it with LoadVaultUnseal (EXC-485).
 	VaultUnseal VaultUnseal
@@ -190,6 +195,9 @@ type AppConfig struct {
 	DockerHost      string // explicit Docker URI; empty → env → unix socket
 	DockerCertPath  string // TLS certificate directory (ca.pem, cert.pem, key.pem)
 	DockerTLSVerify bool
+	// HostFirewallContainer is the host firewall container the provisioner asks about; empty where there is none
+	// (rootless Podman runs the engine socket as uid 0 and has no host firewall).
+	HostFirewallContainer string
 
 	// RestoreReadyTimeout bounds how long a restore waits for the recovered
 	// database to be observed ready before it gives up and compensates.
@@ -228,6 +236,12 @@ type AppConfig struct {
 	// EXCALIBASE_SCHEDULER_ENABLED=false leaves it off (operators running
 	// the worker out of process don't want a replica competing for claims).
 	SchedulerEnabled bool
+	// DueWorkEnabled runs function tasks, function cron and scheduled backups
+	// from the shared due-work table (EXC-424) instead of the per-project sweep
+	// and the per-replica backup cron. Off keeps those, so the cutover is one
+	// switch; the table is kept current either way.
+	// EXCALIBASE_DUE_WORK_ENABLED.
+	DueWorkEnabled bool
 	// SchedulerPollInterval is the task-queue cadence
 	// (EXCALIBASE_SCHEDULER_POLL_MS) and SchedulerCronInterval the cron
 	// registry cadence (EXCALIBASE_CRON_POLL_MS).
@@ -503,7 +517,7 @@ type AppConfig struct {
 //   - Uses Postgres for platform store + vault backend, auto-init/unseal at boot
 //   - Single default org, no tier enforcement, no billing endpoints
 func (c AppConfig) IsCloud() bool {
-	return c.DeploymentMode == "cloud"
+	return c.DeploymentMode == modeCloud
 }
 
 // Validate rejects unsupported config combinations at boot (fail-fast).
@@ -512,6 +526,9 @@ func (c AppConfig) IsCloud() bool {
 // a multi-tenant control plane on a runtime with no cross-tenant isolation, so
 // it is refused rather than silently insecure.
 func (c AppConfig) Validate() error {
+	if err := validateDeploymentMode(c.DeploymentMode); err != nil {
+		return err
+	}
 	if c.ProvisionerMode == "docker" && c.IsCloud() {
 		return errDockerCloudUnsupported
 	}
@@ -584,8 +601,35 @@ func Load() AppConfig {
 	return cfg
 }
 
+const (
+	modeSelfHosted = "selfhosted"
+	modeCloud      = "cloud"
+	// emptyModeSet stands for DEPLOYMENT_MODE set to an empty string, which must not pass for unset.
+	emptyModeSet = "<empty>"
+)
+
+// loadDeploymentMode is selfhosted only when the variable is unset. Any value that is set is kept as
+// written, so a typo or stray space reaches Validate and stops the boot instead of running as self-hosted.
+func loadDeploymentMode() string {
+	value, set := os.LookupEnv("DEPLOYMENT_MODE")
+	switch {
+	case !set:
+		return modeSelfHosted
+	case value == "":
+		return emptyModeSet
+	}
+	return value
+}
+
+func validateDeploymentMode(mode string) error {
+	if mode == "" || mode == modeSelfHosted || mode == modeCloud {
+		return nil // "" is the zero value of a config nothing loaded
+	}
+	return fmt.Errorf("DEPLOYMENT_MODE %q is not %q or %q: a mode nothing recognises must not run as self-hosted, which serves /api/admin on every host", mode, modeSelfHosted, modeCloud)
+}
+
 func load() AppConfig {
-	deploymentMode := envOr("DEPLOYMENT_MODE", "selfhosted")
+	deploymentMode := loadDeploymentMode()
 	return AppConfig{
 		AutoPauseEnabled:         envBool("EXCALIBASE_AUTOPAUSE_ENABLED", deploymentMode == "cloud"),
 		AutoPauseInterval:        envDuration("EXCALIBASE_AUTOPAUSE_INTERVAL", defaultAutoPauseInterval),
@@ -616,10 +660,12 @@ func load() AppConfig {
 		WatcherNatsURL:                 os.Getenv("WATCHER_NATS_URL"),
 		DockerCDCNetwork:               os.Getenv("DOCKER_CDC_NETWORK"),
 		DenoRuntimeURL:                 envOr("DENO_RUNTIME_URL", "http://deno-runtime.serverless.svc.cluster.local:8000"),
+		DenoRuntimeURLEnv:              os.Getenv("DENO_RUNTIME_URL"),
 		DenoRuntimeSecret:              envOr("DENO_RUNTIME_SECRET", ""),
 		DenoNamespace:                  envOr("DENO_NAMESPACE", "serverless"),
 		DenoRuntimeImage:               os.Getenv("DENO_RUNTIME_IMAGE"),
 		DenoProvisioningURL:            os.Getenv("DENO_PROVISIONING_URL"),
+		FunctionCallerContainer:        envOr("FUNCTION_CALLER_CONTAINER", "excalibase-provisioning"),
 		VaultURL:                       envOr("VAULT_URL", ""),
 		VaultPAT:                       envOr("VAULT_PAT", ""),
 		DeploymentMode:                 deploymentMode,
@@ -664,6 +710,7 @@ func load() AppConfig {
 		DockerHost:                     envOr("DOCKER_HOST", ""),
 		DockerCertPath:                 envOr("DOCKER_CERT_PATH", ""),
 		DockerTLSVerify:                envOr("DOCKER_TLS_VERIFY", "") != "",
+		HostFirewallContainer:          hostFirewallContainerOf(envOr("ENGINE_SOCKET_UID", ""), envOr("HOST_FIREWALL_CONTAINER", "")),
 		RestoreReadyTimeout:            envDuration("EXCALIBASE_RESTORE_READY_TIMEOUT", defaultRestoreReadyTimeout),
 		PauseTimeout:                   envDuration("EXCALIBASE_PAUSE_TIMEOUT", defaultPauseTimeout),
 		WALArchiveAlertAfter:           envDuration("EXCALIBASE_WAL_ARCHIVE_ALERT_AFTER", defaultWALArchiveAlertAfter),
@@ -676,6 +723,7 @@ func load() AppConfig {
 		PlatformDBMaxConns:             envPlatformDBMaxConns(),
 		ProvisioningReplicas:           envPositiveInt("PROVISIONING_REPLICAS", 1),
 		SchedulerEnabled:               envBool("EXCALIBASE_SCHEDULER_ENABLED", true),
+		DueWorkEnabled:                 envBool("EXCALIBASE_DUE_WORK_ENABLED", false),
 		SchedulerPollInterval:          envMillis("EXCALIBASE_SCHEDULER_POLL_MS", defaultSchedulerPoll),
 		SchedulerCronInterval:          envMillis("EXCALIBASE_CRON_POLL_MS", defaultSchedulerCronPoll),
 		AutoMigrate:                    envBool("EXCALIBASE_AUTO_MIGRATE", true),
@@ -822,6 +870,7 @@ type Flag struct {
 func (c AppConfig) FeatureFlags() []Flag {
 	return []Flag{
 		{Env: "EXCALIBASE_SCHEDULER_ENABLED", Field: "SchedulerEnabled", Enabled: c.SchedulerEnabled},
+		{Env: "EXCALIBASE_DUE_WORK_ENABLED", Field: "DueWorkEnabled", Enabled: c.DueWorkEnabled},
 		{Env: "EXCALIBASE_AUTO_MIGRATE", Field: "AutoMigrate", Enabled: c.AutoMigrate},
 		{Env: "MIGRATIONS_AT_BOOT", Field: "MigrationsAtBoot", Enabled: c.MigrationsAtBoot},
 		{Env: "EXCALIBASE_AUTOPAUSE_ENABLED", Field: "AutoPauseEnabled", Enabled: c.AutoPauseEnabled},
@@ -1208,4 +1257,13 @@ func envTrustedProxyCIDRs(key string) []*net.IPNet {
 		log.Fatalf("%s: %v", key, err)
 	}
 	return nets
+}
+
+// hostFirewallContainerOf is the firewall this host's tenants wait for. On rootless Podman (engine socket uid 0)
+// the proxy holds no tenant back, and its healthchecks may never run, so there is none.
+func hostFirewallContainerOf(engineSocketUID, container string) string {
+	if engineSocketUID == "0" {
+		return ""
+	}
+	return container
 }

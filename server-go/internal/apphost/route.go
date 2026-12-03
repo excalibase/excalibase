@@ -26,7 +26,7 @@ func (r Route) Hostname(appName, projectID string) (string, error) {
 	if r.Domain == "" {
 		return "", fmt.Errorf("%w: no app domain configured", ErrNoRoute)
 	}
-	if err := ValidateName(appName); err != nil {
+	if err := routeName(appName); err != nil {
 		return "", fmt.Errorf("%w: %w", ErrNoRoute, err)
 	}
 	label := appName + "-" + strings.TrimPrefix(projectID, platformProjectPrefix)

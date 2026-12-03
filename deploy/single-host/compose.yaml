@@ -88,7 +88,7 @@ services:
       APP_EGRESS_UNGUARDED: ${APP_EGRESS_UNGUARDED:-}
       HOST_RESOLV_CONF: ${HOST_RESOLV_CONF:-}
       ENGINE_SOCKET_UID: ${ENGINE_SOCKET_UID:-1000}
-      PLATFORM_TAG: ${TAG:-1.8.0}
+      PLATFORM_TAG: ${TAG:-1.8.3}
     command: ["sh", "/preflight.sh"]
     volumes:
       - ./preflight.sh:/preflight.sh:ro,z
@@ -264,7 +264,7 @@ services:
   # refuses any container that asks for host access (privileged, host paths,
   # devices, host namespaces, other networks).
   engine-proxy:
-    image: docker.io/excalibase/provisioning:${TAG:-1.8.0}
+    image: docker.io/excalibase/provisioning:${TAG:-1.8.3}
     container_name: excalibase-engine-proxy
     entrypoint: ["/bin/excalibase-engine-proxy"]
     # The socket's group on Docker (init.sh reads it); the owner on rootless Podman.
@@ -282,6 +282,7 @@ services:
       PROXY_NETWORK_PREFIX: excalibase-net-
       PROXY_VOLUME_PREFIX: excalibase-vol-
       PROXY_EDGE_CONTAINER: excalibase-edge
+      PROXY_FUNCTION_CALLER: excalibase-provisioning
       # The platform's names the edge alone answers to on project networks (EXC-608).
       PROXY_EDGE_ALIASES: *edge_aliases
       PROXY_RUNTIMES: ${APP_SANDBOX_RUNTIME:-runsc}
@@ -295,6 +296,9 @@ services:
       PROXY_LIMITER_IMAGES: ${APP_EGRESS_LIMITER_IMAGE:-}
       PROXY_NETNS_JOIN_IMAGES: ${DOCUMENTDB_ENABLED:+excalibase/documentdb-gateway:0.117.0@sha256:893e6085f202fa0c4b65f3205c84f9b343aa9defe978cf1650577040ef755e6c}
       PROXY_STATS_CONTAINERS: *platform_containers
+      # The platform's containers on the tenants network: the host firewall lets only them, and the
+      # CDC watchers, reach a tenant database across it, so one project's database cannot reach another's (EXC-683).
+      PROXY_TENANT_MEMBERS: excalibase-provisioning,excalibase-auth,excalibase-graphql
       # Each platform network's real bridge, for the host firewall (EXC-683).
       PROXY_BRIDGE_NETWORKS: *bridge_networks
       PROXY_BRIDGES_FILE: /var/lib/excalibase-bridges/networks
@@ -326,12 +330,15 @@ services:
     restart: unless-stopped
 
   provisioning:
-    image: docker.io/excalibase/provisioning:${TAG:-1.8.0}
+    image: docker.io/excalibase/provisioning:${TAG:-1.8.3}
     container_name: excalibase-provisioning
     environment:
       # PORT serves the other services and ignores X-Forwarded-For.
       # PUBLIC_PORT is for the edge and Studio's nginx alone: only the edge
       # network reaches it by a trusted address, and tenant containers never join it.
+      # With FEATURE_FUNCTIONRUNTIMEDOCKER on, provisioning also joins each function
+      # runtime's network, so tenant function code can reach this port there; forwarded
+      # addresses from that network are not trusted, so it gains no edge-level access.
       PORT: "24005"
       PUBLIC_PORT: "24006"
       TRUSTED_PROXY_CIDRS: ${AIO_EDGE_SUBNET:-10.203.250.0/28}
@@ -377,6 +384,7 @@ services:
       # Slow-queries page and tool (EXC-654): new Postgres projects keep pg_stat_statements,
       # older ones turn it on from the page with one restart (EXC-673).
       FEATURE_SLOWQUERIES: ${FEATURE_SLOWQUERIES:-false}
+      FEATURE_BACKFILL: ${FEATURE_BACKFILL:-false}
       # Request charts (EXC-656): graphql and auth count per project, read once a minute
       # over the metrics network only (EXC-673). Turns their counters on too, below.
       FEATURE_REQUESTMETRICS: ${FEATURE_REQUESTMETRICS:-true}
@@ -397,6 +405,8 @@ services:
       FEATURE_HOSTMETRICS: ${FEATURE_HOSTMETRICS:-false}
       # A preview per branch or pull request of a git-connected site (EXC-660); needs site git builds.
       FEATURE_SITEPREVIEWS: ${FEATURE_SITEPREVIEWS:-false}
+      # A preview per pull request of a git-connected app (EXC-660); needs FEATURE_APPGITBUILDS.
+      FEATURE_APPPREVIEWS: ${FEATURE_APPPREVIEWS:-false}
       # Security guards (EXC-755): on unless set to false.
       FEATURE_PROXYBLOCK: ${FEATURE_PROXYBLOCK:-true}
       FEATURE_SIGNUPGUARD: ${FEATURE_SIGNUPGUARD:-true}
@@ -445,11 +455,19 @@ services:
       FEATURE_WALARCHIVEALERT: ${FEATURE_WALARCHIVEALERT:-true}
       FEATURE_FREEWALUPLOAD: ${FEATURE_FREEWALUPLOAD:-true}
       FEATURE_APPRUNTIMELOGIN: ${FEATURE_APPRUNTIMELOGIN:-true}
+      # Retrying a failed project's database build (EXC-762); off until chosen.
+      FEATURE_FAILEDRETRY: ${FEATURE_FAILEDRETRY:-false}
       FEATURE_PROJECTCONTAINERS: ${FEATURE_PROJECTCONTAINERS:-false}
       # New app disks are ReadWriteOncePod on Kubernetes (EXC-917); a single host has no such mode and ignores it.
       FEATURE_APP_DISK_RWOP: ${FEATURE_APP_DISK_RWOP:-false}
       # Realtime on DocumentDB projects (EXC-929): new ones decode logically and run a document watcher.
       FEATURE_DOCUMENTDB_REALTIME: ${FEATURE_DOCUMENTDB_REALTIME:-false}
+      # DocumentDB projects served to the engine as document databases (EXC-930).
+      FEATURE_DOCUMENTDBENGINE: ${FEATURE_DOCUMENTDBENGINE:-false}
+      FEATURE_FUNCTIONRUNTIMEDOCKER: ${FEATURE_FUNCTIONRUNTIMEDOCKER:-false}
+      DENO_RUNTIME_IMAGE: ${DENO_RUNTIME_IMAGE:-}
+      DENO_RUNTIME_SECRET: ${DENO_RUNTIME_SECRET:-}
+      DENO_PROVISIONING_URL: ${DENO_PROVISIONING_URL:-http://excalibase-provisioning:24005}
       FREELIMITS_FREE_EGRESS_BPS: ${FREELIMITS_FREE_EGRESS_BPS:-}
       FREELIMITS_FREE_DENY_WEBSOCKET: ${FREELIMITS_FREE_DENY_WEBSOCKET:-}
       FREELIMITS_STANDARD_EGRESS_BPS: ${FREELIMITS_STANDARD_EGRESS_BPS:-}
@@ -516,6 +534,8 @@ services:
       FEATURE_MAJORUPGRADE: ${FEATURE_MAJORUPGRADE:-false}
       # Self-managed service templates beside the starters (EXC-669).
       FEATURE_TEMPLATECATALOG: ${FEATURE_TEMPLATECATALOG:-false}
+      # The Cloudflare Tunnel connector template (EXC-926); needs APP_EGRESS to dial out.
+      FEATURE_TUNNELTEMPLATE: ${FEATURE_TUNNELTEMPLATE:-false}
       # Apps build on git push (EXC-547): plan limits only so far; builds
       # themselves are not offered on single-host until EXC-671's runner.
       FEATURE_APPGITBUILDS: ${FEATURE_APPGITBUILDS:-false}
@@ -604,7 +624,7 @@ services:
       SITES_GITHUB_WEB_URL: ${SITES_GITHUB_WEB_URL:-https://github.com}
       SITES_BUILD_SLOTS: ${SITES_BUILD_SLOTS:-1}
       SITES_BUILD_NODE_IMAGE: ${SITES_BUILD_NODE_IMAGE:-}
-      SITES_BUILD_EGRESS_IMAGE: ${SITES_BUILD_EGRESS_IMAGE:-docker.io/excalibase/provisioning:${TAG:-1.8.0}}
+      SITES_BUILD_EGRESS_IMAGE: ${SITES_BUILD_EGRESS_IMAGE:-docker.io/excalibase/provisioning:${TAG:-1.8.3}}
       # host:port entries builds may reach although private, e.g. a git server on your LAN.
       SITES_BUILD_EGRESS_ALLOW: ${SITES_BUILD_EGRESS_ALLOW:-}
       # DocumentDB projects (EXC-576): off unless .env says "true" (init.sh --documentdb).
@@ -637,7 +657,7 @@ services:
       # Apps reach these names through the edge; the engine proxy admits exactly them (EXC-608).
       APP_EDGE_ALIASES: *edge_aliases
       # Sizes and copies app disks; provisioning's own image, already on the host.
-      APP_DISK_TOOLS_IMAGE: ${APP_DISK_TOOLS_IMAGE:-docker.io/excalibase/provisioning:${TAG:-1.8.0}}
+      APP_DISK_TOOLS_IMAGE: ${APP_DISK_TOOLS_IMAGE:-docker.io/excalibase/provisioning:${TAG:-1.8.3}}
       # Caps an app's outbound bandwidth with tc from inside the app's network namespace (EXC-899): a
       # digest-pinned image whose entrypoint is tc. Use excalibase/egress-limiter, built from
       # deploy/egress-limiter (tc on an empty root, no shell) and published by the "Publish the egress
@@ -736,7 +756,7 @@ services:
   # table; list a public address the host is reached by but does not hold (NAT) in
   # LOG_FORWARDER_EXTRA_DENY_CIDRS.
   log-forwarder:
-    image: docker.io/excalibase/provisioning:${TAG:-1.8.0}
+    image: docker.io/excalibase/provisioning:${TAG:-1.8.3}
     container_name: excalibase-log-forwarder
     profiles: ["logdrains"]
     entrypoint: ["/bin/excalibase-log-forwarder"]
@@ -765,7 +785,7 @@ services:
     restart: unless-stopped
 
   studio:
-    image: docker.io/excalibase/studio:${TAG:-1.8.0}
+    image: docker.io/excalibase/studio:${TAG:-1.8.3}
     container_name: excalibase-studio
     environment:
       # Studio uploads files straight to the signed URL, so its page policy must
@@ -825,7 +845,7 @@ services:
     restart: "no"
 
   auth:
-    image: docker.io/excalibase/excalibase-auth:${TAG:-1.8.0}
+    image: docker.io/excalibase/excalibase-auth:${TAG:-1.8.3}
     container_name: excalibase-auth
     environment:
       PORT: "24000"
@@ -868,7 +888,7 @@ services:
   # /{projectId}/api/v1, with the project's database credentials and
   # permissions read from provisioning per request. No default database.
   graphql:
-    image: docker.io/excalibase/excalibase-graphql:${TAG:-1.8.0}
+    image: docker.io/excalibase/excalibase-graphql:${TAG:-1.8.3}
     container_name: excalibase-graphql
     environment:
       SERVER_PORT: "10000"
@@ -967,7 +987,7 @@ services:
   # The image is the release's own, iptables included: nothing downloaded at start.
   # Rootless Podman needs none: its bridges live in the user's own namespace.
   host-firewall:
-    image: docker.io/excalibase/provisioning:${TAG:-1.8.0}
+    image: docker.io/excalibase/provisioning:${TAG:-1.8.3}
     container_name: excalibase-host-firewall
     entrypoint: ["sh", "/host-firewall.sh"]
     user: "0:0"

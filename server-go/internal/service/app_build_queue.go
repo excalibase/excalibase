@@ -43,7 +43,7 @@ func newAppBuildQueuePublisher(publisher appImagePublisher, apps AppGetter) *app
 var errAppGoneMidBuild = errors.New("the app was deleted while it built; nothing was deployed")
 
 func (p *appBuildQueuePublisher) PublishBuild(ctx context.Context, publish sitebuilds.AppPublish) (string, error) {
-	app, err := p.apps.Get(publish.ProjectID, publish.AppID)
+	app, err := p.apps.Get(publish.ProjectID, deployTarget(publish))
 	if err != nil {
 		return "", err
 	}
@@ -59,6 +59,14 @@ func (p *appBuildQueuePublisher) PublishBuild(ctx context.Context, publish siteb
 }
 
 // CheckCapacity logs the volume's numbers for the operator and tells the customer only what happened.
+// deployTarget is the app a build's image goes to: the preview's own app for a pull request, else the app itself.
+func deployTarget(publish sitebuilds.AppPublish) string {
+	if publish.PreviewID != "" {
+		return apphost.PreviewAppID(publish.PreviewID)
+	}
+	return publish.AppID
+}
+
 func (p *appBuildQueuePublisher) CheckCapacity(_ context.Context, maxImageBytes int64) error {
 	err := p.publisher.CheckCapacity(maxImageBytes)
 	if errors.Is(err, ErrSpoolTooSmall) {

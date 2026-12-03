@@ -227,7 +227,7 @@ func (s *ProvisioningService) markDatabaseAdded(inst *domain.DatabaseInstance, o
 	}
 	databases, ok := s.store.(storage.ProjectDatabaseStore)
 	if !ok {
-		return errors.New("this platform's store cannot add a database to a project")
+		return errStoreCannotAddDatabase
 	}
 	if err := databases.MarkDatabaseAdded(inst.ProjectID); err != nil {
 		return fmt.Errorf("record the added database: %w", err)

@@ -52,14 +52,14 @@ func postDocumentRealtime(r *chi.Mux, projectID, body string) *httptest.Response
 	return w
 }
 
-func documentProject(projectID string) *domain.DatabaseInstance {
+func realtimeDocumentProject(projectID string) *domain.DatabaseInstance {
 	inst := activeK8sProject(projectID, "17")
 	inst.DocumentDB = true
 	return inst
 }
 
 func TestDocumentDBRealtimeRefusesAProjectWithoutDocuments(t *testing.T) {
-	inst := documentProject("rt-1")
+	inst := realtimeDocumentProject("rt-1")
 	inst.DocumentDB = false
 	w := postDocumentRealtime(documentRealtimeRouter(t, "logical", inst), "rt-1", "")
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "DocumentDB project") {
@@ -68,14 +68,14 @@ func TestDocumentDBRealtimeRefusesAProjectWithoutDocuments(t *testing.T) {
 }
 
 func TestDocumentDBRealtimeNamesAClusterThatDoesNotDecodeLogically(t *testing.T) {
-	w := postDocumentRealtime(documentRealtimeRouter(t, "replica", documentProject("rt-2")), "rt-2", `{"confirmRestart":true}`)
+	w := postDocumentRealtime(documentRealtimeRouter(t, "replica", realtimeDocumentProject("rt-2")), "rt-2", `{"confirmRestart":true}`)
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "wal_level") {
 		t.Fatalf("status %d body %s", w.Code, w.Body.String())
 	}
 }
 
 func TestDocumentDBRealtimeRefusesAMalformedBody(t *testing.T) {
-	w := postDocumentRealtime(documentRealtimeRouter(t, "logical", documentProject("rt-3")), "rt-3", `{"confirmRestart":`)
+	w := postDocumentRealtime(documentRealtimeRouter(t, "logical", realtimeDocumentProject("rt-3")), "rt-3", `{"confirmRestart":`)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d body %s", w.Code, w.Body.String())
 	}
@@ -96,7 +96,7 @@ func TestDocumentDBRealtimeStatusNamesTheRestartItNeeds(t *testing.T) {
 }
 
 func TestDocumentDBRealtimeHidesAnInternalFailure(t *testing.T) {
-	r := documentRealtimeRouter(t, "logical", documentProject("rt-5"))
+	r := documentRealtimeRouter(t, "logical", realtimeDocumentProject("rt-5"))
 	w := postDocumentRealtime(r, "rt-6", "")
 	if w.Code < http.StatusBadRequest || strings.Contains(w.Body.String(), "rt-6/") {
 		t.Fatalf("status %d body %s", w.Code, w.Body.String())

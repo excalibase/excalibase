@@ -20,9 +20,14 @@ import (
 )
 
 const (
-	routeTableRows = "/tables/{tableName}/rows"
-	errInvalidBody = "invalid request body"
+	routeTableRows   = "/tables/{tableName}/rows"
+	errInvalidBody   = "invalid request body"
+	errQueryRequired = "query is required"
 )
+
+const invalidProjectIDMessage = "invalid project id"
+
+var errInvalidProjectID = errors.New(invalidProjectIDMessage)
 
 // projectPools hands out a bounded pool per project whose sessions carry the
 // platform's statement and lock timeouts (projectdb.Opener).
@@ -46,6 +51,8 @@ type SchemaHandler struct {
 	mysql        *schema.MySQLCatalog
 	instances    storage.InstanceStore
 	publisher    PolicyChangePublisher // optional
+	// onProjectStopped ends the project's batched backfills (EXC-935); optional.
+	onProjectStopped func(projectID string)
 }
 
 // SetPublisher wires the bus this handler announces schema changes on. Leave
@@ -118,24 +125,37 @@ func (h *SchemaHandler) SetLockPolicy(policy schema.LockPolicy) {
 // ProjectDeleting is the teardown hook (service.DeletionObserver). An open
 // session stops the tenant's Postgres shutting down, so its namespace never
 // terminates and the teardown times out (EXC-431).
-func (h *SchemaHandler) ProjectDeleting(projectID string) {
-	h.pools.Evict(projectID)
-}
+func (h *SchemaHandler) ProjectDeleting(projectID string) { h.dropProjectSessions(projectID) }
 
 // CredentialsRotated is the rotation hook (service.CredentialObserver): this
 // handler's pools hold the old password, and a rotation ends their sessions.
-func (h *SchemaHandler) CredentialsRotated(projectID string) {
+func (h *SchemaHandler) CredentialsRotated(projectID string) { h.dropProjectSessions(projectID) }
+
+// dropProjectSessions stops the project's backfills and closes its pools.
+func (h *SchemaHandler) dropProjectSessions(projectID string) {
+	h.stopBackfills(projectID)
 	h.pools.Evict(projectID)
 }
 
 // ProjectStatusChanged is the pause hook: a paused database is down, and its
 // pool must not hold connections against it.
 func (h *SchemaHandler) ProjectStatusChanged(projectID, status string) {
+	if domain.IsNotServable(status) || status == string(domain.StatusPausing) || status == string(domain.StatusPaused) {
+		h.stopBackfills(projectID)
+	}
 	h.pools.ProjectStatusChanged(projectID, status)
 }
 
-// schemaParam is the ?schema= the route group already validated
-// (requireValidSchemaParam), public when absent.
+// stopBackfills ends the project's batched backfills at once; each keeps its
+// place and can be resumed.
+func (h *SchemaHandler) stopBackfills(projectID string) {
+	if h.onProjectStopped != nil {
+		h.onProjectStopped(projectID)
+	}
+}
+
+// schemaParam is the ?schema= the route (or the group around it) already
+// validated with requireValidSchemaParam, public when absent.
 func schemaParam(r *http.Request) string {
 	s := r.URL.Query().Get("schema")
 	if s == "" {
@@ -158,11 +178,20 @@ func requireValidSchemaParam(next http.Handler) http.Handler {
 	})
 }
 
+// RequireValidSchema is the ?schema= guard for a schema route mounted outside
+// RoutesInner, such as the SQL check.
+func (h *SchemaHandler) RequireValidSchema(next http.Handler) http.Handler {
+	return requireValidSchemaParam(next)
+}
+
 // Routes mounts the schema endpoints under a /{projectId} segment. Callers that
 // already bind {projectId} (and apply RequireProjectAccess) at the mount should
 // use RoutesInner instead so the ownership guard runs where {projectId} exists.
 func (h *SchemaHandler) Routes(r chi.Router) {
-	r.Route("/{projectId}", h.RoutesInner)
+	r.Route("/{projectId}", func(r chi.Router) {
+		r.With(requireValidSchemaParam).Post("/check", h.CheckSQL)
+		h.RoutesInner(r)
+	})
 }
 
 // RoutesInner registers the schema endpoints relative to an already-bound
@@ -453,7 +482,7 @@ var (
 func (h *SchemaHandler) catalogFor(r *http.Request, script bool) (schemaCatalog, *sql.DB, error) {
 	projectID := chi.URLParam(r, "projectId")
 	if !isValidID(projectID) {
-		return nil, nil, fmt.Errorf("invalid project id")
+		return nil, nil, errInvalidProjectID
 	}
 	mysqlProject, err := h.isMySQL(projectID)
 	if err != nil {
@@ -482,14 +511,14 @@ func (h *SchemaHandler) isMySQL(projectID string) (bool, error) {
 
 func (h *SchemaHandler) getDB(projectId string) (*sql.DB, error) {
 	if !isValidID(projectId) {
-		return nil, fmt.Errorf("invalid project id")
+		return nil, errInvalidProjectID
 	}
 	return h.pools.Open(context.Background(), projectId)
 }
 
 func (h *SchemaHandler) getOwnerDB(projectId string) (*sql.DB, error) {
 	if !isValidID(projectId) {
-		return nil, fmt.Errorf("invalid project id")
+		return nil, errInvalidProjectID
 	}
 	return h.pools.OpenOwner(context.Background(), projectId)
 }

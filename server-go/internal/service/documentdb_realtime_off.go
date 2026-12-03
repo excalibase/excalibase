@@ -92,8 +92,7 @@ func (s *ProvisioningService) removeDocumentWatcher(ctx context.Context, inst *d
 }
 
 const (
-	listProjectsFailed = "list projects: %w"
-	projectStepFailed  = "project %s: %w"
+	projectStepFailed = "project %s: %w"
 )
 
 // documentWatcherStopper is either platform's way to stop a document watcher.

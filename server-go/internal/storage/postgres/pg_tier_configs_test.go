@@ -56,6 +56,9 @@ func assertSeededLikeBuiltin(t *testing.T, tier domain.TierType, stored, builtin
 	if stored.MaxApps != builtin.MaxApps {
 		t.Errorf("%s: stored max apps %d, built-in %d", tier, stored.MaxApps, builtin.MaxApps)
 	}
+	if stored.MaxAppPreviews != builtin.MaxAppPreviews {
+		t.Errorf("%s: stored max app previews %d, built-in %d", tier, stored.MaxAppPreviews, builtin.MaxAppPreviews)
+	}
 	if stored.MaxAppDiskSize != builtin.MaxAppDiskSize {
 		t.Errorf("%s: stored app disk cap %q, built-in %q", tier, stored.MaxAppDiskSize, builtin.MaxAppDiskSize)
 	}
@@ -74,7 +77,7 @@ func TestTierConfigs_UpsertRoundTrip(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
 
-	want := config.TierConfig{MaxProjects: 10, Instances: 3, MaxCopies: 2, StorageSize: "100Gi", MaxStorageSize: "300Gi", MaxAppDiskSize: "40Gi", MaxApps: 7, Memory: "8Gi", CPU: "4", BackupEnabled: true,
+	want := config.TierConfig{MaxProjects: 10, Instances: 3, MaxCopies: 2, MaxAppPreviews: 5, StorageSize: "100Gi", MaxStorageSize: "300Gi", MaxAppDiskSize: "40Gi", MaxApps: 7, Memory: "8Gi", CPU: "4", BackupEnabled: true,
 		Sites: config.SiteTierLimits{MaxSites: 9, MaxDeployBytes: 200 << 20, MaxFiles: 30_000, MaxFileBytes: 10 << 20, MaxDeploysPerHour: 45, MaxCustomDomains: 6, MaxPreviews: 7,
 			MaxServerSites: 2, MaxServerBundleBytes: 20 << 20, MaxServerCPUMillis: 150, MaxServerSubrequests: 40},
 		SiteBuilds: config.SiteBuildTierLimits{CPUMillis: 3000, Memory: "6Gi", Disk: "12Gi", TimeoutSeconds: 1500, Concurrency: 3},

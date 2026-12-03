@@ -21,6 +21,8 @@ export function TierConfigTable({ canMutate }: { readonly canMutate: boolean }) 
   const { enabled: previewsFlag } = useFeatureEnabled('sitepreviews');
   const previewsEnabled = gitBuildsEnabled && previewsFlag;
   const { enabled: appBuildsEnabled } = useFeatureEnabled('appgitbuilds');
+  const { enabled: appPreviewsFlag } = useFeatureEnabled('apppreviews');
+  const appPreviewsEnabled = appBuildsEnabled && appPreviewsFlag;
 
   // Local draft of edits keyed by tier. A row with no entry renders the server
   // value (see `toInput` fallback below), so there's no need to pre-seed from
@@ -34,7 +36,7 @@ export function TierConfigTable({ canMutate }: { readonly canMutate: boolean }) 
     autoPauseAfterDays: t.autoPauseAfterDays ?? 0,
     maxSites: t.maxSites, maxSiteDeployBytes: t.maxSiteDeployBytes, maxSiteFiles: t.maxSiteFiles,
     maxSiteFileBytes: t.maxSiteFileBytes, maxSiteDeploysPerHour: t.maxSiteDeploysPerHour,
-    maxSiteCustomDomains: t.maxSiteCustomDomains, maxSitePreviews: t.maxSitePreviews,
+    maxSiteCustomDomains: t.maxSiteCustomDomains, maxSitePreviews: t.maxSitePreviews, maxAppPreviews: t.maxAppPreviews,
     siteBuildCpuMillis: t.siteBuildCpuMillis, siteBuildMemory: t.siteBuildMemory, siteBuildDisk: t.siteBuildDisk,
     siteBuildTimeoutSeconds: t.siteBuildTimeoutSeconds, siteBuildConcurrency: t.siteBuildConcurrency,
     // The server shows app build limits only while appgitbuilds is on; off, none are sent back.
@@ -62,7 +64,7 @@ export function TierConfigTable({ canMutate }: { readonly canMutate: boolean }) 
       d.maxProjects !== t.maxProjects || d.instances !== t.instances || d.backupEnabled !== t.backupEnabled ||
       d.autoPauseAfterDays !== (t.autoPauseAfterDays ?? 0) ||
       d.maxSites !== t.maxSites || d.maxSiteDeploysPerHour !== t.maxSiteDeploysPerHour ||
-      d.maxSiteCustomDomains !== t.maxSiteCustomDomains || d.maxSitePreviews !== t.maxSitePreviews ||
+      d.maxSiteCustomDomains !== t.maxSiteCustomDomains || d.maxSitePreviews !== t.maxSitePreviews || d.maxAppPreviews !== t.maxAppPreviews ||
       d.siteBuildMemory !== t.siteBuildMemory || d.siteBuildTimeoutSeconds !== t.siteBuildTimeoutSeconds ||
       d.appBuildMemory !== t.appBuildMemory || d.appBuildTimeoutSeconds !== t.appBuildTimeoutSeconds ||
       d.appBuildMaxPerHour !== t.appBuildMaxPerHour
@@ -130,6 +132,9 @@ export function TierConfigTable({ canMutate }: { readonly canMutate: boolean }) 
               {previewsEnabled && (
                 <th className="text-left px-4 py-3 font-medium" title="How many branch and pull-request previews one project's sites may hold at once (0 = none); each is a Worker script">Previews</th>
               )}
+              {appPreviewsEnabled && (
+                <th className="text-left px-4 py-3 font-medium" title="How many pull-request previews a project may hold at once, across its apps (0 = none); each is a running container">App previews</th>
+              )}
               {appBuildsEnabled && (
                 <>
                   <th className="text-left px-4 py-3 font-medium" title="Memory of one git build of an app; CPU, disk, image size and concurrency are set through the API">App build memory</th>
@@ -185,6 +190,9 @@ export function TierConfigTable({ canMutate }: { readonly canMutate: boolean }) 
                   )}
                   {previewsEnabled && (
                     <td className="px-4 py-3"><NumInput label={`Live previews per project for ${t.tier}`} value={d.maxSitePreviews ?? 0} disabled={!canMutate} min={0} onChange={(v) => setField(t.tier, d, { maxSitePreviews: v })} /></td>
+                  )}
+                  {appPreviewsEnabled && (
+                    <td className="px-4 py-3"><NumInput label={`Live app previews for ${t.tier}`} value={d.maxAppPreviews ?? 0} disabled={!canMutate} min={0} onChange={(v) => setField(t.tier, d, { maxAppPreviews: v })} /></td>
                   )}
                   {appBuildsEnabled && (
                     <>

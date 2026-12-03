@@ -7,6 +7,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/docbrowser"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -43,6 +44,29 @@ func startDocumentDBGatewayWatch(cfg config.AppConfig, sqlStore storage.Platform
 	lock := leaderLock(sqlStore, documentDBGatewayWatchLockID)
 	log.Printf("DocumentDB gateway watch started (every %s)", documentDBGatewayWatchInterval)
 	return provSvc.StartDocumentDBGatewayWatch(context.Background(), service.NewLeadership(lock), documentDBGatewayWatchInterval)
+}
+
+const (
+	documentRecordSyncLockID   int64 = 0x6464_6272_6563_0930
+	documentRecordSyncInterval       = 5 * time.Minute
+)
+
+// startDocumentRecordSync gives every DocumentDB project that has declared
+// collections the engine's record, and keeps it true to its gateway (EXC-930).
+// The same pass runs on Kubernetes and on a single host.
+func startDocumentRecordSync(cfg config.AppConfig, sqlStore storage.PlatformStore, provSvc *service.ProvisioningService) func() {
+	if !documentRecordSyncWanted(cfg) {
+		return func() {
+			// the engine is not asked to serve DocumentDB projects
+		}
+	}
+	lock := leaderLock(sqlStore, documentRecordSyncLockID)
+	log.Printf("DocumentDB engine record sync started (every %s)", documentRecordSyncInterval)
+	return provSvc.StartDocumentRecordSync(context.Background(), service.NewLeadership(lock), documentRecordSyncInterval)
+}
+
+func documentRecordSyncWanted(cfg config.AppConfig) bool {
+	return cfg.DocumentDBEnabled && cfg.Features().Enabled(context.Background(), features.DocumentDBEngine)
 }
 
 func documentDBGatewayWatchWanted(cfg config.AppConfig) bool {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -382,5 +383,60 @@ func TestLoadConfigRefusesAnEgressLimiterImageNotPinnedByDigest(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "PROXY_LIMITER_IMAGES") {
 			t.Errorf("%s: err = %v, want refused", image, err)
 		}
+	}
+}
+
+func TestMembersFileSitsBesideTheBridgesFile(t *testing.T) {
+	if got := membersPath("/var/lib/excalibase-bridges/networks"); got != "/var/lib/excalibase-bridges/members" {
+		t.Fatalf("members file at %s: the firewall reads it beside the bridges file", got)
+	}
+}
+
+func TestTenantMembersAreTheirOwnList(t *testing.T) {
+	envMap := map[string]string{"PROXY_NETWORKS": "excalibase-tenants", "PROXY_TENANT_MEMBERS": "excalibase-provisioning, excalibase-auth",
+		"PROXY_STATS_CONTAINERS": "excalibase-nats"}
+	cfg, err := loadConfig(env(envMap))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(cfg.policy.TenantMembers, []string{"excalibase-provisioning", "excalibase-auth"}) {
+		t.Fatalf("members %v: the monitored list must not be one", cfg.policy.TenantMembers)
+	}
+	envMap["PROXY_TENANT_MEMBERS"] = "not a name"
+	if _, err := loadConfig(env(envMap)); err == nil {
+		t.Fatal("a member that is no container name was accepted")
+	}
+}
+
+func TestAFailedReadKeepsTheMembersFileOnlyFor(t *testing.T) {
+	failures := 0
+	for range membersStaleAfter - 1 {
+		failures = nextMembersFailures(failures, errors.New("engine down"))
+	}
+	if failures >= membersStaleAfter {
+		t.Fatalf("%d failures already drop the file", failures)
+	}
+	failures = nextMembersFailures(failures, errors.New("engine down"))
+	if failures < membersStaleAfter {
+		t.Fatalf("%d failures keep the file for good", failures)
+	}
+	if nextMembersFailures(failures, nil) != 0 {
+		t.Fatal("a good read does not end the count")
+	}
+}
+
+func TestLoadConfigReadsTheFunctionCaller(t *testing.T) {
+	cfg, err := loadConfig(env(map[string]string{"PROXY_NETWORKS": "n", "PROXY_NETWORK_PREFIX": "excalibase-net-", "PROXY_FUNCTION_CALLER": "excalibase-provisioning"}))
+	if err != nil || cfg.policy.FunctionCaller != "excalibase-provisioning" {
+		t.Fatalf("caller = %q, err = %v", cfg.policy.FunctionCaller, err)
+	}
+	for _, caller := range []string{"../p", "p/x", "-p", "p x"} {
+		_, err := loadConfig(env(map[string]string{"PROXY_NETWORKS": "n", "PROXY_NETWORK_PREFIX": "excalibase-net-", "PROXY_FUNCTION_CALLER": caller}))
+		if err == nil || !strings.Contains(err.Error(), "PROXY_FUNCTION_CALLER") {
+			t.Errorf("caller %q: err = %v, want refused", caller, err)
+		}
+	}
+	if _, err := loadConfig(env(map[string]string{"PROXY_NETWORKS": "n", "PROXY_FUNCTION_CALLER": "excalibase-provisioning"})); err == nil {
+		t.Error("a function caller without a network prefix must be refused: it would name no network")
 	}
 }

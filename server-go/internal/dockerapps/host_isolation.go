@@ -233,7 +233,7 @@ func (r *Runtime) restoreMembers(ctx context.Context, older network.Inspect, mem
 		if member == r.opts.EdgeContainer {
 			settings = &network.EndpointSettings{Aliases: slices.Clone(r.opts.EdgeAliases)}
 		}
-		if err := r.connect(ctx, older.Name, member, settings); err != nil && !errdefs.IsNotFound(err) {
+		if err := r.connect(ctx, older.Name, member, settings); err != nil && !errdefs.IsNotFound(err) && !beingRemoved(err) {
 			errs = append(errs, fmt.Errorf("put %s back on the older project network: %w", member, err))
 		}
 	}
@@ -294,7 +294,7 @@ func (r *Runtime) rejoinApps(ctx context.Context, project string, inspect networ
 		return err
 	}
 	for id, settings := range appEndpoints(apps) {
-		if err := r.joinAs(ctx, inspect, id, settings); err != nil && !errdefs.IsNotFound(err) {
+		if err := r.joinAs(ctx, inspect, id, settings); err != nil && !errdefs.IsNotFound(err) && !beingRemoved(err) {
 			return fmt.Errorf("put app container %s back on the project's network: %w", id, err)
 		}
 	}
