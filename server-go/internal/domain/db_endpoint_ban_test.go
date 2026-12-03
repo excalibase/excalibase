@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -51,7 +52,7 @@ func TestNewManualDBBanAcceptsTheEdgesOfTheRules(t *testing.T) {
 }
 
 func TestNewManualDBBanRefuses(t *testing.T) {
-	long := string(make([]byte, MaxDBBanNote+1))
+	long := strings.Repeat("a", MaxDBBanNote+1)
 	for name, tc := range map[string]struct {
 		cidr  string
 		hours int
@@ -171,5 +172,16 @@ func TestNewManualDBBanRefusesEveryControlCharacterInTheNote(t *testing.T) {
 		if _, err := NewManualDBBan("p", "203.0.113.7", 2, note, "u", banClock); !errors.Is(err, ErrInvalidDBBan) {
 			t.Errorf("%q: want ErrInvalidDBBan, got %v", note, err)
 		}
+	}
+}
+
+// The limit counts characters, as the Studio field does, not bytes.
+func TestABanNoteOfMultibyteCharactersWithinTheLimitIsAccepted(t *testing.T) {
+	note := strings.Repeat("ế", MaxDBBanNote)
+	if _, err := NewManualDBBan("p", "203.0.113.7", 2, note, "u", banClock); err != nil {
+		t.Fatalf("%d characters refused: %v", MaxDBBanNote, err)
+	}
+	if _, err := NewManualDBBan("p", "203.0.113.7", 2, note+"ế", "u", banClock); !errors.Is(err, ErrInvalidDBBan) {
+		t.Fatalf("one over the limit: %v", err)
 	}
 }

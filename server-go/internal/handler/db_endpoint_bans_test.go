@@ -272,3 +272,19 @@ func TestTheEndpointErrorMapKnowsTheDatapathRefusal(t *testing.T) {
 		t.Fatalf("status %d", rec.Code)
 	}
 }
+
+func TestBansPostRefusesABodyOverTheLimit(t *testing.T) {
+	api := &fakeBansAPI{}
+	body := `{"cidr":"203.0.113.7",` + strings.Repeat(" ", 9*1024) + `"hours":2}`
+	rec := callBans(bansRouter(api, nil), http.MethodPost, "", body, domain.OrgRoleAdmin)
+	if rec.Code != http.StatusBadRequest || len(api.bans) != 0 {
+		t.Fatalf("status %d, bans %+v", rec.Code, api.bans)
+	}
+}
+
+func TestBansOfASingleHostCannotBeChangedEvenByAnAdministrator(t *testing.T) {
+	rec := callBans(bansRouter(&fakeBansAPI{single: true}, nil), http.MethodGet, "", "", domain.OrgRoleAdmin)
+	if wire := decodeBans(t, rec); !wire.SingleHost || wire.CanChange {
+		t.Fatalf("%+v", wire)
+	}
+}

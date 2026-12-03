@@ -179,18 +179,23 @@ func checkListenerConfig(cfg config.AppConfig) {
 
 // checkBootPolicy stops the boot on a trust, credits or measurement setting that cannot work.
 func checkBootPolicy(cfg config.AppConfig, sqlStore storage.PlatformStore) {
-	if err := trustBackfillCheck(cfg, sqlStore); err != nil {
+	if err := bootPolicyError(cfg, sqlStore); err != nil {
 		log.Fatal(err)
+	}
+}
+
+// bootPolicyError is the first trust, blocked-address, credits or measurement setting that cannot work.
+func bootPolicyError(cfg config.AppConfig, sqlStore storage.PlatformStore) error {
+	if err := trustBackfillCheck(cfg, sqlStore); err != nil {
+		return err
 	}
 	if err := cfg.CheckDBGuard(); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	if err := creditsBootCheck(cfg); err != nil {
-		log.Fatal(err)
+		return err
 	}
-	if err := measurementFlagsError(netMeterOn(cfg), behaviourReviewOn(cfg)); err != nil {
-		log.Fatal(err)
-	}
+	return measurementFlagsError(netMeterOn(cfg), behaviourReviewOn(cfg))
 }
 
 // verifyHostingRuntime refuses to start when app hosting or custom domains cannot work.

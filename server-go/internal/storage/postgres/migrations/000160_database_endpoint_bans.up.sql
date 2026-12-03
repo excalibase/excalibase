@@ -1,6 +1,6 @@
 -- Blocked client addresses of one project's public database port (EXC-923).
 -- Every ban expires (expires_at NOT NULL); a sweeper removes the lapsed rows.
--- Additive and unread while the dbguard flag is off.
+-- Additive. Read only while the dbguard flag is on, except by the sweeper, which clears lapsed bans after the flag is turned off.
 CREATE TABLE IF NOT EXISTS database_endpoint_bans (
     project_id TEXT        NOT NULL,
     cidr       TEXT        NOT NULL,

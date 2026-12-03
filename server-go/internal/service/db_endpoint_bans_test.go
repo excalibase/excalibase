@@ -711,3 +711,73 @@ func TestABanIsRefusedOnADatapathThatWouldReadItAsAnAllowList(t *testing.T) {
 		t.Fatalf("stored %d bans on a refused datapath", len(stored))
 	}
 }
+
+// A project's Services are changed one after another; one that refuses leaves the others as they were recorded.
+func TestABanOneOfTheProjectsServicesRefusesLeavesNoneCarryingIt(t *testing.T) {
+	f := newMongoEndpointFixture(t, true)
+	bans := guardOn(f.svc, true, "cilium")
+	ctx := context.Background()
+	if _, err := f.svc.SetPublic(ctx, f.inst.ProjectID, true); err != nil {
+		t.Fatalf("SetPublic: %v", err)
+	}
+	f.kube.EnsurePublicDBFailOnce = domain.DBEndpointMongoServiceName(f.inst.ProjectID)
+	if _, err := f.svc.AddBan(ctx, f.inst.ProjectID, testBan(t, f.inst.ProjectID, "203.0.113.7", 2)); err == nil {
+		t.Fatal("want the refused Service reported")
+	}
+	for _, name := range []string{domain.DBEndpointServiceName(f.inst.ProjectID), domain.DBEndpointMongoServiceName(f.inst.ProjectID)} {
+		if spec := f.kube.PublicDBServices[f.inst.Namespace+"/"+name]; spec.DenySourceRanges || spec.SourceRanges != nil {
+			t.Errorf("%s still carries a ban nobody recorded: %+v", name, spec)
+		}
+	}
+	if stored, _ := bans.ListDBBans(ctx, f.inst.ProjectID, banTestNow); len(stored) != 0 {
+		t.Fatalf("recorded %+v", stored)
+	}
+}
+
+// A deny annotation left on the Service after the last ban is lifted would hold the address out for good.
+func TestLiftingTheLastBanIsReadBackAndKeptWhenTheDenyPolicyStays(t *testing.T) {
+	h := newEndpointHarness(t, "ACTIVE")
+	bans := guardOn(h.svc, true, "cilium")
+	h.openPublic(t)
+	ctx := context.Background()
+	if _, err := h.svc.AddBan(ctx, endpointProject, testBan(t, endpointProject, "203.0.113.7", 2)); err != nil {
+		t.Fatalf("AddBan: %v", err)
+	}
+	stillDeny := true
+	h.kube.SourceDenyReadBack = &stillDeny
+	if _, err := h.svc.RemoveBan(ctx, endpointProject, "203.0.113.7/32"); !errors.Is(err, ErrDBBanNotObserved) {
+		t.Fatalf("want ErrDBBanNotObserved, got %v", err)
+	}
+	if stored, _ := bans.ListDBBans(ctx, endpointProject, banTestNow); len(stored) != 1 {
+		t.Fatalf("the row was dropped while the Service still denies: %+v", stored)
+	}
+}
+
+// While the owner's list wins nothing is rendered, so only the early check keeps a ban that could not be
+// enforced from being stored for the day the list is lifted.
+func TestABanBehindTheOwnersAllowListIsRefusedWithoutACiliumDatapath(t *testing.T) {
+	h := newEndpointHarness(t, "ACTIVE")
+	both := features.NewStatic(features.DBAllowList, features.DBGuard)
+	h.svc.UseSourceAllowList(newFakeAllowListStore(), both)
+	bans := newFakeBanStore()
+	h.svc.UseBans(bans, both, "")
+	h.svc.now = func() time.Time { return banTestNow }
+	ctx := context.Background()
+	if _, err := h.svc.SetAllowedSources(ctx, endpointProject, mustAllowList(t, false, "198.51.100.0/24")); err != nil {
+		t.Fatalf("SetAllowedSources: %v", err)
+	}
+	if _, err := h.svc.AddBan(ctx, endpointProject, testBan(t, endpointProject, "203.0.113.7", 2)); !errors.Is(err, ErrDBBanDatapath) {
+		t.Fatalf("want ErrDBBanDatapath, got %v", err)
+	}
+	if stored, _ := bans.ListDBBans(ctx, endpointProject, banTestNow); len(stored) != 0 {
+		t.Fatalf("stored %+v", stored)
+	}
+}
+
+func TestBansAreOffWhileNoBanStoreIsWired(t *testing.T) {
+	h := newEndpointHarness(t, "ACTIVE")
+	h.svc.UseBans(nil, banFlags(true), "cilium")
+	if _, err := h.svc.Bans(context.Background(), endpointProject); !errors.Is(err, ErrDBGuardOff) {
+		t.Fatalf("want ErrDBGuardOff, got %v", err)
+	}
+}

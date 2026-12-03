@@ -103,8 +103,10 @@ type MockClient struct {
 	PublicDBServices map[string]PublicDBServiceSpec
 	// LingeringPublicDBServices — how many more existence checks a deleted
 	// Service still answers, as one held by a finalizer does.
-	LingeringPublicDBServices  map[string]int
-	EnsurePublicDBError        error
+	LingeringPublicDBServices map[string]int
+	EnsurePublicDBError       error
+	// EnsurePublicDBFailOnce makes the next EnsurePublicDBService for the Service of this name fail, once.
+	EnsurePublicDBFailOnce     string
 	DeletePublicDBError        error
 	PublicDBServiceExistsError error
 	// SourceRangesReadBack, when set, is what every read-back reports, so a
@@ -390,6 +392,10 @@ func (m *MockClient) EnsurePublicDBService(ctx context.Context, namespace string
 	m.Calls = append(m.Calls, fmt.Sprintf("EnsurePublicDBService:%s/%s:%d", namespace, spec.Name, spec.Port))
 	if m.EnsurePublicDBError != nil {
 		return m.EnsurePublicDBError
+	}
+	if m.EnsurePublicDBFailOnce != "" && m.EnsurePublicDBFailOnce == spec.Name {
+		m.EnsurePublicDBFailOnce = ""
+		return fmt.Errorf("service %s refused", spec.Name)
 	}
 	m.PublicDBServices[namespace+"/"+spec.Name] = spec
 	return nil

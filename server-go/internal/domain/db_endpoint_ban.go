@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // A project's blocked addresses (EXC-923) are client addresses refused at the
@@ -109,7 +110,7 @@ func isNoteBreak(r rune) bool {
 }
 
 func checkBanNote(note string) error {
-	if len(note) > MaxDBBanNote || strings.IndexFunc(note, isNoteBreak) >= 0 {
+	if utf8.RuneCountInString(note) > MaxDBBanNote || strings.IndexFunc(note, isNoteBreak) >= 0 {
 		return fmt.Errorf("%w: the note is one line of at most %d characters", ErrInvalidDBBan, MaxDBBanNote)
 	}
 	return nil
