@@ -58,6 +58,10 @@ type Policy struct {
 	// StatsContainers are the platform's own containers, by exact name, whose
 	// stats and state host monitoring reads (stats.go).
 	StatsContainers []string
+	// TenantMembers are the platform's own containers, by exact name, that may reach a tenant
+	// database across the tenants' shared bridge; the host firewall lets only them and the CDC
+	// watchers through (members.go, EXC-683).
+	TenantMembers []string
 	// FenceProjectBridges admits a project network only where the host firewall covers it (EXC-687).
 	FenceProjectBridges bool
 }

@@ -424,6 +424,12 @@ bucket's lines unreadable. Treat `LOG_S3_FROM` as fixed once the stack has run w
 `LOG_S3_FALLBACK_FROM` to roll back. The single-host preflight also refuses a private, LAN or
 local-name endpoint, which the host firewall would drop.
 
+Single host, tenant databases (EXC-683): one project's database cannot open a connection to
+another's; only the platform's containers and each project's CDC watcher reach them. This needs
+`br_netfilter` loaded with `net.bridge.bridge-nf-call-iptables=1`, or the host firewall stays
+unhealthy and tenants do not start. See `docs/deployment/docker-local.md`, "Tenant databases of
+different projects", for the commands and what it changes. Rootless Podman has no such fence.
+
 Loss window: chunks reach the bucket within 1 hour (`max_chunk_age: 1h`) and the index is uploaded
 every 15 minutes, so losing the disk loses up to about 1 hour of the newest lines plus about 15
 minutes of index, and every line from before `from`. A restart with the disk intact loses nothing.

@@ -39,7 +39,9 @@ func memberEngine(t *testing.T, networks map[string]any, containers map[string]s
 	t.Cleanup(engine.Close)
 	target, _ := url.Parse(engine.URL)
 	policy := testPolicy()
-	policy.StatsContainers = []string{"excalibase-provisioning", "excalibase-auth"}
+	policy.TenantMembers = []string{"excalibase-provisioning", "excalibase-auth"}
+	// Monitored is not a member: the list for the fence is its own.
+	policy.StatsContainers = []string{"excalibase-nats"}
 	policy.CDCImages = []string{pinnedWatcher}
 	return NewHandler(policy, target, http.DefaultTransport)
 }
@@ -58,6 +60,7 @@ func TestResolveMembersNamesThePlatformsContainersAndAdmittedWatchers(t *testing
 		"c5": endpoint("excalibase-proj-b-watcher", "172.19.0.11/16", ""),
 		// A tenant that took the name of a platform service's cousin.
 		"c6": endpoint("excalibase-authx", "172.19.0.12/16", ""),
+		"c7": endpoint("excalibase-nats", "172.19.0.13/16", ""),
 	}}}, map[string]string{"c3": pinnedWatcher, "c5": "evil/image:1"})
 	lines, err := handler.ResolveMembers(context.Background(), []string{"excalibase-tenants"})
 	if err != nil {

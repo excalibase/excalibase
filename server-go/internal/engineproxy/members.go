@@ -34,7 +34,7 @@ type memberContainer struct {
 }
 
 // ResolveMembers answers a line for each platform container on each network: the ones
-// StatsContainers names, and the ones named like a watcher that run an admitted watcher
+// TenantMembers names, and the ones named like a watcher that run an admitted watcher
 // image. A network it cannot read is in the error and has no line, so the firewall
 // keeps what it last had for it.
 func (h *Handler) ResolveMembers(ctx context.Context, networks []string) ([]string, error) {
@@ -96,7 +96,7 @@ func memberAddress(raw string) (string, error) {
 }
 
 func (h *Handler) isPlatformMember(ctx context.Context, id, name string) (bool, error) {
-	if slices.Contains(h.policy.StatsContainers, name) {
+	if slices.Contains(h.policy.TenantMembers, name) {
 		return true, nil
 	}
 	if !watcherName.MatchString(name) || len(h.policy.CDCImages) == 0 {

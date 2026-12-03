@@ -14,6 +14,8 @@
 //	PROXY_NETNS_JOIN_IMAGES digest-pinned images that may join a managed
 //	                      container's network namespace (optional; the DocumentDB gateway)
 //	PROXY_STATS_CONTAINERS platform containers, by exact name, host monitoring reads stats and state of (optional)
+//	PROXY_TENANT_MEMBERS  platform containers, by exact name, that may reach a tenant database across the
+//	                      tenants' shared bridge (optional; EXC-683); the CDC watchers do too, by their image
 //	PROXY_BRIDGE_NETWORKS and PROXY_BRIDGES_FILE  platform networks whose host bridges the proxy
 //	                      writes to the file for the host firewall (optional, together; EXC-683);
 //	                      beside it the proxy writes "members", the platform's own containers on the
@@ -72,6 +74,10 @@ const bridgesEvery = 15 * time.Second
 // membersEvery is how often the members file is rewritten: a watcher that starts is
 // let through to its database within this and the firewall's next look.
 const membersEvery = 3 * time.Second
+
+// membersStaleAfter is how many failed reads in a row keep the file as it was. A longer failure
+// writes what could be read, none for a network that cannot: an address that left must not stay let through.
+const membersStaleAfter = 10
 
 // membersFileName is written in the bridges file's directory, which the firewall mounts.
 const membersFileName = "members"
@@ -183,17 +189,31 @@ func publishBridges(handler *engineproxy.Handler, networks []string, path string
 }
 
 // publishMembers keeps the file naming the platform's containers on the tenant networks current. A
-// network it cannot read keeps the file as it was: the firewall never learns of a member by guessing.
+// read that fails keeps the file for a few tries, then writes what it could read: the firewall never
+// learns of a member by guessing, and never keeps one it can no longer vouch for.
 func publishMembers(handler *engineproxy.Handler, networks []string, path string) {
+	failures := 0
 	for {
 		lines, err := handler.ResolveMembers(context.Background(), networks)
+		failures = nextMembersFailures(failures, err)
 		if err != nil {
 			log.Printf("engine proxy: platform members: %v", err)
-		} else if err := engineproxy.WriteBridges(path, lines); err != nil {
-			log.Printf("engine proxy: write %s: %v", path, err)
+		}
+		if err == nil || failures >= membersStaleAfter {
+			if err := engineproxy.WriteBridges(path, lines); err != nil {
+				log.Printf("engine proxy: write %s: %v", path, err)
+			}
 		}
 		time.Sleep(membersEvery)
 	}
+}
+
+// nextMembersFailures counts the reads that failed in a row.
+func nextMembersFailures(failures int, err error) int {
+	if err == nil {
+		return 0
+	}
+	return failures + 1
 }
 
 // restartsSetting reads the guard on tenant restarts: both settings or neither.
@@ -275,6 +295,12 @@ func loadConfig(getenv func(string) string) (config, error) {
 			return config{}, fmt.Errorf("PROXY_STATS_CONTAINERS %q is not a container name", name)
 		}
 	}
+	members := splitList(getenv("PROXY_TENANT_MEMBERS"))
+	for _, name := range members {
+		if !containerName.MatchString(name) {
+			return config{}, fmt.Errorf("PROXY_TENANT_MEMBERS %q is not a container name", name)
+		}
+	}
 	hostPorts, err := hostPortRange(getenv("PROXY_HOST_PORTS"))
 	if err != nil {
 		return config{}, err
@@ -312,6 +338,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 			CDCNetwork:      cdcNetwork,
 			CDCImages:       cdcImages,
 			StatsContainers: monitored,
+			TenantMembers:   members,
 
 			FenceProjectBridges: fenceProjectBridges,
 		},

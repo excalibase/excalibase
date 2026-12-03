@@ -289,6 +289,9 @@ services:
       PROXY_LIMITER_IMAGES: ${APP_EGRESS_LIMITER_IMAGE:-}
       PROXY_NETNS_JOIN_IMAGES: ${DOCUMENTDB_ENABLED:+excalibase/documentdb-gateway:0.117.0@sha256:893e6085f202fa0c4b65f3205c84f9b343aa9defe978cf1650577040ef755e6c}
       PROXY_STATS_CONTAINERS: *platform_containers
+      # The platform's containers on the tenants network: the host firewall lets only them, and the
+      # CDC watchers, reach a tenant database across it, so one project's database cannot reach another's (EXC-683).
+      PROXY_TENANT_MEMBERS: excalibase-provisioning,excalibase-auth,excalibase-graphql
       # Each platform network's real bridge, for the host firewall (EXC-683).
       PROXY_BRIDGE_NETWORKS: *bridge_networks
       PROXY_BRIDGES_FILE: /var/lib/excalibase-bridges/networks

@@ -171,22 +171,21 @@ expect_reach() {
   [ "$got" = "$3" ] && ok "$1 -> $2: $3" || ko "$1 -> $2: $got, want $3"
 }
 publish_members tf-platform
-# Control: before the fence the tenants answer each other, so a dropped answer below is the firewall's.
 firewall check || ko "the check fails with a members file"
 expect_reach tf-tenant-a tf-tenant-b dropped
 expect_reach tf-tenant-b tf-tenant-a dropped
 expect_reach tf-tenant-a tf-watcher dropped
 expect_reach tf-platform tf-tenant-a OPEN
 expect_reach tf-platform tf-tenant-b OPEN
-expect_reach tf-tenant-a tf-platform OPEN
+# A tenant starts no connection to the platform: nothing needs it, and the API of provisioning is not for it.
+expect_reach tf-tenant-a tf-platform dropped
 # A watcher the proxy names (EXC-612) is let through to its database at the next pass, and no longer once it is gone.
 expect_reach tf-watcher tf-tenant-a dropped
 publish_members tf-platform tf-watcher
 expect_reach tf-watcher tf-tenant-a OPEN
-expect_reach tf-tenant-b tf-watcher OPEN
+expect_reach tf-tenant-b tf-watcher dropped
 publish_members tf-platform
 expect_reach tf-watcher tf-tenant-a dropped
-# An old address that left the file is dropped even if a new tenant is given it: the file is the whole list.
 [ "$(d exec tf-tenant-a python -c "$PROBE" public="$PUBLIC"=80 | awk '{ print $2 }')" = OPEN ] && ok "a tenant still reaches the public internet" || ko "a tenant lost the public internet"
 # The running guard looks at the members file every few seconds, not only at its long interval: a watcher
 # that starts is let through to its database at once, while a tenant stays dropped.
@@ -205,6 +204,8 @@ publish_members tf-platform
 BRNF=/proc/sys/net/bridge/bridge-nf-call-iptables
 HOST_BRNF=$(cat $BRNF 2>/dev/null || echo none)
 on_machine "echo 0 >$BRNF"
+# The control: the very rules that dropped it above do not see the frames, so the tenants answer each other.
+expect_reach tf-tenant-a tf-tenant-b OPEN
 if firewall check >/dev/null 2>&1; then ko "the check passes with bridge-nf-call-iptables off"; else ok "the check fails with bridge-nf-call-iptables off"; fi
 if firewall "" >/dev/null 2>&1; then ko "the firewall reports ready with bridge-nf-call-iptables off"; else ok "the firewall refuses to be ready with bridge-nf-call-iptables off"; fi
 on_machine "echo 1 >$BRNF"

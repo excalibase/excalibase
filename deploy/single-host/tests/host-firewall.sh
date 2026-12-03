@@ -42,6 +42,19 @@ case \$op in
 esac
 EOF
   chmod +x "$WORK/bin/$1"
+  # iptables-restore --noflush: a chain declared is emptied and refilled in one step, or, refused, left as it was.
+  cat >"$WORK/bin/$1-restore" <<EOF
+#!/bin/sh
+rules="$WORK/$2.rules"
+echo "restore \$*" >>"$WORK/$2.calls"
+input=\$(cat)
+if [ -r "$WORK/refuse" ] && echo "\$input" | grep -qF -- "\$(cat "$WORK/refuse")"; then exit 2; fi
+chain=\$(echo "\$input" | sed -n 's/^:\([^ ]*\) .*/\1/p')
+grep -v "^\$chain " "\$rules" >"\$rules.n" || true
+echo "\$input" | sed -n 's/^-A //p' >>"\$rules.n"
+mv "\$rules.n" "\$rules"
+EOF
+  chmod +x "$WORK/bin/$1-restore"
 }
 
 reset() {
@@ -108,9 +121,7 @@ tenant4=$(grep '^EXCALIBASE-TENANT' "$WORK/v4.rules")
 expected4="EXCALIBASE-TENANT -m conntrack --ctstate ESTABLISHED --ctdir REPLY -j RETURN
 EXCALIBASE-TENANT -m conntrack --ctstate RELATED -j RETURN
 EXCALIBASE-TENANT -s 172.19.0.5/32 -d 172.19.0.0/16 -j RETURN
-EXCALIBASE-TENANT -s 172.19.0.0/16 -d 172.19.0.5/32 -j RETURN
 EXCALIBASE-TENANT -s 172.19.0.6/32 -d 172.19.0.0/16 -j RETURN
-EXCALIBASE-TENANT -s 172.19.0.0/16 -d 172.19.0.6/32 -j RETURN
 EXCALIBASE-TENANT -d 172.19.0.0/16 -j DROP
 EXCALIBASE-TENANT -d 172.20.0.0/16 -j RETURN
 EXCALIBASE-TENANT -d 10.203.250.0/28 -j RETURN
@@ -134,7 +145,6 @@ expected6="EXCALIBASE-TENANT -m conntrack --ctstate ESTABLISHED --ctdir REPLY -j
 EXCALIBASE-TENANT -m conntrack --ctstate RELATED -j RETURN
 EXCALIBASE-TENANT -d ff02::/16 -j RETURN
 EXCALIBASE-TENANT -s fd00:19::5/128 -d fd00:19::/64 -j RETURN
-EXCALIBASE-TENANT -s fd00:19::/64 -d fd00:19::5/128 -j RETURN
 EXCALIBASE-TENANT -d fd00:19::/64 -j DROP
 EXCALIBASE-TENANT -d 2001:db8::53/128 -p udp --dport 53 -j RETURN
 EXCALIBASE-TENANT -d 2001:db8::53/128 -p tcp --dport 53 -j RETURN
@@ -356,11 +366,19 @@ for gone in rmdir-brnf iptables ip6tables; do
   ! fenced "" || fail "the firewall ran with bridge-nf off ($gone)"
   grep -q 'bridge-nf-call' "$WORK/out" || fail "it does not say what is off ($gone): $(cat "$WORK/out")"
 done
-# Without IPv6 on the tenants' network, its setting is not asked for.
+# IPv6 is asked for wherever the host filters it, tenants' IPv6 subnet or not: a container has a link-local address
+# on an IPv4-only network too, and Postgres listens on it.
 reset
 printf 'excalibase-tenants br-3f1c9a2b7d4e 172.19.0.0/16\nexcalibase-platform br-aa11bb22cc33 172.20.0.0/16\nexcalibase-edge br-77aa88bb99cc 10.203.250.0/28\nexcalibase-drains absent\n' >"$WORK/bridges"
 echo 0 >"$WORK/brnf/bridge-nf-call-ip6tables"
-fenced "" || fail "IPv4-only tenants need no ip6tables setting: $(cat "$WORK/out")"
+! fenced "" || fail "IPv4-only tenants on a host that filters IPv6 ran with bridge-nf-call-ip6tables off"
+grep -q 'bridge-nf-call-ip6tables' "$WORK/out" || fail "it does not say what is off: $(cat "$WORK/out")"
+# Not ready, but not idle: the rest of the rules are in, the tenant chain too.
+has v4 "EXCALIBASE-HOST -j DROP"
+has v4 "EXCALIBASE-TENANT -d 172.19.0.0/16 -j DROP"
+# A host with no ip6tables at all asks for the IPv4 setting alone.
+rm "$WORK/bin/ip6tables-nft" "$WORK/bin/ip6tables-nft-restore"
+fenced "" || fail "no IPv6 filter on the host: $(cat "$WORK/out")"
 reset
 fenced "" || fail "fenced: $(cat "$WORK/out")"
 fenced "" check || fail "check: $(cat "$WORK/out")"
@@ -373,6 +391,16 @@ has v4 "EXCALIBASE-TENANT -s 172.19.0.7/32 -d 172.19.0.0/16 -j RETURN"
 lacks v4 "EXCALIBASE-TENANT -s 172.19.0.5/32 -d 172.19.0.0/16 -j RETURN"
 lacks v6 "EXCALIBASE-TENANT -s fd00:19::5/128 -d fd00:19::/64 -j RETURN"
 has v4 "EXCALIBASE-TENANT -d 172.19.0.0/16 -j DROP"
+# The chain is replaced in one transaction, never emptied first: no call of ours is a bare DROP at the top of it.
+! grep -qx -- '-I EXCALIBASE-TENANT 1 -j DROP' "$WORK/v4.calls" || fail "the tenant chain was closed to be refilled"
+grep -q '^restore' "$WORK/v4.calls" || fail "the tenant chain was not restored in one step"
+# A restore iptables refuses leaves the chain as it was.
+printf 'excalibase-tenants 172.19.0.8\n' >"$WORK/members"
+printf 'EXCALIBASE-TENANT -s 172.19.0.8/32' >"$WORK/refuse"
+! fenced "" || fail "a refused restore was reported as done"
+has v4 "EXCALIBASE-TENANT -s 172.19.0.7/32 -d 172.19.0.0/16 -j RETURN"
+lacks v4 "EXCALIBASE-TENANT -s 172.19.0.8/32 -d 172.19.0.0/16 -j RETURN"
+rm "$WORK/refuse"
 # An empty file names nobody: every tenant is dropped on its own bridge, platform included.
 : >"$WORK/members"
 fenced "" || fail "an empty members file: $(cat "$WORK/out")"

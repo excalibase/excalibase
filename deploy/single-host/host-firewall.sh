@@ -9,7 +9,7 @@
 #  - drops new connections from every platform bridge to the host (DNS excepted);
 #  - drops what one tenant sends to another on the tenants' shared bridge: only the platform's own
 #    containers, which the engine proxy names in a members file beside the bridges file, pass to a
-#    tenant (EXC-683). Same-bridge frames reach iptables only with net.bridge.bridge-nf-call-iptables
+#    tenant, and a tenant starts no connection to one (EXC-683). Same-bridge frames reach iptables only with net.bridge.bridge-nf-call-iptables
 #    on (br_netfilter), so without it the firewall is not ready: the fence would hold nothing;
 #  - drops forwarded traffic from the tenant bridges to 169.254.0.0/16, the
 #    private ranges and their IPv6 equivalents, except the platform networks'
@@ -159,7 +159,6 @@ read_plan() {
   done
   [ -n "$TENANT_IFACES" ] || { err "no tenant network among $NETWORKS"; return 1; }
   read_members || return 1
-  bridge_filtering || return 1
 }
 
 # read_members: MEMBERS4 and MEMBERS6, the platform containers' addresses on the tenant networks. A file
@@ -173,6 +172,7 @@ read_members() {
     case "$address" in
       "" | *[!0-9a-fA-F:.]*) err "members file: $address is not an address"; return 1 ;;
       *:*) MEMBERS6="$MEMBERS6 $address/128" ;;
+      *[!0-9.]*) err "members file: $address is not an address"; return 1 ;;
       *.*.*.*) MEMBERS4="$MEMBERS4 $address/32" ;;
       *) err "members file: $address is not an address"; return 1 ;;
     esac
@@ -180,14 +180,15 @@ read_members() {
 }
 
 # bridge_filtering: the kernel hands frames between two containers of one bridge to iptables only while
-# br_netfilter is on for the family. Without it the tenant fence holds nothing, so say not ready.
+# br_netfilter is on for the family. Without it the tenant fence holds nothing, so say not ready; the rest of the
+# rules are still put in. IPv6 is asked for wherever the host filters it: a container has a link-local address
+# on an IPv4-only network too, and Postgres listens on it.
 bridge_filtering() {
-  setting=
-  [ -z "$SHARED4" ] || setting="$setting bridge-nf-call-iptables"
-  [ -z "$SHARED6" ] || setting="$setting bridge-nf-call-ip6tables"
+  setting=bridge-nf-call-iptables
+  [ -z "$IPT6$SHARED6" ] || setting="$setting bridge-nf-call-ip6tables"
   for name in $setting; do
     [ "$(cat "$BRIDGE_NF/$name" 2>/dev/null || echo off)" = 1 ] && continue
-    err "net.bridge.$name is not 1, so traffic between tenants of one bridge never meets the firewall: load br_netfilter and set it to 1 (OPERATOR.md, host firewall); the fence cannot hold without it"
+    err "net.bridge.$name is not 1, so traffic between tenants of one bridge never meets the firewall: load br_netfilter and set it to 1 (docs/deployment/docker-local.md, tenant databases); the fence cannot hold without it"
     return 1
   done
 }
@@ -266,10 +267,7 @@ tenant_rules() {
   # Neighbour discovery between two containers of a bridge is link-local multicast, which the deny list would drop.
   [ "$1" != 6 ] || [ -z "$shared" ] || echo "$TENANT_CHAIN -d ff02::/16 -j RETURN"
   for subnet in $shared; do
-    for member in $members; do
-      echo "$TENANT_CHAIN -s $member -d $subnet -j RETURN"
-      echo "$TENANT_CHAIN -s $subnet -d $member -j RETURN"
-    done
+    for member in $members; do echo "$TENANT_CHAIN -s $member -d $subnet -j RETURN"; done
     echo "$TENANT_CHAIN -d $subnet -j DROP"
   done
   for subnet in $own; do
@@ -381,6 +379,13 @@ fill() {
   "$1" -w -D "$2" 1
 }
 
+# swap <ipt> <chain> <rules>: the chain holds exactly these rules, replaced in one transaction, so nothing that
+# passes is dropped while a member comes or goes. The chain exists (closed made it); a refusal changes nothing.
+swap() {
+  chain_holds "$@" && return 0
+  { echo "*filter"; echo ":$2 - [0:0]"; echo "$3" | sed 's/^/-A /'; echo "COMMIT"; } | "$1-restore" -w --noflush
+}
+
 # closed <ipt> <chain>: a chain that did not exist exists, dropping everything.
 closed() {
   if "$1" -w -N "$2" 2>/dev/null; then "$1" -w -A "$2" -j DROP; fi
@@ -432,7 +437,7 @@ apply() {
   [ -z "$LOGS_NETWORK" ] || closed "$ipt" "$LOGS_CHAIN" || return 1
   place "$ipt" "$(jumps "$ipt")" || return 1
   fill "$ipt" "$HOST_CHAIN" "$(host_rules "$2")" || return 1
-  fill "$ipt" "$TENANT_CHAIN" "$(tenant_rules "$2")" || return 1
+  swap "$ipt" "$TENANT_CHAIN" "$(tenant_rules "$2")" || return 1
   [ -z "$PROJECT_BRIDGES" ] || fill "$ipt" "$APP_CHAIN" "$(app_rules "$2")" || return 1
   [ -z "$LOGS_NETWORK" ] || fill "$ipt" "$LOGS_CHAIN" "$(logs_rules "$2")" || return 1
 }
@@ -479,6 +484,7 @@ guard() {
   ok=1
   plan || ok=
   backends || ok=
+  bridge_filtering || ok=
   if [ -z "$IPT4" ]; then
     err "no iptables backend works here"
     return 1
@@ -491,7 +497,7 @@ guard() {
 }
 
 check() {
-  plan && backends || return 1
+  plan && backends && bridge_filtering || return 1
   families | while read -r ipt family; do verify "$ipt" "$family" || exit 1; done
 }
 
