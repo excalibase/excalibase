@@ -315,7 +315,7 @@ func (h *AdminSigningKeysHandler) record(r *http.Request, op, outcome, reason st
 
 // signingKeyRefusals are the guards that answer 409: the operator did something out of order.
 var signingKeyRefusals = []error{vault.ErrAlreadyStaged, vault.ErrNothingStaged, vault.ErrPublishWindowOpen,
-	vault.ErrPreviousStillLive, vault.ErrNoPrevious, vault.ErrRetireTooEarly, vault.ErrRingChanged}
+	vault.ErrPreviousStillLive, vault.ErrNoPrevious, vault.ErrRetireTooEarly, vault.ErrRingChanged, vault.ErrLegacyStale}
 
 func isSigningKeyRefusal(err error) bool {
 	for _, refusal := range signingKeyRefusals {

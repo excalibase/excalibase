@@ -81,3 +81,22 @@ func TestPostgresReplaceSecretIfWritesOnlyWhileTheEntryIsUnchanged(t *testing.T)
 		t.Fatal("an unreadable row count must surface")
 	}
 }
+
+// A prefix is matched literally: % and _ in it must not widen a delete or a list (a LIKE pattern would let
+// "%" delete every secret and "pki_signing_ring" delete the signing ring).
+func TestPostgresPrefixIsMatchedLiterally(t *testing.T) {
+	store, mock := mockStore(t)
+	mock.ExpectExec("DELETE FROM vault_secrets WHERE starts_with\\(path, \\$1\\)").WithArgs("%").
+		WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectQuery("SELECT path FROM vault_secrets WHERE starts_with\\(path, \\$1\\) ORDER BY path").WithArgs("pki_signing").
+		WillReturnRows(sqlmock.NewRows([]string{"path"}))
+	if _, err := store.DeletePrefix("%"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ListSecrets("pki_signing"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

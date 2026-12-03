@@ -127,7 +127,7 @@ func (s *PostgresStore) DeletePrefix(prefix string) (int, error) {
 	if prefix == "" {
 		return 0, fmt.Errorf("DeletePrefix: empty prefix not allowed")
 	}
-	res, err := s.db.Exec(`DELETE FROM vault_secrets WHERE path LIKE $1`, prefix+"%")
+	res, err := s.db.Exec(`DELETE FROM vault_secrets WHERE starts_with(path, $1)`, prefix)
 	if err != nil {
 		return 0, fmt.Errorf("delete prefix: %w", err)
 	}
@@ -144,7 +144,7 @@ func (s *PostgresStore) ListSecrets(prefix string) ([]string, error) {
 	if prefix == "" {
 		rows, err = s.db.Query(`SELECT path FROM vault_secrets ORDER BY path`)
 	} else {
-		rows, err = s.db.Query(`SELECT path FROM vault_secrets WHERE path LIKE $1 ORDER BY path`, prefix+"%")
+		rows, err = s.db.Query(`SELECT path FROM vault_secrets WHERE starts_with(path, $1) ORDER BY path`, prefix)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("list secrets: %w", err)

@@ -27,7 +27,7 @@ Set the platform's `SIGNING_KEY_ACCESS_TTL_SECONDS` to auth's `ACCESS_TTL` (defa
 
 `POST emergency` with `{"confirm":"expire-access-tokens"}` makes a new key current at once and drops every other. Every access token stops verifying; clients refresh with their refresh token. The platform then publishes `signing-keys.changed` on NATS and every auth pod reloads within about a second.
 
-An auth pod from before auth #68 reads its key once at boot, so after an emergency it keeps signing with the dropped key and the gateway refuses those tokens until auth is restarted: upgrade auth first, or restart auth after an emergency. A `retire` is refused while the legacy key leaves hold a key other than the ring's current one (repair with `mirror-legacy`). The ring itself is changed only by these routes; the generic vault routes refuse `pki/signing/ring`.
+An auth pod from before auth #68 reads its key once at boot, so after an emergency it keeps signing with the dropped key and the gateway refuses those tokens until auth is restarted: upgrade auth first, or restart auth after an emergency. A `retire` is refused (409, `ErrLegacyStale`, nothing written) while the legacy key leaves hold a key other than the ring's current one (repair with `mirror-legacy`). The ring itself is changed only by these routes; the generic vault routes refuse `pki/signing/ring`.
 
 These numbers hold only with the matching releases: excalibase-auth with the key ring and rotation signal (auth #68) and the engine with the bounded JWKS cache (graphql #277). The engine before #277 keeps keys for 15 minutes with no stale bound, so an emergency is not closed there until the engine is upgraded. On Kubernetes the per-pod check also needs the headless auth Service from excalibase-service #266.
 

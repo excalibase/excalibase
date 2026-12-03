@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -112,7 +113,7 @@ func TestSigningKeysEmergencyNeedsTheConfirmation(t *testing.T) {
 
 func TestSigningKeysRefusalsAreConflictsNotServerErrors(t *testing.T) {
 	for _, refusal := range []error{vault.ErrAlreadyStaged, vault.ErrNothingStaged, vault.ErrPublishWindowOpen,
-		vault.ErrPreviousStillLive, vault.ErrNoPrevious, vault.ErrRetireTooEarly, vault.ErrRingChanged} {
+		vault.ErrPreviousStillLive, vault.ErrNoPrevious, vault.ErrRetireTooEarly, vault.ErrRingChanged, vault.ErrLegacyStale} {
 		rot := &fakeKeyRing{err: refusal}
 		h := signingKeysRouter(rot, nil)
 		op := "retire"
@@ -456,5 +457,27 @@ func TestSigningKeysTheWaitStopsWhenTheRequestIsCancelled(t *testing.T) {
 	h.settledPods(ctx, rot.status)
 	if time.Since(started) > 5*time.Second || polls.Load() < 1 {
 		t.Fatalf("waited %v with %d polls: the wait must end at the cancel", time.Since(started), polls.Load())
+	}
+}
+
+// A retire refused because the legacy leaves hold another key changed nothing: no "done" audit, no signal.
+func TestSigningKeysARetireRefusedForAStaleLegacyCopyIsNotAnnouncedAsDone(t *testing.T) {
+	signals := 0
+	audit := &memoryAudit{}
+	rot := &fakeKeyRing{err: vault.ErrLegacyStale}
+	r := chi.NewRouter()
+	r.Route("/api/admin/signing-key", func(r chi.Router) {
+		NewAdminSigningKeysHandler(rot, nil, audit).WithNotify(func(context.Context) error { signals++; return nil }).routes(r)
+	})
+	if rec := postSigningKey(r, "retire", ""); rec.Code != http.StatusConflict {
+		t.Fatalf("code = %d", rec.Code)
+	}
+	if signals != 0 {
+		t.Fatalf("signals = %d, a refusal must not signal", signals)
+	}
+	for _, entry := range audit.entries {
+		if strings.Contains(fmt.Sprint(entry), sigKeyDone) {
+			t.Fatalf("a refusal was audited as done: %v", entry)
+		}
 	}
 }

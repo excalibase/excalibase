@@ -557,8 +557,8 @@ func TestRetireRefusesWhileTheLegacyLeavesHoldAnotherKey(t *testing.T) {
 	if err := f.v.Put("pki/signing/public", legacyLeaf(oldPublic)); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.keys.Retire(); !errors.Is(err, ErrLegacyNotMirrored) {
-		t.Fatalf("retire with a stale legacy copy = %v, want ErrLegacyNotMirrored", err)
+	if err := f.keys.Retire(); !errors.Is(err, ErrLegacyStale) {
+		t.Fatalf("retire with a stale legacy copy = %v, want ErrLegacyStale", err)
 	}
 	if f.load().Previous == nil {
 		t.Fatal("a refused retire must leave the previous key in the ring")

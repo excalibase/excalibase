@@ -32,6 +32,8 @@ var (
 	ErrNoPrevious        = errors.New("there is no previous signing key to retire")
 	ErrRetireTooEarly    = errors.New("tokens signed by the previous key may still be live")
 	ErrRingChanged       = errors.New("the signing keys changed while this ran; read them again")
+	// ErrLegacyStale: a retire was refused, nothing was written, because the old leaves still hold another key.
+	ErrLegacyStale = errors.New("the legacy key leaves hold another key than the ring's current one; run mirror-legacy before retire")
 	// ErrLegacyNotMirrored: the ring is written and every key is published, but the old leaves still hold the
 	// previous key. Repair with POST /api/admin/signing-key/mirror-legacy.
 	ErrLegacyNotMirrored = errors.New("the ring is written but the legacy key leaves are not updated; run mirror-legacy to repair")
@@ -278,11 +280,11 @@ func CoversSigningRing(prefix string) bool { return strings.HasPrefix(signingRin
 func (k *SigningKeys) legacyMatches(current RingKey) error {
 	leaf, err := k.v.Get(legacyPublicPath)
 	if err != nil {
-		return notMirrored(err)
+		return fmt.Errorf("%w: %v", ErrLegacyStale, err)
 	}
 	kid, err := KIDFromPublicPEM(leaf["key"])
 	if err != nil || kid != current.KID {
-		return ErrLegacyNotMirrored
+		return ErrLegacyStale
 	}
 	return nil
 }
