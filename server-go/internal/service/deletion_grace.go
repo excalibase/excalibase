@@ -279,7 +279,7 @@ func (s *ProvisioningService) scheduleOpenUpgrade(ctx context.Context, projectID
 	if err := s.deletionPauser.StopOpenUpgrade(ctx, inst); err != nil {
 		return nil, deletionStopError(err)
 	}
-	return s.writePendingDeletion(inst, opts, string(domain.StatusUpgrading), domain.MajorUpgradeStepWaiting)
+	return s.writePendingDeletion(ctx, inst, opts, string(domain.StatusUpgrading), domain.MajorUpgradeStepWaiting)
 }
 
 func deletionStopError(err error) error {
@@ -343,11 +343,11 @@ func (s *ProvisioningService) markPendingDeletion(ctx context.Context, projectID
 		return nil, err
 	}
 	inst.RollbackLog = s.removeFailedAddCluster(ctx, inst)
-	return s.writePendingDeletion(inst, opts, settled, "")
+	return s.writePendingDeletion(ctx, inst, opts, settled, "")
 }
 
 // writePendingDeletion starts the grace period of a stopped project; step is what a cancel returns to.
-func (s *ProvisioningService) writePendingDeletion(inst *domain.DatabaseInstance, opts DeprovisionOptions, expected, step string) (*domain.DatabaseInstance, error) {
+func (s *ProvisioningService) writePendingDeletion(ctx context.Context, inst *domain.DatabaseInstance, opts DeprovisionOptions, expected, step string) (*domain.DatabaseInstance, error) {
 	now := s.deletionClock()
 	inst.Status = string(domain.StatusPendingDeletion)
 	inst.CurrentStage = domain.StatusPendingDeletion
@@ -363,7 +363,25 @@ func (s *ProvisioningService) writePendingDeletion(inst *domain.DatabaseInstance
 	}
 	log.Printf("action=schedule_deletion project=%s due=%s delete_backups=%t",
 		inst.ProjectID, inst.DeletionDueAt.Format(time.RFC3339), inst.DeletionDeleteBackups)
+	s.stopWhatOpenedBeforeTheGrace(ctx, inst.ProjectID)
 	return inst, nil
+}
+
+// graceStopTimeout bounds the last stop, which the DELETE waits for: the apps are paused already, so it is short work.
+const graceStopTimeout = 2 * time.Minute
+
+// stopWhatOpenedBeforeTheGrace stops the project's workloads once more now it reads PENDING_DELETION: a pull request
+// preview opened after the last stop looked and before the status turned would otherwise run the whole grace, and
+// from now on none opens. A failure is logged: the grace stands, and the previews' sweep removes what stays.
+func (s *ProvisioningService) stopWhatOpenedBeforeTheGrace(ctx context.Context, projectID string) {
+	if s.workloads == nil {
+		return
+	}
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), graceStopTimeout)
+	defer cancel()
+	if err := s.workloads.StopProjectWorkloads(stopCtx, projectID); err != nil {
+		log.Printf("ERROR: stop %s once more after its deletion was scheduled: %v", projectID, err)
+	}
 }
 
 // removeFailedAddCluster answers with the rollback log once it has tried to remove

@@ -309,3 +309,28 @@ func userRow(page adminconsole.Page[adminconsole.UserRow], id string) (admincons
 	}
 	return adminconsole.UserRow{}, false
 }
+
+// A pull request preview is a hidden app the suspension's serving step removes; listed here, its unsuspend would try to resume a deleted app.
+func TestOwnedAppsLeavesOutPreviewApps(t *testing.T) {
+	store, console := consoleFixture(t)
+	ctx := context.Background()
+	if _, err := store.db.ExecContext(ctx,
+		`INSERT INTO apps (project_id, id, name, status, doc) VALUES ('p-cust', 'a-normal', 'a-normal', 'ACTIVE', '{"replicas":1}'::jsonb)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.ExecContext(ctx,
+		`INSERT INTO apps (project_id, id, name, status, doc, preview_of) VALUES ('p-cust', 'pv-hidden', 'pv-hidden', 'ACTIVE', '{"replicas":1}'::jsonb, 'a-parent')`); err != nil {
+		t.Fatal(err)
+	}
+	apps, err := console.OwnedApps(ctx, "u-cust")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]bool{}
+	for _, app := range apps {
+		listed[app.AppID] = true
+	}
+	if !listed["a-normal"] || listed["pv-hidden"] {
+		t.Fatalf("listed %v: the normal app must be, the preview app must not", listed)
+	}
+}
