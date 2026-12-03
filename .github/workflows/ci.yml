@@ -449,6 +449,8 @@ jobs:
           - name: mysql
             script: smoke
             mysql: "1"
+            apps: "1"
+            app_sandbox: none
           - name: gvisor
             script: smoke
             gvisor: "1"

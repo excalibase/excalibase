@@ -22,8 +22,7 @@ mwait() {
 # image's client, on the host's loopback port or on the tenants network. The tenants fence (EXC-683) drops a
 # tenant that reaches another tenant, so the second client runs in the provisioning container's network namespace,
 # a platform member's address, as the platform's own connection does. Real apps reach their database over their
-# project's network (dockerapps/network.go); apps-journey.sh covers that for Postgres only, no journey yet
-# has an app reach MySQL over it.
+# project's network (dockerapps/network.go); the "mysql app on its project network" leg below covers it.
 mysql_on() {
   local cred user pass database image port where
   cred=$(mapi "$MAPI/provision/$1/credentials")
@@ -109,6 +108,22 @@ global=$(grep -F ' ON *.* ' <<< "$grants" | grep -v '^GRANT USAGE ON ')
 [ -z "$global" ] && [ -n "$grants" ] && ok "no global privileges for the app login" || ko "the app login holds global privileges: ${global:0:300}"
 out=$(mysql_on "$MPID" app REQUIRED "SELECT COUNT(*) FROM excalibase.migrations")
 case "$out" in *"denied"*) ok "the app login is refused on the platform database" ;; *) ko "platform database: ${out:0:300}" ;; esac
+
+# An app reaches its project's MySQL over the project's own network, never over excalibase-tenants (EXC-683).
+# Needs the apps journey's helpers: the shard runs with APPS=1.
+if [ -n "${APPS:-}" ]; then
+  echo "== mysql app on its project network"
+  MA=$(api -X POST "$API/projects/$MPID/apps/" -d "$(app_spec dbclient mysql)")
+  MAID=$(echo "$MA" | json 'd["id"]')
+  [ -n "$MAID" ] || ko "mysql project app create: ${MA:0:300}"
+  api -X POST "$API/projects/$MPID/apps/$MAID/deploy" >/dev/null
+  [ "$(wait_deploy "$MPID" "$MAID")" = succeeded ] && ok "an app deploys into the MySQL project" || ko "mysql project app deploy: $(deploys "$MPID" "$MAID" | head -c 400)"
+  MAC=$(app_container "$MAID")
+  mnets=$($DOCKER inspect "$MAC" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}')
+  [ "$mnets" = "excalibase-net-$MPID " ] && ok "the app is on its project's network only" || ko "mysql project app networks: $mnets"
+  $DOCKER exec "$MAC" nc -z -w 3 "excalibase-$MPID-mysql" 3306 && ok "the app reaches its MySQL over the project network" || ko "the app cannot reach excalibase-$MPID-mysql:3306"
+  api -X DELETE -H 'Prefer: respond-async' "$API/projects/$MPID/apps/$MAID/" -d '{"confirmDeleteDisk":true}' -o /dev/null
+fi
 
 echo "== mysql backups and restores"
 B1=$(backup_now "$MPID")
