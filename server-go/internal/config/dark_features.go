@@ -43,6 +43,7 @@ var featureEnv = map[features.Feature]string{
 	features.LogDeletion:        "FEATURE_LOGDELETION",
 	features.S3:                 "FEATURE_S3",
 	features.SitePreviews:       "FEATURE_SITEPREVIEWS",
+	features.AppPreviews:        "FEATURE_APPPREVIEWS",
 	features.ProxyBlock:         "FEATURE_PROXYBLOCK",
 	features.SignupGuard:        "FEATURE_SIGNUPGUARD",
 	features.OneTimeCredentials: "FEATURE_ONETIMECREDENTIALS",

@@ -49,6 +49,10 @@ type Store interface {
 	// SaveAppConnection creates or replaces it; apphost.ErrAppNotFound when the project holds no such app.
 	SaveAppConnection(ctx context.Context, connection *AppConnection) error
 	DeleteAppConnection(ctx context.Context, projectID, appID string) error
+	// SaveAppPreviewMode and SaveAppPreviewAccess each write only their own keys, as for a site; ErrNotConnected
+	// when the app has no connection.
+	SaveAppPreviewMode(ctx context.Context, projectID, appID, mode string) error
+	SaveAppPreviewAccess(ctx context.Context, projectID, appID string, access PreviewAccess) error
 	AppConnectionsForPush(ctx context.Context, provider string, installationID, repositoryID int64, branch string) ([]*AppConnection, error)
 
 	// CancelBuilds stops the target's queued and running builds.
