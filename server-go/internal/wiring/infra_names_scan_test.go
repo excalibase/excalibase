@@ -22,6 +22,7 @@ var inlineNameBuilders = []*regexp.Regexp{
 // A file listed here builds names that are not a database's: the reason is next to it.
 var inlineNameAllowList = map[string]string{
 	"internal/service/host_mysql_catalog.go": "run directory of a host MySQL server, keyed by its own id",
+	"internal/sites/preview_access.go":       "key of a site-preview slot in the app-access table, not an infra object",
 }
 
 // Files still deriving names from the project id, with how many lines each.

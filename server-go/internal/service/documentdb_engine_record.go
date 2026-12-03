@@ -215,7 +215,7 @@ func (s *ProvisioningService) clusterGatewayCA(ctx context.Context, inst *domain
 	if err := provisioner.EnsureDocumentDBService(ctx, s.k8sClient, inst.Namespace, inst.ProjectID, true); err != nil {
 		return "", err
 	}
-	secret, err := s.k8sClient.GetSecret(ctx, inst.Namespace, inst.ProjectID+postgresClusterSuffix+"-ca")
+	secret, err := s.k8sClient.GetSecret(ctx, inst.Namespace, inst.Infra.PostgresCluster()+"-ca")
 	if err != nil {
 		return "", refusedFor(ErrDocumentCAMissing, inst.ProjectID)
 	}
