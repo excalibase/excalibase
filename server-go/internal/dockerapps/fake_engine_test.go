@@ -654,6 +654,8 @@ func (f *fakeEngine) NetworkDisconnect(_ context.Context, name, ref string, _ bo
 	net.members = slices.DeleteFunc(net.members, func(m string) bool { return m == c.id })
 	c.networks = slices.DeleteFunc(c.networks, func(n string) bool { return n == name })
 	delete(c.aliases, name)
+	// A disconnect error is returned after the detach: the container being removed is already
+	// stopped, so it holds no live connection to the network, as on a real engine.
 	if failure := f.disconnectErr[c.id]; failure != nil {
 		return failure
 	}

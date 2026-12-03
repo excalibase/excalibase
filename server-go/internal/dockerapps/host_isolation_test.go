@@ -355,3 +355,28 @@ func TestRemakeLeavesAnAppTheEngineIsRemoving(t *testing.T) {
 		t.Fatalf("the network was not remade: %+v", net)
 	}
 }
+
+// An app the engine is removing cannot be put back on the older network, and need not be:
+// the failure to report is the remake's, not that app's.
+func TestAFailedRemakeDoesNotBlameAnAppTheEngineIsRemoving(t *testing.T) {
+	h := newHarness(t, nil)
+	h.rollout(freeApp(), "dep-1")
+	verified(t, h)
+	h.engine.removeErr = errors.New("network has active endpoints")
+	for id, c := range h.engine.containers {
+		if c.config.Labels[labelComponent] == componentApp {
+			h.engine.connectErr = map[string]error{id: errdefs.ErrConflict.WithMessage(
+				"Container " + id + " is marked for removal and cannot be connected or disconnected to the network")}
+		}
+	}
+	if h.engine.connectErr == nil {
+		t.Fatal("the harness has no app container to retire")
+	}
+	err := h.rt.Reconcile(context.Background())
+	if err == nil {
+		t.Fatal("a failed remake was not reported")
+	}
+	if strings.Contains(err.Error(), "put ") && strings.Contains(err.Error(), "marked for removal") {
+		t.Fatalf("the app being removed was reported as a failure of its own: %v", err)
+	}
+}
