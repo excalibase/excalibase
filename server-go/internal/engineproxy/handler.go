@@ -294,10 +294,15 @@ func (h *Handler) authorizeRename(r *http.Request, target managedContainer) erro
 }
 
 // setAsideSuffix is what a major upgrade or a recreate adds to the name of the container it sets aside.
-var setAsideSuffix = regexp.MustCompile(`-pre-(upgrade|recreate)-[a-z0-9-]+$`)
+var setAsideName = regexp.MustCompile(`^(.+-(?:postgres|documentdb|mysql))(?:-pre-(?:upgrade|recreate)-[a-z0-9-]+)?$`)
 
-// baseName is a container's name without a set-aside suffix.
-func baseName(name string) string { return setAsideSuffix.ReplaceAllString(name, "") }
+// baseName is a container's name without a set-aside suffix; a name of another shape is its own base.
+func baseName(name string) string {
+	if match := setAsideName.FindStringSubmatch(name); match != nil {
+		return match[1]
+	}
+	return name
+}
 
 // requireVolumesFromSource refuses a create that takes the volumes of a container that is not a stopped, managed
 // one: the container a recreate set aside.

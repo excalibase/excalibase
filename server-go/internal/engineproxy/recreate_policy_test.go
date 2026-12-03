@@ -94,6 +94,9 @@ func TestHandlerRenameCannotMoveADatabaseToAnotherBaseNameInTwoSteps(t *testing.
 			t.Errorf("%s = %d, want refused", refused, resp.StatusCode)
 		}
 	}
+	if baseName("excalibase-a-pre-upgrade-x-postgres") == baseName("excalibase-a-pre-recreate-y-postgres") {
+		t.Error("two different databases share a base name")
+	}
 	ok := "/v1.47/containers/excalibase-p1-postgres/rename?name=excalibase-p1-postgres-pre-upgrade-17"
 	if resp := call(t, proxy.URL, http.MethodPost, ok, ""); resp.StatusCode != http.StatusOK {
 		t.Errorf("a major upgrade's set-aside = %d", resp.StatusCode)
