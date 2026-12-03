@@ -70,7 +70,7 @@ d network connect excalibase-dataplane edge
 d start edge >/dev/null
 d run -d --name tenant-db --network excalibase-tenants "$IMG" python -c "$SERVE" 8080 >/dev/null
 
-mkdir_bridges='mkdir -p /var/lib/excalibase-bridges; : >/var/lib/excalibase-bridges/networks'
+mkdir_bridges='mkdir -p /var/lib/excalibase-bridges; : >/var/lib/excalibase-bridges/networks; : >/var/lib/excalibase-bridges/members'
 on_machine "$mkdir_bridges"
 for network in excalibase-tenants excalibase-edge; do
   id=$(d network inspect "$network" -f '{{.Id}}' | cut -c1-12)
@@ -152,6 +152,65 @@ check_from db-a
 check_from documentdb-a
 FROM_B=$(probe app-b)
 [ "$(result "$FROM_B" edge-published)" = OPEN ] && ok "app-b, with the edge not on its network: edge-published open" || ko "app-b: edge-published $(result "$FROM_B" edge-published)"
+
+# EXC-683 (reopened): the tenants' databases share one bridge, and a tenant of one project must not reach another's.
+# The engine proxy names the platform's own containers on that bridge in the members file; nothing else passes.
+TENANT_PORT=5432
+serve_tenant() { d run -d --name "$1" --network excalibase-tenants "$IMG" python -c "$SERVE" "$TENANT_PORT" >/dev/null; }
+serve_tenant tf-tenant-a
+serve_tenant tf-tenant-b
+d run -d --name tf-platform --network excalibase-tenants "$IMG" python -c "$SERVE" "$TENANT_PORT" >/dev/null
+d run -d --name tf-watcher --network excalibase-tenants "$IMG" python -c "$SERVE" "$TENANT_PORT" >/dev/null
+write_members() {
+  for name in "$@"; do echo "excalibase-tenants $(ip_on "$name" excalibase-tenants)"; done | docker exec -i "$M" sh -c 'cat >/var/lib/excalibase-bridges/members.n && mv /var/lib/excalibase-bridges/members.n /var/lib/excalibase-bridges/members'
+}
+publish_members() { write_members "$@"; firewall "" >/dev/null; }
+reaches() { d exec "$1" python -c "$PROBE" t="$(ip_on "$2" excalibase-tenants)=$TENANT_PORT" | awk '{ print $2 }'; }
+expect_reach() {
+  got=$(reaches "$1" "$2")
+  [ "$got" = "$3" ] && ok "$1 -> $2: $3" || ko "$1 -> $2: $got, want $3"
+}
+publish_members tf-platform
+# Control: before the fence the tenants answer each other, so a dropped answer below is the firewall's.
+firewall check || ko "the check fails with a members file"
+expect_reach tf-tenant-a tf-tenant-b dropped
+expect_reach tf-tenant-b tf-tenant-a dropped
+expect_reach tf-tenant-a tf-watcher dropped
+expect_reach tf-platform tf-tenant-a OPEN
+expect_reach tf-platform tf-tenant-b OPEN
+expect_reach tf-tenant-a tf-platform OPEN
+# A watcher the proxy names (EXC-612) is let through to its database at the next pass, and no longer once it is gone.
+expect_reach tf-watcher tf-tenant-a dropped
+publish_members tf-platform tf-watcher
+expect_reach tf-watcher tf-tenant-a OPEN
+expect_reach tf-tenant-b tf-watcher OPEN
+publish_members tf-platform
+expect_reach tf-watcher tf-tenant-a dropped
+# An old address that left the file is dropped even if a new tenant is given it: the file is the whole list.
+[ "$(d exec tf-tenant-a python -c "$PROBE" public="$PUBLIC"=80 | awk '{ print $2 }')" = OPEN ] && ok "a tenant still reaches the public internet" || ko "a tenant lost the public internet"
+# The running guard looks at the members file every few seconds, not only at its long interval: a watcher
+# that starts is let through to its database at once, while a tenant stays dropped.
+on_machine "HOST_FIREWALL_NETWORKS=excalibase-tenants,excalibase-edge HOST_FIREWALL_TENANT_NETWORKS=excalibase-tenants \
+  HOST_FIREWALL_PROJECT_BRIDGES=exnet+ HOST_FIREWALL_EDGE_NETWORK=excalibase-edge HOST_FIREWALL_RESOLV_CONF=/tmp/resolv \
+  APP_EGRESS_EXTRA_DENY_CIDRS=$DENIED/32 HOST_FIREWALL_INTERVAL=600 HOST_FIREWALL_TICK=1 nohup sh /host-firewall.sh >/tmp/fw-tick.log 2>&1 & echo \$! >/tmp/fw-tick.pid"
+python3 -c 'import time;time.sleep(4)' 2>/dev/null || sleep 4
+write_members tf-platform tf-watcher
+python3 -c 'import time;time.sleep(5)' 2>/dev/null || sleep 5
+expect_reach tf-watcher tf-tenant-a OPEN
+expect_reach tf-tenant-b tf-tenant-a dropped
+on_machine 'kill $(cat /tmp/fw-tick.pid) 2>/dev/null; :'
+publish_members tf-platform
+# Same-bridge frames reach iptables only with bridge-nf-call-iptables on: with it off the fence does not hold,
+# so the firewall must not call itself healthy.
+BRNF=/proc/sys/net/bridge/bridge-nf-call-iptables
+HOST_BRNF=$(cat $BRNF 2>/dev/null || echo none)
+on_machine "echo 0 >$BRNF"
+if firewall check >/dev/null 2>&1; then ko "the check passes with bridge-nf-call-iptables off"; else ok "the check fails with bridge-nf-call-iptables off"; fi
+if firewall "" >/dev/null 2>&1; then ko "the firewall reports ready with bridge-nf-call-iptables off"; else ok "the firewall refuses to be ready with bridge-nf-call-iptables off"; fi
+on_machine "echo 1 >$BRNF"
+firewall "" >/dev/null
+firewall check || ko "the check fails once bridge-nf-call-iptables is back"
+[ "$(cat $BRNF 2>/dev/null || echo none)" = "$HOST_BRNF" ] || ko "the test changed this host's bridge-nf-call-iptables"
 
 # APP_EGRESS=none on Docker 28+: nothing to guard, and no route anyway.
 if [ -n "$ISOLATED" ]; then

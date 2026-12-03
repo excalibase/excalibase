@@ -15,7 +15,9 @@
 //	                      container's network namespace (optional; the DocumentDB gateway)
 //	PROXY_STATS_CONTAINERS platform containers, by exact name, host monitoring reads stats and state of (optional)
 //	PROXY_BRIDGE_NETWORKS and PROXY_BRIDGES_FILE  platform networks whose host bridges the proxy
-//	                      writes to the file for the host firewall (optional, together; EXC-683)
+//	                      writes to the file for the host firewall (optional, together; EXC-683);
+//	                      beside it the proxy writes "members", the platform's own containers on the
+//	                      PROXY_NETWORKS, the only ones that may reach a tenant database across its bridge
 //	PROXY_FIREWALL_CONTAINER and PROXY_STOPPED_FILE  the firewall tenants wait for, and the record of those
 //	                      stopped on purpose (optional, together; EXC-683); off when ENGINE_SOCKET_UID is 0,
 //	                      rootless Podman, whose bridges live in the user's own namespace
@@ -67,6 +69,18 @@ const memoryShare = 80
 // re-created by compose gets a new bridge.
 const bridgesEvery = 15 * time.Second
 
+// membersEvery is how often the members file is rewritten: a watcher that starts is
+// let through to its database within this and the firewall's next look.
+const membersEvery = 3 * time.Second
+
+// membersFileName is written in the bridges file's directory, which the firewall mounts.
+const membersFileName = "members"
+
+// membersPath is where the platform's containers on the tenant networks are written.
+func membersPath(bridgesFile string) string {
+	return filepath.Join(filepath.Dir(bridgesFile), membersFileName)
+}
+
 // rootlessAttempts bounds, in seconds, the wait for the engine to answer whether it is rootless.
 const rootlessAttempts = 30
 
@@ -102,6 +116,7 @@ func serve(getenv func(string) string) error {
 	}
 	if cfg.bridgesFile != "" {
 		go publishBridges(handler, cfg.bridgeNetworks, cfg.bridgesFile)
+		go publishMembers(handler, cfg.policy.Networks, membersPath(cfg.bridgesFile))
 	}
 	if cfg.restarts != nil {
 		if handler, err = handler.WithRestarts(*cfg.restarts); err != nil {
@@ -164,6 +179,20 @@ func publishBridges(handler *engineproxy.Handler, networks []string, path string
 			log.Printf("engine proxy: write %s: %v", path, err)
 		}
 		time.Sleep(bridgesEvery)
+	}
+}
+
+// publishMembers keeps the file naming the platform's containers on the tenant networks current. A
+// network it cannot read keeps the file as it was: the firewall never learns of a member by guessing.
+func publishMembers(handler *engineproxy.Handler, networks []string, path string) {
+	for {
+		lines, err := handler.ResolveMembers(context.Background(), networks)
+		if err != nil {
+			log.Printf("engine proxy: platform members: %v", err)
+		} else if err := engineproxy.WriteBridges(path, lines); err != nil {
+			log.Printf("engine proxy: write %s: %v", path, err)
+		}
+		time.Sleep(membersEvery)
 	}
 }
 

@@ -384,3 +384,9 @@ func TestLoadConfigRefusesAnEgressLimiterImageNotPinnedByDigest(t *testing.T) {
 		}
 	}
 }
+
+func TestMembersFileSitsBesideTheBridgesFile(t *testing.T) {
+	if got := membersPath("/var/lib/excalibase-bridges/networks"); got != "/var/lib/excalibase-bridges/members" {
+		t.Fatalf("members file at %s: the firewall reads it beside the bridges file", got)
+	}
+}
