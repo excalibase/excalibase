@@ -60,7 +60,7 @@ func TestMigrationBackfillsInfraNamesWithTheProjectID(t *testing.T) {
 	}
 	mustExec(t, store, `INSERT INTO database_instances (project_id, org_id, owner_id, status, project_name, namespace, storage_size, no_database)
 		VALUES ('proj-legacy1', 'org-1', 'u-1', 'ACTIVE', 'Legacy', 'ns-legacy', '1Gi', FALSE)`)
-	if err := store.migrateTo(160); err != nil {
+	if err := store.migrateTo(161); err != nil {
 		t.Fatal(err)
 	}
 	got, err := store.FindByProjectID("proj-legacy1")
