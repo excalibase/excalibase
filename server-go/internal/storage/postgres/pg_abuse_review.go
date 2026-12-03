@@ -14,6 +14,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/behaviour"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/netmeter"
+	"github.com/excalibase/provisioning-poc/internal/planbudget"
 )
 
 // ErrReviewNotOpen is a dismissal of a review that is unknown or already closed.
@@ -334,10 +335,21 @@ func (s *Store) NetVolumes(ctx context.Context, now time.Time) ([]behaviour.AppV
 	return out, nil
 }
 
+// projectOwnersSQL reads the owner of every project id an app or a database uses, a project
+// container with no database included.
+const projectOwnersSQL = `SELECT x.project_id, o.owner_id, o.tier
+	FROM (SELECT project_id, org_id FROM database_instances
+	      UNION
+	      SELECT a.project_id, ` + planbudget.AppOrgID + ` FROM ` + planbudget.OrgAppsFrom + `) x
+	JOIN orgs o ON o.id = x.org_id`
+
+// directoryAppsSQL reads every app with its org through its container, else its database.
+const directoryAppsSQL = `SELECT a.project_id, a.id, a.name, a.status, a.updated_at, COALESCE(d.project_name, pc.name, ''), o.id, o.owner_id, o.tier
+	FROM ` + planbudget.OrgAppsFrom + ` JOIN orgs o ON o.id = ` + planbudget.AppOrgID + ` ORDER BY a.project_id, a.id`
+
 // ProjectOwners is each project's owner and tier now, for the meter to stamp on its samples.
 func (s *Store) ProjectOwners(ctx context.Context) (map[string]netmeter.Owner, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT di.project_id, o.owner_id, o.tier
-		FROM database_instances di JOIN orgs o ON o.id = di.org_id`)
+	rows, err := s.db.QueryContext(ctx, projectOwnersSQL)
 	if err != nil {
 		return nil, fmt.Errorf("project owners: %w", err)
 	}
@@ -377,23 +389,26 @@ func (s *Store) ReviewDirectory(ctx context.Context) ([]behaviour.Subject, map[s
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
 	}
-	appRows, err := s.db.QueryContext(ctx, `SELECT project_id, id, name, status, updated_at FROM apps ORDER BY project_id, id`)
+	appRows, err := s.db.QueryContext(ctx, directoryAppsSQL)
 	if err != nil {
 		return nil, nil, fmt.Errorf("directory apps: %w", err)
 	}
 	defer appRows.Close()
 	var apps []behaviour.Subject
 	for appRows.Next() {
-		var projectID, appID, name, status string
+		var subject behaviour.Subject
+		var status string
 		var updatedAt time.Time
-		if err := appRows.Scan(&projectID, &appID, &name, &status, &updatedAt); err != nil {
+		if err := appRows.Scan(&subject.ProjectID, &subject.AppID, &subject.AppName, &status, &updatedAt,
+			&subject.ProjectName, &subject.OrgID, &subject.OwnerID, &subject.Tier); err != nil {
 			return nil, nil, err
 		}
-		subject, ok := projects[projectID]
-		if !ok {
-			continue
+		subject.Tier = strings.ToLower(subject.Tier)
+		if _, ok := projects[subject.ProjectID]; !ok {
+			project := subject
+			project.AppID, project.AppName = "", ""
+			projects[subject.ProjectID] = project
 		}
-		subject.AppID, subject.AppName = appID, name
 		if status == string(domain.StatusActive) {
 			subject.RunningSince = updatedAt.UTC()
 		}
@@ -405,8 +420,13 @@ func (s *Store) ReviewDirectory(ctx context.Context) ([]behaviour.Subject, map[s
 // ProjectSubject is one project with its org, owner and tier now, for a review row about it.
 func (s *Store) ProjectSubject(ctx context.Context, projectID string) (behaviour.Subject, bool, error) {
 	var subject behaviour.Subject
-	err := s.db.QueryRowContext(ctx, `SELECT di.project_id, COALESCE(di.project_name, ''), di.org_id, o.owner_id, o.tier
-		FROM database_instances di JOIN orgs o ON o.id = di.org_id WHERE di.project_id = $1`, projectID).
+	err := s.db.QueryRowContext(ctx, `SELECT x.project_id, x.name, x.org_id, o.owner_id, o.tier FROM (
+			SELECT project_id, COALESCE(project_name, '') AS name, org_id, 1 AS rank FROM database_instances WHERE project_id = $1
+			UNION ALL
+			SELECT id, name, org_id, 2 FROM projects WHERE id = $1
+			UNION ALL
+			SELECT a.project_id, COALESCE(pc.name, ''), pc.org_id, 3 FROM apps a JOIN projects pc ON pc.id = COALESCE(a.container_id, a.project_id) WHERE a.project_id = $1
+			ORDER BY rank LIMIT 1) x JOIN orgs o ON o.id = x.org_id`, projectID).
 		Scan(&subject.ProjectID, &subject.ProjectName, &subject.OrgID, &subject.OwnerID, &subject.Tier)
 	if errors.Is(err, sql.ErrNoRows) {
 		return subject, false, nil
