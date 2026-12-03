@@ -336,6 +336,34 @@ its first packet with no reconcile. From those bridges:
 
 The firewall never loads `br_netfilter` itself: it writes the same-project pass only while Docker or the admin has already loaded it, and re-reads that on every pass.
 
+**Tenant databases of different projects (EXC-683).** Every project's database container sits on
+one Docker network, `excalibase-tenants`, so without a rule one project's database could open a
+TCP connection to another's. The firewall drops it: on that bridge only the platform's own
+containers (provisioning, auth, graphql, named by the engine proxy's `PROXY_TENANT_MEMBERS`) and
+each project's CDC watcher open connections to a database, and a database opens none to them (their
+replies pass). The engine proxy names the members in a `members` file beside the bridges file, every
+few seconds, from what the engine says each container is; the firewall swaps its tenant chain in one
+step when the list changes, so a project's watcher is let through to its database within about 10
+seconds of starting. Nothing a tenant can name or label puts it on the list, and an empty or
+unreadable file lets nobody through. A watcher may reach every project's database, though it holds
+only its own project's login.
+
+Frames between two containers of one bridge reach iptables only while `br_netfilter` is loaded
+and `net.bridge.bridge-nf-call-iptables` is 1 (`bridge-nf-call-ip6tables` too wherever the host
+filters IPv6). Without it the rule would hold nothing, so the firewall reports unhealthy, and
+tenants do not start, until it is. **Check this before upgrading to this release**, and after a
+reboot: `init.sh` warns, and on a host that lacks it:
+
+```bash
+sudo modprobe br_netfilter
+echo br_netfilter | sudo tee /etc/modules-load.d/br_netfilter.conf
+printf 'net.bridge.bridge-nf-call-iptables=1\nnet.bridge.bridge-nf-call-ip6tables=1\n' | sudo tee /etc/sysctl.d/90-excalibase-bridge.conf
+sudo sysctl --system
+```
+
+The firewall never loads the module itself. With it on, frames between containers of any other
+bridge on the host (libvirt, LXD) also pass through iptables, as Docker's own rules expect.
+
 The project's database and DocumentDB gateway join the same bridge, and their default route
 moves to it, so all of this covers them too. With `APP_EGRESS=none` on Docker 28 or later
 nothing changes: those networks have no route and no address on the host, so they need no rule.
