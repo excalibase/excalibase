@@ -471,6 +471,8 @@ another's; only the platform's containers and each project's CDC watcher reach t
 `br_netfilter` loaded with `net.bridge.bridge-nf-call-iptables=1`, or the host firewall stays
 unhealthy and tenants do not start. See `docs/deployment/docker-local.md`, "Tenant databases of
 different projects", for the commands and what it changes. Rootless Podman has no such fence.
+Tenant containers made before this release still hold `NET_RAW`; `sh deploy/single-host/tenants.sh status`
+names them and `recreate <container>` replaces one on the same data. Nothing restarts a database unasked.
 
 Loss window: chunks reach the bucket within 1 hour (`max_chunk_age: 1h`) and the index is uploaded
 every 15 minutes, so losing the disk loses up to about 1 hour of the newest lines plus about 15

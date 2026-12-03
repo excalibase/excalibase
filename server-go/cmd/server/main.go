@@ -113,6 +113,8 @@ func handleCLIArgs() bool {
 	case "migrate":
 		migrateCLI()
 		return true
+	case "tenants":
+		os.Exit(tenantsCLI(os.Args[2:]))
 	case "help", "--help", "-h":
 		printHelp()
 		return true
@@ -131,6 +133,7 @@ func helpText() string {
 Commands:
   (none)              Start the HTTP server
   reset-password      Reset admin password (vault-gated)
+  tenants             status | recreate <container|--all>: tenant containers holding NET_RAW (single host)
   recover-instances   Re-discover K8s clusters into SQLite (vault-gated)
   vault status        Show whether the running server's vault is sealed
   vault unseal        Unseal the running server's vault (prompts for the key)
@@ -235,6 +238,7 @@ func runServer(cfg config.AppConfig) {
 	startStorageMetrics(context.Background(), storageBudget)
 	verifyHostingRuntime(cfg, k8sClient)
 	factory, dockerClientRef := buildProvisionerFactory(cfg, k8sClient, sqlStore)
+	warnTenantsHoldingNetRaw(dockerClientRef)
 	singleHostApps, err := buildSingleHostAppRuntime(context.Background(), cfg, dockerClientRef, store)
 	if err != nil {
 		log.Fatalf("app hosting: %v", err)
@@ -1248,6 +1252,8 @@ type handlerDeps struct {
 	adminAttentionHandler *handler.AdminAttentionHandler
 	// adminBehaviourHandler lists and dismisses behaviour reviews (EXC-844); nil when the store keeps none.
 	adminBehaviourHandler *handler.AdminBehaviourHandler
+	// tenantsAdminHandler lists and recreates tenant containers that hold NET_RAW (EXC-683); nil off a single host.
+	tenantsAdminHandler *handler.AdminTenantContainersHandler
 	// abuseTriageHandler serves the read-only triage agent (EXC-756); nil while behaviour review is off.
 	abuseTriageHandler *abusetriage.Handler
 	// adminAudit serves the console's audit log and account page (EXC-856); nil leaves the routes unmounted.
@@ -1774,7 +1780,7 @@ func buildBackupService(
 			TLSVerify:         os.Getenv("DOCKER_TLS_VERIFY") != "",
 			BindAddress:       dbBindAddr(cfg),
 			Network:           cfg.DockerNetwork,
-			FirewallContainer: hostFirewallContainer(os.Getenv),
+			FirewallContainer: cfg.HostFirewallContainer,
 		})
 		if err == nil {
 			runner := service.NewDockerBackupRunner(dockerSDK.RawClient())
@@ -2200,6 +2206,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		adminConsoleHandler:   adminConsole,
 		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(pgstore.NewAdminConsole(sqlStore.DB()))),
 		adminBehaviourHandler: newAdminBehaviourHandler(cfg, sqlStore),
+		tenantsAdminHandler:   newTenantContainersHandler(a.dockerClient),
 		abuseTriageHandler:    newAbuseTriageHandler(cfg, sqlStore, triageMailerOf(cfg, sqlStore, emailSender)),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(pgstore.NewAdminConsole(sqlStore.DB()), cfg.Features()),
 		adminNetworkHandler:   handler.NewAdminNetworkHandler(newAttackView(cfg, pgstore.NewAdminConsole(sqlStore.DB())), cfg.Features()),
@@ -2794,6 +2801,9 @@ func mountOrgAndAdminRoutes(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 			r.Route("/attention", func(r chi.Router) { d.adminAttentionHandler.Routes(r) })
 			if d.adminBehaviourHandler != nil {
 				r.Route("/behaviour", func(r chi.Router) { d.adminBehaviourHandler.Routes(r) })
+			}
+			if d.tenantsAdminHandler != nil {
+				r.Route("/tenant-containers", func(r chi.Router) { d.tenantsAdminHandler.Routes(r) })
 			}
 			r.Group(func(r chi.Router) { d.orgHandler.ConsoleRoutes(r) })
 			r.Route("/tiers", func(r chi.Router) {
@@ -3725,19 +3735,10 @@ func dbBindAddr(cfg config.AppConfig) string {
 	return "127.0.0.1"
 }
 
-// hostFirewallContainer is the firewall this host's tenants wait for. On rootless
-// Podman (uid 0) the proxy holds no tenant back, and its healthchecks may never run.
-func hostFirewallContainer(getenv func(string) string) string {
-	if getenv("ENGINE_SOCKET_UID") == "0" {
-		return ""
-	}
-	return getenv("HOST_FIREWALL_CONTAINER")
-}
-
 // appsWaitForHostFirewall says whether apps are held until the host firewall is healthy;
 // HOST_FIREWALL=off turns that off.
-func appsWaitForHostFirewall() bool {
-	return hostFirewallContainer(os.Getenv) != "" && os.Getenv("HOST_FIREWALL") != "off"
+func appsWaitForHostFirewall(cfg config.AppConfig) bool {
+	return cfg.HostFirewallContainer != "" && os.Getenv("HOST_FIREWALL") != "off"
 }
 
 func buildProvisionerFactory(cfg config.AppConfig, k8sClient k8s.KubeClient, sqlStore storage.PlatformStore) (*provisioner.Factory, provisioner.DockerClient) {
@@ -3748,7 +3749,7 @@ func buildProvisionerFactory(cfg config.AppConfig, k8sClient k8s.KubeClient, sql
 			TLSVerify:         cfg.DockerTLSVerify,
 			BindAddress:       dbBindAddr(cfg),
 			Network:           cfg.DockerNetwork,
-			FirewallContainer: hostFirewallContainer(os.Getenv),
+			FirewallContainer: cfg.HostFirewallContainer,
 		})
 		if err != nil {
 			log.Fatalf("docker provisioner: %v", err)

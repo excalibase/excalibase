@@ -194,6 +194,9 @@ func (r *RealDockerClient) CreateContainerSpec(ctx context.Context, spec Contain
 		hostCfg.Mounts = []mount.Mount{{Type: mount.TypeVolume, Source: spec.DataVolumeName, Target: spec.DataVolume}}
 	}
 	hostCfg.CapDrop = capDrop(spec.Hardened)
+	if spec.VolumesFrom != "" {
+		hostCfg.VolumesFrom = []string{spec.VolumesFrom}
+	}
 	if spec.Hardened {
 		hostCfg.SecurityOpt = []string{"no-new-privileges"}
 		pids := hardenedPidsLimit
