@@ -34,6 +34,7 @@ func (s storeTeardown) DeleteApp(_ context.Context, projectID, appID string, _ b
 }
 
 type fixture struct {
+	harness *sitebuildstest.Harness
 	service *apppreviews.Service
 	apps    *apphost.PostgresAppStore
 	db      *sql.DB
@@ -79,7 +80,7 @@ func newFixture(t *testing.T) fixture {
 	}
 	service := apppreviews.NewService(apppreviews.NewPostgresStore(db), apps, storeTeardown{apps}, plans{perProject: 3},
 		apppreviews.Options{Route: apphost.Route{Domain: "apps.test"}, MaxInstall: 50})
-	return fixture{service: service, apps: apps, db: db, project: project, parent: parent.ID}
+	return fixture{harness: h, service: service, apps: apps, db: db, project: project, parent: parent.ID}
 }
 
 func (f fixture) open(t *testing.T, number int) *apppreviews.Preview {
