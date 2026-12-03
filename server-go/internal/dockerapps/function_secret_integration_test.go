@@ -5,6 +5,7 @@ package dockerapps
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -50,13 +51,13 @@ func TestRealEngineFunctionSecretVolumeIsFilledAndReadOnlyToTheRuntime(t *testin
 		}
 		return "", -1
 	}
-	if out, code := read("1000:1000", true, "cat "+functionSecretFile); code != 0 || strings.TrimSpace(out) != "s3cret-value" {
+	if out, code := read(asUser(1000), true, "cat "+functionSecretFile); code != 0 || strings.TrimSpace(out) != "s3cret-value" {
 		t.Fatalf("the runtime's user reads %q (exit %d)", out, code)
 	}
-	if _, code := read("1000:1000", true, "echo x >> "+functionSecretFile); code == 0 {
+	if _, code := read(asUser(1000), true, "echo x >> "+functionSecretFile); code == 0 {
 		t.Error("the read-only mount accepted a write")
 	}
-	if _, code := read("65534:65534", true, "cat "+functionSecretFile); code == 0 {
+	if _, code := read(asUser(65534), true, "cat "+functionSecretFile); code == 0 {
 		t.Error("another user read a file made for the runtime's user")
 	}
 	inspect, err := rig.direct.VolumeInspect(ctx, name)
@@ -79,3 +80,6 @@ func logsOf(t *testing.T, rig *realRig, id string) string {
 	_, _ = stdcopy.StdCopy(&out, io.Discard, logs)
 	return out.String()
 }
+
+// asUser is a user and group id in the form a container's User takes.
+func asUser(id int) string { return fmt.Sprintf("%d:%d", id, id) }
