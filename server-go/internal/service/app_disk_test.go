@@ -340,6 +340,9 @@ func TestDeployApp_AnewDiskIsReadWriteOnceWhenTheFlagIsOff(t *testing.T) {
 	if modes := kube.AppWorkloads[rolloutKey(app, testDeployNamespace)].Disk.Spec.AccessModes; modes[0] != corev1.ReadWriteOnce {
 		t.Errorf("modes %v", modes)
 	}
+	if got := kube.AppDiskModes[testDeployNamespace+"/"+app.ID]; got != corev1.ReadWriteOnce {
+		t.Errorf("the disk was created %q with the flag off, want ReadWriteOnce", got)
+	}
 }
 
 func TestDiskJobsFollowTheRWOPFlag(t *testing.T) {
