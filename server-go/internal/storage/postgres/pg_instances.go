@@ -637,6 +637,8 @@ var projectOwnedTables = []projectOwnedTable{
 	// Running counters, not history: a later project with this id starts from zero.
 	{"request_metric_totals", `DELETE FROM request_metric_totals WHERE project_id = $1`},
 	{"log_drains", `DELETE FROM log_drains WHERE project_id = $1`},
+	// The retry cap's counter, not history: it means nothing once the project is gone.
+	{"retry_attempts", `DELETE FROM retry_attempts WHERE project_id = $1`},
 }
 
 // projectOwnedTable pairs a table with its constant delete statement.

@@ -28,6 +28,7 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"due_work":                          ScopeDatabase,
 	"database_endpoint_allowed_sources": ScopeDatabase,
 	"database_endpoints":                ScopeDatabase,
+	"retry_attempts":                    ScopeDatabase,
 	"database_instances":                ScopeDatabase,
 	"database_major_upgrades":           ScopeDatabase,
 	"database_metrics":                  ScopeDatabase,
@@ -89,6 +90,7 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"abuse_review":      ScopeOwner,
 	"alerts":            ScopeOwner,
 	"audit_log":         ScopeOwner,
+	"project_audit":     ScopeOwner,
 	"container_metrics": ScopeOwner,
 	"egress_caps":       ScopeOwner,
 	"mcp_confirmations": ScopeOwner, // a five-minute token naming the project it would delete from; never a container row

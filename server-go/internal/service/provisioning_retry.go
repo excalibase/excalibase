@@ -1,0 +1,472 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"maps"
+	"strings"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/metrics"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+)
+
+// EXC-762: a project whose database failed to build, and whose rollback was
+// seen to finish, builds the database again under its own id, namespace and
+// address. The build itself is the add-database pipeline: the row is turned
+// into the state that path starts from, and that path runs.
+
+// OperationRetryFailed is the lease a retry of a failed project holds.
+const OperationRetryFailed ProjectOperation = "failed project retry"
+
+const (
+	// RetryAttemptLimit is how many attempts one project gets in RetryAttemptWindow.
+	RetryAttemptLimit  = 3
+	RetryAttemptWindow = time.Hour
+	// RetryCooldown is the wait after an attempt, the rollback sweep's own interval.
+	RetryCooldown = RollbackRetryInterval
+
+	auditRetryRequested    = "retry_requested"
+	auditRetryFinished     = "retry_finished"
+	retryOutcomeActive     = "active"
+	retryOutcomeNoDatabase = "failed_no_database"
+	retryOutcomeRefused    = "refused"
+)
+
+var (
+	// ErrRetryUnavailable is an install that cannot keep the attempt count or the audit.
+	ErrRetryUnavailable = errors.New("retrying a failed project is not available on this install")
+	// ErrProjectNotFailed refuses a retry of a project that did not fail.
+	ErrProjectNotFailed = errors.New("only a failed project can be retried")
+	// ErrRetryNotRecoverable is a failed project the platform cannot prove clean:
+	// its rollback is unfinished or unrecorded, or it holds data of its own.
+	ErrRetryNotRecoverable = errors.New("this project cannot be retried automatically; delete it and create it again, or contact support")
+	// ErrRetryNeedsKubernetes is a single-host project, which the retry does not serve yet.
+	ErrRetryNeedsKubernetes = errors.New("retrying a failed project is not available on a single host yet")
+	// ErrRetryCleanupPending is the failed attempt's namespace still being removed.
+	ErrRetryCleanupPending = errors.New("the cleanup of the failed attempt is still finishing; try again in a few minutes")
+	// ErrRetryBackupsPending is the failed attempt's backup files not yet cleared.
+	ErrRetryBackupsPending = errors.New("the failed attempt's backups could not be cleared yet; try again in a few minutes")
+)
+
+// errStoreCannotAddDatabase is a platform store without the writes the add path needs.
+var errStoreCannotAddDatabase = errors.New("this platform's store cannot add a database to a project")
+
+// RetryLimitError refuses an attempt that comes too soon or too often, and says when to come back.
+type RetryLimitError struct {
+	RetryAfter time.Time
+	// Wait is the time left to RetryAfter, by the clock that refused the attempt.
+	Wait time.Duration
+}
+
+func (e *RetryLimitError) Error() string {
+	return "too many retries; try again after " + e.RetryAfter.UTC().Format(time.RFC3339)
+}
+
+// SetFailedRetry wires the durable attempt count and the audit of retries; without both a retry is refused.
+func (s *ProvisioningService) SetFailedRetry(attempts storage.RetryAttemptStore, audit storage.ProjectAuditStore) {
+	s.retryAttempts, s.projectAudit = attempts, audit
+}
+
+// SetRetryClock replaces the clock the cap and the audit read (tests).
+func (s *ProvisioningService) SetRetryClock(now func() time.Time) { s.retryClock = now }
+
+func (s *ProvisioningService) retryNow() time.Time {
+	if s.retryClock != nil {
+		return s.retryClock()
+	}
+	return time.Now()
+}
+
+// requireFailed admits only a project recorded as FAILED.
+func requireFailed(projectID, status string) error {
+	if status != string(domain.StageFailed) {
+		return fmt.Errorf("project %s is %s: %w", projectID, status, ErrProjectNotFailed)
+	}
+	return nil
+}
+
+// RetryFailedProject builds the failed project's database again and answers
+// when the build has ended: with its database, or with the project running
+// without one and the failure named.
+func (s *ProvisioningService) RetryFailedProject(ctx context.Context, projectID, actorID, ownerPassword string) (*domain.ProvisioningResponse, error) {
+	if err := s.orgGuard.CheckProject(ctx, projectID); err != nil {
+		return nil, err
+	}
+	// The caller waits for the answer but does not own the build or its lease.
+	ctx = context.WithoutCancel(ctx)
+	add, release, err := s.admitRetry(ctx, projectID, actorID, ownerPassword)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	resp, err := add.build(ctx)
+	s.auditRetryEnd(ctx, add.inst, actorID, resp)
+	return resp, err
+}
+
+// RetryFailedProjectInBackground admits the retry as RetryFailedProject does
+// and answers once the project is recorded as building (PROVISIONING); the
+// build runs on, holding the project's lease until it ends.
+func (s *ProvisioningService) RetryFailedProjectInBackground(ctx context.Context, projectID, actorID, ownerPassword string) (*domain.ProvisioningResponse, error) {
+	if err := s.orgGuard.CheckProject(ctx, projectID); err != nil {
+		return nil, err
+	}
+	ctx = context.WithoutCancel(ctx)
+	add, release, err := s.admitRetry(ctx, projectID, actorID, ownerPassword)
+	if err != nil {
+		return nil, err
+	}
+	accepted := projectResponse(add.inst)
+	s.startInBackground(func() {
+		defer release()
+		resp, err := add.build(ctx)
+		if err != nil {
+			log.Printf("retry of failed project %s did not finish: %v", projectID, err)
+		}
+		s.auditRetryEnd(ctx, add.inst, actorID, resp)
+	})
+	return accepted, nil
+}
+
+// admitRetry takes the project's lease and admits the retry under it. The
+// caller builds, then releases.
+func (s *ProvisioningService) admitRetry(ctx context.Context, projectID, actorID, ownerPassword string) (*admittedProject, func(), error) {
+	if s.retryAttempts == nil || s.projectAudit == nil {
+		return nil, nil, ErrRetryUnavailable
+	}
+	if _, ok := s.store.(storage.ProjectDatabaseStore); !ok {
+		return nil, nil, errStoreCannotAddDatabase
+	}
+	inst, release, err := s.holdProject(ctx, projectID, OperationRetryFailed, requireFailed)
+	if err != nil {
+		return nil, nil, err
+	}
+	add, err := s.startRetry(ctx, inst, actorID, ownerPassword)
+	if err != nil {
+		release()
+		return nil, nil, err
+	}
+	return add, release, nil
+}
+
+// retryRun is what a retry has done to the cluster and the row so far, so a
+// failure can put both back.
+type retryRun struct {
+	inst          *domain.DatabaseInstance
+	actorID       string
+	namespaceOurs bool
+	reopened      bool
+	requested     bool // retry_requested is on the audit trail
+}
+
+func (s *ProvisioningService) startRetry(ctx context.Context, inst *domain.DatabaseInstance, actorID, ownerPassword string) (*admittedProject, error) {
+	if err := s.vetFailedProject(inst); err != nil {
+		return nil, err
+	}
+	req := retryRequest(inst, ownerPassword)
+	if err := s.admitRetryRequest(req); err != nil {
+		return nil, err
+	}
+	if err := s.admitRetryAttempt(ctx, inst); err != nil {
+		return nil, err
+	}
+	run := &retryRun{inst: inst, actorID: actorID}
+	add, err := s.rebuildProject(ctx, run, req)
+	if err != nil {
+		s.revertRetry(ctx, run)
+		return nil, err
+	}
+	return add, nil
+}
+
+// vetFailedProject refuses what is not a failed create whose rollback is proven complete.
+func (s *ProvisioningService) vetFailedProject(inst *domain.DatabaseInstance) error {
+	if inst.CurrentStage != domain.StageFailed {
+		return fmt.Errorf("project %s is not failed: %w", inst.ProjectID, ErrProjectNotFailed)
+	}
+	if inst.DeploymentMode != domain.ModeK8s || s.k8sClient == nil {
+		return ErrRetryNeedsKubernetes
+	}
+	if inst.NoDatabase || inst.RestoredFromProjectID != "" || isProtected(inst) || isFailedRestore(inst) || !ownsItsNamespace(inst) || !rollbackProven(inst) {
+		return ErrRetryNotRecoverable
+	}
+	return nil
+}
+
+// rollbackProven reports a rollback whose cleanups all finished, including the
+// namespace's, for the very failure the row still reports. Anything less, a
+// failed upgrade's row included, proves nothing about what is left behind.
+func rollbackProven(inst *domain.DatabaseInstance) bool {
+	results, err := provisioner.ParseCleanupResults(inst.RollbackLog)
+	if err != nil || len(results) == 0 {
+		return false
+	}
+	namespaceRemoved := false
+	for _, result := range results {
+		if !result.OK || result.ForFailure == "" || !strings.HasPrefix(inst.FailureReason, result.ForFailure) {
+			return false
+		}
+		namespaceRemoved = namespaceRemoved || result.Name == deleteNamespaceCleanup(inst.Namespace)
+	}
+	return namespaceRemoved
+}
+
+// retryRequest is the request the row recorded; a caller cannot widen it. The
+// database name, owner login, pooler and parameter group are not on the row and
+// take their defaults.
+func retryRequest(inst *domain.DatabaseInstance, ownerPassword string) domain.ProvisioningRequest {
+	req := domain.ProvisioningRequest{
+		DBType: inst.DBType, DocumentDB: inst.DocumentDB, StorageClass: inst.StorageClass,
+		Parameters: maps.Clone(inst.Parameters), OwnerPassword: ownerPassword,
+	}
+	if inst.DBType == domain.MySQL {
+		req.MySQLVersion = inst.MySQLVersion
+	} else {
+		req.PostgresVersion = inst.PostgresVersion
+	}
+	if inst.BackupEnabled != nil {
+		req.Backup = &domain.BackupSettings{Enabled: *inst.BackupEnabled, Schedule: inst.BackupSchedule, Retention: retentionDays(inst)}
+	}
+	return req
+}
+
+func retentionDays(inst *domain.DatabaseInstance) int {
+	if inst.BackupRetentionDays == nil {
+		return 0
+	}
+	return *inst.BackupRetentionDays
+}
+
+// admitRetryRequest runs the checks AddDatabase makes before it holds a project.
+func (s *ProvisioningService) admitRetryRequest(req domain.ProvisioningRequest) error {
+	if err := validateDatabaseRequest(req); err != nil {
+		return fmt.Errorf("%w (%v)", ErrDatabaseRequestInvalid, err)
+	}
+	return s.requireDocumentDBInstalled(req)
+}
+
+// admitRetryAttempt refuses the request when it comes too soon or too often. It does not count or audit the attempt:
+// that waits until the namespace and backups are ready, so a refusal for cleanup still finishing costs nothing.
+func (s *ProvisioningService) admitRetryAttempt(ctx context.Context, inst *domain.DatabaseInstance) error {
+	now := s.retryNow()
+	attempts, err := s.retryAttempts.RetryAttemptsSince(ctx, inst.ProjectID, now.Add(-RetryAttemptWindow))
+	if err != nil {
+		return fmt.Errorf("read the retry attempts: %w", err)
+	}
+	// A refusal by the cap is counted, not audited: the audit table has no
+	// retention and a caller repeating the request must not grow it.
+	if err := retryLimit(attempts, now); err != nil {
+		metrics.FailedRetryCapRefused()
+		return err
+	}
+	return nil
+}
+
+// auditRetryRequest records an attempt the cap let through and the cleanup checks passed, so a caller repeating a
+// refused request cannot grow the audit table.
+func (s *ProvisioningService) auditRetryRequest(ctx context.Context, inst *domain.DatabaseInstance, actorID string) error {
+	entry := storage.ProjectAuditEntry{
+		ProjectID: inst.ProjectID, OrgID: inst.OrgID, ActorUserID: actorID, Action: auditRetryRequested,
+		DetailKind: string(domain.ClassifyFailure(inst.FailureReason)), At: s.retryNow(),
+	}
+	if err := s.projectAudit.AppendProjectAudit(ctx, entry); err != nil {
+		return fmt.Errorf("audit the retry: %w", err)
+	}
+	return nil
+}
+
+// retryLimit answers the refusal the attempts of the last hour call for, newest first.
+func retryLimit(attempts []time.Time, now time.Time) error {
+	var until time.Time
+	if len(attempts) > 0 {
+		until = attempts[0].Add(RetryCooldown)
+	}
+	if len(attempts) >= RetryAttemptLimit {
+		if windowEnds := attempts[RetryAttemptLimit-1].Add(RetryAttemptWindow); windowEnds.After(until) {
+			until = windowEnds
+		}
+	}
+	if until.After(now) {
+		return &RetryLimitError{RetryAfter: until, Wait: until.Sub(now)}
+	}
+	return nil
+}
+
+// rebuildProject makes the namespace again, settles what the failed attempt
+// left, records the attempt and starts the database add.
+func (s *ProvisioningService) rebuildProject(ctx context.Context, run *retryRun, req domain.ProvisioningRequest) (*admittedProject, error) {
+	inst := run.inst
+	tier, err := s.orgTier(ctx, inst.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	// Before anything is purged: the old cluster may still be terminating and archiving WAL.
+	if err := s.requireNamespaceGone(ctx, inst); err != nil {
+		return nil, err
+	}
+	if err := s.clearRetryBackups(ctx, inst); err != nil {
+		return nil, err
+	}
+	ours, err := s.makeRetryNamespace(ctx, inst)
+	run.namespaceOurs = ours
+	if err != nil {
+		return nil, err
+	}
+	if err := s.retryAttempts.RecordRetryAttempt(ctx, inst.ProjectID, s.retryNow()); err != nil {
+		return nil, fmt.Errorf("record the retry attempt: %w", err)
+	}
+	if err := s.auditRetryRequest(ctx, inst, run.actorID); err != nil {
+		return nil, err
+	}
+	run.requested = true
+	databases := s.store.(storage.ProjectDatabaseStore)
+	if err := databases.ReopenFailedForDatabase(inst.ProjectID, tier); err != nil {
+		return nil, err
+	}
+	run.reopened = true
+	reopened, err := s.GetInstance(inst.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	return s.startDatabaseAdd(ctx, reopened, req)
+}
+
+// requireNamespaceGone refuses while the failed attempt's namespace still exists.
+func (s *ProvisioningService) requireNamespaceGone(ctx context.Context, inst *domain.DatabaseInstance) error {
+	exists, err := s.k8sClient.NamespaceExists(ctx, inst.Namespace)
+	if err != nil {
+		return fmt.Errorf("look for the project's namespace: %w", err)
+	}
+	if exists {
+		return ErrRetryCleanupPending
+	}
+	return nil
+}
+
+// makeRetryNamespace creates the project's namespace with its binding, fence
+// and quota, and reports whether what exists is the retry's to undo. A namespace
+// that is already there, still terminating or made by someone since, is never
+// adopted: it would lack all three.
+func (s *ProvisioningService) makeRetryNamespace(ctx context.Context, inst *domain.DatabaseInstance) (bool, error) {
+	exists, err := s.k8sClient.NamespaceExists(ctx, inst.Namespace)
+	if err != nil {
+		return false, fmt.Errorf("look for the project's namespace: %w", err)
+	}
+	if exists {
+		return false, ErrRetryCleanupPending
+	}
+	// Written before the create: a restart after it must leave a cleanup the sweep finishes.
+	if err := s.recordNamespaceCleanup(inst, false, "retry in progress"); err != nil {
+		return false, err
+	}
+	if err := s.k8sClient.CreateProjectNamespace(ctx, inst.Namespace, inst.OrgID); err != nil {
+		if apierrors.IsAlreadyExists(err) {
+			s.markNamespaceCleanup(inst, true, "")
+			return false, ErrRetryCleanupPending
+		}
+		// It may have been made and not finished: that is ours to remove.
+		return true, fmt.Errorf("create the project's namespace: %w", err)
+	}
+	return true, nil
+}
+
+// clearRetryBackups removes the files the failed create archived: a failed
+// create never purged them, and a database is admitted only onto an empty prefix.
+func (s *ProvisioningService) clearRetryBackups(ctx context.Context, inst *domain.DatabaseInstance) error {
+	if inst.BackupEnabled == nil || !*inst.BackupEnabled {
+		return nil
+	}
+	if s.backupPurger == nil {
+		return ErrRetryBackupsPending
+	}
+	if err := s.purgeAddedDatabaseBackups(ctx, inst); err != nil {
+		return ErrRetryBackupsPending
+	}
+	return nil
+}
+
+// revertRetry puts the project back as the retry found it. The namespace is
+// removed only once the row is FAILED again, so a project never ends ACTIVE
+// without the namespace its row names; a removal that cannot be sent is
+// recorded as a failed cleanup for the sweep that finishes rollbacks.
+func (s *ProvisioningService) revertRetry(ctx context.Context, run *retryRun) {
+	if run.requested {
+		s.auditRetryRefused(ctx, run)
+	}
+	if run.reopened {
+		if err := s.store.(storage.ProjectDatabaseStore).ReturnReopenedToFailed(run.inst.ProjectID); err != nil {
+			log.Printf("ERROR: return project %s to FAILED after a retry that did not start: %v", run.inst.ProjectID, err)
+			return
+		}
+	}
+	if !run.namespaceOurs {
+		return
+	}
+	cleanupCtx, cancel := provisioner.CleanupContext(ctx)
+	defer cancel()
+	if err := s.k8sClient.DeleteNamespace(cleanupCtx, run.inst.Namespace); err != nil {
+		log.Printf("ERROR: remove the namespace of failed project %s after a retry that did not start: %v", run.inst.ProjectID, err)
+		s.markNamespaceCleanup(run.inst, false, err.Error())
+		return
+	}
+	s.markNamespaceCleanup(run.inst, true, "")
+}
+
+func (s *ProvisioningService) markNamespaceCleanup(inst *domain.DatabaseInstance, ok bool, cause string) {
+	if err := s.recordNamespaceCleanup(inst, ok, cause); err != nil {
+		log.Printf("ERROR: record the namespace cleanup of %s: %v", inst.ProjectID, err)
+	}
+}
+
+func (s *ProvisioningService) recordNamespaceCleanup(inst *domain.DatabaseInstance, ok bool, cause string) error {
+	entry := provisioner.CleanupResult{Name: deleteNamespaceCleanup(inst.Namespace), OK: ok, Error: cause, ForFailure: inst.FailureReason}
+	results := parseRollbackLog(inst.RollbackLog)
+	replaced := false
+	for i := range results {
+		if results[i].Name == entry.Name {
+			results[i], replaced = entry, true
+		}
+	}
+	if !replaced {
+		results = append(results, entry)
+	}
+	encoded, err := provisioner.EncodeCleanupResults(results)
+	if err != nil {
+		return fmt.Errorf("encode the cleanup log: %w", err)
+	}
+	return s.store.RecordRollbackRetry(inst.ProjectID, encoded, inst.FailureReason, string(domain.StageFailed))
+}
+
+// auditRetryRefused closes the trail of a request that was audited and then never started.
+func (s *ProvisioningService) auditRetryRefused(ctx context.Context, run *retryRun) {
+	entry := storage.ProjectAuditEntry{
+		ProjectID: run.inst.ProjectID, OrgID: run.inst.OrgID, ActorUserID: run.actorID, Action: auditRetryFinished,
+		Outcome: retryOutcomeRefused, At: s.retryNow(),
+	}
+	if err := s.projectAudit.AppendProjectAudit(ctx, entry); err != nil {
+		log.Printf("ERROR: audit the refusal of the retry of %s: %v", run.inst.ProjectID, err)
+	}
+}
+
+// auditRetryEnd records how a build ended: the project has its database, or
+// runs without one and the failure is on it.
+func (s *ProvisioningService) auditRetryEnd(ctx context.Context, inst *domain.DatabaseInstance, actorID string, resp *domain.ProvisioningResponse) {
+	entry := storage.ProjectAuditEntry{
+		ProjectID: inst.ProjectID, OrgID: inst.OrgID, ActorUserID: actorID, Action: auditRetryFinished,
+		Outcome: retryOutcomeNoDatabase, At: s.retryNow(),
+	}
+	if resp != nil && resp.Status == string(domain.StatusActive) && !resp.NoDatabase {
+		entry.Outcome = retryOutcomeActive
+	} else if resp != nil {
+		entry.DetailKind = string(domain.ClassifyFailure(resp.FailureReason))
+	}
+	if err := s.projectAudit.AppendProjectAudit(ctx, entry); err != nil {
+		log.Printf("ERROR: audit the end of the retry of %s: %v", inst.ProjectID, err)
+	}
+}

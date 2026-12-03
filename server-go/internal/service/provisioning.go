@@ -183,6 +183,12 @@ type ProvisioningService struct {
 	// credentialObservers are told when a role's password is replaced.
 	credentialObservers []CredentialObserver
 
+	// retryAttempts and projectAudit keep the attempts at retrying a failed
+	// project and their audit (EXC-762); without both a retry is refused.
+	retryAttempts storage.RetryAttemptStore
+	projectAudit  storage.ProjectAuditStore
+	retryClock    func() time.Time
+
 	// defaultDeploymentMode stamps inst.DeploymentMode at provision time
 	// for the k8s + docker pipelines. Empty falls back
 	// to ModeK8s so legacy callers keep their existing behaviour.

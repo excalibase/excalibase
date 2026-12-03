@@ -436,6 +436,8 @@ services:
       FEATURE_WALARCHIVEALERT: ${FEATURE_WALARCHIVEALERT:-true}
       FEATURE_FREEWALUPLOAD: ${FEATURE_FREEWALUPLOAD:-true}
       FEATURE_APPRUNTIMELOGIN: ${FEATURE_APPRUNTIMELOGIN:-true}
+      # Retrying a failed project's database build (EXC-762); off until chosen.
+      FEATURE_FAILEDRETRY: ${FEATURE_FAILEDRETRY:-false}
       FEATURE_PROJECTCONTAINERS: ${FEATURE_PROJECTCONTAINERS:-false}
       # New app disks are ReadWriteOncePod on Kubernetes (EXC-917); a single host has no such mode and ignores it.
       FEATURE_APP_DISK_RWOP: ${FEATURE_APP_DISK_RWOP:-false}

@@ -36,6 +36,7 @@ var provisionRows = []Row{
 	{Methods: post, Pattern: "/api/provision/{projectId}/tier", Trust: trustNone, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Note: "moves the tenant database onto its org's plan; only a platform admin changes the plan", Database: true, MySQL: true},
 	{Methods: put, Pattern: "/api/provision/{projectId}/parameters", Trust: trustNone, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Note: "allowlisted Postgres settings within the plan's bounds", Database: true},
 
+	{Methods: post, Pattern: "/api/provision/{projectId}/retry", Trust: trustNone, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Database: true, MySQL: true, Note: "builds the database of a failed, fully rolled-back project again, under its own id and namespace; flag failedretry (EXC-762)"},
 	{Methods: post, Pattern: "/api/provision/{projectId}/database", Trust: trustNone, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Note: "creates the database of a project made without one, as project creation does"},
 
 	{Methods: get, Pattern: "/api/provision/{projectId}/metrics/current", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleViewer, Database: true, MySQL: true, Discloses: NoSecret},
