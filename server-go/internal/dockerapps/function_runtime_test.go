@@ -242,7 +242,7 @@ func TestFunctionRuntimeWithoutAnAllowlistGetsNoAddressOnTheHostWhereTheEngineCa
 // Everything that changes a project's runtime takes the project's lock, so a suspension, a start, a
 // deletion or a cap cannot land between a remake's removal and its creation.
 func TestChangesToAProjectsRuntimeWaitForTheProjectsLock(t *testing.T) {
-	host, engine := functionRuntime(t, nil)
+	host, engine := functionRuntime(t, withLimiter)
 	ctx := context.Background()
 	if err := host.Ensure(ctx, functionScope, functionSpec()); err != nil {
 		t.Fatal(err)

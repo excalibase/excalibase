@@ -36,5 +36,5 @@ is started: tenant code never runs on the host's kernel, and there is no opt-out
   What is not enforced is the cluster's restriction to the allowlisted ports: the runtime's own permissions
   keep a function to its allowlisted hosts and ports. The runtime reaches provisioning only, never the
   project's database directly.
-- **No plan bandwidth cap.** The outbound cap of the Free plan is not applied to function runtimes.
+- **The plan's outbound cap needs the egress limiter.** With `APP_EGRESS_LIMITER_IMAGE` set, a runtime is capped as apps are (a qdisc set from a helper in its network namespace, set again after every engine restart); a plan change replaces the runtime, which loses what was deployed to it. Without the image, a runtime whose plan has a cap is not made.
 - The runtime's secret is in the container's environment, readable by anyone with engine access.
