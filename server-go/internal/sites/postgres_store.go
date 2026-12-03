@@ -61,8 +61,8 @@ func (s *PostgresStore) Create(ctx context.Context, site *Site, maxSites, maxSer
 	if siteKind(site) == KindServer && heldServer >= maxServerSites {
 		return ErrServerSiteLimitReached
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO sites (id, project_id, name, hostname, kind, spa_fallback, created_by, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+	_, err = tx.ExecContext(ctx, `INSERT INTO sites (id, project_id, name, hostname, kind, spa_fallback, created_by, created_at, updated_at, container_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, (SELECT container_id FROM database_instances WHERE project_id = $2))`,
 		site.ID, site.ProjectID, site.Name, site.Hostname, siteKind(site), site.SPAFallback, site.CreatedBy, site.CreatedAt, site.UpdatedAt)
 	var pqErr *pq.Error
 	if errors.As(err, &pqErr) && pqErr.Code == "23505" {
@@ -289,7 +289,7 @@ func (s *PostgresStore) SetServerVisibleSecrets(ctx context.Context, projectID s
 		return fmt.Errorf("hide secrets from server sites: %w", err)
 	}
 	for _, name := range names {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO site_server_visible_secrets (project_id, name, marked_by) VALUES ($1, $2, $3)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO site_server_visible_secrets (project_id, name, marked_by, container_id) VALUES ($1, $2, $3, (SELECT container_id FROM database_instances WHERE project_id = $1))
 			ON CONFLICT DO NOTHING`, projectID, name, actor); err != nil {
 			return fmt.Errorf("show a secret to server sites: %w", err)
 		}

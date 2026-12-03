@@ -43,8 +43,8 @@ func (s *PostgresDomainStore) Add(d *Domain) error {
 	if held >= MaxDomainsPerApp {
 		return ErrDomainLimit
 	}
-	_, err = tx.Exec(`INSERT INTO app_domains (id, project_id, app_id, hostname, status, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6)`, d.ID, d.ProjectID, d.AppID, d.Hostname, d.Status, d.CreatedAt)
+	_, err = tx.Exec(`INSERT INTO app_domains (id, project_id, app_id, hostname, status, created_at, container_id)
+		VALUES ($1, $2, $3, $4, $5, $6, (SELECT container_id FROM apps WHERE project_id = $2 AND id = $3))`, d.ID, d.ProjectID, d.AppID, d.Hostname, d.Status, d.CreatedAt)
 	var pqErr *pq.Error
 	if errors.As(err, &pqErr) && string(pqErr.Code) == uniqueViolation {
 		return ErrDomainExists

@@ -28,6 +28,10 @@ type VaultStore interface {
 	// it reports whether it wrote.
 	PutSecretIfAbsent(path string, data []byte) (bool, error)
 
+	// ReplaceSecretIf overwrites path with data only while it still holds old,
+	// atomically, and reports whether it wrote.
+	ReplaceSecretIf(path string, old, data []byte) (bool, error)
+
 	// DeleteSecret removes a secret by path.
 	DeleteSecret(path string) error
 

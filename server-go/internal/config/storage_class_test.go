@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -66,5 +67,43 @@ func TestValidateRefusesAStorageClassThatIsNotAName(t *testing.T) {
 				t.Error("an invalid storage class name must be refused at boot")
 			}
 		})
+	}
+}
+
+func TestLoadReadsTheAppDiskStorageClass(t *testing.T) {
+	t.Setenv("CORS_ORIGINS", "https://app.example.com")
+	t.Setenv("TENANT_STORAGE_CLASS", "excalibase-tenant")
+	if got := Load().AppDiskClass(); got != "excalibase-tenant" {
+		t.Errorf("unset: app disks use %q, want the tenant class", got)
+	}
+	t.Setenv("APP_DISK_STORAGE_CLASS", " excalibase-tenant-noexec ")
+	cfg := Load()
+	if got := cfg.AppDiskClass(); got != "excalibase-tenant-noexec" || cfg.TenantStorageClass != "excalibase-tenant" {
+		t.Errorf("app disks use %q (tenant class %q): only app disks move", got, cfg.TenantStorageClass)
+	}
+}
+
+func TestValidateRefusesAnAppDiskClassThatIsNotAName(t *testing.T) {
+	valid := AppConfig{ProvisionerMode: "k8s", AppTmpPercent: 25, AppDiskStorageClass: "excalibase-tenant-noexec"}
+	if err := valid.Validate(); err != nil {
+		t.Fatalf("a valid app disk class refused: %v", err)
+	}
+	bad := valid
+	bad.AppDiskStorageClass = "Not A Class"
+	if err := bad.Validate(); err == nil || !strings.Contains(err.Error(), "StorageClass name") {
+		t.Errorf("an invalid app disk storage class name must be refused at boot for that reason: %v", err)
+	}
+}
+
+func TestLoadReadsTheAppDiskClassSettings(t *testing.T) {
+	t.Setenv("APP_DISK_STORAGE_CLASS", " excalibase-tenant-noexec ")
+	t.Setenv("APP_DISK_NOEXEC_GVISOR_VERIFIED", "true")
+	cfg := Load()
+	if cfg.AppDiskStorageClass != "excalibase-tenant-noexec" || !cfg.AppDiskGVisorVerified {
+		t.Errorf("class %q, verified %v", cfg.AppDiskStorageClass, cfg.AppDiskGVisorVerified)
+	}
+	t.Setenv("APP_DISK_NOEXEC_GVISOR_VERIFIED", "")
+	if Load().AppDiskGVisorVerified {
+		t.Error("verified without being set")
 	}
 }

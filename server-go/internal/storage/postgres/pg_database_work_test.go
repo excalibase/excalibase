@@ -36,7 +36,7 @@ func TestDatabaseWork_CascadesWithTheProject(t *testing.T) {
 	if err := store.SaveDatabaseWork(ctx, "work-2", 7, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.ExecContext(ctx, `DELETE FROM database_instances WHERE project_id = 'work-2'`); err != nil {
+	if _, err := store.seed().ExecContext(ctx, `DELETE FROM database_instances WHERE project_id = 'work-2'`); err != nil {
 		t.Fatal(err)
 	}
 	var rows int

@@ -122,6 +122,8 @@ type fakeEngine struct {
 	connectErr map[string]error
 	// disconnectErr fails a network disconnect of the named container, as an engine does for one it is removing.
 	disconnectErr map[string]error
+	// networkInspectErr fails every network inspect, as an engine that cannot answer does.
+	networkInspectErr error
 	// probeOK decides an exec of the probe; nil passes every probe.
 	probeOK func(c *fakeContainer) bool
 	// toolOutput is what a tool container prints for its command.
@@ -134,6 +136,10 @@ type fakeEngine struct {
 	calls    []string
 	// created keeps every container ever created, including the ones since removed.
 	created []*fakeContainer
+	// mostWriters is the most containers that ever ran at once on one named volume.
+	mostWriters int
+	// failCreateFor fails the create of any container whose name contains it.
+	failCreateFor string
 }
 
 func (f *fakeEngine) countCalls(prefix string) int {
@@ -239,6 +245,9 @@ func (f *fakeEngine) ContainerCreate(_ context.Context, config *container.Config
 	netCfg *network.NetworkingConfig, _ *ocispec.Platform, name string) (container.CreateResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failCreateFor != "" && strings.Contains(name, f.failCreateFor) {
+		return container.CreateResponse{}, errdefs.ErrUnavailable.WithMessage("create refused " + name)
+	}
 	if _, err := f.find(name); err == nil {
 		return container.CreateResponse{}, errdefs.ErrConflict.WithMessage("name in use " + name)
 	}
@@ -316,7 +325,32 @@ func (f *fakeEngine) ContainerStart(_ context.Context, id string, _ container.St
 	c.state = "running"
 	c.starts++
 	f.record("start %s", c.name)
+	f.countWriters(c)
 	return nil
+}
+
+// volumeSources are the named volumes a container mounts.
+func volumeSources(c *fakeContainer) []string {
+	var sources []string
+	for _, m := range c.host.Mounts {
+		if m.Type == mount.TypeVolume && m.Source != "" {
+			sources = append(sources, m.Source)
+		}
+	}
+	return sources
+}
+
+// countWriters notes how many running containers share each named volume c mounts.
+func (f *fakeEngine) countWriters(c *fakeContainer) {
+	for _, source := range volumeSources(c) {
+		running := 0
+		for _, other := range f.containers {
+			if other.state == "running" && slices.Contains(volumeSources(other), source) {
+				running++
+			}
+		}
+		f.mostWriters = max(f.mostWriters, running)
+	}
 }
 
 func (f *fakeEngine) ContainerStop(_ context.Context, id string, _ container.StopOptions) error {
@@ -574,6 +608,9 @@ func (f *fakeEngine) NetworkList(_ context.Context, _ network.ListOptions) ([]ne
 func (f *fakeEngine) NetworkInspect(_ context.Context, name string, _ network.InspectOptions) (network.Inspect, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.networkInspectErr != nil {
+		return network.Inspect{}, f.networkInspectErr
+	}
 	net, ok := f.networks[name]
 	if !ok {
 		return network.Inspect{}, errdefs.ErrNotFound.WithMessage("network " + name + " not found")

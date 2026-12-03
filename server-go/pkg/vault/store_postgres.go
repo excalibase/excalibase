@@ -100,6 +100,21 @@ func (s *PostgresStore) PutSecretIfAbsent(path string, data []byte) (bool, error
 	return rows == 1, nil
 }
 
+func (s *PostgresStore) ReplaceSecretIf(path string, old, data []byte) (bool, error) {
+	result, err := s.db.Exec(
+		`UPDATE vault_secrets SET entry = $3 WHERE path = $1 AND entry = $2`,
+		path, old, data,
+	)
+	if err != nil {
+		return false, fmt.Errorf("replace secret if unchanged: %w", err)
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("replace secret if unchanged: %w", err)
+	}
+	return rows == 1, nil
+}
+
 func (s *PostgresStore) DeleteSecret(path string) error {
 	_, err := s.db.Exec(`DELETE FROM vault_secrets WHERE path = $1`, path)
 	if err != nil {
@@ -112,7 +127,7 @@ func (s *PostgresStore) DeletePrefix(prefix string) (int, error) {
 	if prefix == "" {
 		return 0, fmt.Errorf("DeletePrefix: empty prefix not allowed")
 	}
-	res, err := s.db.Exec(`DELETE FROM vault_secrets WHERE path LIKE $1`, prefix+"%")
+	res, err := s.db.Exec(`DELETE FROM vault_secrets WHERE starts_with(path, $1)`, prefix)
 	if err != nil {
 		return 0, fmt.Errorf("delete prefix: %w", err)
 	}
@@ -129,7 +144,7 @@ func (s *PostgresStore) ListSecrets(prefix string) ([]string, error) {
 	if prefix == "" {
 		rows, err = s.db.Query(`SELECT path FROM vault_secrets ORDER BY path`)
 	} else {
-		rows, err = s.db.Query(`SELECT path FROM vault_secrets WHERE path LIKE $1 ORDER BY path`, prefix+"%")
+		rows, err = s.db.Query(`SELECT path FROM vault_secrets WHERE starts_with(path, $1) ORDER BY path`, prefix)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("list secrets: %w", err)

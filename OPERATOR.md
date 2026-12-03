@@ -86,6 +86,10 @@ Off by default (Helm `env.FEATURE_APP_DISK_RWOP`, or `.env` on a single host; th
 
 Off by default (Helm `features.projectContainers`, or `.env` on a single host; same on both). On, a project can be created empty (`POST /api/projects`), listed with what it holds (`GET /api/projects`, `GET /api/projects/{id}/services`) and deleted while it holds nothing (`DELETE /api/projects/{id}`). Creating takes a project slot of the org's plan. Off, none of these routes is mounted and a `prj-` id is an unknown project everywhere. Turn it on only once every instance runs the release that counts slots by container (R3), because an older binary does not see an empty container and would hand out its slot again.
 
+#### Prepared switch for apps with a disk (EXC-917, `FEATURE_APP_DISK_PREPARED_SWITCH`)
+
+Off by default (Helm `env.FEATURE_APP_DISK_PREPARED_SWITCH`, or `.env` on a single host; same on both). On, a deploy of an app with a disk gets the new version ready while the old copy still serves: on Kubernetes a short-lived Job pulls the new image onto the node the old pod runs on (the container is made but never started, so no code of the image runs), on a single host the new container is created before the old one stops. The old copy still stops before the new one starts, so there is one writer. An image that cannot be pulled fails the deploy before anything stops. See `docs/deploy-checks.md`.
+
 #### DocumentDB projects served by the engine (EXC-930, `FEATURE_DOCUMENTDBENGINE`)
 
 Off by default (Helm `env.FEATURE_DOCUMENTDBENGINE`, or `.env` on a single host; same on both; needs `DOCUMENTDB_ENABLED`). The engine can serve a DocumentDB project as a document database (GraphQL and REST over its collections), from a vault record of its own. On:
@@ -138,7 +142,7 @@ The two principals the platform ships with:
 
 | Principal | Permissions | Consumer |
 | --- | --- | --- |
-| `svc-auth` | `vault:read:pki/signing/*`, `projects:info:read`, `email:send` | auth service — JWKS signing key at boot, per-project info hourly, verification and reset mail |
+| `svc-auth` | `vault:read:pki/signing/*`, `projects:info:read`, `email:send` | auth service — the signing-key ring (reloaded every minute, see docs/signing-key-rotation.md), per-project info hourly, verification and reset mail |
 | `svc-graphql` | `projects:info:read`, `policies:read` | engine — project credentials + CORS, the permission document |
 
 ```bash
@@ -2108,7 +2112,7 @@ A snapshot export streams to the caller and keeps nothing. A DocumentDB export s
 - An image's own `VOLUME` paths each get a capped tmpfs from the same `APP_TMP_PERCENT` budget (split evenly with `/tmp`); the engine makes no anonymous volume. Podman keeps the image's files in the directory (`tmpcopyup`); Docker rejects that option, so the directory starts empty.
 - The readiness probe and the edge CA live in a volume of the platform's own (`excalibase-vol-probe-<digest>`, labelled `excalibase.shared-readonly`), filled once through a container of the platform's tools image that the engine proxy refuses to start, and mounted read-only into every app. An empty `-ready` volume of the same name marks it complete; a probe volume without one is removed and filled again. A new probe binary or CA makes a new volume and removes the old one; an old volume that apps still mount stays, with its marker, until they are gone.
 - Logs rotate per container: `APP_LOG_MAX_SIZE` (default `5m`) times `APP_LOG_MAX_FILES` (default `3`) files, json-file driver, so 15 MiB per container and 1.5 GiB for a hundred. The platform cannot read the host's free space, so these are fixed numbers per container: multiply by the apps you expect and compare with the disk.
-- Kubernetes apps get the same read-only root and the same scratch paths, but not `noexec` (see the Kubernetes section above).
+- Kubernetes apps get the same read-only root and the same scratch paths, but not `noexec` on the scratch mounts (see the Kubernetes section above). Their disk is `noexec` when `APP_DISK_STORAGE_CLASS` names a class that mounts so (EXC-844); under gVisor that waits for `APP_DISK_NOEXEC_GVISOR_VERIFIED=true`.
 
 ## Migration history and parameter groups live in the platform database
 

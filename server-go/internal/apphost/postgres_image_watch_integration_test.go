@@ -14,6 +14,7 @@ import (
 // EXC-542: the watcher reads every opted-in app across projects and records
 // what it saw without moving the version a developer's edit is checked against.
 func TestPGAppStore_ImageWatch(t *testing.T) {
+	ensureProjects(t, "proj_watch_a", "proj_watch_b")
 	store := newPGAppStore(t)
 	watched := sampleApp("proj_watch_a", "app_watch_a", "web")
 	watched.AutoDeploy = true

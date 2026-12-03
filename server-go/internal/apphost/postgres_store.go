@@ -111,8 +111,8 @@ func (s *PostgresAppStore) insert(app *App, maxApps int) error {
 		return err
 	}
 	const q = `
-INSERT INTO apps (project_id, id, name, status, version, doc, created_at, updated_at, preview_of)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $7, NULLIF($8, ''))`
+INSERT INTO apps (project_id, id, name, status, version, doc, created_at, updated_at, preview_of, container_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $7, NULLIF($8, ''), COALESCE((SELECT container_id FROM database_instances WHERE project_id = $1), (SELECT id FROM projects WHERE id = $1)))`
 	if _, err := tx.Exec(q, app.ProjectID, app.ID, app.Name, app.Status, app.Version, blob, now, app.PreviewOf); err != nil {
 		return createError(err)
 	}

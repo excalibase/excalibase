@@ -19,6 +19,7 @@ var serviceBackupWrite = regexp.MustCompile(`(?i)(insert\s+into|update|delete\s+
 var serviceBackupReaders = map[string]string{
 	"pg_container_sweep.go": "reads the table: a backup holds a marked container until retention clears it",
 	"pg_projects.go":        "refuses a container delete while a backup record belongs to it",
+	"container_legacy.go":   "counts a backup record as something a container holds, so an empty container is not deleted under it",
 }
 
 // moduleRoot is the Go module the test runs in: the store's package sits three folders below it.

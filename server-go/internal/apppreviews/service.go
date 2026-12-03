@@ -8,8 +8,10 @@ import (
 	"encoding/base32"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -30,6 +32,12 @@ const (
 
 const (
 	randomBytes = 16
+	// DefaultLifetime is how long a preview lives without a push before the sweep removes it.
+	DefaultLifetime = 14 * 24 * time.Hour
+	// RemovalGrace is how long a removal may take before the sweep takes it over: a removal in progress is not
+	// retried underneath its caller.
+	RemovalGrace = 10 * time.Minute
+	sweepBatch   = 50
 )
 
 var (
@@ -37,6 +45,8 @@ var (
 	ErrInstallFull  = errors.New("this install has no room for another preview right now; try again later or ask its operator")
 	ErrRemoving     = errors.New("this preview is being removed; push again once it is gone")
 	ErrNotFound     = errors.New("preview not found")
+	// ErrProjectNotServing: the project is suspended or going away, so it runs no new preview.
+	ErrProjectNotServing = errors.New("the project is suspended or being deleted, so it runs no previews")
 	// ErrNoContainer: the app has no container, so a preview of it could not be placed in one.
 	ErrNoContainer = errors.New("the app has no container")
 	// ErrForkPreview: an app preview is a running process, so a fork's code never gets one.
@@ -107,6 +117,15 @@ type Store interface {
 	// Count answers the project's previews, REMOVING ones included: they still hold a container.
 	Count(ctx context.Context, projectID string) (int, error)
 	MarkRemoving(ctx context.Context, projectID, id string) error
+	// Projects answers the projects that hold a preview.
+	Projects(ctx context.Context) ([]string, error)
+	// ListProject answers every preview of every app of the project.
+	ListProject(ctx context.Context, projectID string) ([]*Preview, error)
+	// Due answers previews to sweep, oldest first: those not pushed to for idleFor and removals stuck for stuckFor.
+	Due(ctx context.Context, idleFor, stuckFor time.Duration, limit int) ([]*Preview, error)
+	// Claim takes a due preview for one remover, answering ErrNotFound when it is no longer due (a push, or another
+	// remover, got there first). A claimed preview is REMOVING and not due again until RemovalGrace has passed.
+	Claim(ctx context.Context, projectID, id string, idleFor, stuckFor time.Duration) error
 	Delete(ctx context.Context, projectID, id string) error
 }
 
@@ -125,6 +144,12 @@ type Teardown interface {
 	PreviewRemoverWired() bool
 }
 
+// Standing says whether a project may run previews now: not while it is suspended, in its deletion grace or being
+// removed. Fail closed: an error refuses.
+type Standing interface {
+	Serving(ctx context.Context, projectID string) (bool, error)
+}
+
 // Limits answers how many live previews a project's plan allows; zero offers none.
 type Limits interface {
 	MaxAppPreviews(ctx context.Context, projectID string) (int, error)
@@ -138,7 +163,11 @@ type Options struct {
 	MaxInstall int
 	// Gate refuses a limited (unverified) account: a preview runs code from a pull request. Nil allows all.
 	Gate *trust.Gate
-	Now  func() time.Time
+	// Standing refuses a preview of a project that is suspended or going away. Nil allows all.
+	Standing Standing
+	// Lifetime is how long a preview may go without a push; zero is DefaultLifetime.
+	Lifetime time.Duration
+	Now      func() time.Time
 }
 
 // Service opens and removes previews within the plan's caps.
@@ -153,6 +182,9 @@ type Service struct {
 func NewService(store Store, apps Apps, teardown Teardown, limits Limits, options Options) *Service {
 	if options.Now == nil {
 		options.Now = time.Now
+	}
+	if options.Lifetime <= 0 {
+		options.Lifetime = DefaultLifetime
 	}
 	return &Service{store: store, apps: apps, teardown: teardown, limits: limits, options: options}
 }
@@ -187,6 +219,9 @@ func (s *Service) Open(ctx context.Context, request Request) (*Preview, error) {
 		return nil, err
 	}
 	if err := s.options.Gate.CheckProject(ctx, request.ProjectID); err != nil {
+		return nil, err
+	}
+	if err := s.requireServing(ctx, request.ProjectID); err != nil {
 		return nil, err
 	}
 	app, err := s.apps.Get(request.ProjectID, request.AppID)
@@ -227,7 +262,38 @@ func (s *Service) Open(ctx context.Context, request Request) (*Preview, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := s.stillServing(ctx, preview); err != nil {
+		return nil, err
+	}
 	return s.ensureSibling(ctx, app, preview)
+}
+
+// stillServing asks about the project again now the preview's row exists: a stop that began before this open removes
+// every row it lists, so the row must be there before the last look. One that lists the row sweeps it; one that began
+// earlier shows here, and this open takes its own row back.
+func (s *Service) stillServing(ctx context.Context, preview *Preview) error {
+	err := s.requireServing(ctx, preview.ProjectID)
+	if !errors.Is(err, ErrProjectNotServing) {
+		return err // served, or unread: an unread look judges nothing, and the sweep removes what a stopped project holds
+	}
+	if removeErr := s.Remove(ctx, preview.ProjectID, preview.AppID, preview.ID); removeErr != nil && !errors.Is(removeErr, ErrNotFound) {
+		return errors.Join(err, fmt.Errorf("take back the preview: %w", removeErr))
+	}
+	return err
+}
+
+func (s *Service) requireServing(ctx context.Context, projectID string) error {
+	if s.options.Standing == nil {
+		return nil
+	}
+	serving, err := s.options.Standing.Serving(ctx, projectID)
+	if err != nil {
+		return fmt.Errorf("read the project's standing: %w", err)
+	}
+	if !serving {
+		return ErrProjectNotServing
+	}
+	return nil
 }
 
 func previewName(label string) string { return "pv-" + label }
@@ -323,16 +389,135 @@ func (s *Service) Remove(ctx context.Context, projectID, appID, id string) error
 	if err := s.store.MarkRemoving(ctx, projectID, id); err != nil {
 		return err
 	}
-	sibling, err := s.apps.Get(projectID, preview.PreviewAppID())
+	return s.finishRemoval(ctx, preview)
+}
+
+// finishRemoval deletes the preview's app, then its row and builds. Each step is safe to repeat: an app that is
+// gone and a row another remover deleted are what this wanted. The app is deleted only if it is this preview's.
+func (s *Service) finishRemoval(ctx context.Context, preview *Preview) error {
+	sibling, err := s.apps.Get(preview.ProjectID, preview.PreviewAppID())
 	if err != nil {
 		return err
 	}
 	if sibling != nil {
-		if err := s.teardown.DeleteApp(ctx, projectID, sibling.ID, true); err != nil && !errors.Is(err, apphost.ErrAppNotFound) {
+		if sibling.PreviewOf != preview.AppID {
+			// No container of this preview exists, and the app that holds its name is not ours to delete: the row goes alone.
+			log.Printf("app previews: the app %s is not a preview of %s; left alone, preview %s dropped", sibling.ID, preview.AppID, preview.ID)
+		} else if err := s.teardown.DeleteApp(ctx, preview.ProjectID, sibling.ID, true); err != nil && !errors.Is(err, apphost.ErrAppNotFound) {
 			return fmt.Errorf("remove the preview's app: %w", err)
 		}
 	}
-	return s.store.Delete(ctx, projectID, id)
+	if err := s.store.Delete(ctx, preview.ProjectID, preview.ID); err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	return nil
+}
+
+// SweepReport is what one pass over previews did.
+type SweepReport struct {
+	Removed int
+	Failed  int
+}
+
+// Sweep removes previews idle past the lifetime and finishes removals that were left half done. A preview
+// that was pushed to, or taken by another remover, since it was listed is left alone.
+func (s *Service) Sweep(ctx context.Context) SweepReport {
+	var report SweepReport
+	due, err := s.store.Due(ctx, s.options.Lifetime, RemovalGrace, sweepBatch)
+	if err != nil {
+		log.Printf("app previews: list previews due removal: %v", err)
+		report.Failed++
+		return report
+	}
+	report.merge(s.sweepStoppedProjects(ctx))
+	for _, preview := range due {
+		if ctx.Err() != nil {
+			break // leadership went with the context; the next leader takes the rest
+		}
+		err := s.store.Claim(ctx, preview.ProjectID, preview.ID, s.options.Lifetime, RemovalGrace)
+		if err == nil {
+			err = s.finishRemoval(ctx, preview)
+		}
+		switch {
+		case err == nil:
+			report.Removed++
+		case errors.Is(err, ErrNotFound):
+			// A push, or another remover, got to the preview first.
+		default:
+			log.Printf("app previews: remove preview %s: %v", preview.ID, err)
+			report.Failed++
+		}
+	}
+	return report
+}
+
+func (r *SweepReport) merge(other SweepReport) {
+	r.Removed += other.Removed
+	r.Failed += other.Failed
+}
+
+// sweepStoppedProjects removes the previews of projects that are suspended or going away: a backstop for a stop that
+// failed, or one that listed its rows before a late open made its own. A project whose standing cannot be read is left.
+func (s *Service) sweepStoppedProjects(ctx context.Context) SweepReport {
+	var report SweepReport
+	if s.options.Standing == nil {
+		return report
+	}
+	projects, err := s.store.Projects(ctx)
+	if err != nil {
+		log.Printf("app previews: list the projects holding previews: %v", err)
+		report.Failed++
+		return report
+	}
+	for _, projectID := range projects {
+		if ctx.Err() != nil {
+			break // leadership went with the context
+		}
+		serving, err := s.options.Standing.Serving(ctx, projectID)
+		if err != nil || serving {
+			continue
+		}
+		removed, err := s.removeAllInProject(ctx, projectID)
+		report.Removed += removed
+		if err != nil {
+			log.Printf("app previews: remove the previews of stopped project %s: %v", projectID, err)
+			report.Failed++
+		}
+	}
+	return report
+}
+
+// RemoveAllInProject removes every preview of the project, for its deletion or suspension: a preview is a
+// running container, so none may outlive the project's serving. Every preview is tried; the failures are joined.
+func (s *Service) RemoveAllInProject(ctx context.Context, projectID string) error {
+	_, err := s.removeAllInProject(ctx, projectID)
+	return err
+}
+
+// removeAllInProject is RemoveAllInProject that also says how many previews it took away.
+func (s *Service) removeAllInProject(ctx context.Context, projectID string) (int, error) {
+	previews, err := s.store.ListProject(ctx, projectID)
+	if err != nil {
+		return 0, err
+	}
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		failures []error
+	)
+	for _, preview := range previews {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := s.Remove(ctx, projectID, preview.AppID, preview.ID); err != nil && !errors.Is(err, ErrNotFound) {
+				mu.Lock()
+				failures = append(failures, fmt.Errorf("remove the preview of pull request #%d: %w", preview.Number, err))
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	return len(previews) - len(failures), errors.Join(failures...)
 }
 
 // RemoveAllOf removes every preview of an app, for the app's own delete: its previews go first, because a

@@ -142,7 +142,7 @@ func TestMaintenanceUpdates_DefaultBackfillNeverOverridesAnOwnersChoice(t *testi
 	store := testStore(t)
 	ctx := context.Background()
 	// Earlier tests share the database and may have run the one-shot already: reset its marker.
-	if _, err := store.db.ExecContext(ctx, `DELETE FROM maintenance_default_backfill`); err != nil {
+	if _, err := store.seed().ExecContext(ctx, `DELETE FROM maintenance_default_backfill`); err != nil {
 		t.Fatalf("reset marker: %v", err)
 	}
 	seedOptedOut(t, store, "mt-bf-oldpod", "")

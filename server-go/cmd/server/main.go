@@ -25,6 +25,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/adminconsole"
 	"github.com/excalibase/provisioning-poc/internal/advisors"
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/appregistry"
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/behaviour"
@@ -299,6 +300,7 @@ func runServer(cfg config.AppConfig) {
 	provSvc.AddDeletionObserver(deps.schemaHandler)
 	provSvc.AddCredentialObserver(deps.schemaHandler)
 	wireDocumentDBInstalled(cfg, provSvc, deps.backupHandler)
+	wireDocumentPermissions(provSvc, deps.permissionHandler, sqlStore.Permissions())
 
 	// How a customer reaches their database from outside the cluster
 	// (EXC-410). Nil when the platform offers no public endpoints, and
@@ -344,6 +346,10 @@ func runServer(cfg config.AppConfig) {
 		defer suspensionAnnouncer.Close()
 		deps.suspensions.SetAnnouncer(suspensionAnnouncer)
 		suspensionCatchUp.ready()
+		if deps.adminSigningKeys != nil {
+			// A rotation tells every auth pod to reload at once (EXC-17).
+			deps.adminSigningKeys.WithNotify(policyPub.PublishSigningKeysChanged)
+		}
 	}
 	defer suspensionCatchUp.stop()
 	defer deps.stopMetricsHistory()
@@ -1252,6 +1258,8 @@ type handlerDeps struct {
 	adminAttentionHandler *handler.AdminAttentionHandler
 	// adminBehaviourHandler lists and dismisses behaviour reviews (EXC-844); nil when the store keeps none.
 	adminBehaviourHandler *handler.AdminBehaviourHandler
+	// adminSigningKeys rotates the platform token-signing key (EXC-17); nil when the vault cannot do compare-and-set writes.
+	adminSigningKeys *handler.AdminSigningKeysHandler
 	// tenantsAdminHandler lists and recreates tenant containers that hold NET_RAW (EXC-683); nil off a single host.
 	tenantsAdminHandler *handler.AdminTenantContainersHandler
 	// abuseTriageHandler serves the read-only triage agent (EXC-756); nil while behaviour review is off.
@@ -2159,7 +2167,9 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 			apps: apphost.NewPostgresAppStore(sqlStore.DB()), limits: service.NewAppBuildLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc),
 			platformDB: sqlStore.DB(), previews: appPreviewArgs{apps: apphost.NewPostgresAppStore(sqlStore.DB()),
 				limits: service.NewAppPreviewLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc),
-				gate:   newTrustGate(cfg, store, sqlStore), route: appPublicRoute(cfg)}}})
+				gate:   newTrustGate(cfg, store, sqlStore), route: appPublicRoute(cfg),
+				leadership: service.NewLeadership(leaderLock(sqlStore, appPreviewSweepLockID)),
+				standing:   apppreviews.NewProjectStanding(newOrgGuard(store, sqlStore), store, containerFinderOf(sqlStore))}}})
 	adminConsole, suspensions := buildAdminConsole(cfg, sqlStore, appRuntime, appDeploySvc, emailSender, a.provSvc)
 	notices := wireNotices(sqlStore)
 	adminConsole.SetNotices(notices)
@@ -2208,6 +2218,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		adminConsoleHandler:   adminConsole,
 		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(pgstore.NewAdminConsole(sqlStore.DB()))),
 		adminBehaviourHandler: newAdminBehaviourHandler(cfg, sqlStore),
+		adminSigningKeys:      newAdminSigningKeysHandler(cfg, vc, sqlStore),
 		tenantsAdminHandler:   newTenantContainersHandler(a.dockerClient),
 		abuseTriageHandler:    newAbuseTriageHandler(cfg, sqlStore, triageMailerOf(cfg, sqlStore, emailSender)),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(pgstore.NewAdminConsole(sqlStore.DB()), cfg.Features()),
@@ -2801,6 +2812,9 @@ func mountOrgAndAdminRoutes(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 			r.Group(func(r chi.Router) { d.adminHandler.Routes(r) })
 			r.Group(func(r chi.Router) { d.adminConsoleHandler.Routes(r) })
 			r.Route("/attention", func(r chi.Router) { d.adminAttentionHandler.Routes(r) })
+			if d.adminSigningKeys != nil {
+				r.Route("/signing-key", func(r chi.Router) { d.adminSigningKeys.Routes(r) })
+			}
 			if d.adminBehaviourHandler != nil {
 				r.Route("/behaviour", func(r chi.Router) { d.adminBehaviourHandler.Routes(r) })
 			}
@@ -4017,6 +4031,16 @@ func buildStorageService(cfg config.AppConfig, sqlStore storagesvc.BucketStore) 
 func wireDocumentDBInstalled(cfg config.AppConfig, provSvc *service.ProvisioningService, backups *handler.BackupHandler) {
 	provSvc.SetDocumentDBEnabled(cfg.DocumentDBEnabled)
 	backups.SetDocumentDBEnabled(cfg.DocumentDBEnabled)
+}
+
+// wireDocumentPermissions lets the permission writes and the collection
+// declarations judge each other with the engine's rules (EXC-930): a permission
+// that names an undeclared collection is refused, and so is a declaration that
+// would leave a saved rule the engine refuses.
+func wireDocumentPermissions(provSvc *service.ProvisioningService, permissionHandler *handler.PermissionHandler,
+	permissionStore storage.PermissionStore) {
+	provSvc.SetDocumentPermissions(permissionStore)
+	permissionHandler.SetDocumentGuard(provSvc)
 }
 
 // lifecycleLockOf is the store's lifecycle lock source (a pool of its own), nil for a store without one.

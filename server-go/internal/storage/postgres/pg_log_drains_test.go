@@ -23,6 +23,7 @@ func newTestDrain(id, projectID string) *domain.LogDrain {
 func createDrains(t *testing.T, store *Store, drains ...*domain.LogDrain) {
 	t.Helper()
 	for _, drain := range drains {
+		seedDatabaseRow(t, store, drain.ProjectID)
 		if err := store.CreateLogDrain(context.Background(), drain, 3); err != nil {
 			t.Fatalf("create %s: %v", drain.ID, err)
 		}
@@ -106,6 +107,7 @@ func TestLogDrains_LimitHoldsConcurrently(t *testing.T) {
 	ctx := context.Background()
 	var wg sync.WaitGroup
 	results := make(chan error, 8)
+	seedDatabaseRow(t, store, "pc")
 	for i := range 8 {
 		wg.Add(1)
 		go func(i int) {
