@@ -315,6 +315,9 @@ type App struct {
 	AutoDeploy bool `json:"autoDeploy,omitempty"`
 	// ImageWatch is what the watcher last saw; only the watcher writes it.
 	ImageWatch *ImageWatch `json:"imageWatch,omitempty"`
+	// PreviewOf is the app whose pull request this app previews (EXC-660); empty for an app a person made.
+	// A preview app is hidden from the project's app list and its app cap, and only the preview path makes one.
+	PreviewOf string `json:"previewOf,omitempty"`
 	// Tier resolves to cpu/memory through config.GetAppTierConfig.
 	Tier   domain.TierType `json:"tier"`
 	Status string          `json:"status"`
@@ -488,7 +491,7 @@ func (a *App) Validate() error {
 	if !validProjectID.MatchString(a.ProjectID) {
 		return errors.New("invalid project id")
 	}
-	if err := ValidateName(a.Name); err != nil {
+	if err := a.validateOwnName(); err != nil {
 		return err
 	}
 	if err := ValidateImageReference(a.Image); err != nil {
@@ -560,7 +563,8 @@ func ValidateName(name string) error {
 		return fmt.Errorf("invalid app name: must be %d-%d lowercase letters, digits or hyphens, starting with a letter and ending with a letter or digit",
 			minNameLength, MaxNameLength)
 	}
-	if strings.HasPrefix(name, platformServicePrefix) || strings.HasPrefix(name, platformContainerPrefix) || reservedNames[name] {
+	if strings.HasPrefix(name, platformServicePrefix) || strings.HasPrefix(name, platformContainerPrefix) || IsPreviewName(name) ||
+		reservedNames[name] {
 		return fmt.Errorf("invalid app name: %q is reserved for the platform's own services", name)
 	}
 	return nil

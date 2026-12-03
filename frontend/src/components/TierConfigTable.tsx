@@ -133,7 +133,7 @@ export function TierConfigTable({ canMutate }: { readonly canMutate: boolean }) 
                 <th className="text-left px-4 py-3 font-medium" title="How many branch and pull-request previews one project's sites may hold at once (0 = none); each is a Worker script">Previews</th>
               )}
               {appPreviewsEnabled && (
-                <th className="text-left px-4 py-3 font-medium" title="How many pull-request previews one app may hold at once (0 = none); each is a running container">App previews</th>
+                <th className="text-left px-4 py-3 font-medium" title="How many pull-request previews a project may hold at once, across its apps (0 = none); each is a running container">App previews</th>
               )}
               {appBuildsEnabled && (
                 <>

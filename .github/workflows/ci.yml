@@ -454,6 +454,7 @@ jobs:
             gvisor: "1"
             apps: "1"
             site_builds: "1"
+            functions: "1"
             app_sandbox: runsc
     env:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -559,6 +560,7 @@ jobs:
           AUTH_IMAGE: ${{ matrix.auth_image }}
           MYSQL: ${{ matrix.mysql }}
           APPS: ${{ matrix.apps }}
+          FUNCTIONS: ${{ matrix.functions }}
           SITE_BUILDS: ${{ matrix.site_builds }}
           APP_SANDBOX: ${{ matrix.app_sandbox }}
         run: bash deploy/single-host/tests/boot-smoke.sh docker

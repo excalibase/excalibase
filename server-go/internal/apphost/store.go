@@ -40,8 +40,10 @@ type Store interface {
 	Create(app *App, maxApps int) error
 	// Get returns nil (no error) when the project holds no such app.
 	Get(projectID, id string) (*App, error)
-	// List returns the project's apps (empty slice, not nil, when none).
+	// List returns every app of the project, previews included (empty slice, not nil, when none).
 	List(projectID string) ([]*App, error)
+	// ListOwn returns the apps a person made: List without the previews. What a person is shown or counted by.
+	ListOwn(projectID string) ([]*App, error)
 	// Update replaces the stored record and bumps its version. expectedVersion
 	// is the version the caller read: the write applies only while the stored
 	// row still holds it, and otherwise reports ErrAppVersionConflict without
@@ -62,8 +64,27 @@ type Store interface {
 	RecordLifecycleFailure(projectID, id string, failure *LifecycleFailure) error
 }
 
+// ErrPreviewAppPath is a preview app made through the ordinary create, or an ordinary app through the preview one.
+var ErrPreviewAppPath = errors.New("a preview app is made only by the preview path")
+
+// ErrPreviewsRemain is a parent app that cannot be forgotten while an app that runs a preview of it exists.
+var ErrPreviewsRemain = errors.New("the app still has previews running")
+
+// ErrPreviewParentGone is a preview app whose parent is not there, or is being deleted.
+var ErrPreviewParentGone = errors.New("the app a preview belongs to is gone or being deleted")
+
+// PreviewCreator makes the hidden app that runs a pull request's preview (EXC-660).
+type PreviewCreator interface {
+	// CreatePreview stores app, which names its parent in PreviewOf. It takes no slot of the app cap and is
+	// admitted by the plan budget like any app.
+	CreatePreview(app *App) error
+}
+
 // Compile-time check.
-var _ Store = (*PostgresAppStore)(nil)
+var (
+	_ Store          = (*PostgresAppStore)(nil)
+	_ PreviewCreator = (*PostgresAppStore)(nil)
+)
 
 // AppLimitError names the plan's limit the create ran into and the apps holding its slots.
 type AppLimitError struct {

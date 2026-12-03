@@ -424,3 +424,19 @@ func TestAFailedReadKeepsTheMembersFileOnlyFor(t *testing.T) {
 		t.Fatal("a good read does not end the count")
 	}
 }
+
+func TestLoadConfigReadsTheFunctionCaller(t *testing.T) {
+	cfg, err := loadConfig(env(map[string]string{"PROXY_NETWORKS": "n", "PROXY_NETWORK_PREFIX": "excalibase-net-", "PROXY_FUNCTION_CALLER": "excalibase-provisioning"}))
+	if err != nil || cfg.policy.FunctionCaller != "excalibase-provisioning" {
+		t.Fatalf("caller = %q, err = %v", cfg.policy.FunctionCaller, err)
+	}
+	for _, caller := range []string{"../p", "p/x", "-p", "p x"} {
+		_, err := loadConfig(env(map[string]string{"PROXY_NETWORKS": "n", "PROXY_NETWORK_PREFIX": "excalibase-net-", "PROXY_FUNCTION_CALLER": caller}))
+		if err == nil || !strings.Contains(err.Error(), "PROXY_FUNCTION_CALLER") {
+			t.Errorf("caller %q: err = %v, want refused", caller, err)
+		}
+	}
+	if _, err := loadConfig(env(map[string]string{"PROXY_NETWORKS": "n", "PROXY_FUNCTION_CALLER": "excalibase-provisioning"})); err == nil {
+		t.Error("a function caller without a network prefix must be refused: it would name no network")
+	}
+}

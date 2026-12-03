@@ -169,7 +169,8 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 		// The app store talks to a database that never connects: the matrix
 		// asserts authorization outcomes, and a failed query is a 500, which
 		// is not a gate refusal.
-		appHandler:          handler.NewAppHandler(apphost.NewPostgresAppStore(offlineDB(t)), handler.NewProjectSourceLookup(instances, service.NewOrgPlanTiers(instances, fakestore.NewOrgs())), apphost.Route{}),
+		// Its lookup answers an ordinary app: the preview guard runs ahead of the role gates and must not mask them.
+		appHandler:          handler.NewAppHandler(appReads{Store: apphost.NewPostgresAppStore(offlineDB(t))}, handler.NewProjectSourceLookup(instances, service.NewOrgPlanTiers(instances, fakestore.NewOrgs())), apphost.Route{}),
 		appSecretHandler:    handler.NewAppSecretHandler(apphost.NewPostgresAppStore(offlineDB(t)), nil),
 		registryCredHandler: handler.NewRegistryCredentialHandler(nil),
 		// No Cloudflare: past the gates every site route answers 503, which is not a gate refusal.
@@ -213,6 +214,8 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 		features:          features.NewStatic(features.All()...),
 		containerFinder:   containers,
 		containerProjects: handler.NewContainerProjectHandler(containers, fakestore.NewOrgs(), unlimitedProjects),
+		// Past the gates a backfill answers from empty fakes, which is not a gate refusal.
+		backfillHandler: matrixBackfills(instances),
 	}
 }
 

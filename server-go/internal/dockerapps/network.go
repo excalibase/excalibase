@@ -16,18 +16,19 @@ import (
 // network has no route off it at all (ADR 0039), and where the engine can, no
 // address on the host either (EXC-676).
 func (r *Runtime) networkOptions(project string) network.CreateOptions {
-	options := network.CreateOptions{
-		Driver:   "bridge",
-		Internal: !r.opts.Egress,
-		Labels:   map[string]string{labelManaged: "true", labelProject: project},
-	}
+	return r.networkOptionsFor(r.networkName(project), map[string]string{labelManaged: "true", labelProject: project})
+}
+
+// networkOptionsFor makes any network of the runtime's the same way: the name is the bridge's.
+func (r *Runtime) networkOptionsFor(name string, labels map[string]string) network.CreateOptions {
+	options := network.CreateOptions{Driver: "bridge", Internal: !r.opts.Egress, Labels: labels}
 	switch {
 	case r.opts.Egress && r.opts.Isolate:
 		options.Options = map[string]string{"isolate": "true"}
 	case r.isolatedGateway():
 		options.Options = IsolatedGatewayOptions()
 	case !r.opts.Isolate:
-		options.Options = FencedBridgeOptions(r.networkName(project))
+		options.Options = FencedBridgeOptions(name)
 	}
 	return options
 }

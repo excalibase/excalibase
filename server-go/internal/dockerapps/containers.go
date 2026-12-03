@@ -56,7 +56,12 @@ func isUp(summary container.Summary) bool {
 // pullImage pulls on every deploy with the project's own credential: an image
 // already on the host must never run for a project that cannot pull it.
 func (r *Runtime) pullImage(ctx context.Context, ref string, auth *registryAuth) error {
-	stream, err := r.engine.ImagePull(ctx, ref, image.PullOptions{RegistryAuth: auth.header()})
+	return pullToEnd(ctx, r.engine, ref, auth.header())
+}
+
+// pullToEnd reads the pull's progress stream to its end and reports the first error in it.
+func pullToEnd(ctx context.Context, engine Engine, ref, registryAuth string) error {
+	stream, err := engine.ImagePull(ctx, ref, image.PullOptions{RegistryAuth: registryAuth})
 	if err != nil {
 		return fmt.Errorf("pull %s: %w", ref, err)
 	}

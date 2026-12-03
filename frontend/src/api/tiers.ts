@@ -37,7 +37,7 @@ export interface TierConfig {
   maxSiteCustomDomains: number;
   // Live previews one project's sites may hold (EXC-660); 0 offers none.
   maxSitePreviews?: number;
-  // Live pull request previews one app may hold (EXC-660); 0 offers none.
+  // Live pull request previews one project may hold across its apps (EXC-660); 0 offers none.
   maxAppPreviews?: number;
   // One git build of a site on the plan (EXC-354): its CPU, memory, disk and time,
   // and how many of a project's builds run at once. Builds count toward deploys an hour.
