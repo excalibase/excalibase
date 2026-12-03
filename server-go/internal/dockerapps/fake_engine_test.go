@@ -122,6 +122,8 @@ type fakeEngine struct {
 	connectErr map[string]error
 	// disconnectErr fails a network disconnect of the named container, as an engine does for one it is removing.
 	disconnectErr map[string]error
+	// inspectErr fails every container inspect, as an engine that cannot answer does.
+	inspectErr error
 	// probeOK decides an exec of the probe; nil passes every probe.
 	probeOK func(c *fakeContainer) bool
 	// toolOutput is what a tool container prints for its command.
@@ -350,6 +352,9 @@ func (f *fakeEngine) ContainerRemove(_ context.Context, id string, options conta
 func (f *fakeEngine) ContainerInspect(_ context.Context, id string) (container.InspectResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.inspectErr != nil {
+		return container.InspectResponse{}, f.inspectErr
+	}
 	c, err := f.find(id)
 	if err != nil {
 		return container.InspectResponse{}, err

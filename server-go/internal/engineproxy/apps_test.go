@@ -358,7 +358,9 @@ func TestHandlerLetsTheFunctionCallerJoinOnlyFunctionRuntimeNetworks(t *testing.
 	engine, proxy := newProxyWith(t, policy)
 	engine.containers["excalibase-provisioning"] = map[string]string{}
 	engine.containers["excalibase-postgres"] = map[string]string{}
-	fnNetwork := "/v1.47/networks/" + policy.NetworkPrefix + "fn-0123456789ab"
+	fnName := policy.NetworkPrefix + "fn-0123456789ab"
+	fnNetwork := "/v1.47/networks/" + fnName
+	engine.netLabels = map[string]map[string]string{fnName: functionNetworkLabels(policy)}
 	for _, action := range []string{"/connect", "/disconnect"} {
 		if resp := call(t, proxy.URL, http.MethodPost, fnNetwork+action, `{"Container":"excalibase-provisioning"}`); resp.StatusCode != http.StatusOK {
 			t.Errorf("provisioning on a function network%s = %d, want forwarded", action, resp.StatusCode)
@@ -375,6 +377,60 @@ func TestHandlerLetsTheFunctionCallerJoinOnlyFunctionRuntimeNetworks(t *testing.
 		if resp := call(t, proxy.URL, http.MethodPost, tc.path, tc.body); resp.StatusCode != http.StatusForbidden {
 			t.Errorf("%s = %d, want refused", name, resp.StatusCode)
 		}
+	}
+}
+
+func functionNetworkLabels(policy Policy) map[string]string {
+	return map[string]string{policy.ManagedLabel: "true", componentLabel: ComponentFunctionRuntime}
+}
+
+// EXC-965: the name alone does not make a network the runtime's. A network that carries the name
+// but not the component label (a project network made to look like one, or one an app made) is refused.
+func TestHandlerRefusesTheFunctionCallerOnAFunctionNamedNetworkWithoutTheLabel(t *testing.T) {
+	policy := appsPolicy()
+	policy.FunctionCaller = "excalibase-provisioning"
+	fnName := policy.NetworkPrefix + "fn-0123456789ab"
+	for name, labels := range map[string]map[string]string{
+		"no labels":             {},
+		"managed only":          {policy.ManagedLabel: "true"},
+		"another component":     {policy.ManagedLabel: "true", componentLabel: componentApp},
+		"component not managed": {componentLabel: ComponentFunctionRuntime},
+	} {
+		for _, action := range []string{"/connect", "/disconnect"} {
+			engine, proxy := newProxyWith(t, policy)
+			engine.containers["excalibase-provisioning"] = map[string]string{}
+			engine.netLabels = map[string]map[string]string{fnName: labels}
+			resp := call(t, proxy.URL, http.MethodPost, "/v1.47/networks/"+fnName+action, `{"Container":"excalibase-provisioning"}`)
+			if resp.StatusCode != http.StatusForbidden {
+				t.Errorf("%s%s = %d, want refused", name, action, resp.StatusCode)
+			}
+		}
+	}
+}
+
+// A network the engine cannot read is not admitted; one that is gone is refused on a join and
+// forwarded on a leave, where the engine's own answer is the useful one.
+func TestHandlerFailsClosedWhenTheFunctionNetworkCannotBeRead(t *testing.T) {
+	policy := appsPolicy()
+	policy.FunctionCaller = "excalibase-provisioning"
+	fnName := policy.NetworkPrefix + "fn-0123456789ab"
+	path := "/v1.47/networks/" + fnName
+	engine, proxy := newProxyWith(t, policy)
+	engine.containers["excalibase-provisioning"] = map[string]string{}
+	engine.netLabels = map[string]map[string]string{fnName: functionNetworkLabels(policy)}
+	engine.brokenNets = map[string]bool{fnName: true}
+	for _, action := range []string{"/connect", "/disconnect"} {
+		if resp := call(t, proxy.URL, http.MethodPost, path+action, `{"Container":"excalibase-provisioning"}`); resp.StatusCode == http.StatusOK {
+			t.Errorf("unreadable network%s was forwarded", action)
+		}
+	}
+	engine.netLabels = map[string]map[string]string{}
+	engine.brokenNets = nil
+	if resp := call(t, proxy.URL, http.MethodPost, path+"/connect", `{"Container":"excalibase-provisioning"}`); resp.StatusCode != http.StatusForbidden {
+		t.Errorf("join of a missing network = %d, want refused", resp.StatusCode)
+	}
+	if resp := call(t, proxy.URL, http.MethodPost, path+"/disconnect", `{"Container":"excalibase-provisioning"}`); resp.StatusCode != http.StatusOK {
+		t.Errorf("leave of a missing network = %d, want forwarded", resp.StatusCode)
 	}
 }
 

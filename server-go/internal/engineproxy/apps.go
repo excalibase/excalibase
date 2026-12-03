@@ -3,6 +3,8 @@ package engineproxy
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -318,11 +320,29 @@ func (p Policy) requireManagedLabel(what string, raw any) error {
 	return nil
 }
 
-// checkFunctionCaller admits the function caller on a function runtime's own network alone.
-func (p Policy) checkFunctionCaller(network string) error {
+// checkFunctionCaller admits the function caller on a function runtime's own network alone: the name
+// is the runtime's and the network carries the managed and function-runtime labels, which only the
+// engine's own runtime creates. A network the engine cannot read is not admitted; one that is gone is
+// refused on a join and forwarded on a leave, where the engine's answer says so.
+func (h *Handler) checkFunctionCaller(ctx context.Context, network string, disconnect bool) error {
+	p := h.policy
 	prefix := p.NetworkPrefix + FunctionNetworkPrefix
 	if p.NetworkPrefix == "" || !strings.HasPrefix(network, prefix) || len(network) <= len(prefix) {
 		return refuse("%s may join only function runtime networks, not %q", p.FunctionCaller, network)
+	}
+	var found struct{ Labels map[string]string }
+	err := h.inspect(ctx, "/networks/"+url.PathEscape(network), &found)
+	if errors.Is(err, errNoSuchThing) && disconnect {
+		return nil
+	}
+	if errors.Is(err, errNoSuchThing) {
+		return refuse("%s may join only function runtime networks, and %q does not exist", p.FunctionCaller, network)
+	}
+	if err != nil {
+		return fmt.Errorf("read network %q: %w", network, err)
+	}
+	if found.Labels[p.ManagedLabel] != "true" || found.Labels[componentLabel] != ComponentFunctionRuntime {
+		return refuse("%s may join only function runtime networks, and %q is not one", p.FunctionCaller, network)
 	}
 	return nil
 }
@@ -438,7 +458,7 @@ func (h *Handler) checkMember(r *http.Request, network string, body []byte, disc
 		return nil
 	}
 	if h.policy.FunctionCaller != "" && container == h.policy.FunctionCaller {
-		return h.policy.checkFunctionCaller(network)
+		return h.checkFunctionCaller(r.Context(), network, disconnect)
 	}
 	if !disconnect {
 		if err := h.checkBuildEgressMember(r, network, container); err != nil {
