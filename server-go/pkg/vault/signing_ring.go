@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -219,10 +220,10 @@ func (k *SigningKeys) apply(change func(*SigningRing) error) error {
 		// Mirror what the ring holds now: a rival step may have replaced the key this step wrote.
 		latest, err := k.Load()
 		if err != nil {
-			return fmt.Errorf("%w: %v", ErrLegacyNotMirrored, err)
+			return notMirrored(err)
 		}
 		if err := k.mirror(latest.Current); err != nil {
-			return fmt.Errorf("%w: %v", ErrLegacyNotMirrored, err)
+			return notMirrored(err)
 		}
 	}
 	return nil
@@ -263,6 +264,25 @@ func (k *SigningKeys) mirrorLegacy(key RingKey) error {
 			}
 		}
 		return err
+	}
+	return nil
+}
+
+// IsSigningRingPath: the vault path of the ring itself, which only the rotation routes may change.
+func IsSigningRingPath(path string) bool { return path == signingRingPath }
+
+// CoversSigningRing: a delete of every secret under prefix would remove the ring.
+func CoversSigningRing(prefix string) bool { return strings.HasPrefix(signingRingPath, prefix) }
+
+// legacyMatches refuses while the legacy public leaf holds a key other than the ring's current one.
+func (k *SigningKeys) legacyMatches(current RingKey) error {
+	leaf, err := k.v.Get(legacyPublicPath)
+	if err != nil {
+		return notMirrored(err)
+	}
+	kid, err := KIDFromPublicPEM(leaf["key"])
+	if err != nil || kid != current.KID {
+		return ErrLegacyNotMirrored
 	}
 	return nil
 }
@@ -328,6 +348,16 @@ func (k *SigningKeys) Promote() error {
 
 // Retire drops the previous key once no token it signed can still be live.
 func (k *SigningKeys) Retire() error {
+	ring, err := k.Load()
+	if err != nil {
+		return err
+	}
+	if ring.Previous != nil {
+		// Once the previous key is gone, the legacy leaves must not still hold it.
+		if err := k.legacyMatches(ring.Current); err != nil {
+			return err
+		}
+	}
 	return k.apply(func(ring *SigningRing) error {
 		if ring.Previous == nil {
 			return ErrNoPrevious
@@ -381,3 +411,5 @@ func (k *SigningKeys) Status() (RingStatus, error) {
 	}
 	return status, nil
 }
+
+func notMirrored(cause error) error { return fmt.Errorf("%w: %v", ErrLegacyNotMirrored, cause) }

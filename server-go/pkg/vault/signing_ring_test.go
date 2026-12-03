@@ -544,3 +544,43 @@ func TestRetireAfterIsThePromoteTimePlusTheTokenLifetimePlusTheMargin(t *testing
 		}
 	}
 }
+
+// A retire drops the previous key for good; while the legacy leaves still hold it, the platform signer and a
+// fresh auth would fall back to a key the ring no longer publishes.
+func TestRetireRefusesWhileTheLegacyLeavesHoldAnotherKey(t *testing.T) {
+	f := newRingFixture(t)
+	oldPublic := f.legacyPublic()
+	_ = f.keys.Stage()
+	f.advance(testPublishWindow)
+	_ = f.keys.Promote()
+	f.advance(testAccessTTL + RetireMargin)
+	if err := f.v.Put("pki/signing/public", legacyLeaf(oldPublic)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.keys.Retire(); !errors.Is(err, ErrLegacyNotMirrored) {
+		t.Fatalf("retire with a stale legacy copy = %v, want ErrLegacyNotMirrored", err)
+	}
+	if f.load().Previous == nil {
+		t.Fatal("a refused retire must leave the previous key in the ring")
+	}
+	if err := f.keys.MirrorLegacy(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.keys.Retire(); err != nil {
+		t.Fatalf("retire after mirror-legacy: %v", err)
+	}
+}
+
+func TestCoversSigningRingNamesEveryPrefixThatWouldDeleteTheRing(t *testing.T) {
+	for prefix, want := range map[string]bool{
+		"pki/signing/ring": true, "pki/signing": true, "pki": true, "p": true,
+		"pki/signing/private": false, "projects/x": false, "pki/signing/ring2": false,
+	} {
+		if got := CoversSigningRing(prefix); got != want {
+			t.Errorf("CoversSigningRing(%q) = %v, want %v", prefix, got, want)
+		}
+	}
+	if !IsSigningRingPath("pki/signing/ring") || IsSigningRingPath("pki/signing/private") {
+		t.Error("IsSigningRingPath must match only the ring entry")
+	}
+}

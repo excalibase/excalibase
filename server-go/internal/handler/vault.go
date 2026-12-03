@@ -544,6 +544,9 @@ func (h *VaultHandler) GetSecret(w http.ResponseWriter, r *http.Request) {
 
 func (h *VaultHandler) PutSecret(w http.ResponseWriter, r *http.Request) {
 	path := extractSecretPath(r)
+	if refuseSigningRing(w, vault.IsSigningRingPath(path)) {
+		return
+	}
 	var data map[string]string
 	if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
 		httpError(w, errInvalidBody, http.StatusBadRequest)
@@ -574,6 +577,9 @@ func (h *VaultHandler) PutSecret(w http.ResponseWriter, r *http.Request) {
 
 func (h *VaultHandler) DeleteSecret(w http.ResponseWriter, r *http.Request) {
 	path := extractSecretPath(r)
+	if refuseSigningRing(w, vault.IsSigningRingPath(path)) {
+		return
+	}
 	unlock, err := lockFunctionSecrets(r.Context(), path)
 	if err != nil {
 		answerSecretsLockFailure(w, err)
@@ -599,6 +605,9 @@ func (h *VaultHandler) DeletePrefix(w http.ResponseWriter, r *http.Request) {
 		httpError(w, "prefix is required", http.StatusBadRequest)
 		return
 	}
+	if refuseSigningRing(w, vault.CoversSigningRing(prefix)) {
+		return
+	}
 	deleted, err := h.v.DeletePrefix(prefix)
 	if err != nil {
 		if errors.Is(err, vault.ErrSealed) {
@@ -609,6 +618,15 @@ func (h *VaultHandler) DeletePrefix(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"deleted": deleted})
+}
+
+// refuseSigningRing answers 403 when the request would change the signing-key ring outside its own routes,
+// which check the rotation rules, write with compare-and-set and audit every step.
+func refuseSigningRing(w http.ResponseWriter, touches bool) bool {
+	if touches {
+		httpError(w, "the signing-key ring is changed only through /api/admin/signing-key", http.StatusForbidden)
+	}
+	return touches
 }
 
 // lockFunctionSecrets takes the project's function-secrets lock when the path
