@@ -34,6 +34,7 @@ type mockUserStore struct {
 	users        map[string]*domain.User
 	failSave     bool
 	failList     bool
+	failExists   bool
 	failDelete   bool
 	failPassword bool
 }
@@ -91,6 +92,20 @@ func (s *mockUserStore) FindAllUsers(_ context.Context) ([]*domain.User, error) 
 		list = append(list, u)
 	}
 	return list, nil
+}
+
+func (s *mockUserStore) HasHumanUser(_ context.Context) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.failExists {
+		return false, errors.New("db error")
+	}
+	for _, u := range s.users {
+		if !u.IsService() {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (s *mockUserStore) DeleteUser(_ context.Context, id string) error {

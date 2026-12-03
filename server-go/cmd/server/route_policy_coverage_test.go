@@ -298,6 +298,7 @@ func policyDeps(t *testing.T, instances *fakestore.Instances, platform *fakePlat
 	// project; the production limits would answer 429 instead of the
 	// authorization outcome under test.
 	deps.rlUnauth = custommw.RateLimit(custommw.PerIP, 1_000_000, time.Minute)
+	deps.rlStatus = custommw.RateLimit(custommw.PerIP, 1_000_000, time.Minute)
 	deps.rlAuthed = custommw.RateLimit(custommw.PerUser, 1_000_000, time.Minute)
 	deps.rlDataPlane = custommw.RateLimit(custommw.PerProjectAndUser, 1_000_000, time.Second)
 	// The mail budget is production's, because a test that raised it would
@@ -654,7 +655,7 @@ func TestSetupStatusIsRateLimited(t *testing.T) {
 	instances := fakestore.NewInstances()
 	platform := &fakePlatform{Orgs: fakestore.NewOrgs(), Tokens: fakestore.NewTokens()}
 	deps := policyDeps(t, instances, platform, edgefn.NewFunctionStore(t.TempDir()))
-	deps.rlUnauth = custommw.RateLimit(custommw.PerIP, 2, time.Minute)
+	deps.rlStatus = custommw.RateLimit(custommw.PerIP, 2, time.Minute)
 	router := buildRouter(config.AppConfig{DeploymentMode: "cloud"}, platform, instances, deps)
 
 	codes := make([]int, 0, 4)
@@ -665,6 +666,76 @@ func TestSetupStatusIsRateLimited(t *testing.T) {
 	}
 	if codes[len(codes)-1] != http.StatusTooManyRequests {
 		t.Fatalf("four anonymous polls answered %v; the last must be refused", codes)
+	}
+}
+
+// Polling the status reads must not spend the budget of login, register and sign-in:
+// a Studio that loads a page cannot lock its own user out of signing in, and a client
+// that hammers login cannot make Studio's first-run check fail.
+func TestStatusReadsKeepToTheirOwnBucket(t *testing.T) {
+	instances := fakestore.NewInstances()
+	platform := &fakePlatform{Orgs: fakestore.NewOrgs(), Tokens: fakestore.NewTokens()}
+	deps := policyDeps(t, instances, platform, edgefn.NewFunctionStore(t.TempDir()))
+	deps.rlUnauth = custommw.RateLimit(custommw.PerIP, 1, time.Minute)
+	deps.rlStatus = custommw.RateLimit(custommw.PerIP, 1_000, time.Minute)
+	router := buildRouter(config.AppConfig{DeploymentMode: "cloud"}, platform, instances, deps)
+
+	login := func() int {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{"username":"nobody@example.test","password":"x"}`)))
+		return w.Code
+	}
+	login()
+	if got := login(); got != http.StatusTooManyRequests {
+		t.Fatalf("the second login answered %d; the credential budget of 1 must refuse it", got)
+	}
+	for _, path := range []string{"/api/auth/setup-status", "/api/setup/status"} {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code == http.StatusTooManyRequests {
+			t.Fatalf("GET %s answered 429 after the credential budget was spent: it shares that bucket", path)
+		}
+	}
+}
+
+// The status reads are still limited, by their own budget.
+func TestStatusReadsAreStillLimitedOnTheirOwn(t *testing.T) {
+	instances := fakestore.NewInstances()
+	platform := &fakePlatform{Orgs: fakestore.NewOrgs(), Tokens: fakestore.NewTokens()}
+	deps := policyDeps(t, instances, platform, edgefn.NewFunctionStore(t.TempDir()))
+	deps.rlStatus = custommw.RateLimit(custommw.PerIP, 2, time.Minute)
+	router := buildRouter(config.AppConfig{DeploymentMode: "cloud"}, platform, instances, deps)
+	last := 0
+	for i := 0; i < 4; i++ {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/auth/setup-status", nil))
+		last = w.Code
+	}
+	if last != http.StatusTooManyRequests {
+		t.Fatalf("four setup-status reads answered %d at the end; the status bucket must refuse past its budget", last)
+	}
+}
+
+// The credential routes stay on the strict credential bucket, whatever the status bucket allows.
+func TestCredentialRoutesStayOnTheCredentialBucket(t *testing.T) {
+	for _, route := range []string{"/api/auth/register", "/api/auth/login", "/api/auth/login/mfa"} {
+		t.Run(route, func(t *testing.T) {
+			instances := fakestore.NewInstances()
+			platform := &fakePlatform{Orgs: fakestore.NewOrgs(), Tokens: fakestore.NewTokens()}
+			deps := policyDeps(t, instances, platform, edgefn.NewFunctionStore(t.TempDir()))
+			deps.rlUnauth = custommw.RateLimit(custommw.PerIP, 1, time.Minute)
+			deps.rlStatus = custommw.RateLimit(custommw.PerIP, 1_000, time.Minute)
+			router := buildRouter(config.AppConfig{DeploymentMode: "cloud"}, platform, instances, deps)
+			post := func() int {
+				w := httptest.NewRecorder()
+				router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, route, strings.NewReader(`{"username":"nobody@example.test","password":"x"}`)))
+				return w.Code
+			}
+			post()
+			if got := post(); got != http.StatusTooManyRequests {
+				t.Fatalf("the second POST %s answered %d; it must spend the credential budget of 1", route, got)
+			}
+		})
 	}
 }
 

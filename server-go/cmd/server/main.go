@@ -1318,7 +1318,9 @@ type handlerDeps struct {
 	// rateTable holds the shared rate-limit windows; the leader sweeps the expired ones.
 	rateTable *ratelimit.Postgres
 	rlUnauth  func(http.Handler) http.Handler
-	rlAuthed  func(http.Handler) http.Handler
+	// rlStatus limits the anonymous status reads (setup and setup-status) in a bucket of their own, so polling them never spends the credential budget of rlUnauth.
+	rlStatus func(http.Handler) http.Handler
+	rlAuthed func(http.Handler) http.Handler
 	// rlTrustVerify caps the trust card's calls per account; the wait between two checks is the real limit (EXC-899).
 	rlTrustVerify func(http.Handler) http.Handler
 	rlDataPlane   func(http.Handler) http.Handler
@@ -2275,6 +2277,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		},
 		rateTable:              rateTable,
 		rlUnauth:               sharedLimit(rateCounter, "unauth", custommw.PerIP, 30, time.Minute),
+		rlStatus:               sharedLimit(rateCounter, "status-reads", custommw.PerIP, statusReadsPerMinute, time.Minute),
 		rlAuthed:               custommw.RateLimit(custommw.PerUser, 600, time.Minute),
 		rlDataPlane:            custommw.RateLimit(custommw.PerProjectAndUser, 120, time.Second),
 		rlMailSend:             sharedLimit(rateCounter, "mail-send", custommw.PerUser, 5, time.Hour),
@@ -2641,7 +2644,7 @@ func mountSimpleAuthRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storage.
 	// exists), so RequireAuth sits on the install route inside Routes instead
 	// of on the whole subtree, and the per-IP limiter carries the poll.
 	r.Route("/api/setup", func(r chi.Router) {
-		d.setupHandler.Routes(r, d.rlUnauth)
+		d.setupHandler.Routes(r, d.rlStatus)
 	})
 	r.Route("/api/parameter-groups", func(r chi.Router) {
 		r.Use(auth.RequireAuth)
@@ -2704,6 +2707,10 @@ func buildSSOProvidersHandler(cfg config.AppConfig, vc vaultclient.VaultClient, 
 	return handler.NewSSOProvidersHandler(names, vc, cfg.StudioURL, audit)
 }
 
+// statusReadsPerMinute is the anonymous status reads one network may make per minute: a page load
+// makes one or two, and the wizard polls every 5 s, so a shared office address stays under it.
+const statusReadsPerMinute = 120
+
 // tokenCreateBudget is how many personal access tokens one user may mint per
 // hour. Install scripts mint two; nobody legitimately needs more than a few.
 const tokenCreateBudget = 20
@@ -2749,7 +2756,7 @@ func mountAuthRoutes(r *chi.Mux, d *handlerDeps) {
 		r.With(d.rlUnauth, authBody).Post("/register", d.authHandler.Register)
 		r.With(d.rlUnauth, authBody).Post("/login", d.authHandler.Login)
 		r.With(d.rlUnauth, authBody).Post("/login/mfa", d.studioMFAHandler.CompleteLogin)
-		r.With(d.rlUnauth).Get("/setup-status", d.authHandler.GetSetupStatus)
+		r.With(d.rlStatus).Get("/setup-status", d.authHandler.GetSetupStatus)
 		r.Route("/oauth", func(r chi.Router) { d.oauthHandler.Routes(r, d.rlUnauth) })
 		r.With(d.rlAuthed).Post("/logout", d.authHandler.Logout)
 		r.With(auth.RequireAuth, d.rlAuthed).Get("/me", d.authHandler.Me)

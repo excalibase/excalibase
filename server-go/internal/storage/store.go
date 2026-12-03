@@ -471,6 +471,8 @@ type UserStore interface {
 	// FindUserByEmail matches the address ignoring case.
 	FindUserByEmail(ctx context.Context, email string) (*domain.User, error)
 	FindAllUsers(ctx context.Context) ([]*domain.User, error)
+	// HasHumanUser reports whether any account that is not a service principal exists.
+	HasHumanUser(ctx context.Context) (bool, error)
 	DeleteUser(ctx context.Context, id string) error
 	// UpdateUserPassword writes the already-hashed password to the user
 	// record by username. Hashing is the caller's responsibility.
