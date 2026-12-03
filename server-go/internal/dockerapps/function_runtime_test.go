@@ -242,7 +242,7 @@ func TestFunctionRuntimeWithoutAnAllowlistGetsNoAddressOnTheHostWhereTheEngineCa
 // Everything that changes a project's runtime takes the project's lock, so a suspension, a start, a
 // deletion or a cap cannot land between a remake's removal and its creation.
 func TestChangesToAProjectsRuntimeWaitForTheProjectsLock(t *testing.T) {
-	host, _ := functionRuntime(t, nil)
+	host, engine := functionRuntime(t, nil)
 	ctx := context.Background()
 	if err := host.Ensure(ctx, functionScope, functionSpec()); err != nil {
 		t.Fatal(err)
@@ -255,6 +255,10 @@ func TestChangesToAProjectsRuntimeWaitForTheProjectsLock(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			release := host.lockScope(functionScope)
+			// An Ensure that got past the lock would read the network first and fail at once.
+			engine.mu.Lock()
+			engine.networkInspectErr = errors.New("engine unavailable")
+			engine.mu.Unlock()
 			done := make(chan error, 1)
 			go func() { done <- change() }()
 			select {
@@ -263,6 +267,9 @@ func TestChangesToAProjectsRuntimeWaitForTheProjectsLock(t *testing.T) {
 				t.Fatalf("%s ran while the project's lock was held", name)
 			case <-time.After(50 * time.Millisecond):
 			}
+			engine.mu.Lock()
+			engine.networkInspectErr = nil
+			engine.mu.Unlock()
 			release()
 			if err := <-done; err != nil {
 				t.Fatal(err)
