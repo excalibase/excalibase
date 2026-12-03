@@ -169,6 +169,7 @@ func seedStuckContainer(t *testing.T, store *Store, project, orgID, orgName stri
 		mustExec(t, store, `INSERT INTO sites (id, project_id, name, hostname, created_by) VALUES ($1, $2, $1, $1||'.test', 'u-1')`, fmt.Sprintf("%s-s%d", project, i), project)
 	}
 	mustExec(t, store, `DELETE FROM database_instances WHERE project_id = $1`, project)
+	mustExec(t, store, `UPDATE projects SET status = 'DELETED' WHERE id = $1`, id) // what the database teardown does when something still holds the container
 	return id
 }
 
@@ -211,11 +212,10 @@ func TestStuckContainersListMarkedOnesWithTheOrgTheyBlockAndWhatHoldsThem(t *tes
 	}
 }
 
-// Held is judged as the sweep judges it: by container_id, or by the project id the container was made for.
+// Held is judged by container_id, which every app and site carries now; the container's own legacy project id is no longer needed to find them.
 func TestStuckContainersAreHeldByEitherLinkAlone(t *testing.T) {
 	store := testStore(t)
 	byProjectID := seedStuckContainer(t, store, "proj-by-pid", "org-a", "Acme", 1, 0)
-	mustExec(t, store, `UPDATE apps SET container_id = NULL WHERE project_id = 'proj-by-pid'`)
 	byContainerID := seedStuckContainer(t, store, "proj-by-cid", "org-b", "Beta", 0, 1)
 	mustExec(t, store, `UPDATE projects SET legacy_id = NULL WHERE id = $1`, byContainerID)
 
