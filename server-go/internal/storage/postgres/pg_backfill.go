@@ -127,7 +127,7 @@ func (b *BackfillJobs) Reopen(ctx context.Context, projectID, id string) (backfi
 		return backfill.Job{}, fmt.Errorf("resume backfill: %w", err)
 	}
 	defer tx.Rollback()
-	row := tx.QueryRowContext(ctx, reopenSQL, projectID, id)
+	row := tx.QueryRowContext(ctx, reopenSQL, projectID, id) // NOSONAR: a constant statement, the values are bound
 	job, err := scanBackfill(row)
 	var violation *pq.Error
 	switch {
@@ -153,7 +153,7 @@ func (b *BackfillJobs) Reopen(ctx context.Context, projectID, id string) (backfi
 // them so another process does not take them too, and gives each a new
 // generation so a runner that is merely slow can no longer save.
 func (b *BackfillJobs) ClaimStale(ctx context.Context, olderThan time.Duration) ([]backfill.Job, error) {
-	rows, err := b.db.QueryContext(ctx, claimStaleSQL, olderThan.Seconds())
+	rows, err := b.db.QueryContext(ctx, claimStaleSQL, olderThan.Seconds()) // NOSONAR: a constant statement, the value is bound
 	if err != nil {
 		return nil, fmt.Errorf("claim backfills: %w", err)
 	}
