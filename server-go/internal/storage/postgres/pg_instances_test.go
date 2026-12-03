@@ -183,11 +183,8 @@ func seedProjectOwnedRows(t *testing.T, store *Store, projectID string) {
 		`INSERT INTO access_tokens (token_hash, token_prefix, user_id, name, project_id) VALUES ($1||'-tok', 'exc_', $1||'-user', 'n', $1)`,
 		`INSERT INTO request_metric_totals (project_id, family, updated_at) VALUES ($1, 'graphql', now())`,
 		`INSERT INTO log_drains (id, project_id, name, kind, cursor_ns, next_attempt_at) VALUES ($1||'-ld', $1, 'n', 'https', 0, now())`,
-<<<<<<< HEAD
 		`INSERT INTO retry_attempts (project_id, attempted_at) VALUES ($1, now())`,
-=======
 		`INSERT INTO backfill_jobs (id, project_id, dialect, table_name, key_column, statement, batch_size, status) VALUES ($1||'-bf', $1, 'postgres', 't', 'id', 'UPDATE t SET a = 1', 100, 'stopped')`,
->>>>>>> d255ec2f (EXC-935: deleting a project removes its backfill jobs)
 	}
 	for _, stmt := range statements {
 		if _, err := store.DB().Exec(stmt, projectID); err != nil {
