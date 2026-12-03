@@ -87,7 +87,7 @@ if [ ! -x "$DENO_BIN" ]; then
   exit 1
 fi
 cd "$DENO_DIR"
-RUNTIME_SECRET="$DENO_RUNTIME_SECRET" "$DENO_BIN" run \
+RUNTIME_SECRET="$DENO_RUNTIME_SECRET" RUNTIME_SECRET_FROM_ENV=1 "$DENO_BIN" run \
   --allow-env --allow-net --allow-read --unstable-worker-options \
   server.ts > "$DATA_DIR/deno.log" 2>&1 &
 DENO_PID=$!

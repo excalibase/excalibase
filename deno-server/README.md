@@ -6,7 +6,7 @@ handler shape.
 
 ## Runtime secret
 
-The runtime reads its shared secret from the file named by `RUNTIME_SECRET_FILE` (the image grants `/run/secrets/runtime-secret` and no other path), so it is not in the container's configuration. `RUNTIME_SECRET` in the environment is read only with `RUNTIME_SECRET_FROM_ENV=1`, and not beside a file. Function code reaches neither: workers run with `env: false` and a read grant for the vendored library alone.
+The runtime reads its shared secret from the file named by `RUNTIME_SECRET_FILE` (the image grants `/run/secrets/runtime-secret` and no other path), so it is not in the container's configuration. `RUNTIME_SECRET` in the environment is read only with `RUNTIME_SECRET_FROM_ENV=1`, and not beside a file. Function code reaches neither: workers run with `env: false` and a read grant for the vendored library alone, and the main thread revokes its own right to the file once it has read it (Deno checks a worker's `import` of a `file:` URL against the main thread's grants).
 
 ## Architecture
 

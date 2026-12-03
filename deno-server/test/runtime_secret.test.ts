@@ -11,6 +11,17 @@ export default async () => {
   for (const path of ["RUNTIME_SECRET_FILE_PATH", "/proc/self/environ", "/proc/1/environ", "/run/secrets/runtime-secret"]) {
     try { out[path] = "READ " + (await Deno.readTextFile(path)).slice(0, 40); } catch (_) { out[path] = "refused"; }
   }
+  // A worker's import of a file: URL is checked against the main thread's grants, not its own.
+  for (const spec of [{ with: undefined }, { with: { type: "text" } }]) {
+    const key = "import" + (spec.with ? " as text" : "");
+    try {
+      const imported = spec.with ? await import("file://RUNTIME_SECRET_FILE_PATH", spec) : await import("file://RUNTIME_SECRET_FILE_PATH");
+      out[key] = "READ " + String(imported.default).slice(0, 40);
+    } catch (err) {
+      const message = String(err.message);
+      out[key] = (message + String(err.stack)).includes("test-runtime-secret") ? "LEAKED in the error" : /Requires read access|NotCapable|PermissionDenied|is not a valid module type/.test(message) ? "refused" : "UNEXPECTED " + message.slice(0, 80);
+    }
+  }
   try { out.denoEnv = String(Deno.env.get("RUNTIME_SECRET")) + "|" + String(Deno.env.get("RUNTIME_SECRET_FILE")); } catch (_) { out.denoEnv = "refused"; }
   try { out.processEnv = String(process.env.RUNTIME_SECRET) + "|" + String(process.env.RUNTIME_SECRET_FILE); } catch (_) { out.processEnv = "refused"; }
   return Response.json(out);
@@ -38,7 +49,7 @@ Deno.test({
   async fn() {
     const rt = await startRuntime({ v2Enabled: true, secretFile: true, imageEnvPermissions: true });
     try {
-      await rt.deploy("p__probe", PROBE.replace("RUNTIME_SECRET_FILE_PATH", rt.secretFilePath ?? "missing"));
+      await rt.deploy("p__probe", PROBE.replaceAll("RUNTIME_SECRET_FILE_PATH", rt.secretFilePath ?? "missing"));
       const res = await rt.invoke("p__probe", {});
       assertEquals(res.status, 200, res.body);
       const seen = JSON.parse(res.body) as Record<string, string>;

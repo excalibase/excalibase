@@ -69,13 +69,25 @@ const probe = `export default async () => {
   for (const path of ["/run/secrets/runtime-secret", "/proc/self/environ", "/proc/1/environ"]) {
     try { out[path] = "READ " + (await Deno.readTextFile(path)).slice(0, 20); } catch (_) { out[path] = "refused"; }
   }
+  // A worker's import of a file: URL is checked against the main thread's grants, not the worker's own.
+  for (const [key, attributes] of [["import", undefined], ["import as text", { with: { type: "text" } }]]) {
+    try {
+      const imported = attributes ? await import("file:///run/secrets/runtime-secret", attributes) : await import("file:///run/secrets/runtime-secret");
+      out[key] = "READ " + String(imported.default).slice(0, 20);
+    } catch (err) {
+      const text = String(err.message) + String(err.stack);
+      out[key] = text.includes("offline") ? "LEAKED in the error" : /Requires read access|NotCapable|PermissionDenied|is not a valid module type/.test(text) ? "refused" : "UNEXPECTED " + text.slice(0, 80);
+    }
+  }
   try { out.env = String(Deno.env.get("RUNTIME_SECRET")) + "|" + String(Deno.env.get("RUNTIME_SECRET_FILE")); } catch (_) { out.env = "refused"; }
   return Response.json(out);
 };`;
 await fetch("http://localhost:8000/deploy", { method: "POST", headers, body: JSON.stringify({ id: "p__secretprobe", code: probe, secrets: {} }) }).then((r) => r.body?.cancel());
+
 const probed = await (await fetch("http://localhost:8000/invoke/p__secretprobe", {
   method: "POST", headers, body: JSON.stringify({ method: "POST", url: "/invoke/p__secretprobe", headers: {}, body: "{}" }),
 })).json();
+
 const reached = Object.entries(JSON.parse(probed.body) as Record<string, string>).filter(([key, got]) => key === "env" ? got !== "undefined|undefined" && got !== "refused" : got !== "refused");
 const secretOk = reached.length === 0;
 console.log(`${secretOk ? "ok" : "FAIL"} function code cannot read the secret, reached: ${JSON.stringify(reached)}`);

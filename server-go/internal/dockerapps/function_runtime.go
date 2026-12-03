@@ -232,6 +232,8 @@ func (f *FunctionRuntime) ensureNetwork(ctx context.Context, scope string) error
 func functionEnv(spec k8s.DenoRuntimeSpec, memoryBytes int64) []string {
 	env := []string{
 		"RUNTIME_SECRET=" + spec.RuntimeSecret,
+		// The image reads its secret from a file unless told otherwise; this host still hands it over in the environment.
+		"RUNTIME_SECRET_FROM_ENV=1",
 		"ALLOWED_HOSTS=" + edgefn.EgressEnvValue(edgefn.MergeEgressHosts(spec.AllowedHosts, spec.PlatformHosts)),
 		"EXCALIBASE_FUNCTIONS_V2=1",
 		"EXCALIBASE_MEMORY_LIMIT_BYTES=" + strconv.FormatInt(memoryBytes, 10),

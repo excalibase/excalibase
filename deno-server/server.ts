@@ -35,7 +35,7 @@
 // workspace; once the worker bundler is added (Phase 2/3) it will resolve
 // via a `file:` spec rather than the npm registry.
 
-import { loadRuntimeSecret } from "./runtime/runtime_secret.ts";
+import { loadAndSealRuntimeSecret } from "./runtime/runtime_secret.ts";
 import { newId } from "./runtime/ids.ts";
 import { MutationScopes } from "./runtime/mutation_scopes.ts";
 import { drainThenExit, shutdownDrainMs } from "./runtime/shutdown.ts";
@@ -143,7 +143,7 @@ function constantTimeEqual(a: string, b: string): boolean {
 
 let RUNTIME_SECRET: string;
 try {
-  RUNTIME_SECRET = loadRuntimeSecret(Deno.env, (path) => Deno.readTextFileSync(path));
+  RUNTIME_SECRET = loadAndSealRuntimeSecret(Deno.env, (path) => Deno.readTextFileSync(path), (path) => Deno.permissions.revokeSync({ name: "read", path }));
 } catch (err) {
   console.error(`FATAL: ${err instanceof Error ? err.message : String(err)}`);
   Deno.exit(1);

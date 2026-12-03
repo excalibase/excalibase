@@ -105,6 +105,14 @@ export function imageAllowEnvFlag(): string {
 }
 const SERVER_PATH = new URL("../server.ts", import.meta.url).pathname;
 
+/** What the main thread reads in the image: the runtime's own files, the vendored lib, Deno's cache, the secret. */
+function scopedReads(secretFile: string): string[] {
+  const info = new Deno.Command(Deno.execPath(), { args: ["info", "--json"], stdout: "piped" }).outputSync();
+  const denoDir = (JSON.parse(new TextDecoder().decode(info.stdout)) as { denoDir: string }).denoDir;
+  const vendor = Deno.realPathSync("./vendor/excalibase-server");
+  return [SERVER_PATH.replace(/\/server\.ts$/, ""), vendor, Deno.realPathSync(denoDir), denoDirWithClosedLocationData(), secretFile];
+}
+
 // pickPort picks an ephemeral port. Bind+release is racy but acceptable for
 // tests — we retry once on EADDRINUSE inside the spawn loop.
 async function pickPort(): Promise<number> {
@@ -148,7 +156,10 @@ export async function startRuntime(opts: RuntimeOptions = {}): Promise<RuntimeHa
       // The main thread reads the vendored lib and Deno's module cache.
       // Workers remain read-limited (--allow-read here applies to the parent
       // process, not the worker permissions object passed to `new Worker`).
-      "--allow-read",
+      // With a secret file the main thread is scoped as the image scopes it: a worker's `import` of a
+      // file: URL is checked against the main thread's grants, so a blanket grant would let function
+      // code import the secret until the runtime revokes it.
+      opts.secretFile ? `--allow-read=${scopedReads(env.RUNTIME_SECRET_FILE).join(",")}` : "--allow-read",
       "--unstable-worker-options",
       SERVER_PATH,
     ],

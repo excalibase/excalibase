@@ -9,6 +9,16 @@ interface Env {
   get(name: string): string | undefined;
 }
 
+/**
+ * Withdraws the main thread's own right to read the secret file. Deno checks a worker's `import` of a
+ * file: URL against the main thread's grants, not the worker's, so as long as the main thread may read
+ * the file, function code can `import` it and read the secret.
+ */
+export function revokeSecretFileRead(env: Env, revoke: (path: string) => void): void {
+  const file = env.get("RUNTIME_SECRET_FILE");
+  if (file) revoke(file);
+}
+
 /** The secret, or an error that stops the start: a runtime with no secret answers anyone who can reach it. */
 export function loadRuntimeSecret(env: Env, readFile: (path: string) => string): string {
   const file = env.get("RUNTIME_SECRET_FILE");
@@ -25,7 +35,7 @@ export function loadRuntimeSecret(env: Env, readFile: (path: string) => string):
 
 function readSecretFile(path: string, readFile: (path: string) => string): string {
   try {
-    return readFile(path).replace(/\r?\n$/, "");
+    return readFile(path).trim();
   } catch (err) {
     throw new Error(`cannot read the runtime secret file ${path}: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -34,4 +44,14 @@ function readSecretFile(path: string, readFile: (path: string) => string): strin
 function nonEmpty(value: string, message: string): string {
   if (value === "") throw new Error(message);
   return value;
+}
+
+/**
+ * Reads the secret and withdraws the main thread's right to read its file, in that order, before any
+ * worker exists. server.ts calls this and nothing else touches the file.
+ */
+export function loadAndSealRuntimeSecret(env: Env, readFile: (path: string) => string, revoke: (path: string) => void): string {
+  const secret = loadRuntimeSecret(env, readFile);
+  revokeSecretFileRead(env, revoke);
+  return secret;
 }

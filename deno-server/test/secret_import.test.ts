@@ -1,0 +1,30 @@
+// EXC-965: Deno checks a worker's `import` of a file: URL against the main thread's read grants, not
+// the worker's own, so a main thread that may read the secret file would let function code import it.
+// The runtime reads the file once and revokes its own right to it before a worker exists.
+
+import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
+
+Deno.test({
+  name: "exc-965: after loading the secret the main thread cannot read its file, so no worker can import it",
+  async fn() {
+    const dir = Deno.makeTempDirSync({ prefix: "excalibase-import-" });
+    const file = `${dir}/runtime-secret`;
+    const secret = "import-probe-0123456789abcdef";
+    Deno.writeTextFileSync(file, secret);
+    const probe = new URL("./fixtures/secret_import_probe.ts", import.meta.url).pathname;
+    const out = await new Deno.Command(Deno.execPath(), {
+      args: ["run", "--unstable-worker-options", `--allow-read=${file},${new URL("..", import.meta.url).pathname}`, "--allow-env=RUNTIME_SECRET_FILE,RUNTIME_SECRET,RUNTIME_SECRET_FROM_ENV", probe],
+      env: { RUNTIME_SECRET_FILE: file },
+      stdout: "piped",
+      stderr: "piped",
+    }).output();
+    assertEquals(out.code, 0, new TextDecoder().decode(out.stderr));
+    const report = JSON.parse(new TextDecoder().decode(out.stdout).trim().split("\n").at(-1)!) as { secret: string; results: Record<string, string> };
+    assertEquals(report.secret, secret);
+    for (const [name, got] of Object.entries(report.results)) {
+      assert(!got.includes(secret), `${name} leaked the secret: ${got}`);
+      assert(!got.startsWith("GOT"), `${name} loaded the secret file: ${got}`);
+    }
+    assertEquals(Object.keys(report.results).length, 3);
+  },
+});
