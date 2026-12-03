@@ -176,7 +176,8 @@ func TestTriage_FactsHoldNamesAndNeverValues(t *testing.T) {
 	}
 	doc := `{"image":"ghcr.io/acme/vless:1","port":8080,"internalPorts":[{"port":9000,"protocol":"tcp"}],
 		"env":[{"name":"UUID","kind":"literal","value":"canary-value"},{"name":"TOKEN","kind":"secret","secret":{"name":"canary-secret"}}]}`
-	if _, err := store.db.ExecContext(ctx, `INSERT INTO apps (project_id, id, name, status, doc) VALUES ('p-cust', 'a1', 'web', 'running', $1)`, doc); err != nil {
+	seedDatabaseRow(t, store, "p-cust")
+	if _, err := store.seed().ExecContext(ctx, `INSERT INTO apps (project_id, id, name, status, doc) VALUES ('p-cust', 'a1', 'web', 'running', $1)`, doc); err != nil {
 		t.Fatal(err)
 	}
 	id := openReview(t, store, "a1", 60)
@@ -239,7 +240,8 @@ func TestTriage_FactsKeepEnvValuesOutOfTheStoreRead(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
 	doc := `{"image":"img","port":80,"env":[{"name":"A","kind":"literal","value":"canary-value"}]}`
-	if _, err := store.db.ExecContext(ctx, `INSERT INTO apps (project_id, id, name, status, doc) VALUES ('p-cust', 'a1', 'web', 'running', $1)`, doc); err != nil {
+	seedDatabaseRow(t, store, "p-cust")
+	if _, err := store.seed().ExecContext(ctx, `INSERT INTO apps (project_id, id, name, status, doc) VALUES ('p-cust', 'a1', 'web', 'running', $1)`, doc); err != nil {
 		t.Fatal(err)
 	}
 	app, err := store.appFacts(ctx, "p-cust", "a1")
