@@ -1,8 +1,8 @@
 # A customer asks to retry a failed project
 
-Flag `failedretry` must be on (`FEATURE_FAILEDRETRY`); while it is off the route answers `404`. Studio has no
-"Try again" button yet, so a customer retries with `POST /api/provision/{id}/retry` (an organisation Admin).
-Staff step in only when it refuses.
+Flag `failedretry` must be on (`FEATURE_FAILEDRETRY`); while it is off the route answers `404` and Studio
+shows no "Try again" (Studio v2 also has to be on). An organisation Admin retries from the database
+Overview or with `POST /api/provision/{id}/retry`. Staff step in only when it refuses.
 
 1. **Read the refusal.** `409` "the cleanup of the failed attempt is still finishing" or "the failed
    attempt's backups could not be cleared yet": the old namespace is terminating or the backups are not
@@ -10,6 +10,9 @@ Staff step in only when it refuses.
    `Retry-After` header or the message says when. `409` "this project cannot be retried automatically": the
    rollback was not proven complete, or the project is protected, a failed restore or upgrade, a project restored from another project, or already
    runs without a database. `409` "only a failed project can be retried": the project is not failed. On Kubernetes this is also the answer after a retry whose build failed (the project then runs without a database): use `POST /api/provision/{id}/database` for the next attempt.
+   `409` with a plan-budget body: the organisation's plan has no room for the database at its current size;
+   free some room or move the plan, then retry (if the request was already recorded, the audit shows
+   `retry_finished` `refused`).
    `409` "created in another deployment mode": the project belongs to a Kubernetes install and this one is a
    single host, or the other way round. `503` "not available on this install": the attempt or audit store is
    not wired.

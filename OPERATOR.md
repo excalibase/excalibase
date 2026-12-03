@@ -238,9 +238,11 @@ was asked for, and the vault prefix emptied.
 ### Building a failed project's database again
 
 A project whose database failed to build and was rolled back can build it again
-with `POST /api/provision/{id}/retry`. There is no button for it in Studio yet; it is the API only.
+with `POST /api/provision/{id}/retry`, or from Studio v2 (the database's Overview, "Try again").
 It is behind the server flag `failedretry` (off by default: `FEATURE_FAILEDRETRY`
-in the chart's `env` or the single-host `.env`; the route answers `404` while off).
+in the chart's `env` or the single-host `.env`; the route answers `404` while
+off). Studio shows the button to an Admin only when `studio_v2` is on as well, the project is
+`FAILED`, and it is neither running without a database nor restored from another project.
 
 - Who: an Admin of the project's organisation. The request has no body (`{}` is accepted, anything else is `400`; `Prefer: respond-async` answers `202`); the
   project's own recorded choices (engine, version, storage class, parameters,
@@ -249,14 +251,17 @@ in the chart's `env` or the single-host `.env`; the route answers `404` while of
 - When: only a project whose failed build was fully rolled back. On Kubernetes
   that means the rollback log shows every cleanup done, the namespace delete
   included; on a single host, `remove failed build <id>`. Anything else
-  (a failed restore or upgrade, a project running without a database, a
-  deletion-protected one) is refused with `409`.
+  (a failed restore or upgrade, a project restored from another project, a project running
+  without a database, a deletion-protected one) is refused with `409`.
 - Cleanup still finishing: while the old namespace is terminating, or the failed
   attempt's backup files are not cleared yet, the answer is `409` and the
   project is unchanged. This writes no audit row and does not count toward the cap.
 - The cap: 3 attempts an hour per project, at least 5 minutes apart, kept in the
   platform database (`retry_attempts`). Over it the answer is `429` with
   `Retry-After`. `POST /api/provision/{id}/database` does not share it.
+- Plan: the database is built at the organisation's plan as it is now, not the plan the project was
+  first created under, and counts against that plan's budget. A request that does not fit answers `409`
+  with the plan-budget body; one refused after the request was recorded writes `retry_finished` `refused`.
 - What changes: the database name and user (so the connection string), pooler
   and parameter group return to the plan defaults; maintenance window and
   network settings are kept. With one-time credentials on, a new owner password
