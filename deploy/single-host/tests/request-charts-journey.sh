@@ -57,5 +57,9 @@ for target in excalibase-graphql:9464 excalibase-auth:9465 graphql-metrics:9464 
   if $DOCKER exec "$TC" timeout 3 bash -c "exec 3<>/dev/tcp/$host/$port" >/dev/null 2>&1; then reached="$reached $target"; fi
 done
 [ -n "$gip" ] && [ -n "$aip" ] && [ -z "$reached" ] && ok "a tenant container cannot reach the request counters" || ko "counters reached from a tenant:$reached (metrics ips '$gip' '$aip')"
+# The control: the same probe works from the tenant container, on a path the fence leaves open (its own database port).
+$DOCKER exec "$TC" timeout 3 bash -c "exec 3<>/dev/tcp/127.0.0.1/5432" >/dev/null 2>&1 \
+  && ok "(control) the same probe connects from the tenant container to its own database" || ko "the probe itself does not work from the tenant container"
+# EXC-683: a tenant starts no connection to a platform container on the tenants network, graphql's API port included.
 $DOCKER exec "$TC" timeout 3 bash -c "exec 3<>/dev/tcp/excalibase-graphql/10000" >/dev/null 2>&1 \
-  && ok "(control) the same probe reaches graphql's API port" || ko "the probe itself does not work from the tenant container"
+  && ko "a tenant container reached graphql's API port across the tenants network" || ok "a tenant container cannot open a connection to graphql's API port (the tenants fence)"
