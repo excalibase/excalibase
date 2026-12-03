@@ -267,7 +267,11 @@ tenant_rules() {
   # Neighbour discovery between two containers of a bridge is link-local multicast, which the deny list would drop.
   [ "$1" != 6 ] || [ -z "$shared" ] || echo "$TENANT_CHAIN -d ff02::/16 -j RETURN"
   for subnet in $shared; do
-    for member in $members; do echo "$TENANT_CHAIN -s $member -d $subnet -j RETURN"; done
+    for member in $members; do
+      echo "$TENANT_CHAIN -s $member -d $subnet -j RETURN"
+      # A tenant's neighbour advertisement answers a member's solicitation, which conntrack does not track.
+      [ "$1" != 6 ] || echo "$TENANT_CHAIN -s $subnet -d $member -p icmpv6 -j RETURN"
+    done
     echo "$TENANT_CHAIN -d $subnet -j DROP"
   done
   for subnet in $own; do
@@ -353,7 +357,8 @@ chain_holds() {
     case "$rule" in
       # iptables-nft 1.8.10 can answer no to -C here with the rule in place: read the listing instead.
       *" -p icmpv6 -j RETURN")
-        echo "$listed" | grep -qE -- "^-A $2 -p (ipv6-icmp|icmpv6|58) -j RETURN\$" || exit 1 ;;
+        # shellcheck disable=SC2295
+        echo "$listed" | grep -qE -- "^-A ${rule% -p icmpv6 -j RETURN} -p (ipv6-icmp|icmpv6|58) -j RETURN\$" || exit 1 ;;
       *)
         # shellcheck disable=SC2086
         "$1" -w -C $rule 2>/dev/null || exit 1 ;;

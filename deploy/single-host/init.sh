@@ -399,8 +399,9 @@ if [ "$engine" = docker ] && [ -n "$host_firewall" ]; then
   firewall_env="HOST_RESOLV_CONF=$resolv"
   # The tenant fence (EXC-683) sees traffic between two tenant databases only with br_netfilter on; without it the
   # host firewall stays unhealthy and tenants do not start. Say so here, where the fix is one command away.
-  if [ "$(cat "${HOST_BRIDGE_NF_CALL:-/proc/sys/net/bridge/bridge-nf-call-iptables}" 2>/dev/null || echo off)" != 1 ]; then
-    echo "init.sh: warning: net.bridge.bridge-nf-call-iptables is not 1 here (br_netfilter not loaded). The host firewall keeps tenants from reaching each other only with it: sudo modprobe br_netfilter and set it (docs/deployment/docker-local.md, tenant databases), or the firewall stays unhealthy." >&2
+  bridge_nf=${HOST_BRIDGE_NF_DIR:-/proc/sys/net/bridge}
+  if [ "$(cat "$bridge_nf/bridge-nf-call-iptables" 2>/dev/null || echo off)" != 1 ] || [ "$(cat "$bridge_nf/bridge-nf-call-ip6tables" 2>/dev/null || echo off)" != 1 ]; then
+    echo "init.sh: warning: net.bridge.bridge-nf-call-iptables or -ip6tables is not 1 here (br_netfilter not loaded). The host firewall keeps tenants from reaching each other only with it: sudo modprobe br_netfilter and set it (docs/deployment/docker-local.md, tenant databases), or the firewall stays unhealthy." >&2
   fi
 elif [ "$engine" = docker ]; then
   firewall_env="HOST_FIREWALL=off"
