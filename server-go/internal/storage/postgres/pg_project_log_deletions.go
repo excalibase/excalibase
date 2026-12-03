@@ -14,12 +14,12 @@ import (
 // again after its earlier deletion finished is queued afresh.
 func (s *Store) EnqueueProjectLogDeletion(ctx context.Context, d logdelete.Deletion) error {
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO project_log_deletions (project_id, selector, start_at, end_at, next_attempt_at)
-		VALUES ($1, $2, $3, $4, COALESCE($5, now()))
+		INSERT INTO project_log_deletions (project_id, selector, start_at, end_at, next_attempt_at, container_id)
+		VALUES ($1, $2, $3, $4, COALESCE($5, now()), (SELECT container_id FROM database_instances WHERE project_id = $1))
 		ON CONFLICT (project_id) DO UPDATE SET
 			selector = EXCLUDED.selector, start_at = EXCLUDED.start_at, end_at = EXCLUDED.end_at, state = 'pending',
 			attempts = 0, resends = 0, next_attempt_at = EXCLUDED.next_attempt_at, lease_until = NULL,
-			requested_at = NULL, done_at = NULL, last_error = '', queued_at = now()
+			requested_at = NULL, done_at = NULL, last_error = '', queued_at = now(), container_id = EXCLUDED.container_id
 		WHERE project_log_deletions.state IN ('done', 'refused', 'lost')`,
 		d.ProjectID, d.Selector, d.Start, d.End, nullTime(d.NextAttemptAt))
 	if err != nil {

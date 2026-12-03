@@ -23,6 +23,7 @@ func newPreview(id, site, project, ref string) *sites.Preview {
 }
 
 func TestPostgresPreviewOpenIsStablePerRefAndCapped(t *testing.T) {
+	ensureProjects(t, "proj-pv-cap")
 	store := sites.NewPostgresStore(platformDB(t).DB())
 	ctx := context.Background()
 	seedSite(t, store, newSite("pv-cap-a", "proj-pv-cap", "pv-cap-a"))
@@ -46,6 +47,7 @@ func TestPostgresPreviewOpenIsStablePerRefAndCapped(t *testing.T) {
 }
 
 func TestPostgresPreviewInstallCapHoldsUnderConcurrentOpens(t *testing.T) {
+	ensureProjects(t, "proj-pv-race")
 	store := sites.NewPostgresStore(platformDB(t).DB())
 	ctx := context.Background()
 	var total int
@@ -77,6 +79,7 @@ func TestPostgresPreviewInstallCapHoldsUnderConcurrentOpens(t *testing.T) {
 }
 
 func TestPostgresPreviewLeaseFinishRemoveAndDue(t *testing.T) {
+	ensureProjects(t, "proj-pv-life")
 	store := sites.NewPostgresStore(platformDB(t).DB())
 	ctx := context.Background()
 	seedSite(t, store, newSite("pv-life-a", "proj-pv-life", "pv-life-a"))
@@ -143,6 +146,7 @@ func containsPreview(previews []*sites.Preview, id string) bool {
 }
 
 func TestPostgresPreviewServiceRoundTripAndSiteDeletion(t *testing.T) {
+	ensureProjects(t, "proj-pv-svc")
 	db := platformDB(t)
 	store := sites.NewPostgresStore(db.DB())
 	publisher := sitestest.NewPublisher()
@@ -181,6 +185,7 @@ func TestPostgresPreviewServiceRoundTripAndSiteDeletion(t *testing.T) {
 
 // The sweep marks only a preview still idle: a push between its read and its mark spares the preview.
 func TestPostgresPreviewIdleMarkSparesAFreshPreview(t *testing.T) {
+	ensureProjects(t, "proj-pv-idle")
 	store := sites.NewPostgresStore(platformDB(t).DB())
 	ctx := context.Background()
 	seedSite(t, store, newSite("pv-idle-a", "proj-pv-idle", "pv-idle-a"))

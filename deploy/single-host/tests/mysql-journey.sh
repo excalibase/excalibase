@@ -59,10 +59,12 @@ backup_now() {
   done
   mapi "$MAPI/provision/$1/backup/list" | mjson '[b["id"] for b in (d if isinstance(d,list) else d.get("backups",[])) if b.get("status")=="COMPLETED"][-1]'
 }
-backup_keys() {
+# backup_listing <project>: the stored backup objects with their times, for a failure to name.
+backup_listing() {
   $COMPOSE $P run --rm -T --no-deps --entrypoint sh objectstore-setup -c \
-    'rc alias set store "$ENDPOINT" "$BACKUPS_ID" "$BACKUPS_SECRET" >/dev/null && rc ls --recursive store/excalibase-backups/backups/'"$1"'/ 2>/dev/null' 2>/dev/null | grep -c mysql
+    'rc alias set store "$ENDPOINT" "$BACKUPS_ID" "$BACKUPS_SECRET" >/dev/null && rc ls --recursive store/excalibase-backups/backups/'"$1"'/ 2>/dev/null' 2>/dev/null
 }
+backup_keys() { backup_listing "$1" | grep -c mysql; }
 
 echo "== mysql project"
 R=$(mapi -X POST "$MAPI/provision/" -d "{\"projectName\":\"orders\",\"orgId\":\"$ORG\",\"databaseType\":\"MYSQL\",\"mysqlVersion\":\"8.4.9\"}")
@@ -157,6 +159,7 @@ rotation_journey "$MPID" mysql "excalibase-$MPID-mysql"
 echo "== mysql delete purges backups"
 backup_now "$RPID" >/dev/null
 keys=$(backup_keys "$RPID")
+before_deletion=$(backup_listing "$RPID")
 mapi -X PATCH "$MAPI/provision/$RPID/deletion-protection" -d '{"enabled":false}' -o /dev/null
 mapi -X DELETE "$MAPI/provision/$RPID/" -d '{"confirmDeleteBackups":true}' -o /dev/null
 st=$(mwait "$RPID" PENDING_DELETION)
@@ -169,4 +172,8 @@ for i in $(seq 110); do
 done
 left=$(backup_keys "$RPID")
 [ "${keys:-0}" -gt 0 ] && [ "$left" = 0 ] && [ -z "$($DOCKER ps -aq --filter name="excalibase-$RPID-mysql")" ] \
-  && ok "the grace period over, the copy and its backups are gone" || ko "after deletion: $left backup objects left"
+  && [ -z "$($DOCKER volume ls -q --filter name="excalibase-vol-$RPID-mysql")" ] \
+  && ok "the grace period over, the copy, its data volume and its backups are gone" || {
+    ko "after deletion: $left backup objects left, container '$($DOCKER ps -aq --filter name="excalibase-$RPID-mysql")', volume '$($DOCKER volume ls -q --filter name="excalibase-vol-$RPID-mysql")'"
+    echo "info: before the deletion:"; echo "$before_deletion"; echo "info: after:"; backup_listing "$RPID"
+  }

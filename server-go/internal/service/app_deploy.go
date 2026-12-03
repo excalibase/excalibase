@@ -201,6 +201,8 @@ func (s *AppDeployService) SetCorsOriginReleaser(origins CorsOriginReleaser) {
 // PreviewRemover removes every pull request preview of an app: their hidden apps refer to it, so they go first.
 type PreviewRemover interface {
 	RemoveAllOf(ctx context.Context, projectID, appID string) error
+	// RemoveAllInProject removes the previews of every app of the project, for its deletion or suspension.
+	RemoveAllInProject(ctx context.Context, projectID string) error
 }
 
 // SetPreviewRemover makes deleting an app remove its previews first.

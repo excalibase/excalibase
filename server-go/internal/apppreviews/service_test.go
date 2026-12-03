@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,7 +35,38 @@ type fakeStore struct {
 	openedCount int
 	listed      []*Preview
 	ready       map[string]string
+	// due is what the sweep finds; claimErr answers a claim per preview id.
+	due       []*Preview
+	claimErr  map[string]error
+	claimed   []string
+	idleFor   time.Duration
+	stuckFor  time.Duration
+	deleteErr error
+	inProject []*Preview
+	// projects are those holding previews.
+	projects []string
+	// getByID, when set, answers Get by preview id.
+	getByID map[string]*Preview
 }
+
+// fakeMu guards the fakes' records: removals of a project run in parallel.
+var fakeMu sync.Mutex
+
+func (f *fakeStore) Due(_ context.Context, idleFor, stuckFor time.Duration, _ int) ([]*Preview, error) {
+	f.idleFor, f.stuckFor = idleFor, stuckFor
+	return f.due, nil
+}
+func (f *fakeStore) Claim(_ context.Context, _, id string, _, _ time.Duration) error {
+	fakeMu.Lock()
+	defer fakeMu.Unlock()
+	if err := f.claimErr[id]; err != nil {
+		return err
+	}
+	f.claimed = append(f.claimed, id)
+	return nil
+}
+func (f *fakeStore) Projects(context.Context) ([]string, error)              { return f.projects, nil }
+func (f *fakeStore) ListProject(context.Context, string) ([]*Preview, error) { return f.inProject, nil }
 
 func (f *fakeStore) Open(_ context.Context, preview *Preview, maxPerProject, maxInstall int) (*Preview, error) {
 	f.openedCount++
@@ -44,7 +76,13 @@ func (f *fakeStore) Open(_ context.Context, preview *Preview, maxPerProject, max
 	}
 	return preview, f.openErr
 }
-func (f *fakeStore) Get(context.Context, string, string, string) (*Preview, error) {
+func (f *fakeStore) Get(_ context.Context, _, appID, id string) (*Preview, error) {
+	if f.getByID != nil {
+		if held := f.getByID[id]; held != nil && held.AppID == appID {
+			return held, nil
+		}
+		return nil, nil
+	}
 	if f.getFn != nil {
 		return f.getFn(), nil
 	}
@@ -56,12 +94,16 @@ func (f *fakeStore) Get(context.Context, string, string, string) (*Preview, erro
 func (f *fakeStore) List(context.Context, string, string) ([]*Preview, error) { return f.listed, nil }
 func (f *fakeStore) Count(context.Context, string) (int, error)               { return 0, nil }
 func (f *fakeStore) MarkRemoving(_ context.Context, _, id string) error {
+	fakeMu.Lock()
+	defer fakeMu.Unlock()
 	f.removing = append(f.removing, id)
 	return nil
 }
 func (f *fakeStore) Delete(_ context.Context, _, id string) error {
+	fakeMu.Lock()
+	defer fakeMu.Unlock()
 	f.deleted = append(f.deleted, id)
-	return nil
+	return f.deleteErr
 }
 func (f *fakeStore) FindByNumber(_ context.Context, _, _ string, number int) (*Preview, error) {
 	if f.held != nil && f.held.Number == number {
@@ -130,6 +172,8 @@ func cmpOr(value, fallback string) string {
 type fakeTeardown struct {
 	deleted []string
 	err     error
+	// errFor answers a delete of one app id.
+	errFor map[string]error
 	// unwired is a delete that would not remove an app's previews first.
 	unwired bool
 }
@@ -137,7 +181,12 @@ type fakeTeardown struct {
 func (f *fakeTeardown) PreviewRemoverWired() bool { return !f.unwired }
 
 func (f *fakeTeardown) DeleteApp(_ context.Context, _, appID string, _ bool) error {
+	fakeMu.Lock()
+	defer fakeMu.Unlock()
 	f.deleted = append(f.deleted, appID)
+	if err := f.errFor[appID]; err != nil {
+		return err
+	}
 	return f.err
 }
 
@@ -333,7 +382,7 @@ func (p internalParent) Get(projectID, id string) (*apphost.App, error) {
 
 func TestRemove_TakesTheSiblingThenTheRow(t *testing.T) {
 	store := &fakeStore{held: &Preview{ID: "pv1", AppID: testApp, ProjectID: testProject}}
-	apps := &fakeApps{name: "web", siblings: map[string]*apphost.App{"pv-pv1": {ID: "pv-pv1", ProjectID: testProject}}}
+	apps := &fakeApps{name: "web", siblings: map[string]*apphost.App{"pv-pv1": {ID: "pv-pv1", ProjectID: testProject, PreviewOf: testApp}}}
 	teardown := &fakeTeardown{}
 	if err := newServiceWith(store, apps, teardown, 3, nil).Remove(context.Background(), testProject, testApp, "pv1"); err != nil {
 		t.Fatal(err)
@@ -346,7 +395,7 @@ func TestRemove_TakesTheSiblingThenTheRow(t *testing.T) {
 // A teardown that fails leaves the row REMOVING for the sweep to retry; it never drops a row whose container may be alive.
 func TestRemove_AFailedTeardownKeepsTheRowRemoving(t *testing.T) {
 	store := &fakeStore{held: &Preview{ID: "pv1", AppID: testApp, ProjectID: testProject}}
-	apps := &fakeApps{name: "web", siblings: map[string]*apphost.App{"pv-pv1": {ID: "pv-pv1", ProjectID: testProject}}}
+	apps := &fakeApps{name: "web", siblings: map[string]*apphost.App{"pv-pv1": {ID: "pv-pv1", ProjectID: testProject, PreviewOf: testApp}}}
 	teardown := &fakeTeardown{err: errors.New("cluster unreachable")}
 	if err := newServiceWith(store, apps, teardown, 3, nil).Remove(context.Background(), testProject, testApp, "pv1"); err == nil {
 		t.Fatal("a failed teardown reported success")
@@ -465,7 +514,7 @@ func TestRemoveAllOf_RemovesEveryPreviewOfTheApp(t *testing.T) {
 func TestRemoveAllOf_OnePreviewThatStaysStopsItWithTheError(t *testing.T) {
 	one := &Preview{ID: "pv1", AppID: testApp, ProjectID: testProject, Number: 7}
 	store := &fakeStore{listed: []*Preview{one}, getFn: func() *Preview { return one }}
-	apps := &fakeApps{name: "web", siblings: map[string]*apphost.App{"pv-pv1": {ID: "pv-pv1", ProjectID: testProject}}}
+	apps := &fakeApps{name: "web", siblings: map[string]*apphost.App{"pv-pv1": {ID: "pv-pv1", ProjectID: testProject, PreviewOf: testApp}}}
 	err := newServiceWith(store, apps, &fakeTeardown{err: errors.New("pods remain")}, 3, nil).RemoveAllOf(context.Background(), testProject, testApp)
 	if err == nil || !strings.Contains(err.Error(), "#7") || len(store.deleted) != 0 {
 		t.Fatalf("err = %v, deleted %v", err, store.deleted)
@@ -510,7 +559,7 @@ func TestOpen_APreviewsAppAlreadyGoneIsTakenBackWithoutAnError(t *testing.T) {
 
 func TestRemove_AnAppAlreadyGoneStillDropsTheRow(t *testing.T) {
 	store := &fakeStore{held: &Preview{ID: "pv1", AppID: testApp, ProjectID: testProject}}
-	apps := &fakeApps{name: "web", siblings: map[string]*apphost.App{"pv-pv1": {ID: "pv-pv1", ProjectID: testProject}}}
+	apps := &fakeApps{name: "web", siblings: map[string]*apphost.App{"pv-pv1": {ID: "pv-pv1", ProjectID: testProject, PreviewOf: testApp}}}
 	teardown := &fakeTeardown{err: apphost.ErrAppNotFound}
 	if err := newServiceWith(store, apps, teardown, 3, nil).Remove(context.Background(), testProject, testApp, "pv1"); err != nil {
 		t.Fatal(err)
@@ -531,7 +580,7 @@ func TestRemoveAllOf_APreviewAlreadyGoneIsDone(t *testing.T) {
 
 func TestRemoveByNumber_FindsThePullRequestsPreviewAndRemovesIt(t *testing.T) {
 	store := &fakeStore{held: &Preview{ID: "pv1", AppID: testApp, ProjectID: testProject, Number: 9}}
-	apps := &fakeApps{name: "web", siblings: map[string]*apphost.App{"pv-pv1": {ID: "pv-pv1", ProjectID: testProject}}}
+	apps := &fakeApps{name: "web", siblings: map[string]*apphost.App{"pv-pv1": {ID: "pv-pv1", ProjectID: testProject, PreviewOf: testApp}}}
 	teardown := &fakeTeardown{}
 	service := newServiceWith(store, apps, teardown, 3, nil)
 	if err := service.RemoveByNumber(context.Background(), testProject, testApp, 9); err != nil {
@@ -577,5 +626,59 @@ func TestOpen_AParentThatIsGoneWhileTheSiblingIsMadeIsARemovedPreviewNotAFailure
 	}
 	if len(store.failed) != 0 {
 		t.Errorf("the preview was marked failed: %v", store.failed)
+	}
+}
+
+type fakeStanding struct {
+	// answers is what each call says, in order; the last one repeats.
+	answers []bool
+	err     error
+	calls   int
+}
+
+func (f *fakeStanding) Serving(context.Context, string) (bool, error) {
+	f.calls++
+	if f.err != nil {
+		return false, f.err
+	}
+	if len(f.answers) == 0 {
+		return true, nil
+	}
+	return f.answers[min(f.calls, len(f.answers))-1], nil
+}
+
+func serviceWithStanding(store *fakeStore, apps *fakeApps, teardown *fakeTeardown, standing Standing) *Service {
+	return NewService(store, apps, teardown, fakeLimits{perProject: 3},
+		Options{Route: apphost.Route{Domain: testDomain}, MaxInstall: 50, Standing: standing})
+}
+
+func TestOpen_AProjectThatIsNotServingGetsNoPreview(t *testing.T) {
+	store := &fakeStore{}
+	apps := &fakeApps{name: "web"}
+	_, err := serviceWithStanding(store, apps, &fakeTeardown{}, &fakeStanding{answers: []bool{false}}).Open(context.Background(), openRequest())
+	if !errors.Is(err, ErrProjectNotServing) || store.openedCount != 0 || len(apps.siblings) != 0 {
+		t.Fatalf("err %v, store opened %d, siblings %v", err, store.openedCount, apps.siblings)
+	}
+}
+
+func TestOpen_AStandingThatCannotBeReadRefuses(t *testing.T) {
+	store := &fakeStore{}
+	_, err := serviceWithStanding(store, &fakeApps{name: "web"}, &fakeTeardown{}, &fakeStanding{err: errors.New("db down")}).Open(context.Background(), openRequest())
+	if err == nil || errors.Is(err, ErrProjectNotServing) || store.openedCount != 0 {
+		t.Fatalf("err %v, store opened %d: an unreadable standing must refuse, and say why", err, store.openedCount)
+	}
+}
+
+// The project went down between the first look and the row: the stop may have listed no row, so this open takes its own back.
+func TestOpen_AProjectStoppedWhileTheRowWasMadeTakesTheRowBack(t *testing.T) {
+	store := &fakeStore{}
+	apps := &fakeApps{name: "web"}
+	standing := &fakeStanding{answers: []bool{true, false}}
+	_, err := serviceWithStanding(store, apps, &fakeTeardown{}, standing).Open(context.Background(), openRequest())
+	if !errors.Is(err, ErrProjectNotServing) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(store.removing) != 1 || len(store.deleted) != 1 || len(apps.siblings) != 0 {
+		t.Fatalf("removing %v deleted %v siblings %v: the row must not outlive the refusal", store.removing, store.deleted, apps.siblings)
 	}
 }

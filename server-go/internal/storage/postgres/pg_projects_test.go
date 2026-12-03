@@ -21,23 +21,26 @@ func TestProjectStoreCreateFindDelete(t *testing.T) {
 	projectstoretest.Run(t, func(t *testing.T) storage.ProjectWriteStore { return testStore(t) })
 }
 
-func TestV2WriterSkipsTrigger(t *testing.T) {
+func TestV2WriterWritesTheContainerAndItsDatabaseTogether(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
 	project := &domain.Project{OrgID: "org-1", OwnerID: "u-1", Name: "Shop", Namespace: "ns-shop", Status: domain.ProjectActive}
 	inst := &domain.DatabaseInstance{ProjectID: "db-v2w", ProjectName: "Shop", OrgID: "org-1", OwnerID: "u-1", Namespace: "ns-shop", StorageSize: "1Gi", Status: "ACTIVE"}
 
 	err := store.WithV2Writer(ctx, func(w storage.ProjectWriter) error {
-		if err := w.InsertDatabase(ctx, inst, "prj-aaaaaaaaaaaa"); err != nil {
+		if err := w.CreateProject(ctx, project); err != nil {
 			return err
 		}
-		return w.CreateProject(ctx, project)
+		return w.InsertDatabase(ctx, inst, project.ID)
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := syncInt(t, store, `SELECT count(*) FROM projects`); got != 1 {
-		t.Fatalf("the triggers stood aside, so only the writer's container exists: %d", got)
+		t.Fatalf("only the writer's container exists: %d", got)
+	}
+	if got := containerIDOf(t, store, "db-v2w"); got != project.ID {
+		t.Errorf("the database is inside the container the writer made: %q, want %q", got, project.ID)
 	}
 	if syncInt(t, store, `SELECT count(*) FROM container_sync_errors`) != 0 {
 		t.Error("a v2 write raised a sync error")
@@ -84,7 +87,7 @@ func TestRollingDeployTwoSessionsNoDeadlockNoDrift(t *testing.T) {
 	}
 	wg.Add(2)
 	go run(func(i int) error {
-		_, err := store.db.ExecContext(ctx, `UPDATE database_instances SET project_name = $1 WHERE project_id = 'proj-roll'`, fmt.Sprintf("old-%d", i))
+		_, err := store.seed().ExecContext(ctx, `UPDATE database_instances SET project_name = $1 WHERE project_id = 'proj-roll'`, fmt.Sprintf("old-%d", i))
 		return err
 	})
 	go run(func(i int) error {
@@ -121,7 +124,7 @@ func seedOrg(t *testing.T, store *Store, org string) {
 }
 
 func orgDeleteError(store *Store, org string) error {
-	_, err := store.db.Exec(`DELETE FROM orgs WHERE id = $1`, org)
+	_, err := store.seed().Exec(`DELETE FROM orgs WHERE id = $1`, org)
 	return err
 }
 
@@ -201,28 +204,17 @@ func TestOrgCascadeNeverReachesDatabaseRows(t *testing.T) {
 	}
 }
 
-func TestOrgDeleteAfterOldBinaryDeletedProject(t *testing.T) {
-	store := testStore(t)
-	seedOrg(t, store, "org-o")
-	mustExec(t, store, `INSERT INTO database_instances (project_id, org_id, owner_id, status, project_name, namespace, storage_size, no_database, created_at)
-		VALUES ('proj-gone', 'org-o', 'u-1', 'ACTIVE', 'Gone', 'ns-gone', '1Gi', FALSE, NOW())`)
-	mustExec(t, store, `DELETE FROM database_instances WHERE project_id = 'proj-gone'`)
-	if err := orgDeleteError(store, "org-o"); err != nil {
-		t.Fatalf("the old binary's delete took the container with it, so the org goes: %v", err)
-	}
-}
-
 func TestContainerNeedsALiveOrg(t *testing.T) {
 	store := testStore(t)
 	mustExec(t, store, `ALTER TABLE projects ENABLE TRIGGER projects_require_org`)
-	if _, err := store.db.Exec(`INSERT INTO projects (id, org_id) VALUES ('prj-dddddddddddd', 'org-missing')`); err == nil {
+	if _, err := store.seed().Exec(`INSERT INTO projects (id, org_id) VALUES ('prj-dddddddddddd', 'org-missing')`); err == nil {
 		t.Fatal("a container in an org that does not exist must be refused")
 	}
-	if _, err := store.db.Exec(`INSERT INTO projects (id, org_id) VALUES ('prj-eeeeeeeeeeee', '')`); err != nil {
+	if _, err := store.seed().Exec(`INSERT INTO projects (id, org_id) VALUES ('prj-eeeeeeeeeeee', '')`); err != nil {
 		t.Fatalf("an empty org id stays allowed, like on database rows: %v", err)
 	}
 	seedOrg(t, store, "org-live")
-	if _, err := store.db.Exec(`INSERT INTO projects (id, org_id) VALUES ('prj-ffffffffffff', 'org-live')`); err != nil {
+	if _, err := store.seed().Exec(`INSERT INTO projects (id, org_id) VALUES ('prj-ffffffffffff', 'org-live')`); err != nil {
 		t.Fatalf("a container in a live org: %v", err)
 	}
 }
@@ -296,10 +288,14 @@ func TestV2WriterRefusesADatabaseIdThatIsTaken(t *testing.T) {
 	ctx := context.Background()
 	inst := &domain.DatabaseInstance{ProjectID: "db-dup", OrgID: "org-1", Namespace: "ns", StorageSize: "1Gi", Status: "ACTIVE"}
 	err := store.WithV2Writer(ctx, func(w storage.ProjectWriter) error {
-		if err := w.InsertDatabase(ctx, inst, "prj-aaaaaaaaaaaa"); err != nil {
+		container := &domain.Project{OrgID: "org-1", Name: "Dup", Status: domain.ProjectActive}
+		if err := w.CreateProject(ctx, container); err != nil {
 			return err
 		}
-		return w.InsertDatabase(ctx, inst, "prj-aaaaaaaaaaaa")
+		if err := w.InsertDatabase(ctx, inst, container.ID); err != nil {
+			return err
+		}
+		return w.InsertDatabase(ctx, inst, container.ID)
 	})
 	if !errors.Is(err, storage.ErrProjectExists) {
 		t.Fatalf("a second insert of the same database id: %v", err)

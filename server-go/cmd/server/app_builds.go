@@ -49,6 +49,30 @@ type appPreviewArgs struct {
 	// gate refuses a limited account; the same gate as the builds' own, so a preview never runs where a build would not.
 	gate  *trust.Gate
 	route apphost.Route
+	// standing refuses a preview of a project that is suspended or going away; required, as a missing one would let a late push outlive its project's stop.
+	standing apppreviews.Standing
+	// leadership picks the one replica that sweeps idle previews and finishes removals that stopped half way.
+	leadership *service.Leadership
+}
+
+// appPreviewSweepInterval spaces the passes over idle previews and unfinished removals.
+const appPreviewSweepInterval = 15 * time.Minute
+
+// appPreviewSweepLockID leads the previews' sweep across replicas: it removes containers.
+const appPreviewSweepLockID int64 = 0x6168_0acb_a99f_6601
+
+// appPreviewSweeper is what the sweep calls (apppreviews.Service).
+type appPreviewSweeper interface {
+	Sweep(ctx context.Context) apppreviews.SweepReport
+}
+
+// runAppPreviewSweep removes idle previews and finishes unfinished removals while this replica leads.
+func runAppPreviewSweep(ctx context.Context, sweeper appPreviewSweeper, leadership *service.Leadership, interval time.Duration) {
+	runLeading(ctx, leadership, interval, func(ctx context.Context) {
+		if report := sweeper.Sweep(ctx); report.Removed > 0 || report.Failed > 0 {
+			log.Printf("app previews: removed=%d failed=%d", report.Removed, report.Failed)
+		}
+	})
 }
 
 // appBuildsWanted: the flag on, a registry that issues, and site git builds running in a cluster.
@@ -104,6 +128,7 @@ func enableAppBuilds(cfg config.AppConfig, client *k8s.Client, files gitprovider
 			return err
 		}
 		support.Previews = previews
+		runAppPreviewSweep(context.Background(), previews, args.previews.leadership, appPreviewSweepInterval)
 	}
 	builds.EnableApps(support)
 	dispatcher.EnableApps(appbuilds.NewRunner(runner), service.NewAppBuildQueuePublisher(publisher, args.apps))
@@ -116,11 +141,12 @@ func enableAppBuilds(cfg config.AppConfig, client *k8s.Client, files gitprovider
 // stops the boot rather than letting a limited account run a pull request's code.
 func newAppPreviews(cfg config.AppConfig, args appBuildArgs) (*apppreviews.Service, error) {
 	previews := args.previews
-	if previews.apps == nil || previews.limits == nil || args.deploys == nil || previews.gate == nil {
-		return nil, errors.New("previews of apps need the app store, the plan's limits, the deploy service and the trust gate: a missing gate would let every account run a pull request's code")
+	if previews.apps == nil || previews.limits == nil || args.deploys == nil || previews.gate == nil || previews.leadership == nil || previews.standing == nil {
+		return nil, errors.New("previews of apps need the app store, the plan's limits, the deploy service, the trust gate, the project standing and a sweep leader: a missing gate would let every account run a pull request's code, and a missing leader would leave idle previews running")
 	}
 	service := apppreviews.NewService(apppreviews.NewPostgresStore(args.platformDB), previews.apps, args.deploys, previews.limits,
-		apppreviews.Options{Route: previews.route, MaxInstall: cfg.AppBuild.MaxPreviews, Gate: previews.gate})
+		apppreviews.Options{Route: previews.route, MaxInstall: cfg.AppBuild.MaxPreviews, Gate: previews.gate, Standing: previews.standing,
+			Lifetime: time.Duration(cfg.AppBuild.PreviewTTLDays) * 24 * time.Hour})
 	// An app's previews refer to it, so deleting the app removes them first.
 	args.deploys.SetPreviewRemover(service)
 	return service, nil

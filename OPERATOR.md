@@ -2108,7 +2108,7 @@ A snapshot export streams to the caller and keeps nothing. A DocumentDB export s
 - An image's own `VOLUME` paths each get a capped tmpfs from the same `APP_TMP_PERCENT` budget (split evenly with `/tmp`); the engine makes no anonymous volume. Podman keeps the image's files in the directory (`tmpcopyup`); Docker rejects that option, so the directory starts empty.
 - The readiness probe and the edge CA live in a volume of the platform's own (`excalibase-vol-probe-<digest>`, labelled `excalibase.shared-readonly`), filled once through a container of the platform's tools image that the engine proxy refuses to start, and mounted read-only into every app. An empty `-ready` volume of the same name marks it complete; a probe volume without one is removed and filled again. A new probe binary or CA makes a new volume and removes the old one; an old volume that apps still mount stays, with its marker, until they are gone.
 - Logs rotate per container: `APP_LOG_MAX_SIZE` (default `5m`) times `APP_LOG_MAX_FILES` (default `3`) files, json-file driver, so 15 MiB per container and 1.5 GiB for a hundred. The platform cannot read the host's free space, so these are fixed numbers per container: multiply by the apps you expect and compare with the disk.
-- Kubernetes apps get the same read-only root and the same scratch paths, but not `noexec` (see the Kubernetes section above).
+- Kubernetes apps get the same read-only root and the same scratch paths, but not `noexec` on the scratch mounts (see the Kubernetes section above). Their disk is `noexec` when `APP_DISK_STORAGE_CLASS` names a class that mounts so (EXC-844); under gVisor that waits for `APP_DISK_NOEXEC_GVISOR_VERIFIED=true`.
 
 ## Migration history and parameter groups live in the platform database
 

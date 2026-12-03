@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -112,4 +113,71 @@ func bootProjectNamespace(name string, terminating bool) *corev1.Namespace {
 		ns.Finalizers = []string{"kubernetes"}
 	}
 	return ns
+}
+
+// EXC-844: an app-disk class that is not noexec would leave every new disk executable without a word,
+// so a start that names one verifies it, sized storage required or not.
+func TestVerifyTenantStorageRequiresTheAppDiskClassToBeNoexec(t *testing.T) {
+	cfg := config.AppConfig{ProvisionerMode: "k8s", TenantStorageClass: "excalibase-tenant", AppDiskStorageClass: "excalibase-tenant-noexec", AppDiskGVisorVerified: true}
+	kube := k8s.NewMockClient()
+	if err := verifyTenantStorage(context.Background(), cfg, kube, nil); err != nil {
+		t.Fatalf("a noexec class refused: %v", err)
+	}
+	if !slices.Contains(kube.Calls, "RequireNoexecStorageClass:excalibase-tenant-noexec") {
+		t.Errorf("the app-disk class was not the one checked: %v", kube.Calls)
+	}
+	kube.NoexecClassErr = k8s.ErrStorageNotNoexec
+	if err := verifyTenantStorage(context.Background(), cfg, kube, nil); !errors.Is(err, k8s.ErrStorageNotNoexec) {
+		t.Fatalf("err = %v, want ErrStorageNotNoexec", err)
+	}
+	if err := verifyTenantStorage(context.Background(), cfg, nil, nil); err == nil {
+		t.Fatal("no Kubernetes client must be refused when an app-disk class is named")
+	}
+	kube.NoexecClassErr = k8s.ErrStorageNotNoexec
+	if err := verifyTenantStorage(context.Background(), config.AppConfig{ProvisionerMode: "k8s"}, kube, nil); err != nil {
+		t.Fatalf("no app-disk class named, nothing to check: %v", err)
+	}
+}
+
+func TestAppRenderOptionsPutAppDisksOnTheAppDiskClass(t *testing.T) {
+	cfg := config.AppConfig{ProvisionerMode: "k8s", TenantStorageClass: "excalibase-tenant"}
+	if got := appRenderOptions(cfg).DiskStorageClass; got != "excalibase-tenant" {
+		t.Errorf("unset: %q", got)
+	}
+	cfg.AppDiskStorageClass = "excalibase-tenant-noexec"
+	if got := appRenderOptions(cfg).DiskStorageClass; got != "excalibase-tenant-noexec" {
+		t.Errorf("set: %q", got)
+	}
+}
+
+func TestVerifyTenantStorageChecksTheAppDiskClassIsSizedToo(t *testing.T) {
+	cfg := sizedConfig()
+	cfg.AppDiskStorageClass, cfg.AppDiskGVisorVerified = "excalibase-tenant-noexec", true
+	kube := k8s.NewMockClient()
+	kube.VolumeGroupBytes = 100 << 30
+	budget, _ := buildStorageBudget(cfg, kube)
+	if err := verifyTenantStorage(context.Background(), cfg, kube, budget); err != nil {
+		t.Fatal(err)
+	}
+	for _, class := range []string{"excalibase-tenant-noexec", "excalibase-tenant"} {
+		if !slices.Contains(kube.Calls, "RequireSizedStorageClass:"+class) {
+			t.Errorf("%s was not checked for a size limit: %v", class, kube.Calls)
+		}
+	}
+}
+
+// Apps on Kubernetes always run under gVisor (verifyAppRuntime refuses any other handler), and mount options
+// reach that sandbox only through a per-pod annotation, so a class's noexec is not known to hold there.
+// Naming an app-disk class is refused, whatever the runtime class is called, unless the operator verified it.
+func TestAnAppDiskClassNeedsTheOperatorsWordThatItHoldsUnderGVisor(t *testing.T) {
+	for _, runtimeClass := range []string{"gvisor", "runsc", "sandbox-one", ""} {
+		cfg := config.AppConfig{ProvisionerMode: "k8s", AppDiskStorageClass: "excalibase-tenant-noexec", AppRuntimeClass: runtimeClass}
+		if err := verifyTenantStorage(context.Background(), cfg, k8s.NewMockClient(), nil); err == nil {
+			t.Errorf("runtime class %q: an app-disk class was accepted with nobody saying it was verified", runtimeClass)
+		}
+		cfg.AppDiskGVisorVerified = true
+		if err := verifyTenantStorage(context.Background(), cfg, k8s.NewMockClient(), nil); err != nil {
+			t.Errorf("runtime class %q: refused although verified: %v", runtimeClass, err)
+		}
+	}
 }

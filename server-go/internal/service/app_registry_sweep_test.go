@@ -319,3 +319,28 @@ func TestRegistrySweep_CountsASweepThatJudgedNothing(t *testing.T) {
 		t.Errorf("counted %v, want failed, failed, ok", counted)
 	}
 }
+
+// EXC-660: a preview publishes to its hidden app's own repository (<project>/pv-<label>); once the preview's app is
+// removed the repository belongs to no app, so the sweep takes its images while a live preview's stay.
+func TestRegistrySweep_ARemovedPreviewsImagesAreSweptALivePreviewsStay(t *testing.T) {
+	sweeper, registry, _ := sweepFixture(t)
+	app := sampleDeployApp()
+	live := sampleDeployAppWithID("pv-live")
+	live.Name = "pv-livelabel"
+	live.PreviewOf = app.ID
+	live.Image = appregistrytestHost + "/" + app.ProjectID + "/" + live.Name + "@" + sweepDigest(70)
+	apps := newFakeAppStoreForDeploy(app)
+	apps.apps[live.ProjectID+"/"+live.ID] = live
+	sweeper.apps = apps
+	registry.tags[app.ProjectID+"/"+live.Name] = []string{pushedTag(t, sweepDigest(70), 72*time.Hour)}
+	registry.tags[app.ProjectID+"/pv-removedlabel"] = []string{pushedTag(t, sweepDigest(71), 72*time.Hour)}
+	if _, err := sweeper.Sweep(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(registry.deleted, app.ProjectID+"/pv-removedlabel@"+sweepDigest(71)) {
+		t.Errorf("the removed preview's image stays: %v", registry.deleted)
+	}
+	if slices.Contains(registry.deleted, app.ProjectID+"/"+live.Name+"@"+sweepDigest(70)) {
+		t.Errorf("a live preview's image was swept: %v", registry.deleted)
+	}
+}
