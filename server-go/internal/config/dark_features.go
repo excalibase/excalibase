@@ -16,6 +16,7 @@ var featureEnv = map[features.Feature]string{
 	features.MySQL:           "FEATURE_MYSQL",
 	features.MySQLPITR:       "FEATURE_MYSQLPITR",
 	features.SlowQueries:     "FEATURE_SLOWQUERIES",
+	features.Backfill:        "FEATURE_BACKFILL",
 	features.RequestMetrics:  "FEATURE_REQUESTMETRICS",
 	features.Advisors:        "FEATURE_ADVISORS",
 	features.MetricsEndpoint: "FEATURE_METRICSENDPOINT",

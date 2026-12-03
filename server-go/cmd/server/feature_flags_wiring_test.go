@@ -62,6 +62,13 @@ var darkRoutes = map[features.Feature][]darkProbe{
 		{http.MethodPost, "/api/provision/" + matrixProjectA + "/slow-queries/reset"},
 		{http.MethodPost, "/api/provision/" + matrixProjectA + "/slow-queries/enable"},
 	},
+	features.Backfill: {
+		{http.MethodGet, "/api/schema/" + matrixProjectA + "/backfills"},
+		{http.MethodGet, "/api/schema/" + matrixProjectA + "/backfills/bf-1"},
+		{http.MethodPost, "/api/schema/" + matrixProjectA + "/backfills"},
+		{http.MethodPost, "/api/schema/" + matrixProjectA + "/backfills/bf-1/stop"},
+		{http.MethodPost, "/api/schema/" + matrixProjectA + "/backfills/bf-1/continue"},
+	},
 	features.RequestMetrics: {
 		{http.MethodGet, "/api/provision/" + matrixProjectA + "/requests?range=1h"},
 	},

@@ -728,6 +728,7 @@ as on Kubernetes (EXC-673), each behind its own setting in `.env`:
 ```bash
 FEATURE_REQUESTMETRICS=true   # Requests: calls, errors, latency per project
 FEATURE_SLOWQUERIES=true      # Slow queries: the project's costliest statements
+FEATURE_BACKFILL=true         # Batched backfills: run an UPDATE over a big table in key-range batches
 ```
 
 then `docker compose up -d`. Requests: graphql and auth count each project's
@@ -752,6 +753,7 @@ single host. On Kubernetes it restarts the database to preload the library (OPER
 | `.env` | Default | Meaning |
 |---|---|---|
 | `FEATURE_REQUESTMETRICS` | on (set `false` to turn it off) | request counting in graphql and auth, and the Requests page |
+| `FEATURE_BACKFILL` | unset (off) | batched backfills of a table's rows, with progress, stop and resume, in Studio, the API and MCP |
 | `FEATURE_SLOWQUERIES` | unset (off) | statement statistics for new Postgres projects, and the Slow queries page |
 
 ## MCP function invoke

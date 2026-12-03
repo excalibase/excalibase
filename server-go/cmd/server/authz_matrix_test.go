@@ -212,6 +212,8 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 		features:          features.NewStatic(features.All()...),
 		containerFinder:   containers,
 		containerProjects: handler.NewContainerProjectHandler(containers, fakestore.NewOrgs(), unlimitedProjects),
+		// Past the gates a backfill answers from empty fakes, which is not a gate refusal.
+		backfillHandler: matrixBackfills(instances),
 	}
 }
 
