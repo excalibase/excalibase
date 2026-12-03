@@ -230,13 +230,7 @@ func TestRemoveAllInProject_TakesEveryPreviewAndNoOtherProjects(t *testing.T) {
 	f := newFixture(t)
 	first, second := f.open(t, 1), f.open(t, 2)
 	f.addBuild(t, first.ID, "build-1")
-	neighbourApp := "app-neighbour"
-	if _, err := f.db.Exec(`INSERT INTO projects (id, org_id, name, status) VALUES ('prj-nnnnnnnnnnnn', 'org-pv', 'neighbour', 'ACTIVE') ON CONFLICT DO NOTHING`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.db.Exec(`INSERT INTO apps (project_id, id, name, status, doc, container_id) VALUES ('proj-neighbour', $1, $1, 'RUNNING', '{}', 'prj-nnnnnnnnnnnn')`, neighbourApp); err != nil {
-		t.Fatal(err)
-	}
+	neighbourApp := f.harness.AddApp("proj-neighbour")
 	store := apppreviews.NewPostgresStore(f.db)
 	neighbour, err := store.Open(context.Background(), candidate("proj-neighbour", neighbourApp, 1), 3, 100_000)
 	if err != nil {
