@@ -141,13 +141,8 @@ function constantTimeEqual(a: string, b: string): boolean {
   return result === 0;
 }
 
-let RUNTIME_SECRET: string;
-try {
-  RUNTIME_SECRET = loadAndSealRuntimeSecret(Deno.env, (path) => Deno.readTextFileSync(path), (path) => Deno.permissions.revokeSync({ name: "read", path }));
-} catch (err) {
-  console.error(`FATAL: ${err instanceof Error ? err.message : String(err)}`);
-  Deno.exit(1);
-}
+// A secret that cannot be loaded throws here, uncaught: the process exits non-zero with the reason.
+const RUNTIME_SECRET: string = loadAndSealRuntimeSecret(Deno.env, (path) => Deno.readTextFileSync(path), (path) => Deno.permissions.revokeSync({ name: "read", path }));
 
 const MAX_CODE_SIZE = 512 * 1024; // 512 KB
 const MAX_INVOKE_BODY = 1024 * 1024; // 1 MB

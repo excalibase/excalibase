@@ -20,8 +20,8 @@ Deno.test({
       stderr: "piped",
     }).output();
     assertEquals(out.code, 0, new TextDecoder().decode(out.stderr));
-    const report = JSON.parse(new TextDecoder().decode(out.stdout).trim().split("\n").at(-1)!) as { secret: string; results: Record<string, string> };
-    assertEquals(report.secret, secret);
+    const report = JSON.parse(new TextDecoder().decode(out.stdout).trim().split("\n").at(-1)!) as { secretLength: number; results: Record<string, string> };
+    assertEquals(report.secretLength, secret.length);
     for (const [name, got] of Object.entries(report.results)) {
       assert(!got.includes(secret), `${name} leaked the secret: ${got}`);
       assert(!got.startsWith("GOT"), `${name} loaded the secret file: ${got}`);

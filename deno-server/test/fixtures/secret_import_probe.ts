@@ -9,19 +9,22 @@ const attempts: Record<string, string> = {
   dynamicImport: `export default await import("file://${file}").then(() => "loaded");`,
   staticText: `import text from "file://${file}" with { type: "text" }; export default text;`,
 };
-const results: Record<string, string> = {};
-for (const [name, code] of Object.entries(attempts)) {
+
+function attempt(code: string): Promise<string> {
   const user = URL.createObjectURL(new Blob([code], { type: "application/typescript" }));
   const boot = `try { const m = await import(${JSON.stringify(user)}); self.postMessage("GOT " + String(m.default)); } catch (e) { self.postMessage("ERR " + (e?.message ?? e)); }`;
   const worker = new Worker(URL.createObjectURL(new Blob([boot], { type: "application/typescript" })), {
     type: "module",
     deno: { permissions: { net: false, env: false, read: [Deno.cwd()], write: false, run: false, ffi: false } },
   } as WorkerOptions);
-  results[name] = await new Promise<string>((resolve) => {
+  return new Promise<string>((resolve) => {
     worker.onmessage = (e) => resolve(e.data);
     worker.onerror = (e) => { e.preventDefault(); resolve("WERR " + e.message); };
     setTimeout(() => resolve("TIMEOUT"), 5000);
-  });
-  worker.terminate();
+  }).finally(() => worker.terminate());
 }
-console.log(JSON.stringify({ secret, results }));
+
+const names = Object.keys(attempts);
+const outcomes = await Promise.all(names.map((name) => attempt(attempts[name])));
+const results = Object.fromEntries(names.map((name, i) => [name, outcomes[i]]));
+console.log(JSON.stringify({ secretLength: secret.length, results }));
