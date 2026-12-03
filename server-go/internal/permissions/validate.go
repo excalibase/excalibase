@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -180,8 +181,39 @@ func validatePresets(value json.RawMessage) error {
 		if json.Unmarshal(preset, &text) == nil && looksLikeSessionVariable(text) && !IsSessionVariable(text) {
 			return fmt.Errorf("preset %q: %q is not a valid session variable", column, text)
 		}
+		if err := readableNumbers(preset); err != nil {
+			return fmt.Errorf("preset %q: %w", column, err)
+		}
 	}
 	return nil
+}
+
+// maxNumberToken bounds a number's text. The database keeps every digit and
+// the engine's JSON reader stops at a thousand, so a longer number would make it
+// refuse the whole project's permissions.
+const maxNumberToken = 300
+
+// readableNumbers refuses a number the engine could not read back: one with a
+// very long text, or too large or too small for a double (1e1000 is stored as a
+// thousand digits, 1e-1500 as fifteen hundred).
+func readableNumbers(raw json.RawMessage) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	for {
+		token, err := decoder.Token()
+		if err != nil {
+			return nil
+		}
+		number, isNumber := token.(json.Number)
+		if !isNumber {
+			continue
+		}
+		text := string(number)
+		parsed, perr := strconv.ParseFloat(text, 64)
+		if len(text) > maxNumberToken || perr != nil || (parsed == 0 && strings.ContainsAny(text, "123456789")) {
+			return errors.New("a number is too long, too large or too small to be stored")
+		}
+	}
 }
 
 // decodeObject decodes exactly one JSON object and nothing after it.

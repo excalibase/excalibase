@@ -55,6 +55,11 @@ func writeCollectionsError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, service.ErrDocumentCollectionsInvalid):
 		httpError(w, err.Error(), http.StatusBadRequest)
+	case errors.Is(err, service.ErrOrphanedPermissions):
+		httpError(w, err.Error(), http.StatusUnprocessableEntity)
+	case errors.Is(err, service.ErrDocumentPermissionsUnavailable):
+		log.Printf("DocumentDB collections: %s", safeLog(err.Error()))
+		httpError(w, service.ErrDocumentPermissionsUnavailable.Error(), http.StatusServiceUnavailable)
 	case errors.Is(err, service.ErrNotDocumentDBProject):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrMongoUsersUnavailable):
