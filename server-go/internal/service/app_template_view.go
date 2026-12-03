@@ -123,7 +123,7 @@ func (s *AppTemplateService) assess(ctx context.Context, projectID string, tpl *
 	if err := s.readPlan(ctx, projectID, &fit); err != nil {
 		return nil, err
 	}
-	held, err := s.deps.Apps.List(projectID)
+	held, err := s.deps.Apps.ListOwn(projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list the project's apps: %w", err)
 	}

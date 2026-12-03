@@ -121,7 +121,7 @@ func openScript(t *testing.T, answers ...answer) (*sql.DB, *script) {
 
 var (
 	databaseCols = []string{"project_id", "project_name", "tier", "status", "no_database", "storage_size", "cpu", "mem", "disk", "copies", "has_runtime"}
-	appCols      = []string{"project_id", "doc", "deploying"}
+	appCols      = []string{"project_id", "doc", "deploying", "name"}
 	okLock       = answer{match: "pg_advisory_xact_lock"}
 )
 
@@ -233,8 +233,8 @@ func TestEveryStoreErrorReachesTheCaller(t *testing.T) {
 		"databases":  {okLock, tierIs("FREE"), {match: "FROM database_instances", err: boom}},
 		"apps":       {okLock, tierIs("FREE"), databases(), {match: "FROM apps a", err: boom}},
 		"scan":       {okLock, tierIs("FREE"), {match: "FROM database_instances", cols: databaseCols, rows: [][]driver.Value{{"p", "FREE", "ACTIVE", "not a bool", "", int64(0), int64(0), int64(0), int64(1), false}}}},
-		"app scan":   {okLock, tierIs("FREE"), databases(), {match: "FROM apps a", cols: appCols, rows: [][]driver.Value{{[]byte(`{}`), "not a bool"}}}},
-		"unreadable": {okLock, tierIs("FREE"), databases(), apps([]driver.Value{"p1", []byte(`not json`), false})},
+		"app scan":   {okLock, tierIs("FREE"), databases(), {match: "FROM apps a", cols: appCols, rows: [][]driver.Value{{[]byte(`{}`), "not a bool", "web"}}}},
+		"unreadable": {okLock, tierIs("FREE"), databases(), apps([]driver.Value{"p1", []byte(`not json`), false, "web"})},
 	}
 	for name, answers := range cases {
 		db, _ := openScript(t, answers...)
@@ -276,7 +276,7 @@ func TestDatabasesThatHoldNothingNeverBlockGrowth(t *testing.T) {
 func TestUsageAddsTheDatabaseItsDiskItsFunctionsRuntimeAndItsApps(t *testing.T) {
 	withRuntime := []driver.Value{"p1", "name-p1", "STANDARD", "ACTIVE", false, "2Gi", int64(100), int64(64 << 20), int64(1 << 30), int64(2), true}
 	app := []byte(`{"tier":"FREE","replicas":1,"status":"ACTIVE","disk":{"size":"1Gi"}}`)
-	db, _ := openScript(t, databases(withRuntime), apps([]driver.Value{"p1", app, false}, []driver.Value{"p1", app, true}))
+	db, _ := openScript(t, databases(withRuntime), apps([]driver.Value{"p1", app, false, "web"}, []driver.Value{"p1", app, true, "web"}))
 	got, err := OrgUsage(context.Background(), db, "org-1")
 	if err != nil {
 		t.Fatal(err)
@@ -292,12 +292,12 @@ func TestUsageAddsTheDatabaseItsDiskItsFunctionsRuntimeAndItsApps(t *testing.T) 
 
 func TestAnAppWithADeployInFlightIsCountedAsRunning(t *testing.T) {
 	stopped := []byte(`{"tier":"FREE","replicas":1,"status":"PAUSED"}`)
-	db, _ := openScript(t, databases(), apps([]driver.Value{"p1", stopped, true}))
+	db, _ := openScript(t, databases(), apps([]driver.Value{"p1", stopped, true, "web"}))
 	got, err := OrgUsage(context.Background(), db, "org-1")
 	if err != nil || got.CPUMilli != 250 {
 		t.Fatalf("a deploy of a stopped app holds what it will run at: %+v %v", got, err)
 	}
-	idle, _ := openScript(t, databases(), apps([]driver.Value{"p1", stopped, false}))
+	idle, _ := openScript(t, databases(), apps([]driver.Value{"p1", stopped, false, "web"}))
 	if got, _ := OrgUsage(context.Background(), idle, "org-1"); got.CPUMilli != 0 {
 		t.Fatalf("a stopped app with no deploy holds no CPU: %+v", got)
 	}
@@ -321,7 +321,7 @@ func TestOrgServicesNamesEachServiceByKindAndProject(t *testing.T) {
 	withRuntime := []driver.Value{"p1", "shop", "STANDARD", "ACTIVE", false, "", int64(100), int64(64 << 20), int64(1 << 30), int64(1), true}
 	unrecorded := []driver.Value{"p2", "blog", "FREE", "ACTIVE", false, "", int64(0), int64(0), int64(0), int64(0), false}
 	app := []byte(`{"name":"web","tier":"FREE","replicas":1,"status":"ACTIVE"}`)
-	db, _ := openScript(t, databases(withRuntime, unrecorded), apps([]driver.Value{"p1", app, false}, []driver.Value{"p1", []byte(`{"tier":"FREE","replicas":0,"status":"ACTIVE"}`), false}))
+	db, _ := openScript(t, databases(withRuntime, unrecorded), apps([]driver.Value{"p1", app, false, "web"}, []driver.Value{"p1", []byte(`{"tier":"FREE","replicas":0,"status":"ACTIVE"}`), false, ""}))
 	got, err := OrgServices(context.Background(), db, "org-1")
 	if err != nil {
 		t.Fatal(err)
@@ -339,12 +339,6 @@ func TestOrgServicesNamesEachServiceByKindAndProject(t *testing.T) {
 	}
 	if got[1].Size != ReservedFunctions("STANDARD") {
 		t.Fatalf("the functions runtime holds its plan's pod: %+v", got[1].Size)
-	}
-}
-
-func TestAnAppRecordThatIsNotJSONHasNoNameButStillCounts(t *testing.T) {
-	if appName([]byte("not json")) != "" || appName([]byte(`{"name":"web"}`)) != "web" {
-		t.Fatal("appName")
 	}
 }
 

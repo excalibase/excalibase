@@ -68,7 +68,7 @@ func (s *tplApps) Create(app *apphost.App, maxApps int) error {
 	return nil
 }
 
-func (s *tplApps) List(projectID string) ([]*apphost.App, error) {
+func (s *tplApps) ListOwn(projectID string) ([]*apphost.App, error) {
 	out := []*apphost.App{}
 	for _, app := range s.held {
 		if app.ProjectID == projectID {

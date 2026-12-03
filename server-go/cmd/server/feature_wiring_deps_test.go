@@ -32,7 +32,7 @@ func TestFeatureWiringDeps_ProductionBuilderIsFullyWired(t *testing.T) {
 	opener := projectdb.NewOpener(store, bootVault{}, projectdb.Overrides{}, projectdb.PoolLimits{})
 	defer opener.Close()
 	cfg := config.AppConfig{StoragePath: t.TempDir(), ProvisionerMode: "docker"}
-	fn := buildFunctionHandler(cfg, bootVault{}, store, nil, nil, opener)
+	fn := buildFunctionHandler(cfg, bootVault{}, store, nil, nil, opener, nil)
 
 	deps := featureWiringDeps(fn, opener, nil)
 

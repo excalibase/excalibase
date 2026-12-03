@@ -251,6 +251,48 @@ was asked for, and the vault prefix emptied.
   wildcard or regex selector is refused, and a project whose namespace is
   not its own is skipped and audited, not deleted wider.
 
+### Building a failed project's database again
+
+A project whose database failed to build and was rolled back can build it again
+with `POST /api/provision/{id}/retry`, or from Studio v2 (the database's Overview, "Try again").
+It is behind the server flag `failedretry` (off by default: `FEATURE_FAILEDRETRY`
+in the chart's `env` or the single-host `.env`; the route answers `404` while
+off). Studio shows the button to an Admin only when `studio_v2` is on as well, the project is
+`FAILED`, and it is neither running without a database nor restored from another project.
+
+- Who: an Admin of the project's organisation. The request has no body (`{}` is accepted, anything else is `400`; `Prefer: respond-async` answers `202`); the
+  project's own recorded choices (engine, version, storage class, parameters,
+  backup settings) are the request. Tags are not kept (they are not written on
+  create either).
+- When: only a project whose failed build was fully rolled back. On Kubernetes
+  that means the rollback log shows every cleanup done, the namespace delete
+  included; on a single host, `remove failed build <id>`. Anything else
+  (a failed restore or upgrade, a project restored from another project, a project running
+  without a database, a deletion-protected one) is refused with `409`.
+- Cleanup still finishing: while the old namespace is terminating, or the failed
+  attempt's backup files are not cleared yet, the answer is `409` and the
+  project is unchanged. This writes no audit row and does not count toward the cap.
+- The cap: 3 attempts an hour per project, at least 5 minutes apart, kept in the
+  platform database (`retry_attempts`). Over it the answer is `429` with
+  `Retry-After`. `POST /api/provision/{id}/database` does not share it.
+- Plan: the database is built at the organisation's plan as it is now, not the plan the project was
+  first created under, and counts against that plan's budget. A request that does not fit answers `409`
+  with the plan-budget body; one refused after the request was recorded writes `retry_finished` `refused`.
+- What changes: the database name and user (so the connection string), pooler
+  and parameter group return to the plan defaults; maintenance window and
+  network settings are kept. With one-time credentials on, a new owner password
+  is returned once.
+- A retry that fails again leaves the project as the add-database path does on
+  Kubernetes (running without a database, the failure on the row) and as a
+  create does on a single host (`FAILED`). On Kubernetes the project is then no
+  longer failed, so `/retry` answers `409`; build again with
+  `POST /api/provision/{id}/database`. On a single host the audit outcome is
+  still `failed_no_database` although the project stays `FAILED`.
+- Audit: `project_audit` holds `retry_requested` (every attempt that counts toward the cap, with
+  the failure kind) and `retry_finished` (`active`, `failed_no_database`, or `refused` for a request that was recorded and then
+  never started, for example because the project changed under it or the plan budget had no room).
+  Staff steps are in `docs/runbooks/failed-project-retry.md`.
+
 ### Deleting a project that is still being provisioned
 
 A `DELETE` while the project's provisioning pipeline is still building it
@@ -1201,7 +1243,7 @@ and incident response, but a project-bound PAT still confines them.
 | `DELETE /api/provision/{id}`, `/credentials`, `/credentials/rotate`, `/deletion-protection`, `/pause`, `/resume`, `/backups/purge` | Admin | lifecycle + secrets |
 | `/api/provision/{id}/backup/*`, `/snapshot/*` | Admin | dump/restore are destructive and exfil-capable |
 | `POST /api/provision/{id}/backup/copy` | Admin | a new project in the source's organisation from its backups, at `now` (a backup is taken first), `latest` or a `time`; needs backups on and a free project slot; audited as `database.copy` (ids and point only); unmounted while `dbcopy` is off |
-| `POST /api/provision/{id}/retry` | Admin | flag `failedretry`; unmounted while off. Builds a failed, fully rolled-back project's database again under its own id and namespace; takes no body; at most 3 attempts an hour with a 5 minute cooldown (429 with `Retry-After`); 409 while the old namespace or its backups are still being cleared (not counted as an attempt); new owner password shown once; Kubernetes only until the single-host phase ships |
+| `POST /api/provision/{id}/retry` | Admin | flag `failedretry`; unmounted while off. Builds a failed, fully rolled-back project's database again under its own id and namespace; takes no body; at most 3 attempts an hour with a 5 minute cooldown (429 with `Retry-After`); 409 while the old namespace or its backups are still being cleared (not counted as an attempt); new owner password shown once; Kubernetes and single host |
 | `GET /api/provision/{id}/major-upgrade/` | Viewer | flag `majorupgrade`; unmounted while off |
 | `POST /api/provision/{id}/major-upgrade/` | Admin | flag `majorupgrade`; one-way, takes a backup first |
 | `GET /api/schema/{id}/*` | Viewer | browse |

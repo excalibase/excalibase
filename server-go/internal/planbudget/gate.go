@@ -3,7 +3,6 @@ package planbudget
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -292,37 +291,37 @@ func appServices(ctx context.Context, q Querier, orgID string) ([]ServiceUse, er
 	var services []ServiceUse
 	apps, err := q.QueryContext(ctx, `
 		SELECT a.project_id, a.doc,
-		       EXISTS (SELECT 1 FROM app_deploys r WHERE r.project_id = a.project_id AND r.app_id = a.id AND r.status IN ('pending', 'rolling'))
-		FROM `+OrgAppsFrom+` WHERE `+AppOrgID+` = $1 ORDER BY a.project_id, a.id`, orgID)
+		       EXISTS (SELECT 1 FROM app_deploys r WHERE r.project_id = a.project_id AND r.app_id = a.id AND r.status IN ('pending', 'rolling')),
+		       `+AppDisplayName+`
+		FROM `+OrgAppsFrom+` `+AppDisplayJoins+` WHERE `+AppOrgID+` = $1 ORDER BY a.project_id, a.id`, orgID)
 	if err != nil {
 		return nil, fmt.Errorf("read org apps: %w", err)
 	}
 	defer apps.Close()
 	for apps.Next() {
-		var projectID string
+		var projectID, name string
 		var doc []byte
 		var deploying bool
-		if err := apps.Scan(&projectID, &doc, &deploying); err != nil {
+		if err := apps.Scan(&projectID, &doc, &deploying, &name); err != nil {
 			return nil, fmt.Errorf("scan org app: %w", err)
 		}
 		size, err := ReservedAppNow(doc, deploying)
 		if err != nil {
 			return nil, err
 		}
-		services = append(services, ServiceUse{Kind: KindApp, Name: appName(doc), ProjectID: projectID, Size: size})
+		services = append(services, ServiceUse{Kind: KindApp, Name: name, ProjectID: projectID, Size: size})
 	}
 	return services, apps.Err()
 }
 
-func appName(doc []byte) string {
-	var named struct {
-		Name string `json:"name"`
-	}
-	if err := json.Unmarshal(doc, &named); err != nil {
-		return ""
-	}
-	return named.Name
-}
+// AppDisplayJoins and AppDisplayName, over the alias a for apps, give what a person is shown for an app: its
+// name, or for a pull request preview's hidden app "preview of <app> #<number>", never its raw address (EXC-660).
+const (
+	AppDisplayJoins = `LEFT JOIN apps pa ON pa.project_id = a.project_id AND pa.id = a.preview_of
+		LEFT JOIN app_previews pp ON pp.project_id = a.project_id AND a.preview_of IS NOT NULL AND pp.id = substr(a.id, 4)`
+	AppDisplayName = `CASE WHEN a.preview_of IS NULL THEN a.name
+		ELSE 'preview of ' || COALESCE(pa.name, 'an app') || COALESCE(' #' || pp.number, '') END`
+)
 
 // Report is what the Studio shows of an org's plan budget: the plan's ceiling,
 // what each service holds, and what is left. With the budget off it is empty.

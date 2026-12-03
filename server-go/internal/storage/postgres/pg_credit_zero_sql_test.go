@@ -20,3 +20,14 @@ func TestCreditQueriesSpellOutThePlanbudgetOrgJoin(t *testing.T) {
 		}
 	}
 }
+
+// The running-apps query names a preview's app as the plan report does; it spells the text out, so this holds it equal.
+func TestRunningAppsQuerySpellsOutThePlanbudgetDisplayName(t *testing.T) {
+	flat := func(text string) string { return strings.Join(strings.Fields(text), " ") }
+	query := flat(runningAppsSQL)
+	for name, want := range map[string]string{"name": planbudget.AppDisplayName, "joins": planbudget.AppDisplayJoins} {
+		if !strings.Contains(query, flat(want)) {
+			t.Errorf("runningAppsSQL must spell out planbudget's display %s", name)
+		}
+	}
+}

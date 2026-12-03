@@ -80,7 +80,7 @@ func (e *TemplateRollbackError) Unwrap() error { return e.Cause }
 // TemplateAppStore is the slice of the app store a template deploy writes through.
 type TemplateAppStore interface {
 	Create(app *apphost.App, maxApps int) error
-	List(projectID string) ([]*apphost.App, error)
+	ListOwn(projectID string) ([]*apphost.App, error)
 }
 
 // TemplateAppDeployer is the slice of AppDeployService a template deploy drives.

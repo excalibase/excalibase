@@ -44,7 +44,7 @@ func (h *AppLogHandler) Logs(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	appID := chi.URLParam(r, "appId")
+	appID := chi.URLParam(r, appIDParam)
 	if err := apphost.ValidateID(appID); err != nil {
 		httpError(w, "invalid appId", http.StatusBadRequest)
 		return
