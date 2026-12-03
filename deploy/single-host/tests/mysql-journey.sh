@@ -64,10 +64,7 @@ backup_listing() {
   $COMPOSE $P run --rm -T --no-deps --entrypoint sh objectstore-setup -c \
     'rc alias set store "$ENDPOINT" "$BACKUPS_ID" "$BACKUPS_SECRET" >/dev/null && rc ls --recursive store/excalibase-backups/backups/'"$1"'/ 2>/dev/null' 2>/dev/null
 }
-backup_keys() {
-  $COMPOSE $P run --rm -T --no-deps --entrypoint sh objectstore-setup -c \
-    'rc alias set store "$ENDPOINT" "$BACKUPS_ID" "$BACKUPS_SECRET" >/dev/null && rc ls --recursive store/excalibase-backups/backups/'"$1"'/ 2>/dev/null' 2>/dev/null | grep -c mysql
-}
+backup_keys() { backup_listing "$1" | grep -c mysql; }
 
 echo "== mysql project"
 R=$(mapi -X POST "$MAPI/provision/" -d "{\"projectName\":\"orders\",\"orgId\":\"$ORG\",\"databaseType\":\"MYSQL\",\"mysqlVersion\":\"8.4.9\"}")
@@ -175,7 +172,8 @@ for i in $(seq 110); do
 done
 left=$(backup_keys "$RPID")
 [ "${keys:-0}" -gt 0 ] && [ "$left" = 0 ] && [ -z "$($DOCKER ps -aq --filter name="excalibase-$RPID-mysql")" ] \
-  && ok "the grace period over, the copy and its backups are gone" || {
-    ko "after deletion: $left backup objects left"
+  && [ -z "$($DOCKER volume ls -q --filter name="excalibase-vol-$RPID-mysql")" ] \
+  && ok "the grace period over, the copy, its data volume and its backups are gone" || {
+    ko "after deletion: $left backup objects left, container '$($DOCKER ps -aq --filter name="excalibase-$RPID-mysql")', volume '$($DOCKER volume ls -q --filter name="excalibase-vol-$RPID-mysql")'"
     echo "info: before the deletion:"; echo "$before_deletion"; echo "info: after:"; backup_listing "$RPID"
   }

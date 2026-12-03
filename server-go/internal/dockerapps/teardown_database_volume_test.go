@@ -47,8 +47,8 @@ func TestTeardownProjectDoesNotFailOnAVolumeTheDatabaseHolds(t *testing.T) {
 	}
 }
 
-// Disk removal of one app takes only that app's disks, whatever else the project holds.
-func TestDeleteAppWorkloadKeepsAVolumeWithoutTheAppLabel(t *testing.T) {
+// The project filter takes a volume only when it names an app, even if the label is present and empty.
+func TestRemoveVolumesKeepsAVolumeWithAnEmptyAppLabel(t *testing.T) {
 	h := newHarness(t, nil)
 	h.engine.volumes[mysqlVolume] = map[string]string{labelManaged: "true", labelProject: testProject, labelApp: ""}
 	if err := h.rt.removeVolumes(context.Background(), labelProject, testProject); err != nil {
@@ -56,29 +56,5 @@ func TestDeleteAppWorkloadKeepsAVolumeWithoutTheAppLabel(t *testing.T) {
 	}
 	if _, kept := h.engine.volumes[mysqlVolume]; !kept {
 		t.Fatal("a volume without an app label was removed as an app disk")
-	}
-}
-
-// Every engine's data volume, as provisioning leaves it on a host: MySQL's named and labelled, Postgres's and
-// DocumentDB's the image's anonymous volume (a 64-digit name, no labels). The teardown keeps each.
-func TestTeardownProjectKeepsEveryEnginesDataVolume(t *testing.T) {
-	anonymous := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
-	for engine, volumes := range map[string]map[string]map[string]string{
-		"mysql":      {mysqlVolume: databaseVolumeLabels()},
-		"postgres":   {anonymous: {}},
-		"documentdb": {anonymous: {}},
-	} {
-		h := newHarness(t, nil)
-		for name, labels := range volumes {
-			h.engine.volumes[name] = labels
-		}
-		if err := h.rt.TeardownProject(context.Background(), testProject, testDB); err != nil {
-			t.Fatalf("%s: teardown: %v", engine, err)
-		}
-		for name := range volumes {
-			if _, kept := h.engine.volumes[name]; !kept {
-				t.Errorf("%s: the teardown removed %s", engine, name)
-			}
-		}
 	}
 }
