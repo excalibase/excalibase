@@ -27,7 +27,7 @@ func TestBuildFunctionHandler_WiresTheProjectDatabaseResolver(t *testing.T) {
 	opener := projectdb.NewOpener(store, bootVault{}, projectdb.Overrides{}, projectdb.PoolLimits{})
 	defer opener.Close()
 
-	h := buildFunctionHandler(cfg, bootVault{}, store, nil, nil, opener)
+	h := buildFunctionHandler(cfg, bootVault{}, store, nil, nil, opener, nil)
 
 	if !h.HasProjectDB() {
 		t.Fatal("the production function handler has no project database resolver")

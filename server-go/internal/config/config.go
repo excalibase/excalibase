@@ -56,8 +56,11 @@ type AppConfig struct {
 	// DenoProvisioningURL is provisioning's in-cluster address a project's
 	// function runtime calls for ctx.storage (EXC-518).
 	DenoProvisioningURL string
-	VaultURL            string
-	VaultPAT            string
+	// FunctionCallerContainer is provisioning's own container, which joins each project's
+	// function runtime network on a single host (FUNCTION_CALLER_CONTAINER, EXC-965).
+	FunctionCallerContainer string
+	VaultURL                string
+	VaultPAT                string
 	// VaultUnseal is how the in-process vault unseals at boot; main loads and
 	// validates it with LoadVaultUnseal (EXC-485).
 	VaultUnseal VaultUnseal
@@ -655,6 +658,7 @@ func load() AppConfig {
 		DenoNamespace:                  envOr("DENO_NAMESPACE", "serverless"),
 		DenoRuntimeImage:               os.Getenv("DENO_RUNTIME_IMAGE"),
 		DenoProvisioningURL:            os.Getenv("DENO_PROVISIONING_URL"),
+		FunctionCallerContainer:        envOr("FUNCTION_CALLER_CONTAINER", "excalibase-provisioning"),
 		VaultURL:                       envOr("VAULT_URL", ""),
 		VaultPAT:                       envOr("VAULT_PAT", ""),
 		DeploymentMode:                 deploymentMode,
