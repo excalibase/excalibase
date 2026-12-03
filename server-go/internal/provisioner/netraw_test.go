@@ -104,3 +104,26 @@ func TestOtherNetworksAreTheProjectsOwn(t *testing.T) {
 		t.Fatalf("networks %v", got)
 	}
 }
+
+func TestJoinsNetnsOfIsOnlyAContainerMode(t *testing.T) {
+	for mode, want := range map[string]string{"container:excalibase-p-postgres": "excalibase-p-postgres", "bridge": "", "excalibase-tenants": "", "default": "", "host": ""} {
+		if got := joinsNetnsOf(&container.HostConfig{NetworkMode: container.NetworkMode(mode)}); got != want {
+			t.Errorf("%s: %q, want %q", mode, got, want)
+		}
+	}
+	if joinsNetnsOf(nil) != "" {
+		t.Error("no config joins nothing")
+	}
+}
+
+func TestPublishedPortsKeepTheEnginesChoiceWhenNoneWasMade(t *testing.T) {
+	host := &container.HostConfig{PortBindings: nat.PortMap{"5432/tcp": {{HostIP: "127.0.0.1", HostPort: ""}}}}
+	settings := &container.NetworkSettings{NetworkSettingsBase: container.NetworkSettingsBase{Ports: nat.PortMap{"5432/tcp": {{HostPort: "33000"}}}}}
+	got, err := publishedPorts(host, settings)
+	if err != nil || got["5432"] != "33000" {
+		t.Fatalf("%v %v", got, err)
+	}
+	if got, _ := publishedPorts(host, nil); got["5432"] != "" {
+		t.Fatalf("a stopped one with no choice made keeps none: %v", got)
+	}
+}

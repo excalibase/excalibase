@@ -210,7 +210,7 @@ func (r *RealDockerClient) specFromInspect(old container.InspectResponse, parked
 	if len(old.HostConfig.Binds) > 0 {
 		return ContainerSpec{}, fmt.Errorf("%s has a bind mount; recreating it by hand is safer", spec.Name)
 	}
-	ports, err := publishedPorts(old.HostConfig)
+	ports, err := publishedPorts(old.HostConfig, old.NetworkSettings)
 	if err != nil {
 		return ContainerSpec{}, fmt.Errorf("%s: %w", spec.Name, err)
 	}
@@ -243,14 +243,19 @@ func envMap(list []string) map[string]string {
 	return env
 }
 
-// publishedPorts maps each published tcp port of the container to the host port it holds, so the replacement keeps it.
-func publishedPorts(host *container.HostConfig) (map[string]string, error) {
+// publishedPorts maps each published tcp port of the container to the host port it holds, so the replacement keeps
+// it. A binding that left the choice to the engine keeps the port the engine chose while the container ran.
+func publishedPorts(host *container.HostConfig, settings *container.NetworkSettings) (map[string]string, error) {
 	ports := map[string]string{}
 	for port, bindings := range host.PortBindings {
 		if port.Proto() != "tcp" || len(bindings) != 1 {
 			return nil, fmt.Errorf("port %s is published in a way a recreate does not carry over", port)
 		}
-		ports[port.Port()] = bindings[0].HostPort
+		hostPort := bindings[0].HostPort
+		if hostPort == "" && settings != nil && len(settings.Ports[port]) > 0 {
+			hostPort = settings.Ports[port][0].HostPort
+		}
+		ports[port.Port()] = hostPort
 	}
 	return ports, nil
 }

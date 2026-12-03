@@ -49,7 +49,11 @@ func joinsNetnsOf(host *container.HostConfig) string {
 	if host == nil {
 		return ""
 	}
-	return strings.TrimPrefix(string(host.NetworkMode), "container:")
+	shared, joins := strings.CutPrefix(string(host.NetworkMode), "container:")
+	if !joins {
+		return ""
+	}
+	return shared
 }
 
 // managedContainers inspects every managed container: the provisioner's own, and only those.

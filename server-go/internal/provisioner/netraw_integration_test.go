@@ -1,0 +1,348 @@
+//go:build integration
+
+package provisioner
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/network"
+	"github.com/docker/docker/pkg/stdcopy"
+	"github.com/docker/go-connections/nat"
+)
+
+// EXC-683 on a real engine: a tenant database made before NET_RAW was dropped is found, and recreated on the
+// same data, same host port and same networks, without NET_RAW; a stopped one stays stopped; a failure puts
+// everything back.
+
+type legacyHarness struct {
+	t       *testing.T
+	dc      *RealDockerClient
+	netName string
+	project string
+}
+
+func newLegacyHarness(t *testing.T) *legacyHarness {
+	t.Helper()
+	suffix := fmt.Sprintf("%d", time.Now().UnixNano()%1_000_000_000)
+	h := &legacyHarness{t: t, netName: "it-netraw-net-" + suffix, project: "itnr" + suffix}
+	probe := requireDocker(t)
+	created, err := probe.c.NetworkCreate(context.Background(), h.netName, network.CreateOptions{Driver: "bridge"})
+	if err != nil {
+		t.Fatalf("create network: %v", err)
+	}
+	_ = created
+	probe.Close()
+	dc, err := NewRealDockerClient(DockerClientOptions{Network: h.netName})
+	if err != nil {
+		t.Fatalf("docker: %v", err)
+	}
+	h.dc = dc
+	t.Cleanup(func() {
+		ctx := context.Background()
+		list, _ := dc.managedContainers(ctx)
+		for _, one := range list {
+			if one.Config.Labels[projectLabel] == h.project {
+				_ = dc.RemoveContainer(ctx, one.ID)
+			}
+		}
+		_ = dc.c.NetworkRemove(ctx, h.netName)
+		dc.Close()
+	})
+	return h
+}
+
+func (h *legacyHarness) dbName() string { return "excalibase-" + h.project + "-postgres" }
+
+// legacyDatabase creates a Postgres container as provisioning did before NET_RAW was dropped, and starts it.
+func (h *legacyHarness) legacyDatabase() string {
+	h.t.Helper()
+	ctx := context.Background()
+	if err := h.dc.ensureImage(ctx, "postgres:17"); err != nil {
+		h.t.Fatalf("image: %v", err)
+	}
+	port := nat.Port("5432/tcp")
+	created, err := h.dc.c.ContainerCreate(ctx, &container.Config{
+		Image: "postgres:17", Env: []string{"POSTGRES_PASSWORD=pw", "POSTGRES_DB=app"},
+		Labels:       map[string]string{excalibaseLabel: "true", projectLabel: h.project},
+		ExposedPorts: nat.PortSet{port: {}},
+	}, &container.HostConfig{
+		PortBindings:  nat.PortMap{port: {{HostIP: "127.0.0.1", HostPort: freeHostPort(h.t)}}},
+		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
+		Resources:     container.Resources{Memory: 512 << 20, MemorySwap: 512 << 20},
+	}, networkingConfig(h.netName), nil, h.dbName())
+	if err != nil {
+		h.t.Fatalf("create legacy database: %v", err)
+	}
+	if err := h.dc.StartContainer(ctx, created.ID); err != nil {
+		h.t.Fatalf("start: %v", err)
+	}
+	h.waitPostgres(created.ID)
+	return created.ID
+}
+
+func (h *legacyHarness) waitPostgres(id string) {
+	h.t.Helper()
+	deadline := time.Now().Add(90 * time.Second)
+	for time.Now().Before(deadline) {
+		// The official image restarts Postgres once after initialising; two answers in a row mean it is the final one.
+		if h.exec(id, "pg_isready", "-U", "postgres") == nil {
+			time.Sleep(2 * time.Second)
+			if h.exec(id, "pg_isready", "-U", "postgres") == nil {
+				return
+			}
+		}
+		time.Sleep(time.Second)
+	}
+	h.t.Fatalf("postgres in %s never answered", id)
+}
+
+func (h *legacyHarness) exec(id string, cmd ...string) error {
+	_, err := h.execOut(id, cmd...)
+	return err
+}
+
+func (h *legacyHarness) execOut(id string, cmd ...string) (string, error) {
+	ctx := context.Background()
+	created, err := h.dc.c.ContainerExecCreate(ctx, id, container.ExecOptions{Cmd: cmd, AttachStdout: true, AttachStderr: true})
+	if err != nil {
+		return "", err
+	}
+	attached, err := h.dc.c.ContainerExecAttach(ctx, created.ID, container.ExecAttachOptions{})
+	if err != nil {
+		return "", err
+	}
+	defer attached.Close()
+	var out, errOut bytes.Buffer
+	_, _ = stdcopy.StdCopy(&out, &errOut, attached.Reader)
+	inspected, err := h.dc.c.ContainerExecInspect(ctx, created.ID)
+	if err != nil {
+		return "", err
+	}
+	if inspected.ExitCode != 0 {
+		return out.String(), fmt.Errorf("exit %d: %s%s", inspected.ExitCode, out.String(), errOut.String())
+	}
+	return strings.TrimSpace(out.String()), nil
+}
+
+func (h *legacyHarness) sql(id, statement string) string {
+	h.t.Helper()
+	out, err := h.execOut(id, "psql", "-U", "postgres", "-d", "app", "-tA", "-c", statement)
+	if err != nil {
+		h.t.Fatalf("psql %q: %v", statement, err)
+	}
+	return out
+}
+
+func (h *legacyHarness) inspect(name string) container.InspectResponse {
+	h.t.Helper()
+	found, err := h.dc.c.ContainerInspect(context.Background(), name)
+	if err != nil {
+		h.t.Fatalf("inspect %s: %v", name, err)
+	}
+	return found
+}
+
+func (h *legacyHarness) leftovers() []string {
+	h.t.Helper()
+	all, err := h.dc.managedContainers(context.Background())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	var names []string
+	for _, one := range all {
+		if one.Config.Labels[projectLabel] == h.project {
+			names = append(names, containerName(one))
+		}
+	}
+	return names
+}
+
+func TestRecreateWithoutNetRawKeepsTheDataOnARealEngine(t *testing.T) {
+	h := newLegacyHarness(t)
+	ctx := context.Background()
+	oldID := h.legacyDatabase()
+	h.sql(oldID, "create table survivors (id int primary key, note text)")
+	h.sql(oldID, "insert into survivors values (1, 'before'), (2, 'also before')")
+	before := h.inspect(h.dbName())
+	hostPort := before.NetworkSettings.Ports["5432/tcp"][0].HostPort
+	dataVolume := before.Mounts[0].Name
+
+	listed, err := h.dc.ContainersWithNetRaw(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !containsNamed(listed, h.dbName()) {
+		t.Fatalf("a database holding NET_RAW was not listed: %v", listed)
+	}
+
+	if err := h.dc.RecreateWithoutNetRaw(ctx, h.dbName()); err != nil {
+		t.Fatalf("recreate: %v", err)
+	}
+
+	after := h.inspect(h.dbName())
+	if after.ID == oldID {
+		t.Fatal("the container was not replaced")
+	}
+	if !after.State.Running {
+		t.Fatal("a running database is not running after the recreate")
+	}
+	if holdsNetRaw(after.HostConfig) {
+		t.Fatalf("the replacement still holds NET_RAW: drop %v", after.HostConfig.CapDrop)
+	}
+	if err := h.exec(after.ID, "sh", "-c", `[ "$(awk '/CapEff/ {print $2}' /proc/1/status | cut -c1-16)" != "" ]`); err != nil {
+		t.Fatalf("read capabilities: %v", err)
+	}
+	if got := after.NetworkSettings.Ports["5432/tcp"][0].HostPort; got != hostPort {
+		t.Fatalf("host port %s became %s", hostPort, got)
+	}
+	if len(after.Mounts) != 1 || after.Mounts[0].Name != dataVolume {
+		t.Fatalf("the data volume changed: %v -> %v", dataVolume, after.Mounts)
+	}
+	if _, joined := after.NetworkSettings.Networks[h.netName]; !joined {
+		t.Fatal("the replacement left the tenants network")
+	}
+	if got := h.sql(after.ID, "select string_agg(note, ',' order by id) from survivors"); got != "before,also before" {
+		t.Fatalf("data after the recreate: %q", got)
+	}
+	h.sql(after.ID, "insert into survivors values (3, 'after')")
+	if got := h.sql(after.ID, "select count(*) from survivors"); got != "3" {
+		t.Fatalf("the replacement does not take writes: %q", got)
+	}
+	if got := h.leftovers(); len(got) != 1 {
+		t.Fatalf("containers left behind: %v", got)
+	}
+	again, err := h.dc.ContainersWithNetRaw(ctx)
+	if err != nil || containsNamed(again, h.dbName()) {
+		t.Fatalf("still listed after the recreate: %v %v", again, err)
+	}
+	// Idempotent: asking again changes nothing.
+	if err := h.dc.RecreateWithoutNetRaw(ctx, h.dbName()); err != nil || h.inspect(h.dbName()).ID != after.ID {
+		t.Fatalf("a second recreate replaced it again: %v", err)
+	}
+}
+
+func TestRecreateWithoutNetRawKeepsAStoppedDatabaseStopped(t *testing.T) {
+	h := newLegacyHarness(t)
+	ctx := context.Background()
+	oldID := h.legacyDatabase()
+	h.sql(oldID, "create table kept (v text)")
+	h.sql(oldID, "insert into kept values ('while stopped')")
+	if err := h.dc.StopContainer(ctx, oldID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.dc.RecreateWithoutNetRaw(ctx, h.dbName()); err != nil {
+		t.Fatalf("recreate: %v", err)
+	}
+	after := h.inspect(h.dbName())
+	if after.State.Running {
+		t.Fatal("a stopped database was started")
+	}
+	if holdsNetRaw(after.HostConfig) {
+		t.Fatal("the replacement still holds NET_RAW")
+	}
+	if err := h.dc.StartContainer(ctx, after.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.waitPostgres(after.ID)
+	if got := h.sql(after.ID, "select v from kept"); got != "while stopped" {
+		t.Fatalf("data after the recreate: %q", got)
+	}
+}
+
+func TestRecreateWithoutNetRawPutsEverythingBackWhenTheReplacementDoesNotServe(t *testing.T) {
+	h := newLegacyHarness(t)
+	ctx := context.Background()
+	oldID := h.legacyDatabase()
+	h.sql(oldID, "create table intact (v text)")
+	h.sql(oldID, "insert into intact values ('still here')")
+	readyOverride = func(context.Context, string, string) error { return errors.New("the replacement does not answer") }
+	t.Cleanup(func() { readyOverride = nil })
+
+	err := h.dc.RecreateWithoutNetRaw(ctx, h.dbName())
+	if err == nil || !strings.Contains(err.Error(), "undone") {
+		t.Fatalf("a failed recreate said %v", err)
+	}
+	back := h.inspect(h.dbName())
+	if back.ID != oldID || !back.State.Running {
+		t.Fatalf("the original is not back and running: id %s running %v", back.ID, back.State.Running)
+	}
+	if got := h.leftovers(); len(got) != 1 || got[0] != h.dbName() {
+		t.Fatalf("containers left behind: %v", got)
+	}
+	h.waitPostgres(oldID)
+	if got := h.sql(oldID, "select v from intact"); got != "still here" {
+		t.Fatalf("data after the rollback: %q", got)
+	}
+}
+
+func TestRecreateWithoutNetRawReplacesWhatRunsInTheDatabasesNetwork(t *testing.T) {
+	h := newLegacyHarness(t)
+	ctx := context.Background()
+	oldID := h.legacyDatabase()
+	if err := h.dc.ensureImage(ctx, "alpine:3.20"); err != nil {
+		t.Fatal(err)
+	}
+	gateway := "excalibase-" + h.project + "-documentdb"
+	created, err := h.dc.c.ContainerCreate(ctx, &container.Config{
+		Image: "alpine:3.20", Cmd: []string{"sleep", "100000"}, Labels: map[string]string{excalibaseLabel: "true", projectLabel: h.project},
+	}, &container.HostConfig{NetworkMode: container.NetworkMode("container:" + h.dbName())}, nil, nil, gateway)
+	if err != nil {
+		t.Fatalf("create the gateway: %v", err)
+	}
+	if err := h.dc.StartContainer(ctx, created.ID); err != nil {
+		t.Fatal(err)
+	}
+	listed, err := h.dc.ContainersWithNetRaw(ctx)
+	if err != nil || !containsNamed(listed, gateway) {
+		t.Fatalf("a container in a tenant database's namespace was not listed: %v %v", listed, err)
+	}
+	if err := h.dc.RecreateWithoutNetRaw(ctx, h.dbName()); err != nil {
+		t.Fatalf("recreate: %v", err)
+	}
+	db, gw := h.inspect(h.dbName()), h.inspect(gateway)
+	if !gw.State.Running || holdsNetRaw(gw.HostConfig) || joinsNetnsOf(gw.HostConfig) != db.ID {
+		t.Fatalf("the gateway: running %v netns %q drop %v", gw.State.Running, joinsNetnsOf(gw.HostConfig), gw.HostConfig.CapDrop)
+	}
+	if db.ID == oldID {
+		t.Fatal("the database was not replaced")
+	}
+	dbAddress, err := h.execOut(db.ID, "hostname", "-i")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gwAddress, err := h.execOut(gw.ID, "hostname", "-i"); err != nil || gwAddress != dbAddress {
+		t.Fatalf("the gateway is not in the new database's namespace: %q vs %q (%v)", gwAddress, dbAddress, err)
+	}
+	if got := h.leftovers(); len(got) != 2 {
+		t.Fatalf("containers left behind: %v", got)
+	}
+}
+
+// freeHostPort is a port nothing listens on, held explicitly as provisioning holds a project's.
+func freeHostPort(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	return strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+}
+
+func containsNamed(list []NetRawContainer, name string) bool {
+	for _, one := range list {
+		if one.Name == name {
+			return true
+		}
+	}
+	return false
+}
