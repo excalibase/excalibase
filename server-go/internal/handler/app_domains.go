@@ -117,7 +117,7 @@ func domainAppPath(w http.ResponseWriter, r *http.Request) (string, string, bool
 	if !ok {
 		return "", "", false
 	}
-	appID := chi.URLParam(r, "appId")
+	appID := chi.URLParam(r, appIDParam)
 	if apphost.ValidateID(appID) != nil {
 		httpError(w, "invalid appId", http.StatusBadRequest)
 		return "", "", false

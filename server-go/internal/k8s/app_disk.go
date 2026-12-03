@@ -53,14 +53,24 @@ func appDiskLabels(app *apphost.App) map[string]string {
 	}
 }
 
-func buildAppDisk(namespace string, app *apphost.App, storageClass string) (*corev1.PersistentVolumeClaim, error) {
+func buildAppDisk(namespace string, app *apphost.App, storageClass string, mode corev1.PersistentVolumeAccessMode) (*corev1.PersistentVolumeClaim, error) {
 	if app.Disk == nil {
 		return nil, nil
 	}
-	return buildAppDiskClaim(namespace, app, *app.Disk, storageClass)
+	return buildAppDiskClaim(namespace, app, *app.Disk, storageClass, mode)
 }
 
-func buildAppDiskClaim(namespace string, app *apphost.App, disk apphost.AppDisk, storageClass string) (*corev1.PersistentVolumeClaim, error) {
+// DiskAccessMode is the access mode a new claim gets: ReadWriteOncePod when asked, else ReadWriteOnce.
+// ReadWriteOnce is one node, not one pod, so two pods on a node (a replacement scheduled while the old pod
+// still terminates) can both mount the volume. A claim's mode cannot change, so only claims made from now on are affected.
+func DiskAccessMode(onePod bool) corev1.PersistentVolumeAccessMode {
+	if onePod {
+		return corev1.ReadWriteOncePod
+	}
+	return corev1.ReadWriteOnce
+}
+
+func buildAppDiskClaim(namespace string, app *apphost.App, disk apphost.AppDisk, storageClass string, mode corev1.PersistentVolumeAccessMode) (*corev1.PersistentVolumeClaim, error) {
 	size, err := resource.ParseQuantity(disk.Size)
 	if err != nil {
 		return nil, fmt.Errorf("%w: disk size %q: %w", ErrRenderApp, disk.Size, err)
@@ -72,7 +82,7 @@ func buildAppDiskClaim(namespace string, app *apphost.App, disk apphost.AppDisk,
 	claim := &corev1.PersistentVolumeClaim{
 		ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: namespace, Labels: appDiskLabels(app)},
 		Spec: corev1.PersistentVolumeClaimSpec{
-			AccessModes: []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
+			AccessModes: []corev1.PersistentVolumeAccessMode{mode},
 			Resources: corev1.VolumeResourceRequirements{
 				Requests: corev1.ResourceList{corev1.ResourceStorage: size},
 			},

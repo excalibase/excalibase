@@ -106,6 +106,28 @@ func (m *memoryStore) SaveAppConnection(_ context.Context, connection *AppConnec
 	return nil
 }
 
+func (m *memoryStore) SaveAppPreviewMode(_ context.Context, projectID, appID, mode string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	connection := m.appConnections[Target{Kind: KindApp, ProjectID: projectID, ID: appID}]
+	if connection == nil {
+		return ErrNotConnected
+	}
+	connection.Previews.Mode = mode
+	return nil
+}
+
+func (m *memoryStore) SaveAppPreviewAccess(_ context.Context, projectID, appID string, access PreviewAccess) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	connection := m.appConnections[Target{Kind: KindApp, ProjectID: projectID, ID: appID}]
+	if connection == nil {
+		return ErrNotConnected
+	}
+	connection.Previews.PreviewAccess = access
+	return nil
+}
+
 func (m *memoryStore) DeleteAppConnection(_ context.Context, projectID, appID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -126,6 +148,19 @@ func (m *memoryStore) AppConnectionsForPush(_ context.Context, _ string, install
 	var found []*AppConnection
 	for _, connection := range m.appConnections {
 		if connection.InstallationID == installationID && connection.RepositoryID == repositoryID && connection.Settings.Branch == branch {
+			copied := *connection
+			found = append(found, &copied)
+		}
+	}
+	return found, nil
+}
+
+func (m *memoryStore) AppConnectionsForRepository(_ context.Context, _ string, installationID, repositoryID int64) ([]*AppConnection, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var found []*AppConnection
+	for _, connection := range m.appConnections {
+		if connection.InstallationID == installationID && connection.RepositoryID == repositoryID {
 			copied := *connection
 			found = append(found, &copied)
 		}
@@ -378,6 +413,9 @@ type fakeProvider struct {
 	checked  []string
 	event    gitprovider.Event
 	mintErr  error
+	// pull is what the host says of every pull request; statuses are what was posted on commits.
+	pull     gitprovider.PullRequestState
+	statuses []gitprovider.CommitStatus
 }
 
 func newFakeProvider() *fakeProvider {
@@ -443,11 +481,22 @@ func (f *fakeProvider) FileExists(_ context.Context, _ int64, _ gitprovider.Repo
 
 // PullRequest and SetCommitStatus are previews' (EXC-660); these tests deliver no pull request.
 func (f *fakeProvider) PullRequest(context.Context, int64, gitprovider.Repository, int) (gitprovider.PullRequestState, error) {
-	return gitprovider.PullRequestState{}, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.pull, nil
 }
 
-func (f *fakeProvider) SetCommitStatus(context.Context, int64, gitprovider.Repository, string, gitprovider.CommitStatus) error {
+func (f *fakeProvider) SetCommitStatus(_ context.Context, _ int64, _ gitprovider.Repository, _ string, status gitprovider.CommitStatus) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.statuses = append(f.statuses, status)
 	return nil
+}
+
+func (f *fakeProvider) postedStatuses() []gitprovider.CommitStatus {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]gitprovider.CommitStatus(nil), f.statuses...)
 }
 
 func (f *fakeProvider) revokedTokens() []string {
@@ -542,9 +591,14 @@ type fakeAppRunner struct {
 	fakeJobs
 	runs     []AppRun
 	startErr error
+	// onStart runs as a build starts, for a test that changes the world while it runs.
+	onStart func()
 }
 
 func (f *fakeAppRunner) StartApp(_ context.Context, run AppRun) error {
+	if f.onStart != nil {
+		f.onStart()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.runs = append(f.runs, run)

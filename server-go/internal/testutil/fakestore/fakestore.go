@@ -527,3 +527,28 @@ func (s *Instances) MarkDatabaseAdded(projectID string) error {
 	s.Items[projectID] = updated
 	return nil
 }
+
+// ReopenFailedForDatabase turns a failed project into one without a database.
+func (s *Instances) ReopenFailedForDatabase(projectID string, tier domain.TierType) error {
+	return s.applyToRow(projectID, func(stored *domain.DatabaseInstance) (*domain.DatabaseInstance, error) {
+		return storage.ApplyReopenFailed(stored, tier)
+	})
+}
+
+// ReturnReopenedToFailed undoes ReopenFailedForDatabase.
+func (s *Instances) ReturnReopenedToFailed(projectID string) error {
+	return s.applyToRow(projectID, storage.ApplyReturnReopened)
+}
+
+func (s *Instances) applyToRow(projectID string, apply func(*domain.DatabaseInstance) (*domain.DatabaseInstance, error)) error {
+	existing, ok := s.Items[projectID]
+	if !ok {
+		return storage.ErrProjectNotFound
+	}
+	updated, err := apply(existing)
+	if err != nil {
+		return err
+	}
+	s.Items[projectID] = updated
+	return nil
+}

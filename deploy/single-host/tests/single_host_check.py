@@ -274,6 +274,9 @@ if waits.get("condition") != "service_completed_successfully":
 # EXC-660: previews are off by default.
 if penv.get("FEATURE_SITEPREVIEWS") != "false":
     failures.append(f"FEATURE_SITEPREVIEWS={penv.get('FEATURE_SITEPREVIEWS')!r} by default, want false")
+# EXC-660: previews of apps are off by default too.
+if penv.get("FEATURE_APPPREVIEWS") != "false":
+    failures.append(f"FEATURE_APPPREVIEWS={penv.get('FEATURE_APPPREVIEWS')!r} by default, want false")
 
 # EXC-759: database passwords are shown once and never read back, on by default.
 if penv.get("FEATURE_ONETIMECREDENTIALS") != "true":

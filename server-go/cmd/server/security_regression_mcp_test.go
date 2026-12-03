@@ -232,10 +232,8 @@ func mentionsAny(text string, phrases []string) bool {
 // route suite; a tool leaving this list, or joining it, fails the test.
 var mcpBackendMissing = map[string]string{
 	"revoke_publishable_key": "lists the SDK keys first, and the key store is not wired",
-	"set_app_secret":         "looks the app up first, and the app store is offline",
 	"test_api_request":       "no data plane address is configured",
 	"test_auth_flow":         "no data plane address is configured",
-	"update_app":             "looks the app up first, and the app store is offline",
 }
 
 // mcpUnavailableEverywhere answer every caller the same way, before any project

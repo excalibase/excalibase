@@ -7,6 +7,10 @@
 # The engine proxy writes each platform network's real bridge (br-<id> for a
 # network an older release made, whatever compose now says) to a file; this:
 #  - drops new connections from every platform bridge to the host (DNS excepted);
+#  - drops what one tenant sends to another on the tenants' shared bridge: only the platform's own
+#    containers, which the engine proxy names in a members file beside the bridges file, pass to a
+#    tenant, and a tenant starts no connection to one (EXC-683). Same-bridge frames reach iptables only with net.bridge.bridge-nf-call-iptables
+#    on (br_netfilter), so without it the firewall is not ready: the fence would hold nothing;
 #  - drops forwarded traffic from the tenant bridges to 169.254.0.0/16, the
 #    private ranges and their IPv6 equivalents, except the platform networks'
 #    own subnets and DNS to the host's resolvers, first in DOCKER-USER, before
@@ -56,10 +60,13 @@ EDGE_NETWORK=${HOST_FIREWALL_EDGE_NETWORK:-}
 NETWORKS=${HOST_FIREWALL_NETWORKS:?the platform networks to guard}
 TENANTS=${HOST_FIREWALL_TENANT_NETWORKS:?the tenant networks}
 BRIDGES_FILE=${HOST_FIREWALL_BRIDGES_FILE:-/var/lib/excalibase-bridges/networks}
+# The platform's containers on the tenant networks, as the engine proxy writes them beside the bridges file.
+MEMBERS_FILE=${HOST_FIREWALL_MEMBERS_FILE:-$(dirname -- "$BRIDGES_FILE")/members}
 SYSFS=${HOST_FIREWALL_SYSFS:-/sys/class/net}
 # The host's resolv.conf Docker reads: tenants' lookups are forwarded to its resolvers.
 RESOLV_CONF=${HOST_FIREWALL_RESOLV_CONF:-/etc/host-resolv.conf}
 INTERVAL=${HOST_FIREWALL_INTERVAL:-30}
+TICK=${HOST_FIREWALL_TICK:-3}
 BRIDGE_NF=${HOST_FIREWALL_BRIDGE_NF:-/proc/sys/net/bridge}
 # How long a first start waits for the engine proxy to name the bridges.
 WAIT=${HOST_FIREWALL_WAIT:-120}
@@ -70,6 +77,7 @@ DENY4="169.254.0.0/16 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 127.
 DENY6="fe80::/10 fc00::/7 64:ff9b::/96 64:ff9b:1::/48 2002::/16 ff00::/8"
 
 IFACES= TENANT_IFACES= LOGS_IFACES= OWN4= OWN6= EDGE4= EDGE6= DNS4= DNS6= EXTRA4= PLANNED= KNOWN4= KNOWN6=
+SHARED4='' SHARED6='' MEMBERS4='' MEMBERS6=''
 
 say() { echo "host-firewall: $*"; }
 err() { echo "host-firewall: ERROR: $*" >&2; return 1; }
@@ -109,12 +117,12 @@ extra_denied() {
 # plan: read what to guard, or keep the last plan that could be read: a reload while the
 # bridges file is away still puts back what was there.
 plan() {
-  kept="$IFACES|$TENANT_IFACES|$LOGS_IFACES|$OWN4|$OWN6|$EDGE4|$EDGE6|$DNS4|$DNS6|$EXTRA4"
+  kept="$IFACES|$TENANT_IFACES|$LOGS_IFACES|$OWN4|$OWN6|$EDGE4|$EDGE6|$DNS4|$DNS6|$EXTRA4|$SHARED4|$SHARED6|$MEMBERS4|$MEMBERS6"
   if read_plan; then
     PLANNED=1
     return 0
   fi
-  IFS='|' read -r IFACES TENANT_IFACES LOGS_IFACES OWN4 OWN6 EDGE4 EDGE6 DNS4 DNS6 EXTRA4 <<KEPT
+  IFS='|' read -r IFACES TENANT_IFACES LOGS_IFACES OWN4 OWN6 EDGE4 EDGE6 DNS4 DNS6 EXTRA4 SHARED4 SHARED6 MEMBERS4 MEMBERS6 <<KEPT
 $kept
 KEPT
   return 1
@@ -123,6 +131,7 @@ KEPT
 # read_plan: the bridges file into IFACES, TENANT_IFACES, OWN4, OWN6, EDGE4 and EDGE6, the resolvers and the deny list.
 read_plan() {
   IFACES= TENANT_IFACES= LOGS_IFACES= OWN4= OWN6= EDGE4= EDGE6=
+  SHARED4='' SHARED6='' MEMBERS4='' MEMBERS6=''
   resolvers || return 1
   extra_denied || return 1
   [ -r "$BRIDGES_FILE" ] || { err "no bridges file $BRIDGES_FILE: the engine proxy has not named the bridges"; return 1; }
@@ -140,12 +149,48 @@ read_plan() {
     [ -n "$LOGS_NETWORK" ] && [ "$network" = "$LOGS_NETWORK" ] && LOGS_IFACES="$LOGS_IFACES $2"
     for subnet in $(words "$3"); do
       case $subnet in *:*) OWN6="$OWN6 $subnet" ;; *) OWN4="$OWN4 $subnet" ;; esac
+      if listed "$network" "$(words "$TENANTS")"; then
+        case $subnet in *:*) SHARED6="$SHARED6 $subnet" ;; *) SHARED4="$SHARED4 $subnet" ;; esac
+      fi
       if [ "$network" = "$EDGE_NETWORK" ]; then
         case $subnet in *:*) EDGE6="$EDGE6 $subnet" ;; *) EDGE4="$EDGE4 $subnet" ;; esac
       fi
     done
   done
   [ -n "$TENANT_IFACES" ] || { err "no tenant network among $NETWORKS"; return 1; }
+  read_members || return 1
+}
+
+# read_members: MEMBERS4 and MEMBERS6, the platform containers' addresses on the tenant networks. A file
+# that is not there, or has anything but an address in it, is never guessed at: nothing passes.
+read_members() {
+  [ -r "$MEMBERS_FILE" ] || { err "no members file $MEMBERS_FILE: the engine proxy has not named the platform's containers"; return 1; }
+  while read -r network address extra; do
+    [ -n "$network" ] || continue
+    listed "$network" "$(words "$TENANTS")" || continue
+    [ -z "$extra" ] || { err "members file: more than an address on a line"; return 1; }
+    case "$address" in
+      "" | *[!0-9a-fA-F:.]*) err "members file: $address is not an address"; return 1 ;;
+      *:*) MEMBERS6="$MEMBERS6 $address/128" ;;
+      *[!0-9.]*) err "members file: $address is not an address"; return 1 ;;
+      *.*.*.*) MEMBERS4="$MEMBERS4 $address/32" ;;
+      *) err "members file: $address is not an address"; return 1 ;;
+    esac
+  done <"$MEMBERS_FILE"
+}
+
+# bridge_filtering: the kernel hands frames between two containers of one bridge to iptables only while
+# br_netfilter is on for the family. Without it the tenant fence holds nothing, so say not ready; the rest of the
+# rules are still put in. IPv6 is asked for wherever the host filters it: a container has a link-local address
+# on an IPv4-only network too, and Postgres listens on it.
+bridge_filtering() {
+  setting=bridge-nf-call-iptables
+  [ -z "$IPT6$SHARED6" ] || setting="$setting bridge-nf-call-ip6tables"
+  for name in $setting; do
+    [ "$(cat "$BRIDGE_NF/$name" 2>/dev/null || echo off)" = 1 ] && continue
+    err "net.bridge.$name is not 1, so traffic between tenants of one bridge never meets the firewall: load br_netfilter and set it to 1 (docs/deployment/docker-local.md, tenant databases); the fence cannot hold without it"
+    return 1
+  done
 }
 
 # backend <iptables|ip6tables>: the one holding Docker's DOCKER-USER chain.
@@ -212,13 +257,26 @@ host_rules() {
   echo "$HOST_CHAIN -j DROP"
 }
 
-# tenant_rules <family>: the platform's own subnets pass, then DNS to the host's
-# resolvers (the engine forwards lookups from the container), then metadata and
-# private ranges drop.
+# tenant_rules <family>: the tenants' own bridge passes only to and from the platform's containers
+# (EXC-683); one tenant database reaching another drops. The platform's other subnets pass, then DNS to
+# the host's resolvers (the engine forwards lookups from the container), then metadata and private ranges drop.
 tenant_rules() {
-  if [ "$1" = 6 ]; then own=$OWN6 deny=$DENY6 dns=$DNS6; else own=$OWN4 deny=$DENY4 dns=$DNS4; fi
+  if [ "$1" = 6 ]; then own=$OWN6 deny=$DENY6 dns=$DNS6 shared=$SHARED6 members=$MEMBERS6
+  else own=$OWN4 deny=$DENY4 dns=$DNS4 shared=$SHARED4 members=$MEMBERS4; fi
   replies "$TENANT_CHAIN"
-  for subnet in $own; do echo "$TENANT_CHAIN -d $subnet -j RETURN"; done
+  # Neighbour discovery between two containers of a bridge is link-local multicast, which the deny list would drop.
+  [ "$1" != 6 ] || [ -z "$shared" ] || echo "$TENANT_CHAIN -d ff02::/16 -j RETURN"
+  for subnet in $shared; do
+    for member in $members; do
+      echo "$TENANT_CHAIN -s $member -d $subnet -j RETURN"
+      # A tenant's neighbour advertisement answers a member's solicitation, which conntrack does not track.
+      [ "$1" != 6 ] || echo "$TENANT_CHAIN -s $subnet -d $member -p icmpv6 -j RETURN"
+    done
+    echo "$TENANT_CHAIN -d $subnet -j DROP"
+  done
+  for subnet in $own; do
+    listed "$subnet" "$shared" || echo "$TENANT_CHAIN -d $subnet -j RETURN"
+  done
   for server in $dns; do
     echo "$TENANT_CHAIN -d $server -p udp --dport 53 -j RETURN"
     echo "$TENANT_CHAIN -d $server -p tcp --dport 53 -j RETURN"
@@ -299,7 +357,8 @@ chain_holds() {
     case "$rule" in
       # iptables-nft 1.8.10 can answer no to -C here with the rule in place: read the listing instead.
       *" -p icmpv6 -j RETURN")
-        echo "$listed" | grep -qE -- "^-A $2 -p (ipv6-icmp|icmpv6|58) -j RETURN\$" || exit 1 ;;
+        # shellcheck disable=SC2295
+        echo "$listed" | grep -qE -- "^-A ${rule% -p icmpv6 -j RETURN} -p (ipv6-icmp|icmpv6|58) -j RETURN\$" || exit 1 ;;
       *)
         # shellcheck disable=SC2086
         "$1" -w -C $rule 2>/dev/null || exit 1 ;;
@@ -323,6 +382,13 @@ fill() {
     "$1" -w -A $rule || exit 1
   done || return 1
   "$1" -w -D "$2" 1
+}
+
+# swap <ipt> <chain> <rules>: the chain holds exactly these rules, replaced in one transaction, so nothing that
+# passes is dropped while a member comes or goes. The chain exists (closed made it); a refusal changes nothing.
+swap() {
+  chain_holds "$@" && return 0
+  { echo "*filter"; echo ":$2 - [0:0]"; echo "$3" | sed 's/^/-A /'; echo "COMMIT"; } | "$1-restore" -w --noflush
 }
 
 # closed <ipt> <chain>: a chain that did not exist exists, dropping everything.
@@ -376,7 +442,7 @@ apply() {
   [ -z "$LOGS_NETWORK" ] || closed "$ipt" "$LOGS_CHAIN" || return 1
   place "$ipt" "$(jumps "$ipt")" || return 1
   fill "$ipt" "$HOST_CHAIN" "$(host_rules "$2")" || return 1
-  fill "$ipt" "$TENANT_CHAIN" "$(tenant_rules "$2")" || return 1
+  swap "$ipt" "$TENANT_CHAIN" "$(tenant_rules "$2")" || return 1
   [ -z "$PROJECT_BRIDGES" ] || fill "$ipt" "$APP_CHAIN" "$(app_rules "$2")" || return 1
   [ -z "$LOGS_NETWORK" ] || fill "$ipt" "$LOGS_CHAIN" "$(logs_rules "$2")" || return 1
 }
@@ -423,6 +489,7 @@ guard() {
   ok=1
   plan || ok=
   backends || ok=
+  bridge_filtering || ok=
   if [ -z "$IPT4" ]; then
     err "no iptables backend works here"
     return 1
@@ -435,7 +502,7 @@ guard() {
 }
 
 check() {
-  plan && backends || return 1
+  plan && backends && bridge_filtering || return 1
   families | while read -r ipt family; do verify "$ipt" "$family" || exit 1; done
 }
 
@@ -463,9 +530,18 @@ elif ! has_user_chain "$IPT6"; then say "no IPv6 DOCKER-USER chain here; IPv6 gu
 [ "${HOST_FIREWALL_ONCE:-}" = 1 ] && exit 0
 
 trap 'exit 0' TERM INT
+# A project's watcher starts at any time, and until the members file names it nothing passes to its database: look
+# at that file every TICK seconds, and at everything else every INTERVAL.
+waited=0
+seen=$(cat "$MEMBERS_FILE" 2>/dev/null || true)
 while :; do
-  sleep "$INTERVAL" &
+  sleep "$TICK" &
   wait $! || true
+  waited=$((waited + TICK))
+  now=$(cat "$MEMBERS_FILE" 2>/dev/null || true)
+  [ "$now" != "$seen" ] || [ "$waited" -ge "$INTERVAL" ] || continue
+  waited=0
+  seen=$now
   # A rule removed (a firewall reload) or a network re-created: rebuild. What cannot be
   # read or written leaves the rest in place and the health check failing, and it tries
   # again: this process is what puts the rules back, so nothing here may end it.

@@ -25,6 +25,7 @@ func TestJSONRoutesRefuseOversizedBodies(t *testing.T) {
 		{"POST", "/api/orgs/" + matrixOrgA + "/members", dev, custommw.DefaultBodyLimit},
 		{"POST", "/api/schema/" + matrixProjectA + "/query", dev, custommw.SchemaBodyLimit},
 		{"POST", "/api/schema/" + matrixProjectA + "/ddl", dev, custommw.SchemaBodyLimit},
+		{"POST", "/api/schema/" + matrixProjectA + "/check", dev, custommw.SchemaBodyLimit},
 		{"POST", "/api/schema/" + matrixProjectA + "/tables/t/rows", dev, custommw.SchemaBodyLimit},
 		{"POST", "/api/projects/" + matrixProjectA + "/functions/secrets", dev, custommw.DefaultBodyLimit},
 	}

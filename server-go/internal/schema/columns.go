@@ -19,26 +19,13 @@ type ddlStep struct {
 	what string
 }
 
-// execSteps runs each step in order, stopping at the first failure.
-func execSteps(ctx context.Context, db *sql.DB, steps []ddlStep) error {
-	for _, step := range steps {
-		if _, err := db.ExecContext(ctx, step.sql); err != nil {
-			return fmt.Errorf("%s: %w", step.what, err)
-		}
-	}
-	return nil
-}
-
 // AddColumn adds a new column to an existing table.
 func (i *Introspector) AddColumn(ctx context.Context, db *sql.DB, schema, table string, req AddColumnRequest) error {
 	stmt, err := buildAddColumnSQL(schema, table, req)
 	if err != nil {
 		return err
 	}
-	if _, err := db.ExecContext(ctx, stmt); err != nil {
-		return fmt.Errorf("add column: %w", err)
-	}
-	return nil
+	return i.execDDL(ctx, db, "add column", stmt)
 }
 
 // buildAddColumnSQL constructs the ALTER TABLE ... ADD COLUMN DDL.
@@ -82,7 +69,7 @@ func (i *Introspector) AlterColumn(ctx context.Context, db *sql.DB, schema, tabl
 	if err != nil {
 		return err
 	}
-	return execSteps(ctx, db, steps)
+	return i.execSteps(ctx, db, steps)
 }
 
 // buildAlterColumnSQL constructs the statements AlterColumn runs, in order.
@@ -125,10 +112,7 @@ func buildAlterColumnSQL(schema, table, col string, req AlterColumnRequest) ([]d
 
 // DropColumn removes a column from a table.
 func (i *Introspector) DropColumn(ctx context.Context, db *sql.DB, schema, table, col string) error {
-	if _, err := db.ExecContext(ctx, buildDropColumnSQL(schema, table, col)); err != nil { // NOSONAR: identifiers quoted by QuoteIdent; DDL cannot bind identifiers
-		return fmt.Errorf("drop column: %w", err)
-	}
-	return nil
+	return i.execDDL(ctx, db, "drop column", buildDropColumnSQL(schema, table, col))
 }
 
 func buildDropColumnSQL(schema, table, col string) string {

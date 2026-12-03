@@ -25,7 +25,20 @@ func (f *fakeAttentionReader) ListFailedProjects(_ context.Context, q adminconso
 	return adminconsole.CursorPage[adminconsole.ProjectBrief]{Items: []adminconsole.ProjectBrief{}}, nil
 }
 
-var attentionPaths = []string{"/api/admin/attention/suspensions", "/api/admin/attention/failed-projects"}
+func (f *fakeAttentionReader) ListStuckContainers(_ context.Context, q adminconsole.AttentionQuery) (adminconsole.CursorPage[adminconsole.StuckContainerBrief], error) {
+	f.got = q
+	return adminconsole.CursorPage[adminconsole.StuckContainerBrief]{Items: []adminconsole.StuckContainerBrief{{ContainerID: "prj-aaaaaaaaaaaa", OrgID: "o1", OrgName: "Acme"}}, Total: 1}, nil
+}
+
+var attentionPaths = []string{"/api/admin/attention/suspensions", "/api/admin/attention/failed-projects", "/api/admin/attention/stuck-containers"}
+
+func TestAdminAttention_StuckContainersNameTheOrgTheyBlock(t *testing.T) {
+	router := attentionRouter("platform_admin", auth.ScopeSession, &fakeAttentionReader{})
+	w := attentionGet(router, "/api/admin/attention/stuck-containers")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"orgName":"Acme"`) || !strings.Contains(w.Body.String(), `"containerId":"prj-aaaaaaaaaaaa"`) {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+}
 
 func attentionUser(role, scopes string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {

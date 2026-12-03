@@ -91,6 +91,13 @@ spec:
                 secretKeyRef:
                   name: {{ required "setupToken.existingSecret is required: a Secret holding the one-time first-admin token (openssl rand -hex 32); provisioning refuses to start without it" .Values.setupToken.existingSecret }}
                   key: {{ .Values.setupToken.existingSecretKey | default "token" }}
+            {{- if .Values.triageOwnerRef.existingSecret }}
+            - name: TRIAGE_OWNER_REF_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.triageOwnerRef.existingSecret }}
+                  key: {{ .Values.triageOwnerRef.existingSecretKey | default "key" }}
+            {{- end }}
             - name: PROVISIONING_REPLICAS
               value: {{ .Values.replicaCount | quote }}
             - name: STORAGE_PATH

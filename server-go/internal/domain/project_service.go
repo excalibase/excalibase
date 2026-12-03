@@ -14,3 +14,11 @@ type ProjectService struct {
 	Name   string `json:"name"`
 	Status string `json:"status"`
 }
+
+// StuckService is an app or a site that still hangs on a container marked DELETED, with
+// the project id its row is keyed by.
+type StuckService struct {
+	Kind      string
+	ProjectID string
+	ID        string
+}

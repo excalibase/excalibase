@@ -73,6 +73,7 @@ func (h *AdminAttentionHandler) Routes(r chi.Router) {
 	if h.execDisks != nil {
 		r.Get("/exec-disks", h.ExecDisks)
 	}
+	r.Get("/stuck-containers", attentionRead(h.attention.StuckContainers, "attention stuck containers"))
 }
 
 func attentionRead[T any](read func(ctx context.Context, cursor string, limit int) (adminconsole.CursorPage[T], error), what string) http.HandlerFunc {

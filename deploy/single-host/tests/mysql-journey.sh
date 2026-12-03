@@ -1,6 +1,6 @@
 # Sourced by boot-smoke.sh when MYSQL=1 (EXC-592): MySQL on a single host.
-# A Studio user creates a MySQL project; a client on the host and one in an
-# app container connect over TLS and plaintext is refused; it is backed up,
+# A Studio user creates a MySQL project; a client on the host and one on the internal
+# port (a platform member's address) connect over TLS and plaintext is refused; it is backed up,
 # restored to a second between two writes into a new project and in place to
 # its first backup, paused and resumed; deleting the copy with its backups
 # purges them once the grace period ends (brought forward here).
@@ -19,7 +19,11 @@ mwait() {
   echo "$st"
 }
 # mysql_on <project> <where: host|app> <ssl-mode> <sql>: the catalogue
-# image's client, on the host's loopback port or beside the apps.
+# image's client, on the host's loopback port or on the tenants network. The tenants fence (EXC-683) drops a
+# tenant that reaches another tenant, so the second client runs in the provisioning container's network namespace,
+# a platform member's address, as the platform's own connection does. Real apps reach their database over their
+# project's network (dockerapps/network.go); apps-journey.sh covers that for Postgres only, no journey yet
+# has an app reach MySQL over it.
 mysql_on() {
   local cred user pass database image port where
   cred=$(mapi "$MAPI/provision/$1/credentials")
@@ -30,7 +34,7 @@ mysql_on() {
     port=$(mapi "$MAPI/projects/$1/db-endpoint" | mjson 'd["port"]')
     where=(--network host -h 127.0.0.1 -P "$port")
   else
-    where=(--network excalibase-tenants -h "excalibase-$1-mysql" -P 3306)
+    where=(--network container:excalibase-provisioning -h "excalibase-$1-mysql" -P 3306)
   fi
   $DOCKER run --rm "${where[@]:0:2}" -e MYSQL_PWD="$pass" --entrypoint mysql "$image" \
     "${where[@]:2}" -u "$user" --ssl-mode="$3" --batch --skip-column-names -e "$4" "$database" 2>&1
@@ -94,7 +98,7 @@ secure=$(mysql_on "$MPID" host REQUIRED "SELECT @@require_secure_transport")
 # Without TLS the password exchange itself fails, before the transport check.
 case "$secure $out" in "1 "*"insecure transport"*|"1 "*"Access denied"*) ok "plaintext is refused (require_secure_transport on)" ;; *) ko "plaintext: $secure ${out:0:300}" ;; esac
 out=$(mysql_on "$MPID" app REQUIRED "SELECT COUNT(*) FROM notes")
-[ "$out" = 3 ] && ok "an app container reads it over TLS" || ko "app client: ${out:0:300}"
+[ "$out" = 3 ] && ok "a platform-member client reads it over the internal port over TLS" || ko "app client: ${out:0:300}"
 # EXC-604: the login apps get is the project's own user, never root, and holds nothing beyond the project's database.
 who=$(mysql_on "$MPID" app REQUIRED "SELECT CURRENT_USER()")
 case "$who" in root@*|"") ko "the app login is '$who'" ;; *) ok "the app login is $who, not root" ;; esac

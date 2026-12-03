@@ -537,3 +537,21 @@ func asTextArray(ids []string) any {
 	buf = append(buf, '}')
 	return string(buf)
 }
+
+const nextTaskDueSQL = `
+		SELECT MIN(CASE status WHEN 'pending' THEN scheduled_for
+		                       ELSE COALESCE(claimed_at, now()) + ($1::int * interval '1 second') END)
+		  FROM excalibase.excalibase_scheduled_functions
+		 WHERE status IN ('pending', 'running')
+	`
+
+// NextTaskDue is when this project's task table next needs a look: the earliest
+// pending task, or the moment a running task's claim lease runs out and it can
+// be taken back. False means nothing is waiting.
+func NextTaskDue(ctx context.Context, db *sql.DB, claimLease time.Duration) (time.Time, bool, error) {
+	var due sql.NullTime
+	if err := db.QueryRowContext(ctx, nextTaskDueSQL, int(claimLease.Seconds())).Scan(&due); err != nil {
+		return time.Time{}, false, fmt.Errorf("next task due: %w", err)
+	}
+	return due.Time, due.Valid, nil
+}

@@ -73,10 +73,11 @@ func readSandbox(ctx context.Context, kube k8s.KubeClient, class string) error {
 // requireSandbox is the gate for every per-project runtime use. It is off until
 // a sandbox class is named, which production always does.
 func (h *FunctionHandler) requireSandbox(ctx context.Context) error {
-	if h.k8sClient == nil || h.runtimeClass == "" {
+	host := h.host()
+	if host == nil {
 		return nil
 	}
-	return h.sandbox.check(ctx, h.k8sClient, h.runtimeClass)
+	return host.RequireSandbox(ctx)
 }
 
 // ensureRuntime brings the project's runtime to its wanted spec, sandbox class
@@ -88,7 +89,7 @@ func (h *FunctionHandler) ensureRuntime(ctx context.Context, projectID, namespac
 	if err := h.refuseNewRuntime(ctx, projectID, namespace); err != nil {
 		return err
 	}
-	if err := h.k8sClient.EnsureDenoRuntime(ctx, namespace, h.denoRuntimeSpecFor(projectID)); err != nil {
+	if err := h.host().Ensure(ctx, namespace, h.denoRuntimeSpecFor(projectID)); err != nil {
 		return fmt.Errorf("ensure deno runtime: %w", err)
 	}
 	return h.waitForRollout(ctx, namespace, budget)
@@ -102,7 +103,7 @@ func (h *FunctionHandler) refuseNewRuntime(ctx context.Context, projectID, names
 	if refusal == nil {
 		return nil
 	}
-	exists, err := h.k8sClient.GetDeployment(ctx, namespace, "deno-runtime")
+	exists, err := h.host().Exists(ctx, namespace)
 	if err == nil && exists {
 		return nil
 	}
@@ -115,7 +116,8 @@ func (h *FunctionHandler) refuseNewRuntime(ctx context.Context, projectID, names
 // none; failures are logged and the next replay or invoke retries.
 func (h *FunctionHandler) ReconcileRuntimes(ctx context.Context) {
 	lister, ok := h.store.(edgefn.ProjectLister)
-	if !ok || h.k8sClient == nil {
+	host := h.host()
+	if !ok || host == nil {
 		return
 	}
 	projects, err := lister.ProjectIDs()
@@ -139,11 +141,11 @@ func (h *FunctionHandler) ReconcileRuntimes(ctx context.Context) {
 		if err := h.orgGuard.CheckServingFresh(ctx, projectID); err != nil {
 			continue
 		}
-		exists, err := h.k8sClient.GetDeployment(ctx, namespace, "deno-runtime")
+		exists, err := host.Exists(ctx, namespace)
 		if err != nil || !exists {
 			continue
 		}
-		if err := h.k8sClient.EnsureDenoRuntime(ctx, namespace, h.denoRuntimeSpecFor(projectID)); err != nil {
+		if err := host.Ensure(ctx, namespace, h.denoRuntimeSpecFor(projectID)); err != nil {
 			log.Printf("WARN: reconcile function runtime %s: %v", projectID, err)
 		}
 	}

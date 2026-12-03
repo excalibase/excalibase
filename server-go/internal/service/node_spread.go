@@ -22,8 +22,8 @@ type NotEnoughNodesError struct {
 }
 
 func (e *NotEnoughNodesError) Error() string {
-	return fmt.Sprintf("the %s plan runs %d database copies, each on a machine of its own, but this platform has only %d machine(s) that can take one",
-		e.Tier, e.Instances, e.Nodes)
+	return fmt.Sprintf("%d database copies need a machine each, but this platform has only %d machine(s) that can take one",
+		e.Instances, e.Nodes)
 }
 
 // ErrNodePlacementUnknown refuses a multi-instance tier when the nodes could
@@ -41,6 +41,15 @@ func (s *ProvisioningService) RequireNodesForTier(ctx context.Context, tierType 
 		return err
 	}
 	return s.RequireNodeCount(ctx, tierType, tier.Instances)
+}
+
+// RequireNodesForPlanEdit is RequireNodeCount for an admin saving a plan's instance count. With copies
+// a database's own choice no new database runs that count, so there is nothing to spread (EXC-901).
+func (s *ProvisioningService) RequireNodesForPlanEdit(ctx context.Context, tierType domain.TierType, instances int) error {
+	if s.perDatabaseCopies(ctx) {
+		return nil
+	}
+	return s.RequireNodeCount(ctx, tierType, instances)
 }
 
 // RequireNodeCount refuses a tier with more instances than the platform has

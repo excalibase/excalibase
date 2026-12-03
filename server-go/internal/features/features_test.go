@@ -198,3 +198,23 @@ func TestFunctionInvokeIsDeclaredAndOffByDefault(t *testing.T) {
 		t.Fatal("FunctionInvoke is on by default")
 	}
 }
+
+func TestRequireAny_PassesWhenAnyOfTheFeaturesIsOn(t *testing.T) {
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
+	cases := map[string]struct {
+		flags Flags
+		want  int
+	}{
+		"first on":  {NewStatic(DBHA), http.StatusTeapot},
+		"second on": {NewStatic(PlanBudget), http.StatusTeapot},
+		"none on":   {NewStatic(MCP), http.StatusNotFound},
+		"no flags":  {nil, http.StatusNotFound},
+	}
+	for name, tc := range cases {
+		rec := httptest.NewRecorder()
+		RequireAny(tc.flags, DBHA, PlanBudget)(next).ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/copies", nil))
+		if rec.Code != tc.want {
+			t.Errorf("%s: status %d, want %d", name, rec.Code, tc.want)
+		}
+	}
+}

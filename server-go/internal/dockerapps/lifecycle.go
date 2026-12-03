@@ -290,7 +290,7 @@ func specFromContainer(inspect container.InspectResponse) (containerSpec, int, e
 }
 
 // WithdrawProjectWorkloads is a project deletion: every route goes, then
-// every app container stops. The function runtime does not run on a single host.
+// every app container stops, and so does the project's function runtime when one is wired.
 func (r *Runtime) WithdrawProjectWorkloads(ctx context.Context, namespace string, opts k8s.WithdrawOptions) error {
 	project, err := r.opts.Projects.ProjectOf(namespace)
 	if err != nil {
@@ -320,11 +320,19 @@ func (r *Runtime) WithdrawProjectWorkloads(ctx context.Context, namespace string
 			return err
 		}
 	}
-	return nil
+	if r.functions == nil {
+		return nil
+	}
+	return r.functions.stop(ctx, namespace)
 }
 
-// RestartFunctionRuntime has nothing to restart: functions have no per-project runtime on a single host.
-func (r *Runtime) RestartFunctionRuntime(context.Context, string) error { return nil }
+// RestartFunctionRuntime brings back the function runtime a withdrawal stopped, when one is wired.
+func (r *Runtime) RestartFunctionRuntime(ctx context.Context, namespace string) error {
+	if r.functions == nil {
+		return nil
+	}
+	return r.functions.start(ctx, namespace)
+}
 
 // RestoreAppRoute serves a public app at its hostname again, on its running containers.
 func (r *Runtime) RestoreAppRoute(ctx context.Context, namespace string, app *apphost.App, _ k8s.AppRouteOptions) error {

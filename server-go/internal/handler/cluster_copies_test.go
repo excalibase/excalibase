@@ -18,7 +18,6 @@ func TestClusterChangeStatus_Copies(t *testing.T) {
 		service.ErrInvalidCopies:     http.StatusBadRequest,
 		service.ErrCopiesAbovePlan:   http.StatusConflict,
 		service.ErrCopiesSingleHost:  http.StatusConflict,
-		service.ErrCopiesMySQLNotYet: http.StatusConflict,
 		service.ErrCopiesUnknown:     http.StatusConflict,
 	}
 	for refusal, want := range cases {
