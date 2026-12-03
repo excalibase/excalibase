@@ -238,10 +238,9 @@ was asked for, and the vault prefix emptied.
 ### Building a failed project's database again
 
 A project whose database failed to build and was rolled back can build it again
-from Studio (the database's Overview, "Try again") or `POST /api/provision/{id}/retry`.
+with `POST /api/provision/{id}/retry`. There is no button for it in Studio yet; it is the API only.
 It is behind the server flag `failedretry` (off by default: `FEATURE_FAILEDRETRY`
-in the chart's `env` or the single-host `.env`; the route answers `404` while
-off) and Studio shows the button only with `studio_v2` on as well.
+in the chart's `env` or the single-host `.env`; the route answers `404` while off).
 
 - Who: an Admin of the project's organisation. The request has no body (`{}` is accepted, anything else is `400`; `Prefer: respond-async` answers `202`); the
   project's own recorded choices (engine, version, storage class, parameters,
@@ -269,7 +268,8 @@ off) and Studio shows the button only with `studio_v2` on as well.
   `POST /api/provision/{id}/database`. On a single host the audit outcome is
   still `failed_no_database` although the project stays `FAILED`.
 - Audit: `project_audit` holds `retry_requested` (every attempt that counts toward the cap, with
-  the failure kind) and `retry_finished` (`active` or `failed_no_database`).
+  the failure kind) and `retry_finished` (`active`, `failed_no_database`, or `refused` for a request that was recorded and then
+  never started, for example because the project changed under it or the plan budget had no room).
   Staff steps are in `docs/runbooks/failed-project-retry.md`.
 
 ### Deleting a project that is still being provisioned
