@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -32,12 +31,17 @@ type scriptedGuard struct {
 	applies bool
 	err     error
 	asked   int
+	// leased makes an unserved project run the database fallback, as a DocumentDB project does.
+	leased bool
 }
 
-func (g *scriptedGuard) SaveDocumentPermission(_ context.Context, _, _, _, _ string, _ json.RawMessage, save func() error) (bool, error) {
+func (g *scriptedGuard) SaveDocumentPermission(_ context.Context, _ domain.TablePermission, save, fallback func() error) (bool, error) {
 	g.asked++
 	if g.applies && g.err == nil {
 		return true, save()
+	}
+	if !g.applies && g.err == nil && g.leased {
+		return false, fallback()
 	}
 	return g.applies, g.err
 }
@@ -104,6 +108,18 @@ func TestAPermissionWriteThatMeetsARunningDeclarationIsAConflict(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 }
+
+func TestAnUnservedDocumentProjectRunsTheDatabaseCheckAndSaveInsideTheGuard(t *testing.T) {
+	f := guardedFixture(&scriptedGuard{leased: true})
+	if w := f.do(http.MethodPut, docPermBase+"/permissions/tables/public.nope/roles/user/select", docSelectAll); w.Code != http.StatusBadRequest || len(f.store.perms) != 0 {
+		t.Fatalf("refused by the database check: %d %s", w.Code, w.Body.String())
+	}
+	if w := f.do(http.MethodPut, permBaseFor("doc-proj")+"/permissions/tables/public.orders/roles/user/select", docSelectAll); w.Code != http.StatusOK || len(f.store.perms) != 1 {
+		t.Fatalf("saved through the fallback: %d %s", w.Code, w.Body.String())
+	}
+}
+
+func permBaseFor(project string) string { return "/api/provision/" + project }
 
 func TestADocumentCheckThatCannotRunFailsClosedWithoutDetails(t *testing.T) {
 	cases := map[string]struct {

@@ -48,7 +48,7 @@ type saves struct{ n int }
 func (c *saves) save() error { c.n++; return nil }
 
 func (h *mongoUsersHarness) check(table, operation, definition string) (bool, error) {
-	return h.svc.SaveDocumentPermission(context.Background(), mongoProject, table, permissionRole, operation, json.RawMessage(definition), (&saves{}).save)
+	return h.svc.SaveDocumentPermission(context.Background(), domain.TablePermission{ProjectID: mongoProject, Table: table, Role: permissionRole, Operation: operation, Definition: json.RawMessage(definition)}, (&saves{}).save, (&saves{}).save)
 }
 
 func TestAPermissionNamingADeclaredCollectionPasses(t *testing.T) {
@@ -86,7 +86,7 @@ func TestAPermissionNamingAnUndeclaredCollectionOrColumnIsRefusedByName(t *testi
 
 func (h *mongoUsersHarness) expectNotApplied(t *testing.T, project, table string) {
 	t.Helper()
-	applies, err := h.svc.SaveDocumentPermission(context.Background(), project, table, permissionRole, "select", json.RawMessage(selectAll), (&saves{}).save)
+	applies, err := h.svc.SaveDocumentPermission(context.Background(), domain.TablePermission{ProjectID: project, Table: table, Role: permissionRole, Operation: "select", Definition: json.RawMessage(selectAll)}, (&saves{}).save, (&saves{}).save)
 	if applies || err != nil {
 		t.Errorf("%s %s: applies %v err %v", project, table, applies, err)
 	}
@@ -210,7 +210,7 @@ func TestARefusedPermissionIsNeverSavedAndAnAcceptedOneIsSavedOnce(t *testing.T)
 	}
 	stored := &saves{}
 	save := func(table string) error {
-		_, err := h.svc.SaveDocumentPermission(context.Background(), mongoProject, table, permissionRole, "select", json.RawMessage(selectAll), stored.save)
+		_, err := h.svc.SaveDocumentPermission(context.Background(), domain.TablePermission{ProjectID: mongoProject, Table: table, Role: permissionRole, Operation: "select", Definition: json.RawMessage(selectAll)}, stored.save, stored.save)
 		return err
 	}
 	if err := save("appdb.ghost"); err == nil || stored.n != 0 {
@@ -227,8 +227,7 @@ func TestAFailedSaveIsReportedAsItself(t *testing.T) {
 		t.Fatal(err)
 	}
 	broken := errors.New("store down")
-	applies, err := h.svc.SaveDocumentPermission(context.Background(), mongoProject, ordersTable, permissionRole, "select",
-		json.RawMessage(selectAll), func() error { return broken })
+	applies, err := h.svc.SaveDocumentPermission(context.Background(), domain.TablePermission{ProjectID: mongoProject, Table: ordersTable, Role: permissionRole, Operation: "select", Definition: json.RawMessage(selectAll)}, func() error { return broken }, nil)
 	if !applies || !errors.Is(err, broken) {
 		t.Fatalf("applies %v err %v", applies, err)
 	}
@@ -242,11 +241,10 @@ func TestAPermissionIsStoredWhileTheProjectLeaseIsHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	var meanwhile error
-	_, err := h.svc.SaveDocumentPermission(context.Background(), mongoProject, ordersTable, permissionRole, "select",
-		json.RawMessage(selectAll), func() error {
-			meanwhile = h.declare(`[{"name":"orders"}]`)
-			return nil
-		})
+	_, err := h.svc.SaveDocumentPermission(context.Background(), domain.TablePermission{ProjectID: mongoProject, Table: ordersTable, Role: permissionRole, Operation: "select", Definition: json.RawMessage(selectAll)}, func() error {
+		meanwhile = h.declare(`[{"name":"orders"}]`)
+		return nil
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,9 +257,35 @@ func TestACheckThatCannotReadTheDeclarationFailsClosed(t *testing.T) {
 	h := newMongoUsersHarness(t).withPermissions(nil)
 	h.svc.SetVault(nil)
 	stored := &saves{}
-	applies, err := h.svc.SaveDocumentPermission(context.Background(), mongoProject, ordersTable, permissionRole, "select",
-		json.RawMessage(selectAll), stored.save)
+	applies, err := h.svc.SaveDocumentPermission(context.Background(), domain.TablePermission{ProjectID: mongoProject, Table: ordersTable, Role: permissionRole, Operation: "select", Definition: json.RawMessage(selectAll)}, stored.save, stored.save)
 	if !errors.Is(err, ErrMongoUsersUnavailable) || stored.n != 0 {
 		t.Fatalf("applies %v err %v saved %d: with no vault the declaration cannot be read, so nothing is stored", applies, err, stored.n)
+	}
+}
+
+// Before any collection is declared the database check runs, and a first
+// declaration must not land between that check and the save either.
+func TestTheDatabaseFallbackRunsUnderTheLeaseToo(t *testing.T) {
+	h := newMongoUsersHarness(t).withPermissions(nil)
+	var meanwhile error
+	ran := 0
+	applies, err := h.svc.SaveDocumentPermission(context.Background(), domain.TablePermission{ProjectID: mongoProject, Table: "public.orders", Role: permissionRole, Operation: "select", Definition: json.RawMessage(selectAll)}, func() error { t.Error("the document save ran"); return nil }, func() error {
+		ran++
+		meanwhile = h.declare(ownedOrders)
+		return nil
+	})
+	if applies || err != nil || ran != 1 {
+		t.Fatalf("applies %v err %v ran %d", applies, err, ran)
+	}
+	if !errors.Is(meanwhile, ErrProjectOperationRunning) {
+		t.Fatalf("a first declaration landed while the permission was being stored: %v", meanwhile)
+	}
+}
+
+func TestTheFallbackIsNotRunForAProjectWithoutDocumentDB(t *testing.T) {
+	h := newMongoUsersHarness(t).withPermissions(nil)
+	applies, err := h.svc.SaveDocumentPermission(context.Background(), domain.TablePermission{ProjectID: "proj-unknown", Table: "public.orders", Role: permissionRole, Operation: "select", Definition: json.RawMessage(selectAll)}, nil, func() error { t.Error("ran"); return nil })
+	if applies || err != nil {
+		t.Fatalf("applies %v err %v", applies, err)
 	}
 }

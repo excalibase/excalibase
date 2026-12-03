@@ -85,9 +85,10 @@ judges both writes with the engine's own rules, and saves nothing that fails.
 - With the feature off, or before any collection is declared, the project is served from its database and
   the live-schema check above applies.
 
-A permission is checked and stored under the project lease that a declaration also takes, so a
-declaration cannot land between the check and the save; a write that meets a running declaration answers
-`409` and can be retried. The feature flag decides: with it off, nothing here applies, and rules saved
+On a DocumentDB project with the feature on, a permission is checked and stored under the project lease
+that a declaration also takes (the database check too, before anything is declared), so a declaration
+cannot land between the check and the save. A write that meets a running lease operation (a declaration,
+a Mongo user change) or a project that is not active answers `409`; retry it. The feature flag decides: with it off, nothing here applies, and rules saved
 meanwhile are judged only when they are next written, so check the saved rules before turning it on.
 
 The cases both sides must agree on are `server-go/internal/docperm/testdata/engine_cases.json`. Each was

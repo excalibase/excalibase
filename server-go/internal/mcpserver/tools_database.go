@@ -56,7 +56,7 @@ func databaseTools() []entry {
 			"a name the database does not have is refused with the engine's permission_invalid reason. "+
 			"On a DocumentDB project whose collections are declared, the table is <database>.<collection> and the permission is checked against the declared collections and fields instead: "+
 			"a collection or field that is not declared, or a rule the document engine cannot enforce (a row limit, _not, a relationship or nested group), is refused with 422 naming it, and nothing is saved. "+
-			"Declaring collections is refused with 422 while a saved rule would stop being valid: remove or correct that rule first. "+countNeedsAggregations, writeTool, setPermission),
+			"On a DocumentDB project a write that meets a running project operation, or a paused project, answers 409: retry. Declaring collections is refused with 422 while a saved rule would stop being valid: remove or correct that rule first. "+countNeedsAggregations, writeTool, setPermission),
 	}
 }
 

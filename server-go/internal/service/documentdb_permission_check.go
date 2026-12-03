@@ -69,17 +69,27 @@ func (s *ProvisioningService) SetDocumentPermissions(source DocumentPermissionSo
 	s.documentPermissions = source
 }
 
-// SaveDocumentPermission judges one permission of a project against its
-// declared collections and, when the engine would accept it, runs save, all
-// under the project lease that a declaration also takes: no declaration can
-// land between the check and the save and leave a stored rule the engine
-// refuses. applies is false when the engine does not serve the project's
-// documents (the permission is then judged against the database instead, and
-// save is not run). An error from save is returned as it is.
-func (s *ProvisioningService) SaveDocumentPermission(ctx context.Context, projectID, table, role, operation string,
-	definition json.RawMessage, save func() error) (applies bool, err error) {
-	if _, served, err := s.documentsServed(projectID); err != nil || !served {
-		return false, err
+// SaveDocumentPermission judges one permission of a DocumentDB project and
+// stores it, all under the project lease that a declaration also takes, so no
+// declaration can land between the check and the save and leave a stored rule
+// the engine refuses. Where the engine serves the project's documents (declared
+// collections) the permission is checked against them and save runs when it
+// passes. On a DocumentDB project that is not served yet, fallback (the
+// database check and save) runs under the same lease and applies is false. For
+// any other project nothing runs and applies is false. An error from save or
+// fallback is returned as it is.
+func (s *ProvisioningService) SaveDocumentPermission(ctx context.Context, perm domain.TablePermission,
+	save, fallback func() error) (applies bool, err error) {
+	projectID := perm.ProjectID
+	if !s.documentEngineOn() {
+		return false, nil
+	}
+	found, err := s.store.FindByProjectID(projectID)
+	if err != nil {
+		return false, fmt.Errorf(readProjectFailed, projectID, err)
+	}
+	if found == nil || !found.DocumentDB {
+		return false, nil
 	}
 	inst, release, err := s.holdProject(ctx, projectID, OperationMongoUsers, requireActive)
 	if err != nil {
@@ -87,14 +97,17 @@ func (s *ProvisioningService) SaveDocumentPermission(ctx context.Context, projec
 	}
 	defer release()
 	declared, served, err := s.documentsServed(projectID)
-	if err != nil || !served {
-		return false, err
+	if err != nil {
+		return true, err
+	}
+	if !served {
+		return false, fallback()
 	}
 	catalog, err := docperm.ParseCatalog(inst.DatabaseName, declared)
 	if err != nil {
 		return true, err
 	}
-	if err := catalog.Check(table, role, operation, definition); err != nil {
+	if err := catalog.Check(perm.Table, perm.Role, perm.Operation, perm.Definition); err != nil {
 		return true, err
 	}
 	return true, save()

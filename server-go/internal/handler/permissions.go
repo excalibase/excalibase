@@ -52,11 +52,11 @@ type FunctionInspector interface {
 // the collections it declared, with the engine's own rules (EXC-930).
 type DocumentPermissionGuard interface {
 	// SaveDocumentPermission checks the permission and, if the engine would
-	// accept it, runs save, under the project's lease. applies is false when the
-	// document engine does not serve the project: the permission is then judged
-	// against the project database instead and save has not run.
-	SaveDocumentPermission(ctx context.Context, projectID, table, role, operation string,
-		definition json.RawMessage, save func() error) (applies bool, err error)
+	// accept it, runs save, under the project's lease. A DocumentDB project the
+	// document engine does not serve yet runs fallback under the lease instead
+	// (applies false); any other project runs neither.
+	SaveDocumentPermission(ctx context.Context, perm domain.TablePermission,
+		save, fallback func() error) (applies bool, err error)
 }
 
 // PermissionHandler serves a project's API permissions.
@@ -190,25 +190,31 @@ func (h *PermissionHandler) checkAndSave(w http.ResponseWriter, r *http.Request,
 		created, saveErr = h.store.PutPermission(r.Context(), perm)
 		return saveErr
 	}
+	liveRan, liveRefused := false, false
+	live := func() error {
+		liveRan = true
+		if !h.matchesLiveSchema(w, r, perm, perm.Definition) {
+			liveRefused = true
+			return nil
+		}
+		return save()
+	}
+	var applies bool
+	var err error
 	if h.documents != nil {
-		applies, err := h.documents.SaveDocumentPermission(r.Context(), perm.ProjectID, perm.Table, perm.Role,
-			perm.Operation, perm.Definition, save)
-		if saveErr != nil {
-			h.saveFailed(w, perm.ProjectID, saveErr)
-			return false, false
-		}
-		if applies || err != nil {
-			return created, documentVerdict(w, perm.ProjectID, err)
-		}
+		applies, err = h.documents.SaveDocumentPermission(r.Context(), perm, save, live)
 	}
-	if !h.matchesLiveSchema(w, r, perm, perm.Definition) {
+	if !liveRan && !applies && err == nil {
+		err = live()
+	}
+	switch {
+	case saveErr != nil:
+		h.saveFailed(w, perm.ProjectID, saveErr)
+		return false, false
+	case liveRefused:
 		return false, false
 	}
-	if err := save(); err != nil {
-		h.saveFailed(w, perm.ProjectID, err)
-		return false, false
-	}
-	return created, true
+	return created, documentVerdict(w, perm.ProjectID, err)
 }
 
 // documentVerdict answers a refused or failed document check; nil is a pass.
