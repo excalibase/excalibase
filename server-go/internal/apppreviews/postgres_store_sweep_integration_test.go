@@ -29,8 +29,7 @@ func ageRow(t *testing.T, h *sitebuildstest.Harness, id string, age time.Duratio
 
 func dueIDs(t *testing.T, store *apppreviews.PostgresStore) []string {
 	t.Helper()
-	now := time.Now()
-	due, err := store.Due(context.Background(), now.Add(-idleFor), now.Add(-stuckFor), 50)
+	due, err := store.Due(context.Background(), idleFor, stuckFor, 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,8 +66,8 @@ func TestStore_DueFindsIdlePreviewsAndStuckRemovalsOnly(t *testing.T) {
 	}
 	ageRow(t, h, opened[4].ID, time.Hour) // a removal that never finished: due
 	got := dueIDs(t, store)
-	if len(got) != 2 || got[0] != opened[4].ID || got[1] != opened[1].ID {
-		t.Fatalf("due = %v, want the stuck removal first, then the idle preview", got)
+	if len(got) != 2 || got[0] != opened[1].ID || got[1] != opened[4].ID {
+		t.Fatalf("due = %v, want the idle preview and the stuck removal, oldest first", got)
 	}
 }
 
@@ -86,9 +85,7 @@ func TestStore_ClaimTakesADuePreviewOnceAndNotAFreshOne(t *testing.T) {
 		t.Fatal(err)
 	}
 	ageRow(t, h, idle.ID, longAgo)
-	now := time.Now()
-	idleBefore, stuckBefore := now.Add(-idleFor), now.Add(-stuckFor)
-	if err := store.Claim(ctx, h.Project, pushed.ID, idleBefore, stuckBefore); !errors.Is(err, apppreviews.ErrNotFound) {
+	if err := store.Claim(ctx, h.Project, pushed.ID, idleFor, stuckFor); !errors.Is(err, apppreviews.ErrNotFound) {
 		t.Errorf("a preview pushed to meanwhile was claimed: %v", err)
 	}
 	var claimed, refused int
@@ -98,7 +95,7 @@ func TestStore_ClaimTakesADuePreviewOnceAndNotAFreshOne(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			err := store.Claim(ctx, h.Project, idle.ID, idleBefore, stuckBefore)
+			err := store.Claim(ctx, h.Project, idle.ID, idleFor, stuckFor)
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
@@ -134,8 +131,7 @@ func TestStore_ClaimNeverReachesAnotherProjectsPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	ageRow(t, h, idle.ID, longAgo)
-	now := time.Now()
-	if err := store.Claim(ctx, "proj-other", idle.ID, now.Add(-idleFor), now.Add(-stuckFor)); !errors.Is(err, apppreviews.ErrNotFound) {
+	if err := store.Claim(ctx, "proj-other", idle.ID, idleFor, stuckFor); !errors.Is(err, apppreviews.ErrNotFound) {
 		t.Fatalf("claim from another project: %v", err)
 	}
 	held, err := store.Get(ctx, h.Project, app, idle.ID)

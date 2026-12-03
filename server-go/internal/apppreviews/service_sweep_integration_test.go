@@ -19,7 +19,11 @@ var apphostRoute = apphost.Route{Domain: "apps.test"}
 // countingTeardown counts the deletes of an app that took effect, and can fail them.
 type countingTeardown struct {
 	inner storeTeardown
+	// calls counts every delete asked for; took those that found the app and deleted it.
+	calls atomic.Int32
 	took  atomic.Int32
+	// lease serialises deletes of one app, as the app's lease does.
+	lease sync.Mutex
 	mu    sync.Mutex
 	fail  error
 }
@@ -32,6 +36,12 @@ func (c *countingTeardown) DeleteApp(ctx context.Context, projectID, appID strin
 	c.mu.Unlock()
 	if failure != nil {
 		return failure
+	}
+	c.calls.Add(1)
+	c.lease.Lock()
+	defer c.lease.Unlock()
+	if app, err := c.inner.apps.Get(projectID, appID); err != nil || app == nil {
+		return apphost.ErrAppNotFound
 	}
 	err := c.inner.DeleteApp(ctx, projectID, appID, confirm)
 	if err == nil {
@@ -148,7 +158,7 @@ func TestSweep_RetriesARemovalThatFailedHalfWay(t *testing.T) {
 	}
 }
 
-// Every trigger at once, many times over: the app is deleted once, the row and builds go, and nothing errors but the losers' not-found.
+// Every trigger at once: the app is deleted once, the row and builds go, and no caller reports anything but a lost race.
 func TestRemove_ConcurrentTeardownDeletesTheAppOnce(t *testing.T) {
 	f := newFixture(t).alone(t)
 	teardown := &countingTeardown{}
@@ -163,26 +173,29 @@ func TestRemove_ConcurrentTeardownDeletesTheAppOnce(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			if err := do(); err != nil && !errors.Is(err, apppreviews.ErrNotFound) {
-				t.Logf("a loser reported: %v", err)
+			if err := do(); err != nil && !errors.Is(err, apppreviews.ErrNotFound) && !errors.Is(err, apppreviews.ErrRemoving) {
+				t.Errorf("a caller reported: %v", err)
 			}
 		}()
 	}
 	for range 4 {
 		run(func() error { return service.Remove(context.Background(), f.project, f.parent, preview.ID) })
 		run(func() error { return service.RemoveByNumber(context.Background(), f.project, f.parent, preview.Number) })
-		run(func() error { service.Sweep(context.Background()); return nil })
+		run(func() error { return service.RemoveAllInProject(context.Background(), f.project) })
+		run(func() error {
+			if report := service.Sweep(context.Background()); report.Failed != 0 {
+				return errors.New("the sweep failed a removal")
+			}
+			return nil
+		})
 	}
 	close(start)
 	wg.Wait()
-	// Whoever lost a race on the app's own delete leaves the row for one more pass; it must finish.
-	f.age(t, preview.ID, time.Hour)
-	service.Sweep(context.Background())
 	if !f.gone(t, preview) {
-		t.Fatal("the preview was not removed whole")
+		t.Fatal("the preview was not removed whole by the callers alone")
 	}
-	if took := teardown.took.Load(); took != 1 {
-		t.Fatalf("the app was deleted %d times, want once", took)
+	if took := teardown.took.Load(); took != 1 || teardown.calls.Load() < 1 {
+		t.Fatalf("the app was deleted %d times in %d calls, want once", took, teardown.calls.Load())
 	}
 	if err := service.Remove(context.Background(), f.project, f.parent, preview.ID); !errors.Is(err, apppreviews.ErrNotFound) {
 		t.Errorf("removing it again: %v", err)

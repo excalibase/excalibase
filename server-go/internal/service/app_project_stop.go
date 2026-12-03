@@ -11,17 +11,23 @@ import (
 )
 
 // StopProjectWorkloads is what a project deletion does to what the project
-// serves besides its database (EXC-567): every pull request preview is removed, every app route and custom domain
+// serves besides its database (EXC-567): every app route and custom domain
 // is withdrawn at once, then each app that was serving is paused and waited
 // on until none of its pods is left. The function runtime is stopped with
-// them. Disks, variables and domain records stay for a cancelled deletion.
+// them. Pull request previews are removed after, so one that stays never keeps the rest serving. Disks, variables and domain records stay for a cancelled deletion.
 func (s *AppDeployService) StopProjectWorkloads(ctx context.Context, projectID string) error {
-	// Pull request previews are hidden apps the list below does not hold, so they are removed on their own, first.
-	if s.previews != nil {
-		if err := s.previews.RemoveAllInProject(ctx, projectID); err != nil {
-			return fmt.Errorf("remove the project's previews: %w", err)
-		}
+	stopErr := s.stopServing(ctx, projectID)
+	// The previews go whatever happened above, and the stop fails if either part did, so it is retried whole.
+	if s.previews == nil {
+		return stopErr
 	}
+	if err := s.previews.RemoveAllInProject(ctx, projectID); err != nil {
+		return errors.Join(stopErr, fmt.Errorf("remove the project's previews: %w", err))
+	}
+	return stopErr
+}
+
+func (s *AppDeployService) stopServing(ctx context.Context, projectID string) error {
 	namespace, err := s.namespaceFor(projectID)
 	if errors.Is(err, errNoAppNamespace) {
 		return nil

@@ -32,7 +32,7 @@ func (a *AdminConsole) OwnedApps(ctx context.Context, userID string) ([]admincon
 		SELECT a.project_id, a.id, a.name, a.status, COALESCE((a.doc->>'replicas')::int, 0), COALESCE(d.project_name, pc.name, '')
 		FROM `+planbudget.OrgAppsFrom+`
 		JOIN orgs o ON o.id = `+planbudget.AppOrgID+`
-		WHERE o.owner_id = $1
+		WHERE o.owner_id = $1 AND a.preview_of IS NULL
 		ORDER BY a.project_id, a.created_at, a.id`, userID)
 	if err != nil {
 		return nil, err

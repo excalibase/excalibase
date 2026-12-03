@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -35,22 +36,27 @@ type fakeStore struct {
 	listed      []*Preview
 	ready       map[string]string
 	// due is what the sweep finds; claimErr answers a claim per preview id.
-	due         []*Preview
-	claimErr    map[string]error
-	claimed     []string
-	idleBefore  time.Time
-	stuckBefore time.Time
-	deleteErr   error
-	inProject   []*Preview
+	due       []*Preview
+	claimErr  map[string]error
+	claimed   []string
+	idleFor   time.Duration
+	stuckFor  time.Duration
+	deleteErr error
+	inProject []*Preview
 	// getByID, when set, answers Get by preview id.
 	getByID map[string]*Preview
 }
 
-func (f *fakeStore) Due(_ context.Context, idleBefore, stuckBefore time.Time, _ int) ([]*Preview, error) {
-	f.idleBefore, f.stuckBefore = idleBefore, stuckBefore
+// fakeMu guards the fakes' records: removals of a project run in parallel.
+var fakeMu sync.Mutex
+
+func (f *fakeStore) Due(_ context.Context, idleFor, stuckFor time.Duration, _ int) ([]*Preview, error) {
+	f.idleFor, f.stuckFor = idleFor, stuckFor
 	return f.due, nil
 }
-func (f *fakeStore) Claim(_ context.Context, _, id string, _, _ time.Time) error {
+func (f *fakeStore) Claim(_ context.Context, _, id string, _, _ time.Duration) error {
+	fakeMu.Lock()
+	defer fakeMu.Unlock()
 	if err := f.claimErr[id]; err != nil {
 		return err
 	}
@@ -67,9 +73,12 @@ func (f *fakeStore) Open(_ context.Context, preview *Preview, maxPerProject, max
 	}
 	return preview, f.openErr
 }
-func (f *fakeStore) Get(_ context.Context, _, _, id string) (*Preview, error) {
+func (f *fakeStore) Get(_ context.Context, _, appID, id string) (*Preview, error) {
 	if f.getByID != nil {
-		return f.getByID[id], nil
+		if held := f.getByID[id]; held != nil && held.AppID == appID {
+			return held, nil
+		}
+		return nil, nil
 	}
 	if f.getFn != nil {
 		return f.getFn(), nil
@@ -82,10 +91,14 @@ func (f *fakeStore) Get(_ context.Context, _, _, id string) (*Preview, error) {
 func (f *fakeStore) List(context.Context, string, string) ([]*Preview, error) { return f.listed, nil }
 func (f *fakeStore) Count(context.Context, string) (int, error)               { return 0, nil }
 func (f *fakeStore) MarkRemoving(_ context.Context, _, id string) error {
+	fakeMu.Lock()
+	defer fakeMu.Unlock()
 	f.removing = append(f.removing, id)
 	return nil
 }
 func (f *fakeStore) Delete(_ context.Context, _, id string) error {
+	fakeMu.Lock()
+	defer fakeMu.Unlock()
 	f.deleted = append(f.deleted, id)
 	return f.deleteErr
 }
@@ -165,6 +178,8 @@ type fakeTeardown struct {
 func (f *fakeTeardown) PreviewRemoverWired() bool { return !f.unwired }
 
 func (f *fakeTeardown) DeleteApp(_ context.Context, _, appID string, _ bool) error {
+	fakeMu.Lock()
+	defer fakeMu.Unlock()
 	f.deleted = append(f.deleted, appID)
 	if err := f.errFor[appID]; err != nil {
 		return err

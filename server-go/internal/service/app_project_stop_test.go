@@ -188,7 +188,7 @@ func TestResumeApp_StaysResumingWhenTheCustomDomainsCannotBeRouted(t *testing.T)
 }
 
 // EXC-660: a project deleted or suspended runs no pull request previews: they are hidden apps the pause below does not list.
-func TestStopProjectWorkloads_RemovesThePreviewsOfTheProjectBeforeAnythingElse(t *testing.T) {
+func TestStopProjectWorkloads_RemovesThePreviewsOfTheProjectAndStillStopsTheRest(t *testing.T) {
 	f := newLifecycleFixture(t, apphost.StatusRunning)
 	removed := &fakePreviewRemover{}
 	f.svc.SetPreviewRemover(removed)
@@ -212,8 +212,8 @@ func TestStopProjectWorkloads_APreviewThatStaysFailsTheStop(t *testing.T) {
 	if err := f.svc.StopProjectWorkloads(context.Background(), f.app.ProjectID); err == nil {
 		t.Fatal("a preview that stayed did not fail the stop")
 	}
-	if len(f.kube.WithdrawnWorkloads) != 0 {
-		t.Fatalf("withdrawn = %v, want the stop to end at the failed removal", f.kube.WithdrawnWorkloads)
+	if len(f.kube.WithdrawnWorkloads) != 1 {
+		t.Fatalf("withdrawn = %v: a preview that stays must not keep the project's routes up", f.kube.WithdrawnWorkloads)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"log"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -116,11 +117,11 @@ type Store interface {
 	MarkRemoving(ctx context.Context, projectID, id string) error
 	// ListProject answers every preview of every app of the project.
 	ListProject(ctx context.Context, projectID string) ([]*Preview, error)
-	// Due answers previews to sweep: those idle since idleBefore and removals stuck since stuckBefore.
-	Due(ctx context.Context, idleBefore, stuckBefore time.Time, limit int) ([]*Preview, error)
+	// Due answers previews to sweep, oldest first: those not pushed to for idleFor and removals stuck for stuckFor.
+	Due(ctx context.Context, idleFor, stuckFor time.Duration, limit int) ([]*Preview, error)
 	// Claim takes a due preview for one remover, answering ErrNotFound when it is no longer due (a push, or another
 	// remover, got there first). A claimed preview is REMOVING and not due again until RemovalGrace has passed.
-	Claim(ctx context.Context, projectID, id string, idleBefore, stuckBefore time.Time) error
+	Claim(ctx context.Context, projectID, id string, idleFor, stuckFor time.Duration) error
 	Delete(ctx context.Context, projectID, id string) error
 }
 
@@ -354,9 +355,9 @@ func (s *Service) finishRemoval(ctx context.Context, preview *Preview) error {
 	}
 	if sibling != nil {
 		if sibling.PreviewOf != preview.AppID {
-			return fmt.Errorf("the app %s is not a preview of %s; it is left alone", sibling.ID, preview.AppID)
-		}
-		if err := s.teardown.DeleteApp(ctx, preview.ProjectID, sibling.ID, true); err != nil && !errors.Is(err, apphost.ErrAppNotFound) {
+			// No container of this preview exists, and the app that holds its name is not ours to delete: the row goes alone.
+			log.Printf("app previews: the app %s is not a preview of %s; left alone, preview %s dropped", sibling.ID, preview.AppID, preview.ID)
+		} else if err := s.teardown.DeleteApp(ctx, preview.ProjectID, sibling.ID, true); err != nil && !errors.Is(err, apphost.ErrAppNotFound) {
 			return fmt.Errorf("remove the preview's app: %w", err)
 		}
 	}
@@ -376,16 +377,17 @@ type SweepReport struct {
 // that was pushed to, or taken by another remover, since it was listed is left alone.
 func (s *Service) Sweep(ctx context.Context) SweepReport {
 	var report SweepReport
-	now := s.options.Now()
-	idleBefore, stuckBefore := now.Add(-s.options.Lifetime), now.Add(-RemovalGrace)
-	due, err := s.store.Due(ctx, idleBefore, stuckBefore, sweepBatch)
+	due, err := s.store.Due(ctx, s.options.Lifetime, RemovalGrace, sweepBatch)
 	if err != nil {
 		log.Printf("app previews: list previews due removal: %v", err)
 		report.Failed++
 		return report
 	}
 	for _, preview := range due {
-		err := s.store.Claim(ctx, preview.ProjectID, preview.ID, idleBefore, stuckBefore)
+		if ctx.Err() != nil {
+			break // leadership went with the context; the next leader takes the rest
+		}
+		err := s.store.Claim(ctx, preview.ProjectID, preview.ID, s.options.Lifetime, RemovalGrace)
 		if err == nil {
 			err = s.finishRemoval(ctx, preview)
 		}
@@ -393,6 +395,7 @@ func (s *Service) Sweep(ctx context.Context) SweepReport {
 		case err == nil:
 			report.Removed++
 		case errors.Is(err, ErrNotFound):
+			// A push, or another remover, got to the preview first.
 		default:
 			log.Printf("app previews: remove preview %s: %v", preview.ID, err)
 			report.Failed++
@@ -408,12 +411,23 @@ func (s *Service) RemoveAllInProject(ctx context.Context, projectID string) erro
 	if err != nil {
 		return err
 	}
-	var failures []error
+	var (
+		wg       sync.WaitGroup
+		mu       sync.Mutex
+		failures []error
+	)
 	for _, preview := range previews {
-		if err := s.Remove(ctx, projectID, preview.AppID, preview.ID); err != nil && !errors.Is(err, ErrNotFound) {
-			failures = append(failures, fmt.Errorf("remove the preview of pull request #%d: %w", preview.Number, err))
-		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := s.Remove(ctx, projectID, preview.AppID, preview.ID); err != nil && !errors.Is(err, ErrNotFound) {
+				mu.Lock()
+				failures = append(failures, fmt.Errorf("remove the preview of pull request #%d: %w", preview.Number, err))
+				mu.Unlock()
+			}
+		}()
 	}
+	wg.Wait()
 	return errors.Join(failures...)
 }
 

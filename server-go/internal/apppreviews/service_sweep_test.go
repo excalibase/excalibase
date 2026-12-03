@@ -14,8 +14,10 @@ func sweepService(store *fakeStore, apps *fakeApps, teardown *fakeTeardown, life
 		Lifetime: lifetime, Now: func() time.Time { return time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC) }})
 }
 
-func siblingOf(id string) map[string]*apphost.App {
-	return map[string]*apphost.App{"pv-" + id: {ID: "pv-" + id, ProjectID: testProject, PreviewOf: testApp}}
+func siblingOf(id string) map[string]*apphost.App { return siblingOfApp(id, testApp) }
+
+func siblingOfApp(id, parent string) map[string]*apphost.App {
+	return map[string]*apphost.App{"pv-" + id: {ID: "pv-" + id, ProjectID: testProject, PreviewOf: parent}}
 }
 
 func TestSweep_RemovesAnIdlePreviewsAppThenItsRow(t *testing.T) {
@@ -33,21 +35,27 @@ func TestSweep_RemovesAnIdlePreviewsAppThenItsRow(t *testing.T) {
 func TestSweep_IdleMeansNoPushForTheLifetime_StuckRemovalsWaitOutTheGrace(t *testing.T) {
 	store := &fakeStore{}
 	sweepService(store, &fakeApps{}, &fakeTeardown{}, 48*time.Hour).Sweep(context.Background())
-	now := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
-	if want := now.Add(-48 * time.Hour); !store.idleBefore.Equal(want) {
-		t.Errorf("idleBefore = %v, want %v", store.idleBefore, want)
-	}
-	if want := now.Add(-RemovalGrace); !store.stuckBefore.Equal(want) {
-		t.Errorf("stuckBefore = %v, want %v", store.stuckBefore, want)
+	if store.idleFor != 48*time.Hour || store.stuckFor != RemovalGrace {
+		t.Errorf("idleFor = %v, stuckFor = %v", store.idleFor, store.stuckFor)
 	}
 }
 
 func TestSweep_DefaultLifetimeIsTwoWeeks(t *testing.T) {
 	store := &fakeStore{}
 	sweepService(store, &fakeApps{}, &fakeTeardown{}, 0).Sweep(context.Background())
-	now := time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC)
-	if want := now.Add(-14 * 24 * time.Hour); !store.idleBefore.Equal(want) {
-		t.Errorf("idleBefore = %v, want %v", store.idleBefore, want)
+	if store.idleFor != 14*24*time.Hour {
+		t.Errorf("idleFor = %v", store.idleFor)
+	}
+}
+
+func TestSweep_StopsWhenLeadershipIsGone(t *testing.T) {
+	store := &fakeStore{due: []*Preview{{ID: "pv1", AppID: testApp, ProjectID: testProject}}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	teardown := &fakeTeardown{}
+	sweepService(store, &fakeApps{siblings: siblingOf("pv1")}, teardown, time.Hour).Sweep(ctx)
+	if len(store.claimed) != 0 || len(teardown.deleted) != 0 {
+		t.Fatalf("claimed %v deleted %v after the context ended", store.claimed, teardown.deleted)
 	}
 }
 
@@ -77,16 +85,17 @@ func TestSweep_AFailedTeardownKeepsTheRowAndTheRestStillGo(t *testing.T) {
 	}
 }
 
-func TestRemove_ASiblingThatIsNotThisPreviewsIsNeverDeleted(t *testing.T) {
-	store := &fakeStore{held: &Preview{ID: "pv1", AppID: testApp, ProjectID: testProject}}
+// An app that is not this preview's is never deleted, and it does not keep the preview's row for ever.
+func TestRemove_ASiblingThatIsNotThisPreviewsIsLeftAloneAndTheRowGoes(t *testing.T) {
 	for name, sibling := range map[string]*apphost.App{
 		"another app's preview": {ID: "pv-pv1", ProjectID: testProject, PreviewOf: "app-other"},
 		"an app a person made":  {ID: "pv-pv1", ProjectID: testProject},
 	} {
+		store := &fakeStore{held: &Preview{ID: "pv1", AppID: testApp, ProjectID: testProject}}
 		teardown := &fakeTeardown{}
 		apps := &fakeApps{siblings: map[string]*apphost.App{"pv-pv1": sibling}}
 		err := newServiceWith(store, apps, teardown, 3, nil).Remove(context.Background(), testProject, testApp, "pv1")
-		if err == nil || len(teardown.deleted) != 0 || len(store.deleted) != 0 {
+		if err != nil || len(teardown.deleted) != 0 || len(store.deleted) != 1 {
 			t.Errorf("%s: err %v teardown %v deleted %v", name, err, teardown.deleted, store.deleted)
 		}
 	}
@@ -110,13 +119,12 @@ func TestRemoveByNumber_APreviewRemovedMeanwhileIsDone(t *testing.T) {
 }
 
 func TestRemoveAllInProject_RemovesEveryPreviewOfEveryApp(t *testing.T) {
-	store := &fakeStore{inProject: []*Preview{{ID: "pv1", AppID: testApp, ProjectID: testProject}, {ID: "pv2", AppID: testApp, ProjectID: testProject}},
-		getFn: nil}
-	apps := &fakeApps{siblings: siblingOf("pv1")}
-	for id, app := range siblingOf("pv2") {
+	store := &fakeStore{inProject: []*Preview{{ID: "pv1", AppID: testApp, ProjectID: testProject}, {ID: "pv2", AppID: "app-2", ProjectID: testProject}}}
+	store.getByID = map[string]*Preview{"pv1": store.inProject[0], "pv2": store.inProject[1]}
+	apps := &fakeApps{siblings: siblingOfApp("pv1", testApp)}
+	for id, app := range siblingOfApp("pv2", "app-2") {
 		apps.siblings[id] = app
 	}
-	store.getByID = map[string]*Preview{"pv1": store.inProject[0], "pv2": store.inProject[1]}
 	teardown := &fakeTeardown{}
 	if err := newServiceWith(store, apps, teardown, 3, nil).RemoveAllInProject(context.Background(), testProject); err != nil {
 		t.Fatal(err)
