@@ -991,6 +991,11 @@ func (c AppConfig) AdminAccessEnabled() bool {
 // runtime image is missing or floating (EXC-447): customer code runs in it, so
 // a push to a moving tag must not change what runs. A value set on any mode is
 // checked too; there is no default.
+//
+// A runtime image from EXC-965 on ignores RUNTIME_SECRET unless it is told to read it: k8s pods get
+// RUNTIME_SECRET_FROM_ENV=1 from this server (runtimeSecretFromEnvName), single-host containers get
+// RUNTIME_SECRET_FILE and a read-only secret volume. An older server that does not send either breaks
+// every runtime on the new image, so the image and the server that makes the pods move together.
 func (c AppConfig) CheckDenoRuntimeImage() error {
 	runsPods := c.ProvisionerMode != "docker" && c.DenoRuntimeSecret != ""
 	if c.DenoRuntimeImage == "" && !runsPods {
