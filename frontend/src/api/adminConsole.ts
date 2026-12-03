@@ -307,3 +307,16 @@ export const getBehaviourReviews = async () => (await api.get<BehaviourReviews>(
 // All of the ids or none: the server refuses the lot if one is no longer open.
 export const dismissBehaviourReviews = async (ids: number[], reason: string) =>
   (await api.post('/admin/behaviour/reviews/dismiss', { ids, reason })).data;
+
+// Single host (EXC-683): tenant containers made before NET_RAW was dropped, and the recreate an admin asks for.
+export interface NetRawContainer {
+  name: string;
+  running: boolean;
+}
+
+export const getNetRawContainers = async () =>
+  (await api.get<{ count: number; containers: NetRawContainer[] }>('/admin/tenant-containers/net-raw')).data;
+
+export const recreateNetRawContainer = async (name: string) => {
+  await api.post('/admin/tenant-containers/net-raw/recreate', { name });
+};
