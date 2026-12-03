@@ -71,6 +71,8 @@ func TestTheReplicaSafeguardsAreWired(t *testing.T) {
 		"name lock comes from inner pool":         "innerLockOf(sqlStore)",
 		"connection budget at boot":               "checkConnectionBudget(context.Background(), pgStore.DB(), cfg.PlatformDBMaxConns, cfg.ProvisioningReplicas)",
 		"preview sweep leader":                    "startPreviewSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, previewSweepLockID)))",
+		"app preview sweep runs":                  "runAppPreviewSweep(context.Background(), previews, args.previews.leadership, appPreviewSweepInterval)",
+		"app preview sweep leader":                "leadership: service.NewLeadership(leaderLock(sqlStore, appPreviewSweepLockID))",
 		"custom-domain sweep leader":              "startHostnameSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, hostnameSweepLockID)))",
 		"function calls wake the due-work table":  "fnHandler.SetDueNotifier(dueNotifierOf(sqlStore))",
 		"backup schedules keep their due rows":    "Due: dueWorkStoreOf(sqlStore)",

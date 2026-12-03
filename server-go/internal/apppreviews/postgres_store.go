@@ -5,7 +5,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 )
+
+const previewColumns = `id, app_id, project_id, number, hostname, status, commit_sha, COALESCE(deployed_sha, ''),
+	COALESCE(failure_reason, ''), created_by, created_at, updated_at`
 
 // lockSpace serialises preview creation across replicas, so the caps hold.
 const lockSpace = 6601
@@ -107,21 +111,7 @@ func (s *PostgresStore) Get(ctx context.Context, projectID, appID, id string) (*
 }
 
 func (s *PostgresStore) List(ctx context.Context, projectID, appID string) ([]*Preview, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, app_id, project_id, number, hostname, status, commit_sha, COALESCE(deployed_sha, ''),
-	COALESCE(failure_reason, ''), created_by, created_at, updated_at FROM app_previews WHERE project_id = $1 AND app_id = $2 ORDER BY created_at`, projectID, appID)
-	if err != nil {
-		return nil, fmt.Errorf("list previews: %w", err)
-	}
-	defer rows.Close()
-	var found []*Preview
-	for rows.Next() {
-		preview, err := scanPreview(rows)
-		if err != nil {
-			return nil, err
-		}
-		found = append(found, preview)
-	}
-	return found, rows.Err()
+	return s.query(ctx, `SELECT `+previewColumns+` FROM app_previews WHERE project_id = $1 AND app_id = $2 ORDER BY created_at`, projectID, appID)
 }
 
 func (s *PostgresStore) Count(ctx context.Context, projectID string) (int, error) {
@@ -198,6 +188,58 @@ func (s *PostgresStore) Delete(ctx context.Context, projectID, id string) error 
 		return fmt.Errorf("delete the preview's builds: %w", err)
 	}
 	return tx.Commit()
+}
+
+// ListProject answers every preview of the project, oldest first.
+func (s *PostgresStore) ListProject(ctx context.Context, projectID string) ([]*Preview, error) {
+	return s.query(ctx, `SELECT `+previewColumns+` FROM app_previews WHERE project_id = $1 ORDER BY created_at`, projectID)
+}
+
+// Due answers the removals that stopped part way, then the previews idle since idleBefore: a removal that was
+// started after stuckBefore is still its caller's. Updated_at is the last push, or the last step of a removal.
+func (s *PostgresStore) Due(ctx context.Context, idleBefore, stuckBefore time.Time, limit int) ([]*Preview, error) {
+	return s.query(ctx, `SELECT `+previewColumns+` FROM app_previews
+		WHERE (status = $3 AND updated_at < $2) OR (status <> $3 AND updated_at < $1)
+		ORDER BY (status = $3) DESC, updated_at LIMIT $4`, idleBefore, stuckBefore, StatusRemoving, limit)
+}
+
+// Claim marks a due preview REMOVING and stamps it, under the lock Open and MarkRemoving take, so a push and a claim
+// never interleave and of several sweepers one wins. The write repeats what makes the preview due.
+func (s *PostgresStore) Claim(ctx context.Context, projectID, id string, idleBefore, stuckBefore time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin the claim: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, lockSpace); err != nil {
+		return fmt.Errorf("lock preview counts: %w", err)
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE app_previews SET status = $3, updated_at = NOW() WHERE project_id = $1 AND id = $2
+		AND ((status = $3 AND updated_at < $5) OR (status <> $3 AND updated_at < $4))`, projectID, id, StatusRemoving, idleBefore, stuckBefore)
+	if err != nil {
+		return fmt.Errorf("claim the preview: %w", err)
+	}
+	if err := touchedOne(result, ErrNotFound); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *PostgresStore) query(ctx context.Context, statement string, args ...any) ([]*Preview, error) {
+	rows, err := s.db.QueryContext(ctx, statement, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list previews: %w", err)
+	}
+	defer rows.Close()
+	var found []*Preview
+	for rows.Next() {
+		preview, err := scanPreview(rows)
+		if err != nil {
+			return nil, err
+		}
+		found = append(found, preview)
+	}
+	return found, rows.Err()
 }
 
 func touchedOne(result sql.Result, none error) error {

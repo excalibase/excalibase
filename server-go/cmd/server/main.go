@@ -2159,7 +2159,8 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 			apps: apphost.NewPostgresAppStore(sqlStore.DB()), limits: service.NewAppBuildLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc),
 			platformDB: sqlStore.DB(), previews: appPreviewArgs{apps: apphost.NewPostgresAppStore(sqlStore.DB()),
 				limits: service.NewAppPreviewLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc),
-				gate:   newTrustGate(cfg, store, sqlStore), route: appPublicRoute(cfg)}}})
+				gate:   newTrustGate(cfg, store, sqlStore), route: appPublicRoute(cfg),
+				leadership: service.NewLeadership(leaderLock(sqlStore, appPreviewSweepLockID))}}})
 	adminConsole, suspensions := buildAdminConsole(cfg, sqlStore, appRuntime, appDeploySvc, emailSender, a.provSvc)
 	notices := wireNotices(sqlStore)
 	adminConsole.SetNotices(notices)

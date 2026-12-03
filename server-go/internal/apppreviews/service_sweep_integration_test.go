@@ -1,0 +1,235 @@
+//go:build integration
+
+package apppreviews_test
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/apppreviews"
+)
+
+var apphostRoute = apphost.Route{Domain: "apps.test"}
+
+// countingTeardown counts the deletes of an app that took effect, and can fail them.
+type countingTeardown struct {
+	inner storeTeardown
+	took  atomic.Int32
+	mu    sync.Mutex
+	fail  error
+}
+
+func (c *countingTeardown) PreviewRemoverWired() bool { return true }
+
+func (c *countingTeardown) DeleteApp(ctx context.Context, projectID, appID string, confirm bool) error {
+	c.mu.Lock()
+	failure := c.fail
+	c.mu.Unlock()
+	if failure != nil {
+		return failure
+	}
+	err := c.inner.DeleteApp(ctx, projectID, appID, confirm)
+	if err == nil {
+		c.took.Add(1)
+	}
+	return err
+}
+
+func (c *countingTeardown) failWith(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.fail = err
+}
+
+func (f fixture) withTeardown(teardown *countingTeardown) *apppreviews.Service {
+	teardown.inner = storeTeardown{f.apps}
+	return apppreviews.NewService(apppreviews.NewPostgresStore(f.db), f.apps, teardown, plans{perProject: 3},
+		apppreviews.Options{Route: apphostRoute, MaxInstall: 50})
+}
+
+// alone clears the previews other tests left: the sweep looks at the whole install.
+func (f fixture) alone(t *testing.T) fixture {
+	t.Helper()
+	if _, err := f.db.Exec(`DELETE FROM app_previews`); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func (f fixture) age(t *testing.T, id string, age time.Duration) {
+	t.Helper()
+	if _, err := f.db.Exec(`UPDATE app_previews SET updated_at = NOW() - $2::interval WHERE id = $1`, id, age.String()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// addBuild stages a queued build of the preview, as a push leaves one.
+func (f fixture) addBuild(t *testing.T, previewID, buildID string) {
+	t.Helper()
+	if _, err := f.db.Exec(`INSERT INTO site_builds (id, kind, app_id, project_id, status, trigger, commit_sha, settings,
+		cpu_millis, memory, disk, timeout_seconds, project_concurrency, requested_by, app_preview_id)
+		VALUES ($1, 'app', $2, $3, 'QUEUED', 'preview', 'x', '{}', 1, '1Gi', '1Gi', 1, 1, 'u', $4)`, buildID, f.parent, f.project, previewID); err != nil {
+		t.Fatalf("stage a build: %v", err)
+	}
+}
+
+func (f fixture) builds(t *testing.T, previewID string) int {
+	t.Helper()
+	var n int
+	if err := f.db.QueryRow(`SELECT count(*) FROM site_builds WHERE app_preview_id = $1`, previewID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func (f fixture) gone(t *testing.T, preview *apppreviews.Preview) bool {
+	t.Helper()
+	row, err := apppreviews.NewPostgresStore(f.db).Get(context.Background(), f.project, f.parent, preview.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sibling, err := f.apps.Get(f.project, preview.PreviewAppID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return row == nil && sibling == nil && f.builds(t, preview.ID) == 0
+}
+
+func TestSweep_RemovesAnIdlePreviewWholeAndLeavesAFreshOne(t *testing.T) {
+	f := newFixture(t).alone(t)
+	idle, fresh := f.open(t, 1), f.open(t, 2)
+	f.addBuild(t, idle.ID, "build-idle")
+	f.addBuild(t, fresh.ID, "build-fresh")
+	f.age(t, idle.ID, longAgo)
+	report := f.service.Sweep(context.Background())
+	if report.Removed != 1 || report.Failed != 0 {
+		t.Fatalf("report = %+v", report)
+	}
+	if !f.gone(t, idle) {
+		t.Error("the idle preview's row, app or builds remain")
+	}
+	if f.gone(t, fresh) || f.builds(t, fresh.ID) != 1 {
+		t.Error("a preview pushed to recently was removed")
+	}
+	if again := f.service.Sweep(context.Background()); again.Removed != 0 || again.Failed != 0 {
+		t.Errorf("a second pass found work: %+v", again)
+	}
+}
+
+// A teardown that fails leaves the row REMOVING and its app in place; the sweep finishes it once the grace has passed.
+func TestSweep_RetriesARemovalThatFailedHalfWay(t *testing.T) {
+	f := newFixture(t).alone(t)
+	teardown := &countingTeardown{}
+	service := f.withTeardown(teardown)
+	preview := f.open(t, 1)
+	f.addBuild(t, preview.ID, "build-1")
+	teardown.failWith(errors.New("cluster unreachable"))
+	if err := service.Remove(context.Background(), f.project, f.parent, preview.ID); err == nil {
+		t.Fatal("a failed teardown reported success")
+	}
+	if f.gone(t, preview) || f.builds(t, preview.ID) != 1 {
+		t.Fatal("a failed teardown dropped the row or the builds while the app may run")
+	}
+	if report := service.Sweep(context.Background()); report.Removed != 0 || report.Failed != 0 {
+		t.Fatalf("the sweep took over a removal that is still within its grace: %+v", report)
+	}
+	f.age(t, preview.ID, time.Hour)
+	teardown.failWith(nil)
+	if report := service.Sweep(context.Background()); report.Removed != 1 {
+		t.Fatalf("report = %+v", report)
+	}
+	if !f.gone(t, preview) || teardown.took.Load() != 1 {
+		t.Errorf("gone = %v, deletes taking effect = %d", f.gone(t, preview), teardown.took.Load())
+	}
+}
+
+// Every trigger at once, many times over: the app is deleted once, the row and builds go, and nothing errors but the losers' not-found.
+func TestRemove_ConcurrentTeardownDeletesTheAppOnce(t *testing.T) {
+	f := newFixture(t).alone(t)
+	teardown := &countingTeardown{}
+	service := f.withTeardown(teardown)
+	preview := f.open(t, 1)
+	f.addBuild(t, preview.ID, "build-1")
+	f.age(t, preview.ID, longAgo)
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	run := func(do func() error) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if err := do(); err != nil && !errors.Is(err, apppreviews.ErrNotFound) {
+				t.Logf("a loser reported: %v", err)
+			}
+		}()
+	}
+	for range 4 {
+		run(func() error { return service.Remove(context.Background(), f.project, f.parent, preview.ID) })
+		run(func() error { return service.RemoveByNumber(context.Background(), f.project, f.parent, preview.Number) })
+		run(func() error { service.Sweep(context.Background()); return nil })
+	}
+	close(start)
+	wg.Wait()
+	// Whoever lost a race on the app's own delete leaves the row for one more pass; it must finish.
+	f.age(t, preview.ID, time.Hour)
+	service.Sweep(context.Background())
+	if !f.gone(t, preview) {
+		t.Fatal("the preview was not removed whole")
+	}
+	if took := teardown.took.Load(); took != 1 {
+		t.Fatalf("the app was deleted %d times, want once", took)
+	}
+	if err := service.Remove(context.Background(), f.project, f.parent, preview.ID); !errors.Is(err, apppreviews.ErrNotFound) {
+		t.Errorf("removing it again: %v", err)
+	}
+}
+
+func TestRemove_OnlyWithTheRightProjectAndApp(t *testing.T) {
+	f := newFixture(t)
+	preview := f.open(t, 1)
+	ctx := context.Background()
+	if err := f.service.Remove(ctx, "proj-other", f.parent, preview.ID); !errors.Is(err, apppreviews.ErrNotFound) {
+		t.Errorf("another project: %v", err)
+	}
+	if err := f.service.Remove(ctx, f.project, "app-other", preview.ID); !errors.Is(err, apppreviews.ErrNotFound) {
+		t.Errorf("another app: %v", err)
+	}
+	if err := f.service.RemoveByNumber(ctx, "proj-other", f.parent, preview.Number); err != nil {
+		t.Errorf("another project's pull request number: %v", err)
+	}
+	if f.gone(t, preview) {
+		t.Fatal("a call with the wrong project or app removed the preview")
+	}
+}
+
+func TestRemoveAllInProject_TakesEveryPreviewAndNoOtherProjects(t *testing.T) {
+	f := newFixture(t)
+	first, second := f.open(t, 1), f.open(t, 2)
+	f.addBuild(t, first.ID, "build-1")
+	neighbourApp := "app-neighbour"
+	if _, err := f.db.Exec(`INSERT INTO apps (project_id, id, name, status, doc, container_id) VALUES ('proj-neighbour', $1, $1, 'RUNNING', '{}', 'ctr-n')`, neighbourApp); err != nil {
+		t.Fatal(err)
+	}
+	store := apppreviews.NewPostgresStore(f.db)
+	neighbour, err := store.Open(context.Background(), candidate("proj-neighbour", neighbourApp, 1), 3, 100_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.service.RemoveAllInProject(context.Background(), f.project); err != nil {
+		t.Fatal(err)
+	}
+	if !f.gone(t, first) || !f.gone(t, second) {
+		t.Error("a preview of the project remains")
+	}
+	if held, err := store.Get(context.Background(), "proj-neighbour", neighbourApp, neighbour.ID); err != nil || held == nil {
+		t.Errorf("another project's preview was removed: %+v, %v", held, err)
+	}
+	if err := f.service.RemoveAllInProject(context.Background(), f.project); err != nil {
+		t.Errorf("a second pass: %v", err)
+	}
+}

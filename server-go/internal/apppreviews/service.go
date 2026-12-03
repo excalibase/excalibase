@@ -8,6 +8,7 @@ import (
 	"encoding/base32"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"strings"
 	"time"
@@ -30,6 +31,12 @@ const (
 
 const (
 	randomBytes = 16
+	// DefaultLifetime is how long a preview lives without a push before the sweep removes it.
+	DefaultLifetime = 14 * 24 * time.Hour
+	// RemovalGrace is how long a removal may take before the sweep takes it over: a removal in progress is not
+	// retried underneath its caller.
+	RemovalGrace = 10 * time.Minute
+	sweepBatch   = 50
 )
 
 var (
@@ -107,6 +114,13 @@ type Store interface {
 	// Count answers the project's previews, REMOVING ones included: they still hold a container.
 	Count(ctx context.Context, projectID string) (int, error)
 	MarkRemoving(ctx context.Context, projectID, id string) error
+	// ListProject answers every preview of every app of the project.
+	ListProject(ctx context.Context, projectID string) ([]*Preview, error)
+	// Due answers previews to sweep: those idle since idleBefore and removals stuck since stuckBefore.
+	Due(ctx context.Context, idleBefore, stuckBefore time.Time, limit int) ([]*Preview, error)
+	// Claim takes a due preview for one remover, answering ErrNotFound when it is no longer due (a push, or another
+	// remover, got there first). A claimed preview is REMOVING and not due again until RemovalGrace has passed.
+	Claim(ctx context.Context, projectID, id string, idleBefore, stuckBefore time.Time) error
 	Delete(ctx context.Context, projectID, id string) error
 }
 
@@ -138,7 +152,9 @@ type Options struct {
 	MaxInstall int
 	// Gate refuses a limited (unverified) account: a preview runs code from a pull request. Nil allows all.
 	Gate *trust.Gate
-	Now  func() time.Time
+	// Lifetime is how long a preview may go without a push; zero is DefaultLifetime.
+	Lifetime time.Duration
+	Now      func() time.Time
 }
 
 // Service opens and removes previews within the plan's caps.
@@ -153,6 +169,9 @@ type Service struct {
 func NewService(store Store, apps Apps, teardown Teardown, limits Limits, options Options) *Service {
 	if options.Now == nil {
 		options.Now = time.Now
+	}
+	if options.Lifetime <= 0 {
+		options.Lifetime = DefaultLifetime
 	}
 	return &Service{store: store, apps: apps, teardown: teardown, limits: limits, options: options}
 }
@@ -323,16 +342,79 @@ func (s *Service) Remove(ctx context.Context, projectID, appID, id string) error
 	if err := s.store.MarkRemoving(ctx, projectID, id); err != nil {
 		return err
 	}
-	sibling, err := s.apps.Get(projectID, preview.PreviewAppID())
+	return s.finishRemoval(ctx, preview)
+}
+
+// finishRemoval deletes the preview's app, then its row and builds. Each step is safe to repeat: an app that is
+// gone and a row another remover deleted are what this wanted. The app is deleted only if it is this preview's.
+func (s *Service) finishRemoval(ctx context.Context, preview *Preview) error {
+	sibling, err := s.apps.Get(preview.ProjectID, preview.PreviewAppID())
 	if err != nil {
 		return err
 	}
 	if sibling != nil {
-		if err := s.teardown.DeleteApp(ctx, projectID, sibling.ID, true); err != nil && !errors.Is(err, apphost.ErrAppNotFound) {
+		if sibling.PreviewOf != preview.AppID {
+			return fmt.Errorf("the app %s is not a preview of %s; it is left alone", sibling.ID, preview.AppID)
+		}
+		if err := s.teardown.DeleteApp(ctx, preview.ProjectID, sibling.ID, true); err != nil && !errors.Is(err, apphost.ErrAppNotFound) {
 			return fmt.Errorf("remove the preview's app: %w", err)
 		}
 	}
-	return s.store.Delete(ctx, projectID, id)
+	if err := s.store.Delete(ctx, preview.ProjectID, preview.ID); err != nil && !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	return nil
+}
+
+// SweepReport is what one pass over previews did.
+type SweepReport struct {
+	Removed int
+	Failed  int
+}
+
+// Sweep removes previews idle past the lifetime and finishes removals that were left half done. A preview
+// that was pushed to, or taken by another remover, since it was listed is left alone.
+func (s *Service) Sweep(ctx context.Context) SweepReport {
+	var report SweepReport
+	now := s.options.Now()
+	idleBefore, stuckBefore := now.Add(-s.options.Lifetime), now.Add(-RemovalGrace)
+	due, err := s.store.Due(ctx, idleBefore, stuckBefore, sweepBatch)
+	if err != nil {
+		log.Printf("app previews: list previews due removal: %v", err)
+		report.Failed++
+		return report
+	}
+	for _, preview := range due {
+		err := s.store.Claim(ctx, preview.ProjectID, preview.ID, idleBefore, stuckBefore)
+		if err == nil {
+			err = s.finishRemoval(ctx, preview)
+		}
+		switch {
+		case err == nil:
+			report.Removed++
+		case errors.Is(err, ErrNotFound):
+		default:
+			log.Printf("app previews: remove preview %s: %v", preview.ID, err)
+			report.Failed++
+		}
+	}
+	return report
+}
+
+// RemoveAllInProject removes every preview of the project, for its deletion or suspension: a preview is a
+// running container, so none may outlive the project's serving. Every preview is tried; the failures are joined.
+func (s *Service) RemoveAllInProject(ctx context.Context, projectID string) error {
+	previews, err := s.store.ListProject(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, preview := range previews {
+		if err := s.Remove(ctx, projectID, preview.AppID, preview.ID); err != nil && !errors.Is(err, ErrNotFound) {
+			failures = append(failures, fmt.Errorf("remove the preview of pull request #%d: %w", preview.Number, err))
+		}
+	}
+	return errors.Join(failures...)
 }
 
 // RemoveAllOf removes every preview of an app, for the app's own delete: its previews go first, because a
