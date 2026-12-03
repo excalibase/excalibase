@@ -78,15 +78,19 @@ func (c createVolumes) named() []namedVolume {
 	return named
 }
 
+// requireVolumes is requireOwnVolumes, and holds a function runtime to its secret volume alone.
+func (h *Handler) requireVolumes(ctx context.Context, create createVolumes) error {
+	if err := checkFunctionRuntimeMounts(create.Labels, create.named()); err != nil {
+		return err
+	}
+	return h.requireOwnVolumes(ctx, create)
+}
+
 // requireOwnVolumes refuses a create that mounts a volume which does not
 // exist, is not managed, or belongs to someone else. The engine would create
 // a missing named volume unlabelled, so it is refused rather than created.
 func (h *Handler) requireOwnVolumes(ctx context.Context, create createVolumes) error {
-	named := create.named()
-	if err := checkFunctionRuntimeMounts(create.Labels, named); err != nil {
-		return err
-	}
-	for _, mounted := range named {
+	for _, mounted := range create.named() {
 		name := mounted.name
 		var volume struct{ Labels map[string]string }
 		err := h.inspect(ctx, volumesPath+url.PathEscape(name), &volume)
@@ -110,10 +114,7 @@ func (h *Handler) requireOwnVolumes(ctx context.Context, create createVolumes) e
 			}
 			continue
 		}
-		if err := CheckVolumeOwner(name, VolumeOwners(h.policy.VolumePrefix, name, volume.Labels), create.Labels); err != nil {
-			return err
-		}
-		if err := checkFunctionVolumeMount(name, volume.Labels, mounted.readOnly, create.Labels); err != nil {
+		if err := h.checkVolumeOwners(name, volume.Labels, mounted.readOnly, create.Labels); err != nil {
 			return err
 		}
 		if err := checkVolumeRange(name, volume.Labels, create.HostConfig.UsernsMode); err != nil {
@@ -121,6 +122,14 @@ func (h *Handler) requireOwnVolumes(ctx context.Context, create createVolumes) e
 		}
 	}
 	return nil
+}
+
+// checkVolumeOwners holds a mount to the volume's owner labels, and a function's secret volume to its runtime and filler.
+func (h *Handler) checkVolumeOwners(name string, volume map[string]string, readOnly bool, container map[string]string) error {
+	if err := CheckVolumeOwner(name, VolumeOwners(h.policy.VolumePrefix, name, volume), container); err != nil {
+		return err
+	}
+	return checkFunctionVolumeMount(name, volume, readOnly, container)
 }
 
 // checkFunctionRuntimeMounts: a function runtime runs tenant code, so it mounts no volume but its own
