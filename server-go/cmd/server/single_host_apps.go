@@ -92,7 +92,7 @@ func buildSingleHostAppRuntime(ctx context.Context, cfg config.AppConfig, docker
 		EdgeContainer: apps.EdgeContainer, EdgeTLSAddress: apps.EdgeTLSAddress, RoutesDir: apps.EdgeRoutesDir,
 		EdgeIssuesLocally: apps.EdgeIssuesLocally(), EdgeAliases: apps.EdgeAliases, EdgeCA: edgeCA(apps),
 		SandboxRuntime: apps.SandboxRuntime, Egress: apps.Egress, Isolate: podman, TmpCopyUp: podman, Userns: apps.Userns, TmpPercent: cfg.AppTmpPercent, LogMaxSize: apps.LogMaxSize, LogMaxFiles: apps.LogMaxFiles,
-		HostFirewall:          appsWaitForHostFirewall(),
+		HostFirewall:          appsWaitForHostFirewall(cfg),
 		AcceptUnguardedEgress: apps.AcceptUnguardedEgress,
 		ProbeBinary:           probe, ToolsImage: cfg.AppDiskToolsImage, EgressLimiterImage: apps.EgressLimiterImage,
 		Route: appPublicRoute(cfg), ReservedHosts: platformHosts(cfg),

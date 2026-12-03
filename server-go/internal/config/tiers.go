@@ -24,7 +24,7 @@ type TierConfig struct {
 	// MaxApps is how many apps one project may hold; 0 offers none (EXC-524).
 	// Existing apps above it after a downgrade are kept; only new ones are refused.
 	MaxApps int
-	// MaxAppPreviews is how many live pull request previews one app may hold (EXC-660); 0 offers none.
+	// MaxAppPreviews is how many live pull request previews one project may hold across its apps (EXC-660); 0 offers none.
 	// Owner 2026-12-02: Free 1, Standard 3.
 	MaxAppPreviews int
 	Memory         string

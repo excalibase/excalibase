@@ -389,7 +389,7 @@ func (s *AppDeployService) previousDeploy(deploy *apphost.Deploy) (*apphost.Depl
 // carrying its own deploy id.
 func (s *AppDeployService) renderRestore(ctx context.Context, app *apphost.App, failed, previous *apphost.Deploy, replicas int, namespace string) (*k8s.AppWorkload, error) {
 	cfg := previous.Config
-	tierType, tier, err := s.planTier(ctx, app.ProjectID, 0)
+	tierType, tier, err := s.appTier(ctx, app, 0)
 	if err != nil {
 		return nil, err
 	}

@@ -167,6 +167,12 @@ gVisor (or Kubernetes) for code you do not. Do not configure `runsc` with
   gateway, so project networks keep a bridge address, but rootless Podman keeps
   that address inside its rootless network namespace: without egress an app
   reaches no host service.
+- Tenant databases of different projects (EXC-683): on Docker the host firewall drops a connection
+  from one project's database to another's on the shared `excalibase-tenants` network. Rootless
+  Podman has no such firewall (its bridge lives in your own network namespace, out of reach of the
+  bundle's rules) and netavark's `isolate` only separates different networks, not containers of one,
+  so here those databases can still open TCP connections to each other. Each still demands its own
+  password. Use Docker where tenants must not see each other's network ports.
 - `APP_EGRESS=internet` is refused here unless `APP_EGRESS_UNGUARDED=accept` is
   also set (EXC-687). An app's traffic leaves through pasta as your own user's
   connections, which the bundle's firewall cannot see (it is off here), so:

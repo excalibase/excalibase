@@ -280,3 +280,57 @@ func TestSweepWaitsForPauseRowsUntilTheyAreCleared(t *testing.T) {
 		t.Fatalf("once cleared the sweep removes it: removed=%v err=%v", removed, err)
 	}
 }
+
+func containerWithServiceRows(t *testing.T, store *Store, org string) string {
+	t.Helper()
+	container := containerWithPause(t, store, org)
+	mustExec(t, store, `INSERT INTO service_metrics (container_id, kind, service_id) VALUES ($1, 'valkey', 'vk-1')`, container)
+	return container
+}
+
+// Metrics are samples of a service that is gone; they go with the container.
+func TestDeletingAContainerRemovesItsMetricSamples(t *testing.T) {
+	for name, remove := range map[string]func(storage.ProjectWriter, string) error{
+		"DeleteProject":      func(w storage.ProjectWriter, id string) error { return w.DeleteProject(context.Background(), id) },
+		"DeleteEmptyProject": func(w storage.ProjectWriter, id string) error { return w.DeleteEmptyProject(context.Background(), id) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, org := zeroStore(t, "cm")
+			container := containerWithServiceRows(t, store, org)
+			err := store.WithV2Writer(context.Background(), func(w storage.ProjectWriter) error { return remove(w, container) })
+			if err != nil {
+				t.Fatalf("a metric sample must not keep its container from being deleted: %v", err)
+			}
+			var left int
+			mustScan(t, store, &left, `SELECT count(*) FROM service_metrics WHERE container_id = $1`, container)
+			if left != 0 {
+				t.Fatalf("%d metric samples outlive their container", left)
+			}
+		})
+	}
+}
+
+// A backup record outlives the delete: it is refused with a typed error, and nothing else is removed.
+func TestDeletingAContainerWithBackupsIsRefusedAndKeepsEverything(t *testing.T) {
+	for name, remove := range map[string]func(storage.ProjectWriter, string) error{
+		"DeleteProject":      func(w storage.ProjectWriter, id string) error { return w.DeleteProject(context.Background(), id) },
+		"DeleteEmptyProject": func(w storage.ProjectWriter, id string) error { return w.DeleteEmptyProject(context.Background(), id) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			store, org := zeroStore(t, "cb")
+			container := containerWithServiceRows(t, store, org)
+			mustExec(t, store, `INSERT INTO service_backups (id, container_id, kind, service_id, status, location) VALUES ('bk-1', $1, 'valkey', 'vk-1', 'COMPLETED', 's3://b/1')`, container)
+			err := store.WithV2Writer(context.Background(), func(w storage.ProjectWriter) error { return remove(w, container) })
+			if !errors.Is(err, storage.ErrContainerHasBackups) {
+				t.Fatalf("err = %v, want ErrContainerHasBackups", err)
+			}
+			var backups, metrics, pauses int
+			mustScan(t, store, &backups, `SELECT count(*) FROM service_backups WHERE container_id = $1`, container)
+			mustScan(t, store, &metrics, `SELECT count(*) FROM service_metrics WHERE container_id = $1`, container)
+			pauses = pauseRowsOf(t, store, container)
+			if backups != 1 || metrics != 1 || pauses != 1 {
+				t.Fatalf("a refused delete keeps the backup and what it was removing: backups=%d metrics=%d pauses=%d", backups, metrics, pauses)
+			}
+		})
+	}
+}

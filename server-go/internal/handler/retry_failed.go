@@ -81,7 +81,7 @@ func requireNoRetrySettings(w http.ResponseWriter, r *http.Request) bool {
 
 // retryRefusals are the refusals a retry answers 409 with their own plain words.
 var retryRefusals = []error{
-	service.ErrProjectNotFailed, service.ErrRetryNotRecoverable, service.ErrRetryNeedsKubernetes,
+	service.ErrProjectNotFailed, service.ErrRetryNotRecoverable, service.ErrRetryWrongMode,
 	service.ErrRetryCleanupPending, service.ErrRetryBackupsPending,
 }
 

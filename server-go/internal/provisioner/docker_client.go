@@ -193,8 +193,11 @@ func (r *RealDockerClient) CreateContainerSpec(ctx context.Context, spec Contain
 		// official image's VOLUME. A named one outlives it.
 		hostCfg.Mounts = []mount.Mount{{Type: mount.TypeVolume, Source: spec.DataVolumeName, Target: spec.DataVolume}}
 	}
+	hostCfg.CapDrop = capDrop(spec.Hardened)
+	if spec.VolumesFrom != "" {
+		hostCfg.VolumesFrom = []string{spec.VolumesFrom}
+	}
 	if spec.Hardened {
-		hostCfg.CapDrop = []string{"ALL"}
 		hostCfg.SecurityOpt = []string{"no-new-privileges"}
 		pids := hardenedPidsLimit
 		hostCfg.PidsLimit = &pids
@@ -209,6 +212,16 @@ func (r *RealDockerClient) CreateContainerSpec(ctx context.Context, spec Contain
 		return "", fmt.Errorf("create container: %w", err)
 	}
 	return resp.ID, nil
+}
+
+// capDrop is what a container loses of Docker's default capabilities. Hardened ones lose all; every other
+// one, a tenant database included, loses NET_RAW: with it a tenant could forge the source address of a platform
+// container or spoof ARP on the shared tenants bridge, and the host firewall's passes match by address (EXC-683).
+func capDrop(hardened bool) []string {
+	if hardened {
+		return []string{"ALL"}
+	}
+	return []string{"NET_RAW"}
 }
 
 func envList(env map[string]string) []string {

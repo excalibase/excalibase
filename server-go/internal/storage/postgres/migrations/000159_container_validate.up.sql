@@ -1,4 +1,4 @@
--- EXC-945 (EXC-764 P6): validate what 000163 added NOT VALID, then make container_id NOT NULL.
+-- EXC-945 (EXC-764 P6): validate what 000158 added NOT VALID, then make container_id NOT NULL.
 -- VALIDATE CONSTRAINT takes a lock that lets writes through, so the scans block nothing. SET NOT NULL
 -- then finds the validated CHECK and skips its own scan (PostgreSQL 12 and later); the CHECK goes after.
 -- The statements that need a strong lock come last, so it is held for as short a time as possible.
@@ -16,6 +16,8 @@ ALTER TABLE app_build_attempts VALIDATE CONSTRAINT fk_app_build_attempts_contain
 ALTER TABLE app_deploys VALIDATE CONSTRAINT fk_app_deploys_container;
 -- contract-step: validate the foreign key without blocking writes
 ALTER TABLE app_domains VALIDATE CONSTRAINT fk_app_domains_container;
+-- contract-step: validate the foreign key without blocking writes
+ALTER TABLE app_previews VALIDATE CONSTRAINT fk_app_previews_container;
 -- contract-step: validate the foreign key without blocking writes
 ALTER TABLE app_git_connections VALIDATE CONSTRAINT fk_app_git_connections_container;
 -- contract-step: validate the foreign key without blocking writes
@@ -63,6 +65,8 @@ ALTER TABLE app_deploys VALIDATE CONSTRAINT chk_app_deploys_container_id;
 -- contract-step: validate the check without blocking writes
 ALTER TABLE app_domains VALIDATE CONSTRAINT chk_app_domains_container_id;
 -- contract-step: validate the check without blocking writes
+ALTER TABLE app_previews VALIDATE CONSTRAINT chk_app_previews_container_id;
+-- contract-step: validate the check without blocking writes
 ALTER TABLE app_git_connections VALIDATE CONSTRAINT chk_app_git_connections_container_id;
 -- contract-step: validate the check without blocking writes
 ALTER TABLE apps VALIDATE CONSTRAINT chk_apps_container_id;
@@ -108,6 +112,8 @@ ALTER TABLE app_build_attempts ALTER COLUMN container_id SET NOT NULL;
 ALTER TABLE app_deploys ALTER COLUMN container_id SET NOT NULL;
 -- contract-step: the validated check makes this a catalog change, no scan
 ALTER TABLE app_domains ALTER COLUMN container_id SET NOT NULL;
+-- contract-step: the validated check makes this a catalog change, no scan
+ALTER TABLE app_previews ALTER COLUMN container_id SET NOT NULL;
 -- contract-step: the validated check makes this a catalog change, no scan
 ALTER TABLE app_git_connections ALTER COLUMN container_id SET NOT NULL;
 -- contract-step: the validated check makes this a catalog change, no scan
@@ -155,6 +161,8 @@ ALTER TABLE app_deploys DROP CONSTRAINT chk_app_deploys_container_id;
 -- contract-step: NOT NULL replaces the check
 ALTER TABLE app_domains DROP CONSTRAINT chk_app_domains_container_id;
 -- contract-step: NOT NULL replaces the check
+ALTER TABLE app_previews DROP CONSTRAINT chk_app_previews_container_id;
+-- contract-step: NOT NULL replaces the check
 ALTER TABLE app_git_connections DROP CONSTRAINT chk_app_git_connections_container_id;
 -- contract-step: NOT NULL replaces the check
 ALTER TABLE apps DROP CONSTRAINT chk_apps_container_id;
@@ -191,7 +199,7 @@ ALTER TABLE site_server_visible_secrets DROP CONSTRAINT chk_site_server_visible_
 -- contract-step: NOT NULL replaces the check
 ALTER TABLE sites DROP CONSTRAINT chk_sites_container_id;
 
--- contract-step: the floor stays where 000163 put it: the previous release cannot run without the mirrors
-INSERT INTO schema_compat (min_binary_migration) VALUES (163)
+-- contract-step: the floor stays where 000158 put it: the previous release cannot run without the mirrors
+INSERT INTO schema_compat (min_binary_migration) VALUES (158)
   ON CONFLICT (id) DO UPDATE SET min_binary_migration =
   GREATEST(schema_compat.min_binary_migration, EXCLUDED.min_binary_migration);

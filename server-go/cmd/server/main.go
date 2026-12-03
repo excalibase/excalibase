@@ -113,6 +113,8 @@ func handleCLIArgs() bool {
 	case "migrate":
 		migrateCLI()
 		return true
+	case "tenants":
+		os.Exit(tenantsCLI(os.Args[2:]))
 	case "help", "--help", "-h":
 		printHelp()
 		return true
@@ -131,6 +133,7 @@ func helpText() string {
 Commands:
   (none)              Start the HTTP server
   reset-password      Reset admin password (vault-gated)
+  tenants             status | recreate <container|--all>: tenant containers holding NET_RAW (single host)
   recover-instances   Re-discover K8s clusters into SQLite (vault-gated)
   vault status        Show whether the running server's vault is sealed
   vault unseal        Unseal the running server's vault (prompts for the key)
@@ -235,6 +238,7 @@ func runServer(cfg config.AppConfig) {
 	startStorageMetrics(context.Background(), storageBudget)
 	verifyHostingRuntime(cfg, k8sClient)
 	factory, dockerClientRef := buildProvisionerFactory(cfg, k8sClient, sqlStore)
+	warnTenantsHoldingNetRaw(dockerClientRef)
 	singleHostApps, err := buildSingleHostAppRuntime(context.Background(), cfg, dockerClientRef, store)
 	if err != nil {
 		log.Fatalf("app hosting: %v", err)
@@ -252,7 +256,7 @@ func runServer(cfg config.AppConfig) {
 	})
 	defer projectDB.Close()
 
-	fnHandler := buildFunctionHandler(cfg, vc, store, sqlStore, k8sClient, projectDB)
+	fnHandler := buildFunctionHandler(cfg, vc, store, sqlStore, k8sClient, projectDB, singleHostApps)
 
 	provSvc, lifecycleClaimer := buildProvisioningService(provisioningServiceArgs{
 		cfg: cfg, store: store, sqlStore: sqlStore, factory: factory, k8sClient: k8sClient, vc: vc,
@@ -1248,6 +1252,8 @@ type handlerDeps struct {
 	adminAttentionHandler *handler.AdminAttentionHandler
 	// adminBehaviourHandler lists and dismisses behaviour reviews (EXC-844); nil when the store keeps none.
 	adminBehaviourHandler *handler.AdminBehaviourHandler
+	// tenantsAdminHandler lists and recreates tenant containers that hold NET_RAW (EXC-683); nil off a single host.
+	tenantsAdminHandler *handler.AdminTenantContainersHandler
 	// abuseTriageHandler serves the read-only triage agent (EXC-756); nil while behaviour review is off.
 	abuseTriageHandler *abusetriage.Handler
 	// adminAudit serves the console's audit log and account page (EXC-856); nil leaves the routes unmounted.
@@ -1274,6 +1280,7 @@ type handlerDeps struct {
 	credits         *credits.Service
 	vaultHandler    *handler.VaultHandler
 	schemaHandler   *handler.SchemaHandler
+	backfillHandler *handler.BackfillHandler
 	realtimeHandler *handler.RealtimeHandler
 	fnHandler       *handler.FunctionHandler
 	// tableImportHandler loads CSV, XLSX and Google Sheets into a table (EXC-368).
@@ -1438,6 +1445,7 @@ func buildFunctionHandler(
 	sqlStore storage.PlatformStore,
 	k8sClient k8s.KubeClient,
 	projectDB *projectdb.Opener,
+	singleHostApps *dockerapps.Runtime,
 ) *handler.FunctionHandler {
 	fnStore := buildFunctionStore(cfg, sqlStore)
 	fnSecrets := edgefn.NewSecretsStore(vc)
@@ -1456,6 +1464,8 @@ func buildFunctionHandler(
 		fnHandler.SetRuntimeEdge(edgePeer(cfg))
 		fnHandler.SetRuntimeCiliumFQDN(cfg.FunctionEgressByName())
 		fnHandler.SetRuntimeClass(cfg.AppRuntimeClass)
+	} else {
+		wireSingleHostFunctionRuntime(cfg, fnHandler, singleHostApps)
 	}
 	fnHandler.SetVault(vc)
 	fnHandler.SetFeatures(cfg.Features())
@@ -1770,7 +1780,7 @@ func buildBackupService(
 			TLSVerify:         os.Getenv("DOCKER_TLS_VERIFY") != "",
 			BindAddress:       dbBindAddr(cfg),
 			Network:           cfg.DockerNetwork,
-			FirewallContainer: hostFirewallContainer(os.Getenv),
+			FirewallContainer: cfg.HostFirewallContainer,
 		})
 		if err == nil {
 			runner := service.NewDockerBackupRunner(dockerSDK.RawClient())
@@ -2131,6 +2141,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	appDeploySvc.SetFeatureFlags(cfg.Features())
 	appNetworkSvc := newAppNetworkService(sqlStore, store, appRuntime, a.claimer)
 	schemaHandler := newSchemaHandler(cfg, vc, store)
+	backfillHandler := newBackfillHandler(context.Background(), cfg, schemaHandler, sqlStore.DB())
 	sitesSvc := newSitesService(cfg, sqlStore, service.NewSiteLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc), a.claimer, siteSecretReader(vc))
 	startHostnameSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, hostnameSweepLockID)))
 	startServerSitesSweep(context.Background(), sitesSvc, sqlStore)
@@ -2146,7 +2157,9 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		members: custommw.DeployTokenStanding{Users: sqlStore, Instances: store, Orgs: sqlStore}, docker: a.dockerClient,
 		apps: appBuildArgs{internal: internalRegistry, registry: appRegistry, deploys: appDeploySvc,
 			apps: apphost.NewPostgresAppStore(sqlStore.DB()), limits: service.NewAppBuildLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc),
-			platformDB: sqlStore.DB()}})
+			platformDB: sqlStore.DB(), previews: appPreviewArgs{apps: apphost.NewPostgresAppStore(sqlStore.DB()),
+				limits: service.NewAppPreviewLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc),
+				gate:   newTrustGate(cfg, store, sqlStore), route: appPublicRoute(cfg)}}})
 	adminConsole, suspensions := buildAdminConsole(cfg, sqlStore, appRuntime, appDeploySvc, emailSender, a.provSvc)
 	notices := wireNotices(sqlStore)
 	adminConsole.SetNotices(notices)
@@ -2195,6 +2208,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		adminConsoleHandler:   adminConsole,
 		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(pgstore.NewAdminConsole(sqlStore.DB()))),
 		adminBehaviourHandler: newAdminBehaviourHandler(cfg, sqlStore),
+		tenantsAdminHandler:   newTenantContainersHandler(a.dockerClient),
 		abuseTriageHandler:    newAbuseTriageHandler(cfg, sqlStore, triageMailerOf(cfg, sqlStore, emailSender)),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(pgstore.NewAdminConsole(sqlStore.DB()), cfg.Features()),
 		adminNetworkHandler:   handler.NewAdminNetworkHandler(newAttackView(cfg, pgstore.NewAdminConsole(sqlStore.DB())), cfg.Features()),
@@ -2212,6 +2226,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		planBudgetHandler:     newPlanBudgetHandler(sqlStore),
 		vaultHandler:          vaultHandler,
 		schemaHandler:         schemaHandler,
+		backfillHandler:       backfillHandler,
 		tableImportHandler:    newTableImportHandler(cfg, schemaHandler, store, sqlStore),
 		realtimeHandler:       realtimeHandler,
 		permissionHandler:     newPermissionHandler(cfg, sqlStore, store, a.projectDB),
@@ -2789,6 +2804,9 @@ func mountOrgAndAdminRoutes(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 			if d.adminBehaviourHandler != nil {
 				r.Route("/behaviour", func(r chi.Router) { d.adminBehaviourHandler.Routes(r) })
 			}
+			if d.tenantsAdminHandler != nil {
+				r.Route("/tenant-containers", func(r chi.Router) { d.tenantsAdminHandler.Routes(r) })
+			}
 			r.Group(func(r chi.Router) { d.orgHandler.ConsoleRoutes(r) })
 			r.Route("/tiers", func(r chi.Router) {
 				r.Use(auth.RequirePermission(auth.PermViewAny))
@@ -2838,6 +2856,7 @@ func mountVaultAndSchemaRoutes(r *chi.Mux, sqlStore storage.OrgStore, store stor
 		r.With(custommw.LimitBody(custommw.SchemaBodyLimit), d.schemaHandler.RequireValidSchema).Post("/check", d.schemaHandler.CheckSQL)
 		r.Group(func(r chi.Router) {
 			r.Use(d.activity)
+			mountBackfills(r, d.backfillHandler, d.features, store, sqlStore)
 			mountSchemaRoutes(r, sqlStore, store, d)
 		})
 	})
@@ -2930,6 +2949,8 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 			r.Get("/", d.appHandler.List)
 			r.With(dev).Post("/", d.appHandler.Create)
 			r.Route("/{appId}", func(r chi.Router) {
+				// A pull request preview's own app is the platform's: no route under here reaches it (EXC-660).
+				r.Use(d.appHandler.HidePreviewApps())
 				r.Get("/", d.appHandler.Get)
 				r.With(dev).Patch("/", d.appHandler.Update)
 				r.With(dev).Delete("/", d.appDeployHandler.Delete)
@@ -3716,19 +3737,10 @@ func dbBindAddr(cfg config.AppConfig) string {
 	return "127.0.0.1"
 }
 
-// hostFirewallContainer is the firewall this host's tenants wait for. On rootless
-// Podman (uid 0) the proxy holds no tenant back, and its healthchecks may never run.
-func hostFirewallContainer(getenv func(string) string) string {
-	if getenv("ENGINE_SOCKET_UID") == "0" {
-		return ""
-	}
-	return getenv("HOST_FIREWALL_CONTAINER")
-}
-
 // appsWaitForHostFirewall says whether apps are held until the host firewall is healthy;
 // HOST_FIREWALL=off turns that off.
-func appsWaitForHostFirewall() bool {
-	return hostFirewallContainer(os.Getenv) != "" && os.Getenv("HOST_FIREWALL") != "off"
+func appsWaitForHostFirewall(cfg config.AppConfig) bool {
+	return cfg.HostFirewallContainer != "" && os.Getenv("HOST_FIREWALL") != "off"
 }
 
 func buildProvisionerFactory(cfg config.AppConfig, k8sClient k8s.KubeClient, sqlStore storage.PlatformStore) (*provisioner.Factory, provisioner.DockerClient) {
@@ -3739,7 +3751,7 @@ func buildProvisionerFactory(cfg config.AppConfig, k8sClient k8s.KubeClient, sql
 			TLSVerify:         cfg.DockerTLSVerify,
 			BindAddress:       dbBindAddr(cfg),
 			Network:           cfg.DockerNetwork,
-			FirewallContainer: hostFirewallContainer(os.Getenv),
+			FirewallContainer: cfg.HostFirewallContainer,
 		})
 		if err != nil {
 			log.Fatalf("docker provisioner: %v", err)

@@ -1,8 +1,8 @@
--- Puts back the schema as 000162 left it: the mirror triggers, their functions and no constraints. The rows the up file deleted as
+-- Puts back the schema as 000157 left it: the mirror triggers, their functions and no constraints. The rows the up file deleted as
 
 -- leftovers are not restored (restore the platform database from the backup taken before it for that), and the floor goes back to 0.
 
-UPDATE schema_compat SET min_binary_migration = 0 WHERE min_binary_migration = 163;
+UPDATE schema_compat SET min_binary_migration = 0 WHERE min_binary_migration = 158;
 
 ALTER TABLE database_instances DROP CONSTRAINT IF EXISTS fk_database_instances_container;
 
@@ -23,6 +23,10 @@ ALTER TABLE app_deploys DROP CONSTRAINT IF EXISTS chk_app_deploys_container_id;
 ALTER TABLE app_domains DROP CONSTRAINT IF EXISTS fk_app_domains_container;
 
 ALTER TABLE app_domains DROP CONSTRAINT IF EXISTS chk_app_domains_container_id;
+
+ALTER TABLE app_previews DROP CONSTRAINT IF EXISTS fk_app_previews_container;
+
+ALTER TABLE app_previews DROP CONSTRAINT IF EXISTS chk_app_previews_container_id;
 
 ALTER TABLE app_git_connections DROP CONSTRAINT IF EXISTS fk_app_git_connections_container;
 
@@ -103,6 +107,8 @@ DROP INDEX IF EXISTS idx_app_build_attempts_container_id;
 DROP INDEX IF EXISTS idx_app_deploys_container_id;
 
 DROP INDEX IF EXISTS idx_app_domains_container_id;
+
+DROP INDEX IF EXISTS idx_app_previews_container_id;
 
 DROP INDEX IF EXISTS idx_app_git_connections_container_id;
 
@@ -336,6 +342,8 @@ CREATE TRIGGER t4_container_id BEFORE INSERT ON app_build_attempts FOR EACH ROW 
 CREATE TRIGGER t4_container_id BEFORE INSERT ON app_deploys FOR EACH ROW EXECUTE FUNCTION fill_container_id();
 
 CREATE TRIGGER t4_container_id BEFORE INSERT ON app_domains FOR EACH ROW EXECUTE FUNCTION fill_container_id();
+
+CREATE TRIGGER t4_container_id BEFORE INSERT ON app_previews FOR EACH ROW EXECUTE FUNCTION fill_container_id();
 
 CREATE TRIGGER t4_container_id BEFORE INSERT ON app_git_connections FOR EACH ROW EXECUTE FUNCTION fill_container_id();
 

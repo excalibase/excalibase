@@ -14,13 +14,13 @@ import (
 // previous binary left it, at the last expand migration, then migrated.
 
 const (
-	contractMigration = 163
-	validateMigration = 164
-	priorToContract   = 162
+	contractMigration = 158
+	validateMigration = 159
+	priorToContract   = 157
 	liveOrg           = "org-live"
 )
 
-// contractTables are every table that gets the key and NOT NULL: the database rows and the 25 container-level tables.
+// contractTables are every table that gets the key and NOT NULL: the database rows and the 26 container-level tables.
 func contractTables() []string {
 	return append([]string{"database_instances"}, ConstrainedContainerTables()...)
 }
@@ -39,6 +39,7 @@ func seedRowsOf(project, org string) []seedRow {
 		{"app_net_hourly", "hour, project_id, app_id, samples, avg_rx_bps, avg_tx_bps, max_tx_bps, max_instance_tx_bps", fmt.Sprintf("now(), '%s', 'app-1', 1, 1, 1, 1, 1", project)},
 		{"app_net_samples", "ts, project_id, app_id, instances, rx_bps, tx_bps, max_instance_tx_bps", fmt.Sprintf("now(), '%s', 'app-1', 1, 1, 1, 1", project)},
 		{"apps", "project_id, id, name, status, doc", fmt.Sprintf("'%s', 'app-1', 'app', 'RUNNING', '{}'", project)},
+		{"app_previews", "id, app_id, project_id, number, hostname, status, created_at, updated_at", fmt.Sprintf("'pv-%s', 'app-1', '%s', 1, 'pv-%s.test', 'BUILDING', now(), now()", project, project, project)},
 		{"credit_paused_services", "org_id, kind, project_id, service_id", fmt.Sprintf("'%s', 'app', '%s', 'app-1'", org, project)},
 		{"log_drains", "id, project_id, name, kind, cursor_ns, next_attempt_at", fmt.Sprintf("'drain-%s', '%s', 'd', 'datadog', 0, now()", project, project)},
 		{"project_app_network", "project_id, private_network", fmt.Sprintf("'%s', FALSE", project)},
@@ -92,13 +93,13 @@ func insertSeed(t *testing.T, store *Store, row seedRow, container string) {
 	mustExec(t, store, fmt.Sprintf(`INSERT INTO %s (%s) VALUES (%s)`, row.table, columns, values))
 }
 
-// seedAllContainerTables puts one row of a project in each of the 25 container-level tables, written
+// seedAllContainerTables puts one row of a project in each of the 26 container-level tables, written
 // the way the previous binary writes: no container id.
 func seedAllContainerTables(t *testing.T, store *Store, project, org string) {
 	t.Helper()
 	rows := seedRowsOf(project, org)
-	if len(rows) != len(ContainerTables()) {
-		t.Fatalf("seed has %d tables, the classification has %d", len(rows), len(ContainerTables()))
+	if want := len(ContainerTables()) + len(LaterContainerTables()); len(rows) != want {
+		t.Fatalf("seed has %d tables, the classification has %d", len(rows), want)
 	}
 	for _, row := range rows {
 		insertSeed(t, store, row, "")
@@ -263,8 +264,8 @@ func TestContractFillsAPreviewBudgetRowFromItsProject(t *testing.T) {
 
 func TestContainerFkAndNotNull(t *testing.T) {
 	store := strictStore(t)
-	if got := len(contractTables()); got != 23 {
-		t.Fatalf("the contract covers database_instances and the 22 container-level tables that are not history, got %d", got)
+	if got := len(contractTables()); got != 24 {
+		t.Fatalf("the contract covers database_instances and the 23 container-level tables that are not history, got %d", got)
 	}
 	seedOrg(t, store, liveOrg)
 	mustExec(t, store, `INSERT INTO projects (id, org_id) VALUES ('prj-aaaaaaaaaaaa', $1)`, liveOrg)
@@ -348,7 +349,7 @@ func TestOldBinaryRefusesStartAfterContract(t *testing.T) {
 		t.Fatalf("the floor is %d, want at least %d", floor, contractMigration)
 	}
 	if err := refuseBelowFloor(priorToContract, floor); err == nil {
-		t.Error("a release that knows only 162 must refuse to start on this schema")
+		t.Error("a release that knows only 157 must refuse to start on this schema")
 	}
 	if err := refuseBelowFloor(validateMigration, floor); err != nil {
 		t.Errorf("this release must start: %v", err)
@@ -431,14 +432,14 @@ func seedMemberUsers(t *testing.T, store *Store) {
 	}
 }
 
-// The down files put the 162 shape back: the mirror triggers, no keys, no floor; and the way up works again from there.
-func TestContractDownRestoresThe162ShapeAndGoesUpAgain(t *testing.T) {
+// The down files put the 157 shape back: the mirror triggers, no keys, no floor; and the way up works again from there.
+func TestContractDownRestoresThe157ShapeAndGoesUpAgain(t *testing.T) {
 	store := strictStore(t)
 	if err := store.migrateTo(priorToContract); err != nil {
 		t.Fatal(err)
 	}
-	if syncInt(t, store, `SELECT count(*) FROM pg_trigger WHERE tgname = 't4_container_id' AND NOT tgisinternal`) != 25 {
-		t.Error("the container id triggers are back on the 25 container tables")
+	if syncInt(t, store, `SELECT count(*) FROM pg_trigger WHERE tgname = 't4_container_id' AND NOT tgisinternal`) != 26 {
+		t.Error("the container id triggers are back on the 26 container tables")
 	}
 	for _, trigger := range []string{"dbi_t1_container_insert", "dbi_t2_container_update", "dbi_t3_container_delete"} {
 		if syncInt(t, store, `SELECT count(*) FROM pg_trigger WHERE tgname = $1 AND NOT tgisinternal`, trigger) != 1 {

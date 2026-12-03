@@ -3,6 +3,7 @@ import { AlertTriangle, Loader2 } from 'lucide-react';
 import { serverErrorMessage } from '../../utils/serverError';
 import { useBehaviourReviews, useFailedProjects, useOverview, useStuckContainers, useSuspensions } from '../../hooks/useAdminConsole';
 import { BehaviourColumn } from './attention/BehaviourColumn';
+import { NetRawBanner } from './attention/NetRawBanner';
 import { FailedColumn, SignupsColumn, StuckColumn, SuspendedColumn } from './attention/AttentionColumns';
 import type { ProjectBrief } from '../../api/adminConsole';
 import { AccountStatusBadge } from './AccountStatusBadge';
@@ -72,6 +73,7 @@ export function NeedsAttention() {
       <h2 className="flex items-center gap-2 text-lg font-semibold">
         <AlertTriangle className="w-4 h-4" /> Needs attention
       </h2>
+      <NetRawBanner />
       {quiet && <p className="text-sm text-text-secondary">Nothing needs attention.</p>}
       <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-5 gap-3 items-start">
         <SignupsColumn signups={data.signups24h} domains={data.signupDomains} />

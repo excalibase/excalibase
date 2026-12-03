@@ -134,6 +134,16 @@ func TestListShowsContainersOfTheCallersOrgs(t *testing.T) {
 	}
 }
 
+func TestDeleteRefusesAProjectWithServiceBackupsAndSaysSo(t *testing.T) {
+	f := newContainerFixture(t, domain.OrgRoleAdmin, 0)
+	id := f.create(t)
+	f.projects.HoldBackups(id)
+	w := f.do(http.MethodDelete, "/api/projects/"+id, "")
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "service backups") {
+		t.Fatalf("%d %s, want 409 naming the backups", w.Code, w.Body)
+	}
+}
+
 func TestDeleteRefusesAProjectWithServices(t *testing.T) {
 	f := newContainerFixture(t, domain.OrgRoleAdmin, 0)
 	id := f.create(t)

@@ -44,7 +44,24 @@ func NewPostgresAppStore(db *sql.DB) *PostgresAppStore {
 	return &PostgresAppStore{db: db, budget: defaultBudget}
 }
 
-// Create inserts the app only while the project has a free app slot.
+// Create inserts the app only while the project has a free app slot. See insert for how.
+func (s *PostgresAppStore) Create(app *App, maxApps int) error {
+	if app.PreviewOf != "" {
+		return ErrPreviewAppPath
+	}
+	return s.insert(app, maxApps)
+}
+
+// CreatePreview inserts the hidden app that runs a pull request's preview. It takes no slot of the
+// project's app cap, but the plan budget admits it like any app, so a project with no room is refused.
+func (s *PostgresAppStore) CreatePreview(app *App) error {
+	if app.PreviewOf == "" {
+		return ErrPreviewAppPath
+	}
+	return s.insert(app, 0)
+}
+
+// insert stores the app, and a person's app only while the project has a free app slot.
 //
 // Counting and inserting in one transaction is not enough on its own: at READ
 // COMMITTED neither transaction sees the other's uncommitted row, so two
@@ -54,7 +71,7 @@ func NewPostgresAppStore(db *sql.DB) *PostgresAppStore {
 // transaction, on rollback too), so the second create blocks until the first
 // row is committed and visible, then counts it. Locking on a value rather than
 // a row means a project with no app yet is serialized just the same.
-func (s *PostgresAppStore) Create(app *App, maxApps int) error {
+func (s *PostgresAppStore) insert(app *App, maxApps int) error {
 	now := time.Now().UTC()
 	app.LifecycleFailure = nil
 	app.Suspension = nil
@@ -76,17 +93,12 @@ func (s *PostgresAppStore) Create(app *App, maxApps int) error {
 		return fmt.Errorf("lock project app slots: %w", err)
 	}
 
-	var held int
-	if err := tx.QueryRow(`SELECT count(*) FROM apps WHERE project_id = $1`, app.ProjectID).
-		Scan(&held); err != nil {
-		return fmt.Errorf("count project apps: %w", err)
-	}
-	if held >= maxApps {
-		holders, err := slotHolders(tx, app.ProjectID)
-		if err != nil {
+	if app.PreviewOf == "" {
+		if err := checkAppSlot(tx, app.ProjectID, maxApps); err != nil {
 			return err
 		}
-		return AppLimitError{Limit: maxApps, Holders: holders}
+	} else if err := lockLiveParent(tx, app); err != nil {
+		return err
 	}
 
 	blob, err := json.Marshal(app)
@@ -99,12 +111,29 @@ func (s *PostgresAppStore) Create(app *App, maxApps int) error {
 		return err
 	}
 	const q = `
-INSERT INTO apps (project_id, id, name, status, version, doc, created_at, updated_at, container_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $7, COALESCE((SELECT container_id FROM database_instances WHERE project_id = $1), (SELECT id FROM projects WHERE id = $1)))`
-	if _, err := tx.Exec(q, app.ProjectID, app.ID, app.Name, app.Status, app.Version, blob, now); err != nil {
+INSERT INTO apps (project_id, id, name, status, version, doc, created_at, updated_at, preview_of, container_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $7, NULLIF($8, ''), COALESCE((SELECT container_id FROM database_instances WHERE project_id = $1), (SELECT id FROM projects WHERE id = $1)))`
+	if _, err := tx.Exec(q, app.ProjectID, app.ID, app.Name, app.Status, app.Version, blob, now, app.PreviewOf); err != nil {
 		return createError(err)
 	}
 	return tx.Commit()
+}
+
+// checkAppSlot refuses once the project holds as many apps a person made as its plan allows. Previews do not count.
+func checkAppSlot(tx *sql.Tx, projectID string, maxApps int) error {
+	var held int
+	if err := tx.QueryRow(`SELECT count(*) FROM apps WHERE project_id = $1 AND preview_of IS NULL`, projectID).
+		Scan(&held); err != nil {
+		return fmt.Errorf("count project apps: %w", err)
+	}
+	if held < maxApps {
+		return nil
+	}
+	holders, err := slotHolders(tx, projectID)
+	if err != nil {
+		return err
+	}
+	return AppLimitError{Limit: maxApps, Holders: holders}
 }
 
 // createError maps a duplicate key onto the reason the caller can act on: a
@@ -140,7 +169,8 @@ func (s *PostgresAppStore) Get(projectID, id string) (*App, error) {
 	return decodeApp(blob)
 }
 
-// List returns the project's apps, ordered by name so the response is stable.
+// List returns every app of the project, previews included, ordered by name so the response is stable.
+// It is what the platform reads: a preview is a real workload, so quota, stop, limits and clean-up see it.
 func (s *PostgresAppStore) List(projectID string) ([]*App, error) {
 	if err := ValidateProjectID(projectID); err != nil {
 		return nil, err
@@ -149,6 +179,33 @@ func (s *PostgresAppStore) List(projectID string) ([]*App, error) {
 		`SELECT doc FROM apps WHERE project_id = $1 ORDER BY name`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list apps: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]*App, 0)
+	for rows.Next() {
+		var blob []byte
+		if err := rows.Scan(&blob); err != nil {
+			return nil, fmt.Errorf("scan app: %w", err)
+		}
+		app, err := decodeApp(blob)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, app)
+	}
+	return out, rows.Err()
+}
+
+// ListOwn returns the apps a person made, ordered by name: no preview. It is what a person is shown and counted by.
+func (s *PostgresAppStore) ListOwn(projectID string) ([]*App, error) {
+	if err := ValidateProjectID(projectID); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(
+		`SELECT doc FROM apps WHERE project_id = $1 AND preview_of IS NULL ORDER BY name`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("list own apps: %w", err)
 	}
 	defer rows.Close()
 
@@ -315,14 +372,33 @@ func (s *PostgresAppStore) Delete(projectID, id string) error {
 	if err := ValidateID(id); err != nil {
 		return err
 	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin app delete: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
+	// The row lock orders this against a preview app being made for it: one of the two sees the other.
+	if _, err := tx.Exec(`SELECT 1 FROM apps WHERE project_id = $1 AND id = $2 FOR UPDATE`, projectID, id); err != nil {
+		return fmt.Errorf("lock app for delete: %w", err)
+	}
+	var previews int
+	if err := tx.QueryRow(`SELECT count(*) FROM apps WHERE project_id = $1 AND preview_of = $2`, projectID, id).Scan(&previews); err != nil {
+		return fmt.Errorf("count the app's previews: %w", err)
+	}
+	if previews > 0 {
+		return ErrPreviewsRemain
+	}
 	var status string
-	err := s.db.QueryRow(
+	err = tx.QueryRow(
 		`WITH target AS (SELECT status FROM apps WHERE project_id = $1 AND id = $2),
 		      removed AS (DELETE FROM apps WHERE project_id = $1 AND id = $2 AND status = $3 RETURNING status)
 		 SELECT COALESCE((SELECT status FROM removed), (SELECT status FROM target), '')`,
 		projectID, id, StatusDeleting).Scan(&status)
 	if err != nil {
 		return fmt.Errorf("delete app: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit app delete: %w", err)
 	}
 	switch status {
 	case "":
@@ -441,7 +517,7 @@ func decodeApp(blob []byte) (*App, error) {
 func slotHolders(tx *sql.Tx, projectID string) ([]SlotHolder, error) {
 	rows, err := tx.Query(`
 SELECT a.name, EXISTS (SELECT 1 FROM app_deploys d WHERE d.app_id = a.id AND d.status = $2)
-FROM apps a WHERE a.project_id = $1 ORDER BY a.created_at, a.name`, projectID, DeployStatusSucceeded)
+FROM apps a WHERE a.project_id = $1 AND a.preview_of IS NULL ORDER BY a.created_at, a.name`, projectID, DeployStatusSucceeded)
 	if err != nil {
 		return nil, fmt.Errorf("list the apps holding the project's slots: %w", err)
 	}
@@ -455,4 +531,18 @@ FROM apps a WHERE a.project_id = $1 ORDER BY a.created_at, a.name`, projectID, D
 		holders = append(holders, holder)
 	}
 	return holders, rows.Err()
+}
+
+// lockLiveParent takes a share lock on a preview app's parent and refuses one that is gone or being deleted, so
+// a delete that has begun is never given a new preview app it would then have to remove.
+func lockLiveParent(tx *sql.Tx, app *App) error {
+	var status string
+	err := tx.QueryRow(`SELECT status FROM apps WHERE project_id = $1 AND id = $2 FOR SHARE`, app.ProjectID, app.PreviewOf).Scan(&status)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && status == StatusDeleting) {
+		return ErrPreviewParentGone
+	}
+	if err != nil {
+		return fmt.Errorf("lock the preview's parent: %w", err)
+	}
+	return nil
 }

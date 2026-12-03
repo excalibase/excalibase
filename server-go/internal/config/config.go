@@ -56,8 +56,11 @@ type AppConfig struct {
 	// DenoProvisioningURL is provisioning's in-cluster address a project's
 	// function runtime calls for ctx.storage (EXC-518).
 	DenoProvisioningURL string
-	VaultURL            string
-	VaultPAT            string
+	// FunctionCallerContainer is provisioning's own container, which joins each project's
+	// function runtime network on a single host (FUNCTION_CALLER_CONTAINER, EXC-965).
+	FunctionCallerContainer string
+	VaultURL                string
+	VaultPAT                string
 	// VaultUnseal is how the in-process vault unseals at boot; main loads and
 	// validates it with LoadVaultUnseal (EXC-485).
 	VaultUnseal VaultUnseal
@@ -189,6 +192,9 @@ type AppConfig struct {
 	DockerHost      string // explicit Docker URI; empty → env → unix socket
 	DockerCertPath  string // TLS certificate directory (ca.pem, cert.pem, key.pem)
 	DockerTLSVerify bool
+	// HostFirewallContainer is the host firewall container the provisioner asks about; empty where there is none
+	// (rootless Podman runs the engine socket as uid 0 and has no host firewall).
+	HostFirewallContainer string
 
 	// RestoreReadyTimeout bounds how long a restore waits for the recovered
 	// database to be observed ready before it gives up and compensates.
@@ -655,6 +661,7 @@ func load() AppConfig {
 		DenoNamespace:                  envOr("DENO_NAMESPACE", "serverless"),
 		DenoRuntimeImage:               os.Getenv("DENO_RUNTIME_IMAGE"),
 		DenoProvisioningURL:            os.Getenv("DENO_PROVISIONING_URL"),
+		FunctionCallerContainer:        envOr("FUNCTION_CALLER_CONTAINER", "excalibase-provisioning"),
 		VaultURL:                       envOr("VAULT_URL", ""),
 		VaultPAT:                       envOr("VAULT_PAT", ""),
 		DeploymentMode:                 deploymentMode,
@@ -699,6 +706,7 @@ func load() AppConfig {
 		DockerHost:                     envOr("DOCKER_HOST", ""),
 		DockerCertPath:                 envOr("DOCKER_CERT_PATH", ""),
 		DockerTLSVerify:                envOr("DOCKER_TLS_VERIFY", "") != "",
+		HostFirewallContainer:          hostFirewallContainerOf(envOr("ENGINE_SOCKET_UID", ""), envOr("HOST_FIREWALL_CONTAINER", "")),
 		RestoreReadyTimeout:            envDuration("EXCALIBASE_RESTORE_READY_TIMEOUT", defaultRestoreReadyTimeout),
 		PauseTimeout:                   envDuration("EXCALIBASE_PAUSE_TIMEOUT", defaultPauseTimeout),
 		WALArchiveAlertAfter:           envDuration("EXCALIBASE_WAL_ARCHIVE_ALERT_AFTER", defaultWALArchiveAlertAfter),
@@ -1245,4 +1253,13 @@ func envTrustedProxyCIDRs(key string) []*net.IPNet {
 		log.Fatalf("%s: %v", key, err)
 	}
 	return nets
+}
+
+// hostFirewallContainerOf is the firewall this host's tenants wait for. On rootless Podman (engine socket uid 0)
+// the proxy holds no tenant back, and its healthchecks may never run, so there is none.
+func hostFirewallContainerOf(engineSocketUID, container string) string {
+	if engineSocketUID == "0" {
+		return ""
+	}
+	return container
 }

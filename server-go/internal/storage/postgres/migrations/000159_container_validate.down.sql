@@ -1,4 +1,4 @@
--- Puts back what the validation file found: nullable columns guarded by NOT VALID checks. The foreign keys stay (they are valid and 000163 undoes them).
+-- Puts back what the validation file found: nullable columns guarded by NOT VALID checks. The foreign keys stay (they are valid and 000158 undoes them).
 ALTER TABLE database_instances ADD CONSTRAINT chk_database_instances_container_id CHECK (container_id IS NOT NULL) NOT VALID;
 ALTER TABLE database_instances ALTER COLUMN container_id DROP NOT NULL;
 ALTER TABLE abuse_suspension_apps ADD CONSTRAINT chk_abuse_suspension_apps_container_id CHECK (container_id IS NOT NULL) NOT VALID;
@@ -9,6 +9,8 @@ ALTER TABLE app_deploys ADD CONSTRAINT chk_app_deploys_container_id CHECK (conta
 ALTER TABLE app_deploys ALTER COLUMN container_id DROP NOT NULL;
 ALTER TABLE app_domains ADD CONSTRAINT chk_app_domains_container_id CHECK (container_id IS NOT NULL) NOT VALID;
 ALTER TABLE app_domains ALTER COLUMN container_id DROP NOT NULL;
+ALTER TABLE app_previews ADD CONSTRAINT chk_app_previews_container_id CHECK (container_id IS NOT NULL) NOT VALID;
+ALTER TABLE app_previews ALTER COLUMN container_id DROP NOT NULL;
 ALTER TABLE app_git_connections ADD CONSTRAINT chk_app_git_connections_container_id CHECK (container_id IS NOT NULL) NOT VALID;
 ALTER TABLE app_git_connections ALTER COLUMN container_id DROP NOT NULL;
 ALTER TABLE apps ADD CONSTRAINT chk_apps_container_id CHECK (container_id IS NOT NULL) NOT VALID;

@@ -30,7 +30,7 @@ If the same project id is created again while the mark is there, the container i
 is cleared and its status goes back to ACTIVE) when the org is the same; with another org a new
 container is made and the mismatch is recorded in `container_sync_errors`.
 
-Since P6 (migration 000163) the mirror triggers are gone: `Store.Delete` does what the delete trigger
+Since P6 (migration 000158) the mirror triggers are gone: `Store.Delete` does what the delete trigger
 did, and marks the container the same way. The sweep removes a marked container together with the rows
 that name it (the foreign keys refuse to remove it before them). A queued log deletion does not keep a
 container: it goes by project id and has no key to it.

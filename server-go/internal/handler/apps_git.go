@@ -53,7 +53,7 @@ func (h *AppGitHandler) on(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func projectApp(w http.ResponseWriter, r *http.Request) (string, string, bool) {
-	appID, ok := sitePathID(w, r, "appId")
+	appID, ok := sitePathID(w, r, appIDParam)
 	return chi.URLParam(r, "projectId"), appID, ok
 }
 

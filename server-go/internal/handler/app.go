@@ -253,7 +253,7 @@ func (h *AppHandler) List(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	apps, err := h.store.List(projectID)
+	apps, err := h.store.ListOwn(projectID)
 	if err != nil {
 		httpError(w, safeError(err), http.StatusInternalServerError)
 		return
@@ -669,7 +669,7 @@ func (h *AppHandler) appPath(w http.ResponseWriter, r *http.Request) (string, st
 	if !ok {
 		return "", "", false
 	}
-	appID := chi.URLParam(r, "appId")
+	appID := chi.URLParam(r, appIDParam)
 	if err := apphost.ValidateID(appID); err != nil {
 		httpError(w, "invalid appId", http.StatusBadRequest)
 		return "", "", false

@@ -13,7 +13,7 @@ ALTER TABLE projects ADD COLUMN IF NOT EXISTS add_failure_at TIMESTAMPTZ;
 -- triggers insert native = FALSE explicitly.
 -- old-binary-safe: a backfill of the new column only
 UPDATE projects SET native = FALSE
-WHERE legacy_id IS NOT NULL OR EXISTS (SELECT 1 FROM database_instances d WHERE d.container_id = projects.id);
+WHERE legacy_id IS NOT NULL OR id IN (SELECT container_id FROM database_instances WHERE container_id IS NOT NULL);
 
 -- old-binary-safe: mints a container for the previous binary's insert, as before, marked not native
 CREATE OR REPLACE FUNCTION dbi_ensure_container(r database_instances) RETURNS TEXT AS $$

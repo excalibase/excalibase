@@ -104,7 +104,7 @@ func (h *AppSecretHandler) secretPath(w http.ResponseWriter, r *http.Request) (s
 	if !ok {
 		return "", "", "", false
 	}
-	appID := chi.URLParam(r, "appId")
+	appID := chi.URLParam(r, appIDParam)
 	if err := apphost.ValidateID(appID); err != nil {
 		httpError(w, "invalid appId", http.StatusBadRequest)
 		return "", "", "", false

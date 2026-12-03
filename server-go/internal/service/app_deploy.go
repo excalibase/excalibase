@@ -81,6 +81,8 @@ type AppDeployService struct {
 	registries RegistryCredentialFinder
 	// corsOrigins releases the allowlist origin an app added; nil leaves it.
 	corsOrigins CorsOriginReleaser
+	// previews removes an app's pull request previews before the app goes; nil where there are none (EXC-660).
+	previews PreviewRemover
 	// images resolves a named image to the digest a deploy pins.
 	images ImageResolver
 	// volumes reads an image's declared VOLUMEs at deploy; nil in tests that do not need them.
@@ -195,6 +197,17 @@ type CorsOriginReleaser interface {
 func (s *AppDeployService) SetCorsOriginReleaser(origins CorsOriginReleaser) {
 	s.corsOrigins = origins
 }
+
+// PreviewRemover removes every pull request preview of an app: their hidden apps refer to it, so they go first.
+type PreviewRemover interface {
+	RemoveAllOf(ctx context.Context, projectID, appID string) error
+}
+
+// SetPreviewRemover makes deleting an app remove its previews first.
+func (s *AppDeployService) SetPreviewRemover(previews PreviewRemover) { s.previews = previews }
+
+// PreviewRemoverWired says whether deleting an app removes its previews first.
+func (s *AppDeployService) PreviewRemoverWired() bool { return s.previews != nil }
 
 // pullAuth fails rather than pull anonymously when the credential cannot be
 // read. Every rollout passes here, so it is also where an image on the
@@ -406,7 +419,7 @@ func (s *AppDeployService) record(ctx context.Context, app *apphost.App, cfg app
 	if err := s.refuseProxy(ctx, app, cfg, meta.origin.Actor); err != nil {
 		return nil, err
 	}
-	tierType, tier, err := s.planTier(ctx, app.ProjectID, cfg.Replicas)
+	tierType, tier, err := s.appTier(ctx, app, cfg.Replicas)
 	if err != nil {
 		return nil, err
 	}

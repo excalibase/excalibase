@@ -51,6 +51,8 @@ type SchemaHandler struct {
 	mysql        *schema.MySQLCatalog
 	instances    storage.InstanceStore
 	publisher    PolicyChangePublisher // optional
+	// onProjectStopped ends the project's batched backfills (EXC-935); optional.
+	onProjectStopped func(projectID string)
 }
 
 // SetPublisher wires the bus this handler announces schema changes on. Leave
@@ -123,20 +125,33 @@ func (h *SchemaHandler) SetLockPolicy(policy schema.LockPolicy) {
 // ProjectDeleting is the teardown hook (service.DeletionObserver). An open
 // session stops the tenant's Postgres shutting down, so its namespace never
 // terminates and the teardown times out (EXC-431).
-func (h *SchemaHandler) ProjectDeleting(projectID string) {
-	h.pools.Evict(projectID)
-}
+func (h *SchemaHandler) ProjectDeleting(projectID string) { h.dropProjectSessions(projectID) }
 
 // CredentialsRotated is the rotation hook (service.CredentialObserver): this
 // handler's pools hold the old password, and a rotation ends their sessions.
-func (h *SchemaHandler) CredentialsRotated(projectID string) {
+func (h *SchemaHandler) CredentialsRotated(projectID string) { h.dropProjectSessions(projectID) }
+
+// dropProjectSessions stops the project's backfills and closes its pools.
+func (h *SchemaHandler) dropProjectSessions(projectID string) {
+	h.stopBackfills(projectID)
 	h.pools.Evict(projectID)
 }
 
 // ProjectStatusChanged is the pause hook: a paused database is down, and its
 // pool must not hold connections against it.
 func (h *SchemaHandler) ProjectStatusChanged(projectID, status string) {
+	if domain.IsNotServable(status) || status == string(domain.StatusPausing) || status == string(domain.StatusPaused) {
+		h.stopBackfills(projectID)
+	}
 	h.pools.ProjectStatusChanged(projectID, status)
+}
+
+// stopBackfills ends the project's batched backfills at once; each keeps its
+// place and can be resumed.
+func (h *SchemaHandler) stopBackfills(projectID string) {
+	if h.onProjectStopped != nil {
+		h.onProjectStopped(projectID)
+	}
 }
 
 // schemaParam is the ?schema= the route (or the group around it) already

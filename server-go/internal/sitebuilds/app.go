@@ -171,6 +171,8 @@ type AppSupport struct {
 	// Files resolves builder auto against the commit.
 	Files gitprovider.FileChecker
 	Flags features.Flags
+	// Previews makes and removes the previews of pull requests (EXC-660); nil leaves them off.
+	Previews AppPreviews
 }
 
 // JobControl is what the dispatcher does with a started build of either kind.
@@ -209,7 +211,9 @@ type AppRunner interface {
 type AppPublish struct {
 	// RunID is the attempt whose Job holds the image.
 	BuildID, RunID, ProjectID, AppID, CommitSHA string
-	MaxImageBytes                               int64
+	// PreviewID is set for a pull request's preview: the image goes to that preview's own app, not to AppID.
+	PreviewID     string
+	MaxImageBytes int64
 }
 
 // AppPublisher takes a finished build's image into the registry and deploys it, answering the deploy's id.
