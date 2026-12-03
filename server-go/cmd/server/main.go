@@ -300,6 +300,7 @@ func runServer(cfg config.AppConfig) {
 	provSvc.AddDeletionObserver(deps.schemaHandler)
 	provSvc.AddCredentialObserver(deps.schemaHandler)
 	wireDocumentDBInstalled(cfg, provSvc, deps.backupHandler)
+	wireDocumentPermissions(provSvc, deps.permissionHandler, sqlStore.Permissions())
 
 	// How a customer reaches their database from outside the cluster
 	// (EXC-410). Nil when the platform offers no public endpoints, and
@@ -4020,6 +4021,16 @@ func buildStorageService(cfg config.AppConfig, sqlStore storagesvc.BucketStore) 
 func wireDocumentDBInstalled(cfg config.AppConfig, provSvc *service.ProvisioningService, backups *handler.BackupHandler) {
 	provSvc.SetDocumentDBEnabled(cfg.DocumentDBEnabled)
 	backups.SetDocumentDBEnabled(cfg.DocumentDBEnabled)
+}
+
+// wireDocumentPermissions lets the permission writes and the collection
+// declarations judge each other with the engine's rules (EXC-930): a permission
+// that names an undeclared collection is refused, and so is a declaration that
+// would leave a saved rule the engine refuses.
+func wireDocumentPermissions(provSvc *service.ProvisioningService, permissionHandler *handler.PermissionHandler,
+	permissionStore storage.PermissionStore) {
+	provSvc.SetDocumentPermissions(permissionStore)
+	permissionHandler.SetDocumentGuard(provSvc)
 }
 
 // lifecycleLockOf is the store's lifecycle lock source (a pool of its own), nil for a store without one.

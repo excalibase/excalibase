@@ -1,0 +1,1313 @@
+{
+ "database": "appdb",
+ "collections": [
+  {
+   "name": "orders",
+   "id": "objectId",
+   "fields": {
+    "owner": "string",
+    "total": "double",
+    "qty": "int",
+    "paid": "boolean",
+    "placed": "datetime",
+    "big": "long",
+    "ref": "objectId"
+   },
+   "relations": {
+    "lines": {
+     "to": "items",
+     "field": "lineIds",
+     "array": true
+    }
+   }
+  },
+  {
+   "name": "items",
+   "fields": {
+    "title": "string"
+   }
+  }
+ ],
+ "cases": [
+  {
+   "name": "select own rows by session variable",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "owner": {
+      "_eq": "X-Excalibase-User-Id"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "select everything",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {},
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "select a role that matches nothing",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "_or": []
+    },
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "select flat and",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "_and": [
+      {
+       "owner": {
+        "_eq": "X-Excalibase-User-Id"
+       }
+      },
+      {
+       "qty": {
+        "_gt": 1
+       }
+      }
+     ]
+    },
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "select flat or",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "_or": [
+      {
+       "owner": {
+        "_eq": "a"
+       }
+      },
+      {
+       "qty": {
+        "_gt": 1
+       }
+      }
+     ]
+    },
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "select two operators on one column",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "total": {
+      "_gt": 1,
+      "_lt": 10
+     }
+    },
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "select by the mongo id",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "_id": {
+      "_eq": "507f1f77bcf86cd799439011"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "select by id name",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "id": {
+      "_eq": "507f1f77bcf86cd799439011"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "select column list with id and an array column",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {},
+    "columns": [
+     "id",
+     "owner",
+     "lineIds"
+    ]
+   },
+   "valid": true
+  },
+  {
+   "name": "select column list with _id",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {},
+    "columns": [
+     "_id",
+     "owner"
+    ]
+   },
+   "valid": true
+  },
+  {
+   "name": "select in list of ints",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "qty": {
+      "_in": [
+       1,
+       2,
+       3
+      ]
+     }
+    },
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "select not in list of strings",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "owner": {
+      "_nin": [
+       "a",
+       "b"
+      ]
+     }
+    },
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "select like on a string",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "owner": {
+      "_like": "a%"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "select like with a session variable pattern",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "owner": {
+      "_like": "X-Excalibase-Pattern"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "select datetime instant",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "placed": {
+      "_gte": "2024-01-01T00:00:00Z"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "select datetime without zone",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "placed": {
+      "_gte": "2024-01-01T00:00:00"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "select double against an integer",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "total": {
+      "_gt": 5
+     }
+    },
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "select double against a decimal",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "total": {
+      "_gt": 5.5
+     }
+    },
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "select is_null true",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "paid": {
+      "_is_null": true
+     }
+    },
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "select is_null false on a string",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "owner": {
+      "_is_null": false
+     }
+    },
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "select long beyond int range",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "big": {
+      "_eq": 3000000000
+     }
+    },
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "select int written with an exponent",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "qty": {
+      "_eq": 100.0
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "qty"
+  },
+  {
+   "name": "select boolean",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "paid": {
+      "_eq": true
+     }
+    },
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "select objectId equality",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "ref": {
+      "_eq": "507f1f77bcf86cd799439011"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "select ordered on a string",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "owner": {
+      "_gt": "a"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "insert with preset from the session",
+   "table": "appdb.orders",
+   "operation": "insert",
+   "permission": {
+    "check": {},
+    "columns": [
+     "owner",
+     "total"
+    ],
+    "set": {
+     "owner": "X-Excalibase-User-Id"
+    }
+   },
+   "valid": true
+  },
+  {
+   "name": "insert all columns",
+   "table": "appdb.orders",
+   "operation": "insert",
+   "permission": {
+    "check": {},
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "insert naming the id",
+   "table": "appdb.orders",
+   "operation": "insert",
+   "permission": {
+    "check": {},
+    "columns": [
+     "id",
+     "owner"
+    ]
+   },
+   "valid": true
+  },
+  {
+   "name": "insert literal preset",
+   "table": "appdb.orders",
+   "operation": "insert",
+   "permission": {
+    "check": {},
+    "columns": [
+     "owner"
+    ],
+    "set": {
+     "qty": 3,
+     "paid": false
+    }
+   },
+   "valid": true
+  },
+  {
+   "name": "update with filter and check",
+   "table": "appdb.orders",
+   "operation": "update",
+   "permission": {
+    "filter": {
+     "owner": {
+      "_eq": "X-Excalibase-User-Id"
+     }
+    },
+    "check": {
+     "owner": {
+      "_eq": "X-Excalibase-User-Id"
+     }
+    },
+    "columns": [
+     "total"
+    ]
+   },
+   "valid": true
+  },
+  {
+   "name": "delete with filter",
+   "table": "appdb.orders",
+   "operation": "delete",
+   "permission": {
+    "filter": {
+     "owner": {
+      "_eq": "X-Excalibase-User-Id"
+     }
+    }
+   },
+   "valid": true
+  },
+  {
+   "name": "a table outside the project database",
+   "table": "other.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {},
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "appdb.<collection>"
+  },
+  {
+   "name": "a postgres style table",
+   "table": "public.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {},
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "appdb.<collection>"
+  },
+  {
+   "name": "an undeclared collection",
+   "table": "appdb.ghost",
+   "operation": "select",
+   "permission": {
+    "filter": {},
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "ghost"
+  },
+  {
+   "name": "a collection spelled in another case",
+   "table": "appdb.Orders",
+   "operation": "select",
+   "permission": {
+    "filter": {},
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "Orders"
+  },
+  {
+   "name": "select with a row limit",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {},
+    "columns": "*",
+    "limit": 10
+   },
+   "valid": false,
+   "reason": "limit"
+  },
+  {
+   "name": "select column that is not declared",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {},
+    "columns": [
+     "id",
+     "nope"
+    ]
+   },
+   "valid": false,
+   "reason": "nope"
+  },
+  {
+   "name": "select column list without the id",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {},
+    "columns": [
+     "owner"
+    ]
+   },
+   "valid": false,
+   "reason": "id"
+  },
+  {
+   "name": "select with _not",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "_not": {
+      "owner": {
+       "_eq": "a"
+      }
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "_not"
+  },
+  {
+   "name": "select with a relationship filter",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "lines": {
+      "title": {
+       "_eq": "x"
+      }
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "relationship"
+  },
+  {
+   "name": "select with _exists",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "_exists": {
+      "_table": "appdb.items",
+      "_where": {}
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "_exists"
+  },
+  {
+   "name": "select compared with a session variable key",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "X-Excalibase-Aal": {
+      "_eq": "aal2"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "session variable"
+  },
+  {
+   "name": "select nested or in and",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "_and": [
+      {
+       "_or": [
+        {
+         "owner": {
+          "_eq": "a"
+         }
+        },
+        {
+         "qty": {
+          "_eq": 1
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "nested"
+  },
+  {
+   "name": "select two keys inside an and item",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "_and": [
+      {
+       "owner": {
+        "_eq": "a"
+       },
+       "qty": {
+        "_eq": 1
+       }
+      }
+     ]
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "nested"
+  },
+  {
+   "name": "select empty object inside an or",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "_or": [
+      {}
+     ]
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "nested"
+  },
+  {
+   "name": "select filter on a column that is not declared",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "nope": {
+      "_eq": "a"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "nope"
+  },
+  {
+   "name": "select filter on an array of ids column",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "lineIds": {
+      "_eq": "a"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "lineIds"
+  },
+  {
+   "name": "select string against a number",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "owner": {
+      "_eq": 5
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "owner"
+  },
+  {
+   "name": "select int against a string",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "qty": {
+      "_eq": "five"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "qty"
+  },
+  {
+   "name": "select int against a fraction",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "qty": {
+      "_eq": 5.5
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "qty"
+  },
+  {
+   "name": "select int against 5.0",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "qty": {
+      "_eq": 5.0
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "qty"
+  },
+  {
+   "name": "select int beyond range",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "qty": {
+      "_eq": 3000000000
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "qty"
+  },
+  {
+   "name": "select boolean against a string",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "paid": {
+      "_eq": "true"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "paid"
+  },
+  {
+   "name": "select like on an int",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "qty": {
+      "_like": "1%"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "qty"
+  },
+  {
+   "name": "select like ending in an escape",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "owner": {
+      "_like": "abc\\"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "owner"
+  },
+  {
+   "name": "select like over the segment limit",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "owner": {
+      "_like": "a%a%a%a%a%a%a%a%a%a%a%a"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "owner"
+  },
+  {
+   "name": "select ordered on a boolean",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "paid": {
+      "_gt": true
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "paid"
+  },
+  {
+   "name": "select ordered on an objectId",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "ref": {
+      "_gt": "507f1f77bcf86cd799439011"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "ref"
+  },
+  {
+   "name": "select objectId that is not hex",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "ref": {
+      "_eq": "xyz"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "ref"
+  },
+  {
+   "name": "select datetime that is not a time",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "placed": {
+      "_eq": "yesterday"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "placed"
+  },
+  {
+   "name": "select datetime that is only a date",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "placed": {
+      "_eq": "2024-01-01"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "placed"
+  },
+  {
+   "name": "select in list holding a comma",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "owner": {
+      "_in": [
+       "a,b"
+      ]
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "comma"
+  },
+  {
+   "name": "select in empty list",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "owner": {
+      "_in": []
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "non-empty"
+  },
+  {
+   "name": "select in list with a padded item",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "owner": {
+      "_in": [
+       " a"
+      ]
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "space"
+  },
+  {
+   "name": "select in with a session variable",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "owner": {
+      "_in": "X-Excalibase-Roles"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "_in"
+  },
+  {
+   "name": "select value that looks like a claim",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "owner": {
+      "_eq": "{{currentUserId}}"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "claim"
+  },
+  {
+   "name": "select is_null on an undeclared column",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "nope": {
+      "_is_null": true
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "nope"
+  },
+  {
+   "name": "insert column that is not declared",
+   "table": "appdb.orders",
+   "operation": "insert",
+   "permission": {
+    "check": {},
+    "columns": [
+     "nope"
+    ]
+   },
+   "valid": false,
+   "reason": "nope"
+  },
+  {
+   "name": "insert check on an undeclared column",
+   "table": "appdb.orders",
+   "operation": "insert",
+   "permission": {
+    "check": {
+     "nope": {
+      "_eq": 1
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "nope"
+  },
+  {
+   "name": "insert preset on an undeclared field",
+   "table": "appdb.orders",
+   "operation": "insert",
+   "permission": {
+    "check": {},
+    "columns": [
+     "owner"
+    ],
+    "set": {
+     "nope": "a"
+    }
+   },
+   "valid": false,
+   "reason": "nope"
+  },
+  {
+   "name": "insert preset on the id",
+   "table": "appdb.orders",
+   "operation": "insert",
+   "permission": {
+    "check": {},
+    "columns": [
+     "owner"
+    ],
+    "set": {
+     "id": "507f1f77bcf86cd799439011"
+    }
+   },
+   "valid": false,
+   "reason": "id"
+  },
+  {
+   "name": "insert preset of the wrong type",
+   "table": "appdb.orders",
+   "operation": "insert",
+   "permission": {
+    "check": {},
+    "columns": [
+     "owner"
+    ],
+    "set": {
+     "total": "abc"
+    }
+   },
+   "valid": false,
+   "reason": "total"
+  },
+  {
+   "name": "insert preset that is null",
+   "table": "appdb.orders",
+   "operation": "insert",
+   "permission": {
+    "check": {},
+    "columns": [
+     "owner"
+    ],
+    "set": {
+     "owner": null
+    }
+   },
+   "valid": false,
+   "reason": "owner"
+  },
+  {
+   "name": "insert preset that is a list",
+   "table": "appdb.orders",
+   "operation": "insert",
+   "permission": {
+    "check": {},
+    "columns": [
+     "owner"
+    ],
+    "set": {
+     "owner": [
+      "a"
+     ]
+    }
+   },
+   "valid": false,
+   "reason": "owner"
+  },
+  {
+   "name": "update naming the id",
+   "table": "appdb.orders",
+   "operation": "update",
+   "permission": {
+    "filter": {},
+    "check": {},
+    "columns": [
+     "id",
+     "total"
+    ]
+   },
+   "valid": false,
+   "reason": "id"
+  },
+  {
+   "name": "update filter with _not",
+   "table": "appdb.orders",
+   "operation": "update",
+   "permission": {
+    "filter": {
+     "_not": {}
+    },
+    "check": {},
+    "columns": [
+     "total"
+    ]
+   },
+   "valid": false,
+   "reason": "_not"
+  },
+  {
+   "name": "update check on an undeclared column",
+   "table": "appdb.orders",
+   "operation": "update",
+   "permission": {
+    "filter": {},
+    "check": {
+     "nope": {
+      "_eq": 1
+     }
+    },
+    "columns": [
+     "total"
+    ]
+   },
+   "valid": false,
+   "reason": "nope"
+  },
+  {
+   "name": "update without a check",
+   "table": "appdb.orders",
+   "operation": "update",
+   "permission": {
+    "filter": {},
+    "columns": [
+     "total"
+    ]
+   },
+   "valid": false,
+   "reason": "check"
+  },
+  {
+   "name": "delete filter on an undeclared column",
+   "table": "appdb.orders",
+   "operation": "delete",
+   "permission": {
+    "filter": {
+     "nope": {
+      "_eq": 1
+     }
+    }
+   },
+   "valid": false,
+   "reason": "nope"
+  },
+  {
+   "name": "delete filter with a relationship",
+   "table": "appdb.orders",
+   "operation": "delete",
+   "permission": {
+    "filter": {
+     "lines": {
+      "title": {
+       "_eq": "x"
+      }
+     }
+    }
+   },
+   "valid": false,
+   "reason": "relationship"
+  },
+  {
+   "name": "select datetime with an offset",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "placed": {
+      "_eq": "2024-01-01T10:00:00+02:00"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "select datetime with fractional seconds",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "placed": {
+      "_eq": "2024-01-01T10:00:00.123Z"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": true
+  },
+  {
+   "name": "select datetime on a day that does not exist",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "placed": {
+      "_eq": "2024-02-30T10:00:00Z"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "placed"
+  },
+  {
+   "name": "select datetime with an offset but no seconds",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "placed": {
+      "_eq": "2024-01-01T10:00+02:00"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": false,
+   "reason": "placed"
+  },
+  {
+   "name": "select datetime with no zone and no seconds",
+   "table": "appdb.orders",
+   "operation": "select",
+   "permission": {
+    "filter": {
+     "placed": {
+      "_eq": "2024-01-01T10:00"
+     }
+    },
+    "columns": "*"
+   },
+   "valid": true
+  }
+ ]
+}

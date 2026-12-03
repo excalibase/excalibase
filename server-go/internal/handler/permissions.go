@@ -18,10 +18,12 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/excalibase/provisioning-poc/internal/docperm"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/permissions"
 	"github.com/excalibase/provisioning-poc/internal/projectdb"
 	"github.com/excalibase/provisioning-poc/internal/schema"
+	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 )
@@ -46,12 +48,24 @@ type FunctionInspector interface {
 	LiveSchema(ctx context.Context, projectID, schemaName string) (*permissions.LiveSchema, error)
 }
 
+// DocumentPermissionGuard judges a permission of a DocumentDB project against
+// the collections it declared, with the engine's own rules (EXC-930).
+type DocumentPermissionGuard interface {
+	// CheckDocumentPermission says whether the project's documents are served
+	// by the document engine (applies), and if so why the engine would refuse
+	// the permission. Where it does not apply the permission is judged against
+	// the project database instead.
+	CheckDocumentPermission(ctx context.Context, projectID, table, role, operation string,
+		definition json.RawMessage) (applies bool, err error)
+}
+
 // PermissionHandler serves a project's API permissions.
 type PermissionHandler struct {
 	store     storage.PermissionStore
 	projects  ProjectFinder
 	inspector FunctionInspector
-	publisher PolicyChangePublisher // optional
+	publisher PolicyChangePublisher   // optional
+	documents DocumentPermissionGuard // optional
 }
 
 func NewPermissionHandler(store storage.PermissionStore, projects ProjectFinder, inspector FunctionInspector) *PermissionHandler {
@@ -60,6 +74,9 @@ func NewPermissionHandler(store storage.PermissionStore, projects ProjectFinder,
 
 // SetPublisher wires the NATS publisher after construction.
 func (h *PermissionHandler) SetPublisher(p PolicyChangePublisher) { h.publisher = p }
+
+// SetDocumentGuard wires the check a DocumentDB project's permissions get.
+func (h *PermissionHandler) SetDocumentGuard(g DocumentPermissionGuard) { h.documents = g }
 
 // PermissionRoutes mounts under /permissions.
 func (h *PermissionHandler) PermissionRoutes(r chi.Router) {
@@ -131,7 +148,7 @@ func (h *PermissionHandler) PutPermission(w http.ResponseWriter, r *http.Request
 		httpError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if !h.matchesLiveSchema(w, r, perm, definition) {
+	if !h.matchesProject(w, r, perm, definition) {
 		return
 	}
 	perm.Definition = definition
@@ -166,6 +183,38 @@ func (h *PermissionHandler) DeletePermission(w http.ResponseWriter, r *http.Requ
 	h.publish(r.Context(), perm.ProjectID, domain.PermissionChangeKind, perm.Table, perm.Role+"/"+perm.Operation,
 		domain.OpChangeDelete)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// matchesProject judges a permission against what the project's engine serves:
+// the declared collections of a DocumentDB project, else its live schema.
+func (h *PermissionHandler) matchesProject(w http.ResponseWriter, r *http.Request, perm domain.TablePermission,
+	definition json.RawMessage) bool {
+	if h.documents == nil {
+		return h.matchesLiveSchema(w, r, perm, definition)
+	}
+	applies, err := h.documents.CheckDocumentPermission(r.Context(), perm.ProjectID, perm.Table, perm.Role,
+		perm.Operation, definition)
+	if err == nil && !applies {
+		return h.matchesLiveSchema(w, r, perm, definition)
+	}
+	return documentVerdict(w, perm.ProjectID, err)
+}
+
+// documentVerdict answers a refused or failed document check; nil is a pass.
+func documentVerdict(w http.ResponseWriter, projectID string, err error) bool {
+	var refused *docperm.RuleError
+	switch {
+	case err == nil:
+		return true
+	case errors.As(err, &refused):
+		httpError(w, refused.Error(), http.StatusUnprocessableEntity)
+	case errors.Is(err, service.ErrMongoUsersUnavailable):
+		httpError(w, err.Error(), http.StatusServiceUnavailable)
+	default:
+		log.Printf("permissions: check against the declared collections of %s: %v", projectID, err)
+		httpError(w, "the permission could not be checked against the declared collections", http.StatusInternalServerError)
+	}
+	return false
 }
 
 // matchesLiveSchema refuses what the engine would drop as permission_invalid
