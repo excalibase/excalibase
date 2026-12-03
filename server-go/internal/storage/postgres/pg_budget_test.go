@@ -837,3 +837,44 @@ func TestOrgsAlreadyOverTheirPlanAreNamed(t *testing.T) {
 		t.Fatal("flag off names nobody")
 	}
 }
+
+// A single-host retry records the size of the org's plan now on the FAILED row, then moves it out of FAILED:
+// the write that admits the move counts that size, not the one the project was first created with (EXC-762).
+func TestARetryOutOfFailedIsAdmittedAtTheSizeReservedForIt(t *testing.T) {
+	cases := map[string]struct {
+		reserve        int64
+		secondFits     bool
+		budgetCPUMilli int
+	}{
+		"a bigger plan now counts the bigger size":   {reserve: 800, secondFits: false, budgetCPUMilli: 1000},
+		"a smaller plan now counts the smaller size": {reserve: 300, secondFits: true, budgetCPUMilli: 850},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			store, org := budgetOrg(t, tc.budgetCPUMilli)
+			newDatabase(t, store, "proj-retry-one", org)
+			if _, err := store.db.Exec(`UPDATE database_instances SET status = 'FAILED', current_stage = 'FAILED' WHERE project_id = 'proj-retry-one'`); err != nil {
+				t.Fatal(err)
+			}
+			size := planbudget.Reservation{PerCopy: planbudget.Size{CPUMilli: tc.reserve, MemoryBytes: 1 << 29, DiskBytes: freeDatabaseDisk}, Copies: 1}
+			if _, err := store.ReserveDatabaseSize(context.Background(), "proj-retry-one", size); err != nil {
+				t.Fatalf("a FAILED project holds nothing, so recording its size passes: %v", err)
+			}
+			row, err := store.FindByProjectID("proj-retry-one")
+			if err != nil {
+				t.Fatal(err)
+			}
+			row.Status, row.CurrentStage = "PROVISIONING", domain.StageValidating
+			if err := store.UpdateIfStatus(row, "FAILED"); err != nil {
+				t.Fatalf("the move out of FAILED: %v", err)
+			}
+			err = store.Create(instanceRow("proj-retry-two", org))
+			if tc.secondFits && err != nil {
+				t.Fatalf("the smaller size left room: %v", err)
+			}
+			if !tc.secondFits && !isRefusal(err) {
+				t.Fatalf("the bigger size must leave no room for a second database: %v", err)
+			}
+		})
+	}
+}

@@ -39,11 +39,19 @@ func (s *ProvisioningService) rebuildSingleHostProject(ctx context.Context, inst
 	}
 	applyDatabaseChoices(inst, req, tier, major)
 	inst.Tier = orgPlan
+	// A failed project holds nothing, so recording the plan's size passes; the write below then admits the move
+	// out of FAILED at that size and not at the plan the project was first created under.
+	putBack, err := s.reserveResize(ctx, inst, tier, tier.StorageSize)
+	if err != nil {
+		s.auditRetryRefused(ctx, &retryRun{inst: inst, actorID: actorID})
+		return nil, err
+	}
 	inst.Status = string(domain.StatusProvisioning)
 	inst.CurrentStage = domain.StageValidating
 	inst.CurrentStep = ""
 	inst.FailureReason, inst.FailureStage, inst.FailureStep, inst.RollbackLog = "", "", "", ""
 	if err := s.store.UpdateIfStatus(inst, string(domain.StageFailed)); err != nil {
+		putBack()
 		s.auditRetryRefused(ctx, &retryRun{inst: inst, actorID: actorID})
 		return nil, err
 	}

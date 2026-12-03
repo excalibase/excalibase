@@ -160,6 +160,44 @@ func TestASingleHostRetryIsSizedByTheOrgsPlanNow(t *testing.T) {
 	}
 }
 
+// The budget is charged for the size the rebuild gets, which is the org's plan now, recorded before the
+// project leaves FAILED so the write that admits the move counts that size and not the old plan's.
+func TestASingleHostRetryReservesTheSizeOfTheOrgsPlanNow(t *testing.T) {
+	f, host := newHostRetryFixture(t, nil)
+	host.failWith = nil
+	reserver := &recordingReserver{}
+	f.svc.reserver = reserver
+	setOrgTier(f.svc, "org1", domain.Free)
+	f.change(t, func(row *domain.DatabaseInstance) { row.Tier = domain.Standard })
+	plan, _ := config.GetTierConfig(domain.Free)
+	want, err := resizeReservation(plan, plan.StorageSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := f.retry(); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if len(reserver.asked) != 1 || reserver.asked[0] != want {
+		t.Fatalf("reserved %+v, want one reservation of the Free plan's size %+v", reserver.asked, want)
+	}
+}
+
+func TestASingleHostRetryWhoseWriteIsRefusedPutsTheReservedSizeBack(t *testing.T) {
+	f, host := newHostRetryFixture(t, nil)
+	host.failWith = nil
+	reserver := &recordingReserver{}
+	f.svc.reserver = reserver
+	f.svc.store = budgetFullStore{f.store}
+
+	if _, err := f.retry(); err == nil {
+		t.Fatal("the refused write must refuse the retry")
+	}
+	if len(reserver.asked) != 1 || len(reserver.restored) != 1 {
+		t.Fatalf("asked %d restored %d, want the size reserved and then put back", len(reserver.asked), len(reserver.restored))
+	}
+}
+
 func TestASingleHostRetryWithAnUnreadablePlanIsRefusedBeforeAnythingChanges(t *testing.T) {
 	f, host := newHostRetryFixture(t, nil)
 	host.failWith = nil
