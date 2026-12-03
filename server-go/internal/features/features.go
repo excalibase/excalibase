@@ -243,6 +243,11 @@ const (
 	// no login or record is made, and the engine keeps reading the Postgres
 	// record, as before.
 	DocumentDBEngine Feature = "documentdbengine"
+	// FunctionRuntimeDocker runs each project's edge-function runtime as a gVisor
+	// container on a single host, the counterpart of the cluster's per-project
+	// Deployment (EXC-965). Off: a single host runs no function runtime. On without
+	// gVisor on the engine, functions answer 503 and nothing runs unsandboxed.
+	FunctionRuntimeDocker Feature = "functionruntimedocker"
 	// StudioV2 is the cloud-console layout of Studio: new top bar, navigation
 	// and shared tables. Frontend only; the server just reports it (EXC-762).
 	StudioV2 Feature = "studio_v2"
@@ -250,7 +255,7 @@ const (
 
 // All is every declared feature; Studio is told the state of each.
 func All() []Feature {
-	return []Feature{MCP, Pipeline, AppStorage, MySQL, MySQLPITR, SlowQueries, Backfill, RequestMetrics, Advisors, MetricsEndpoint, LogRetention, LogDrains, AuthOAuth, AuthOTP, AuthUser, AuthGuest, HostMetrics, SitesServer, AuthHooks, AuthMFA, DBAllowList, DBReadAddress, DBReadRole, DBHA, DBCopy, MajorUpgrade, TemplateCatalog, HostLogs, SingleHostBuilds, AppGitBuilds, LogDeletion, S3, SitePreviews, AppPreviews, ProxyBlock, SignupGuard, OneTimeCredentials, WALArchiveAlert, FreeWALUpload, FunctionInvoke, StudioV2, AppRuntimeLogin, MCPConfirm, FunctionHTMLGuard, AppImagePin, CrashLoopGuard, SuspensionEmails, SelfHeal, NetMeter, LimitedTrial, BehaviourReview, AdminAnalytics, Credits, PlanBudget, CreditBurn, FreeLimits, MaintenanceUpdates, AccessKeys, ProjectStoreShadow, AttackView, FailedRetry, ProjectContainers, AppDiskRWOP, TunnelTemplate, DocumentDBEngine}
+	return []Feature{MCP, Pipeline, AppStorage, MySQL, MySQLPITR, SlowQueries, Backfill, RequestMetrics, Advisors, MetricsEndpoint, LogRetention, LogDrains, AuthOAuth, AuthOTP, AuthUser, AuthGuest, HostMetrics, SitesServer, AuthHooks, AuthMFA, DBAllowList, DBReadAddress, DBReadRole, DBHA, DBCopy, MajorUpgrade, TemplateCatalog, HostLogs, SingleHostBuilds, AppGitBuilds, LogDeletion, S3, SitePreviews, AppPreviews, ProxyBlock, SignupGuard, OneTimeCredentials, WALArchiveAlert, FreeWALUpload, FunctionInvoke, StudioV2, AppRuntimeLogin, MCPConfirm, FunctionHTMLGuard, AppImagePin, CrashLoopGuard, SuspensionEmails, SelfHeal, NetMeter, LimitedTrial, BehaviourReview, AdminAnalytics, Credits, PlanBudget, CreditBurn, FreeLimits, MaintenanceUpdates, AccessKeys, ProjectStoreShadow, AttackView, FailedRetry, ProjectContainers, AppDiskRWOP, TunnelTemplate, DocumentDBEngine, FunctionRuntimeDocker}
 }
 
 type Flags interface {

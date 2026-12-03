@@ -33,8 +33,8 @@ func (h *Harness) AddApp(project string) string {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	if _, err := h.db.DB().Exec(`INSERT INTO apps (project_id, id, name, status, doc) VALUES ($1, $2, $2, 'RUNNING', $3)`,
-		project, id, doc); err != nil {
+	if _, err := h.db.DB().Exec(`INSERT INTO apps (project_id, id, name, status, doc, container_id) VALUES ($1, $2, $2, 'RUNNING', $3, $4)`,
+		project, id, doc, "ctr-"+project); err != nil {
 		h.t.Fatalf("add an app: %v", err)
 	}
 	return id

@@ -333,7 +333,7 @@ func (dto tierConfigDTO) siteLimits(current config.SiteTierLimits) config.SiteTi
 // and capacity admission still decide what actually runs.
 const maxAppsPerProjectCeiling = 1000
 
-// maxAppPreviewsCap bounds an admin's edit of the live previews one app may hold.
+// maxAppPreviewsCap bounds an admin's edit of the live previews a project may hold across its apps.
 const maxAppPreviewsCap = 100
 
 // validateTierConfig rejects specs that would produce an invalid CNPG cluster.

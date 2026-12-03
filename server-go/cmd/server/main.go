@@ -252,7 +252,7 @@ func runServer(cfg config.AppConfig) {
 	})
 	defer projectDB.Close()
 
-	fnHandler := buildFunctionHandler(cfg, vc, store, sqlStore, k8sClient, projectDB)
+	fnHandler := buildFunctionHandler(cfg, vc, store, sqlStore, k8sClient, projectDB, singleHostApps)
 
 	provSvc, lifecycleClaimer := buildProvisioningService(provisioningServiceArgs{
 		cfg: cfg, store: store, sqlStore: sqlStore, factory: factory, k8sClient: k8sClient, vc: vc,
@@ -1439,6 +1439,7 @@ func buildFunctionHandler(
 	sqlStore storage.PlatformStore,
 	k8sClient k8s.KubeClient,
 	projectDB *projectdb.Opener,
+	singleHostApps *dockerapps.Runtime,
 ) *handler.FunctionHandler {
 	fnStore := buildFunctionStore(cfg, sqlStore)
 	fnSecrets := edgefn.NewSecretsStore(vc)
@@ -1457,6 +1458,8 @@ func buildFunctionHandler(
 		fnHandler.SetRuntimeEdge(edgePeer(cfg))
 		fnHandler.SetRuntimeCiliumFQDN(cfg.FunctionEgressByName())
 		fnHandler.SetRuntimeClass(cfg.AppRuntimeClass)
+	} else {
+		wireSingleHostFunctionRuntime(cfg, fnHandler, singleHostApps)
 	}
 	fnHandler.SetVault(vc)
 	fnHandler.SetFeatures(cfg.Features())
@@ -2934,6 +2937,8 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 			r.Get("/", d.appHandler.List)
 			r.With(dev).Post("/", d.appHandler.Create)
 			r.Route("/{appId}", func(r chi.Router) {
+				// A pull request preview's own app is the platform's: no route under here reaches it (EXC-660).
+				r.Use(d.appHandler.HidePreviewApps())
 				r.Get("/", d.appHandler.Get)
 				r.With(dev).Patch("/", d.appHandler.Update)
 				r.With(dev).Delete("/", d.appDeployHandler.Delete)
