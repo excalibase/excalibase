@@ -113,6 +113,9 @@ type FunctionHandler struct {
 	// schedulerDBFn resolves the pool the cron sync writes the excalibase
 	// schema's bookkeeping with: a login no customer SQL runs as (EXC-623).
 	schedulerDBFn func(ctx context.Context, projectID string) (*sql.DB, error)
+	// dueNotify wakes the due-work row of a project's scheduled functions
+	// when the platform adds to them (EXC-424); nil leaves them to the sweep.
+	dueNotify DueNotifier
 
 	// autoMigrate gates whether ApplySchema runs at deploy time. Default
 	// true; flip to false (EXCALIBASE_AUTO_MIGRATE=false) to defer migration
@@ -281,6 +284,11 @@ func (h *FunctionHandler) SetProjectDBFn(fn func(ctx context.Context, projectID 
 // which the deploy-time cron sync writes excalibase.excalibase_cron_jobs as.
 func (h *FunctionHandler) SetSchedulerDBFn(fn func(ctx context.Context, projectID string) (*sql.DB, error)) {
 	h.schedulerDBFn = fn
+}
+
+// SetDueNotifier registers the wake-up for the shared due-work table.
+func (h *FunctionHandler) SetDueNotifier(fn DueNotifier) {
+	h.dueNotify = fn
 }
 
 // HasProjectDB reports whether both project-database resolvers are wired.

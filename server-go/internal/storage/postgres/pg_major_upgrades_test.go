@@ -217,7 +217,7 @@ func TestMajorUpgrades_HeartbeatAndNoWriteAfterTheEnd(t *testing.T) {
 // ageHeartbeat moves the run's heartbeat back by age on the database's clock.
 func ageHeartbeat(t *testing.T, store *Store, id string, age time.Duration) {
 	t.Helper()
-	if _, err := store.db.Exec(`UPDATE database_major_upgrades SET heartbeat_at = now() - make_interval(secs => $2) WHERE id = $1`,
+	if _, err := store.seed().Exec(`UPDATE database_major_upgrades SET heartbeat_at = now() - make_interval(secs => $2) WHERE id = $1`,
 		id, age.Seconds()); err != nil {
 		t.Fatal(err)
 	}

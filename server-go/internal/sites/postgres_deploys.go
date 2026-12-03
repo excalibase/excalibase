@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -20,8 +21,8 @@ func (s *PostgresStore) CreateDeploy(ctx context.Context, deploy *Deploy) error 
 	}
 	result, err := s.db.ExecContext(ctx, `INSERT INTO site_deploys
 		(id, site_id, project_id, status, manifest, file_count, total_bytes, spa_fallback, label, created_by, created_at, deploy_token_id, deploy_token_name,
-		 kind, server_config)
-		SELECT $1, id, project_id, $4, $5, $6, $7, $8, NULLIF($9, ''), $10, $11, NULLIF($12, ''), NULLIF($13, ''), $14, $15
+		 kind, server_config, container_id)
+		SELECT $1, id, project_id, $4, $5, $6, $7, $8, NULLIF($9, ''), $10, $11, NULLIF($12, ''), NULLIF($13, ''), $14, $15, container_id
 		FROM sites WHERE id = $2 AND project_id = $3`,
 		deploy.ID, deploy.SiteID, deploy.ProjectID, deploy.Status, manifest, deploy.FileCount, deploy.TotalBytes,
 		deploy.SPAFallback, deploy.Label, deploy.CreatedBy, deploy.CreatedAt, deploy.DeployTokenID, deploy.DeployTokenName,
@@ -202,7 +203,7 @@ func (s *PostgresStore) TakeDeploySlot(ctx context.Context, projectID string, no
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, fmt.Errorf("count the project's deploy attempts: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO site_deploy_attempts (project_id, attempted_at) VALUES ($1, $2)`, projectID, now); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO site_deploy_attempts (project_id, attempted_at, container_id) VALUES ($1, $2, COALESCE((SELECT container_id FROM database_instances WHERE project_id = $3), (SELECT container_id FROM sites WHERE project_id = $3 LIMIT 1)))`, projectID, now, strings.TrimSuffix(projectID, previewSlotSuffix)); err != nil {
 		return 0, fmt.Errorf("record deploy attempt: %w", err)
 	}
 	return 0, tx.Commit()

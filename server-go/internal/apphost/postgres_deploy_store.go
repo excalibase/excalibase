@@ -74,8 +74,9 @@ func (s *PostgresDeployStore) Create(deploy *Deploy) error {
 	}
 	const q = `
 INSERT INTO app_deploys (id, app_id, project_id, revision, image, spec, config, redeploy_of, status, created_by, created_at,
-                         source, commit_sha, image_ref, digest)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`
+                         source, commit_sha, image_ref, digest, container_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+        (SELECT container_id FROM apps WHERE project_id = $3 AND id = $2))`
 	if _, err := tx.Exec(q, deploy.ID, deploy.AppID, deploy.ProjectID, deploy.Revision,
 		deploy.Image, spec, config, nullIfEmpty(deploy.RedeployOf), deploy.Status, deploy.CreatedBy, deploy.CreatedAt,
 		nullIfEmpty(deploy.Source), nullIfEmpty(deploy.CommitSHA), nullIfEmpty(deploy.ImageRef), nullIfEmpty(deploy.Digest)); err != nil {
@@ -113,8 +114,9 @@ func (s *PostgresDeployStore) RecordResize(resize *Deploy) error {
 		return fmt.Errorf("count app deploys: %w", err)
 	}
 	const q = `
-INSERT INTO app_deploys (id, app_id, project_id, revision, image, spec, config, status, created_by, created_at, finished_at, kind)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`
+INSERT INTO app_deploys (id, app_id, project_id, revision, image, spec, config, status, created_by, created_at, finished_at, kind, container_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+        (SELECT container_id FROM apps WHERE project_id = $3 AND id = $2))`
 	if _, err := tx.Exec(q, resize.ID, resize.AppID, resize.ProjectID, resize.Revision, resize.Image, spec, config,
 		resize.Status, resize.CreatedBy, resize.CreatedAt, resize.FinishedAt, resize.Kind); err != nil {
 		return fmt.Errorf("record resize: %w", err)

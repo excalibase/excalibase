@@ -17,8 +17,14 @@ import (
 // mysqlSchemaRouter serves the schema routes for one ACTIVE MySQL project.
 func mysqlSchemaRouter(t *testing.T, pools *fakeProjectDB) http.Handler {
 	t.Helper()
+	return mysqlSchemaRouterIn(t, pools, "")
+}
+
+// mysqlSchemaRouterIn is mysqlSchemaRouter for a project whose database is named.
+func mysqlSchemaRouterIn(t *testing.T, pools *fakeProjectDB, database string) http.Handler {
+	t.Helper()
 	instances := fakestore.NewInstances()
-	if err := instances.Create(&domain.DatabaseInstance{ProjectID: "proj-my", Status: string(domain.StatusActive), DBType: domain.MySQL}); err != nil {
+	if err := instances.Create(&domain.DatabaseInstance{ProjectID: "proj-my", Status: string(domain.StatusActive), DBType: domain.MySQL, DatabaseName: database}); err != nil {
 		t.Fatal(err)
 	}
 	h := NewSchemaHandler(pools, time.Second)

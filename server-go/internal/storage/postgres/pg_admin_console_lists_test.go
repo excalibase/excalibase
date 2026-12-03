@@ -107,7 +107,7 @@ func TestAdminConsoleUsersRefuseASortTheStoreDoesNotKnow(t *testing.T) {
 func TestAdminConsoleOrgsSortAndFilter(t *testing.T) {
 	store, console := consoleFixture(t)
 	ctx := context.Background()
-	if _, err := store.db.ExecContext(ctx, `UPDATE orgs SET tier = 'STANDARD' WHERE id = 'o-other'`); err != nil {
+	if _, err := store.seed().ExecContext(ctx, `UPDATE orgs SET tier = 'STANDARD' WHERE id = 'o-other'`); err != nil {
 		t.Fatal(err)
 	}
 	cases := []struct {
@@ -145,7 +145,7 @@ func TestAdminConsoleOrgsSortAndFilter(t *testing.T) {
 
 func TestAdminConsoleOrgPlanFilterIgnoresTheCaseOfTheStoredTier(t *testing.T) {
 	store, console := consoleFixture(t)
-	if _, err := store.db.ExecContext(context.Background(), `UPDATE orgs SET tier = 'standard' WHERE id = 'o-other'`); err != nil {
+	if _, err := store.seed().ExecContext(context.Background(), `UPDATE orgs SET tier = 'standard' WHERE id = 'o-other'`); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := orgIDs(t, console, adminconsole.OrgQuery{Tier: "STANDARD"}); !reflect.DeepEqual(got, []string{"o-other"}) {
@@ -156,10 +156,10 @@ func TestAdminConsoleOrgPlanFilterIgnoresTheCaseOfTheStoredTier(t *testing.T) {
 func TestAdminConsoleSearchTreatsPercentAndUnderscoreAsText(t *testing.T) {
 	store, console := consoleFixture(t)
 	ctx := context.Background()
-	if _, err := store.db.ExecContext(ctx, `UPDATE orgs SET name = '100% Real_Co' WHERE id = 'o-cust'`); err != nil {
+	if _, err := store.seed().ExecContext(ctx, `UPDATE orgs SET name = '100% Real_Co' WHERE id = 'o-cust'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.ExecContext(ctx, `UPDATE users SET email = 'a_b@example.test' WHERE id = 'u-other'`); err != nil {
+	if _, err := store.seed().ExecContext(ctx, `UPDATE users SET email = 'a_b@example.test' WHERE id = 'u-other'`); err != nil {
 		t.Fatal(err)
 	}
 	for search, want := range map[string][]string{"%": {"o-cust"}, "100%": {"o-cust"}, "l_c": {"o-cust"}, "r_a": {}, "othe_": {}} {

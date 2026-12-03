@@ -13,6 +13,11 @@ var ErrContainerNotFound = errors.New("project container not found")
 // ErrContainerNotEmpty is a delete of a container that still holds a database, app or site.
 var ErrContainerNotEmpty = errors.New("project container still holds services")
 
+// ErrContainerHasBackups is a delete of a container that service backups still belong to. A backup
+// record points at stored objects only the backup path may purge, so deleting the container would
+// leave them unreachable; they go through their own retention and delete first.
+var ErrContainerHasBackups = errors.New("project container still has service backups")
+
 // ErrContainerExists is a container whose id or legacy id is already taken.
 var ErrContainerExists = errors.New("project container already exists")
 

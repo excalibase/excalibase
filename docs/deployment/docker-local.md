@@ -336,6 +336,53 @@ its first packet with no reconcile. From those bridges:
 
 The firewall never loads `br_netfilter` itself: it writes the same-project pass only while Docker or the admin has already loaded it, and re-reads that on every pass.
 
+**Tenant databases of different projects (EXC-683).** Every project's database container sits on
+one Docker network, `excalibase-tenants`, so without a rule one project's database could open a
+TCP connection to another's. The firewall drops it: on that bridge only the platform's own
+containers (provisioning, auth, graphql, named by the engine proxy's `PROXY_TENANT_MEMBERS`) and
+each project's CDC watcher open connections to a database, and a database opens none to them (their
+replies pass). The engine proxy names the members in a `members` file beside the bridges file, every
+few seconds, from what the engine says each container is; the firewall swaps its tenant chain in one
+step when the list changes, so a project's watcher is let through to its database within about 10
+seconds of starting. Nothing a tenant can name or label puts it on the list, and an empty or
+unreadable file lets nobody through. A watcher may reach every project's database, though it holds
+only its own project's login.
+
+Frames between two containers of one bridge reach iptables only while `br_netfilter` is loaded
+and `net.bridge.bridge-nf-call-iptables` is 1 (`bridge-nf-call-ip6tables` too wherever the host
+filters IPv6). Without it the rule would hold nothing, so the firewall reports unhealthy, and
+tenants do not start, until it is. **Check this before upgrading to this release**, and after a
+reboot: `init.sh` warns, and on a host that lacks it:
+
+```bash
+sudo modprobe br_netfilter
+echo br_netfilter | sudo tee /etc/modules-load.d/br_netfilter.conf
+printf 'net.bridge.bridge-nf-call-iptables=1\nnet.bridge.bridge-nf-call-ip6tables=1\n' | sudo tee /etc/sysctl.d/90-excalibase-bridge.conf
+sudo sysctl --system
+```
+
+The firewall never loads the module itself. With it on, frames between containers of any other
+bridge on the host (libvirt, LXD) also pass through iptables, as Docker's own rules expect.
+
+**Databases made before this release hold `NET_RAW`.** New tenant containers are created without
+it, so one cannot forge another's source address on the tenants bridge, which the firewall's passes
+match by. Containers made earlier keep it until they are recreated, and the platform never restarts a
+customer's database on its own. It says which ones, at every start (a `WARNING:` line in the
+provisioning log) and in the admin API (`GET /api/admin/tenant-containers/net-raw`), and you recreate
+them when it suits you:
+
+```bash
+sh tenants.sh status               # lists them; exit 3 while any holds NET_RAW
+sh tenants.sh recreate <container> # one: same data, volume, host port and networks
+sh tenants.sh recreate --all       # each in turn, stopping at the first failure
+```
+
+The admin API takes `POST /api/admin/tenant-containers/net-raw/recreate` with `{"name": "<container>"}`,
+a platform admin's signed-in session only. A running database restarts for a few seconds (a
+DocumentDB gateway with it); a stopped one stays stopped. The old container is set aside, the new one
+takes its data over and must answer before the old one is removed; if anything fails, the old one is
+put back and started again, and the error says so. One recreate runs at a time.
+
 The project's database and DocumentDB gateway join the same bridge, and their default route
 moves to it, so all of this covers them too. With `APP_EGRESS=none` on Docker 28 or later
 nothing changes: those networks have no route and no address on the host, so they need no rule.
@@ -728,6 +775,7 @@ as on Kubernetes (EXC-673), each behind its own setting in `.env`:
 ```bash
 FEATURE_REQUESTMETRICS=true   # Requests: calls, errors, latency per project
 FEATURE_SLOWQUERIES=true      # Slow queries: the project's costliest statements
+FEATURE_BACKFILL=true         # Batched backfills: run an UPDATE over a big table in key-range batches
 ```
 
 then `docker compose up -d`. Requests: graphql and auth count each project's
@@ -752,6 +800,7 @@ single host. On Kubernetes it restarts the database to preload the library (OPER
 | `.env` | Default | Meaning |
 |---|---|---|
 | `FEATURE_REQUESTMETRICS` | on (set `false` to turn it off) | request counting in graphql and auth, and the Requests page |
+| `FEATURE_BACKFILL` | unset (off) | batched backfills of a table's rows, with progress, stop and resume, in Studio, the API and MCP |
 | `FEATURE_SLOWQUERIES` | unset (off) | statement statistics for new Postgres projects, and the Slow queries page |
 
 ## MCP function invoke
@@ -801,7 +850,7 @@ the code.
 | Request charts, slow queries | yes, with `FEATURE_REQUESTMETRICS` / `FEATURE_SLOWQUERIES` (see Request charts and slow queries); not for DocumentDB slow queries |
 | Sites: upload deploys, and git builds with `FEATURE_SINGLEHOSTBUILDS` | where Cloudflare is configured (see Git builds of sites) |
 | Realtime (Postgres projects) | yes: a watcher per project publishes changes over NATS; not for DocumentDB or MySQL projects |
-| Edge functions | no: the bundle ships no Deno runtime |
+| Edge functions | no: the bundle ships no Deno runtime, and Studio, the API and MCP answer "functions are not available on this install" |
 | High availability (3/5 copies) | no — one machine has one disk and one kernel (ADR 0038); a tier with more than one copy is refused. Use Kubernetes across nodes |
 
 ## Checking a change

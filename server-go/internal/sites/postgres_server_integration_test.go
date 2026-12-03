@@ -62,6 +62,7 @@ func (h *serverSitesHarness) keptCode(t *testing.T, siteID string) int {
 }
 
 func TestPostgresServerSiteDeploysRollsBackAndKeepsItsCode(t *testing.T) {
+	ensureProjects(t, "proj-other", "proj-server-a")
 	h := newPostgresServerSites(t, "proj-server-a")
 	ctx := context.Background()
 	site, err := h.service.CreateKind(ctx, h.project, "server-shop", sites.KindServer, nil, "dev")
@@ -92,6 +93,7 @@ func TestPostgresServerSiteDeploysRollsBackAndKeepsItsCode(t *testing.T) {
 }
 
 func TestPostgresServerCodeIsPrunedToTheWindowAndTheLiveDeploy(t *testing.T) {
+	ensureProjects(t, "proj-server-b")
 	h := newPostgresServerSites(t, "proj-server-b")
 	ctx := context.Background()
 	site, err := h.service.CreateKind(ctx, h.project, "server-prune", sites.KindServer, nil, "dev")
@@ -135,6 +137,7 @@ func TestPostgresServerCodeIsPrunedToTheWindowAndTheLiveDeploy(t *testing.T) {
 }
 
 func TestPostgresServerSitesCountAgainstTheirOwnLimit(t *testing.T) {
+	ensureProjects(t, "proj-kind")
 	store := sites.NewPostgresStore(platformDB(t).DB())
 	ctx := context.Background()
 	server := newSite("kind-1", "proj-kind", "kind-ssr")
@@ -157,6 +160,7 @@ func TestPostgresServerSitesCountAgainstTheirOwnLimit(t *testing.T) {
 }
 
 func TestPostgresServerCodeKeepsToTheSitesByteBudget(t *testing.T) {
+	ensureProjects(t, "proj-server-c")
 	h := newPostgresServerSites(t, "proj-server-c")
 	ctx := context.Background()
 	site, err := h.service.CreateKind(ctx, h.project, "server-budget", sites.KindServer, nil, "dev")
@@ -199,6 +203,7 @@ func TestPostgresServerCodeKeepsToTheSitesByteBudget(t *testing.T) {
 }
 
 func TestPostgresServerCodeCloudflareRunsOutlivesLaterFailures(t *testing.T) {
+	ensureProjects(t, "proj-server-d")
 	h := newPostgresServerSites(t, "proj-server-d")
 	ctx := context.Background()
 	site, err := h.service.CreateKind(ctx, h.project, "server-running", sites.KindServer, nil, "dev")
@@ -245,6 +250,7 @@ func TestPostgresServerCodeCloudflareRunsOutlivesLaterFailures(t *testing.T) {
 
 // Migration 000109: a site's variables are kept, snapshotted with a deploy and gone with the site.
 func TestPostgresRuntimeVariablesAreSnapshottedWithTheDeploy(t *testing.T) {
+	ensureProjects(t, "proj-other", "proj-server-vars")
 	h := newPostgresServerSites(t, "proj-server-vars")
 	ctx := context.Background()
 	site, err := h.service.CreateKind(ctx, h.project, "server-vars", sites.KindServer, nil, "dev")
@@ -279,6 +285,7 @@ func TestPostgresRuntimeVariablesAreSnapshottedWithTheDeploy(t *testing.T) {
 
 // Migration 000110: the server-visible list is per project and replaced whole.
 func TestPostgresServerVisibleSecretsAreReplacedWhole(t *testing.T) {
+	ensureProjects(t, "proj-secrets-a", "proj-secrets-b")
 	store := sites.NewPostgresStore(platformDB(t).DB())
 	ctx := context.Background()
 	for _, names := range [][]string{{"A", "B"}, {"B", "C"}, {}} {

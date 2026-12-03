@@ -33,7 +33,7 @@ func (s *AppDeployService) admitResume(ctx context.Context, namespace string, ap
 	if err != nil {
 		return resumeSize{}, err
 	}
-	tierType, tier, err := s.planTier(ctx, app.ProjectID, replicas)
+	tierType, tier, err := s.appTier(ctx, app, replicas)
 	var over *overPlanError
 	if errors.As(err, &over) {
 		return resumeSize{}, fmt.Errorf("%w and the app was paused with %d; scale it down to %d or redeploy it", err, replicas, over.allowed)

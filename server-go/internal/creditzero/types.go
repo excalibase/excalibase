@@ -96,8 +96,15 @@ type Paused struct {
 	State Hold
 }
 
-// Key identifies the row.
-func (p Paused) Key() string { return p.Kind + "/" + p.ProjectID + "/" + p.ServiceID }
+// Key identifies the row. A kind with no project id of its own (a service of a newer
+// kind) is told apart by its container, so two containers' services never share a key.
+func (p Paused) Key() string {
+	owner := p.ProjectID
+	if owner == "" {
+		owner = p.ContainerID
+	}
+	return p.Kind + "/" + owner + "/" + p.ServiceID
+}
 
 // Store is what the enforcer reads and writes. Every time in it is the database clock.
 type Store interface {

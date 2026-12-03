@@ -13,6 +13,7 @@ import (
 
 func createdApp(t *testing.T, projectID, appID string) (*apphost.PostgresAppStore, *apphost.App) {
 	t.Helper()
+	ensureProjects(t, projectID)
 	s := newPGAppStore(t)
 	app := sampleApp(projectID, appID, "life")
 	if err := s.Create(app, 1); err != nil {
@@ -22,6 +23,7 @@ func createdApp(t *testing.T, projectID, appID string) (*apphost.PostgresAppStor
 }
 
 func TestPGAppStore_TransitionMovesOnlyFromAnAllowedStatus(t *testing.T) {
+	ensureProjects(t, "proj_life_move", "proj_other")
 	s, app := createdApp(t, "proj_life_move", "app_life_move")
 
 	_, err := s.Transition(app.ProjectID, app.ID, []string{apphost.StatusRunning}, apphost.StatusPausing)
@@ -50,6 +52,7 @@ func TestPGAppStore_TransitionMovesOnlyFromAnAllowedStatus(t *testing.T) {
 }
 
 func TestPGAppStore_TransitionSupersedesUnfinishedDeploys(t *testing.T) {
+	ensureProjects(t, "proj_life_sup")
 	s, app := createdApp(t, "proj_life_sup", "app_life_sup")
 	deploys := apphost.NewPostgresDeployStore(sharedDB)
 	deploy := sampleDeploy(app.ProjectID, app.ID, "dev")
@@ -74,6 +77,7 @@ func TestPGAppStore_TransitionSupersedesUnfinishedDeploys(t *testing.T) {
 }
 
 func TestPGDeployStore_CreateRefusesABusyApp(t *testing.T) {
+	ensureProjects(t, "proj_busy_")
 	deploys := apphost.NewPostgresDeployStore(sharedDB)
 	for _, busy := range []string{apphost.StatusPausing, apphost.StatusResuming, apphost.StatusDeleting} {
 		s, app := createdApp(t, "proj_busy_"+busy, "app_busy_"+busy)
@@ -87,6 +91,7 @@ func TestPGDeployStore_CreateRefusesABusyApp(t *testing.T) {
 }
 
 func TestPGDeployStore_CreateAllowsAPausedApp(t *testing.T) {
+	ensureProjects(t, "proj_paused_deploy")
 	s, app := createdApp(t, "proj_paused_deploy", "app_paused_deploy")
 	if _, err := s.Transition(app.ProjectID, app.ID, []string{apphost.StatusCreated}, apphost.StatusStopped); err != nil {
 		t.Fatalf("transition: %v", err)
@@ -97,6 +102,7 @@ func TestPGDeployStore_CreateAllowsAPausedApp(t *testing.T) {
 }
 
 func TestPGAppStore_UpdateRefusesADeletingApp(t *testing.T) {
+	ensureProjects(t, "proj_life_upd")
 	s, app := createdApp(t, "proj_life_upd", "app_life_upd")
 	if _, err := s.Transition(app.ProjectID, app.ID, []string{apphost.StatusCreated}, apphost.StatusDeleting); err != nil {
 		t.Fatalf("transition: %v", err)
@@ -108,6 +114,7 @@ func TestPGAppStore_UpdateRefusesADeletingApp(t *testing.T) {
 }
 
 func TestPGAppStore_DeleteOnlyATornDownApp(t *testing.T) {
+	ensureProjects(t, "proj_life_del")
 	s, app := createdApp(t, "proj_life_del", "app_life_del")
 	deploys := apphost.NewPostgresDeployStore(sharedDB)
 	if err := deploys.Create(sampleDeploy(app.ProjectID, app.ID, "dev")); err != nil {
@@ -132,6 +139,7 @@ func TestPGAppStore_DeleteOnlyATornDownApp(t *testing.T) {
 }
 
 func TestPGAppStore_PurgeProjectRemovesItsAppsAndHistoryOnly(t *testing.T) {
+	ensureProjects(t, "proj_purge_gone", "proj_purge_kept")
 	s, app := createdApp(t, "proj_purge_gone", "app_purge_gone")
 	deploys := apphost.NewPostgresDeployStore(sharedDB)
 	if err := deploys.Create(sampleDeploy(app.ProjectID, app.ID, "dev")); err != nil {
@@ -164,6 +172,7 @@ func TestPGAppStore_PurgeProjectRemovesItsAppsAndHistoryOnly(t *testing.T) {
 // EXC-523: why the last lifecycle operation did not complete is on the app,
 // written only by the store; an edit neither erases nor forges it.
 func TestPGAppStore_LifecycleFailureIsRecordedAndKeptByEdits(t *testing.T) {
+	ensureProjects(t, "proj_life_fail", "proj_other")
 	s, app := createdApp(t, "proj_life_fail", "app_life_fail")
 	failure := &apphost.LifecycleFailure{Operation: "pause", Reason: "the app's workload is still running",
 		At: time.Date(2026, 10, 1, 7, 0, 0, 0, time.UTC)}
@@ -209,6 +218,7 @@ func TestPGAppStore_LifecycleFailureIsRecordedAndKeptByEdits(t *testing.T) {
 }
 
 func TestPGAppStore_ACreatedAppCarriesNoLifecycleFailure(t *testing.T) {
+	ensureProjects(t, "proj_life_new")
 	s := newPGAppStore(t)
 	app := sampleApp("proj_life_new", "app_life_new", "fresh")
 	app.LifecycleFailure = &apphost.LifecycleFailure{Operation: "forged"}

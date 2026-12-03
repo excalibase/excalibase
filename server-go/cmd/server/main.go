@@ -25,6 +25,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/adminconsole"
 	"github.com/excalibase/provisioning-poc/internal/advisors"
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/appregistry"
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/behaviour"
@@ -113,6 +114,8 @@ func handleCLIArgs() bool {
 	case "migrate":
 		migrateCLI()
 		return true
+	case "tenants":
+		os.Exit(tenantsCLI(os.Args[2:]))
 	case "help", "--help", "-h":
 		printHelp()
 		return true
@@ -131,6 +134,7 @@ func helpText() string {
 Commands:
   (none)              Start the HTTP server
   reset-password      Reset admin password (vault-gated)
+  tenants             status | recreate <container|--all>: tenant containers holding NET_RAW (single host)
   recover-instances   Re-discover K8s clusters into SQLite (vault-gated)
   vault status        Show whether the running server's vault is sealed
   vault unseal        Unseal the running server's vault (prompts for the key)
@@ -235,6 +239,7 @@ func runServer(cfg config.AppConfig) {
 	startStorageMetrics(context.Background(), storageBudget)
 	verifyHostingRuntime(cfg, k8sClient)
 	factory, dockerClientRef := buildProvisionerFactory(cfg, k8sClient, sqlStore)
+	warnTenantsHoldingNetRaw(dockerClientRef)
 	singleHostApps, err := buildSingleHostAppRuntime(context.Background(), cfg, dockerClientRef, store)
 	if err != nil {
 		log.Fatalf("app hosting: %v", err)
@@ -252,7 +257,7 @@ func runServer(cfg config.AppConfig) {
 	})
 	defer projectDB.Close()
 
-	fnHandler := buildFunctionHandler(cfg, vc, store, sqlStore, k8sClient, projectDB)
+	fnHandler := buildFunctionHandler(cfg, vc, store, sqlStore, k8sClient, projectDB, singleHostApps)
 
 	provSvc, lifecycleClaimer := buildProvisioningService(provisioningServiceArgs{
 		cfg: cfg, store: store, sqlStore: sqlStore, factory: factory, k8sClient: k8sClient, vc: vc,
@@ -354,6 +359,8 @@ func runServer(cfg config.AppConfig) {
 
 	fnSchedHandles := startFunctionScheduler(cfg, sqlStore, fnHandler, projectDB)
 	defer fnSchedHandles.Stop()
+	fnHandler.SetDueNotifier(dueNotifierOf(sqlStore))
+	defer startDueWork(cfg, sqlStore, store, fnHandler, projectDB, deps.backupHandler)()
 
 	// Runtimes made before the sandbox class was required move into it now,
 	// in the background: a cluster that cannot offer it fails functions, never boot.
@@ -449,6 +456,8 @@ func runServer(cfg config.AppConfig) {
 	defer stopMySQLTLS()
 	stopGatewayWatch := startDocumentDBGatewayWatch(cfg, sqlStore, provSvc)
 	defer stopGatewayWatch()
+	stopDocumentRecordSync := startDocumentRecordSync(cfg, sqlStore, provSvc)
+	defer stopDocumentRecordSync()
 	stopDomainSweep := startAppDomainSweeper(cfg, sqlStore, deps.appDomainSvc)
 	defer stopDomainSweep()
 
@@ -456,6 +465,7 @@ func runServer(cfg config.AppConfig) {
 	defer stopSiteBuilds()
 
 	wiringDeps := featureWiringDeps(fnHandler, projectDB, pauseSvc)
+	wiringDeps.DueWorkStore = dueWorkStoreOf(sqlStore) != nil
 	wiringDeps.SitesAvailable, wiringDeps.SiteBuildRunner = cfg.SitesAvailable(), deps.siteBuilds.wired
 	checkFeatureWiring(cfg, wiringDeps)
 
@@ -993,10 +1003,16 @@ func startBackupScheduler(cfg config.AppConfig, sqlStore storage.PlatformStore, 
 	}
 	lock := leaderLock(sqlStore, backupSchedulerLockID)
 	scheduler := service.NewBackupScheduler(service.BackupSchedulerConfig{
-		Schedules: sqlStore.BackupSchedules(),
-		Backups:   backupHandler.Service(),
-		Lock:      lock,
+		Schedules:   sqlStore.BackupSchedules(),
+		Backups:     backupHandler.Service(),
+		Lock:        lock,
+		Due:         dueWorkStoreOf(sqlStore),
+		DueRequired: !legacyBackupCronRuns(cfg),
 	})
+	if !legacyBackupCronRuns(cfg) {
+		// The dispatcher fires backups; the scheduler only records schedules.
+		return scheduler, scheduler.Stop
+	}
 	if err := scheduler.Start(context.Background()); err != nil {
 		log.Printf("WARN: backup scheduler start: %v", err)
 		return nil, func() {
@@ -1143,7 +1159,7 @@ func startFunctionScheduler(
 	projectDB *projectdb.Opener,
 ) *bootstrap.SchedulerHandles {
 	boot := bootstrap.SchedulerBootConfig{
-		Enabled:          cfg.SchedulerEnabled,
+		Enabled:          legacyFunctionSweepRuns(cfg),
 		PollInterval:     cfg.SchedulerPollInterval,
 		CronPollInterval: cfg.SchedulerCronInterval,
 		CronLeader:       service.NewLeadership(leaderLock(sqlStore, functionCronLockID)),
@@ -1243,6 +1259,8 @@ type handlerDeps struct {
 	adminBehaviourHandler *handler.AdminBehaviourHandler
 	// adminSigningKeys rotates the platform token-signing key (EXC-17); nil when the vault cannot do compare-and-set writes.
 	adminSigningKeys *handler.AdminSigningKeysHandler
+	// tenantsAdminHandler lists and recreates tenant containers that hold NET_RAW (EXC-683); nil off a single host.
+	tenantsAdminHandler *handler.AdminTenantContainersHandler
 	// abuseTriageHandler serves the read-only triage agent (EXC-756); nil while behaviour review is off.
 	abuseTriageHandler *abusetriage.Handler
 	// adminAudit serves the console's audit log and account page (EXC-856); nil leaves the routes unmounted.
@@ -1269,6 +1287,7 @@ type handlerDeps struct {
 	credits         *credits.Service
 	vaultHandler    *handler.VaultHandler
 	schemaHandler   *handler.SchemaHandler
+	backfillHandler *handler.BackfillHandler
 	realtimeHandler *handler.RealtimeHandler
 	fnHandler       *handler.FunctionHandler
 	// tableImportHandler loads CSV, XLSX and Google Sheets into a table (EXC-368).
@@ -1433,6 +1452,7 @@ func buildFunctionHandler(
 	sqlStore storage.PlatformStore,
 	k8sClient k8s.KubeClient,
 	projectDB *projectdb.Opener,
+	singleHostApps *dockerapps.Runtime,
 ) *handler.FunctionHandler {
 	fnStore := buildFunctionStore(cfg, sqlStore)
 	fnSecrets := edgefn.NewSecretsStore(vc)
@@ -1451,6 +1471,8 @@ func buildFunctionHandler(
 		fnHandler.SetRuntimeEdge(edgePeer(cfg))
 		fnHandler.SetRuntimeCiliumFQDN(cfg.FunctionEgressByName())
 		fnHandler.SetRuntimeClass(cfg.AppRuntimeClass)
+	} else {
+		wireSingleHostFunctionRuntime(cfg, fnHandler, singleHostApps)
 	}
 	fnHandler.SetVault(vc)
 	fnHandler.SetFeatures(cfg.Features())
@@ -1602,6 +1624,8 @@ func buildProvisioningService(a provisioningServiceArgs) (*service.ProvisioningS
 		// A resize is admitted against the plan before the cluster moves (EXC-901).
 		provSvc.SetBudgetReserver(pg)
 		provSvc.SetProjectCap(planProjectCap(cfg))
+		// The attempts at retrying a failed project and their audit outlive a restart (EXC-762).
+		provSvc.SetFailedRetry(pg, pg)
 	}
 
 	if err := provSvc.SetBackupDefaults(backupDefaults(cfg)); err != nil {
@@ -1763,7 +1787,7 @@ func buildBackupService(
 			TLSVerify:         os.Getenv("DOCKER_TLS_VERIFY") != "",
 			BindAddress:       dbBindAddr(cfg),
 			Network:           cfg.DockerNetwork,
-			FirewallContainer: hostFirewallContainer(os.Getenv),
+			FirewallContainer: cfg.HostFirewallContainer,
 		})
 		if err == nil {
 			runner := service.NewDockerBackupRunner(dockerSDK.RawClient())
@@ -1851,10 +1875,16 @@ func newSchemaHandler(cfg config.AppConfig, vc vaultclient.VaultClient, instance
 	})
 	h := handler.NewSchemaHandler(pools, cfg.ProjectDBStatementTimeout)
 	h.SetInstanceStore(instances)
+	h.SetLockPolicy(sqlLockPolicy(cfg))
+	return h
+}
+
+// sqlLockPolicy is how long SQL run from Studio, the REST API or MCP waits
+// for a lock, and how often it is retried.
+func sqlLockPolicy(cfg config.AppConfig) schema.LockPolicy {
 	policy := schema.DefaultLockPolicy()
 	policy.Timeout, policy.Retries = cfg.SQLLockTimeout, cfg.SQLLockRetries
-	h.SetLockPolicy(policy)
-	return h
+	return policy
 }
 
 func newAppHandler(cfg config.AppConfig, store storage.InstanceStore, sqlStore storage.PlatformStore,
@@ -1959,7 +1989,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	auditSvc := service.NewAuditService(store, k8sClient, provSvc)
 	// Snapshot exports stay Kubernetes-only: no engine for the connector.
 	snapshotSvc := buildSnapshotService(cfg, lifecycleLockOf(sqlStore), store, k8sClient, buildDocumentConnector(k8sClient, nil, vc, store))
-	migrationSvc := service.NewMigrationService(store, vc, a.migrationHistory)
+	migrationSvc := service.NewMigrationService(store, vc, a.migrationHistory).WithLockPolicy(sqlLockPolicy(cfg))
 	alertSvc := service.NewAlertingService(cfg.StoragePath)
 	provSvc.SetSchemaAlerts(alertSvc)
 	requestMetricsSvc := newRequestMetricsService(cfg, sqlStore, store)
@@ -2062,6 +2092,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		// The engine and the auth service fetch tenant credentials here; a
 		// project the platform must not serve must not answer (EXC-401).
 		vaultHandler.SetInstanceStore(store)
+		vaultHandler.SetFeatures(cfg.Features())
 		vaultHandler.SetServingGuard(newOrgGuard(store, sqlStore))
 		// A human caller's read is bound to the project the path names, which
 		// needs the membership lookup as well as the project row (EXC-418).
@@ -2117,6 +2148,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	appDeploySvc.SetFeatureFlags(cfg.Features())
 	appNetworkSvc := newAppNetworkService(sqlStore, store, appRuntime, a.claimer)
 	schemaHandler := newSchemaHandler(cfg, vc, store)
+	backfillHandler := newBackfillHandler(context.Background(), cfg, schemaHandler, sqlStore.DB())
 	sitesSvc := newSitesService(cfg, sqlStore, service.NewSiteLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc), a.claimer, siteSecretReader(vc))
 	startHostnameSweep(context.Background(), sitesSvc, service.NewLeadership(leaderLock(sqlStore, hostnameSweepLockID)))
 	startServerSitesSweep(context.Background(), sitesSvc, sqlStore)
@@ -2132,7 +2164,11 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		members: custommw.DeployTokenStanding{Users: sqlStore, Instances: store, Orgs: sqlStore}, docker: a.dockerClient,
 		apps: appBuildArgs{internal: internalRegistry, registry: appRegistry, deploys: appDeploySvc,
 			apps: apphost.NewPostgresAppStore(sqlStore.DB()), limits: service.NewAppBuildLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc),
-			platformDB: sqlStore.DB()}})
+			platformDB: sqlStore.DB(), previews: appPreviewArgs{apps: apphost.NewPostgresAppStore(sqlStore.DB()),
+				limits: service.NewAppPreviewLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc),
+				gate:   newTrustGate(cfg, store, sqlStore), route: appPublicRoute(cfg),
+				leadership: service.NewLeadership(leaderLock(sqlStore, appPreviewSweepLockID)),
+				standing:   apppreviews.NewProjectStanding(newOrgGuard(store, sqlStore), store, containerFinderOf(sqlStore))}}})
 	adminConsole, suspensions := buildAdminConsole(cfg, sqlStore, appRuntime, appDeploySvc, emailSender, a.provSvc)
 	notices := wireNotices(sqlStore)
 	adminConsole.SetNotices(notices)
@@ -2182,6 +2218,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(pgstore.NewAdminConsole(sqlStore.DB()))),
 		adminBehaviourHandler: newAdminBehaviourHandler(cfg, sqlStore),
 		adminSigningKeys:      newAdminSigningKeysHandler(cfg, vc, sqlStore),
+		tenantsAdminHandler:   newTenantContainersHandler(a.dockerClient),
 		abuseTriageHandler:    newAbuseTriageHandler(cfg, sqlStore, triageMailerOf(cfg, sqlStore, emailSender)),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(pgstore.NewAdminConsole(sqlStore.DB()), cfg.Features()),
 		adminNetworkHandler:   handler.NewAdminNetworkHandler(newAttackView(cfg, pgstore.NewAdminConsole(sqlStore.DB())), cfg.Features()),
@@ -2199,6 +2236,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		planBudgetHandler:     newPlanBudgetHandler(sqlStore),
 		vaultHandler:          vaultHandler,
 		schemaHandler:         schemaHandler,
+		backfillHandler:       backfillHandler,
 		tableImportHandler:    newTableImportHandler(cfg, schemaHandler, store, sqlStore),
 		realtimeHandler:       realtimeHandler,
 		permissionHandler:     newPermissionHandler(cfg, sqlStore, store, a.projectDB),
@@ -2323,13 +2361,15 @@ func serveConfigAt(cfg config.AppConfig, flags features.Flags, now func() time.T
 		SupportEmail string `json:"supportEmail,omitempty"`
 		// SingleHost is true on a Docker/Podman install, which runs one copy of each database (ADR 0038).
 		SingleHost bool `json:"singleHost,omitempty"`
+		// Functions is false on an install with no function runtime, so Studio says so instead of offering a deploy (EXC-965).
+		Functions bool `json:"functions"`
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		body := configBody{DeploymentMode: cfg.DeploymentMode, AppHosting: cfg.AppHostingEnabled, Sites: cfg.SitesAvailable(),
 			SiteGitBuilds: cfg.SiteGitBuildsOn(),
 			CustomDomains: customDomainsOn(cfg), SiteCustomDomains: cfg.SitesCustomDomainsAvailable(), Features: reportedFeatures(cfg, features.Snapshot(r.Context(), flags)),
 			APIURL: strings.TrimRight(cfg.PublicBaseURL, "/"), AdminHost: cfg.AdminHost, AdminConsole: !cfg.AdminConsoleDisabled(), SupportEmail: cfg.SupportEmail,
-			SingleHost: cfg.ProvisionerMode == "docker"}
+			SingleHost: cfg.ProvisionerMode == "docker", Functions: cfg.FunctionsAvailable()}
 		if features.Enabled(r.Context(), flags, features.Credits) {
 			body.Credits = &creditTermsBody{TermsVersion: cfg.Credits.TermsVersion, TermsURL: cfg.Credits.TermsURL, BillingStartsAt: announcedBillingStart(cfg, now())}
 		}
@@ -2417,8 +2457,9 @@ func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.Inst
 	// chi's router doesn't treat the literal segment "http" as a function id.
 	// A successful invoke is end-user traffic, the strongest "this project is
 	// alive" signal the platform sees — so it feeds project_activity too.
-	r.With(custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/http/*", d.fnHandler.PublicHttpInvoke)
-	r.With(custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/{fnId}", d.fnHandler.PublicInvoke)
+	functionsOffered := d.fnHandler.PublicRequireFunctions(cfg.FunctionsAvailable())
+	r.With(functionsOffered, custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/http/*", d.fnHandler.PublicHttpInvoke)
+	r.With(functionsOffered, custommw.TenantContext, d.activity).HandleFunc("/functions/v1/{projectId}/{fnId}", d.fnHandler.PublicInvoke)
 	// Internal runtime → provisioning callback for export metadata capture.
 	// Authenticates via X-Excalibase-Runtime-Token (shared runtime secret),
 	// not JWT — this is server-to-server only.
@@ -2487,6 +2528,8 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			r.With(admin, db).Post("/credentials/rotate", d.provHandler.RotateCredentials)
 			// A DocumentDB project's own Mongo users hand out passwords (EXC-427).
 			r.With(admin, db).Route("/documentdb/users", d.provHandler.MongoUserRoutes)
+			// The collections the engine serves a DocumentDB project's documents from (EXC-930).
+			r.With(features.Require(d.features, features.DocumentDBEngine), admin, db).Route("/documentdb/collections", d.provHandler.DocumentCollectionRoutes)
 			r.With(admin).Post("/backups/purge", d.provHandler.PurgeBackups)
 			// Pausing stops the database; a project without one has nothing to pause.
 			r.With(admin, db).Post("/pause", d.provHandler.Pause)
@@ -2508,6 +2551,8 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			// Admin+ — adding the database to a project created without one;
 			// it creates a cluster the same way creating a project does.
 			r.With(admin).Post("/database", d.provHandler.AddDatabase)
+			// Admin+ — building the database of a failed, rolled-back project again (EXC-762).
+			r.With(features.Require(d.features, features.FailedRetry), admin, db).Post("/retry", d.provHandler.RetryFailed)
 
 			// Read-only subtrees — any member.
 			r.With(db).Route("/metrics", func(r chi.Router) { d.metricsHandler.Routes(r) })
@@ -2772,6 +2817,9 @@ func mountOrgAndAdminRoutes(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 			if d.adminBehaviourHandler != nil {
 				r.Route("/behaviour", func(r chi.Router) { d.adminBehaviourHandler.Routes(r) })
 			}
+			if d.tenantsAdminHandler != nil {
+				r.Route("/tenant-containers", func(r chi.Router) { d.tenantsAdminHandler.Routes(r) })
+			}
 			r.Group(func(r chi.Router) { d.orgHandler.ConsoleRoutes(r) })
 			r.Route("/tiers", func(r chi.Router) {
 				r.Use(auth.RequirePermission(auth.PermViewAny))
@@ -2817,25 +2865,34 @@ func mountVaultAndSchemaRoutes(r *chi.Mux, sqlStore storage.OrgStore, store stor
 		// Viewers may browse (GET); DDL / /query / row writes require Developer+ (RBAC gate).
 		r.Use(custommw.RequireProjectRoleForWrites(domain.OrgRoleDeveloper, store, sqlStore))
 		r.Use(custommw.RequireProjectDatabase(store))
-		r.Use(d.activity)
-		// A preview writes nothing, so it announces no schema change.
-		r.Post("/import/preview", d.tableImportHandler.Preview)
-		// Read-only SQL is a GET, so a read-only token reaches it, but only on
-		// the rung that may run SQL at all.
-		// It serves MCP's run_sql, so it is dark with MCP (EXC-554).
-		r.With(features.Require(d.features, features.MCP), custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore)).
-			Get("/query", d.schemaHandler.ExecuteReadOnlyQuery)
+		// A SQL check runs nothing: it announces no schema change and is no project activity.
+		r.With(custommw.LimitBody(custommw.SchemaBodyLimit), d.schemaHandler.RequireValidSchema).Post("/check", d.schemaHandler.CheckSQL)
 		r.Group(func(r chi.Router) {
-			// An oversized body is refused before anything is announced.
-			r.Use(custommw.LimitBody(custommw.SchemaBodyLimit))
-			r.Use(d.schemaHandler.AnnounceSchemaChange)
-			d.schemaHandler.RoutesInner(r)
+			r.Use(d.activity)
+			mountBackfills(r, d.backfillHandler, d.features, store, sqlStore)
+			mountSchemaRoutes(r, sqlStore, store, d)
 		})
-		r.Group(func(r chi.Router) {
-			// The import keeps its own, larger upload limit.
-			r.Use(d.schemaHandler.AnnounceSchemaChange)
-			r.Post("/import", d.tableImportHandler.Import)
-		})
+	})
+}
+
+func mountSchemaRoutes(r chi.Router, sqlStore storage.OrgStore, store storage.InstanceStore, d *handlerDeps) {
+	// A preview writes nothing, so it announces no schema change.
+	r.Post("/import/preview", d.tableImportHandler.Preview)
+	// Read-only SQL is a GET, so a read-only token reaches it, but only on
+	// the rung that may run SQL at all.
+	// It serves MCP's run_sql, so it is dark with MCP (EXC-554).
+	r.With(features.Require(d.features, features.MCP), custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore)).
+		Get("/query", d.schemaHandler.ExecuteReadOnlyQuery)
+	r.Group(func(r chi.Router) {
+		// An oversized body is refused before anything is announced.
+		r.Use(custommw.LimitBody(custommw.SchemaBodyLimit))
+		r.Use(d.schemaHandler.AnnounceSchemaChange)
+		d.schemaHandler.RoutesInner(r)
+	})
+	r.Group(func(r chi.Router) {
+		// The import keeps its own, larger upload limit.
+		r.Use(d.schemaHandler.AnnounceSchemaChange)
+		r.Post("/import", d.tableImportHandler.Import)
 	})
 }
 
@@ -2866,6 +2923,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 		r.Use(custommw.TenantContext)
 		r.Use(auth.RequireAuth)
 		r.Use(projectAccess(store, sqlStore, d)...)
+		r.Use(custommw.RequireFunctions(cfg.FunctionsAvailable()))
 		r.Use(d.activity)
 		// Edge functions are a tenant-developer feature (author + deploy via
 		// Studio), so gate on ORG role, not platform perms — a normal developer
@@ -2904,6 +2962,8 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 			r.Get("/", d.appHandler.List)
 			r.With(dev).Post("/", d.appHandler.Create)
 			r.Route("/{appId}", func(r chi.Router) {
+				// A pull request preview's own app is the platform's: no route under here reaches it (EXC-660).
+				r.Use(d.appHandler.HidePreviewApps())
 				r.Get("/", d.appHandler.Get)
 				r.With(dev).Patch("/", d.appHandler.Update)
 				r.With(dev).Delete("/", d.appDeployHandler.Delete)
@@ -2920,6 +2980,9 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 				r.With(dev).Put("/secrets/{name}", d.appSecretHandler.Set)
 				// Git builds of apps (EXC-547): dark with appgitbuilds, but a connection can always be removed.
 				d.siteBuilds.apps.Routes(r, dev, features.Require(d.features, features.AppGitBuilds))
+				// Previews of apps (EXC-660) ship dark behind apppreviews, which needs appgitbuilds too.
+				d.siteBuilds.apps.PreviewRoutes(r, dev, custommw.RequireProjectRole(domain.OrgRoleAdmin, store, sqlStore),
+					features.Require(d.features, features.AppPreviews))
 				if d.appDomainHandler != nil {
 					r.Get("/certificate", d.appDomainHandler.HostCertificate)
 					r.Route("/domains", func(r chi.Router) {
@@ -3687,19 +3750,10 @@ func dbBindAddr(cfg config.AppConfig) string {
 	return "127.0.0.1"
 }
 
-// hostFirewallContainer is the firewall this host's tenants wait for. On rootless
-// Podman (uid 0) the proxy holds no tenant back, and its healthchecks may never run.
-func hostFirewallContainer(getenv func(string) string) string {
-	if getenv("ENGINE_SOCKET_UID") == "0" {
-		return ""
-	}
-	return getenv("HOST_FIREWALL_CONTAINER")
-}
-
 // appsWaitForHostFirewall says whether apps are held until the host firewall is healthy;
 // HOST_FIREWALL=off turns that off.
-func appsWaitForHostFirewall() bool {
-	return hostFirewallContainer(os.Getenv) != "" && os.Getenv("HOST_FIREWALL") != "off"
+func appsWaitForHostFirewall(cfg config.AppConfig) bool {
+	return cfg.HostFirewallContainer != "" && os.Getenv("HOST_FIREWALL") != "off"
 }
 
 func buildProvisionerFactory(cfg config.AppConfig, k8sClient k8s.KubeClient, sqlStore storage.PlatformStore) (*provisioner.Factory, provisioner.DockerClient) {
@@ -3710,7 +3764,7 @@ func buildProvisionerFactory(cfg config.AppConfig, k8sClient k8s.KubeClient, sql
 			TLSVerify:         cfg.DockerTLSVerify,
 			BindAddress:       dbBindAddr(cfg),
 			Network:           cfg.DockerNetwork,
-			FirewallContainer: hostFirewallContainer(os.Getenv),
+			FirewallContainer: cfg.HostFirewallContainer,
 		})
 		if err != nil {
 			log.Fatalf("docker provisioner: %v", err)

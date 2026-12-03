@@ -150,10 +150,11 @@ test_image_literals() {
 }
 
 # Images built in code ("postgres:" + major, "postgres:%s"): the name must be one the list holds.
+# "container:" + name is a network mode, not an image.
 test_image_prefixes() {
   # shellcheck disable=SC2046 # one word per file
   grep -ohE '"[a-z][a-z0-9/._-]*:(%[sdv])?" *\+|"[a-z][a-z0-9/._-]*:%[sdv]' $(integration_files) |
-    sed -E 's/^"//; s/:.*//' | grep -vxE 'localhost|sha256' | sort -u
+    sed -E 's/^"//; s/:.*//' | grep -vxE 'localhost|sha256|container' | sort -u
 }
 
 check_go_integration() {

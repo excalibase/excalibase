@@ -14,6 +14,14 @@ async function mockEdgeFunctionsAPIs(page: Page) {
     files: [{ path: 'index.ts', content: 'export default async () => new Response("hi");' }],
     createdAt: '2026-01-01T00:00:00Z',
   };
+  // The page waits for /config to say whether this install offers functions.
+  await page.route('**/api/config', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ deploymentMode: 'selfhosted' }),
+    }),
+  );
   await page.route('**/api/projects/test-project/functions', (route) => {
     if (route.request().method() === 'GET') {
       return route.fulfill({

@@ -8,7 +8,10 @@ import (
 
 // previewSlotKey keeps previews' deploys in a budget of their own, so pull requests
 // (forks included, when allowed) never use up the production branch's deploys an hour.
-func previewSlotKey(projectID string) string { return projectID + "/previews" }
+func previewSlotKey(projectID string) string { return projectID + previewSlotSuffix }
+
+// previewSlotSuffix marks a preview budget row; the rest of the key is the project's id.
+const previewSlotSuffix = "/previews"
 
 // TakePreviewSlot counts one preview build against the project's preview deploys this hour,
 // which is as large as its deploys an hour and apart from them.

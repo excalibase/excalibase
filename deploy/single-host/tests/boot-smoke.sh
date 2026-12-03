@@ -9,9 +9,15 @@
 # APPS=1 installs with --apps and walks Containers (EXC-575, apps-journey.sh):
 # under gVisor where the engine has runsc, else the documented opt-out
 # (--app-sandbox none), which the run says. APP_SANDBOX forces either.
+# FUNCTIONS=1 (with APPS=1, under gVisor) turns on FEATURE_FUNCTIONRUNTIMEDOCKER and walks edge functions
+# on the host (EXC-965, functions-journey.sh): a function deployed through the real engine and runsc, and called.
 # DOCUMENTDB=1 installs with --documentdb and walks DocumentDB (EXC-576,
 # documentdb-journey.sh): mongosh on the host, Studio's browser, Mongo users,
 # pause, resume, backup and restore.
+# DOCUMENTDB_ENGINE=1 (with DOCUMENTDB=1) turns FEATURE_DOCUMENTDBENGINE on and walks the engine serving
+# DocumentDB projects (EXC-930, documentdb-engine-journey.sh): the platform files each project's engine
+# record, a project's key reads and writes its own collections, and another project's key reaches none of
+# them. Needs GRAPHQL_IMAGE to be an engine that serves document projects.
 # PG_BACKUPS=1 walks the Postgres project's default backups (EXC-593,
 # postgres-backup-journey.sh): schedule, WAL archive, point-in-time and
 # in-place restore, pause, purge.
@@ -133,6 +139,7 @@ echo "== install"
 sed -i '/^EDGE_HTTP_PORT=\|^EDGE_HTTPS_PORT=/d; s|^FILES_PUBLIC_URL=.*|FILES_PUBLIC_URL=https://files.localhost:'"$PORT"'|' "$W/.env"
 [ -n "${APPS:-}" ] && echo "APP_DOMAIN_RESOLVER=$SMOKE_DNS:53" >> "$W/.env"
 [ -n "${MYSQL:-}" ] && echo "FEATURE_MYSQL=true" >> "$W/.env"
+[ -n "${DOCUMENTDB_ENGINE:-}" ] && echo "FEATURE_DOCUMENTDBENGINE=true" >> "$W/.env"
 [ -n "${MAJOR_UPGRADE:-}" ] && echo "FEATURE_MAJORUPGRADE=true" >> "$W/.env"
 echo "FEATURE_DBREADADDRESS=true" >> "$W/.env"
 # The read-only login and rotation ending old sessions (EXC-675, rotation-journey.sh).
@@ -140,6 +147,12 @@ echo "FEATURE_DBREADROLE=true" >> "$W/.env"
 [ -n "${REQUEST_METRICS:-}" ] && printf 'FEATURE_REQUESTMETRICS=true\nFEATURE_SLOWQUERIES=true\n' >> "$W/.env"
 # Stored logs go with a deleted project (EXC-678, log-search-journey.sh).
 [ -n "${HOST_LOGS:-}" ] && echo "FEATURE_LOGDELETION=true" >> "$W/.env"
+# Each project's function runtime as a gVisor container (EXC-965, functions-journey.sh).
+if [ -n "${FUNCTIONS:-}" ]; then
+  DENO_RUNTIME_SECRET=$(openssl rand -hex 24)
+  printf 'FEATURE_FUNCTIONRUNTIMEDOCKER=true\nDENO_RUNTIME_IMAGE=%s\nDENO_RUNTIME_SECRET=%s\n' \
+    "$(mirror_ref docker.io/excalibase/deno-runtime:1.5.1@sha256:a06705746dba658ee5309e3b382234277b0836f350319387cf6e87da60923e8e)" "$DENO_RUNTIME_SECRET" >> "$W/.env"
+fi
 # The apps journey drives create_app through MCP, as a coding tool does (EXC-606).
 [ -n "${APPS:-}" ] && echo "FEATURE_MCP=true" >> "$W/.env"
 # and deploys a catalog template, reached by its siblings by name (EXC-669).
@@ -337,7 +350,9 @@ fi
 
 [ -n "${APPS:-}" ] && . "$TESTS/apps-journey.sh"
 [ -n "${SITE_BUILDS:-}" ] && . "$TESTS/sitebuilds-journey.sh"
+[ -n "${FUNCTIONS:-}" ] && . "$TESTS/functions-journey.sh"
 [ -n "${DOCUMENTDB:-}" ] && . "$TESTS/documentdb-journey.sh"
+[ -n "${DOCUMENTDB:-}" ] && [ -n "${DOCUMENTDB_ENGINE:-}" ] && . "$TESTS/documentdb-engine-journey.sh"
 [ -n "${MYSQL:-}" ] && . "$TESTS/mysql-journey.sh"
 [ -n "${PG_BACKUPS:-}" ] && . "$TESTS/postgres-backup-journey.sh"
 [ -n "${MAJOR_UPGRADE:-}" ] && . "$TESTS/major-upgrade-journey.sh"

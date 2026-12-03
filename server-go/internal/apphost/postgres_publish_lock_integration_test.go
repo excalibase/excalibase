@@ -13,6 +13,7 @@ import (
 
 // One project's publishes wait for each other across replicas; another project's do not.
 func TestPGPublishLock_SerializesOneProjectOnly(t *testing.T) {
+	ensureProjects(t, "proj_publish_lock", "proj_publish_other")
 	newPGAppStore(t)
 	replicaA, replicaB := apphost.NewPostgresPublishLock(sharedDB), apphost.NewPostgresPublishLock(sharedDB)
 	ctx := context.Background()

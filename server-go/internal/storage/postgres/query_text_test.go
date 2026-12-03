@@ -24,8 +24,9 @@ func TestQueryTextMatchesSharedColumns(t *testing.T) {
 		{"listTokensByProjectSQL", listTokensByProjectSQL, `SELECT ` + tokenColumns + ` FROM access_tokens WHERE project_id = $1 ORDER BY created_at, token_hash`},
 		{"findRestoreJobSQL", findRestoreJobSQL, restoreJobColumns + `
 		WHERE id = $1 AND ($2 IN (source_project_id, new_project_id))`},
-		{"insertLogDrainSQL", insertLogDrainSQL, `INSERT INTO log_drains (` + logDrainColumns + `)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,0,0,$13,NULL,0,0,$14,$15,$16)`},
+		{"insertLogDrainSQL", insertLogDrainSQL, `INSERT INTO log_drains (` + logDrainColumns + `, container_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,0,0,$13,NULL,0,0,$14,$15,$16,
+		(SELECT container_id FROM database_instances WHERE project_id = $2))`},
 		{"findPendingInviteSQL", findPendingInviteSQL, `SELECT ` + pendingInviteColumns + ` FROM pending_invites WHERE token_hash = $1 AND expires_at > $2`},
 		{"acceptPendingInviteSQL", acceptPendingInviteSQL, `DELETE FROM pending_invites WHERE token_hash = $1 AND expires_at > $2 RETURNING ` + pendingInviteColumns},
 		{"listPendingInvitesSQL", listPendingInvitesSQL, `SELECT ` + pendingInviteColumns + ` FROM pending_invites WHERE org_id = $1`},

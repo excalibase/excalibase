@@ -43,6 +43,9 @@ type ContainerSpec struct {
 	Hardened bool
 	// User runs the container as this uid:gid; empty keeps the image's.
 	User string
+	// VolumesFrom makes the container use the volumes, anonymous ones too, of that other container; a
+	// recreate of a database (netraw_recreate.go) keeps its data this way.
+	VolumesFrom string
 	// Project labels the container as the project's, which the engine proxy
 	// requires to mount the project's named volume (EXC-682).
 	Project string

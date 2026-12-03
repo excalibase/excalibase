@@ -75,7 +75,7 @@ func TestTheBackfillReservesTheRowsCopies(t *testing.T) {
 	org := orgOf(t, store, "cpbackfill")
 	copiesOnPlan(t, store, 3)
 	newDatabase(t, store, "proj-cp-back", org)
-	if _, err := store.db.Exec(`UPDATE database_instances SET copies = 1, reserved_copies = 0, reserved_cpu_milli = 0, reserved_memory_bytes = 0, reserved_disk_bytes = 0 WHERE project_id = 'proj-cp-back'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE database_instances SET copies = 1, reserved_copies = 0, reserved_cpu_milli = 0, reserved_memory_bytes = 0, reserved_disk_bytes = 0 WHERE project_id = 'proj-cp-back'`); err != nil {
 		t.Fatal(err)
 	}
 	if n, failed, err := store.BackfillReservations(context.Background()); err != nil || n != 1 || len(failed) != 0 {
@@ -91,7 +91,7 @@ func TestTheCreditMeterBillsTheRowsCopiesWhenNothingIsRecorded(t *testing.T) {
 	org := orgOf(t, store, "cpmeter")
 	copiesOnPlan(t, store, 3)
 	newDatabase(t, store, "proj-cp-meter", org)
-	if _, err := store.db.Exec(`UPDATE database_instances SET copies = 1 WHERE project_id = 'proj-cp-meter'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE database_instances SET copies = 1 WHERE project_id = 'proj-cp-meter'`); err != nil {
 		t.Fatal(err)
 	}
 	size, err := unrecordedDefault(context.Background(), store.db, "proj-cp-meter")
@@ -99,7 +99,7 @@ func TestTheCreditMeterBillsTheRowsCopiesWhenNothingIsRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	one := size
-	if _, err := store.db.Exec(`UPDATE database_instances SET copies = 3 WHERE project_id = 'proj-cp-meter'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE database_instances SET copies = 3 WHERE project_id = 'proj-cp-meter'`); err != nil {
 		t.Fatal(err)
 	}
 	three, err := unrecordedDefault(context.Background(), store.db, "proj-cp-meter")

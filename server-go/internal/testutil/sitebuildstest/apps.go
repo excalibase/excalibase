@@ -7,33 +7,69 @@ import (
 	"database/sql"
 	"encoding/json"
 	"sync"
+	"testing"
 
 	"github.com/google/uuid"
 
+	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
+	"github.com/excalibase/provisioning-poc/internal/storage/postgres"
 )
 
 // FreeAppLimits sizes app builds as the Free plan's defaults do.
 var FreeAppLimits = sitebuilds.AppLimits{Limits: sitebuilds.Limits{CPUMillis: 2000, Memory: "4Gi", Disk: "10Gi", TimeoutSeconds: 900,
 	ProjectConcurrency: 1}, MaxImageBytes: 2 << 30, MaxBuildsPerHour: 30}
 
-func appFlags(on bool) features.Flags {
+func appFlags(on, previews bool) features.Flags {
+	var enabled []features.Feature
 	if on {
-		return features.NewStatic(features.AppGitBuilds)
+		enabled = append(enabled, features.AppGitBuilds)
 	}
-	return features.NewStatic()
+	if previews {
+		enabled = append(enabled, features.AppPreviews)
+	}
+	return features.NewStatic(enabled...)
+}
+
+// previewLimits caps every project's app previews at one number.
+type previewLimits struct{ perProject int }
+
+func (l previewLimits) MaxAppPreviews(context.Context, string) (int, error) { return l.perProject, nil }
+
+// storeTeardown deletes an app row as the app delete does once its workload is gone.
+type storeTeardown struct{ apps *apphost.PostgresAppStore }
+
+// PreviewRemoverWired is true: the harness has no parent delete to leave a preview behind.
+func (s storeTeardown) PreviewRemoverWired() bool { return true }
+
+func (s storeTeardown) DeleteApp(_ context.Context, projectID, appID string, _ bool) error {
+	if _, err := s.apps.Transition(projectID, appID, apphost.AllStatuses(), apphost.StatusDeleting); err != nil {
+		return err
+	}
+	return s.apps.Delete(projectID, appID)
+}
+
+func newAppPreviews(db *sql.DB, apps *apphost.PostgresAppStore, perProject int) *apppreviews.Service {
+	if perProject == 0 {
+		perProject = 3
+	}
+	return apppreviews.NewService(apppreviews.NewPostgresStore(db), apps, storeTeardown{apps}, previewLimits{perProject},
+		apppreviews.Options{Route: apphost.Route{Domain: "apps.test"}, MaxInstall: 100_000})
 }
 
 // AddApp makes an app in project, as the apps API would, and answers its id.
 func (h *Harness) AddApp(project string) string {
 	h.t.Helper()
+	EnsureDatabaseRow(h.t, h.db, project)
 	id := "app-" + uuid.NewString()[:8]
-	doc, err := json.Marshal(map[string]string{"id": id, "projectId": project, "name": id, "image": "nginx", "status": "RUNNING"})
+	doc, err := json.Marshal(map[string]any{"id": id, "projectId": project, "name": id, "image": "ghcr.io/acme/web:1", "status": "RUNNING", "port": 8080,
+		"replicas": 1, "tier": "FREE", "env": []any{}})
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	if _, err := h.db.DB().Exec(`INSERT INTO apps (project_id, id, name, status, doc) VALUES ($1, $2, $2, 'RUNNING', $3)`,
+	if _, err := h.db.DB().Exec(`INSERT INTO apps (project_id, id, name, status, doc, container_id) VALUES ($1, $2, $2, 'RUNNING', $3, (SELECT container_id FROM database_instances WHERE project_id = $1))`,
 		project, id, doc); err != nil {
 		h.t.Fatalf("add an app: %v", err)
 	}
@@ -124,3 +160,20 @@ func (f *FakePublisher) Published() []sitebuilds.AppPublish {
 	defer f.mu.Unlock()
 	return append([]sitebuilds.AppPublish(nil), f.published...)
 }
+
+// EnsureDatabaseRow gives a project the database row (and so the container) that every real project has; the code under test names a
+// container through it and refuses a project without one.
+func EnsureDatabaseRow(t *testing.T, db *postgres.Store, project string) {
+	t.Helper()
+	pool, err := db.SeedDB()
+	if err != nil {
+		t.Fatalf("seed pool: %v", err)
+	}
+	if _, err := pool.Exec(`INSERT INTO database_instances (project_id, org_id, owner_id, status, project_name, namespace, storage_size, no_database, created_at)
+		VALUES ($1, 'org-seed', 'u-seed', 'ACTIVE', $1, 'ns-'||$1, '1Gi', FALSE, NOW()) ON CONFLICT (project_id) DO NOTHING`, project); err != nil {
+		t.Fatalf("seed database row %s: %v", project, err)
+	}
+}
+
+// EnsureProject gives another project the database row (and so the container) a real project has, for tests that name a project the app is not in.
+func (h *Harness) EnsureProject(project string) { EnsureDatabaseRow(h.t, h.db, project) }
