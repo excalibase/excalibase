@@ -30,7 +30,9 @@ const (
 	appGreenObjectPrefix = "appg-"
 	// liveSlotAnnotation, on the app's Service, names the slot that serves. A Service
 	// without it belongs to an app that was never switched, which serves from blue.
-	liveSlotAnnotation = "excalibase.io/live-slot"
+	liveSlotAnnotation   = "excalibase.io/live-slot"
+	errSlotForeignOwner  = "%w: %s belongs to something other than this app"
+	errReadAppDeployment = "read app deployment: %w"
 )
 
 // validSlot is true for the two slots; anything else must never reach a name or a delete.
@@ -275,7 +277,7 @@ func (c *Client) FlipAppSlot(ctx context.Context, namespace string, workload *Ap
 	}
 	err = c.updateAppDeployment(ctx, namespace, AppSlotDeploymentName(appName, otherSlot(to)), func(dep *appsv1.Deployment) error {
 		if !ownsApp(dep.Labels, workload.Deployment.Labels[AppLabelApp]) {
-			return fmt.Errorf("%w: %s belongs to something other than this app", ErrAppRollout, dep.Name)
+			return fmt.Errorf(errSlotForeignOwner, ErrAppRollout, dep.Name)
 		}
 		if dep.Annotations == nil {
 			dep.Annotations = map[string]string{}
@@ -296,10 +298,10 @@ func (c *Client) requireOutgoingSlotOwned(ctx context.Context, namespace, name, 
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("read app deployment: %w", err)
+		return fmt.Errorf(errReadAppDeployment, err)
 	}
 	if !ownsApp(dep.Labels, appID) {
-		return fmt.Errorf("%w: %s belongs to something other than this app", ErrAppRollout, name)
+		return fmt.Errorf(errSlotForeignOwner, ErrAppRollout, name)
 	}
 	return nil
 }
@@ -310,7 +312,7 @@ func (c *Client) clearStandbyOfReadySlot(ctx context.Context, namespace, name st
 	before := ""
 	err := c.updateAppDeployment(ctx, namespace, name, func(dep *appsv1.Deployment) error {
 		if !ownsApp(dep.Labels, want.Labels[AppLabelApp]) {
-			return fmt.Errorf("%w: %s belongs to something other than this app", ErrAppRollout, name)
+			return fmt.Errorf(errSlotForeignOwner, ErrAppRollout, name)
 		}
 		if dep.Annotations[appDeployAnnotation] != want.Annotations[appDeployAnnotation] {
 			return fmt.Errorf("%w: %s runs another version than the one to send traffic to", ErrAppRollout, name)
@@ -463,7 +465,7 @@ func (c *Client) deleteOwnedDeployment(ctx context.Context, namespace, name, app
 		return nil
 	}
 	if err != nil {
-		return fmt.Errorf("read app deployment: %w", err)
+		return fmt.Errorf(errReadAppDeployment, err)
 	}
 	if !ownsApp(dep.Labels, appID) {
 		return fmt.Errorf("deployment %s/%s belongs to something other than this app; refusing to delete it", namespace, name)
