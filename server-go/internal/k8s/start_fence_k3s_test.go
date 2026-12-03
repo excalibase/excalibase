@@ -40,7 +40,7 @@ const (
 	// A fenced deploy is repeated: a window may open on some starts only.
 	fenceDeploysPerRuntime = 3
 	// The current production chart's runtime image.
-	fenceDenoImage = testimages.DenoRuntime151
+	fenceDenoImage = testimages.DenoRuntime
 	fenceDenoPort  = "8000"
 	// The production Cilium release (excalibase-service rke2/versions.env).
 	productionCiliumChartVersion = "1.19.6"
