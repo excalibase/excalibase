@@ -173,11 +173,8 @@ func (r *Runtime) WaitForAppRollout(ctx context.Context, namespace, name, deploy
 			if ready {
 				return r.finishRollout(ctx, record, deployID)
 			}
-			if record.Pending.EarlyRoute && !routedEarly && watch.answered(ids) {
-				routedEarly = true
-				if err := r.routeEarly(ctx, record, deployID); err != nil {
-					return err
-				}
+			if err := r.routeOnceAnswered(ctx, record, deployID, watch, ids, &routedEarly); err != nil {
+				return err
 			}
 		}
 		select {
@@ -186,6 +183,15 @@ func (r *Runtime) WaitForAppRollout(ctx context.Context, namespace, name, deploy
 		case <-time.After(r.opts.PollInterval):
 		}
 	}
+}
+
+// routeOnceAnswered moves the route the first time every container of an early-routed deploy has answered.
+func (r *Runtime) routeOnceAnswered(ctx context.Context, record *appRecord, deployID string, watch *readiness, ids []string, routed *bool) error {
+	if !record.Pending.EarlyRoute || *routed || !watch.answered(ids) {
+		return nil
+	}
+	*routed = true
+	return r.routeEarly(ctx, record, deployID)
 }
 
 // routeEarly points the edge at the deploy's containers while the rollout is still being watched.
