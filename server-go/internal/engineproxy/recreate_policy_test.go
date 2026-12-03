@@ -83,3 +83,19 @@ func TestHandlerCreateTakesVolumesOnlyFromAStoppedManagedContainer(t *testing.T)
 		t.Error("the volumes of an unmanaged container were handed over")
 	}
 }
+
+func TestHandlerRenameCannotMoveADatabaseToAnotherBaseNameInTwoSteps(t *testing.T) {
+	_, proxy := newProxy(t)
+	for _, refused := range []string{
+		"/v1.47/containers/excalibase-p1-postgres/rename?name=excalibase-zzz-postgres",
+		"/v1.47/containers/excalibase-p1-postgres/rename?name=excalibase-zzz-postgres-pre-upgrade-17",
+	} {
+		if resp := call(t, proxy.URL, http.MethodPost, refused, ""); resp.StatusCode == http.StatusOK {
+			t.Errorf("%s = %d, want refused", refused, resp.StatusCode)
+		}
+	}
+	ok := "/v1.47/containers/excalibase-p1-postgres/rename?name=excalibase-p1-postgres-pre-upgrade-17"
+	if resp := call(t, proxy.URL, http.MethodPost, ok, ""); resp.StatusCode != http.StatusOK {
+		t.Errorf("a major upgrade's set-aside = %d", resp.StatusCode)
+	}
+}

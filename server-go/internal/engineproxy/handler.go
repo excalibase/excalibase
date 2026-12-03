@@ -287,11 +287,17 @@ func (h *Handler) authorizeRename(r *http.Request, target managedContainer) erro
 	if err := h.policy.CheckRename(names[0]); err != nil {
 		return err
 	}
-	if base, _, parked := strings.Cut(names[0], "-pre-recreate-"); parked && base != target.Name {
-		return refuse("%s may be set aside for a recreate only under its own name", target.Name)
+	if baseName(names[0]) != baseName(target.Name) {
+		return refuse("%s may be renamed only to or from its own name with a set-aside suffix", target.Name)
 	}
 	return nil
 }
+
+// setAsideSuffix is what a major upgrade or a recreate adds to the name of the container it sets aside.
+var setAsideSuffix = regexp.MustCompile(`-pre-(upgrade|recreate)-[a-z0-9-]+$`)
+
+// baseName is a container's name without a set-aside suffix.
+func baseName(name string) string { return setAsideSuffix.ReplaceAllString(name, "") }
 
 // requireVolumesFromSource refuses a create that takes the volumes of a container that is not a stopped, managed
 // one: the container a recreate set aside.
