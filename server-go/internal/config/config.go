@@ -475,6 +475,12 @@ type AppConfig struct {
 	// TenantStorageClasses are the further classes a request may name.
 	TenantStorageClass   string
 	TenantStorageClasses []string
+	// AppDiskStorageClass is the class app disks are claimed on (APP_DISK_STORAGE_CLASS); empty is
+	// TenantStorageClass. When set it must mount noexec, nosuid and nodev (EXC-844), which boot checks.
+	AppDiskStorageClass string
+	// AppDiskGVisorVerified (APP_DISK_NOEXEC_GVISOR_VERIFIED) is the operator's word that a
+	// noexec app-disk class holds under the sandbox runtime; without it the class is refused under gVisor.
+	AppDiskGVisorVerified bool
 	// TenantStorageRequireSized: tenant disks must be on a class from one of
 	// TenantSizedProvisioners, which make volumes of exactly their size.
 	TenantStorageRequireSized bool
@@ -796,6 +802,8 @@ func load() AppConfig {
 		FunctionEgressPolicy:           envOr("FUNCTION_EGRESS_POLICY", FunctionEgressNetworkPolicy),
 		TenantStorageClass:             strings.TrimSpace(os.Getenv("TENANT_STORAGE_CLASS")),
 		TenantStorageClasses:           envList("TENANT_STORAGE_CLASSES"),
+		AppDiskStorageClass:            strings.TrimSpace(os.Getenv("APP_DISK_STORAGE_CLASS")),
+		AppDiskGVisorVerified:          os.Getenv("APP_DISK_NOEXEC_GVISOR_VERIFIED") == "true",
 		AppDomainIssuer:                os.Getenv("APP_DOMAIN_ISSUER"),
 		AppWildcardTLS:                 envOr("APP_WILDCARD_TLS", "") == "true",
 		AppDomainResolver:              os.Getenv("APP_DOMAIN_RESOLVER"),
@@ -880,6 +888,7 @@ func (c AppConfig) FeatureFlags() []Flag {
 		{Env: "DOCKER_DB_PUBLIC", Field: "DockerDBPublic", Enabled: c.DockerDBPublic},
 		{Env: "DOCKER_TLS_VERIFY", Field: "DockerTLSVerify", Enabled: c.DockerTLSVerify},
 		{Env: "APP_HOSTING_ENABLED", Field: "AppHostingEnabled", Enabled: c.AppHostingEnabled},
+		{Env: "APP_DISK_NOEXEC_GVISOR_VERIFIED", Field: "AppDiskGVisorVerified", Enabled: c.AppDiskGVisorVerified},
 		{Env: "SITES_ENABLED", Field: "SitesEnabled", Enabled: c.SitesEnabled},
 		{Env: "STUDIO_INSECURE_COOKIES", Field: "InsecureCookies", Enabled: c.InsecureCookies},
 		{Env: "SITES_GIT_BUILDS_ENABLED", Field: "SitesGitBuildsEnabled", Enabled: c.SitesGitBuildsEnabled},

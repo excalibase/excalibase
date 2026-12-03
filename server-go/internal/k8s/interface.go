@@ -173,6 +173,8 @@ type KubeClient interface {
 	LVMVolumeGroupBytes(ctx context.Context, namespace, volumeGroup string) (int64, error)
 	// RequireSizedStorageClass refuses a class that does not hold volumes to their size.
 	RequireSizedStorageClass(ctx context.Context, name string, provisioners []string) error
+	// RequireNoexecStorageClass refuses a class that does not mount its volumes noexec, nosuid and nodev.
+	RequireNoexecStorageClass(ctx context.Context, name string) error
 	DeleteRegistryPullSecrets(ctx context.Context, namespace, registry string) error
 	RefreshRegistryPullSecrets(ctx context.Context, namespace, projectID string, auth RegistryAuth) ([]string, error)
 	AppLogs(ctx context.Context, namespace, appID string, opts AppLogOptions) (AppLogPage, error)

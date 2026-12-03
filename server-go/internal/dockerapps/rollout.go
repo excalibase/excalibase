@@ -273,6 +273,8 @@ func (r *Runtime) DeleteAppWorkload(ctx context.Context, namespace, appID string
 	return r.removeNetworkIfUnused(ctx, project, namespace)
 }
 
+// removeVolumes removes the app disks that carry pairs. A volume without an app label is no app's disk: a database's
+// data volume carries the project label under the same prefix, and goes with its database (EXC-682).
 func (r *Runtime) removeVolumes(ctx context.Context, pairs ...string) error {
 	volumes, err := r.engine.VolumeList(ctx, volume.ListOptions{Filters: labelFilter(pairs...)})
 	if err != nil {
@@ -280,7 +282,7 @@ func (r *Runtime) removeVolumes(ctx context.Context, pairs ...string) error {
 	}
 	var errs []error
 	for _, disk := range volumes.Volumes {
-		if !strings.HasPrefix(disk.Name, r.opts.VolumePrefix) {
+		if !strings.HasPrefix(disk.Name, r.opts.VolumePrefix) || disk.Labels[labelApp] == "" {
 			continue
 		}
 		if err := r.engine.VolumeRemove(ctx, disk.Name, false); err != nil {
