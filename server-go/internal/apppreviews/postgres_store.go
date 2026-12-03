@@ -11,6 +11,19 @@ import (
 const previewColumns = `id, app_id, project_id, number, hostname, status, commit_sha, COALESCE(deployed_sha, ''),
 	COALESCE(failure_reason, ''), created_by, created_at, updated_at`
 
+// Each statement is whole here, so nothing is built where it runs.
+const (
+	selectPreviewByNumberSQL = "SELECT " + previewColumns + ` FROM app_previews
+		WHERE project_id = $1 AND app_id = $2 AND number = $3`
+	selectPreviewByIDSQL = "SELECT " + previewColumns + ` FROM app_previews
+		WHERE project_id = $1 AND app_id = $2 AND id = $3`
+	selectAppPreviewsSQL     = "SELECT " + previewColumns + ` FROM app_previews WHERE project_id = $1 AND app_id = $2 ORDER BY created_at`
+	selectProjectPreviewsSQL = "SELECT " + previewColumns + ` FROM app_previews WHERE project_id = $1 ORDER BY created_at`
+	selectDuePreviewsSQL     = "SELECT " + previewColumns + ` FROM app_previews
+		WHERE (status = $3 AND updated_at < NOW() - make_interval(secs => $2)) OR (status <> $3 AND updated_at < NOW() - make_interval(secs => $1))
+		ORDER BY updated_at LIMIT $4`
+)
+
 // lockSpace serialises preview creation across replicas, so the caps hold.
 const lockSpace = 6601
 
@@ -47,8 +60,7 @@ func (s *PostgresStore) Open(ctx context.Context, preview *Preview, maxPerProjec
 	if err := lockPreviews(ctx, tx); err != nil {
 		return nil, err
 	}
-	held, err := scanPreview(tx.QueryRowContext(ctx, `SELECT `+previewColumns+` FROM app_previews
-		WHERE project_id = $1 AND app_id = $2 AND number = $3`, preview.ProjectID, preview.AppID, preview.Number))
+	held, err := scanPreview(tx.QueryRowContext(ctx, selectPreviewByNumberSQL, preview.ProjectID, preview.AppID, preview.Number))
 	switch {
 	case err == nil:
 		return reopen(ctx, tx, held, preview)
@@ -108,8 +120,7 @@ func reopen(ctx context.Context, tx *sql.Tx, held, asked *Preview) (*Preview, er
 }
 
 func (s *PostgresStore) Get(ctx context.Context, projectID, appID, id string) (*Preview, error) {
-	preview, err := scanPreview(s.db.QueryRowContext(ctx, `SELECT `+previewColumns+` FROM app_previews
-		WHERE project_id = $1 AND app_id = $2 AND id = $3`, projectID, appID, id))
+	preview, err := scanPreview(s.db.QueryRowContext(ctx, selectPreviewByIDSQL, projectID, appID, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -117,7 +128,7 @@ func (s *PostgresStore) Get(ctx context.Context, projectID, appID, id string) (*
 }
 
 func (s *PostgresStore) List(ctx context.Context, projectID, appID string) ([]*Preview, error) {
-	return s.query(ctx, "list previews", `SELECT `+previewColumns+` FROM app_previews WHERE project_id = $1 AND app_id = $2 ORDER BY created_at`, projectID, appID)
+	return s.query(ctx, "list previews", selectAppPreviewsSQL, projectID, appID)
 }
 
 func (s *PostgresStore) Count(ctx context.Context, projectID string) (int, error) {
@@ -127,8 +138,7 @@ func (s *PostgresStore) Count(ctx context.Context, projectID string) (int, error
 }
 
 func (s *PostgresStore) FindByNumber(ctx context.Context, projectID, appID string, number int) (*Preview, error) {
-	preview, err := scanPreview(s.db.QueryRowContext(ctx, `SELECT `+previewColumns+` FROM app_previews
-		WHERE project_id = $1 AND app_id = $2 AND number = $3`, projectID, appID, number))
+	preview, err := scanPreview(s.db.QueryRowContext(ctx, selectPreviewByNumberSQL, projectID, appID, number))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -215,16 +225,14 @@ func (s *PostgresStore) Projects(ctx context.Context) ([]string, error) {
 
 // ListProject answers every preview of the project, oldest first.
 func (s *PostgresStore) ListProject(ctx context.Context, projectID string) ([]*Preview, error) {
-	return s.query(ctx, "list the project's previews", `SELECT `+previewColumns+` FROM app_previews WHERE project_id = $1 ORDER BY created_at`, projectID)
+	return s.query(ctx, "list the project's previews", selectProjectPreviewsSQL, projectID)
 }
 
 // Due answers the previews to sweep, oldest first: those not pushed to for idleFor, and removals that stopped part way
 // (a removal started within stuckFor is still its caller's). Updated_at is the last push or the last step of a removal;
 // every comparison is on the database clock, which stamps it.
 func (s *PostgresStore) Due(ctx context.Context, idleFor, stuckFor time.Duration, limit int) ([]*Preview, error) {
-	return s.query(ctx, "list the previews due removal", `SELECT `+previewColumns+` FROM app_previews
-		WHERE (status = $3 AND updated_at < NOW() - make_interval(secs => $2)) OR (status <> $3 AND updated_at < NOW() - make_interval(secs => $1))
-		ORDER BY updated_at LIMIT $4`, idleFor.Seconds(), stuckFor.Seconds(), StatusRemoving, limit)
+	return s.query(ctx, "list the previews due removal", selectDuePreviewsSQL, idleFor.Seconds(), stuckFor.Seconds(), StatusRemoving, limit)
 }
 
 // Claim marks a due preview REMOVING and stamps it, under the lock Open and MarkRemoving take, so a push and a claim
