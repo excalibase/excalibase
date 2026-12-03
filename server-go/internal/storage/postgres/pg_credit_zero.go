@@ -143,10 +143,12 @@ const (
 		               WHERE a.project_id = x.project_id AND a.id = x.app_id AND COALESCE(pc.org_id, d.org_id) = $1 AND x.status IN ($5, $6) AND x.created_at > now() - make_interval(secs => $4))`
 
 	runningAppsSQL = `
-		SELECT a.project_id, a.id, ` + planbudget.AppDisplayName + `, a.doc, a.created_at, COALESCE(pc.id, '')
+		SELECT a.project_id, a.id, CASE WHEN a.preview_of IS NULL THEN a.name
+		ELSE 'preview of ' || COALESCE(pa.name, 'an app') || COALESCE(' #' || pp.number, '') END, a.doc, a.created_at, COALESCE(pc.id, '')
 		FROM apps a
 			LEFT JOIN projects pc ON pc.id = COALESCE(a.container_id, a.project_id)
-			LEFT JOIN database_instances d ON d.project_id = a.project_id ` + planbudget.AppDisplayJoins + `
+			LEFT JOIN database_instances d ON d.project_id = a.project_id LEFT JOIN apps pa ON pa.project_id = a.project_id AND pa.id = a.preview_of
+		LEFT JOIN app_previews pp ON pp.project_id = a.project_id AND a.preview_of IS NOT NULL AND pp.id = substr(a.id, 4)
 		WHERE COALESCE(pc.org_id, d.org_id) = $1 AND a.status = $2 AND COALESCE((a.doc->>'replicas')::int, 0) > 0`
 )
 

@@ -7,19 +7,19 @@ import "testing"
 // project_exposure_settings, rls_policies, table_grants) were dropped in migrations 000034
 // and 000066, three maintenance tables (000137) were added, and host_log_cursors and
 // host_log_budget are database-level too: the host log shipper only ships database
-// containers. mcp_confirmations (EXC-914) is an owner table, due_work (EXC-424), retry_attempts (EXC-762) and backfill_jobs (EXC-935) are database-level, and project_audit is an owner table. So there are 39 database-level, 25 container-level and 7 owner tables, 72 in all.
+// containers. mcp_confirmations (EXC-914) is an owner table, due_work (EXC-424), retry_attempts (EXC-762) and backfill_jobs (EXC-935) are database-level, and project_audit is an owner table. So there are 39 database-level, 26 container-level and 7 owner tables, 73 in all.
 func TestProjectIdTableScopesMatchThePlan(t *testing.T) {
 	counts := map[ProjectIDScope]int{}
 	for _, scope := range ProjectIDTables {
 		counts[scope]++
 	}
-	want := map[ProjectIDScope]int{ScopeDatabase: 39, ScopeContainer: 25, ScopeOwner: 7, ScopeCredential: 1}
+	want := map[ProjectIDScope]int{ScopeDatabase: 39, ScopeContainer: 26, ScopeOwner: 7, ScopeCredential: 1}
 	for scope, n := range want {
 		if counts[scope] != n {
 			t.Errorf("%s tables: got %d, want %d", scope, counts[scope], n)
 		}
 	}
-	if len(ProjectIDTables) != 72 {
-		t.Errorf("got %d classified tables, want 72", len(ProjectIDTables))
+	if len(ProjectIDTables) != 73 {
+		t.Errorf("got %d classified tables, want 73", len(ProjectIDTables))
 	}
 }

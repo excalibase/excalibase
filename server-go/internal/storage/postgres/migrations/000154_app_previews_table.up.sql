@@ -17,7 +17,13 @@ CREATE TABLE IF NOT EXISTS app_previews (
     created_by     TEXT NOT NULL DEFAULT '',
     created_at     TIMESTAMPTZ NOT NULL,
     updated_at     TIMESTAMPTZ NOT NULL,
+    container_id   TEXT,
     FOREIGN KEY (project_id, app_id) REFERENCES apps(project_id, id) ON DELETE CASCADE,
     UNIQUE (project_id, app_id, number)
 );
 CREATE INDEX IF NOT EXISTS idx_app_previews_project ON app_previews(project_id);
+-- Container-level like site_previews: the insert fills container_id from the project's database row.
+-- old-binary-safe: a table made by this migration, so no previous binary writes it
+DROP TRIGGER IF EXISTS t4_container_id ON app_previews;
+-- old-binary-safe: a table made by this migration, so no previous binary writes it
+CREATE TRIGGER t4_container_id BEFORE INSERT ON app_previews FOR EACH ROW EXECUTE FUNCTION fill_container_id();

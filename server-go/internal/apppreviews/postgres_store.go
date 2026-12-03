@@ -10,9 +10,6 @@ import (
 // lockSpace serialises preview creation across replicas, so the caps hold.
 const lockSpace = 6601
 
-const columns = `id, app_id, project_id, number, hostname, status, commit_sha, COALESCE(deployed_sha, ''),
-	COALESCE(failure_reason, ''), created_by, created_at, updated_at`
-
 // PostgresStore keeps previews in app_previews.
 type PostgresStore struct{ db *sql.DB }
 
@@ -38,7 +35,8 @@ func (s *PostgresStore) Open(ctx context.Context, preview *Preview, maxPerProjec
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, lockSpace); err != nil {
 		return nil, fmt.Errorf("lock preview counts: %w", err)
 	}
-	held, err := scanPreview(tx.QueryRowContext(ctx, `SELECT `+columns+` FROM app_previews
+	held, err := scanPreview(tx.QueryRowContext(ctx, `SELECT id, app_id, project_id, number, hostname, status, commit_sha, COALESCE(deployed_sha, ''),
+	COALESCE(failure_reason, ''), created_by, created_at, updated_at FROM app_previews
 		WHERE project_id = $1 AND app_id = $2 AND number = $3`, preview.ProjectID, preview.AppID, preview.Number))
 	switch {
 	case err == nil:
@@ -57,15 +55,22 @@ func (s *PostgresStore) Open(ctx context.Context, preview *Preview, maxPerProjec
 	if inInstall >= maxInstall {
 		return nil, ErrInstallFull
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO app_previews (id, app_id, project_id, number, hostname, status, commit_sha, created_by, created_at, updated_at)
-		SELECT $1, id, project_id, $4, $5, $6, $7, $8, $9, $10 FROM apps WHERE id = $2 AND project_id = $3 AND status <> 'DELETING' FOR SHARE`,
-		preview.ID, preview.AppID, preview.ProjectID, preview.Number, preview.Hostname, preview.Status, preview.CommitSHA,
-		preview.CreatedBy, preview.CreatedAt, preview.UpdatedAt)
-	if err != nil {
-		return nil, fmt.Errorf("create the preview: %w", err)
+	var container sql.NullString
+	err = tx.QueryRowContext(ctx, `SELECT container_id FROM apps WHERE id = $1 AND project_id = $2 AND status <> 'DELETING' FOR SHARE`,
+		preview.AppID, preview.ProjectID).Scan(&container)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, ErrNotFound
+	case err != nil:
+		return nil, fmt.Errorf("read the app's container: %w", err)
+	case container.String == "":
+		return nil, ErrNoContainer
 	}
-	if err := touchedOne(result, ErrNotFound); err != nil {
-		return nil, err
+	if _, err := tx.ExecContext(ctx, `INSERT INTO app_previews (id, app_id, project_id, container_id, number, hostname, status, commit_sha, created_by, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+		preview.ID, preview.AppID, preview.ProjectID, container.String, preview.Number, preview.Hostname, preview.Status, preview.CommitSHA,
+		preview.CreatedBy, preview.CreatedAt, preview.UpdatedAt); err != nil {
+		return nil, fmt.Errorf("create the preview: %w", err)
 	}
 	created := *preview
 	return &created, tx.Commit()
@@ -90,7 +95,8 @@ func reopen(ctx context.Context, tx *sql.Tx, held, asked *Preview) (*Preview, er
 }
 
 func (s *PostgresStore) Get(ctx context.Context, projectID, appID, id string) (*Preview, error) {
-	preview, err := scanPreview(s.db.QueryRowContext(ctx, `SELECT `+columns+` FROM app_previews
+	preview, err := scanPreview(s.db.QueryRowContext(ctx, `SELECT id, app_id, project_id, number, hostname, status, commit_sha, COALESCE(deployed_sha, ''),
+	COALESCE(failure_reason, ''), created_by, created_at, updated_at FROM app_previews
 		WHERE project_id = $1 AND app_id = $2 AND id = $3`, projectID, appID, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -99,7 +105,8 @@ func (s *PostgresStore) Get(ctx context.Context, projectID, appID, id string) (*
 }
 
 func (s *PostgresStore) List(ctx context.Context, projectID, appID string) ([]*Preview, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+` FROM app_previews WHERE project_id = $1 AND app_id = $2 ORDER BY created_at`, projectID, appID)
+	rows, err := s.db.QueryContext(ctx, `SELECT id, app_id, project_id, number, hostname, status, commit_sha, COALESCE(deployed_sha, ''),
+	COALESCE(failure_reason, ''), created_by, created_at, updated_at FROM app_previews WHERE project_id = $1 AND app_id = $2 ORDER BY created_at`, projectID, appID)
 	if err != nil {
 		return nil, fmt.Errorf("list previews: %w", err)
 	}

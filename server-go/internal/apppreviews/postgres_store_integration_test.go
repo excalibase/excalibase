@@ -221,7 +221,7 @@ func TestStore_AnOpenThatWaitsOnADeleteTakesNoPreview(t *testing.T) {
 		_, openErr := apppreviews.NewPostgresStore(h.SQL()).Open(ctx, candidate(h.Project, app, 80), 3, 100_000)
 		opened <- openErr
 	}()
-	waitUntilAnInsertWaits(t, h)
+	waitUntilTheParentLockWaits(t, h)
 	if _, err := tx.ExecContext(ctx, `UPDATE apps SET status = 'DELETING' WHERE project_id = $1 AND id = $2`, h.Project, app); err != nil {
 		t.Fatal(err)
 	}
@@ -233,13 +233,13 @@ func TestStore_AnOpenThatWaitsOnADeleteTakesNoPreview(t *testing.T) {
 	}
 }
 
-// waitUntilAnInsertWaits returns once an INSERT into app_previews is blocked on a lock.
-func waitUntilAnInsertWaits(t *testing.T, h *sitebuildstest.Harness) {
+// waitUntilTheParentLockWaits returns once an INSERT into app_previews is blocked on a lock.
+func waitUntilTheParentLockWaits(t *testing.T, h *sitebuildstest.Harness) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		var waiting int
-		if err := h.SQL().QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'INSERT INTO app_previews%'`).Scan(&waiting); err != nil {
+		if err := h.SQL().QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'SELECT container_id FROM apps%FOR SHARE'`).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting > 0 {
@@ -247,5 +247,34 @@ func waitUntilAnInsertWaits(t *testing.T, h *sitebuildstest.Harness) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatal("the open never reached its insert")
+	t.Fatal("the open never waited on the parent row")
+}
+
+func TestStore_OpenWritesTheAppsContainerAndRefusesAnAppWithNone(t *testing.T) {
+	h := sitebuildstest.New(t, sitebuildstest.Options{AppsOn: true})
+	app := h.AddApp(h.Project)
+	store := apppreviews.NewPostgresStore(h.SQL())
+	ctx := context.Background()
+	var want string
+	if err := h.SQL().QueryRow(`SELECT COALESCE(container_id, '') FROM apps WHERE project_id = $1 AND id = $2`, h.Project, app).Scan(&want); err != nil || want == "" {
+		t.Fatalf("the parent app must have a container: %q %v", want, err)
+	}
+	// The fill trigger would write the same value if the writer did not; switch it off so only the writer can.
+	if _, err := h.SQL().Exec(`ALTER TABLE app_previews DISABLE TRIGGER t4_container_id`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = h.SQL().Exec(`ALTER TABLE app_previews ENABLE TRIGGER t4_container_id`) })
+	if _, err := store.Open(ctx, candidate(h.Project, app, 1), 3, 50); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := h.SQL().QueryRow(`SELECT COALESCE(container_id, '') FROM app_previews WHERE project_id = $1 AND app_id = $2 AND number = 1`, h.Project, app).Scan(&got); err != nil || got != want {
+		t.Fatalf("preview container %q, want the app's %q (%v)", got, want, err)
+	}
+	if _, err := h.SQL().Exec(`UPDATE apps SET container_id = NULL WHERE project_id = $1 AND id = $2`, h.Project, app); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Open(ctx, candidate(h.Project, app, 2), 3, 50); !errors.Is(err, apppreviews.ErrNoContainer) {
+		t.Errorf("an app with no container: %v", err)
+	}
 }

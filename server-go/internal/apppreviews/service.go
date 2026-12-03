@@ -37,6 +37,8 @@ var (
 	ErrInstallFull  = errors.New("this install has no room for another preview right now; try again later or ask its operator")
 	ErrRemoving     = errors.New("this preview is being removed; push again once it is gone")
 	ErrNotFound     = errors.New("preview not found")
+	// ErrNoContainer: the app has no container, so a preview of it could not be placed in one.
+	ErrNoContainer = errors.New("the app has no container")
 	// ErrForkPreview: an app preview is a running process, so a fork's code never gets one.
 	ErrForkPreview = errors.New("pull requests from forks never get an app preview")
 )
