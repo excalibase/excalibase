@@ -12,6 +12,7 @@ import (
 const (
 	fnSecretVolume = "excalibase-proj-fnsecret-0123456789ab"
 	fnOther        = "excalibase-proj-fnsecret-ba9876543210"
+	fnShared       = "excalibase-proj-probe-shared"
 )
 
 func functionVolumeEngine(t *testing.T) (*fakeEngine, string) {
@@ -19,6 +20,7 @@ func functionVolumeEngine(t *testing.T) (*fakeEngine, string) {
 	engine, proxy := volumeEngine(t)
 	engine.volumes["excalibase-proj-fnsecret-second"] = map[string]string{"excalibase.managed": "true", FunctionOwnerLabel: "fn1"}
 	engine.volumes[fnSecretVolume] = map[string]string{"excalibase.managed": "true", FunctionOwnerLabel: "fn1"}
+	engine.volumes[fnShared] = map[string]string{"excalibase.managed": "true", SharedReadOnlyLabel: "true"}
 	engine.volumes[fnOther] = map[string]string{"excalibase.managed": "true", FunctionOwnerLabel: "fn2"}
 	return engine, proxy
 }
@@ -73,6 +75,8 @@ func TestAFunctionSecretVolumeIsMountedOnlyByItsRuntimeReadOnlyAndItsFiller(t *t
 		{"an app with the fill label, writable", map[string]any{"excalibase.component": "app", FunctionOwnerLabel: "fn1", SharedFillLabel: "true"}, []map[string]any{volumeMount(fnSecretVolume, false)}, false},
 		{"its runtime and an app's disk", runtimeLabels("fn1"), []map[string]any{volumeMount(fnSecretVolume, true), volumeMount("excalibase-proj-disk-a1", true)}, false},
 		{"a runtime mounting a project's disk alone", runtimeLabels("fn1"), []map[string]any{volumeMount("excalibase-proj-disk-a1", true)}, false},
+		{"its filler without the fill label, writable", map[string]any{"excalibase.component": "function-secret-fill", FunctionOwnerLabel: "fn1"}, []map[string]any{volumeMount(fnSecretVolume, false)}, false},
+		{"its runtime and a shared read-only volume alone", runtimeLabels("fn1"), []map[string]any{volumeMount(fnShared, true)}, false},
 		{"a runtime with no volume", runtimeLabels("fn1"), nil, true},
 	}
 	for _, tc := range cases {

@@ -761,6 +761,7 @@ func (f *fakeEngine) VolumeRemove(_ context.Context, name string, _ bool) error 
 		}
 	}
 	delete(f.volumes, name)
+	delete(f.volumeFiles, name)
 	f.record("volume remove %s", name)
 	return nil
 }

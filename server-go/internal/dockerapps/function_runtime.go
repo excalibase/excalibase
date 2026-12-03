@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/containerd/errdefs"
@@ -167,16 +168,49 @@ func (f *FunctionRuntime) recap(ctx context.Context, scope string, current conta
 	if !run {
 		restart = container.RestartPolicyDisabled
 	}
+	env, err := f.secretToFile(ctx, scope, labels, current.Config.Env)
+	if err != nil {
+		return err
+	}
 	if err := f.engine.ContainerRemove(ctx, current.ID, container.RemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
 		return fmt.Errorf("replace the function runtime: %w", err)
 	}
-	created, err := f.createBody(ctx, scope, runtimeBody{image: current.Config.Image, env: current.Config.Env, labels: labels,
+	created, err := f.createBody(ctx, scope, runtimeBody{image: current.Config.Image, env: env, labels: labels,
 		memory: current.HostConfig.Memory, nanoCPUs: current.HostConfig.NanoCPUs, restart: restart,
 		secretVolume: f.secretVolumeName(scope)})
 	if err != nil || !run {
 		return err
 	}
 	return f.startCapped(ctx, created)
+}
+
+// secretToFile carries a runtime made when the secret was in its environment over to the file: the volume
+// is made from that secret, the owner label is set and the environment loses the secret. A runtime that
+// already has its volume is left as it is. This runs before the old runtime is removed, so a failure
+// leaves it.
+func (f *FunctionRuntime) secretToFile(ctx context.Context, scope string, labels map[string]string, env []string) ([]string, error) {
+	if labels[engineproxy.FunctionOwnerLabel] != "" {
+		return env, nil
+	}
+	var secret string
+	moved := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		switch name, value, _ := strings.Cut(entry, "="); name {
+		case "RUNTIME_SECRET":
+			secret = value
+		case "RUNTIME_SECRET_FROM_ENV":
+		default:
+			moved = append(moved, entry)
+		}
+	}
+	if secret == "" {
+		return nil, errors.New("replace the function runtime: it carries no secret to move into a file")
+	}
+	if _, err := f.makeSecretVolume(ctx, scope, secret); err != nil {
+		return nil, err
+	}
+	labels[engineproxy.FunctionOwnerLabel] = functionOwner(scope)
+	return append(moved, "RUNTIME_SECRET_FILE="+functionSecretFile), nil
 }
 
 // Ensure brings the project's runtime to the spec: it creates it, or replaces it when its
@@ -412,7 +446,8 @@ func functionEnv(spec k8s.DenoRuntimeSpec, memoryBytes int64) []string {
 
 // functionConfigHash names everything a running runtime must match; a different one replaces it.
 func functionConfigHash(spec k8s.DenoRuntimeSpec) string {
-	sum := sha256.Sum256([]byte(fmt.Sprint(spec.Image, "|", spec.RuntimeSecret, "|", spec.Tier, "|", spec.ProvisioningURL, "|",
+	// "file" marks the secret as a file: a runtime made when it was in the environment is replaced.
+	sum := sha256.Sum256([]byte(fmt.Sprint("file|", spec.Image, "|", spec.RuntimeSecret, "|", spec.Tier, "|", spec.ProvisioningURL, "|",
 		edgefn.EgressEnvValue(edgefn.MergeEgressHosts(spec.AllowedHosts, spec.PlatformHosts)))))
 	return hex.EncodeToString(sum[:8])
 }
@@ -424,7 +459,12 @@ func (f *FunctionRuntime) secretVolumeName(scope string) string {
 	return f.apps.volumeName("fnsecret-" + shortHash(scope, 12))
 }
 
+// removeSecretVolume removes the volume after the filler a crash or a failed removal may have left: a
+// volume in use cannot be removed, and would block the project's next start and its deletion.
 func (f *FunctionRuntime) removeSecretVolume(ctx context.Context, scope string) error {
+	if err := f.engine.ContainerRemove(ctx, f.secretVolumeName(scope)+"-fill", container.RemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
+		return fmt.Errorf("remove the secret volume's leftover filler: %w", err)
+	}
 	if err := f.engine.VolumeRemove(ctx, f.secretVolumeName(scope), false); err != nil && !errdefs.IsNotFound(err) {
 		return fmt.Errorf("remove the function runtime's secret volume: %w", err)
 	}
@@ -453,9 +493,6 @@ func (f *FunctionRuntime) makeSecretVolume(ctx context.Context, scope, secret st
 
 func (f *FunctionRuntime) fillSecretVolume(ctx context.Context, scope, name, owner, secret string) error {
 	filler := f.secretVolumeName(scope) + "-fill"
-	if err := f.engine.ContainerRemove(ctx, filler, container.RemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
-		return fmt.Errorf("remove the secret volume's leftover filler: %w", err)
-	}
 	created, err := f.engine.ContainerCreate(ctx, &container.Config{Image: f.apps.opts.ToolsImage, Labels: map[string]string{
 		labelManaged: "true", labelComponent: componentFunctionFiller, engineproxy.SharedFillLabel: "true", engineproxy.FunctionOwnerLabel: owner,
 	}}, &container.HostConfig{
