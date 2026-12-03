@@ -19,12 +19,20 @@ type Projects struct {
 	mu        sync.Mutex
 	projects  map[string]domain.Project
 	databases map[string]string // database id to container id
+	backups   map[string]bool   // containers a service backup still belongs to
 	minted    int
+}
+
+// HoldBackups says a service backup belongs to the container, so a delete of it is refused.
+func (p *Projects) HoldBackups(containerID string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.backups[containerID] = true
 }
 
 // NewProjects returns an empty store.
 func NewProjects() *Projects {
-	return &Projects{projects: map[string]domain.Project{}, databases: map[string]string{}}
+	return &Projects{projects: map[string]domain.Project{}, databases: map[string]string{}, backups: map[string]bool{}}
 }
 
 // FindProject reads one container.
@@ -195,6 +203,9 @@ func (w *fakeWriter) DeleteProject(_ context.Context, id string) error {
 	if _, ok := w.projects[id]; !ok {
 		return storage.ErrContainerNotFound
 	}
+	if w.store.backups[id] {
+		return storage.ErrContainerHasBackups
+	}
 	delete(w.projects, id)
 	return nil
 }
@@ -210,6 +221,9 @@ func (w *fakeWriter) DeleteEmptyProject(_ context.Context, id string) error {
 		if container == id {
 			return storage.ErrContainerNotEmpty
 		}
+	}
+	if w.store.backups[id] {
+		return storage.ErrContainerHasBackups
 	}
 	delete(w.projects, id)
 	return nil

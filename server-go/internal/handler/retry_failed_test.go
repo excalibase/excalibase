@@ -190,11 +190,11 @@ func TestRetryFailedAnswersEachRefusalPlainly(t *testing.T) {
 			}
 		}, http.StatusTooManyRequests, "try again after"},
 		"backups cannot be cleared": {func(f *retryRouteFixture) { f.svc.SetBackupPurger(nil) }, http.StatusConflict, "backups could not be cleared yet"},
-		"single host": {func(f *retryRouteFixture) {
+		"another deployment mode": {func(f *retryRouteFixture) {
 			row, _ := f.store.FindByProjectID(f.projectID)
 			row.DeploymentMode = domain.ModeDocker
 			_ = f.store.Update(row)
-		}, http.StatusConflict, "not available on a single host"},
+		}, http.StatusConflict, "created in another deployment mode than this install runs"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

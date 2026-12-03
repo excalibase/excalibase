@@ -368,6 +368,7 @@ services:
       # Slow-queries page and tool (EXC-654): new Postgres projects keep pg_stat_statements,
       # older ones turn it on from the page with one restart (EXC-673).
       FEATURE_SLOWQUERIES: ${FEATURE_SLOWQUERIES:-false}
+      FEATURE_BACKFILL: ${FEATURE_BACKFILL:-false}
       # Request charts (EXC-656): graphql and auth count per project, read once a minute
       # over the metrics network only (EXC-673). Turns their counters on too, below.
       FEATURE_REQUESTMETRICS: ${FEATURE_REQUESTMETRICS:-true}

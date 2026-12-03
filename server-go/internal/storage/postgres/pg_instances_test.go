@@ -139,6 +139,10 @@ func TestInstances_DeleteRemovesProjectOwnedRows(t *testing.T) {
 	if others := syncInt(t, store, `SELECT count(*) FROM project_members WHERE project_id = 'proj-other01'`); others != 1 {
 		t.Errorf("project_members: other project's row count = %d, want 1", others)
 	}
+	// A backfill job can be resumed, so one left behind could run its statement against a later project given the same id.
+	if left := syncInt(t, store, `SELECT count(*) FROM backfill_jobs WHERE project_id = $1`, inst.ProjectID); left != 0 {
+		t.Errorf("backfill_jobs still holds %d row(s) for the deleted project", left)
+	}
 	for _, owned := range projectOwnedTables {
 		table := owned.name
 		var left int
@@ -180,6 +184,7 @@ func seedProjectOwnedRows(t *testing.T, store *Store, projectID string) {
 		`INSERT INTO request_metric_totals (project_id, family, updated_at) VALUES ($1, 'graphql', now())`,
 		`INSERT INTO log_drains (id, project_id, name, kind, cursor_ns, next_attempt_at) VALUES ($1||'-ld', $1, 'n', 'https', 0, now())`,
 		`INSERT INTO retry_attempts (project_id, attempted_at) VALUES ($1, now())`,
+		`INSERT INTO backfill_jobs (id, project_id, dialect, table_name, key_column, statement, batch_size, status) VALUES ($1||'-bf', $1, 'postgres', 't', 'id', 'UPDATE t SET a = 1', 100, 'stopped')`,
 	}
 	for _, stmt := range statements {
 		if _, err := store.DB().Exec(stmt, projectID); err != nil {

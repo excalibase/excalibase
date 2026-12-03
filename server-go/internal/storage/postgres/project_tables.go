@@ -24,6 +24,7 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	// Database-level: stay on the database id. Storage and edge functions are here because end users are verified per database.
 	"api_permissions":                   ScopeDatabase,
 	"backup_records":                    ScopeDatabase,
+	"backfill_jobs":                     ScopeDatabase,
 	"backup_schedules":                  ScopeDatabase,
 	"due_work":                          ScopeDatabase,
 	"database_endpoint_allowed_sources": ScopeDatabase,
