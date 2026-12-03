@@ -148,9 +148,6 @@ func checkListenerConfig(cfg config.AppConfig) {
 	if err := cfg.CheckStudioURL(); err != nil {
 		log.Fatal(err)
 	}
-	if err := cfg.CheckDBGuard(); err != nil {
-		log.Fatal(err)
-	}
 	warnings, err := cfg.CheckCookieIsolation()
 	if err != nil {
 		log.Fatal(err)
@@ -182,6 +179,9 @@ func checkListenerConfig(cfg config.AppConfig) {
 // checkBootPolicy stops the boot on a trust, credits or measurement setting that cannot work.
 func checkBootPolicy(cfg config.AppConfig, sqlStore storage.PlatformStore) {
 	if err := trustBackfillCheck(cfg, sqlStore); err != nil {
+		log.Fatal(err)
+	}
+	if err := cfg.CheckDBGuard(); err != nil {
 		log.Fatal(err)
 	}
 	if err := creditsBootCheck(cfg); err != nil {

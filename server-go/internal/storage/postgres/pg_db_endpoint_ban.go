@@ -11,8 +11,6 @@ import (
 
 var _ storage.DBBanStore = (*Store)(nil)
 
-const dbBanColumns = `project_id, cidr, reason, origin, note, created_by, created_at, expires_at, hits`
-
 func scanDBBan(row interface{ Scan(...any) error }) (domain.DBEndpointBan, error) {
 	var ban domain.DBEndpointBan
 	var reason, origin string
@@ -24,7 +22,7 @@ func scanDBBan(row interface{ Scan(...any) error }) (domain.DBEndpointBan, error
 // ListDBBans returns the project's bans still in force at now.
 func (s *Store) ListDBBans(ctx context.Context, projectID string, now time.Time) ([]domain.DBEndpointBan, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT `+dbBanColumns+` FROM database_endpoint_bans WHERE project_id = $1 AND expires_at > $2 ORDER BY created_at, cidr`, projectID, now)
+		`SELECT project_id, cidr, reason, origin, note, created_by, created_at, expires_at, hits FROM database_endpoint_bans WHERE project_id = $1 AND expires_at > $2 ORDER BY created_at, cidr`, projectID, now)
 	if err != nil {
 		return nil, fmt.Errorf("list blocked addresses: %w", err)
 	}
@@ -46,11 +44,11 @@ func (s *Store) ListDBBans(ctx context.Context, projectID string, now time.Time)
 // SaveDBBan records a ban, keeping the hit count of one it replaces.
 func (s *Store) SaveDBBan(ctx context.Context, ban domain.DBEndpointBan) (domain.DBEndpointBan, error) {
 	saved, err := scanDBBan(s.db.QueryRowContext(ctx, `
-INSERT INTO database_endpoint_bans (`+dbBanColumns+`)
+INSERT INTO database_endpoint_bans (project_id, cidr, reason, origin, note, created_by, created_at, expires_at, hits)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT (project_id, cidr) DO UPDATE SET reason = EXCLUDED.reason, origin = EXCLUDED.origin, note = EXCLUDED.note,
     created_by = EXCLUDED.created_by, created_at = EXCLUDED.created_at, expires_at = EXCLUDED.expires_at
-RETURNING `+dbBanColumns,
+RETURNING project_id, cidr, reason, origin, note, created_by, created_at, expires_at, hits`,
 		ban.ProjectID, ban.CIDR, string(ban.Reason), string(ban.Origin), ban.Note, ban.CreatedBy, ban.CreatedAt, ban.ExpiresAt, ban.Hits))
 	if err != nil {
 		return domain.DBEndpointBan{}, fmt.Errorf("record blocked address: %w", err)
