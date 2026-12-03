@@ -79,7 +79,7 @@ func (p permissionChecker) rule(compare comparison) error {
 	}
 	kind := p.def.kindOf(field)
 	if compare.operator == opIsNull {
-		if _, isFlag := compare.operand.value.(bool); !isFlag {
+		if !isFlag(compare.operand.value) {
 			return fmt.Errorf("_is_null on %q takes true or false", field)
 		}
 		return nil
@@ -171,4 +171,9 @@ func literalItems(operator, text string) []string {
 		items[index] = strings.TrimSpace(items[index])
 	}
 	return items
+}
+
+func isFlag(value any) bool {
+	_, ok := value.(bool)
+	return ok
 }

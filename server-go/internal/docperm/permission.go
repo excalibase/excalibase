@@ -42,8 +42,14 @@ func (p permissionChecker) refusal(operation string) string {
 	return ""
 }
 
+// hasLimit is a row limit that is not null: the engine cannot enforce one on MongoDB.
+func (p permissionChecker) hasLimit() bool {
+	limit, present := p.fields["limit"]
+	return present && !isNull(limit)
+}
+
 func (p permissionChecker) selectPermission() error {
-	if limit, present := p.fields["limit"]; present && !isNull(limit) {
+	if p.hasLimit() {
 		return errors.New("a row limit per role cannot be enforced on MongoDB yet")
 	}
 	if err := p.selectColumns(); err != nil {
@@ -161,7 +167,7 @@ func presetValue(kind, field string, raw json.RawMessage) error {
 	if err != nil {
 		return fmt.Errorf("the preset on %q is not a value", field)
 	}
-	if text, isText := value.(string); isText && looksLikeSessionVariable(text) {
+	if isSessionVariable(value) {
 		return nil
 	}
 	return literalFor(kind, field, value)
@@ -178,6 +184,11 @@ func literalFor(kind, field string, literal any) error {
 		return fmt.Errorf("the value on %q is not a valid %s", field, kind)
 	}
 	return nil
+}
+
+func isSessionVariable(value any) bool {
+	text, isText := value.(string)
+	return isText && looksLikeSessionVariable(text)
 }
 
 func isNull(raw json.RawMessage) bool {

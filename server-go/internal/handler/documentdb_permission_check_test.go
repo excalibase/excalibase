@@ -27,15 +27,18 @@ const (
 	docSelectAll  = `{"filter":{},"columns":"*"}`
 )
 
-// scriptedGuard answers every check the same way.
+// scriptedGuard answers every check the same way, and runs the save when it accepts.
 type scriptedGuard struct {
 	applies bool
 	err     error
 	asked   int
 }
 
-func (g *scriptedGuard) CheckDocumentPermission(context.Context, string, string, string, string, json.RawMessage) (bool, error) {
+func (g *scriptedGuard) SaveDocumentPermission(_ context.Context, _, _, _, _ string, _ json.RawMessage, save func() error) (bool, error) {
 	g.asked++
+	if g.applies && g.err == nil {
+		return true, save()
+	}
 	return g.applies, g.err
 }
 
@@ -81,6 +84,24 @@ func TestAProjectTheDocumentEngineDoesNotServeKeepsTheLiveSchemaCheck(t *testing
 	}
 	if guard.asked != 1 {
 		t.Errorf("the guard was asked %d times", guard.asked)
+	}
+}
+
+func TestAFailedSaveOfADocumentPermissionIsAServerErrorWithoutDetails(t *testing.T) {
+	f := guardedFixture(&scriptedGuard{applies: true})
+	f.store.failWith = errors.New(`pq: relation "api_permissions" does not exist`)
+	w := f.do(http.MethodPut, docOrdersPath, docSelectAll)
+	if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "api_permissions") ||
+		!strings.Contains(w.Body.String(), errPermissionsNotSaved) {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+}
+
+func TestAPermissionWriteThatMeetsARunningDeclarationIsAConflict(t *testing.T) {
+	f := guardedFixture(&scriptedGuard{err: service.ErrProjectOperationRunning, applies: true})
+	w := f.do(http.MethodPut, docOrdersPath, docSelectAll)
+	if w.Code != http.StatusConflict || len(f.store.perms) != 0 {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 }
 

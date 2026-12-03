@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf16"
 )
 
 const (
@@ -31,8 +32,8 @@ type number struct {
 
 var integerToken = regexp.MustCompile(`^-?[0-9]+$`)
 
-func parseNumber(token string) (number, error) {
-	return number{integral: integerToken.MatchString(token), text: token}, nil
+func parseNumber(token string) number {
+	return number{integral: integerToken.MatchString(token), text: token}
 }
 
 // scalarText is PermissionTranslator.scalar: the literal as text, only when its
@@ -98,7 +99,7 @@ func parsesAsInteger(text string, bits uint) bool {
 // timestampForm is an ISO-8601 date and time, with seconds and a zone (what
 // Instant.parse reads) or without a zone, seconds optional (what
 // LocalDateTime.parse reads).
-var timestampForm = regexp.MustCompile(`^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})?$`)
+var timestampForm = regexp.MustCompile(`^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(Z|[+-](\d{2}):(\d{2}))?$`)
 
 // parsesAsTimestamp is Instant.parse, then LocalDateTime.parse.
 func parsesAsTimestamp(text string) bool {
@@ -106,8 +107,7 @@ func parsesAsTimestamp(text string) bool {
 	if parts == nil {
 		return false
 	}
-	zoned := parts[7] != ""
-	if zoned && parts[6] == "" {
+	if parts[7] != "" && (parts[6] == "" || !offsetInRange(parts[8], parts[9])) {
 		return false
 	}
 	var field [6]int
@@ -120,11 +120,19 @@ func parsesAsTimestamp(text string) bool {
 		hour < 24 && minute < 60 && second < 60
 }
 
+// offsetInRange is ZoneOffset's range: up to 18:00 either way, minutes below 60.
+func offsetInRange(hours, minutes string) bool {
+	h, _ := strconv.Atoi(hours)
+	m, _ := strconv.Atoi(minutes)
+	return m < 60 && (h < 18 || (h == 18 && m == 0))
+}
+
 // likeUsable is Predicates.likeToRegex returning something: a pattern ending in
 // an escape, with too many segments or too long, cannot be matched safely.
 func likeUsable(pattern string) bool {
 	segments, escapedEnd := 1, false
 	runes := []rune(pattern)
+	units := len(utf16.Encode(runes))
 	for at := 0; at < len(runes); at++ {
 		switch runes[at] {
 		case '\\':
@@ -139,13 +147,16 @@ func likeUsable(pattern string) bool {
 			}
 		}
 	}
-	return !escapedEnd && segments <= maxLikeSegments+1 && len(runes) <= maxLikeLength
+	return !escapedEnd && segments <= maxLikeSegments+1 && units <= maxLikeLength
 }
 
 func isClaim(text string) bool {
 	return strings.HasPrefix(text, claimOpen) && strings.HasSuffix(text, claimClose)
 }
 
+// paddedOrEmpty is String.strip() changing the text, or it being empty. Java's
+// strip also trims the control separators U+001C to U+001F, which unicode.IsSpace
+// leaves alone.
 func paddedOrEmpty(text string) bool {
-	return text == "" || strings.TrimFunc(text, unicode.IsSpace) != text
+	return text == "" || strings.TrimFunc(text, func(r rune) bool { return unicode.IsSpace(r) || (r >= 0x1c && r <= 0x1f) }) != text
 }

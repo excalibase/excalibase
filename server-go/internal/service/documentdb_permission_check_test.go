@@ -42,8 +42,13 @@ func selectRule(table, definition string) domain.TablePermissions {
 	return domain.TablePermissions{Table: table, Role: permissionRole, Select: json.RawMessage(definition)}
 }
 
+// saves counts how many times a permission was actually stored.
+type saves struct{ n int }
+
+func (c *saves) save() error { c.n++; return nil }
+
 func (h *mongoUsersHarness) check(table, operation, definition string) (bool, error) {
-	return h.svc.CheckDocumentPermission(context.Background(), mongoProject, table, permissionRole, operation, json.RawMessage(definition))
+	return h.svc.SaveDocumentPermission(context.Background(), mongoProject, table, permissionRole, operation, json.RawMessage(definition), (&saves{}).save)
 }
 
 func TestAPermissionNamingADeclaredCollectionPasses(t *testing.T) {
@@ -81,7 +86,7 @@ func TestAPermissionNamingAnUndeclaredCollectionOrColumnIsRefusedByName(t *testi
 
 func (h *mongoUsersHarness) expectNotApplied(t *testing.T, project, table string) {
 	t.Helper()
-	applies, err := h.svc.CheckDocumentPermission(context.Background(), project, table, permissionRole, "select", json.RawMessage(selectAll))
+	applies, err := h.svc.SaveDocumentPermission(context.Background(), project, table, permissionRole, "select", json.RawMessage(selectAll), (&saves{}).save)
 	if applies || err != nil {
 		t.Errorf("%s %s: applies %v err %v", project, table, applies, err)
 	}
@@ -195,5 +200,68 @@ func TestADeclarationNeedsToReadThePermissionsItIsJudgedAgainst(t *testing.T) {
 	h.svc.SetFeatures(features.NewStatic(features.DocumentDBEngine))
 	if err := h.declare(ownedOrders); !errors.Is(err, ErrDocumentPermissionsUnavailable) {
 		t.Fatalf("no permission source must refuse, not skip the check: %v", err)
+	}
+}
+
+func TestARefusedPermissionIsNeverSavedAndAnAcceptedOneIsSavedOnce(t *testing.T) {
+	h := newMongoUsersHarness(t).withPermissions(nil)
+	if err := h.declare(ownedOrders); err != nil {
+		t.Fatal(err)
+	}
+	stored := &saves{}
+	save := func(table string) error {
+		_, err := h.svc.SaveDocumentPermission(context.Background(), mongoProject, table, permissionRole, "select", json.RawMessage(selectAll), stored.save)
+		return err
+	}
+	if err := save("appdb.ghost"); err == nil || stored.n != 0 {
+		t.Fatalf("refused: err %v saved %d", err, stored.n)
+	}
+	if err := save(ordersTable); err != nil || stored.n != 1 {
+		t.Fatalf("accepted: err %v saved %d", err, stored.n)
+	}
+}
+
+func TestAFailedSaveIsReportedAsItself(t *testing.T) {
+	h := newMongoUsersHarness(t).withPermissions(nil)
+	if err := h.declare(ownedOrders); err != nil {
+		t.Fatal(err)
+	}
+	broken := errors.New("store down")
+	applies, err := h.svc.SaveDocumentPermission(context.Background(), mongoProject, ordersTable, permissionRole, "select",
+		json.RawMessage(selectAll), func() error { return broken })
+	if !applies || !errors.Is(err, broken) {
+		t.Fatalf("applies %v err %v", applies, err)
+	}
+}
+
+// The permission is checked and stored under the project lease, so a declaration
+// cannot slip in between and leave a stored rule the engine refuses.
+func TestAPermissionIsStoredWhileTheProjectLeaseIsHeld(t *testing.T) {
+	h := newMongoUsersHarness(t).withPermissions(nil)
+	if err := h.declare(ownedOrders); err != nil {
+		t.Fatal(err)
+	}
+	var meanwhile error
+	_, err := h.svc.SaveDocumentPermission(context.Background(), mongoProject, ordersTable, permissionRole, "select",
+		json.RawMessage(selectAll), func() error {
+			meanwhile = h.declare(`[{"name":"orders"}]`)
+			return nil
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(meanwhile, ErrProjectOperationRunning) {
+		t.Fatalf("a declaration made while the permission was being stored: %v", meanwhile)
+	}
+}
+
+func TestACheckThatCannotReadTheDeclarationFailsClosed(t *testing.T) {
+	h := newMongoUsersHarness(t).withPermissions(nil)
+	h.svc.SetVault(nil)
+	stored := &saves{}
+	applies, err := h.svc.SaveDocumentPermission(context.Background(), mongoProject, ordersTable, permissionRole, "select",
+		json.RawMessage(selectAll), stored.save)
+	if !errors.Is(err, ErrMongoUsersUnavailable) || stored.n != 0 {
+		t.Fatalf("applies %v err %v saved %d: with no vault the declaration cannot be read, so nothing is stored", applies, err, stored.n)
 	}
 }

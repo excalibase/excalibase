@@ -12,7 +12,7 @@ import (
 // The expression tree the engine's BoolExpParser builds from a filter or check.
 // Only its shape matters here: the engine enforces a flat comparison group and
 // nothing else.
-type expression interface{}
+type expression any
 
 type (
 	// matchAll is the empty object.
@@ -193,23 +193,19 @@ func decodeValue(raw json.RawMessage) (any, error) {
 	if err := decoder.Decode(&value); err != nil {
 		return nil, err
 	}
-	return numbered(value)
+	return numbered(value), nil
 }
 
-func numbered(value any) (any, error) {
+func numbered(value any) any {
 	switch typed := value.(type) {
 	case json.Number:
 		return parseNumber(string(typed))
 	case []any:
 		for index, item := range typed {
-			converted, err := numbered(item)
-			if err != nil {
-				return nil, err
-			}
-			typed[index] = converted
+			typed[index] = numbered(item)
 		}
 	}
-	return value, nil
+	return value
 }
 
 func decodeObject(raw json.RawMessage) (map[string]json.RawMessage, error) {

@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -180,6 +181,30 @@ func validatePresets(value json.RawMessage) error {
 		if json.Unmarshal(preset, &text) == nil && looksLikeSessionVariable(text) && !IsSessionVariable(text) {
 			return fmt.Errorf("preset %q: %q is not a valid session variable", column, text)
 		}
+		if err := readableNumber(preset); err != nil {
+			return fmt.Errorf("preset %q: %w", column, err)
+		}
+	}
+	return nil
+}
+
+// readableNumber refuses a number the engine cannot read back. The database
+// renders 1e1000 as a thousand digits, and the engine's JSON reader stops at
+// that length, which would make it refuse the whole project's permissions.
+func readableNumber(raw json.RawMessage) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var value any
+	if decoder.Decode(&value) != nil {
+		return nil
+	}
+	token, isNumber := value.(json.Number)
+	if !isNumber {
+		return nil
+	}
+	parsed, err := strconv.ParseFloat(string(token), 64)
+	if err != nil || (parsed == 0 && strings.ContainsAny(string(token), "123456789")) {
+		return errors.New("is a number too large or too small to be stored")
 	}
 	return nil
 }

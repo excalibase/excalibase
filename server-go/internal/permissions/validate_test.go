@@ -229,3 +229,20 @@ func TestIsSessionVariable(t *testing.T) {
 		}
 	}
 }
+
+// The engine reads a permission document with a number length limit: a preset
+// like 1e1000 is stored as a thousand digits, and the engine then fails to read
+// the whole document, for every role of the project.
+func TestAPresetNumberTooLargeToReadIsRefused(t *testing.T) {
+	for _, body := range []string{
+		`{"check":{},"columns":["a"],"set":{"total":1e1000}}`,
+		`{"check":{},"columns":["a"],"set":{"total":-1e1000}}`,
+	} {
+		if _, err := NormalizePermission("insert", []byte(body)); err == nil || !strings.Contains(err.Error(), "total") {
+			t.Errorf("%s: %v", body, err)
+		}
+	}
+	if _, err := NormalizePermission("insert", []byte(`{"check":{},"columns":["a"],"set":{"total":1e300,"n":-5,"x":"y"}}`)); err != nil {
+		t.Errorf("a large but readable number: %v", err)
+	}
+}

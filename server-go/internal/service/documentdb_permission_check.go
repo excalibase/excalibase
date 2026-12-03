@@ -69,31 +69,56 @@ func (s *ProvisioningService) SetDocumentPermissions(source DocumentPermissionSo
 	s.documentPermissions = source
 }
 
-// CheckDocumentPermission judges one permission of a project against its
-// declared collections. applies is false when the engine does not serve the
-// project's documents, where the permission is judged against the database
-// instead.
-func (s *ProvisioningService) CheckDocumentPermission(ctx context.Context, projectID, table, role, operation string,
-	definition json.RawMessage) (applies bool, err error) {
-	if !s.documentEngineOn() {
-		return false, nil
+// SaveDocumentPermission judges one permission of a project against its
+// declared collections and, when the engine would accept it, runs save, all
+// under the project lease that a declaration also takes: no declaration can
+// land between the check and the save and leave a stored rule the engine
+// refuses. applies is false when the engine does not serve the project's
+// documents (the permission is then judged against the database instead, and
+// save is not run). An error from save is returned as it is.
+func (s *ProvisioningService) SaveDocumentPermission(ctx context.Context, projectID, table, role, operation string,
+	definition json.RawMessage, save func() error) (applies bool, err error) {
+	if _, served, err := s.documentsServed(projectID); err != nil || !served {
+		return false, err
 	}
-	inst, err := s.store.FindByProjectID(projectID)
+	inst, release, err := s.holdProject(ctx, projectID, OperationMongoUsers, requireActive)
 	if err != nil {
-		return false, fmt.Errorf(readProjectFailed, projectID, err)
+		return true, err
 	}
-	if inst == nil || !inst.DocumentDB {
-		return false, nil
-	}
-	declared, err := s.declaredCollections(projectID)
-	if err != nil || !domain.HasDeclaredCollections(declared) {
+	defer release()
+	declared, served, err := s.documentsServed(projectID)
+	if err != nil || !served {
 		return false, err
 	}
 	catalog, err := docperm.ParseCatalog(inst.DatabaseName, declared)
 	if err != nil {
 		return true, err
 	}
-	return true, catalog.Check(table, role, operation, definition)
+	if err := catalog.Check(table, role, operation, definition); err != nil {
+		return true, err
+	}
+	return true, save()
+}
+
+// documentsServed says whether the document engine serves the project: the
+// feature on, a DocumentDB project, and at least one collection declared. It
+// returns the declaration.
+func (s *ProvisioningService) documentsServed(projectID string) (declared string, served bool, err error) {
+	if !s.documentEngineOn() {
+		return "", false, nil
+	}
+	inst, err := s.store.FindByProjectID(projectID)
+	if err != nil {
+		return "", false, fmt.Errorf(readProjectFailed, projectID, err)
+	}
+	if inst == nil || !inst.DocumentDB {
+		return "", false, nil
+	}
+	declared, err = s.declaredCollections(projectID)
+	if err != nil || !domain.HasDeclaredCollections(declared) {
+		return "", false, err
+	}
+	return declared, true, nil
 }
 
 // refuseOrphans stops a declaration that would leave a saved rule the engine

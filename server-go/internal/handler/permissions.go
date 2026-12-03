@@ -51,12 +51,12 @@ type FunctionInspector interface {
 // DocumentPermissionGuard judges a permission of a DocumentDB project against
 // the collections it declared, with the engine's own rules (EXC-930).
 type DocumentPermissionGuard interface {
-	// CheckDocumentPermission says whether the project's documents are served
-	// by the document engine (applies), and if so why the engine would refuse
-	// the permission. Where it does not apply the permission is judged against
-	// the project database instead.
-	CheckDocumentPermission(ctx context.Context, projectID, table, role, operation string,
-		definition json.RawMessage) (applies bool, err error)
+	// SaveDocumentPermission checks the permission and, if the engine would
+	// accept it, runs save, under the project's lease. applies is false when the
+	// document engine does not serve the project: the permission is then judged
+	// against the project database instead and save has not run.
+	SaveDocumentPermission(ctx context.Context, projectID, table, role, operation string,
+		definition json.RawMessage, save func() error) (applies bool, err error)
 }
 
 // PermissionHandler serves a project's API permissions.
@@ -148,13 +148,9 @@ func (h *PermissionHandler) PutPermission(w http.ResponseWriter, r *http.Request
 		httpError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if !h.matchesProject(w, r, perm, definition) {
-		return
-	}
 	perm.Definition = definition
-	created, err := h.store.PutPermission(r.Context(), perm)
-	if err != nil {
-		h.saveFailed(w, perm.ProjectID, err)
+	created, ok := h.checkAndSave(w, r, perm)
+	if !ok {
 		return
 	}
 	op := domain.OpChangeUpdate
@@ -185,19 +181,34 @@ func (h *PermissionHandler) DeletePermission(w http.ResponseWriter, r *http.Requ
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// matchesProject judges a permission against what the project's engine serves:
-// the declared collections of a DocumentDB project, else its live schema.
-func (h *PermissionHandler) matchesProject(w http.ResponseWriter, r *http.Request, perm domain.TablePermission,
-	definition json.RawMessage) bool {
-	if h.documents == nil {
-		return h.matchesLiveSchema(w, r, perm, definition)
+// checkAndSave judges a permission against what the project's engine serves
+// and stores it: the declared collections of a DocumentDB project (checked and
+// stored under the project lease), else the live schema.
+func (h *PermissionHandler) checkAndSave(w http.ResponseWriter, r *http.Request, perm domain.TablePermission) (created, ok bool) {
+	var saveErr error
+	save := func() error {
+		created, saveErr = h.store.PutPermission(r.Context(), perm)
+		return saveErr
 	}
-	applies, err := h.documents.CheckDocumentPermission(r.Context(), perm.ProjectID, perm.Table, perm.Role,
-		perm.Operation, definition)
-	if err == nil && !applies {
-		return h.matchesLiveSchema(w, r, perm, definition)
+	if h.documents != nil {
+		applies, err := h.documents.SaveDocumentPermission(r.Context(), perm.ProjectID, perm.Table, perm.Role,
+			perm.Operation, perm.Definition, save)
+		if saveErr != nil {
+			h.saveFailed(w, perm.ProjectID, saveErr)
+			return false, false
+		}
+		if applies || err != nil {
+			return created, documentVerdict(w, perm.ProjectID, err)
+		}
 	}
-	return documentVerdict(w, perm.ProjectID, err)
+	if !h.matchesLiveSchema(w, r, perm, perm.Definition) {
+		return false, false
+	}
+	if err := save(); err != nil {
+		h.saveFailed(w, perm.ProjectID, err)
+		return false, false
+	}
+	return created, true
 }
 
 // documentVerdict answers a refused or failed document check; nil is a pass.
@@ -210,6 +221,8 @@ func documentVerdict(w http.ResponseWriter, projectID string, err error) bool {
 		httpError(w, refused.Error(), http.StatusUnprocessableEntity)
 	case errors.Is(err, service.ErrMongoUsersUnavailable):
 		httpError(w, err.Error(), http.StatusServiceUnavailable)
+	case errors.Is(err, service.ErrProjectOperationRunning) || unsettledOr(err, 0) != 0:
+		httpError(w, safeError(err), http.StatusConflict)
 	default:
 		log.Printf("permissions: check against the declared collections of %s: %v", projectID, err)
 		httpError(w, "the permission could not be checked against the declared collections", http.StatusInternalServerError)
