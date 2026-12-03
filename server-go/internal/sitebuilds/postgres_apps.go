@@ -16,10 +16,10 @@ import (
 // The two connection reads select the columns scanAppConnection reads, in its order.
 const (
 	appConnectionSQL = `SELECT app_id, project_id, provider, installation_id, repository_id, repository, branch, builder,
-	root_dir, dockerfile_path, build_args, connected_by, COALESCE(inactive_reason, ''), created_at, updated_at
+	root_dir, dockerfile_path, build_args, connected_by, COALESCE(inactive_reason, ''), created_at, updated_at, preview_settings
 	FROM app_git_connections WHERE project_id = $1 AND app_id = $2`
 	appConnectionsForPushSQL = `SELECT app_id, project_id, provider, installation_id, repository_id, repository, branch, builder,
-	root_dir, dockerfile_path, build_args, connected_by, COALESCE(inactive_reason, ''), created_at, updated_at
+	root_dir, dockerfile_path, build_args, connected_by, COALESCE(inactive_reason, ''), created_at, updated_at, preview_settings
 	FROM app_git_connections WHERE provider = $1 AND installation_id = $2 AND repository_id = $3 AND branch = $4`
 )
 
@@ -30,14 +30,18 @@ const cancelAppBuildsSQL = `UPDATE site_builds SET status = 'CANCELLED', failure
 
 func scanAppConnection(row scanner) (*AppConnection, error) {
 	var connection AppConnection
-	var args []byte
+	var args, previews []byte
 	settings := &connection.Settings
 	err := row.Scan(&connection.AppID, &connection.ProjectID, &connection.Provider, &connection.InstallationID, &connection.RepositoryID,
 		&connection.Repository, &settings.Branch, &settings.Builder, &settings.RootDir, &settings.DockerfilePath, &args,
-		&connection.ConnectedBy, &connection.InactiveReason, &connection.CreatedAt, &connection.UpdatedAt)
+		&connection.ConnectedBy, &connection.InactiveReason, &connection.CreatedAt, &connection.UpdatedAt, &previews)
 	if err != nil {
 		return nil, err
 	}
+	if err := json.Unmarshal(previews, &connection.Previews); err != nil {
+		return nil, fmt.Errorf("decode preview settings: %w", err)
+	}
+	connection.Previews = connection.Previews.normalised()
 	if err := json.Unmarshal(args, &settings.BuildArgs); err != nil {
 		return nil, fmt.Errorf("decode build arguments: %w", err)
 	}
@@ -73,6 +77,28 @@ func (s *PostgresStore) SaveAppConnection(ctx context.Context, connection *AppCo
 		return fmt.Errorf("save the app's repository: %w", err)
 	}
 	return requireTouched(result, apphost.ErrAppNotFound)
+}
+
+func (s *PostgresStore) SaveAppPreviewMode(ctx context.Context, projectID, appID, mode string) error {
+	return s.mergeAppPreviewSettings(ctx, projectID, appID, map[string]string{"mode": mode})
+}
+
+func (s *PostgresStore) SaveAppPreviewAccess(ctx context.Context, projectID, appID string, access PreviewAccess) error {
+	return s.mergeAppPreviewSettings(ctx, projectID, appID, access)
+}
+
+// mergeAppPreviewSettings writes the given keys in one statement, leaving the others as they are.
+func (s *PostgresStore) mergeAppPreviewSettings(ctx context.Context, projectID, appID string, keys any) error {
+	encoded, err := json.Marshal(keys)
+	if err != nil {
+		return fmt.Errorf("encode preview settings: %w", err)
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE app_git_connections SET preview_settings = preview_settings || $3::jsonb, updated_at = NOW()
+		WHERE app_id = $1 AND project_id = $2`, appID, projectID, encoded)
+	if err != nil {
+		return fmt.Errorf("save preview settings: %w", err)
+	}
+	return requireTouched(result, ErrNotConnected)
 }
 
 func (s *PostgresStore) DeleteAppConnection(ctx context.Context, projectID, appID string) error {

@@ -2946,6 +2946,9 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 				r.With(dev).Put("/secrets/{name}", d.appSecretHandler.Set)
 				// Git builds of apps (EXC-547): dark with appgitbuilds, but a connection can always be removed.
 				d.siteBuilds.apps.Routes(r, dev, features.Require(d.features, features.AppGitBuilds))
+				// Previews of apps (EXC-660) ship dark behind apppreviews, which needs appgitbuilds too.
+				d.siteBuilds.apps.PreviewRoutes(r, dev, custommw.RequireProjectRole(domain.OrgRoleAdmin, store, sqlStore),
+					features.Require(d.features, features.AppPreviews))
 				if d.appDomainHandler != nil {
 					r.Get("/certificate", d.appDomainHandler.HostCertificate)
 					r.Route("/domains", func(r chi.Router) {
