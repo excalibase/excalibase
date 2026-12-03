@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+
+	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 )
 
 // dispatchLock serialises claims across replicas, so the slot count read and the claim are one step.
@@ -175,14 +177,15 @@ func deliverySeen(ctx context.Context, tx *sql.Tx, target Target, delivery strin
 }
 
 // holdAppPreview takes a key-share lock on the app preview a build names, so the preview cannot be deleted before the
-// build commits: its removal waits, then takes the build. A preview already gone is no build to queue. A build with
+// build commits: its removal waits, then takes the build. A preview already gone, or being removed, is no build to queue. A build with
 // no app preview holds nothing.
 func holdAppPreview(ctx context.Context, tx *sql.Tx, build *Build) (bool, error) {
 	if build.Kind != KindApp || build.PreviewID == "" {
 		return true, nil
 	}
 	var one int
-	err := tx.QueryRowContext(ctx, `SELECT 1 FROM app_previews WHERE id = $1 FOR KEY SHARE`, build.PreviewID).Scan(&one)
+	err := tx.QueryRowContext(ctx, `SELECT 1 FROM app_previews WHERE id = $1 AND project_id = $2 AND app_id = $3 AND status <> $4 FOR KEY SHARE`,
+		build.PreviewID, build.ProjectID, build.AppID, apppreviews.StatusRemoving).Scan(&one)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

@@ -189,6 +189,7 @@ func TestPullRequest_ARefusedOpenIsAFailedBuildAndAFailureStatus(t *testing.T) {
 	for name, refusal := range map[string]error{
 		"cap":     apppreviews.ErrLimitReached,
 		"install": apppreviews.ErrInstallFull,
+		"nobox":   apppreviews.ErrNoContainer,
 		"limited": &trust.VerificationRequiredError{Message: "verify your account"},
 	} {
 		bed, previews := prBed(t, PreviewModePullRequests)
@@ -207,6 +208,18 @@ func TestPullRequest_ARefusedOpenIsAFailedBuildAndAFailureStatus(t *testing.T) {
 		if statuses := bed.provider.postedStatuses(); len(statuses) != 1 || statuses[0].State != gitprovider.StatusFailure {
 			t.Errorf("%s: statuses = %+v", name, statuses)
 		}
+	}
+}
+
+func TestPullRequest_AnAppThatIsGoneGetsNoBuildAndNoError(t *testing.T) {
+	bed, previews := prBed(t, PreviewModePullRequests)
+	previews.openErr = apppreviews.ErrNotFound
+	bed.pullRequestEvent(gitprovider.PullRequestOpened, 22, "d-pr-gone")
+	if queued := bed.deliver(t); queued != 0 {
+		t.Fatalf("queued %d", queued)
+	}
+	if builds := bed.store.queuedOf(KindApp); len(builds) != 0 {
+		t.Errorf("a build for an app that is gone: %+v", builds)
 	}
 }
 

@@ -66,6 +66,12 @@ func TestEnqueue_ABuildOfAnAppPreviewThatIsGoneIsNotQueued(t *testing.T) {
 	if queued, err := store.Enqueue(context.Background(), newBuild(appPreview), 10); err != nil || !queued {
 		t.Fatalf("a build of a preview that exists: queued %v, %v", queued, err)
 	}
+	if err := apppreviews.NewPostgresStore(h.SQL()).MarkRemoving(context.Background(), h.Project, appPreview); err != nil {
+		t.Fatal(err)
+	}
+	if queued, err := store.Enqueue(context.Background(), newBuild(appPreview), 10); err != nil || queued {
+		t.Fatalf("a build of a preview being removed: queued %v, %v", queued, err)
+	}
 }
 
 // An app preview's builds go with it, and only its own: a site preview's builds are not touched.

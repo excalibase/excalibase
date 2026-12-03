@@ -158,6 +158,9 @@ func (s *Service) queueAppPreview(ctx context.Context, connection *AppConnection
 	}
 	preview, openErr := s.apps.Previews.Open(ctx, apppreviews.Request{ProjectID: connection.ProjectID, AppID: connection.AppID,
 		Number: pr.Number, CommitSHA: pr.Commit.SHA, Actor: connection.ConnectedBy})
+	if errors.Is(openErr, apppreviews.ErrNotFound) {
+		return false, nil // the app is gone or being deleted: nothing to preview
+	}
 	if openErr != nil && !refusedAppPreview(openErr) {
 		return false, openErr
 	}
@@ -221,7 +224,7 @@ func (s *Service) failPreviewRow(ctx context.Context, projectID, previewID, reas
 // refusedAppPreview is a refusal the pull request is told about instead of an error to retry.
 func refusedAppPreview(err error) bool {
 	return errors.Is(err, apppreviews.ErrLimitReached) || errors.Is(err, apppreviews.ErrInstallFull) ||
-		errors.Is(err, apppreviews.ErrRemoving) || errors.Is(err, trust.ErrVerificationRequired)
+		errors.Is(err, apppreviews.ErrRemoving) || errors.Is(err, apppreviews.ErrNoContainer) || errors.Is(err, trust.ErrVerificationRequired)
 }
 
 // refusalText is a refusal in words that are safe on a commit, which anyone who reads a public repository sees.
