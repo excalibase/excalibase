@@ -252,6 +252,35 @@ func TestSetPermissionReturnsTheEnginesRefusal(t *testing.T) {
 	}
 }
 
+// EXC-930: a DocumentDB project's permission is judged against the collections it
+// declared; the 422 that names the collection reaches the caller word for word,
+// and the tool says up front how a DocumentDB permission is named.
+func TestSetPermissionReturnsTheDocumentEnginesRefusal(t *testing.T) {
+	routes := newFakeRoutes()
+	routes.on(http.MethodPut, provisionA+"/permissions/tables/appdb.ghost/roles/user/select", http.StatusUnprocessableEntity,
+		`{"error":"the select permission on collection \"ghost\" for role user: ghost is not a declared collection (declared: orders)","status":422}`)
+	cs := session(t, routes, &recordingAudit{}, writeCaller())
+	res := callTool(t, cs, "set_permission", map[string]any{"project_id": testProjectA, "table": "appdb.ghost", "role": "user",
+		"operation": "select", "permission": map[string]any{"filter": map[string]any{}, "columns": "*"}})
+	if !res.IsError || !strings.Contains(resultText(res), `collection "ghost"`) || !strings.Contains(resultText(res), "declared: orders") {
+		t.Fatalf("res = %s", resultText(res))
+	}
+	listed, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range listed.Tools {
+		if tool.Name != "set_permission" {
+			continue
+		}
+		for _, want := range []string{"DocumentDB", "declared collections", "422"} {
+			if !strings.Contains(tool.Description, want) {
+				t.Errorf("set_permission does not say %q: %s", want, tool.Description)
+			}
+		}
+	}
+}
+
 // A permission saved under public on a MySQL project names no table: the
 // catalogue reads public as the database, so the reply's schema decides.
 func TestListPermissionsFlagsAMySQLProjectsPublicTables(t *testing.T) {

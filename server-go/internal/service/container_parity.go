@@ -68,8 +68,8 @@ func (j *ContainerParityJob) RunOnce(ctx context.Context) {
 		now := time.Now()
 		return domain.Alert{
 			ID: fmt.Sprintf("container-parity-%d", now.UnixNano()), Severity: containerParitySeverity,
-			Message: fmt.Sprintf("Project containers disagree with the databases the previous release writes: %d unresolved sync errors, %d databases without a container, %d with a missing container, %d out of step, %d rows of container-level tables without a container (see container_sync_errors and the failed-migration and stuck-container-delete runbooks)",
-				parity.UnresolvedErrors, parity.MissingContainerID, parity.DanglingContainerID, parity.Drift, parity.ContainerTableGaps),
+			Message: fmt.Sprintf("Project containers disagree with the databases they mirror: %d unresolved sync errors, %d databases without a container, %d with a missing container, %d out of step (see container_sync_errors and the failed-migration and stuck-container-delete runbooks)",
+				parity.UnresolvedErrors, parity.MissingContainerID, parity.DanglingContainerID, parity.Drift),
 			Timestamp: &domain.FlexTime{Time: now},
 		}
 	})

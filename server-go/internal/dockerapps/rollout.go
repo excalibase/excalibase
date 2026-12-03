@@ -47,19 +47,76 @@ func (r *Runtime) ApplyAppWorkload(ctx context.Context, namespace string, worklo
 		return err
 	}
 	// A retried apply starts this deploy over; Recreate also clears every other deploy.
+	if spec.Prepared && spec.Recreate {
+		createFirst, err := r.canCreateBeforeStop(ctx)
+		if err != nil {
+			return err
+		}
+		if createFirst {
+			return r.swapPrepared(ctx, spec, existing)
+		}
+	}
 	stale := where(existing, func(c container.Summary) bool { return spec.Recreate || c.Labels[labelDeploy] == spec.DeployID })
 	if err := r.retire(ctx, stale); err != nil {
 		return err
 	}
+	ids, err := r.createReplicas(ctx, spec)
+	if err != nil {
+		return err
+	}
+	return r.start(ctx, ids)
+}
+
+// swapPrepared is the switch of a disk app with its new containers made first: they are
+// created while the old ones still serve, so a container that cannot be made fails the deploy
+// before anything stops (a disk app runs one copy, so nothing half-made is left), and the gap is the stop and the start only. At most one container
+// runs on the disk at any step: the new ones start after the old are stopped.
+func (r *Runtime) swapPrepared(ctx context.Context, spec containerSpec, existing []container.Summary) error {
+	retry := where(existing, func(c container.Summary) bool { return c.Labels[labelDeploy] == spec.DeployID })
+	if err := r.retire(ctx, retry); err != nil {
+		return err
+	}
+	ids, err := r.createReplicas(ctx, spec)
+	if err != nil {
+		return err
+	}
+	earlier := where(existing, func(c container.Summary) bool { return c.Labels[labelDeploy] != spec.DeployID })
+	if err := r.retire(ctx, earlier); err != nil {
+		return err
+	}
+	return r.start(ctx, ids)
+}
+
+// canCreateBeforeStop is whether a container made while the old one still runs is safe to leave created.
+// Podman's restart service starts every container with a restart policy, a created one too
+// (`podman start --all --filter restart-policy=unless-stopped` was run to see it), so a reboot between
+// the create and the stop of the old would run two writers on the disk. There the old copy stops first,
+// as in an unprepared deploy. Docker's daemon restarts only what was running before it went down; that
+// is read from its restore code, not run here.
+func (r *Runtime) canCreateBeforeStop(ctx context.Context) (bool, error) {
+	podman, err := IsPodman(ctx, r.engine)
+	if err != nil {
+		return false, err
+	}
+	return !podman, nil
+}
+
+func (r *Runtime) createReplicas(ctx context.Context, spec containerSpec) ([]string, error) {
 	ids := make([]string, 0, spec.Replicas)
 	for replica := range spec.Replicas {
 		id, err := r.createAppContainer(ctx, spec, replica)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		ids = append(ids, id)
 	}
-	return r.start(ctx, ids)
+	return ids, nil
+}
+
+// PrepareAppSwitch has nothing to do on a single host: ApplyAppWorkload pulls the image before it
+// touches any container, and a prepared switch makes the new containers before the old stop.
+func (r *Runtime) PrepareAppSwitch(context.Context, string, string, *k8s.AppWorkload, time.Duration) error {
+	return nil
 }
 
 // requireProject refuses to run one project's app in another's scope.
@@ -273,6 +330,8 @@ func (r *Runtime) DeleteAppWorkload(ctx context.Context, namespace, appID string
 	return r.removeNetworkIfUnused(ctx, project, namespace)
 }
 
+// removeVolumes removes the app disks that carry pairs. A volume without an app label is no app's disk: a database's
+// data volume carries the project label under the same prefix, and goes with its database (EXC-682).
 func (r *Runtime) removeVolumes(ctx context.Context, pairs ...string) error {
 	volumes, err := r.engine.VolumeList(ctx, volume.ListOptions{Filters: labelFilter(pairs...)})
 	if err != nil {
@@ -280,7 +339,7 @@ func (r *Runtime) removeVolumes(ctx context.Context, pairs ...string) error {
 	}
 	var errs []error
 	for _, disk := range volumes.Volumes {
-		if !strings.HasPrefix(disk.Name, r.opts.VolumePrefix) {
+		if !strings.HasPrefix(disk.Name, r.opts.VolumePrefix) || disk.Labels[labelApp] == "" {
 			continue
 		}
 		if err := r.engine.VolumeRemove(ctx, disk.Name, false); err != nil {

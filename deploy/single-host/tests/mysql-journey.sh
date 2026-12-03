@@ -1,6 +1,6 @@
 # Sourced by boot-smoke.sh when MYSQL=1 (EXC-592): MySQL on a single host.
-# A Studio user creates a MySQL project; a client on the host and one in an
-# app container connect over TLS and plaintext is refused; it is backed up,
+# A Studio user creates a MySQL project; a client on the host and one on the internal
+# port (a platform member's address) connect over TLS and plaintext is refused; it is backed up,
 # restored to a second between two writes into a new project and in place to
 # its first backup, paused and resumed; deleting the copy with its backups
 # purges them once the grace period ends (brought forward here).
@@ -19,7 +19,10 @@ mwait() {
   echo "$st"
 }
 # mysql_on <project> <where: host|app> <ssl-mode> <sql>: the catalogue
-# image's client, on the host's loopback port or beside the apps.
+# image's client, on the host's loopback port or on the tenants network. The tenants fence (EXC-683) drops a
+# tenant that reaches another tenant, so the second client runs in the provisioning container's network namespace,
+# a platform member's address, as the platform's own connection does. Real apps reach their database over their
+# project's network (dockerapps/network.go); the "mysql app on its project network" leg below covers it.
 mysql_on() {
   local cred user pass database image port where
   cred=$(mapi "$MAPI/provision/$1/credentials")
@@ -30,7 +33,7 @@ mysql_on() {
     port=$(mapi "$MAPI/projects/$1/db-endpoint" | mjson 'd["port"]')
     where=(--network host -h 127.0.0.1 -P "$port")
   else
-    where=(--network excalibase-tenants -h "excalibase-$1-mysql" -P 3306)
+    where=(--network container:excalibase-provisioning -h "excalibase-$1-mysql" -P 3306)
   fi
   $DOCKER run --rm "${where[@]:0:2}" -e MYSQL_PWD="$pass" --entrypoint mysql "$image" \
     "${where[@]:2}" -u "$user" --ssl-mode="$3" --batch --skip-column-names -e "$4" "$database" 2>&1
@@ -55,10 +58,12 @@ backup_now() {
   done
   mapi "$MAPI/provision/$1/backup/list" | mjson '[b["id"] for b in (d if isinstance(d,list) else d.get("backups",[])) if b.get("status")=="COMPLETED"][-1]'
 }
-backup_keys() {
+# backup_listing <project>: the stored backup objects with their times, for a failure to name.
+backup_listing() {
   $COMPOSE $P run --rm -T --no-deps --entrypoint sh objectstore-setup -c \
-    'rc alias set store "$ENDPOINT" "$BACKUPS_ID" "$BACKUPS_SECRET" >/dev/null && rc ls --recursive store/excalibase-backups/backups/'"$1"'/ 2>/dev/null' 2>/dev/null | grep -c mysql
+    'rc alias set store "$ENDPOINT" "$BACKUPS_ID" "$BACKUPS_SECRET" >/dev/null && rc ls --recursive store/excalibase-backups/backups/'"$1"'/ 2>/dev/null' 2>/dev/null
 }
+backup_keys() { backup_listing "$1" | grep -c mysql; }
 
 echo "== mysql project"
 R=$(mapi -X POST "$MAPI/provision/" -d "{\"projectName\":\"orders\",\"orgId\":\"$ORG\",\"databaseType\":\"MYSQL\",\"mysqlVersion\":\"8.4.9\"}")
@@ -94,7 +99,7 @@ secure=$(mysql_on "$MPID" host REQUIRED "SELECT @@require_secure_transport")
 # Without TLS the password exchange itself fails, before the transport check.
 case "$secure $out" in "1 "*"insecure transport"*|"1 "*"Access denied"*) ok "plaintext is refused (require_secure_transport on)" ;; *) ko "plaintext: $secure ${out:0:300}" ;; esac
 out=$(mysql_on "$MPID" app REQUIRED "SELECT COUNT(*) FROM notes")
-[ "$out" = 3 ] && ok "an app container reads it over TLS" || ko "app client: ${out:0:300}"
+[ "$out" = 3 ] && ok "a platform-member client reads it over the internal port over TLS" || ko "app client: ${out:0:300}"
 # EXC-604: the login apps get is the project's own user, never root, and holds nothing beyond the project's database.
 who=$(mysql_on "$MPID" app REQUIRED "SELECT CURRENT_USER()")
 case "$who" in root@*|"") ko "the app login is '$who'" ;; *) ok "the app login is $who, not root" ;; esac
@@ -103,6 +108,24 @@ global=$(grep -F ' ON *.* ' <<< "$grants" | grep -v '^GRANT USAGE ON ')
 [ -z "$global" ] && [ -n "$grants" ] && ok "no global privileges for the app login" || ko "the app login holds global privileges: ${global:0:300}"
 out=$(mysql_on "$MPID" app REQUIRED "SELECT COUNT(*) FROM excalibase.migrations")
 case "$out" in *"denied"*) ok "the app login is refused on the platform database" ;; *) ko "platform database: ${out:0:300}" ;; esac
+
+# An app reaches its project's MySQL over the project's own network, never over excalibase-tenants (EXC-683).
+# Needs the apps journey's helpers: the shard runs with APPS=1.
+if [ -n "${APPS:-}" ]; then
+  echo "== mysql app on its project network"
+  MA=$(api -X POST "$API/projects/$MPID/apps/" -d "$(app_spec dbclient mysql)")
+  MAID=$(echo "$MA" | json 'd["id"]')
+  [ -n "$MAID" ] || ko "mysql project app create: ${MA:0:300}"
+  api -X POST "$API/projects/$MPID/apps/$MAID/deploy" >/dev/null
+  [ "$(wait_deploy "$MPID" "$MAID")" = succeeded ] && ok "an app deploys into the MySQL project" || ko "mysql project app deploy: $(deploys "$MPID" "$MAID" | head -c 400)"
+  MAC=$(app_container "$MAID")
+  mnets=$($DOCKER inspect "$MAC" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}')
+  [ "$mnets" = "excalibase-net-$MPID " ] && ok "the app is on its project's network only" || ko "mysql project app networks: $mnets"
+  $DOCKER exec "$MAC" nc -z -w 3 "excalibase-$MPID-mysql" 3306 && ok "the app reaches its MySQL over the project network" || ko "the app cannot reach excalibase-$MPID-mysql:3306"
+  api -X DELETE -H 'Prefer: respond-async' "$API/projects/$MPID/apps/$MAID/" -d '{"confirmDeleteDisk":true}' -o /dev/null
+else
+  echo "info: mysql app leg skipped, APPS is not set"
+fi
 
 echo "== mysql backups and restores"
 B1=$(backup_now "$MPID")
@@ -153,6 +176,7 @@ rotation_journey "$MPID" mysql "excalibase-$MPID-mysql"
 echo "== mysql delete purges backups"
 backup_now "$RPID" >/dev/null
 keys=$(backup_keys "$RPID")
+before_deletion=$(backup_listing "$RPID")
 mapi -X PATCH "$MAPI/provision/$RPID/deletion-protection" -d '{"enabled":false}' -o /dev/null
 mapi -X DELETE "$MAPI/provision/$RPID/" -d '{"confirmDeleteBackups":true}' -o /dev/null
 st=$(mwait "$RPID" PENDING_DELETION)
@@ -165,4 +189,8 @@ for i in $(seq 110); do
 done
 left=$(backup_keys "$RPID")
 [ "${keys:-0}" -gt 0 ] && [ "$left" = 0 ] && [ -z "$($DOCKER ps -aq --filter name="excalibase-$RPID-mysql")" ] \
-  && ok "the grace period over, the copy and its backups are gone" || ko "after deletion: $left backup objects left"
+  && [ -z "$($DOCKER volume ls -q --filter name="excalibase-vol-$RPID-mysql")" ] \
+  && ok "the grace period over, the copy, its data volume and its backups are gone" || {
+    ko "after deletion: $left backup objects left, container '$($DOCKER ps -aq --filter name="excalibase-$RPID-mysql")', volume '$($DOCKER volume ls -q --filter name="excalibase-vol-$RPID-mysql")'"
+    echo "info: before the deletion:"; echo "$before_deletion"; echo "info: after:"; backup_listing "$RPID"
+  }

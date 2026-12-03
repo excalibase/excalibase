@@ -9,6 +9,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/adminconsole"
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/planbudget"
 	"github.com/lib/pq"
 )
 
@@ -199,10 +200,9 @@ const listUsersBase = `
 			GROUP BY o.owner_id
 		), running AS (
 			SELECT o.owner_id AS user_id, COUNT(*) AS apps
-			FROM apps ap
-			JOIN database_instances di ON di.project_id = ap.project_id
-			JOIN orgs o ON o.id = di.org_id
-			WHERE ap.status = $1
+			FROM ` + planbudget.OrgAppsFrom + `
+			JOIN orgs o ON o.id = ` + planbudget.AppOrgID + `
+			WHERE a.status = $1
 			GROUP BY o.owner_id
 		)
 		SELECT u.id, u.email, u.username, u.role, ` + statusExpr + `,
@@ -230,9 +230,9 @@ const listOrgsBase = `
 			FROM database_instances di LEFT JOIN usage ON usage.project_id = di.project_id
 			GROUP BY di.org_id
 		), per_app AS (
-			SELECT di.org_id, COUNT(*) AS running
-			FROM apps ap JOIN database_instances di ON di.project_id = ap.project_id
-			WHERE ap.status = $1 GROUP BY di.org_id
+			SELECT ` + planbudget.AppOrgID + ` AS org_id, COUNT(*) AS running
+			FROM ` + planbudget.OrgAppsFrom + `
+			WHERE a.status = $1 AND ` + planbudget.AppOrgID + ` IS NOT NULL GROUP BY 1
 		)
 		SELECT o.id, o.name, o.slug, o.tier, o.owner_id, COALESCE(u.email, ''), ` + statusExpr + `,
 		       COALESCE(per_project.projects, 0), COALESCE(per_app.running, 0),

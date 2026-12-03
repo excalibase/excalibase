@@ -68,6 +68,7 @@ type DeployConfig struct {
 	Port            int            `json:"port"`
 	Internal        bool           `json:"internal,omitempty"`
 	InternalPorts   []InternalPort `json:"internalPorts,omitempty"`
+	Egress          string         `json:"egress,omitempty"`
 	HealthCheckPath string         `json:"healthCheckPath,omitempty"`
 	Args            []string       `json:"args,omitempty"`
 	// PreDeployCommand and the two timeouts are frozen with the deploy, so a redeploy of it runs the same way.
@@ -102,6 +103,7 @@ func ConfigFromApp(app *App) DeployConfig {
 		Port:            app.Port,
 		Internal:        app.Internal,
 		InternalPorts:   cloneInternalPorts(app.InternalPorts),
+		Egress:          app.Egress,
 		HealthCheckPath: app.HealthCheckPath,
 		Args:            cloneArgs(app.Args),
 		Replicas:        app.Replicas,
@@ -124,6 +126,7 @@ func (c DeployConfig) ToApp(id, projectID, name string) *App {
 		Port:            c.Port,
 		Internal:        c.Internal,
 		InternalPorts:   cloneInternalPorts(c.InternalPorts),
+		Egress:          c.Egress,
 		HealthCheckPath: c.HealthCheckPath,
 		Args:            cloneArgs(c.Args),
 		Replicas:        c.Replicas,

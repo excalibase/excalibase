@@ -185,9 +185,14 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/mirror-login
+      # The host firewall fences tenant databases of different projects only with this on (EXC-683): the upgrade step.
+      - name: Load br_netfilter
+        run: |
+          sudo modprobe br_netfilter
+          sudo sysctl -w net.bridge.bridge-nf-call-iptables=1 net.bridge.bridge-nf-call-ip6tables=1
       - name: Hardening, init, preflight and bootstrap
         run: |
-          for t in single-host edge-listener init-env subids preflight bootstrap host-firewall; do
+          for t in single-host edge-listener init-env subids preflight bootstrap host-firewall tenants-cli; do
             sh deploy/single-host/tests/$t.sh
           done
       - name: Host firewall gates provisioning and the edge (real Compose)
@@ -444,11 +449,14 @@ jobs:
           - name: mysql
             script: smoke
             mysql: "1"
+            apps: "1"
+            app_sandbox: none
           - name: gvisor
             script: smoke
             gvisor: "1"
             apps: "1"
             site_builds: "1"
+            functions: "1"
             app_sandbox: runsc
     env:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -492,12 +500,12 @@ jobs:
         if: matrix.script == 'smoke'
         run: sh deploy/ci/third-party-images.sh load single-host-smoke "$RUNNER_TEMP/third-party-smoke/third-party-single-host-smoke.tar.gz"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: matrix.gvisor == '1'
+        if: matrix.gvisor == '1' || matrix.apps == '1'
         with:
           name: third-party-single-host-gvisor
           path: ${{ runner.temp }}/third-party-gvisor
       - name: Load the gvisor images
-        if: matrix.gvisor == '1'
+        if: matrix.gvisor == '1' || matrix.apps == '1'
         run: sh deploy/ci/third-party-images.sh load single-host-gvisor "$RUNNER_TEMP/third-party-gvisor/third-party-single-host-gvisor.tar.gz"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: matrix.mysql == '1'
@@ -512,6 +520,11 @@ jobs:
           name: single-host-images
       - name: Load provisioning and Studio built from this checkout
         run: gunzip -c single-host-images.tar.gz | docker load
+      # The host firewall fences tenant databases of different projects only with this on (EXC-683): the upgrade step.
+      - name: Load br_netfilter
+        run: |
+          sudo modprobe br_netfilter
+          sudo sysctl -w net.bridge.bridge-nf-call-iptables=1 net.bridge.bridge-nf-call-ip6tables=1
       - name: Tenants wait for the host firewall across real reboots (Docker in Docker)
         if: matrix.script == 'fence'
         run: sh deploy/single-host/tests/reboot-order.sh
@@ -549,6 +562,7 @@ jobs:
           AUTH_IMAGE: ${{ matrix.auth_image }}
           MYSQL: ${{ matrix.mysql }}
           APPS: ${{ matrix.apps }}
+          FUNCTIONS: ${{ matrix.functions }}
           SITE_BUILDS: ${{ matrix.site_builds }}
           APP_SANDBOX: ${{ matrix.app_sandbox }}
         run: bash deploy/single-host/tests/boot-smoke.sh docker

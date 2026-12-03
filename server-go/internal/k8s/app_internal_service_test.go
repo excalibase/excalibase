@@ -90,3 +90,13 @@ func ingressNames(list *networkingv1.IngressList) []string {
 	}
 	return names
 }
+
+// An internal service with a health path is ready only when that path answers on its first internal port.
+func TestRenderInternalServiceHealthPathProbesItsInternalPort(t *testing.T) {
+	app := internalService()
+	app.HealthCheckPath = "/ready"
+	probe := mustRender(t, app, newResolver()).Deployment.Spec.Template.Spec.Containers[0].ReadinessProbe
+	if probe == nil || probe.HTTPGet == nil || probe.HTTPGet.Path != "/ready" || probe.HTTPGet.Port != intstr.FromInt(6379) {
+		t.Errorf("readiness must be an HTTP check of /ready on 6379, got %+v", probe)
+	}
+}

@@ -155,6 +155,17 @@ export interface CursorPage<T> {
 
 export type SuspendedBrief = Overview['newlySuspended'][number];
 
+// A container the old delete left marked because apps or sites still hang on it; it keeps its org from being deleted.
+export interface StuckContainerBrief {
+  containerId: string;
+  containerName: string;
+  orgId: string;
+  orgName: string;
+  apps: number;
+  sites: number;
+  markedAt: string;
+}
+
 export const ATTENTION_PAGE_SIZE = 20;
 
 const attentionPage = async <T>(path: string, cursor: string | undefined) =>
@@ -162,6 +173,7 @@ const attentionPage = async <T>(path: string, cursor: string | undefined) =>
 
 export const getSuspensions = (cursor?: string) => attentionPage<SuspendedBrief>('suspensions', cursor);
 export const getFailedProjects = (cursor?: string) => attentionPage<ProjectBrief>('failed-projects', cursor);
+export const getStuckContainers = (cursor?: string) => attentionPage<StuckContainerBrief>('stuck-containers', cursor);
 
 export const getOverview = async () => (await api.get<Overview>('/admin/console/overview')).data;
 
@@ -295,3 +307,16 @@ export const getBehaviourReviews = async () => (await api.get<BehaviourReviews>(
 // All of the ids or none: the server refuses the lot if one is no longer open.
 export const dismissBehaviourReviews = async (ids: number[], reason: string) =>
   (await api.post('/admin/behaviour/reviews/dismiss', { ids, reason })).data;
+
+// Single host (EXC-683): tenant containers made before NET_RAW was dropped, and the recreate an admin asks for.
+export interface NetRawContainer {
+  name: string;
+  running: boolean;
+}
+
+export const getNetRawContainers = async () =>
+  (await api.get<{ count: number; containers: NetRawContainer[] }>('/admin/tenant-containers/net-raw')).data;
+
+export const recreateNetRawContainer = async (name: string) => {
+  await api.post('/admin/tenant-containers/net-raw/recreate', { name });
+};

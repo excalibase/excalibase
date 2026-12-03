@@ -21,16 +21,21 @@ const (
 	mysqlLockWaitTimeoutNumber = 1205
 
 	openConnectionFormat = "open connection: %w"
+	setLockTimeoutFormat = "set lock timeout: %w"
+	beginTxFormat        = "begin tx: %w"
 )
 
 var (
 	ownPostgresLockTimeout = regexp.MustCompile(`(?i)\block_timeout\b`)
 	concurrentStatement    = regexp.MustCompile(`(?i)\bconcurrently\b`)
+	reindexWithOptions     = regexp.MustCompile(`(?is)^\s*reindex\s*\(([^)'"$/*-]*)\)\s*(?:index|table|schema|database|system)\b[^;'"$]*;?\s*$`)
+	concurrentBuild        = regexp.MustCompile(`(?is)^\s*(?:(?:create\s+(?:unique\s+)?index|drop\s+index|reindex\s+(?:\([^)]*\)\s*)?(?:index|table|schema|database|system)|refresh\s+materialized\s+view|alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?\S+\s+detach\s+partition\s+\S+)\s+concurrently\b)`)
+	sqlCommentsAndStrings  = regexp.MustCompile(`(?s)--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'`)
 	ownMySQLLockTimeout    = regexp.MustCompile(`(?i)\b(?:innodb_)?lock_wait_timeout\b`)
 	// A script with its own transaction control or a procedure call may keep
-	// part of its work when a later statement times out; a false match only
-	// means no retry.
-	keepsPartialWork = regexp.MustCompile(`(?i)\b(?:commit|end|rollback|abort|savepoint|call|do)\b`)
+	// part of its work when a later statement times out, or leave its
+	// transaction aborted; a false match only means no retry.
+	keepsPartialWork = regexp.MustCompile(`(?i)\b(?:begin|start\s+transaction|commit|end|rollback|abort|savepoint|call|do)\b`)
 )
 
 // LockPolicy keeps SQL run from Studio and MCP from queueing behind a lock the

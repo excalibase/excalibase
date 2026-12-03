@@ -160,6 +160,14 @@ type ProvisioningService struct {
 	credVerifier RoleCredentialVerifier
 	// flags are the dark-feature switches; nil reads as all off.
 	flags features.Flags
+	// documentPermissions are the saved permissions a DocumentDB declaration is judged against.
+	documentPermissions DocumentPermissionSource
+	// documentSync remembers what the engine-record sync last said of each project.
+	documentSync documentSyncState
+	// documentRecordBudget replaces the default time one project's record work may take; tests only.
+	documentRecordBudget time.Duration
+	// syncLog is where the sync reports; log.Printf unless a test replaces it.
+	syncLog func(format string, args ...any)
 	// mongoIdentWait bounds the wait for a Mongo user's peer line to load (EXC-427).
 	mongoIdentWait identWait
 
@@ -176,6 +184,12 @@ type ProvisioningService struct {
 	deletionObservers []DeletionObserver
 	// credentialObservers are told when a role's password is replaced.
 	credentialObservers []CredentialObserver
+
+	// retryAttempts and projectAudit keep the attempts at retrying a failed
+	// project and their audit (EXC-762); without both a retry is refused.
+	retryAttempts storage.RetryAttemptStore
+	projectAudit  storage.ProjectAuditStore
+	retryClock    func() time.Time
 
 	// defaultDeploymentMode stamps inst.DeploymentMode at provision time
 	// for the k8s + docker pipelines. Empty falls back

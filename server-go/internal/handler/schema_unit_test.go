@@ -178,3 +178,27 @@ func findSubstring(s, sub string) bool {
 	}
 	return false
 }
+
+// A structured schema change stopped by a lock says the table is busy and
+// links the guide, in the text and as its own field.
+func TestSchemaErrorSaysBusyAndLinksTheGuide(t *testing.T) {
+	busy := &schema.LockBusyError{Message: "The table is busy: another session holds a lock", Guide: schema.PostgresSchemaChangeGuide}
+	w := httptest.NewRecorder()
+	schemaError(w, fmt.Errorf("add column: %w", busy), http.StatusInternalServerError)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409", w.Code)
+	}
+	var body struct {
+		Error string `json:"error"`
+		Guide string `json:"guide"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(body.Error, "busy") || !strings.Contains(body.Error, schema.PostgresSchemaChangeGuide) {
+		t.Errorf("error = %q", body.Error)
+	}
+	if body.Guide != schema.PostgresSchemaChangeGuide {
+		t.Errorf("guide = %q", body.Guide)
+	}
+}

@@ -12,6 +12,7 @@ import (
 // EXC-543: a deploy remembers who asked for it, the commit it was built from,
 // the reference it was named by and the digest that reference resolved to.
 func TestPGDeployStore_OriginRoundTrips(t *testing.T) {
+	ensureProjects(t, "proj_deploy_origin")
 	appStore := newPGAppStore(t)
 	deployStore := apphost.NewPostgresDeployStore(sharedDB)
 	app := sampleApp("proj_deploy_origin", "app_deploy_origin", "storefront")
@@ -53,6 +54,7 @@ func TestPGDeployStore_OriginRoundTrips(t *testing.T) {
 }
 
 func TestPGDeployStore_RefusesAnUnknownSource(t *testing.T) {
+	ensureProjects(t, "proj_deploy_badsrc")
 	appStore := newPGAppStore(t)
 	deployStore := apphost.NewPostgresDeployStore(sharedDB)
 	app := sampleApp("proj_deploy_badsrc", "app_deploy_badsrc", "storefront")
@@ -68,6 +70,7 @@ func TestPGDeployStore_RefusesAnUnknownSource(t *testing.T) {
 
 // EXC-540: a deploy of an image the platform built from a commit is recorded as a git build.
 func TestPGDeployStore_RecordsAGitBuild(t *testing.T) {
+	ensureProjects(t, "proj_deploy_gitbuild")
 	appStore := newPGAppStore(t)
 	deployStore := apphost.NewPostgresDeployStore(sharedDB)
 	app := sampleApp("proj_deploy_gitbuild", "app_deploy_gitbuild", "storefront")

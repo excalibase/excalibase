@@ -55,7 +55,7 @@ func seedAnalyticsPerson(t *testing.T, store *Store, person analyticsPerson) {
 
 func mustExec(t *testing.T, store *Store, query string, args ...any) {
 	t.Helper()
-	if _, err := store.db.ExecContext(context.Background(), query, args...); err != nil {
+	if _, err := store.seed().ExecContext(context.Background(), query, args...); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -154,7 +154,7 @@ func TestTrafficAnalyticsSumsEachProjectsDailyPeak(t *testing.T) {
 		at      time.Time
 		active  int
 	}{{"p1", midday, 10}, {"p1", midday.Add(-time.Hour), 14}, {"p2", midday, 6}, {"p2", midday.Add(-9 * day), 99}} {
-		if _, err := store.db.ExecContext(ctx, `INSERT INTO database_metrics (project_id, timestamp, active_connections) VALUES ($1, $2, $3)`,
+		if _, err := store.seed().ExecContext(ctx, `INSERT INTO database_metrics (project_id, timestamp, active_connections) VALUES ($1, $2, $3)`,
 			sample.project, sample.at, sample.active); err != nil {
 			t.Fatal(err)
 		}

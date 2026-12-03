@@ -66,7 +66,7 @@ func samplesOf(t *testing.T, store *Store, orgID string) []sampleRow {
 // putSample writes a sample at an exact slot, as the sampler would have.
 func putSample(t *testing.T, store *Store, orgID string, slot time.Time, cpuMilli int64) {
 	t.Helper()
-	if _, err := store.db.Exec(`INSERT INTO usage_samples (org_id, slot_start, cpu_milli, memory_bytes, disk_bytes) VALUES ($1, $2, $3, 0, 0)`, orgID, slot.UTC(), cpuMilli); err != nil {
+	if _, err := store.seed().Exec(`INSERT INTO usage_samples (org_id, slot_start, cpu_milli, memory_bytes, disk_bytes) VALUES ($1, $2, $3, 0, 0)`, orgID, slot.UTC(), cpuMilli); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -95,7 +95,7 @@ func TestASampleRecordsWhatTheOrgReservesAndKeepsTheLargestOfASlot(t *testing.T)
 	}
 
 	// The database pauses and the slot is sampled again: the slot keeps the CPU it ran with.
-	if _, err := store.db.Exec(`UPDATE database_instances SET status = 'PAUSED' WHERE project_id = 'proj-sm-db'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE database_instances SET status = 'PAUSED' WHERE project_id = 'proj-sm-db'`); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SampleOrg(ctx, org); err != nil {
@@ -124,7 +124,7 @@ func TestADatabaseWhoseSizeIsUnknownIsSampledAtItsPlansDefaultSize(t *testing.T)
 	org := creditPerson(t, store, "uk")
 	fundOrg(t, store, org, "seed-uk", credits.FromDollars(5), nil)
 	newDatabase(t, store, "proj-uk-db", org)
-	if _, err := store.db.Exec(`UPDATE database_instances SET reserved_copies = 0, reserved_cpu_milli = 0, reserved_memory_bytes = 0, reserved_disk_bytes = 0 WHERE project_id = 'proj-uk-db'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE database_instances SET reserved_copies = 0, reserved_cpu_milli = 0, reserved_memory_bytes = 0, reserved_disk_bytes = 0 WHERE project_id = 'proj-uk-db'`); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SampleOrg(context.Background(), org); err != nil {
@@ -155,7 +155,7 @@ func TestTheSampleKeepsTheAllowanceOfThePlanItWasTakenUnder(t *testing.T) {
 	if cpu != 1000 || memory != 1<<30 || disk != 10<<30 {
 		t.Fatalf("a free org's sample carries the free allowance, got %d %d %d", cpu, memory, disk)
 	}
-	if _, err := store.db.Exec(`UPDATE orgs SET tier = 'STANDARD' WHERE id = $1`, org); err != nil {
+	if _, err := store.seed().Exec(`UPDATE orgs SET tier = 'STANDARD' WHERE id = $1`, org); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SampleOrg(context.Background(), org); err != nil {
@@ -172,7 +172,7 @@ func TestAPlanTheMeterDoesNotChargeIsSampledAsZeroAndCounted(t *testing.T) {
 	fundOrg(t, store, org, "seed-en", credits.FromDollars(5), nil)
 	newDatabase(t, store, "proj-en-db", org)
 	store.SetCreditAllowance(testAllowance)
-	if _, err := store.db.Exec(`UPDATE orgs SET tier = 'ENTERPRISE' WHERE id = $1`, org); err != nil {
+	if _, err := store.seed().Exec(`UPDATE orgs SET tier = 'ENTERPRISE' WHERE id = $1`, org); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.SampleOrg(context.Background(), org); err != nil {
@@ -230,7 +230,7 @@ func TestAPauseIsSampledBeforeItChangesAnything(t *testing.T) {
 	if rows := samplesOf(t, store, org); len(rows) == 0 {
 		t.Fatal("the create is a step: the org is sampled before it too")
 	}
-	if _, err := store.db.Exec(`DELETE FROM usage_samples WHERE org_id = $1`, org); err != nil {
+	if _, err := store.seed().Exec(`DELETE FROM usage_samples WHERE org_id = $1`, org); err != nil {
 		t.Fatal(err)
 	}
 
@@ -252,10 +252,10 @@ func TestAFailingSampleInsideAStepNeverBreaksTheStep(t *testing.T) {
 	gate := gateOf(64000, 64*1024, 500, 50, true)
 	gate.SetObserver(store.ObserveOrgUsage)
 	store.SetPlanBudget(gate)
-	if _, err := store.db.Exec(`ALTER TABLE usage_samples RENAME TO usage_samples_gone`); err != nil {
+	if _, err := store.seed().Exec(`ALTER TABLE usage_samples RENAME TO usage_samples_gone`); err != nil {
 		t.Fatal(err)
 	}
-	defer store.db.Exec(`ALTER TABLE usage_samples_gone RENAME TO usage_samples`) //nolint:errcheck // test cleanup
+	defer store.seed().Exec(`ALTER TABLE usage_samples_gone RENAME TO usage_samples`) //nolint:errcheck // test cleanup
 	if err := store.Create(instanceRow("proj-fs-db", org)); err != nil {
 		t.Fatalf("a sampling failure must not refuse or abort the step: %v", err)
 	}
@@ -545,7 +545,7 @@ func TestAnHourAlreadyBilledIsKeptWhenThePriceChangesBeforeTheRetry(t *testing.T
 	if err := meter.Run(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`DELETE FROM credit_meter_watermarks WHERE org_id = $1`, org); err != nil {
+	if _, err := store.seed().Exec(`DELETE FROM credit_meter_watermarks WHERE org_id = $1`, org); err != nil {
 		t.Fatal(err)
 	}
 	repriced := creditmeter.Prices{Version: "v2", VCPUMonth: credits.FromDollars(24), RAMGiBMonth: credits.FromDollars(6), DiskGiBMonth: 120_000}
@@ -658,7 +658,7 @@ func TestAResumeIsSampledAgainOnceItHasTakenEffect(t *testing.T) {
 	if err := store.UpdateIfStatus(paused, string(domain.StatusActive)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`DELETE FROM usage_samples WHERE org_id = $1`, org); err != nil {
+	if _, err := store.seed().Exec(`DELETE FROM usage_samples WHERE org_id = $1`, org); err != nil {
 		t.Fatal(err)
 	}
 	resumed := instanceRow("proj-rs-db", org)
@@ -696,7 +696,7 @@ func TestAFreeOrgIsBilledOnlyAboveItsAllowanceEndToEndThroughTheRealStore(t *tes
 	store.SetCreditAllowance(testAllowance)
 	newDatabase(t, store, "proj-e2e-db", org)
 	// 1250m of 1000m allowed, 1.5 GiB of 1 GiB, 12 GiB of 10 GiB: only the part above each is billed.
-	if _, err := store.db.Exec(`UPDATE database_instances SET reserved_cpu_milli = 1250, reserved_memory_bytes = $1, reserved_disk_bytes = $2, storage_size = '12Gi' WHERE project_id = 'proj-e2e-db'`, 3<<29, 12<<30); err != nil {
+	if _, err := store.seed().Exec(`UPDATE database_instances SET reserved_cpu_milli = 1250, reserved_memory_bytes = $1, reserved_disk_bytes = $2, storage_size = '12Gi' WHERE project_id = 'proj-e2e-db'`, 3<<29, 12<<30); err != nil {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
@@ -704,13 +704,13 @@ func TestAFreeOrgIsBilledOnlyAboveItsAllowanceEndToEndThroughTheRealStore(t *tes
 		t.Fatal(err)
 	}
 	// Make the one real sample the twelve slots of an hour that has settled.
-	if _, err := store.db.Exec(`
+	if _, err := store.seed().Exec(`
 		INSERT INTO usage_samples (org_id, slot_start, cpu_milli, memory_bytes, disk_bytes, allowance_cpu_milli, allowance_memory_bytes, allowance_disk_bytes)
 		SELECT org_id, $2::timestamptz + n * interval '5 minutes', cpu_milli, memory_bytes, disk_bytes, allowance_cpu_milli, allowance_memory_bytes, allowance_disk_bytes
 		FROM usage_samples, generate_series(0, 11) AS n WHERE org_id = $1`, org, hourStart.UTC()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`DELETE FROM usage_samples WHERE org_id = $1 AND slot_start > $2`, org, hourStart.UTC().Add(time.Hour)); err != nil {
+	if _, err := store.seed().Exec(`DELETE FROM usage_samples WHERE org_id = $1 AND slot_start > $2`, org, hourStart.UTC().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if err := meter.Run(ctx); err != nil {
@@ -736,7 +736,7 @@ func TestAnAllowanceInsideOnlyTheMemoryDimensionIsStillReadBack(t *testing.T) {
 	store := testStore(t)
 	org := creditPerson(t, store, "ad")
 	slot := time.Date(2026, 1, 5, 10, 0, 0, 0, time.UTC)
-	if _, err := store.db.Exec(`INSERT INTO usage_samples (org_id, slot_start, cpu_milli, memory_bytes, disk_bytes, allowance_cpu_milli, allowance_memory_bytes, allowance_disk_bytes) VALUES ($1, $2, 1, 2, 3, 4, 5, 6)`, org, slot); err != nil {
+	if _, err := store.seed().Exec(`INSERT INTO usage_samples (org_id, slot_start, cpu_milli, memory_bytes, disk_bytes, allowance_cpu_milli, allowance_memory_bytes, allowance_disk_bytes) VALUES ($1, $2, 1, 2, 3, 4, 5, 6)`, org, slot); err != nil {
 		t.Fatal(err)
 	}
 	slots, err := store.UsageSlots(context.Background(), org, slot, slot.Add(time.Hour))

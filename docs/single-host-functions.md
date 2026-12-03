@@ -1,0 +1,40 @@
+# Edge functions on a single host
+
+A single host can run each project's function runtime as its own gVisor container, the
+counterpart of the cluster's per-project Deployment. It is off by default.
+
+## Turn it on
+
+In the install's `.env`:
+
+```
+FEATURE_FUNCTIONRUNTIMEDOCKER=true
+DENO_RUNTIME_IMAGE=excalibase/deno-runtime@sha256:<digest>   # pinned; a tag like :latest stops the server
+DENO_RUNTIME_SECRET=<a long random value>                    # shared by provisioning and the runtimes
+```
+
+It needs app hosting on (`APP_HOSTING`) and gVisor (`runsc`) registered with the container engine
+(`APP_SANDBOX_RUNTIME` is `runsc`, the default). Without gVisor, functions answer 503 and nothing
+is started: tenant code never runs on the host's kernel, and there is no opt-out.
+
+## What it does
+
+- One container per project, named `excalibase-fn-<hash>`, on its own network
+  `excalibase-net-fn-<hash>`. Provisioning joins that network to call the runtime; nothing else does.
+- The runtime runs as a non-root user with every capability dropped, no new privileges, a process
+  limit, and the plan's CPU and memory limits.
+- A changed allowlist, secret or image replaces the container, which loses what was deployed to it;
+  the next deploy brings the functions back.
+
+## What is not the same as Kubernetes
+
+- **The outbound fence is the host's, not a per-port policy.** The runtime's network has no route off the
+  host unless the operator gave apps egress (`APP_EGRESS`) and the project has an allowlist: a project with
+  none gets an internal network, as the cluster opens its internet rule only for a project with one. With a
+  route, the host firewall's project-bridge rules still close the host, private ranges and cloud metadata
+  (Docker with the firewall on; rootless Podman has no firewall of ours, see `APP_EGRESS_UNGUARDED`).
+  What is not enforced is the cluster's restriction to the allowlisted ports: the runtime's own permissions
+  keep a function to its allowlisted hosts and ports. The runtime reaches provisioning only, never the
+  project's database directly.
+- **No plan bandwidth cap.** The outbound cap of the Free plan is not applied to function runtimes.
+- The runtime's secret is in the container's environment, readable by anyone with engine access.

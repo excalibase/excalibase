@@ -22,6 +22,9 @@ func TestAppBuildRowsSitOnTheSiteBuildRungs(t *testing.T) {
 		{Method: http.MethodGet, Pattern: appBuildPath + "builds"}:           domain.OrgRoleViewer,
 		{Method: http.MethodPost, Pattern: appBuildPath + "builds"}:          domain.OrgRoleDeveloper,
 		{Method: http.MethodGet, Pattern: appBuildPath + "builds/{buildId}"}: domain.OrgRoleDeveloper,
+		{Method: http.MethodGet, Pattern: appBuildPath + "previews"}:         domain.OrgRoleViewer,
+		{Method: http.MethodPut, Pattern: appBuildPath + "previews/mode"}:    domain.OrgRoleDeveloper,
+		{Method: http.MethodPut, Pattern: appBuildPath + "previews/access"}:  domain.OrgRoleAdmin,
 	}
 	for key, role := range want {
 		row, ok := index[key]

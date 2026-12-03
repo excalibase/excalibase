@@ -573,3 +573,85 @@ func TestStopApp_TakesAnAppStillRollingOut(t *testing.T) {
 		}
 	}
 }
+
+type fakePreviewRemover struct {
+	calls []string
+	// projectCalls are the projects whose previews were all removed.
+	projectCalls []string
+	err          error
+	// statusAtCall reads the parent's status when its previews are removed.
+	statusAtCall func() string
+	seenStatus   string
+}
+
+func (f *fakePreviewRemover) RemoveAllInProject(_ context.Context, projectID string) error {
+	f.projectCalls = append(f.projectCalls, projectID)
+	return f.err
+}
+
+func (f *fakePreviewRemover) RemoveAllOf(_ context.Context, projectID, appID string) error {
+	f.calls = append(f.calls, projectID+"/"+appID)
+	if f.statusAtCall != nil {
+		f.seenStatus = f.statusAtCall()
+	}
+	return f.err
+}
+
+// EXC-660: an app's previews go before the app, which they refer to; one that cannot go refuses the delete.
+func TestDeleteApp_RemovesItsPreviewsFirst(t *testing.T) {
+	f := newLifecycleFixture(t, apphost.StatusRunning)
+	removed := &fakePreviewRemover{statusAtCall: f.status}
+	f.svc.SetPreviewRemover(removed)
+	if err := f.svc.DeleteApp(context.Background(), f.app.ProjectID, f.app.ID, false); err != nil {
+		t.Fatalf("DeleteApp: %v", err)
+	}
+	if want := []string{f.app.ProjectID + "/" + f.app.ID}; !slices.Equal(removed.calls, want) {
+		t.Fatalf("previews removed for %v, want %v", removed.calls, want)
+	}
+	// The parent stops taking new previews before the old ones go: a webhook in between finds it DELETING.
+	if removed.seenStatus != apphost.StatusDeleting {
+		t.Errorf("the parent was %q when its previews were removed, want DELETING", removed.seenStatus)
+	}
+}
+
+func TestDeleteApp_APreviewThatStaysKeepsTheAppAndItsWorkload(t *testing.T) {
+	f := newLifecycleFixture(t, apphost.StatusRunning)
+	f.svc.SetPreviewRemover(&fakePreviewRemover{err: errors.New("pods remain")})
+	if err := f.svc.DeleteApp(context.Background(), f.app.ProjectID, f.app.ID, false); err == nil {
+		t.Fatal("the app was deleted with a preview still running")
+	}
+	if f.kube.AppDeleted[f.key()] {
+		t.Error("the parent's workload was torn down while a preview remained")
+	}
+	if got, _ := f.apps.Get(f.app.ProjectID, f.app.ID); got == nil {
+		t.Error("the parent row went with a preview left")
+	}
+	if f.status() != apphost.StatusDeleting {
+		t.Errorf("status = %q: a delete that is still going on is DELETING, so no new preview opens", f.status())
+	}
+}
+
+func TestDeleteApp_APreviewsOwnAppHasNoPreviewsToRemove(t *testing.T) {
+	f := newLifecycleFixture(t, apphost.StatusRunning)
+	f.app.PreviewOf = "app-parent"
+	removed := &fakePreviewRemover{}
+	f.svc.SetPreviewRemover(removed)
+	if err := f.svc.DeleteApp(context.Background(), f.app.ProjectID, f.app.ID, false); err != nil {
+		t.Fatalf("DeleteApp: %v", err)
+	}
+	if len(removed.calls) != 0 {
+		t.Errorf("a preview's app looked for previews of its own: %v", removed.calls)
+	}
+}
+
+// The guard that keeps a preview from outliving its app is false until the remover is set.
+func TestPreviewRemoverWired_OnlyOnceItIsSet(t *testing.T) {
+	f := newLifecycleFixture(t, apphost.StatusRunning)
+	if f.svc.PreviewRemoverWired() {
+		t.Fatal("wired before SetPreviewRemover")
+	}
+	f.svc.SetPreviewRemover(&fakePreviewRemover{})
+	if !f.svc.PreviewRemoverWired() {
+		t.Fatal("not wired after SetPreviewRemover")
+	}
+}

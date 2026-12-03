@@ -164,7 +164,7 @@ export interface PreDeployRun {
 // How a deploy went beyond its status (EXC-907): where it stopped, what the
 // pre-deploy command printed, the new copies' last log lines, and what became of the previous deploy.
 export interface DeployReport {
-  stage?: 'pre-deploy' | 'rollout';
+  stage?: 'pre-deploy' | 'prepare' | 'rollout';
   preDeploy?: PreDeployRun;
   logTail?: string;
   rollback?: { outcome: RollbackOutcome; detail?: string };

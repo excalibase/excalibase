@@ -6,6 +6,7 @@ package sitebuildstest
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
@@ -21,8 +22,10 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/gitprovider"
 	"github.com/excalibase/provisioning-poc/internal/gitprovider/githubapp"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
@@ -177,7 +180,10 @@ type Harness struct {
 	User         string
 	AppRunner    *FakeAppRunner
 	AppPublisher *FakePublisher
-	db           *postgres.Store
+	// AppPreviewService and AppStore are the previews of apps and the app rows they make; nil unless Options.AppPreviews.
+	AppPreviewService *apppreviews.Service
+	AppStore          *apphost.PostgresAppStore
+	db                *postgres.Store
 	// darken rebuilds Sites and git builds with previews dark, as after the flag is turned off.
 	darken func()
 }
@@ -194,10 +200,25 @@ type Options struct {
 	// ServerSite makes the harness site a server-rendered one, built from a server archive (EXC-661).
 	ServerSite bool
 	// AppsOn switches on the appgitbuilds flag; AppLimits sizes app builds.
-	AppsOn    bool
-	AppLimits sitebuilds.AppLimits
+	AppsOn bool
+	// AppPreviews also switches on the apppreviews flag and wires the previews of apps (EXC-660), at
+	// MaxAppPreviews per project (0 is 3).
+	AppPreviews    bool
+	MaxAppPreviews int
+	AppLimits      sitebuilds.AppLimits
 	// OwnerSuspended, when set, puts the harness project's org under an owner whose suspension it answers (EXC-843).
 	OwnerSuspended *atomic.Bool
+}
+
+// appSupportFor wires the apps a harness builds, and the previews of them when the options ask.
+func appSupportFor(db *sql.DB, appStore *apphost.PostgresAppStore, options Options, limits fixedLimits, files gitprovider.FileChecker) (sitebuilds.AppSupport, *apppreviews.Service) {
+	support := sitebuilds.AppSupport{Apps: appStore, Limits: limits, Files: files, Flags: appFlags(options.AppsOn, options.AppPreviews)}
+	if !options.AppPreviews {
+		return support, nil
+	}
+	previews := newAppPreviews(db, appStore, options.MaxAppPreviews)
+	support.Previews = previews
+	return support, previews
 }
 
 func New(t *testing.T, options Options) *Harness {
@@ -228,6 +249,7 @@ func New(t *testing.T, options Options) *Harness {
 		t.Fatal(err)
 	}
 	project := "proj-" + uuid.NewString()[:8]
+	EnsureDatabaseRow(t, db, project)
 	site, err := siteService.CreateKind(context.Background(), project, "s-"+uuid.NewString()[:8], kind, nil, "u-owner")
 	if err != nil {
 		t.Fatal(err)
@@ -251,7 +273,8 @@ func New(t *testing.T, options Options) *Harness {
 		options.AppLimits = FreeAppLimits
 	}
 	limits := fixedLimits{limits: options.Limits, app: options.AppLimits}
-	appSupport := sitebuilds.AppSupport{Apps: apphost.NewPostgresAppStore(db.DB()), Limits: limits, Files: client, Flags: appFlags(options.AppsOn)}
+	appStore := apphost.NewPostgresAppStore(db.DB())
+	appSupport, appPreviews := appSupportFor(db.DB(), appStore, options, limits, client)
 	service := sitebuilds.NewService(store, client, siteService, limits, memorySecrets{values: options.Secrets}, serviceOptions)
 	service.EnableApps(appSupport)
 	runner := newFakeRunner(t)
@@ -266,7 +289,7 @@ func New(t *testing.T, options Options) *Harness {
 	dispatcher.EnableApps(appRunner, appPublisher)
 	h := &Harness{t: t, Installation: installation, SiteRepo: siteRepo, PrivateRepo: privateRepo, Project: project, Site: site, Sites: siteService,
 		Publisher: publisher, Origins: origins, GitHub: fake, Store: store, Service: service, Runner: runner, Dispatcher: dispatcher, User: "u-" + project,
-		AppRunner: appRunner, AppPublisher: appPublisher, db: db}
+		AppRunner: appRunner, AppPublisher: appPublisher, AppPreviewService: appPreviews, AppStore: appStore, db: db}
 	h.darken = func() {
 		siteOptions.PreviewsDark = true
 		dark, err := sites.NewService(siteStore, publisher, origins, siteOptions)
@@ -409,6 +432,28 @@ func (h *Harness) Build(id string) *sitebuilds.Build {
 func (h *Harness) RunAll() {
 	h.Dispatcher.Tick(context.Background())
 	h.Dispatcher.Wait()
+}
+
+// RunUntilQuiet runs builds until a pass starts none: an app builds one thing at a time, its previews included, so
+// the build behind the running one is claimed on the pass after it.
+func (h *Harness) RunUntilQuiet() {
+	h.t.Helper()
+	const passes = 6
+	for range passes {
+		before := h.queuedBuilds()
+		h.RunAll()
+		if h.queuedBuilds() == before {
+			return
+		}
+	}
+}
+
+func (h *Harness) queuedBuilds() int {
+	var queued int
+	if err := h.db.DB().QueryRow(`SELECT count(*) FROM site_builds WHERE status = 'QUEUED'`).Scan(&queued); err != nil {
+		h.t.Fatal(err)
+	}
+	return queued
 }
 
 // FakeMembers answers who connected a repository; a user listed in gone lost the developer rung.

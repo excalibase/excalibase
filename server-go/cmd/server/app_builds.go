@@ -13,6 +13,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/appbuilds"
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/appregistry"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/features"
@@ -20,6 +21,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
+	"github.com/excalibase/provisioning-poc/internal/trust"
 )
 
 const (
@@ -36,6 +38,41 @@ type appBuildArgs struct {
 	limits   sitebuilds.AppLimitsSource
 	// platformDB holds each project's publish lock (apphost.PostgresPublishLock).
 	platformDB *sql.DB
+	// previews is what the previews of pull requests need (EXC-660); they are used only while apppreviews is on.
+	previews appPreviewArgs
+}
+
+// appPreviewArgs are the pieces of the previews of apps that main builds.
+type appPreviewArgs struct {
+	apps   apppreviews.Apps
+	limits apppreviews.Limits
+	// gate refuses a limited account; the same gate as the builds' own, so a preview never runs where a build would not.
+	gate  *trust.Gate
+	route apphost.Route
+	// standing refuses a preview of a project that is suspended or going away; required, as a missing one would let a late push outlive its project's stop.
+	standing apppreviews.Standing
+	// leadership picks the one replica that sweeps idle previews and finishes removals that stopped half way.
+	leadership *service.Leadership
+}
+
+// appPreviewSweepInterval spaces the passes over idle previews and unfinished removals.
+const appPreviewSweepInterval = 15 * time.Minute
+
+// appPreviewSweepLockID leads the previews' sweep across replicas: it removes containers.
+const appPreviewSweepLockID int64 = 0x6168_0acb_a99f_6601
+
+// appPreviewSweeper is what the sweep calls (apppreviews.Service).
+type appPreviewSweeper interface {
+	Sweep(ctx context.Context) apppreviews.SweepReport
+}
+
+// runAppPreviewSweep removes idle previews and finishes unfinished removals while this replica leads.
+func runAppPreviewSweep(ctx context.Context, sweeper appPreviewSweeper, leadership *service.Leadership, interval time.Duration) {
+	runLeading(ctx, leadership, interval, func(ctx context.Context) {
+		if report := sweeper.Sweep(ctx); report.Removed > 0 || report.Failed > 0 {
+			log.Printf("app previews: removed=%d failed=%d", report.Removed, report.Failed)
+		}
+	})
 }
 
 // appBuildsWanted: the flag on, a registry that issues, and site git builds running in a cluster.
@@ -82,10 +119,37 @@ func enableAppBuilds(cfg config.AppConfig, client *k8s.Client, files gitprovider
 	runner := k8s.NewAppBuildRunner(client, options)
 	publisher := service.NewAppBuildPublisher(args.internal, runner, args.registry.client, args.registry.sweeper,
 		apphost.NewPostgresPublishLock(args.platformDB), args.deploys, spool)
-	builds.EnableApps(sitebuilds.AppSupport{Apps: args.apps, Limits: args.limits, Files: files, Flags: cfg.Features()})
+	support := sitebuilds.AppSupport{Apps: args.apps, Limits: args.limits, Files: files, Flags: cfg.Features()}
+	if args.previews.route.Domain == "" {
+		log.Printf("WARN: the apps have no domain (APP_DOMAIN), so previews of pull requests cannot be served and are off")
+	} else {
+		previews, err := newAppPreviews(cfg, args)
+		if err != nil {
+			return err
+		}
+		support.Previews = previews
+		runAppPreviewSweep(context.Background(), previews, args.previews.leadership, appPreviewSweepInterval)
+	}
+	builds.EnableApps(support)
 	dispatcher.EnableApps(appbuilds.NewRunner(runner), service.NewAppBuildQueuePublisher(publisher, args.apps))
 	log.Printf("INFO: app git builds on in namespace %s, sharing the site builds' %d slot(s)", cfg.AppBuild.Namespace, cfg.SiteGit.BuildSlots)
 	return nil
+}
+
+// newAppPreviews keeps the previews of pull requests (EXC-660): their rows, the hidden app each runs in, and its removal
+// through the same delete an app's owner has. Every piece is required, and the gate is the builds' own, so a missing one
+// stops the boot rather than letting a limited account run a pull request's code.
+func newAppPreviews(cfg config.AppConfig, args appBuildArgs) (*apppreviews.Service, error) {
+	previews := args.previews
+	if previews.apps == nil || previews.limits == nil || args.deploys == nil || previews.gate == nil || previews.leadership == nil || previews.standing == nil {
+		return nil, errors.New("previews of apps need the app store, the plan's limits, the deploy service, the trust gate, the project standing and a sweep leader: a missing gate would let every account run a pull request's code, and a missing leader would leave idle previews running")
+	}
+	service := apppreviews.NewService(apppreviews.NewPostgresStore(args.platformDB), previews.apps, args.deploys, previews.limits,
+		apppreviews.Options{Route: previews.route, MaxInstall: cfg.AppBuild.MaxPreviews, Gate: previews.gate, Standing: previews.standing,
+			Lifetime: time.Duration(cfg.AppBuild.PreviewTTLDays) * 24 * time.Hour})
+	// An app's previews refer to it, so deleting the app removes them first.
+	args.deploys.SetPreviewRemover(service)
+	return service, nil
 }
 
 // appBuildOptions share the site builds' slots, priority class and helper images; only the namespace and builders are the apps' own.

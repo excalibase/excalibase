@@ -5,7 +5,7 @@ import type { TierType } from '../types';
 import { parseInstant } from '../utils/instant';
 
 // Built-in templates (EXC-526) as GET /api/projects/{projectId}/app-templates/ serves them.
-export type TemplateVarSource = 'literal' | 'generated' | 'database' | 'app';
+export type TemplateVarSource = 'literal' | 'generated' | 'database' | 'app' | 'input';
 
 export interface TemplateVar {
   name: string;
@@ -55,6 +55,8 @@ export interface AppTemplate {
   license?: string;
   // A self-managed service of the catalog (EXC-669), not a starter.
   catalog?: boolean;
+  // Values the deployer types in on deploy (EXC-926); each is kept as a secret of its app.
+  inputs?: TemplateInput[];
   apps: TemplateApp[];
   needsPrivateNetwork: boolean;
   needsDatabase: boolean;
@@ -62,7 +64,13 @@ export interface AppTemplate {
   source?: string;
 }
 
-export type TemplateCategory = 'starter' | 'database' | 'cache' | 'queue' | 'search' | 'monitoring' | 'analytics';
+export type TemplateCategory = 'starter' | 'database' | 'cache' | 'queue' | 'search' | 'monitoring' | 'analytics' | 'network';
+
+export interface TemplateInput {
+  name: string;
+  label: string;
+  description?: string;
+}
 
 // A generated value the deploy returns once; the platform cannot show it again.
 export interface TemplateCredential {
@@ -134,11 +142,13 @@ export const useAppTemplateSource = (projectId: string, templateId: string, enab
 export const useDeployTemplate = (projectId: string) => {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (args: { templateId: string; confirmPrivateNetwork: boolean }) =>
+    mutationFn: async (args: { templateId: string; confirmPrivateNetwork: boolean; inputs?: Record<string, string> }) =>
       (
         await api.post<TemplateDeployResult>(
           `/projects/${projectId}/app-templates/${args.templateId}/deploy`,
-          { confirmPrivateNetwork: args.confirmPrivateNetwork },
+          args.inputs
+            ? { confirmPrivateNetwork: args.confirmPrivateNetwork, inputs: args.inputs }
+            : { confirmPrivateNetwork: args.confirmPrivateNetwork },
         )
       ).data,
     onSettled: () => {

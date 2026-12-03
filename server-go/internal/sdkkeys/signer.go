@@ -15,10 +15,11 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/excalibase/provisioning-poc/pkg/vault"
 )
 
 const (
-	signingKeyPath = "pki/signing/private"
 	// These must match excalibase-auth: its key routes accept exactly this
 	// use and audience, and the engine's "excalibase:" audience check and
 	// access-only token_use check both refuse it.
@@ -62,7 +63,7 @@ func (s *Signer) SignUserAdmin(projectID, orgSlug, actor string) (string, error)
 }
 
 func (s *Signer) mint(projectID, orgSlug, use string, extra jwt.MapClaims) (string, error) {
-	key, err := s.signingKey()
+	key, kid, err := s.signingKey()
 	if err != nil {
 		return "", err
 	}
@@ -85,21 +86,24 @@ func (s *Signer) mint(projectID, orgSlug, use string, extra jwt.MapClaims) (stri
 	for name, value := range extra {
 		claims[name] = value
 	}
-	return jwt.NewWithClaims(jwt.SigningMethodES256, claims).SignedString(key)
+	token := jwt.NewWithClaims(jwt.SigningMethodES256, claims)
+	token.Header["kid"] = kid
+	return token.SignedString(key)
 }
 
-func (s *Signer) signingKey() (*ecdsa.PrivateKey, error) {
-	data, err := s.vault.Get(signingKeyPath)
+// signingKey is the key that signs now, with the kid its public half publishes under.
+func (s *Signer) signingKey() (*ecdsa.PrivateKey, string, error) {
+	current, err := vault.LoadCurrentKey(s.vault)
 	if err != nil {
-		return nil, fmt.Errorf("read platform signing key: %w", err)
+		return nil, "", fmt.Errorf("read platform signing key: %w", err)
 	}
-	block, _ := pem.Decode([]byte(data["key"]))
+	block, _ := pem.Decode([]byte(current.PrivatePEM))
 	if block == nil {
-		return nil, errors.New("platform signing key is not PEM")
+		return nil, "", errors.New("platform signing key is not PEM")
 	}
 	key, err := x509.ParseECPrivateKey(block.Bytes)
 	if err != nil {
-		return nil, fmt.Errorf("parse platform signing key: %w", err)
+		return nil, "", fmt.Errorf("parse platform signing key: %w", err)
 	}
-	return key, nil
+	return key, current.KID, nil
 }

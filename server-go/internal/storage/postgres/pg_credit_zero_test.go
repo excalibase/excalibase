@@ -67,7 +67,7 @@ func drain(t *testing.T, store *Store, org string) {
 func addApp(t *testing.T, store *Store, project, id, status string, replicas int, age time.Duration) {
 	t.Helper()
 	doc := fmt.Sprintf(`{"tier":"FREE","replicas":%d,"status":%q}`, replicas, status)
-	if _, err := store.db.Exec(`INSERT INTO apps (project_id, id, name, status, version, doc, created_at) VALUES ($1, $2, $2, $3, 1, $4::jsonb, now() - $5::interval)`,
+	if _, err := store.seed().Exec(`INSERT INTO apps (project_id, id, name, status, version, doc, created_at) VALUES ($1, $2, $2, $3, 1, $4::jsonb, now() - $5::interval)`,
 		project, id, status, doc, fmt.Sprintf("%d seconds", int(age.Seconds()))); err != nil {
 		t.Fatalf("seed app %s: %v", id, err)
 	}
@@ -75,7 +75,7 @@ func addApp(t *testing.T, store *Store, project, id, status string, replicas int
 
 func ageDatabase(t *testing.T, store *Store, project string, age time.Duration) {
 	t.Helper()
-	if _, err := store.db.Exec(`UPDATE database_instances SET created_at = now() - $2::interval WHERE project_id = $1`, project, fmt.Sprintf("%d seconds", int(age.Seconds()))); err != nil {
+	if _, err := store.seed().Exec(`UPDATE database_instances SET created_at = now() - $2::interval WHERE project_id = $1`, project, fmt.Sprintf("%d seconds", int(age.Seconds()))); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -92,7 +92,7 @@ func TestOrgsListsEveryCreditAccountWithWhetherItIsAtZero(t *testing.T) {
 	funded := creditPerson(t, store, "zf")
 	fund(t, store, funded, 5)
 	paid := orgOf(t, store, "zp")
-	if _, err := store.db.Exec(`UPDATE orgs SET tier = 'STANDARD' WHERE id = $1`, paid); err != nil {
+	if _, err := store.seed().Exec(`UPDATE orgs SET tier = 'STANDARD' WHERE id = $1`, paid); err != nil {
 		t.Fatal(err)
 	}
 	fund(t, store, paid, 5)
@@ -126,7 +126,7 @@ func TestOrgsReportsTheGraceStartAndASuspendedOwner(t *testing.T) {
 	if first.Since == nil || first.OwnerSuspended {
 		t.Fatalf("%+v", first)
 	}
-	if _, err := store.db.Exec(`UPDATE credit_zero_orgs SET since = since - interval '3 days' WHERE org_id = $1`, org); err != nil {
+	if _, err := store.seed().Exec(`UPDATE credit_zero_orgs SET since = since - interval '3 days' WHERE org_id = $1`, org); err != nil {
 		t.Fatal(err)
 	}
 	if err := zero.MarkZero(ctx, org); err != nil {
@@ -135,7 +135,7 @@ func TestOrgsReportsTheGraceStartAndASuspendedOwner(t *testing.T) {
 	if again := orgState(t, zero, org); !again.Since.Before(*first.Since) {
 		t.Fatal("marking again keeps the first date")
 	}
-	if _, err := store.db.Exec(`INSERT INTO abuse_suspensions (user_id, email, reason, reason_code, suspended_at) VALUES ('zg', 'zg@x.test', 'r', 'other', now())`); err != nil {
+	if _, err := store.seed().Exec(`INSERT INTO abuse_suspensions (user_id, email, reason, reason_code, suspended_at) VALUES ('zg', 'zg@x.test', 'r', 'other', now())`); err != nil {
 		t.Fatal(err)
 	}
 	if !orgState(t, zero, org).OwnerSuspended {
@@ -261,26 +261,37 @@ func TestHoldingsAreWhatTheBudgetSumsAndListOnlyServicesThatCanBePaused(t *testi
 	if held.CPUMilli != used.CPUMilli || held.MemoryBytes != used.MemoryBytes {
 		t.Fatalf("the totals are the budget's own sum: %+v vs %+v", held, used)
 	}
-	var ids []string
-	for _, s := range held.Pausable {
-		ids = append(ids, s.ServiceID)
-	}
-	slices.Sort(ids)
+	ids := pausableIDs(held)
 	want := []string{"app-run", "proj-zh-a", "proj-zh-new"}
 	if !slices.Equal(ids, want) {
 		t.Fatalf("running databases and running apps with replicas only; a paused database, a stopped app, a failed one, one with no replicas and one still starting are not candidates: %v", ids)
 	}
 	for _, s := range held.Pausable {
-		if s.ServiceID == "app-run" && (s.CPUMilli <= 0 || s.MemoryBytes <= 0 || s.Kind != creditzero.KindApp || s.ProjectID != "proj-zh-a") {
-			t.Fatalf("an app carries its size: %+v", s)
-		}
-		if s.ServiceID == "proj-zh-a" && (s.Kind != creditzero.KindDatabase || s.CPUMilli != 500) {
-			t.Fatalf("a database carries its size: %+v", s)
-		}
+		requirePausableCarriesItsSize(t, s)
 	}
 	oldest := heldByID(held, "proj-zh-a").CreatedAt
 	if !oldest.Before(heldByID(held, "proj-zh-new").CreatedAt) {
 		t.Fatal("creation times are read, so newest-first is real")
+	}
+}
+
+// pausableIDs are the ids of the services that can be paused, sorted.
+func pausableIDs(held creditzero.Holdings) []string {
+	var ids []string
+	for _, s := range held.Pausable {
+		ids = append(ids, s.ServiceID)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+func requirePausableCarriesItsSize(t *testing.T, s creditzero.Service) {
+	t.Helper()
+	if s.ServiceID == "app-run" && (s.CPUMilli <= 0 || s.MemoryBytes <= 0 || s.Kind != creditzero.KindApp || s.ProjectID != "proj-zh-a") {
+		t.Fatalf("an app carries its size: %+v", s)
+	}
+	if s.ServiceID == "proj-zh-a" && (s.Kind != creditzero.KindDatabase || s.CPUMilli != 500) {
+		t.Fatalf("a database carries its size: %+v", s)
 	}
 }
 
@@ -310,7 +321,7 @@ func TestPausedRowsReadTheLiveStateOfEachService(t *testing.T) {
 	set := func(project, status, reason string) {
 		inst := mustFind(t, store, project)
 		inst.Status, inst.PauseReason = status, reason
-		if _, err := store.db.Exec(`UPDATE database_instances SET status = $2, pause_reason = $3 WHERE project_id = $1`, project, status, reason); err != nil {
+		if _, err := store.seed().Exec(`UPDATE database_instances SET status = $2, pause_reason = $3 WHERE project_id = $1`, project, status, reason); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -342,7 +353,6 @@ func TestPausedRowsReadTheLiveStateOfEachService(t *testing.T) {
 		"database/proj-d-active/proj-d-active":             creditzero.HoldReleased,
 		"database/proj-d-resuming/proj-d-resuming":         creditzero.HoldBusy,
 		"database/proj-d-deleting/proj-d-deleting":         creditzero.HoldGone,
-		"database/proj-nowhere/proj-nowhere":               creditzero.HoldGone,
 		"app/proj-d-active/a-stopped":                      creditzero.HoldPaused,
 		"app/proj-d-active/a-pausing":                      creditzero.HoldBusy,
 		"app/proj-d-active/a-running":                      creditzero.HoldReleased,
@@ -351,6 +361,7 @@ func TestPausedRowsReadTheLiveStateOfEachService(t *testing.T) {
 	}
 	for key := range rows {
 		kind, project, service := splitKey(key)
+		seedDatabaseRow(t, store, project)
 		if err := zero.RecordPause(ctx, org, creditzero.Paused{Kind: kind, ProjectID: project, ServiceID: service, Name: service}); err != nil {
 			t.Fatalf("record %s: %v", key, err)
 		}
@@ -379,6 +390,7 @@ func TestRecordingTheSamePauseTwiceKeepsOneRowAndForgetRemovesIt(t *testing.T) {
 	zero := NewCreditZeroStore(store)
 	ctx := context.Background()
 	row := creditzero.Paused{Kind: creditzero.KindApp, ProjectID: "proj-x", ServiceID: "a1", Name: "web"}
+	seedDatabaseRow(t, store, "proj-x")
 	for range 2 {
 		if err := zero.RecordPause(ctx, org, row); err != nil {
 			t.Fatal(err)
@@ -400,6 +412,7 @@ func TestPurgeOrphansDropsRowsOfOrgsThatNoLongerExist(t *testing.T) {
 	store, org := zeroStore(t, "zq")
 	zero := NewCreditZeroStore(store)
 	ctx := context.Background()
+	seedDatabaseRow(t, store, "p")
 	for _, id := range []string{org, "org-deleted"} {
 		if err := zero.RecordPause(ctx, id, creditzero.Paused{Kind: creditzero.KindApp, ProjectID: "p", ServiceID: "a-" + id}); err != nil {
 			t.Fatal(err)
@@ -455,20 +468,20 @@ func (p *pauseApplying) Pause(_ context.Context, row creditzero.Paused, admitted
 	}
 	p.calls = append(p.calls, "pause "+row.ServiceID)
 	if row.Kind == creditzero.KindDatabase {
-		_, err := p.store.db.Exec(`UPDATE database_instances SET status = 'PAUSED', pause_reason = $2 WHERE project_id = $1`, row.ProjectID, domain.PauseReasonCredits)
+		_, err := p.store.seed().Exec(`UPDATE database_instances SET status = 'PAUSED', pause_reason = $2 WHERE project_id = $1`, row.ProjectID, domain.PauseReasonCredits)
 		return err
 	}
-	_, err := p.store.db.Exec(`UPDATE apps SET status = 'PAUSED', doc = jsonb_set(doc, '{status}', '"PAUSED"') WHERE project_id = $1 AND id = $2`, row.ProjectID, row.ServiceID)
+	_, err := p.store.seed().Exec(`UPDATE apps SET status = 'PAUSED', doc = jsonb_set(doc, '{status}', '"PAUSED"') WHERE project_id = $1 AND id = $2`, row.ProjectID, row.ServiceID)
 	return err
 }
 
 func (p *pauseApplying) Resume(_ context.Context, row creditzero.Paused) error {
 	p.calls = append(p.calls, "resume "+row.ServiceID)
 	if row.Kind == creditzero.KindDatabase {
-		_, err := p.store.db.Exec(`UPDATE database_instances SET status = 'ACTIVE', pause_reason = '' WHERE project_id = $1`, row.ProjectID)
+		_, err := p.store.seed().Exec(`UPDATE database_instances SET status = 'ACTIVE', pause_reason = '' WHERE project_id = $1`, row.ProjectID)
 		return err
 	}
-	_, err := p.store.db.Exec(`UPDATE apps SET status = 'ACTIVE', doc = jsonb_set(doc, '{status}', '"ACTIVE"') WHERE project_id = $1 AND id = $2`, row.ProjectID, row.ServiceID)
+	_, err := p.store.seed().Exec(`UPDATE apps SET status = 'ACTIVE', doc = jsonb_set(doc, '{status}', '"ACTIVE"') WHERE project_id = $1 AND id = $2`, row.ProjectID, row.ServiceID)
 	return err
 }
 
@@ -510,7 +523,7 @@ func TestEndToEndTheGracePausesTheNewestAndCreditResumesExactlyThose(t *testing.
 	if len(work.calls) != 0 {
 		t.Fatalf("a first pass only starts the grace period: %v", work.calls)
 	}
-	if _, err := store.db.Exec(`UPDATE credit_zero_orgs SET since = now() - interval '7 days 1 minute' WHERE org_id = $1`, org); err != nil {
+	if _, err := store.seed().Exec(`UPDATE credit_zero_orgs SET since = now() - interval '7 days 1 minute' WHERE org_id = $1`, org); err != nil {
 		t.Fatal(err)
 	}
 	warnedLongAgo(t, store)
@@ -580,7 +593,7 @@ func TestEndToEndAnIdlePausedDatabaseIsNeverTouchedByCredit(t *testing.T) {
 	if err := enforcer.Pass(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`UPDATE credit_zero_orgs SET since = now() - interval '8 days'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE credit_zero_orgs SET since = now() - interval '8 days'`); err != nil {
 		t.Fatal(err)
 	}
 	warnedLongAgo(t, store)
@@ -613,7 +626,7 @@ func TestEndToEndTurningMeteringOffReleasesEveryServiceAndEveryGrace(t *testing.
 	enforcer := zeroEnforcer(store, work, zeroGate())
 	ctx := context.Background()
 	_ = enforcer.Pass(ctx)
-	if _, err := store.db.Exec(`UPDATE credit_zero_orgs SET since = now() - interval '8 days'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE credit_zero_orgs SET since = now() - interval '8 days'`); err != nil {
 		t.Fatal(err)
 	}
 	warnedLongAgo(t, store)
@@ -678,13 +691,14 @@ func TestCreditAnalyticsCountsOrgsAtZeroAndWhatCreditPaused(t *testing.T) {
 	funded := creditPerson(t, store, "ca3")
 	fund(t, store, funded, 5)
 	paid := orgOf(t, store, "ca4")
-	if _, err := store.db.Exec(`UPDATE orgs SET tier = 'STANDARD' WHERE id = $1`, paid); err != nil {
+	if _, err := store.seed().Exec(`UPDATE orgs SET tier = 'STANDARD' WHERE id = $1`, paid); err != nil {
 		t.Fatal(err)
 	}
 	fund(t, store, paid, 5)
 	drain(t, store, paid)
 	zero := NewCreditZeroStore(store)
 	ctx := context.Background()
+	seedDatabaseRow(t, store, "p")
 	for _, id := range []string{"a1", "a2"} {
 		if err := zero.RecordPause(ctx, spent, creditzero.Paused{Kind: creditzero.KindApp, ProjectID: "p", ServiceID: id}); err != nil {
 			t.Fatal(err)
@@ -705,7 +719,7 @@ func TestADatabaseWithNoCreationTimeCountsAsTheOldest(t *testing.T) {
 	newDatabase(t, store, "proj-zo-undated", org)
 	newDatabase(t, store, "proj-zo-dated", org)
 	ageDatabase(t, store, "proj-zo-dated", 400*24*time.Hour)
-	if _, err := store.db.Exec(`UPDATE database_instances SET created_at = NULL WHERE project_id = 'proj-zo-undated'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE database_instances SET created_at = NULL WHERE project_id = 'proj-zo-undated'`); err != nil {
 		t.Fatal(err)
 	}
 	held, err := NewCreditZeroStore(store).Holdings(context.Background(), org)
@@ -729,7 +743,7 @@ func secondsAgo(age time.Duration) string { return fmt.Sprintf("%d seconds", int
 func seedDeploy(status string, age time.Duration) transitionSeed {
 	return func(t *testing.T, store *Store) {
 		t.Helper()
-		if _, err := store.db.Exec(`INSERT INTO app_deploys (id, app_id, project_id, revision, image, spec, config, status, created_by, created_at)
+		if _, err := store.seed().Exec(`INSERT INTO app_deploys (id, app_id, project_id, revision, image, spec, config, status, created_by, created_at)
 			VALUES ('d1', 'a1', 'proj-zt-d', 1, 'img', '{}'::jsonb, '{}'::jsonb, $1, 'u', now() - $2::interval)`, status, secondsAgo(age)); err != nil {
 			t.Fatal(err)
 		}
@@ -740,7 +754,7 @@ func seedDatabaseStatus(status string, age time.Duration) transitionSeed {
 	return func(t *testing.T, store *Store) {
 		t.Helper()
 		setDatabaseStatus(t, store, "proj-zt-d", status)
-		if _, err := store.db.Exec(`UPDATE database_instances SET updated_at = now() - $2::interval WHERE project_id = $1`, "proj-zt-d", secondsAgo(age)); err != nil {
+		if _, err := store.seed().Exec(`UPDATE database_instances SET updated_at = now() - $2::interval WHERE project_id = $1`, "proj-zt-d", secondsAgo(age)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -750,7 +764,7 @@ func seedAppStatus(status string, age time.Duration) transitionSeed {
 	return func(t *testing.T, store *Store) {
 		t.Helper()
 		addApp(t, store, "proj-zt-d", "a1", status, 1, time.Hour)
-		if _, err := store.db.Exec(`UPDATE apps SET updated_at = now() - $1::interval WHERE id = 'a1'`, secondsAgo(age)); err != nil {
+		if _, err := store.seed().Exec(`UPDATE apps SET updated_at = now() - $1::interval WHERE id = 'a1'`, secondsAgo(age)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -815,7 +829,7 @@ func TestTheTransitionAgeComesFromTheStoresSetting(t *testing.T) {
 	fund(t, store, org, 5)
 	newDatabase(t, store, "proj-zta", org)
 	setDatabaseStatus(t, store, "proj-zta", "PROVISIONING")
-	if _, err := store.db.Exec(`UPDATE database_instances SET updated_at = now() - interval '10 minutes' WHERE project_id = 'proj-zta'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE database_instances SET updated_at = now() - interval '10 minutes' WHERE project_id = 'proj-zta'`); err != nil {
 		t.Fatal(err)
 	}
 	for age, want := range map[time.Duration]bool{5 * time.Minute: false, 15 * time.Minute: true} {
@@ -828,7 +842,7 @@ func TestTheTransitionAgeComesFromTheStoresSetting(t *testing.T) {
 
 func setDatabaseStatus(t *testing.T, store *Store, project, status string) {
 	t.Helper()
-	if _, err := store.db.Exec(`UPDATE database_instances SET status = $2 WHERE project_id = $1`, project, status); err != nil {
+	if _, err := store.seed().Exec(`UPDATE database_instances SET status = $2 WHERE project_id = $1`, project, status); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -865,7 +879,7 @@ func TestAnAppStatusChangeStampsWhenItHappenedSoAStateHasAnAge(t *testing.T) {
 	store, org := zeroStore(t, "zst")
 	newDatabase(t, store, "proj-zst", org)
 	addApp(t, store, "proj-zst", "a1", "ACTIVE", 1, time.Hour)
-	if _, err := store.db.Exec(`UPDATE apps SET updated_at = now() - interval '3 days' WHERE id = 'a1'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE apps SET updated_at = now() - interval '3 days' WHERE id = 'a1'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := apphost.NewPostgresAppStore(store.db).Transition("proj-zst", "a1", []string{"ACTIVE"}, "PAUSING"); err != nil {

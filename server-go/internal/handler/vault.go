@@ -12,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
@@ -25,6 +26,8 @@ const (
 	errVaultSealed    = "vault is sealed"
 	errSecretNotFound = "secret not found"
 )
+
+var errDocumentRecordUnservable = errors.New("the document record is not servable")
 
 type VaultHandler struct {
 	v *vault.Vault
@@ -46,7 +49,12 @@ type VaultHandler struct {
 	// one address may make them. Both optional; main.go wires both.
 	audit          auditWriter
 	lifecycleLimit func(http.Handler) http.Handler
+	// flags are the dark-feature switches; nil reads as all off.
+	flags features.Flags
 }
+
+// SetFeatures gives the handler the dark-feature switches it consults.
+func (h *VaultHandler) SetFeatures(flags features.Flags) { h.flags = flags }
 
 // SetUnsealProvider names how this vault is unsealed (awskms, manual, plaintext).
 func (h *VaultHandler) SetUnsealProvider(provider string) { h.unsealProvider = provider }
@@ -109,7 +117,12 @@ func (h *VaultHandler) SetUnsealKMS(enc kmsseal.Encrypter, keyID string) {
 func (h *VaultHandler) SetOrgStore(s storage.OrgStore) { h.orgs = s }
 
 // vaultProjectPrefix is the path every project's secrets are filed under.
-const vaultProjectPrefix = "projects/"
+const (
+	vaultProjectPrefix  = "projects/"
+	credentialsPath     = "/credentials/"
+	appCredentialPath   = credentialsPath + "excalibase_app"
+	roleAdminCredential = "admin"
+)
 
 // projectIDForSecret returns the project a secret path belongs to, or "" for
 // a path that is not a project's (pki/…, backup/…).
@@ -151,7 +164,7 @@ func projectIDForSecretPrefix(prefix string) string {
 // are not the database's.
 func isDatabaseLogin(path, projectID string) bool {
 	switch strings.TrimPrefix(path, "projects/"+projectID+"/credentials/") {
-	case "admin", "auth_admin", "excalibase_app", "cdc_watcher", "excalibase_scheduler",
+	case roleAdminCredential, "auth_admin", "excalibase_app", domain.DocumentRecordCredential, "cdc_watcher", "excalibase_scheduler",
 		pgroles.RuntimeRole, pgroles.ReaderRole:
 		return true
 	}
@@ -539,11 +552,59 @@ func (h *VaultHandler) GetSecret(w http.ResponseWriter, r *http.Request) {
 		httpError(w, safeError(err), http.StatusInternalServerError)
 		return
 	}
+	document, substituted, err := h.documentRecordInstead(r.Context(), path)
+	if err != nil {
+		log.Printf("WARN: document record of %s not servable: %v", projectIDForSecret(path), err)
+		httpError(w, "the engine record of this project cannot be served", http.StatusServiceUnavailable)
+		return
+	}
+	if substituted {
+		data = document
+	}
 	writeJSON(w, data)
+}
+
+// documentRecordInstead is the engine's answer for a DocumentDB project's
+// database login (EXC-930): its document record in place of the Postgres one,
+// which the platform's own readers still use. Only a service principal is
+// answered so, only while the feature is on, and only for a DocumentDB project.
+// A project with no document record, or one with nothing declared yet, gets the record filed
+// under the path asked for; a declared record that is unreadable or unservable
+// is an error, never a fallback to the Postgres record.
+func (h *VaultHandler) documentRecordInstead(ctx context.Context, path string) (map[string]string, bool, error) {
+	projectID := projectIDForSecret(path)
+	if projectID == "" || h.instances == nil || path != vaultProjectPrefix+projectID+appCredentialPath ||
+		!features.Enabled(ctx, h.flags, features.DocumentDBEngine) || !auth.IsCapabilityToken(auth.GetToken(ctx)) {
+		return nil, false, nil
+	}
+	inst, err := h.instances.FindByProjectID(projectID)
+	if err != nil {
+		return nil, false, err
+	}
+	if inst == nil || !inst.DocumentDB {
+		return nil, false, nil
+	}
+	record, err := h.v.Get(vaultProjectPrefix + projectID + credentialsPath + domain.DocumentRecordCredential)
+	if errors.Is(err, vault.ErrNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if !domain.HasDeclaredCollections(record[domain.CredentialCollectionsKey]) {
+		return nil, false, nil
+	}
+	if !domain.DocumentRecordServable(record) {
+		return nil, false, errDocumentRecordUnservable
+	}
+	return record, true, nil
 }
 
 func (h *VaultHandler) PutSecret(w http.ResponseWriter, r *http.Request) {
 	path := extractSecretPath(r)
+	if refuseSigningRing(w, vault.IsSigningRingPath(path)) {
+		return
+	}
 	var data map[string]string
 	if err := json.NewDecoder(r.Body).Decode(&data); err != nil {
 		httpError(w, errInvalidBody, http.StatusBadRequest)
@@ -574,6 +635,9 @@ func (h *VaultHandler) PutSecret(w http.ResponseWriter, r *http.Request) {
 
 func (h *VaultHandler) DeleteSecret(w http.ResponseWriter, r *http.Request) {
 	path := extractSecretPath(r)
+	if refuseSigningRing(w, vault.IsSigningRingPath(path)) {
+		return
+	}
 	unlock, err := lockFunctionSecrets(r.Context(), path)
 	if err != nil {
 		answerSecretsLockFailure(w, err)
@@ -599,6 +663,9 @@ func (h *VaultHandler) DeletePrefix(w http.ResponseWriter, r *http.Request) {
 		httpError(w, "prefix is required", http.StatusBadRequest)
 		return
 	}
+	if refuseSigningRing(w, vault.CoversSigningRing(prefix)) {
+		return
+	}
 	deleted, err := h.v.DeletePrefix(prefix)
 	if err != nil {
 		if errors.Is(err, vault.ErrSealed) {
@@ -609,6 +676,15 @@ func (h *VaultHandler) DeletePrefix(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"deleted": deleted})
+}
+
+// refuseSigningRing answers 403 when the request would change the signing-key ring outside its own routes,
+// which check the rotation rules, write with compare-and-set and audit every step.
+func refuseSigningRing(w http.ResponseWriter, touches bool) bool {
+	if touches {
+		httpError(w, "the signing-key ring is changed only through /api/admin/signing-key", http.StatusForbidden)
+	}
+	return touches
 }
 
 // lockFunctionSecrets takes the project's function-secrets lock when the path

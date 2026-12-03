@@ -6,7 +6,7 @@ import { EditorState } from '@codemirror/state';
 import { sql } from '@codemirror/lang-sql';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { basicSetup } from 'codemirror';
-import { useExecuteQuery, useTables } from '../../../hooks/useSchema';
+import { useAdvisedQuery, useTables } from '../../../hooks/useSchema';
 import { useInstance } from '../../../hooks/useProvisioning';
 import { useProjectRole } from '../../../hooks/useProjectRole';
 import { isMySQLProject } from '../../../utils/engine';
@@ -16,6 +16,10 @@ import { cn } from '../../../utils/cn';
 import type { QueryResult } from '../../../types/schema';
 import { useAuthStore } from '../../../stores/auth-store';
 import { ResultPanel } from '../ResultPanel';
+import { SqlAdvicePanel } from '../SqlAdvicePanel';
+import { BackfillPanel } from '../BackfillPanel';
+import { useFeatureEnabled } from '../../../hooks/useDeploymentMode';
+import { selectedOrWhole } from '../../../utils/editorSelection';
 import { SqlEngineNote } from '../SqlEngineNote';
 import { SqlSidebar } from './SqlSidebar';
 import { loadHistory, loadTabs, MAX_HISTORY, saveHistory, saveTabs, selectAllFrom, type SqlScope, type SqlTab } from './sqlStorage';
@@ -54,7 +58,7 @@ function SqlWorkbench({ projectId, scope }: { readonly projectId: string; readon
   const [history, setHistory] = useState<string[]>(() => loadHistory(scope));
   const editorHost = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
-  const execute = useExecuteQuery(projectId);
+  const execute = useAdvisedQuery(projectId);
   const tables = useTables(projectId);
   const { data: project } = useInstance(projectId);
   const role = useProjectRole(projectId);
@@ -64,6 +68,7 @@ function SqlWorkbench({ projectId, scope }: { readonly projectId: string; readon
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0];
   const blocked = readOnlyReason(role);
   const canRun = canDevelop && !execute.isPending;
+  const backfills = useFeatureEnabled('backfill').enabled && canDevelop;
 
   const schemaMap = useMemo(() => Object.fromEntries((tables.data ?? []).map((table) => [table.name, [] as string[]])), [tables.data]);
 
@@ -78,6 +83,11 @@ function SqlWorkbench({ projectId, scope }: { readonly projectId: string; readon
   const showResult = useCallback((result: QueryResult) => {
     updateTabs((previous) => previous.map((tab) => (tab.id === activeTabId ? { ...tab, result, content: view.current?.state.doc.toString() ?? tab.content } : tab)));
   }, [activeTabId, updateTabs]);
+
+  const runHandlers = {
+    onSuccess: showResult,
+    onError: (err: unknown) => showResult({ columns: [], rows: [], error: serverErrorMessage(err, 'The query could not run') }),
+  };
 
   const runRef = useRef<() => void>(() => undefined);
   runRef.current = () => {
@@ -94,10 +104,7 @@ function SqlWorkbench({ projectId, scope }: { readonly projectId: string; readon
       saveHistory(scope, next);
       return next;
     });
-    execute.mutate(text, {
-      onSuccess: showResult,
-      onError: (err) => showResult({ columns: [], rows: [], error: serverErrorMessage(err, 'The query could not run') }),
-    });
+    execute.run(text, runHandlers);
   };
 
   useEffect(() => {
@@ -202,6 +209,15 @@ function SqlWorkbench({ projectId, scope }: { readonly projectId: string; readon
             </button>
             {blocked && <p data-testid="sql-readonly" className="text-xs text-text-secondary">{blocked}</p>}
           </div>
+          {execute.held && (
+            <SqlAdvicePanel
+              held={execute.held}
+              onUseSafe={(safeQuery) => { execute.dismiss(); replaceText(safeQuery); }}
+              onRunAnyway={() => execute.runHeld(runHandlers)}
+              onDismiss={execute.dismiss}
+            />
+          )}
+          {backfills && <BackfillPanel projectId={projectId} getSql={() => selectedOrWhole(view.current)} />}
           <div aria-live="polite">{activeTab?.result && <ResultPanel result={activeTab.result} />}</div>
         </section>
       </div>

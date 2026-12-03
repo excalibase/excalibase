@@ -23,6 +23,29 @@ func (f *fakeAttention) ListFailedProjects(_ context.Context, q AttentionQuery) 
 	return CursorPage[ProjectBrief]{Items: []ProjectBrief{}}, f.err
 }
 
+func (f *fakeAttention) ListStuckContainers(_ context.Context, q AttentionQuery) (CursorPage[StuckContainerBrief], error) {
+	f.got = q
+	return CursorPage[StuckContainerBrief]{Items: []StuckContainerBrief{{ContainerID: "prj-aaaaaaaaaaaa", OrgID: "o1"}}, Total: 1}, f.err
+}
+
+func TestStuckContainersAreCappedPagedAndFailuresWrapped(t *testing.T) {
+	reader := &fakeAttention{}
+	at := time.Date(2026, 12, 2, 1, 0, 0, 0, time.UTC)
+	if _, err := NewAttention(reader).StuckContainers(context.Background(), EncodeCursor(Cursor{At: &at, ID: "prj-x"}), 9999); err != nil {
+		t.Fatal(err)
+	}
+	if reader.got.Limit != MaxAttentionPage || reader.got.After == nil || reader.got.After.ID != "prj-x" {
+		t.Fatalf("query = %+v", reader.got)
+	}
+	if _, err := NewAttention(reader).StuckContainers(context.Background(), "garbage!", 5); !errors.Is(err, ErrInvalidQuery) {
+		t.Fatalf("err = %v, want ErrInvalidQuery", err)
+	}
+	boom := errors.New("boom")
+	if _, err := NewAttention(&fakeAttention{err: boom}).StuckContainers(context.Background(), "", 5); !errors.Is(err, boom) {
+		t.Fatalf("err = %v", err)
+	}
+}
+
 func TestCursorRoundTripsATimeAndAnID(t *testing.T) {
 	at := time.Date(2026, 11, 27, 10, 30, 0, 123456000, time.UTC)
 	decoded, err := DecodeCursor(EncodeCursor(Cursor{At: &at, ID: "u-9"}))

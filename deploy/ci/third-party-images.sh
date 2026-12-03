@@ -12,8 +12,8 @@
 #
 # Sets: go-integration (testcontainers in the Go Integration shards) and, for the single-host boot
 # shards, single-host-fence, single-host-smoke (every smoke shard), single-host-gvisor and
-# single-host-mysql (the extras only that shard needs). References carry the same digests the
-# code pins; the lists are read from those sources.
+# single-host-mysql (the extras only that shard needs). Both of those also run apps.
+# References carry the same digests the code pins; the lists are read from those sources.
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -84,7 +84,7 @@ list_single_host_smoke() {
   PREPULL_LIST=1 sh "$TESTS/prepull-provisioning-images.sh" | grep '^busybox:'
 }
 
-# Apps, site builds and the DNS stand-in: only the gvisor shard.
+# Apps, site builds and the DNS stand-in: the gvisor shard and the mysql shard (both run apps).
 list_single_host_gvisor() {
   PREPULL_LIST=1 sh "$TESTS/prepull-provisioning-images.sh" | grep -v '^postgres:\|^busybox:'
   cat <<'REFS'
@@ -150,10 +150,11 @@ test_image_literals() {
 }
 
 # Images built in code ("postgres:" + major, "postgres:%s"): the name must be one the list holds.
+# "container:" + name is a network mode, not an image.
 test_image_prefixes() {
   # shellcheck disable=SC2046 # one word per file
   grep -ohE '"[a-z][a-z0-9/._-]*:(%[sdv])?" *\+|"[a-z][a-z0-9/._-]*:%[sdv]' $(integration_files) |
-    sed -E 's/^"//; s/:.*//' | grep -vxE 'localhost|sha256' | sort -u
+    sed -E 's/^"//; s/:.*//' | grep -vxE 'localhost|sha256|container' | sort -u
 }
 
 check_go_integration() {

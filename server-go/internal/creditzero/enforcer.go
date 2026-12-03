@@ -252,7 +252,7 @@ var (
 )
 
 func (e *Enforcer) stuck(service Service) bool {
-	return e.backoff[Paused{Kind: service.Kind, ProjectID: service.ProjectID, ServiceID: service.ServiceID}.Key()].atCap
+	return e.backoff[Paused{Kind: service.Kind, ProjectID: service.ProjectID, ContainerID: service.ContainerID, ServiceID: service.ServiceID}.Key()].atCap
 }
 
 func newestFirst(a, b Service) int {
@@ -280,7 +280,7 @@ func compareStrings(a, b string) int {
 // A pause that changed nothing, because the service was not running or the org
 // is no longer due, loses its row.
 func (e *Enforcer) pauseOne(ctx context.Context, orgID string, service Service, now time.Time) error {
-	row := Paused{Kind: service.Kind, ProjectID: service.ProjectID, ServiceID: service.ServiceID, Name: service.Name}
+	row := Paused{Kind: service.Kind, ProjectID: service.ProjectID, ContainerID: service.ContainerID, ServiceID: service.ServiceID, Name: service.Name}
 	if waiting, ok := e.backoff[row.Key()]; ok && now.Before(waiting.retryAt) {
 		if waiting.atCap {
 			metrics.CountCreditMeterEvent(metrics.CreditMeterPauseStuck)

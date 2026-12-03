@@ -18,10 +18,11 @@ const (
 	MaxPreDeployTimeout     = 30 * time.Minute
 )
 
-// Where a deploy stopped, for the customer: the pre-deploy command, or the
-// wait for the new copies to become healthy.
+// Where a deploy stopped, for the customer: the pre-deploy command, getting the
+// new copy ready beside the old one, or the wait for the new copies to become healthy.
 const (
 	StagePreDeploy = "pre-deploy"
+	StagePrepare   = "prepare"
 	StageRollout   = "rollout"
 )
 
