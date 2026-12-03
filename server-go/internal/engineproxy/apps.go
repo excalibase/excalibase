@@ -131,6 +131,9 @@ func (p Policy) CheckNetworkCreate(body []byte) error {
 	if err := p.requireManagedLabel("network", create["Labels"]); err != nil {
 		return err
 	}
+	if err := p.checkFunctionNetworkLabel(name, create["Labels"]); err != nil {
+		return err
+	}
 	if err := checkFields("network create", create, networkCreateFields, p); err != nil {
 		return err
 	}
@@ -138,6 +141,23 @@ func (p Policy) CheckNetworkCreate(body []byte) error {
 		return err
 	}
 	return p.checkProjectBridge(name, create)
+}
+
+// checkFunctionNetworkLabel keeps the function-runtime label and the function network name together:
+// a join is admitted on the label, so a network that has one without the other is never made.
+func (p Policy) checkFunctionNetworkLabel(name string, raw any) error {
+	labels, _ := raw.(map[string]any)
+	named := p.isFunctionNetwork(name)
+	labeled := labels[componentLabel] == ComponentFunctionRuntime
+	if named != labeled {
+		return refuse("network %q: the %s=%s label and a name under %s%s go together", name, componentLabel, ComponentFunctionRuntime, p.NetworkPrefix, FunctionNetworkPrefix)
+	}
+	return nil
+}
+
+func (p Policy) isFunctionNetwork(name string) bool {
+	prefix := p.NetworkPrefix + FunctionNetworkPrefix
+	return p.NetworkPrefix != "" && strings.HasPrefix(name, prefix) && len(name) > len(prefix)
 }
 
 // checkProjectBridge: a bridge name is only ever the network's own, and under the fence a
@@ -326,8 +346,7 @@ func (p Policy) requireManagedLabel(what string, raw any) error {
 // refused on a join and forwarded on a leave, where the engine's answer says so.
 func (h *Handler) checkFunctionCaller(ctx context.Context, network string, disconnect bool) error {
 	p := h.policy
-	prefix := p.NetworkPrefix + FunctionNetworkPrefix
-	if p.NetworkPrefix == "" || !strings.HasPrefix(network, prefix) || len(network) <= len(prefix) {
+	if !p.isFunctionNetwork(network) {
 		return refuse("%s may join only function runtime networks, not %q", p.FunctionCaller, network)
 	}
 	var found struct{ Labels map[string]string }

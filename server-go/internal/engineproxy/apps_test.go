@@ -61,6 +61,31 @@ func TestCheckNetworkCreateAllowsAProjectNetwork(t *testing.T) {
 	}
 }
 
+// EXC-965: the function-runtime label and the function network name go together, so the label a
+// join is checked on says where a network came from.
+func TestCheckNetworkCreateTiesTheFunctionLabelToTheFunctionName(t *testing.T) {
+	policy := appsPolicy()
+	fnName := policy.NetworkPrefix + "fn-0123456789ab"
+	labeled := map[string]any{policy.ManagedLabel: "true", componentLabel: ComponentFunctionRuntime}
+	plain := map[string]any{policy.ManagedLabel: "true"}
+	for name, tc := range map[string]struct {
+		network string
+		labels  map[string]any
+		refused bool
+	}{
+		"a function network with its label":       {fnName, labeled, false},
+		"a function network without its label":    {fnName, plain, true},
+		"a function network of another component": {fnName, map[string]any{policy.ManagedLabel: "true", componentLabel: componentApp}, true},
+		"a project network claiming the label":    {policy.NetworkPrefix + "p1", labeled, true},
+		"a project network without it":            {policy.NetworkPrefix + "p1", plain, false},
+	} {
+		err := policy.CheckNetworkCreate(networkCreateBody(t, func(b map[string]any) { b["Name"], b["Labels"] = tc.network, tc.labels }))
+		if (err != nil) != tc.refused {
+			t.Errorf("%s: err = %v, refused = %v want %v", name, err, err != nil, tc.refused)
+		}
+	}
+}
+
 func TestCheckNetworkCreateRefuses(t *testing.T) {
 	cases := map[string]struct {
 		mutate func(map[string]any)
@@ -420,8 +445,8 @@ func TestHandlerFailsClosedWhenTheFunctionNetworkCannotBeRead(t *testing.T) {
 	engine.netLabels = map[string]map[string]string{fnName: functionNetworkLabels(policy)}
 	engine.brokenNets = map[string]bool{fnName: true}
 	for _, action := range []string{"/connect", "/disconnect"} {
-		if resp := call(t, proxy.URL, http.MethodPost, path+action, `{"Container":"excalibase-provisioning"}`); resp.StatusCode == http.StatusOK {
-			t.Errorf("unreadable network%s was forwarded", action)
+		if resp := call(t, proxy.URL, http.MethodPost, path+action, `{"Container":"excalibase-provisioning"}`); resp.StatusCode != http.StatusBadGateway {
+			t.Errorf("unreadable network%s = %d, want 502", action, resp.StatusCode)
 		}
 	}
 	engine.netLabels = map[string]map[string]string{}
