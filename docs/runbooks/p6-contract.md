@@ -6,7 +6,7 @@ raises the compatibility floor, so the previous release refuses to start on it.
 
 ## Rollout order: old pods must be gone before the migration runs
 
-This is a contract step (`scripts/check-migration-compat.py` classifies 000158 so and requires the floor raise, which the file does; `TestOldBinaryRefusesStartAfterContract` proves a release that knows only 162 refuses to start on it). The migration runs in the platform chart's pre-upgrade migrate Job (OPERATOR.md, "Migrations run before the pods change") or, where a chart has no such Job, at the boot of the first new pod; either way the OLD pods are still serving unless you stop them. The old pods write container rows through the mirror triggers, which 000158 drops, and the new NOT NULL checks refuse such writes. So, for this release only:
+This is a contract step (`scripts/check-migration-compat.py` classifies 000158 so and requires the floor raise, which the file does; `TestOldBinaryRefusesStartAfterContract` proves a release that knows only 157 refuses to start on it). The migration runs in the platform chart's pre-upgrade migrate Job (OPERATOR.md, "Migrations run before the pods change") or, where a chart has no such Job, at the boot of the first new pod; either way the OLD pods are still serving unless you stop them. The old pods write container rows through the mirror triggers, which 000158 drops, and the new NOT NULL checks refuse such writes. So, for this release only:
 
 1. Scale the platform Deployment to zero (`kubectl -n excalibase-platform scale deploy/provisioning --replicas=0`) and wait until no old pod is left.
 2. Run the upgrade (`helm upgrade --timeout 15m`): the migrate Job runs with no old writer, then the new pods start above the floor.

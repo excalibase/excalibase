@@ -250,7 +250,7 @@ func waitUntilTheParentLockWaits(t *testing.T, h *sitebuildstest.Harness) {
 	t.Fatal("the open never waited on the parent row")
 }
 
-func TestStore_OpenWritesTheAppsContainerAndRefusesAnAppWithNone(t *testing.T) {
+func TestStore_OpenWritesTheAppsContainer(t *testing.T) {
 	h := sitebuildstest.New(t, sitebuildstest.Options{AppsOn: true})
 	app := h.AddApp(h.Project)
 	store := apppreviews.NewPostgresStore(h.SQL())
