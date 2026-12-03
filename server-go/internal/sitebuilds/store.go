@@ -53,6 +53,8 @@ type Store interface {
 	// when the app has no connection.
 	SaveAppPreviewMode(ctx context.Context, projectID, appID, mode string) error
 	SaveAppPreviewAccess(ctx context.Context, projectID, appID string, access PreviewAccess) error
+	// AppConnectionsForRepository answers every app connected to the repository, whatever its branch.
+	AppConnectionsForRepository(ctx context.Context, provider string, installationID, repositoryID int64) ([]*AppConnection, error)
 	AppConnectionsForPush(ctx context.Context, provider string, installationID, repositoryID int64, branch string) ([]*AppConnection, error)
 
 	// CancelBuilds stops the target's queued and running builds.

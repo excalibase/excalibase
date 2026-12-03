@@ -46,6 +46,9 @@ var (
 // InputError is a request refused for what it names.
 type InputError struct{ Reason string }
 
+// ErrAppDeleting is the refusal to open a preview of an app that is being deleted.
+var ErrAppDeleting = &InputError{Reason: "the app is being deleted"}
+
 func (e *InputError) Error() string { return e.Reason }
 
 // commitName is a git object name, SHA-1 or SHA-256, as the host reports it.
@@ -94,6 +97,10 @@ type Store interface {
 	Open(ctx context.Context, preview *Preview, maxPerProject, maxInstall int) (*Preview, error)
 	// Get answers nil, no error, when the app holds no such preview.
 	Get(ctx context.Context, projectID, appID, id string) (*Preview, error)
+	// FindByNumber answers nil, no error, when the app holds no preview of that pull request.
+	FindByNumber(ctx context.Context, projectID, appID string, number int) (*Preview, error)
+	// MarkReady records the commit now served and that the preview runs, unless it is being removed.
+	MarkReady(ctx context.Context, projectID, id, deployedSHA string) error
 	// Fail records why the preview could not run, unless it is already being removed.
 	Fail(ctx context.Context, projectID, id, reason string) error
 	List(ctx context.Context, projectID, appID string) ([]*Preview, error)
@@ -190,7 +197,7 @@ func (s *Service) Open(ctx context.Context, request Request) (*Preview, error) {
 		return nil, apphost.ErrAppNotFound
 	}
 	if domain.IsDeletionStatus(app.Status) {
-		return nil, &InputError{Reason: "the app is being deleted"}
+		return nil, ErrAppDeleting
 	}
 	if !s.teardown.PreviewRemoverWired() {
 		return nil, errors.New("previews are not wired to be removed with their app")
@@ -266,6 +273,9 @@ func (s *Service) ensureSibling(ctx context.Context, parent *apphost.App, previe
 		// A taken id is the other open of this pull request having made it.
 	case errors.As(err, &refusal):
 		return s.failed(ctx, preview, FailureNoRoom)
+	case errors.Is(err, apphost.ErrPreviewParentGone):
+		// The parent began its delete after Open read it; the delete's sweep takes this preview row with it.
+		return nil, ErrRemoving
 	default:
 		if _, failErr := s.failed(ctx, preview, FailureStart); failErr != nil {
 			return nil, failErr
@@ -339,4 +349,33 @@ func (s *Service) RemoveAllOf(ctx context.Context, projectID, appID string) erro
 		}
 	}
 	return nil
+}
+
+// RemoveByNumber removes the preview of a closed pull request; a pull request with none is nothing to remove.
+func (s *Service) RemoveByNumber(ctx context.Context, projectID, appID string, number int) error {
+	preview, err := s.store.FindByNumber(ctx, projectID, appID, number)
+	if err != nil || preview == nil {
+		return err
+	}
+	return s.Remove(ctx, projectID, appID, preview.ID)
+}
+
+// Ready records that the preview now serves deployedSHA and answers it, for its link.
+func (s *Service) Ready(ctx context.Context, projectID, appID, id, deployedSHA string) (*Preview, error) {
+	if err := s.store.MarkReady(ctx, projectID, id, deployedSHA); err != nil {
+		return nil, err
+	}
+	preview, err := s.store.Get(ctx, projectID, appID, id)
+	if err != nil {
+		return nil, err
+	}
+	if preview == nil {
+		return nil, ErrNotFound
+	}
+	return preview, nil
+}
+
+// Fail records why a preview could not be built or run.
+func (s *Service) Fail(ctx context.Context, projectID, id, reason string) error {
+	return s.store.Fail(ctx, projectID, id, reason)
 }

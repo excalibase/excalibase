@@ -84,7 +84,12 @@ func (p *PreviewBuild) seesSecrets() bool { return p.Secrets && !p.FromFork }
 // narrow keeps only the opt-ins the connection still grants, so an Admin's withdrawal reaches a
 // build already queued; it answers why the build may not go on at all, or "".
 func (p *PreviewBuild) narrow(current PreviewSettings) string {
-	if !previewAllowed(current, p.Source, p.FromFork) {
+	return p.narrowTo(current, previewAllowed)
+}
+
+// narrowTo is narrow under the rules of the kind of target: a site's or an app's.
+func (p *PreviewBuild) narrowTo(current PreviewSettings, allowed func(PreviewSettings, string, bool) bool) string {
+	if !allowed(current, p.Source, p.FromFork) {
 		return "previews of this kind were turned off while this build waited; nothing was deployed"
 	}
 	p.Secrets = p.Secrets && current.Secrets
@@ -350,7 +355,11 @@ func (s *Service) handlePullRequest(ctx context.Context, event gitprovider.Event
 		return 0, err
 	}
 	connections, err := s.previewConnections(ctx, pr.InstallationID, pr.RepositoryID)
-	if err != nil || len(connections) == 0 {
+	if err != nil {
+		return 0, err
+	}
+	appConnections, err := s.appPullRequestConnections(ctx, pr.InstallationID, pr.RepositoryID, pr.Action == gitprovider.PullRequestClosed)
+	if err != nil || len(connections)+len(appConnections) == 0 {
 		return 0, err
 	}
 	repository := gitprovider.Repository{ID: pr.RepositoryID, FullName: pr.Repository}
@@ -360,10 +369,11 @@ func (s *Service) handlePullRequest(ctx context.Context, event gitprovider.Event
 		return 0, fmt.Errorf("read pull request #%d of %s: %w", pr.Number, pr.Repository, err)
 	}
 	queued, err := s.actOnPullRequest(ctx, event, state, connections)
-	if err != nil {
-		return queued, err
+	appsQueued, appErr := s.actOnAppPullRequest(ctx, event, state, appConnections)
+	if failed := errors.Join(err, appErr); failed != nil {
+		return queued + appsQueued, failed
 	}
-	return queued, s.store.RecordDelivery(ctx, s.provider.Name(), event.DeliveryID, s.now())
+	return queued + appsQueued, s.store.RecordDelivery(ctx, s.provider.Name(), event.DeliveryID, s.now())
 }
 
 func (s *Service) actOnPullRequest(ctx context.Context, event gitprovider.Event, state gitprovider.PullRequestState, connections []*Connection) (int, error) {

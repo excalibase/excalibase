@@ -130,6 +130,25 @@ func (s *PostgresStore) Count(ctx context.Context, projectID string) (int, error
 	return count, err
 }
 
+func (s *PostgresStore) FindByNumber(ctx context.Context, projectID, appID string, number int) (*Preview, error) {
+	preview, err := scanPreview(s.db.QueryRowContext(ctx, `SELECT id, app_id, project_id, number, hostname, status, commit_sha, COALESCE(deployed_sha, ''),
+	COALESCE(failure_reason, ''), created_by, created_at, updated_at FROM app_previews
+		WHERE project_id = $1 AND app_id = $2 AND number = $3`, projectID, appID, number))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return preview, err
+}
+
+func (s *PostgresStore) MarkReady(ctx context.Context, projectID, id, deployedSHA string) error {
+	result, err := s.db.ExecContext(ctx, `UPDATE app_previews SET status = $3, deployed_sha = $4, failure_reason = NULL, updated_at = NOW()
+		WHERE project_id = $1 AND id = $2 AND status <> $5`, projectID, id, StatusReady, deployedSHA, StatusRemoving)
+	if err != nil {
+		return fmt.Errorf("record the preview as ready: %w", err)
+	}
+	return touchedOne(result, ErrNotFound)
+}
+
 func (s *PostgresStore) Fail(ctx context.Context, projectID, id, reason string) error {
 	result, err := s.db.ExecContext(ctx, `UPDATE app_previews SET status = $3, failure_reason = $4, updated_at = NOW()
 		WHERE project_id = $1 AND id = $2 AND status <> $5`, projectID, id, StatusFailed, reason, StatusRemoving)
@@ -160,12 +179,25 @@ func (s *PostgresStore) MarkRemoving(ctx context.Context, projectID, id string) 
 	return tx.Commit()
 }
 
+// Delete removes the preview and its builds. The row goes first: a build being queued holds it, so the delete waits
+// for that build to commit and the builds are deleted after it, none left naming a preview that is gone.
 func (s *PostgresStore) Delete(ctx context.Context, projectID, id string) error {
-	result, err := s.db.ExecContext(ctx, `DELETE FROM app_previews WHERE project_id = $1 AND id = $2`, projectID, id)
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin preview delete: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	result, err := tx.ExecContext(ctx, `DELETE FROM app_previews WHERE project_id = $1 AND id = $2`, projectID, id)
 	if err != nil {
 		return fmt.Errorf("delete the preview: %w", err)
 	}
-	return touchedOne(result, ErrNotFound)
+	if err := touchedOne(result, ErrNotFound); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM site_builds WHERE kind = 'app' AND app_preview_id = $1`, id); err != nil {
+		return fmt.Errorf("delete the preview's builds: %w", err)
+	}
+	return tx.Commit()
 }
 
 func touchedOne(result sql.Result, none error) error {

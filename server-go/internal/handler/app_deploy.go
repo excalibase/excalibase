@@ -468,6 +468,8 @@ func (h *AppDeployHandler) writeError(w http.ResponseWriter, err error) {
 		errors.Is(err, storage.ErrProjectBusy),
 		errors.Is(err, k8s.ErrAppNotDeployed), errors.Is(err, k8s.ErrAppNotPaused), errors.Is(err, k8s.ErrAppImageUnreadable):
 		httpError(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, apphost.ErrPreviewsRemain):
+		httpError(w, err.Error()+"; delete again to finish", http.StatusConflict)
 	case errors.Is(err, k8s.ErrAppPodsRemain):
 		httpError(w, err.Error()+"; retry to finish", http.StatusGatewayTimeout)
 	case errors.Is(err, k8s.ErrAppRollout):

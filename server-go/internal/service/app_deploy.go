@@ -419,7 +419,7 @@ func (s *AppDeployService) record(ctx context.Context, app *apphost.App, cfg app
 	if err := s.refuseProxy(ctx, app, cfg, meta.origin.Actor); err != nil {
 		return nil, err
 	}
-	tierType, tier, err := s.planTier(ctx, app.ProjectID, cfg.Replicas)
+	tierType, tier, err := s.appTier(ctx, app, cfg.Replicas)
 	if err != nil {
 		return nil, err
 	}

@@ -240,7 +240,7 @@ func (s *AppDeployService) DeleteApp(ctx context.Context, projectID, appID strin
 	}
 	// DELETING first: a pull request that opens now finds the app going and gets no preview. A preview's app
 	// refers to its parent, so the previews go before the workload; one that stays leaves the delete to retry.
-	if err := s.removePreviewsOf(ctx, app); err != nil {
+	if err := s.removePreviewsOf(ctx, projectID, appID, app); err != nil {
 		return err
 	}
 	s.cancelActive(appID)
@@ -253,11 +253,11 @@ func (s *AppDeployService) DeleteApp(ctx context.Context, projectID, appID strin
 	return s.apps.Delete(projectID, appID)
 }
 
-func (s *AppDeployService) removePreviewsOf(ctx context.Context, app *apphost.App) error {
+func (s *AppDeployService) removePreviewsOf(ctx context.Context, projectID, appID string, app *apphost.App) error {
 	if s.previews == nil || app.PreviewOf != "" {
 		return nil
 	}
-	if err := s.previews.RemoveAllOf(ctx, app.ProjectID, app.ID); err != nil {
+	if err := s.previews.RemoveAllOf(ctx, projectID, appID); err != nil {
 		return fmt.Errorf("remove the app's previews: %w", err)
 	}
 	return nil
