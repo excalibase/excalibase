@@ -27,6 +27,7 @@ const standard = {
   maxSiteDeploysPerHour: 120,
   maxSiteCustomDomains: 5,
   maxSitePreviews: 10,
+  maxAppPreviews: 3,
   siteBuildCpuMillis: 2000,
   siteBuildMemory: '4Gi',
   siteBuildDisk: '10Gi',
@@ -41,12 +42,12 @@ const standard = {
   appBuildMaxPerHour: 120,
 };
 
-function renderTable({ sites = true, siteGitBuilds = false, sitePreviews = false, appGitBuilds = false } = {}) {
+function renderTable({ sites = true, siteGitBuilds = false, sitePreviews = false, appGitBuilds = false, appPreviews = false } = {}) {
   vi.mocked(api.get).mockImplementation((url: string) =>
     Promise.resolve({
       data:
         url === '/config'
-          ? { deploymentMode: 'cloud', sites, siteGitBuilds, features: { sitepreviews: sitePreviews, appgitbuilds: appGitBuilds } }
+          ? { deploymentMode: 'cloud', sites, siteGitBuilds, features: { sitepreviews: sitePreviews, appgitbuilds: appGitBuilds, apppreviews: appPreviews } }
           : [standard],
     } as never),
   );
@@ -163,6 +164,39 @@ describe('TierConfigTable', () => {
         ifMatchVersion4,
       ),
     );
+  });
+
+  // Live previews of one app's pull requests follow the plan (EXC-660), shown only with app git builds and app previews on.
+  test('edits and saves the previews an app may hold, only while app previews are on', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.put).mockResolvedValueOnce({ data: standard } as never);
+    renderTable({ appGitBuilds: true, appPreviews: true });
+
+    const previews = await screen.findByLabelText('Live app previews for STANDARD');
+    expect(previews).toHaveValue(3);
+    await user.clear(previews);
+    await user.type(previews, '5');
+    await user.click(screen.getByRole('button', { name: /save/i }));
+
+    await waitFor(() =>
+      expect(api.put).toHaveBeenCalledWith(
+        '/admin/tiers/STANDARD',
+        expect.objectContaining({ maxAppPreviews: 5, maxApps: 5 }),
+        ifMatchVersion4,
+      ),
+    );
+  });
+
+  test('hides the app previews column unless both app builds and app previews are on', async () => {
+    renderTable({ appGitBuilds: true });
+    await screen.findByLabelText('Max apps for STANDARD');
+    expect(screen.queryByLabelText('Live app previews for STANDARD')).not.toBeInTheDocument();
+  });
+
+  test('hides the app previews column while app builds are off', async () => {
+    renderTable({ appPreviews: true });
+    await screen.findByLabelText('Max apps for STANDARD');
+    expect(screen.queryByLabelText('Live app previews for STANDARD')).not.toBeInTheDocument();
   });
 
   test('hides the previews column while previews are off', async () => {

@@ -69,10 +69,12 @@ type tierConfigDTO struct {
 	MaxAppDiskSize string `json:"maxAppDiskSize"`
 	// MaxApps is how many apps one project may hold (EXC-524); required, so
 	// an omitted field is never read as "no apps".
-	MaxApps       *int   `json:"maxApps"`
-	Memory        string `json:"memory"`
-	CPU           string `json:"cpu"`
-	BackupEnabled bool   `json:"backupEnabled"`
+	MaxApps *int `json:"maxApps"`
+	// MaxAppPreviews is optional: left out, the plan keeps its number (EXC-660).
+	MaxAppPreviews *int   `json:"maxAppPreviews"`
+	Memory         string `json:"memory"`
+	CPU            string `json:"cpu"`
+	BackupEnabled  bool   `json:"backupEnabled"`
 	// AutoPauseAfterDays: idle days before an ACTIVE project is auto-paused
 	// (warning one day earlier). 0 = never.
 	AutoPauseAfterDays int `json:"autoPauseAfterDays"`
@@ -110,6 +112,7 @@ func toTierDTO(tier domain.TierType, tc config.TierConfig) tierConfigDTO {
 		MaxStorageSize: tc.MaxStorageSize,
 		MaxAppDiskSize: tc.MaxAppDiskSize,
 		MaxApps:        &tc.MaxApps,
+		MaxAppPreviews: &tc.MaxAppPreviews,
 		Memory:         tc.Memory,
 		CPU:            tc.CPU,
 		BackupEnabled:  tc.BackupEnabled,
@@ -190,6 +193,10 @@ func (h *TierHandler) Update(w http.ResponseWriter, r *http.Request) {
 	tc.MaxCopies = current.MaxCopies
 	if dto.MaxCopies != nil {
 		tc.MaxCopies = *dto.MaxCopies
+	}
+	tc.MaxAppPreviews = current.MaxAppPreviews
+	if dto.MaxAppPreviews != nil {
+		tc.MaxAppPreviews = *dto.MaxAppPreviews
 	}
 	tc.Sites = dto.siteLimits(current.Sites)
 	tc.SiteBuilds = dto.siteBuildLimits(current.SiteBuilds)
@@ -326,6 +333,9 @@ func (dto tierConfigDTO) siteLimits(current config.SiteTierLimits) config.SiteTi
 // and capacity admission still decide what actually runs.
 const maxAppsPerProjectCeiling = 1000
 
+// maxAppPreviewsCap bounds an admin's edit of the live previews one app may hold.
+const maxAppPreviewsCap = 100
+
 // validateTierConfig rejects specs that would produce an invalid CNPG cluster.
 // Quantity strings (cpu/memory/storage) are required and non-empty; instances
 // must be at least 1; maxProjects and autoPauseAfterDays are non-negative (0 =
@@ -360,6 +370,9 @@ func validateTierConfig(tc config.TierConfig) error {
 	}
 	if tc.MaxApps < 0 || tc.MaxApps > maxAppsPerProjectCeiling {
 		return fmt.Errorf("maxApps is required, between 0 and %d (0 offers no apps)", maxAppsPerProjectCeiling)
+	}
+	if tc.MaxAppPreviews < 0 || tc.MaxAppPreviews > maxAppPreviewsCap {
+		return fmt.Errorf("maxAppPreviews must be between 0 and %d (0 offers none)", maxAppPreviewsCap)
 	}
 	if _, err := apphost.PlanDiskBytes(tc.MaxAppDiskSize); err != nil {
 		return errors.New("maxAppDiskSize must be a whole number of gibibytes such as 20Gi (0Gi offers no app disks)")
