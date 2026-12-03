@@ -14,6 +14,7 @@ import (
 	"github.com/docker/docker/api/types/network"
 
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
+	"github.com/excalibase/provisioning-poc/internal/engineproxy"
 	"github.com/excalibase/provisioning-poc/internal/imageref"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
@@ -23,7 +24,7 @@ import (
 var ErrNoFunctionSandbox = errors.New("the function sandbox is not available")
 
 const (
-	componentFunctionRuntime = "function-runtime"
+	componentFunctionRuntime = engineproxy.ComponentFunctionRuntime
 	labelFunctionConfig      = "excalibase.function-config"
 	functionRuntimeUser      = "1000:1000"
 	functionRuntimePort      = 8000

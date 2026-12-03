@@ -386,6 +386,30 @@ func TestFunctionRuntimeReportsItsRollout(t *testing.T) {
 	}
 }
 
+// An engine that cannot answer says nothing about the runtime: Exists must report the failure and
+// never "absent", or a caller would skip a runtime that is there (reconcile) or admit a new one.
+func TestFunctionRuntimeExistsSurfacesAnEngineError(t *testing.T) {
+	host, engine := functionRuntime(t, nil)
+	ctx := context.Background()
+	if err := host.Ensure(ctx, functionScope, functionSpec()); err != nil {
+		t.Fatal(err)
+	}
+	engineDown := errors.New("engine unavailable")
+	engine.inspectErr = engineDown
+	if exists, err := host.Exists(ctx, functionScope); !errors.Is(err, engineDown) || exists {
+		t.Fatalf("Exists with the engine down = %v, %v; want false and the engine's error", exists, err)
+	}
+	if _, err := host.Rollout(ctx, functionScope); !errors.Is(err, engineDown) {
+		t.Fatalf("Rollout with the engine down: err = %v, want the engine's error", err)
+	}
+	if err := host.Ensure(ctx, functionScope, functionSpec()); !errors.Is(err, engineDown) {
+		t.Fatalf("Ensure with the engine down: err = %v, want the engine's error", err)
+	}
+	if len(engine.created) != 1 {
+		t.Fatalf("%d containers made, want the one from before", len(engine.created))
+	}
+}
+
 func TestFunctionRuntimeSaysItCapsNoEgressBandwidth(t *testing.T) {
 	host, _ := functionRuntime(t, nil)
 	changed, err := host.ApplyCap(context.Background(), functionScope, 1_000_000)

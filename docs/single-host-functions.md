@@ -20,7 +20,7 @@ is started: tenant code never runs on the host's kernel, and there is no opt-out
 ## What it does
 
 - One container per project, named `excalibase-fn-<hash>`, on its own network
-  `excalibase-net-fn-<hash>`. Provisioning joins that network to call the runtime; nothing else does.
+  `excalibase-net-fn-<hash>`. Provisioning joins that network to call the runtime; nothing else does. The engine proxy admits it only on a network that carries the managed and `function-runtime` component labels, not on one that merely has the name.
 - The runtime runs as a non-root user with every capability dropped, no new privileges, a process
   limit, and the plan's CPU and memory limits.
 - A changed allowlist, secret or image replaces the container, which loses what was deployed to it;

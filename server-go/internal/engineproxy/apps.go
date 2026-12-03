@@ -3,6 +3,8 @@ package engineproxy
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -129,6 +131,9 @@ func (p Policy) CheckNetworkCreate(body []byte) error {
 	if err := p.requireManagedLabel("network", create["Labels"]); err != nil {
 		return err
 	}
+	if err := p.checkFunctionNetworkLabel(name, create["Labels"]); err != nil {
+		return err
+	}
 	if err := checkFields("network create", create, networkCreateFields, p); err != nil {
 		return err
 	}
@@ -136,6 +141,23 @@ func (p Policy) CheckNetworkCreate(body []byte) error {
 		return err
 	}
 	return p.checkProjectBridge(name, create)
+}
+
+// checkFunctionNetworkLabel keeps the function-runtime label and the function network name together:
+// a join is admitted on the label, so a network that has one without the other is never made.
+func (p Policy) checkFunctionNetworkLabel(name string, raw any) error {
+	labels, _ := raw.(map[string]any)
+	named := p.isFunctionNetwork(name)
+	labeled := labels[componentLabel] == ComponentFunctionRuntime
+	if named != labeled {
+		return refuse("network %q: the %s=%s label and a name under %s%s go together", name, componentLabel, ComponentFunctionRuntime, p.NetworkPrefix, FunctionNetworkPrefix)
+	}
+	return nil
+}
+
+func (p Policy) isFunctionNetwork(name string) bool {
+	prefix := p.NetworkPrefix + FunctionNetworkPrefix
+	return p.NetworkPrefix != "" && strings.HasPrefix(name, prefix) && len(name) > len(prefix)
 }
 
 // checkProjectBridge: a bridge name is only ever the network's own, and under the fence a
@@ -318,11 +340,28 @@ func (p Policy) requireManagedLabel(what string, raw any) error {
 	return nil
 }
 
-// checkFunctionCaller admits the function caller on a function runtime's own network alone.
-func (p Policy) checkFunctionCaller(network string) error {
-	prefix := p.NetworkPrefix + FunctionNetworkPrefix
-	if p.NetworkPrefix == "" || !strings.HasPrefix(network, prefix) || len(network) <= len(prefix) {
+// checkFunctionCaller admits the function caller on a function runtime's own network alone: the name
+// is the runtime's and the network carries the managed and function-runtime labels, which only the
+// engine's own runtime creates. A network the engine cannot read is not admitted; one that is gone is
+// refused on a join and forwarded on a leave, where the engine's answer says so.
+func (h *Handler) checkFunctionCaller(ctx context.Context, network string, disconnect bool) error {
+	p := h.policy
+	if !p.isFunctionNetwork(network) {
 		return refuse("%s may join only function runtime networks, not %q", p.FunctionCaller, network)
+	}
+	var found struct{ Labels map[string]string }
+	err := h.inspect(ctx, "/networks/"+url.PathEscape(network), &found)
+	if errors.Is(err, errNoSuchThing) && disconnect {
+		return nil
+	}
+	if errors.Is(err, errNoSuchThing) {
+		return refuse("%s may join only function runtime networks, and %q does not exist", p.FunctionCaller, network)
+	}
+	if err != nil {
+		return fmt.Errorf("read network %q: %w", network, err)
+	}
+	if found.Labels[p.ManagedLabel] != "true" || found.Labels[componentLabel] != ComponentFunctionRuntime {
+		return refuse("%s may join only function runtime networks, and %q is not one", p.FunctionCaller, network)
 	}
 	return nil
 }
@@ -438,7 +477,7 @@ func (h *Handler) checkMember(r *http.Request, network string, body []byte, disc
 		return nil
 	}
 	if h.policy.FunctionCaller != "" && container == h.policy.FunctionCaller {
-		return h.policy.checkFunctionCaller(network)
+		return h.checkFunctionCaller(r.Context(), network, disconnect)
 	}
 	if !disconnect {
 		if err := h.checkBuildEgressMember(r, network, container); err != nil {
