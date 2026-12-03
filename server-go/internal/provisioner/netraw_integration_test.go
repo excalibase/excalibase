@@ -177,6 +177,10 @@ func TestRecreateWithoutNetRawKeepsTheDataOnARealEngine(t *testing.T) {
 		t.Fatalf("seed the WAL archive: %v", err)
 	}
 	before := h.inspect(h.dbName())
+	// The positive control for the kernel check after the recreate: a field that always read zero would pass it.
+	if !h.kernelAllowsNetRaw(oldID) {
+		t.Fatal("the legacy container's bounding set lacks CAP_NET_RAW: the check after the recreate would prove nothing")
+	}
 	listed, err := h.dc.ContainersWithNetRaw(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -215,17 +219,9 @@ func (h *legacyHarness) requireSameSettings(before, after container.InspectRespo
 	if holdsNetRaw(after.HostConfig) {
 		h.t.Fatalf("the replacement still holds NET_RAW: drop %v", after.HostConfig.CapDrop)
 	}
-	// The kernel's view, not only Docker's settings: CAP_NET_RAW is bit 13 of the effective set.
-	effective, err := h.execOut(after.ID, "sh", "-c", `awk '/^CapEff/ {print $2}' /proc/1/status`)
-	if err != nil {
-		h.t.Fatalf("read capabilities: %v", err)
-	}
-	bits, err := strconv.ParseUint(strings.TrimSpace(effective), 16, 64)
-	if err != nil {
-		h.t.Fatalf("capabilities %q: %v", effective, err)
-	}
-	if bits&(1<<13) != 0 {
-		h.t.Fatalf("the replacement's process holds CAP_NET_RAW: CapEff %x", bits)
+	// The kernel's view, not only Docker's settings (the caller checked the legacy container as a positive control).
+	if h.kernelAllowsNetRaw(after.ID) {
+		h.t.Fatal("the replacement's bounding set still holds CAP_NET_RAW")
 	}
 	if want, got := before.NetworkSettings.Ports["5432/tcp"][0].HostPort, after.NetworkSettings.Ports["5432/tcp"][0].HostPort; got != want {
 		h.t.Fatalf("host port %s became %s", want, got)
@@ -367,4 +363,19 @@ func containsNamed(list []NetRawContainer, name string) bool {
 		}
 	}
 	return false
+}
+
+// kernelAllowsNetRaw reads the bounding set of PID 1: what the container was given and nothing in it can exceed.
+// Not the effective set: the official postgres image's PID 1 runs as an unprivileged user, whose is empty anyway.
+func (h *legacyHarness) kernelAllowsNetRaw(id string) bool {
+	h.t.Helper()
+	bounding, err := h.execOut(id, "sh", "-c", `awk '/^CapBnd/ {print $2}' /proc/1/status`)
+	if err != nil {
+		h.t.Fatalf("read capabilities: %v", err)
+	}
+	bits, err := strconv.ParseUint(strings.TrimSpace(bounding), 16, 64)
+	if err != nil {
+		h.t.Fatalf("capabilities %q: %v", bounding, err)
+	}
+	return bits&(1<<13) != 0 // CAP_NET_RAW
 }
