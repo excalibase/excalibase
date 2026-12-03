@@ -129,6 +129,10 @@ func (f *FunctionRuntime) Ensure(ctx context.Context, scope string, spec k8s.Den
 	if err := imageref.RequirePinned(spec.Image); err != nil {
 		return fmt.Errorf("function runtime image: %w", err)
 	}
+	// Before the lock: a pull takes minutes, and a suspension must not wait on it.
+	if err := f.ensureImage(ctx, spec.Image); err != nil {
+		return err
+	}
 	unlock := f.lockScope(scope)
 	defer unlock()
 	// Every time: provisioning's attachment is lost when its container is recreated, and an
@@ -186,6 +190,8 @@ func (f *FunctionRuntime) ensureImage(ctx context.Context, ref string) error {
 
 // stop halts the runtime, as a suspension or a scheduled deletion does; a runtime never made is fine.
 func (f *FunctionRuntime) stop(ctx context.Context, scope string) error {
+	unlock := f.lockScope(scope)
+	defer unlock()
 	timeout := appStopSeconds
 	err := f.engine.ContainerStop(ctx, functionContainerName(scope), container.StopOptions{Timeout: &timeout})
 	if err != nil && !errdefs.IsNotFound(err) {
@@ -196,6 +202,8 @@ func (f *FunctionRuntime) stop(ctx context.Context, scope string) error {
 
 // start brings back a runtime stop halted; a runtime never made is fine.
 func (f *FunctionRuntime) start(ctx context.Context, scope string) error {
+	unlock := f.lockScope(scope)
+	defer unlock()
 	err := f.engine.ContainerStart(ctx, functionContainerName(scope), container.StartOptions{})
 	if err != nil && !errdefs.IsNotFound(err) {
 		return fmt.Errorf("start the function runtime: %w", err)
@@ -205,6 +213,13 @@ func (f *FunctionRuntime) start(ctx context.Context, scope string) error {
 
 // remove deletes the runtime and its network when its project is deleted.
 func (f *FunctionRuntime) remove(ctx context.Context, scope string) error {
+	unlock := f.lockScope(scope)
+	defer unlock()
+	return f.removeRuntime(ctx, scope)
+}
+
+// removeRuntime is remove for a caller that already holds the project's lock.
+func (f *FunctionRuntime) removeRuntime(ctx context.Context, scope string) error {
 	name := functionContainerName(scope)
 	if err := f.engine.ContainerRemove(ctx, name, container.RemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
 		return fmt.Errorf("remove the function runtime: %w", err)
@@ -241,7 +256,7 @@ func (f *FunctionRuntime) ensureNetwork(ctx context.Context, scope string, inter
 	found, err := f.engine.NetworkInspect(ctx, name, network.InspectOptions{})
 	switch {
 	case err == nil && found.Internal != internal:
-		if err := f.remove(ctx, scope); err != nil {
+		if err := f.removeRuntime(ctx, scope); err != nil {
 			return fmt.Errorf("remake the function runtime's network: %w", err)
 		}
 	case err != nil && !errdefs.IsNotFound(err):
@@ -249,6 +264,10 @@ func (f *FunctionRuntime) ensureNetwork(ctx context.Context, scope string, inter
 	}
 	options := f.apps.networkOptionsFor(name, map[string]string{labelManaged: "true", labelComponent: componentFunctionRuntime})
 	options.Internal = internal
+	if internal && f.apps.opts.Egress && f.apps.hostIsolation().gateway {
+		// Egress is on for the host, not for this runtime: where the engine can, it gets no address on the host either.
+		options.Options = IsolatedGatewayOptions()
+	}
 	if _, err := f.engine.NetworkCreate(ctx, name, options); err != nil && !errdefs.IsConflict(err) {
 		return fmt.Errorf("create the function runtime's network: %w", err)
 	}

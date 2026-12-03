@@ -5,7 +5,9 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/docker/docker/api/types/container"
 
@@ -191,6 +193,114 @@ func TestFunctionRuntimeNetworkIsRemadeWhenTheAllowlistAppearsOrGoes(t *testing.
 	}
 	if len(engine.created) != 3 {
 		t.Fatalf("%d runtimes made, want one for each of the three allowlists", len(engine.created))
+	}
+}
+
+// A network that cannot be remade must not take a runtime: it would sit on a route the project has no
+// right to, and a network that cannot be read is not known to have the right one.
+func TestFunctionRuntimeIsNotMadeOnANetworkWithTheWrongRouteOrOneThatCannotBeRead(t *testing.T) {
+	host, engine := functionRuntime(t, func(o *Options) { o.Egress = true })
+	ctx := context.Background()
+	without := functionSpec()
+	without.AllowedHosts = nil
+	if err := host.Ensure(ctx, functionScope, functionSpec()); err != nil {
+		t.Fatal(err)
+	}
+	engine.removeErr = errors.New("network is busy")
+	if err := host.Ensure(ctx, functionScope, without); err == nil {
+		t.Fatal("a network that cannot be remade was used")
+	}
+	for name, net := range engine.networks {
+		if strings.Contains(name, "-fn-") && !net.options.Internal && len(engine.functionsOn(name)) > 0 {
+			t.Fatalf("a runtime without an allowlist is on %s, which has a route off the host", name)
+		}
+	}
+	engine.removeErr = nil
+	engine.networkInspectErr = errors.New("engine unavailable")
+	made := len(engine.created)
+	if err := host.Ensure(ctx, functionScope, without); err == nil || len(engine.created) != made {
+		t.Fatalf("a network that cannot be read took a runtime: err %v, %d made", err, len(engine.created)-made)
+	}
+}
+
+// The runtime's own network is made like an internal project network where the engine can: with egress
+// on for the host and no allowlist, still no address on the host.
+func TestFunctionRuntimeWithoutAnAllowlistGetsNoAddressOnTheHostWhereTheEngineCanDoThat(t *testing.T) {
+	host, engine := functionRuntime(t, func(o *Options) { o.Egress = true })
+	host.apps.setHostIsolation(hostIsolation{gateway: true, isolated: true})
+	spec := functionSpec()
+	spec.AllowedHosts = nil
+	if err := host.Ensure(context.Background(), functionScope, spec); err != nil {
+		t.Fatal(err)
+	}
+	options := engine.networks[host.networkName(functionScope)].options
+	if !options.Internal || options.Options[gatewayModeIPv4] != gatewayIsolated || options.Options[gatewayModeIPv6] != gatewayIsolated {
+		t.Fatalf("network options %+v", options)
+	}
+}
+
+// Everything that changes a project's runtime takes the project's lock, so a suspension, a start, a
+// deletion or a cap cannot land between a remake's removal and its creation.
+func TestChangesToAProjectsRuntimeWaitForTheProjectsLock(t *testing.T) {
+	host, _ := functionRuntime(t, nil)
+	ctx := context.Background()
+	if err := host.Ensure(ctx, functionScope, functionSpec()); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func() error{
+		"stop":   func() error { return host.stop(ctx, functionScope) },
+		"start":  func() error { return host.start(ctx, functionScope) },
+		"remove": func() error { return host.remove(ctx, functionScope) },
+		"Ensure": func() error { return host.Ensure(ctx, functionScope, functionSpec()) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			release := host.lockScope(functionScope)
+			done := make(chan error, 1)
+			go func() { done <- change() }()
+			select {
+			case <-done:
+				release()
+				t.Fatalf("%s ran while the project's lock was held", name)
+			case <-time.After(50 * time.Millisecond):
+			}
+			release()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// Two Ensures for one project, one with an allowlist and one without, end with the network and the
+// runtime of one of them, not a mix.
+func TestConcurrentEnsuresLeaveTheNetworkAndTheRuntimeOfOneAllowlist(t *testing.T) {
+	host, engine := functionRuntime(t, func(o *Options) { o.Egress = true })
+	with, without := functionSpec(), functionSpec()
+	without.AllowedHosts = nil
+	var wg sync.WaitGroup
+	for _, spec := range []k8s.DenoRuntimeSpec{with, without, with, without} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = host.Ensure(context.Background(), functionScope, spec)
+		}()
+	}
+	wg.Wait()
+	engine.mu.Lock()
+	defer engine.mu.Unlock()
+	net := engine.networks[host.networkName(functionScope)]
+	var live []*fakeContainer
+	for _, c := range engine.containers {
+		if c.config.Labels[labelComponent] == componentFunctionRuntime {
+			live = append(live, c)
+		}
+	}
+	if net == nil || len(live) != 1 {
+		t.Fatalf("network %v, %d runtimes", net, len(live))
+	}
+	hosts := strings.Contains(strings.Join(live[0].config.Env, " "), "ALLOWED_HOSTS=api.example.com")
+	if hosts == net.options.Internal {
+		t.Fatalf("the runtime's allowlist (%v) and its network (internal %v) disagree", hosts, net.options.Internal)
 	}
 }
 
@@ -405,4 +515,15 @@ func TestFunctionRuntimeRunsAsTheClusterUserAndGroupWithSwapEqualToMemory(t *tes
 	if made.host.MemorySwap != made.host.Memory {
 		t.Errorf("swap %d, memory %d: swap must equal memory", made.host.MemorySwap, made.host.Memory)
 	}
+}
+
+// functionsOn are the function runtimes on a network.
+func (e *fakeEngine) functionsOn(network string) []*fakeContainer {
+	var out []*fakeContainer
+	for _, c := range e.containers {
+		if c.config.Labels[labelComponent] == componentFunctionRuntime && slices.Contains(c.networks, network) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
