@@ -9,8 +9,8 @@ import (
 
 // containerParitySQL counts where the previous binary's writes and the
 // projects table disagree (EXC-764 R1). Containers marked DELETED are leftovers
-// the runbook covers, not drift. A container holding more than one database is
-// not mirrored from any single one, so it is not compared.
+// the runbook covers, not drift. A container holding more than one database, or one the API made
+// (native), is not mirrored from any single database, so it is not compared.
 const containerParitySQL = `
 SELECT
   (SELECT count(*) FROM container_sync_errors WHERE resolved_at IS NULL),
@@ -18,7 +18,7 @@ SELECT
   (SELECT count(*) FROM database_instances d
     WHERE d.container_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = d.container_id)),
   (SELECT count(*) FROM database_instances d JOIN projects p ON p.id = d.container_id
-    WHERE p.status <> 'DELETED'
+    WHERE p.status <> 'DELETED' AND NOT p.native
       AND (SELECT count(*) FROM database_instances o WHERE o.container_id = d.container_id) = 1
       AND (p.org_id IS DISTINCT FROM d.org_id
         OR p.owner_id IS DISTINCT FROM d.owner_id
