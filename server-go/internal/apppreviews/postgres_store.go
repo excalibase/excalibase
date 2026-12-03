@@ -55,8 +55,10 @@ func (s *PostgresStore) Open(ctx context.Context, preview *Preview, maxPerProjec
 	if inInstall >= maxInstall {
 		return nil, ErrInstallFull
 	}
+	// The app's container as every other reader resolves it: its own, else the project it sits in when that is one.
 	var container sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT container_id FROM apps WHERE id = $1 AND project_id = $2 AND status <> 'DELETING' FOR SHARE`,
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(a.container_id, pc.id) FROM apps a LEFT JOIN projects pc ON pc.id = a.project_id
+		WHERE a.id = $1 AND a.project_id = $2 AND a.status <> 'DELETING' FOR SHARE OF a`,
 		preview.AppID, preview.ProjectID).Scan(&container)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):

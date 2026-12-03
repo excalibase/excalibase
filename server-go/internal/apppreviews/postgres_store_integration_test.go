@@ -233,13 +233,13 @@ func TestStore_AnOpenThatWaitsOnADeleteTakesNoPreview(t *testing.T) {
 	}
 }
 
-// waitUntilTheParentLockWaits returns once an INSERT into app_previews is blocked on a lock.
+// waitUntilTheParentLockWaits returns once an open is blocked on the parent app's row lock.
 func waitUntilTheParentLockWaits(t *testing.T, h *sitebuildstest.Harness) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		var waiting int
-		if err := h.SQL().QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'SELECT container_id FROM apps%FOR SHARE'`).Scan(&waiting); err != nil {
+		if err := h.SQL().QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE 'SELECT COALESCE(a.container_id, pc.id) FROM apps a%FOR SHARE OF a'`).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting > 0 {
@@ -271,6 +271,21 @@ func TestStore_OpenWritesTheAppsContainerAndRefusesAnAppWithNone(t *testing.T) {
 	if err := h.SQL().QueryRow(`SELECT COALESCE(container_id, '') FROM app_previews WHERE project_id = $1 AND app_id = $2 AND number = 1`, h.Project, app).Scan(&got); err != nil || got != want {
 		t.Fatalf("preview container %q, want the app's %q (%v)", got, want, err)
 	}
+	// An app with no container of its own sits in a container-only project: the project is its container.
+	const projectContainer = "prj-aaaaaaaaaaaa"
+	if _, err := h.SQL().Exec(`INSERT INTO projects (id, org_id, name, status) VALUES ($1, 'org-pv', 'pv', 'ACTIVE') ON CONFLICT DO NOTHING`, projectContainer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.SQL().Exec(`INSERT INTO apps (project_id, id, name, status, doc) VALUES ($1, 'app-bare', 'app-bare', 'RUNNING', '{}')`, projectContainer); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Open(ctx, candidate(projectContainer, "app-bare", 1), 3, 50); err != nil {
+		t.Fatalf("an app in a container-only project: %v", err)
+	}
+	if err := h.SQL().QueryRow(`SELECT COALESCE(container_id, '') FROM app_previews WHERE project_id = $1 AND app_id = 'app-bare'`, projectContainer).Scan(&got); err != nil || got != projectContainer {
+		t.Fatalf("preview container %q, want the project %q (%v)", got, projectContainer, err)
+	}
+	// Neither its own container nor a project that is one: refused.
 	if _, err := h.SQL().Exec(`UPDATE apps SET container_id = NULL WHERE project_id = $1 AND id = $2`, h.Project, app); err != nil {
 		t.Fatal(err)
 	}
