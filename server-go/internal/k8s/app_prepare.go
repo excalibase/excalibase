@@ -210,7 +210,7 @@ func (c *Client) removeSpare(ctx context.Context, namespace string, job *batchv1
 			log.Printf("prepare %s/%s: remove the spare's pull secret: %v", namespace, pull.Name, err)
 		}
 	}
-	if err := c.waitForPodsGone(ctx, namespace, prepareLabel+"="+job.Labels[prepareLabel], prepareCleanup); err != nil {
+	if err := c.waitForPodsGone(ctx, namespace, prepareLabel+"="+job.Labels[prepareLabel], prepareCleanup, allPods); err != nil {
 		log.Printf("prepare %s/%s: the spare pod did not go away: %v", namespace, job.Name, err)
 	}
 }
