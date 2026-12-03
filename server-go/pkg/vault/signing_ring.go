@@ -279,8 +279,11 @@ func CoversSigningRing(prefix string) bool { return strings.HasPrefix(signingRin
 // legacyMatches refuses while the legacy public leaf holds a key other than the ring's current one.
 func (k *SigningKeys) legacyMatches(current RingKey) error {
 	leaf, err := k.v.Get(legacyPublicPath)
+	if errors.Is(err, ErrNotFound) {
+		return ErrLegacyStale
+	}
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrLegacyStale, err)
+		return fmt.Errorf("read legacy signing key: %w", err)
 	}
 	kid, err := KIDFromPublicPEM(leaf["key"])
 	if err != nil || kid != current.KID {
