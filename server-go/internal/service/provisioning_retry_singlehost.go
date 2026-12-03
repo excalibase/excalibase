@@ -16,11 +16,15 @@ import (
 // leaves the project FAILED as it was.
 func (s *ProvisioningService) rebuildSingleHostProject(ctx context.Context, inst *domain.DatabaseInstance, actorID string, req domain.ProvisioningRequest) (*admittedProject, error) {
 	start := time.Now()
-	tier, err := s.databaseTier(ctx, &req, inst.Tier)
+	orgPlan, err := s.orgTier(ctx, inst.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	tier, err := s.databaseTier(ctx, &req, orgPlan)
 	if err != nil {
 		return nil, fmt.Errorf("%w (%v)", ErrDatabaseRequestInvalid, err)
 	}
-	prov, major, err := s.admitDatabase(ctx, &req, inst.Tier, tier, inst.ProjectID)
+	prov, major, err := s.admitDatabase(ctx, &req, orgPlan, tier, inst.ProjectID)
 	if err != nil {
 		return nil, err
 	}
@@ -34,11 +38,13 @@ func (s *ProvisioningService) rebuildSingleHostProject(ctx context.Context, inst
 		return nil, err
 	}
 	applyDatabaseChoices(inst, req, tier, major)
+	inst.Tier = orgPlan
 	inst.Status = string(domain.StatusProvisioning)
 	inst.CurrentStage = domain.StageValidating
 	inst.CurrentStep = ""
 	inst.FailureReason, inst.FailureStage, inst.FailureStep, inst.RollbackLog = "", "", "", ""
 	if err := s.store.UpdateIfStatus(inst, string(domain.StageFailed)); err != nil {
+		s.auditRetryRefused(ctx, &retryRun{inst: inst, actorID: actorID})
 		return nil, err
 	}
 	req.ProjectName = inst.ProjectID

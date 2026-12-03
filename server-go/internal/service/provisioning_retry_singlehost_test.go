@@ -3,13 +3,16 @@ package service
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/planbudget"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 )
 
@@ -141,7 +144,36 @@ func TestASingleHostRetryIsCappedLikeAnyOther(t *testing.T) {
 	}
 }
 
-func TestASingleHostRetryRefusedByThePlanLeavesTheProjectFailed(t *testing.T) {
+// The org's plan today sizes the rebuild, as it does on Kubernetes and for a create: the plan stored on the
+// project when it first failed may be long out of date.
+func TestASingleHostRetryIsSizedByTheOrgsPlanNow(t *testing.T) {
+	f, host := newHostRetryFixture(t, nil)
+	host.failWith = nil
+	setOrgTier(f.svc, "org1", domain.Free)
+	f.change(t, func(row *domain.DatabaseInstance) { row.Tier = domain.Standard })
+
+	if _, err := f.retry(); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if got := f.row(t).Tier; got != domain.Free {
+		t.Fatalf("rebuilt on plan %s, want the org's current plan %s", got, domain.Free)
+	}
+}
+
+func TestASingleHostRetryWithAnUnreadablePlanIsRefusedBeforeAnythingChanges(t *testing.T) {
+	f, host := newHostRetryFixture(t, nil)
+	host.failWith = nil
+	f.svc.orgStore = nil
+
+	if _, err := f.retry(); !errors.Is(err, ErrOrgTierUnresolved) {
+		t.Fatalf("got %v, want ErrOrgTierUnresolved", err)
+	}
+	if f.row(t).Status != rowFailed || f.attempts(t) != 0 || host.built != 0 {
+		t.Fatal("a refused retry changed the project or counted an attempt")
+	}
+}
+
+func TestASingleHostRetryRefusedAsInvalidLeavesTheProjectFailed(t *testing.T) {
 	f, host := newHostRetryFixture(t, nil)
 	host.failWith = nil
 	f.change(t, func(row *domain.DatabaseInstance) { row.PostgresVersion = "9" })
@@ -164,5 +196,58 @@ func TestASingleHostRetryWaitsForTheFailedAttemptsBackupsToBeCleared(t *testing.
 	}
 	if f.row(t).Status != rowFailed || f.attempts(t) != 0 || host.built != 0 {
 		t.Fatal("a refused retry changed the project or counted an attempt")
+	}
+}
+
+// The single-host write is pinned to the status the retry read.
+type updateMovesFirst struct {
+	*storage.FileSystemStore
+	move func()
+}
+
+func (u updateMovesFirst) UpdateIfStatus(inst *domain.DatabaseInstance, status string) error {
+	u.move()
+	return u.FileSystemStore.UpdateIfStatus(inst, status)
+}
+
+// The plan budget admits the project's move out of FAILED in the store's write, under the org lock (the
+// real store: admitStatusChange), so a full budget refuses there, after the attempt was recorded and audited.
+type budgetFullStore struct{ *storage.FileSystemStore }
+
+func (budgetFullStore) UpdateIfStatus(*domain.DatabaseInstance, string) error {
+	return &planbudget.Refusal{
+		Dimension: "CPU", Need: planbudget.Size{CPUMilli: 2000}, Left: planbudget.Size{CPUMilli: 500}, Budget: planbudget.Size{CPUMilli: 4000},
+	}
+}
+
+func TestASingleHostRetryRefusedByThePlanBudgetLeavesTheProjectFailedAndAudited(t *testing.T) {
+	f, host := newHostRetryFixture(t, nil)
+	host.failWith = nil
+	f.svc.store = budgetFullStore{f.store}
+
+	var refusal *planbudget.Refusal
+	if _, err := f.retry(); !errors.As(err, &refusal) {
+		t.Fatalf("got %v, want *planbudget.Refusal", err)
+	}
+	if row := f.row(t); row.Status != rowFailed || row.FailureReason == "" || host.built != 0 {
+		t.Fatalf("row %+v built %d, want the project still FAILED with nothing built", row, host.built)
+	}
+	if got, want := f.auditActions(t), []string{"retry_requested:", "retry_finished:refused"}; !slices.Equal(got, want) {
+		t.Fatalf("audit %v, want %v", got, want)
+	}
+}
+
+func TestASingleHostRetryThatLosesTheRaceIsAuditedAsRefused(t *testing.T) {
+	f, host := newHostRetryFixture(t, nil)
+	host.failWith = nil
+	f.svc.store = updateMovesFirst{FileSystemStore: f.store, move: func() {
+		f.change(t, func(row *domain.DatabaseInstance) { row.Status, row.CurrentStage = rowActive, domain.StageCompleted })
+	}}
+
+	if _, err := f.retry(); !errors.Is(err, storage.ErrProjectStatusChanged) {
+		t.Fatalf("got %v, want ErrProjectStatusChanged", err)
+	}
+	if got, want := f.auditActions(t), []string{"retry_requested:", "retry_finished:refused"}; !slices.Equal(got, want) {
+		t.Fatalf("audit %v, want %v", got, want)
 	}
 }
