@@ -394,6 +394,8 @@ func (f *fakeEngine) ContainerInspect(_ context.Context, id string) (container.I
 		return container.InspectResponse{}, err
 	}
 	config, host := c.config, c.host
+	// What a real engine adds to an inspected host config, and the proxy refuses on a create.
+	host.MaskedPaths, host.ReadonlyPaths = []string{"/proc/kcore"}, []string{"/proc/sys"}
 	networks := map[string]*network.EndpointSettings{}
 	for _, net := range c.networks {
 		networks[net] = &network.EndpointSettings{Aliases: slices.Clone(c.aliases[net])}

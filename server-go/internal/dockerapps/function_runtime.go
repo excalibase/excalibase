@@ -134,35 +134,36 @@ func (f *FunctionRuntime) ApplyCap(ctx context.Context, scope string, bitsPerSec
 	if err := f.requireLimiter(bitsPerSecond); err != nil {
 		return false, err
 	}
-	return true, f.recap(ctx, scope, current, bitsPerSecond)
+	return true, f.recap(ctx, scope, current, bitsPerSecond, current.State != nil && current.State.Running)
 }
 
-// recap replaces the runtime by one made from its own configuration with the new cap, and starts it
-// only if it was running: a suspended project's runtime stays stopped. What was deployed to it is lost.
-func (f *FunctionRuntime) recap(ctx context.Context, scope string, current container.InspectResponse, bitsPerSecond int64) error {
-	if current.Config == nil || current.HostConfig == nil || current.ContainerJSONBase == nil || current.State == nil {
+// recap replaces the runtime by one built the way create builds it, from the image, environment,
+// labels and limits the old one carries, with the new cap. It is started when run is set; otherwise it
+// is made with no restart policy so a daemon restart does not bring a suspended runtime back, and start
+// gives it the policy. What was deployed to it is lost. The inspected body is never reused: it holds
+// fields the engine proxy refuses.
+func (f *FunctionRuntime) recap(ctx context.Context, scope string, current container.InspectResponse, bitsPerSecond int64, run bool) error {
+	if current.Config == nil || current.HostConfig == nil || current.ContainerJSONBase == nil {
 		return errors.New("read the function runtime: the engine answered no configuration")
 	}
-	config, host := *current.Config, *current.HostConfig
-	config.Hostname = ""
-	config.Labels = maps.Clone(config.Labels)
-	delete(config.Labels, labelEgressBPS)
+	labels := maps.Clone(current.Config.Labels)
+	delete(labels, labelEgressBPS)
 	if bitsPerSecond > 0 {
-		config.Labels[labelEgressBPS] = strconv.FormatInt(bitsPerSecond, 10)
+		labels[labelEgressBPS] = strconv.FormatInt(bitsPerSecond, 10)
+	}
+	restart := container.RestartPolicyUnlessStopped
+	if !run {
+		restart = container.RestartPolicyDisabled
 	}
 	if err := f.engine.ContainerRemove(ctx, current.ID, container.RemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
 		return fmt.Errorf("replace the function runtime: %w", err)
 	}
-	netName := f.networkName(scope)
-	created, err := f.engine.ContainerCreate(ctx, &config, &host,
-		&network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{netName: {}}}, nil, functionContainerName(scope))
-	if err != nil {
-		return fmt.Errorf("create the function runtime: %w", err)
+	created, err := f.createBody(ctx, scope, runtimeBody{image: current.Config.Image, env: current.Config.Env, labels: labels,
+		memory: current.HostConfig.Memory, nanoCPUs: current.HostConfig.NanoCPUs, restart: restart})
+	if err != nil || !run {
+		return err
 	}
-	if !current.State.Running {
-		return nil
-	}
-	return f.startCapped(ctx, created.ID)
+	return f.startCapped(ctx, created)
 }
 
 // Ensure brings the project's runtime to the spec: it creates it, or replaces it when its
@@ -198,7 +199,7 @@ func (f *FunctionRuntime) Ensure(ctx context.Context, scope string, spec k8s.Den
 		if egressBitsOf(current.Config.Labels) == spec.EgressBitsPerSecond {
 			return nil
 		}
-		return f.recap(ctx, scope, current, spec.EgressBitsPerSecond)
+		return f.recap(ctx, scope, current, spec.EgressBitsPerSecond, true)
 	case err == nil:
 		if err := f.engine.ContainerRemove(ctx, current.ID, container.RemoveOptions{Force: true}); err != nil {
 			return fmt.Errorf("replace the function runtime: %w", err)
@@ -222,23 +223,43 @@ func (f *FunctionRuntime) create(ctx context.Context, scope string, spec k8s.Den
 		return err
 	}
 	nanoCPUs, memory := k8s.DenoTierLimits(spec.Tier)
-	pids := functionPidsLimit
-	netName := f.networkName(scope)
 	labels := map[string]string{labelManaged: "true", labelComponent: componentFunctionRuntime, labelFunctionConfig: config}
 	if spec.EgressBitsPerSecond > 0 {
 		labels[labelEgressBPS] = strconv.FormatInt(spec.EgressBitsPerSecond, 10)
 	}
+	created, err := f.createBody(ctx, scope, runtimeBody{image: spec.Image, env: functionEnv(spec, memory), labels: labels,
+		memory: memory, nanoCPUs: nanoCPUs, restart: container.RestartPolicyUnlessStopped})
+	if err != nil {
+		return err
+	}
+	return f.startCapped(ctx, created)
+}
+
+// runtimeBody is what differs between one runtime and the next; the rest of the body is fixed.
+type runtimeBody struct {
+	image            string
+	env              []string
+	labels           map[string]string
+	memory, nanoCPUs int64
+	restart          container.RestartPolicyMode
+}
+
+// createBody makes the runtime's container, never started, and returns its id. The body is the one
+// the engine proxy admits: create and recap both build it here.
+func (f *FunctionRuntime) createBody(ctx context.Context, scope string, body runtimeBody) (string, error) {
+	pids := functionPidsLimit
+	netName := f.networkName(scope)
 	created, err := f.engine.ContainerCreate(ctx, &container.Config{
-		Image: spec.Image, User: functionRuntimeUser, Env: functionEnv(spec, memory), Labels: labels,
+		Image: body.image, User: functionRuntimeUser, Env: body.env, Labels: body.labels,
 	}, &container.HostConfig{
 		NetworkMode: container.NetworkMode(netName), Runtime: f.opts.Sandbox,
-		CapDrop: []string{"ALL"}, SecurityOpt: []string{noNewPrivileges}, RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
-		Resources: container.Resources{Memory: memory, MemorySwap: memory, NanoCPUs: nanoCPUs, PidsLimit: &pids},
+		CapDrop: []string{"ALL"}, SecurityOpt: []string{noNewPrivileges}, RestartPolicy: container.RestartPolicy{Name: body.restart},
+		Resources: container.Resources{Memory: body.memory, MemorySwap: body.memory, NanoCPUs: body.nanoCPUs, PidsLimit: &pids},
 	}, &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{netName: {}}}, nil, functionContainerName(scope))
 	if err != nil {
-		return fmt.Errorf("create the function runtime: %w", err)
+		return "", fmt.Errorf("create the function runtime: %w", err)
 	}
-	return f.startCapped(ctx, created.ID)
+	return created.ID, nil
 }
 
 // startCapped starts the runtime and sets the plan's cap on it, which its label carries. One that
@@ -275,11 +296,18 @@ func (f *FunctionRuntime) stop(ctx context.Context, scope string) error {
 func (f *FunctionRuntime) start(ctx context.Context, scope string) error {
 	unlock := f.lockScope(scope)
 	defer unlock()
-	err := f.startCapped(ctx, functionContainerName(scope))
-	if err != nil && !errdefs.IsNotFound(err) {
-		return err
+	name := functionContainerName(scope)
+	current, err := f.engine.ContainerInspect(ctx, name)
+	if errdefs.IsNotFound(err) {
+		return nil
 	}
-	return nil
+	if err != nil {
+		return fmt.Errorf("read the function runtime: %w", err)
+	}
+	if current.HostConfig != nil && current.HostConfig.RestartPolicy.Name == container.RestartPolicyDisabled {
+		return f.recap(ctx, scope, current, egressBitsOf(current.Config.Labels), true)
+	}
+	return f.startCapped(ctx, name)
 }
 
 // remove deletes the runtime and its network when its project is deleted.

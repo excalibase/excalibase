@@ -2,12 +2,17 @@ package dockerapps
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/network"
+
+	"github.com/excalibase/provisioning-poc/internal/engineproxy"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -247,14 +252,67 @@ func TestApplyCapKeepsAStoppedRuntimeStoppedAndCapsItWhenItStarts(t *testing.T) 
 		t.Fatalf("changed = %v, %v", changed, err)
 	}
 	runtime := onlyFunctionRuntime(t, engine)
-	if runtime.state == "running" {
-		t.Fatal("a stopped runtime was started by a cap change")
+	if runtime.state == "running" || runtime.host.RestartPolicy.Name != container.RestartPolicyDisabled {
+		t.Fatalf("a stopped runtime came back by a cap change: state %s, restart %q", runtime.state, runtime.host.RestartPolicy.Name)
 	}
 	before := strings.Count(strings.Join(engine.calls, "\n"), "start excalibase-limit-")
 	if err := host.start(ctx, functionScope); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Count(strings.Join(engine.calls, "\n"), "start excalibase-limit-"); got != before+1 || runtime.state != "running" {
+	runtime = onlyFunctionRuntime(t, engine)
+	if got := strings.Count(strings.Join(engine.calls, "\n"), "start excalibase-limit-"); got != before+1 || runtime.state != "running" ||
+		runtime.host.RestartPolicy.Name != container.RestartPolicyUnlessStopped {
 		t.Fatalf("the runtime that came back is not capped: state %s, %v", runtime.state, engine.calls)
+	}
+}
+
+// The replacement is built as create builds it: the proxy admits it, and it keeps the limits and hardening.
+func TestApplyCapReplacementPassesTheProxyAndKeepsTheHardening(t *testing.T) {
+	host, engine := functionRuntime(t, withLimiter)
+	ctx := context.Background()
+	if err := host.Ensure(ctx, functionScope, cappedSpec(functionCap)); err != nil {
+		t.Fatal(err)
+	}
+	before := onlyFunctionRuntime(t, engine)
+	limits, user := before.host.Resources, before.config.User
+	if _, err := host.ApplyCap(ctx, functionScope, 2*functionCap); err != nil {
+		t.Fatal(err)
+	}
+	after := onlyFunctionRuntime(t, engine)
+	body, err := json.Marshal(struct {
+		*container.Config
+		HostConfig       *container.HostConfig
+		NetworkingConfig *network.NetworkingConfig
+	}{&after.config, &after.host, &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{host.networkName(functionScope): {}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := engineproxy.Policy{
+		ManagedLabel: labelManaged, NetworkPrefix: "excalibase-net-", VolumePrefix: "excalibase-vol-",
+		Runtimes: []string{"runsc"}, ContainerPrefix: "excalibase-",
+	}
+	if err := policy.CheckCreate(after.name, body); err != nil {
+		t.Fatalf("the proxy refuses the replacement: %v", err)
+	}
+	if after.host.Resources.Memory != limits.Memory || after.host.Resources.NanoCPUs != limits.NanoCPUs || *after.host.Resources.PidsLimit != *limits.PidsLimit ||
+		after.config.User != user || !slices.Equal(after.host.CapDrop, []string{"ALL"}) || !slices.Contains(after.host.SecurityOpt, noNewPrivileges) ||
+		after.host.RestartPolicy.Name != container.RestartPolicyUnlessStopped {
+		t.Errorf("the replacement lost a limit or a hardening: %+v %+v", after.host, after.config)
+	}
+}
+
+// A runtime removed while it is capped is an error, not "never made".
+func TestStartSaysSoWhenTheCapCannotBeSet(t *testing.T) {
+	host, _ := functionRuntime(t, withLimiter)
+	ctx := context.Background()
+	if err := host.Ensure(ctx, functionScope, cappedSpec(functionCap)); err != nil {
+		t.Fatal(err)
+	}
+	if err := host.stop(ctx, functionScope); err != nil {
+		t.Fatal(err)
+	}
+	host.apps.opts.EgressLimiterImage = "missing:1"
+	if err := host.start(ctx, functionScope); err == nil {
+		t.Fatal("a start that could not cap the runtime reported success")
 	}
 }
