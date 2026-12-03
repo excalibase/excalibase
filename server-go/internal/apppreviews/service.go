@@ -270,6 +270,9 @@ func (s *Service) ensureSibling(ctx context.Context, parent *apphost.App, previe
 		// A taken id is the other open of this pull request having made it.
 	case errors.As(err, &refusal):
 		return s.failed(ctx, preview, FailureNoRoom)
+	case errors.Is(err, apphost.ErrPreviewParentGone):
+		// The parent began its delete after Open read it; the delete's sweep takes this preview row with it.
+		return nil, ErrRemoving
 	default:
 		if _, failErr := s.failed(ctx, preview, FailureStart); failErr != nil {
 			return nil, failErr

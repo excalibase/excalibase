@@ -3,8 +3,10 @@
 package apphost_test
 
 import (
+	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 )
@@ -156,4 +158,54 @@ func TestSlotHolders_NameNoPreview(t *testing.T) {
 	if !errors.As(err, &limit) || len(limit.Holders) != 1 || limit.Holders[0].Name != parent.Name {
 		t.Fatalf("err = %v, want the cap naming only the parent", err)
 	}
+}
+
+// A delete that finds a preview being made waits for it, then refuses: the parent row lock orders the two. A
+// preview app insert holds FOR SHARE on the parent; the delete wants FOR UPDATE, so it cannot pass the insert.
+func TestPreviewApp_ADeleteWaitsForAPreviewBeingMadeThenRefuses(t *testing.T) {
+	f := newBudgetFixture(t, "pvrace", 10000)
+	parent := f.add(t, "parent", 1, apphost.StatusRunning)
+	if _, err := f.apps.Transition(f.project, parent.ID, apphost.AllStatuses(), apphost.StatusDeleting); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	tx, err := sharedDB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM apps WHERE project_id = $1 AND id = $2 FOR SHARE`, f.project, parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	deleted := make(chan error, 1)
+	go func() { deleted <- f.apps.Delete(f.project, parent.ID) }()
+	waitForALockWaitOn(t, "FOR UPDATE")
+	if _, err := tx.ExecContext(ctx, `INSERT INTO apps (project_id, id, name, status, doc, preview_of) VALUES ($1, 'pv-raceraceraceracerace', 'pv-race', 'RUNNING', '{}', $2)`, f.project, parent.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleted; !errors.Is(err, apphost.ErrPreviewsRemain) {
+		t.Fatalf("a delete that waited on a preview being made: %v, want ErrPreviewsRemain", err)
+	}
+	if got, _ := f.apps.Get(f.project, parent.ID); got == nil {
+		t.Fatal("the parent row went while its preview was being made")
+	}
+}
+
+func waitForALockWaitOn(t *testing.T, clause string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		var waiting int
+		if err := sharedDB.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%' || $1 || '%'`, clause).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("nothing waited on a lock with %q", clause)
 }

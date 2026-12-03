@@ -131,7 +131,8 @@ func (s *PostgresStore) Count(ctx context.Context, projectID string) (int, error
 }
 
 func (s *PostgresStore) FindByNumber(ctx context.Context, projectID, appID string, number int) (*Preview, error) {
-	preview, err := scanPreview(s.db.QueryRowContext(ctx, `SELECT `+columns+` FROM app_previews
+	preview, err := scanPreview(s.db.QueryRowContext(ctx, `SELECT id, app_id, project_id, number, hostname, status, commit_sha, COALESCE(deployed_sha, ''),
+	COALESCE(failure_reason, ''), created_by, created_at, updated_at FROM app_previews
 		WHERE project_id = $1 AND app_id = $2 AND number = $3`, projectID, appID, number))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil

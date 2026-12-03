@@ -566,3 +566,16 @@ func TestFail_RecordsAReasonForAPreview(t *testing.T) {
 		t.Fatalf("failed = %v", store.failed)
 	}
 }
+
+// The parent began its delete between the read and the make: the pull request gets nothing, and the preview row is left to the delete's sweep.
+func TestOpen_AParentThatIsGoneWhileTheSiblingIsMadeIsARemovedPreviewNotAFailure(t *testing.T) {
+	store := &fakeStore{}
+	apps := &fakeApps{name: "web", createErr: apphost.ErrPreviewParentGone}
+	_, err := newServiceWith(store, apps, &fakeTeardown{}, 3, nil).Open(context.Background(), openRequest())
+	if !errors.Is(err, ErrRemoving) {
+		t.Fatalf("err = %v, want ErrRemoving", err)
+	}
+	if len(store.failed) != 0 {
+		t.Errorf("the preview was marked failed: %v", store.failed)
+	}
+}
