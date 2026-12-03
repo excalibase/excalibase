@@ -838,43 +838,59 @@ func TestOrgsAlreadyOverTheirPlanAreNamed(t *testing.T) {
 	}
 }
 
-// A single-host retry records the size of the org's plan now on the FAILED row, then moves it out of FAILED:
-// the write that admits the move counts that size, not the one the project was first created with (EXC-762).
-func TestARetryOutOfFailedIsAdmittedAtTheSizeReservedForIt(t *testing.T) {
-	cases := map[string]struct {
-		reserve        int64
-		secondFits     bool
-		budgetCPUMilli int
-	}{
-		"a bigger plan now counts the bigger size":   {reserve: 800, secondFits: false, budgetCPUMilli: 1000},
-		"a smaller plan now counts the smaller size": {reserve: 300, secondFits: true, budgetCPUMilli: 850},
+// retryOutOfFailed does what a single-host retry does to the store: the project is FAILED, the size of the
+// org's plan now is recorded, and the project moves out of FAILED, which admits it at that size (EXC-762).
+func retryOutOfFailed(t *testing.T, store *Store, project string, reserved int64, disk string) {
+	t.Helper()
+	if _, err := store.db.Exec(`UPDATE database_instances SET status = 'FAILED', current_stage = 'FAILED' WHERE project_id = $1`, project); err != nil {
+		t.Fatal(err)
 	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			store, org := budgetOrg(t, tc.budgetCPUMilli)
-			newDatabase(t, store, "proj-retry-one", org)
-			if _, err := store.db.Exec(`UPDATE database_instances SET status = 'FAILED', current_stage = 'FAILED' WHERE project_id = 'proj-retry-one'`); err != nil {
-				t.Fatal(err)
-			}
-			size := planbudget.Reservation{PerCopy: planbudget.Size{CPUMilli: tc.reserve, MemoryBytes: 1 << 29, DiskBytes: freeDatabaseDisk}, Copies: 1}
-			if _, err := store.ReserveDatabaseSize(context.Background(), "proj-retry-one", size); err != nil {
-				t.Fatalf("a FAILED project holds nothing, so recording its size passes: %v", err)
-			}
-			row, err := store.FindByProjectID("proj-retry-one")
-			if err != nil {
-				t.Fatal(err)
-			}
-			row.Status, row.CurrentStage = "PROVISIONING", domain.StageValidating
-			if err := store.UpdateIfStatus(row, "FAILED"); err != nil {
-				t.Fatalf("the move out of FAILED: %v", err)
-			}
-			err = store.Create(instanceRow("proj-retry-two", org))
-			if tc.secondFits && err != nil {
-				t.Fatalf("the smaller size left room: %v", err)
-			}
-			if !tc.secondFits && !isRefusal(err) {
-				t.Fatalf("the bigger size must leave no room for a second database: %v", err)
-			}
-		})
+	size := planbudget.Reservation{PerCopy: planbudget.Size{CPUMilli: reserved, MemoryBytes: 1 << 29, DiskBytes: freeDatabaseDisk}, Copies: 1}
+	if _, err := store.ReserveDatabaseSize(context.Background(), project, size); err != nil {
+		t.Fatalf("a FAILED project holds nothing, so recording its size passes: %v", err)
+	}
+	if disk != "" {
+		if err := store.UpdateStorageSizeIfStatus(project, disk, "FAILED"); err != nil {
+			t.Fatalf("recording the plan's disk on a FAILED project passes: %v", err)
+		}
+	}
+	row, err := store.FindByProjectID(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Status, row.CurrentStage = "PROVISIONING", domain.StageValidating
+	if err := store.UpdateIfStatus(row, "FAILED"); err != nil {
+		t.Fatalf("the move out of FAILED: %v", err)
+	}
+}
+
+func TestARetryOutOfFailedToABiggerPlanCountsTheBiggerSize(t *testing.T) {
+	store, org := budgetOrg(t, 1000)
+	newDatabase(t, store, "proj-retry-big", org)
+	retryOutOfFailed(t, store, "proj-retry-big", 800, "")
+	if err := store.Create(instanceRow("proj-retry-other", org)); !isRefusal(err) {
+		t.Fatalf("the bigger size must leave no room for a second database: %v", err)
+	}
+}
+
+func TestARetryOutOfFailedToASmallerPlanCountsTheSmallerSize(t *testing.T) {
+	store, org := budgetOrg(t, 850)
+	newDatabase(t, store, "proj-retry-small", org)
+	retryOutOfFailed(t, store, "proj-retry-small", 300, "")
+	if err := store.Create(instanceRow("proj-retry-other", org)); err != nil {
+		t.Fatalf("the smaller size left room: %v", err)
+	}
+}
+
+// The budget counts a project's disk from its recorded disk, so a retry onto a plan with a bigger disk leaves
+// less room for the next database than the disk the project was first created with.
+func TestARetryOutOfFailedToABiggerDiskCountsTheBiggerDisk(t *testing.T) {
+	store := testStore(t)
+	store.SetPlanBudget(gateOf(100000, 64*1024, 10, 50, true))
+	org := creditPerson(t, store, "bo-disk")
+	newDatabase(t, store, "proj-retry-disk", org)
+	retryOutOfFailed(t, store, "proj-retry-disk", freeDatabaseCPU, "8Gi")
+	if err := store.Create(instanceRow("proj-retry-other", org)); !isRefusal(err) {
+		t.Fatalf("8Gi and a second 5Gi database exceed the 10GiB budget: %v", err)
 	}
 }

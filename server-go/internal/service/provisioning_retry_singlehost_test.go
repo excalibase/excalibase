@@ -183,6 +183,43 @@ func TestASingleHostRetryReservesTheSizeOfTheOrgsPlanNow(t *testing.T) {
 	}
 }
 
+// The budget counts a project's disk from the row's recorded disk, so the retry records the plan's disk on it.
+func TestASingleHostRetryRecordsTheDiskOfTheOrgsPlanNow(t *testing.T) {
+	f, host := newHostRetryFixture(t, nil)
+	host.failWith = nil
+	setOrgTier(f.svc, "org1", domain.Free)
+	f.change(t, func(row *domain.DatabaseInstance) { row.Tier = domain.Standard })
+	if err := f.store.UpdateStorageSizeIfStatus(f.projectID, "50Gi", rowFailed); err != nil {
+		t.Fatal(err)
+	}
+	plan, _ := config.GetTierConfig(domain.Free)
+
+	if _, err := f.retry(); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if got := f.row(t).StorageSize; got != plan.StorageSize {
+		t.Fatalf("recorded disk %q, want the Free plan's %q", got, plan.StorageSize)
+	}
+}
+
+func TestASingleHostRetryWhoseWriteIsRefusedPutsTheRecordedDiskBack(t *testing.T) {
+	f, host := newHostRetryFixture(t, nil)
+	host.failWith = nil
+	setOrgTier(f.svc, "org1", domain.Free)
+	f.change(t, func(row *domain.DatabaseInstance) { row.Tier = domain.Standard })
+	if err := f.store.UpdateStorageSizeIfStatus(f.projectID, "50Gi", rowFailed); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.store = budgetFullStore{f.store}
+
+	if _, err := f.retry(); err == nil {
+		t.Fatal("the refused write must refuse the retry")
+	}
+	if got := f.row(t).StorageSize; got != "50Gi" {
+		t.Fatalf("recorded disk %q, want the old 50Gi put back", got)
+	}
+}
+
 func TestASingleHostRetryWhoseWriteIsRefusedPutsTheReservedSizeBack(t *testing.T) {
 	f, host := newHostRetryFixture(t, nil)
 	host.failWith = nil

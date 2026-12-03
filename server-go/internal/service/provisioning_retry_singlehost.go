@@ -2,10 +2,13 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 // rebuildSingleHostProject builds a failed single-host project again. The
@@ -37,6 +40,7 @@ func (s *ProvisioningService) rebuildSingleHostProject(ctx context.Context, inst
 	if err := s.auditRetryRequest(ctx, inst, actorID); err != nil {
 		return nil, err
 	}
+	previousDisk, failedStatus := inst.StorageSize, inst.Status
 	applyDatabaseChoices(inst, req, tier, major)
 	inst.Tier = orgPlan
 	// A failed project holds nothing, so recording the plan's size passes; the write below then admits the move
@@ -46,15 +50,39 @@ func (s *ProvisioningService) rebuildSingleHostProject(ctx context.Context, inst
 		s.auditRetryRefused(ctx, &retryRun{inst: inst, actorID: actorID})
 		return nil, err
 	}
+	putDiskBack, err := s.recordRetryDisk(ctx, inst, tier.StorageSize, previousDisk, failedStatus)
+	if err != nil {
+		putBack()
+		s.auditRetryRefused(ctx, &retryRun{inst: inst, actorID: actorID})
+		return nil, err
+	}
 	inst.Status = string(domain.StatusProvisioning)
 	inst.CurrentStage = domain.StageValidating
 	inst.CurrentStep = ""
 	inst.FailureReason, inst.FailureStage, inst.FailureStep, inst.RollbackLog = "", "", "", ""
 	if err := s.store.UpdateIfStatus(inst, string(domain.StageFailed)); err != nil {
+		putDiskBack()
 		putBack()
 		s.auditRetryRefused(ctx, &retryRun{inst: inst, actorID: actorID})
 		return nil, err
 	}
 	req.ProjectName = inst.ProjectID
 	return &admittedProject{svc: s, start: start, inst: inst, req: req, prov: prov, tier: tier, fail: s.handleProvisionFailure}, nil
+}
+
+// recordRetryDisk records the disk the plan gives the rebuild on the FAILED row, which is what the budget
+// counts for the project's disk, and returns the call that records the old one again if the retry is refused.
+func (s *ProvisioningService) recordRetryDisk(ctx context.Context, inst *domain.DatabaseInstance, size, previous, status string) (func(), error) {
+	recorder, ok := s.store.(storage.ProjectDiskStore)
+	if !ok {
+		return nil, errors.New("the project store cannot record the disk size")
+	}
+	if err := recorder.UpdateStorageSizeIfStatus(inst.ProjectID, size, status); err != nil {
+		return nil, fmt.Errorf("record the disk: %w", err)
+	}
+	return func() {
+		if err := recorder.UpdateStorageSizeIfStatus(inst.ProjectID, previous, status); err != nil {
+			log.Printf("ERROR: put back the recorded disk of %s: %v", inst.ProjectID, err)
+		}
+	}, nil
 }
