@@ -1780,7 +1780,7 @@ func buildBackupService(
 			TLSVerify:         os.Getenv("DOCKER_TLS_VERIFY") != "",
 			BindAddress:       dbBindAddr(cfg),
 			Network:           cfg.DockerNetwork,
-			FirewallContainer: hostFirewallContainer(os.Getenv),
+			FirewallContainer: cfg.HostFirewallContainer,
 		})
 		if err == nil {
 			runner := service.NewDockerBackupRunner(dockerSDK.RawClient())
@@ -3735,19 +3735,10 @@ func dbBindAddr(cfg config.AppConfig) string {
 	return "127.0.0.1"
 }
 
-// hostFirewallContainer is the firewall this host's tenants wait for. On rootless
-// Podman (uid 0) the proxy holds no tenant back, and its healthchecks may never run.
-func hostFirewallContainer(getenv func(string) string) string {
-	if getenv("ENGINE_SOCKET_UID") == "0" {
-		return ""
-	}
-	return getenv("HOST_FIREWALL_CONTAINER")
-}
-
 // appsWaitForHostFirewall says whether apps are held until the host firewall is healthy;
 // HOST_FIREWALL=off turns that off.
-func appsWaitForHostFirewall() bool {
-	return hostFirewallContainer(os.Getenv) != "" && os.Getenv("HOST_FIREWALL") != "off"
+func appsWaitForHostFirewall(cfg config.AppConfig) bool {
+	return cfg.HostFirewallContainer != "" && os.Getenv("HOST_FIREWALL") != "off"
 }
 
 func buildProvisionerFactory(cfg config.AppConfig, k8sClient k8s.KubeClient, sqlStore storage.PlatformStore) (*provisioner.Factory, provisioner.DockerClient) {
@@ -3758,7 +3749,7 @@ func buildProvisionerFactory(cfg config.AppConfig, k8sClient k8s.KubeClient, sql
 			TLSVerify:         cfg.DockerTLSVerify,
 			BindAddress:       dbBindAddr(cfg),
 			Network:           cfg.DockerNetwork,
-			FirewallContainer: hostFirewallContainer(os.Getenv),
+			FirewallContainer: cfg.HostFirewallContainer,
 		})
 		if err != nil {
 			log.Fatalf("docker provisioner: %v", err)

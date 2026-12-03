@@ -1255,7 +1255,8 @@ func envTrustedProxyCIDRs(key string) []*net.IPNet {
 	return nets
 }
 
-// hostFirewallContainerOf is the firewall container to ask about: none when the engine socket runs as uid 0.
+// hostFirewallContainerOf is the firewall this host's tenants wait for. On rootless Podman (engine socket uid 0)
+// the proxy holds no tenant back, and its healthchecks may never run, so there is none.
 func hostFirewallContainerOf(engineSocketUID, container string) string {
 	if engineSocketUID == "0" {
 		return ""
