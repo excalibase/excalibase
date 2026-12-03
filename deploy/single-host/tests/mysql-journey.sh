@@ -19,7 +19,10 @@ mwait() {
   echo "$st"
 }
 # mysql_on <project> <where: host|app> <ssl-mode> <sql>: the catalogue
-# image's client, on the host's loopback port or beside the apps.
+# image's client, on the host's loopback port or on the tenants network. The tenants fence (EXC-683) drops a
+# tenant that reaches another tenant, so the second client runs in the provisioning container's network namespace,
+# a platform member's address, as the platform's own connection does. Real apps reach their database over their
+# project's network (dockerapps/network.go), which apps-journey.sh covers.
 mysql_on() {
   local cred user pass database image port where
   cred=$(mapi "$MAPI/provision/$1/credentials")
@@ -30,7 +33,7 @@ mysql_on() {
     port=$(mapi "$MAPI/projects/$1/db-endpoint" | mjson 'd["port"]')
     where=(--network host -h 127.0.0.1 -P "$port")
   else
-    where=(--network excalibase-tenants -h "excalibase-$1-mysql" -P 3306)
+    where=(--network container:excalibase-provisioning -h "excalibase-$1-mysql" -P 3306)
   fi
   $DOCKER run --rm "${where[@]:0:2}" -e MYSQL_PWD="$pass" --entrypoint mysql "$image" \
     "${where[@]:2}" -u "$user" --ssl-mode="$3" --batch --skip-column-names -e "$4" "$database" 2>&1
