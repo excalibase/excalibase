@@ -367,6 +367,9 @@ func (s *ProvisioningService) writePendingDeletion(ctx context.Context, inst *do
 	return inst, nil
 }
 
+// graceStopTimeout bounds the last stop, which the DELETE waits for: the apps are paused already, so it is short work.
+const graceStopTimeout = 2 * time.Minute
+
 // stopWhatOpenedBeforeTheGrace stops the project's workloads once more now it reads PENDING_DELETION: a pull request
 // preview opened after the last stop looked and before the status turned would otherwise run the whole grace, and
 // from now on none opens. A failure is logged: the grace stands, and the previews' sweep removes what stays.
@@ -374,7 +377,9 @@ func (s *ProvisioningService) stopWhatOpenedBeforeTheGrace(ctx context.Context, 
 	if s.workloads == nil {
 		return
 	}
-	if err := s.workloads.StopProjectWorkloads(context.WithoutCancel(ctx), projectID); err != nil {
+	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), graceStopTimeout)
+	defer cancel()
+	if err := s.workloads.StopProjectWorkloads(stopCtx, projectID); err != nil {
 		log.Printf("ERROR: stop %s once more after its deletion was scheduled: %v", projectID, err)
 	}
 }

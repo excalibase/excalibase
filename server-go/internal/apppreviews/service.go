@@ -470,17 +470,19 @@ func (s *Service) sweepStoppedProjects(ctx context.Context) SweepReport {
 		return report
 	}
 	for _, projectID := range projects {
+		if ctx.Err() != nil {
+			break // leadership went with the context
+		}
 		serving, err := s.options.Standing.Serving(ctx, projectID)
-		if err != nil || serving || ctx.Err() != nil {
+		if err != nil || serving {
 			continue
 		}
-		held, _ := s.store.ListProject(ctx, projectID)
-		if err := s.RemoveAllInProject(ctx, projectID); err != nil {
+		removed, err := s.removeAllInProject(ctx, projectID)
+		report.Removed += removed
+		if err != nil {
 			log.Printf("app previews: remove the previews of stopped project %s: %v", projectID, err)
 			report.Failed++
-			continue
 		}
-		report.Removed += len(held)
 	}
 	return report
 }
@@ -488,9 +490,15 @@ func (s *Service) sweepStoppedProjects(ctx context.Context) SweepReport {
 // RemoveAllInProject removes every preview of the project, for its deletion or suspension: a preview is a
 // running container, so none may outlive the project's serving. Every preview is tried; the failures are joined.
 func (s *Service) RemoveAllInProject(ctx context.Context, projectID string) error {
+	_, err := s.removeAllInProject(ctx, projectID)
+	return err
+}
+
+// removeAllInProject is RemoveAllInProject that also says how many previews it took away.
+func (s *Service) removeAllInProject(ctx context.Context, projectID string) (int, error) {
 	previews, err := s.store.ListProject(ctx, projectID)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	var (
 		wg       sync.WaitGroup
@@ -509,7 +517,7 @@ func (s *Service) RemoveAllInProject(ctx context.Context, projectID string) erro
 		}()
 	}
 	wg.Wait()
-	return errors.Join(failures...)
+	return len(previews) - len(failures), errors.Join(failures...)
 }
 
 // RemoveAllOf removes every preview of an app, for the app's own delete: its previews go first, because a
