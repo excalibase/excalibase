@@ -392,6 +392,21 @@ describe('AppForm', () => {
     );
   });
 
+  test('editing an internal service sends its stored health path back, not an empty one', async () => {
+    const tunnel: App = {
+      ...existingApp,
+      internal: true,
+      port: 0,
+      healthCheckPath: '/ready',
+      internalPorts: [{ port: 2000, protocol: 'TCP' }],
+    };
+    const { onSubmit, user } = renderForm({ initial: tunnel, submitLabel: 'Save' });
+    await user.click(screen.getByTestId('app-submit'));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({ input: expect.objectContaining({ healthCheckPath: '/ready' }) }),
+    );
+  });
+
   test('a public web app is the default', () => {
     renderForm();
     expect(screen.getByTestId('app-exposure-public')).toBeChecked();

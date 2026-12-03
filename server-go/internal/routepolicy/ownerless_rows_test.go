@@ -25,12 +25,19 @@ var ownerlessSessionRoutes = map[string]string{
 	"POST /api/auth/mfa/enroll/confirm": "the caller confirms their own set-up with a code",
 	"POST /api/auth/mfa/disable":        "the caller turns off their own two-step sign-in with a code",
 	"GET /api/orgs/":                    "the caller's own orgs",
+	"GET /api/projects":                 "lists only the containers of the caller's own orgs",
+	"POST /api/projects":                "the handler needs the create-project right in the named org and a free slot",
 	"POST /api/orgs/":                   "the creator becomes the owner",
 	"POST /api/orgs/invites/accept":     "the invite token is the credential",
 	"GET /api/provision/":               "the handler scopes the list to the caller's orgs",
 	"POST /api/provision/":              "the handler checks the caller's org",
 	"POST /api/provision/estimate":      "a price calculation over the request's own numbers",
 	"POST /internal/email/send":         "refused to anyone but the auth service's token in the handler",
+
+	"GET /api/admin/triage/queue":                "refused to anyone but the triage agent's token (triage:read) by RequireCapability",
+	"GET /api/admin/triage/reviews/{id}/context": "refused to anyone but the triage agent's token (triage:read) by RequireCapability",
+	"POST /api/admin/triage/reviews/{id}/report": "refused to anyone but the triage agent's token (triage:write) by RequireCapability",
+	"POST /api/admin/triage/runs":                "refused to anyone but the triage agent's token (triage:write) by RequireCapability",
 }
 
 func TestOwnerlessSessionRoutesAreAnExplicitList(t *testing.T) {

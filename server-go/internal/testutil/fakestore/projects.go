@@ -19,12 +19,20 @@ type Projects struct {
 	mu        sync.Mutex
 	projects  map[string]domain.Project
 	databases map[string]string // database id to container id
+	backups   map[string]bool   // containers a service backup still belongs to
 	minted    int
+}
+
+// HoldBackups says a service backup belongs to the container, so a delete of it is refused.
+func (p *Projects) HoldBackups(containerID string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.backups[containerID] = true
 }
 
 // NewProjects returns an empty store.
 func NewProjects() *Projects {
-	return &Projects{projects: map[string]domain.Project{}, databases: map[string]string{}}
+	return &Projects{projects: map[string]domain.Project{}, databases: map[string]string{}, backups: map[string]bool{}}
 }
 
 // FindProject reads one container.
@@ -74,6 +82,20 @@ func (p *Projects) DatabasesInProject(_ context.Context, projectID string) (int,
 		}
 	}
 	return count, nil
+}
+
+// ServicesOfProject lists the databases of a container; the fake holds no apps or sites.
+func (p *Projects) ServicesOfProject(_ context.Context, projectID string) ([]domain.ProjectService, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	services := []domain.ProjectService{}
+	for id, container := range p.databases {
+		if container == projectID {
+			services = append(services, domain.ProjectService{Kind: domain.ServiceDatabase, ID: id, Name: id, Status: "ACTIVE"})
+		}
+	}
+	sort.Slice(services, func(i, j int) bool { return services[i].ID < services[j].ID })
+	return services, nil
 }
 
 // WithV2Writer runs fn against a copy and keeps it only when fn succeeds.
@@ -180,6 +202,28 @@ func (w *fakeWriter) DeleteProject(_ context.Context, id string) error {
 	}
 	if _, ok := w.projects[id]; !ok {
 		return storage.ErrContainerNotFound
+	}
+	if w.store.backups[id] {
+		return storage.ErrContainerHasBackups
+	}
+	delete(w.projects, id)
+	return nil
+}
+
+func (w *fakeWriter) DeleteEmptyProject(_ context.Context, id string) error {
+	if !w.live {
+		return storage.ErrV2WriteOutsideTransaction
+	}
+	if _, ok := w.projects[id]; !ok {
+		return storage.ErrContainerNotFound
+	}
+	for _, container := range w.databases {
+		if container == id {
+			return storage.ErrContainerNotEmpty
+		}
+	}
+	if w.store.backups[id] {
+		return storage.ErrContainerHasBackups
 	}
 	delete(w.projects, id)
 	return nil

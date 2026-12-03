@@ -45,7 +45,7 @@ func (h *FunctionHandler) ReplayDeploys(ctx context.Context, projectID string) (
 	if err != nil {
 		return nil, err
 	}
-	if h.k8sClient != nil {
+	if h.host() != nil {
 		// The code goes into the runtime the cluster has: bring it under the sandbox class first.
 		if namespace := h.namespaceFor(projectID); namespace != "" {
 			if err := h.ensureRuntime(ctx, projectID, namespace, h.runtimeWait.coldStart); err != nil {
@@ -78,7 +78,7 @@ func (h *FunctionHandler) ReplayRuntimeFor(ctx context.Context, projectID string
 	if client, ok := h.cachedClient(projectID); ok {
 		return client, nil
 	}
-	if h.k8sClient == nil {
+	if h.host() == nil {
 		return nil, fmt.Errorf("no runtime client available")
 	}
 	namespace := h.namespaceFor(projectID)
@@ -96,7 +96,7 @@ func (h *FunctionHandler) cachedClient(projectID string) (*edgefn.RuntimeClient,
 	if client, ok := h.clients[projectID]; ok {
 		return client, true
 	}
-	if shared, ok := h.clients[sharedClientKey]; ok && h.k8sClient == nil {
+	if shared, ok := h.clients[sharedClientKey]; ok && h.host() == nil {
 		return shared, true
 	}
 	return nil, false

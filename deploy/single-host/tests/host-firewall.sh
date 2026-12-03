@@ -42,11 +42,29 @@ case \$op in
 esac
 EOF
   chmod +x "$WORK/bin/$1"
+  # iptables-restore --noflush: a chain declared is emptied and refilled in one step, or, refused, left as it was.
+  cat >"$WORK/bin/$1-restore" <<EOF
+#!/bin/sh
+rules="$WORK/$2.rules"
+echo "restore \$*" >>"$WORK/$2.calls"
+input=\$(cat)
+if [ -r "$WORK/refuse" ] && echo "\$input" | grep -qF -- "\$(cat "$WORK/refuse")"; then exit 2; fi
+chain=\$(echo "\$input" | sed -n 's/^:\([^ ]*\) .*/\1/p')
+grep -v "^\$chain " "\$rules" >"\$rules.n" || true
+echo "\$input" | sed -n 's/^-A //p' >>"\$rules.n"
+mv "\$rules.n" "\$rules"
+EOF
+  chmod +x "$WORK/bin/$1-restore"
 }
 
 reset() {
   rm -rf "$WORK/brnf" "$WORK/bin" "$WORK/sys" "$WORK"/*.rules "$WORK"/*.calls "$WORK"/*.chains "$WORK/refuse" "$WORK/blind-icmpv6"
   mkdir -p "$WORK/brnf" "$WORK/bin" "$WORK/sys/br-3f1c9a2b7d4e" "$WORK/sys/br-aa11bb22cc33" "$WORK/sys/br-77aa88bb99cc"
+  # br_netfilter on: frames between two containers of one bridge reach iptables.
+  echo 1 >"$WORK/brnf/bridge-nf-call-iptables"
+  echo 1 >"$WORK/brnf/bridge-nf-call-ip6tables"
+  # What the engine proxy names: the platform's own containers on the tenants' bridge, one address a line.
+  printf 'excalibase-tenants 172.19.0.5\nexcalibase-tenants 172.19.0.6\nexcalibase-tenants fd00:19::5\nexcalibase-platform 172.20.0.9\n' >"$WORK/members"
   fake iptables-nft v4
   fake ip6tables-nft v6
   # Docker installs FORWARD -> DOCKER-USER; the guard checks it is still there.
@@ -66,7 +84,7 @@ EOF
 
 run() {
   PATH="$WORK/bin:$PATH" HOST_FIREWALL_ONCE=1 HOST_FIREWALL_WAIT=0 HOST_FIREWALL_SYSFS="$WORK/sys" HOST_FIREWALL_BRIDGE_NF="$WORK/brnf" \
-    HOST_FIREWALL_BRIDGES_FILE="$WORK/bridges" HOST_FIREWALL_RESOLV_CONF="$WORK/resolv.conf" \
+    HOST_FIREWALL_BRIDGES_FILE="$WORK/bridges" HOST_FIREWALL_MEMBERS_FILE="$WORK/members" HOST_FIREWALL_RESOLV_CONF="$WORK/resolv.conf" \
     HOST_FIREWALL_NETWORKS=excalibase-tenants,excalibase-platform,excalibase-edge,excalibase-drains \
     HOST_FIREWALL_TENANT_NETWORKS=excalibase-tenants sh "$DIR/../host-firewall.sh" "$@" >"$WORK/out" 2>&1
 }
@@ -102,7 +120,9 @@ lacks v4 "DOCKER-USER -i br-aa11bb22cc33 -j EXCALIBASE-TENANT"
 tenant4=$(grep '^EXCALIBASE-TENANT' "$WORK/v4.rules")
 expected4="EXCALIBASE-TENANT -m conntrack --ctstate ESTABLISHED --ctdir REPLY -j RETURN
 EXCALIBASE-TENANT -m conntrack --ctstate RELATED -j RETURN
-EXCALIBASE-TENANT -d 172.19.0.0/16 -j RETURN
+EXCALIBASE-TENANT -s 172.19.0.5/32 -d 172.19.0.0/16 -j RETURN
+EXCALIBASE-TENANT -s 172.19.0.6/32 -d 172.19.0.0/16 -j RETURN
+EXCALIBASE-TENANT -d 172.19.0.0/16 -j DROP
 EXCALIBASE-TENANT -d 172.20.0.0/16 -j RETURN
 EXCALIBASE-TENANT -d 10.203.250.0/28 -j RETURN
 EXCALIBASE-TENANT -d 192.168.1.1/32 -p udp --dport 53 -j RETURN
@@ -123,7 +143,10 @@ $tenant4"
 tenant6=$(grep '^EXCALIBASE-TENANT' "$WORK/v6.rules")
 expected6="EXCALIBASE-TENANT -m conntrack --ctstate ESTABLISHED --ctdir REPLY -j RETURN
 EXCALIBASE-TENANT -m conntrack --ctstate RELATED -j RETURN
-EXCALIBASE-TENANT -d fd00:19::/64 -j RETURN
+EXCALIBASE-TENANT -d ff02::/16 -j RETURN
+EXCALIBASE-TENANT -s fd00:19::5/128 -d fd00:19::/64 -j RETURN
+EXCALIBASE-TENANT -s fd00:19::/64 -d fd00:19::5/128 -p icmpv6 -j RETURN
+EXCALIBASE-TENANT -d fd00:19::/64 -j DROP
 EXCALIBASE-TENANT -d 2001:db8::53/128 -p udp --dport 53 -j RETURN
 EXCALIBASE-TENANT -d 2001:db8::53/128 -p tcp --dport 53 -j RETURN
 EXCALIBASE-TENANT -d fe80::/10 -j DROP
@@ -326,19 +349,73 @@ reset
 fenced "" || fail "fenced: $(cat "$WORK/out")"
 has v4 "FORWARD -i exnet+ -j EXCALIBASE-APP"
 has v4 "FORWARD -i br-3f1c9a2b7d4e -j EXCALIBASE-TENANT"
-# The firewall never loads br_netfilter: physdev is written only while it is already there.
+# The firewall never loads br_netfilter: physdev is written only while it is already there, and the tenant fence
+# (EXC-683) refuses to be ready without it, since frames between two tenants of one bridge reach iptables only then.
 bridged="EXCALIBASE-APP -o exnet+ -m physdev --physdev-is-bridged -j RETURN"
 reset
-rmdir "$WORK/brnf"
-fenced "" || fail "fenced without br_netfilter: $(cat "$WORK/out")"
-for family in v4 v6; do lacks $family "$bridged"; has $family "EXCALIBASE-APP -o exnet+ -j DROP"; done
-fenced "" check || fail "check without br_netfilter: $(cat "$WORK/out")"
-# It appears later: the check fails, the next pass puts the RETURN in front of the DROP.
-mkdir "$WORK/brnf"
-! fenced "" check || fail "check passed with br_netfilter present and no RETURN"
-fenced "" || fail "next pass: $(cat "$WORK/out")"
-for family in v4 v6; do before $family "$bridged" "EXCALIBASE-APP -o exnet+ -j DROP"; done
-fenced "" check || fail "check after the pass: $(cat "$WORK/out")"
+fenced "" || fail "fenced: $(cat "$WORK/out")"
+for family in v4 v6; do has $family "$bridged"; done
+for gone in rmdir-brnf iptables ip6tables; do
+  reset
+  fenced "" || fail "fenced: $(cat "$WORK/out")"
+  case $gone in
+    rmdir-brnf) rm -r "$WORK/brnf" ;;
+    iptables) echo 0 >"$WORK/brnf/bridge-nf-call-iptables" ;;
+    ip6tables) echo 0 >"$WORK/brnf/bridge-nf-call-ip6tables" ;;
+  esac
+  ! fenced "" check || fail "check passed with bridge-nf off ($gone)"
+  ! fenced "" || fail "the firewall ran with bridge-nf off ($gone)"
+  grep -q 'bridge-nf-call' "$WORK/out" || fail "it does not say what is off ($gone): $(cat "$WORK/out")"
+done
+# IPv6 is asked for wherever the host filters it, tenants' IPv6 subnet or not: a container has a link-local address
+# on an IPv4-only network too, and Postgres listens on it.
+reset
+printf 'excalibase-tenants br-3f1c9a2b7d4e 172.19.0.0/16\nexcalibase-platform br-aa11bb22cc33 172.20.0.0/16\nexcalibase-edge br-77aa88bb99cc 10.203.250.0/28\nexcalibase-drains absent\n' >"$WORK/bridges"
+echo 0 >"$WORK/brnf/bridge-nf-call-ip6tables"
+! fenced "" || fail "IPv4-only tenants on a host that filters IPv6 ran with bridge-nf-call-ip6tables off"
+grep -q 'bridge-nf-call-ip6tables' "$WORK/out" || fail "it does not say what is off: $(cat "$WORK/out")"
+# Not ready, but not idle: the rest of the rules are in, the tenant chain too.
+has v4 "EXCALIBASE-HOST -j DROP"
+has v4 "EXCALIBASE-TENANT -d 172.19.0.0/16 -j DROP"
+# A host with no ip6tables at all asks for the IPv4 setting alone.
+rm "$WORK/bin/ip6tables-nft" "$WORK/bin/ip6tables-nft-restore"
+fenced "" || fail "no IPv6 filter on the host: $(cat "$WORK/out")"
+reset
+fenced "" || fail "fenced: $(cat "$WORK/out")"
+fenced "" check || fail "check: $(cat "$WORK/out")"
+
+# The members file: what the proxy names is let through, a change is picked up by the next pass and noticed by the check.
+printf 'excalibase-tenants 172.19.0.7\n' >"$WORK/members"
+! fenced "" check || fail "check passed with a member the rules do not name"
+fenced "" || fail "after a member change: $(cat "$WORK/out")"
+has v4 "EXCALIBASE-TENANT -s 172.19.0.7/32 -d 172.19.0.0/16 -j RETURN"
+lacks v4 "EXCALIBASE-TENANT -s 172.19.0.5/32 -d 172.19.0.0/16 -j RETURN"
+lacks v6 "EXCALIBASE-TENANT -s fd00:19::5/128 -d fd00:19::/64 -j RETURN"
+has v4 "EXCALIBASE-TENANT -d 172.19.0.0/16 -j DROP"
+# The chain is replaced in one transaction, never emptied first: no call of ours is a bare DROP at the top of it.
+! grep -qx -- '-I EXCALIBASE-TENANT 1 -j DROP' "$WORK/v4.calls" || fail "the tenant chain was closed to be refilled"
+grep -q '^restore' "$WORK/v4.calls" || fail "the tenant chain was not restored in one step"
+# A restore iptables refuses leaves the chain as it was.
+printf 'excalibase-tenants 172.19.0.8\n' >"$WORK/members"
+printf 'EXCALIBASE-TENANT -s 172.19.0.8/32' >"$WORK/refuse"
+! fenced "" || fail "a refused restore was reported as done"
+has v4 "EXCALIBASE-TENANT -s 172.19.0.7/32 -d 172.19.0.0/16 -j RETURN"
+lacks v4 "EXCALIBASE-TENANT -s 172.19.0.8/32 -d 172.19.0.0/16 -j RETURN"
+rm "$WORK/refuse"
+# An empty file names nobody: every tenant is dropped on its own bridge, platform included.
+: >"$WORK/members"
+fenced "" || fail "an empty members file: $(cat "$WORK/out")"
+! grep -q 'EXCALIBASE-TENANT -s ' "$WORK/v4.rules" || fail "a member stayed after the file emptied"
+has v4 "EXCALIBASE-TENANT -d 172.19.0.0/16 -j DROP"
+# No file, or anything but an address in it, is never guessed at.
+rm "$WORK/members"
+! fenced "" || fail "ran without a members file"
+grep -q 'members' "$WORK/out" || fail "it does not name the missing file: $(cat "$WORK/out")"
+for bad in '172.19.0.7 -j ACCEPT' '172.19.0.7;reboot' 'name' '172.19.0.7/16'; do
+  printf 'excalibase-tenants %s\n' "$bad" >"$WORK/members"
+  ! fenced "" || fail "a members line '$bad' reached iptables"
+done
+reset
 # The check notices any rule of the app chain gone, and an extra one.
 reset
 fenced "203.0.113.0/24" || fail "fenced: $(cat "$WORK/out")"
@@ -382,7 +459,7 @@ fenced "" || fail "rerun: $(cat "$WORK/out")"
 # The loop stays up through a failed restore, and says so.
 reset
 fenced "" || fail "fenced: $(cat "$WORK/out")"
-PATH="$WORK/bin:$PATH" HOST_FIREWALL_INTERVAL=1 HOST_FIREWALL_SYSFS="$WORK/sys" HOST_FIREWALL_BRIDGES_FILE="$WORK/bridges" \
+PATH="$WORK/bin:$PATH" HOST_FIREWALL_INTERVAL=1 HOST_FIREWALL_SYSFS="$WORK/sys" HOST_FIREWALL_BRIDGE_NF="$WORK/brnf" HOST_FIREWALL_BRIDGES_FILE="$WORK/bridges" \
   HOST_FIREWALL_RESOLV_CONF="$WORK/resolv.conf" HOST_FIREWALL_NETWORKS=excalibase-tenants,excalibase-platform,excalibase-edge,excalibase-drains \
   HOST_FIREWALL_TENANT_NETWORKS=excalibase-tenants HOST_FIREWALL_PROJECT_BRIDGES=exnet+ HOST_FIREWALL_EDGE_NETWORK=excalibase-edge HOST_FIREWALL_WAIT=0 \
   sh "$DIR/../host-firewall.sh" >"$WORK/out" 2>&1 &

@@ -37,6 +37,8 @@ type Settings struct {
 	DataPlaneURL string
 	// Edge, on a single host, is where the platform's own names are served; nil on Kubernetes.
 	Edge *EdgeRoute
+	// FunctionsUnavailable: the install runs no function runtime, so no functions URL is offered (EXC-965).
+	FunctionsUnavailable bool
 	// Features decides which dark tools are offered; nil offers none.
 	Features features.Flags
 	// Confirmations keeps the destructive tools' confirmation tokens where every

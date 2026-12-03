@@ -3,6 +3,8 @@ package schema
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -26,10 +28,17 @@ const (
 // Introspector provides PostgreSQL schema introspection.
 type Introspector struct {
 	statementTimeout time.Duration
+	lockPolicy       LockPolicy
 }
 
 func NewIntrospector() *Introspector {
-	return &Introspector{statementTimeout: defaultStatementTimeout}
+	return &Introspector{statementTimeout: defaultStatementTimeout, lockPolicy: DefaultLockPolicy()}
+}
+
+// WithLockPolicy sets how long SQL waits for a lock and how often it is retried.
+func (i *Introspector) WithLockPolicy(policy LockPolicy) *Introspector {
+	i.lockPolicy = policy
+	return i
 }
 
 // WithStatementTimeout bounds every statement the SQL runner executes.
@@ -157,15 +166,29 @@ JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
 WHERE con.contype = 'c' AND nsp.nspname = $1 AND rel.relname = $2
 ORDER BY con.conname`
 
+// ExecuteDDL runs statements for their effect outside a transaction block, so
+// CONCURRENTLY and VACUUM stay possible. The lock policy is set on the
+// session, and taken off again before the connection returns to the pool.
 func (i *Introspector) ExecuteDDL(ctx context.Context, db *sql.DB, ddl string) DDLResult {
 	ctx, cancel := i.bounded(ctx)
 	defer cancel()
-	result, err := db.ExecContext(ctx, ddl)
-	if err != nil {
-		return DDLResult{Success: false, Error: userMessage(err)}
+	affected, err := i.lockPolicy.ExecPostgres(ctx, db, ddl)
+	var busy *LockBusyError
+	if errors.As(err, &busy) {
+		return DDLResult{Error: busy.Message, Guide: busy.Guide}
 	}
-	rowsAffected, _ := result.RowsAffected()
-	return DDLResult{Success: true, UpdateCount: int(rowsAffected)}
+	if err != nil {
+		return DDLResult{Error: userMessage(err)}
+	}
+	return DDLResult{Success: true, UpdateCount: int(affected)}
+}
+
+// resetLockTimeout returns the session to the pool's own setting. A
+// connection that cannot be reset is dropped rather than reused.
+func resetLockTimeout(conn *sql.Conn) {
+	if _, err := conn.ExecContext(context.Background(), "RESET lock_timeout"); err != nil {
+		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+	}
 }
 
 // isReadQuery returns true if the query starts with a read-only SQL keyword.
@@ -182,9 +205,18 @@ func isReadQuery(query string) bool {
 func (i *Introspector) ExecuteQuery(ctx context.Context, db *sql.DB, query string) QueryResult {
 	ctx, cancel := i.bounded(ctx)
 	defer cancel()
+	ownTimeout := setsOwnPostgresLockTimeout(query)
+	return i.lockPolicy.run(ctx, !ownTimeout && safeToRunAgain(query), PostgresSchemaChangeGuide, func() QueryResult {
+		return i.runInTransaction(ctx, db, query, !ownTimeout)
+	})
+}
+
+// runInTransaction is one try of a query. A failure leaves nothing applied
+// unless the script commits itself, which the lock policy checks before it runs it again.
+func (i *Introspector) runInTransaction(ctx context.Context, db *sql.DB, query string, boundLock bool) QueryResult {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
-		return QueryResult{Error: userMessage(fmt.Errorf("begin tx: %w", err))}
+		return QueryResult{Error: userMessage(fmt.Errorf(beginTxFormat, err))}
 	}
 	defer tx.Rollback()
 
@@ -192,11 +224,23 @@ func (i *Introspector) ExecuteQuery(ctx context.Context, db *sql.DB, query strin
 	if _, err := tx.ExecContext(ctx, timeout); err != nil {
 		return QueryResult{Error: userMessage(fmt.Errorf("set timeout: %w", err))}
 	}
+	if boundLock {
+		lock := fmt.Sprintf("SET LOCAL lock_timeout = %d", i.lockPolicy.postgresLockMillis())
+		if _, err := tx.ExecContext(ctx, lock); err != nil {
+			return QueryResult{Error: userMessage(fmt.Errorf(setLockTimeoutFormat, err))}
+		}
+	}
 
 	if isReadQuery(query) || returnsRows(query) {
 		return i.executeReadQuery(ctx, tx, query)
 	}
 	return i.executeDMLQuery(ctx, tx, query)
+}
+
+// postgresFailure is a failed statement as the SQL editor shows it, marked
+// when a lock timeout caused it.
+func postgresFailure(err error) QueryResult {
+	return QueryResult{Error: userMessage(err), lockTimedOut: isPostgresLockTimeout(err)}
 }
 
 // executeReadQuery runs a SELECT/EXPLAIN/WITH/SHOW query inside tx and returns the row set.
@@ -206,7 +250,7 @@ func (i *Introspector) executeReadQuery(ctx context.Context, tx interface {
 }, query string) QueryResult {
 	rows, err := tx.QueryContext(ctx, query)
 	if err != nil {
-		return QueryResult{Error: userMessage(err)}
+		return postgresFailure(err)
 	}
 	result := readResult(rows)
 	if result.Error != "" {
@@ -291,7 +335,7 @@ func (i *Introspector) executeDMLQuery(ctx context.Context, tx interface {
 }, query string) QueryResult {
 	result, err := tx.ExecContext(ctx, query)
 	if err != nil {
-		return QueryResult{Error: userMessage(err)}
+		return postgresFailure(err)
 	}
 	affected, _ := result.RowsAffected()
 	if err := tx.Commit(); err != nil {

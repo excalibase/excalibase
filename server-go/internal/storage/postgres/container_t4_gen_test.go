@@ -78,3 +78,16 @@ func TestEveryContainerTableTriggerComesBeforeItsBackfill(t *testing.T) {
 		t.Error("the compat checker bans dynamic SQL in a migration")
 	}
 }
+
+func TestEveryLaterContainerTableIsClassifiedContainerLevel(t *testing.T) {
+	for _, table := range LaterContainerTables() {
+		if ProjectIDTables[table] != ScopeContainer {
+			t.Errorf("%s is listed as a later container table but is not container-level", table)
+		}
+	}
+	for table := range laterContainerTables {
+		if ProjectIDTables[table] != ScopeContainer {
+			t.Errorf("%s is named a later container table but is not classified container-level", table)
+		}
+	}
+}

@@ -8,8 +8,11 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
@@ -377,5 +380,22 @@ func TestRolloutFailure_ARestoredDeployThatNeverGetsHealthyIsReportedAsSuch(t *t
 	rollback := reportOf(t, deploys, failed.ID).Rollback
 	if rollback == nil || rollback.Outcome != apphost.RollbackFailed || !strings.Contains(rollback.Detail, "did not become healthy") {
 		t.Errorf("a restore that is not healthy is not a kept deploy: %+v", rollback)
+	}
+}
+
+func TestRolloutFailure_TheRestoredDiskClaimFollowsTheFlag(t *testing.T) {
+	app := sampleDiskApp()
+	app.Tier, app.Replicas = domain.Standard, 1
+	svc, deploys, kube := newDiskDeployService(t, app, 20)
+	svc.SetFeatureFlags(features.NewStatic(features.AppDiskRWOP))
+	seedServingDeploy(t, deploys, app, "ghcr.io/acme/storefront:1.4.1")
+	kube.AppRolloutErr[rolloutKey(app, testDeployNamespace)] = fmt.Errorf("%w: boom", k8s.ErrAppRollout)
+	returned, _ := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
+	waitForDeployStatus(t, deploys, returned.ID, apphost.DeployStatusFailed)
+	if len(kube.RollBacks) != 1 || kube.RollBacks[0] == nil || kube.RollBacks[0].Disk == nil {
+		t.Fatalf("rollbacks %v", kube.RollBacks)
+	}
+	if got := kube.RollBacks[0].Disk.Spec.AccessModes[0]; got != corev1.ReadWriteOncePod {
+		t.Errorf("the restored workload's claim is %v", got)
 	}
 }

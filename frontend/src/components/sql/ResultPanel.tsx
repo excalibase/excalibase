@@ -48,6 +48,16 @@ function ResultBody({ result }: ResultPanelProps) {
     return (
       <div className="p-4 bg-red-500/10 text-red-400 text-sm font-mono" data-testid="query-error">
         {result.error}
+        {result.guide && (
+          <a
+            href={result.guide}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-2 block font-sans text-xs text-amber-400 underline"
+          >
+            How to change a schema without downtime
+          </a>
+        )}
       </div>
     );
   }

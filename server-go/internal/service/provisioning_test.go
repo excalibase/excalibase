@@ -790,12 +790,22 @@ type fakeVault struct {
 	data    map[string]map[string]string
 	deletes []string
 	putErr  error
+	// failPath makes a Put to exactly this path fail.
+	failPath string
+	// afterGet runs once after the next Get of exactly this path read it.
+	afterGetPath string
+	afterGet     func()
 }
 
 func newFakeVault() *fakeVault { return &fakeVault{data: map[string]map[string]string{}} }
 
 func (f *fakeVault) Get(p string) (map[string]string, error) {
 	if d, ok := f.data[p]; ok {
+		if f.afterGet != nil && p == f.afterGetPath {
+			hook := f.afterGet
+			f.afterGet = nil
+			defer hook()
+		}
 		return d, nil
 	}
 	return nil, fmt.Errorf("%w: %s", vault.ErrNotFound, p)
@@ -803,6 +813,9 @@ func (f *fakeVault) Get(p string) (map[string]string, error) {
 func (f *fakeVault) Put(p string, d map[string]string) error {
 	if f.putErr != nil {
 		return f.putErr
+	}
+	if f.failPath != "" && p == f.failPath {
+		return errors.New("vault put failed")
 	}
 	f.data[p] = d
 	return nil
