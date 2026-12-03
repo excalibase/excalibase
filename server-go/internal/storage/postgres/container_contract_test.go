@@ -263,8 +263,8 @@ func TestContractFillsAPreviewBudgetRowFromItsProject(t *testing.T) {
 
 func TestContainerFkAndNotNull(t *testing.T) {
 	store := strictStore(t)
-	if got := len(contractTables()); got != 24 {
-		t.Fatalf("the contract covers database_instances and the 23 container-level tables that are not history, got %d", got)
+	if got := len(contractTables()); got != 23 {
+		t.Fatalf("the contract covers database_instances and the 22 container-level tables that are not history, got %d", got)
 	}
 	seedOrg(t, store, liveOrg)
 	mustExec(t, store, `INSERT INTO projects (id, org_id) VALUES ('prj-aaaaaaaaaaaa', $1)`, liveOrg)
@@ -428,5 +428,30 @@ func seedMemberUsers(t *testing.T, store *Store) {
 	t.Helper()
 	for _, user := range []string{"u-1", "u-gone", "u-native"} {
 		mustExec(t, store, `INSERT INTO users (id, username, email, password_hash, role, active, kind) VALUES ($1, $1, $1 || '@x.test', 'x', 'user', TRUE, 'human') ON CONFLICT DO NOTHING`, user)
+	}
+}
+
+// The down files put the 162 shape back: the mirror triggers, no keys, no floor; and the way up works again from there.
+func TestContractDownRestoresThe162ShapeAndGoesUpAgain(t *testing.T) {
+	store := strictStore(t)
+	if err := store.migrateTo(priorToContract); err != nil {
+		t.Fatal(err)
+	}
+	if syncInt(t, store, `SELECT count(*) FROM pg_trigger WHERE tgname = 't4_container_id' AND NOT tgisinternal`) != 25 {
+		t.Error("the container id triggers are back on the 25 container tables")
+	}
+	for _, trigger := range []string{"dbi_t1_container_insert", "dbi_t2_container_update", "dbi_t3_container_delete"} {
+		if syncInt(t, store, `SELECT count(*) FROM pg_trigger WHERE tgname = $1 AND NOT tgisinternal`, trigger) != 1 {
+			t.Errorf("trigger %s is back", trigger)
+		}
+	}
+	if syncInt(t, store, `SELECT count(*) FROM pg_constraint WHERE contype = 'f' AND confrelid = 'projects'::regclass AND conname LIKE 'fk\_%\_container'`) != 0 {
+		t.Error("the keys are gone")
+	}
+	if syncInt(t, store, `SELECT count(*) FROM information_schema.columns WHERE column_name = 'container_id' AND is_nullable = 'NO' AND table_name = 'apps'`) != 0 {
+		t.Error("container_id is nullable again")
+	}
+	if err := store.migrateTo(validateMigration); err != nil {
+		t.Fatalf("the contract runs again after a down: %v", err)
 	}
 }

@@ -242,10 +242,7 @@ func (w *projectWriter) DeleteEmptyProject(ctx context.Context, id string) error
 		return err
 	}
 	var empty string
-	err := w.tx.QueryRowContext(ctx, `SELECT id FROM projects WHERE id = $1
-		AND NOT EXISTS (SELECT 1 FROM database_instances WHERE container_id = $1)
-		AND NOT EXISTS (SELECT 1 FROM apps WHERE container_id = $1)
-		AND NOT EXISTS (SELECT 1 FROM sites WHERE container_id = $1) FOR UPDATE`, id).Scan(&empty)
+	err := w.tx.QueryRowContext(ctx, `SELECT id FROM projects WHERE id = $1 AND NOT (`+containerHoldsSomethingSQL+`) FOR UPDATE`, id).Scan(&empty)
 	if err == nil {
 		if err := w.clearPauseRows(ctx, id); err != nil {
 			return err
@@ -253,7 +250,11 @@ func (w *projectWriter) DeleteEmptyProject(ctx context.Context, id string) error
 		if err := removeContainerRows(w.tx, id); err != nil {
 			return err
 		}
-		_, err = w.tx.ExecContext(ctx, `DELETE FROM projects WHERE id = $1`, id)
+		_, err = w.tx.ExecContext(ctx, deleteContainerSQL, id)
+		var violated *pq.Error
+		if errors.As(err, &violated) && violated.Code == "23503" {
+			return storage.ErrContainerNotEmpty // something still names the container
+		}
 		return err
 	}
 	if !errors.Is(err, sql.ErrNoRows) {

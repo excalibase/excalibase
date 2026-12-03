@@ -27,7 +27,7 @@ type newContainer struct {
 // ensureContainer returns the container for a new database row: the one a retry of the same id left behind
 // (same org, no live database holding it), else a new one that carries the row's id as legacy_id.
 func ensureContainer(q execQuerier, c newContainer) (string, error) {
-	projectID, orgID, ownerID, name, namespace, status, created := c.projectID, c.orgID, c.ownerID, c.name, c.namespace, c.status, c.created
+	projectID, orgID := c.projectID, c.orgID
 	var existingID, existingOrg string
 	err := q.QueryRow(`SELECT id, org_id FROM projects WHERE legacy_id = $1 FOR UPDATE`, projectID).Scan(&existingID, &existingOrg)
 	legacyTaken := false
@@ -44,25 +44,32 @@ func ensureContainer(q execQuerier, c newContainer) (string, error) {
 			return existingID, nil
 		}
 		legacyTaken = true
-		recordContainerNote(q, projectID, "legacy_id is held by container "+existingID+" of another org or with a live database: new container has no legacy_id")
+		if err := recordContainerNote(q, projectID, "legacy_id is held by container "+existingID+" of another org or with a live database: new container has no legacy_id"); err != nil {
+			return "", err
+		}
 	case !errors.Is(err, sql.ErrNoRows):
 		return "", fmt.Errorf("look for the container of %s: %w", projectID, err)
 	}
+	return mintContainer(q, c, legacyTaken)
+}
+
+// mintContainer makes a new container for the row, with the row's id as legacy_id unless another container holds it.
+func mintContainer(q execQuerier, c newContainer, legacyTaken bool) (string, error) {
 	for attempt := 0; attempt < containerMintAttempts; attempt++ {
 		var minted string
 		err := q.QueryRow(`
 			INSERT INTO projects (id, org_id, owner_id, name, namespace, status, deletion_scheduled_at, deletion_due_at, legacy_id, created_at, native)
 			SELECT container_mint_id(), $1::text, $2::text, $3::text, $4::text, container_status_of($5::text), NULL, NULL, CASE WHEN $6::boolean THEN NULL ELSE $7::text END, COALESCE($8::timestamptz, now()), FALSE
 			ON CONFLICT DO NOTHING
-			RETURNING id`, orgID, ownerID, name, namespace, status, legacyTaken, projectID, created).Scan(&minted)
+			RETURNING id`, c.orgID, c.ownerID, c.name, c.namespace, c.status, legacyTaken, c.projectID, c.created).Scan(&minted)
 		if err == nil {
 			return minted, nil
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			return "", fmt.Errorf("make a container for %s: %w", projectID, err)
+			return "", fmt.Errorf("make a container for %s: %w", c.projectID, err)
 		}
 	}
-	return "", fmt.Errorf("make a container for %s: %d minted ids were taken", projectID, containerMintAttempts)
+	return "", fmt.Errorf("make a container for %s: %d minted ids were taken", c.projectID, containerMintAttempts)
 }
 
 func containerFree(q execQuerier, containerID string) (bool, error) {
@@ -73,9 +80,13 @@ func containerFree(q execQuerier, containerID string) (bool, error) {
 	return !held, nil
 }
 
-// recordContainerNote keeps what a person should look at, as the triggers did. It never fails the write.
-func recordContainerNote(q execQuerier, key, message string) {
-	_, _ = q.Exec(`INSERT INTO container_sync_errors (trigger_name, table_name, key, message, level) VALUES ('legacy', 'database_instances', $1, $2, 'info')`, key, message)
+// recordContainerNote keeps what a person should look at, as the triggers did. A failed note is an error: in a
+// transaction it would otherwise abort the next statement and hide its own cause.
+func recordContainerNote(q execQuerier, key, message string) error {
+	if _, err := q.Exec(`INSERT INTO container_sync_errors (trigger_name, table_name, key, message, level) VALUES ('legacy', 'database_instances', $1, $2, 'info')`, key, message); err != nil {
+		return fmt.Errorf("record a note for %s: %w", key, err)
+	}
+	return nil
 }
 
 // mirrorContainer copies what the container shows of a legacy database (owner, name, namespace, status,
@@ -99,15 +110,22 @@ func mirrorContainer(q execQuerier, projectID string) error {
 }
 
 // containerHeldBy is the part of a removal check that stops a container going: what still belongs to it.
-// Apps and sites, and queued log deletions that are not finished, keep it; so do service backups and pauses.
+// Apps and sites keep it; so do service backups, pauses and metrics. A queued log deletion does not: it goes by project id.
 const containerHeldBy = `
 	EXISTS (SELECT 1 FROM database_instances WHERE container_id = $1)
 	OR EXISTS (SELECT 1 FROM apps WHERE container_id = $1)
 	OR EXISTS (SELECT 1 FROM sites WHERE container_id = $1)
-	OR EXISTS (SELECT 1 FROM project_log_deletions WHERE container_id = $1 AND state NOT IN ('done', 'refused', 'lost'))
 	OR EXISTS (SELECT 1 FROM service_backups WHERE container_id = $1)
 	OR EXISTS (SELECT 1 FROM service_pauses WHERE container_id = $1)
 	OR EXISTS (SELECT 1 FROM service_metrics WHERE container_id = $1)`
+
+// containerHoldsSomethingSQL is what stops an EMPTY container's delete: its databases, apps, sites and service backups
+// (a backup record points at stored objects only the backup path may purge). Pause rows are cleared by the delete itself.
+const containerHoldsSomethingSQL = `
+	EXISTS (SELECT 1 FROM database_instances WHERE container_id = $1)
+	OR EXISTS (SELECT 1 FROM apps WHERE container_id = $1)
+	OR EXISTS (SELECT 1 FROM sites WHERE container_id = $1)
+	OR EXISTS (SELECT 1 FROM service_backups WHERE container_id = $1)`
 
 // removeContainerRows deletes what a container owns once nothing holds it: its rows in every container-level
 // table except apps and sites (which hold it). The foreign keys then let the container go.
@@ -116,11 +134,7 @@ func removeContainerRows(q execQuerier, containerID string) error {
 		if table == "apps" || table == tableSites {
 			continue
 		}
-		unfinished := ""
-		if table == "project_log_deletions" {
-			unfinished = " AND state IN ('done', 'refused', 'lost')" // a queued log deletion is work, never a leftover
-		}
-		if _, err := q.Exec(`DELETE FROM `+table+` WHERE container_id = $1`+unfinished, containerID); err != nil { //nolint:gosec // the table is from the fixed classification, never from input
+		if _, err := q.Exec(`DELETE FROM `+table+` WHERE container_id = $1`, containerID); err != nil { //nolint:gosec // the table is from the fixed classification, never from input
 			return fmt.Errorf("delete the %s rows of %s: %w", table, containerID, err)
 		}
 	}
@@ -154,8 +168,7 @@ func settleContainerAfterDelete(q execQuerier, projectID, containerID string) er
 		if _, err := q.Exec(`UPDATE projects SET status = 'DELETED', deleted_at = now(), updated_at = now() WHERE id = $1`, containerID); err != nil {
 			return fmt.Errorf("mark container %s deleted: %w", containerID, err)
 		}
-		recordContainerNote(q, projectID, "container "+containerID+" kept and marked DELETED: apps, sites or unfinished work remain")
-		return nil
+		return recordContainerNote(q, projectID, "container "+containerID+" kept and marked DELETED: apps, sites or unfinished work remain")
 	}
 	if err := removeContainerRows(q, containerID); err != nil {
 		return err

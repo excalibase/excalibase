@@ -44,10 +44,6 @@ ALTER TABLE project_app_network DROP CONSTRAINT IF EXISTS fk_project_app_network
 
 ALTER TABLE project_app_network DROP CONSTRAINT IF EXISTS chk_project_app_network_container_id;
 
-ALTER TABLE project_log_deletions DROP CONSTRAINT IF EXISTS fk_project_log_deletions_container;
-
-ALTER TABLE project_log_deletions DROP CONSTRAINT IF EXISTS chk_project_log_deletions_container_id;
-
 ALTER TABLE project_members DROP CONSTRAINT IF EXISTS fk_project_members_container;
 
 ALTER TABLE project_members DROP CONSTRAINT IF EXISTS chk_project_members_container_id;
@@ -117,8 +113,6 @@ DROP INDEX IF EXISTS idx_credit_paused_services_container_id;
 DROP INDEX IF EXISTS idx_log_drains_container_id;
 
 DROP INDEX IF EXISTS idx_project_app_network_container_id;
-
-DROP INDEX IF EXISTS idx_project_log_deletions_container_id;
 
 DROP INDEX IF EXISTS idx_site_build_visible_secrets_container_id;
 

@@ -227,7 +227,8 @@ func TestDeleteKeepsTheContainerWhileAnotherDatabaseRemains(t *testing.T) {
 	}
 }
 
-func TestDeleteKeepsTheContainerWhileALogDeletionIsQueued(t *testing.T) {
+// A queued log deletion goes by project id and outlives its project (Loki finishes it a day later), so it never keeps a container.
+func TestAQueuedLogDeletionDoesNotKeepTheContainer(t *testing.T) {
 	store := strictStore(t)
 	oldInsert(t, store, "proj-logs", "org-1")
 	id := containerIDOf(t, store, "proj-logs")
@@ -235,18 +236,11 @@ func TestDeleteKeepsTheContainerWhileALogDeletionIsQueued(t *testing.T) {
 	if err := store.Delete("proj-logs"); err != nil {
 		t.Fatal(err)
 	}
-	if containerByID(t, store, id).Status != "DELETED" {
-		t.Fatal("a queued log deletion is work that needs its container")
+	if containerExists(t, store, id) {
+		t.Fatal("the container goes with its database; the queued log deletion has no key to it")
 	}
-	if removed, err := store.SweepDeletedContainers(context.Background()); err != nil || removed != 0 {
-		t.Fatalf("the sweep keeps it while the work is queued: %d %v", removed, err)
-	}
-	mustExec(t, store, `UPDATE project_log_deletions SET state = 'done' WHERE project_id = 'proj-logs'`)
-	if removed, err := store.SweepDeletedContainers(context.Background()); err != nil || removed != 1 {
-		t.Fatalf("the sweep removes it, and the finished row, once the work is done: %d %v", removed, err)
-	}
-	if rowsOf(t, store, "project_log_deletions", "project_id = 'proj-logs'") != 0 {
-		t.Error("the finished row went with the container")
+	if rowsOf(t, store, "project_log_deletions", "project_id = 'proj-logs' AND state = 'pending'") != 1 {
+		t.Error("the queued work stays for the worker")
 	}
 }
 

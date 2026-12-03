@@ -27,8 +27,6 @@ ALTER TABLE log_drains VALIDATE CONSTRAINT fk_log_drains_container;
 -- contract-step: validate the foreign key without blocking writes
 ALTER TABLE project_app_network VALIDATE CONSTRAINT fk_project_app_network_container;
 -- contract-step: validate the foreign key without blocking writes
-ALTER TABLE project_log_deletions VALIDATE CONSTRAINT fk_project_log_deletions_container;
--- contract-step: validate the foreign key without blocking writes
 ALTER TABLE project_members VALIDATE CONSTRAINT fk_project_members_container;
 -- contract-step: validate the foreign key without blocking writes
 ALTER TABLE site_build_visible_secrets VALIDATE CONSTRAINT fk_site_build_visible_secrets_container;
@@ -74,8 +72,6 @@ ALTER TABLE credit_paused_services VALIDATE CONSTRAINT chk_credit_paused_service
 ALTER TABLE log_drains VALIDATE CONSTRAINT chk_log_drains_container_id;
 -- contract-step: validate the check without blocking writes
 ALTER TABLE project_app_network VALIDATE CONSTRAINT chk_project_app_network_container_id;
--- contract-step: validate the check without blocking writes
-ALTER TABLE project_log_deletions VALIDATE CONSTRAINT chk_project_log_deletions_container_id;
 -- contract-step: validate the check without blocking writes
 ALTER TABLE project_members VALIDATE CONSTRAINT chk_project_members_container_id;
 -- contract-step: validate the check without blocking writes
@@ -123,8 +119,6 @@ ALTER TABLE log_drains ALTER COLUMN container_id SET NOT NULL;
 -- contract-step: the validated check makes this a catalog change, no scan
 ALTER TABLE project_app_network ALTER COLUMN container_id SET NOT NULL;
 -- contract-step: the validated check makes this a catalog change, no scan
-ALTER TABLE project_log_deletions ALTER COLUMN container_id SET NOT NULL;
--- contract-step: the validated check makes this a catalog change, no scan
 ALTER TABLE project_members ALTER COLUMN container_id SET NOT NULL;
 -- contract-step: the validated check makes this a catalog change, no scan
 ALTER TABLE site_build_visible_secrets ALTER COLUMN container_id SET NOT NULL;
@@ -170,8 +164,6 @@ ALTER TABLE credit_paused_services DROP CONSTRAINT chk_credit_paused_services_co
 ALTER TABLE log_drains DROP CONSTRAINT chk_log_drains_container_id;
 -- contract-step: NOT NULL replaces the check
 ALTER TABLE project_app_network DROP CONSTRAINT chk_project_app_network_container_id;
--- contract-step: NOT NULL replaces the check
-ALTER TABLE project_log_deletions DROP CONSTRAINT chk_project_log_deletions_container_id;
 -- contract-step: NOT NULL replaces the check
 ALTER TABLE project_members DROP CONSTRAINT chk_project_members_container_id;
 -- contract-step: NOT NULL replaces the check

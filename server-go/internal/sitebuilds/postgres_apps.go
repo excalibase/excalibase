@@ -166,7 +166,7 @@ func appBuildWaitIn(ctx context.Context, tx *sql.Tx, projectID string, now time.
 	if counted >= perHour && oldest.Valid {
 		return oldest.Time.Add(appBuildWindow).Sub(now), nil
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO app_build_attempts (project_id, attempted_at, container_id) VALUES ($1, $2, (SELECT container_id FROM database_instances WHERE project_id = $1))`, projectID, now); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO app_build_attempts (project_id, attempted_at, container_id) VALUES ($1, $2, COALESCE((SELECT container_id FROM database_instances WHERE project_id = $1), (SELECT container_id FROM apps WHERE project_id = $1 LIMIT 1)))`, projectID, now); err != nil {
 		return 0, fmt.Errorf("record the app build: %w", err)
 	}
 	return 0, nil

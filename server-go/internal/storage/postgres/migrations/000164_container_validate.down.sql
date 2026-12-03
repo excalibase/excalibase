@@ -19,8 +19,6 @@ ALTER TABLE log_drains ADD CONSTRAINT chk_log_drains_container_id CHECK (contain
 ALTER TABLE log_drains ALTER COLUMN container_id DROP NOT NULL;
 ALTER TABLE project_app_network ADD CONSTRAINT chk_project_app_network_container_id CHECK (container_id IS NOT NULL) NOT VALID;
 ALTER TABLE project_app_network ALTER COLUMN container_id DROP NOT NULL;
-ALTER TABLE project_log_deletions ADD CONSTRAINT chk_project_log_deletions_container_id CHECK (container_id IS NOT NULL) NOT VALID;
-ALTER TABLE project_log_deletions ALTER COLUMN container_id DROP NOT NULL;
 ALTER TABLE project_members ADD CONSTRAINT chk_project_members_container_id CHECK (container_id IS NOT NULL) NOT VALID;
 ALTER TABLE project_members ALTER COLUMN container_id DROP NOT NULL;
 ALTER TABLE site_build_visible_secrets ADD CONSTRAINT chk_site_build_visible_secrets_container_id CHECK (container_id IS NOT NULL) NOT VALID;

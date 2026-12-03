@@ -203,7 +203,7 @@ func (s *PostgresStore) TakeDeploySlot(ctx context.Context, projectID string, no
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, fmt.Errorf("count the project's deploy attempts: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO site_deploy_attempts (project_id, attempted_at, container_id) VALUES ($1, $2, (SELECT container_id FROM database_instances WHERE project_id = $3))`, projectID, now, strings.TrimSuffix(projectID, previewSlotSuffix)); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO site_deploy_attempts (project_id, attempted_at, container_id) VALUES ($1, $2, COALESCE((SELECT container_id FROM database_instances WHERE project_id = $3), (SELECT container_id FROM sites WHERE project_id = $3 LIMIT 1)))`, projectID, now, strings.TrimSuffix(projectID, previewSlotSuffix)); err != nil {
 		return 0, fmt.Errorf("record deploy attempt: %w", err)
 	}
 	return 0, tx.Commit()

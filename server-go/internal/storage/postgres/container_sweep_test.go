@@ -153,7 +153,7 @@ func TestSweepAndReinsertRaceLeaveNoDanglingContainerId(t *testing.T) {
 }
 
 // What can hold a marked container is exactly this: apps, sites, and the rows of services.
-// History and bookkeeping tables (network samples, members, logs) never keep a container alive,
+// History and bookkeeping tables (network samples, queued log deletions, members, logs) never keep a container alive,
 // or one 32-day-old row would block its org's deletion for a month.
 func TestSweepBlocksOnExactlyAppsSitesAndServiceTables(t *testing.T) {
 	found := regexp.MustCompile(`FROM (\w+) t WHERE`).FindAllStringSubmatch(markedContainerFreeSQL, -1)
@@ -162,7 +162,7 @@ func TestSweepBlocksOnExactlyAppsSitesAndServiceTables(t *testing.T) {
 		got = append(got, match[1])
 	}
 	sort.Strings(got)
-	want := []string{"apps", "project_log_deletions", "service_backups", "service_metrics", "service_pauses", "sites"}
+	want := []string{"apps", "service_backups", "service_metrics", "service_pauses", "sites"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("the sweep is blocked by %v, want exactly %v", got, want)
 	}

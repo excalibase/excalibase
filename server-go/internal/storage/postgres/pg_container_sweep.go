@@ -31,7 +31,6 @@ func markedContainerFreeStatement() string {
 	for _, table := range ownedTables {
 		fmt.Fprintf(&statement, ` AND NOT EXISTS (SELECT 1 FROM %s t WHERE t.container_id = p.id OR (p.legacy_id IS NOT NULL AND t.project_id = p.legacy_id))`, table)
 	}
-	statement.WriteString(` AND NOT EXISTS (SELECT 1 FROM project_log_deletions t WHERE t.container_id = p.id AND t.state NOT IN ('done', 'refused', 'lost'))`)
 	for _, table := range serviceTables {
 		fmt.Fprintf(&statement, ` AND NOT EXISTS (SELECT 1 FROM %s t WHERE t.container_id = p.id)`, table)
 	}

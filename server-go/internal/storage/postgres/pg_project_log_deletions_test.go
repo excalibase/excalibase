@@ -114,3 +114,42 @@ func TestProjectLogDeletions_ClaimLimitAndOrder(t *testing.T) {
 		t.Fatalf("rest = %+v %v", rest, err)
 	}
 }
+
+// A log deletion queued for a project whose container is already gone still runs and is cleared: the exemption from the key
+// must not leave rows that nothing can finish.
+func TestQueuedLogDeletionOfADeletedContainerStillRunsAndFinishes(t *testing.T) {
+	store := strictStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	oldInsert(t, store, "proj-gone-logs", "org-1")
+	container := containerIDOf(t, store, "proj-gone-logs")
+	row := logdelete.Deletion{ProjectID: "proj-gone-logs", Selector: `{namespace="org1-proj-gone-logs"}`, Start: now.Add(-time.Hour), End: now, NextAttemptAt: now}
+	if err := store.EnqueueProjectLogDeletion(ctx, row); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete("proj-gone-logs"); err != nil {
+		t.Fatal(err)
+	}
+	if containerExists(t, store, container) {
+		t.Fatal("the container went with its database; nothing keeps it for the log deletion")
+	}
+	due, err := store.ClaimDueProjectLogDeletions(ctx, now, time.Minute, 10)
+	if err != nil || len(due) != 1 || due[0].ProjectID != "proj-gone-logs" {
+		t.Fatalf("the worker still finds the row of a deleted container: %+v %v", due, err)
+	}
+	done := due[0]
+	done.State = logdelete.StateDone
+	if err := store.SaveProjectLogDeletion(ctx, done); err != nil {
+		t.Fatalf("finish it: %v", err)
+	}
+	if left, err := store.ClaimDueProjectLogDeletions(ctx, now.Add(48*time.Hour), time.Minute, 10); err != nil || len(left) != 0 {
+		t.Fatalf("a finished row is not worked again: %+v %v", left, err)
+	}
+	if rowsOf(t, store, "project_log_deletions", "project_id = 'proj-gone-logs' AND state = 'done'") != 1 {
+		t.Error("the row is kept as done, not stuck")
+	}
+	// A project with no database row at all can still queue one: the key is not needed.
+	if err := store.EnqueueProjectLogDeletion(ctx, logdelete.Deletion{ProjectID: "proj-never-had-one", Selector: `{a="b"}`, Start: now, End: now, NextAttemptAt: now}); err != nil {
+		t.Fatalf("queue with no database row: %v", err)
+	}
+}

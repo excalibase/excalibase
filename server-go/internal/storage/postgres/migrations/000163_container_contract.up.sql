@@ -1,6 +1,6 @@
 -- EXC-945 (EXC-764 P6, R4 contract): every container-level table points at its container for real.
--- The mirror triggers P1 to P5 added are dropped, container_id becomes NOT NULL on all 24 tables
--- (database_instances and the 23 container-level ones; the two network sample tables stay as they are, see
+-- The mirror triggers P1 to P5 added are dropped, container_id becomes NOT NULL on all 23 tables
+-- (database_instances and the 22 container-level ones; the two network sample tables stay as they are, see
 -- below), and each gets a foreign key to projects
 -- ON DELETE RESTRICT. app_net_samples and app_net_hourly keep a nullable container_id with no key: they are abuse
 -- evidence that outlives its project, and a key would delete it with the project. The previous release cannot
@@ -16,7 +16,7 @@
 SET LOCAL lock_timeout = '10s';
 
 -- contract-step: block writers for this file's checks, so no row slips in between the checks and the constraints
-LOCK TABLE projects, database_instances, abuse_suspension_apps, app_build_attempts, app_deploys, app_domains, app_git_connections, apps, credit_paused_services, log_drains, project_app_network, project_log_deletions, project_members, site_build_visible_secrets, site_builds, site_deploy_attempts, site_deploy_code, site_deploy_tokens, site_deploys, site_git_connections, site_git_states, site_hostnames, site_previews, site_server_visible_secrets, sites IN SHARE ROW EXCLUSIVE MODE;
+LOCK TABLE projects, database_instances, abuse_suspension_apps, app_build_attempts, app_deploys, app_domains, app_git_connections, app_net_hourly, app_net_samples, apps, credit_paused_services, log_drains, project_app_network, project_log_deletions, project_members, site_build_visible_secrets, site_builds, site_deploy_attempts, site_deploy_code, site_deploy_tokens, site_deploys, site_git_connections, site_git_states, site_hostnames, site_previews, site_server_visible_secrets, sites IN SHARE ROW EXCLUSIVE MODE;
 
 -- Refuse: a database row with no container (NULL or missing) is never guessed or minted here.
 -- contract-step: refuses to run, and changes nothing, when a database row has no container
@@ -189,13 +189,6 @@ BEGIN
             ORDER BY 1 LIMIT 20) first_rows;
         refusal := refusal || format(' %s rows of sites have no container (first: %s).', unresolved, sample);
     END IF;
-    SELECT count(*) INTO unresolved FROM project_log_deletions t WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = t.container_id) AND t.state NOT IN ('done', 'refused', 'lost');
-    IF unresolved > 0 THEN
-        SELECT string_agg(named, ', ' ORDER BY named) INTO sample FROM (
-            SELECT t.project_id AS named FROM project_log_deletions t WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = t.container_id) AND t.state NOT IN ('done', 'refused', 'lost')
-            ORDER BY 1 LIMIT 20) first_rows;
-        refusal := refusal || format(' %s rows of project_log_deletions have no container (first: %s).', unresolved, sample);
-    END IF;
     IF refusal <> '' THEN
         RAISE EXCEPTION 'R4 refused:% Nothing was changed. See the p6-contract runbook.', refusal USING ERRCODE = '23502';
     END IF;
@@ -243,11 +236,6 @@ SELECT 'R4', 'log_drains', 'R4 deleted ' || count(*) || ' rows that named no con
 WITH removed AS (DELETE FROM project_app_network t WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = t.container_id) RETURNING 1)
 INSERT INTO container_sync_errors (trigger_name, table_name, message, level, resolved_at)
 SELECT 'R4', 'project_app_network', 'R4 deleted ' || count(*) || ' rows that named no container', 'info', now() FROM removed HAVING count(*) > 0;
-
--- contract-step: deletes the leftover rows of removed projects and records how many
-WITH removed AS (DELETE FROM project_log_deletions t WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = t.container_id) RETURNING 1)
-INSERT INTO container_sync_errors (trigger_name, table_name, message, level, resolved_at)
-SELECT 'R4', 'project_log_deletions', 'R4 deleted ' || count(*) || ' rows that named no container', 'info', now() FROM removed HAVING count(*) > 0;
 
 -- contract-step: deletes the leftover rows of removed projects and records how many
 WITH removed AS (DELETE FROM project_members t WHERE NOT EXISTS (SELECT 1 FROM projects p WHERE p.id = t.container_id) RETURNING 1)
@@ -319,7 +307,6 @@ CREATE INDEX IF NOT EXISTS idx_apps_container_id ON apps (container_id);
 CREATE INDEX IF NOT EXISTS idx_credit_paused_services_container_id ON credit_paused_services (container_id);
 CREATE INDEX IF NOT EXISTS idx_log_drains_container_id ON log_drains (container_id);
 CREATE INDEX IF NOT EXISTS idx_project_app_network_container_id ON project_app_network (container_id);
-CREATE INDEX IF NOT EXISTS idx_project_log_deletions_container_id ON project_log_deletions (container_id);
 CREATE INDEX IF NOT EXISTS idx_site_build_visible_secrets_container_id ON site_build_visible_secrets (container_id);
 CREATE INDEX IF NOT EXISTS idx_site_builds_container_id ON site_builds (container_id);
 CREATE INDEX IF NOT EXISTS idx_site_deploy_attempts_container_id ON site_deploy_attempts (container_id);
@@ -332,6 +319,10 @@ CREATE INDEX IF NOT EXISTS idx_site_hostnames_container_id ON site_hostnames (co
 CREATE INDEX IF NOT EXISTS idx_site_previews_container_id ON site_previews (container_id);
 CREATE INDEX IF NOT EXISTS idx_site_server_visible_secrets_container_id ON site_server_visible_secrets (container_id);
 CREATE INDEX IF NOT EXISTS idx_sites_container_id ON sites (container_id);
+
+-- Dropping a trigger and adding a check take ACCESS EXCLUSIVE; take every table in one statement so the order is fixed.
+-- contract-step: takes the last locks of this file in one statement, so no reader can hold two of these tables in the other order
+LOCK TABLE projects, database_instances, abuse_suspension_apps, app_build_attempts, app_deploys, app_domains, app_git_connections, app_net_hourly, app_net_samples, apps, credit_paused_services, log_drains, project_app_network, project_log_deletions, project_members, site_build_visible_secrets, site_builds, site_deploy_attempts, site_deploy_code, site_deploy_tokens, site_deploys, site_git_connections, site_git_states, site_hostnames, site_previews, site_server_visible_secrets, sites IN ACCESS EXCLUSIVE MODE;
 
 -- Drop the mirror triggers and the functions only they used.
 -- contract-step: the container is written by the code now, not mirrored
@@ -446,10 +437,6 @@ ALTER TABLE log_drains ADD CONSTRAINT chk_log_drains_container_id CHECK (contain
 ALTER TABLE project_app_network ADD CONSTRAINT fk_project_app_network_container FOREIGN KEY (container_id) REFERENCES projects (id) ON DELETE RESTRICT NOT VALID;
 -- contract-step: a container-level row names its container (becomes NOT NULL in the next file)
 ALTER TABLE project_app_network ADD CONSTRAINT chk_project_app_network_container_id CHECK (container_id IS NOT NULL) NOT VALID;
--- contract-step: a container-level row names its container
-ALTER TABLE project_log_deletions ADD CONSTRAINT fk_project_log_deletions_container FOREIGN KEY (container_id) REFERENCES projects (id) ON DELETE RESTRICT NOT VALID;
--- contract-step: a container-level row names its container (becomes NOT NULL in the next file)
-ALTER TABLE project_log_deletions ADD CONSTRAINT chk_project_log_deletions_container_id CHECK (container_id IS NOT NULL) NOT VALID;
 -- contract-step: a container-level row names its container
 ALTER TABLE project_members ADD CONSTRAINT fk_project_members_container FOREIGN KEY (container_id) REFERENCES projects (id) ON DELETE RESTRICT NOT VALID;
 -- contract-step: a container-level row names its container (becomes NOT NULL in the next file)
