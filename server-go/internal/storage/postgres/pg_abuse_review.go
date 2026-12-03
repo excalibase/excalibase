@@ -425,7 +425,7 @@ func (s *Store) ProjectSubject(ctx context.Context, projectID string) (behaviour
 			UNION ALL
 			SELECT id, name, org_id, 2 FROM projects WHERE id = $1
 			UNION ALL
-			SELECT a.project_id, COALESCE(pc.name, ''), pc.org_id, 3 FROM apps a JOIN projects pc ON pc.id = COALESCE(a.container_id, a.project_id) WHERE a.project_id = $1
+			SELECT a.project_id, pc.name, pc.org_id, 3 FROM apps a JOIN projects pc ON pc.id = COALESCE(a.container_id, a.project_id) WHERE a.project_id = $1
 			ORDER BY rank LIMIT 1) x JOIN orgs o ON o.id = x.org_id`, projectID).
 		Scan(&subject.ProjectID, &subject.ProjectName, &subject.OrgID, &subject.OwnerID, &subject.Tier)
 	if errors.Is(err, sql.ErrNoRows) {

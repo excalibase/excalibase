@@ -22,6 +22,40 @@ func containerApp(t *testing.T, store *Store, org, appID string) string {
 	return container
 }
 
+// goneDatabaseApp seeds an app whose project id names a database that is gone: only its container remains.
+func goneDatabaseApp(t *testing.T, store *Store, org, appID string) string {
+	t.Helper()
+	container := containerOnly(t, store, org, domain.ProjectActive)
+	mustExec(t, store, `INSERT INTO apps (project_id, id, name, status, doc, container_id)
+		VALUES ('db-gone', $1, $1, $2, '{"replicas":1}'::jsonb, $3)`, appID, apphost.StatusRunning, container)
+	return container
+}
+
+func TestAnAppWhoseDatabaseIsGoneIsReadThroughItsContainer(t *testing.T) {
+	store, _ := consoleFixture(t)
+	goneDatabaseApp(t, store, "o-cust", "a-gone")
+	ctx := context.Background()
+	apps, _, err := store.ReviewDirectory(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listed bool
+	for _, app := range apps {
+		listed = listed || (app.AppID == "a-gone" && app.ProjectID == "db-gone" && app.OwnerID == "u-cust" && app.ProjectName == "Empty")
+	}
+	if !listed {
+		t.Fatalf("the directory misses an app whose database is gone: %+v", apps)
+	}
+	owners, err := store.ProjectOwners(ctx)
+	if err != nil || owners["db-gone"].ID != "u-cust" {
+		t.Fatalf("owners = %+v %v", owners, err)
+	}
+	subject, found, err := store.ProjectSubject(ctx, "db-gone")
+	if err != nil || !found || subject.OrgID != "o-cust" || subject.OwnerID != "u-cust" {
+		t.Fatalf("subject = %+v found %v err %v", subject, found, err)
+	}
+}
+
 func TestReviewDirectoryNamesAnAppOfAContainerWithNoDatabase(t *testing.T) {
 	store, _ := consoleFixture(t)
 	container := containerApp(t, store, "o-cust", "a-nodb")
@@ -89,10 +123,17 @@ func TestAdminConsoleCountsARunningAppOfAContainerWithNoDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var seen bool
 	for _, user := range users.Items {
-		if user.ID == "u-cust" && user.RunningApps != 2 {
-			t.Fatalf("the owner runs a-run and a-nodb: %+v", user)
+		if user.ID == "u-cust" {
+			seen = true
+			if user.RunningApps != 2 {
+				t.Fatalf("the owner runs a-run and a-nodb: %+v", user)
+			}
 		}
+	}
+	if !seen {
+		t.Fatal("the owner is not listed")
 	}
 }
 
@@ -103,9 +144,16 @@ func TestAdminConsoleOrgCountsARunningAppOfAContainerWithNoDatabase(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
+	var seen bool
 	for _, org := range orgs.Items {
-		if org.ID == "o-cust" && org.RunningApps != 2 {
-			t.Fatalf("the org runs a-run and a-nodb: %+v", org)
+		if org.ID == "o-cust" {
+			seen = true
+			if org.RunningApps != 2 {
+				t.Fatalf("the org runs a-run and a-nodb: %+v", org)
+			}
 		}
+	}
+	if !seen {
+		t.Fatal("the org is not listed")
 	}
 }
