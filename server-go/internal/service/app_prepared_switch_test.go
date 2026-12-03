@@ -241,7 +241,7 @@ func TestResume_ADeployAnotherReplicaSwitchedMeanwhileIsNotFailedAsLost(t *testi
 	}
 	// A deploy wrongly settled fails within a few milliseconds; give it the same window to do so.
 	for until := time.Now().Add(300 * time.Millisecond); time.Now().Before(until); time.Sleep(5 * time.Millisecond) {
-		if got := deploys.getByID(deploy.ID).Status; got == apphost.DeployStatusFailed {
+		if deploys.getByID(deploy.ID).Status == apphost.DeployStatusFailed {
 			t.Fatal("a deploy another replica had switched was failed as lost")
 		}
 	}
