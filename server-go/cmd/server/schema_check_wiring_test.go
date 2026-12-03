@@ -70,3 +70,20 @@ func TestASQLCheckAnnouncesNoSchemaChange(t *testing.T) {
 		t.Errorf("a check counted as project activity: %v", activity.projects)
 	}
 }
+
+// The production /check route reads ?schema= like the other schema routes, so
+// an invalid one is refused before anything is read.
+func TestASQLCheckRefusesAnInvalidSchemaParam(t *testing.T) {
+	router, who, _ := buildMatrixWith(t, config.AppConfig{DeploymentMode: "selfhosted"}, func(deps *handlerDeps) {
+		deps.schemaHandler = handler.NewSchemaHandler(closedPools{}, time.Second)
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/schema/"+matrixProjectA+"/check?schema=bad%20name",
+		strings.NewReader(`{"query":"CREATE INDEX i ON t (a)"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+who[callerDeveloper])
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("got %d %s", w.Code, w.Body.String())
+	}
+}

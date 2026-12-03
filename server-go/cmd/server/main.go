@@ -1607,6 +1607,8 @@ func buildProvisioningService(a provisioningServiceArgs) (*service.ProvisioningS
 		// A resize is admitted against the plan before the cluster moves (EXC-901).
 		provSvc.SetBudgetReserver(pg)
 		provSvc.SetProjectCap(planProjectCap(cfg))
+		// The attempts at retrying a failed project and their audit outlive a restart (EXC-762).
+		provSvc.SetFailedRetry(pg, pg)
 	}
 
 	if err := provSvc.SetBackupDefaults(backupDefaults(cfg)); err != nil {
@@ -2524,6 +2526,8 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			// Admin+ — adding the database to a project created without one;
 			// it creates a cluster the same way creating a project does.
 			r.With(admin).Post("/database", d.provHandler.AddDatabase)
+			// Admin+ — building the database of a failed, rolled-back project again (EXC-762).
+			r.With(features.Require(d.features, features.FailedRetry), admin, db).Post("/retry", d.provHandler.RetryFailed)
 
 			// Read-only subtrees — any member.
 			r.With(db).Route("/metrics", func(r chi.Router) { d.metricsHandler.Routes(r) })
@@ -2831,7 +2835,7 @@ func mountVaultAndSchemaRoutes(r *chi.Mux, sqlStore storage.OrgStore, store stor
 		r.Use(custommw.RequireProjectRoleForWrites(domain.OrgRoleDeveloper, store, sqlStore))
 		r.Use(custommw.RequireProjectDatabase(store))
 		// A SQL check runs nothing: it announces no schema change and is no project activity.
-		r.With(custommw.LimitBody(custommw.SchemaBodyLimit)).Post("/check", d.schemaHandler.CheckSQL)
+		r.With(custommw.LimitBody(custommw.SchemaBodyLimit), d.schemaHandler.RequireValidSchema).Post("/check", d.schemaHandler.CheckSQL)
 		r.Group(func(r chi.Router) {
 			r.Use(d.activity)
 			mountSchemaRoutes(r, sqlStore, store, d)

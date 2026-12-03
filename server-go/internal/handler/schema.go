@@ -139,8 +139,8 @@ func (h *SchemaHandler) ProjectStatusChanged(projectID, status string) {
 	h.pools.ProjectStatusChanged(projectID, status)
 }
 
-// schemaParam is the ?schema= the route group already validated
-// (requireValidSchemaParam), public when absent.
+// schemaParam is the ?schema= the route (or the group around it) already
+// validated with requireValidSchemaParam, public when absent.
 func schemaParam(r *http.Request) string {
 	s := r.URL.Query().Get("schema")
 	if s == "" {
@@ -163,12 +163,18 @@ func requireValidSchemaParam(next http.Handler) http.Handler {
 	})
 }
 
+// RequireValidSchema is the ?schema= guard for a schema route mounted outside
+// RoutesInner, such as the SQL check.
+func (h *SchemaHandler) RequireValidSchema(next http.Handler) http.Handler {
+	return requireValidSchemaParam(next)
+}
+
 // Routes mounts the schema endpoints under a /{projectId} segment. Callers that
 // already bind {projectId} (and apply RequireProjectAccess) at the mount should
 // use RoutesInner instead so the ownership guard runs where {projectId} exists.
 func (h *SchemaHandler) Routes(r chi.Router) {
 	r.Route("/{projectId}", func(r chi.Router) {
-		r.Post("/check", h.CheckSQL)
+		r.With(requireValidSchemaParam).Post("/check", h.CheckSQL)
 		h.RoutesInner(r)
 	})
 }

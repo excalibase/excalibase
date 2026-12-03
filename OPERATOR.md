@@ -1195,6 +1195,7 @@ and incident response, but a project-bound PAT still confines them.
 | `DELETE /api/provision/{id}`, `/credentials`, `/credentials/rotate`, `/deletion-protection`, `/pause`, `/resume`, `/backups/purge` | Admin | lifecycle + secrets |
 | `/api/provision/{id}/backup/*`, `/snapshot/*` | Admin | dump/restore are destructive and exfil-capable |
 | `POST /api/provision/{id}/backup/copy` | Admin | a new project in the source's organisation from its backups, at `now` (a backup is taken first), `latest` or a `time`; needs backups on and a free project slot; audited as `database.copy` (ids and point only); unmounted while `dbcopy` is off |
+| `POST /api/provision/{id}/retry` | Admin | flag `failedretry`; unmounted while off. Builds a failed, fully rolled-back project's database again under its own id and namespace; takes no body; at most 3 attempts an hour with a 5 minute cooldown (429 with `Retry-After`); 409 while the old namespace or its backups are still being cleared (not counted as an attempt); new owner password shown once; Kubernetes only until the single-host phase ships |
 | `GET /api/provision/{id}/major-upgrade/` | Viewer | flag `majorupgrade`; unmounted while off |
 | `POST /api/provision/{id}/major-upgrade/` | Admin | flag `majorupgrade`; one-way, takes a backup first |
 | `GET /api/schema/{id}/*` | Viewer | browse |

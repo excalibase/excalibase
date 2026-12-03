@@ -69,6 +69,7 @@ var featureEnv = map[features.Feature]string{
 	features.AccessKeys:         "FEATURE_ACCESSKEYS",
 	features.ProjectStoreShadow: "FEATURE_PROJECTSTORESHADOW",
 	features.AttackView:         "FEATURE_ATTACKVIEW",
+	features.FailedRetry:        "FEATURE_FAILEDRETRY",
 	features.ProjectContainers:  "FEATURE_PROJECTCONTAINERS",
 	features.AppDiskRWOP:        "FEATURE_APP_DISK_RWOP",
 	features.TunnelTemplate:     "FEATURE_TUNNELTEMPLATE",
