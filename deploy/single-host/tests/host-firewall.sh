@@ -459,7 +459,7 @@ fenced "" || fail "rerun: $(cat "$WORK/out")"
 # The loop stays up through a failed restore, and says so.
 reset
 fenced "" || fail "fenced: $(cat "$WORK/out")"
-PATH="$WORK/bin:$PATH" HOST_FIREWALL_INTERVAL=1 HOST_FIREWALL_SYSFS="$WORK/sys" HOST_FIREWALL_BRIDGES_FILE="$WORK/bridges" \
+PATH="$WORK/bin:$PATH" HOST_FIREWALL_INTERVAL=1 HOST_FIREWALL_SYSFS="$WORK/sys" HOST_FIREWALL_BRIDGE_NF="$WORK/brnf" HOST_FIREWALL_BRIDGES_FILE="$WORK/bridges" \
   HOST_FIREWALL_RESOLV_CONF="$WORK/resolv.conf" HOST_FIREWALL_NETWORKS=excalibase-tenants,excalibase-platform,excalibase-edge,excalibase-drains \
   HOST_FIREWALL_TENANT_NETWORKS=excalibase-tenants HOST_FIREWALL_PROJECT_BRIDGES=exnet+ HOST_FIREWALL_EDGE_NETWORK=excalibase-edge HOST_FIREWALL_WAIT=0 \
   sh "$DIR/../host-firewall.sh" >"$WORK/out" 2>&1 &
