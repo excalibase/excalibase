@@ -74,12 +74,12 @@ func TestHandlerCreateTakesVolumesOnlyFromAStoppedManagedContainer(t *testing.T)
 		t.Fatalf("a stopped managed container was refused: %d", code)
 	}
 	engine.running = map[string]bool{parked: true}
-	if code := post(engine, proxy.URL); code == http.StatusOK {
+	if post(engine, proxy.URL) == http.StatusOK {
 		t.Error("the volumes of a running container were handed over")
 	}
 	engine.running = nil
 	engine.containers[parked] = map[string]string{}
-	if code := post(engine, proxy.URL); code == http.StatusOK {
+	if post(engine, proxy.URL) == http.StatusOK {
 		t.Error("the volumes of an unmanaged container were handed over")
 	}
 }

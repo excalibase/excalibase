@@ -217,7 +217,16 @@ func (p Policy) CheckCreate(name string, body []byte) error {
 	if err != nil {
 		return err
 	}
-	for field, value := range create.HostConfig {
+	if err := p.checkHostConfig(name, create.HostConfig, netAdmin); err != nil {
+		return err
+	}
+	return p.checkEndpoints(create.Image, create.HostConfig, create.NetworkingConfig.EndpointsConfig)
+}
+
+// checkHostConfig checks each HostConfig field of a create: CapAdd only for the egress limiter, VolumesFrom only
+// for the container a recreate set aside.
+func (p Policy) checkHostConfig(name string, hostConfig map[string]any, netAdmin bool) error {
+	for field, value := range hostConfig {
 		if field == "CapAdd" && netAdmin {
 			continue
 		}
@@ -231,11 +240,16 @@ func (p Policy) CheckCreate(name string, body []byte) error {
 			return err
 		}
 	}
-	for network, endpoint := range create.NetworkingConfig.EndpointsConfig {
-		if !p.networkAllowed(network) && !p.cdcNetworkAdmitted(network, create.Image) {
+	return nil
+}
+
+// checkEndpoints admits only the networks a container may join, each with an endpoint that claims nothing.
+func (p Policy) checkEndpoints(image string, hostConfig map[string]any, endpoints map[string]json.RawMessage) error {
+	for network, endpoint := range endpoints {
+		if !p.networkAllowed(network) && !p.cdcNetworkAdmitted(network, image) {
 			return refuse("network %q is not one containers may join", network)
 		}
-		if err := p.checkEndpoint(network, endpoint, create.HostConfig, len(create.NetworkingConfig.EndpointsConfig)); err != nil {
+		if err := p.checkEndpoint(network, endpoint, hostConfig, len(endpoints)); err != nil {
 			return err
 		}
 	}

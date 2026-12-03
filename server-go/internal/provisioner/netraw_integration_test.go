@@ -65,19 +65,21 @@ func newLegacyHarness(t *testing.T) *legacyHarness {
 func (h *legacyHarness) dbName() string { return "excalibase-" + h.project + "-postgres" }
 
 // legacyDatabase creates a Postgres container as provisioning did before NET_RAW was dropped, and starts it.
+// postgresPort is the port the legacy database publishes.
+const postgresPort = nat.Port("5432/tcp")
+
 func (h *legacyHarness) legacyDatabase() string {
 	h.t.Helper()
 	ctx := context.Background()
 	if err := h.dc.ensureImage(ctx, testimages.Postgres17); err != nil {
 		h.t.Fatalf("image: %v", err)
 	}
-	port := nat.Port("5432/tcp")
 	created, err := h.dc.c.ContainerCreate(ctx, &container.Config{
 		Image: testimages.Postgres17, Env: []string{"POSTGRES_PASSWORD=pw", "POSTGRES_DB=app"},
 		Labels:       map[string]string{excalibaseLabel: "true", projectLabel: h.project},
-		ExposedPorts: nat.PortSet{port: {}},
+		ExposedPorts: nat.PortSet{postgresPort: {}},
 	}, &container.HostConfig{
-		PortBindings:  nat.PortMap{port: {{HostIP: "127.0.0.1", HostPort: freeHostPort(h.t)}}},
+		PortBindings:  nat.PortMap{postgresPort: {{HostIP: "127.0.0.1", HostPort: freeHostPort(h.t)}}},
 		RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyUnlessStopped},
 		Resources:     container.Resources{Memory: 512 << 20, MemorySwap: 512 << 20},
 	}, networkingConfig(h.netName), nil, h.dbName())

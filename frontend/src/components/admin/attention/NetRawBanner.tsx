@@ -45,7 +45,7 @@ export function NetRawBanner() {
           </li>
         ))}
       </ul>
-      {recreate.isError && <p role="status" className="text-xs text-red-400">{serverErrorMessage(recreate.error, 'The recreate failed')}</p>}
+      {recreate.isError && <output className="block text-xs text-red-400">{serverErrorMessage(recreate.error, 'The recreate failed')}</output>}
     </div>
   );
 }
