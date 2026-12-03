@@ -8,18 +8,15 @@ import (
 	"time"
 )
 
-const previewColumns = `id, app_id, project_id, number, hostname, status, commit_sha, COALESCE(deployed_sha, ''),
-	COALESCE(failure_reason, ''), created_by, created_at, updated_at`
-
-// Each statement is whole here, so nothing is built where it runs.
+// Each statement is one whole literal, its column list spelled out as scanPreview reads it; a test pins every list.
 const (
-	selectPreviewByNumberSQL = "SELECT " + previewColumns + ` FROM app_previews
+	selectPreviewByNumberSQL = `SELECT id, app_id, project_id, number, hostname, status, commit_sha, COALESCE(deployed_sha, ''), COALESCE(failure_reason, ''), created_by, created_at, updated_at FROM app_previews
 		WHERE project_id = $1 AND app_id = $2 AND number = $3`
-	selectPreviewByIDSQL = "SELECT " + previewColumns + ` FROM app_previews
+	selectPreviewByIDSQL = `SELECT id, app_id, project_id, number, hostname, status, commit_sha, COALESCE(deployed_sha, ''), COALESCE(failure_reason, ''), created_by, created_at, updated_at FROM app_previews
 		WHERE project_id = $1 AND app_id = $2 AND id = $3`
-	selectAppPreviewsSQL     = "SELECT " + previewColumns + ` FROM app_previews WHERE project_id = $1 AND app_id = $2 ORDER BY created_at`
-	selectProjectPreviewsSQL = "SELECT " + previewColumns + ` FROM app_previews WHERE project_id = $1 ORDER BY created_at`
-	selectDuePreviewsSQL     = "SELECT " + previewColumns + ` FROM app_previews
+	selectAppPreviewsSQL     = `SELECT id, app_id, project_id, number, hostname, status, commit_sha, COALESCE(deployed_sha, ''), COALESCE(failure_reason, ''), created_by, created_at, updated_at FROM app_previews WHERE project_id = $1 AND app_id = $2 ORDER BY created_at`
+	selectProjectPreviewsSQL = `SELECT id, app_id, project_id, number, hostname, status, commit_sha, COALESCE(deployed_sha, ''), COALESCE(failure_reason, ''), created_by, created_at, updated_at FROM app_previews WHERE project_id = $1 ORDER BY created_at`
+	selectDuePreviewsSQL     = `SELECT id, app_id, project_id, number, hostname, status, commit_sha, COALESCE(deployed_sha, ''), COALESCE(failure_reason, ''), created_by, created_at, updated_at FROM app_previews
 		WHERE (status = $3 AND updated_at < NOW() - make_interval(secs => $2)) OR (status <> $3 AND updated_at < NOW() - make_interval(secs => $1))
 		ORDER BY updated_at LIMIT $4`
 )
