@@ -33,5 +33,7 @@ func (l appPreviewLimits) MaxAppPreviews(ctx context.Context, projectID string) 
 }
 
 func tierUnresolved(err error) error {
-	return fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+	return fmt.Errorf(wrapWithCause, ErrOrgTierUnresolved, err)
 }
+
+const wrapWithCause = "%w: %v"
