@@ -8,7 +8,6 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"encoding/pem"
-	"errors"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/adminaccess"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
@@ -406,7 +405,7 @@ type signingKeyVault struct {
 
 func (v *signingKeyVault) Get(path string) (map[string]string, error) {
 	if path != "pki/signing/public" {
-		return nil, errors.New("secret not found")
+		return nil, fmt.Errorf("%w: %s", vault.ErrNotFound, path)
 	}
 	return map[string]string{"key": v.pem}, nil
 }

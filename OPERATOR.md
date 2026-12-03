@@ -134,7 +134,7 @@ The two principals the platform ships with:
 
 | Principal | Permissions | Consumer |
 | --- | --- | --- |
-| `svc-auth` | `vault:read:pki/signing/*`, `projects:info:read`, `email:send` | auth service — JWKS signing key at boot, per-project info hourly, verification and reset mail |
+| `svc-auth` | `vault:read:pki/signing/*`, `projects:info:read`, `email:send` | auth service — the signing-key ring (reloaded every minute, see docs/signing-key-rotation.md), per-project info hourly, verification and reset mail |
 | `svc-graphql` | `projects:info:read`, `policies:read` | engine — project credentials + CORS, the permission document |
 
 ```bash
