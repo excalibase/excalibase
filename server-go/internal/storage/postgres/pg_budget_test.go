@@ -351,7 +351,7 @@ func TestTheBackfillRecordsWhatADatabaseHoldsAndIsIdempotent(t *testing.T) {
 	store.SetPlanBudget(gateOf(1000, 1024, 10, 5, true))
 	org := orgOf(t, store, "backowner")
 	newDatabase(t, store, "proj-k-one", org)
-	if _, err := store.db.Exec(`UPDATE database_instances SET reserved_copies = 0, reserved_cpu_milli = 0, reserved_memory_bytes = 0, reserved_disk_bytes = 0`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE database_instances SET reserved_copies = 0, reserved_cpu_milli = 0, reserved_memory_bytes = 0, reserved_disk_bytes = 0`); err != nil {
 		t.Fatal(err)
 	}
 	n, failed, err := store.BackfillReservations(context.Background())
@@ -406,10 +406,10 @@ func TestAFunctionsRuntimeAlreadyHeldIsNotChargedAgain(t *testing.T) {
 func TestAShrinkNeverReadsTheOrgsUsage(t *testing.T) {
 	store, org := budgetOrg(t, 100000)
 	newDatabase(t, store, "proj-h-one", org)
-	if _, err := store.db.Exec(`UPDATE database_instances SET storage_size = '9Gi' WHERE project_id = 'proj-h-one'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE database_instances SET storage_size = '9Gi' WHERE project_id = 'proj-h-one'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`INSERT INTO apps (project_id, id, name, status, version, doc) VALUES ('proj-h-one', 'broken', 'broken', 'ACTIVE', 1, '{"tier":"NOPE","replicas":1,"status":"ACTIVE"}')`); err != nil {
+	if _, err := store.seed().Exec(`INSERT INTO apps (project_id, id, name, status, version, doc) VALUES ('proj-h-one', 'broken', 'broken', 'ACTIVE', 1, '{"tier":"NOPE","replicas":1,"status":"ACTIVE"}')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.UpdateStorageSizeIfStatus("proj-h-one", "6Gi", "ACTIVE"); err != nil {
@@ -487,7 +487,7 @@ func setTierRow(t *testing.T, store *Store, tier domain.TierType, cpu, memory, s
 	}
 	t.Cleanup(func() {
 		if !had {
-			_, _ = store.db.Exec(`DELETE FROM tier_configs WHERE tier = $1`, tier)
+			_, _ = store.seed().Exec(`DELETE FROM tier_configs WHERE tier = $1`, tier)
 			return
 		}
 		_, _ = store.UpsertTierConfig(ctx, tier, previous, nil)
@@ -637,10 +637,10 @@ func TestTheBackfillSkipsABadRowAndRefusesGrowthInItsOrgOnly(t *testing.T) {
 	bad, good := orgOf(t, store, "backbad"), orgOf(t, store, "backgood")
 	newDatabase(t, store, "proj-bad", bad)
 	newDatabase(t, store, "proj-good", good)
-	if _, err := store.db.Exec(`UPDATE database_instances SET reserved_copies = 0, reserved_cpu_milli = 0, reserved_memory_bytes = 0, reserved_disk_bytes = 0`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE database_instances SET reserved_copies = 0, reserved_cpu_milli = 0, reserved_memory_bytes = 0, reserved_disk_bytes = 0`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`UPDATE database_instances SET tier = 'MYSTERY' WHERE project_id = 'proj-bad'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE database_instances SET tier = 'MYSTERY' WHERE project_id = 'proj-bad'`); err != nil {
 		t.Fatal(err)
 	}
 	n, failed, err := store.BackfillReservations(context.Background())
@@ -799,7 +799,7 @@ func TestADockerHostCountsAndShrinksLikeACluster(t *testing.T) {
 func TestUnrecordedDatabasesAreReportedByTheReport(t *testing.T) {
 	store, org := budgetOrg(t, 2000)
 	newDatabase(t, store, "proj-u-one", org)
-	if _, err := store.db.Exec(`UPDATE database_instances SET reserved_copies = 0 WHERE project_id = 'proj-u-one'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE database_instances SET reserved_copies = 0 WHERE project_id = 'proj-u-one'`); err != nil {
 		t.Fatal(err)
 	}
 	report, err := store.PlanBudgetReport(context.Background(), org)

@@ -37,6 +37,7 @@ func postgresService(t *testing.T) (*sites.Service, *sites.PostgresStore) {
 // EXC-620: only the token's SHA-256 is kept, as for a personal access token,
 // and revoking it ends it on the next lookup.
 func TestPostgresDeployTokenIsKeptAsItsHash(t *testing.T) {
+	ensureProjects(t, "proj-other", "proj-token")
 	service, store := postgresService(t)
 	ctx := context.Background()
 	seedUser(t, "token-u1")
@@ -86,6 +87,7 @@ func TestPostgresDeployTokenIsKeptAsItsHash(t *testing.T) {
 }
 
 func TestPostgresDeployTokenNeedsTheProjectsSiteAndHoldsTheCap(t *testing.T) {
+	ensureProjects(t, "proj-elsewhere", "proj-token-cap")
 	_, store := postgresService(t)
 	ctx := context.Background()
 	seedUser(t, "token-u2")
@@ -107,6 +109,7 @@ func TestPostgresDeployTokenNeedsTheProjectsSiteAndHoldsTheCap(t *testing.T) {
 
 // Deleting the site, the project's sites, or the token's creator revokes it.
 func TestPostgresDeployTokenGoesWithItsSiteAndItsCreator(t *testing.T) {
+	ensureProjects(t, "proj-token-del", "proj-token-user")
 	service, store := postgresService(t)
 	ctx := context.Background()
 	seedUser(t, "token-u3")
@@ -138,6 +141,7 @@ func TestPostgresDeployTokenGoesWithItsSiteAndItsCreator(t *testing.T) {
 
 // The deploy rate is the project's attempts in the last hour, taken atomically.
 func TestPostgresTakeDeploySlotHoldsTheProjectsRate(t *testing.T) {
+	ensureProjects(t, "proj-rate", "proj-rate-other", "proj-rate-race")
 	_, store := postgresService(t)
 	ctx := context.Background()
 	base := time.Now().UTC().Truncate(time.Microsecond)
@@ -178,6 +182,7 @@ func TestPostgresTakeDeploySlotHoldsTheProjectsRate(t *testing.T) {
 
 // A slot given back frees exactly that attempt, even when two attempts share the instant.
 func TestPostgresReturnDeploySlotFreesOneAttempt(t *testing.T) {
+	ensureProjects(t, "proj-return")
 	_, store := postgresService(t)
 	ctx := context.Background()
 	at := time.Now().UTC()
@@ -194,5 +199,19 @@ func TestPostgresReturnDeploySlotFreesOneAttempt(t *testing.T) {
 	}
 	if wait, err := store.TakeDeploySlot(ctx, "proj-return", at, time.Hour, 2); err != nil || wait == 0 {
 		t.Fatalf("a third attempt: wait %v err %v, want the rate", wait, err)
+	}
+}
+
+// The previews' own deploy budget is keyed '<project>/previews'; its attempt belongs to the project's container, never to none.
+func TestPostgresPreviewDeployAttemptTakesItsProjectsContainer(t *testing.T) {
+	ensureProjects(t, "proj-pvslot")
+	db := platformDB(t).DB()
+	store := sites.NewPostgresStore(db)
+	if _, err := store.TakeDeploySlot(context.Background(), "proj-pvslot/previews", time.Now(), time.Hour, 5); err != nil {
+		t.Fatalf("take a preview slot: %v", err)
+	}
+	var same bool
+	if err := db.QueryRow(`SELECT a.container_id = d.container_id FROM site_deploy_attempts a, database_instances d WHERE a.project_id = 'proj-pvslot/previews' AND d.project_id = 'proj-pvslot'`).Scan(&same); err != nil || !same {
+		t.Fatalf("the attempt names the project's container: %v, %v", same, err)
 	}
 }

@@ -57,8 +57,8 @@ func (s *PostgresStore) OpenPreview(ctx context.Context, preview *Preview, maxPe
 		return nil, ErrPreviewInstallFull
 	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO site_previews (id, site_id, project_id, source, ref, from_fork, hostname, status, commit_sha,
-		created_by, created_at, updated_at)
-		SELECT $1, id, project_id, $4, $5, $12, $6, $7, $8, $9, $10, $11 FROM sites WHERE id = $2 AND project_id = $3`,
+		created_by, created_at, updated_at, container_id)
+		SELECT $1, id, project_id, $4, $5, $12, $6, $7, $8, $9, $10, $11, container_id FROM sites WHERE id = $2 AND project_id = $3`,
 		preview.ID, preview.SiteID, preview.ProjectID, preview.Source, preview.Ref, preview.Hostname, preview.Status, preview.CommitSHA,
 		preview.CreatedBy, preview.CreatedAt, preview.UpdatedAt, preview.FromFork)
 	if err != nil {
