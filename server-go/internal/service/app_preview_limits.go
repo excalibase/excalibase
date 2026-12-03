@@ -23,11 +23,15 @@ func (l appPreviewLimits) MaxAppPreviews(ctx context.Context, projectID string) 
 	}
 	tier, err := l.plans.ProjectPlanTier(ctx, projectID)
 	if err != nil {
-		return 0, fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return 0, tierUnresolved(err)
 	}
 	tc, err := l.tiers.TierConfig(ctx, tier)
 	if err != nil {
-		return 0, fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
+		return 0, tierUnresolved(err)
 	}
 	return tc.MaxAppPreviews, nil
+}
+
+func tierUnresolved(err error) error {
+	return fmt.Errorf("%w: %v", ErrOrgTierUnresolved, err)
 }

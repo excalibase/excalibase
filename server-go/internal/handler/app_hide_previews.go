@@ -19,7 +19,7 @@ type AppLookup interface {
 func HidePreviewApps(apps AppLookup) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			projectID, appID := chi.URLParam(r, "projectId"), chi.URLParam(r, "appId")
+			projectID, appID := chi.URLParam(r, "projectId"), chi.URLParam(r, appIDParam)
 			if apphost.ValidateProjectID(projectID) != nil || apphost.ValidateID(appID) != nil {
 				next.ServeHTTP(w, r) // an id no app has: the handler refuses it in its own words
 				return
@@ -42,3 +42,6 @@ func HidePreviewApps(apps AppLookup) func(http.Handler) http.Handler {
 func (h *AppHandler) HidePreviewApps() func(http.Handler) http.Handler {
 	return HidePreviewApps(h.store)
 }
+
+// appIDParam is the route parameter that names an app under /apps/{appId}.
+const appIDParam = "appId"

@@ -269,7 +269,7 @@ func (h *AppDeployHandler) appPath(w http.ResponseWriter, r *http.Request) (stri
 	if !ok {
 		return "", "", false
 	}
-	appID := chi.URLParam(r, "appId")
+	appID := chi.URLParam(r, appIDParam)
 	if err := apphost.ValidateID(appID); err != nil {
 		httpError(w, "invalid appId", http.StatusBadRequest)
 		return "", "", false
