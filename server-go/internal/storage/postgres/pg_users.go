@@ -21,6 +21,7 @@ const (
 	findUserByUsernameSQL = `SELECT id, username, email, password_hash, role, active, kind, email_verified_at, created_at, updated_at FROM users WHERE lower(username) = lower($1)`
 	findUserByEmailSQL    = `SELECT id, username, email, password_hash, role, active, kind, email_verified_at, created_at, updated_at FROM users WHERE lower(email) = lower($1)
 		 ORDER BY kind = 'human' DESC LIMIT 1`
+	hasHumanUserSQL = `SELECT EXISTS (SELECT 1 FROM users WHERE kind <> 'service')`
 	findAllUsersSQL = `SELECT id, username, email, password_hash, role, active, kind, email_verified_at, created_at, updated_at FROM users`
 )
 
@@ -84,6 +85,14 @@ func (s *Store) FindAllUsers(ctx context.Context) ([]*domain.User, error) {
 		return nil, fmt.Errorf("iterate rows: %w", err)
 	}
 	return result, nil
+}
+
+func (s *Store) HasHumanUser(ctx context.Context) (bool, error) {
+	var exists bool
+	if err := s.db.QueryRowContext(ctx, hasHumanUserSQL).Scan(&exists); err != nil {
+		return false, err
+	}
+	return exists, nil
 }
 
 func (s *Store) DeleteUser(ctx context.Context, id string) error {

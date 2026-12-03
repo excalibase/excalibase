@@ -305,6 +305,34 @@ func TestUserFindAll(t *testing.T) {
 	}
 }
 
+func TestHasHumanUserIgnoresServicePrincipals(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	has := func() bool {
+		t.Helper()
+		got, err := store.HasHumanUser(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if has() {
+		t.Fatal("an empty platform has no human user")
+	}
+	if err := store.CreateUser(ctx, &domain.User{ID: "s1", Username: "svc", Email: "svc@svc.excalibase.internal", Role: "platform_admin", Active: true, Kind: domain.UserKindService}); err != nil {
+		t.Fatal(err)
+	}
+	if has() {
+		t.Fatal("a service principal is not a person")
+	}
+	if err := store.CreateUser(ctx, &domain.User{ID: "h1", Username: "ada", Email: "ada@t.com", Role: "viewer", Active: true}); err != nil {
+		t.Fatal(err)
+	}
+	if !has() {
+		t.Fatal("a human account (a blank kind counts as human) must be seen")
+	}
+}
+
 func TestUserDelete(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()

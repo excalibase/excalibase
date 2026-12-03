@@ -15,9 +15,30 @@ import { useSetupStatus } from '../../hooks/useSetup';
  * flow, extended with admin-creation as the final step.
  */
 export function VaultGuard() {
-  const { data: vault, isLoading: vaultLoading } = useVaultStatus();
-  const { data: setup, isLoading: setupLoading } = useSetupStatus();
+  const vaultStatus = useVaultStatus();
+  const setupStatus = useSetupStatus();
+  const { data: vault, isLoading: vaultLoading } = vaultStatus;
+  const { data: setup, isLoading: setupLoading } = setupStatus;
   const location = useLocation();
+
+  if ((vaultStatus.isError && !vault) || (setupStatus.isError && !setup)) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-bg-primary text-center px-6">
+        <p className="text-text-primary">Could not reach the platform. Check your connection and try again.</p>
+        {/* A refetch puts the spinner back (the query is pending again), so there is no second click to guard against. */}
+        <button
+          type="button"
+          className="px-3 py-1.5 rounded bg-purple-500 text-white"
+          onClick={() => {
+            void vaultStatus.refetch();
+            void setupStatus.refetch();
+          }}
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
 
   if (vaultLoading || setupLoading || !vault || !setup) {
     return (
