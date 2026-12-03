@@ -46,8 +46,8 @@ var (
 	// ErrRetryNotRecoverable is a failed project the platform cannot prove clean:
 	// its rollback is unfinished or unrecorded, or it holds data of its own.
 	ErrRetryNotRecoverable = errors.New("this project cannot be retried automatically; delete it and create it again, or contact support")
-	// ErrRetryNeedsKubernetes is a single-host project, which the retry does not serve yet.
-	ErrRetryNeedsKubernetes = errors.New("retrying a failed project is not available on a single host yet")
+	// ErrRetryWrongMode is a project created in another deployment mode than this install runs.
+	ErrRetryWrongMode = errors.New("this project was created in another deployment mode than this install runs, so it cannot be retried here")
 	// ErrRetryCleanupPending is the failed attempt's namespace still being removed.
 	ErrRetryCleanupPending = errors.New("the cleanup of the failed attempt is still finishing; try again in a few minutes")
 	// ErrRetryBackupsPending is the failed attempt's backup files not yet cleared.
@@ -176,6 +176,9 @@ func (s *ProvisioningService) startRetry(ctx context.Context, inst *domain.Datab
 	if err := s.admitRetryAttempt(ctx, inst); err != nil {
 		return nil, err
 	}
+	if inst.DeploymentMode == domain.ModeDocker {
+		return s.rebuildSingleHostProject(ctx, inst, actorID, req)
+	}
 	run := &retryRun{inst: inst, actorID: actorID}
 	add, err := s.rebuildProject(ctx, run, req)
 	if err != nil {
@@ -190,31 +193,41 @@ func (s *ProvisioningService) vetFailedProject(inst *domain.DatabaseInstance) er
 	if inst.CurrentStage != domain.StageFailed {
 		return fmt.Errorf("project %s is not failed: %w", inst.ProjectID, ErrProjectNotFailed)
 	}
-	if inst.DeploymentMode != domain.ModeK8s || s.k8sClient == nil {
-		return ErrRetryNeedsKubernetes
+	mode := inst.DeploymentMode
+	if mode != s.deploymentMode() || (mode == domain.ModeK8s && s.k8sClient == nil) {
+		return ErrRetryWrongMode
 	}
-	if inst.NoDatabase || inst.RestoredFromProjectID != "" || isProtected(inst) || isFailedRestore(inst) || !ownsItsNamespace(inst) || !rollbackProven(inst) {
+	if inst.NoDatabase || inst.RestoredFromProjectID != "" || isProtected(inst) || isFailedRestore(inst) {
+		return ErrRetryNotRecoverable
+	}
+	if mode == domain.ModeDocker {
+		if !rollbackProven(inst, removeFailedBuildCleanup(inst.ProjectID)) {
+			return ErrRetryNotRecoverable
+		}
+		return nil
+	}
+	if !ownsItsNamespace(inst) || !rollbackProven(inst, deleteNamespaceCleanup(inst.Namespace)) {
 		return ErrRetryNotRecoverable
 	}
 	return nil
 }
 
 // rollbackProven reports a rollback whose cleanups all finished, including the
-// namespace's, for the very failure the row still reports. Anything less, a
+// removal of what the build made (the namespace, or a single host's build), for the very failure the row still reports. Anything less, a
 // failed upgrade's row included, proves nothing about what is left behind.
-func rollbackProven(inst *domain.DatabaseInstance) bool {
+func rollbackProven(inst *domain.DatabaseInstance, removal string) bool {
 	results, err := provisioner.ParseCleanupResults(inst.RollbackLog)
 	if err != nil || len(results) == 0 {
 		return false
 	}
-	namespaceRemoved := false
+	removed := false
 	for _, result := range results {
 		if !result.OK || result.ForFailure == "" || !strings.HasPrefix(inst.FailureReason, result.ForFailure) {
 			return false
 		}
-		namespaceRemoved = namespaceRemoved || result.Name == deleteNamespaceCleanup(inst.Namespace)
+		removed = removed || result.Name == removal
 	}
-	return namespaceRemoved
+	return removed
 }
 
 // retryRequest is the request the row recorded; a caller cannot widen it. The
