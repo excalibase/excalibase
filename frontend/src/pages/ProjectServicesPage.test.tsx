@@ -23,6 +23,8 @@ interface World {
   functions?: unknown[];
   functionsMissing?: boolean;
   functionsError?: boolean;
+  // A single host with no function runtime answers 503 and this code (EXC-965).
+  functionsUnavailable?: boolean;
   sites?: unknown[];
   projectError?: boolean;
   bucketsError?: boolean;
@@ -45,6 +47,7 @@ function stub(world: World) {
     if (url.endsWith('/storage/buckets') && world.bucketsMissing) return Promise.reject(Object.assign(new Error('Request failed with status code 404'), { response: { status: 404, data: {} } }));
     if (url.endsWith('/storage/buckets')) return world.bucketsError ? Promise.reject(new Error('buckets down')) : data(world.buckets ?? []);
     if (url.endsWith('/functions') && world.functionsMissing) return Promise.reject(Object.assign(new Error('Request failed with status code 404'), { response: { status: 404, data: {} } }));
+    if (url.endsWith('/functions') && world.functionsUnavailable) return Promise.reject(Object.assign(new Error('Request failed with status code 503'), { response: { status: 503, data: { error: 'functions are not available on this install', code: 'functions_unavailable' } } }));
     if (url.endsWith('/functions') && world.functionsError) return Promise.reject(new Error('functions down'));
     if (url.endsWith('/functions/runtime/status')) return data({ status: 'healthy', healthy: true });
     if (url.endsWith('/functions')) return data(world.functions ?? []);
@@ -169,6 +172,16 @@ describe('ProjectServicesPage', () => {
 
   test('an install that does not mount functions is not an error', async () => {
     stub({ apps: [app], deploys: [deploy('succeeded')], functionsMissing: true });
+    renderAt('/project/p1');
+    expect(await screen.findByRole('link', { name: /api/ })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Functions/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: '+ Add service' }));
+    expect(within(screen.getByRole('menu')).queryByRole('menuitem', { name: /Function/ })).not.toBeInTheDocument();
+  });
+
+  test('a single host with no function runtime is not an error and offers no functions', async () => {
+    stub({ apps: [app], deploys: [deploy('succeeded')], functionsUnavailable: true });
     renderAt('/project/p1');
     expect(await screen.findByRole('link', { name: /api/ })).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /Functions/ })).not.toBeInTheDocument();

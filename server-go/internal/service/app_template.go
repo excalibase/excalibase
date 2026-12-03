@@ -153,6 +153,8 @@ func NewAppTemplateService(catalog *apptemplate.Catalog, deps AppTemplateDeps) *
 type TemplateDeployOptions struct {
 	ConfirmPrivateNetwork   bool
 	MayChangePrivateNetwork bool
+	// Inputs are the values the deployer typed in (EXC-926); they are stored as the apps' secrets.
+	Inputs apptemplate.InputValues
 }
 
 // TemplateDeployedApp is an app the deploy created, with its first deploy, pending until it runs after the answer.
@@ -182,8 +184,12 @@ func (s *AppTemplateService) template(ctx context.Context, templateID string) (*
 	return tpl, nil
 }
 
+// visible: a catalog template needs the catalog's flag, and a template naming its own flag needs that too.
 func (s *AppTemplateService) visible(ctx context.Context, tpl *apptemplate.Template) bool {
-	return !tpl.Catalog || features.Enabled(ctx, s.deps.Flags, features.TemplateCatalog)
+	if tpl.Catalog && !features.Enabled(ctx, s.deps.Flags, features.TemplateCatalog) {
+		return false
+	}
+	return tpl.Feature == "" || features.Enabled(ctx, s.deps.Flags, features.Feature(tpl.Feature))
 }
 
 func (s *AppTemplateService) Deploy(ctx context.Context, projectID, templateID, actor string, opts TemplateDeployOptions) (*TemplateDeployResult, error) {
@@ -195,6 +201,9 @@ func (s *AppTemplateService) Deploy(ctx context.Context, projectID, templateID, 
 	}
 	tpl, err := s.template(ctx, templateID)
 	if err != nil {
+		return nil, err
+	}
+	if err := tpl.CheckInputs(opts.Inputs); err != nil {
 		return nil, err
 	}
 	ctx = context.WithoutCancel(ctx)
@@ -234,9 +243,9 @@ func (s *AppTemplateService) create(ctx context.Context, projectID string, tpl *
 	}
 	built, err := tpl.Build(apptemplate.BuildInput{
 		ProjectID: projectID, Tier: check.fit.Plan, DatabaseName: check.databaseName,
-		NewID: s.newID, Secret: s.secret,
+		NewID: s.newID, Secret: s.secret, Inputs: opts.Inputs,
 	})
-	if errors.Is(err, apptemplate.ErrSecretGeneration) {
+	if errors.Is(err, apptemplate.ErrSecretGeneration) || errors.Is(err, apptemplate.ErrBadInput) {
 		return nil, nil, err
 	}
 	if err != nil {

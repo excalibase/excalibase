@@ -122,6 +122,11 @@ var darkRoutes = map[features.Feature][]darkProbe{
 	features.DBCopy: {
 		{http.MethodPost, "/api/provision/" + matrixProjectA + "/backup/copy"},
 	},
+	// Off too, no login or record is made and the vault answers as before (internal/service, internal/handler).
+	features.DocumentDBEngine: {
+		{http.MethodGet, "/api/provision/" + matrixProjectA + "/documentdb/collections/"},
+		{http.MethodPut, "/api/provision/" + matrixProjectA + "/documentdb/collections/"},
+	},
 	features.MajorUpgrade: {
 		{http.MethodGet, "/api/provision/" + matrixProjectA + "/major-upgrade"},
 		{http.MethodPost, "/api/provision/" + matrixProjectA + "/major-upgrade"},
@@ -179,6 +184,7 @@ func probeDark(router http.Handler, probe darkProbe, token string) *httptest.Res
 // darkWork is every feature that gates background work or response fields,
 // not a route; its test proves nothing changes while it is off.
 var darkWork = map[features.Feature]string{
+	features.AppDiskRWOP:  "TestDeployApp_AnewDiskIsReadWriteOnceWhenTheFlagIsOff",
 	features.MySQLPITR:    "TestMySQLBinlogShippingStartsOnlyWithItsFeature",
 	features.LogRetention: "TestLogPlanSweepStartsOnlyWithItsFeature",
 	features.AuthOTP:      "TestAuthOTP_OffHidesTheSwitchEvenWithOAuthOn",
@@ -244,6 +250,8 @@ var darkWork = map[features.Feature]string{
 	features.MaintenanceUpdates: "TestMaintenanceUpdates_StartOnlyWhenOnAndOnKubernetes",
 	// Studio's layout only: the server reports it through /api/config.
 	features.StudioV2: "TestConfig_ReportsEveryFeature",
+	// The tunnel connector template answers as an unknown id while it is off, catalog on or not (internal/service).
+	features.TunnelTemplate: "TestTunnelTemplate_HiddenAndRefusedWhileItsFlagIsOff",
 }
 
 func TestDarkRoutes_EveryFeatureIsWired(t *testing.T) {

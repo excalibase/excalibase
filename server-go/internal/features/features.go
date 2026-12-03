@@ -222,6 +222,16 @@ const (
 	// list what it holds, delete an empty one (EXC-764 P4). Off: no route is mounted
 	// and a prj- id is an unknown project everywhere.
 	ProjectContainers Feature = "projectcontainers"
+	// TunnelTemplate is the Cloudflare Tunnel connector template: a customer's
+	// own cloudflared beside their database, dialling out only (EXC-926).
+	TunnelTemplate Feature = "tunneltemplate"
+	// DocumentDBEngine serves a DocumentDB project to the engine as a document
+	// database (EXC-930): provisioning files the engine's own Mongo login, the
+	// gateway address and CA beside the project's Postgres record, and the vault
+	// answers the engine with it once the project declares its collections. Off:
+	// no login or record is made, and the engine keeps reading the Postgres
+	// record, as before.
+	DocumentDBEngine Feature = "documentdbengine"
 	// StudioV2 is the cloud-console layout of Studio: new top bar, navigation
 	// and shared tables. Frontend only; the server just reports it (EXC-762).
 	StudioV2 Feature = "studio_v2"
@@ -229,7 +239,7 @@ const (
 
 // All is every declared feature; Studio is told the state of each.
 func All() []Feature {
-	return []Feature{MCP, Pipeline, AppStorage, MySQL, MySQLPITR, SlowQueries, RequestMetrics, Advisors, MetricsEndpoint, LogRetention, LogDrains, AuthOAuth, AuthOTP, AuthUser, AuthGuest, HostMetrics, SitesServer, AuthHooks, AuthMFA, DBAllowList, DBReadAddress, DBReadRole, DBHA, DBCopy, MajorUpgrade, TemplateCatalog, HostLogs, SingleHostBuilds, AppGitBuilds, LogDeletion, S3, SitePreviews, ProxyBlock, SignupGuard, OneTimeCredentials, WALArchiveAlert, FreeWALUpload, FunctionInvoke, StudioV2, AppRuntimeLogin, MCPConfirm, FunctionHTMLGuard, AppImagePin, CrashLoopGuard, SuspensionEmails, SelfHeal, NetMeter, LimitedTrial, BehaviourReview, AdminAnalytics, Credits, PlanBudget, CreditBurn, FreeLimits, MaintenanceUpdates, AccessKeys, ProjectStoreShadow, AttackView, ProjectContainers, AppDiskRWOP}
+	return []Feature{MCP, Pipeline, AppStorage, MySQL, MySQLPITR, SlowQueries, RequestMetrics, Advisors, MetricsEndpoint, LogRetention, LogDrains, AuthOAuth, AuthOTP, AuthUser, AuthGuest, HostMetrics, SitesServer, AuthHooks, AuthMFA, DBAllowList, DBReadAddress, DBReadRole, DBHA, DBCopy, MajorUpgrade, TemplateCatalog, HostLogs, SingleHostBuilds, AppGitBuilds, LogDeletion, S3, SitePreviews, ProxyBlock, SignupGuard, OneTimeCredentials, WALArchiveAlert, FreeWALUpload, FunctionInvoke, StudioV2, AppRuntimeLogin, MCPConfirm, FunctionHTMLGuard, AppImagePin, CrashLoopGuard, SuspensionEmails, SelfHeal, NetMeter, LimitedTrial, BehaviourReview, AdminAnalytics, Credits, PlanBudget, CreditBurn, FreeLimits, MaintenanceUpdates, AccessKeys, ProjectStoreShadow, AttackView, ProjectContainers, AppDiskRWOP, TunnelTemplate, DocumentDBEngine}
 }
 
 type Flags interface {
@@ -283,6 +293,21 @@ func Require(flags Flags, feature Feature) func(http.Handler) http.Handler {
 				return
 			}
 			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// RequireAny answers a route as unmounted unless at least one of the features is on.
+func RequireAny(flags Flags, anyOf ...Feature) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			for _, feature := range anyOf {
+				if Enabled(r.Context(), flags, feature) {
+					next.ServeHTTP(w, r)
+					return
+				}
+			}
+			http.NotFound(w, r)
 		})
 	}
 }

@@ -2,11 +2,18 @@
 
 A schema change that needs a strong lock on a busy table queues behind every open
 transaction that touches it, and then everything that arrives after it queues behind the
-change. Studio's SQL editor and MCP protect you from the worst of it: each run sets
-`lock_timeout` (5 seconds by default), retries a statement that timed out waiting for a
-lock up to 3 more times, and then answers "The table is busy" and applies nothing. A script that commits by itself
-(`COMMIT`, `CALL`, `DO`) is not retried, so what it committed before the timeout stays. This
-page is how to write the change so it needs little or no lock to begin with.
+change. Excalibase protects you from the worst of it on every way it runs a change for
+you: Studio's SQL editor, Studio's table, column, index, function, trigger, policy and
+extension editors, Studio's row editor, the REST API behind them, and MCP (`execute_sql`
+and `apply_migration`). Each run sets `lock_timeout` (5 seconds by default), retries a
+statement that timed out waiting for a lock up to 3 more times, and then answers "The
+table is busy", applies nothing and links this page. A script with its own transaction
+control (`BEGIN`, `COMMIT`, `CALL`, `DO`) is not retried, so what it committed before the
+timeout stays. An index built `CONCURRENTLY` gets no `lock_timeout` from Excalibase: it
+waits for older transactions, and one cut short leaves an invalid index. A Studio editor change made of several steps (for
+example a column's type and its name) runs each step on its own, so steps before the
+busy one stay applied. This page is how to write the change so it needs little or no
+lock to begin with.
 
 Every statement below is checked against the PostgreSQL documentation for
 [ALTER TABLE](https://www.postgresql.org/docs/current/sql-altertable.html),
@@ -27,7 +34,7 @@ ORDER BY xact_start;
 ```
 
 If you set `lock_timeout` yourself in the SQL you run (`SET LOCAL lock_timeout = '30s'`),
-Studio uses your value and does not retry.
+Excalibase uses your value and does not retry.
 
 ## Add a column
 

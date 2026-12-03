@@ -25,6 +25,7 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"api_permissions":                   ScopeDatabase,
 	"backup_records":                    ScopeDatabase,
 	"backup_schedules":                  ScopeDatabase,
+	"due_work":                          ScopeDatabase,
 	"database_endpoint_allowed_sources": ScopeDatabase,
 	"database_endpoints":                ScopeDatabase,
 	"database_instances":                ScopeDatabase,

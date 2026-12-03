@@ -71,7 +71,7 @@ func patchOrgTierWith(t *testing.T, nodes *fakeNodes, tier string) *httptest.Res
 
 func TestUpdateOrgTier_RefusedWhenThePlatformCannotSpreadThePlan(t *testing.T) {
 	w := patchOrgTierWith(t, &fakeNodes{nodes: 1}, "STANDARD")
-	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "machine of its own") {
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "need a machine each") {
 		t.Fatalf("got %d %s, want 409 naming the node requirement", w.Code, w.Body.String())
 	}
 	if w := patchOrgTierWith(t, &fakeNodes{nodes: 3}, "STANDARD"); w.Code != http.StatusOK {
@@ -99,5 +99,33 @@ func TestTierHandler_Update_RefusesMoreInstancesThanNodes(t *testing.T) {
 	}
 	if _, stored := store.m[domain.Standard]; stored {
 		t.Error("a refused spec must not be stored")
+	}
+}
+
+// planEditNodes is a platform whose plan-edit check asks nothing, as with per-database copies on.
+type planEditNodes struct {
+	fakeNodes
+	edited []string
+}
+
+func (p *planEditNodes) RequireNodesForPlanEdit(_ context.Context, tier domain.TierType, instances int) error {
+	p.edited = append(p.edited, fmt.Sprintf("%s:%d", tier, instances))
+	return nil
+}
+
+func TestTierHandler_Update_UsesThePlanEditCheckWhenThePlatformHasOne(t *testing.T) {
+	store := &fakeTierStore{m: map[domain.TierType]config.TierConfig{}}
+	h := NewTierHandler(store)
+	nodes := &planEditNodes{fakeNodes: fakeNodes{nodes: 1}}
+	h.SetNodePlacement(nodes)
+	body := `{"instances":3,"cpu":"2","memory":"4Gi","storageSize":"50Gi","maxStorageSize":"500Gi","maxAppDiskSize":"20Gi","maxApps":5}`
+
+	rec := httptest.NewRecorder()
+	h.Update(rec, newTierReqWithParam("PUT", body, "STANDARD"))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d %s, want 200: the plan-edit check asks nothing of one node", rec.Code, rec.Body.String())
+	}
+	if len(nodes.edited) != 1 || len(nodes.asked) != 0 {
+		t.Errorf("plan-edit asked %v, node count asked %v; want only the plan-edit check", nodes.edited, nodes.asked)
 	}
 }

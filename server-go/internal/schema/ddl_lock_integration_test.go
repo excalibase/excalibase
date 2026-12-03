@@ -211,3 +211,70 @@ func TestIntegration_ExecuteDDL_ConcurrentIndexIsNotRetried(t *testing.T) {
 		t.Fatalf("a statement that cannot run in a transaction still runs: %+v", result)
 	}
 }
+
+// holdWidgetsWrite keeps a transaction that wrote to widgets open, as a long
+// transaction of live traffic would; a concurrent index build waits for it.
+func holdWidgetsWrite(t *testing.T, superDB *sql.DB) (release func()) {
+	t.Helper()
+	tx, err := superDB.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec("INSERT INTO widgets VALUES (100)"); err != nil {
+		t.Fatal(err)
+	}
+	released := false
+	release = func() {
+		if !released {
+			released = true
+			_ = tx.Rollback()
+		}
+	}
+	t.Cleanup(release)
+	return release
+}
+
+// A concurrent build cut short by a lock timeout leaves an invalid index, so
+// it waits for older transactions however long the pool's own wait is.
+func TestIntegration_ExecuteDDL_ConcurrentIndexWaitsForAnOlderTransaction(t *testing.T) {
+	superDB, appDB, cleanup := setupPG(t)
+	defer cleanup()
+	appDB.SetMaxOpenConns(1)
+	ownedTable(t, appDB)
+	if _, err := appDB.Exec("SET lock_timeout = 300"); err != nil {
+		t.Fatal(err)
+	}
+	release := holdWidgetsWrite(t, superDB)
+	time.AfterFunc(1500*time.Millisecond, release)
+
+	result := NewIntrospector().WithLockPolicy(quickPolicy).
+		ExecuteDDL(context.Background(), appDB, "CREATE INDEX CONCURRENTLY widgets_id_idx ON widgets (id)")
+	if !result.Success {
+		t.Fatalf("the build gave up on an older transaction: %+v", result)
+	}
+	var invalid int
+	if err := superDB.QueryRow("SELECT count(*) FROM pg_index WHERE NOT indisvalid").Scan(&invalid); err != nil {
+		t.Fatal(err)
+	}
+	if invalid != 0 {
+		t.Errorf("%d invalid index left behind", invalid)
+	}
+}
+
+// A script that opens a transaction and does not close it is aborted by a
+// lock timeout: run again, it would only say the transaction is aborted.
+func TestIntegration_ExecuteDDL_AnOpenTransactionIsNotRetried(t *testing.T) {
+	superDB, appDB, cleanup := setupPG(t)
+	defer cleanup()
+	ownedTable(t, appDB)
+	holdWidgetsLock(t, superDB)
+
+	result := NewIntrospector().WithLockPolicy(quickPolicy).ExecuteDDL(context.Background(), appDB, "BEGIN; "+addColumn)
+
+	if result.Success || strings.Contains(result.Error, "aborted") || !strings.Contains(result.Error, "lock timeout") {
+		t.Errorf("got %+v", result)
+	}
+	if result.Guide != PostgresSchemaChangeGuide {
+		t.Errorf("guide: got %q", result.Guide)
+	}
+}

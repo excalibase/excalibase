@@ -20,10 +20,10 @@ function plan(tier: string, maxCopies: number) {
   return { tier, version: 1, maxProjects: 5, instances: 3, maxCopies, storageSize: '5Gi', memory: '512Mi', cpu: '0.5' };
 }
 
-function renderPage(options: { feature: boolean; tier: string; maxCopies: number; singleHost?: boolean }) {
+function renderPage(options: { feature: boolean; planBudget?: boolean; tier: string; maxCopies: number; singleHost?: boolean }) {
   vi.mocked(listMyOrgs).mockResolvedValue([{ id: 'org-1', name: 'Acme', slug: 'acme', tier: options.tier, ownerId: 'u1' }]);
   vi.mocked(api.get).mockImplementation(async (url: string) => {
-    if (url === '/config') return { data: { deploymentMode: 'cloud', singleHost: options.singleHost ?? false, features: { dbha: options.feature } } } as never;
+    if (url === '/config') return { data: { deploymentMode: 'cloud', singleHost: options.singleHost ?? false, features: { dbha: options.feature, planbudget: options.planBudget ?? false } } } as never;
     if (url === '/postgres/catalog') return { data: CATALOG } as never;
     if (url === '/tiers') return { data: [plan(options.tier, options.maxCopies)] } as never;
     throw new Error(`unexpected GET ${url}`);
@@ -50,6 +50,12 @@ describe('ProvisionPage copies', () => {
     await loaded();
     expect(await screen.findByTestId('provision-copies-single-host')).toBeInTheDocument();
     expect(screen.queryByTestId('provision-copies')).not.toBeInTheDocument();
+  });
+
+  test('offers the choice while the plan budget is on, even with high availability off', async () => {
+    renderPage({ feature: false, planBudget: true, tier: 'STANDARD', maxCopies: 3 });
+    await loaded();
+    expect(await screen.findByTestId('provision-copies')).toBeInTheDocument();
   });
 
   test('offers one to the plan maximum when the feature is on', async () => {

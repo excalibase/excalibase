@@ -12,6 +12,10 @@
 # DOCUMENTDB=1 installs with --documentdb and walks DocumentDB (EXC-576,
 # documentdb-journey.sh): mongosh on the host, Studio's browser, Mongo users,
 # pause, resume, backup and restore.
+# DOCUMENTDB_ENGINE=1 (with DOCUMENTDB=1) turns FEATURE_DOCUMENTDBENGINE on and walks the engine serving
+# DocumentDB projects (EXC-930, documentdb-engine-journey.sh): the platform files each project's engine
+# record, a project's key reads and writes its own collections, and another project's key reaches none of
+# them. Needs GRAPHQL_IMAGE to be an engine that serves document projects.
 # PG_BACKUPS=1 walks the Postgres project's default backups (EXC-593,
 # postgres-backup-journey.sh): schedule, WAL archive, point-in-time and
 # in-place restore, pause, purge.
@@ -133,6 +137,7 @@ echo "== install"
 sed -i '/^EDGE_HTTP_PORT=\|^EDGE_HTTPS_PORT=/d; s|^FILES_PUBLIC_URL=.*|FILES_PUBLIC_URL=https://files.localhost:'"$PORT"'|' "$W/.env"
 [ -n "${APPS:-}" ] && echo "APP_DOMAIN_RESOLVER=$SMOKE_DNS:53" >> "$W/.env"
 [ -n "${MYSQL:-}" ] && echo "FEATURE_MYSQL=true" >> "$W/.env"
+[ -n "${DOCUMENTDB_ENGINE:-}" ] && echo "FEATURE_DOCUMENTDBENGINE=true" >> "$W/.env"
 [ -n "${MAJOR_UPGRADE:-}" ] && echo "FEATURE_MAJORUPGRADE=true" >> "$W/.env"
 echo "FEATURE_DBREADADDRESS=true" >> "$W/.env"
 # The read-only login and rotation ending old sessions (EXC-675, rotation-journey.sh).
@@ -144,6 +149,8 @@ echo "FEATURE_DBREADROLE=true" >> "$W/.env"
 [ -n "${APPS:-}" ] && echo "FEATURE_MCP=true" >> "$W/.env"
 # and deploys a catalog template, reached by its siblings by name (EXC-669).
 [ -n "${APPS:-}" ] && echo "FEATURE_TEMPLATECATALOG=true" >> "$W/.env"
+# and the Cloudflare Tunnel connector, deployed with a made-up token (EXC-926).
+[ -n "${APPS:-}" ] && echo "FEATURE_TUNNELTEMPLATE=true" >> "$W/.env"
 # The allow-list reports a single host's loopback-only database (EXC-665).
 echo "FEATURE_DBALLOWLIST=true" >> "$W/.env"
 printf 'EDGE_BIND_ADDRESS=127.0.0.1\nEDGE_HTTP_PORT=%s\nEDGE_HTTPS_PORT=%s\n' $((PORT-363)) $PORT >> "$W/.env"
@@ -336,6 +343,7 @@ fi
 [ -n "${APPS:-}" ] && . "$TESTS/apps-journey.sh"
 [ -n "${SITE_BUILDS:-}" ] && . "$TESTS/sitebuilds-journey.sh"
 [ -n "${DOCUMENTDB:-}" ] && . "$TESTS/documentdb-journey.sh"
+[ -n "${DOCUMENTDB:-}" ] && [ -n "${DOCUMENTDB_ENGINE:-}" ] && . "$TESTS/documentdb-engine-journey.sh"
 [ -n "${MYSQL:-}" ] && . "$TESTS/mysql-journey.sh"
 [ -n "${PG_BACKUPS:-}" ] && . "$TESTS/postgres-backup-journey.sh"
 [ -n "${MAJOR_UPGRADE:-}" ] && . "$TESTS/major-upgrade-journey.sh"

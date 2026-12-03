@@ -222,6 +222,9 @@ func (w *projectWriter) DeleteProject(ctx context.Context, id string) error {
 	if w.tx == nil {
 		return storage.ErrV2WriteOutsideTransaction
 	}
+	if err := w.clearPauseRows(ctx, id); err != nil {
+		return err
+	}
 	if err := removeContainerRows(w.tx, id); err != nil {
 		return err
 	}
@@ -244,6 +247,9 @@ func (w *projectWriter) DeleteEmptyProject(ctx context.Context, id string) error
 		AND NOT EXISTS (SELECT 1 FROM apps WHERE container_id = $1)
 		AND NOT EXISTS (SELECT 1 FROM sites WHERE container_id = $1) FOR UPDATE`, id).Scan(&empty)
 	if err == nil {
+		if err := w.clearPauseRows(ctx, id); err != nil {
+			return err
+		}
 		if err := removeContainerRows(w.tx, id); err != nil {
 			return err
 		}
@@ -261,6 +267,16 @@ func (w *projectWriter) DeleteEmptyProject(ctx context.Context, id string) error
 		return storage.ErrContainerNotEmpty
 	}
 	return storage.ErrContainerNotFound
+}
+
+// clearPauseRows removes a container's credit pause records. They mean nothing once the container
+// is gone, and the foreign key would refuse the delete while one remained. It runs in the delete's
+// own transaction, so a refused or failed delete rolls it back and leaves them as they were.
+func (w *projectWriter) clearPauseRows(ctx context.Context, containerID string) error {
+	if _, err := w.tx.ExecContext(ctx, `DELETE FROM service_pauses WHERE container_id = $1`, containerID); err != nil {
+		return fmt.Errorf(whatFailed, "clear the pause rows of a project container", err)
+	}
+	return nil
 }
 
 // lockOrgOfProject takes the org's slot lock for the org that owns the container; a missing

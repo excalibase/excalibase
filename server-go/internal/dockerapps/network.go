@@ -147,7 +147,13 @@ func (r *Runtime) removeProjectNetwork(ctx context.Context, project, database st
 
 func notMember(err error) bool {
 	message := strings.ToLower(err.Error())
-	return errdefs.IsNotFound(err) || strings.Contains(message, "is not connected") || strings.Contains(message, "not attached")
+	return errdefs.IsNotFound(err) || beingRemoved(err) || strings.Contains(message, "is not connected") || strings.Contains(message, "not attached")
+}
+
+// beingRemoved: a deploy, a pause or a delete is removing the container, and the engine refuses to
+// connect or disconnect it. Whatever lists containers cannot know in advance, so the engine's word is read.
+func beingRemoved(err error) bool {
+	return strings.Contains(strings.ToLower(err.Error()), "marked for removal")
 }
 
 // Reconcile puts each serving project's database, and the edge where a route

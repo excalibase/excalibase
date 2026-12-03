@@ -23,6 +23,7 @@ With the flag on, the Templates page lists self-managed services after the start
 |----|-----------------|-------|
 | `valkey` | `valkey`: Valkey 9.0 (BSD-3-Clause, Redis-compatible) on `valkey:6379`, 1Gi disk, password generated; `VALKEY_URL` shown once | private network |
 | `rabbitmq` | `rabbitmq`: RabbitMQ 4.2 (MPL-2.0) on `rabbitmq:5672`, 1Gi disk, password generated; `RABBITMQ_URL` shown once | private network; 1Gi memory per app (STANDARD and up) |
+| `cloudflare-tunnel` | `cloudflared`: your own Cloudflare Tunnel connector (Apache-2.0), dials out only; the tunnel token is typed in on deploy. Also needs the flag `tunneltemplate`. Guide: [cloudflare-tunnel.md](cloudflare-tunnel.md) | a vault; no private network |
 
 You run these services: Excalibase does not back them up, upgrade them or watch them. A disk is kept across deploys, pause and resume, and is deleted with its app. To upgrade, change the app's image and redeploy. For a MongoDB-compatible database use a DocumentDB project; real MongoDB is an image you deploy and manage yourself.
 
@@ -35,9 +36,14 @@ format: excalibase.template/v1   # the only version read
 id: web-redis                    # 2-50 lowercase letters, digits, hyphens
 name: Web app + Redis starter    # 1-80 characters
 summary: One line.               # 1-200 characters
-category: starter                # starter, database, cache, queue, search, monitoring or analytics
+category: starter                # starter, database, cache, queue, search, monitoring, analytics or network
 license: BSD-3-Clause            # optional, up to 80 characters; built-ins must set both
 description: Longer text.        # optional, up to 4000 characters
+feature: tunneltemplate          # optional: shown only while this flag is on too
+inputs:                          # optional, at most 5: values the deployer types in on deploy
+  - name: TUNNEL_TOKEN           # upper-case letters, digits, underscores
+    label: Tunnel token          # 1-80 characters
+    description: Where to find it.   # optional, up to 400 characters
 apps:                            # 1-20 apps
   - name: redis                  # the app name, also its host name in the project
     image: redis@sha256:...      # an explicit tag or digest; a bare name is refused
@@ -45,6 +51,7 @@ apps:                            # 1-20 apps
     internalPorts: [6379]        # TCP, 1024-65535, at most 8
     replicas: 1                  # required, 0-3 (and within the plan)
     minMemory: 1Gi               # optional: refused on a plan whose per-app memory is less
+    egress: cloudflare-tunnel    # optional: only Cloudflare's tunnel edge and the project's databases
     args: ["--requirepass", "$(REDIS_PASSWORD)"]   # replace the image's CMD
     disk: {mountPath: /data, size: 1Gi}             # one disk, within the plan's cap
     env:
@@ -70,6 +77,7 @@ A variable's value is text with `${{ ... }}` expressions:
 |------------|-------------|
 | `${{ secret(n) }}` | n random characters (16-128, letters and digits, from `crypto/rand`), drawn once per occurrence on deploy |
 | `${{ db.VAR }}` | the project's database: `DATABASE_URL`, `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER` or `PGPASSWORD`. Must be the whole value; stored as a reference and resolved at each deploy, like a reference made in Studio |
+| `${{ input.NAME }}` | the value the deployer typed in for that declared input (1-4096 printable characters, no spaces); every declared input must be used. Stored as a secret, never shown again, never `showOnce` |
 | `${{ apps.<name>.host }}` | the app's host name inside the project (its name) |
 | `${{ apps.<name>.port }}` | an internal service's first internal port, or 80 (the Service's HTTP port) for a public web app |
 | `${{ apps.<name>.env.VAR }}` | the value another app's variable resolves to; that variable may not itself read another app's variable or the database |
@@ -86,10 +94,12 @@ Before anything is created, the deploy checks, and refuses with **409** listing 
 - no app name the project already holds;
 - each disk within the plan's app-disk cap;
 - the project's database is ready, if a value references it;
-- a vault exists, if the template generates secrets;
+- a vault exists, if the template generates secrets or takes inputs;
 - the private network rule (below);
 - CPU and memory: all the template's apps together fit the cluster at the plan's size (the same admission a single deploy uses, counting other apps' rollouts in flight), on a node that runs the app sandbox;
 - the platform storage budget holds the template's disks together.
+
+A missing, empty, oversized or unknown input is refused with **400**, naming the input and never its value.
 
 Then, in order: turn on the private network (if needed), store each app's generated secrets and create the app, then record each app's first deploy as pending. If any of these fails, what the deploy made is removed in reverse (apps with their deploys and secrets, then the private network it turned on) and the answer names the step that failed: 409 when the project's state refused it (a name or app slot taken meanwhile), 500 when the platform failed (vault, store, cluster). The rollback waits up to about 30 seconds for another operation holding an app or the project. If the removal itself cannot finish, the answer is 500 naming what is left.
 

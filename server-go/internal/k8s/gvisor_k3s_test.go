@@ -6,15 +6,14 @@ import (
 	"context"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
-	"io"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/testcontainers/testcontainers-go"
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
 	"github.com/testcontainers/testcontainers-go/modules/k3s"
 	corev1 "k8s.io/api/core/v1"
 	nodev1 "k8s.io/api/node/v1"
@@ -191,18 +190,14 @@ func (g *gvisorCluster) createNamespace(t *testing.T, name string) string {
 // nodeShell runs a shell script on the k3s node itself and fails the test on a non-zero exit.
 func (g *gvisorCluster) nodeShell(t *testing.T, script string) string {
 	t.Helper()
-	code, reader, err := g.container.Exec(context.Background(), []string{"sh", "-c", script}, tcexec.Multiplexed())
+	code, output, err := containerexec.Run(context.Background(), g.container, []string{"sh", "-c", script})
 	if err != nil {
 		t.Fatalf("node exec %q: %v", script, err)
-	}
-	output, err := io.ReadAll(reader)
-	if err != nil {
-		t.Fatalf("node exec %q: read output: %v", script, err)
 	}
 	if code != 0 {
 		t.Fatalf("node exec %q exited %d: %s", script, code, output)
 	}
-	return string(output)
+	return output
 }
 
 func liveApp(name, image string, port int) *apphost.App {

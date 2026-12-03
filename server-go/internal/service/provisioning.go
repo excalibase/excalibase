@@ -160,6 +160,12 @@ type ProvisioningService struct {
 	credVerifier RoleCredentialVerifier
 	// flags are the dark-feature switches; nil reads as all off.
 	flags features.Flags
+	// documentSync remembers what the engine-record sync last said of each project.
+	documentSync documentSyncState
+	// documentRecordBudget replaces the default time one project's record work may take; tests only.
+	documentRecordBudget time.Duration
+	// syncLog is where the sync reports; log.Printf unless a test replaces it.
+	syncLog func(format string, args ...any)
 	// mongoIdentWait bounds the wait for a Mongo user's peer line to load (EXC-427).
 	mongoIdentWait identWait
 

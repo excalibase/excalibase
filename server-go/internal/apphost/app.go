@@ -292,6 +292,8 @@ type App struct {
 	Internal bool `json:"internal,omitempty"`
 	// InternalPorts are raw TCP ports reachable only by the project's own apps (EXC-525).
 	InternalPorts []InternalPort `json:"internalPorts,omitempty"`
+	// Egress narrows where the app may connect to; empty is the default (EXC-926).
+	Egress string `json:"egress,omitempty"`
 	// HealthCheckPath is optional and must start with '/' when set.
 	HealthCheckPath string `json:"healthCheckPath,omitempty"`
 	// Args replace the image's CMD; $(NAME) names one of the app's variables (EXC-526).
@@ -499,6 +501,9 @@ func (a *App) Validate() error {
 		return err
 	}
 	if err := validateHealthCheckPath(a.HealthCheckPath); err != nil {
+		return err
+	}
+	if err := validateEgress(a.Egress); err != nil {
 		return err
 	}
 	if err := validateArgs(a.Args); err != nil {

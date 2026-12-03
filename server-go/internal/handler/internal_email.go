@@ -106,7 +106,7 @@ func (h *InternalEmailHandler) Send(w http.ResponseWriter, r *http.Request) {
 	// The project ref is the only request field that reaches the log, so it is
 	// held to the same shape every other project path parameter is.
 	if !isValidID(req.ProjectID) {
-		httpError(w, "invalid project id", http.StatusBadRequest)
+		httpError(w, invalidProjectIDMessage, http.StatusBadRequest)
 		return
 	}
 	if strings.TrimSpace(req.To) == "" {

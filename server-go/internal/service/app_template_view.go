@@ -60,12 +60,14 @@ type TemplateView struct {
 	Category    string `json:"category,omitempty"`
 	License     string `json:"license,omitempty"`
 	// Catalog: a self-managed service of the catalog (EXC-669), not a starter.
-	Catalog             bool              `json:"catalog"`
-	Apps                []TemplateAppView `json:"apps"`
-	NeedsPrivateNetwork bool              `json:"needsPrivateNetwork"`
-	NeedsDatabase       bool              `json:"needsDatabase"`
-	Fit                 TemplateFit       `json:"fit"`
-	Source              string            `json:"source,omitempty"`
+	Catalog bool `json:"catalog"`
+	// Inputs are what the deployer types in on deploy; never a value.
+	Inputs              []apptemplate.InputSpec `json:"inputs,omitempty"`
+	Apps                []TemplateAppView       `json:"apps"`
+	NeedsPrivateNetwork bool                    `json:"needsPrivateNetwork"`
+	NeedsDatabase       bool                    `json:"needsDatabase"`
+	Fit                 TemplateFit             `json:"fit"`
+	Source              string                  `json:"source,omitempty"`
 }
 
 // templateCheck is one reading of the project, shared by the view and the deploy.
@@ -185,6 +187,9 @@ func (s *AppTemplateService) refusals(ctx context.Context, projectID string, tpl
 	if facts.GeneratesSecrets && s.deps.Secrets == nil {
 		refuse("the template generates secrets and no vault is configured to keep them")
 	}
+	if facts.TakesInputs && s.deps.Secrets == nil {
+		refuse("the template keeps the values you type in as secrets and no vault is configured to keep them")
+	}
 	if facts.NeedsDatabase && !fit.DatabaseReady {
 		refuse("the template needs the project's database, and the project has none that is ready")
 	}
@@ -248,7 +253,7 @@ func viewOf(tpl *apptemplate.Template, fit TemplateFit) TemplateView {
 	view := TemplateView{
 		ID: tpl.ID, Format: tpl.Format, Name: tpl.Name, Summary: tpl.Summary, Description: tpl.Description,
 		NeedsPrivateNetwork: facts.NeedsPrivateNetwork, NeedsDatabase: facts.NeedsDatabase, Fit: fit,
-		Category: tpl.Category, License: tpl.License, Catalog: tpl.Catalog,
+		Category: tpl.Category, License: tpl.License, Catalog: tpl.Catalog, Inputs: tpl.Inputs,
 	}
 	for _, app := range tpl.Apps {
 		appView := TemplateAppView{
