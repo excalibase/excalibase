@@ -35,6 +35,7 @@
 // workspace; once the worker bundler is added (Phase 2/3) it will resolve
 // via a `file:` spec rather than the npm registry.
 
+import { loadRuntimeSecret } from "./runtime/runtime_secret.ts";
 import { newId } from "./runtime/ids.ts";
 import { MutationScopes } from "./runtime/mutation_scopes.ts";
 import { drainThenExit, shutdownDrainMs } from "./runtime/shutdown.ts";
@@ -140,12 +141,13 @@ function constantTimeEqual(a: string, b: string): boolean {
   return result === 0;
 }
 
-const RUNTIME_SECRET_RAW = Deno.env.get("RUNTIME_SECRET");
-if (!RUNTIME_SECRET_RAW) {
-  console.error("FATAL: RUNTIME_SECRET environment variable is required");
+let RUNTIME_SECRET: string;
+try {
+  RUNTIME_SECRET = loadRuntimeSecret(Deno.env, (path) => Deno.readTextFileSync(path));
+} catch (err) {
+  console.error(`FATAL: ${err instanceof Error ? err.message : String(err)}`);
   Deno.exit(1);
 }
-const RUNTIME_SECRET: string = RUNTIME_SECRET_RAW;
 
 const MAX_CODE_SIZE = 512 * 1024; // 512 KB
 const MAX_INVOKE_BODY = 1024 * 1024; // 1 MB

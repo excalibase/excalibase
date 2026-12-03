@@ -13,6 +13,11 @@ var __excalibase_default = mutation({ args: z.object({ n: z.number() }), handler
 export default __excalibase_default;`,
 };
 const headers = { "Content-Type": "application/json", "X-Runtime-Secret": Deno.env.get("RUNTIME_SECRET") ?? "" };
+// EXC-965: the runtime has no RUNTIME_SECRET in its environment, only the file.
+const runtimeEnv = Deno.readTextFileSync("/proc/1/environ").split("\0").filter((entry) => entry.startsWith("RUNTIME_SECRET"));
+const envOk = runtimeEnv.length === 1 && runtimeEnv[0].startsWith("RUNTIME_SECRET_FILE=");
+console.log(`${envOk ? "ok" : "FAIL"} the runtime's environment holds no secret, only ${runtimeEnv.map((e) => e.split("=")[0]).join(",")}`);
+if (!envOk) Deno.exit(1);
 let failed = false;
 for (const [id, code] of Object.entries(functions)) {
   const deploy = await fetch("http://localhost:8000/deploy", { method: "POST", headers, body: JSON.stringify({ id, code, secrets: {} }) });
@@ -58,8 +63,24 @@ const seen = JSON.parse(sealedRes.body) as Record<string, string>;
 const wrongKeys = Object.keys(wantSealed).filter((key) => seen[key] !== wantSealed[key as keyof typeof wantSealed]);
 const sealedOk = wrongKeys.length === 0 && Object.keys(seen).length === Object.keys(wantSealed).length;
 console.log(`${sealedOk ? "ok" : "FAIL"} sealed globals, mismatches: ${wrongKeys.join(",") || "none"}`);
+// EXC-965: function code reaches neither the secret file nor the process environment, under the image's permissions.
+const probe = `export default async () => {
+  const out = {};
+  for (const path of ["/run/secrets/runtime-secret", "/proc/self/environ", "/proc/1/environ"]) {
+    try { out[path] = "READ " + (await Deno.readTextFile(path)).slice(0, 20); } catch (_) { out[path] = "refused"; }
+  }
+  try { out.env = String(Deno.env.get("RUNTIME_SECRET")) + "|" + String(Deno.env.get("RUNTIME_SECRET_FILE")); } catch (_) { out.env = "refused"; }
+  return Response.json(out);
+};`;
+await fetch("http://localhost:8000/deploy", { method: "POST", headers, body: JSON.stringify({ id: "p__secretprobe", code: probe, secrets: {} }) }).then((r) => r.body?.cancel());
+const probed = await (await fetch("http://localhost:8000/invoke/p__secretprobe", {
+  method: "POST", headers, body: JSON.stringify({ method: "POST", url: "/invoke/p__secretprobe", headers: {}, body: "{}" }),
+})).json();
+const reached = Object.entries(JSON.parse(probed.body) as Record<string, string>).filter(([key, got]) => key === "env" ? got !== "undefined|undefined" && got !== "refused" : got !== "refused");
+const secretOk = reached.length === 0;
+console.log(`${secretOk ? "ok" : "FAIL"} function code cannot read the secret, reached: ${JSON.stringify(reached)}`);
 // location_data must be owned by root and not writable by the deno user.
 const info = Deno.statSync("/deno-dir/location_data");
 const modeOk = ((info.mode ?? 0) & 0o777) === 0o555 && info.uid === 0;
 console.log(`${modeOk ? "ok" : "FAIL"} /deno-dir/location_data uid=${info.uid} mode=${((info.mode ?? 0) & 0o777).toString(8)}`);
-if (!sealedOk || !modeOk) Deno.exit(1);
+if (!sealedOk || !modeOk || !secretOk) Deno.exit(1);

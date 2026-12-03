@@ -4,6 +4,10 @@ Self-hosted serverless platform — runs Supabase-style multi-file Deno function
 in isolated Web Workers. Compatible with the `(req: Request) => Response`
 handler shape.
 
+## Runtime secret
+
+The runtime reads its shared secret from the file named by `RUNTIME_SECRET_FILE` (the image grants `/run/secrets/runtime-secret` and no other path), so it is not in the container's configuration. `RUNTIME_SECRET` in the environment is read only with `RUNTIME_SECRET_FROM_ENV=1`, and not beside a file. Function code reaches neither: workers run with `env: false` and a read grant for the vendored library alone.
+
 ## Architecture
 
 The Excalibase platform manages this runtime — users typically don't talk to

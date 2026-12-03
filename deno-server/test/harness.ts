@@ -26,6 +26,11 @@ export interface RuntimeOptions {
    * does not grant fails here as it does in production (EXC-625).
    */
   imageEnvPermissions?: boolean;
+  /**
+   * EXC-965: hand the runtime its secret as the platform does, in a file named by RUNTIME_SECRET_FILE,
+   * with no RUNTIME_SECRET in its environment.
+   */
+  secretFile?: boolean;
   /** EXC-336: EXCALIBASE_MAX_REQUEST_WORKERS, the cap on per-request workers. */
   maxRequestWorkers?: number;
   /** EXCALIBASE_INVOKE_TIMEOUT_MS, so a stuck handler is reaped in test time. */
@@ -39,6 +44,8 @@ export interface RuntimeOptions {
 export interface RuntimeHandle {
   port: number;
   secret: string;
+  /** Where the runtime's secret file is, when it was started with one. */
+  secretFilePath?: string;
   baseUrl: string;
   deploy: (id: string, code: string, secrets?: Record<string, string>) => Promise<Response>;
   invoke: (id: string, body: unknown, headers?: Record<string, string>) => Promise<{
@@ -111,13 +118,20 @@ async function pickPort(): Promise<number> {
 export async function startRuntime(opts: RuntimeOptions = {}): Promise<RuntimeHandle> {
   const port = await pickPort();
   const env: Record<string, string> = {
-    RUNTIME_SECRET: SECRET,
     PORT: String(port),
     EXCALIBASE_SHUTDOWN_DRAIN_MS: String(opts.shutdownDrainMs ?? 0),
     ...cacheClosedEnv(),
     // The platform always says the memory limit; tests run as a roomy pod.
     EXCALIBASE_MEMORY_LIMIT_BYTES: String(512 * 1024 * 1024),
   };
+  if (opts.secretFile) {
+    const dir = Deno.makeTempDirSync({ prefix: "excalibase-secret-" });
+    Deno.writeTextFileSync(`${dir}/runtime-secret`, `${SECRET}\n`);
+    env.RUNTIME_SECRET_FILE = `${dir}/runtime-secret`;
+  } else {
+    env.RUNTIME_SECRET = SECRET;
+    env.RUNTIME_SECRET_FROM_ENV = "1";
+  }
   if (opts.v2Enabled) env.EXCALIBASE_FUNCTIONS_V2 = "1";
   if (opts.allowedHosts) env.ALLOWED_HOSTS = opts.allowedHosts;
   if (opts.invokeTimeoutMs) env.EXCALIBASE_INVOKE_TIMEOUT_MS = String(opts.invokeTimeoutMs);
@@ -202,6 +216,7 @@ export async function startRuntime(opts: RuntimeOptions = {}): Promise<RuntimeHa
   return {
     port,
     secret: SECRET,
+    secretFilePath: env.RUNTIME_SECRET_FILE,
     baseUrl,
     deploy: (id, code, secrets = {}) =>
       fetch(`${baseUrl}/deploy`, {

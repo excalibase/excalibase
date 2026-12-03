@@ -68,7 +68,7 @@ func startDenoRuntime(t *testing.T) (string, func()) {
 		"--unstable-worker-options",
 		serverTS,
 	)
-	cmd.Env = append(os.Environ(), "RUNTIME_SECRET="+secret)
+	cmd.Env = append(os.Environ(), "RUNTIME_SECRET="+secret, "RUNTIME_SECRET_FROM_ENV=1")
 	stdout, _ := cmd.StdoutPipe()
 	stderr, _ := cmd.StderrPipe()
 	if err := cmd.Start(); err != nil {
