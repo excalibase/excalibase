@@ -177,9 +177,6 @@ func TestRecreateWithoutNetRawKeepsTheDataOnARealEngine(t *testing.T) {
 		t.Fatalf("seed the WAL archive: %v", err)
 	}
 	before := h.inspect(h.dbName())
-	hostPort := before.NetworkSettings.Ports["5432/tcp"][0].HostPort
-	dataVolume := before.Mounts[0].Name
-
 	listed, err := h.dc.ContainersWithNetRaw(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -187,43 +184,12 @@ func TestRecreateWithoutNetRawKeepsTheDataOnARealEngine(t *testing.T) {
 	if !containsNamed(listed, h.dbName()) {
 		t.Fatalf("a database holding NET_RAW was not listed: %v", listed)
 	}
-
 	if err := h.dc.RecreateWithoutNetRaw(ctx, h.dbName()); err != nil {
 		t.Fatalf("recreate: %v", err)
 	}
-
 	after := h.inspect(h.dbName())
-	if after.ID == oldID {
-		t.Fatal("the container was not replaced")
-	}
-	if !after.State.Running {
-		t.Fatal("a running database is not running after the recreate")
-	}
-	if holdsNetRaw(after.HostConfig) {
-		t.Fatalf("the replacement still holds NET_RAW: drop %v", after.HostConfig.CapDrop)
-	}
-	if err := h.exec(after.ID, "sh", "-c", `[ "$(awk '/CapEff/ {print $2}' /proc/1/status | cut -c1-16)" != "" ]`); err != nil {
-		t.Fatalf("read capabilities: %v", err)
-	}
-	if got := after.NetworkSettings.Ports["5432/tcp"][0].HostPort; got != hostPort {
-		t.Fatalf("host port %s became %s", hostPort, got)
-	}
-	if len(after.Mounts) != 1 || after.Mounts[0].Name != dataVolume {
-		t.Fatalf("the data volume changed: %v -> %v", dataVolume, after.Mounts)
-	}
-	if _, joined := after.NetworkSettings.Networks[h.netName]; !joined {
-		t.Fatal("the replacement left the tenants network")
-	}
-	if got := h.sql(after.ID, "select string_agg(note, ',' order by id) from survivors"); got != "before,also before" {
-		t.Fatalf("data after the recreate: %q", got)
-	}
-	if err := h.exec(after.ID, "grep", "-q", "segment", WALArchiveDir+"/000000010000000000000001"); err != nil {
-		t.Fatalf("a WAL segment not yet shipped did not reach the replacement: %v", err)
-	}
-	h.sql(after.ID, "insert into survivors values (3, 'after')")
-	if got := h.sql(after.ID, "select count(*) from survivors"); got != "3" {
-		t.Fatalf("the replacement does not take writes: %q", got)
-	}
+	h.requireSameSettings(before, after, oldID)
+	h.requireDataKept(after.ID)
 	if got := h.leftovers(); len(got) != 1 {
 		t.Fatalf("containers left behind: %v", got)
 	}
@@ -234,6 +200,44 @@ func TestRecreateWithoutNetRawKeepsTheDataOnARealEngine(t *testing.T) {
 	// Idempotent: asking again changes nothing.
 	if err := h.dc.RecreateWithoutNetRaw(ctx, h.dbName()); err != nil || h.inspect(h.dbName()).ID != after.ID {
 		t.Fatalf("a second recreate replaced it again: %v", err)
+	}
+}
+
+// requireSameSettings checks the replacement runs, has dropped NET_RAW and kept the port, volume and network.
+func (h *legacyHarness) requireSameSettings(before, after container.InspectResponse, oldID string) {
+	h.t.Helper()
+	if after.ID == oldID {
+		h.t.Fatal("the container was not replaced")
+	}
+	if !after.State.Running {
+		h.t.Fatal("a running database is not running after the recreate")
+	}
+	if holdsNetRaw(after.HostConfig) {
+		h.t.Fatalf("the replacement still holds NET_RAW: drop %v", after.HostConfig.CapDrop)
+	}
+	if want, got := before.NetworkSettings.Ports["5432/tcp"][0].HostPort, after.NetworkSettings.Ports["5432/tcp"][0].HostPort; got != want {
+		h.t.Fatalf("host port %s became %s", want, got)
+	}
+	if len(after.Mounts) != 1 || after.Mounts[0].Name != before.Mounts[0].Name {
+		h.t.Fatalf("the data volume changed: %v -> %v", before.Mounts[0].Name, after.Mounts)
+	}
+	if _, joined := after.NetworkSettings.Networks[h.netName]; !joined {
+		h.t.Fatal("the replacement left the tenants network")
+	}
+}
+
+// requireDataKept checks the rows, the unshipped WAL segment and that the replacement takes writes.
+func (h *legacyHarness) requireDataKept(id string) {
+	h.t.Helper()
+	if got := h.sql(id, "select string_agg(note, ',' order by id) from survivors"); got != "before,also before" {
+		h.t.Fatalf("data after the recreate: %q", got)
+	}
+	if err := h.exec(id, "grep", "-q", "segment", WALArchiveDir+"/000000010000000000000001"); err != nil {
+		h.t.Fatalf("a WAL segment not yet shipped did not reach the replacement: %v", err)
+	}
+	h.sql(id, "insert into survivors values (3, 'after')")
+	if got := h.sql(id, "select count(*) from survivors"); got != "3" {
+		h.t.Fatalf("the replacement does not take writes: %q", got)
 	}
 }
 

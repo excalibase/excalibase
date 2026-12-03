@@ -105,20 +105,9 @@ func (run *recreation) replaceAll(ctx context.Context, chain []container.Inspect
 func (run *recreation) replace(ctx context.Context, old, head container.InspectResponse) error {
 	name := containerName(old)
 	parked := name + preRecreateInfix + run.runID
-	spec, err := run.r.specFromInspect(old, parked)
+	spec, err := run.replacementSpec(ctx, old, head, parked)
 	if err != nil {
 		return err
-	}
-	if shared := joinsNetnsOf(old.HostConfig); shared != "" {
-		spec.NetnsOf = containerName(head)
-		if joinsNetnsOf(head.HostConfig) != "" {
-			// Recreated alone: the container it runs in is not being replaced, so its own name will do.
-			named, err := run.r.c.ContainerInspect(ctx, shared)
-			if err != nil {
-				return fmt.Errorf("inspect %s: %w", shared, err)
-			}
-			spec.NetnsOf = containerName(named)
-		}
 	}
 	if err := run.r.RenameContainer(ctx, old.ID, parked); err != nil {
 		return err
@@ -130,13 +119,8 @@ func (run *recreation) replace(ctx context.Context, old, head container.InspectR
 		return fmt.Errorf("create the replacement of %s: %w", name, err)
 	}
 	run.undo = append(run.undo, func(ctx context.Context) error { return run.r.removeKeepingVolumes(ctx, id) })
-	if err := run.r.carryOverFiles(ctx, old.ID, id); err != nil {
-		return fmt.Errorf("carry over the files of %s: %w", name, err)
-	}
-	for _, other := range otherNetworks(old, run.r.netName) {
-		if err := run.r.c.NetworkConnect(ctx, other, id, nil); err != nil && !alreadyConnected(err) {
-			return fmt.Errorf("join %s to %s: %w", name, other, err)
-		}
+	if err := run.prepare(ctx, old, id); err != nil {
+		return err
 	}
 	if old.State == nil || !old.State.Running {
 		return nil
@@ -145,6 +129,42 @@ func (run *recreation) replace(ctx context.Context, old, head container.InspectR
 		return err
 	}
 	return run.r.ready(ctx, id, name, joinsNetnsOf(old.HostConfig) != "")
+}
+
+// replacementSpec is the old container's settings, minus NET_RAW, running in the namespace of the replacement head.
+func (run *recreation) replacementSpec(ctx context.Context, old, head container.InspectResponse, parked string) (ContainerSpec, error) {
+	spec, err := run.r.specFromInspect(old, parked)
+	if err != nil {
+		return ContainerSpec{}, err
+	}
+	shared := joinsNetnsOf(old.HostConfig)
+	if shared == "" {
+		return spec, nil
+	}
+	spec.NetnsOf = containerName(head)
+	if joinsNetnsOf(head.HostConfig) != "" {
+		// Recreated alone: the container it runs in is not being replaced, so its own name will do.
+		named, err := run.r.inspectContainer(ctx, shared)
+		if err != nil {
+			return ContainerSpec{}, err
+		}
+		spec.NetnsOf = containerName(named)
+	}
+	return spec, nil
+}
+
+// prepare gives the created replacement what the old one held outside its volumes, and its other networks.
+func (run *recreation) prepare(ctx context.Context, old container.InspectResponse, id string) error {
+	name := containerName(old)
+	if err := run.r.carryOverFiles(ctx, old.ID, id); err != nil {
+		return fmt.Errorf("carry over the files of %s: %w", name, err)
+	}
+	for _, other := range otherNetworks(old, run.r.netName) {
+		if err := run.r.c.NetworkConnect(ctx, other, id, nil); err != nil && !alreadyConnected(err) {
+			return fmt.Errorf("join %s to %s: %w", name, other, err)
+		}
+	}
+	return nil
 }
 
 // isSetAside says whether a name is one a recreate or a major upgrade gave a container it replaced.

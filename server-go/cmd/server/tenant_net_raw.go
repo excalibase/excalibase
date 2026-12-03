@@ -70,12 +70,18 @@ func warnTenantsHoldingNetRaw(docker provisioner.DockerClient) {
 	}()
 }
 
+// tenantsPrefix starts each line the tenants command writes to stderr; tenantsStatus is its listing command.
+const (
+	tenantsPrefix = "tenants:"
+	tenantsStatus = "status"
+)
+
 // tenantsCLI is `excalibase-provisioning tenants status|recreate <name>|recreate --all`, run inside the provisioning
 // container by an operator (docker exec), through the same engine proxy the server uses.
 func tenantsCLI(args []string) int {
 	caps, err := tenantsCLICaps()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "tenants:", err)
+		fmt.Fprintln(os.Stderr, tenantsPrefix, err)
 		return 1
 	}
 	return runTenantsCLI(context.Background(), caps, args, os.Stdout, os.Stderr)
@@ -104,11 +110,11 @@ func runTenantsCLI(ctx context.Context, caps handler.TenantCapabilities, args []
 	}
 	held, err := caps.ContainersWithNetRaw(ctx)
 	if err != nil {
-		fmt.Fprintln(errOut, "tenants:", err)
+		fmt.Fprintln(errOut, tenantsPrefix, err)
 		return 1
 	}
 	switch {
-	case args[0] == "status" && len(args) == 1:
+	case args[0] == tenantsStatus && len(args) == 1:
 		if len(held) == 0 {
 			fmt.Fprintln(out, "no tenant container holds NET_RAW")
 			return 0
@@ -153,7 +159,7 @@ func recreateNamed(ctx context.Context, caps handler.TenantCapabilities, held []
 		}
 		fmt.Fprintf(out, "recreating %s ...\n", name)
 		if err := caps.RecreateWithoutNetRaw(ctx, name); err != nil {
-			fmt.Fprintln(errOut, "tenants:", err)
+			fmt.Fprintln(errOut, tenantsPrefix, err)
 			return 1
 		}
 		fmt.Fprintf(out, "%s recreated without NET_RAW\n", name)

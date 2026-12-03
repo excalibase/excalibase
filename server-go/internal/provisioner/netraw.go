@@ -3,7 +3,6 @@ package provisioner
 import (
 	"context"
 	"fmt"
-	"slices"
 	"sort"
 	"strings"
 
@@ -67,9 +66,9 @@ func (r *RealDockerClient) managedContainers(ctx context.Context) ([]container.I
 	}
 	inspected := make([]container.InspectResponse, 0, len(list))
 	for _, listed := range list {
-		found, err := r.c.ContainerInspect(ctx, listed.ID)
+		found, err := r.inspectContainer(ctx, listed.ID)
 		if err != nil {
-			return nil, fmt.Errorf("inspect %s: %w", listed.ID, err)
+			return nil, err
 		}
 		inspected = append(inspected, found)
 	}
@@ -118,7 +117,10 @@ func (r *RealDockerClient) ContainersWithNetRaw(ctx context.Context) ([]NetRawCo
 	return found, nil
 }
 
-// withoutName is the containers except the one named.
-func withoutName(all []container.InspectResponse, name string) []container.InspectResponse {
-	return slices.DeleteFunc(slices.Clone(all), func(one container.InspectResponse) bool { return containerName(one) == name })
+func (r *RealDockerClient) inspectContainer(ctx context.Context, ref string) (container.InspectResponse, error) {
+	found, err := r.c.ContainerInspect(ctx, ref)
+	if err != nil {
+		return container.InspectResponse{}, fmt.Errorf("inspect %s: %w", ref, err)
+	}
+	return found, nil
 }

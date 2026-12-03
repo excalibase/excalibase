@@ -21,6 +21,9 @@ type TenantCapabilities interface {
 	RecreateWithoutNetRaw(ctx context.Context, name string) error
 }
 
+// netRawContainersKey is the field of the list response that holds the containers.
+const netRawContainersKey = "containers"
+
 // recreateWithin bounds one recreate, rollback included, however the caller's connection goes.
 const recreateWithin = 15 * time.Minute
 
@@ -57,7 +60,7 @@ func (h *AdminTenantContainersHandler) list(w http.ResponseWriter, r *http.Reque
 	if found == nil {
 		found = []provisioner.NetRawContainer{}
 	}
-	writeJSON(w, map[string]any{"count": len(found), "containers": found})
+	writeJSON(w, map[string]any{"count": len(found), netRawContainersKey: found})
 }
 
 func (h *AdminTenantContainersHandler) recreate(w http.ResponseWriter, r *http.Request) {
