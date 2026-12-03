@@ -25,10 +25,10 @@ export function VaultGuard() {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center gap-3 bg-bg-primary text-center px-6">
         <p className="text-text-primary">Could not reach the platform. Check your connection and try again.</p>
+        {/* A refetch puts the spinner back (the query is pending again), so there is no second click to guard against. */}
         <button
           type="button"
-          disabled={vaultStatus.isFetching || setupStatus.isFetching}
-          className="px-3 py-1.5 rounded bg-purple-500 text-white disabled:opacity-50"
+          className="px-3 py-1.5 rounded bg-purple-500 text-white"
           onClick={() => {
             void vaultStatus.refetch();
             void setupStatus.refetch();
