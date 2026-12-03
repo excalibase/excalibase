@@ -55,6 +55,6 @@ func TestRemoveVolumesKeepsAVolumeWithAnEmptyAppLabel(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, kept := h.engine.volumes[mysqlVolume]; !kept {
-		t.Fatal("a volume without an app label was removed as an app disk")
+		t.Fatal("a volume with an empty app label was removed as an app disk")
 	}
 }
