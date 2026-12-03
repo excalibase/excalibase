@@ -116,5 +116,10 @@ func (r *Runtime) TeardownProject(ctx context.Context, project, namespace string
 	if err := r.removeVolumes(ctx, labelProject, project); err != nil {
 		return err
 	}
+	if r.functions != nil && namespace != "" {
+		if err := r.functions.remove(ctx, namespace); err != nil {
+			return err
+		}
+	}
 	return r.removeProjectNetwork(ctx, project, namespace)
 }

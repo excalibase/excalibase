@@ -125,6 +125,7 @@ func buildMatrixPlatform(t *testing.T, cfg config.AppConfig, adjust func(*handle
 	deps.orgHandler = handler.NewOrgHandler(platform, nil)
 	deps.creditsHandler = matrixCreditsHandler(platform)
 	deps.planBudgetHandler = matrixPlanBudgetHandler(platform)
+	withPlatformContainers(deps, platform)
 	adjust(deps, platform)
 	return buildRouter(cfg, platform, instances, deps), who, admins, platform
 }
@@ -134,6 +135,7 @@ func buildMatrixPlatform(t *testing.T, cfg config.AppConfig, adjust func(*handle
 // gate lets a request through, fail inside the handler — which is still
 // distinguishable from a gate refusal.
 func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
+	containers := fakestore.NewProjects()
 	t.Helper()
 	dir := t.TempDir()
 	mock := k8s.NewMockClient()
@@ -143,10 +145,13 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 	console.SetNotices(notices)
 	return &handlerDeps{
 		provHandler:           handler.NewProvisioningHandler(provSvc, nil),
+		permissionHandler:     handler.NewPermissionHandler(emptyPermissionStore{}, instances, nil),
 		adminConsoleHandler:   console,
 		noticeHandler:         notices,
 		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(matrixAttention{})),
 		adminBehaviourHandler: handler.NewAdminBehaviourHandler(matrixReviews{}, 14),
+		tenantsAdminHandler:   handler.NewAdminTenantContainersHandler(matrixCaps{}),
+		abuseTriageHandler:    mustTriageHandler(t, emptyTriageStore{}),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(matrixAnalytics{}, features.NewStatic(features.All()...)),
 		adminNetworkHandler:   handler.NewAdminNetworkHandler(matrixAttacks{}, features.NewStatic(features.All()...)),
 		adminAudit:            handler.NewAdminAuditHandler(adminconsole.NewAuditLog(matrixAudit{}), adminconsole.NewUserDetails(matrixAudit{}, nil)),
@@ -164,7 +169,8 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 		// The app store talks to a database that never connects: the matrix
 		// asserts authorization outcomes, and a failed query is a 500, which
 		// is not a gate refusal.
-		appHandler:          handler.NewAppHandler(apphost.NewPostgresAppStore(offlineDB(t)), handler.NewProjectSourceLookup(instances, service.NewOrgPlanTiers(instances, fakestore.NewOrgs())), apphost.Route{}),
+		// Its lookup answers an ordinary app: the preview guard runs ahead of the role gates and must not mask them.
+		appHandler:          handler.NewAppHandler(appReads{Store: apphost.NewPostgresAppStore(offlineDB(t))}, handler.NewProjectSourceLookup(instances, service.NewOrgPlanTiers(instances, fakestore.NewOrgs())), apphost.Route{}),
 		appSecretHandler:    handler.NewAppSecretHandler(apphost.NewPostgresAppStore(offlineDB(t)), nil),
 		registryCredHandler: handler.NewRegistryCredentialHandler(nil),
 		// No Cloudflare: past the gates every site route answers 503, which is not a gate refusal.
@@ -203,10 +209,23 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 			sitebuilds.Options{Mode: sitebuilds.ModeSingleHost}))},
 		// The matrix only asserts authz outcomes; a nil recorder makes the
 		// activity middleware a transparent pass-through.
-		activity: custommw.ProjectActivity(nil),
-		mcpAudit: &discardAudit{},
-		features: features.NewStatic(features.All()...),
+		activity:          custommw.ProjectActivity(nil),
+		mcpAudit:          &discardAudit{},
+		features:          features.NewStatic(features.All()...),
+		containerFinder:   containers,
+		containerProjects: handler.NewContainerProjectHandler(containers, fakestore.NewOrgs(), unlimitedProjects),
+		// Past the gates a backfill answers from empty fakes, which is not a gate refusal.
+		backfillHandler: matrixBackfills(instances),
 	}
+}
+
+func unlimitedProjects(context.Context, string) (int, error) { return 0, nil }
+
+// withPlatformContainers has the container API read the same org memberships the gate does.
+func withPlatformContainers(deps *handlerDeps, platform *fakePlatform) {
+	containers := fakestore.NewProjects()
+	deps.containerFinder = containers
+	deps.containerProjects = handler.NewContainerProjectHandler(containers, platform.Orgs, unlimitedProjects)
 }
 
 func matrixRequest(router http.Handler, method, path, token string) int {
@@ -249,6 +268,7 @@ var projectRoutes = []projectRoute{
 	{"advisors", http.MethodGet, "/api/provision/proj-a/advisors", domain.OrgRoleDeveloper},
 	{"schema browse", http.MethodGet, "/api/schema/proj-a/tables", domain.OrgRoleViewer},
 	{"schema ddl", http.MethodPost, "/api/schema/proj-a/ddl", domain.OrgRoleDeveloper},
+	{"schema sql check", http.MethodPost, "/api/schema/proj-a/check", domain.OrgRoleDeveloper},
 	{"functions list", http.MethodGet, "/api/projects/proj-a/functions/", domain.OrgRoleViewer},
 	{"functions deploy", http.MethodPost, "/api/projects/proj-a/functions/", domain.OrgRoleDeveloper},
 	{"functions egress read", http.MethodGet, "/api/projects/proj-a/functions/egress", domain.OrgRoleDeveloper},
@@ -421,6 +441,9 @@ var permissionRoutes = []permissionRoute{
 	{group: "admin attention suspensions", method: http.MethodGet, path: "/api/admin/attention/suspensions", unrestrictedOnly: true},
 	{group: "admin behaviour reviews", method: http.MethodGet, path: "/api/admin/behaviour/reviews", unrestrictedOnly: true},
 	{group: "admin behaviour dismiss", method: http.MethodPost, path: "/api/admin/behaviour/reviews/dismiss", unrestrictedOnly: true},
+	{group: "admin tenant containers net raw", method: http.MethodGet, path: "/api/admin/tenant-containers/net-raw", unrestrictedOnly: true},
+	{group: "admin tenant containers recreate", method: http.MethodPost, path: "/api/admin/tenant-containers/net-raw/recreate", unrestrictedOnly: true},
+	{group: "admin attention stuck containers", method: http.MethodGet, path: "/api/admin/attention/stuck-containers", unrestrictedOnly: true},
 	{group: "admin attention failed projects", method: http.MethodGet, path: "/api/admin/attention/failed-projects", unrestrictedOnly: true},
 	{group: "admin console suspend", method: http.MethodPost, path: "/api/admin/console/users/u-1/suspend", unrestrictedOnly: true},
 }
@@ -541,6 +564,9 @@ func (matrixAttention) ListSuspended(context.Context, adminconsole.AttentionQuer
 func (matrixAttention) ListFailedProjects(context.Context, adminconsole.AttentionQuery) (adminconsole.CursorPage[adminconsole.ProjectBrief], error) {
 	return adminconsole.CursorPage[adminconsole.ProjectBrief]{Items: []adminconsole.ProjectBrief{}}, nil
 }
+func (matrixAttention) ListStuckContainers(context.Context, adminconsole.AttentionQuery) (adminconsole.CursorPage[adminconsole.StuckContainerBrief], error) {
+	return adminconsole.CursorPage[adminconsole.StuckContainerBrief]{Items: []adminconsole.StuckContainerBrief{}}, nil
+}
 
 // matrixReviews answers the behaviour review routes from nothing, like matrixConsole.
 type matrixReviews struct{}
@@ -601,3 +627,40 @@ func TestForeignPlatformAdminGetsNothingFromOrgRoutes(t *testing.T) {
 		t.Fatalf("walked only %d org routes; the router lost mounts", seen)
 	}
 }
+
+// emptyPermissionStore holds no permissions and accepts every write, so the
+// permission routes answer past the gates instead of dereferencing a nil store.
+type emptyPermissionStore struct{}
+
+func (emptyPermissionStore) Document(_ context.Context, projectID string) (*domain.PermissionDocument, error) {
+	return &domain.PermissionDocument{ProjectID: projectID, Tables: []domain.TablePermissions{},
+		Functions: []domain.TrackedFunction{}, FunctionPermissions: []domain.FunctionPermission{}}, nil
+}
+
+func (emptyPermissionStore) PutPermission(context.Context, domain.TablePermission) (bool, error) {
+	return true, nil
+}
+
+func (emptyPermissionStore) DeletePermission(context.Context, string, string, string, string) error {
+	return nil
+}
+
+func (emptyPermissionStore) TrackFunction(context.Context, domain.TrackedFunction) error { return nil }
+
+func (emptyPermissionStore) UntrackFunction(context.Context, string, string) error { return nil }
+
+func (emptyPermissionStore) PutFunctionPermission(context.Context, string, string, string) error {
+	return nil
+}
+
+func (emptyPermissionStore) DeleteFunctionPermission(context.Context, string, string, string) error {
+	return nil
+}
+
+// matrixCaps is the engine with nothing holding NET_RAW: the matrix asks who may reach the routes, not what they do.
+type matrixCaps struct{}
+
+func (matrixCaps) ContainersWithNetRaw(context.Context) ([]provisioner.NetRawContainer, error) {
+	return nil, nil
+}
+func (matrixCaps) RecreateWithoutNetRaw(context.Context, string) error { return nil }

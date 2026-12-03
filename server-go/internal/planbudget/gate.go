@@ -3,10 +3,10 @@ package planbudget
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -30,6 +30,7 @@ type Gate struct {
 	plans    config.PlanBudgetConfig
 	observer Observer
 	zero     ZeroCheck
+	refused  atomic.Pointer[RefusalHook]
 }
 
 // ZeroCheck says whether an org's credit is used up. It runs under the org lock,
@@ -49,6 +50,14 @@ type Observer func(ctx context.Context, tx Querier, orgID string)
 
 // SetObserver is set once at boot, before the gate is shared.
 func (g *Gate) SetObserver(observer Observer) { g.observer = observer }
+
+// RefusalHook is told, after a step is refused, which org it stopped. It runs inside the step's
+// transaction under the org lock, so it must return at once and never fail the step.
+type RefusalHook func(ctx context.Context, orgID string, refusal *Refusal)
+
+// SetRefusalHook is wired once at boot, right after the gate is built; the hook is read atomically, so a
+// step that races the wiring sees either none or the whole hook.
+func (g *Gate) SetRefusalHook(hook RefusalHook) { g.refused.Store(&hook) }
 
 // NewGate reads the plan numbers once; on says whether the feature is on now.
 func NewGate(on func(context.Context) bool, plans config.PlanBudgetConfig) *Gate {
@@ -127,9 +136,18 @@ func (g *Gate) Admit(ctx context.Context, tx Querier, orgID string, delta Delta)
 		return err
 	}
 	if atZero {
-		return decideAtZero(used, change, g.FrozenCeiling(tier, used, ceiling))
+		return g.report(ctx, orgID, decideAtZero(used, change, g.FrozenCeiling(tier, used, ceiling)))
 	}
-	return Decide(used, change, ceiling)
+	return g.report(ctx, orgID, Decide(used, change, ceiling))
+}
+
+// report passes a refusal to the hook and returns err unchanged.
+func (g *Gate) report(ctx context.Context, orgID string, err error) error {
+	var refusal *Refusal
+	if hook := g.refused.Load(); hook != nil && *hook != nil && errors.As(err, &refusal) {
+		(*hook)(ctx, orgID, refusal)
+	}
+	return err
 }
 
 func (g *Gate) creditUsedUp(ctx context.Context, tx Querier, orgID string) (bool, error) {
@@ -273,37 +291,37 @@ func appServices(ctx context.Context, q Querier, orgID string) ([]ServiceUse, er
 	var services []ServiceUse
 	apps, err := q.QueryContext(ctx, `
 		SELECT a.project_id, a.doc,
-		       EXISTS (SELECT 1 FROM app_deploys r WHERE r.project_id = a.project_id AND r.app_id = a.id AND r.status IN ('pending', 'rolling'))
-		FROM apps a JOIN database_instances d ON d.project_id = a.project_id WHERE d.org_id = $1 ORDER BY a.project_id, a.id`, orgID)
+		       EXISTS (SELECT 1 FROM app_deploys r WHERE r.project_id = a.project_id AND r.app_id = a.id AND r.status IN ('pending', 'rolling')),
+		       `+AppDisplayName+`
+		FROM `+OrgAppsFrom+` `+AppDisplayJoins+` WHERE `+AppOrgID+` = $1 ORDER BY a.project_id, a.id`, orgID)
 	if err != nil {
 		return nil, fmt.Errorf("read org apps: %w", err)
 	}
 	defer apps.Close()
 	for apps.Next() {
-		var projectID string
+		var projectID, name string
 		var doc []byte
 		var deploying bool
-		if err := apps.Scan(&projectID, &doc, &deploying); err != nil {
+		if err := apps.Scan(&projectID, &doc, &deploying, &name); err != nil {
 			return nil, fmt.Errorf("scan org app: %w", err)
 		}
 		size, err := ReservedAppNow(doc, deploying)
 		if err != nil {
 			return nil, err
 		}
-		services = append(services, ServiceUse{Kind: KindApp, Name: appName(doc), ProjectID: projectID, Size: size})
+		services = append(services, ServiceUse{Kind: KindApp, Name: name, ProjectID: projectID, Size: size})
 	}
 	return services, apps.Err()
 }
 
-func appName(doc []byte) string {
-	var named struct {
-		Name string `json:"name"`
-	}
-	if err := json.Unmarshal(doc, &named); err != nil {
-		return ""
-	}
-	return named.Name
-}
+// AppDisplayJoins and AppDisplayName, over the alias a for apps, give what a person is shown for an app: its
+// name, or for a pull request preview's hidden app "preview of <app> #<number>", never its raw address (EXC-660).
+const (
+	AppDisplayJoins = `LEFT JOIN apps pa ON pa.project_id = a.project_id AND pa.id = a.preview_of
+		LEFT JOIN app_previews pp ON pp.project_id = a.project_id AND a.preview_of IS NOT NULL AND pp.id = substr(a.id, 4)`
+	AppDisplayName = `CASE WHEN a.preview_of IS NULL THEN a.name
+		ELSE 'preview of ' || COALESCE(pa.name, 'an app') || COALESCE(' #' || pp.number, '') END`
+)
 
 // Report is what the Studio shows of an org's plan budget: the plan's ceiling,
 // what each service holds, and what is left. With the budget off it is empty.

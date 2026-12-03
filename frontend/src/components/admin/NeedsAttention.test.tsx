@@ -10,11 +10,12 @@ vi.mock('../../api/client', () => ({ api: { get: vi.fn() } }));
 const brief = (over: object) => ({ projectId: 'p1', projectName: 'shop', orgId: 'o1', ownerEmail: 'o@x.test', ownerStatus: 'active', status: 'ACTIVE', ...over });
 
 // The overview carries the day's numbers; the two lists are read a page at a time from their own routes.
-function renderCard(data: object, lists: { suspended?: object[]; failed?: object[]; behaviour?: object[]; detection?: object } = {}) {
+function renderCard(data: object, lists: { suspended?: object[]; failed?: object[]; stuck?: object[]; behaviour?: object[]; detection?: object } = {}) {
   const page = (items: object[] = []) => ({ data: { items, total: items.length } });
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === '/admin/attention/suspensions') return Promise.resolve(page(lists.suspended) as never);
     if (url === '/admin/attention/failed-projects') return Promise.resolve(page(lists.failed) as never);
+    if (url === '/admin/attention/stuck-containers') return Promise.resolve(page(lists.stuck) as never);
     if (url === '/admin/behaviour/reviews') return Promise.resolve({ data: { items: lists.behaviour ?? [], detection: lists.detection ?? { state: 'ok', unmeasured: 0, unmeasuredApps: [] } } } as never);
     return Promise.resolve({ data } as never);
   });
@@ -49,6 +50,15 @@ describe('NeedsAttention', () => {
     expect(screen.getByText('proxy abuse')).toBeInTheDocument();
     const failed = (await screen.findByText('broken')).closest('li') as HTMLElement;
     expect(within(failed).getByText(/no capacity/)).toBeInTheDocument();
+  });
+
+  test('lists containers stuck in deletion with the org each one blocks', async () => {
+    renderCard(empty, { stuck: [{ containerId: 'prj-aaaaaaaaaaaa', containerName: 'shop', orgId: 'o1', orgName: 'Acme', apps: 2, sites: 1, markedAt: '2026-12-01T01:00:00Z' }] });
+    expect(await screen.findByRole('heading', { name: 'Stuck deletions · 1' })).toBeInTheDocument();
+    const row = (await screen.findByText('shop')).closest('li') as HTMLElement;
+    expect(within(row).getByText('Blocks Acme')).toBeInTheDocument();
+    expect(within(row).getByText('2 apps, 1 site')).toBeInTheDocument();
+    expect(screen.queryByText('Nothing needs attention.')).not.toBeInTheDocument();
   });
 
   test('top projects name their owner and show a suspended owner as suspended', async () => {

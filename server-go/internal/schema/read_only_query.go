@@ -49,7 +49,7 @@ func (i *Introspector) ExecuteReadOnlyQuery(ctx context.Context, db *sql.DB, que
 	defer cancel()
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return QueryResult{Error: userMessage(fmt.Errorf("open connection: %w", err))}
+		return QueryResult{Error: userMessage(fmt.Errorf(openConnectionFormat, err))}
 	}
 	defer discard(conn)
 	return i.readOnly(ctx, conn, query)
@@ -58,7 +58,7 @@ func (i *Introspector) ExecuteReadOnlyQuery(ctx context.Context, db *sql.DB, que
 func (i *Introspector) readOnly(ctx context.Context, conn *sql.Conn, query string) QueryResult {
 	tx, err := conn.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return QueryResult{Error: userMessage(fmt.Errorf("begin tx: %w", err))}
+		return QueryResult{Error: userMessage(fmt.Errorf(beginTxFormat, err))}
 	}
 	// Always rolled back: nothing a read-only call runs is ever committed.
 	defer tx.Rollback()

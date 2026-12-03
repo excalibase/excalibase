@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/containerd/errdefs"
 	"github.com/docker/docker/api/types/container"
 )
 
@@ -298,5 +299,107 @@ func TestNetworksMadeWithEgressAreRemadeWhenItIsTurnedOff(t *testing.T) {
 	}
 	if net := h.engine.networks[testNet].options; !net.Internal || net.Options[gatewayModeIPv4] != gatewayIsolated {
 		t.Fatalf("the egress network was kept: %+v", net)
+	}
+}
+
+// A deploy retires an app while a reconcile pass lists it: the engine refuses to connect a
+// container it is removing, and that is the container going away, not a failed pass.
+func TestReconcileLeavesAnAppTheEngineIsRemoving(t *testing.T) {
+	h := newHarness(t, nil)
+	ctx := context.Background()
+	h.rollout(freeApp(), "dep-1")
+	removing := "removing-app"
+	h.engine.addContainer(removing, "excalibase-app-removing", map[string]string{
+		labelManaged: "true", labelComponent: componentApp, labelProject: testProject, labelApp: "app-02",
+	})
+	h.engine.connectErr = map[string]error{removing: errdefs.ErrConflict.WithMessage(
+		"Container " + removing + " is marked for removal and cannot be connected or disconnected to the network")}
+	if err := h.rt.Reconcile(ctx); err != nil {
+		t.Fatalf("a container being removed failed the pass: %v", err)
+	}
+}
+
+// Any other refusal to connect an app still fails the pass.
+func TestReconcileStillFailsOnOtherConnectRefusals(t *testing.T) {
+	h := newHarness(t, nil)
+	h.rollout(freeApp(), "dep-1")
+	broken := "broken-app"
+	h.engine.addContainer(broken, "excalibase-app-broken", map[string]string{
+		labelManaged: "true", labelComponent: componentApp, labelProject: testProject, labelApp: "app-02",
+	})
+	h.engine.connectErr = map[string]error{broken: errdefs.ErrPermissionDenied.WithMessage("refused by the engine proxy")}
+	if err := h.rt.Reconcile(context.Background()); err == nil {
+		t.Fatal("a refused connect was swallowed")
+	}
+}
+
+// The remake takes each app off the older network first; one the engine is removing is going away anyway.
+func TestRemakeLeavesAnAppTheEngineIsRemoving(t *testing.T) {
+	h := newHarness(t, func(o *Options) { o.Egress = true })
+	h.rollout(freeApp(), "dep-1")
+	h.rt.opts.Egress = false
+	verified(t, h)
+	for id, c := range h.engine.containers {
+		if c.config.Labels[labelComponent] == componentApp {
+			h.engine.disconnectErr = map[string]error{id: errdefs.ErrConflict.WithMessage(
+				"Container " + id + " is marked for removal and cannot be connected or disconnected to the network")}
+		}
+	}
+	if h.engine.disconnectErr == nil {
+		t.Fatal("the harness has no app container to retire")
+	}
+	if err := h.rt.Reconcile(context.Background()); err != nil {
+		t.Fatalf("an app being removed failed the remake: %v", err)
+	}
+	if net := h.engine.networks[testNet].options; !net.Internal {
+		t.Fatalf("the network was not remade: %+v", net)
+	}
+}
+
+// An app the engine is removing cannot be put back on the older network, and need not be:
+// the failure to report is the remake's, not that app's.
+func TestAFailedRemakeDoesNotBlameAnAppTheEngineIsRemoving(t *testing.T) {
+	h := newHarness(t, nil)
+	h.rollout(freeApp(), "dep-1")
+	verified(t, h)
+	h.engine.removeErr = errors.New("network has active endpoints")
+	for id, c := range h.engine.containers {
+		if c.config.Labels[labelComponent] == componentApp {
+			h.engine.connectErr = map[string]error{id: errdefs.ErrConflict.WithMessage(
+				"Container " + id + " is marked for removal and cannot be connected or disconnected to the network")}
+		}
+	}
+	if h.engine.connectErr == nil {
+		t.Fatal("the harness has no app container to retire")
+	}
+	err := h.rt.Reconcile(context.Background())
+	if err == nil {
+		t.Fatal("a failed remake was not reported")
+	}
+	if strings.Contains(err.Error(), "put ") && strings.Contains(err.Error(), "marked for removal") {
+		t.Fatalf("the app being removed was reported as a failure of its own: %v", err)
+	}
+	if !strings.Contains(err.Error(), "remove the older project network") {
+		t.Fatalf("the remake's own failure was not the one reported: %v", err)
+	}
+}
+
+// Any other refusal to put a member back is still a failure to report.
+func TestAFailedRemakeStillReportsAMemberThatCannotBePutBack(t *testing.T) {
+	h := newHarness(t, nil)
+	h.rollout(freeApp(), "dep-1")
+	verified(t, h)
+	h.engine.removeErr = errors.New("network has active endpoints")
+	for id, c := range h.engine.containers {
+		if c.config.Labels[labelComponent] == componentApp {
+			h.engine.connectErr = map[string]error{id: errors.New("refused by the engine proxy")}
+		}
+	}
+	if h.engine.connectErr == nil {
+		t.Fatal("the harness has no app container")
+	}
+	err := h.rt.Reconcile(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "put ") || !strings.Contains(err.Error(), "refused by the engine proxy") {
+		t.Fatalf("a member that could not be put back was not reported: %v", err)
 	}
 }

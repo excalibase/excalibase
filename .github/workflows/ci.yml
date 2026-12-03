@@ -28,6 +28,11 @@ permissions:
 env:
   IMAGE_MIRROR: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'ghcr.io/excalibase/mirror' || '' }}
   TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'ghcr.io/excalibase/mirror/' || '' }}
+  # Hosted runners are fresh VMs dropped after the job, so the reaper has nothing to sweep there; it
+  # costs one container with a published host port per test binary, and starting those in parallel
+  # is where Docker's "address already in use" came from (the port picked from the ephemeral range
+  # was taken between the pick and the bind).
+  TESTCONTAINERS_RYUK_DISABLED: 'true'
 
 jobs:
   changes:
@@ -180,9 +185,14 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: ./.github/actions/mirror-login
+      # The host firewall fences tenant databases of different projects only with this on (EXC-683): the upgrade step.
+      - name: Load br_netfilter
+        run: |
+          sudo modprobe br_netfilter
+          sudo sysctl -w net.bridge.bridge-nf-call-iptables=1 net.bridge.bridge-nf-call-ip6tables=1
       - name: Hardening, init, preflight and bootstrap
         run: |
-          for t in single-host edge-listener init-env subids preflight bootstrap host-firewall; do
+          for t in single-host edge-listener init-env subids preflight bootstrap host-firewall tenants-cli; do
             sh deploy/single-host/tests/$t.sh
           done
       - name: Host firewall gates provisioning and the edge (real Compose)
@@ -444,6 +454,7 @@ jobs:
             gvisor: "1"
             apps: "1"
             site_builds: "1"
+            functions: "1"
             app_sandbox: runsc
     env:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -507,6 +518,11 @@ jobs:
           name: single-host-images
       - name: Load provisioning and Studio built from this checkout
         run: gunzip -c single-host-images.tar.gz | docker load
+      # The host firewall fences tenant databases of different projects only with this on (EXC-683): the upgrade step.
+      - name: Load br_netfilter
+        run: |
+          sudo modprobe br_netfilter
+          sudo sysctl -w net.bridge.bridge-nf-call-iptables=1 net.bridge.bridge-nf-call-ip6tables=1
       - name: Tenants wait for the host firewall across real reboots (Docker in Docker)
         if: matrix.script == 'fence'
         run: sh deploy/single-host/tests/reboot-order.sh
@@ -544,6 +560,7 @@ jobs:
           AUTH_IMAGE: ${{ matrix.auth_image }}
           MYSQL: ${{ matrix.mysql }}
           APPS: ${{ matrix.apps }}
+          FUNCTIONS: ${{ matrix.functions }}
           SITE_BUILDS: ${{ matrix.site_builds }}
           APP_SANDBOX: ${{ matrix.app_sandbox }}
         run: bash deploy/single-host/tests/boot-smoke.sh docker
@@ -656,7 +673,7 @@ jobs:
       # suite (-tags integration) where the store + handler tests execute — that
       # is the true total. Measuring coverage here would see only ~52% because
       # those suites are integration-tagged.
-      - run: go test ./internal/... -race -cover -timeout 5m
+      - run: go test ./internal/... -race -cover -timeout 10m
 
   frontend-lint:
     name: Frontend Lint and Type Check

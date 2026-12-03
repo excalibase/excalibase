@@ -30,4 +30,19 @@ describe('SQL editor result', () => {
     render(<ResultPanel result={{ columns, rows: [[1]] }} />);
     expect(screen.queryByTestId('query-notice')).not.toBeInTheDocument();
   });
+
+  // EXC-934: a lock timeout points to the guide for changing a schema without one.
+  test('links the guide beside a failure the server says a lock caused', () => {
+    const guide = 'https://example.test/docs/schema-changes-postgres.md';
+    render(<ResultPanel result={{ error: 'The table is busy: another session holds a lock', guide }} />);
+    const link = screen.getByRole('link', { name: /without downtime/i });
+    expect(link).toHaveAttribute('href', guide);
+    expect(link).toHaveAttribute('rel', expect.stringContaining('noreferrer'));
+  });
+
+  test('offers no guide for an ordinary failure', () => {
+    render(<ResultPanel result={{ error: 'syntax error' }} />);
+    expect(screen.getByTestId('query-error')).toBeInTheDocument();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
 });

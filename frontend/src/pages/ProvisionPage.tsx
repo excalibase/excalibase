@@ -141,7 +141,10 @@ export function ProvisionPage() {
   const { enabled: mysqlOn } = useFeatureEnabled('mysql');
   const mysqlCatalog = useMySQLCatalog(mysqlOn);
   const { enabled: choosePasswordOn } = useFeatureEnabled('onetimecredentials');
-  const { enabled: copiesOn } = useFeatureEnabled('dbha');
+  // The plan budget charges every copy in full, so it makes copies the database's own choice too (EXC-901).
+  const { enabled: haOn } = useFeatureEnabled('dbha');
+  const { enabled: budgetOn } = useFeatureEnabled('planbudget');
+  const copiesOn = haOn || budgetOn;
   const singleHost = useSingleHost();
   const [copies, setCopies] = useState(1);
   const [password, setPassword] = useState('');

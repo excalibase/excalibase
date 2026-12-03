@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -10,12 +11,14 @@ import (
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/migrationcheck"
 	"github.com/excalibase/provisioning-poc/internal/schema"
 )
 
 type sqlArgs struct {
 	projectArg
-	Query string `json:"query" jsonschema:"one SQL statement; on a MySQL project, one or more statements separated by semicolons"`
+	Query     string `json:"query" jsonschema:"one SQL statement; on a MySQL project, one or more statements separated by semicolons"`
+	CheckOnly bool   `json:"check_only,omitempty" jsonschema:"true only reads the SQL for what it would lock or break and returns advice and a safer version (safeQuery); nothing runs"`
 }
 
 type migrationArgs struct {
@@ -40,7 +43,9 @@ func databaseTools() []entry {
 		tool("execute_sql", "Run one SQL statement on the project's database. Rows come back as data. "+
 			"On a MySQL project it runs a script of one or more statements (a migration: MySQL projects have no migration history yet) "+
 			"and returns the last result set; SELECTs stop after max_execution_time. MySQL DDL is not transactional: "+
-			"each statement commits as it runs, so a failed migration is not rolled back and what ran before the failure stays.", writeTool, executeSQL),
+			"each statement commits as it runs, so a failed migration is not rolled back and what ran before the failure stays. "+
+			"The answer lists any advice (advice, safeQuery): statements that lock a table or break the application, with a safer version; "+
+			"check_only reads the SQL for that advice without running it.", writeTool, executeSQL),
 		tool("execute_sql", "Run one read-only SQL statement on the project's database, in a read-only transaction. Rows come back as data.", readOnlyVariant, executeReadOnlySQL),
 		tool("list_migrations", "List the migrations applied to the project's database. Postgres only: a MySQL project is refused.", readTool, listMigrations),
 		tool("apply_migration", "Apply a SQL migration to the project's database and record it in the migration history. Postgres only: a MySQL project is refused (use execute_sql).", writeTool, applyMigration),
@@ -57,17 +62,32 @@ func executeSQL(ctx context.Context, c *call, in sqlArgs) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	route := "/query"
+	if in.CheckOnly {
+		route = "/check"
+	}
 	var result schema.QueryResult
-	if err := c.send(ctx, http.MethodPost, schemaAPI+projectID+"/query", nil, map[string]string{"query": in.Query}, &result); err != nil {
+	if err := c.send(ctx, http.MethodPost, schemaAPI+projectID+route, nil, map[string]string{"query": in.Query}, &result); err != nil {
 		return nil, err
 	}
-	return queryOutput(result)
+	out, err := queryOutput(result)
+	if err == nil && in.CheckOnly {
+		advice := result.Advice
+		if advice == nil {
+			advice = []migrationcheck.Finding{}
+		}
+		out.(map[string]any)["advice"] = advice
+	}
+	return out, err
 }
 
 func executeReadOnlySQL(ctx context.Context, c *call, in sqlArgs) (any, error) {
 	projectID, err := c.useProject(in.ProjectID)
 	if err != nil {
 		return nil, err
+	}
+	if in.CheckOnly {
+		return nil, fmt.Errorf("check_only needs a read-write connection: this one is read-only")
 	}
 	if len(in.Query) > schema.MaxReadOnlySQL {
 		return nil, fmt.Errorf("read-only SQL is limited to %d bytes", schema.MaxReadOnlySQL)
@@ -81,10 +101,14 @@ func executeReadOnlySQL(ctx context.Context, c *call, in sqlArgs) (any, error) {
 
 func queryOutput(result schema.QueryResult) (any, error) {
 	if result.Error != "" {
+		refusal := "the database refused the statement: " + result.Error
 		if result.Notice != "" {
-			return nil, fmt.Errorf("the database refused the statement: %s. %s", result.Error, result.Notice)
+			refusal += ". " + result.Notice
 		}
-		return nil, fmt.Errorf("the database refused the statement: %s", result.Error)
+		if result.Guide != "" {
+			refusal += " Guide: " + result.Guide
+		}
+		return nil, errors.New(refusal)
 	}
 	rows := result.Rows
 	if rows == nil {
@@ -96,6 +120,10 @@ func queryOutput(result schema.QueryResult) (any, error) {
 	}
 	if result.Notice != "" {
 		out["notice"] = result.Notice
+	}
+	if len(result.Advice) > 0 {
+		out["advice"] = result.Advice
+		out["safeQuery"] = result.SafeQuery
 	}
 	return out, nil
 }

@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 
@@ -108,4 +109,58 @@ func (s *Store) admitAddedDatabase(ctx context.Context, tx *sql.Tx, inst *domain
 		return adding, nil
 	})
 	return perCopy, copies, err
+}
+
+// ReopenFailedForDatabase turns a failed project into one without a database.
+// See storage.ProjectDatabaseStore. The plan reservation is cleared with it, so
+// the add that follows is admitted against the org's budget as a new database.
+func (s *Store) ReopenFailedForDatabase(projectID string, tier domain.TierType) error {
+	res, err := s.db.Exec(`
+		UPDATE database_instances SET
+			status = 'ACTIVE', current_stage = 'COMPLETED', current_step = '', no_database = TRUE, tier = $2,
+			host = '', read_only_host = '', port = NULL, database_name = '', username = '',
+			ssl_mode = '', pooler_host = '', metrics_endpoint = '',
+			reserved_copies = 0, updated_at = now()
+		WHERE project_id = $1 AND status = 'FAILED' AND NOT no_database AND status <> ALL($3)`,
+		projectID, tier, pq.Array(deletionStatuses))
+	if err != nil {
+		return fmt.Errorf("reopen failed project: %w", err)
+	}
+	return s.explainReopenRefused(res, projectID)
+}
+
+// ReturnReopenedToFailed undoes ReopenFailedForDatabase. See storage.ProjectDatabaseStore.
+func (s *Store) ReturnReopenedToFailed(projectID string) error {
+	res, err := s.db.Exec(`
+		UPDATE database_instances SET
+			status = 'FAILED', current_stage = 'FAILED', current_step = '', no_database = FALSE,
+			reserved_copies = 0, updated_at = now()
+		WHERE project_id = $1 AND status = 'ACTIVE' AND no_database AND failure_reason <> '' AND status <> ALL($2)`,
+		projectID, pq.Array(deletionStatuses))
+	if err != nil {
+		return fmt.Errorf("return reopened project to failed: %w", err)
+	}
+	return s.explainReopenRefused(res, projectID)
+}
+
+// explainReopenRefused says why a reopen or return changed no row.
+func (s *Store) explainReopenRefused(res rowsAffecter, projectID string) error {
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected > 0 {
+		return nil
+	}
+	var exists bool
+	if err := s.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM database_instances WHERE project_id = $1)`, projectID).Scan(&exists); err != nil {
+		return fmt.Errorf("read project: %w", err)
+	}
+	if !exists {
+		return storage.ErrProjectNotFound
+	}
+	if err := s.explainRefusedUpdate(projectID, ""); !errors.Is(err, storage.ErrProjectNotFound) {
+		return err
+	}
+	return fmt.Errorf("%w: %s is not in the state this change starts from", storage.ErrProjectStatusChanged, projectID)
 }

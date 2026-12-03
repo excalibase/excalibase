@@ -5,7 +5,7 @@ package service
 import (
 	"context"
 	"fmt"
-	"io"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"testing"
 	"time"
 
@@ -14,7 +14,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"github.com/testcontainers/testcontainers-go"
-	tcexec "github.com/testcontainers/testcontainers-go/exec"
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
@@ -161,11 +160,10 @@ func (c *platformSchemaCase) assertSchemaTakenBack(t *testing.T) {
 
 // execCommand runs argv in the database container, as provisioning does.
 func (p *rolePostgres) execCommand(argv []string) error {
-	code, out, err := p.container.Exec(context.Background(), argv, tcexec.Multiplexed())
+	code, body, err := containerexec.Run(context.Background(), p.container, argv)
 	if err != nil {
 		return err
 	}
-	body, _ := io.ReadAll(out)
 	if code != 0 {
 		return fmt.Errorf("psql exit %d: %s", code, body)
 	}
@@ -188,15 +186,14 @@ func (p *rolePostgres) execer() roleSQLExecer {
 }
 
 func (p *rolePostgres) execOutput(ctx context.Context, cmd []string) (string, error) {
-	code, out, err := p.container.Exec(ctx, cmd, tcexec.Multiplexed())
+	code, body, err := containerexec.Run(ctx, p.container, cmd)
 	if err != nil {
 		return "", err
 	}
-	body, _ := io.ReadAll(out)
 	if code != 0 {
-		return string(body), fmt.Errorf("psql exit %d: %s", code, body)
+		return body, fmt.Errorf("psql exit %d: %s", code, body)
 	}
-	return string(body), nil
+	return body, nil
 }
 
 // A customer or owner holding a lock that blocks the rebuild must not stop it:

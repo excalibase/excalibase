@@ -30,10 +30,7 @@ func (i *Introspector) CreateIndex(ctx context.Context, db *sql.DB, req CreateIn
 	if err != nil {
 		return err
 	}
-	if _, err := db.ExecContext(ctx, stmt); err != nil {
-		return fmt.Errorf("create index: %w", err)
-	}
-	return nil
+	return i.execDDL(ctx, db, "create index", stmt)
 }
 
 func buildCreateIndexSQL(req CreateIndexRequest) (string, error) {
@@ -84,10 +81,7 @@ func buildCreateIndexSQL(req CreateIndexRequest) (string, error) {
 
 // DropIndex drops an index by name.
 func (i *Introspector) DropIndex(ctx context.Context, db *sql.DB, schema, name string) error {
-	if _, err := db.ExecContext(ctx, buildDropIndexSQL(schema, name)); err != nil { // NOSONAR: identifiers quoted by QuoteIdent; DDL cannot bind identifiers
-		return fmt.Errorf("drop index: %w", err)
-	}
-	return nil
+	return i.execDDL(ctx, db, "drop index", buildDropIndexSQL(schema, name))
 }
 
 func buildDropIndexSQL(schema, name string) string {

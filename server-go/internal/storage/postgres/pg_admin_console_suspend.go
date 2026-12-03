@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/adminconsole"
+	"github.com/excalibase/provisioning-poc/internal/planbudget"
 )
 
 func (a *AdminConsole) FindUser(ctx context.Context, id string) (*adminconsole.UserRef, error) {
@@ -28,12 +29,11 @@ func (a *AdminConsole) FindUser(ctx context.Context, id string) (*adminconsole.U
 // OwnedApps lists the apps in projects of orgs the account owns.
 func (a *AdminConsole) OwnedApps(ctx context.Context, userID string) ([]adminconsole.OwnedApp, error) {
 	rows, err := a.db.QueryContext(ctx, `
-		SELECT ap.project_id, ap.id, ap.name, ap.status, COALESCE((ap.doc->>'replicas')::int, 0), COALESCE(di.project_name, '')
-		FROM apps ap
-		JOIN database_instances di ON di.project_id = ap.project_id
-		JOIN orgs o ON o.id = di.org_id
+		SELECT a.project_id, a.id, a.name, a.status, COALESCE((a.doc->>'replicas')::int, 0), COALESCE(d.project_name, pc.name, '')
+		FROM `+planbudget.OrgAppsFrom+`
+		JOIN orgs o ON o.id = `+planbudget.AppOrgID+`
 		WHERE o.owner_id = $1
-		ORDER BY ap.project_id, ap.created_at, ap.id`, userID)
+		ORDER BY a.project_id, a.created_at, a.id`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -100,8 +100,8 @@ func (a *AdminConsole) RecordSuspendedApps(ctx context.Context, userID string, a
 func recordSuspendedApps(ctx context.Context, tx *sql.Tx, userID string, apps []adminconsole.SuspendedApp) error {
 	for _, app := range apps {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO abuse_suspension_apps (user_id, project_id, app_id, app_name, previous_replicas)
-			VALUES ($1, $2, $3, $4, $5)
+			INSERT INTO abuse_suspension_apps (user_id, project_id, app_id, app_name, previous_replicas, container_id)
+			VALUES ($1, $2, $3, $4, $5, (SELECT container_id FROM apps WHERE project_id = $2 AND id = $3))
 			ON CONFLICT (user_id, project_id, app_id) DO UPDATE SET previous_replicas = EXCLUDED.previous_replicas, app_name = EXCLUDED.app_name`,
 			userID, app.ProjectID, app.AppID, app.AppName, app.PreviousReplicas); err != nil {
 			return fmt.Errorf("record app: %w", err)
@@ -181,8 +181,9 @@ func (a *AdminConsole) Unsuspend(ctx context.Context, userID string) error {
 
 func (a *AdminConsole) SuspendedApps(ctx context.Context, userID string) ([]adminconsole.SuspendedApp, error) {
 	rows, err := a.db.QueryContext(ctx, `
-		SELECT sa.project_id, sa.app_id, sa.app_name, sa.previous_replicas, COALESCE(di.project_name, '')
+		SELECT sa.project_id, sa.app_id, sa.app_name, sa.previous_replicas, COALESCE(di.project_name, pc.name, '')
 		FROM abuse_suspension_apps sa LEFT JOIN database_instances di ON di.project_id = sa.project_id
+		LEFT JOIN projects pc ON pc.id = COALESCE(sa.container_id, di.container_id)
 		WHERE sa.user_id = $1 ORDER BY sa.project_id, sa.app_id`, userID)
 	if err != nil {
 		return nil, err

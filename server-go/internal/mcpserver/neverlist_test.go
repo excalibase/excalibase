@@ -41,6 +41,8 @@ var allowedRoutes = []*regexp.Regexp{
 	regexp.MustCompile(`^GET /api/schema/[^/]+/(tables|relationships)(\?.*)?$`),
 	regexp.MustCompile(`^GET /api/schema/[^/]+/tables/[^/]+/(columns|indexes|checks)(\?.*)?$`),
 	regexp.MustCompile(`^(GET|POST) /api/schema/[^/]+/query(\?.*)?$`),
+	// Batched backfills of the project's own table (EXC-935): start, read, stop and continue one.
+	regexp.MustCompile(`^(GET|POST) /api/schema/[^/]+/backfills(/[^/]+(/(stop|continue))?)?$`),
 	regexp.MustCompile(`^(GET|POST) /api/provision/[^/]+/migrations/$`),
 	regexp.MustCompile(`^GET /api/provision/[^/]+/permissions/$`),
 	regexp.MustCompile(`^(PUT|DELETE) /api/provision/[^/]+/permissions/tables/[^/]+/roles/[^/]+/[^/]+$`),

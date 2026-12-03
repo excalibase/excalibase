@@ -7,6 +7,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { SqlEditorPage } from './SqlEditorPage';
 import { api } from '../api/client';
 import { typeIntoEditor } from '../test/codemirror';
+import { useAuthStore } from '../stores/auth-store';
 
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 
@@ -14,6 +15,10 @@ function renderPage() {
   vi.mocked(api.get).mockResolvedValue({
     data: [{ name: 'users', schema: 'public', type: 'table', comment: null }],
   } as never);
+  return mount();
+}
+
+function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
@@ -154,5 +159,66 @@ describe('SqlEditorPage', () => {
     renderPage();
     expect(screen.getByRole('button', { name: /^Query 1/ })).toBeInTheDocument();
     expect(screen.getByTestId('history-btn')).toHaveTextContent('History (0)');
+  });
+
+  // EXC-933
+  test('holds a schema change that locks, and runs the original when asked', async () => {
+    vi.mocked(api.post)
+      .mockResolvedValueOnce({ data: { advice: [{ code: 'index_locks_writes', severity: 'lock', message: 'CREATE INDEX blocks writes.', statement: 1 }] } } as never)
+      .mockResolvedValueOnce({ data: { command: 'EXEC', affectedRows: 0 } } as never);
+    const { container } = renderPage();
+    await run(container, 'CREATE INDEX i ON users (a)');
+    expect(await screen.findByTestId('sql-advice')).toHaveTextContent('CREATE INDEX blocks writes.');
+    expect(screen.queryByRole('button', { name: 'Use the safe version' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Run anyway' }));
+    expect(await screen.findByTestId('query-success')).toBeInTheDocument();
+    expect(api.post).toHaveBeenLastCalledWith('/schema/p1/query', { query: 'CREATE INDEX i ON users (a)' });
+  });
+});
+
+// EXC-935: batched backfills are offered on the first editor as well.
+describe('SqlEditorPage backfills', () => {
+  const CONFIG = '/config';
+  const ORGS = '/orgs';
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    useAuthStore.getState().setAuth({ id: 'u1', username: 'a', email: 'a@x.test', role: 'user' });
+  });
+
+  function renderWith(role: string, backfill: boolean) {
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url === CONFIG) return Promise.resolve({ data: { deploymentMode: 'cloud', features: { backfill } } } as never);
+      if (url.startsWith('/provision/')) return Promise.resolve({ data: { projectId: 'p1', orgId: 'o1', databaseType: 'POSTGRESQL', status: 'ACTIVE' } } as never);
+      if (url === ORGS) return Promise.resolve({ data: [{ id: 'o1', name: 'Acme', role }] } as never);
+      return Promise.resolve({ data: [] } as never);
+    });
+    vi.mocked(api.post).mockResolvedValue({ data: {} } as never);
+    return mount();
+  }
+
+  test('a Developer runs the editor statement in batches when the feature is on', async () => {
+    const { container } = renderWith('developer', true);
+    expect(await screen.findByTestId('backfill-panel')).toBeInTheDocument();
+    typeIntoEditor(container, 'UPDATE users SET a = 1 WHERE a IS NULL');
+    await userEvent.click(screen.getByTestId('start-backfill'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/schema/p1/backfills', { sql: 'UPDATE users SET a = 1 WHERE a IS NULL', batchSize: 1000, pauseMs: 0 }));
+  });
+
+  test('the panel is absent while the feature is off, once the page has loaded', async () => {
+    renderWith('developer', false);
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith(CONFIG));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith(ORGS));
+    expect(await screen.findByTestId('run-query-btn')).toBeInTheDocument();
+    expect(screen.queryByTestId('backfill-panel')).not.toBeInTheDocument();
+  });
+
+  test('a Viewer never sees it', async () => {
+    renderWith('viewer', true);
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith(CONFIG));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith(ORGS));
+    expect(await screen.findByTestId('run-query-btn')).toBeInTheDocument();
+    expect(screen.queryByTestId('backfill-panel')).not.toBeInTheDocument();
   });
 });

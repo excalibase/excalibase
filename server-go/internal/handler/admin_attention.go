@@ -26,6 +26,7 @@ func (h *AdminAttentionHandler) Routes(r chi.Router) {
 	r.Use(requireSession)
 	r.Get("/suspensions", attentionRead(h.attention.Suspensions, "attention suspensions"))
 	r.Get("/failed-projects", attentionRead(h.attention.FailedProjects, "attention failed projects"))
+	r.Get("/stuck-containers", attentionRead(h.attention.StuckContainers, "attention stuck containers"))
 }
 
 func attentionRead[T any](read func(ctx context.Context, cursor string, limit int) (adminconsole.CursorPage[T], error), what string) http.HandlerFunc {

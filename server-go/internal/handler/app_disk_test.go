@@ -214,6 +214,10 @@ func TestAppDelete_ReadsTheDiskConfirmation(t *testing.T) {
 	if w := doBodyRequest(r, http.MethodDelete, diskAppPath, `{"confirmDeleteDisk":`); w.Code != http.StatusBadRequest {
 		t.Fatalf("malformed body: got %d, want 400", w.Code)
 	}
+	deployer.deleteErr = apphost.ErrPreviewsRemain
+	if w := doBodyRequest(r, http.MethodDelete, diskAppPath, ""); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "delete again") {
+		t.Fatalf("previews remain: got %d %s, want 409 saying to delete again", w.Code, w.Body.String())
+	}
 	deployer.deleteErr = service.ErrAppDiskDeleteUnconfirmed
 	w := doBodyRequest(r, http.MethodDelete, diskAppPath, "")
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "confirmDeleteDisk") {

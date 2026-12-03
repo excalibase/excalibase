@@ -56,3 +56,39 @@ func ApplyRollbackRetry(stored *domain.DatabaseInstance, rollbackLog, failureRea
 	updated.RollbackLog, updated.FailureReason = rollbackLog, failureReason
 	return updated, nil
 }
+
+// ApplyReopenFailed is the in-memory stores' ReopenFailedForDatabase.
+func ApplyReopenFailed(stored *domain.DatabaseInstance, tier domain.TierType) (*domain.DatabaseInstance, error) {
+	if err := CheckUpdatable(stored); err != nil {
+		return nil, err
+	}
+	if stored.Status != string(domain.StageFailed) || stored.NoDatabase {
+		return nil, fmt.Errorf("%w: %s is not a failed project with a database", ErrProjectStatusChanged, stored.ProjectID)
+	}
+	updated := stored.Clone()
+	updated.Status = string(domain.StatusActive)
+	updated.CurrentStage = domain.StageCompleted
+	updated.CurrentStep = ""
+	updated.NoDatabase = true
+	updated.Tier = tier
+	updated.Host, updated.ReadOnlyHost, updated.DatabaseName, updated.Username = "", "", "", ""
+	updated.SSLMode, updated.PoolerHost, updated.MetricsEndpoint = "", "", ""
+	updated.Port = nil
+	return updated, nil
+}
+
+// ApplyReturnReopened is the in-memory stores' ReturnReopenedToFailed.
+func ApplyReturnReopened(stored *domain.DatabaseInstance) (*domain.DatabaseInstance, error) {
+	if err := CheckUpdatable(stored); err != nil {
+		return nil, err
+	}
+	if stored.Status != string(domain.StatusActive) || !stored.NoDatabase || stored.FailureReason == "" {
+		return nil, fmt.Errorf("%w: %s is not a reopened failed project", ErrProjectStatusChanged, stored.ProjectID)
+	}
+	updated := stored.Clone()
+	updated.Status = string(domain.StageFailed)
+	updated.CurrentStage = domain.StageFailed
+	updated.CurrentStep = ""
+	updated.NoDatabase = false
+	return updated, nil
+}

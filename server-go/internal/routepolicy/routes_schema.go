@@ -38,8 +38,20 @@ func schemaWrite(method, pattern string) Row {
 // schemaRows is the studio's schema browser and editor.
 var schemaRows = append(schemaReadRows(), schemaWriteRows()...)
 
+// backfillRead is a read of the batched backfills (EXC-935). The row holds the
+// user's SQL, so it sits on the rung that may run SQL at all, like read-only /query.
+func backfillRead(pattern string) Row {
+	return Row{
+		Methods: get, Pattern: "/api/schema/{projectId}/backfills" + pattern,
+		Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Database: true, Discloses: NoSecret,
+		Note: "a backfill job carries the SQL it runs, so reading it takes Developer; dark behind FEATURE_BACKFILL", MySQL: true,
+	}
+}
+
 func schemaReadRows() []Row {
 	return []Row{
+		backfillRead(""),
+		backfillRead("/{jobId}"),
 		refusedOnMySQL(schemaRead("/advisors/performance"), mysqlNoAdvisors),
 		refusedOnMySQL(schemaRead("/advisors/security"), mysqlNoAdvisors),
 		mysqlCapable(schemaRead("/connection-test")),
@@ -66,11 +78,16 @@ func schemaReadRows() []Row {
 func schemaWriteRows() []Row {
 	return []Row{
 		mysqlCapable(schemaWrite(http.MethodPost, "/ddl")),
+		mysqlCapable(withNote(schemaWrite(http.MethodPost, "/backfills"), "runs the user's UPDATE in key-range batches as the project's owner role; dark behind FEATURE_BACKFILL")),
+		mysqlCapable(schemaWrite(http.MethodPost, "/backfills/{jobId}/stop")),
+		mysqlCapable(schemaWrite(http.MethodPost, "/backfills/{jobId}/continue")),
 		// Table import (EXC-368): the preview writes nothing but parses an
 		// upload or fetches a sheet, so it sits with the writes.
 		schemaWrite(http.MethodPost, "/import"),
 		schemaWrite(http.MethodPost, "/import/preview"),
 		mysqlCapable(schemaWrite(http.MethodPost, "/query")),
+		mysqlCapable(withNote(schemaWrite(http.MethodPost, "/check"),
+			"reads SQL for what it would lock or break and runs nothing (EXC-933); on the rung that may run it")),
 		refusedOnMySQL(schemaWrite(http.MethodPost, "/extensions"), mysqlNoExtensions),
 		refusedOnMySQL(schemaWrite(http.MethodPost, "/functions"), MySQLNoTrackedFunctions),
 		mysqlCapable(schemaWrite(http.MethodPost, "/indexes")),
