@@ -47,19 +47,39 @@ case "$RC" in *graphql=*rest=*auth=*) ok "the project's charts count its calls (
 QC=$(rapi "/provision/$QPID/requests?range=1h" | totals)
 [ -z "$QC" ] && ok "the other project's charts show none of them" || ko "the other project's charts: $QC"
 
-# The counters bind the metrics network alone: a tenant container reaches neither port.
+# The counters bind the metrics network alone. Since the tenants fence (EXC-683) a tenant cannot open any connection to
+# graphql or auth, so that proves nothing about where the counters listen: ask from the provisioning container, which
+# the fence lets through to the tenants network, whether the counter ports answer there, with the API port as control.
+gt=$($DOCKER inspect excalibase-graphql --format '{{(index .NetworkSettings.Networks "excalibase-tenants").IPAddress}}' 2>/dev/null)
+at=$($DOCKER inspect excalibase-auth --format '{{(index .NetworkSettings.Networks "excalibase-tenants").IPAddress}}' 2>/dev/null)
+# open: the port answered, even with an HTTP error; closed: refused, unreachable or no answer in time.
+member_reach() {
+  out=$($DOCKER exec excalibase-provisioning wget -q -T 3 -O /dev/null "http://$1:$2/" 2>&1) && return 0
+  case "$out" in *refused* | *timed\ out* | *unreachable* | *"can't connect"* | *"bad address"*) return 1 ;; *) return 0 ;; esac
+}
+if [ -n "$gt" ] && [ -n "$at" ] && member_reach "$gt" 10000; then
+  ok "(control) provisioning, a member of the tenants network, reaches graphql's API port"
+else
+  ko "the probe from provisioning does not reach graphql's API port at '$gt' (tenants addresses '$gt' '$at')"
+fi
+reached=
+for target in "$gt:9464" "$at:9465"; do
+  ! member_reach "${target%:*}" "${target##*:}" || reached="$reached $target"
+done
+[ -n "$gt" ] && [ -n "$at" ] && [ -z "$reached" ] && ok "the request counters do not listen on the tenants network" || ko "counters answer on the tenants network:$reached"
+# And from a tenant, the counters' own addresses on the metrics network, which no tenant shares.
 gip=$($DOCKER inspect excalibase-graphql --format '{{(index .NetworkSettings.Networks "excalibase-metrics").IPAddress}}' 2>/dev/null)
 aip=$($DOCKER inspect excalibase-auth --format '{{(index .NetworkSettings.Networks "excalibase-metrics").IPAddress}}' 2>/dev/null)
-reached=
-for target in excalibase-graphql:9464 excalibase-auth:9465 graphql-metrics:9464 auth-metrics:9465 "$gip:9464" "$aip:9465"; do
+treached=
+for target in "$gip:9464" "$aip:9465" graphql-metrics:9464 auth-metrics:9465; do
   host=${target%:*}; port=${target##*:}
   [ -n "$host" ] || continue
-  if $DOCKER exec "$TC" timeout 3 bash -c "exec 3<>/dev/tcp/$host/$port" >/dev/null 2>&1; then reached="$reached $target"; fi
+  if $DOCKER exec "$TC" timeout 3 bash -c "exec 3<>/dev/tcp/$host/$port" >/dev/null 2>&1; then treached="$treached $target"; fi
 done
-[ -n "$gip" ] && [ -n "$aip" ] && [ -z "$reached" ] && ok "a tenant container cannot reach the request counters" || ko "counters reached from a tenant:$reached (metrics ips '$gip' '$aip')"
-# The control: the same probe works from the tenant container, on a path the fence leaves open (its own database port).
+[ -n "$gip" ] && [ -n "$aip" ] && [ -z "$treached" ] && ok "a tenant container cannot reach the request counters on the metrics network" || ko "counters reached from a tenant:$treached (metrics ips '$gip' '$aip')"
+# The tenant side: the lookup works and the fence refuses (a tenant starts no connection to a platform container).
+$DOCKER exec "$TC" getent hosts excalibase-graphql >/dev/null 2>&1 || ko "a tenant container cannot resolve excalibase-graphql, so the check below proves nothing"
 $DOCKER exec "$TC" timeout 3 bash -c "exec 3<>/dev/tcp/127.0.0.1/5432" >/dev/null 2>&1 \
   && ok "(control) the same probe connects from the tenant container to its own database" || ko "the probe itself does not work from the tenant container"
-# EXC-683: a tenant starts no connection to a platform container on the tenants network, graphql's API port included.
 $DOCKER exec "$TC" timeout 3 bash -c "exec 3<>/dev/tcp/excalibase-graphql/10000" >/dev/null 2>&1 \
   && ko "a tenant container reached graphql's API port across the tenants network" || ok "a tenant container cannot open a connection to graphql's API port (the tenants fence)"
