@@ -29,6 +29,12 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/engineproxy"
 )
 
+// copiedFile is what a tar header said about a file.
+type copiedFile struct {
+	mode int64
+	uid  int
+}
+
 type fakeContainer struct {
 	id, name string
 	config   container.Config
@@ -122,6 +128,10 @@ type fakeEngine struct {
 	connectErr map[string]error
 	// disconnectErr fails a network disconnect of the named container, as an engine does for one it is removing.
 	disconnectErr map[string]error
+	// secretFillers are the containers made to write a function runtime's secret.
+	secretFillers []*fakeContainer
+	// copiedMeta is the mode and owner of the last file copied into each named volume.
+	copiedMeta map[string]copiedFile
 	// inspectErr fails every container inspect, as an engine that cannot answer does.
 	inspectErr error
 	// networkInspectErr fails every network inspect, as an engine that cannot answer does.
@@ -274,7 +284,12 @@ func (f *fakeEngine) ContainerCreate(_ context.Context, config *container.Config
 		return container.CreateResponse{}, err
 	}
 	f.containers[id] = c
-	f.created = append(f.created, c)
+	if config.Labels[labelComponent] == componentFunctionFiller {
+		// A function secret's filler is told apart: tests of the runtime count the runtimes made.
+		f.secretFillers = append(f.secretFillers, c)
+	} else {
+		f.created = append(f.created, c)
+	}
 	if f.onCreate != nil {
 		f.onCreate(c)
 	}
@@ -479,6 +494,12 @@ func (f *fakeEngine) CopyToContainer(_ context.Context, id, dst string, content 
 		body, _ := io.ReadAll(reader)
 		if err := f.storeCopied(c, dst, strings.TrimSuffix(dst, "/")+"/"+header.Name, body); err != nil {
 			return err
+		}
+		if m, ok := c.volumeMountAt(dst); ok {
+			if f.copiedMeta == nil {
+				f.copiedMeta = map[string]copiedFile{}
+			}
+			f.copiedMeta[m.Source] = copiedFile{mode: header.Mode, uid: header.Uid}
 		}
 	}
 }

@@ -1,6 +1,8 @@
 package dockerapps
 
 import (
+	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -12,7 +14,9 @@ import (
 
 	"github.com/containerd/errdefs"
 	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/api/types/network"
+	"github.com/docker/docker/api/types/volume"
 
 	"github.com/excalibase/provisioning-poc/internal/edgefn"
 	"github.com/excalibase/provisioning-poc/internal/engineproxy"
@@ -29,9 +33,17 @@ const (
 	labelFunctionConfig      = "excalibase.function-config"
 	functionRuntimeUser      = "1000:1000"
 	functionRuntimePort      = 8000
-	functionPidsLimit        = int64(256)
-	gvisorRuntime            = "runsc"
-	noNewPrivileges          = "no-new-privileges"
+	// The secret is a file in a volume only the runtime mounts, read-only (EXC-965). The image reads the
+	// one path it is granted, and function code reaches neither the file nor an environment that has no secret.
+	componentFunctionFiller = "function-secret-fill"
+	functionSecretDir       = "/run/secrets"
+	functionSecretName      = "runtime-secret"
+	functionSecretFile      = functionSecretDir + "/" + functionSecretName
+	functionSecretMode      = 0o400
+	functionUID             = 1000
+	functionPidsLimit       = int64(256)
+	gvisorRuntime           = "runsc"
+	noNewPrivileges         = "no-new-privileges"
 )
 
 // FunctionRuntimeOptions are the operator's settings for per-project function runtimes.
@@ -159,7 +171,8 @@ func (f *FunctionRuntime) recap(ctx context.Context, scope string, current conta
 		return fmt.Errorf("replace the function runtime: %w", err)
 	}
 	created, err := f.createBody(ctx, scope, runtimeBody{image: current.Config.Image, env: current.Config.Env, labels: labels,
-		memory: current.HostConfig.Memory, nanoCPUs: current.HostConfig.NanoCPUs, restart: restart})
+		memory: current.HostConfig.Memory, nanoCPUs: current.HostConfig.NanoCPUs, restart: restart,
+		secretVolume: f.secretVolumeName(scope)})
 	if err != nil || !run {
 		return err
 	}
@@ -223,12 +236,17 @@ func (f *FunctionRuntime) create(ctx context.Context, scope string, spec k8s.Den
 		return err
 	}
 	nanoCPUs, memory := k8s.DenoTierLimits(spec.Tier)
-	labels := map[string]string{labelManaged: "true", labelComponent: componentFunctionRuntime, labelFunctionConfig: config}
+	secretVolume, err := f.makeSecretVolume(ctx, scope, spec.RuntimeSecret)
+	if err != nil {
+		return err
+	}
+	labels := map[string]string{labelManaged: "true", labelComponent: componentFunctionRuntime, labelFunctionConfig: config,
+		engineproxy.FunctionOwnerLabel: functionOwner(scope)}
 	if spec.EgressBitsPerSecond > 0 {
 		labels[labelEgressBPS] = strconv.FormatInt(spec.EgressBitsPerSecond, 10)
 	}
 	created, err := f.createBody(ctx, scope, runtimeBody{image: spec.Image, env: functionEnv(spec, memory), labels: labels,
-		memory: memory, nanoCPUs: nanoCPUs, restart: container.RestartPolicyUnlessStopped})
+		memory: memory, nanoCPUs: nanoCPUs, restart: container.RestartPolicyUnlessStopped, secretVolume: secretVolume})
 	if err != nil {
 		return err
 	}
@@ -242,6 +260,7 @@ type runtimeBody struct {
 	labels           map[string]string
 	memory, nanoCPUs int64
 	restart          container.RestartPolicyMode
+	secretVolume     string
 }
 
 // createBody makes the runtime's container, never started, and returns its id. The body is the one
@@ -254,10 +273,11 @@ func (f *FunctionRuntime) createBody(ctx context.Context, scope string, body run
 	}, &container.HostConfig{
 		NetworkMode: container.NetworkMode(netName), Runtime: f.opts.Sandbox,
 		CapDrop: []string{"ALL"}, SecurityOpt: []string{noNewPrivileges}, RestartPolicy: container.RestartPolicy{Name: body.restart},
+		Mounts:    []mount.Mount{{Type: mount.TypeVolume, Source: body.secretVolume, Target: functionSecretDir, ReadOnly: true, VolumeOptions: &mount.VolumeOptions{NoCopy: true}}},
 		Resources: container.Resources{Memory: body.memory, MemorySwap: body.memory, NanoCPUs: body.nanoCPUs, PidsLimit: &pids},
 	}, &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{netName: {}}}, nil, functionContainerName(scope))
 	if err != nil {
-		return "", fmt.Errorf("create the function runtime: %w", err)
+		return "", errors.Join(fmt.Errorf("create the function runtime: %w", err), f.removeSecretVolume(ctx, scope))
 	}
 	return created.ID, nil
 }
@@ -330,7 +350,7 @@ func (f *FunctionRuntime) removeRuntime(ctx context.Context, scope string) error
 	if err := f.engine.NetworkRemove(ctx, netName); err != nil && !errdefs.IsNotFound(err) {
 		return fmt.Errorf("remove the function runtime's network: %w", err)
 	}
-	return nil
+	return f.removeSecretVolume(ctx, scope)
 }
 
 // wantInternal: the runtime has a route off the host only when the operator gave apps egress AND the
@@ -378,9 +398,7 @@ func (f *FunctionRuntime) ensureNetwork(ctx context.Context, scope string, inter
 
 func functionEnv(spec k8s.DenoRuntimeSpec, memoryBytes int64) []string {
 	env := []string{
-		"RUNTIME_SECRET=" + spec.RuntimeSecret,
-		// The image reads its secret from a file unless told otherwise; this host still hands it over in the environment.
-		"RUNTIME_SECRET_FROM_ENV=1",
+		"RUNTIME_SECRET_FILE=" + functionSecretFile,
 		"ALLOWED_HOSTS=" + edgefn.EgressEnvValue(edgefn.MergeEgressHosts(spec.AllowedHosts, spec.PlatformHosts)),
 		"EXCALIBASE_FUNCTIONS_V2=1",
 		"EXCALIBASE_MEMORY_LIMIT_BYTES=" + strconv.FormatInt(memoryBytes, 10),
@@ -397,4 +415,77 @@ func functionConfigHash(spec k8s.DenoRuntimeSpec) string {
 	sum := sha256.Sum256([]byte(fmt.Sprint(spec.Image, "|", spec.RuntimeSecret, "|", spec.Tier, "|", spec.ProvisioningURL, "|",
 		edgefn.EgressEnvValue(edgefn.MergeEgressHosts(spec.AllowedHosts, spec.PlatformHosts)))))
 	return hex.EncodeToString(sum[:8])
+}
+
+// functionOwner names the runtime a secret volume belongs to, on the volume and on the containers that mount it.
+func functionOwner(scope string) string { return "fn-" + shortHash(scope, 12) }
+
+func (f *FunctionRuntime) secretVolumeName(scope string) string {
+	return f.apps.volumeName("fnsecret-" + shortHash(scope, 12))
+}
+
+func (f *FunctionRuntime) removeSecretVolume(ctx context.Context, scope string) error {
+	if err := f.engine.VolumeRemove(ctx, f.secretVolumeName(scope), false); err != nil && !errdefs.IsNotFound(err) {
+		return fmt.Errorf("remove the function runtime's secret volume: %w", err)
+	}
+	return nil
+}
+
+// makeSecretVolume makes the runtime's volume afresh and writes the secret in through a container of the
+// platform's tools image that is created and never started (the proxy refuses to start it). A volume the
+// last runtime left is removed first, so the file is always the current secret and nothing is left over.
+func (f *FunctionRuntime) makeSecretVolume(ctx context.Context, scope, secret string) (string, error) {
+	if f.apps.opts.ToolsImage == "" {
+		return "", errors.New("function runtimes need the disk tools image to write their secret (APP_DISK_TOOLS_IMAGE)")
+	}
+	if err := f.removeSecretVolume(ctx, scope); err != nil {
+		return "", err
+	}
+	name, owner := f.secretVolumeName(scope), functionOwner(scope)
+	if _, err := f.engine.VolumeCreate(ctx, volume.CreateOptions{Name: name, Labels: map[string]string{labelManaged: "true", engineproxy.FunctionOwnerLabel: owner}}); err != nil {
+		return "", fmt.Errorf("create the function runtime's secret volume: %w", err)
+	}
+	if err := f.fillSecretVolume(ctx, scope, name, owner, secret); err != nil {
+		return "", errors.Join(err, f.removeSecretVolume(ctx, scope))
+	}
+	return name, nil
+}
+
+func (f *FunctionRuntime) fillSecretVolume(ctx context.Context, scope, name, owner, secret string) error {
+	filler := f.secretVolumeName(scope) + "-fill"
+	if err := f.engine.ContainerRemove(ctx, filler, container.RemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
+		return fmt.Errorf("remove the secret volume's leftover filler: %w", err)
+	}
+	created, err := f.engine.ContainerCreate(ctx, &container.Config{Image: f.apps.opts.ToolsImage, Labels: map[string]string{
+		labelManaged: "true", labelComponent: componentFunctionFiller, engineproxy.SharedFillLabel: "true", engineproxy.FunctionOwnerLabel: owner,
+	}}, &container.HostConfig{
+		NetworkMode: "none", Runtime: f.opts.Sandbox, ReadonlyRootfs: true,
+		Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: name, Target: functionSecretDir, VolumeOptions: &mount.VolumeOptions{NoCopy: true}}},
+	}, &network.NetworkingConfig{}, nil, filler)
+	if err != nil {
+		return fmt.Errorf("create the secret volume's filler: %w", err)
+	}
+	copyErr := f.copySecret(ctx, created.ID, secret)
+	removeErr := f.engine.ContainerRemove(ctx, created.ID, container.RemoveOptions{Force: true})
+	return errors.Join(copyErr, removeErr)
+}
+
+// copySecret writes the one file, readable by the runtime's user alone.
+func (f *FunctionRuntime) copySecret(ctx context.Context, id, secret string) error {
+	var archive bytes.Buffer
+	writer := tar.NewWriter(&archive)
+	header := tar.Header{Name: functionSecretName, Mode: functionSecretMode, Uid: functionUID, Gid: functionUID, Typeflag: tar.TypeReg, Size: int64(len(secret))}
+	if err := writer.WriteHeader(&header); err != nil {
+		return fmt.Errorf("pack the function runtime's secret: %w", err)
+	}
+	if _, err := writer.Write([]byte(secret)); err != nil {
+		return fmt.Errorf("pack the function runtime's secret: %w", err)
+	}
+	if err := writer.Close(); err != nil {
+		return fmt.Errorf("pack the function runtime's secret: %w", err)
+	}
+	if err := f.engine.CopyToContainer(ctx, id, functionSecretDir, &archive, container.CopyToContainerOptions{}); err != nil {
+		return fmt.Errorf("write the function runtime's secret: %w", err)
+	}
+	return nil
 }

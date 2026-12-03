@@ -124,7 +124,7 @@ func TestApplyCapChangesTheCapByReplacingTheRuntimeWithTheSameConfiguration(t *t
 		t.Fatal(err)
 	}
 	before := onlyFunctionRuntime(t, engine)
-	oldID, config, secret := before.id, before.config.Labels[labelFunctionConfig], secretEnvOf(before)
+	oldID, config, secretMounts := before.id, before.config.Labels[labelFunctionConfig], slices.Clone(before.host.Mounts)
 	changed, err := host.ApplyCap(ctx, functionScope, 2*functionCap)
 	if err != nil || !changed {
 		t.Fatalf("a new cap: changed = %v, %v", changed, err)
@@ -136,8 +136,8 @@ func TestApplyCapChangesTheCapByReplacingTheRuntimeWithTheSameConfiguration(t *t
 	if after.config.Labels[labelEgressBPS] != strconv.FormatInt(2*functionCap, 10) || after.config.Labels[labelFunctionConfig] != config {
 		t.Errorf("labels %v: want the new cap and the same configuration", after.config.Labels)
 	}
-	if !slices.Contains(after.config.Env, secret) || after.host.Runtime != "runsc" || !slices.Equal(after.networks, []string{host.networkName(functionScope)}) {
-		t.Errorf("the replacement lost its secret, sandbox or network: env %v, runtime %q, networks %v", after.config.Env, after.host.Runtime, after.networks)
+	if !slices.Equal(after.host.Mounts, secretMounts) || !slices.Contains(after.config.Env, "RUNTIME_SECRET_FILE="+functionSecretFile) || after.host.Runtime != "runsc" || !slices.Equal(after.networks, []string{host.networkName(functionScope)}) {
+		t.Errorf("the replacement lost its secret mount, sandbox or network: env %v, runtime %q, networks %v", after.config.Env, after.host.Runtime, after.networks)
 	}
 	assertCapSet(t, engine, 2*functionCap)
 }

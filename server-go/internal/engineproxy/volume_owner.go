@@ -11,7 +11,14 @@ import (
 // (EXC-682). Every volume create must name an owner, and a container mounts a
 // volume only when each owner label the volume carries is the container's
 // own: an app cannot mount a sibling's disk, nor a project another's.
-var OwnerLabels = []string{"excalibase.project", "excalibase.app", "excalibase.build"}
+var OwnerLabels = []string{"excalibase.project", "excalibase.app", "excalibase.build", FunctionOwnerLabel}
+
+// FunctionOwnerLabel names the function runtime a secret volume belongs to (EXC-965). Only that
+// runtime mounts the volume, read-only, and the platform's never-started filler writes it once.
+const FunctionOwnerLabel = "excalibase.function"
+
+// componentFunctionFiller marks the container that writes a function's secret volume.
+const componentFunctionFiller = "function-secret-fill"
 
 // SharedReadOnlyLabel marks a platform-owned volume, such as the readiness probe's, that any app may
 // mount read-only and none may write. SharedFillLabel on a container lets it mount such a volume
@@ -75,7 +82,11 @@ func (c createVolumes) named() []namedVolume {
 // exist, is not managed, or belongs to someone else. The engine would create
 // a missing named volume unlabelled, so it is refused rather than created.
 func (h *Handler) requireOwnVolumes(ctx context.Context, create createVolumes) error {
-	for _, mounted := range create.named() {
+	named := create.named()
+	if err := checkFunctionRuntimeMounts(create.Labels, named); err != nil {
+		return err
+	}
+	for _, mounted := range named {
 		name := mounted.name
 		var volume struct{ Labels map[string]string }
 		err := h.inspect(ctx, volumesPath+url.PathEscape(name), &volume)
@@ -102,11 +113,49 @@ func (h *Handler) requireOwnVolumes(ctx context.Context, create createVolumes) e
 		if err := CheckVolumeOwner(name, VolumeOwners(h.policy.VolumePrefix, name, volume.Labels), create.Labels); err != nil {
 			return err
 		}
+		if err := checkFunctionVolumeMount(name, volume.Labels, mounted.readOnly, create.Labels); err != nil {
+			return err
+		}
 		if err := checkVolumeRange(name, volume.Labels, create.HostConfig.UsernsMode); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// checkFunctionRuntimeMounts: a function runtime runs tenant code, so it mounts no volume but its own
+// secret volume, one at most, and never writable.
+func checkFunctionRuntimeMounts(container map[string]string, named []namedVolume) error {
+	if container[componentLabel] != ComponentFunctionRuntime {
+		return nil
+	}
+	if len(named) > 1 {
+		return refuse("a function runtime mounts its secret volume and nothing else")
+	}
+	for _, mounted := range named {
+		if !mounted.readOnly {
+			return refuse("a function runtime mounts its secret volume read-only: %q", mounted.name)
+		}
+	}
+	return nil
+}
+
+// checkFunctionVolumeMount admits a function's secret volume to its read-only runtime, and to its
+// filler (the platform's never-started container) writable; the owner label is checked before.
+func checkFunctionVolumeMount(name string, volume map[string]string, readOnly bool, container map[string]string) error {
+	if volume[FunctionOwnerLabel] == "" {
+		if container[componentLabel] == ComponentFunctionRuntime {
+			return refuse("a function runtime mounts its own secret volume, not %q", name)
+		}
+		return nil
+	}
+	switch {
+	case container[componentLabel] == ComponentFunctionRuntime && readOnly:
+		return nil
+	case container[componentLabel] == componentFunctionFiller && container[SharedFillLabel] == "true":
+		return nil
+	}
+	return refuse("volume %q is a function's secret: only that runtime mounts it, read-only, and its filler writes it", name)
 }
 
 // checkVolumeRange: a volume that carries its app's user range is mounted only
