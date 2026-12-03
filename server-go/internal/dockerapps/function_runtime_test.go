@@ -137,6 +137,63 @@ func TestFunctionRuntimeNetworkHasEgressOnlyWhenTheOperatorGaveApps(t *testing.T
 	}
 }
 
+// k8s opens an internet rule only for a project that has an allowlist (EXC-330): with none, a runtime
+// reaches nothing off its network even where the operator gave apps egress. Platform hosts are reached
+// through the edge there, so they open no internet rule either.
+func TestFunctionRuntimeNetworkIsInternalUnlessTheProjectHasAnAllowlist(t *testing.T) {
+	for name, tc := range map[string]struct {
+		egress   bool
+		hosts    []string
+		platform []string
+		internal bool
+	}{
+		"egress and an allowlist":        {true, []string{"api.example.com"}, nil, false},
+		"egress and no allowlist":        {true, nil, nil, true},
+		"egress and platform hosts only": {true, nil, []string{"api.excalibase.test"}, true},
+		"no egress and an allowlist":     {false, []string{"api.example.com"}, nil, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			host, engine := functionRuntime(t, func(o *Options) { o.Egress = tc.egress })
+			spec := functionSpec()
+			spec.AllowedHosts, spec.PlatformHosts = tc.hosts, tc.platform
+			if err := host.Ensure(context.Background(), functionScope, spec); err != nil {
+				t.Fatal(err)
+			}
+			if got := engine.networks[host.networkName(functionScope)].options.Internal; got != tc.internal {
+				t.Fatalf("internal = %v, want %v", got, tc.internal)
+			}
+		})
+	}
+}
+
+// An engine cannot change a network's options, so a project that gains or loses its allowlist gets a
+// remade network, with provisioning back on it and the runtime on the new one.
+func TestFunctionRuntimeNetworkIsRemadeWhenTheAllowlistAppearsOrGoes(t *testing.T) {
+	host, engine := functionRuntime(t, func(o *Options) { o.Egress = true })
+	ctx := context.Background()
+	with, without := functionSpec(), functionSpec()
+	without.AllowedHosts = nil
+	netName := host.networkName(functionScope)
+	for step, tc := range []struct {
+		spec     k8s.DenoRuntimeSpec
+		internal bool
+	}{{with, false}, {without, true}, {with, false}} {
+		if err := host.Ensure(ctx, functionScope, tc.spec); err != nil {
+			t.Fatalf("step %d: %v", step, err)
+		}
+		net := engine.networks[netName]
+		if net == nil || net.options.Internal != tc.internal {
+			t.Fatalf("step %d: network %+v, want internal = %v", step, net, tc.internal)
+		}
+		if !slices.Contains(net.members, "prov") || len(net.members) != 2 {
+			t.Fatalf("step %d: members %v, want provisioning and the runtime", step, net.members)
+		}
+	}
+	if len(engine.created) != 3 {
+		t.Fatalf("%d runtimes made, want one for each of the three allowlists", len(engine.created))
+	}
+}
+
 func TestFunctionRuntimeRefusesAnUnpinnedImage(t *testing.T) {
 	host, engine := functionRuntime(t, nil)
 	spec := functionSpec()
