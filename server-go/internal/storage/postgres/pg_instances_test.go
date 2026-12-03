@@ -169,6 +169,7 @@ func seedProjectOwnedRows(t *testing.T, store *Store, projectID string) {
 		`INSERT INTO edge_functions (project_id, id, doc) VALUES ($1, 'fn', '{}'::jsonb)`,
 		`INSERT INTO edge_shared_files (project_id, path, content) VALUES ($1, '_shared/cors.ts', '')`,
 		`INSERT INTO backup_schedules (project_id, cron_spec) VALUES ($1, '0 2 * * *')`,
+		`INSERT INTO due_work (kind, project_id, due_at) VALUES ('backup', $1, now())`,
 		`INSERT INTO nats_credentials (principal, project_id, password_hash) VALUES ($1||'-nats', $1, 'h')`,
 		`INSERT INTO storage_buckets (id, project_id, name) VALUES ($1||'-bucket', $1, 'b')`,
 		`INSERT INTO storage_quota (project_id) VALUES ($1)`,
@@ -178,6 +179,7 @@ func seedProjectOwnedRows(t *testing.T, store *Store, projectID string) {
 		`INSERT INTO access_tokens (token_hash, token_prefix, user_id, name, project_id) VALUES ($1||'-tok', 'exc_', $1||'-user', 'n', $1)`,
 		`INSERT INTO request_metric_totals (project_id, family, updated_at) VALUES ($1, 'graphql', now())`,
 		`INSERT INTO log_drains (id, project_id, name, kind, cursor_ns, next_attempt_at) VALUES ($1||'-ld', $1, 'n', 'https', 0, now())`,
+		`INSERT INTO retry_attempts (project_id, attempted_at) VALUES ($1, now())`,
 	}
 	for _, stmt := range statements {
 		if _, err := store.DB().Exec(stmt, projectID); err != nil {

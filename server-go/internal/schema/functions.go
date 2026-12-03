@@ -43,10 +43,7 @@ func (i *Introspector) CreateFunction(ctx context.Context, db *sql.DB, req Creat
 	if err != nil {
 		return err
 	}
-	if _, err := db.ExecContext(ctx, stmt); err != nil {
-		return fmt.Errorf("create function: %w", err)
-	}
-	return nil
+	return i.execDDL(ctx, db, "create function", stmt)
 }
 
 func buildCreateFunctionSQL(req CreateFunctionRequest) (string, error) {
@@ -96,10 +93,7 @@ func (i *Introspector) DropFunction(ctx context.Context, db *sql.DB, schema, nam
 	if err != nil {
 		return err
 	}
-	if _, err := db.ExecContext(ctx, stmt); err != nil {
-		return fmt.Errorf("drop function: %w", err)
-	}
-	return nil
+	return i.execDDL(ctx, db, "drop function", stmt)
 }
 
 func buildDropFunctionSQL(schema, name, argTypes string) (string, error) {

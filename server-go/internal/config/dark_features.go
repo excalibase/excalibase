@@ -43,6 +43,7 @@ var featureEnv = map[features.Feature]string{
 	features.LogDeletion:        "FEATURE_LOGDELETION",
 	features.S3:                 "FEATURE_S3",
 	features.SitePreviews:       "FEATURE_SITEPREVIEWS",
+	features.AppPreviews:        "FEATURE_APPPREVIEWS",
 	features.ProxyBlock:         "FEATURE_PROXYBLOCK",
 	features.SignupGuard:        "FEATURE_SIGNUPGUARD",
 	features.OneTimeCredentials: "FEATURE_ONETIMECREDENTIALS",
@@ -69,7 +70,11 @@ var featureEnv = map[features.Feature]string{
 	features.AccessKeys:         "FEATURE_ACCESSKEYS",
 	features.ProjectStoreShadow: "FEATURE_PROJECTSTORESHADOW",
 	features.AttackView:         "FEATURE_ATTACKVIEW",
+	features.FailedRetry:        "FEATURE_FAILEDRETRY",
 	features.ProjectContainers:  "FEATURE_PROJECTCONTAINERS",
+	features.AppDiskRWOP:        "FEATURE_APP_DISK_RWOP",
+	features.TunnelTemplate:     "FEATURE_TUNNELTEMPLATE",
+	features.DocumentDBEngine:   "FEATURE_DOCUMENTDBENGINE",
 }
 
 // defaultOn are the features that are on until their variable says "false":

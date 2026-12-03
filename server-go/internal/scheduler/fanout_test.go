@@ -152,9 +152,9 @@ func TestFanout_CronTickWalksTheRegistryOnTheLeader(t *testing.T) {
 			"name", "project_id", "module_name", "export_name", "args", "schedule", "last_enqueued_at",
 		}).AddRow("nightly", "proj_a", "jobs", "sweep", []byte(`{}`), []byte(`{"kind":"hourly","minuteUTC":0}`), nil))
 	p.mock.ExpectBegin()
-	p.mock.ExpectExec("INSERT INTO excalibase.excalibase_scheduled_functions").
-		WillReturnResult(sqlmock.NewResult(0, 1))
 	p.mock.ExpectExec("UPDATE excalibase.excalibase_cron_jobs").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	p.mock.ExpectExec("INSERT INTO excalibase.excalibase_scheduled_functions").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	p.mock.ExpectCommit()
 

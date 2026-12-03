@@ -17,6 +17,17 @@ type NodePlacement interface {
 	RequireNodeCount(ctx context.Context, tier domain.TierType, instances int) error
 }
 
+// planEditGuard is the node check for saving a plan's instance count, which asks nothing while copies are
+// each database's own choice. *service.ProvisioningService implements it.
+type planEditGuard interface {
+	RequireNodesForPlanEdit(ctx context.Context, tier domain.TierType, instances int) error
+}
+
+var (
+	_ planEditGuard = (*service.ProvisioningService)(nil)
+	_ copiesGuard   = (*service.ProvisioningService)(nil)
+)
+
 // errNodePlacementUnchecked refuses a plan change nothing could check.
 const errNodePlacementUnchecked = "the platform's nodes could not be checked for this plan"
 

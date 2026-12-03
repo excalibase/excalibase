@@ -15,16 +15,23 @@ import (
 // a request names must be public (Studio's default) or that database.
 type MySQLCatalog struct {
 	statementTimeout time.Duration
+	lockPolicy       LockPolicy
 	kill             MySQLKiller
 }
 
 func NewMySQLCatalog() *MySQLCatalog {
-	return &MySQLCatalog{statementTimeout: defaultStatementTimeout, kill: killThroughPool}
+	return &MySQLCatalog{statementTimeout: defaultStatementTimeout, lockPolicy: DefaultLockPolicy(), kill: killThroughPool}
 }
 
 // WithStatementTimeout bounds every statement the SQL runner executes.
 func (m *MySQLCatalog) WithStatementTimeout(d time.Duration) *MySQLCatalog {
 	m.statementTimeout = d
+	return m
+}
+
+// WithLockPolicy sets how long SQL waits for a lock and how often it is retried.
+func (m *MySQLCatalog) WithLockPolicy(policy LockPolicy) *MySQLCatalog {
+	m.lockPolicy = policy
 	return m
 }
 

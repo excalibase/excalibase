@@ -215,13 +215,6 @@ WHERE table_schema = ? AND index_name = ?`, database, name)
 	return invalidInput("index %q exists on several tables (%s); drop it with SQL", name, strings.Join(tables, ", "))
 }
 
-func (m *MySQLCatalog) exec(ctx context.Context, db *sql.DB, action, statement string) error {
-	if _, err := db.ExecContext(ctx, statement); err != nil {
-		return fmt.Errorf("%s: %w", action, err)
-	}
-	return nil
-}
-
 func queryStrings(ctx context.Context, db *sql.DB, query string, args ...interface{}) ([]string, error) {
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {

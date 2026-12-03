@@ -180,7 +180,8 @@ func edgeCA(apps config.SingleHostAppsConfig) func(context.Context) ([]byte, err
 // mcpSettings: on a single host the probes reach the platform's names and its apps through the edge
 // (EXC-608); elsewhere they go where DNS says.
 func mcpSettings(cfg config.AppConfig) mcpserver.Settings {
-	settings := mcpserver.Settings{PublicBaseURL: cfg.PublicBaseURL, StudioURL: cfg.StudioURL, DataPlaneURL: cfg.MCPDataPlaneURL}
+	settings := mcpserver.Settings{PublicBaseURL: cfg.PublicBaseURL, StudioURL: cfg.StudioURL, DataPlaneURL: cfg.MCPDataPlaneURL,
+		FunctionsUnavailable: !cfg.FunctionsAvailable()}
 	apps := cfg.SingleHostApps
 	if cfg.ProvisionerMode != "docker" || apps.EdgeTLSAddress == "" {
 		return settings

@@ -278,6 +278,8 @@ render COMPOSE_PROFILES=hostlogs,logdrains FEATURE_HOSTLOGS=true FEATURE_LOGDRAI
 # Previews (EXC-660): the flag reaches provisioning.
 render FEATURE_SITEPREVIEWS=true | grep -q 'FEATURE_SITEPREVIEWS: "true"' \
   || { echo "FEATURE_SITEPREVIEWS=true does not reach provisioning" >&2; exit 1; }
+render FEATURE_APPPREVIEWS=true | grep -q 'FEATURE_APPPREVIEWS: "true"' \
+  || { echo "FEATURE_APPPREVIEWS=true does not reach provisioning" >&2; exit 1; }
 # MCP invoke_function (EXC-684): the flag reaches provisioning.
 render FEATURE_FUNCTIONINVOKE=true | grep -q 'FEATURE_FUNCTIONINVOKE: "true"' \
   || { echo "FEATURE_FUNCTIONINVOKE=true does not reach provisioning" >&2; exit 1; }

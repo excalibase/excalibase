@@ -629,6 +629,7 @@ var projectOwnedTables = []projectOwnedTable{
 	{"edge_functions", `DELETE FROM edge_functions WHERE project_id = $1`},
 	{"edge_shared_files", `DELETE FROM edge_shared_files WHERE project_id = $1`},
 	{"backup_schedules", `DELETE FROM backup_schedules WHERE project_id = $1`},
+	{"due_work", `DELETE FROM due_work WHERE project_id = $1`},
 	{"nats_credentials", `DELETE FROM nats_credentials WHERE project_id = $1`},
 	{"storage_buckets", `DELETE FROM storage_buckets WHERE project_id = $1`}, // storage_objects cascade from these
 	{"storage_quota", `DELETE FROM storage_quota WHERE project_id = $1`},
@@ -636,6 +637,8 @@ var projectOwnedTables = []projectOwnedTable{
 	// Running counters, not history: a later project with this id starts from zero.
 	{"request_metric_totals", `DELETE FROM request_metric_totals WHERE project_id = $1`},
 	{"log_drains", `DELETE FROM log_drains WHERE project_id = $1`},
+	// The retry cap's counter, not history: it means nothing once the project is gone.
+	{"retry_attempts", `DELETE FROM retry_attempts WHERE project_id = $1`},
 }
 
 // projectOwnedTable pairs a table with its constant delete statement.

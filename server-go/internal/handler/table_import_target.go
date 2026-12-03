@@ -28,7 +28,7 @@ func (h *SchemaHandler) NewImportTarget(loader tableimport.Loader) TableLoader {
 
 func (t *projectImportTarget) Load(ctx context.Context, projectID string, opts tableimport.Options, src tableimport.RecordReader, estimatedBytes int64) (tableimport.Result, error) {
 	if !isValidID(projectID) {
-		return tableimport.Result{}, badRequest("invalid project id")
+		return tableimport.Result{}, badRequest(invalidProjectIDMessage)
 	}
 	db, err := t.pools.Open(ctx, projectID)
 	if err != nil {

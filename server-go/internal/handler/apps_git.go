@@ -22,6 +22,7 @@ import (
 // AppGitHandler serves git builds of apps.
 type AppGitHandler struct {
 	builds *sitebuilds.Service
+	audit  auditWriter
 }
 
 func NewAppGitHandler(service *sitebuilds.Service) *AppGitHandler {
@@ -205,6 +206,8 @@ func writeAppGitError(w http.ResponseWriter, err error) {
 	var limited *sitebuilds.AppBuildRateLimitError
 	switch {
 	case errors.Is(err, apphost.ErrAppNotFound):
+		httpError(w, errNotFound, http.StatusNotFound)
+	case errors.Is(err, sitebuilds.ErrAppPreviewsOff):
 		httpError(w, errNotFound, http.StatusNotFound)
 	case errors.Is(err, sitebuilds.ErrAppBuildsOff):
 		httpError(w, err.Error(), http.StatusServiceUnavailable)

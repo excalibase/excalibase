@@ -406,3 +406,21 @@ func TestSingleHostRestoredRowsRecordOneCopy(t *testing.T) {
 		t.Errorf("a restored MySQL container records %v copies, want 1", mysqlRow.Copies)
 	}
 }
+
+// A count that cannot be recorded puts the cluster and the budget back to what they were.
+func TestSetCopies_PostgresRecordFailureRevertsTheClusterAndTheBudget(t *testing.T) {
+	svc, _, mock := setupCopiesTest(t)
+	reserver := &recordingReserver{held: planbudget.Reservation{PerCopy: planbudget.Size{CPUMilli: 500}, Copies: 1}}
+	svc.reserver = reserver
+	svc.store = &copiesRecorderFailing{copiesStore: svc.store.(copiesStore), failFrom: 1}
+	err := svc.SetCopies(context.Background(), testOpsDB, 3)
+	if err == nil || !strings.Contains(err.Error(), "record 3 copies") {
+		t.Fatalf("err = %v, want the record failure", err)
+	}
+	if got := opsInstances(t, mock); got != 1 {
+		t.Errorf("instances = %d, want the cluster back at 1", got)
+	}
+	if len(reserver.restored) != 1 || reserver.restored[0].Copies != 1 {
+		t.Errorf("restored = %+v, want the one copy put back", reserver.restored)
+	}
+}

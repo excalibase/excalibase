@@ -186,6 +186,16 @@ func TestDarkFeatures_TemplateCatalogVariable(t *testing.T) {
 	}
 }
 
+// EXC-926: the chart and the single-host compose file set this exact name; off unless set.
+func TestDarkFeatures_TunnelTemplateVariable(t *testing.T) {
+	if got := featureEnv[features.TunnelTemplate]; got != "FEATURE_TUNNELTEMPLATE" {
+		t.Errorf("tunnel template variable = %q", got)
+	}
+	if defaultOn[features.TunnelTemplate] {
+		t.Error("the tunnel template ships off")
+	}
+}
+
 // EXC-672: the single-host compose file sets this exact name; Kubernetes has its own Loki.
 func TestDarkFeatures_HostLogsIsOnOnlyOnASingleHost(t *testing.T) {
 	if got := featureEnv[features.HostLogs]; got != "FEATURE_HOSTLOGS" {
@@ -312,5 +322,16 @@ func TestDarkFeatures_CrashLoopGuardIsKubernetesOnly(t *testing.T) {
 	cfg.ProvisionerMode = "docker"
 	if cfg.Features().Enabled(context.Background(), features.CrashLoopGuard) {
 		t.Fatal("on for a single host, where nothing can feed it")
+	}
+}
+
+// EXC-762: the chart and the single-host compose file set this exact name, and
+// the retry of a failed project ships dark.
+func TestDarkFeatures_FailedRetryVariable(t *testing.T) {
+	if got := featureEnv[features.FailedRetry]; got != "FEATURE_FAILEDRETRY" {
+		t.Fatalf("failed retry variable = %q, want FEATURE_FAILEDRETRY", got)
+	}
+	if defaultOn[features.FailedRetry] {
+		t.Fatal("failedretry must ship off")
 	}
 }

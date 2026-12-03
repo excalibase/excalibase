@@ -72,6 +72,29 @@ back (`remove_cors_origin`, `remove_app_domain`, `remove_site_domain`, `remove_s
 `disconnect_app_repo`, `disconnect_site_repo`, `set_permission` with `remove`, `set_realtime`). Keep a client on
 `read_only=true` to stop the first group.
 
+## Schema change advice
+
+`execute_sql` reads each statement for what it would lock or break and says so in its answer:
+`advice` lists the findings (`code`, `severity`, `message`, `statement`, and where one exists `safeSql`
+and `followUp`), and `safeQuery` is the script with the safer versions swapped in. It only advises: the
+statement still runs as written. Pass `check_only: true` to get the advice without running anything. The same
+fields come back from `POST /api/schema/{id}/query` and `POST /api/schema/{id}/ddl` (`advice`, `safeSql`);
+`POST /api/schema/{id}/check` with `{"query": ...}` returns them and runs nothing. A script that holds other statements gets
+no `safeQuery` when a safe version must run outside a transaction (`runOutsideTransaction`, such as `CONCURRENTLY`): run
+that statement on its own. Studio's SQL editor holds a flagged schema change and offers "Use the safe version" or "Run anyway".
+
+It flags, on Postgres: `CREATE INDEX` without `CONCURRENTLY`; `ADD CONSTRAINT` (check or foreign key) without
+`NOT VALID`; `ADD COLUMN` with a volatile default, an identity or serial column or a stored generated column;
+`ALTER COLUMN ... TYPE`; `SET NOT NULL`; `DROP COLUMN`, `DROP TABLE` and renames. On MySQL: an `ALTER TABLE` or
+`CREATE INDEX` that does not name an `ALGORITHM`, adding an `AUTO_INCREMENT` column or a `FULLTEXT` index, `DROP TABLE`,
+and `DROP`, `RENAME` or `CHANGE` of a column. The guides are `docs/schema-changes-postgres.md` and `docs/schema-changes-mysql.md`.
+
+It also names the GraphQL fields and REST endpoints a change breaks (codes starting `api_`, with `graphql` and `rest`
+lists): a dropped or renamed table or column, a changed GraphQL type, a newly required input and a relationship field
+that goes away. A statement it cannot read comes back as an `api_unchecked` note, and nothing is claimed about it.
+`/query`, `/ddl` and `/check` all return these, read from the schema as it is before anything runs; `/check` still runs nothing.
+DDL that a function or procedure runs is invisible to the checker, so calling one is never checked.
+
 ## Tools
 
 | Tool | Route |

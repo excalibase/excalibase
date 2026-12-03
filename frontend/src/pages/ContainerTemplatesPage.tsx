@@ -27,12 +27,19 @@ import {
   secondaryButton,
 } from '../components/containers/ContainerBits';
 import type { Tone } from '../components/containers/appCopy';
+import { TemplateInputs, inputsFilled } from '../components/containers/TemplateInputs';
 
 const SOURCE_TEXT: Record<TemplateVar['source'], string> = {
   literal: '',
   generated: 'generated on deploy, kept as a secret',
   database: "from this project's database",
   app: 'from an app in this template',
+  input: 'typed in by you on deploy, kept as a secret',
+};
+
+// Step-by-step guides for templates that need set-up outside Excalibase.
+const TEMPLATE_GUIDES: Record<string, string> = {
+  'cloudflare-tunnel': 'https://github.com/excalibase/excalibase/blob/main/docs/cloudflare-tunnel.md',
 };
 
 const CATEGORY_TEXT: Record<TemplateCategory, string> = {
@@ -43,6 +50,7 @@ const CATEGORY_TEXT: Record<TemplateCategory, string> = {
   search: 'Search',
   monitoring: 'Monitoring',
   analytics: 'Analytics',
+  network: 'Network',
 };
 
 function costLine(t: AppTemplate): string {
@@ -176,13 +184,21 @@ function Deployed({ projectId, result }: { readonly projectId: string; readonly 
 function TemplateCard({ projectId, template }: { readonly projectId: string; readonly template: AppTemplate }) {
   const [open, setOpen] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [values, setValues] = useState<Record<string, string>>({});
   const deploy = useDeployTemplate(projectId);
   const network = networkLine(template);
   const turnsOnNetwork = template.needsPrivateNetwork && !template.fit.privateNetworkOn;
+  const inputs = template.inputs ?? [];
+  const guide = TEMPLATE_GUIDES[template.id];
 
-  const confirm = () => {
+  const close = () => {
     setConfirming(false);
-    deploy.mutate({ templateId: template.id, confirmPrivateNetwork: turnsOnNetwork });
+    setValues({});
+  };
+  const confirm = () => {
+    const typed = inputs.length > 0 ? values : undefined;
+    close();
+    deploy.mutate({ templateId: template.id, confirmPrivateNetwork: turnsOnNetwork, inputs: typed });
   };
 
   return (
@@ -210,6 +226,11 @@ function TemplateCard({ projectId, template }: { readonly projectId: string; rea
         <p className="text-xs text-text-tertiary mt-1" data-testid="template-license">
           Licence: {template.license}
         </p>
+      )}
+      {guide && (
+        <a href={guide} target="_blank" rel="noreferrer" className="text-xs text-purple-400 hover:underline" data-testid="template-guide">
+          Set-up guide
+        </a>
       )}
       <p className="text-xs text-text-secondary mt-2" data-testid="template-cost">{costLine(template)}</p>
       {network && (
@@ -250,11 +271,25 @@ function TemplateCard({ projectId, template }: { readonly projectId: string; rea
               " It also turns on the project's private network: every app in this project will be able to connect to every other app in it."}{' '}
             If it cannot create them all, it removes what it created. A first deploy that fails stays on its app, to read and deploy again.
           </p>
+          {inputs.length > 0 && (
+            <TemplateInputs
+              templateId={template.id}
+              inputs={inputs}
+              values={values}
+              onChange={(name, value) => setValues((current) => ({ ...current, [name]: value }))}
+            />
+          )}
           <div className="mt-2 flex gap-2">
-            <button type="button" className={primaryButton} onClick={confirm} data-testid={`template-confirm-${template.id}`}>
+            <button
+              type="button"
+              className={primaryButton}
+              onClick={confirm}
+              disabled={!inputsFilled(inputs, values)}
+              data-testid={`template-confirm-${template.id}`}
+            >
               {turnsOnNetwork ? 'Turn on the network and deploy' : 'Deploy'}
             </button>
-            <button type="button" className={secondaryButton} onClick={() => setConfirming(false)}>
+            <button type="button" className={secondaryButton} onClick={close}>
               Cancel
             </button>
           </div>

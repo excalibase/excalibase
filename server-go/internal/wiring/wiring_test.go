@@ -13,6 +13,7 @@ func fullyWired() Deps {
 		SchedulerInvoker:  true,
 		SchedulerProjects: true,
 		ProjectDB:         true,
+		DueWorkStore:      true,
 		CronLeader:        true,
 		PauseService:      true,
 		FunctionRuntime:   true,
@@ -25,6 +26,7 @@ func fullyWired() Deps {
 func allOn() config.AppConfig {
 	return config.AppConfig{
 		SchedulerEnabled: true,
+		DueWorkEnabled:   true,
 		AutoMigrate:      true,
 		AutoPauseEnabled: true,
 		JWTRequireAud:    true,
@@ -47,6 +49,7 @@ func TestCheck_PassesWhenEverythingIsWired(t *testing.T) {
 func TestCheck_FailsForEachEnabledButUnwiredFeature(t *testing.T) {
 	cases := map[string]func(*Deps){
 		"EXCALIBASE_SCHEDULER_ENABLED": func(d *Deps) { d.SchedulerInvoker = false },
+		"EXCALIBASE_DUE_WORK_ENABLED":  func(d *Deps) { d.DueWorkStore = false },
 		"EXCALIBASE_AUTO_MIGRATE":      func(d *Deps) { d.ProjectDB = false },
 		"EXCALIBASE_AUTOPAUSE_ENABLED": func(d *Deps) { d.PauseService = false },
 		"EXCALIBASE_FN_REPLAY_ENABLED": func(d *Deps) { d.FunctionRuntime = false },
@@ -82,7 +85,7 @@ func TestCheck_ReportsEveryGapAtOnce(t *testing.T) {
 		t.Fatal("nothing wired: want an error")
 	}
 	for _, flag := range []string{
-		"EXCALIBASE_SCHEDULER_ENABLED", "EXCALIBASE_AUTO_MIGRATE", "EXCALIBASE_AUTOPAUSE_ENABLED",
+		"EXCALIBASE_SCHEDULER_ENABLED", "EXCALIBASE_DUE_WORK_ENABLED", "EXCALIBASE_AUTO_MIGRATE", "EXCALIBASE_AUTOPAUSE_ENABLED",
 		"EXCALIBASE_FN_REPLAY_ENABLED",
 	} {
 		if !strings.Contains(err.Error(), flag) {
@@ -221,5 +224,17 @@ func TestCheck_KubernetesBackupsNeedATemporaryCredentialProvider(t *testing.T) {
 		if err := Check(Features(cfg, fullyWired())); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// Due work without the function scheduler runs backups only, so it needs the
+// store and nothing of the function runtime.
+func TestCheck_DueWorkWithoutTheFunctionSchedulerNeedsOnlyItsStore(t *testing.T) {
+	cfg := config.AppConfig{DueWorkEnabled: true}
+	if err := Check(Features(cfg, Deps{DueWorkStore: true})); err != nil {
+		t.Fatalf("backup-only due work refused: %v", err)
+	}
+	if err := Check(Features(cfg, Deps{})); err == nil {
+		t.Fatal("due work with no store must still fail the boot")
 	}
 }

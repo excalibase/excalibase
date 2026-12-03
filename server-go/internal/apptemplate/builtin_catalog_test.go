@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-var catalogIDs = []string{"valkey", "rabbitmq"}
+var catalogIDs = []string{"valkey", "rabbitmq", "cloudflare-tunnel"}
 
 func TestBuiltinCatalogIsMarkedApartFromTheStarters(t *testing.T) {
 	catalog, err := Builtins()
@@ -100,7 +100,7 @@ func TestCatalogStatesMemoryAboveFree(t *testing.T) {
 	}
 }
 
-// Generated passwords never appear in a template; each service gets its own.
+// Passwords never appear in a template: each service generates its own or takes the deployer's as an input.
 func TestCatalogGeneratesItsSecrets(t *testing.T) {
 	catalog, err := Builtins()
 	if err != nil {
@@ -108,7 +108,7 @@ func TestCatalogGeneratesItsSecrets(t *testing.T) {
 	}
 	for _, id := range catalogIDs {
 		tpl, _ := catalog.Get(id)
-		if tpl == nil || !tpl.Facts().GeneratesSecrets {
+		if tpl == nil || (!tpl.Facts().GeneratesSecrets && !tpl.Facts().TakesInputs) {
 			t.Errorf("%s generates its credentials", id)
 		}
 		if tpl != nil && strings.Contains(strings.ToLower(tpl.Source), "password: ") {

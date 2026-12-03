@@ -82,6 +82,18 @@ Off by default (Helm `env.FEATURE_PROJECTSTORESHADOW`, or `.env` on a single hos
 
 Off by default (Helm `features.projectContainers`, or `.env` on a single host; same on both). On, a project can be created empty (`POST /api/projects`), listed with what it holds (`GET /api/projects`, `GET /api/projects/{id}/services`) and deleted while it holds nothing (`DELETE /api/projects/{id}`). Creating takes a project slot of the org's plan. Off, none of these routes is mounted and a `prj-` id is an unknown project everywhere. Turn it on only once every instance runs the release that counts slots by container (R3), because an older binary does not see an empty container and would hand out its slot again.
 
+#### DocumentDB projects served by the engine (EXC-930, `FEATURE_DOCUMENTDBENGINE`)
+
+Off by default (Helm `env.FEATURE_DOCUMENTDBENGINE`, or `.env` on a single host; same on both; needs `DOCUMENTDB_ENABLED`). The engine can serve a DocumentDB project as a document database (GraphQL and REST over its collections), from a vault record of its own. On:
+
+- A **new** DocumentDB project gets, at creation, a Mongo login for the engine (`excalibase_engine`, a user of the project's own cluster with its own password, not shown anywhere) and a record `credentials/excalibase_document`: `engine: documentdb`, the gateway's address (the gateway Service on Kubernetes, the database container on a single host), port 10260, the project's database, the login, `tls: required`, the gateway's CA, and `collections`.
+- The engine login holds `documentdb_admin_role` (upstream's readWriteAnyDatabase plus clusterAdmin) and, besides the Mongo users group every Mongo login belongs to, no other grant. A narrower role does not work on the pinned extension (v0.117-0): `documentdb_readwrite_role` alone is refused on the catalog and on every collection's data table, so the engine could neither create nor write a collection. The role is scoped to the project's own cluster, which has its own gateway, CA and certificate, so it reaches no other project. A test pins the exact grants.
+- Collections are **declared**, never sampled: `PUT /api/provision/{projectId}/documentdb/collections/` with the engine's collections file as JSON (`[{"name":"orders","fields":{"owner":"string","qty":"int"}}]`; Admin+; `GET` reads it back). A project that has declared nothing keeps being served to the engine as its Postgres record, exactly as before; declaring is what switches it. Declaring `[]` switches it back.
+- The vault answers the engine's read of `credentials/excalibase_app` with the document record only for a service principal, only for a DocumentDB project, only while its collections are declared. Everyone and everything else (Studio, backups, a human admin) still reads the Postgres record.
+- **Existing** DocumentDB projects are filled in by a sync that runs on the leader every five minutes (and once at start): for each ACTIVE DocumentDB project that has declared collections it makes the login and record, refreshes them when the gateway's CA or address changed, and does nothing otherwise. It skips a suspended organisation's projects and gives each project three minutes. It is idempotent, logs outcomes and never a secret, refuses a project with no collections before it touches anything (on Kubernetes the gateway Service is still brought up to date before the CA is read, and a project with no readable CA is refused after that), and touches no project but its own. Projects that are not DocumentDB are never looked at.
+
+The login is a `documentdb_admin_role` member (the only read-write role the pinned gateway has); each project has its own cluster, gateway, CA and login, and the record reaches only that cluster. Turning the flag off stops the sync and the vault's substitution at once: the engine goes back to the Postgres record. Logins and records already made stay and are deleted with the project.
+
 #### Access keys (EXC-763, `FEATURE_ACCESSKEYS`)
 
 Off by default (Helm `env.FEATURE_ACCESSKEYS`, or `.env` on a single host; same on both). On, `POST /api/auth/tokens` mints an **access key** instead of an `excb_` token: a public **access key ID** (`EXCK` and 16 characters, safe to log and show) and a **secret access key** (43 characters, shown once). Clients send one header, `Authorization: Bearer <accessKeyId>.<secretAccessKey>`, which is the `token` field of the response; nothing about MCP, the SDK or a script changes except the string.
@@ -887,6 +899,16 @@ off rather than stalling every other tenant's tasks. A claimed task that no
 replica finishes is taken back after `EXCALIBASE_SCHEDULER_CLAIM_LEASE_MS`
 (default 300000), spending one attempt so a poison task ends `failed`.
 
+SQL and schema changes run for a customer (Studio's SQL editor and its table, column, index,
+function, trigger, policy and extension editors, the schema REST API, and MCP's `execute_sql`
+and `apply_migration`) wait `EXCALIBASE_SQL_LOCK_TIMEOUT_MS` (default 5000) for a lock, are
+retried `EXCALIBASE_SQL_LOCK_RETRIES` times (default 3, 0 turns retries off) with a doubling
+backoff, then answer that the table is busy (HTTP 409 on the structured routes) with a guide
+link. On MySQL both `lock_wait_timeout` and `innodb_lock_wait_timeout` are set, in whole
+seconds. SQL that sets `lock_timeout` (Postgres) or `lock_wait_timeout` /
+`innodb_lock_wait_timeout` (MySQL) itself keeps its own value and is not retried.
+See `docs/schema-changes-postgres.md` and `docs/schema-changes-mysql.md`.
+
 Taking a lease waits at most 2s for a pool connection. A burst of lifecycle
 calls therefore degrades into `409 project is busy` rather than parking every
 request on a drained pool.
@@ -1173,6 +1195,7 @@ and incident response, but a project-bound PAT still confines them.
 | `DELETE /api/provision/{id}`, `/credentials`, `/credentials/rotate`, `/deletion-protection`, `/pause`, `/resume`, `/backups/purge` | Admin | lifecycle + secrets |
 | `/api/provision/{id}/backup/*`, `/snapshot/*` | Admin | dump/restore are destructive and exfil-capable |
 | `POST /api/provision/{id}/backup/copy` | Admin | a new project in the source's organisation from its backups, at `now` (a backup is taken first), `latest` or a `time`; needs backups on and a free project slot; audited as `database.copy` (ids and point only); unmounted while `dbcopy` is off |
+| `POST /api/provision/{id}/retry` | Admin | flag `failedretry`; unmounted while off. Builds a failed, fully rolled-back project's database again under its own id and namespace; takes no body; at most 3 attempts an hour with a 5 minute cooldown (429 with `Retry-After`); 409 while the old namespace or its backups are still being cleared (not counted as an attempt); new owner password shown once; Kubernetes only until the single-host phase ships |
 | `GET /api/provision/{id}/major-upgrade/` | Viewer | flag `majorupgrade`; unmounted while off |
 | `POST /api/provision/{id}/major-upgrade/` | Admin | flag `majorupgrade`; one-way, takes a backup first |
 | `GET /api/schema/{id}/*` | Viewer | browse |
