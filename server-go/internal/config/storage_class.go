@@ -38,8 +38,19 @@ func (c AppConfig) TenantStorageClassPolicy() StorageClassPolicy {
 	return StorageClassPolicy{Default: c.TenantStorageClass, Allowed: slices.Clone(c.TenantStorageClasses)}
 }
 
+// AppDiskClass is the StorageClass an app's disk is claimed on.
+func (c AppConfig) AppDiskClass() string {
+	if c.AppDiskStorageClass != "" {
+		return c.AppDiskStorageClass
+	}
+	return c.TenantStorageClass
+}
+
 func (c AppConfig) validateTenantStorageClasses() error {
 	names := c.TenantStorageClasses
+	if c.AppDiskStorageClass != "" {
+		names = append([]string{c.AppDiskStorageClass}, names...)
+	}
 	if c.TenantStorageClass != "" {
 		names = append([]string{c.TenantStorageClass}, names...)
 	}
