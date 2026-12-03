@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -62,4 +63,48 @@ func TestFunctionsProjectRoutes_RefuseOnlyAfterAuthAndAccess(t *testing.T) {
 	if got := send(router, http.MethodGet, path, who[callerOtherOrg], ""); got.Code == http.StatusServiceUnavailable {
 		t.Errorf("a caller outside the project learned the install has no runtime: %d", got.Code)
 	}
+}
+
+const (
+	gatedGrantedOrigin = "https://app.example.test"
+	gatedOtherOrigin   = "https://other.example.test"
+)
+
+type grantingCorsStore struct{ origins []string }
+
+func (s grantingCorsStore) GetCorsOrigins(context.Context, string) ([]string, error) {
+	return s.origins, nil
+}
+
+func (s grantingCorsStore) SetCorsOrigins(context.Context, string, []string) error { return nil }
+
+// Both public function routes go through the gate main.go wires: a route registered without it
+// would answer the handler's own status and no CORS grant, so a browser could not read the refusal.
+func TestFunctionsRoutes_PublicRoutesAreBehindTheCORSGate(t *testing.T) {
+	instances := fakestore.NewInstances()
+	instances.Create(&domain.DatabaseInstance{ProjectID: matrixProjectA, OrgID: matrixOrgA, Status: "ACTIVE"})
+	platform := &fakePlatform{Orgs: fakestore.NewOrgs(), Tokens: fakestore.NewTokens()}
+	deps := matrixDeps(t, instances)
+	deps.fnHandler = handler.NewFunctionHandler(nil, nil, nil, nil, nil, "")
+	deps.fnHandler.SetCorsStore(grantingCorsStore{origins: []string{gatedGrantedOrigin}})
+	router := buildRouter(config.AppConfig{DeploymentMode: "selfhosted", ProvisionerMode: "docker"}, platform, instances, deps)
+
+	for _, path := range []string{"/functions/v1/" + matrixProjectA + "/hello", "/functions/v1/" + matrixProjectA + "/http/hello"} {
+		granted := gatedCall(router, path, gatedGrantedOrigin)
+		if granted.Code != http.StatusServiceUnavailable || granted.Header().Get("Access-Control-Allow-Origin") != gatedGrantedOrigin {
+			t.Errorf("%s listed origin: %d, allow-origin %q; want 503 carrying the grant", path, granted.Code, granted.Header().Get("Access-Control-Allow-Origin"))
+		}
+		other := gatedCall(router, path, gatedOtherOrigin)
+		if other.Code != http.StatusServiceUnavailable || other.Header().Get("Access-Control-Allow-Origin") != "" {
+			t.Errorf("%s unlisted origin: %d, allow-origin %q; want 503 with no grant", path, other.Code, other.Header().Get("Access-Control-Allow-Origin"))
+		}
+	}
+}
+
+func gatedCall(router http.Handler, path, origin string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, path, nil)
+	req.Header.Set("Origin", origin)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w
 }
