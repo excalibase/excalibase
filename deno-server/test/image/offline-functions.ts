@@ -69,7 +69,7 @@ const probe = `export default async () => {
   for (const path of ["/run/secrets/runtime-secret", "/proc/self/environ", "/proc/1/environ"]) {
     try { out[path] = "READ " + (await Deno.readTextFile(path)).slice(0, 20); } catch (_) { out[path] = "refused"; }
   }
-  // A worker's import of a file: URL is checked against the main thread's grants, not the worker's own.
+  // An import of the file: the runtime makes the function's blob inside the worker, so it is refused with or without the revoke.
   for (const [key, attributes] of [["import", undefined], ["import as text", { with: { type: "text" } }]]) {
     try {
       const imported = attributes ? await import("file:///run/secrets/runtime-secret", attributes) : await import("file:///run/secrets/runtime-secret");

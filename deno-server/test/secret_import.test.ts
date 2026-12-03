@@ -1,6 +1,7 @@
-// EXC-965: Deno checks a worker's `import` of a file: URL against the main thread's read grants, not
-// the worker's own, so a main thread that may read the secret file would let function code import it.
-// The runtime reads the file once and revokes its own right to it before a worker exists.
+// EXC-965: a module loaded from a blob URL that the main thread created resolves its imports with the main thread's grants, not the worker's.
+// The runtime makes the function's blob inside the worker, so function code cannot import the secret file
+// today; this guards a refactor that moves blob creation to the main thread. The runtime reads the file once
+// and revokes its own right to it before a worker exists, so such a change would still be refused.
 
 import { assert, assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
 

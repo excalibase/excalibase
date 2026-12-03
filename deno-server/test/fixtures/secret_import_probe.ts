@@ -1,4 +1,4 @@
-// Run by secret_import.test.ts: a main thread that may read the secret file loads it the way server.ts
+// Run by secret_import.test.ts: the user module's blob is made on the main thread here (the runtime makes it in the worker), and a main thread that may read the secret file loads it the way server.ts
 // does, then boots a worker with a scoped read grant (as worker_boot.ts does) that tries to import it.
 import { loadAndSealRuntimeSecret } from "../../runtime/runtime_secret.ts";
 

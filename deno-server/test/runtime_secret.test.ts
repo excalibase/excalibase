@@ -11,7 +11,7 @@ export default async () => {
   for (const path of ["RUNTIME_SECRET_FILE_PATH", "/proc/self/environ", "/proc/1/environ", "/run/secrets/runtime-secret"]) {
     try { out[path] = "READ " + (await Deno.readTextFile(path)).slice(0, 40); } catch (_) { out[path] = "refused"; }
   }
-  // A worker's import of a file: URL is checked against the main thread's grants, not its own.
+  // An import of the file is refused; the runtime makes the function's blob inside the worker.
   for (const spec of [{ with: undefined }, { with: { type: "text" } }]) {
     const key = "import" + (spec.with ? " as text" : "");
     try {

@@ -10,9 +10,8 @@ interface Env {
 }
 
 /**
- * Withdraws the main thread's own right to read the secret file. Deno checks a worker's `import` of a
- * file: URL against the main thread's grants, not the worker's, so as long as the main thread may read
- * the file, function code can `import` it and read the secret.
+ * Withdraws the main thread's own right to read the secret file. A module loaded from a blob URL the main
+ * thread created resolves its imports with the main thread's grants, not the worker's, so a function whose blob moved to the main thread could `import` the file while the main thread may read it. The runtime makes the blob inside the worker today; this is defence in depth.
  */
 export function revokeSecretFileRead(env: Env, revoke: (path: string) => void): void {
   const file = env.get("RUNTIME_SECRET_FILE");

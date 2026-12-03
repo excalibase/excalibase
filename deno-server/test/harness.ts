@@ -156,9 +156,8 @@ export async function startRuntime(opts: RuntimeOptions = {}): Promise<RuntimeHa
       // The main thread reads the vendored lib and Deno's module cache.
       // Workers remain read-limited (--allow-read here applies to the parent
       // process, not the worker permissions object passed to `new Worker`).
-      // With a secret file the main thread is scoped as the image scopes it: a worker's `import` of a
-      // file: URL is checked against the main thread's grants, so a blanket grant would let function
-      // code import the secret until the runtime revokes it.
+      // With a secret file the main thread is scoped as the image scopes it: the runtime revokes its
+      // own right to the file after reading it, and a blanket grant would hide that.
       opts.secretFile ? `--allow-read=${scopedReads(env.RUNTIME_SECRET_FILE).join(",")}` : "--allow-read",
       "--unstable-worker-options",
       SERVER_PATH,
