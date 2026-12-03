@@ -35,7 +35,8 @@ func newBudgetFixture(t *testing.T, name string, cpuMilli int) budgetFixture {
 	for _, statement := range []string{
 		fmt.Sprintf(`INSERT INTO users (id, username, email, password_hash) VALUES ('%[1]s', '%[1]s', '%[1]s@x.test', 'x')`, user),
 		fmt.Sprintf(`INSERT INTO orgs (id, name, slug, tier, owner_id) VALUES ('%[1]s', '%[1]s', '%[1]s', 'STANDARD', '%[2]s')`, org, user),
-		fmt.Sprintf(`INSERT INTO database_instances (project_id, org_id, status, no_database, storage_size) VALUES ('%s', '%s', 'ACTIVE', TRUE, '5Gi')`, project, org),
+		fmt.Sprintf(`WITH c AS (INSERT INTO projects (id, org_id, legacy_id, native) SELECT container_mint_id(), '%[2]s', '%[1]s', FALSE RETURNING id)
+			INSERT INTO database_instances (project_id, org_id, status, no_database, storage_size, container_id) SELECT '%[1]s', '%[2]s', 'ACTIVE', TRUE, '5Gi', id FROM c`, project, org),
 	} {
 		if _, err := sharedDB.Exec(statement); err != nil {
 			t.Fatalf("seed: %v", err)

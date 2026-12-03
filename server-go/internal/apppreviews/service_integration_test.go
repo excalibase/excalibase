@@ -50,11 +50,17 @@ func newFixture(t *testing.T) fixture {
 	for _, statement := range []string{
 		fmt.Sprintf(`INSERT INTO users (id, username, email, password_hash) VALUES ('%[1]s', '%[1]s', '%[1]s@x.test', 'x')`, user),
 		fmt.Sprintf(`INSERT INTO orgs (id, name, slug, tier, owner_id) VALUES ('%[1]s', '%[1]s', '%[1]s', 'STANDARD', '%[2]s')`, org, user),
-		fmt.Sprintf(`INSERT INTO database_instances (project_id, org_id, status, no_database, storage_size) VALUES ('%s', '%s', 'ACTIVE', TRUE, '5Gi')`, project, org),
 	} {
 		if _, err := db.Exec(statement); err != nil {
 			t.Fatalf("seed: %v", err)
 		}
+	}
+	// The harness already gave the project its database row and container; both now belong to the plan's org.
+	if _, err := db.Exec(`UPDATE projects SET org_id = $2 WHERE id = (SELECT container_id FROM database_instances WHERE project_id = $1)`, project, org); err != nil {
+		t.Fatalf("seed the container: %v", err)
+	}
+	if _, err := db.Exec(`UPDATE database_instances SET org_id = $2, no_database = TRUE, storage_size = '5Gi' WHERE project_id = $1`, project, org); err != nil {
+		t.Fatalf("seed the database row: %v", err)
 	}
 	numbers := config.PlanNumbers{CPUMilli: 1300, MemoryMiB: 1 << 20, DiskGiB: 1000, MaxProjects: 50, MaxServices: 100}
 	gate := planbudget.NewGate(func(context.Context) bool { return true }, config.PlanBudgetConfig{Free: numbers, Standard: numbers})

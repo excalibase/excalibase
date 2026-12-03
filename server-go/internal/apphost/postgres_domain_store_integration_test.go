@@ -17,6 +17,7 @@ func domainFor(app *apphost.App, host string) *apphost.Domain {
 }
 
 func TestPGDomainStore_AddListGetDelete(t *testing.T) {
+	ensureProjects(t, "proj_dom_rt", "proj_other")
 	_, app := createdApp(t, "proj_dom_rt", "app_dom_rt")
 	s := apphost.NewPostgresDomainStore(sharedDB)
 	d := domainFor(app, "shop.example.com")
@@ -45,6 +46,7 @@ func TestPGDomainStore_AddListGetDelete(t *testing.T) {
 }
 
 func TestPGDomainStore_AtMostFivePerApp(t *testing.T) {
+	ensureProjects(t, "proj_dom_cap")
 	_, app := createdApp(t, "proj_dom_cap", "app_dom_cap")
 	s := apphost.NewPostgresDomainStore(sharedDB)
 	for i := 0; i < apphost.MaxDomainsPerApp; i++ {
@@ -59,6 +61,7 @@ func TestPGDomainStore_AtMostFivePerApp(t *testing.T) {
 
 // Anyone may claim a hostname; only the app that proves it holds it.
 func TestPGDomainStore_OnlyAVerifiedDomainHoldsTheHostname(t *testing.T) {
+	ensureProjects(t, "proj_dom_owner", "proj_dom_squat")
 	_, owner := createdApp(t, "proj_dom_owner", "app_dom_owner")
 	_, squatter := createdApp(t, "proj_dom_squat", "app_dom_squat")
 	s := apphost.NewPostgresDomainStore(sharedDB)
@@ -111,6 +114,7 @@ func TestPGDomainStore_OnlyAVerifiedDomainHoldsTheHostname(t *testing.T) {
 }
 
 func TestPGDomainStore_GoesWithItsApp(t *testing.T) {
+	ensureProjects(t, "proj_dom_cascade")
 	s, app := createdApp(t, "proj_dom_cascade", "app_dom_cascade")
 	domains := apphost.NewPostgresDomainStore(sharedDB)
 	if err := domains.Add(domainFor(app, "shop.cascade.example")); err != nil {

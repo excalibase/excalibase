@@ -18,13 +18,10 @@ import (
 var admittedWriters = map[string]string{
 	"storage/postgres/pg_instances.go:insertInstance":                     "admitted by admitInsert, in the create transaction",
 	"storage/postgres/pg_budget.go:admitInsert":                           "is the gate: admits the row's reservation, then writes it",
-	"storage/postgres/pg_instances.go:Create":                             "admits through admitInsert when the project has an org",
-	"storage/postgres/pg_instances.go:update":                             "admits through updateAdmitted while the budget is on",
-	"storage/postgres/pg_instances.go:updateAdmitted":                     "admits the growth under the org lock, then writes",
+	"storage/postgres/pg_instances.go:update":                             "admits through admitStatusChange under the org lock while the budget is on",
 	"storage/postgres/pg_instances_limit.go:UpdateIfStatusWithinOrgLimit": "admits through admitStatusChange under the org lock",
-	"storage/postgres/pg_projects.go:InsertDatabase":                      "admitted by admitInsert under the org lock",
 	"storage/postgres/pg_projects.go:UpdateDatabase":                      "admitted by admitStatusChange under the org lock",
-	"storage/postgres/pg_instances.go:updateInstance":                     "admitted by updateAdmitted and UpdateIfStatusWithinOrgLimit",
+	"storage/postgres/pg_instances.go:updateInstance":                     "admitted by update and UpdateIfStatusWithinOrgLimit",
 	"storage/postgres/pg_instances.go:UpdateStorageSizeIfStatus":          "admits the disk it grows",
 	"storage/postgres/pg_instances_no_database.go:RecordDatabaseChoices":  "admits the database being added",
 	"storage/postgres/pg_budget.go:EnsureFunctionsRuntime":                "admits the functions runtime",
@@ -180,7 +177,7 @@ func hasWriterStatement(node ast.Node) bool {
 // grow a service without writing its row themselves.
 var mustAdmit = map[string]bool{
 	"storage/postgres/pg_instances.go:UpdateStorageSizeIfStatus":          true,
-	"storage/postgres/pg_instances.go:updateAdmitted":                     true,
+	"storage/postgres/pg_instances.go:update":                             true,
 	"storage/postgres/pg_instances.go:Create":                             true,
 	"storage/postgres/pg_instances_limit.go:CreateWithinOrgLimit":         true,
 	"storage/postgres/pg_instances_limit.go:UpdateIfStatusWithinOrgLimit": true,

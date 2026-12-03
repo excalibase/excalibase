@@ -101,7 +101,7 @@ func recordSuspendedApps(ctx context.Context, tx *sql.Tx, userID string, apps []
 	for _, app := range apps {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO abuse_suspension_apps (user_id, project_id, app_id, app_name, previous_replicas, container_id)
-			VALUES ($1, $2, $3, $4, $5, (SELECT container_id FROM apps WHERE project_id = $2 AND id = $3))
+			SELECT $1, $2, $3, $4, $5, a.container_id FROM apps a WHERE a.project_id = $2 AND a.id = $3
 			ON CONFLICT (user_id, project_id, app_id) DO UPDATE SET previous_replicas = EXCLUDED.previous_replicas, app_name = EXCLUDED.app_name`,
 			userID, app.ProjectID, app.AppID, app.AppName, app.PreviousReplicas); err != nil {
 			return fmt.Errorf("record app: %w", err)

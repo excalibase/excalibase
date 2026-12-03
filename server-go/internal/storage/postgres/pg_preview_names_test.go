@@ -29,7 +29,7 @@ func seedPreview(t *testing.T, store *Store, project string) {
 	if err := apps.CreatePreview(preview); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`INSERT INTO app_previews (id, app_id, project_id, number, hostname, status, commit_sha, created_by, created_at, updated_at)
+	if _, err := store.seed().Exec(`INSERT INTO app_previews (id, app_id, project_id, number, hostname, status, commit_sha, created_by, created_at, updated_at)
 		VALUES ('prev-1', 'app-web', $1, 12, 'pv-abcdefghijklmnopqrstuvwxyz.apps.test', 'READY', 'x', 'u', $2, $2)`, project, time.Now()); err != nil {
 		t.Fatal(err)
 	}

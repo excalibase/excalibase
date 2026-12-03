@@ -249,6 +249,7 @@ func New(t *testing.T, options Options) *Harness {
 		t.Fatal(err)
 	}
 	project := "proj-" + uuid.NewString()[:8]
+	EnsureDatabaseRow(t, db, project)
 	site, err := siteService.CreateKind(context.Background(), project, "s-"+uuid.NewString()[:8], kind, nil, "u-owner")
 	if err != nil {
 		t.Fatal(err)
