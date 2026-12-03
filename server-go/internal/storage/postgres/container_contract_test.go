@@ -451,6 +451,17 @@ func TestContractDownRestoresThe162ShapeAndGoesUpAgain(t *testing.T) {
 	if syncInt(t, store, `SELECT count(*) FROM information_schema.columns WHERE column_name = 'container_id' AND is_nullable = 'NO' AND table_name = 'apps'`) != 0 {
 		t.Error("container_id is nullable again")
 	}
+	for _, table := range ConstrainedContainerTables() {
+		if syncInt(t, store, `SELECT count(*) FROM information_schema.columns WHERE table_name = $1 AND column_name = 'container_id' AND is_nullable = 'YES'`, table) != 1 {
+			t.Errorf("%s.container_id is nullable again", table)
+		}
+		if syncInt(t, store, `SELECT count(*) FROM pg_constraint WHERE conrelid = $1::regclass AND conname LIKE 'chk\_%\_container\_id'`, table) != 0 {
+			t.Errorf("%s keeps a container check", table)
+		}
+	}
+	if floor, err := compatFloor(t.Context(), store.db); err != nil || floor >= contractMigration {
+		t.Errorf("the compat floor goes back below %d: %d, %v", contractMigration, floor, err)
+	}
 	if err := store.migrateTo(validateMigration); err != nil {
 		t.Fatalf("the contract runs again after a down: %v", err)
 	}

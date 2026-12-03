@@ -167,8 +167,8 @@ UPDATE sites t SET container_id = d.container_id FROM database_instances d WHERE
 -- contract-step: fills only container_id, from the container made for the project id
 UPDATE sites t SET container_id = p.id FROM projects p WHERE p.legacy_id = t.project_id AND t.container_id IS NULL;
 
--- Refuse: running apps and sites and queued log deletions are never deleted and never guessed.
--- contract-step: refuses to run, and changes nothing, when an app, a site or a queued log deletion has no container
+-- Refuse: running apps and sites are never deleted and never guessed.
+-- contract-step: refuses to run, and changes nothing, when an app or a site has no container
 DO $$
 DECLARE
     unresolved BIGINT;
@@ -320,8 +320,8 @@ CREATE INDEX IF NOT EXISTS idx_site_previews_container_id ON site_previews (cont
 CREATE INDEX IF NOT EXISTS idx_site_server_visible_secrets_container_id ON site_server_visible_secrets (container_id);
 CREATE INDEX IF NOT EXISTS idx_sites_container_id ON sites (container_id);
 
--- Dropping a trigger and adding a check take ACCESS EXCLUSIVE; take every table in one statement so the order is fixed.
--- contract-step: takes the last locks of this file in one statement, so no reader can hold two of these tables in the other order
+-- Dropping a trigger and adding a check take ACCESS EXCLUSIVE; take every table in one statement so this file always asks in the same order (a reader that touches two of these tables in the other order can still deadlock with it: the file then rolls back whole, and a retry works).
+-- contract-step: takes the last locks of this file in one statement, in one fixed order
 LOCK TABLE projects, database_instances, abuse_suspension_apps, app_build_attempts, app_deploys, app_domains, app_git_connections, app_net_hourly, app_net_samples, apps, credit_paused_services, log_drains, project_app_network, project_log_deletions, project_members, site_build_visible_secrets, site_builds, site_deploy_attempts, site_deploy_code, site_deploy_tokens, site_deploys, site_git_connections, site_git_states, site_hostnames, site_previews, site_server_visible_secrets, sites IN ACCESS EXCLUSIVE MODE;
 
 -- Drop the mirror triggers and the functions only they used.
