@@ -113,6 +113,8 @@ func handleCLIArgs() bool {
 	case "migrate":
 		migrateCLI()
 		return true
+	case "tenants":
+		os.Exit(tenantsCLI(os.Args[2:]))
 	case "help", "--help", "-h":
 		printHelp()
 		return true
@@ -131,6 +133,7 @@ func helpText() string {
 Commands:
   (none)              Start the HTTP server
   reset-password      Reset admin password (vault-gated)
+  tenants             status | recreate <container|--all>: tenant containers holding NET_RAW (single host)
   recover-instances   Re-discover K8s clusters into SQLite (vault-gated)
   vault status        Show whether the running server's vault is sealed
   vault unseal        Unseal the running server's vault (prompts for the key)
@@ -235,6 +238,7 @@ func runServer(cfg config.AppConfig) {
 	startStorageMetrics(context.Background(), storageBudget)
 	verifyHostingRuntime(cfg, k8sClient)
 	factory, dockerClientRef := buildProvisionerFactory(cfg, k8sClient, sqlStore)
+	warnTenantsHoldingNetRaw(dockerClientRef)
 	singleHostApps, err := buildSingleHostAppRuntime(context.Background(), cfg, dockerClientRef, store)
 	if err != nil {
 		log.Fatalf("app hosting: %v", err)
@@ -1248,6 +1252,8 @@ type handlerDeps struct {
 	adminAttentionHandler *handler.AdminAttentionHandler
 	// adminBehaviourHandler lists and dismisses behaviour reviews (EXC-844); nil when the store keeps none.
 	adminBehaviourHandler *handler.AdminBehaviourHandler
+	// tenantContainersHandler lists and recreates tenant containers that hold NET_RAW (EXC-683); nil off a single host.
+	tenantContainersHandler *handler.AdminTenantContainersHandler
 	// abuseTriageHandler serves the read-only triage agent (EXC-756); nil while behaviour review is off.
 	abuseTriageHandler *abusetriage.Handler
 	// adminAudit serves the console's audit log and account page (EXC-856); nil leaves the routes unmounted.
@@ -2162,71 +2168,72 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	oauthHandler, trustVerify := buildStudioOAuthHandlers(cfg, vc, sqlStore, authHandler)
 	studioMFAHandler.SetAfterSignIn(oauthHandler.AfterSecondStep)
 	return &handlerDeps{
-		stopMetricsHistory:    stopMetricsHistory,
-		orgGuard:              newOrgGuard(store, sqlStore),
-		containerFinder:       containerFinderOf(sqlStore),
-		containerProjects:     buildContainerProjects(sqlStore, a.provSvc),
-		trustGate:             newTrustGate(cfg, store, sqlStore),
-		suspensions:           suspensions,
-		appRegistry:           appRegistry,
-		siteBuilds:            builds,
-		provHandler:           provHandler,
-		dbAllowListHandler:    newDBAllowListHandler(sqlStore),
-		sdkKeysHandler:        handler.NewSDKKeysHandler(buildSDKKeyManager(cfg, vc), store, sqlStore, sqlStore),
-		aiActivityHandler:     newAIActivityHandler(sqlStore),
-		endUsersHandler:       handler.NewEndUsersHandler(buildEndUserManager(cfg, vc), store, sqlStore, sqlStore),
-		metricsHandler:        handler.NewMetricsHandler(metricsSvc),
-		backupHandler:         newBackupHandler(backupSvc, sqlStore),
-		perfHandler:           handler.NewPerformanceHandler(perfSvc),
-		queryStatsHandler:     newQueryStatsHandler(cfg, store, provSvc, a.projectDB),
-		requestMetricsHandler: newRequestMetricsHandler(requestMetricsSvc),
-		auditHandler:          handler.NewAuditHandler(auditSvc),
-		snapshotHandler:       handler.NewSnapshotHandler(snapshotSvc),
-		trustedOrigins:        custommw.TrustedOrigins(cfg.StudioURL, cfg.CORSOrigins, cfg.AdminOrigin()),
-		migrationHandler:      handler.NewMigrationHandler(migrationSvc),
-		alertHandler:          newAlertHandler(alertSvc, store, sqlStore),
-		setupHandler:          handler.NewSetupHandler(setupSvc),
-		pgHandler:             handler.NewParameterGroupHandler(pgStore),
-		emailTokensHandler:    emailTokensHandler,
-		storageHandler:        storageHandler,
-		s3KeysHandler:         wireS3Keys(cfg, newS3Keys(sqlStore, store, vc, storageSvc), sqlStore, provSvc),
-		documentsHandler:      buildDocumentBrowser(k8sClient, a.dockerClient, vc, store),
-		adminHandler:          adminHandler,
-		adminConsoleHandler:   adminConsole,
-		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(pgstore.NewAdminConsole(sqlStore.DB()))),
-		adminBehaviourHandler: newAdminBehaviourHandler(cfg, sqlStore),
-		abuseTriageHandler:    newAbuseTriageHandler(cfg, sqlStore, triageMailerOf(cfg, sqlStore, emailSender)),
-		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(pgstore.NewAdminConsole(sqlStore.DB()), cfg.Features()),
-		adminNetworkHandler:   handler.NewAdminNetworkHandler(newAttackView(cfg, pgstore.NewAdminConsole(sqlStore.DB())), cfg.Features()),
-		adminAudit:            wireAdminAudit(sqlStore),
-		noticeHandler:         notices,
-		authHandler:           authHandler,
-		studioMFAHandler:      studioMFAHandler,
-		oauthHandler:          oauthHandler,
-		trustVerifyHandler:    trustVerify,
-		ssoHandler:            buildSSOProvidersHandler(cfg, vc, sqlStore),
-		svcAcctHandler:        handler.NewServiceAccountHandler(sqlStore, sqlStore, sqlStore),
-		orgHandler:            newOrgHandler(sqlStore, store, provSvc, planChanged),
-		credits:               creditsService,
-		creditsHandler:        newCreditsHandler(cfg, creditsService, sqlStore),
-		planBudgetHandler:     newPlanBudgetHandler(sqlStore),
-		vaultHandler:          vaultHandler,
-		schemaHandler:         schemaHandler,
-		tableImportHandler:    newTableImportHandler(cfg, schemaHandler, store, sqlStore),
-		realtimeHandler:       realtimeHandler,
-		permissionHandler:     newPermissionHandler(cfg, sqlStore, store, a.projectDB),
-		advisorsHandler:       handler.NewAdvisorsHandler(advisors.NewService(a.projectDB, sqlStore.Permissions(), advisors.Options{})),
-		appHandler:            newAppHandler(cfg, store, sqlStore, appDiskLimits, provSvc, a.budget, appDeploySvc, internalRegistry, vc),
-		registryToken:         newRegistryTokenHandler(internalRegistry, store),
-		internalRegistry:      internalRegistry,
-		internalRegistryH:     newInternalRegistryHandler(internalRegistry, vaultSecrets(vc), store, appRuntime),
-		siteHandler:           newSiteHandler(sitesSvc, sqlStore, store),
-		siteDeployTokens:      sitesSvc,
-		storageBudgetH:        handler.NewStorageBudgetHandler(a.budget),
-		appSecretHandler:      newAppSecretHandler(cfg, sqlStore, vc),
-		appDeploySvc:          appDeploySvc,
-		appDeployHandler:      newAppDeployHandler(appDeploySvc, cfg.Features(), cfg.DeployWait),
-		registryCredHandler:   newRegistryCredentialHandler(registryCreds),
+		stopMetricsHistory:      stopMetricsHistory,
+		orgGuard:                newOrgGuard(store, sqlStore),
+		containerFinder:         containerFinderOf(sqlStore),
+		containerProjects:       buildContainerProjects(sqlStore, a.provSvc),
+		trustGate:               newTrustGate(cfg, store, sqlStore),
+		suspensions:             suspensions,
+		appRegistry:             appRegistry,
+		siteBuilds:              builds,
+		provHandler:             provHandler,
+		dbAllowListHandler:      newDBAllowListHandler(sqlStore),
+		sdkKeysHandler:          handler.NewSDKKeysHandler(buildSDKKeyManager(cfg, vc), store, sqlStore, sqlStore),
+		aiActivityHandler:       newAIActivityHandler(sqlStore),
+		endUsersHandler:         handler.NewEndUsersHandler(buildEndUserManager(cfg, vc), store, sqlStore, sqlStore),
+		metricsHandler:          handler.NewMetricsHandler(metricsSvc),
+		backupHandler:           newBackupHandler(backupSvc, sqlStore),
+		perfHandler:             handler.NewPerformanceHandler(perfSvc),
+		queryStatsHandler:       newQueryStatsHandler(cfg, store, provSvc, a.projectDB),
+		requestMetricsHandler:   newRequestMetricsHandler(requestMetricsSvc),
+		auditHandler:            handler.NewAuditHandler(auditSvc),
+		snapshotHandler:         handler.NewSnapshotHandler(snapshotSvc),
+		trustedOrigins:          custommw.TrustedOrigins(cfg.StudioURL, cfg.CORSOrigins, cfg.AdminOrigin()),
+		migrationHandler:        handler.NewMigrationHandler(migrationSvc),
+		alertHandler:            newAlertHandler(alertSvc, store, sqlStore),
+		setupHandler:            handler.NewSetupHandler(setupSvc),
+		pgHandler:               handler.NewParameterGroupHandler(pgStore),
+		emailTokensHandler:      emailTokensHandler,
+		storageHandler:          storageHandler,
+		s3KeysHandler:           wireS3Keys(cfg, newS3Keys(sqlStore, store, vc, storageSvc), sqlStore, provSvc),
+		documentsHandler:        buildDocumentBrowser(k8sClient, a.dockerClient, vc, store),
+		adminHandler:            adminHandler,
+		adminConsoleHandler:     adminConsole,
+		adminAttentionHandler:   handler.NewAdminAttentionHandler(adminconsole.NewAttention(pgstore.NewAdminConsole(sqlStore.DB()))),
+		adminBehaviourHandler:   newAdminBehaviourHandler(cfg, sqlStore),
+		tenantContainersHandler: newTenantContainersHandler(a.dockerClient),
+		abuseTriageHandler:      newAbuseTriageHandler(cfg, sqlStore, triageMailerOf(cfg, sqlStore, emailSender)),
+		adminAnalyticsHandler:   handler.NewAdminAnalyticsHandler(pgstore.NewAdminConsole(sqlStore.DB()), cfg.Features()),
+		adminNetworkHandler:     handler.NewAdminNetworkHandler(newAttackView(cfg, pgstore.NewAdminConsole(sqlStore.DB())), cfg.Features()),
+		adminAudit:              wireAdminAudit(sqlStore),
+		noticeHandler:           notices,
+		authHandler:             authHandler,
+		studioMFAHandler:        studioMFAHandler,
+		oauthHandler:            oauthHandler,
+		trustVerifyHandler:      trustVerify,
+		ssoHandler:              buildSSOProvidersHandler(cfg, vc, sqlStore),
+		svcAcctHandler:          handler.NewServiceAccountHandler(sqlStore, sqlStore, sqlStore),
+		orgHandler:              newOrgHandler(sqlStore, store, provSvc, planChanged),
+		credits:                 creditsService,
+		creditsHandler:          newCreditsHandler(cfg, creditsService, sqlStore),
+		planBudgetHandler:       newPlanBudgetHandler(sqlStore),
+		vaultHandler:            vaultHandler,
+		schemaHandler:           schemaHandler,
+		tableImportHandler:      newTableImportHandler(cfg, schemaHandler, store, sqlStore),
+		realtimeHandler:         realtimeHandler,
+		permissionHandler:       newPermissionHandler(cfg, sqlStore, store, a.projectDB),
+		advisorsHandler:         handler.NewAdvisorsHandler(advisors.NewService(a.projectDB, sqlStore.Permissions(), advisors.Options{})),
+		appHandler:              newAppHandler(cfg, store, sqlStore, appDiskLimits, provSvc, a.budget, appDeploySvc, internalRegistry, vc),
+		registryToken:           newRegistryTokenHandler(internalRegistry, store),
+		internalRegistry:        internalRegistry,
+		internalRegistryH:       newInternalRegistryHandler(internalRegistry, vaultSecrets(vc), store, appRuntime),
+		siteHandler:             newSiteHandler(sitesSvc, sqlStore, store),
+		siteDeployTokens:        sitesSvc,
+		storageBudgetH:          handler.NewStorageBudgetHandler(a.budget),
+		appSecretHandler:        newAppSecretHandler(cfg, sqlStore, vc),
+		appDeploySvc:            appDeploySvc,
+		appDeployHandler:        newAppDeployHandler(appDeploySvc, cfg.Features(), cfg.DeployWait),
+		registryCredHandler:     newRegistryCredentialHandler(registryCreds),
 		appLogHandler: handler.NewAppLogHandler(service.NewAppLogService(
 			apphost.NewPostgresAppStore(sqlStore.DB()), store, appRuntime)),
 		appDomainSvc:      appDomainSvc,
@@ -2788,6 +2795,9 @@ func mountOrgAndAdminRoutes(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 			r.Route("/attention", func(r chi.Router) { d.adminAttentionHandler.Routes(r) })
 			if d.adminBehaviourHandler != nil {
 				r.Route("/behaviour", func(r chi.Router) { d.adminBehaviourHandler.Routes(r) })
+			}
+			if d.tenantContainersHandler != nil {
+				r.Route("/tenant-containers", func(r chi.Router) { d.tenantContainersHandler.Routes(r) })
 			}
 			r.Group(func(r chi.Router) { d.orgHandler.ConsoleRoutes(r) })
 			r.Route("/tiers", func(r chi.Router) {

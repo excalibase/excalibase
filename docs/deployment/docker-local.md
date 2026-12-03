@@ -364,6 +364,25 @@ sudo sysctl --system
 The firewall never loads the module itself. With it on, frames between containers of any other
 bridge on the host (libvirt, LXD) also pass through iptables, as Docker's own rules expect.
 
+**Databases made before this release hold `NET_RAW`.** New tenant containers are created without
+it, so one cannot forge another's source address on the tenants bridge, which the firewall's passes
+match by. Containers made earlier keep it until they are recreated, and the platform never restarts a
+customer's database on its own. It says which ones, at every start (a `WARNING:` line in the
+provisioning log) and in the admin API (`GET /api/admin/tenant-containers/net-raw`), and you recreate
+them when it suits you:
+
+```bash
+sh tenants.sh status               # lists them; exit 3 while any holds NET_RAW
+sh tenants.sh recreate <container> # one: same data, volume, host port and networks
+sh tenants.sh recreate --all       # each in turn, stopping at the first failure
+```
+
+The admin API takes `POST /api/admin/tenant-containers/net-raw/recreate` with `{"name": "<container>"}`,
+a platform admin's signed-in session only. A running database restarts for a few seconds (a
+DocumentDB gateway with it); a stopped one stays stopped. The old container is set aside, the new one
+takes its data over and must answer before the old one is removed; if anything fails, the old one is
+put back and started again, and the error says so. One recreate runs at a time.
+
 The project's database and DocumentDB gateway join the same bridge, and their default route
 moves to it, so all of this covers them too. With `APP_EGRESS=none` on Docker 28 or later
 nothing changes: those networks have no route and no address on the host, so they need no rule.

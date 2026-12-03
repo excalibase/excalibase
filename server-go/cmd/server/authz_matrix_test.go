@@ -144,27 +144,28 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 	console := handler.NewAdminConsoleHandler(matrixConsole{}, matrixConsole{})
 	console.SetNotices(notices)
 	return &handlerDeps{
-		provHandler:           handler.NewProvisioningHandler(provSvc, nil),
-		permissionHandler:     handler.NewPermissionHandler(emptyPermissionStore{}, instances, nil),
-		adminConsoleHandler:   console,
-		noticeHandler:         notices,
-		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(matrixAttention{})),
-		adminBehaviourHandler: handler.NewAdminBehaviourHandler(matrixReviews{}, 14),
-		abuseTriageHandler:    mustTriageHandler(t, emptyTriageStore{}),
-		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(matrixAnalytics{}, features.NewStatic(features.All()...)),
-		adminNetworkHandler:   handler.NewAdminNetworkHandler(matrixAttacks{}, features.NewStatic(features.All()...)),
-		adminAudit:            handler.NewAdminAuditHandler(adminconsole.NewAuditLog(matrixAudit{}), adminconsole.NewUserDetails(matrixAudit{}, nil)),
-		metricsHandler:        handler.NewMetricsHandler(service.NewMetricsService(instances, mock, dir)),
-		backupHandler:         handler.NewBackupHandler(service.NewBackupService(instances, mock, dir, nil)),
-		perfHandler:           handler.NewPerformanceHandler(service.NewPerformanceService(instances, mock)),
-		requestMetricsHandler: handler.NewRequestMetricsHandler(service.NewRequestMetricsService(nil, emptyRequestMetrics{}, instances)),
-		queryStatsHandler:     handler.NewQueryStatsHandler(service.NewQueryStatsService(instances, provSvc, nil, features.NewStatic(features.All()...))),
-		auditHandler:          handler.NewAuditHandler(service.NewAuditService(instances, mock, provSvc)),
-		snapshotHandler:       handler.NewSnapshotHandler(service.NewSnapshotService(instances, mock)),
-		migrationHandler:      handler.NewMigrationHandler(service.NewMigrationService(instances, nil, service.NewMigrationHistory(service.NewMemoryMigrationHistoryStore(), dir))),
-		alertHandler:          handler.NewAlertHandler(service.NewAlertingService(dir)),
-		setupHandler:          handler.NewSetupHandler(service.NewOperatorSetupService(mock)),
-		pgHandler:             handler.NewParameterGroupHandler(&fakeParameterGroups{groups: map[string]*domain.ParameterGroup{}}),
+		provHandler:             handler.NewProvisioningHandler(provSvc, nil),
+		permissionHandler:       handler.NewPermissionHandler(emptyPermissionStore{}, instances, nil),
+		adminConsoleHandler:     console,
+		noticeHandler:           notices,
+		adminAttentionHandler:   handler.NewAdminAttentionHandler(adminconsole.NewAttention(matrixAttention{})),
+		adminBehaviourHandler:   handler.NewAdminBehaviourHandler(matrixReviews{}, 14),
+		tenantContainersHandler: handler.NewAdminTenantContainersHandler(matrixCaps{}),
+		abuseTriageHandler:      mustTriageHandler(t, emptyTriageStore{}),
+		adminAnalyticsHandler:   handler.NewAdminAnalyticsHandler(matrixAnalytics{}, features.NewStatic(features.All()...)),
+		adminNetworkHandler:     handler.NewAdminNetworkHandler(matrixAttacks{}, features.NewStatic(features.All()...)),
+		adminAudit:              handler.NewAdminAuditHandler(adminconsole.NewAuditLog(matrixAudit{}), adminconsole.NewUserDetails(matrixAudit{}, nil)),
+		metricsHandler:          handler.NewMetricsHandler(service.NewMetricsService(instances, mock, dir)),
+		backupHandler:           handler.NewBackupHandler(service.NewBackupService(instances, mock, dir, nil)),
+		perfHandler:             handler.NewPerformanceHandler(service.NewPerformanceService(instances, mock)),
+		requestMetricsHandler:   handler.NewRequestMetricsHandler(service.NewRequestMetricsService(nil, emptyRequestMetrics{}, instances)),
+		queryStatsHandler:       handler.NewQueryStatsHandler(service.NewQueryStatsService(instances, provSvc, nil, features.NewStatic(features.All()...))),
+		auditHandler:            handler.NewAuditHandler(service.NewAuditService(instances, mock, provSvc)),
+		snapshotHandler:         handler.NewSnapshotHandler(service.NewSnapshotService(instances, mock)),
+		migrationHandler:        handler.NewMigrationHandler(service.NewMigrationService(instances, nil, service.NewMigrationHistory(service.NewMemoryMigrationHistoryStore(), dir))),
+		alertHandler:            handler.NewAlertHandler(service.NewAlertingService(dir)),
+		setupHandler:            handler.NewSetupHandler(service.NewOperatorSetupService(mock)),
+		pgHandler:               handler.NewParameterGroupHandler(&fakeParameterGroups{groups: map[string]*domain.ParameterGroup{}}),
 		// The app store talks to a database that never connects: the matrix
 		// asserts authorization outcomes, and a failed query is a 500, which
 		// is not a gate refusal.
@@ -434,6 +435,8 @@ var permissionRoutes = []permissionRoute{
 	{group: "admin attention suspensions", method: http.MethodGet, path: "/api/admin/attention/suspensions", unrestrictedOnly: true},
 	{group: "admin behaviour reviews", method: http.MethodGet, path: "/api/admin/behaviour/reviews", unrestrictedOnly: true},
 	{group: "admin behaviour dismiss", method: http.MethodPost, path: "/api/admin/behaviour/reviews/dismiss", unrestrictedOnly: true},
+	{group: "admin tenant containers net raw", method: http.MethodGet, path: "/api/admin/tenant-containers/net-raw", unrestrictedOnly: true},
+	{group: "admin tenant containers recreate", method: http.MethodPost, path: "/api/admin/tenant-containers/net-raw/recreate", unrestrictedOnly: true},
 	{group: "admin attention stuck containers", method: http.MethodGet, path: "/api/admin/attention/stuck-containers", unrestrictedOnly: true},
 	{group: "admin attention failed projects", method: http.MethodGet, path: "/api/admin/attention/failed-projects", unrestrictedOnly: true},
 	{group: "admin console suspend", method: http.MethodPost, path: "/api/admin/console/users/u-1/suspend", unrestrictedOnly: true},
@@ -647,3 +650,11 @@ func (emptyPermissionStore) PutFunctionPermission(context.Context, string, strin
 func (emptyPermissionStore) DeleteFunctionPermission(context.Context, string, string, string) error {
 	return nil
 }
+
+// matrixCaps is the engine with nothing holding NET_RAW: the matrix asks who may reach the routes, not what they do.
+type matrixCaps struct{}
+
+func (matrixCaps) ContainersWithNetRaw(context.Context) ([]provisioner.NetRawContainer, error) {
+	return nil, nil
+}
+func (matrixCaps) RecreateWithoutNetRaw(context.Context, string) error { return nil }
