@@ -58,6 +58,7 @@ func TestProjectLogDeletions_QueueClaimAndSave(t *testing.T) {
 func queueTwiceAndClaim(t *testing.T, store *Store, first, again logdelete.Deletion, now time.Time) logdelete.Deletion {
 	t.Helper()
 	ctx := context.Background()
+	seedDatabaseRow(t, store, first.ProjectID)
 	for _, row := range []logdelete.Deletion{first, again} {
 		if err := store.EnqueueProjectLogDeletion(ctx, row); err != nil {
 			t.Fatal(err)
@@ -99,6 +100,7 @@ func TestProjectLogDeletions_ClaimLimitAndOrder(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC().Truncate(time.Second)
 	for _, id := range []string{"proj-a", "proj-b", "proj-c"} {
+		seedDatabaseRow(t, store, id)
 		if err := store.EnqueueProjectLogDeletion(ctx, logdelete.Deletion{ProjectID: id, Selector: `{project_id="` + id + `"}`, Start: now, End: now, NextAttemptAt: now}); err != nil {
 			t.Fatal(err)
 		}

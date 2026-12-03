@@ -31,10 +31,10 @@ func TestSignIn_RemembersTheAppItStartedFrom(t *testing.T) {
 			t.Errorf("%s: took %+v, want %+v: %v", state, taken, signIn, err)
 		}
 	}
-	const insert = `INSERT INTO site_git_states (state_hash, user_id, project_id, site_id, app_id, browser_hash, expires_at)
-		VALUES ($1, 'u', 'p', $2, $3, 'b', NOW() + INTERVAL '1 minute')`
+	const insert = `INSERT INTO site_git_states (state_hash, user_id, project_id, site_id, app_id, browser_hash, expires_at, container_id)
+		VALUES ($1, 'u', $4, $2, $3, 'b', NOW() + INTERVAL '1 minute', (SELECT container_id FROM database_instances WHERE project_id = $4))`
 	for name, target := range map[string][2]any{"both": {"s", "a"}, "neither": {nil, nil}} {
-		_, err := h.SQL().Exec(insert, "state-"+name+"-"+appID, target[0], target[1])
+		_, err := h.SQL().Exec(insert, "state-"+name+"-"+appID, target[0], target[1], h.Project)
 		var refused *pq.Error
 		if !errors.As(err, &refused) || refused.Code != checkViolation {
 			t.Errorf("a sign-in naming %s: %v", name, err)

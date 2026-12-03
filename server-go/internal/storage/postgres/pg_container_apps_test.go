@@ -75,8 +75,7 @@ func TestACreditTransitionIsSeenForAnAppOfAContainerWithNoDatabase(t *testing.T)
 }
 
 func TestAbuseSuspensionAppsRead(t *testing.T) {
-	_, console := consoleFixture(t)
-	store := &Store{db: console.db}
+	store, console := consoleFixture(t)
 	container := containerOnly(t, store, "o-cust", domain.ProjectActive)
 	mustExec(t, store, `INSERT INTO apps (project_id, id, name, status, doc, container_id) VALUES ('db-gone', 'a-orphan', 'a-orphan', 'ACTIVE', '{"replicas":1}'::jsonb, $1)`, container)
 	apps, err := console.OwnedApps(context.Background(), "u-cust")
@@ -92,8 +91,7 @@ func TestAbuseSuspensionAppsRead(t *testing.T) {
 }
 
 func TestAbuseSuspensionDoesNotListAnotherOrgsContainerApp(t *testing.T) {
-	_, console := consoleFixture(t)
-	store := &Store{db: console.db}
+	store, console := consoleFixture(t)
 	container := containerOnly(t, store, "o-other", domain.ProjectActive)
 	mustExec(t, store, `INSERT INTO apps (project_id, id, name, status, doc, container_id) VALUES ('db-gone', 'a-theirs', 'a-theirs', 'ACTIVE', '{"replicas":1}'::jsonb, $1)`, container)
 	apps, err := console.OwnedApps(context.Background(), "u-cust")

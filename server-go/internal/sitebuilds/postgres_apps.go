@@ -61,8 +61,8 @@ func (s *PostgresStore) SaveAppConnection(ctx context.Context, connection *AppCo
 	settings := connection.Settings
 	result, err := s.db.ExecContext(ctx, `INSERT INTO app_git_connections
 		(project_id, app_id, provider, installation_id, repository_id, repository, branch, builder, root_dir, dockerfile_path,
-		 build_args, connected_by, created_at, updated_at)
-		SELECT project_id, id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW() FROM apps WHERE project_id = $1 AND id = $2
+		 build_args, connected_by, created_at, updated_at, container_id)
+		SELECT project_id, id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW(), container_id FROM apps WHERE project_id = $1 AND id = $2
 		ON CONFLICT (project_id, app_id) DO UPDATE SET provider = EXCLUDED.provider, installation_id = EXCLUDED.installation_id,
 		  repository_id = EXCLUDED.repository_id, repository = EXCLUDED.repository, branch = EXCLUDED.branch,
 		  builder = EXCLUDED.builder, root_dir = EXCLUDED.root_dir, dockerfile_path = EXCLUDED.dockerfile_path,
@@ -166,7 +166,7 @@ func appBuildWaitIn(ctx context.Context, tx *sql.Tx, projectID string, now time.
 	if counted >= perHour && oldest.Valid {
 		return oldest.Time.Add(appBuildWindow).Sub(now), nil
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO app_build_attempts (project_id, attempted_at) VALUES ($1, $2)`, projectID, now); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO app_build_attempts (project_id, attempted_at, container_id) VALUES ($1, $2, (SELECT container_id FROM database_instances WHERE project_id = $1))`, projectID, now); err != nil {
 		return 0, fmt.Errorf("record the app build: %w", err)
 	}
 	return 0, nil

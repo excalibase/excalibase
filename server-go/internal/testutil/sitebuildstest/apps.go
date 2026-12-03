@@ -7,11 +7,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"sync"
+	"testing"
 
 	"github.com/google/uuid"
 
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
+	"github.com/excalibase/provisioning-poc/internal/storage/postgres"
 )
 
 // FreeAppLimits sizes app builds as the Free plan's defaults do.
@@ -28,12 +30,13 @@ func appFlags(on bool) features.Flags {
 // AddApp makes an app in project, as the apps API would, and answers its id.
 func (h *Harness) AddApp(project string) string {
 	h.t.Helper()
+	EnsureDatabaseRow(h.t, h.db, project)
 	id := "app-" + uuid.NewString()[:8]
 	doc, err := json.Marshal(map[string]string{"id": id, "projectId": project, "name": id, "image": "nginx", "status": "RUNNING"})
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	if _, err := h.db.DB().Exec(`INSERT INTO apps (project_id, id, name, status, doc) VALUES ($1, $2, $2, 'RUNNING', $3)`,
+	if _, err := h.db.DB().Exec(`INSERT INTO apps (project_id, id, name, status, doc, container_id) VALUES ($1, $2, $2, 'RUNNING', $3, (SELECT container_id FROM database_instances WHERE project_id = $1))`,
 		project, id, doc); err != nil {
 		h.t.Fatalf("add an app: %v", err)
 	}
@@ -124,3 +127,20 @@ func (f *FakePublisher) Published() []sitebuilds.AppPublish {
 	defer f.mu.Unlock()
 	return append([]sitebuilds.AppPublish(nil), f.published...)
 }
+
+// EnsureDatabaseRow gives a project the database row (and so the container) that every real project has; the code under test names a
+// container through it and refuses a project without one.
+func EnsureDatabaseRow(t *testing.T, db *postgres.Store, project string) {
+	t.Helper()
+	pool, err := db.SeedDB()
+	if err != nil {
+		t.Fatalf("seed pool: %v", err)
+	}
+	if _, err := pool.Exec(`INSERT INTO database_instances (project_id, org_id, owner_id, status, project_name, namespace, storage_size, no_database, created_at)
+		VALUES ($1, 'org-seed', 'u-seed', 'ACTIVE', $1, 'ns-'||$1, '1Gi', FALSE, NOW()) ON CONFLICT (project_id) DO NOTHING`, project); err != nil {
+		t.Fatalf("seed database row %s: %v", project, err)
+	}
+}
+
+// EnsureProject gives another project the database row (and so the container) a real project has, for tests that name a project the app is not in.
+func (h *Harness) EnsureProject(project string) { EnsureDatabaseRow(h.t, h.db, project) }

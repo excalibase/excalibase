@@ -13,6 +13,7 @@ import (
 // EXC-839: the stop is observed state. It is listed for the guard, survives a
 // developer's edit, and clearing it never moves the version.
 func TestPGAppStore_Suspension(t *testing.T) {
+	ensureProjects(t, "proj_susp_a")
 	store := newPGAppStore(t)
 	app := sampleApp("proj_susp_a", "app_susp_a", "web")
 	if err := store.Create(app, 5); err != nil {
@@ -53,6 +54,7 @@ func TestPGAppStore_Suspension(t *testing.T) {
 }
 
 func TestPGAppStore_ListSuspendableListsRunningAndFailedAppsOnly(t *testing.T) {
+	ensureProjects(t, "proj_susp_b")
 	store := newPGAppStore(t)
 	running := sampleApp("proj_susp_b", "app_susp_run", "web")
 	created := sampleApp("proj_susp_b", "app_susp_new", "api")

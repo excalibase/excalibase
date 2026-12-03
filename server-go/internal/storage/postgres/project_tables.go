@@ -95,6 +95,21 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"access_tokens": ScopeCredential,
 }
 
+// historyTables are container-level but keep their rows when the project is gone: network samples are
+// abuse evidence (owner and tier sit on the row for that). Their container_id is nullable and has no key.
+var historyTables = map[string]bool{"app_net_samples": true, "app_net_hourly": true}
+
+// ConstrainedContainerTables lists the container-level tables whose container_id is NOT NULL and keyed (P6): all but the history tables.
+func ConstrainedContainerTables() []string {
+	var tables []string
+	for _, table := range ContainerTables() {
+		if !historyTables[table] {
+			tables = append(tables, table)
+		}
+	}
+	return tables
+}
+
 // ContainerTables lists the container-level tables, sorted.
 func ContainerTables() []string {
 	var tables []string

@@ -222,6 +222,9 @@ func (w *projectWriter) DeleteProject(ctx context.Context, id string) error {
 	if w.tx == nil {
 		return storage.ErrV2WriteOutsideTransaction
 	}
+	if err := removeContainerRows(w.tx, id); err != nil {
+		return err
+	}
 	res, err := w.tx.ExecContext(ctx, `DELETE FROM projects WHERE id = $1`, id)
 	return requireRow(res, err, "delete project container")
 }
@@ -235,15 +238,20 @@ func (w *projectWriter) DeleteEmptyProject(ctx context.Context, id string) error
 	if err := w.lockOrgOfProject(ctx, id); err != nil {
 		return err
 	}
-	res, err := w.tx.ExecContext(ctx, `DELETE FROM projects WHERE id = $1
+	var empty string
+	err := w.tx.QueryRowContext(ctx, `SELECT id FROM projects WHERE id = $1
 		AND NOT EXISTS (SELECT 1 FROM database_instances WHERE container_id = $1)
 		AND NOT EXISTS (SELECT 1 FROM apps WHERE container_id = $1)
-		AND NOT EXISTS (SELECT 1 FROM sites WHERE container_id = $1)`, id)
-	if err != nil {
-		return fmt.Errorf(whatFailed, "delete empty project container", err)
+		AND NOT EXISTS (SELECT 1 FROM sites WHERE container_id = $1) FOR UPDATE`, id).Scan(&empty)
+	if err == nil {
+		if err := removeContainerRows(w.tx, id); err != nil {
+			return err
+		}
+		_, err = w.tx.ExecContext(ctx, `DELETE FROM projects WHERE id = $1`, id)
+		return err
 	}
-	if affected, _ := res.RowsAffected(); affected > 0 {
-		return nil
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf(whatFailed, "delete empty project container", err)
 	}
 	var exists bool
 	if err := w.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1)`, id).Scan(&exists); err != nil {
@@ -286,8 +294,7 @@ func requireRow(res sql.Result, err error, what string) error {
 	return nil
 }
 
-// InsertDatabase writes the database row, then points it at its container, so
-// the row is locked before the container is touched.
+// InsertDatabase writes the database row inside its container.
 func (w *projectWriter) InsertDatabase(ctx context.Context, inst *domain.DatabaseInstance, projectID string) error {
 	if w.tx == nil {
 		return storage.ErrV2WriteOutsideTransaction
@@ -295,13 +302,7 @@ func (w *projectWriter) InsertDatabase(ctx context.Context, inst *domain.Databas
 	if err := lockOrgProjectSlots(ctx, w.tx, inst.OrgID); err != nil {
 		return fmt.Errorf("lock the org before adding a database: %w", err)
 	}
-	if err := w.store.admitInsert(ctx, w.tx, inst); err != nil {
-		return err
-	}
-	if _, err := w.tx.ExecContext(ctx, `UPDATE database_instances SET container_id = $2 WHERE project_id = $1`, inst.ProjectID, projectID); err != nil {
-		return fmt.Errorf("point %s at its container: %w", inst.ProjectID, err)
-	}
-	return nil
+	return w.store.admitInsert(ctx, w.tx, inst, projectID)
 }
 
 // UpdateDatabase admits what the change grows (a paused database that resumes

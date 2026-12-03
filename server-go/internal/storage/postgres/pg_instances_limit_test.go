@@ -238,18 +238,15 @@ func TestOrgProjectLimit_UnreachableDatabaseFails(t *testing.T) {
 	}
 }
 
-// A database whose container the mirror trigger failed to make must still hold
-// its slot, or a failed sync would hand the org a free one.
-func TestCreateWithinOrgLimit_DatabaseWithoutContainerStillHoldsASlot(t *testing.T) {
-	store := testStore(t)
+// A database whose container is not one of its own org's must still hold
+// its slot, or a stale container would hand the org a free one.
+func TestCreateWithinOrgLimit_DatabaseOfAnotherOrgsContainerStillHoldsASlot(t *testing.T) {
+	store := strictStore(t)
 	if err := store.Create(instanceRow("proj-orph0001", "org-orph")); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	if _, err := store.db.Exec(`UPDATE database_instances SET container_id = NULL WHERE project_id = 'proj-orph0001'`); err != nil {
-		t.Fatalf("lose the container link: %v", err)
-	}
-	if _, err := store.db.Exec(`DELETE FROM projects WHERE org_id = 'org-orph'`); err != nil {
-		t.Fatalf("drop the container: %v", err)
+	if _, err := store.seed().Exec(`UPDATE projects SET org_id = 'org-elsewhere' WHERE org_id = 'org-orph'`); err != nil {
+		t.Fatalf("move the container to another org: %v", err)
 	}
 	err := store.CreateWithinOrgLimit(instanceRow("proj-orph0002", "org-orph"), 1)
 	if !errors.Is(err, storage.ErrOrgProjectLimitReached) {

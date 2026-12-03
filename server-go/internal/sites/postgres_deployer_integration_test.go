@@ -15,6 +15,7 @@ import (
 // A deploy names who made it by username: the stored actor is an opaque user id
 // that means nothing to the people reading the history (EXC-353).
 func TestPostgresSiteDeploysNameTheirDeployer(t *testing.T) {
+	ensureProjects(t, "proj-deployer")
 	platform := platformDB(t)
 	store := sites.NewPostgresStore(platform.DB())
 	ctx := context.Background()

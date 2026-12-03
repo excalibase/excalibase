@@ -12,8 +12,8 @@ var _ CodeStore = (*PostgresStore)(nil)
 
 // PutCode keeps the deploy's code in the platform database, beside its record.
 func (s *PostgresStore) PutCode(ctx context.Context, deploy *Deploy, packed []byte) error {
-	result, err := s.db.ExecContext(ctx, `INSERT INTO site_deploy_code (deploy_id, site_id, project_id, packed)
-		SELECT id, site_id, project_id, $4 FROM site_deploys WHERE id = $1 AND site_id = $2 AND project_id = $3`,
+	result, err := s.db.ExecContext(ctx, `INSERT INTO site_deploy_code (deploy_id, site_id, project_id, packed, container_id)
+		SELECT id, site_id, project_id, $4, container_id FROM site_deploys WHERE id = $1 AND site_id = $2 AND project_id = $3`,
 		deploy.ID, deploy.SiteID, deploy.ProjectID, packed)
 	if err != nil {
 		return fmt.Errorf("keep server code: %w", err)

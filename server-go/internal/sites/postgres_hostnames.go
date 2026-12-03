@@ -111,8 +111,8 @@ func (s *PostgresStore) CreateHostname(ctx context.Context, hostname *CustomHost
 	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO site_hostnames
 		(id, site_id, project_id, hostname, validation, status, records, errors, created_by, created_at, updated_at,
-		 verification_token, inactive_since)
-		SELECT $1, id, project_id, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13 FROM sites WHERE id = $2 AND project_id = $3`,
+		 verification_token, inactive_since, container_id)
+		SELECT $1, id, project_id, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, container_id FROM sites WHERE id = $2 AND project_id = $3`,
 		hostname.ID, hostname.SiteID, hostname.ProjectID, hostname.Hostname, hostname.Validation, hostname.Status,
 		records, failures, hostname.CreatedBy, hostname.CreatedAt, hostname.UpdatedAt, hostname.VerificationToken, hostname.InactiveSince)
 	if isUniqueViolation(err) {

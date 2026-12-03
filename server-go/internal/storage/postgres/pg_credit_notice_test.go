@@ -38,7 +38,7 @@ func member(t *testing.T, store *Store, org, id, role string, verified bool) str
 // notifier had run all along; the enforcer pauses only a full grace after such a row.
 func warnedLongAgo(t *testing.T, store *Store) {
 	t.Helper()
-	if _, err := store.db.Exec(`
+	if _, err := store.seed().Exec(`
 		INSERT INTO credit_notice_events (org_id, event, grace_start, created_at)
 		SELECT org_id, 'grace_started', since, now() - interval '8 days' FROM credit_zero_orgs
 		ON CONFLICT DO NOTHING`); err != nil {
@@ -62,7 +62,7 @@ func TestAudienceIsTheVerifiedActiveOwnersAndAdminsOfThatOrgOnly(t *testing.T) {
 	member(t, store, org, "na-dev", domain.OrgRoleDeveloper, true)
 	member(t, store, org, "na-viewer", domain.OrgRoleViewer, true)
 	member(t, store, org, "na-admin-off", domain.OrgRoleAdmin, true)
-	if _, err := store.db.Exec(`UPDATE users SET active = false WHERE id = 'na-admin-off'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE users SET active = false WHERE id = 'na-admin-off'`); err != nil {
 		t.Fatal(err)
 	}
 	member(t, store, other, "nb-admin", domain.OrgRoleAdmin, true)
@@ -133,7 +133,7 @@ func claimAll(t *testing.T, notices *CreditNoticeStore) []creditnotice.Delivery 
 
 func ageDeliveries(t *testing.T, store *Store) {
 	t.Helper()
-	if _, err := store.db.Exec(`UPDATE credit_notice_deliveries SET updated_at = now() - interval '2 hours' WHERE status = 'sending'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE credit_notice_deliveries SET updated_at = now() - interval '2 hours' WHERE status = 'sending'`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -211,7 +211,7 @@ func TestAFailedDeliveryWaitsOutItsBackoffAndIsNotClaimedTwice(t *testing.T) {
 	if again := claimAll(t, notices); len(again) != 0 {
 		t.Fatalf("not due in backoff: %v", again)
 	}
-	if _, err := store.db.Exec(`UPDATE credit_notice_deliveries SET next_attempt_at = now() - interval '1 second'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE credit_notice_deliveries SET next_attempt_at = now() - interval '1 second'`); err != nil {
 		t.Fatal(err)
 	}
 	if retry := claimAll(t, notices); len(retry) != 1 || retry[0].Attempts != 2 {
@@ -412,7 +412,7 @@ func TestEndToEndAFailingMailerNeverStopsAPauseAndEveryMailGoesOnce(t *testing.T
 	}
 
 	box.failing = true
-	if _, err := store.db.Exec(`UPDATE credit_zero_orgs SET since = now() - interval '7 days 1 minute' WHERE org_id = $1`, org); err != nil {
+	if _, err := store.seed().Exec(`UPDATE credit_zero_orgs SET since = now() - interval '7 days 1 minute' WHERE org_id = $1`, org); err != nil {
 		t.Fatal(err)
 	}
 	warnedLongAgo(t, store)
@@ -423,7 +423,7 @@ func TestEndToEndAFailingMailerNeverStopsAPauseAndEveryMailGoesOnce(t *testing.T
 	if got := box.to("were paused"); len(got) != 0 {
 		t.Fatalf("nothing could be sent: %v", got)
 	}
-	if _, err := store.db.Exec(`UPDATE credit_notice_deliveries SET next_attempt_at = now() - interval '1 second' WHERE status = 'pending'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE credit_notice_deliveries SET next_attempt_at = now() - interval '1 second' WHERE status = 'pending'`); err != nil {
 		t.Fatal(err)
 	}
 	box.failing = false
@@ -466,10 +466,10 @@ func TestEndToEndNothingPausesWithoutARecordedWarningAndAFullGraceAfterIt(t *tes
 	if err := enforcer.Pass(ctx); err != nil { // marks the grace
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`UPDATE credit_zero_orgs SET since = now() - interval '30 days' WHERE org_id = $1`, org); err != nil {
+	if _, err := store.seed().Exec(`UPDATE credit_zero_orgs SET since = now() - interval '30 days' WHERE org_id = $1`, org); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`INSERT INTO abuse_suspensions (user_id) VALUES ('nm')`); err != nil {
+	if _, err := store.seed().Exec(`INSERT INTO abuse_suspensions (user_id) VALUES ('nm')`); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -480,7 +480,7 @@ func TestEndToEndNothingPausesWithoutARecordedWarningAndAFullGraceAfterIt(t *tes
 	if len(work.calls) != 0 || len(box.sent) != 0 {
 		t.Fatalf("a suspended owner is neither paused nor mailed: %v %d", work.calls, len(box.sent))
 	}
-	if _, err := store.db.Exec(`DELETE FROM abuse_suspensions WHERE user_id = 'nm'`); err != nil {
+	if _, err := store.seed().Exec(`DELETE FROM abuse_suspensions WHERE user_id = 'nm'`); err != nil {
 		t.Fatal(err)
 	}
 	if err := enforcer.Pass(ctx); err != nil {
@@ -501,7 +501,7 @@ func TestEndToEndNothingPausesWithoutARecordedWarningAndAFullGraceAfterIt(t *tes
 	if len(work.calls) != 0 {
 		t.Fatalf("a recorded warning alone is not enough: a full grace must follow it: %v", work.calls)
 	}
-	if _, err := store.db.Exec(`UPDATE credit_notice_events SET created_at = now() - interval '7 days 1 minute'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE credit_notice_events SET created_at = now() - interval '7 days 1 minute'`); err != nil {
 		t.Fatal(err)
 	}
 	if err := enforcer.Pass(ctx); err != nil {

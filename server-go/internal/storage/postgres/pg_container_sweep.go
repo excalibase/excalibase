@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -17,25 +18,49 @@ var ownedTables = []string{"apps", "sites"}
 // serviceTables hold rows of services of every kind, by container.
 var serviceTables = []string{"service_pauses", "service_backups", "service_metrics"}
 
-// deleteMarkedContainerSQL removes one container the old binary's delete left
-// marked DELETED, and only when nothing still belongs to it. One statement: a
-// reuse that locked the row first has already made it ACTIVE, so it is not
-// deleted, and a sweep that won first makes the next insert mint a container.
-// Ownership is judged as T3 judges it: by container_id, or by the project id the
-// container was made for, because a row the previous binary wrote may not have its
-// container_id yet. Members and history left behind are accepted (plan section 4). Never legacy_id alone, never a teardown status.
-var deleteMarkedContainerSQL = markedContainerDeleteStatement()
+// markedContainerFreeSQL finds one container the delete left marked DELETED, locked, when nothing still belongs
+// to it. A reuse that locked the row first has already made it ACTIVE, so it is not found, and a sweep that won
+// first makes the next insert mint a container. Ownership is judged as T3 judged it: by container_id, or by the
+// project id the container was made for, because a row the previous binary wrote may not have its container_id
+// yet. Never legacy_id alone, never a teardown status.
+var markedContainerFreeSQL = markedContainerFreeStatement()
 
-func markedContainerDeleteStatement() string {
+func markedContainerFreeStatement() string {
 	var statement strings.Builder
-	statement.WriteString(`DELETE FROM projects p WHERE p.id = $1 AND p.status = 'DELETED'`)
+	statement.WriteString(`SELECT p.id FROM projects p WHERE p.id = $1 AND p.status = 'DELETED'`)
 	for _, table := range ownedTables {
 		fmt.Fprintf(&statement, ` AND NOT EXISTS (SELECT 1 FROM %s t WHERE t.container_id = p.id OR (p.legacy_id IS NOT NULL AND t.project_id = p.legacy_id))`, table)
 	}
+	statement.WriteString(` AND NOT EXISTS (SELECT 1 FROM project_log_deletions t WHERE t.container_id = p.id AND t.state NOT IN ('done', 'refused', 'lost'))`)
 	for _, table := range serviceTables {
 		fmt.Fprintf(&statement, ` AND NOT EXISTS (SELECT 1 FROM %s t WHERE t.container_id = p.id)`, table)
 	}
+	statement.WriteString(` FOR UPDATE OF p`)
 	return statement.String()
+}
+
+// sweepMarked removes one marked container and its leftover rows in one transaction, when nothing holds it.
+func (s *Store) sweepMarked(ctx context.Context, id string) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, fmt.Errorf("begin the removal of %s: %w", id, err)
+	}
+	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
+	var found string
+	err = tx.QueryRowContext(ctx, markedContainerFreeSQL, id).Scan(&found) //nolint:gosec // built from the table lists above, never from input
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("find %s: %w", id, err)
+	}
+	if err := removeContainerRows(tx, id); err != nil {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM projects WHERE id = $1`, id); err != nil {
+		return false, fmt.Errorf("remove marked container %s: %w", id, err)
+	}
+	return true, tx.Commit()
 }
 
 // SweepDeletedContainers removes marked containers that no app or site holds
@@ -60,13 +85,13 @@ func (s *Store) SweepDeletedContainers(ctx context.Context) (int, error) {
 	removed := 0
 	var failed []error
 	for _, id := range marked {
-		result, err := s.db.ExecContext(ctx, deleteMarkedContainerSQL, id) //nolint:gosec // built from the table lists above, never from input
+		gone, err := s.sweepMarked(ctx, id)
 		if err != nil {
 			failed = append(failed, fmt.Errorf("remove marked container %s: %w", id, err))
 			continue
 		}
-		if affected, err := result.RowsAffected(); err == nil {
-			removed += int(affected)
+		if gone {
+			removed++
 		}
 	}
 	return removed, errors.Join(failed...)
@@ -131,10 +156,5 @@ func (s *Store) HoldingBackups(ctx context.Context, containerID string) ([]strin
 // SweepContainer removes one container marked DELETED when nothing holds it any more and says
 // whether it did; another marked container's failure never reaches this call.
 func (s *Store) SweepContainer(ctx context.Context, containerID string) (bool, error) {
-	result, err := s.db.ExecContext(ctx, deleteMarkedContainerSQL, containerID) //nolint:gosec // built from the table lists above, never from input
-	if err != nil {
-		return false, fmt.Errorf("remove marked container %s: %w", containerID, err)
-	}
-	affected, err := result.RowsAffected()
-	return affected > 0, err
+	return s.sweepMarked(ctx, containerID)
 }

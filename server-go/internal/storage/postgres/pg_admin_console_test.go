@@ -39,14 +39,14 @@ func consoleFixture(t *testing.T) (*Store, *AdminConsole) {
 		}
 	}
 	for project, org := range map[string]string{"p-cust": "o-cust", "p-other": "o-other"} {
-		if _, err := store.db.ExecContext(ctx,
+		if _, err := store.seed().ExecContext(ctx,
 			`INSERT INTO database_instances (project_id, org_id, owner_id, status, project_name, namespace, storage_size, no_database, created_at)
 			 VALUES ($1, $2, '', 'ACTIVE', $1, 'ns-'||$1, '1Gi', FALSE, NOW())`, project, org); err != nil {
 			t.Fatalf("create project: %v", err)
 		}
 	}
 	for _, app := range []struct{ id, status string }{{"a-run", apphost.StatusRunning}, {"a-stopped", apphost.StatusStopped}} {
-		if _, err := store.db.ExecContext(ctx,
+		if _, err := store.seed().ExecContext(ctx,
 			`INSERT INTO apps (project_id, id, name, status, doc) VALUES ('p-cust', $1, $1, $2, '{"replicas":2}'::jsonb)`, app.id, app.status); err != nil {
 			t.Fatalf("create app: %v", err)
 		}
@@ -168,7 +168,7 @@ func TestAdminConsoleOrgsShowOwnerStatusAndUsage(t *testing.T) {
 func TestAdminConsoleProjectFactsNameOrgOwnerAndUsage(t *testing.T) {
 	store, console := consoleFixture(t)
 	ctx := context.Background()
-	if _, err := store.db.ExecContext(ctx, `INSERT INTO database_metrics (project_id, timestamp, cpu_usage_cores, memory_usage_mb) VALUES ('p-cust', NOW(), 0.4, 310)`); err != nil {
+	if _, err := store.seed().ExecContext(ctx, `INSERT INTO database_metrics (project_id, timestamp, cpu_usage_cores, memory_usage_mb) VALUES ('p-cust', NOW(), 0.4, 310)`); err != nil {
 		t.Fatal(err)
 	}
 	if err := console.Suspend(ctx, adminconsole.Suspension{UserID: "u-other", Reason: "x", At: time.Now()}, nil); err != nil {
@@ -220,7 +220,7 @@ func TestAdminConsoleProjectDetailNamesTheOwner(t *testing.T) {
 func TestAdminConsoleOverviewListsFailedProjectsAndSignups(t *testing.T) {
 	store, console := consoleFixture(t)
 	ctx := context.Background()
-	if _, err := store.db.ExecContext(ctx, `UPDATE database_instances SET status = 'FAILED', failure_reason = 'no capacity' WHERE project_id = 'p-other'`); err != nil {
+	if _, err := store.seed().ExecContext(ctx, `UPDATE database_instances SET status = 'FAILED', failure_reason = 'no capacity' WHERE project_id = 'p-other'`); err != nil {
 		t.Fatal(err)
 	}
 	overview, err := console.Overview(ctx, time.Now().Add(-24*time.Hour))
@@ -251,12 +251,12 @@ func TestSuspensionTakesDownOnlyWhatTheAccountsOrgsHold(t *testing.T) {
 	store, console := consoleFixture(t)
 	ctx := context.Background()
 	// A project the account made in someone else's org is that org's, not the account's.
-	if _, err := store.db.ExecContext(ctx,
+	if _, err := store.seed().ExecContext(ctx,
 		`INSERT INTO database_instances (project_id, org_id, owner_id, status, project_name, namespace, storage_size, no_database, created_at)
 		 VALUES ('p-made', 'o-other', 'u-cust', 'ACTIVE', 'p-made', 'ns-made', '1Gi', FALSE, NOW())`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.ExecContext(ctx,
+	if _, err := store.seed().ExecContext(ctx,
 		`INSERT INTO apps (project_id, id, name, status, doc) VALUES ('p-made', 'a-made', 'a-made', 'ACTIVE', '{"replicas":1}'::jsonb)`); err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +276,7 @@ func TestSuspensionTakesDownOnlyWhatTheAccountsOrgsHold(t *testing.T) {
 }
 
 func TestSuspendedUsersAndRecordSuspendedApps(t *testing.T) {
-	_, console := consoleFixture(t)
+	store, console := consoleFixture(t)
 	ctx := context.Background()
 	if err := console.Suspend(ctx, adminconsole.Suspension{UserID: "u-cust", Reason: "x", At: time.Now()}, nil); err != nil {
 		t.Fatal(err)
@@ -285,6 +285,8 @@ func TestSuspendedUsersAndRecordSuspendedApps(t *testing.T) {
 	if err != nil || !users["u-cust"] || users["u-other"] {
 		t.Fatalf("users = %v, %v", users, err)
 	}
+	seedDatabaseRow(t, store, "p")
+	mustExec(t, store, `INSERT INTO apps (project_id, id, name, status, doc) VALUES ('p', 'a', 'web', 'RUNNING', '{}')`)
 	stopped := []adminconsole.SuspendedApp{{ProjectID: "p", AppID: "a", AppName: "web", PreviousReplicas: 2}}
 	if err := console.RecordSuspendedApps(ctx, "u-cust", stopped); err != nil {
 		t.Fatal(err)

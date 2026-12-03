@@ -17,13 +17,13 @@ func seedSuspensions(t *testing.T, store *Store, count int) {
 	for i := 0; i < count; i++ {
 		// Every fifth row shares its timestamp with the one before, so the id has to break ties.
 		at := base.Add(time.Duration(i-i%5) * time.Second)
-		if _, err := store.db.ExecContext(context.Background(),
+		if _, err := store.seed().ExecContext(context.Background(),
 			`INSERT INTO abuse_suspensions (user_id, email, reason, suspended_at) VALUES ($1, $2, 'proxy', $3)`,
 			fmt.Sprintf("u-%03d", i), fmt.Sprintf("u%d@x.test", i), at); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := store.db.ExecContext(context.Background(),
+	if _, err := store.seed().ExecContext(context.Background(),
 		`INSERT INTO abuse_suspensions (user_id, email, reason, suspended_at) VALUES ('u-old', 'old@x.test', 'proxy', $1)`, time.Now().Add(-72*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
@@ -96,14 +96,14 @@ func TestSuspendedPagesHaveStableOrderNoGapsNoDuplicates(t *testing.T) {
 }
 
 // seedFailedProjects adds 7 failed projects; the last three have no change time.
-func seedFailedProjects(t *testing.T, console *AdminConsole) {
+func seedFailedProjects(t *testing.T, store *Store) {
 	t.Helper()
 	for i := 0; i < 7; i++ {
 		updated := any(time.Now().Add(-time.Duration(i/2) * time.Minute))
 		if i >= 4 {
 			updated = nil
 		}
-		if _, err := console.db.ExecContext(context.Background(),
+		if _, err := store.seed().ExecContext(context.Background(),
 			`INSERT INTO database_instances (project_id, org_id, owner_id, status, project_name, namespace, storage_size, no_database, created_at, updated_at)
 			 VALUES ($1, 'o-cust', '', 'FAILED', $1, 'ns-'||$1, '1Gi', FALSE, NOW(), $2)`, fmt.Sprintf("f-%d", i), updated); err != nil {
 			t.Fatal(err)
@@ -139,8 +139,8 @@ func pageAllFailed(t *testing.T, console *AdminConsole) []string {
 }
 
 func TestFailedProjectsPageAcrossRowsWithAndWithoutAChangeTime(t *testing.T) {
-	_, console := consoleFixture(t)
-	seedFailedProjects(t, console)
+	store, console := consoleFixture(t)
+	seedFailedProjects(t, store)
 	ids := pageAllFailed(t, console)
 	requireEachOnce(t, ids, 7)
 	if ids[5] != "f-5" || ids[6] != "f-4" {
