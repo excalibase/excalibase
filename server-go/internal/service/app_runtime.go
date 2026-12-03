@@ -19,6 +19,8 @@ type AppRuntime interface {
 	AppAvailableReplicas(ctx context.Context, namespace, name string) (int32, error)
 	// AppReadyReplicas counts the copies traffic can reach now, without the settling time AppAvailableReplicas waits out.
 	AppReadyReplicas(ctx context.Context, namespace, name string) (int32, error)
+	// PrepareAppSwitch gets the new image onto the node an app with a disk serves from, before its old copy stops (EXC-917).
+	PrepareAppSwitch(ctx context.Context, namespace, name string, workload *k8s.AppWorkload, timeout time.Duration) error
 	// RunPreDeploy runs the deploy's pre-deploy command in a one-off container of the new image, to its end or to timeout (EXC-907).
 	RunPreDeploy(ctx context.Context, namespace string, workload *k8s.AppWorkload, timeout time.Duration) (k8s.PreDeployResult, error)
 	// DeployLogTail is the end of the log of the copies a deploy started.

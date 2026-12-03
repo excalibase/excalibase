@@ -454,6 +454,8 @@ services:
       FEATURE_PROJECTCONTAINERS: ${FEATURE_PROJECTCONTAINERS:-false}
       # New app disks are ReadWriteOncePod on Kubernetes (EXC-917); a single host has no such mode and ignores it.
       FEATURE_APP_DISK_RWOP: ${FEATURE_APP_DISK_RWOP:-false}
+      # An app with a disk gets its next version ready while the old copy serves, so the gap is only the stop and the start (EXC-917).
+      FEATURE_APP_DISK_PREPARED_SWITCH: ${FEATURE_APP_DISK_PREPARED_SWITCH:-false}
       # DocumentDB projects served to the engine as document databases (EXC-930).
       FEATURE_DOCUMENTDBENGINE: ${FEATURE_DOCUMENTDBENGINE:-false}
       FEATURE_FUNCTIONRUNTIMEDOCKER: ${FEATURE_FUNCTIONRUNTIMEDOCKER:-false}
