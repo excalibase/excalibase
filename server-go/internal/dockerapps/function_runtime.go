@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"sync"
 
 	"github.com/containerd/errdefs"
 	"github.com/docker/docker/api/types/container"
@@ -49,6 +50,8 @@ type FunctionRuntime struct {
 	apps   *Runtime
 	engine Engine
 	opts   FunctionRuntimeOptions
+	// scopes serialises the changes to one project's runtime: remaking its network must not interleave with another Ensure.
+	scopes sync.Map
 }
 
 func NewFunctionRuntime(apps *Runtime, opts FunctionRuntimeOptions) (*FunctionRuntime, error) {
@@ -127,9 +130,15 @@ func (f *FunctionRuntime) Ensure(ctx context.Context, scope string, spec k8s.Den
 	if err := imageref.RequirePinned(spec.Image); err != nil {
 		return fmt.Errorf("function runtime image: %w", err)
 	}
+	// Before the lock: a pull takes minutes, and a suspension must not wait on it.
+	if err := f.ensureImage(ctx, spec.Image); err != nil {
+		return err
+	}
+	unlock := f.lockScope(scope)
+	defer unlock()
 	// Every time: provisioning's attachment is lost when its container is recreated, and an
 	// unchanged runtime must not leave it unreachable.
-	if err := f.ensureNetwork(ctx, scope); err != nil {
+	if err := f.ensureNetwork(ctx, scope, f.wantInternal(spec)); err != nil {
 		return err
 	}
 	name, config := functionContainerName(scope), functionConfigHash(spec)
@@ -182,6 +191,8 @@ func (f *FunctionRuntime) ensureImage(ctx context.Context, ref string) error {
 
 // stop halts the runtime, as a suspension or a scheduled deletion does; a runtime never made is fine.
 func (f *FunctionRuntime) stop(ctx context.Context, scope string) error {
+	unlock := f.lockScope(scope)
+	defer unlock()
 	timeout := appStopSeconds
 	err := f.engine.ContainerStop(ctx, functionContainerName(scope), container.StopOptions{Timeout: &timeout})
 	if err != nil && !errdefs.IsNotFound(err) {
@@ -192,6 +203,8 @@ func (f *FunctionRuntime) stop(ctx context.Context, scope string) error {
 
 // start brings back a runtime stop halted; a runtime never made is fine.
 func (f *FunctionRuntime) start(ctx context.Context, scope string) error {
+	unlock := f.lockScope(scope)
+	defer unlock()
 	err := f.engine.ContainerStart(ctx, functionContainerName(scope), container.StartOptions{})
 	if err != nil && !errdefs.IsNotFound(err) {
 		return fmt.Errorf("start the function runtime: %w", err)
@@ -201,6 +214,13 @@ func (f *FunctionRuntime) start(ctx context.Context, scope string) error {
 
 // remove deletes the runtime and its network when its project is deleted.
 func (f *FunctionRuntime) remove(ctx context.Context, scope string) error {
+	unlock := f.lockScope(scope)
+	defer unlock()
+	return f.removeRuntime(ctx, scope)
+}
+
+// removeRuntime is remove for a caller that already holds the project's lock.
+func (f *FunctionRuntime) removeRuntime(ctx context.Context, scope string) error {
 	name := functionContainerName(scope)
 	if err := f.engine.ContainerRemove(ctx, name, container.RemoveOptions{Force: true}); err != nil && !errdefs.IsNotFound(err) {
 		return fmt.Errorf("remove the function runtime: %w", err)
@@ -215,13 +235,41 @@ func (f *FunctionRuntime) remove(ctx context.Context, scope string) error {
 	return nil
 }
 
-// ensureNetwork makes the runtime's own network and puts provisioning on it. The network is
-// internal unless the operator gave apps egress, so the runtime has no route off the host then.
-func (f *FunctionRuntime) ensureNetwork(ctx context.Context, scope string) error {
+// wantInternal: the runtime has a route off the host only when the operator gave apps egress AND the
+// project has an allowlist, as the cluster opens its internet rule for a project with one alone
+// (platform hosts are reached through the edge, not the internet).
+func (f *FunctionRuntime) wantInternal(spec k8s.DenoRuntimeSpec) bool {
+	return !f.apps.opts.Egress || len(spec.AllowedHosts) == 0
+}
+
+func (f *FunctionRuntime) lockScope(scope string) func() {
+	lock, _ := f.scopes.LoadOrStore(scope, &sync.Mutex{})
+	mutex := lock.(*sync.Mutex)
+	mutex.Lock()
+	return mutex.Unlock
+}
+
+// ensureNetwork makes the runtime's own network and puts provisioning on it. An engine cannot change
+// a network's options, so one whose route differs from the wanted (a project that gained or lost its
+// allowlist) is remade, with the runtime that was on it.
+func (f *FunctionRuntime) ensureNetwork(ctx context.Context, scope string, internal bool) error {
 	name := f.networkName(scope)
-	labels := map[string]string{labelManaged: "true", labelComponent: componentFunctionRuntime}
-	_, err := f.engine.NetworkCreate(ctx, name, f.apps.networkOptionsFor(name, labels))
-	if err != nil && !errdefs.IsConflict(err) {
+	found, err := f.engine.NetworkInspect(ctx, name, network.InspectOptions{})
+	switch {
+	case err == nil && found.Internal != internal:
+		if err := f.removeRuntime(ctx, scope); err != nil {
+			return fmt.Errorf("remake the function runtime's network: %w", err)
+		}
+	case err != nil && !errdefs.IsNotFound(err):
+		return fmt.Errorf("read the function runtime's network: %w", err)
+	}
+	options := f.apps.networkOptionsFor(name, map[string]string{labelManaged: "true", labelComponent: componentFunctionRuntime})
+	options.Internal = internal
+	if internal && f.apps.opts.Egress && f.apps.hostIsolation().gateway {
+		// Egress is on for the host, not for this runtime: where the engine can, it gets no address on the host either.
+		options.Options = IsolatedGatewayOptions()
+	}
+	if _, err := f.engine.NetworkCreate(ctx, name, options); err != nil && !errdefs.IsConflict(err) {
 		return fmt.Errorf("create the function runtime's network: %w", err)
 	}
 	if err := f.engine.NetworkConnect(ctx, name, f.opts.Provisioning, nil); err != nil && !alreadyMember(err) {

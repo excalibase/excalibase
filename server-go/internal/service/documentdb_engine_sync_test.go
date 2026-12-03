@@ -309,6 +309,7 @@ func TestBackfillSyncsEveryDocumentDBProjectAndNoOther(t *testing.T) {
 
 func (h *mongoUsersHarness) withEngine() *mongoUsersHarness {
 	h.svc.SetFeatures(features.NewStatic(features.DocumentDBEngine))
+	h.svc.SetDocumentPermissions(fakePermissionDocs{})
 	return h
 }
 

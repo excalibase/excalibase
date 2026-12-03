@@ -1,6 +1,7 @@
 package vault
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -250,10 +251,10 @@ func (v *Vault) storePKIKeys() error {
 	if err != nil {
 		return fmt.Errorf("generate PKI: %w", err)
 	}
-	if err := v.Put("pki/signing/private", map[string]string{"key": privPEM, "algorithm": "EC-P256"}); err != nil {
+	if err := v.Put(legacyPrivatePath, legacyLeaf(privPEM)); err != nil {
 		return fmt.Errorf("store pki private key: %w", err)
 	}
-	if err := v.Put("pki/signing/public", map[string]string{"key": pubPEM, "algorithm": "EC-P256"}); err != nil {
+	if err := v.Put(legacyPublicPath, legacyLeaf(pubPEM)); err != nil {
 		return fmt.Errorf("store pki public key: %w", err)
 	}
 	return nil
@@ -417,6 +418,46 @@ func (v *Vault) PutIfAbsent(path string, data map[string]string) (bool, error) {
 	return v.store.PutSecretIfAbsent(path, entry)
 }
 
+// SecretVersion names one stored write of a secret; it changes on every write.
+type SecretVersion string
+
+// GetVersioned reads a secret together with the version a later PutIfVersion
+// must present.
+func (v *Vault) GetVersioned(path string) (map[string]string, SecretVersion, error) {
+	entryBytes, err := v.readEntry(path)
+	if err != nil {
+		return nil, "", err
+	}
+	data, err := v.openEntry(entryBytes)
+	if err != nil {
+		return nil, "", err
+	}
+	return data, versionOf(entryBytes), nil
+}
+
+// PutIfVersion writes data only while the secret is still at version, so two
+// writers that read the same state cannot both win; won is false for the
+// loser, which must read again.
+func (v *Vault) PutIfVersion(path string, version SecretVersion, data map[string]string) (won bool, err error) {
+	current, err := v.store.GetSecret(path)
+	if err != nil {
+		return false, err
+	}
+	if current == nil || versionOf(current) != version {
+		return false, nil
+	}
+	entry, err := v.sealEntry(data)
+	if err != nil {
+		return false, err
+	}
+	return v.store.ReplaceSecretIf(path, current, entry)
+}
+
+func versionOf(entry []byte) SecretVersion {
+	sum := sha256.Sum256(entry)
+	return SecretVersion(hex.EncodeToString(sum[:]))
+}
+
 // sealEntry encrypts data under a fresh DEK, itself encrypted with the barrier key.
 func (v *Vault) sealEntry(data map[string]string) ([]byte, error) {
 	v.mu.RLock()
@@ -452,6 +493,33 @@ func (v *Vault) sealEntry(data map[string]string) ([]byte, error) {
 }
 
 func (v *Vault) Get(path string) (map[string]string, error) {
+	entryBytes, err := v.readEntry(path)
+	if err != nil {
+		return nil, err
+	}
+	return v.openEntry(entryBytes)
+}
+
+// readEntry reads the stored bytes once; a sealed vault refuses before touching the store.
+func (v *Vault) readEntry(path string) ([]byte, error) {
+	v.mu.RLock()
+	sealed := v.barrierKey == nil
+	v.mu.RUnlock()
+	if sealed {
+		return nil, ErrSealed
+	}
+	entryBytes, err := v.store.GetSecret(path)
+	if err != nil {
+		return nil, err
+	}
+	if entryBytes == nil {
+		return nil, ErrNotFound
+	}
+	return entryBytes, nil
+}
+
+// openEntry decrypts one stored entry with the barrier key.
+func (v *Vault) openEntry(entryBytes []byte) (map[string]string, error) {
 	v.mu.RLock()
 	if v.barrierKey == nil {
 		v.mu.RUnlock()
@@ -461,31 +529,18 @@ func (v *Vault) Get(path string) (map[string]string, error) {
 	copy(key, v.barrierKey)
 	v.mu.RUnlock()
 
-	entryBytes, err := v.store.GetSecret(path)
-	if err != nil {
-		return nil, err
-	}
-	if entryBytes == nil {
-		return nil, ErrNotFound
-	}
-
 	var entry secretEntry
 	if err := json.Unmarshal(entryBytes, &entry); err != nil {
 		return nil, fmt.Errorf("unmarshal entry: %w", err)
 	}
-
-	// Decrypt DEK with barrier key
 	dek, err := decrypt(key, entry.EncryptedDEK)
 	if err != nil {
 		return nil, fmt.Errorf("decrypt dek: %w", err)
 	}
-
-	// Decrypt data with DEK
 	plaintext, err := decrypt(dek, entry.EncryptedData)
 	if err != nil {
 		return nil, fmt.Errorf("decrypt data: %w", err)
 	}
-
 	var data map[string]string
 	if err := json.Unmarshal(plaintext, &data); err != nil {
 		return nil, fmt.Errorf("unmarshal data: %w", err)
