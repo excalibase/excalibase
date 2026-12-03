@@ -45,19 +45,41 @@ func TestHandlerRenamesADatabaseToTheNameARecreateSetsItAsideUnder(t *testing.T)
 	_, proxy := newProxy(t)
 	for _, ok := range []string{
 		"/v1.47/containers/excalibase-p1-postgres/rename?name=excalibase-p1-postgres-pre-recreate-1a2b3c4d5e",
-		"/v1.47/containers/excalibase-p1-postgres/rename?name=excalibase-p1-documentdb-pre-recreate-1a2b3c4d5e",
-		"/v1.47/containers/excalibase-p1-postgres/rename?name=excalibase-p1-mysql-pre-recreate-1a2b3c4d5e",
 	} {
 		if resp := call(t, proxy.URL, http.MethodPost, ok, ""); resp.StatusCode != http.StatusOK {
 			t.Errorf("%s = %d", ok, resp.StatusCode)
 		}
 	}
 	for _, refused := range []string{
+		"/v1.47/containers/excalibase-p1-postgres/rename?name=excalibase-p1-documentdb-pre-recreate-1a2b3c4d5e",
+		"/v1.47/containers/excalibase-p1-postgres/rename?name=excalibase-p2-postgres-pre-recreate-1a2b3c4d5e",
 		"/v1.47/containers/excalibase-p1-postgres/rename?name=excalibase-edge-pre-recreate-1a2b3c4d5e",
 		"/v1.47/containers/excalibase-p1-postgres/rename?name=excalibase-provisioning-pre-recreate-x",
 	} {
 		if resp := call(t, proxy.URL, http.MethodPost, refused, ""); resp.StatusCode == http.StatusOK {
 			t.Errorf("%s = %d, want refused", refused, resp.StatusCode)
 		}
+	}
+}
+
+func TestHandlerCreateTakesVolumesOnlyFromAStoppedManagedContainer(t *testing.T) {
+	parked := "excalibase-p1-postgres-pre-recreate-1a2b3c4d5e"
+	body := string(createBody(t, func(body map[string]any) { hostConfig(body)["VolumesFrom"] = []any{parked} }))
+	post := func(engine *fakeEngine, proxy string) int {
+		return call(t, proxy, http.MethodPost, "/v1.47/containers/create?name=excalibase-p1-postgres", body).StatusCode
+	}
+	engine, proxy := newProxy(t)
+	engine.containers[parked] = map[string]string{"excalibase.managed": "true"}
+	if code := post(engine, proxy.URL); code != http.StatusOK {
+		t.Fatalf("a stopped managed container was refused: %d", code)
+	}
+	engine.running = map[string]bool{parked: true}
+	if code := post(engine, proxy.URL); code == http.StatusOK {
+		t.Error("the volumes of a running container were handed over")
+	}
+	engine.running = nil
+	engine.containers[parked] = map[string]string{}
+	if code := post(engine, proxy.URL); code == http.StatusOK {
+		t.Error("the volumes of an unmanaged container were handed over")
 	}
 }

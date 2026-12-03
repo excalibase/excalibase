@@ -70,7 +70,10 @@ func (h *AdminTenantContainersHandler) recreate(w http.ResponseWriter, r *http.R
 		httpError(w, "the body is {\"name\": \"<container>\"}, a tenant container as listed", http.StatusBadRequest)
 		return
 	}
-	h.mu.Lock()
+	if !h.mu.TryLock() {
+		httpError(w, "another recreate is running; wait for it to finish", http.StatusConflict)
+		return
+	}
 	defer h.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), recreateWithin)
 	defer cancel()

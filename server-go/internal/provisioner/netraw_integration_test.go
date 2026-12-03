@@ -17,6 +17,7 @@ import (
 	"github.com/docker/docker/api/types/network"
 	"github.com/docker/docker/pkg/stdcopy"
 	"github.com/docker/go-connections/nat"
+	"github.com/excalibase/provisioning-poc/internal/config"
 )
 
 // EXC-683 on a real engine: a tenant database made before NET_RAW was dropped is found, and recreated on the
@@ -172,6 +173,9 @@ func TestRecreateWithoutNetRawKeepsTheDataOnARealEngine(t *testing.T) {
 	oldID := h.legacyDatabase()
 	h.sql(oldID, "create table survivors (id int primary key, note text)")
 	h.sql(oldID, "insert into survivors values (1, 'before'), (2, 'also before')")
+	if err := h.exec(oldID, "sh", "-c", "mkdir -p "+WALArchiveDir+" && echo segment > "+WALArchiveDir+"/000000010000000000000001"); err != nil {
+		t.Fatalf("seed the WAL archive: %v", err)
+	}
 	before := h.inspect(h.dbName())
 	hostPort := before.NetworkSettings.Ports["5432/tcp"][0].HostPort
 	dataVolume := before.Mounts[0].Name
@@ -212,6 +216,9 @@ func TestRecreateWithoutNetRawKeepsTheDataOnARealEngine(t *testing.T) {
 	}
 	if got := h.sql(after.ID, "select string_agg(note, ',' order by id) from survivors"); got != "before,also before" {
 		t.Fatalf("data after the recreate: %q", got)
+	}
+	if err := h.exec(after.ID, "grep", "-q", "segment", WALArchiveDir+"/000000010000000000000001"); err != nil {
+		t.Fatalf("a WAL segment not yet shipped did not reach the replacement: %v", err)
 	}
 	h.sql(after.ID, "insert into survivors values (3, 'after')")
 	if got := h.sql(after.ID, "select count(*) from survivors"); got != "3" {
@@ -288,12 +295,11 @@ func TestRecreateWithoutNetRawReplacesWhatRunsInTheDatabasesNetwork(t *testing.T
 	h := newLegacyHarness(t)
 	ctx := context.Background()
 	oldID := h.legacyDatabase()
-	if err := h.dc.ensureImage(ctx, "alpine:3.20"); err != nil {
-		t.Fatal(err)
-	}
+	// A stand-in gateway: listens on the gateway's port so the recreate's readiness check has something to find.
+	listen := fmt.Sprintf(`use IO::Socket::INET; my $s = IO::Socket::INET->new(Listen => 5, LocalPort => %d, ReuseAddr => 1) or die; sleep 100000 while 1`, config.DocumentDBGatewayPort)
 	gateway := "excalibase-" + h.project + "-documentdb"
 	created, err := h.dc.c.ContainerCreate(ctx, &container.Config{
-		Image: "alpine:3.20", Cmd: []string{"sleep", "100000"}, Labels: map[string]string{excalibaseLabel: "true", projectLabel: h.project},
+		Image: "postgres:17", Entrypoint: []string{"perl", "-e", listen}, Labels: map[string]string{excalibaseLabel: "true", projectLabel: h.project},
 	}, &container.HostConfig{NetworkMode: container.NetworkMode("container:" + h.dbName())}, nil, nil, gateway)
 	if err != nil {
 		t.Fatalf("create the gateway: %v", err)

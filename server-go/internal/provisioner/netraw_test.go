@@ -127,3 +127,15 @@ func TestPublishedPortsKeepTheEnginesChoiceWhenNoneWasMade(t *testing.T) {
 		t.Fatalf("a stopped one with no choice made keeps none: %v", got)
 	}
 }
+
+func TestSetAsideContainersAreNotDatabasesToRecreate(t *testing.T) {
+	for name, want := range map[string]bool{
+		"excalibase-p1-postgres":                       false,
+		"excalibase-p1-postgres-pre-recreate-1a2b3c4d": true,
+		"excalibase-p1-postgres-pre-upgrade-17":        true,
+	} {
+		if got := isSetAside(name); got != want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}

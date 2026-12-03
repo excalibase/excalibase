@@ -124,3 +124,30 @@ func TestAdminTenantContainers_AFailedRecreateSaysSo(t *testing.T) {
 		t.Fatalf("a failed read answered %d", w.Code)
 	}
 }
+
+type blockingCaps struct {
+	fakeCaps
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingCaps) RecreateWithoutNetRaw(ctx context.Context, name string) error {
+	close(b.entered)
+	<-b.release
+	return b.fakeCaps.RecreateWithoutNetRaw(ctx, name)
+}
+
+func TestAdminTenantContainers_ASecondRecreateIsToldToWait(t *testing.T) {
+	caps := &blockingCaps{fakeCaps: fakeCaps{held: []provisioner.NetRawContainer{{Name: capsDB}}}, entered: make(chan struct{}), release: make(chan struct{})}
+	router := capsRouter("platform_admin", auth.ScopeSession, caps)
+	done := make(chan int)
+	go func() { done <- capsCall(router, http.MethodPost, capsRecreate, `{"name":"`+capsDB+`"}`).Code }()
+	<-caps.entered
+	if w := capsCall(router, http.MethodPost, capsRecreate, `{"name":"`+capsDB+`"}`); w.Code != http.StatusConflict {
+		t.Errorf("a recreate while another runs = %d, want 409", w.Code)
+	}
+	close(caps.release)
+	if code := <-done; code != http.StatusOK {
+		t.Errorf("the first recreate = %d", code)
+	}
+}

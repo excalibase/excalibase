@@ -110,7 +110,7 @@ func (r *RealDockerClient) ContainersWithNetRaw(ctx context.Context) ([]NetRawCo
 	}
 	var found []NetRawContainer
 	for _, one := range all {
-		if holdsNetRaw(one.HostConfig) && r.onTenants(one, all) {
+		if !isSetAside(containerName(one)) && holdsNetRaw(one.HostConfig) && r.onTenants(one, all) {
 			found = append(found, NetRawContainer{Name: containerName(one), Running: one.State != nil && one.State.Running})
 		}
 	}

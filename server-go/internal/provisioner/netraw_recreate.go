@@ -38,6 +38,8 @@ func (r *RealDockerClient) RecreateWithoutNetRaw(ctx context.Context, name strin
 		}
 	}
 	switch {
+	case isSetAside(name):
+		return fmt.Errorf("%s is a container set aside by an earlier upgrade or recreate, not a database to recreate", name)
 	case target == nil:
 		return fmt.Errorf("no managed container named %s", name)
 	case !holdsNetRaw(target.HostConfig):
@@ -89,6 +91,8 @@ func (run *recreation) replaceAll(ctx context.Context, chain []container.Inspect
 			return err
 		}
 	}
+	// Everything runs: from here the old containers are leftovers, and a rollback would put back what is not needed.
+	run.undo, run.wasRunning = nil, nil
 	for _, parked := range run.parked {
 		if err := run.r.removeKeepingVolumes(ctx, parked); err != nil {
 			return fmt.Errorf("the replacement runs, but the old container %s could not be removed: %w", parked, err)
@@ -126,6 +130,9 @@ func (run *recreation) replace(ctx context.Context, old, head container.InspectR
 		return fmt.Errorf("create the replacement of %s: %w", name, err)
 	}
 	run.undo = append(run.undo, func(ctx context.Context) error { return run.r.removeKeepingVolumes(ctx, id) })
+	if err := run.r.carryOverFiles(ctx, old.ID, id); err != nil {
+		return fmt.Errorf("carry over the files of %s: %w", name, err)
+	}
 	for _, other := range otherNetworks(old, run.r.netName) {
 		if err := run.r.c.NetworkConnect(ctx, other, id, nil); err != nil && !alreadyConnected(err) {
 			return fmt.Errorf("join %s to %s: %w", name, other, err)
@@ -137,7 +144,39 @@ func (run *recreation) replace(ctx context.Context, old, head container.InspectR
 	if err := run.r.StartContainer(ctx, id); err != nil {
 		return err
 	}
-	return run.r.ready(ctx, id, name)
+	return run.r.ready(ctx, id, name, joinsNetnsOf(old.HostConfig) != "")
+}
+
+// isSetAside says whether a name is one a recreate or a major upgrade gave a container it replaced.
+func isSetAside(name string) bool {
+	return strings.Contains(name, preRecreateInfix) || strings.Contains(name, "-pre-upgrade-")
+}
+
+// carriedPaths are what a container keeps outside its volumes and a replacement must have again: the WAL archive
+// directory, whose segments the platform has not shipped yet, and the DocumentDB gateway's certificate. The second
+// element is where the archive is extracted: the parent of the path.
+var carriedPaths = [][2]string{
+	{WALArchiveDir, "/"},
+	{documentDBGatewayTLSDir, documentDBGatewayHome},
+}
+
+// carryOverFiles copies carriedPaths that the old container has into the new one, before it starts.
+func (r *RealDockerClient) carryOverFiles(ctx context.Context, oldID, newID string) error {
+	for _, carried := range carriedPaths {
+		body, _, err := r.c.CopyFromContainer(ctx, oldID, carried[0])
+		if errdefs.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("read %s: %w", carried[0], err)
+		}
+		copyErr := r.CopyToContainer(ctx, newID, carried[1], body)
+		_ = body.Close()
+		if copyErr != nil {
+			return copyErr
+		}
+	}
+	return nil
 }
 
 // rollback undoes what was done, newest first, and starts what ran before; the error says whether that worked too.
@@ -264,12 +303,15 @@ func publishedPorts(host *container.HostConfig, settings *container.NetworkSetti
 var readyOverride func(ctx context.Context, id, name string) error
 
 // ready waits until the replacement serves: running and healthy, and for a Postgres container answering pg_isready.
-func (r *RealDockerClient) ready(ctx context.Context, id, name string) error {
+func (r *RealDockerClient) ready(ctx context.Context, id, name string, sharesNetns bool) error {
 	if readyOverride != nil {
 		return readyOverride(ctx, id, name)
 	}
 	if err := r.WaitForHealthy(ctx, id); err != nil {
 		return err
+	}
+	if sharesNetns {
+		return waitForGateway(ctx, r, id)
 	}
 	if !strings.HasSuffix(name, "-postgres") {
 		return nil
