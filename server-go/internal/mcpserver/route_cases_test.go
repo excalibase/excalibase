@@ -23,6 +23,7 @@ func routeCases() []routeCase {
 	cases = append(cases, authSettingsRouteCases()...)
 	cases = append(cases, advisorRouteCases()...)
 	cases = append(cases, dbAllowListRouteCases()...)
+	cases = append(cases, dbBansRouteCases()...)
 	cases = append(cases, databaseCopiesRouteCases()...)
 	return append(cases, s3KeyRouteCases()...)
 }

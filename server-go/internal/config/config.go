@@ -377,6 +377,10 @@ type AppConfig struct {
 	DBEndpointPorts          domain.PortRange
 	DBEndpointPortQuarantine time.Duration
 	DBEndpointSharedIPKey    string
+	// DBEdgeDatapath names the datapath that serves the public database
+	// Services: "cilium" or empty (EXC-923). Only a Cilium datapath reads a
+	// loadBalancerSourceRanges deny list as one.
+	DBEdgeDatapath string
 
 	// AutoPauseEnabled runs the hourly idle-pause sweep (EXC-280): projects on
 	// tiers with autoPauseAfterDays > 0 are warned at N-1 idle days and paused
@@ -655,6 +659,7 @@ func load() AppConfig {
 		DBEndpointPorts:          envDBEndpointPortRange("EXCALIBASE_DB_ENDPOINT_PORT_RANGE"),
 		DBEndpointPortQuarantine: envDuration("EXCALIBASE_DB_ENDPOINT_PORT_QUARANTINE", DefaultDBEndpointPortQuarantine),
 		DBEndpointSharedIPKey:    envOr("EXCALIBASE_DB_ENDPOINT_SHARED_IP_KEY", DefaultDBEndpointSharedIPKey),
+		DBEdgeDatapath:           envDBEdgeDatapath(EnvDBEdgeDatapath),
 
 		JWTRequireAud:                  envBool("JWT_REQUIRE_AUD", true),
 		JWTAudPrefix:                   envOr("AUTH_AUD_PREFIX", "excalibase:"),

@@ -57,8 +57,23 @@ func (r *DBReadAddressService) UseReaderLogins(readers ReaderLogins) {
 }
 
 func NewDBReadAddressService(inner *DBEndpointService, store storage.DatabaseReadAddressStore, flags features.Flags) *DBReadAddressService {
-	return &DBReadAddressService{inner: inner, store: store, flags: flags,
+	r := &DBReadAddressService{inner: inner, store: store, flags: flags,
 		closeRetry: 500 * time.Millisecond, closeWait: 30 * time.Second}
+	inner.extraSpecs = r.publicReaderSpecs
+	return r
+}
+
+// publicReaderSpecs is the read Service while it is public and offered, so a change to the
+// project's allow-list or bans reaches it as it reaches the primary port.
+func (r *DBReadAddressService) publicReaderSpecs(ctx context.Context, inst *domain.DatabaseInstance) ([]k8s.PublicDBServiceSpec, error) {
+	if !features.Enabled(ctx, r.flags, features.DBReadAddress) {
+		return nil, nil
+	}
+	reader, _, err := r.rows(ctx, inst.ProjectID)
+	if err != nil || !reader.IsPublic() {
+		return nil, err
+	}
+	return []k8s.PublicDBServiceSpec{r.readerSpec(inst, reader.Port)}, nil
 }
 
 // DBReadAddressInternal is the in-cluster read address an app beside the database uses.
@@ -150,7 +165,7 @@ func (r *DBReadAddressService) Publish(ctx context.Context, inst *domain.Databas
 	if err != nil || !reader.IsPublic() || !primary.IsPublic() {
 		return err
 	}
-	return r.inner.ensureServiceObserved(ctx, inst, r.readerSpec(inst, reader.Port))
+	return r.inner.publishUnderPolicy(ctx, inst, r.readerSpec(inst, reader.Port))
 }
 
 // Release takes the read Service and port down before the primary teardown.
@@ -226,7 +241,7 @@ func (r *DBReadAddressService) open(ctx context.Context, inst *domain.DatabaseIn
 	if err != nil {
 		return err
 	}
-	if err := r.inner.ensureServiceObserved(ctx, inst, r.readerSpec(inst, reader.Port)); err != nil {
+	if err := r.inner.publishUnderPolicy(ctx, inst, r.readerSpec(inst, reader.Port)); err != nil {
 		return err
 	}
 	// The primary port may have closed meanwhile; never leave a read port open on its own.

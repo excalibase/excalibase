@@ -115,6 +115,11 @@ var darkRoutes = map[features.Feature][]darkProbe{
 		{http.MethodGet, "/api/projects/" + matrixProjectA + "/db-endpoint/allowed-sources"},
 		{http.MethodPut, "/api/projects/" + matrixProjectA + "/db-endpoint/allowed-sources"},
 	},
+	features.DBGuard: {
+		{http.MethodGet, "/api/projects/" + matrixProjectA + "/db-endpoint/bans"},
+		{http.MethodPost, "/api/projects/" + matrixProjectA + "/db-endpoint/bans"},
+		{http.MethodDelete, "/api/projects/" + matrixProjectA + "/db-endpoint/bans"},
+	},
 	features.AuthUser: {
 		{http.MethodGet, "/api/projects/" + matrixProjectA + "/end-users/7"},
 		{http.MethodPatch, "/api/projects/" + matrixProjectA + "/end-users/7"},

@@ -126,6 +126,7 @@ DDL that a function or procedure runs is invisible to the checker, so calling on
 | `get_database_info` | `GET /api/provision/{id}/cluster`: disk, size, plan, settings (Postgres on Kubernetes only; MySQL and single host are refused) |
 | `get_db_endpoint` | `GET /api/projects/{id}/db-endpoint/`: host, port, CA and connection strings without the password; opening the port stays in Studio |
 | `get_db_read_address` | `GET /api/projects/{id}/db-read-address/`; offered only while `FEATURE_DBREADADDRESS` is on |
+| `get_db_bans` | `GET /api/projects/{id}/db-endpoint/bans/`; the addresses blocked at the public database port; offered only while `FEATURE_DBGUARD` is on; blocking and lifting stay in Studio |
 | `get_auth_settings` | `GET .../auth-settings/`, plus `.../auth-providers/` while `FEATURE_AUTHOAUTH` is on: how end users may sign in; secrets never; every write stays in Studio |
 | `test_api_request` | `GET /api/projects/{id}/info/`, then one request to the project's own data API (below) |
 | `get_dockerfile_template` | none: Dockerfiles for node, nextjs, vite, python, go, java |
