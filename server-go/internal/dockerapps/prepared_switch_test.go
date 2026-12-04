@@ -174,7 +174,9 @@ func TestPreparedSwitch_ACopyThatCrashesAfterItAnsweredStillFailsTheRollout(t *t
 		done <- h.rt.WaitForAppRollout(context.Background(), testDB, k8s.AppObjectName("web"), "dep-2", 400*time.Millisecond)
 	}()
 	time.Sleep(100 * time.Millisecond)
+	h.engine.mu.Lock()
 	h.engine.probeOK = func(*fakeContainer) bool { return false }
+	h.engine.mu.Unlock()
 	if err := <-done; err == nil {
 		t.Fatal("a copy that stops answering inside the settling time is not healthy")
 	}
