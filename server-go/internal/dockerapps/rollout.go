@@ -46,10 +46,10 @@ func (r *Runtime) ApplyAppWorkload(ctx context.Context, namespace string, worklo
 	if err != nil {
 		return err
 	}
-	// A retried apply starts this deploy over; Recreate also clears every other deploy.
 	if swapped, err := r.swapIfPrepared(ctx, spec, existing); err != nil || swapped {
 		return err
 	}
+	// A retried apply starts this deploy over; Recreate also clears every other deploy.
 	stale := where(existing, func(c container.Summary) bool { return spec.Recreate || c.Labels[labelDeploy] == spec.DeployID })
 	if err := r.retire(ctx, stale); err != nil {
 		return err
