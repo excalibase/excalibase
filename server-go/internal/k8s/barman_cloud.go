@@ -37,6 +37,12 @@ const (
 )
 
 // BackupObjectStoreName is the store a project's cluster archives to.
+// pluginParametersKey is the field of a barman-cloud plugin entry that carries its parameters.
+const (
+	pluginParametersKey = "parameters"
+	pluginEnabledKey    = "enabled"
+)
+
 func BackupObjectStoreName(names domain.InfraNames) string { return names.BackupObjectStore() }
 
 // RecoverySourceObjectStoreName is the store a restored project reads its
@@ -198,10 +204,10 @@ func barmanPluginParameters(storeName string) map[string]interface{} {
 // backupPlugin makes the plugin the cluster's WAL archiver and backup method.
 func backupPlugin(projectID string) map[string]interface{} {
 	return map[string]interface{}{
-		"name":          BarmanCloudPluginName,
-		"enabled":       true,
-		"isWALArchiver": true,
-		"parameters":    barmanPluginParameters(BackupObjectStoreName(domain.NewInfraNames(projectID))),
+		"name":              BarmanCloudPluginName,
+		pluginEnabledKey:    true,
+		"isWALArchiver":     true,
+		pluginParametersKey: barmanPluginParameters(BackupObjectStoreName(domain.NewInfraNames(projectID))),
 	}
 }
 
@@ -210,7 +216,7 @@ func recoverySource(projectID, archive string) map[string]interface{} {
 		"name": recoverySourceName,
 		"plugin": map[string]interface{}{
 			"name": BarmanCloudPluginName,
-			"parameters": map[string]interface{}{
+			pluginParametersKey: map[string]interface{}{
 				"barmanObjectName": RecoverySourceObjectStoreName(domain.NewInfraNames(projectID)),
 				"serverName":       ArchiveServerName(archive),
 			},

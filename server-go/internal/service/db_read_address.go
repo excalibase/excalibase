@@ -362,7 +362,7 @@ func (r *DBReadAddressService) readerSpec(inst *domain.DatabaseInstance, port in
 func (r *DBReadAddressService) replicas(ctx context.Context, inst *domain.DatabaseInstance) (int, error) {
 	gvr, name, field := k8s.CNPGClusterGVR, inst.Infra.PostgresCluster(), "instances"
 	if inst.DBType == domain.MySQL {
-		gvr, name, field = k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.Infra), "replicas"
+		gvr, name, field = k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.Infra), mocoReplicasField
 	}
 	cluster, err := r.inner.kube.GetCRD(ctx, gvr, inst.Namespace, name)
 	if apierrors.IsNotFound(err) {

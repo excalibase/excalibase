@@ -127,7 +127,7 @@ func (lab *gatewayLab) startCluster(t *testing.T) {
 func (lab *gatewayLab) serviceSelector(t *testing.T) map[string]string {
 	t.Helper()
 	svc, err := lab.client.clientset.CoreV1().Services(gatewayLabNamespace).
-		Get(lab.ctx, DocumentDBServiceName(gatewayLabProject), metav1.GetOptions{})
+		Get(lab.ctx, DocumentDBServiceName(domain.NewInfraNames(gatewayLabProject)), metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("read gateway service: %v", err)
 	}

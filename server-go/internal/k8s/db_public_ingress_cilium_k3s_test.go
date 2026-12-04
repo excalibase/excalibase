@@ -4,6 +4,7 @@ package k8s
 
 import (
 	"context"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"net"
 	"strconv"
 	"testing"
@@ -42,7 +43,7 @@ func TestK3sCiliumPublicDBIngress(t *testing.T) {
 	lab.expectStaysRefused(t, publicDBNodePort)
 	lab.expectStaysRefused(t, publicMongoNodePort)
 
-	if err := client.EnsurePublicDBIngressPolicy(ctx, publicDBNamespace, publicDBProject, PostgresInstanceSelector(publicDBProject), []int{postgresPort, config.DocumentDBGatewayPort}); err != nil {
+	if err := client.EnsurePublicDBIngressPolicy(ctx, publicDBNamespace, publicDBProject, PostgresInstanceSelector(domain.NewInfraNames(publicDBProject)), []int{postgresPort, config.DocumentDBGatewayPort}); err != nil {
 		t.Fatalf("EnsurePublicDBIngressPolicy: %v", err)
 	}
 	lab.expectOutside(t, "postgres is reachable from outside", publicDBNodePort, true)

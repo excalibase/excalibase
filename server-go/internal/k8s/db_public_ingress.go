@@ -33,7 +33,7 @@ func MySQLInstanceSelector(names domain.InfraNames) map[string]string {
 	return map[string]string{
 		"app.kubernetes.io/created-by": "moco",
 		"app.kubernetes.io/name":       "mysql",
-		"app.kubernetes.io/instance":   names.MySQLCluster(),
+		mocoInstanceLabel:              names.MySQLCluster(),
 	}
 }
 

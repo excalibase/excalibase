@@ -46,8 +46,11 @@ type FileOwner struct{ UID, GID int }
 
 // DatabaseContainerName is a project's database container, Postgres or
 // DocumentDB.
+// postgresContainerRole is the role the Postgres container plays in a database's infra names.
+const postgresContainerRole = "postgres"
+
 func DatabaseContainerName(projectID string) string {
-	return domain.NewInfraNames(projectID).DockerContainer("postgres")
+	return domain.NewInfraNames(projectID).DockerContainer(postgresContainerRole)
 }
 
 // DocumentDBGatewayName is the gateway container's name.

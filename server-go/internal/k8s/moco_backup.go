@@ -56,6 +56,9 @@ const (
 
 // MOCOBackupPrefix is where MOCO writes a project's backups:
 // moco/<namespace>/<cluster>/ (backup/key.go calcPrefix, MOCO v0.37.0).
+// backupPolicyField is the MOCO cluster spec field naming its backup policy.
+const backupPolicyField = "backupPolicyName"
+
 func MOCOBackupPrefix(namespace string, names domain.InfraNames) string {
 	return path.Join(mocoBackupKeyRoot, namespace, names.MySQLCluster()) + "/"
 }
@@ -218,14 +221,14 @@ func MySQLBackupAccessNameData(creds *domain.S3Credentials) (map[string][]byte, 
 // WithMySQLBackupPolicy is a copy of the cluster backed up by the project's policy.
 func WithMySQLBackupPolicy(cluster *unstructured.Unstructured, projectID string) *unstructured.Unstructured {
 	out := cluster.DeepCopy()
-	_ = unstructured.SetNestedField(out.Object, MySQLBackupPolicyName(domain.NewInfraNames(projectID)), "spec", "backupPolicyName")
+	_ = unstructured.SetNestedField(out.Object, MySQLBackupPolicyName(domain.NewInfraNames(projectID)), "spec", backupPolicyField)
 	return out
 }
 
 // WithoutMySQLBackupPolicy is a copy of the cluster with no backups.
 func WithoutMySQLBackupPolicy(cluster *unstructured.Unstructured) *unstructured.Unstructured {
 	out := cluster.DeepCopy()
-	unstructured.RemoveNestedField(out.Object, "spec", "backupPolicyName")
+	unstructured.RemoveNestedField(out.Object, "spec", backupPolicyField)
 	return out
 }
 

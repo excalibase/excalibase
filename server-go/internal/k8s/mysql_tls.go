@@ -41,6 +41,14 @@ type MySQLTLSObject struct {
 }
 
 // MySQLCASecretName holds the project's CA (tls.crt is the CA certificate).
+const (
+	kindIssuer      = "Issuer"
+	kindCertificate = "Certificate"
+	keySecretName   = "secretName"
+	keyIssuerRef    = "issuerRef"
+	keyDNSNames     = "dnsNames"
+)
+
 func MySQLCASecretName(names domain.InfraNames) string { return names.MySQLCluster() + "-ca" }
 
 // MySQLServerTLSSecretName holds the certificate and key mysqld presents.
@@ -71,28 +79,28 @@ func MySQLServerNames(names domain.InfraNames, namespace string, public []string
 // BuildMySQLTLS renders the project's CA and server certificate.
 func BuildMySQLTLS(opts MySQLClusterOpts) []MySQLTLSObject {
 	id, namespace := opts.ProjectID, opts.Namespace
-	selfSigned := mysqlTLSResource("Issuer", mysqlSelfSignedIssuer(domain.NewInfraNames(id)), opts, map[string]interface{}{"selfSigned": map[string]interface{}{}})
-	ca := mysqlTLSResource("Certificate", MySQLCASecretName(domain.NewInfraNames(id)), opts, map[string]interface{}{
-		"isCA":       true,
-		"commonName": id + " MySQL CA",
-		"secretName": MySQLCASecretName(domain.NewInfraNames(id)),
-		"duration":   mysqlCADuration,
-		"privateKey": map[string]interface{}{"algorithm": "ECDSA", "size": int64(256), "rotationPolicy": "Never"},
-		"issuerRef":  mysqlIssuerRef(mysqlSelfSignedIssuer(domain.NewInfraNames(id))),
+	selfSigned := mysqlTLSResource(kindIssuer, mysqlSelfSignedIssuer(domain.NewInfraNames(id)), opts, map[string]interface{}{"selfSigned": map[string]interface{}{}})
+	ca := mysqlTLSResource(kindCertificate, MySQLCASecretName(domain.NewInfraNames(id)), opts, map[string]interface{}{
+		"isCA":        true,
+		"commonName":  id + " MySQL CA",
+		keySecretName: MySQLCASecretName(domain.NewInfraNames(id)),
+		"duration":    mysqlCADuration,
+		"privateKey":  map[string]interface{}{"algorithm": "ECDSA", "size": int64(256), "rotationPolicy": "Never"},
+		keyIssuerRef:  mysqlIssuerRef(mysqlSelfSignedIssuer(domain.NewInfraNames(id))),
 	})
-	caIssuer := mysqlTLSResource("Issuer", mysqlCAIssuer(domain.NewInfraNames(id)), opts, map[string]interface{}{
-		"ca": map[string]interface{}{"secretName": MySQLCASecretName(domain.NewInfraNames(id))},
+	caIssuer := mysqlTLSResource(kindIssuer, mysqlCAIssuer(domain.NewInfraNames(id)), opts, map[string]interface{}{
+		"ca": map[string]interface{}{keySecretName: MySQLCASecretName(domain.NewInfraNames(id))},
 	})
 	// No commonName: cert-manager caps it at 64 bytes, which a Service name in
 	// a real namespace exceeds; clients verify against dnsNames.
-	server := mysqlTLSResource("Certificate", mysqlServerCertificate(domain.NewInfraNames(id)), opts, map[string]interface{}{
-		"dnsNames":    toInterfaces(MySQLServerNames(domain.NewInfraNames(id), namespace, opts.PublicNames)),
-		"secretName":  MySQLServerTLSSecretName(domain.NewInfraNames(id)),
+	server := mysqlTLSResource(kindCertificate, mysqlServerCertificate(domain.NewInfraNames(id)), opts, map[string]interface{}{
+		keyDNSNames:   toInterfaces(MySQLServerNames(domain.NewInfraNames(id), namespace, opts.PublicNames)),
+		keySecretName: MySQLServerTLSSecretName(domain.NewInfraNames(id)),
 		"duration":    mysqlServerDuration,
 		"renewBefore": mysqlServerRenewBefore,
 		"usages":      []interface{}{"server auth", "digital signature", "key encipherment"},
 		"privateKey":  map[string]interface{}{"algorithm": "ECDSA", "size": int64(256), "rotationPolicy": "Always"},
-		"issuerRef":   mysqlIssuerRef(mysqlCAIssuer(domain.NewInfraNames(id))),
+		keyIssuerRef:  mysqlIssuerRef(mysqlCAIssuer(domain.NewInfraNames(id))),
 	})
 	return []MySQLTLSObject{
 		{GVR: IssuerGVR, Object: selfSigned},
@@ -116,7 +124,7 @@ func mysqlTLSResource(kind, name string, opts MySQLClusterOpts, spec map[string]
 }
 
 func mysqlIssuerRef(name string) map[string]interface{} {
-	return map[string]interface{}{"name": name, "kind": "Issuer", "group": CertificateGVR.Group}
+	return map[string]interface{}{"name": name, "kind": kindIssuer, "group": CertificateGVR.Group}
 }
 
 func toInterfaces(values []string) []interface{} {
@@ -132,7 +140,7 @@ func mountMySQLTLS(podSpec, mysqld map[string]interface{}, projectID string) {
 	podSpec["volumes"] = []interface{}{map[string]interface{}{
 		"name": mysqlTLSVolume,
 		"secret": map[string]interface{}{
-			"secretName": MySQLServerTLSSecretName(domain.NewInfraNames(projectID)), "defaultMode": mysqlTLSFileMode,
+			keySecretName: MySQLServerTLSSecretName(domain.NewInfraNames(projectID)), "defaultMode": mysqlTLSFileMode,
 		},
 	}}
 	mysqld["volumeMounts"] = []interface{}{map[string]interface{}{

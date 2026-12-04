@@ -37,7 +37,7 @@ func (s *ProvisioningService) admitMySQLBackups(ctx context.Context, req *domain
 	if s.backupCreds == nil {
 		return ErrBackupCredentialsNotConfigured
 	}
-	prefix := k8s.MOCOBackupPrefix(fmt.Sprintf("%s-%s", req.OrgID, projectRef), domain.NewInfraNames(projectRef))
+	prefix := k8s.MOCOBackupPrefix(fmt.Sprintf(snapshotNameFormat, req.OrgID, projectRef), domain.NewInfraNames(projectRef))
 	creds, err := s.backupCreds.ForNewPrefix(ctx, req.Backup.S3, projectRef, prefix)
 	if err != nil {
 		return err

@@ -46,8 +46,11 @@ var MySQLImageOwner = FileOwner{UID: mysqlImageUID, GID: mysqlImageUID}
 // MySQLContainerName is a project's MySQL container. It is also the
 // project's namespace on a single host: a name, unlike an id, survives the
 // container being replaced by an in-place restore.
+// mysqlContainerRole is the role the MySQL container plays in a database's infra names.
+const mysqlContainerRole = "mysql"
+
 func MySQLContainerName(projectID string) string {
-	return domain.NewInfraNames(projectID).DockerContainer("mysql")
+	return domain.NewInfraNames(projectID).DockerContainer(mysqlContainerRole)
 }
 
 // MySQLContainerSpec is the container of a MySQL project, new or restored.
