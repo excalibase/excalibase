@@ -60,8 +60,25 @@ func TestLive3NodeMySQLCopies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
 	haDumpNamespace = mysqlHANamespace
+	mysqlHACreateOneCopy(t, client)
+	mysqlHAStartWriter(t)
+	start := haNow()
+	mysqlHAGrowToThree(t, client)
+	end := haNow()
+	ok, fail := mysqlHACountWrites(kubectlOut(t, "-n", mysqlHANamespace, "logs", "writer"), start, end)
+	t.Logf("MySQL 1->3: %d ok, %d failed writes while it grew, took %.0fs", ok, fail, end-start)
+	if fail > 0 {
+		t.Errorf("growing MySQL from 1 to 3 failed %d writes", fail)
+	}
+	if ok == 0 {
+		t.Error("no write was seen while it grew")
+	}
+}
+
+func mysqlHACreateOneCopy(t *testing.T, client *Client) {
+	t.Helper()
+	ctx := context.Background()
 	tier := config.TierConfig{Instances: 1, StorageSize: "1Gi", MaxStorageSize: "2Gi", Memory: "512Mi", CPU: "250m"}
 	opts := MySQLClusterOpts{ProjectID: mysqlHAProject, Namespace: mysqlHANamespace, Tier: tier, Image: mysqlHAImage, StorageClass: "local-path"}
 	_, _ = kubectlTry("create", "namespace", mysqlHANamespace)
@@ -84,7 +101,10 @@ func TestLive3NodeMySQLCopies(t *testing.T) {
 	applyObject(ConfigMapGVR, settings)
 	applyObject(MOCOClusterGVR, cluster)
 	haEventually(t, "one healthy MySQL", 10*time.Minute, func() bool { _, ok := mysqlHAReplicas(t, client); return ok })
+}
 
+func mysqlHAStartWriter(t *testing.T) {
+	t.Helper()
 	manifest := fmt.Sprintf(`apiVersion: v1
 kind: Pod
 metadata: {name: writer, namespace: %s}
@@ -106,8 +126,11 @@ spec:
 		return out == "Running"
 	})
 	time.Sleep(10 * time.Second)
+}
 
-	start := haNow()
+func mysqlHAGrowToThree(t *testing.T, client *Client) {
+	t.Helper()
+	ctx := context.Background()
 	current, err := client.GetCRD(ctx, MOCOClusterGVR, mysqlHANamespace, MySQLClusterName(mysqlHAProject))
 	if err != nil {
 		t.Fatal(err)
@@ -123,9 +146,10 @@ spec:
 		synced, healthy := mysqlHAReplicas(t, client)
 		return healthy && synced >= 2
 	})
-	end := haNow()
-	log := kubectlOut(t, "-n", mysqlHANamespace, "logs", "writer")
-	ok, fail := 0, 0
+}
+
+// mysqlHACountWrites counts the writer's log lines between two times.
+func mysqlHACountWrites(log string, start, end float64) (ok, fail int) {
 	for _, line := range strings.Split(log, "\n") {
 		f := strings.Fields(line)
 		if len(f) != 3 {
@@ -142,11 +166,5 @@ spec:
 			fail++
 		}
 	}
-	t.Logf("MySQL 1->3: %d ok, %d failed writes while it grew, took %.0fs", ok, fail, end-start)
-	if fail > 0 {
-		t.Errorf("growing MySQL from 1 to 3 failed %d writes", fail)
-	}
-	if ok == 0 {
-		t.Error("no write was seen while it grew")
-	}
+	return ok, fail
 }

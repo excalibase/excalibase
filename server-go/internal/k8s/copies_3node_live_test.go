@@ -164,7 +164,20 @@ func TestLive3NodePostgresCopies(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
+	haSetUpOneCopy(t, client)
+	haGrowToThree(t, client)
+	haRaiseRuleLikeTheReconcile(t, client)
+	node := haFailOverThePrimary(t)
+	haShrinkToOne(t, client, node)
+}
+
+func haPrimary(t *testing.T) string {
+	t.Helper()
+	return kubectlOut(t, "-n", haNamespace, "get", "cluster", haCluster, "-o", "jsonpath={.status.currentPrimary}")
+}
+
+func haSetUpOneCopy(t *testing.T, client *Client) {
+	t.Helper()
 	tier, _ := config.GetTierConfig(domain.Standard)
 	tier.Instances, tier.CPU, tier.Memory, tier.StorageSize = 1, "250m", "512Mi", "1Gi"
 	cluster := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
@@ -174,16 +187,19 @@ func TestLive3NodePostgresCopies(t *testing.T) {
 	_, _ = kubectlTry("create", "namespace", haNamespace)
 	// The first copy lands on an agent: the control-plane node must outlive the machine we stop.
 	kubectlOut(t, "cordon", os.Getenv("HA_WRITER_NODE"))
-	if err := client.ApplyCRD(ctx, CNPGClusterGVR, haNamespace, cluster); err != nil {
+	if err := client.ApplyCRD(context.Background(), CNPGClusterGVR, haNamespace, cluster); err != nil {
 		t.Fatalf("create the cluster: %v", err)
 	}
 	haWaitReady(t, client, 1, 6*time.Minute)
 	kubectlOut(t, "uncordon", os.Getenv("HA_WRITER_NODE"))
 	haStartWriter(t)
 	time.Sleep(10 * time.Second)
+}
 
-	// 1 -> 3 with writes going.
-	primaryBefore := kubectlOut(t, "-n", haNamespace, "get", "cluster", haCluster, "-o", "jsonpath={.status.currentPrimary}")
+// haGrowToThree grows 1 -> 3 with writes going.
+func haGrowToThree(t *testing.T, client *Client) {
+	t.Helper()
+	primaryBefore := haPrimary(t)
 	start := haNow()
 	haChange(t, client, func(c *unstructured.Unstructured) *unstructured.Unstructured { return WithCopies(c, 3) })
 	if got := haDurability(t, client); got != "preferred" {
@@ -192,13 +208,15 @@ func TestLive3NodePostgresCopies(t *testing.T) {
 	haWaitReady(t, client, 3, 8*time.Minute)
 	grown := haNow()
 	w, gap := haWrites(t, start, grown)
-	t.Logf("1->3: %d ok, %d failed, longest gap without a write %.1fs, took %.0fs; primary %s before, %s after", w.ok, w.fail, gap, grown-start, primaryBefore,
-		kubectlOut(t, "-n", haNamespace, "get", "cluster", haCluster, "-o", "jsonpath={.status.currentPrimary}"))
+	t.Logf("1->3: %d ok, %d failed, longest gap without a write %.1fs, took %.0fs; primary %s before, %s after", w.ok, w.fail, gap, grown-start, primaryBefore, haPrimary(t))
 	if w.fail > 0 {
 		t.Errorf("growing from 1 to 3 failed %d writes", w.fail)
 	}
+}
 
-	// The reconcile's step: required once all three are ready, never before.
+// haRaiseRuleLikeTheReconcile applies the reconcile's step: required once all three are ready, never before.
+func haRaiseRuleLikeTheReconcile(t *testing.T, client *Client) {
+	t.Helper()
 	haChange(t, client, func(c *unstructured.Unstructured) *unstructured.Unstructured {
 		raised, changed := RaiseSynchronousRule(c)
 		if !changed {
@@ -212,22 +230,24 @@ func TestLive3NodePostgresCopies(t *testing.T) {
 	raisedAt := haNow()
 	haWaitHealthy(t, 3, 10*time.Minute)
 	settled := haNow()
-	w, gap = haWrites(t, raisedAt, settled)
+	w, gap := haWrites(t, raisedAt, settled)
 	t.Logf("raise to required: cluster settled after %.0fs; %d ok, %d failed writes, longest gap %.1fs", settled-raisedAt, w.ok, w.fail, gap)
+}
 
-	// Kill the primary's machine and time the failover.
-	primary := kubectlOut(t, "-n", haNamespace, "get", "cluster", haCluster, "-o", "jsonpath={.status.currentPrimary}")
+// haFailOverThePrimary stops the primary's machine, times the failover and returns the machine's name (still stopped).
+func haFailOverThePrimary(t *testing.T) string {
+	t.Helper()
+	primary := haPrimary(t)
 	node := kubectlOut(t, "-n", haNamespace, "get", "pod", primary, "-o", "jsonpath={.spec.nodeName}")
 	if node == os.Getenv("HA_WRITER_NODE") {
 		// The control-plane node must outlive the machine we stop: move the primary to an agent first.
 		primary, node = haMovePrimaryOffTheServer(t)
 	}
 	t.Logf("primary %s on %s; stopping that machine", primary, node)
-	killed := haNow()
 	if out, err := exec.Command("docker", "stop", "-t", "0", node).CombinedOutput(); err != nil {
 		t.Fatalf("docker stop %s: %v: %s", node, err, out)
 	}
-	killed = haNow() // after docker returned: the stop itself takes a moment
+	killed := haNow() // after docker returned: the stop itself takes a moment
 	t.Cleanup(func() { _ = exec.Command("docker", "start", node).Run() })
 	var promoted float64
 	haEventually(t, "a new primary", 6*time.Minute, func() bool {
@@ -242,15 +262,21 @@ func TestLive3NodePostgresCopies(t *testing.T) {
 		w, _ := haWrites(t, killed, haNow())
 		return w.ok > 0
 	})
-	log := kubectlOut(t, "-n", haNamespace, "logs", "writer")
-	firstFail, firstOK := 0.0, 0.0
+	firstFail, firstOK := haFirstWriteOutcomes(kubectlOut(t, "-n", haNamespace, "logs", "writer"), killed)
+	t.Logf("first write refused %.1fs after the stop", firstFail-killed)
+	t.Logf("FAILOVER: machine stopped -> new primary reported %.1fs; -> first write accepted %.1fs", promoted-killed, firstOK-killed)
+	return node
+}
+
+// haFirstWriteOutcomes reads the writer's log: when the first write after the stop failed, and the first to succeed after that.
+func haFirstWriteOutcomes(log string, after float64) (firstFail, firstOK float64) {
 	for _, line := range strings.Split(log, "\n") {
 		f := strings.Fields(line)
 		if len(f) != 3 {
 			continue
 		}
 		at, _ := strconv.ParseFloat(f[2], 64)
-		if at < killed {
+		if at < after {
 			continue
 		}
 		if f[0] == "fail" && firstFail == 0 {
@@ -260,25 +286,28 @@ func TestLive3NodePostgresCopies(t *testing.T) {
 			firstOK = at
 		}
 	}
-	t.Logf("first write refused %.1fs after the stop", firstFail-killed)
-	t.Logf("FAILOVER: machine stopped -> new primary reported %.1fs; -> first write accepted %.1fs", promoted-killed, firstOK-killed)
+	return firstFail, firstOK
+}
 
-	// Bring the machine back, then 3 -> 1 with writes going.
+// haShrinkToOne brings the stopped machine back, then goes 3 -> 1 with writes going.
+func haShrinkToOne(t *testing.T, client *Client, node string) {
+	t.Helper()
 	if out, err := exec.Command("docker", "start", node).CombinedOutput(); err != nil {
 		t.Fatalf("docker start %s: %v: %s", node, err, out)
 	}
 	haWaitReady(t, client, 3, 10*time.Minute)
 	haWaitHealthy(t, 3, 10*time.Minute)
-	start = haNow()
-	t.Logf("primary before the shrink: %s", kubectlOut(t, "-n", haNamespace, "get", "cluster", haCluster, "-o", "jsonpath={.status.currentPrimary}"))
+	start := haNow()
+	t.Logf("primary before the shrink: %s", haPrimary(t))
 	haChange(t, client, func(c *unstructured.Unstructured) *unstructured.Unstructured { return WithCopies(c, 1) })
 	haWaitReady(t, client, 1, 8*time.Minute)
 	shrunk := haNow()
-	w, gap = haWrites(t, start, shrunk)
-	t.Logf("primary after the shrink: %s", kubectlOut(t, "-n", haNamespace, "get", "cluster", haCluster, "-o", "jsonpath={.status.currentPrimary}"))
-	t.Logf("3->1: %d ok, %d failed, longest gap %.1fs, took %.0fs; rule now %q", w.ok, w.fail, gap, shrunk-start, haDurability(t, client))
-	if haDurability(t, client) != "" {
-		t.Errorf("one copy keeps a replication rule %q", haDurability(t, client))
+	w, gap := haWrites(t, start, shrunk)
+	rule := haDurability(t, client)
+	t.Logf("primary after the shrink: %s", haPrimary(t))
+	t.Logf("3->1: %d ok, %d failed, longest gap %.1fs, took %.0fs; rule now %q", w.ok, w.fail, gap, shrunk-start, rule)
+	if rule != "" {
+		t.Errorf("one copy keeps a replication rule %q", rule)
 	}
 }
 
