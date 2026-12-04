@@ -8,4 +8,5 @@ CREATE INDEX database_instances_source_project_idx ON database_instances (source
 
 -- Replicas a plan may run per source database; they take no project slot but count against the budget.
 ALTER TABLE tier_configs ADD COLUMN max_replicas INTEGER NOT NULL DEFAULT 0;
+-- old-binary-safe: only fills the column added above, which an older release never reads
 UPDATE tier_configs SET max_replicas = 1 WHERE tier IN ('STANDARD', 'ENTERPRISE');
