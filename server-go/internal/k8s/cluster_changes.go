@@ -122,6 +122,7 @@ func WithTierReady(cluster *unstructured.Unstructured, tier config.TierConfig, d
 	storageClass, _, _ := unstructured.NestedString(spec, "storage", "storageClass")
 	delete(spec, "affinity")
 	applyTierSizing(spec, tier, storageClass, ready)
+	holdRequiredRule(cluster, spec, tier.Instances)
 	_ = unstructured.SetNestedField(spec, disk, "storage", "size")
 	params := postgresParameters(spec)
 	// The plan owns the upload interval: one that names none gets the operator's, not the last plan's.
@@ -275,6 +276,7 @@ func WithSizingOf(cluster, previous *unstructured.Unstructured) *unstructured.Un
 	// The rule is derived for the restored count and the copies ready now: copying
 	// a "required" back onto a cluster whose copies are not there yet would stall its writes.
 	applyReplicationGuarantee(spec, int(restored), int(ready))
+	holdRequiredRule(cluster, spec, int(restored))
 	_ = unstructured.SetNestedMap(changed.Object, spec, "spec")
 	return changed
 }
@@ -297,6 +299,7 @@ func WithCopies(cluster *unstructured.Unstructured, copies int) *unstructured.Un
 	applyUpdatePolicy(spec, copies)
 	ready, _, _ := unstructured.NestedInt64(cluster.Object, statusField, statusReadyInstances)
 	applyReplicationGuarantee(spec, copies, int(ready))
+	holdRequiredRule(cluster, spec, copies)
 	_ = unstructured.SetNestedMap(changed.Object, spec, "spec")
 	return changed
 }
@@ -305,4 +308,55 @@ func WithCopies(cluster *unstructured.Unstructured, copies int) *unstructured.Un
 const (
 	statusReadyInstances = "readyInstances"
 	statusField          = "status"
+)
+
+// holdRequiredRule keeps a settled cluster's required rule through a rebuild of
+// its spec: with the same copies as before, a standby that is down for a moment
+// never lowers the guarantee (EXC-532). Only growing starts at preferred.
+func holdRequiredRule(before *unstructured.Unstructured, spec map[string]interface{}, copies int) {
+	was, _, _ := unstructured.NestedInt64(before.Object, "spec", "instances")
+	sync, _, _ := unstructured.NestedMap(before.Object, "spec", "postgresql", synchronousField)
+	if int(was) != copies || copies < 3 || sync[dataDurabilityField] != durabilityRequired {
+		return
+	}
+	postgresql, _ := spec["postgresql"].(map[string]interface{})
+	if postgresql == nil {
+		return
+	}
+	postgresql[synchronousField] = synchronousRule(durabilityRequired)
+}
+
+// synchronousRule is the replication rule a cluster carries: one standby of any
+// must confirm, as strictly as durability says.
+func synchronousRule(durability string) map[string]interface{} {
+	return map[string]interface{}{syncMethodField: "any", "number": int64(1), dataDurabilityField: durability}
+}
+
+// RaiseSynchronousRule is a copy of the cluster whose rule is raised from
+// preferred to required once all three copies are ready, and whether it was.
+// It never lowers a rule: only a growth starts at preferred.
+func RaiseSynchronousRule(cluster *unstructured.Unstructured) (*unstructured.Unstructured, bool) {
+	copies, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "instances")
+	ready, _, _ := unstructured.NestedInt64(cluster.Object, statusField, statusReadyInstances)
+	// Status counts the instances the operator has settled on: right after a
+	// resize it can still describe the old spec, and readiness then proves nothing.
+	if settled, found, _ := unstructured.NestedInt64(cluster.Object, statusField, "instances"); found && settled != copies {
+		return cluster, false
+	}
+	sync, found, _ := unstructured.NestedMap(cluster.Object, "spec", "postgresql", synchronousField)
+	if !found || sync[dataDurabilityField] != durabilityPreferred || synchronousDurability(int(copies), int(ready)) != durabilityRequired {
+		return cluster, false
+	}
+	raised := cluster.DeepCopy()
+	sync[dataDurabilityField] = durabilityRequired
+	_ = unstructured.SetNestedMap(raised.Object, sync, "spec", "postgresql", synchronousField)
+	return raised, true
+}
+
+const (
+	dataDurabilityField = "dataDurability"
+	durabilityRequired  = "required"
+	durabilityPreferred = "preferred"
+	syncMethodField     = "method"
+	synchronousField    = "synchronous"
 )

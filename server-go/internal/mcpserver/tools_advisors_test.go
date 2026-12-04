@@ -23,6 +23,7 @@ var darkTools = map[string]features.Feature{
 	"get_db_allowed_sources": features.DBAllowList,
 	"set_db_allowed_sources": features.DBAllowList,
 	"get_db_bans":            features.DBGuard,
+	"set_database_copies":    features.DBHA,
 	"list_s3_keys":           features.S3,
 	"revoke_s3_key":          features.S3,
 	"list_site_previews":     features.SitePreviews,
