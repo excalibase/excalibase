@@ -18,10 +18,12 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/excalibase/provisioning-poc/internal/docperm"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/permissions"
 	"github.com/excalibase/provisioning-poc/internal/projectdb"
 	"github.com/excalibase/provisioning-poc/internal/schema"
+	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 )
@@ -46,12 +48,24 @@ type FunctionInspector interface {
 	LiveSchema(ctx context.Context, projectID, schemaName string) (*permissions.LiveSchema, error)
 }
 
+// DocumentPermissionGuard judges a permission of a DocumentDB project against
+// the collections it declared, with the engine's own rules (EXC-930).
+type DocumentPermissionGuard interface {
+	// SaveDocumentPermission checks the permission and, if the engine would
+	// accept it, runs save, under the project's lease. A DocumentDB project the
+	// document engine does not serve yet runs fallback under the lease instead
+	// (applies false); any other project runs neither.
+	SaveDocumentPermission(ctx context.Context, perm domain.TablePermission,
+		save, fallback func() error) (applies bool, err error)
+}
+
 // PermissionHandler serves a project's API permissions.
 type PermissionHandler struct {
 	store     storage.PermissionStore
 	projects  ProjectFinder
 	inspector FunctionInspector
-	publisher PolicyChangePublisher // optional
+	publisher PolicyChangePublisher   // optional
+	documents DocumentPermissionGuard // optional
 }
 
 func NewPermissionHandler(store storage.PermissionStore, projects ProjectFinder, inspector FunctionInspector) *PermissionHandler {
@@ -60,6 +74,9 @@ func NewPermissionHandler(store storage.PermissionStore, projects ProjectFinder,
 
 // SetPublisher wires the NATS publisher after construction.
 func (h *PermissionHandler) SetPublisher(p PolicyChangePublisher) { h.publisher = p }
+
+// SetDocumentGuard wires the check a DocumentDB project's permissions get.
+func (h *PermissionHandler) SetDocumentGuard(g DocumentPermissionGuard) { h.documents = g }
 
 // PermissionRoutes mounts under /permissions.
 func (h *PermissionHandler) PermissionRoutes(r chi.Router) {
@@ -131,13 +148,9 @@ func (h *PermissionHandler) PutPermission(w http.ResponseWriter, r *http.Request
 		httpError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if !h.matchesLiveSchema(w, r, perm, definition) {
-		return
-	}
 	perm.Definition = definition
-	created, err := h.store.PutPermission(r.Context(), perm)
-	if err != nil {
-		h.saveFailed(w, perm.ProjectID, err)
+	created, ok := h.checkAndSave(w, r, perm)
+	if !ok {
 		return
 	}
 	op := domain.OpChangeUpdate
@@ -166,6 +179,61 @@ func (h *PermissionHandler) DeletePermission(w http.ResponseWriter, r *http.Requ
 	h.publish(r.Context(), perm.ProjectID, domain.PermissionChangeKind, perm.Table, perm.Role+"/"+perm.Operation,
 		domain.OpChangeDelete)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// checkAndSave judges a permission against what the project's engine serves
+// and stores it: the declared collections of a DocumentDB project (checked and
+// stored under the project lease), else the live schema.
+func (h *PermissionHandler) checkAndSave(w http.ResponseWriter, r *http.Request, perm domain.TablePermission) (created, ok bool) {
+	var saveErr error
+	save := func() error {
+		created, saveErr = h.store.PutPermission(r.Context(), perm)
+		return saveErr
+	}
+	liveRan, liveRefused := false, false
+	live := func() error {
+		liveRan = true
+		if !h.matchesLiveSchema(w, r, perm, perm.Definition) {
+			liveRefused = true
+			return nil
+		}
+		return save()
+	}
+	var applies bool
+	var err error
+	if h.documents != nil {
+		applies, err = h.documents.SaveDocumentPermission(r.Context(), perm, save, live)
+	}
+	if !liveRan && !applies && err == nil {
+		err = live()
+	}
+	switch {
+	case saveErr != nil:
+		h.saveFailed(w, perm.ProjectID, saveErr)
+		return false, false
+	case liveRefused:
+		return false, false
+	}
+	return created, documentVerdict(w, perm.ProjectID, err)
+}
+
+// documentVerdict answers a refused or failed document check; nil is a pass.
+func documentVerdict(w http.ResponseWriter, projectID string, err error) bool {
+	var refused *docperm.RuleError
+	switch {
+	case err == nil:
+		return true
+	case errors.As(err, &refused):
+		httpError(w, refused.Error(), http.StatusUnprocessableEntity)
+	case errors.Is(err, service.ErrMongoUsersUnavailable):
+		httpError(w, err.Error(), http.StatusServiceUnavailable)
+	case errors.Is(err, service.ErrProjectOperationRunning) || unsettledOr(err, 0) != 0:
+		httpError(w, safeError(err), http.StatusConflict)
+	default:
+		log.Printf("permissions: check against the declared collections of %s: %v", projectID, err)
+		httpError(w, "the permission could not be checked against the declared collections", http.StatusInternalServerError)
+	}
+	return false
 }
 
 // matchesLiveSchema refuses what the engine would drop as permission_invalid

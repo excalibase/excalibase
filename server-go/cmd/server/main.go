@@ -300,6 +300,7 @@ func runServer(cfg config.AppConfig) {
 	provSvc.AddDeletionObserver(deps.schemaHandler)
 	provSvc.AddCredentialObserver(deps.schemaHandler)
 	wireDocumentDBInstalled(cfg, provSvc, deps.backupHandler)
+	wireDocumentPermissions(provSvc, deps.permissionHandler, sqlStore.Permissions())
 
 	// How a customer reaches their database from outside the cluster
 	// (EXC-410). Nil when the platform offers no public endpoints, and
@@ -345,6 +346,10 @@ func runServer(cfg config.AppConfig) {
 		defer suspensionAnnouncer.Close()
 		deps.suspensions.SetAnnouncer(suspensionAnnouncer)
 		suspensionCatchUp.ready()
+		if deps.adminSigningKeys != nil {
+			// A rotation tells every auth pod to reload at once (EXC-17).
+			deps.adminSigningKeys.WithNotify(policyPub.PublishSigningKeysChanged)
+		}
 	}
 	defer suspensionCatchUp.stop()
 	defer deps.stopMetricsHistory()
@@ -1275,6 +1280,8 @@ type handlerDeps struct {
 	adminAttentionHandler *handler.AdminAttentionHandler
 	// adminBehaviourHandler lists and dismisses behaviour reviews (EXC-844); nil when the store keeps none.
 	adminBehaviourHandler *handler.AdminBehaviourHandler
+	// adminSigningKeys rotates the platform token-signing key (EXC-17); nil when the vault cannot do compare-and-set writes.
+	adminSigningKeys *handler.AdminSigningKeysHandler
 	// tenantsAdminHandler lists and recreates tenant containers that hold NET_RAW (EXC-683); nil off a single host.
 	tenantsAdminHandler *handler.AdminTenantContainersHandler
 	// abuseTriageHandler serves the read-only triage agent (EXC-756); nil while behaviour review is off.
@@ -1333,7 +1340,9 @@ type handlerDeps struct {
 	// rateTable holds the shared rate-limit windows; the leader sweeps the expired ones.
 	rateTable *ratelimit.Postgres
 	rlUnauth  func(http.Handler) http.Handler
-	rlAuthed  func(http.Handler) http.Handler
+	// rlStatus limits the anonymous status reads (setup and setup-status) in a bucket of their own, so polling them never spends the credential budget of rlUnauth.
+	rlStatus func(http.Handler) http.Handler
+	rlAuthed func(http.Handler) http.Handler
 	// rlTrustVerify caps the trust card's calls per account; the wait between two checks is the real limit (EXC-899).
 	rlTrustVerify func(http.Handler) http.Handler
 	rlDataPlane   func(http.Handler) http.Handler
@@ -2233,6 +2242,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		adminConsoleHandler:   adminConsole,
 		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(pgstore.NewAdminConsole(sqlStore.DB()))),
 		adminBehaviourHandler: newAdminBehaviourHandler(cfg, sqlStore),
+		adminSigningKeys:      newAdminSigningKeysHandler(cfg, vc, sqlStore),
 		tenantsAdminHandler:   newTenantContainersHandler(a.dockerClient),
 		abuseTriageHandler:    newAbuseTriageHandler(cfg, sqlStore, triageMailerOf(cfg, sqlStore, emailSender)),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(pgstore.NewAdminConsole(sqlStore.DB()), cfg.Features()),
@@ -2289,6 +2299,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		},
 		rateTable:              rateTable,
 		rlUnauth:               sharedLimit(rateCounter, "unauth", custommw.PerIP, 30, time.Minute),
+		rlStatus:               sharedLimit(rateCounter, "status-reads", custommw.PerIP, statusReadsPerMinute, time.Minute),
 		rlAuthed:               custommw.RateLimit(custommw.PerUser, 600, time.Minute),
 		rlDataPlane:            custommw.RateLimit(custommw.PerProjectAndUser, 120, time.Second),
 		rlMailSend:             sharedLimit(rateCounter, "mail-send", custommw.PerUser, 5, time.Hour),
@@ -2655,7 +2666,7 @@ func mountSimpleAuthRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storage.
 	// exists), so RequireAuth sits on the install route inside Routes instead
 	// of on the whole subtree, and the per-IP limiter carries the poll.
 	r.Route("/api/setup", func(r chi.Router) {
-		d.setupHandler.Routes(r, d.rlUnauth)
+		d.setupHandler.Routes(r, d.rlStatus)
 	})
 	r.Route("/api/parameter-groups", func(r chi.Router) {
 		r.Use(auth.RequireAuth)
@@ -2718,6 +2729,10 @@ func buildSSOProvidersHandler(cfg config.AppConfig, vc vaultclient.VaultClient, 
 	return handler.NewSSOProvidersHandler(names, vc, cfg.StudioURL, audit)
 }
 
+// statusReadsPerMinute is the anonymous status reads one network may make per minute: a page load
+// makes one or two, and the wizard polls every 5 s, so a shared office address stays under it.
+const statusReadsPerMinute = 120
+
 // tokenCreateBudget is how many personal access tokens one user may mint per
 // hour. Install scripts mint two; nobody legitimately needs more than a few.
 const tokenCreateBudget = 20
@@ -2763,7 +2778,7 @@ func mountAuthRoutes(r *chi.Mux, d *handlerDeps) {
 		r.With(d.rlUnauth, authBody).Post("/register", d.authHandler.Register)
 		r.With(d.rlUnauth, authBody).Post("/login", d.authHandler.Login)
 		r.With(d.rlUnauth, authBody).Post("/login/mfa", d.studioMFAHandler.CompleteLogin)
-		r.With(d.rlUnauth).Get("/setup-status", d.authHandler.GetSetupStatus)
+		r.With(d.rlStatus).Get("/setup-status", d.authHandler.GetSetupStatus)
 		r.Route("/oauth", func(r chi.Router) { d.oauthHandler.Routes(r, d.rlUnauth) })
 		r.With(d.rlAuthed).Post("/logout", d.authHandler.Logout)
 		r.With(auth.RequireAuth, d.rlAuthed).Get("/me", d.authHandler.Me)
@@ -2826,6 +2841,9 @@ func mountOrgAndAdminRoutes(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 			r.Group(func(r chi.Router) { d.adminHandler.Routes(r) })
 			r.Group(func(r chi.Router) { d.adminConsoleHandler.Routes(r) })
 			r.Route("/attention", func(r chi.Router) { d.adminAttentionHandler.Routes(r) })
+			if d.adminSigningKeys != nil {
+				r.Route("/signing-key", func(r chi.Router) { d.adminSigningKeys.Routes(r) })
+			}
 			if d.adminBehaviourHandler != nil {
 				r.Route("/behaviour", func(r chi.Router) { d.adminBehaviourHandler.Routes(r) })
 			}
@@ -4042,6 +4060,16 @@ func buildStorageService(cfg config.AppConfig, sqlStore storagesvc.BucketStore) 
 func wireDocumentDBInstalled(cfg config.AppConfig, provSvc *service.ProvisioningService, backups *handler.BackupHandler) {
 	provSvc.SetDocumentDBEnabled(cfg.DocumentDBEnabled)
 	backups.SetDocumentDBEnabled(cfg.DocumentDBEnabled)
+}
+
+// wireDocumentPermissions lets the permission writes and the collection
+// declarations judge each other with the engine's rules (EXC-930): a permission
+// that names an undeclared collection is refused, and so is a declaration that
+// would leave a saved rule the engine refuses.
+func wireDocumentPermissions(provSvc *service.ProvisioningService, permissionHandler *handler.PermissionHandler,
+	permissionStore storage.PermissionStore) {
+	provSvc.SetDocumentPermissions(permissionStore)
+	permissionHandler.SetDocumentGuard(provSvc)
 }
 
 // lifecycleLockOf is the store's lifecycle lock source (a pool of its own), nil for a store without one.

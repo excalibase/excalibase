@@ -101,8 +101,45 @@ func TestFunctionsRoutes_PublicRoutesAreBehindTheCORSGate(t *testing.T) {
 	}
 }
 
+// A browser asks first. The preflight of a public function route is the project's CORS answer too,
+// on an install with no runtime as on any other: the listed origin may call, an unlisted one may not.
+func TestFunctionsRoutes_PublicPreflightIsAnsweredByTheProjectsAllowlist(t *testing.T) {
+	for name, cfg := range map[string]config.AppConfig{
+		"no runtime":   {DeploymentMode: "selfhosted", ProvisionerMode: "docker"},
+		"with runtime": {DeploymentMode: "selfhosted", ProvisionerMode: "docker", DenoRuntimeURLEnv: "http://deno-runtime:8000"},
+	} {
+		t.Run(name, func(t *testing.T) { checkPublicPreflight(t, cfg) })
+	}
+}
+
+func checkPublicPreflight(t *testing.T, cfg config.AppConfig) {
+	t.Helper()
+	instances := fakestore.NewInstances()
+	instances.Create(&domain.DatabaseInstance{ProjectID: matrixProjectA, OrgID: matrixOrgA, Status: "ACTIVE"})
+	platform := &fakePlatform{Orgs: fakestore.NewOrgs(), Tokens: fakestore.NewTokens()}
+	deps := matrixDeps(t, instances)
+	deps.fnHandler = handler.NewFunctionHandler(nil, nil, nil, nil, nil, "")
+	deps.fnHandler.SetCorsStore(grantingCorsStore{origins: []string{gatedGrantedOrigin}})
+	router := buildRouter(cfg, platform, instances, deps)
+
+	for _, path := range []string{"/functions/v1/" + matrixProjectA + "/hello", "/functions/v1/" + matrixProjectA + "/http/hello"} {
+		granted := gatedCallWith(router, http.MethodOptions, path, gatedGrantedOrigin)
+		if granted.Code != http.StatusNoContent || granted.Header().Get("Access-Control-Allow-Origin") != gatedGrantedOrigin {
+			t.Errorf("%s preflight, listed origin: %d, allow-origin %q; want 204 carrying the grant", path, granted.Code, granted.Header().Get("Access-Control-Allow-Origin"))
+		}
+		other := gatedCallWith(router, http.MethodOptions, path, gatedOtherOrigin)
+		if other.Code != http.StatusForbidden || other.Header().Get("Access-Control-Allow-Origin") != "" {
+			t.Errorf("%s preflight, unlisted origin: %d, allow-origin %q; want 403 with no grant", path, other.Code, other.Header().Get("Access-Control-Allow-Origin"))
+		}
+	}
+}
+
 func gatedCall(router http.Handler, path, origin string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPost, path, nil)
+	return gatedCallWith(router, http.MethodPost, path, origin)
+}
+
+func gatedCallWith(router http.Handler, method, path, origin string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, nil)
 	req.Header.Set("Origin", origin)
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)

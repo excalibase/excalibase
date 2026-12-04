@@ -75,6 +75,11 @@ triageOwnerRef:
   existingSecret: ""
   existingSecretKey: "key"
 
+# Signing-key rotation (EXC-17): the longest an access token lives. It must equal the auth service's
+# ACCESS_TTL (3600 unless you changed it): a retired key stays published this long plus a margin.
+signingKey:
+  accessTtlSeconds: 3600
+
 # The operator console (EXC-757), off by default. Set host to serve it at its
 # own hostname: /api/admin answers there and nowhere else. The admin host
 # should sit behind Cloudflare Access (proxied DNS); the origin then demands the
@@ -160,6 +165,8 @@ env:
   FEATURE_PROJECTCONTAINERS: "false"
   # New app disks are ReadWriteOncePod (EXC-917): the scheduler never runs two pods on one disk. Needs Kubernetes 1.29+; existing disks keep ReadWriteOnce. Off until "true".
   FEATURE_APP_DISK_RWOP: "false"
+  # An app with a disk gets its next version ready while the old copy serves, so the gap is only the stop and the start (EXC-917). Off until "true".
+  FEATURE_APP_DISK_PREPARED_SWITCH: "false"
   # A DocumentDB project is served to the engine as a document database: its own Mongo login, the gateway
   # address and CA, and the collections the project declares (EXC-930). Off until "true".
   FEATURE_DOCUMENTDBENGINE: "false"

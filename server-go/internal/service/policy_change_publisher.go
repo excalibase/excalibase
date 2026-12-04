@@ -109,6 +109,32 @@ func (p *PolicyChangePublisher) PublishConfirmed(ctx context.Context, evt domain
 	return nil
 }
 
+// SigningKeysChangedSubject is what auth listens on to reload its signing keys at once (EXC-17).
+const SigningKeysChangedSubject = "signing-keys.changed"
+
+// PublishSigningKeysChanged tells every auth pod to reload its signing keys now and returns once the server
+// has read it. The pods also reload on a timer, so a missed signal costs at most that interval.
+func (p *PolicyChangePublisher) PublishSigningKeysChanged(ctx context.Context) error {
+	if p == nil || p.nc == nil {
+		return nil
+	}
+	if !p.Connected() {
+		metrics.CountNatsPublishDropped(policyPublisherName)
+		return errors.New("nats bus not connected")
+	}
+	if err := p.nc.Publish(SigningKeysChangedSubject, []byte(`{"kind":"signing_keys"}`)); err != nil {
+		metrics.CountNatsPublishDropped(policyPublisherName)
+		return fmt.Errorf("publish signing keys changed: %w", err)
+	}
+	flushCtx, cancel := context.WithTimeout(ctx, confirmTimeout)
+	defer cancel()
+	if err := p.nc.FlushWithContext(flushCtx); err != nil {
+		metrics.CountNatsPublishDropped(policyPublisherName)
+		return fmt.Errorf("confirm signing keys changed: %w", err)
+	}
+	return nil
+}
+
 // Close releases the NATS connection. Safe to call when the connection
 // was never established (blank NATS URL path).
 func (p *PolicyChangePublisher) Close() {

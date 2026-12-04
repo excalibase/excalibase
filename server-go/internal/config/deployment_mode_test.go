@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The mode decides whether /api/admin is served on every host: a value nothing recognises must stop the
@@ -59,5 +60,18 @@ func unsetEnv(t *testing.T, key string) {
 	t.Setenv(key, "")
 	if err := os.Unsetenv(key); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestLoad_TheSigningKeyAccessTTLIsFlooredAtAMinuteAndDefaultsToAnHour(t *testing.T) {
+	for value, want := range map[string]time.Duration{"": time.Hour, "900": 15 * time.Minute, "10": time.Minute, "0": time.Minute, "-5": time.Minute, "7200": 2 * time.Hour} {
+		if value == "" {
+			unsetEnv(t, "SIGNING_KEY_ACCESS_TTL_SECONDS")
+		} else {
+			t.Setenv("SIGNING_KEY_ACCESS_TTL_SECONDS", value)
+		}
+		if got := Load().SigningKeyAccessTTL; got != want {
+			t.Errorf("SIGNING_KEY_ACCESS_TTL_SECONDS=%q: %v, want %v", value, got, want)
+		}
 	}
 }

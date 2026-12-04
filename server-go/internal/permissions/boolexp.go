@@ -66,6 +66,9 @@ func isComparisonOperator(key string) bool {
 // ValidateBoolExp checks one expression against the Hasura grammar of
 // docs/features/permissions.md §4 and the size limits above.
 func ValidateBoolExp(raw json.RawMessage) error {
+	if err := readableNumbers(raw); err != nil {
+		return err
+	}
 	walker := &expWalker{}
 	return walker.exp(raw, 1)
 }

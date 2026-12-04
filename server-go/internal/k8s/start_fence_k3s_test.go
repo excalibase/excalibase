@@ -39,8 +39,8 @@ const (
 	fenceRuntimeRunc  = "runc"
 	// A fenced deploy is repeated: a window may open on some starts only.
 	fenceDeploysPerRuntime = 3
-	// The current production chart's runtime image.
-	fenceDenoImage = testimages.DenoRuntime151
+	// The trunk build that reads its secret from a file (EXC-965); the k8s pods get RUNTIME_SECRET_FROM_ENV=1.
+	fenceDenoImage = testimages.DenoRuntime
 	fenceDenoPort  = "8000"
 	// The production Cilium release (excalibase-service rke2/versions.env).
 	productionCiliumChartVersion = "1.19.6"
