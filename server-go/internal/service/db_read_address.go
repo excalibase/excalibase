@@ -36,6 +36,8 @@ type DBReadAddressService struct {
 const OperationReadAddress ProjectOperation = "read address change"
 
 var (
+	// ErrReadAddressNotFollowed: the copies changed and are recorded, but the read address could not follow; the same change sent again retries it.
+	ErrReadAddressNotFollowed = errors.New("the database's copies changed but its read address did not follow; send the same change again to retry")
 	// ErrReadAddressNoReplica refuses a read address on a database with one copy.
 	ErrReadAddressNoReplica = errors.New("a read address needs at least one replica; this database runs one copy")
 	// ErrReadAddressNeedsPublicPort refuses a public read port while the primary one is closed.
@@ -45,6 +47,7 @@ var (
 )
 
 var _ PublicEndpointReconciler = (*DBReadAddressService)(nil)
+var _ CopiesFollower = (*DBReadAddressService)(nil)
 
 // ReaderLogins reports whether a project has a SELECT-only login on file.
 type ReaderLogins interface {
@@ -71,6 +74,11 @@ func (r *DBReadAddressService) publicReaderSpecs(ctx context.Context, inst *doma
 	}
 	reader, _, err := r.rows(ctx, inst.ProjectID)
 	if err != nil || !reader.IsPublic() {
+		return nil, err
+	}
+	// With no replica the read Service stays down: a publish or an allow-list change must not recreate it.
+	replicas, err := r.replicas(ctx, inst)
+	if err != nil || replicas == 0 {
 		return nil, err
 	}
 	return []k8s.PublicDBServiceSpec{r.readerSpec(inst, reader.Port)}, nil
@@ -157,12 +165,36 @@ func (r *DBReadAddressService) Publish(ctx context.Context, inst *domain.Databas
 	if r.inner.inert(inst) {
 		return nil
 	}
+	return r.republishReader(ctx, inst)
+}
+
+// FollowCopies keeps the read Service in step with a copies change (EXC-954):
+// with no replica left it comes down but its port and the Admin's choice stay;
+// once replicas return it comes back on the same port. Nothing is opened that
+// was not enabled.
+func (r *DBReadAddressService) FollowCopies(ctx context.Context, inst *domain.DatabaseInstance, copies int) error {
+	if r.inner.inert(inst) {
+		return nil
+	}
+	if domain.ReplicasOf(int64(copies)) == 0 {
+		return r.withdrawReader(ctx, inst)
+	}
+	return r.republishReader(ctx, inst)
+}
+
+// republishReader puts back the read Service of a project whose read port is open.
+func (r *DBReadAddressService) republishReader(ctx context.Context, inst *domain.DatabaseInstance) error {
 	if !features.Enabled(ctx, r.flags, features.DBReadAddress) {
 		// A read port left from before a flag rollback is released, not republished.
 		return r.closeReader(ctx, inst)
 	}
 	reader, primary, err := r.rows(ctx, inst.ProjectID)
 	if err != nil || !reader.IsPublic() || !primary.IsPublic() {
+		return err
+	}
+	// A resume or an unsuspend must not bring up a read Service with nothing behind it.
+	replicas, err := r.replicas(ctx, inst)
+	if err != nil || replicas == 0 {
 		return err
 	}
 	return r.inner.publishUnderPolicy(ctx, inst, r.readerSpec(inst, reader.Port))
