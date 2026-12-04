@@ -74,7 +74,15 @@ fi
 
 echo "== apps: what an app writes to its disk cannot be run, where the engine can mount it noexec (EXC-844)"
 if [ -n "$AC" ]; then
-  $DOCKER exec "$AC" sh -c 'grep " /data " /proc/mounts' | grep -q noexec && ok "the disk is mounted noexec" || ko "the disk is not mounted noexec"
+  mounted=$($DOCKER exec "$AC" sh -c 'grep " /data " /proc/mounts')
+  case "$mounted" in
+    *noexec*) ok "the disk is mounted noexec" ;;
+    *) if [ "$ENGINE" = docker ] && [ "${APP_SANDBOX:-}" = runsc ]; then
+         echo "NOTE docker under gVisor: the sandbox lists the disk without noexec ($mounted); EXC-844 does not claim gVisor"
+       else
+         ko "the disk is not mounted noexec: $mounted"
+       fi ;;
+  esac
   refused=$($DOCKER exec "$AC" sh -c 'cp /bin/busybox /data/echo && /data/echo ran 2>&1; echo refused-$?')
   case "$refused" in
     *refused-126*) ok "a binary copied to the disk does not run" ;;
