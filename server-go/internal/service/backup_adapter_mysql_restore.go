@@ -200,7 +200,7 @@ func mysqlRestoredRow(src *domain.DatabaseInstance, req domain.RestoreRequest, t
 	}
 	port := 3306
 	restored := &domain.DatabaseInstance{
-		ProjectID: target.project, ProjectName: req.NewProjectName, OrgID: src.OrgID, OwnerID: src.OwnerID,
+		ProjectID: target.project, Infra: domain.NewInfraNames(target.project), ProjectName: req.NewProjectName, OrgID: src.OrgID, OwnerID: src.OwnerID,
 		DBType: domain.MySQL, Tier: target.plan.Tier, DeploymentMode: domain.ModeK8s, Namespace: target.namespace,
 		Host:         k8s.MySQLPrimaryHost(target.project, target.namespace),
 		ReadOnlyHost: k8s.MySQLReplicaHost(target.project, target.namespace),

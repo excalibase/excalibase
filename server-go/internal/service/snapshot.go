@@ -159,7 +159,7 @@ func (s *SnapshotService) PrepareSnapshot(ctx context.Context, projectID string,
 }
 
 func (s *SnapshotService) streamDump(ctx context.Context, inst *domain.DatabaseInstance, command []string, w io.Writer) error {
-	if err := s.k8sClient.StreamExecInPod(ctx, inst.Namespace, inst.ProjectID+"-postgres-1", defaultPostgresSuperuser, command, nil, w); err != nil {
+	if err := s.k8sClient.StreamExecInPod(ctx, inst.Namespace, inst.Infra.PostgresPrimaryPod(), defaultPostgresSuperuser, command, nil, w); err != nil {
 		return fmt.Errorf("pg_dump: %w", err)
 	}
 	return nil

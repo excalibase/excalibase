@@ -69,7 +69,7 @@ func (s *ProvisioningService) reconcileArchiveTimeoutOf(ctx context.Context, ins
 	if err != nil {
 		return false, err
 	}
-	name := inst.ProjectID + postgresClusterSuffix
+	name := inst.Infra.PostgresCluster()
 	for attempt := 0; attempt < clusterUpdateAttempts; attempt++ {
 		cluster, err := s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, name)
 		if err != nil {

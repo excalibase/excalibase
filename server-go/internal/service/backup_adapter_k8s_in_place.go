@@ -81,7 +81,7 @@ func (a *K8sBackupAdapter) TakeSafetyBackup(ctx context.Context, inst *domain.Da
 // ReplaceDatabase recreates the project's cluster under its own name,
 // recovered from its own archive to target. See InPlaceCluster.
 func (a *K8sBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.DatabaseInstance, target map[string]interface{}) error {
-	name := inst.ProjectID + postgresClusterSuffix
+	name := inst.Infra.PostgresCluster()
 	template, err := a.clusterTemplate(ctx, inst, name)
 	if err != nil {
 		return err

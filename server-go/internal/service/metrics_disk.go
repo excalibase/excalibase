@@ -32,7 +32,7 @@ type databaseVolume struct {
 }
 
 func postgresVolume(inst *domain.DatabaseInstance) databaseVolume {
-	cluster := inst.ProjectID + postgresSuffix
+	cluster := inst.Infra.PostgresCluster()
 	return databaseVolume{selector: "cnpg.io/cluster=" + cluster, prefix: cluster + "-", container: postgresContainer, dir: postgresDataDir}
 }
 

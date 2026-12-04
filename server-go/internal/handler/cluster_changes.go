@@ -169,7 +169,7 @@ func clusterChangeStatus(err error) int {
 	case errors.Is(err, service.ErrInvalidStorageSize), errors.Is(err, service.ErrStorageShrink), errors.Is(err, service.ErrInvalidCopies), errors.Is(err, service.ErrCopiesNotEnabled),
 		errors.Is(err, config.ErrTenantParameter), errors.Is(err, service.ErrKubernetesOnly):
 		return http.StatusBadRequest
-	case errors.Is(err, k8s.ErrMySQLScaleDown), errors.Is(err, service.ErrNotForMySQL), errors.Is(err, service.ErrWritePauseNotAccepted), isCopiesConflict(err):
+	case errors.Is(err, k8s.ErrMySQLScaleDown), errors.Is(err, service.ErrNotForMySQL), errors.Is(err, service.ErrWritePauseNotAccepted), isCopiesConflict(err), isReaderLoginConflict(err):
 		return http.StatusConflict
 	case errors.Is(err, service.ErrStorageAbovePlan), errors.Is(err, service.ErrTierNotOrgPlan),
 		errors.Is(err, service.ErrDiskAbovePlanMax), errors.Is(err, service.ErrTierParametersOutOfBounds),
@@ -185,5 +185,36 @@ func clusterChangeStatus(err error) int {
 // isCopiesConflict is a copies request the platform understood and will not do.
 func isCopiesConflict(err error) bool {
 	return errors.Is(err, service.ErrCopiesAbovePlan) || errors.Is(err, service.ErrCopiesSingleHost) ||
-		errors.Is(err, service.ErrCopiesUnknown)
+		errors.Is(err, service.ErrCopiesUnknown) || errors.Is(err, service.ErrReadAddressNotFollowed)
 }
+
+// isReaderLoginConflict is a read-only login request the platform understood and will not do.
+func isReaderLoginConflict(err error) bool {
+	return errors.Is(err, service.ErrReaderLoginExists) || errors.Is(err, service.ErrReaderLoginOff) ||
+		errors.Is(err, service.ErrReaderLoginRolesPending)
+}
+
+// CreateReaderLogin gives a project made before the read-only login existed
+// one (EXC-955). The answer carries the password now; asking again is a 409. With
+// one-time credentials off the password can also be read back from the credentials route.
+func (h *ProvisioningHandler) CreateReaderLogin(w http.ResponseWriter, r *http.Request) {
+	projectID := chi.URLParam(r, "projectId")
+	login, err := h.svc.CreateReaderLogin(r.Context(), projectID)
+	if err != nil {
+		writeClusterChangeError(w, projectID, "read-only login creation", err)
+		return
+	}
+	h.auditReaderLoginCreated(r, projectID)
+	writeReaderLogin(w, login)
+}
+
+func writeReaderLogin(w http.ResponseWriter, login *service.ReaderLogin) {
+	w.Header().Set(cacheControlHeader, cacheNoStore)
+	writeJSONStatus(w, http.StatusCreated, map[string]string{jsonUsernameField: login.Username, "password": login.Password})
+}
+
+const (
+	jsonUsernameField  = "username"
+	cacheControlHeader = "Cache-Control"
+	cacheNoStore       = "no-store"
+)

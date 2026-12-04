@@ -307,6 +307,7 @@ func saveRecoveredInstances(sqlStore *pgstore.Store, discovered []discoveredInst
 		orgID := strings.TrimSuffix(d.Namespace, "-"+d.ProjectID)
 		inst := &domain.DatabaseInstance{
 			ProjectID:    d.ProjectID,
+			Infra:        domain.NewInfraNames(d.ProjectID),
 			OrgID:        orgID,
 			DBType:       domain.PostgreSQL,
 			Tier:         domain.Free,

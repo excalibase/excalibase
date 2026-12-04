@@ -156,7 +156,7 @@ func (s *PerformanceService) GetWaitEvents(ctx context.Context, projectID string
 }
 
 func (s *PerformanceService) execSQL(ctx context.Context, inst *domain.DatabaseInstance, sql string) (string, error) {
-	pod := inst.ProjectID + "-postgres-1"
+	pod := inst.Infra.PostgresPrimaryPod()
 	return s.k8sClient.ExecInPod(ctx, inst.Namespace, pod, "postgres",
 		[]string{"psql", "-U", "postgres", "-t", "-A", "-c", sql})
 }
