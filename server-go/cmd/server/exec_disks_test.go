@@ -54,7 +54,7 @@ func TestExecDiskRouteIsMountedOnlyWhereTheRuntimeMountsNoexec(t *testing.T) {
 		router := chi.NewRouter()
 		router.Route("/api/admin/attention", attentionHandler(noAttention{}, runtime).Routes)
 		mounted := false
-		err := chi.Walk(router, func(_ string, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
+		err := chi.Walk(router, func(_, route string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 			mounted = mounted || route == "/api/admin/attention/exec-disks"
 			return nil
 		})
