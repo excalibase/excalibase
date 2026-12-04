@@ -176,8 +176,8 @@ func (p *MySQLProvisioner) createDatabase(ctx context.Context, namespace, projec
 	}
 	pc.SetStage(domain.StageCompleted)
 	return &ProvisioningResult{
-		Host:         k8s.MySQLPrimaryHost(projectID, namespace),
-		ReadOnlyHost: k8s.MySQLReplicaHost(projectID, namespace),
+		Host:         k8s.MySQLPrimaryHost(domain.NewInfraNames(projectID), namespace),
+		ReadOnlyHost: k8s.MySQLReplicaHost(domain.NewInfraNames(projectID), namespace),
 		Port:         mysqlPort,
 		DatabaseName: database,
 		Username:     MySQLUserAdmin,
@@ -239,7 +239,7 @@ func (p *MySQLProvisioner) applyCluster(ctx context.Context, opts k8s.MySQLClust
 
 // query runs one statement on the primary as MOCO's admin over the socket.
 func (p *MySQLProvisioner) query(ctx context.Context, namespace, projectID, statement string) (string, error) {
-	cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(projectID))
+	cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(domain.NewInfraNames(projectID)))
 	if err != nil {
 		return "", fmt.Errorf("read MySQL cluster: %w", err)
 	}
@@ -302,7 +302,7 @@ func (p *MySQLProvisioner) SetUserPasswords(ctx context.Context, namespace, proj
 // mysql echoes a failed statement, so the error is logged with the secrets
 // scrubbed and reported only as a failure.
 func (p *MySQLProvisioner) execSecret(ctx context.Context, namespace, projectID, statements string, secrets ...string) error {
-	cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(projectID))
+	cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(domain.NewInfraNames(projectID)))
 	if err != nil {
 		return fmt.Errorf("read MySQL cluster: %w", err)
 	}
@@ -333,12 +333,12 @@ func (p *MySQLProvisioner) GrantQueryStats(ctx context.Context, namespace, proje
 // query answers on the primary.
 func (p *MySQLProvisioner) serving(ctx context.Context, namespace, projectID string, instances int) (bool, error) {
 	for i := 0; i < instances; i++ {
-		ready, err := p.client.IsPodReady(ctx, namespace, k8s.MySQLPodName(projectID, int64(i)))
+		ready, err := p.client.IsPodReady(ctx, namespace, k8s.MySQLPodName(domain.NewInfraNames(projectID), int64(i)))
 		if err != nil || !ready {
 			return false, nil
 		}
 	}
-	cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(projectID))
+	cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(domain.NewInfraNames(projectID)))
 	if err != nil {
 		return false, nil
 	}
@@ -354,12 +354,12 @@ func (p *MySQLProvisioner) serving(ctx context.Context, namespace, projectID str
 }
 
 func (p *MySQLProvisioner) waitServing(ctx context.Context, namespace, projectID string, instances int) error {
-	return p.readyPoller.WaitUntilReady(ctx, "MySQL cluster "+k8s.MySQLClusterName(projectID),
+	return p.readyPoller.WaitUntilReady(ctx, "MySQL cluster "+k8s.MySQLClusterName(domain.NewInfraNames(projectID)),
 		func(ctx context.Context) (bool, error) { return p.serving(ctx, namespace, projectID, instances) })
 }
 
 func (p *MySQLProvisioner) clusterInstances(ctx context.Context, namespace, projectID string) (int, error) {
-	cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(projectID))
+	cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(domain.NewInfraNames(projectID)))
 	if err != nil {
 		return 0, fmt.Errorf("read MySQL cluster: %w", err)
 	}
@@ -430,7 +430,7 @@ func (p *MySQLProvisioner) WorkloadStopped(ctx context.Context, namespace, proje
 }
 
 func (p *MySQLProvisioner) runningPods(ctx context.Context, namespace, projectID string) ([]string, error) {
-	pods, err := p.client.GetPods(ctx, namespace, k8s.MySQLPodSelector(projectID))
+	pods, err := p.client.GetPods(ctx, namespace, k8s.MySQLPodSelector(domain.NewInfraNames(projectID)))
 	if err != nil {
 		return nil, err
 	}
@@ -448,7 +448,7 @@ func (p *MySQLProvisioner) updateCluster(ctx context.Context, namespace, project
 	var err error
 	for attempt := 0; attempt < hibernationFlipAttempts; attempt++ {
 		var cluster, changed *unstructured.Unstructured
-		cluster, err = p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(projectID))
+		cluster, err = p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(domain.NewInfraNames(projectID)))
 		if err != nil {
 			return fmt.Errorf("read MySQL cluster: %w", err)
 		}
@@ -494,7 +494,7 @@ func (p *MySQLProvisioner) backupCronJob(ctx context.Context, namespace, project
 	if err != nil {
 		return nil, fmt.Errorf("list backup CronJobs: %w", err)
 	}
-	name := k8s.MySQLBackupCronJobName(projectID)
+	name := k8s.MySQLBackupCronJobName(domain.NewInfraNames(projectID))
 	for _, job := range jobs {
 		if job.GetName() == name {
 			return job, nil
@@ -540,7 +540,7 @@ func (p *MySQLProvisioner) AwaitServing(ctx context.Context, namespace, projectI
 }
 
 func (p *MySQLProvisioner) allOnImage(ctx context.Context, namespace, projectID, image string, instances int) (bool, error) {
-	pods, err := p.client.GetPods(ctx, namespace, k8s.MySQLPodSelector(projectID))
+	pods, err := p.client.GetPods(ctx, namespace, k8s.MySQLPodSelector(domain.NewInfraNames(projectID)))
 	if err != nil {
 		return false, err
 	}
@@ -570,7 +570,7 @@ func (p *MySQLProvisioner) ApplyPlan(ctx context.Context, namespace, projectID s
 
 // SetPlan writes the plan's settings and cluster spec without waiting.
 func (p *MySQLProvisioner) SetPlan(ctx context.Context, namespace, projectID string, plan config.TierConfig, disk string) error {
-	cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(projectID))
+	cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(domain.NewInfraNames(projectID)))
 	if err != nil {
 		return fmt.Errorf("read MySQL cluster: %w", err)
 	}
@@ -614,7 +614,7 @@ func (p *MySQLProvisioner) RemoveDatabase(ctx context.Context, namespace, projec
 	if err := p.deleteClusterAndWait(ctx, namespace, projectID); err != nil {
 		return err
 	}
-	if err := p.client.DeleteCRD(ctx, k8s.ConfigMapGVR, namespace, k8s.MySQLConfigName(projectID)); err != nil {
+	if err := p.client.DeleteCRD(ctx, k8s.ConfigMapGVR, namespace, k8s.MySQLConfigName(domain.NewInfraNames(projectID))); err != nil {
 		return fmt.Errorf("delete mysqld settings: %w", err)
 	}
 	if err := p.removeTLS(ctx, namespace, projectID); err != nil {
@@ -624,7 +624,7 @@ func (p *MySQLProvisioner) RemoveDatabase(ctx context.Context, namespace, projec
 }
 
 func (p *MySQLProvisioner) deleteClusterAndWait(ctx context.Context, namespace, projectID string) error {
-	name := k8s.MySQLClusterName(projectID)
+	name := k8s.MySQLClusterName(domain.NewInfraNames(projectID))
 	if err := p.client.DeleteCRD(ctx, k8s.MOCOClusterGVR, namespace, name); err != nil {
 		return fmt.Errorf("delete MySQL cluster %s: %w", name, err)
 	}

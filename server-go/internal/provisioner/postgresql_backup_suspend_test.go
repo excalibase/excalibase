@@ -3,6 +3,7 @@ package provisioner
 import (
 	"context"
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"strings"
 	"testing"
 
@@ -16,7 +17,7 @@ const pauseScheduleKey = pauseTestNS + "/" + pauseTestProject + "-postgres-backu
 
 func seedPauseSchedule(t *testing.T, mock *k8s.MockClient) {
 	t.Helper()
-	backup, err := k8s.BuildScheduledBackup(pauseTestProject, pauseTestNS, "0 2 * * *")
+	backup, err := k8s.BuildScheduledBackup(domain.NewInfraNames(pauseTestProject), pauseTestNS, "0 2 * * *")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -65,7 +65,7 @@ func TestK8sRestoreOfDocumentDBProjectBuildsTheDocumentDBCluster(t *testing.T) {
 		t.Fatalf("image: %v", err)
 	}
 	created := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{
-		ProjectID: "dst", Namespace: "org-dst", Tier: enterprisePlan().plan.Config, ImageName: image,
+		ProjectID: "dst", Infra: domain.NewInfraNames("dst"), Namespace: "org-dst", Tier: enterprisePlan().plan.Config, ImageName: image,
 		MasterUsername: "app", DocumentDB: true, DocumentDBGatewayImage: config.DocumentDBGatewayImage(),
 	})
 	want, _, _ := unstructured.NestedMap(created.Object, "spec", "postgresql")
@@ -107,7 +107,7 @@ func TestK8sRestoreOfDocumentDBProjectWritesTheGatewaySecretBeforeTheCluster(t *
 	mock := k8s.NewMockClient()
 	restoreDocumentDB(t, documentDBRestoreAdapter(t, mock, &fakeRegistrar{}))
 
-	name := k8s.DocumentDBCredentialSecretName("dst")
+	name := k8s.DocumentDBCredentialSecretName(domain.NewInfraNames("dst"))
 	secret, ok := mock.Secrets["org-dst/"+name]
 	if !ok {
 		t.Fatalf("gateway credential Secret %s not written", name)

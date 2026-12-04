@@ -2,6 +2,7 @@ package provisioner
 
 import (
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,14 +47,14 @@ var MySQLImageOwner = FileOwner{UID: mysqlImageUID, GID: mysqlImageUID}
 // project's namespace on a single host: a name, unlike an id, survives the
 // container being replaced by an in-place restore.
 func MySQLContainerName(projectID string) string {
-	return fmt.Sprintf("excalibase-%s-mysql", projectID)
+	return domain.NewInfraNames(projectID).DockerContainer("mysql")
 }
 
 // MySQLContainerSpec is the container of a MySQL project, new or restored.
 // MySQLVolumeName is the project's data volume, under the engine proxy's
 // volume prefix; it outlives the container so a new image can open it.
 func MySQLVolumeName(projectID string) string {
-	return MySQLVolumePrefix + projectID + "-mysql"
+	return MySQLVolumePrefix + domain.NewInfraNames(projectID).MySQLCluster()
 }
 
 // MySQLVolumePrefix is the engine proxy's volume prefix on a single host

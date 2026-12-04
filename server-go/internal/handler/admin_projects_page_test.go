@@ -39,7 +39,7 @@ func pagedAdmin(n int) *AdminHandler {
 		}
 		protected := i%7 == 0
 		insts[id] = &domain.DatabaseInstance{
-			ProjectID: id, ProjectName: fmt.Sprintf("Project %03d", i), OrgID: "org-1", Tier: tier,
+			ProjectID: id, Infra: domain.NewInfraNames(id), ProjectName: fmt.Sprintf("Project %03d", i), OrgID: "org-1", Tier: tier,
 			Status: status, Namespace: "ns-" + id, CreatedAt: &created, DeletionProtection: &protected,
 		}
 		facts[id] = adminconsole.ProjectFact{OrgName: "Acme", OwnerID: "owner-" + owner, OwnerEmail: fmt.Sprintf("dev%03d@acme.test", i), OwnerStatus: owner}

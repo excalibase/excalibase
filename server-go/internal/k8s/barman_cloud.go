@@ -37,11 +37,13 @@ const (
 )
 
 // BackupObjectStoreName is the store a project's cluster archives to.
-func BackupObjectStoreName(projectID string) string { return projectID + "-backups" }
+func BackupObjectStoreName(names domain.InfraNames) string { return names.BackupObjectStore() }
 
 // RecoverySourceObjectStoreName is the store a restored project reads its
 // source's backups from. It lives in the restored project's namespace.
-func RecoverySourceObjectStoreName(projectID string) string { return projectID + "-recovery-source" }
+func RecoverySourceObjectStoreName(names domain.InfraNames) string {
+	return names.RecoverySourceObjectStore()
+}
 
 // BarmanObjectPrefix is the object-key prefix (relative to the bucket) that
 // holds everything the plugin wrote for a project: destinationPath/serverName/.
@@ -141,7 +143,7 @@ func BuildBackupObjectStore(projectID, namespace string, store ObjectStoreOpts, 
 	if retentionDays > 0 {
 		spec["retentionPolicy"] = fmt.Sprintf("%dd", retentionDays)
 	}
-	return objectStore(BackupObjectStoreName(projectID), namespace, spec), nil
+	return objectStore(BackupObjectStoreName(domain.NewInfraNames(projectID)), namespace, spec), nil
 }
 
 // BuildRecoverySourceObjectStore points at the source project's backups. It
@@ -154,7 +156,7 @@ func BuildRecoverySourceObjectStore(opts RestoreClusterOpts) (*unstructured.Unst
 	}
 	configuration["destinationPath"] = ArchiveDestinationPath(opts.Store.Bucket, opts.SourceProjectID, opts.SourceArchive)
 	configuration["wal"] = map[string]interface{}{"maxParallel": int64(8)}
-	name := RecoverySourceObjectStoreName(opts.Cluster.ProjectID)
+	name := RecoverySourceObjectStoreName(domain.NewInfraNames(opts.Cluster.ProjectID))
 	return objectStore(name, opts.Cluster.Namespace, map[string]interface{}{"configuration": configuration}), nil
 }
 
@@ -199,7 +201,7 @@ func backupPlugin(projectID string) map[string]interface{} {
 		"name":          BarmanCloudPluginName,
 		"enabled":       true,
 		"isWALArchiver": true,
-		"parameters":    barmanPluginParameters(BackupObjectStoreName(projectID)),
+		"parameters":    barmanPluginParameters(BackupObjectStoreName(domain.NewInfraNames(projectID))),
 	}
 }
 
@@ -209,7 +211,7 @@ func recoverySource(projectID, archive string) map[string]interface{} {
 		"plugin": map[string]interface{}{
 			"name": BarmanCloudPluginName,
 			"parameters": map[string]interface{}{
-				"barmanObjectName": RecoverySourceObjectStoreName(projectID),
+				"barmanObjectName": RecoverySourceObjectStoreName(domain.NewInfraNames(projectID)),
 				"serverName":       ArchiveServerName(archive),
 			},
 		},

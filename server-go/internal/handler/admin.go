@@ -434,7 +434,28 @@ func (h *AdminHandler) deprovisionOrgProjects(ctx context.Context, orgID string)
 		}
 		dropped++
 	}
-	return dropped, failed, nil
+	left, err := h.namelessProjects(orgID)
+	if err != nil {
+		return 0, nil, err
+	}
+	return dropped, append(failed, left...), nil
+}
+
+// namelessProjects are the org's databases the store skips for want of stored infra
+// names. They cannot be torn down, so the cascade must report them, not forget them.
+func (h *AdminHandler) namelessProjects(orgID string) ([]string, error) {
+	lister, ok := h.store.(storage.NamelessProjectLister)
+	if !ok {
+		return nil, nil
+	}
+	ids, err := lister.NamelessProjectIDs(orgID)
+	if err != nil {
+		return nil, fmt.Errorf("list projects without stored names: %w", err)
+	}
+	for _, id := range ids {
+		log.Printf("action=revoke_org org=%s project=%s status=failed err=no stored infrastructure names", orgID, id)
+	}
+	return ids, nil
 }
 
 func (h *AdminHandler) dropOrgProject(ctx context.Context, inst *domain.DatabaseInstance) error {

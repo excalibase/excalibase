@@ -221,7 +221,7 @@ func (a *K8sBackupAdapter) TriggerManual(ctx context.Context, inst *domain.Datab
 		},
 		func(at time.Time) error {
 			created = backupName(at)
-			backup := k8s.BuildManualBackup(inst.ProjectID, inst.Namespace, created)
+			backup := k8s.BuildManualBackup(inst.Infra, inst.Namespace, created)
 			return a.k8sClient.ApplyCRD(ctx, k8s.CNPGBackupGVR, inst.Namespace, backup)
 		})
 	if err != nil {
@@ -418,6 +418,7 @@ type clusterIdentity struct {
 func (target *restoreTarget) render(src *domain.DatabaseInstance, recoveryTarget map[string]interface{}, id clusterIdentity) error {
 	cluster := k8s.PostgreSQLClusterOpts{
 		ProjectID:         target.project,
+		Infra:             domain.NewInfraNames(target.project),
 		Namespace:         target.namespace,
 		Tier:              target.plan.Config,
 		StorageClass:      src.StorageClass,
@@ -539,7 +540,7 @@ func (a *K8sBackupAdapter) createRestoreCluster(ctx context.Context, pc *provisi
 			return fmt.Errorf("apply restore object store %s: %w", store.GetName(), err)
 		}
 	}
-	clusterName := domain.NewInfraNames(req.TargetProjectID).PostgresCluster()
+	clusterName := target.cluster.GetName()
 	if err := a.k8sClient.ApplyCRD(ctx, k8s.CNPGClusterGVR, newNamespace, target.cluster); err != nil {
 		return fmt.Errorf("apply restore CRD: %w", err)
 	}
@@ -570,7 +571,7 @@ func (a *K8sBackupAdapter) scheduleBackups(ctx context.Context, target restoreTa
 	}
 	// The recovered data has no base backup under the new project's prefix, so
 	// its WAL is unusable for recovery until one is taken.
-	scheduled, err := k8s.BuildFirstScheduledBackup(target.project, target.namespace, backup.Schedule)
+	scheduled, err := k8s.BuildFirstScheduledBackup(domain.NewInfraNames(target.project), target.namespace, backup.Schedule)
 	if err != nil {
 		return fmt.Errorf("schedule restored project backups: %w", err)
 	}

@@ -182,7 +182,7 @@ func (s *ProvisioningService) documentTarget(ctx context.Context, inst *domain.D
 		target.host = provisioner.DatabaseContainerName(inst.ProjectID)
 		target.ca, err = s.singleHostGatewayCA(ctx, inst)
 	} else {
-		target.host = k8s.DocumentDBServiceHost(inst.ProjectID, inst.Namespace)
+		target.host = k8s.DocumentDBServiceHost(inst.Infra, inst.Namespace)
 		target.ca, err = s.clusterGatewayCA(ctx, inst)
 	}
 	if err != nil {

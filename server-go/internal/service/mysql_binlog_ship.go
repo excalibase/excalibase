@@ -88,7 +88,7 @@ func (a *MySQLBackupAdapter) ShipBinlogs(ctx context.Context, inst *domain.Datab
 	if a.streamer == nil {
 		return errors.New("binlog shipping needs pod exec, which is not wired")
 	}
-	cluster, err := a.kube.GetCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.ProjectID))
+	cluster, err := a.kube.GetCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
 	if err != nil {
 		return fmt.Errorf("read the MySQL cluster of %s: %w", inst.ProjectID, err)
 	}
@@ -113,7 +113,7 @@ func (a *MySQLBackupAdapter) ShipBinlogs(ctx context.Context, inst *domain.Datab
 		mark.Through = state.At
 		return writeMySQLShipMark(ctx, objects, store.Bucket, dir, *mark)
 	}
-	target := mysqlShipTarget{namespace: inst.Namespace, pod: k8s.MySQLPodName(inst.ProjectID, source.Index),
+	target := mysqlShipTarget{namespace: inst.Namespace, pod: k8s.MySQLPodName(inst.Infra, source.Index),
 		objects: objects, bucket: store.Bucket, dir: dir}
 	next, err := a.flushSource(ctx, target.namespace, target.pod, source, state.GTIDs)
 	if err != nil {
@@ -149,7 +149,7 @@ func mysqlBackupSourceOf(cluster *unstructured.Unstructured) (mysqlBackupSource,
 }
 
 func mysqlShippedPrefix(inst *domain.DatabaseInstance, run string) string {
-	return k8s.MOCOBackupPrefix(inst.Namespace, inst.ProjectID) + mysqlShippedDir + "/" + run + "/"
+	return k8s.MOCOBackupPrefix(inst.Namespace, inst.Infra) + mysqlShippedDir + "/" + run + "/"
 }
 
 func (a *MySQLBackupAdapter) openReadWriter(ctx context.Context) (*domain.S3Credentials, mysqlObjectStore, error) {

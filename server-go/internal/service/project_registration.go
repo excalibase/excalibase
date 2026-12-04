@@ -453,7 +453,7 @@ func (s *ProvisioningService) fileOwnerCredential(spec projectRoleSpec, pc *prov
 
 // execProjectRoleSQL runs the role SQL in the project's database.
 func (s *ProvisioningService) execProjectRoleSQL(ctx context.Context, spec projectRoleSpec, creds projectRoleCredentials) error {
-	exec := s.roleSQLExecer(spec.namespace, spec.projectID+primaryPodSuffix)
+	exec := s.roleSQLExecer(spec.namespace, domain.NewInfraNames(spec.projectID).PostgresPrimaryPod())
 	roleSQL, err := projectRoleSQL(spec, creds, s.publicationName)
 	if err != nil {
 		return err

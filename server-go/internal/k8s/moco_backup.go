@@ -56,21 +56,21 @@ const (
 
 // MOCOBackupPrefix is where MOCO writes a project's backups:
 // moco/<namespace>/<cluster>/ (backup/key.go calcPrefix, MOCO v0.37.0).
-func MOCOBackupPrefix(namespace, projectID string) string {
-	return path.Join(mocoBackupKeyRoot, namespace, MySQLClusterName(projectID)) + "/"
+func MOCOBackupPrefix(namespace string, names domain.InfraNames) string {
+	return path.Join(mocoBackupKeyRoot, namespace, names.MySQLCluster()) + "/"
 }
 
 // MySQLBackupPolicyName is the project's BackupPolicy.
-func MySQLBackupPolicyName(projectID string) string { return MySQLClusterName(projectID) + "-backup" }
+func MySQLBackupPolicyName(names domain.InfraNames) string { return names.MySQLCluster() + "-backup" }
 
 // MySQLBackupCronJobName is the CronJob MOCO runs the policy with.
-func MySQLBackupCronJobName(projectID string) string {
-	return mocoBackupJobPrefix + MySQLClusterName(projectID)
+func MySQLBackupCronJobName(names domain.InfraNames) string {
+	return mocoBackupJobPrefix + names.MySQLCluster()
 }
 
 // MySQLRestoreJobName is the Job MOCO restores a cluster with.
-func MySQLRestoreJobName(projectID string) string {
-	return mocoRestoreJobPrefix + MySQLClusterName(projectID)
+func MySQLRestoreJobName(names domain.InfraNames) string {
+	return mocoRestoreJobPrefix + names.MySQLCluster()
 }
 
 // MySQLBackupStore is the bucket the jobs read and write.
@@ -120,7 +120,7 @@ func BuildMySQLBackupPolicy(opts MySQLBackupOpts) (*unstructured.Unstructured, e
 		"apiVersion": mocoAPIVersion,
 		"kind":       "BackupPolicy",
 		"metadata": map[string]interface{}{
-			"name":      MySQLBackupPolicyName(opts.ProjectID),
+			"name":      MySQLBackupPolicyName(domain.NewInfraNames(opts.ProjectID)),
 			"namespace": opts.Namespace,
 			"labels":    map[string]interface{}{"excalibase.io/project": opts.ProjectID},
 		},
@@ -218,7 +218,7 @@ func MySQLBackupAccessNameData(creds *domain.S3Credentials) (map[string][]byte, 
 // WithMySQLBackupPolicy is a copy of the cluster backed up by the project's policy.
 func WithMySQLBackupPolicy(cluster *unstructured.Unstructured, projectID string) *unstructured.Unstructured {
 	out := cluster.DeepCopy()
-	_ = unstructured.SetNestedField(out.Object, MySQLBackupPolicyName(projectID), "spec", "backupPolicyName")
+	_ = unstructured.SetNestedField(out.Object, MySQLBackupPolicyName(domain.NewInfraNames(projectID)), "spec", "backupPolicyName")
 	return out
 }
 
@@ -253,7 +253,7 @@ func WithMySQLRestore(cluster *unstructured.Unstructured, source MySQLRestoreSou
 	}
 	out := WithoutMySQLBackupPolicy(cluster)
 	restore := map[string]interface{}{
-		"sourceName":      MySQLClusterName(source.ProjectID),
+		"sourceName":      MySQLClusterName(domain.NewInfraNames(source.ProjectID)),
 		"sourceNamespace": source.Namespace,
 		"restorePoint":    source.Point.UTC().Format(time.RFC3339),
 		"jobConfig":       jobConfig,
@@ -310,7 +310,7 @@ func BuildManualMySQLBackupJob(cronJob *unstructured.Unstructured, at time.Time)
 // IsMySQLBackupJob reports whether job is one of the project's backup runs,
 // scheduled or manual.
 func IsMySQLBackupJob(job *unstructured.Unstructured, projectID string) bool {
-	return strings.HasPrefix(job.GetName(), MySQLBackupCronJobName(projectID)+"-")
+	return strings.HasPrefix(job.GetName(), MySQLBackupCronJobName(domain.NewInfraNames(projectID))+"-")
 }
 
 // IsManualMySQLBackupJob reports whether a backup run was started by hand.

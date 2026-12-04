@@ -63,7 +63,7 @@ func TestTierConfig_GuardOffLeavesTheOperatorsInterval(t *testing.T) {
 }
 
 func (h *rotationHarness) seedClusterWithArchiveTimeout(timeout string) {
-	cluster := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{ProjectID: rotProject, Namespace: rotNamespace,
+	cluster := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{ProjectID: rotProject, Infra: domain.NewInfraNames(rotProject), Namespace: rotNamespace,
 		Tier: config.TierConfig{Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5", ArchiveTimeout: timeout}})
 	h.kube.CRDs[rotNamespace+"/"+rotProject+"-postgres"] = cluster
 }

@@ -333,7 +333,7 @@ func (r *DBReadAddressService) holdsReader(ctx context.Context, projectID string
 }
 
 func (r *DBReadAddressService) deleteReaderService(ctx context.Context, inst *domain.DatabaseInstance) error {
-	name := domain.DBReadAddressServiceName(inst.ProjectID, inst.DBType)
+	name := domain.DBReadAddressServiceName(inst.Infra, inst.DBType)
 	if err := r.inner.kube.DeletePublicDBService(ctx, inst.Namespace, name); err != nil {
 		return fmt.Errorf("withdraw database read address: %w", err)
 	}
@@ -344,14 +344,14 @@ func (r *DBReadAddressService) deleteReaderService(ctx context.Context, inst *do
 // picks replicas only and follows a switchover.
 func (r *DBReadAddressService) readerSpec(inst *domain.DatabaseInstance, port int) k8s.PublicDBServiceSpec {
 	spec := k8s.PublicDBServiceSpec{
-		Name:             domain.DBReadAddressServiceName(inst.ProjectID, inst.DBType),
+		Name:             domain.DBReadAddressServiceName(inst.Infra, inst.DBType),
 		Port:             port,
 		ReadWriteService: inst.Infra.PostgresService("ro"),
 		SharedIPKey:      r.inner.sharedIPKey,
 		ProjectID:        inst.ProjectID,
 	}
 	if inst.DBType == domain.MySQL {
-		spec.ReadWriteService = "moco-" + k8s.MySQLClusterName(inst.ProjectID) + "-replica"
+		spec.ReadWriteService = "moco-" + k8s.MySQLClusterName(inst.Infra) + "-replica"
 		spec.TargetPort, spec.PortName = mysqlPort, "mysql"
 	}
 	return spec
@@ -362,7 +362,7 @@ func (r *DBReadAddressService) readerSpec(inst *domain.DatabaseInstance, port in
 func (r *DBReadAddressService) replicas(ctx context.Context, inst *domain.DatabaseInstance) (int, error) {
 	gvr, name, field := k8s.CNPGClusterGVR, inst.Infra.PostgresCluster(), "instances"
 	if inst.DBType == domain.MySQL {
-		gvr, name, field = k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.ProjectID), "replicas"
+		gvr, name, field = k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.Infra), "replicas"
 	}
 	cluster, err := r.inner.kube.GetCRD(ctx, gvr, inst.Namespace, name)
 	if apierrors.IsNotFound(err) {
@@ -424,7 +424,7 @@ func (r *DBReadAddressService) view(ctx context.Context, inst *domain.DatabaseIn
 		view.ConnectionString = readString(inst, view.Host, reader.Port, primary, view.Username)
 	}
 	if reader.IsPublic() && replicas > 0 {
-		exists, err := r.inner.kube.PublicDBServiceExists(ctx, inst.Namespace, domain.DBReadAddressServiceName(inst.ProjectID, inst.DBType))
+		exists, err := r.inner.kube.PublicDBServiceExists(ctx, inst.Namespace, domain.DBReadAddressServiceName(inst.Infra, inst.DBType))
 		if err != nil {
 			return DBReadAddressView{}, fmt.Errorf("read database read address state: %w", err)
 		}
@@ -447,11 +447,11 @@ func (r *DBReadAddressService) readOnlyLogin(ctx context.Context, projectID stri
 
 func readInternal(inst *domain.DatabaseInstance, primary domain.DBEndpoint, username string) DBReadAddressInternal {
 	if inst.DBType == domain.MySQL {
-		host := k8s.MySQLReplicaHost(inst.ProjectID, inst.Namespace)
+		host := k8s.MySQLReplicaHost(inst.Infra, inst.Namespace)
 		return DBReadAddressInternal{Host: host, Port: mysqlPort,
 			ConnectionString: mysqlEndpointString(host, mysqlPort, username, inst.DatabaseName)}
 	}
-	host := fmt.Sprintf("%s-postgres-ro.%s.svc.cluster.local", inst.ProjectID, inst.Namespace)
+	host := inst.Infra.PostgresService("ro") + "." + inst.Namespace + ".svc.cluster.local"
 	return DBReadAddressInternal{Host: host, Port: postgresPort,
 		ConnectionString: domain.DBConnectionString(host, postgresPort, username, inst.DatabaseName, internalSSLMode(primary))}
 }

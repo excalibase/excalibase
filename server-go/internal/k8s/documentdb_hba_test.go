@@ -1,6 +1,7 @@
 package k8s
 
 import (
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"slices"
 	"strings"
 	"testing"
@@ -18,7 +19,7 @@ func hbaLines(t *testing.T, opts PostgreSQLClusterOpts) []string {
 
 func documentDBOpts(owner string) PostgreSQLClusterOpts {
 	return PostgreSQLClusterOpts{
-		ProjectID:      "proj-hba00001",
+		ProjectID: "proj-hba00001", Infra: domain.NewInfraNames("proj-hba00001"),
 		Namespace:      "org-a-proj-hba00001",
 		Tier:           documentDBTier(),
 		DatabaseName:   "appdb",

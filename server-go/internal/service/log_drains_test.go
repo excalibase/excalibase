@@ -72,9 +72,9 @@ func newDrainFixture(t *testing.T) *drainFixture {
 		vault:  newFakeVault(),
 		reader: &fakeLogReader{lines: map[string][]logdrain.Line{}, counts: map[string]int64{}},
 		instances: map[string]*domain.DatabaseInstance{
-			"proj-a": {ProjectID: "proj-a", Namespace: "org-proj-a", DBType: domain.PostgreSQL, DeploymentMode: domain.ModeK8s},
-			"proj-b": {ProjectID: "proj-b", Namespace: "org-proj-b", DBType: domain.PostgreSQL, DeploymentMode: domain.ModeK8s},
-			"proj-d": {ProjectID: "proj-d", Namespace: "", DBType: domain.PostgreSQL, DeploymentMode: domain.ModeDocker},
+			"proj-a": {ProjectID: "proj-a", Infra: domain.NewInfraNames("proj-a"), Namespace: "org-proj-a", DBType: domain.PostgreSQL, DeploymentMode: domain.ModeK8s},
+			"proj-b": {ProjectID: "proj-b", Infra: domain.NewInfraNames("proj-b"), Namespace: "org-proj-b", DBType: domain.PostgreSQL, DeploymentMode: domain.ModeK8s},
+			"proj-d": {ProjectID: "proj-d", Infra: domain.NewInfraNames("proj-d"), Namespace: "", DBType: domain.PostgreSQL, DeploymentMode: domain.ModeDocker},
 		},
 		now: drainNow,
 	}
@@ -645,11 +645,11 @@ func TestLogDrains_StoredHeaderValueDoesNotFollowARetarget(t *testing.T) {
 
 // Postgres drains read the database container only, never the operator's sidecars.
 func TestDrainLogSelector_DatabaseContainerOnly(t *testing.T) {
-	pg := drainLogSelector(&domain.DatabaseInstance{ProjectID: "p1", Namespace: "o-proj-p1", DBType: domain.PostgreSQL})
+	pg := drainLogSelector(&domain.DatabaseInstance{ProjectID: "p1", Infra: domain.NewInfraNames("p1"), Namespace: "o-proj-p1", DBType: domain.PostgreSQL})
 	if !strings.HasPrefix(pg, `{namespace="o-proj-p1",cnpg_io_cluster=`) || !strings.HasSuffix(pg, `,container="postgres"}`) {
 		t.Errorf("postgres selector %s", pg)
 	}
-	mysql := drainLogSelector(&domain.DatabaseInstance{ProjectID: "p1", Namespace: "o-proj-p1", DBType: domain.MySQL})
+	mysql := drainLogSelector(&domain.DatabaseInstance{ProjectID: "p1", Infra: domain.NewInfraNames("p1"), Namespace: "o-proj-p1", DBType: domain.MySQL})
 	if !strings.Contains(mysql, "container=") {
 		t.Errorf("mysql selector %s", mysql)
 	}

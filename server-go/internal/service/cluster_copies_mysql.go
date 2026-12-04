@@ -28,7 +28,7 @@ func (s *ProvisioningService) changeMySQLCopies(ctx context.Context, inst *domai
 	if err != nil {
 		return err
 	}
-	cluster, err := s.k8sClient.GetCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.ProjectID))
+	cluster, err := s.k8sClient.GetCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
 	if err != nil {
 		return fmt.Errorf(errGetCRDFmt, err)
 	}
@@ -93,7 +93,7 @@ func (s *ProvisioningService) admitMoreMySQLCopies(ctx context.Context, inst *do
 	if err := s.RequireNodeCount(ctx, orgTier, shape.Instances); err != nil {
 		return err
 	}
-	hosts, err := s.podNodes(ctx, inst.Namespace, k8s.MySQLPodSelector(inst.ProjectID))
+	hosts, err := s.podNodes(ctx, inst.Namespace, k8s.MySQLPodSelector(inst.Infra))
 	if err != nil {
 		return err
 	}

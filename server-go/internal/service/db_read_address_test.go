@@ -55,7 +55,7 @@ func setCopies(t *testing.T, kube *k8s.MockClient, key, field string, copies int
 }
 
 func readerServiceKey() string {
-	return endpointNamespace + "/" + domain.DBReadAddressServiceName(endpointProject, domain.PostgreSQL)
+	return endpointNamespace + "/" + domain.DBReadAddressServiceName(domain.NewInfraNames(endpointProject), domain.PostgreSQL)
 }
 
 func (h *readHarness) openPublic(t *testing.T) {
@@ -316,7 +316,7 @@ func TestReadAddress_UnreadableClusterIsAnError(t *testing.T) {
 func TestReadAddress_MySQLReadsMOCOsReplicaService(t *testing.T) {
 	f := newMySQLEndpointFixture(t)
 	store := f.svc.endpoints.(*fakeEndpointStore)
-	key := f.inst.Namespace + "/" + k8s.MySQLClusterName(f.inst.ProjectID)
+	key := f.inst.Namespace + "/" + k8s.MySQLClusterName(domain.NewInfraNames(f.inst.ProjectID))
 	setCopies(t, f.kube, key, "replicas", 3)
 	reader := NewDBReadAddressService(f.svc, store, features.NewStatic(features.DBReadAddress))
 	if _, err := reader.SetPublic(context.Background(), f.inst.ProjectID, true); err != nil {
@@ -326,12 +326,12 @@ func TestReadAddress_MySQLReadsMOCOsReplicaService(t *testing.T) {
 	if err != nil {
 		t.Fatalf("enable: %v", err)
 	}
-	spec := f.kube.PublicDBServices[f.inst.Namespace+"/"+domain.DBReadAddressServiceName(f.inst.ProjectID, domain.MySQL)]
+	spec := f.kube.PublicDBServices[f.inst.Namespace+"/"+domain.DBReadAddressServiceName(domain.NewInfraNames(f.inst.ProjectID), domain.MySQL)]
 	if spec.ReadWriteService != "moco-proj-my0001-mysql-replica" || spec.TargetPort != 3306 || spec.PortName != "mysql" {
 		t.Errorf("reader Service %+v", spec)
 	}
 	if view.Engine != domain.CredentialEngineMySQL || view.Replicas != 2 ||
-		view.Internal.Host != k8s.MySQLReplicaHost(f.inst.ProjectID, f.inst.Namespace) ||
+		view.Internal.Host != k8s.MySQLReplicaHost(domain.NewInfraNames(f.inst.ProjectID), f.inst.Namespace) ||
 		!strings.Contains(view.ConnectionString, "ssl-mode=VERIFY_IDENTITY") {
 		t.Errorf("view %+v", view)
 	}
@@ -397,7 +397,7 @@ func TestReadAddress_FlagOffResumeReleasesAStoredReadPort(t *testing.T) {
 func TestReadAddress_NeedsThePrimaryServiceAnswering(t *testing.T) {
 	h := newReadHarness(t, 3, true)
 	h.openPublic(t)
-	delete(h.kube.PublicDBServices, endpointNamespace+"/"+domain.DBEndpointServiceName(endpointProject))
+	delete(h.kube.PublicDBServices, endpointNamespace+"/"+domain.DBEndpointServiceName(domain.NewInfraNames(endpointProject)))
 	if _, err := h.reader.SetReadAddress(context.Background(), endpointProject, true); !errors.Is(err, ErrReadAddressNeedsPublicPort) {
 		t.Fatalf("enable with the primary Service gone: %v", err)
 	}

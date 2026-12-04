@@ -5,6 +5,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -40,58 +41,58 @@ type MySQLTLSObject struct {
 }
 
 // MySQLCASecretName holds the project's CA (tls.crt is the CA certificate).
-func MySQLCASecretName(projectID string) string { return MySQLClusterName(projectID) + "-ca" }
+func MySQLCASecretName(names domain.InfraNames) string { return names.MySQLCluster() + "-ca" }
 
 // MySQLServerTLSSecretName holds the certificate and key mysqld presents.
-func MySQLServerTLSSecretName(projectID string) string { return MySQLClusterName(projectID) + "-tls" }
+func MySQLServerTLSSecretName(names domain.InfraNames) string { return names.MySQLCluster() + "-tls" }
 
-func mysqlSelfSignedIssuer(projectID string) string {
-	return MySQLClusterName(projectID) + "-selfsigned"
+func mysqlSelfSignedIssuer(names domain.InfraNames) string {
+	return names.MySQLCluster() + "-selfsigned"
 }
-func mysqlCAIssuer(projectID string) string { return MySQLClusterName(projectID) + "-ca-issuer" }
-func mysqlServerCertificate(projectID string) string {
-	return MySQLClusterName(projectID) + "-server"
+func mysqlCAIssuer(names domain.InfraNames) string { return names.MySQLCluster() + "-ca-issuer" }
+func mysqlServerCertificate(names domain.InfraNames) string {
+	return names.MySQLCluster() + "-server"
 }
 
 // MySQLServerNames are the names a client may dial: the primary and replica
 // Services in every form a pod resolves, each instance through the headless
 // Service, and the public endpoint names.
-func MySQLServerNames(projectID, namespace string, public []string) []string {
-	cluster := MySQLClusterName(projectID)
-	names := make([]string, 0, 12+len(public))
+func MySQLServerNames(names domain.InfraNames, namespace string, public []string) []string {
+	cluster := names.MySQLCluster()
+	dialNames := make([]string, 0, 12+len(public))
 	for _, service := range []string{"moco-" + cluster + "-primary", "moco-" + cluster + "-replica"} {
-		names = append(names, service, service+"."+namespace, service+"."+namespace+".svc", service+"."+namespace+".svc.cluster.local")
+		dialNames = append(dialNames, service, service+"."+namespace, service+"."+namespace+".svc", service+"."+namespace+".svc.cluster.local")
 	}
 	headless := "moco-" + cluster + "." + namespace
-	names = append(names, "*."+headless, "*."+headless+".svc", "*."+headless+".svc.cluster.local")
-	return append(names, public...)
+	dialNames = append(dialNames, "*."+headless, "*."+headless+".svc", "*."+headless+".svc.cluster.local")
+	return append(dialNames, public...)
 }
 
 // BuildMySQLTLS renders the project's CA and server certificate.
 func BuildMySQLTLS(opts MySQLClusterOpts) []MySQLTLSObject {
 	id, namespace := opts.ProjectID, opts.Namespace
-	selfSigned := mysqlTLSResource("Issuer", mysqlSelfSignedIssuer(id), opts, map[string]interface{}{"selfSigned": map[string]interface{}{}})
-	ca := mysqlTLSResource("Certificate", MySQLCASecretName(id), opts, map[string]interface{}{
+	selfSigned := mysqlTLSResource("Issuer", mysqlSelfSignedIssuer(domain.NewInfraNames(id)), opts, map[string]interface{}{"selfSigned": map[string]interface{}{}})
+	ca := mysqlTLSResource("Certificate", MySQLCASecretName(domain.NewInfraNames(id)), opts, map[string]interface{}{
 		"isCA":       true,
 		"commonName": id + " MySQL CA",
-		"secretName": MySQLCASecretName(id),
+		"secretName": MySQLCASecretName(domain.NewInfraNames(id)),
 		"duration":   mysqlCADuration,
 		"privateKey": map[string]interface{}{"algorithm": "ECDSA", "size": int64(256), "rotationPolicy": "Never"},
-		"issuerRef":  mysqlIssuerRef(mysqlSelfSignedIssuer(id)),
+		"issuerRef":  mysqlIssuerRef(mysqlSelfSignedIssuer(domain.NewInfraNames(id))),
 	})
-	caIssuer := mysqlTLSResource("Issuer", mysqlCAIssuer(id), opts, map[string]interface{}{
-		"ca": map[string]interface{}{"secretName": MySQLCASecretName(id)},
+	caIssuer := mysqlTLSResource("Issuer", mysqlCAIssuer(domain.NewInfraNames(id)), opts, map[string]interface{}{
+		"ca": map[string]interface{}{"secretName": MySQLCASecretName(domain.NewInfraNames(id))},
 	})
 	// No commonName: cert-manager caps it at 64 bytes, which a Service name in
 	// a real namespace exceeds; clients verify against dnsNames.
-	server := mysqlTLSResource("Certificate", mysqlServerCertificate(id), opts, map[string]interface{}{
-		"dnsNames":    toInterfaces(MySQLServerNames(id, namespace, opts.PublicNames)),
-		"secretName":  MySQLServerTLSSecretName(id),
+	server := mysqlTLSResource("Certificate", mysqlServerCertificate(domain.NewInfraNames(id)), opts, map[string]interface{}{
+		"dnsNames":    toInterfaces(MySQLServerNames(domain.NewInfraNames(id), namespace, opts.PublicNames)),
+		"secretName":  MySQLServerTLSSecretName(domain.NewInfraNames(id)),
 		"duration":    mysqlServerDuration,
 		"renewBefore": mysqlServerRenewBefore,
 		"usages":      []interface{}{"server auth", "digital signature", "key encipherment"},
 		"privateKey":  map[string]interface{}{"algorithm": "ECDSA", "size": int64(256), "rotationPolicy": "Always"},
-		"issuerRef":   mysqlIssuerRef(mysqlCAIssuer(id)),
+		"issuerRef":   mysqlIssuerRef(mysqlCAIssuer(domain.NewInfraNames(id))),
 	})
 	return []MySQLTLSObject{
 		{GVR: IssuerGVR, Object: selfSigned},
@@ -131,7 +132,7 @@ func mountMySQLTLS(podSpec, mysqld map[string]interface{}, projectID string) {
 	podSpec["volumes"] = []interface{}{map[string]interface{}{
 		"name": mysqlTLSVolume,
 		"secret": map[string]interface{}{
-			"secretName": MySQLServerTLSSecretName(projectID), "defaultMode": mysqlTLSFileMode,
+			"secretName": MySQLServerTLSSecretName(domain.NewInfraNames(projectID)), "defaultMode": mysqlTLSFileMode,
 		},
 	}}
 	mysqld["volumeMounts"] = []interface{}{map[string]interface{}{

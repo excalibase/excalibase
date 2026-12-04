@@ -42,7 +42,7 @@ func TestMySQLProvision_WithBackups(t *testing.T) {
 	if _, ok := mock.CRDs[mysqlTestNS+"/"+k8s.MySQLBackupServiceAccount]; !ok {
 		t.Error("no service account for the backup jobs")
 	}
-	policy, ok := mock.CRDs[mysqlTestNS+"/"+k8s.MySQLBackupPolicyName(mysqlTestProject)]
+	policy, ok := mock.CRDs[mysqlTestNS+"/"+k8s.MySQLBackupPolicyName(domain.NewInfraNames(mysqlTestProject))]
 	if !ok {
 		t.Fatalf("no BackupPolicy; calls %v", mock.Calls)
 	}
@@ -53,7 +53,7 @@ func TestMySQLProvision_WithBackups(t *testing.T) {
 		t.Error("path-style addressing not passed to the job")
 	}
 	cluster := mock.CRDs[mysqlClusterKey]
-	if name, _, _ := unstructured.NestedString(cluster.Object, "spec", "backupPolicyName"); name != k8s.MySQLBackupPolicyName(mysqlTestProject) {
+	if name, _, _ := unstructured.NestedString(cluster.Object, "spec", "backupPolicyName"); name != k8s.MySQLBackupPolicyName(domain.NewInfraNames(mysqlTestProject)) {
 		t.Errorf("cluster backupPolicyName %q", name)
 	}
 }
@@ -77,7 +77,7 @@ func TestMySQLProvision_WithoutBackups(t *testing.T) {
 	if _, err := prov.ProvisionWithRollback(context.Background(), mysqlRequest("8.4.9"), mysqlFree, recordingContext()); err != nil {
 		t.Fatalf("ProvisionWithRollback: %v", err)
 	}
-	if _, ok := mock.CRDs[mysqlTestNS+"/"+k8s.MySQLBackupPolicyName(mysqlTestProject)]; ok {
+	if _, ok := mock.CRDs[mysqlTestNS+"/"+k8s.MySQLBackupPolicyName(domain.NewInfraNames(mysqlTestProject))]; ok {
 		t.Error("a BackupPolicy without backups")
 	}
 	if _, found, _ := unstructured.NestedString(mock.CRDs[mysqlClusterKey].Object, "spec", "backupPolicyName"); found {
@@ -112,14 +112,14 @@ func TestMySQLSetBackupPlan(t *testing.T) {
 	if err := prov.SetBackupPlan(context.Background(), mysqlTestNS, mysqlTestProject, "0 * * * *", mysqlStandard); err != nil {
 		t.Fatalf("SetBackupPlan: %v", err)
 	}
-	policy := mock.CRDs[mysqlTestNS+"/"+k8s.MySQLBackupPolicyName(mysqlTestProject)]
+	policy := mock.CRDs[mysqlTestNS+"/"+k8s.MySQLBackupPolicyName(domain.NewInfraNames(mysqlTestProject))]
 	if schedule, _, _ := unstructured.NestedString(policy.Object, "spec", "schedule"); schedule != "0 * * * *" {
 		t.Errorf("schedule %q", schedule)
 	}
 	if err := prov.ConfigureBackup(context.Background(), mysqlTestNS, mysqlTestProject, "0 */6 * * *", 7); err != nil {
 		t.Fatalf("ConfigureBackup: %v", err)
 	}
-	policy = mock.CRDs[mysqlTestNS+"/"+k8s.MySQLBackupPolicyName(mysqlTestProject)]
+	policy = mock.CRDs[mysqlTestNS+"/"+k8s.MySQLBackupPolicyName(domain.NewInfraNames(mysqlTestProject))]
 	if schedule, _, _ := unstructured.NestedString(policy.Object, "spec", "schedule"); schedule != "0 */6 * * *" {
 		t.Errorf("schedule after ConfigureBackup %q", schedule)
 	}
@@ -162,7 +162,7 @@ func TestMySQLAwaitRestored_FailsWithTheRestoreJob(t *testing.T) {
 	}
 	failed := &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": "batch/v1", "kind": "Job",
-		"metadata": map[string]interface{}{"name": k8s.MySQLRestoreJobName(mysqlTestProject), "namespace": mysqlTestNS},
+		"metadata": map[string]interface{}{"name": k8s.MySQLRestoreJobName(domain.NewInfraNames(mysqlTestProject)), "namespace": mysqlTestNS},
 		"status": map[string]interface{}{"conditions": []interface{}{
 			map[string]interface{}{"type": "Failed", "status": "True", "message": "no available backup"}}},
 	}}
@@ -192,7 +192,7 @@ func TestMySQLRemoveDatabase_RemovesBackupObjects(t *testing.T) {
 	if err := prov.RemoveDatabase(context.Background(), mysqlTestNS, mysqlTestProject); err != nil {
 		t.Fatalf("RemoveDatabase: %v", err)
 	}
-	if _, ok := mock.CRDs[mysqlTestNS+"/"+k8s.MySQLBackupPolicyName(mysqlTestProject)]; ok {
+	if _, ok := mock.CRDs[mysqlTestNS+"/"+k8s.MySQLBackupPolicyName(domain.NewInfraNames(mysqlTestProject))]; ok {
 		t.Error("backup policy left behind")
 	}
 	if _, ok := mock.Secrets[mysqlTestNS+"/"+k8s.MySQLBackupAccessName]; ok {
@@ -201,7 +201,7 @@ func TestMySQLRemoveDatabase_RemovesBackupObjects(t *testing.T) {
 }
 
 func backupCronJobKey() string {
-	return mysqlTestNS + "/" + k8s.MySQLBackupCronJobName(mysqlTestProject)
+	return mysqlTestNS + "/" + k8s.MySQLBackupCronJobName(domain.NewInfraNames(mysqlTestProject))
 }
 
 func hasEgressWait(cronJob *unstructured.Unstructured) bool {

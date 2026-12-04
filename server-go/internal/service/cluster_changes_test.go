@@ -34,7 +34,7 @@ func setupClusterChangeTest(t *testing.T) (*ProvisioningService, *storage.FileSy
 func seedCluster(t *testing.T, mock *k8s.MockClient, tier config.TierConfig, params map[string]string) {
 	t.Helper()
 	cluster := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{
-		ProjectID: testOpsDB, Namespace: testOpsDBNS, Tier: tier, Parameters: params,
+		ProjectID: testOpsDB, Infra: domain.NewInfraNames(testOpsDB), Namespace: testOpsDBNS, Tier: tier, Parameters: params,
 	})
 	if err := mock.ApplyCRD(context.Background(), k8s.CNPGClusterGVR, testOpsDBNS, cluster); err != nil {
 		t.Fatalf("seed cluster: %v", err)

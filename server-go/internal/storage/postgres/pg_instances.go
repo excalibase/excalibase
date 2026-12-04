@@ -611,7 +611,13 @@ func (s *Store) FindByProjectIDContext(ctx context.Context, projectID string) (*
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
-	return inst, err
+	if err != nil {
+		return nil, err
+	}
+	if err := storage.RequireInfraNames(inst, &s.infraNames); err != nil {
+		return nil, err
+	}
+	return inst, nil
 }
 
 func (s *Store) FindAll() ([]*domain.DatabaseInstance, error) {
@@ -632,7 +638,8 @@ func (s *Store) FindAll() ([]*domain.DatabaseInstance, error) {
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate rows: %w", err)
 	}
-	return result, nil
+	rows.Close()
+	return storage.ServableInstances(result, &s.infraNames), nil
 }
 
 // projectOwnedTables hold a project's configuration, grants and credentials.
@@ -765,10 +772,12 @@ func (s *Store) FindByOwner(ownerID string) ([]*domain.DatabaseInstance, error) 
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate rows: %w", err)
 	}
-	return result, nil
+	rows.Close()
+	return storage.ServableInstances(result, &s.infraNames), nil
 }
 
 func scanInstanceFrom(s scanner) (*domain.DatabaseInstance, error) {
+	var infra infraColumns
 	var inst domain.DatabaseInstance
 	var port sql.NullInt64
 	var delProt, poolerEn, netPol, autoUpgrade, backupEn sql.NullBool
@@ -804,12 +813,12 @@ func scanInstanceFrom(s scanner) (*domain.DatabaseInstance, error) {
 		&createdAt, &updatedAt, &lastHealth,
 		&inst.StorageClass, &parameters,
 		&deletionScheduledAt, &deletionDueAt, &inst.StorageSize, &inst.NoDatabase, &inst.MySQLVersion, &copies,
-		&inst.Infra.ClusterName, &inst.Infra.VaultKey, &inst.Infra.CDCKey,
-		&inst.Infra.BackupPrefix, &inst.Infra.SecretPrefix, &inst.Infra.HostLabel,
+		&infra.cluster, &infra.vault, &infra.cdc, &infra.backup, &infra.secret, &infra.host,
 	)
 	if err != nil {
 		return nil, err
 	}
+	inst.Infra = infra.names()
 	if inst.Parameters, err = decodeParameters(parameters); err != nil {
 		return nil, fmt.Errorf("project %s: %w", inst.ProjectID, err)
 	}
@@ -959,4 +968,44 @@ func infraNameArg(name string) any {
 		return nil
 	}
 	return name
+}
+
+// infraColumns are the stored names as the table holds them: a NULL or empty
+// one is read as missing, never guessed.
+type infraColumns struct{ cluster, vault, cdc, backup, secret, host sql.NullString }
+
+func (c infraColumns) names() domain.InfraNames {
+	return domain.InfraNames{
+		ClusterName: c.cluster.String, VaultKey: c.vault.String, CDCKey: c.cdc.String,
+		BackupPrefix: c.backup.String, SecretPrefix: c.secret.String, HostLabel: c.host.String,
+	}
+}
+
+// ObserveInfraNames is told of every database whose stored infra names went
+// missing (each time a read skips or refuses it) and when they are back. What
+// was found before the observer arrived is reported to it at once.
+func (s *Store) ObserveInfraNames(observer storage.InfraNamesObserver) {
+	s.infraNames.Observe(observer)
+}
+
+// NamelessProjectIDs are the org's databases that reads skip because a stored
+// infra name is missing or empty.
+func (s *Store) NamelessProjectIDs(orgID string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT project_id FROM database_instances WHERE org_id = $1
+		AND (COALESCE(cluster_name, '') = '' OR COALESCE(vault_key, '') = '' OR COALESCE(cdc_key, '') = ''
+		  OR COALESCE(backup_prefix, '') = '' OR COALESCE(secret_prefix, '') = '' OR COALESCE(host_label, '') = '')
+		ORDER BY project_id`, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }

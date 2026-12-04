@@ -7,6 +7,7 @@ package k8s
 
 import (
 	"context"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"testing"
 	"time"
 
@@ -41,7 +42,7 @@ func TestIntegrationCRDApplyAndGet(t *testing.T) {
 
 	// Apply a CNPG cluster CRD
 	cluster := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
-		ProjectID: "integ-db",
+		ProjectID: "integ-db", Infra: domain.NewInfraNames("integ-db"),
 		Namespace: ns,
 		Tier:      config.TierConfig{Instances: 1, StorageSize: "1Gi", Memory: "256Mi", CPU: "0.25"},
 	})

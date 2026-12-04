@@ -59,7 +59,7 @@ func TestTwoReplicasNameTwoManualK8sBackupsApart(t *testing.T) {
 		replica.SetClock(clock)
 		replica.SetNameLock(locks.Lock)
 	}
-	inst := &domain.DatabaseInstance{ProjectID: "proj-a", Namespace: "ns-a"}
+	inst := &domain.DatabaseInstance{ProjectID: "proj-a", Infra: domain.NewInfraNames("proj-a"), Namespace: "ns-a"}
 
 	ids := make(chan string, 2)
 	var wg sync.WaitGroup

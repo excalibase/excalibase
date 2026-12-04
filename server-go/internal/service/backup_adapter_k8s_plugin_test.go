@@ -22,7 +22,7 @@ func metav1Time(value string) metav1.Time {
 
 // cnpgBackup is a Backup as the operator leaves it in the source namespace.
 func cnpgBackup(name, cluster, phase, barmanID string) *unstructured.Unstructured {
-	obj := k8s.BuildManualBackup("src", "org-src", name)
+	obj := k8s.BuildManualBackup(domain.NewInfraNames("src"), "org-src", name)
 	_ = unstructured.SetNestedField(obj.Object, cluster, "spec", "cluster", "name")
 	obj.SetCreationTimestamp(metav1Time("2026-09-26T22:36:00Z"))
 	status := map[string]interface{}{"phase": phase}
@@ -52,13 +52,13 @@ func TestK8sRestoreCreatesItsStoresBeforeTheCluster(t *testing.T) {
 		t.Fatalf("Restore: %v", err)
 	}
 	cluster := slices.Index(mock.Calls, "ApplyCRD:org-dst/dst-postgres")
-	for _, store := range []string{k8s.RecoverySourceObjectStoreName("dst"), k8s.BackupObjectStoreName("dst")} {
+	for _, store := range []string{k8s.RecoverySourceObjectStoreName(domain.NewInfraNames("dst")), k8s.BackupObjectStoreName(domain.NewInfraNames("dst"))} {
 		at := slices.Index(mock.Calls, "ApplyCRD:org-dst/"+store)
 		if at < 0 || at > cluster {
 			t.Errorf("%s must exist before the cluster that uses it: %v", store, mock.Calls)
 		}
 	}
-	own := mock.CRDs["org-dst/"+k8s.BackupObjectStoreName("dst")]
+	own := mock.CRDs["org-dst/"+k8s.BackupObjectStoreName(domain.NewInfraNames("dst"))]
 	if retention, _, _ := unstructured.NestedString(own.Object, "spec", "retentionPolicy"); retention != "14d" {
 		t.Errorf("the restored project keeps its plan's retention, got %q", retention)
 	}
@@ -71,7 +71,7 @@ func TestK8sRestoreWithoutBackupsCreatesNoStoreOfItsOwn(t *testing.T) {
 	if _, err := adapter.Restore(context.Background(), sourceInstance(), domain.RestoreRequest{NewProjectName: "dst", TargetProjectID: "dst"}); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
-	if _, ok := mock.CRDs["org-dst/"+k8s.BackupObjectStoreName("dst")]; ok {
+	if _, ok := mock.CRDs["org-dst/"+k8s.BackupObjectStoreName(domain.NewInfraNames("dst"))]; ok {
 		t.Error("a restored project without backups must not get a store to archive to")
 	}
 }

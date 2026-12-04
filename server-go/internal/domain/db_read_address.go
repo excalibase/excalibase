@@ -20,11 +20,11 @@ const (
 
 // DBReadAddressServiceName is the project's public reader LoadBalancer
 // Service, beside (and distinct from) the primary one.
-func DBReadAddressServiceName(projectID string, engine DatabaseType) string {
+func DBReadAddressServiceName(names InfraNames, engine DatabaseType) string {
 	if engine == MySQL {
-		return projectID + "-mysql-read-public"
+		return names.MySQLReadPublicService()
 	}
-	return projectID + "-postgres-read-public"
+	return names.PostgresReadPublicService()
 }
 
 // ReplicasOf is how many copies serve reads beside the primary.

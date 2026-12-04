@@ -56,3 +56,48 @@ func TestInfraNamesComposeEachObjectFromItsOwnStoredName(t *testing.T) {
 		}
 	}
 }
+
+func TestEmptyInfraNamesNeverBuildAName(t *testing.T) {
+	var none InfraNames
+	builders := map[string]func() string{
+		"PostgresCluster":           none.PostgresCluster,
+		"PostgresPrimaryPod":        none.PostgresPrimaryPod,
+		"PostgresPod":               func() string { return none.PostgresPod(2) },
+		"PostgresService":           func() string { return none.PostgresService("rw") },
+		"PostgresOwnerSecret":       none.PostgresOwnerSecret,
+		"PostgresCASecret":          none.PostgresCASecret,
+		"PostgresPublicService":     none.PostgresPublicService,
+		"MySQLPublicService":        none.MySQLPublicService,
+		"ScheduledBackup":           none.ScheduledBackup,
+		"BackupObjectStore":         none.BackupObjectStore,
+		"RecoverySourceObjectStore": none.RecoverySourceObjectStore,
+		"DocumentDBCredential":      none.DocumentDBCredentialSecret,
+		"DocumentDBService":         none.DocumentDBService,
+		"PublicDBIngressPolicy":     none.PublicDBIngressPolicy,
+		"MySQLCluster":              none.MySQLCluster,
+		"MySQLReadPublicService":    none.MySQLReadPublicService,
+		"PostgresReadPublicService": none.PostgresReadPublicService,
+		"DocumentDBPublicService":   none.DocumentDBPublicService,
+		"NetworkPolicy":             none.NetworkPolicy,
+		"RestoreTemplateSecret":     none.RestoreTemplateSecret,
+		"WatcherTLSSecret":          none.WatcherTLSSecret,
+		"DockerContainer":           func() string { return none.DockerContainer("postgres") },
+	}
+	for label, build := range builders {
+		assertPanicsWithMissingNames(t, label, func() { build() })
+	}
+}
+
+func TestNewInfraNamesRefusesAnEmptyKey(t *testing.T) {
+	assertPanicsWithMissingNames(t, "NewInfraNames", func() { NewInfraNames("") })
+}
+
+func assertPanicsWithMissingNames(t *testing.T, label string, call func()) {
+	t.Helper()
+	defer func() {
+		if recovered := recover(); recovered != ErrInfraNamesMissing {
+			t.Errorf("%s: recovered %v, want ErrInfraNamesMissing", label, recovered)
+		}
+	}()
+	call()
+}

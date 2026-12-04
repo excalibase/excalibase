@@ -3,6 +3,7 @@ package provisioner
 import (
 	"context"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
@@ -40,7 +41,7 @@ func EnsureDocumentDBCredential(ctx context.Context, client k8s.KubeClient, name
 		"username": []byte(""),
 		"password": []byte(""),
 	}
-	if err := client.CreateSecret(ctx, namespace, k8s.DocumentDBCredentialSecretName(projectID), secret); err != nil {
+	if err := client.CreateSecret(ctx, namespace, k8s.DocumentDBCredentialSecretName(domain.NewInfraNames(projectID)), secret); err != nil {
 		return fmt.Errorf("create documentdb credential secret: %w", err)
 	}
 	return nil

@@ -50,7 +50,7 @@ func TestMaintainMySQLTLS_RefilesAChangedCA(t *testing.T) {
 		passwords[role] = record["password"]
 	}
 	renewed := testca.New(t, "renewed").PEM
-	mock.Secrets[inst.Namespace+"/"+k8s.MySQLCASecretName(inst.ProjectID)] = map[string][]byte{"tls.crt": []byte(renewed)}
+	mock.Secrets[inst.Namespace+"/"+k8s.MySQLCASecretName(inst.Infra)] = map[string][]byte{"tls.crt": []byte(renewed)}
 
 	report := svc.MaintainMySQLTLS(context.Background())
 	if len(report.Failed) != 0 || report.Renewed != 1 {
@@ -74,7 +74,7 @@ func TestMaintainMySQLTLS_SkipsAProjectInUse(t *testing.T) {
 		t.Fatalf("claim: %v %v", claimed, err)
 	}
 	defer release()
-	mock.Secrets[inst.Namespace+"/"+k8s.MySQLCASecretName(inst.ProjectID)] = map[string][]byte{"tls.crt": []byte(testca.New(t, "renewed").PEM)}
+	mock.Secrets[inst.Namespace+"/"+k8s.MySQLCASecretName(inst.Infra)] = map[string][]byte{"tls.crt": []byte(testca.New(t, "renewed").PEM)}
 	report := svc.MaintainMySQLTLS(context.Background())
 	if report.Renewed != 0 || len(report.Failed) != 0 {
 		t.Fatalf("report %+v", report)
@@ -106,7 +106,7 @@ func TestReapplyMySQLCredentialsRefilesTheServerCA(t *testing.T) {
 	svc, store, mock := setupMySQLTest(t)
 	inst := provisionMySQL(t, svc, store, "")
 	restored := testca.New(t, "restored").PEM
-	mock.Secrets[inst.Namespace+"/"+k8s.MySQLCASecretName(inst.ProjectID)] = map[string][]byte{"tls.crt": []byte(restored)}
+	mock.Secrets[inst.Namespace+"/"+k8s.MySQLCASecretName(inst.Infra)] = map[string][]byte{"tls.crt": []byte(restored)}
 	if err := svc.ReapplyCredentials(context.Background(), inst); err != nil {
 		t.Fatalf("ReapplyCredentials: %v", err)
 	}
@@ -121,7 +121,7 @@ func TestReapplyMySQLCredentialsRefilesTheServerCA(t *testing.T) {
 func TestMaintainMySQLTLS_ReportsARefileThatFails(t *testing.T) {
 	svc, store, mock := setupMySQLTest(t)
 	inst := provisionMySQL(t, svc, store, "")
-	mock.Secrets[inst.Namespace+"/"+k8s.MySQLCASecretName(inst.ProjectID)] = map[string][]byte{"tls.crt": []byte(testca.New(t, "renewed").PEM)}
+	mock.Secrets[inst.Namespace+"/"+k8s.MySQLCASecretName(inst.Infra)] = map[string][]byte{"tls.crt": []byte(testca.New(t, "renewed").PEM)}
 	svc.vault.(*fakeVault).putErr = errors.New("vault sealed")
 
 	report := svc.MaintainMySQLTLS(context.Background())
@@ -219,7 +219,7 @@ func TestMaintainMySQLTLS_ReportsACertificateNearItsEnd(t *testing.T) {
 		t.Fatalf("a fresh certificate was reported: %v", report.Failed)
 	}
 	expiring := testca.New(t, "stalled").Issue(t, "db") // valid for a day
-	mock.Secrets[inst.Namespace+"/"+k8s.MySQLServerTLSSecretName(inst.ProjectID)] = map[string][]byte{"tls.crt": []byte(expiring.CertPEM)}
+	mock.Secrets[inst.Namespace+"/"+k8s.MySQLServerTLSSecretName(inst.Infra)] = map[string][]byte{"tls.crt": []byte(expiring.CertPEM)}
 
 	report := svc.MaintainMySQLTLS(context.Background())
 	if len(report.Failed) != 1 || !strings.Contains(report.Failed[0].Error(), "expires") || !strings.Contains(report.Failed[0].Error(), inst.ProjectID) {

@@ -76,7 +76,7 @@ func TestK8sRestoreRendersTheProjectsFullCluster(t *testing.T) {
 
 	got := restoredCluster(t, mock)
 	want := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{
-		ProjectID: "dst", Namespace: "org-dst", Tier: plans.plan.Config,
+		ProjectID: "dst", Infra: domain.NewInfraNames("dst"), Namespace: "org-dst", Tier: plans.plan.Config,
 		StorageClass: "fast-ssd", Parameters: src.Parameters,
 		DatabaseName: "shop", MasterUsername: "owner",
 		ImageName: mustPostgresImage(t, src.PostgresVersion),

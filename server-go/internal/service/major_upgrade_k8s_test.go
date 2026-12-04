@@ -106,7 +106,7 @@ func newK8sUpgradeWorld(t *testing.T) *k8sUpgradeWorld {
 	mock := k8s.NewMockClient()
 	image16, _ := config.PostgresImage("16")
 	cluster := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{
-		ProjectID: "src", Namespace: "org-src", ImageName: image16,
+		ProjectID: "src", Infra: domain.NewInfraNames("src"), Namespace: "org-src", ImageName: image16,
 		Backup: &k8s.BackupOpts{Schedule: "0 0 * * *", RetentionDays: 7, Bucket: "bkt", SecretName: k8s.BackupCredentialsSecretName},
 	})
 	mock.CRDs[upgradeCluster] = cluster
@@ -348,7 +348,7 @@ func TestK8sConvertDoesNotPutBackDataItCouldNotRecord(t *testing.T) {
 func TestK8sConvertRefusesAClusterWithoutAnArchive(t *testing.T) {
 	w := newK8sUpgradeWorld(t)
 	image16, _ := config.PostgresImage("16")
-	w.mock.CRDs[upgradeCluster] = k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{ProjectID: "src", Namespace: "org-src", ImageName: image16})
+	w.mock.CRDs[upgradeCluster] = k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{ProjectID: "src", Infra: domain.NewInfraNames("src"), Namespace: "org-src", ImageName: image16})
 	outcome := w.upgrader.Convert(context.Background(), w.inst, w.run(), w.progress)
 	if !outcome.RolledBack || !w.imageIs("16") {
 		t.Fatalf("outcome = %+v", outcome)
@@ -432,7 +432,7 @@ func TestK8sPreflightThatCannotRunIsAnError(t *testing.T) {
 func TestK8sPreflightBlocksAClusterThatArchivesNowhere(t *testing.T) {
 	w := newK8sUpgradeWorld(t)
 	image16, _ := config.PostgresImage("16")
-	w.mock.CRDs[upgradeCluster] = k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{ProjectID: "src", Namespace: "org-src", ImageName: image16})
+	w.mock.CRDs[upgradeCluster] = k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{ProjectID: "src", Infra: domain.NewInfraNames("src"), Namespace: "org-src", ImageName: image16})
 	w.serving(16, 1, 1)
 	w.mock.ExecAnswerInPod = func(string, []string) (string, error) { return preflightDoneMarker + "\n", nil }
 	blockers, err := w.upgrader.Preflight(context.Background(), w.inst, "17")

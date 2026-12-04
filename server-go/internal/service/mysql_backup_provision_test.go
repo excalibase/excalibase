@@ -22,12 +22,12 @@ func TestMySQLProjectBacksUpWithItsOwnPrefixCredential(t *testing.T) {
 	if leaked := secretsHolding(mock, platformKeySecret); len(leaked) != 0 {
 		t.Fatalf("the platform key reached %v", leaked)
 	}
-	prefix := k8s.MOCOBackupPrefix(inst.Namespace, inst.ProjectID)
+	prefix := k8s.MOCOBackupPrefix(inst.Namespace, inst.Infra)
 	data := projectSecret(t, mock, inst.Namespace, k8s.MySQLBackupAccessName)
 	if string(data["AWS_ACCESS_KEY_ID"]) != "tmp-"+prefix {
 		t.Errorf("credential minted for %q, want %q", data["AWS_ACCESS_KEY_ID"], prefix)
 	}
-	policy, ok := mock.CRDs[inst.Namespace+"/"+k8s.MySQLBackupPolicyName(inst.ProjectID)]
+	policy, ok := mock.CRDs[inst.Namespace+"/"+k8s.MySQLBackupPolicyName(inst.Infra)]
 	if !ok {
 		t.Fatal("no BackupPolicy")
 	}
@@ -43,7 +43,7 @@ func TestStandardMySQLProjectIsBackedUpHourly(t *testing.T) {
 	if inst.BackupSchedule != "0 * * * *" {
 		t.Errorf("recorded schedule %q", inst.BackupSchedule)
 	}
-	policy := mock.CRDs[inst.Namespace+"/"+k8s.MySQLBackupPolicyName(inst.ProjectID)]
+	policy := mock.CRDs[inst.Namespace+"/"+k8s.MySQLBackupPolicyName(inst.Infra)]
 	if schedule, _, _ := unstructured.NestedString(policy.Object, "spec", "schedule"); schedule != "0 * * * *" {
 		t.Errorf("Standard schedule %q", schedule)
 	}
@@ -57,7 +57,7 @@ func TestMySQLPlanChangeMovesTheBackupSchedule(t *testing.T) {
 	if err := svc.ApplyOrgTier(context.Background(), inst.ProjectID, domain.Standard); err != nil {
 		t.Fatalf("ApplyOrgTier: %v", err)
 	}
-	policy := mock.CRDs[inst.Namespace+"/"+k8s.MySQLBackupPolicyName(inst.ProjectID)]
+	policy := mock.CRDs[inst.Namespace+"/"+k8s.MySQLBackupPolicyName(inst.Infra)]
 	if schedule, _, _ := unstructured.NestedString(policy.Object, "spec", "schedule"); schedule != "0 * * * *" {
 		t.Errorf("schedule after the plan change %q", schedule)
 	}

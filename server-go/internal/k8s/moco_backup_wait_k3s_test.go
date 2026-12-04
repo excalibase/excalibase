@@ -277,7 +277,7 @@ func (lab *mocoLab) startMySQL(t *testing.T) {
 	lab.apply(t, MOCOBackupPolicyGVR, policy)
 	lab.apply(t, MOCOClusterGVR, WithMySQLBackupPolicy(cluster, mocoLabProject))
 	eventually(t, "MySQL available", 10*time.Minute, func() bool {
-		got, err := lab.client.GetCRD(lab.ctx, MOCOClusterGVR, mocoLabNamespace, MySQLClusterName(mocoLabProject))
+		got, err := lab.client.GetCRD(lab.ctx, MOCOClusterGVR, mocoLabNamespace, MySQLClusterName(domain.NewInfraNames(mocoLabProject)))
 		if err != nil {
 			return false
 		}

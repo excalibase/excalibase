@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"maps"
 	"testing"
 
@@ -69,7 +70,7 @@ func TestBuildMySQLCluster_Free(t *testing.T) {
 		t.Error("a single instance needs no anti-affinity")
 	}
 	configName, _, _ := unstructured.NestedString(cluster.Object, "spec", "mysqlConfigMapName")
-	if configName != MySQLConfigName("proj-abc") {
+	if configName != MySQLConfigName(domain.NewInfraNames("proj-abc")) {
 		t.Errorf("config map %q", configName)
 	}
 	claims, _, _ := unstructured.NestedSlice(cluster.Object, "spec", "volumeClaimTemplates")
@@ -133,7 +134,7 @@ func TestBuildMySQLConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, _, _ := unstructured.NestedStringMap(free.Object, "data")
-	if free.GetName() != MySQLConfigName("proj-abc") || free.GetKind() != "ConfigMap" {
+	if free.GetName() != MySQLConfigName(domain.NewInfraNames("proj-abc")) || free.GetKind() != "ConfigMap" {
 		t.Errorf("config %s %s", free.GetKind(), free.GetName())
 	}
 	want := map[string]string{
@@ -264,10 +265,10 @@ func TestMySQLClusterReadiness(t *testing.T) {
 }
 
 func TestMySQLServiceNames(t *testing.T) {
-	if got := MySQLPrimaryHost("proj-abc", "org-proj-abc"); got != "moco-proj-abc-mysql-primary.org-proj-abc.svc.cluster.local" {
+	if got := MySQLPrimaryHost(domain.NewInfraNames("proj-abc"), "org-proj-abc"); got != "moco-proj-abc-mysql-primary.org-proj-abc.svc.cluster.local" {
 		t.Errorf("primary %s", got)
 	}
-	if got := MySQLReplicaHost("proj-abc", "org-proj-abc"); got != "moco-proj-abc-mysql-replica.org-proj-abc.svc.cluster.local" {
+	if got := MySQLReplicaHost(domain.NewInfraNames("proj-abc"), "org-proj-abc"); got != "moco-proj-abc-mysql-replica.org-proj-abc.svc.cluster.local" {
 		t.Errorf("replica %s", got)
 	}
 }

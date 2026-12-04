@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"log"
 	"net"
 	"net/url"
@@ -48,7 +49,7 @@ func (p *DockerPostgreSQLProvisioner) SetWatcher(config DockerWatcherConfig) { p
 
 // WatcherContainerName is the project's watcher container.
 func WatcherContainerName(projectID string) string {
-	return fmt.Sprintf("excalibase-%s-watcher", projectID)
+	return domain.NewInfraNames(projectID).DockerContainer("watcher")
 }
 
 // DeployWatcher (re)creates the project's watcher and starts it. A previous

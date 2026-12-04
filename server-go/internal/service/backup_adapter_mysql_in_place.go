@@ -124,7 +124,7 @@ func (a *MySQLBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.D
 	if err := a.mysql.LinkBackupPolicy(ctx, inst.Namespace, inst.ProjectID); err != nil {
 		return err
 	}
-	if err := a.kube.DeleteSecret(ctx, inst.Namespace, inPlaceTemplateSecret(inst.ProjectID)); err != nil {
+	if err := a.kube.DeleteSecret(ctx, inst.Namespace, inPlaceTemplateSecret(inst.Infra)); err != nil {
 		log.Printf("in-place restore %s: remove the saved cluster definition: %v", inst.ProjectID, err)
 	}
 	return nil
@@ -172,7 +172,7 @@ func freshMySQLCluster(template *unstructured.Unstructured) *unstructured.Unstru
 // clusterTemplate is the definition an interrupted replace saved, or else the
 // live cluster, saved now.
 func (a *MySQLBackupAdapter) clusterTemplate(ctx context.Context, inst *domain.DatabaseInstance) (*unstructured.Unstructured, error) {
-	secret := inPlaceTemplateSecret(inst.ProjectID)
+	secret := inPlaceTemplateSecret(inst.Infra)
 	if saved, err := a.kube.GetSecret(ctx, inst.Namespace, secret); err == nil && len(saved[inPlaceTemplateKey]) > 0 {
 		template := &unstructured.Unstructured{}
 		if err := template.UnmarshalJSON(saved[inPlaceTemplateKey]); err != nil {
@@ -180,7 +180,7 @@ func (a *MySQLBackupAdapter) clusterTemplate(ctx context.Context, inst *domain.D
 		}
 		return template, nil
 	}
-	name := k8s.MySQLClusterName(inst.ProjectID)
+	name := k8s.MySQLClusterName(inst.Infra)
 	exists, err := a.kube.CRDExists(ctx, k8s.MOCOClusterGVR, inst.Namespace, name)
 	if err != nil {
 		return nil, fmt.Errorf("read the project's cluster: %w", err)
@@ -205,7 +205,7 @@ func (a *MySQLBackupAdapter) clusterTemplate(ctx context.Context, inst *domain.D
 // removeCluster deletes the cluster and waits until it, its pods, volumes and
 // restore Job are gone: the replacement takes the same names.
 func (a *MySQLBackupAdapter) removeCluster(ctx context.Context, inst *domain.DatabaseInstance) error {
-	name := k8s.MySQLClusterName(inst.ProjectID)
+	name := k8s.MySQLClusterName(inst.Infra)
 	if err := a.kube.DeleteCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, name); err != nil {
 		return fmt.Errorf("delete the project's cluster: %w", err)
 	}
@@ -216,7 +216,7 @@ func (a *MySQLBackupAdapter) removeCluster(ctx context.Context, inst *domain.Dat
 
 func (a *MySQLBackupAdapter) clusterLeftovers(ctx context.Context, inst *domain.DatabaseInstance) ([]string, error) {
 	left := []string{}
-	cluster, restoreJob := k8s.MySQLClusterName(inst.ProjectID), k8s.MySQLRestoreJobName(inst.ProjectID)
+	cluster, restoreJob := k8s.MySQLClusterName(inst.Infra), k8s.MySQLRestoreJobName(inst.Infra)
 	exists, err := a.kube.CRDExists(ctx, k8s.MOCOClusterGVR, inst.Namespace, cluster)
 	if err != nil {
 		return nil, err
@@ -230,7 +230,7 @@ func (a *MySQLBackupAdapter) clusterLeftovers(ctx context.Context, inst *domain.
 	if exists {
 		left = append(left, "job "+restoreJob)
 	}
-	pods, err := a.kube.GetPods(ctx, inst.Namespace, k8s.MySQLPodSelector(inst.ProjectID))
+	pods, err := a.kube.GetPods(ctx, inst.Namespace, k8s.MySQLPodSelector(inst.Infra))
 	if err != nil {
 		return nil, err
 	}
@@ -242,7 +242,7 @@ func (a *MySQLBackupAdapter) clusterLeftovers(ctx context.Context, inst *domain.
 		return nil, err
 	}
 	for _, claim := range claims {
-		if strings.HasPrefix(claim, k8s.MySQLDataClaimPrefix(inst.ProjectID)) {
+		if strings.HasPrefix(claim, k8s.MySQLDataClaimPrefix(inst.Infra)) {
 			left = append(left, "volume "+claim)
 		}
 	}

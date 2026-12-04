@@ -13,8 +13,8 @@ import (
 // The two endpoints of one project are distinct Services, so withdrawing one
 // never disturbs the other and neither collides with CNPG's own.
 func TestMongoServiceNameIsDistinctFromThePostgresOne(t *testing.T) {
-	postgres := DBEndpointServiceName("proj-abc1234567")
-	mongo := DBEndpointMongoServiceName("proj-abc1234567")
+	postgres := DBEndpointServiceName(NewInfraNames("proj-abc1234567"))
+	mongo := DBEndpointMongoServiceName(NewInfraNames("proj-abc1234567"))
 
 	if mongo == postgres {
 		t.Fatalf("both endpoints would be the same Service: %q", mongo)

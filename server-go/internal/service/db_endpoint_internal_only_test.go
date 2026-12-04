@@ -50,7 +50,7 @@ func TestWithoutPublicPortsTheInternalEndpointAndCAAreStillDescribed(t *testing.
 	if view.Internal.Host != f.inst.Host || view.Internal.Port != postgresPort {
 		t.Errorf("internal Postgres endpoint: %+v", view.Internal)
 	}
-	if view.Internal.MongoHost != k8s.DocumentDBServiceHost(f.inst.ProjectID, f.inst.Namespace) {
+	if view.Internal.MongoHost != k8s.DocumentDBServiceHost(domain.NewInfraNames(f.inst.ProjectID), f.inst.Namespace) {
 		t.Errorf("internal Mongo host: %q", view.Internal.MongoHost)
 	}
 	if view.CACertificate != "PEM" {
@@ -83,7 +83,7 @@ func TestWithoutPublicPortsOpeningOneIsRefusedAndNothingIsCreated(t *testing.T) 
 	if _, err := f.svc.SetRequireTLS(ctx, f.inst.ProjectID, false); !errors.Is(err, ErrDBEndpointNotConfigured) {
 		t.Fatalf("SetRequireTLS error = %v, want ErrDBEndpointNotConfigured", err)
 	}
-	exists, err := f.kube.PublicDBServiceExists(ctx, f.inst.Namespace, domain.DBEndpointServiceName(f.inst.ProjectID))
+	exists, err := f.kube.PublicDBServiceExists(ctx, f.inst.Namespace, domain.DBEndpointServiceName(domain.NewInfraNames(f.inst.ProjectID)))
 	if err != nil {
 		t.Fatalf("PublicDBServiceExists: %v", err)
 	}
