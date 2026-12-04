@@ -120,10 +120,17 @@ func (s *Store) WithV2Writer(ctx context.Context, fn func(storage.ProjectWriter)
 	if _, err := tx.ExecContext(ctx, `SELECT set_config('excalibase.writer', 'v2', true)`); err != nil {
 		return fmt.Errorf("mark the v2 writer: %w", err)
 	}
-	if err := fn(&projectWriter{store: s, tx: tx}); err != nil {
+	writer := &projectWriter{store: s, tx: tx}
+	if err := fn(writer); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for _, key := range writer.addedDatabases {
+		s.notifyAliasChange(key)
+	}
+	return nil
 }
 
 // BareProjectWriter is a writer with no transaction: every write is refused.
@@ -132,6 +139,9 @@ func (s *Store) BareProjectWriter() storage.ProjectWriter { return &projectWrite
 type projectWriter struct {
 	store *Store
 	tx    *sql.Tx
+	// addedDatabases are the keys inserted in this transaction; the alias listener hears of them
+	// once it commits, never before, or a lookup in between would cache the miss again.
+	addedDatabases []string
 }
 
 func (w *projectWriter) CreateProject(ctx context.Context, project *domain.Project) error {
@@ -355,7 +365,11 @@ func (w *projectWriter) InsertDatabase(ctx context.Context, inst *domain.Databas
 	if err := lockOrgProjectSlots(ctx, w.tx, inst.OrgID); err != nil {
 		return fmt.Errorf("lock the org before adding a database: %w", err)
 	}
-	return w.store.admitInsert(ctx, w.tx, inst, projectID)
+	if err := w.store.admitInsert(ctx, w.tx, inst, projectID); err != nil {
+		return err
+	}
+	w.addedDatabases = append(w.addedDatabases, inst.ProjectID)
+	return nil
 }
 
 // UpdateDatabase admits what the change grows (a paused database that resumes

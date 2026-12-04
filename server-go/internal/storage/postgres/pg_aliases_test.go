@@ -4,9 +4,13 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/dbid"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 func aliasRows(t *testing.T, store *Store) map[string]string {
@@ -133,5 +137,43 @@ func TestDatabaseKeyResolvesEitherSpelling(t *testing.T) {
 	}
 	if _, found, err := store.DatabaseKey(context.Background(), "db-nothere"); found || err != nil {
 		t.Errorf("unknown: found=%v err=%v", found, err)
+	}
+}
+
+// A database added through the v2 writer is seen at once, not after the cached miss expires.
+func TestV2InsertDatabaseDropsTheCachedMissOfItsId(t *testing.T) {
+	store := testStore(t)
+	seedOrg(t, store, "org-v2alias")
+	container := containerOnly(t, store, "org-v2alias", domain.ProjectActive)
+	resolver := dbid.NewResolver(store, dbid.Options{Miss: time.Hour})
+	store.SetAliasListener(resolver.InvalidateKey)
+	if _, found, err := resolver.Resolve(context.Background(), "proj-v2alias01"); err != nil || found {
+		t.Fatalf("before the insert: found=%v err=%v", found, err)
+	}
+	if err := v2InsertDatabase(store, container, instanceRow("proj-v2alias01", "org-v2alias")); err != nil {
+		t.Fatal(err)
+	}
+	key, found, err := resolver.Resolve(context.Background(), "proj-v2alias01")
+	if err != nil || !found || key != "proj-v2alias01" {
+		t.Errorf("right after the insert: key=%q found=%v err=%v", key, found, err)
+	}
+}
+
+// A write that rolls back changes nothing, so it tells nobody.
+func TestV2InsertDatabaseRolledBackDoesNotNotify(t *testing.T) {
+	store := testStore(t)
+	seedOrg(t, store, "org-v2roll")
+	container := containerOnly(t, store, "org-v2roll", domain.ProjectActive)
+	var told []string
+	store.SetAliasListener(func(key string) { told = append(told, key) })
+	ctx := context.Background()
+	err := store.WithV2Writer(ctx, func(w storage.ProjectWriter) error {
+		if err := w.InsertDatabase(ctx, instanceRow("proj-v2roll01", "org-v2roll"), container); err != nil {
+			return err
+		}
+		return errors.New("later step failed")
+	})
+	if err == nil || len(told) != 0 {
+		t.Errorf("err=%v told=%v, want a failure and no notice", err, told)
 	}
 }
