@@ -19,6 +19,8 @@ export interface ClusterSettings {
   instances: number;
   // The most copies one database may run on the organization's plan; 0 while choosing copies is off (EXC-952).
   maxCopies: number;
+  // Whether an Admin may add the read-only login: it is switched on and the project has none (EXC-955).
+  readLoginOffered: boolean;
   cpu: string;
   memory: string;
   parameters: Record<string, string>;

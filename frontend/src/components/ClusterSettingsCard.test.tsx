@@ -20,6 +20,7 @@ const settings: ClusterSettings = {
   canChange: true,
   instances: 1,
   maxCopies: 0,
+  readLoginOffered: false,
   cpu: '0.5',
   memory: '512Mi',
   parameters: { work_mem: '4MB' },

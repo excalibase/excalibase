@@ -21,6 +21,7 @@ const settings: ClusterSettings = {
   canChange: true,
   instances: 1,
   maxCopies: 3,
+  readLoginOffered: false,
   cpu: '0.5',
   memory: '512Mi',
   parameters: {},

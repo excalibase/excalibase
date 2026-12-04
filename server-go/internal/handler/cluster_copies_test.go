@@ -68,11 +68,29 @@ func TestProjectCreationError_ABadCopyCountIsABadRequest(t *testing.T) {
 	}
 }
 
+// EXC-955: what a read-only login request answers.
+func TestClusterChangeStatus_ReaderLogin(t *testing.T) {
+	for _, refusal := range []error{service.ErrReaderLoginExists, service.ErrReaderLoginOff, service.ErrReaderLoginRolesPending} {
+		if got := clusterChangeStatus(fmt.Errorf("wrapped: %w", refusal)); got != http.StatusConflict {
+			t.Errorf("%v: status %d, want 409", refusal, got)
+		}
+	}
+}
+
 // A copies check that could not run is not a conflict, and says nothing of why.
 func TestUpdateOrgTier_ACopiesCheckThatFailsRefusesWithoutDetail(t *testing.T) {
 	nodes := &fakeNodes{nodes: 3, copiesErr: fmt.Errorf("%w: read org rows: connection refused 10.0.0.5", service.ErrCopiesUnknown)}
 	w, _ := consoleTier(t, nodes, consoleAdmin, "org-plan", `{"tier":"FREE","reason":"plan agreed with the customer"}`)
 	if w.Code != http.StatusServiceUnavailable || strings.Contains(w.Body.String(), "10.0.0.5") {
 		t.Fatalf("got %d %s, want 503 with no internal detail", w.Code, w.Body.String())
+	}
+}
+
+func TestReaderLoginBodyShowsThePasswordOnceAndIsNeverCached(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeReaderLogin(rec, &service.ReaderLogin{Username: "excalibase_reader", Password: "s3cret-value"})
+	if rec.Code != http.StatusCreated || rec.Header().Get("Cache-Control") != "no-store" ||
+		!strings.Contains(rec.Body.String(), `"password":"s3cret-value"`) || !strings.Contains(rec.Body.String(), `"username":"excalibase_reader"`) {
+		t.Fatalf("%d %v %s", rec.Code, rec.Header(), rec.Body.String())
 	}
 }
