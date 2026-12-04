@@ -105,6 +105,11 @@ jobs:
               - 'server-go/internal/dockerapps/egress_limit*'
               - 'server-go/internal/dockerapps/route_websocket*'
               - 'server-go/internal/engineproxy/limiter*'
+              - 'server-go/internal/engineproxy/disk_*'
+              - 'server-go/internal/engineproxy/volume_owner*'
+              - 'server-go/internal/dockerapps/docker_disk*'
+              - 'server-go/internal/dockerapps/docker_noexec*'
+              - 'server-go/internal/dockerapps/disks.go'
               - 'server-go/internal/config/postgres_catalog.yaml'
             singlehostboot:
               - 'deploy/single-host/**'

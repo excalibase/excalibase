@@ -50,7 +50,7 @@ account that can log in, and the proxy runs as it: whoever holds that uid could 
 that Docker follows as root. A `docker.service` drop-in (`RequiresMountsFor`) keeps Docker from starting when
 the mount is missing, so the directories are never run from an unmounted root. That drop-in covers a stop of the mount unit, not a plain `umount` of the root while Docker runs: the proxy checks its own view of the root, so an operator must not unmount it by hand. The proxy refuses to create an
 app disk on Docker when no root is configured, so a host that has not run `app-disk-root.sh` fails loudly
-instead of keeping executable disks. Not covered: gVisor (`runsc`) on Docker has not been run against this;
+instead of keeping executable disks. Not covered: an image that declares `VOLUME` at the disk's path gets an anonymous, executable Docker volume there during the short pre-deploy container (the proxy never sees an image's own volumes); gVisor (`runsc`) on Docker has not been run against this;
 the flag is a host mount flag and gVisor may ignore it, which would leave the control off there. The
 exec-disks list shows such disks with the reason `sandbox not verified` instead of counting them protected.
 

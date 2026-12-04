@@ -204,9 +204,23 @@ func TestTheMountFlagsMustAllBeSet(t *testing.T) {
 	}
 }
 
+// executableHere is true when statfs says the directory lacks any of the three flags, decided without
+// the function under test.
+func executableHere(t *testing.T, dir string) bool {
+	t.Helper()
+	var stat unix.Statfs_t
+	if err := unix.Statfs(dir, &stat); err != nil {
+		t.Fatal(err)
+	}
+	return uint64(stat.Flags)&uint64(unix.ST_NOEXEC|unix.ST_NOSUID|unix.ST_NODEV) != uint64(unix.ST_NOEXEC|unix.ST_NOSUID|unix.ST_NODEV)
+}
+
 func TestTheRealMountCheckAcceptsANoexecDirectory(t *testing.T) {
 	for _, dir := range []string{"/dev/shm", "/run/lock"} {
-		if RequireNoexecMount(dir) == nil {
+		if !executableHere(t, dir) {
+			if err := RequireNoexecMount(dir); err != nil {
+				t.Fatalf("%s is mounted noexec, nosuid and nodev and was refused: %v", dir, err)
+			}
 			return
 		}
 	}
@@ -214,8 +228,12 @@ func TestTheRealMountCheckAcceptsANoexecDirectory(t *testing.T) {
 }
 
 func TestTheRealMountCheckRefusesAnExecutableDirectory(t *testing.T) {
-	if err := RequireNoexecMount(t.TempDir()); err == nil {
+	dir := t.TempDir()
+	if !executableHere(t, dir) {
 		t.Skip("the temp directory is mounted noexec, nosuid and nodev here")
+	}
+	if err := RequireNoexecMount(dir); err == nil {
+		t.Error("an executable directory passed the mount check")
 	}
 	if err := RequireNoexecMount("/nonexistent-root"); err == nil {
 		t.Error("a missing root passed the mount check")
@@ -435,6 +453,22 @@ func TestWithADiskRootAnAppContainerDeclaresNoAnonymousVolume(t *testing.T) {
 				t.Errorf("%s with root=%v: status %d", name, withRoot, resp.StatusCode)
 			}
 		}
+	}
+}
+
+func TestWithADiskRootAContainerThatIsNotAnAppMayDeclareAVolume(t *testing.T) {
+	policy := appsPolicy()
+	policy.AppDiskRoot = hostDiskRoot
+	_, handler := newHandlerWith(t, policy)
+	proxy := httptest.NewServer(handler)
+	t.Cleanup(proxy.Close)
+	body := string(createBody(t, func(b map[string]any) {
+		b["Labels"] = map[string]any{"excalibase.managed": "true", "excalibase.project": "p1"}
+		b["Volumes"] = map[string]any{"/data": map[string]any{}}
+	}))
+	resp := call(t, proxy.URL, http.MethodPost, "/v1.47/containers/create?name=excalibase-p1-x", body)
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("a container with no app label was refused a declared volume: %d", resp.StatusCode)
 	}
 }
 

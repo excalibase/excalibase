@@ -24,6 +24,9 @@ import (
 // maxCreateBody bounds the JSON the proxy reads to check a create.
 const maxCreateBody = 1 << 20
 
+// infoPath is the engine endpoint that reports its security options and daemon settings.
+const infoPath = "/info"
+
 // maxConcurrentBodyChecks bounds the bodies read and decoded at once: a 1 MiB create allocates about 90 MiB,
 // so a flood of large creates would otherwise outgrow the proxy's memory.
 const maxConcurrentBodyChecks = 2
