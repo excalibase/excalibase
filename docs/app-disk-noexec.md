@@ -48,7 +48,7 @@ could not be read" when the engine cannot say), so the count reaches 0 only when
 The root is owned by a dedicated uid (`APP_DISK_UID`, default 61000) that the script refuses to give to an
 account that can log in, and the proxy runs as it: whoever holds that uid could plant a symlink in the root
 that Docker follows as root. A `docker.service` drop-in (`RequiresMountsFor`) keeps Docker from starting when
-the mount is missing, so the directories are never run from an unmounted root. The proxy refuses to create an
+the mount is missing, so the directories are never run from an unmounted root. That drop-in covers a stop of the mount unit, not a plain `umount` of the root while Docker runs: the proxy checks its own view of the root, so an operator must not unmount it by hand. The proxy refuses to create an
 app disk on Docker when no root is configured, so a host that has not run `app-disk-root.sh` fails loudly
 instead of keeping executable disks. Not covered: gVisor (`runsc`) on Docker has not been run against this;
 the flag is a host mount flag and gVisor may ignore it, which would leave the control off there. The

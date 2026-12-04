@@ -2,6 +2,7 @@ package engineproxy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/url"
 	"strings"
@@ -44,7 +45,9 @@ func requireVolumeOwner(raw any) error {
 
 // createVolumes is the part of a container create that names volumes.
 type createVolumes struct {
-	Labels     map[string]string
+	Labels map[string]string
+	// Volumes are the anonymous volumes the create declares, each a path in the container.
+	Volumes    map[string]json.RawMessage
 	HostConfig struct {
 		UsernsMode string
 		Binds      []string
@@ -80,6 +83,9 @@ func (c createVolumes) named() []namedVolume {
 
 // requireVolumes is requireOwnVolumes, and holds a function runtime to its own secret volume alone.
 func (h *Handler) requireVolumes(ctx context.Context, create createVolumes) error {
+	if err := h.requireNoAnonymousAppVolume(create); err != nil {
+		return err
+	}
 	if err := checkFunctionRuntimeMounts(create.Labels, create.named()); err != nil {
 		return err
 	}
@@ -139,6 +145,23 @@ func (h *Handler) requireOwnVolumes(ctx context.Context, create createVolumes) e
 		}
 		if err := checkVolumeRange(name, volume.Labels, create.HostConfig.UsernsMode); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+// requireNoAnonymousAppVolume: where app disks are kept under a noexec root, an app container declares no
+// anonymous volume either, which the engine would keep as an executable directory of its own (EXC-844).
+func (h *Handler) requireNoAnonymousAppVolume(create createVolumes) error {
+	if h.policy.AppDiskRoot == "" || create.Labels[AppDiskLabel] == "" {
+		return nil
+	}
+	if len(create.Volumes) > 0 {
+		return refuse("an app container declares no anonymous volumes")
+	}
+	for _, mount := range create.HostConfig.Mounts {
+		if mount.Type == "volume" && mount.Source == "" {
+			return refuse("an app container mounts no anonymous volume")
 		}
 	}
 	return nil

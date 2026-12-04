@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 const hostDiskRoot = "/srv/excalibase-app-disks"
@@ -185,6 +187,30 @@ func TestOpenDiskDirsRefusesARootThatIsNotNoexec(t *testing.T) {
 	if err := disks.Create("excalibase-proj-disk-1"); err == nil {
 		t.Error("a directory was made while the root was not noexec")
 	}
+}
+
+func TestTheMountFlagsMustAllBeSet(t *testing.T) {
+	all := uint64(noexecMountFlags)
+	if missingNoexecFlags(all) != 0 {
+		t.Fatal("noexec, nosuid and nodev together were refused")
+	}
+	for name, flag := range map[string]uint64{"noexec": unix.ST_NOEXEC, "nosuid": unix.ST_NOSUID, "nodev": unix.ST_NODEV} {
+		if missingNoexecFlags(all&^flag) == 0 {
+			t.Errorf("a mount without %s was accepted", name)
+		}
+	}
+	if missingNoexecFlags(0) == 0 {
+		t.Error("a mount with no flags was accepted")
+	}
+}
+
+func TestTheRealMountCheckAcceptsANoexecDirectory(t *testing.T) {
+	for _, dir := range []string{"/dev/shm", "/run/lock"} {
+		if RequireNoexecMount(dir) == nil {
+			return
+		}
+	}
+	t.Skip("neither /dev/shm nor /run/lock is mounted noexec, nosuid and nodev here")
 }
 
 func TestTheRealMountCheckRefusesAnExecutableDirectory(t *testing.T) {
@@ -379,6 +405,34 @@ func TestWithADiskRootAnAppContainerMountsOnlyAppDisks(t *testing.T) {
 			want := tc.allowed || !withRoot
 			if got := resp.StatusCode == http.StatusOK; got != want {
 				t.Errorf("root=%v %s: status %d, allowed=%v want %v", withRoot, tc.name, resp.StatusCode, got, want)
+			}
+		}
+	}
+}
+
+func TestWithADiskRootAnAppContainerDeclaresNoAnonymousVolume(t *testing.T) {
+	app := map[string]any{"excalibase.project": "p1", "excalibase.app": "a1"}
+	for name, edit := range map[string]func(b map[string]any){
+		"a declared volume": func(b map[string]any) { b["Volumes"] = map[string]any{"/data": map[string]any{}} },
+		"a sourceless mount": func(b map[string]any) {
+			hostConfig(b)["Mounts"] = []any{map[string]any{"Type": "volume", "Target": "/data"}}
+		},
+	} {
+		for _, withRoot := range []bool{true, false} {
+			policy := appsPolicy()
+			if withRoot {
+				policy.AppDiskRoot = hostDiskRoot
+			}
+			_, handler := newHandlerWith(t, policy)
+			proxy := httptest.NewServer(handler)
+			t.Cleanup(proxy.Close)
+			body := string(createBody(t, func(b map[string]any) {
+				b["Labels"] = map[string]any{"excalibase.managed": "true", "excalibase.project": app["excalibase.project"], "excalibase.app": app["excalibase.app"]}
+				edit(b)
+			}))
+			resp := call(t, proxy.URL, http.MethodPost, "/v1.47/containers/create?name=excalibase-app-x", body)
+			if refused := resp.StatusCode != http.StatusOK; refused != withRoot {
+				t.Errorf("%s with root=%v: status %d", name, withRoot, resp.StatusCode)
 			}
 		}
 	}

@@ -177,9 +177,12 @@ func TestADiskAContainerStillMountsIsNotWipedOrRemoved(t *testing.T) {
 	}
 }
 
-// A copy or inspection container mounts a disk with none of the app's labels; the wipe still waits for it,
-// so the check asks the engine which containers mount the volume rather than reading our labels.
-func TestADiskAnUnlabelledContainerMountsIsNotWiped(t *testing.T) {
+// A copy or inspection container of the app mounts its disk without being the app's own container; the
+// wipe still waits for it, so the check asks the engine which containers mount the volume rather than
+// matching on the app container's name. A container outside the managed set is not seen: the engine proxy
+// refuses a list that is not filtered to managed ones, and the engine's own refusal to remove a mounted
+// volume does not protect a bound directory.
+func TestADiskAnotherContainerOfTheAppMountsIsNotWiped(t *testing.T) {
 	h := dockerDiskHarness(t)
 	var ran []string
 	h.engine.toolOutput = func(cmd []string) (string, int) { ran = append(ran, strings.Join(cmd, " ")); return "", 0 }

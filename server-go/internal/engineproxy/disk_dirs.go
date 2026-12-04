@@ -23,6 +23,11 @@ var diskDirName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 // noexecMountFlags are the statfs flags the disks' root must carry.
 const noexecMountFlags = unix.ST_NOEXEC | unix.ST_NOSUID | unix.ST_NODEV
 
+// missingNoexecFlags are the flags of noexecMountFlags that a mount's statfs flags lack.
+func missingNoexecFlags(flags uint64) uint64 {
+	return noexecMountFlags &^ flags
+}
+
 // RequireNoexecMount refuses a directory that is not on a mount with noexec, nosuid and nodev.
 func RequireNoexecMount(dir string) error {
 	opened, err := os.Open(dir)
@@ -39,7 +44,7 @@ func RequireNoexecFile(dir *os.File) error {
 	if err := unix.Fstatfs(int(dir.Fd()), &stat); err != nil {
 		return fmt.Errorf("statfs %s: %w", dir.Name(), err)
 	}
-	if missing := noexecMountFlags &^ uint64(stat.Flags); missing != 0 {
+	if missing := missingNoexecFlags(uint64(stat.Flags)); missing != 0 {
 		return fmt.Errorf("%s is not mounted noexec, nosuid and nodev (flags %#x)", dir.Name(), stat.Flags)
 	}
 	return nil

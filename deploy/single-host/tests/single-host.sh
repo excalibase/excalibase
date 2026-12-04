@@ -52,7 +52,7 @@ disks=$(env -i PATH="$PATH" HOME="$HOME" POSTGRES_PASSWORD=$hex SETUP_TOKEN=$hex
   docker compose --project-directory "$DIR/.." -f "$DIR/../compose.yaml" -f "$DIR/../compose.app-disks.yaml" config)
 echo "$disks" | grep -q 'PROXY_APP_DISK_ROOT: /var/lib/excalibase-app-disks' \
   || { echo "the proxy is not given the app disk root" >&2; exit 1; }
-echo "$disks" | grep -q 'APP_DISK_ROOT: /var/lib/excalibase-app-disks' \
+echo "$disks" | grep -q '^ *APP_DISK_ROOT: /var/lib/excalibase-app-disks' \
   || { echo "provisioning is not given the app disk root" >&2; exit 1; }
 echo "$disks" | grep -q 'user: 61000:999' \
   || { echo "the proxy does not run as the dedicated app disk user" >&2; exit 1; }

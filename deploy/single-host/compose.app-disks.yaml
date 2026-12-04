@@ -12,12 +12,15 @@ services:
     depends_on:
       bridges-owner:
         condition: service_completed_successfully
+  provisioning:
+    environment:
+      APP_DISK_ROOT: ${APP_DISK_ROOT}
   # The proxy's uid above is not the image's appuser that owns the bridges volume, and it writes the host
   # firewall's bridges file and the stopped record there. This hands the volume over before the proxy starts.
   # It mounts at /b, not the image's path, and leaves a file: Docker puts the image's owner back on an empty
   # volume at that path every time a container mounts it.
   bridges-owner:
-    image: docker.io/excalibase/provisioning:${TAG:-1.8.0}
+    image: docker.io/excalibase/provisioning:${TAG:-1.8.3}
     entrypoint: ["sh", "-c", "touch /b/.owner && chown ${APP_DISK_UID:?run ./init.sh --apps}:${ENGINE_SOCKET_GID:?run ./init.sh first} /b"]
     user: "0:0"
     volumes:
