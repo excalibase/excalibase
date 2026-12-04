@@ -44,7 +44,7 @@ func RequireNoexecFile(dir *os.File) error {
 	if err := unix.Fstatfs(int(dir.Fd()), &stat); err != nil {
 		return fmt.Errorf("statfs %s: %w", dir.Name(), err)
 	}
-	if missing := missingNoexecFlags(uint64(stat.Flags)); missing != 0 {
+	if missingNoexecFlags(uint64(stat.Flags)) != 0 {
 		return fmt.Errorf("%s is not mounted noexec, nosuid and nodev (flags %#x)", dir.Name(), stat.Flags)
 	}
 	return nil

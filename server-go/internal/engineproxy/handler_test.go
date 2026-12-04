@@ -94,6 +94,24 @@ func (f *fakeEngine) serveNetwork(w http.ResponseWriter, name string) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"Name": name, "Labels": labels})
 }
 
+func (f *fakeEngine) serveContainer(w http.ResponseWriter, ref string) {
+	labels, ok := f.containers[ref]
+	if !ok {
+		http.Error(w, `{"message":"No such container"}`, http.StatusNotFound)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(f.inspectBody(ref, labels))
+}
+
+func (f *fakeEngine) serveExec(w http.ResponseWriter, id string) {
+	owner, ok := f.execs[id]
+	if !ok {
+		http.Error(w, `{"message":"No such exec instance"}`, http.StatusNotFound)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"ID": id, "ContainerID": owner})
+}
+
 func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.forwarded = append(f.forwarded, r.Method+" "+r.URL.Path)
@@ -109,13 +127,7 @@ func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && path == "/containers/json":
 		_, _ = w.Write([]byte("[]"))
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/containers/") && strings.HasSuffix(path, "/json"):
-		ref := strings.TrimSuffix(strings.TrimPrefix(path, "/containers/"), "/json")
-		labels, ok := f.containers[ref]
-		if !ok {
-			http.Error(w, `{"message":"No such container"}`, http.StatusNotFound)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(f.inspectBody(ref, labels))
+		f.serveContainer(w, strings.TrimSuffix(strings.TrimPrefix(path, "/containers/"), "/json"))
 	case r.Method == http.MethodPost && path == "/volumes/create" && f.failVolumeCreate:
 		http.Error(w, `{"message":"cannot create"}`, http.StatusInternalServerError)
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/networks/") && f.netLabels != nil:
@@ -123,13 +135,7 @@ func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "/volumes/") && (r.Method == http.MethodGet || r.Method == http.MethodDelete):
 		f.serveVolume(w, r, strings.TrimPrefix(path, "/volumes/"))
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/exec/") && strings.HasSuffix(path, "/json"):
-		id := strings.TrimSuffix(strings.TrimPrefix(path, "/exec/"), "/json")
-		owner, ok := f.execs[id]
-		if !ok {
-			http.Error(w, `{"message":"No such exec instance"}`, http.StatusNotFound)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"ID": id, "ContainerID": owner})
+		f.serveExec(w, strings.TrimSuffix(strings.TrimPrefix(path, "/exec/"), "/json"))
 	case r.Header.Get("Upgrade") != "" && strings.Contains(path, "exec-gone"):
 		http.Error(w, `{"message":"no such exec"}`, http.StatusNotFound)
 	case r.Header.Get("Upgrade") != "" && strings.HasPrefix(path, "/exec/"):

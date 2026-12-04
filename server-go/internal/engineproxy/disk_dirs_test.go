@@ -449,7 +449,7 @@ func TestWithADiskRootAnAppContainerDeclaresNoAnonymousVolume(t *testing.T) {
 				edit(b)
 			}))
 			resp := call(t, proxy.URL, http.MethodPost, "/v1.47/containers/create?name=excalibase-app-x", body)
-			if refused := resp.StatusCode != http.StatusOK; refused != withRoot {
+			if (resp.StatusCode != http.StatusOK) != withRoot {
 				t.Errorf("%s with root=%v: status %d", name, withRoot, resp.StatusCode)
 			}
 		}

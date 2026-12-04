@@ -56,7 +56,7 @@ BOOT_SMOKE_DEADLINE=${BOOT_SMOKE_DEADLINE:-4500}
 trap 'echo "FAIL boot-smoke passed its ${BOOT_SMOKE_DEADLINE}s deadline"; exit 1' USR1
 ( sleep "$BOOT_SMOKE_DEADLINE"; kill -USR1 $$ 2>/dev/null ) >/dev/null 2>&1 &
 WATCHDOG=$!
-trap 'kill $WATCHDOG 2>/dev/null; rm -f "$BUNDLE/.compose.mirror.yaml"' EXIT
+trap 'kill $WATCHDOG 2>/dev/null; rm -f "$BUNDLE/.compose.mirror.yaml" "$BUNDLE/.compose.app-disks.mirror.yaml"' EXIT
 ENGINE=${1:-docker}
 BUNDLE=$(cd "$(dirname "$0")/.." && pwd)
 TESTS=$BUNDLE/tests
@@ -112,6 +112,16 @@ if [ -n "${APPS:-}${SITE_BUILDS:-}" ]; then
     APP_DISK_ROOT_DIR=${APP_DISK_ROOT_DIR:-/var/lib/excalibase-app-disks-smoke}
     sudo sh "$BUNDLE/app-disk-root.sh" --root "$APP_DISK_ROOT_DIR" || { echo "could not make the noexec app disk root"; exit 1; }
     APP_ARGS="$APP_ARGS --app-disk-root $APP_DISK_ROOT_DIR"
+    # The compose files are named with -f below, so the COMPOSE_FILE line init.sh writes is not read:
+    # the app disks file is named here too, with the proxy's image from this checkout like the rest.
+    DISKS_YAML=$BUNDLE/compose.app-disks.yaml
+    if [ -n "${IMAGE_MIRROR:-}" ]; then
+      DISKS_YAML=$BUNDLE/.compose.app-disks.mirror.yaml
+      rewrite_stream < "$BUNDLE/compose.app-disks.yaml" > "$DISKS_YAML"
+    fi
+    printf 'services:\n  bridges-owner:\n    image: docker.io/excalibase/provisioning:${PLATFORM_TAG:-${TAG:-latest}}\n' > "$W/app-disks.override.yml"
+    [ -z "${IMAGE_MIRROR:-}" ] || { rewrite_stream < "$W/app-disks.override.yml" > "$W/app-disks.override.mirror.yml" && mv "$W/app-disks.override.mirror.yml" "$W/app-disks.override.yml"; }
+    P="$P -f $DISKS_YAML -f $W/app-disks.override.yml"
   fi
 fi
 # The DNS server the apps journey verifies a custom domain against.
