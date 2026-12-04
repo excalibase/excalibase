@@ -1,0 +1,18 @@
+package main
+
+import (
+	"testing"
+
+	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/features"
+)
+
+func TestBootRefusesBlockedAddressesOnADatapathThatReadsThemAsAnAllowList(t *testing.T) {
+	on := []features.Feature{features.DBGuard}
+	if err := bootPolicyError(config.AppConfig{ProvisionerMode: "k8s", DarkFeatures: on}, nil); err == nil {
+		t.Error("the boot went on with the flag on and no Cilium datapath")
+	}
+	if err := bootPolicyError(config.AppConfig{ProvisionerMode: "k8s", DarkFeatures: on, DBEdgeDatapath: "cilium"}, nil); err != nil {
+		t.Errorf("refused a Cilium datapath: %v", err)
+	}
+}

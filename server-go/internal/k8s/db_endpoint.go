@@ -28,6 +28,13 @@ const (
 	// allocator guarantees).
 	metalLBSharedIPAnnotation = "metallb.universe.tf/allow-shared-ip"
 
+	// ciliumSourceRangesPolicyAnnotation turns loadBalancerSourceRanges from an
+	// allow list into a deny list on a Cilium datapath (1.17+). kube-proxy
+	// ignores it and would admit only the listed addresses, so a deny list is
+	// only ever rendered where the operator has said the datapath is Cilium.
+	ciliumSourceRangesPolicyAnnotation = "service.cilium.io/src-ranges-policy"
+	ciliumSourceRangesDeny             = "deny"
+
 	// postgresPort is the port inside the pod. Only the published port
 	// varies per project; the database always listens on 5432.
 	postgresPort = 5432
@@ -63,6 +70,9 @@ type PublicDBServiceSpec struct {
 	// SourceRanges are the client addresses the datapath admits (EXC-665);
 	// nil admits any address.
 	SourceRanges []string
+	// DenySourceRanges reads SourceRanges as the addresses to refuse instead of
+	// the only ones to admit (EXC-923); every other address is admitted.
+	DenySourceRanges bool
 	// NoNodePorts keeps the Service off every node's NodePort, which would
 	// answer outside SourceRanges.
 	NoNodePorts bool
@@ -72,6 +82,9 @@ type PublicDBServiceSpec struct {
 // re-renders an existing one onto the port the project currently holds.
 // Idempotent, so a retried enable and a resume after a pause both converge.
 func (c *Client) EnsurePublicDBService(ctx context.Context, namespace string, spec PublicDBServiceSpec) error {
+	if spec.DenySourceRanges && len(spec.SourceRanges) == 0 {
+		return fmt.Errorf("render public database service %s: a deny list names at least one address", spec.Name)
+	}
 	selector, err := c.readWriteSelector(ctx, namespace, spec.ReadWriteService)
 	if err != nil {
 		return err
@@ -126,6 +139,17 @@ func (c *Client) PublicDBServiceSourceRanges(ctx context.Context, namespace, nam
 		return nil, fmt.Errorf("read public database service: %w", err)
 	}
 	return svc.Spec.LoadBalancerSourceRanges, nil
+}
+
+// PublicDBServiceSourceDeny reads back whether the Service carries its ranges
+// as a deny list (EXC-923), so a ban is recorded only once the datapath will
+// read it that way.
+func (c *Client) PublicDBServiceSourceDeny(ctx context.Context, namespace, name string) (bool, error) {
+	svc, err := c.clientset.CoreV1().Services(namespace).Get(ctx, name, metav1.GetOptions{})
+	if err != nil {
+		return false, fmt.Errorf("read public database service: %w", err)
+	}
+	return svc.Annotations[ciliumSourceRangesPolicyAnnotation] == ciliumSourceRangesDeny, nil
 }
 
 // DeletePublicDBService removes the project's Service so the port stops
@@ -198,6 +222,9 @@ func buildPublicDBService(namespace string, spec PublicDBServiceSpec, selector m
 				Protocol:   corev1.ProtocolTCP,
 			}},
 		},
+	}
+	if spec.DenySourceRanges {
+		svc.Annotations[ciliumSourceRangesPolicyAnnotation] = ciliumSourceRangesDeny
 	}
 	if len(spec.SourceRanges) > 0 {
 		svc.Spec.LoadBalancerSourceRanges = slices.Clone(spec.SourceRanges)

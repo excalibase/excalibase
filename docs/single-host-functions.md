@@ -20,7 +20,7 @@ is started: tenant code never runs on the host's kernel, and there is no opt-out
 ## What it does
 
 - One container per project, named `excalibase-fn-<hash>`, on its own network
-  `excalibase-net-fn-<hash>`. Provisioning joins that network to call the runtime; nothing else does.
+  `excalibase-net-fn-<hash>`. Provisioning joins that network to call the runtime; nothing else does. The engine proxy admits it only on a network that carries the managed and `function-runtime` component labels, not on one that merely has the name.
 - The runtime runs as a non-root user with every capability dropped, no new privileges, a process
   limit, and the plan's CPU and memory limits.
 - A changed allowlist, secret or image replaces the container, which loses what was deployed to it;
@@ -28,8 +28,13 @@ is started: tenant code never runs on the host's kernel, and there is no opt-out
 
 ## What is not the same as Kubernetes
 
-- **No outbound fence.** The project's allowlist is enforced by the runtime's own permissions only.
-  The network has no route off the host unless the operator gave apps egress (`APP_EGRESS`); then
-  a function reaches whatever the host can, within its allowlist.
-- **No plan bandwidth cap.** The outbound cap of the Free plan is not applied to function runtimes.
-- The runtime's secret is in the container's environment, readable by anyone with engine access.
+- **The outbound fence is the host's, not a per-port policy.** The runtime's network has no route off the
+  host unless the operator gave apps egress (`APP_EGRESS`) and the project has an allowlist: a project with
+  none gets an internal network, as the cluster opens its internet rule only for a project with one. With a
+  route, the host firewall's project-bridge rules still close the host, private ranges and cloud metadata
+  (Docker with the firewall on; rootless Podman has no firewall of ours, see `APP_EGRESS_UNGUARDED`).
+  What is not enforced is the cluster's restriction to the allowlisted ports: the runtime's own permissions
+  keep a function to its allowlisted hosts and ports. The runtime reaches provisioning only, never the
+  project's database directly.
+- **The plan's outbound cap needs the egress limiter.** With `APP_EGRESS_LIMITER_IMAGE` set, a runtime is capped as apps are (a qdisc set from a helper in its network namespace, set again after every engine restart); a plan change replaces the runtime, which loses what was deployed to it. Without the image, a runtime whose plan has a cap is not made.
+- The runtime's secret is a file in a volume only that runtime mounts, read-only (the engine proxy allows exactly that mount); it is in no container configuration an engine client can read. The proxy also refuses to read or write the runtime's files through the archive calls. This needs a runtime image that reads `RUNTIME_SECRET_FILE`: any build of #824 or later (the CI pin is the trunk build `excalibase/deno-runtime:main-a5d6148`; no release tag has it yet). An older image exits at start for want of `RUNTIME_SECRET`, so every runtime stays down. A runtime made before this change keeps its secret in its environment until its next plan change or Ensure, which move or replace it.

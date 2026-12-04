@@ -151,6 +151,8 @@ func newLimiterProxy(t *testing.T) (*fakeEngine, string) {
 		"excalibase-app-builds":   {"excalibase.managed": "true", "excalibase.component": "app"},
 		"excalibase-app-cdc":      {"excalibase.managed": "true", "excalibase.component": "app"},
 		"excalibase-limit-other":  {"excalibase.managed": "true", "excalibase.component": "egress-limiter"},
+		"excalibase-fn-live":      {"excalibase.managed": "true", "excalibase.component": ComponentFunctionRuntime},
+		"excalibase-fn-shared":    {"excalibase.managed": "true", "excalibase.component": ComponentFunctionRuntime},
 	})
 	engine.images = map[string]string{"excalibase-limit-live": limiterImage, "excalibase-p1-lookalike": limiterImage,
 		"excalibase-limit-other": otherImage}
@@ -161,6 +163,9 @@ func newLimiterProxy(t *testing.T) (*fakeEngine, string) {
 		// Under the project prefix, but not a project's own network.
 		"excalibase-app-builds": {limiterPolicy().NetworkPrefix + BuildEgressNetwork},
 		"excalibase-app-cdc":    {limiterCDCNetwork},
+		// EXC-965: a function runtime sits on its own network, under the project prefix.
+		"excalibase-fn-live":   {limiterPolicy().NetworkPrefix + FunctionNetworkPrefix + "0123456789ab"},
+		"excalibase-fn-shared": {limiterPolicy().NetworkPrefix + FunctionNetworkPrefix + "0123456789ab", "excalibase-tenants"},
 	}
 	return engine, proxy.URL
 }
@@ -170,6 +175,19 @@ func TestHandlerForwardsALimiterJoiningAnApp(t *testing.T) {
 	resp := call(t, url, http.MethodPost, "/v1.43/containers/create?name=excalibase-limit-0123456789ab", string(limiterBody(t, nil)))
 	if resp.StatusCode != http.StatusOK || !engine.reached("POST /v1.43/containers/create") {
 		t.Fatalf("status %d, forwarded %v", resp.StatusCode, engine.forwarded)
+	}
+}
+
+// EXC-965: the plan's outbound cap reaches a function runtime on a single host as it reaches an app.
+func TestHandlerForwardsALimiterJoiningAFunctionRuntimeOnItsOwnNetwork(t *testing.T) {
+	engine, url := newLimiterProxy(t)
+	resp := call(t, url, http.MethodPost, "/v1.43/containers/create?name=excalibase-limit-0123456789ab", string(limiterBody(t, setMode("container:excalibase-fn-live"))))
+	if resp.StatusCode != http.StatusOK || !engine.reached("POST /v1.43/containers/create") {
+		t.Fatalf("status %d, forwarded %v", resp.StatusCode, engine.forwarded)
+	}
+	resp = call(t, url, http.MethodPost, "/v1.43/containers/create?name=excalibase-limit-0123456789ac", string(limiterBody(t, setMode("container:excalibase-fn-shared"))))
+	if resp.StatusCode == http.StatusOK {
+		t.Fatalf("a function runtime also on a shared network was admitted: %d", resp.StatusCode)
 	}
 }
 

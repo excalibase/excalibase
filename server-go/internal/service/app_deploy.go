@@ -495,6 +495,7 @@ func (s *AppDeployService) apply(ctx context.Context, app *apphost.App, planned 
 	render.EnvRevision = strconv.Itoa(deploy.Revision)
 	render.DeployID = deploy.ID
 	render.DiskReadWriteOncePod = s.diskReadWriteOncePod(ctx)
+	render.FastSwitchProbes = features.Enabled(ctx, s.flags, features.AppDiskPreparedSwitch)
 	render.ReusePinnedImages = s.pinningOn(ctx) && cfg.ImagePull == apphost.ImagePullPublic
 	if render.PullAuth, err = s.pullAuth(app, cfg.Image); err != nil {
 		s.fail(ctx, deploy, err, namespace, name)
@@ -527,8 +528,12 @@ func (s *AppDeployService) apply(ctx context.Context, app *apphost.App, planned 
 	commit := func(ctx context.Context) error {
 		return s.commitWorkload(ctx, app, target, workload, render, namespace)
 	}
+	prepare := s.preparer(target, workload, namespace)
 	if len(cfg.PreDeployCommand) > 0 && cfg.Replicas > 0 {
-		return s.startWithPreDeploy(ctx, deploy, target, render, commit, namespace, name)
+		return s.startWithPreDeploy(ctx, deploy, target, render, switchHooks{prepare: prepare, commit: commit, prepares: s.preparesSwitch(ctx, target)}, namespace, name)
+	}
+	if s.preparesSwitch(ctx, target) {
+		return s.startPrepared(ctx, deploy, target, prepare, commit, namespace, name)
 	}
 	if err := commit(ctx); err != nil {
 		s.fail(ctx, deploy, err, namespace, name)

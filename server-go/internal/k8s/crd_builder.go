@@ -159,9 +159,9 @@ func synchronousDurability(copies, readyInstances int) string {
 	case copies < 2:
 		return ""
 	case copies >= 3 && readyInstances >= copies:
-		return "required"
+		return durabilityRequired
 	default:
-		return "preferred"
+		return durabilityPreferred
 	}
 }
 
@@ -175,14 +175,10 @@ func applyReplicationGuarantee(spec map[string]interface{}, instances, readyInst
 	}
 	durability := synchronousDurability(instances, readyInstances)
 	if durability == "" {
-		delete(postgresql, "synchronous")
+		delete(postgresql, synchronousField)
 		return
 	}
-	postgresql["synchronous"] = map[string]interface{}{
-		"method":         "any",
-		"number":         int64(1),
-		"dataDurability": durability,
-	}
+	postgresql[synchronousField] = synchronousRule(durability)
 }
 
 // applyUpdatePolicy decides how an image update (a minor upgrade) reaches the

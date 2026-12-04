@@ -52,3 +52,32 @@ func TestSetupStatus_ServicePrincipalsAreNotAnAdmin(t *testing.T) {
 		t.Fatal("setup-status must report no admin while only service principals exist")
 	}
 }
+
+// An anonymous poll must cost one existence check, not a read of every account with its
+// password hash: the answer is a boolean.
+func TestSetupStatus_AsksWhetherAHumanExistsWithoutListingUsers(t *testing.T) {
+	us := newMockUserStore()
+	us.failList = true
+	h := NewAuthHandler(us, newMockTokenStore())
+	if err := us.CreateUser(t.Context(), &domain.User{ID: "u1", Username: "ada", Email: "ada@x.test", Role: "platform_admin", Active: true, Kind: domain.UserKindHuman}); err != nil {
+		t.Fatal(err)
+	}
+
+	w := httptest.NewRecorder()
+	h.GetSetupStatus(w, httptest.NewRequest(http.MethodGet, "/api/auth/setup-status", nil))
+	var body map[string]bool
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || w.Code != http.StatusOK || !body["hasAdmin"] {
+		t.Fatalf("code %d body %q (%v); want 200 hasAdmin true without listing users", w.Code, w.Body.String(), err)
+	}
+}
+
+func TestSetupStatus_AFailedCheckIsNotAnAnswer(t *testing.T) {
+	us := newMockUserStore()
+	us.failExists = true
+	h := NewAuthHandler(us, newMockTokenStore())
+	w := httptest.NewRecorder()
+	h.GetSetupStatus(w, httptest.NewRequest(http.MethodGet, "/api/auth/setup-status", nil))
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("code %d; a failed check must not read as 'no admin yet'", w.Code)
+	}
+}

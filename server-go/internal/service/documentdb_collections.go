@@ -89,6 +89,9 @@ func (s *ProvisioningService) fileDeclaration(ctx context.Context, projectID, co
 	if !inst.DocumentDB {
 		return ErrNotDocumentDBProject
 	}
+	if err := s.refuseOrphans(ctx, inst, collections); err != nil {
+		return err
+	}
 	if err := s.vault.Put(documentCollectionsVaultPath(projectID), map[string]string{collectionsKey: collections}); err != nil {
 		return fmt.Errorf("file the declared collections of %s: %w", projectID, err)
 	}

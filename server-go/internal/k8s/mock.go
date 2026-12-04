@@ -103,13 +103,18 @@ type MockClient struct {
 	PublicDBServices map[string]PublicDBServiceSpec
 	// LingeringPublicDBServices — how many more existence checks a deleted
 	// Service still answers, as one held by a finalizer does.
-	LingeringPublicDBServices  map[string]int
-	EnsurePublicDBError        error
+	LingeringPublicDBServices map[string]int
+	EnsurePublicDBError       error
+	// EnsurePublicDBFailOnce makes the next EnsurePublicDBService for the Service of this name fail, once.
+	EnsurePublicDBFailOnce     string
 	DeletePublicDBError        error
 	PublicDBServiceExistsError error
 	// SourceRangesReadBack, when set, is what every read-back reports, so a
 	// test can model a Service that did not take the list.
 	SourceRangesReadBack []string
+	// SourceDenyReadBack, when set, is what every read-back reports for the
+	// deny annotation, so a test can model a Service that did not take it.
+	SourceDenyReadBack *bool
 
 	// GatewayReady is what DocumentDBGatewayReady reports, keyed
 	// "namespace/pod". A missing key means the gateway is not serving,
@@ -193,6 +198,10 @@ type MockClient struct {
 	RollBackErr     error
 	RollBacks       []*AppWorkload
 	AppAvailableErr error
+	// PrepareSwitchErr is what PrepareAppSwitch answers.
+	PrepareSwitchErr error
+	// OnPrepare runs while PrepareAppSwitch is waiting, without the mock's lock.
+	OnPrepare func()
 
 	// Lifecycle, keyed "namespace/appID".
 	AppPaused      map[string]bool
@@ -390,6 +399,10 @@ func (m *MockClient) EnsurePublicDBService(ctx context.Context, namespace string
 	if m.EnsurePublicDBError != nil {
 		return m.EnsurePublicDBError
 	}
+	if m.EnsurePublicDBFailOnce != "" && m.EnsurePublicDBFailOnce == spec.Name {
+		m.EnsurePublicDBFailOnce = ""
+		return fmt.Errorf("service %s refused", spec.Name)
+	}
 	m.PublicDBServices[namespace+"/"+spec.Name] = spec
 	return nil
 }
@@ -424,6 +437,21 @@ func (m *MockClient) PublicDBServiceSourceRanges(ctx context.Context, namespace,
 		return m.SourceRangesReadBack, nil
 	}
 	return slices.Clone(spec.SourceRanges), nil
+}
+
+// PublicDBServiceSourceDeny reads back what Ensure recorded.
+func (m *MockClient) PublicDBServiceSourceDeny(ctx context.Context, namespace, name string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Calls = append(m.Calls, "PublicDBServiceSourceDeny:"+namespace+"/"+name)
+	spec, ok := m.PublicDBServices[namespace+"/"+name]
+	if !ok {
+		return false, fmt.Errorf("public database service %s/%s not found", namespace, name)
+	}
+	if m.SourceDenyReadBack != nil {
+		return *m.SourceDenyReadBack, nil
+	}
+	return spec.DenySourceRanges, nil
 }
 
 // DeletePublicDBService removes the Service; deleting an absent one succeeds.
@@ -989,6 +1017,18 @@ func (m *MockClient) WaitForAppRollout(ctx context.Context, namespace, name, dep
 	m.mu.Unlock()
 	if fn != nil {
 		return fn(ctx, namespace, name, deployID, timeout)
+	}
+	return err
+}
+
+// PrepareAppSwitch records the call and answers PrepareSwitchErr.
+func (m *MockClient) PrepareAppSwitch(_ context.Context, namespace, name string, _ *AppWorkload, _ time.Duration) error {
+	m.mu.Lock()
+	m.Calls = append(m.Calls, "PrepareAppSwitch:"+namespace+"/"+name)
+	err, hook := m.PrepareSwitchErr, m.OnPrepare
+	m.mu.Unlock()
+	if hook != nil {
+		hook()
 	}
 	return err
 }

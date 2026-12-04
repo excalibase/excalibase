@@ -30,6 +30,7 @@ func TestWithSizingOfDerivesTheRuleForTheRestoredCopies(t *testing.T) {
 		{"back to one copy drops the rule", rollbackCluster(t, 1, 1, ""), rollbackCluster(t, 3, 3, "required"), "", 1},
 		{"back to three from one copy waits for the copies: preferred", rollbackCluster(t, 3, 3, "required"), rollbackCluster(t, 1, 1, ""), "preferred", 3},
 		{"back to three with a copy down waits for it: preferred", rollbackCluster(t, 3, 3, "required"), rollbackCluster(t, 3, 2, "preferred"), "preferred", 3},
+		{"a settled required rule survives a standby being down", rollbackCluster(t, 3, 3, "required"), rollbackCluster(t, 3, 2, "required"), "required", 3},
 		{"back to two is preferred", rollbackCluster(t, 2, 2, "preferred"), rollbackCluster(t, 3, 3, "required"), "preferred", 2},
 	}
 	for _, c := range cases {

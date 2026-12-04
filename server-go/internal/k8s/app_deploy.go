@@ -35,6 +35,14 @@ func (c *Client) ApplyAppWorkload(ctx context.Context, namespace string, workloa
 	if err := c.applyAppFences(ctx, namespace, workload); err != nil {
 		return err
 	}
+	if err := c.applyDeploymentWithSecrets(ctx, namespace, workload); err != nil {
+		return err
+	}
+	return c.applyAppRoute(ctx, namespace, workload)
+}
+
+// applyDeploymentWithSecrets writes the workload's Secrets, disk and Deployment, and hands each Secret to the Deployment.
+func (c *Client) applyDeploymentWithSecrets(ctx context.Context, namespace string, workload *AppWorkload) error {
 	// The Secrets go before the Deployment: a pod started before they exist fails to start.
 	secrets := []struct {
 		name    string
@@ -65,7 +73,7 @@ func (c *Client) ApplyAppWorkload(ctx context.Context, namespace string, workloa
 			return err
 		}
 	}
-	return c.applyAppRoute(ctx, namespace, workload)
+	return nil
 }
 
 // applyAppFences writes the app's two policies. Nothing is written until the Deployment is known to
@@ -75,6 +83,11 @@ func (c *Client) applyAppFences(ctx context.Context, namespace string, workload 
 	if err := c.requireDeploymentOwner(ctx, namespace, workload.Deployment); err != nil {
 		return err
 	}
+	return c.applyAppPolicies(ctx, namespace, workload)
+}
+
+// applyAppPolicies writes the app's egress and ingress policies.
+func (c *Client) applyAppPolicies(ctx context.Context, namespace string, workload *AppWorkload) error {
 	if err := c.applyAppPolicy(ctx, namespace, workload.EgressPolicy, "egress"); err != nil {
 		return err
 	}
@@ -89,11 +102,13 @@ func (c *Client) applyAppRoute(ctx context.Context, namespace string, workload *
 	if workload.Ingress != nil {
 		return c.applyAppHostRoute(ctx, namespace, workload)
 	}
-	if err := c.removeAppIngress(ctx, namespace, workload.Deployment.Name); err != nil {
+	// The route and certificate carry the primary name whichever slot the workload runs in.
+	routeName := AppObjectName(workload.Deployment.Labels[AppLabelName])
+	if err := c.removeAppIngress(ctx, namespace, routeName); err != nil {
 		return err
 	}
 	if workload.dropHostCertificate {
-		return c.dropAppHostCertificate(ctx, namespace, workload.Deployment.Name)
+		return c.dropAppHostCertificate(ctx, namespace, routeName)
 	}
 	return nil
 }
@@ -133,6 +148,8 @@ func (c *Client) applyAppDeployment(ctx context.Context, namespace string, desir
 		updated.Annotations[key] = value
 	}
 	delete(updated.Annotations, appPausedReplicasAnnotation)
+	// A new version in a slot that was on standby is not on standby any more.
+	delete(updated.Annotations, standbyUntilAnnotation)
 	updated.Spec = desired.Spec
 	applied, err := deployments.Update(ctx, updated, metav1.UpdateOptions{})
 	if err != nil {
@@ -203,7 +220,11 @@ func (c *Client) applyAppService(ctx context.Context, namespace string, desired 
 	services := c.clientset.CoreV1().Services(namespace)
 	existing, err := services.Get(ctx, desired.Name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
-		if _, err := services.Create(ctx, desired, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
+		created := desired.DeepCopy()
+		if err := keepLiveSlot(created, desired); err != nil {
+			return err
+		}
+		if _, err := services.Create(ctx, created, metav1.CreateOptions{}); err != nil && !apierrors.IsAlreadyExists(err) {
 			return fmt.Errorf("create app service: %w", err)
 		}
 		return nil
@@ -220,11 +241,32 @@ func (c *Client) applyAppService(ctx context.Context, namespace string, desired 
 	updated.Annotations = withEdgeLimit(updated.Annotations, desired.Annotations)
 	updated.Spec.Type = desired.Spec.Type
 	updated.Spec.Selector = desired.Spec.Selector
+	if err := keepLiveSlot(updated, desired); err != nil {
+		return err
+	}
 	updated.Spec.Ports = desired.Spec.Ports
 	if _, err := services.Update(ctx, updated, metav1.UpdateOptions{}); err != nil {
 		return fmt.Errorf("update app service: %w", err)
 	}
 	return nil
+}
+
+// keepLiveSlot makes a switched app keep selecting the slot that serves, whatever route apply or
+// restore comes through; the slot a render names wins, and a value that is no slot fails.
+func keepLiveSlot(updated, desired *corev1.Service) error {
+	live := desired.Annotations[liveSlotAnnotation]
+	if live == "" {
+		live = updated.Annotations[liveSlotAnnotation]
+	}
+	if live == "" {
+		return nil
+	}
+	slot, err := parseLiveSlot(live)
+	if err != nil {
+		return err
+	}
+	updated.Spec.Selector = desired.Spec.Selector
+	return setLiveSlot(updated, slot)
 }
 
 // withEdgeLimit sets or clears the edge limit annotation to what the render wants.
@@ -512,7 +554,10 @@ func (c *Client) createAppDeployment(ctx context.Context, namespace string, desi
 		if err != nil {
 			return nil, fmt.Errorf("read app deployment: %w", err)
 		}
-		return raced, requireSameOwner(raced, desired)
+		if err := requireSameOwner(raced, desired); err != nil {
+			return nil, err
+		}
+		return raced, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("create app deployment: %w", err)

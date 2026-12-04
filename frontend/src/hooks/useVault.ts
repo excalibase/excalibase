@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
+import { shouldRetryStatus, statusRetryDelay } from '../api/statusRetry';
 
 interface VaultStatus {
   initialized: boolean;
@@ -35,6 +36,8 @@ export function useVaultStatus() {
       return data;
     },
     staleTime: 5_000,
+    retry: shouldRetryStatus,
+    retryDelay: statusRetryDelay,
     refetchInterval: (q) => (q.state.data?.sealed ? 5_000 : false),
   });
 }

@@ -15,10 +15,10 @@ import (
 // a plan, host or engine that will not do it.
 func TestClusterChangeStatus_Copies(t *testing.T) {
 	cases := map[error]int{
-		service.ErrInvalidCopies:     http.StatusBadRequest,
-		service.ErrCopiesAbovePlan:   http.StatusConflict,
-		service.ErrCopiesSingleHost:  http.StatusConflict,
-		service.ErrCopiesUnknown:     http.StatusConflict,
+		service.ErrInvalidCopies:    http.StatusBadRequest,
+		service.ErrCopiesAbovePlan:  http.StatusConflict,
+		service.ErrCopiesSingleHost: http.StatusConflict,
+		service.ErrCopiesUnknown:    http.StatusConflict,
 	}
 	for refusal, want := range cases {
 		if got := clusterChangeStatus(fmt.Errorf("wrapped: %w", refusal)); got != want {

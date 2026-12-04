@@ -41,6 +41,19 @@ This protects new disks only. Every disk made before the flag was on keeps `Read
 
 Existing claims keep `ReadWriteOnce`: the access mode of a claim cannot change. A disk moves to a new claim whenever the platform copies it (lowering a disk already does, and the copy makes the new claim `ReadWriteOncePod` when the flag is on). Moving every existing disk is a separate, planned change: stop the app, copy the disk to a new generation of the same size, switch, delete the old claim. It is not done silently by this flag.
 
+## Disk apps: getting ready before the switch
+
+With `FEATURE_APP_DISK_PREPARED_SWITCH=true`, an app with a disk is prepared while its old copy still serves, so the gap is only the stop and the start:
+
+- Kubernetes: a short-lived Job runs a spare pod of the new image on the node the old pod is on, to pull the image there, and is deleted at once. It mounts no disk, carries no variables and no service account token, asks for 10m CPU and 128Mi memory (a gVisor sandbox does not start in 16Mi), and is owned by the app's Deployment with a five-minute deadline, so deleting the app or a crashed platform cannot leave it behind. Its command is the root directory, which no image can execute, so the container is created once the image is there and never starts: no code of the image runs, whatever the image ships. It pulls with a copy of this deploy's registry login under its own name, removed with it. The deploy request returns at once; the pull and the switch run in the deploy's watch. If the registry refuses the image the deploy fails with the old copy still serving. A spare that cannot run for another reason (a full node, a sandbox that cannot start it) ends the wait when its pod fails, or after two minutes if it only sits there pending, and the switch goes on without the saving. An app whose image is not pinned to a digest is still asked about by the registry when the new pod starts; the saving is the layers.
+- Single host: on Docker the new container is created, not started, before the old one stops. It starts once the old one is gone, so only one container ever runs on the disk. On Podman the old copy stops first and the new one is created after, as in an unprepared deploy: Podman's restart service starts every container with a restart policy, a created one too (checked with `podman start --all --filter restart-policy=unless-stopped`), so a reboot in the gap between create and stop would run two writers. Docker's daemon restarts only what was running before it went down; that is read from its restore code, not tested here.
+
+While the new copy is made ready the report says `spec.report.stage = "prepare"`. A deploy the platform lost while in that stage fails with nothing switched and no rollback, so the copy that serves is left alone.
+
+With the same flag the disk app is also probed faster: a startup check every second (so the app is routed the moment it first passes its health check, where the stock check first looks at 5 s and then every 10 s) and a readiness check every 2 s. The drain sleep before the pod stops is 3 seconds for these apps instead of 10: the new pod cannot start until the old one is gone, so in the extra seconds nothing is served. On a single host the route moves to the new container as soon as it has answered once; the deploy is still watched and is rolled back unless the container then stays ready for the whole settling time before the deploy timeout. A health path such a disk app answers with a 4xx is not caught early as it is for a stock app (about two minutes): the early check reads only readiness-probe failures, and on these apps the startup probe keeps failing, so the readiness probe never runs and the deploy runs until its deploy timeout.
+
+Off by default.
+
 ## Limits to know
 
 - The pre-deploy command is a short surge outside the plan budget, like the extra copy of a rolling update. It is bounded by its time limit and its pod size is the app's own.

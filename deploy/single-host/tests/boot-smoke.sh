@@ -151,7 +151,7 @@ echo "FEATURE_DBREADROLE=true" >> "$W/.env"
 if [ -n "${FUNCTIONS:-}" ]; then
   DENO_RUNTIME_SECRET=$(openssl rand -hex 24)
   printf 'FEATURE_FUNCTIONRUNTIMEDOCKER=true\nDENO_RUNTIME_IMAGE=%s\nDENO_RUNTIME_SECRET=%s\n' \
-    "$(mirror_ref docker.io/excalibase/deno-runtime:1.5.1@sha256:a06705746dba658ee5309e3b382234277b0836f350319387cf6e87da60923e8e)" "$DENO_RUNTIME_SECRET" >> "$W/.env"
+    "$(mirror_ref docker.io/excalibase/deno-runtime:main-a5d6148@sha256:6fef932ecda5e78ecd2fbff79d9ffa5c40061506baaae8ca8d14955b1a6f62c4)" "$DENO_RUNTIME_SECRET" >> "$W/.env"
 fi
 # The apps journey drives create_app through MCP, as a coding tool does (EXC-606).
 [ -n "${APPS:-}" ] && echo "FEATURE_MCP=true" >> "$W/.env"
@@ -161,6 +161,8 @@ fi
 [ -n "${APPS:-}" ] && echo "FEATURE_TUNNELTEMPLATE=true" >> "$W/.env"
 # The allow-list reports a single host's loopback-only database (EXC-665).
 echo "FEATURE_DBALLOWLIST=true" >> "$W/.env"
+# Blocked addresses report host-only on a single host (EXC-923).
+echo "FEATURE_DBGUARD=true" >> "$W/.env"
 printf 'EDGE_BIND_ADDRESS=127.0.0.1\nEDGE_HTTP_PORT=%s\nEDGE_HTTPS_PORT=%s\n' $((PORT-363)) $PORT >> "$W/.env"
 if [ -n "${SITE_BUILDS:-}" ]; then
   # Builds run under the apps' sandbox runtime, set here when apps are not installed.
@@ -283,6 +285,13 @@ access=$(c -H "Authorization: Bearer $T" "$AL" | python3 -c 'import json,sys;pri
 [ "$access" = host ] && ok "allow-list says this host only" || ko "allow-list access: $access"
 code=$(c -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $T" -H 'Content-Type: application/json' "$AL" -d '{"sources":["198.51.100.7"]}')
 [ "$code" = 409 ] && ok "a single host refuses an allow-list change" || ko "allow-list PUT answered $code"
+
+echo "== blocked addresses"
+BANS=https://studio.localhost:$PORT/api/projects/$PID/db-endpoint/bans/
+mode=$(c -H "Authorization: Bearer $T" "$BANS" | python3 -c 'import json,sys;print(json.load(sys.stdin).get("mode",""))' 2>/dev/null)
+[ "$mode" = host-only ] && ok "blocked addresses say host-only" || ko "blocked addresses mode: $mode"
+code=$(c -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $T" -H 'Content-Type: application/json' "$BANS" -d '{"cidr":"198.51.100.7","hours":2}')
+[ "$code" = 409 ] && ok "a single host refuses a block" || ko "block POST answered $code"
 
 echo "== tier limits"
 mem=$($DOCKER inspect "$TC" --format '{{.HostConfig.Memory}} {{.HostConfig.NanoCpus}}' 2>/dev/null)

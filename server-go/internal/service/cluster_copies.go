@@ -12,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // OperationCopies holds the project lease while its copies change (EXC-952).
@@ -52,10 +53,7 @@ func (s *ProvisioningService) liveCopies(ctx context.Context, inst *domain.Datab
 	if inst.NoDatabase || s.requireKubernetes(inst) != nil || inst.Status == string(domain.StageFailed) || domain.IsDeletionStatus(inst.Status) {
 		return 1, nil
 	}
-	gvr, name, field := k8s.CNPGClusterGVR, inst.Infra.PostgresCluster(), cnpgInstancesField
-	if inst.DBType == domain.MySQL {
-		gvr, name, field = k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.ProjectID), mocoReplicasField
-	}
+	gvr, name, field := copiesCluster(inst)
 	cluster, err := s.k8sClient.GetCRD(ctx, gvr, inst.Namespace, name)
 	if err != nil {
 		return 0, fmt.Errorf("read the copies of %s: %w", inst.ProjectID, err)
@@ -273,3 +271,11 @@ const (
 	resourcesField    = "resources"
 	resourceMemory    = "memory"
 )
+
+// copiesCluster names the cluster a database's copies live in and the spec field counting them.
+func copiesCluster(inst *domain.DatabaseInstance) (schema.GroupVersionResource, string, string) {
+	if inst.DBType == domain.MySQL {
+		return k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.ProjectID), mocoReplicasField
+	}
+	return k8s.CNPGClusterGVR, inst.Infra.PostgresCluster(), cnpgInstancesField
+}

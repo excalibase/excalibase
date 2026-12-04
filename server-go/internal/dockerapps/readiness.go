@@ -64,3 +64,14 @@ func (w *readiness) ready(ctx context.Context, id string) (bool, error) {
 	}
 	return time.Since(first) >= w.runtime.opts.MinReady, nil
 }
+
+// answered is true when every container passed its latest readiness check (and every one since it
+// first passed), whether or not it has stayed ready for MinReady yet.
+func (w *readiness) answered(ids []string) bool {
+	for _, id := range ids {
+		if _, seen := w.since[id]; !seen {
+			return false
+		}
+	}
+	return len(ids) > 0
+}

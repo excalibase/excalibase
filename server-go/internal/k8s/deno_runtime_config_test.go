@@ -175,3 +175,31 @@ func TestEnsureDenoRuntime_WrongMemoryLimitReferenceIsCorrected(t *testing.T) {
 	}
 	assertMemoryLimitFromContainer(t, denoDeployment(t, c))
 }
+
+// EXC-965: the image takes its secret from a file unless told to read the environment. The cluster
+// keeps handing it over as a Secret-backed variable, so it says so, on a runtime made before too.
+func TestEnsureDenoRuntime_SaysTheSecretComesFromTheEnvironment(t *testing.T) {
+	c := newFakeClient()
+	ctx := context.Background()
+	old := buildDenoDeployment(egressNS, DenoRuntimeSpec{Image: egressImage, RuntimeSecret: "s"})
+	kept := old.Spec.Template.Spec.Containers[0].Env[:0]
+	for _, env := range old.Spec.Template.Spec.Containers[0].Env {
+		if env.Name != "RUNTIME_SECRET_FROM_ENV" {
+			kept = append(kept, env)
+		}
+	}
+	old.Spec.Template.Spec.Containers[0].Env = kept
+	if _, err := c.clientset.AppsV1().Deployments(egressNS).Create(ctx, old, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.EnsureDenoRuntime(ctx, egressNS, DenoRuntimeSpec{Image: egressImage, RuntimeSecret: "s"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := containerEnv(denoDeployment(t, c))["RUNTIME_SECRET_FROM_ENV"]; got != "1" {
+		t.Fatalf("RUNTIME_SECRET_FROM_ENV = %q, want 1", got)
+	}
+	fresh := containerEnv(buildDenoDeployment(egressNS, DenoRuntimeSpec{Image: egressImage, RuntimeSecret: "s"}))
+	if fresh["RUNTIME_SECRET_FROM_ENV"] != "1" {
+		t.Fatalf("a new runtime says %q", fresh["RUNTIME_SECRET_FROM_ENV"])
+	}
+}

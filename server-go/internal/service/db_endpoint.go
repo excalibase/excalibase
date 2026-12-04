@@ -118,12 +118,19 @@ type DBEndpointService struct {
 	claimer      ProjectOperationClaimer
 	allowList    storage.DBSourceAllowListStore
 	flags        features.Flags
+	// bans and datapath are the blocked addresses (EXC-923); nil bans means none.
+	bans     storage.DBBanStore
+	datapath string
+	now      func() time.Time
 	// goneTimeout bounds the wait for a deleted Service to be observed gone;
 	// a cloud controller may hold one by its finalizer for a moment.
 	goneTimeout time.Duration
 	gonePoll    time.Duration
 	// orgGuard refuses to open a suspended owner's database to the internet (EXC-845); nil allows all.
 	orgGuard *orgguard.Guard
+	// extraSpecs lists public Services beside the project's own (the read port) so the
+	// allow-list and the bans reach them; nil means none.
+	extraSpecs func(ctx context.Context, inst *domain.DatabaseInstance) ([]k8s.PublicDBServiceSpec, error)
 }
 
 // SetOrgGuard makes opening a public port, a read address or an allow-list
@@ -147,6 +154,7 @@ func NewDBEndpointService(c DBEndpointServiceConfig) *DBEndpointService {
 		claimer:      claimerOrInProcess(c.Claimer),
 		allowList:    c.AllowList,
 		flags:        c.Flags,
+		now:          time.Now,
 		goneTimeout:  defaultServiceGoneTimeout,
 		gonePoll:     defaultServiceGonePoll,
 	}
@@ -437,6 +445,9 @@ func (s *DBEndpointService) Release(ctx context.Context, inst *domain.DatabaseIn
 		if err := s.forgetSourceAllowList(ctx, inst.ProjectID); err != nil {
 			return err
 		}
+		if err := s.forgetBans(ctx, inst.ProjectID); err != nil {
+			return err
+		}
 	}
 	if s.inert(inst) {
 		return nil
@@ -526,46 +537,42 @@ func (s *DBEndpointService) publishServices(ctx context.Context, inst *domain.Da
 }
 
 func (s *DBEndpointService) publishServicesWith(ctx context.Context, inst *domain.DatabaseInstance, port, mongoPort int, policy sourcePolicy) error {
-	for _, spec := range s.publicSpecs(inst, port, mongoPort) {
-		spec.SourceRanges, spec.NoNodePorts = policy.ranges, policy.noNodePorts
-		if err := s.ensureServiceObserved(ctx, inst, spec); err != nil {
+	specs := s.publicSpecs(inst, port, mongoPort)
+	if s.extraSpecs != nil {
+		extra, err := s.extraSpecs(ctx, inst)
+		if err != nil {
 			return err
 		}
-		if policy.enforced {
-			if err := s.confirmSourceRanges(ctx, inst.Namespace, spec); err != nil {
-				return err
-			}
+		specs = append(specs, extra...)
+	}
+	for _, spec := range specs {
+		if err := s.publishWithPolicy(ctx, inst, spec, policy); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-// publicSpecs is every public Service the project has: one per protocol.
-func (s *DBEndpointService) publicSpecs(inst *domain.DatabaseInstance, port, mongoPort int) []k8s.PublicDBServiceSpec {
-	if inst.DBType == domain.MySQL {
-		return []k8s.PublicDBServiceSpec{s.mysqlServiceSpec(inst, port)}
+// publishWithPolicy creates one Service carrying the project's access policy and,
+// when the policy is enforced, reads it back.
+func (s *DBEndpointService) publishWithPolicy(ctx context.Context, inst *domain.DatabaseInstance, spec k8s.PublicDBServiceSpec, policy sourcePolicy) error {
+	spec.SourceRanges, spec.NoNodePorts, spec.DenySourceRanges = policy.ranges, policy.noNodePorts, policy.deny
+	if err := s.ensureServiceObserved(ctx, inst, spec); err != nil {
+		return err
 	}
-	specs := []k8s.PublicDBServiceSpec{{
-		Name:             publicServiceName(inst),
-		Port:             port,
-		ReadWriteService: inst.Infra.PostgresService("rw"),
-		SharedIPKey:      s.sharedIPKey,
-		ProjectID:        inst.ProjectID,
-	}}
-	if mongoPort == 0 {
-		return specs
+	if policy.enforced || s.guardOn(ctx) {
+		return s.confirmSourceRanges(ctx, inst.Namespace, spec)
 	}
-	// The gateway is a container in the very same pod, so this Service
-	// selects the same primary and differs only in the port it forwards to.
-	return append(specs, k8s.PublicDBServiceSpec{
-		Name:             domain.DBEndpointMongoServiceName(inst.ProjectID),
-		Port:             mongoPort,
-		TargetPort:       config.DocumentDBGatewayPort,
-		PortName:         "documentdb",
-		ReadWriteService: inst.Infra.PostgresService("rw"),
-		SharedIPKey:      s.sharedIPKey,
-		ProjectID:        inst.ProjectID,
-	})
+	return nil
+}
+
+// publishUnderPolicy is publishWithPolicy with the policy read from the project's stored rules.
+func (s *DBEndpointService) publishUnderPolicy(ctx context.Context, inst *domain.DatabaseInstance, spec k8s.PublicDBServiceSpec) error {
+	policy, err := s.servicePolicy(ctx, inst.ProjectID)
+	if err != nil {
+		return err
+	}
+	return s.publishWithPolicy(ctx, inst, spec, policy)
 }
 
 // openIngress lets outside traffic through the project's namespace isolation

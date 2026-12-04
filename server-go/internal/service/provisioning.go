@@ -160,6 +160,8 @@ type ProvisioningService struct {
 	credVerifier RoleCredentialVerifier
 	// flags are the dark-feature switches; nil reads as all off.
 	flags features.Flags
+	// documentPermissions are the saved permissions a DocumentDB declaration is judged against.
+	documentPermissions DocumentPermissionSource
 	// documentSync remembers what the engine-record sync last said of each project.
 	documentSync documentSyncState
 	// documentRecordBudget replaces the default time one project's record work may take; tests only.
