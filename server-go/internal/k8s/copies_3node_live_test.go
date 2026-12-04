@@ -109,7 +109,7 @@ spec:
   nodeSelector: {kubernetes.io/hostname: %s}
   containers:
   - name: w
-    image: ghcr.io/cloudnative-pg/postgresql:17
+    image: ghcr.io/cloudnative-pg/postgresql@sha256:9f9286957d1030e0b5964804b557c635603a296d26c6212372f9d416ebb6f168
     command: ["bash","-c"]
     args: [%q]
     env:
@@ -169,7 +169,7 @@ func TestLive3NodePostgresCopies(t *testing.T) {
 	tier.Instances, tier.CPU, tier.Memory, tier.StorageSize = 1, "250m", "512Mi", "1Gi"
 	cluster := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
 		ProjectID: haProject, Namespace: haNamespace, Tier: tier, StorageClass: "local-path",
-		ImageName: "ghcr.io/cloudnative-pg/postgresql:17", AllowPlaintext: true,
+		ImageName: "ghcr.io/cloudnative-pg/postgresql@sha256:9f9286957d1030e0b5964804b557c635603a296d26c6212372f9d416ebb6f168", AllowPlaintext: true,
 	})
 	_, _ = kubectlTry("create", "namespace", haNamespace)
 	// The first copy lands on an agent: the control-plane node must outlive the machine we stop.

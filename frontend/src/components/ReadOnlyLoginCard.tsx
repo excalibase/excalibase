@@ -1,11 +1,13 @@
 import { useClusterSettings } from '../api/clusterSettings';
-import { useCreateReadLogin } from '../api/readLogin';
+import { useCreateReadLogin, type ReadLogin } from '../api/readLogin';
 import { serverErrorMessage } from '../utils/serverError';
+
+type CreateReadLogin = ReturnType<typeof useCreateReadLogin>;
 
 interface ReadOnlyLoginCardProps {
   readonly projectId: string;
   readonly readerUsername?: string;
-  // MySQL has no cluster settings call to tell whether adding the login is on; its login is added through the API.
+  // MySQL has no cluster settings call to tell whether adding the login is on; Studio adds none for it.
   readonly engine?: string;
 }
 
@@ -23,28 +25,28 @@ function LoginName({ username }: { readonly username: string }) {
   );
 }
 
+function Password({ login }: { readonly login: ReadLogin }) {
+  return (
+    <div className="space-y-2" data-testid="read-login-card">
+      <p className="text-xs text-text-tertiary">
+        The password is shown once. Copy it now; it cannot be shown again.
+      </p>
+      <LoginName username={login.username} />
+      <code
+        data-testid="read-login-password"
+        className="block bg-bg-tertiary border border-border-primary rounded px-3 py-2 text-xs font-mono text-text-primary break-all"
+      >
+        {login.password}
+      </code>
+    </div>
+  );
+}
+
 // A project made before the read-only login existed has none; an Admin may add it
-// while choosing copies is on. Its password is shown once, here, and not stored.
-function CreateLogin({ projectId }: { readonly projectId: string }) {
+// when the server offers it.
+function CreateButton({ projectId, create }: { readonly projectId: string; readonly create: CreateReadLogin }) {
   const { data: settings } = useClusterSettings(projectId, true);
-  const create = useCreateReadLogin(projectId);
-  if (create.data) {
-    return (
-      <div className="space-y-2">
-        <p className="text-xs text-text-tertiary">
-          The password is shown once. Copy it now; it is not stored and cannot be shown again.
-        </p>
-        <LoginName username={create.data.username} />
-        <code
-          data-testid="read-login-password"
-          className="block bg-bg-tertiary border border-border-primary rounded px-3 py-2 text-xs font-mono text-text-primary break-all"
-        >
-          {create.data.password}
-        </code>
-      </div>
-    );
-  }
-  if (!settings || !settings.canChange || settings.maxCopies < 1) return null;
+  if (!settings?.canChange || !settings.readLoginOffered) return null;
   return (
     <div className="space-y-2">
       <p className="text-xs text-text-tertiary">
@@ -57,7 +59,7 @@ function CreateLogin({ projectId }: { readonly projectId: string }) {
         disabled={create.isPending}
         onClick={() => create.mutate()}
       >
-        {create.isPending ? 'Creating...' : 'Create read-only login'}
+        {create.isPending ? 'Creating…' : 'Create read-only login'}
       </button>
       {create.isError && (
         <p className="text-xs text-color-error" role="alert">
@@ -70,16 +72,22 @@ function CreateLogin({ projectId }: { readonly projectId: string }) {
 
 // ReadOnlyLoginCard shows the login that can read and never write. It works on
 // one copy too: there it signs in at the database address; with more copies, at
-// the read address (EXC-955).
+// the read address (EXC-955). The mutation lives here, so the one-time password
+// stays on screen after the credentials refresh that follows creating the login.
+// Studio adds the login for Postgres only; a MySQL project's is added through the API.
 export function ReadOnlyLoginCard({ projectId, readerUsername, engine }: ReadOnlyLoginCardProps) {
-  if (!readerUsername) return engine === 'mysql' ? null : <CreateLogin projectId={projectId} />;
-  return (
-    <div data-testid="read-login-card">
-      <p className="text-xs text-text-tertiary mb-2">
-        Read-only login: it can read every table and change nothing. It signs in at the database address on one copy,
-        and at the read address when the database runs more copies.
-      </p>
-      <LoginName username={readerUsername} />
-    </div>
-  );
+  const create = useCreateReadLogin(projectId);
+  if (create.data) return <Password login={create.data} />;
+  if (readerUsername) {
+    return (
+      <div data-testid="read-login-card">
+        <p className="text-xs text-text-tertiary mb-2">
+          Read-only login: it can read every table and change nothing. It signs in at the database address on one copy,
+          and at the read address when the database runs more copies.
+        </p>
+        <LoginName username={readerUsername} />
+      </div>
+    );
+  }
+  return engine === 'mysql' ? null : <CreateButton projectId={projectId} create={create} />;
 }

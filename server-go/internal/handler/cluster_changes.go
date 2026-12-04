@@ -195,7 +195,8 @@ func isReaderLoginConflict(err error) bool {
 }
 
 // CreateReaderLogin gives a project made before the read-only login existed
-// one (EXC-955). The password is in this answer only; asking again is a 409.
+// one (EXC-955). The answer carries the password now; asking again is a 409. With
+// one-time credentials off the password can also be read back from the credentials route.
 func (h *ProvisioningHandler) CreateReaderLogin(w http.ResponseWriter, r *http.Request) {
 	projectID := chi.URLParam(r, "projectId")
 	login, err := h.svc.CreateReaderLogin(r.Context(), projectID)
@@ -203,6 +204,7 @@ func (h *ProvisioningHandler) CreateReaderLogin(w http.ResponseWriter, r *http.R
 		writeClusterChangeError(w, projectID, "read-only login creation", err)
 		return
 	}
+	h.auditReaderLoginCreated(r, projectID)
 	writeReaderLogin(w, login)
 }
 

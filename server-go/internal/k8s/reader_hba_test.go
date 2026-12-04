@@ -2,7 +2,6 @@ package k8s
 
 import (
 	"errors"
-	"strings"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -34,15 +33,20 @@ func TestEnsureReaderLoginAdmitsTheReaderWithTheAppLinesConnectionType(t *testin
 
 func TestEnsureReaderLoginRefusesAClusterItCannotPlace(t *testing.T) {
 	for name, cluster := range map[string]*unstructured.Unstructured{
-		"no hba":           {Object: map[string]interface{}{}},
-		"no app line":      clusterWithReaderHBA(t, "hostssl all x all cert"),
-		"reader unchanged": clusterWithReaderHBA(t, "hostssl all all all reject"),
+		"no hba":                     {Object: map[string]interface{}{}},
+		"no app line":                clusterWithReaderHBA(t, "hostssl all x all cert"),
+		"no app line, a reject only": clusterWithReaderHBA(t, "hostssl all all all reject"),
 	} {
 		if changed, err := EnsureReaderLogin(cluster, "app"); changed || !errors.Is(err, ErrClusterHasNoHBA) {
 			t.Errorf("%s: changed %v err %v", name, changed, err)
 		}
 	}
-	if !strings.Contains(strings.Join(hbaOf(t, clusterWithReaderHBA(t, "a")), ""), "a") {
-		t.Fatal("helper")
+}
+
+// A database name pg_hba cannot hold would file a login that never signs in.
+func TestEnsureReaderLoginRefusesADatabaseNameItCannotWrite(t *testing.T) {
+	cluster := clusterWithReaderHBA(t, "hostssl all app all scram-sha-256")
+	if changed, err := EnsureReaderLogin(cluster, "bad name;"); changed || !errors.Is(err, ErrReaderDatabaseName) {
+		t.Errorf("changed %v err %v; want the name refused", changed, err)
 	}
 }

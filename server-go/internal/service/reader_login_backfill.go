@@ -23,6 +23,20 @@ var (
 	ErrReaderLoginRolesPending = errors.New("the project's platform roles are being brought up to date; try again shortly")
 )
 
+// readLoginSwitchedOn is whether adding a read-only login to an older project is on: choosing copies and read-only logins, with a vault to file it in.
+func (s *ProvisioningService) readLoginSwitchedOn(ctx context.Context) bool {
+	return features.Enabled(ctx, s.flags, features.DBHA) && features.Enabled(ctx, s.flags, features.DBReadRole) && s.vault != nil
+}
+
+// readLoginOffered is whether Studio should offer adding the login: it is on and the project has none filed.
+func (s *ProvisioningService) readLoginOffered(ctx context.Context, projectID string) bool {
+	if !s.readLoginSwitchedOn(ctx) {
+		return false
+	}
+	filed, err := s.HasReaderLogin(projectID)
+	return err == nil && !filed
+}
+
 // ReaderLogin is the login a project gets once, with the password shown now.
 type ReaderLogin struct {
 	Username string
@@ -32,9 +46,9 @@ type ReaderLogin struct {
 // CreateReaderLogin gives a running project that was made before the
 // read-only login existed one: the role, its pg_hba line on a cluster
 // that predates it, and the password in vault (EXC-955). The password comes
-// back once; asking again is ErrReaderLoginExists.
+// back now; asking again is ErrReaderLoginExists.
 func (s *ProvisioningService) CreateReaderLogin(ctx context.Context, projectID string) (*ReaderLogin, error) {
-	if !features.Enabled(ctx, s.flags, features.DBReadRole) || s.vault == nil {
+	if !s.readLoginSwitchedOn(ctx) {
 		return nil, ErrReaderLoginOff
 	}
 	inst, release, err := s.holdProject(ctx, projectID, OperationReaderLogin, requireActive)
@@ -93,8 +107,8 @@ func (s *ProvisioningService) createPostgresReader(ctx context.Context, inst *do
 	return nil
 }
 
-// ensureReaderHBA lets the cluster admit the reader; a single host's server
-// already does, and has no cluster to change.
+// ensureReaderHBA lets the cluster admit the reader; a single host has no cluster to change,
+// and its image's catch-all line already lets the reader in.
 func (s *ProvisioningService) ensureReaderHBA(ctx context.Context, inst *domain.DatabaseInstance) error {
 	if s.k8sClient == nil || s.dockerClient != nil || inst.DeploymentMode == domain.ModeDocker {
 		return nil

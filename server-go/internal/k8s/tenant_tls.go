@@ -39,7 +39,10 @@ var plaintextRejects = []string{
 }
 
 // ErrClusterHasNoHBA refuses a cluster whose rules were not rendered by us.
-var ErrClusterHasNoHBA = errors.New("cluster has no pg_hba rules to apply the TLS setting to")
+var ErrClusterHasNoHBA = errors.New("cluster has no pg_hba rules of ours to change")
+
+// ErrReaderDatabaseName refuses a database name pg_hba cannot hold: the read-only login would be filed and never sign in.
+var ErrReaderDatabaseName = errors.New("the database name cannot be written into pg_hba, so the read-only login could not sign in")
 
 func hbaConnectionType(requireTLS bool) string {
 	if requireTLS {
@@ -228,6 +231,9 @@ func EnsureReaderLogin(cluster *unstructured.Unstructured, database string) (boo
 		return false, ErrClusterHasNoHBA
 	}
 	block := pgroles.ReaderHBA(connType, database)
+	if len(block) < 2 {
+		return false, ErrReaderDatabaseName
+	}
 	rewritten := append(append(append([]string{}, lines[:appAt+1]...), block...), lines[appAt+1:]...)
 	return true, unstructured.SetNestedStringSlice(cluster.Object, rewritten, "spec", "postgresql", "pg_hba")
 }
