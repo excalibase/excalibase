@@ -288,10 +288,15 @@ jobs:
         with:
           go-version: '1.26.10'
           cache-dependency-path: server-go/go.sum
+      - name: A noexec mount for the Docker app disk test
+        run: |
+          sudo mkdir -p /mnt/exc844-noexec
+          sudo mount -t tmpfs -o noexec,nosuid,nodev,mode=1777 tmpfs /mnt/exc844-noexec
       - name: A capped app moves about its cap through the engine proxy, an uncapped one does not
         working-directory: server-go
         env:
           IT_LIMITER_IMAGE: egress-limiter:ci
+          EXC844_NOEXEC_DIR: /mnt/exc844-noexec
         run: go test -tags=integration ./internal/dockerapps/ -run 'TestRealEngineCapsAnAppsEgress|TestRealEngineShapesAnAppTheEngineRestarted|TestRealCaddyRefusesEveryProtocolSwitch|TestRealDockerDiskIsNoexec' -v -count=1 -timeout 20m
       - name: Trivy (image)
         uses: ./.github/actions/trivy

@@ -18,9 +18,16 @@ import (
 // noexecRoots are writable places that are mounted noexec, nosuid and nodev on a stock Linux host.
 var noexecRoots = []string{"/run/lock", "/dev/shm"}
 
+// noexecParentsEnv names a directory the caller mounted noexec, nosuid and nodev for this test (CI).
+const noexecParentsEnv = "EXC844_NOEXEC_DIR"
+
 func noexecTestRoot(t *testing.T) string {
 	t.Helper()
-	for _, parent := range noexecRoots {
+	candidates := noexecRoots
+	if dir := os.Getenv(noexecParentsEnv); dir != "" {
+		candidates = append([]string{dir}, noexecRoots...)
+	}
+	for _, parent := range candidates {
 		if engineproxy.RequireNoexecMount(parent) != nil {
 			continue
 		}
