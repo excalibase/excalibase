@@ -124,7 +124,7 @@ func (h *Handler) SweepDiskDirs(ctx context.Context) error {
 // by this proxy would not be writable by the engine's containers.
 func (h *Handler) EngineUsernsRemapped(ctx context.Context) (bool, error) {
 	var info struct{ SecurityOptions []string }
-	if err := h.inspect(ctx, "/info", &info); err != nil {
+	if err := h.inspect(ctx, infoPath, &info); err != nil {
 		return false, err
 	}
 	return slices.Contains(info.SecurityOptions, "name=userns"), nil

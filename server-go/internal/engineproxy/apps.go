@@ -441,7 +441,7 @@ func checkManagedFilter(query url.Values, label string) error {
 // authorizeApps decides the app-hosting calls; handled is false for any other path.
 func (h *Handler) authorizeApps(r *http.Request, api string) (handled bool, err error) {
 	switch {
-	case api == "/info":
+	case api == infoPath:
 		return true, methodOnly(r, http.MethodGet)
 	case api == "/containers/json" && r.Method == http.MethodGet:
 		return true, checkManagedFilter(r.URL.Query(), h.policy.ManagedLabel)

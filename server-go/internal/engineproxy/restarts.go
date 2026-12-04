@@ -326,7 +326,7 @@ func (h *Handler) firewallHealthy(ctx context.Context) bool {
 // EngineRootless asks the engine whether it runs rootless.
 func (h *Handler) EngineRootless(ctx context.Context) (bool, error) {
 	var info struct{ SecurityOptions []string }
-	if err := h.inspect(ctx, "/info", &info); err != nil {
+	if err := h.inspect(ctx, infoPath, &info); err != nil {
 		return false, err
 	}
 	return slices.Contains(info.SecurityOptions, "name=rootless"), nil

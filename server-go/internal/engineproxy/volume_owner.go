@@ -292,6 +292,9 @@ func CheckSharedMount(name string, readOnly bool, container map[string]string) e
 // volumesPath is the engine API path of the volumes.
 const volumesPath = "/volumes/"
 
+// infoPath is the engine endpoint that reports its security options and daemon settings.
+const infoPath = "/info"
+
 // sharedReadySuffix ends the name of the marker volume the platform makes once a shared volume is filled.
 const sharedReadySuffix = "-ready"
 
