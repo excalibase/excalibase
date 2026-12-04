@@ -195,8 +195,8 @@ func (r *Runtime) routeOnceAnswered(ctx context.Context, record *appRecord, depl
 }
 
 // routeEarly points the edge at the deploy's containers while the rollout is still being watched.
-// Only the route moves: the deploy stays pending, so a copy that stops answering inside MinReady still
-// fails the rollout and is rolled back.
+// Only the route moves: the deploy stays pending, so a copy that does not then stay ready for MinReady
+// before the timeout still fails the rollout and is rolled back.
 func (r *Runtime) routeEarly(ctx context.Context, rolled *appRecord, deployID string) error {
 	list, err := r.listApps(ctx, labelApp, rolled.AppID, labelDeploy, deployID)
 	if err != nil {

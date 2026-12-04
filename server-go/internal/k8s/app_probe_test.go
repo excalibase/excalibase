@@ -154,30 +154,3 @@ func TestProbeRejection_CountsOnlyThisRunsDenseFailures(t *testing.T) {
 		t.Error("4xx answers mixed with other failures failed the run")
 	}
 }
-
-// A disk app on the fast switch holds its readiness probe back behind a one-second startup probe, so a wrong
-// path shows as startup failures until the container has started.
-func TestProbeRejection_FailsAPathTheStartupProbeKeepsGetting4xxFor(t *testing.T) {
-	now := time.Now()
-	started := now.Add(-probeRejectionWindow - 10*time.Second)
-	pod := probingPod(started, httpProbe("/healthz"))
-	pod.Spec.Containers[0].StartupProbe = &corev1.Probe{
-		ProbeHandler:  pod.Spec.Containers[0].ReadinessProbe.ProbeHandler,
-		PeriodSeconds: 1, FailureThreshold: switchStartupFailures,
-	}
-	pod.Spec.Containers[0].ReadinessProbe.InitialDelaySeconds = 0
-	const checks = 125
-	event := unhealthyEvent(strings.Replace(notFound404, "Readiness", "Startup", 1), checks, now.Add(-time.Second))
-	event.FirstTimestamp = metav1.NewTime(now.Add(-checks * time.Second))
-
-	reason, message, bad := probeRejection(pod, []corev1.Event{event}, now)
-	if !bad || reason != probeRejectedReason || !strings.Contains(message, "/healthz") {
-		t.Fatalf("probeRejection = %q %q %v, want a %s", reason, message, bad, probeRejectedReason)
-	}
-
-	started2 := true
-	pod.Status.ContainerStatuses[0].Started = &started2
-	if _, _, bad := probeRejection(pod, []corev1.Event{event}, now); bad {
-		t.Error("a started container is judged by its readiness probe, not by old startup events")
-	}
-}

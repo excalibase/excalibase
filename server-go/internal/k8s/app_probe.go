@@ -22,7 +22,6 @@ const probeRejectionWindow = 2 * time.Minute
 const (
 	probeRejectedReason = "HealthCheckRejected"
 	readinessFailed     = "Readiness probe failed: "
-	startupFailed       = "Startup probe failed: "
 	httpStatusFailure   = "HTTP probe failed with statuscode: "
 	// minEventFreshness keeps a probe event current even on a long period.
 	minEventFreshness = 30 * time.Second
@@ -53,17 +52,6 @@ func awaitingProbe(pod corev1.Pod, now time.Time) bool {
 type probedRun struct {
 	container corev1.Container
 	started   time.Time
-	probe     *corev1.Probe
-	failure   string
-}
-
-// activeProbe is the check the kubelet runs now: the startup probe holds back the readiness probe
-// until it passes, so a container still starting is judged by the events of the startup probe.
-func activeProbe(spec corev1.Container, status corev1.ContainerStatus) (*corev1.Probe, string) {
-	if spec.StartupProbe != nil && (status.Started == nil || !*status.Started) {
-		return spec.StartupProbe, startupFailed
-	}
-	return spec.ReadinessProbe, readinessFailed
 }
 
 // rejectedContainer is the first running, unready container with an HTTP
@@ -74,17 +62,14 @@ func rejectedContainer(pod corev1.Pod, now time.Time) (probedRun, time.Duration,
 			continue
 		}
 		spec, found := containerSpec(pod, status.Name)
-		if !found {
-			continue
-		}
-		probe, failure := activeProbe(spec, status)
-		if probe == nil || probe.HTTPGet == nil {
+		probe := spec.ReadinessProbe
+		if !found || probe == nil || probe.HTTPGet == nil {
 			continue
 		}
 		started := status.State.Running.StartedAt.Time
 		since := now.Sub(started) - time.Duration(probe.InitialDelaySeconds)*time.Second
 		if since >= probeRejectionWindow {
-			return probedRun{container: spec, started: started, probe: probe, failure: failure}, since, true
+			return probedRun{container: spec, started: started}, since, true
 		}
 	}
 	return probedRun{}, 0, false
@@ -107,12 +92,12 @@ func probeRejection(pod corev1.Pod, events []corev1.Event, now time.Time) (reaso
 		return "", "", false
 	}
 	container := run.container
-	probe := run.probe
+	probe := container.ReadinessProbe
 	period := time.Duration(max(probe.PeriodSeconds, 1)) * time.Second
 	needed := int32(math.Ceil(probeRejectionWindow.Seconds() / period.Seconds()))
 	fresh := max(2*period, minEventFreshness)
 	for _, event := range events {
-		status, rejected := clientErrorStatus(event.Message, run.failure)
+		status, rejected := clientErrorStatus(event.Message)
 		if !rejected || !aboutContainer(event, pod.Name, container.Name) {
 			continue
 		}
@@ -132,9 +117,9 @@ func probeRejection(pod corev1.Pod, events []corev1.Event, now time.Time) (reaso
 	return "", "", false
 }
 
-// clientErrorStatus reads a probe failure (of the kind named by failure) that is an HTTP 4xx answer.
-func clientErrorStatus(message, failure string) (string, bool) {
-	rest, ok := strings.CutPrefix(message, failure+httpStatusFailure)
+// clientErrorStatus reads a readiness failure that is an HTTP 4xx answer.
+func clientErrorStatus(message string) (string, bool) {
+	rest, ok := strings.CutPrefix(message, readinessFailed+httpStatusFailure)
 	if !ok {
 		return "", false
 	}

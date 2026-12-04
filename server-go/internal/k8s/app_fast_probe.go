@@ -11,8 +11,8 @@ const switchStartupFailures = 1800
 
 // useFastSwitchProbes is for an app with a disk, whose old copy has already stopped when the new one
 // starts (EXC-917): with the stock readiness check (first at 5 s, then every 10 s) a new copy that is
-// up after 2 s waits up to 13 s to be routed. A startup probe every second finds the moment the port
-// opens, and readiness every two seconds, three failures to unready, keeps the Service honest after.
+// up after 2 s waits up to 13 s to be routed. A startup probe every second finds the moment the app first
+// passes its health check, and readiness every two seconds, three failures to unready, keeps the Service honest after.
 func useFastSwitchProbes(deployment *appsv1.Deployment) error {
 	container := &deployment.Spec.Template.Spec.Containers[0]
 	container.StartupProbe = &corev1.Probe{
@@ -20,7 +20,7 @@ func useFastSwitchProbes(deployment *appsv1.Deployment) error {
 		PeriodSeconds: 1, TimeoutSeconds: container.ReadinessProbe.TimeoutSeconds, FailureThreshold: switchStartupFailures,
 	}
 	// The stock drain sleep (ten seconds) lets an ingress forget a pod that is about to stop. Here the new
-	// pod cannot start until the old one is gone, so those seconds are nothing served (EXC-917, measured on
+	// pod cannot start until the old one is gone, so in those seconds nothing is served (EXC-917, measured on
 	// k3d): a short sleep keeps requests that were already on their way from failing.
 	container.Lifecycle = switchLifecycle()
 	container.ReadinessProbe.InitialDelaySeconds = 0
