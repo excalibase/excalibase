@@ -3,6 +3,7 @@ package middleware
 import (
 	"log"
 	"net/http"
+	"strconv"
 	"sync"
 	"time"
 
@@ -242,15 +243,15 @@ func SharedRateLimit(keyFn KeyFunc, limiter *ratelimit.Limiter) func(http.Handle
 				next.ServeHTTP(w, r)
 				return
 			}
-			allowed, err := limiter.Allow(r.Context(), key)
+			taken, err := limiter.Take(r.Context(), key)
 			if err != nil {
 				log.Printf("ERROR: rate limit counter unavailable, refusing: %v", err)
 				w.Header().Set(headerRetryAfter, sharedLimitUnavailableRetryAfter)
 				http.Error(w, `{"error":"temporarily unavailable"}`, http.StatusServiceUnavailable)
 				return
 			}
-			if !allowed {
-				w.Header().Set(headerRetryAfter, "1")
+			if !taken.Allowed {
+				w.Header().Set(headerRetryAfter, strconv.Itoa(int(limiter.RetryAfter(taken, time.Now())/time.Second)))
 				http.Error(w, `{"error":"rate limit exceeded"}`, http.StatusTooManyRequests)
 				return
 			}

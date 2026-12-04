@@ -189,6 +189,7 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 			matrixAppNetworkSettings{}, instances, mock, nil)),
 		appTemplateHandler: matrixTemplateHandler(t, instances),
 		rlUnauth:           custommw.RateLimit(custommw.PerIP, 1000, time.Minute),
+		rlStatus:           custommw.RateLimit(custommw.PerIP, 1000, time.Minute),
 		rlAuthed:           custommw.RateLimit(custommw.PerUser, 1000, time.Minute),
 		rlDataPlane:        custommw.RateLimit(custommw.PerProjectAndUser, 1000, time.Second),
 		rlMailSend:         custommw.RateLimit(custommw.PerUser, 1000, time.Minute),
