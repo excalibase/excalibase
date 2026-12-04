@@ -121,7 +121,7 @@ if [ -n "${APPS:-}${SITE_BUILDS:-}" ]; then
     fi
     printf 'services:\n  bridges-owner:\n    image: docker.io/excalibase/provisioning:${PLATFORM_TAG:-${TAG:-latest}}\n' > "$W/app-disks.override.yml"
     [ -z "${IMAGE_MIRROR:-}" ] || { rewrite_stream < "$W/app-disks.override.yml" > "$W/app-disks.override.mirror.yml" && mv "$W/app-disks.override.mirror.yml" "$W/app-disks.override.yml"; }
-    P="$P -f $DISKS_YAML -f $W/app-disks.override.yml"
+    DISKS_ARGS="-f $DISKS_YAML -f $W/app-disks.override.yml"
   fi
 fi
 # The DNS server the apps journey verifies a custom domain against.
@@ -152,6 +152,8 @@ $COMPOSE $P down -v >/dev/null 2>&1; rm -f "$W/.env"
 
 echo "== install"
 ./init.sh --env-file "$W/.env" --domain localhost --admin-email owner@example.com --engine "$ENGINE" ${MANUAL_UNSEAL:+--manual-unseal} $APP_ARGS ${DOCUMENTDB:+--documentdb} ${HOST_METRICS:+--host-metrics} ${HOST_LOGS:+--host-logs} ${LOG_DRAINS:+--log-drains} || exit 1
+# The disks file needs the variables init.sh --apps just wrote, so it joins the compose arguments only now.
+P="$P ${DISKS_ARGS:-}"
 sed -i '/^EDGE_HTTP_PORT=\|^EDGE_HTTPS_PORT=/d; s|^FILES_PUBLIC_URL=.*|FILES_PUBLIC_URL=https://files.localhost:'"$PORT"'|' "$W/.env"
 [ -n "${APPS:-}" ] && echo "APP_DOMAIN_RESOLVER=$SMOKE_DNS:53" >> "$W/.env"
 [ -n "${MYSQL:-}" ] && echo "FEATURE_MYSQL=true" >> "$W/.env"
