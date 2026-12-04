@@ -87,17 +87,7 @@ func buildSingleHostAppRuntime(ctx context.Context, cfg config.AppConfig, docker
 		return nil, err
 	}
 	apps := cfg.SingleHostApps
-	runtime, err := dockerapps.New(engine, dockerapps.Options{
-		NetworkPrefix: apps.NetworkPrefix, VolumePrefix: apps.VolumePrefix,
-		EdgeContainer: apps.EdgeContainer, EdgeTLSAddress: apps.EdgeTLSAddress, RoutesDir: apps.EdgeRoutesDir,
-		EdgeIssuesLocally: apps.EdgeIssuesLocally(), EdgeAliases: apps.EdgeAliases, EdgeCA: edgeCA(apps),
-		SandboxRuntime: apps.SandboxRuntime, Egress: apps.Egress, Isolate: podman, TmpCopyUp: podman, Userns: apps.Userns, TmpPercent: cfg.AppTmpPercent, LogMaxSize: apps.LogMaxSize, LogMaxFiles: apps.LogMaxFiles,
-		HostFirewall:          appsWaitForHostFirewall(cfg),
-		AcceptUnguardedEgress: apps.AcceptUnguardedEgress,
-		ProbeBinary:           probe, ToolsImage: cfg.AppDiskToolsImage, EgressLimiterImage: apps.EgressLimiterImage,
-		Route: appPublicRoute(cfg), ReservedHosts: platformHosts(cfg),
-		Projects: projectScopes{instances: instances}, MinReady: dockerapps.DefaultMinReady,
-	})
+	runtime, err := dockerapps.New(engine, singleHostAppOptions(cfg, probe, podman, instances))
 	if err != nil {
 		return nil, err
 	}
@@ -114,6 +104,22 @@ func buildSingleHostAppRuntime(ctx context.Context, cfg config.AppConfig, docker
 		log.Printf("WARN: app networks: %s", why)
 	}
 	return runtime, nil
+}
+
+// singleHostAppOptions is how the runtime is set up; on Podman, disks mount noexec and /tmp copies up (EXC-844).
+func singleHostAppOptions(cfg config.AppConfig, probe []byte, podman bool, instances storage.InstanceStore) dockerapps.Options {
+	apps := cfg.SingleHostApps
+	return dockerapps.Options{
+		NetworkPrefix: apps.NetworkPrefix, VolumePrefix: apps.VolumePrefix,
+		EdgeContainer: apps.EdgeContainer, EdgeTLSAddress: apps.EdgeTLSAddress, RoutesDir: apps.EdgeRoutesDir,
+		EdgeIssuesLocally: apps.EdgeIssuesLocally(), EdgeAliases: apps.EdgeAliases, EdgeCA: edgeCA(apps),
+		SandboxRuntime: apps.SandboxRuntime, Egress: apps.Egress, Isolate: podman, TmpCopyUp: podman, DiskNoexec: podman, Userns: apps.Userns, TmpPercent: cfg.AppTmpPercent, LogMaxSize: apps.LogMaxSize, LogMaxFiles: apps.LogMaxFiles,
+		HostFirewall:          appsWaitForHostFirewall(cfg),
+		AcceptUnguardedEgress: apps.AcceptUnguardedEgress,
+		ProbeBinary:           probe, ToolsImage: cfg.AppDiskToolsImage, EgressLimiterImage: apps.EgressLimiterImage,
+		Route: appPublicRoute(cfg), ReservedHosts: platformHosts(cfg),
+		Projects: projectScopes{instances: instances}, MinReady: dockerapps.DefaultMinReady,
+	}
 }
 
 // platformHosts are the platform's own hostnames, never an app's custom domain.

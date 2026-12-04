@@ -220,7 +220,7 @@ func tierSize(tier domain.TierType) (size, error) {
 func (r *Runtime) resized(ctx context.Context, list []container.Summary, want size) ([]string, error) {
 	ids := make([]string, 0, len(list))
 	for _, summary := range list {
-		if summary.Labels[labelTier] == want.tier {
+		if summary.Labels[labelTier] == want.tier && !r.diskNeedsNoexec(summary.Labels) {
 			ids = append(ids, summary.ID)
 			continue
 		}
@@ -234,6 +234,11 @@ func (r *Runtime) resized(ctx context.Context, list []container.Summary, want si
 		ids = append(ids, id)
 	}
 	return ids, nil
+}
+
+// diskNeedsNoexec: a container made before the disk was mounted noexec is replaced at its next start.
+func (r *Runtime) diskNeedsNoexec(labels map[string]string) bool {
+	return r.opts.DiskNoexec && labels[labelDisk] != "" && labels[labelDiskNoexec] != "true"
 }
 
 // recreate replaces a stopped container with one changed as asked, under the
