@@ -2,6 +2,7 @@ package dockerapps
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -203,7 +204,16 @@ func TestPreparedSwitch_DoesNotRouteToACopyThatHasNotAnswered(t *testing.T) {
 }
 
 func TestPreparedSwitch_ACopyRoutedEarlyThatThenFailsIsRolledBackToTheOldOneWithOneWriter(t *testing.T) {
+	for _, podman := range []bool{false, true} {
+		t.Run(fmt.Sprintf("podman=%v", podman), func(t *testing.T) {
+			testRoutedEarlyThenFailed(t, podman)
+		})
+	}
+}
+
+func testRoutedEarlyThenFailed(t *testing.T, podman bool) {
 	h := startedDiskHarness(t)
+	h.engine.podman = podman
 	app := diskApp()
 	h.rt.opts.MinReady = 300 * time.Millisecond
 	preparedDeploy(h, "dep-2")
@@ -213,15 +223,17 @@ func TestPreparedSwitch_ACopyRoutedEarlyThatThenFailsIsRolledBackToTheOldOneWith
 	go func() {
 		failed <- h.rt.WaitForAppRollout(context.Background(), testDB, k8s.AppObjectName(app.Name), "dep-2", 600*time.Millisecond)
 	}()
-	time.Sleep(120 * time.Millisecond)
-	if !strings.Contains(h.route(), newCopyName("dep-2")) {
-		t.Fatal("setup: the copy answered, so it is routed early")
+	routedBy := time.Now().Add(250 * time.Millisecond)
+	for !strings.Contains(h.route(), newCopyName("dep-2")) {
+		if time.Now().After(routedBy) {
+			t.Fatal("setup: the copy answered, so it is routed early")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	broken.Store(true)
 	if err := <-failed; err == nil {
 		t.Fatal("a copy that stops answering inside the settling time is not healthy")
 	}
-	broken.Store(false)
 	if err := h.rt.RollBackAppWorkload(context.Background(), testDB, "dep-2", restoreOf(t, app, "dep-1")); err != nil {
 		t.Fatalf("RollBackAppWorkload: %v", err)
 	}
