@@ -52,7 +52,9 @@ type containerSpec struct {
 	Probe    probeSpec
 	Replicas int
 	// Recreate stops the old containers before the new ones start: a disk admits one writer.
-	Recreate                       bool
+	Recreate bool
+	// Prepared creates the new containers before the old ones stop (EXC-917); they start only once the old are gone.
+	Prepared                       bool
 	NanoCPUs, MemoryBytes          int64
 	CPURequestMilli, MemoryRequest int64
 	DiskClaim, DiskMountPath       string
@@ -82,6 +84,7 @@ func specFromWorkload(workload *k8s.AppWorkload) (containerSpec, error) {
 		DeployID:            dep.Annotations[k8s.AppDeployAnnotation],
 		Args:                append([]string(nil), container.Args...),
 		Recreate:            dep.Spec.Strategy.Type == appsv1.RecreateDeploymentStrategyType,
+		Prepared:            workload.PreparedSwitch,
 		EgressBitsPerSecond: workload.Limits.EgressBitsPerSecond, DenyWebSocket: workload.Limits.DenyWebSocket,
 	}
 	for what, value := range map[string]string{"project": spec.Project, "app": spec.AppID, "app name": spec.AppName, "deploy": spec.DeployID} {

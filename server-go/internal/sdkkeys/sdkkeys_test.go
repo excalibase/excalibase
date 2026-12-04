@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+
+	"github.com/excalibase/provisioning-poc/pkg/vault"
 )
 
 type mapVault map[string]map[string]string
@@ -23,7 +25,7 @@ type mapVault map[string]map[string]string
 func (v mapVault) Get(path string) (map[string]string, error) {
 	data, ok := v[path]
 	if !ok {
-		return nil, errors.New("not found")
+		return nil, vault.ErrNotFound
 	}
 	return data, nil
 }
@@ -33,7 +35,23 @@ func newSigningKey(t *testing.T) (*ecdsa.PrivateKey, mapVault) {
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	der, _ := x509.MarshalECPrivateKey(key)
 	keyPEM := string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}))
-	return key, mapVault{signingKeyPath: {"key": keyPEM}}
+	return key, legacyVault(t, key, keyPEM)
+}
+
+const (
+	legacyPrivateLeaf = "pki/signing/private"
+	legacyPublicLeaf  = "pki/signing/public"
+)
+
+// legacyVault is an install that never rotated: one private and one public leaf.
+func legacyVault(t *testing.T, key *ecdsa.PrivateKey, privatePEM string) mapVault {
+	t.Helper()
+	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+	return mapVault{legacyPrivateLeaf: {"key": privatePEM}, legacyPublicLeaf: {"key": publicPEM}}
 }
 
 func parse(t *testing.T, key *ecdsa.PrivateKey, raw string) jwt.MapClaims {
@@ -77,7 +95,7 @@ func TestSignerFailsWithoutTheSigningKey(t *testing.T) {
 	if _, err := NewSigner(mapVault{}).Sign("proj-a", "acme"); err == nil {
 		t.Fatal("signed without a key")
 	}
-	if _, err := NewSigner(mapVault{signingKeyPath: {"key": "not pem"}}).Sign("proj-a", "acme"); err == nil {
+	if _, err := NewSigner(legacyVault(t, mustKey(t), "not pem")).Sign("proj-a", "acme"); err == nil {
 		t.Fatal("signed with a malformed key")
 	}
 }
@@ -184,7 +202,7 @@ func TestClientRefusesPathInjection(t *testing.T) {
 
 func TestSignerRefusesAKeyThatIsNotECDSA(t *testing.T) {
 	notEC := string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: []byte("junk")}))
-	if _, err := NewSigner(mapVault{signingKeyPath: {"key": notEC}}).Sign("proj-a", "acme"); err == nil {
+	if _, err := NewSigner(legacyVault(t, mustKey(t), notEC)).Sign("proj-a", "acme"); err == nil {
 		t.Fatal("signed with a key that does not parse")
 	}
 }
@@ -289,5 +307,32 @@ func TestSignerRefusesAUserAdminTokenWithoutAnActor(t *testing.T) {
 func TestSignerFailsAUserAdminTokenWithoutTheSigningKey(t *testing.T) {
 	if _, err := NewSigner(mapVault{}).SignUserAdmin("proj-a", "acme", "user-42"); err == nil {
 		t.Fatal("signed without a key")
+	}
+}
+
+func mustKey(t *testing.T) *ecdsa.PrivateKey {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+// The kid names the key in the published set, so auth picks the right key after a rotation.
+func TestSignerStampsTheThumbprintKid(t *testing.T) {
+	key, v := newSigningKey(t)
+	raw, err := NewSigner(v).Sign("proj-a", "acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := jwt.NewParser().ParseUnverified(raw, jwt.MapClaims{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, _ := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	want, err := vault.KIDFromPublicPEM(string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})))
+	if err != nil || token.Header["kid"] != want {
+		t.Fatalf("kid = %v want %v err=%v", token.Header["kid"], want, err)
 	}
 }

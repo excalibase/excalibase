@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -75,5 +76,18 @@ func TestSharedRateLimitFailsClosedWhenTheCounterIsDown(t *testing.T) {
 	rec := call(h)
 	if reached || rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") == "" {
 		t.Fatalf("reached=%v code=%d", reached, rec.Code)
+	}
+}
+
+// A caller refused for the rest of a window must be told how long that is, not "1": a client that
+// honours Retry-After would otherwise come back every second and spend the whole minute refused.
+func TestSharedRateLimitRetryAfterIsTheRestOfTheWindow(t *testing.T) {
+	limiter := ratelimit.NewLimiter(ratelimit.NewMemory(), "s", 1, time.Hour)
+	h := SharedRateLimit(constKey("k"), limiter)(okHandler())
+	call(h)
+	rec := call(h)
+	seconds, err := strconv.Atoi(rec.Header().Get("Retry-After"))
+	if rec.Code != http.StatusTooManyRequests || err != nil || seconds < 3500 || seconds > 3600 {
+		t.Fatalf("code %d Retry-After %q (%v); want the seconds left of a one-hour window", rec.Code, rec.Header().Get("Retry-After"), err)
 	}
 }

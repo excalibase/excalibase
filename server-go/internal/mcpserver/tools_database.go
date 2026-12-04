@@ -31,7 +31,7 @@ type migrationArgs struct {
 
 type permissionArgs struct {
 	projectArg
-	Table      string         `json:"table" jsonschema:"schema-qualified table, e.g. public.orders; on a MySQL project the schema is its database, e.g. app.orders"`
+	Table      string         `json:"table" jsonschema:"schema-qualified table, e.g. public.orders; on a MySQL or DocumentDB project the schema is its database, e.g. app.orders"`
 	Role       string         `json:"role" jsonschema:"the API role, e.g. anon, user or a custom role"`
 	Operation  string         `json:"operation" jsonschema:"select, insert, update or delete"`
 	Permission map[string]any `json:"permission,omitempty" jsonschema:"the permission in Hasura's shape: select {filter, columns, limit, allowAggregations}; insert {check, columns, set}; update {filter, check, columns, set}; delete {filter}"`
@@ -53,7 +53,10 @@ func databaseTools() []entry {
 		tool("set_permission", "Set or remove one API permission for a (table, role, operation). A table a role has no permission for is hidden from that role. "+
 			"A page's anon role needs select with every column the page reads. "+
 			"The table, its columns and the relationship names in a filter are checked against the live schema (get_graphql_schema lists them); "+
-			"a name the database does not have is refused with the engine's permission_invalid reason. "+countNeedsAggregations, writeTool, setPermission),
+			"a name the database does not have is refused with the engine's permission_invalid reason. "+
+			"On a DocumentDB project whose collections are declared, the table is <database>.<collection> and the permission is checked against the declared collections and fields instead: "+
+			"a collection or field that is not declared, or a rule the document engine cannot enforce (a row limit, _not, a relationship or nested group), is refused with 422 naming it, and nothing is saved. "+
+			"On a DocumentDB project a write that meets a running project operation, or a paused project, answers 409: retry. Declaring collections is refused with 422 while a saved rule would stop being valid: remove or correct that rule first. "+countNeedsAggregations, writeTool, setPermission),
 	}
 }
 

@@ -302,7 +302,7 @@ func (c *Client) removePreDeploy(ctx context.Context, namespace string, job *bat
 			log.Printf("pre-deploy %s/%s: remove secret %s: %v", namespace, job.Name, secret.Name, err)
 		}
 	}
-	if err := c.waitForPodsGone(ctx, namespace, jobNameSelector+job.Name, preDeployCleanup); err != nil {
+	if err := c.waitForPodsGone(ctx, namespace, jobNameSelector+job.Name, preDeployCleanup, allPods); err != nil {
 		log.Printf("pre-deploy %s/%s: its pod did not go away: %v", namespace, job.Name, err)
 	}
 }

@@ -171,21 +171,39 @@ func (c *Client) updateAppDeployment(ctx context.Context, namespace, name string
 	})
 }
 
-// WaitForAppPodsGone lists terminating pods too: a pod is gone only once the
-// API server no longer has it, which is when it no longer holds its node's resources.
+// WaitForAppPodsGone lists terminating pods too: a pod is gone only once the API server no longer has it,
+// which is when it no longer holds its node's resources. A pod that has ended (evicted, finished) is not
+// waited for: it runs nothing and holds no disk, and pod garbage collection may take it a long while.
 func (c *Client) WaitForAppPodsGone(ctx context.Context, namespace, appID string, timeout time.Duration) error {
-	return c.waitForPodsGone(ctx, namespace, appOwnedSelector(appID), timeout)
+	return c.waitForPodsGone(ctx, namespace, appOwnedSelector(appID), timeout, stillCounted)
 }
 
-func (c *Client) waitForPodsGone(ctx context.Context, namespace, selector string, timeout time.Duration) error {
+// waitForPodsGone waits until no pod that counts is left. Callers that need the pod objects themselves
+// gone (a job's pod that carries its result, a deletion that precedes the disk's) pass allPods.
+func (c *Client) waitForPodsGone(ctx context.Context, namespace, selector string, timeout time.Duration, counted func([]corev1.Pod) []corev1.Pod) error {
 	pods := c.clientset.CoreV1().Pods(namespace)
 	return waitUntilNoneLeft(ctx, timeout, func(ctx context.Context) ([]string, error) {
 		list, err := pods.List(ctx, metav1.ListOptions{LabelSelector: selector})
 		if err != nil {
 			return nil, fmt.Errorf("list app pods: %w", err)
 		}
-		return namesOf(list.Items), nil
+		return namesOf(counted(list.Items)), nil
 	})
+}
+
+// allPods counts every pod, ended or not.
+func allPods(pods []corev1.Pod) []corev1.Pod { return pods }
+
+// stillCounted drops the pods that have ended: an evicted pod stays in the API until pod garbage
+// collection but runs nothing and holds no disk, so waiting for it only stalls a stop.
+func stillCounted(pods []corev1.Pod) []corev1.Pod {
+	kept := make([]corev1.Pod, 0, len(pods))
+	for i := range pods {
+		if phase := pods[i].Status.Phase; phase != corev1.PodFailed && phase != corev1.PodSucceeded {
+			kept = append(kept, pods[i])
+		}
+	}
+	return kept
 }
 
 func (c *Client) waitForReplicaSetsGone(ctx context.Context, namespace, selector string, timeout time.Duration) error {
@@ -267,7 +285,7 @@ func (c *Client) deleteAppObjects(ctx context.Context, namespace, selector strin
 	}
 	// One deadline covers both waits, so a deletion never takes twice its budget.
 	deadline := time.Now().Add(timeout)
-	if err := c.waitForPodsGone(ctx, namespace, selector, timeout); err != nil {
+	if err := c.waitForPodsGone(ctx, namespace, selector, timeout, allPods); err != nil {
 		return err
 	}
 	if err := c.waitForReplicaSetsGone(ctx, namespace, selector, max(time.Until(deadline), time.Millisecond)); err != nil {

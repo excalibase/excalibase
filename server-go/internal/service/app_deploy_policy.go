@@ -17,10 +17,17 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
+// switchHooks are the two steps of a switch: readying the new copy, then committing it.
+type switchHooks struct {
+	prepare, commit func(context.Context) error
+	// prepares is whether prepare does anything: only then the deploy is reported as getting ready.
+	prepares bool
+}
+
 // startWithPreDeploy records the deploy as waiting on its command and hands the
 // run, then the switch, to the watch: nothing runs inside the request.
 func (s *AppDeployService) startWithPreDeploy(ctx context.Context, deploy *apphost.Deploy, target *apphost.App,
-	render k8s.AppRenderOptions, commit func(context.Context) error, namespace, name string) (*apphost.Deploy, func(), error) {
+	render k8s.AppRenderOptions, hooks switchHooks, namespace, name string) (*apphost.Deploy, func(), error) {
 	oneOff, err := k8s.RenderPreDeploy(namespace, target, s.resolver, render)
 	if err != nil {
 		s.fail(ctx, deploy, err, namespace, name)
@@ -31,7 +38,7 @@ func (s *AppDeployService) startWithPreDeploy(ctx context.Context, deploy *appho
 		Status: apphost.PreDeployRunning, StartedAt: time.Now().UTC(), TimeoutSeconds: int(timeout / time.Second)}})
 	watched := *deploy
 	before := func(ctx context.Context, d *apphost.Deploy) bool {
-		return s.preDeployThenSwitch(ctx, d, oneOff, commit, namespace, name)
+		return s.preDeployThenSwitch(ctx, d, oneOff, hooks, namespace, name)
 	}
 	return deploy, func() { s.watchAfter(ctx, watched, namespace, target.Name, before) }, nil
 }
@@ -39,7 +46,7 @@ func (s *AppDeployService) startWithPreDeploy(ctx context.Context, deploy *appho
 // preDeployThenSwitch runs the command; only when it passes does it take the
 // app's lease and switch. It answers false once the deploy has ended or been replaced.
 func (s *AppDeployService) preDeployThenSwitch(ctx context.Context, deploy *apphost.Deploy, oneOff *k8s.AppWorkload,
-	commit func(context.Context) error, namespace, name string) bool {
+	hooks switchHooks, namespace, name string) bool {
 	run := *deploy.Spec.Report.PreDeploy
 	result, err := s.runtime.RunPreDeploy(ctx, namespace, oneOff, deploy.Config.PreDeployTimeout())
 	if ctx.Err() != nil {
@@ -54,7 +61,17 @@ func (s *AppDeployService) preDeployThenSwitch(ctx context.Context, deploy *apph
 		return false
 	}
 	s.saveReport(deploy, &apphost.DeployReport{Stage: apphost.StagePreDeploy, PreDeploy: &run})
-	return s.switchUnderLease(ctx, deploy, commit, namespace, name)
+	// The wait for the image on the node must not hold the app's lease: a new deploy or a domain change would be refused.
+	if hooks.prepares {
+		s.saveReport(deploy, &apphost.DeployReport{Stage: apphost.StagePrepare, PreDeploy: &run})
+	}
+	if err := hooks.prepare(ctx); err != nil {
+		if ctx.Err() == nil {
+			s.fail(ctx, deploy, err, namespace, name)
+		}
+		return false
+	}
+	return s.switchUnderLease(ctx, deploy, hooks.commit, namespace, name)
 }
 
 // describePreDeploy fills in the run from what happened and returns why the deploy must stop, or "" to go on.
@@ -100,7 +117,7 @@ func secretValues(workload *k8s.AppWorkload) []string {
 func (s *AppDeployService) switchUnderLease(ctx context.Context, deploy *apphost.Deploy, commit func(context.Context) error, namespace, name string) bool {
 	release, err := s.holdAppForDeploy(ctx, deploy.ProjectID, deploy.AppID)
 	if err != nil {
-		s.fail(ctx, deploy, fmt.Errorf("the app was busy when the pre-deploy command finished: %w", err), namespace, name)
+		s.fail(ctx, deploy, fmt.Errorf("the app was busy when the new version was ready to switch: %w", err), namespace, name)
 		return false
 	}
 	defer release()
@@ -112,13 +129,33 @@ func (s *AppDeployService) switchUnderLease(ctx context.Context, deploy *apphost
 		s.fail(ctx, deploy, err, namespace, name)
 		return false
 	}
+	s.leavePrepareStage(deploy)
 	if err := commit(ctx); err != nil {
 		s.fail(ctx, deploy, err, namespace, name)
 		return false
 	}
 	s.setStatus(deploy, apphost.DeployStatusRolling, "", nil)
-	s.saveReport(deploy, &apphost.DeployReport{Stage: apphost.StageRollout, PreDeploy: deploy.Spec.Report.PreDeploy})
+	var preDeploy *apphost.PreDeployRun
+	if deploy.Spec.Report != nil {
+		preDeploy = deploy.Spec.Report.PreDeploy
+	}
+	s.saveReport(deploy, &apphost.DeployReport{Stage: apphost.StageRollout, PreDeploy: preDeploy})
 	return true
+}
+
+// leavePrepareStage moves a deploy off the stage that recovery fails without a rollback, before the
+// switch starts: from here a crash may have changed what runs, so recovery must roll back (after a command
+// that passed) or watch the rollout (without one), as it always did.
+func (s *AppDeployService) leavePrepareStage(deploy *apphost.Deploy) {
+	report := deploy.Spec.Report
+	if report == nil || report.Stage != apphost.StagePrepare {
+		return
+	}
+	next := apphost.DeployReport{Stage: apphost.StageRollout, PreDeploy: report.PreDeploy}
+	if report.PreDeploy != nil {
+		next.Stage = apphost.StagePreDeploy
+	}
+	s.saveReport(deploy, &next)
 }
 
 // preDeployResumeGrace is how long past its limit a pre-deploy run nobody ever claimed is still
@@ -146,6 +183,9 @@ func stillInsideItsTime(run *apphost.PreDeployRun) bool {
 // and cancellable by a pause or a newer deploy.
 func (s *AppDeployService) resumePreDeploy(ctx context.Context, deploy *apphost.Deploy, namespace string) bool {
 	report := deploy.Spec.Report
+	if report != nil && report.Stage == apphost.StagePrepare && deploy.Status == apphost.DeployStatusPending {
+		return s.resumePrepare(ctx, deploy, namespace)
+	}
 	if report == nil || report.PreDeploy == nil || report.Stage != apphost.StagePreDeploy {
 		return false
 	}
@@ -168,6 +208,38 @@ func (s *AppDeployService) resumePreDeploy(ctx context.Context, deploy *apphost.
 		return true
 	}
 	return false
+}
+
+// resumePrepare settles a deploy that was still getting its new copy ready beside the serving one: nothing
+// was switched, so the serving copy is left as it is and the deploy fails without a rollback, which on a
+// single host would replace the containers that still serve.
+func (s *AppDeployService) resumePrepare(ctx context.Context, deploy *apphost.Deploy, namespace string) bool {
+	name := k8s.AppObjectName(deploy.Spec.AppName)
+	s.watchAfter(ctx, *deploy, namespace, deploy.Spec.AppName, func(ctx context.Context, d *apphost.Deploy) bool {
+		if !s.stillPreparing(d) {
+			return false
+		}
+		report := apphost.DeployReport{Stage: apphost.StagePrepare,
+			Rollback: &apphost.RollbackReport{Outcome: apphost.RollbackNotNeeded, Detail: "The new copy was still being made ready, so nothing was switched."}}
+		if d.Spec.Report != nil {
+			report.PreDeploy = d.Spec.Report.PreDeploy
+		}
+		s.saveReport(d, &report)
+		s.fail(ctx, d, errors.New("the deploy was interrupted when the platform restarted before it switched; deploy again"), namespace, name)
+		return false
+	})
+	return true
+}
+
+// stillPreparing is whether the store, read under the claim, still has the deploy pending and getting
+// its copy ready: another replica may have switched it since the sweeper listed it.
+func (s *AppDeployService) stillPreparing(deploy *apphost.Deploy) bool {
+	current, err := s.deploys.Get(deploy.ProjectID, deploy.AppID, deploy.ID)
+	if err != nil || current == nil {
+		return false
+	}
+	report := current.Spec.Report
+	return current.Status == apphost.DeployStatusPending && report != nil && report.Stage == apphost.StagePrepare
 }
 
 // settleUnfinishedRun fails a deploy whose pre-deploy command never reported back.

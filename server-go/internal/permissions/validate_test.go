@@ -229,3 +229,42 @@ func TestIsSessionVariable(t *testing.T) {
 		}
 	}
 }
+
+// The engine reads a permission document with a number length limit: a preset
+// like 1e1000 is stored as a thousand digits, and the engine then fails to read
+// the whole document, for every role of the project.
+func TestAPresetNumberTooLargeToReadIsRefused(t *testing.T) {
+	for _, body := range []string{
+		`{"check":{},"columns":["a"],"set":{"total":1e1000}}`,
+		`{"check":{},"columns":["a"],"set":{"total":-1e1000}}`,
+	} {
+		if _, err := NormalizePermission("insert", []byte(body)); err == nil || !strings.Contains(err.Error(), "total") {
+			t.Errorf("%s: %v", body, err)
+		}
+	}
+	if _, err := NormalizePermission("insert", []byte(`{"check":{},"columns":["a"],"set":{"total":1e300,"n":-5,"x":"y"}}`)); err != nil {
+		t.Errorf("a large but readable number: %v", err)
+	}
+}
+
+func TestNumbersTheEngineCannotReadAreRefusedInPresetsAndOperands(t *testing.T) {
+	long := "1." + strings.Repeat("0", 5000)
+	for name, body := range map[string]string{
+		"preset long":  `{"check":{},"columns":["a"],"set":{"total":` + long + `}}`,
+		"operand long": `{"filter":{"total":{"_eq":` + long + `}},"columns":"*"}`,
+		"operand tiny": `{"filter":{"total":{"_eq":1e-1500}},"columns":"*"}`,
+		"list element": `{"filter":{"total":{"_in":[1,1e1000]}},"columns":"*"}`,
+		"preset tiny":  `{"check":{},"columns":["a"],"set":{"total":1e-1500}}`,
+	} {
+		op := "select"
+		if strings.Contains(name, "preset") {
+			op = "insert"
+		}
+		if _, err := NormalizePermission(op, []byte(body)); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if _, err := NormalizePermission("select", []byte(`{"filter":{"total":{"_in":[1,2.5,1e300]}},"columns":"*"}`)); err != nil {
+		t.Errorf("readable numbers: %v", err)
+	}
+}

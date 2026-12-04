@@ -13,7 +13,7 @@ const runtimeLimitPause = 5 * time.Second
 // A runtime takes its cap at creation and when its allowlist changes, so without this a plan change, a
 // monthly throttle or FEATURE_FREELIMITS turned on would never reach a runtime that already exists. It
 // only sets the cap on a runtime that exists, in place. A project whose monthly state cannot be read is
-// left as it is. A single host has one shared runtime, with no per-project pod to cap.
+// left as it is. On a single host the cap replaces the runtime, as the cluster's pod rolls.
 func (h *FunctionHandler) EnforceRuntimeLimits(ctx context.Context) {
 	if h.host() == nil || h.instanceStore == nil || !h.limits.Enabled(ctx) {
 		return

@@ -7,7 +7,8 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
-	"errors"
+	"fmt"
+	"github.com/excalibase/provisioning-poc/pkg/vault"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,14 +20,18 @@ import (
 
 type privateSigningVault struct {
 	vaultclient.VaultClient
-	pem string
+	pem, publicPEM string
 }
 
+// Get answers the two legacy leaves of an install that never rotated; any other path is absent, as a real vault says.
 func (v privateSigningVault) Get(path string) (map[string]string, error) {
-	if path != "pki/signing/private" {
-		return nil, errors.New("secret not found")
+	switch path {
+	case "pki/signing/private":
+		return map[string]string{"key": v.pem}, nil
+	case "pki/signing/public":
+		return map[string]string{"key": v.publicPEM}, nil
 	}
-	return map[string]string{"key": v.pem}, nil
+	return nil, fmt.Errorf("%w: %s", vault.ErrNotFound, path)
 }
 
 func newPrivateSigningVault(t *testing.T) privateSigningVault {
@@ -39,7 +44,14 @@ func newPrivateSigningVault(t *testing.T) privateSigningVault {
 	if err != nil {
 		t.Fatalf("marshal signing key: %v", err)
 	}
-	return privateSigningVault{pem: string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}))}
+	publicDER, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatalf("marshal public key: %v", err)
+	}
+	return privateSigningVault{
+		pem:       string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der})),
+		publicPEM: string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: publicDER})),
+	}
 }
 
 func TestSDKKeyManagerIsUnavailableWithoutAuthURLOrVault(t *testing.T) {
