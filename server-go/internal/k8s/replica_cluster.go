@@ -47,8 +47,8 @@ func BuildReadReplicaCluster(opts ReadReplicaOpts) (*unstructured.Unstructured, 
 	spec := object.Object["spec"].(map[string]interface{})
 
 	source := opts.SourceProjectID + postgresSuffix
-	spec["bootstrap"] = map[string]interface{}{"pg_basebackup": map[string]interface{}{"source": source}}
-	spec["replica"] = map[string]interface{}{"enabled": true, "source": source}
+	spec["bootstrap"] = map[string]interface{}{"pg_basebackup": map[string]interface{}{replicaSourceKey: source}}
+	spec["replica"] = map[string]interface{}{replicaEnabledKey: true, replicaSourceKey: source}
 	spec["externalClusters"] = []interface{}{replicaExternalCluster(opts, source)}
 	spec["affinity"] = awayFromSource(source, opts.SourceNamespace)
 	return object, nil
@@ -75,11 +75,11 @@ func replicaExternalCluster(opts ReadReplicaOpts, source string) map[string]inte
 		"connectionParameters": map[string]interface{}{
 			"host":    fmt.Sprintf("%s-rw.%s.svc.cluster.local", source, opts.SourceNamespace),
 			"user":    opts.StreamingUser,
-			"dbname":  "postgres",
+			"dbname":  replicaDatabase,
 			"sslmode": "verify-full",
 		},
-		"sslRootCert": map[string]interface{}{"name": opts.CASecret, "key": "ca.crt"},
-		"password":    map[string]interface{}{"name": opts.PasswordSecret, "key": "password"},
+		"sslRootCert":      map[string]interface{}{"name": opts.CASecret, "key": "ca.crt"},
+		replicaPasswordKey: map[string]interface{}{"name": opts.PasswordSecret, "key": replicaPasswordKey},
 	}
 }
 
@@ -90,14 +90,14 @@ func awayFromSource(source, sourceNamespace string) map[string]interface{} {
 	return map[string]interface{}{
 		"enablePodAntiAffinity": true,
 		"podAntiAffinityType":   "preferred",
-		"topologyKey":           hostnameTopologyKey,
+		replicaTopologyKey:      hostnameTopologyKey,
 		"additionalPodAntiAffinity": map[string]interface{}{
 			"preferredDuringSchedulingIgnoredDuringExecution": []interface{}{
 				map[string]interface{}{
 					"weight": int64(100),
 					"podAffinityTerm": map[string]interface{}{
-						"topologyKey": hostnameTopologyKey,
-						"namespaces":  []interface{}{sourceNamespace},
+						replicaTopologyKey: hostnameTopologyKey,
+						"namespaces":       []interface{}{sourceNamespace},
 						"labelSelector": map[string]interface{}{
 							"matchLabels": map[string]interface{}{cnpgClusterLabel: source},
 						},
@@ -107,3 +107,11 @@ func awayFromSource(source, sourceNamespace string) map[string]interface{} {
 		},
 	}
 }
+
+const (
+	replicaSourceKey   = "source"
+	replicaEnabledKey  = "enabled"
+	replicaDatabase    = "postgres"
+	replicaPasswordKey = "password"
+	replicaTopologyKey = "topologyKey"
+)
