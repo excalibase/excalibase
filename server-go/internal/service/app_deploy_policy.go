@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -477,6 +478,7 @@ func (s *AppDeployService) renderRestore(ctx context.Context, app *apphost.App, 
 	render.DeployID = previous.ID
 	render.DiskReadWriteOncePod = s.diskReadWriteOncePod(ctx)
 	render.ReusePinnedImages = s.pinningOn(ctx) && cfg.ImagePull == apphost.ImagePullPublic
+	render.FastSwitchProbes = features.Enabled(ctx, s.flags, features.AppDiskPreparedSwitch)
 	if render.PullAuth, err = s.pullAuth(app, cfg.Image); err != nil {
 		return nil, err
 	}

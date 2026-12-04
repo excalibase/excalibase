@@ -46,16 +46,10 @@ func (r *Runtime) ApplyAppWorkload(ctx context.Context, namespace string, worklo
 	if err != nil {
 		return err
 	}
-	// A retried apply starts this deploy over; Recreate also clears every other deploy.
-	if spec.Prepared && spec.Recreate {
-		createFirst, err := r.canCreateBeforeStop(ctx)
-		if err != nil {
-			return err
-		}
-		if createFirst {
-			return r.swapPrepared(ctx, spec, existing)
-		}
+	if swapped, err := r.swapIfPrepared(ctx, spec, existing); err != nil || swapped {
+		return err
 	}
+	// A retried apply starts this deploy over; Recreate also clears every other deploy.
 	stale := where(existing, func(c container.Summary) bool { return spec.Recreate || c.Labels[labelDeploy] == spec.DeployID })
 	if err := r.retire(ctx, stale); err != nil {
 		return err
@@ -65,6 +59,19 @@ func (r *Runtime) ApplyAppWorkload(ctx context.Context, namespace string, worklo
 		return err
 	}
 	return r.start(ctx, ids)
+}
+
+// swapIfPrepared makes the switch with the new containers created first when the deploy asks for it
+// and the engine can do it safely; it reports whether it did.
+func (r *Runtime) swapIfPrepared(ctx context.Context, spec containerSpec, existing []container.Summary) (bool, error) {
+	if !spec.Prepared || !spec.Recreate {
+		return false, nil
+	}
+	createFirst, err := r.canCreateBeforeStop(ctx)
+	if err != nil || !createFirst {
+		return false, err
+	}
+	return true, r.swapPrepared(ctx, spec, existing)
 }
 
 // swapPrepared is the switch of a disk app with its new containers made first: they are
@@ -141,7 +148,7 @@ func (r *Runtime) recordPending(spec containerSpec) error {
 	}
 	return r.updateRecord(spec.Project, spec.AppID, func(record *appRecord) error {
 		record.AppName, record.Port, record.Host, record.Withdrawn = spec.AppName, spec.Port, host, false
-		record.Pending = &pendingDeploy{Deploy: spec.DeployID, Replicas: spec.Replicas}
+		record.Pending = &pendingDeploy{Deploy: spec.DeployID, Replicas: spec.Replicas, EarlyRoute: spec.Prepared && spec.Recreate}
 		record.Deploy = spec.DeployID
 		record.DenyWebSocket = spec.DenyWebSocket
 		return nil
@@ -159,6 +166,7 @@ func (r *Runtime) WaitForAppRollout(ctx context.Context, namespace, name, deploy
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	watch := newReadiness(r)
+	routedEarly := false
 	for {
 		record, ids, err := r.deployContainers(waitCtx, project, deployID)
 		if err != nil {
@@ -172,6 +180,9 @@ func (r *Runtime) WaitForAppRollout(ctx context.Context, namespace, name, deploy
 			if ready {
 				return r.finishRollout(ctx, record, deployID)
 			}
+			if err := r.routeOnceAnswered(ctx, record, deployID, watch, ids, &routedEarly); err != nil {
+				return err
+			}
 		}
 		select {
 		case <-waitCtx.Done():
@@ -179,6 +190,35 @@ func (r *Runtime) WaitForAppRollout(ctx context.Context, namespace, name, deploy
 		case <-time.After(r.opts.PollInterval):
 		}
 	}
+}
+
+// routeOnceAnswered moves the route the first time every container of an early-routed deploy has answered.
+func (r *Runtime) routeOnceAnswered(ctx context.Context, record *appRecord, deployID string, watch *readiness, ids []string, routed *bool) error {
+	if !record.Pending.EarlyRoute || *routed || !watch.answered(ids) {
+		return nil
+	}
+	*routed = true
+	return r.routeEarly(ctx, record, deployID)
+}
+
+// routeEarly points the edge at the deploy's containers while the rollout is still being watched.
+// Only the route moves: the deploy stays pending, so a copy that does not then stay ready for MinReady
+// before the timeout still fails the rollout and is rolled back.
+func (r *Runtime) routeEarly(ctx context.Context, rolled *appRecord, deployID string) error {
+	list, err := r.listApps(ctx, labelApp, rolled.AppID, labelDeploy, deployID)
+	if err != nil {
+		return err
+	}
+	names := make([]string, 0, len(list))
+	for _, summary := range list {
+		names = append(names, nameOf(summary))
+	}
+	return r.updateRecord(rolled.Project, rolled.AppID, func(record *appRecord) error {
+		if record.Pending != nil && record.Pending.Deploy == deployID {
+			record.Serving = names
+		}
+		return nil
+	})
 }
 
 // rolloutTimedOut says why the wait ended: the caller gave up, the workload never ran, or it never became ready.

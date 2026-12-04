@@ -6,6 +6,7 @@
 # Needs from boot-smoke.sh: c ok ko DOCKER PORT T ORG PID W.
 
 APP_IMAGE=$(mirror_ref docker.io/library/busybox@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e)
+NODE_IMAGE_EARLY=$(mirror_ref docker.io/library/node@sha256:0a7108bf6c7bf5de370ffb1a3ed6be93d405b43ff159f681a8d18c0e2bc2e402)
 API=https://studio.localhost:$PORT/api
 json() { python3 -c "import json,sys;d=json.load(sys.stdin);print($1)" 2>/dev/null; }
 # Lifecycle calls answer once the containers have moved: a stop waits out the app's grace period.
@@ -70,6 +71,30 @@ if [ -n "$AC" ]; then
 else
   ko "no app container to check the root filesystem on"
 fi
+
+echo "== apps: what an app writes to its disk cannot be run, where the engine can mount it noexec (EXC-844)"
+if [ -n "$AC" ]; then
+  if [ "$ENGINE" = podman ]; then
+    $DOCKER exec "$AC" sh -c 'grep " /data " /proc/mounts' | grep -q noexec && ok "the disk is mounted noexec" || ko "the disk is not mounted noexec"
+    refused=$($DOCKER exec "$AC" sh -c 'cp /bin/busybox /data/echo && /data/echo ran 2>&1; echo refused-$?')
+    case "$refused" in *refused-126*) ok "a binary copied to the disk does not run" ;; *) ko "a binary on the disk ran: $refused" ;; esac
+    $DOCKER exec "$AC" sh -c 'cp /bin/busybox /tmp/echo && /tmp/echo ran' | grep -q ran && ok "a binary copied to /tmp still runs" || ko "/tmp cannot run a binary"
+  else
+    echo "NOTE docker: the disk stays exec until the Docker route of EXC-844 lands (its own PR); Podman holds it noexec"
+  fi
+else
+  ko "no app container to check the disk on"
+fi
+# Stock runtimes with their HOME on the disk still start: nothing they need at start-up runs from it.
+PY_IMAGE=$(mirror_ref docker.io/library/python:3.13-alpine)
+for runtime in node python; do
+  if [ "$runtime" = node ]; then image=$NODE_IMAGE_EARLY; args='["node","-e","require(\"http\").createServer((q,s)=>s.end(\"ok\")).listen(8080)"]'; else image=$PY_IMAGE; args='["python","-m","http.server","8080"]'; fi
+  R=$(api -X POST "$API/projects/$PID/apps/" -d '{"name":"home-'"$runtime"'","image":"'"$image"'","port":8080,"healthCheckPath":"/","replicas":1,"env":[{"name":"HOME","kind":"literal","value":"/data"}],"args":'"$args"',"disk":{"mountPath":"/data","size":"1Gi"}}')
+  RID=$(echo "$R" | json 'd["id"]')
+  api -X POST "$API/projects/$PID/apps/$RID/deploy" >/dev/null
+  [ "$(wait_deploy "$PID" "$RID")" = succeeded ] && ok "a stock $runtime app with HOME on the disk starts" || ko "$runtime app with HOME on the disk: ${R:0:200} $(deploys "$PID" "$RID" | head -c 300)"
+  api -X DELETE "$API/projects/$PID/apps/$RID/" -d '{"confirmDeleteDisk":true}' -o /dev/null
+done
 
 echo "== apps: create_app through MCP answers the https URL the edge serves and allows that origin (EXC-606)"
 PAT=$(api -X POST "$API/auth/tokens/" -d "{\"name\":\"smoke-mcp\",\"projectId\":\"$PID\",\"scopes\":[\"read\",\"write\"]}" | json 'd["token"]')

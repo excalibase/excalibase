@@ -2,9 +2,14 @@ package dockerapps
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
 func preparedDeploy(h *harness, deployID string) {
@@ -114,6 +119,133 @@ func TestPreparedSwitch_OnPodmanTheOldCopyStopsBeforeTheNewIsCreated(t *testing.
 	}
 	if stopped < 0 || created < 0 || stopped > created {
 		t.Errorf("on Podman the old copy must be gone before the new one exists: %v", calls)
+	}
+	if h.engine.mostWriters > 1 {
+		t.Errorf("%d containers ran on the disk at once", h.engine.mostWriters)
+	}
+}
+
+func newCopyName(deployID string) string { return appContainerName(testProject, "app-01", deployID, 0) }
+
+// routeDuringRollout starts the wait for dep-2 and reports the route and record once its copy has passed its first check.
+func routeDuringRollout(t *testing.T, h *harness) (route string, pending bool) {
+	t.Helper()
+	h.rt.opts.MinReady = 400 * time.Millisecond
+	done := make(chan error, 1)
+	go func() {
+		done <- h.rt.WaitForAppRollout(context.Background(), testDB, k8s.AppObjectName("web"), "dep-2", 5*time.Second)
+	}()
+	time.Sleep(150 * time.Millisecond)
+	route = h.route()
+	record, _ := h.rt.loadRecord(testProject, "app-01")
+	pending = record != nil && record.Pending != nil
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	return route, pending
+}
+
+func TestPreparedSwitch_RoutesToTheNewCopyAsSoonAsItAnswersNotAfterTheSettlingTime(t *testing.T) {
+	h := startedDiskHarness(t)
+	preparedDeploy(h, "dep-2")
+	route, pending := routeDuringRollout(t, h)
+	if !strings.Contains(route, newCopyName("dep-2")) {
+		t.Errorf("the old copy is gone: the route must already follow the new one: %s", route)
+	}
+	if !pending {
+		t.Error("the deploy is still being watched until the copy has stayed healthy")
+	}
+}
+
+func TestUnpreparedSwitch_RoutesOnlyAfterTheSettlingTime(t *testing.T) {
+	h := startedDiskHarness(t)
+	h.deploy(diskApp(), "dep-2")
+	route, _ := routeDuringRollout(t, h)
+	if strings.Contains(route, newCopyName("dep-2")) {
+		t.Errorf("without the flag the route moves only when the rollout is done: %s", route)
+	}
+}
+
+func TestPreparedSwitch_ACopyThatCrashesAfterItAnsweredStillFailsTheRollout(t *testing.T) {
+	h := startedDiskHarness(t)
+	h.rt.opts.MinReady = 300 * time.Millisecond
+	preparedDeploy(h, "dep-2")
+	done := make(chan error, 1)
+	go func() {
+		done <- h.rt.WaitForAppRollout(context.Background(), testDB, k8s.AppObjectName("web"), "dep-2", 400*time.Millisecond)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	h.engine.mu.Lock()
+	h.engine.probeOK = func(*fakeContainer) bool { return false }
+	h.engine.mu.Unlock()
+	if err := <-done; err == nil {
+		t.Fatal("a copy that stops answering inside the settling time is not healthy")
+	}
+}
+
+func TestPreparedSwitch_DoesNotRouteToACopyThatHasNotAnswered(t *testing.T) {
+	h := startedDiskHarness(t)
+	h.rt.opts.MinReady = 50 * time.Millisecond
+	preparedDeploy(h, "dep-2")
+	var answering atomic.Bool
+	h.engine.probeOK = func(*fakeContainer) bool { return answering.Load() }
+	done := make(chan error, 1)
+	go func() {
+		done <- h.rt.WaitForAppRollout(context.Background(), testDB, k8s.AppObjectName("web"), "dep-2", 5*time.Second)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	if strings.Contains(h.route(), newCopyName("dep-2")) {
+		t.Error("the copy has not answered yet: nothing may be routed to it")
+	}
+	answering.Store(true)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPreparedSwitch_ACopyRoutedEarlyThatThenFailsIsRolledBackToTheOldOneWithOneWriter(t *testing.T) {
+	for _, podman := range []bool{false, true} {
+		t.Run(fmt.Sprintf("podman=%v", podman), func(t *testing.T) {
+			testRoutedEarlyThenFailed(t, podman)
+		})
+	}
+}
+
+func testRoutedEarlyThenFailed(t *testing.T, podman bool) {
+	h := startedDiskHarness(t)
+	h.engine.podman = podman
+	app := diskApp()
+	h.rt.opts.MinReady = 300 * time.Millisecond
+	preparedDeploy(h, "dep-2")
+	var broken atomic.Bool
+	h.engine.probeOK = func(c *fakeContainer) bool { return c.name != newCopyName("dep-2") || !broken.Load() }
+	failed := make(chan error, 1)
+	go func() {
+		failed <- h.rt.WaitForAppRollout(context.Background(), testDB, k8s.AppObjectName(app.Name), "dep-2", 600*time.Millisecond)
+	}()
+	routedBy := time.Now().Add(250 * time.Millisecond)
+	for !strings.Contains(h.route(), newCopyName("dep-2")) {
+		if time.Now().After(routedBy) {
+			t.Fatal("setup: the copy answered, so it is routed early")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	broken.Store(true)
+	if err := <-failed; err == nil {
+		t.Fatal("a copy that stops answering inside the settling time is not healthy")
+	}
+	if err := h.rt.RollBackAppWorkload(context.Background(), testDB, "dep-2", restoreOf(t, app, "dep-1")); err != nil {
+		t.Fatalf("RollBackAppWorkload: %v", err)
+	}
+	h.waitRestored(app, "dep-1")
+	if got := idsOf(h.engine, "app-01", "dep-2"); len(got) != 0 {
+		t.Errorf("failed copies left: %v", got)
+	}
+	if got := idsOf(h.engine, "app-01", "dep-1"); len(got) != 1 {
+		t.Errorf("the previous deploy must be running again: %v", got)
+	}
+	if !strings.Contains(h.route(), newCopyName("dep-1")) || strings.Contains(h.route(), newCopyName("dep-2")) {
+		t.Errorf("the route must follow the restored copy, not the failed one: %s", h.route())
 	}
 	if h.engine.mostWriters > 1 {
 		t.Errorf("%d containers ran on the disk at once", h.engine.mostWriters)

@@ -30,7 +30,9 @@ const (
 	labelProbe          = "excalibase.probe"
 	labelDisk           = "excalibase.disk"
 	labelDiskMount      = "excalibase.disk-mount"
-	labelGeneration     = "excalibase.disk-generation"
+	// labelDiskNoexec marks a container whose disk was mounted noexec when it was made (EXC-844).
+	labelDiskNoexec = "excalibase.disk-noexec"
+	labelGeneration = "excalibase.disk-generation"
 	// labelUserns is the app's user range "base:size"; absent on what runs in the shared one.
 	labelUserns = "excalibase.userns"
 

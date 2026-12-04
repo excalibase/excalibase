@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	appsv1 "k8s.io/api/apps/v1"
+
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -247,5 +249,91 @@ func TestResume_ADeployAnotherReplicaSwitchedMeanwhileIsNotFailedAsLost(t *testi
 	}
 	if len(kube.RollBacks) != 0 {
 		t.Errorf("rolled back: %v", kube.RollBacks)
+	}
+}
+
+func TestPreparedSwitch_TheFlagAlsoSpeedsUpTheDiskAppsProbes(t *testing.T) {
+	_, kube, _ := deployWithFlag(t, sampleDiskApp(), true)
+	for _, workload := range kube.AppWorkloads {
+		if workload.Deployment.Spec.Template.Spec.Containers[0].StartupProbe == nil {
+			t.Error("the flag is on: the disk app needs the startup probe")
+		}
+	}
+}
+
+func TestPreparedSwitch_FlagOffKeepsTheStockProbes(t *testing.T) {
+	_, kube, _ := deployWithFlag(t, sampleDiskApp(), false)
+	for _, workload := range kube.AppWorkloads {
+		if workload.Deployment.Spec.Template.Spec.Containers[0].StartupProbe != nil {
+			t.Error("the flag is off")
+		}
+	}
+}
+
+func failedPreparedDiskDeploy(t *testing.T) (*fakeDeployStore, *k8s.MockClient, *apphost.Deploy) {
+	t.Helper()
+	return failedDiskDeploy(t, true)
+}
+
+// failedDiskDeploy fails the rollout of a deploy of a disk app and waits until the deploy is settled and restored.
+func failedDiskDeploy(t *testing.T, flagOn bool) (*fakeDeployStore, *k8s.MockClient, *apphost.Deploy) {
+	t.Helper()
+	app := sampleDeployApp()
+	app.ID = "app-deploy1"
+	app.Disk = &apphost.AppDisk{MountPath: "/data", Size: "1Gi"}
+	svc, deploys, kube := newDeployTestService(t, app)
+	svc.SetDiskLimits(fixedDiskLimit{maxBytes: 3 << 30})
+	if flagOn {
+		svc.SetFeatureFlags(features.NewStatic(features.AppDiskPreparedSwitch))
+	}
+	seedServingDeploy(t, deploys, app, "ghcr.io/acme/storefront:1.4.1")
+	kube.AppRolloutErr[rolloutKey(app, testDeployNamespace)] = fmt.Errorf("%w: boom", k8s.ErrAppRollout)
+	kube.AppAvailable[rolloutKey(app, testDeployNamespace)] = 1
+	returned, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := waitForDeployStatus(t, deploys, returned.ID, apphost.DeployStatusFailed)
+	if len(kube.RollBacks) != 1 || kube.RollBacks[0] == nil {
+		t.Fatalf("the previous deploy must be put back once: %v", kube.RollBacks)
+	}
+	return deploys, kube, failed
+}
+
+func TestPreparedSwitch_AFailedDiskDeployIsStillRestored(t *testing.T) {
+	deploys, _, failed := failedPreparedDiskDeploy(t)
+	outcome := reportOf(t, deploys, failed.ID).Rollback.Outcome
+	if outcome != apphost.RollbackRestored {
+		t.Errorf("outcome %q", outcome)
+	}
+}
+
+func TestPreparedSwitch_TheRestoredCopyIsProbedAsFastAsTheDeployWas(t *testing.T) {
+	_, kube, _ := failedPreparedDiskDeploy(t)
+	if kube.RollBacks[0].Deployment.Spec.Template.Spec.Containers[0].StartupProbe == nil {
+		t.Error("putting the old copy back is a switch like any other: it needs the fast probes too")
+	}
+}
+
+func TestPreparedSwitch_FlagOffRestoresWithTheStockProbes(t *testing.T) {
+	_, kube, _ := failedDiskDeploy(t, false)
+	if kube.RollBacks[0].Deployment.Spec.Template.Spec.Containers[0].StartupProbe != nil {
+		t.Error("the flag is off: the restore keeps the stock probes")
+	}
+}
+
+func TestPreparedSwitch_TheRestoreDoesNotPrepareAgain(t *testing.T) {
+	_, kube, _ := failedPreparedDiskDeploy(t)
+	prepares := countCalls(kube, "PrepareAppSwitch:")
+	if prepares != 1 {
+		t.Errorf("the image is already on the node: %d prepares", prepares)
+	}
+}
+
+func TestPreparedSwitch_TheRestoreStopsTheFailedCopyBeforeItStartsTheOldOne(t *testing.T) {
+	_, kube, _ := failedPreparedDiskDeploy(t)
+	strategy := kube.RollBacks[0].Deployment.Spec.Strategy.Type
+	if strategy != appsv1.RecreateDeploymentStrategyType {
+		t.Errorf("strategy %q: a restore that could surge would run two writers on the disk", strategy)
 	}
 }
