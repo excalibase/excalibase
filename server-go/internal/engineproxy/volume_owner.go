@@ -144,12 +144,24 @@ func (h *Handler) requireOwnVolumes(ctx context.Context, create createVolumes) e
 	return nil
 }
 
-// checkVolumeOwners holds a mount to the volume's owner labels, and a function's secret volume to its runtime and filler.
+// requireAppDiskForApp: where app disks are kept under a noexec root, an app container mounts only app
+// disks, which the proxy made bound under that root; any other volume would be an executable one (EXC-844).
+func (h *Handler) requireAppDiskForApp(name string, volume, container map[string]string) error {
+	if h.policy.AppDiskRoot != "" && container[AppDiskLabel] != "" && volume[AppDiskLabel] == "" {
+		return refuse("volume %q is not an app disk; an app container mounts only app disks", name)
+	}
+	return nil
+}
+
+// checkVolumeOwners holds a mount to the volume's owner labels, a function's secret volume to its runtime and filler, and an app's mounts to app disks where those are kept under a noexec root.
 func (h *Handler) checkVolumeOwners(name string, volume, container map[string]string) error {
 	if err := CheckVolumeOwner(name, VolumeOwners(h.policy.VolumePrefix, name, volume), container); err != nil {
 		return err
 	}
-	return checkFunctionVolumeMount(name, volume, container)
+	if err := checkFunctionVolumeMount(name, volume, container); err != nil {
+		return err
+	}
+	return h.requireAppDiskForApp(name, volume, container)
 }
 
 // checkFunctionRuntimeMounts: a function runtime runs tenant code, so it mounts no volume but its own

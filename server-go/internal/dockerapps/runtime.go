@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -67,6 +68,10 @@ type Options struct {
 	// DiskNoexec mounts an app disk noexec, nosuid and nodev, so a file the app writes there cannot be run
 	// (EXC-844). Set on Podman, which takes the option per mount; Docker has no such option.
 	DiskNoexec bool
+	// DiskRoot is the host directory (as the engine sees it) under which each app disk is a directory of
+	// its own, on a mount the installer made noexec, nosuid and nodev: Docker has no per-mount option, so
+	// the disk's volume is a bind of that directory (EXC-844). Empty on Podman, which uses DiskNoexec.
+	DiskRoot string
 	// LogMaxSize and LogMaxFiles rotate each app container's log (APP_LOG_MAX_SIZE, APP_LOG_MAX_FILES;
 	// empty and zero take DefaultLogMaxSize and DefaultLogMaxFiles).
 	LogMaxSize  string
@@ -171,6 +176,9 @@ func (o Options) validate() error {
 			return fmt.Errorf("the %s %q must extend %q with a segment ending in '-'", setting, prefix, managedPrefix)
 		}
 	}
+	if err := o.validateDiskRoot(); err != nil {
+		return err
+	}
 	if o.TmpPercent < 0 || o.TmpPercent > 100 {
 		return fmt.Errorf("the /tmp percentage of the memory limit must be from 1 to 100, not %d", o.TmpPercent)
 	}
@@ -261,4 +269,17 @@ func IsPodman(ctx context.Context, engine Engine) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+func (o Options) validateDiskRoot() error {
+	if o.DiskRoot == "" {
+		return nil
+	}
+	if o.DiskNoexec {
+		return errors.New("an app disk root and Podman's noexec mount option are two ways to the same thing; set one")
+	}
+	if !filepath.IsAbs(o.DiskRoot) || filepath.Clean(o.DiskRoot) != o.DiskRoot || o.DiskRoot == "/" || strings.ContainsAny(o.DiskRoot, ",:") {
+		return fmt.Errorf("the app disk root %q must be a clean absolute path below /, without ',' or ':'", o.DiskRoot)
+	}
+	return nil
 }

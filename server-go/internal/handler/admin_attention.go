@@ -22,6 +22,8 @@ type AdminAttentionHandler struct {
 type ExecDiskApp struct {
 	ProjectID string `json:"projectId"`
 	AppID     string `json:"appId"`
+	// Reason is why the disk can be run from, e.g. "created before noexec".
+	Reason string `json:"reason"`
 }
 
 // ExecDiskScan is the runtime's last look at the disks. Without a successful scan the route answers

@@ -177,6 +177,9 @@ starts=$($DOCKER exec "$AC" sh -c 'wc -l < /data/starts' 2>/dev/null | tr -d ' '
 [ "${starts:-0}" -ge 3 ] && ok "the disk kept data across 3 deploys ($starts starts)" || ko "disk lines: '$starts'"
 nets=$($DOCKER inspect "$AC" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}')
 [ "$nets" = "excalibase-net-$PID " ] && ok "app on its project's network only" || ko "app networks: $nets"
+# EXC-844: the proxy runs as the app disk user, which must still write the host firewall's bridges file.
+$DOCKER exec excalibase-engine-proxy sh -c 'test -s /var/lib/excalibase-bridges/networks && touch /var/lib/excalibase-bridges/.probe && rm /var/lib/excalibase-bridges/.probe' \
+  && ok "the engine proxy writes the bridges volume" || ko "the engine proxy cannot write the bridges volume"
 rt=$($DOCKER inspect "$AC" --format '{{.HostConfig.Runtime}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}')
 echo "info: app runtime/memory/pids: $rt (sandbox: $APP_SANDBOX)"
 DBHOST=$($DOCKER ps --filter label=excalibase.managed=true --format '{{.Names}}' | grep -- '-postgres$' | head -1)

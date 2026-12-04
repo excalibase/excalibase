@@ -43,6 +43,9 @@ type SingleHostAppsConfig struct {
 	// Userns is APP_USERNS (auto, per-app or shared): whether unsandboxed apps on rootless
 	// Podman each get their own user range (EXC-682). Validate refuses any other value.
 	Userns string
+	// DiskRoot is APP_DISK_ROOT: on Docker, the host directory under which each app disk is a directory
+	// of its own, on a noexec mount (EXC-844); the engine proxy holds the same setting.
+	DiskRoot string
 	// LogMaxSize and LogMaxFiles are APP_LOG_MAX_SIZE and APP_LOG_MAX_FILES: each app container's log
 	// is rotated at that size and keeps that many files. LogMaxFiles is -1 for a value that is not a
 	// whole number, for Validate to refuse.
@@ -82,6 +85,7 @@ func loadSingleHostApps() SingleHostAppsConfig {
 		ProbeBinary:        envOr("APP_PROBE_BINARY", defaultAppProbeBinary),
 		EgressLimiterImage: strings.TrimSpace(os.Getenv("APP_EGRESS_LIMITER_IMAGE")),
 		Userns:             envOr("APP_USERNS", defaultAppUserns),
+		DiskRoot:           strings.TrimSpace(os.Getenv("APP_DISK_ROOT")),
 	}
 	if cfg.SandboxRuntime == appSandboxOptOut {
 		cfg.SandboxRuntime = ""

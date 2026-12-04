@@ -292,7 +292,7 @@ jobs:
         working-directory: server-go
         env:
           IT_LIMITER_IMAGE: egress-limiter:ci
-        run: go test -tags=integration ./internal/dockerapps/ -run 'TestRealEngineCapsAnAppsEgress|TestRealEngineShapesAnAppTheEngineRestarted|TestRealCaddyRefusesEveryProtocolSwitch' -v -count=1 -timeout 20m
+        run: go test -tags=integration ./internal/dockerapps/ -run 'TestRealEngineCapsAnAppsEgress|TestRealEngineShapesAnAppTheEngineRestarted|TestRealCaddyRefusesEveryProtocolSwitch|TestRealDockerDiskIsNoexec' -v -count=1 -timeout 20m
       - name: Trivy (image)
         uses: ./.github/actions/trivy
         with:

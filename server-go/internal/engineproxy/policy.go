@@ -61,6 +61,13 @@ type Policy struct {
 	// StatsContainers are the platform's own containers, by exact name, whose
 	// stats and state host monitoring reads (stats.go).
 	StatsContainers []string
+	// AppDiskRoot is the host directory (as the engine sees it) that holds one directory per app disk,
+	// on a mount that is noexec, nosuid and nodev: on Docker there is no per-mount noexec, so each disk
+	// volume is a bind of its own directory there (EXC-844). Empty on Podman, which mounts the option.
+	AppDiskRoot string
+	// RequireAppDiskRoot refuses an app disk when no root is set: on Docker it would be an executable volume
+	// (EXC-844). Set wherever the engine is Docker and volumes are admitted.
+	RequireAppDiskRoot bool
 	// TenantMembers are the platform's own containers, by exact name, that may reach a tenant
 	// database across the tenants' shared bridge; the host firewall lets only them and the CDC
 	// watchers through (members.go, EXC-683).

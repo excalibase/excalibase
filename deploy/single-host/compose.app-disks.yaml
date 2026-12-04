@@ -1,0 +1,33 @@
+# Docker only (EXC-844): app disks are directories under a noexec mount. ./app-disk-root.sh makes the
+# mount and init.sh --apps turns this file on through COMPOSE_FILE. Rootless Podman mounts the option itself.
+services:
+  engine-proxy:
+    # Owns the root and nobody who logs in does: a login could plant a symlink Docker follows as root.
+    user: "${APP_DISK_UID:?run ./init.sh --apps}:${ENGINE_SOCKET_GID:?run ./init.sh first}"
+    environment:
+      PROXY_APP_DISK_ROOT: ${APP_DISK_ROOT:?run ./app-disk-root.sh and init.sh --apps}
+      PROXY_APP_DISK_DIR: /var/lib/excalibase-app-disks
+    volumes:
+      - ${APP_DISK_ROOT}:/var/lib/excalibase-app-disks
+    depends_on:
+      bridges-owner:
+        condition: service_completed_successfully
+  # The proxy's uid above is not the image's appuser that owns the bridges volume, and it writes the host
+  # firewall's bridges file and the stopped record there. This hands the volume over before the proxy starts.
+  # It mounts at /b, not the image's path, and leaves a file: Docker puts the image's owner back on an empty
+  # volume at that path every time a container mounts it.
+  bridges-owner:
+    image: docker.io/excalibase/provisioning:${TAG:-1.8.0}
+    entrypoint: ["sh", "-c", "touch /b/.owner && chown ${APP_DISK_UID:?run ./init.sh --apps}:${ENGINE_SOCKET_GID:?run ./init.sh first} /b"]
+    user: "0:0"
+    volumes:
+      - bridges:/b
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+    restart: "no"

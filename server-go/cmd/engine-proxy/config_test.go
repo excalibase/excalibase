@@ -44,6 +44,8 @@ func TestLoadConfigReadsThePolicyFromTheEnvironment(t *testing.T) {
 		ContainerPrefix: "excalibase-",
 		EdgeContainer:   "excalibase-edge",
 		EdgeAliases:     []string{"studio.localhost", "api.localhost"},
+		// No ENGINE_SOCKET_UID: Docker, with volumes and no root.
+		RequireAppDiskRoot: true,
 	}
 	if !reflect.DeepEqual(cfg.policy, want) {
 		t.Fatalf("policy = %+v\nwant %+v", cfg.policy, want)
@@ -383,6 +385,72 @@ func TestLoadConfigRefusesAnEgressLimiterImageNotPinnedByDigest(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "PROXY_LIMITER_IMAGES") {
 			t.Errorf("%s: err = %v, want refused", image, err)
 		}
+	}
+}
+
+func TestLoadConfigReadsTheAppDiskRoot(t *testing.T) {
+	base := map[string]string{"PROXY_NETWORKS": "excalibase-tenants", "PROXY_VOLUME_PREFIX": "excalibase-vol-"}
+	with := func(extra map[string]string) (config, error) {
+		values := map[string]string{}
+		for k, v := range base {
+			values[k] = v
+		}
+		for k, v := range extra {
+			values[k] = v
+		}
+		return loadConfig(env(values))
+	}
+	cfg, err := with(map[string]string{"PROXY_APP_DISK_ROOT": "/srv/excalibase-app-disks", "PROXY_APP_DISK_DIR": "/var/lib/excalibase-app-disks"})
+	if err != nil || cfg.policy.AppDiskRoot != "/srv/excalibase-app-disks" || cfg.appDiskDir != "/var/lib/excalibase-app-disks" {
+		t.Fatalf("cfg = %+v, err %v", cfg, err)
+	}
+	if cfg, err = with(nil); err != nil || cfg.policy.AppDiskRoot != "" || cfg.appDiskDir != "" {
+		t.Errorf("unset: cfg = %+v, err %v", cfg, err)
+	}
+	for name, extra := range map[string]map[string]string{
+		"root without dir":    {"PROXY_APP_DISK_ROOT": "/srv/d"},
+		"dir without root":    {"PROXY_APP_DISK_DIR": "/var/d"},
+		"relative root":       {"PROXY_APP_DISK_ROOT": "srv/d", "PROXY_APP_DISK_DIR": "/var/d"},
+		"relative dir":        {"PROXY_APP_DISK_ROOT": "/srv/d", "PROXY_APP_DISK_DIR": "var/d"},
+		"unclean root":        {"PROXY_APP_DISK_ROOT": "/srv/d/", "PROXY_APP_DISK_DIR": "/var/d"},
+		"dot dot root":        {"PROXY_APP_DISK_ROOT": "/srv/../d", "PROXY_APP_DISK_DIR": "/var/d"},
+		"the filesystem root": {"PROXY_APP_DISK_ROOT": "/", "PROXY_APP_DISK_DIR": "/var/d"},
+		"a root with a comma": {"PROXY_APP_DISK_ROOT": "/srv/a,b", "PROXY_APP_DISK_DIR": "/var/d"},
+		"a root with a colon": {"PROXY_APP_DISK_ROOT": "/srv/a:b", "PROXY_APP_DISK_DIR": "/var/d"},
+	} {
+		if _, err := with(extra); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if _, err := loadConfig(env(map[string]string{"PROXY_NETWORKS": "excalibase-tenants",
+		"PROXY_APP_DISK_ROOT": "/srv/d", "PROXY_APP_DISK_DIR": "/var/d"})); err == nil {
+		t.Error("an app disk root without a volume prefix was accepted")
+	}
+	podman := map[string]string{"PROXY_APP_DISK_ROOT": "/srv/d", "PROXY_APP_DISK_DIR": "/var/d", "ENGINE_SOCKET_UID": "0"}
+	if _, err := with(podman); err == nil {
+		t.Error("an app disk root on rootless Podman, which mounts the option itself, was accepted")
+	}
+}
+
+func TestLoadConfigRequiresARootForAppDisksOnDockerOnly(t *testing.T) {
+	docker := map[string]string{"PROXY_NETWORKS": "excalibase-tenants", "PROXY_VOLUME_PREFIX": "excalibase-vol-", "ENGINE_SOCKET_UID": "1000"}
+	cfg, err := loadConfig(env(docker))
+	if err != nil || !cfg.policy.RequireAppDiskRoot {
+		t.Fatalf("Docker with app volumes and no root: %+v, %v", cfg.policy, err)
+	}
+	rooted := map[string]string{"PROXY_APP_DISK_ROOT": "/srv/d", "PROXY_APP_DISK_DIR": "/var/d"}
+	for k, v := range docker {
+		rooted[k] = v
+	}
+	if cfg, err = loadConfig(env(rooted)); err != nil || cfg.policy.RequireAppDiskRoot {
+		t.Errorf("a root is configured: %+v, %v", cfg.policy, err)
+	}
+	podman := map[string]string{"PROXY_NETWORKS": "excalibase-tenants", "PROXY_VOLUME_PREFIX": "excalibase-vol-", "ENGINE_SOCKET_UID": "0"}
+	if cfg, err = loadConfig(env(podman)); err != nil || cfg.policy.RequireAppDiskRoot {
+		t.Errorf("rootless Podman needs no root: %+v, %v", cfg.policy, err)
+	}
+	if cfg, err = loadConfig(env(map[string]string{"PROXY_NETWORKS": "excalibase-tenants"})); err != nil || cfg.policy.RequireAppDiskRoot {
+		t.Errorf("no app volumes, nothing to require: %+v, %v", cfg.policy, err)
 	}
 }
 

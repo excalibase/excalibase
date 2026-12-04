@@ -32,7 +32,11 @@ type fakeEngine struct {
 	images        map[string]string            // container -> its image
 	mounts        map[string][]string          // container -> the named volumes it mounts
 	brokenVolumes map[string]bool              // volumes whose inspect the engine fails
-	running       map[string]bool              // containers the engine reports running
+	// failVolumeCreate and failVolumeDelete make the engine answer a volume create or delete with 500.
+	failVolumeCreate, failVolumeDelete bool
+	// securityOptions are what /info lists.
+	securityOptions []string
+	running         map[string]bool // containers the engine reports running
 }
 
 // inspectBody is what the engine answers to a container inspect.
@@ -54,6 +58,11 @@ func (f *fakeEngine) inspectBody(ref string, labels map[string]string) map[strin
 func (f *fakeEngine) serveVolume(w http.ResponseWriter, r *http.Request, name string) {
 	if r.Method == http.MethodDelete {
 		f.mu.Lock()
+		if f.failVolumeDelete {
+			f.mu.Unlock()
+			http.Error(w, `{"message":"volume in use"}`, http.StatusConflict)
+			return
+		}
 		delete(f.volumes, name)
 		f.mu.Unlock()
 		w.WriteHeader(http.StatusOK)
@@ -95,6 +104,8 @@ func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 	path := stripVersion(r.URL.Path)
 	switch {
+	case r.Method == http.MethodGet && path == "/info":
+		_ = json.NewEncoder(w).Encode(map[string]any{"SecurityOptions": f.securityOptions})
 	case r.Method == http.MethodGet && path == "/containers/json":
 		_, _ = w.Write([]byte("[]"))
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/containers/") && strings.HasSuffix(path, "/json"):
@@ -105,6 +116,8 @@ func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(f.inspectBody(ref, labels))
+	case r.Method == http.MethodPost && path == "/volumes/create" && f.failVolumeCreate:
+		http.Error(w, `{"message":"cannot create"}`, http.StatusInternalServerError)
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/networks/") && f.netLabels != nil:
 		f.serveNetwork(w, strings.TrimPrefix(path, "/networks/"))
 	case strings.HasPrefix(path, "/volumes/") && (r.Method == http.MethodGet || r.Method == http.MethodDelete):

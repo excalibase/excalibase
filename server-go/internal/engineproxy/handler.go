@@ -95,6 +95,8 @@ type Handler struct {
 	forward   *httputil.ReverseProxy
 	dial      func(ctx context.Context) (net.Conn, error)
 	restarts  *restartGuard
+	// disks holds each app disk's host directory on Docker; nil on Podman (EXC-844).
+	disks *DiskDirs
 	// bodyChecks holds a slot for each body being read and checked.
 	bodyChecks chan struct{}
 	// bodyCheckWait is how long a request waits for a slot before it is answered 503.
@@ -134,6 +136,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.dial != nil && isExecUpgrade(r) {
 		h.splice(w, r)
+		return
+	}
+	if h.disks != nil && h.serveDiskVolume(w, r) {
 		return
 	}
 	h.forward.ServeHTTP(w, r)

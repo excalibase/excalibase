@@ -107,6 +107,12 @@ if [ -n "${APPS:-}${SITE_BUILDS:-}" ]; then
   fi
   [ "$APP_SANDBOX" = none ] && echo "info: no runsc on this engine: apps run with the documented opt-out, --app-sandbox none (no gVisor)"
   [ -n "${APPS:-}" ] && APP_ARGS="--apps --app-sandbox $APP_SANDBOX"
+  # EXC-844: on Docker the apps' disks live under a noexec root, which init.sh --apps requires to exist.
+  if [ -n "${APPS:-}" ] && [ "$ENGINE" = docker ]; then
+    APP_DISK_ROOT_DIR=${APP_DISK_ROOT_DIR:-/var/lib/excalibase-app-disks-smoke}
+    sudo sh "$BUNDLE/app-disk-root.sh" --root "$APP_DISK_ROOT_DIR" || { echo "could not make the noexec app disk root"; exit 1; }
+    APP_ARGS="$APP_ARGS --app-disk-root $APP_DISK_ROOT_DIR"
+  fi
 fi
 # The DNS server the apps journey verifies a custom domain against.
 SMOKE_DNS=smoke-dns-excalibase
