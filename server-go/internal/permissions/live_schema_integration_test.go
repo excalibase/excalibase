@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"strings"
@@ -110,15 +111,17 @@ func startMySQL(t *testing.T) *sql.DB {
 	if err := imagepull.EnsureLocal(ctx, testimages.MySQL84); err != nil {
 		t.Fatal(err)
 	}
-	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        testimages.MySQL84,
-			Env:          map[string]string{"MYSQL_ROOT_PASSWORD": "root-pw", "MYSQL_DATABASE": "app"},
-			ExposedPorts: []string{"3306/tcp"},
-			WaitingFor:   wait.ForLog("port: 3306  MySQL Community Server").WithStartupTimeout(3 * time.Minute),
-		},
-		Started: true,
-	})
+	container, err := containerstart.Start(ctx, func() (testcontainers.Container, error) {
+		return testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+			ContainerRequest: testcontainers.ContainerRequest{
+				Image:        testimages.MySQL84,
+				Env:          map[string]string{"MYSQL_ROOT_PASSWORD": "root-pw", "MYSQL_DATABASE": "app"},
+				ExposedPorts: []string{"3306/tcp"},
+				WaitingFor:   wait.ForLog("port: 3306  MySQL Community Server").WithStartupTimeout(3 * time.Minute),
+			},
+			Started: true,
+		})
+	}, terminateContainer)
 	if err != nil {
 		t.Fatalf("start mysql: %v", err)
 	}
@@ -146,9 +149,11 @@ func startPostgres(t *testing.T) *sql.DB {
 	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		t.Fatal(err)
 	}
-	container, err := postgres.Run(ctx, testimages.Postgres16Alpine,
-		postgres.WithDatabase("app"), postgres.WithUsername("app"), postgres.WithPassword("app-pw"),
-		pgready.Wait())
+	container, err := containerstart.Start(ctx, func() (*postgres.PostgresContainer, error) {
+		return postgres.Run(ctx, testimages.Postgres16Alpine,
+			postgres.WithDatabase("app"), postgres.WithUsername("app"), postgres.WithPassword("app-pw"),
+			pgready.Wait())
+	}, terminatePostgres)
 	if err != nil {
 		t.Fatalf("start postgres: %v", err)
 	}
@@ -166,4 +171,16 @@ func startPostgres(t *testing.T) *sql.DB {
 		t.Fatalf("seed: %v", err)
 	}
 	return db
+}
+
+func terminateContainer(ctx context.Context, container testcontainers.Container) {
+	if container != nil {
+		_ = container.Terminate(ctx)
+	}
+}
+
+func terminatePostgres(ctx context.Context, container *postgres.PostgresContainer) {
+	if container != nil {
+		_ = container.Terminate(ctx)
+	}
 }
