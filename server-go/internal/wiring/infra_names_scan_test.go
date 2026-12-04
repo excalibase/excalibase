@@ -14,7 +14,7 @@ import (
 // domain.InfraNames.
 var inlineNameBuilders = []*regexp.Regexp{
 	// projectID + "-postgres-rw", projectID+postgresClusterSuffix, MySQLVolumePrefix + projectID + "-mysql"
-	regexp.MustCompile(`\b(?:\w+\.)?(?:[pP]rojectID|newProject|TargetProjectID|ProjectName)\s*\+\s*(?:"-|\w*[sS]uffix\b)`),
+	regexp.MustCompile(`\b(?:\w+\.)?(?:\w*[pP]rojectID|newProject|TargetProjectID|ProjectName)\s*\+\s*(?:"-|\w*[sS]uffix\b)`),
 	// fmt.Sprintf("%s-postgres-1.%s.svc", projectID, ...) and "excalibase-%s-mysql"
 	regexp.MustCompile(`"[^"]*%s-(?:postgres|mysql|documentdb|cdc|network|backup|walg|watcher|restore)`),
 }

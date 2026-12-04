@@ -4,6 +4,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -12,6 +13,7 @@ func replicaOpts() ReadReplicaOpts {
 		Cluster:         clusterOpts("rep-db", "org-rep"),
 		SourceProjectID: "src-db",
 		SourceNamespace: "org-src",
+		SourceInfra:     domain.NewInfraNames("src-db"),
 		StreamingUser:   "replica_reader_rep",
 		PasswordSecret:  "rep-db-streaming",
 		CASecret:        "rep-db-source-ca",
@@ -110,9 +112,24 @@ func TestBuildReadReplicaCluster_OneCopyNoBackupsAndPreferredSpreadFromTheSource
 	}
 }
 
+// The source is named by its stored names: a public id that differs from the project id is followed.
+func TestBuildReadReplicaCluster_NamesTheSourceByItsStoredNames(t *testing.T) {
+	opts := replicaOpts()
+	opts.SourceInfra = domain.NewInfraNames("db-pub1")
+	object, err := BuildReadReplicaCluster(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := object.Object["spec"].(map[string]interface{})
+	if replica := spec["replica"].(map[string]interface{}); replica["source"] != "db-pub1-postgres" {
+		t.Errorf("replica source = %v, want db-pub1-postgres", replica["source"])
+	}
+}
+
 func TestBuildReadReplicaCluster_RefusesAnIncompleteSource(t *testing.T) {
 	for name, mutate := range map[string]func(*ReadReplicaOpts){
 		"no source project":   func(o *ReadReplicaOpts) { o.SourceProjectID = "" },
+		"no stored names":     func(o *ReadReplicaOpts) { o.SourceInfra = domain.InfraNames{} },
 		"no source ns":        func(o *ReadReplicaOpts) { o.SourceNamespace = "" },
 		"no streaming user":   func(o *ReadReplicaOpts) { o.StreamingUser = "" },
 		"no password secret":  func(o *ReadReplicaOpts) { o.PasswordSecret = "" },

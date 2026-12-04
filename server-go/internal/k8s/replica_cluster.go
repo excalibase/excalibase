@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
@@ -16,6 +17,9 @@ type ReadReplicaOpts struct {
 	Cluster         PostgreSQLClusterOpts
 	SourceProjectID string
 	SourceNamespace string
+	// SourceInfra is the source database's stored names: the cluster to stream from is
+	// named by them, never built from the project id.
+	SourceInfra domain.InfraNames
 	// StreamingUser logs in on the source with REPLICATION and a password;
 	// PasswordSecret holds it under "password", CASecret holds the source's
 	// server CA under "ca.crt". Both live in the replica's namespace. CASecret
@@ -53,7 +57,7 @@ func BuildReadReplicaCluster(opts ReadReplicaOpts) (*unstructured.Unstructured, 
 	object := BuildPostgreSQLCluster(cluster)
 	spec := object.Object["spec"].(map[string]interface{})
 
-	source := opts.SourceProjectID + postgresSuffix
+	source := opts.SourceInfra.PostgresCluster()
 	spec["bootstrap"] = map[string]interface{}{"pg_basebackup": map[string]interface{}{replicaSourceKey: source}}
 	spec["replica"] = map[string]interface{}{replicaEnabledKey: true, replicaSourceKey: source}
 	spec["externalClusters"] = []interface{}{replicaExternalCluster(opts, source)}
@@ -73,6 +77,9 @@ func validateReadReplicaOpts(opts ReadReplicaOpts) error {
 		if field.value == "" {
 			return errors.New("a read replica needs its " + field.name)
 		}
+	}
+	if err := opts.SourceInfra.Validate(); err != nil {
+		return fmt.Errorf("a read replica needs its source's stored names: %w", err)
 	}
 	if opts.Cluster.ProjectID == opts.SourceProjectID {
 		return errors.New("a read replica cannot stream from itself")
