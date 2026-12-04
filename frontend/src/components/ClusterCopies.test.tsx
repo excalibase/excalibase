@@ -97,6 +97,20 @@ describe('copies control', () => {
     expect(await screen.findByTestId('copies-apply-btn')).toBeDisabled();
   });
 
+  test('after a refused change the same count can be sent again, so a read address that did not follow catches up', async () => {
+    const user = userEvent.setup();
+    vi.mocked(api.put).mockRejectedValueOnce({
+      response: { data: { error: 'the read address did not follow; send the same change again' } },
+    });
+    renderCard({ ...settings, instances: 3 });
+    await user.selectOptions(await screen.findByTestId('copies-select'), '2');
+    await user.click(screen.getByTestId('copies-apply-btn'));
+    await user.click(await screen.findByTestId('modal-confirm'));
+    await screen.findByTestId('cluster-settings-error');
+    await user.selectOptions(screen.getByTestId('copies-select'), '3');
+    expect(screen.getByTestId('copies-apply-btn')).toBeEnabled();
+  });
+
   test('a viewer sees the copies and no control', async () => {
     renderCard({ ...settings, canChange: false });
     expect(await screen.findByTestId('copies-readout')).toHaveTextContent('1 copy');

@@ -458,7 +458,7 @@ func TestSetCopies_ARetryAtTheSameCountLetsTheReadAddressCatchUp(t *testing.T) {
 	follower := &copiesFollower{err: errors.New("service not observed")}
 	svc.endpoints = follower
 	ctx := context.Background()
-	if err := svc.SetCopies(ctx, testOpsDB, 3); err == nil || !strings.Contains(err.Error(), "read address") {
+	if err := svc.SetCopies(ctx, testOpsDB, 3); !errors.Is(err, ErrReadAddressNotFollowed) {
 		t.Fatalf("a read address that could not follow must be reported: %v", err)
 	}
 	follower.err = nil
@@ -475,5 +475,44 @@ func TestSetCopies_NoReadAddressWiredIsNotAnError(t *testing.T) {
 	svc.endpoints = nil
 	if err := svc.SetCopies(context.Background(), testOpsDB, 3); err != nil {
 		t.Fatalf("SetCopies: %v", err)
+	}
+}
+
+// A change that did not happen tells the read address nothing.
+func TestSetCopies_ARefusedOrFailedChangeDoesNotFollow(t *testing.T) {
+	cases := map[string]func(*ProvisioningService, *k8s.MockClient) int{
+		"above the plan": func(*ProvisioningService, *k8s.MockClient) int { return 4 },
+		"cluster patch refused": func(_ *ProvisioningService, mock *k8s.MockClient) int {
+			mock.UpdateCRDError = errors.New("conflict")
+			return 3
+		},
+		"count not recorded": func(svc *ProvisioningService, _ *k8s.MockClient) int {
+			svc.store = &copiesRecorderFailing{copiesStore: svc.store.(copiesStore), failFrom: 1}
+			return 3
+		},
+	}
+	for name, arrange := range cases {
+		t.Run(name, func(t *testing.T) {
+			svc, _, mock := setupCopiesTest(t)
+			follower := &copiesFollower{}
+			svc.endpoints = follower
+			copies := arrange(svc, mock)
+			if err := svc.SetCopies(context.Background(), testOpsDB, copies); err == nil {
+				t.Fatal("the change should have failed")
+			}
+			if len(follower.followed) != 0 {
+				t.Errorf("the read address was told %v for a change that did not happen", follower.followed)
+			}
+		})
+	}
+}
+
+// The error a caller gets names the retry without the platform's inner words.
+func TestSetCopies_AReadAddressThatCannotFollowIsReportedAsRetryable(t *testing.T) {
+	svc, _, _ := setupCopiesTest(t)
+	svc.endpoints = &copiesFollower{err: errors.New("namespace tenant-x service not observed")}
+	err := svc.SetCopies(context.Background(), testOpsDB, 3)
+	if !errors.Is(err, ErrReadAddressNotFollowed) || strings.Contains(err.Error(), "tenant-x") {
+		t.Fatalf("err = %v, want the retryable error without the inner detail", err)
 	}
 }

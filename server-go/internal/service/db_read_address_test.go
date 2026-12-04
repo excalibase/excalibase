@@ -523,3 +523,28 @@ func TestReadAddress_FollowingCopiesOnAnInertProjectDoesNothing(t *testing.T) {
 		t.Fatalf("a platform without public ports: %v", err)
 	}
 }
+
+// After a shrink the cluster runs one copy; a resume or an unsuspend publishes the primary again and must not bring the read Service back.
+func TestReadAddress_PublishAtOneCopyDoesNotBringTheReadServiceBack(t *testing.T) {
+	h := newReadHarness(t, 3, true)
+	h.openPublic(t)
+	h.enable(t)
+	ctx := context.Background()
+	setCopies(t, h.kube, endpointNamespace+"/"+endpointProject+"-postgres", "instances", 1)
+	if err := h.reader.FollowCopies(ctx, h.instance, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.reader.Publish(ctx, h.instance); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	if _, ok := h.kube.PublicDBServices[readerServiceKey()]; ok {
+		t.Fatal("a resume brought up a read Service with no replica behind it")
+	}
+	setCopies(t, h.kube, endpointNamespace+"/"+endpointProject+"-postgres", "instances", 3)
+	if err := h.reader.Publish(ctx, h.instance); err != nil {
+		t.Fatalf("publish with replicas: %v", err)
+	}
+	if _, ok := h.kube.PublicDBServices[readerServiceKey()]; !ok {
+		t.Fatal("with replicas back, a publish must restore the read Service")
+	}
+}

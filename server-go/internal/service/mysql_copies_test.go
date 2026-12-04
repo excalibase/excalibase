@@ -281,6 +281,22 @@ func TestSetCopies_MySQLNodesWithoutRoomRefuseTheGrowth(t *testing.T) {
 	}
 }
 
+func TestSetCopies_MySQLRetryAtTheSameCountLetsTheReadAddressCatchUp(t *testing.T) {
+	svc, _, _, inst := setupMySQLCopiesTest(t)
+	follower := &copiesFollower{err: errors.New("service not observed")}
+	svc.endpoints = follower
+	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3, AcceptWritePause); !errors.Is(err, ErrReadAddressNotFollowed) {
+		t.Fatalf("err = %v, want ErrReadAddressNotFollowed", err)
+	}
+	follower.err = nil
+	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if len(follower.followed) != 2 {
+		t.Fatalf("the retry must follow again, followed %v", follower.followed)
+	}
+}
+
 func TestSetCopies_MySQLGrowthTellsTheReadAddress(t *testing.T) {
 	svc, _, _, inst := setupMySQLCopiesTest(t)
 	follower := &copiesFollower{}

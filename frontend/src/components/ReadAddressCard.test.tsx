@@ -120,8 +120,17 @@ describe('ReadAddressCard', () => {
       { copiesOn: true },
     );
     expect(await screen.findByTestId('read-address-add-copies')).toHaveTextContent(
-      /Change copies in the database's cluster settings/,
+      /Settings tab, under Size, plan and Postgres settings/,
     );
+  });
+
+  test('a MySQL project with one copy is not pointed to a control it does not have', async () => {
+    renderCard(
+      { ...replicas, engine: 'mysql', replicas: 0, reason: 'one-copy', internal: undefined },
+      { copiesOn: true },
+    );
+    expect(await screen.findByTestId('read-address-none')).toHaveTextContent(/one copy/);
+    expect(screen.queryByTestId('read-address-add-copies')).not.toBeInTheDocument();
   });
 
   test('one copy offers no way to add copies while choosing is off', async () => {

@@ -20,10 +20,11 @@ const NOT_ACCESS_CONTROL =
   'New connections reach replicas only, which refuse writes. A session kept open across a failover or upgrade can end up ' +
   'on the new primary, and the same user writes through the main address: this is a route for reads, not an access control.';
 
-const NO_REPLICA =
-  'This database runs one copy, so there is no replica to read from. A plan with more than one copy gets a read address.';
+const ONE_COPY = 'This database runs one copy, so there is no replica to read from.';
 
-const ADD_COPIES = " Change copies in the database's cluster settings to add replicas.";
+const NO_REPLICA = `${ONE_COPY} A plan with more than one copy gets a read address.`;
+
+const ADD_COPIES = ' An Admin can add replicas on the Settings tab, under Size, plan and Postgres settings, by changing copies.';
 
 const SINGLE_HOST =
   'A single host runs one copy of the database, so there is no replica to read from. ' +
@@ -78,8 +79,8 @@ function ReadAddressBody({
   if (view.reason === 'one-copy' && !view.enabled) {
     return (
       <p className="text-xs text-text-secondary" data-testid="read-address-none">
-        {NO_REPLICA}
-        {choosingCopies && <span data-testid="read-address-add-copies">{ADD_COPIES}</span>}
+        {choosingCopies ? ONE_COPY : NO_REPLICA}
+        {choosingCopies && view.engine !== 'mysql' && <span data-testid="read-address-add-copies">{ADD_COPIES}</span>}
       </p>
     );
   }

@@ -36,6 +36,8 @@ type DBReadAddressService struct {
 const OperationReadAddress ProjectOperation = "read address change"
 
 var (
+	// ErrReadAddressNotFollowed: the copies changed and are recorded, but the read address could not follow; the same change sent again retries it.
+	ErrReadAddressNotFollowed = errors.New("the database's copies changed but its read address did not follow; send the same change again to retry")
 	// ErrReadAddressNoReplica refuses a read address on a database with one copy.
 	ErrReadAddressNoReplica = errors.New("a read address needs at least one replica; this database runs one copy")
 	// ErrReadAddressNeedsPublicPort refuses a public read port while the primary one is closed.
@@ -72,6 +74,11 @@ func (r *DBReadAddressService) publicReaderSpecs(ctx context.Context, inst *doma
 	}
 	reader, _, err := r.rows(ctx, inst.ProjectID)
 	if err != nil || !reader.IsPublic() {
+		return nil, err
+	}
+	// With no replica the read Service stays down: a publish or an allow-list change must not recreate it.
+	replicas, err := r.replicas(ctx, inst)
+	if err != nil || replicas == 0 {
 		return nil, err
 	}
 	return []k8s.PublicDBServiceSpec{r.readerSpec(inst, reader.Port)}, nil
@@ -183,6 +190,11 @@ func (r *DBReadAddressService) republishReader(ctx context.Context, inst *domain
 	}
 	reader, primary, err := r.rows(ctx, inst.ProjectID)
 	if err != nil || !reader.IsPublic() || !primary.IsPublic() {
+		return err
+	}
+	// A resume or an unsuspend must not bring up a read Service with nothing behind it.
+	replicas, err := r.replicas(ctx, inst)
+	if err != nil || replicas == 0 {
 		return err
 	}
 	return r.inner.publishUnderPolicy(ctx, inst, r.readerSpec(inst, reader.Port))

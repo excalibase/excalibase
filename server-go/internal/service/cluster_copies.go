@@ -175,13 +175,14 @@ func (s *ProvisioningService) changePostgresCopies(ctx context.Context, inst *do
 		putBack()
 		return fmt.Errorf("change the database to %d copies: %w", copies, err)
 	}
-	if err := s.recordCopies(ctx, inst, copies, putBack, func() error {
+	revertCluster := func() error {
 		revert, err := s.projectCluster(ctx, inst)
 		if err != nil {
 			return err
 		}
 		return s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, k8s.WithCopies(revert, current))
-	}); err != nil {
+	}
+	if err := s.recordCopies(ctx, inst, copies, putBack, revertCluster); err != nil {
 		return err
 	}
 	return s.followCopies(ctx, inst, copies)
@@ -200,7 +201,8 @@ func (s *ProvisioningService) followCopies(ctx context.Context, inst *domain.Dat
 		return nil
 	}
 	if err := follower.FollowCopies(ctx, inst, copies); err != nil {
-		return fmt.Errorf("the database runs %d copies but its read address did not follow, retry the change: %w", copies, err)
+		log.Printf("ERROR: the read address of %s did not follow %d copies: %v", inst.ProjectID, copies, err)
+		return ErrReadAddressNotFollowed
 	}
 	return nil
 }
