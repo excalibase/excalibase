@@ -99,7 +99,7 @@ func TestFunctionRuntimeEnsureRunsTheProjectsRuntimeSandboxed(t *testing.T) {
 	}
 	assertFunctionRuntimeHardened(t, made)
 	env := strings.Join(made.config.Env, "\n")
-	for _, want := range []string{"RUNTIME_SECRET=s3cret", "RUNTIME_SECRET_FROM_ENV=1", "ALLOWED_HOSTS=api.example.com:443", "EXCALIBASE_FUNCTIONS_V2=1"} {
+	for _, want := range []string{"RUNTIME_SECRET_FILE=/run/secrets/runtime-secret", "ALLOWED_HOSTS=api.example.com:443", "EXCALIBASE_FUNCTIONS_V2=1"} {
 		if !strings.Contains(env, want) {
 			t.Errorf("env lacks %q: %s", want, env)
 		}

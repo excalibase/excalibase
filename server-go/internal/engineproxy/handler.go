@@ -218,7 +218,7 @@ func (h *Handler) authorizeCreate(r *http.Request) error {
 		if err := json.Unmarshal(body, &volumes); err != nil {
 			return refuse("container create body: %v", err)
 		}
-		if err := h.requireOwnVolumes(r.Context(), volumes); err != nil {
+		if err := h.requireVolumes(r.Context(), volumes); err != nil {
 			return err
 		}
 		if err := h.requireManagedJoin(r.Context(), body); err != nil {
