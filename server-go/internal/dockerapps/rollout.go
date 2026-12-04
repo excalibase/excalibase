@@ -47,14 +47,8 @@ func (r *Runtime) ApplyAppWorkload(ctx context.Context, namespace string, worklo
 		return err
 	}
 	// A retried apply starts this deploy over; Recreate also clears every other deploy.
-	if spec.Prepared && spec.Recreate {
-		createFirst, err := r.canCreateBeforeStop(ctx)
-		if err != nil {
-			return err
-		}
-		if createFirst {
-			return r.swapPrepared(ctx, spec, existing)
-		}
+	if swapped, err := r.swapIfPrepared(ctx, spec, existing); err != nil || swapped {
+		return err
 	}
 	stale := where(existing, func(c container.Summary) bool { return spec.Recreate || c.Labels[labelDeploy] == spec.DeployID })
 	if err := r.retire(ctx, stale); err != nil {
@@ -65,6 +59,19 @@ func (r *Runtime) ApplyAppWorkload(ctx context.Context, namespace string, worklo
 		return err
 	}
 	return r.start(ctx, ids)
+}
+
+// swapIfPrepared makes the switch with the new containers created first when the deploy asks for it
+// and the engine can do it safely; it reports whether it did.
+func (r *Runtime) swapIfPrepared(ctx context.Context, spec containerSpec, existing []container.Summary) (bool, error) {
+	if !spec.Prepared || !spec.Recreate {
+		return false, nil
+	}
+	createFirst, err := r.canCreateBeforeStop(ctx)
+	if err != nil || !createFirst {
+		return false, err
+	}
+	return true, r.swapPrepared(ctx, spec, existing)
 }
 
 // swapPrepared is the switch of a disk app with its new containers made first: they are
