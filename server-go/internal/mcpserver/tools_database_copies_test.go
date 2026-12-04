@@ -98,3 +98,16 @@ func TestSetDatabaseCopiesPassesOnTheServersRefusalOfAMember(t *testing.T) {
 		t.Error("a refused member change came back as a success")
 	}
 }
+
+// A cluster that cannot be read stops the tool before anything is changed.
+func TestSetDatabaseCopiesStopsWhenTheClusterCannotBeRead(t *testing.T) {
+	routes := newFakeRoutes()
+	routes.on(http.MethodGet, provisionA+"/cluster", 500, `{"error":"boom"}`)
+	settings := testSettings
+	settings.Features = features.NewStatic(features.DBHA)
+	cs := sessionWith(t, routes, &recordingAudit{}, writeCaller(), settings)
+	res := callTool(t, cs, "set_database_copies", map[string]any{"project_id": testProjectA, "copies": 3})
+	if !res.IsError || len(routes.calls) != 1 {
+		t.Errorf("error %v, %d calls; want a failure after the read alone", res.IsError, len(routes.calls))
+	}
+}
