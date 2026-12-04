@@ -63,7 +63,7 @@ func (w upgradedK8sWorld) restoredFrom(t *testing.T) (image, destination, server
 	image, _, _ = unstructured.NestedString(cluster.Object, "spec", "imageName")
 	external, _, _ := unstructured.NestedSlice(cluster.Object, "spec", "externalClusters")
 	server, _, _ = unstructured.NestedString(external[0].(map[string]interface{}), "plugin", "parameters", "serverName")
-	source := w.mock.CRDs["org-dst/"+k8s.RecoverySourceObjectStoreName("dst")]
+	source := w.mock.CRDs["org-dst/"+k8s.RecoverySourceObjectStoreName(domain.NewInfraNames("dst"))]
 	destination, _, _ = unstructured.NestedString(source.Object, "spec", "configuration", "destinationPath")
 	return image, destination, server
 }

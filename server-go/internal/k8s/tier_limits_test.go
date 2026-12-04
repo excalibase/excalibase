@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -12,7 +13,7 @@ import (
 // a runaway query is cancelled rather than pegging a shared box.
 func TestCluster_StatementTimeoutFromTier(t *testing.T) {
 	obj := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
-		ProjectID: "proj-x", Namespace: "ns-x",
+		ProjectID: "proj-x", Infra: domain.NewInfraNames("proj-x"), Namespace: "ns-x",
 		Tier: config.TierConfig{CPU: "0.5", Memory: "512Mi", StorageSize: "5Gi", Instances: 1, StatementTimeout: "15s"},
 	})
 	spec := obj.Object["spec"].(map[string]interface{})
@@ -28,7 +29,7 @@ func TestCluster_StatementTimeoutFromTier(t *testing.T) {
 // An empty StatementTimeout leaves the param unset (unbounded — back-compat).
 func TestCluster_NoStatementTimeoutWhenEmpty(t *testing.T) {
 	obj := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
-		ProjectID: "proj-y", Namespace: "ns-y",
+		ProjectID: "proj-y", Infra: domain.NewInfraNames("proj-y"), Namespace: "ns-y",
 		Tier: config.TierConfig{CPU: "0.5", Memory: "512Mi", StorageSize: "5Gi", Instances: 1},
 	})
 	spec := obj.Object["spec"].(map[string]interface{})

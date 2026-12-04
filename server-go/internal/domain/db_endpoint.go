@@ -175,8 +175,8 @@ func DBEndpointHost(projectID, domainSuffix string) (string, error) {
 // Service. It sits beside the CNPG cluster's own Services in the project
 // namespace and is deliberately distinct from them: CNPG owns <cluster>-rw,
 // we own <cluster>-public, and deleting ours never disturbs the operator's.
-func DBEndpointServiceName(projectID string) string {
-	return projectID + "-postgres-public"
+func DBEndpointServiceName(names InfraNames) string {
+	return names.PostgresPublicService()
 }
 
 // DBEndpointConnectionStringSet is both connection strings for an endpoint —

@@ -73,7 +73,7 @@ func (p *MySQLProvisioner) AttachBackups(ctx context.Context, opts k8s.MySQLBack
 
 // LinkBackupPolicy links the cluster to the policy already in its namespace.
 func (p *MySQLProvisioner) LinkBackupPolicy(ctx context.Context, namespace, projectID string) error {
-	if _, err := p.client.GetCRD(ctx, k8s.MOCOBackupPolicyGVR, namespace, k8s.MySQLBackupPolicyName(projectID)); err != nil {
+	if _, err := p.client.GetCRD(ctx, k8s.MOCOBackupPolicyGVR, namespace, k8s.MySQLBackupPolicyName(domain.NewInfraNames(projectID))); err != nil {
 		return fmt.Errorf("read the backup policy: %w", err)
 	}
 	return p.linkBackupPolicy(ctx, namespace, projectID)
@@ -88,7 +88,7 @@ func (p *MySQLProvisioner) linkBackupPolicy(ctx context.Context, namespace, proj
 	if err != nil {
 		return err
 	}
-	return p.readyPoller.WaitUntilReady(ctx, "backup schedule of "+k8s.MySQLClusterName(projectID), func(ctx context.Context) (bool, error) {
+	return p.readyPoller.WaitUntilReady(ctx, "backup schedule of "+k8s.MySQLClusterName(domain.NewInfraNames(projectID)), func(ctx context.Context) (bool, error) {
 		return p.EnsureBackupEgressWait(ctx, namespace, projectID)
 	})
 }
@@ -156,7 +156,7 @@ func (p *MySQLProvisioner) ConfigureBackup(ctx context.Context, namespace, proje
 
 func (p *MySQLProvisioner) updatePolicy(ctx context.Context, namespace, projectID string,
 	change func(*unstructured.Unstructured) (*unstructured.Unstructured, error)) error {
-	policy, err := p.client.GetCRD(ctx, k8s.MOCOBackupPolicyGVR, namespace, k8s.MySQLBackupPolicyName(projectID))
+	policy, err := p.client.GetCRD(ctx, k8s.MOCOBackupPolicyGVR, namespace, k8s.MySQLBackupPolicyName(domain.NewInfraNames(projectID)))
 	if err != nil {
 		return fmt.Errorf("read the backup policy: %w", err)
 	}
@@ -205,11 +205,11 @@ func (p *MySQLProvisioner) ApplyRestore(ctx context.Context, cluster *unstructur
 // AwaitRestored returns once MOCO reports the restore done and the cluster
 // serves, within poller's budget; a failed restore Job ends the wait at once.
 func (p *MySQLProvisioner) AwaitRestored(ctx context.Context, poller Poller, namespace, projectID string, instances int) error {
-	return poller.WaitUntilReady(ctx, "restore of "+k8s.MySQLClusterName(projectID), func(ctx context.Context) (bool, error) {
+	return poller.WaitUntilReady(ctx, "restore of "+k8s.MySQLClusterName(domain.NewInfraNames(projectID)), func(ctx context.Context) (bool, error) {
 		if err := p.restoreJobFailure(ctx, namespace, projectID); err != nil {
 			return false, err
 		}
-		cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(projectID))
+		cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(domain.NewInfraNames(projectID)))
 		if err != nil || !k8s.MySQLClusterRestored(cluster) {
 			return false, nil
 		}
@@ -218,7 +218,7 @@ func (p *MySQLProvisioner) AwaitRestored(ctx context.Context, poller Poller, nam
 }
 
 func (p *MySQLProvisioner) restoreJobFailure(ctx context.Context, namespace, projectID string) error {
-	job, err := p.client.GetCRD(ctx, k8s.JobGVR, namespace, k8s.MySQLRestoreJobName(projectID))
+	job, err := p.client.GetCRD(ctx, k8s.JobGVR, namespace, k8s.MySQLRestoreJobName(domain.NewInfraNames(projectID)))
 	if err != nil {
 		return nil
 	}
@@ -231,7 +231,7 @@ func (p *MySQLProvisioner) restoreJobFailure(ctx context.Context, namespace, pro
 // removeBackupObjects deletes the policy, credential and job account of a
 // database removed from a namespace that stays; its backups stay in the bucket.
 func (p *MySQLProvisioner) removeBackupObjects(ctx context.Context, namespace, projectID string) error {
-	if err := p.client.DeleteCRD(ctx, k8s.MOCOBackupPolicyGVR, namespace, k8s.MySQLBackupPolicyName(projectID)); err != nil {
+	if err := p.client.DeleteCRD(ctx, k8s.MOCOBackupPolicyGVR, namespace, k8s.MySQLBackupPolicyName(domain.NewInfraNames(projectID))); err != nil {
 		return fmt.Errorf("delete the backup policy: %w", err)
 	}
 	if err := p.client.DeleteSecret(ctx, namespace, k8s.MySQLBackupAccessName); err != nil {

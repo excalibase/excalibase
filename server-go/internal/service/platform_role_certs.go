@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -20,7 +21,7 @@ const (
 // readClusterCA reads the cluster's CA; a missing or partial one is an error,
 // since without it no platform role could log in.
 func readClusterCA(ctx context.Context, kube k8s.KubeClient, namespace, projectID string) (tenantcert.CA, error) {
-	secret, err := kube.GetSecret(ctx, namespace, projectID+clusterCASecretSuffix)
+	secret, err := kube.GetSecret(ctx, namespace, domain.NewInfraNames(projectID).PostgresCASecret())
 	if err != nil {
 		return tenantcert.CA{}, fmt.Errorf("read cluster CA for %s: %w", projectID, err)
 	}

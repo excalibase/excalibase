@@ -120,7 +120,7 @@ func TestABanIsReadBackFromTheReadPort(t *testing.T) {
 	h.openPublic(t)
 	h.enable(t)
 	h.ban(t, bannedClient)
-	readerName := endpointNamespace + "/" + domain.DBReadAddressServiceName(endpointProject, domain.PostgreSQL)
+	readerName := endpointNamespace + "/" + domain.DBReadAddressServiceName(domain.NewInfraNames(endpointProject), domain.PostgreSQL)
 	for _, call := range []string{"PublicDBServiceSourceRanges:" + readerName, "PublicDBServiceSourceDeny:" + readerName} {
 		if !slices.Contains(h.kube.Calls, call) {
 			t.Errorf("the reader Service was never read back with %s", call)

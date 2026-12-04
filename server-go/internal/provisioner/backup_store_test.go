@@ -71,7 +71,7 @@ func TestProvisionCreatesTheProjectsObjectStoreBeforeItsCluster(t *testing.T) {
 			if err := run(NewPostgreSQLProvisioner(mock, ""), backedUpRequest(r2Store())); err != nil {
 				t.Fatalf("provision: %v", err)
 			}
-			store, ok := mock.CRDs[storeNamespace+"/"+k8s.BackupObjectStoreName(storeProject)]
+			store, ok := mock.CRDs[storeNamespace+"/"+k8s.BackupObjectStoreName(domain.NewInfraNames(storeProject))]
 			if !ok {
 				t.Fatal("the project's ObjectStore was not created")
 			}
@@ -81,7 +81,7 @@ func TestProvisionCreatesTheProjectsObjectStoreBeforeItsCluster(t *testing.T) {
 			if destination != "s3://excalibase-backups/"+storeProject || secret != k8s.BackupCredentialsSecretName || retention != "7d" {
 				t.Errorf("store: destination %q secret %q retention %q", destination, secret, retention)
 			}
-			storeAt := slices.Index(mock.Calls, "ApplyCRD:"+storeNamespace+"/"+k8s.BackupObjectStoreName(storeProject))
+			storeAt := slices.Index(mock.Calls, "ApplyCRD:"+storeNamespace+"/"+k8s.BackupObjectStoreName(domain.NewInfraNames(storeProject)))
 			clusterAt := slices.Index(mock.Calls, "ApplyCRD:"+storeNamespace+"/"+storeProject+"-postgres")
 			if storeAt < 0 || clusterAt < 0 || storeAt > clusterAt {
 				t.Errorf("the store must exist before the cluster that archives to it: %v", mock.Calls)

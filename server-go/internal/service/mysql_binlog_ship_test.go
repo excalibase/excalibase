@@ -172,7 +172,7 @@ func newMySQLShipLab(t *testing.T) *mysqlShipLab {
 }
 
 func (lab *mysqlShipLab) shipped() string {
-	return k8s.MOCOBackupPrefix(mysqlSourceNS, mysqlSourceProject) + "excalibase-binlogs/20261011-120000/"
+	return k8s.MOCOBackupPrefix(mysqlSourceNS, domain.NewInfraNames(mysqlSourceProject)) + "excalibase-binlogs/20261011-120000/"
 }
 
 func (lab *mysqlShipLab) ship(t *testing.T) {
@@ -272,7 +272,7 @@ func TestMySQLRestorePastTheLastBackupReplaysTheShippedBinlogs(t *testing.T) {
 	if _, err := lab.adapter.Restore(context.Background(), lab.source, restoreRequest(domain.RestoreRequest{TargetTime: zoned(at(12, 45))})); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
-	cluster := lab.mock.CRDs[restoredNS+"/"+k8s.MySQLClusterName(restoredProject)]
+	cluster := lab.mock.CRDs[restoredNS+"/"+k8s.MySQLClusterName(domain.NewInfraNames(restoredProject))]
 	restore, _, _ := unstructured.NestedMap(cluster.Object, "spec", "restore")
 	if restore["restorePoint"] != "2026-10-11T12:00:00Z" {
 		t.Fatalf("MOCO restores the last backup itself, got %v", restore["restorePoint"])
@@ -321,7 +321,7 @@ func TestMySQLInPlaceRestorePastTheLastBackupReplaysTheShippedBinlogs(t *testing
 func TestMySQLRetentionDeletesTheShippedBinlogsOfExpiredRuns(t *testing.T) {
 	lab := newMySQLShipLab(t)
 	lab.ship(t)
-	prefix := k8s.MOCOBackupPrefix(mysqlSourceNS, mysqlSourceProject)
+	prefix := k8s.MOCOBackupPrefix(mysqlSourceNS, domain.NewInfraNames(mysqlSourceProject))
 	old := prefix + "excalibase-binlogs/20261011-000000/binlog.000001.gz"
 	lab.store.keys = append(lab.store.keys, old)
 	sort.Strings(lab.store.keys)

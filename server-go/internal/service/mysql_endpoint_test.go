@@ -19,7 +19,7 @@ func newMySQLEndpointFixture(t *testing.T) *mongoEndpointFixture {
 	port := 3306
 	inst := &domain.DatabaseInstance{
 		ProjectID: "proj-my0001", Infra: domain.NewInfraNames("proj-my0001"), Namespace: "org-a-proj-my0001", DBType: domain.MySQL,
-		Host:         k8s.MySQLPrimaryHost("proj-my0001", "org-a-proj-my0001"),
+		Host:         k8s.MySQLPrimaryHost(domain.NewInfraNames("proj-my0001"), "org-a-proj-my0001"),
 		Port:         &port,
 		DatabaseName: "app", Username: "admin", SSLMode: domain.MySQLSSLMode,
 		DeploymentMode: domain.ModeK8s, Status: "ACTIVE",

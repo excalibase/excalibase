@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"reflect"
 	"testing"
 
@@ -15,7 +16,7 @@ func standardTier() config.TierConfig {
 }
 
 func clusterOpts(projectID, namespace string) PostgreSQLClusterOpts {
-	return PostgreSQLClusterOpts{ProjectID: projectID, Namespace: namespace, Tier: standardTier()}
+	return PostgreSQLClusterOpts{ProjectID: projectID, Infra: domain.NewInfraNames(projectID), Namespace: namespace, Tier: standardTier()}
 }
 
 // fullProjectCluster is a project with everything a new cluster can carry

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 )
@@ -155,5 +156,17 @@ func TestReadLoginOffered(t *testing.T) {
 	h.svc.SetFeatures(features.NewStatic(features.DBReadRole))
 	if h.svc.readLoginOffered(ctx, "other") {
 		t.Error("offered while choosing copies is off")
+	}
+}
+
+func TestCreateReaderLogin_ADatabaseWithoutStoredNamesIsRefusedNotPanicked(t *testing.T) {
+	h := readerBackfillHarness(t)
+	nameless := &domain.DatabaseInstance{ProjectID: rotProject, Namespace: "ns"}
+	err := h.svc.createPostgresReader(context.Background(), nameless, "pw")
+	if err == nil || !strings.Contains(err.Error(), rotProject) {
+		t.Fatalf("err = %v, want a refusal naming the project", err)
+	}
+	if len(h.kube.ExecStdin) != 0 {
+		t.Error("a nameless database ran role SQL")
 	}
 }

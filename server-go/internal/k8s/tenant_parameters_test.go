@@ -1,6 +1,7 @@
 package k8s
 
 import (
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -9,7 +10,7 @@ import (
 func tenantParams(t *testing.T, tenant map[string]string) (map[string]interface{}, map[string]interface{}) {
 	t.Helper()
 	postgresql := postgresqlSection(t, PostgreSQLClusterOpts{
-		ProjectID: "proj-guard", Namespace: "ns-guard",
+		ProjectID: "proj-guard", Infra: domain.NewInfraNames("proj-guard"), Namespace: "ns-guard",
 		Tier:       config.TierConfig{CPU: "0.5", Memory: "512Mi", StorageSize: "5Gi", Instances: 1, StatementTimeout: "15s"},
 		Parameters: tenant,
 	})

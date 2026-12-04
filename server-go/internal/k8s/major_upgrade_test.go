@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"testing"
 	"time"
 
@@ -89,7 +90,7 @@ func TestBuildArchiveObjectStoreRefusesAStoreItCannotRead(t *testing.T) {
 
 func clusterFixture() *unstructured.Unstructured {
 	cluster := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
-		ProjectID: "proj", Namespace: "org-proj", ImageName: "excalibase/postgresql:16@sha256:aa",
+		ProjectID: "proj", Infra: domain.NewInfraNames("proj"), Namespace: "org-proj", ImageName: "excalibase/postgresql:16@sha256:aa",
 		Backup: &BackupOpts{Schedule: "0 0 * * *", RetentionDays: 7, Bucket: "bkt", SecretName: BackupCredentialsSecretName},
 	})
 	return cluster
@@ -108,7 +109,7 @@ func TestSetClusterArchiveChangesImageAndArchiverTogether(t *testing.T) {
 }
 
 func TestSetClusterArchiveRefusesAClusterThatArchivesNowhere(t *testing.T) {
-	cluster := BuildPostgreSQLCluster(PostgreSQLClusterOpts{ProjectID: "proj", Namespace: "org-proj", ImageName: "img:16@sha256:aa"})
+	cluster := BuildPostgreSQLCluster(PostgreSQLClusterOpts{ProjectID: "proj", Infra: domain.NewInfraNames("proj"), Namespace: "org-proj", ImageName: "img:16@sha256:aa"})
 	if err := SetClusterArchive(cluster, "registry.example/pg:17@sha256:bb", "s", "pg17"); !errors.Is(err, ErrClusterHasNoArchive) {
 		t.Fatalf("err = %v", err)
 	}
@@ -173,7 +174,7 @@ func TestMajorUpgradeJobState(t *testing.T) {
 
 func TestRecoverySourceReadsTheArchiveItIsGiven(t *testing.T) {
 	opts := RestoreClusterOpts{
-		Cluster: PostgreSQLClusterOpts{ProjectID: "copy", Namespace: "org-copy", ImageName: "img:16@sha256:aa",
+		Cluster: PostgreSQLClusterOpts{ProjectID: "copy", Infra: domain.NewInfraNames("copy"), Namespace: "org-copy", ImageName: "img:16@sha256:aa",
 			Tier: config.TierConfig{Instances: 1, StorageSize: "1Gi", CPU: "1", Memory: "1Gi"}},
 		SourceProjectID: "proj",
 		SourceArchive:   "pg16",

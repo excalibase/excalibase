@@ -27,7 +27,7 @@ func (h *rotationHarness) seedSchedule(t *testing.T, status string) {
 	if err := h.store.Update(inst); err != nil {
 		t.Fatal(err)
 	}
-	backup, err := k8s.BuildScheduledBackup(rotProject, rotNamespace, "0 2 * * *")
+	backup, err := k8s.BuildScheduledBackup(domain.NewInfraNames(rotProject), rotNamespace, "0 2 * * *")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,7 @@ func (h *rotationHarness) scheduleSuspended() bool {
 }
 
 func (h *rotationHarness) seedFailedBackup(name, message string) {
-	backup := k8s.BuildManualBackup(rotProject, rotNamespace, name)
+	backup := k8s.BuildManualBackup(domain.NewInfraNames(rotProject), rotNamespace, name)
 	_ = unstructured.SetNestedField(backup.Object, "failed", "status", "phase")
 	_ = unstructured.SetNestedField(backup.Object, message, "status", "error")
 	h.kube.CRDs[rotNamespace+"/"+name] = backup

@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"strconv"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -18,21 +19,21 @@ type ciliumIngressPolicySpec struct {
 
 // PublicDBIngressPolicyName is the policy that lets outside traffic through a
 // project's namespace isolation while its public endpoint is on.
-func PublicDBIngressPolicyName(projectID string) string {
-	return projectID + "-db-public-ingress"
+func PublicDBIngressPolicyName(names domain.InfraNames) string {
+	return names.PublicDBIngressPolicy()
 }
 
 // PostgresInstanceSelector selects a project's CNPG instance pods.
-func PostgresInstanceSelector(projectID string) map[string]string {
-	return map[string]string{"cnpg.io/cluster": projectID + postgresSuffix, "cnpg.io/podRole": "instance"}
+func PostgresInstanceSelector(names domain.InfraNames) map[string]string {
+	return map[string]string{"cnpg.io/cluster": names.PostgresCluster(), "cnpg.io/podRole": "instance"}
 }
 
 // MySQLInstanceSelector selects a MySQL project's MOCO mysqld pods (ADR 0041).
-func MySQLInstanceSelector(projectID string) map[string]string {
+func MySQLInstanceSelector(names domain.InfraNames) map[string]string {
 	return map[string]string{
 		"app.kubernetes.io/created-by": "moco",
 		"app.kubernetes.io/name":       "mysql",
-		"app.kubernetes.io/instance":   MySQLClusterName(projectID),
+		mocoInstanceLabel:              names.MySQLCluster(),
 	}
 }
 
@@ -50,7 +51,7 @@ func (c *Client) EnsurePublicDBIngressPolicy(ctx context.Context, namespace, pro
 // policy is already closed.
 func (c *Client) DeletePublicDBIngressPolicy(ctx context.Context, namespace, projectID string) error {
 	err := c.dynamicClient.Resource(CiliumNetworkPolicyGVR).Namespace(namespace).
-		Delete(ctx, PublicDBIngressPolicyName(projectID), metav1.DeleteOptions{})
+		Delete(ctx, PublicDBIngressPolicyName(domain.NewInfraNames(projectID)), metav1.DeleteOptions{})
 	if err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("delete public database ingress policy: %w", err)
 	}
@@ -73,7 +74,7 @@ func buildPublicDBIngressPolicy(namespace, projectID string, selector map[string
 	policy := &unstructured.Unstructured{Object: map[string]interface{}{"spec": content}}
 	policy.SetAPIVersion(CiliumNetworkPolicyGVR.GroupVersion().String())
 	policy.SetKind(ciliumPolicyKind)
-	policy.SetName(PublicDBIngressPolicyName(projectID))
+	policy.SetName(PublicDBIngressPolicyName(domain.NewInfraNames(projectID)))
 	policy.SetNamespace(namespace)
 	policy.SetLabels(map[string]string{
 		dbEndpointManagedByLabel: dbEndpointManagedByValue,

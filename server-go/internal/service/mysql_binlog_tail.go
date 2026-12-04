@@ -103,7 +103,7 @@ func (a *MySQLBackupAdapter) replayTail(ctx context.Context, namespace, projectI
 	if a.streamer == nil {
 		return errors.New("replaying shipped binlogs needs pod exec, which is not wired")
 	}
-	cluster, err := a.kube.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(projectID))
+	cluster, err := a.kube.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(domain.NewInfraNames(projectID)))
 	if err != nil {
 		return fmt.Errorf("read the restored cluster: %w", err)
 	}

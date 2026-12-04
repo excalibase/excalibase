@@ -33,7 +33,7 @@ func sourceInstance() *domain.DatabaseInstance {
 
 func restoredBarmanStore(t *testing.T, mock *k8s.MockClient) map[string]interface{} {
 	t.Helper()
-	obj, ok := mock.CRDs["org-dst/"+k8s.RecoverySourceObjectStoreName("dst")]
+	obj, ok := mock.CRDs["org-dst/"+k8s.RecoverySourceObjectStoreName(domain.NewInfraNames("dst"))]
 	if !ok {
 		t.Fatalf("recovery source store not applied; CRDs=%v", mock.CRDs)
 	}
@@ -134,7 +134,7 @@ func TestK8sRestoreStillProceedsForPlainPostgres(t *testing.T) {
 	if resp.ProjectID != "dst" || resp.Status != "ACTIVE" {
 		t.Errorf("response: %+v", resp)
 	}
-	if _, ok := mock.Secrets["org-dst/"+k8s.DocumentDBCredentialSecretName("dst")]; ok {
+	if _, ok := mock.Secrets["org-dst/"+k8s.DocumentDBCredentialSecretName(domain.NewInfraNames("dst"))]; ok {
 		t.Error("a plain project must get no gateway credential Secret")
 	}
 	if len(mock.DocumentDBServices) != 0 {

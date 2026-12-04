@@ -49,7 +49,7 @@ func newClusterChangeFixture(t *testing.T) *clusterChangeFixture {
 	}
 	mock := k8s.NewMockClient()
 	cluster := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{
-		ProjectID: "test-db", Namespace: "org1-test-db",
+		ProjectID: "test-db", Infra: domain.NewInfraNames("test-db"), Namespace: "org1-test-db",
 		Tier: config.TierConfig{Instances: 1, StorageSize: "2Gi", Memory: "512Mi", CPU: "0.5", StatementTimeout: "15s"},
 	})
 	if err := mock.ApplyCRD(context.Background(), k8s.CNPGClusterGVR, "org1-test-db", cluster); err != nil {
@@ -457,7 +457,7 @@ func TestSetCopies_MySQLGrowsOnlyWhenTheBodyAcceptsTheWritePause(t *testing.T) {
 
 // mysqlReplicas reads spec.replicas of the project's MOCO cluster in org1.
 func mysqlReplicas(mock *k8s.MockClient, projectID string) int64 {
-	cluster := mock.CRDs["org1-"+projectID+"/"+k8s.MySQLClusterName(projectID)]
+	cluster := mock.CRDs["org1-"+projectID+"/"+k8s.MySQLClusterName(domain.NewInfraNames(projectID))]
 	replicas, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "replicas")
 	return replicas
 }

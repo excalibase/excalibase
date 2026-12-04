@@ -176,7 +176,7 @@ func (s *ProvisioningService) reconcileProject(ctx context.Context, projectID st
 		return err
 	}
 	roleSQL += mintedSQL
-	exec := s.roleSQLExecer(spec.namespace, spec.projectID+primaryPodSuffix)
+	exec := s.roleSQLExecer(spec.namespace, inst.Infra.PostgresPrimaryPod())
 	driftSQL, err := s.passwordRepairFor(ctx, exec, inst)
 	if err != nil {
 		return err

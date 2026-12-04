@@ -11,12 +11,12 @@ import (
 // A database's infrastructure names are stored per database (EXC-947). A name
 // built from the project id at the point of use would stop matching the
 // cluster the day a database's public id changes. Names come from
-// domain.InfraNames; the baseline below lists what is not moved yet.
+// domain.InfraNames.
 var inlineNameBuilders = []*regexp.Regexp{
 	// projectID + "-postgres-rw", projectID+postgresClusterSuffix, MySQLVolumePrefix + projectID + "-mysql"
-	regexp.MustCompile(`\b(?:\w+\.)?(?:[pP]rojectID|newProject|TargetProjectID)\s*\+\s*(?:"-|\w*[sS]uffix\b)`),
-	// fmt.Sprintf("%s-postgres-rw.%s.svc", projectID, ...) and "excalibase-%s-mysql"
-	regexp.MustCompile(`"(?:excalibase-)?%s-(?:postgres|mysql|documentdb|cdc|network|backup|walg|watcher|restore)`),
+	regexp.MustCompile(`\b(?:\w+\.)?(?:[pP]rojectID|newProject|TargetProjectID|ProjectName)\s*\+\s*(?:"-|\w*[sS]uffix\b)`),
+	// fmt.Sprintf("%s-postgres-1.%s.svc", projectID, ...) and "excalibase-%s-mysql"
+	regexp.MustCompile(`"[^"]*%s-(?:postgres|mysql|documentdb|cdc|network|backup|walg|watcher|restore)`),
 }
 
 // A file listed here builds names that are not a database's: the reason is next to it.
@@ -25,47 +25,10 @@ var inlineNameAllowList = map[string]string{
 	"internal/sites/preview_access.go":       "key of a site-preview slot in the app-access table, not an infra object",
 }
 
-// Files still deriving names from the project id, with how many lines each.
-// The count may only go down, and a file that reaches zero must leave the list.
-var inlineNameBaseline = map[string]int{
-	"cmd/server/cli.go":                               1,
-	"internal/domain/db_endpoint.go":                  1,
-	"internal/domain/db_read_address.go":              2,
-	"internal/domain/documentdb_endpoint.go":          1,
-	"internal/k8s/backup_suspend.go":                  2,
-	"internal/k8s/barman_cloud.go":                    2,
-	"internal/k8s/crd_builder.go":                     6,
-	"internal/k8s/db_public_ingress.go":               2,
-	"internal/k8s/documentdb_endpoint.go":             2,
-	"internal/k8s/mock.go":                            2,
-	"internal/k8s/moco_cluster.go":                    1,
-	"internal/provisioner/docker_documentdb.go":       2,
-	"internal/provisioner/docker_mysql_spec.go":       2,
-	"internal/provisioner/docker_watcher.go":          1,
-	"internal/provisioner/postgresql.go":              14,
-	"internal/provisioner/watcher_cert.go":            2,
-	"internal/service/backup_adapter_k8s_in_place.go": 1,
-	"internal/service/backup_runner_walg.go":          1,
-	"internal/service/db_read_address.go":             1,
-	"internal/service/metrics.go":                     1,
-	"internal/service/network_policy.go":              1,
-	"internal/service/owner_secret.go":                1,
-	"internal/service/platform_role_certs.go":         1,
-	"internal/service/platform_schema_reconcile.go":   1,
-	"internal/service/project_registration.go":        1,
-	"internal/service/provisioning_ops.go":            3,
-}
-
-func TestNoNewInlineNameBuilders(t *testing.T) {
-	found := scanInlineBuilders(t)
-	for rel, count := range found {
-		if count > inlineNameBaseline[rel] {
-			t.Errorf("%s builds %d infra names from the project id (baseline %d); use the stored name from domain.InfraNames", rel, count, inlineNameBaseline[rel])
-		}
-	}
-	for rel, allowed := range inlineNameBaseline {
-		if found[rel] < allowed {
-			t.Errorf("%s now builds %d (baseline %d): lower the baseline", rel, found[rel], allowed)
+func TestNoInlineNameBuilders(t *testing.T) {
+	for rel, count := range scanInlineBuilders(t) {
+		if count > 0 {
+			t.Errorf("%s builds %d infra names from the project id; use the stored name from domain.InfraNames", rel, count)
 		}
 	}
 }
@@ -106,6 +69,49 @@ func countInlineBuilders(source string) int {
 				break
 			}
 		}
+	}
+	return count
+}
+
+// Code that holds only a project id derives the names from it with
+// NewInfraNames. That equals the stored names while the key never changes
+// (EXC-947); each such site moves to the instance's stored names as its caller
+// gains the instance. The count may only go down.
+const derivationPointsBaseline = 124
+
+func TestDerivationFromTheProjectIDOnlyShrinks(t *testing.T) {
+	root := filepath.Join("..", "..")
+	count := 0
+	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		if err != nil || info.IsDir() || !strings.HasSuffix(rel, ".go") || strings.HasSuffix(rel, "_test.go") || strings.HasPrefix(rel, "internal/domain/") {
+			return err
+		}
+		source, readErr := os.ReadFile(path)
+		count += countDerivations(string(source))
+		return readErr
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count > derivationPointsBaseline {
+		t.Errorf("%d NewInfraNames derivations from a project id, baseline %d: pass the instance's stored names instead", count, derivationPointsBaseline)
+	}
+	if count < derivationPointsBaseline {
+		t.Errorf("%d derivations, baseline %d: lower derivationPointsBaseline", count, derivationPointsBaseline)
+	}
+}
+
+// countDerivations counts the code lines that derive names from a project id,
+// by NewInfraNames or by writing an InfraNames literal; comments do not count.
+func countDerivations(source string) int {
+	count := 0
+	for _, line := range strings.Split(source, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "//") {
+			continue
+		}
+		count += strings.Count(line, "NewInfraNames(") + strings.Count(line, "InfraNames{")
 	}
 	return count
 }

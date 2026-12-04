@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"strings"
 	"testing"
 )
@@ -66,7 +67,7 @@ func TestCNPGBackupScheduleAddsTheSecondsField(t *testing.T) {
 }
 
 func TestBuildScheduledBackupWritesTheSixFieldForm(t *testing.T) {
-	obj, err := BuildScheduledBackup("p", "ns", "0 3 * * *")
+	obj, err := BuildScheduledBackup(domain.NewInfraNames("p"), "ns", "0 3 * * *")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +78,7 @@ func TestBuildScheduledBackupWritesTheSixFieldForm(t *testing.T) {
 }
 
 func TestBuildScheduledBackupRefusesAnInvalidSchedule(t *testing.T) {
-	obj, err := BuildScheduledBackup("p", "ns", "0 0 2 * * *")
+	obj, err := BuildScheduledBackup(domain.NewInfraNames("p"), "ns", "0 0 2 * * *")
 	if !errors.Is(err, ErrInvalidBackupSchedule) || obj != nil {
 		t.Fatalf("got %v, %v; want no object and ErrInvalidBackupSchedule", obj, err)
 	}

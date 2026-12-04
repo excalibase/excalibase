@@ -37,7 +37,7 @@ func postgresVolume(inst *domain.DatabaseInstance) databaseVolume {
 }
 
 func mysqlVolume(inst *domain.DatabaseInstance) databaseVolume {
-	return databaseVolume{selector: k8s.MySQLPodSelector(inst.ProjectID), prefix: "moco-" + k8s.MySQLClusterName(inst.ProjectID) + "-",
+	return databaseVolume{selector: k8s.MySQLPodSelector(inst.Infra), prefix: "moco-" + k8s.MySQLClusterName(inst.Infra) + "-",
 		container: mysqlContainer, dir: mysqlDataDir, roleLabel: mocoRoleLabel, containerUsage: true}
 }
 

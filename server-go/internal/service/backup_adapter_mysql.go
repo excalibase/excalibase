@@ -108,7 +108,7 @@ func (a *MySQLBackupAdapter) SetNameLock(lock func(key int64) storage.LeaderLock
 
 // TriggerManual starts a run now from MOCO's CronJob.
 func (a *MySQLBackupAdapter) TriggerManual(ctx context.Context, inst *domain.DatabaseInstance) (BackupRef, error) {
-	cron, err := a.kube.GetCRD(ctx, k8s.CronJobGVR, inst.Namespace, k8s.MySQLBackupCronJobName(inst.ProjectID))
+	cron, err := a.kube.GetCRD(ctx, k8s.CronJobGVR, inst.Namespace, k8s.MySQLBackupCronJobName(inst.Infra))
 	if err != nil {
 		return BackupRef{}, fmt.Errorf("the project's backup schedule is not running: %w", err)
 	}
@@ -330,7 +330,7 @@ func (a *MySQLBackupAdapter) backups(ctx context.Context, inst *domain.DatabaseI
 	if err != nil {
 		return nil, err
 	}
-	prefix := k8s.MOCOBackupPrefix(inst.Namespace, inst.ProjectID)
+	prefix := k8s.MOCOBackupPrefix(inst.Namespace, inst.Infra)
 	list := listObjectsOf(objects)
 	var all []StoredObject
 	token := ""

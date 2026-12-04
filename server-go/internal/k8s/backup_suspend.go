@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -17,7 +18,7 @@ const HibernatedBackupFailure = "cannot backup a hibernated cluster"
 const suspendFlipAttempts = 5
 
 // ScheduledBackupName is the name of a project's nightly schedule.
-func ScheduledBackupName(projectID string) string { return projectID + "-postgres-backup" }
+func ScheduledBackupName(names domain.InfraNames) string { return names.ScheduledBackup() }
 
 // SetScheduledBackupSuspended turns a project's nightly schedule off or on. A
 // paused project's cluster is hibernated and CNPG fails every backup of it, so
@@ -38,7 +39,7 @@ func flipScheduledBackup(ctx context.Context, client KubeClient, namespace, proj
 	if err != nil {
 		return fmt.Errorf("list scheduled backups: %w", err)
 	}
-	name := ScheduledBackupName(projectID)
+	name := ScheduledBackupName(domain.NewInfraNames(projectID))
 	for _, schedule := range schedules {
 		if schedule.GetName() != name {
 			continue
@@ -66,7 +67,7 @@ func ScheduledBackupSuspended(ctx context.Context, client KubeClient, namespace,
 		return false, fmt.Errorf("list scheduled backups: %w", err)
 	}
 	for _, schedule := range schedules {
-		if schedule.GetName() == ScheduledBackupName(projectID) {
+		if schedule.GetName() == ScheduledBackupName(domain.NewInfraNames(projectID)) {
 			suspended, _, _ := unstructured.NestedBool(schedule.Object, "spec", "suspend")
 			return suspended, nil
 		}
@@ -77,8 +78,8 @@ func ScheduledBackupSuspended(ctx context.Context, client KubeClient, namespace,
 // ClusterHibernated reports whether the project's CNPG cluster carries
 // cnpg.io/hibernation=on. A cluster that cannot be read is an error: guessing
 // either way would suspend or start backups on no evidence.
-func ClusterHibernated(ctx context.Context, client KubeClient, namespace, projectID string) (bool, error) {
-	cluster, err := client.GetCRD(ctx, CNPGClusterGVR, namespace, projectID+"-postgres")
+func ClusterHibernated(ctx context.Context, client KubeClient, namespace string, names domain.InfraNames) (bool, error) {
+	cluster, err := client.GetCRD(ctx, CNPGClusterGVR, namespace, names.PostgresCluster())
 	if err != nil {
 		return false, fmt.Errorf("get cluster for hibernation state: %w", err)
 	}

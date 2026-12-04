@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	corev1 "k8s.io/api/core/v1"
@@ -83,20 +84,20 @@ func gatewayServing(pod *corev1.Pod) bool {
 
 // DocumentDBServiceName is the in-cluster Service for a project's gateway; the
 // operator's read-write Service carries only the Postgres port.
-func DocumentDBServiceName(projectID string) string {
-	return projectID + "-documentdb"
+func DocumentDBServiceName(names domain.InfraNames) string {
+	return names.DocumentDBService()
 }
 
 // DocumentDBServiceHost is the name an in-cluster client dials for the gateway.
-func DocumentDBServiceHost(projectID, namespace string) string {
-	return fmt.Sprintf("%s.%s.svc.cluster.local", DocumentDBServiceName(projectID), namespace)
+func DocumentDBServiceHost(names domain.InfraNames, namespace string) string {
+	return fmt.Sprintf("%s.%s.svc.cluster.local", DocumentDBServiceName(names), namespace)
 }
 
 // EnsureDocumentDBService creates or re-renders the gateway's ClusterIP
 // Service. The selector is copied from the read-write Service so it follows
 // whichever pod the operator labels primary.
 func (c *Client) EnsureDocumentDBService(ctx context.Context, namespace, projectID string) error {
-	selector, err := c.readWriteSelector(ctx, namespace, projectID+postgresSuffix+"-rw")
+	selector, err := c.readWriteSelector(ctx, namespace, domain.NewInfraNames(projectID).PostgresService("rw"))
 	if err != nil {
 		return err
 	}
@@ -125,7 +126,7 @@ func (c *Client) EnsureDocumentDBService(ctx context.Context, namespace, project
 func buildDocumentDBService(namespace, projectID string, selector map[string]string) *corev1.Service {
 	return &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{
-			Name:      DocumentDBServiceName(projectID),
+			Name:      DocumentDBServiceName(domain.NewInfraNames(projectID)),
 			Namespace: namespace,
 			Labels: map[string]string{
 				dbEndpointManagedByLabel: dbEndpointManagedByValue,

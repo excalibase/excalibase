@@ -24,7 +24,7 @@ var ErrInPlaceNothingToRebuild = errors.New("the project's database cluster and 
 
 // inPlaceTemplateSecret holds the cluster's definition while it is replaced,
 // so a replace interrupted after the delete can rebuild it.
-func inPlaceTemplateSecret(projectID string) string { return projectID + "-restore-template" }
+func inPlaceTemplateSecret(names domain.InfraNames) string { return names.RestoreTemplateSecret() }
 
 // keptClusterSecrets are what the replacement adopts from the deleted
 // cluster: the CA every platform client certificate is signed by, and the
@@ -105,7 +105,7 @@ func (a *K8sBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.Dat
 	if err := provisioner.EnsureDocumentDBService(ctx, a.k8sClient, inst.Namespace, inst.ProjectID, inst.DocumentDB); err != nil {
 		return err
 	}
-	if err := a.k8sClient.DeleteSecret(ctx, inst.Namespace, inPlaceTemplateSecret(inst.ProjectID)); err != nil {
+	if err := a.k8sClient.DeleteSecret(ctx, inst.Namespace, inPlaceTemplateSecret(inst.Infra)); err != nil {
 		log.Printf("in-place restore %s: remove the saved cluster definition: %v", inst.ProjectID, err)
 	}
 	return nil
@@ -114,7 +114,7 @@ func (a *K8sBackupAdapter) ReplaceDatabase(ctx context.Context, inst *domain.Dat
 // clusterTemplate is the definition the replacement is built from: the one an
 // earlier, interrupted replace saved, or else the live cluster, saved now.
 func (a *K8sBackupAdapter) clusterTemplate(ctx context.Context, inst *domain.DatabaseInstance, name string) (*unstructured.Unstructured, error) {
-	secretName := inPlaceTemplateSecret(inst.ProjectID)
+	secretName := inPlaceTemplateSecret(inst.Infra)
 	if saved, err := a.k8sClient.GetSecret(ctx, inst.Namespace, secretName); err == nil && len(saved[inPlaceTemplateKey]) > 0 {
 		template := &unstructured.Unstructured{}
 		if err := template.UnmarshalJSON(saved[inPlaceTemplateKey]); err != nil {

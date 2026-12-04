@@ -31,7 +31,7 @@ func TestLogSearchTermIsALiteralCaseInsensitiveLineFilter(t *testing.T) {
 		"`backtick`",
 	} {
 		t.Run(term, func(t *testing.T) {
-			logql := projectLogQL(postgresLogSelector("org1-proj-a", "proj-a"), term)
+			logql := projectLogQL(postgresLogSelector("org1-proj-a", domain.NewInfraNames("proj-a")), term)
 			selector := `{namespace="org1-proj-a",cnpg_io_cluster="proj-a-postgres"}`
 			if !strings.HasPrefix(logql, selector+" |~ ") {
 				t.Fatalf("logql = %s, want the project selector then one line filter", logql)
@@ -52,7 +52,7 @@ func TestLogSearchTermIsALiteralCaseInsensitiveLineFilter(t *testing.T) {
 			}
 		})
 	}
-	if got := projectLogQL(postgresLogSelector("org1-proj-a", "proj-a"), ""); got != `{namespace="org1-proj-a",cnpg_io_cluster="proj-a-postgres"}` {
+	if got := projectLogQL(postgresLogSelector("org1-proj-a", domain.NewInfraNames("proj-a")), ""); got != `{namespace="org1-proj-a",cnpg_io_cluster="proj-a-postgres"}` {
 		t.Fatalf("no term: %s", got)
 	}
 }

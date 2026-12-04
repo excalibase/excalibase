@@ -166,7 +166,7 @@ func newEndpointHarness(t *testing.T, status string) *endpointHarness {
 	kube.Secrets[endpointNamespace+"/"+endpointProject+"-postgres-ca"] = map[string][]byte{"ca.crt": []byte("-----BEGIN CERTIFICATE-----")}
 	inst := endpointInstance(status)
 	kube.CRDs[endpointNamespace+"/"+endpointProject+"-postgres"] = k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{
-		ProjectID: endpointProject, Namespace: endpointNamespace, DatabaseName: "appdb",
+		ProjectID: endpointProject, Infra: domain.NewInfraNames(endpointProject), Namespace: endpointNamespace, DatabaseName: "appdb",
 	})
 	svc := NewDBEndpointService(DBEndpointServiceConfig{
 		Endpoints:    store,
@@ -192,7 +192,7 @@ func (s *stubInstanceLookup) FindByProjectID(projectID string) (*domain.Database
 
 func (h *endpointHarness) serviceExists(t *testing.T) bool {
 	t.Helper()
-	exists, err := h.kube.PublicDBServiceExists(context.Background(), endpointNamespace, domain.DBEndpointServiceName(endpointProject))
+	exists, err := h.kube.PublicDBServiceExists(context.Background(), endpointNamespace, domain.DBEndpointServiceName(domain.NewInfraNames(endpointProject)))
 	if err != nil {
 		t.Fatalf("PublicDBServiceExists: %v", err)
 	}

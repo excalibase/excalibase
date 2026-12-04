@@ -98,13 +98,13 @@ func TestMySQLRestorePastTheBackupNeedsEveryShippedFile(t *testing.T) {
 	if !errors.Is(err, ErrRestoreTargetInvalid) || !strings.Contains(err.Error(), "binlog.000004") {
 		t.Fatalf("a restore without binlog.000004: %v", err)
 	}
-	if _, created := lab.mock.CRDs[restoredNS+"/"+k8s.MySQLClusterName(restoredProject)]; created {
+	if _, created := lab.mock.CRDs[restoredNS+"/"+k8s.MySQLClusterName(domain.NewInfraNames(restoredProject))]; created {
 		t.Fatal("a cluster was created for a restore that cannot finish")
 	}
 }
 
 func TestMySQLRestoreAtPlansWithoutABaseOrAMark(t *testing.T) {
-	backups := readMySQLBackups(sourceKeys(), k8s.MOCOBackupPrefix(mysqlSourceNS, mysqlSourceProject))
+	backups := readMySQLBackups(sourceKeys(), k8s.MOCOBackupPrefix(mysqlSourceNS, domain.NewInfraNames(mysqlSourceProject)))
 	if _, _, err := mysqlRestoreAt(backups, nil, at(0, 0).Add(-time.Hour)); !errors.Is(err, ErrRestoreTargetInvalid) {
 		t.Errorf("before the first backup: %v", err)
 	}

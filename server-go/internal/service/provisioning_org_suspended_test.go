@@ -67,7 +67,7 @@ func TestAddDatabase_RefusedWhileTheOrgOwnerIsSuspended(t *testing.T) {
 func TestUpgradeVersion_RefusedWhileTheOrgOwnerIsSuspended(t *testing.T) {
 	svc, _, mock := setupOpsTest(t)
 	mock.ApplyCRD(context.Background(), k8s.CNPGClusterGVR, testOpsDBNS, k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{
-		ProjectID: testOpsDB, Namespace: testOpsDBNS,
+		ProjectID: testOpsDB, Infra: domain.NewInfraNames(testOpsDB), Namespace: testOpsDBNS,
 		Tier: config.TierConfig{Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5"},
 	}))
 	suspendedOwnerGuard(svc, "org1")

@@ -143,7 +143,7 @@ func (lab *mocoLab) writeStaticAccess(t *testing.T, namespace, name string) {
 // configuration turns autocommit off.
 func (lab *mocoLab) sql(ctx context.Context, t *testing.T, namespace, project string, statements ...string) string {
 	t.Helper()
-	cluster, err := lab.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(project))
+	cluster, err := lab.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(domain.NewInfraNames(project)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,7 +183,7 @@ func (lab *mocoLab) backupOnce(ctx context.Context, t *testing.T) error {
 		if err != nil || status != backupStatusCompleted {
 			return false, nil
 		}
-		cluster, err := lab.client.GetCRD(ctx, k8s.MOCOClusterGVR, lab.namespace, k8s.MySQLClusterName(lab.project))
+		cluster, err := lab.client.GetCRD(ctx, k8s.MOCOClusterGVR, lab.namespace, k8s.MySQLClusterName(domain.NewInfraNames(lab.project)))
 		if err != nil {
 			return false, nil
 		}
@@ -198,7 +198,7 @@ func (lab *mocoLab) requireHealthy(ctx context.Context, t *testing.T) {
 		return
 	}
 	err := lab.adapter.poller.WaitUntilReady(ctx, "healthy", func(ctx context.Context) (bool, error) {
-		cluster, err := lab.client.GetCRD(ctx, k8s.MOCOClusterGVR, lab.namespace, k8s.MySQLClusterName(lab.project))
+		cluster, err := lab.client.GetCRD(ctx, k8s.MOCOClusterGVR, lab.namespace, k8s.MySQLClusterName(domain.NewInfraNames(lab.project)))
 		return err == nil && k8s.MySQLClusterHealthy(cluster), nil
 	})
 	if err != nil {

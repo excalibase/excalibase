@@ -120,7 +120,7 @@ func guardOn(svc *DBEndpointService, flagOn bool, datapath string) *fakeBanStore
 
 func (h *endpointHarness) publicSpec(t *testing.T) (specView, bool) {
 	t.Helper()
-	spec, ok := h.kube.PublicDBServices[endpointNamespace+"/"+domain.DBEndpointServiceName(endpointProject)]
+	spec, ok := h.kube.PublicDBServices[endpointNamespace+"/"+domain.DBEndpointServiceName(domain.NewInfraNames(endpointProject))]
 	return specView{ranges: spec.SourceRanges, deny: spec.DenySourceRanges, noNodePorts: spec.NoNodePorts}, ok
 }
 
@@ -349,7 +349,7 @@ func TestEveryPublicServiceOfADocumentDBProjectCarriesTheDenyList(t *testing.T) 
 	if _, err := f.svc.AddBan(ctx, f.inst.ProjectID, testBan(t, f.inst.ProjectID, "203.0.113.7", 2)); err != nil {
 		t.Fatalf("AddBan: %v", err)
 	}
-	for _, name := range []string{domain.DBEndpointServiceName(f.inst.ProjectID), domain.DBEndpointMongoServiceName(f.inst.ProjectID)} {
+	for _, name := range []string{domain.DBEndpointServiceName(f.inst.Infra), domain.DBEndpointMongoServiceName(f.inst.Infra)} {
 		spec, ok := f.kube.PublicDBServices[f.inst.Namespace+"/"+name]
 		if !ok || !spec.DenySourceRanges || !slices.Equal(spec.SourceRanges, []string{"203.0.113.7/32"}) {
 			t.Errorf("%s: %+v", name, spec)
@@ -720,11 +720,11 @@ func TestABanOneOfTheProjectsServicesRefusesLeavesNoneCarryingIt(t *testing.T) {
 	if _, err := f.svc.SetPublic(ctx, f.inst.ProjectID, true); err != nil {
 		t.Fatalf("SetPublic: %v", err)
 	}
-	f.kube.EnsurePublicDBFailOnce = domain.DBEndpointMongoServiceName(f.inst.ProjectID)
+	f.kube.EnsurePublicDBFailOnce = domain.DBEndpointMongoServiceName(f.inst.Infra)
 	if _, err := f.svc.AddBan(ctx, f.inst.ProjectID, testBan(t, f.inst.ProjectID, "203.0.113.7", 2)); err == nil {
 		t.Fatal("want the refused Service reported")
 	}
-	for _, name := range []string{domain.DBEndpointServiceName(f.inst.ProjectID), domain.DBEndpointMongoServiceName(f.inst.ProjectID)} {
+	for _, name := range []string{domain.DBEndpointServiceName(f.inst.Infra), domain.DBEndpointMongoServiceName(f.inst.Infra)} {
 		if spec := f.kube.PublicDBServices[f.inst.Namespace+"/"+name]; spec.DenySourceRanges || spec.SourceRanges != nil {
 			t.Errorf("%s still carries a ban nobody recorded: %+v", name, spec)
 		}

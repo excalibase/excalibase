@@ -1,6 +1,7 @@
 package k8s
 
 import (
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"slices"
 	"testing"
 
@@ -54,10 +55,10 @@ func assertMySQLCA(t *testing.T, objects []MySQLTLSObject) {
 	if policy, _, _ := unstructured.NestedString(ca.Object, "spec", "privateKey", "rotationPolicy"); policy != "Never" {
 		t.Errorf("CA key rotation %q: a renewed CA with a new key would strand every client holding the old one", policy)
 	}
-	if secret, _, _ := unstructured.NestedString(ca.Object, "spec", "secretName"); secret != MySQLCASecretName("proj-abc") {
+	if secret, _, _ := unstructured.NestedString(ca.Object, "spec", "secretName"); secret != MySQLCASecretName(domain.NewInfraNames("proj-abc")) {
 		t.Errorf("CA secret %q", secret)
 	}
-	if issuer, _, _ := unstructured.NestedString(tlsObject(t, objects, "Issuer", "proj-abc-mysql-ca-issuer").Object, "spec", "ca", "secretName"); issuer != MySQLCASecretName("proj-abc") {
+	if issuer, _, _ := unstructured.NestedString(tlsObject(t, objects, "Issuer", "proj-abc-mysql-ca-issuer").Object, "spec", "ca", "secretName"); issuer != MySQLCASecretName(domain.NewInfraNames("proj-abc")) {
 		t.Errorf("CA issuer signs with %q", issuer)
 	}
 }
@@ -66,7 +67,7 @@ func assertMySQLServerCertificate(t *testing.T, objects []MySQLTLSObject) {
 	t.Helper()
 	server := tlsObject(t, objects, "Certificate", "proj-abc-mysql-server")
 	for field, want := range map[string]string{
-		"secretName": MySQLServerTLSSecretName("proj-abc"), "duration": "2160h", "renewBefore": "720h",
+		"secretName": MySQLServerTLSSecretName(domain.NewInfraNames("proj-abc")), "duration": "2160h", "renewBefore": "720h",
 	} {
 		if got, _, _ := unstructured.NestedString(server.Object, "spec", field); got != want {
 			t.Errorf("server %s %q, want %q", field, got, want)
@@ -77,7 +78,7 @@ func assertMySQLServerCertificate(t *testing.T, objects []MySQLTLSObject) {
 	}
 	names, _, _ := unstructured.NestedStringSlice(server.Object, "spec", "dnsNames")
 	for _, name := range []string{
-		MySQLPrimaryHost("proj-abc", "org-proj-abc"), MySQLReplicaHost("proj-abc", "org-proj-abc"),
+		MySQLPrimaryHost(domain.NewInfraNames("proj-abc"), "org-proj-abc"), MySQLReplicaHost(domain.NewInfraNames("proj-abc"), "org-proj-abc"),
 		"moco-proj-abc-mysql-primary.org-proj-abc.svc", "moco-proj-abc-mysql-primary",
 		"*.moco-proj-abc-mysql.org-proj-abc.svc.cluster.local", "proj-abc.db.example.com",
 	} {
@@ -104,7 +105,7 @@ func TestMySQLTLSCommonNamesFitCertManagerLimit(t *testing.T) {
 	}
 	server := tlsObject(t, BuildMySQLTLS(opts), "Certificate", "proj-so9odu5s4g-mysql-server")
 	names, _, _ := unstructured.NestedStringSlice(server.Object, "spec", "dnsNames")
-	if !slices.Contains(names, MySQLPrimaryHost(opts.ProjectID, opts.Namespace)) {
+	if !slices.Contains(names, MySQLPrimaryHost(domain.NewInfraNames(opts.ProjectID), opts.Namespace)) {
 		t.Errorf("server certificate lacks the primary host: %v", names)
 	}
 }
@@ -121,7 +122,7 @@ func TestMySQLClusterServesTheIssuedCertificate(t *testing.T) {
 		t.Fatalf("volumes %v", volumes)
 	}
 	secret, _, _ := unstructured.NestedString(volumes[0].(map[string]interface{}), "secret", "secretName")
-	if secret != MySQLServerTLSSecretName("proj-abc") {
+	if secret != MySQLServerTLSSecretName(domain.NewInfraNames("proj-abc")) {
 		t.Errorf("mounted secret %q", secret)
 	}
 	mounts, _, _ := unstructured.NestedSlice(mysqldContainer(t, cluster), "volumeMounts")

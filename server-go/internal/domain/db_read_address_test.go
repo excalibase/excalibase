@@ -12,8 +12,8 @@ func TestReaderRole_IsAnAllocatorRole(t *testing.T) {
 }
 
 func TestReaderServiceName_IsDistinctPerEngine(t *testing.T) {
-	postgres := DBReadAddressServiceName("proj-abcdefghij", PostgreSQL)
-	mysql := DBReadAddressServiceName("proj-abcdefghij", MySQL)
+	postgres := DBReadAddressServiceName(NewInfraNames("proj-abcdefghij"), PostgreSQL)
+	mysql := DBReadAddressServiceName(NewInfraNames("proj-abcdefghij"), MySQL)
 	if postgres != "proj-abcdefghij-postgres-read-public" {
 		t.Errorf("postgres reader service = %q", postgres)
 	}
@@ -21,7 +21,7 @@ func TestReaderServiceName_IsDistinctPerEngine(t *testing.T) {
 		t.Errorf("mysql reader service = %q", mysql)
 	}
 	for _, name := range []string{postgres, mysql} {
-		if name == DBEndpointServiceName("proj-abcdefghij") || len(name) > 63 {
+		if name == DBEndpointServiceName(NewInfraNames("proj-abcdefghij")) || len(name) > 63 {
 			t.Errorf("reader service %q collides with the primary one or is too long", name)
 		}
 	}

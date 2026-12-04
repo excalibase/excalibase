@@ -22,8 +22,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
-const podNameFmt = "%s-postgres-%d"
-
 // MockClient is a test double for KubeClient.
 type MockClient struct {
 	mu                 sync.Mutex
@@ -826,7 +824,7 @@ func (m *MockClient) GetPodMetrics(ctx context.Context, namespace string) ([]Pod
 func (m *MockClient) SetupPostgreSQLMock(projectID, namespace string, instances int) {
 	// Pods ready
 	for i := 1; i <= instances; i++ {
-		podName := fmt.Sprintf(podNameFmt, projectID, i)
+		podName := domain.NewInfraNames(projectID).PostgresPod(i)
 		m.PodReady[namespace+"/"+podName] = true
 		m.Pods[namespace] = append(m.Pods[namespace], corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{Name: podName, Namespace: namespace},
@@ -835,7 +833,7 @@ func (m *MockClient) SetupPostgreSQLMock(projectID, namespace string, instances 
 	}
 
 	// Secret with credentials
-	m.Secrets[namespace+"/"+projectID+"-postgres-app"] = map[string][]byte{
+	m.Secrets[namespace+"/"+domain.NewInfraNames(projectID).PostgresOwnerSecret()] = map[string][]byte{
 		"username": []byte("app"),
 		"password": []byte("testpassword123"),
 		"dbname":   []byte("app"),
@@ -850,7 +848,7 @@ cnpg_pg_settings_setting{name="max_connections"} 100
 cnpg_collector_last_available_backup_timestamp 1711929600
 `
 	for i := 1; i <= instances; i++ {
-		pod := fmt.Sprintf(podNameFmt, projectID, i)
+		pod := domain.NewInfraNames(projectID).PostgresPod(i)
 		m.ExecOutput[namespace+"/"+pod] = metricsOutput
 	}
 
@@ -858,7 +856,7 @@ cnpg_collector_last_available_backup_timestamp 1711929600
 	var podMetrics []PodResourceMetrics
 	for i := 1; i <= instances; i++ {
 		podMetrics = append(podMetrics, PodResourceMetrics{
-			Name:      fmt.Sprintf(podNameFmt, projectID, i),
+			Name:      domain.NewInfraNames(projectID).PostgresPod(i),
 			CPUMillis: 20,
 			MemoryMB:  100,
 		})

@@ -2043,6 +2043,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		go shipper.Run(context.Background())
 	}
 	stopMetricsHistory := wireMetricsHistory(cfg, sqlStore, k8sClient, metricsSvc, alertSvc, requestMetricsSvc, emailSender)
+	watchInfraNames(sqlStore, newInfraNamesAlerts(alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc)))
 	startPoolPressureMonitor(cfg, sqlStore, alertSvc, emailSender)
 	startContainerParity(sqlStore, alertSvc, adminAlertNotifier(cfg, sqlStore, emailSender, alertSvc))
 	startHostPostgresWAL(backupSvc.DockerPostgres(), store, hostWALAlertsOf(cfg, sqlStore, alertSvc, emailSender), leaderLock(sqlStore, hostPostgresWALLockID))
@@ -4121,4 +4122,14 @@ func innerLockOf(store any) func(int64) storage.LeaderLock {
 // that pool stays free for the other lifecycle operations.
 func snapshotExportCap(platformPool int) int {
 	return max(1, platformPool/4)
+}
+
+// watchInfraNames reports databases without stored infra names to the admin alerts. It runs
+// once the alert table is attached, so nothing found earlier lands in the file-backed list.
+func watchInfraNames(sqlStore storage.PlatformStore, alerts *infraNamesAlerts) {
+	if watcher, ok := sqlStore.(interface {
+		ObserveInfraNames(storage.InfraNamesObserver)
+	}); ok {
+		watcher.ObserveInfraNames(alerts)
+	}
 }

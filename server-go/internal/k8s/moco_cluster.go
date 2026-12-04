@@ -3,6 +3,7 @@ package k8s
 import (
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"strconv"
 	"time"
 
@@ -71,35 +72,35 @@ type MySQLClusterOpts struct {
 }
 
 // MySQLClusterName is the project's MySQLCluster.
-func MySQLClusterName(projectID string) string { return projectID + mysqlClusterSuffix }
+func MySQLClusterName(names domain.InfraNames) string { return names.MySQLCluster() }
 
 // MySQLConfigName is the ConfigMap of mysqld settings the cluster reads.
-func MySQLConfigName(projectID string) string { return MySQLClusterName(projectID) + "-mycnf" }
+func MySQLConfigName(names domain.InfraNames) string { return names.MySQLCluster() + "-mycnf" }
 
 // MySQLPodName is instance n of the project's cluster.
-func MySQLPodName(projectID string, n int64) string {
-	return fmt.Sprintf("moco-%s-%d", MySQLClusterName(projectID), n)
+func MySQLPodName(names domain.InfraNames, n int64) string {
+	return fmt.Sprintf("moco-%s-%d", names.MySQLCluster(), n)
 }
 
 // MySQLDataClaimPrefix starts the name of every data volume of the
 // project's cluster: <claim>-moco-<cluster>-<n>, the StatefulSet's naming.
-func MySQLDataClaimPrefix(projectID string) string {
-	return mysqlDataClaim + "-moco-" + MySQLClusterName(projectID) + "-"
+func MySQLDataClaimPrefix(names domain.InfraNames) string {
+	return mysqlDataClaim + "-moco-" + names.MySQLCluster() + "-"
 }
 
 // MySQLPodSelector matches every instance of the project's cluster.
-func MySQLPodSelector(projectID string) string {
-	return "app.kubernetes.io/name=mysql,app.kubernetes.io/created-by=moco,app.kubernetes.io/instance=" + MySQLClusterName(projectID)
+func MySQLPodSelector(names domain.InfraNames) string {
+	return "app.kubernetes.io/name=mysql,app.kubernetes.io/created-by=moco,app.kubernetes.io/instance=" + names.MySQLCluster()
 }
 
 // MySQLPrimaryHost is the read-write Service MOCO points at the primary.
-func MySQLPrimaryHost(projectID, namespace string) string {
-	return fmt.Sprintf("moco-%s-primary.%s.svc.cluster.local", MySQLClusterName(projectID), namespace)
+func MySQLPrimaryHost(names domain.InfraNames, namespace string) string {
+	return fmt.Sprintf("moco-%s-primary.%s.svc.cluster.local", names.MySQLCluster(), namespace)
 }
 
 // MySQLReplicaHost is the read-only Service over the replicas.
-func MySQLReplicaHost(projectID, namespace string) string {
-	return fmt.Sprintf("moco-%s-replica.%s.svc.cluster.local", MySQLClusterName(projectID), namespace)
+func MySQLReplicaHost(names domain.InfraNames, namespace string) string {
+	return fmt.Sprintf("moco-%s-replica.%s.svc.cluster.local", names.MySQLCluster(), namespace)
 }
 
 func validateMySQLOpts(opts MySQLClusterOpts) error {
@@ -120,7 +121,7 @@ func BuildMySQLCluster(opts MySQLClusterOpts) (*unstructured.Unstructured, error
 	if err := validateMySQLOpts(opts); err != nil {
 		return nil, err
 	}
-	name := MySQLClusterName(opts.ProjectID)
+	name := MySQLClusterName(domain.NewInfraNames(opts.ProjectID))
 	cluster := &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": mocoAPIVersion,
 		"kind":       "MySQLCluster",
@@ -130,7 +131,7 @@ func BuildMySQLCluster(opts MySQLClusterOpts) (*unstructured.Unstructured, error
 			"labels":    map[string]interface{}{"excalibase.io/project": opts.ProjectID},
 		},
 		"spec": map[string]interface{}{
-			"mysqlConfigMapName": MySQLConfigName(opts.ProjectID),
+			"mysqlConfigMapName": MySQLConfigName(domain.NewInfraNames(opts.ProjectID)),
 			"podTemplate": map[string]interface{}{
 				"spec": map[string]interface{}{
 					"containers": []interface{}{map[string]interface{}{"name": "mysqld", "image": opts.Image}},
@@ -293,7 +294,7 @@ func BuildMySQLConfig(opts MySQLClusterOpts) (*unstructured.Unstructured, error)
 		"apiVersion": "v1",
 		"kind":       "ConfigMap",
 		"metadata": map[string]interface{}{
-			"name":      MySQLConfigName(opts.ProjectID),
+			"name":      MySQLConfigName(domain.NewInfraNames(opts.ProjectID)),
 			"namespace": opts.Namespace,
 			"labels":    map[string]interface{}{"excalibase.io/project": opts.ProjectID},
 		},
