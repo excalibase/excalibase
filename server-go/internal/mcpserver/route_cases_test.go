@@ -21,7 +21,10 @@ func routeCases() []routeCase {
 	cases = append(cases, sitePreviewRouteCases()...)
 	cases = append(cases, monitoringRouteCases()...)
 	cases = append(cases, authSettingsRouteCases()...)
-	return append(append(append(cases, advisorRouteCases()...), dbAllowListRouteCases()...), s3KeyRouteCases()...)
+	cases = append(cases, advisorRouteCases()...)
+	cases = append(cases, dbAllowListRouteCases()...)
+	cases = append(cases, databaseCopiesRouteCases()...)
+	return append(cases, s3KeyRouteCases()...)
 }
 
 func slowQueryRouteCases() []routeCase {

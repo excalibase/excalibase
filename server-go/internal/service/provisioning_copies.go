@@ -24,6 +24,17 @@ var (
 	ErrCopiesSingleHost = errors.New("a single host runs one copy of each database; more copies need a Kubernetes cluster with a node per copy")
 )
 
+// PerDatabaseCopies is perDatabaseCopies for the copies reconcile, which asks the same question.
+func (s *ProvisioningService) PerDatabaseCopies(ctx context.Context) bool {
+	return s.perDatabaseCopies(ctx)
+}
+
+// Claim is the project lease user operations hold, looked up at call time so a
+// claimer wired after startup is the one used.
+func (s *ProvisioningService) Claim(ctx context.Context, projectID string, op ProjectOperation) (func(), bool, error) {
+	return s.claimer().Claim(ctx, projectID, op)
+}
+
 // perDatabaseCopies reports whether a database's copies are its own choice:
 // with high availability on, or while the plan budget charges each copy in full
 // and so cannot take the plan's copy count for granted (EXC-901). The flag alone

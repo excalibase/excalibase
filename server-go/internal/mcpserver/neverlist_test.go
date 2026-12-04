@@ -28,6 +28,8 @@ var offeredTools = []string{
 // access token), so it holds no more than the page would (tools_probe_test.go).
 var allowedRoutes = []*regexp.Regexp{
 	regexp.MustCompile(`^GET /api/provision/$`),
+	// How many copies a database runs, behind dbha; removing copies needs the caller's consent in the tool (EXC-952).
+	regexp.MustCompile(`^PUT /api/provision/[^/]+/copies$`),
 	// The project's row, read for its database engine (EXC-619).
 	regexp.MustCompile(`^GET /api/provision/[^/]+$`),
 	regexp.MustCompile(`^GET /api/projects/[^/]+/info/$`),
