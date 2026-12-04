@@ -19,11 +19,22 @@ func TestClusterChangeStatus_Copies(t *testing.T) {
 		service.ErrCopiesAbovePlan:  http.StatusConflict,
 		service.ErrCopiesSingleHost: http.StatusConflict,
 		service.ErrCopiesUnknown:    http.StatusConflict,
+		// The copies changed and are recorded; only the read address did not follow.
+		service.ErrReadAddressNotFollowed: http.StatusConflict,
 	}
 	for refusal, want := range cases {
 		if got := clusterChangeStatus(fmt.Errorf("wrapped: %w", refusal)); got != want {
 			t.Errorf("%v: status %d, want %d", refusal, got, want)
 		}
+	}
+}
+
+// The caller is told, in words, to send the same change again.
+func TestWriteClusterChangeError_ANotFollowedReadAddressNamesTheRetry(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeClusterChangeError(rec, "proj-1", "copies change", fmt.Errorf("wrapped: %w", service.ErrReadAddressNotFollowed))
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "send the same change again") {
+		t.Errorf("got %d %s, want 409 naming the retry", rec.Code, rec.Body.String())
 	}
 }
 
