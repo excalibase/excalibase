@@ -3,6 +3,7 @@ package provisioner
 import (
 	"context"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"strconv"
 	"strings"
 
@@ -32,7 +33,7 @@ func (p *MySQLProvisioner) ClientWork(ctx context.Context, namespace, projectID 
 	cmd := []string{"mysql", "--defaults-extra-file=" + mysqlAdminCnf, "--batch", "--skip-column-names", "-e", mysqlClientWorkSQL}
 	var total int64
 	for i := 0; i < instances; i++ {
-		pod := k8s.MySQLPodName(projectID, int64(i))
+		pod := k8s.MySQLPodName(domain.NewInfraNames(projectID), int64(i))
 		out, err := p.client.ExecInPod(ctx, namespace, pod, mysqlContainer, cmd)
 		if err != nil {
 			return 0, fmt.Errorf("read client work on %s: %w", pod, err)

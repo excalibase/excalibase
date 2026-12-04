@@ -122,7 +122,7 @@ func credentialsOf(inst *domain.DatabaseInstance) projectCredentials {
 	if inst.DBType == domain.MySQL {
 		return projectCredentials{
 			secret: k8s.MySQLBackupAccessName,
-			prefix: k8s.MOCOBackupPrefix(inst.Namespace, inst.ProjectID),
+			prefix: k8s.MOCOBackupPrefix(inst.Namespace, inst.Infra),
 			render: k8s.MySQLBackupAccessNameData,
 		}
 	}

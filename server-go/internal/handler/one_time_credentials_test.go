@@ -114,7 +114,7 @@ func rotateRouterWithFlag(t *testing.T, audit *recordingAudit, flagOn bool) (chi
 	}}
 	port := 5432
 	store := &inMemoryInstanceStore{insts: map[string]*domain.DatabaseInstance{oneTimeRotProject: {
-		ProjectID: oneTimeRotProject, OrgID: "org1", Namespace: "org1-rot-proj", DBType: domain.PostgreSQL, Status: "ACTIVE",
+		ProjectID: oneTimeRotProject, Infra: domain.NewInfraNames(oneTimeRotProject), OrgID: "org1", Namespace: "org1-rot-proj", DBType: domain.PostgreSQL, Status: "ACTIVE",
 		Host: "h.local", Port: &port, DatabaseName: "app", Username: "owner", SSLMode: "require",
 	}}}
 	vault := newFakeVault()

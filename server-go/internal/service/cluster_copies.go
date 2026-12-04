@@ -301,7 +301,7 @@ const (
 // copiesCluster names the cluster a database's copies live in and the spec field counting them.
 func copiesCluster(inst *domain.DatabaseInstance) (schema.GroupVersionResource, string, string) {
 	if inst.DBType == domain.MySQL {
-		return k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.ProjectID), mocoReplicasField
+		return k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.Infra), mocoReplicasField
 	}
 	return k8s.CNPGClusterGVR, inst.Infra.PostgresCluster(), cnpgInstancesField
 }

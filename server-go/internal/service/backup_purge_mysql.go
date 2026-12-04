@@ -19,7 +19,7 @@ func mocoProjectPrefix(orgID, projectID string) (string, error) {
 			return "", fmt.Errorf("%w: organisation %q, project %q", ErrBackupPrefixUnsafe, orgID, projectID)
 		}
 	}
-	return k8s.MOCOBackupPrefix(orgID+"-"+projectID, projectID), nil
+	return k8s.MOCOBackupPrefix(orgID+"-"+projectID, domain.NewInfraNames(projectID)), nil
 }
 
 // projectBackupPrefixes are the prefixes a project's backups are under: its

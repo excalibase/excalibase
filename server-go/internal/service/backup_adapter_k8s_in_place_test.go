@@ -22,7 +22,7 @@ const srcCluster = "org-src/src-postgres"
 // its own store.
 func runningSourceCluster() *unstructured.Unstructured {
 	obj := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{
-		ProjectID: "src", Namespace: "org-src",
+		ProjectID: "src", Infra: domain.NewInfraNames("src"), Namespace: "org-src",
 		Tier:           config.TierConfig{Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5"},
 		DatabaseName:   "shop",
 		MasterUsername: "owner",
@@ -152,7 +152,7 @@ func TestReplaceDatabaseRecreatesTheClusterFromItsOwnArchive(t *testing.T) {
 	}
 	external, _, _ := unstructured.NestedSlice(replaced.Object, "spec", "externalClusters")
 	params, _, _ := unstructured.NestedMap(external[0].(map[string]interface{}), "plugin", "parameters")
-	if params["barmanObjectName"] != k8s.BackupObjectStoreName("src") {
+	if params["barmanObjectName"] != k8s.BackupObjectStoreName(domain.NewInfraNames("src")) {
 		t.Errorf("recovers from %v", params)
 	}
 
@@ -168,7 +168,7 @@ func TestReplaceDatabaseRecreatesTheClusterFromItsOwnArchive(t *testing.T) {
 	if keepCA < 0 || keepApp < 0 || deleted < 0 || applied < 0 || keepCA > deleted || keepApp > deleted || deleted > applied {
 		t.Fatalf("the CA and owner secret are kept, then the cluster is deleted, then recreated: %v", mock.Calls)
 	}
-	if _, left := mock.Secrets["org-src/"+inPlaceTemplateSecret("src")]; left {
+	if _, left := mock.Secrets["org-src/"+inPlaceTemplateSecret(domain.NewInfraNames("src"))]; left {
 		t.Error("the saved definition is removed once the database is back")
 	}
 }
@@ -178,7 +178,7 @@ func TestReplaceDatabaseRecreatesTheClusterFromItsOwnArchive(t *testing.T) {
 func TestReplaceDatabaseRetriesFromTheSavedDefinition(t *testing.T) {
 	adapter, mock := inPlaceAdapter(t, "completed")
 	saved, _ := json.Marshal(mock.CRDs[srcCluster].Object)
-	mock.Secrets["org-src/"+inPlaceTemplateSecret("src")] = map[string][]byte{inPlaceTemplateKey: saved}
+	mock.Secrets["org-src/"+inPlaceTemplateSecret(domain.NewInfraNames("src"))] = map[string][]byte{inPlaceTemplateKey: saved}
 	delete(mock.CRDs, srcCluster)
 
 	if err := adapter.ReplaceDatabase(context.Background(), backedUpSource(), nil); err != nil {
@@ -235,7 +235,7 @@ func TestReplaceDatabaseStopsOnAFailedStep(t *testing.T) {
 		"creating the cluster":  func(m *k8s.MockClient) { m.CRDError = boom },
 		"the mongo service":     func(m *k8s.MockClient) { m.EnsureDocumentDBServiceError = boom },
 		"a corrupt saved definition": func(m *k8s.MockClient) {
-			m.Secrets["org-src/"+inPlaceTemplateSecret("src")] = map[string][]byte{inPlaceTemplateKey: []byte("{not json")}
+			m.Secrets["org-src/"+inPlaceTemplateSecret(domain.NewInfraNames("src"))] = map[string][]byte{inPlaceTemplateKey: []byte("{not json")}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

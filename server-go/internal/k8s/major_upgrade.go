@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"strings"
 	"time"
 
@@ -22,9 +23,9 @@ const cnpgHealthyPhase = "Cluster in healthy state"
 // ArchiveObjectStoreName is the ObjectStore a cluster writes archive to.
 func ArchiveObjectStoreName(projectID, archive string) string {
 	if archive == "" {
-		return BackupObjectStoreName(projectID)
+		return BackupObjectStoreName(domain.NewInfraNames(projectID))
 	}
-	return BackupObjectStoreName(projectID) + "-" + archive
+	return BackupObjectStoreName(domain.NewInfraNames(projectID)) + "-" + archive
 }
 
 // ArchiveServerName is the Barman server name of archive.

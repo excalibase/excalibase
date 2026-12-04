@@ -25,6 +25,8 @@ var migrationsFS embed.FS
 // Store is the PostgreSQL-backed storage for all domain entities.
 type Store struct {
 	db *sql.DB
+	// infraNames hears of each database read with or without its stored infra names.
+	infraNames storage.InfraNamesWatch
 	// schemaVersion is what the migrator left the schema at; the migrator
 	// itself is closed once it has run (see migrate).
 	schemaVersion    uint

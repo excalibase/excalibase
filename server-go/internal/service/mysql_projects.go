@@ -333,7 +333,7 @@ func (s *ProvisioningService) applyMySQLTier(ctx context.Context, inst *domain.D
 // is held in the platform's budget, recording the disk first.
 func (s *ProvisioningService) reserveMySQLPlan(ctx context.Context, inst *domain.DatabaseInstance,
 	mysql *provisioner.MySQLProvisioner, orgTier domain.TierType, plan config.TierConfig) error {
-	cluster, err := s.k8sClient.GetCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.ProjectID))
+	cluster, err := s.k8sClient.GetCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
 	if err != nil {
 		return fmt.Errorf(errGetCRDFmt, err)
 	}
@@ -397,7 +397,7 @@ func (s *ProvisioningService) mysqlClusterSettings(ctx context.Context, inst *do
 	if err != nil {
 		return nil, err
 	}
-	cluster, err := s.k8sClient.GetCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.ProjectID))
+	cluster, err := s.k8sClient.GetCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
 	if err != nil {
 		return nil, fmt.Errorf(errGetCRDFmt, err)
 	}

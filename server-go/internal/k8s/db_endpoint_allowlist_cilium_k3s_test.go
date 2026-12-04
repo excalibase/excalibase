@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/testcontainers/testcontainers-go"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -44,7 +45,7 @@ func startBansDBLab(t *testing.T) *bansDBLab {
 	if err := client.CreateProjectNamespace(ctx, allowListNamespace, "org1"); err != nil {
 		t.Fatalf("create namespace: %v", err)
 	}
-	selector := PostgresInstanceSelector(allowListProject)
+	selector := PostgresInstanceSelector(domain.NewInfraNames(allowListProject))
 	runPod(ctx, t, lab.cs, allowListNamespace, "db", selector, []string{"/agnhost", "netexec", "--http-port=5432"})
 	readWrite := &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{Name: allowListProject + "-postgres-rw", Namespace: allowListNamespace},

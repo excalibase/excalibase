@@ -38,7 +38,7 @@ func newMaintenanceK8sWorld(t *testing.T) *maintenanceK8sWorld {
 	}
 	mock := k8s.NewMockClient()
 	cluster := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{
-		ProjectID: "p1", Namespace: "org-p1", ImageName: maintenanceOldImage,
+		ProjectID: "p1", Infra: domain.NewInfraNames("p1"), Namespace: "org-p1", ImageName: maintenanceOldImage,
 		Backup: &k8s.BackupOpts{Schedule: "0 0 * * *", RetentionDays: 7, Bucket: "bkt", SecretName: k8s.BackupCredentialsSecretName},
 	})
 	mock.CRDs[maintenanceKey] = cluster

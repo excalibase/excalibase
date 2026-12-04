@@ -26,7 +26,7 @@ func setupMySQLCopiesTest(t *testing.T) (*ProvisioningService, *storage.FileSyst
 
 func runningMySQLCopies(t *testing.T, mock *k8s.MockClient, inst *domain.DatabaseInstance) int64 {
 	t.Helper()
-	cluster := mock.CRDs[inst.Namespace+"/"+k8s.MySQLClusterName(inst.ProjectID)]
+	cluster := mock.CRDs[inst.Namespace+"/"+k8s.MySQLClusterName(inst.Infra)]
 	replicas, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "replicas")
 	return replicas
 }

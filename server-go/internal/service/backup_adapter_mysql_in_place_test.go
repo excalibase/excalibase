@@ -15,7 +15,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 )
 
-var sourceClusterKey = mysqlSourceNS + "/" + k8s.MySQLClusterName(mysqlSourceProject)
+var sourceClusterKey = mysqlSourceNS + "/" + k8s.MySQLClusterName(domain.NewInfraNames(mysqlSourceProject))
 
 // mocoPoller stands in for MOCO and the Job controller: each tick finishes
 // every manual backup Job with outcome and, when it succeeds, puts its run
@@ -48,7 +48,7 @@ func (lab *mysqlAdapterLab) finishManualJobs(outcome string) {
 		_ = unstructured.SetNestedField(obj.Object, int64(1), "status", "succeeded")
 		_ = unstructured.SetNestedField(obj.Object, "2026-10-11T12:59:30Z", "status", "startTime")
 		_ = unstructured.SetNestedField(obj.Object, "2026-10-11T13:02:00Z", "status", "completionTime")
-		run := k8s.MOCOBackupPrefix(mysqlSourceNS, mysqlSourceProject) + "20261011-130000/dump.tar"
+		run := k8s.MOCOBackupPrefix(mysqlSourceNS, domain.NewInfraNames(mysqlSourceProject)) + "20261011-130000/dump.tar"
 		if !containsKey(lab.objects.keys, run) {
 			lab.objects.keys = append(lab.objects.keys, run)
 			sort.Strings(lab.objects.keys)
@@ -140,7 +140,7 @@ func TestMySQLReplaceDatabaseRebuildsTheClusterFromItsOwnBackups(t *testing.T) {
 	if envFrom[0].(map[string]interface{})["secretRef"].(map[string]interface{})["name"] != k8s.MySQLBackupAccessName {
 		t.Errorf("the restore reads with %v", envFrom)
 	}
-	if name, _, _ := unstructured.NestedString(cluster.Object, "spec", "backupPolicyName"); name != k8s.MySQLBackupPolicyName(mysqlSourceProject) {
+	if name, _, _ := unstructured.NestedString(cluster.Object, "spec", "backupPolicyName"); name != k8s.MySQLBackupPolicyName(domain.NewInfraNames(mysqlSourceProject)) {
 		t.Errorf("backups not re-attached: %q", name)
 	}
 	if replicas, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "replicas"); replicas != 1 {
@@ -149,7 +149,7 @@ func TestMySQLReplaceDatabaseRebuildsTheClusterFromItsOwnBackups(t *testing.T) {
 	if cluster.GetResourceVersion() != "" || cluster.GetUID() != "" {
 		t.Error("the replacement carries the old object's identity")
 	}
-	if _, ok := lab.mock.Secrets[mysqlSourceNS+"/"+inPlaceTemplateSecret(mysqlSourceProject)]; ok {
+	if _, ok := lab.mock.Secrets[mysqlSourceNS+"/"+inPlaceTemplateSecret(domain.NewInfraNames(mysqlSourceProject))]; ok {
 		t.Error("the saved definition was left behind")
 	}
 }

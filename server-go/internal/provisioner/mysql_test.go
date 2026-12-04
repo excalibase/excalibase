@@ -77,7 +77,7 @@ func TestMySQLProvision_FreeCluster(t *testing.T) {
 	if got := k8s.MySQLClusterImage(cluster); got != wantImage {
 		t.Errorf("image %s, want %s", got, wantImage)
 	}
-	if _, ok := mock.CRDs[mysqlTestNS+"/"+k8s.MySQLConfigName(mysqlTestProject)]; !ok {
+	if _, ok := mock.CRDs[mysqlTestNS+"/"+k8s.MySQLConfigName(domain.NewInfraNames(mysqlTestProject))]; !ok {
 		t.Error("the mysqld settings ConfigMap was not applied")
 	}
 	if !mock.Namespaces[mysqlTestNS] {
@@ -89,8 +89,8 @@ func TestMySQLProvision_FreeCluster(t *testing.T) {
 	if len(execsMatching(mock, "CREATE DATABASE IF NOT EXISTS `app`")) == 0 {
 		t.Errorf("the project's database was not created: %v", mock.ExecCommands)
 	}
-	if result.Host != k8s.MySQLPrimaryHost(mysqlTestProject, mysqlTestNS) || result.Port != 3306 ||
-		result.ReadOnlyHost != k8s.MySQLReplicaHost(mysqlTestProject, mysqlTestNS) ||
+	if result.Host != k8s.MySQLPrimaryHost(domain.NewInfraNames(mysqlTestProject), mysqlTestNS) || result.Port != 3306 ||
+		result.ReadOnlyHost != k8s.MySQLReplicaHost(domain.NewInfraNames(mysqlTestProject), mysqlTestNS) ||
 		result.DatabaseName != "app" || result.SSLMode != "VERIFY_IDENTITY" || result.Namespace != mysqlTestNS {
 		t.Errorf("result %+v", result)
 	}
@@ -173,7 +173,7 @@ func seedBackupCronJob(mock *k8s.MockClient, suspend bool) {
 
 // backupCronJob is MOCO's CronJob as it renders one, before EXC-586.
 func backupCronJob(suspend bool) *unstructured.Unstructured {
-	cron := k8s.MockMOCOBackupCronJob(mysqlTestNS, k8s.MySQLClusterName(mysqlTestProject), "ghcr.io/cybozu-go/moco-backup:0.37.0", "https://s3.example")
+	cron := k8s.MockMOCOBackupCronJob(mysqlTestNS, k8s.MySQLClusterName(domain.NewInfraNames(mysqlTestProject)), "ghcr.io/cybozu-go/moco-backup:0.37.0", "https://s3.example")
 	_ = unstructured.SetNestedField(cron.Object, suspend, "spec", "suspend")
 	return cron
 }
@@ -292,7 +292,7 @@ func TestMySQLApplyPlan_ScalesUpAndRefusesDown(t *testing.T) {
 	if replicas, _, _ := unstructured.NestedInt64(mock.CRDs[mysqlClusterKey].Object, "spec", "replicas"); replicas != 3 {
 		t.Errorf("replicas %d", replicas)
 	}
-	data, _, _ := unstructured.NestedStringMap(mock.CRDs[mysqlTestNS+"/"+k8s.MySQLConfigName(mysqlTestProject)].Object, "data")
+	data, _, _ := unstructured.NestedStringMap(mock.CRDs[mysqlTestNS+"/"+k8s.MySQLConfigName(domain.NewInfraNames(mysqlTestProject))].Object, "data")
 	if _, small := data["innodb_buffer_pool_size"]; small {
 		t.Error("the Standard plan kept the Free buffer pool")
 	}

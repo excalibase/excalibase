@@ -181,6 +181,7 @@ func (p *PostgreSQLProvisioner) provisionCRD(ctx context.Context, req domain.Pro
 	}
 	opts := k8s.PostgreSQLClusterOpts{
 		ProjectID:      projectID,
+		Infra:          domain.NewInfraNames(projectID),
 		Namespace:      namespace,
 		Tier:           tier,
 		StorageClass:   req.StorageClass,
@@ -207,12 +208,12 @@ func (p *PostgreSQLProvisioner) provisionCRD(ctx context.Context, req domain.Pro
 }
 
 func (p *PostgreSQLProvisioner) waitForAllPods(ctx context.Context, tier config.TierConfig, projectID, namespace string) error {
-	primaryPod := projectID + primaryPodSuffix
+	primaryPod := domain.NewInfraNames(projectID).PostgresPrimaryPod()
 	if err := p.waitForPodReady(ctx, namespace, primaryPod, 5*time.Minute); err != nil {
 		return fmt.Errorf("waiting for ready: %w", err)
 	}
 	for i := 2; i <= tier.Instances; i++ {
-		pod := fmt.Sprintf("%s-postgres-%d", projectID, i)
+		pod := domain.NewInfraNames(projectID).PostgresPod(i)
 		if err := p.waitForPodReady(ctx, namespace, pod, 3*time.Minute); err != nil {
 			return fmt.Errorf("waiting for replica %d: %w", i, err)
 		}
@@ -221,7 +222,7 @@ func (p *PostgreSQLProvisioner) waitForAllPods(ctx context.Context, tier config.
 }
 
 func (p *PostgreSQLProvisioner) provisionScheduledBackup(ctx context.Context, req domain.ProvisioningRequest, projectID, namespace string) error {
-	backup, err := k8s.BuildScheduledBackup(projectID, namespace, req.Backup.Schedule)
+	backup, err := k8s.BuildScheduledBackup(domain.NewInfraNames(projectID), namespace, req.Backup.Schedule)
 	if err != nil {
 		return err
 	}
@@ -335,7 +336,7 @@ func (p *PostgreSQLProvisioner) Provision(ctx context.Context, req domain.Provis
 
 	// Stage 5: Credentials
 	cb(domain.StageCredentialGeneration)
-	creds, err := p.extractCredentials(ctx, namespace, projectID+"-postgres-app", projectID)
+	creds, err := p.extractCredentials(ctx, namespace, domain.NewInfraNames(projectID).PostgresOwnerSecret(), projectID)
 	if err != nil {
 		return nil, fmt.Errorf("extract credentials: %w", err)
 	}
@@ -394,7 +395,7 @@ func (p *PostgreSQLProvisioner) ProvisionWithRollback(ctx context.Context, req d
 	// Stage 5: Credentials
 	pc.SetStage(domain.StageCredentialGeneration)
 	pc.SetStep("read postgres-app secret")
-	secretName := projectID + "-postgres-app"
+	secretName := domain.NewInfraNames(projectID).PostgresOwnerSecret()
 	creds, err := p.extractCredentials(ctx, namespace, secretName, projectID)
 	if err != nil {
 		return nil, pc.Fail(fmt.Errorf("extract credentials: %w", err))
@@ -483,6 +484,7 @@ func (p *PostgreSQLProvisioner) stageCRD(ctx context.Context, req domain.Provisi
 	}
 	opts := k8s.PostgreSQLClusterOpts{
 		ProjectID:      projectID,
+		Infra:          domain.NewInfraNames(projectID),
 		Namespace:      namespace,
 		Tier:           tier,
 		StorageClass:   req.StorageClass,
@@ -511,13 +513,13 @@ func (p *PostgreSQLProvisioner) stageCRD(ctx context.Context, req domain.Provisi
 func (p *PostgreSQLProvisioner) stageWaitForPods(ctx context.Context, tier config.TierConfig, projectID, namespace string, pc *ProvisionContext) error {
 	pc.SetStage(domain.StageWaitingForReady)
 	pc.SetStep("primary pod")
-	primaryPod := projectID + primaryPodSuffix
+	primaryPod := domain.NewInfraNames(projectID).PostgresPrimaryPod()
 	if err := p.waitForPodReady(ctx, namespace, primaryPod, 5*time.Minute); err != nil {
 		return pc.Fail(fmt.Errorf("primary pod: %w", err))
 	}
 	for i := 2; i <= tier.Instances; i++ {
 		pc.SetStep(fmt.Sprintf("replica %d", i))
-		pod := fmt.Sprintf("%s-postgres-%d", projectID, i)
+		pod := domain.NewInfraNames(projectID).PostgresPod(i)
 		if err := p.waitForPodReady(ctx, namespace, pod, 3*time.Minute); err != nil {
 			return pc.Fail(fmt.Errorf("replica %d: %w", i, err))
 		}
@@ -528,7 +530,7 @@ func (p *PostgreSQLProvisioner) stageWaitForPods(ctx context.Context, tier confi
 func (p *PostgreSQLProvisioner) stageBackup(ctx context.Context, req domain.ProvisioningRequest, projectID, namespace string, pc *ProvisionContext) error {
 	pc.SetStage(domain.StageBackupConfiguration)
 	pc.SetStep("apply scheduled backup")
-	backup, err := k8s.BuildScheduledBackup(projectID, namespace, req.Backup.Schedule)
+	backup, err := k8s.BuildScheduledBackup(domain.NewInfraNames(projectID), namespace, req.Backup.Schedule)
 	if err != nil {
 		return pc.Fail(err)
 	}
@@ -598,7 +600,7 @@ func (p *PostgreSQLProvisioner) Resume(ctx context.Context, namespace, projectID
 	if err := p.setHibernation(ctx, namespace, projectID, hibernationOff); err != nil {
 		return err
 	}
-	if err := p.waitForClusterReady(ctx, namespace, projectID+clusterNameSuffix); err != nil {
+	if err := p.waitForClusterReady(ctx, namespace, domain.NewInfraNames(projectID).PostgresCluster()); err != nil {
 		return err
 	}
 	// Only once the primary serves: a backup fired at a cluster still coming
@@ -614,7 +616,7 @@ func (p *PostgreSQLProvisioner) Resume(ctx context.Context, namespace, projectID
 // conflict that never clears is still a failure: the annotation was not set,
 // so neither a pause nor a resume may be reported as started.
 func (p *PostgreSQLProvisioner) setHibernation(ctx context.Context, namespace, projectID, value string) error {
-	clusterName := projectID + clusterNameSuffix
+	clusterName := domain.NewInfraNames(projectID).PostgresCluster()
 	var err error
 	for attempt := 0; attempt < hibernationFlipAttempts; attempt++ {
 		if err = p.flipHibernation(ctx, namespace, clusterName, value); err == nil {
@@ -710,7 +712,7 @@ func (p *PostgreSQLProvisioner) Deprovision(ctx context.Context, namespace, proj
 	if err := p.client.UninstallHelmChart(ctx, namespace, watcherReleaseName); err != nil {
 		return fmt.Errorf("stop tenant watcher: %w", err)
 	}
-	cluster := projectID + clusterNameSuffix
+	cluster := domain.NewInfraNames(projectID).PostgresCluster()
 	if err := p.deleteClusterAndWait(ctx, namespace, cluster); err != nil {
 		return err
 	}
@@ -724,13 +726,13 @@ func (p *PostgreSQLProvisioner) Deprovision(ctx context.Context, namespace, proj
 // each major upgrade added (k8s.ArchiveObjectStoreName). The objects in the
 // bucket are not touched here.
 func (p *PostgreSQLProvisioner) deleteArchiveStores(ctx context.Context, namespace, projectID string) error {
-	names := []string{k8s.BackupObjectStoreName(projectID)}
+	names := []string{k8s.BackupObjectStoreName(domain.NewInfraNames(projectID))}
 	stores, err := p.client.ListCRDs(ctx, k8s.ObjectStoreGVR, namespace)
 	if err != nil {
 		return fmt.Errorf("list backup object stores: %w", err)
 	}
 	for _, store := range stores {
-		if strings.HasPrefix(store.GetName(), k8s.BackupObjectStoreName(projectID)+"-pg") {
+		if strings.HasPrefix(store.GetName(), k8s.BackupObjectStoreName(domain.NewInfraNames(projectID))+"-pg") {
 			names = append(names, store.GetName())
 		}
 	}
@@ -803,7 +805,7 @@ func namespaceRemnants(ctx context.Context, client k8s.KubeClient, namespace str
 }
 
 func (p *PostgreSQLProvisioner) GetStatus(ctx context.Context, namespace, projectID string) (*ProvisioningStatus, error) {
-	ready, err := p.client.IsPodReady(ctx, namespace, projectID+primaryPodSuffix)
+	ready, err := p.client.IsPodReady(ctx, namespace, domain.NewInfraNames(projectID).PostgresPrimaryPod())
 	if err != nil {
 		return &ProvisioningStatus{Phase: "Unknown", Message: err.Error()}, nil
 	}
@@ -814,13 +816,13 @@ func (p *PostgreSQLProvisioner) GetStatus(ctx context.Context, namespace, projec
 }
 
 func (p *PostgreSQLProvisioner) ConfigureBackup(ctx context.Context, namespace, projectID, schedule string, retention int) error {
-	backup, err := k8s.BuildScheduledBackup(projectID, namespace, schedule)
+	backup, err := k8s.BuildScheduledBackup(domain.NewInfraNames(projectID), namespace, schedule)
 	if err != nil {
 		return err
 	}
 	// A schedule on a hibernated cluster starts suspended, whether or not
 	// one existed before.
-	suspended, err := k8s.ClusterHibernated(ctx, p.client, namespace, projectID)
+	suspended, err := k8s.ClusterHibernated(ctx, p.client, namespace, domain.NewInfraNames(projectID))
 	if err != nil {
 		return err
 	}
@@ -967,8 +969,8 @@ func (p *PostgreSQLProvisioner) extractCredentials(ctx context.Context, namespac
 	}
 
 	return &ProvisioningResult{
-		Host:         fmt.Sprintf("%s-postgres-rw.%s.svc.cluster.local", projectID, namespace),
-		ReadOnlyHost: fmt.Sprintf("%s-postgres-r.%s.svc.cluster.local", projectID, namespace),
+		Host:         domain.NewInfraNames(projectID).PostgresService("rw") + "." + namespace + ".svc.cluster.local",
+		ReadOnlyHost: domain.NewInfraNames(projectID).PostgresService("r") + "." + namespace + ".svc.cluster.local",
 		Port:         5432,
 		DatabaseName: dbName,
 		Username:     string(secretData["username"]),
@@ -986,10 +988,10 @@ func (p *PostgreSQLProvisioner) RemoveDatabase(ctx context.Context, namespace, p
 	if err := p.client.UninstallHelmChart(ctx, namespace, watcherReleaseName); err != nil {
 		return fmt.Errorf("stop tenant watcher: %w", err)
 	}
-	if err := p.client.DeleteCRD(ctx, k8s.CNPGScheduledBackupGVR, namespace, projectID+clusterNameSuffix+"-backup"); err != nil {
+	if err := p.client.DeleteCRD(ctx, k8s.CNPGScheduledBackupGVR, namespace, domain.NewInfraNames(projectID).ScheduledBackup()); err != nil {
 		return fmt.Errorf("delete scheduled backup: %w", err)
 	}
-	cluster := projectID + clusterNameSuffix
+	cluster := domain.NewInfraNames(projectID).PostgresCluster()
 	if err := p.deleteClusterAndWait(ctx, namespace, cluster); err != nil {
 		return err
 	}
@@ -999,10 +1001,10 @@ func (p *PostgreSQLProvisioner) RemoveDatabase(ctx context.Context, namespace, p
 	if err := p.deleteArchiveStores(ctx, namespace, projectID); err != nil {
 		return err
 	}
-	for _, secret := range []string{k8s.BackupCredentialsSecretName, k8s.DocumentDBCredentialSecretName(projectID), WatcherTLSSecretName(projectID)} {
+	for _, secret := range []string{k8s.BackupCredentialsSecretName, k8s.DocumentDBCredentialSecretName(domain.NewInfraNames(projectID)), WatcherTLSSecretName(projectID)} {
 		if err := p.client.DeleteSecret(ctx, namespace, secret); err != nil {
 			return err
 		}
 	}
-	return p.client.DeletePublicDBService(ctx, namespace, k8s.DocumentDBServiceName(projectID))
+	return p.client.DeletePublicDBService(ctx, namespace, k8s.DocumentDBServiceName(domain.NewInfraNames(projectID)))
 }

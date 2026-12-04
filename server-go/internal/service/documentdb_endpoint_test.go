@@ -91,7 +91,7 @@ func TestPublishingADocumentDBProjectCreatesTheMongoService(t *testing.T) {
 		t.Fatalf("SetPublic: %v", err)
 	}
 
-	name := domain.DBEndpointMongoServiceName(f.inst.ProjectID)
+	name := domain.DBEndpointMongoServiceName(domain.NewInfraNames(f.inst.ProjectID))
 	spec, ok := f.kube.PublicDBServices[f.inst.Namespace+"/"+name]
 	if !ok {
 		t.Fatalf("no Mongo Service: %v", f.kube.PublicDBServices)
@@ -114,7 +114,7 @@ func TestPublishingAnOrdinaryProjectTakesNoMongoPort(t *testing.T) {
 	if view.MongoPort != 0 {
 		t.Errorf("an ordinary project was given Mongo port %d", view.MongoPort)
 	}
-	name := domain.DBEndpointMongoServiceName(f.inst.ProjectID)
+	name := domain.DBEndpointMongoServiceName(domain.NewInfraNames(f.inst.ProjectID))
 	if _, ok := f.kube.PublicDBServices[f.inst.Namespace+"/"+name]; ok {
 		t.Error("an ordinary project was given a Mongo Service")
 	}

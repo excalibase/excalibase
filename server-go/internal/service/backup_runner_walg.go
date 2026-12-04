@@ -53,7 +53,7 @@ func NewWALGBackupRunner(c *client.Client, sidecarName string) *WALGBackupRunner
 // sidecar. Mirrors the pg container naming pattern in
 // docker_postgresql.go.
 func SidecarContainerName(projectID string) string {
-	return fmt.Sprintf("excalibase-%s-walg", projectID)
+	return domain.NewInfraNames(projectID).DockerContainer("walg")
 }
 
 func (r *WALGBackupRunner) BasebackupTo(ctx context.Context, inst *domain.DatabaseInstance, dst io.Writer) error {

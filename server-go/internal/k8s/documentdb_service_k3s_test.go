@@ -4,6 +4,7 @@ package k8s
 
 import (
 	"context"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
@@ -103,7 +104,7 @@ func (lab *gatewayLab) startCluster(t *testing.T) {
 		t.Fatalf("create namespace: %v", err)
 	}
 	cluster := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
-		ProjectID: gatewayLabProject,
+		ProjectID: gatewayLabProject, Infra: domain.NewInfraNames(gatewayLabProject),
 		Namespace: gatewayLabNamespace,
 		Tier:      config.TierConfig{Instances: 2, StorageSize: "1Gi", Memory: "256Mi", CPU: "0.25"},
 	})
@@ -126,7 +127,7 @@ func (lab *gatewayLab) startCluster(t *testing.T) {
 func (lab *gatewayLab) serviceSelector(t *testing.T) map[string]string {
 	t.Helper()
 	svc, err := lab.client.clientset.CoreV1().Services(gatewayLabNamespace).
-		Get(lab.ctx, DocumentDBServiceName(gatewayLabProject), metav1.GetOptions{})
+		Get(lab.ctx, DocumentDBServiceName(domain.NewInfraNames(gatewayLabProject)), metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("read gateway service: %v", err)
 	}
@@ -160,7 +161,7 @@ func (lab *gatewayLab) startStandIns(t *testing.T) {
 // expectAnswerFrom dials the Service from inside the cluster and checks which instance answered.
 func (lab *gatewayLab) expectAnswerFrom(t *testing.T, want string) {
 	t.Helper()
-	host := DocumentDBServiceHost(gatewayLabProject, gatewayLabNamespace)
+	host := DocumentDBServiceHost(domain.NewInfraNames(gatewayLabProject), gatewayLabNamespace)
 	var last string
 	eventually(t, "the gateway service reaches "+want, 2*time.Minute, func() bool {
 		out, err := lab.client.ExecInPod(lab.ctx, gatewayLabNamespace, gatewayLabCluster+"-1", "postgres",

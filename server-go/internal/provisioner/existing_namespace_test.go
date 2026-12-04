@@ -56,10 +56,10 @@ func TestAddingADatabaseUsesTheProjectsNamespace(t *testing.T) {
 	if _, ok := mock.CRDs["org1-appsproj/appsproj-postgres"]; ok {
 		t.Fatal("the cluster survived the rollback")
 	}
-	if _, ok := mock.Secrets["org1-appsproj/"+k8s.DocumentDBCredentialSecretName("appsproj")]; ok {
+	if _, ok := mock.Secrets["org1-appsproj/"+k8s.DocumentDBCredentialSecretName(domain.NewInfraNames("appsproj"))]; ok {
 		t.Fatal("the DocumentDB credential survived the rollback, so a retry cannot create it")
 	}
-	if !calledWithPrefix(mock, "DeletePublicDBService:org1-appsproj/"+k8s.DocumentDBServiceName("appsproj")) {
+	if !calledWithPrefix(mock, "DeletePublicDBService:org1-appsproj/"+k8s.DocumentDBServiceName(domain.NewInfraNames("appsproj"))) {
 		t.Fatal("the DocumentDB gateway Service was not removed")
 	}
 }
@@ -79,7 +79,7 @@ func TestAFailedDatabaseAddLeavesTheNamespace(t *testing.T) {
 	if calledWithPrefix(mock, "DeleteNamespace:") {
 		t.Fatal("a failed database add deleted the project's namespace")
 	}
-	if _, ok := mock.Secrets["org1-appsproj/"+k8s.DocumentDBCredentialSecretName("appsproj")]; ok {
+	if _, ok := mock.Secrets["org1-appsproj/"+k8s.DocumentDBCredentialSecretName(domain.NewInfraNames("appsproj"))]; ok {
 		t.Fatal("the DocumentDB credential survived the rollback")
 	}
 }

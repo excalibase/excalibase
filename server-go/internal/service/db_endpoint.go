@@ -578,12 +578,12 @@ func (s *DBEndpointService) publishUnderPolicy(ctx context.Context, inst *domain
 // openIngress lets outside traffic through the project's namespace isolation
 // to the ports its public Services forward to.
 func (s *DBEndpointService) openIngress(ctx context.Context, inst *domain.DatabaseInstance, mongoPort int) error {
-	selector, ports := k8s.PostgresInstanceSelector(inst.ProjectID), []int{postgresPort}
+	selector, ports := k8s.PostgresInstanceSelector(inst.Infra), []int{postgresPort}
 	if mongoPort != 0 {
 		ports = append(ports, config.DocumentDBGatewayPort)
 	}
 	if inst.DBType == domain.MySQL {
-		selector, ports = k8s.MySQLInstanceSelector(inst.ProjectID), []int{mysqlPort}
+		selector, ports = k8s.MySQLInstanceSelector(inst.Infra), []int{mysqlPort}
 	}
 	if err := s.kube.EnsurePublicDBIngressPolicy(ctx, inst.Namespace, inst.ProjectID, selector, ports); err != nil {
 		return fmt.Errorf("open public database ingress: %w", err)
@@ -614,7 +614,7 @@ func (s *DBEndpointService) deleteObserved(ctx context.Context, inst *domain.Dat
 	// it still answered.
 	names := []string{publicServiceName(inst)}
 	if inst.DocumentDB {
-		names = append(names, domain.DBEndpointMongoServiceName(inst.ProjectID))
+		names = append(names, domain.DBEndpointMongoServiceName(inst.Infra))
 	}
 	for _, name := range names {
 		if err := s.kube.DeletePublicDBService(ctx, inst.Namespace, name); err != nil {
@@ -753,7 +753,7 @@ func addInternalMongoEndpoint(inst *domain.DatabaseInstance, view *DBEndpointVie
 	if !inst.DocumentDB {
 		return
 	}
-	view.Internal.MongoHost = k8s.DocumentDBServiceHost(inst.ProjectID, inst.Namespace)
+	view.Internal.MongoHost = k8s.DocumentDBServiceHost(inst.Infra, inst.Namespace)
 	view.Internal.MongoPort = config.DocumentDBGatewayPort
 	view.Internal.MongoConnectionString = domain.MongoConnectionString(
 		view.Internal.MongoHost, config.DocumentDBGatewayPort, inst.Username, true)

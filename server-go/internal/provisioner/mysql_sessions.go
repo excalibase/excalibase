@@ -3,6 +3,7 @@ package provisioner
 import (
 	"context"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"regexp"
 	"strconv"
 	"strings"
@@ -84,7 +85,7 @@ func (p *DockerMySQLProvisioner) EndUserSessions(ctx context.Context, namespace,
 // EndUserSessions ends the user's sessions on the primary, then on each
 // replica once it has applied everything the primary had.
 func (p *MySQLProvisioner) EndUserSessions(ctx context.Context, namespace, projectID, user string) error {
-	cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(projectID))
+	cluster, err := p.client.GetCRD(ctx, k8s.MOCOClusterGVR, namespace, k8s.MySQLClusterName(domain.NewInfraNames(projectID)))
 	if err != nil {
 		return fmt.Errorf("read MySQL cluster: %w", err)
 	}
@@ -102,7 +103,7 @@ func (p *MySQLProvisioner) EndUserSessions(ctx context.Context, namespace, proje
 	}
 	instances, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "replicas")
 	for i := int64(0); i < instances; i++ {
-		pod := k8s.MySQLPodName(projectID, i)
+		pod := k8s.MySQLPodName(domain.NewInfraNames(projectID), i)
 		if pod == primary {
 			continue
 		}

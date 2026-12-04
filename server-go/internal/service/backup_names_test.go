@@ -15,7 +15,7 @@ func TestK8sAdapterTwoBackupsInOneSecondGetTwoNames(t *testing.T) {
 	mock := k8s.NewMockClient()
 	adapter := NewK8sBackupAdapter(mock, nil)
 	adapter.SetClock(func() time.Time { return time.Date(2026, 11, 20, 10, 15, 30, 500, time.UTC) })
-	inst := &domain.DatabaseInstance{ProjectID: "proj-a", Namespace: "ns-a"}
+	inst := &domain.DatabaseInstance{ProjectID: "proj-a", Infra: domain.NewInfraNames("proj-a"), Namespace: "ns-a"}
 
 	first, err := adapter.TriggerManual(context.Background(), inst)
 	if err != nil {

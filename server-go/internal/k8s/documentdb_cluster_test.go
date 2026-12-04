@@ -1,6 +1,7 @@
 package k8s
 
 import (
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -51,7 +52,7 @@ func listHas(values []string, want string) bool {
 // image which could have carried one.
 func TestDocumentDBClusterPreloadsTheExtensionsLibraries(t *testing.T) {
 	postgresql := postgresqlSection(t, PostgreSQLClusterOpts{
-		ProjectID:    "proj-doc000001",
+		ProjectID: "proj-doc000001", Infra: domain.NewInfraNames("proj-doc000001"),
 		Namespace:    "org-a-proj-doc000001",
 		Tier:         documentDBTier(),
 		DatabaseName: "appdb",
@@ -69,7 +70,7 @@ func TestDocumentDBClusterPreloadsTheExtensionsLibraries(t *testing.T) {
 // The gateway only serves the postgres database, so the extension and pg_cron live there.
 func TestDocumentDBClusterPointsPgCronAtThePostgresDatabase(t *testing.T) {
 	postgresql := postgresqlSection(t, PostgreSQLClusterOpts{
-		ProjectID:    "proj-doc000002",
+		ProjectID: "proj-doc000002", Infra: domain.NewInfraNames("proj-doc000002"),
 		Namespace:    "org-a-proj-doc000002",
 		Tier:         documentDBTier(),
 		DatabaseName: "appdb",
@@ -86,7 +87,7 @@ func TestDocumentDBClusterPointsPgCronAtThePostgresDatabase(t *testing.T) {
 // whose image carries the files. The choice is the project's, not the image's.
 func TestAProjectWithoutDocumentDBGetsNoneOfItsConfiguration(t *testing.T) {
 	postgresql := postgresqlSection(t, PostgreSQLClusterOpts{
-		ProjectID:    "proj-plain0001",
+		ProjectID: "proj-plain0001", Infra: domain.NewInfraNames("proj-plain0001"),
 		Namespace:    "org-a-proj-plain0001",
 		Tier:         documentDBTier(),
 		DatabaseName: "appdb",
@@ -107,7 +108,7 @@ func TestAProjectWithoutDocumentDBGetsNoneOfItsConfiguration(t *testing.T) {
 // extension unable to load on the next restart.
 func TestATenantParameterCannotDropDocumentDBsLibraries(t *testing.T) {
 	postgresql := postgresqlSection(t, PostgreSQLClusterOpts{
-		ProjectID:    "proj-doc000003",
+		ProjectID: "proj-doc000003", Infra: domain.NewInfraNames("proj-doc000003"),
 		Namespace:    "org-a-proj-doc000003",
 		Tier:         documentDBTier(),
 		DatabaseName: "appdb",
@@ -129,7 +130,7 @@ func TestATenantParameterCannotDropDocumentDBsLibraries(t *testing.T) {
 // Nor may a tenant repoint pg_cron away from the database DocumentDB lives in.
 func TestATenantParameterCannotRepointPgCron(t *testing.T) {
 	postgresql := postgresqlSection(t, PostgreSQLClusterOpts{
-		ProjectID:    "proj-doc000004",
+		ProjectID: "proj-doc000004", Infra: domain.NewInfraNames("proj-doc000004"),
 		Namespace:    "org-a-proj-doc000004",
 		Tier:         documentDBTier(),
 		DatabaseName: "appdb",

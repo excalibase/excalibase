@@ -50,16 +50,16 @@ func newMySQLAdapterLab(t *testing.T, keys ...string) *mysqlAdapterLab {
 	lab.adapter.SetReadyPoller(poll)
 	enabled, retention, port := true, 7, 3306
 	lab.source = &domain.DatabaseInstance{
-		ProjectID: mysqlSourceProject, OrgID: "org1", Namespace: mysqlSourceNS, DBType: domain.MySQL,
+		ProjectID: mysqlSourceProject, Infra: domain.NewInfraNames(mysqlSourceProject), OrgID: "org1", Namespace: mysqlSourceNS, DBType: domain.MySQL,
 		DeploymentMode: domain.ModeK8s, Status: "ACTIVE", MySQLVersion: "8.4.9", DatabaseName: "app",
 		BackupEnabled: &enabled, BackupRetentionDays: &retention, Tier: domain.Free, StorageSize: "5Gi",
-		Host: k8s.MySQLPrimaryHost(mysqlSourceProject, mysqlSourceNS), Port: &port, Username: "admin",
+		Host: k8s.MySQLPrimaryHost(domain.NewInfraNames(mysqlSourceProject), mysqlSourceNS), Port: &port, Username: "admin",
 	}
 	return lab
 }
 
 func sourceKeys() []string {
-	prefix := k8s.MOCOBackupPrefix(mysqlSourceNS, mysqlSourceProject)
+	prefix := k8s.MOCOBackupPrefix(mysqlSourceNS, domain.NewInfraNames(mysqlSourceProject))
 	return []string{
 		prefix + "20261011-000000/binlog.tar.zst", prefix + "20261011-000000/dump.tar",
 		prefix + "20261011-060000/binlog.tar.zst", prefix + "20261011-060000/dump.tar",
@@ -68,7 +68,7 @@ func sourceKeys() []string {
 }
 
 func (lab *mysqlAdapterLab) cronJob() {
-	cron := k8s.MockMOCOBackupCronJob(mysqlSourceNS, k8s.MySQLClusterName(mysqlSourceProject), "ghcr.io/cybozu-go/moco-backup:0.37.0", "https://s3.example")
+	cron := k8s.MockMOCOBackupCronJob(mysqlSourceNS, k8s.MySQLClusterName(domain.NewInfraNames(mysqlSourceProject)), "ghcr.io/cybozu-go/moco-backup:0.37.0", "https://s3.example")
 	cron.SetUID("cron-uid")
 	lab.mock.CRDs[mysqlSourceNS+"/"+cron.GetName()] = cron
 }
@@ -97,7 +97,7 @@ func refsByID(refs []BackupRef) map[string]BackupRef {
 // MOCO's Jobs; a finished Job is its backup, never listed twice.
 func TestMySQLAdapterListsBucketRunsAndLiveJobs(t *testing.T) {
 	lab := newMySQLAdapterLab(t, sourceKeys()...)
-	cron := k8s.MySQLBackupCronJobName(mysqlSourceProject)
+	cron := k8s.MySQLBackupCronJobName(domain.NewInfraNames(mysqlSourceProject))
 	lab.job(cron+"-29000000", map[string]interface{}{"active": int64(1), "startTime": "2026-10-11T12:59:00Z"}, false)
 	lab.job(cron+"-28999000", map[string]interface{}{"conditions": []interface{}{
 		map[string]interface{}{"type": "Failed", "status": "True", "message": "BackoffLimitExceeded"}}}, false)
@@ -197,7 +197,7 @@ func TestMySQLAdapterPurgesRunsPastRetention(t *testing.T) {
 	if deleted != 2 {
 		t.Errorf("deleted %d objects, want the first run's two", deleted)
 	}
-	remaining := readMySQLBackups(lab.objects.keys, k8s.MOCOBackupPrefix(mysqlSourceNS, mysqlSourceProject))
+	remaining := readMySQLBackups(lab.objects.keys, k8s.MOCOBackupPrefix(mysqlSourceNS, domain.NewInfraNames(mysqlSourceProject)))
 	if len(remaining) != 2 || remaining[0].ID != "20261011-060000" {
 		t.Errorf("remaining %+v", remaining)
 	}
@@ -210,7 +210,7 @@ func TestMySQLAdapterPurgesRunsPastRetention(t *testing.T) {
 // EXC-586: a run's size is what its directory holds in the bucket.
 func TestMySQLAdapterReportsEachRunsSize(t *testing.T) {
 	lab := newMySQLAdapterLab(t, sourceKeys()...)
-	prefix := k8s.MOCOBackupPrefix(mysqlSourceNS, mysqlSourceProject)
+	prefix := k8s.MOCOBackupPrefix(mysqlSourceNS, domain.NewInfraNames(mysqlSourceProject))
 	lab.objects.sizes = map[string]int64{
 		prefix + "20261011-060000/dump.tar": 4096, prefix + "20261011-060000/binlog.tar.zst": 512,
 		prefix + "20261011-120000/dump.tar": 8192,
@@ -245,7 +245,7 @@ func TestMySQLAdapterManualRunOutlivesItsJob(t *testing.T) {
 		t.Fatalf("List while the Job is there: %v", err)
 	}
 	delete(lab.mock.CRDs, mysqlSourceNS+"/"+ref.ID)
-	prefix := k8s.MOCOBackupPrefix(mysqlSourceNS, mysqlSourceProject)
+	prefix := k8s.MOCOBackupPrefix(mysqlSourceNS, domain.NewInfraNames(mysqlSourceProject))
 	lab.objects.keys = append(lab.objects.keys, prefix+"20261011-180000/dump.tar")
 
 	refs, err := lab.adapter.List(context.Background(), lab.source)

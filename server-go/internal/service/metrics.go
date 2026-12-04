@@ -313,7 +313,7 @@ func primaryPod(volume databaseVolume, limits databaseLimits, pod string) bool {
 }
 
 func (s *MetricsService) fetchCNPGMetrics(ctx context.Context, namespace, projectID string) (string, error) {
-	pod := projectID + "-postgres-1"
+	pod := domain.NewInfraNames(projectID).PostgresPrimaryPod()
 	return s.execMetricsFetch(ctx, namespace, pod)
 }
 

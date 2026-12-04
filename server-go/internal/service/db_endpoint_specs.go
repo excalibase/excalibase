@@ -24,7 +24,7 @@ func (s *DBEndpointService) publicSpecs(inst *domain.DatabaseInstance, port, mon
 	// The gateway is a container in the very same pod, so this Service
 	// selects the same primary and differs only in the port it forwards to.
 	return append(specs, k8s.PublicDBServiceSpec{
-		Name:             domain.DBEndpointMongoServiceName(inst.ProjectID),
+		Name:             domain.DBEndpointMongoServiceName(inst.Infra),
 		Port:             mongoPort,
 		TargetPort:       config.DocumentDBGatewayPort,
 		PortName:         "documentdb",

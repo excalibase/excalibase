@@ -58,7 +58,7 @@ func TestMySQLRestoreIntoANewProject(t *testing.T) {
 	if resp.ProjectID != restoredProject || resp.Status != "ACTIVE" {
 		t.Errorf("response %+v", resp)
 	}
-	cluster := lab.mock.CRDs[restoredNS+"/"+k8s.MySQLClusterName(restoredProject)]
+	cluster := lab.mock.CRDs[restoredNS+"/"+k8s.MySQLClusterName(domain.NewInfraNames(restoredProject))]
 	if cluster == nil {
 		t.Fatalf("no restored cluster; calls %v", lab.mock.Calls)
 	}
@@ -69,7 +69,7 @@ func TestMySQLRestoreIntoANewProject(t *testing.T) {
 	if replicas, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "replicas"); replicas != 1 {
 		t.Errorf("a Free copy of a Standard project runs %d instances", replicas)
 	}
-	sourcePrefix, ownPrefix := k8s.MOCOBackupPrefix(mysqlSourceNS, mysqlSourceProject), k8s.MOCOBackupPrefix(restoredNS, restoredProject)
+	sourcePrefix, ownPrefix := k8s.MOCOBackupPrefix(mysqlSourceNS, domain.NewInfraNames(mysqlSourceProject)), k8s.MOCOBackupPrefix(restoredNS, domain.NewInfraNames(restoredProject))
 	if got := string(lab.mock.Secrets[restoredNS+"/"+k8s.MySQLRestoreSourceAccessName]["AWS_ACCESS_KEY_ID"]); got != "tmp-"+sourcePrefix {
 		t.Errorf("source credential for %q", got)
 	}
@@ -80,7 +80,7 @@ func TestMySQLRestoreIntoANewProject(t *testing.T) {
 	if len(scopes) != 2 || scopes[0].Access != objectcreds.ReadOnly || scopes[0].Prefix != sourcePrefix {
 		t.Errorf("minted %+v", scopes)
 	}
-	policy := lab.mock.CRDs[restoredNS+"/"+k8s.MySQLBackupPolicyName(restoredProject)]
+	policy := lab.mock.CRDs[restoredNS+"/"+k8s.MySQLBackupPolicyName(domain.NewInfraNames(restoredProject))]
 	if schedule, _, _ := unstructured.NestedString(policy.Object, "spec", "schedule"); schedule != "0 */6 * * *" {
 		t.Errorf("the copy's backups run on %q", schedule)
 	}
@@ -89,7 +89,7 @@ func TestMySQLRestoreIntoANewProject(t *testing.T) {
 	}
 	row := registrar.calls[0]
 	if row.DBType != domain.MySQL || row.MySQLVersion != "8.4.9" || row.Tier != domain.Free ||
-		row.Host != k8s.MySQLPrimaryHost(restoredProject, restoredNS) || row.RestoredFromProjectID != mysqlSourceProject ||
+		row.Host != k8s.MySQLPrimaryHost(domain.NewInfraNames(restoredProject), restoredNS) || row.RestoredFromProjectID != mysqlSourceProject ||
 		row.BackupSchedule != "0 */6 * * *" {
 		t.Errorf("registered %+v", row)
 	}

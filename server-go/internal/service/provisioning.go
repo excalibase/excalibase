@@ -1176,7 +1176,7 @@ func applyProvisioningResult(inst *domain.DatabaseInstance, req domain.Provision
 		// MOCO's metrics are scraped through its PodMonitors, not this field.
 		return
 	}
-	inst.MetricsEndpoint = fmt.Sprintf("http://%s-postgres-1.%s.svc.cluster.local:9187/metrics", req.ProjectName, inst.Namespace)
+	inst.MetricsEndpoint = fmt.Sprintf("http://%s.%s.svc.cluster.local:9187/metrics", inst.Infra.PostgresPrimaryPod(), inst.Namespace)
 }
 
 var (

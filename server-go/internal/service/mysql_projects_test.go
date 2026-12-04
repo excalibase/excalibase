@@ -117,7 +117,7 @@ func TestProvisionMySQLProject(t *testing.T) {
 	if inst.DBType != domain.MySQL || inst.MySQLVersion != config.DefaultMySQLVersion() || inst.PostgresVersion != "" {
 		t.Errorf("recorded %s mysql=%q postgres=%q", inst.DBType, inst.MySQLVersion, inst.PostgresVersion)
 	}
-	if inst.Host != k8s.MySQLPrimaryHost(inst.ProjectID, inst.Namespace) || inst.Port == nil || *inst.Port != 3306 {
+	if inst.Host != k8s.MySQLPrimaryHost(inst.Infra, inst.Namespace) || inst.Port == nil || *inst.Port != 3306 {
 		t.Errorf("endpoint %s:%v", inst.Host, inst.Port)
 	}
 	if inst.BackupEnabled == nil || !*inst.BackupEnabled || inst.BackupSchedule != "0 */6 * * *" {
@@ -286,7 +286,7 @@ func TestRecoveringAnInterruptedMySQLAddRemovesTheMOCOCluster(t *testing.T) {
 	if recovered := svc.RecoverInterruptedDatabaseAdds(context.Background()); len(recovered) != 1 {
 		t.Fatalf("recovered %v", recovered)
 	}
-	if _, left := mock.CRDs[inst.Namespace+"/"+k8s.MySQLClusterName(inst.ProjectID)]; left {
+	if _, left := mock.CRDs[inst.Namespace+"/"+k8s.MySQLClusterName(inst.Infra)]; left {
 		t.Error("the MOCO cluster of the interrupted add was left behind")
 	}
 }
@@ -318,7 +318,7 @@ func TestMySQLProjectsOutliveTheFeatureBeingTurnedOff(t *testing.T) {
 	if err := svc.Deprovision(context.Background(), inst.ProjectID); err != nil {
 		t.Fatalf("Deprovision: %v", err)
 	}
-	if _, left := mock.CRDs[inst.Namespace+"/"+k8s.MySQLClusterName(inst.ProjectID)]; left {
+	if _, left := mock.CRDs[inst.Namespace+"/"+k8s.MySQLClusterName(inst.Infra)]; left {
 		t.Error("the cluster was left behind")
 	}
 }
@@ -340,7 +340,7 @@ func TestMySQLProjectFilesItsPlatformLogins(t *testing.T) {
 		}
 		if record["engine"] != "mysql" || record["tls"] != "required" || record["database"] != database ||
 			record["username"] != role || record["port"] != "3306" || len(record["password"]) < 32 ||
-			record["host"] != k8s.MySQLPrimaryHost(inst.ProjectID, inst.Namespace) {
+			record["host"] != k8s.MySQLPrimaryHost(inst.Infra, inst.Namespace) {
 			t.Errorf("%s record %v", role, record)
 		}
 	}
