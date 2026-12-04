@@ -76,6 +76,9 @@ func (s *ProvisioningService) CreateReaderLogin(ctx context.Context, projectID s
 }
 
 func (s *ProvisioningService) createPostgresReader(ctx context.Context, inst *domain.DatabaseInstance, password string) error {
+	if err := inst.Infra.Validate(); err != nil {
+		return fmt.Errorf("create the read-only login of %s: %w", inst.ProjectID, err)
+	}
 	spec := reconcileSpec(inst)
 	creds, schedulerMissing, err := s.filedRoleCredentials(inst.ProjectID)
 	if err != nil {
@@ -97,7 +100,7 @@ func (s *ProvisioningService) createPostgresReader(ctx context.Context, inst *do
 	if err := s.ensureReaderHBA(ctx, inst); err != nil {
 		return err
 	}
-	exec := s.roleSQLExecer(spec.namespace, spec.projectID+primaryPodSuffix)
+	exec := s.roleSQLExecer(spec.namespace, inst.Infra.PostgresPrimaryPod())
 	if err := runSuperuserRoleSQL(ctx, exec, spec.databaseName, registrationScripts(roleSQL, "")...); err != nil {
 		return fmt.Errorf("create the read-only login: %w", err)
 	}
@@ -113,7 +116,7 @@ func (s *ProvisioningService) ensureReaderHBA(ctx context.Context, inst *domain.
 	if s.k8sClient == nil || s.dockerClient != nil || inst.DeploymentMode == domain.ModeDocker {
 		return nil
 	}
-	name := inst.ProjectID + postgresClusterSuffix
+	name := inst.Infra.PostgresCluster()
 	var err error
 	for attempt := 0; attempt < clusterUpdateAttempts; attempt++ {
 		if err = s.admitReaderOnCluster(ctx, inst, name); !apierrors.IsConflict(err) {
