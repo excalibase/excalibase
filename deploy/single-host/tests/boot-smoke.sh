@@ -151,7 +151,7 @@ echo "FEATURE_DBREADROLE=true" >> "$W/.env"
 if [ -n "${FUNCTIONS:-}" ]; then
   DENO_RUNTIME_SECRET=$(openssl rand -hex 24)
   printf 'FEATURE_FUNCTIONRUNTIMEDOCKER=true\nDENO_RUNTIME_IMAGE=%s\nDENO_RUNTIME_SECRET=%s\n' \
-    "$(mirror_ref docker.io/excalibase/deno-runtime:1.5.1@sha256:a06705746dba658ee5309e3b382234277b0836f350319387cf6e87da60923e8e)" "$DENO_RUNTIME_SECRET" >> "$W/.env"
+    "$(mirror_ref docker.io/excalibase/deno-runtime:main-a5d6148@sha256:6fef932ecda5e78ecd2fbff79d9ffa5c40061506baaae8ca8d14955b1a6f62c4)" "$DENO_RUNTIME_SECRET" >> "$W/.env"
 fi
 # The apps journey drives create_app through MCP, as a coding tool does (EXC-606).
 [ -n "${APPS:-}" ] && echo "FEATURE_MCP=true" >> "$W/.env"

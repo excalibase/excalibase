@@ -46,20 +46,84 @@ func (r *Runtime) ApplyAppWorkload(ctx context.Context, namespace string, worklo
 	if err != nil {
 		return err
 	}
+	if swapped, err := r.swapIfPrepared(ctx, spec, existing); err != nil || swapped {
+		return err
+	}
 	// A retried apply starts this deploy over; Recreate also clears every other deploy.
 	stale := where(existing, func(c container.Summary) bool { return spec.Recreate || c.Labels[labelDeploy] == spec.DeployID })
 	if err := r.retire(ctx, stale); err != nil {
 		return err
 	}
+	ids, err := r.createReplicas(ctx, spec)
+	if err != nil {
+		return err
+	}
+	return r.start(ctx, ids)
+}
+
+// swapIfPrepared makes the switch with the new containers created first when the deploy asks for it
+// and the engine can do it safely; it reports whether it did.
+func (r *Runtime) swapIfPrepared(ctx context.Context, spec containerSpec, existing []container.Summary) (bool, error) {
+	if !spec.Prepared || !spec.Recreate {
+		return false, nil
+	}
+	createFirst, err := r.canCreateBeforeStop(ctx)
+	if err != nil || !createFirst {
+		return false, err
+	}
+	return true, r.swapPrepared(ctx, spec, existing)
+}
+
+// swapPrepared is the switch of a disk app with its new containers made first: they are
+// created while the old ones still serve, so a container that cannot be made fails the deploy
+// before anything stops (a disk app runs one copy, so nothing half-made is left), and the gap is the stop and the start only. At most one container
+// runs on the disk at any step: the new ones start after the old are stopped.
+func (r *Runtime) swapPrepared(ctx context.Context, spec containerSpec, existing []container.Summary) error {
+	retry := where(existing, func(c container.Summary) bool { return c.Labels[labelDeploy] == spec.DeployID })
+	if err := r.retire(ctx, retry); err != nil {
+		return err
+	}
+	ids, err := r.createReplicas(ctx, spec)
+	if err != nil {
+		return err
+	}
+	earlier := where(existing, func(c container.Summary) bool { return c.Labels[labelDeploy] != spec.DeployID })
+	if err := r.retire(ctx, earlier); err != nil {
+		return err
+	}
+	return r.start(ctx, ids)
+}
+
+// canCreateBeforeStop is whether a container made while the old one still runs is safe to leave created.
+// Podman's restart service starts every container with a restart policy, a created one too
+// (`podman start --all --filter restart-policy=unless-stopped` was run to see it), so a reboot between
+// the create and the stop of the old would run two writers on the disk. There the old copy stops first,
+// as in an unprepared deploy. Docker's daemon restarts only what was running before it went down; that
+// is read from its restore code, not run here.
+func (r *Runtime) canCreateBeforeStop(ctx context.Context) (bool, error) {
+	podman, err := IsPodman(ctx, r.engine)
+	if err != nil {
+		return false, err
+	}
+	return !podman, nil
+}
+
+func (r *Runtime) createReplicas(ctx context.Context, spec containerSpec) ([]string, error) {
 	ids := make([]string, 0, spec.Replicas)
 	for replica := range spec.Replicas {
 		id, err := r.createAppContainer(ctx, spec, replica)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		ids = append(ids, id)
 	}
-	return r.start(ctx, ids)
+	return ids, nil
+}
+
+// PrepareAppSwitch has nothing to do on a single host: ApplyAppWorkload pulls the image before it
+// touches any container, and a prepared switch makes the new containers before the old stop.
+func (r *Runtime) PrepareAppSwitch(context.Context, string, string, *k8s.AppWorkload, time.Duration) error {
+	return nil
 }
 
 // requireProject refuses to run one project's app in another's scope.
@@ -84,7 +148,7 @@ func (r *Runtime) recordPending(spec containerSpec) error {
 	}
 	return r.updateRecord(spec.Project, spec.AppID, func(record *appRecord) error {
 		record.AppName, record.Port, record.Host, record.Withdrawn = spec.AppName, spec.Port, host, false
-		record.Pending = &pendingDeploy{Deploy: spec.DeployID, Replicas: spec.Replicas}
+		record.Pending = &pendingDeploy{Deploy: spec.DeployID, Replicas: spec.Replicas, EarlyRoute: spec.Prepared && spec.Recreate}
 		record.Deploy = spec.DeployID
 		record.DenyWebSocket = spec.DenyWebSocket
 		return nil
@@ -102,6 +166,7 @@ func (r *Runtime) WaitForAppRollout(ctx context.Context, namespace, name, deploy
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	watch := newReadiness(r)
+	routedEarly := false
 	for {
 		record, ids, err := r.deployContainers(waitCtx, project, deployID)
 		if err != nil {
@@ -115,6 +180,9 @@ func (r *Runtime) WaitForAppRollout(ctx context.Context, namespace, name, deploy
 			if ready {
 				return r.finishRollout(ctx, record, deployID)
 			}
+			if err := r.routeOnceAnswered(ctx, record, deployID, watch, ids, &routedEarly); err != nil {
+				return err
+			}
 		}
 		select {
 		case <-waitCtx.Done():
@@ -122,6 +190,35 @@ func (r *Runtime) WaitForAppRollout(ctx context.Context, namespace, name, deploy
 		case <-time.After(r.opts.PollInterval):
 		}
 	}
+}
+
+// routeOnceAnswered moves the route the first time every container of an early-routed deploy has answered.
+func (r *Runtime) routeOnceAnswered(ctx context.Context, record *appRecord, deployID string, watch *readiness, ids []string, routed *bool) error {
+	if !record.Pending.EarlyRoute || *routed || !watch.answered(ids) {
+		return nil
+	}
+	*routed = true
+	return r.routeEarly(ctx, record, deployID)
+}
+
+// routeEarly points the edge at the deploy's containers while the rollout is still being watched.
+// Only the route moves: the deploy stays pending, so a copy that does not then stay ready for MinReady
+// before the timeout still fails the rollout and is rolled back.
+func (r *Runtime) routeEarly(ctx context.Context, rolled *appRecord, deployID string) error {
+	list, err := r.listApps(ctx, labelApp, rolled.AppID, labelDeploy, deployID)
+	if err != nil {
+		return err
+	}
+	names := make([]string, 0, len(list))
+	for _, summary := range list {
+		names = append(names, nameOf(summary))
+	}
+	return r.updateRecord(rolled.Project, rolled.AppID, func(record *appRecord) error {
+		if record.Pending != nil && record.Pending.Deploy == deployID {
+			record.Serving = names
+		}
+		return nil
+	})
 }
 
 // rolloutTimedOut says why the wait ended: the caller gave up, the workload never ran, or it never became ready.
@@ -273,6 +370,8 @@ func (r *Runtime) DeleteAppWorkload(ctx context.Context, namespace, appID string
 	return r.removeNetworkIfUnused(ctx, project, namespace)
 }
 
+// removeVolumes removes the app disks that carry pairs. A volume without an app label is no app's disk: a database's
+// data volume carries the project label under the same prefix, and goes with its database (EXC-682).
 func (r *Runtime) removeVolumes(ctx context.Context, pairs ...string) error {
 	volumes, err := r.engine.VolumeList(ctx, volume.ListOptions{Filters: labelFilter(pairs...)})
 	if err != nil {
@@ -280,7 +379,7 @@ func (r *Runtime) removeVolumes(ctx context.Context, pairs ...string) error {
 	}
 	var errs []error
 	for _, disk := range volumes.Volumes {
-		if !strings.HasPrefix(disk.Name, r.opts.VolumePrefix) {
+		if !strings.HasPrefix(disk.Name, r.opts.VolumePrefix) || disk.Labels[labelApp] == "" {
 			continue
 		}
 		if err := r.engine.VolumeRemove(ctx, disk.Name, false); err != nil {

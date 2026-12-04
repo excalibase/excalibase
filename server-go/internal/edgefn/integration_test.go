@@ -98,6 +98,7 @@ func startRuntime(t *testing.T) (baseURL string, cleanup func()) {
 	)
 	cmd.Env = append(os.Environ(),
 		"RUNTIME_SECRET="+secret,
+		"RUNTIME_SECRET_FROM_ENV=1",
 	)
 	// Capture stderr/stdout for debugging
 	stdout, _ := cmd.StdoutPipe()

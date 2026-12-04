@@ -206,6 +206,7 @@ func probeDark(router http.Handler, probe darkProbe, token string) *httptest.Res
 var darkWork = map[features.Feature]string{
 	features.FunctionRuntimeDocker: "TestFunctionHostIsWiredOnlyWhenTheFlagIsOn",
 	features.AppDiskRWOP:           "TestDeployApp_AnewDiskIsReadWriteOnceWhenTheFlagIsOff",
+	features.AppDiskPreparedSwitch: "TestPreparedSwitch_FlagOffPreparesNothing",
 	features.MySQLPITR:             "TestMySQLBinlogShippingStartsOnlyWithItsFeature",
 	features.LogRetention:          "TestLogPlanSweepStartsOnlyWithItsFeature",
 	features.AuthOTP:               "TestAuthOTP_OffHidesTheSwitchEvenWithOAuthOn",

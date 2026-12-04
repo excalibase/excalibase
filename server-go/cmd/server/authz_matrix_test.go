@@ -27,6 +27,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 	"github.com/excalibase/provisioning-poc/internal/testutil/appregistrytest"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
+	"github.com/excalibase/provisioning-poc/pkg/vault"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -148,8 +149,9 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 		permissionHandler:     handler.NewPermissionHandler(emptyPermissionStore{}, instances, nil),
 		adminConsoleHandler:   console,
 		noticeHandler:         notices,
-		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(matrixAttention{})),
+		adminAttentionHandler: handler.NewAdminAttentionHandler(adminconsole.NewAttention(matrixAttention{})).WithExecDisks(func() handler.ExecDiskScan { return handler.ExecDiskScan{ScannedAt: time.Now()} }),
 		adminBehaviourHandler: handler.NewAdminBehaviourHandler(matrixReviews{}, 14),
+		adminSigningKeys:      handler.NewAdminSigningKeysHandler(matrixSigningKeys{}, nil, nil),
 		tenantsAdminHandler:   handler.NewAdminTenantContainersHandler(matrixCaps{}),
 		abuseTriageHandler:    mustTriageHandler(t, emptyTriageStore{}),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(matrixAnalytics{}, features.NewStatic(features.All()...)),
@@ -189,6 +191,7 @@ func matrixDeps(t *testing.T, instances *fakestore.Instances) *handlerDeps {
 			matrixAppNetworkSettings{}, instances, mock, nil)),
 		appTemplateHandler: matrixTemplateHandler(t, instances),
 		rlUnauth:           custommw.RateLimit(custommw.PerIP, 1000, time.Minute),
+		rlStatus:           custommw.RateLimit(custommw.PerIP, 1000, time.Minute),
 		rlAuthed:           custommw.RateLimit(custommw.PerUser, 1000, time.Minute),
 		rlDataPlane:        custommw.RateLimit(custommw.PerProjectAndUser, 1000, time.Second),
 		rlMailSend:         custommw.RateLimit(custommw.PerUser, 1000, time.Minute),
@@ -441,9 +444,16 @@ var permissionRoutes = []permissionRoute{
 	{group: "admin attention suspensions", method: http.MethodGet, path: "/api/admin/attention/suspensions", unrestrictedOnly: true},
 	{group: "admin behaviour reviews", method: http.MethodGet, path: "/api/admin/behaviour/reviews", unrestrictedOnly: true},
 	{group: "admin behaviour dismiss", method: http.MethodPost, path: "/api/admin/behaviour/reviews/dismiss", unrestrictedOnly: true},
+	{group: "admin attention exec disks", method: http.MethodGet, path: "/api/admin/attention/exec-disks", unrestrictedOnly: true},
 	{group: "admin tenant containers net raw", method: http.MethodGet, path: "/api/admin/tenant-containers/net-raw", unrestrictedOnly: true},
 	{group: "admin tenant containers recreate", method: http.MethodPost, path: "/api/admin/tenant-containers/net-raw/recreate", unrestrictedOnly: true},
 	{group: "admin attention stuck containers", method: http.MethodGet, path: "/api/admin/attention/stuck-containers", unrestrictedOnly: true},
+	{group: "admin signing key status", method: http.MethodGet, path: "/api/admin/signing-key/status", unrestrictedOnly: true},
+	{group: "admin signing key stage", method: http.MethodPost, path: "/api/admin/signing-key/stage", unrestrictedOnly: true},
+	{group: "admin signing key promote", method: http.MethodPost, path: "/api/admin/signing-key/promote", unrestrictedOnly: true},
+	{group: "admin signing key retire", method: http.MethodPost, path: "/api/admin/signing-key/retire", unrestrictedOnly: true},
+	{group: "admin signing key emergency", method: http.MethodPost, path: "/api/admin/signing-key/emergency", unrestrictedOnly: true},
+	{group: "admin signing key mirror legacy", method: http.MethodPost, path: "/api/admin/signing-key/mirror-legacy", unrestrictedOnly: true},
 	{group: "admin attention failed projects", method: http.MethodGet, path: "/api/admin/attention/failed-projects", unrestrictedOnly: true},
 	{group: "admin console suspend", method: http.MethodPost, path: "/api/admin/console/users/u-1/suspend", unrestrictedOnly: true},
 }
@@ -655,6 +665,18 @@ func (emptyPermissionStore) PutFunctionPermission(context.Context, string, strin
 
 func (emptyPermissionStore) DeleteFunctionPermission(context.Context, string, string, string) error {
 	return nil
+}
+
+// matrixSigningKeys answers the signing-key routes from nothing, like matrixConsole.
+type matrixSigningKeys struct{}
+
+func (matrixSigningKeys) Stage() error        { return nil }
+func (matrixSigningKeys) Promote() error      { return nil }
+func (matrixSigningKeys) Retire() error       { return nil }
+func (matrixSigningKeys) Emergency() error    { return nil }
+func (matrixSigningKeys) MirrorLegacy() error { return nil }
+func (matrixSigningKeys) Status() (vault.RingStatus, error) {
+	return vault.RingStatus{}, nil
 }
 
 // matrixCaps is the engine with nothing holding NET_RAW: the matrix asks who may reach the routes, not what they do.

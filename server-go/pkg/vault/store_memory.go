@@ -74,6 +74,17 @@ func (s *MemoryStore) PutSecretIfAbsent(path string, data []byte) (bool, error) 
 	return true, nil
 }
 
+func (s *MemoryStore) ReplaceSecretIf(path string, old, data []byte) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, exists := s.secrets[path]
+	if !exists || !bytes.Equal(current, old) {
+		return false, nil
+	}
+	s.secrets[path] = cloneBytes(data)
+	return true, nil
+}
+
 func (s *MemoryStore) DeleteSecret(path string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

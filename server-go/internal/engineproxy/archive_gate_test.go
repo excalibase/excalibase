@@ -77,6 +77,11 @@ func TestArchiveCallsReachOnlyWhatProvisioningNeeds(t *testing.T) {
 		{"GET from a build's collect step", "c-collect", map[string]string{"excalibase.managed": "true", AppLabel: "a1", "excalibase.component": "collect"}, http.MethodGet, http.StatusOK},
 		{"GET from a database", "c-db", map[string]string{"excalibase.managed": "true"}, http.MethodGet, http.StatusOK},
 		{"PUT into a database", "c-db", map[string]string{"excalibase.managed": "true"}, http.MethodPut, http.StatusOK},
+		{"GET from a function runtime", "c-fn", map[string]string{"excalibase.managed": "true", "excalibase.component": ComponentFunctionRuntime}, http.MethodGet, http.StatusForbidden},
+		{"HEAD from a function runtime", "c-fn", map[string]string{"excalibase.managed": "true", "excalibase.component": ComponentFunctionRuntime}, http.MethodHead, http.StatusForbidden},
+		{"PUT into a function runtime", "c-fn", map[string]string{"excalibase.managed": "true", "excalibase.component": ComponentFunctionRuntime}, http.MethodPut, http.StatusForbidden},
+		{"GET from a function's secret filler", "c-fill", map[string]string{"excalibase.managed": "true", "excalibase.component": componentFunctionFiller, SharedFillLabel: "true"}, http.MethodGet, http.StatusForbidden},
+		{"PUT into a function's secret filler", "c-fill", map[string]string{"excalibase.managed": "true", "excalibase.component": componentFunctionFiller, SharedFillLabel: "true"}, http.MethodPut, http.StatusOK},
 	}
 	for _, tc := range cases {
 		engine, proxy := newProxy(t)

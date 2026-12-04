@@ -82,10 +82,15 @@ func (f fixture) age(t *testing.T, id string, age time.Duration) {
 // addBuild stages a queued build of the preview, as a push leaves one.
 func (f fixture) addBuild(t *testing.T, previewID, buildID string) {
 	t.Helper()
-	if _, err := f.db.Exec(`INSERT INTO site_builds (id, kind, app_id, project_id, status, trigger, commit_sha, settings,
-		cpu_millis, memory, disk, timeout_seconds, project_concurrency, requested_by, app_preview_id)
-		VALUES ($1, 'app', $2, $3, 'QUEUED', 'preview', 'x', '{}', 1, '1Gi', '1Gi', 1, 1, 'u', $4)`, buildID, f.parent, f.project, previewID); err != nil {
+	res, err := f.db.Exec(`INSERT INTO site_builds (id, kind, app_id, project_id, status, trigger, commit_sha, settings,
+		cpu_millis, memory, disk, timeout_seconds, project_concurrency, requested_by, app_preview_id, container_id)
+		SELECT $1, 'app', $2, $3, 'QUEUED', 'preview', 'x', '{}', 1, '1Gi', '1Gi', 1, 1, 'u', $4, container_id
+		FROM apps WHERE id = $2 AND project_id = $3`, buildID, f.parent, f.project, previewID)
+	if err != nil {
 		t.Fatalf("stage a build: %v", err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		t.Fatalf("stage a build: %d rows, want 1", n)
 	}
 }
 
@@ -225,10 +230,7 @@ func TestRemoveAllInProject_TakesEveryPreviewAndNoOtherProjects(t *testing.T) {
 	f := newFixture(t)
 	first, second := f.open(t, 1), f.open(t, 2)
 	f.addBuild(t, first.ID, "build-1")
-	neighbourApp := "app-neighbour"
-	if _, err := f.db.Exec(`INSERT INTO apps (project_id, id, name, status, doc, container_id) VALUES ('proj-neighbour', $1, $1, 'RUNNING', '{}', 'ctr-n')`, neighbourApp); err != nil {
-		t.Fatal(err)
-	}
+	neighbourApp := f.harness.AddApp("proj-neighbour")
 	store := apppreviews.NewPostgresStore(f.db)
 	neighbour, err := store.Open(context.Background(), candidate("proj-neighbour", neighbourApp, 1), 3, 100_000)
 	if err != nil {

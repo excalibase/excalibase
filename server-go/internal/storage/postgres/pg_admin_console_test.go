@@ -316,11 +316,11 @@ func userRow(page adminconsole.Page[adminconsole.UserRow], id string) (admincons
 func TestOwnedAppsLeavesOutPreviewApps(t *testing.T) {
 	store, console := consoleFixture(t)
 	ctx := context.Background()
-	if _, err := store.db.ExecContext(ctx,
+	if _, err := store.seed().ExecContext(ctx,
 		`INSERT INTO apps (project_id, id, name, status, doc) VALUES ('p-cust', 'a-normal', 'a-normal', 'ACTIVE', '{"replicas":1}'::jsonb)`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.ExecContext(ctx,
+	if _, err := store.seed().ExecContext(ctx,
 		`INSERT INTO apps (project_id, id, name, status, doc, preview_of) VALUES ('p-cust', 'pv-hidden', 'pv-hidden', 'ACTIVE', '{"replicas":1}'::jsonb, 'a-parent')`); err != nil {
 		t.Fatal(err)
 	}

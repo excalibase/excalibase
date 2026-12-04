@@ -40,13 +40,19 @@ func buildStorageBudget(cfg config.AppConfig, kube k8s.KubeClient) (*storagebudg
 // be held to their size, or whose capacity cannot be read. What each project namespace holds is read
 // per request, not here: at boot some are not bound yet (EXC-879).
 func verifyTenantStorage(ctx context.Context, cfg config.AppConfig, kube k8s.KubeClient, budget *storagebudget.Budget) error {
+	if err := verifyAppDiskStorage(ctx, cfg, kube); err != nil {
+		return err
+	}
 	if !cfg.TenantStorageRequireSized {
 		return nil
 	}
 	if kube == nil {
 		return fmt.Errorf("TENANT_STORAGE_REQUIRE_SIZED needs a Kubernetes client to check the tenant storage class")
 	}
-	classes := append([]string{cfg.TenantStorageClass}, cfg.TenantStorageClasses...)
+	classes := append([]string{cfg.AppDiskClass()}, cfg.TenantStorageClasses...)
+	if cfg.AppDiskStorageClass != "" {
+		classes = append(classes, cfg.TenantStorageClass)
+	}
 	for _, class := range classes {
 		if err := kube.RequireSizedStorageClass(ctx, class, cfg.TenantSizedProvisioners); err != nil {
 			return fmt.Errorf("tenant storage: %w", err)
@@ -57,6 +63,26 @@ func verifyTenantStorage(ctx context.Context, cfg config.AppConfig, kube k8s.Kub
 	}
 	if err := budget.CheckCapacity(ctx); err != nil {
 		return fmt.Errorf("storage budget: the capacity could not be read: %w", err)
+	}
+	return nil
+}
+
+// verifyAppDiskStorage: a named app-disk class must mount noexec, nosuid and nodev, or every new
+// disk would be executable without anyone noticing (EXC-844). It is checked sized storage required or not.
+func verifyAppDiskStorage(ctx context.Context, cfg config.AppConfig, kube k8s.KubeClient) error {
+	if cfg.AppDiskStorageClass == "" {
+		return nil
+	}
+	// Apps here always run under gVisor (verifyAppRuntime refuses any other handler), whatever the class is named.
+	if !cfg.AppDiskGVisorVerified {
+		return fmt.Errorf("APP_DISK_STORAGE_CLASS is unverified under gVisor, which takes mount options only from a per-pod annotation, " +
+			"so the class's noexec may not reach the sandbox; set APP_DISK_NOEXEC_GVISOR_VERIFIED=true once it was measured here")
+	}
+	if kube == nil {
+		return fmt.Errorf("APP_DISK_STORAGE_CLASS needs a Kubernetes client to check the app disk storage class")
+	}
+	if err := kube.RequireNoexecStorageClass(ctx, cfg.AppDiskStorageClass); err != nil {
+		return fmt.Errorf("app disk storage: %w", err)
 	}
 	return nil
 }

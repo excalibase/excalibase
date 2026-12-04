@@ -393,3 +393,25 @@ func TestPrefilterRefundIgnoresAHitFromAnEarlierWindow(t *testing.T) {
 		t.Fatal("the old window's refund lowered this window's local count, so the pod went back to the shared counter")
 	}
 }
+
+func TestRetryAfterIsTheRestOfTheWindowInWholeSeconds(t *testing.T) {
+	limiter := NewLimiter(NewMemory(), "s", 1, time.Minute)
+	opened := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	cases := map[string]struct {
+		window time.Time
+		now    time.Time
+		want   time.Duration
+	}{
+		"ten seconds in":                          {opened, opened.Add(10 * time.Second), 50 * time.Second},
+		"part of a second rounds up":              {opened, opened.Add(10*time.Second + 400*time.Millisecond), 50 * time.Second},
+		"the last instant is one":                 {opened, opened.Add(time.Minute - time.Millisecond), time.Second},
+		"past the end is one":                     {opened, opened.Add(2 * time.Minute), time.Second},
+		"no window named is one":                  {time.Time{}, opened, time.Second},
+		"a clock behind never exceeds the window": {opened, opened.Add(-time.Hour), time.Minute},
+	}
+	for name, c := range cases {
+		if got := limiter.RetryAfter(Result{WindowStart: c.window}, c.now); got != c.want {
+			t.Errorf("%s: %s, want %s", name, got, c.want)
+		}
+	}
+}

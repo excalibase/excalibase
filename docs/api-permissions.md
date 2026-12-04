@@ -43,8 +43,10 @@ Every write publishes `policies.{projectId}.changed` (kind `permission` or `func
 `^[a-z][a-z0-9_]{0,62}$` and are never `service`. Each operation takes only its own keys — select:
 `filter`, `columns`, `limit`, `allowAggregations`; insert: `check`, `columns`, `set`; update:
 `filter`, `check`, `columns`, `set`; delete: `filter` (`filter`/`check` and `columns` required).
-Expressions follow the Hasura grammar, at most 16 deep and 200 nodes. Column names are not checked
-against the database; the engine refuses unknown columns.
+Expressions follow the Hasura grammar, at most 16 deep and 200 nodes. On a project served from its
+database, the table, columns and relationship names are checked against the live schema (400 with the
+engine's `permission_invalid` reason); a DocumentDB project whose collections are declared is checked
+against those instead, see below.
 
 **Tracking a function** reads its live definition: procedures, aggregates, overloaded names and
 functions not returning rows of a served table or view are refused; `exposedAs` is `MUTATION` for
@@ -57,6 +59,43 @@ and removing one changes nothing: to stop a role calling it, remove that role's 
 return table, or track the function again with `inferPermissions: false`. `MUTATION` functions
 always need the function permission. The MCP `set_db_function_permission` tool says so when a
 revoke has no effect.
+
+## DocumentDB projects (EXC-930)
+
+Once a DocumentDB project has declared collections (`PUT documentdb/collections/`, Admin) the document
+engine serves it, and the engine refuses a whole permission document at build time if one rule cannot
+be enforced exactly: the project then answers 503 until someone finds the rule. So the control plane
+judges both writes with the engine's own rules, and saves nothing that fails.
+
+- **A permission** is `PUT permissions/tables/{database}.{collection}/roles/{role}/{operation}`, with the
+  project's database name as the schema. It is refused with `422` and a message naming the collection
+  (and field) when the collection is not declared, a column or field is not declared on it, or the rule
+  is one the document engine cannot enforce: a row `limit`, `_not`, `_exists`, a relationship filter, a
+  nested `_and`/`_or`, a session-variable comparison, a value of the wrong type for its field, a
+  `_like` on a non-string field or with an unusable pattern, `_in` with a session variable, an update
+  `check` that is missing, the id named in an update's `columns`, or a `set` on an undeclared field or
+  the id. A select `columns` list must include `id`. The check reads only this project's declaration;
+  another project's collections never count.
+- **A declaration** (`PUT documentdb/collections/`) is judged against the permissions already saved. If
+  it would leave any saved rule the engine refuses (a collection removed while a rule still names it, a
+  field removed or retyped under a rule, or a rule written for the project's SQL tables such as
+  `public.orders`) it is refused with `422` naming each rule, and nothing is filed. **A declaration never
+  edits permissions**: remove or correct the named rules (`DELETE` or `PUT permissions/tables/...`), then
+  declare again. An empty declaration `[]` serves no documents, so it leaves the rules alone.
+- With the feature off, or before any collection is declared, the project is served from its database and
+  the live-schema check above applies.
+
+On a DocumentDB project with the feature on, a permission is checked and stored under the project lease
+that a declaration also takes (the database check too, before anything is declared), so a declaration
+cannot land between the check and the save. A write that meets a running lease operation (a declaration,
+a Mongo user change) or a project that is not active answers `409`; retry it. The feature flag decides: with it off, nothing here applies, and rules saved
+meanwhile are judged only when they are next written, so check the saved rules before turning it on.
+
+The cases both sides must agree on are `server-go/internal/docperm/testdata/engine_cases.json`. Each was
+replayed against the engine's translator when it was written; there is no automatic replay in the engine
+repository yet, so replay them by hand when the engine's rules change. The check is a port of the
+engine's, and where it differs it is stricter (for example a number written with a decimal point or an
+exponent is refused for an int or long field).
 
 ## Only store
 

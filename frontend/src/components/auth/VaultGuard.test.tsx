@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeEach, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { VaultGuard } from './VaultGuard';
@@ -86,5 +86,36 @@ describe('VaultGuard', () => {
     mockGuardState({ initialized: false, sealed: true, hasAdmin: false });
     renderWithRoutes(['/setup']);
     expect(await screen.findByTestId('setup-page')).toBeInTheDocument();
+  });
+
+  test('shows an error with a way to try again when a status read keeps failing, never a spinner for good', async () => {
+    const limited = { response: { status: 429, headers: { 'retry-after': '0' } } };
+    vi.mocked(api.get).mockImplementation((url: string) =>
+      url === '/vault/status'
+        ? (Promise.resolve({ data: { initialized: true, sealed: false, threshold: 1, shares: 1, progress: 0, type: 'shamir' } }) as never)
+        : (Promise.reject(limited) as never),
+    );
+    renderWithRoutes(['/']);
+    expect(await screen.findByText(/could not reach the platform/i, {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(screen.queryByTestId('home')).not.toBeInTheDocument();
+
+    mockGuardState({ initialized: true, sealed: false, hasAdmin: true });
+    fireEvent.click(screen.getByRole('button', { name: /try again/i }));
+    expect(await screen.findByTestId('home')).toBeInTheDocument();
+  });
+
+  test('rides out a rate limit: the page opens once the server lets the read through', async () => {
+    const limited = { response: { status: 429, headers: { 'retry-after': '0' } } };
+    let setupReads = 0;
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url === '/vault/status') {
+        return Promise.resolve({ data: { initialized: true, sealed: false, threshold: 1, shares: 1, progress: 0, type: 'shamir' } }) as never;
+      }
+      setupReads += 1;
+      return (setupReads <= 2 ? Promise.reject(limited) : Promise.resolve({ data: { hasAdmin: true } })) as never;
+    });
+    renderWithRoutes(['/']);
+    expect(await screen.findByTestId('home', {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(setupReads).toBe(3);
   });
 });

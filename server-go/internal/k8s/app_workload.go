@@ -90,6 +90,10 @@ type AppWorkload struct {
 	dropHostCertificate bool
 	// Disk is the app's persistent volume claim; nil when it has no disk.
 	Disk *corev1.PersistentVolumeClaim
+	// PreparedSwitch asks a runtime that stops the old copy of a disk app before the new one
+	// runs to get everything else ready first (EXC-917): the new containers are created, or the
+	// image pulled, while the old copy still serves. Set by the deploy, not by the renderer.
+	PreparedSwitch bool
 	// Limits are the plan limits the workload was rendered with; a single host
 	// enforces them itself, from this.
 	Limits config.PlanLimits
@@ -127,6 +131,9 @@ type AppRenderOptions struct {
 	DiskStorageClass string
 	// DiskReadWriteOncePod makes a new disk claim ReadWriteOncePod (EXC-917); the storage class must support it.
 	DiskReadWriteOncePod bool
+	// FastSwitchProbes probes an app with a disk every second until it serves, then every two
+	// seconds, so it is routed the moment it can answer after its old copy stopped (EXC-917).
+	FastSwitchProbes bool
 	// TmpPercent sizes the scratch /tmp, in memory, as a percent of the app's
 	// memory limit (1..100). The root filesystem is read-only, so this and the
 	// disk are the only places an app can write.
@@ -189,6 +196,11 @@ func RenderAppWorkload(namespace string, app *apphost.App, resolver Resolver, op
 	}
 	if disk != nil {
 		mountAppDisk(deployment, disk, app.Disk.MountPath)
+		if opts.FastSwitchProbes {
+			if err := useFastSwitchProbes(deployment); err != nil {
+				return nil, err
+			}
+		}
 	}
 	diskPath := ""
 	if disk != nil {
@@ -472,7 +484,7 @@ func buildAppDeployment(
 			Selector:        &metav1.LabelSelector{MatchLabels: appSelectorLabels(app)},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
-					Labels:      appLabels(app),
+					Labels:      withSlotLabel(appLabels(app), SlotBlue),
 					Annotations: map[string]string{appConfigHashAnnotation: hash},
 				},
 				Spec: corev1.PodSpec{

@@ -319,6 +319,10 @@ func (m *mockUserStore) FindAllUsers(ctx context.Context) ([]*domain.User, error
 	return m.users, nil
 }
 
+func (m *mockUserStore) HasHumanUser(ctx context.Context) (bool, error) {
+	return len(domain.HumanUsers(m.users)) > 0, nil
+}
+
 func (m *mockUserStore) CreateUser(ctx context.Context, u *domain.User) error {
 	if m.errOn == "CreateUser" {
 		return fmt.Errorf("db error")

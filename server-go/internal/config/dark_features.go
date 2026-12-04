@@ -78,6 +78,7 @@ var featureEnv = map[features.Feature]string{
 	features.TunnelTemplate:        "FEATURE_TUNNELTEMPLATE",
 	features.DocumentDBEngine:      "FEATURE_DOCUMENTDBENGINE",
 	features.FunctionRuntimeDocker: "FEATURE_FUNCTIONRUNTIMEDOCKER",
+	features.AppDiskPreparedSwitch: "FEATURE_APP_DISK_PREPARED_SWITCH",
 }
 
 // defaultOn are the features that are on until their variable says "false":

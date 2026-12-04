@@ -5,7 +5,9 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/docker/docker/api/types/container"
 
@@ -97,7 +99,7 @@ func TestFunctionRuntimeEnsureRunsTheProjectsRuntimeSandboxed(t *testing.T) {
 	}
 	assertFunctionRuntimeHardened(t, made)
 	env := strings.Join(made.config.Env, "\n")
-	for _, want := range []string{"RUNTIME_SECRET=s3cret", "ALLOWED_HOSTS=api.example.com:443", "EXCALIBASE_FUNCTIONS_V2=1"} {
+	for _, want := range []string{"RUNTIME_SECRET_FILE=/run/secrets/runtime-secret", "ALLOWED_HOSTS=api.example.com:443", "EXCALIBASE_FUNCTIONS_V2=1"} {
 		if !strings.Contains(env, want) {
 			t.Errorf("env lacks %q: %s", want, env)
 		}
@@ -134,6 +136,178 @@ func TestFunctionRuntimeNetworkHasEgressOnlyWhenTheOperatorGaveApps(t *testing.T
 		if strings.Contains(name, "-fn-") && net.options.Internal {
 			t.Errorf("%s is internal although the operator gave egress", name)
 		}
+	}
+}
+
+// k8s opens an internet rule only for a project that has an allowlist (EXC-330): with none, a runtime
+// reaches nothing off its network even where the operator gave apps egress. Platform hosts are reached
+// through the edge there, so they open no internet rule either.
+func TestFunctionRuntimeNetworkIsInternalUnlessTheProjectHasAnAllowlist(t *testing.T) {
+	for name, tc := range map[string]struct {
+		egress   bool
+		hosts    []string
+		platform []string
+		internal bool
+	}{
+		"egress and an allowlist":        {true, []string{"api.example.com"}, nil, false},
+		"egress and no allowlist":        {true, nil, nil, true},
+		"egress and platform hosts only": {true, nil, []string{"api.excalibase.test"}, true},
+		"no egress and an allowlist":     {false, []string{"api.example.com"}, nil, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			host, engine := functionRuntime(t, func(o *Options) { o.Egress = tc.egress })
+			spec := functionSpec()
+			spec.AllowedHosts, spec.PlatformHosts = tc.hosts, tc.platform
+			if err := host.Ensure(context.Background(), functionScope, spec); err != nil {
+				t.Fatal(err)
+			}
+			if got := engine.networks[host.networkName(functionScope)].options.Internal; got != tc.internal {
+				t.Fatalf("internal = %v, want %v", got, tc.internal)
+			}
+		})
+	}
+}
+
+// An engine cannot change a network's options, so a project that gains or loses its allowlist gets a
+// remade network, with provisioning back on it and the runtime on the new one.
+func TestFunctionRuntimeNetworkIsRemadeWhenTheAllowlistAppearsOrGoes(t *testing.T) {
+	host, engine := functionRuntime(t, func(o *Options) { o.Egress = true })
+	ctx := context.Background()
+	with, without := functionSpec(), functionSpec()
+	without.AllowedHosts = nil
+	netName := host.networkName(functionScope)
+	for step, tc := range []struct {
+		spec     k8s.DenoRuntimeSpec
+		internal bool
+	}{{with, false}, {without, true}, {with, false}} {
+		if err := host.Ensure(ctx, functionScope, tc.spec); err != nil {
+			t.Fatalf("step %d: %v", step, err)
+		}
+		net := engine.networks[netName]
+		if net == nil || net.options.Internal != tc.internal {
+			t.Fatalf("step %d: network %+v, want internal = %v", step, net, tc.internal)
+		}
+		if !slices.Contains(net.members, "prov") || len(net.members) != 2 {
+			t.Fatalf("step %d: members %v, want provisioning and the runtime", step, net.members)
+		}
+	}
+	if len(engine.created) != 3 {
+		t.Fatalf("%d runtimes made, want one for each of the three allowlists", len(engine.created))
+	}
+}
+
+// A network that cannot be remade must not take a runtime: it would sit on a route the project has no
+// right to, and a network that cannot be read is not known to have the right one.
+func TestFunctionRuntimeIsNotMadeOnANetworkWithTheWrongRouteOrOneThatCannotBeRead(t *testing.T) {
+	host, engine := functionRuntime(t, func(o *Options) { o.Egress = true })
+	ctx := context.Background()
+	without := functionSpec()
+	without.AllowedHosts = nil
+	if err := host.Ensure(ctx, functionScope, functionSpec()); err != nil {
+		t.Fatal(err)
+	}
+	engine.removeErr = errors.New("network is busy")
+	if err := host.Ensure(ctx, functionScope, without); err == nil {
+		t.Fatal("a network that cannot be remade was used")
+	}
+	for name, net := range engine.networks {
+		if strings.Contains(name, "-fn-") && !net.options.Internal && len(engine.functionsOn(name)) > 0 {
+			t.Fatalf("a runtime without an allowlist is on %s, which has a route off the host", name)
+		}
+	}
+	engine.removeErr = nil
+	engine.networkInspectErr = errors.New("engine unavailable")
+	made := len(engine.created)
+	if err := host.Ensure(ctx, functionScope, without); err == nil || len(engine.created) != made {
+		t.Fatalf("a network that cannot be read took a runtime: err %v, %d made", err, len(engine.created)-made)
+	}
+}
+
+// The runtime's own network is made like an internal project network where the engine can: with egress
+// on for the host and no allowlist, still no address on the host.
+func TestFunctionRuntimeWithoutAnAllowlistGetsNoAddressOnTheHostWhereTheEngineCanDoThat(t *testing.T) {
+	host, engine := functionRuntime(t, func(o *Options) { o.Egress = true })
+	host.apps.setHostIsolation(hostIsolation{gateway: true, isolated: true})
+	spec := functionSpec()
+	spec.AllowedHosts = nil
+	if err := host.Ensure(context.Background(), functionScope, spec); err != nil {
+		t.Fatal(err)
+	}
+	options := engine.networks[host.networkName(functionScope)].options
+	if !options.Internal || options.Options[gatewayModeIPv4] != gatewayIsolated || options.Options[gatewayModeIPv6] != gatewayIsolated {
+		t.Fatalf("network options %+v", options)
+	}
+}
+
+// Everything that changes a project's runtime takes the project's lock, so a suspension, a start, a
+// deletion or a cap cannot land between a remake's removal and its creation.
+func TestChangesToAProjectsRuntimeWaitForTheProjectsLock(t *testing.T) {
+	host, engine := functionRuntime(t, withLimiter)
+	ctx := context.Background()
+	if err := host.Ensure(ctx, functionScope, functionSpec()); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func() error{
+		"stop":   func() error { return host.stop(ctx, functionScope) },
+		"start":  func() error { return host.start(ctx, functionScope) },
+		"remove": func() error { return host.remove(ctx, functionScope) },
+		"Ensure": func() error { return host.Ensure(ctx, functionScope, functionSpec()) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			release := host.lockScope(functionScope)
+			// An Ensure that got past the lock would read the network first and fail at once.
+			engine.mu.Lock()
+			engine.networkInspectErr = errors.New("engine unavailable")
+			engine.mu.Unlock()
+			done := make(chan error, 1)
+			go func() { done <- change() }()
+			select {
+			case <-done:
+				release()
+				t.Fatalf("%s ran while the project's lock was held", name)
+			case <-time.After(50 * time.Millisecond):
+			}
+			engine.mu.Lock()
+			engine.networkInspectErr = nil
+			engine.mu.Unlock()
+			release()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+// Two Ensures for one project, one with an allowlist and one without, end with the network and the
+// runtime of one of them, not a mix.
+func TestConcurrentEnsuresLeaveTheNetworkAndTheRuntimeOfOneAllowlist(t *testing.T) {
+	host, engine := functionRuntime(t, func(o *Options) { o.Egress = true })
+	with, without := functionSpec(), functionSpec()
+	without.AllowedHosts = nil
+	var wg sync.WaitGroup
+	for _, spec := range []k8s.DenoRuntimeSpec{with, without, with, without} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = host.Ensure(context.Background(), functionScope, spec)
+		}()
+	}
+	wg.Wait()
+	engine.mu.Lock()
+	defer engine.mu.Unlock()
+	net := engine.networks[host.networkName(functionScope)]
+	var live []*fakeContainer
+	for _, c := range engine.containers {
+		if c.config.Labels[labelComponent] == componentFunctionRuntime {
+			live = append(live, c)
+		}
+	}
+	if net == nil || len(live) != 1 {
+		t.Fatalf("network %v, %d runtimes", net, len(live))
+	}
+	hosts := strings.Contains(strings.Join(live[0].config.Env, " "), "ALLOWED_HOSTS=api.example.com")
+	if hosts == net.options.Internal {
+		t.Fatalf("the runtime's allowlist (%v) and its network (internal %v) disagree", hosts, net.options.Internal)
 	}
 }
 
@@ -209,6 +383,30 @@ func TestFunctionRuntimeReportsItsRollout(t *testing.T) {
 	engine.created[0].state = string(container.StateRestarting)
 	if state, _ := host.Rollout(ctx, functionScope); state != k8s.DenoRuntimeRollingOut {
 		t.Fatalf("Rollout restarting = %v", state)
+	}
+}
+
+// An engine that cannot answer says nothing about the runtime: Exists must report the failure and
+// never "absent", or a caller would skip a runtime that is there (reconcile) or admit a new one.
+func TestFunctionRuntimeExistsSurfacesAnEngineError(t *testing.T) {
+	host, engine := functionRuntime(t, nil)
+	ctx := context.Background()
+	if err := host.Ensure(ctx, functionScope, functionSpec()); err != nil {
+		t.Fatal(err)
+	}
+	engineDown := errors.New("engine unavailable")
+	engine.inspectErr = engineDown
+	if exists, err := host.Exists(ctx, functionScope); !errors.Is(err, engineDown) || exists {
+		t.Fatalf("Exists with the engine down = %v, %v; want false and the engine's error", exists, err)
+	}
+	if _, err := host.Rollout(ctx, functionScope); !errors.Is(err, engineDown) {
+		t.Fatalf("Rollout with the engine down: err = %v, want the engine's error", err)
+	}
+	if err := host.Ensure(ctx, functionScope, functionSpec()); !errors.Is(err, engineDown) {
+		t.Fatalf("Ensure with the engine down: err = %v, want the engine's error", err)
+	}
+	if len(engine.created) != 1 {
+		t.Fatalf("%d containers made, want the one from before", len(engine.created))
 	}
 }
 
@@ -348,4 +546,15 @@ func TestFunctionRuntimeRunsAsTheClusterUserAndGroupWithSwapEqualToMemory(t *tes
 	if made.host.MemorySwap != made.host.Memory {
 		t.Errorf("swap %d, memory %d: swap must equal memory", made.host.MemorySwap, made.host.Memory)
 	}
+}
+
+// functionsOn are the function runtimes on a network.
+func (e *fakeEngine) functionsOn(network string) []*fakeContainer {
+	var out []*fakeContainer
+	for _, c := range e.containers {
+		if c.config.Labels[labelComponent] == componentFunctionRuntime && slices.Contains(c.networks, network) {
+			out = append(out, c)
+		}
+	}
+	return out
 }

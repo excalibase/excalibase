@@ -48,6 +48,8 @@ spec:
         - containerPort: 8000
           name: http
         env:
+        - name: RUNTIME_SECRET_FROM_ENV
+          value: "1" # the shared Deployment still reads its secret from a Secret, not a file
         - name: RUNTIME_SECRET
           valueFrom:
             secretKeyRef:

@@ -198,6 +198,10 @@ type MockClient struct {
 	RollBackErr     error
 	RollBacks       []*AppWorkload
 	AppAvailableErr error
+	// PrepareSwitchErr is what PrepareAppSwitch answers.
+	PrepareSwitchErr error
+	// OnPrepare runs while PrepareAppSwitch is waiting, without the mock's lock.
+	OnPrepare func()
 
 	// Lifecycle, keyed "namespace/appID".
 	AppPaused      map[string]bool
@@ -231,6 +235,8 @@ type MockClient struct {
 	StorageErr error
 	// VolumeGroupBytes answers LVMVolumeGroupBytes; 0 is ErrStorageCapacityUnknown.
 	VolumeGroupBytes int64
+	// NoexecClassErr answers RequireNoexecStorageClass.
+	NoexecClassErr error
 	// SizedClassErr answers RequireSizedStorageClass.
 	SizedClassErr error
 	// PullSecretsDeleted records "namespace/registry" per DeleteRegistryPullSecrets call.
@@ -1015,6 +1021,18 @@ func (m *MockClient) WaitForAppRollout(ctx context.Context, namespace, name, dep
 	return err
 }
 
+// PrepareAppSwitch records the call and answers PrepareSwitchErr.
+func (m *MockClient) PrepareAppSwitch(_ context.Context, namespace, name string, _ *AppWorkload, _ time.Duration) error {
+	m.mu.Lock()
+	m.Calls = append(m.Calls, "PrepareAppSwitch:"+namespace+"/"+name)
+	err, hook := m.PrepareSwitchErr, m.OnPrepare
+	m.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	return err
+}
+
 // RunPreDeploy answers with PreDeployFunc when set, else with PreDeployResult.
 func (m *MockClient) RunPreDeploy(ctx context.Context, namespace string, workload *AppWorkload, timeout time.Duration) (PreDeployResult, error) {
 	m.mu.Lock()
@@ -1490,7 +1508,17 @@ func (m *MockClient) LVMVolumeGroupBytes(ctx context.Context, namespace, volumeG
 }
 
 func (m *MockClient) RequireSizedStorageClass(ctx context.Context, name string, provisioners []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Calls = append(m.Calls, "RequireSizedStorageClass:"+name)
 	return m.SizedClassErr
+}
+
+func (m *MockClient) RequireNoexecStorageClass(ctx context.Context, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Calls = append(m.Calls, "RequireNoexecStorageClass:"+name)
+	return m.NoexecClassErr
 }
 
 func (m *MockClient) CreateAppDisk(ctx context.Context, namespace string, app *apphost.App, storageClass string, opts DiskJobOptions) error {

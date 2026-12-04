@@ -30,3 +30,27 @@ func TestPublishConfirmed_ABusThatIsDownIsAnError(t *testing.T) {
 		t.Fatal("an event the bus never saw was reported as sent")
 	}
 }
+
+func TestSigningKeysChanged_WithoutABusThereIsNothingToTell(t *testing.T) {
+	publisher, _ := NewPolicyChangePublisher("")
+	if err := publisher.PublishSigningKeysChanged(context.Background()); err != nil {
+		t.Fatalf("no bus must not fail a rotation: %v", err)
+	}
+}
+
+func TestSigningKeysChanged_ABusThatIsDownIsAnError(t *testing.T) {
+	publisher, err := NewPolicyChangePublisher("nats://127.0.0.1:1", nats.RetryOnFailedConnect(true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(publisher.Close)
+	if err := publisher.PublishSigningKeysChanged(context.Background()); err == nil {
+		t.Fatal("a signal the bus never saw was reported as sent")
+	}
+}
+
+func TestSigningKeysSubjectIsOutsideThePolicySubjectsAProjectCouldSpell(t *testing.T) {
+	if SigningKeysChangedSubject != "signing-keys.changed" {
+		t.Fatalf("subject = %q: auth subscribes to exactly this", SigningKeysChangedSubject)
+	}
+}

@@ -83,9 +83,12 @@ type AppConfig struct {
 	StudioURL             string // Studio origin that emailed verification and reset links open
 	// InsecureCookies (STUDIO_INSECURE_COOKIES=true) drops the __Host- prefix and Secure flag
 	// from Studio's cookies so a plain-http install on a LAN address can sign in. Never on https.
-	InsecureCookies  bool
-	AuthInternalURL  string // excalibase-auth inside the platform network; SDK key management calls it
-	RegistrationMode string // "open" (default) or "invite" — invite closes open studio signup
+	InsecureCookies bool
+	// SigningKeyAccessTTL is the longest an access token the platform key signed lives; it must match auth's ACCESS_TTL.
+	// A retired key stays published this long (EXC-17).
+	SigningKeyAccessTTL time.Duration
+	AuthInternalURL     string // excalibase-auth inside the platform network; SDK key management calls it
+	RegistrationMode    string // "open" (default) or "invite" — invite closes open studio signup
 	// PublicPort serves the edge only; Port serves in-cluster callers and
 	// never believes X-Forwarded-For.
 	PublicPort string
@@ -476,6 +479,12 @@ type AppConfig struct {
 	// TenantStorageClasses are the further classes a request may name.
 	TenantStorageClass   string
 	TenantStorageClasses []string
+	// AppDiskStorageClass is the class app disks are claimed on (APP_DISK_STORAGE_CLASS); empty is
+	// TenantStorageClass. When set it must mount noexec, nosuid and nodev (EXC-844), which boot checks.
+	AppDiskStorageClass string
+	// AppDiskGVisorVerified (APP_DISK_NOEXEC_GVISOR_VERIFIED) is the operator's word that a
+	// noexec app-disk class holds under the sandbox runtime; without it the class is refused under gVisor.
+	AppDiskGVisorVerified bool
 	// TenantStorageRequireSized: tenant disks must be on a class from one of
 	// TenantSizedProvisioners, which make volumes of exactly their size.
 	TenantStorageRequireSized bool
@@ -678,6 +687,7 @@ func load() AppConfig {
 		AdminAccessAud:                 strings.TrimSpace(os.Getenv("ADMIN_ACCESS_AUD")),
 		InsecureCookies:                os.Getenv("STUDIO_INSECURE_COOKIES") == "true",
 		StudioURL:                      strings.TrimRight(strings.TrimSpace(os.Getenv("STUDIO_URL")), "/"),
+		SigningKeyAccessTTL:            time.Duration(max(60, envInt("SIGNING_KEY_ACCESS_TTL_SECONDS", 3600))) * time.Second,
 		AuthInternalURL:                strings.TrimRight(strings.TrimSpace(os.Getenv("AUTH_INTERNAL_URL")), "/"),
 		KubeconfigPath:                 envOr("KUBECONFIG_PATH", ""),
 		KubeAPIURL:                     envOr("KUBE_API_URL", ""),
@@ -797,6 +807,8 @@ func load() AppConfig {
 		FunctionEgressPolicy:           envOr("FUNCTION_EGRESS_POLICY", FunctionEgressNetworkPolicy),
 		TenantStorageClass:             strings.TrimSpace(os.Getenv("TENANT_STORAGE_CLASS")),
 		TenantStorageClasses:           envList("TENANT_STORAGE_CLASSES"),
+		AppDiskStorageClass:            strings.TrimSpace(os.Getenv("APP_DISK_STORAGE_CLASS")),
+		AppDiskGVisorVerified:          os.Getenv("APP_DISK_NOEXEC_GVISOR_VERIFIED") == "true",
 		AppDomainIssuer:                os.Getenv("APP_DOMAIN_ISSUER"),
 		AppWildcardTLS:                 envOr("APP_WILDCARD_TLS", "") == "true",
 		AppDomainResolver:              os.Getenv("APP_DOMAIN_RESOLVER"),
@@ -881,6 +893,7 @@ func (c AppConfig) FeatureFlags() []Flag {
 		{Env: "DOCKER_DB_PUBLIC", Field: "DockerDBPublic", Enabled: c.DockerDBPublic},
 		{Env: "DOCKER_TLS_VERIFY", Field: "DockerTLSVerify", Enabled: c.DockerTLSVerify},
 		{Env: "APP_HOSTING_ENABLED", Field: "AppHostingEnabled", Enabled: c.AppHostingEnabled},
+		{Env: "APP_DISK_NOEXEC_GVISOR_VERIFIED", Field: "AppDiskGVisorVerified", Enabled: c.AppDiskGVisorVerified},
 		{Env: "SITES_ENABLED", Field: "SitesEnabled", Enabled: c.SitesEnabled},
 		{Env: "STUDIO_INSECURE_COOKIES", Field: "InsecureCookies", Enabled: c.InsecureCookies},
 		{Env: "SITES_GIT_BUILDS_ENABLED", Field: "SitesGitBuildsEnabled", Enabled: c.SitesGitBuildsEnabled},
@@ -983,6 +996,11 @@ func (c AppConfig) AdminAccessEnabled() bool {
 // runtime image is missing or floating (EXC-447): customer code runs in it, so
 // a push to a moving tag must not change what runs. A value set on any mode is
 // checked too; there is no default.
+//
+// A runtime image from EXC-965 on ignores RUNTIME_SECRET unless it is told to read it: k8s pods get
+// RUNTIME_SECRET_FROM_ENV=1 from this server (runtimeSecretFromEnvName), single-host containers get
+// RUNTIME_SECRET_FILE and a read-only secret volume. An older server that does not send either breaks
+// every runtime on the new image, so the image and the server that makes the pods move together.
 func (c AppConfig) CheckDenoRuntimeImage() error {
 	runsPods := c.ProvisionerMode != "docker" && c.DenoRuntimeSecret != ""
 	if c.DenoRuntimeImage == "" && !runsPods {

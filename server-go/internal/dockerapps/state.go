@@ -42,6 +42,9 @@ type appRecord struct {
 type pendingDeploy struct {
 	Deploy   string `json:"deploy"`
 	Replicas int    `json:"replicas"`
+	// EarlyRoute moves the route to the copies the moment each has answered once, instead of after
+	// they have stayed ready for MinReady: the old copy of a disk app is already stopped (EXC-917).
+	EarlyRoute bool `json:"earlyRoute,omitempty"`
 }
 
 var (

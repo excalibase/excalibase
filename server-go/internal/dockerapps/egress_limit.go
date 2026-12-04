@@ -207,9 +207,9 @@ func (r *Runtime) ReapplyEgressLimits(ctx context.Context) error {
 	if r.opts.EgressLimiterImage == "" {
 		return nil
 	}
-	list, err := r.engine.ContainerList(ctx, container.ListOptions{Filters: labelFilter(labelComponent, componentApp)})
+	list, err := r.cappedContainers(ctx)
 	if err != nil {
-		return fmt.Errorf("list app containers: %w", err)
+		return err
 	}
 	var errs []error
 	for _, summary := range list {
@@ -219,6 +219,19 @@ func (r *Runtime) ReapplyEgressLimits(ctx context.Context) error {
 		errs = append(errs, r.reshape(ctx, summary.ID))
 	}
 	return errors.Join(errs...)
+}
+
+// cappedContainers lists what carries a plan's cap: app replicas and, on a host that runs them, function runtimes.
+func (r *Runtime) cappedContainers(ctx context.Context) ([]container.Summary, error) {
+	var all []container.Summary
+	for _, component := range []string{componentApp, componentFunctionRuntime} {
+		list, err := r.engine.ContainerList(ctx, container.ListOptions{Filters: labelFilter(labelComponent, component)})
+		if err != nil {
+			return nil, fmt.Errorf("list %s containers: %w", component, err)
+		}
+		all = append(all, list...)
+	}
+	return all, nil
 }
 
 func (r *Runtime) reshape(ctx context.Context, id string) error {

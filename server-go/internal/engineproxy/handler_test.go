@@ -25,6 +25,8 @@ type fakeEngine struct {
 	queries       map[string]string            // "METHOD path" -> raw query of the last such request
 	containers    map[string]map[string]string // name or id -> labels
 	volumes       map[string]map[string]string // volume name -> labels
+	netLabels     map[string]map[string]string // network name -> labels; a name not listed has no such network
+	brokenNets    map[string]bool              // networks whose inspect the engine fails
 	execs         map[string]string            // exec id -> container
 	networks      map[string][]string          // container -> the networks it is on
 	images        map[string]string            // container -> its image
@@ -69,6 +71,20 @@ func (f *fakeEngine) serveVolume(w http.ResponseWriter, r *http.Request, name st
 	_ = json.NewEncoder(w).Encode(map[string]any{"Name": name, "Labels": labels})
 }
 
+// serveNetwork answers a network inspect from netLabels.
+func (f *fakeEngine) serveNetwork(w http.ResponseWriter, name string) {
+	if f.brokenNets[name] {
+		http.Error(w, `{"message":"engine unavailable"}`, http.StatusInternalServerError)
+		return
+	}
+	labels, ok := f.netLabels[name]
+	if !ok {
+		http.Error(w, `{"message":"no such network"}`, http.StatusNotFound)
+		return
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{"Name": name, "Labels": labels})
+}
+
 func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.forwarded = append(f.forwarded, r.Method+" "+r.URL.Path)
@@ -89,6 +105,8 @@ func (f *fakeEngine) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(f.inspectBody(ref, labels))
+	case r.Method == http.MethodGet && strings.HasPrefix(path, "/networks/") && f.netLabels != nil:
+		f.serveNetwork(w, strings.TrimPrefix(path, "/networks/"))
 	case strings.HasPrefix(path, "/volumes/") && (r.Method == http.MethodGet || r.Method == http.MethodDelete):
 		f.serveVolume(w, r, strings.TrimPrefix(path, "/volumes/"))
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/exec/") && strings.HasSuffix(path, "/json"):
