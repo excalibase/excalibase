@@ -277,5 +277,5 @@ func copiesCluster(inst *domain.DatabaseInstance) (schema.GroupVersionResource, 
 	if inst.DBType == domain.MySQL {
 		return k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.ProjectID), mocoReplicasField
 	}
-	return k8s.CNPGClusterGVR, inst.ProjectID + postgresSuffix, cnpgInstancesField
+	return k8s.CNPGClusterGVR, inst.Infra.PostgresCluster(), cnpgInstancesField
 }

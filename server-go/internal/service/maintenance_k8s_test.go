@@ -44,7 +44,7 @@ func newMaintenanceK8sWorld(t *testing.T) *maintenanceK8sWorld {
 	mock.CRDs[maintenanceKey] = cluster
 	w := &maintenanceK8sWorld{
 		mock: mock, target: target, now: time.Date(2026, 11, 29, 2, 30, 0, 0, time.UTC),
-		inst: &domain.DatabaseInstance{ProjectID: "p1", Namespace: "org-p1", PostgresVersion: "17", Status: "ACTIVE"},
+		inst: &domain.DatabaseInstance{ProjectID: "p1", Infra: domain.NewInfraNames("p1"), Namespace: "org-p1", PostgresVersion: "17", Status: "ACTIVE"},
 	}
 	w.serveOn(maintenanceOldImage, 2)
 	w.completedBackup("b1")

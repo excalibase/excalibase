@@ -534,7 +534,7 @@ func (s *ProvisioningService) requireKubernetes(inst *domain.DatabaseInstance) e
 }
 
 func (s *ProvisioningService) projectCluster(ctx context.Context, inst *domain.DatabaseInstance) (*unstructured.Unstructured, error) {
-	cluster, err := s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, inst.ProjectID+postgresSuffix)
+	cluster, err := s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, inst.Infra.PostgresCluster())
 	if err != nil {
 		return nil, fmt.Errorf(errGetCRDFmt, err)
 	}

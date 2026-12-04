@@ -302,6 +302,8 @@ func (s *FileSystemStore) RecordPauseAttempt(projectID string, at time.Time) (in
 
 // write persists the instance to disk and the cache. Callers hold s.mu.
 func (s *FileSystemStore) write(inst *domain.DatabaseInstance) error {
+	inst = inst.Clone()
+	domain.BackfillInfra(inst)
 	dir := s.projectDir(inst.ProjectID)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("create project dir: %w", err)
@@ -456,6 +458,7 @@ func (s *FileSystemStore) loadInstance(dir string) (*domain.DatabaseInstance, er
 		}
 	}
 
+	domain.BackfillInfra(&inst)
 	return &inst, nil
 }
 

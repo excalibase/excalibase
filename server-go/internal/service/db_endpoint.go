@@ -355,7 +355,7 @@ func (s *DBEndpointService) SetRequireTLS(ctx context.Context, projectID string,
 
 // applyRequireTLS rewrites the cluster's pg_hba and reads it back.
 func (s *DBEndpointService) applyRequireTLS(ctx context.Context, inst *domain.DatabaseInstance, requireTLS bool) error {
-	name := inst.ProjectID + postgresClusterSuffix
+	name := inst.Infra.PostgresCluster()
 	var err error
 	for attempt := 0; attempt < clusterUpdateAttempts; attempt++ {
 		if err = s.rewriteClusterTLS(ctx, inst.Namespace, name, requireTLS); !apierrors.IsConflict(err) {
@@ -782,7 +782,7 @@ func (s *DBEndpointService) addPublicMongoEndpoint(
 	view.MongoPort = port
 	view.Connection.MongoRequireTLS = domain.DBEndpointMongoConnectionString(host, port, inst.Username)
 
-	ready, err := s.kube.DocumentDBGatewayReady(ctx, inst.Namespace, inst.ProjectID+primaryPodSuffix)
+	ready, err := s.kube.DocumentDBGatewayReady(ctx, inst.Namespace, inst.Infra.PostgresPrimaryPod())
 	if err != nil {
 		return fmt.Errorf("read the DocumentDB gateway state for %s: %w", inst.ProjectID, err)
 	}
@@ -795,7 +795,7 @@ func (s *DBEndpointService) addPublicMongoEndpoint(
 // than an empty field, because a customer handed a verify-full connection
 // string and no CA cannot connect at all.
 func (s *DBEndpointService) clusterCA(ctx context.Context, inst *domain.DatabaseInstance) (string, error) {
-	secret, err := s.kube.GetSecret(ctx, inst.Namespace, inst.ProjectID+"-postgres-ca")
+	secret, err := s.kube.GetSecret(ctx, inst.Namespace, inst.Infra.PostgresCASecret())
 	if err != nil {
 		return "", fmt.Errorf("read cluster CA for %s: %w", inst.ProjectID, err)
 	}

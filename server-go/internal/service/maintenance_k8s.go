@@ -74,7 +74,7 @@ func NewK8sMaintenancePatcher(cfg K8sMaintenancePatcherConfig) *K8sMaintenancePa
 }
 
 func maintenanceClusterName(inst *domain.DatabaseInstance) string {
-	return inst.ProjectID + postgresClusterSuffix
+	return inst.Infra.PostgresCluster()
 }
 
 func (p *K8sMaintenancePatcher) cluster(ctx context.Context, inst *domain.DatabaseInstance) (*unstructured.Unstructured, error) {

@@ -14,7 +14,7 @@ func (s *DBEndpointService) publicSpecs(inst *domain.DatabaseInstance, port, mon
 	specs := []k8s.PublicDBServiceSpec{{
 		Name:             publicServiceName(inst),
 		Port:             port,
-		ReadWriteService: inst.ProjectID + "-postgres-rw",
+		ReadWriteService: inst.Infra.PostgresService("rw"),
 		SharedIPKey:      s.sharedIPKey,
 		ProjectID:        inst.ProjectID,
 	}}
@@ -28,7 +28,7 @@ func (s *DBEndpointService) publicSpecs(inst *domain.DatabaseInstance, port, mon
 		Port:             mongoPort,
 		TargetPort:       config.DocumentDBGatewayPort,
 		PortName:         "documentdb",
-		ReadWriteService: inst.ProjectID + "-postgres-rw",
+		ReadWriteService: inst.Infra.PostgresService("rw"),
 		SharedIPKey:      s.sharedIPKey,
 		ProjectID:        inst.ProjectID,
 	})

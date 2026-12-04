@@ -70,7 +70,7 @@ func (s *ProvisioningService) enableDocumentDB(ctx context.Context, inst *domain
 	}
 
 	pc.SetStep(documentDBStep)
-	primaryPod := inst.ProjectID + primaryPodSuffix
+	primaryPod := inst.Infra.PostgresPrimaryPod()
 	// The cluster's initdb already ran these; running them again converges a
 	// cluster bootstrapped some other way, and the confirmation is what the
 	// project's claim rests on.

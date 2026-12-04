@@ -75,8 +75,9 @@ func insertInstance(q execQuerier, inst *domain.DatabaseInstance, containerID st
 			pause_attempts, pause_last_attempt_at, pause_backup_id, pause_backup_at,
 			created_at, updated_at, last_health_check,
 			storage_class, parameters,
-			deletion_scheduled_at, deletion_due_at, storage_size, no_database, mysql_version, copies, container_id
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,$49,$50,$51,$52,$53,$54,$55,$56,$57,$58,$59,$60,$61)`,
+			deletion_scheduled_at, deletion_due_at, storage_size, no_database, mysql_version, copies, container_id,
+			cluster_name, vault_key, cdc_key, backup_prefix, secret_prefix, host_label
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,$49,$50,$51,$52,$53,$54,$55,$56,$57,$58,$59,$60,$61,$62,$63,$64,$65,$66,$67)`,
 		inst.ProjectID, inst.ProjectName, inst.OrgID, inst.OwnerID, inst.DBType, inst.Tier, inst.Namespace,
 		mode,
 		inst.Host, inst.ReadOnlyHost, inst.Port, inst.DatabaseName, inst.Username,
@@ -96,6 +97,8 @@ func insertInstance(q execQuerier, inst *domain.DatabaseInstance, containerID st
 		inst.StorageClass, parameters,
 		inst.DeletionScheduledAt, inst.DeletionDueAt, inst.StorageSize, inst.NoDatabase, inst.MySQLVersion, inst.Copies,
 		containerID,
+		infraNameArg(inst.Infra.ClusterName), infraNameArg(inst.Infra.VaultKey), infraNameArg(inst.Infra.CDCKey),
+		infraNameArg(inst.Infra.BackupPrefix), infraNameArg(inst.Infra.SecretPrefix), infraNameArg(inst.Infra.HostLabel),
 	)
 	var pqErr *pq.Error
 	if errors.As(err, &pqErr) && string(pqErr.Code) == uniqueViolation {
@@ -529,7 +532,8 @@ const pgInstanceColumns = `
 	pause_attempts, pause_last_attempt_at, pause_backup_id, pause_backup_at,
 	created_at, updated_at, last_health_check,
 	storage_class, parameters,
-	deletion_scheduled_at, deletion_due_at, storage_size, no_database, mysql_version, copies`
+	deletion_scheduled_at, deletion_due_at, storage_size, no_database, mysql_version, copies,
+	cluster_name, vault_key, cdc_key, backup_prefix, secret_prefix, host_label`
 
 const (
 	findInstanceByProjectIDSQL = `SELECT
@@ -549,7 +553,8 @@ const (
 	pause_attempts, pause_last_attempt_at, pause_backup_id, pause_backup_at,
 	created_at, updated_at, last_health_check,
 	storage_class, parameters,
-	deletion_scheduled_at, deletion_due_at, storage_size, no_database, mysql_version, copies
+	deletion_scheduled_at, deletion_due_at, storage_size, no_database, mysql_version, copies,
+	cluster_name, vault_key, cdc_key, backup_prefix, secret_prefix, host_label
 	FROM database_instances WHERE project_id = $1`
 	findAllInstancesSQL = `SELECT
 	project_id, project_name, org_id, owner_id, database_type, tier, namespace,
@@ -568,7 +573,8 @@ const (
 	pause_attempts, pause_last_attempt_at, pause_backup_id, pause_backup_at,
 	created_at, updated_at, last_health_check,
 	storage_class, parameters,
-	deletion_scheduled_at, deletion_due_at, storage_size, no_database, mysql_version, copies
+	deletion_scheduled_at, deletion_due_at, storage_size, no_database, mysql_version, copies,
+	cluster_name, vault_key, cdc_key, backup_prefix, secret_prefix, host_label
 	FROM database_instances`
 	findInstancesByOwnerSQL = `SELECT
 	project_id, project_name, org_id, owner_id, database_type, tier, namespace,
@@ -587,7 +593,8 @@ const (
 	pause_attempts, pause_last_attempt_at, pause_backup_id, pause_backup_at,
 	created_at, updated_at, last_health_check,
 	storage_class, parameters,
-	deletion_scheduled_at, deletion_due_at, storage_size, no_database, mysql_version, copies
+	deletion_scheduled_at, deletion_due_at, storage_size, no_database, mysql_version, copies,
+	cluster_name, vault_key, cdc_key, backup_prefix, secret_prefix, host_label
 	FROM database_instances WHERE owner_id = $1`
 )
 
@@ -797,6 +804,8 @@ func scanInstanceFrom(s scanner) (*domain.DatabaseInstance, error) {
 		&createdAt, &updatedAt, &lastHealth,
 		&inst.StorageClass, &parameters,
 		&deletionScheduledAt, &deletionDueAt, &inst.StorageSize, &inst.NoDatabase, &inst.MySQLVersion, &copies,
+		&inst.Infra.ClusterName, &inst.Infra.VaultKey, &inst.Infra.CDCKey,
+		&inst.Infra.BackupPrefix, &inst.Infra.SecretPrefix, &inst.Infra.HostLabel,
 	)
 	if err != nil {
 		return nil, err
@@ -941,4 +950,13 @@ func nullTimePtr(n sql.NullTime) *time.Time {
 	}
 	t := n.Time.UTC()
 	return &t
+}
+
+// infraNameArg writes an unset name as NULL, so the insert trigger fills the
+// project id derivation for a row written without names.
+func infraNameArg(name string) any {
+	if name == "" {
+		return nil
+	}
+	return name
 }

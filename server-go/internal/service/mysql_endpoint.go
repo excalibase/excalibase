@@ -103,7 +103,7 @@ func (s *DBEndpointService) mysqlCA(ctx context.Context, inst *domain.DatabaseIn
 // publicServiceName is the project's public Service, named for its engine.
 func publicServiceName(inst *domain.DatabaseInstance) string {
 	if inst.DBType == domain.MySQL {
-		return inst.ProjectID + "-mysql-public"
+		return inst.Infra.MySQLPublicService()
 	}
 	return domain.DBEndpointServiceName(inst.ProjectID)
 }
