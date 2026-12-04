@@ -47,7 +47,7 @@ func TestInfraNamesComposeEachObjectFromItsOwnStoredName(t *testing.T) {
 		names.PostgresService("rw"):   "cl-postgres-rw",
 		names.PostgresService("ro"):   "cl-postgres-ro",
 		names.PostgresOwnerSecret():   "sc-postgres-app",
-		names.PostgresCASecret():      "sc-postgres-ca",
+		names.PostgresCASecret():      "cl-postgres-ca",
 		names.PostgresPublicService(): "hl-postgres-public",
 	}
 	for got, want := range cases {

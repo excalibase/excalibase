@@ -61,8 +61,8 @@ func (n InfraNames) PostgresService(role string) string {
 // PostgresOwnerSecret holds the owner credential CNPG generates.
 func (n InfraNames) PostgresOwnerSecret() string { return n.SecretPrefix + "-postgres-app" }
 
-// PostgresCASecret holds the cluster's CA.
-func (n InfraNames) PostgresCASecret() string { return n.SecretPrefix + "-postgres-ca" }
+// PostgresCASecret holds the cluster's CA; CNPG names it after the cluster.
+func (n InfraNames) PostgresCASecret() string { return n.PostgresCluster() + "-ca" }
 
 // PostgresPublicService is the public LoadBalancer Service beside the cluster's own.
 func (n InfraNames) PostgresPublicService() string { return n.HostLabel + "-postgres-public" }
