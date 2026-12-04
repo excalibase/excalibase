@@ -131,6 +131,9 @@ type AppRenderOptions struct {
 	DiskStorageClass string
 	// DiskReadWriteOncePod makes a new disk claim ReadWriteOncePod (EXC-917); the storage class must support it.
 	DiskReadWriteOncePod bool
+	// FastSwitchProbes probes an app with a disk every second until it serves, then every two
+	// seconds, so it is routed the moment it can answer after its old copy stopped (EXC-917).
+	FastSwitchProbes bool
 	// TmpPercent sizes the scratch /tmp, in memory, as a percent of the app's
 	// memory limit (1..100). The root filesystem is read-only, so this and the
 	// disk are the only places an app can write.
@@ -193,6 +196,11 @@ func RenderAppWorkload(namespace string, app *apphost.App, resolver Resolver, op
 	}
 	if disk != nil {
 		mountAppDisk(deployment, disk, app.Disk.MountPath)
+		if opts.FastSwitchProbes {
+			if err := useFastSwitchProbes(deployment); err != nil {
+				return nil, err
+			}
+		}
 	}
 	diskPath := ""
 	if disk != nil {

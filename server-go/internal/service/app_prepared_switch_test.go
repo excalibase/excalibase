@@ -249,3 +249,21 @@ func TestResume_ADeployAnotherReplicaSwitchedMeanwhileIsNotFailedAsLost(t *testi
 		t.Errorf("rolled back: %v", kube.RollBacks)
 	}
 }
+
+func TestPreparedSwitch_TheFlagAlsoSpeedsUpTheDiskAppsProbes(t *testing.T) {
+	_, kube, _ := deployWithFlag(t, sampleDiskApp(), true)
+	for _, workload := range kube.AppWorkloads {
+		if workload.Deployment.Spec.Template.Spec.Containers[0].StartupProbe == nil {
+			t.Error("the flag is on: the disk app needs the startup probe")
+		}
+	}
+}
+
+func TestPreparedSwitch_FlagOffKeepsTheStockProbes(t *testing.T) {
+	_, kube, _ := deployWithFlag(t, sampleDiskApp(), false)
+	for _, workload := range kube.AppWorkloads {
+		if workload.Deployment.Spec.Template.Spec.Containers[0].StartupProbe != nil {
+			t.Error("the flag is off")
+		}
+	}
+}
