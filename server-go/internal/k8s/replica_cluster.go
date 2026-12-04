@@ -18,7 +18,14 @@ type ReadReplicaOpts struct {
 	SourceNamespace string
 	// StreamingUser logs in on the source with REPLICATION and a password;
 	// PasswordSecret holds it under "password", CASecret holds the source's
-	// server CA under "ca.crt". Both live in the replica's namespace.
+	// server CA under "ca.crt". Both live in the replica's namespace. CASecret
+	// must be made with ca.crt only: the source's own <cluster>-ca secret holds
+	// the CA's private key (ca.key) as well and is never copied.
+	//
+	// Still to come with the slice that wires this up: a replication slot or
+	// an archive source (a replica that lags past the source's WAL is lost), a
+	// "hostssl replication" line in the source's pg_hba, and a NetworkPolicy
+	// that admits the replica's namespace.
 	StreamingUser  string
 	PasswordSecret string
 	CASecret       string
@@ -55,16 +62,20 @@ func BuildReadReplicaCluster(opts ReadReplicaOpts) (*unstructured.Unstructured, 
 }
 
 func validateReadReplicaOpts(opts ReadReplicaOpts) error {
-	for name, value := range map[string]string{
-		"source project":   opts.SourceProjectID,
-		"source namespace": opts.SourceNamespace,
-		"streaming user":   opts.StreamingUser,
-		"password secret":  opts.PasswordSecret,
-		"CA secret":        opts.CASecret,
-	} {
-		if value == "" {
-			return errors.New("a read replica needs its " + name)
+	required := []struct{ name, value string }{
+		{"source project", opts.SourceProjectID},
+		{"source namespace", opts.SourceNamespace},
+		{"streaming user", opts.StreamingUser},
+		{"password secret", opts.PasswordSecret},
+		{"CA secret", opts.CASecret},
+	}
+	for _, field := range required {
+		if field.value == "" {
+			return errors.New("a read replica needs its " + field.name)
 		}
+	}
+	if opts.Cluster.ProjectID == opts.SourceProjectID {
+		return errors.New("a read replica cannot stream from itself")
 	}
 	return nil
 }
@@ -73,7 +84,7 @@ func replicaExternalCluster(opts ReadReplicaOpts, source string) map[string]inte
 	return map[string]interface{}{
 		"name": source,
 		"connectionParameters": map[string]interface{}{
-			"host":    fmt.Sprintf("%s-rw.%s.svc.cluster.local", source, opts.SourceNamespace),
+			"host":    fmt.Sprintf("%s-rw.%s.svc", source, opts.SourceNamespace),
 			"user":    opts.StreamingUser,
 			"dbname":  replicaDatabase,
 			"sslmode": "verify-full",

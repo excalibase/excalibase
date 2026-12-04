@@ -19,6 +19,7 @@ func TestValidateReplicaKind_KindAndSourceAgree(t *testing.T) {
 		"primary with a source":    {Kind: KindPrimary, SourceProjectID: "p"},
 		"unset with a source":      {SourceProjectID: "p"},
 		"unknown kind":             {Kind: "STANDBY"},
+		"replica of itself":        {ProjectID: "p", Kind: KindReadReplica, SourceProjectID: "p"},
 	} {
 		if err := ValidateReplicaKind(inst); err == nil {
 			t.Errorf("%s was accepted", name)

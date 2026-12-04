@@ -1,6 +1,9 @@
 package domain
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 // DatabaseKind says whether a database is a normal project or a read replica of another (EXC-956).
 type DatabaseKind string
@@ -29,11 +32,14 @@ func ValidateReplicaKind(inst *DatabaseInstance) error {
 	switch inst.KindOrDefault() {
 	case KindReadReplica:
 		if inst.SourceProjectID == "" {
-			return fmt.Errorf("a read replica must name the project it streams from")
+			return errors.New("a read replica must name the project it streams from")
+		}
+		if inst.SourceProjectID == inst.ProjectID {
+			return errors.New("a read replica cannot stream from itself")
 		}
 	case KindPrimary:
 		if inst.SourceProjectID != "" {
-			return fmt.Errorf("a primary database cannot name a source project")
+			return errors.New("a primary database cannot name a source project")
 		}
 	default:
 		return fmt.Errorf("unknown database kind %q", inst.Kind)

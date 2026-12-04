@@ -23,6 +23,8 @@ func replicaSpec(t *testing.T, obj *unstructured.Unstructured) map[string]interf
 	return obj.Object["spec"].(map[string]interface{})
 }
 
+const replicaTestSource = "src-db-postgres"
+
 func TestBuildReadReplicaCluster_StreamsFromTheSourceAndIsReadOnly(t *testing.T) {
 	obj, err := BuildReadReplicaCluster(replicaOpts())
 	if err != nil {
@@ -30,11 +32,11 @@ func TestBuildReadReplicaCluster_StreamsFromTheSourceAndIsReadOnly(t *testing.T)
 	}
 	spec := replicaSpec(t, obj)
 	replica := spec["replica"].(map[string]interface{})
-	if replica["enabled"] != true || replica["source"] != "src-db-postgres" {
+	if replica["enabled"] != true || replica["source"] != replicaTestSource {
 		t.Errorf("replica block: %v", replica)
 	}
 	base := spec["bootstrap"].(map[string]interface{})["pg_basebackup"].(map[string]interface{})
-	if base["source"] != "src-db-postgres" {
+	if base["source"] != replicaTestSource {
 		t.Errorf("bootstrap: %v", base)
 	}
 	if _, initdb := spec["bootstrap"].(map[string]interface{})["initdb"]; initdb {
@@ -54,7 +56,7 @@ func TestBuildReadReplicaCluster_ReachesTheSourceOverVerifiedTLSWithAPasswordRol
 	source := external[0].(map[string]interface{})
 	params := source["connectionParameters"].(map[string]interface{})
 	want := map[string]string{
-		"host":    "src-db-postgres-rw.org-src.svc.cluster.local",
+		"host":    "src-db-postgres-rw.org-src.svc",
 		"user":    "replica_reader_rep",
 		"dbname":  "postgres",
 		"sslmode": "verify-full",
@@ -64,7 +66,7 @@ func TestBuildReadReplicaCluster_ReachesTheSourceOverVerifiedTLSWithAPasswordRol
 			t.Errorf("connectionParameters[%s] = %v, want %s", key, params[key], value)
 		}
 	}
-	if source["name"] != "src-db-postgres" {
+	if source["name"] != replicaTestSource {
 		t.Errorf("name: %v", source["name"])
 	}
 	if pw := source["password"].(map[string]interface{}); pw["name"] != "rep-db-streaming" || pw["key"] != "password" {
@@ -100,7 +102,7 @@ func TestBuildReadReplicaCluster_OneCopyNoBackupsAndPreferredSpreadFromTheSource
 		t.Errorf("term: %v", term)
 	}
 	labels := term["labelSelector"].(map[string]interface{})["matchLabels"].(map[string]interface{})
-	if labels["cnpg.io/cluster"] != "src-db-postgres" {
+	if labels["cnpg.io/cluster"] != replicaTestSource {
 		t.Errorf("must steer away from the source's pods: %v", labels)
 	}
 	if ns := term["namespaces"].([]interface{}); len(ns) != 1 || ns[0] != "org-src" {
@@ -110,12 +112,13 @@ func TestBuildReadReplicaCluster_OneCopyNoBackupsAndPreferredSpreadFromTheSource
 
 func TestBuildReadReplicaCluster_RefusesAnIncompleteSource(t *testing.T) {
 	for name, mutate := range map[string]func(*ReadReplicaOpts){
-		"no source project":  func(o *ReadReplicaOpts) { o.SourceProjectID = "" },
-		"no source ns":       func(o *ReadReplicaOpts) { o.SourceNamespace = "" },
-		"no streaming user":  func(o *ReadReplicaOpts) { o.StreamingUser = "" },
-		"no password secret": func(o *ReadReplicaOpts) { o.PasswordSecret = "" },
-		"no ca secret":       func(o *ReadReplicaOpts) { o.CASecret = "" },
-		"incomplete tier":    func(o *ReadReplicaOpts) { o.Cluster.Tier.CPU = "" },
+		"no source project":   func(o *ReadReplicaOpts) { o.SourceProjectID = "" },
+		"no source ns":        func(o *ReadReplicaOpts) { o.SourceNamespace = "" },
+		"no streaming user":   func(o *ReadReplicaOpts) { o.StreamingUser = "" },
+		"no password secret":  func(o *ReadReplicaOpts) { o.PasswordSecret = "" },
+		"no ca secret":        func(o *ReadReplicaOpts) { o.CASecret = "" },
+		"streams from itself": func(o *ReadReplicaOpts) { o.SourceProjectID = o.Cluster.ProjectID },
+		"incomplete tier":     func(o *ReadReplicaOpts) { o.Cluster.Tier.CPU = "" },
 	} {
 		opts := replicaOpts()
 		mutate(&opts)

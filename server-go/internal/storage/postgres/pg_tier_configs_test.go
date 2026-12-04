@@ -112,7 +112,7 @@ func TestTierConfigs_SeededMaxCopies(t *testing.T) {
 	}
 }
 
-// EXC-956: the migration seeds how many read replicas a plan allows; Free runs none, and an upsert leaves it alone.
+// EXC-956: the migration seeds how many read replicas a plan allows; Free runs none. An upsert never writes it (the round trip above keeps the seeded 1).
 func TestTierConfigs_SeededMaxReplicas(t *testing.T) {
 	store := testStore(t)
 	want := map[domain.TierType]int{domain.Free: 0, domain.Standard: 1, domain.Enterprise: 1}

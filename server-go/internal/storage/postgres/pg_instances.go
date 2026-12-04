@@ -50,6 +50,11 @@ func insertInstance(q execQuerier, inst *domain.DatabaseInstance, containerID st
 	if err := domain.ValidateReplicaKind(inst); err != nil {
 		return err
 	}
+	if containerID != "" {
+		if err := requireOneKindPerContainer(q, inst, containerID); err != nil {
+			return err
+		}
+	}
 	if containerID == "" {
 		containerID, err = ensureContainer(q, newContainer{projectID: inst.ProjectID, orgID: inst.OrgID, ownerID: inst.OwnerID, name: inst.ProjectName, namespace: inst.Namespace, status: inst.Status, created: flexTimePtr(inst.CreatedAt)})
 		if err != nil {
@@ -967,4 +972,20 @@ func infraNameArg(name string) any {
 		return nil
 	}
 	return name
+}
+
+// requireOneKindPerContainer keeps a read replica out of a container that holds a primary and a
+// primary out of a replica's: a replica's container holds no slot, so a mix would hide one.
+func requireOneKindPerContainer(q execQuerier, inst *domain.DatabaseInstance, containerID string) error {
+	var mixed bool
+	err := q.QueryRow(`SELECT EXISTS (SELECT 1 FROM database_instances
+		WHERE container_id = $1 AND project_id <> $2 AND (kind = 'READ_REPLICA') <> $3)`,
+		containerID, inst.ProjectID, inst.IsReadReplica()).Scan(&mixed)
+	if err != nil {
+		return fmt.Errorf("check the container's databases: %w", err)
+	}
+	if mixed {
+		return storage.ErrReplicaSharesContainer
+	}
+	return nil
 }

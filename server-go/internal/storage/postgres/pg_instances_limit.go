@@ -155,8 +155,9 @@ func countOrgProjectSlots(q execQuerier, orgID, forProject string) (int, error) 
 		SELECT
 			(SELECT count(*) FROM projects c
 			 WHERE c.org_id = $1 AND c.deleted_at IS NULL AND c.status <> ALL($6)
-			   -- A read replica is its own container but holds no slot.
-			   AND NOT EXISTS (SELECT 1 FROM database_instances r WHERE r.container_id = c.id AND r.kind = 'READ_REPLICA'))
+			   -- A container holding only read replicas holds no slot; one that also holds a primary does.
+			   AND NOT (EXISTS (SELECT 1 FROM database_instances r WHERE r.container_id = c.id AND r.kind = 'READ_REPLICA')
+			            AND NOT EXISTS (SELECT 1 FROM database_instances o WHERE o.container_id = c.id AND o.kind <> 'READ_REPLICA')))
 			+
 			-- A database with no live container of its org to count it still holds a slot itself,
 			-- so a failed or stale sync never frees one.
