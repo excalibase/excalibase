@@ -1383,7 +1383,8 @@ A preview runs a pull request's code, so it is treated as untrusted.
 
 - Variables: a preview starts with none of the production app's variables. An Admin lists each one in Studio
   (Preview variables) as shared from the app (never the production database reference) or as the preview's own
-  value or secret. A shared secret is readable by the pull request's code. Own secrets are write-only and live in the vault; changes reach a preview at its next push.
+  value or secret. A shared secret is readable by the pull request's code. Own secrets are write-only and live in
+  the vault; changes reach a preview at its next push.
   Fork pull requests get no preview.
 - Network: preview pods carry `excalibase.io/preview=true`. They are left out of the project's `apps-private-network`
   policy, get no database rule, and are denied every pod of the project namespace. The namespace policy

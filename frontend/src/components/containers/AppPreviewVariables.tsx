@@ -39,7 +39,7 @@ function Editor({ projectId, appId, canAdmin }: Props) {
   const held = settings.variables ?? [];
   const sharesASecret =
     from === 'app' &&
-    app?.env?.some((held) => held.name === name && held.kind === 'secret') === true;
+    app?.env?.some((variable) => variable.name === name && variable.kind === 'secret') === true;
   const send = (next: PreviewVariable[]) => save.mutate(next);
   const add = () => {
     const added: PreviewVariable =
