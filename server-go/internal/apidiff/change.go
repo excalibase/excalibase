@@ -114,6 +114,7 @@ func statementOf(change Change, d Dialect) (string, error) {
 }
 
 func columnStatement(change Change, alter, column string, d Dialect, quote func(string) string) (string, error) {
+	alterColumn := alter + "ALTER COLUMN " + column
 	switch change.Op {
 	case ChangeDropColumn:
 		return alter + "DROP COLUMN " + column, nil
@@ -124,11 +125,11 @@ func columnStatement(change Change, alter, column string, d Dialect, quote func(
 		if !isSQLType(change.DataType) {
 			return "", errors.New("dataType must be a plain SQL type such as integer, numeric(10,2) or text[]")
 		}
-		return alter + "ALTER COLUMN " + column + " TYPE " + change.DataType, nil
+		return alterColumn + " TYPE " + change.DataType, nil
 	case ChangeSetNotNull:
-		return alter + "ALTER COLUMN " + column + " SET NOT NULL", nil
+		return alterColumn + " SET NOT NULL", nil
 	case ChangeDropDefault:
-		return alter + "ALTER COLUMN " + column + " DROP DEFAULT", nil
+		return alterColumn + " DROP DEFAULT", nil
 	}
 	return "", fmt.Errorf("unknown op %q", change.Op)
 }
