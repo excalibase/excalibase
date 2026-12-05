@@ -57,7 +57,6 @@ const (
 	UnavailableRuntime       = "strategy-unavailable: this install runs apps on a single host"
 	UnavailableDisk          = "strategy-unavailable: the app has a disk"
 	UnavailableStopped       = "strategy-unavailable: the app runs no copies"
-	UnavailablePreDeploy     = "strategy-unavailable: pre-deploy-command"
 	UnavailableShapeDiffers  = "strategy-unavailable: shape-differs"
 	UnavailableNoLiveVersion = "strategy-unavailable: first-deploy"
 )

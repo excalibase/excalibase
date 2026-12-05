@@ -128,11 +128,16 @@ describe('DeployPolicyCard', () => {
   });
 
   describe('deploy strategy (EXC-918)', () => {
-    function withFeature(on: boolean) {
+    function withFeature(on: boolean, standbyMaxMinutes?: number) {
       vi.mocked(api.get).mockImplementation((url: string) =>
         url === '/config'
           ? Promise.resolve({
-              data: { deploymentMode: 'cloud', appHosting: true, features: { app_blue_green: on } },
+              data: {
+                deploymentMode: 'cloud',
+                appHosting: true,
+                features: { app_blue_green: on },
+                standbyMaxMinutes,
+              },
             } as never)
           : Promise.reject(new Error(`unexpected GET ${url}`)),
       );
@@ -182,14 +187,32 @@ describe('DeployPolicyCard', () => {
       expect(await screen.findByTestId('deploy-strategy')).toHaveValue('blue-green');
     });
 
-    test('a standby outside 1 to 1440 minutes is refused before saving', async () => {
+    test("a standby past the install's maximum is refused before saving", async () => {
+      withFeature(true, 30);
+      mount();
+      await screen.findByTestId('deploy-strategy');
+      await waitFor(() => expect(screen.getByTestId('standby-minutes')).toHaveAttribute('max', '30'));
+      fireEvent.change(screen.getByTestId('standby-minutes'), { target: { value: '31' } });
+      fireEvent.click(screen.getByTestId('deploy-policy-save'));
+      expect(await screen.findByRole('alert')).toHaveTextContent(/between 1 and 30 minutes/i);
+      expect(api.patch).not.toHaveBeenCalled();
+    });
+
+    test('a server that names no maximum leaves the built-in 60', async () => {
       withFeature(true);
       mount();
       await screen.findByTestId('deploy-strategy');
-      fireEvent.change(screen.getByTestId('standby-minutes'), { target: { value: '5000' } });
+      fireEvent.change(screen.getByTestId('standby-minutes'), { target: { value: '61' } });
       fireEvent.click(screen.getByTestId('deploy-policy-save'));
-      expect(await screen.findByRole('alert')).toHaveTextContent(/standby/i);
-      expect(api.patch).not.toHaveBeenCalled();
+      expect(await screen.findByRole('alert')).toHaveTextContent(/between 1 and 60 minutes/i);
+    });
+
+    test('the old copies are said to be billed only once surge billing lands', async () => {
+      withFeature(true);
+      mount();
+      await screen.findByTestId('deploy-strategy');
+      expect(screen.getByTestId('strategy-help')).toHaveTextContent(/will be billed/i);
+      expect(screen.getByTestId('strategy-help')).not.toHaveTextContent(/you pay/i);
     });
   });
 });

@@ -31,10 +31,10 @@ const defaultAppRolloutTimeout = 10 * time.Minute
 
 var errNoAppNamespace = errors.New("the project has no namespace to deploy into")
 
-// activeRollout lets a newer deploy cancel an earlier one's rollout wait.
 // errRouteDomains wraps a failure to route the app's custom domains under the name it now runs as.
 const errRouteDomains = "route the app's custom domains: %w"
 
+// activeRollout lets a newer deploy cancel an earlier one's rollout wait.
 type activeRollout struct {
 	deployID string
 	revision int
@@ -156,6 +156,8 @@ type AppDeployService struct {
 	// standbyDefault and standbyMax are minutes: how long a blue-green switch keeps the old copies warm
 	// when the app asks for none, and the most it may ask for; zero is the built-in value (EXC-918).
 	standbyDefault, standbyMax int
+	// sweepTicks counts the rollout sweeper's passes, to thin the standby sweep while the flag is off.
+	sweepTicks atomic.Uint64
 }
 
 func NewAppDeployService(
@@ -474,8 +476,24 @@ func (s *AppDeployService) record(ctx context.Context, app *apphost.App, cfg app
 
 // apply runs a recorded deploy on the cluster: quota, admission, disk and
 // workload. It returns the watch to start once the app's lease is released.
+// planAndAdmit picks how the deploy reaches traffic, sizes the project's quota for it and checks the cluster
+// has room. It returns the name of the Deployment that serves now, which a failure is read from.
+func (s *AppDeployService) planAndAdmit(ctx context.Context, planned *plannedDeploy, namespace string) (strategyPlan, string, error) {
+	deploy, target := planned.deploy, planned.target
+	name := k8s.AppObjectName(target.Name)
+	plan, err := s.planStrategy(ctx, deploy, planned.cfg, target, namespace)
+	if err != nil {
+		return plan, name, err
+	}
+	name = k8s.AppSlotDeploymentName(target.Name, plan.state.Live)
+	if err := s.syncNamespaceQuota(ctx, namespace, target.ProjectID, planned.tierType, planned.tier, plan.twoSlots()); err != nil {
+		return plan, name, err
+	}
+	return plan, name, s.admitSlots(ctx, namespace, deploy, planned.tier, planned.cfg.Replicas, plan.twoSlots())
+}
+
 func (s *AppDeployService) apply(ctx context.Context, app *apphost.App, planned *plannedDeploy) (*apphost.Deploy, func(), error) {
-	deploy, cfg, tierType, tier, target, routeErr := planned.deploy, planned.cfg, planned.tierType, planned.tier, planned.target, planned.routeErr
+	deploy, cfg, tierType, target, routeErr := planned.deploy, planned.cfg, planned.tierType, planned.target, planned.routeErr
 	target.Disk = app.Disk
 	s.cancelActive(app.ID)
 	namespace, err := s.namespaceFor(app.ProjectID)
@@ -488,11 +506,8 @@ func (s *AppDeployService) apply(ctx context.Context, app *apphost.App, planned 
 		s.fail(ctx, deploy, routeErr, namespace, name)
 		return deploy, nil, nil
 	}
-	if err := s.syncNamespaceQuota(ctx, namespace, app.ProjectID, tierType, tier); err != nil {
-		s.fail(ctx, deploy, err, namespace, name)
-		return deploy, nil, nil
-	}
-	if err := s.admit(ctx, namespace, deploy, tier, cfg.Replicas); err != nil {
+	plan, name, err := s.planAndAdmit(ctx, planned, namespace)
+	if err != nil {
 		s.fail(ctx, deploy, err, namespace, name)
 		return deploy, nil, nil
 	}
@@ -531,21 +546,16 @@ func (s *AppDeployService) apply(ctx context.Context, app *apphost.App, planned 
 		s.fail(ctx, deploy, err, namespace, name)
 		return deploy, nil, nil
 	}
-	plan, err := s.planStrategy(ctx, deploy, cfg, target, namespace)
-	if err != nil {
-		s.fail(ctx, deploy, err, namespace, name)
-		return deploy, nil, nil
-	}
 	s.recordStrategy(deploy, plan)
 	if plan.slots != nil {
-		return s.startSlotDeploy(ctx, deploy, slotDeploy{plan: plan, app: app, target: target, workload: workload, namespace: namespace, pullAuth: render.PullAuth})
+		return s.startInSlots(ctx, deploy, slotDeploy{plan: plan, app: app, target: target, workload: workload, render: render, namespace: namespace})
 	}
 	commit := func(ctx context.Context) error {
 		return s.commitWorkload(ctx, app, target, workload, render, namespace)
 	}
 	prepare := s.preparer(target, workload, namespace)
 	if len(cfg.PreDeployCommand) > 0 && cfg.Replicas > 0 {
-		return s.startWithPreDeploy(ctx, deploy, target, render, switchHooks{prepare: prepare, commit: commit, prepares: s.preparesSwitch(ctx, target)}, namespace, name)
+		return s.startWithPreDeploy(ctx, deploy, target, render, switchHooks{prepare: prepare, commit: commit, prepares: s.preparesSwitch(ctx, target)}, namespace, name, nil)
 	}
 	if s.preparesSwitch(ctx, target) {
 		return s.startPrepared(ctx, deploy, target, prepare, commit, namespace, name)
@@ -794,10 +804,10 @@ func (s *AppDeployService) sweepIfLeader(ctx context.Context, leader LeaderCheck
 	}
 	if err := s.ResumeRollouts(ctx); err != nil {
 		log.Printf("app rollout sweep: %v", err)
-		return
+	} else {
+		s.rolloutsResumed.Store(true)
 	}
-	s.rolloutsResumed.Store(true)
-	s.RetireExpiredStandbys(ctx, time.Now())
+	s.sweepStandbys(ctx)
 }
 
 // AppHostingOff says app hosting is off: there are no unfinished deploys to wait for, so the limits sweep

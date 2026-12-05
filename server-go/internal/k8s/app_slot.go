@@ -510,3 +510,74 @@ func (c *Client) AppSlotState(ctx context.Context, namespace string, app *apphos
 
 // OtherSlot is the slot that is not the given one.
 func OtherSlot(slot AppSlot) AppSlot { return otherSlot(slot) }
+
+// MarkStandby sets when the copies of a slot that does not serve may stop. It is how a flip that moved
+// traffic but could not write the time is finished, and how an idle slot being prepared gets a limit.
+func (c *Client) MarkStandby(ctx context.Context, namespace, appName, appID string, slot AppSlot, until time.Time) error {
+	if !validSlot(slot) {
+		return fmt.Errorf("mark standby: %q is not a slot", slot)
+	}
+	live, err := c.liveSlot(ctx, namespace, appName, appID)
+	if err != nil {
+		return err
+	}
+	if slot == live {
+		return fmt.Errorf("the %s slot serves the app and cannot be given a time to stop", slot)
+	}
+	return c.updateAppDeployment(ctx, namespace, AppSlotDeploymentName(appName, slot), func(dep *appsv1.Deployment) error {
+		if !ownsApp(dep.Labels, appID) {
+			return fmt.Errorf(errSlotForeignOwner, ErrAppRollout, dep.Name)
+		}
+		if dep.Annotations == nil {
+			dep.Annotations = map[string]string{}
+		}
+		dep.Annotations[standbyUntilAnnotation] = until.UTC().Format(time.RFC3339)
+		return nil
+	})
+}
+
+// StampUnmarkedStandbys gives every slot that runs copies, does not serve and has no stop time one of now
+// plus window, and returns how many it stamped. It finishes what a crash between a traffic move and the
+// stop time left behind; a slot being prepared carries a time from the moment it is applied, so it is
+// never taken for one of these.
+func (c *Client) StampUnmarkedStandbys(ctx context.Context, namespace string, now time.Time, window time.Duration) (int, error) {
+	list, err := c.clientset.AppsV1().Deployments(namespace).List(ctx, metav1.ListOptions{LabelSelector: "excalibase.io/component=" + appComponentLabel})
+	if err != nil {
+		return 0, fmt.Errorf("list the slots: %w", err)
+	}
+	stamped := 0
+	var failures []error
+	for i := range list.Items {
+		dep := &list.Items[i]
+		if _, marked := dep.Annotations[standbyUntilAnnotation]; marked || dep.Spec.Replicas == nil || *dep.Spec.Replicas == 0 {
+			continue
+		}
+		live, err := c.liveDeploymentName(ctx, namespace, dep.Labels[AppLabelName], dep.Labels[AppLabelApp])
+		if err != nil || dep.Name == live {
+			if err != nil {
+				failures = append(failures, fmt.Errorf("deployment %s: %w", dep.Name, err))
+			}
+			continue
+		}
+		if err := c.stampIfUnmarked(ctx, namespace, dep.Name, now.Add(window)); err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		stamped++
+	}
+	return stamped, errors.Join(failures...)
+}
+
+// stampIfUnmarked stamps on the copy it is handed, so a time written since the list was read is kept.
+func (c *Client) stampIfUnmarked(ctx context.Context, namespace, name string, until time.Time) error {
+	return c.updateAppDeployment(ctx, namespace, name, func(dep *appsv1.Deployment) error {
+		if _, marked := dep.Annotations[standbyUntilAnnotation]; marked {
+			return nil
+		}
+		if dep.Annotations == nil {
+			dep.Annotations = map[string]string{}
+		}
+		dep.Annotations[standbyUntilAnnotation] = until.UTC().Format(time.RFC3339)
+		return nil
+	})
+}

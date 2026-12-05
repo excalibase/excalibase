@@ -39,3 +39,17 @@ func TestTheConfigNamesWhereToWriteForSupport(t *testing.T) {
 		}
 	}
 }
+
+func TestTheConfigNamesTheLongestStandbyAnAppMayAskFor(t *testing.T) {
+	for _, tc := range []struct{ configured, want int }{{30, 30}, {0, config.DefaultStandbyMaxMinutes}} {
+		recorder := httptest.NewRecorder()
+		cfg := config.AppConfig{DeploymentMode: "cloud", Standby: config.StandbyConfig{MaxMinutes: tc.configured}}
+		serveConfig(cfg, features.NewStatic())(recorder, httptest.NewRequest(http.MethodGet, "/api/config", nil))
+		var body struct {
+			StandbyMaxMinutes int `json:"standbyMaxMinutes"`
+		}
+		if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil || body.StandbyMaxMinutes != tc.want {
+			t.Fatalf("%d: %d %v", tc.configured, body.StandbyMaxMinutes, err)
+		}
+	}
+}

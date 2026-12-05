@@ -35,9 +35,9 @@ function strategyLine(strategy: StrategyReport): string {
       return 'Blue-green: the new version never served; the old version kept serving.';
     case 'standby': {
       const until = strategy.standbyUntil
-        ? new Date(strategy.standbyUntil).toLocaleTimeString()
+        ? ` until ${new Date(strategy.standbyUntil).toLocaleTimeString()}`
         : '';
-      return `Blue-green: all traffic moved to the new version at once. The old version stays warm${until ? ` until ${until}` : ''}; it is billed while it runs.`;
+      return `Blue-green: all traffic moved to the new version at once. The old version stays warm${until}; it will be billed while it runs once surge billing is on.`;
     }
     case 'preparing':
       return 'Blue-green: the new version is starting beside the old one, which keeps serving.';

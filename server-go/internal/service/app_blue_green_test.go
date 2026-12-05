@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
@@ -191,7 +193,6 @@ func TestBlueGreen_WhatRunsAsRollingAndWhy(t *testing.T) {
 		reason string
 	}{
 		"no copies":      {func(a *apphost.App) { a.Replicas = 0 }, apphost.UnavailableStopped},
-		"pre-deploy":     {func(a *apphost.App) { a.PreDeployCommand = []string{"migrate"} }, apphost.UnavailablePreDeploy},
 		"the port moved": {func(a *apphost.App) { a.Port = 9090 }, apphost.UnavailableShapeDiffers},
 		"an internal port": {func(a *apphost.App) {
 			a.InternalPorts = []apphost.InternalPort{{Port: 5432, Protocol: apphost.ProtocolTCP}}
@@ -344,5 +345,297 @@ func TestBlueGreen_NothingRunningInTheClusterIsAFirstDeployWhateverTheHistorySay
 		apphost.ConfigFromApp(app), app, k8s.AppSlotState{Live: k8s.SlotBlue, Deploys: map[k8s.AppSlot]string{}})
 	if got != apphost.UnavailableNoLiveVersion {
 		t.Fatalf("reason %q", got)
+	}
+}
+
+func withPreDeploy(a *apphost.App) { a.PreDeployCommand = []string{"migrate"} }
+
+func TestBlueGreen_APreDeployCommandRunsBeforeTheNewVersionStartsBesideTheOld(t *testing.T) {
+	svc, deploys, kube, app := blueGreenService(t, true, withPreDeploy)
+	ranBeforeApply := false
+	kube.PreDeployRuns = nil
+	kube.PreDeployFunc = func(context.Context, string, *k8s.AppWorkload, time.Duration) (k8s.PreDeployResult, error) {
+		_, started := kube.SlotDeploy(testDeployNamespace, app.Name, k8s.SlotGreen)
+		ranBeforeApply = !started
+		return k8s.PreDeployResult{}, nil
+	}
+	deploy := deploys.getByID(secondDeploy(t, svc, app).ID)
+	if deploy.Status != apphost.DeployStatusSucceeded {
+		t.Fatalf("%q: %s", deploy.Status, deploy.FailureReason)
+	}
+	if !ranBeforeApply || len(kube.PreDeployRuns) != 1 {
+		t.Fatalf("the migration must run once, before the new copies exist (ran first %v, runs %d)", ranBeforeApply, len(kube.PreDeployRuns))
+	}
+	if kube.LiveSlotOf(testDeployNamespace, app.Name) != k8s.SlotGreen {
+		t.Error("the deploy did not switch")
+	}
+}
+
+func TestBlueGreen_AFailedPreDeployCommandSwitchesNothing(t *testing.T) {
+	svc, deploys, kube, app := blueGreenService(t, true, withPreDeploy)
+	kube.PreDeployResult = k8s.PreDeployResult{ExitCode: 3, Failure: "exit 3"}
+	deploy := deploys.getByID(secondDeploy(t, svc, app).ID)
+	if deploy.Status != apphost.DeployStatusFailed {
+		t.Fatalf("status %q", deploy.Status)
+	}
+	if called(kube, "Slot:apply") || kube.LiveSlotOf(testDeployNamespace, app.Name) != k8s.SlotBlue {
+		t.Errorf("something started after a failed migration: %v", kube.Calls)
+	}
+}
+
+// Once an app serves from green, every deploy that cannot be blue-green still has to run its checks.
+func TestBlueGreen_AnAppOnGreenStillRunsItsPreDeployCommand(t *testing.T) {
+	svc, deploys, kube, app := blueGreenService(t, true, nil)
+	secondDeploy(t, svc, app) // green serves
+	changed := *app
+	changed.DeployStrategy, changed.PreDeployCommand = apphost.StrategyRolling, []string{"migrate"}
+	svc.apps.(*fakeAppStoreForDeploy).apps[app.ProjectID+"/"+app.ID] = &changed
+	kube.PreDeployRuns = nil
+	deploy := deploys.getByID(secondDeploy(t, svc, app).ID)
+	if deploy.Status != apphost.DeployStatusSucceeded {
+		t.Fatalf("%q: %s", deploy.Status, deploy.FailureReason)
+	}
+	if len(kube.PreDeployRuns) != 1 {
+		t.Fatalf("pre-deploy ran %d times: the migration was skipped", len(kube.PreDeployRuns))
+	}
+}
+
+func TestBlueGreen_AnAppOnGreenCanBeStoppedByAZeroReplicaDeploy(t *testing.T) {
+	svc, deploys, kube, app := blueGreenService(t, true, nil)
+	secondDeploy(t, svc, app) // green serves
+	changed := *app
+	changed.Replicas, changed.DeployStrategy = 0, apphost.StrategyRolling
+	svc.apps.(*fakeAppStoreForDeploy).apps[app.ProjectID+"/"+app.ID] = &changed
+	kube.Calls = nil
+	deploy := deploys.getByID(secondDeploy(t, svc, app).ID)
+	if deploy.Status != apphost.DeployStatusSucceeded {
+		t.Fatalf("%q: %s", deploy.Status, deploy.FailureReason)
+	}
+	if !slices.Contains(kube.Calls, "ApplyAppWorkload:"+testDeployNamespace+"/"+greenName(app)) {
+		t.Errorf("the slot that serves was not scaled to zero: %v", kube.Calls)
+	}
+	if called(kube, "Slot:flip") {
+		t.Error("a slot with no copies cannot take traffic")
+	}
+	if got := deploys.appStatusOf(app.ID); got != apphost.StatusStopped {
+		t.Errorf("the app is %q, want stopped", got)
+	}
+}
+
+func TestBlueGreen_AnAppOnGreenThatGotADiskSaysHowToMoveBack(t *testing.T) {
+	svc, _, kube, app := blueGreenService(t, true, nil)
+	secondDeploy(t, svc, app)
+	target := *app
+	target.Disk = &apphost.AppDisk{MountPath: "/data", Size: "1Gi"}
+	_ = kube
+	_, err := svc.planStrategy(context.Background(), &apphost.Deploy{ProjectID: app.ProjectID, AppID: app.ID, Revision: 99},
+		apphost.ConfigFromApp(&target), &target, testDeployNamespace)
+	if err == nil || !strings.Contains(err.Error(), "second slot") {
+		t.Fatalf("err %v: a disk app that serves from green must say what to do", err)
+	}
+}
+
+func TestBlueGreen_AFlipThatMovedTrafficButCouldNotWriteTheStopTimeStillSucceeds(t *testing.T) {
+	svc, deploys, kube, app := blueGreenService(t, true, nil)
+	kube.SetSlotError("flip-after-move", errors.New("deployment update refused"))
+	deploy := deploys.getByID(secondDeploy(t, svc, app).ID)
+	if deploy.Status != apphost.DeployStatusSucceeded {
+		t.Fatalf("%q: %s: the new version serves, so the deploy succeeded", deploy.Status, deploy.FailureReason)
+	}
+	if kube.LiveSlotOf(testDeployNamespace, app.Name) != k8s.SlotGreen {
+		t.Fatal("traffic did not move")
+	}
+	if kube.StandbyUntil(testDeployNamespace, app.Name, k8s.SlotBlue).IsZero() {
+		t.Error("the old copies were left with no time to stop")
+	}
+	if _, exists := kube.SlotDeploy(testDeployNamespace, app.Name, k8s.SlotGreen); !exists {
+		t.Error("the serving slot was discarded")
+	}
+	if got := deploy.Spec.Report.Strategy.Phase; got != apphost.PhaseStandby {
+		t.Errorf("phase %q", got)
+	}
+}
+
+func TestBlueGreen_TheSweepGivesAStandbyThatNeverGotATimeOneAndDoesNotStopItAtOnce(t *testing.T) {
+	svc, _, kube, app := blueGreenService(t, true, nil)
+	secondDeploy(t, svc, app)
+	kube.UnmarkStandby(testDeployNamespace, app.Name, k8s.SlotBlue) // as if the time was never written
+	now := time.Now()
+	if got := svc.RetireExpiredStandbys(context.Background(), now); got != 0 {
+		t.Fatalf("the sweep stopped %d slots at once; it must only stamp them", got)
+	}
+	until := kube.StandbyUntil(testDeployNamespace, app.Name, k8s.SlotBlue)
+	if until.Before(now.Add(14*time.Minute)) || until.After(now.Add(16*time.Minute)) {
+		t.Errorf("stamped until %v, want about the default standby", until)
+	}
+	if got := svc.RetireExpiredStandbys(context.Background(), now.Add(time.Hour)); got != 1 {
+		t.Errorf("retired %d once the stamped time passed", got)
+	}
+}
+
+func TestBlueGreen_ThePreparedSlotCarriesAStopTimeFromTheMomentItIsApplied(t *testing.T) {
+	svc, _, kube, app := blueGreenService(t, true, nil)
+	var during time.Time
+	kube.AppRolloutFunc = func(context.Context, string, string, string, time.Duration) error {
+		during = kube.StandbyUntil(testDeployNamespace, app.Name, k8s.SlotGreen)
+		return nil
+	}
+	secondDeploy(t, svc, app)
+	if during.IsZero() || during.Before(time.Now().Add(svc.timeout)) {
+		t.Errorf("the slot being prepared has stop time %v: a crashed platform would leave it running for ever", during)
+	}
+}
+
+func TestBlueGreen_ARestartAfterTheFlipStampsTheOldSlotToo(t *testing.T) {
+	svc, deploys, kube, app := blueGreenService(t, true, nil)
+	pending := seedUnfinishedDeploy(t, deploys, app, apphost.DeployStatusRolling)
+	deploys.UpdateReport(pending.ID, &apphost.DeployReport{Stage: apphost.StageRollout, Strategy: &apphost.StrategyReport{Kind: apphost.StrategyBlueGreen, Phase: apphost.PhasePreparing}})
+	kube.SetLiveSlot(testDeployNamespace, app.Name, k8s.SlotGreen)
+	kube.SeedSlotDeploy(testDeployNamespace, app.Name, k8s.SlotGreen, pending.ID)
+	if err := svc.ResumeRollouts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if kube.StandbyUntil(testDeployNamespace, app.Name, k8s.SlotBlue).IsZero() {
+		t.Error("the old copies would run for ever: the platform restarted before it wrote their stop time")
+	}
+}
+
+func TestBlueGreen_ARestartDiscardsOnlyACopyThatIsThisDeploys(t *testing.T) {
+	svc, deploys, kube, app := blueGreenService(t, true, nil)
+	pending := seedUnfinishedDeploy(t, deploys, app, apphost.DeployStatusRolling)
+	deploys.UpdateReport(pending.ID, &apphost.DeployReport{Stage: apphost.StageRollout, Strategy: &apphost.StrategyReport{Kind: apphost.StrategyBlueGreen, Phase: apphost.PhasePreparing}})
+	kube.SeedSlotDeploy(testDeployNamespace, app.Name, k8s.SlotGreen, "an-earlier-deploys-warm-copy")
+	if err := svc.ResumeRollouts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := kube.SlotDeploy(testDeployNamespace, app.Name, k8s.SlotGreen); !exists {
+		t.Error("the restart discarded a slot that another deploy owns")
+	}
+	if deploys.getByID(pending.ID).Status != apphost.DeployStatusFailed {
+		t.Error("the unfinished deploy was left running")
+	}
+}
+
+func TestBlueGreen_TheSweepRunsEvenWhenResumingRolloutsFails(t *testing.T) {
+	svc, deploys, kube, app := blueGreenService(t, true, nil)
+	secondDeploy(t, svc, app)
+	deploys.listErr = errors.New("store down")
+	svc.sweepIfLeader(context.Background(), leaderLeadership{})
+	if !called(kube, "Slot:retire") {
+		t.Errorf("the standby sweep was skipped because listing rollouts failed: %v", kube.Calls)
+	}
+}
+
+func TestBlueGreen_WithTheFlagOffTheSweepRunsOnlyEveryTenthTick(t *testing.T) {
+	svc, _, kube, _ := blueGreenService(t, false, nil)
+	kube.Calls = nil
+	for range 9 {
+		svc.sweepIfLeader(context.Background(), leaderLeadership{})
+	}
+	if called(kube, "Slot:retire") {
+		t.Fatal("the sweep listed every namespace on each of the first nine ticks with the flag off")
+	}
+	svc.sweepIfLeader(context.Background(), leaderLeadership{})
+	if !called(kube, "Slot:retire") {
+		t.Error("with the flag off, copies a switch left warm are never stopped")
+	}
+}
+
+func TestBlueGreen_ANewDeployDuringStandbyMarksTheEarlierDeploysReportRetired(t *testing.T) {
+	svc, deploys, _, app := blueGreenService(t, true, nil)
+	second := secondDeploy(t, svc, app)
+	third := deploys.getByID(secondDeploy(t, svc, app).ID)
+	if third.Status != apphost.DeployStatusSucceeded {
+		t.Fatalf("%q: %s", third.Status, third.FailureReason)
+	}
+	earlier := deploys.getByID(second.ID).Spec.Report.Strategy
+	if earlier.Phase != apphost.PhaseRetired {
+		t.Errorf("the second deploy's report still says %q: its warm slot was overwritten", earlier.Phase)
+	}
+}
+
+func TestRolloutNeed_ABlueGreenDeployNeedsAWholeSecondSetOfCopies(t *testing.T) {
+	live := k8s.AppPods{Count: 3, CPUMilli: 300, MemBytes: 300, MaxCPUMilli: 100, MaxMemBytes: 100}
+	rollingCPU, _, _, _ := rolloutNeed(live, 3, 1, 100, 100)
+	slotCPU, _, _, _ := rolloutNeed(live, 3, 3, 100, 100)
+	if rollingCPU != 100 || slotCPU != 300 {
+		t.Fatalf("rolling needs %d, blue-green %d: want one extra copy against three", rollingCPU, slotCPU)
+	}
+}
+
+func TestBlueGreen_TheNamespaceQuotaHoldsASecondSetOfCopiesOnlyWhileTheFlagIsOn(t *testing.T) {
+	_, _, kubeOn, _ := blueGreenService(t, true, nil)
+	_, _, kubeOff, _ := blueGreenService(t, false, nil)
+	on, off := kubeOn.NamespaceQuotas[testDeployNamespace].Pods, kubeOff.NamespaceQuotas[testDeployNamespace].Pods
+	if on <= off {
+		t.Fatalf("quota with the flag on %d pods, off %d: two slots need more", on, off)
+	}
+}
+
+// A rolling update runs one pod over; a switch runs the whole second set beside the first.
+func TestAdmitSlots_ASwitchNeedsRoomForAWholeSecondSetOfCopies(t *testing.T) {
+	app := sampleDeployApp()
+	svc, _, kube := newDeployTestService(t, app)
+	kube.Placement = k8s.RuntimePlacement{OverheadCPUMilli: 10, OverheadMemBytes: 32 * mi}
+	kube.Capacity = oneNodeCluster(1000, 1000*mi, 900, 100*mi) // 100m free: one more pod of 60m, not three
+	kube.LivePods = map[string]k8s.AppPods{testDeployNamespace + "/" + app.ID: {Count: 3, CPUMilli: 180, MemBytes: 480 * mi, MaxCPUMilli: 60, MaxMemBytes: 160 * mi}}
+	tier, err := config.GetAppTierConfig(domain.Free)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deploy := &apphost.Deploy{AppID: app.ID}
+	if err := svc.admitSlots(context.Background(), testDeployNamespace, deploy, tier, 3, false); err != nil {
+		t.Fatalf("a rolling update of three copies needs one more pod: %v", err)
+	}
+	if err := svc.admitSlots(context.Background(), testDeployNamespace, deploy, tier, 3, true); !errors.Is(err, ErrAppCapacity) {
+		t.Fatalf("err %v: a switch needs three more pods and the cluster has room for one", err)
+	}
+}
+
+// A deploy another deploy has replaced must not be settled by a restart.
+type everFinishedStore struct{ apphost.DeployStore }
+
+func (s everFinishedStore) Get(projectID, appID, id string) (*apphost.Deploy, error) {
+	deploy, err := s.DeployStore.Get(projectID, appID, id)
+	if deploy != nil {
+		moved := *deploy
+		moved.Status = apphost.DeployStatusSucceeded
+		return &moved, err
+	}
+	return deploy, err
+}
+
+func TestBlueGreen_ARestartLeavesADeployThatWasReplacedMeanwhileAlone(t *testing.T) {
+	svc, deploys, kube, app := blueGreenService(t, true, nil)
+	pending := seedUnfinishedDeploy(t, deploys, app, apphost.DeployStatusRolling)
+	deploys.UpdateReport(pending.ID, &apphost.DeployReport{Stage: apphost.StageRollout, Strategy: &apphost.StrategyReport{Kind: apphost.StrategyBlueGreen, Phase: apphost.PhasePreparing}})
+	kube.SeedSlotDeploy(testDeployNamespace, app.Name, k8s.SlotGreen, pending.ID)
+	svc.deploys = everFinishedStore{DeployStore: deploys}
+	svc.settleSlotDeploy(context.Background(), deploys.getByID(pending.ID), svc.runtime.(SlotRuntime), app, testDeployNamespace)
+	if _, exists := kube.SlotDeploy(testDeployNamespace, app.Name, k8s.SlotGreen); !exists {
+		t.Error("a deploy that was no longer current had its copies discarded")
+	}
+}
+
+func TestBlueGreen_ADeployThatNeedsASecondSetOfCopiesIsRefusedWhereARollingOneFits(t *testing.T) {
+	standard := func(a *apphost.App) { a.Tier, a.Replicas = domain.Standard, 3 }
+	tier, err := config.GetAppTierConfig(domain.Standard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	podCPU, podMem, err := requestFootprint(tier.CPURequest, tier.MemoryRequest, k8s.RuntimePlacement{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, flagOn := range []bool{false, true} {
+		svc, deploys, kube, app := blueGreenService(t, flagOn, standard)
+		kube.LivePods = map[string]k8s.AppPods{testDeployNamespace + "/" + app.ID: {Count: 3, CPUMilli: 3 * podCPU, MemBytes: 3 * podMem, MaxCPUMilli: podCPU, MaxMemBytes: podMem}}
+		// Room for one more pod and a half, not for three.
+		kube.Capacity = oneNodeCluster(100000, 1000<<30, 100000-podCPU-podCPU/2, 0)
+		deploy := deploys.getByID(secondDeploy(t, svc, app).ID)
+		refused := deploy.Status == apphost.DeployStatusFailed && strings.Contains(deploy.FailureReason, "no room")
+		if refused != flagOn {
+			t.Errorf("flag %v: status %q (%s), refused %v", flagOn, deploy.Status, deploy.FailureReason, refused)
+		}
 	}
 }

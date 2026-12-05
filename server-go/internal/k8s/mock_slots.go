@@ -2,6 +2,8 @@ package k8s
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
@@ -14,6 +16,7 @@ type mockSlots struct {
 	live    map[string]AppSlot
 	deploys map[string]map[AppSlot]string
 	standby map[string]map[AppSlot]time.Time
+	stopped map[string]map[AppSlot]bool
 	SlotErr map[string]error
 }
 
@@ -105,6 +108,17 @@ func (m *MockClient) AdoptBlueSlot(_ context.Context, namespace string, app *app
 	if _, ok := m.slots.live[key]; !ok {
 		m.slots.live[key] = SlotBlue
 	}
+	if workload := m.AppWorkloads[namespace+"/"+AppObjectName(app.Name)]; workload != nil && workload.Deployment != nil {
+		if m.slots.deploys == nil {
+			m.slots.deploys = map[string]map[AppSlot]string{}
+		}
+		if m.slots.deploys[key] == nil {
+			m.slots.deploys[key] = map[AppSlot]string{}
+		}
+		if _, tracked := m.slots.deploys[key][SlotBlue]; !tracked {
+			m.slots.deploys[key][SlotBlue] = workload.Deployment.Annotations[appDeployAnnotation]
+		}
+	}
 	return nil
 }
 
@@ -128,6 +142,7 @@ func (m *MockClient) ApplyAppSlot(_ context.Context, namespace string, workload 
 		m.slots.deploys[key] = map[AppSlot]string{}
 	}
 	m.slots.deploys[key][slot] = dep.Annotations[appDeployAnnotation]
+	delete(m.slots.stopped[key], slot)
 	m.AppWorkloads[namespace+"/"+dep.Name] = workload
 	return nil
 }
@@ -143,7 +158,13 @@ func (m *MockClient) FlipAppSlot(_ context.Context, namespace string, workload *
 	if m.slots.live == nil {
 		m.slots.live = map[string]AppSlot{}
 	}
+	if replicas := workload.Deployment.Spec.Replicas; replicas != nil && *replicas == 0 {
+		return fmt.Errorf("flip app slot: the %s slot has no ready copies to take traffic", to)
+	}
 	m.slots.live[key] = to
+	if err := m.slots.SlotErr["flip-after-move"]; err != nil {
+		return err // traffic moved, but the old slot's stop time was not written
+	}
 	if m.slots.standby == nil {
 		m.slots.standby = map[string]map[AppSlot]time.Time{}
 	}
@@ -176,12 +197,13 @@ func (m *MockClient) RetireExpiredStandbys(_ context.Context, namespace string, 
 	}
 	retired := 0
 	for key, slots := range m.slots.standby {
-		if len(key) < len(namespace)+1 || key[:len(namespace)+1] != namespace+"/" {
+		if !inNamespace(key, namespace) {
 			continue
 		}
 		for slot, until := range slots {
 			if !now.Before(until) && slot != m.liveOf(key) {
 				delete(slots, slot)
+				m.markStopped(key, slot)
 				retired++
 			}
 		}
@@ -201,4 +223,71 @@ func (m *MockClient) SeedSlotDeploy(namespace, appName string, slot AppSlot, dep
 		m.slots.deploys[key] = map[AppSlot]string{}
 	}
 	m.slots.deploys[key][slot] = deployID
+}
+
+func (m *MockClient) MarkStandby(_ context.Context, namespace, appName, _ string, slot AppSlot, until time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.slotFail("mark"); err != nil {
+		return err
+	}
+	key := slotKey(namespace, appName)
+	if slot == m.liveOf(key) {
+		return fmt.Errorf("the %s slot serves the app and cannot be given a time to stop", slot)
+	}
+	m.setStandby(key, slot, until)
+	return nil
+}
+
+func inNamespace(key, namespace string) bool { return strings.HasPrefix(key, namespace+"/") }
+
+func (m *MockClient) setStandby(key string, slot AppSlot, until time.Time) {
+	if m.slots.standby == nil {
+		m.slots.standby = map[string]map[AppSlot]time.Time{}
+	}
+	if m.slots.standby[key] == nil {
+		m.slots.standby[key] = map[AppSlot]time.Time{}
+	}
+	m.slots.standby[key][slot] = until
+}
+
+func (m *MockClient) markStopped(key string, slot AppSlot) {
+	if m.slots.stopped == nil {
+		m.slots.stopped = map[string]map[AppSlot]bool{}
+	}
+	if m.slots.stopped[key] == nil {
+		m.slots.stopped[key] = map[AppSlot]bool{}
+	}
+	m.slots.stopped[key][slot] = true
+}
+
+func (m *MockClient) StampUnmarkedStandbys(_ context.Context, namespace string, now time.Time, window time.Duration) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.slotFail("stamp"); err != nil {
+		return 0, err
+	}
+	stamped := 0
+	for key, slots := range m.slots.deploys {
+		if !inNamespace(key, namespace) {
+			continue
+		}
+		for slot := range slots {
+			if slot == m.liveOf(key) || m.slots.stopped[key][slot] {
+				continue
+			}
+			if _, marked := m.slots.standby[key][slot]; !marked {
+				m.setStandby(key, slot, now.Add(window))
+				stamped++
+			}
+		}
+	}
+	return stamped, nil
+}
+
+// UnmarkStandby removes a slot's stop time, as a crash between a traffic move and its write would leave it.
+func (m *MockClient) UnmarkStandby(namespace, appName string, slot AppSlot) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.slots.standby[slotKey(namespace, appName)], slot)
 }

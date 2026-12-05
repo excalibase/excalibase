@@ -1383,6 +1383,8 @@ Kubernetes only: a single host has no second copy to switch to, so the server ke
 
 Not done in this phase, and why the flag stays off: the warm copies are not billed to the organisation's credit yet (surge billing is a later phase), there is no switch-back route, and a single host has no standby. Details and what a customer sees: `docs/deploy-checks.md`.
 
+The server refuses to start with `FEATURE_CREDITBURN` and `FEATURE_APP_BLUE_GREEN` both on, because the second set of copies is not billed yet; it lifts when surge billing is wired. With the flag on the project namespace's pod quota is sized for two sets of replicas (`2 x max + 2` per app), and a deploy that switches needs room in the cluster for a whole second set of copies, not one extra pod. A new version is stamped with a stop time (the deploy timeout plus five minutes) from the moment it starts, and the standby sweep gives any slot that runs with no stop time the default standby, so a platform that dies mid-deploy or mid-switch never leaves copies running for ever. With the flag off the sweep runs on every tenth pass of the rollout sweeper. Studio reads the longest standby from `/api/config` (`standbyMaxMinutes`).
+
 ## 6.6. Project database credential rotation
 
 **Passwords are shown once (`FEATURE_ONETIMECREDENTIALS`, on by default, EXC-759).** With the

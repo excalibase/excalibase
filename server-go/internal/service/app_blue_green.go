@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
@@ -21,15 +22,18 @@ type SlotRuntime interface {
 	ApplyAppSlot(ctx context.Context, namespace string, workload *k8s.AppWorkload) error
 	FlipAppSlot(ctx context.Context, namespace string, workload *k8s.AppWorkload, to k8s.AppSlot, standbyUntil time.Time) error
 	DiscardAppSlot(ctx context.Context, namespace, appName, appID string, slot k8s.AppSlot) error
+	MarkStandby(ctx context.Context, namespace, appName, appID string, slot k8s.AppSlot, until time.Time) error
+	StampUnmarkedStandbys(ctx context.Context, namespace string, now time.Time, window time.Duration) (int, error)
 	RetireExpiredStandbys(ctx context.Context, namespace string, now time.Time) (int, error)
 }
 
-const (
-	// DefaultStandbyMinutes is how long the old copies stay warm when the app and the install say nothing.
-	DefaultStandbyMinutes = 15
-	// DefaultStandbyMaxMinutes bounds what an app may ask for, since the warm copies are billed.
-	DefaultStandbyMaxMinutes = 60
-)
+// preparedSlotGrace is how long past the deploy timeout a slot being prepared may live before the sweep
+// stops it: a platform that died mid-deploy must not leave a whole second set of copies running.
+const preparedSlotGrace = 5 * time.Minute
+
+// sweepTicksWithTheFlagOff thins the standby sweep while no app can be switched: it still runs, so copies a
+// switch left warm before the flag went off are stopped, but it does not list every namespace each minute.
+const sweepTicksWithTheFlagOff = 10
 
 // SetStandbyLimits sets the standby an app gets when it asks for none, and the most it may ask for.
 func (s *AppDeployService) SetStandbyLimits(defaultMinutes, maxMinutes int) {
@@ -39,29 +43,39 @@ func (s *AppDeployService) SetStandbyLimits(defaultMinutes, maxMinutes int) {
 func (s *AppDeployService) standbyWindow(asked int) time.Duration {
 	def, limit := s.standbyDefault, s.standbyMax
 	if def <= 0 {
-		def = DefaultStandbyMinutes
+		def = config.DefaultStandbyMinutes
 	}
 	if limit <= 0 {
-		limit = DefaultStandbyMaxMinutes
+		limit = config.DefaultStandbyMaxMinutes
 	}
 	return apphost.StandbyWindow(asked, def, limit)
 }
 
-// strategyPlan is how one deploy reaches traffic. slots is set when it runs in the idle slot and flips;
-// otherwise it is a rolling update, with unavailable saying why when the app asked for more.
+// strategyPlan is how one deploy reaches traffic. slots is set when it runs in the idle slot and flips, or
+// (stopLive) when it scales the slot that serves; otherwise it is a rolling update, with unavailable saying
+// why when the app asked for more.
 type strategyPlan struct {
 	slots       SlotRuntime
 	state       k8s.AppSlotState
 	standby     time.Duration
 	kind        string
 	unavailable string
+	// stopLive is a deploy of no copies for an app that serves from its second slot: that slot is scaled in place.
+	stopLive bool
 }
 
 func (p strategyPlan) idle() k8s.AppSlot { return k8s.OtherSlot(p.state.Live) }
 
+// twoSlots is true when the deploy runs a whole second set of copies beside the serving ones.
+func (p strategyPlan) twoSlots() bool { return p.slots != nil && !p.stopLive }
+
+// errGreenWithDisk is why an app that serves from its second slot cannot take a disk yet.
+var errGreenWithDisk = errors.New("this app serves from its second slot, which cannot hold a disk: deploy it once without the disk " +
+	"(with blue-green, or turn the strategy back to rolling) so it moves back to its first slot, then add the disk")
+
 // planStrategy decides the deploy's strategy from the app's setting, the flag and what the cluster runs.
-// An app that already serves from its green slot always deploys slot-wise, whatever it asks for now: a
-// rolling update would write into the blue Deployment while the Service still selects green.
+// An app that already serves from its green slot never rolls into blue (the Service still selects green):
+// it deploys into the idle slot and flips with no warm copies, or, to stop it, scales green in place.
 func (s *AppDeployService) planStrategy(ctx context.Context, deploy *apphost.Deploy, cfg apphost.DeployConfig, target *apphost.App, namespace string) (strategyPlan, error) {
 	asked := cfg.DeployStrategy == apphost.StrategyBlueGreen
 	slots, ok := s.runtime.(SlotRuntime)
@@ -76,6 +90,10 @@ func (s *AppDeployService) planStrategy(ctx context.Context, deploy *apphost.Dep
 	if err != nil {
 		return strategyPlan{}, fmt.Errorf("read which copy of the app serves: %w", err)
 	}
+	greenLive := state.Live == k8s.SlotGreen
+	if greenLive && target.Disk != nil {
+		return strategyPlan{}, errGreenWithDisk
+	}
 	reason := ""
 	if asked {
 		reason = s.whyNotBlueGreen(ctx, deploy, cfg, target, state)
@@ -84,7 +102,9 @@ func (s *AppDeployService) planStrategy(ctx context.Context, deploy *apphost.Dep
 	switch {
 	case asked && reason == "":
 		plan.kind, plan.standby = apphost.StrategyBlueGreen, s.standbyWindow(cfg.StandbyMinutes)
-	case state.Live == k8s.SlotGreen:
+	case greenLive && cfg.Replicas == 0:
+		plan.stopLive = true
+	case greenLive:
 		// Slot-wise with no warm copies.
 	default:
 		plan.slots = nil
@@ -101,8 +121,6 @@ func (s *AppDeployService) whyNotBlueGreen(ctx context.Context, deploy *apphost.
 		return apphost.UnavailableDisk
 	case cfg.Replicas == 0:
 		return apphost.UnavailableStopped
-	case len(cfg.PreDeployCommand) > 0:
-		return apphost.UnavailablePreDeploy
 	case len(state.Deploys) == 0:
 		return apphost.UnavailableNoLiveVersion
 	}
@@ -130,8 +148,8 @@ type slotDeploy struct {
 	app       *apphost.App
 	target    *apphost.App
 	workload  *k8s.AppWorkload
+	render    k8s.AppRenderOptions
 	namespace string
-	pullAuth  *k8s.RegistryAuth
 }
 
 func (d slotDeploy) liveName() string {
@@ -140,6 +158,14 @@ func (d slotDeploy) liveName() string {
 
 func (d slotDeploy) idleName() string {
 	return k8s.AppSlotDeploymentName(d.target.Name, d.plan.idle())
+}
+
+// startInSlots starts a deploy that goes through the slots: a stop in place, or a switch into the idle slot.
+func (s *AppDeployService) startInSlots(ctx context.Context, deploy *apphost.Deploy, run slotDeploy) (*apphost.Deploy, func(), error) {
+	if run.plan.stopLive {
+		return s.startLiveScale(ctx, deploy, run)
+	}
+	return s.startSlotDeploy(ctx, deploy, run)
 }
 
 // startSlotDeploy begins a deploy that runs the new version in the idle slot. Nothing reaches the cluster
@@ -154,25 +180,62 @@ func (s *AppDeployService) startSlotDeploy(ctx context.Context, deploy *apphost.
 	s.setStatus(deploy, apphost.DeployStatusRolling, "", nil)
 	s.saveReport(deploy, &apphost.DeployReport{Stage: apphost.StageRollout, Strategy: &apphost.StrategyReport{
 		Kind: run.plan.kind, Phase: apphost.PhasePreparing, Unavailable: run.plan.unavailable}})
+	steps := rolloutSteps{
+		waitName: run.idleName(), appName: run.target.Name,
+		finish: func(ctx context.Context, d *apphost.Deploy) { s.flipSlot(ctx, d, run) },
+		fail:   func(ctx context.Context, d *apphost.Deploy, cause error) { s.abortSlot(ctx, d, run, cause) },
+	}
+	if len(deploy.Config.PreDeployCommand) > 0 {
+		hooks := switchHooks{
+			prepare: func(ctx context.Context) error { return s.adoptServingSlot(ctx, deploy, run) },
+			commit:  func(ctx context.Context) error { return s.applyIdleSlot(ctx, deploy, run) },
+		}
+		return s.startWithPreDeploy(ctx, deploy, run.target, run.render, hooks, run.namespace, run.liveName(), &steps)
+	}
+	steps.before = func(ctx context.Context, d *apphost.Deploy) bool { return s.prepareSlot(ctx, d, run) }
+	watched := *deploy
+	return deploy, func() { s.watchWith(ctx, watched, run.namespace, steps) }, nil
+}
+
+// startLiveScale deploys no copies to an app that serves from its second slot: that slot is scaled in
+// place, since a slot with no copies cannot take traffic.
+func (s *AppDeployService) startLiveScale(ctx context.Context, deploy *apphost.Deploy, run slotDeploy) (*apphost.Deploy, func(), error) {
+	inLive, err := run.workload.IntoSlot(run.plan.state.Live)
+	if err != nil {
+		s.fail(ctx, deploy, err, run.namespace, run.liveName())
+		return deploy, nil, nil
+	}
+	if err := s.commitWorkload(ctx, run.app, run.target, inLive, run.render, run.namespace); err != nil {
+		s.fail(ctx, deploy, err, run.namespace, run.liveName())
+		return deploy, nil, nil
+	}
+	s.setStatus(deploy, apphost.DeployStatusRolling, "", nil)
 	watched := *deploy
 	return deploy, func() {
-		s.watchWith(ctx, watched, run.namespace, rolloutSteps{
-			waitName: run.idleName(), appName: run.target.Name,
-			before: func(ctx context.Context, d *apphost.Deploy) bool { return s.prepareSlot(ctx, d, run) },
-			finish: func(ctx context.Context, d *apphost.Deploy) { s.flipSlot(ctx, d, run) },
-			fail:   func(ctx context.Context, d *apphost.Deploy, cause error) { s.abortSlot(ctx, d, run, cause) },
-		})
+		s.watchWith(ctx, watched, run.namespace, rolloutSteps{waitName: run.liveName(), appName: run.target.Name,
+			fail: func(ctx context.Context, d *apphost.Deploy, cause error) {
+				s.fail(ctx, d, cause, run.namespace, run.liveName())
+			}})
 	}, nil
 }
 
-// prepareSlot adopts the serving copy when it predates slots, then applies the new version into the idle
-// slot under the app's lease. It answers false once the deploy has ended.
+// adoptServingSlot makes the serving copy ready for a switch when it predates slots.
+func (s *AppDeployService) adoptServingSlot(ctx context.Context, deploy *apphost.Deploy, run slotDeploy) error {
+	if run.plan.state.Live != k8s.SlotBlue {
+		return nil
+	}
+	if err := run.plan.slots.AdoptBlueSlot(ctx, run.namespace, run.target, deploy.Config.DeployTimeout(s.timeout)); err != nil {
+		return fmt.Errorf("make the serving copy ready for a switch: %w", err)
+	}
+	return nil
+}
+
+// prepareSlot adopts the serving copy, then applies the new version into the idle slot under the app's lease.
+// It answers false once the deploy has ended.
 func (s *AppDeployService) prepareSlot(ctx context.Context, deploy *apphost.Deploy, run slotDeploy) bool {
-	if run.plan.state.Live == k8s.SlotBlue {
-		if err := run.plan.slots.AdoptBlueSlot(ctx, run.namespace, run.target, deploy.Config.DeployTimeout(s.timeout)); err != nil {
-			s.abortSlot(ctx, deploy, run, fmt.Errorf("make the serving copy ready for a switch: %w", err))
-			return false
-		}
+	if err := s.adoptServingSlot(ctx, deploy, run); err != nil {
+		s.abortSlot(ctx, deploy, run, err)
+		return false
 	}
 	proceed, err := s.applyUnderLease(ctx, deploy, run)
 	if err != nil {
@@ -197,15 +260,32 @@ func (s *AppDeployService) applyUnderLease(ctx context.Context, deploy *apphost.
 	if err := s.checkStart(ctx, deploy.ProjectID); err != nil {
 		return false, err
 	}
-	return true, s.applyIdleSlot(ctx, run)
+	return true, s.applyIdleSlot(ctx, deploy, run)
 }
 
 // applyIdleSlot writes the new version beside the serving one and does the work every apply does around it.
-func (s *AppDeployService) applyIdleSlot(ctx context.Context, run slotDeploy) error {
+// The slot gets a stop time at once, so a platform that dies before the flip leaves nothing running for ever.
+// It removes the slot again when any step fails: the caller holds the app's lease.
+func (s *AppDeployService) applyIdleSlot(ctx context.Context, deploy *apphost.Deploy, run slotDeploy) error {
+	if err := s.startIdleSlot(ctx, deploy, run); err != nil {
+		if discardErr := run.plan.slots.DiscardAppSlot(ctx, run.namespace, run.target.Name, run.app.ID, run.plan.idle()); discardErr != nil {
+			log.Printf("deploy %s: remove its new copies: %v", deploy.ID, discardErr)
+		}
+		return err
+	}
+	s.retireEarlierStandbyReport(deploy, run)
+	return nil
+}
+
+func (s *AppDeployService) startIdleSlot(ctx context.Context, deploy *apphost.Deploy, run slotDeploy) error {
 	if err := run.plan.slots.ApplyAppSlot(ctx, run.namespace, run.workload); err != nil {
 		return fmt.Errorf("start the new version beside the serving one: %w", err)
 	}
-	if err := s.confirmPullAuth(ctx, run.app.ProjectID, run.namespace, run.pullAuth); err != nil {
+	limit := time.Now().UTC().Add(deploy.Config.DeployTimeout(s.timeout) + preparedSlotGrace)
+	if err := run.plan.slots.MarkStandby(ctx, run.namespace, run.target.Name, run.app.ID, run.plan.idle(), limit); err != nil {
+		return fmt.Errorf("give the new copies a time to stop if the deploy is lost: %w", err)
+	}
+	if err := s.confirmPullAuth(ctx, run.app.ProjectID, run.namespace, run.render.PullAuth); err != nil {
 		return err
 	}
 	if s.domainSync != nil {
@@ -215,6 +295,27 @@ func (s *AppDeployService) applyIdleSlot(ctx context.Context, run slotDeploy) er
 	}
 	s.clearSuspension(run.app.ProjectID, run.app.ID)
 	return nil
+}
+
+// retireEarlierStandbyReport says on the deploy that is serving now, and kept its predecessor warm in the
+// slot just overwritten, that the standby is gone, so its report does not promise one that no longer exists.
+func (s *AppDeployService) retireEarlierStandbyReport(deploy *apphost.Deploy, run slotDeploy) {
+	earlierID := run.plan.state.Deploys[run.plan.state.Live]
+	if earlierID == "" || earlierID == deploy.ID {
+		return
+	}
+	earlier, err := s.deploys.Get(deploy.ProjectID, deploy.AppID, earlierID)
+	if err != nil || earlier == nil || earlier.Spec.Report == nil || earlier.Spec.Report.Strategy == nil ||
+		earlier.Spec.Report.Strategy.Phase != apphost.PhaseStandby {
+		return
+	}
+	report := *earlier.Spec.Report
+	strategy := *report.Strategy
+	strategy.Phase = apphost.PhaseRetired
+	report.Strategy = &strategy
+	if err := s.deploys.UpdateReport(earlier.ID, &report); err != nil {
+		log.Printf("deploy %s: mark its report retired: %v", earlier.ID, err)
+	}
 }
 
 // stillCurrent is true while the deploy is the unfinished one: a newer deploy, a pause or a deletion ended it.
@@ -260,12 +361,31 @@ func (s *AppDeployService) flipUnderLease(ctx context.Context, deploy *apphost.D
 	}
 	until := time.Now().UTC().Add(run.plan.standby)
 	if err := run.plan.slots.FlipAppSlot(ctx, run.namespace, run.workload, run.plan.idle(), until); err != nil {
-		return time.Time{}, false, fmt.Errorf("switch traffic to the new version: %w", err)
+		if !s.flipLanded(ctx, deploy, run) {
+			return time.Time{}, false, fmt.Errorf("switch traffic to the new version: %w", err)
+		}
+		log.Printf("deploy %s: traffic moved but the old copies' stop time was not written: %v", deploy.ID, err)
+		s.markOldSlot(ctx, run, until)
 	}
 	if err := s.runtime.PruneAppWorkload(ctx, run.namespace, deploy.AppID, run.target.Name, s.stopTimeout); err != nil {
 		log.Printf("deploy %s: remove what the app ran under an earlier name: %v", deploy.ID, err)
 	}
 	return until, true, nil
+}
+
+// flipLanded is true when the cluster says the new version serves: a flip that failed after moving the
+// Service is a switch that happened, whatever it answered.
+func (s *AppDeployService) flipLanded(ctx context.Context, deploy *apphost.Deploy, run slotDeploy) bool {
+	state, err := run.plan.slots.AppSlotState(ctx, run.namespace, run.target)
+	return err == nil && state.Live == run.plan.idle() && state.Deploys[state.Live] == deploy.ID
+}
+
+// markOldSlot gives the slot that stopped serving its stop time; when that fails too, the standby sweep
+// stamps it, so the copies are never left for ever.
+func (s *AppDeployService) markOldSlot(ctx context.Context, run slotDeploy, until time.Time) {
+	if err := run.plan.slots.MarkStandby(ctx, run.namespace, run.target.Name, run.app.ID, run.plan.state.Live, until); err != nil {
+		log.Printf("app %s: the old copies have no stop time yet, the standby sweep will give them one: %v", run.target.Name, err)
+	}
 }
 
 // abortSlot ends a slot deploy that did not become the serving version: it reads why from the new copies,
@@ -290,7 +410,7 @@ func (s *AppDeployService) abortSlot(ctx context.Context, deploy *apphost.Deploy
 	report.LogTail = s.failureLog(ctx, deploy, run.namespace, run.idleName())
 	if err := run.plan.slots.DiscardAppSlot(ctx, run.namespace, run.target.Name, run.app.ID, run.plan.idle()); err != nil {
 		log.Printf("deploy %s: remove its new copies: %v", deploy.ID, err)
-		report.Rollback.Detail = "The previous version kept serving. The new copies could not be removed and the platform will not retry."
+		report.Rollback.Detail = "The previous version kept serving. The new copies could not be removed; they stop at their time limit."
 	}
 	s.saveReport(deploy, &report)
 	s.fail(ctx, deploy, cause, run.namespace, run.liveName())
@@ -313,7 +433,19 @@ func (s *AppDeployService) resumeSlotDeploy(ctx context.Context, deploy *apphost
 	return true
 }
 
+// settleSlotDeploy decides, under the app's lease and only while the deploy is still the current one, whether
+// the new version serves (finish it and stamp the old slot's stop time, which the restart may have lost) or
+// never flipped (discard the idle slot, if it is this deploy's, and fail).
 func (s *AppDeployService) settleSlotDeploy(ctx context.Context, deploy *apphost.Deploy, slots SlotRuntime, app *apphost.App, namespace string) {
+	release, err := s.holdAppForDeploy(ctx, deploy.ProjectID, deploy.AppID)
+	if err != nil {
+		log.Printf("resume deploy %s: the app is busy, so it is left for the next sweep: %v", deploy.ID, err)
+		return
+	}
+	defer release()
+	if !s.stillCurrent(deploy) {
+		return
+	}
 	state, err := slots.AppSlotState(ctx, namespace, app)
 	if err != nil {
 		log.Printf("resume deploy %s: read the app's slots: %v", deploy.ID, err)
@@ -321,13 +453,16 @@ func (s *AppDeployService) settleSlotDeploy(ctx context.Context, deploy *apphost
 	}
 	kind := deploy.Spec.Report.Strategy.Kind
 	if state.Deploys[state.Live] == deploy.ID {
+		s.stampOldSlotAfterRestart(ctx, deploy, slots, app, namespace, state)
 		s.saveReport(deploy, &apphost.DeployReport{Strategy: &apphost.StrategyReport{Kind: kind, Phase: apphost.PhaseSwitched}})
 		s.finish(deploy, apphost.DeployStatusSucceeded, "", apphost.StatusAfterDeploy(true, deploy.Config.Replicas, true))
 		return
 	}
 	idle := k8s.OtherSlot(state.Live)
-	if err := slots.DiscardAppSlot(ctx, namespace, app.Name, app.ID, idle); err != nil {
-		log.Printf("resume deploy %s: remove its new copies: %v", deploy.ID, err)
+	if state.Deploys[idle] == deploy.ID {
+		if err := slots.DiscardAppSlot(ctx, namespace, app.Name, app.ID, idle); err != nil {
+			log.Printf("resume deploy %s: remove its new copies: %v", deploy.ID, err)
+		}
 	}
 	s.saveReport(deploy, &apphost.DeployReport{Stage: apphost.StageRollout,
 		Strategy: &apphost.StrategyReport{Kind: kind, Phase: apphost.PhaseAborted},
@@ -335,9 +470,23 @@ func (s *AppDeployService) settleSlotDeploy(ctx context.Context, deploy *apphost
 	s.fail(ctx, deploy, errors.New("the platform restarted before the new version was switched in"), namespace, k8s.AppSlotDeploymentName(app.Name, state.Live))
 }
 
+// stampOldSlotAfterRestart gives the slot that stopped serving the time to stop that the restart may have
+// lost between the traffic move and its write.
+func (s *AppDeployService) stampOldSlotAfterRestart(ctx context.Context, deploy *apphost.Deploy, slots SlotRuntime, app *apphost.App, namespace string, state k8s.AppSlotState) {
+	old := k8s.OtherSlot(state.Live)
+	if _, exists := state.Deploys[old]; !exists {
+		return
+	}
+	until := time.Now().UTC().Add(s.standbyWindow(deploy.Config.StandbyMinutes))
+	if err := slots.MarkStandby(ctx, namespace, app.Name, app.ID, old, until); err != nil {
+		log.Printf("resume deploy %s: the old copies have no stop time yet, the standby sweep will give them one: %v", deploy.ID, err)
+	}
+}
+
 // RetireExpiredStandbys stops the old copies of every project whose standby time has passed, and returns how
-// many it stopped. It reads the cluster, so a restart or another replica loses nothing; it runs whether or
-// not the flag is on, so copies a switch left warm never outlive their time.
+// many it stopped. Copies that run with no stop time at all (a switch that moved traffic and was lost before
+// writing one) are first given the default standby, never stopped at once: a slot being prepared looks the
+// same and carries its own time. It reads the cluster, so a restart or another replica loses nothing.
 func (s *AppDeployService) RetireExpiredStandbys(ctx context.Context, now time.Time) int {
 	slots, ok := s.runtime.(SlotRuntime)
 	if !ok || s.instances == nil {
@@ -355,6 +504,9 @@ func (s *AppDeployService) RetireExpiredStandbys(ctx context.Context, now time.T
 			continue
 		}
 		seen[inst.Namespace] = true
+		if _, err := slots.StampUnmarkedStandbys(ctx, inst.Namespace, now, s.standbyWindow(0)); err != nil {
+			log.Printf("standby sweep: stamp %s: %v", inst.Namespace, err)
+		}
 		stopped, err := slots.RetireExpiredStandbys(ctx, inst.Namespace, now)
 		if err != nil {
 			log.Printf("standby sweep: %s: %v", inst.Namespace, err)
@@ -362,6 +514,15 @@ func (s *AppDeployService) RetireExpiredStandbys(ctx context.Context, now time.T
 		retired += stopped
 	}
 	return retired
+}
+
+// sweepStandbys is the sweeper's standby step. With the flag off it runs on every tenth tick only.
+func (s *AppDeployService) sweepStandbys(ctx context.Context) {
+	tick := s.sweepTicks.Add(1)
+	if !features.Enabled(ctx, s.flags, features.AppBlueGreen) && tick%sweepTicksWithTheFlagOff != 0 {
+		return
+	}
+	s.RetireExpiredStandbys(ctx, time.Now())
 }
 
 var (

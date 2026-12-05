@@ -1,11 +1,10 @@
 import { useState } from 'react';
 import { apiErrorMessage, useSetDeployPolicy, type App, type DeployStrategy } from '../../api/apps';
-import { useFeatureEnabled } from '../../hooks/useDeploymentMode';
+import { useFeatureEnabled, useStandbyMaxMinutes } from '../../hooks/useDeploymentMode';
 import { secondaryButton } from './ContainerBits';
 
 const DEPLOY_TIMEOUT = { min: 30, max: 1800 };
 const PREDEPLOY_TIMEOUT = { min: 10, max: 1800 };
-const STANDBY_MAX_MINUTES = 1440;
 
 const inputClass =
   'w-full rounded border border-border-primary bg-bg-secondary px-2 py-1.5 text-sm text-text-primary disabled:opacity-60';
@@ -48,6 +47,7 @@ export function DeployPolicyCard({ app, canEdit }: Props) {
     app.deployTimeoutSeconds ? String(app.deployTimeoutSeconds) : '',
   );
   const { enabled: strategyOffered } = useFeatureEnabled('app_blue_green');
+  const standbyMax = useStandbyMaxMinutes();
   const [strategy, setStrategy] = useState<DeployStrategy>(app.deployStrategy ?? '');
   const [standby, setStandby] = useState(app.standbyMinutes ? String(app.standbyMinutes) : '');
   // A saved blue-green stays visible after an install switches the feature off, so it is never a hidden setting.
@@ -69,9 +69,9 @@ export function DeployPolicyCard({ app, canEdit }: Props) {
       !(
         Number.isInteger(standbyMinutes) &&
         standbyMinutes >= 1 &&
-        standbyMinutes <= STANDBY_MAX_MINUTES
+        standbyMinutes <= standbyMax
       )
-        ? `The standby must be between 1 and ${STANDBY_MAX_MINUTES} minutes, or empty for the default.`
+        ? `The standby must be between 1 and ${standbyMax} minutes, or empty for the default.`
         : undefined;
     const refusal =
       rangeError('The pre-deploy time limit', policy.preDeployTimeoutSeconds, PREDEPLOY_TIMEOUT) ??
@@ -158,7 +158,7 @@ export function DeployPolicyCard({ app, canEdit }: Props) {
             <span className="block text-xs text-text-tertiary" data-testid="strategy-help">
               Blue-green starts the new version beside the old one and moves all traffic at once
               when every copy is ready. The old copies keep running for the standby time, and you
-              pay for them while they run. An app with a disk cannot use it: a disk has one writer.
+              will be billed for them while they run, once surge billing is on. An app with a disk cannot use it: a disk has one writer.
             </span>
           </label>
           <label className="block space-y-1">
@@ -168,6 +168,8 @@ export function DeployPolicyCard({ app, canEdit }: Props) {
               className={inputClass}
               value={standby}
               placeholder="15"
+              min={1}
+              max={standbyMax}
               disabled={!canEdit}
               onChange={(event) => setStandby(event.target.value)}
               data-testid="standby-minutes"

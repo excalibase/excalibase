@@ -28,7 +28,7 @@ type updateAppArgs struct {
 	PreDeployTimeoutSeconds *int         `json:"pre_deploy_timeout_seconds,omitempty" jsonschema:"how long the pre-deploy command may run, 10 to 1800; 0 is the default of 300"`
 	DeployTimeoutSeconds    *int         `json:"deploy_timeout_seconds,omitempty" jsonschema:"how long a deploy may take to become healthy before it is marked failed and the previous deploy kept, 30 to 1800; 0 is the platform default"`
 	DeployStrategy          *string      `json:"deploy_strategy,omitempty" jsonschema:"how a deploy reaches traffic: rolling (the default) or blue-green, which starts the new version beside the old, switches all traffic at once when every copy is ready, and keeps the old copies warm for standby_minutes; blue-green needs the feature on and an app with no disk"`
-	StandbyMinutes          *int         `json:"standby_minutes,omitempty" jsonschema:"how long a blue-green switch keeps the old copies running; 0 is the platform default of 15 minutes, and the platform caps it (60 by default); the warm copies are billed"`
+	StandbyMinutes          *int         `json:"standby_minutes,omitempty" jsonschema:"how long a blue-green switch keeps the old copies running; 0 is the platform default of 15 minutes, and the platform caps it (60 by default); the warm copies will be billed once surge billing is on"`
 	PrivateNetwork          *bool        `json:"private_network,omitempty" jsonschema:"let the project's apps reach each other by name; a project-wide switch that needs the admin role"`
 }
 
@@ -223,4 +223,11 @@ func deleteApp(ctx context.Context, c *call, in deleteAppArgs) (any, error) {
 		"deleted": in.AppID,
 		"note":    "Only this app was deleted, with the CORS origin it added; list_cors_origins shows what is left (changes reach the data plane within about a minute).",
 	}, nil
+}
+
+// strategyChoices are the values deploy_strategy takes; empty clears it back to the default.
+var strategyChoices = []any{"rolling", "blue-green", ""}
+
+func (updateAppArgs) enums() map[string][]any {
+	return map[string][]any{"deploy_strategy": strategyChoices}
 }

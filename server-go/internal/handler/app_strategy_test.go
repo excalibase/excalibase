@@ -12,14 +12,20 @@ import (
 
 func strategyRouter(t *testing.T, on bool) chi.Router {
 	t.Helper()
-	h := NewAppHandler(newFakeAppStore(), newFakeSources("storefront_db"), testAppRoute)
+	return strategyRouterOver(t, newFakeAppStore(), on, 60)
+}
+
+// strategyRouterOver is a router on a store another router already wrote, with its own flag and standby cap.
+func strategyRouterOver(t *testing.T, store *fakeAppStore, on bool, standbyMax int) chi.Router {
+	t.Helper()
+	h := NewAppHandler(store, newFakeSources("storefront_db"), testAppRoute)
 	if on {
 		h.SetFeatures(features.NewStatic(features.AppBlueGreen))
 	} else {
 		h.SetFeatures(features.NewStatic())
 	}
 	h.SetAppLimits(fakeAppLimits{limit: testAppLimit})
-	h.SetStandbyMax(60)
+	h.SetStandbyMax(standbyMax)
 	r := chi.NewRouter()
 	r.Route("/api/projects/{projectId}/apps", func(r chi.Router) { h.Routes(r) })
 	return r
@@ -95,5 +101,37 @@ func TestAppStrategy_CreateTakesTheSettingsToo(t *testing.T) {
 	flagOff := strategyRouter(t, false)
 	if w := doAppRequest(t, flagOff, http.MethodPost, "/api/projects/"+appTestProject+"/apps/", body); w.Code != http.StatusBadRequest {
 		t.Fatalf("create with the flag off: %d %s", w.Code, w.Body)
+	}
+}
+
+// Studio sends every deploy setting on each save; an app that saved blue-green while it was on must stay editable.
+func TestAppStrategy_AnUnchangedSettingIsNotRefusedAfterTheInstallSwitchesItOff(t *testing.T) {
+	store := newFakeAppStore()
+	on := strategyRouterOver(t, store, true, 60)
+	created := createAppForTest(t, on)
+	if code, body := patchApp(t, on, created.ID, map[string]any{"deployStrategy": "blue-green", "standbyMinutes": 45}); code != http.StatusOK {
+		t.Fatalf("setup: %d %s", code, body)
+	}
+	off := strategyRouterOver(t, store, false, 30)
+	version := 2
+	patch := func(body map[string]any) int {
+		w := doAppRequestWithVersion(t, off, http.MethodPatch, "/api/projects/"+appTestProject+"/apps/"+created.ID+"/", body, version)
+		if w.Code == http.StatusOK {
+			version++
+		}
+		return w.Code
+	}
+	saved := map[string]any{"deployStrategy": "blue-green", "standbyMinutes": 45, "preDeployCommand": []string{"migrate"}}
+	if code := patch(saved); code != http.StatusOK {
+		t.Fatalf("saving deploy checks with the strategy unchanged: %d", code)
+	}
+	if code := patch(map[string]any{"standbyMinutes": 46}); code != http.StatusBadRequest {
+		t.Errorf("a standby raised past the cap was accepted: %d", code)
+	}
+	if code := patch(map[string]any{"deployStrategy": "rolling"}); code != http.StatusOK {
+		t.Errorf("moving back to rolling: %d", code)
+	}
+	if code := patch(map[string]any{"deployStrategy": "blue-green"}); code != http.StatusBadRequest {
+		t.Errorf("moving to blue-green with the flag off: %d", code)
 	}
 }

@@ -139,3 +139,7 @@ func markNotDeployed(ctx context.Context, c *call, projectID string, app *appVie
 	app.Status = statusNotDeployed
 	return true, nil
 }
+
+func (createAppArgs) enums() map[string][]any {
+	return map[string][]any{"deploy_strategy": strategyChoices}
+}

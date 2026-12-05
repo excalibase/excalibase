@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -47,6 +48,9 @@ func creditRulesOn(cfg config.AppConfig) bool { return creditRulesAt(cfg, time.N
 func creditBurnBootCheck(cfg config.AppConfig) error {
 	if !creditBurnOn(cfg) {
 		return nil
+	}
+	if err := blueGreenBillingBootCheck(cfg); err != nil {
+		return err
 	}
 	flags, ctx := cfg.Features(), context.Background()
 	needs := []struct {
@@ -157,4 +161,18 @@ func startCreditMeter(cfg config.AppConfig, sqlStore storage.PlatformStore, svc 
 	})
 	log.Printf("credit meter: on (prices %s)", cfg.CreditMeter.PriceVersion)
 	return runner.Start(context.Background())
+}
+
+// surgeBillingWired is whether the copies a blue-green switch runs beside the serving ones are billed for the
+// time they run (EXC-918 PR 4). Until it is true, metering and blue-green must not both be on: a customer
+// could run a second set of copies for up to an hour and be charged for none of it.
+const surgeBillingWired = false
+
+// blueGreenBillingBootCheck refuses to start metering usage while blue-green deploys are on and their second
+// set of copies is not billed. It runs only with metering on, so a free install may use blue-green.
+func blueGreenBillingBootCheck(cfg config.AppConfig) error {
+	if surgeBillingWired || !features.Enabled(context.Background(), cfg.Features(), features.AppBlueGreen) {
+		return nil
+	}
+	return errors.New("FEATURE_CREDITBURN with FEATURE_APPBLUEGREEN needs surge billing, which is not built yet: standby copies would run unbilled")
 }

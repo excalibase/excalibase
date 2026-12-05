@@ -1,6 +1,8 @@
 package mcpserver
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -58,5 +60,51 @@ func TestDeployStatusSaysWhyAStrategyDeployRolledAndOnAFailure(t *testing.T) {
 	strategy, _ = out["strategy"].(map[string]any)
 	if strategy["unavailable"] != "strategy-unavailable: shape-differs" {
 		t.Fatalf("strategy = %v", out["strategy"])
+	}
+}
+
+func TestTheDeployStrategyIsAnEnumOnBothTools(t *testing.T) {
+	cs := session(t, newFakeRoutes(), &recordingAudit{}, writeCaller())
+	listed, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, tool := range listed.Tools {
+		if tool.Name != "create_app" && tool.Name != "update_app" {
+			continue
+		}
+		raw, _ := json.Marshal(tool.InputSchema)
+		var schema struct {
+			Properties map[string]struct {
+				Enum []any `json:"enum"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatal(err)
+		}
+		if got := schema.Properties["deploy_strategy"].Enum; len(got) != 3 {
+			t.Errorf("%s: deploy_strategy enum %v, want rolling, blue-green and empty", tool.Name, got)
+		}
+		seen++
+	}
+	if seen != 2 {
+		t.Fatalf("found %d of the 2 tools", seen)
+	}
+}
+
+func TestTheOldCopiesAreNotSaidToBeBilledYetOnEitherTool(t *testing.T) {
+	for _, name := range []string{"create_app", "update_app"} {
+		cs := session(t, newFakeRoutes(), &recordingAudit{}, writeCaller())
+		listed, err := cs.ListTools(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range listed.Tools {
+			raw, _ := json.Marshal(tool.InputSchema)
+			if tool.Name == name && strings.Contains(string(raw), "copies are billed") {
+				t.Errorf("%s claims a charge that is not built yet: %s", name, raw)
+			}
+		}
 	}
 }
