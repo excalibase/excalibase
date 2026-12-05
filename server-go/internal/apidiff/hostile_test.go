@@ -6,43 +6,61 @@ import (
 	"time"
 )
 
-// hostileBudget is far above what a linear pass over 1 MiB takes (under a
-// second of CPU, measured at 0.7s with the race detector), with room for a
-// CI runner that is busy with other jobs, and far below the minutes a
-// quadratic one takes.
-const hostileBudget = 30 * time.Second
+// A hostile script is judged by how its cost grows, never by a clock: on any runner, busy or not, a script four
+// times as long must cost about four times as much. A linear pass measures near 4x; a quadratic one near 16x.
+const (
+	// growthSlack is the most a 4x longer script may cost relative to the shorter one: far from 4, far from 16.
+	growthSlack = 10.0
+	growthSteps = 4
+	// noiseFloor stops a timer-resolution reading of the shorter script from inflating the ratio.
+	noiseFloor = 2 * time.Millisecond
+	// samples are taken of each size and the fastest kept, which drops a pause a busy runner put in one run.
+	samples = 3
+)
 
 func repeatTo(size int, prefix, unit string) string {
 	return prefix + strings.Repeat(unit, (size-len(prefix))/len(unit))
 }
 
-func analyzeWithin(t *testing.T, sql string, d Dialect) Analysis {
-	t.Helper()
-	done := make(chan Analysis, 1)
-	go func() { done <- Analyze(sql, d) }()
-	select {
-	case got := <-done:
-		return got
-	case <-time.After(hostileBudget):
-		t.Fatalf("Analyze took over %v on %d bytes starting %.40q", hostileBudget, len(sql), sql)
-		return Analysis{}
+// hostileScripts are the scripts that once cost more than their length, built at any size.
+var hostileScripts = map[string]func(size int) string{
+	"many dollar quotes":     func(size int) string { return repeatTo(size, "SELECT ", "$a$x$a$ ") },
+	"unclosed dollar quotes": func(size int) string { return repeatTo(size, "SELECT ", "$a$x") },
+	"long dollar tag": func(size int) string {
+		return "SELECT $" + strings.Repeat("a", size/2-10) + "$" + strings.Repeat("a", size/2-10)
+	},
+	"unreadable actions":     func(size int) string { return repeatTo(size, "ALTER TABLE t ", "x,") },
+	"many dropped columns":   func(size int) string { return repeatTo(size, "ALTER TABLE t ", "DROP COLUMN c,") },
+	"many statements":        func(size int) string { return repeatTo(size, "", "DROP TABLE t;") },
+	"many unread statements": func(size int) string { return repeatTo(size, "", "DROP TYPE t;") },
+}
+
+// fastest is the least time of several runs of Analyze on sql.
+func fastest(sql string) time.Duration {
+	best := time.Duration(1<<63 - 1)
+	for range samples {
+		start := time.Now()
+		Analyze(sql, Postgres)
+		best = min(best, time.Since(start))
+	}
+	return best
+}
+
+func TestHostileScriptsCostGrowsLinearlyWithTheirLength(t *testing.T) {
+	for name, build := range hostileScripts {
+		t.Run(name, func(t *testing.T) {
+			short, long := fastest(build(MaxScriptBytes/growthSteps)), fastest(build(MaxScriptBytes))
+			if limit := time.Duration(growthSlack * float64(max(short, noiseFloor))); long > limit {
+				t.Fatalf("%dx the input cost %v against %v for the shorter script: over %vx, so not linear", growthSteps, long, short, growthSlack)
+			}
+		})
 	}
 }
 
-func TestHostileScriptsFinishQuickly(t *testing.T) {
-	size := MaxScriptBytes
-	cases := map[string]string{
-		"many dollar quotes":     repeatTo(size, "SELECT ", "$a$x$a$ "),
-		"unclosed dollar quotes": repeatTo(size, "SELECT ", "$a$x"),
-		"long dollar tag":        "SELECT $" + strings.Repeat("a", size/2-10) + "$" + strings.Repeat("a", size/2-10),
-		"unreadable actions":     repeatTo(size, "ALTER TABLE t ", "x,"),
-		"many dropped columns":   repeatTo(size, "ALTER TABLE t ", "DROP COLUMN c,"),
-		"many statements":        repeatTo(size, "", "DROP TABLE t;"),
-		"many unread statements": repeatTo(size, "", "DROP TYPE t;"),
-	}
-	for name, sql := range cases {
+func TestHostileScriptsHaveBoundedAnswers(t *testing.T) {
+	for name, build := range hostileScripts {
 		t.Run(name, func(t *testing.T) {
-			got := analyzeWithin(t, sql, Postgres)
+			got := Analyze(build(MaxScriptBytes), Postgres)
 			if len(got.Ops) > maxOps || len(got.Unchecked) > maxUnchecked+1 {
 				t.Fatalf("unbounded answer: %d ops, %d unchecked", len(got.Ops), len(got.Unchecked))
 			}
