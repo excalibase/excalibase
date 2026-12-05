@@ -175,33 +175,69 @@ func TestLoginFromAnotherAddressSucceedsDuringAFlood(t *testing.T) {
 	}
 }
 
-// The refusal must not say whether an account exists: during a flood, wrong
-// passwords for a real account and for unknown names are refused alike.
+// holdGateFull takes the only slot of the password gate for another client and
+// keeps it until the returned release is called, so every sign-in meets a busy
+// gate without any load or timing race.
+func holdGateFull(t *testing.T) (release func()) {
+	t.Helper()
+	taken, free := make(chan struct{}), make(chan struct{})
+	finished := make(chan error, 1)
+	go func() {
+		finished <- auth.RunInPasswordGate("192.0.2.99", func() { close(taken); <-free })
+	}()
+	select {
+	case <-taken:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the gate slot was never taken")
+	}
+	var once sync.Once
+	release = func() {
+		once.Do(func() {
+			close(free)
+			if err := <-finished; err != nil {
+				t.Errorf("holding the gate slot: %v", err)
+			}
+		})
+	}
+	t.Cleanup(release)
+	return release
+}
+
+// The refusal must not say whether an account exists: while the gate is full,
+// wrong passwords for a real account and for unknown names are refused with the
+// very same answer, every time, and once it frees both get the same 401.
 func TestBusyRefusalDoesNotTellARealAccountFromAnUnknownName(t *testing.T) {
 	r, user, _ := guardedLoginRouter(t, 1_000_000)
-	defer auth.ConfigurePasswordGate(2, 100*time.Millisecond)()
-	recordedLoginFrom(r, "203.0.113.1", "warm-up", "wrong-pass")
-	defer floodFrom(r, "203.0.113.1", 32)()
-	time.Sleep(50 * time.Millisecond)
+	defer auth.ConfigurePasswordGate(1, 20*time.Millisecond)()
+	recordedLoginFrom(r, "203.0.113.1", "warm-up", "wrong-pass") // cold start of the cached dummy hash
+	release := holdGateFull(t)
 
-	const probes = 30
-	refused := map[string]int{}
+	const probes = 10
 	for attempt := 0; attempt < probes; attempt++ {
-		for name, identifier := range map[string]string{"known": user, "unknown": fmt.Sprintf("nobody-%d", attempt)} {
-			w := recordedLoginFrom(r, "203.0.113.1", identifier, "wrong-pass")
-			switch w.Code {
-			case http.StatusServiceUnavailable:
-				if w.Header().Get("Retry-After") == "" {
-					t.Fatal("a busy refusal without Retry-After")
-				}
-				refused[name]++
-			case http.StatusUnauthorized:
-			default:
-				t.Fatalf("%s: unexpected %d", name, w.Code)
-			}
+		known := recordedLoginFrom(r, "203.0.113.1", user, "wrong-pass")
+		unknown := recordedLoginFrom(r, "203.0.113.1", fmt.Sprintf("nobody-%d", attempt), "wrong-pass")
+		assertSameBusyRefusal(t, attempt, known, unknown)
+	}
+
+	release()
+	known := recordedLoginFrom(r, "203.0.113.1", user, "wrong-pass")
+	unknown := recordedLoginFrom(r, "203.0.113.1", "nobody-after", "wrong-pass")
+	if known.Code != http.StatusUnauthorized || unknown.Code != http.StatusUnauthorized || known.Body.String() != unknown.Body.String() {
+		t.Fatalf("after the gate freed: known %d %q, unknown %d %q, want the same 401", known.Code, known.Body.String(), unknown.Code, unknown.Body.String())
+	}
+}
+
+func assertSameBusyRefusal(t *testing.T, attempt int, known, unknown *httptest.ResponseRecorder) {
+	t.Helper()
+	for name, w := range map[string]*httptest.ResponseRecorder{"known": known, "unknown": unknown} {
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("probe %d, %s: got %d %s, want a 503 busy refusal", attempt, name, w.Code, w.Body.String())
+		}
+		if w.Header().Get(headerRetryAfter) == "" {
+			t.Fatalf("probe %d, %s: a busy refusal without Retry-After", attempt, name)
 		}
 	}
-	if diff := refused["known"] - refused["unknown"]; diff > 8 || diff < -8 {
-		t.Fatalf("refusals differ by account: known %d, unknown %d of %d", refused["known"], refused["unknown"], probes)
+	if known.Body.String() != unknown.Body.String() || known.Header().Get(headerRetryAfter) != unknown.Header().Get(headerRetryAfter) {
+		t.Fatalf("probe %d: refusals differ by account:\nknown:   %s\nunknown: %s", attempt, known.Body.String(), unknown.Body.String())
 	}
 }
