@@ -20,7 +20,7 @@ export function TypedConfirmDialog({ title, description, word, confirmLabel, bus
   const ready = typed === word && !busy;
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <div role="dialog" aria-modal="true" aria-label={title} className="w-full max-w-md space-y-4 rounded-xl border border-border-primary bg-surface-card p-6">
+      <dialog open aria-modal="true" aria-label={title} className="static m-0 block w-full max-w-md space-y-4 rounded-xl border border-border-primary bg-surface-card p-6 text-text-primary">
         <h3 className="text-lg font-semibold">{title}</h3>
         <p className="text-sm text-text-secondary">{description}</p>
         <label htmlFor={inputId} className="block text-sm text-text-secondary">
@@ -38,7 +38,7 @@ export function TypedConfirmDialog({ title, description, word, confirmLabel, bus
           <Button variant="secondary" onClick={onCancel} disabled={busy}>Cancel</Button>
           <Button variant={danger ? 'danger' : 'primary'} onClick={onConfirm} disabled={!ready}>{confirmLabel}</Button>
         </div>
-      </div>
+      </dialog>
     </div>
   );
 }

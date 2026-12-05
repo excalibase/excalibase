@@ -96,6 +96,18 @@ describe('the signing key tab', () => {
     expect(screen.queryByRole('button', { name: 'Stage a new key' })).toBeNull();
   });
 
+  test('Stage is not offered while the previous key may still have live tokens, and comes back once it cannot', async () => {
+    mockServer({ current: { kid: 'kid-current', at: DAYS_AGO(1) }, previous: { kid: 'kid-previous', at: DAYS_AGO(40) }, retire_after: LATER(2) });
+    const { unmount } = render(<QueryClientProvider client={new QueryClient()}><SigningKeyTab /></QueryClientProvider>);
+    await screen.findByTestId('previous-key');
+    expect(screen.queryByRole('button', { name: 'Stage a new key' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Retire previous key' })).toBeEnabled();
+    unmount();
+    mockServer({ current: { kid: 'kid-current', at: DAYS_AGO(1) }, previous: { kid: 'kid-previous', at: DAYS_AGO(40) }, retire_after: LATER(-2) });
+    renderTab();
+    expect(await screen.findByRole('button', { name: 'Stage a new key' })).toBeEnabled();
+  });
+
   test('a step asks for its name to be typed, and sends nothing until it is', async () => {
     const user = userEvent.setup();
     mockServer(MID_ROTATION);
@@ -192,6 +204,25 @@ describe('the signing key tab', () => {
     expect(audit).toHaveTextContent('root@x.test');
     expect(audit).toHaveTextContent('signing_key.stage');
     expect(vi.mocked(api.get)).toHaveBeenCalledWith('/admin/audit/', expect.objectContaining({ params: expect.objectContaining({ action: 'signing_key.' }) }));
+  });
+
+  test('routes that are not mounted say that rotation is not available here', async () => {
+    vi.mocked(api.get).mockImplementation((url: string) => (url === '/admin/signing-key/status'
+      ? Promise.reject({ response: { status: 404, data: {} } })
+      : Promise.resolve({ data: AUDIT } as never)));
+    renderTab();
+    expect(await screen.findByRole('alert', { name: /signing key status/i })).toHaveTextContent('Key rotation is not available on this install');
+    expect(screen.queryByRole('button', { name: /stage a new key/i })).toBeNull();
+  });
+
+  test('the emergency text says what to check afterwards, and the intro says a staged rotation signs nobody out', async () => {
+    const user = userEvent.setup();
+    mockServer(CURRENT_ONLY);
+    renderTab();
+    expect(await screen.findByText(/staged rotation never signs anyone out/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /replace key now/i }));
+    expect(screen.getByRole('dialog')).toHaveTextContent(/restart any pod still serving the old key/i);
+    expect(screen.getByRole('dialog')).toHaveTextContent(/about 30 s/i);
   });
 
   test('a status that cannot be read says so without internals', async () => {

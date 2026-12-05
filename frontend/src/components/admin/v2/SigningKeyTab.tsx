@@ -33,7 +33,7 @@ const STEPS: Record<Step, StepText> = {
   },
   emergency: {
     title: 'Replace the signing key now',
-    description: 'A new key signs at once and every other key is dropped. Every access token stops verifying; clients refresh with their refresh token. Use this after a compromise.',
+    description: 'A new key signs at once and every other key is dropped. Every access token stops verifying; clients refresh with their refresh token. Use this after a compromise. Afterwards check the auth pods below and restart any pod still serving the old key. Customer backends may keep the old key set for about 30 s.',
     confirm: 'Replace key',
     danger: true,
   },
@@ -142,13 +142,30 @@ interface ActionsProps {
 function Actions({ status, repair, busy, onStep, onRepair }: ActionsProps) {
   return (
     <div className="flex flex-wrap gap-2">
-      {!status.staged && <Button onClick={() => onStep('stage')} disabled={busy}>Stage a new key</Button>}
+      {mayStage(status) && <Button onClick={() => onStep('stage')} disabled={busy}>Stage a new key</Button>}
       {status.staged && <Button onClick={() => onStep('promote')} disabled={busy}>Promote staged key</Button>}
       {status.previous && <Button variant="secondary" onClick={() => onStep('retire')} disabled={busy}>Retire previous key</Button>}
       {repair && <Button variant="secondary" onClick={onRepair} disabled={busy}>Repair legacy keys</Button>}
       <Button variant="danger" onClick={() => onStep('emergency')} disabled={busy}>Replace key now (emergency)</Button>
     </div>
   );
+}
+
+// The routes are not mounted when the vault cannot do compare-and-set, which Studio sees as a 404.
+function StatusProblem({ error }: { readonly error: unknown }) {
+  const missing = (error as { response?: { status?: number } } | null)?.response?.status === 404;
+  return (
+    <p role="alert" aria-label="Signing key status unavailable" className="text-sm text-red-400">
+      {missing ? 'Key rotation is not available on this install.' : 'The signing key status could not be read. Check the server log.'}
+    </p>
+  );
+}
+
+// A new key is refused while the previous one may still have live tokens, so the button is not offered then.
+function mayStage(status: SigningKeyStatus): boolean {
+  if (status.staged) return false;
+  const until = retireAfterOf(status);
+  return !status.previous || until === null || until <= Date.now();
 }
 
 // Rotating the token-signing key (EXC-17): stage, wait, promote, wait, retire; or replace it at once after a
@@ -170,14 +187,12 @@ export function SigningKeyTab() {
     });
   };
 
-  if (status.isError) {
-    return <p role="alert" aria-label="Signing key status unavailable" className="text-sm text-red-400">The signing key status could not be read. Check the server log.</p>;
-  }
+  if (status.isError) return <StatusProblem error={status.error} />;
   if (!status.data) return <p className="text-sm text-text-secondary">Loading the signing key…</p>;
   const ring = status.data;
   return (
     <div className="space-y-4" aria-label="Signing key">
-      <p className="text-sm text-text-secondary">One key signs every end-user access token. Rotating never signs anyone out; the steps and their waits are in docs/signing-key-rotation.md.</p>
+      <p className="text-sm text-text-secondary">One key signs every end-user access token. The staged rotation never signs anyone out; the steps and their waits are in docs/signing-key-rotation.md.</p>
       <div className="grid gap-3 md:grid-cols-3">
         <CurrentKey key_={ring.current} />
         {ring.staged && <StagedKey key_={ring.staged} />}
@@ -189,7 +204,7 @@ export function SigningKeyTab() {
           {(ring.warnings ?? []).map((warning) => <li key={warning}>{warning}</li>)}
         </ul>
       )}
-      {outcome && <p role="status" className="text-sm text-emerald-400">{outcome}</p>}
+      {outcome && <output className="block text-sm text-emerald-400">{outcome}</output>}
       {problem && <p role="alert" aria-label="Rotation failed" className="text-sm text-red-400">{problem}</p>}
       <Actions status={ring} repair={problem?.includes('run mirror-legacy') ?? false} busy={operation.isPending}
         onStep={setStep} onRepair={() => run('mirror-legacy')} />

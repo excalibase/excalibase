@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/handler"
 )
 
 // podServer serves body on addr (a loopback address of its own), standing in for one auth pod.
@@ -83,5 +85,47 @@ func TestAuthPodKeysReportsEachPodsKidsAndErrors(t *testing.T) {
 	}
 	if !strings.HasPrefix(got[1].Pod, "127.0.0.2:") || got[1].Error == "" {
 		t.Errorf("second pod = %+v", got[1])
+	}
+}
+
+// The status page is read in Studio: a pod that cannot be asked is described in a fixed phrase, never with the
+// URL, host or dial error that would name the cluster's insides.
+func TestAuthPodErrorsAreFixedPhrasesWithNoNetworkDetail(t *testing.T) {
+	client := &http.Client{Timeout: time.Second}
+	ctx := context.Background()
+
+	url, resolve := pods(t, `not json`)
+	if got := authPodKeys(url, client, resolve)(ctx); len(got) != 1 || got[0].Error != "key set unreadable" {
+		t.Errorf("an undecodable key set: %+v", got)
+	}
+	teapot := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
+	t.Cleanup(teapot.Close)
+	loopback := func(context.Context, string) ([]string, error) { return []string{"127.0.0.1"}, nil }
+	if got := authPodKeys(teapot.URL, client, loopback)(ctx); len(got) != 1 || got[0].Error != "answered 503" {
+		t.Errorf("a pod that answers 503: %+v", got)
+	}
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closedURL := closed.URL
+	closed.Close()
+	for name, got := range map[string][]handler.AuthPodKeys{
+		"nothing listens": authPodKeys(closedURL, client, loopback)(ctx),
+		"the name is unknown": authPodKeys("http://auth.internal.example:8080", client, func(context.Context, string) ([]string, error) {
+			return nil, errors.New("lookup auth.internal.example on 10.0.0.2:53: no such host")
+		})(ctx),
+	} {
+		if len(got) != 1 || got[0].Error != "unreachable" {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	bad := authPodKeys("::not a url", client, loopback)(ctx)
+	if len(bad) != 1 || bad[0].Error != "auth address is not configured" || strings.Contains(bad[0].Pod, "not a url") {
+		t.Errorf("a bad auth address: %+v", bad)
+	}
+	for _, pods := range [][]handler.AuthPodKeys{bad, authPodKeys(closedURL, client, loopback)(ctx)} {
+		for _, pod := range pods {
+			if strings.Contains(pod.Error, "http") || strings.Contains(pod.Error, "127.0.0.1") || strings.Contains(pod.Error, "dial") || strings.Contains(pod.Error, "lookup") {
+				t.Errorf("error text carries network detail: %q", pod.Error)
+			}
+		}
 	}
 }

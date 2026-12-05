@@ -82,13 +82,15 @@ func authPodKeys(authURL string, client *http.Client, resolve podResolver) func(
 	return func(ctx context.Context) []handler.AuthPodKeys {
 		urls, err := podJWKSURLs(ctx, authURL, resolve)
 		if err != nil {
-			return []handler.AuthPodKeys{{Pod: authURL, Error: err.Error()}}
+			log.Printf("WARN: signing key: list the auth pods: %v", err)
+			return []handler.AuthPodKeys{{Pod: "auth", Error: podProblem(err)}}
 		}
 		out := make([]handler.AuthPodKeys, 0, len(urls))
 		for _, url := range urls {
 			pod := handler.AuthPodKeys{Pod: podOf(url)}
 			if kids, err := fetchKids(ctx, client, url); err != nil {
-				pod.Error = err.Error()
+				log.Printf("WARN: signing key: ask auth pod %s for its keys: %v", pod.Pod, err)
+				pod.Error = podProblem(err)
 			} else {
 				pod.Kids = kids
 			}
@@ -98,11 +100,44 @@ func authPodKeys(authURL string, client *http.Client, resolve podResolver) func(
 	}
 }
 
+// Phrases the status shows for a pod that could not be asked. The full error, which names hosts, addresses and
+// URLs, goes to the log only.
+const (
+	podUnreachable = "unreachable"
+	podUnreadable  = "key set unreadable"
+	podNoAddress   = "auth address is not configured"
+)
+
+var (
+	errAuthURL        = errors.New("AUTH_INTERNAL_URL is not a URL")
+	errJWKSUnreadable = errors.New("the key set could not be decoded")
+)
+
+// jwksStatusError is a pod that answered the key set request with something but 200.
+type jwksStatusError struct{ code int }
+
+func (e jwksStatusError) Error() string { return fmt.Sprintf("jwks answered %d", e.code) }
+
+// podProblem is the short phrase for err, with nothing of the network in it.
+func podProblem(err error) string {
+	var status jwksStatusError
+	switch {
+	case errors.As(err, &status):
+		return fmt.Sprintf("answered %d", status.code)
+	case errors.Is(err, errJWKSUnreadable):
+		return podUnreadable
+	case errors.Is(err, errAuthURL):
+		return podNoAddress
+	default:
+		return podUnreachable
+	}
+}
+
 // podJWKSURLs is one JWKS URL per address the auth host resolves to, in a stable order.
 func podJWKSURLs(ctx context.Context, authURL string, resolve podResolver) ([]string, error) {
 	parsed, err := neturl.Parse(authURL)
 	if err != nil || parsed.Hostname() == "" {
-		return nil, fmt.Errorf("AUTH_INTERNAL_URL %q is not a URL", authURL)
+		return nil, fmt.Errorf("%w: %q", errAuthURL, authURL)
 	}
 	addrs, err := resolve(ctx, parsed.Hostname())
 	if err != nil {
@@ -146,7 +181,7 @@ func fetchKids(ctx context.Context, client *http.Client, url string) ([]string, 
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("jwks answered %d", resp.StatusCode)
+		return nil, jwksStatusError{code: resp.StatusCode}
 	}
 	var set struct {
 		Keys []struct {
@@ -154,7 +189,7 @@ func fetchKids(ctx context.Context, client *http.Client, url string) ([]string, 
 		} `json:"keys"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&set); err != nil {
-		return nil, fmt.Errorf("decode jwks: %w", err)
+		return nil, fmt.Errorf("%w: %v", errJWKSUnreadable, err)
 	}
 	kids := make([]string, 0, len(set.Keys))
 	for _, key := range set.Keys {
