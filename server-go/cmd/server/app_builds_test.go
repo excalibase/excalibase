@@ -355,7 +355,7 @@ func (previewLimitsStub) MaxAppPreviews(context.Context, string) (int, error) { 
 func TestNewAppPreviews_NeedsEveryPieceAndTakesTheInstallCap(t *testing.T) {
 	cfg := config.AppConfig{AppBuild: config.AppBuildConfig{MaxPreviews: 7}}
 	deploys := service.NewAppDeployService(nil, nil, nil, nil, nil, k8s.AppRenderOptions{})
-	whole := appBuildArgs{deploys: deploys, previews: appPreviewArgs{apps: apphost.NewPostgresAppStore(nil), limits: previewLimitsStub{},
+	whole := appBuildArgs{deploys: deploys, vault: storedSecretsVault{}, previews: appPreviewArgs{apps: apphost.NewPostgresAppStore(nil), limits: previewLimitsStub{},
 		route: apphost.Route{Domain: "apps.test"}, gate: newTrustGate(cfg, nil, nil),
 		leadership: service.NewLeadership(locktest.NewSource().Lock(appPreviewSweepLockID)), standing: standingStub{}}}
 	if _, err := newAppPreviews(cfg, whole); err != nil {
@@ -371,6 +371,7 @@ func TestNewAppPreviews_NeedsEveryPieceAndTakesTheInstallCap(t *testing.T) {
 		"no gate":      func(a *appBuildArgs) { a.previews.gate = nil },
 		"no leader":    func(a *appBuildArgs) { a.previews.leadership = nil },
 		"no standing":  func(a *appBuildArgs) { a.previews.standing = nil },
+		"no vault":     func(a *appBuildArgs) { a.vault = nil },
 	} {
 		broken := whole
 		mutate(&broken)

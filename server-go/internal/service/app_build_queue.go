@@ -29,16 +29,25 @@ type AppGetter interface {
 type appBuildQueuePublisher struct {
 	publisher appImagePublisher
 	apps      AppGetter
+	// previewEnv gives a preview app its variables before each deploy (EXC-660); a preview build refuses without it.
+	previewEnv PreviewEnvSync
+}
+
+// PreviewEnvSync makes a preview app's environment what its parent's preview variables say now.
+type PreviewEnvSync interface {
+	Sync(ctx context.Context, parent, preview *apphost.App) error
 }
 
 // NewAppBuildQueuePublisher is the build dispatcher's AppPublisher over an AppBuildPublisher.
-func NewAppBuildQueuePublisher(publisher *AppBuildPublisher, apps AppGetter) sitebuilds.AppPublisher {
-	return newAppBuildQueuePublisher(publisher, apps)
+func NewAppBuildQueuePublisher(publisher *AppBuildPublisher, apps AppGetter, previewEnv PreviewEnvSync) sitebuilds.AppPublisher {
+	return newAppBuildQueuePublisher(publisher, apps, previewEnv)
 }
 
-func newAppBuildQueuePublisher(publisher appImagePublisher, apps AppGetter) *appBuildQueuePublisher {
-	return &appBuildQueuePublisher{publisher: publisher, apps: apps}
+func newAppBuildQueuePublisher(publisher appImagePublisher, apps AppGetter, previewEnv PreviewEnvSync) *appBuildQueuePublisher {
+	return &appBuildQueuePublisher{publisher: publisher, apps: apps, previewEnv: previewEnv}
 }
+
+var errNoPreviewVariables = errors.New("this install cannot apply a preview's variables, so the preview was not deployed")
 
 var errAppGoneMidBuild = errors.New("the app was deleted while it built; nothing was deployed")
 
@@ -50,12 +59,45 @@ func (p *appBuildQueuePublisher) PublishBuild(ctx context.Context, publish siteb
 	if app == nil {
 		return "", &sitebuilds.BuildFailure{Kind: sitebuilds.FailDeploy, Err: errAppGoneMidBuild}
 	}
+	app, err = p.withPreviewEnv(ctx, publish, app)
+	if err != nil {
+		return "", err
+	}
 	deploy, err := p.publisher.Publish(ctx, AppBuildResult{BuildID: cmp.Or(publish.RunID, publish.BuildID), ProjectID: publish.ProjectID,
 		CommitSHA: publish.CommitSHA, App: app, MaxImage: publish.MaxImageBytes})
 	if err != nil {
 		return "", namedFailure(err)
 	}
 	return deploy.ID, nil
+}
+
+// withPreviewEnv gives a preview app exactly its parent's preview variables before it deploys, and answers the app
+// as stored afterwards; a failure stops the deploy, so a preview never runs with a half-applied set.
+func (p *appBuildQueuePublisher) withPreviewEnv(ctx context.Context, publish sitebuilds.AppPublish, preview *apphost.App) (*apphost.App, error) {
+	if publish.PreviewID == "" {
+		return preview, nil
+	}
+	if p.previewEnv == nil {
+		return nil, &sitebuilds.BuildFailure{Kind: sitebuilds.FailDeploy, Err: errNoPreviewVariables}
+	}
+	parent, err := p.apps.Get(publish.ProjectID, publish.AppID)
+	if err != nil {
+		return nil, err
+	}
+	if parent == nil {
+		return nil, &sitebuilds.BuildFailure{Kind: sitebuilds.FailDeploy, Err: errAppGoneMidBuild}
+	}
+	if err := p.previewEnv.Sync(ctx, parent, preview); err != nil {
+		return nil, &sitebuilds.BuildFailure{Kind: sitebuilds.FailDeploy, Err: err}
+	}
+	current, err := p.apps.Get(publish.ProjectID, preview.ID)
+	if err != nil {
+		return nil, err
+	}
+	if current == nil {
+		return nil, &sitebuilds.BuildFailure{Kind: sitebuilds.FailDeploy, Err: errAppGoneMidBuild}
+	}
+	return current, nil
 }
 
 // CheckCapacity logs the volume's numbers for the operator and tells the customer only what happened.

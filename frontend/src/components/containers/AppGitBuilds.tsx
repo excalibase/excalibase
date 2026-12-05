@@ -16,6 +16,7 @@ import {
 import { useFeatureEnabled } from '../../hooks/useDeploymentMode';
 import { SiteBuildSecrets } from '../sites/SiteBuildSecrets';
 import { AppBuildList } from './AppBuildList';
+import { AppPreviewVariables } from './AppPreviewVariables';
 import { AppBuildSettingsForm } from './AppBuildSettingsForm';
 import { DisconnectButton } from './DisconnectButton';
 import { Spinner, primaryButton, secondaryButton } from './ContainerBits';
@@ -24,6 +25,7 @@ interface AppProps {
   readonly projectId: string;
   readonly appId: string;
   readonly canDevelop: boolean;
+  readonly canAdmin?: boolean;
 }
 
 const card = 'bg-surface-card border border-border-primary rounded-lg p-4 space-y-3';
@@ -259,7 +261,7 @@ export function AppGitBuilds(props: AppProps) {
   return <AppGitSection key={`${props.projectId}/${props.appId}`} {...props} />;
 }
 
-function AppGitSection({ projectId, appId, canDevelop }: AppProps) {
+function AppGitSection({ projectId, appId, canDevelop, canAdmin = false }: AppProps) {
   const { enabled } = useFeatureEnabled('appgitbuilds');
   const { data: state, error } = useAppGitState(projectId, appId, enabled);
   const connect = useConnectAppRepository(projectId, appId);
@@ -305,6 +307,11 @@ function AppGitSection({ projectId, appId, canDevelop }: AppProps) {
       {state?.connection && (
         <div className="bg-surface-card border border-border-primary rounded-lg">
           <AppBuildList projectId={projectId} appId={appId} canReadLogs={canDevelop} />
+        </div>
+      )}
+      {state?.connection && (
+        <div className={card}>
+          <AppPreviewVariables projectId={projectId} appId={appId} canAdmin={canAdmin} />
         </div>
       )}
       {state && canDevelop && (

@@ -1377,6 +1377,23 @@ Customer apps and functions connect with `excalibase_runtime`, not the project o
 
 A function answer typed `text/html`, `application/xhtml+xml` or `image/svg+xml` is served as `text/plain` on the shared API origin (**on unless switched off**, `FEATURE_FUNCTIONHTMLGUARD=false`, on Kubernetes and on a single host), so a fake login page cannot be served from the platform's own host. Functions have no custom domain, so there is no pass-through. Details and the cases covered: `docs/functions-response-headers.md`. Customers host pages as apps or sites.
 
+## 6.5f. Previews of apps: variables and network (EXC-660, `FEATURE_APPPREVIEWS`, off by default)
+
+A preview runs a pull request's code, so it is treated as untrusted.
+
+- Variables: a preview starts with none of the production app's variables. An Admin lists each one in Studio
+  (Preview variables) as shared from the app (never the production database reference) or as the preview's own
+  value or secret. Own secrets are write-only and live in the vault; changes reach a preview at its next push.
+  Fork pull requests get no preview.
+- Network: preview pods carry `excalibase.io/preview=true`. They are left out of the project's `apps-private-network`
+  policy, get no database rule, and are denied every pod of the project namespace. The namespace policy
+  `app-previews-fence` also denies preview traffic into every non-preview pod. If a policy cannot be applied the
+  deploy fails; nothing runs unfenced.
+- Previews need Cilium (the policies are `CiliumNetworkPolicy`) and are Kubernetes only: the server keeps the flag off
+  on a single host, which has no per-container policy.
+- Not done: a preview cannot reach the project's database. Whether a preview may read it through a reader role is an
+  owner decision.
+
 ## 6.6. Project database credential rotation
 
 **Passwords are shown once (`FEATURE_ONETIMECREDENTIALS`, on by default, EXC-759).** With the

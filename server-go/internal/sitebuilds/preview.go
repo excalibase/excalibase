@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"log"
 	"strconv"
 	"time"
@@ -49,6 +50,8 @@ type PreviewAccess struct {
 type PreviewSettings struct {
 	Mode string `json:"mode"`
 	PreviewAccess
+	// Variables are what an app's previews run with (EXC-660 phase 5); a secret's value is never here.
+	Variables []apphost.PreviewVariable `json:"variables,omitempty"`
 }
 
 func (p PreviewSettings) normalised() PreviewSettings {

@@ -21,6 +21,57 @@ func (h *AppGitHandler) PreviewRoutes(r chi.Router, developer, admin, dark func(
 	r.With(dark).Get("/previews", h.on(h.previewSettings))
 	r.With(dark, developer).Put("/previews/mode", h.on(h.setPreviewMode))
 	r.With(dark, admin).Put("/previews/access", h.on(h.setPreviewAccess))
+	r.With(dark, admin).Put("/previews/variables", h.on(h.setPreviewVariables))
+}
+
+// maxPreviewVariablesBody bounds a request: fifty variables of a few KiB each, with room for the JSON.
+const maxPreviewVariablesBody = 512 << 10
+
+func (h *AppGitHandler) setPreviewVariables(w http.ResponseWriter, r *http.Request) {
+	projectID, appID, ok := projectApp(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		Variables []sitebuilds.PreviewVariableInput `json:"variables"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxPreviewVariablesBody)).Decode(&body); err != nil {
+		httpError(w, errInvalidJSON, http.StatusBadRequest)
+		return
+	}
+	settings, err := h.builds.SetAppPreviewVariables(r.Context(), projectID, appID, body.Variables)
+	if err != nil {
+		writeAppGitError(w, err)
+		return
+	}
+	h.auditPreviewVariables(r, appID, body.Variables)
+	writeJSON(w, settings)
+}
+
+// auditPreviewVariables records the names and where each comes from; never a value. Each variable widens what a
+// preview holds.
+func (h *AppGitHandler) auditPreviewVariables(r *http.Request, appID string, variables []sitebuilds.PreviewVariableInput) {
+	if h.audit == nil {
+		return
+	}
+	type named struct {
+		Name string `json:"name"`
+		From string `json:"from"`
+		Kind string `json:"kind,omitempty"`
+	}
+	set := make([]named, 0, len(variables))
+	for _, variable := range variables {
+		set = append(set, named{Name: variable.Name, From: variable.From, Kind: string(variable.Kind)})
+	}
+	details, _ := json.Marshal(map[string]any{"variables": set})
+	now := time.Now()
+	entry := &domain.AuditEntry{
+		Action: "app_preview.variables.update", Resource: "app", ResourceID: appID, ProjectID: chi.URLParam(r, snapshotProjectParam),
+		Details: string(details), IPAddress: clientIP(r), Timestamp: &now, UserID: actorID(r),
+	}
+	if err := h.audit.LogAudit(r.Context(), entry); err != nil {
+		log.Printf("ERROR: audit app_preview.variables.update on %s: %v", appID, err)
+	}
 }
 
 func (h *AppGitHandler) previewSettings(w http.ResponseWriter, r *http.Request) {

@@ -88,17 +88,23 @@ func buildAppEgressPolicy(namespace string, app *apphost.App, extraDenyCIDRs []s
 		return newCiliumPolicy(namespace, AppEgressPolicyName(app.Name), app, tunnelPolicySpec(app, extraDenyCIDRs))
 	}
 	allow := []ciliumEgressRule{appDNSRule()}
-	if referencesDatabase(app) {
+	preview := app.PreviewOf != ""
+	// A preview never gets the project's database from this policy, whatever its record says.
+	if referencesDatabase(app) && !preview {
 		allow = append(allow, appOwnDatabaseRule(), appOwnMySQLRule())
 	}
 	if edge.configured() {
 		allow = append(allow, edge.ciliumEgressRule())
 	}
 	allow = append(allow, ciliumEgressRule{ToEntities: []string{worldEntity}})
+	deny := []ciliumEgressRule{appDeniedRangesRule(extraDenyCIDRs), appSMTPDenyRule()}
+	if preview {
+		deny = append(deny, previewProjectDenyRule(namespace))
+	}
 	spec := ciliumPolicySpec{
 		EndpointSelector: metav1.LabelSelector{MatchLabels: appSelectorLabels(app)},
 		Egress:           allow,
-		EgressDeny:       []ciliumEgressRule{appDeniedRangesRule(extraDenyCIDRs), appSMTPDenyRule()},
+		EgressDeny:       deny,
 	}
 	return newCiliumPolicy(namespace, AppEgressPolicyName(app.Name), app, spec)
 }
