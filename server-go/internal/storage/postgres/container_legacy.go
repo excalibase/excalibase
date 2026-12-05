@@ -119,13 +119,12 @@ const containerHeldBy = `
 	OR EXISTS (SELECT 1 FROM service_pauses WHERE container_id = $1)
 	OR EXISTS (SELECT 1 FROM service_metrics WHERE container_id = $1)`
 
-// lockEmptyContainerSQL locks a container only when nothing it holds is left: no database, app, site or service backup
-// (a backup record points at stored objects only the backup path may purge). Pause rows are cleared by the delete itself.
+// lockEmptyContainerSQL locks a container only when it holds no database, app or site. Its service backups do not keep it:
+// the delete moves them to the retained table after the lock is taken. Pause and metric rows are cleared by the delete itself.
 const lockEmptyContainerSQL = `SELECT id FROM projects WHERE id = $1 AND NOT (
 	EXISTS (SELECT 1 FROM database_instances WHERE container_id = $1)
 	OR EXISTS (SELECT 1 FROM apps WHERE container_id = $1)
-	OR EXISTS (SELECT 1 FROM sites WHERE container_id = $1)
-	OR EXISTS (SELECT 1 FROM service_backups WHERE container_id = $1)) FOR UPDATE`
+	OR EXISTS (SELECT 1 FROM sites WHERE container_id = $1)) FOR UPDATE`
 
 // removeContainerRows deletes what a container owns once nothing holds it: its rows in every container-level
 // table except apps and sites (which hold it). The foreign keys then let the container go.

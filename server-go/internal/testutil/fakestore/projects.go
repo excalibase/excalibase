@@ -18,8 +18,9 @@ import (
 type Projects struct {
 	mu        sync.Mutex
 	projects  map[string]domain.Project
-	databases map[string]string // database id to container id
-	backups   map[string]bool   // containers a service backup still belongs to
+	databases map[string]string               // database id to container id
+	backups   map[string]bool                 // containers a service backup still belongs to
+	retained  map[string]storage.BackupChoice // containers deleted with backups, and what was chosen for them
 	minted    int
 }
 
@@ -30,9 +31,17 @@ func (p *Projects) HoldBackups(containerID string) {
 	p.backups[containerID] = true
 }
 
+// RetainedChoice says what a delete did with the backups of a container it deleted; false when none had any.
+func (p *Projects) RetainedChoice(containerID string) (storage.BackupChoice, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	choice, ok := p.retained[containerID]
+	return choice, ok
+}
+
 // NewProjects returns an empty store.
 func NewProjects() *Projects {
-	return &Projects{projects: map[string]domain.Project{}, databases: map[string]string{}, backups: map[string]bool{}}
+	return &Projects{projects: map[string]domain.Project{}, databases: map[string]string{}, backups: map[string]bool{}, retained: map[string]storage.BackupChoice{}}
 }
 
 // FindProject reads one container.
@@ -210,7 +219,7 @@ func (w *fakeWriter) DeleteProject(_ context.Context, id string) error {
 	return nil
 }
 
-func (w *fakeWriter) DeleteEmptyProject(_ context.Context, id string) error {
+func (w *fakeWriter) DeleteEmptyProject(_ context.Context, id string, choice storage.BackupChoice) error {
 	if !w.live {
 		return storage.ErrV2WriteOutsideTransaction
 	}
@@ -223,7 +232,8 @@ func (w *fakeWriter) DeleteEmptyProject(_ context.Context, id string) error {
 		}
 	}
 	if w.store.backups[id] {
-		return storage.ErrContainerHasBackups
+		delete(w.store.backups, id)
+		w.store.retained[id] = choice
 	}
 	delete(w.projects, id)
 	return nil

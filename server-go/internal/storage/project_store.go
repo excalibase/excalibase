@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
@@ -20,6 +21,22 @@ var ErrContainerNotEmpty = errors.New("project container still holds services")
 // record points at stored objects only the backup path may purge, so deleting the container would
 // leave them unreachable; they go through their own retention and delete first.
 var ErrContainerHasBackups = errors.New("project container still has service backups")
+
+// BackupChoice is what a container delete does with the service backups the container holds,
+// the way a database delete asks whether to keep a final snapshot. The zero value keeps them.
+type BackupChoice int
+
+const (
+	// KeepBackups moves them into the retained table, held for RetainedServiceBackupPeriod before the purge removes them.
+	KeepBackups BackupChoice = iota
+	// DeleteBackups moves them into the retained table already due, so the purge removes the records and
+	// their stored objects on its next pass; deleting the rows outright would orphan the objects.
+	DeleteBackups
+)
+
+// RetainedServiceBackupPeriod is how long a deleted container's kept service backups are held before the purge
+// removes them. Nothing lists or restores them yet, and nothing writes service backups in production yet.
+const RetainedServiceBackupPeriod = 14 * 24 * time.Hour
 
 // ErrContainerExists is a container whose id or legacy id is already taken.
 var ErrContainerExists = errors.New("project container already exists")
@@ -57,9 +74,10 @@ type ProjectWriter interface {
 	CreateProjectWithinLimit(ctx context.Context, project *domain.Project, maxProjects int) error
 	UpdateProject(ctx context.Context, project *domain.Project) error
 	DeleteProject(ctx context.Context, id string) error
-	// DeleteEmptyProject is DeleteProject that refuses, with ErrContainerNotEmpty,
-	// a container holding a database, app or site; the check and the delete are one statement.
-	DeleteEmptyProject(ctx context.Context, id string) error
+	// DeleteEmptyProject is DeleteProject that refuses, with ErrContainerNotEmpty, a container holding a
+	// database, app or site. The container row is locked first, and the container's service backups are
+	// kept or deleted as the choice says in the same transaction, so a backup can never block the delete.
+	DeleteEmptyProject(ctx context.Context, id string, choice BackupChoice) error
 	// InsertDatabase stores the database row inside the container.
 	InsertDatabase(ctx context.Context, inst *domain.DatabaseInstance, projectID string) error
 	// UpdateDatabase rewrites the database row the way InstanceStore.Update does.
@@ -78,4 +96,40 @@ type ProjectWriteStore interface {
 	WithV2Writer(ctx context.Context, fn func(ProjectWriter) error) error
 	// BareProjectWriter writes without a transaction: every write is refused.
 	BareProjectWriter() ProjectWriter
+}
+
+// RetainedServiceBackup is a service backup record of a deleted container, held until RetainedUntil and then
+// purged with its stored object. It carries what a later restore would need once the container row is gone;
+// no surface lists or restores it yet. A failed purge counts its Attempts and waits until NextAttemptAt.
+type RetainedServiceBackup struct {
+	ID            string
+	ContainerID   string
+	OrgID         string
+	ContainerName string
+	Kind          string
+	ServiceID     string
+	Type          string
+	Status        string
+	SizeBytes     int64
+	Location      string
+	TakenAt       time.Time
+	DeletedAt     time.Time
+	RetainedUntil time.Time
+	Attempts      int
+	LastError     string
+}
+
+// RetainedServiceBackupStore is the purge's view of the retained backups.
+type RetainedServiceBackupStore interface {
+	// DueRetainedServiceBackups lists up to limit records whose retention has ended by the database clock and
+	// whose retry time has come, oldest first. A row that keeps failing waits out its backoff and so never
+	// takes a place in the batch ahead of rows that can be purged.
+	DueRetainedServiceBackups(ctx context.Context, limit int) ([]RetainedServiceBackup, error)
+	// DeleteRetainedServiceBackup removes one record once its stored object is gone; only a record whose
+	// retention has ended is removed.
+	DeleteRetainedServiceBackup(ctx context.Context, id string) error
+	// RecordRetainedServiceBackupFailure counts a failed purge and holds the record back for wait, by the database clock.
+	RecordRetainedServiceBackupFailure(ctx context.Context, id, reason string, wait time.Duration) error
+	// StuckRetainedServiceBackups counts the records that have failed at least minAttempts times.
+	StuckRetainedServiceBackups(ctx context.Context, minAttempts int) (int, error)
 }

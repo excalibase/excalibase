@@ -29,6 +29,16 @@ type ContainerSweeper interface {
 	SweepDeletedContainers(ctx context.Context) (int, error)
 }
 
+// RetainedBackupPurger removes the retained service backups of deleted containers once their retention has ended.
+type RetainedBackupPurger interface {
+	PurgeDue(ctx context.Context) (int, error)
+	// Stuck counts the retained backups whose purge has failed over and over.
+	Stuck(ctx context.Context) (int, error)
+}
+
+// RetainedBackupPurgeMetric keys the platform alert raised while retained service backups keep failing to purge.
+const RetainedBackupPurgeMetric = "platform.retained_service_backup_purge"
+
 // ContainerParityJob alerts when the mirror triggers of the previous binary
 // and the projects table disagree, or a trigger recorded an error (EXC-764
 // R1). One platform alert stays open while anything is off and resolves when
@@ -39,6 +49,7 @@ type ContainerParityJob struct {
 	leader   LeaderChecker
 	notifier AlertNotifier
 	sweeper  ContainerSweeper
+	purger   RetainedBackupPurger
 }
 
 // NewContainerParityJob builds the job; a nil leader means this replica always leads.
@@ -52,6 +63,9 @@ func (j *ContainerParityJob) SetNotifier(notifier AlertNotifier) { j.notifier = 
 // SetSweeper makes each leading run remove marked containers before it checks.
 func (j *ContainerParityJob) SetSweeper(sweeper ContainerSweeper) { j.sweeper = sweeper }
 
+// SetBackupPurger makes each leading run purge the retained service backups that are due.
+func (j *ContainerParityJob) SetBackupPurger(purger RetainedBackupPurger) { j.purger = purger }
+
 // RunOnce checks once, as leader only. A failed read changes nothing: it says
 // nothing about parity, so an open alert stays open.
 func (j *ContainerParityJob) RunOnce(ctx context.Context) {
@@ -59,6 +73,7 @@ func (j *ContainerParityJob) RunOnce(ctx context.Context) {
 		return
 	}
 	j.sweep(ctx)
+	j.purgeBackups(ctx)
 	parity, err := j.checker.ContainerParity(ctx)
 	if err != nil {
 		log.Printf("WARN: container parity check: %v", err)
@@ -73,6 +88,10 @@ func (j *ContainerParityJob) RunOnce(ctx context.Context) {
 			Timestamp: &domain.FlexTime{Time: now},
 		}
 	})
+	j.notify(ctx, change)
+}
+
+func (j *ContainerParityJob) notify(ctx context.Context, change AlertChange) {
 	if j.notifier != nil && (change.Raised != nil || change.Resolved != nil) {
 		j.notifier.Notify(ctx, change)
 	}
@@ -91,6 +110,40 @@ func (j *ContainerParityJob) sweep(ctx context.Context) {
 	if removed > 0 {
 		log.Printf("container sweep removed %d marked containers", removed)
 	}
+}
+
+// purgeBackups removes due retained backups. A failed purge is logged and never hides the check.
+func (j *ContainerParityJob) purgeBackups(ctx context.Context) {
+	if j.purger == nil {
+		return
+	}
+	purged, err := j.purger.PurgeDue(ctx)
+	if err != nil {
+		log.Printf("WARN: retained service backup purge: %v", err)
+	}
+	if purged > 0 {
+		log.Printf("retained service backup purge removed %d backups", purged)
+	}
+	j.trackStuckBackups(ctx)
+}
+
+// trackStuckBackups keeps one platform alert open while any retained backup has failed to purge repeatedly.
+// A failed count changes nothing: it says nothing about whether the backups are stuck.
+func (j *ContainerParityJob) trackStuckBackups(ctx context.Context) {
+	stuck, err := j.purger.Stuck(ctx)
+	if err != nil {
+		log.Printf("WARN: count stuck retained service backups: %v", err)
+		return
+	}
+	change := j.alerts.Track("", RetainedBackupPurgeMetric, stuck > 0, func() domain.Alert {
+		now := time.Now()
+		return domain.Alert{
+			ID: fmt.Sprintf("retained-backup-purge-%d", now.UnixNano()), Severity: containerParitySeverity,
+			Message:   fmt.Sprintf("%d retained service backups of deleted projects keep failing to purge (see the last_error of each in the retained backups table)", stuck),
+			Timestamp: &domain.FlexTime{Time: now},
+		}
+	})
+	j.notify(ctx, change)
 }
 
 // Start runs the check now and every interval until stop is called; stop
