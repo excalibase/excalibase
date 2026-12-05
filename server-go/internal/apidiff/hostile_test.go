@@ -95,29 +95,33 @@ func growth(build func(int) string, long string) float64 {
 	return float64(cpuPerCall(long)) / float64(short)
 }
 
+// checkHostile runs one script through the ceiling, the answer caps and the growth check, and sets hung when
+// the script never answered.
+func checkHostile(t *testing.T, name string, build func(int) string, hung *bool) {
+	long := build(MaxScriptBytes)
+	got, answered := within(long)
+	if !answered {
+		*hung = true
+		t.Fatalf("%s: one analysis of %d bytes has not finished in %v", name, len(long), callCeiling)
+	}
+	if len(got.Ops) > maxOps || len(got.Unchecked) > maxUnchecked+1 {
+		t.Fatalf("unbounded answer: %d ops, %d unchecked", len(got.Ops), len(got.Unchecked))
+	}
+	// The smaller of two measurements: a pause that inflates one does not inflate both.
+	ratio := growth(build, long)
+	if ratio > growthSlack {
+		ratio = min(ratio, growth(build, long))
+	}
+	if ratio > growthSlack {
+		t.Fatalf("%dx the input costs %.1fx the CPU: over %vx, so not linear", growthSteps, ratio, growthSlack)
+	}
+}
+
 func TestHostileScripts(t *testing.T) {
-	stuck := false
+	hung := false
 	for name, build := range hostileScripts {
-		t.Run(name, func(t *testing.T) {
-			long := build(MaxScriptBytes)
-			got, answered := within(long)
-			if !answered {
-				stuck = true
-				t.Fatalf("%s: one analysis of %d bytes has not finished in %v", name, len(long), callCeiling)
-			}
-			if len(got.Ops) > maxOps || len(got.Unchecked) > maxUnchecked+1 {
-				t.Fatalf("unbounded answer: %d ops, %d unchecked", len(got.Ops), len(got.Unchecked))
-			}
-			// The smaller of two measurements: a pause that inflates one does not inflate both.
-			ratio := growth(build, long)
-			if ratio > growthSlack {
-				ratio = min(ratio, growth(build, long))
-			}
-			if ratio > growthSlack {
-				t.Fatalf("%dx the input costs %.1fx the CPU: over %vx, so not linear", growthSteps, ratio, growthSlack)
-			}
-		})
-		if stuck {
+		t.Run(name, func(t *testing.T) { checkHostile(t, name, build, &hung) })
+		if hung {
 			t.FailNow() // the abandoned goroutine would pollute every later CPU sample
 		}
 	}
