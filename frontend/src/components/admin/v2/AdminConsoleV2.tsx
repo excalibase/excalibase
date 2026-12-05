@@ -16,10 +16,13 @@ import { AuditLogTab } from './AuditLogTab';
 import { NoticeTab } from './NoticeTab';
 import { OrgsAdminTable } from './OrgsAdminTable';
 import { ProjectsAdminTable } from './ProjectsAdminTable';
+import { SigningKeyTab } from './SigningKeyTab';
 import { UsersAdminTable } from './UsersAdminTable';
 
 // Not an analytics tab: it reads Loki, not the platform database, and has its own flag (EXC-924).
 const NETWORK_TAB = 'network';
+// Rotating the token-signing key (EXC-17): the routes are platform-admin only, so only a platform admin sees it.
+const SIGNING_TAB = 'signing';
 
 interface AdminConsoleV2Props {
   readonly canMutate: boolean;
@@ -61,7 +64,7 @@ export function adminTabs(canMutate: boolean, analytics = false, badges: Analyti
     ...(canMutate && auditLog ? [{ id: 'audit', label: 'Audit log' }] : []),
     ...analyticsTabs,
     ...(canMutate && network ? [{ id: NETWORK_TAB, label: 'Network', startsGroup: true }] : []),
-    ...(canMutate ? [{ id: 'notices', label: 'Notice' }] : []),
+    ...(canMutate ? [{ id: 'notices', label: 'Notice' }, { id: SIGNING_TAB, label: 'Signing key' }] : []),
     { id: 'platform', label: 'Platform' },
   ];
 }
@@ -107,6 +110,7 @@ export function AdminConsoleV2({ canMutate, platform }: AdminConsoleV2Props) {
         {active === 'orgs' && <OrgsAdminTable canMutate={canMutate} />}
         {active === 'audit' && <AuditLogTab />}
         {active === 'notices' && <NoticeTab />}
+        {active === SIGNING_TAB && <SigningKeyTab />}
         {active === ANALYTICS_TABS.users && <UsersAnalyticsTab />}
         {active === ANALYTICS_TABS.abuse && <AbuseAnalyticsTab />}
         {active === ANALYTICS_TABS.traffic && <TrafficAnalyticsTab />}
