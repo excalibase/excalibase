@@ -22,7 +22,7 @@ func TestCrashGuard_StartedAtBootAndPinFlagsHandedToDeploys(t *testing.T) {
 	}
 	for _, want := range []string{"startCrashGuard(cfg, sqlStore, store, k8sClient, deps)", "appDeploySvc.SetFeatureFlags(cfg.Features())"} {
 		if !strings.Contains(string(body), want) {
-			t.Errorf("main.go never calls %s", want)
+			t.Errorf("the wiring source never calls %s", want)
 		}
 	}
 }

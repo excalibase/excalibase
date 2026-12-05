@@ -10,7 +10,7 @@ import (
 func TestServerRefusesToStartWithoutThePublicListener(t *testing.T) {
 	body, err := readWiringSource()
 	if err != nil {
-		t.Fatalf("read main.go: %v", err)
+		t.Fatalf("read the wiring source: %v", err)
 	}
 	if !strings.Contains(string(body), "cfg.CheckPublicListener()") {
 		t.Error("runServer does not check the public listener config at boot")

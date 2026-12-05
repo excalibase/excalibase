@@ -10,7 +10,7 @@ import (
 func TestSchemaHandlerIsRegisteredAsADeletionObserver(t *testing.T) {
 	body, err := readWiringSource()
 	if err != nil {
-		t.Fatalf("read main.go: %v", err)
+		t.Fatalf("read the wiring source: %v", err)
 	}
 	if !strings.Contains(string(body), "provSvc.AddDeletionObserver(deps.schemaHandler)") {
 		t.Error("a deleted project keeps the schema handler's cached connection, " +
@@ -23,7 +23,7 @@ func TestSchemaHandlerIsRegisteredAsADeletionObserver(t *testing.T) {
 func TestPoolsAreToldOfAnInPlaceRestore(t *testing.T) {
 	body, err := readWiringSource()
 	if err != nil {
-		t.Fatalf("read main.go: %v", err)
+		t.Fatalf("read the wiring source: %v", err)
 	}
 	if !strings.Contains(string(body), "wireInPlaceRestore(deps.backupHandler.Service(), provSvc, store, vc, projectDB, deps.schemaHandler)") {
 		t.Error("in-place restore is not wired, or its pools are not observers")
@@ -34,7 +34,7 @@ func TestPoolsAreToldOfAnInPlaceRestore(t *testing.T) {
 func TestSchemaHandlerIsRegisteredAsAPauseObserver(t *testing.T) {
 	body, err := readWiringSource()
 	if err != nil {
-		t.Fatalf("read main.go: %v", err)
+		t.Fatalf("read the wiring source: %v", err)
 	}
 	if !strings.Contains(string(body), "pauseSvc.AddStatusObserver(deps.schemaHandler)") {
 		t.Error("a paused project keeps the schema browser's pool open against a stopped database")

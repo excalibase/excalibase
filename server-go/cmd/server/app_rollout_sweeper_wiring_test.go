@@ -18,7 +18,7 @@ import (
 func TestAppRolloutSweeper_StartedAtBoot(t *testing.T) {
 	body, err := readWiringSource()
 	if err != nil {
-		t.Fatalf("read main.go: %v", err)
+		t.Fatalf("read the wiring source: %v", err)
 	}
 	if !strings.Contains(string(body), "startAppRolloutSweeper(cfg, sqlStore, deps.appDeploySvc)") {
 		t.Error("the app rollout sweeper is never started")
@@ -49,7 +49,7 @@ func TestWireAppLifecycle_AcceptsMissingPieces(t *testing.T) {
 func TestProjectDeletion_RemovesAppsWhenWired(t *testing.T) {
 	body, err := readWiringSource()
 	if err != nil {
-		t.Fatalf("read main.go: %v", err)
+		t.Fatalf("read the wiring source: %v", err)
 	}
 	if !strings.Contains(string(body), "provSvc.SetAppPurger(apphost.NewPostgresAppStore(pg.DB()))") {
 		t.Error("project deletion is not wired to remove the project's apps")

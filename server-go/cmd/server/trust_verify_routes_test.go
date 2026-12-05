@@ -78,7 +78,7 @@ func TestProductionHandsGitHubVerificationCallbacksToTheVerifyHandler(t *testing
 	}
 	for _, want := range []string{"oauth.SetVerifyCallback(verify.Callback)", "mountTrustRoutes(r, d)", "trustVerifyHandler:    trustVerify,"} {
 		if !strings.Contains(string(raw), want) {
-			t.Errorf("main.go does not contain %q", want)
+			t.Errorf("the wiring source does not contain %q", want)
 		}
 	}
 }

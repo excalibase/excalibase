@@ -15,7 +15,7 @@ import (
 func TestImageWatcher_StartedAtBoot(t *testing.T) {
 	body, err := readWiringSource()
 	if err != nil {
-		t.Fatalf("read main.go: %v", err)
+		t.Fatalf("read the wiring source: %v", err)
 	}
 	if !strings.Contains(string(body), "startImageWatcher(cfg, deps.features, sqlStore, deps.appDeploySvc)") {
 		t.Error("the image watcher is never started")

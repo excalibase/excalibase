@@ -17,7 +17,7 @@ import (
 func TestProjectWorkloadStop_WiredAtBoot(t *testing.T) {
 	body, err := readWiringSource()
 	if err != nil {
-		t.Fatalf("read main.go: %v", err)
+		t.Fatalf("read the wiring source: %v", err)
 	}
 	if !strings.Contains(string(body), "wireProjectWorkloadStop(cfg, k8sClient, provSvc, appDeploySvc)") {
 		t.Error("project deletion is never wired to stop the project's apps")

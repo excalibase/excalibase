@@ -104,7 +104,7 @@ func TestMetricsHistoryWiringNeedsTheTables(t *testing.T) {
 func TestMetricsReadTierLimitsFromTheTierRows(t *testing.T) {
 	body, err := readWiringSource()
 	if err != nil {
-		t.Fatalf("read main.go: %v", err)
+		t.Fatalf("read the wiring source: %v", err)
 	}
 	if !strings.Contains(string(body), "metricsSvc.SetTierLimits(provSvc.TierConfig)") {
 		t.Error("metrics never learn the tier rows")

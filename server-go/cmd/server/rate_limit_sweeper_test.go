@@ -88,7 +88,7 @@ func TestMainSharesTheRateCounterWithEveryDefaultingHandler(t *testing.T) {
 	}
 	for _, call := range []string{"authHandler.SetRateCounter(rateCounter)", "emailTokensHandler.SetRateCounter(rateCounter)", "emailVerifier.SetRateCounter(rateCounter)"} {
 		if !strings.Contains(string(source), call) {
-			t.Errorf("main.go no longer calls %s: that handler would count in process", call)
+			t.Errorf("the wiring source no longer calls %s: that handler would count in process", call)
 		}
 	}
 }

@@ -225,7 +225,7 @@ func TestTheZeroRulesAreStartedAtBootAfterTheMeter(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(body), "defer startCreditZero(cfg, sqlStore, deps, pauseSvc)()") {
-		t.Error("main.go never starts the $0 rules")
+		t.Error("the wiring source never starts the $0 rules")
 	}
 }
 

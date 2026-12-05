@@ -67,7 +67,7 @@ func TestFunctionCronAdvisoryKeyIsDistinct(t *testing.T) {
 func TestPauseServiceEvictsTheProjectPool(t *testing.T) {
 	body, err := readWiringSource()
 	if err != nil {
-		t.Fatalf("read main.go: %v", err)
+		t.Fatalf("read the wiring source: %v", err)
 	}
 	if !strings.Contains(string(body), "pauseSvc.AddStatusObserver(projectDB)") {
 		t.Error("a pause leaves the project's database pool open")

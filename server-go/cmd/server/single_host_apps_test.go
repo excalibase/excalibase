@@ -93,7 +93,7 @@ func TestSingleHostAppsWiredAtBoot(t *testing.T) {
 	}
 	for _, want := range []string{"buildSingleHostAppRuntime(", "appRuntimeFor(", "appRenderOptions(cfg)", "startSingleHostReconcile(singleHostApps)"} {
 		if !strings.Contains(string(body), want) {
-			t.Errorf("main.go never calls %s", want)
+			t.Errorf("the wiring source never calls %s", want)
 		}
 	}
 }
