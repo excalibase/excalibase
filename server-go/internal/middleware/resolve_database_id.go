@@ -68,10 +68,7 @@ func databaseSegment(r *http.Request) (segment, prefix string, ok bool) {
 }
 
 func withDatabasePath(r *http.Request, prefix, segment, key string) *http.Request {
-	rewritten := new(http.Request)
-	*rewritten = *r
-	target := *r.URL
-	target.Path = prefix + key + strings.TrimPrefix(r.URL.Path, prefix+segment)
-	rewritten.URL = &target
+	rewritten := r.Clone(r.Context())
+	rewritten.URL.Path = prefix + key + strings.TrimPrefix(r.URL.Path, prefix+segment)
 	return rewritten
 }

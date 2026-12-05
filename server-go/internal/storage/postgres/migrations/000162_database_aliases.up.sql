@@ -28,9 +28,9 @@ CREATE OR REPLACE FUNCTION dbi_free_public_id(key TEXT) RETURNS TEXT AS $$
 DECLARE
     candidate TEXT := dbi_derived_public_id(key);
 BEGIN
-    WHILE EXISTS (SELECT 1 FROM database_aliases WHERE alias_id = candidate AND database_key <> key)
-          OR EXISTS (SELECT 1 FROM database_instances WHERE project_id = candidate AND project_id <> key)
-          OR EXISTS (SELECT 1 FROM database_instances WHERE public_id = candidate AND project_id <> key) LOOP
+    WHILE (SELECT count(*) FROM database_aliases WHERE alias_id = candidate AND database_key <> key)
+          + (SELECT count(*) FROM database_instances WHERE project_id = candidate AND project_id <> key)
+          + (SELECT count(*) FROM database_instances WHERE public_id = candidate AND project_id <> key) > 0 LOOP
         candidate := 'db-' || substr(md5(random()::text || clock_timestamp()::text), 1, 10);
     END LOOP;
     RETURN candidate;
