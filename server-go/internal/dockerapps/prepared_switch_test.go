@@ -251,3 +251,46 @@ func testRoutedEarlyThenFailed(t *testing.T, podman bool) {
 		t.Errorf("%d containers ran on the disk at once", h.engine.mostWriters)
 	}
 }
+
+// versionCallsOfAPreparedApply is how many times one prepared apply reads the engine's version; the last
+// read is the one that decides whether the new copy may be made before the old one stops.
+func versionCallsOfAPreparedApply(t *testing.T) int {
+	t.Helper()
+	h := startedDiskHarness(t)
+	before := h.engine.versionCalls
+	preparedDeploy(h, "dep-2")
+	return h.engine.versionCalls - before
+}
+
+func TestPreparedSwitch_AnEngineThatCannotSayWhatItIsFailsTheApplyBeforeAnythingChanges(t *testing.T) {
+	calls := versionCallsOfAPreparedApply(t)
+	// Exactly one read in a prepared apply, and it is canCreateBeforeStop's. A cache or a second read would
+	// move the failure below to another call, so this fails first and the test must be rethought.
+	if calls != 1 {
+		t.Fatalf("a prepared apply reads the engine version %d times, want 1", calls)
+	}
+	h := startedDiskHarness(t)
+	h.engine.failVersionOn = h.engine.versionCalls + calls // the last read of the apply
+	before := len(h.engine.calls)
+	opts := renderOptions()
+	opts.DeployID = "dep-2"
+	workload := render(t, diskApp(), opts)
+	workload.PreparedSwitch = true
+	err := h.rt.ApplyAppWorkload(context.Background(), testDB, workload)
+	if err == nil || !strings.Contains(err.Error(), "engine's version") {
+		t.Fatalf("err %v: an engine that cannot be identified must fail the apply, not pick a switch order", err)
+	}
+	old := idsOf(h.engine, "app-01", "dep-1")
+	if len(old) != 1 {
+		t.Fatalf("the old copy must still be there: %v", old)
+	}
+	if state := h.engine.containers[old[0]].state; state != "running" {
+		t.Errorf("the old copy is %q, want running", state)
+	}
+	if got := idsOf(h.engine, "app-01", "dep-2"); len(got) != 0 {
+		t.Errorf("a copy was made for a deploy that failed: %v", got)
+	}
+	if h.engine.countCalls("stop") != 0 {
+		t.Errorf("the old copy was stopped: %v", h.engine.calls[before:])
+	}
+}

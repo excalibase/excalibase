@@ -132,6 +132,9 @@ type fakeEngine struct {
 	secretFillers []*fakeContainer
 	// copiedMeta is the mode and owner of the last file copied into each named volume.
 	copiedMeta map[string]copiedFile
+	// versionCalls counts ServerVersion calls; failVersionOn (1-based, 0 never) makes that one call fail.
+	versionCalls  int
+	failVersionOn int
 	// inspectErr fails every container inspect, as an engine that cannot answer does.
 	inspectErr error
 	// networkInspectErr fails every network inspect, as an engine that cannot answer does.
@@ -222,6 +225,10 @@ func (f *fakeEngine) Info(context.Context) (system.Info, error) {
 }
 
 func (f *fakeEngine) ServerVersion(context.Context) (types.Version, error) {
+	f.versionCalls++
+	if f.failVersionOn > 0 && f.versionCalls == f.failVersionOn {
+		return types.Version{}, errors.New("engine version unreadable")
+	}
 	if f.podman {
 		return types.Version{Components: []types.ComponentVersion{{Name: "Podman Engine", Version: "5.8.1"}}}, nil
 	}

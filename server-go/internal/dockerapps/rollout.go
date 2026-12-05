@@ -46,7 +46,8 @@ func (r *Runtime) ApplyAppWorkload(ctx context.Context, namespace string, worklo
 	if err != nil {
 		return err
 	}
-	if swapped, err := r.swapIfPrepared(ctx, spec, existing); err != nil || swapped {
+	swapped, err := r.swapIfPrepared(ctx, spec, existing)
+	if err != nil || swapped {
 		return err
 	}
 	// A retried apply starts this deploy over; Recreate also clears every other deploy.
