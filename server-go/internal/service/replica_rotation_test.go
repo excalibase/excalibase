@@ -346,9 +346,16 @@ func TestRotation_AReplicaClusterThatReportsNoPrimaryIsStaleWithTheReplayReason(
 	h.clusterWithReplicas()
 	h.readRoleOn()
 	addReplicaOf(t, h, "rot-rep", "ACTIVE")
-	delete(h.kube.CRDs, "org1-rot-rep/rot-rep"+postgresClusterSuffix)
-	got, err := h.svc.RotateCredentials(context.Background(), rotProject)
-	if err != nil || len(got.StaleReplicas) != 1 || got.StaleReplicas[0].Reason != domain.StaleReasonReplayLate {
-		t.Fatalf("%v %+v", err, got)
+	for name, change := range map[string]func(){
+		"no cluster": func() { delete(h.kube.CRDs, "org1-rot-rep/rot-rep"+postgresClusterSuffix) },
+		"no primary": func() {
+			h.kube.CRDs["org1-rot-rep/rot-rep"+postgresClusterSuffix] = replicaClusterWithPrimary("rot-rep", "")
+		},
+	} {
+		change()
+		got, err := h.svc.RotateCredentials(context.Background(), rotProject)
+		if err != nil || len(got.StaleReplicas) != 1 || got.StaleReplicas[0].Reason != domain.StaleReasonReplayLate {
+			t.Fatalf("%s: %v %+v", name, err, got)
+		}
 	}
 }
