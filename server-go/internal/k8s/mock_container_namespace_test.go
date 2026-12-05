@@ -27,13 +27,13 @@ func TestMockClient_ContainerNamespacesCarryTheContainerLabel(t *testing.T) {
 				t.Fatal("namespace not recorded")
 			}
 			if got := m.NamespaceLabels["org1-ns"][ContainerLabelKey]; got != "prj-aaaaaaaaaaaa" {
-				t.Fatalf("container label = %q, want prj-abc", got)
+				t.Fatalf("container label = %q, want prj-aaaaaaaaaaaa", got)
 			}
 		})
 		t.Run(kind+" namespace refuses a bad container id", func(t *testing.T) {
 			m := NewMockClient()
-			if err := createNamespace(m, "org1-ns", "org1", "Not A Valid Id!"); err == nil {
-				t.Fatal("a bad container id was accepted")
+			if err := createNamespace(m, "org1-ns", "org1", "Not A Valid Id!"); !errors.Is(err, ErrContainerRequired) {
+				t.Fatalf("err = %v, want ErrContainerRequired", err)
 			}
 			if m.Namespaces["org1-ns"] {
 				t.Fatal("a refused namespace was recorded")
