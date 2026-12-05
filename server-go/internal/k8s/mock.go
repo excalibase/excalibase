@@ -113,6 +113,10 @@ type MockClient struct {
 	// PoolAddresses is the address each MetalLB pool hands out, keyed by the
 	// pool a spec names ("" for none); a Service reads back its pool's address.
 	PoolAddresses map[string]string
+	// serviceAddress is the address each Service holds. Like MetalLB, a
+	// Service keeps it until its spec names a different pool: leaving the
+	// pool annotation off never moves a Service back.
+	serviceAddress map[string]string
 	// SourceDenyReadBack, when set, is what every read-back reports for the
 	// deny annotation, so a test can model a Service that did not take it.
 	SourceDenyReadBack *bool
@@ -404,21 +408,29 @@ func (m *MockClient) EnsurePublicDBService(ctx context.Context, namespace string
 		m.EnsurePublicDBFailOnce = ""
 		return fmt.Errorf("service %s refused", spec.Name)
 	}
-	m.PublicDBServices[namespace+"/"+spec.Name] = spec
+	key := namespace + "/" + spec.Name
+	m.PublicDBServices[key] = spec
+	if m.serviceAddress == nil {
+		m.serviceAddress = map[string]string{}
+	}
+	if _, held := m.serviceAddress[key]; spec.AddressPool != "" || !held {
+		m.serviceAddress[key] = m.PoolAddresses[spec.AddressPool]
+	}
 	return nil
 }
 
-// PublicDBServiceAddress answers the address of the pool the Service was
-// rendered into; a missing Service is an error, as on a real cluster.
+// PublicDBServiceAddress answers the address the Service holds: the one of
+// the pool it names, kept when a later spec names none. A missing Service is
+// an error, as on a real cluster.
 func (m *MockClient) PublicDBServiceAddress(ctx context.Context, namespace, name string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.Calls = append(m.Calls, "PublicDBServiceAddress:"+namespace+"/"+name)
-	spec, ok := m.PublicDBServices[namespace+"/"+name]
-	if !ok {
+	key := namespace + "/" + name
+	if _, ok := m.PublicDBServices[key]; !ok {
 		return "", errPublicServiceMissing(namespace, name)
 	}
-	return m.PoolAddresses[spec.AddressPool], nil
+	return m.serviceAddress[key], nil
 }
 
 // PublicDBServiceExists answers truthfully from what Ensure/Delete recorded.
@@ -477,6 +489,7 @@ func (m *MockClient) DeletePublicDBService(ctx context.Context, namespace, name 
 		return m.DeletePublicDBError
 	}
 	delete(m.PublicDBServices, namespace+"/"+name)
+	delete(m.serviceAddress, namespace+"/"+name)
 	return nil
 }
 

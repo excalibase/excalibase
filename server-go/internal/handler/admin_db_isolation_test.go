@@ -155,6 +155,8 @@ func TestAdminDBIsolation_FailuresAreMappedAndAuditedWithoutInternals(t *testing
 		{fmt.Errorf("%w (proj)", service.ErrProjectOperationRunning), http.StatusConflict, ""},
 		{service.ErrDBIsolationProjectNotFound, http.StatusNotFound, "project not found"},
 		{fmt.Errorf("%w: proj-postgres-public answers on \"\"", service.ErrDBIsolationNotObserved), http.StatusServiceUnavailable, service.ErrDBIsolationNotObserved.Error()},
+		{fmt.Errorf("%w: %w", service.ErrDBIsolationAddressInUse, errors.New("storage detail")), http.StatusConflict, "restore it first"},
+		{errors.Join(fmt.Errorf("%w: put the DNS record back: 10.0.0.5", service.ErrDBIsolationPutBackFailed), service.ErrDBIsolationNotObserved), http.StatusInternalServerError, "retry restore"},
 		{errors.New("dial tcp 10.0.0.5:6443: connection refused"), http.StatusInternalServerError, "isolation failed"},
 	}
 	for _, tc := range cases {
@@ -170,5 +172,21 @@ func TestAdminDBIsolation_FailuresAreMappedAndAuditedWithoutInternals(t *testing
 		if len(audit.entries) != 1 || !strings.Contains(audit.entries[0].Details, "outcome=failed") {
 			t.Errorf("%v audit = %+v", tc.err, audit.entries)
 		}
+	}
+}
+
+func TestAdminDBIsolation_AProjectIdThatIsNotALabelIsRefusedBeforeAnythingRuns(t *testing.T) {
+	api := &fakeIsolation{}
+	audit := &isolationAudit{}
+	router := isolationRouter(api, audit, features.NewStatic(features.DBIsolate))
+	for _, id := range []string{"Proj_X", "-proj", "proj-", "a%0Ab", "..", strings.Repeat("a", 64)} {
+		for _, action := range []string{"isolate", "restore"} {
+			if w := isolationCall(router, http.MethodPost, isolationBase+"/"+id+"/"+action, isolationReason); w.Code != http.StatusBadRequest {
+				t.Errorf("%s %q = %d", action, id, w.Code)
+			}
+		}
+	}
+	if len(api.calls) != 0 || len(audit.entries) != 0 {
+		t.Fatalf("calls %v audit %v", api.calls, audit.entries)
 	}
 }

@@ -6,6 +6,7 @@ const (
 	isolationZoneID = "0123456789abcdef0123456789abcdef"
 	isolationPool   = "excalibase-db-quarantine"
 	isolationIPv4   = "203.0.113.20"
+	defaultPool     = "excalibase-db-default"
 )
 
 func TestLoad_DBIsolationIsUnsetByDefault(t *testing.T) {
@@ -19,16 +20,17 @@ func TestLoad_DBIsolationReadsItsVariables(t *testing.T) {
 	t.Setenv("CORS_ORIGINS", "https://app.test")
 	t.Setenv("EXCALIBASE_DB_ISOLATION_POOL", " "+isolationPool+" ")
 	t.Setenv("EXCALIBASE_DB_ISOLATION_ADDRESS", isolationIPv4)
+	t.Setenv("EXCALIBASE_DB_ISOLATION_DEFAULT_POOL", defaultPool)
 	t.Setenv("EXCALIBASE_DB_ISOLATION_DNS_TOKEN", "token-value")
 	t.Setenv("EXCALIBASE_DB_ISOLATION_DNS_ZONE_ID", isolationZoneID)
-	want := DBIsolation{Pool: isolationPool, Address: isolationIPv4, DNSToken: "token-value", DNSZoneID: isolationZoneID}
+	want := DBIsolation{Pool: isolationPool, Address: isolationIPv4, DefaultPool: defaultPool, DNSToken: "token-value", DNSZoneID: isolationZoneID}
 	if got := Load().DBIsolation; got != want {
 		t.Errorf("isolation = %+v", got)
 	}
 }
 
 func TestDBIsolation_ReadyNeedsThePoolAndTheDNSToken(t *testing.T) {
-	full := DBIsolation{Pool: isolationPool, Address: isolationIPv4, DNSToken: "t", DNSZoneID: isolationZoneID}
+	full := DBIsolation{Pool: isolationPool, Address: isolationIPv4, DefaultPool: defaultPool, DNSToken: "t", DNSZoneID: isolationZoneID}
 	if !full.PoolConfigured() || !full.DNSConfigured() {
 		t.Fatalf("%+v must be configured", full)
 	}
@@ -44,10 +46,14 @@ func TestValidate_DBIsolationRefusesHalfASetting(t *testing.T) {
 	bad := []DBIsolation{
 		{Pool: isolationPool},
 		{Address: isolationIPv4},
-		{Pool: isolationPool, Address: "2001:db8::20"},
-		{Pool: isolationPool, Address: "0.0.0.0"},
-		{Pool: isolationPool, Address: "203.0.113.0/24"},
-		{Pool: "Not A Pool", Address: isolationIPv4},
+		{DefaultPool: defaultPool},
+		{Pool: isolationPool, Address: isolationIPv4},
+		{Pool: isolationPool, Address: isolationIPv4, DefaultPool: isolationPool},
+		{Pool: isolationPool, Address: isolationIPv4, DefaultPool: "Not A Pool"},
+		{Pool: isolationPool, Address: "2001:db8::20", DefaultPool: defaultPool},
+		{Pool: isolationPool, Address: "0.0.0.0", DefaultPool: defaultPool},
+		{Pool: isolationPool, Address: "203.0.113.0/24", DefaultPool: defaultPool},
+		{Pool: "Not A Pool", Address: isolationIPv4, DefaultPool: defaultPool},
 		{DNSToken: "t"},
 		{DNSZoneID: isolationZoneID},
 		{DNSToken: "t", DNSZoneID: "example.com"},
@@ -57,7 +63,7 @@ func TestValidate_DBIsolationRefusesHalfASetting(t *testing.T) {
 			t.Errorf("%+v accepted", setting)
 		}
 	}
-	good := []DBIsolation{{}, {Pool: isolationPool, Address: isolationIPv4}, {Pool: isolationPool, Address: isolationIPv4, DNSToken: "t", DNSZoneID: isolationZoneID}}
+	good := []DBIsolation{{}, {Pool: isolationPool, Address: isolationIPv4, DefaultPool: defaultPool}, {Pool: isolationPool, Address: isolationIPv4, DefaultPool: defaultPool, DNSToken: "t", DNSZoneID: isolationZoneID}}
 	for _, setting := range good {
 		if err := setting.validate(); err != nil {
 			t.Errorf("%+v refused: %v", setting, err)

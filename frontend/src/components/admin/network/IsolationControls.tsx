@@ -23,16 +23,18 @@ export function useIsolationState(): IsolationState {
 
 export const isolationUsable = (state: IsolationState) => state.enabled && state.status?.available === true;
 
+const addressNote = (address?: string) => (address ? ` (${address})` : '');
+
 const COPY: Record<IsolationAction, { verb: string; confirm: (label: string) => string; done: (result: IsolationResult) => string }> = {
   isolate: {
     verb: 'Isolate',
     confirm: (label) => `Move ${label} to the quarantine address`,
-    done: (result) => `${result.host} now points at ${result.dnsAddress ?? result.serviceAddress}; clients follow within 60 seconds.`,
+    done: (result) => `${result.host} now points at ${result.dnsAddress ?? result.serviceAddress}; clients follow once cached DNS answers expire.`,
   },
   restore: {
     verb: 'Restore',
     confirm: (label) => `Move ${label} back to the shared address`,
-    done: (result) => `${result.host} is back on the shared address (${result.serviceAddress}).`,
+    done: (result) => `${result.host} is back on the shared address${addressNote(result.serviceAddress)}.`,
   },
 };
 
@@ -41,7 +43,7 @@ export function MoveControl({ projectId, label, action }: { readonly projectId: 
   const [reason, setReason] = useState('');
   const move = useMoveDatabase(projectId, action);
   const copy = COPY[action];
-  if (move.data) return <p role="status" className="text-xs text-text-secondary">{copy.done(move.data)}</p>;
+  if (move.data) return <output className="block text-xs text-text-secondary">{copy.done(move.data)}</output>;
   if (!open) {
     return (
       <button type="button" onClick={() => setOpen(true)} className="px-2 py-1 text-xs rounded-md border border-border-primary">

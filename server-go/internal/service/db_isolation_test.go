@@ -15,6 +15,7 @@ import (
 
 const (
 	isolationPool       = "excalibase-db-quarantine"
+	defaultEdgePool     = "excalibase-db-default"
 	isolationAddress    = "203.0.113.20"
 	defaultEdgeAddress  = "203.0.113.10"
 	isolationHost       = endpointProject + ".db.excalibase.io"
@@ -46,14 +47,24 @@ func (f *fakePoolStore) GetDatabaseAddressPool(_ context.Context, projectID stri
 	return domain.DBAddressPoolDefault, nil
 }
 
-func (f *fakePoolStore) SetDatabaseAddressPool(_ context.Context, projectID string, pool domain.DBAddressPool) error {
+func (f *fakePoolStore) SetDatabaseAddressPool(ctx context.Context, projectID string, pool domain.DBAddressPool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if f.setErr != nil {
 		return f.setErr
 	}
 	if !f.rows[projectID] {
 		return storage.ErrNoDatabaseEndpointRow
+	}
+	if pool == domain.DBAddressPoolQuarantine {
+		for other, held := range f.pools {
+			if other != projectID && held == domain.DBAddressPoolQuarantine {
+				return storage.ErrDBAddressPoolInUse
+			}
+		}
 	}
 	f.pools[projectID] = pool
 	return nil
@@ -113,11 +124,11 @@ type isolationHarness struct {
 func newIsolationHarness(t *testing.T) *isolationHarness {
 	t.Helper()
 	h := newReadHarness(t, 2, true)
-	h.kube.PoolAddresses = map[string]string{"": defaultEdgeAddress, isolationPool: isolationAddress}
+	h.kube.PoolAddresses = map[string]string{"": defaultEdgeAddress, defaultEdgePool: defaultEdgeAddress, isolationPool: isolationAddress}
 	h.openPublic(t)
 	h.enable(t)
 	pools := newFakePoolStore(endpointProject)
-	h.svc.UseAddressPools(pools, isolationPool)
+	h.svc.UseAddressPools(pools, isolationPool, defaultEdgePool)
 	dns := &fakeHostRecords{records: map[string]string{}}
 	isolation := NewDBIsolationService(DBIsolationConfig{
 		Endpoints: h.svc, Republish: h.reader, Pools: pools, DNS: dns,
@@ -188,7 +199,7 @@ func TestRestore_MovesBackAndRemovesTheRecord(t *testing.T) {
 	}
 	for _, name := range projectServiceNames() {
 		spec := h.rendered(t, name)
-		if spec.AddressPool != "" || spec.SharedIPKey != "excalibase-db-edge" {
+		if spec.AddressPool != defaultEdgePool || spec.SharedIPKey != "excalibase-db-edge" {
 			t.Errorf("%s pool %q key %q", name, spec.AddressPool, spec.SharedIPKey)
 		}
 	}
@@ -343,7 +354,7 @@ func TestPlacement_AQuarantinedProjectWithNoPoolConfiguredIsRefusedNotRenderedOn
 	if _, err := h.isolation.Isolate(context.Background(), endpointProject); err != nil {
 		t.Fatal(err)
 	}
-	h.svc.UseAddressPools(h.pools, "")
+	h.svc.UseAddressPools(h.pools, "", defaultEdgePool)
 	if err := h.reader.Publish(context.Background(), h.instance); err == nil {
 		t.Fatal("rendered a quarantined database with no pool to put it in")
 	}
@@ -354,12 +365,17 @@ func TestPlacement_TheDefaultPoolRendersEveryServiceAsBefore(t *testing.T) {
 	plain.openPublic(t)
 	plain.enable(t)
 	pooled := newReadHarness(t, 2, true)
-	pooled.svc.UseAddressPools(newFakePoolStore(endpointProject), isolationPool)
+	pooled.svc.UseAddressPools(newFakePoolStore(endpointProject), isolationPool, defaultEdgePool)
 	pooled.openPublic(t)
 	pooled.enable(t)
 	for _, name := range projectServiceNames() {
 		key := endpointNamespace + "/" + name
-		if !reflect.DeepEqual(plain.kube.PublicDBServices[key], pooled.kube.PublicDBServices[key]) {
+		got := pooled.kube.PublicDBServices[key]
+		if got.AddressPool != defaultEdgePool {
+			t.Errorf("%s is on pool %q, want the named default pool", name, got.AddressPool)
+		}
+		got.AddressPool = ""
+		if !reflect.DeepEqual(plain.kube.PublicDBServices[key], got) {
 			t.Errorf("%s differs: %+v vs %+v", name, plain.kube.PublicDBServices[key], pooled.kube.PublicDBServices[key])
 		}
 	}
@@ -371,7 +387,7 @@ func (h *isolationHarness) assertBackOnDefault(t *testing.T) {
 		t.Errorf("pool = %q, want the default back", pool)
 	}
 	for _, name := range projectServiceNames() {
-		if spec := h.rendered(t, name); spec.AddressPool != "" {
+		if spec := h.rendered(t, name); spec.AddressPool != defaultEdgePool {
 			t.Errorf("%s left on %q", name, spec.AddressPool)
 		}
 	}
@@ -421,7 +437,7 @@ func TestRestore_AServiceStillOnTheQuarantineAddressIsNotRestored(t *testing.T) 
 	if _, err := h.isolation.Isolate(context.Background(), endpointProject); err != nil {
 		t.Fatal(err)
 	}
-	h.kube.PoolAddresses[""] = isolationAddress
+	h.kube.PoolAddresses[defaultEdgePool] = isolationAddress
 	if _, err := h.isolation.Restore(context.Background(), endpointProject); !errors.Is(err, ErrDBIsolationNotObserved) {
 		t.Fatalf("err = %v, want ErrDBIsolationNotObserved", err)
 	}
@@ -435,8 +451,112 @@ func TestRestore_AServiceWithNoAddressYetIsNotRestored(t *testing.T) {
 	if _, err := h.isolation.Isolate(context.Background(), endpointProject); err != nil {
 		t.Fatal(err)
 	}
-	h.kube.PoolAddresses[""] = ""
+	h.kube.PoolAddresses[defaultEdgePool] = ""
 	if _, err := h.isolation.Restore(context.Background(), endpointProject); !errors.Is(err, ErrDBIsolationNotObserved) {
 		t.Fatalf("err = %v, want ErrDBIsolationNotObserved", err)
+	}
+}
+
+func TestRestore_FailsWhenTheDefaultPoolIsNotNamedBecauseMetalLBKeepsTheQuarantineAddress(t *testing.T) {
+	h := newIsolationHarness(t)
+	if _, err := h.isolation.Isolate(context.Background(), endpointProject); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.UseAddressPools(h.pools, isolationPool, "")
+	if _, err := h.isolation.Restore(context.Background(), endpointProject); !errors.Is(err, ErrDBIsolationNotObserved) {
+		t.Fatalf("err = %v: a Service with no pool named stays where it is", err)
+	}
+}
+
+func TestIsolate_RefusedWhileAnotherDatabaseIsOnTheQuarantineAddress(t *testing.T) {
+	h := newIsolationHarness(t)
+	h.pools.pools["proj-other"] = domain.DBAddressPoolQuarantine
+	_, err := h.isolation.Isolate(context.Background(), endpointProject)
+	if !errors.Is(err, ErrDBIsolationAddressInUse) {
+		t.Fatalf("err = %v, want ErrDBIsolationAddressInUse", err)
+	}
+	if pool, _ := h.pools.GetDatabaseAddressPool(context.Background(), endpointProject); pool != domain.DBAddressPoolDefault {
+		t.Errorf("pool = %q, want the default untouched", pool)
+	}
+	if _, moved := h.dns.records[isolationHost]; moved {
+		t.Error("the name moved although the address is taken")
+	}
+}
+
+func TestIsolate_AnAlreadyIsolatedDatabaseCanBeIsolatedAgain(t *testing.T) {
+	h := newIsolationHarness(t)
+	for range 2 {
+		if _, err := h.isolation.Isolate(context.Background(), endpointProject); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestIsolate_ACancelledRequestStillPutsTheMoveBack(t *testing.T) {
+	h := newIsolationHarness(t)
+	h.kube.PoolAddresses[isolationPool] = ""
+	h.isolation.addressTimeout = 200 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(20*time.Millisecond, cancel)
+	if _, err := h.isolation.Isolate(ctx, endpointProject); err == nil {
+		t.Fatal("an unconfirmed move reported success")
+	}
+	h.assertBackOnDefault(t)
+}
+
+func TestIsolate_APutBackThatFailsIsReportedAsSuch(t *testing.T) {
+	h := newIsolationHarness(t)
+	h.dns.pointErr = errors.New("cloudflare answered 403")
+	h.dns.clearErr = errors.New("cloudflare answered 500")
+	_, err := h.isolation.Isolate(context.Background(), endpointProject)
+	if !errors.Is(err, ErrDBIsolationPutBackFailed) {
+		t.Fatalf("err = %v, want ErrDBIsolationPutBackFailed", err)
+	}
+}
+
+func TestStatus_ListsIsolatedDatabasesEvenWhenTheActionIsUnavailable(t *testing.T) {
+	h := newIsolationHarness(t)
+	if _, err := h.isolation.Isolate(context.Background(), endpointProject); err != nil {
+		t.Fatal(err)
+	}
+	h.isolation.dns = nil
+	status, err := h.isolation.Status(context.Background())
+	if err != nil || status.Available || !reflect.DeepEqual(status.Isolated, []string{endpointProject}) {
+		t.Fatalf("status = %+v, %v", status, err)
+	}
+}
+
+func TestRelease_ClearsTheNameOfAnIsolatedDatabase(t *testing.T) {
+	h := newIsolationHarness(t)
+	if _, err := h.isolation.Isolate(context.Background(), endpointProject); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.UseIsolationDNS(h.dns)
+	if err := h.svc.Release(context.Background(), h.instance); err != nil {
+		t.Fatal(err)
+	}
+	if _, left := h.dns.records[isolationHost]; left {
+		t.Fatalf("the record outlived the project: %v", h.dns.records)
+	}
+}
+
+func TestRelease_FailsWhenTheNameCannotBeCleared(t *testing.T) {
+	h := newIsolationHarness(t)
+	if _, err := h.isolation.Isolate(context.Background(), endpointProject); err != nil {
+		t.Fatal(err)
+	}
+	h.svc.UseIsolationDNS(h.dns)
+	h.dns.clearErr = errors.New("cloudflare answered 500")
+	if err := h.svc.Release(context.Background(), h.instance); err == nil {
+		t.Fatal("teardown went on past a record it could not remove")
+	}
+}
+
+func TestRelease_LeavesTheZoneAloneForADatabaseThatWasNeverIsolated(t *testing.T) {
+	h := newIsolationHarness(t)
+	h.svc.UseIsolationDNS(h.dns)
+	h.dns.clearErr = errors.New("must not be called")
+	if err := h.svc.Release(context.Background(), h.instance); err != nil {
+		t.Fatal(err)
 	}
 }

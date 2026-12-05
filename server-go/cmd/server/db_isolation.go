@@ -46,10 +46,13 @@ func wireDBIsolation(cfg config.AppConfig, deps *handlerDeps, sqlStore storage.P
 		log.Print("WARN: database isolation disabled: the platform store does not hold address pools")
 		return
 	}
-	endpoints.UseAddressPools(pools, cfg.DBIsolation.Pool)
+	endpoints.UseAddressPools(pools, cfg.DBIsolation.Pool, cfg.DBIsolation.DefaultPool)
 	records, err := newDBIsolationDNS(cfg)
 	if err != nil {
 		log.Fatalf("database isolation DNS: %v", err)
+	}
+	if records != nil {
+		endpoints.UseIsolationDNS(records)
 	}
 	deps.dbIsolationHandler.SetAPI(service.NewDBIsolationService(service.DBIsolationConfig{
 		Endpoints: endpoints, Republish: republish, Pools: pools, DNS: records,

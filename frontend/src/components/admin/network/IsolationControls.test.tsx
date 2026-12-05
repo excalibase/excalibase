@@ -7,10 +7,10 @@ import { MoveControl } from './IsolationControls';
 
 vi.mock('../../../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 
-function renderControl() {
+function renderControl(action: 'isolate' | 'restore' = 'isolate') {
   return render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MoveControl projectId="proj a/../x" label="alpha" action="isolate" />
+      <MoveControl projectId="proj a/../x" label="alpha" action={action} />
     </QueryClientProvider>,
   );
 }
@@ -25,7 +25,16 @@ describe('MoveControl', () => {
     await userEvent.type(screen.getByLabelText('Reason'), '  flood  ');
     await userEvent.click(screen.getByRole('button', { name: 'Move alpha to the quarantine address' }));
     expect(vi.mocked(api.post)).toHaveBeenCalledWith('/admin/db-isolation/proj%20a%2F..%2Fx/isolate', { reason: 'flood' });
-    expect(await screen.findByRole('status')).toHaveTextContent('p.db.example.com now points at 203.0.113.20');
+    expect(await screen.findByRole('status')).toHaveTextContent('p.db.example.com now points at 203.0.113.20; clients follow once cached DNS answers expire.');
+  });
+
+  test('a restore with no Service address does not show an empty one', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { projectId: 'p', host: 'p.db.example.com', pool: 'default', serviceAddress: '' } } as never);
+    renderControl('restore');
+    await userEvent.click(screen.getByRole('button', { name: 'Restore alpha' }));
+    await userEvent.type(screen.getByLabelText('Reason'), 'over');
+    await userEvent.click(screen.getByRole('button', { name: 'Move alpha back to the shared address' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(/^p\.db\.example\.com is back on the shared address\.$/);
   });
 
   test('a reason of only spaces cannot be sent', async () => {

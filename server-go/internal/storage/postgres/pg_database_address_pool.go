@@ -27,23 +27,53 @@ func (s *Store) GetDatabaseAddressPool(ctx context.Context, projectID string) (d
 	return domain.DBAddressPool(pool), nil
 }
 
+func setPoolFailed(err error) error { return fmt.Errorf("set database address pool: %w", err) }
+
+// quarantineLockKey serialises every move onto the quarantine pool.
+const quarantineLockKey = 921001
+
 // SetDatabaseAddressPool writes the pool on every one of the project's rows,
-// so a DocumentDB project's two holdings never disagree.
+// so a DocumentDB project's two holdings never disagree. The postgres row is
+// authoritative: a new row starts on the default pool until it is set.
+// Putting a project on the quarantine pool while another is there is
+// storage.ErrDBAddressPoolInUse, decided under a transaction lock so two
+// concurrent moves cannot both pass.
 func (s *Store) SetDatabaseAddressPool(ctx context.Context, projectID string, pool domain.DBAddressPool) error {
 	if !pool.Valid() {
 		return fmt.Errorf("set database address pool: unknown pool %q", pool)
 	}
-	result, err := s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return setPoolFailed(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if pool == domain.DBAddressPoolQuarantine {
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, quarantineLockKey); err != nil {
+			return setPoolFailed(err)
+		}
+		var others int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM database_endpoints WHERE address_pool = 'quarantine' AND project_id <> $1`, projectID).Scan(&others); err != nil {
+			return setPoolFailed(err)
+		}
+		if others > 0 {
+			return storage.ErrDBAddressPoolInUse
+		}
+	}
+	result, err := tx.ExecContext(ctx,
 		`UPDATE database_endpoints SET address_pool = $2, updated_at = NOW() WHERE project_id = $1`, projectID, string(pool))
 	if err != nil {
-		return fmt.Errorf("set database address pool: %w", err)
+		return setPoolFailed(err)
 	}
 	changed, err := result.RowsAffected()
 	if err != nil {
-		return fmt.Errorf("set database address pool: %w", err)
+		return setPoolFailed(err)
 	}
 	if changed == 0 {
 		return storage.ErrNoDatabaseEndpointRow
+	}
+	if err := tx.Commit(); err != nil {
+		return setPoolFailed(err)
 	}
 	return nil
 }

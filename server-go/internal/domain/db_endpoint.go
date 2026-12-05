@@ -171,6 +171,10 @@ func DBEndpointHost(projectID, domainSuffix string) (string, error) {
 	return host, nil
 }
 
+// ValidDBEndpointLabel reports whether a project id can be a DNS label, the
+// shape every per-project name needs.
+func ValidDBEndpointLabel(projectID string) bool { return dbEndpointLabel.MatchString(projectID) }
+
 // DBEndpointServiceName is the name of the project's public LoadBalancer
 // Service. It sits beside the CNPG cluster's own Services in the project
 // namespace and is deliberately distinct from them: CNPG owns <cluster>-rw,

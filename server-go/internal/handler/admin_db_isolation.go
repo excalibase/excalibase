@@ -61,6 +61,11 @@ type isolationMove func(ctx context.Context, projectID string) (service.DBIsolat
 
 func (h *AdminDBIsolationHandler) move(action string, run isolationMove) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		projectID := chi.URLParam(r, projectParam)
+		if !domain.ValidDBEndpointLabel(projectID) {
+			httpError(w, "project id is not valid", http.StatusBadRequest)
+			return
+		}
 		reason, ok := decodeReason(w, r)
 		if !ok {
 			return
@@ -69,7 +74,6 @@ func (h *AdminDBIsolationHandler) move(action string, run isolationMove) http.Ha
 			httpError(w, errAdminReasonRequired, http.StatusBadRequest)
 			return
 		}
-		projectID := chi.URLParam(r, projectParam)
 		result, err := run(r.Context(), projectID)
 		h.record(r, action, projectID, reason, result, err)
 		if err != nil {
@@ -120,6 +124,10 @@ func isolationFailure(w http.ResponseWriter, action, projectID string, err error
 		httpError(w, service.ErrDBIsolationNotServable.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrDBIsolationProjectNotFound):
 		httpError(w, service.ErrDBIsolationProjectNotFound.Error(), http.StatusNotFound)
+	case errors.Is(err, service.ErrDBIsolationPutBackFailed):
+		httpError(w, service.ErrDBIsolationPutBackFailed.Error(), http.StatusInternalServerError)
+	case errors.Is(err, service.ErrDBIsolationAddressInUse):
+		httpError(w, service.ErrDBIsolationAddressInUse.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrDBIsolationNotObserved):
 		httpError(w, service.ErrDBIsolationNotObserved.Error(), http.StatusServiceUnavailable)
 	default:

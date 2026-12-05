@@ -13,7 +13,7 @@ import (
 // A platform admin isolates a database under attack by hand (EXC-921): its
 // Services move to the quarantine address and its name gets a record of its
 // own pointing there, so the flood is mitigated on an address no other tenant
-// shares. The port stays, so the connection string does not change. Restore
+// shares, and only one database at a time may be there. The port stays, so the connection string does not change. Restore
 // is the reverse. Neither reports success until the Service address and the
 // DNS record have been read back; a move that cannot be confirmed is put back.
 
@@ -38,6 +38,10 @@ var (
 	ErrDBIsolationProjectNotFound = errors.New(projectNotFoundMsg)
 	// ErrDBIsolationNotObserved: the Service or the record did not read back as asked within the wait.
 	ErrDBIsolationNotObserved = errors.New("the move was not confirmed and was put back; retry to continue")
+	// ErrDBIsolationAddressInUse: the quarantine address holds another database already.
+	ErrDBIsolationAddressInUse = errors.New("another database is already isolated on the quarantine address; restore it first")
+	// ErrDBIsolationPutBackFailed: the move failed and so did undoing it.
+	ErrDBIsolationPutBackFailed = errors.New("the move could not be undone; retry restore")
 
 	errNoIsolationPool = errors.New("no quarantine address is configured (EXCALIBASE_DB_ISOLATION_POOL and EXCALIBASE_DB_ISOLATION_ADDRESS)")
 	errNoIsolationDNS  = errors.New("no DNS token is configured (EXCALIBASE_DB_ISOLATION_DNS_TOKEN), so the database's name cannot be pointed at the quarantine address")
@@ -102,6 +106,7 @@ type DBIsolationService struct {
 	address        string
 	addressTimeout time.Duration
 	addressPoll    time.Duration
+	moveTimeout    time.Duration
 }
 
 var _ DBIsolationAPI = (*DBIsolationService)(nil)
@@ -109,6 +114,9 @@ var _ DBIsolationAPI = (*DBIsolationService)(nil)
 const (
 	defaultIsolationAddressTimeout = 30 * time.Second
 	defaultIsolationAddressPoll    = 500 * time.Millisecond
+	// isolationMoveTimeout bounds one whole move, put-back included, which
+	// runs to the end whether or not the admin's request is still there.
+	isolationMoveTimeout = 3 * time.Minute
 )
 
 func NewDBIsolationService(c DBIsolationConfig) *DBIsolationService {
@@ -116,21 +124,25 @@ func NewDBIsolationService(c DBIsolationConfig) *DBIsolationService {
 		endpoints: c.Endpoints, republish: c.Republish, pools: c.Pools, dns: c.DNS,
 		pool: c.Pool, address: c.Address,
 		addressTimeout: defaultIsolationAddressTimeout, addressPoll: defaultIsolationAddressPoll,
+		moveTimeout: isolationMoveTimeout,
 	}
 }
 
 // Status says whether the action can run and which databases are isolated.
 func (s *DBIsolationService) Status(ctx context.Context) (DBIsolationStatus, error) {
 	status := DBIsolationStatus{Mode: DBIsolationModeCluster, Isolated: []string{}}
+	if s.pools != nil {
+		isolated, err := s.pools.ListIsolatedDatabases(ctx)
+		if err != nil {
+			return DBIsolationStatus{}, err
+		}
+		status.Isolated = isolated
+	}
 	if err := s.unavailable(); err != nil {
 		status.Reason = err.Error()
 		return status, nil
 	}
-	isolated, err := s.pools.ListIsolatedDatabases(ctx)
-	if err != nil {
-		return DBIsolationStatus{}, err
-	}
-	status.Available, status.Isolated = true, isolated
+	status.Available = true
 	return status, nil
 }
 
@@ -182,12 +194,22 @@ func (s *DBIsolationService) move(ctx context.Context, projectID string, to doma
 	if err != nil {
 		return DBIsolationResult{}, err
 	}
-	if err := s.pools.SetDatabaseAddressPool(ctx, projectID, to); err != nil {
+	// The move runs to its end, undone if it cannot finish, even when the
+	// admin's request goes away half way: a half-moved database is the worst case.
+	moveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.moveTimeout)
+	defer cancel()
+	if err := s.pools.SetDatabaseAddressPool(moveCtx, projectID, to); err != nil {
+		if errors.Is(err, storage.ErrDBAddressPoolInUse) {
+			return DBIsolationResult{}, fmt.Errorf(wrappedPair, ErrDBIsolationAddressInUse, err)
+		}
 		return DBIsolationResult{}, err
 	}
-	result, err := s.converge(ctx, inst, host, to, public)
+	result, err := s.converge(moveCtx, inst, host, to, public)
 	if err != nil {
-		return DBIsolationResult{}, errors.Join(err, s.putBack(ctx, inst, host, from, public))
+		if undo := s.putBack(moveCtx, inst, host, from, public); undo != nil {
+			return DBIsolationResult{}, errors.Join(fmt.Errorf(wrappedPair, ErrDBIsolationPutBackFailed, undo), err)
+		}
+		return DBIsolationResult{}, err
 	}
 	return result, nil
 }
@@ -235,8 +257,8 @@ func (s *DBIsolationService) converge(ctx context.Context, inst *domain.Database
 	return result, err
 }
 
-// putBack restores the pool the project was on, best effort, after a move
-// that could not be confirmed.
+// putBack restores the pool the project was on after a move that could not
+// be confirmed; an error means the database is left half moved.
 func (s *DBIsolationService) putBack(ctx context.Context, inst *domain.DatabaseInstance, host string, from domain.DBAddressPool, public bool) error {
 	if err := s.pools.SetDatabaseAddressPool(ctx, inst.ProjectID, from); err != nil {
 		return fmt.Errorf("put the address pool back: %w", err)

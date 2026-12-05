@@ -94,3 +94,21 @@ func TestMockPublicDBServiceAddressFollowsThePoolTheSpecNames(t *testing.T) {
 		t.Fatalf("quarantine pool address = %q", got)
 	}
 }
+
+func TestMockServiceKeepsItsAddressWhenTheSpecNamesNoPool(t *testing.T) {
+	mock := NewMockClient()
+	mock.PoolAddresses = map[string]string{"": "203.0.113.10", "excalibase-db-quarantine": "203.0.113.20"}
+	ctx := context.Background()
+	spec := dbEndpointSpec()
+	spec.AddressPool = "excalibase-db-quarantine"
+	if err := mock.EnsurePublicDBService(ctx, dbEndpointNS, spec); err != nil {
+		t.Fatal(err)
+	}
+	spec.AddressPool = ""
+	if err := mock.EnsurePublicDBService(ctx, dbEndpointNS, spec); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := mock.PublicDBServiceAddress(ctx, dbEndpointNS, spec.Name); got != "203.0.113.20" {
+		t.Fatalf("a spec with no pool moved the Service to %q; MetalLB keeps the current address", got)
+	}
+}
