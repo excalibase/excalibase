@@ -54,6 +54,8 @@ func TestLegacyContainerWithNullLegacyIdStillMirrorsAndFreesItsSlot(t *testing.T
 	oldInsert(t, store, "proj-taken", "org-1")
 	first := containerIDOf(t, store, "proj-taken")
 	mustExec(t, store, `UPDATE database_instances SET project_id = 'proj-renamed-away' WHERE project_id = 'proj-taken'`)
+	// a key is never renamed in production; the test frees the old key's aliases as a delete would
+	mustExec(t, store, `DELETE FROM database_aliases WHERE database_key = 'proj-taken'`)
 	oldInsert(t, store, "proj-taken", "org-1")
 	second := containerIDOf(t, store, "proj-taken")
 	if second == first || containerByID(t, store, second).LegacyID.Valid {

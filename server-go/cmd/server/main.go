@@ -33,6 +33,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/clientaddr"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/credits"
+	"github.com/excalibase/provisioning-poc/internal/dbid"
 	"github.com/excalibase/provisioning-poc/internal/docbrowser"
 	"github.com/excalibase/provisioning-poc/internal/dockerapps"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -2439,6 +2440,9 @@ const bodyDeadline = time.Minute
 // this top-level remains a manifest of which features are exposed.
 func buildRouter(cfg config.AppConfig, sqlStore routerStores, store storage.InstanceStore, d *handlerDeps) *chi.Mux {
 	r := chi.NewRouter()
+	if keys := databaseKeyResolver(sqlStore); keys != nil {
+		r.Use(custommw.ResolveDatabaseID(keys))
+	}
 	r.Use(custommw.BodyDeadline(bodyDeadline))
 	r.Use(custommw.RedactQueryParams(accessLogRedactedParams...))
 	r.Use(middleware.Logger)
@@ -4132,4 +4136,19 @@ func watchInfraNames(sqlStore storage.PlatformStore, alerts *infraNamesAlerts) {
 	}); ok {
 		watcher.ObserveInfraNames(alerts)
 	}
+}
+
+// databaseKeyResolver resolves db- ids to internal keys from the alias table, and
+// drops what it cached whenever a database is created or deleted. A store without
+// the table (a test double) yields nil: db- ids then simply do not resolve.
+func databaseKeyResolver(stores any) *dbid.Resolver {
+	lookup, ok := stores.(dbid.Lookup)
+	if !ok {
+		return nil
+	}
+	resolver := dbid.NewResolver(lookup, dbid.Options{})
+	if listener, ok := stores.(interface{ SetAliasListener(func(string)) }); ok {
+		listener.SetAliasListener(resolver.InvalidateKey)
+	}
+	return resolver
 }

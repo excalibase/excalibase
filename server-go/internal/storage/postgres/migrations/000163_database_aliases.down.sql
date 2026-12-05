@@ -1,0 +1,11 @@
+DROP TRIGGER IF EXISTS dbi_drop_aliases ON database_instances;
+DROP TRIGGER IF EXISTS dbi_register_aliases ON database_instances;
+DROP TRIGGER IF EXISTS dbi_fill_public_id ON database_instances;
+DROP FUNCTION IF EXISTS dbi_drop_aliases();
+DROP FUNCTION IF EXISTS dbi_register_aliases();
+DROP FUNCTION IF EXISTS dbi_fill_public_id();
+DROP FUNCTION IF EXISTS dbi_free_public_id(TEXT);
+DROP FUNCTION IF EXISTS dbi_derived_public_id(TEXT);
+DROP TABLE IF EXISTS database_aliases;
+DROP INDEX IF EXISTS database_instances_public_id_idx;
+ALTER TABLE database_instances DROP COLUMN public_id;

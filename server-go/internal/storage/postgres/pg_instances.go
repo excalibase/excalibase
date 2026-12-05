@@ -35,7 +35,15 @@ func (s *Store) Create(inst *domain.DatabaseInstance) error {
 	if err := s.admitInsert(context.Background(), tx, inst, ""); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return s.announceCreated(inst, tx.Commit())
+}
+
+// announceCreated passes a create's result on, telling the alias listener when it landed.
+func (s *Store) announceCreated(inst *domain.DatabaseInstance, err error) error {
+	if err == nil {
+		s.notifyAliasChange(inst.ProjectID)
+	}
+	return err
 }
 
 // insertInstance writes the row through the given executor, so the same INSERT
@@ -760,7 +768,11 @@ func (s *Store) Delete(projectID string) error {
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.notifyAliasChange(projectID)
+	return nil
 }
 
 func (s *Store) FindByOwner(ownerID string) ([]*domain.DatabaseInstance, error) {
