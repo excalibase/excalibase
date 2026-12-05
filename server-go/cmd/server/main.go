@@ -198,6 +198,9 @@ func bootPolicyError(cfg config.AppConfig, sqlStore storage.PlatformStore) error
 	if err := cfg.CheckDBGuard(); err != nil {
 		return err
 	}
+	if err := cfg.CheckDBGuardAuto(); err != nil {
+		return err
+	}
 	if err := cfg.CheckDBIPv6(); err != nil {
 		return err
 	}
@@ -335,6 +338,8 @@ func runServer(cfg config.AppConfig) {
 		deps.dbBansHandler.SetAPI(dbEndpointSvc)
 		stopBanSweep := startBanSweeper(sqlStore, dbEndpointSvc)
 		defer stopBanSweep()
+		stopAutoBan := startAutoBan(cfg, sqlStore, dbEndpointSvc, k8sClient)
+		defer stopAutoBan()
 		deps.dbReadAddressHandler.SetAPI(withReadAddress)
 		provSvc.SetPublicEndpointReconciler(withReadAddress)
 		wireDBIsolation(cfg, deps, sqlStore, dbEndpointSvc, withReadAddress)

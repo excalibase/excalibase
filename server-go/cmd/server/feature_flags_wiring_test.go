@@ -273,6 +273,8 @@ var darkWork = map[features.Feature]string{
 	features.AttackView: "TestAttackView_RoutesFollowTheirFlagOnTheRealRouter",
 	// Admin-only routes: probed with an admin session (cmd/server).
 	features.DBIsolate: "TestDBIsolation_RoutesFollowTheirFlagOnTheRealRouter",
+	// No route: the detector starts only with both flags on, on Kubernetes (EXC-923).
+	features.DBGuardAuto: "TestAutoBan_WantedOnlyOnKubernetesWithBothFlagsAndABanStore",
 	// No route: off, Services, the endpoint response and Studio are as before (internal/service, internal/handler).
 	features.DBIPv6: "TestDBIPv6_FlagOffRendersExactlyAsBefore",
 	// Off, no budget is read and no growth step is checked (internal/storage/postgres, internal/planbudget).

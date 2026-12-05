@@ -32,6 +32,7 @@ var featureEnv = map[features.Feature]string{
 	features.AuthHooks:       "FEATURE_AUTHHOOKS",
 	features.DBAllowList:     "FEATURE_DBALLOWLIST",
 	features.DBGuard:         "FEATURE_DBGUARD",
+	features.DBGuardAuto:     "FEATURE_DBGUARDAUTO",
 	features.DBReadAddress:   "FEATURE_DBREADADDRESS",
 	features.DBReadRole:      "FEATURE_DBREADROLE",
 	features.DBHA:            "FEATURE_DBHA",
