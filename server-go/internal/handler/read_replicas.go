@@ -7,7 +7,6 @@ import (
 	"log"
 	"net/http"
 	"time"
-	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 
@@ -35,10 +34,10 @@ func NewReplicaHandler(api ReplicaAPI, audit auditWriter) *ReplicaHandler {
 	return &ReplicaHandler{api: api, audit: audit}
 }
 
-// Routes mounts the list and the create under /{projectId}/replicas.
-func (h *ReplicaHandler) Routes(r chi.Router, admin func(http.Handler) http.Handler) {
+// Routes mounts the list and the create under /{projectId}/replicas; the gates run before the create only.
+func (h *ReplicaHandler) Routes(r chi.Router, createGates ...func(http.Handler) http.Handler) {
 	r.Get("/", h.List)
-	r.With(admin).Post("/", h.Create)
+	r.With(createGates...).Post("/", h.Create)
 }
 
 // ReplicaView is what a caller sees of a replica.
@@ -90,10 +89,6 @@ func (h *ReplicaHandler) Create(w http.ResponseWriter, r *http.Request) {
 		httpError(w, errInvalidJSON, http.StatusBadRequest)
 		return
 	}
-	if utf8.RuneCountInString(req.Name) > domain.MaxProjectNameLength {
-		httpError(w, "name is too long", http.StatusBadRequest)
-		return
-	}
 	replica, err := h.api.CreateReadReplica(r.Context(), sourceID, service.ReplicaRequest{Name: req.Name, OwnerID: actorID(r)})
 	if err != nil {
 		h.writeError(w, sourceID, err)
@@ -124,7 +119,9 @@ func (h *ReplicaHandler) writeError(w http.ResponseWriter, sourceID string, err 
 		httpError(w, errReplicaSourceGone, http.StatusNotFound)
 	case errors.Is(err, domain.ErrReplicaSourceUnsuitable), errors.Is(err, service.ErrReplicaLimitReached):
 		httpError(w, err.Error(), http.StatusConflict)
-	case errors.Is(err, service.ErrReplicaBuilderUnavailable):
+	case errors.Is(err, service.ErrInvalidReplicaName):
+		httpError(w, err.Error(), http.StatusBadRequest)
+	case errors.Is(err, service.ErrReplicaBuilderUnavailable), errors.Is(err, service.ErrReplicaStoreUnsupported):
 		httpError(w, err.Error(), http.StatusServiceUnavailable)
 	case writeProjectCreationError(w, err):
 	default:

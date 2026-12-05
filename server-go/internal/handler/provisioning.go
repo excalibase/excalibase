@@ -513,6 +513,10 @@ func writeDeprovisionError(w http.ResponseWriter, err error) {
 		httpError(w, safeError(err), http.StatusBadRequest)
 	case errors.Is(err, service.ErrProjectOperationRunning), errors.Is(err, storage.ErrProjectStatusChanged):
 		httpError(w, safeError(err), http.StatusConflict)
+	case errors.Is(err, service.ErrSourceHasReplicas):
+		httpError(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, service.ErrReplicaStoreUnsupported):
+		httpError(w, err.Error(), http.StatusServiceUnavailable)
 	case errors.Is(err, service.ErrDeletionGraceUnavailable):
 		httpError(w, safeError(err), http.StatusServiceUnavailable)
 	case errors.Is(err, service.ErrDeletionStopFailed):

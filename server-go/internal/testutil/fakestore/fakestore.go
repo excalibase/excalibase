@@ -386,6 +386,9 @@ func (s *Instances) BeginDeletion(projectID string, deleteBackups *bool) (bool, 
 	if !ok {
 		return false, storage.ErrProjectNotFound
 	}
+	if err := storage.CheckNoReplicas(s.Items, projectID); err != nil {
+		return false, err
+	}
 	claimed := existing.Clone()
 	effective, err := storage.ApplyBeginDeletion(claimed, deleteBackups)
 	if err != nil {
@@ -580,3 +583,17 @@ func (s *Instances) FindReplicasOf(sourceProjectID string) ([]*domain.DatabaseIn
 }
 
 var _ storage.ReplicaReader = (*Instances)(nil)
+
+// CreateReplicaWithinLimit registers a replica while its source has room. See storage.ReplicaAdmitter.
+func (s *Instances) CreateReplicaWithinLimit(replica *domain.DatabaseInstance, maxReplicas int) error {
+	if s.Err != nil {
+		return s.Err
+	}
+	if err := storage.AdmitReplica(s.Items, replica, maxReplicas); err != nil {
+		return err
+	}
+	s.Items[replica.ProjectID] = replica
+	return nil
+}
+
+var _ storage.ReplicaAdmitter = (*Instances)(nil)

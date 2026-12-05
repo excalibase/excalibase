@@ -1,6 +1,9 @@
 package storage
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"sort"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -30,4 +33,56 @@ func ReplicasOf(instances map[string]*domain.DatabaseInstance, sourceProjectID s
 // or an error, as the store reports it.
 type ContainerInstanceFinder interface {
 	FindByProjectID(projectID string) (*domain.DatabaseInstance, error)
+}
+
+var (
+	// ErrReplicaLimitReached is a source already holding as many replicas as its plan allows.
+	ErrReplicaLimitReached = errors.New("this database has reached its plan's limit of read replicas")
+	// ErrSourceHasReplicas refuses deleting a database that read replicas still stream from.
+	ErrSourceHasReplicas = errors.New("this database has read replicas: delete them first")
+)
+
+// ReplicaAdmitter registers a read replica only while its source holds fewer than maxReplicas of them. The
+// count and the insert are one atomic step, so two creates can never both take the last place, and the
+// source is checked in the same step: it exists, is the org's own running primary (EXC-956). A store that
+// cannot do this does not implement it, and no replica is admitted on it.
+type ReplicaAdmitter interface {
+	// CreateReplicaWithinLimit returns ErrReplicaLimitReached when the source is full (a maxReplicas of zero
+	// or less is full), ErrReplicaSourceInvalid for a source that is not a running primary of the replica's
+	// org, and ErrProjectExists for a taken id.
+	CreateReplicaWithinLimit(replica *domain.DatabaseInstance, maxReplicas int) error
+}
+
+// AdmitReplica applies the ReplicaAdmitter rules the in-memory stores share. Callers hold their own lock
+// around it and write only on nil.
+func AdmitReplica(instances map[string]*domain.DatabaseInstance, replica *domain.DatabaseInstance, maxReplicas int) error {
+	if _, taken := instances[replica.ProjectID]; taken {
+		return ErrProjectExists
+	}
+	if err := domain.ValidateReplicaKind(replica); err != nil || !replica.IsReadReplica() {
+		return ErrReplicaSourceInvalid
+	}
+	source := instances[replica.SourceProjectID]
+	if source == nil || source.OrgID != replica.OrgID || source.IsReadReplica() || source.Status != string(domain.StatusActive) {
+		return ErrReplicaSourceInvalid
+	}
+	if len(ReplicasOf(instances, source.ProjectID)) >= maxReplicas {
+		return ErrReplicaLimitReached
+	}
+	return nil
+}
+
+// CheckNoReplicas is the in-memory stores' form of the check BeginDeletion makes under the source's row
+// lock: a database that replicas stream from is not claimed for teardown.
+func CheckNoReplicas(instances map[string]*domain.DatabaseInstance, projectID string) error {
+	if len(ReplicasOf(instances, projectID)) > 0 {
+		return fmt.Errorf("%w (%s)", ErrSourceHasReplicas, projectID)
+	}
+	return nil
+}
+
+// ContainerReplicaChecker says whether a project container holds a read replica (EXC-956). A container
+// holds replicas or primaries, never both, so a yes means nothing may be deployed into it.
+type ContainerReplicaChecker interface {
+	ContainerHoldsReplica(ctx context.Context, containerID string) (bool, error)
 }

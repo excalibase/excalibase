@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -93,6 +94,8 @@ func TestAReplicaCreateMapsEachRefusalToItsStatus(t *testing.T) {
 		"unsuitable source":    {domain.ErrReplicaSourceUnsuitable, http.StatusConflict},
 		"plan limit":           {service.ErrReplicaLimitReached, http.StatusConflict},
 		"no builder":           {service.ErrReplicaBuilderUnavailable, http.StatusServiceUnavailable},
+		"store cannot hold":    {service.ErrReplicaStoreUnsupported, http.StatusServiceUnavailable},
+		"a blank name":         {service.ErrInvalidReplicaName, http.StatusBadRequest},
 		"anything else is 500": {errors.New("pq: refused at 10.0.0.1"), http.StatusInternalServerError},
 	}
 	for name, c := range cases {
@@ -112,10 +115,6 @@ func TestAReplicaCreateRefusesABadBody(t *testing.T) {
 	if w := callReplicas(h, http.MethodPost, "/api/provision/proj-src00001/replicas/", `{nope`); w.Code != http.StatusBadRequest {
 		t.Errorf("bad json: %d", w.Code)
 	}
-	long := strings.Repeat("a", domain.MaxProjectNameLength+1)
-	if w := callReplicas(h, http.MethodPost, "/api/provision/proj-src00001/replicas/", `{"name":"`+long+`"}`); w.Code != http.StatusBadRequest {
-		t.Errorf("long name: %d", w.Code)
-	}
 	if w := callReplicas(h, http.MethodPost, "/api/provision/bad%20id/replicas/", `{}`); w.Code != http.StatusBadRequest {
 		t.Errorf("bad project id: %d", w.Code)
 	}
@@ -130,5 +129,18 @@ func TestListingReplicasShowsOnlyTheirPublicFields(t *testing.T) {
 	empty := callReplicas(replicaRouter(NewReplicaHandler(&fakeReplicaAPI{}, nil)), http.MethodGet, "/api/provision/proj-src00001/replicas/", "")
 	if !strings.Contains(empty.Body.String(), `"replicas":[]`) {
 		t.Errorf("an empty list is [], got %s", empty.Body)
+	}
+}
+
+func TestDeletingASourceWithReplicasAnswers409WithTheReasonNot500(t *testing.T) {
+	w := httptest.NewRecorder()
+	writeDeprovisionError(w, fmt.Errorf("%w (proj-src): read replica proj-r is scheduled for deletion", service.ErrSourceHasReplicas))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "read replica proj-r is scheduled for deletion") {
+		t.Fatalf("%d %s, want 409 naming the replica", w.Code, w.Body)
+	}
+	w = httptest.NewRecorder()
+	writeDeprovisionError(w, service.ErrReplicaStoreUnsupported)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("a store that cannot say: %d, want 503", w.Code)
 	}
 }

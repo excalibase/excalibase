@@ -2,6 +2,7 @@ package domain
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -39,29 +40,47 @@ func TestValidateReplicaKind_KindAndSourceAgree(t *testing.T) {
 	}
 }
 
-func TestAReplicaSourceMustBeTheOrgsOwnRunningPostgresPrimary(t *testing.T) {
+func TestAReplicaSourceMustBeARunningPostgresPrimary(t *testing.T) {
 	good := func() *DatabaseInstance {
 		return &DatabaseInstance{ProjectID: "src", OrgID: "o1", DBType: PostgreSQL, Status: string(StatusActive)}
 	}
-	if err := ValidateReplicaSource(good(), "o1"); err != nil {
+	if err := ValidateReplicaSource(good()); err != nil {
 		t.Fatalf("a running primary of the org: %v", err)
 	}
 	cases := map[string]func(*DatabaseInstance){
-		"another org":           func(i *DatabaseInstance) { i.OrgID = "o2" },
 		"a replica itself":      func(i *DatabaseInstance) { i.Kind, i.SourceProjectID = KindReadReplica, "x" },
 		"no database":           func(i *DatabaseInstance) { i.NoDatabase = true },
 		"a mysql database":      func(i *DatabaseInstance) { i.DBType = MySQL },
 		"a paused database":     func(i *DatabaseInstance) { i.Status = string(StatusPaused) },
-		"a provisioning source": func(i *DatabaseInstance) { i.Status = "PROVISIONING" },
+		"a provisioning source": func(i *DatabaseInstance) { i.Status = string(StatusProvisioning) },
 	}
 	for name, change := range cases {
 		source := good()
 		change(source)
-		if err := ValidateReplicaSource(source, "o1"); !errors.Is(err, ErrReplicaSourceUnsuitable) {
+		if err := ValidateReplicaSource(source); !errors.Is(err, ErrReplicaSourceUnsuitable) {
 			t.Errorf("%s: %v, want unsuitable", name, err)
 		}
 	}
-	if err := ValidateReplicaSource(nil, "o1"); !errors.Is(err, ErrReplicaSourceUnsuitable) {
+	if err := ValidateReplicaSource(nil); !errors.Is(err, ErrReplicaSourceUnsuitable) {
 		t.Errorf("no source: %v", err)
+	}
+}
+
+func TestReplicasComeFirstInTheirOwnOrder(t *testing.T) {
+	list := []*DatabaseInstance{
+		{ProjectID: "p1"},
+		{ProjectID: "r1", Kind: KindReadReplica, SourceProjectID: "p1"},
+		{ProjectID: "p2"},
+		{ProjectID: "r2", Kind: KindReadReplica, SourceProjectID: "p2"},
+	}
+	var got []string
+	for _, inst := range ReplicasFirst(list) {
+		got = append(got, inst.ProjectID)
+	}
+	if want := "r1 r2 p1 p2"; strings.Join(got, " ") != want {
+		t.Fatalf("order = %v, want %s", got, want)
+	}
+	if list[0].ProjectID != "p1" {
+		t.Fatal("the caller's list was reordered")
 	}
 }

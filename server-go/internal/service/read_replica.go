@@ -17,15 +17,22 @@ const (
 	namespaceFormat = "%s-%s"
 	parenFormat     = "%w (%s)"
 	replicaFailed   = "FAILED"
+	// maxReplicaDefaultName is as long as a name may be, so a default made of a long source name still fits.
+	maxReplicaDefaultName = domain.MaxProjectNameLength
 )
 
 var (
 	// ErrReplicaBuilderUnavailable is a create of a replica on a platform that cannot build one: no row is made.
 	ErrReplicaBuilderUnavailable = errors.New("read replicas cannot be built on this platform yet")
 	// ErrReplicaLimitReached is a source already holding as many replicas as its plan allows.
-	ErrReplicaLimitReached = errors.New("this database has reached its plan's limit of read replicas")
+	ErrReplicaLimitReached = storage.ErrReplicaLimitReached
 	// ErrSourceHasReplicas refuses deleting a database that read replicas still stream from.
-	ErrSourceHasReplicas = errors.New("this database has read replicas: delete them first")
+	ErrSourceHasReplicas = storage.ErrSourceHasReplicas
+	// ErrReplicaStoreUnsupported is a project store that cannot count replicas or admit one atomically; a
+	// replica is refused on it rather than admitted unchecked.
+	ErrReplicaStoreUnsupported = errors.New("this project store does not hold read replicas")
+	// ErrInvalidReplicaName is a replica name that is blank or longer than a project name may be.
+	ErrInvalidReplicaName = errors.New("a replica's name must be 1 to 100 characters")
 )
 
 // ReplicaBuilder builds the cluster of an admitted replica and brings it to ACTIVE, or returns why it could not.
@@ -59,13 +66,18 @@ func (s *ProvisioningService) CreateReadReplica(ctx context.Context, sourceID st
 	if err := s.orgGuard.CheckOrg(ctx, source.OrgID); err != nil {
 		return nil, err
 	}
-	if err := domain.ValidateReplicaSource(source, source.OrgID); err != nil {
+	if err := domain.ValidateReplicaSource(source); err != nil {
 		return nil, err
 	}
-	if err := s.checkReplicaRoom(ctx, source); err != nil {
+	name, err := replicaName(source, req.Name)
+	if err != nil {
 		return nil, err
 	}
-	replica, err := s.admitReplicaRow(source, req)
+	maxReplicas, err := s.replicaLimit(ctx, source)
+	if err != nil {
+		return nil, err
+	}
+	replica, err := s.admitReplicaRow(source, name, req.OwnerID, maxReplicas)
 	if err != nil {
 		return nil, err
 	}
@@ -75,31 +87,38 @@ func (s *ProvisioningService) CreateReadReplica(ctx context.Context, sourceID st
 	return replica, nil
 }
 
-// checkReplicaRoom refuses a source that already has as many replicas as its plan allows.
-func (s *ProvisioningService) checkReplicaRoom(ctx context.Context, source *domain.DatabaseInstance) error {
+// replicaName is the name a replica is made with: the caller's, trimmed, or one derived from the source.
+func replicaName(source *domain.DatabaseInstance, requested string) (string, error) {
+	if requested == "" {
+		derived := []rune(source.ProjectName + " replica")
+		return string(derived[:min(len(derived), maxReplicaDefaultName)]), nil
+	}
+	name, ok := domain.NormalizeProjectName(requested)
+	if !ok {
+		return "", ErrInvalidReplicaName
+	}
+	return name, nil
+}
+
+// replicaLimit is how many replicas the source's plan allows it.
+func (s *ProvisioningService) replicaLimit(ctx context.Context, source *domain.DatabaseInstance) (int, error) {
 	tier, err := s.orgTier(ctx, source.OrgID)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	plan, err := s.tierConfig(ctx, tier)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	held, err := s.replicasOf(source.ProjectID)
-	if err != nil {
-		return err
-	}
-	if len(held) >= plan.MaxReplicas {
-		return ErrReplicaLimitReached
-	}
-	return nil
+	return plan.MaxReplicas, nil
 }
 
-// replicasOf lists the replicas of a project; a store that holds none reports none.
+// replicasOf lists the replicas of a project. A store that cannot say is an error: a delete guard that reads
+// "none" from a store that never looked would let a source go with its replicas still streaming.
 func (s *ProvisioningService) replicasOf(sourceID string) ([]*domain.DatabaseInstance, error) {
 	reader, ok := s.store.(storage.ReplicaReader)
 	if !ok {
-		return nil, nil
+		return nil, ErrReplicaStoreUnsupported
 	}
 	replicas, err := reader.FindReplicasOf(sourceID)
 	if err != nil {
@@ -108,14 +127,14 @@ func (s *ProvisioningService) replicasOf(sourceID string) ([]*domain.DatabaseIns
 	return replicas, nil
 }
 
-func (s *ProvisioningService) admitReplicaRow(source *domain.DatabaseInstance, req ReplicaRequest) (*domain.DatabaseInstance, error) {
+func (s *ProvisioningService) admitReplicaRow(source *domain.DatabaseInstance, name, ownerID string, maxReplicas int) (*domain.DatabaseInstance, error) {
+	admitter, ok := s.store.(storage.ReplicaAdmitter)
+	if !ok {
+		return nil, ErrReplicaStoreUnsupported
+	}
 	ref, err := s.generateUniqueProjectRef()
 	if err != nil {
 		return nil, err
-	}
-	name := req.Name
-	if name == "" {
-		name = source.ProjectName + " replica"
 	}
 	copies := 1
 	replica := &domain.DatabaseInstance{
@@ -123,11 +142,11 @@ func (s *ProvisioningService) admitReplicaRow(source *domain.DatabaseInstance, r
 		Infra:           domain.NewInfraNames(ref),
 		ProjectName:     name,
 		OrgID:           source.OrgID,
-		OwnerID:         req.OwnerID,
+		OwnerID:         ownerID,
 		Tier:            source.Tier,
 		DeploymentMode:  source.DeploymentMode,
 		Namespace:       fmt.Sprintf(namespaceFormat, source.OrgID, ref),
-		Status:          "PROVISIONING",
+		Status:          domain.StatusProvisioning,
 		CurrentStage:    domain.StageValidating,
 		CreatedAt:       &domain.FlexTime{Time: time.Now()},
 		DBType:          source.DBType,
@@ -143,11 +162,17 @@ func (s *ProvisioningService) admitReplicaRow(source *domain.DatabaseInstance, r
 	if err := domain.ValidateReplicaKind(replica); err != nil {
 		return nil, err
 	}
-	// No slot is taken, so the plain create is the whole admission.
-	if err := s.store.Create(replica); err != nil {
+	// No slot is taken. The plan's limit is counted where the row is written, so two creates cannot both pass it.
+	switch err := admitter.CreateReplicaWithinLimit(replica, maxReplicas); {
+	case err == nil:
+		return replica, nil
+	case errors.Is(err, storage.ErrReplicaSourceInvalid):
+		return nil, fmt.Errorf("%w: the database is no longer a running primary", domain.ErrReplicaSourceUnsuitable)
+	case errors.Is(err, storage.ErrReplicaLimitReached):
+		return nil, err
+	default:
 		return nil, fmt.Errorf("%w: create replica: %v", ErrProjectStoreUnavailable, err)
 	}
-	return replica, nil
 }
 
 // buildReplica runs the builder and records a failure on the row.
@@ -168,21 +193,36 @@ func (s *ProvisioningService) buildReplica(ctx context.Context, builder ReplicaB
 }
 
 // refuseSourceWithReplicas is the delete guard: a database that replicas stream from is not deleted, whatever
-// path the delete takes, until they are gone.
+// path the delete takes, until they are gone. A replica that is only scheduled for deletion still counts: its
+// restore needs the source until its grace ends, and the refusal says so.
 func (s *ProvisioningService) refuseSourceWithReplicas(projectID string) error {
 	replicas, err := s.replicasOf(projectID)
 	if err != nil {
 		return err
 	}
-	if len(replicas) > 0 {
-		return fmt.Errorf(parenFormat, ErrSourceHasReplicas, projectID)
+	if len(replicas) == 0 {
+		return nil
 	}
-	return nil
+	for _, replica := range replicas {
+		if replica.Status == string(domain.StatusPendingDeletion) {
+			return fmt.Errorf("%w (%s): read replica %s is scheduled for deletion%s", ErrSourceHasReplicas, projectID, replica.ProjectID, graceEnds(replica))
+		}
+	}
+	return fmt.Errorf(parenFormat, ErrSourceHasReplicas, projectID)
+}
+
+// graceEnds says when a scheduled deletion's grace period ends, or nothing when the row does not say.
+func graceEnds(replica *domain.DatabaseInstance) string {
+	if replica.DeletionDueAt == nil {
+		return ""
+	}
+	return " and stays until " + replica.DeletionDueAt.UTC().Format(time.RFC3339)
 }
 
 // ListReadReplicas lists the replicas of a project the caller already has access to.
 func (s *ProvisioningService) ListReadReplicas(sourceID string) ([]*domain.DatabaseInstance, error) {
-	if source, err := s.store.FindByProjectID(sourceID); err != nil || source == nil {
+	source, err := s.store.FindByProjectID(sourceID)
+	if err != nil || source == nil {
 		return nil, fmt.Errorf(namedFormat, ErrProjectNotFound, sourceID)
 	}
 	return s.replicasOf(sourceID)

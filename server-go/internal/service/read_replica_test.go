@@ -3,10 +3,14 @@ package service
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 type fakeReplicaBuilder struct {
@@ -25,7 +29,8 @@ func (b *fakeReplicaBuilder) BuildReplica(_ context.Context, replica, source *do
 }
 
 // replicaSetup is a service with a running Postgres source of org1 on a plan that allows replicas.
-func replicaSetup(t *testing.T, builder ReplicaBuilder) (*ProvisioningService, string) {
+// A change is applied to the source before it is stored, as the store keeps some fields on update.
+func replicaSetup(t *testing.T, builder ReplicaBuilder, changes ...func(*domain.DatabaseInstance)) (*ProvisioningService, string) {
 	t.Helper()
 	svc, store, _ := setupProvisioningTest(t)
 	setOrgTier(svc, "org1", domain.Standard)
@@ -35,6 +40,9 @@ func replicaSetup(t *testing.T, builder ReplicaBuilder) (*ProvisioningService, s
 	}
 	source := &domain.DatabaseInstance{ProjectID: "proj-src0001", ProjectName: "shop", OrgID: "org1", OwnerID: "u1", Tier: domain.Standard,
 		DBType: domain.PostgreSQL, Status: string(domain.StatusActive), Namespace: "org1-proj-src0001", Infra: domain.NewInfraNames("proj-src0001")}
+	for _, change := range changes {
+		change(source)
+	}
 	if err := store.Create(source); err != nil {
 		t.Fatal(err)
 	}
@@ -94,17 +102,11 @@ func TestASourceThatIsNotSuitableIsRefusedBeforeAnyRow(t *testing.T) {
 		"mysql":       func(i *domain.DatabaseInstance) { i.DBType = domain.MySQL },
 		"a replica":   func(i *domain.DatabaseInstance) { i.Kind, i.SourceProjectID = domain.KindReadReplica, "proj-other" },
 		"no database": func(i *domain.DatabaseInstance) { i.NoDatabase = true },
-		"another org": func(i *domain.DatabaseInstance) { i.OrgID = "org2" },
 	}
 	for name, change := range cases {
 		t.Run(name, func(t *testing.T) {
 			builder := &fakeReplicaBuilder{}
-			svc, source := replicaSetup(t, builder)
-			stored, _ := svc.store.FindByProjectID(source)
-			change(stored)
-			if err := svc.store.Update(stored); err != nil {
-				t.Fatal(err)
-			}
+			svc, source := replicaSetup(t, builder, change)
 			_, err := svc.CreateReadReplica(context.Background(), source, ReplicaRequest{Name: "r"})
 			if !errors.Is(err, domain.ErrReplicaSourceUnsuitable) {
 				t.Fatalf("err = %v, want unsuitable", err)
@@ -154,5 +156,114 @@ func TestASourceWithReplicasCannotBeDeletedUntilTheyAreGone(t *testing.T) {
 	// The replica itself may be deleted at once.
 	if _, err := svc.ScheduleDeletion(ctx, replica.ProjectID, DeprovisionOptions{}); errors.Is(err, ErrSourceHasReplicas) {
 		t.Fatalf("a replica was refused as a source: %v", err)
+	}
+}
+
+// blindToReplicas is a store that reads no replicas, as a store racing another caller sees none yet.
+type blindToReplicas struct{ storage.InstanceStore }
+
+func (b blindToReplicas) FindReplicasOf(string) ([]*domain.DatabaseInstance, error) { return nil, nil }
+
+func (b blindToReplicas) CreateReplicaWithinLimit(replica *domain.DatabaseInstance, limit int) error {
+	return b.InstanceStore.(storage.ReplicaAdmitter).CreateReplicaWithinLimit(replica, limit)
+}
+
+func TestThePlansLimitIsEnforcedWhereTheRowIsWrittenNotOnAStaleCount(t *testing.T) {
+	svc, source := replicaSetup(t, &fakeReplicaBuilder{})
+	svc.store = blindToReplicas{svc.store}
+	if _, err := svc.CreateReadReplica(context.Background(), source, ReplicaRequest{Name: "one"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.CreateReadReplica(context.Background(), source, ReplicaRequest{Name: "two"}); !errors.Is(err, ErrReplicaLimitReached) {
+		t.Fatalf("a second replica when the count read none: %v, want the limit", err)
+	}
+}
+
+// storeOf hides everything of a store but the plain interface.
+type plainStore struct{ storage.InstanceStore }
+
+func TestAStoreThatCannotCountReplicasFailsClosed(t *testing.T) {
+	svc, source := replicaSetup(t, &fakeReplicaBuilder{})
+	svc.store = plainStore{svc.store}
+	if _, err := svc.CreateReadReplica(context.Background(), source, ReplicaRequest{Name: "r"}); !errors.Is(err, ErrReplicaStoreUnsupported) {
+		t.Fatalf("create: %v, want the store refused", err)
+	}
+	if err := svc.Deprovision(context.Background(), source); !errors.Is(err, ErrReplicaStoreUnsupported) {
+		t.Fatalf("a delete cannot know there are no replicas: %v, want refused", err)
+	}
+	if stored, _ := svc.store.FindByProjectID(source); stored == nil || stored.Status != string(domain.StatusActive) {
+		t.Fatalf("the source changed: %+v", stored)
+	}
+}
+
+func TestASourceWithAReplicaScheduledForDeletionSaysWhenItsGraceEnds(t *testing.T) {
+	svc, source := replicaSetup(t, &fakeReplicaBuilder{})
+	replica, err := svc.CreateReadReplica(context.Background(), source, ReplicaRequest{Name: "r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	due := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	stored, _ := svc.store.FindByProjectID(replica.ProjectID)
+	stored.Status, stored.DeletionDueAt = string(domain.StatusPendingDeletion), &due
+	if err := svc.store.Update(stored); err != nil {
+		t.Fatal(err)
+	}
+	err = svc.Deprovision(context.Background(), source)
+	if !errors.Is(err, ErrSourceHasReplicas) {
+		t.Fatalf("a source whose replica waits out its grace: %v, want still refused", err)
+	}
+	for _, want := range []string{replica.ProjectID, "scheduled for deletion", "2026-12-20T10:00:00Z"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("message %q lacks %q", err.Error(), want)
+		}
+	}
+}
+
+func TestAReplicaNameIsTrimmedAndBoundedAndTheDefaultFits(t *testing.T) {
+	svc, source := replicaSetup(t, &fakeReplicaBuilder{})
+	for name, want := range map[string]error{"   ": ErrInvalidReplicaName, strings.Repeat("x", 101): ErrInvalidReplicaName} {
+		if _, err := svc.CreateReadReplica(context.Background(), source, ReplicaRequest{Name: name}); !errors.Is(err, want) {
+			t.Errorf("name %.10q: %v, want %v", name, err, want)
+		}
+	}
+	trimmed, err := svc.CreateReadReplica(context.Background(), source, ReplicaRequest{Name: "  reports  "})
+	if err != nil || trimmed.ProjectName != "reports" {
+		t.Fatalf("trimmed = %+v, %v", trimmed, err)
+	}
+	longSvc, longSource := replicaSetup(t, &fakeReplicaBuilder{}, func(i *domain.DatabaseInstance) { i.ProjectName = strings.Repeat("y", 100) })
+	derived, err := longSvc.CreateReadReplica(context.Background(), longSource, ReplicaRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if utf8.RuneCountInString(derived.ProjectName) > domain.MaxProjectNameLength {
+		t.Fatalf("a default name of %d characters", utf8.RuneCountInString(derived.ProjectName))
+	}
+}
+
+func TestSweepingDueDeletionsTearsReplicasDownBeforeTheirSources(t *testing.T) {
+	h := newGraceHarness(t)
+	ctx := context.Background()
+	builder := &fakeReplicaBuilder{}
+	h.svc.SetReplicaBuilder(builder)
+	h.svc.SetBackgroundRunner(func(f func()) { f() })
+	setOrgTier(h.svc, "org1", domain.Standard)
+	replica, err := h.svc.CreateReadReplica(ctx, graceProject, ReplicaRequest{Name: "r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{replica.ProjectID, graceProject} {
+		stored, _ := h.store.FindByProjectID(id)
+		due := h.now.Add(-time.Hour)
+		stored.Status, stored.DeletionDueAt = string(domain.StatusPendingDeletion), &due
+		if err := h.store.Update(stored); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report := h.svc.RunDueDeletions(ctx)
+	if len(report.Failed) != 0 || len(report.Deleted) != 2 || report.Deleted[0] != replica.ProjectID {
+		t.Fatalf("report = %+v, want the replica first and nothing failed", report)
+	}
+	if h.row(t) != nil {
+		t.Fatal("the source is still there once its replica is gone")
 	}
 }

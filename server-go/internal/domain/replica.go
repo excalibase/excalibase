@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"slices"
 )
 
 // DatabaseKind says whether a database is a normal project or a read replica of another (EXC-956).
@@ -50,14 +51,12 @@ func ValidateReplicaKind(inst *DatabaseInstance) error {
 // ErrReplicaSourceUnsuitable is a source project a replica cannot stream from; the message names why.
 var ErrReplicaSourceUnsuitable = errors.New("this database cannot have a read replica")
 
-// ValidateReplicaSource checks a project can be streamed from on behalf of an org: it is the org's own, a
-// running Postgres primary with a database, and not a replica itself (a replica of a replica is refused).
-func ValidateReplicaSource(source *DatabaseInstance, orgID string) error {
+// ValidateReplicaSource checks a project can be streamed from: a running Postgres primary with a database,
+// not a replica itself (a replica of a replica is refused). Whose it is, is the route's project gate.
+func ValidateReplicaSource(source *DatabaseInstance) error {
 	switch {
 	case source == nil:
 		return fmt.Errorf("%w: no such project", ErrReplicaSourceUnsuitable)
-	case source.OrgID != orgID:
-		return fmt.Errorf("%w: it belongs to another organisation", ErrReplicaSourceUnsuitable)
 	case source.IsReadReplica():
 		return fmt.Errorf("%w: it is itself a read replica", ErrReplicaSourceUnsuitable)
 	case source.NoDatabase:
@@ -68,4 +67,21 @@ func ValidateReplicaSource(source *DatabaseInstance, orgID string) error {
 		return fmt.Errorf("%w: the database is %s, not running", ErrReplicaSourceUnsuitable, source.Status)
 	}
 	return nil
+}
+
+// ReplicasFirst orders databases so every read replica comes before any primary, keeping the order within
+// each kind. A teardown walking a list in this order never meets a source whose replicas are still there.
+func ReplicasFirst(instances []*DatabaseInstance) []*DatabaseInstance {
+	ordered := slices.Clone(instances)
+	slices.SortStableFunc(ordered, func(a, b *DatabaseInstance) int {
+		switch {
+		case a.IsReadReplica() == b.IsReadReplica():
+			return 0
+		case a.IsReadReplica():
+			return -1
+		default:
+			return 1
+		}
+	})
+	return ordered
 }

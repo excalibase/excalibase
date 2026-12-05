@@ -535,7 +535,8 @@ func (s *ProvisioningService) RunDueDeletions(ctx context.Context) DeletionSweep
 		return report
 	}
 	now := s.deletionClock()
-	for _, inst := range all {
+	// Replicas first: a source is refused while one still streams from it.
+	for _, inst := range domain.ReplicasFirst(all) {
 		if !deletionDue(inst, now) {
 			continue
 		}
@@ -547,6 +548,9 @@ func (s *ProvisioningService) RunDueDeletions(ctx context.Context) DeletionSweep
 			errors.Is(err, ErrDeletionNotDue):
 			// Another replica or a caller holds it, it is already gone, or it
 			// was cancelled or rescheduled since the list was read.
+		case errors.Is(err, ErrSourceHasReplicas):
+			// A replica that is not due yet holds it; a later pass finds it free.
+			log.Printf("deletion sweep: %s waits for its read replicas: %v", inst.ProjectID, err)
 		default:
 			log.Printf("deletion sweep: %s: %v", inst.ProjectID, err)
 			report.Failed = append(report.Failed, inst.ProjectID)

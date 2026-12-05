@@ -294,3 +294,17 @@ func (w *fakeWriter) UpdateDatabase(_ context.Context, inst *domain.DatabaseInst
 	}
 	return nil
 }
+
+// ContainerHoldsReplica says whether a database of the container is a read replica.
+func (p *Projects) ContainerHoldsReplica(_ context.Context, containerID string) (bool, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for id, container := range p.databases {
+		if container == containerID && p.replicas[id] {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+var _ storage.ContainerReplicaChecker = (*Projects)(nil)

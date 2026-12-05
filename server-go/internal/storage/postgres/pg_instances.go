@@ -418,6 +418,9 @@ func (s *Store) BeginDeletion(projectID string, deleteBackups *bool) (bool, erro
 	if err := storage.CheckNotBuilding(projectID, status, lastMoved, time.Now()); err != nil {
 		return false, err
 	}
+	if err := refuseWhileReplicasStream(tx, projectID); err != nil {
+		return false, err
+	}
 
 	effective, err := effectiveBackupIntent(projectID, status, recorded, deleteBackups)
 	if err != nil {
@@ -435,6 +438,20 @@ func (s *Store) BeginDeletion(projectID string, deleteBackups *bool) (bool, erro
 		return false, err
 	}
 	return effective, tx.Commit()
+}
+
+// refuseWhileReplicasStream is the check that makes the delete guard hold against a replica create racing
+// the claim: it runs under the source's row lock, where a replica that committed first is visible.
+func refuseWhileReplicasStream(q execQuerier, projectID string) error {
+	var streaming bool
+	if err := q.QueryRow(`SELECT EXISTS (SELECT 1 FROM database_instances WHERE kind = 'READ_REPLICA' AND source_project_id = $1)`,
+		projectID).Scan(&streaming); err != nil {
+		return fmt.Errorf("check for replicas: %w", err)
+	}
+	if streaming {
+		return fmt.Errorf("%w (%s)", storage.ErrSourceHasReplicas, projectID)
+	}
+	return nil
 }
 
 // effectiveBackupIntent resolves the backup decision now in force from what
@@ -1100,19 +1117,57 @@ func (s *Store) FindReplicasOf(sourceProjectID string) ([]*domain.DatabaseInstan
 
 var _ storage.ReplicaReader = (*Store)(nil)
 
-// requireReplicaSource keeps a replica to a source that exists, is a primary and belongs to the replica's own
-// organisation: the stream carries the source's data, so it never crosses organisations.
+// requireReplicaSource keeps a replica to a source that exists, is a running primary and belongs to the
+// replica's own organisation: the stream carries the source's data, so it never crosses organisations. The
+// source row is read FOR SHARE, so a delete claiming it (which takes the row FOR UPDATE) waits for this
+// transaction, and a source claimed first is no longer running here.
 func requireReplicaSource(q execQuerier, inst *domain.DatabaseInstance) error {
-	var sourceOrg, sourceKind string
-	err := q.QueryRow(`SELECT org_id, kind FROM database_instances WHERE project_id = $1`, inst.SourceProjectID).Scan(&sourceOrg, &sourceKind)
+	var sourceOrg, sourceKind, sourceStatus string
+	err := q.QueryRow(`SELECT org_id, kind, status FROM database_instances WHERE project_id = $1 FOR SHARE`,
+		inst.SourceProjectID).Scan(&sourceOrg, &sourceKind, &sourceStatus)
 	if errors.Is(err, sql.ErrNoRows) {
 		return storage.ErrReplicaSourceInvalid
 	}
 	if err != nil {
 		return fmt.Errorf("check the replica's source: %w", err)
 	}
-	if sourceOrg != inst.OrgID || sourceKind == string(domain.KindReadReplica) {
+	if sourceOrg != inst.OrgID || sourceKind == string(domain.KindReadReplica) || sourceStatus != string(domain.StatusActive) {
 		return storage.ErrReplicaSourceInvalid
 	}
 	return nil
 }
+
+// CreateReplicaWithinLimit inserts a read replica only while its source holds fewer than maxReplicas of
+// them. See storage.ReplicaAdmitter. The count and the insert run under the org's advisory lock that Create
+// takes, and the source row is held FOR SHARE until commit, so neither two creates nor a create and the
+// source's deletion can both win.
+func (s *Store) CreateReplicaWithinLimit(replica *domain.DatabaseInstance, maxReplicas int) error {
+	if err := domain.ValidateReplicaKind(replica); err != nil || !replica.IsReadReplica() {
+		return storage.ErrReplicaSourceInvalid
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin replica create: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
+	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock($1, hashtext($2))`, orgProjectLimitLockSpace, replica.OrgID); err != nil {
+		return fmt.Errorf("lock org project slots: %w", err)
+	}
+	if err := requireReplicaSource(tx, replica); err != nil {
+		return err
+	}
+	var held int
+	if err := tx.QueryRow(`SELECT COUNT(*) FROM database_instances WHERE kind = 'READ_REPLICA' AND source_project_id = $1`,
+		replica.SourceProjectID).Scan(&held); err != nil {
+		return fmt.Errorf("count the source's replicas: %w", err)
+	}
+	if held >= maxReplicas {
+		return storage.ErrReplicaLimitReached
+	}
+	if err := s.admitInsert(context.Background(), tx, replica, ""); err != nil {
+		return err
+	}
+	return s.announceCreated(replica, tx.Commit())
+}
+
+var _ storage.ReplicaAdmitter = (*Store)(nil)
