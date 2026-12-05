@@ -28,5 +28,5 @@ export function useRetrySuspension(onResult: (result: SuspendResult) => void) {
       setError(serverErrorMessage(failure, 'The retry failed'));
     }
   };
-  return { remember: setLast, retry: last ? retry : undefined, retrying: suspend.isPending || unsuspend.isPending, error };
+  return { remember: (request: SuspensionRequest) => { setLast(request); setError(undefined); }, retry: last ? retry : undefined, retrying: suspend.isPending || unsuspend.isPending, error };
 }
