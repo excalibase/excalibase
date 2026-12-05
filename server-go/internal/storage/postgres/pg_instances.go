@@ -58,6 +58,11 @@ func insertInstance(q execQuerier, inst *domain.DatabaseInstance, containerID st
 	if err := domain.ValidateReplicaKind(inst); err != nil {
 		return err
 	}
+	if inst.IsReadReplica() {
+		if err := requireReplicaSource(q, inst); err != nil {
+			return err
+		}
+	}
 	if containerID != "" {
 		if err := requireOneKindPerContainer(q, inst, containerID); err != nil {
 			return err
@@ -613,6 +618,27 @@ const (
 	deletion_scheduled_at, deletion_due_at, storage_size, no_database, mysql_version, copies,
 	cluster_name, vault_key, cdc_key, backup_prefix, secret_prefix, host_label, kind, source_project_id
 	FROM database_instances WHERE owner_id = $1`
+	// findReplicasOfSQL is the replicas that stream from one source project, by id (EXC-956).
+	findReplicasOfSQL = `SELECT
+	project_id, project_name, org_id, owner_id, database_type, tier, namespace,
+	deployment_mode,
+	host, read_only_host, port, database_name, username,
+	deletion_protection, pooler_enabled, pooler_host, ssl_mode,
+	webhook_url, postgres_version, documentdb, tags,
+	status, current_stage, current_step, failure_reason, failure_stage, failure_step, rollback_log,
+	deletion_step, deletion_error, deletion_delete_backups,
+	network_policy_enabled,
+	maintenance_window, maintenance_window_duration_min, auto_minor_version_upgrade,
+	backup_enabled, backup_schedule, backup_retention_days,
+	metrics_endpoint, grafana_dashboard_url,
+	restored_from_project_id, restored_from_backup_id,
+	last_active_at, last_xact_count, pause_reason,
+	pause_attempts, pause_last_attempt_at, pause_backup_id, pause_backup_at,
+	created_at, updated_at, last_health_check,
+	storage_class, parameters,
+	deletion_scheduled_at, deletion_due_at, storage_size, no_database, mysql_version, copies,
+	cluster_name, vault_key, cdc_key, backup_prefix, secret_prefix, host_label, kind, source_project_id
+	FROM database_instances WHERE kind = 'READ_REPLICA' AND source_project_id = $1 ORDER BY project_id`
 )
 
 func (s *Store) FindByProjectID(projectID string) (*domain.DatabaseInstance, error) {
@@ -1049,4 +1075,44 @@ func (s *Store) NamelessProjectIDs(orgID string) ([]string, error) {
 		ids = append(ids, id)
 	}
 	return ids, rows.Err()
+}
+
+// FindReplicasOf lists the read replicas that stream from a source project, whatever their status.
+func (s *Store) FindReplicasOf(sourceProjectID string) ([]*domain.DatabaseInstance, error) {
+	rows, err := s.db.Query(findReplicasOfSQL, sourceProjectID)
+	if err != nil {
+		return nil, fmt.Errorf("list the replicas of %s: %w", sourceProjectID, err)
+	}
+	defer rows.Close()
+	replicas := make([]*domain.DatabaseInstance, 0)
+	for rows.Next() {
+		inst, err := scanInstanceFrom(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan a replica of %s: %w", sourceProjectID, err)
+		}
+		replicas = append(replicas, inst)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate the replicas of %s: %w", sourceProjectID, err)
+	}
+	return replicas, nil
+}
+
+var _ storage.ReplicaReader = (*Store)(nil)
+
+// requireReplicaSource keeps a replica to a source that exists, is a primary and belongs to the replica's own
+// organisation: the stream carries the source's data, so it never crosses organisations.
+func requireReplicaSource(q execQuerier, inst *domain.DatabaseInstance) error {
+	var sourceOrg, sourceKind string
+	err := q.QueryRow(`SELECT org_id, kind FROM database_instances WHERE project_id = $1`, inst.SourceProjectID).Scan(&sourceOrg, &sourceKind)
+	if errors.Is(err, sql.ErrNoRows) {
+		return storage.ErrReplicaSourceInvalid
+	}
+	if err != nil {
+		return fmt.Errorf("check the replica's source: %w", err)
+	}
+	if sourceOrg != inst.OrgID || sourceKind == string(domain.KindReadReplica) {
+		return storage.ErrReplicaSourceInvalid
+	}
+	return nil
 }

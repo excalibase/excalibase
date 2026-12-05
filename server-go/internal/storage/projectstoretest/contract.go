@@ -17,6 +17,7 @@ const (
 	orgOne    = "org-1"
 	shopSpace = "ns-shop"
 	someID    = "prj-aaaaaaaaaaaa"
+	primaryDB = "db-primary"
 )
 
 var containerID = regexp.MustCompile(`^prj-[a-z2-7]{12}$`)
@@ -38,6 +39,8 @@ func Run(t *testing.T, newStore func(t *testing.T) storage.ProjectWriteStore) {
 		"a container takes a slot":                 containerTakesASlot,
 		"a teardown frees the slot":                teardownFreesTheSlot,
 		"a database in a container takes no slot":  databaseTakesNoSlot,
+		"a replica-only container takes no slot":   replicaContainerTakesNoSlot,
+		"a replica never shares a container":       replicaNeverSharesAContainer,
 	}
 	for name, run := range cases {
 		t.Run(name, func(t *testing.T) { run(t, newStore(t)) })
@@ -313,5 +316,65 @@ func onlyEmptyContainerIsDeleted(t *testing.T, store storage.ProjectWriteStore) 
 	write(t, store, func(w storage.ProjectWriter) error { return w.DeleteEmptyProject(ctx, empty.ID, storage.KeepBackups) })
 	if _, err := store.FindProject(ctx, empty.ID); !errors.Is(err, storage.ErrContainerNotFound) {
 		t.Fatalf("the empty container is gone: %v", err)
+	}
+}
+
+func newReplica(id, org, source string) *domain.DatabaseInstance {
+	replica := newDatabase(id, org)
+	replica.Kind, replica.SourceProjectID = domain.KindReadReplica, source
+	return replica
+}
+
+// A container holding only read replicas holds no project slot (EXC-956).
+func replicaContainerTakesNoSlot(t *testing.T, store storage.ProjectWriteStore) {
+	ctx := context.Background()
+	primary, replicaHome := newProject(orgOne), newProject(orgOne)
+	write(t, store, func(w storage.ProjectWriter) error {
+		if err := w.CreateProjectWithinLimit(ctx, primary, 2); err != nil {
+			return err
+		}
+		return w.InsertDatabase(ctx, newDatabase(primaryDB, orgOne), primary.ID)
+	})
+	write(t, store, func(w storage.ProjectWriter) error {
+		if err := w.CreateProject(ctx, replicaHome); err != nil {
+			return err
+		}
+		return w.InsertDatabase(ctx, newReplica("db-replica", orgOne, primaryDB), replicaHome.ID)
+	})
+	if err := createWithinLimit(store, orgOne, 2); err != nil {
+		t.Fatalf("one primary and one replica-only container with a limit of 2 leave a slot free: %v", err)
+	}
+	if err := createWithinLimit(store, orgOne, 2); !errors.Is(err, storage.ErrOrgProjectLimitReached) {
+		t.Fatalf("two primaries fill a limit of 2, the replica does not count: %v", err)
+	}
+}
+
+// A replica and a primary never share a container, in either order.
+func replicaNeverSharesAContainer(t *testing.T, store storage.ProjectWriteStore) {
+	ctx := context.Background()
+	withPrimary, withReplica := newProject(orgOne), newProject(orgOne)
+	write(t, store, func(w storage.ProjectWriter) error {
+		if err := w.CreateProject(ctx, withPrimary); err != nil {
+			return err
+		}
+		if err := w.InsertDatabase(ctx, newDatabase(primaryDB, orgOne), withPrimary.ID); err != nil {
+			return err
+		}
+		if err := w.CreateProject(ctx, withReplica); err != nil {
+			return err
+		}
+		return w.InsertDatabase(ctx, newReplica("db-replica", orgOne, primaryDB), withReplica.ID)
+	})
+	err := store.WithV2Writer(ctx, func(w storage.ProjectWriter) error {
+		return w.InsertDatabase(ctx, newReplica("db-replica-2", orgOne, primaryDB), withPrimary.ID)
+	})
+	if !errors.Is(err, storage.ErrReplicaSharesContainer) {
+		t.Fatalf("a replica into a primary's container: %v", err)
+	}
+	err = store.WithV2Writer(ctx, func(w storage.ProjectWriter) error {
+		return w.InsertDatabase(ctx, newDatabase("db-primary-2", orgOne), withReplica.ID)
+	})
+	if !errors.Is(err, storage.ErrReplicaSharesContainer) {
+		t.Fatalf("a primary into a replica's container: %v", err)
 	}
 }

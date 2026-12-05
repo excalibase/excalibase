@@ -570,3 +570,13 @@ func backfilled(inst *domain.DatabaseInstance) *domain.DatabaseInstance {
 	domain.BackfillInfra(copied)
 	return copied
 }
+
+// FindReplicasOf lists the read replicas that stream from a source project.
+func (s *Instances) FindReplicasOf(sourceProjectID string) ([]*domain.DatabaseInstance, error) {
+	if s.Err != nil {
+		return nil, s.Err
+	}
+	return storage.ReplicasOf(s.Items, sourceProjectID), nil
+}
+
+var _ storage.ReplicaReader = (*Instances)(nil)

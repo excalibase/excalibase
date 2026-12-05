@@ -19,6 +19,7 @@ type Projects struct {
 	mu        sync.Mutex
 	projects  map[string]domain.Project
 	databases map[string]string               // database id to container id
+	replicas  map[string]bool                 // database ids that are read replicas
 	backups   map[string]bool                 // containers a service backup still belongs to
 	retained  map[string]storage.BackupChoice // containers deleted with backups, and what was chosen for them
 	minted    int
@@ -41,7 +42,7 @@ func (p *Projects) RetainedChoice(containerID string) (storage.BackupChoice, boo
 
 // NewProjects returns an empty store.
 func NewProjects() *Projects {
-	return &Projects{projects: map[string]domain.Project{}, databases: map[string]string{}, backups: map[string]bool{}, retained: map[string]storage.BackupChoice{}}
+	return &Projects{projects: map[string]domain.Project{}, databases: map[string]string{}, replicas: map[string]bool{}, backups: map[string]bool{}, retained: map[string]storage.BackupChoice{}}
 }
 
 // FindProject reads one container.
@@ -111,18 +112,21 @@ func (p *Projects) ServicesOfProject(_ context.Context, projectID string) ([]dom
 func (p *Projects) WithV2Writer(_ context.Context, fn func(storage.ProjectWriter) error) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	scratch := &fakeWriter{store: p, projects: map[string]domain.Project{}, databases: map[string]string{}, live: true}
+	scratch := &fakeWriter{store: p, projects: map[string]domain.Project{}, databases: map[string]string{}, replicas: map[string]bool{}, live: true}
 	for id, project := range p.projects {
 		scratch.projects[id] = project
 	}
 	for id, container := range p.databases {
 		scratch.databases[id] = container
 	}
+	for id, replica := range p.replicas {
+		scratch.replicas[id] = replica
+	}
 	scratch.minted = p.minted
 	if err := fn(scratch); err != nil {
 		return err
 	}
-	p.projects, p.databases, p.minted = scratch.projects, scratch.databases, scratch.minted
+	p.projects, p.databases, p.replicas, p.minted = scratch.projects, scratch.databases, scratch.replicas, scratch.minted
 	return nil
 }
 
@@ -134,6 +138,7 @@ type fakeWriter struct {
 	live      bool
 	projects  map[string]domain.Project
 	databases map[string]string
+	replicas  map[string]bool
 	minted    int
 }
 
@@ -181,7 +186,7 @@ func (w *fakeWriter) CreateProjectWithinLimit(ctx context.Context, project *doma
 	}
 	held := 0
 	for _, other := range w.projects {
-		if other.OrgID == project.OrgID && other.DeletedAt == nil && !slices.Contains(storage.NonSlotContainerStatuses(), string(other.Status)) {
+		if other.OrgID == project.OrgID && other.DeletedAt == nil && !slices.Contains(storage.NonSlotContainerStatuses(), string(other.Status)) && !w.holdsOnlyReplicas(other.ID) {
 			held++
 		}
 	}
@@ -246,8 +251,38 @@ func (w *fakeWriter) InsertDatabase(_ context.Context, inst *domain.DatabaseInst
 	if _, taken := w.databases[inst.ProjectID]; taken {
 		return storage.ErrProjectExists
 	}
+	if w.mixesKinds(inst, projectID) {
+		return storage.ErrReplicaSharesContainer
+	}
 	w.databases[inst.ProjectID] = projectID
+	w.replicas[inst.ProjectID] = inst.IsReadReplica()
 	return nil
+}
+
+// mixesKinds says whether the container already holds a database of the other kind.
+func (w *fakeWriter) mixesKinds(inst *domain.DatabaseInstance, containerID string) bool {
+	for id, container := range w.databases {
+		if container == containerID && w.replicas[id] != inst.IsReadReplica() {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsOnlyReplicas says whether a container has databases and every one is a read replica: such a
+// container holds no project slot (EXC-956).
+func (w *fakeWriter) holdsOnlyReplicas(containerID string) bool {
+	held := false
+	for id, container := range w.databases {
+		if container != containerID {
+			continue
+		}
+		if !w.replicas[id] {
+			return false
+		}
+		held = true
+	}
+	return held
 }
 
 func (w *fakeWriter) UpdateDatabase(_ context.Context, inst *domain.DatabaseInstance) error {

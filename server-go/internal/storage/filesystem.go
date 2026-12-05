@@ -527,3 +527,12 @@ func (s *FileSystemStore) applyToRow(projectID string, apply func(*domain.Databa
 	}
 	return s.write(updated)
 }
+
+// FindReplicasOf lists the read replicas that stream from a source project.
+func (s *FileSystemStore) FindReplicasOf(sourceProjectID string) ([]*domain.DatabaseInstance, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return ReplicasOf(s.cache, sourceProjectID), nil
+}
+
+var _ ReplicaReader = (*FileSystemStore)(nil)

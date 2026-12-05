@@ -11,6 +11,9 @@ import (
 // ErrContainerNotFound is a project container that does not exist (or is gone).
 var ErrContainerNotFound = errors.New("project container not found")
 
+// ErrReplicaSourceInvalid refuses a read replica whose source does not exist, is another org's, or is itself a replica.
+var ErrReplicaSourceInvalid = errors.New("a read replica must stream from an existing primary of its own organisation")
+
 // ErrReplicaSharesContainer refuses mixing a read replica and a primary in one container: a replica's container holds no project slot.
 var ErrReplicaSharesContainer = errors.New("a read replica and a primary database cannot share a container")
 

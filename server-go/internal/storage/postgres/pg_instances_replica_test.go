@@ -106,3 +106,52 @@ func TestInstances_AReplicaWithoutALiveContainerHoldsNoSlot(t *testing.T) {
 		t.Fatalf("slots held = %d (%v), want 1", held, err)
 	}
 }
+
+func TestInstances_FindReplicasOfListsOnlyThatSourcesReplicas(t *testing.T) {
+	store := testStore(t)
+	source := instanceRow("proj-fr-src", "org-fr")
+	other := instanceRow("proj-fr-other", "org-fr")
+	second := instanceRow("proj-fr-rep2", "org-fr")
+	first := instanceRow("proj-fr-rep1", "org-fr")
+	stranger := instanceRow("proj-fr-rep-other", "org-fr")
+	second.Kind, second.SourceProjectID = domain.KindReadReplica, source.ProjectID
+	first.Kind, first.SourceProjectID = domain.KindReadReplica, source.ProjectID
+	stranger.Kind, stranger.SourceProjectID = domain.KindReadReplica, other.ProjectID
+	for _, inst := range []*domain.DatabaseInstance{source, other, second, first, stranger} {
+		if err := store.Create(inst); err != nil {
+			t.Fatalf("Create %s: %v", inst.ProjectID, err)
+		}
+	}
+	got, err := store.FindReplicasOf(source.ProjectID)
+	if err != nil || len(got) != 2 || got[0].ProjectID != first.ProjectID || got[1].ProjectID != second.ProjectID {
+		t.Fatalf("replicas = %v, %v; want rep1 then rep2", got, err)
+	}
+	if none, err := store.FindReplicasOf(first.ProjectID); err != nil || len(none) != 0 {
+		t.Fatalf("a replica has no replicas: %v, %v", none, err)
+	}
+}
+
+func TestInstances_AReplicaNeedsARealPrimaryOfItsOwnOrg(t *testing.T) {
+	store := testStore(t)
+	source := instanceRow("proj-so-src", "org-so")
+	theirs := instanceRow("proj-so-theirs", "org-so-other")
+	middle := instanceRow("proj-so-mid", "org-so")
+	middle.Kind, middle.SourceProjectID = domain.KindReadReplica, source.ProjectID
+	for _, inst := range []*domain.DatabaseInstance{source, theirs, middle} {
+		if err := store.Create(inst); err != nil {
+			t.Fatalf("Create %s: %v", inst.ProjectID, err)
+		}
+	}
+	cases := map[string]string{
+		"a source that does not exist": "proj-so-missing",
+		"another org's source":         theirs.ProjectID,
+		"a replica as the source":      middle.ProjectID,
+	}
+	for name, sourceID := range cases {
+		replica := instanceRow("proj-so-rep-"+string(rune('a'+len(name)%20)), "org-so")
+		replica.Kind, replica.SourceProjectID = domain.KindReadReplica, sourceID
+		if err := store.Create(replica); !errors.Is(err, storage.ErrReplicaSourceInvalid) {
+			t.Errorf("%s: %v, want the source refused", name, err)
+		}
+	}
+}

@@ -220,6 +220,9 @@ func (s *ProvisioningService) admitDeletion(ctx context.Context, projectID strin
 	if err != nil || inst == nil {
 		return true, nil, fmt.Errorf("%w: %s", ErrProjectNotFound, projectID)
 	}
+	if err := s.refuseSourceWithReplicas(projectID); err != nil {
+		return true, nil, err
+	}
 	if inst.Status == string(domain.StatusPendingDeletion) {
 		scheduled, err := s.updatePendingChoice(ctx, inst, opts)
 		return true, scheduled, err
