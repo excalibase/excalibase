@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"strings"
 	"testing"
 
@@ -22,6 +23,14 @@ func seedReader(h *rotationHarness) {
 	}
 }
 
+// replicaClusterWithPrimary is the replica's CNPG cluster as the operator reports it.
+func replicaClusterWithPrimary(id, primary string) *unstructured.Unstructured {
+	return &unstructured.Unstructured{Object: map[string]any{
+		"metadata": map[string]any{"name": id + postgresClusterSuffix, "namespace": "org1-" + id},
+		"status":   map[string]any{"currentPrimary": primary},
+	}}
+}
+
 // addReplicaOf adds a live replica of the rotated project with its own filed copy of the read-only login, as
 // the builder files it.
 func addReplicaOf(t *testing.T, h *rotationHarness, id, status string) string {
@@ -33,6 +42,7 @@ func addReplicaOf(t *testing.T, h *rotationHarness, id, status string) string {
 	}
 	// The real store lists replicas; the harness's failing wrapper does not.
 	h.svc.store = h.store
+	h.kube.CRDs["org1-"+id+"/"+id+postgresClusterSuffix] = replicaClusterWithPrimary(id, id+"-postgres-1")
 	path := "projects/" + id + "/credentials/" + roleReader
 	h.vault.data[path] = map[string]string{"host": id + ".svc", "port": "5432", "database": "app", "username": roleReader, "password": "stale-" + id}
 	return path
@@ -204,7 +214,7 @@ func TestRotation_EndsTheReadersSessionsOnTheReplicaAfterItReplayedTheRotation(t
 	if _, err := h.svc.RotateCredentials(context.Background(), rotProject); err != nil {
 		t.Fatal(err)
 	}
-	replicaPod := "org1-rot-rep/" + domain.NewInfraNames("rot-rep").PostgresPrimaryPod()
+	replicaPod := "org1-rot-rep/rot-rep-postgres-1"
 	if countOf(h.kube.Calls, "ExecInPod:"+replicaPod) != 1 {
 		t.Fatalf("calls %v", h.kube.Calls)
 	}
@@ -287,6 +297,56 @@ func TestRotation_ASourcePositionThatCannotBeReadLeavesTheReplicaStale(t *testin
 		}
 		return answer(pod, cmd)
 	}
+	got, err := h.svc.RotateCredentials(context.Background(), rotProject)
+	if err != nil || len(got.StaleReplicas) != 1 || got.StaleReplicas[0].Reason != domain.StaleReasonReplayLate {
+		t.Fatalf("%v %+v", err, got)
+	}
+}
+
+// A replica still copying has filed nothing and holds no sessions: it is left to the builder, which files the
+// password the source holds when the copy ends. It is not stale and nothing is announced for it.
+func TestRotation_AReplicaStillCopyingIsLeftAloneAndNotReportedStale(t *testing.T) {
+	h := newRotationHarness(t)
+	seedReader(h)
+	h.clusterWithReplicas()
+	h.readRoleOn()
+	path := addReplicaOf(t, h, "rot-rep", "PROVISIONING")
+	delete(h.vault.data, path)
+	got, err := h.svc.RotateCredentials(context.Background(), rotProject)
+	if err != nil || len(got.StaleReplicas) != 0 {
+		t.Fatalf("%v %+v", err, got)
+	}
+	if announcedFor(h.events.events, "rot-rep") != 0 {
+		t.Error("a replica that holds no login was announced")
+	}
+	if countOf(h.kube.Calls, "ExecInPod:org1-rot-rep/rot-rep-postgres-1") != 0 {
+		t.Errorf("a replica that is still copying was reached: %v", h.kube.Calls)
+	}
+}
+
+// The replica's primary is whichever pod the operator says, not the first ordinal.
+func TestRotation_EndsTheSessionsOnTheReplicasCurrentPrimary(t *testing.T) {
+	h := newRotationHarness(t)
+	seedReader(h)
+	h.clusterWithReplicas()
+	h.readRoleOn()
+	addReplicaOf(t, h, "rot-rep", "ACTIVE")
+	h.kube.CRDs["org1-rot-rep/rot-rep"+postgresClusterSuffix] = replicaClusterWithPrimary("rot-rep", "rot-rep-postgres-2")
+	if _, err := h.svc.RotateCredentials(context.Background(), rotProject); err != nil {
+		t.Fatal(err)
+	}
+	if countOf(h.kube.Calls, "ExecInPod:org1-rot-rep/rot-rep-postgres-2") != 1 || countOf(h.kube.Calls, "ExecInPod:org1-rot-rep/rot-rep-postgres-1") != 0 {
+		t.Fatalf("calls %v", h.kube.Calls)
+	}
+}
+
+func TestRotation_AReplicaClusterThatReportsNoPrimaryIsStaleWithTheReplayReason(t *testing.T) {
+	h := newRotationHarness(t)
+	seedReader(h)
+	h.clusterWithReplicas()
+	h.readRoleOn()
+	addReplicaOf(t, h, "rot-rep", "ACTIVE")
+	delete(h.kube.CRDs, "org1-rot-rep/rot-rep"+postgresClusterSuffix)
 	got, err := h.svc.RotateCredentials(context.Background(), rotProject)
 	if err != nil || len(got.StaleReplicas) != 1 || got.StaleReplicas[0].Reason != domain.StaleReasonReplayLate {
 		t.Fatalf("%v %+v", err, got)

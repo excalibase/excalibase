@@ -58,10 +58,16 @@ func (s *ProvisioningService) refileReplicaReaders(ctx context.Context, source *
 // bringReplicaUpToDate files the new login, tells the platform, and ends the reader's old sessions on the
 // replica. It answers the reason it could not, or nothing.
 func (s *ProvisioningService) bringReplicaUpToDate(ctx context.Context, replica *domain.DatabaseInstance, password string, unreadable bool, position string) string {
+	record, filed := s.filedReaderRecord(replica)
+	if !filed && replica.Status == string(domain.StatusProvisioning) {
+		// Still copying: nothing is filed and no session exists. The builder files the password the source
+		// holds when the copy ends.
+		return ""
+	}
 	if unreadable {
 		return domain.StaleReasonReadFailed
 	}
-	if err := s.refileReplicaReader(replica, password); err != nil {
+	if err := s.refileReplicaReader(replica, record, filed, password); err != nil {
 		log.Printf("read replica %s: re-file the read-only login after a rotation: %v", replica.ProjectID, err)
 		return domain.StaleReasonRefileFailed
 	}
@@ -109,7 +115,16 @@ func (s *ProvisioningService) endReplicaReaderSessions(ctx context.Context, repl
 	case unreadWritePosition:
 		return errors.New("the source's write position could not be read")
 	}
-	_, err := s.k8sClient.ExecInPodStdin(ctx, replica.Namespace, replica.Infra.PostgresPrimaryPod(), defaultPostgresSuperuser, sessionPsql,
+	cluster, err := s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, replica.Namespace, replica.Infra.PostgresCluster())
+	if err != nil {
+		return fmt.Errorf("read the replica's cluster: %w", err)
+	}
+	// Whichever pod the operator names, not the first ordinal: a failover moves it.
+	primary, _, _ := unstructured.NestedString(cluster.Object, cnpgStatusField, currentPrimaryField)
+	if primary == "" {
+		return errors.New("the replica's cluster reports no primary")
+	}
+	_, err = s.k8sClient.ExecInPodStdin(ctx, replica.Namespace, primary, defaultPostgresSuperuser, sessionPsql,
 		awaitReplaySQL(position)+terminateRoleSessionsSQL(roleReader))
 	return err
 }
@@ -129,21 +144,21 @@ func holdsLiveReader(replica *domain.DatabaseInstance) bool {
 	return !domain.IsDeletionStatus(replica.Status) && replica.Status != replicaFailed
 }
 
+// filedReaderRecord is the read-only login the replica's project has filed, if any.
+func (s *ProvisioningService) filedReaderRecord(replica *domain.DatabaseInstance) (map[string]string, bool) {
+	record, err := s.vault.Get(vaultCredentialPath(replica.ProjectID, roleReader))
+	return record, err == nil && len(record) > 0
+}
+
 // refileReplicaReader writes the new password into the replica's filed record. A replica that should have a
 // record and has none is an error: it would otherwise stay unreachable with nobody told.
-func (s *ProvisioningService) refileReplicaReader(replica *domain.DatabaseInstance, password string) error {
-	path := vaultCredentialPath(replica.ProjectID, roleReader)
-	record, err := s.vault.Get(path)
-	if err != nil || len(record) == 0 {
-		if replica.Status == string(domain.StatusProvisioning) {
-			// Not filed yet: the builder files the password the source holds when its copy ends.
-			return nil
-		}
-		return fmt.Errorf("read the replica's filed login: %w", errors.Join(err, errNoFiledReaderLogin))
+func (s *ProvisioningService) refileReplicaReader(replica *domain.DatabaseInstance, record map[string]string, filed bool, password string) error {
+	if !filed {
+		return fmt.Errorf("read the replica's filed login: %w", errNoFiledReaderLogin)
 	}
 	updated := maps.Clone(record)
 	updated[recordPasswordKey] = password
-	return s.vault.Put(path, updated)
+	return s.vault.Put(vaultCredentialPath(replica.ProjectID, roleReader), updated)
 }
 
 var errNoFiledReaderLogin = errors.New("no read-only login is filed for the replica")

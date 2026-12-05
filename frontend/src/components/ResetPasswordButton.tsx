@@ -23,11 +23,12 @@ interface Stale {
 
 const hasStale = (stale: Stale) => stale.replicas.length > 0 || stale.unchecked;
 
-// What each reason code means to the person reading it.
+// What each reason code means to the person reading it, and what is still wrong: a login that could not be
+// saved still has the old password, while a replica that had not caught up only still has old sessions open.
 const REASON_TEXT: Record<StaleReplicaReason, string> = {
-  read_failed: 'the new login could not be read',
-  refile_failed: 'the new login could not be saved',
-  replay_timeout: 'the replica had not caught up in time',
+  read_failed: 'the new login could not be read, so its saved read-only login still has the old password',
+  refile_failed: 'the new login could not be saved, so its saved read-only login still has the old password',
+  replay_timeout: 'the new login is saved, but the replica had not caught up in time, so sessions opened with the old password may still be open',
 };
 
 // A rotation that changed the read-only login but could not bring some replicas up to date: those replicas
@@ -40,10 +41,7 @@ function StaleReplicasWarning({ stale, onDismiss }: { readonly stale: Stale; rea
         <p>The read replicas could not be checked, so some may still hold the old read-only password. It is saved again on the next rotation.</p>
       ) : (
         <>
-          <p>
-            Their saved read-only login still has the old password, so reads through them fail until it is saved again.
-            It is saved again on the next rotation:
-          </p>
+          <p>These replicas are not fully up to date. The next rotation brings them up to date:</p>
           <ul className="list-disc pl-5 text-xs">
             {stale.replicas.map((replica) => (
               <li key={replica.replicaId}><span className="font-mono">{replica.replicaId}</span>: {REASON_TEXT[replica.reason] ?? replica.reason}</li>

@@ -110,10 +110,11 @@ describe('ResetPasswordButton', () => {
     expect(warning).toHaveAttribute('role', 'alert');
     expect(warning).toHaveTextContent('proj-rep-1');
     expect(warning).toHaveTextContent('proj-rep-2');
-    expect(warning).toHaveTextContent(/old password/i);
     expect(warning).toHaveTextContent(/next rotation/i);
-    expect(warning).toHaveTextContent(/could not be saved/i);
-    expect(warning).toHaveTextContent(/had not caught up/i);
+    const [saved, late] = Array.from(warning.querySelectorAll('li'));
+    expect(saved).toHaveTextContent(/could not be saved.*still has the old password/i);
+    expect(late).toHaveTextContent(/had not caught up.*sessions opened with the old password/i);
+    expect(late).not.toHaveTextContent(/still has the old password/i);
     await user.click(screen.getByRole('button', { name: /i've saved it/i }));
     expect(screen.getByTestId('stale-replicas')).toHaveTextContent('proj-rep-2');
     await user.click(screen.getByRole('button', { name: /dismiss/i }));
