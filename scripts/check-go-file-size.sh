@@ -29,8 +29,8 @@ parse() { # file, name of the associative array to fill
   local -n target="$2"
   while IFS= read -r line || [ -n "$line" ]; do
     [ -z "$line" ] && continue
-    if ! [[ "$line" =~ ^([0-9]+)\ ([^[:space:]]+)$ ]]; then
-      fail "$file: not '<lines> <path>': $line"
+    if ! [[ "$line" =~ ^([1-9][0-9]{0,6})\ ([^[:space:]]+)$ ]]; then
+      fail "$file: not '<lines> <path>' (lines 1 to 9999999, no leading zero): $line"
       continue
     fi
     if [ -n "${target[${BASH_REMATCH[2]}]:-}" ]; then
@@ -41,9 +41,14 @@ parse() { # file, name of the associative array to fill
   done <"$file"
 }
 
+[ -f "$exceptions" ] || { echo "::error::$exceptions is missing: the check has nothing to compare against"; exit 1; }
+if [ -n "$base" ] && [ ! -f "$base" ]; then
+  echo "::error::the base exceptions file $base is missing"
+  exit 1
+fi
 declare -A recorded=() was=()
 parse "$exceptions" recorded
-if [ -n "$base" ] && [ -f "$base" ]; then
+if [ -n "$base" ]; then
   parse "$base" was
   for path in "${!recorded[@]}"; do
     if [ -z "${was[$path]:-}" ]; then

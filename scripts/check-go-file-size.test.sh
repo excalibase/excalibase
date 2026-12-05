@@ -90,6 +90,13 @@ grep -q 'twice' <<<"$out" || fail "a duplicate must be called one"
 
 echo "not a line" >exceptions.txt
 refuses "a malformed exceptions line" exceptions.txt
+for bad in "99999999999999999999 pkg/dup.go" "0801 pkg/dup.go" "0 pkg/dup.go" "-5 pkg/dup.go" "8010000 pkg/dup.go"; do
+  echo "$bad" >exceptions.txt
+  refuses "the entry '$bad', a size no line count can be compared with" exceptions.txt
+done
+refuses "a head exceptions file that is missing" no-such-exceptions.txt
+: >exceptions.txt
+refuses "a base exceptions file that is missing" exceptions.txt no-such-base.txt
 git rm -q -f pkg/dup.go
 : >exceptions.txt
 
