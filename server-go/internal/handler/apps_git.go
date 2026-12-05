@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
@@ -207,8 +208,10 @@ func writeAppGitError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, apphost.ErrAppNotFound):
 		httpError(w, errNotFound, http.StatusNotFound)
-	case errors.Is(err, sitebuilds.ErrAppPreviewsOff):
+	case errors.Is(err, sitebuilds.ErrAppPreviewsOff), errors.Is(err, apppreviews.ErrNotFound):
 		httpError(w, errNotFound, http.StatusNotFound)
+	case errors.Is(err, apppreviews.ErrRemoving):
+		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, sitebuilds.ErrAppBuildsOff):
 		httpError(w, err.Error(), http.StatusServiceUnavailable)
 	case errors.As(err, &limited):

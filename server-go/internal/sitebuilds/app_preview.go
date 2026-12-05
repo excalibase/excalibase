@@ -59,6 +59,60 @@ func (s *Service) AppPreviewSettings(ctx context.Context, projectID, appID strin
 	return connection.Previews.normalised(), nil
 }
 
+// AppPreviewOverview is an app's preview settings with its previews and the project's use of its plan.
+type AppPreviewOverview struct {
+	PreviewSettings
+	Previews []*apppreviews.Preview `json:"previews"`
+	Used     int                    `json:"used"`
+	Max      int                    `json:"max"`
+}
+
+// previewsOnFor answers once previews of apps are on and the app exists, connected or not: a preview outlives
+// a disconnect until it is removed, so it must stay listable and removable.
+func (s *Service) previewsOnFor(ctx context.Context, projectID, appID string) error {
+	if err := s.mustApp(ctx, projectID, appID); err != nil {
+		return err
+	}
+	if !s.appPreviewsOn(ctx) {
+		return ErrAppPreviewsOff
+	}
+	return nil
+}
+
+// AppPreviewOverview is the settings, the previews and the plan's use, for the app's previews card.
+func (s *Service) AppPreviewOverview(ctx context.Context, projectID, appID string) (*AppPreviewOverview, error) {
+	if err := s.previewsOnFor(ctx, projectID, appID); err != nil {
+		return nil, err
+	}
+	overview := &AppPreviewOverview{PreviewSettings: PreviewSettings{Mode: PreviewModeOff}, Previews: []*apppreviews.Preview{}}
+	connection, err := s.store.GetAppConnection(ctx, projectID, appID)
+	if err != nil {
+		return nil, err
+	}
+	if connection != nil {
+		overview.PreviewSettings = connection.Previews.normalised()
+	}
+	if !s.appPreviewsWired() {
+		return overview, nil
+	}
+	if overview.Previews, err = s.apps.Previews.List(ctx, projectID, appID); err != nil {
+		return nil, err
+	}
+	overview.Used, overview.Max, err = s.apps.Previews.Usage(ctx, projectID)
+	return overview, err
+}
+
+// RemoveAppPreview takes one preview of the app down now; a later push to its pull request makes it again.
+func (s *Service) RemoveAppPreview(ctx context.Context, projectID, appID, previewID string) error {
+	if err := s.previewsOnFor(ctx, projectID, appID); err != nil {
+		return err
+	}
+	if !s.appPreviewsWired() {
+		return ErrAppPreviewsOff
+	}
+	return s.apps.Previews.Remove(ctx, projectID, appID, previewID)
+}
+
 // SetAppPreviewMode chooses which pull requests of the app's repository get a preview. Pull requests
 // is the only mode an app offers besides off: a preview is a running container, never one per branch.
 func (s *Service) SetAppPreviewMode(ctx context.Context, projectID, appID, mode string) (PreviewSettings, error) {
@@ -95,6 +149,11 @@ type AppPreviews interface {
 	// Ready and Fail record a preview build's outcome on its row.
 	Ready(ctx context.Context, projectID, appID, id, deployedSHA string) (*apppreviews.Preview, error)
 	Fail(ctx context.Context, projectID, id, reason string) error
+	// List, Usage and Remove are what the app's previews card shows and does: the previews, the project's use of
+	// its plan, and one removal.
+	List(ctx context.Context, projectID, appID string) ([]*apppreviews.Preview, error)
+	Usage(ctx context.Context, projectID string) (used, allowed int, err error)
+	Remove(ctx context.Context, projectID, appID, id string) error
 }
 
 // appPreviewsWired is whether this service can make and remove previews of apps at all.

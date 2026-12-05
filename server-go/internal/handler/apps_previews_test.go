@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 )
@@ -44,6 +46,7 @@ func appPreviewRequest(method, path, rung, body string) *http.Request {
 var appPreviewRoutes = []struct{ method, path string }{
 	{"GET", "/api/projects/p1/apps/a1/previews"}, {"PUT", "/api/projects/p1/apps/a1/previews/mode"},
 	{"PUT", "/api/projects/p1/apps/a1/previews/access"}, {"PUT", "/api/projects/p1/apps/a1/previews/variables"},
+	{"DELETE", "/api/projects/p1/apps/a1/previews/pv1"},
 }
 
 // With the apppreviews flag off every preview route answers as if it were never mounted.
@@ -225,5 +228,86 @@ func TestAppPreviews_VariablesRouteRefusesBadJSONAndHugeBodies(t *testing.T) {
 	router.ServeHTTP(recorder, appPreviewRequest("PUT", "/api/projects/p1/apps/a1/previews/variables", "admin", `{"variables":[],"pad":"`+strings.Repeat("x", 2<<20)+`"}`))
 	if recorder.Code != http.StatusBadRequest {
 		t.Fatalf("huge body = %d", recorder.Code)
+	}
+}
+
+// previewKeeper stands in for the previews of apps: what the card lists and removes.
+type previewKeeper struct {
+	sitebuilds.AppPreviews
+	listed    []*apppreviews.Preview
+	removed   []string
+	removeErr error
+}
+
+func (k *previewKeeper) List(context.Context, string, string) ([]*apppreviews.Preview, error) {
+	return k.listed, nil
+}
+func (k *previewKeeper) Usage(context.Context, string) (int, int, error) {
+	return len(k.listed), 3, nil
+}
+func (k *previewKeeper) Remove(_ context.Context, _, _, id string) error {
+	k.removed = append(k.removed, id)
+	return k.removeErr
+}
+
+func keeperRouter(keeper *previewKeeper) http.Handler {
+	store := &previewStore{connection: &sitebuilds.AppConnection{}}
+	service := sitebuilds.NewService(store, nil, nil, nil, nil, sitebuilds.Options{Mode: sitebuilds.ModeOn})
+	service.EnableApps(sitebuilds.AppSupport{Apps: previewApps{}, Previews: keeper,
+		Flags: features.NewStatic(features.AppGitBuilds, features.AppPreviews)})
+	return appPreviewRouter(service, true, nil)
+}
+
+func TestAppPreviews_TheReadListsThePreviewsAndThePlansUse(t *testing.T) {
+	keeper := &previewKeeper{listed: []*apppreviews.Preview{{ID: "pv1", AppID: "a1", Number: 9, Hostname: "pv--x.apps.test", Status: apppreviews.StatusReady}}}
+	recorder := httptest.NewRecorder()
+	keeperRouter(keeper).ServeHTTP(recorder, appPreviewRequest("GET", "/api/projects/p1/apps/a1/previews", "viewer", ""))
+	var overview struct {
+		Mode     string `json:"mode"`
+		Used     int    `json:"used"`
+		Max      int    `json:"max"`
+		Previews []struct {
+			ID     string `json:"id"`
+			Number int    `json:"number"`
+		} `json:"previews"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &overview); err != nil || recorder.Code != http.StatusOK {
+		t.Fatalf("%d %s %v", recorder.Code, recorder.Body.String(), err)
+	}
+	if overview.Mode != "off" || overview.Used != 1 || overview.Max != 3 || len(overview.Previews) != 1 || overview.Previews[0].Number != 9 {
+		t.Fatalf("%+v", overview)
+	}
+}
+
+func TestAppPreviews_RemoveNeedsADeveloperAndTakesThePreviewDown(t *testing.T) {
+	keeper := &previewKeeper{}
+	router := keeperRouter(keeper)
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, appPreviewRequest("DELETE", "/api/projects/p1/apps/a1/previews/pv1", "viewer", ""))
+	if recorder.Code != http.StatusForbidden || len(keeper.removed) != 0 {
+		t.Fatalf("a viewer removed a preview: %d %v", recorder.Code, keeper.removed)
+	}
+	recorder = httptest.NewRecorder()
+	router.ServeHTTP(recorder, appPreviewRequest("DELETE", "/api/projects/p1/apps/a1/previews/pv1", "developer", ""))
+	if recorder.Code != http.StatusNoContent || len(keeper.removed) != 1 || keeper.removed[0] != "pv1" {
+		t.Fatalf("%d %v", recorder.Code, keeper.removed)
+	}
+}
+
+func TestAppPreviews_RemoveSaysNotFoundForAPreviewThatIsNotThere(t *testing.T) {
+	keeper := &previewKeeper{removeErr: apppreviews.ErrNotFound}
+	recorder := httptest.NewRecorder()
+	keeperRouter(keeper).ServeHTTP(recorder, appPreviewRequest("DELETE", "/api/projects/p1/apps/a1/previews/pv1", "developer", ""))
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("= %d", recorder.Code)
+	}
+}
+
+func TestAppPreviews_RemoveOfAPreviewAlreadyGoingIsAConflict(t *testing.T) {
+	keeper := &previewKeeper{removeErr: apppreviews.ErrRemoving}
+	recorder := httptest.NewRecorder()
+	keeperRouter(keeper).ServeHTTP(recorder, appPreviewRequest("DELETE", "/api/projects/p1/apps/a1/previews/pv1", "developer", ""))
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("= %d", recorder.Code)
 	}
 }

@@ -22,6 +22,7 @@ func (h *AppGitHandler) PreviewRoutes(r chi.Router, developer, admin, dark func(
 	r.With(dark, developer).Put("/previews/mode", h.on(h.setPreviewMode))
 	r.With(dark, admin).Put("/previews/access", h.on(h.setPreviewAccess))
 	r.With(dark, admin).Put("/previews/variables", h.on(h.setPreviewVariables))
+	r.With(dark, developer).Delete("/previews/{previewId}", h.on(h.removePreview))
 }
 
 // maxPreviewVariablesBody bounds a request: fifty variables of a few KiB each, with room for the JSON.
@@ -83,12 +84,28 @@ func (h *AppGitHandler) previewSettings(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	settings, err := h.builds.AppPreviewSettings(r.Context(), projectID, appID)
+	overview, err := h.builds.AppPreviewOverview(r.Context(), projectID, appID)
 	if err != nil {
 		writeAppGitError(w, err)
 		return
 	}
-	writeJSON(w, settings)
+	writeJSON(w, overview)
+}
+
+func (h *AppGitHandler) removePreview(w http.ResponseWriter, r *http.Request) {
+	projectID, appID, ok := projectApp(w, r)
+	if !ok {
+		return
+	}
+	previewID, ok := sitePathID(w, r, "previewId")
+	if !ok {
+		return
+	}
+	if err := h.builds.RemoveAppPreview(r.Context(), projectID, appID, previewID); err != nil {
+		writeAppGitError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *AppGitHandler) setPreviewMode(w http.ResponseWriter, r *http.Request) {

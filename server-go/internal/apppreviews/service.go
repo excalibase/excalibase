@@ -376,6 +376,27 @@ func (s *Service) stillWanted(ctx context.Context, preview *Preview) (*Preview, 
 	return nil, ErrRemoving
 }
 
+// List answers the previews of an app the project holds, newest first as the store orders them.
+func (s *Service) List(ctx context.Context, projectID, appID string) ([]*Preview, error) {
+	app, err := s.apps.Get(projectID, appID)
+	if errors.Is(err, apphost.ErrAppNotFound) || (err == nil && app == nil) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.store.List(ctx, projectID, appID)
+}
+
+// Usage is how many previews the project holds, those being removed included, and how many its plan allows.
+func (s *Service) Usage(ctx context.Context, projectID string) (used, allowed int, err error) {
+	if used, err = s.store.Count(ctx, projectID); err != nil {
+		return 0, 0, err
+	}
+	allowed, err = s.limits.MaxAppPreviews(ctx, projectID)
+	return used, allowed, err
+}
+
 // Remove takes a preview away: its hidden app, workload and route first, then its row. A teardown that
 // fails leaves the row REMOVING, never dropped while a container may still run; a later removal finishes it.
 func (s *Service) Remove(ctx context.Context, projectID, appID, id string) error {

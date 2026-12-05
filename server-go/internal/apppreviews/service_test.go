@@ -34,6 +34,7 @@ type fakeStore struct {
 	openErr     error
 	openedCount int
 	listed      []*Preview
+	counted     int
 	ready       map[string]string
 	// due is what the sweep finds; claimErr answers a claim per preview id.
 	due       []*Preview
@@ -92,7 +93,7 @@ func (f *fakeStore) Get(_ context.Context, _, appID, id string) (*Preview, error
 	return f.held, nil
 }
 func (f *fakeStore) List(context.Context, string, string) ([]*Preview, error) { return f.listed, nil }
-func (f *fakeStore) Count(context.Context, string) (int, error)               { return 0, nil }
+func (f *fakeStore) Count(context.Context, string) (int, error)               { return f.counted, nil }
 func (f *fakeStore) MarkRemoving(_ context.Context, _, id string) error {
 	fakeMu.Lock()
 	defer fakeMu.Unlock()
@@ -680,5 +681,25 @@ func TestOpen_AProjectStoppedWhileTheRowWasMadeTakesTheRowBack(t *testing.T) {
 	}
 	if len(store.removing) != 1 || len(store.deleted) != 1 || len(apps.siblings) != 0 {
 		t.Fatalf("removing %v deleted %v siblings %v: the row must not outlive the refusal", store.removing, store.deleted, apps.siblings)
+	}
+}
+
+func TestListAndUsage_AnswerThePreviewsAndWhatThePlanAllows(t *testing.T) {
+	store := &fakeStore{listed: []*Preview{{ID: "pv1", AppID: testApp, Number: 4}}, counted: 2}
+	service := newService(store, "web", 3)
+	previews, err := service.List(context.Background(), testProject, testApp)
+	if err != nil || len(previews) != 1 || previews[0].ID != "pv1" {
+		t.Fatalf("%v %v", previews, err)
+	}
+	used, allowed, err := service.Usage(context.Background(), testProject)
+	if err != nil || used != 2 || allowed != 3 {
+		t.Fatalf("used %d of %d, %v", used, allowed, err)
+	}
+}
+
+func TestList_AnAppTheProjectDoesNotHoldIsNotFound(t *testing.T) {
+	store := &fakeStore{listed: []*Preview{{ID: "pv1"}}}
+	if _, err := newService(store, "web", 3).List(context.Background(), testProject, "other-app"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v", err)
 	}
 }

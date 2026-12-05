@@ -109,6 +109,7 @@ func catalogue() []entry {
 	tools = append(tools, fnStorageTools()...)
 	tools = append(tools, sdkKeyTools()...)
 	tools = append(tools, sitePreviewTools()...)
+	tools = append(tools, appPreviewTools()...)
 	tools = append(tools, shippingTools()...)
 	tools = append(tools, probeTools()...)
 	tools = append(tools, authFlowTools()...)
