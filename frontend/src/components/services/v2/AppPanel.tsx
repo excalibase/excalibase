@@ -80,7 +80,7 @@ function Overview({ projectId, app, deploys }: DeploysProps) {
 
 function Deploys({ projectId, app, deploys }: DeploysProps) {
   const redeploy = useRedeployApp(projectId, app.id);
-  const { canDevelop } = useProjectRole(projectId);
+  const { canDevelop, canAdmin } = useProjectRole(projectId);
   return (
     <div className="space-y-6">
       {redeploy.error != null && (
@@ -88,7 +88,7 @@ function Deploys({ projectId, app, deploys }: DeploysProps) {
           {apiErrorMessage(redeploy.error, 'The redeploy could not be started')}
         </div>
       )}
-      <AppGitBuilds projectId={projectId} appId={app.id} canDevelop={canDevelop} />
+      <AppGitBuilds projectId={projectId} appId={app.id} canDevelop={canDevelop} canAdmin={canAdmin} />
       <section className="space-y-2">
         <h3 className="text-sm font-semibold text-text-primary">Deployments</h3>
         <div className="rounded-lg border border-border-primary bg-bg-secondary">

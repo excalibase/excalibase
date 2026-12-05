@@ -76,8 +76,10 @@ func countInlineBuilders(source string) int {
 // Code that holds only a project id derives the names from it with
 // NewInfraNames. That equals the stored names while the key never changes
 // (EXC-947); each such site moves to the instance's stored names as its caller
-// gains the instance. The count may only go down.
-const derivationPointsBaseline = 124
+// gains the instance. The count may only go down, except for a site that mints a new
+// row: it names the row's infrastructure from the id it just made (the read replica
+// create, EXC-956, is the 125th).
+const derivationPointsBaseline = 125
 
 func TestDerivationFromTheProjectIDOnlyShrinks(t *testing.T) {
 	root := filepath.Join("..", "..")

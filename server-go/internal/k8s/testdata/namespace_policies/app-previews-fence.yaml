@@ -1,0 +1,19 @@
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  labels:
+    app.kubernetes.io/managed-by: excalibase-provisioning
+    excalibase.io/component: app-previews-fence
+  name: app-previews-fence
+  namespace: org1-proj
+spec:
+  endpointSelector:
+    matchExpressions:
+    - key: excalibase.io/preview
+      operator: DoesNotExist
+  ingressDeny:
+  - fromEndpoints:
+    - matchLabels:
+        excalibase.io/preview: "true"
+        k8s:io.kubernetes.pod.namespace: org1-proj

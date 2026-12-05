@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -271,10 +272,10 @@ func TestABackupWithAnUnsafeKindOrContainerIdRemovesNothing(t *testing.T) {
 	cases := map[string]storage.RetainedServiceBackup{
 		"an empty kind":            {Kind: "", ContainerID: "prj-x", Location: "s3://excalibase-backups//prj-x/a"},
 		"an empty container":       {Kind: "valkey", ContainerID: "", Location: "s3://excalibase-backups/valkey//a"},
-		"a container with ..":      {Kind: "valkey", ContainerID: "../prj-other", Location: "s3://excalibase-backups/valkey/../prj-other/a"},
+		"a container with ..":      {Kind: "valkey", ContainerID: "../prj-other", Location: "s3://excalibase-backups/valkey/prj-x/a"},
 		"a kind with a slash":      {Kind: "valkey/prj-other", ContainerID: "x", Location: "s3://excalibase-backups/valkey/prj-other/x/a"},
 		"a container with a slash": {Kind: "valkey", ContainerID: "a/b", Location: "s3://excalibase-backups/valkey/a/b/c"},
-		"a backslash":              {Kind: "valkey", ContainerID: `a\b`, Location: `s3://excalibase-backups/valkey/a\b/c`},
+		"a backslash":              {Kind: "valkey", ContainerID: `a\b`, Location: "s3://excalibase-backups/valkey/prj-x/a"},
 	}
 	for name, backup := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -282,6 +283,35 @@ func TestABackupWithAnUnsafeKindOrContainerIdRemovesNothing(t *testing.T) {
 			err := locationRemover(deleter, testBackupCreds()).RemoveObject(context.Background(), backup)
 			if !errors.Is(err, ErrBackupLocationUnsafe) || len(deleter.deleteCalls) != 0 {
 				t.Fatalf("err = %v, deletes = %v", err, deleter.deleteCalls)
+			}
+			if !strings.Contains(err.Error(), "own prefix") {
+				t.Fatalf("the case must reach the id check, not be refused earlier as a bad location: %v", err)
+			}
+		})
+	}
+}
+
+func TestOwnKeyRefusesAnyKindOrContainerThatIsNotOneCleanSegment(t *testing.T) {
+	cases := map[string]struct {
+		kind, container, key string
+		want                 bool
+	}{
+		"its own prefix":           {"valkey", "prj-x", "valkey/prj-x/a", true},
+		"another container":        {"valkey", "prj-x", "valkey/prj-y/a", false},
+		"an empty kind":            {"", "prj-x", "/prj-x/a", false},
+		"an empty container":       {"valkey", "", "valkey//a", false},
+		"a slash in the kind":      {"valkey/prj-x", "y", "valkey/prj-x/y/a", false},
+		"a slash in the container": {"valkey", "a/b", "valkey/a/b/c", false},
+		"dots in the container":    {"valkey", "..", "valkey/../a", false},
+		"dots inside the kind":     {"va..lkey", "prj-x", "va..lkey/prj-x/a", false},
+		"a backslash in the kind":  {`val\key`, "prj-x", `val\key/prj-x/a`, false},
+		"a backslash in the id":    {"valkey", `a\b`, `valkey/a\b/c`, false},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			got := ownKey(storage.RetainedServiceBackup{Kind: c.kind, ContainerID: c.container}, c.key)
+			if got != c.want {
+				t.Fatalf("ownKey(%q, %q, %q) = %v, want %v", c.kind, c.container, c.key, got, c.want)
 			}
 		})
 	}

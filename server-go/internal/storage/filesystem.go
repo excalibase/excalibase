@@ -124,6 +124,9 @@ func (s *FileSystemStore) BeginDeletion(projectID string, deleteBackups *bool) (
 	if !ok {
 		return false, ErrProjectNotFound
 	}
+	if err := CheckNoReplicas(s.cache, projectID); err != nil {
+		return false, err
+	}
 	claimed := existing.Clone()
 	effective, err := ApplyBeginDeletion(claimed, deleteBackups)
 	if err != nil {
@@ -527,3 +530,25 @@ func (s *FileSystemStore) applyToRow(projectID string, apply func(*domain.Databa
 	}
 	return s.write(updated)
 }
+
+// FindReplicasOf lists the read replicas that stream from a source project.
+func (s *FileSystemStore) FindReplicasOf(sourceProjectID string) ([]*domain.DatabaseInstance, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return ReplicasOf(s.cache, sourceProjectID), nil
+}
+
+var _ ReplicaReader = (*FileSystemStore)(nil)
+
+// CreateReplicaWithinLimit registers a replica while its source has room. See ReplicaAdmitter.
+func (s *FileSystemStore) CreateReplicaWithinLimit(replica *domain.DatabaseInstance, maxReplicas int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if err := AdmitReplica(s.cache, replica, maxReplicas); err != nil {
+		return err
+	}
+	return s.write(replica)
+}
+
+var _ ReplicaAdmitter = (*FileSystemStore)(nil)

@@ -32,6 +32,7 @@ var featureEnv = map[features.Feature]string{
 	features.AuthHooks:       "FEATURE_AUTHHOOKS",
 	features.DBAllowList:     "FEATURE_DBALLOWLIST",
 	features.DBGuard:         "FEATURE_DBGUARD",
+	features.DBGuardAuto:     "FEATURE_DBGUARDAUTO",
 	features.DBReadAddress:   "FEATURE_DBREADADDRESS",
 	features.DBReadRole:      "FEATURE_DBREADROLE",
 	features.DBHA:            "FEATURE_DBHA",
@@ -82,6 +83,7 @@ var featureEnv = map[features.Feature]string{
 	features.AppDiskPreparedSwitch: "FEATURE_APP_DISK_PREPARED_SWITCH",
 	features.DBIsolate:             "FEATURE_DBISOLATE",
 	features.AppBlueGreen:          "FEATURE_APP_BLUE_GREEN",
+	features.ReadReplicas:          "FEATURE_READREPLICAS",
 	features.DBIPv6:                "FEATURE_DBIPV6",
 }
 
@@ -140,6 +142,10 @@ func (c AppConfig) availableHere(feature features.Feature) bool {
 		return !singleHost
 	case features.CrashLoopGuard:
 		// It reads container restarts from the Kubernetes API; Docker and Podman have no such source.
+		return !singleHost
+	case features.AppPreviews:
+		// A preview runs a pull request's code beside the project. Kubernetes fences it with network policy;
+		// Docker has none and puts the project's containers on one network, so a single host has no previews.
 		return !singleHost
 	case features.MaintenanceUpdates:
 		// A single host runs the official image under a floating tag, with no

@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/gitprovider"
 	"github.com/excalibase/provisioning-poc/internal/sites"
 )
@@ -49,6 +50,8 @@ type PreviewAccess struct {
 type PreviewSettings struct {
 	Mode string `json:"mode"`
 	PreviewAccess
+	// Variables are what an app's previews run with (EXC-660 phase 5); a secret's value is never here.
+	Variables []apphost.PreviewVariable `json:"variables,omitempty"`
 }
 
 func (p PreviewSettings) normalised() PreviewSettings {
@@ -440,21 +443,27 @@ func (s *Service) queuePreview(ctx context.Context, connection *Connection, comm
 		}
 		build.Status, build.FailureKind, build.FailureReason = StatusFailed, FailPreviewLimit, openErr.Error()
 	})
+	s.recordPreviewOutcome(ctx, connection, preview, build, created, err)
+	return created, err
+}
+
+// recordPreviewOutcome tells the preview and its commit when the build behind it was never queued or was refused.
+func (s *Service) recordPreviewOutcome(ctx context.Context, connection *Connection, preview *sites.Preview, build *Build, created bool, err error) {
 	if err != nil && preview != nil {
 		// Nothing was queued for the preview it just marked building.
 		if recordErr := s.options.Previews.RecordPreviewFailure(ctx, connection.ProjectID, connection.SiteID, preview.ID, userMessage(err)); recordErr != nil {
 			log.Printf("site builds: record the unqueued preview %s: %v", preview.ID, recordErr)
 		}
 	}
-	if err == nil && created && build.Status == StatusFailed {
-		if build.PreviewID != "" {
-			if recordErr := s.options.Previews.RecordPreviewFailure(ctx, build.ProjectID, build.SiteID, build.PreviewID, build.FailureReason); recordErr != nil {
-				log.Printf("site build %s: record the refused preview: %v", build.ID, recordErr)
-			}
-		}
-		s.postStatus(ctx, build, gitprovider.StatusFailure, "", refusedStatus(build))
+	if err != nil || !created || build.Status != StatusFailed {
+		return
 	}
-	return created, err
+	if build.PreviewID != "" {
+		if recordErr := s.options.Previews.RecordPreviewFailure(ctx, build.ProjectID, build.SiteID, build.PreviewID, build.FailureReason); recordErr != nil {
+			log.Printf("site build %s: record the refused preview: %v", build.ID, recordErr)
+		}
+	}
+	s.postStatus(ctx, build, gitprovider.StatusFailure, "", refusedStatus(build))
 }
 
 // refusedStatus is what a refused preview says on its commit, which anyone who reads a public repository

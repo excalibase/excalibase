@@ -423,7 +423,8 @@ func (h *AdminHandler) deprovisionOrgProjects(ctx context.Context, orgID string)
 	// so a parallel cascade would scale that hold with the org's project
 	// count and starve the pool the rest of the control plane queries
 	// through. Sequential costs the cascade wall-clock time and nothing else.
-	for _, inst := range instances {
+	// Replicas first: a source is refused while one still streams from it.
+	for _, inst := range domain.ReplicasFirst(instances) {
 		if inst.OrgID != orgID {
 			continue
 		}

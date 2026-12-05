@@ -14,17 +14,18 @@ func TestAppBuildRowsSitOnTheSiteBuildRungs(t *testing.T) {
 		t.Fatalf("Index: %v", err)
 	}
 	want := map[Key]string{
-		{Method: http.MethodGet, Pattern: appBuildPath + "git"}:              domain.OrgRoleViewer,
-		{Method: http.MethodPut, Pattern: appBuildPath + "git"}:              domain.OrgRoleDeveloper,
-		{Method: http.MethodDelete, Pattern: appBuildPath + "git"}:           domain.OrgRoleDeveloper,
-		{Method: http.MethodPost, Pattern: appBuildPath + "git/sign-in"}:     domain.OrgRoleDeveloper,
-		{Method: http.MethodGet, Pattern: appBuildPath + "git/repositories"}: domain.OrgRoleDeveloper,
-		{Method: http.MethodGet, Pattern: appBuildPath + "builds"}:           domain.OrgRoleViewer,
-		{Method: http.MethodPost, Pattern: appBuildPath + "builds"}:          domain.OrgRoleDeveloper,
-		{Method: http.MethodGet, Pattern: appBuildPath + "builds/{buildId}"}: domain.OrgRoleDeveloper,
-		{Method: http.MethodGet, Pattern: appBuildPath + "previews"}:         domain.OrgRoleViewer,
-		{Method: http.MethodPut, Pattern: appBuildPath + "previews/mode"}:    domain.OrgRoleDeveloper,
-		{Method: http.MethodPut, Pattern: appBuildPath + "previews/access"}:  domain.OrgRoleAdmin,
+		{Method: http.MethodGet, Pattern: appBuildPath + "git"}:                domain.OrgRoleViewer,
+		{Method: http.MethodPut, Pattern: appBuildPath + "git"}:                domain.OrgRoleDeveloper,
+		{Method: http.MethodDelete, Pattern: appBuildPath + "git"}:             domain.OrgRoleDeveloper,
+		{Method: http.MethodPost, Pattern: appBuildPath + "git/sign-in"}:       domain.OrgRoleDeveloper,
+		{Method: http.MethodGet, Pattern: appBuildPath + "git/repositories"}:   domain.OrgRoleDeveloper,
+		{Method: http.MethodGet, Pattern: appBuildPath + "builds"}:             domain.OrgRoleViewer,
+		{Method: http.MethodPost, Pattern: appBuildPath + "builds"}:            domain.OrgRoleDeveloper,
+		{Method: http.MethodGet, Pattern: appBuildPath + "builds/{buildId}"}:   domain.OrgRoleDeveloper,
+		{Method: http.MethodGet, Pattern: appBuildPath + "previews"}:           domain.OrgRoleViewer,
+		{Method: http.MethodPut, Pattern: appBuildPath + "previews/mode"}:      domain.OrgRoleDeveloper,
+		{Method: http.MethodPut, Pattern: appBuildPath + "previews/access"}:    domain.OrgRoleAdmin,
+		{Method: http.MethodPut, Pattern: appBuildPath + "previews/variables"}: domain.OrgRoleAdmin,
 	}
 	for key, role := range want {
 		row, ok := index[key]

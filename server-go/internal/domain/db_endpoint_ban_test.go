@@ -3,6 +3,7 @@ package domain
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"strings"
 	"testing"
@@ -183,5 +184,43 @@ func TestABanNoteOfMultibyteCharactersWithinTheLimitIsAccepted(t *testing.T) {
 	}
 	if _, err := NewManualDBBan("p", "203.0.113.7", 2, note+"ế", "u", banClock); !errors.Is(err, ErrInvalidDBBan) {
 		t.Fatalf("one over the limit: %v", err)
+	}
+}
+
+func TestNewAutoDBBan_IsOneAddressPlacedBySystemAndNeverForever(t *testing.T) {
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct{ address, cidr string }{"v4": {"203.0.113.9", "203.0.113.9/32"}, "v6": {"2001:db8::9", "2001:db8::9/128"}} {
+		ban, err := NewAutoDBBan("p1", netip.MustParseAddr(tc.address), DBBanReasonFailedLogins, 24, "21 failed logins in 5m", now)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if ban.CIDR != tc.cidr || ban.Origin != DBBanOriginAuto || ban.Reason != DBBanReasonFailedLogins || ban.CreatedBy != DBBanAutoActor ||
+			ban.ProjectID != "p1" || !ban.ExpiresAt.Equal(now.Add(24*time.Hour)) || !ban.CreatedAt.Equal(now) {
+			t.Errorf("%s: ban = %+v", name, ban)
+		}
+	}
+}
+
+func TestNewAutoDBBan_RefusesWhatNoBanMayTouch(t *testing.T) {
+	now := time.Now()
+	ok := netip.MustParseAddr("203.0.113.9")
+	for name, tc := range map[string]struct {
+		address netip.Addr
+		reason  DBBanReason
+		hours   int
+		note    string
+	}{
+		"loopback":         {netip.MustParseAddr("127.0.0.1"), DBBanReasonFailedLogins, 1, ""},
+		"v4 in v6":         {netip.MustParseAddr("::ffff:203.0.113.9"), DBBanReasonFailedLogins, 1, ""},
+		"invalid":          {netip.Addr{}, DBBanReasonFailedLogins, 1, ""},
+		"manual reason":    {ok, DBBanReasonManual, 1, ""},
+		"unknown reason":   {ok, DBBanReason("because"), 1, ""},
+		"zero hours":       {ok, DBBanReasonConnectionFlood, 0, ""},
+		"forever":          {ok, DBBanReasonConnectionFlood, MaxDBBanHours + 1, ""},
+		"note with a line": {ok, DBBanReasonConnectionFlood, 1, "a\nb"},
+	} {
+		if _, err := NewAutoDBBan("p1", tc.address, tc.reason, tc.hours, tc.note, now); !errors.Is(err, ErrInvalidDBBan) {
+			t.Errorf("%s: err = %v, want ErrInvalidDBBan", name, err)
+		}
 	}
 }

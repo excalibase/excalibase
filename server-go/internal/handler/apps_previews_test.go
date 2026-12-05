@@ -43,7 +43,7 @@ func appPreviewRequest(method, path, rung, body string) *http.Request {
 
 var appPreviewRoutes = []struct{ method, path string }{
 	{"GET", "/api/projects/p1/apps/a1/previews"}, {"PUT", "/api/projects/p1/apps/a1/previews/mode"},
-	{"PUT", "/api/projects/p1/apps/a1/previews/access"},
+	{"PUT", "/api/projects/p1/apps/a1/previews/access"}, {"PUT", "/api/projects/p1/apps/a1/previews/variables"},
 }
 
 // With the apppreviews flag off every preview route answers as if it were never mounted.
@@ -118,6 +118,11 @@ func (s *previewStore) GetAppConnection(context.Context, string, string) (*siteb
 	return s.connection, nil
 }
 
+func (s *previewStore) SaveAppPreviewVariables(_ context.Context, _, _ string, variables []apphost.PreviewVariable) error {
+	s.connection.Previews.Variables = variables
+	return nil
+}
+
 func (s *previewStore) SaveAppPreviewAccess(_ context.Context, _, _ string, access sitebuilds.PreviewAccess) error {
 	s.connection.Previews.PreviewAccess = access
 	return nil
@@ -145,5 +150,80 @@ func TestAppPreviews_AccessRouteWritesTheAuditEntry(t *testing.T) {
 	router.ServeHTTP(recorder, appPreviewRequest("PUT", "/api/projects/p1/apps/a1/previews/access", "admin", `{"forks":true}`))
 	if recorder.Code == http.StatusOK || len(audit.entries) != 1 {
 		t.Fatalf("a refused change: status %d, audit entries %d", recorder.Code, len(audit.entries))
+	}
+}
+
+type previewVault struct{ values map[string]string }
+
+func (v *previewVault) PutPreviewSecret(ref apphost.SecretRef, value string) error {
+	v.values[ref.Path] = value
+	return nil
+}
+
+func (v *previewVault) DeletePreviewSecret(ref apphost.SecretRef) error {
+	delete(v.values, ref.Path)
+	return nil
+}
+
+func variablesRouter(audit auditWriter) (http.Handler, *previewStore) {
+	store := &previewStore{connection: &sitebuilds.AppConnection{}}
+	service := sitebuilds.NewService(store, nil, nil, nil, nil, sitebuilds.Options{Mode: sitebuilds.ModeOn})
+	service.EnableApps(sitebuilds.AppSupport{Apps: previewApps{}, PreviewSecrets: &previewVault{values: map[string]string{}},
+		Flags: features.NewStatic(features.AppGitBuilds, features.AppPreviews)})
+	return appPreviewRouter(service, true, audit), store
+}
+
+func TestAppPreviews_VariablesNeedAnAdmin(t *testing.T) {
+	router, _ := variablesRouter(nil)
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, appPreviewRequest("PUT", "/api/projects/p1/apps/a1/previews/variables", "developer", `{"variables":[]}`))
+	if recorder.Code != http.StatusForbidden || !strings.Contains(recorder.Body.String(), "gate admin") {
+		t.Fatalf("developer on variables = %d %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+// The audit names the variables and where each comes from, never a value, and a refused change writes none.
+func TestAppPreviews_VariablesRouteStoresTheSetAndAuditsNamesOnly(t *testing.T) {
+	audit := &recordedAudit{}
+	router, store := variablesRouter(audit)
+	body := `{"variables":[{"name":"TEST_KEY","from":"own","kind":"secret","value":"s3cret-value"},{"name":"MODE","from":"own","kind":"literal","value":"plain-literal"}]}`
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, appPreviewRequest("PUT", "/api/projects/p1/apps/a1/previews/variables", "admin", body))
+	if recorder.Code != http.StatusOK || len(store.connection.Previews.Variables) != 2 {
+		t.Fatalf("status %d, body %s", recorder.Code, recorder.Body.String())
+	}
+	if strings.Contains(recorder.Body.String(), "s3cret-value") {
+		t.Fatalf("the answer carries the secret: %s", recorder.Body.String())
+	}
+	if len(audit.entries) != 1 || audit.entries[0].Action != "app_preview.variables.update" || audit.entries[0].ResourceID != "a1" || audit.entries[0].ProjectID != "p1" {
+		t.Fatalf("audit %+v", audit.entries)
+	}
+	details := audit.entries[0].Details
+	for _, leaked := range []string{"s3cret-value", "plain-literal"} {
+		if strings.Contains(details, leaked) {
+			t.Fatalf("the audit holds a value: %s", details)
+		}
+	}
+	if !strings.Contains(details, "TEST_KEY") || !strings.Contains(details, "MODE") {
+		t.Fatalf("the audit does not name the variables: %s", details)
+	}
+	recorder = httptest.NewRecorder()
+	router.ServeHTTP(recorder, appPreviewRequest("PUT", "/api/projects/p1/apps/a1/previews/variables", "admin", `{"variables":[{"name":"1bad","from":"app"}]}`))
+	if recorder.Code != http.StatusBadRequest || len(audit.entries) != 1 {
+		t.Fatalf("a refused change: status %d, audit entries %d", recorder.Code, len(audit.entries))
+	}
+}
+
+func TestAppPreviews_VariablesRouteRefusesBadJSONAndHugeBodies(t *testing.T) {
+	router, _ := variablesRouter(nil)
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, appPreviewRequest("PUT", "/api/projects/p1/apps/a1/previews/variables", "admin", `{`))
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("bad json = %d", recorder.Code)
+	}
+	recorder = httptest.NewRecorder()
+	router.ServeHTTP(recorder, appPreviewRequest("PUT", "/api/projects/p1/apps/a1/previews/variables", "admin", `{"variables":[],"pad":"`+strings.Repeat("x", 2<<20)+`"}`))
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("huge body = %d", recorder.Code)
 	}
 }
