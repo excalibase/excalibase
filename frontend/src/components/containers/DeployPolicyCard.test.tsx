@@ -23,7 +23,9 @@ const app: App = {
 };
 
 function mount(overrides: Partial<App> = {}, canEdit = true) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
+  });
   render(
     <QueryClientProvider client={client}>
       <DeployPolicyCard app={{ ...app, ...overrides }} canEdit={canEdit} />
@@ -37,7 +39,11 @@ describe('DeployPolicyCard', () => {
   beforeEach(() => vi.clearAllMocks());
 
   test('shows what is set, one argument per line', () => {
-    mount({ preDeployCommand: ['npm', 'run', 'migrate'], preDeployTimeoutSeconds: 120, deployTimeoutSeconds: 600 });
+    mount({
+      preDeployCommand: ['npm', 'run', 'migrate'],
+      preDeployTimeoutSeconds: 120,
+      deployTimeoutSeconds: 600,
+    });
     expect(command()).toHaveValue('npm\nrun\nmigrate');
     expect(screen.getByTestId('predeploy-timeout')).toHaveValue(120);
     expect(screen.getByTestId('deploy-timeout')).toHaveValue(600);
@@ -53,7 +59,11 @@ describe('DeployPolicyCard', () => {
     await waitFor(() =>
       expect(api.patch).toHaveBeenCalledWith(
         '/projects/proj-1/apps/app-1',
-        { preDeployCommand: ['npm', 'run', 'migrate'], preDeployTimeoutSeconds: 120, deployTimeoutSeconds: 600 },
+        {
+          preDeployCommand: ['npm', 'run', 'migrate'],
+          preDeployTimeoutSeconds: 120,
+          deployTimeoutSeconds: 600,
+        },
         { headers: { 'If-Match': '4' } },
       ),
     );
@@ -90,12 +100,17 @@ describe('DeployPolicyCard', () => {
   test('a server refusal shows its reason', async () => {
     vi.mocked(api.patch).mockRejectedValue({
       message: 'Request failed with status code 412',
-      response: { status: 412, data: { error: 'the app was changed by someone else', status: 412 } },
+      response: {
+        status: 412,
+        data: { error: 'the app was changed by someone else', status: 412 },
+      },
     });
     mount();
     fireEvent.change(command(), { target: { value: 'migrate' } });
     fireEvent.click(screen.getByTestId('deploy-policy-save'));
-    expect(await screen.findByRole('alert')).toHaveTextContent('the app was changed by someone else');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'the app was changed by someone else',
+    );
   });
 
   test('a viewer sees the settings and cannot change them', () => {
@@ -107,6 +122,74 @@ describe('DeployPolicyCard', () => {
   test('explains the command in plain words', () => {
     mount();
     expect(screen.getByTestId('predeploy-help')).toHaveTextContent(/before any traffic moves/i);
-    expect(screen.getByTestId('predeploy-help')).toHaveTextContent(/previous deploy keeps serving/i);
+    expect(screen.getByTestId('predeploy-help')).toHaveTextContent(
+      /previous deploy keeps serving/i,
+    );
+  });
+
+  describe('deploy strategy (EXC-918)', () => {
+    function withFeature(on: boolean) {
+      vi.mocked(api.get).mockImplementation((url: string) =>
+        url === '/config'
+          ? Promise.resolve({
+              data: { deploymentMode: 'cloud', appHosting: true, features: { app_blue_green: on } },
+            } as never)
+          : Promise.reject(new Error(`unexpected GET ${url}`)),
+      );
+    }
+
+    test('hides the strategy until the install offers it, and then sends it with the checks', async () => {
+      withFeature(false);
+      mount();
+      await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(screen.queryByTestId('deploy-strategy')).toBeNull();
+    });
+
+    test('an admin picks blue-green and a standby, which are saved with the checks', async () => {
+      withFeature(true);
+      vi.mocked(api.patch).mockResolvedValue({ data: app } as never);
+      mount();
+      const select = await screen.findByTestId('deploy-strategy');
+      fireEvent.change(select, { target: { value: 'blue-green' } });
+      fireEvent.change(screen.getByTestId('standby-minutes'), { target: { value: '20' } });
+      fireEvent.click(screen.getByTestId('deploy-policy-save'));
+      await waitFor(() =>
+        expect(api.patch).toHaveBeenCalledWith(
+          '/projects/proj-1/apps/app-1',
+          {
+            preDeployCommand: [],
+            preDeployTimeoutSeconds: 0,
+            deployTimeoutSeconds: 0,
+            deployStrategy: 'blue-green',
+            standbyMinutes: 20,
+          },
+          { headers: { 'If-Match': '4' } },
+        ),
+      );
+    });
+
+    test('says the old copies are billed and a disk app cannot use it', async () => {
+      withFeature(true);
+      mount({ disk: { mountPath: '/data', size: '1Gi', generation: 1 } });
+      expect(await screen.findByTestId('deploy-strategy')).toBeDisabled();
+      expect(screen.getByTestId('strategy-help')).toHaveTextContent(/disk/i);
+    });
+
+    test('a saved blue-green stays visible when the install has switched it off', async () => {
+      withFeature(false);
+      mount({ deployStrategy: 'blue-green', standbyMinutes: 10 });
+      expect(await screen.findByTestId('deploy-strategy')).toHaveValue('blue-green');
+    });
+
+    test('a standby outside 1 to 1440 minutes is refused before saving', async () => {
+      withFeature(true);
+      mount();
+      await screen.findByTestId('deploy-strategy');
+      fireEvent.change(screen.getByTestId('standby-minutes'), { target: { value: '5000' } });
+      fireEvent.click(screen.getByTestId('deploy-policy-save'));
+      expect(await screen.findByRole('alert')).toHaveTextContent(/standby/i);
+      expect(api.patch).not.toHaveBeenCalled();
+    });
   });
 });

@@ -1,0 +1,62 @@
+package mcpserver
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+)
+
+func TestUpdateAppSendsTheDeployStrategyAndStandby(t *testing.T) {
+	routes := newFakeRoutes()
+	routes.on(http.MethodGet, projectsA+"/apps/web/", 200, storedWeb)
+	routes.on(http.MethodPatch, projectsA+"/apps/web/", 200, `{"id":"web","version":8}`)
+	updateSession(t, routes)(map[string]any{"deploy_strategy": "blue-green", "standby_minutes": 20})
+	if got := routes.calls[1].Body; got != `{"deployStrategy":"blue-green","standbyMinutes":20}` {
+		t.Fatalf("patch body = %s", got)
+	}
+}
+
+func TestUpdateAppCanReturnToRollingAndResetTheStandby(t *testing.T) {
+	routes := newFakeRoutes()
+	routes.on(http.MethodGet, projectsA+"/apps/web/", 200, storedWeb)
+	routes.on(http.MethodPatch, projectsA+"/apps/web/", 200, `{"id":"web","version":8}`)
+	updateSession(t, routes)(map[string]any{"deploy_strategy": "rolling", "standby_minutes": 0})
+	if got := routes.calls[1].Body; got != `{"deployStrategy":"rolling","standbyMinutes":0}` {
+		t.Fatalf("patch body = %s", got)
+	}
+}
+
+func TestCreateAppSendsTheDeployStrategy(t *testing.T) {
+	routes := newFakeRoutes()
+	routes.on(http.MethodPost, projectsA+"/apps/", 201, `{"id":"app-1","name":"web","status":"PROVISIONING"}`)
+	cs := session(t, routes, &recordingAudit{}, writeCaller())
+	callTool(t, cs, "create_app", map[string]any{"project_id": testProjectA, "name": "web", "image": "ghcr.io/a/web:1",
+		"deploy_strategy": "blue-green", "standby_minutes": 10})
+	body := routes.calls[0].Body
+	for _, want := range []string{`"deployStrategy":"blue-green"`, `"standbyMinutes":10`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("create body %s lacks %s", body, want)
+		}
+	}
+}
+
+func TestDeployStatusTellsAnAgentHowTheDeployReachedTraffic(t *testing.T) {
+	out := statusSession(t, `{"id":"web","status":"ACTIVE"}`, `[{"id":"d4","status":"succeeded","spec":{"report":{"strategy":{"kind":"blue-green","phase":"standby","standbyUntil":"2026-12-06T10:15:00Z"}}}}]`, nil)
+	strategy, _ := out["strategy"].(map[string]any)
+	if strategy["kind"] != "blue-green" || strategy["phase"] != "standby" || strategy["standbyUntil"] == nil {
+		t.Fatalf("strategy = %v", out["strategy"])
+	}
+}
+
+func TestDeployStatusSaysWhyAStrategyDeployRolledAndOnAFailure(t *testing.T) {
+	out := statusSession(t, `{"id":"web","status":"ACTIVE"}`, `[{"id":"d5","status":"failed","failureReason":"did not become ready","spec":{"report":{"stage":"rollout","strategy":{"kind":"blue-green","phase":"aborted"},"rollback":{"outcome":"previous-kept","detail":"kept"}}}}]`, nil)
+	strategy, _ := out["strategy"].(map[string]any)
+	if strategy["phase"] != "aborted" {
+		t.Fatalf("strategy = %v", out["strategy"])
+	}
+	out = statusSession(t, `{"id":"web","status":"ACTIVE"}`, `[{"id":"d6","status":"succeeded","spec":{"report":{"strategy":{"kind":"rolling","unavailable":"strategy-unavailable: shape-differs"}}}}]`, nil)
+	strategy, _ = out["strategy"].(map[string]any)
+	if strategy["unavailable"] != "strategy-unavailable: shape-differs" {
+		t.Fatalf("strategy = %v", out["strategy"])
+	}
+}

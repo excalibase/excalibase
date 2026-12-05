@@ -27,6 +27,8 @@ type updateAppArgs struct {
 	PreDeployCommand        []string     `json:"pre_deploy_command,omitempty" jsonschema:"arguments that replace the image's CMD in a one-off container of the new image, run with the app's variables before a deploy switches, e.g. [\"npm\",\"run\",\"migrate\"]; if it fails the deploy stops and the previous one keeps serving; an empty list removes it"`
 	PreDeployTimeoutSeconds *int         `json:"pre_deploy_timeout_seconds,omitempty" jsonschema:"how long the pre-deploy command may run, 10 to 1800; 0 is the default of 300"`
 	DeployTimeoutSeconds    *int         `json:"deploy_timeout_seconds,omitempty" jsonschema:"how long a deploy may take to become healthy before it is marked failed and the previous deploy kept, 30 to 1800; 0 is the platform default"`
+	DeployStrategy          *string      `json:"deploy_strategy,omitempty" jsonschema:"how a deploy reaches traffic: rolling (the default) or blue-green, which starts the new version beside the old, switches all traffic at once when every copy is ready, and keeps the old copies warm for standby_minutes; blue-green needs the feature on and an app with no disk"`
+	StandbyMinutes          *int         `json:"standby_minutes,omitempty" jsonschema:"how long a blue-green switch keeps the old copies running; 0 is the platform default of 15 minutes, and the platform caps it (60 by default); the warm copies are billed"`
 	PrivateNetwork          *bool        `json:"private_network,omitempty" jsonschema:"let the project's apps reach each other by name; a project-wide switch that needs the admin role"`
 }
 
@@ -50,7 +52,7 @@ func (in updateAppArgs) changesApp() bool {
 }
 
 func (in updateAppArgs) changesDeployPolicy() bool {
-	return in.PreDeployCommand != nil || in.PreDeployTimeoutSeconds != nil || in.DeployTimeoutSeconds != nil
+	return in.PreDeployCommand != nil || in.PreDeployTimeoutSeconds != nil || in.DeployTimeoutSeconds != nil || in.DeployStrategy != nil || in.StandbyMinutes != nil
 }
 
 func (in updateAppArgs) changesEnv() bool {
@@ -67,7 +69,7 @@ func updateApp(ctx context.Context, c *call, in updateAppArgs) (any, error) {
 		return nil, err
 	}
 	if !in.changesApp() && in.PrivateNetwork == nil {
-		return nil, errors.New("nothing to change: pass image, port, replicas, health_check_path, pre_deploy_command, pre_deploy_timeout_seconds, deploy_timeout_seconds, set_env, remove_env, database_env or private_network")
+		return nil, errors.New("nothing to change: pass image, port, replicas, health_check_path, pre_deploy_command, pre_deploy_timeout_seconds, deploy_timeout_seconds, deploy_strategy, standby_minutes, set_env, remove_env, database_env or private_network")
 	}
 	out := map[string]any{}
 	if in.changesApp() {
@@ -130,6 +132,12 @@ func patchApp(ctx context.Context, c *call, projectID, path string, in updateApp
 	}
 	if in.DeployTimeoutSeconds != nil {
 		body["deployTimeoutSeconds"] = *in.DeployTimeoutSeconds
+	}
+	if in.DeployStrategy != nil {
+		body["deployStrategy"] = *in.DeployStrategy
+	}
+	if in.StandbyMinutes != nil {
+		body["standbyMinutes"] = *in.StandbyMinutes
 	}
 	if in.changesEnv() {
 		env, err := mergeEnv(current.Env, in.SetEnv, append(slices.Clone(in.RemoveEnv), in.DatabaseEnv...))

@@ -268,6 +268,9 @@ const (
 	// Deployment (EXC-965). Off: a single host runs no function runtime. On without
 	// gVisor on the engine, functions answer 503 and nothing runs unsandboxed.
 	FunctionRuntimeDocker Feature = "functionruntimedocker"
+	// AppBlueGreen lets an app deploy blue-green: the new version starts beside the old, all copies ready, one
+	// switch moves the traffic, and the old copies stay warm for a while (EXC-918). Kubernetes only for now.
+	AppBlueGreen Feature = "app_blue_green"
 	// StudioV2 is the cloud-console layout of Studio: new top bar, navigation
 	// and shared tables. Frontend only; the server just reports it (EXC-762).
 	StudioV2 Feature = "studio_v2"
@@ -275,7 +278,7 @@ const (
 
 // All is every declared feature; Studio is told the state of each.
 func All() []Feature {
-	return []Feature{MCP, Pipeline, AppStorage, MySQL, MySQLPITR, SlowQueries, Backfill, RequestMetrics, Advisors, MetricsEndpoint, LogRetention, LogDrains, AuthOAuth, AuthOTP, AuthUser, AuthGuest, HostMetrics, SitesServer, AuthHooks, AuthMFA, DBAllowList, DBGuard, DBReadAddress, DBReadRole, DBHA, DBCopy, MajorUpgrade, TemplateCatalog, HostLogs, SingleHostBuilds, AppGitBuilds, LogDeletion, S3, SitePreviews, AppPreviews, ProxyBlock, SignupGuard, OneTimeCredentials, WALArchiveAlert, FreeWALUpload, FunctionInvoke, StudioV2, AppRuntimeLogin, MCPConfirm, FunctionHTMLGuard, AppImagePin, CrashLoopGuard, SuspensionEmails, SelfHeal, NetMeter, LimitedTrial, BehaviourReview, AdminAnalytics, Credits, PlanBudget, CreditBurn, FreeLimits, MaintenanceUpdates, AccessKeys, ProjectStoreShadow, AttackView, FailedRetry, ProjectContainers, AppDiskRWOP, TunnelTemplate, DocumentDBEngine, FunctionRuntimeDocker, AppDiskPreparedSwitch, DocumentDBRealtime, DBIsolate}
+	return []Feature{MCP, Pipeline, AppStorage, MySQL, MySQLPITR, SlowQueries, Backfill, RequestMetrics, Advisors, MetricsEndpoint, LogRetention, LogDrains, AuthOAuth, AuthOTP, AuthUser, AuthGuest, HostMetrics, SitesServer, AuthHooks, AuthMFA, DBAllowList, DBGuard, DBReadAddress, DBReadRole, DBHA, DBCopy, MajorUpgrade, TemplateCatalog, HostLogs, SingleHostBuilds, AppGitBuilds, LogDeletion, S3, SitePreviews, AppPreviews, ProxyBlock, SignupGuard, OneTimeCredentials, WALArchiveAlert, FreeWALUpload, FunctionInvoke, StudioV2, AppRuntimeLogin, MCPConfirm, FunctionHTMLGuard, AppImagePin, CrashLoopGuard, SuspensionEmails, SelfHeal, NetMeter, LimitedTrial, BehaviourReview, AdminAnalytics, Credits, PlanBudget, CreditBurn, FreeLimits, MaintenanceUpdates, AccessKeys, ProjectStoreShadow, AttackView, FailedRetry, ProjectContainers, AppDiskRWOP, TunnelTemplate, DocumentDBEngine, FunctionRuntimeDocker, AppDiskPreparedSwitch, DocumentDBRealtime, DBIsolate, AppBlueGreen}
 }
 
 type Flags interface {

@@ -1,12 +1,50 @@
-import type { Deploy, PreDeployRun, RollbackOutcome } from '../../api/apps';
+import type { Deploy, PreDeployRun, RollbackOutcome, StrategyReport } from '../../api/apps';
 
 const ROLLBACK_HEADLINE: Record<RollbackOutcome, string> = {
   'previous-kept': 'Your previous deploy is still serving. The new copies were removed.',
   restored: 'Your previous deploy was stopped for the switch and is running again.',
-  'restore-failed': 'Your previous deploy could not be put back. Deploy again, or redeploy an earlier deploy.',
-  'nothing-to-restore': 'Nothing was serving before this deploy, so there was nothing to go back to. The new copies were stopped.',
+  'restore-failed':
+    'Your previous deploy could not be put back. Deploy again, or redeploy an earlier deploy.',
+  'nothing-to-restore':
+    'Nothing was serving before this deploy, so there was nothing to go back to. The new copies were stopped.',
   'nothing-switched': 'Nothing was switched: the previous deploy was never touched.',
 };
+
+// Why a deploy that asked for blue-green rolled instead; the server's reasons, in words.
+const UNAVAILABLE: Record<string, string> = {
+  'strategy-unavailable: feature-off': 'blue-green is not switched on for this install',
+  'strategy-unavailable: this install runs apps on a single host':
+    'this install runs apps on a single host',
+  'strategy-unavailable: the app has a disk': 'an app with a disk has one writer',
+  'strategy-unavailable: the app runs no copies': 'the app runs no copies',
+  'strategy-unavailable: pre-deploy-command': 'the app has a pre-deploy command',
+  'strategy-unavailable: shape-differs':
+    'the port, internal ports, egress or database variables differ from the version that serves',
+  'strategy-unavailable: first-deploy': 'nothing was serving yet to switch from',
+};
+
+function strategyLine(strategy: StrategyReport): string {
+  if (strategy.kind === 'rolling') {
+    const why = strategy.unavailable
+      ? (UNAVAILABLE[strategy.unavailable] ?? strategy.unavailable)
+      : '';
+    return why ? `Ran as a rolling update instead of blue-green: ${why}.` : '';
+  }
+  switch (strategy.phase) {
+    case 'aborted':
+      return 'Blue-green: the new version never served; the old version kept serving.';
+    case 'standby': {
+      const until = strategy.standbyUntil
+        ? new Date(strategy.standbyUntil).toLocaleTimeString()
+        : '';
+      return `Blue-green: all traffic moved to the new version at once. The old version stays warm${until ? ` until ${until}` : ''}; it is billed while it runs.`;
+    }
+    case 'preparing':
+      return 'Blue-green: the new version is starting beside the old one, which keeps serving.';
+    default:
+      return 'Blue-green: all traffic moved to the new version at once.';
+  }
+}
 
 function minutesOrSeconds(seconds: number): string {
   if (seconds % 60 === 0) {
@@ -38,7 +76,15 @@ function gapLine(gapMillis: number): string {
   return `Your app's disk admits one writer, so the old copy stopped before the new one started: nothing was served for ${seconds} seconds.`;
 }
 
-function OutputBlock({ testId, title, text }: { readonly testId: string; readonly title: string; readonly text: string }) {
+function OutputBlock({
+  testId,
+  title,
+  text,
+}: {
+  readonly testId: string;
+  readonly title: string;
+  readonly text: string;
+}) {
   return (
     <div className="space-y-1">
       <p className="text-xs text-text-tertiary">{title}</p>
@@ -67,26 +113,46 @@ export function DeployReportPanel({ deploy }: { readonly deploy: Deploy }) {
     );
   }
   const rollback = report.rollback;
+  const strategy = report.strategy ? strategyLine(report.strategy) : '';
   return (
     <div className="mt-3 space-y-3" data-testid="deploy-report">
+      {strategy && (
+        <p className="text-sm text-text-secondary" data-testid="strategy-line">
+          {strategy}
+        </p>
+      )}
       {run && run.status !== 'running' && (
         <>
           <p
-            className={run.status === 'succeeded' ? 'text-sm text-text-secondary' : 'text-sm text-red-400'}
+            className={
+              run.status === 'succeeded' ? 'text-sm text-text-secondary' : 'text-sm text-red-400'
+            }
             data-testid="predeploy-result"
           >
             {preDeployLine(run)}
           </p>
-          {run.output && <OutputBlock testId="predeploy-output" title="What it printed (the end of it)" text={run.output} />}
+          {run.output && (
+            <OutputBlock
+              testId="predeploy-output"
+              title="What it printed (the end of it)"
+              text={run.output}
+            />
+          )}
         </>
       )}
       {rollback && (
         <p
-          className={rollback.outcome === 'restore-failed' ? 'text-sm text-red-400' : 'text-sm text-text-secondary'}
+          className={
+            rollback.outcome === 'restore-failed'
+              ? 'text-sm text-red-400'
+              : 'text-sm text-text-secondary'
+          }
           data-testid="rollback-outcome"
         >
           {ROLLBACK_HEADLINE[rollback.outcome]}
-          {rollback.detail && <span className="block text-xs text-text-tertiary">{rollback.detail}</span>}
+          {rollback.detail && (
+            <span className="block text-xs text-text-tertiary">{rollback.detail}</span>
+          )}
         </p>
       )}
       {report.switch && report.switch.gapMillis >= MIN_REPORTED_GAP_MILLIS && (
@@ -95,7 +161,11 @@ export function DeployReportPanel({ deploy }: { readonly deploy: Deploy }) {
         </p>
       )}
       {report.logTail && (
-        <OutputBlock testId="deploy-log-tail" title="Last log lines of the new copies" text={report.logTail} />
+        <OutputBlock
+          testId="deploy-log-tail"
+          title="Last log lines of the new copies"
+          text={report.logTail}
+        />
       )}
     </div>
   );

@@ -476,3 +476,37 @@ func (c *Client) deleteOwnedDeployment(ctx context.Context, namespace, name, app
 	}
 	return nil
 }
+
+// AppSlotState is what the cluster says about an app's two slots: which one serves and the deploy each
+// Deployment that exists runs. The cluster, not the database, is the truth (EXC-918).
+type AppSlotState struct {
+	Live    AppSlot
+	Deploys map[AppSlot]string
+}
+
+// AppSlotState reads the live slot from the app's Service and the deploy annotation of each slot's
+// Deployment. A slot with no Deployment has no entry; an app never deployed is blue with none.
+func (c *Client) AppSlotState(ctx context.Context, namespace string, app *apphost.App) (AppSlotState, error) {
+	live, err := c.liveSlot(ctx, namespace, app.Name, app.ID)
+	if err != nil {
+		return AppSlotState{}, err
+	}
+	state := AppSlotState{Live: live, Deploys: map[AppSlot]string{}}
+	for _, slot := range []AppSlot{SlotBlue, SlotGreen} {
+		dep, err := c.clientset.AppsV1().Deployments(namespace).Get(ctx, AppSlotDeploymentName(app.Name, slot), metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return AppSlotState{}, fmt.Errorf(errReadAppDeployment, err)
+		}
+		if !ownsApp(dep.Labels, app.ID) {
+			return AppSlotState{}, fmt.Errorf(errSlotForeignOwner, ErrAppRollout, dep.Name)
+		}
+		state.Deploys[slot] = dep.Annotations[appDeployAnnotation]
+	}
+	return state, nil
+}
+
+// OtherSlot is the slot that is not the given one.
+func OtherSlot(slot AppSlot) AppSlot { return otherSlot(slot) }

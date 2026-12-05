@@ -267,6 +267,10 @@ func (s *AppDeployService) saveReport(deploy *apphost.Deploy, report *apphost.De
 	if s.fencedOut(deploy) {
 		return
 	}
+	// How a deploy was asked to reach traffic is said once and stays on every later report of it (EXC-918).
+	if report.Strategy == nil && deploy.Spec.Report != nil {
+		report.Strategy = deploy.Spec.Report.Strategy
+	}
 	deploy.Spec.Report = report
 	if err := s.deploys.UpdateReport(deploy.ID, report); err != nil {
 		log.Printf("deploy %s: save its report: %v", deploy.ID, err)

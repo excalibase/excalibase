@@ -211,6 +211,7 @@ var darkWork = map[features.Feature]string{
 	features.FunctionRuntimeDocker: "TestFunctionHostIsWiredOnlyWhenTheFlagIsOn",
 	features.AppDiskRWOP:           "TestDeployApp_AnewDiskIsReadWriteOnceWhenTheFlagIsOff",
 	features.AppDiskPreparedSwitch: "TestPreparedSwitch_FlagOffPreparesNothing",
+	features.AppBlueGreen:          "TestBlueGreen_FlagOffDeploysRolling",
 	features.MySQLPITR:             "TestMySQLBinlogShippingStartsOnlyWithItsFeature",
 	features.LogRetention:          "TestLogPlanSweepStartsOnlyWithItsFeature",
 	features.AuthOTP:               "TestAuthOTP_OffHidesTheSwitchEvenWithOAuthOn",

@@ -434,6 +434,8 @@ type AppConfig struct {
 	SiteGit               SiteGitConfig
 	// AppBuild is where git builds of apps run (EXC-547).
 	AppBuild AppBuildConfig
+	// Standby is how long a blue-green switch keeps the old copies warm (EXC-918).
+	Standby StandbyConfig
 	// DarkFeatures are the features shipped dark that this install turned on
 	// (EXC-554); feature code asks Features(), never this list.
 	DarkFeatures []features.Feature
@@ -558,6 +560,7 @@ func (c AppConfig) Validate() error {
 		c.validateBehaviour,
 		c.validateAppLocalRegistries,
 		c.validateAppBuilds,
+		c.validateStandby,
 		c.validateAppRegistry,
 		func() error { return validateRequestMetricsTargets(c.RequestMetricsTargets) },
 		func() error { return validateDBEdgeAddresses(c.DBEdgeAddresses) },
@@ -614,6 +617,7 @@ func Load() AppConfig {
 	cfg.AppLocalRegistries = loadAppLocalRegistries()
 	cfg.AppRegistry = loadAppRegistry()
 	cfg.AppBuild = loadAppBuilds()
+	cfg.Standby = loadStandby()
 	return cfg
 }
 

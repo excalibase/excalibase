@@ -87,6 +87,9 @@ export interface App {
   // Seconds; absent is the default.
   preDeployTimeoutSeconds?: number;
   deployTimeoutSeconds?: number;
+  // How a deploy reaches traffic, and how long a blue-green switch keeps the old copies warm (EXC-918).
+  deployStrategy?: DeployStrategy;
+  standbyMinutes?: number;
   replicas: number;
   disk?: AppDisk;
   tier: TierType;
@@ -161,6 +164,16 @@ export interface PreDeployRun {
   output?: string;
 }
 
+export type DeployStrategy = '' | 'rolling' | 'blue-green';
+
+// How a deploy reached traffic (EXC-918): the kind it ran as, where it is, and why a strategy was not used.
+export interface StrategyReport {
+  kind: 'rolling' | 'blue-green';
+  phase?: 'preparing' | 'standby' | 'switched' | 'retired' | 'aborted';
+  standbyUntil?: string;
+  unavailable?: string;
+}
+
 // How a deploy went beyond its status (EXC-907): where it stopped, what the
 // pre-deploy command printed, the new copies' last log lines, and what became of the previous deploy.
 export interface DeployReport {
@@ -170,6 +183,7 @@ export interface DeployReport {
   rollback?: { outcome: RollbackOutcome; detail?: string };
   // How long an app with a disk served nothing while its one writer was swapped (EXC-917).
   switch?: { gapMillis: number };
+  strategy?: StrategyReport;
 }
 
 export interface Deploy {
@@ -296,6 +310,9 @@ export interface DeployPolicy {
   preDeployCommand: string[];
   preDeployTimeoutSeconds: number;
   deployTimeoutSeconds: number;
+  // Sent only when the install offers blue-green.
+  deployStrategy?: DeployStrategy;
+  standbyMinutes?: number;
 }
 
 export const setDeployPolicy = async (

@@ -34,6 +34,47 @@ const (
 	PreDeployTimedOut  = "timed-out"
 )
 
+// How a deploy reaches traffic (EXC-918). Empty is rolling, which every app has always done.
+const (
+	StrategyRolling   = "rolling"
+	StrategyBlueGreen = "blue-green"
+	// MaxStandbyMinutes is the hard ceiling on a saved standbyMinutes; the platform's own maximum is lower or equal.
+	MaxStandbyMinutes = 1440
+)
+
+// The phases of a strategy deploy, as the report says them.
+const (
+	PhasePreparing = "preparing"
+	PhaseStandby   = "standby"
+	PhaseSwitched  = "switched"
+	PhaseRetired   = "retired"
+	PhaseAborted   = "aborted"
+)
+
+// Why a deploy that asked for a strategy ran as a rolling update instead.
+const (
+	UnavailableFlagOff       = "strategy-unavailable: feature-off"
+	UnavailableRuntime       = "strategy-unavailable: this install runs apps on a single host"
+	UnavailableDisk          = "strategy-unavailable: the app has a disk"
+	UnavailableStopped       = "strategy-unavailable: the app runs no copies"
+	UnavailablePreDeploy     = "strategy-unavailable: pre-deploy-command"
+	UnavailableShapeDiffers  = "strategy-unavailable: shape-differs"
+	UnavailableNoLiveVersion = "strategy-unavailable: first-deploy"
+)
+
+// StandbyWindow is how long the old copies stay warm after a switch: what the app asked for, or the platform
+// default when it asked for none, never more than the platform's maximum.
+func StandbyWindow(asked, platformDefault, platformMax int) time.Duration {
+	minutes := asked
+	if minutes == 0 {
+		minutes = platformDefault
+	}
+	if minutes > platformMax {
+		minutes = platformMax
+	}
+	return time.Duration(minutes) * time.Minute
+}
+
 // What became of the app when a deploy did not become healthy.
 const (
 	// RollbackPreviousKept: the previous deploy never stopped serving.
@@ -66,6 +107,18 @@ type DeployReport struct {
 	Rollback  *RollbackReport `json:"rollback,omitempty"`
 	// Switch is how long an app with a disk served nothing while its one writer was swapped (EXC-917).
 	Switch *SwitchReport `json:"switch,omitempty"`
+	// Strategy is how a blue-green deploy went, or why it ran as a rolling update (EXC-918).
+	Strategy *StrategyReport `json:"strategy,omitempty"`
+}
+
+// StrategyReport is what a strategy deploy tells the customer: the kind it ran as, where it is, and for how
+// long the old version stays warm for a switch back.
+type StrategyReport struct {
+	Kind         string     `json:"kind"`
+	Phase        string     `json:"phase,omitempty"`
+	StandbyUntil *time.Time `json:"standbyUntil,omitempty"`
+	// Unavailable is why the deploy ran as a rolling update although the app asked for a strategy.
+	Unavailable string `json:"unavailable,omitempty"`
 }
 
 // SwitchReport is the measured gap of a deploy that had to stop the old copy before the new one could run.
@@ -113,7 +166,26 @@ func validateDeployPolicy(a *App) error {
 	if err := validateSeconds("deployTimeoutSeconds", a.DeployTimeoutSeconds, MinDeployTimeout, MaxDeployTimeout); err != nil {
 		return err
 	}
-	return validateSeconds("preDeployTimeoutSeconds", a.PreDeployTimeoutSeconds, MinPreDeployTimeout, MaxPreDeployTimeout)
+	if err := validateSeconds("preDeployTimeoutSeconds", a.PreDeployTimeoutSeconds, MinPreDeployTimeout, MaxPreDeployTimeout); err != nil {
+		return err
+	}
+	return validateStrategy(a)
+}
+
+func validateStrategy(a *App) error {
+	switch a.DeployStrategy {
+	case "", StrategyRolling:
+	case StrategyBlueGreen:
+		if a.Disk != nil {
+			return fmt.Errorf("deployStrategy blue-green needs two copies running at once, and an app with a disk has one writer")
+		}
+	default:
+		return fmt.Errorf("deployStrategy must be empty, %q or %q", StrategyRolling, StrategyBlueGreen)
+	}
+	if a.StandbyMinutes < 0 || a.StandbyMinutes > MaxStandbyMinutes {
+		return fmt.Errorf("standbyMinutes must be 0 (the default) or from 1 to %d", MaxStandbyMinutes)
+	}
+	return nil
 }
 
 // validateSeconds accepts zero (the default) or a value from min to max.

@@ -32,6 +32,9 @@ const defaultAppRolloutTimeout = 10 * time.Minute
 var errNoAppNamespace = errors.New("the project has no namespace to deploy into")
 
 // activeRollout lets a newer deploy cancel an earlier one's rollout wait.
+// errRouteDomains wraps a failure to route the app's custom domains under the name it now runs as.
+const errRouteDomains = "route the app's custom domains: %w"
+
 type activeRollout struct {
 	deployID string
 	revision int
@@ -150,6 +153,9 @@ type AppDeployService struct {
 	gapLifetime time.Duration
 	// enforcing lets one plan-change sweep run at a time.
 	enforcing sync.Mutex
+	// standbyDefault and standbyMax are minutes: how long a blue-green switch keeps the old copies warm
+	// when the app asks for none, and the most it may ask for; zero is the built-in value (EXC-918).
+	standbyDefault, standbyMax int
 }
 
 func NewAppDeployService(
@@ -525,6 +531,15 @@ func (s *AppDeployService) apply(ctx context.Context, app *apphost.App, planned 
 		s.fail(ctx, deploy, err, namespace, name)
 		return deploy, nil, nil
 	}
+	plan, err := s.planStrategy(ctx, deploy, cfg, target, namespace)
+	if err != nil {
+		s.fail(ctx, deploy, err, namespace, name)
+		return deploy, nil, nil
+	}
+	s.recordStrategy(deploy, plan)
+	if plan.slots != nil {
+		return s.startSlotDeploy(ctx, deploy, slotDeploy{plan: plan, app: app, target: target, workload: workload, namespace: namespace, pullAuth: render.PullAuth})
+	}
 	commit := func(ctx context.Context) error {
 		return s.commitWorkload(ctx, app, target, workload, render, namespace)
 	}
@@ -563,7 +578,7 @@ func (s *AppDeployService) commitWorkload(ctx context.Context, app, target *apph
 	}
 	if s.domainSync != nil {
 		if err := s.domainSync(ctx, namespace, target); err != nil {
-			return fmt.Errorf("route the app's custom domains: %w", err)
+			return fmt.Errorf(errRouteDomains, err)
 		}
 	}
 	s.clearSuspension(app.ProjectID, app.ID)
@@ -593,7 +608,22 @@ func (s *AppDeployService) watch(ctx context.Context, deploy apphost.Deploy, nam
 // the switch take as long as they take, so they cannot sit in the deploy request.
 // before answers false once it has ended the deploy itself.
 func (s *AppDeployService) watchAfter(ctx context.Context, deploy apphost.Deploy, namespace, appName string, before func(context.Context, *apphost.Deploy) bool) {
-	name := k8s.AppObjectName(appName)
+	s.watchWith(ctx, deploy, namespace, rolloutSteps{waitName: k8s.AppObjectName(appName), appName: appName, before: before})
+}
+
+// rolloutSteps are the parts of a watched rollout that differ by how the deploy reaches traffic: the
+// Deployment to wait on, what runs first, and how the rollout ends well or badly. Unset steps are the
+// rolling update's (EXC-918).
+type rolloutSteps struct {
+	waitName string
+	appName  string
+	before   func(context.Context, *apphost.Deploy) bool
+	finish   func(context.Context, *apphost.Deploy)
+	fail     func(context.Context, *apphost.Deploy, error)
+}
+
+func (s *AppDeployService) watchWith(ctx context.Context, deploy apphost.Deploy, namespace string, steps rolloutSteps) {
+	name := steps.waitName
 	seq, claimed := s.claimWatch(deploy.ID)
 	if !claimed {
 		s.dropGapMeter(deploy.ID)
@@ -613,7 +643,7 @@ func (s *AppDeployService) watchAfter(ctx context.Context, deploy apphost.Deploy
 		defer cancel()
 		defer s.clearActive(deploy.AppID, entry)
 		defer s.keepClaim(deploy.ID, seq, func() { cancelCause(errClaimLost) })()
-		if before != nil && !before(rolloutCtx, &deploy) {
+		if steps.before != nil && !steps.before(rolloutCtx, &deploy) {
 			return
 		}
 		err := s.waitMeasured(rolloutCtx, &deploy, namespace, name, timeout)
@@ -621,10 +651,18 @@ func (s *AppDeployService) watchAfter(ctx context.Context, deploy apphost.Deploy
 			return // superseded; the store would refuse this write anyway
 		}
 		if err != nil {
+			if steps.fail != nil {
+				steps.fail(rolloutCtx, &deploy, err)
+				return
+			}
 			s.failRollout(rolloutCtx, &deploy, err, namespace, name)
 			return
 		}
-		s.finishRollout(rolloutCtx, &deploy, namespace, appName)
+		if steps.finish != nil {
+			steps.finish(rolloutCtx, &deploy)
+			return
+		}
+		s.finishRollout(rolloutCtx, &deploy, namespace, steps.appName)
 	})
 }
 
@@ -719,7 +757,7 @@ func (s *AppDeployService) resume(ctx context.Context, deploy *apphost.Deploy) {
 		s.finish(deploy, apphost.DeployStatusFailed, "the deploy does not record the name its workload runs under", "")
 		return
 	}
-	if s.resumePreDeploy(ctx, deploy, namespace) {
+	if s.resumeSlotDeploy(ctx, deploy, app, namespace) || s.resumePreDeploy(ctx, deploy, namespace) {
 		return
 	}
 	s.watch(ctx, *deploy, namespace, deploy.Spec.AppName)
@@ -759,6 +797,7 @@ func (s *AppDeployService) sweepIfLeader(ctx context.Context, leader LeaderCheck
 		return
 	}
 	s.rolloutsResumed.Store(true)
+	s.RetireExpiredStandbys(ctx, time.Now())
 }
 
 // AppHostingOff says app hosting is off: there are no unfinished deploys to wait for, so the limits sweep

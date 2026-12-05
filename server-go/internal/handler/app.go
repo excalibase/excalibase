@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/storagebudget"
 	"github.com/excalibase/provisioning-poc/internal/vaultclient"
 	vaultpkg "github.com/excalibase/provisioning-poc/pkg/vault"
@@ -63,6 +64,38 @@ type AppHandler struct {
 	internal *appregistry.Internal
 	// proxyGuard refuses proxy and VPN nodes (EXC-755); nil allows every app.
 	proxyGuard *abuse.AppGuard
+	// standbyMax is the most minutes an app may ask to keep its old copies warm (EXC-918); zero is the built-in cap.
+	standbyMax int
+}
+
+// SetStandbyMax sets the longest standby an app may ask for.
+func (h *AppHandler) SetStandbyMax(minutes int) { h.standbyMax = minutes }
+
+const errStrategyUnavailable = "strategy-unavailable: blue-green deploys are not available on this install"
+
+// refuseStrategyUpdate checks a strategy setting only when the request changes one, so an app that saved
+// blue-green while it was on can still be edited after an install switches it off.
+func (h *AppHandler) refuseStrategyUpdate(r *http.Request, app *apphost.App, req appUpdateRequest) string {
+	if req.DeployStrategy == nil && req.StandbyMinutes == nil {
+		return ""
+	}
+	return h.refuseStrategy(r, app.DeployStrategy, app.StandbyMinutes)
+}
+
+// refuseStrategy is the reason a strategy setting cannot be saved, or "": blue-green only where the install
+// can run it, and a standby only up to the platform's maximum.
+func (h *AppHandler) refuseStrategy(r *http.Request, strategy string, standbyMinutes int) string {
+	if strategy == apphost.StrategyBlueGreen && !features.Enabled(r.Context(), h.features, features.AppBlueGreen) {
+		return errStrategyUnavailable
+	}
+	limit := h.standbyMax
+	if limit <= 0 {
+		limit = 60
+	}
+	if standbyMinutes > limit {
+		return fmt.Sprintf("standbyMinutes may be at most %d on this install", limit)
+	}
+	return ""
 }
 
 // SetInternalRegistry refuses an image a caller names on the platform's own registry.
@@ -222,6 +255,9 @@ type appCreateRequest struct {
 	PreDeployCommand        []string `json:"preDeployCommand"`
 	PreDeployTimeoutSeconds int      `json:"preDeployTimeoutSeconds"`
 	DeployTimeoutSeconds    int      `json:"deployTimeoutSeconds"`
+	// DeployStrategy and StandbyMinutes say how a deploy reaches traffic (EXC-918); empty and zero are the defaults.
+	DeployStrategy string `json:"deployStrategy"`
+	StandbyMinutes int    `json:"standbyMinutes"`
 }
 
 // appUpdateRequest is the partial-update body. Every field is a pointer so an
@@ -244,6 +280,9 @@ type appUpdateRequest struct {
 	PreDeployCommand        *[]string `json:"preDeployCommand"`
 	PreDeployTimeoutSeconds *int      `json:"preDeployTimeoutSeconds"`
 	DeployTimeoutSeconds    *int      `json:"deployTimeoutSeconds"`
+	// DeployStrategy and StandbyMinutes: how a deploy reaches traffic, and how long the old copies stay warm (EXC-918).
+	DeployStrategy *string `json:"deployStrategy"`
+	StandbyMinutes *int    `json:"standbyMinutes"`
 	// AutoDeploy lets the image watcher deploy the tag when it moves (EXC-542).
 	AutoDeploy *bool `json:"autoDeploy"`
 }
@@ -332,6 +371,8 @@ func (h *AppHandler) Create(w http.ResponseWriter, r *http.Request) {
 		PreDeployCommand:        emptyArgsAsNil(req.PreDeployCommand),
 		PreDeployTimeoutSeconds: req.PreDeployTimeoutSeconds,
 		DeployTimeoutSeconds:    req.DeployTimeoutSeconds,
+		DeployStrategy:          req.DeployStrategy,
+		StandbyMinutes:          req.StandbyMinutes,
 		Replicas:                *req.Replicas,
 		Disk:                    callerDisk(req.Disk, 0),
 		Tier:                    tier,
@@ -339,6 +380,10 @@ func (h *AppHandler) Create(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := app.Validate(); err != nil {
 		httpError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if refusal := h.refuseStrategy(r, app.DeployStrategy, app.StandbyMinutes); refusal != "" {
+		httpError(w, refusal, http.StatusBadRequest)
 		return
 	}
 	if err := h.internal.RefuseUserImage(app.Image); err != nil {
@@ -442,6 +487,10 @@ func (h *AppHandler) Update(w http.ResponseWriter, r *http.Request) {
 	existing.Tier = tier
 	if err := existing.Validate(); err != nil {
 		httpError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	if refusal := h.refuseStrategyUpdate(r, existing, req); refusal != "" {
+		httpError(w, refusal, http.StatusBadRequest)
 		return
 	}
 	if refuseProxy(w, r, h.proxyGuard, existing, "update") {
@@ -570,6 +619,12 @@ func applyDeployPolicyUpdate(app *apphost.App, req appUpdateRequest) {
 	}
 	if req.DeployTimeoutSeconds != nil {
 		app.DeployTimeoutSeconds = *req.DeployTimeoutSeconds
+	}
+	if req.DeployStrategy != nil {
+		app.DeployStrategy = *req.DeployStrategy
+	}
+	if req.StandbyMinutes != nil {
+		app.StandbyMinutes = *req.StandbyMinutes
 	}
 }
 

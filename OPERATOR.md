@@ -1377,6 +1377,12 @@ Customer apps and functions connect with `excalibase_runtime`, not the project o
 
 A function answer typed `text/html`, `application/xhtml+xml` or `image/svg+xml` is served as `text/plain` on the shared API origin (**on unless switched off**, `FEATURE_FUNCTIONHTMLGUARD=false`, on Kubernetes and on a single host), so a fake login page cannot be served from the platform's own host. Functions have no custom domain, so there is no pass-through. Details and the cases covered: `docs/functions-response-headers.md`. Customers host pages as apps or sites.
 
+## 6.5g. Blue-green deploys of apps (EXC-918, `FEATURE_APP_BLUE_GREEN`, off by default)
+
+Kubernetes only: a single host has no second copy to switch to, so the server keeps the flag off there and every app deploys rolling. On, an app set to `blue-green` starts the new version in its idle slot, waits until all copies are ready, switches the Service in one update and keeps the old copies for the standby time. `APP_STANDBY_DEFAULT_MINUTES` (15) and `APP_STANDBY_MAX_MINUTES` (60, at most 1440) set the standby; the default may not exceed the maximum or the server will not start. The standby sweep runs on the leading replica with the rollout sweeper whether or not the flag is on, so copies a switch left warm never outlive their time.
+
+Not done in this phase, and why the flag stays off: the warm copies are not billed to the organisation's credit yet (surge billing is a later phase), there is no switch-back route, and a single host has no standby. Details and what a customer sees: `docs/deploy-checks.md`.
+
 ## 6.6. Project database credential rotation
 
 **Passwords are shown once (`FEATURE_ONETIMECREDENTIALS`, on by default, EXC-759).** With the
