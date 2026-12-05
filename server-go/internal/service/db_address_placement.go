@@ -10,6 +10,9 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
+// readPoolFailed wraps a failed read of a project's address pool.
+const readPoolFailed = "read database address pool: %w"
+
 // quarantineSharedIPSuffix gives the quarantine pool a sharing key of its own:
 // MetalLB shares an address only among Services that agree on the key.
 const quarantineSharedIPSuffix = "-quarantine"
@@ -38,7 +41,7 @@ func (s *DBEndpointService) clearIsolationRecord(ctx context.Context, projectID 
 	}
 	pool, err := s.pools.GetDatabaseAddressPool(ctx, projectID)
 	if err != nil {
-		return fmt.Errorf("read database address pool: %w", err)
+		return fmt.Errorf(readPoolFailed, err)
 	}
 	if pool != domain.DBAddressPoolQuarantine {
 		return nil
@@ -60,7 +63,7 @@ func (s *DBEndpointService) placed(ctx context.Context, projectID string, spec k
 	}
 	pool, err := s.pools.GetDatabaseAddressPool(ctx, projectID)
 	if err != nil {
-		return spec, fmt.Errorf("read database address pool: %w", err)
+		return spec, fmt.Errorf(readPoolFailed, err)
 	}
 	switch pool {
 	case domain.DBAddressPoolDefault:

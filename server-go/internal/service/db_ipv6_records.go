@@ -71,7 +71,7 @@ func (s *DBEndpointService) isolated(ctx context.Context, projectID string) (boo
 	}
 	pool, err := s.pools.GetDatabaseAddressPool(ctx, projectID)
 	if err != nil {
-		return false, fmt.Errorf("read database address pool: %w", err)
+		return false, fmt.Errorf(readPoolFailed, err)
 	}
 	return pool == domain.DBAddressPoolQuarantine, nil
 }
