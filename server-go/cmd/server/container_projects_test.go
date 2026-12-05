@@ -7,9 +7,11 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/testutil"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 )
 
@@ -54,9 +56,40 @@ func TestContainerApiAnswersAsUnmountedWhileOff(t *testing.T) {
 		{http.MethodPost, "/api/projects"},
 		{http.MethodGet, "/api/projects/" + matrixProjectA + "/services"},
 		{http.MethodDelete, "/api/projects/" + matrixProjectA},
+		{http.MethodGet, "/api/orgs/" + matrixOrgA + "/retained-backups"},
+		{http.MethodGet, "/api/orgs/" + matrixOrgA + "/retained-backups/bk-1"},
 	} {
 		if code := matrixRequest(router, call.method, call.path, who[callerDeveloper]); code != http.StatusNotFound {
 			t.Errorf("%s %s: %d, want 404 while the feature is off", call.method, call.path, code)
+		}
+	}
+}
+
+// With project containers on, the held-backups list is for an org's owners and admins: a developer is
+// refused, a stranger is told the org does not exist.
+func TestHeldBackupsAreMountedWithTheFlagAndForAnOrgAdminOnly(t *testing.T) {
+	const orgAdminID = "u-org-admin"
+	var orgAdminToken string
+	router, who, _, _ := buildMatrixPlatform(t, config.AppConfig{DeploymentMode: "selfhosted"}, func(deps *handlerDeps, platform *fakePlatform) {
+		deps.features = features.NewStatic(features.ProjectContainers)
+		platform.AddMember(matrixOrgA, orgAdminID, domain.OrgRoleAdmin)
+		platform.Users[orgAdminID] = &domain.User{ID: orgAdminID, Role: "user", Active: true}
+		orgAdminToken = testutil.FixtureToken("org-admin")
+		hash := auth.HashToken(orgAdminToken)
+		platform.ByHash[hash] = &domain.AccessToken{TokenHash: hash, UserID: orgAdminID, Scopes: auth.ScopeSession}
+	})
+	list := "/api/orgs/" + matrixOrgA + "/retained-backups"
+	for name, c := range map[string]struct {
+		token string
+		want  int
+	}{
+		"an org admin":     {orgAdminToken, http.StatusOK},
+		"a developer":      {who[callerDeveloper], http.StatusForbidden},
+		"another org":      {who[callerOtherOrg], http.StatusNotFound},
+		"nobody signed in": {who[callerAnonymous], http.StatusUnauthorized},
+	} {
+		if code := matrixRequest(router, http.MethodGet, list, c.token); code != c.want {
+			t.Errorf("%s: %d, want %d", name, code, c.want)
 		}
 	}
 }

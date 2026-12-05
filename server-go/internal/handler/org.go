@@ -44,7 +44,10 @@ type OrgHandler struct {
 	// planBudget serves an org's plan budget (EXC-901); nil leaves the route unmounted.
 	planBudget     *PlanBudgetHandler
 	planBudgetGate func(http.Handler) http.Handler
-	creditsGate    func(http.Handler) http.Handler
+	// retainedBackups lists the service backups held for the org's deleted projects; nil leaves the routes unmounted.
+	retainedBackups     *RetainedBackupsHandler
+	retainedBackupsGate func(http.Handler) http.Handler
+	creditsGate         func(http.Handler) http.Handler
 }
 
 // SetCredits mounts the credit routes under each org.
@@ -138,6 +141,7 @@ func (h *OrgHandler) Routes(r chi.Router, isCloud bool, createLimits ...func(htt
 
 		h.mountCreditRoutes(r)
 		h.mountPlanBudgetRoutes(r)
+		h.mountRetainedBackupRoutes(r)
 
 		r.Route("/projects/{projectId}/members", func(r chi.Router) {
 			r.Get("/", h.ListProjectMembers)
@@ -833,6 +837,18 @@ func isReadOrDelete(method string) bool {
 		return true
 	}
 	return false
+}
+
+// SetRetainedBackups mounts the read-only list of held service backups under each org.
+func (h *OrgHandler) SetRetainedBackups(retained *RetainedBackupsHandler, gate func(http.Handler) http.Handler) {
+	h.retainedBackups, h.retainedBackupsGate = retained, gate
+}
+
+// mountRetainedBackupRoutes is a no-op while no held-backups handler is wired.
+func (h *OrgHandler) mountRetainedBackupRoutes(r chi.Router) {
+	if h != nil && h.retainedBackups != nil {
+		h.retainedBackups.OrgRoutes(r, h.retainedBackupsGate)
+	}
 }
 
 // mountPlanBudgetRoutes is a no-op while no plan-budget handler is wired.

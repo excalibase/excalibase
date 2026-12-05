@@ -260,6 +260,16 @@ func (matrixBudgetSource) PlanBudgetReport(context.Context, string) (planbudget.
 	return planbudget.Report{Services: []planbudget.ServiceUse{}}, nil
 }
 
+type matrixHeldBackups struct{}
+
+func (matrixHeldBackups) ListRetainedServiceBackups(context.Context, string) ([]storage.RetainedServiceBackup, error) {
+	return nil, nil
+}
+
+func (matrixHeldBackups) GetRetainedServiceBackup(context.Context, string, string) (*storage.RetainedServiceBackup, error) {
+	return nil, storage.ErrRetainedBackupNotFound
+}
+
 func matrixPlanBudgetHandler(members *fakePlatform) *handler.PlanBudgetHandler {
 	return handler.NewPlanBudgetHandler(matrixBudgetSource{}, members)
 }
