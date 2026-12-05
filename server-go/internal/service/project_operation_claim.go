@@ -16,18 +16,20 @@ import (
 type ProjectOperation string
 
 const (
-	OperationDeletion      ProjectOperation = "deletion"
-	OperationPause         ProjectOperation = "pause"
-	OperationResume        ProjectOperation = "resume"
-	OperationRotation      ProjectOperation = "rotation"
-	OperationUpgrade       ProjectOperation = "version upgrade"
-	OperationMaintenance   ProjectOperation = "maintenance window change"
-	OperationDeploy        ProjectOperation = "deploy"
-	OperationTLSChange     ProjectOperation = "TLS setting change"
-	OperationAllowList     ProjectOperation = "allow-list change"
-	OperationIsolation     ProjectOperation = "address isolation"
-	OperationBanChange     ProjectOperation = "blocked address change"
-	OperationRollbackRetry ProjectOperation = "rollback retry"
+	OperationDeletion    ProjectOperation = "deletion"
+	OperationPause       ProjectOperation = "pause"
+	OperationResume      ProjectOperation = "resume"
+	OperationRotation    ProjectOperation = "rotation"
+	OperationUpgrade     ProjectOperation = "version upgrade"
+	OperationMaintenance ProjectOperation = "maintenance window change"
+	OperationDeploy      ProjectOperation = "deploy"
+	OperationTLSChange   ProjectOperation = "TLS setting change"
+	OperationAllowList   ProjectOperation = "allow-list change"
+	OperationIsolation   ProjectOperation = "address isolation"
+	OperationBanChange   ProjectOperation = "blocked address change"
+	// OperationSuspensionRestore publishes a project's public port again after an unsuspend.
+	OperationSuspensionRestore ProjectOperation = "suspension restore"
+	OperationRollbackRetry     ProjectOperation = "rollback retry"
 	// OperationWatcherRestart redeploys a running project's CDC watcher onto a renewed certificate.
 	OperationWatcherRestart ProjectOperation = "watcher restart"
 )

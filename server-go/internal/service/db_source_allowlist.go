@@ -156,10 +156,12 @@ func sameRanges(observed, want []string) bool {
 	return slices.Equal(left, right)
 }
 
-// serializeWithAllowList takes the project lease while the flag is on, so an
-// open cannot render a list read before a concurrent change records.
-func (s *DBEndpointService) serializeWithAllowList(ctx context.Context, projectID string) (func(), error) {
-	if !s.allowListOn(ctx) && !s.guardOn(ctx) {
+// serializeWithAllowList takes the project lease, so an open cannot render a
+// list read before a concurrent change records. An open (publishing) also
+// takes it with both flags off, so it cannot write the AAAA after an
+// isolation's clear (EXC-921, EXC-925); a close with them off takes none.
+func (s *DBEndpointService) serializeWithAllowList(ctx context.Context, projectID string, publishing bool) (func(), error) {
+	if !publishing && !s.allowListOn(ctx) && !s.guardOn(ctx) {
 		return func() {
 			// Nothing was claimed, so there is nothing to release.
 		}, nil
@@ -202,7 +204,7 @@ func (s *DBEndpointService) SetAllowedSources(ctx context.Context, projectID str
 	if err := s.orgGuard.CheckProject(ctx, projectID); err != nil {
 		return DBAllowListView{}, err
 	}
-	release, err := s.serializeWithAllowList(ctx, projectID)
+	release, err := s.serializeWithAllowList(ctx, projectID, true)
 	if err != nil {
 		return DBAllowListView{}, err
 	}

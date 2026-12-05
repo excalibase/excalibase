@@ -99,10 +99,14 @@ type SuspendedEndpoints struct {
 	instances storage.InstanceStore
 	endpoints PublicEndpointReconciler
 	gate      restoreGate
+	claimer   ProjectOperationClaimer
 }
 
-func NewSuspendedEndpoints(instances storage.InstanceStore, endpoints PublicEndpointReconciler, guard *orgguard.Guard) *SuspendedEndpoints {
-	return &SuspendedEndpoints{instances: instances, endpoints: endpoints, gate: restoreGate{instances, guard}}
+// NewSuspendedEndpoints serves the public port of an unsuspended project under
+// the same per-project lease the endpoint changes and an isolation hold; a nil
+// claimer serialises inside this process.
+func NewSuspendedEndpoints(instances storage.InstanceStore, endpoints PublicEndpointReconciler, guard *orgguard.Guard, claimer ProjectOperationClaimer) *SuspendedEndpoints {
+	return &SuspendedEndpoints{instances: instances, endpoints: endpoints, gate: restoreGate{instances, guard}, claimer: claimerOrInProcess(claimer)}
 }
 
 func (*SuspendedEndpoints) Name() string { return "public database port" }
@@ -122,6 +126,14 @@ func (s *SuspendedEndpoints) Restore(ctx context.Context, projectID string) erro
 	if err != nil || !ok || inst.Status != string(domain.StatusActive) {
 		return err
 	}
+	release, claimed, err := s.claimer.Claim(ctx, projectID, OperationSuspensionRestore)
+	if err != nil {
+		return fmt.Errorf(banClaimFailure, OperationSuspensionRestore, err)
+	}
+	if !claimed {
+		return fmt.Errorf(banBusyFormat, ErrProjectOperationRunning, projectID)
+	}
+	defer release()
 	return s.endpoints.Publish(ctx, inst)
 }
 

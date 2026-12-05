@@ -105,6 +105,13 @@ func TestRecordCurrentMeansTheAddressTheShortTTLAndNotProxied(t *testing.T) {
 			}
 		})
 	}
+	twoRecords := &fakeZone{records: []cfworkers.DNSRecord{
+		{ID: "1", Type: "AAAA", Name: host, Content: dbIPv6, TTL: RecordTTL},
+		{ID: "2", Type: "AAAA", Name: host, Content: otherDBIPv6, TTL: RecordTTL},
+	}}
+	if got, err := newRecords(t, twoRecords).HostIPv6RecordCurrent(context.Background(), host, dbIPv6); err != nil || got {
+		t.Fatalf("two records, the first correct, is not current: %v, %v", got, err)
+	}
 	if got, err := newRecords(t, &fakeZone{}).HostIPv6RecordCurrent(context.Background(), host, dbIPv6); err != nil || got {
 		t.Fatalf("no record is not current: %v, %v", got, err)
 	}

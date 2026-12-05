@@ -339,7 +339,7 @@ func runServer(cfg config.AppConfig) {
 		provSvc.SetPublicEndpointReconciler(withReadAddress)
 		wireDBIsolation(cfg, deps, sqlStore, dbEndpointSvc, withReadAddress)
 		wireDBIPv6(cfg, sqlStore, dbEndpointSvc)
-		deps.suspensions.AddServingSteps(service.NewSuspendedEndpoints(store, withReadAddress, newOrgGuard(store, sqlStore)))
+		deps.suspensions.AddServingSteps(service.NewSuspendedEndpoints(store, withReadAddress, newOrgGuard(store, sqlStore), lifecycleClaimer))
 	}
 	if singleHostEndpoints := buildSingleHostEndpoints(cfg, store, dockerClientRef); singleHostEndpoints != nil {
 		deps.provHandler.SetDBEndpointService(singleHostEndpoints)
@@ -348,7 +348,7 @@ func runServer(cfg config.AppConfig) {
 		deps.dbReadAddressHandler.SetAPI(singleHostEndpoints)
 		// The host publishes the port when it creates the container, so a
 		// suspension stops the container to close it, as it withdraws the Service on Kubernetes.
-		deps.suspensions.AddServingSteps(service.NewSuspendedEndpoints(store, singleHostEndpoints, newOrgGuard(store, sqlStore)))
+		deps.suspensions.AddServingSteps(service.NewSuspendedEndpoints(store, singleHostEndpoints, newOrgGuard(store, sqlStore), lifecycleClaimer))
 	}
 
 	suspensionCatchUp := newSuspensionCatchUp(deps.suspensions)

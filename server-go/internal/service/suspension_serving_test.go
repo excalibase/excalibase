@@ -28,7 +28,7 @@ func TestSuspendedEndpoints_ClosesThePortAndPublishesItOnRestore(t *testing.T) {
 	instances.Items["live"] = &domain.DatabaseInstance{ProjectID: "live", Status: string(domain.StatusActive)}
 	instances.Items["asleep"] = &domain.DatabaseInstance{ProjectID: "asleep", Status: string(domain.StatusPaused)}
 	endpoints := &recordingEndpoints{}
-	step := NewSuspendedEndpoints(instances, endpoints, nil)
+	step := NewSuspendedEndpoints(instances, endpoints, nil, nil)
 	ctx := context.Background()
 
 	for _, id := range []string{"live", "asleep", "unknown"} {
@@ -107,7 +107,7 @@ func TestUnsuspendRestoresOnlyWhatMayServe(t *testing.T) {
 	router, workloads, endpoints := &recordingRouter{}, &recordingWorkloads{}, &recordingEndpoints{}
 	steps := []interface {
 		Restore(context.Context, string) error
-	}{NewSuspendedSites(router, instances, guard), NewSuspendedWorkloads(workloads, instances, guard), NewSuspendedEndpoints(instances, endpoints, guard)}
+	}{NewSuspendedSites(router, instances, guard), NewSuspendedWorkloads(workloads, instances, guard), NewSuspendedEndpoints(instances, endpoints, guard, nil)}
 	for _, id := range []string{"fine", "pending", "deleting", "restore", "held", "unknown"} {
 		for _, step := range steps {
 			if err := step.Restore(admin, id); err != nil {
@@ -129,5 +129,32 @@ func TestUnsuspendRestoreFailsWhenTheStandingCannotBeRead(t *testing.T) {
 	router := &recordingRouter{}
 	if err := NewSuspendedSites(router, instances, guard).Restore(context.Background(), "p"); err == nil || len(router.routed) != 0 {
 		t.Fatalf("err = %v, routed %v: an unreadable standing must not restore", err, router.routed)
+	}
+}
+
+// An unsuspend publishes under the same per-project lease an isolation holds,
+// so it cannot write the AAAA after the isolation's clear.
+func TestSuspendedEndpoints_RestoreSerializesWithAnInFlightIsolation(t *testing.T) {
+	instances := fakestore.NewInstances()
+	instances.Items["live"] = &domain.DatabaseInstance{ProjectID: "live", Status: string(domain.StatusActive)}
+	endpoints := &recordingEndpoints{}
+	claimer := NewInProcessOperationClaimer()
+	step := NewSuspendedEndpoints(instances, endpoints, nil, claimer)
+	release, claimed, err := claimer.Claim(context.Background(), "live", OperationIsolation)
+	if err != nil || !claimed {
+		t.Fatalf("setup claim: %v %v", claimed, err)
+	}
+	if err := step.Restore(context.Background(), "live"); !errors.Is(err, ErrProjectOperationRunning) {
+		t.Fatalf("Restore during an isolation = %v, want ErrProjectOperationRunning", err)
+	}
+	if len(endpoints.published) != 0 {
+		t.Fatalf("published %v while an isolation was in flight", endpoints.published)
+	}
+	release()
+	if err := step.Restore(context.Background(), "live"); err != nil || len(endpoints.published) != 1 {
+		t.Fatalf("after the isolation: %v, published %v", err, endpoints.published)
+	}
+	if _, claimed, _ := claimer.Claim(context.Background(), "live", OperationIsolation); !claimed {
+		t.Fatal("Restore must give the lease back")
 	}
 }

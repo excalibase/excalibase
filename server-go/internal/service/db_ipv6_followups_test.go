@@ -411,3 +411,21 @@ func TestDBIPv6_ARecordWithTheRightAddressButProxiedIsRewritten(t *testing.T) {
 		})
 	}
 }
+
+// SetPublic with the allow-list and ban flags off still takes the project's
+// lease, so it cannot write the AAAA after an isolation's clear.
+func TestDBIPv6_SetPublicWithTheFlagsOffSerializesWithAnInFlightIsolation(t *testing.T) {
+	h := newIPv6Harness(t, true)
+	release, claimed, err := h.svc.claimer.Claim(context.Background(), endpointProject, OperationIsolation)
+	if err != nil || !claimed {
+		t.Fatalf("setup claim: %v %v", claimed, err)
+	}
+	if _, err := h.svc.SetPublic(context.Background(), endpointProject, true); !errors.Is(err, ErrProjectOperationRunning) {
+		t.Fatalf("SetPublic during an isolation = %v, want ErrProjectOperationRunning", err)
+	}
+	if len(h.kube.PublicDBServices) != 0 || len(h.dns.aaaa) != 0 {
+		t.Fatalf("rendered while an isolation was in flight: %v %v", h.kube.PublicDBServices, h.dns.aaaa)
+	}
+	release()
+	h.open(t)
+}
