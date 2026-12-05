@@ -83,7 +83,7 @@ func TestRegisterProject_RestoredProjectTakesTheOrgsCurrentTier(t *testing.T) {
 	setOrgTier(svc, "org1", domain.Standard)
 
 	if err := svc.RegisterProject(context.Background(), &domain.DatabaseInstance{
-		ProjectID: "proj-restored1", OrgID: "org1", Tier: domain.Enterprise,
+		ProjectID: "proj-restored1", OrgID: "org1", Tier: domain.Enterprise, Infra: domain.NewInfraNames("proj-restored1"),
 	}, RegistrationOptions{}); err != nil {
 		t.Fatalf("RegisterProject: %v", err)
 	}
@@ -100,7 +100,7 @@ func TestRegisterProject_UnreadableOrgTierRefuses(t *testing.T) {
 	svc, store, _ := setupProvisioningTest(t)
 
 	err := svc.RegisterProject(context.Background(), &domain.DatabaseInstance{
-		ProjectID: "proj-restored1", OrgID: "org-gone", Tier: domain.Free,
+		ProjectID: "proj-restored1", OrgID: "org-gone", Tier: domain.Free, Infra: domain.NewInfraNames("proj-restored1"),
 	}, RegistrationOptions{})
 	if !errors.Is(err, ErrOrgTierUnresolved) {
 		t.Fatalf("RegisterProject = %v, want ErrOrgTierUnresolved", err)

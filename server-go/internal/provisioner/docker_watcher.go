@@ -116,7 +116,7 @@ func documentWatcherFileSettings(rows map[string]any) map[string]any {
 
 // DocumentWatcherContainerName is a DocumentDB project's document watcher.
 func DocumentWatcherContainerName(projectID string) string {
-	return fmt.Sprintf("excalibase-%s-docwatcher", projectID)
+	return domain.NewInfraNames(projectID).DockerContainer("docwatcher")
 }
 
 // runWatcher replaces the named watcher container with one running image on

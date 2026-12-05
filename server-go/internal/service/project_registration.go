@@ -292,7 +292,6 @@ func (s *ProvisioningService) setupProjectCredentials(ctx context.Context, inst 
 	if inst.Port != nil {
 		port = *inst.Port
 	}
-	domain.BackfillInfra(inst)
 	spec := projectRoleSpec{
 		projectID:      inst.ProjectID,
 		infra:          inst.Infra,
@@ -457,7 +456,7 @@ func (s *ProvisioningService) fileOwnerCredential(spec projectRoleSpec, pc *prov
 
 // execProjectRoleSQL runs the role SQL in the project's database.
 func (s *ProvisioningService) execProjectRoleSQL(ctx context.Context, spec projectRoleSpec, creds projectRoleCredentials) error {
-	exec := s.roleSQLExecer(spec.namespace, domain.NewInfraNames(spec.projectID).PostgresPrimaryPod())
+	exec := s.roleSQLExecer(spec.namespace, spec.infra.PostgresPrimaryPod())
 	roleSQL, err := projectRoleSQL(spec, creds, s.publicationName)
 	if err != nil {
 		return err
