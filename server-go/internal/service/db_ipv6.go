@@ -45,6 +45,10 @@ var (
 // DBIPv6Records writes the name's own A and AAAA records (internal/dbdns).
 type DBIPv6Records interface {
 	DBHostRecords
+	// HostRecordCurrent and HostIPv6RecordCurrent say whether the record is
+	// exactly as written: the address, the short TTL, not proxied.
+	HostRecordCurrent(ctx context.Context, host, address string) (bool, error)
+	HostIPv6RecordCurrent(ctx context.Context, host, address string) (bool, error)
 	PointHostIPv6(ctx context.Context, host, address string) error
 	ClearHostIPv6(ctx context.Context, host string) error
 }

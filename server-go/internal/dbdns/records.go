@@ -117,6 +117,26 @@ func (r *Records) address(ctx context.Context, host, recordType string) (string,
 	}
 }
 
+// HostRecordCurrent is whether host's A record is exactly as PointHost writes
+// it: the address alone, the short TTL, not proxied.
+func (r *Records) HostRecordCurrent(ctx context.Context, host, address string) (bool, error) {
+	return r.current(ctx, host, recordTypeA, address)
+}
+
+// HostIPv6RecordCurrent is the same for the AAAA record. A proxied record
+// would break raw TCP, so it reads as not current and is rewritten.
+func (r *Records) HostIPv6RecordCurrent(ctx context.Context, host, address string) (bool, error) {
+	return r.current(ctx, host, recordTypeAAAA, address)
+}
+
+func (r *Records) current(ctx context.Context, host, recordType, address string) (bool, error) {
+	existing, err := r.records(ctx, host, recordType)
+	if err != nil {
+		return false, err
+	}
+	return len(existing) == 1 && existing[0].Content == address && existing[0].TTL == RecordTTL && !existing[0].Proxied, nil
+}
+
 // ClearHost removes host's own A records, so it resolves through the wildcard
 // again unless it still holds an AAAA record.
 func (r *Records) ClearHost(ctx context.Context, host string) error {

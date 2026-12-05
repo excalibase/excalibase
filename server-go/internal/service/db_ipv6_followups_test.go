@@ -358,3 +358,56 @@ func TestDBIPv6_RecordsAlreadyCorrectAreNotWrittenAgain(t *testing.T) {
 		t.Fatalf("records that read back correct need no write: %v", err)
 	}
 }
+
+// An isolated database whose AAAA is already gone needs no clear: a ban must
+// not fail because Cloudflare cannot do a thing that is already done.
+func TestDBIPv6_ABanOnAnIsolatedDatabaseSkipsAnAAAAThatIsAlreadyGone(t *testing.T) {
+	h, _ := newIsolatedIPv6Harness(t)
+	guardOn(h.svc, true, "cilium")
+	ctx := context.Background()
+	if _, err := h.isolation.Isolate(ctx, endpointProject); err != nil {
+		t.Fatal(err)
+	}
+	h.dns.clearErr = errors.New("cloudflare answered 500")
+	if _, err := h.svc.AddBan(ctx, endpointProject, testBan(t, endpointProject, ipv4BannedClient, 2)); err != nil {
+		t.Fatalf("the ban failed on an AAAA that is already gone: %v", err)
+	}
+	spec := h.kube.PublicDBServices[endpointNamespace+"/"+publicServiceName(h.instance)]
+	if !spec.DenySourceRanges || !slices.Equal(spec.SourceRanges, []string{ipv4BannedClient + "/32"}) {
+		t.Fatalf("IPv4 Service %+v", spec)
+	}
+}
+
+func TestDBIPv6_AnIsolatedDatabaseWhoseAAAAIsUpStillFailsClosed(t *testing.T) {
+	h, _ := newIsolatedIPv6Harness(t)
+	guardOn(h.svc, true, "cilium")
+	h.dns.clearErr = errors.New("cloudflare answered 500")
+	if err := h.pools.SetDatabaseAddressPool(context.Background(), endpointProject, domain.DBAddressPoolQuarantine); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.AddBan(context.Background(), endpointProject, testBan(t, endpointProject, ipv4BannedClient, 2)); err == nil {
+		t.Fatal("a ban went on with the AAAA still up and not clearable")
+	}
+}
+
+// A record with the right address but proxied or on another TTL is rewritten:
+// raw TCP over IPv6 breaks when Cloudflare proxies the name.
+func TestDBIPv6_ARecordWithTheRightAddressButProxiedIsRewritten(t *testing.T) {
+	for name, misconfigure := range map[string]func(*fakeHostRecords){
+		"AAAA": func(f *fakeHostRecords) { f.misconfiguredAAAA = true },
+		"A":    func(f *fakeHostRecords) { f.misconfiguredA = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newIPv6Harness(t, true)
+			h.open(t)
+			before := h.dns.points
+			misconfigure(h.dns)
+			if _, err := h.svc.SetPublic(context.Background(), endpointProject, true); err != nil {
+				t.Fatal(err)
+			}
+			if h.dns.points != before+1 || h.dns.misconfiguredA || h.dns.misconfiguredAAAA {
+				t.Fatalf("the proxied %s record was left as it was (writes %d -> %d)", name, before, h.dns.points)
+			}
+		})
+	}
+}

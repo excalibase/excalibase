@@ -92,6 +92,23 @@ type fakeHostRecords struct {
 	stale *string
 	// staleIPv6 does the same for the AAAA read-back.
 	staleIPv6 *string
+	// misconfiguredA and misconfiguredAAAA model a record with the right
+	// address but a wrong TTL or proxied on, which reads back as not current.
+	misconfiguredA, misconfiguredAAAA bool
+	// points counts the writes.
+	points int
+}
+
+// HostRecordCurrent is whether the A record is exactly as this platform writes it.
+func (f *fakeHostRecords) HostRecordCurrent(ctx context.Context, host, address string) (bool, error) {
+	got, err := f.HostAddress(ctx, host)
+	return err == nil && got == address && !f.misconfiguredA, err
+}
+
+// HostIPv6RecordCurrent is the same for the AAAA record.
+func (f *fakeHostRecords) HostIPv6RecordCurrent(ctx context.Context, host, address string) (bool, error) {
+	got, err := f.HostIPv6Address(ctx, host)
+	return err == nil && got == address && !f.misconfiguredAAAA, err
 }
 
 func (f *fakeHostRecords) PointHost(_ context.Context, host, address string) error {
@@ -99,6 +116,8 @@ func (f *fakeHostRecords) PointHost(_ context.Context, host, address string) err
 		return f.pointErr
 	}
 	f.records[host] = address
+	f.points++
+	f.misconfiguredA = false
 	return nil
 }
 
@@ -125,6 +144,8 @@ func (f *fakeHostRecords) PointHostIPv6(_ context.Context, host, address string)
 		f.aaaa = map[string]string{}
 	}
 	f.aaaa[host] = address
+	f.points++
+	f.misconfiguredAAAA = false
 	return nil
 }
 

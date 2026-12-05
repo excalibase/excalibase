@@ -85,3 +85,39 @@ func TestAAAARecordsRefuseForeignTypesAndOtherNames(t *testing.T) {
 		t.Fatalf("wildcard = %v", err)
 	}
 }
+
+func TestRecordCurrentMeansTheAddressTheShortTTLAndNotProxied(t *testing.T) {
+	cases := map[string]struct {
+		record cfworkers.DNSRecord
+		want   bool
+	}{
+		"as written":      {cfworkers.DNSRecord{ID: "1", Type: "AAAA", Name: host, Content: dbIPv6, TTL: RecordTTL}, true},
+		"proxied":         {cfworkers.DNSRecord{ID: "1", Type: "AAAA", Name: host, Content: dbIPv6, TTL: RecordTTL, Proxied: true}, false},
+		"automatic TTL":   {cfworkers.DNSRecord{ID: "1", Type: "AAAA", Name: host, Content: dbIPv6, TTL: 1}, false},
+		"another address": {cfworkers.DNSRecord{ID: "1", Type: "AAAA", Name: host, Content: otherDBIPv6, TTL: RecordTTL}, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			records := newRecords(t, &fakeZone{records: []cfworkers.DNSRecord{tc.record}})
+			got, err := records.HostIPv6RecordCurrent(context.Background(), host, dbIPv6)
+			if err != nil || got != tc.want {
+				t.Fatalf("current = %v, %v; want %v", got, err, tc.want)
+			}
+		})
+	}
+	if got, err := newRecords(t, &fakeZone{}).HostIPv6RecordCurrent(context.Background(), host, dbIPv6); err != nil || got {
+		t.Fatalf("no record is not current: %v, %v", got, err)
+	}
+}
+
+func TestARecordCurrentMeansTheAddressTheShortTTLAndNotProxied(t *testing.T) {
+	good := cfworkers.DNSRecord{ID: "1", Type: "A", Name: host, Content: quarantine, TTL: RecordTTL}
+	proxied := good
+	proxied.Proxied = true
+	if got, err := newRecords(t, &fakeZone{records: []cfworkers.DNSRecord{good}}).HostRecordCurrent(context.Background(), host, quarantine); err != nil || !got {
+		t.Fatalf("as written: %v, %v", got, err)
+	}
+	if got, err := newRecords(t, &fakeZone{records: []cfworkers.DNSRecord{proxied}}).HostRecordCurrent(context.Background(), host, quarantine); err != nil || got {
+		t.Fatalf("proxied: %v, %v", got, err)
+	}
+}

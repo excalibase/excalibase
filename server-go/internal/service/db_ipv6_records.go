@@ -27,7 +27,7 @@ func (s *DBEndpointService) writeIPv6Records(ctx context.Context, inst *domain.D
 			return err
 		}
 	}
-	if current, err := dns.HostIPv6Address(ctx, host); err == nil && sameAddress(current, address) {
+	if current, err := dns.HostIPv6RecordCurrent(ctx, host, address); err == nil && current {
 		return nil
 	}
 	if err := dns.PointHostIPv6(ctx, host, address); err != nil {
@@ -57,7 +57,7 @@ func (s *DBEndpointService) pointOwnARecord(ctx context.Context, inst *domain.Da
 		return err
 	}
 	dns := s.ipv6.config.DNS
-	if current, err := dns.HostAddress(ctx, host); err == nil && current == ipv4 {
+	if current, err := dns.HostRecordCurrent(ctx, host, ipv4); err == nil && current {
 		return nil
 	}
 	if err := dns.PointHost(ctx, host, ipv4); err != nil {
@@ -172,7 +172,13 @@ func (s *DBEndpointService) suspendIPv6(ctx context.Context, inst *domain.Databa
 	if err != nil {
 		return err
 	}
-	if err := s.ipv6.config.DNS.ClearHostIPv6(ctx, host); err != nil {
+	dns := s.ipv6.config.DNS
+	// A record that is already gone needs no clear; one that is up and cannot
+	// be cleared fails closed, as does one that cannot be read.
+	if present, err := dns.HostIPv6Address(ctx, host); err == nil && present == "" {
+		return nil
+	}
+	if err := dns.ClearHostIPv6(ctx, host); err != nil {
 		return fmt.Errorf("remove the AAAA record of %s: %w", host, err)
 	}
 	return nil
