@@ -154,7 +154,7 @@ function Connected({
   connection,
   builders,
   connect,
-}: AppProps & {
+}: Omit<AppProps, 'canAdmin'> & {
   readonly connection: AppGitConnection;
   readonly builders: AppBuilder[];
   readonly connect: ConnectMutation;
