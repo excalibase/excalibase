@@ -54,7 +54,9 @@ export type Feature =
   // The cloud-console layout of Studio (EXC-762); off until the owner turns it on.
   | 'studio_v2'
   // A failed, rolled-back database can be built again (EXC-762).
-  | 'failedretry';
+  | 'failedretry'
+  // Project containers: a deleted project's service backups are held and listed (EXC-944).
+  | 'projectcontainers';
 
 interface ConfigResponse {
   deploymentMode: DeploymentMode;

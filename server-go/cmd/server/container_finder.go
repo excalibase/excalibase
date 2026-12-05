@@ -12,3 +12,13 @@ func containerFinderOf(store any) storage.ContainerFinder {
 	}
 	return finder
 }
+
+// containerReplicasOf is what says whether a project container holds a read replica, or nil when the store
+// holds no containers; the workload guard then refuses a prj- id it cannot answer for.
+func containerReplicasOf(store any) storage.ContainerReplicaChecker {
+	checker, ok := store.(storage.ContainerReplicaChecker)
+	if !ok {
+		return nil
+	}
+	return checker
+}

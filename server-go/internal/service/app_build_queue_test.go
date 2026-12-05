@@ -82,7 +82,7 @@ func TestAppBuildQueuePublisher_FindsTheAppAndNamesEachRefusal(t *testing.T) {
 	apps := fakeAppGetter{"p1/app-1": app}
 	publish := sitebuilds.AppPublish{BuildID: "b1", RunID: "b1-r1", ProjectID: "p1", AppID: "app-1", CommitSHA: "abc", MaxImageBytes: 1 << 30}
 	inner := &fakeAppPublisher{}
-	queue := newAppBuildQueuePublisher(inner, apps)
+	queue := newAppBuildQueuePublisher(inner, apps, nil)
 	deployID, err := queue.PublishBuild(context.Background(), publish)
 	if err != nil || deployID != "deploy-7" || inner.result != (AppBuildResult{BuildID: "b1-r1", ProjectID: "p1", CommitSHA: "abc", App: app, MaxImage: 1 << 30}) {
 		t.Fatalf("published %+v as %q: %v", inner.result, deployID, err)
@@ -122,7 +122,7 @@ func TestAppBuildQueuePublisher_FindsTheAppAndNamesEachRefusal(t *testing.T) {
 func TestAppBuildQueuePublisher_AFullRegistryIsWordedInGiB(t *testing.T) {
 	app := &apphost.App{ID: "app-1", ProjectID: "p1", Name: "api"}
 	full := &RegistryFullError{Used: 5 << 29, Incoming: 1 << 30, Quota: 3 << 30}
-	queue := newAppBuildQueuePublisher(&fakeAppPublisher{err: fmt.Errorf("publish: %w", full)}, fakeAppGetter{"p1/app-1": app})
+	queue := newAppBuildQueuePublisher(&fakeAppPublisher{err: fmt.Errorf("publish: %w", full)}, fakeAppGetter{"p1/app-1": app}, nil)
 	_, err := queue.PublishBuild(context.Background(), sitebuilds.AppPublish{BuildID: "b1", ProjectID: "p1", AppID: "app-1"})
 	var failure *sitebuilds.BuildFailure
 	if !errors.As(err, &failure) || failure.Kind != appbuilds.FailRegistryFull || !errors.Is(err, ErrRegistryFull) {
@@ -135,7 +135,7 @@ func TestAppBuildQueuePublisher_AFullRegistryIsWordedInGiB(t *testing.T) {
 
 func TestAppBuildQueuePublisher_CheckCapacityNamesASpoolTooSmall(t *testing.T) {
 	inner := &fakeAppPublisher{}
-	queue := newAppBuildQueuePublisher(inner, fakeAppGetter{})
+	queue := newAppBuildQueuePublisher(inner, fakeAppGetter{}, nil)
 	if err := queue.CheckCapacity(context.Background(), 7); err != nil || inner.checked != 7 {
 		t.Fatalf("%v, checked %d", err, inner.checked)
 	}
@@ -159,7 +159,8 @@ func TestAppBuildQueuePublisher_APreviewBuildDeploysToThePreviewApp(t *testing.T
 	parent := &apphost.App{ID: "app-1", ProjectID: "p1", Name: "api"}
 	sibling := &apphost.App{ID: "pv-prev-9", ProjectID: "p1", Name: "pv--prev9", PreviewOf: "app-1"}
 	inner := &fakeAppPublisher{}
-	queue := newAppBuildQueuePublisher(inner, fakeAppGetter{"p1/app-1": parent, "p1/pv-prev-9": sibling})
+	order := []string{}
+	queue := newAppBuildQueuePublisher(inner, fakeAppGetter{"p1/app-1": parent, "p1/pv-prev-9": sibling}, &fakePreviewEnv{order: &order})
 	publish := sitebuilds.AppPublish{BuildID: "b1", ProjectID: "p1", AppID: "app-1", PreviewID: "prev-9", CommitSHA: "abc", MaxImageBytes: 1 << 30}
 	if _, err := queue.PublishBuild(context.Background(), publish); err != nil {
 		t.Fatal(err)
@@ -171,5 +172,126 @@ func TestAppBuildQueuePublisher_APreviewBuildDeploysToThePreviewApp(t *testing.T
 	var failure *sitebuilds.BuildFailure
 	if _, err := queue.PublishBuild(context.Background(), publish); !errors.As(err, &failure) || failure.Kind != sitebuilds.FailDeploy {
 		t.Errorf("a preview removed mid-build: %v", err)
+	}
+}
+
+type fakePreviewEnv struct {
+	parent, preview *apphost.App
+	err             error
+	order           *[]string
+}
+
+func (f *fakePreviewEnv) Sync(_ context.Context, parent, preview *apphost.App) error {
+	f.parent, f.preview = parent, preview
+	*f.order = append(*f.order, "sync")
+	return f.err
+}
+
+type orderedAppPublisher struct {
+	fakeAppPublisher
+	order *[]string
+}
+
+func (o *orderedAppPublisher) Publish(ctx context.Context, result AppBuildResult) (*apphost.Deploy, error) {
+	*o.order = append(*o.order, "publish")
+	return o.fakeAppPublisher.Publish(ctx, result)
+}
+
+func previewPublishBed(t *testing.T) (appBuildQueuePublisher, *fakePreviewEnv, *orderedAppPublisher, sitebuilds.AppPublish) {
+	t.Helper()
+	order := []string{}
+	parent := &apphost.App{ID: "app-1", ProjectID: "p1", Name: "api", Port: 8080}
+	preview := &apphost.App{ID: apphost.PreviewAppID("abc"), ProjectID: "p1", Name: "pv-aaaaaaaaaaaaaaaaaaaaaaaaaa", PreviewOf: "app-1"}
+	apps := fakeAppGetter{"p1/app-1": parent, "p1/" + preview.ID: preview}
+	sync := &fakePreviewEnv{order: &order}
+	inner := &orderedAppPublisher{order: &order}
+	queue := newAppBuildQueuePublisher(inner, apps, sync)
+	return *queue, sync, inner, sitebuilds.AppPublish{BuildID: "b1", ProjectID: "p1", AppID: "app-1", PreviewID: "abc", CommitSHA: "abc"}
+}
+
+func TestAppBuildQueuePublisher_APreviewGetsItsVariablesBeforeItsImageDeploys(t *testing.T) {
+	queue, sync, inner, publish := previewPublishBed(t)
+	if _, err := queue.PublishBuild(context.Background(), publish); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(*sync.order, ","); got != "sync,publish" {
+		t.Fatalf("order %s: the variables must be in place before the deploy", got)
+	}
+	if sync.parent.ID != "app-1" || sync.preview.PreviewOf != "app-1" || inner.result.App.ID != sync.preview.ID {
+		t.Fatalf("synced %+v for %+v, deployed to %+v", sync.parent, sync.preview, inner.result.App)
+	}
+}
+
+func TestAppBuildQueuePublisher_APreviewWhoseVariablesFailDeploysNothing(t *testing.T) {
+	queue, sync, inner, publish := previewPublishBed(t)
+	sync.err = errors.New("preview variable STRIPE_KEY has no value to copy: set it again")
+	_, err := queue.PublishBuild(context.Background(), publish)
+	var failure *sitebuilds.BuildFailure
+	if !errors.As(err, &failure) || failure.Kind != sitebuilds.FailDeploy || !strings.Contains(err.Error(), "STRIPE_KEY") {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(strings.Join(*sync.order, ","), "publish") {
+		t.Fatalf("deployed anyway: %v", *sync.order)
+	}
+	_ = inner
+}
+
+func TestAppBuildQueuePublisher_APreviewWithNoVariableSupportIsRefused(t *testing.T) {
+	queue, _, inner, publish := previewPublishBed(t)
+	queue.previewEnv = nil
+	var failure *sitebuilds.BuildFailure
+	if _, err := queue.PublishBuild(context.Background(), publish); !errors.As(err, &failure) || failure.Kind != sitebuilds.FailDeploy {
+		t.Fatalf("err = %v", err)
+	}
+	if len(*inner.order) != 0 {
+		t.Fatal("deployed without being able to apply variables")
+	}
+}
+
+func TestAppBuildQueuePublisher_AnOrdinaryBuildNeverSyncsVariables(t *testing.T) {
+	queue, sync, _, publish := previewPublishBed(t)
+	publish.PreviewID = ""
+	if _, err := queue.PublishBuild(context.Background(), publish); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(*sync.order, ","); got != "publish" {
+		t.Fatalf("order %s", got)
+	}
+}
+
+// refreshingGetter answers a fresher copy of the preview app once its variables were written.
+type refreshingGetter struct {
+	fakeAppGetter
+	synced *bool
+	fresh  *apphost.App
+}
+
+func (r refreshingGetter) Get(projectID, id string) (*apphost.App, error) {
+	if *r.synced && id == r.fresh.ID {
+		return r.fresh, nil
+	}
+	return r.fakeAppGetter.Get(projectID, id)
+}
+
+type markingSync struct{ synced *bool }
+
+func (m markingSync) Sync(context.Context, *apphost.App, *apphost.App) error {
+	*m.synced = true
+	return nil
+}
+
+func TestAppBuildQueuePublisher_APreviewDeploysTheAppAsStoredAfterItsVariablesWereWritten(t *testing.T) {
+	parent := &apphost.App{ID: "app-1", ProjectID: "p1", Name: "api"}
+	stale := &apphost.App{ID: apphost.PreviewAppID("abc"), ProjectID: "p1", PreviewOf: "app-1", Version: 1}
+	fresh := &apphost.App{ID: stale.ID, ProjectID: "p1", PreviewOf: "app-1", Version: 2}
+	synced := false
+	getter := refreshingGetter{fakeAppGetter: fakeAppGetter{"p1/app-1": parent, "p1/" + stale.ID: stale}, synced: &synced, fresh: fresh}
+	inner := &fakeAppPublisher{}
+	queue := newAppBuildQueuePublisher(inner, getter, markingSync{synced: &synced})
+	if _, err := queue.PublishBuild(context.Background(), sitebuilds.AppPublish{BuildID: "b1", ProjectID: "p1", AppID: "app-1", PreviewID: "abc"}); err != nil {
+		t.Fatal(err)
+	}
+	if inner.result.App != fresh {
+		t.Fatalf("deployed the copy read before the variables were written: version %d", inner.result.App.Version)
 	}
 }

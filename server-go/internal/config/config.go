@@ -157,6 +157,8 @@ type AppConfig struct {
 	DBEdgeAddresses []string
 	// DBIsolation moves a database under attack to its own address (EXC-921).
 	DBIsolation DBIsolation
+	// DBGuardAuto is the automatic ban detector's setting (EXC-923); FEATURE_DBGUARDAUTO turns it on.
+	DBGuardAuto DBGuardAuto
 	// DBIPv6 gives each public database an IPv6 address of its own (EXC-925).
 	DBIPv6 DBIPv6
 	// HostMetrics is where single-host monitoring reads (EXC-670).
@@ -564,6 +566,7 @@ func (c AppConfig) Validate() error {
 		func() error { return validateRequestMetricsTargets(c.RequestMetricsTargets) },
 		func() error { return validateDBEdgeAddresses(c.DBEdgeAddresses) },
 		c.DBIsolation.validate,
+		c.DBGuardAuto.validate,
 		c.DBIPv6.validate,
 		c.validateSites,
 		c.validateTrust,
@@ -720,6 +723,7 @@ func load() AppConfig {
 		RequestMetricsTargets:          loadRequestMetricsTargets(),
 		DBEdgeAddresses:                loadDBEdgeAddresses(),
 		DBIsolation:                    loadDBIsolation(),
+		DBGuardAuto:                    loadDBGuardAuto(),
 		DBIPv6:                         loadDBIPv6(),
 		HostMetrics:                    loadHostMetrics(),
 		NetMeter:                       loadNetMeter(),

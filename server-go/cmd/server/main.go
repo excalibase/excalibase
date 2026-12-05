@@ -198,6 +198,9 @@ func bootPolicyError(cfg config.AppConfig, sqlStore storage.PlatformStore) error
 	if err := cfg.CheckDBGuard(); err != nil {
 		return err
 	}
+	if err := cfg.CheckDBGuardAuto(); err != nil {
+		return err
+	}
 	if err := cfg.CheckDBIPv6(); err != nil {
 		return err
 	}
@@ -335,6 +338,8 @@ func runServer(cfg config.AppConfig) {
 		deps.dbBansHandler.SetAPI(dbEndpointSvc)
 		stopBanSweep := startBanSweeper(sqlStore, dbEndpointSvc)
 		defer stopBanSweep()
+		stopAutoBan := startAutoBan(cfg, sqlStore, dbEndpointSvc, k8sClient)
+		defer stopAutoBan()
 		deps.dbReadAddressHandler.SetAPI(withReadAddress)
 		provSvc.SetPublicEndpointReconciler(withReadAddress)
 		wireDBIsolation(cfg, deps, sqlStore, dbEndpointSvc, withReadAddress)
@@ -1261,12 +1266,16 @@ type handlerDeps struct {
 	orgGuard *orgguard.Guard
 	// containerFinder and containerProjects are the project container API's store
 	// and handler (EXC-764 P4); nil leaves it unmounted.
-	containerFinder   storage.ContainerFinder
+	containerFinder storage.ContainerFinder
+	// containerReplicas says whether a project holds a read replica, so no workload is put into it (EXC-956).
+	containerReplicas storage.ContainerReplicaChecker
 	containerProjects *handler.ContainerProjectHandler
 	// trustGate refuses container writes on a limited owner's projects (EXC-899); nil allows all.
-	trustGate         *trust.Gate
-	suspensions       *adminconsole.SuspensionService
-	provHandler       *handler.ProvisioningHandler
+	trustGate   *trust.Gate
+	suspensions *adminconsole.SuspensionService
+	provHandler *handler.ProvisioningHandler
+	// replicaHandler lists and creates read replicas (EXC-956), behind READREPLICAS.
+	replicaHandler    *handler.ReplicaHandler
 	sdkKeysHandler    *handler.SDKKeysHandler
 	aiActivityHandler *handler.AIActivityHandler
 	endUsersHandler   *handler.EndUsersHandler
@@ -1331,6 +1340,8 @@ type handlerDeps struct {
 	creditsHandler *handler.CreditsHandler
 	// planBudgetHandler shows an org its plan budget (EXC-901); nil when the store cannot report it.
 	planBudgetHandler *handler.PlanBudgetHandler
+	// retainedBackups lists the service backups held for an org's deleted projects (EXC-944); nil when the store keeps none.
+	retainedBackups *handler.RetainedBackupsHandler
 	// credits is the credit service the sweeper and the verification paths use.
 	credits         *credits.Service
 	vaultHandler    *handler.VaultHandler
@@ -2217,7 +2228,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		members: custommw.DeployTokenStanding{Users: sqlStore, Instances: store, Orgs: sqlStore}, docker: a.dockerClient,
 		apps: appBuildArgs{internal: internalRegistry, registry: appRegistry, deploys: appDeploySvc,
 			apps: apphost.NewPostgresAppStore(sqlStore.DB()), limits: service.NewAppBuildLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc),
-			platformDB: sqlStore.DB(), previews: appPreviewArgs{apps: apphost.NewPostgresAppStore(sqlStore.DB()),
+			platformDB: sqlStore.DB(), vault: vc, previews: appPreviewArgs{apps: apphost.NewPostgresAppStore(sqlStore.DB()),
 				limits: service.NewAppPreviewLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc),
 				gate:   newTrustGate(cfg, store, sqlStore), route: appPublicRoute(cfg),
 				leadership: service.NewLeadership(leaderLock(sqlStore, appPreviewSweepLockID)),
@@ -2240,12 +2251,14 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		stopMetricsHistory:    stopMetricsHistory,
 		orgGuard:              newOrgGuard(store, sqlStore),
 		containerFinder:       containerFinderOf(sqlStore),
+		containerReplicas:     containerReplicasOf(sqlStore),
 		containerProjects:     buildContainerProjects(sqlStore, a.provSvc),
 		trustGate:             newTrustGate(cfg, store, sqlStore),
 		suspensions:           suspensions,
 		appRegistry:           appRegistry,
 		siteBuilds:            builds,
 		provHandler:           provHandler,
+		replicaHandler:        handler.NewReplicaHandler(a.provSvc, sqlStore),
 		dbAllowListHandler:    newDBAllowListHandler(sqlStore),
 		dbBansHandler:         newDBBansHandler(sqlStore),
 		sdkKeysHandler:        handler.NewSDKKeysHandler(buildSDKKeyManager(cfg, vc), store, sqlStore, sqlStore),
@@ -2289,6 +2302,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		credits:               creditsService,
 		creditsHandler:        newCreditsHandler(cfg, creditsService, sqlStore),
 		planBudgetHandler:     newPlanBudgetHandler(sqlStore),
+		retainedBackups:       newRetainedBackupsHandler(sqlStore),
 		vaultHandler:          vaultHandler,
 		schemaHandler:         schemaHandler,
 		backfillHandler:       backfillHandler,
@@ -2610,6 +2624,8 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			r.With(features.RequireAny(d.features, features.DBHA, features.PlanBudget), admin, db).Put("/copies", d.provHandler.SetCopies)
 			// Admin+ — the read-only login of a project made before it existed; the password is shown once (EXC-955).
 			r.With(features.Require(d.features, features.DBHA), admin, db).Post("/read-login", d.provHandler.CreateReaderLogin)
+			// Read replicas (EXC-956): any member lists them, Admin+ of the source's org makes one, never a project-bound token; no builder is wired yet, so a create answers 503.
+			r.With(features.Require(d.features, features.ReadReplicas), db).Route("/replicas", func(r chi.Router) { d.replicaHandler.Routes(r, auth.RequireUnboundCredential, admin) })
 			r.With(admin, db).Put("/parameters", d.provHandler.TuneParameters)
 			// Admin+ — adding the database to a project created without one;
 			// it creates a cluster the same way creating a project does.
@@ -2845,6 +2861,7 @@ func mountAuthRoutes(r *chi.Mux, d *handlerDeps) {
 func mountOrgAndAdminRoutes(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 	creditsGate := mountCredits(d)
 	mountPlanBudget(cfg, d)
+	mountRetainedBackups(d)
 	if d.creditsHandler != nil {
 		r.Route("/api/credits", func(r chi.Router) {
 			r.Use(auth.RequireAuth)
@@ -3028,6 +3045,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 			r.Use(auth.RequireAuth)
 			r.Use(projectAccess(store, sqlStore, d)...)
 			r.Use(d.activity)
+			r.Use(handler.RefuseWorkloadsOnReplica(d.containerReplicas))
 			dev := custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore)
 			r.Get("/", d.appHandler.List)
 			r.With(dev).Post("/", d.appHandler.Create)
@@ -3083,6 +3101,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 			r.Use(auth.RequireAuth)
 			r.Use(projectAccess(store, sqlStore, d)...)
 			r.Use(d.activity)
+			r.Use(handler.RefuseWorkloadsOnReplica(d.containerReplicas))
 			d.appTemplateHandler.ReadRoutes(r)
 			r.With(custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore)).
 				Post("/{templateId}/deploy", d.appTemplateHandler.Deploy)
@@ -3105,6 +3124,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 		r.Use(auth.RequireAuth)
 		r.Use(projectAccess(store, sqlStore, d)...)
 		r.Use(d.activity)
+		r.Use(handler.RefuseWorkloadsOnReplica(d.containerReplicas))
 		d.siteHandler.Routes(r, custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore))
 		d.siteBuilds.handler.Routes(r, custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore))
 		// Previews (EXC-660) ship dark behind sitepreviews.

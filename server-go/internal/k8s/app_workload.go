@@ -77,7 +77,10 @@ type AppWorkload struct {
 	// PullSecret authenticates the image pull; nil for a public image.
 	PullSecret   *corev1.Secret
 	EgressPolicy *unstructured.Unstructured
-	Service      *corev1.Service
+	// FencePolicy is the namespace's fence against its previews; set only for a preview, applied with its other
+	// policies, and never deleted with an app (it belongs to the namespace).
+	FencePolicy *unstructured.Unstructured
+	Service     *corev1.Service
 	// Ingress is nil exactly when Internal: an internal service has no route (EXC-525).
 	Ingress       *networkingv1.Ingress
 	Internal      bool
@@ -224,6 +227,10 @@ func RenderAppWorkload(namespace string, app *apphost.App, resolver Resolver, op
 	if err != nil {
 		return nil, err
 	}
+	fence, err := buildPreviewFence(namespace, app)
+	if err != nil {
+		return nil, err
+	}
 	routeOptions := opts.Route
 	routeOptions.DenyWebSocket = opts.Limits.DenyWebSocket
 	routeOptions.EgressBitsPerSecond = opts.Limits.EgressBitsPerSecond
@@ -232,7 +239,7 @@ func RenderAppWorkload(namespace string, app *apphost.App, resolver Resolver, op
 		return nil, err
 	}
 	return &AppWorkload{
-		Deployment: deployment, EnvSecret: envSecret, PullSecret: pullSecret, EgressPolicy: policy,
+		Deployment: deployment, EnvSecret: envSecret, PullSecret: pullSecret, EgressPolicy: policy, FencePolicy: fence,
 		Service: route.service, Ingress: route.ingress, IngressPolicy: route.policy, Internal: app.Internal, Disk: disk,
 		HostCertificate: route.certificate, AcmeSolverPolicy: route.solverPolicy, dropHostCertificate: route.dropCertificate,
 		Limits: opts.Limits,
@@ -269,7 +276,7 @@ func validateRenderInputs(namespace string, app *apphost.App, opts AppRenderOpti
 
 // appLabels identify and clean up everything one app owns; app id is the stable key.
 func appLabels(app *apphost.App) map[string]string {
-	return map[string]string{
+	labels := map[string]string{
 		"app.kubernetes.io/name":       app.Name,
 		"app.kubernetes.io/component":  appComponentLabel,
 		"app.kubernetes.io/managed-by": appManagedByValue,
@@ -278,7 +285,15 @@ func appLabels(app *apphost.App) map[string]string {
 		"excalibase.io/project":        app.ProjectID,
 		"excalibase.io/tier":           strings.ToLower(string(app.Tier)),
 	}
+	if app.PreviewOf != "" {
+		labels[previewLabelKey] = "true"
+	}
+	return labels
 }
+
+// previewLabelKey marks the pods of a pull request's preview (EXC-660). The project's app network and the
+// namespace's fence policy read it; it is never part of a Deployment's selector, which cannot change.
+const previewLabelKey = "excalibase.io/preview"
 
 // appSelectorLabels is the app's identity only: a Deployment's selector is
 // immutable, so the tier (unlike Deno's renderer) must stay out of it.

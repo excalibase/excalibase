@@ -49,7 +49,8 @@ func TestAppPrivateNetworkPolicySelectsOnlyThisNamespacesApps(t *testing.T) {
 	if !maps.Equal(spec.EndpointSelector.MatchLabels, wantApps) {
 		t.Errorf("endpoint selector = %v, want only app pods", spec.EndpointSelector.MatchLabels)
 	}
-	peer := metav1.LabelSelector{MatchLabels: map[string]string{componentLabelKey: appComponentLabel, podNamespaceKey: testNamespace}}
+	peer := metav1.LabelSelector{MatchLabels: map[string]string{componentLabelKey: appComponentLabel, podNamespaceKey: testNamespace},
+		MatchExpressions: []metav1.LabelSelectorRequirement{wantNotAPreview}}
 	if len(spec.Ingress) != 1 || !reflect.DeepEqual(spec.Ingress[0].FromEndpoints, []metav1.LabelSelector{peer}) {
 		t.Fatalf("ingress = %+v, want one rule from this namespace's apps only", spec.Ingress)
 	}

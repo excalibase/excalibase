@@ -22,6 +22,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 	"github.com/excalibase/provisioning-poc/internal/trust"
+	"github.com/excalibase/provisioning-poc/internal/vaultclient"
 )
 
 const (
@@ -38,6 +39,8 @@ type appBuildArgs struct {
 	limits   sitebuilds.AppLimitsSource
 	// platformDB holds each project's publish lock (apphost.PostgresPublishLock).
 	platformDB *sql.DB
+	// vault holds the values of a preview's own secret variables and their copies for each preview app.
+	vault vaultclient.VaultClient
 	// previews is what the previews of pull requests need (EXC-660); they are used only while apppreviews is on.
 	previews appPreviewArgs
 }
@@ -120,6 +123,7 @@ func enableAppBuilds(cfg config.AppConfig, client *k8s.Client, files gitprovider
 	publisher := service.NewAppBuildPublisher(args.internal, runner, args.registry.client, args.registry.sweeper,
 		apphost.NewPostgresPublishLock(args.platformDB), args.deploys, spool)
 	support := sitebuilds.AppSupport{Apps: args.apps, Limits: args.limits, Files: files, Flags: cfg.Features()}
+	var previewEnv service.PreviewEnvSync
 	if args.previews.route.Domain == "" {
 		log.Printf("WARN: the apps have no domain (APP_DOMAIN), so previews of pull requests cannot be served and are off")
 	} else {
@@ -128,10 +132,12 @@ func enableAppBuilds(cfg config.AppConfig, client *k8s.Client, files gitprovider
 			return err
 		}
 		support.Previews = previews
+		support.PreviewSecrets = sitebuilds.NewVaultPreviewSecrets(args.vault)
+		previewEnv = apppreviews.NewEnvSyncer(sitebuilds.NewPreviewVariables(sitebuilds.NewPostgresStore(args.platformDB)), args.vault, args.apps)
 		runAppPreviewSweep(context.Background(), previews, args.previews.leadership, appPreviewSweepInterval)
 	}
 	builds.EnableApps(support)
-	dispatcher.EnableApps(appbuilds.NewRunner(runner), service.NewAppBuildQueuePublisher(publisher, args.apps))
+	dispatcher.EnableApps(appbuilds.NewRunner(runner), service.NewAppBuildQueuePublisher(publisher, args.apps, previewEnv))
 	log.Printf("INFO: app git builds on in namespace %s, sharing the site builds' %d slot(s)", cfg.AppBuild.Namespace, cfg.SiteGit.BuildSlots)
 	return nil
 }
@@ -141,6 +147,9 @@ func enableAppBuilds(cfg config.AppConfig, client *k8s.Client, files gitprovider
 // stops the boot rather than letting a limited account run a pull request's code.
 func newAppPreviews(cfg config.AppConfig, args appBuildArgs) (*apppreviews.Service, error) {
 	previews := args.previews
+	if args.vault == nil {
+		return nil, errors.New("previews of apps need the vault: a preview's own secrets are kept there")
+	}
 	if previews.apps == nil || previews.limits == nil || args.deploys == nil || previews.gate == nil || previews.leadership == nil || previews.standing == nil {
 		return nil, errors.New("previews of apps need the app store, the plan's limits, the deploy service, the trust gate, the project standing and a sweep leader: a missing gate would let every account run a pull request's code, and a missing leader would leave idle previews running")
 	}

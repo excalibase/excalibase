@@ -172,7 +172,7 @@ function Detail({
   const [lifecycleError, setLifecycleError] = useState<unknown>(null);
   const customDomains = useCustomDomainsEnabled();
   const { enabled: pipeline } = useFeatureEnabled('pipeline');
-  const { canDevelop } = useProjectRole(projectId);
+  const { canDevelop, canAdmin } = useProjectRole(projectId);
 
   if (isLoading) return <Spinner />;
   if (error || !app) {
@@ -288,7 +288,7 @@ function Detail({
           <AppDomains projectId={projectId} appId={appId} />
         </div>
       )}
-      <AppGitBuilds projectId={projectId} appId={appId} canDevelop={canDevelop} />
+      <AppGitBuilds projectId={projectId} appId={appId} canDevelop={canDevelop} canAdmin={canAdmin} />
       <section className="space-y-2">
         <h4 className="text-sm font-semibold text-text-primary">Deployments</h4>
         <div className="bg-surface-card border border-border-primary rounded-lg">

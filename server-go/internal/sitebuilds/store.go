@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/gitprovider"
 )
 
@@ -53,6 +54,8 @@ type Store interface {
 	// when the app has no connection.
 	SaveAppPreviewMode(ctx context.Context, projectID, appID, mode string) error
 	SaveAppPreviewAccess(ctx context.Context, projectID, appID string, access PreviewAccess) error
+	// SaveAppPreviewVariables replaces the app's preview variable set and nothing else of its previews.
+	SaveAppPreviewVariables(ctx context.Context, projectID, appID string, variables []apphost.PreviewVariable) error
 	// AppConnectionsForRepository answers every app connected to the repository, whatever its branch.
 	AppConnectionsForRepository(ctx context.Context, provider string, installationID, repositoryID int64) ([]*AppConnection, error)
 	AppConnectionsForPush(ctx context.Context, provider string, installationID, repositoryID int64, branch string) ([]*AppConnection, error)

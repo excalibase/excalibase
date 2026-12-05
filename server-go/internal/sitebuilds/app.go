@@ -173,6 +173,14 @@ type AppSupport struct {
 	Flags features.Flags
 	// Previews makes and removes the previews of pull requests (EXC-660); nil leaves them off.
 	Previews AppPreviews
+	// PreviewSecrets keeps the values of previews' own secret variables; nil refuses such a variable.
+	PreviewSecrets PreviewSecretVault
+}
+
+// PreviewSecretVault holds the values of an app's own preview secrets, which are never stored in the settings.
+type PreviewSecretVault interface {
+	PutPreviewSecret(ref apphost.SecretRef, value string) error
+	DeletePreviewSecret(ref apphost.SecretRef) error
 }
 
 // JobControl is what the dispatcher does with a started build of either kind.

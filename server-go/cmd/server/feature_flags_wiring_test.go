@@ -45,6 +45,10 @@ var darkRoutes = map[features.Feature][]darkProbe{
 	features.PlanBudget: {
 		{http.MethodGet, "/api/orgs/" + matrixOrgA + "/plan-budget"},
 	},
+	features.ReadReplicas: {
+		{http.MethodGet, "/api/provision/" + matrixProjectA + "/replicas/"},
+		{http.MethodPost, "/api/provision/" + matrixProjectA + "/replicas/"},
+	},
 	features.MCP: {
 		{http.MethodPost, "/mcp"},
 		{http.MethodGet, "/api/schema/" + matrixProjectA + "/query?sql=select+1"},
@@ -160,6 +164,7 @@ var darkRoutes = map[features.Feature][]darkProbe{
 		{http.MethodGet, "/api/projects/" + matrixProjectA + "/apps/app-1/previews"},
 		{http.MethodPut, "/api/projects/" + matrixProjectA + "/apps/app-1/previews/mode"},
 		{http.MethodPut, "/api/projects/" + matrixProjectA + "/apps/app-1/previews/access"},
+		{http.MethodPut, "/api/projects/" + matrixProjectA + "/apps/app-1/previews/variables"},
 	},
 	features.AppStorage: {
 		{http.MethodPost, "/storage/v1/" + matrixProjectA + "/buckets/files/upload-url"},
@@ -269,6 +274,8 @@ var darkWork = map[features.Feature]string{
 	features.AttackView: "TestAttackView_RoutesFollowTheirFlagOnTheRealRouter",
 	// Admin-only routes: probed with an admin session (cmd/server).
 	features.DBIsolate: "TestDBIsolation_RoutesFollowTheirFlagOnTheRealRouter",
+	// No route: the detector starts only with both flags on, on Kubernetes (EXC-923).
+	features.DBGuardAuto: "TestAutoBan_WantedOnlyOnKubernetesWithBothFlagsAndABanStore",
 	// No route: off, Services, the endpoint response and Studio are as before (internal/service, internal/handler).
 	features.DBIPv6: "TestDBIPv6_FlagOffRendersExactlyAsBefore",
 	// Off, no budget is read and no growth step is checked (internal/storage/postgres, internal/planbudget).

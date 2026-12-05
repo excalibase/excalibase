@@ -2,6 +2,8 @@ package k8s
 
 import (
 	"context"
+	"slices"
+	"sort"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
@@ -71,5 +73,33 @@ func TestNodes_ReturnsNameAndInternalIPOfNodes(t *testing.T) {
 	}
 	if len(nodes) != 2 || nodes[0].Name != "n1" || nodes[0].Address != "10.0.0.1" || nodes[1].Name != "n3" || nodes[1].Address != "10.0.0.3" {
 		t.Fatalf("nodes = %+v: internal IPs only, nodes without one skipped", nodes)
+	}
+}
+
+func TestNodeAddresses_AreEveryNodesInternalAndExternalIPs(t *testing.T) {
+	node := func(name string, addresses ...corev1.NodeAddress) *corev1.Node {
+		return &corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: name}, Status: corev1.NodeStatus{Addresses: addresses}}
+	}
+	client := newFakeClient(
+		node("n1", corev1.NodeAddress{Type: corev1.NodeHostName, Address: "n1"}, corev1.NodeAddress{Type: corev1.NodeInternalIP, Address: "10.0.0.1"}, corev1.NodeAddress{Type: corev1.NodeExternalIP, Address: "198.51.100.7"}),
+		node("n2", corev1.NodeAddress{Type: corev1.NodeExternalIP, Address: "2001:db8::2"}, corev1.NodeAddress{Type: corev1.NodeInternalIP, Address: "not-an-ip"}),
+	)
+	got, err := client.NodeAddresses(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, address := range got {
+		names = append(names, address.String())
+	}
+	sort.Strings(names)
+	if want := []string{"10.0.0.1", "198.51.100.7", "2001:db8::2"}; !slices.Equal(names, want) {
+		t.Fatalf("addresses = %v, want %v: host names and unreadable entries are left out", names, want)
+	}
+}
+
+func TestNodeAddresses_NoNodesIsAnErrorNotAnEmptyProtection(t *testing.T) {
+	if _, err := newFakeClient().NodeAddresses(context.Background()); err == nil {
+		t.Fatal("a cluster that lists no node protects nobody, and must say so")
 	}
 }
