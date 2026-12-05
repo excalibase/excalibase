@@ -36,8 +36,8 @@ var (
 )
 
 // ReplicaBuilder builds the cluster of an admitted replica and brings it to ACTIVE, or returns why it could not.
-// The replica's row exists and is PROVISIONING when it is called. Nothing in the platform implements it yet:
-// the streaming role, replication slot, source pg_hba and network policy are still to be built (EXC-956).
+// The replica's row exists and is PROVISIONING when it is called. The Kubernetes builder is kubeReplicaBuilder;
+// a single host has none (EXC-956).
 type ReplicaBuilder interface {
 	BuildReplica(ctx context.Context, replica, source *domain.DatabaseInstance) error
 }
@@ -68,6 +68,11 @@ func (s *ProvisioningService) CreateReadReplica(ctx context.Context, sourceID st
 	}
 	if err := domain.ValidateReplicaSource(source); err != nil {
 		return nil, err
+	}
+	if checker, ok := s.replicaBuilder.(replicaSourceChecker); ok {
+		if err := checker.CheckReplicaSource(ctx, source); err != nil {
+			return nil, err
+		}
 	}
 	name, err := replicaName(source, req.Name)
 	if err != nil {

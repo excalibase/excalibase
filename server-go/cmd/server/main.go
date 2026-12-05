@@ -285,6 +285,7 @@ func runServer(cfg config.AppConfig) {
 	// moment a project is claimed for teardown.
 	provSvc.AddDeletionObserver(fnHandler)
 	provSvc.SetStorageBudget(storageBudget)
+	wireReplicaBuilder(cfg, provSvc, k8sClient)
 	// A project claimed for teardown must not keep an open pool on a database
 	// that is going away.
 	provSvc.AddDeletionObserver(projectDB)

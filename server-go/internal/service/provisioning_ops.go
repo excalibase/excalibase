@@ -458,11 +458,32 @@ func (s *ProvisioningService) holdProject(ctx context.Context, projectID string,
 	if err == nil {
 		err = admit(projectID, inst.Status)
 	}
+	if err == nil {
+		err = refuseOnReplica(inst, op)
+	}
 	if err != nil {
 		release()
 		return nil, nil, err
 	}
 	return inst, release, nil
+}
+
+// ErrReplicaReadOnly refuses a change a read replica cannot take while it streams: it writes to the database, or
+// reshapes a cluster that has nothing of its own to reshape. Promoting the replica lifts it (EXC-956).
+var ErrReplicaReadOnly = errors.New("a read replica refuses this until it is promoted")
+
+// refusedOnReplica are the operations that run writes in the database, change its copies, or restore it.
+var refusedOnReplica = map[ProjectOperation]bool{
+	OperationCopies: true, OperationTierChange: true, OperationMajorUpgrade: true, OperationRoleReconcile: true,
+	OperationRotation: true, OperationReaderLogin: true, OperationRuntimeLogin: true, OperationMongoUsers: true,
+	OperationDocumentDBRealtime: true, OperationAddDatabase: true, OperationRestore: true,
+}
+
+func refuseOnReplica(inst *domain.DatabaseInstance, op ProjectOperation) error {
+	if inst.IsReadReplica() && refusedOnReplica[op] {
+		return fmt.Errorf("%w (%s)", ErrReplicaReadOnly, op)
+	}
+	return nil
 }
 
 func generatePassword(length int) string {

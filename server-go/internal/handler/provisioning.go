@@ -746,7 +746,7 @@ func (h *ProvisioningHandler) SetMaintenanceWindow(w http.ResponseWriter, r *htt
 // status moved under this one: the same call converges once it settles.
 func unsettledOr(err error, fallback int) int {
 	if errors.Is(err, storage.ErrProjectBusy) || errors.Is(err, storage.ErrProjectStatusChanged) ||
-		errors.Is(err, service.ErrProjectNotActive) {
+		errors.Is(err, service.ErrProjectNotActive) || isReplicaRefusal(err) {
 		return http.StatusConflict
 	}
 	return fallback

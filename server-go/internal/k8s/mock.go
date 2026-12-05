@@ -140,6 +140,10 @@ type MockClient struct {
 
 	// PublicDBIngress — open ports per "namespace/projectID".
 	PublicDBIngress map[string][]int
+	// ReplicaAccess holds what a source is set up with for each replica, by "source namespace/replica id";
+	// ReplicaAccessErr fails both calls.
+	ReplicaAccess    map[string]ReplicaStreamingSpec
+	ReplicaAccessErr error
 	// PublicDBIngressSelectors — the pods each open ingress selects.
 	PublicDBIngressSelectors map[string]map[string]string
 	PublicDBIngressError     error
@@ -312,6 +316,7 @@ func NewMockClient() *MockClient {
 
 		DocumentDBServices:       make(map[string]bool),
 		PublicDBIngress:          make(map[string][]int),
+		ReplicaAccess:            make(map[string]ReplicaStreamingSpec),
 		PublicDBIngressSelectors: make(map[string]map[string]string),
 
 		AppWorkloads:  make(map[string]*AppWorkload),
@@ -1587,4 +1592,28 @@ func (m *MockClient) EnsureNamespaceQuota(ctx context.Context, namespace string,
 
 func errPublicServiceMissing(namespace, name string) error {
 	return fmt.Errorf("public database service %s/%s not found", namespace, name)
+}
+
+// EnsureReplicaStreamingAccess records the replica's access on its source.
+func (m *MockClient) EnsureReplicaStreamingAccess(ctx context.Context, spec ReplicaStreamingSpec) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Calls = append(m.Calls, "EnsureReplicaStreamingAccess:"+spec.SourceNamespace+"/"+spec.ReplicaID)
+	if m.ReplicaAccessErr != nil {
+		return m.ReplicaAccessErr
+	}
+	m.ReplicaAccess[spec.SourceNamespace+"/"+spec.ReplicaID] = spec
+	return nil
+}
+
+// RemoveReplicaStreamingAccess forgets it.
+func (m *MockClient) RemoveReplicaStreamingAccess(ctx context.Context, spec ReplicaStreamingSpec) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Calls = append(m.Calls, "RemoveReplicaStreamingAccess:"+spec.SourceNamespace+"/"+spec.ReplicaID)
+	if m.ReplicaAccessErr != nil {
+		return m.ReplicaAccessErr
+	}
+	delete(m.ReplicaAccess, spec.SourceNamespace+"/"+spec.ReplicaID)
+	return nil
 }

@@ -186,3 +186,20 @@ func TestListingReplicasMapsItsFailures(t *testing.T) {
 		t.Errorf("a malformed project id: %d", w.Code)
 	}
 }
+
+func TestAReplicaRefusalIsAConflictOnTheSharedMappersNeverAServerFault(t *testing.T) {
+	for _, refusal := range []error{service.ErrReplicaReadOnly, service.ErrReplicaNeedsReaderLogin, service.ErrReplicaNotPublic} {
+		rec := httptest.NewRecorder()
+		if !writeProjectCreationError(rec, fmt.Errorf("claim: %w", refusal)) || rec.Code != http.StatusConflict {
+			t.Errorf("%v: shared mapper %d", refusal, rec.Code)
+		}
+		rec = httptest.NewRecorder()
+		writeDBEndpointError(rec, refusal)
+		if rec.Code != http.StatusConflict {
+			t.Errorf("%v: endpoint mapper %d", refusal, rec.Code)
+		}
+		if got := unsettledOr(fmt.Errorf("x: %w", refusal), http.StatusBadRequest); got != http.StatusConflict {
+			t.Errorf("%v: unsettledOr %d", refusal, got)
+		}
+	}
+}

@@ -2161,6 +2161,19 @@ Migration history is the table `migration_history_records` and parameter groups 
 same organisation; a replica holds no project slot, counts against the plan's replicas per source, and a source with
 replicas cannot be deleted until they are. Apps and sites cannot be put into a replica's project.
 
-**Do not turn it on yet.** No builder is wired: a create answers 503 and writes nothing. The streaming role,
-the replication slot, the source's `pg_hba` line, the network policy and the certificate match are not built, and
-promoting a replica is not built either. Nothing here has been proven to stream.
+**The builder is wired on Kubernetes (a single host answers 503), but it has not been proven on a live cluster: do not turn the flag on.**
+A create makes the replica its own project in a namespace of its own, fenced like any project's, as a CNPG replica cluster
+(one copy, the source's tier and disk) that streams from the source's read-write Service over verified TLS. The source gets a
+`replica_<id>` login with REPLICATION (a managed role with its own password Secret), one `hostssl replication` line in its
+pg_hba and a network policy that admits the replica's namespace on port 5432 only; deleting the replica, or a failed build,
+takes all three off again. Only the source's CA certificate is copied to the replica, never its private key. The replica
+counts against the plan budget as one copy of the source's size, and a refusal shows as a FAILED replica with the numbers.
+
+Reads use the source's read-only login (the source must have one filed first, else the create is 409); the replica project holds
+no other credential, and its pg_hba refuses the owner by name. A replica has no public address: it is reached from inside the
+cluster until it takes its source's allow-list, bans and IPv6 rules. Copies, tier change, major upgrade, restore, role and
+password rotation, adding a database and the DocumentDB users are refused (409) while it streams.
+
+Still open, in order: a replication slot or archive source (a replica that lags past the source's WAL is lost; rebuild it),
+the pg_basebackup password form and the preferred anti-affinity are unproven on k3d, backups of a replica's project, promote,
+lag, the public address with the source's fences, MCP and Studio. Promote will be Admin plus a typed confirmation and not in MCP.

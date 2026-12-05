@@ -1,0 +1,289 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
+)
+
+// ErrReplicaNeedsReaderLogin is a source with no read-only login filed: a replica serves reads through that
+// login alone, so the source gets one first.
+var ErrReplicaNeedsReaderLogin = errors.New("the database needs a read-only login before it can have a read replica: add it under connection details first")
+
+const (
+	replicaPollEvery   = 2 * time.Second
+	replicaSSLMode     = "require"
+	replicaStreamingPW = 32
+)
+
+// replicaSourceChecker is a builder that can refuse a source before any row is made.
+type replicaSourceChecker interface {
+	CheckReplicaSource(ctx context.Context, source *domain.DatabaseInstance) error
+}
+
+// replicaAccessRemover is a builder that can take a replica's access off its source again.
+type replicaAccessRemover interface {
+	RemoveReplicaAccess(ctx context.Context, replica *domain.DatabaseInstance) error
+}
+
+// UseKubernetesReplicaBuilder wires the builder that makes a replica a CNPG cluster streaming from its source.
+func (s *ProvisioningService) UseKubernetesReplicaBuilder() {
+	s.replicaBuilder = &kubeReplicaBuilder{s: s}
+}
+
+// ReplicaBuilderWired is whether this platform can build a read replica at all.
+func (s *ProvisioningService) ReplicaBuilderWired() bool { return s.replicaBuilder != nil }
+
+// kubeReplicaBuilder builds a replica as a CNPG replica cluster in a namespace of its own, fenced like any
+// project's, streaming from the source over a login made for it alone.
+type kubeReplicaBuilder struct{ s *ProvisioningService }
+
+var (
+	_ ReplicaBuilder       = (*kubeReplicaBuilder)(nil)
+	_ replicaSourceChecker = (*kubeReplicaBuilder)(nil)
+	_ replicaAccessRemover = (*kubeReplicaBuilder)(nil)
+)
+
+// CheckReplicaSource refuses a source that cannot serve a replica's reads.
+func (b *kubeReplicaBuilder) CheckReplicaSource(_ context.Context, source *domain.DatabaseInstance) error {
+	filed, err := b.s.HasReaderLogin(source.ProjectID)
+	if err != nil {
+		return err
+	}
+	if !filed {
+		return ErrReplicaNeedsReaderLogin
+	}
+	return nil
+}
+
+// BuildReplica makes the replica's cluster and brings it to ACTIVE; anything it changed on the source or made
+// for the replica is undone when a step fails.
+func (b *kubeReplicaBuilder) BuildReplica(ctx context.Context, replica, source *domain.DatabaseInstance) error {
+	s := b.s
+	if s.k8sClient == nil || s.vault == nil {
+		return ErrReplicaBuilderUnavailable
+	}
+	if s.orgGuard != nil {
+		if err := s.orgGuard.CheckServingFresh(ctx, source.ProjectID); err != nil {
+			return err
+		}
+	}
+	tier, err := b.replicaTier(ctx, replica, source)
+	if err != nil {
+		return err
+	}
+	putBack, err := s.reserveResize(ctx, replica, tier, tier.StorageSize)
+	if err != nil {
+		return fmt.Errorf("the plan budget does not hold the replica: %w", err)
+	}
+	access, err := replicaStreaming(replica, source)
+	if err == nil {
+		err = b.build(ctx, replica, source, tier, access)
+	}
+	if err != nil {
+		b.undo(ctx, replica, access)
+		putBack()
+	}
+	return err
+}
+
+// replicaTier is the plan's size for one copy of the source's tier, with the disk the replica was admitted with.
+func (b *kubeReplicaBuilder) replicaTier(ctx context.Context, replica, source *domain.DatabaseInstance) (config.TierConfig, error) {
+	tier, err := b.s.tierConfig(ctx, source.Tier)
+	if err != nil {
+		return config.TierConfig{}, err
+	}
+	tier.Instances = 1
+	if replica.StorageSize != "" {
+		tier.StorageSize = replica.StorageSize
+	}
+	return tier, nil
+}
+
+func replicaStreaming(replica, source *domain.DatabaseInstance) (k8s.ReplicaStreamingSpec, error) {
+	role, err := k8s.StreamingRoleName(replica.ProjectID)
+	if err != nil {
+		return k8s.ReplicaStreamingSpec{}, err
+	}
+	return k8s.ReplicaStreamingSpec{
+		SourceNamespace: source.Namespace, SourceCluster: source.Infra.PostgresCluster(),
+		ReplicaNamespace: replica.Namespace, ReplicaID: replica.ProjectID, Role: role,
+	}, nil
+}
+
+func (b *kubeReplicaBuilder) build(ctx context.Context, replica, source *domain.DatabaseInstance, tier config.TierConfig, access k8s.ReplicaStreamingSpec) error {
+	s := b.s
+	reader, err := s.vault.Get(vaultCredentialPath(source.ProjectID, roleReader))
+	if err != nil {
+		return fmt.Errorf("read the source's read-only login: %w", err)
+	}
+	if err := b.ensureNamespace(ctx, replica); err != nil {
+		return err
+	}
+	access.Password = generatePassword(replicaStreamingPW)
+	if err := s.k8sClient.EnsureReplicaStreamingAccess(ctx, access); err != nil {
+		return fmt.Errorf("let the source stream to the replica: %w", err)
+	}
+	names, err := b.copySecrets(ctx, replica, source, access)
+	if err != nil {
+		return err
+	}
+	if err := b.applyCluster(ctx, replica, source, tier, names); err != nil {
+		return err
+	}
+	if err := b.waitReady(ctx, replica); err != nil {
+		return err
+	}
+	return b.activate(ctx, replica, source, reader[recordPasswordKey])
+}
+
+func (b *kubeReplicaBuilder) ensureNamespace(ctx context.Context, replica *domain.DatabaseInstance) error {
+	exists, err := b.s.k8sClient.NamespaceExists(ctx, replica.Namespace)
+	if err != nil {
+		return fmt.Errorf("find the replica's namespace: %w", err)
+	}
+	if exists {
+		return nil
+	}
+	if err := b.s.k8sClient.CreateProjectNamespace(ctx, replica.Namespace, replica.OrgID); err != nil {
+		return fmt.Errorf("create the replica's namespace: %w", err)
+	}
+	return nil
+}
+
+type replicaSecretNames struct{ password, ca string }
+
+// copySecrets puts the streaming password and the source's CA certificate into the replica's namespace. The
+// source's own CA Secret holds the CA's private key as well; only the certificate is copied.
+func (b *kubeReplicaBuilder) copySecrets(ctx context.Context, replica, source *domain.DatabaseInstance, access k8s.ReplicaStreamingSpec) (replicaSecretNames, error) {
+	k := b.s.k8sClient
+	names := replicaSecretNames{password: replica.Infra.PostgresCluster() + "-streaming", ca: replica.Infra.PostgresCluster() + "-source-ca"}
+	sourceCA, err := k.GetSecret(ctx, source.Namespace, source.Infra.PostgresCASecret())
+	if err != nil || len(sourceCA["ca.crt"]) == 0 {
+		return names, fmt.Errorf("read the source's CA certificate: %w", errors.Join(err, errNoCACertificate))
+	}
+	for name, data := range map[string]map[string][]byte{
+		names.password: {recordUsernameKey: []byte(access.Role), recordPasswordKey: []byte(access.Password)},
+		names.ca:       {"ca.crt": sourceCA["ca.crt"]},
+	} {
+		if err := k.DeleteSecret(ctx, replica.Namespace, name); err != nil {
+			return names, err
+		}
+		if err := k.CreateSecret(ctx, replica.Namespace, name, data); err != nil {
+			return names, fmt.Errorf("write %s: %w", name, err)
+		}
+	}
+	return names, nil
+}
+
+var errNoCACertificate = errors.New("the source's CA Secret holds no certificate")
+
+func (b *kubeReplicaBuilder) applyCluster(ctx context.Context, replica, source *domain.DatabaseInstance, tier config.TierConfig, names replicaSecretNames) error {
+	image, err := config.PostgresImage(replica.PostgresVersion)
+	if err != nil {
+		return fmt.Errorf("resolve the postgres image: %w", err)
+	}
+	role, _ := k8s.StreamingRoleName(replica.ProjectID)
+	cluster, err := k8s.BuildReadReplicaCluster(k8s.ReadReplicaOpts{
+		Cluster: k8s.PostgreSQLClusterOpts{
+			ProjectID: replica.ProjectID, Infra: replica.Infra, Namespace: replica.Namespace, Tier: tier,
+			StorageClass: replica.StorageClass, ImageName: image, DatabaseName: source.DatabaseName,
+			MasterUsername: source.Username, Parameters: replica.Parameters,
+		},
+		SourceProjectID: source.ProjectID, SourceNamespace: source.Namespace, SourceInfra: source.Infra,
+		StreamingUser: role, PasswordSecret: names.password, CASecret: names.ca,
+	})
+	if err != nil {
+		return err
+	}
+	if err := b.s.k8sClient.ApplyCRD(ctx, k8s.CNPGClusterGVR, replica.Namespace, cluster); err != nil {
+		return fmt.Errorf("deploy the replica cluster: %w", err)
+	}
+	return nil
+}
+
+// waitReady polls the replica's pod until it is ready, for as long as a build may take.
+func (b *kubeReplicaBuilder) waitReady(ctx context.Context, replica *domain.DatabaseInstance) error {
+	ctx, cancel := context.WithTimeout(ctx, b.s.buildLimit())
+	defer cancel()
+	pod := replica.Infra.PostgresPrimaryPod()
+	for {
+		ready, err := b.s.k8sClient.IsPodReady(ctx, replica.Namespace, pod)
+		if err == nil && ready {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("the replica did not become ready: %w", errors.Join(ctx.Err(), err))
+		case <-time.After(replicaPollEvery):
+		}
+	}
+}
+
+// activate files the read-only login for the replica, pointing at the replica, and marks the row running. The
+// replica's roles replicate from the source, but the project holds no other credential: nothing here can write.
+func (b *kubeReplicaBuilder) activate(ctx context.Context, replica, source *domain.DatabaseInstance, readerPassword string) error {
+	host := replica.Infra.PostgresService("rw") + "." + replica.Namespace + ".svc.cluster.local"
+	record := map[string]string{"host": host, "port": "5432", recordDatabaseKey: source.DatabaseName, recordUsernameKey: roleReader, recordPasswordKey: readerPassword}
+	if err := b.s.vault.Put(vaultCredentialPath(replica.ProjectID, roleReader), record); err != nil {
+		return fmt.Errorf("file the replica's read-only login: %w", err)
+	}
+	stored, err := b.s.store.FindByProjectID(replica.ProjectID)
+	if err != nil || stored == nil {
+		return fmt.Errorf("read the replica's row: %w", errors.Join(err, ErrProjectNotFound))
+	}
+	port := 5432
+	stored.Host, stored.Port, stored.DatabaseName, stored.Username, stored.SSLMode = host, &port, source.DatabaseName, roleReader, replicaSSLMode
+	stored.Status, stored.CurrentStage, stored.FailureReason = string(domain.StatusActive), domain.StageCompleted, ""
+	if err := b.s.store.Update(stored); err != nil {
+		return fmt.Errorf("record the running replica: %w", err)
+	}
+	return nil
+}
+
+// undo puts the source back as it was and removes what was made for the replica. A failure here is logged: the
+// build's own error is the one the row records, and a retried delete removes the rest.
+func (b *kubeReplicaBuilder) undo(ctx context.Context, replica *domain.DatabaseInstance, access k8s.ReplicaStreamingSpec) {
+	ctx = context.WithoutCancel(ctx)
+	if err := b.s.k8sClient.RemoveReplicaStreamingAccess(ctx, access); err != nil {
+		log.Printf("read replica %s: take its access off the source: %v", replica.ProjectID, err)
+	}
+	if err := b.s.k8sClient.DeleteNamespace(ctx, replica.Namespace); err != nil {
+		log.Printf("read replica %s: delete its namespace: %v", replica.ProjectID, err)
+	}
+	if err := b.s.vault.Delete(vaultCredentialPath(replica.ProjectID, roleReader)); err != nil {
+		log.Printf("read replica %s: delete its read-only login: %v", replica.ProjectID, err)
+	}
+}
+
+// RemoveReplicaAccess takes a deleted replica's login, line and policy off its source.
+func (b *kubeReplicaBuilder) RemoveReplicaAccess(ctx context.Context, replica *domain.DatabaseInstance) error {
+	source, err := b.s.store.FindByProjectID(replica.SourceProjectID)
+	if err != nil || source == nil {
+		// A source that is gone took its cluster, and so the access, with it.
+		return nil
+	}
+	access, err := replicaStreaming(replica, source)
+	if err != nil {
+		return err
+	}
+	return b.s.k8sClient.RemoveReplicaStreamingAccess(ctx, access)
+}
+
+// removeReplicaAccess is the teardown step: it does nothing for a database that is not a replica.
+func (s *ProvisioningService) removeReplicaAccess(ctx context.Context, inst *domain.DatabaseInstance) error {
+	if !inst.IsReadReplica() {
+		return nil
+	}
+	remover, ok := s.replicaBuilder.(replicaAccessRemover)
+	if !ok {
+		return nil
+	}
+	return remover.RemoveReplicaAccess(ctx, inst)
+}
