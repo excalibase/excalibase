@@ -31,11 +31,13 @@ export function TypedConfirmDialog({ title, description, word, confirmLabel, bus
     if (!busy) onCancel();
   };
   // A browser lets a page block Escape's cancel only once per user interaction: the next Escape closes the dialog
-  // itself. While busy it is opened again, otherwise it is the user leaving.
+  // itself. While busy it is opened again, otherwise it is the user leaving. A close event that arrives while the
+  // dialog is open again is a late one from an earlier close (StrictMode closes and reopens it), and means nothing.
   const closed = () => {
     const element = dialog.current;
-    if (!busy) onCancel();
-    else if (element && !element.open) element.showModal();
+    if (!element || element.open) return;
+    if (busy) element.showModal();
+    else onCancel();
   };
   return (
     <dialog ref={dialog} onCancel={cancel} onClose={closed} aria-label={title} className="w-full max-w-md space-y-4 rounded-xl border border-border-primary bg-surface-card p-6 text-text-primary backdrop:bg-black/50">

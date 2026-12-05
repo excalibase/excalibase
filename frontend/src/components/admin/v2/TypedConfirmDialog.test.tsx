@@ -104,8 +104,17 @@ describe('the typed confirmation dialog', () => {
     showModal.mockRestore();
 
     const idle = renderDialog();
-    fireEvent(screen.getByRole('dialog'), new Event('close'));
+    const closedDialog = screen.getByRole('dialog');
+    closedDialog.removeAttribute('open');
+    fireEvent(closedDialog, new Event('close'));
     expect(idle.onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  test('a late close event while the dialog is open again is not the user leaving', () => {
+    const { onCancel } = renderDialog();
+    expect(screen.getByRole('dialog')).toHaveAttribute('open');
+    fireEvent(screen.getByRole('dialog'), new Event('close'));
+    expect(onCancel).not.toHaveBeenCalled();
   });
 
   test('does not open a dialog that is already open', () => {
