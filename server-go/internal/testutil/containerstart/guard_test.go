@@ -33,6 +33,7 @@ func TestGuardFlagsAStartOutsideStart(t *testing.T) {
 		"start in the terminate argument": head + "func a() { _, _ = containerstart.Start(nil, func() (int, error) { return 0, nil }, func() { _, _ = tcpg.Run(nil, \"x\") }) }\n",
 		"function value":                  head + "func a() { run := tcpg.Run; _, _ = run(nil, \"x\") }\n",
 		"dot import":                      "package x\nimport . \"github.com/testcontainers/testcontainers-go/modules/postgres\"\nfunc a() { _, _ = Run(nil, \"x\") }\n",
+		"stored inside Start":             head + "func a() { _, _ = containerstart.Start(nil, func() (int, error) { run := tcpg.Run; _, err := run(nil, \"x\"); return 0, err }, nil) }\n",
 		"closure not given to Start":      head + "func a() { f := func() { _, _ = tcpg.Run(nil, \"x\") }; f() }\n",
 	}
 	for name, source := range cases {
