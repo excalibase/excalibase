@@ -125,7 +125,7 @@ func TestAProjectTheGateResolvedToNeitherADatabaseNorAContainerIsLeftToItsRoute(
 	r := chi.NewRouter()
 	r.Use(func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			next.ServeHTTP(w, req.WithContext(custommw.WithProjectAccess(req.Context(), &custommw.ProjectAccess{})))
+			next.ServeHTTP(w, req.WithContext(custommw.WithProjectAccess(req.Context(), &custommw.ProjectAccess{PlatformAdmin: true})))
 		})
 	})
 	r.With(RefuseWorkloadsOnReplica(&holderOf{})).Post("/x", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })

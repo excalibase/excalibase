@@ -95,7 +95,11 @@ func TestReplicasFirstHandlesAMixOfAnySize(t *testing.T) {
 		list = append(list, inst)
 	}
 	seenPrimary := false
-	for _, inst := range ReplicasFirst(list) {
+	ordered := ReplicasFirst(list)
+	if len(ordered) != len(list) || len(list) != 20 {
+		t.Fatalf("%d databases in, %d out, want all 20", len(list), len(ordered))
+	}
+	for _, inst := range ordered {
 		if !inst.IsReadReplica() {
 			seenPrimary = true
 		} else if seenPrimary {
