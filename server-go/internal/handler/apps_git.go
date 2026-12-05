@@ -213,7 +213,7 @@ func writeAppGitError(w http.ResponseWriter, err error) {
 	case errors.Is(err, apppreviews.ErrRemoving):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, apphost.ErrAppBusy):
-		httpError(w, "the preview's app is busy with a deploy; try again in a moment", http.StatusConflict)
+		httpError(w, "the preview's app is being paused, resumed or deleted; try again shortly", http.StatusConflict)
 	case errors.Is(err, sitebuilds.ErrAppBuildsOff):
 		httpError(w, err.Error(), http.StatusServiceUnavailable)
 	case errors.As(err, &limited):

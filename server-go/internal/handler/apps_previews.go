@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"time"
@@ -9,7 +10,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
-	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 )
@@ -94,16 +95,10 @@ func (h *AppGitHandler) previewSettings(w http.ResponseWriter, r *http.Request) 
 		writeAppGitError(w, err)
 		return
 	}
-	if !callerMayReadPreviewValues(r) {
+	if !callerMayReadAppValues(r) {
 		overview.Variables = withoutPreviewValues(overview.Variables)
 	}
 	writeJSON(w, overview)
-}
-
-// callerMayReadPreviewValues is whether the caller may see what a plain preview variable holds: a Developer or
-// above, and not through a token that cannot write. A Viewer and a read-only token see names and kinds.
-func callerMayReadPreviewValues(r *http.Request) bool {
-	return callerMayReadAppValues(r) && auth.TokenMayRevealSecrets(auth.GetToken(r.Context()))
 }
 
 // withoutPreviewValues copies the variables with every value dropped; the stored set is never touched.
@@ -125,20 +120,42 @@ func (h *AppGitHandler) removePreview(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := h.builds.RemoveAppPreview(r.Context(), projectID, appID, previewID); err != nil {
+	h.auditPreviewRemoval(r, appID, previewID, removalRequested)
+	err := h.builds.RemoveAppPreview(r.Context(), projectID, appID, previewID)
+	h.auditPreviewRemoval(r, appID, previewID, removalOutcome(err))
+	if err != nil {
 		writeAppGitError(w, err)
 		return
 	}
-	h.auditPreviewRemoval(r, appID, previewID)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// auditPreviewRemoval records who took a preview down; the preview's id only, nothing it held.
-func (h *AppGitHandler) auditPreviewRemoval(r *http.Request, appID, previewID string) {
+const (
+	removalRequested = "requested"
+	removalRemoved   = "removed"
+	removalRefused   = "refused"
+	removalFailed    = "failed"
+)
+
+// removalOutcome is how a removal ended: gone, refused for a reason the person can act on, or failed.
+func removalOutcome(err error) string {
+	switch {
+	case err == nil:
+		return removalRemoved
+	case errors.Is(err, apppreviews.ErrNotFound), errors.Is(err, apppreviews.ErrRemoving), errors.Is(err, sitebuilds.ErrAppPreviewsOff):
+		return removalRefused
+	default:
+		return removalFailed
+	}
+}
+
+// auditPreviewRemoval records who asked to take a preview down, once on the attempt and once with how it ended, so a removal
+// the sweep finishes later still has an actor. The preview's id only, nothing it held.
+func (h *AppGitHandler) auditPreviewRemoval(r *http.Request, appID, previewID, outcome string) {
 	if h.audit == nil {
 		return
 	}
-	details, err := json.Marshal(map[string]string{previewIDParam: previewID})
+	details, err := json.Marshal(map[string]string{previewIDParam: previewID, auditKeyOutcome: outcome})
 	if err != nil {
 		log.Printf("ERROR: audit app_preview.remove on %s: %v", appID, err)
 		return

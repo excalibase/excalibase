@@ -117,6 +117,12 @@ type Store interface {
 	// Count answers the project's previews, REMOVING ones included: they still hold a container.
 	Count(ctx context.Context, projectID string) (int, error)
 	MarkRemoving(ctx context.Context, projectID, id string) error
+	// ClaimRemoval marks the preview REMOVING for one person's removal, in the same locked step that checks it is not
+	// already being removed inside grace (ErrRemoving), and answers what it replaced. ErrNotFound when it is gone.
+	ClaimRemoval(ctx context.Context, projectID, id string, grace time.Duration) (*RemovalClaim, error)
+	// ReleaseRemoval puts the status back after a failed teardown, but only while the row is still the claim's own:
+	// a row another remover has since taken, or deleted, is left alone.
+	ReleaseRemoval(ctx context.Context, projectID, id string, claim *RemovalClaim) error
 	// Projects answers the projects that hold a preview.
 	Projects(ctx context.Context) ([]string, error)
 	// ListProject answers every preview of every app of the project.
@@ -127,6 +133,14 @@ type Store interface {
 	// remover, got there first). A claimed preview is REMOVING and not due again until RemovalGrace has passed.
 	Claim(ctx context.Context, projectID, id string, idleFor, stuckFor time.Duration) error
 	Delete(ctx context.Context, projectID, id string) error
+}
+
+// RemovalClaim is what a user's removal replaced on the row, so a failed teardown can put it back.
+type RemovalClaim struct {
+	PreviousStatus    string
+	PreviousUpdatedAt time.Time
+	// ClaimedAt is the row's updated_at as the claim wrote it.
+	ClaimedAt time.Time
 }
 
 // Apps finds a project's apps and makes the hidden app a preview runs in.
@@ -397,9 +411,10 @@ func (s *Service) Usage(ctx context.Context, projectID string) (used, allowed in
 	return used, allowed, err
 }
 
-// RemoveOnRequest is a person's removal of one preview: refused with ErrRemoving while another removal of it is
-// still inside RemovalGrace, so a second click never races the first teardown. Remove itself stays as it is, for
-// the sweep and the app's own removal, which retry a removal that was left half done.
+// RemoveOnRequest is a person's removal of one preview. The store claims the row under its lock and refuses with
+// ErrRemoving while another removal of it is inside RemovalGrace, so of two clicks one tears down and one is told.
+// A teardown that fails gives the row its old status back, so the retry the message invites works at once; Remove
+// itself keeps a failed teardown REMOVING, for the sweep and an app's own removal to finish.
 func (s *Service) RemoveOnRequest(ctx context.Context, projectID, appID, id string) error {
 	preview, err := s.store.Get(ctx, projectID, appID, id)
 	if err != nil {
@@ -408,10 +423,17 @@ func (s *Service) RemoveOnRequest(ctx context.Context, projectID, appID, id stri
 	if preview == nil {
 		return ErrNotFound
 	}
-	if preview.Status == StatusRemoving && s.options.Now().Sub(preview.UpdatedAt) < RemovalGrace {
-		return ErrRemoving
+	claim, err := s.store.ClaimRemoval(ctx, projectID, id, RemovalGrace)
+	if err != nil {
+		return err
 	}
-	return s.Remove(ctx, projectID, appID, id)
+	if err := s.finishRemoval(ctx, preview); err != nil {
+		if releaseErr := s.store.ReleaseRemoval(ctx, projectID, id, claim); releaseErr != nil {
+			log.Printf("app previews: give back the removal claim on %s: %v", id, releaseErr)
+		}
+		return err
+	}
+	return nil
 }
 
 // Remove takes a preview away: its hidden app, workload and route first, then its row. A teardown that

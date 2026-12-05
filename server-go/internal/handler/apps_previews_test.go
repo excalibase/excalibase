@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -371,22 +372,48 @@ func TestAppPreviews_TheReadHidesValuesFromAReadScopedToken(t *testing.T) {
 	}
 }
 
-func TestAppPreviews_RemovalIsAudited(t *testing.T) {
+func auditedRemoval(keeper *previewKeeper, previewID string) *recordedAudit {
 	audit := &recordedAudit{}
-	keeper := &previewKeeper{}
 	store := &previewStore{connection: &sitebuilds.AppConnection{}}
 	service := sitebuilds.NewService(store, nil, nil, nil, nil, sitebuilds.Options{Mode: sitebuilds.ModeOn})
 	service.EnableApps(sitebuilds.AppSupport{Apps: previewApps{}, Previews: keeper, Flags: features.NewStatic(features.AppGitBuilds, features.AppPreviews)})
-	router := appPreviewRouter(service, true, audit)
-	router.ServeHTTP(httptest.NewRecorder(), appPreviewRequest("DELETE", "/api/projects/p1/apps/a1/previews/pv1", "developer", ""))
-	if len(audit.entries) != 1 || audit.entries[0].Action != "app_preview.remove" || audit.entries[0].ResourceID != "a1" ||
-		audit.entries[0].ProjectID != "p1" || !strings.Contains(audit.entries[0].Details, "pv1") {
-		t.Fatalf("audit %+v", audit.entries)
+	appPreviewRouter(service, true, audit).ServeHTTP(httptest.NewRecorder(),
+		appPreviewRequest("DELETE", "/api/projects/p1/apps/a1/previews/"+previewID, "developer", ""))
+	return audit
+}
+
+func outcomes(audit *recordedAudit) []string {
+	var got []string
+	for _, entry := range audit.entries {
+		got = append(got, entry.Action+" "+entry.Details)
 	}
-	keeper.removeErr = apppreviews.ErrNotFound
-	router.ServeHTTP(httptest.NewRecorder(), appPreviewRequest("DELETE", "/api/projects/p1/apps/a1/previews/pv2", "developer", ""))
-	if len(audit.entries) != 1 {
-		t.Fatalf("a refused removal was audited: %+v", audit.entries)
+	return got
+}
+
+// The attempt is on record before the teardown, so a removal the sweep finishes later still has an actor.
+func TestAppPreviews_RemovalIsAuditedAsAttemptAndOutcome(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"removed", nil, "removed"},
+		{"failed", errors.New("cluster down"), "failed"},
+		{"refused", apppreviews.ErrRemoving, "refused"},
+	}
+	for _, tc := range cases {
+		audit := auditedRemoval(&previewKeeper{removeErr: tc.err}, "pv1")
+		if len(audit.entries) != 2 {
+			t.Fatalf("%s: %v", tc.name, outcomes(audit))
+		}
+		attempt, outcome := audit.entries[0], audit.entries[1]
+		if attempt.Action != "app_preview.remove" || attempt.ResourceID != "a1" || attempt.ProjectID != "p1" ||
+			!strings.Contains(attempt.Details, `"previewId":"pv1"`) || !strings.Contains(attempt.Details, `"outcome":"requested"`) {
+			t.Errorf("%s attempt: %+v", tc.name, attempt)
+		}
+		if outcome.Action != "app_preview.remove" || !strings.Contains(outcome.Details, `"outcome":"`+tc.want+`"`) {
+			t.Errorf("%s outcome: %+v", tc.name, outcome)
+		}
 	}
 }
 
@@ -396,5 +423,14 @@ func TestAppPreviews_ABusyAppIsAConflictNotAServerError(t *testing.T) {
 	keeperRouter(keeper).ServeHTTP(recorder, appPreviewRequest("DELETE", "/api/projects/p1/apps/a1/previews/pv1", "developer", ""))
 	if recorder.Code != http.StatusConflict {
 		t.Fatalf("= %d %s", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestAppPreviews_TheBusyMessageNamesWhatTheAppIsDoing(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	writeAppGitError(recorder, apphost.ErrAppBusy)
+	body := recorder.Body.String()
+	if recorder.Code != http.StatusConflict || strings.Contains(body, "deploy") || !strings.Contains(body, "paused, resumed or deleted") {
+		t.Fatalf("%d %s", recorder.Code, body)
 	}
 }

@@ -35,7 +35,12 @@ type fakeStore struct {
 	openedCount int
 	listed      []*Preview
 	counted     int
-	ready       map[string]string
+	// claimRefused answers a user removal's claim; released records the claims given back.
+	claimRefused  error
+	released      []string
+	removalClaims []string
+	releaseErr    error
+	ready         map[string]string
 	// due is what the sweep finds; claimErr answers a claim per preview id.
 	due       []*Preview
 	claimErr  map[string]error
@@ -100,6 +105,23 @@ func (f *fakeStore) MarkRemoving(_ context.Context, _, id string) error {
 	f.removing = append(f.removing, id)
 	return nil
 }
+func (f *fakeStore) ClaimRemoval(_ context.Context, _, id string, _ time.Duration) (*RemovalClaim, error) {
+	fakeMu.Lock()
+	defer fakeMu.Unlock()
+	if f.claimRefused != nil {
+		return nil, f.claimRefused
+	}
+	f.removalClaims = append(f.removalClaims, id)
+	return &RemovalClaim{PreviousStatus: StatusReady}, nil
+}
+
+func (f *fakeStore) ReleaseRemoval(_ context.Context, _, id string, _ *RemovalClaim) error {
+	fakeMu.Lock()
+	defer fakeMu.Unlock()
+	f.released = append(f.released, id)
+	return f.releaseErr
+}
+
 func (f *fakeStore) Delete(_ context.Context, _, id string) error {
 	fakeMu.Lock()
 	defer fakeMu.Unlock()
@@ -704,42 +726,63 @@ func TestList_AnAppTheProjectDoesNotHoldIsNotFound(t *testing.T) {
 	}
 }
 
-func removingSince(age time.Duration) *Preview {
-	return &Preview{ID: "pv1", AppID: testApp, ProjectID: testProject, Status: StatusRemoving,
-		UpdatedAt: time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC).Add(-age)}
-}
-
 func removeOnRequest(store *fakeStore, apps *fakeApps, teardown *fakeTeardown) error {
 	return newServiceWith(store, apps, teardown, 3, nil).RemoveOnRequest(context.Background(), testProject, testApp, "pv1")
 }
 
-func TestRemoveOnRequest_APreviewAlreadyBeingRemovedIsRefusedUntilItsGraceEnds(t *testing.T) {
-	store := &fakeStore{held: removingSince(time.Minute)}
+func livePreview() *Preview {
+	return &Preview{ID: "pv1", AppID: testApp, ProjectID: testProject, Status: StatusReady}
+}
+
+// The refusal comes from the store's claim, taken under its lock: nothing is torn down when it is refused.
+func TestRemoveOnRequest_ARefusedClaimTearsNothingDown(t *testing.T) {
+	store := &fakeStore{held: livePreview(), claimRefused: ErrRemoving}
 	teardown := &fakeTeardown{}
 	if err := removeOnRequest(store, &fakeApps{name: "web"}, teardown); !errors.Is(err, ErrRemoving) {
 		t.Fatalf("err = %v", err)
 	}
-	if len(store.removing) != 0 || len(teardown.deleted) != 0 {
-		t.Fatalf("a second removal started: %v %v", store.removing, teardown.deleted)
+	if len(teardown.deleted) != 0 || len(store.deleted) != 0 {
+		t.Fatalf("a second removal started: %v %v", teardown.deleted, store.deleted)
 	}
 }
 
-func TestRemoveOnRequest_AStuckRemovalIsTakenOverAfterTheGrace(t *testing.T) {
-	store := &fakeStore{held: removingSince(RemovalGrace + time.Second)}
-	if err := removeOnRequest(store, &fakeApps{name: "web"}, &fakeTeardown{}); err != nil {
-		t.Fatal(err)
+func TestRemoveOnRequest_ALivePreviewIsClaimedThenRemovedAndAnUnknownOneIsNotFound(t *testing.T) {
+	live := &fakeStore{held: livePreview()}
+	if err := removeOnRequest(live, &fakeApps{name: "web"}, &fakeTeardown{}); err != nil || len(live.deleted) != 1 || len(live.removalClaims) != 1 {
+		t.Fatalf("%v deleted %v claimed %v", err, live.deleted, live.removalClaims)
 	}
-	if len(store.deleted) != 1 {
-		t.Fatalf("deleted %v", store.deleted)
-	}
-}
-
-func TestRemoveOnRequest_ALivePreviewIsRemovedAndAnUnknownOneIsNotFound(t *testing.T) {
-	live := &fakeStore{held: &Preview{ID: "pv1", AppID: testApp, ProjectID: testProject, Status: StatusReady}}
-	if err := removeOnRequest(live, &fakeApps{name: "web"}, &fakeTeardown{}); err != nil || len(live.deleted) != 1 {
-		t.Fatalf("%v %v", err, live.deleted)
+	if len(live.released) != 0 {
+		t.Fatalf("a removal that worked gave its claim back: %v", live.released)
 	}
 	if err := removeOnRequest(&fakeStore{}, &fakeApps{name: "web"}, &fakeTeardown{}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// A teardown that fails gives the row its old status back, so the retry the message invites works at once.
+func TestRemoveOnRequest_AFailedTeardownReleasesTheClaim(t *testing.T) {
+	store := &fakeStore{held: livePreview()}
+	apps := &fakeApps{name: "web", siblings: map[string]*apphost.App{"pv-pv1": {ID: "pv-pv1", ProjectID: testProject, PreviewOf: testApp}}}
+	teardown := &fakeTeardown{err: apphost.ErrAppBusy}
+	err := newServiceWith(store, apps, teardown, 3, nil).RemoveOnRequest(context.Background(), testProject, testApp, "pv1")
+	if !errors.Is(err, apphost.ErrAppBusy) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(store.released) != 1 || len(store.deleted) != 0 {
+		t.Fatalf("released %v deleted %v", store.released, store.deleted)
+	}
+	teardown.err = nil
+	if err := newServiceWith(store, apps, teardown, 3, nil).RemoveOnRequest(context.Background(), testProject, testApp, "pv1"); err != nil || len(store.deleted) != 1 {
+		t.Fatalf("the retry: %v %v", err, store.deleted)
+	}
+}
+
+// Remove, which the sweep and an app's removal use, keeps a failed teardown REMOVING for them to finish.
+func TestRemove_NeverReleasesAClaim(t *testing.T) {
+	store := &fakeStore{held: livePreview()}
+	apps := &fakeApps{name: "web", siblings: map[string]*apphost.App{"pv-pv1": {ID: "pv-pv1", ProjectID: testProject, PreviewOf: testApp}}}
+	_ = newServiceWith(store, apps, &fakeTeardown{err: errors.New("down")}, 3, nil).Remove(context.Background(), testProject, testApp, "pv1")
+	if len(store.released) != 0 {
+		t.Fatalf("released %v", store.released)
 	}
 }

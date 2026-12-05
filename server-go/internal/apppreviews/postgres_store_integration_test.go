@@ -312,3 +312,78 @@ func TestStore_FindByNumberAndMarkReady(t *testing.T) {
 		t.Fatalf("a removed preview became ready: %v", err)
 	}
 }
+
+func TestStore_OfTwoConcurrentRemovalsOneClaimsAndOneIsRefused(t *testing.T) {
+	h := sitebuildstest.New(t, sitebuildstest.Options{AppsOn: true})
+	app := h.AddApp(h.Project)
+	store := apppreviews.NewPostgresStore(h.SQL())
+	ctx := context.Background()
+	opened, err := store.Open(ctx, candidate(h.Project, app, 41), 3, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	claimed, refused := 0, 0
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := store.ClaimRemoval(ctx, h.Project, opened.ID, apppreviews.RemovalGrace)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err == nil:
+				claimed++
+			case errors.Is(err, apppreviews.ErrRemoving):
+				refused++
+			default:
+				t.Errorf("claim: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if claimed != 1 || refused != 7 {
+		t.Fatalf("claimed %d refused %d, want 1 and 7", claimed, refused)
+	}
+}
+
+func TestStore_AReleasedClaimRestoresTheRowAndAStuckOneIsTakenOver(t *testing.T) {
+	h := sitebuildstest.New(t, sitebuildstest.Options{AppsOn: true})
+	app := h.AddApp(h.Project)
+	store := apppreviews.NewPostgresStore(h.SQL())
+	ctx := context.Background()
+	opened, err := store.Open(ctx, candidate(h.Project, app, 42), 3, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim, err := store.ClaimRemoval(ctx, h.Project, opened.ID, apppreviews.RemovalGrace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReleaseRemoval(ctx, h.Project, opened.ID, claim); err != nil {
+		t.Fatal(err)
+	}
+	held, err := store.Get(ctx, h.Project, app, opened.ID)
+	if err != nil || held.Status != apppreviews.StatusBuilding {
+		t.Fatalf("after the release: %+v %v", held, err)
+	}
+	// A row another remover took since is not the claim's to restore.
+	first, _ := store.ClaimRemoval(ctx, h.Project, opened.ID, apppreviews.RemovalGrace)
+	if _, err := h.SQL().Exec(`UPDATE app_previews SET updated_at = NOW() + interval '1 second' WHERE id = $1`, opened.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ReleaseRemoval(ctx, h.Project, opened.ID, first); err != nil {
+		t.Fatal(err)
+	}
+	if held, _ = store.Get(ctx, h.Project, app, opened.ID); held.Status != apppreviews.StatusRemoving {
+		t.Fatalf("a row taken by another was restored: %+v", held)
+	}
+	// Past the grace a stuck removal is taken over.
+	if _, err := h.SQL().Exec(`UPDATE app_previews SET updated_at = NOW() - interval '1 hour' WHERE id = $1`, opened.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ClaimRemoval(ctx, h.Project, opened.ID, apppreviews.RemovalGrace); err != nil {
+		t.Fatalf("a stuck removal was not taken over: %v", err)
+	}
+}
