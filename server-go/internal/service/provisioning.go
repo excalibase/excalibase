@@ -69,7 +69,9 @@ type ProvisioningService struct {
 	// storageBudget holds every database volume to the platform's share of its storage.
 	storageBudget *storagebudget.Budget
 	store         storage.InstanceStore
-	orgStore      storage.OrgStore // org slug lookup; provisioning refuses without it
+	// replicaBuilder builds read replicas (EXC-956); nil until the platform can.
+	replicaBuilder ReplicaBuilder
+	orgStore       storage.OrgStore // org slug lookup; provisioning refuses without it
 	// quotaSync sizes a new project's namespace quota from its plan (EXC-524).
 	quotaSync      func(ctx context.Context, projectID string) error
 	tierStore      storage.TierConfigStore // optional; DB-backed tier specs, falls back to config defaults
@@ -1259,7 +1261,7 @@ func (s *ProvisioningService) checkDeletable(projectID string, opts DeprovisionO
 	if opts.DeleteBackups != nil && *opts.DeleteBackups && s.backupPurger == nil {
 		return ErrBackupPurgeNotConfigured
 	}
-	return nil
+	return s.refuseSourceWithReplicas(projectID)
 }
 
 // recheckUnderLease re-reads the row once the lease is held: a cancel that

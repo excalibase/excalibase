@@ -2154,3 +2154,13 @@ A snapshot export streams to the caller and keeps nothing. A DocumentDB export s
 ## Migration history and parameter groups live in the platform database
 
 Migration history is the table `migration_history_records` and parameter groups are the existing `parameter_groups` table, so a second replica needs nothing from the first one's `/data` volume. At boot, provisioning imports the migration files an earlier release wrote under `STORAGE_PATH/projects/<id>/migrations` (once per record; running it again changes nothing) and keeps reading those files for one release, because during a rolling deploy the old pod still writes them. A file that holds no record (empty, truncated) is logged as an ERROR with its path and moved to `STORAGE_PATH/quarantine/migrations/<project>/`; the boot goes on. Parameter groups kept in `STORAGE_PATH/parameter-groups` by an earlier release are not imported; recreate any you still use. Roll the code back before running a down migration.
+
+## Read replicas (EXC-956, `FEATURE_READREPLICAS`, off by default)
+
+`GET` and `POST /api/provision/{projectId}/replicas/` list and admit a read replica of a running Postgres primary of the
+same organisation; a replica holds no project slot, counts against the plan's replicas per source, and a source with
+replicas cannot be deleted until they are. Apps and sites cannot be put into a replica's project.
+
+**Do not turn it on yet.** No builder is wired: a create answers 503 and writes nothing. The streaming role,
+the replication slot, the source's `pg_hba` line, the network policy and the certificate match are not built, and
+promoting a replica is not built either. Nothing here has been proven to stream.

@@ -4,10 +4,12 @@ package postgres
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/storage/instancestoretest"
 )
 
 // EXC-956: kind and source are stored and read back; an unset kind is a primary.
@@ -104,5 +106,120 @@ func TestInstances_AReplicaWithoutALiveContainerHoldsNoSlot(t *testing.T) {
 	}
 	if held, err := store.CountOrgProjects("org-orph"); err != nil || held != 1 {
 		t.Fatalf("slots held = %d (%v), want 1", held, err)
+	}
+}
+
+func TestInstances_FindReplicasOfListsOnlyThatSourcesReplicas(t *testing.T) {
+	store := testStore(t)
+	source := instanceRow("proj-fr-src", "org-fr")
+	other := instanceRow("proj-fr-other", "org-fr")
+	second := instanceRow("proj-fr-rep2", "org-fr")
+	first := instanceRow("proj-fr-rep1", "org-fr")
+	stranger := instanceRow("proj-fr-rep-other", "org-fr")
+	second.Kind, second.SourceProjectID = domain.KindReadReplica, source.ProjectID
+	first.Kind, first.SourceProjectID = domain.KindReadReplica, source.ProjectID
+	stranger.Kind, stranger.SourceProjectID = domain.KindReadReplica, other.ProjectID
+	for _, inst := range []*domain.DatabaseInstance{source, other, second, first, stranger} {
+		if err := store.Create(inst); err != nil {
+			t.Fatalf("Create %s: %v", inst.ProjectID, err)
+		}
+	}
+	got, err := store.FindReplicasOf(source.ProjectID)
+	if err != nil || len(got) != 2 || got[0].ProjectID != first.ProjectID || got[1].ProjectID != second.ProjectID {
+		t.Fatalf("replicas = %v, %v; want rep1 then rep2", got, err)
+	}
+	if none, err := store.FindReplicasOf(first.ProjectID); err != nil || len(none) != 0 {
+		t.Fatalf("a replica has no replicas: %v, %v", none, err)
+	}
+}
+
+func TestInstances_AReplicaNeedsARealPrimaryOfItsOwnOrg(t *testing.T) {
+	store := testStore(t)
+	source := instanceRow("proj-so-src", "org-so")
+	theirs := instanceRow("proj-so-theirs", "org-so-other")
+	middle := instanceRow("proj-so-mid", "org-so")
+	middle.Kind, middle.SourceProjectID = domain.KindReadReplica, source.ProjectID
+	for _, inst := range []*domain.DatabaseInstance{source, theirs, middle} {
+		if err := store.Create(inst); err != nil {
+			t.Fatalf("Create %s: %v", inst.ProjectID, err)
+		}
+	}
+	cases := []struct{ name, replicaID, sourceID string }{
+		{"a source that does not exist", "proj-so-rep-missing", "proj-so-missing"},
+		{"another org's source", "proj-so-rep-theirs", theirs.ProjectID},
+		{"a replica as the source", "proj-so-rep-middle", middle.ProjectID},
+	}
+	for _, c := range cases {
+		replica := instanceRow(c.replicaID, "org-so")
+		replica.Kind, replica.SourceProjectID = domain.KindReadReplica, c.sourceID
+		if err := store.Create(replica); !errors.Is(err, storage.ErrReplicaSourceInvalid) {
+			t.Errorf("%s: %v, want the source refused", c.name, err)
+		}
+	}
+}
+
+func TestInstances_AReplicaNeedsARunningSource(t *testing.T) {
+	store := testStore(t)
+	source := instanceRow("proj-run-src", "org-run")
+	source.Status = string(domain.StatusPaused)
+	if err := store.Create(source); err != nil {
+		t.Fatal(err)
+	}
+	replica := instanceRow("proj-run-rep", "org-run")
+	replica.Kind, replica.SourceProjectID = domain.KindReadReplica, source.ProjectID
+	if err := store.Create(replica); !errors.Is(err, storage.ErrReplicaSourceInvalid) {
+		t.Fatalf("a replica of a paused source: %v, want the source refused", err)
+	}
+}
+
+func TestInstances_PostgresPassesTheReplicaContract(t *testing.T) {
+	instancestoretest.Run(t, func(t *testing.T) instancestoretest.Store { return testStore(t) })
+}
+
+// Two creates for the last place under a limit of one: exactly one wins, whatever the interleaving.
+func TestInstances_ConcurrentReplicaCreatesNeverPassTheLimit(t *testing.T) {
+	store := testStore(t)
+	source := instanceRow("proj-race-src", "org-race")
+	if err := store.Create(source); err != nil {
+		t.Fatal(err)
+	}
+	const racers = 8
+	results := make(chan error, racers)
+	for i := 0; i < racers; i++ {
+		replica := instanceRow(fmt.Sprintf("proj-race-rep-%d", i), "org-race")
+		replica.Kind, replica.SourceProjectID = domain.KindReadReplica, source.ProjectID
+		go func() { results <- store.CreateReplicaWithinLimit(replica, 1) }()
+	}
+	admitted := 0
+	for i := 0; i < racers; i++ {
+		switch err := <-results; {
+		case err == nil:
+			admitted++
+		case !errors.Is(err, storage.ErrReplicaLimitReached):
+			t.Errorf("a racer failed for another reason: %v", err)
+		}
+	}
+	if held, _ := store.FindReplicasOf(source.ProjectID); admitted != 1 || len(held) != 1 {
+		t.Fatalf("admitted %d, stored %d, want exactly 1", admitted, len(held))
+	}
+}
+
+// A replica create and the source's deletion claim never both win: whichever lands second sees the first.
+func TestInstances_AReplicaCreateAndTheSourcesDeletionNeverBothWin(t *testing.T) {
+	store := testStore(t)
+	for i := 0; i < 10; i++ {
+		sourceID, replicaID := fmt.Sprintf("proj-del-src-%d", i), fmt.Sprintf("proj-del-rep-%d", i)
+		if err := store.Create(instanceRow(sourceID, "org-del")); err != nil {
+			t.Fatal(err)
+		}
+		replica := instanceRow(replicaID, "org-del")
+		replica.Kind, replica.SourceProjectID = domain.KindReadReplica, sourceID
+		created, claimed := make(chan error, 1), make(chan error, 1)
+		go func() { created <- store.CreateReplicaWithinLimit(replica, 1) }()
+		go func() { _, err := store.BeginDeletion(sourceID, nil); claimed <- err }()
+		createErr, claimErr := <-created, <-claimed
+		if createErr == nil && claimErr == nil {
+			t.Fatalf("round %d: the replica was admitted and the source claimed for deletion", i)
+		}
 	}
 }

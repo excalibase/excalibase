@@ -132,6 +132,12 @@ func policyRouter(t *testing.T) (*policyHarness, []principal) {
 // before every request.
 func policyRouterWith(t *testing.T, shape func(*domain.DatabaseInstance)) (*policyHarness, []principal) {
 	t.Helper()
+	return policyRouterTweaked(t, shape, func(*handlerDeps) {})
+}
+
+// policyRouterTweaked is policyRouterWith with the handler dependencies changed before the router is built.
+func policyRouterTweaked(t *testing.T, shape func(*domain.DatabaseInstance), tweak func(*handlerDeps)) (*policyHarness, []principal) {
+	t.Helper()
 	instances := fakestore.NewInstances()
 	seedProjects := func() {
 		projectA := &domain.DatabaseInstance{ProjectID: matrixProjectA, OrgID: matrixOrgA, Status: "ACTIVE"}
@@ -157,6 +163,7 @@ func policyRouterWith(t *testing.T, shape func(*domain.DatabaseInstance)) (*poli
 	// The matrix tests who each route admits, not the admin host's fence, which
 	// admin_host_wiring_test.go covers: leave the console reachable on any host.
 	deps.adminGateOverride = &adminaccess.GateConfig{}
+	tweak(deps)
 	router := buildRouter(cfg, platform, instances, deps)
 	principals := policyPrincipals(platform)
 	reseed := func() {
