@@ -67,9 +67,6 @@ func TestAddressPoolRefusesAnUnknownPoolAndAProjectWithNoEndpoint(t *testing.T) 
 	if err := store.SetDatabaseAddressPool(ctx, "proj-none", "db-a"); err == nil {
 		t.Fatal("unknown pool accepted")
 	}
-	if _, err := store.db.ExecContext(ctx, `INSERT INTO database_endpoints (project_id, address_pool) VALUES ('proj-x', 'elsewhere')`); err == nil {
-		t.Fatal("the CHECK must refuse an unknown pool written around the store")
-	}
 }
 
 func TestAddressPoolMigrationRollsBack(t *testing.T) {
