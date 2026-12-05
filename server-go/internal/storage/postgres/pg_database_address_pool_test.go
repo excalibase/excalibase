@@ -149,8 +149,8 @@ func TestAddressPoolRefusesAnUnknownPoolAndAProjectWithNoEndpoint(t *testing.T) 
 func TestAddressPoolMigrationRollsBack(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
-	down := mustReadMigration(t, "000164_database_endpoint_address_pool.down.sql")
-	up := mustReadMigration(t, "000164_database_endpoint_address_pool.up.sql")
+	down := mustReadMigration(t, "000165_database_endpoint_address_pool.down.sql")
+	up := mustReadMigration(t, "000165_database_endpoint_address_pool.up.sql")
 	for _, statement := range []string{down, up, down, up} {
 		if _, err := store.db.ExecContext(ctx, statement); err != nil {
 			t.Fatalf("migration step: %v", err)
