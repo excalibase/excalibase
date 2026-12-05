@@ -127,6 +127,15 @@ describe('AdminUserDetailPage', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/admin/console/users/u1/unsuspend', { reason: 'appeal accepted' }));
   });
 
+  test('an unsuspend that could not restore serving shows it on the page', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { userId: 'u1', status: 'active', appsStopped: [], appsRestored: [], appsFailed: [], servingFailed: [{ projectId: 'proj-9', step: 'public database port', reason: 'project is busy' }] } } as never);
+    renderPage(detail({ profile: { ...detail().profile, status: 'suspended' }, suspension: { suspended: true, reason: 'proxy node', reasonCode: 'proxy', suspendedAt: WHEN } }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Unsuspend account' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Reason' }), 'appeal accepted');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Unsuspend' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Serving could not be restored for: proj-9 (public database port: project is busy); run unsuspend again.');
+  });
+
   test('a server refusal stays in the dialog in the server words', async () => {
     vi.mocked(api.post).mockRejectedValue({ response: { status: 409, data: { error: 'platform accounts cannot be suspended' } } });
     renderPage(detail());

@@ -274,7 +274,7 @@ func (s *DBEndpointService) SetPublic(ctx context.Context, projectID string, pub
 	if !s.publicOffered() {
 		return DBEndpointView{}, ErrDBEndpointNotConfigured
 	}
-	release, err := s.serializeWithAllowList(ctx, projectID, public)
+	release, err := s.serializeWithAllowList(ctx, projectID, OperationPublicPort, public)
 	if err != nil {
 		return DBEndpointView{}, err
 	}

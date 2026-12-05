@@ -122,10 +122,7 @@ func (s *SuspendedEndpoints) Stop(ctx context.Context, projectID string) error {
 // Restore publishes only what a running database serves; a paused project's
 // port comes back with its resume.
 func (s *SuspendedEndpoints) Restore(ctx context.Context, projectID string) error {
-	inst, ok, err := s.gate.servable(ctx, projectID)
-	if err != nil || !ok || inst.Status != string(domain.StatusActive) {
-		return err
-	}
+	// The lease first, so the status read below is the one the publish acts on.
 	release, claimed, err := s.claimer.Claim(ctx, projectID, OperationSuspensionRestore)
 	if err != nil {
 		return fmt.Errorf(banClaimFailure, OperationSuspensionRestore, err)
@@ -134,6 +131,10 @@ func (s *SuspendedEndpoints) Restore(ctx context.Context, projectID string) erro
 		return fmt.Errorf(banBusyFormat, ErrProjectOperationRunning, projectID)
 	}
 	defer release()
+	inst, ok, err := s.gate.servable(ctx, projectID)
+	if err != nil || !ok || inst.Status != string(domain.StatusActive) {
+		return err
+	}
 	return s.endpoints.Publish(ctx, inst)
 }
 

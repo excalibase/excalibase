@@ -429,3 +429,21 @@ func TestDBIPv6_SetPublicWithTheFlagsOffSerializesWithAnInFlightIsolation(t *tes
 	release()
 	h.open(t)
 }
+
+func TestOperationLabelsNameWhatHoldsTheLease(t *testing.T) {
+	h := newEndpointHarness(t, "ACTIVE")
+	h.withAllowList(true)
+	claimer := &onClaimClaimer{inner: newInProcessOperationClaimer()}
+	h.svc.claimer = claimer
+	ctx := context.Background()
+	if _, err := h.svc.SetAllowedSources(ctx, endpointProject, mustAllowList(t, true)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.svc.SetPublic(ctx, endpointProject, true); err != nil {
+		t.Fatal(err)
+	}
+	want := []ProjectOperation{OperationAllowList, OperationPublicPort}
+	if !slices.Equal(claimer.ops, want) {
+		t.Fatalf("claimed %v, want %v", claimer.ops, want)
+	}
+}

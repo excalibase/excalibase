@@ -25,8 +25,10 @@ const (
 	OperationDeploy      ProjectOperation = "deploy"
 	OperationTLSChange   ProjectOperation = "TLS setting change"
 	OperationAllowList   ProjectOperation = "allow-list change"
-	OperationIsolation   ProjectOperation = "address isolation"
-	OperationBanChange   ProjectOperation = "blocked address change"
+	// OperationPublicPort is a customer opening or closing the public database port.
+	OperationPublicPort ProjectOperation = "public port change"
+	OperationIsolation  ProjectOperation = "address isolation"
+	OperationBanChange  ProjectOperation = "blocked address change"
 	// OperationSuspensionRestore publishes a project's public port again after an unsuspend.
 	OperationSuspensionRestore ProjectOperation = "suspension restore"
 	OperationRollbackRetry     ProjectOperation = "rollback retry"

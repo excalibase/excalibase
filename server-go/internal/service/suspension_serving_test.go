@@ -158,3 +158,37 @@ func TestSuspendedEndpoints_RestoreSerializesWithAnInFlightIsolation(t *testing.
 		t.Fatal("Restore must give the lease back")
 	}
 }
+
+// onClaimClaimer runs a hook as the lease is taken, standing for whatever
+// happens to the project while another operation holds it.
+type onClaimClaimer struct {
+	inner ProjectOperationClaimer
+	hook  func()
+	ops   []ProjectOperation
+}
+
+func (c *onClaimClaimer) Claim(ctx context.Context, projectID string, op ProjectOperation) (func(), bool, error) {
+	c.ops = append(c.ops, op)
+	release, claimed, err := c.inner.Claim(ctx, projectID, op)
+	if c.hook != nil {
+		c.hook()
+	}
+	return release, claimed, err
+}
+
+// The status the publish acts on is read under the lease, not before it.
+func TestSuspendedEndpoints_RestoreReadsTheStatusAfterTheLease(t *testing.T) {
+	instances := fakestore.NewInstances()
+	instances.Items["live"] = &domain.DatabaseInstance{ProjectID: "live", Status: string(domain.StatusActive)}
+	endpoints := &recordingEndpoints{}
+	claimer := &onClaimClaimer{inner: NewInProcessOperationClaimer(), hook: func() {
+		instances.Items["live"].Status = string(domain.StatusPaused)
+	}}
+	step := NewSuspendedEndpoints(instances, endpoints, nil, claimer)
+	if err := step.Restore(context.Background(), "live"); err != nil {
+		t.Fatal(err)
+	}
+	if len(endpoints.published) != 0 {
+		t.Fatalf("published %v for a project that paused while the lease was taken", endpoints.published)
+	}
+}

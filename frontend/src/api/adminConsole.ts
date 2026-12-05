@@ -116,6 +116,8 @@ export interface SuspendResult {
   appsStopped: unknown[];
   appsRestored: unknown[];
   appsFailed: { appName: string; reason: string }[];
+  // Projects whose public port or workload could not be stopped or restored (EXC-845).
+  servingFailed?: { projectId: string; step: string; reason: string }[];
 }
 
 export interface ListQuery {

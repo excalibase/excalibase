@@ -36,3 +36,13 @@ func TestDBEndpointIPv6ErrorsMapToTheirMeaning(t *testing.T) {
 		}
 	}
 }
+
+// A change refused because another operation holds the project is a conflict
+// to retry, not a server fault.
+func TestDBEndpointABusyProjectIsAConflict(t *testing.T) {
+	err := fmt.Errorf("%w (proj-1)", service.ErrProjectOperationRunning)
+	w := dbEndpointCall(t, &fakeDBEndpoints{err: err}, http.MethodPut, `{"publicEnabled": true}`)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409", w.Code)
+	}
+}
