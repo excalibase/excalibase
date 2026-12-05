@@ -23,7 +23,7 @@ var ErrDBIPv6Exhausted = errors.New("no IPv6 address is available for this datab
 // DBIPv6ClosedSourceRange keeps a database's IPv6 Service closed when its
 // allow-list names only IPv4 sources: RFC 6666's discard-only prefix, which no
 // client sends from. An empty list would admit every IPv6 address.
-var DBIPv6ClosedSourceRange = netip.PrefixFrom(netip.AddrFrom16([16]byte{0x01}), 64).String() // RFC 6666 discard prefix
+const DBIPv6ClosedSourceRange = "100::/64" //NOSONAR RFC 6666 discard-only prefix, a fixed protocol constant
 
 const (
 	dbIPv6PrefixBits = 64
