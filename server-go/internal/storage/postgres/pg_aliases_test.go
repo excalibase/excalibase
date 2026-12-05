@@ -177,3 +177,29 @@ func TestV2InsertDatabaseRolledBackDoesNotNotify(t *testing.T) {
 		t.Errorf("err=%v told=%v, want a failure and no notice", err, told)
 	}
 }
+
+// A read replica is a database of its own: it gets its own public id and aliases, never its source's.
+func TestAReadReplicaGetsItsOwnAliasesAndDropsThemOnDelete(t *testing.T) {
+	store := testStore(t)
+	source := instanceRow("proj-asrc0001", "org-a")
+	replica := instanceRow("proj-arep0001", "org-a")
+	replica.Kind, replica.SourceProjectID = domain.KindReadReplica, source.ProjectID
+	for _, inst := range []*domain.DatabaseInstance{source, replica} {
+		if err := store.Create(inst); err != nil {
+			t.Fatalf("Create %s: %v", inst.ProjectID, err)
+		}
+	}
+	aliases := aliasRows(t, store)
+	for alias, key := range map[string]string{"proj-asrc0001": "proj-asrc0001", "db-asrc0001": "proj-asrc0001", "proj-arep0001": "proj-arep0001", "db-arep0001": "proj-arep0001"} {
+		if aliases[alias] != key {
+			t.Errorf("alias %s -> %q, want %s", alias, aliases[alias], key)
+		}
+	}
+	if err := store.Delete("proj-arep0001"); err != nil {
+		t.Fatal(err)
+	}
+	after := aliasRows(t, store)
+	if _, left := after["db-arep0001"]; left || after["db-asrc0001"] != "proj-asrc0001" {
+		t.Errorf("deleting the replica must drop only its aliases: %v", after)
+	}
+}
