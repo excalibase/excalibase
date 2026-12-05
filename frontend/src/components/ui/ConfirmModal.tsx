@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 
 interface ConfirmModalProps {
@@ -11,6 +11,9 @@ interface ConfirmModalProps {
   readonly confirmText?: string; // If set, user must type this to confirm (destructive)
   readonly destructive?: boolean;
   readonly loading?: boolean;
+  // Held back from confirming for a reason the caller shows in children.
+  readonly confirmDisabled?: boolean;
+  readonly children?: ReactNode;
 }
 
 export function ConfirmModal({
@@ -23,6 +26,8 @@ export function ConfirmModal({
   confirmText,
   destructive = false,
   loading = false,
+  confirmDisabled = false,
+  children,
 }: ConfirmModalProps) {
   const [typed, setTyped] = useState('');
   // One confirm per opening: cleared when a returned promise settles, when the
@@ -62,7 +67,7 @@ export function ConfirmModal({
 
   if (!open) return null;
 
-  const canConfirm = confirmText ? typed === confirmText : true;
+  const canConfirm = !confirmDisabled && (confirmText ? typed === confirmText : true);
 
   const handleConfirm = () => {
     if (!canConfirm || loading || submittedRef.current) return;
@@ -115,6 +120,7 @@ export function ConfirmModal({
           {/* Body */}
           <div className="px-6 py-4">
             <p className="text-sm text-text-secondary">{message}</p>
+            {children && <div className="mt-3">{children}</div>}
             {confirmText && (
               <div className="mt-4">
                 <p className="text-xs text-text-tertiary mb-2">
