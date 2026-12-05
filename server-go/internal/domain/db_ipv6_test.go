@@ -152,8 +152,8 @@ func TestDBIPv6ServiceRenderingKeepsEachFamilyToItself(t *testing.T) {
 // The closed marker is RFC 6666's discard-only prefix: no client sends from it.
 func TestDBIPv6ClosedSourceRangeIsTheDiscardPrefix(t *testing.T) {
 	prefix := netip.MustParsePrefix(DBIPv6ClosedSourceRange)
-	if prefix != netip.MustParsePrefix("100::/64") {
-		t.Fatalf("closed marker = %s", prefix)
+	if prefix != netip.MustParsePrefix("100::/64") || DBIPv6ClosedSourceRange != "100::/64" {
+		t.Fatalf("closed marker = %s", DBIPv6ClosedSourceRange)
 	}
 }
 

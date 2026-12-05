@@ -24,8 +24,8 @@ export function useRetrySuspension(onResult: (result: SuspendResult) => void) {
     const run = last.action === 'unsuspend' ? unsuspend : suspend;
     try {
       onResult(await run.mutateAsync({ userId: last.userId, reason: last.reason, reasonCode: last.reasonCode }));
-    } catch (failure) {
-      setError(serverErrorMessage(failure, 'The retry failed'));
+    } catch (error_) {
+      setError(serverErrorMessage(error_, 'The retry failed'));
     }
   };
   return { remember: (request: SuspensionRequest) => { setLast(request); setError(undefined); }, retry: last ? retry : undefined, retrying: suspend.isPending || unsuspend.isPending, error };
