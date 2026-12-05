@@ -10,6 +10,14 @@ One ES256 key signs every end-user access token. It lives in the vault as a ring
 
 Every key carries a `kid`, the RFC 7638 thumbprint of its public key. Verifiers pick the key by `kid`, refetch the key set on an unknown `kid`, and try every key for an old token that has none.
 
+## Rotating from Studio
+
+A platform admin finds it in the admin console, tab **Signing key**. It shows the current key id and how long it has been in use, the staged key and when it may sign, the previous key and until when it is still accepted, and the keys each auth pod serves, with a warning for a pod on a key the ring dropped. Only the step that fits is offered: **Stage a new key** when nothing is staged, **Promote staged key** once one is, **Retire previous key** while a previous key exists. Each step, and the emergency **Replace key now**, asks for a word to be typed first (the step's name; `expire-access-tokens` for the emergency) and says what it does. The result is shown as the new current key id, or as the server's refusal ("the staged key has not been published long enough") when a step is taken out of order. A failure shows a fixed sentence: the details are in the server log, never on screen. If a rotation is written to the ring but not to the legacy leaves, **Repair legacy keys** appears and runs `mirror-legacy`. The tab ends with the recent `signing_key.*` rows of the admin audit log, refused attempts included.
+
+The tab calls the routes below with the admin's own session, so it can do nothing the routes would refuse, and an operator without the platform admin role does not see it.
+
+There is deliberately no CLI wrapper and no MCP tool. The routes accept a signed-in platform admin session only (a token, narrowed or not, is refused), and a CLI that wrote the vault directly would skip the per-pod auth checks that make a rotation safe. An MCP tool would let an agent sign every customer's tokens out of their key, so the platform exposes none; `TestNoToolMayCallTheSigningKeyRoutes` and the exact tool catalogue in `internal/mcpserver` fail if one appears, and adding one needs an owner decision.
+
 ## Routine rotation
 
 All calls are `/api/admin/signing-key/...` on the Studio host (or the admin host in cloud), as a signed-in platform admin session. A narrowed token is refused.
@@ -56,7 +64,7 @@ Every call, refused ones included, is written to the admin audit log as `signing
 
 ## Things to know
 
-- Single host and Kubernetes behave the same. The route exists wherever `/api/admin` is served (self-hosted installs serve it on the Studio host). The Studio page and a CLI wrapper are the next EXC-17 PR.
+- Single host and Kubernetes behave the same. The route exists wherever `/api/admin` is served (self-hosted installs serve it on the Studio host). The Studio tab is described above; there is no CLI wrapper or MCP tool, on purpose.
 - Roll back auth only after `retire`: an older auth publishes one key and cannot verify tokens signed by a promoted key.
 - A vault backup older than the last promote restores an old ring; rotate again after a restore.
 - Customers who verify tokens offline must pick the key by `kid` and refetch the JWKS on an unknown `kid`. The first deployed thumbprint `kid` replaces the old fixed `excalibase-auth-key`. `GET /api/vault/pki/public-key` returns the current key only.

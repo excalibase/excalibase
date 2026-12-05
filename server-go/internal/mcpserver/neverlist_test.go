@@ -365,3 +365,18 @@ func TestNoAllowedRouteReachesDatabaseCredentials(t *testing.T) {
 		}
 	}
 }
+
+// EXC-17: rotating the token-signing key signs every customer's access token out of its key, so no tool may reach
+// it, whatever else is added to the allowed routes.
+func TestNoToolMayCallTheSigningKeyRoutes(t *testing.T) {
+	for _, call := range []string{
+		"GET /api/admin/signing-key/status", "POST /api/admin/signing-key/stage", "POST /api/admin/signing-key/promote",
+		"POST /api/admin/signing-key/retire", "POST /api/admin/signing-key/emergency", "POST /api/admin/signing-key/mirror-legacy",
+	} {
+		for _, allowed := range allowedRoutes {
+			if allowed.MatchString(call) {
+				t.Errorf("%s is an allowed MCP route (%s)", call, allowed)
+			}
+		}
+	}
+}
