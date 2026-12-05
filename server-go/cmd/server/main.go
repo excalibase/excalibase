@@ -1331,6 +1331,8 @@ type handlerDeps struct {
 	creditsHandler *handler.CreditsHandler
 	// planBudgetHandler shows an org its plan budget (EXC-901); nil when the store cannot report it.
 	planBudgetHandler *handler.PlanBudgetHandler
+	// retainedBackups lists the service backups held for an org's deleted projects (EXC-944); nil when the store keeps none.
+	retainedBackups *handler.RetainedBackupsHandler
 	// credits is the credit service the sweeper and the verification paths use.
 	credits         *credits.Service
 	vaultHandler    *handler.VaultHandler
@@ -2289,6 +2291,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		credits:               creditsService,
 		creditsHandler:        newCreditsHandler(cfg, creditsService, sqlStore),
 		planBudgetHandler:     newPlanBudgetHandler(sqlStore),
+		retainedBackups:       newRetainedBackupsHandler(sqlStore),
 		vaultHandler:          vaultHandler,
 		schemaHandler:         schemaHandler,
 		backfillHandler:       backfillHandler,
@@ -2845,6 +2848,7 @@ func mountAuthRoutes(r *chi.Mux, d *handlerDeps) {
 func mountOrgAndAdminRoutes(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 	creditsGate := mountCredits(d)
 	mountPlanBudget(cfg, d)
+	mountRetainedBackups(d)
 	if d.creditsHandler != nil {
 		r.Route("/api/credits", func(r chi.Router) {
 			r.Use(auth.RequireAuth)

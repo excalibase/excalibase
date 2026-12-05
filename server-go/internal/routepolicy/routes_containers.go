@@ -8,4 +8,6 @@ var containerRows = []Row{
 	{Methods: post, Pattern: "/api/projects", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone, Unbound: true, Note: "creates an empty project; the handler needs the create-project right in the org and a free slot"},
 	{Methods: get, Pattern: "/api/projects/{projectId}/services", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleViewer, Discloses: NoSecret},
 	{Methods: del, Pattern: "/api/projects/{projectId}", Trust: trustNone, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Note: "deletes a project that holds no service; keep_backups=false removes its service backups, otherwise they are held for 14 days before the purge"},
+	{Methods: get, Pattern: "/api/orgs/{orgId}/retained-backups", Auth: AuthSession, Param: ParamOrg, Owner: OwnerOrgMembership, Discloses: NoSecret, Note: "service backups held for the org's deleted projects, any member; the stored location is not shown; unmounted while project containers are off (EXC-944)"},
+	{Methods: get, Pattern: "/api/orgs/{orgId}/retained-backups/{backupId}", Auth: AuthSession, Param: ParamOrg, Owner: OwnerOrgMembership, Discloses: NoSecret, Note: "one held backup of the org; another org's is a 404"},
 }

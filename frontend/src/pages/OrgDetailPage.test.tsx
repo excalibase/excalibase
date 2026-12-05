@@ -30,6 +30,7 @@ function mockReads(features: Record<string, boolean> = {}) {
       '/orgs/o1/members': members,
       '/orgs/o1/invites': invites,
       '/provision': projects,
+      '/orgs/o1/retained-backups': { backups: [{ id: 'bk-1', projectId: 'prj-1', projectName: 'old shop', kind: 'valkey', serviceId: 'vk-1', type: 'full', status: 'COMPLETED', sizeBytes: 10, takenAt: '2026-12-01T00:00:00Z', deletedAt: '2026-12-05T00:00:00Z', retainedUntil: '2026-12-19T00:00:00Z' }] },
     };
     if (url in bodies) return Promise.resolve({ data: bodies[url] } as never);
     return Promise.reject(new Error(`unexpected GET ${url}`));
@@ -122,6 +123,22 @@ describe('OrgDetailPage', () => {
 
     await u.click(screen.getByTitle('Remove member'));
     expect(api.delete).toHaveBeenCalledWith('/orgs/o1/members/u-dev');
+  });
+
+  test('settings list the backups held for deleted projects only while project containers are on', async () => {
+    const u = userEvent.setup();
+    mockReads({ projectcontainers: true });
+    renderPage();
+    await u.click(await screen.findByRole('button', { name: /settings/i }));
+    expect(await screen.findByText('old shop')).toBeInTheDocument();
+  });
+
+  test('settings show no held backups while project containers are off', async () => {
+    const u = userEvent.setup();
+    renderPage();
+    await u.click(await screen.findByRole('button', { name: /settings/i }));
+    await screen.findByTestId('org-plan');
+    expect(screen.queryByTestId('held-backups')).toBeNull();
   });
 
   test('settings show the plan read-only to the org owner and delete the org', async () => {

@@ -54,6 +54,8 @@ func TestContainerApiAnswersAsUnmountedWhileOff(t *testing.T) {
 		{http.MethodPost, "/api/projects"},
 		{http.MethodGet, "/api/projects/" + matrixProjectA + "/services"},
 		{http.MethodDelete, "/api/projects/" + matrixProjectA},
+		{http.MethodGet, "/api/orgs/" + matrixOrgA + "/retained-backups"},
+		{http.MethodGet, "/api/orgs/" + matrixOrgA + "/retained-backups/bk-1"},
 	} {
 		if code := matrixRequest(router, call.method, call.path, who[callerDeveloper]); code != http.StatusNotFound {
 			t.Errorf("%s %s: %d, want 404 while the feature is off", call.method, call.path, code)
