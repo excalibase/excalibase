@@ -247,3 +247,114 @@ func TestDBIPv6_IsolationWithdrawsIPv6AndRestoreBringsItBack(t *testing.T) {
 		t.Fatalf("restored: A %q AAAA %q", h.dns.records[isolationHost], h.dns.aaaa[isolationHost])
 	}
 }
+
+func newIsolatedIPv6Harness(t *testing.T) (*isolationHarness, *fakeIPv6Store) {
+	t.Helper()
+	h := newIsolationHarness(t)
+	store := newFakeIPv6Store()
+	flags := &switchableFlags{on: map[features.Feature]bool{features.DBIPv6: true}}
+	h.svc.UseIPv6(DBIPv6Config{Store: store, Range: testIPv6Range(t), MetalLBPool: ipv6MetalLBPool, DNS: h.dns, Flags: flags})
+	h.svc.ipv6.addressTimeout, h.svc.ipv6.addressPoll = 20e6, 1e6
+	if err := h.svc.Publish(context.Background(), h.instance); err != nil {
+		t.Fatal(err)
+	}
+	return h, store
+}
+
+func v6Key(h *isolationHarness) string {
+	return endpointNamespace + "/" + publicServiceName(h.instance) + ipv6ServiceSuffix
+}
+
+// The isolation withdraw fails closed: an Isolate that could not take IPv6
+// down must not report success with the AAAA still pointing at the database.
+func TestDBIPv6_IsolateFailsWhenTheAAAACannotBeCleared(t *testing.T) {
+	h, _ := newIsolatedIPv6Harness(t)
+	h.dns.clearErr = errors.New("cloudflare answered 500")
+	if _, err := h.isolation.Isolate(context.Background(), endpointProject); err == nil {
+		t.Fatal("Isolate reported success with the AAAA record still up")
+	}
+}
+
+func TestDBIPv6_IsolateFailsWhenTheIPv6ServiceCannotBeWithdrawn(t *testing.T) {
+	h, _ := newIsolatedIPv6Harness(t)
+	h.kube.DeletePublicDBError = errors.New("api server refused")
+	if _, err := h.isolation.Isolate(context.Background(), endpointProject); err == nil {
+		t.Fatal("Isolate reported success with the IPv6 Service still up")
+	}
+}
+
+func TestDBIPv6_IsolatedWithNoDNSStillWithdrawsTheIPv6Services(t *testing.T) {
+	h, _ := newIsolatedIPv6Harness(t)
+	if _, ok := h.kube.PublicDBServices[v6Key(h)]; !ok {
+		t.Fatal("setup: the database has an IPv6 Service")
+	}
+	if err := h.pools.SetDatabaseAddressPool(context.Background(), endpointProject, domain.DBAddressPoolQuarantine); err != nil {
+		t.Fatal(err)
+	}
+	config := h.svc.ipv6.config
+	config.DNS = nil
+	h.svc.UseIPv6(config)
+	if err := h.svc.Publish(context.Background(), h.instance); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.kube.PublicDBServices[v6Key(h)]; ok {
+		t.Fatal("an isolated database keeps its IPv6 Service when DNS is missing")
+	}
+}
+
+func TestDBIPv6_APublishWhileIsolatedNeverBringsTheReadPortBackOnIPv6(t *testing.T) {
+	h, _ := newIsolatedIPv6Harness(t)
+	ctx := context.Background()
+	if err := h.reader.Publish(ctx, h.instance); err != nil {
+		t.Fatal(err)
+	}
+	readerV6 := readerServiceKey() + ipv6ServiceSuffix
+	if _, ok := h.kube.PublicDBServices[readerV6]; !ok {
+		t.Fatal("setup: the read port has an IPv6 Service before isolation")
+	}
+	if _, err := h.isolation.Isolate(ctx, endpointProject); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.reader.Publish(ctx, h.instance); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := h.kube.PublicDBServices[readerV6]; ok {
+		t.Fatal("an isolated database's read port is back on IPv6")
+	}
+}
+
+// A DNS failure on a publish that is not the customer's enable must not roll
+// back a ban or an allow-list.
+func TestDBIPv6_ABanSucceedsWhenTheRecordsCannotBeWritten(t *testing.T) {
+	h := newBannedIPv6Harness(t)
+	delete(h.dns.records, isolationHost)
+	h.dns.pointErr = errors.New("cloudflare answered 500")
+	h.ban(t, ipv4BannedClient)
+	if v4, _ := h.publicSpec(t); !v4.deny || !slices.Equal(v4.ranges, []string{ipv4BannedClient + "/32"}) {
+		t.Fatalf("the ban was rolled back on IPv4: %+v", v4)
+	}
+	if got := h.ipv6Service(t); got.SourceRanges != nil {
+		t.Fatalf("IPv6 Service %+v", got)
+	}
+	h.ban(t, ipv6BannedClient)
+	if got := h.ipv6Service(t); !got.DenySourceRanges || !slices.Equal(got.SourceRanges, []string{ipv6BannedClient + "/128"}) {
+		t.Fatalf("the IPv6 ban did not reach the Service: %+v", got)
+	}
+}
+
+func TestDBIPv6_TheCustomersEnableStillFailsWhenTheRecordsCannotBeWritten(t *testing.T) {
+	h := newIPv6Harness(t, true)
+	h.dns.pointErr = errors.New("cloudflare answered 500")
+	if _, err := h.svc.SetPublic(context.Background(), endpointProject, true); err == nil {
+		t.Fatal("an enable with no records written reported success")
+	}
+}
+
+func TestDBIPv6_RecordsAlreadyCorrectAreNotWrittenAgain(t *testing.T) {
+	h := newIPv6Harness(t, true)
+	h.open(t)
+	h.dns.pointErr = errors.New("a write must not be attempted")
+	if _, err := h.svc.SetPublic(context.Background(), endpointProject, true); err != nil {
+		t.Fatalf("records that read back correct need no write: %v", err)
+	}
+}

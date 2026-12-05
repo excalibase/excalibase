@@ -576,7 +576,7 @@ func (s *DBEndpointService) publishServicesWith(ctx context.Context, inst *domai
 			return err
 		}
 	}
-	return s.publishIPv6(ctx, inst, ipv6Address, specs, policy)
+	return s.publishIPv6(ctx, inst, ipv6Address, specs, policy, strictIPv6)
 }
 
 // publishWithPolicy creates one Service carrying the project's access policy and,

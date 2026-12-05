@@ -27,6 +27,9 @@ func (s *DBEndpointService) writeIPv6Records(ctx context.Context, inst *domain.D
 			return err
 		}
 	}
+	if current, err := dns.HostIPv6Address(ctx, host); err == nil && sameAddress(current, address) {
+		return nil
+	}
 	if err := dns.PointHostIPv6(ctx, host, address); err != nil {
 		return fmt.Errorf("point %s at its IPv6 address: %w", host, err)
 	}
@@ -54,6 +57,9 @@ func (s *DBEndpointService) pointOwnARecord(ctx context.Context, inst *domain.Da
 		return err
 	}
 	dns := s.ipv6.config.DNS
+	if current, err := dns.HostAddress(ctx, host); err == nil && current == ipv4 {
+		return nil
+	}
 	if err := dns.PointHost(ctx, host, ipv4); err != nil {
 		return fmt.Errorf("point %s at its IPv4 address: %w", host, err)
 	}
@@ -157,6 +163,10 @@ func (s *DBEndpointService) suspendIPv6(ctx context.Context, inst *domain.Databa
 	}
 	if err := s.withdrawIPv6Services(ctx, inst); err != nil {
 		return err
+	}
+	if s.ipv6.config.DNS == nil {
+		s.ipv6.warnNoDNS(inst.ProjectID, address)
+		return nil
 	}
 	host, err := domain.DBEndpointHost(inst.ProjectID, s.domainSuffix)
 	if err != nil {

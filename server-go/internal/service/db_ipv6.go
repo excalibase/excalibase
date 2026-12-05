@@ -91,12 +91,27 @@ func (d *dbIPv6) unavailable() error {
 // allocateIPv6 takes the project's address before any Service is rendered, so
 // a refusal leaves nothing half-published. Flag off: none, and any address
 // still held from before is retired. While the database is isolated its IPv6
-// Services and AAAA are withdrawn and the address stays held (EXC-921).
+// Services and AAAA are withdrawn and the address stays held (EXC-921); that
+// withdraw fails closed, whatever the caller, and needs no DNS to take the
+// Services down.
 //
 // strict is the customer's own enable: a refusal is returned. Every other
 // publish (resume, allow-list, ban, isolation) keeps rendering IPv4 when IPv6
 // cannot be set up, and logs why.
 func (s *DBEndpointService) allocateIPv6(ctx context.Context, inst *domain.DatabaseInstance, strict bool) (string, error) {
+	if s.ipv6 == nil {
+		return "", nil
+	}
+	if !s.ipv6On(ctx) {
+		return "", s.retireIPv6(ctx, inst)
+	}
+	isolated, err := s.isolated(ctx, inst.ProjectID)
+	if err != nil {
+		return "", err
+	}
+	if isolated {
+		return "", s.suspendIPv6(ctx, inst)
+	}
 	address, err := s.allocateIPv6Address(ctx, inst)
 	if err != nil && !strict {
 		log.Printf("ERROR: IPv6 for %s skipped, IPv4 is published: %v", inst.ProjectID, err)
@@ -106,22 +121,9 @@ func (s *DBEndpointService) allocateIPv6(ctx context.Context, inst *domain.Datab
 }
 
 func (s *DBEndpointService) allocateIPv6Address(ctx context.Context, inst *domain.DatabaseInstance) (string, error) {
-	if s.ipv6 == nil {
-		return "", nil
-	}
-	if !s.ipv6On(ctx) {
-		return "", s.retireIPv6(ctx, inst)
-	}
 	if reason := s.ipv6.unavailable(); reason != nil {
 		log.Printf("ERROR: IPv6 for %s refused: %v", inst.ProjectID, reason)
 		return "", ErrDBIPv6Unavailable
-	}
-	isolated, err := s.isolated(ctx, inst.ProjectID)
-	if err != nil {
-		return "", err
-	}
-	if isolated {
-		return "", s.suspendIPv6(ctx, inst)
 	}
 	address, err := s.ipv6.config.Store.AllocateDatabaseIPv6(ctx, inst.ProjectID, s.ipv6.config.Range, s.quarantine)
 	if errors.Is(err, domain.ErrDBIPv6Exhausted) {
@@ -136,15 +138,22 @@ func (s *DBEndpointService) allocateIPv6Address(ctx context.Context, inst *domai
 
 // publishIPv6 renders the IPv6 mirror of each IPv4 Service given (the primary
 // ports and the read port), confirms their address and source ranges, then
-// writes the name's records.
-func (s *DBEndpointService) publishIPv6(ctx context.Context, inst *domain.DatabaseInstance, address string, specs []k8s.PublicDBServiceSpec, policy sourcePolicy) error {
+// writes the name's records. Only the customer's enable fails on a records
+// error: a ban or an allow-list is carried by the Services and must not be
+// rolled back by DNS being down.
+func (s *DBEndpointService) publishIPv6(ctx context.Context, inst *domain.DatabaseInstance, address string, specs []k8s.PublicDBServiceSpec, policy sourcePolicy, strict bool) error {
 	if address == "" {
 		return nil
 	}
 	if err := s.mirrorIPv6(ctx, inst, address, specs, policy); err != nil {
 		return err
 	}
-	return s.writeIPv6Records(ctx, inst, address)
+	err := s.writeIPv6Records(ctx, inst, address)
+	if err != nil && !strict {
+		log.Printf("ERROR: the DNS records of %s were not written, the Services carry the change: %v", inst.ProjectID, err)
+		return nil
+	}
+	return err
 }
 
 // mirrorIPv6 renders and confirms the IPv6 Service of each spec.
