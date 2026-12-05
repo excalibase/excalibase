@@ -1,0 +1,188 @@
+package handler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/service"
+)
+
+type fakeReplicaAPI struct {
+	created []string
+	owner   string
+	name    string
+	err     error
+	listed  []*domain.DatabaseInstance
+}
+
+func (f *fakeReplicaAPI) CreateReadReplica(_ context.Context, sourceID string, req service.ReplicaRequest) (*domain.DatabaseInstance, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	f.created, f.owner, f.name = append(f.created, sourceID), req.OwnerID, req.Name
+	return &domain.DatabaseInstance{ProjectID: "proj-rep00001", ProjectName: req.Name, SourceProjectID: sourceID, Kind: domain.KindReadReplica,
+		Status: "PROVISIONING", CreatedAt: &domain.FlexTime{Time: time.Unix(5, 0).UTC()}, OrgID: "org-secret", Infra: domain.NewInfraNames("proj-rep00001")}, nil
+}
+
+func (f *fakeReplicaAPI) ListReadReplicas(string) ([]*domain.DatabaseInstance, error) {
+	return f.listed, f.err
+}
+
+type replicaAudit struct{ entries []*domain.AuditEntry }
+
+func (a *replicaAudit) LogAudit(_ context.Context, e *domain.AuditEntry) error {
+	a.entries = append(a.entries, e)
+	return nil
+}
+
+func replicaRouter(h *ReplicaHandler) http.Handler {
+	r := chi.NewRouter()
+	r.Route("/api/provision/{projectId}/replicas", func(r chi.Router) {
+		h.Routes(r, func(next http.Handler) http.Handler { return next })
+	})
+	return r
+}
+
+func callReplicas(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req = req.WithContext(auth.SetUser(req.Context(), &domain.User{ID: "u-admin"}))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, req)
+	return w
+}
+
+func TestCreatingAReplicaAnswers202WithoutInternalsAndIsAudited(t *testing.T) {
+	api, audit := &fakeReplicaAPI{}, &replicaAudit{}
+	w := callReplicas(replicaRouter(NewReplicaHandler(api, audit)), http.MethodPost, "/api/provision/proj-src00001/replicas/", `{"name":"reports"}`)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	body := w.Body.String()
+	for _, leaked := range []string{"org-secret", "cluster", "orgId", "infra"} {
+		if strings.Contains(body, leaked) {
+			t.Errorf("the answer leaks %q: %s", leaked, body)
+		}
+	}
+	if !strings.Contains(body, `"projectId":"proj-rep00001"`) || !strings.Contains(body, `"sourceProjectId":"proj-src00001"`) {
+		t.Errorf("body = %s", body)
+	}
+	if len(api.created) != 1 || api.created[0] != "proj-src00001" || api.owner != "u-admin" || api.name != "reports" {
+		t.Errorf("service saw %v owner %q name %q", api.created, api.owner, api.name)
+	}
+	if len(audit.entries) != 1 || audit.entries[0].Action != "read_replica.create" || audit.entries[0].ResourceID != "proj-rep00001" ||
+		audit.entries[0].ProjectID != "proj-src00001" || audit.entries[0].UserID != "u-admin" {
+		t.Errorf("audit = %+v", audit.entries)
+	}
+}
+
+func TestAReplicaCreateMapsEachRefusalToItsStatus(t *testing.T) {
+	cases := map[string]struct {
+		err  error
+		want int
+	}{
+		"no such source":       {service.ErrProjectNotFound, http.StatusNotFound},
+		"unsuitable source":    {domain.ErrReplicaSourceUnsuitable, http.StatusConflict},
+		"plan limit":           {service.ErrReplicaLimitReached, http.StatusConflict},
+		"no builder":           {service.ErrReplicaBuilderUnavailable, http.StatusServiceUnavailable},
+		"store cannot hold":    {service.ErrReplicaStoreUnsupported, http.StatusServiceUnavailable},
+		"a blank name":         {service.ErrInvalidReplicaName, http.StatusBadRequest},
+		"anything else is 500": {errors.New("pq: refused at 10.0.0.1"), http.StatusInternalServerError},
+	}
+	for name, c := range cases {
+		audit := &replicaAudit{}
+		w := callReplicas(replicaRouter(NewReplicaHandler(&fakeReplicaAPI{err: c.err}, audit)), http.MethodPost, "/api/provision/proj-src00001/replicas/", `{}`)
+		if w.Code != c.want || strings.Contains(w.Body.String(), "10.0.0.1") {
+			t.Errorf("%s: %d %s, want %d", name, w.Code, w.Body, c.want)
+		}
+		if len(audit.entries) != 0 {
+			t.Errorf("%s: a refused create was audited as made", name)
+		}
+	}
+}
+
+func TestAReplicaCreateRefusesABadBody(t *testing.T) {
+	h := replicaRouter(NewReplicaHandler(&fakeReplicaAPI{}, nil))
+	if w := callReplicas(h, http.MethodPost, "/api/provision/proj-src00001/replicas/", `{nope`); w.Code != http.StatusBadRequest {
+		t.Errorf("bad json: %d", w.Code)
+	}
+	if w := callReplicas(h, http.MethodPost, "/api/provision/bad%20id/replicas/", `{}`); w.Code != http.StatusBadRequest {
+		t.Errorf("bad project id: %d", w.Code)
+	}
+}
+
+func TestListingReplicasShowsOnlyTheirPublicFields(t *testing.T) {
+	api := &fakeReplicaAPI{listed: []*domain.DatabaseInstance{{ProjectID: "proj-r1", ProjectName: "r", SourceProjectID: "proj-src00001", Status: "ACTIVE", Namespace: "secret-ns"}}}
+	w := callReplicas(replicaRouter(NewReplicaHandler(api, nil)), http.MethodGet, "/api/provision/proj-src00001/replicas/", "")
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"proj-r1"`) || strings.Contains(w.Body.String(), "secret-ns") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	empty := callReplicas(replicaRouter(NewReplicaHandler(&fakeReplicaAPI{}, nil)), http.MethodGet, "/api/provision/proj-src00001/replicas/", "")
+	if !strings.Contains(empty.Body.String(), `"replicas":[]`) {
+		t.Errorf("an empty list is [], got %s", empty.Body)
+	}
+}
+
+func TestDeletingASourceWithReplicasAnswers409WithTheReasonNot500(t *testing.T) {
+	w := httptest.NewRecorder()
+	writeDeprovisionError(w, fmt.Errorf("%w (proj-src): read replica proj-r is scheduled for deletion", service.ErrSourceHasReplicas))
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "read replica proj-r is scheduled for deletion") {
+		t.Fatalf("%d %s, want 409 naming the replica", w.Code, w.Body)
+	}
+	w = httptest.NewRecorder()
+	writeDeprovisionError(w, service.ErrReplicaStoreUnsupported)
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("a store that cannot say: %d, want 503", w.Code)
+	}
+}
+
+type replicaAuditDown struct{ calls int }
+
+func (a *replicaAuditDown) LogAudit(context.Context, *domain.AuditEntry) error {
+	a.calls++
+	return errors.New("audit store down")
+}
+
+func TestACreateStillAnswers202WhenItsAuditEntryCannotBeWritten(t *testing.T) {
+	audit := &replicaAuditDown{}
+	w := callReplicas(replicaRouter(NewReplicaHandler(&fakeReplicaAPI{}, audit)), http.MethodPost, "/api/provision/proj-src00001/replicas/", `{"name":"r"}`)
+	if w.Code != http.StatusAccepted || audit.calls != 1 {
+		t.Fatalf("%d after %d audit calls, want 202: the replica exists whether or not the note was kept", w.Code, audit.calls)
+	}
+}
+
+func TestACreateWithNoAuditWriterStillWorks(t *testing.T) {
+	w := callReplicas(replicaRouter(NewReplicaHandler(&fakeReplicaAPI{}, nil)), http.MethodPost, "/api/provision/proj-src00001/replicas/", `{}`)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("%d", w.Code)
+	}
+}
+
+func TestListingReplicasMapsItsFailures(t *testing.T) {
+	cases := map[string]struct {
+		err  error
+		want int
+	}{
+		"no such project":  {service.ErrProjectNotFound, http.StatusNotFound},
+		"store cannot say": {service.ErrReplicaStoreUnsupported, http.StatusServiceUnavailable},
+		"anything else":    {errors.New("pq: refused at 10.0.0.1"), http.StatusInternalServerError},
+	}
+	for name, c := range cases {
+		w := callReplicas(replicaRouter(NewReplicaHandler(&fakeReplicaAPI{err: c.err}, nil)), http.MethodGet, "/api/provision/proj-src00001/replicas/", "")
+		if w.Code != c.want || strings.Contains(w.Body.String(), "10.0.0.1") {
+			t.Errorf("%s: %d %s, want %d", name, w.Code, w.Body, c.want)
+		}
+	}
+	if w := callReplicas(replicaRouter(NewReplicaHandler(&fakeReplicaAPI{}, nil)), http.MethodGet, "/api/provision/bad%20id/replicas/", ""); w.Code != http.StatusBadRequest {
+		t.Errorf("a malformed project id: %d", w.Code)
+	}
+}

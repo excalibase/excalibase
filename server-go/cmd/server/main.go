@@ -1266,12 +1266,16 @@ type handlerDeps struct {
 	orgGuard *orgguard.Guard
 	// containerFinder and containerProjects are the project container API's store
 	// and handler (EXC-764 P4); nil leaves it unmounted.
-	containerFinder   storage.ContainerFinder
+	containerFinder storage.ContainerFinder
+	// containerReplicas says whether a project holds a read replica, so no workload is put into it (EXC-956).
+	containerReplicas storage.ContainerReplicaChecker
 	containerProjects *handler.ContainerProjectHandler
 	// trustGate refuses container writes on a limited owner's projects (EXC-899); nil allows all.
-	trustGate         *trust.Gate
-	suspensions       *adminconsole.SuspensionService
-	provHandler       *handler.ProvisioningHandler
+	trustGate   *trust.Gate
+	suspensions *adminconsole.SuspensionService
+	provHandler *handler.ProvisioningHandler
+	// replicaHandler lists and creates read replicas (EXC-956), behind READREPLICAS.
+	replicaHandler    *handler.ReplicaHandler
 	sdkKeysHandler    *handler.SDKKeysHandler
 	aiActivityHandler *handler.AIActivityHandler
 	endUsersHandler   *handler.EndUsersHandler
@@ -2245,12 +2249,14 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		stopMetricsHistory:    stopMetricsHistory,
 		orgGuard:              newOrgGuard(store, sqlStore),
 		containerFinder:       containerFinderOf(sqlStore),
+		containerReplicas:     containerReplicasOf(sqlStore),
 		containerProjects:     buildContainerProjects(sqlStore, a.provSvc),
 		trustGate:             newTrustGate(cfg, store, sqlStore),
 		suspensions:           suspensions,
 		appRegistry:           appRegistry,
 		siteBuilds:            builds,
 		provHandler:           provHandler,
+		replicaHandler:        handler.NewReplicaHandler(a.provSvc, sqlStore),
 		dbAllowListHandler:    newDBAllowListHandler(sqlStore),
 		dbBansHandler:         newDBBansHandler(sqlStore),
 		sdkKeysHandler:        handler.NewSDKKeysHandler(buildSDKKeyManager(cfg, vc), store, sqlStore, sqlStore),
@@ -2615,6 +2621,8 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 			r.With(features.RequireAny(d.features, features.DBHA, features.PlanBudget), admin, db).Put("/copies", d.provHandler.SetCopies)
 			// Admin+ — the read-only login of a project made before it existed; the password is shown once (EXC-955).
 			r.With(features.Require(d.features, features.DBHA), admin, db).Post("/read-login", d.provHandler.CreateReaderLogin)
+			// Read replicas (EXC-956): any member lists them, Admin+ of the source's org makes one, never a project-bound token; no builder is wired yet, so a create answers 503.
+			r.With(features.Require(d.features, features.ReadReplicas), db).Route("/replicas", func(r chi.Router) { d.replicaHandler.Routes(r, auth.RequireUnboundCredential, admin) })
 			r.With(admin, db).Put("/parameters", d.provHandler.TuneParameters)
 			// Admin+ — adding the database to a project created without one;
 			// it creates a cluster the same way creating a project does.
@@ -3033,6 +3041,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 			r.Use(auth.RequireAuth)
 			r.Use(projectAccess(store, sqlStore, d)...)
 			r.Use(d.activity)
+			r.Use(handler.RefuseWorkloadsOnReplica(d.containerReplicas))
 			dev := custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore)
 			r.Get("/", d.appHandler.List)
 			r.With(dev).Post("/", d.appHandler.Create)
@@ -3088,6 +3097,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 			r.Use(auth.RequireAuth)
 			r.Use(projectAccess(store, sqlStore, d)...)
 			r.Use(d.activity)
+			r.Use(handler.RefuseWorkloadsOnReplica(d.containerReplicas))
 			d.appTemplateHandler.ReadRoutes(r)
 			r.With(custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore)).
 				Post("/{templateId}/deploy", d.appTemplateHandler.Deploy)
@@ -3110,6 +3120,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 		r.Use(auth.RequireAuth)
 		r.Use(projectAccess(store, sqlStore, d)...)
 		r.Use(d.activity)
+		r.Use(handler.RefuseWorkloadsOnReplica(d.containerReplicas))
 		d.siteHandler.Routes(r, custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore))
 		d.siteBuilds.handler.Routes(r, custommw.RequireProjectRole(domain.OrgRoleDeveloper, store, sqlStore))
 		// Previews (EXC-660) ship dark behind sitepreviews.

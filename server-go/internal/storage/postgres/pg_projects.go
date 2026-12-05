@@ -411,3 +411,14 @@ func lockOrgProjectSlots(ctx context.Context, tx *sql.Tx, orgID string) error {
 	_, err := tx.ExecContext(ctx, lock, orgProjectLimitLockSpace, orgID)
 	return err
 }
+
+// ContainerHoldsReplica says whether a database of the container is a read replica.
+func (s *Store) ContainerHoldsReplica(ctx context.Context, containerID string) (bool, error) {
+	var holds bool
+	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM database_instances WHERE container_id = $1 AND kind = 'READ_REPLICA')`, containerID).Scan(&holds); err != nil {
+		return false, fmt.Errorf("check %s for read replicas: %w", containerID, err)
+	}
+	return holds, nil
+}
+
+var _ storage.ContainerReplicaChecker = (*Store)(nil)

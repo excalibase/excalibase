@@ -116,6 +116,9 @@ func (s *inMemoryInstanceStore) CreateWithinOrgLimit(inst *domain.DatabaseInstan
 	s.insts[inst.ProjectID] = inst
 	return nil
 }
+func (s *inMemoryInstanceStore) FindReplicasOf(sourceID string) ([]*domain.DatabaseInstance, error) {
+	return storage.ReplicasOf(s.insts, sourceID), nil
+}
 func (s *inMemoryInstanceStore) CountOrgProjects(orgID string) (int, error) {
 	return storage.CountOrgProjectSlots(s.insts, orgID), nil
 }
