@@ -31,19 +31,19 @@ func execDisksRouter(role, scopes string, source func() ExecDiskScan) http.Handl
 }
 
 func TestAdminExecDisks_CountAndListForAPlatformAdminSession(t *testing.T) {
-	source := scanOf(ExecDiskApp{ProjectID: "p1", AppID: "a1"}, ExecDiskApp{ProjectID: "p2", AppID: "a2"})
+	source := scanOf(ExecDiskApp{ProjectID: "p1", AppID: "a1", Reason: "created before noexec"}, ExecDiskApp{ProjectID: "p2", AppID: "a2", Reason: "created before noexec"})
 	w := attentionGet(execDisksRouter("platform_admin", auth.ScopeSession, source), execDisksPath)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, w.Body.String())
 	}
 	var report struct {
 		Count int
-		Apps  []struct{ ProjectID, AppID string }
+		Apps  []struct{ ProjectID, AppID, Reason string }
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &report); err != nil {
 		t.Fatal(err)
 	}
-	if report.Count != 2 || len(report.Apps) != 2 || report.Apps[1].AppID != "a2" {
+	if report.Count != 2 || len(report.Apps) != 2 || report.Apps[1].AppID != "a2" || report.Apps[1].Reason != "created before noexec" {
 		t.Errorf("report %+v", report)
 	}
 	empty := attentionGet(execDisksRouter("platform_admin", auth.ScopeSession, scanOf()), execDisksPath)

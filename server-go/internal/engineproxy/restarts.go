@@ -326,7 +326,7 @@ func (h *Handler) firewallHealthy(ctx context.Context) bool {
 // EngineRootless asks the engine whether it runs rootless.
 func (h *Handler) EngineRootless(ctx context.Context) (bool, error) {
 	var info struct{ SecurityOptions []string }
-	if err := h.inspect(ctx, "/info", &info); err != nil {
+	if err := h.inspect(ctx, infoPath, &info); err != nil {
 		return false, err
 	}
 	return slices.Contains(info.SecurityOptions, "name=rootless"), nil
@@ -501,40 +501,45 @@ func (h *Handler) startAll(ctx context.Context, targets []startTarget) {
 	slots := make(chan struct{}, guard.workers)
 	var running sync.WaitGroup
 	for _, target := range targets {
-		id := target.id
 		slots <- struct{}{}
 		running.Add(1)
 		go func() {
 			defer func() { <-slots; running.Done() }()
-			// Read again: a slot may have taken a while, and a pause or the firewall gone meanwhile counts.
-			if !h.firewallHealthy(ctx) {
-				return
-			}
-			started, cancel := context.WithTimeout(ctx, guard.startTimeout)
-			defer cancel()
-			if err := guard.holdStarts(started, id); err != nil {
-				return
-			}
-			defer guard.releaseStarts(id)
-			if guard.isStopped(id) {
-				return
-			}
-			if err := h.engineCall(started, "/containers/"+url.PathEscape(id)+"/start", nil); err != nil {
-				log.Printf("engine proxy: restarts: start %s: %v", id, err)
-				if errors.Is(err, context.DeadlineExceeded) {
-					guard.setIn(guard.uncertain, id, true)
-				}
-				return
-			}
-			guard.setIn(guard.uncertain, id, false)
-			guard.unwant(id)
-			if target.crashedApp {
-				guard.noteRestart(id)
-			}
-			log.Printf("engine proxy: restarts: started %s", id)
+			h.startOne(ctx, target)
 		}()
 	}
 	running.Wait()
+}
+
+// startOne is one start of startAll.
+func (h *Handler) startOne(ctx context.Context, target startTarget) {
+	guard, id := h.restarts, target.id
+	// Read again: a slot may have taken a while, and a pause or the firewall gone meanwhile counts.
+	if !h.firewallHealthy(ctx) {
+		return
+	}
+	started, cancel := context.WithTimeout(ctx, guard.startTimeout)
+	defer cancel()
+	if err := guard.holdStarts(started, id); err != nil {
+		return
+	}
+	defer guard.releaseStarts(id)
+	if guard.isStopped(id) {
+		return
+	}
+	if err := h.engineCall(started, "/containers/"+url.PathEscape(id)+"/start", nil); err != nil {
+		log.Printf("engine proxy: restarts: start %s: %v", id, err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			guard.setIn(guard.uncertain, id, true)
+		}
+		return
+	}
+	guard.setIn(guard.uncertain, id, false)
+	guard.unwant(id)
+	if target.crashedApp {
+		guard.noteRestart(id)
+	}
+	log.Printf("engine proxy: restarts: started %s", id)
 }
 
 // adopt takes an older release's tenant off the engine's policy. Stopped under

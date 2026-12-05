@@ -44,6 +44,17 @@ func TestLoadSingleHostApps(t *testing.T) {
 	}
 }
 
+func TestAppDiskRootIsRead(t *testing.T) {
+	t.Setenv("APP_DISK_ROOT", " /srv/excalibase-app-disks ")
+	if got := Load().SingleHostApps.DiskRoot; got != "/srv/excalibase-app-disks" {
+		t.Fatalf("APP_DISK_ROOT read as %q", got)
+	}
+	t.Setenv("APP_DISK_ROOT", "")
+	if got := Load().SingleHostApps.DiskRoot; got != "" {
+		t.Fatalf("unset APP_DISK_ROOT read as %q", got)
+	}
+}
+
 func TestAppUsernsIsReadAndOnlyThreeValuesPass(t *testing.T) {
 	t.Setenv("APP_USERNS", "per-app")
 	if got := Load().SingleHostApps.Userns; got != "per-app" {

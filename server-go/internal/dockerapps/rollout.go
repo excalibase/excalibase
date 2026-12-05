@@ -382,7 +382,7 @@ func (r *Runtime) removeVolumes(ctx context.Context, pairs ...string) error {
 		if !strings.HasPrefix(disk.Name, r.opts.VolumePrefix) || disk.Labels[labelApp] == "" {
 			continue
 		}
-		if err := r.engine.VolumeRemove(ctx, disk.Name, false); err != nil {
+		if err := r.removeDisk(ctx, disk); err != nil {
 			errs = append(errs, fmt.Errorf("remove disk %s: %w", disk.Name, err))
 		}
 	}

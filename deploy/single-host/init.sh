@@ -44,6 +44,8 @@
 # yourself, for each bridge (docker network inspect: br-<first 12 of the id>):
 # iptables -I INPUT -i <bridge> -m conntrack ! --ctstate ESTABLISHED,RELATED -j DROP,
 # and in DOCKER-USER for the tenants' bridge, the same toward those ranges.
+# --app-disk-root DIR: on Docker, where apps' disks are kept, a mount made by ./app-disk-root.sh (default
+# /var/lib/excalibase-app-disks); --apps refuses to write .env without it. Podman needs none.
 # --app-userns: how apps on rootless Podman, run with --app-sandbox none, are kept from each
 # other's files. per-app: each app gets its own range of the platform user's subuid/subgid pool,
 # so an app that escapes its container owns nothing of another's volume. shared: one range for
@@ -116,6 +118,8 @@ app_domain=
 app_sandbox=runsc
 auth_hooks=
 app_userns=auto
+app_disk_root=/var/lib/excalibase-app-disks
+app_disk_uid=
 grow_user=
 max_apps=100
 
@@ -141,6 +145,8 @@ HOST_METRICS_NET_DEV_SOURCE=/proc/1/net/dev"; shift ;;
     --app-domain) app_domain=$2; shift 2 ;;
     --app-sandbox) app_sandbox=$2; shift 2 ;;
     --app-userns) app_userns=$2; shift 2 ;;
+    --app-disk-root) app_disk_root=$2; shift 2 ;;
+    --app-disk-uid) app_disk_uid=$2; shift 2 ;;
     --grow-subids) grow_user=$2; shift 2 ;;
     --max-apps) max_apps=$2; shift 2 ;;
     *) usage ;;
@@ -268,6 +274,39 @@ case $engine in
     ;;
   *) echo "init.sh: --engine must be docker or podman" >&2; exit 2 ;;
 esac
+
+# Docker has no per-mount noexec, so apps' disks are directories under a root made noexec by
+# app-disk-root.sh (EXC-844). Without the mount the disks would be executable and nobody told.
+app_disks=
+case $app_disk_root in
+  /?* ) ;;
+  *) echo "init.sh: --app-disk-root must be an absolute path" >&2; exit 2 ;;
+esac
+case $app_disk_root in
+  *[!A-Za-z0-9/._-]* | */ | *//* | */./* | */../* | */. | */..) echo "init.sh: --app-disk-root must be a clean path of letters, digits and / . _ -" >&2; exit 2 ;;
+esac
+if [ -n "$apps" ] && [ "$engine" = docker ]; then
+  options=$(findmnt -n --target "$app_disk_root" -o OPTIONS 2>/dev/null || true)
+  for needed in noexec nosuid nodev; do
+    case ",$options," in
+      *",$needed,"*) ;;
+      *) echo "init.sh: $app_disk_root is not a mount with $needed, where apps' disks go. As root: ./app-disk-root.sh --root $app_disk_root, then run this again (see --app-disk-root)." >&2
+         exit 1 ;;
+    esac
+  done
+  # The same rule app-disk-root.sh holds: a real number, not root, and nobody who logs in.
+  case ${app_disk_uid:-61000} in
+    "" | *[!0-9]* | 0 | ?????????*) echo "init.sh: --app-disk-uid must be a number from 1 to 99999999" >&2; exit 2 ;;
+  esac
+  login=$(getent passwd "${app_disk_uid:-61000}" | awk -F: '$7 !~ /(nologin|false)$/ && $7 != "" {print $1}')
+  if [ -n "$login" ]; then
+    echo "init.sh: --app-disk-uid ${app_disk_uid:-61000} is $login, who can log in; use a number no account has (the default is 61000)" >&2; exit 2
+  fi
+  app_disks="# Apps' disks are directories here, on a noexec mount (EXC-844).
+APP_DISK_ROOT=$app_disk_root
+APP_DISK_UID=${app_disk_uid:-61000}
+COMPOSE_FILE=compose.yaml:compose.app-disks.yaml"
+fi
 
 secret() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
 
@@ -421,7 +460,7 @@ LOG_S3_REGION=
 LOG_S3_FROM=$(date -u -d tomorrow +%F)
 LOG_S3_ACCESS_KEY_ID=
 LOG_S3_SECRET_ACCESS_KEY="
-for line in "$edge_ports" "$selinux_label" "$manual_unseal" "$apps" "$documentdb" "$host_metrics" "$host_logs" "$logs_s3_blanks" "$profiles" "$firewall_env" "$hooks" "$drains"; do
+for line in "$edge_ports" "$selinux_label" "$manual_unseal" "$apps" "$app_disks" "$documentdb" "$host_metrics" "$host_logs" "$logs_s3_blanks" "$profiles" "$firewall_env" "$hooks" "$drains"; do
   [ -n "$line" ] && printf '%s\n' "$line" >>"$env_file"
 done
 chmod 600 "$env_file"
