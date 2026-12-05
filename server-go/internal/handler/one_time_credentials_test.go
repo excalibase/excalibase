@@ -105,6 +105,11 @@ func rotateRouter(t *testing.T, audit *recordingAudit) (chi.Router, *fakeVault) 
 }
 
 func rotateRouterWithFlag(t *testing.T, audit *recordingAudit, flagOn bool) (chi.Router, *fakeVault) {
+	return rotateRouterSeeded(t, audit, flagOn, nil)
+}
+
+// rotateRouterSeeded is the rotation router after seed has added to the project's store and vault.
+func rotateRouterSeeded(t *testing.T, audit *recordingAudit, flagOn bool, seed func(*inMemoryInstanceStore, *fakeVault)) (chi.Router, *fakeVault) {
 	t.Helper()
 	mock := k8s.NewMockClient()
 	mock.ExecOutput["org1-rot-proj/rot-proj-postgres-1"] = "ALTER ROLE"
@@ -119,6 +124,9 @@ func rotateRouterWithFlag(t *testing.T, audit *recordingAudit, flagOn bool) (chi
 	}}}
 	vault := newFakeVault()
 	vault.data["projects/rot-proj/credentials/admin"] = map[string]string{"username": "owner", "password": "the-old-owner-password"}
+	if seed != nil {
+		seed(store, vault)
+	}
 	svc := service.NewProvisioningService(store, provisioner.NewFactory(provisioner.NewPostgreSQLProvisioner(mock, "")), mock)
 	svc.SetVault(vault)
 	svc.SetCredentialVerifier(acceptingVerifier{})
@@ -228,5 +236,32 @@ func TestCreatingAReadLoginIsAudited(t *testing.T) {
 	if len(audit.entries) != 1 || audit.entries[0].Action != auditDBReaderLoginCreated || audit.entries[0].ProjectID != oneTimeRotProject ||
 		!strings.Contains(audit.entries[0].Details, "excalibase_reader") || strings.Contains(strings.ToLower(audit.entries[0].Details), "password") {
 		t.Errorf("audit %+v, want one read-login entry naming the role and no secret", audit.entries)
+	}
+}
+
+// EXC-956: a rotation that changed the read-only login and could not re-file a replica's copy says so in its
+// answer and in the audit log, and never reads as a plain success.
+func TestRotateNamesAndAuditsAReplicaWhoseReadOnlyLoginWasNotRefiled(t *testing.T) {
+	audit := &recordingAudit{}
+	r, _ := rotateRouterSeeded(t, audit, true, func(store *inMemoryInstanceStore, vault *fakeVault) {
+		vault.data["projects/rot-proj/credentials/excalibase_reader"] = map[string]string{"username": "excalibase_reader", "password": "old-reader"}
+		store.insts["rot-rep"] = &domain.DatabaseInstance{ProjectID: "rot-rep", OrgID: "org1", Status: "ACTIVE", DBType: domain.PostgreSQL,
+			Kind: domain.KindReadReplica, SourceProjectID: oneTimeRotProject}
+	})
+	w := rotatePost(r, "")
+	var answer struct {
+		StaleReplicas []string `json:"staleReplicas"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil || w.Code != http.StatusOK || len(answer.StaleReplicas) != 1 || answer.StaleReplicas[0] != "rot-rep" {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	var stale *domain.AuditEntry
+	for _, entry := range audit.entries {
+		if entry.Action == auditDBReplicaCredentialStale {
+			stale = entry
+		}
+	}
+	if stale == nil || !strings.Contains(stale.Details, "rot-rep") || strings.Contains(stale.Details, "old-reader") {
+		t.Fatalf("audit %+v", audit.entries)
 	}
 }

@@ -141,6 +141,10 @@ type CredentialsResponse struct {
 	// address names (EXC-675), when the project has one.
 	ReaderUsername string `json:"readerUsername,omitempty"`
 	ReaderPassword string `json:"readerPassword,omitempty"`
+	// StaleReplicas names read replicas whose filed copy of the read-only login could not be replaced by a
+	// rotation that changed it: they keep the old password, which no longer opens the database, until it is
+	// filed again, which the next rotation does (EXC-956).
+	StaleReplicas []string `json:"staleReplicas,omitempty"`
 }
 
 type CredentialsData struct {

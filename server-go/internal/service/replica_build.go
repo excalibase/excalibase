@@ -139,8 +139,7 @@ func replicaStreaming(replica, source *domain.DatabaseInstance) (k8s.ReplicaStre
 
 func (b *kubeReplicaBuilder) build(ctx context.Context, replica, source *domain.DatabaseInstance, tier config.TierConfig, access k8s.ReplicaStreamingSpec) error {
 	s := b.s
-	reader, err := s.vault.Get(vaultCredentialPath(source.ProjectID, roleReader))
-	if err != nil {
+	if _, err := s.vault.Get(vaultCredentialPath(source.ProjectID, roleReader)); err != nil {
 		return fmt.Errorf("read the source's read-only login: %w", err)
 	}
 	if err := b.ensureNamespace(ctx, replica); err != nil {
@@ -160,7 +159,7 @@ func (b *kubeReplicaBuilder) build(ctx context.Context, replica, source *domain.
 	if err := b.waitReady(ctx, replica); err != nil {
 		return err
 	}
-	return b.activate(ctx, replica, source, reader[recordPasswordKey])
+	return b.activate(ctx, replica, source)
 }
 
 func (b *kubeReplicaBuilder) ensureNamespace(ctx context.Context, replica *domain.DatabaseInstance) error {
@@ -230,12 +229,13 @@ func (b *kubeReplicaBuilder) applyCluster(ctx context.Context, replica, source *
 // errReplicaBuildEnded is a build whose row was deleted, or otherwise left PROVISIONING, while it ran.
 var errReplicaBuildEnded = errors.New("the replica's row is no longer being built")
 
-// errReplicaJoinFailed is a copy of the source that CloudNativePG's join job gave up on.
-var errReplicaJoinFailed = errors.New("the replica's copy of the source failed repeatedly")
+// errReplicaCopyFailed is a copy of the source that CloudNativePG's pg_basebackup job gave up on.
+var errReplicaCopyFailed = errors.New("the replica's copy of the source failed repeatedly")
 
-// replicaJoinAttempts is how many failed join pods end the wait: the job retries a few times, and each failed
+// replicaCopyAttempts is how many failed pg_basebackup pods end the wait (CNPG runs a single-instance replica's
+// bootstrap as the pgbasebackup job; the join role is for extra instances): the job retries a few times, and each failed
 // pod stays until the job is gone.
-const replicaJoinAttempts = 3
+const replicaCopyAttempts = 3
 
 func (b *kubeReplicaBuilder) waitLimit() time.Duration {
 	if b.s.buildTimeout > 0 {
@@ -264,12 +264,12 @@ func (b *kubeReplicaBuilder) waitReady(ctx context.Context, replica *domain.Data
 		if err == nil && ready {
 			return nil
 		}
-		if err := b.joinFailed(ctx, replica); err != nil {
-			return err
-		}
 		if time.Since(lastTouch) >= refresh {
 			if touchErr := b.touch(replica.ProjectID); touchErr != nil {
 				return touchErr
+			}
+			if copyErr := b.copyFailed(ctx, replica); copyErr != nil {
+				return copyErr
 			}
 			lastTouch = time.Now()
 		}
@@ -281,10 +281,10 @@ func (b *kubeReplicaBuilder) waitReady(ctx context.Context, replica *domain.Data
 	}
 }
 
-// joinFailed says when the join job's pods have failed enough times that waiting longer cannot help. A cluster
+// copyFailed says when the pg_basebackup job's pods have failed enough times that waiting longer cannot help. A cluster
 // that cannot be listed is not a failure: the pod's own readiness still decides.
-func (b *kubeReplicaBuilder) joinFailed(ctx context.Context, replica *domain.DatabaseInstance) error {
-	pods, err := b.s.k8sClient.GetPods(ctx, replica.Namespace, "cnpg.io/cluster="+replica.Infra.PostgresCluster()+",cnpg.io/jobRole=join")
+func (b *kubeReplicaBuilder) copyFailed(ctx context.Context, replica *domain.DatabaseInstance) error {
+	pods, err := b.s.k8sClient.GetPods(ctx, replica.Namespace, "cnpg.io/cluster="+replica.Infra.PostgresCluster()+",cnpg.io/jobRole=pgbasebackup")
 	if err != nil {
 		return nil
 	}
@@ -294,8 +294,8 @@ func (b *kubeReplicaBuilder) joinFailed(ctx context.Context, replica *domain.Dat
 			failed++
 		}
 	}
-	if failed >= replicaJoinAttempts {
-		return fmt.Errorf("%w (%d attempts)", errReplicaJoinFailed, failed)
+	if failed >= replicaCopyAttempts {
+		return fmt.Errorf("%w (%d attempts)", errReplicaCopyFailed, failed)
 	}
 	return nil
 }
@@ -324,7 +324,13 @@ func (b *kubeReplicaBuilder) touch(projectID string) error {
 
 // activate files the read-only login for the replica, pointing at the replica, and marks the row running. The
 // replica's roles replicate from the source, but the project holds no other credential: nothing here can write.
-func (b *kubeReplicaBuilder) activate(ctx context.Context, replica, source *domain.DatabaseInstance, readerPassword string) error {
+func (b *kubeReplicaBuilder) activate(ctx context.Context, replica, source *domain.DatabaseInstance) error {
+	// Read now, not when the build began: a rotation of the source during a long copy must not be filed stale.
+	reader, err := b.s.vault.Get(vaultCredentialPath(source.ProjectID, roleReader))
+	if err != nil {
+		return fmt.Errorf("read the source's read-only login: %w", err)
+	}
+	readerPassword := reader[recordPasswordKey]
 	host := replica.Infra.PostgresService("rw") + "." + replica.Namespace + ".svc.cluster.local"
 	record := map[string]string{"host": host, "port": strconv.Itoa(k8s.PostgresPort), recordDatabaseKey: source.DatabaseName, recordUsernameKey: roleReader, recordPasswordKey: readerPassword}
 	if err := b.s.vault.Put(vaultCredentialPath(replica.ProjectID, roleReader), record); err != nil {

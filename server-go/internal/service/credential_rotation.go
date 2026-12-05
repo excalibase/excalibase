@@ -120,32 +120,29 @@ func (s *ProvisioningService) RotateCredentialsTo(ctx context.Context, projectID
 	if err != nil {
 		return nil, err
 	}
-	// Every replica holds the read-only login's password, so while any exists it keeps its password: the owner
-	// and the apps rotate, which is what a leaked password needs.
-	streams, err := s.replicasOf(inst.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	rotated, rotateErr := s.rotateTargets(ctx, inst, filed, serverCA, ownerPassword, len(streams) > 0)
+	rotated, rotateErr := s.rotateTargets(ctx, inst, filed, serverCA, ownerPassword)
+	// A replica streams the new password through the WAL; only the copy its own project files is left stale.
+	stale := s.refileReplicaReaders(ctx, inst, rotated)
 	// Only once every password has changed, so a copy that cannot end its
 	// sessions never holds a role back on its old password; a later role
 	// failing still ends the sessions of those already rotated.
 	if err := errors.Join(rotateErr, s.endRotatedSessions(ctx, inst, rotated)); err != nil {
 		return nil, err
 	}
-	return s.rotationAnswer(ctx, projectID)
+	answer, err := s.rotationAnswer(ctx, projectID)
+	if err == nil {
+		answer.StaleReplicas = stale
+	}
+	return answer, err
 }
 
 // rotateTargets replaces each role's password in order and stops at the first
 // failure, returning the names of the roles it did change.
 func (s *ProvisioningService) rotateTargets(ctx context.Context, inst *domain.DatabaseInstance, filed map[string]bool,
-	serverCA, ownerPassword string, keepReader bool) ([]string, error) {
+	serverCA, ownerPassword string) ([]string, error) {
 
 	var rotated []string
 	for _, target := range rotationTargets(inst, filed) {
-		if keepReader && target.role == roleReader {
-			continue
-		}
 		target.serverCA = serverCA
 		if target.role == roleAdmin {
 			target.password = ownerPassword

@@ -212,3 +212,24 @@ func TestRestoreInPlaceOfASourceWithReplicasOrOfAReplicaIsRefusedUpFront(t *test
 		t.Fatalf("a replica: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// A store that cannot list replicas is a 503, never a restore that starts without knowing.
+type unlistableStore struct{ storage.InstanceStore }
+
+func (unlistableStore) FindReplicasOf(string) ([]*domain.DatabaseInstance, error) {
+	return nil, errors.New("store down")
+}
+
+func TestRestoreInPlaceWhenTheReplicasCannotBeListedIsUnavailable(t *testing.T) {
+	h := newRestoreModesHarness(t, backedUpProject())
+	svc := service.NewBackupService(unlistableStore{h.store}, k8s.NewMockClient(), t.TempDir(), testBackupStorage())
+	bh := NewBackupHandler(svc)
+	router := chi.NewRouter()
+	router.Route("/api/provision/{projectId}/backup", func(r chi.Router) { bh.Routes(r) })
+	req := httptest.NewRequest("POST", "/api/provision/p1/backup/restore", strings.NewReader(`{"mode":"in_place","confirmReplace":true}`))
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != 503 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+}

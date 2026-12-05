@@ -94,7 +94,7 @@ func TestKubernetesReplicaBuild_ADeleteDuringTheBuildIsNeverFlippedBackToActiveO
 	}
 	source, _ := svc.store.FindByProjectID(replicaSrcID)
 	builder := svc.replicaBuilder.(*kubeReplicaBuilder)
-	if err := builder.activate(context.Background(), replica, source, "pw"); err == nil {
+	if err := builder.activate(context.Background(), replica, source); err == nil {
 		t.Fatal("activate went through on a row being deleted")
 	}
 	svc.buildReplica(context.Background(), &fakeReplicaBuilder{err: errors.New("late failure")}, replica, source)
@@ -262,42 +262,75 @@ func TestAReplicaStillBuildingCanBeDeletedAndAPrimaryStillCannot(t *testing.T) {
 	if err := svc.store.Update(stored); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.DeprovisionWithOptions(context.Background(), replica.ProjectID, DeprovisionOptions{}); errors.Is(err, storage.ErrProjectBusy) {
+	if err := svc.DeprovisionWithOptions(context.Background(), replica.ProjectID, DeprovisionOptions{}); err != nil {
 		t.Fatalf("a replica that is copying could not be deleted: %v", err)
 	}
 	after, _ := svc.store.FindByProjectID(replica.ProjectID)
-	if after != nil && after.Status == string(domain.StatusProvisioning) {
-		t.Errorf("the row is still %s", after.Status)
+	if after != nil && after.Status != string(domain.StatusDeleting) {
+		t.Errorf("the row is %s, want it gone or DELETING", after.Status)
+	}
+	building := &domain.DatabaseInstance{ProjectID: "proj-building", ProjectName: "b", OrgID: "org1", OwnerID: "u1", Tier: domain.Standard,
+		DBType: domain.PostgreSQL, Status: string(domain.StatusProvisioning), UpdatedAt: &domain.FlexTime{Time: time.Now()}, Namespace: "org1-proj-building", Infra: domain.NewInfraNames("proj-building")}
+	if err := svc.store.Create(building); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeprovisionWithOptions(context.Background(), building.ProjectID, DeprovisionOptions{}); !errors.Is(err, storage.ErrProjectBusy) {
+		t.Fatalf("a primary still building was deletable: %v", err)
 	}
 }
 
-func failedJoinPod(name string) corev1.Pod {
+// EXC-956 round 3: a store that cannot list replicas is not "no replicas" to the restore refusal.
+func TestReplicaRestoreRefusal_AStoreThatCannotListIsUnavailableNotNone(t *testing.T) {
+	svc, _, _ := builtReplicaSetup(t)
+	source, _ := svc.store.FindByProjectID(replicaSrcID)
+	backups := NewBackupService(flakyReplicaStore{InstanceStore: svc.store, listErr: errors.New("store down")}, nil, t.TempDir(), nil)
+	if err := backups.ReplicaRestoreRefusal(source); !errors.Is(err, ErrProjectStoreUnavailable) {
+		t.Fatalf("err %v", err)
+	}
+	healthy := NewBackupService(svc.store, nil, t.TempDir(), nil)
+	if err := healthy.ReplicaRestoreRefusal(source); err != nil {
+		t.Fatalf("a source with no replica: %v", err)
+	}
+}
+
+func failedCopyPod(cluster, role, name string) corev1.Pod {
 	return corev1.Pod{
-		ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{"cnpg.io/jobRole": "join"}},
+		ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{"cnpg.io/cluster": cluster, "cnpg.io/jobRole": role}},
 		Status:     corev1.PodStatus{Phase: corev1.PodFailed},
 	}
 }
 
-func TestReplicaWait_FailsFastWhenTheJoinJobKeepsFailing(t *testing.T) {
+// EXC-956 round 3: a single-instance replica is copied by the pgbasebackup job, not the join job.
+func TestReplicaWait_FailsFastWhenTheBaseBackupJobKeepsFailing(t *testing.T) {
 	svc, kube, _ := builtReplicaSetup(t)
 	replica := createReplica(t, svc)
-	kube.WildcardPodReady = false
+	stored, _ := svc.store.FindByProjectID(replica.ProjectID)
+	stored.Status = string(domain.StatusProvisioning)
+	_ = svc.store.Update(stored)
+	kube.WildcardPodReady, kube.ApplyPodSelectors = false, true
 	kube.PodReady = map[string]bool{}
 	if kube.Pods == nil {
 		kube.Pods = map[string][]corev1.Pod{}
 	}
-	builder := &kubeReplicaBuilder{s: svc, pollEvery: time.Millisecond, refreshEvery: time.Hour}
-	kube.Pods[replica.Namespace] = []corev1.Pod{failedJoinPod("j-1"), failedJoinPod("j-2")}
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer cancel()
-	if err := builder.waitReady(ctx, replica); errors.Is(err, errReplicaJoinFailed) {
-		t.Fatalf("two failed attempts are retried, not fatal: %v", err)
+	cluster := replica.Infra.PostgresCluster()
+	builder := &kubeReplicaBuilder{s: svc, pollEvery: time.Millisecond, refreshEvery: time.Millisecond}
+	waitFor := func(timeout time.Duration) error {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		return builder.waitReady(ctx, replica)
 	}
-	kube.Pods[replica.Namespace] = []corev1.Pod{failedJoinPod("j-1"), failedJoinPod("j-2"), failedJoinPod("j-3")}
-	bounded, stop := context.WithTimeout(context.Background(), 10*time.Second)
-	defer stop()
-	err := builder.waitReady(bounded, replica)
-	if !errors.Is(err, errReplicaJoinFailed) {
+	for name, pods := range map[string][]corev1.Pod{
+		"two failed attempts are retried": {failedCopyPod(cluster, "pgbasebackup", "a"), failedCopyPod(cluster, "pgbasebackup", "b")},
+		"the join job is another job":     {failedCopyPod(cluster, "join", "a"), failedCopyPod(cluster, "join", "b"), failedCopyPod(cluster, "join", "c")},
+		"another cluster's pods":          {failedCopyPod("other", "pgbasebackup", "a"), failedCopyPod("other", "pgbasebackup", "b"), failedCopyPod("other", "pgbasebackup", "c")},
+	} {
+		kube.Pods[replica.Namespace] = pods
+		if err := waitFor(200 * time.Millisecond); errors.Is(err, errReplicaCopyFailed) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	kube.Pods[replica.Namespace] = []corev1.Pod{failedCopyPod(cluster, "pgbasebackup", "a"), failedCopyPod(cluster, "pgbasebackup", "b"), failedCopyPod(cluster, "pgbasebackup", "c")}
+	if err := waitFor(10 * time.Second); !errors.Is(err, errReplicaCopyFailed) {
 		t.Fatalf("err %v", err)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
 	"io"
+	"k8s.io/apimachinery/pkg/labels"
 	"maps"
 	"slices"
 	"strings"
@@ -59,7 +60,10 @@ type MockClient struct {
 	UninstallHelmError    error                             // if non-nil, UninstallHelmChart returns this error
 	NamespaceExistsError  error                             // if non-nil, NamespaceExists returns this error
 	GetPodsError          error                             // if non-nil, GetPods returns this error
-	ListPVCsError         error                             // if non-nil, ListPVCs returns this error
+	// ApplyPodSelectors makes GetPods keep only the pods the label selector matches, as the API server does;
+	// off, it returns every pod of the namespace, which older tests rely on.
+	ApplyPodSelectors bool
+	ListPVCsError     error // if non-nil, ListPVCs returns this error
 	// VolumeExpansionError is what ClusterVolumesExpandable returns; nil means expandable.
 	VolumeExpansionError error
 
@@ -689,7 +693,10 @@ func (m *MockClient) GetPods(ctx context.Context, namespace, labelSelector strin
 	if m.GetPodsError != nil {
 		return nil, m.GetPodsError
 	}
-	return m.Pods[namespace], nil
+	if !m.ApplyPodSelectors {
+		return m.Pods[namespace], nil
+	}
+	return matchingPods(m.Pods[namespace], labelSelector)
 }
 
 func (m *MockClient) PodLogTail(ctx context.Context, namespace, pod, container string, lines int64) (string, error) {
@@ -1616,4 +1623,23 @@ func (m *MockClient) RemoveReplicaStreamingAccess(ctx context.Context, spec Repl
 	}
 	delete(m.ReplicaAccess, spec.SourceNamespace+"/"+spec.ReplicaID)
 	return nil
+}
+
+// matchingPods applies a label selector as the API server does, so a test that asks for the wrong label gets
+// nothing back. An empty selector keeps every pod, as it does there.
+func matchingPods(pods []corev1.Pod, selector string) ([]corev1.Pod, error) {
+	if selector == "" {
+		return pods, nil
+	}
+	parsed, err := labels.Parse(selector)
+	if err != nil {
+		return nil, fmt.Errorf("label selector %q: %w", selector, err)
+	}
+	var matched []corev1.Pod
+	for _, pod := range pods {
+		if parsed.Matches(labels.Set(pod.Labels)) {
+			matched = append(matched, pod)
+		}
+	}
+	return matched, nil
 }

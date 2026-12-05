@@ -2273,11 +2273,14 @@ no other credential, and its pg_hba refuses the owner by name. A replica has no 
 cluster until it takes its source's allow-list, bans and IPv6 rules. Copies, tier change, major upgrade, restore, role and
 password rotation, adding a database, parameter changes, a retry and the DocumentDB users are refused (409) on the replica while it
 streams. The source refuses an in-place restore and a major upgrade (409) while any replica exists, because each would cut the
-stream; delete the replicas first. A password rotation of the source still runs, so a leaked owner or app password can be
-replaced, but it leaves the read-only login's password alone while a replica exists, since every replica holds it; rotate it
-after the replicas are gone. A replica can be deleted at any time, also while it is copying: the delete ends the build at its
-next step, and the build undoes what it made. The wait for a copy is 6 hours at most and gives up after three failed join
-attempts, and the build refreshes the replica's row every minute.
+stream; delete the replicas first. A password rotation of the source rotates every login, the read-only one included, and ends
+its old sessions. A replica is a physical standby, so the new password reaches its database through the WAL; the one other place
+that holds it is the read-only login each replica files in its own project, and a rotation re-files that record for every live
+replica (not one being deleted, not a failed one). A replica whose record could not be replaced is named in the rotation's answer
+(`staleReplicas`) and in the audit log (`database.replica_credential.stale`); it keeps a password that no longer opens the
+database until the next rotation re-files it. A build that is still copying files the password the source holds when it ends. A replica can be deleted at any time, also while it is copying: the delete ends the build at its
+next step, and the build undoes what it made. The wait for a copy is 6 hours at most and gives up after three failed pg_basebackup
+pods (the job CloudNativePG runs for a single-instance replica; `join` is for extra instances), and the build refreshes the replica's row every minute.
 A replica is owned by whoever asked for it, so that account must not be suspended.
 
 Still open, in order: a replication slot or archive source (a replica that lags past the source's WAL is lost; rebuild it),
