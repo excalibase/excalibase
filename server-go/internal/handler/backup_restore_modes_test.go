@@ -187,3 +187,28 @@ func TestInPlaceFailureMessageKeepsTheCauseOut(t *testing.T) {
 		t.Errorf("got %q", got)
 	}
 }
+
+// EXC-956: an in-place restore re-renders the source's cluster and drops its replicas' logins, and a replica
+// has nothing of its own to restore into: both are refused up front, not by a job that fails later.
+func TestRestoreInPlaceOfASourceWithReplicasOrOfAReplicaIsRefusedUpFront(t *testing.T) {
+	h := newRestoreModesHarness(t, backedUpProject())
+	on := true
+	replica := &domain.DatabaseInstance{ProjectID: "p2", OrgID: "o", DeploymentMode: domain.ModeK8s, Status: "ACTIVE", BackupEnabled: &on,
+		Kind: domain.KindReadReplica, SourceProjectID: "p1"}
+	if err := h.store.Create(replica); err != nil {
+		t.Fatal(err)
+	}
+	w, body := h.post(`{"mode":"in_place","confirmReplace":true}`)
+	if w.Code != 409 || !strings.Contains(fmt.Sprint(body["error"]), service.ErrSourceStreams.Error()) {
+		t.Fatalf("a source with replicas: %d %v", w.Code, body)
+	}
+	if len(h.jobs.jobs) != 0 {
+		t.Errorf("a job was started: %v", h.jobs.jobs)
+	}
+	req := httptest.NewRequest("POST", "/api/provision/p2/backup/restore", strings.NewReader(`{"mode":"in_place","confirmReplace":true}`))
+	rec := httptest.NewRecorder()
+	h.router.ServeHTTP(rec, req)
+	if rec.Code != 409 || !strings.Contains(rec.Body.String(), service.ErrReplicaReadOnly.Error()) {
+		t.Fatalf("a replica: %d %s", rec.Code, rec.Body)
+	}
+}

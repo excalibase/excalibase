@@ -241,6 +241,28 @@ func (s *BackupService) SetRestoreReadyTimeout(d time.Duration) {
 	}
 }
 
+// ReplicaRestoreRefusal is why a project cannot be restored in place while read replicas are involved: a replica
+// has nothing of its own to restore, and restoring a source re-renders its cluster and drops its replicas'
+// logins. It is asked up front so no job is started that would fail later.
+func (s *BackupService) ReplicaRestoreRefusal(inst *domain.DatabaseInstance) error {
+	if inst.IsReadReplica() {
+		return fmt.Errorf(banBusyFormat, ErrReplicaReadOnly, OperationRestore)
+	}
+	reader, ok := s.store.(storage.ReplicaReader)
+	if !ok {
+		return ErrReplicaStoreUnsupported
+	}
+	replicas, err := reader.FindReplicasOf(inst.ProjectID)
+	if err != nil {
+		log.Printf("restore %s: list replicas: %v", inst.ProjectID, err)
+		return ErrProjectStoreUnavailable
+	}
+	if len(replicas) > 0 {
+		return fmt.Errorf("%w (%s, %s)", ErrSourceStreams, inst.ProjectID, OperationRestore)
+	}
+	return nil
+}
+
 func (s *BackupService) RegisterAdapter(mode domain.DeploymentMode, adapter BackupAdapter) {
 	if s.adapters == nil {
 		s.adapters = make(map[domain.DeploymentMode]BackupAdapter)

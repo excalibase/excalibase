@@ -427,3 +427,8 @@ func TestDeleteVaultCredentialsWaitsForTheFunctionSecretsLock(t *testing.T) {
 		t.Fatal("the deletion never ran once the lock was free")
 	}
 }
+
+// FindReplicasOf lets the wrapper answer the replica guards as the real store does.
+func (f *failingStore) FindReplicasOf(sourceID string) ([]*domain.DatabaseInstance, error) {
+	return f.InstanceStore.(storage.ReplicaReader).FindReplicasOf(sourceID)
+}

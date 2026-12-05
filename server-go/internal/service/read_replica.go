@@ -250,22 +250,19 @@ func (s *ProvisioningService) ListReadReplicas(sourceID string) ([]*domain.Datab
 
 // ErrSourceStreams refuses a change to a database that read replicas stream from, which would cut or stale
 // their stream: restoring it in place re-renders its cluster and drops the replicas' logins, a major upgrade
-// breaks the stream, and a new read-only login leaves each replica's filed credential stale. Delete the
+// breaks the stream,. Delete the
 // replicas first, then make the change.
 var ErrSourceStreams = errors.New("this database has read replicas streaming from it: delete them before this change")
 
 // refusedOnSourceWithReplicas are the operations ErrSourceStreams refuses.
 var refusedOnSourceWithReplicas = map[ProjectOperation]bool{
-	OperationRestore: true, OperationMajorUpgrade: true, OperationRotation: true,
+	OperationRestore: true, OperationMajorUpgrade: true,
 }
 
 // refuseOnSourceWithReplicas is the guard behind holdProject. A store that cannot list replicas is an error,
 // as it is for the delete guard: "none" from a store that never looked would let the change through.
 func (s *ProvisioningService) refuseOnSourceWithReplicas(inst *domain.DatabaseInstance, op ProjectOperation) error {
 	if inst.IsReadReplica() || !refusedOnSourceWithReplicas[op] {
-		return nil
-	}
-	if _, ok := s.store.(storage.ReplicaReader); !ok {
 		return nil
 	}
 	replicas, err := s.replicasOf(inst.ProjectID)

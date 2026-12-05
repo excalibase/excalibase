@@ -120,12 +120,27 @@ func EnsureReplicaStreamingRole(cluster *unstructured.Unstructured, role, passwo
 	switch at := managedRoleIndex(roles, role); {
 	case at < 0:
 		roles = append(roles, desired)
-	case reflect.DeepEqual(roles[at], desired):
+	case sameRole(roles[at], desired):
 		return changed, nil
 	default:
 		roles[at] = desired
 	}
 	return true, unstructured.SetNestedSlice(cluster.Object, roles, managedRolesPath...)
+}
+
+// sameRole compares the fields we set. The operator's CRD adds defaults of its own (inherit, a connection limit
+// of -1), so comparing the whole entry would never match and every pass would rewrite the cluster.
+func sameRole(current interface{}, want map[string]interface{}) bool {
+	entry, ok := current.(map[string]interface{})
+	if !ok {
+		return false
+	}
+	for key, value := range want {
+		if !reflect.DeepEqual(entry[key], value) {
+			return false
+		}
+	}
+	return true
 }
 
 func streamingRoleEntry(role, passwordSecret string) map[string]interface{} {
@@ -193,33 +208,12 @@ func RemoveReplicaStreamingRole(cluster *unstructured.Unstructured, role string)
 	switch at := managedRoleIndex(roles, role); {
 	case at < 0:
 		return changed, nil
-	case reflect.DeepEqual(roles[at], absent):
+	case sameRole(roles[at], absent):
 		return changed, nil
 	default:
 		roles[at] = absent
 	}
 	return true, unstructured.SetNestedSlice(cluster.Object, roles, managedRolesPath...)
-}
-
-// PruneDroppedReplicaRoles drops the ensure: absent entries of replication logins the operator no longer
-// reports a password for, which is when the role is gone. The entry of keep is left: it was marked in this very
-// pass, and the operator has not seen it yet.
-func PruneDroppedReplicaRoles(cluster *unstructured.Unstructured, keep string) (bool, error) {
-	roles, _, err := unstructured.NestedSlice(cluster.Object, managedRolesPath...)
-	if err != nil {
-		return false, err
-	}
-	reported, _, _ := unstructured.NestedMap(cluster.Object, statusField, "managedRolesStatus", "passwordStatus")
-	kept := slices.DeleteFunc(slices.Clone(roles), func(entry interface{}) bool {
-		fields, ok := entry.(map[string]interface{})
-		name, _ := fields["name"].(string)
-		_, stillThere := reported[name]
-		return ok && strings.HasPrefix(name, replicaRolePrefix) && name != keep && fields[ensureKey] == ensureAbsent && !stillThere
-	})
-	if len(kept) == len(roles) {
-		return false, nil
-	}
-	return true, unstructured.SetNestedSlice(cluster.Object, kept, managedRolesPath...)
 }
 
 func streamingHBA(role string) string {
@@ -278,8 +272,7 @@ func (c *Client) EnsureReplicaStreamingAccess(ctx context.Context, spec ReplicaS
 		if err != nil {
 			return false, err
 		}
-		pruned, err := PruneDroppedReplicaRoles(cluster, spec.Role)
-		return changed || pruned, err
+		return changed, nil
 	}); err != nil {
 		return err
 	}
@@ -298,8 +291,7 @@ func (c *Client) RemoveReplicaStreamingAccess(ctx context.Context, spec ReplicaS
 		if err != nil {
 			return false, err
 		}
-		pruned, err := PruneDroppedReplicaRoles(cluster, spec.Role)
-		return changed || pruned, err
+		return changed, nil
 	}); err != nil && !apierrors.IsNotFound(err) {
 		return err
 	}

@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -20,8 +22,9 @@ var ErrReplicaNeedsReaderLogin = errors.New("the database needs a read-only logi
 
 const (
 	replicaPollEvery = 2 * time.Second
-	// replicaRefreshEvery keeps the row's clock moving while pg_basebackup copies the database, so a delete
-	// cannot mistake a slow copy for a build that stopped (storage.StaleBuildAfter).
+	// replicaRefreshEvery keeps the row's clock moving while pg_basebackup copies the database, so a sweep that
+	// reads a quiet PROVISIONING row as dead leaves a slow copy alone. A delete does not wait for it: a replica
+	// can always be deleted, and the wait ends on the next refresh.
 	replicaRefreshEvery = time.Minute
 	// replicaWaitLimit is how long a copy of a large database may take. The wait is progress-based: it ends
 	// early when the row is deleted, and refreshes the row while it waits.
@@ -227,6 +230,13 @@ func (b *kubeReplicaBuilder) applyCluster(ctx context.Context, replica, source *
 // errReplicaBuildEnded is a build whose row was deleted, or otherwise left PROVISIONING, while it ran.
 var errReplicaBuildEnded = errors.New("the replica's row is no longer being built")
 
+// errReplicaJoinFailed is a copy of the source that CloudNativePG's join job gave up on.
+var errReplicaJoinFailed = errors.New("the replica's copy of the source failed repeatedly")
+
+// replicaJoinAttempts is how many failed join pods end the wait: the job retries a few times, and each failed
+// pod stays until the job is gone.
+const replicaJoinAttempts = 3
+
 func (b *kubeReplicaBuilder) waitLimit() time.Duration {
 	if b.s.buildTimeout > 0 {
 		return b.s.buildTimeout
@@ -254,6 +264,9 @@ func (b *kubeReplicaBuilder) waitReady(ctx context.Context, replica *domain.Data
 		if err == nil && ready {
 			return nil
 		}
+		if err := b.joinFailed(ctx, replica); err != nil {
+			return err
+		}
 		if time.Since(lastTouch) >= refresh {
 			if touchErr := b.touch(replica.ProjectID); touchErr != nil {
 				return touchErr
@@ -266,6 +279,25 @@ func (b *kubeReplicaBuilder) waitReady(ctx context.Context, replica *domain.Data
 		case <-time.After(poll):
 		}
 	}
+}
+
+// joinFailed says when the join job's pods have failed enough times that waiting longer cannot help. A cluster
+// that cannot be listed is not a failure: the pod's own readiness still decides.
+func (b *kubeReplicaBuilder) joinFailed(ctx context.Context, replica *domain.DatabaseInstance) error {
+	pods, err := b.s.k8sClient.GetPods(ctx, replica.Namespace, "cnpg.io/cluster="+replica.Infra.PostgresCluster()+",cnpg.io/jobRole=join")
+	if err != nil {
+		return nil
+	}
+	failed := 0
+	for _, pod := range pods {
+		if pod.Status.Phase == corev1.PodFailed {
+			failed++
+		}
+	}
+	if failed >= replicaJoinAttempts {
+		return fmt.Errorf("%w (%d attempts)", errReplicaJoinFailed, failed)
+	}
+	return nil
 }
 
 // touch rewrites the row while it is still PROVISIONING, which moves its updated_at; a row that has left that

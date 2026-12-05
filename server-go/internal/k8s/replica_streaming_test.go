@@ -151,30 +151,27 @@ func TestEnsureReplicaStreamingRole_FixesAnEntryThatLacksTheLimit(t *testing.T) 
 	}
 }
 
-func TestPruneDroppedReplicaRoles_DropsAnAbsentEntryOnlyOnceTheOperatorStopsReportingIt(t *testing.T) {
+// The operator's CRD adds defaults to every managed role; they must not look like a difference.
+func TestReplicaStreamingRole_OperatorDefaultsOnTheEntryAreNotADifference(t *testing.T) {
 	cluster := sourceCluster(t)
-	for _, role := range []string{"replica_gone", "replica_pending", "replica_fresh", "replica_live"} {
-		if _, err := EnsureReplicaStreamingRole(cluster, role, "pw"); err != nil {
+	for _, step := range []func() (bool, error){
+		func() (bool, error) { return EnsureReplicaStreamingRole(cluster, "replica_x1", "pw") },
+		func() (bool, error) { return RemoveReplicaStreamingRole(cluster, "replica_x1") },
+	} {
+		if _, err := step(); err != nil {
 			t.Fatal(err)
 		}
-	}
-	for _, role := range []string{"replica_gone", "replica_pending", "replica_fresh"} {
-		if _, err := RemoveReplicaStreamingRole(cluster, role); err != nil {
-			t.Fatal(err)
+		roles, _, _ := unstructured.NestedSlice(cluster.Object, "spec", "managed", "roles")
+		entry := roles[0].(map[string]interface{})
+		entry["inherit"] = true
+		if entry["ensure"] == "present" {
+			entry["connectionLimit"] = int64(3)
+		} else {
+			entry["connectionLimit"] = int64(-1)
 		}
-	}
-	_ = unstructured.SetNestedMap(cluster.Object, map[string]interface{}{"replica_pending": map[string]interface{}{}, "replica_live": map[string]interface{}{}},
-		statusField, "managedRolesStatus", "passwordStatus")
-	if changed, err := PruneDroppedReplicaRoles(cluster, "replica_fresh"); err != nil || !changed {
-		t.Fatalf("%v %v", changed, err)
-	}
-	roles, _, _ := unstructured.NestedSlice(cluster.Object, "spec", "managed", "roles")
-	if managedRoleIndex(roles, "replica_gone") >= 0 {
-		t.Error("an entry for a dropped role stayed")
-	}
-	for _, name := range []string{"replica_pending", "replica_fresh", "replica_live"} {
-		if managedRoleIndex(roles, name) < 0 {
-			t.Errorf("%s was pruned though the role may still exist", name)
+		_ = unstructured.SetNestedSlice(cluster.Object, roles, "spec", "managed", "roles")
+		if again, err := step(); err != nil || again {
+			t.Fatalf("a second pass rewrote an entry that only gained defaults: %v %v", again, err)
 		}
 	}
 }

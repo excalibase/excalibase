@@ -225,7 +225,11 @@ func (h *BackupHandler) writeRestoreCapacityError(w http.ResponseWriter, inst *d
 // slot: the project keeps its id and everything attached to it.
 func (h *BackupHandler) restoreInPlace(w http.ResponseWriter, r *http.Request, inst *domain.DatabaseInstance, req domain.RestoreRequest) {
 	if refusal := inPlaceRefusal(h.svc, inst); refusal != nil {
-		httpError(w, refusal.Error(), http.StatusConflict)
+		status := http.StatusConflict
+		if errors.Is(refusal, service.ErrProjectStoreUnavailable) || errors.Is(refusal, service.ErrReplicaStoreUnsupported) {
+			status = http.StatusServiceUnavailable
+		}
+		httpError(w, refusal.Error(), status)
 		return
 	}
 	req.TargetProjectID = inst.ProjectID
@@ -255,6 +259,9 @@ func (h *BackupHandler) restoreInPlace(w http.ResponseWriter, r *http.Request, i
 // inPlaceRefusal is why the project cannot be replaced from its backups now,
 // or nil.
 func inPlaceRefusal(svc *service.BackupService, inst *domain.DatabaseInstance) error {
+	if err := svc.ReplicaRestoreRefusal(inst); err != nil {
+		return err
+	}
 	switch {
 	case !svc.SupportsInPlaceRestoreFor(inst):
 		return service.ErrInPlaceRestoreUnsupported

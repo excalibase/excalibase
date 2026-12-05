@@ -7,6 +7,9 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
@@ -205,7 +208,7 @@ func TestASourceWithReplicasRefusesWhatWouldBreakTheirStream(t *testing.T) {
 		}
 	}
 	createReplica(t, svc)
-	for _, op := range []ProjectOperation{OperationRestore, OperationMajorUpgrade, OperationRotation} {
+	for _, op := range []ProjectOperation{OperationRestore, OperationMajorUpgrade} {
 		_, release, err := svc.holdProject(context.Background(), replicaSrcID, op, requireActive)
 		if !errors.Is(err, ErrSourceStreams) {
 			t.Errorf("%s: err %v", op, err)
@@ -247,5 +250,76 @@ func TestKubernetesReplicaBuild_TheIngressPolicyNamesTheReplicasOwnCluster(t *te
 	got, ok := kube.ReplicaAccess[source.Namespace+"/"+replica.ProjectID]
 	if !ok || got.ReplicaCluster != replica.Infra.PostgresCluster() {
 		t.Fatalf("spec %+v", got)
+	}
+}
+
+// EXC-956 round 2: a replica still copying can be deleted, and the delete ends the build.
+func TestAReplicaStillBuildingCanBeDeletedAndAPrimaryStillCannot(t *testing.T) {
+	svc, _, _ := builtReplicaSetup(t)
+	replica := createReplica(t, svc)
+	stored, _ := svc.store.FindByProjectID(replica.ProjectID)
+	stored.Status = string(domain.StatusProvisioning)
+	if err := svc.store.Update(stored); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.DeprovisionWithOptions(context.Background(), replica.ProjectID, DeprovisionOptions{}); errors.Is(err, storage.ErrProjectBusy) {
+		t.Fatalf("a replica that is copying could not be deleted: %v", err)
+	}
+	after, _ := svc.store.FindByProjectID(replica.ProjectID)
+	if after != nil && after.Status == string(domain.StatusProvisioning) {
+		t.Errorf("the row is still %s", after.Status)
+	}
+}
+
+func failedJoinPod(name string) corev1.Pod {
+	return corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: name, Labels: map[string]string{"cnpg.io/jobRole": "join"}},
+		Status:     corev1.PodStatus{Phase: corev1.PodFailed},
+	}
+}
+
+func TestReplicaWait_FailsFastWhenTheJoinJobKeepsFailing(t *testing.T) {
+	svc, kube, _ := builtReplicaSetup(t)
+	replica := createReplica(t, svc)
+	kube.WildcardPodReady = false
+	kube.PodReady = map[string]bool{}
+	if kube.Pods == nil {
+		kube.Pods = map[string][]corev1.Pod{}
+	}
+	builder := &kubeReplicaBuilder{s: svc, pollEvery: time.Millisecond, refreshEvery: time.Hour}
+	kube.Pods[replica.Namespace] = []corev1.Pod{failedJoinPod("j-1"), failedJoinPod("j-2")}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if err := builder.waitReady(ctx, replica); errors.Is(err, errReplicaJoinFailed) {
+		t.Fatalf("two failed attempts are retried, not fatal: %v", err)
+	}
+	kube.Pods[replica.Namespace] = []corev1.Pod{failedJoinPod("j-1"), failedJoinPod("j-2"), failedJoinPod("j-3")}
+	bounded, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stop()
+	err := builder.waitReady(bounded, replica)
+	if !errors.Is(err, errReplicaJoinFailed) {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func (s *replicaStoreSpy) CreateReplicaWithinLimit(replica *domain.DatabaseInstance, limit int) error {
+	return s.InstanceStore.(storage.ReplicaAdmitter).CreateReplicaWithinLimit(replica, limit)
+}
+
+func (s *replicaStoreSpy) FindReplicasOf(sourceID string) ([]*domain.DatabaseInstance, error) {
+	return s.InstanceStore.(storage.ReplicaReader).FindReplicasOf(sourceID)
+}
+
+// EXC-956 round 2: the write that marks the replica running is pinned to the status it read.
+func TestKubernetesReplicaBuild_TheRunningStatusIsWrittenOnlyWhileTheRowIsStillBuilding(t *testing.T) {
+	svc, _, _ := builtReplicaSetup(t)
+	spy := &replicaStoreSpy{InstanceStore: svc.store}
+	svc.store = spy
+	replica := createReplica(t, svc)
+	if replica.Status != string(domain.StatusActive) {
+		t.Fatalf("status %s", replica.Status)
+	}
+	if len(spy.pinned) != 1 || spy.pinned[0] != string(domain.StatusProvisioning) {
+		t.Fatalf("the activate write was not pinned to PROVISIONING: %v", spy.pinned)
 	}
 }
