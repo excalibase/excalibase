@@ -156,17 +156,19 @@ func sameRanges(observed, want []string) bool {
 	return slices.Equal(left, right)
 }
 
-// serializeWithAllowList takes the project lease while the flag is on, so an
-// open cannot render a list read before a concurrent change records.
-func (s *DBEndpointService) serializeWithAllowList(ctx context.Context, projectID string) (func(), error) {
-	if !s.allowListOn(ctx) && !s.guardOn(ctx) {
+// serializeWithAllowList takes the project lease, so an open cannot render a
+// list read before a concurrent change records. An open (publishing) also
+// takes it with both flags off, so it cannot write the AAAA after an
+// isolation's clear (EXC-921, EXC-925); a close with them off takes none.
+func (s *DBEndpointService) serializeWithAllowList(ctx context.Context, projectID string, op ProjectOperation, publishing bool) (func(), error) {
+	if !publishing && !s.allowListOn(ctx) && !s.guardOn(ctx) {
 		return func() {
 			// Nothing was claimed, so there is nothing to release.
 		}, nil
 	}
-	release, claimed, err := s.claimer.Claim(ctx, projectID, OperationAllowList)
+	release, claimed, err := s.claimer.Claim(ctx, projectID, op)
 	if err != nil {
-		return nil, fmt.Errorf("claim project for %s: %w", OperationAllowList, err)
+		return nil, fmt.Errorf(banClaimFailure, op, err)
 	}
 	if !claimed {
 		return nil, fmt.Errorf("%w (%s)", ErrProjectOperationRunning, projectID)
@@ -202,7 +204,7 @@ func (s *DBEndpointService) SetAllowedSources(ctx context.Context, projectID str
 	if err := s.orgGuard.CheckProject(ctx, projectID); err != nil {
 		return DBAllowListView{}, err
 	}
-	release, err := s.serializeWithAllowList(ctx, projectID)
+	release, err := s.serializeWithAllowList(ctx, projectID, OperationAllowList, true)
 	if err != nil {
 		return DBAllowListView{}, err
 	}
@@ -264,7 +266,7 @@ func (s *DBEndpointService) applyToServices(ctx context.Context, inst *domain.Da
 	if err != nil {
 		return err
 	}
-	return s.publishServicesWith(ctx, inst, endpoint.Port, mongoPort, policy)
+	return s.publishServicesWith(ctx, inst, endpoint.Port, mongoPort, policy, false)
 }
 
 func (s *DBEndpointService) allowListView(ctx context.Context, list domain.DBSourceAllowList) (DBAllowListView, error) {

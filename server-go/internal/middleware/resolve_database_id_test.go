@@ -3,8 +3,10 @@ package middleware
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -41,6 +43,12 @@ func serveResolved(keys KeyResolver, target string) (code int, seen string) {
 	router.Get("/api/projects/{projectId}/schema", handler)
 	router.Get("/projects/{projectId}/info", handler)
 	router.Get("/internal/runtime/projects/{projectId}/status", handler)
+	router.HandleFunc("/functions/v1/{projectId}/http/*", handler)
+	router.HandleFunc("/functions/v1/{projectId}/{fnId}", handler)
+	router.Route("/storage/v1/{projectId}", func(r chi.Router) {
+		r.Get("/buckets/{bucket}/objects", handler)
+		r.Get("/", handler)
+	})
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, target, nil))
 	return recorder.Code, seen
@@ -149,5 +157,117 @@ func TestMetricsKeyBoundToProjMatchesDbPath(t *testing.T) {
 		if !reached {
 			t.Errorf("GET %s: the metrics key was refused", target)
 		}
+	}
+}
+
+// The public per-project routes name the database in the path too (functions and app storage).
+var publicProjectTargets = []string{
+	"/functions/v1/%s/hello",
+	"/functions/v1/%s/http/orders/1",
+	"/storage/v1/%s/buckets/avatars/objects",
+	"/storage/v1/%s",
+}
+
+func TestPublicFunctionAndStoragePathsSeeTheInternalKey(t *testing.T) {
+	for _, pattern := range publicProjectTargets {
+		target := fmt.Sprintf(pattern, "db-abc")
+		if code, seen := serveResolved(legacyKeys(), target); code != http.StatusOK || seen != "proj-abc" {
+			t.Errorf("GET %s: %d, handler saw %q, want proj-abc", target, code, seen)
+		}
+	}
+}
+
+func TestPublicPathsKeepProjIDsAndAnswerUnknownDbIDLikeUnknownProjID(t *testing.T) {
+	for _, pattern := range publicProjectTargets {
+		for _, id := range []string{"proj-abc", "db-zzz", "proj-zzz"} {
+			target := fmt.Sprintf(pattern, id)
+			if code, seen := serveResolved(legacyKeys(), target); code != http.StatusOK || seen != id {
+				t.Errorf("GET %s: %d, handler saw %q, want %q untouched", target, code, seen, id)
+			}
+		}
+	}
+}
+
+func TestPublicPathsRewriteOnlyTheIDSegment(t *testing.T) {
+	router := chi.NewRouter()
+	router.Use(ResolveDatabaseID(legacyKeys()))
+	var fn string
+	router.HandleFunc("/functions/v1/{projectId}/{fnId}", func(w http.ResponseWriter, r *http.Request) {
+		fn = chi.URLParam(r, "fnId")
+	})
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/functions/v1/db-abc/db-abc", nil))
+	if fn != "db-abc" {
+		t.Errorf("function id was rewritten: %q", fn)
+	}
+}
+
+func TestPublicPathsRefuseWhenTheLookupFails(t *testing.T) {
+	keys := &fakeKeys{err: errors.New("platform db down")}
+	for _, pattern := range publicProjectTargets {
+		target := fmt.Sprintf(pattern, "db-abc")
+		if code, seen := serveResolved(keys, target); code != http.StatusServiceUnavailable || seen != "" {
+			t.Errorf("GET %s: %d, handler saw %q; want 503", target, code, seen)
+		}
+	}
+}
+
+func TestEscapedTailsAreKeptWhileTheIDIsRewritten(t *testing.T) {
+	for _, tc := range []struct{ target, wantSplat string }{
+		{"/storage/v1/db-abc/buckets/avatars/objects/a%40b.png", "a%40b.png"},
+		{"/storage/v1/db-abc/buckets/avatars/objects/me%2B2x.png", "me%2B2x.png"},
+		{"/storage/v1/db-abc/buckets/avatars/objects/dir%2Ffile.png", "dir%2Ffile.png"},
+		{"/functions/v1/db-abc/http/a%2Fb", "a%2Fb"},
+		{"/api/projects/db-abc/files/a%40b", "a%40b"},
+	} {
+		var seen, splat string
+		router := chi.NewRouter()
+		router.Use(ResolveDatabaseID(legacyKeys()))
+		handler := func(w http.ResponseWriter, r *http.Request) {
+			seen = chi.URLParam(r, "projectId")
+			splat = chi.URLParam(r, "*")
+		}
+		router.Get("/storage/v1/{projectId}/buckets/{bucket}/objects/*", handler)
+		router.HandleFunc("/functions/v1/{projectId}/http/*", handler)
+		router.Get("/api/projects/{projectId}/files/*", handler)
+		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, tc.target, nil))
+		if seen != "proj-abc" || splat != tc.wantSplat {
+			t.Errorf("GET %s: project %q splat %q, want proj-abc and %q", tc.target, seen, splat, tc.wantSplat)
+		}
+	}
+}
+
+func TestProjIDsNeverReachTheLookupOnAnyPublicPattern(t *testing.T) {
+	keys := &fakeKeys{err: errors.New("platform db down")}
+	for _, pattern := range publicProjectTargets {
+		target := fmt.Sprintf(pattern, "proj-abc")
+		if code, seen := serveResolved(keys, target); code != http.StatusOK || seen != "proj-abc" {
+			t.Errorf("GET %s: %d saw %q, want 200 proj-abc", target, code, seen)
+		}
+	}
+	if len(keys.asked) != 0 {
+		t.Errorf("proj- ids were looked up: %v", keys.asked)
+	}
+}
+
+func TestMalformedDatabaseIDsAreNeverLookedUp(t *testing.T) {
+	keys := legacyKeys()
+	for _, id := range []string{"db-" + strings.Repeat("a", 65), "db-" + strings.Repeat("a", 62), "db-a.b", "db-a:b", "db-a$b"} {
+		serveResolved(keys, "/functions/v1/"+id+"/hello")
+	}
+	if len(keys.asked) != 0 {
+		t.Errorf("malformed ids reached the lookup: %v", keys.asked)
+	}
+	serveResolved(keys, "/functions/v1/db-"+strings.Repeat("a", 61)+"/hello")
+	if len(keys.asked) != 1 {
+		t.Errorf("a 64-char id (db- and 61 more) must be looked up, asked %v", keys.asked)
+	}
+}
+
+func TestAnEscapedIDSegmentIsNeverLookedUp(t *testing.T) {
+	keys := legacyKeys()
+	serveResolved(keys, "/storage/v1/db%2Dabc/buckets/avatars/objects")
+	serveResolved(keys, "/api/projects/db%2Dabc/schema")
+	if len(keys.asked) != 0 {
+		t.Errorf("an escaped id reached the lookup: %v", keys.asked)
 	}
 }

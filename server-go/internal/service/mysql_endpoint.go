@@ -75,6 +75,9 @@ func (s *DBEndpointService) mysqlEndpoints(ctx context.Context, inst *domain.Dat
 		}
 	}
 	view.Enabled, view.Host, view.Port = endpoint.PublicEnabled, host, endpoint.Port
+	if err := s.addIPv6View(ctx, inst, &view); err != nil {
+		return DBEndpointView{}, err
+	}
 	if endpoint.Port > 0 {
 		view.Connection.RequireTLS = mysqlEndpointString(host, endpoint.Port, inst.Username, inst.DatabaseName)
 	}
