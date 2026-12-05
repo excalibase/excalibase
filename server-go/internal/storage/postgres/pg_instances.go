@@ -21,32 +21,37 @@ const uniqueViolation = "23505"
 // conflict, never an overwrite: the row belongs to whoever registered it and
 // repointing it would move a live tenant's database to another org.
 func (s *Store) Create(inst *domain.DatabaseInstance) error {
-	if inst.OrgID == "" {
-		return insertInstance(s.db, inst)
-	}
-	// Under the lock an org delete takes, so a project cannot land in an org
-	// that is being deleted (EXC-760).
 	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("begin project create: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
+	// Under the lock an org delete takes, so a project cannot land in an org
+	// that is being deleted (EXC-760).
 	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock($1, hashtext($2))`,
 		orgProjectLimitLockSpace, inst.OrgID); err != nil {
 		return fmt.Errorf("lock org project slots: %w", err)
 	}
-	if err := s.admitInsert(context.Background(), tx, inst); err != nil {
+	if err := s.admitInsert(context.Background(), tx, inst, ""); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
 // insertInstance writes the row through the given executor, so the same INSERT
-// serves a plain Create and the org-limit transaction in pg_instances_limit.go.
-func insertInstance(q execQuerier, inst *domain.DatabaseInstance) error {
+// serves a plain Create and the org-limit transaction in pg_instances_limit.go. A row made
+// without a container (the legacy path) gets the container it shares an id with; the v2 writer
+// names the container it adds the database to.
+func insertInstance(q execQuerier, inst *domain.DatabaseInstance, containerID string) error {
 	parameters, err := encodeParameters(inst.Parameters)
 	if err != nil {
 		return err
+	}
+	if containerID == "" {
+		containerID, err = ensureContainer(q, newContainer{projectID: inst.ProjectID, orgID: inst.OrgID, ownerID: inst.OwnerID, name: inst.ProjectName, namespace: inst.Namespace, status: inst.Status, created: flexTimePtr(inst.CreatedAt)})
+		if err != nil {
+			return err
+		}
 	}
 	mode := inst.DeploymentMode
 	if mode == "" {
@@ -70,8 +75,9 @@ func insertInstance(q execQuerier, inst *domain.DatabaseInstance) error {
 			pause_attempts, pause_last_attempt_at, pause_backup_id, pause_backup_at,
 			created_at, updated_at, last_health_check,
 			storage_class, parameters,
-			deletion_scheduled_at, deletion_due_at, storage_size, no_database, mysql_version, copies
-		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,$49,$50,$51,$52,$53,$54,$55,$56,$57,$58,$59,$60)`,
+			deletion_scheduled_at, deletion_due_at, storage_size, no_database, mysql_version, copies, container_id,
+			cluster_name, vault_key, cdc_key, backup_prefix, secret_prefix, host_label
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42,$43,$44,$45,$46,$47,$48,$49,$50,$51,$52,$53,$54,$55,$56,$57,$58,$59,$60,$61,$62,$63,$64,$65,$66,$67)`,
 		inst.ProjectID, inst.ProjectName, inst.OrgID, inst.OwnerID, inst.DBType, inst.Tier, inst.Namespace,
 		mode,
 		inst.Host, inst.ReadOnlyHost, inst.Port, inst.DatabaseName, inst.Username,
@@ -90,6 +96,9 @@ func insertInstance(q execQuerier, inst *domain.DatabaseInstance) error {
 		flexTimePtr(inst.CreatedAt), flexTimePtr(inst.UpdatedAt), flexTimePtr(inst.LastHealthCheck),
 		inst.StorageClass, parameters,
 		inst.DeletionScheduledAt, inst.DeletionDueAt, inst.StorageSize, inst.NoDatabase, inst.MySQLVersion, inst.Copies,
+		containerID,
+		infraNameArg(inst.Infra.ClusterName), infraNameArg(inst.Infra.VaultKey), infraNameArg(inst.Infra.CDCKey),
+		infraNameArg(inst.Infra.BackupPrefix), infraNameArg(inst.Infra.SecretPrefix), infraNameArg(inst.Infra.HostLabel),
 	)
 	var pqErr *pq.Error
 	if errors.As(err, &pqErr) && string(pqErr.Code) == uniqueViolation {
@@ -211,28 +220,26 @@ func (s *Store) UpdateStorageSizeIfStatus(projectID, size, expected string) erro
 // allows"; a non-empty one additionally pins the write to that status.
 func (s *Store) update(inst *domain.DatabaseInstance, expectedStatus string) error {
 	ctx := context.Background()
-	if !s.budget.Active(ctx) {
-		return updateInstance(s.db, inst, expectedStatus)
-	}
-	return s.updateAdmitted(ctx, inst, expectedStatus)
-}
-
-// updateAdmitted is update with the growth it causes admitted under the org lock
-// first: a paused database that resumes takes its CPU and memory back.
-func (s *Store) updateAdmitted(ctx context.Context, inst *domain.DatabaseInstance, expectedStatus string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin project update: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
-	orgID, err := projectOrg(tx, inst.ProjectID)
-	if err != nil {
-		return err
-	}
-	if err := s.admitStatusChange(ctx, tx, orgID, inst); err != nil {
-		return err
+	// With the plan budget on, the growth the change causes is admitted under the org lock first:
+	// a paused database that resumes takes its CPU and memory back.
+	if s.budget.Active(ctx) {
+		orgID, err := projectOrg(tx, inst.ProjectID)
+		if err != nil {
+			return err
+		}
+		if err := s.admitStatusChange(ctx, tx, orgID, inst); err != nil {
+			return err
+		}
 	}
 	if err := updateInstance(tx, inst, expectedStatus); err != nil {
+		return err
+	}
+	if err := mirrorContainer(tx, inst.ProjectID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -402,6 +409,9 @@ func (s *Store) BeginDeletion(projectID string, deleteBackups *bool) (bool, erro
 		projectID, string(domain.StatusDeleting), effective); err != nil {
 		return false, fmt.Errorf("claim project for deletion: %w", err)
 	}
+	if err := mirrorContainer(tx, projectID); err != nil {
+		return false, err
+	}
 	return effective, tx.Commit()
 }
 
@@ -423,7 +433,12 @@ func effectiveBackupIntent(projectID, status string, recorded bool, requested *b
 // RecordDeletionFailure stores how far a teardown got. See
 // storage.InstanceStore.
 func (s *Store) RecordDeletionFailure(projectID string, status domain.ProvisioningStage, step, reason string) error {
-	res, err := s.db.Exec(`
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin record deletion failure: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
+	res, err := tx.Exec(`
 		UPDATE database_instances
 		SET status = $2, current_stage = $2, deletion_step = $3, deletion_error = $4,
 		    failure_reason = CASE WHEN $2 = $5 THEN $4 ELSE failure_reason END,
@@ -441,7 +456,10 @@ func (s *Store) RecordDeletionFailure(projectID string, status domain.Provisioni
 	if affected == 0 {
 		return fmt.Errorf("%w: %s", storage.ErrProjectNotDeleting, projectID)
 	}
-	return nil
+	if err := mirrorContainer(tx, projectID); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // RecordRestoreInterrupted leaves the reason a restore stopped on the target
@@ -514,7 +532,8 @@ const pgInstanceColumns = `
 	pause_attempts, pause_last_attempt_at, pause_backup_id, pause_backup_at,
 	created_at, updated_at, last_health_check,
 	storage_class, parameters,
-	deletion_scheduled_at, deletion_due_at, storage_size, no_database, mysql_version, copies`
+	deletion_scheduled_at, deletion_due_at, storage_size, no_database, mysql_version, copies,
+	cluster_name, vault_key, cdc_key, backup_prefix, secret_prefix, host_label`
 
 const (
 	findInstanceByProjectIDSQL = `SELECT
@@ -534,7 +553,8 @@ const (
 	pause_attempts, pause_last_attempt_at, pause_backup_id, pause_backup_at,
 	created_at, updated_at, last_health_check,
 	storage_class, parameters,
-	deletion_scheduled_at, deletion_due_at, storage_size, no_database, mysql_version, copies
+	deletion_scheduled_at, deletion_due_at, storage_size, no_database, mysql_version, copies,
+	cluster_name, vault_key, cdc_key, backup_prefix, secret_prefix, host_label
 	FROM database_instances WHERE project_id = $1`
 	findAllInstancesSQL = `SELECT
 	project_id, project_name, org_id, owner_id, database_type, tier, namespace,
@@ -553,7 +573,8 @@ const (
 	pause_attempts, pause_last_attempt_at, pause_backup_id, pause_backup_at,
 	created_at, updated_at, last_health_check,
 	storage_class, parameters,
-	deletion_scheduled_at, deletion_due_at, storage_size, no_database, mysql_version, copies
+	deletion_scheduled_at, deletion_due_at, storage_size, no_database, mysql_version, copies,
+	cluster_name, vault_key, cdc_key, backup_prefix, secret_prefix, host_label
 	FROM database_instances`
 	findInstancesByOwnerSQL = `SELECT
 	project_id, project_name, org_id, owner_id, database_type, tier, namespace,
@@ -572,7 +593,8 @@ const (
 	pause_attempts, pause_last_attempt_at, pause_backup_id, pause_backup_at,
 	created_at, updated_at, last_health_check,
 	storage_class, parameters,
-	deletion_scheduled_at, deletion_due_at, storage_size, no_database, mysql_version, copies
+	deletion_scheduled_at, deletion_due_at, storage_size, no_database, mysql_version, copies,
+	cluster_name, vault_key, cdc_key, backup_prefix, secret_prefix, host_label
 	FROM database_instances WHERE owner_id = $1`
 )
 
@@ -589,7 +611,13 @@ func (s *Store) FindByProjectIDContext(ctx context.Context, projectID string) (*
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
-	return inst, err
+	if err != nil {
+		return nil, err
+	}
+	if err := storage.RequireInfraNames(inst, &s.infraNames); err != nil {
+		return nil, err
+	}
+	return inst, nil
 }
 
 func (s *Store) FindAll() ([]*domain.DatabaseInstance, error) {
@@ -610,7 +638,8 @@ func (s *Store) FindAll() ([]*domain.DatabaseInstance, error) {
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate rows: %w", err)
 	}
-	return result, nil
+	rows.Close()
+	return storage.ServableInstances(result, &s.infraNames), nil
 }
 
 // projectOwnedTables hold a project's configuration, grants and credentials.
@@ -699,7 +728,11 @@ func (s *Store) Delete(projectID string) error {
 
 	// The database row, then its container, as a member add locks them, so a delete and an add
 	// (or two sibling deletes) see one another instead of each missing the other.
-	if _, err := tx.Exec(`SELECT 1 FROM projects WHERE id = (SELECT container_id FROM database_instances WHERE project_id = $1 FOR UPDATE) FOR UPDATE`, projectID); err != nil {
+	var containerID sql.NullString
+	if err := tx.QueryRow(`SELECT container_id FROM database_instances WHERE project_id = $1 FOR UPDATE`, projectID).Scan(&containerID); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("lock the database row of %s: %w", projectID, err)
+	}
+	if _, err := tx.Exec(`SELECT 1 FROM projects WHERE id = $1 FOR UPDATE`, containerID.String); err != nil {
 		return fmt.Errorf("lock the container of %s: %w", projectID, err)
 	}
 	for _, table := range projectOwnedTables {
@@ -712,6 +745,11 @@ func (s *Store) Delete(projectID string) error {
 	}
 	if _, err := tx.Exec(`DELETE FROM database_instances WHERE project_id = $1`, projectID); err != nil {
 		return fmt.Errorf("delete project row: %w", err)
+	}
+	if containerID.Valid {
+		if err := settleContainerAfterDelete(tx, projectID, containerID.String); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -734,10 +772,12 @@ func (s *Store) FindByOwner(ownerID string) ([]*domain.DatabaseInstance, error) 
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("iterate rows: %w", err)
 	}
-	return result, nil
+	rows.Close()
+	return storage.ServableInstances(result, &s.infraNames), nil
 }
 
 func scanInstanceFrom(s scanner) (*domain.DatabaseInstance, error) {
+	var infra infraColumns
 	var inst domain.DatabaseInstance
 	var port sql.NullInt64
 	var delProt, poolerEn, netPol, autoUpgrade, backupEn sql.NullBool
@@ -773,10 +813,12 @@ func scanInstanceFrom(s scanner) (*domain.DatabaseInstance, error) {
 		&createdAt, &updatedAt, &lastHealth,
 		&inst.StorageClass, &parameters,
 		&deletionScheduledAt, &deletionDueAt, &inst.StorageSize, &inst.NoDatabase, &inst.MySQLVersion, &copies,
+		&infra.cluster, &infra.vault, &infra.cdc, &infra.backup, &infra.secret, &infra.host,
 	)
 	if err != nil {
 		return nil, err
 	}
+	inst.Infra = infra.names()
 	if inst.Parameters, err = decodeParameters(parameters); err != nil {
 		return nil, fmt.Errorf("project %s: %w", inst.ProjectID, err)
 	}
@@ -917,4 +959,53 @@ func nullTimePtr(n sql.NullTime) *time.Time {
 	}
 	t := n.Time.UTC()
 	return &t
+}
+
+// infraNameArg writes an unset name as NULL, so the insert trigger fills the
+// project id derivation for a row written without names.
+func infraNameArg(name string) any {
+	if name == "" {
+		return nil
+	}
+	return name
+}
+
+// infraColumns are the stored names as the table holds them: a NULL or empty
+// one is read as missing, never guessed.
+type infraColumns struct{ cluster, vault, cdc, backup, secret, host sql.NullString }
+
+func (c infraColumns) names() domain.InfraNames {
+	return domain.InfraNames{
+		ClusterName: c.cluster.String, VaultKey: c.vault.String, CDCKey: c.cdc.String,
+		BackupPrefix: c.backup.String, SecretPrefix: c.secret.String, HostLabel: c.host.String,
+	}
+}
+
+// ObserveInfraNames is told of every database whose stored infra names went
+// missing (each time a read skips or refuses it) and when they are back. What
+// was found before the observer arrived is reported to it at once.
+func (s *Store) ObserveInfraNames(observer storage.InfraNamesObserver) {
+	s.infraNames.Observe(observer)
+}
+
+// NamelessProjectIDs are the org's databases that reads skip because a stored
+// infra name is missing or empty.
+func (s *Store) NamelessProjectIDs(orgID string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT project_id FROM database_instances WHERE org_id = $1
+		AND (COALESCE(cluster_name, '') = '' OR COALESCE(vault_key, '') = '' OR COALESCE(cdc_key, '') = ''
+		  OR COALESCE(backup_prefix, '') = '' OR COALESCE(secret_prefix, '') = '' OR COALESCE(host_label, '') = '')
+		ORDER BY project_id`, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }

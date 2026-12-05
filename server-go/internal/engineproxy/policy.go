@@ -61,6 +61,13 @@ type Policy struct {
 	// StatsContainers are the platform's own containers, by exact name, whose
 	// stats and state host monitoring reads (stats.go).
 	StatsContainers []string
+	// AppDiskRoot is the host directory (as the engine sees it) that holds one directory per app disk,
+	// on a mount that is noexec, nosuid and nodev: on Docker there is no per-mount noexec, so each disk
+	// volume is a bind of its own directory there (EXC-844). Empty on Podman, which mounts the option.
+	AppDiskRoot string
+	// RequireAppDiskRoot refuses an app disk when no root is set: on Docker it would be an executable volume
+	// (EXC-844). Set wherever the engine is Docker and volumes are admitted.
+	RequireAppDiskRoot bool
 	// TenantMembers are the platform's own containers, by exact name, that may reach a tenant
 	// database across the tenants' shared bridge; the host firewall lets only them and the CDC
 	// watchers through (members.go, EXC-683).
@@ -68,6 +75,9 @@ type Policy struct {
 	// FenceProjectBridges admits a project network only where the host firewall covers it (EXC-687).
 	FenceProjectBridges bool
 }
+
+// ComponentFunctionRuntime marks a project's function runtime and the network made for it.
+const ComponentFunctionRuntime = "function-runtime"
 
 // FunctionNetworkPrefix follows the network prefix in the name of every function runtime's own network.
 const FunctionNetworkPrefix = "fn-"
@@ -446,6 +456,37 @@ func checkBinds(p Policy, value any) error {
 		}
 		if err := p.checkVolumeName(source); err != nil {
 			return err
+		}
+		if err := checkBindOptions(bind); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// bindOptions are what a bind may say about itself: a disk a customer can write is noexec, nosuid and
+// nodev, so a file on it cannot be run (EXC-844). Anything else, exec and suid and dev included, is refused.
+var (
+	bindOptionsAllowed  = map[string]bool{"rw": true, "ro": true, "noexec": true, "nosuid": true, "nodev": true}
+	bindOptionsRequired = []string{"noexec", "nosuid", "nodev"}
+)
+
+// checkBindOptions reads the options of "name:/target:options". A bind with none is the engine's plain mount.
+func checkBindOptions(bind string) error {
+	parts := strings.SplitN(bind, ":", 3)
+	if len(parts) < 3 {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, option := range strings.Split(parts[2], ",") {
+		if !bindOptionsAllowed[option] {
+			return refuse("bind %q has the option %q; only rw, ro, noexec, nosuid and nodev are admitted", bind, option)
+		}
+		seen[option] = true
+	}
+	for _, option := range bindOptionsRequired {
+		if !seen[option] {
+			return refuse("bind %q lacks the option %q; a bind that sets options sets noexec, nosuid and nodev", bind, option)
 		}
 	}
 	return nil

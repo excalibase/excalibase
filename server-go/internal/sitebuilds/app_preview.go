@@ -222,9 +222,11 @@ func (s *Service) failPreviewRow(ctx context.Context, projectID, previewID, reas
 	}
 }
 
-// appGone is an open refused because the app is missing, being deleted, or went while the preview was made.
+// appGone is an open refused because the app is missing, being deleted, or went while the preview was made, or its
+// project is suspended or going away: a late push opens nothing the project's stop would never see.
 func appGone(err error) bool {
-	return errors.Is(err, apppreviews.ErrNotFound) || errors.Is(err, apphost.ErrAppNotFound) || errors.Is(err, apppreviews.ErrAppDeleting)
+	return errors.Is(err, apppreviews.ErrNotFound) || errors.Is(err, apphost.ErrAppNotFound) || errors.Is(err, apppreviews.ErrAppDeleting) ||
+		errors.Is(err, apppreviews.ErrProjectNotServing)
 }
 
 // refusedAppPreview is a refusal the pull request is told about instead of an error to retry.

@@ -160,6 +160,8 @@ type ProvisioningService struct {
 	credVerifier RoleCredentialVerifier
 	// flags are the dark-feature switches; nil reads as all off.
 	flags features.Flags
+	// documentPermissions are the saved permissions a DocumentDB declaration is judged against.
+	documentPermissions DocumentPermissionSource
 	// documentSync remembers what the engine-record sync last said of each project.
 	documentSync documentSyncState
 	// documentRecordBudget replaces the default time one project's record work may take; tests only.
@@ -771,6 +773,7 @@ func (s *ProvisioningService) prepareProvisioning(ctx context.Context, req *doma
 	namespace := fmt.Sprintf("%s-%s", req.OrgID, projectRef)
 	inst := &domain.DatabaseInstance{
 		ProjectID:      projectRef,
+		Infra:          domain.NewInfraNames(projectRef),
 		ProjectName:    req.ProjectName,
 		OrgID:          req.OrgID,
 		OwnerID:        req.OwnerID,
@@ -1173,7 +1176,7 @@ func applyProvisioningResult(inst *domain.DatabaseInstance, req domain.Provision
 		// MOCO's metrics are scraped through its PodMonitors, not this field.
 		return
 	}
-	inst.MetricsEndpoint = fmt.Sprintf("http://%s-postgres-1.%s.svc.cluster.local:9187/metrics", req.ProjectName, inst.Namespace)
+	inst.MetricsEndpoint = fmt.Sprintf("http://%s.%s.svc.cluster.local:9187/metrics", inst.Infra.PostgresPrimaryPod(), inst.Namespace)
 }
 
 var (

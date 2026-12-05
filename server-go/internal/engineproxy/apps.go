@@ -3,6 +3,8 @@ package engineproxy
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -129,6 +131,9 @@ func (p Policy) CheckNetworkCreate(body []byte) error {
 	if err := p.requireManagedLabel("network", create["Labels"]); err != nil {
 		return err
 	}
+	if err := p.checkFunctionNetworkLabel(name, create["Labels"]); err != nil {
+		return err
+	}
 	if err := checkFields("network create", create, networkCreateFields, p); err != nil {
 		return err
 	}
@@ -136,6 +141,23 @@ func (p Policy) CheckNetworkCreate(body []byte) error {
 		return err
 	}
 	return p.checkProjectBridge(name, create)
+}
+
+// checkFunctionNetworkLabel keeps the function-runtime label and the function network name together:
+// a join is admitted on the label, so a network that has one without the other is never made.
+func (p Policy) checkFunctionNetworkLabel(name string, raw any) error {
+	labels, _ := raw.(map[string]any)
+	named := p.isFunctionNetwork(name)
+	labeled := labels[componentLabel] == ComponentFunctionRuntime
+	if named != labeled {
+		return refuse("network %q: the %s=%s label and a name under %s%s go together", name, componentLabel, ComponentFunctionRuntime, p.NetworkPrefix, FunctionNetworkPrefix)
+	}
+	return nil
+}
+
+func (p Policy) isFunctionNetwork(name string) bool {
+	prefix := p.NetworkPrefix + FunctionNetworkPrefix
+	return p.NetworkPrefix != "" && strings.HasPrefix(name, prefix) && len(name) > len(prefix)
 }
 
 // checkProjectBridge: a bridge name is only ever the network's own, and under the fence a
@@ -267,6 +289,7 @@ var volumeCreateFields = map[string]func(Policy, any) error{
 		}
 		return nil
 	},
+	"DriverOpts": allow, // pinned by checkAppDiskOpts
 }
 
 // CheckVolumeCreate admits a plain local volume named under the volume prefix.
@@ -288,7 +311,47 @@ func (p Policy) CheckVolumeCreate(body []byte) error {
 	if err := requireVolumeOwner(create["Labels"]); err != nil {
 		return err
 	}
+	if err := p.checkAppDiskOpts(name, create); err != nil {
+		return err
+	}
 	return checkFields("volume create", create, volumeCreateFields, p)
+}
+
+// isAppDiskCreate: the volume's labels name an app and no build, as every app disk's do. An app build's
+// work volume names both and is scratch space, not a disk.
+func isAppDiskCreate(create map[string]any) bool {
+	labels, _ := create["Labels"].(map[string]any)
+	app, _ := labels[AppDiskLabel].(string)
+	build, _ := labels[BuildLabel].(string)
+	return app != "" && build == ""
+}
+
+// checkAppDiskOpts: with a disk root an app disk is a bind of its own directory there, with nothing
+// else set; without one, or for any other volume, no driver options are admitted at all. A disk that
+// named another device (or none) would be an executable disk, or the host's own files.
+func (p Policy) checkAppDiskOpts(name string, create map[string]any) error {
+	opts, set := create["DriverOpts"]
+	if p.AppDiskRoot == "" && p.RequireAppDiskRoot && isAppDiskCreate(create) {
+		return refuse("an app disk needs the noexec app disk root (PROXY_APP_DISK_ROOT; run deploy/single-host/app-disk-root.sh)")
+	}
+	pinned := p.AppDiskRoot != "" && isAppDiskCreate(create)
+	if !pinned {
+		if set && !isZero(opts) {
+			return refuse("a volume takes no driver options")
+		}
+		return nil
+	}
+	got, _ := opts.(map[string]any)
+	want := map[string]any{"type": "none", "o": "bind", "device": p.AppDiskRoot + "/" + name}
+	if len(got) != len(want) {
+		return refuse("an app disk is a bind of %s/%s and sets nothing more", p.AppDiskRoot, name)
+	}
+	for key, value := range want {
+		if got[key] != value {
+			return refuse("an app disk is a bind of %s/%s and sets nothing more", p.AppDiskRoot, name)
+		}
+	}
+	return nil
 }
 
 func checkFields(what string, body map[string]any, fields map[string]func(Policy, any) error, p Policy) error {
@@ -318,11 +381,28 @@ func (p Policy) requireManagedLabel(what string, raw any) error {
 	return nil
 }
 
-// checkFunctionCaller admits the function caller on a function runtime's own network alone.
-func (p Policy) checkFunctionCaller(network string) error {
-	prefix := p.NetworkPrefix + FunctionNetworkPrefix
-	if p.NetworkPrefix == "" || !strings.HasPrefix(network, prefix) || len(network) <= len(prefix) {
+// checkFunctionCaller admits the function caller on a function runtime's own network alone: the name
+// is the runtime's and the network carries the managed and function-runtime labels, which only the
+// engine's own runtime creates. A network the engine cannot read is not admitted; one that is gone is
+// refused on a join and forwarded on a leave, where the engine's answer says so.
+func (h *Handler) checkFunctionCaller(ctx context.Context, network string, disconnect bool) error {
+	p := h.policy
+	if !p.isFunctionNetwork(network) {
 		return refuse("%s may join only function runtime networks, not %q", p.FunctionCaller, network)
+	}
+	var found struct{ Labels map[string]string }
+	err := h.inspect(ctx, "/networks/"+url.PathEscape(network), &found)
+	if errors.Is(err, errNoSuchThing) && disconnect {
+		return nil
+	}
+	if errors.Is(err, errNoSuchThing) {
+		return refuse("%s may join only function runtime networks, and %q does not exist", p.FunctionCaller, network)
+	}
+	if err != nil {
+		return fmt.Errorf("read network %q: %w", network, err)
+	}
+	if found.Labels[p.ManagedLabel] != "true" || found.Labels[componentLabel] != ComponentFunctionRuntime {
+		return refuse("%s may join only function runtime networks, and %q is not one", p.FunctionCaller, network)
 	}
 	return nil
 }
@@ -361,7 +441,7 @@ func checkManagedFilter(query url.Values, label string) error {
 // authorizeApps decides the app-hosting calls; handled is false for any other path.
 func (h *Handler) authorizeApps(r *http.Request, api string) (handled bool, err error) {
 	switch {
-	case api == "/info":
+	case api == infoPath:
 		return true, methodOnly(r, http.MethodGet)
 	case api == "/containers/json" && r.Method == http.MethodGet:
 		return true, checkManagedFilter(r.URL.Query(), h.policy.ManagedLabel)
@@ -438,7 +518,7 @@ func (h *Handler) checkMember(r *http.Request, network string, body []byte, disc
 		return nil
 	}
 	if h.policy.FunctionCaller != "" && container == h.policy.FunctionCaller {
-		return h.policy.checkFunctionCaller(network)
+		return h.checkFunctionCaller(r.Context(), network, disconnect)
 	}
 	if !disconnect {
 		if err := h.checkBuildEgressMember(r, network, container); err != nil {

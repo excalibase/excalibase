@@ -70,6 +70,10 @@ const (
 	// DBAllowList is the per-project list of addresses that may reach the
 	// public database port, and its Studio card and MCP tools (EXC-665).
 	DBAllowList Feature = "dballowlist"
+	// DBGuard is per-database blocked addresses: administrators ban client
+	// addresses at one database's public port, rendered as a Cilium deny list,
+	// with its Studio card and MCP tool (EXC-923). Needs DB_EDGE_DATAPATH=cilium.
+	DBGuard Feature = "dbguard"
 	// DBReadAddress is a database's read-only address to its replicas, internal
 	// and on its own public port, and its Studio card (EXC-666).
 	DBReadAddress Feature = "dbreadaddress"
@@ -213,6 +217,11 @@ const (
 	// terminating (EXC-917). The storage class must support it (a CSI driver;
 	// local-path does). Existing disks keep their mode until they are copied.
 	AppDiskRWOP Feature = "appdiskrwop"
+	// AppDiskPreparedSwitch gets everything ready before an app with a disk
+	// switches, so the gap while its one writer is swapped is only the stop and
+	// the start: the new image is pulled on the node, or the new container made,
+	// while the old copy still serves (EXC-917). Off: the old copy stops first.
+	AppDiskPreparedSwitch Feature = "appdiskpreparedswitch"
 	// AccessKeys makes a new personal access token an access key: a public ID
 	// beside a secret shown once (EXC-763). Off: new tokens stay "excb_"
 	// bearer tokens. Keys already minted keep authenticating either way.
@@ -261,7 +270,7 @@ const (
 
 // All is every declared feature; Studio is told the state of each.
 func All() []Feature {
-	return []Feature{MCP, Pipeline, AppStorage, MySQL, MySQLPITR, SlowQueries, Backfill, RequestMetrics, Advisors, MetricsEndpoint, LogRetention, LogDrains, AuthOAuth, AuthOTP, AuthUser, AuthGuest, HostMetrics, SitesServer, AuthHooks, AuthMFA, DBAllowList, DBReadAddress, DBReadRole, DBHA, DBCopy, MajorUpgrade, TemplateCatalog, HostLogs, SingleHostBuilds, AppGitBuilds, LogDeletion, S3, SitePreviews, AppPreviews, ProxyBlock, SignupGuard, OneTimeCredentials, WALArchiveAlert, FreeWALUpload, FunctionInvoke, StudioV2, AppRuntimeLogin, MCPConfirm, FunctionHTMLGuard, AppImagePin, CrashLoopGuard, SuspensionEmails, SelfHeal, NetMeter, LimitedTrial, BehaviourReview, AdminAnalytics, Credits, PlanBudget, CreditBurn, FreeLimits, MaintenanceUpdates, AccessKeys, ProjectStoreShadow, AttackView, FailedRetry, ProjectContainers, AppDiskRWOP, TunnelTemplate, DocumentDBEngine, FunctionRuntimeDocker, DocumentDBRealtime}
+	return []Feature{MCP, Pipeline, AppStorage, MySQL, MySQLPITR, SlowQueries, Backfill, RequestMetrics, Advisors, MetricsEndpoint, LogRetention, LogDrains, AuthOAuth, AuthOTP, AuthUser, AuthGuest, HostMetrics, SitesServer, AuthHooks, AuthMFA, DBAllowList, DBGuard, DBReadAddress, DBReadRole, DBHA, DBCopy, MajorUpgrade, TemplateCatalog, HostLogs, SingleHostBuilds, AppGitBuilds, LogDeletion, S3, SitePreviews, AppPreviews, ProxyBlock, SignupGuard, OneTimeCredentials, WALArchiveAlert, FreeWALUpload, FunctionInvoke, StudioV2, AppRuntimeLogin, MCPConfirm, FunctionHTMLGuard, AppImagePin, CrashLoopGuard, SuspensionEmails, SelfHeal, NetMeter, LimitedTrial, BehaviourReview, AdminAnalytics, Credits, PlanBudget, CreditBurn, FreeLimits, MaintenanceUpdates, AccessKeys, ProjectStoreShadow, AttackView, FailedRetry, ProjectContainers, AppDiskRWOP, TunnelTemplate, DocumentDBEngine, FunctionRuntimeDocker, AppDiskPreparedSwitch, DocumentDBRealtime}
 }
 
 type Flags interface {

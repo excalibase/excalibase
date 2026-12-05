@@ -77,6 +77,7 @@ func (s *ProvisioningService) provisionWithoutDatabase(ctx context.Context, req 
 	}
 	inst := &domain.DatabaseInstance{
 		ProjectID:      projectRef,
+		Infra:          domain.NewInfraNames(projectRef),
 		ProjectName:    req.ProjectName,
 		OrgID:          req.OrgID,
 		OwnerID:        req.OwnerID,

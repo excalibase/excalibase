@@ -40,7 +40,7 @@ func setupLeasedOpsTest(t *testing.T) (*ProvisioningService, *storage.FileSystem
 	t.Helper()
 	svc, store, mock := setupOpsTest(t)
 	cluster := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{
-		ProjectID: testOpsDB, Namespace: testOpsDBNS,
+		ProjectID: testOpsDB, Infra: domain.NewInfraNames(testOpsDB), Namespace: testOpsDBNS,
 		Tier: config.TierConfig{Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5"},
 	})
 	if err := mock.ApplyCRD(context.Background(), k8s.CNPGClusterGVR, testOpsDBNS, cluster); err != nil {

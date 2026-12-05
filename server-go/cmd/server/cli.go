@@ -307,12 +307,13 @@ func saveRecoveredInstances(sqlStore *pgstore.Store, discovered []discoveredInst
 		orgID := strings.TrimSuffix(d.Namespace, "-"+d.ProjectID)
 		inst := &domain.DatabaseInstance{
 			ProjectID:    d.ProjectID,
+			Infra:        domain.NewInfraNames(d.ProjectID),
 			OrgID:        orgID,
 			DBType:       domain.PostgreSQL,
 			Tier:         domain.Free,
 			Namespace:    d.Namespace,
 			Host:         d.Host,
-			ReadOnlyHost: fmt.Sprintf("%s-postgres-r.%s.svc.cluster.local", d.ProjectID, d.Namespace),
+			ReadOnlyHost: domain.NewInfraNames(d.ProjectID).PostgresService("r") + "." + d.Namespace + ".svc.cluster.local",
 			Port:         &port,
 			DatabaseName: d.DBName,
 			Username:     "app",

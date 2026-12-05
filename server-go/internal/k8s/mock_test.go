@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -88,7 +89,7 @@ func TestMockClientCRDLifecycle(t *testing.T) {
 	ctx := context.Background()
 
 	obj := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
-		ProjectID: "t", Namespace: "ns",
+		ProjectID: "t", Infra: domain.NewInfraNames("t"), Namespace: "ns",
 		Tier: config.TierConfig{Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5"},
 	})
 
@@ -138,7 +139,7 @@ func TestMockClientSetupPostgreSQLMock(t *testing.T) {
 }
 
 func TestBuildManualBackup(t *testing.T) {
-	obj := BuildManualBackup("db", "ns", "db-backup-20260326")
+	obj := BuildManualBackup(domain.NewInfraNames("db"), "ns", "db-backup-20260326")
 	meta := obj.Object["metadata"].(map[string]interface{})
 	if meta["name"] != "db-backup-20260326" {
 		t.Errorf("name: got %v", meta["name"])
@@ -184,7 +185,7 @@ func TestMockClientUpdateCRD(t *testing.T) {
 	m := NewMockClient()
 	ctx := context.Background()
 	obj := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
-		ProjectID: "t", Namespace: "ns",
+		ProjectID: "t", Infra: domain.NewInfraNames("t"), Namespace: "ns",
 		Tier: config.TierConfig{Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5"},
 	})
 

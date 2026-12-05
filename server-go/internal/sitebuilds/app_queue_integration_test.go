@@ -67,10 +67,11 @@ func count(t *testing.T, h *sitebuildstest.Harness, query string, args ...any) i
 
 func TestMigration_AppGitBuilds(t *testing.T) {
 	h := sitebuildstest.New(t, sitebuildstest.Options{})
+	h.EnsureProject("proj-other")
 	appID := h.AddApp(h.Project)
 	const insert = `INSERT INTO site_builds (id, kind, site_id, app_id, project_id, status, trigger, commit_sha, settings,
-		cpu_millis, memory, disk, timeout_seconds, project_concurrency, requested_by)
-		VALUES ($1, $2, $3, $4, $5, 'QUEUED', 'push', 'x', '{}', 1, '1Gi', '1Gi', 1, 1, 'u')`
+		cpu_millis, memory, disk, timeout_seconds, project_concurrency, requested_by, container_id)
+		VALUES ($1, $2, $3, $4, $5, 'QUEUED', 'push', 'x', '{}', 1, '1Gi', '1Gi', 1, 1, 'u', (SELECT container_id FROM database_instances WHERE project_id = $5))`
 	cases := []struct {
 		name, kind string
 		siteID     any
@@ -230,6 +231,7 @@ func TestClaim_OneRunningBuildPerAppAndTheProjectsAppCap(t *testing.T) {
 
 func TestEnqueue_AnAppDeliveryQueuesOnceAndSupersedes(t *testing.T) {
 	h := sitebuildstest.New(t, sitebuildstest.Options{AppsOn: true})
+	h.EnsureProject("proj-elsewhere")
 	appID, other := h.AddApp(h.Project), h.AddApp(h.Project)
 	ctx := context.Background()
 	first := queueAppBuild(t, h, h.Project, appID, "delivery-1", sitebuildstest.FreeAppLimits.Limits)
@@ -346,6 +348,7 @@ func enqueueAt(h *sitebuildstest.Harness, project, appID, trigger, delivery stri
 // The project's app builds per hour are counted as they queue: a redelivery or a refused enqueue takes no slot.
 func TestEnqueue_CountsTheProjectsAppBuildsInTheLastHour(t *testing.T) {
 	h := sitebuildstest.New(t, sitebuildstest.Options{AppsOn: true})
+	h.EnsureProject("proj-elsewhere")
 	// Postgres keeps microseconds; a finer now would shave the wait below the hour's edge.
 	appID, now := h.AddApp(h.Project), time.Now().UTC().Truncate(time.Microsecond)
 	queued := func(trigger, delivery string, at time.Time) *sitebuilds.Build {
@@ -417,7 +420,7 @@ func TestAppBuilds_SwitchedOffCancelQueuedAndStillDisconnect(t *testing.T) {
 		t.Error("an app build ran with the flag off")
 	}
 	if _, err := h.SQL().Exec(`INSERT INTO app_git_connections (project_id, app_id, provider, installation_id, repository_id, repository,
-		branch, connected_by) VALUES ($1, $2, 'github', 1, 1, 'acme/site', 'main', 'u')`, h.Project, appID); err != nil {
+		branch, connected_by, container_id) VALUES ($1, $2, 'github', 1, 1, 'acme/site', 'main', 'u', (SELECT container_id FROM database_instances WHERE project_id = $1))`, h.Project, appID); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.Service.DisconnectApp(context.Background(), h.Project, appID); err != nil {

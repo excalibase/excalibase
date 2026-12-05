@@ -10,7 +10,9 @@ import (
 )
 
 // clusterOwnerSecretName is the Secret CloudNativePG keeps the owner login in.
-func clusterOwnerSecretName(projectID string) string { return projectID + "-postgres-app" }
+func clusterOwnerSecretName(projectID string) string {
+	return domain.NewInfraNames(projectID).PostgresOwnerSecret()
+}
 
 // syncClusterOwnerSecret files the owner's password in the cluster's own owner
 // Secret. CloudNativePG applies that Secret's password to the owner role each

@@ -94,14 +94,14 @@ func TestGrantNeedsVerifiedTermsActiveAndAFreeOrg(t *testing.T) {
 		t.Errorf("no free org: %s", got)
 	}
 
-	if _, err := store.db.Exec(`UPDATE users SET active = false WHERE id = 'cat'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE users SET active = false WHERE id = 'cat'`); err != nil {
 		t.Fatal(err)
 	}
 	if got := grant(t, store, "cat", 40).Outcome; got != credits.OutcomeNotEligible {
 		t.Errorf("suspended: %s", got)
 	}
-	_, _ = store.db.Exec(`UPDATE users SET active = true WHERE id = 'cat'`)
-	if _, err := store.db.Exec(`INSERT INTO abuse_suspensions (user_id) VALUES ('cat')`); err != nil {
+	_, _ = store.seed().Exec(`UPDATE users SET active = true WHERE id = 'cat'`)
+	if _, err := store.seed().Exec(`INSERT INTO abuse_suspensions (user_id) VALUES ('cat')`); err != nil {
 		t.Fatal(err)
 	}
 	if got := grant(t, store, "cat", 40).Outcome; got != credits.OutcomeNotEligible {
@@ -144,7 +144,7 @@ func TestASubjectClaimedByAnotherPersonGivesNoGrantAndDoesNotBlockTheLink(t *tes
 		t.Fatal(err)
 	}
 	grant(t, store, "gil", 40)
-	if _, err := store.db.Exec(`DELETE FROM studio_identities WHERE user_id = 'gil'`); err != nil {
+	if _, err := store.seed().Exec(`DELETE FROM studio_identities WHERE user_id = 'gil'`); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.LinkStudioIdentity(ctx, "github", "gh-9", "hal", "hal@x.example.com"); err != nil {
@@ -273,10 +273,10 @@ func TestIneligibleQueuedPeopleDoNotFreezeTheQueue(t *testing.T) {
 	if at("f3", creditsNow) != credits.OutcomeWaitlisted || at("f4", creditsNow) != credits.OutcomeWaitlisted {
 		t.Fatal("f3 and f4 queue behind the full cap")
 	}
-	if _, err := store.db.Exec(`UPDATE users SET active = false WHERE id = 'f3'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE users SET active = false WHERE id = 'f3'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`DELETE FROM orgs WHERE id = 'org-f4'`); err != nil {
+	if _, err := store.seed().Exec(`DELETE FROM orgs WHERE id = 'org-f4'`); err != nil {
 		t.Fatal(err)
 	}
 	later := creditsNow.Add(91 * 24 * time.Hour)
@@ -297,7 +297,7 @@ func TestAPersonFoundIneligibleLeavesTheQueue(t *testing.T) {
 	if grant(t, store, "g1", 1).Outcome != credits.OutcomeGranted || grant(t, store, "g2", 1).Outcome != credits.OutcomeWaitlisted {
 		t.Fatal("setup")
 	}
-	if _, err := store.db.Exec(`UPDATE orgs SET tier = 'STANDARD' WHERE id = 'org-g2'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE orgs SET tier = 'STANDARD' WHERE id = 'org-g2'`); err != nil {
 		t.Fatal(err)
 	}
 	if got := grant(t, store, "g2", 1).Outcome; got != credits.OutcomeNoFreeOrg {
@@ -314,7 +314,7 @@ func TestADeletedAccountsAddressCannotEarnASecondGrant(t *testing.T) {
 	creditPerson(t, store, "h1")
 	grant(t, store, "h1", 40)
 	for _, statement := range []string{`DELETE FROM org_members WHERE user_id = 'h1'`, `DELETE FROM orgs WHERE id = 'org-h1'`, `DELETE FROM users WHERE id = 'h1'`} {
-		if _, err := store.db.Exec(statement); err != nil {
+		if _, err := store.seed().Exec(statement); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -380,7 +380,7 @@ func TestEveryKindOfIneligibleQueuedPersonIsPassedOver(t *testing.T) {
 			creditPerson(t, store, id)
 		}
 		// each case runs on its own cap-1 world: earlier grants expire first
-		_, _ = store.db.Exec(`TRUNCATE credit_waitlist`)
+		_, _ = store.seed().Exec(`TRUNCATE credit_waitlist`)
 		rules := trialRules(1)
 		now := creditsNow.Add(time.Duration(n) * 200 * 24 * time.Hour)
 		if r, _ := store.GrantCreditTrial(ctx, first, rules, now); r.Outcome != credits.OutcomeGranted {
@@ -389,7 +389,7 @@ func TestEveryKindOfIneligibleQueuedPersonIsPassedOver(t *testing.T) {
 		if r, _ := store.GrantCreditTrial(ctx, second, rules, now); r.Outcome != credits.OutcomeWaitlisted {
 			t.Fatalf("%s: second %s", name, r.Outcome)
 		}
-		if _, err := store.db.Exec(replaceID(statement, second)); err != nil {
+		if _, err := store.seed().Exec(replaceID(statement, second)); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		later := now.Add(91 * 24 * time.Hour)

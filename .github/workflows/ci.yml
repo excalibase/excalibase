@@ -105,6 +105,11 @@ jobs:
               - 'server-go/internal/dockerapps/egress_limit*'
               - 'server-go/internal/dockerapps/route_websocket*'
               - 'server-go/internal/engineproxy/limiter*'
+              - 'server-go/internal/engineproxy/disk_*'
+              - 'server-go/internal/engineproxy/volume_owner*'
+              - 'server-go/internal/dockerapps/docker_disk*'
+              - 'server-go/internal/dockerapps/docker_noexec*'
+              - 'server-go/internal/dockerapps/disks.go'
               - 'server-go/internal/config/postgres_catalog.yaml'
             singlehostboot:
               - 'deploy/single-host/**'
@@ -288,11 +293,16 @@ jobs:
         with:
           go-version: '1.26.10'
           cache-dependency-path: server-go/go.sum
+      - name: A noexec mount for the Docker app disk test
+        run: |
+          sudo mkdir -p /mnt/exc844-noexec
+          sudo mount -t tmpfs -o noexec,nosuid,nodev,mode=1777 tmpfs /mnt/exc844-noexec
       - name: A capped app moves about its cap through the engine proxy, an uncapped one does not
         working-directory: server-go
         env:
           IT_LIMITER_IMAGE: egress-limiter:ci
-        run: go test -tags=integration ./internal/dockerapps/ -run 'TestRealEngineCapsAnAppsEgress|TestRealEngineShapesAnAppTheEngineRestarted|TestRealCaddyRefusesEveryProtocolSwitch' -v -count=1 -timeout 20m
+          EXC844_NOEXEC_DIR: /mnt/exc844-noexec
+        run: go test -tags=integration ./internal/dockerapps/ -run 'TestRealEngineCapsAnAppsEgress|TestRealEngineShapesAnAppTheEngineRestarted|TestRealCaddyRefusesEveryProtocolSwitch|TestRealDockerDiskIsNoexec' -v -count=1 -timeout 20m
       - name: Trivy (image)
         uses: ./.github/actions/trivy
         with:
@@ -449,6 +459,8 @@ jobs:
           - name: mysql
             script: smoke
             mysql: "1"
+            apps: "1"
+            app_sandbox: none
           - name: gvisor
             script: smoke
             gvisor: "1"
@@ -498,12 +510,12 @@ jobs:
         if: matrix.script == 'smoke'
         run: sh deploy/ci/third-party-images.sh load single-host-smoke "$RUNNER_TEMP/third-party-smoke/third-party-single-host-smoke.tar.gz"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: matrix.gvisor == '1'
+        if: matrix.gvisor == '1' || matrix.apps == '1'
         with:
           name: third-party-single-host-gvisor
           path: ${{ runner.temp }}/third-party-gvisor
       - name: Load the gvisor images
-        if: matrix.gvisor == '1'
+        if: matrix.gvisor == '1' || matrix.apps == '1'
         run: sh deploy/ci/third-party-images.sh load single-host-gvisor "$RUNNER_TEMP/third-party-gvisor/third-party-single-host-gvisor.tar.gz"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: matrix.mysql == '1'

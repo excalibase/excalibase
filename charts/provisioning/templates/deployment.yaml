@@ -98,6 +98,8 @@ spec:
                   name: {{ .Values.triageOwnerRef.existingSecret }}
                   key: {{ .Values.triageOwnerRef.existingSecretKey | default "key" }}
             {{- end }}
+            - name: SIGNING_KEY_ACCESS_TTL_SECONDS
+              value: {{ .Values.signingKey.accessTtlSeconds | default 3600 | quote }}
             - name: PROVISIONING_REPLICAS
               value: {{ .Values.replicaCount | quote }}
             - name: STORAGE_PATH

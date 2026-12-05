@@ -12,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // OperationCopies holds the project lease while its copies change (EXC-952).
@@ -52,10 +53,7 @@ func (s *ProvisioningService) liveCopies(ctx context.Context, inst *domain.Datab
 	if inst.NoDatabase || s.requireKubernetes(inst) != nil || inst.Status == string(domain.StageFailed) || domain.IsDeletionStatus(inst.Status) {
 		return 1, nil
 	}
-	gvr, name, field := k8s.CNPGClusterGVR, inst.ProjectID+postgresSuffix, cnpgInstancesField
-	if inst.DBType == domain.MySQL {
-		gvr, name, field = k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.ProjectID), mocoReplicasField
-	}
+	gvr, name, field := copiesCluster(inst)
 	cluster, err := s.k8sClient.GetCRD(ctx, gvr, inst.Namespace, name)
 	if err != nil {
 		return 0, fmt.Errorf("read the copies of %s: %w", inst.ProjectID, err)
@@ -150,8 +148,11 @@ func (s *ProvisioningService) changePostgresCopies(ctx context.Context, inst *do
 		return err
 	}
 	current, err := s.copiesOf(ctx, inst)
-	if err != nil || current == copies {
+	if err != nil {
 		return err
+	}
+	if current == copies {
+		return s.followCopies(ctx, inst, copies)
 	}
 	cluster, err := s.projectCluster(ctx, inst)
 	if err != nil {
@@ -174,13 +175,36 @@ func (s *ProvisioningService) changePostgresCopies(ctx context.Context, inst *do
 		putBack()
 		return fmt.Errorf("change the database to %d copies: %w", copies, err)
 	}
-	return s.recordCopies(ctx, inst, copies, putBack, func() error {
+	revertCluster := func() error {
 		revert, err := s.projectCluster(ctx, inst)
 		if err != nil {
 			return err
 		}
 		return s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, k8s.WithCopies(revert, current))
-	})
+	}
+	if err := s.recordCopies(ctx, inst, copies, putBack, revertCluster); err != nil {
+		return err
+	}
+	return s.followCopies(ctx, inst, copies)
+}
+
+// CopiesFollower is a read address that follows a database's copies (EXC-954).
+type CopiesFollower interface {
+	FollowCopies(ctx context.Context, inst *domain.DatabaseInstance, copies int) error
+}
+
+// followCopies tells the read address the new count. A retry at the same count
+// runs it again, so a read address that could not follow catches up.
+func (s *ProvisioningService) followCopies(ctx context.Context, inst *domain.DatabaseInstance, copies int) error {
+	follower, ok := s.endpoints.(CopiesFollower)
+	if !ok {
+		return nil
+	}
+	if err := follower.FollowCopies(ctx, inst, copies); err != nil {
+		log.Printf("ERROR: the read address of %s did not follow %d copies: %v", inst.ProjectID, copies, err)
+		return ErrReadAddressNotFollowed
+	}
+	return nil
 }
 
 // admitMoreCopies refuses more copies than the nodes can take, one per node.
@@ -273,3 +297,11 @@ const (
 	resourcesField    = "resources"
 	resourceMemory    = "memory"
 )
+
+// copiesCluster names the cluster a database's copies live in and the spec field counting them.
+func copiesCluster(inst *domain.DatabaseInstance) (schema.GroupVersionResource, string, string) {
+	if inst.DBType == domain.MySQL {
+		return k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.Infra), mocoReplicasField
+	}
+	return k8s.CNPGClusterGVR, inst.Infra.PostgresCluster(), cnpgInstancesField
+}

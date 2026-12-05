@@ -182,7 +182,7 @@ func (s *ProvisioningService) documentTarget(ctx context.Context, inst *domain.D
 		target.host = provisioner.DatabaseContainerName(inst.ProjectID)
 		target.ca, err = s.singleHostGatewayCA(ctx, inst)
 	} else {
-		target.host = k8s.DocumentDBServiceHost(inst.ProjectID, inst.Namespace)
+		target.host = k8s.DocumentDBServiceHost(inst.Infra, inst.Namespace)
 		target.ca, err = s.clusterGatewayCA(ctx, inst)
 	}
 	if err != nil {
@@ -215,7 +215,7 @@ func (s *ProvisioningService) clusterGatewayCA(ctx context.Context, inst *domain
 	if err := provisioner.EnsureDocumentDBService(ctx, s.k8sClient, inst.Namespace, inst.ProjectID, true); err != nil {
 		return "", err
 	}
-	secret, err := s.k8sClient.GetSecret(ctx, inst.Namespace, inst.ProjectID+postgresClusterSuffix+"-ca")
+	secret, err := s.k8sClient.GetSecret(ctx, inst.Namespace, inst.Infra.PostgresCASecret())
 	if err != nil {
 		return "", refusedFor(ErrDocumentCAMissing, inst.ProjectID)
 	}

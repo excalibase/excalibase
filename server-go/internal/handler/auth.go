@@ -980,12 +980,12 @@ func (h *AuthHandler) DeleteUser(w http.ResponseWriter, r *http.Request) {
 // Unauthenticated by design — the studio's setup wizard polls this to know
 // when to render the create-admin step. Returns {hasAdmin: bool}.
 func (h *AuthHandler) GetSetupStatus(w http.ResponseWriter, r *http.Request) {
-	users, err := h.userStore.FindAllUsers(r.Context())
+	hasHuman, err := h.userStore.HasHumanUser(r.Context())
 	if err != nil {
 		httpError(w, "failed to read users", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, map[string]bool{"hasAdmin": len(domain.HumanUsers(users)) > 0})
+	writeJSON(w, map[string]bool{"hasAdmin": hasHuman})
 }
 
 // spendSignup takes one sign-up from the client network's budget: nil to go on, else why not.

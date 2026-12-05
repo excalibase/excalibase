@@ -68,7 +68,7 @@ export function ClusterCopies({ projectId, settings, busy }: ClusterCopiesProps)
           <button
             type="button"
             className={buttonClass}
-            disabled={wanted === settings.instances || busy || change.isPending}
+            disabled={(wanted === settings.instances && !change.isError) || busy || change.isPending}
             onClick={() => setConfirming(true)}
             data-testid="copies-apply-btn"
           >

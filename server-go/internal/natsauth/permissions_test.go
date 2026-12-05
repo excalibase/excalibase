@@ -54,6 +54,8 @@ func TestPermissionsForProvisioning(t *testing.T) {
 	perms := permsOrFatal(t, PrincipalProvisioning)
 
 	assertAllows(t, "provisioning pub", perms.Publish, "policies.>")
+	// Tells every auth pod to reload its signing keys at once (EXC-17).
+	assertAllows(t, "provisioning pub", perms.Publish, "signing-keys.changed")
 	assertDenies(t, "provisioning pub", perms.Publish, "pgdog.>")
 	// Also mints/verifies the shared CDC stream (nats-stream-init).
 	assertAllows(t, "provisioning pub", perms.Publish, "$JS.API.STREAM.>")

@@ -26,7 +26,7 @@ func setupMySQLCopiesTest(t *testing.T) (*ProvisioningService, *storage.FileSyst
 
 func runningMySQLCopies(t *testing.T, mock *k8s.MockClient, inst *domain.DatabaseInstance) int64 {
 	t.Helper()
-	cluster := mock.CRDs[inst.Namespace+"/"+k8s.MySQLClusterName(inst.ProjectID)]
+	cluster := mock.CRDs[inst.Namespace+"/"+k8s.MySQLClusterName(inst.Infra)]
 	replicas, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "replicas")
 	return replicas
 }
@@ -278,5 +278,33 @@ func TestSetCopies_MySQLNodesWithoutRoomRefuseTheGrowth(t *testing.T) {
 		if got := runningMySQLCopies(t, mock, inst); got != 1 {
 			t.Errorf("%s: a refusal left %d replicas", name, got)
 		}
+	}
+}
+
+func TestSetCopies_MySQLRetryAtTheSameCountLetsTheReadAddressCatchUp(t *testing.T) {
+	svc, _, _, inst := setupMySQLCopiesTest(t)
+	follower := &copiesFollower{err: errors.New("service not observed")}
+	svc.endpoints = follower
+	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3, AcceptWritePause); !errors.Is(err, ErrReadAddressNotFollowed) {
+		t.Fatalf("err = %v, want ErrReadAddressNotFollowed", err)
+	}
+	follower.err = nil
+	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if len(follower.followed) != 2 {
+		t.Fatalf("the retry must follow again, followed %v", follower.followed)
+	}
+}
+
+func TestSetCopies_MySQLGrowthTellsTheReadAddress(t *testing.T) {
+	svc, _, _, inst := setupMySQLCopiesTest(t)
+	follower := &copiesFollower{}
+	svc.endpoints = follower
+	if err := svc.SetCopies(context.Background(), inst.ProjectID, 3, AcceptWritePause); err != nil {
+		t.Fatal(err)
+	}
+	if len(follower.followed) != 1 || follower.followed[0] != 3 {
+		t.Fatalf("followed %v, want [3]", follower.followed)
 	}
 }

@@ -31,6 +31,7 @@ var featureEnv = map[features.Feature]string{
 	features.SitesServer:     "FEATURE_SITESSERVER",
 	features.AuthHooks:       "FEATURE_AUTHHOOKS",
 	features.DBAllowList:     "FEATURE_DBALLOWLIST",
+	features.DBGuard:         "FEATURE_DBGUARD",
 	features.DBReadAddress:   "FEATURE_DBREADADDRESS",
 	features.DBReadRole:      "FEATURE_DBREADROLE",
 	features.DBHA:            "FEATURE_DBHA",
@@ -78,6 +79,7 @@ var featureEnv = map[features.Feature]string{
 	features.DocumentDBEngine:      "FEATURE_DOCUMENTDBENGINE",
 	features.DocumentDBRealtime:    "FEATURE_DOCUMENTDB_REALTIME",
 	features.FunctionRuntimeDocker: "FEATURE_FUNCTIONRUNTIMEDOCKER",
+	features.AppDiskPreparedSwitch: "FEATURE_APP_DISK_PREPARED_SWITCH",
 }
 
 // defaultOn are the features that are on until their variable says "false":

@@ -53,7 +53,7 @@ func (s *NetworkPolicyService) UpdateNetworkPolicy(ctx context.Context, projectI
 			"apiVersion": "networking.k8s.io/v1",
 			"kind":       "NetworkPolicy",
 			"metadata": map[string]interface{}{
-				"name":      projectID + "-network-policy",
+				"name":      inst.Infra.NetworkPolicy(),
 				"namespace": inst.Namespace,
 			},
 			"spec": map[string]interface{}{

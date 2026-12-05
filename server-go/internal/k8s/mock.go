@@ -22,8 +22,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
-const podNameFmt = "%s-postgres-%d"
-
 // MockClient is a test double for KubeClient.
 type MockClient struct {
 	mu                 sync.Mutex
@@ -103,13 +101,18 @@ type MockClient struct {
 	PublicDBServices map[string]PublicDBServiceSpec
 	// LingeringPublicDBServices — how many more existence checks a deleted
 	// Service still answers, as one held by a finalizer does.
-	LingeringPublicDBServices  map[string]int
-	EnsurePublicDBError        error
+	LingeringPublicDBServices map[string]int
+	EnsurePublicDBError       error
+	// EnsurePublicDBFailOnce makes the next EnsurePublicDBService for the Service of this name fail, once.
+	EnsurePublicDBFailOnce     string
 	DeletePublicDBError        error
 	PublicDBServiceExistsError error
 	// SourceRangesReadBack, when set, is what every read-back reports, so a
 	// test can model a Service that did not take the list.
 	SourceRangesReadBack []string
+	// SourceDenyReadBack, when set, is what every read-back reports for the
+	// deny annotation, so a test can model a Service that did not take it.
+	SourceDenyReadBack *bool
 
 	// GatewayReady is what DocumentDBGatewayReady reports, keyed
 	// "namespace/pod". A missing key means the gateway is not serving,
@@ -193,6 +196,10 @@ type MockClient struct {
 	RollBackErr     error
 	RollBacks       []*AppWorkload
 	AppAvailableErr error
+	// PrepareSwitchErr is what PrepareAppSwitch answers.
+	PrepareSwitchErr error
+	// OnPrepare runs while PrepareAppSwitch is waiting, without the mock's lock.
+	OnPrepare func()
 
 	// Lifecycle, keyed "namespace/appID".
 	AppPaused      map[string]bool
@@ -226,6 +233,8 @@ type MockClient struct {
 	StorageErr error
 	// VolumeGroupBytes answers LVMVolumeGroupBytes; 0 is ErrStorageCapacityUnknown.
 	VolumeGroupBytes int64
+	// NoexecClassErr answers RequireNoexecStorageClass.
+	NoexecClassErr error
 	// SizedClassErr answers RequireSizedStorageClass.
 	SizedClassErr error
 	// PullSecretsDeleted records "namespace/registry" per DeleteRegistryPullSecrets call.
@@ -388,6 +397,10 @@ func (m *MockClient) EnsurePublicDBService(ctx context.Context, namespace string
 	if m.EnsurePublicDBError != nil {
 		return m.EnsurePublicDBError
 	}
+	if m.EnsurePublicDBFailOnce != "" && m.EnsurePublicDBFailOnce == spec.Name {
+		m.EnsurePublicDBFailOnce = ""
+		return fmt.Errorf("service %s refused", spec.Name)
+	}
 	m.PublicDBServices[namespace+"/"+spec.Name] = spec
 	return nil
 }
@@ -422,6 +435,21 @@ func (m *MockClient) PublicDBServiceSourceRanges(ctx context.Context, namespace,
 		return m.SourceRangesReadBack, nil
 	}
 	return slices.Clone(spec.SourceRanges), nil
+}
+
+// PublicDBServiceSourceDeny reads back what Ensure recorded.
+func (m *MockClient) PublicDBServiceSourceDeny(ctx context.Context, namespace, name string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Calls = append(m.Calls, "PublicDBServiceSourceDeny:"+namespace+"/"+name)
+	spec, ok := m.PublicDBServices[namespace+"/"+name]
+	if !ok {
+		return false, fmt.Errorf("public database service %s/%s not found", namespace, name)
+	}
+	if m.SourceDenyReadBack != nil {
+		return *m.SourceDenyReadBack, nil
+	}
+	return spec.DenySourceRanges, nil
 }
 
 // DeletePublicDBService removes the Service; deleting an absent one succeeds.
@@ -796,7 +824,7 @@ func (m *MockClient) GetPodMetrics(ctx context.Context, namespace string) ([]Pod
 func (m *MockClient) SetupPostgreSQLMock(projectID, namespace string, instances int) {
 	// Pods ready
 	for i := 1; i <= instances; i++ {
-		podName := fmt.Sprintf(podNameFmt, projectID, i)
+		podName := domain.NewInfraNames(projectID).PostgresPod(i)
 		m.PodReady[namespace+"/"+podName] = true
 		m.Pods[namespace] = append(m.Pods[namespace], corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{Name: podName, Namespace: namespace},
@@ -805,7 +833,7 @@ func (m *MockClient) SetupPostgreSQLMock(projectID, namespace string, instances 
 	}
 
 	// Secret with credentials
-	m.Secrets[namespace+"/"+projectID+"-postgres-app"] = map[string][]byte{
+	m.Secrets[namespace+"/"+domain.NewInfraNames(projectID).PostgresOwnerSecret()] = map[string][]byte{
 		"username": []byte("app"),
 		"password": []byte("testpassword123"),
 		"dbname":   []byte("app"),
@@ -820,7 +848,7 @@ cnpg_pg_settings_setting{name="max_connections"} 100
 cnpg_collector_last_available_backup_timestamp 1711929600
 `
 	for i := 1; i <= instances; i++ {
-		pod := fmt.Sprintf(podNameFmt, projectID, i)
+		pod := domain.NewInfraNames(projectID).PostgresPod(i)
 		m.ExecOutput[namespace+"/"+pod] = metricsOutput
 	}
 
@@ -828,7 +856,7 @@ cnpg_collector_last_available_backup_timestamp 1711929600
 	var podMetrics []PodResourceMetrics
 	for i := 1; i <= instances; i++ {
 		podMetrics = append(podMetrics, PodResourceMetrics{
-			Name:      fmt.Sprintf(podNameFmt, projectID, i),
+			Name:      domain.NewInfraNames(projectID).PostgresPod(i),
 			CPUMillis: 20,
 			MemoryMB:  100,
 		})
@@ -987,6 +1015,18 @@ func (m *MockClient) WaitForAppRollout(ctx context.Context, namespace, name, dep
 	m.mu.Unlock()
 	if fn != nil {
 		return fn(ctx, namespace, name, deployID, timeout)
+	}
+	return err
+}
+
+// PrepareAppSwitch records the call and answers PrepareSwitchErr.
+func (m *MockClient) PrepareAppSwitch(_ context.Context, namespace, name string, _ *AppWorkload, _ time.Duration) error {
+	m.mu.Lock()
+	m.Calls = append(m.Calls, "PrepareAppSwitch:"+namespace+"/"+name)
+	err, hook := m.PrepareSwitchErr, m.OnPrepare
+	m.mu.Unlock()
+	if hook != nil {
+		hook()
 	}
 	return err
 }
@@ -1466,7 +1506,17 @@ func (m *MockClient) LVMVolumeGroupBytes(ctx context.Context, namespace, volumeG
 }
 
 func (m *MockClient) RequireSizedStorageClass(ctx context.Context, name string, provisioners []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Calls = append(m.Calls, "RequireSizedStorageClass:"+name)
 	return m.SizedClassErr
+}
+
+func (m *MockClient) RequireNoexecStorageClass(ctx context.Context, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Calls = append(m.Calls, "RequireNoexecStorageClass:"+name)
+	return m.NoexecClassErr
 }
 
 func (m *MockClient) CreateAppDisk(ctx context.Context, namespace string, app *apphost.App, storageClass string, opts DiskJobOptions) error {

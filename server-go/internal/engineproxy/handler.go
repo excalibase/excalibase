@@ -24,6 +24,9 @@ import (
 // maxCreateBody bounds the JSON the proxy reads to check a create.
 const maxCreateBody = 1 << 20
 
+// infoPath is the engine endpoint that reports its security options and daemon settings.
+const infoPath = "/info"
+
 // maxConcurrentBodyChecks bounds the bodies read and decoded at once: a 1 MiB create allocates about 90 MiB,
 // so a flood of large creates would otherwise outgrow the proxy's memory.
 const maxConcurrentBodyChecks = 2
@@ -95,6 +98,8 @@ type Handler struct {
 	forward   *httputil.ReverseProxy
 	dial      func(ctx context.Context) (net.Conn, error)
 	restarts  *restartGuard
+	// disks holds each app disk's host directory on Docker; nil on Podman (EXC-844).
+	disks *DiskDirs
 	// bodyChecks holds a slot for each body being read and checked.
 	bodyChecks chan struct{}
 	// bodyCheckWait is how long a request waits for a slot before it is answered 503.
@@ -134,6 +139,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.dial != nil && isExecUpgrade(r) {
 		h.splice(w, r)
+		return
+	}
+	if h.disks != nil && h.serveDiskVolume(w, r) {
 		return
 	}
 	h.forward.ServeHTTP(w, r)
@@ -218,7 +226,7 @@ func (h *Handler) authorizeCreate(r *http.Request) error {
 		if err := json.Unmarshal(body, &volumes); err != nil {
 			return refuse("container create body: %v", err)
 		}
-		if err := h.requireOwnVolumes(r.Context(), volumes); err != nil {
+		if err := h.requireVolumes(r.Context(), volumes); err != nil {
 			return err
 		}
 		if err := h.requireManagedJoin(r.Context(), body); err != nil {
@@ -533,7 +541,7 @@ func (h *Handler) refuse(w http.ResponseWriter, r *http.Request, err error) {
 	case !errors.Is(err, ErrRefused) && !errors.Is(err, errNotManaged):
 		status = http.StatusBadGateway
 	}
-	log.Printf("engine proxy: %d %s %s: %v", status, logsafe.Value(r.Method), logsafe.Value(r.URL.Path), err)
+	log.Printf("engine proxy: %d %s %s: %s", status, logsafe.Value(r.Method), logsafe.Value(r.URL.Path), logsafe.Value(err.Error()))
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"message": err.Error()})

@@ -16,7 +16,7 @@ func TestNewStartsWhenSchemaIsAheadOfTheBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	ahead := latest + 5
-	if _, err := store.db.Exec(`UPDATE schema_migrations SET version = $1`, ahead); err != nil {
+	if _, err := store.seed().Exec(`UPDATE schema_migrations SET version = $1`, ahead); err != nil {
 		t.Fatalf("move schema ahead: %v", err)
 	}
 
@@ -42,7 +42,7 @@ func TestNewRefusesADirtySchemaAheadOfTheBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`UPDATE schema_migrations SET version = $1, dirty = true`, latest+5); err != nil {
+	if _, err := store.seed().Exec(`UPDATE schema_migrations SET version = $1, dirty = true`, latest+5); err != nil {
 		t.Fatal(err)
 	}
 	if other, err := New(store.databaseURL); err == nil {
@@ -60,10 +60,10 @@ func TestNewRefusesBelowTheCompatibilityFloor(t *testing.T) {
 		t.Fatal(err)
 	}
 	ahead := latest + 5
-	if _, err := store.db.Exec(`UPDATE schema_migrations SET version = $1`, ahead); err != nil {
+	if _, err := store.seed().Exec(`UPDATE schema_migrations SET version = $1`, ahead); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`INSERT INTO schema_compat (min_binary_migration) VALUES ($1) ON CONFLICT (id) DO UPDATE SET min_binary_migration = EXCLUDED.min_binary_migration`, ahead); err != nil {
+	if _, err := store.seed().Exec(`INSERT INTO schema_compat (min_binary_migration) VALUES ($1) ON CONFLICT (id) DO UPDATE SET min_binary_migration = EXCLUDED.min_binary_migration`, ahead); err != nil {
 		t.Fatalf("raise floor: %v", err)
 	}
 
@@ -74,7 +74,7 @@ func TestNewRefusesBelowTheCompatibilityFloor(t *testing.T) {
 		t.Fatalf("message must name both numbers, got %v", err)
 	}
 
-	if _, err := store.db.Exec(`UPDATE schema_compat SET min_binary_migration = $1`, latest); err != nil {
+	if _, err := store.seed().Exec(`UPDATE schema_compat SET min_binary_migration = $1`, latest); err != nil {
 		t.Fatal(err)
 	}
 	same, err := New(store.databaseURL)
@@ -88,10 +88,10 @@ func TestNewRefusesBelowTheCompatibilityFloor(t *testing.T) {
 func TestNewStartsAheadWithoutAFloorTable(t *testing.T) {
 	store := testStore(t)
 	latest, _ := latestKnownMigration()
-	if _, err := store.db.Exec(`DROP TABLE schema_compat`); err != nil {
+	if _, err := store.seed().Exec(`DROP TABLE schema_compat`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`UPDATE schema_migrations SET version = $1`, latest+1); err != nil {
+	if _, err := store.seed().Exec(`UPDATE schema_migrations SET version = $1`, latest+1); err != nil {
 		t.Fatal(err)
 	}
 	older, err := New(store.databaseURL)
@@ -153,7 +153,7 @@ func TestOpenWithoutMigratingAcceptsANewerSchemaAboveTheFloorOnly(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`UPDATE schema_migrations SET version = $1`, latest+3); err != nil {
+	if _, err := store.seed().Exec(`UPDATE schema_migrations SET version = $1`, latest+3); err != nil {
 		t.Fatal(err)
 	}
 	newer, err := Open(store.databaseURL, 10, false)
@@ -162,7 +162,7 @@ func TestOpenWithoutMigratingAcceptsANewerSchemaAboveTheFloorOnly(t *testing.T) 
 	}
 	newer.Close()
 
-	if _, err := store.db.Exec(`INSERT INTO schema_compat (min_binary_migration) VALUES ($1)`, latest+3); err != nil {
+	if _, err := store.seed().Exec(`INSERT INTO schema_compat (min_binary_migration) VALUES ($1) ON CONFLICT (id) DO UPDATE SET min_binary_migration = EXCLUDED.min_binary_migration`, latest+3); err != nil {
 		t.Fatal(err)
 	}
 	if other, err := Open(store.databaseURL, 10, false); err == nil {

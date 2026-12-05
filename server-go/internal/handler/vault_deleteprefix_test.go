@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -52,13 +53,43 @@ func TestVaultDeletePrefix_WhenSealed(t *testing.T) {
 	r, v := setupVaultRouter(t)
 	res, _ := v.Init(1, 1)
 	v.Unseal(res.Shares[0])
-	_ = v.Put("p/x", map[string]string{"k": "1"})
+	_ = v.Put("tenant/x", map[string]string{"k": "1"})
 	v.Seal()
 
-	req := httptest.NewRequest("DELETE", "/api/vault/secrets-list?prefix=p", nil)
+	req := httptest.NewRequest("DELETE", "/api/vault/secrets-list?prefix=tenant", nil)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 	if w.Code != http.StatusServiceUnavailable {
 		t.Errorf("sealed DeletePrefix should 503, got %d", w.Code)
+	}
+}
+
+// The ring is changed only by the rotation routes: they alone check the rules, compare-and-set and audit.
+func TestVaultGenericRoutesRefuseTheSigningRing(t *testing.T) {
+	r, v := setupVaultRouter(t)
+	res, _ := v.Init(1, 1)
+	_, _ = v.Unseal(res.Shares[0])
+	_ = v.Put("pki/signing/ring", map[string]string{"ring": "{}"})
+	for name, req := range map[string]*http.Request{
+		"put the ring":           httptest.NewRequest("PUT", "/api/vault/secrets/pki/signing/ring", strings.NewReader(`{"ring":"x"}`)),
+		"delete the ring":        httptest.NewRequest("DELETE", "/api/vault/secrets/pki/signing/ring", nil),
+		"delete prefix pki":      httptest.NewRequest("DELETE", "/api/vault/secrets-list?prefix=pki", nil),
+		"delete prefix signing":  httptest.NewRequest("DELETE", "/api/vault/secrets-list?prefix=pki/signing", nil),
+		"delete prefix the ring": httptest.NewRequest("DELETE", "/api/vault/secrets-list?prefix=pki/signing/ring", nil),
+	} {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusForbidden {
+			t.Errorf("%s: status %d, want 403", name, w.Code)
+		}
+	}
+	if _, err := v.Get("pki/signing/ring"); err != nil {
+		t.Fatalf("the ring must survive: %v", err)
+	}
+	req := httptest.NewRequest("PUT", "/api/vault/secrets/pki/signing/private", strings.NewReader(`{"key":"x"}`))
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("the legacy leaves stay writable (single-host bootstrap): %d", w.Code)
 	}
 }

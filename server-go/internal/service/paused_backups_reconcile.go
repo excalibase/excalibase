@@ -62,7 +62,7 @@ func (s *ProvisioningService) reconcileBackupsOf(ctx context.Context, listed *do
 			return err
 		}
 	case string(domain.StatusActive):
-		hibernated, err := k8s.ClusterHibernated(ctx, s.k8sClient, inst.Namespace, inst.ProjectID)
+		hibernated, err := k8s.ClusterHibernated(ctx, s.k8sClient, inst.Namespace, inst.Infra)
 		if err != nil {
 			return err
 		}

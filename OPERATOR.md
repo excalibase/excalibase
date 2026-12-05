@@ -78,6 +78,10 @@ Only the token's owner can rotate it, with one exception: a platform admin may r
 
 Off by default (Helm `env.FEATURE_PROJECTSTORESHADOW`, or `.env` on a single host; same on both). Nothing reads project containers yet (the reads move over in release R3); the flag is in place for that. Where a container fact (org, owner, name, namespace, status, deletion times) is read through a project container, the read is also compared with the database row the container mirrors, and every column that differs is logged as `project shadow mismatch` with both ids. The answer always comes from the container and a failed comparison never fails the read. Turn it on while the container reads are introduced (release R2 and after) and expect no lines; any line is drift the parity check should also have alerted on.
 
+#### App disks that one pod can mount (EXC-917, `FEATURE_APP_DISK_RWOP`)
+
+Off by default (Helm `env.FEATURE_APP_DISK_RWOP`, or `.env` on a single host; the single host ignores it, since Docker and Podman have no such mode). On, a new app disk on Kubernetes is made `ReadWriteOncePod`, so two pods can never mount it, even for a moment during a rollout or a restore. A disk that already exists keeps its mode (a claim's mode cannot change); only new disks get the new one. Turn it on only on a storage class that supports `ReadWriteOncePod`; try it on the real class (openebs lvm-localpv in prod) before enabling it there, because it was tested only on k3d with local-path.
+
 #### Project containers API (EXC-764 P4, `FEATURE_PROJECTCONTAINERS`)
 
 Off by default (Helm `features.projectContainers`, or `.env` on a single host; same on both). On, a project can be created empty (`POST /api/projects`), listed with what it holds (`GET /api/projects`, `GET /api/projects/{id}/services`) and deleted while it holds nothing (`DELETE /api/projects/{id}`). Creating takes a project slot of the org's plan. Off, none of these routes is mounted and a `prj-` id is an unknown project everywhere. Turn it on only once every instance runs the release that counts slots by container (R3), because an older binary does not see an empty container and would hand out its slot again.
@@ -96,6 +100,11 @@ Costs and limits, to tell customers:
 - **Partial images are withheld, never sent.** A table that is not FULL (an owner ran `ALTER TABLE ... REPLICA IDENTITY DEFAULT` over SQL) delivers inserts only; the watcher counts what it withholds (`cdc_documentdb_events_withheld_total`). `documentdb.enablePreImages` stays off, so `collMod changeStreamPreAndPostImages` through the gateway leaves tables FULL.
 - **Turning the flag off** stops new set-ups, and the leader's reconcile pass (with the role reconcile) removes every running document watcher and drops its slot `cdc_documentdb`, so no slot holds WAL for a watcher that will not come back. The trigger, publication and grants stay (tables keep logging whole old documents). Turning it on again needs no restart: the next resume or set-up starts a watcher on a new slot; changes made while it was off are not delivered.
 - **Sizing.** The document watcher is one more pod requesting 50m/128Mi (limit 200m/256Mi) per set-up project; the capacity check counts it for a new DocumentDB project while the flag is on, and the set-up step refuses on Kubernetes when the cluster has no room for it.
+
+#### Prepared switch for apps with a disk (EXC-917, `FEATURE_APP_DISK_PREPARED_SWITCH`)
+
+Off by default (Helm `env.FEATURE_APP_DISK_PREPARED_SWITCH`, or `.env` on a single host; same on both). On, a deploy of an app with a disk gets the new version ready while the old copy still serves: on Kubernetes a short-lived Job pulls the new image onto the node the old pod runs on (the container is made but never started, so no code of the image runs), on a single host the new container is created before the old one stops. The old copy still stops before the new one starts, so there is one writer. An image that cannot be pulled fails the deploy before anything stops. See `docs/deploy-checks.md`.
+
 #### DocumentDB projects served by the engine (EXC-930, `FEATURE_DOCUMENTDBENGINE`)
 
 Off by default (Helm `env.FEATURE_DOCUMENTDBENGINE`, or `.env` on a single host; same on both; needs `DOCUMENTDB_ENABLED`). The engine can serve a DocumentDB project as a document database (GraphQL and REST over its collections), from a vault record of its own. On:
@@ -148,7 +157,7 @@ The two principals the platform ships with:
 
 | Principal | Permissions | Consumer |
 | --- | --- | --- |
-| `svc-auth` | `vault:read:pki/signing/*`, `projects:info:read`, `email:send` | auth service — JWKS signing key at boot, per-project info hourly, verification and reset mail |
+| `svc-auth` | `vault:read:pki/signing/*`, `projects:info:read`, `email:send` | auth service — the signing-key ring (reloaded every minute, see docs/signing-key-rotation.md), per-project info hourly, verification and reset mail |
 | `svc-graphql` | `projects:info:read`, `policies:read` | engine — project credentials + CORS, the permission document |
 
 ```bash
@@ -873,7 +882,7 @@ unauthenticated routes, the per-user mail sends, the vault lifecycle calls and
 the token and organization creates. One statement per hit. When the database
 cannot be read these refuse (503 with `Retry-After`) rather than let requests
 through; sign-in, which needs the database anyway, fails the same way. The
-leading replica deletes ended windows every five minutes. Cost limits stay per
+leading replica deletes ended windows every five minutes. A refusal says in `Retry-After` how many seconds are left of the window. The anonymous status reads (`/api/auth/setup-status`, `/api/setup/status`) have a bucket of their own, 120 a minute per network, so Studio loading a page never spends the 30 a minute that login, register and sign-in share. Cost limits stay per
 replica, so two replicas allow twice their number: the authenticated per-user
 limit, the data-plane limit, the trust-card and metrics-scrape limits, the
 registry token calls, the site webhook and domain limits, and the email
@@ -1756,7 +1765,7 @@ release that ships this change, and the release/1.7 backport); an older release 
 |---|---|---|
 | Provision returns `not enough capacity` | Cluster ran out of headroom | Add nodes, lower `CAPACITY_HEADROOM_PERCENT`, or pick a smaller tier. Detail in server log line `INFO: provision refused`. |
 | CNPG cluster stuck at `WAITING_FOR_READY` | Operator panic (PodMonitor reflection bug) or PVC bind failure | `kubectl logs -n cnpg-system deployment/cnpg-controller-manager` — search for the cluster name. PodMonitor bug is fixed in v1.0.0; if you see "expected pointer, but got invalid kind", upgrade. |
-| Deno runtime CrashLoopBackOff with "RUNTIME_SECRET environment variable is required" | `deno-runtime-secret` not deployed | `kubectl get secret -n excalibase-platform deno-runtime-secret`; if missing, re-run `helm upgrade`. |
+| Deno runtime CrashLoopBackOff with "RUNTIME_SECRET_FILE is required" or "RUNTIME_SECRET is required" | `deno-runtime-secret` not deployed | `kubectl get secret -n excalibase-platform deno-runtime-secret`; if missing, re-run `helm upgrade`. |
 | Watcher CrashLoopBackOff with "permission denied to use replication slots" | Watcher trying to use CNPG `app` role instead of `cdc_watcher` | v1.0.0 fix moves watcher deploy after role creation; upgrade. |
 | Auth registration returns 503 "failed to connect to project database" | Stale auth pod with old vault path | `kubectl rollout restart -n excalibase-platform deployment/auth`. |
 | Function `fetch()` fails with `NotCapable: Requires net access to "<host>"` | Host not in the project's egress allowlist (default: no egress) | `PUT /api/projects/<id>/functions/egress` with the host — section 6.1. If the allowlist is set but the call times out on k8s, the NetworkPolicy port set does not cover the target port (entries without a port open 443 only) or the CNI does not enforce policies. |
@@ -2118,7 +2127,7 @@ A snapshot export streams to the caller and keeps nothing. A DocumentDB export s
 - An image's own `VOLUME` paths each get a capped tmpfs from the same `APP_TMP_PERCENT` budget (split evenly with `/tmp`); the engine makes no anonymous volume. Podman keeps the image's files in the directory (`tmpcopyup`); Docker rejects that option, so the directory starts empty.
 - The readiness probe and the edge CA live in a volume of the platform's own (`excalibase-vol-probe-<digest>`, labelled `excalibase.shared-readonly`), filled once through a container of the platform's tools image that the engine proxy refuses to start, and mounted read-only into every app. An empty `-ready` volume of the same name marks it complete; a probe volume without one is removed and filled again. A new probe binary or CA makes a new volume and removes the old one; an old volume that apps still mount stays, with its marker, until they are gone.
 - Logs rotate per container: `APP_LOG_MAX_SIZE` (default `5m`) times `APP_LOG_MAX_FILES` (default `3`) files, json-file driver, so 15 MiB per container and 1.5 GiB for a hundred. The platform cannot read the host's free space, so these are fixed numbers per container: multiply by the apps you expect and compare with the disk.
-- Kubernetes apps get the same read-only root and the same scratch paths, but not `noexec` (see the Kubernetes section above).
+- Kubernetes apps get the same read-only root and the same scratch paths, but not `noexec` on the scratch mounts (see the Kubernetes section above). Their disk is `noexec` when `APP_DISK_STORAGE_CLASS` names a class that mounts so (EXC-844); under gVisor that waits for `APP_DISK_NOEXEC_GVISOR_VERIFIED=true`.
 
 ## Migration history and parameter groups live in the platform database
 

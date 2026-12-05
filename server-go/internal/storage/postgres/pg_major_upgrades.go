@@ -55,6 +55,9 @@ func (s *Store) UpdateMajorUpgrade(ctx context.Context, run *domain.MajorUpgrade
 			run.ProjectID, project.Status, project.Step, project.Reason); err != nil {
 			return fmt.Errorf("record %s %s: %w", run.ProjectID, project.Status, err)
 		}
+		if err := mirrorContainer(tx, run.ProjectID); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

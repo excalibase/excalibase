@@ -56,7 +56,7 @@ BOOT_SMOKE_DEADLINE=${BOOT_SMOKE_DEADLINE:-4500}
 trap 'echo "FAIL boot-smoke passed its ${BOOT_SMOKE_DEADLINE}s deadline"; exit 1' USR1
 ( sleep "$BOOT_SMOKE_DEADLINE"; kill -USR1 $$ 2>/dev/null ) >/dev/null 2>&1 &
 WATCHDOG=$!
-trap 'kill $WATCHDOG 2>/dev/null; rm -f "$BUNDLE/.compose.mirror.yaml"' EXIT
+trap 'kill $WATCHDOG 2>/dev/null; rm -f "$BUNDLE/.compose.mirror.yaml" "$BUNDLE/.compose.app-disks.mirror.yaml"' EXIT
 ENGINE=${1:-docker}
 BUNDLE=$(cd "$(dirname "$0")/.." && pwd)
 TESTS=$BUNDLE/tests
@@ -107,6 +107,22 @@ if [ -n "${APPS:-}${SITE_BUILDS:-}" ]; then
   fi
   [ "$APP_SANDBOX" = none ] && echo "info: no runsc on this engine: apps run with the documented opt-out, --app-sandbox none (no gVisor)"
   [ -n "${APPS:-}" ] && APP_ARGS="--apps --app-sandbox $APP_SANDBOX"
+  # EXC-844: on Docker the apps' disks live under a noexec root, which init.sh --apps requires to exist.
+  if [ -n "${APPS:-}" ] && [ "$ENGINE" = docker ]; then
+    APP_DISK_ROOT_DIR=${APP_DISK_ROOT_DIR:-/var/lib/excalibase-app-disks-smoke}
+    sudo sh "$BUNDLE/app-disk-root.sh" --root "$APP_DISK_ROOT_DIR" || { echo "could not make the noexec app disk root"; exit 1; }
+    APP_ARGS="$APP_ARGS --app-disk-root $APP_DISK_ROOT_DIR"
+    # The compose files are named with -f below, so the COMPOSE_FILE line init.sh writes is not read:
+    # the app disks file is named here too, with the proxy's image from this checkout like the rest.
+    DISKS_YAML=$BUNDLE/compose.app-disks.yaml
+    if [ -n "${IMAGE_MIRROR:-}" ]; then
+      DISKS_YAML=$BUNDLE/.compose.app-disks.mirror.yaml
+      rewrite_stream < "$BUNDLE/compose.app-disks.yaml" > "$DISKS_YAML"
+    fi
+    printf 'services:\n  bridges-owner:\n    image: docker.io/excalibase/provisioning:${PLATFORM_TAG:-${TAG:-latest}}\n' > "$W/app-disks.override.yml"
+    [ -z "${IMAGE_MIRROR:-}" ] || { rewrite_stream < "$W/app-disks.override.yml" > "$W/app-disks.override.mirror.yml" && mv "$W/app-disks.override.mirror.yml" "$W/app-disks.override.yml"; }
+    DISKS_ARGS="-f $DISKS_YAML -f $W/app-disks.override.yml"
+  fi
 fi
 # The DNS server the apps journey verifies a custom domain against.
 SMOKE_DNS=smoke-dns-excalibase
@@ -136,6 +152,8 @@ $COMPOSE $P down -v >/dev/null 2>&1; rm -f "$W/.env"
 
 echo "== install"
 ./init.sh --env-file "$W/.env" --domain localhost --admin-email owner@example.com --engine "$ENGINE" ${MANUAL_UNSEAL:+--manual-unseal} $APP_ARGS ${DOCUMENTDB:+--documentdb} ${HOST_METRICS:+--host-metrics} ${HOST_LOGS:+--host-logs} ${LOG_DRAINS:+--log-drains} || exit 1
+# The disks file needs the variables init.sh --apps just wrote, so it joins the compose arguments only now.
+P="$P ${DISKS_ARGS:-}"
 sed -i '/^EDGE_HTTP_PORT=\|^EDGE_HTTPS_PORT=/d; s|^FILES_PUBLIC_URL=.*|FILES_PUBLIC_URL=https://files.localhost:'"$PORT"'|' "$W/.env"
 [ -n "${APPS:-}" ] && echo "APP_DOMAIN_RESOLVER=$SMOKE_DNS:53" >> "$W/.env"
 [ -n "${MYSQL:-}" ] && echo "FEATURE_MYSQL=true" >> "$W/.env"
@@ -151,7 +169,7 @@ echo "FEATURE_DBREADROLE=true" >> "$W/.env"
 if [ -n "${FUNCTIONS:-}" ]; then
   DENO_RUNTIME_SECRET=$(openssl rand -hex 24)
   printf 'FEATURE_FUNCTIONRUNTIMEDOCKER=true\nDENO_RUNTIME_IMAGE=%s\nDENO_RUNTIME_SECRET=%s\n' \
-    "$(mirror_ref docker.io/excalibase/deno-runtime:1.5.1@sha256:a06705746dba658ee5309e3b382234277b0836f350319387cf6e87da60923e8e)" "$DENO_RUNTIME_SECRET" >> "$W/.env"
+    "$(mirror_ref docker.io/excalibase/deno-runtime:main-a5d6148@sha256:6fef932ecda5e78ecd2fbff79d9ffa5c40061506baaae8ca8d14955b1a6f62c4)" "$DENO_RUNTIME_SECRET" >> "$W/.env"
 fi
 # The apps journey drives create_app through MCP, as a coding tool does (EXC-606).
 [ -n "${APPS:-}" ] && echo "FEATURE_MCP=true" >> "$W/.env"
@@ -161,6 +179,8 @@ fi
 [ -n "${APPS:-}" ] && echo "FEATURE_TUNNELTEMPLATE=true" >> "$W/.env"
 # The allow-list reports a single host's loopback-only database (EXC-665).
 echo "FEATURE_DBALLOWLIST=true" >> "$W/.env"
+# Blocked addresses report host-only on a single host (EXC-923).
+echo "FEATURE_DBGUARD=true" >> "$W/.env"
 printf 'EDGE_BIND_ADDRESS=127.0.0.1\nEDGE_HTTP_PORT=%s\nEDGE_HTTPS_PORT=%s\n' $((PORT-363)) $PORT >> "$W/.env"
 if [ -n "${SITE_BUILDS:-}" ]; then
   # Builds run under the apps' sandbox runtime, set here when apps are not installed.
@@ -283,6 +303,13 @@ access=$(c -H "Authorization: Bearer $T" "$AL" | python3 -c 'import json,sys;pri
 [ "$access" = host ] && ok "allow-list says this host only" || ko "allow-list access: $access"
 code=$(c -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $T" -H 'Content-Type: application/json' "$AL" -d '{"sources":["198.51.100.7"]}')
 [ "$code" = 409 ] && ok "a single host refuses an allow-list change" || ko "allow-list PUT answered $code"
+
+echo "== blocked addresses"
+BANS=https://studio.localhost:$PORT/api/projects/$PID/db-endpoint/bans/
+mode=$(c -H "Authorization: Bearer $T" "$BANS" | python3 -c 'import json,sys;print(json.load(sys.stdin).get("mode",""))' 2>/dev/null)
+[ "$mode" = host-only ] && ok "blocked addresses say host-only" || ko "blocked addresses mode: $mode"
+code=$(c -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer $T" -H 'Content-Type: application/json' "$BANS" -d '{"cidr":"198.51.100.7","hours":2}')
+[ "$code" = 409 ] && ok "a single host refuses a block" || ko "block POST answered $code"
 
 echo "== tier limits"
 mem=$($DOCKER inspect "$TC" --format '{{.HostConfig.Memory}} {{.HostConfig.NanoCpus}}' 2>/dev/null)

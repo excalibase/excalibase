@@ -34,8 +34,8 @@ func (f *fakeProm) InstantValue(_ context.Context, query string) (float64, error
 
 func adminWithStore(prom promQuerier) *AdminHandler {
 	store := &inMemoryInstanceStore{insts: map[string]*domain.DatabaseInstance{
-		"proj-1": {ProjectID: "proj-1", ProjectName: "One", OrgID: "org-1", Status: "ACTIVE", Namespace: "ns-1"},
-		"proj-2": {ProjectID: "proj-2", ProjectName: "Two", OrgID: "org-2", Status: "ACTIVE", Namespace: "ns-2"},
+		"proj-1": {ProjectID: "proj-1", Infra: domain.NewInfraNames("proj-1"), ProjectName: "One", OrgID: "org-1", Status: "ACTIVE", Namespace: "ns-1"},
+		"proj-2": {ProjectID: "proj-2", Infra: domain.NewInfraNames("proj-2"), ProjectName: "Two", OrgID: "org-2", Status: "ACTIVE", Namespace: "ns-2"},
 	}}
 	return NewAdminHandler(nil, store, nil, nil, nil, "", prom)
 }

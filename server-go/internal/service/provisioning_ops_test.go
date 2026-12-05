@@ -215,7 +215,7 @@ func TestUpgradeVersion(t *testing.T) {
 	svc, _, mock := setupOpsTest(t)
 
 	clusterObj := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{
-		ProjectID: testOpsDB, Namespace: testOpsDBNS,
+		ProjectID: testOpsDB, Infra: domain.NewInfraNames(testOpsDB), Namespace: testOpsDBNS,
 		Tier: config.TierConfig{Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5"},
 	})
 	mock.ApplyCRD(context.Background(), k8s.CNPGClusterGVR, testOpsDBNS, clusterObj)
@@ -243,7 +243,7 @@ func TestUpgradeVersion(t *testing.T) {
 func TestUpgradeVersionChangesOnlyTheImage(t *testing.T) {
 	svc, _, mock := setupOpsTest(t)
 	clusterObj := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{
-		ProjectID: testOpsDB, Namespace: testOpsDBNS, ImageName: "excalibase/postgresql:17@sha256:old",
+		ProjectID: testOpsDB, Infra: domain.NewInfraNames(testOpsDB), Namespace: testOpsDBNS, ImageName: "excalibase/postgresql:17@sha256:old",
 		Tier:       config.TierConfig{Instances: 3, StorageSize: "50Gi", Memory: "4Gi", CPU: "2", StatementTimeout: "30s"},
 		Parameters: map[string]string{"work_mem": "16MB"},
 	})

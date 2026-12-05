@@ -40,16 +40,20 @@ func TestAdminAttention_StuckContainersNameTheOrgTheyBlock(t *testing.T) {
 	}
 }
 
-func attentionRouter(role, scopes string, reader adminconsole.AttentionReader) http.Handler {
-	h := NewAdminAttentionHandler(adminconsole.NewAttention(reader))
-	r := chi.NewRouter()
-	r.Use(func(next http.Handler) http.Handler {
+func attentionUser(role, scopes string) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 			ctx := auth.SetUser(req.Context(), &domain.User{ID: "boss", Role: role, Active: true})
 			ctx = auth.SetToken(ctx, &domain.AccessToken{Scopes: scopes})
 			next.ServeHTTP(w, req.WithContext(ctx))
 		})
-	})
+	}
+}
+
+func attentionRouter(role, scopes string, reader adminconsole.AttentionReader) http.Handler {
+	h := NewAdminAttentionHandler(adminconsole.NewAttention(reader))
+	r := chi.NewRouter()
+	r.Use(attentionUser(role, scopes))
 	r.Route("/api/admin/attention", func(r chi.Router) { h.Routes(r) })
 	return r
 }

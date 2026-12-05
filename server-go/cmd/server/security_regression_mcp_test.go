@@ -231,6 +231,7 @@ func mentionsAny(text string, phrases []string) bool {
 // data plane address). The routes they call are walked, per principal, by the
 // route suite; a tool leaving this list, or joining it, fails the test.
 var mcpBackendMissing = map[string]string{
+	"set_database_copies":    "reads the cluster first, and this install has no cluster",
 	"revoke_publishable_key": "lists the SDK keys first, and the key store is not wired",
 	"test_api_request":       "no data plane address is configured",
 	"test_auth_flow":         "no data plane address is configured",

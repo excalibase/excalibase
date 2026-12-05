@@ -46,8 +46,8 @@ func (r DBEndpointRole) Valid() bool {
 // without disturbing the other — a project can be paused, republished or have
 // its endpoint turned off without the two getting out of step — and separate
 // from anything CNPG owns.
-func DBEndpointMongoServiceName(projectID string) string {
-	return projectID + "-documentdb-public"
+func DBEndpointMongoServiceName(names InfraNames) string {
+	return names.DocumentDBPublicService()
 }
 
 // documentDBAuthMechanism is how the gateway authenticates Mongo clients. It

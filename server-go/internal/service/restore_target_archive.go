@@ -88,7 +88,7 @@ func (g *ArchivedWALGuard) EnsureRecoverable(ctx context.Context, src *domain.Da
 // servingPrimary is the source's primary pod when it is serving, "" when the
 // source is hibernated, has no primary or the primary is not ready.
 func (g *ArchivedWALGuard) servingPrimary(ctx context.Context, src *domain.DatabaseInstance) (string, error) {
-	cluster, err := g.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, src.Namespace, src.ProjectID+postgresClusterSuffix)
+	cluster, err := g.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, src.Namespace, src.Infra.PostgresCluster())
 	if apierrors.IsNotFound(err) {
 		return "", nil
 	}

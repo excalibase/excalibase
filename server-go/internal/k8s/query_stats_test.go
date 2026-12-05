@@ -1,6 +1,7 @@
 package k8s
 
 import (
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"strings"
 	"testing"
 
@@ -46,7 +47,7 @@ func TestQueryStatsOn_SetsTheParametersCNPGManagesTheLibraryBy(t *testing.T) {
 
 // A DocumentDB cluster keeps its own preload list; CNPG merges the managed one.
 func TestQueryStatsOn_KeepsDocumentDBsLibraries(t *testing.T) {
-	opts := PostgreSQLClusterOpts{ProjectID: "p2", Namespace: "org-p2", Tier: documentDBTier(), DatabaseName: "appdb", DocumentDB: true, QueryStats: true}
+	opts := PostgreSQLClusterOpts{ProjectID: "p2", Infra: domain.NewInfraNames("p2"), Namespace: "org-p2", Tier: documentDBTier(), DatabaseName: "appdb", DocumentDB: true, QueryStats: true}
 	libraries := preloadedLibraries(t, postgresqlSection(t, opts))
 	if !listHas(libraries, "pg_documentdb") || listHas(libraries, "pg_stat_statements") {
 		t.Errorf("libraries = %v", libraries)

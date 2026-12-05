@@ -8,7 +8,11 @@ import (
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	k8stesting "k8s.io/client-go/testing"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -169,13 +173,7 @@ func TestApplyAppLimits_CapsBothSlotsSoASwitchBackIsCappedToo(t *testing.T) {
 
 func TestApplyAppWorkload_ANameClashChangesNothingTheOtherAppOwns(t *testing.T) {
 	c, _ := newLifecycleFakeClient()
-	other := fullApp()
-	other.ID = "other-app-id"
-	for i := range other.Env {
-		if other.Env[i].Kind == apphost.KindSecret {
-			other.Env[i].Secret = ownSecret(other, other.Env[i].Name)
-		}
-	}
+	other := fullAppWithID("other-app-id")
 	deployedApp(t, c, other)
 	policiesBefore := policySelectors(t, c, other.Name)
 	secretBefore := envSecretData(t, c, other.Name)
@@ -226,4 +224,58 @@ func TestLiveSlot_RefusesAServiceAnotherAppOwns(t *testing.T) {
 	if _, err := c.liveSlot(context.Background(), testNamespace, app.Name, "someone-else"); err == nil {
 		t.Fatal("a Service that belongs to another app must not name this app's live slot")
 	}
+}
+
+func TestApplyAppWorkload_AnotherAppsDeploymentAloneStopsEveryWrite(t *testing.T) {
+	c, _ := newLifecycleFakeClient()
+	other := fullAppWithID("other-app-id")
+	foreign := mustRender(t, other, newResolver()).Deployment // only the Deployment exists: no policy, no Secret yet
+	if _, err := c.clientset.AppsV1().Deployments(testNamespace).Create(context.Background(), foreign, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := c.ApplyAppWorkload(context.Background(), testNamespace, mustRender(t, fullApp(), newResolver())); err == nil {
+		t.Fatal("a deploy over another app's Deployment must fail")
+	}
+	secrets, _ := c.clientset.CoreV1().Secrets(testNamespace).List(context.Background(), metav1.ListOptions{})
+	if len(secrets.Items) != 0 {
+		t.Errorf("%d Secrets were written before the owner check refused", len(secrets.Items))
+	}
+	if _, err := c.dynamicClient.Resource(CiliumNetworkPolicyGVR).Namespace(testNamespace).Get(context.Background(), AppEgressPolicyName("web"), metav1.GetOptions{}); err == nil {
+		t.Error("a policy was written before the owner check refused")
+	}
+}
+
+func TestApplyAppWorkload_ADeploymentAnotherAppCreatedMeanwhileIsRefused(t *testing.T) {
+	c, clientset := newLifecycleFakeClient()
+	other := fullAppWithID("other-app-id")
+	foreign := mustRender(t, other, newResolver()).Deployment
+	creates := 0
+	clientset.PrependReactor("create", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		creates++
+		if err := clientset.Tracker().Add(foreign); err != nil {
+			return true, nil, err
+		}
+		return true, nil, apierrors.NewAlreadyExists(schema.GroupResource{Group: "apps", Resource: "deployments"}, foreign.Name)
+	})
+
+	deployment, err := c.applyAppDeployment(context.Background(), testNamespace, mustRender(t, fullApp(), newResolver()).Deployment)
+	if err == nil || deployment != nil {
+		t.Fatalf("got %v, %v; a Deployment of another app that won the race must be refused and never returned", deployment, err)
+	}
+	if creates != 1 {
+		t.Errorf("creates = %d", creates)
+	}
+}
+
+// fullAppWithID is fullApp under another app id, with its secret references pointing at that id.
+func fullAppWithID(id string) *apphost.App {
+	app := fullApp()
+	app.ID = id
+	for i := range app.Env {
+		if app.Env[i].Kind == apphost.KindSecret {
+			app.Env[i].Secret = ownSecret(app, app.Env[i].Name)
+		}
+	}
+	return app
 }

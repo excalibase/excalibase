@@ -63,7 +63,7 @@ func TestANewDocumentDBProjectGetsTheEngineRecord(t *testing.T) {
 	inst := documentDBProject()
 	want := map[string]string{
 		"engine": "documentdb", "tls": "required", "port": "10260", "database": inst.DatabaseName,
-		"host": k8s.DocumentDBServiceHost(inst.ProjectID, inst.Namespace), "username": domain.DocumentEngineLogin,
+		"host": k8s.DocumentDBServiceHost(inst.Infra, inst.Namespace), "username": domain.DocumentEngineLogin,
 		"sslrootcert": clusterCAText(), "collections": "[]",
 	}
 	for key, value := range want {

@@ -250,7 +250,7 @@ func waitUntilTheParentLockWaits(t *testing.T, h *sitebuildstest.Harness) {
 	t.Fatal("the open never waited on the parent row")
 }
 
-func TestStore_OpenWritesTheAppsContainerAndRefusesAnAppWithNone(t *testing.T) {
+func TestStore_OpenWritesTheAppsContainer(t *testing.T) {
 	h := sitebuildstest.New(t, sitebuildstest.Options{AppsOn: true})
 	app := h.AddApp(h.Project)
 	store := apppreviews.NewPostgresStore(h.SQL())
@@ -259,11 +259,6 @@ func TestStore_OpenWritesTheAppsContainerAndRefusesAnAppWithNone(t *testing.T) {
 	if err := h.SQL().QueryRow(`SELECT COALESCE(container_id, '') FROM apps WHERE project_id = $1 AND id = $2`, h.Project, app).Scan(&want); err != nil || want == "" {
 		t.Fatalf("the parent app must have a container: %q %v", want, err)
 	}
-	// The fill trigger would write the same value if the writer did not; switch it off so only the writer can.
-	if _, err := h.SQL().Exec(`ALTER TABLE app_previews DISABLE TRIGGER t4_container_id`); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _, _ = h.SQL().Exec(`ALTER TABLE app_previews ENABLE TRIGGER t4_container_id`) })
 	if _, err := store.Open(ctx, candidate(h.Project, app, 1), 3, 50); err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +271,7 @@ func TestStore_OpenWritesTheAppsContainerAndRefusesAnAppWithNone(t *testing.T) {
 	if _, err := h.SQL().Exec(`INSERT INTO projects (id, org_id, name, status) VALUES ($1, 'org-pv', 'pv', 'ACTIVE') ON CONFLICT DO NOTHING`, projectContainer); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.SQL().Exec(`INSERT INTO apps (project_id, id, name, status, doc) VALUES ($1, 'app-bare', 'app-bare', 'RUNNING', '{}')`, projectContainer); err != nil {
+	if _, err := h.SQL().Exec(`INSERT INTO apps (project_id, id, name, status, doc, container_id) VALUES ($1, 'app-bare', 'app-bare', 'RUNNING', '{}', $1)`, projectContainer); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.Open(ctx, candidate(projectContainer, "app-bare", 1), 3, 50); err != nil {
@@ -284,13 +279,6 @@ func TestStore_OpenWritesTheAppsContainerAndRefusesAnAppWithNone(t *testing.T) {
 	}
 	if err := h.SQL().QueryRow(`SELECT COALESCE(container_id, '') FROM app_previews WHERE project_id = $1 AND app_id = 'app-bare'`, projectContainer).Scan(&got); err != nil || got != projectContainer {
 		t.Fatalf("preview container %q, want the project %q (%v)", got, projectContainer, err)
-	}
-	// Neither its own container nor a project that is one: refused.
-	if _, err := h.SQL().Exec(`UPDATE apps SET container_id = NULL WHERE project_id = $1 AND id = $2`, h.Project, app); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.Open(ctx, candidate(h.Project, app, 2), 3, 50); !errors.Is(err, apppreviews.ErrNoContainer) {
-		t.Errorf("an app with no container: %v", err)
 	}
 }
 

@@ -24,6 +24,7 @@ import (
 func documentDBProject() *domain.DatabaseInstance {
 	return &domain.DatabaseInstance{
 		ProjectID:       "proj-docsvc001",
+		Infra:           domain.NewInfraNames("proj-docsvc001"),
 		OrgID:           "org-doc",
 		DBType:          domain.PostgreSQL,
 		Tier:            domain.Free,

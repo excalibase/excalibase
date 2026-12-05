@@ -28,6 +28,7 @@ export type Feature =
   | 'authhooks'
   | 'authmfa'
   | 'dballowlist'
+  | 'dbguard'
   | 'dbreadaddress'
   // Copies chosen per database (EXC-952).
   | 'dbha'

@@ -196,7 +196,7 @@ func checkLimiterCommand(create limiterCreate) error {
 	return nil
 }
 
-// requireLimiterTarget lets the limiter join an app container on its own project
+// requireLimiterTarget lets the limiter join an app container (or a function runtime, EXC-965) on its own project
 // network and nothing else: not a project's database, not a platform service, not
 // an app that also sits on a shared network, whose NET_ADMIN could rewire it.
 func (h *Handler) requireLimiterTarget(ctx context.Context, body []byte) error {
@@ -212,8 +212,8 @@ func (h *Handler) requireLimiterTarget(ctx context.Context, body []byte) error {
 	if err != nil {
 		return err
 	}
-	if app.Labels[componentLabel] != componentApp {
-		return refuse("the egress limiter joins an app's network namespace, not %s's", target)
+	if component := app.Labels[componentLabel]; component != componentApp && component != ComponentFunctionRuntime {
+		return refuse("the egress limiter joins an app's or a function runtime's network namespace, not %s's", target)
 	}
 	if !h.policy.onlyProjectNetworks(app.Networks) {
 		return refuse("the egress limiter joins an app only on its own project network, not %s", target)

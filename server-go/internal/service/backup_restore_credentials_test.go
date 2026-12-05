@@ -40,12 +40,12 @@ func TestARestoreReadsItsSourceReadOnlyAndArchivesWithItsOwnCredentials(t *testi
 			t.Errorf("the source credential lives %s, want the short restore lifetime", scope.TTL)
 		}
 	}
-	recovery := mock.CRDs["org-dst/"+k8s.RecoverySourceObjectStoreName("dst")]
+	recovery := mock.CRDs["org-dst/"+k8s.RecoverySourceObjectStoreName(domain.NewInfraNames("dst"))]
 	name, _, _ := unstructured.NestedString(recovery.Object, "spec", "configuration", "s3Credentials", "secretAccessKey", "name")
 	if name != k8s.RecoverySourceCredentialsSecretName {
 		t.Errorf("the recovery store must read the source credentials, got %q", name)
 	}
-	ownStore := mock.CRDs["org-dst/"+k8s.BackupObjectStoreName("dst")]
+	ownStore := mock.CRDs["org-dst/"+k8s.BackupObjectStoreName(domain.NewInfraNames("dst"))]
 	name, _, _ = unstructured.NestedString(ownStore.Object, "spec", "configuration", "s3Credentials", "secretAccessKey", "name")
 	if name != k8s.BackupCredentialsSecretName {
 		t.Errorf("the restored project's own store must use its own credentials, got %q", name)

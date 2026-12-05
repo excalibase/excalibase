@@ -20,7 +20,7 @@ func TestServicePausesTakeAnyKindAndKeyOnTheService(t *testing.T) {
 	for _, kind := range []string{"site", "storage", "valkey", "opensearch"} {
 		mustExec(t, store, `INSERT INTO service_pauses (org_id, container_id, kind, service_id, service_name) VALUES ('org-sp', $1, $2, $2 || '-1', 'n')`, container, kind)
 	}
-	if _, err := store.db.Exec(`INSERT INTO service_pauses (org_id, container_id, kind, service_id) VALUES ('org-sp', $1, 'valkey', 'valkey-1')`, container); err == nil {
+	if _, err := store.seed().Exec(`INSERT INTO service_pauses (org_id, container_id, kind, service_id) VALUES ('org-sp', $1, 'valkey', 'valkey-1')`, container); err == nil {
 		t.Fatal("the same service cannot be paused twice")
 	}
 	mustExec(t, store, `INSERT INTO service_pauses (org_id, container_id, kind, service_id) VALUES ('org-sp', $1, 'valkey', 'valkey-2')`, container)
@@ -37,12 +37,12 @@ func TestServiceTablesRefuseAnUnknownContainerAndAreRestrictedByTheirContainer(t
 		`INSERT INTO service_backups (id, container_id, kind, service_id, status) VALUES ('b1', $1, 'valkey', 'v1', 'COMPLETED')`,
 		`INSERT INTO service_metrics (container_id, kind, service_id) VALUES ($1, 'valkey', 'v1')`,
 	} {
-		if _, err := store.db.Exec(insert, "prj-unknownaaaa"); err == nil {
+		if _, err := store.seed().Exec(insert, "prj-unknownaaaa"); err == nil {
 			t.Errorf("accepted a row for a container that does not exist: %s", insert)
 		}
 		mustExec(t, store, insert, container)
 	}
-	if _, err := store.db.Exec(`DELETE FROM projects WHERE id = $1`, container); err == nil {
+	if _, err := store.seed().Exec(`DELETE FROM projects WHERE id = $1`, container); err == nil {
 		t.Fatal("a container with service rows cannot be deleted from under them")
 	}
 	for _, table := range []string{"service_pauses", "service_backups", "service_metrics"} {
@@ -66,7 +66,7 @@ func TestServiceBackupsAndMetricsAreGenericPerService(t *testing.T) {
 	if got := syncInt(t, store, `SELECT count(*) FROM service_metrics WHERE container_id = $1 AND service_id = 'v1'`, container); got != 2 {
 		t.Errorf("metric samples of one service = %d", got)
 	}
-	if _, err := store.db.Exec(`INSERT INTO service_backups (id, container_id, kind, service_id) VALUES ('bk-1', $1, 'valkey', 'v1')`, container); err == nil {
+	if _, err := store.seed().Exec(`INSERT INTO service_backups (id, container_id, kind, service_id) VALUES ('bk-1', $1, 'valkey', 'v1')`, container); err == nil {
 		t.Error("a backup id is unique")
 	}
 }

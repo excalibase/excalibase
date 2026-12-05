@@ -18,6 +18,7 @@ func TestProjectAppNetwork_UnsetProjectIsOff(t *testing.T) {
 func TestProjectAppNetwork_SetGetRoundTrip(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
+	seedDatabaseRow(t, store, "proj_net1")
 	for _, want := range []bool{true, false, true} {
 		if err := store.SetAppPrivateNetwork(ctx, "proj_net1", want); err != nil {
 			t.Fatalf("Set(%v): %v", want, err)

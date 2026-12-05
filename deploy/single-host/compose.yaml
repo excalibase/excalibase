@@ -426,6 +426,9 @@ services:
       FEATURE_BEHAVIOURREVIEW: ${FEATURE_BEHAVIOURREVIEW:-false}
       # Keys the triage agent's owner reference; required while the flag above is on (EXC-756).
       TRIAGE_OWNER_REF_KEY: ${TRIAGE_OWNER_REF_KEY:-}
+      # The same ACCESS_TOKEN_TTL_SECONDS feeds auth's ACCESS_TTL, so the two cannot drift: it is how long a
+      # retired signing key stays published (EXC-17).
+      SIGNING_KEY_ACCESS_TTL_SECONDS: ${ACCESS_TOKEN_TTL_SECONDS:-3600}
       # Analytics tabs in the admin console (EXC-898); off until chosen.
       FEATURE_ADMINANALYTICS: ${FEATURE_ADMINANALYTICS:-false}
       # The admin Network tab (EXC-924); a single host answers "host-only".
@@ -462,6 +465,8 @@ services:
       FEATURE_APP_DISK_RWOP: ${FEATURE_APP_DISK_RWOP:-false}
       # Realtime on DocumentDB projects (EXC-929): new ones decode logically and run a document watcher.
       FEATURE_DOCUMENTDB_REALTIME: ${FEATURE_DOCUMENTDB_REALTIME:-false}
+      # An app with a disk gets its next version ready while the old copy serves, so the gap is only the stop and the start (EXC-917).
+      FEATURE_APP_DISK_PREPARED_SWITCH: ${FEATURE_APP_DISK_PREPARED_SWITCH:-false}
       # DocumentDB projects served to the engine as document databases (EXC-930).
       FEATURE_DOCUMENTDBENGINE: ${FEATURE_DOCUMENTDBENGINE:-false}
       FEATURE_FUNCTIONRUNTIMEDOCKER: ${FEATURE_FUNCTIONRUNTIMEDOCKER:-false}
@@ -522,6 +527,8 @@ services:
       FEATURE_AUTHHOOKS: ${FEATURE_AUTHHOOKS:-false}
       # Who may reach a database's public port (EXC-665); here always this host only.
       FEATURE_DBALLOWLIST: ${FEATURE_DBALLOWLIST:-false}
+      # Addresses blocked at a database's public port (EXC-923); here always host-only, with no public port to block at.
+      FEATURE_DBGUARD: ${FEATURE_DBGUARD:-false}
       # A database's read-only address to its replicas (EXC-666); a single host has none and says so.
       FEATURE_DBREADADDRESS: ${FEATURE_DBREADADDRESS:-false}
       # The read address signs in with a read-only login; a rotation ends old sessions (EXC-675).
@@ -855,6 +862,7 @@ services:
       PROVISIONING_PAT_FILE: /var/run/excalibase/auth-token
       # Forgets a project's cached info and credentials the moment its owner is suspended (EXC-845).
       NATS_URL: nats://nats:4222
+      ACCESS_TTL: ${ACCESS_TOKEN_TTL_SECONDS:-3600}
       CORS_ORIGINS: "*"
       SECURE_COOKIES: "true"
       # Only the edge's network may set X-Forwarded-For (per-IP limits).

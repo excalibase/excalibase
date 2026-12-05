@@ -7,7 +7,7 @@ func TestPlatformRoleReconcileAdvisoryKeyIsDistinct(t *testing.T) {
 	others := []int64{
 		appDomainSweepLockID, appImageWatchLockID, appRolloutSweepLockID, backupCredentialRenewLockID,
 		backupSchedulerLockID, deletionSweepLockID, documentDBGatewayWatchLockID, functionCronLockID,
-		idlePauseLockID, restoreSweepLockID, roleCertRenewLockID, storageReapLockID,
+		idlePauseLockID, restoreSweepLockID, roleCertRenewLockID, storageReapLockID, copiesReconcileLockID,
 	}
 	for _, key := range others {
 		if key == platformRoleReconcileLockID {

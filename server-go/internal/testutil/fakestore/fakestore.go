@@ -157,7 +157,9 @@ func (s *Instances) FindByProjectID(projectID string) (*domain.DatabaseInstance,
 	if !ok {
 		return nil, nil
 	}
-	return inst.Clone(), nil
+	found := inst.Clone()
+	domain.BackfillInfra(found)
+	return found, nil
 }
 
 // FindByOwner returns every instance whose OwnerID matches.
@@ -165,7 +167,7 @@ func (s *Instances) FindByOwner(ownerID string) ([]*domain.DatabaseInstance, err
 	out := make([]*domain.DatabaseInstance, 0)
 	for _, inst := range s.Items {
 		if inst.OwnerID == ownerID {
-			out = append(out, inst.Clone())
+			out = append(out, backfilled(inst))
 		}
 	}
 	return out, nil
@@ -175,7 +177,7 @@ func (s *Instances) FindByOwner(ownerID string) ([]*domain.DatabaseInstance, err
 func (s *Instances) FindAll() ([]*domain.DatabaseInstance, error) {
 	out := make([]*domain.DatabaseInstance, 0, len(s.Items))
 	for _, inst := range s.Items {
-		out = append(out, inst.Clone())
+		out = append(out, backfilled(inst))
 	}
 	return out, nil
 }
@@ -456,6 +458,16 @@ func (s *Users) FindAllUsers(context.Context) ([]*domain.User, error) {
 	return out, nil
 }
 
+// HasHumanUser reports whether any registered user is not a service principal.
+func (s *Users) HasHumanUser(context.Context) (bool, error) {
+	for _, u := range s.ByID {
+		if !u.IsService() {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (s *Users) CreateUser(_ context.Context, u *domain.User) error {
 	s.ByID[u.ID] = u
 	return nil
@@ -551,4 +563,10 @@ func (s *Instances) applyToRow(projectID string, apply func(*domain.DatabaseInst
 	}
 	s.Items[projectID] = updated
 	return nil
+}
+
+func backfilled(inst *domain.DatabaseInstance) *domain.DatabaseInstance {
+	copied := inst.Clone()
+	domain.BackfillInfra(copied)
+	return copied
 }

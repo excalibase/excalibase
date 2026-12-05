@@ -28,12 +28,12 @@ const replicas = {
 
 function renderCard(
   view: Record<string, unknown> | Error,
-  { featureOn = true, status = 'ACTIVE' } = {},
+  { featureOn = true, status = 'ACTIVE', copiesOn = false } = {},
 ) {
   vi.mocked(api.get).mockImplementation((url: string) => {
     if (url === '/config') {
       return Promise.resolve({
-        data: { deploymentMode: 'cloud', features: { dbreadaddress: featureOn } },
+        data: { deploymentMode: 'cloud', features: { dbreadaddress: featureOn, dbha: copiesOn } },
       } as never);
     }
     if (url === URL) {
@@ -112,6 +112,31 @@ describe('ReadAddressCard', () => {
     renderCard({ ...replicas, replicas: 0, reason: 'one-copy', internal: undefined });
     expect(await screen.findByTestId('read-address-none')).toHaveTextContent(/one copy/);
     expect(screen.queryByTestId('read-address-toggle')).not.toBeInTheDocument();
+  });
+
+  test('one copy points to the copies control while choosing copies is on', async () => {
+    renderCard(
+      { ...replicas, replicas: 0, reason: 'one-copy', internal: undefined },
+      { copiesOn: true },
+    );
+    expect(await screen.findByTestId('read-address-add-copies')).toHaveTextContent(
+      /Settings tab, under Size, plan and Postgres settings/,
+    );
+  });
+
+  test('a MySQL project with one copy is not pointed to a control it does not have', async () => {
+    renderCard(
+      { ...replicas, engine: 'mysql', replicas: 0, reason: 'one-copy', internal: undefined },
+      { copiesOn: true },
+    );
+    expect(await screen.findByTestId('read-address-none')).toHaveTextContent(/one copy/);
+    expect(screen.queryByTestId('read-address-add-copies')).not.toBeInTheDocument();
+  });
+
+  test('one copy offers no way to add copies while choosing is off', async () => {
+    renderCard({ ...replicas, replicas: 0, reason: 'one-copy', internal: undefined });
+    expect(await screen.findByTestId('read-address-none')).toBeInTheDocument();
+    expect(screen.queryByTestId('read-address-add-copies')).not.toBeInTheDocument();
   });
 
   test('an open read port left with no replica says it refuses connections', async () => {

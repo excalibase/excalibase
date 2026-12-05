@@ -25,7 +25,7 @@ func (s *DBEndpointService) mysqlServiceSpec(inst *domain.DatabaseInstance, port
 		Port:             port,
 		TargetPort:       mysqlPort,
 		PortName:         "mysql",
-		ReadWriteService: "moco-" + k8s.MySQLClusterName(inst.ProjectID) + "-primary",
+		ReadWriteService: "moco-" + k8s.MySQLClusterName(inst.Infra) + "-primary",
 		SharedIPKey:      s.sharedIPKey,
 		ProjectID:        inst.ProjectID,
 	}
@@ -89,7 +89,7 @@ func mysqlEndpointString(host string, port int, user, database string) string {
 
 // mysqlCA is the CA cert-manager issued the project's server certificate from.
 func (s *DBEndpointService) mysqlCA(ctx context.Context, inst *domain.DatabaseInstance) (string, error) {
-	secret, err := s.kube.GetSecret(ctx, inst.Namespace, k8s.MySQLCASecretName(inst.ProjectID))
+	secret, err := s.kube.GetSecret(ctx, inst.Namespace, k8s.MySQLCASecretName(inst.Infra))
 	if err == nil {
 		var ca string
 		if ca, err = k8s.MySQLServerCA(secret); err == nil {
@@ -103,7 +103,7 @@ func (s *DBEndpointService) mysqlCA(ctx context.Context, inst *domain.DatabaseIn
 // publicServiceName is the project's public Service, named for its engine.
 func publicServiceName(inst *domain.DatabaseInstance) string {
 	if inst.DBType == domain.MySQL {
-		return inst.ProjectID + "-mysql-public"
+		return inst.Infra.MySQLPublicService()
 	}
-	return domain.DBEndpointServiceName(inst.ProjectID)
+	return domain.DBEndpointServiceName(inst.Infra)
 }

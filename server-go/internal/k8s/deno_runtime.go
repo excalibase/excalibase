@@ -34,6 +34,8 @@ const (
 	// functionsV2EnvName turns on query/mutation/action functions, the shape
 	// ctx.storage and the SDK's uploadFile are written against.
 	functionsV2EnvName = "EXCALIBASE_FUNCTIONS_V2"
+	// runtimeSecretFromEnvName lets the image read RUNTIME_SECRET from the environment.
+	runtimeSecretFromEnvName = "RUNTIME_SECRET_FROM_ENV"
 	// memoryLimitEnvName tells the runtime the memory limit it runs under, so it
 	// can size its pool of per-request workers (EXC-336).
 	memoryLimitEnvName = "EXCALIBASE_MEMORY_LIMIT_BYTES"
@@ -166,6 +168,9 @@ func workerAllowedHosts(spec DenoRuntimeSpec) string {
 func runtimeSettingsEnv(spec DenoRuntimeSpec) []corev1.EnvVar {
 	env := []corev1.EnvVar{
 		{Name: functionsV2EnvName, Value: "1"},
+		// The image takes its secret from a file unless told to read the environment; the cluster hands it
+		// over as a Secret-backed variable (EXC-965).
+		{Name: runtimeSecretFromEnvName, Value: "1"},
 		// The container's own limit, so the runtime's worker pool follows the
 		// real limit whatever the tier says (EXC-336).
 		{Name: memoryLimitEnvName, ValueFrom: &corev1.EnvVarSource{ResourceFieldRef: &corev1.ResourceFieldSelector{

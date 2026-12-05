@@ -161,7 +161,7 @@ func (c *GatewayConnector) gatewayAddress(ctx context.Context, inst *domain.Data
 	if inst.DeploymentMode == domain.ModeDocker {
 		return inst.Host, nil
 	}
-	address, err := c.cluster.DocumentDBGatewayAddress(ctx, inst.Namespace, inst.ProjectID+"-postgres-rw")
+	address, err := c.cluster.DocumentDBGatewayAddress(ctx, inst.Namespace, inst.Infra.PostgresService("rw"))
 	if errors.Is(err, k8s.ErrDocumentDBGatewayNotReady) {
 		return "", ErrGatewayNotReady
 	}
@@ -233,7 +233,7 @@ func (c *GatewayConnector) gatewayCA(ctx context.Context, inst *domain.DatabaseI
 		}
 		return pem, err
 	}
-	secret, err := c.cluster.GetSecret(ctx, inst.Namespace, inst.ProjectID+"-postgres-ca")
+	secret, err := c.cluster.GetSecret(ctx, inst.Namespace, inst.Infra.PostgresCASecret())
 	if err != nil {
 		return nil, fmt.Errorf("read the cluster CA of %s: %w", inst.ProjectID, err)
 	}

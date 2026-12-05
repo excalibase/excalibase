@@ -65,7 +65,10 @@ type ClusterSettings struct {
 	Instances        int64  `json:"instances"`
 	// MaxCopies is the most copies one database may run on the organization's
 	// plan; 0 while per-database copies are off, when Studio offers no choice.
-	MaxCopies         int               `json:"maxCopies"`
+	MaxCopies int `json:"maxCopies"`
+	// ReadLoginOffered is true when an Admin may add the read-only login: it is
+	// switched on and the project has none yet (EXC-955).
+	ReadLoginOffered  bool              `json:"readLoginOffered"`
 	CPU               string            `json:"cpu"`
 	Memory            string            `json:"memory"`
 	Parameters        map[string]string `json:"parameters"`
@@ -114,7 +117,7 @@ func (s *ProvisioningService) ClusterSettings(ctx context.Context, projectID str
 		ProjectID: projectID, Tier: inst.Tier, OrgTier: orgTier,
 		StorageSize: size.String(), StorageStart: tier.StorageSize, StorageLimit: tier.MaxStorageSize,
 		StorageUsedBytes: s.databasesSize(ctx, inst, cluster),
-		Instances:        instances, MaxCopies: maxCopies, CPU: cpu, Memory: memory,
+		Instances:        instances, MaxCopies: maxCopies, ReadLoginOffered: s.readLoginOffered(ctx, projectID), CPU: cpu, Memory: memory,
 		Parameters:        k8s.TenantParameters(cluster),
 		TunableParameters: config.TenantTunableParameterNames(),
 	}, nil
@@ -534,7 +537,7 @@ func (s *ProvisioningService) requireKubernetes(inst *domain.DatabaseInstance) e
 }
 
 func (s *ProvisioningService) projectCluster(ctx context.Context, inst *domain.DatabaseInstance) (*unstructured.Unstructured, error) {
-	cluster, err := s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, inst.ProjectID+postgresSuffix)
+	cluster, err := s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, inst.Infra.PostgresCluster())
 	if err != nil {
 		return nil, fmt.Errorf(errGetCRDFmt, err)
 	}

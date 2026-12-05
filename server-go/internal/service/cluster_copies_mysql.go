@@ -21,14 +21,17 @@ func (s *ProvisioningService) changeMySQLCopies(ctx context.Context, inst *domai
 		return err
 	}
 	current, err := s.copiesOf(ctx, inst)
-	if err != nil || current == copies {
+	if err != nil {
 		return err
+	}
+	if current == copies {
+		return s.followCopies(ctx, inst, copies)
 	}
 	mysql, err := s.mysqlProvisioner()
 	if err != nil {
 		return err
 	}
-	cluster, err := s.k8sClient.GetCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.ProjectID))
+	cluster, err := s.k8sClient.GetCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
 	if err != nil {
 		return fmt.Errorf(errGetCRDFmt, err)
 	}
@@ -61,7 +64,7 @@ func (s *ProvisioningService) changeMySQLCopies(ctx context.Context, inst *domai
 			log.Printf("WARN: %s on %d copies not observed serving: %v", projectID, copies, err)
 		}
 	})
-	return nil
+	return s.followCopies(ctx, inst, copies)
 }
 
 // patchMySQLCopies records the count and then patches the cluster: MOCO cannot
@@ -93,7 +96,7 @@ func (s *ProvisioningService) admitMoreMySQLCopies(ctx context.Context, inst *do
 	if err := s.RequireNodeCount(ctx, orgTier, shape.Instances); err != nil {
 		return err
 	}
-	hosts, err := s.podNodes(ctx, inst.Namespace, k8s.MySQLPodSelector(inst.ProjectID))
+	hosts, err := s.podNodes(ctx, inst.Namespace, k8s.MySQLPodSelector(inst.Infra))
 	if err != nil {
 		return err
 	}

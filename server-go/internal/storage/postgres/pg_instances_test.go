@@ -104,7 +104,7 @@ func TestInstance_UnsupportedDeploymentMode_IsRefused(t *testing.T) {
 		`ALTER TABLE database_instances DROP CONSTRAINT database_instances_deployment_mode_check`); err != nil {
 		t.Fatalf("drop constraint: %v", err)
 	}
-	if _, err := store.DB().Exec(`
+	if _, err := store.seed().Exec(`
 		INSERT INTO database_instances (project_id, org_id, database_type, deployment_mode, status, storage_size, no_database)
 		VALUES ('mode-external', 'org1', 'POSTGRESQL', 'byoc', 'ACTIVE', '5Gi', false)`); err != nil {
 		t.Fatalf("seed pre-constraint row: %v", err)
@@ -128,6 +128,7 @@ func TestInstances_DeleteRemovesProjectOwnedRows(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	seedProjectOwnedRows(t, store, inst.ProjectID)
+	seedDatabaseRow(t, store, "proj-other01")
 	seedProjectOwnedRows(t, store, "proj-other01")
 
 	if err := store.Delete(inst.ProjectID); err != nil {
@@ -187,7 +188,7 @@ func seedProjectOwnedRows(t *testing.T, store *Store, projectID string) {
 		`INSERT INTO backfill_jobs (id, project_id, dialect, table_name, key_column, statement, batch_size, status) VALUES ($1||'-bf', $1, 'postgres', 't', 'id', 'UPDATE t SET a = 1', 100, 'stopped')`,
 	}
 	for _, stmt := range statements {
-		if _, err := store.DB().Exec(stmt, projectID); err != nil {
+		if _, err := store.seed().Exec(stmt, projectID); err != nil {
 			t.Fatalf("seed %q: %v", stmt, err)
 		}
 	}

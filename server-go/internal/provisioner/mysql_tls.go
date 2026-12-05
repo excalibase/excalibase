@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -39,7 +40,7 @@ func (p *MySQLProvisioner) applyTLS(ctx context.Context, opts k8s.MySQLClusterOp
 // ServerCA is the PEM of the CA the project's server certificate is signed
 // by, what every client verifies the server with.
 func (p *MySQLProvisioner) ServerCA(ctx context.Context, namespace, projectID string) (string, error) {
-	secret, err := p.client.GetSecret(ctx, namespace, k8s.MySQLCASecretName(projectID))
+	secret, err := p.client.GetSecret(ctx, namespace, k8s.MySQLCASecretName(domain.NewInfraNames(projectID)))
 	if err != nil {
 		return "", fmt.Errorf("read the MySQL CA of %s: %w", projectID, err)
 	}
@@ -49,7 +50,7 @@ func (p *MySQLProvisioner) ServerCA(ctx context.Context, namespace, projectID st
 // ServerCertificateExpiry is when the certificate cert-manager last issued
 // for the project runs out.
 func (p *MySQLProvisioner) ServerCertificateExpiry(ctx context.Context, namespace, projectID string) (time.Time, error) {
-	secret, err := p.client.GetSecret(ctx, namespace, k8s.MySQLServerTLSSecretName(projectID))
+	secret, err := p.client.GetSecret(ctx, namespace, k8s.MySQLServerTLSSecretName(domain.NewInfraNames(projectID)))
 	if err != nil {
 		return time.Time{}, fmt.Errorf("read the MySQL server certificate of %s: %w", projectID, err)
 	}
@@ -65,7 +66,7 @@ func (p *MySQLProvisioner) ReloadTLS(ctx context.Context, namespace, projectID s
 	}
 	var failed []error
 	for i := 0; i < instances; i++ {
-		pod := k8s.MySQLPodName(projectID, int64(i))
+		pod := k8s.MySQLPodName(domain.NewInfraNames(projectID), int64(i))
 		ready, err := p.client.IsPodReady(ctx, namespace, pod)
 		if err != nil {
 			failed = append(failed, fmt.Errorf("read the readiness of %s: %w", pod, err))
@@ -91,7 +92,7 @@ func (p *MySQLProvisioner) removeTLS(ctx context.Context, namespace, projectID s
 			return fmt.Errorf("delete %s %s: %w", object.Object.GetKind(), object.Object.GetName(), err)
 		}
 	}
-	for _, secret := range []string{k8s.MySQLServerTLSSecretName(projectID), k8s.MySQLCASecretName(projectID)} {
+	for _, secret := range []string{k8s.MySQLServerTLSSecretName(domain.NewInfraNames(projectID)), k8s.MySQLCASecretName(domain.NewInfraNames(projectID))} {
 		if err := p.client.DeleteSecret(ctx, namespace, secret); err != nil {
 			return err
 		}

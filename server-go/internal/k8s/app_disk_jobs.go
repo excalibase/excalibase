@@ -506,7 +506,7 @@ func (c *Client) deleteDiskJob(ctx context.Context, namespace, name string, time
 	if err != nil && !apierrors.IsNotFound(err) {
 		return fmt.Errorf("remove %s: %w", name, err)
 	}
-	return c.waitForPodsGone(ctx, namespace, "job-name="+name, timeout)
+	return c.waitForPodsGone(ctx, namespace, "job-name="+name, timeout, allPods)
 }
 
 // parseDiskUsage reads the last line of `df -P -k`: filesystem, 1024-blocks,

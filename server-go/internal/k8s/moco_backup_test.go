@@ -25,7 +25,7 @@ func backupOpts(plan string) MySQLBackupOpts {
 // MOCO keys a cluster's backups moco/<namespace>/<cluster>/<time>/
 // (backup/key.go calcPrefix at v0.37.0), so each project's prefix is its own.
 func TestMOCOBackupPrefix(t *testing.T) {
-	if got := MOCOBackupPrefix("org-proj-abc", "proj-abc"); got != "moco/org-proj-abc/proj-abc-mysql/" {
+	if got := MOCOBackupPrefix("org-proj-abc", domain.NewInfraNames("proj-abc")); got != "moco/org-proj-abc/proj-abc-mysql/" {
 		t.Errorf("prefix %q", got)
 	}
 }

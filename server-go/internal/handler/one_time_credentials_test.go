@@ -114,7 +114,7 @@ func rotateRouterWithFlag(t *testing.T, audit *recordingAudit, flagOn bool) (chi
 	}}
 	port := 5432
 	store := &inMemoryInstanceStore{insts: map[string]*domain.DatabaseInstance{oneTimeRotProject: {
-		ProjectID: oneTimeRotProject, OrgID: "org1", Namespace: "org1-rot-proj", DBType: domain.PostgreSQL, Status: "ACTIVE",
+		ProjectID: oneTimeRotProject, Infra: domain.NewInfraNames(oneTimeRotProject), OrgID: "org1", Namespace: "org1-rot-proj", DBType: domain.PostgreSQL, Status: "ACTIVE",
 		Host: "h.local", Port: &port, DatabaseName: "app", Username: "owner", SSLMode: "require",
 	}}}
 	vault := newFakeVault()
@@ -217,4 +217,16 @@ type owningOrgStore struct{ adminOrgStore }
 
 func (*owningOrgStore) GetOrgMember(_ context.Context, orgID, userID string) (*domain.OrgMember, error) {
 	return &domain.OrgMember{OrgID: orgID, UserID: userID, Role: domain.OrgRoleOwner}, nil
+}
+
+// Creating a read-only login is audited by project and role, never with a secret.
+func TestCreatingAReadLoginIsAudited(t *testing.T) {
+	audit := &recordingAudit{}
+	h := &ProvisioningHandler{}
+	h.SetAuditLog(audit)
+	h.auditReaderLoginCreated(httptest.NewRequest(http.MethodPost, "/api/provision/"+oneTimeRotProject+"/read-login", nil), oneTimeRotProject)
+	if len(audit.entries) != 1 || audit.entries[0].Action != auditDBReaderLoginCreated || audit.entries[0].ProjectID != oneTimeRotProject ||
+		!strings.Contains(audit.entries[0].Details, "excalibase_reader") || strings.Contains(strings.ToLower(audit.entries[0].Details), "password") {
+		t.Errorf("audit %+v, want one read-login entry naming the role and no secret", audit.entries)
+	}
 }

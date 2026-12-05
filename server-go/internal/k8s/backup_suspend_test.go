@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"testing"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -15,7 +16,7 @@ const (
 
 func seedScheduledBackup(t *testing.T, mock *MockClient) {
 	t.Helper()
-	backup, err := BuildScheduledBackup(suspendProject, suspendNS, "0 2 * * *")
+	backup, err := BuildScheduledBackup(domain.NewInfraNames(suspendProject), suspendNS, "0 2 * * *")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +72,7 @@ func TestSetScheduledBackupSuspended_AlreadyInTheWantedStateWritesNothing(t *tes
 }
 
 func seedBackup(mock *MockClient, name, phase, message string) {
-	backup := BuildManualBackup(suspendProject, suspendNS, name)
+	backup := BuildManualBackup(domain.NewInfraNames(suspendProject), suspendNS, name)
 	if phase != "" {
 		_ = unstructured.SetNestedField(backup.Object, phase, "status", "phase")
 		_ = unstructured.SetNestedField(backup.Object, message, "status", "error")
@@ -115,14 +116,14 @@ func TestClusterHibernated(t *testing.T) {
 		"metadata": map[string]interface{}{"name": "p-postgres", "namespace": "ns"},
 	}}
 	mock.CRDs["ns/p-postgres"] = cluster
-	if on, err := ClusterHibernated(context.Background(), mock, "ns", "p"); err != nil || on {
+	if on, err := ClusterHibernated(context.Background(), mock, "ns", domain.NewInfraNames("p")); err != nil || on {
 		t.Fatalf("plain cluster: %v %v", on, err)
 	}
 	cluster.SetAnnotations(map[string]string{"cnpg.io/hibernation": "on"})
-	if on, err := ClusterHibernated(context.Background(), mock, "ns", "p"); err != nil || !on {
+	if on, err := ClusterHibernated(context.Background(), mock, "ns", domain.NewInfraNames("p")); err != nil || !on {
 		t.Fatalf("hibernated cluster: %v %v", on, err)
 	}
-	if _, err := ClusterHibernated(context.Background(), mock, "ns", "missing"); err == nil {
+	if _, err := ClusterHibernated(context.Background(), mock, "ns", domain.NewInfraNames("missing")); err == nil {
 		t.Fatal("a missing cluster must be an error, not 'not hibernated'")
 	}
 }

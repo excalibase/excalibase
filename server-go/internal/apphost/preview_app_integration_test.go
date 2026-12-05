@@ -180,7 +180,7 @@ func TestPreviewApp_ADeleteWaitsForAPreviewBeingMadeThenRefuses(t *testing.T) {
 	deleted := make(chan error, 1)
 	go func() { deleted <- f.apps.Delete(f.project, parent.ID) }()
 	waitForALockWaitOn(t, "FOR UPDATE")
-	if _, err := tx.ExecContext(ctx, `INSERT INTO apps (project_id, id, name, status, doc, preview_of) VALUES ($1, 'pv-raceraceraceracerace', 'pv-race', 'RUNNING', '{}', $2)`, f.project, parent.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO apps (project_id, id, name, status, doc, preview_of, container_id) VALUES ($1, 'pv-raceraceraceracerace', 'pv-race', 'RUNNING', '{}', $2, (SELECT container_id FROM database_instances WHERE project_id = $1))`, f.project, parent.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {

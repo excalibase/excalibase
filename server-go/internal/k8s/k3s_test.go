@@ -7,6 +7,7 @@ package k8s
 
 import (
 	"context"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
@@ -105,7 +106,7 @@ func TestK3sNamespaceAndSecret(t *testing.T) {
 	t.Log("Testing dynamic client...")
 	configMapGVR := CNPGClusterGVR // This will fail since CNPG isn't installed
 	testObj := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
-		ProjectID: "k3s-test",
+		ProjectID: "k3s-test", Infra: domain.NewInfraNames("k3s-test"),
 		Namespace: testK3SNS,
 		Tier: config.TierConfig{
 			Instances:   1,
@@ -170,7 +171,7 @@ func TestK3sWithCNPGOperator(t *testing.T) {
 	createProjectNamespaceAndWait(ctx, t, client, ns)
 
 	cluster := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
-		ProjectID: "k3s-db",
+		ProjectID: "k3s-db", Infra: domain.NewInfraNames("k3s-db"),
 		Namespace: ns,
 		Tier:      config.TierConfig{Instances: 1, StorageSize: "1Gi", Memory: "256Mi", CPU: "0.25"},
 	})

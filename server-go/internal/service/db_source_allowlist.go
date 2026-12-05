@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"slices"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
@@ -47,6 +48,8 @@ type sourcePolicy struct {
 	enforced    bool
 	ranges      []string
 	noNodePorts bool
+	// deny reads ranges as the addresses to refuse (EXC-923).
+	deny bool
 }
 
 // UseSourceAllowList wires the allow-list after construction.
@@ -60,19 +63,41 @@ func (s *DBEndpointService) allowListOn(ctx context.Context) bool {
 
 // servicePolicy reads the stored choice. A stored list is rendered even with
 // the flag off, so a rollback never opens a restricted port; with the flag
-// off and no list, Services render exactly as before the flag.
+// off and no list, Services render exactly as before the flag. Blocked
+// addresses are different: they are rendered only while dbguard is on and the
+// datapath is known, since a deny list on any other datapath is an allow list.
 func (s *DBEndpointService) servicePolicy(ctx context.Context, projectID string) (sourcePolicy, error) {
-	if s.allowList == nil {
-		return sourcePolicy{}, nil
-	}
-	list, err := s.allowList.GetDBSourceAllowList(ctx, projectID)
+	list, err := s.storedAllowList(ctx, projectID)
 	if err != nil {
 		return sourcePolicy{}, err
 	}
-	if !s.allowListOn(ctx) && list.Access != domain.DBSourceAccessListed {
-		return sourcePolicy{}, nil
+	return s.policyForList(ctx, list, s.now())
+}
+
+func (s *DBEndpointService) storedAllowList(ctx context.Context, projectID string) (domain.DBSourceAllowList, error) {
+	if s.allowList == nil {
+		return domain.DBSourceAllowList{ProjectID: projectID}, nil
 	}
-	return policyFor(list), nil
+	return s.allowList.GetDBSourceAllowList(ctx, projectID)
+}
+
+// policyForList is how the Services render for a list and the bans in force at now.
+func (s *DBEndpointService) policyForList(ctx context.Context, list domain.DBSourceAllowList, now time.Time) (sourcePolicy, error) {
+	if !s.guardOn(ctx) {
+		return s.allowListPolicy(ctx, list), nil
+	}
+	active, err := s.bans.ListDBBans(ctx, list.ProjectID, now)
+	if err != nil {
+		return sourcePolicy{}, err
+	}
+	return s.policyWithBans(ctx, list, active)
+}
+
+func (s *DBEndpointService) allowListPolicy(ctx context.Context, list domain.DBSourceAllowList) sourcePolicy {
+	if s.allowList == nil || (!s.allowListOn(ctx) && list.Access != domain.DBSourceAccessListed) {
+		return sourcePolicy{}
+	}
+	return policyFor(list)
 }
 
 func policyFor(list domain.DBSourceAllowList) sourcePolicy {
@@ -101,13 +126,24 @@ func (s *DBEndpointService) forgetSourceAllowList(ctx context.Context, projectID
 	return s.allowList.DeleteDBSourceAllowList(ctx, projectID)
 }
 
-// confirmSourceRanges reads one Service back and compares its ranges.
+// confirmSourceRanges reads one Service back and compares its ranges, and,
+// while blocked addresses are on, whether it reads them as a deny list.
 func (s *DBEndpointService) confirmSourceRanges(ctx context.Context, namespace string, spec k8s.PublicDBServiceSpec) error {
 	observed, err := s.kube.PublicDBServiceSourceRanges(ctx, namespace, spec.Name)
 	if err != nil {
 		return fmt.Errorf("confirm database allow-list: %w", err)
 	}
 	if !sameRanges(observed, spec.SourceRanges) {
+		return ErrDBAllowListNotObserved
+	}
+	if !s.guardOn(ctx) {
+		return nil
+	}
+	deny, err := s.kube.PublicDBServiceSourceDeny(ctx, namespace, spec.Name)
+	if err != nil {
+		return fmt.Errorf("confirm blocked addresses: %w", err)
+	}
+	if deny != spec.DenySourceRanges {
 		return ErrDBAllowListNotObserved
 	}
 	return nil
@@ -123,7 +159,7 @@ func sameRanges(observed, want []string) bool {
 // serializeWithAllowList takes the project lease while the flag is on, so an
 // open cannot render a list read before a concurrent change records.
 func (s *DBEndpointService) serializeWithAllowList(ctx context.Context, projectID string) (func(), error) {
-	if !s.allowListOn(ctx) {
+	if !s.allowListOn(ctx) && !s.guardOn(ctx) {
 		return func() {
 			// Nothing was claimed, so there is nothing to release.
 		}, nil
@@ -181,7 +217,11 @@ func (s *DBEndpointService) SetAllowedSources(ctx context.Context, projectID str
 		return DBAllowListView{}, err
 	}
 	list.ProjectID = projectID
-	if err := s.applyToServices(ctx, inst, policyFor(list)); err != nil {
+	policy, err := s.policyForList(ctx, list, s.now())
+	if err != nil {
+		return DBAllowListView{}, err
+	}
+	if err := s.applyToServices(ctx, inst, policy); err != nil {
 		return DBAllowListView{}, s.restoreServices(ctx, inst, err)
 	}
 	saved, err := s.allowList.SetDBSourceAllowList(ctx, list)

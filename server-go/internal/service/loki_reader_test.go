@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -23,7 +24,7 @@ func TestLokiReader_ReadLinesForwardAndMerged(t *testing.T) {
 			{"stream":{"pod":"p-1"},"values":[["200","second"],["bad","skipped"]]}]}}`))
 	}))
 	defer server.Close()
-	selector := postgresLogSelector("org-proj-a", "proj-a")
+	selector := postgresLogSelector("org-proj-a", domain.NewInfraNames("proj-a"))
 	lines, err := NewLokiReader(server.URL, server.Client()).ReadLines(context.Background(), selector, 50, 400, 3)
 	if err != nil {
 		t.Fatalf("ReadLines: %v", err)
@@ -47,7 +48,7 @@ func TestLokiReader_CountLines(t *testing.T) {
 		_, _ = w.Write([]byte(`{"data":{"result":[{"metric":{},"value":[1761386400,"4242"]}]}}`))
 	}))
 	defer server.Close()
-	selector := postgresLogSelector("org-proj-a", "proj-a")
+	selector := postgresLogSelector("org-proj-a", domain.NewInfraNames("proj-a"))
 	count, err := NewLokiReader(server.URL, server.Client()).CountLines(context.Background(), selector, 1_000_000_000, 61_500_000_000)
 	if err != nil || count != 4242 {
 		t.Fatalf("CountLines = %d, %v", count, err)
@@ -149,8 +150,8 @@ func TestLokiReader_InstantVectorSurfacesLokiFailure(t *testing.T) {
 }
 
 func TestDatabaseClusterNameMatchesTheLogSelectors(t *testing.T) {
-	if got := `{namespace="n",cnpg_io_cluster="` + DatabaseClusterName(false, "p1") + `"}`; got != postgresLogSelector("n", "p1") {
-		t.Errorf("postgres cluster %s does not match the log selector %s", got, postgresLogSelector("n", "p1"))
+	if got := `{namespace="n",cnpg_io_cluster="` + DatabaseClusterName(false, "p1") + `"}`; got != postgresLogSelector("n", domain.NewInfraNames("p1")) {
+		t.Errorf("postgres cluster %s does not match the log selector %s", got, postgresLogSelector("n", domain.NewInfraNames("p1")))
 	}
 	if got := `{namespace="n",app_kubernetes_io_instance="` + DatabaseClusterName(true, "p1") + `",container="mysqld"}`; got != mysqlLogSelector("n", "p1") {
 		t.Errorf("mysql cluster %s does not match the log selector %s", got, mysqlLogSelector("n", "p1"))

@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { api } from '../api/client';
+import { shouldRetryStatus, statusRetryDelay } from '../api/statusRetry';
 
 interface SetupStatus {
   hasAdmin: boolean;
@@ -38,6 +39,8 @@ export function useSetupStatus() {
       return data;
     },
     staleTime: 5_000,
+    retry: shouldRetryStatus,
+    retryDelay: statusRetryDelay,
     refetchInterval: (q) => (q.state.data?.hasAdmin === false ? 5_000 : false),
   });
 }

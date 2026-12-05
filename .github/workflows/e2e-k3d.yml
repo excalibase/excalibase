@@ -231,6 +231,8 @@ jobs:
 
       - name: Chart always renders DEPLOYMENT_MODE
         run: sh charts/provisioning/tests/deployment-mode.sh
+      - name: Chart passes the signing-key access-token lifetime
+        run: sh charts/provisioning/tests/signing-key.sh
 
       - name: First-admin setup token Secret
         run: |

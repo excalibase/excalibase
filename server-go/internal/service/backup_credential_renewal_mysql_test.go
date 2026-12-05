@@ -33,7 +33,7 @@ func TestRenewalRenewsAMySQLProjectForItsMOCOPrefix(t *testing.T) {
 	if len(report.Failed) != 0 || report.Renewed != 1 {
 		t.Fatalf("report %+v", report)
 	}
-	prefix := k8s.MOCOBackupPrefix("org-my", "my")
+	prefix := k8s.MOCOBackupPrefix("org-my", domain.NewInfraNames("my"))
 	renewed := lab.mock.Secrets["org-my/"+k8s.MySQLBackupAccessName]
 	if string(renewed["AWS_SESSION_TOKEN"]) != "token-"+prefix {
 		t.Errorf("renewed token %q, want one for %s", renewed["AWS_SESSION_TOKEN"], prefix)
