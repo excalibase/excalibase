@@ -12,9 +12,9 @@ function renderDialog(props: Partial<React.ComponentProps<typeof TypedConfirmDia
 }
 
 describe('the typed confirmation dialog', () => {
-  test('is a modal dialog named by its title', () => {
+  test('is a dialog named by its title', () => {
     renderDialog();
-    expect(screen.getByRole('dialog', { name: 'Retire the key' })).toHaveAttribute('aria-modal', 'true');
+    expect(screen.getByRole('dialog', { name: 'Retire the key' })).toBeInTheDocument();
   });
 
   test('confirms only once the exact word is typed', async () => {
@@ -89,5 +89,29 @@ describe('the typed confirmation dialog', () => {
     cleanupRender();
     expect(close).toHaveBeenCalled();
     close.mockRestore();
+  });
+
+  test('a second Escape that closes it natively reopens it while busy, and leaves through onCancel otherwise', () => {
+    const busy = renderDialog({ busy: true });
+    const dialog = screen.getByRole('dialog');
+    dialog.removeAttribute('open');
+    const showModal = vi.spyOn(HTMLDialogElement.prototype, 'showModal');
+    fireEvent(dialog, new Event('close'));
+    expect(showModal).toHaveBeenCalledTimes(1);
+    expect(dialog).toHaveAttribute('open');
+    expect(busy.onCancel).not.toHaveBeenCalled();
+    cleanupRender();
+    showModal.mockRestore();
+
+    const idle = renderDialog();
+    fireEvent(screen.getByRole('dialog'), new Event('close'));
+    expect(idle.onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  test('does not open a dialog that is already open', () => {
+    const showModal = vi.spyOn(HTMLDialogElement.prototype, 'showModal');
+    renderDialog();
+    expect(showModal).toHaveBeenCalledTimes(1);
+    showModal.mockRestore();
   });
 });
