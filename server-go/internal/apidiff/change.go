@@ -46,11 +46,28 @@ var ErrInvalidChange = errors.New("invalid schema change")
 // precision, or one of the few types written as several words, each with only the arguments SQL gives it
 // (no length on double precision, the precision inside timestamp(3) with time zone), then array brackets.
 // A clause such as "collate" or "using" after the type is not part of a type, so it is refused.
-var sqlType = regexp.MustCompile(`^(?:` +
-	`(?i:double precision|(?:timestamp|time)(?:\(\d{1,2}\))? with(?:out)? time zone)|` +
-	`(?i:character varying|bit varying)(?:\(\d{1,4}\))?|` +
-	`(?:[A-Za-z][A-Za-z0-9_]*\.)?[A-Za-z][A-Za-z0-9_]*(?:\(\d{1,4}(?:, ?\d{1,4})?\))?` +
-	`)(?:\[\])*$`)
+var (
+	// multiWordType is matched against the ASCII-lowered type: (?i) would also fold U+017F into "s".
+	multiWordType = regexp.MustCompile(`^(?:` +
+		`double precision|(?:timestamp|time)(?:\(\d{1,2}\))? with(?:out)? time zone|` +
+		`(?:character|bit) varying(?:\(\d{1,4}\))?` +
+		`)(?:\[\])*$`)
+	oneWordType = regexp.MustCompile(`^(?:[A-Za-z][A-Za-z0-9_]*\.)?[A-Za-z][A-Za-z0-9_]*` +
+		`(?:\(\d{1,4}(?:, ?\d{1,4})?\))?(?:\[\])*$`)
+)
+
+func isSQLType(dataType string) bool {
+	return oneWordType.MatchString(dataType) || multiWordType.MatchString(asciiLower(dataType))
+}
+
+func asciiLower(value string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			return r + ('a' - 'A')
+		}
+		return r
+	}, value)
+}
 
 // needsFullDefinition are the changes MySQL can only make by restating the whole column.
 var needsFullDefinition = map[string]bool{ChangeSetColumnType: true, ChangeSetNotNull: true, ChangeDropDefault: true}
@@ -104,7 +121,7 @@ func columnStatement(change Change, alter, column string, d Dialect, quote func(
 		to, err := name(change.NewName, "newName", d, quote)
 		return alter + "RENAME COLUMN " + column + " TO " + to, err
 	case ChangeSetColumnType:
-		if !sqlType.MatchString(change.DataType) {
+		if !isSQLType(change.DataType) {
 			return "", errors.New("dataType must be a plain SQL type such as integer, numeric(10,2) or text[]")
 		}
 		return alter + "ALTER COLUMN " + column + " TYPE " + change.DataType, nil
