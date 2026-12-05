@@ -8,7 +8,6 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
-	"k8s.io/apimachinery/pkg/runtime"
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 )
@@ -24,15 +23,19 @@ const appPrivateNetworkComponent = "app-private-network"
 // pod, so one static policy serves every app without per-app rendering; the
 // database, other pods and other namespaces carry no app label and stay out.
 func buildAppPrivateNetworkPolicy(namespace string) (*unstructured.Unstructured, error) {
-	if !namespacePattern.MatchString(namespace) {
-		return nil, fmt.Errorf("%w: %q is not a project namespace", ErrRenderApp, namespace)
+	if err := requireProjectNamespace(namespace); err != nil {
+		return nil, err
 	}
-	sameProjectApps := metav1.LabelSelector{MatchLabels: map[string]string{
-		componentLabelKey: appComponentLabel,
-		podNamespaceKey:   namespace,
-	}}
+	// A preview runs a pull request's code: it is in neither the receiving nor the sending side of this network.
+	sameProjectApps := metav1.LabelSelector{
+		MatchLabels:      map[string]string{componentLabelKey: appComponentLabel, podNamespaceKey: namespace},
+		MatchExpressions: []metav1.LabelSelectorRequirement{notAPreview()},
+	}
 	spec := ciliumPolicySpec{
-		EndpointSelector: metav1.LabelSelector{MatchLabels: map[string]string{componentLabelKey: appComponentLabel}},
+		EndpointSelector: metav1.LabelSelector{
+			MatchLabels:      map[string]string{componentLabelKey: appComponentLabel},
+			MatchExpressions: []metav1.LabelSelectorRequirement{notAPreview()},
+		},
 		Ingress: []ciliumIngressRule{{
 			FromEndpoints: []metav1.LabelSelector{sameProjectApps},
 			ToPorts:       []ciliumPortRule{{Ports: appPrivatePorts()}},
@@ -40,20 +43,7 @@ func buildAppPrivateNetworkPolicy(namespace string) (*unstructured.Unstructured,
 		// The receiving app's ingress rule decides the port.
 		Egress: []ciliumEgressRule{{ToEndpoints: []metav1.LabelSelector{sameProjectApps}}},
 	}
-	content, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&spec)
-	if err != nil {
-		return nil, fmt.Errorf("%w: policy %s: %w", ErrRenderApp, AppPrivateNetworkPolicyName, err)
-	}
-	policy := &unstructured.Unstructured{Object: map[string]interface{}{"spec": content}}
-	policy.SetAPIVersion(CiliumNetworkPolicyGVR.GroupVersion().String())
-	policy.SetKind(ciliumPolicyKind)
-	policy.SetName(AppPrivateNetworkPolicyName)
-	policy.SetNamespace(namespace)
-	policy.SetLabels(map[string]string{
-		componentLabelKey:              appPrivateNetworkComponent,
-		"app.kubernetes.io/managed-by": appManagedByValue,
-	})
-	return policy, nil
+	return newNamespacePolicy(namespace, AppPrivateNetworkPolicyName, appPrivateNetworkComponent, spec)
 }
 
 // appPrivatePorts are the container port names an app may be reached on from

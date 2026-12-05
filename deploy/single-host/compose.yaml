@@ -405,7 +405,8 @@ services:
       FEATURE_HOSTMETRICS: ${FEATURE_HOSTMETRICS:-false}
       # A preview per branch or pull request of a git-connected site (EXC-660); needs site git builds.
       FEATURE_SITEPREVIEWS: ${FEATURE_SITEPREVIEWS:-false}
-      # A preview per pull request of a git-connected app (EXC-660); needs FEATURE_APPGITBUILDS.
+      # A preview per pull request of a git-connected app (EXC-660); needs FEATURE_APPGITBUILDS. Kubernetes only: a single host has no
+      # network policy to fence a preview, so the server keeps it off here whatever this says.
       FEATURE_APPPREVIEWS: ${FEATURE_APPPREVIEWS:-false}
       # Security guards (EXC-755): on unless set to false.
       FEATURE_PROXYBLOCK: ${FEATURE_PROXYBLOCK:-true}

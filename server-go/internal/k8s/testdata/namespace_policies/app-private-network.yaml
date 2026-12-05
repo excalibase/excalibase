@@ -10,15 +10,24 @@ metadata:
 spec:
   egress:
   - toEndpoints:
-    - matchLabels:
+    - matchExpressions:
+      - key: excalibase.io/preview
+        operator: DoesNotExist
+      matchLabels:
         excalibase.io/component: app
         k8s:io.kubernetes.pod.namespace: org1-proj
   endpointSelector:
+    matchExpressions:
+    - key: excalibase.io/preview
+      operator: DoesNotExist
     matchLabels:
       excalibase.io/component: app
   ingress:
   - fromEndpoints:
-    - matchLabels:
+    - matchExpressions:
+      - key: excalibase.io/preview
+        operator: DoesNotExist
+      matchLabels:
         excalibase.io/component: app
         k8s:io.kubernetes.pod.namespace: org1-proj
     toPorts:
