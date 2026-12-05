@@ -91,16 +91,17 @@ type ProjectWriter interface {
 	// more is true (ErrProjectHasDatabase otherwise). The plan budget admits the database across every
 	// namespace the org's databases live in, and refuses with a *planbudget.Refusal.
 	//
-	// A filled stub leaves the ACTIVE stub state in the same transaction: it is PROVISIONING, with the tier,
-	// namespace and kind of the add, so it is never filled twice and its reservation is its own. It is still
-	// no_database until the build finishes (MarkDatabaseAdded).
+	// A filled stub leaves the ACTIVE stub state in the same transaction: it is PROVISIONING, with the tier
+	// and kind of the add and the failure fields of an earlier add cleared, so it is never filled twice and
+	// its reservation is its own. Its namespace stays the stub's own, and inst.Namespace is set to it so the
+	// add builds there. It is still no_database until the build finishes (MarkDatabaseAdded).
 	//
 	// What the caller still does, none of it checked here:
 	//   - refuse a suspended org or project, and a project in a state that may not grow, before calling;
 	//   - for a filled stub, skip the legacy ACTIVE to PROVISIONING step (the row is PROVISIONING already) and
 	//     run the legacy add's other pre-checks (service.startDatabaseAdd): the engine and deployment mode,
 	//     failedAddStillStands, and clearing the logins of an earlier failed add;
-	//   - build the database in the namespace named by inst.Namespace, and on failure give the row back as
+	//   - build the database in the namespace named by inst.Namespace (the stub's own after a fill), and on failure give the row back as
 	//     the failed-add path does (the reservation is released when the row settles without a database).
 	InsertContainerDatabase(ctx context.Context, inst *domain.DatabaseInstance, containerID string, more bool) (string, error)
 	// UpdateDatabase rewrites the database row the way InstanceStore.Update does.

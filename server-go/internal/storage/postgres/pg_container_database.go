@@ -98,20 +98,21 @@ func databasesHeldBy(ctx context.Context, tx *sql.Tx, containerID string) (conta
 }
 
 // markStubFilled moves a stub that was just filled out of the ACTIVE stub state, in the same transaction, and
-// writes what the fill was admitted as: its tier, namespace and kind. The reservation was recorded by the
-// fill; PROVISIONING holds the same size, so nothing grows here. Without this move the next add would find the
-// same stub, read its reservation as a retry, and charge nothing.
+// writes what the fill was admitted as: its tier and kind. The namespace stays the stub's own, which apps and
+// the interrupted-add recovery resolve from the row, so inst is given it and the add builds there. What an
+// earlier failed add left on the row is cleared, as the legacy move clears it. The reservation was recorded by
+// the fill; PROVISIONING holds the same size, so nothing grows here. Without this move the next add would find
+// the same stub, read its reservation as a retry, and charge nothing.
 func markStubFilled(ctx context.Context, tx *sql.Tx, inst *domain.DatabaseInstance) error {
-	res, err := tx.ExecContext(ctx, `
+	err := tx.QueryRowContext(ctx, `
 		UPDATE database_instances
-		SET status = 'PROVISIONING', current_stage = 'VALIDATING', tier = $2, namespace = $3, kind = $4, updated_at = now()
-		WHERE project_id = $1 AND no_database AND status = 'ACTIVE'`,
-		inst.ProjectID, inst.Tier, inst.Namespace, inst.KindOrDefault())
+		SET status = 'PROVISIONING', current_stage = 'VALIDATING', tier = $2, kind = $3,
+		    failure_reason = '', failure_stage = '', failure_step = '', rollback_log = '', current_step = '', updated_at = now()
+		WHERE project_id = $1 AND no_database AND status = 'ACTIVE'
+		RETURNING namespace`,
+		inst.ProjectID, inst.Tier, inst.KindOrDefault()).Scan(&inst.Namespace)
 	if err != nil {
 		return fmt.Errorf("move the filled stub on: %w", err)
-	}
-	if affected, err := res.RowsAffected(); err != nil || affected != 1 {
-		return fmt.Errorf("move the filled stub on: %d rows changed (%v)", affected, err)
 	}
 	return nil
 }
