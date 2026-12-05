@@ -64,12 +64,15 @@ func TestMigrationBackfillsInfraNamesWithTheProjectID(t *testing.T) {
 	if err := store.migrateTo(161); err != nil {
 		t.Fatal(err)
 	}
-	got, err := store.FindByProjectID("proj-legacy1")
-	if err != nil || got == nil {
-		t.Fatalf("Find: %v %v", got, err)
+	// Read the columns directly: the store's select list names columns a later migration adds.
+	var got domain.InfraNames
+	if err := store.seed().QueryRow(`SELECT cluster_name, vault_key, cdc_key, backup_prefix, secret_prefix, host_label
+		FROM database_instances WHERE project_id = 'proj-legacy1'`).Scan(
+		&got.ClusterName, &got.VaultKey, &got.CDCKey, &got.BackupPrefix, &got.SecretPrefix, &got.HostLabel); err != nil {
+		t.Fatalf("read the backfilled names: %v", err)
 	}
-	if want := domain.NewInfraNames("proj-legacy1"); got.Infra != want {
-		t.Errorf("backfilled names = %+v, want %+v", got.Infra, want)
+	if want := domain.NewInfraNames("proj-legacy1"); got != want {
+		t.Errorf("backfilled names = %+v, want %+v", got, want)
 	}
 }
 

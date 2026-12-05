@@ -248,3 +248,37 @@ func mustCreate(t *testing.T, store *FileSystemStore, inst *domain.DatabaseInsta
 		t.Fatalf("Create %s: %v", inst.ProjectID, err)
 	}
 }
+
+// A read replica holds no project slot (EXC-956): it is counted against the budget, not the plan's projects.
+func TestCountOrgProjectSlots_AReadReplicaHoldsNoSlot(t *testing.T) {
+	instances := map[string]*domain.DatabaseInstance{
+		"src": {ProjectID: "src", OrgID: "org1", Status: "ACTIVE"},
+		"rep": {ProjectID: "rep", OrgID: "org1", Status: "ACTIVE", Kind: domain.KindReadReplica, SourceProjectID: "src"},
+	}
+	if got := CountOrgProjectSlots(instances, "org1"); got != 1 {
+		t.Fatalf("slots held = %d, want 1: the replica takes none", got)
+	}
+}
+
+func TestAdmitOrgProjectUpdate_AReplicaComingBackNeedsNoSlot(t *testing.T) {
+	instances := map[string]*domain.DatabaseInstance{
+		"src": {ProjectID: "src", OrgID: "org1", Status: "ACTIVE"},
+		"rep": {ProjectID: "rep", OrgID: "org1", Status: string(domain.StatusPendingDeletion), Kind: domain.KindReadReplica, SourceProjectID: "src"},
+	}
+	back := &domain.DatabaseInstance{ProjectID: "rep", OrgID: "org1", Status: "ACTIVE", Kind: domain.KindReadReplica, SourceProjectID: "src"}
+	if err := AdmitOrgProjectUpdate(instances, back, string(domain.StatusPendingDeletion), 1); err != nil {
+		t.Fatalf("a replica needs no free slot: %v", err)
+	}
+}
+
+func TestAdmitOrgProject_AReplicaIsAdmittedAtTheLimit(t *testing.T) {
+	instances := map[string]*domain.DatabaseInstance{"src": {ProjectID: "src", OrgID: "org1", Status: "ACTIVE"}}
+	replica := &domain.DatabaseInstance{ProjectID: "rep", OrgID: "org1", Kind: domain.KindReadReplica, SourceProjectID: "src"}
+	if err := AdmitOrgProject(instances, replica, 1); err != nil {
+		t.Fatalf("a replica was refused for want of a slot: %v", err)
+	}
+	other := &domain.DatabaseInstance{ProjectID: "other", OrgID: "org1"}
+	if err := AdmitOrgProject(instances, other, 1); !errors.Is(err, ErrOrgProjectLimitReached) {
+		t.Fatalf("a second primary must still be refused: %v", err)
+	}
+}

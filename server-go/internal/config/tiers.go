@@ -13,7 +13,9 @@ type TierConfig struct {
 	MaxProjects int
 	Instances   int
 	// MaxCopies is the most copies one database on the plan may run (EXC-952).
-	MaxCopies   int
+	MaxCopies int
+	// MaxReplicas is how many read replicas one database on the plan may have (EXC-956).
+	MaxReplicas int
 	StorageSize string
 	// MaxStorageSize is the largest disk a project on the tier may grow to;
 	// StorageSize is the disk it starts with (EXC-492).
@@ -113,6 +115,7 @@ var tiers = map[domain.TierType]TierConfig{
 		MaxProjects:        1,
 		Instances:          1,
 		MaxCopies:          1,
+		MaxReplicas:        0,
 		StorageSize:        "5Gi",
 		MaxStorageSize:     "5Gi",
 		MaxAppDiskSize:     "1Gi",
@@ -132,6 +135,7 @@ var tiers = map[domain.TierType]TierConfig{
 		MaxProjects:      5,
 		Instances:        3,
 		MaxCopies:        3,
+		MaxReplicas:      1,
 		StorageSize:      "50Gi",
 		MaxStorageSize:   "500Gi",
 		MaxAppDiskSize:   "20Gi",
@@ -149,6 +153,7 @@ var tiers = map[domain.TierType]TierConfig{
 		MaxProjects:      0, // unlimited
 		Instances:        5,
 		MaxCopies:        3,
+		MaxReplicas:      1,
 		StorageSize:      "500Gi",
 		MaxStorageSize:   "2Ti",
 		MaxAppDiskSize:   "100Gi",
