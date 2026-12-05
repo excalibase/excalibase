@@ -722,6 +722,9 @@ func (h *ProvisioningHandler) RotateCredentials(w http.ResponseWriter, r *http.R
 		return
 	}
 	h.auditPasswordReset(r, projectID, body.Password != "")
+	if len(creds.StaleReplicas) > 0 || creds.ReplicasUnchecked {
+		h.auditStaleReplicas(r, projectID, creds.StaleReplicas, creds.ReplicasUnchecked)
+	}
 	writeJSON(w, creds)
 }
 
@@ -746,7 +749,7 @@ func (h *ProvisioningHandler) SetMaintenanceWindow(w http.ResponseWriter, r *htt
 // status moved under this one: the same call converges once it settles.
 func unsettledOr(err error, fallback int) int {
 	if errors.Is(err, storage.ErrProjectBusy) || errors.Is(err, storage.ErrProjectStatusChanged) ||
-		errors.Is(err, service.ErrProjectNotActive) {
+		errors.Is(err, service.ErrProjectNotActive) || isReplicaRefusal(err) {
 		return http.StatusConflict
 	}
 	return fallback

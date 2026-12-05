@@ -129,6 +129,13 @@ export interface DatabaseInstance {
   idleWarnedAt?: string;
 }
 
+export type StaleReplicaReason = 'read_failed' | 'refile_failed' | 'replay_timeout';
+
+export interface StaleReplica {
+  replicaId: string;
+  reason: StaleReplicaReason;
+}
+
 export interface CredentialsResponse {
   projectId: string;
   host?: string;
@@ -146,6 +153,11 @@ export interface CredentialsResponse {
   jdbcUrl?: string;
   // The SELECT-only login the read address names (EXC-675), when the project has one.
   readerUsername?: string;
+  // Read replicas whose saved read-only login a rotation could not bring up to date (EXC-956), each with a
+  // fixed reason: they keep the old password until a later rotation saves it again. Absent when none.
+  staleReplicas?: StaleReplica[];
+  // Set instead when the replicas could not be listed, so nothing is known of them.
+  replicasUnchecked?: boolean;
 }
 
 // A database password is in exactly two answers, shown once: creating (or

@@ -5,6 +5,7 @@ package instancestoretest
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -26,12 +27,13 @@ const (
 func Run(t *testing.T, newStore func(t *testing.T) Store) {
 	t.Helper()
 	cases := map[string]func(*testing.T, Store){
-		"a replica is admitted up to the limit":              admitsUpToTheLimit,
-		"a limit of none admits none":                        aLimitOfNoneAdmitsNone,
-		"the limit is per source":                            limitIsPerSource,
-		"a source that is not a running primary is refused":  refusesUnsuitableSources,
-		"a taken id is refused":                              takenIDIsRefused,
-		"a source with replicas is not claimed for teardown": sourceWithReplicasIsNotClaimed,
+		"a replica is admitted up to the limit":                   admitsUpToTheLimit,
+		"a limit of none admits none":                             aLimitOfNoneAdmitsNone,
+		"the limit is per source":                                 limitIsPerSource,
+		"a source that is not a running primary is refused":       refusesUnsuitableSources,
+		"a taken id is refused":                                   takenIDIsRefused,
+		"a source with replicas is not claimed for teardown":      sourceWithReplicasIsNotClaimed,
+		"a copying replica is claimed, a building primary is not": copyingReplicaIsClaimed,
 	}
 	for name, run := range cases {
 		t.Run(name, func(t *testing.T) { run(t, newStore(t)) })
@@ -142,5 +144,27 @@ func sourceWithReplicasIsNotClaimed(t *testing.T, store Store) {
 	}
 	if err := store.CreateReplicaWithinLimit(replica("r2", orgOne, "lone"), 5); !errors.Is(err, storage.ErrReplicaSourceInvalid) {
 		t.Fatalf("a replica onto a source already being deleted: %v", err)
+	}
+}
+
+// A replica's build copies a whole database and keeps its row moving, so the delete a user asks for must land
+// at once; a primary's build still refuses it while it moves (EXC-956).
+func copyingReplicaIsClaimed(t *testing.T, store Store) {
+	seed(t, store, primary("src", orgOne))
+	copying := replica("r1", orgOne, "src")
+	copying.Status = string(domain.StatusProvisioning)
+	building := primary("building", orgOne)
+	building.Status = string(domain.StatusProvisioning)
+	building.UpdatedAt = &domain.FlexTime{Time: time.Now()}
+	copying.UpdatedAt = building.UpdatedAt
+	seed(t, store, copying, building)
+	if _, err := store.BeginDeletion("r1", nil); err != nil {
+		t.Fatalf("a replica still copying: %v", err)
+	}
+	if stored, _ := store.FindByProjectID("r1"); stored == nil || stored.Status != string(domain.StatusDeleting) {
+		t.Fatalf("the claimed replica is %+v", stored)
+	}
+	if _, err := store.BeginDeletion("building", nil); !errors.Is(err, storage.ErrProjectBusy) {
+		t.Fatalf("a primary still building: %v", err)
 	}
 }

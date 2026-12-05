@@ -104,6 +104,8 @@ func TestMajorUpgradeStartRefusals(t *testing.T) {
 		{"busy", `{"targetVersion":"17","confirm":true}`, service.ErrProjectOperationRunning, 409},
 		{"running", `{"targetVersion":"17","confirm":true}`, storage.ErrMajorUpgradeRunning, 409},
 		{"not active", `{"targetVersion":"17","confirm":true}`, fmt.Errorf("p1 is PAUSED; %w", service.ErrProjectNotActive), 409},
+		{"source with replicas", `{"targetVersion":"17","confirm":true}`, fmt.Errorf("%w (p1, major version upgrade)", service.ErrSourceStreams), 409},
+		{"a replica", `{"targetVersion":"17","confirm":true}`, fmt.Errorf("%w (major version upgrade)", service.ErrReplicaReadOnly), 409},
 		{"check unavailable", `{"targetVersion":"17","confirm":true}`, service.ErrMajorUpgradeCheckUnavailable, 503},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

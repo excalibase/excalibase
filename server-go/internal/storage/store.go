@@ -42,9 +42,11 @@ var ErrProjectBusy = errors.New("project is busy")
 const StaleBuildAfter = 30 * time.Minute
 
 // CheckNotBuilding refuses a deletion claim while a build is in flight,
-// judging "in flight" by how recently the row moved.
-func CheckNotBuilding(projectID, status string, updatedAt, now time.Time) error {
-	if !domain.IsBuildingStatus(status) {
+// judging "in flight" by how recently the row moved. A read replica's build is never one: it copies the whole
+// database, can run for hours, and keeps its row moving, so the window would make it undeletable; its
+// conditional writes stop it and its undo removes what it made.
+func CheckNotBuilding(projectID, status string, replica bool, updatedAt, now time.Time) error {
+	if !domain.IsBuildingStatus(status) || replica {
 		return nil
 	}
 	if now.Sub(updatedAt) >= StaleBuildAfter {
@@ -263,7 +265,7 @@ func ApplyBeginDeletionIntent(delete bool) *bool { return &delete }
 // store enforces the same one-way door. It reports the backup decision now in
 // force. Callers persist the row afterwards.
 func ApplyBeginDeletion(inst *domain.DatabaseInstance, deleteBackups *bool) (bool, error) {
-	if err := CheckNotBuilding(inst.ProjectID, inst.Status, lastMoved(inst), time.Now()); err != nil {
+	if err := CheckNotBuilding(inst.ProjectID, inst.Status, inst.IsReadReplica(), lastMoved(inst), time.Now()); err != nil {
 		return false, err
 	}
 	effective := inst.DeletionDeleteBackups
