@@ -146,6 +146,9 @@ export interface CredentialsResponse {
   jdbcUrl?: string;
   // The SELECT-only login the read address names (EXC-675), when the project has one.
   readerUsername?: string;
+  // Read replicas whose saved read-only login a rotation could not replace (EXC-956): they keep the old
+  // password until the next rotation saves it again. Absent when none.
+  staleReplicas?: string[];
 }
 
 // A database password is in exactly two answers, shown once: creating (or

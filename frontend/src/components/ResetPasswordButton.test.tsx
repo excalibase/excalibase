@@ -11,7 +11,7 @@ vi.mock('../hooks/useProjectRole', () => ({ useProjectRole: () => ({ canAdmin: t
 const GENERATED = 'Gen3rated-Pass-9x2Kq';
 const CHOSEN = 'my chosen passphrase here';
 
-function mockApi(flag = true) {
+function mockApi(flag = true, staleReplicas?: string[]) {
   vi.mocked(api.get).mockImplementation(async (url: string) => {
     if (url === '/config') return { data: { deploymentMode: 'cloud', features: { onetimecredentials: flag } } } as never;
     if (url === '/provision/p-1/credentials') {
@@ -20,7 +20,7 @@ function mockApi(flag = true) {
     return { data: [] } as never;
   });
   vi.mocked(api.post).mockImplementation(async (_url: string, body?: unknown) => ({
-    data: { projectId: 'p-1', password: (body as { password?: string } | undefined)?.password ?? GENERATED },
+    data: { projectId: 'p-1', password: (body as { password?: string } | undefined)?.password ?? GENERATED, staleReplicas },
   }) as never);
 }
 
@@ -80,5 +80,40 @@ describe('ResetPasswordButton', () => {
     await user.click(await screen.findByRole('button', { name: /reset password/i }));
     await user.click(screen.getByRole('button', { name: /^reset$/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent('password is too weak');
+  });
+
+  test('the dialog says every login of the project changes, the read-only one included', async () => {
+    const user = userEvent.setup();
+    renderButton();
+    await user.click(await screen.findByRole('button', { name: /reset password/i }));
+    expect(screen.getByRole('dialog')).toHaveTextContent(/read-only/i);
+  });
+
+  test('a rotation that left no replica stale shows no warning', async () => {
+    const user = userEvent.setup();
+    renderButton();
+    await user.click(await screen.findByRole('button', { name: /reset password/i }));
+    await user.click(screen.getByRole('button', { name: /^reset$/i }));
+    await screen.findByTestId('otp-password');
+    expect(screen.queryByTestId('stale-replicas')).not.toBeInTheDocument();
+  });
+
+  test('replicas whose saved read-only login could not be replaced are named, before and after the password is saved', async () => {
+    mockApi(true, ['proj-rep-1', 'proj-rep-2']);
+    const user = userEvent.setup();
+    renderButton();
+    await user.click(await screen.findByRole('button', { name: /reset password/i }));
+    await user.click(screen.getByRole('button', { name: /^reset$/i }));
+    await screen.findByTestId('otp-password');
+    const warning = screen.getByTestId('stale-replicas');
+    expect(warning).toHaveAttribute('role', 'alert');
+    expect(warning).toHaveTextContent('proj-rep-1');
+    expect(warning).toHaveTextContent('proj-rep-2');
+    expect(warning).toHaveTextContent(/old password/i);
+    expect(warning).toHaveTextContent(/next rotation/i);
+    await user.click(screen.getByRole('button', { name: /i've saved it/i }));
+    expect(screen.getByTestId('stale-replicas')).toHaveTextContent('proj-rep-2');
+    await user.click(screen.getByRole('button', { name: /dismiss/i }));
+    expect(screen.queryByTestId('stale-replicas')).not.toBeInTheDocument();
   });
 });
