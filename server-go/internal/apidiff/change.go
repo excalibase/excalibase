@@ -42,13 +42,15 @@ type Change struct {
 // ErrInvalidChange is a change that cannot be written as a statement; the message says which and why.
 var ErrInvalidChange = errors.New("invalid schema change")
 
-// sqlType is one type as written in SQL, and nothing after it: an optional schema, one word or one of the
-// few types written as several, an optional length or precision, array brackets. A clause such as
-// "collate" or "using" after the type is not part of a type, so it is refused.
-var sqlType = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9_]*\.)?(` +
-	`double precision|character varying|bit varying|` +
-	`(timestamp|time)(\(\d{1,2}\))? with(out)? time zone|` +
-	`[A-Za-z][A-Za-z0-9_]*)(\(\d{1,4}(, ?\d{1,4})?\))?(\[\])*$`)
+// sqlType is one type as written in SQL, and nothing after it: one word with an optional schema, length or
+// precision, or one of the few types written as several words, each with only the arguments SQL gives it
+// (no length on double precision, the precision inside timestamp(3) with time zone), then array brackets.
+// A clause such as "collate" or "using" after the type is not part of a type, so it is refused.
+var sqlType = regexp.MustCompile(`^(?:` +
+	`(?i:double precision|(?:timestamp|time)(?:\(\d{1,2}\))? with(?:out)? time zone)|` +
+	`(?i:character varying|bit varying)(?:\(\d{1,4}\))?|` +
+	`(?:[A-Za-z][A-Za-z0-9_]*\.)?[A-Za-z][A-Za-z0-9_]*(?:\(\d{1,4}(?:, ?\d{1,4})?\))?` +
+	`)(?:\[\])*$`)
 
 // needsFullDefinition are the changes MySQL can only make by restating the whole column.
 var needsFullDefinition = map[string]bool{ChangeSetColumnType: true, ChangeSetNotNull: true, ChangeDropDefault: true}

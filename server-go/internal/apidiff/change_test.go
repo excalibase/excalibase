@@ -99,7 +99,8 @@ func TestScript_MySQLQuotesWithBackticksAndRefusesWhatNeedsAFullDefinition(t *te
 func TestScript_TypeAllowListIsOneTypeNotAClause(t *testing.T) {
 	refused := []string{
 		"int drop column x", "int using c", "varchar(10) collate C", "int not null", "text default 'x'",
-		"integer primary key", "int generated always", "numeric(10,2) unique", "timestamp with zone", "double precision x",
+		"integer primary key", "int generated always", "numeric(10,2) unique", "timestamp with zone", "double precision x", "double precision(5)", "timestamp with time zone(3)",
+		"public.double precision", "public.character varying(5)", "time with time zone(2)",
 	}
 	for _, dataType := range refused {
 		_, err := Script([]Change{{Op: ChangeSetColumnType, Table: "t", Column: "c", DataType: dataType}}, Postgres)
@@ -110,7 +111,7 @@ func TestScript_TypeAllowListIsOneTypeNotAClause(t *testing.T) {
 	accepted := []string{
 		"integer", "numeric(10,2)", "numeric(10, 2)", "varchar(255)", "text[]", "int[][]", "public.mood", "double precision",
 		"character varying(20)", "bit varying(8)", "timestamp with time zone", "timestamp(3) without time zone",
-		"time with time zone", "public.mood[]",
+		"time with time zone", "public.mood[]", "DOUBLE PRECISION", "TIMESTAMP WITH TIME ZONE", "Character Varying(5)",
 	}
 	for _, dataType := range accepted {
 		if _, err := Script([]Change{{Op: ChangeSetColumnType, Table: "t", Column: "c", DataType: dataType}}, Postgres); err != nil {

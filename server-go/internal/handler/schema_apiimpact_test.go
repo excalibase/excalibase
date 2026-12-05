@@ -121,6 +121,7 @@ func TestAPIImpact_RefusesDataAfterTheJSONObject(t *testing.T) {
 	for name, body := range map[string]string{
 		"a second object": `{"changes":[{"op":"drop_table","table":"orders"}]}{"changes":[]}`,
 		"garbage":         `{"changes":[{"op":"drop_table","table":"orders"}]} x`,
+		"an empty object": `{"changes":[{"op":"drop_table","table":"orders"}]}{}`,
 	} {
 		if code, _, _ := impact(t, body); code != http.StatusBadRequest {
 			t.Errorf("%s: %d", name, code)
