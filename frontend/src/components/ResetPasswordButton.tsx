@@ -31,12 +31,12 @@ const REASON_TEXT: Record<StaleReplicaReason, string> = {
   replay_timeout: 'the new login is saved, but the replica had not caught up in time, so sessions opened with the old password may still be open',
 };
 
-// A rotation that changed the read-only login but could not bring some replicas up to date: those replicas
-// still hold the old password, which no longer opens the database.
+// A rotation that changed the read-only login but could not bring some replicas fully up to date; what is
+// left to do for each is in its reason.
 function StaleReplicasWarning({ stale, onDismiss }: { readonly stale: Stale; readonly onDismiss?: () => void }) {
   return (
     <div role="alert" data-testid="stale-replicas" className="rounded-lg border border-color-error/40 bg-color-error/10 p-3 text-sm text-text-primary space-y-2">
-      <p className="font-medium">Some read replicas could not be updated</p>
+      <p className="font-medium">Some read replicas are not fully updated</p>
       {stale.unchecked ? (
         <p>The read replicas could not be checked, so some may still hold the old read-only password. It is saved again on the next rotation.</p>
       ) : (

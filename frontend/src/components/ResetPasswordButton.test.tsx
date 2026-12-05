@@ -110,6 +110,7 @@ describe('ResetPasswordButton', () => {
     expect(warning).toHaveAttribute('role', 'alert');
     expect(warning).toHaveTextContent('proj-rep-1');
     expect(warning).toHaveTextContent('proj-rep-2');
+    expect(warning).toHaveTextContent(/not fully updated/i);
     expect(warning).toHaveTextContent(/next rotation/i);
     const [saved, late] = Array.from(warning.querySelectorAll('li'));
     expect(saved).toHaveTextContent(/could not be saved.*still has the old password/i);

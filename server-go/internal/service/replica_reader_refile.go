@@ -11,6 +11,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/pkg/vault"
 )
 
 // refileOutcome is what a rotation tells its caller about the replicas' copy of the read-only login: the
@@ -58,7 +59,11 @@ func (s *ProvisioningService) refileReplicaReaders(ctx context.Context, source *
 // bringReplicaUpToDate files the new login, tells the platform, and ends the reader's old sessions on the
 // replica. It answers the reason it could not, or nothing.
 func (s *ProvisioningService) bringReplicaUpToDate(ctx context.Context, replica *domain.DatabaseInstance, password string, unreadable bool, position string) string {
-	record, filed := s.filedReaderRecord(replica)
+	record, filed, readErr := s.filedReaderRecord(replica)
+	if readErr != nil {
+		log.Printf("read replica %s: read its filed read-only login: %v", replica.ProjectID, readErr)
+		return domain.StaleReasonReadFailed
+	}
 	if !filed && replica.Status == string(domain.StatusProvisioning) {
 		// Still copying: nothing is filed and no session exists. The builder files the password the source
 		// holds when the copy ends.
@@ -144,10 +149,17 @@ func holdsLiveReader(replica *domain.DatabaseInstance) bool {
 	return !domain.IsDeletionStatus(replica.Status) && replica.Status != replicaFailed
 }
 
-// filedReaderRecord is the read-only login the replica's project has filed, if any.
-func (s *ProvisioningService) filedReaderRecord(replica *domain.DatabaseInstance) (map[string]string, bool) {
+// filedReaderRecord is the read-only login the replica's project has filed, if any. A vault that cannot be
+// read is an error, never "nothing filed": that would skip a replica whose record exists.
+func (s *ProvisioningService) filedReaderRecord(replica *domain.DatabaseInstance) (map[string]string, bool, error) {
 	record, err := s.vault.Get(vaultCredentialPath(replica.ProjectID, roleReader))
-	return record, err == nil && len(record) > 0
+	switch {
+	case errors.Is(err, vault.ErrNotFound):
+		return nil, false, nil
+	case err != nil:
+		return nil, false, err
+	}
+	return record, len(record) > 0, nil
 }
 
 // refileReplicaReader writes the new password into the replica's filed record. A replica that should have a

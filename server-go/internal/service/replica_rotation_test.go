@@ -359,3 +359,27 @@ func TestRotation_AReplicaClusterThatReportsNoPrimaryIsStaleWithTheReplayReason(
 		}
 	}
 }
+
+// A record that exists but cannot be read is not "nothing filed": the replica is named, even while it copies.
+type replicaUnreadableVault struct {
+	*fakeVault
+	path string
+}
+
+func (v *replicaUnreadableVault) Get(p string) (map[string]string, error) {
+	if p == v.path {
+		return nil, errors.New("vault unavailable")
+	}
+	return v.fakeVault.Get(p)
+}
+
+func TestRotation_AFiledLoginThatCannotBeReadIsNamedEvenWhileTheReplicaCopies(t *testing.T) {
+	h := newRotationHarness(t)
+	seedReader(h)
+	path := addReplicaOf(t, h, "rot-rep", "PROVISIONING")
+	h.svc.SetVault(&replicaUnreadableVault{fakeVault: h.vault, path: path})
+	got, err := h.svc.RotateCredentials(context.Background(), rotProject)
+	if err != nil || len(got.StaleReplicas) != 1 || got.StaleReplicas[0] != (domain.StaleReplica{ReplicaID: "rot-rep", Reason: domain.StaleReasonReadFailed}) {
+		t.Fatalf("%v %+v", err, got)
+	}
+}
