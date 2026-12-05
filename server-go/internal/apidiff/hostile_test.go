@@ -1,21 +1,28 @@
 package apidiff
 
 import (
+	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
 
 // A hostile script is judged by how its cost grows, never by a clock: on any runner, busy or not, a script four
 // times as long must cost about four times as much. A linear pass measures near 4x; a quadratic one near 16x.
+// Cost is the CPU time the process spends, not the wall time, so a runner that is busy with other work does not
+// move it; a hang or a slow-but-linear script is caught by an absolute ceiling per call instead.
 const (
 	// growthSlack is the most a 4x longer script may cost relative to the shorter one: far from 4, far from 16.
-	growthSlack = 10.0
+	growthSlack = 8.0
 	growthSteps = 4
-	// noiseFloor stops a timer-resolution reading of the shorter script from inflating the ratio.
-	noiseFloor = 2 * time.Millisecond
-	// samples are taken of each size and the fastest kept, which drops a pause a busy runner put in one run.
-	samples = 3
+	// samples are taken of each size and the cheapest kept, which drops a pause a busy runner put in one sample.
+	samples = 5
+	// sampleCPU is how much CPU time one sample spends at least: a fast script is repeated until it does, and
+	// the sample's cost is divided by the repeats, so a timer's resolution never decides a ratio.
+	sampleCPU = 30 * time.Millisecond
+	// callCeiling is the most one analysis of the largest script may take, however the machine is loaded.
+	callCeiling = 30 * time.Second
 )
 
 func repeatTo(size int, prefix, unit string) string {
@@ -35,34 +42,62 @@ var hostileScripts = map[string]func(size int) string{
 	"many unread statements": func(size int) string { return repeatTo(size, "", "DROP TYPE t;") },
 }
 
-// fastest is the least time of several runs of Analyze on sql.
-func fastest(sql string) time.Duration {
+// processCPU is the CPU time the whole process has used, user and system.
+func processCPU() time.Duration {
+	var usage syscall.Rusage
+	if err := syscall.Getrusage(syscall.RUSAGE_SELF, &usage); err != nil {
+		panic(err)
+	}
+	return time.Duration(usage.Utime.Nano() + usage.Stime.Nano())
+}
+
+// cpuPerCall is the least CPU time one Analyze of sql costs over several samples. Each sample starts from a
+// collected heap and repeats the call until it has used sampleCPU, so a cheap call is still measured in
+// milliseconds.
+func cpuPerCall(sql string) time.Duration {
 	best := time.Duration(1<<63 - 1)
+	repeats := 1
 	for range samples {
-		start := time.Now()
-		Analyze(sql, Postgres)
-		best = min(best, time.Since(start))
+		runtime.GC()
+		start := processCPU()
+		for range repeats {
+			Analyze(sql, Postgres)
+		}
+		spent := processCPU() - start
+		best = min(best, spent/time.Duration(repeats))
+		if spent < sampleCPU {
+			repeats = max(repeats+1, int(float64(repeats)*float64(sampleCPU)/float64(max(spent, time.Microsecond))))
+		}
 	}
 	return best
 }
 
-func TestHostileScriptsCostGrowsLinearlyWithTheirLength(t *testing.T) {
-	for name, build := range hostileScripts {
-		t.Run(name, func(t *testing.T) {
-			short, long := fastest(build(MaxScriptBytes/growthSteps)), fastest(build(MaxScriptBytes))
-			if limit := time.Duration(growthSlack * float64(max(short, noiseFloor))); long > limit {
-				t.Fatalf("%dx the input cost %v against %v for the shorter script: over %vx, so not linear", growthSteps, long, short, growthSlack)
-			}
-		})
+// within runs Analyze of sql and fails the test, naming the script, when it has not answered inside the ceiling.
+func within(t *testing.T, name, sql string) Analysis {
+	t.Helper()
+	answered := make(chan Analysis, 1)
+	go func() { answered <- Analyze(sql, Postgres) }()
+	select {
+	case got := <-answered:
+		return got
+	case <-time.After(callCeiling):
+		t.Fatalf("%s: one analysis of %d bytes has not finished in %v", name, len(sql), callCeiling)
+		return Analysis{}
 	}
 }
 
-func TestHostileScriptsHaveBoundedAnswers(t *testing.T) {
+func TestHostileScripts(t *testing.T) {
 	for name, build := range hostileScripts {
 		t.Run(name, func(t *testing.T) {
-			got := Analyze(build(MaxScriptBytes), Postgres)
+			long := build(MaxScriptBytes)
+			got := within(t, name, long)
 			if len(got.Ops) > maxOps || len(got.Unchecked) > maxUnchecked+1 {
 				t.Fatalf("unbounded answer: %d ops, %d unchecked", len(got.Ops), len(got.Unchecked))
+			}
+			short := cpuPerCall(build(MaxScriptBytes / growthSteps))
+			full := cpuPerCall(long)
+			if float64(full) > growthSlack*float64(short) {
+				t.Fatalf("%dx the input costs %v of CPU against %v for the shorter script: over %vx, so not linear", growthSteps, full, short, growthSlack)
 			}
 		})
 	}
