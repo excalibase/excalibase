@@ -44,7 +44,7 @@ export function TypedConfirmDialog({ title, description, word, confirmLabel, bus
       <h3 className="text-lg font-semibold">{title}</h3>
       <p className="text-sm text-text-secondary">{description}</p>
       <label htmlFor={inputId} className="block text-sm text-text-secondary">
-        Type <span className="font-mono text-text-primary">{word}</span> to confirm
+        Type <span className="font-mono text-text-primary">{word}</span> to confirm{' '}
         <input
           id={inputId}
           type="text"
