@@ -148,3 +148,117 @@ func TestAddWithMoreNotAllowedLeavesTheBudgetUntouched(t *testing.T) {
 		t.Fatalf("the refused add must not have held budget: %v", err)
 	}
 }
+
+func seedStub(t *testing.T, store *Store, container, project, org string) {
+	t.Helper()
+	stub := instanceRow(project, org)
+	stub.NoDatabase = true
+	err := store.WithV2Writer(context.Background(), func(w storage.ProjectWriter) error {
+		return w.InsertDatabase(context.Background(), stub, container)
+	})
+	if err != nil {
+		t.Fatalf("seed stub: %v", err)
+	}
+}
+
+func fillOf(store *Store, container string, inst *domain.DatabaseInstance, more bool) (string, error) {
+	var id string
+	err := store.WithV2Writer(context.Background(), func(w storage.ProjectWriter) error {
+		var err error
+		id, err = w.InsertContainerDatabase(context.Background(), inst, container, more)
+		return err
+	})
+	return id, err
+}
+
+// F1: the second fill of a stub used to charge 0 and overwrite the reservation. A filled stub is a
+// database: a second add is refused, and a larger one with more allowed is admitted as a new row, against the budget.
+func TestFillingTheSameStubTwiceIsOneSuccess(t *testing.T) {
+	store, org := budgetOrg(t, 500)
+	container := seedContainer(t, store, org)
+	seedStub(t, store, container, "proj-f-stub", org)
+	if id, err := fillOf(store, container, instanceRow("proj-f-new", org), false); err != nil || id != "proj-f-stub" {
+		t.Fatalf("first fill: %q %v", id, err)
+	}
+	if _, err := fillOf(store, container, instanceRow("proj-f-again", org), false); !errors.Is(err, storage.ErrProjectHasDatabase) {
+		t.Fatalf("second fill: %v", err)
+	}
+}
+
+func TestALargerSecondFillIsRefusedAndTheReservationStands(t *testing.T) {
+	store, org := budgetOrg(t, 500)
+	container := seedContainer(t, store, org)
+	seedStub(t, store, container, "proj-g-stub", org)
+	if _, err := fillOf(store, container, instanceRow("proj-g-new", org), false); err != nil {
+		t.Fatal(err)
+	}
+	bigger := instanceRow("proj-g-big", org)
+	bigger.Tier = domain.Standard
+	if _, err := fillOf(store, container, bigger, true); !isRefusal(err) {
+		t.Fatalf("a larger database past the budget must be refused: %v", err)
+	}
+	var cpu int64
+	if err := store.db.QueryRow(`SELECT coalesce(sum(reserved_cpu_milli), 0) FROM database_instances WHERE org_id = $1`, org).Scan(&cpu); err != nil || cpu != freeDatabaseCPU {
+		t.Fatalf("the org holds %d mCPU (%v), want the first fill's %d", cpu, err, freeDatabaseCPU)
+	}
+}
+
+func TestAFilledStubCarriesTheTierAndNamespaceOfTheAdd(t *testing.T) {
+	store, org := budgetOrg(t, 20000)
+	container := seedContainer(t, store, org)
+	seedStub(t, store, container, "proj-h-stub", org)
+	adding := inNamespace("proj-h-new", org, org+"-h-ns")
+	adding.Tier = domain.Standard
+	if _, err := fillOf(store, container, adding, false); err != nil {
+		t.Fatal(err)
+	}
+	var tier, namespace, status, kind string
+	if err := store.db.QueryRow(`SELECT tier, namespace, status, kind FROM database_instances WHERE project_id = 'proj-h-stub'`).Scan(&tier, &namespace, &status, &kind); err != nil {
+		t.Fatal(err)
+	}
+	if tier != string(domain.Standard) || namespace != org+"-h-ns" || status != string(domain.StatusProvisioning) || kind != "PRIMARY" {
+		t.Fatalf("the filled stub is %s %s %s %s", tier, namespace, status, kind)
+	}
+}
+
+func TestConcurrentFirstAddsIntoAStubHaveOneWinner(t *testing.T) {
+	store, org := budgetOrg(t, 5000)
+	container := seedContainer(t, store, org)
+	seedStub(t, store, container, "proj-i-stub", org)
+	steps := make([]func() error, 6)
+	for i := range steps {
+		project := fmt.Sprintf("proj-i-racer%d", i)
+		steps[i] = func() error { _, err := fillOf(store, container, instanceRow(project, org), false); return err }
+	}
+	oneWinnerOthersHaveADatabase(t, race(steps))
+}
+
+// F3: the method's own org lock. With the budget off no gate takes it, so only this method keeps two first adds apart.
+func TestConcurrentFirstAddsHaveOneWinnerWithTheBudgetOff(t *testing.T) {
+	store := testStore(t)
+	org := creditPerson(t, store, "nolock")
+	container := seedContainer(t, store, org)
+	steps := make([]func() error, 8)
+	for i := range steps {
+		project := fmt.Sprintf("proj-j-racer%d", i)
+		steps[i] = func() error { _, err := fillOf(store, container, instanceRow(project, org), false); return err }
+	}
+	oneWinnerOthersHaveADatabase(t, race(steps))
+}
+
+func oneWinnerOthersHaveADatabase(t *testing.T, results []error) {
+	t.Helper()
+	won := 0
+	for i, err := range results {
+		switch {
+		case err == nil:
+			won++
+		case errors.Is(err, storage.ErrProjectHasDatabase):
+		default:
+			t.Fatalf("racer %d: unexpected error %v", i, err)
+		}
+	}
+	if won != 1 {
+		t.Fatalf("%d adds won, want exactly 1: %v", won, results)
+	}
+}

@@ -40,6 +40,7 @@ var neverGrowWriters = map[string]string{
 	"storage/postgres/pg_instances.go:RecordDeletionFailure":                "keeps a project in a deletion status",
 	"storage/postgres/pg_instances.go:RecordRestoreInterrupted":             "writes a step and a reason",
 	"storage/postgres/pg_instances.go:RecordPauseAttempt":                   "counts a pause attempt",
+	"storage/postgres/pg_container_database.go:markStubFilled":              "moves a stub the fill just admitted from ACTIVE to PROVISIONING, which reserves the same size",
 	"storage/postgres/pg_instances_no_database.go:MarkDatabaseAdded":        "flips a flag; RecordDatabaseChoices already admitted and recorded the size",
 	"storage/postgres/pg_instances_no_database.go:ReopenFailedForDatabase":  "a failed project holds nothing and reopens holding nothing (no database, no reservation); the add that follows admits the database",
 	"storage/postgres/pg_instances_no_database.go:ReturnReopenedToFailed":   "puts a project that holds nothing back to FAILED, which holds nothing",

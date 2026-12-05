@@ -19,6 +19,7 @@ const (
 	someID    = "prj-aaaaaaaaaaaa"
 	primaryDB = "db-primary"
 	replicaDB = "db-replica"
+	stubDB    = "proj-stub"
 )
 
 var containerID = regexp.MustCompile(`^prj-[a-z2-7]{12}$`)
@@ -47,6 +48,8 @@ func Run(t *testing.T, newStore func(t *testing.T) storage.ProjectWriteStore) {
 		"a second database is admitted once more are allowed":     secondDatabaseAdmittedWhenAllowed,
 		"an add reuses the stub id the container holds":           addReusesStubID,
 		"an add into a container that is not there is refused":    addIntoMissingContainerRefused,
+		"a filled stub is a database, never a stub again":         filledStubIsADatabase,
+		"a replica-only container takes a replica without more":   replicaOnlyContainerTakesAReplica,
 	}
 	for name, run := range cases {
 		t.Run(name, func(t *testing.T) { run(t, newStore(t)) })
@@ -464,7 +467,7 @@ func secondDatabaseAdmittedWhenAllowed(t *testing.T, store storage.ProjectWriteS
 func addReusesStubID(t *testing.T, store storage.ProjectWriteStore) {
 	ctx := context.Background()
 	project := newProject(orgOne)
-	stub := newDatabase("proj-stub", orgOne)
+	stub := newDatabase(stubDB, orgOne)
 	stub.NoDatabase = true
 	write(t, store, func(w storage.ProjectWriter) error {
 		if err := w.CreateProject(ctx, project); err != nil {
@@ -473,7 +476,7 @@ func addReusesStubID(t *testing.T, store storage.ProjectWriteStore) {
 		return w.InsertDatabase(ctx, stub, project.ID)
 	})
 	id, err := addContainerDatabase(t, store, newDatabase("db-new", orgOne), project.ID, false)
-	if err != nil || id != "proj-stub" {
+	if err != nil || id != stubDB {
 		t.Fatalf("the add must fill the stub: %q %v", id, err)
 	}
 	if count, _ := store.DatabasesInProject(ctx, project.ID); count != 1 {
@@ -484,7 +487,18 @@ func addReusesStubID(t *testing.T, store storage.ProjectWriteStore) {
 func addIntoMissingContainerRefused(t *testing.T, store storage.ProjectWriteStore) {
 	project := newProject(orgOne)
 	write(t, store, func(w storage.ProjectWriter) error { return w.CreateProject(context.Background(), project) })
+	closing := newProject(orgOne)
+	write(t, store, func(w storage.ProjectWriter) error {
+		if err := w.CreateProject(context.Background(), closing); err != nil {
+			return err
+		}
+		closing.Status = domain.ProjectPendingDeletion
+		return w.UpdateProject(context.Background(), closing)
+	})
 	for name, add := range map[string]func() (string, error){
+		"closing": func() (string, error) {
+			return addContainerDatabase(t, store, newDatabase("db-z", orgOne), closing.ID, true)
+		},
 		"unknown": func() (string, error) {
 			return addContainerDatabase(t, store, newDatabase("db-x", orgOne), someID, true)
 		},
@@ -495,5 +509,51 @@ func addIntoMissingContainerRefused(t *testing.T, store storage.ProjectWriteStor
 		if _, err := add(); !errors.Is(err, storage.ErrContainerNotFound) {
 			t.Errorf("%s container: %v", name, err)
 		}
+	}
+}
+
+// EXC-946 F1: filling a stub moves it out of the stub state in the same write, so the next add sees a
+// database: a second fill is refused, or is a new row when more are allowed.
+func filledStubIsADatabase(t *testing.T, store storage.ProjectWriteStore) {
+	ctx := context.Background()
+	project := newProject(orgOne)
+	stub := newDatabase(stubDB, orgOne)
+	stub.NoDatabase = true
+	write(t, store, func(w storage.ProjectWriter) error {
+		if err := w.CreateProject(ctx, project); err != nil {
+			return err
+		}
+		return w.InsertDatabase(ctx, stub, project.ID)
+	})
+	if id, err := addContainerDatabase(t, store, newDatabase("db-first", orgOne), project.ID, false); err != nil || id != stubDB {
+		t.Fatalf("the first add fills the stub: %q %v", id, err)
+	}
+	if _, err := addContainerDatabase(t, store, newDatabase("db-again", orgOne), project.ID, false); !errors.Is(err, storage.ErrProjectHasDatabase) {
+		t.Fatalf("the filled stub is a database: %v", err)
+	}
+	id, err := addContainerDatabase(t, store, newDatabase("db-more", orgOne), project.ID, true)
+	if err != nil || id != "db-more" {
+		t.Fatalf("with more allowed the next add is a new row, not the stub again: %q %v", id, err)
+	}
+}
+
+// A container that holds only a replica is not one that holds a database: a replica add needs no more.
+func replicaOnlyContainerTakesAReplica(t *testing.T, store storage.ProjectWriteStore) {
+	ctx := context.Background()
+	primary, home := newProject(orgOne), newProject(orgOne)
+	write(t, store, func(w storage.ProjectWriter) error {
+		if err := w.CreateProject(ctx, primary); err != nil {
+			return err
+		}
+		if err := w.InsertDatabase(ctx, newDatabase(primaryDB, orgOne), primary.ID); err != nil {
+			return err
+		}
+		if err := w.CreateProject(ctx, home); err != nil {
+			return err
+		}
+		return w.InsertDatabase(ctx, newReplica(replicaDB, orgOne, primaryDB), home.ID)
+	})
+	if id, err := addContainerDatabase(t, store, newReplica("db-replica-2", orgOne, primaryDB), home.ID, false); err != nil || id != "db-replica-2" {
+		t.Fatalf("a replica-only container takes another replica without more: %q %v", id, err)
 	}
 }
