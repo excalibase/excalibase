@@ -264,6 +264,11 @@ func versionCallsOfAPreparedApply(t *testing.T) int {
 
 func TestPreparedSwitch_AnEngineThatCannotSayWhatItIsFailsTheApplyBeforeAnythingChanges(t *testing.T) {
 	calls := versionCallsOfAPreparedApply(t)
+	// Exactly one read in a prepared apply, and it is canCreateBeforeStop's. A cache or a second read would
+	// move the failure below to another call, so this fails first and the test must be rethought.
+	if calls != 1 {
+		t.Fatalf("a prepared apply reads the engine version %d times, want 1", calls)
+	}
 	h := startedDiskHarness(t)
 	h.engine.failVersionOn = h.engine.versionCalls + calls // the last read of the apply
 	before := len(h.engine.calls)
@@ -275,8 +280,12 @@ func TestPreparedSwitch_AnEngineThatCannotSayWhatItIsFailsTheApplyBeforeAnything
 	if err == nil || !strings.Contains(err.Error(), "engine's version") {
 		t.Fatalf("err %v: an engine that cannot be identified must fail the apply, not pick a switch order", err)
 	}
-	if got := idsOf(h.engine, "app-01", "dep-1"); len(got) != 1 {
-		t.Errorf("the old copy must still be there: %v", got)
+	old := idsOf(h.engine, "app-01", "dep-1")
+	if len(old) != 1 {
+		t.Fatalf("the old copy must still be there: %v", old)
+	}
+	if state := h.engine.containers[old[0]].state; state != "running" {
+		t.Errorf("the old copy is %q, want running", state)
 	}
 	if got := idsOf(h.engine, "app-01", "dep-2"); len(got) != 0 {
 		t.Errorf("a copy was made for a deploy that failed: %v", got)
