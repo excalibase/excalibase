@@ -37,6 +37,7 @@ func autoBanWanted(cfg config.AppConfig, sqlStore storage.PlatformStore) bool {
 var (
 	_ dbguard.Auditor = (*pgstore.Store)(nil)
 	_ dbguard.History = (*pgstore.Store)(nil)
+	_ dbguard.Nodes   = (*k8s.Client)(nil)
 )
 
 // errAutoBanNeeds is what the boot says when the detector's collaborators are missing.

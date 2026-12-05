@@ -12,7 +12,7 @@ import (
 
 // Audit actions the detector writes, beside the administrators' "db_endpoint.ban.add".
 const (
-	AuditActionBan     = "db_endpoint.ban.auto"
+	AuditActionBan     = domain.AuditActionDBBanAuto
 	AuditActionDryRun  = "db_endpoint.ban.auto.dry_run"
 	AuditActionBreaker = "db_endpoint.ban.auto.breaker"
 
