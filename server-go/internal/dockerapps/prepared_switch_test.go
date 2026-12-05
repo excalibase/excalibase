@@ -251,3 +251,37 @@ func testRoutedEarlyThenFailed(t *testing.T, podman bool) {
 		t.Errorf("%d containers ran on the disk at once", h.engine.mostWriters)
 	}
 }
+
+// versionCallsOfAPreparedApply is how many times one prepared apply reads the engine's version; the last
+// read is the one that decides whether the new copy may be made before the old one stops.
+func versionCallsOfAPreparedApply(t *testing.T) int {
+	t.Helper()
+	h := startedDiskHarness(t)
+	before := h.engine.versionCalls
+	preparedDeploy(h, "dep-2")
+	return h.engine.versionCalls - before
+}
+
+func TestPreparedSwitch_AnEngineThatCannotSayWhatItIsFailsTheApplyBeforeAnythingChanges(t *testing.T) {
+	calls := versionCallsOfAPreparedApply(t)
+	h := startedDiskHarness(t)
+	h.engine.failVersionOn = h.engine.versionCalls + calls // the last read of the apply
+	before := len(h.engine.calls)
+	opts := renderOptions()
+	opts.DeployID = "dep-2"
+	workload := render(t, diskApp(), opts)
+	workload.PreparedSwitch = true
+	err := h.rt.ApplyAppWorkload(context.Background(), testDB, workload)
+	if err == nil || !strings.Contains(err.Error(), "engine's version") {
+		t.Fatalf("err %v: an engine that cannot be identified must fail the apply, not pick a switch order", err)
+	}
+	if got := idsOf(h.engine, "app-01", "dep-1"); len(got) != 1 {
+		t.Errorf("the old copy must still be there: %v", got)
+	}
+	if got := idsOf(h.engine, "app-01", "dep-2"); len(got) != 0 {
+		t.Errorf("a copy was made for a deploy that failed: %v", got)
+	}
+	if h.engine.countCalls("stop") != 0 {
+		t.Errorf("the old copy was stopped: %v", h.engine.calls[before:])
+	}
+}
