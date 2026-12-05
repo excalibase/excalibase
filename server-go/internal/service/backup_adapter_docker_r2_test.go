@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"io"
@@ -55,12 +56,14 @@ func TestDockerBackupAdapter_R2_E2E(t *testing.T) {
 	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		t.Fatal(err)
 	}
-	pgC, err := tcpg.Run(ctx, testimages.Postgres16Alpine,
-		tcpg.WithDatabase("app"),
-		tcpg.WithUsername("postgres"),
-		tcpg.WithPassword(pgPwd),
-		pgready.Wait(),
-	)
+	pgC, err := containerstart.Start(ctx, func() (*tcpg.PostgresContainer, error) {
+		return tcpg.Run(ctx, testimages.Postgres16Alpine,
+			tcpg.WithDatabase("app"),
+			tcpg.WithUsername("postgres"),
+			tcpg.WithPassword(pgPwd),
+			pgready.Wait(),
+		)
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("start postgres: %v", err)
 	}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"testing"
 	"time"
 
@@ -369,18 +370,20 @@ func startCNPGRolePostgres(t *testing.T, major string) *rolePostgres {
 	if err := imagepull.EnsureLocal(ctx, image); err != nil {
 		t.Fatal(err)
 	}
-	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        image,
-			ExposedPorts: []string{"5432/tcp"},
-			Cmd: []string{"bash", "-c", "initdb -D /tmp/pgdata -U postgres --auth=trust >/dev/null && " +
-				"echo 'host all all all trust' >> /tmp/pgdata/pg_hba.conf && " +
-				"exec postgres -D /tmp/pgdata -c listen_addresses='*' -k /tmp"},
-			Env:        map[string]string{"PGHOST": "/tmp"},
-			WaitingFor: wait.ForLog("database system is ready to accept connections").WithStartupTimeout(90 * time.Second),
-		},
-		Started: true,
-	})
+	container, err := containerstart.Start(ctx, func() (testcontainers.Container, error) {
+		return testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+			ContainerRequest: testcontainers.ContainerRequest{
+				Image:        image,
+				ExposedPorts: []string{"5432/tcp"},
+				Cmd: []string{"bash", "-c", "initdb -D /tmp/pgdata -U postgres --auth=trust >/dev/null && " +
+					"echo 'host all all all trust' >> /tmp/pgdata/pg_hba.conf && " +
+					"exec postgres -D /tmp/pgdata -c listen_addresses='*' -k /tmp"},
+				Env:        map[string]string{"PGHOST": "/tmp"},
+				WaitingFor: wait.ForLog("database system is ready to accept connections").WithStartupTimeout(90 * time.Second),
+			},
+			Started: true,
+		})
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("start CNPG postgres %s: %v", major, err)
 	}

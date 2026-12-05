@@ -5,6 +5,7 @@ package pgready
 import (
 	"context"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"strings"
 	"testing"
@@ -18,17 +19,20 @@ import (
 // ready must mean the real server, reachable over TCP, not that one.
 func TestWait_ReadyMeansTheRealServerAcceptsTCP(t *testing.T) {
 	ctx := context.Background()
-	slowInit := testcontainers.ContainerFile{
-		Reader:            strings.NewReader("#!/bin/sh\nsleep 10\n"),
-		ContainerFilePath: "/docker-entrypoint-initdb.d/slow.sh",
-		FileMode:          0o755,
-	}
 	if err := imagepull.EnsureLocal(ctx, testimages.Postgres17Alpine); err != nil {
 		t.Fatal(err)
 	}
-	pg, err := postgres.Run(ctx, testimages.Postgres17Alpine,
-		postgres.WithDatabase("app"), postgres.WithUsername("postgres"), postgres.WithPassword("pw"),
-		testcontainers.WithFiles(slowInit), Wait())
+	pg, err := containerstart.Start(ctx, func() (*postgres.PostgresContainer, error) {
+		// A fresh reader per try: a start that failed has already drained the last one.
+		slowInit := testcontainers.ContainerFile{
+			Reader:            strings.NewReader("#!/bin/sh\nsleep 10\n"),
+			ContainerFilePath: "/docker-entrypoint-initdb.d/slow.sh",
+			FileMode:          0o755,
+		}
+		return postgres.Run(ctx, testimages.Postgres17Alpine,
+			postgres.WithDatabase("app"), postgres.WithUsername("postgres"), postgres.WithPassword("pw"),
+			testcontainers.WithFiles(slowInit), Wait())
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"strings"
 	"testing"
 	"time"
@@ -29,8 +30,10 @@ func postgresDB(t *testing.T) *sql.DB {
 	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		t.Fatal(err)
 	}
-	container, err := postgres.Run(ctx, testimages.Postgres16Alpine, postgres.WithDatabase("app"),
-		postgres.WithUsername("app"), postgres.WithPassword("pw"), pgready.Wait())
+	container, err := containerstart.Start(ctx, func() (*postgres.PostgresContainer, error) {
+		return postgres.Run(ctx, testimages.Postgres16Alpine, postgres.WithDatabase("app"),
+			postgres.WithUsername("app"), postgres.WithPassword("pw"), pgready.Wait())
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,15 +55,17 @@ func mysqlDB(t *testing.T) *sql.DB {
 	if err := imagepull.EnsureLocal(ctx, testimages.MySQL84); err != nil {
 		t.Fatal(err)
 	}
-	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        testimages.MySQL84,
-			Env:          map[string]string{"MYSQL_ROOT_PASSWORD": "pw", "MYSQL_DATABASE": "app"},
-			ExposedPorts: []string{"3306/tcp"},
-			WaitingFor:   wait.ForLog("port: 3306  MySQL Community Server").WithStartupTimeout(3 * time.Minute),
-		},
-		Started: true,
-	})
+	container, err := containerstart.Start(ctx, func() (testcontainers.Container, error) {
+		return testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+			ContainerRequest: testcontainers.ContainerRequest{
+				Image:        testimages.MySQL84,
+				Env:          map[string]string{"MYSQL_ROOT_PASSWORD": "pw", "MYSQL_DATABASE": "app"},
+				ExposedPorts: []string{"3306/tcp"},
+				WaitingFor:   wait.ForLog("port: 3306  MySQL Community Server").WithStartupTimeout(3 * time.Minute),
+			},
+			Started: true,
+		})
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatal(err)
 	}

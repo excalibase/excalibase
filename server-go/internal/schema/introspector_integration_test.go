@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"testing"
@@ -26,12 +27,14 @@ func setupPG(t *testing.T) (*sql.DB, *sql.DB, func()) {
 	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		t.Fatal(err)
 	}
-	pgContainer, err := postgres.Run(ctx, testimages.Postgres16Alpine,
-		postgres.WithDatabase("testdb"),
-		postgres.WithUsername("superuser"),
-		postgres.WithPassword("superpass"),
-		pgready.Wait(),
-	)
+	pgContainer, err := containerstart.Start(ctx, func() (*postgres.PostgresContainer, error) {
+		return postgres.Run(ctx, testimages.Postgres16Alpine,
+			postgres.WithDatabase("testdb"),
+			postgres.WithUsername("superuser"),
+			postgres.WithPassword("superpass"),
+			pgready.Wait(),
+		)
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("start postgres: %v", err)
 	}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -49,19 +50,21 @@ func startSingleHostLoki(t *testing.T) string {
 	if err := imagepull.EnsureLocal(ctx, lokiImage); err != nil {
 		t.Fatal(err)
 	}
-	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        lokiImage,
-			ExposedPorts: []string{"3100/tcp"},
-			Cmd:          []string{"-config.file=/etc/loki/loki.yaml", "-config.expand-env=true", "-target=all"},
-			// A tmpfs at /loki, as compose's volume: on the container's own disk Loki
-			// refuses pushes once the host disk is 90% full (EXC-678).
-			Tmpfs:      map[string]string{"/loki": "rw,uid=10001,gid=10001"},
-			Files:      []testcontainers.ContainerFile{{HostFilePath: path, ContainerFilePath: "/etc/loki/loki.yaml", FileMode: 0o644}},
-			WaitingFor: wait.ForHTTP("/ready").WithPort("3100/tcp").WithStartupTimeout(120 * time.Second),
-		},
-		Started: true,
-	})
+	container, err := containerstart.Start(ctx, func() (testcontainers.Container, error) {
+		return testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+			ContainerRequest: testcontainers.ContainerRequest{
+				Image:        lokiImage,
+				ExposedPorts: []string{"3100/tcp"},
+				Cmd:          []string{"-config.file=/etc/loki/loki.yaml", "-config.expand-env=true", "-target=all"},
+				// A tmpfs at /loki, as compose's volume: on the container's own disk Loki
+				// refuses pushes once the host disk is 90% full (EXC-678).
+				Tmpfs:      map[string]string{"/loki": "rw,uid=10001,gid=10001"},
+				Files:      []testcontainers.ContainerFile{{HostFilePath: path, ContainerFilePath: "/etc/loki/loki.yaml", FileMode: 0o644}},
+				WaitingFor: wait.ForHTTP("/ready").WithPort("3100/tcp").WithStartupTimeout(120 * time.Second),
+			},
+			Started: true,
+		})
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("start loki: %v", err)
 	}

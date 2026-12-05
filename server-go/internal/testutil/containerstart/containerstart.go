@@ -3,7 +3,10 @@ package containerstart
 
 import (
 	"context"
+	"reflect"
 	"strings"
+
+	"github.com/testcontainers/testcontainers-go"
 )
 
 // MaxTries bounds how often a start is attempted.
@@ -24,4 +27,16 @@ func Start[C any](ctx context.Context, start func() (C, error), terminate func(c
 		container, err = start()
 	}
 	return container, err
+}
+
+// Terminate is the terminate argument for Start when the container type is a testcontainers
+// container: it removes what a failed try left behind and ignores the nil a failed start returns.
+func Terminate[C interface {
+	Terminate(context.Context, ...testcontainers.TerminateOption) error
+}](ctx context.Context, container C) {
+	value := reflect.ValueOf(container)
+	if !value.IsValid() || ((value.Kind() == reflect.Pointer || value.Kind() == reflect.Interface) && value.IsNil()) {
+		return
+	}
+	_ = container.Terminate(ctx)
 }

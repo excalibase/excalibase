@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"net/url"
@@ -44,12 +45,14 @@ func startPlatformDB() (*postgres.Store, error) {
 	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		return nil, err
 	}
-	container, err := pgmod.Run(ctx, testimages.Postgres16Alpine,
-		pgmod.WithDatabase("platform_test"),
-		pgmod.WithUsername("platform"),
-		pgmod.WithPassword(password),
-		pgready.Wait(),
-	)
+	container, err := containerstart.Start(ctx, func() (*pgmod.PostgresContainer, error) {
+		return pgmod.Run(ctx, testimages.Postgres16Alpine,
+			pgmod.WithDatabase("platform_test"),
+			pgmod.WithUsername("platform"),
+			pgmod.WithPassword(password),
+			pgready.Wait(),
+		)
+	}, containerstart.Terminate)
 	if err != nil {
 		return nil, err
 	}
