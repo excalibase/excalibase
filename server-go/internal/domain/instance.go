@@ -112,6 +112,10 @@ type DatabaseInstance struct {
 	// cluster once and recorded, never taken from the plan. A general Update
 	// never writes it; only the copies change does.
 	Copies *int `json:"copies,omitempty"`
+	// Kind and SourceProjectID make a database a read replica of another
+	// project (EXC-956). Empty Kind is a primary, as on rows older servers wrote.
+	Kind            DatabaseKind `json:"kind,omitempty"`
+	SourceProjectID string       `json:"sourceProjectId,omitempty"`
 
 	// Status
 	Status        string            `json:"status"`

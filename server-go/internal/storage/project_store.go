@@ -10,6 +10,9 @@ import (
 // ErrContainerNotFound is a project container that does not exist (or is gone).
 var ErrContainerNotFound = errors.New("project container not found")
 
+// ErrReplicaSharesContainer refuses mixing a read replica and a primary in one container: a replica's container holds no project slot.
+var ErrReplicaSharesContainer = errors.New("a read replica and a primary database cannot share a container")
+
 // ErrContainerNotEmpty is a delete of a container that still holds a database, app or site.
 var ErrContainerNotEmpty = errors.New("project container still holds services")
 
