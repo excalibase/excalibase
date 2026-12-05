@@ -88,7 +88,7 @@ export function AppBuildSettingsForm({ settings, builders, onChange, onProblem }
       <div className="sm:col-span-2">
         <EnvField
           label="Build arguments"
-          hint="One NAME=value per line. They end up in the image's history: never put a secret here."
+          hint="One NAME=value per line. They end up in the image's history and reach preview builds, whose Dockerfile can expose them: never put a secret here."
           env={settings.buildArgs}
           testId="app-build-args"
           onChange={(buildArgs) => onChange({ ...settings, buildArgs })}

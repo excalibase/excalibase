@@ -6,6 +6,7 @@ import { getOrg, listOrgMembers, inviteOrgMember, removeOrgMember, updateOrgMemb
 import { api } from '../api/client';
 import { Button } from '../components/Button';
 import { InviteLinkNotice } from '../components/InviteLinkNotice';
+import { HeldBackupsSection } from '../components/HeldBackupsSection';
 import { useAuthStore } from '../stores/auth-store';
 import { useStudioV2 } from '../hooks/useDeploymentMode';
 
@@ -374,6 +375,8 @@ export function OrgDetailPage() {
               </p>
             )}
           </div>
+
+          <HeldBackupsSection orgId={org.id} />
 
           <div className="p-4 bg-red-500/5 border border-red-500/20 rounded-lg">
             <h3 className="font-semibold text-red-400 mb-2">Danger Zone</h3>

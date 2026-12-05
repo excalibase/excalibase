@@ -88,6 +88,11 @@ func (c *Client) applyAppFences(ctx context.Context, namespace string, workload 
 
 // applyAppPolicies writes the app's egress and ingress policies.
 func (c *Client) applyAppPolicies(ctx context.Context, namespace string, workload *AppWorkload) error {
+	if workload.FencePolicy != nil {
+		if err := c.applyCiliumPolicy(ctx, namespace, workload.FencePolicy, "preview fence policy"); err != nil {
+			return err
+		}
+	}
 	if err := c.applyAppPolicy(ctx, namespace, workload.EgressPolicy, "egress"); err != nil {
 		return err
 	}

@@ -162,6 +162,7 @@ var neverReached = []*regexp.Regexp{
 	regexp.MustCompile(`/api/orgs`),
 	regexp.MustCompile(`/documentdb/users`),
 	regexp.MustCompile(`/previews/access`),
+	regexp.MustCompile(`/previews/variables`),
 	regexp.MustCompile(`^(PUT|POST|PATCH|DELETE) .*/registry-credentials`),
 	// Sign-in providers carry client secrets and hooks call out to a URL: reads only (EXC-684).
 	regexp.MustCompile(`^(PUT|POST|PATCH|DELETE) .*/auth-providers`),
@@ -361,6 +362,21 @@ func TestNoAllowedRouteReachesDatabaseCredentials(t *testing.T) {
 				if allowed.MatchString(method + " " + path) {
 					t.Errorf("%s %s is allowed by %s", method, path, allowed)
 				}
+			}
+		}
+	}
+}
+
+// EXC-17: rotating the token-signing key signs every customer's access token out of its key, so no tool may reach
+// it, whatever else is added to the allowed routes.
+func TestNoToolMayCallTheSigningKeyRoutes(t *testing.T) {
+	for _, call := range []string{
+		"GET /api/admin/signing-key/status", "POST /api/admin/signing-key/stage", "POST /api/admin/signing-key/promote",
+		"POST /api/admin/signing-key/retire", "POST /api/admin/signing-key/emergency", "POST /api/admin/signing-key/mirror-legacy",
+	} {
+		for _, allowed := range allowedRoutes {
+			if allowed.MatchString(call) {
+				t.Errorf("%s is an allowed MCP route (%s)", call, allowed)
 			}
 		}
 	}

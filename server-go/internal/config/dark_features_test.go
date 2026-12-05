@@ -335,3 +335,17 @@ func TestDarkFeatures_FailedRetryVariable(t *testing.T) {
 		t.Fatal("failedretry must ship off")
 	}
 }
+
+// A preview runs a pull request's code beside the project, and a single host has no network policy to fence it
+// with (Docker puts the project's containers on one network), so previews are Kubernetes-only (EXC-660).
+func TestDarkFeatures_AppPreviewsAreKubernetesOnly(t *testing.T) {
+	on := []features.Feature{features.AppPreviews}
+	k8s := AppConfig{ProvisionerMode: "k8s", DarkFeatures: on}
+	if !k8s.Features().Enabled(context.Background(), features.AppPreviews) {
+		t.Fatal("previews are off on Kubernetes with the flag on")
+	}
+	single := AppConfig{ProvisionerMode: "docker", DarkFeatures: on}
+	if single.Features().Enabled(context.Background(), features.AppPreviews) {
+		t.Fatal("previews run on a single host, where nothing fences them from the project's database and apps")
+	}
+}

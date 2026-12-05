@@ -70,13 +70,13 @@ func addMigrationFile(t *testing.T, directions map[int]map[string]string, versio
 	directions[version][direction] = name
 }
 
-// An index on audit_log built with a plain CREATE INDEX holds a SHARE lock that
+// An index on audit_log (and the held-backups index, EXC-944) built with a plain CREATE INDEX holds a SHARE lock that
 // blocks inserts for the whole build, and migrations run before the listener
 // starts. Each is its own file so CONCURRENTLY runs outside a transaction, and
 // has no IF NOT EXISTS: a failed concurrent build leaves an INVALID index that
 // IF NOT EXISTS would then accept as present.
 func TestAuditIndexMigrationsBuildOneIndexConcurrently(t *testing.T) {
-	names := map[int]string{122: "idx_audit_log_user_id_id", 123: "idx_audit_log_resource_id_id", 124: "idx_audit_log_project_id_id", 125: "idx_audit_log_action_prefix"}
+	names := map[int]string{122: "idx_audit_log_user_id_id", 123: "idx_audit_log_resource_id_id", 124: "idx_audit_log_project_id_id", 125: "idx_audit_log_action_prefix", 167: "idx_retained_service_backups_org"}
 	for version, index := range names {
 		up, down := migrationPair(t, version)
 		if !strings.Contains(up, "CREATE INDEX CONCURRENTLY "+index) || strings.Contains(strings.ToUpper(up), "IF NOT EXISTS") || strings.Count(up, ";") != 1 {

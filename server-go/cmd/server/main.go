@@ -198,6 +198,9 @@ func bootPolicyError(cfg config.AppConfig, sqlStore storage.PlatformStore) error
 	if err := cfg.CheckDBGuard(); err != nil {
 		return err
 	}
+	if err := cfg.CheckDBGuardAuto(); err != nil {
+		return err
+	}
 	if err := cfg.CheckDBIPv6(); err != nil {
 		return err
 	}
@@ -336,6 +339,8 @@ func runServer(cfg config.AppConfig) {
 		deps.dbBansHandler.SetAPI(dbEndpointSvc)
 		stopBanSweep := startBanSweeper(sqlStore, dbEndpointSvc)
 		defer stopBanSweep()
+		stopAutoBan := startAutoBan(cfg, sqlStore, dbEndpointSvc, k8sClient)
+		defer stopAutoBan()
 		deps.dbReadAddressHandler.SetAPI(withReadAddress)
 		provSvc.SetPublicEndpointReconciler(withReadAddress)
 		wireDBIsolation(cfg, deps, sqlStore, dbEndpointSvc, withReadAddress)
@@ -1336,6 +1341,8 @@ type handlerDeps struct {
 	creditsHandler *handler.CreditsHandler
 	// planBudgetHandler shows an org its plan budget (EXC-901); nil when the store cannot report it.
 	planBudgetHandler *handler.PlanBudgetHandler
+	// retainedBackups lists the service backups held for an org's deleted projects (EXC-944); nil when the store keeps none.
+	retainedBackups *handler.RetainedBackupsHandler
 	// credits is the credit service the sweeper and the verification paths use.
 	credits         *credits.Service
 	vaultHandler    *handler.VaultHandler
@@ -2222,7 +2229,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		members: custommw.DeployTokenStanding{Users: sqlStore, Instances: store, Orgs: sqlStore}, docker: a.dockerClient,
 		apps: appBuildArgs{internal: internalRegistry, registry: appRegistry, deploys: appDeploySvc,
 			apps: apphost.NewPostgresAppStore(sqlStore.DB()), limits: service.NewAppBuildLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc),
-			platformDB: sqlStore.DB(), previews: appPreviewArgs{apps: apphost.NewPostgresAppStore(sqlStore.DB()),
+			platformDB: sqlStore.DB(), vault: vc, previews: appPreviewArgs{apps: apphost.NewPostgresAppStore(sqlStore.DB()),
 				limits: service.NewAppPreviewLimits(service.NewOrgPlanTiers(store, sqlStore), provSvc),
 				gate:   newTrustGate(cfg, store, sqlStore), route: appPublicRoute(cfg),
 				leadership: service.NewLeadership(leaderLock(sqlStore, appPreviewSweepLockID)),
@@ -2296,6 +2303,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		credits:               creditsService,
 		creditsHandler:        newCreditsHandler(cfg, creditsService, sqlStore),
 		planBudgetHandler:     newPlanBudgetHandler(sqlStore),
+		retainedBackups:       newRetainedBackupsHandler(sqlStore),
 		vaultHandler:          vaultHandler,
 		schemaHandler:         schemaHandler,
 		backfillHandler:       backfillHandler,
@@ -2854,6 +2862,7 @@ func mountAuthRoutes(r *chi.Mux, d *handlerDeps) {
 func mountOrgAndAdminRoutes(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 	creditsGate := mountCredits(d)
 	mountPlanBudget(cfg, d)
+	mountRetainedBackups(d)
 	if d.creditsHandler != nil {
 		r.Route("/api/credits", func(r chi.Router) {
 			r.Use(auth.RequireAuth)

@@ -2,7 +2,9 @@ package k8s
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/netip"
 	"sort"
 
 	corev1 "k8s.io/api/core/v1"
@@ -52,6 +54,31 @@ func (c *Client) Nodes(ctx context.Context) ([]netmeter.Node, error) {
 	}
 	sort.Slice(nodes, func(i, j int) bool { return nodes[i].Name < nodes[j].Name })
 	return nodes, nil
+}
+
+// NodeAddresses are the internal and external IPs of every node: the addresses
+// the platform's own traffic comes from, which the ban detector never bans. An
+// empty cluster is an error, not an empty answer.
+func (c *Client) NodeAddresses(ctx context.Context) ([]netip.Addr, error) {
+	list, err := c.clientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("list nodes: %w", err)
+	}
+	var addresses []netip.Addr
+	for _, node := range list.Items {
+		for _, entry := range node.Status.Addresses {
+			if entry.Type != corev1.NodeInternalIP && entry.Type != corev1.NodeExternalIP {
+				continue
+			}
+			if address, err := netip.ParseAddr(entry.Address); err == nil {
+				addresses = append(addresses, address)
+			}
+		}
+	}
+	if len(addresses) == 0 {
+		return nil, errors.New("the cluster lists no node address")
+	}
+	return addresses, nil
 }
 
 // meteredFunctionPods matches the per-project function runtime pods and nothing else.

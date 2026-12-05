@@ -29,9 +29,10 @@ var serviceBackupWriters = map[string]string{
 
 // serviceBackupReaders only read the table, so a container delete can refuse to trap anyone.
 var serviceBackupReaders = map[string]string{
-	"pg_container_sweep.go": "reads the table: a backup holds a marked container until retention clears it",
-	"pg_projects.go":        "refuses a container delete while a backup record belongs to it",
-	"container_legacy.go":   "counts a backup record as something a container holds, so an empty container is not deleted under it",
+	"pg_container_sweep.go":               "reads the table: a backup holds a marked container until retention clears it",
+	"pg_projects.go":                      "refuses a container delete while a backup record belongs to it",
+	"pg_service_backups_retained_read.go": "lists a deleted container's held backups to its org, read-only",
+	"container_legacy.go":                 "counts a backup record as something a container holds, so an empty container is not deleted under it",
 }
 
 // moduleRoot is the Go module the test runs in: the store's package sits three folders below it.

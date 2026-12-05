@@ -22,3 +22,9 @@ if (globalThis.window !== undefined && !globalThis.window.matchMedia) {
     }),
   });
 }
+
+// JSDOM has no modal <dialog>: showModal and close only toggle `open`, which is all the tests need.
+if (typeof HTMLDialogElement !== 'undefined') {
+  HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute('open'); };
+}

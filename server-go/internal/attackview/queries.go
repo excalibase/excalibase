@@ -43,7 +43,7 @@ const (
 	// mysqld logs: Access denied for user 'name'@'host' (using password: YES);
 	// MOCO's stream carries the cluster in app_kubernetes_io_instance. A user
 	// name may contain @'host', so the host is the last one before "(using password".
-	mysqlTemplate = groupBy + `(count_over_time(` + projectLogs + ` |= "Access denied for user" | regexp ".*@'(?P<src>[^']+)' [(]using password: (YES|NO)[)]" | src!="" | label_format ` + labelMySQLCluster + `="{{.app_kubernetes_io_instance}}" [%s]))`
+	mysqlTemplate = groupBy + `(count_over_time(` + projectLogs + ` |= "Access denied for user" | regexp ".*@'(?P<src>[^']+)' [(]using password: (YES|NO)[)]$" | src!="" | label_format ` + labelMySQLCluster + `="{{.app_kubernetes_io_instance}}" [%s]))`
 )
 
 func signals(window Window) []signal {

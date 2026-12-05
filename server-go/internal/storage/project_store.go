@@ -39,7 +39,7 @@ const (
 )
 
 // RetainedServiceBackupPeriod is how long a deleted container's kept service backups are held before the purge
-// removes them. Nothing lists or restores them yet, and nothing writes service backups in production yet.
+// removes them. They are listed read-only (RetainedServiceBackupReader); nothing restores them, and nothing writes service backups in production yet.
 const RetainedServiceBackupPeriod = 14 * 24 * time.Hour
 
 // ErrContainerExists is a container whose id or legacy id is already taken.
@@ -136,4 +136,16 @@ type RetainedServiceBackupStore interface {
 	RecordRetainedServiceBackupFailure(ctx context.Context, id, reason string, wait time.Duration) error
 	// StuckRetainedServiceBackups counts the records that have failed at least minAttempts times.
 	StuckRetainedServiceBackups(ctx context.Context, minAttempts int) (int, error)
+}
+
+// ErrRetainedBackupNotFound is a held backup that does not exist, is past its retention, or belongs to another org.
+var ErrRetainedBackupNotFound = errors.New("retained service backup not found")
+
+// RetainedServiceBackupReader is an org's read of the backups held for its deleted projects.
+type RetainedServiceBackupReader interface {
+	// ListRetainedServiceBackups lists the org's held backups whose retention has not ended, newest deletion first.
+	ListRetainedServiceBackups(ctx context.Context, orgID string) ([]RetainedServiceBackup, error)
+	// GetRetainedServiceBackup reads one of the org's held backups; ErrRetainedBackupNotFound when it is
+	// not the org's, or its retention has ended.
+	GetRetainedServiceBackup(ctx context.Context, orgID, id string) (*RetainedServiceBackup, error)
 }
