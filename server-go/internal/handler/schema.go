@@ -190,6 +190,7 @@ func (h *SchemaHandler) RequireValidSchema(next http.Handler) http.Handler {
 func (h *SchemaHandler) Routes(r chi.Router) {
 	r.Route("/{projectId}", func(r chi.Router) {
 		r.With(requireValidSchemaParam).Post("/check", h.CheckSQL)
+		r.With(requireValidSchemaParam).Post("/api-impact", h.APIImpact)
 		h.RoutesInner(r)
 	})
 }
