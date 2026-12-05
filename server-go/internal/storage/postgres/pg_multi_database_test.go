@@ -203,7 +203,9 @@ func TestALargerSecondFillIsRefusedAndTheReservationStands(t *testing.T) {
 	}
 }
 
-func TestAFilledStubCarriesTheTierAndNamespaceOfTheAdd(t *testing.T) {
+// The tier and kind come from the add; the namespace stays the stub's own, which apps and the interrupted-add
+// recovery resolve from the row, and the add is told it so it builds there.
+func TestAFilledStubCarriesTheTierOfTheAddAndKeepsItsOwnNamespace(t *testing.T) {
 	store, org := budgetOrg(t, 20000)
 	container := seedContainer(t, store, org)
 	seedStub(t, store, container, "proj-h-stub", org)
@@ -216,8 +218,55 @@ func TestAFilledStubCarriesTheTierAndNamespaceOfTheAdd(t *testing.T) {
 	if err := store.db.QueryRow(`SELECT tier, namespace, status, kind FROM database_instances WHERE project_id = 'proj-h-stub'`).Scan(&tier, &namespace, &status, &kind); err != nil {
 		t.Fatal(err)
 	}
-	if tier != string(domain.Standard) || namespace != org+"-h-ns" || status != string(domain.StatusProvisioning) || kind != "PRIMARY" {
+	stubNamespace := org + "-proj-h-stub"
+	if tier != string(domain.Standard) || namespace != stubNamespace || status != string(domain.StatusProvisioning) || kind != "PRIMARY" {
 		t.Fatalf("the filled stub is %s %s %s %s", tier, namespace, status, kind)
+	}
+	if adding.Namespace != stubNamespace {
+		t.Fatalf("the add was left to build in %q, not the stub's %q", adding.Namespace, stubNamespace)
+	}
+}
+
+// A refilled stub starts clean: what an earlier failed add left on the row is gone, as the legacy move clears it.
+func TestAFilledStubClearsWhatAnEarlierFailureLeft(t *testing.T) {
+	store, org := budgetOrg(t, 20000)
+	container := seedContainer(t, store, org)
+	seedStub(t, store, container, "proj-k-stub", org)
+	if _, err := store.db.Exec(`UPDATE database_instances SET failure_reason = 'boom', failure_stage = 'BUILDING', failure_step = 'cluster',
+		rollback_log = 'rolled back', current_step = 'waiting' WHERE project_id = 'proj-k-stub'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fillOf(store, container, instanceRow("proj-k-new", org), false); err != nil {
+		t.Fatal(err)
+	}
+	var reason, stage, step, rollback, current string
+	if err := store.db.QueryRow(`SELECT failure_reason, failure_stage, failure_step, rollback_log, current_step FROM database_instances WHERE project_id = 'proj-k-stub'`).
+		Scan(&reason, &stage, &step, &rollback, &current); err != nil {
+		t.Fatal(err)
+	}
+	if reason != "" || stage != "" || step != "" || rollback != "" || current != "" {
+		t.Fatalf("the filled stub keeps %q %q %q %q %q", reason, stage, step, rollback, current)
+	}
+}
+
+// A read replica never fills a stub: it is refused and the stub stays as it was.
+func TestAReplicaAddNeverFillsAStub(t *testing.T) {
+	store, org := budgetOrg(t, 20000)
+	container := seedContainer(t, store, org)
+	seedStub(t, store, container, "proj-l-stub", org)
+	replica := instanceRow("proj-l-replica", org)
+	replica.Kind, replica.SourceProjectID = domain.KindReadReplica, "proj-l-stub"
+	id, err := fillOf(store, container, replica, true)
+	if err == nil || id == "proj-l-stub" {
+		t.Fatalf("a replica add into a container holding a stub answered %q, %v", id, err)
+	}
+	var status, tier string
+	var noDatabase bool
+	if err := store.db.QueryRow(`SELECT status, tier, no_database FROM database_instances WHERE project_id = 'proj-l-stub'`).Scan(&status, &tier, &noDatabase); err != nil {
+		t.Fatal(err)
+	}
+	if status != string(domain.StatusActive) || !noDatabase {
+		t.Fatalf("the stub changed: %s %s %v", status, tier, noDatabase)
 	}
 }
 
