@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -83,7 +82,7 @@ func TestNoProductionCodeCountsLimitsInProcessOutsideTheTestDefaults(t *testing.
 
 // main must hand the shared counter to every handler that defaults to the in-process one.
 func TestMainSharesTheRateCounterWithEveryDefaultingHandler(t *testing.T) {
-	source, err := os.ReadFile("main.go")
+	source, err := readWiringSource()
 	if err != nil {
 		t.Fatal(err)
 	}

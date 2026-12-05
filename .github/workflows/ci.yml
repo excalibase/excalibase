@@ -226,6 +226,18 @@ jobs:
           bash tests/migration-compat-selftest.sh
           BASE_REF=origin/${{ github.base_ref }} bash tests/migration-compat-test.sh
 
+  go-file-size:
+    name: Go file size
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # A Go file may not pass 800 lines; the ones that already do are listed in
+      # scripts/go-file-size-exceptions.txt and may only shrink (EXC-903).
+      - name: No Go file grows past 800 lines
+        run: |
+          bash scripts/check-go-file-size.test.sh
+          bash scripts/check-go-file-size.sh
+
   release-tags:
     name: Release tag plan
     needs: changes

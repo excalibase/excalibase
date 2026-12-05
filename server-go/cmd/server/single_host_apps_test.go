@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -88,7 +87,7 @@ func TestVerifyAppRuntime_DockerModeIsCheckedByTheSingleHostRuntime(t *testing.T
 }
 
 func TestSingleHostAppsWiredAtBoot(t *testing.T) {
-	body, err := os.ReadFile("main.go")
+	body, err := readWiringSource()
 	if err != nil {
 		t.Fatal(err)
 	}

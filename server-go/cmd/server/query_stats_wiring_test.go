@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"strings"
 	"testing"
 
@@ -24,7 +23,7 @@ func TestSingleHostPostgresCarriesQueryStatsWithTheFeature(t *testing.T) {
 
 // A copy restored on a single host while slowqueries is on carries statistics too.
 func TestSingleHostRestoresCarryQueryStatsWithTheFeature(t *testing.T) {
-	body, err := os.ReadFile("main.go")
+	body, err := readWiringSource()
 	if err != nil {
 		t.Fatalf("read main.go: %v", err)
 	}

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
@@ -9,7 +8,7 @@ import (
 // EXC-431: every other holder of a tenant connection is a deletion observer;
 // this one was not, and a queried project then took 301s to delete and failed.
 func TestSchemaHandlerIsRegisteredAsADeletionObserver(t *testing.T) {
-	body, err := os.ReadFile("main.go")
+	body, err := readWiringSource()
 	if err != nil {
 		t.Fatalf("read main.go: %v", err)
 	}
@@ -22,7 +21,7 @@ func TestSchemaHandlerIsRegisteredAsADeletionObserver(t *testing.T) {
 // A database replaced in place is a new server; every pool must drop its old
 // connections (EXC-568).
 func TestPoolsAreToldOfAnInPlaceRestore(t *testing.T) {
-	body, err := os.ReadFile("main.go")
+	body, err := readWiringSource()
 	if err != nil {
 		t.Fatalf("read main.go: %v", err)
 	}
@@ -33,7 +32,7 @@ func TestPoolsAreToldOfAnInPlaceRestore(t *testing.T) {
 
 // A paused project's database is down; the schema browser's pool must hear it.
 func TestSchemaHandlerIsRegisteredAsAPauseObserver(t *testing.T) {
-	body, err := os.ReadFile("main.go")
+	body, err := readWiringSource()
 	if err != nil {
 		t.Fatalf("read main.go: %v", err)
 	}

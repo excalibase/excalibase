@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 
@@ -16,7 +15,7 @@ import (
 
 // A deleted project's apps keep serving unless the deletion is wired to stop them (EXC-567).
 func TestProjectWorkloadStop_WiredAtBoot(t *testing.T) {
-	body, err := os.ReadFile("main.go")
+	body, err := readWiringSource()
 	if err != nil {
 		t.Fatalf("read main.go: %v", err)
 	}

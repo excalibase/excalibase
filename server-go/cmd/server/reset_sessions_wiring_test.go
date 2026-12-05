@@ -1,14 +1,13 @@
 package main
 
 import (
-	"os"
 	"strings"
 	"testing"
 )
 
 // Without the session store a reset is refused outright, so the server must wire it.
 func TestResetIsWiredToEndSessions(t *testing.T) {
-	body, err := os.ReadFile("main.go")
+	body, err := readWiringSource()
 	if err != nil {
 		t.Fatalf("read main.go: %v", err)
 	}

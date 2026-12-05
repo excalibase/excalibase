@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -59,7 +58,7 @@ func TestBootIgnoresTheBackfillWhileTheFlagIsOff(t *testing.T) {
 
 // The guard is only a guard if boot calls it.
 func TestRunServerCallsTheTrustBackfillCheck(t *testing.T) {
-	source, err := os.ReadFile("main.go")
+	source, err := readWiringSource()
 	if err != nil {
 		t.Fatal(err)
 	}

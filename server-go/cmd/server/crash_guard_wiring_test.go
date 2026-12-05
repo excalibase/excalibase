@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 
@@ -17,7 +16,7 @@ import (
 
 // EXC-839: the guard and the digest pin are wired at boot, and only the flags start them.
 func TestCrashGuard_StartedAtBootAndPinFlagsHandedToDeploys(t *testing.T) {
-	body, err := os.ReadFile("main.go")
+	body, err := readWiringSource()
 	if err != nil {
 		t.Fatal(err)
 	}

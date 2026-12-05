@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -73,7 +72,7 @@ func TestTrustRoutesAreMountedBehindTheFlagAndAuth(t *testing.T) {
 
 // The one registered GitHub callback must reach verification; production wiring sets it.
 func TestProductionHandsGitHubVerificationCallbacksToTheVerifyHandler(t *testing.T) {
-	raw, err := os.ReadFile("main.go")
+	raw, err := readWiringSource()
 	if err != nil {
 		t.Fatal(err)
 	}

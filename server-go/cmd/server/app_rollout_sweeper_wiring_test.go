@@ -2,7 +2,6 @@ package main
 
 import (
 	"database/sql"
-	"os"
 	"strings"
 	"testing"
 
@@ -17,7 +16,7 @@ import (
 // A deploy whose rollout watch died with its replica only ends if the sweep
 // that resumes it is started at boot.
 func TestAppRolloutSweeper_StartedAtBoot(t *testing.T) {
-	body, err := os.ReadFile("main.go")
+	body, err := readWiringSource()
 	if err != nil {
 		t.Fatalf("read main.go: %v", err)
 	}
@@ -48,7 +47,7 @@ func TestWireAppLifecycle_AcceptsMissingPieces(t *testing.T) {
 
 // A deleted project's app rows must go with it; without this wiring they outlive it.
 func TestProjectDeletion_RemovesAppsWhenWired(t *testing.T) {
-	body, err := os.ReadFile("main.go")
+	body, err := readWiringSource()
 	if err != nil {
 		t.Fatalf("read main.go: %v", err)
 	}

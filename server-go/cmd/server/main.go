@@ -11,12 +11,10 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/storagebudget"
 	"log"
 	"maps"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -48,14 +46,12 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/metrics"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/natsauth"
-	"github.com/excalibase/provisioning-poc/internal/objectcreds"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/permissions"
 	"github.com/excalibase/provisioning-poc/internal/projectdb"
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/readiness"
-	"github.com/excalibase/provisioning-poc/internal/requestmetrics"
 	"github.com/excalibase/provisioning-poc/internal/scheduler"
 	"github.com/excalibase/provisioning-poc/internal/schema"
 	"github.com/excalibase/provisioning-poc/internal/sdkkeys"
@@ -530,124 +526,6 @@ func checkFeatureWiring(cfg config.AppConfig, deps wiring.Deps) {
 	}
 }
 
-// wireInPlaceRestore lets a project's database be replaced from its own
-// backups (EXC-568). It holds the same lifecycle lease as pause and deletion,
-// and the pools holding connections to the replaced database are told.
-func wireInPlaceRestore(backupSvc *service.BackupService, provSvc *service.ProvisioningService,
-	store storage.InstanceStore, vc vaultclient.VaultClient, observers ...service.StatusObserver) {
-	backupSvc.SetInPlaceRestore(service.NewInPlaceRestore(service.InPlaceRestoreConfig{
-		Projects:  provSvc,
-		Instances: store,
-		Probe:     service.NewVaultDatabaseProbe(vc).WithInstances(store),
-		Observers: observers,
-	}))
-}
-
-// wireRestoreOrchestrator builds the restore orchestrator, registers its
-// single restore step, sweeps abandoned jobs, starts the periodic sweeper,
-// and wires it into the backup handler. Extracted from runServer to keep
-// that function's branching shallow. Returns the sweeper's stop.
-func wireRestoreOrchestrator(cfg config.AppConfig, sqlStore storage.PlatformStore, store storage.InstanceStore, deps *handlerDeps, slots service.RestoreSlotSource) func() {
-	orchestrator := service.NewRestoreOrchestrator(service.RestoreOrchestratorConfig{
-		Jobs: sqlStore.RestoreJobs(),
-		// A swept job's target project is told its restore was interrupted,
-		// so the user reading the project sees why it is stuck.
-		Instances: store,
-		// A copy takes its organisation's slot when it is submitted.
-		Slots: slots,
-	})
-	orchestrator.SetOrgGuard(newOrgGuard(store, sqlStore))
-	backupSvc := deps.backupHandler.Service()
-	backupSvc.SetOrgGuard(newOrgGuard(store, sqlStore))
-	// Wrap the existing synchronous adapter.Restore as a single
-	// orchestrator step. K8s mode keeps its CNPG flow untouched
-	// (BackupService dispatches to K8sBackupAdapter); Docker mode
-	// returns the same RESTORING placeholder Phase 1B ships with.
-	// When the WAL-G fetch / restore-runner lands we replace this
-	// step with a multi-stage pipeline — RestoreOrchestrator's
-	// step list is the only thing that needs to change.
-	orchestrator.SetSteps([]service.RestoreStep{
-		{
-			// The step's name is what a client polling the job reads.
-			Name: domain.RestoreStepRestoring,
-			Run: func(ctx context.Context, j *domain.RestoreJob) error {
-				return runRestoreStep(ctx, store, backupSvc, j)
-			},
-		},
-	})
-	if err := orchestrator.SweepStale(context.Background()); err != nil {
-		log.Printf("WARN: restore boot sweep: %v", err)
-	}
-	deps.backupHandler.SetRestoreOrchestrator(orchestrator)
-	// Failing a job whose replica crashed must not wait for the next
-	// restart, and only one replica should be doing it.
-	lock := leaderLock(sqlStore, restoreSweepLockID)
-	return orchestrator.StartSweeper(context.Background(), service.NewLeadership(lock), restoreSweepInterval)
-}
-
-// buildBackupCredentialIssuer mints Kubernetes projects' temporary backup
-// credentials from the backup key (EXC-476). No provider leaves it nil: the
-// feature check then refuses a Kubernetes boot that has a backup key, and a
-// Docker platform keeps its key in this process.
-func buildBackupCredentialIssuer(cfg config.AppConfig) *service.BackupCredentialIssuer {
-	if cfg.BackupCredentialsProvider == "" {
-		return nil
-	}
-	minter, err := objectcreds.NewMinter(cfg.BackupCredentialsProvider)
-	if err != nil {
-		log.Fatalf("BACKUP_CREDENTIALS_PROVIDER: %v", err)
-	}
-	if err := objectcreds.ValidateLifetimes(cfg.BackupCredentialsProvider, cfg.BackupCredentialsTTL, cfg.BackupCredentialsRenewInterval); err != nil {
-		log.Fatalf("BACKUP_CREDENTIALS_TTL / BACKUP_CREDENTIALS_RENEW_INTERVAL: %v", err)
-	}
-	// R2 signing needs no network, so a store it cannot sign for is caught here
-	// rather than on the first project.
-	if cfg.BackupCredentialsProvider == objectcreds.ProviderR2 && cfg.BackupEndpoint != "" {
-		if _, err := minter.Mint(context.Background(), objectcreds.Parent{
-			AccessKeyID: cfg.BackupAccessKeyID, SecretAccessKey: cfg.BackupSecretAccessKey,
-			Endpoint: cfg.BackupEndpoint, Bucket: cfg.BackupBucket,
-		}, objectcreds.Scope{Prefix: "boot-check/", Access: objectcreds.ReadOnly, TTL: time.Minute}); err != nil {
-			log.Fatalf("BACKUP_CREDENTIALS_PROVIDER=r2 cannot sign for the backup store: %v", err)
-		}
-	}
-	issuer, err := service.NewBackupCredentialIssuer(service.BackupCredentialIssuerConfig{
-		Minter:    minter,
-		OpenStore: service.AWSObjectDeleterFactory(backupUsePathStyle()),
-		TTL:       cfg.BackupCredentialsTTL,
-		// A restore reads its source while the recovered cluster comes up.
-		SourceTTL: cfg.RestoreReadyTimeout + time.Hour,
-	})
-	if err != nil {
-		log.Fatalf("backup credentials: %v", err)
-	}
-	return issuer
-}
-
-// startBackupCredentialRenewer keeps every archiving project's temporary
-// credential ahead of its expiry; one replica renews at a time.
-func startBackupCredentialRenewer(cfg config.AppConfig, sqlStore storage.PlatformStore, store storage.InstanceStore, k8sClient k8s.KubeClient, provSvc *service.ProvisioningService, alerts *service.AlertingService, mail email.Sender) func() {
-	issuer := provSvc.BackupCredentials()
-	if issuer == nil || k8sClient == nil || cfg.ProvisionerMode == "docker" {
-		return func() {
-			// no Kubernetes project holds a temporary credential to renew
-		}
-	}
-	lock := leaderLock(sqlStore, backupCredentialRenewLockID)
-	renewer := service.NewBackupCredentialRenewer(service.BackupCredentialRenewerConfig{
-		Instances: store, Kube: k8sClient, Storage: provSvc, Issuer: issuer,
-	})
-	wireRenewalAlerts(cfg, renewer, alerts, adminAlertNotifier(cfg, sqlStore, mail, alerts))
-	log.Printf("Backup credential renewal started (every %s; credentials live %s, renewed at half-life)",
-		cfg.BackupCredentialsRenewInterval, cfg.BackupCredentialsTTL)
-	return renewer.Start(context.Background(), service.NewLeadership(lock), cfg.BackupCredentialsRenewInterval)
-}
-
-// alertRoute is where a renewer's platform alerts are raised and mailed.
-type alertRoute struct {
-	alerts *service.AlertingService
-	mail   email.Sender
-}
-
 // startRoleCertificateRenewer keeps the platform roles' client certificates
 // ahead of expiry (EXC-410); one replica renews at a time.
 func startRoleCertificateRenewer(cfg config.AppConfig, sqlStore storage.PlatformStore, store storage.InstanceStore,
@@ -727,9 +605,6 @@ const (
 	mysqlTLSInterval       = 6 * time.Hour
 )
 
-// backupCredentialRenewLockID is the advisory lock the renewer leads on.
-const backupCredentialRenewLockID int64 = 0x0b4c_2e76_e476_91d3
-
 // startAppRolloutSweeper ends deploys whose rollout watch died with the
 // replica running it; a no-op when app hosting is off.
 func startAppRolloutSweeper(cfg config.AppConfig, sqlStore storage.PlatformStore, deploys *service.AppDeployService) func() {
@@ -772,193 +647,6 @@ func startImageWatcher(cfg config.AppConfig, flags features.Flags, sqlStore stor
 	return watcher.Start(context.Background(), service.NewLeadership(lock), appImageWatchTick)
 }
 
-// metricsTable is the platform DB's metrics and alert tables.
-type metricsTable interface {
-	service.MetricsHistory
-	service.AlertStore
-}
-
-const (
-	metricsSampleLockID   int64 = 0x6d65_7472_6963_7331
-	metricsSampleInterval       = time.Minute
-)
-
-// wireMetricsHistory keeps alerts in the platform DB and, on Kubernetes or a
-// single host with hostmetrics on, samples every running database, and with
-// requestmetrics on every graphql and auth pod, into it once a minute on the
-// leading replica. The returned stop ends the sampler; with no loop it does nothing.
-func wireMetricsHistory(cfg config.AppConfig, sqlStore storage.PlatformStore, k8sClient k8s.KubeClient, metrics *service.MetricsService, alerts *service.AlertingService, requests *service.RequestMetricsService, mail email.Sender) (stop func()) {
-	table, ok := sqlStore.(metricsTable)
-	if !ok {
-		if err := measurementBuiltError(netMeterOn(cfg), behaviourReviewOn(cfg), false, false, false); err != nil {
-			log.Fatal(err)
-		}
-		return func() {
-			// no sampler was started, so there is nothing to stop
-		}
-	}
-	alerts.SetStore(table)
-	sampler := requestSampling(cfg, requests)
-	if !metricsLoopRuns(cfg, k8sClient, sampler) {
-		return func() {
-			// no sampler was started, so there is nothing to stop
-		}
-	}
-	metrics.SetHistory(table, alerts)
-	notifier := adminAlertNotifier(cfg, sqlStore, mail, alerts)
-	var checks service.SamplerGroup
-	if source, ok := k8sClient.(service.PodPressureSource); ok {
-		monitor := service.NewPodPressureMonitor(source, alerts, time.Now)
-		if notifier != nil {
-			monitor.SetNotifier(notifier)
-		}
-		checks = append(checks, monitor)
-	}
-	if archive := walArchiveSampler(cfg, k8sClient, sqlStore, alerts, notifier); archive != nil {
-		checks = append(checks, archive)
-	}
-	meter := netMeterSampler(cfg, sqlStore, k8sClient)
-	if meter != nil {
-		checks = append(checks, meter)
-	}
-	detector := behaviourSampler(cfg, sqlStore, behaviourBlindAlert(alerts, notifier))
-	if detector != nil {
-		checks = append(checks, detector)
-	}
-	if err := measurementBuiltError(netMeterOn(cfg), behaviourReviewOn(cfg), meter != nil, detector != nil, true); err != nil {
-		log.Fatal(err)
-	}
-	if len(checks) > 0 {
-		metrics.SetClusterSampler(checks)
-	}
-	if sampler != nil {
-		metrics.SetRequestSampler(sampler)
-	}
-	stopWatchdog := startBehaviourWatchdog(cfg, sqlStore, behaviourBlindAlert(alerts, notifier))
-	lock := leaderLock(sqlStore, metricsSampleLockID)
-	stopSampler := metrics.StartSampler(context.Background(), service.NewLeadership(lock), metricsSampleInterval)
-	return func() {
-		stopWatchdog()
-		stopSampler()
-	}
-}
-
-// metricsLoopRuns is Kubernetes, or a single host with host monitoring or
-// request charts on (EXC-673): request charts must not need host monitoring.
-func metricsLoopRuns(cfg config.AppConfig, k8sClient k8s.KubeClient, requests service.RequestSampler) bool {
-	if k8sClient != nil && cfg.ProvisionerMode != "docker" {
-		return true
-	}
-	return hostMonitoringOn(cfg) || netMeterOn(cfg) || behaviourReviewOn(cfg) || (cfg.ProvisionerMode == "docker" && requests != nil)
-}
-
-// newRequestMetricsService reads the request_metrics table and scrapes the
-// configured targets, every pod behind each name (EXC-656).
-func newRequestMetricsService(cfg config.AppConfig, sqlStore storage.PlatformStore, instances storage.InstanceStore) *service.RequestMetricsService {
-	table, ok := sqlStore.(service.RequestMetricsStore)
-	if !ok {
-		return nil
-	}
-	return service.NewRequestMetricsService(requestmetrics.NewScraper(cfg.RequestMetricsTargets, net.DefaultResolver), table, instances)
-}
-
-// requestSampling is the request sample the metrics loop takes: none while
-// the requestmetrics feature is off or no target is configured.
-func requestSampling(cfg config.AppConfig, requests *service.RequestMetricsService) service.RequestSampler {
-	if requests == nil || !features.Enabled(context.Background(), cfg.Features(), features.RequestMetrics) {
-		return nil
-	}
-	if len(cfg.RequestMetricsTargets) == 0 {
-		log.Printf("request metrics: the feature is on but REQUEST_METRICS_TARGETS is empty; nothing is scraped")
-		return nil
-	}
-	return requests
-}
-
-// metricsEndpointTotals is the running totals table, kept only while the
-// metrics endpoint is on so turning it off writes nothing new (EXC-657).
-func metricsEndpointTotals(cfg config.AppConfig, sqlStore any) service.RequestTotalsStore {
-	if !features.Enabled(context.Background(), cfg.Features(), features.MetricsEndpoint) {
-		return nil
-	}
-	totals, _ := sqlStore.(service.RequestTotalsStore)
-	return totals
-}
-
-func newMetricsKeysHandler(sqlStore storage.PlatformStore) *handler.MetricsKeysHandler {
-	keys, ok := sqlStore.(handler.MetricsKeyStore)
-	if !ok {
-		return nil
-	}
-	audit, _ := sqlStore.(interface {
-		LogAudit(ctx context.Context, entry *domain.AuditEntry) error
-	})
-	return handler.NewMetricsKeysHandler(keys, audit)
-}
-
-func newMetricsEndpointHandler(sqlStore storage.PlatformStore, totals service.RequestTotalsStore) *handler.MetricsEndpointHandler {
-	history, ok := sqlStore.(service.MetricsHistory)
-	if !ok {
-		return nil
-	}
-	return handler.NewMetricsEndpointHandler(service.NewMetricsExportService(history, totals))
-}
-
-// newLogDrainService serves log forwarding (EXC-658); nil without the
-// platform DB tables. It runs no loop: the forwarder pod pulls.
-func newLogDrainService(cfg config.AppConfig, sqlStore any, vc vaultclient.VaultClient, provSvc *service.ProvisioningService) *service.LogDrainService {
-	drains, ok := sqlStore.(service.LogDrainStore)
-	if !ok {
-		return nil
-	}
-	var logs service.ProjectLogReader
-	lokiURL, singleHost := drainLogStore(cfg)
-	if lokiURL != "" {
-		logs = service.NewLokiReader(lokiURL, &http.Client{})
-	}
-	instances := func(projectID string) (*domain.DatabaseInstance, error) {
-		inst, err := provSvc.GetInstance(projectID)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %v", service.ErrProjectNotFound, err)
-		}
-		return inst, nil
-	}
-	return service.NewLogDrainService(service.LogDrainDeps{Store: drains, Vault: vc, Instances: instances, Logs: logs, SingleHost: singleHost})
-}
-
-// drainLogStore is the Loki drains read: on a single host the one hostlogs
-// fills (EXC-672), with its shipper's labels; otherwise the chart's.
-func drainLogStore(cfg config.AppConfig) (string, bool) {
-	if cfg.ProvisionerMode != "docker" {
-		return cfg.LokiURL, false
-	}
-	if !features.Enabled(context.Background(), cfg.Features(), features.HostLogs) || cfg.HostLogs.LokiURL == "" {
-		return "", false
-	}
-	return cfg.HostLogs.LokiURL, true
-}
-
-// newBackupHandler records started database copies in the audit log (EXC-667).
-func newBackupHandler(backupSvc *service.BackupService, sqlStore any) *handler.BackupHandler {
-	backups := handler.NewBackupHandler(backupSvc)
-	if audit, ok := sqlStore.(interface {
-		LogAudit(ctx context.Context, entry *domain.AuditEntry) error
-	}); ok {
-		backups.SetAudit(audit)
-	}
-	return backups
-}
-
-func newLogDrainsHandler(drains *service.LogDrainService, sqlStore any) *handler.LogDrainsHandler {
-	if drains == nil {
-		return nil
-	}
-	audit, _ := sqlStore.(interface {
-		LogAudit(ctx context.Context, entry *domain.AuditEntry) error
-	})
-	return handler.NewLogDrainsHandler(drains, audit)
-}
-
 // allowListRoutes mounts the allow-list even before its service is wired,
 // answering 503 until it is.
 func (d *handlerDeps) allowListRoutes() func(chi.Router) {
@@ -974,103 +662,6 @@ func newDBAllowListHandler(sqlStore any) *handler.DBAllowListHandler {
 		LogAudit(ctx context.Context, entry *domain.AuditEntry) error
 	})
 	return handler.NewDBAllowListHandler(nil, audit)
-}
-
-func newLogForwarderHandler(drains *service.LogDrainService, token string) *handler.LogForwarderHandler {
-	if drains == nil {
-		return nil
-	}
-	return handler.NewLogForwarderHandler(drains, token)
-}
-
-// restoreSweepLockID is the advisory lock the restore sweeper leads on. It
-// must stay distinct from every other advisory lock id the platform takes.
-const restoreSweepLockID int64 = 0x51c2_7d0e_9a41_3b77
-
-// restoreSweepInterval is how often the leader looks for restores whose
-// driver has gone silent. Two sweeps inside the staleness bound is enough:
-// the bound, not this, decides how long a job may go unheard.
-const restoreSweepInterval = 30 * time.Second
-
-// runRestoreStep resolves the source instance and dispatches the restore to
-// the backup service with the request the job was started with.
-func runRestoreStep(ctx context.Context, store storage.InstanceStore, backupSvc *service.BackupService, j *domain.RestoreJob) error {
-	inst, err := store.FindByProjectID(j.SourceProjectID)
-	if err != nil || inst == nil {
-		return fmt.Errorf("source project %s not found", j.SourceProjectID)
-	}
-	req, err := restoreStepRequest(j)
-	if err != nil {
-		return err
-	}
-	if req.InPlace() {
-		return backupSvc.RestoreInPlace(ctx, j.SourceProjectID, req)
-	}
-	return backupSvc.RestoreSubmittedCopy(ctx, j.SourceProjectID, req)
-}
-
-// restoreStepRequest is the request the job was started with, for the project
-// the job names. Nothing is rebuilt from the job row.
-func restoreStepRequest(j *domain.RestoreJob) (domain.RestoreRequest, error) {
-	if j.Request.TargetProjectID == "" || j.Request.TargetProjectID != j.NewProjectID {
-		return domain.RestoreRequest{}, fmt.Errorf("restore job %s carries no request for project %s", j.ID, j.NewProjectID)
-	}
-	return j.Request, nil
-}
-
-// Advisory-lock keys, one per scheduled sweep. Each is FNV-1a of the
-// scheduler's name, and they must stay distinct: two sweeps sharing a key
-// would mean whichever replica claimed it first silently stops the other from
-// ever running. Positive so the value survives any signed/unsigned handling
-// on the way to pg_try_advisory_lock.
-const (
-	backupSchedulerLockID int64 = 0x6168_0acb_4233_4b21
-	idlePauseLockID       int64 = 0x6168_0acb_1d1e_9a05
-	storageReapLockID     int64 = 0x6168_0acb_7c41_35d3
-)
-
-// wireBackupScheduler hands the scheduler, when there is one, to the backup
-// handler and to the projects that run a schedule from create.
-func wireBackupScheduler(backupHandler *handler.BackupHandler, provSvc *service.ProvisioningService, scheduler *service.BackupScheduler) {
-	if scheduler == nil {
-		return
-	}
-	backupHandler.SetScheduler(scheduler)
-	// A single host's Postgres projects run their plan's schedule from create (EXC-593).
-	provSvc.SetBackupSchedules(scheduler)
-}
-
-// startBackupScheduler launches the cron runtime and replays the
-// persistent schedule. Returns the scheduler (so the handler can be
-// wired post-construction) and a stop function for graceful shutdown.
-// In single-process self-hosted deployments the leader lock is a
-// no-op; cloud uses a Postgres advisory lock so multi-replica
-// platforms only fire once per tick.
-func startBackupScheduler(cfg config.AppConfig, sqlStore storage.PlatformStore, backupHandler *handler.BackupHandler) (*service.BackupScheduler, func()) {
-	if backupHandler == nil || sqlStore == nil {
-		return nil, func() {
-			// no-op stop: scheduler was never started, nothing to release.
-		}
-	}
-	lock := leaderLock(sqlStore, backupSchedulerLockID)
-	scheduler := service.NewBackupScheduler(service.BackupSchedulerConfig{
-		Schedules:   sqlStore.BackupSchedules(),
-		Backups:     backupHandler.Service(),
-		Lock:        lock,
-		Due:         dueWorkStoreOf(sqlStore),
-		DueRequired: !legacyBackupCronRuns(cfg),
-	})
-	if !legacyBackupCronRuns(cfg) {
-		// The dispatcher fires backups; the scheduler only records schedules.
-		return scheduler, scheduler.Stop
-	}
-	if err := scheduler.Start(context.Background()); err != nil {
-		log.Printf("WARN: backup scheduler start: %v", err)
-		return nil, func() {
-			// no-op stop: scheduler failed to start, nothing to release.
-		}
-	}
-	return scheduler, scheduler.Stop
 }
 
 // startIdlePauseScheduler boots the EXC-280 sweep: every hour, ACTIVE projects
@@ -1130,53 +721,6 @@ func startIdlePauseScheduler(
 	scheduler.Start(context.Background())
 	log.Printf("Idle auto-pause sweep started (every %s; warning at N-1 days, pause at N per tier)", cfg.AutoPauseInterval)
 	return scheduler.Stop
-}
-
-// storageReapGrace is how long an object with no catalogue row is left alone
-// before the sweep treats it as an abandoned upload. It must outlast a signed
-// URL plus the round trip a client needs to confirm; STORAGE_REAP_GRACE (a Go
-// duration, e.g. "6h") raises it for operators whose clients take longer. An
-// unparseable value is fatal rather than silently replaced — an operator who
-// set it meant it.
-func storageReapGrace() time.Duration {
-	raw := os.Getenv("STORAGE_REAP_GRACE")
-	if raw == "" {
-		return storagesvc.DefaultUnconfirmedGrace
-	}
-	grace, err := time.ParseDuration(raw)
-	if err != nil || grace <= 0 {
-		log.Fatalf("STORAGE_REAP_GRACE must be a positive Go duration, got %q", raw)
-	}
-	return grace
-}
-
-// startStorageReaper boots the sweep that deletes objects which reached the
-// blob plane but were never confirmed. They carry no catalogue row, so quota
-// accounting cannot see them and no other path can even name them: without
-// this sweep a caller could take an upload URL, PUT to it, never confirm, and
-// repeat, without ever meeting a limit.
-//
-// Returns nil when storage is not configured — there is no blob plane to
-// sweep, so the sweep does not exist rather than running and failing. Cloud
-// replicas elect a leader on their own advisory key so only one sweeps.
-func startStorageReaper(cfg config.AppConfig, sqlStore storage.PlatformStore, storageSvc *storagesvc.Service) (*service.StorageReaper, func()) {
-	noop := func() {
-		// nothing started, nothing to stop
-	}
-	if storageSvc == nil {
-		return nil, noop
-	}
-	lock := leaderLock(sqlStore, storageReapLockID)
-	grace := storageReapGrace()
-	reaper := service.NewStorageReaper(service.StorageReaperConfig{
-		Storage: storageSvc,
-		Lock:    lock,
-		Grace:   grace,
-	})
-	reaper.Start(context.Background())
-	log.Printf("Storage reaper started (every %s; unconfirmed uploads collected after %s)",
-		service.DefaultStorageReapInterval, grace)
-	return reaper, reaper.Stop
 }
 
 // studioURL is the first concrete CORS origin — the Studio the operator
@@ -1749,31 +1293,6 @@ func provisioningNatsOptions(cfg config.AppConfig) []nats.Option {
 	return opts
 }
 
-// dockerBackupKeyPrefix is where the Docker backup adapter writes a project's
-// objects ({prefix}{projectId}/...). The purge derives its prefix from it.
-const dockerBackupKeyPrefix = "backups/"
-
-// backupUsePathStyle: path-style ON by default — works for R2, MinIO,
-// LocalStack. Operators targeting real AWS S3 set BACKUP_S3_PATH_STYLE=0 to
-// flip to virtual-host addressing.
-func backupUsePathStyle() bool {
-	return os.Getenv("BACKUP_S3_PATH_STYLE") != "0"
-}
-
-// backupDefaults is the single place the platform-wide backup object
-// store is read from configuration. Backup (provisioning + Docker
-// uploader) and restore (K8s adapter via ProvisioningService.BackupStorage)
-// all derive from this one value — there is no separate restore default.
-func backupDefaults(cfg config.AppConfig) *service.BackupDefaults {
-	return &service.BackupDefaults{
-		AccessKeyID:     cfg.BackupAccessKeyID,
-		SecretAccessKey: cfg.BackupSecretAccessKey,
-		Endpoint:        cfg.BackupEndpoint,
-		Bucket:          cfg.BackupBucket,
-		Region:          cfg.BackupRegion,
-	}
-}
-
 type handlerDepsArgs struct {
 	cfg        config.AppConfig
 	store      storage.InstanceStore
@@ -1796,88 +1315,6 @@ type handlerDepsArgs struct {
 	projectDB permissions.ProjectPools
 	// singleHostApps runs apps on the Docker or Podman host; nil on Kubernetes or with apps off.
 	singleHostApps *dockerapps.Runtime
-}
-
-// buildBackupService wires the BackupService with the right adapter
-// map for the current deployment mode. K8s adapter is always present.
-// Docker adapter is added when both ProvisionerMode=docker and the
-// platform has R2/S3 credentials available — without a bucket the
-// Docker adapter has nowhere to put bytes, so we keep it out and the
-// dispatch returns ErrUnsupportedBackupMode for docker projects until
-// the operator finishes wiring credentials.
-// wireRestoreVerification gives every backup adapter the probe that proves a
-// recovered database answers queries, and the budget its readiness wait runs
-// on. A restore is COMPLETED only once that probe has succeeded (EXC-401), so
-// an adapter that did not take a probe — or a vault the probe cannot read
-// through — is a startup failure, not something to discover on the first
-// restore a customer runs.
-func wireRestoreVerification(backupSvc *service.BackupService, vc vaultclient.VaultClient, readyTimeout time.Duration, instances storage.InstanceStore) error {
-	if vc == nil {
-		return errors.New("no vault client: the probe cannot read the credentials a restored project is registered with")
-	}
-	if err := backupSvc.SetDatabaseProbe(service.NewVaultDatabaseProbe(vc).WithInstances(instances)); err != nil {
-		return err
-	}
-	backupSvc.SetRestoreReadyTimeout(readyTimeout)
-	return nil
-}
-
-func buildBackupService(
-	cfg config.AppConfig,
-	store storage.InstanceStore,
-	sqlStore storage.PlatformStore,
-	k8sClient k8s.KubeClient,
-	dockerClient provisioner.DockerClient,
-	backupStorage service.BackupStorageSource,
-	singleHostMySQL *provisioner.DockerMySQLProvisioner,
-) (*service.BackupService, *service.HostMySQLBackupAdapter) {
-	var hostMySQL *service.HostMySQLBackupAdapter
-	k8sAdapter := service.NewK8sBackupAdapter(k8sClient, backupStorage)
-	k8sAdapter.SetInstanceStore(store)
-	k8sAdapter.SetPublicDomainSuffix(cfg.DBEndpointDomain)
-	k8sAdapter.SetQueryStats(queryStatsOn(cfg))
-	if nameLock := innerLockOf(sqlStore); nameLock != nil {
-		k8sAdapter.SetNameLock(nameLock)
-	}
-	adapters := map[domain.DeploymentMode]service.BackupAdapter{
-		domain.ModeK8s: k8sAdapter,
-	}
-
-	if cfg.ProvisionerMode == "docker" && dockerClient != nil {
-		dockerSDK, err := provisioner.NewRealDockerClient(provisioner.DockerClientOptions{
-			Host:              os.Getenv("DOCKER_HOST"),
-			CertPath:          os.Getenv("DOCKER_CERT_PATH"),
-			TLSVerify:         os.Getenv("DOCKER_TLS_VERIFY") != "",
-			BindAddress:       dbBindAddr(cfg),
-			Network:           cfg.DockerNetwork,
-			FirewallContainer: cfg.HostFirewallContainer,
-		})
-		if err == nil {
-			runner := service.NewDockerBackupRunner(dockerSDK.RawClient())
-			defaults := backupDefaults(cfg)
-			if defaults.AccessKeyID != "" && defaults.SecretAccessKey != "" && defaults.Endpoint != "" {
-				uploader, err := service.NewAWSS3Uploader(context.Background(), service.AWSS3UploaderConfig{
-					AccessKeyID:     defaults.AccessKeyID,
-					SecretAccessKey: defaults.SecretAccessKey,
-					Endpoint:        defaults.Endpoint,
-					Region:          defaults.Region,
-					UsePathStyle:    backupUsePathStyle(),
-				})
-				if err == nil {
-					dockerAdapter := hostPostgresBackupAdapter(sqlStore.BackupRecords(), mustSingleHostPorts(cfg, sqlStore), store, runner, uploader, defaults.Bucket, dockerClient)
-					dockerAdapter.SetQueryStats(queryStatsOn(cfg))
-					adapters[domain.ModeDocker] = dockerAdapter
-					hostMySQL = hostMySQLBackupAdapter(singleHostMySQL, dockerClient, service.NewDockerStreamer(dockerSDK.RawClient()), uploader, sqlStore.BackupRecords(), defaults.Bucket, store)
-				}
-			}
-		}
-	}
-
-	backupSvc := service.NewBackupServiceWithAdapters(store, adapters, cfg.StoragePath)
-	if hostMySQL != nil {
-		backupSvc.RegisterEngineAdapter(domain.ModeDocker, domain.MySQL, hostMySQL)
-	}
-	return backupSvc, hostMySQL
 }
 
 // buildHandlerDeps constructs every HTTP handler the router needs.
@@ -1906,24 +1343,6 @@ func newAlertHandler(svc *service.AlertingService, instances storage.InstanceSto
 	h := handler.NewAlertHandler(svc)
 	h.SetScope(instances, orgs)
 	return h
-}
-
-func newRequestMetricsHandler(requests *service.RequestMetricsService) *handler.RequestMetricsHandler {
-	if requests == nil {
-		return nil
-	}
-	return handler.NewRequestMetricsHandler(requests)
-}
-
-// newQueryStatsHandler reads MySQL digests through the shared project pools.
-func newQueryStatsHandler(cfg config.AppConfig, store storage.InstanceStore, provSvc *service.ProvisioningService, pools permissions.ProjectPools) *handler.QueryStatsHandler {
-	mysqlStats, _ := pools.(service.MySQLStatsOpener)
-	return handler.NewQueryStatsHandler(service.NewQueryStatsService(store, provSvc, mysqlStats, cfg.Features()))
-}
-
-// queryStatsOn is the slowqueries feature: whether new clusters carry statement statistics.
-func queryStatsOn(cfg config.AppConfig) bool {
-	return features.Enabled(context.Background(), cfg.Features(), features.SlowQueries)
 }
 
 // newSchemaHandler gives the schema browser pools of its own, with the same
@@ -2371,17 +1790,6 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	}
 }
 
-// newInternalEmailHandler wires the relay; sign-in mails need the platform
-// store's project names and daily budget, so a store without them refuses
-// sign-in mail.
-func newInternalEmailHandler(sender email.Sender, flags features.Flags, platform storage.PlatformStore) *handler.InternalEmailHandler {
-	relay := handler.NewInternalEmailHandler(sender)
-	if source, ok := platform.(handler.SignInMailSource); ok {
-		relay.WithSignInMail(flags, source)
-	}
-	return relay
-}
-
 // routerStores is the slice of the platform store the router itself needs:
 // token lookup for ExtractAuth and org membership for the project gates.
 // Narrow on purpose so the authz tests can drive the real mounts with fakes.
@@ -2793,14 +2201,6 @@ const tokenCreateBudget = 20
 // accessKeyFailureBudget is how many failed access-key attempts one network may
 // make per minute before further failures answer 429. A valid key is not counted.
 const accessKeyFailureBudget = 30
-
-// metricsScrapesPerMinute is a scrape a second for one key holder on one
-// project; the data changes once a minute.
-const metricsScrapesPerMinute = 60
-
-func newMetricsScrapeLimiter() func(http.Handler) http.Handler {
-	return custommw.RateLimit(custommw.PerProjectAndUser, metricsScrapesPerMinute, time.Minute)
-}
 
 func newTokenCreateLimiter(counter ratelimit.Counter) func(http.Handler) http.Handler {
 	return sharedLimit(counter, "token-create", custommw.PerUser, tokenCreateBudget, time.Hour)
@@ -3354,54 +2754,6 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 	}
 }
 
-// mountMetricsEndpoint serves a project's metrics to its own Prometheus,
-// Grafana or Datadog (EXC-657): any member or the project's metrics key reads
-// it; only Admins make and revoke keys. Scrapes do not count as project activity.
-func mountMetricsEndpoint(r *chi.Mux, sqlStore storage.OrgStore, store storage.InstanceStore, d *handlerDeps) {
-	if d.metricsEndpointHandler != nil {
-		r.Route("/api/projects/{projectId}/metrics", func(r chi.Router) {
-			r.Use(features.Require(d.features, features.MetricsEndpoint))
-			r.Use(custommw.TenantContext)
-			r.Use(auth.RequireAuth)
-			r.Use(projectAccess(store, sqlStore, d)...)
-			r.Use(d.rlMetricsScrape)
-			r.Get("/", d.metricsEndpointHandler.Serve)
-		})
-	}
-	if d.metricsKeysHandler != nil {
-		r.Route("/api/projects/{projectId}/metrics-keys", func(r chi.Router) {
-			r.Use(features.Require(d.features, features.MetricsEndpoint))
-			r.Use(custommw.TenantContext)
-			r.Use(auth.RequireAuth)
-			r.Use(projectAccess(store, sqlStore, d)...)
-			r.Use(custommw.RequireProjectRole(domain.OrgRoleAdmin, store, sqlStore))
-			d.metricsKeysHandler.Routes(d.rlTokenCreate)(r)
-		})
-	}
-}
-
-// mountLogDrains serves a project's log forwarding (EXC-658): only Admins
-// see or change drains. The forwarder pod pulls batches with its own token.
-func mountLogDrains(r *chi.Mux, sqlStore storage.OrgStore, store storage.InstanceStore, d *handlerDeps) {
-	if d.logDrainsHandler != nil {
-		r.Route("/api/projects/{projectId}/log-drains", func(r chi.Router) {
-			r.Use(features.Require(d.features, features.LogDrains))
-			r.Use(custommw.TenantContext)
-			r.Use(auth.RequireAuth)
-			r.Use(projectAccess(store, sqlStore, d)...)
-			r.Use(custommw.RequireProjectRole(domain.OrgRoleAdmin, store, sqlStore))
-			r.Use(d.rlAuthed)
-			d.logDrainsHandler.Routes(r)
-		})
-	}
-	if d.logForwarderHandler != nil {
-		r.Group(func(r chi.Router) {
-			r.Use(features.Require(d.features, features.LogDrains))
-			d.logForwarderHandler.Mount(r, custommw.RequireInternalListener)
-		})
-	}
-}
-
 // mountAuthProviders serves a project's end-user sign-in providers (EXC-662):
 // any Developer reads them; a write carries the client secret, so it is an
 // Admin's (ADR 0022).
@@ -3436,46 +2788,6 @@ func mountAuthHooks(r *chi.Mux, sqlStore storage.OrgStore, store storage.Instanc
 		r.Post("/secret", d.provHandler.RotateAuthHookSecret)
 		r.Delete("/secret", d.provHandler.DeleteAuthHookSecret)
 		r.Put("/{hook}", d.provHandler.PutAuthHook)
-	})
-}
-
-// mountAppStorage serves a project's buckets to its app users (EXC-560): a
-// project JWT, the bucket's access rule for its role, and CORS from the
-// project's own allowlist.
-func mountAppStorage(r *chi.Mux, sqlStore storage.OrgStore, store storage.InstanceStore, d *handlerDeps) {
-	if d.fnHandler == nil {
-		return
-	}
-	cors, _ := sqlStore.(storage.ProjectCorsStore)
-	endUsers := handler.NewEndUserStorageHandler(d.storageHandler, d.fnHandler, cors)
-	r.Route("/storage/v1/{projectId}", func(r chi.Router) {
-		r.Use(features.Require(d.features, features.AppStorage))
-		r.Use(custommw.TenantContext)
-		r.Use(custommw.RequireServableProject(store, d.orgGuard))
-		r.Use(d.activity)
-		endUsers.Routes(r)
-	})
-}
-
-// mountEmailRoutes mounts /api/email (verify + reset flows) plus the
-// /internal/email/send relay used by excalibase-auth.
-func mountEmailRoutes(r *chi.Mux, d *handlerDeps) {
-	r.Route("/api/email", func(r chi.Router) {
-		// The send is keyed per user, not per project: it mails the caller's
-		// own address and names no project to key on.
-		d.emailTokensHandler.Routes(r, d.rlMailSend)
-	})
-	if d.internalEmail == nil {
-		return
-	}
-	// The relay is a service-only route: RequireAuth answers 401 without a
-	// valid token, and RequireCapability refuses everything that is not a
-	// service token granting email:send — a studio session or an ordinary
-	// PAT included, since neither carries a permission list.
-	r.Group(func(r chi.Router) {
-		r.Use(auth.RequireAuth)
-		r.Use(custommw.RequireCapability(custommw.EmailRelayCapability()))
-		d.internalEmail.Routes(r)
 	})
 }
 
@@ -3774,27 +3086,6 @@ func buildDocumentConnector(k8sClient k8s.KubeClient, docker provisioner.DockerC
 	return docbrowser.NewGatewayConnector(config)
 }
 
-// buildSnapshotService exports through the gateway connector when there is
-// one; without it a DocumentDB project's export is refused (EXC-531).
-// The one-dump-per-project rule lives in the platform database when there is one, so
-// every replica honours it; a crash's leftovers are cleared from the spool first.
-func buildSnapshotService(cfg config.AppConfig, lifecycleLock func(int64) storage.LeaderLock, store storage.InstanceStore, k8sClient k8s.KubeClient,
-	connector *docbrowser.GatewayConnector) *service.SnapshotService {
-	snapshots := service.NewSnapshotService(store, k8sClient)
-	snapshots.SetSpool(cfg.SnapshotSpoolPath, cfg.SnapshotSpoolMaxBytes)
-	if err := snapshots.PurgeSpool(); err != nil {
-		log.Printf("ERROR: %v", err)
-	}
-	if lifecycleLock != nil {
-		snapshots.SetExportLocker(service.NewLeaseExportLocker(lifecycleLock))
-		snapshots.SetMaxConcurrentExports(snapshotExportCap(cfg.PlatformDBMaxConns))
-	}
-	if connector != nil {
-		snapshots.SetDocumentDumper(connector)
-	}
-	return snapshots
-}
-
 // buildDBEndpointService wires a project's database endpoint (EXC-410):
 // the in-cluster address and CA every project has, and — with an endpoint
 // domain configured — the port allocator in the platform database and the
@@ -4004,133 +3295,6 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
-// buildEmailSender picks the email provider from EMAIL_PROVIDER env.
-// Supported values: "ses" (default — back-compat), "resend", "smtp", "noop".
-// Falls back to noop on unrecognised values or missing creds so the
-// platform still boots and email-dependent handlers return 503.
-//
-// SES creds: SES_ACCESS_KEY_ID + SES_SECRET_ACCESS_KEY (k8s secret ses-creds)
-// Resend creds: RESEND_API_KEY (k8s secret resend-creds, or env directly)
-// SMTP: SMTP_HOST [+ SMTP_PORT, SMTP_TLS, SMTP_USERNAME, SMTP_PASSWORD, SMTP_CA_FILE]
-// Common: EMAIL_FROM_ADDRESS / EMAIL_FROM_NAME (or legacy SES_FROM_*)
-func buildEmailSender(cfg config.AppConfig) email.Sender {
-	provider := cfg.EmailProvider
-	if provider == "" {
-		provider = "ses" // back-compat default when the operator named none
-	}
-	switch provider {
-	case "noop":
-		log.Printf("INFO: EMAIL_PROVIDER=noop, email features will return 503")
-		return email.NewNoopSender()
-	case "resend":
-		return buildResendSender(cfg)
-	case "smtp":
-		sender, err := buildSMTPSender(cfg)
-		if err != nil {
-			log.Fatalf("email: %v", err)
-		}
-		return sender
-	case "ses":
-		return buildSESSender(cfg)
-	default:
-		log.Printf("WARN: unknown EMAIL_PROVIDER=%q, falling back to noop", provider)
-		return email.NewNoopSender()
-	}
-}
-
-func buildSESSender(cfg config.AppConfig) email.Sender {
-	keyID := cfg.SESAccessKeyID
-	secret := cfg.SESSecretAccessKey
-	region := cfg.SESRegion
-	if keyID == "" || secret == "" {
-		log.Printf("INFO: SES not configured, email features will return 503")
-		return email.NewNoopSender()
-	}
-	if region == "" {
-		region = "us-east-1"
-	}
-	from := envOr("SES_FROM_ADDRESS", envOr("EMAIL_FROM_ADDRESS", cfg.EmailFromAddress))
-	fromName := envOr("SES_FROM_NAME", envOr("EMAIL_FROM_NAME", cfg.EmailFromName))
-	sender, err := email.NewSESSender(email.SESConfig{
-		AccessKeyID:      keyID,
-		SecretAccessKey:  secret,
-		Region:           region,
-		DefaultFrom:      from,
-		DefaultFromName:  fromName,
-		ConfigurationSet: cfg.SESConfigurationSet,
-		SendsPerSecond:   14,
-	})
-	if err != nil {
-		log.Printf("WARN: SES sender init failed (%v); falling back to noop", err)
-		return email.NewNoopSender()
-	}
-	log.Printf("INFO: SES sender configured (region=%s from=%s)", region, from)
-	return sender
-}
-
-func buildResendSender(cfg config.AppConfig) email.Sender {
-	apiKey := cfg.ResendAPIKey
-	if apiKey == "" {
-		log.Printf("INFO: RESEND_API_KEY not set, email features will return 503")
-		return email.NewNoopSender()
-	}
-	from := envOr("RESEND_FROM_ADDRESS", envOr("EMAIL_FROM_ADDRESS", cfg.EmailFromAddress))
-	fromName := envOr("RESEND_FROM_NAME", envOr("EMAIL_FROM_NAME", cfg.EmailFromName))
-	rate := 2 // free tier; production tier raises via RESEND_RATE_PER_SEC
-	if v := os.Getenv("RESEND_RATE_PER_SEC"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
-			rate = n
-		}
-	}
-	sender, err := email.NewResendSender(email.ResendConfig{
-		APIKey:          apiKey,
-		DefaultFrom:     from,
-		DefaultFromName: fromName,
-		SendsPerSecond:  rate,
-	})
-	if err != nil {
-		log.Printf("WARN: Resend sender init failed (%v); falling back to noop", err)
-		return email.NewNoopSender()
-	}
-	log.Printf("INFO: Resend sender configured (from=%s rate=%d/s)", from, rate)
-	return sender
-}
-
-// buildStorageService constructs the storage service on the customer file
-// store (STORAGE_*), a bucket and key apart from backups (EXC-560). Without
-// it we return nil and main.go skips mounting the /storage routes. Quota
-// defaults match what's documented in OPERATOR.md / values-prod.yaml.
-func buildStorageService(cfg config.AppConfig, sqlStore storagesvc.BucketStore) *storagesvc.Service {
-	files := cfg.FileStorage
-	if files.AccessKeyID == "" || files.SecretAccessKey == "" || files.Endpoint == "" || files.Bucket == "" {
-		log.Printf("INFO: file storage (STORAGE_*) not configured, storage feature disabled")
-		return nil
-	}
-	r2, err := storagesvc.NewR2Client(storagesvc.R2Config{
-		AccessKeyID:      files.AccessKeyID,
-		SecretAccessKey:  files.SecretAccessKey,
-		Endpoint:         files.Endpoint,
-		Region:           files.Region,
-		Bucket:           files.Bucket,
-		PublicURL:        cfg.StoragePublicURL,
-		InternalEndpoint: files.InternalEndpoint,
-	})
-	if err != nil {
-		log.Printf("WARN: R2 client init failed: %v", err)
-		return nil
-	}
-	// Per-tier quotas — kept here rather than in config.AppConfig because
-	// they're rarely changed and tied to product copy. Operators can
-	// override via a v1.2 config knob if needed.
-	tierQuotas := map[string]int64{
-		"free":       1 * 1024 * 1024 * 1024,        // 1 GiB
-		"standard":   50 * 1024 * 1024 * 1024,       // 50 GiB
-		"enterprise": 1 * 1024 * 1024 * 1024 * 1024, // 1 TiB
-	}
-	log.Printf("INFO: file storage configured (endpoint=%s bucket=%s)", files.Endpoint, files.Bucket)
-	return storagesvc.NewService(sqlStore, r2, tierQuotas)
-}
-
 // wireDocumentDBInstalled hands the installation's DocumentDB setting to
 // provisioning and restore, which refuse DocumentDB without it (EXC-394).
 func wireDocumentDBInstalled(cfg config.AppConfig, provSvc *service.ProvisioningService, backups *handler.BackupHandler) {
@@ -4167,13 +3331,6 @@ func innerLockOf(store any) func(int64) storage.LeaderLock {
 		return locks.InnerLock
 	}
 	return nil
-}
-
-// snapshotExportCap is how many dumps run at once: a quarter of the platform pool size, at least
-// one. Each holds a lifecycle-pool connection (half the pool) for its whole run, so the rest of
-// that pool stays free for the other lifecycle operations.
-func snapshotExportCap(platformPool int) int {
-	return max(1, platformPool/4)
 }
 
 // watchInfraNames reports databases without stored infra names to the admin alerts. It runs

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -221,7 +220,7 @@ func TestNothingStartsOffTheCloudOrWithoutTheLedger(t *testing.T) {
 }
 
 func TestTheZeroRulesAreStartedAtBootAfterTheMeter(t *testing.T) {
-	body, err := os.ReadFile("main.go")
+	body, err := readWiringSource()
 	if err != nil {
 		t.Fatal(err)
 	}
