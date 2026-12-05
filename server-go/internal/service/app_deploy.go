@@ -770,7 +770,29 @@ func (s *AppDeployService) resume(ctx context.Context, deploy *apphost.Deploy) {
 	if s.resumeSlotDeploy(ctx, deploy, app, namespace) || s.resumePreDeploy(ctx, deploy, namespace) {
 		return
 	}
-	s.watch(ctx, *deploy, namespace, deploy.Spec.AppName)
+	waitName, ok := s.servingWorkloadName(ctx, deploy, app, namespace)
+	if !ok {
+		return
+	}
+	s.watchWith(ctx, *deploy, namespace, rolloutSteps{waitName: waitName, appName: deploy.Spec.AppName})
+}
+
+// servingWorkloadName is the Deployment a resumed watch waits on: the one that serves, which for an app on its
+// second slot is not the name the deploy recorded. A slot read that fails leaves the deploy for the next sweep.
+func (s *AppDeployService) servingWorkloadName(ctx context.Context, deploy *apphost.Deploy, app *apphost.App, namespace string) (string, bool) {
+	slots, ok := s.runtime.(SlotRuntime)
+	if !ok {
+		return k8s.AppObjectName(deploy.Spec.AppName), true
+	}
+	state, err := slots.AppSlotState(ctx, namespace, app)
+	if err != nil {
+		log.Printf("resume deploy %s: read which copy serves: %v", deploy.ID, err)
+		return "", false
+	}
+	if state.Live != k8s.SlotGreen {
+		return k8s.AppObjectName(deploy.Spec.AppName), true
+	}
+	return k8s.AppSlotDeploymentName(app.Name, state.Live), true
 }
 
 // StartRolloutSweeper resumes orphaned rollouts at once and then on a timer,

@@ -174,5 +174,5 @@ func blueGreenBillingBootCheck(cfg config.AppConfig) error {
 	if surgeBillingWired || !features.Enabled(context.Background(), cfg.Features(), features.AppBlueGreen) {
 		return nil
 	}
-	return errors.New("FEATURE_CREDITBURN with FEATURE_APPBLUEGREEN needs surge billing, which is not built yet: standby copies would run unbilled")
+	return errors.New("FEATURE_CREDITBURN with FEATURE_APP_BLUE_GREEN needs surge billing, which is not built yet: standby copies would run unbilled")
 }

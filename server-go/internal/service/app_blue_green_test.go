@@ -639,3 +639,94 @@ func TestBlueGreen_ADeployThatNeedsASecondSetOfCopiesIsRefusedWhereARollingOneFi
 		}
 	}
 }
+
+func TestBlueGreen_ARouteThatFailsOnceAfterTheServiceMovedIsWrittenAgainAndTheDeploySucceeds(t *testing.T) {
+	svc, deploys, kube, app := blueGreenService(t, true, nil)
+	kube.SetSlotError("flip-route-once", errors.New("ingress refused"))
+	deploy := deploys.getByID(secondDeploy(t, svc, app).ID)
+	if deploy.Status != apphost.DeployStatusSucceeded {
+		t.Fatalf("%q: %s", deploy.Status, deploy.FailureReason)
+	}
+	flips := 0
+	for _, call := range kube.Calls {
+		if call == "Slot:flip" {
+			flips++
+		}
+	}
+	if flips != 2 {
+		t.Errorf("the route was written %d times, want the flip and one retry", flips-1)
+	}
+}
+
+func TestBlueGreen_ARouteThatStaysBrokenAfterTheServiceMovedFailsTheDeployLoudlyAndKeepsTheServingSlot(t *testing.T) {
+	svc, deploys, kube, app := blueGreenService(t, true, nil)
+	kube.SetSlotError("flip-route", errors.New("ingress refused"))
+	deploy := deploys.getByID(secondDeploy(t, svc, app).ID)
+	if deploy.Status != apphost.DeployStatusFailed {
+		t.Fatalf("status %q: the route is still the old version's, which is not a success", deploy.Status)
+	}
+	if !strings.Contains(deploy.FailureReason, "route") {
+		t.Errorf("reason %q does not say the route is stale", deploy.FailureReason)
+	}
+	if _, exists := kube.SlotDeploy(testDeployNamespace, app.Name, k8s.SlotGreen); !exists || called(kube, "Slot:discard") {
+		t.Error("the slot that serves was discarded")
+	}
+	if kube.StandbyUntil(testDeployNamespace, app.Name, k8s.SlotBlue).IsZero() {
+		t.Error("the old copies have no stop time")
+	}
+	if got := deploy.Spec.Report; got == nil || got.Rollback != nil && got.Rollback.Outcome == apphost.RollbackPreviousKept {
+		t.Errorf("the report says the previous version kept serving: %+v", got)
+	}
+}
+
+func TestBlueGreen_ARollingDeployOnGreenKeepsNoWarmCopiesAndStopsTheOldSlotAtOnce(t *testing.T) {
+	svc, deploys, kube, app := blueGreenService(t, true, nil)
+	secondDeploy(t, svc, app) // green serves, blue is warm
+	changed := *app
+	changed.DeployStrategy = apphost.StrategyRolling
+	svc.apps.(*fakeAppStoreForDeploy).apps[app.ProjectID+"/"+app.ID] = &changed
+	kube.Calls = nil
+	deploy := deploys.getByID(secondDeploy(t, svc, app).ID)
+	if deploy.Status != apphost.DeployStatusSucceeded {
+		t.Fatalf("%q: %s", deploy.Status, deploy.FailureReason)
+	}
+	if kube.LiveSlotOf(testDeployNamespace, app.Name) != k8s.SlotBlue {
+		t.Fatal("setup: the deploy did not move back to the first slot")
+	}
+	if !kube.SlotStopped(testDeployNamespace, app.Name, k8s.SlotGreen) {
+		t.Error("the old slot keeps running until the sweep: nothing asked for a standby")
+	}
+}
+
+func TestBlueGreen_ABlueGreenDeployStillKeepsItsOldCopiesWarm(t *testing.T) {
+	svc, _, kube, app := blueGreenService(t, true, nil)
+	secondDeploy(t, svc, app)
+	if kube.SlotStopped(testDeployNamespace, app.Name, k8s.SlotBlue) {
+		t.Error("the standby was cut short")
+	}
+}
+
+func TestBlueGreen_ARestartMidwayThroughAStopOfAnAppOnGreenWaitsOnGreen(t *testing.T) {
+	svc, deploys, kube, app := blueGreenService(t, true, nil)
+	secondDeploy(t, svc, app) // green serves
+	kube.SeedSlotDeploy(testDeployNamespace, app.Name, k8s.SlotGreen, "d-green")
+	stopped := *app
+	stopped.Replicas = 0
+	pending := seedUnfinishedDeploy(t, deploys, &stopped, apphost.DeployStatusRolling)
+	waited := make(chan string, 4)
+	kube.AppRolloutFunc = func(_ context.Context, _, name, _ string, _ time.Duration) error {
+		waited <- name
+		return nil
+	}
+	if err := svc.ResumeRollouts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case name := <-waited:
+		if name != greenName(app) {
+			t.Errorf("the restart waited on %s: the serving slot is %s", name, greenName(app))
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("the unfinished stop %s was never watched", pending.ID)
+	}
+}

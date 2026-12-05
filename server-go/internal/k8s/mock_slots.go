@@ -173,7 +173,37 @@ func (m *MockClient) FlipAppSlot(_ context.Context, namespace string, workload *
 	}
 	delete(m.slots.standby[key], to)
 	m.slots.standby[key][otherSlot(to)] = standbyUntil
+	if err := m.slots.SlotErr["flip-route"]; err != nil {
+		return routeNotWritten(err)
+	}
+	if err := m.slots.SlotErr["flip-route-once"]; err != nil {
+		delete(m.slots.SlotErr, "flip-route-once")
+		return routeNotWritten(err)
+	}
 	return nil
+}
+
+// StopSlot stops the copies of the slot that does not serve at once, keeping its spec.
+func (m *MockClient) StopSlot(_ context.Context, namespace, appName, _ string, slot AppSlot) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.slotFail("stop"); err != nil {
+		return err
+	}
+	key := slotKey(namespace, appName)
+	if slot == m.liveOf(key) {
+		return fmt.Errorf("the %s slot serves the app and cannot be stopped", slot)
+	}
+	delete(m.slots.standby[key], slot)
+	m.markStopped(key, slot)
+	return nil
+}
+
+// SlotStopped is whether the slot's copies were stopped by a sweep or a StopSlot.
+func (m *MockClient) SlotStopped(namespace, appName string, slot AppSlot) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.slots.stopped[slotKey(namespace, appName)][slot]
 }
 
 func (m *MockClient) DiscardAppSlot(_ context.Context, namespace, appName, _ string, slot AppSlot) error {

@@ -22,6 +22,7 @@ type SlotRuntime interface {
 	ApplyAppSlot(ctx context.Context, namespace string, workload *k8s.AppWorkload) error
 	FlipAppSlot(ctx context.Context, namespace string, workload *k8s.AppWorkload, to k8s.AppSlot, standbyUntil time.Time) error
 	DiscardAppSlot(ctx context.Context, namespace, appName, appID string, slot k8s.AppSlot) error
+	StopSlot(ctx context.Context, namespace, appName, appID string, slot k8s.AppSlot) error
 	MarkStandby(ctx context.Context, namespace, appName, appID string, slot k8s.AppSlot, until time.Time) error
 	StampUnmarkedStandbys(ctx context.Context, namespace string, now time.Time, window time.Duration) (int, error)
 	RetireExpiredStandbys(ctx context.Context, namespace string, now time.Time) (int, error)
@@ -331,6 +332,10 @@ func (s *AppDeployService) stillCurrent(deploy *apphost.Deploy) bool {
 // flipSlot moves all traffic to the new copies in one step, once they are all ready, and marks the old ones warm.
 func (s *AppDeployService) flipSlot(ctx context.Context, deploy *apphost.Deploy, run slotDeploy) {
 	until, proceed, err := s.flipUnderLease(ctx, deploy, run)
+	if errors.Is(err, k8s.ErrTrafficMovedRouteNotWritten) {
+		s.failStaleRoute(ctx, deploy, run, err)
+		return
+	}
 	if err != nil {
 		s.abortSlot(ctx, deploy, run, err)
 		return
@@ -344,6 +349,17 @@ func (s *AppDeployService) flipSlot(ctx context.Context, deploy *apphost.Deploy,
 	}
 	s.saveReport(deploy, &apphost.DeployReport{Strategy: &report})
 	s.finish(deploy, apphost.DeployStatusSucceeded, "", apphost.StatusAfterDeploy(true, deploy.Config.Replicas, true))
+}
+
+// failStaleRoute ends a deploy whose traffic moved but whose route could not be written. The new copies
+// serve, so nothing is discarded and the report does not say the previous version kept serving; the old
+// copies carry a stop time. The route is written again by the next deploy.
+func (s *AppDeployService) failStaleRoute(ctx context.Context, deploy *apphost.Deploy, run slotDeploy, cause error) {
+	log.Printf("deploy %s: %v", deploy.ID, cause)
+	s.saveReport(deploy, &apphost.DeployReport{Stage: apphost.StageRollout,
+		Strategy: &apphost.StrategyReport{Kind: run.plan.kind, Phase: apphost.PhaseSwitched, Unavailable: run.plan.unavailable}})
+	s.fail(ctx, deploy, errors.New("traffic moved to the new version but its route (Ingress or certificate) could not be written, "+
+		"so the public address may still use the old version's settings: deploy again to write it"), run.namespace, run.idleName())
 }
 
 // flipUnderLease switches the Service while holding the app's lease, and lets it go before returning.
@@ -360,17 +376,44 @@ func (s *AppDeployService) flipUnderLease(ctx context.Context, deploy *apphost.D
 		return time.Time{}, false, err
 	}
 	until := time.Now().UTC().Add(run.plan.standby)
-	if err := run.plan.slots.FlipAppSlot(ctx, run.namespace, run.workload, run.plan.idle(), until); err != nil {
+	err = s.flipOnce(ctx, run, until)
+	if err != nil {
+		if errors.Is(err, k8s.ErrTrafficMovedRouteNotWritten) {
+			return time.Time{}, false, err
+		}
 		if !s.flipLanded(ctx, deploy, run) {
 			return time.Time{}, false, fmt.Errorf("switch traffic to the new version: %w", err)
 		}
 		log.Printf("deploy %s: traffic moved but the old copies' stop time was not written: %v", deploy.ID, err)
 		s.markOldSlot(ctx, run, until)
 	}
+	s.stopOldSlotWhenNothingIsKept(ctx, deploy, run)
 	if err := s.runtime.PruneAppWorkload(ctx, run.namespace, deploy.AppID, run.target.Name, s.stopTimeout); err != nil {
 		log.Printf("deploy %s: remove what the app ran under an earlier name: %v", deploy.ID, err)
 	}
 	return until, true, nil
+}
+
+// flipOnce switches the Service and, when only the route failed after traffic moved, writes it once more:
+// the flip is safe to repeat, since the target is ready and now the one that serves.
+func (s *AppDeployService) flipOnce(ctx context.Context, run slotDeploy, until time.Time) error {
+	err := run.plan.slots.FlipAppSlot(ctx, run.namespace, run.workload, run.plan.idle(), until)
+	if errors.Is(err, k8s.ErrTrafficMovedRouteNotWritten) {
+		log.Printf("app %s: traffic moved but the route was not written, writing it again: %v", run.target.Name, err)
+		return run.plan.slots.FlipAppSlot(ctx, run.namespace, run.workload, run.plan.idle(), until)
+	}
+	return err
+}
+
+// stopOldSlotWhenNothingIsKept stops the old copies at once when the deploy asked for no standby; the stop
+// time the flip wrote (now) is the backstop if this call fails.
+func (s *AppDeployService) stopOldSlotWhenNothingIsKept(ctx context.Context, deploy *apphost.Deploy, run slotDeploy) {
+	if run.plan.standby > 0 {
+		return
+	}
+	if err := run.plan.slots.StopSlot(ctx, run.namespace, run.target.Name, run.app.ID, run.plan.state.Live); err != nil {
+		log.Printf("deploy %s: stop the old copies, the standby sweep will: %v", deploy.ID, err)
+	}
 }
 
 // flipLanded is true when the cluster says the new version serves: a flip that failed after moving the
