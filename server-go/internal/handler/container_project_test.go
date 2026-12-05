@@ -134,13 +134,48 @@ func TestListShowsContainersOfTheCallersOrgs(t *testing.T) {
 	}
 }
 
-func TestDeleteRefusesAProjectWithServiceBackupsAndSaysSo(t *testing.T) {
+func TestDeleteKeepsServiceBackupsUnlessTheCallerSaysOtherwise(t *testing.T) {
+	cases := map[string]struct {
+		query  string
+		want   storage.BackupChoice
+		status string
+	}{
+		"default keeps":       {"", storage.KeepBackups, "kept"},
+		"keep true":           {"?keep_backups=true", storage.KeepBackups, "kept"},
+		"keep false deletes":  {"?keep_backups=false", storage.DeleteBackups, "deleted"},
+		"unrelated parameter": {"?force=1", storage.KeepBackups, "kept"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newContainerFixture(t, domain.OrgRoleAdmin, 0)
+			id := f.create(t)
+			f.projects.HoldBackups(id)
+			w := f.do(http.MethodDelete, "/api/projects/"+id+tc.query, "")
+			if w.Code != http.StatusOK {
+				t.Fatalf("service backups no longer refuse a delete: %d %s", w.Code, w.Body)
+			}
+			var body struct{ Status, Backups string }
+			if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || body.Status != "deleted" || body.Backups != tc.status {
+				t.Fatalf("body %s (%v), want backups %q", w.Body, err, tc.status)
+			}
+			if got, ok := f.projects.RetainedChoice(id); !ok || got != tc.want {
+				t.Fatalf("the store was told %v (held %v), want %v", got, ok, tc.want)
+			}
+		})
+	}
+}
+
+func TestDeleteRefusesAnUnreadableKeepBackupsAnswerBeforeTouchingAnything(t *testing.T) {
 	f := newContainerFixture(t, domain.OrgRoleAdmin, 0)
 	id := f.create(t)
 	f.projects.HoldBackups(id)
-	w := f.do(http.MethodDelete, "/api/projects/"+id, "")
-	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "service backups") {
-		t.Fatalf("%d %s, want 409 naming the backups", w.Code, w.Body)
+	for _, query := range []string{"?keep_backups=maybe", "?keep_backups=0", "?keep_backups=1", "?keep_backups=TRUE", "?keep_backups=", "?keep_backups=true&keep_backups=false"} {
+		if w := f.do(http.MethodDelete, "/api/projects/"+id+query, ""); w.Code != http.StatusBadRequest {
+			t.Fatalf("%s: %d %s, want 400", query, w.Code, w.Body)
+		}
+	}
+	if _, err := f.projects.FindProject(context.Background(), id); err != nil {
+		t.Fatalf("a refused request must not delete the project: %v", err)
 	}
 }
 
