@@ -6,18 +6,21 @@ interface Props {
   readonly advice: SqlFinding[];
 }
 
+// A server that names a field twice still lists it once.
+const once = (items: string[]) => [...new Set(items)];
+
 function FindingView({ finding }: { readonly finding: SqlFinding }) {
   return (
     <li className="text-xs text-text-secondary" data-testid="api-impact-finding">
       <p>{finding.message}</p>
       {!!finding.graphql?.length && (
         <ul className="mt-1 font-mono text-text-primary" aria-label="GraphQL fields">
-          {finding.graphql.map((field) => <li key={`g-${field}`}>{field}</li>)}
+          {once(finding.graphql).map((field) => <li key={`g-${field}`} className="break-all">{field}</li>)}
         </ul>
       )}
       {!!finding.rest?.length && (
         <ul className="mt-1 font-mono text-text-primary" aria-label="REST endpoints">
-          {finding.rest.map((endpoint) => <li key={`r-${endpoint}`}>{endpoint}</li>)}
+          {once(finding.rest).map((endpoint) => <li key={`r-${endpoint}`} className="break-all">{endpoint}</li>)}
         </ul>
       )}
     </li>
@@ -33,14 +36,27 @@ const HEADLINE: Record<Exclude<ImpactStatus, 'checking'>, { text: string; tone: 
 // ApiImpactPanel says what a schema change breaks for API clients, in plain words. A safe version is not
 // offered: the API check names what breaks, not a rewrite that avoids it.
 export function ApiImpactPanel({ status, advice }: Props) {
+  // One live region that stays mounted, so each answer it gets is announced.
+  return (
+    <output className="block">
+      <PanelContent status={status} advice={advice} />
+    </output>
+  );
+}
+
+function PanelContent({ status, advice }: Props) {
   if (status === 'checking') {
-    return <output className="block text-xs text-text-tertiary">Checking what this breaks for your API...</output>;
+    return <span className="block text-xs text-text-tertiary">Checking what this breaks for your API...</span>;
   }
   const headline = HEADLINE[status];
   return (
-    <div className="space-y-2" data-testid="api-impact">
-      <p className={`text-sm font-medium ${headline.tone}`}>{headline.text}</p>
-      {advice.length > 0 && <ul className="space-y-2">{advice.map((finding) => <FindingView key={`${finding.code}:${finding.statement}:${finding.message}`} finding={finding} />)}</ul>}
-    </div>
+    <span className="block space-y-2" data-testid="api-impact">
+      <span className={`block text-sm font-medium ${headline.tone}`}>{headline.text}</span>
+      {advice.length > 0 && (
+        <ul className="max-h-60 space-y-2 overflow-y-auto" data-testid="api-impact-advice">
+          {advice.map((finding) => <FindingView key={`${finding.code}:${finding.statement}:${finding.message}`} finding={finding} />)}
+        </ul>
+      )}
+    </span>
   );
 }

@@ -21,6 +21,9 @@ export interface ApiImpact {
 
 export type ImpactStatus = 'checking' | 'breaking' | 'unchecked' | 'safe';
 
+// Advice with these codes says part of the change was not read, so the answer is not a safe one.
+const UNREAD_CODES = new Set(['api_unchecked', 'api_unavailable']);
+
 export async function fetchApiImpact(projectId: string, changes: SchemaChange[]): Promise<ApiImpact> {
   const res = await api.post<ApiImpact>(`/schema/${projectId}/api-impact`, { changes });
   return res.data;
@@ -31,5 +34,6 @@ export async function fetchApiImpact(projectId: string, changes: SchemaChange[])
 export function impactOf(impact: ApiImpact | undefined): { status: Exclude<ImpactStatus, 'checking'>; advice: SqlFinding[] } {
   const advice = impact?.advice ?? [];
   if (impact?.checked !== true) return { status: 'unchecked', advice };
+  if (!impact.breaking && advice.some((finding) => UNREAD_CODES.has(finding.code))) return { status: 'unchecked', advice };
   return { status: impact.breaking ? 'breaking' : 'safe', advice };
 }

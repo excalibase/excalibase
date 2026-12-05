@@ -32,8 +32,21 @@ describe('impactOf', () => {
     expect(impactOf(undefined).status).toBe('unchecked');
   });
 
-  test('a notes-only advice list does not make a change breaking', () => {
-    const note = { code: 'api_unchecked', severity: 'note' as const, message: 'x', statement: 1 };
+  test('a note of another kind does not make a change breaking or unchecked', () => {
+    const note = { code: 'api_other_note', severity: 'note' as const, message: 'x', statement: 1 };
     expect(impactOf({ checked: true, breaking: false, advice: [note] }).status).toBe('safe');
   });
+
+  test('advice that says part of the change was not read is never a safe answer', () => {
+    for (const code of ['api_unchecked', 'api_unavailable']) {
+      const note = { code, severity: 'note' as const, message: 'x', statement: 1 };
+      expect(impactOf({ checked: true, breaking: false, advice: [note] }).status).toBe('unchecked');
+    }
+  });
+
+  test('a breaking change with an unread part is still breaking', () => {
+    const unread = { code: 'api_unchecked', severity: 'note' as const, message: 'x', statement: 2 };
+    expect(impactOf({ checked: true, breaking: true, advice: [unread] }).status).toBe('breaking');
+  });
+
 });

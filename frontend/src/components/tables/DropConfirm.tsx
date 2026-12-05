@@ -52,7 +52,7 @@ export function DropConfirm(props: Props) {
 
 function DropConfirmBody({ projectId, table, target, onClose, onConfirm, loading }: Props) {
   const change = changeFor(target, table);
-  const impact = useApiImpact(projectId, target ? (change ? [change] : null) : null);
+  const impact = useApiImpact(projectId, change ? [change] : null);
   const [acknowledged, setAcknowledged] = useState(false);
   const asked = change !== null;
   const needsAck = asked && (impact.status === 'breaking' || impact.status === 'unchecked');

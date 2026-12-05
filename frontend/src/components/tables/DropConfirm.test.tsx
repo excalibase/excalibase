@@ -102,6 +102,24 @@ describe('DropConfirm', () => {
     expect(screen.getByTestId('modal-confirm')).toBeDisabled();
   });
 
+  test('the answer for one column is never taken for another', async () => {
+    vi.mocked(api.post).mockImplementation(((_url: string, body: { changes: { column?: string }[] }) =>
+      body.changes[0].column === 'note'
+        ? Promise.resolve({ data: { breaking: false, checked: true, advice: [] } })
+        : new Promise(() => undefined)) as never);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = (name: string) => (
+      <QueryClientProvider client={client}>
+        <DropConfirm projectId="p1" table="orders" target={{ type: 'column', name }} onClose={vi.fn()} onConfirm={vi.fn()} loading={false} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(view('note'));
+    expect(await screen.findByText(/no graphql field or rest endpoint breaks/i)).toBeInTheDocument();
+    rerender(view('total'));
+    expect(screen.queryByText(/no graphql field or rest endpoint breaks/i)).not.toBeInTheDocument();
+    expect(screen.getByTestId('modal-confirm')).toBeDisabled();
+  });
+
   test('deleting a row asks nothing: a row is not part of the API shape', async () => {
     renderConfirm({ type: 'row', name: '5', pkCol: 'id' } as never);
     expect(screen.getByTestId('modal-confirm')).toBeEnabled();
