@@ -38,7 +38,7 @@ const HEADLINE: Record<Exclude<ImpactStatus, 'checking'>, { text: string; tone: 
 export function ApiImpactPanel({ status, advice }: Props) {
   // One live region that stays mounted, so each answer it gets is announced.
   return (
-    <output className="block">
+    <output className="block" aria-live="polite">
       <PanelContent status={status} advice={advice} />
     </output>
   );
