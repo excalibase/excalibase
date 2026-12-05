@@ -106,6 +106,9 @@ type KubeClient interface {
 	PublicDBServiceExists(ctx context.Context, namespace, name string) (bool, error)
 	// PublicDBServiceSourceRanges reads back the addresses it admits (EXC-665).
 	PublicDBServiceSourceRanges(ctx context.Context, namespace, name string) ([]string, error)
+	// PublicDBServiceAddress reads back the address MetalLB assigned to that
+	// Service, empty while none is (EXC-921).
+	PublicDBServiceAddress(ctx context.Context, namespace, name string) (string, error)
 	// PublicDBServiceSourceDeny reads back whether those ranges are a deny list (EXC-923).
 	PublicDBServiceSourceDeny(ctx context.Context, namespace, name string) (bool, error)
 	// DeletePublicDBService removes the Service so the port stops

@@ -167,15 +167,20 @@ func checkListenerConfig(cfg config.AppConfig) {
 	if cfg.AdminConsoleDisabled() {
 		log.Println("WARN: ADMIN_HOST is not set: the admin console is off, every /api/admin route except service accounts answers 404")
 	}
-	if err := cfg.CheckDenoRuntimeImage(); err != nil {
+	if err := runtimeSettingsError(cfg); err != nil {
 		log.Fatal(err)
+	}
+}
+
+// runtimeSettingsError is the first function-runtime or abuse-triage setting that cannot work.
+func runtimeSettingsError(cfg config.AppConfig) error {
+	if err := cfg.CheckDenoRuntimeImage(); err != nil {
+		return err
 	}
 	if err := cfg.CheckDenoProvisioningURL(); err != nil {
-		log.Fatal(err)
+		return err
 	}
-	if err := triageKeyError(cfg); err != nil {
-		log.Fatal(err)
-	}
+	return triageKeyError(cfg)
 }
 
 // checkBootPolicy stops the boot on a trust, credits or measurement setting that cannot work.
@@ -329,6 +334,7 @@ func runServer(cfg config.AppConfig) {
 		defer stopBanSweep()
 		deps.dbReadAddressHandler.SetAPI(withReadAddress)
 		provSvc.SetPublicEndpointReconciler(withReadAddress)
+		wireDBIsolation(cfg, deps, sqlStore, dbEndpointSvc, withReadAddress)
 		deps.suspensions.AddServingSteps(service.NewSuspendedEndpoints(store, withReadAddress, newOrgGuard(store, sqlStore)))
 	}
 	if singleHostEndpoints := buildSingleHostEndpoints(cfg, store, dockerClientRef); singleHostEndpoints != nil {
@@ -1289,6 +1295,8 @@ type handlerDeps struct {
 	adminAnalyticsHandler *handler.AdminAnalyticsHandler
 	// adminNetworkHandler is the Network tab's attack view (EXC-924).
 	adminNetworkHandler *handler.AdminNetworkHandler
+	// dbIsolationHandler is the admin's isolate / restore of a database under attack (EXC-921).
+	dbIsolationHandler *handler.AdminDBIsolationHandler
 	// adminAttentionHandler pages the lists of the console's needs-attention card (EXC-898).
 	adminAttentionHandler *handler.AdminAttentionHandler
 	// adminBehaviourHandler lists and dismisses behaviour reviews (EXC-844); nil when the store keeps none.
@@ -2264,6 +2272,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 		abuseTriageHandler:    newAbuseTriageHandler(cfg, sqlStore, triageMailerOf(cfg, sqlStore, emailSender)),
 		adminAnalyticsHandler: handler.NewAdminAnalyticsHandler(pgstore.NewAdminConsole(sqlStore.DB()), cfg.Features()),
 		adminNetworkHandler:   handler.NewAdminNetworkHandler(newAttackView(cfg, pgstore.NewAdminConsole(sqlStore.DB())), cfg.Features()),
+		dbIsolationHandler:    handler.NewAdminDBIsolationHandler(newDBIsolationAPI(cfg), sqlStore, cfg.Features()),
 		adminAudit:            wireAdminAudit(sqlStore),
 		noticeHandler:         notices,
 		authHandler:           authHandler,
@@ -2859,6 +2868,9 @@ func mountOrgAndAdminRoutes(r *chi.Mux, cfg config.AppConfig, d *handlerDeps) {
 		mountAdminAudit(r, d)
 		r.Route("/analytics", func(r chi.Router) { d.adminAnalyticsHandler.Routes(r) })
 		r.Route("/network", func(r chi.Router) { d.adminNetworkHandler.Routes(r) })
+		if d.dbIsolationHandler != nil {
+			r.Route("/db-isolation", func(r chi.Router) { d.dbIsolationHandler.Routes(r) })
+		}
 		mountAbuseTriage(r, d)
 		r.Group(func(r chi.Router) {
 			r.Use(auth.RequireUnrestrictedCredentialForWrites)

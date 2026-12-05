@@ -153,7 +153,7 @@ func expectSession(row Row, method string, p Principal) Expectation {
 		return Deny404
 	}
 	if row.HiddenFromOthers {
-		return expectHidden(p)
+		return expectHidden(method, p)
 	}
 	if tokenRefused(row, method, p) {
 		return Deny403
@@ -178,7 +178,12 @@ func expectSession(row Row, method string, p Principal) Expectation {
 
 // expectHidden is the outcome on a route only a platform admin's session may
 // see: that caller reaches the handler, everyone else meets a missing route.
-func expectHidden(p Principal) Expectation {
+func expectHidden(method string, p Principal) Expectation {
+	// The write-scope gate refuses a read-only token before any route is
+	// matched, so a hidden write and an unmounted one answer it alike.
+	if isWrite(method) && p.ReadOnly {
+		return Deny403
+	}
 	if p.PlatformAdmin && !p.ReadOnly && !p.Restricted && !p.NonSession {
 		return Allow
 	}

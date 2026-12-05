@@ -2099,6 +2099,19 @@ Settings (all read at boot; a mistyped value stops the boot instead of falling b
 
 The last three, the repository thresholds and the claim cooldown are read and checked now but used by later changes.
 
+## Isolating a database under attack (EXC-921, `FEATURE_DBISOLATE`, off by default)
+
+A platform admin can move one database to its own address: its public Services take the quarantine MetalLB pool and its name (`<project>.db.<domain>`) gets a DNS record of its own, so a flood against it never lands next to another tenant. Only one database may be isolated at a time (a second isolate answers 409). Restore moves it back and removes the record. Kubernetes only; a single host has one address and answers "block at the host firewall".
+
+Settings, all set together or not at all:
+
+- `EXCALIBASE_DB_ISOLATION_POOL`: the MetalLB pool that holds the quarantine address. It must be `autoAssign: false`, otherwise new databases land on it.
+- `EXCALIBASE_DB_ISOLATION_ADDRESS`: that one IPv4 address.
+- `EXCALIBASE_DB_ISOLATION_DEFAULT_POOL`: the pool every other database sits on. It is named on every Service while isolation is configured. MetalLB re-assigns a Service only when its pool annotation names a different pool, so without the name a restore would keep the quarantine address. Before setting it, confirm with `kubectl get ipaddresspools -n metallb-system` that this pool contains the address the databases hold now; otherwise every database Service moves to another address on its next reconcile. Deploy the chart change that passes the variable (excalibase-service #270) with or before this release.
+- `EXCALIBASE_DB_ISOLATION_DNS_TOKEN` (a secret, Zone:DNS:Edit on the platform zone only) and `EXCALIBASE_DB_ISOLATION_DNS_ZONE_ID`: for the per-project record.
+
+Deleting an isolated project removes its record as a teardown step.
+
 ## Self-healing failed operations
 
 Off until `FEATURE_SELFHEAL=true` (Helm `env.FEATURE_SELFHEAL`, or `.env` on a single host; same on both). On, a failed operation retries itself and staff are told when it cannot:

@@ -41,6 +41,8 @@ export type Feature =
   | 'adminanalytics'
   // The admin console's Network tab: who hit which database (EXC-924).
   | 'attackview'
+  // Isolate / restore of a database under attack in the Network tab (EXC-921).
+  | 'dbisolate'
   // The credit ledger: the sign-up credit, the balance and the statement (EXC-866).
   | 'credits'
   // Unverified accounts cannot run containers until they verify with GitHub (EXC-899).
