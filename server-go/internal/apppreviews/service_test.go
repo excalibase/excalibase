@@ -723,11 +723,15 @@ func TestOpen_AProjectStoppedWhileTheRowWasMadeTakesTheRowBack(t *testing.T) {
 }
 
 func TestListAndUsage_AnswerThePreviewsAndWhatThePlanAllows(t *testing.T) {
-	store := &fakeStore{listed: []*Preview{{ID: "pv1", AppID: testApp, Number: 4}}, counted: 2}
+	pushed := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	store := &fakeStore{listed: []*Preview{{ID: "pv1", AppID: testApp, Number: 4, UpdatedAt: pushed}}, counted: 2}
 	service := newService(store, "web", 3)
 	previews, err := service.List(context.Background(), testProject, testApp)
 	if err != nil || len(previews) != 1 || previews[0].ID != "pv1" {
 		t.Fatalf("%v %v", previews, err)
+	}
+	if want := pushed.Add(DefaultLifetime); !previews[0].ExpiresAt.Equal(want) {
+		t.Fatalf("expires %v, want %v", previews[0].ExpiresAt, want)
 	}
 	used, allowed, err := service.Usage(context.Background(), testProject)
 	if err != nil || used != 2 || allowed != 3 {

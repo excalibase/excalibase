@@ -83,6 +83,8 @@ type Preview struct {
 	CreatedBy     string    `json:"createdBy"`
 	CreatedAt     time.Time `json:"createdAt"`
 	UpdatedAt     time.Time `json:"updatedAt"`
+	// ExpiresAt is when the sweep removes the preview if nothing is pushed first; set when listed, not stored.
+	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 // PreviewAppID is the hidden app that runs the preview; its id follows from the preview's, so a retry finds it.
@@ -402,7 +404,11 @@ func (s *Service) List(ctx context.Context, projectID, appID string) ([]*Preview
 	if err != nil {
 		return nil, err
 	}
-	return s.store.List(ctx, projectID, appID)
+	previews, err := s.store.List(ctx, projectID, appID)
+	for _, preview := range previews {
+		preview.ExpiresAt = preview.UpdatedAt.Add(s.options.Lifetime)
+	}
+	return previews, err
 }
 
 // Usage is how many previews the project holds, those being removed included, and how many its plan allows.
