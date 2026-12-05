@@ -27,22 +27,26 @@ var containerID = regexp.MustCompile(`^prj-[a-z2-7]{12}$`)
 func Run(t *testing.T, newStore func(t *testing.T) storage.ProjectWriteStore) {
 	t.Helper()
 	cases := map[string]func(*testing.T, storage.ProjectWriteStore){
-		"create find delete":                          createFindDelete,
-		"a database resolves to its container":        databaseResolvesToContainer,
-		"projects of an org":                          projectsOfOrg,
-		"a legacy id is taken once":                   legacyIDTakenOnce,
-		"a given id is taken once":                    givenIDTakenOnce,
-		"update":                                      update,
-		"a write outside a transaction is refused":    writeOutsideTransactionRefused,
-		"an error rolls the whole write back":         errorRollsBack,
-		"only an empty container is deleted":          onlyEmptyContainerIsDeleted,
-		"services of a container":                     servicesOfAContainer,
-		"a container takes a slot":                    containerTakesASlot,
-		"a teardown frees the slot":                   teardownFreesTheSlot,
-		"a database in a container takes no slot":     databaseTakesNoSlot,
-		"a replica-only container takes no slot":      replicaContainerTakesNoSlot,
-		"a replica never shares a container":          replicaNeverSharesAContainer,
-		"a container says whether it holds a replica": containerSaysIfItHoldsAReplica,
+		"create find delete":                                      createFindDelete,
+		"a database resolves to its container":                    databaseResolvesToContainer,
+		"projects of an org":                                      projectsOfOrg,
+		"a legacy id is taken once":                               legacyIDTakenOnce,
+		"a given id is taken once":                                givenIDTakenOnce,
+		"update":                                                  update,
+		"a write outside a transaction is refused":                writeOutsideTransactionRefused,
+		"an error rolls the whole write back":                     errorRollsBack,
+		"only an empty container is deleted":                      onlyEmptyContainerIsDeleted,
+		"services of a container":                                 servicesOfAContainer,
+		"a container takes a slot":                                containerTakesASlot,
+		"a teardown frees the slot":                               teardownFreesTheSlot,
+		"a database in a container takes no slot":                 databaseTakesNoSlot,
+		"a replica-only container takes no slot":                  replicaContainerTakesNoSlot,
+		"a replica never shares a container":                      replicaNeverSharesAContainer,
+		"a container says whether it holds a replica":             containerSaysIfItHoldsAReplica,
+		"a second database is refused while more are not allowed": secondDatabaseRefusedWhileFlagOff,
+		"a second database is admitted once more are allowed":     secondDatabaseAdmittedWhenAllowed,
+		"an add reuses the stub id the container holds":           addReusesStubID,
+		"an add into a container that is not there is refused":    addIntoMissingContainerRefused,
 	}
 	for name, run := range cases {
 		t.Run(name, func(t *testing.T) { run(t, newStore(t)) })
@@ -406,6 +410,90 @@ func containerSaysIfItHoldsAReplica(t *testing.T, store storage.ProjectWriteStor
 	}{"primary's": {primary.ID, false}, "replica's": {replicaHome.ID, true}, "empty": {empty.ID, false}, "unknown": {"prj-zzzzzzzzzzzz", false}} {
 		if held, err := checker.ContainerHoldsReplica(ctx, want.id); err != nil || held != want.held {
 			t.Errorf("%s container: %v, %v, want %v", name, held, err, want.held)
+		}
+	}
+}
+
+func addContainerDatabase(t *testing.T, store storage.ProjectWriteStore, inst *domain.DatabaseInstance, container string, more bool) (string, error) {
+	t.Helper()
+	var id string
+	err := store.WithV2Writer(context.Background(), func(w storage.ProjectWriter) error {
+		var err error
+		id, err = w.InsertContainerDatabase(context.Background(), inst, container, more)
+		return err
+	})
+	return id, err
+}
+
+func containerWithOneDatabase(t *testing.T, store storage.ProjectWriteStore) *domain.Project {
+	t.Helper()
+	project := newProject(orgOne)
+	write(t, store, func(w storage.ProjectWriter) error { return w.CreateProject(context.Background(), project) })
+	if _, err := addContainerDatabase(t, store, newDatabase("db-one", orgOne), project.ID, false); err != nil {
+		t.Fatalf("the first database: %v", err)
+	}
+	return project
+}
+
+// EXC-946 TestSecondDatabaseRefusedWhileFlagOff: with more databases not allowed the answer is the one a
+// second database has always had, ErrProjectHasDatabase, and nothing is written.
+func secondDatabaseRefusedWhileFlagOff(t *testing.T, store storage.ProjectWriteStore) {
+	project := containerWithOneDatabase(t, store)
+	if _, err := addContainerDatabase(t, store, newDatabase("db-two", orgOne), project.ID, false); !errors.Is(err, storage.ErrProjectHasDatabase) {
+		t.Fatalf("a second database with more not allowed: %v", err)
+	}
+	if count, _ := store.DatabasesInProject(context.Background(), project.ID); count != 1 {
+		t.Fatalf("a refused add wrote a row: %d databases", count)
+	}
+}
+
+func secondDatabaseAdmittedWhenAllowed(t *testing.T, store storage.ProjectWriteStore) {
+	project := containerWithOneDatabase(t, store)
+	second := newDatabase("db-two", orgOne)
+	second.Namespace = "ns-second"
+	if id, err := addContainerDatabase(t, store, second, project.ID, true); err != nil || id != "db-two" {
+		t.Fatalf("a second database with more allowed: %q %v", id, err)
+	}
+	if count, _ := store.DatabasesInProject(context.Background(), project.ID); count != 2 {
+		t.Fatalf("the container holds %d databases, want 2", count)
+	}
+}
+
+// EXC-946 TestAddDatabaseReusesStubId: a container that holds a database-less stub (a project created
+// without one) gets the new database in that row, so no second row and no second id appear.
+func addReusesStubID(t *testing.T, store storage.ProjectWriteStore) {
+	ctx := context.Background()
+	project := newProject(orgOne)
+	stub := newDatabase("proj-stub", orgOne)
+	stub.NoDatabase = true
+	write(t, store, func(w storage.ProjectWriter) error {
+		if err := w.CreateProject(ctx, project); err != nil {
+			return err
+		}
+		return w.InsertDatabase(ctx, stub, project.ID)
+	})
+	id, err := addContainerDatabase(t, store, newDatabase("db-new", orgOne), project.ID, false)
+	if err != nil || id != "proj-stub" {
+		t.Fatalf("the add must fill the stub: %q %v", id, err)
+	}
+	if count, _ := store.DatabasesInProject(ctx, project.ID); count != 1 {
+		t.Fatalf("the container holds %d rows, want the stub's one", count)
+	}
+}
+
+func addIntoMissingContainerRefused(t *testing.T, store storage.ProjectWriteStore) {
+	project := newProject(orgOne)
+	write(t, store, func(w storage.ProjectWriter) error { return w.CreateProject(context.Background(), project) })
+	for name, add := range map[string]func() (string, error){
+		"unknown": func() (string, error) {
+			return addContainerDatabase(t, store, newDatabase("db-x", orgOne), someID, true)
+		},
+		"another org's": func() (string, error) {
+			return addContainerDatabase(t, store, newDatabase("db-y", "org-2"), project.ID, true)
+		},
+	} {
+		if _, err := add(); !errors.Is(err, storage.ErrContainerNotFound) {
+			t.Errorf("%s container: %v", name, err)
 		}
 	}
 }

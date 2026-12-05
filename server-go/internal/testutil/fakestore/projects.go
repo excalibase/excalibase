@@ -20,6 +20,7 @@ type Projects struct {
 	projects  map[string]domain.Project
 	databases map[string]string               // database id to container id
 	replicas  map[string]bool                 // database ids that are read replicas
+	stubs     map[string]bool                 // database ids that are database-less stubs
 	backups   map[string]bool                 // containers a service backup still belongs to
 	retained  map[string]storage.BackupChoice // containers deleted with backups, and what was chosen for them
 	minted    int
@@ -42,7 +43,7 @@ func (p *Projects) RetainedChoice(containerID string) (storage.BackupChoice, boo
 
 // NewProjects returns an empty store.
 func NewProjects() *Projects {
-	return &Projects{projects: map[string]domain.Project{}, databases: map[string]string{}, replicas: map[string]bool{}, backups: map[string]bool{}, retained: map[string]storage.BackupChoice{}}
+	return &Projects{projects: map[string]domain.Project{}, databases: map[string]string{}, replicas: map[string]bool{}, stubs: map[string]bool{}, backups: map[string]bool{}, retained: map[string]storage.BackupChoice{}}
 }
 
 // FindProject reads one container.
@@ -112,7 +113,7 @@ func (p *Projects) ServicesOfProject(_ context.Context, projectID string) ([]dom
 func (p *Projects) WithV2Writer(_ context.Context, fn func(storage.ProjectWriter) error) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	scratch := &fakeWriter{store: p, projects: map[string]domain.Project{}, databases: map[string]string{}, replicas: map[string]bool{}, live: true}
+	scratch := &fakeWriter{store: p, projects: map[string]domain.Project{}, databases: map[string]string{}, replicas: map[string]bool{}, stubs: map[string]bool{}, live: true}
 	for id, project := range p.projects {
 		scratch.projects[id] = project
 	}
@@ -122,11 +123,14 @@ func (p *Projects) WithV2Writer(_ context.Context, fn func(storage.ProjectWriter
 	for id, replica := range p.replicas {
 		scratch.replicas[id] = replica
 	}
+	for id, stub := range p.stubs {
+		scratch.stubs[id] = stub
+	}
 	scratch.minted = p.minted
 	if err := fn(scratch); err != nil {
 		return err
 	}
-	p.projects, p.databases, p.replicas, p.minted = scratch.projects, scratch.databases, scratch.replicas, scratch.minted
+	p.projects, p.databases, p.replicas, p.stubs, p.minted = scratch.projects, scratch.databases, scratch.replicas, scratch.stubs, scratch.minted
 	return nil
 }
 
@@ -139,6 +143,7 @@ type fakeWriter struct {
 	projects  map[string]domain.Project
 	databases map[string]string
 	replicas  map[string]bool
+	stubs     map[string]bool
 	minted    int
 }
 
@@ -244,6 +249,34 @@ func (w *fakeWriter) DeleteEmptyProject(_ context.Context, id string, choice sto
 	return nil
 }
 
+// InsertContainerDatabase mirrors the Postgres writer: a stub is filled, a second database needs more.
+func (w *fakeWriter) InsertContainerDatabase(ctx context.Context, inst *domain.DatabaseInstance, containerID string, more bool) (string, error) {
+	if !w.live {
+		return "", storage.ErrV2WriteOutsideTransaction
+	}
+	if project, ok := w.projects[containerID]; !ok || project.OrgID != inst.OrgID || project.Status != domain.ProjectActive {
+		return "", storage.ErrContainerNotFound
+	}
+	stub, databases := "", 0
+	for id, container := range w.databases {
+		switch {
+		case container != containerID || w.replicas[id]:
+		case w.stubs[id] && stub == "":
+			stub = id
+		default:
+			databases++
+		}
+	}
+	if databases > 0 && !more {
+		return "", fmt.Errorf("container %s: %w", containerID, storage.ErrProjectHasDatabase)
+	}
+	if stub != "" {
+		// Like the Postgres row, the stub stays a stub until the caller moves it out of ACTIVE.
+		return stub, nil
+	}
+	return inst.ProjectID, w.InsertDatabase(ctx, inst, containerID)
+}
+
 func (w *fakeWriter) InsertDatabase(_ context.Context, inst *domain.DatabaseInstance, projectID string) error {
 	if !w.live {
 		return storage.ErrV2WriteOutsideTransaction
@@ -256,6 +289,9 @@ func (w *fakeWriter) InsertDatabase(_ context.Context, inst *domain.DatabaseInst
 	}
 	w.databases[inst.ProjectID] = projectID
 	w.replicas[inst.ProjectID] = inst.IsReadReplica()
+	if inst.NoDatabase {
+		w.stubs[inst.ProjectID] = true
+	}
 	return nil
 }
 

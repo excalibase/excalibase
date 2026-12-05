@@ -288,6 +288,8 @@ var darkWork = map[features.Feature]string{
 	features.MaintenanceUpdates: "TestMaintenanceUpdates_StartOnlyWhenOnAndOnKubernetes",
 	// Studio's layout only: the server reports it through /api/config.
 	features.StudioV2: "TestConfig_ReportsEveryFeature",
+	// A flag with no route of its own: it decides whether a container may hold a second database (EXC-946).
+	features.MultiDatabase: "TestSecondDatabaseRefusedWhileFlagOff",
 	// The tunnel connector template answers as an unknown id while it is off, catalog on or not (internal/service).
 	features.TunnelTemplate: "TestTunnelTemplate_HiddenAndRefusedWhileItsFlagIsOff",
 }
