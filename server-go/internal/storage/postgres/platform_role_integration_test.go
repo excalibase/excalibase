@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"os"
 	"path/filepath"
 	"testing"
@@ -46,9 +47,11 @@ func startPlatformServer(t *testing.T) *platformServer {
 	if err := imagepull.EnsureLocal(ctx, platformImage); err != nil {
 		t.Fatal(err)
 	}
-	container, err := tcpostgres.Run(ctx, platformImage,
-		tcpostgres.WithDatabase(platformDatabase), tcpostgres.WithUsername(bootstrapRole), tcpostgres.WithPassword(password),
-		pgready.Wait())
+	container, err := containerstart.Start(ctx, func() (*tcpostgres.PostgresContainer, error) {
+		return tcpostgres.Run(ctx, platformImage,
+			tcpostgres.WithDatabase(platformDatabase), tcpostgres.WithUsername(bootstrapRole), tcpostgres.WithPassword(password),
+			pgready.Wait())
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("start postgres: %v", err)
 	}

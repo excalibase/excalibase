@@ -5,6 +5,7 @@ package k8s
 import (
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"maps"
@@ -85,7 +86,9 @@ func (lab *egressLab) startCiliumClusterWith(t *testing.T, extra ...testcontaine
 	if err := imagepull.EnsureLocal(lab.ctx, testimages.K3S1316); err != nil {
 		t.Fatal(err)
 	}
-	container, err := k3s.Run(lab.ctx, testimages.K3S1316, append(options, k3smirror.Option())...)
+	container, err := containerstart.Start(lab.ctx, func() (*k3s.K3sContainer, error) {
+		return k3s.Run(lab.ctx, testimages.K3S1316, append(options, k3smirror.Option())...)
+	}, containerstart.Terminate)
 	// Registered before the error check: a container that failed to become ready still runs.
 	testcontainers.CleanupContainer(t, container)
 	if err != nil {

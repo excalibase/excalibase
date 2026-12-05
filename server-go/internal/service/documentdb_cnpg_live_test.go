@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"os"
@@ -161,7 +162,9 @@ func startDocumentDBLab(t *testing.T) *documentDBLab {
 	if err := imagepull.EnsureLocal(ctx, documentDBLiveK3s); err != nil {
 		t.Fatal(err)
 	}
-	container, err := k3s.Run(ctx, documentDBLiveK3s, k3smirror.Option())
+	container, err := containerstart.Start(ctx, func() (*k3s.K3sContainer, error) {
+		return k3s.Run(ctx, documentDBLiveK3s, k3smirror.Option())
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("k3s start: %v", err)
 	}

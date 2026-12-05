@@ -5,6 +5,7 @@ package pgready
 import (
 	"context"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"strings"
 	"testing"
@@ -26,9 +27,11 @@ func TestWait_ReadyMeansTheRealServerAcceptsTCP(t *testing.T) {
 	if err := imagepull.EnsureLocal(ctx, testimages.Postgres17Alpine); err != nil {
 		t.Fatal(err)
 	}
-	pg, err := postgres.Run(ctx, testimages.Postgres17Alpine,
-		postgres.WithDatabase("app"), postgres.WithUsername("postgres"), postgres.WithPassword("pw"),
-		testcontainers.WithFiles(slowInit), Wait())
+	pg, err := containerstart.Start(ctx, func() (*postgres.PostgresContainer, error) {
+		return postgres.Run(ctx, testimages.Postgres17Alpine,
+			postgres.WithDatabase("app"), postgres.WithUsername("postgres"), postgres.WithPassword("pw"),
+			testcontainers.WithFiles(slowInit), Wait())
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatal(err)
 	}

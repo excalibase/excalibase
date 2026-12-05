@@ -5,6 +5,7 @@ package k8s
 import (
 	"context"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"maps"
@@ -157,7 +158,9 @@ func (lab *egressLab) startClusterWith(t *testing.T, extra ...testcontainers.Con
 	if err := imagepull.EnsureLocal(lab.ctx, testimages.K3S1316); err != nil {
 		t.Fatal(err)
 	}
-	container, err := k3s.Run(lab.ctx, testimages.K3S1316, append(extra, k3smirror.Option())...)
+	container, err := containerstart.Start(lab.ctx, func() (*k3s.K3sContainer, error) {
+		return k3s.Run(lab.ctx, testimages.K3S1316, append(extra, k3smirror.Option())...)
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("k3s start: %v", err)
 	}

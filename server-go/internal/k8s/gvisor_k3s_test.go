@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"os"
@@ -62,7 +63,9 @@ func startGVisorK3s(t *testing.T, platform string) *gvisorCluster {
 	if err := imagepull.EnsureLocal(ctx, gvisorK3sImage); err != nil {
 		t.Fatal(err)
 	}
-	container, err := k3s.Run(ctx, gvisorK3sImage, testcontainers.WithFiles(gvisorFiles(t, platform)...), k3smirror.Option())
+	container, err := containerstart.Start(ctx, func() (*k3s.K3sContainer, error) {
+		return k3s.Run(ctx, gvisorK3sImage, testcontainers.WithFiles(gvisorFiles(t, platform)...), k3smirror.Option())
+	}, containerstart.Terminate)
 	testcontainers.CleanupContainer(t, container)
 	if err != nil {
 		t.Fatalf("k3s start: %v", err)

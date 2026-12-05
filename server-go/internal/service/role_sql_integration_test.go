@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"net/url"
@@ -55,12 +56,14 @@ func startRolePostgresImage(t *testing.T, image string) *rolePostgres {
 	if err := imagepull.EnsureLocal(ctx, image); err != nil {
 		t.Fatal(err)
 	}
-	pg, err := postgres.Run(ctx, image,
-		postgres.WithDatabase("app"),
-		postgres.WithUsername("postgres"),
-		postgres.WithPassword("p"),
-		pgready.Wait(),
-	)
+	pg, err := containerstart.Start(ctx, func() (*postgres.PostgresContainer, error) {
+		return postgres.Run(ctx, image,
+			postgres.WithDatabase("app"),
+			postgres.WithUsername("postgres"),
+			postgres.WithPassword("p"),
+			pgready.Wait(),
+		)
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("start postgres: %v", err)
 	}

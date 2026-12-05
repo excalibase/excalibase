@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"net"
 	"net/netip"
@@ -92,22 +93,24 @@ func startNATSOnHostPort(t *testing.T, port int) {
 	if err := imagepull.EnsureLocal(ctx, testimages.NATS210Alpine); err != nil {
 		t.Fatal(err)
 	}
-	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        testimages.NATS210Alpine,
-			ExposedPorts: []string{"4222/tcp"},
-			WaitingFor:   wait.ForLog("Server is ready").WithStartupTimeout(60 * time.Second),
-			// The publisher is pointed at its bus before the bus exists, so
-			// the container has to land on the port reserved for it rather
-			// than on one Docker picks.
-			HostConfigModifier: func(hostConfig *container.HostConfig) {
-				hostConfig.PortBindings = network.PortMap{
-					natsContainerPort: []network.PortBinding{{HostIP: loopbackHost, HostPort: strconv.Itoa(port)}},
-				}
+	container, err := containerstart.Start(ctx, func() (testcontainers.Container, error) {
+		return testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+			ContainerRequest: testcontainers.ContainerRequest{
+				Image:        testimages.NATS210Alpine,
+				ExposedPorts: []string{"4222/tcp"},
+				WaitingFor:   wait.ForLog("Server is ready").WithStartupTimeout(60 * time.Second),
+				// The publisher is pointed at its bus before the bus exists, so
+				// the container has to land on the port reserved for it rather
+				// than on one Docker picks.
+				HostConfigModifier: func(hostConfig *container.HostConfig) {
+					hostConfig.PortBindings = network.PortMap{
+						natsContainerPort: []network.PortBinding{{HostIP: loopbackHost, HostPort: strconv.Itoa(port)}},
+					}
+				},
 			},
-		},
-		Started: true,
-	})
+			Started: true,
+		})
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("start nats on port %d: %v", port, err)
 	}

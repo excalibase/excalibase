@@ -5,6 +5,7 @@ package duework_test
 import (
 	"context"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"io"
 	"log"
 	"sync"
@@ -59,8 +60,10 @@ func platformStore(t *testing.T) *pgstore.Store {
 	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		t.Fatal(err)
 	}
-	container, err := postgres.Run(ctx, testimages.Postgres16Alpine,
-		postgres.WithDatabase("platform_test"), postgres.WithUsername("platform"), postgres.WithPassword(password), pgready.Wait())
+	container, err := containerstart.Start(ctx, func() (*postgres.PostgresContainer, error) {
+		return postgres.Run(ctx, testimages.Postgres16Alpine,
+			postgres.WithDatabase("platform_test"), postgres.WithUsername("platform"), postgres.WithPassword(password), pgready.Wait())
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatal(err)
 	}

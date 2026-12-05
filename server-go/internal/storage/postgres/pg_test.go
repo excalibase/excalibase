@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"strings"
@@ -38,12 +39,14 @@ func testStore(t *testing.T) *Store {
 	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		t.Fatal(err)
 	}
-	pgContainer, err := postgres.Run(ctx, testimages.Postgres16Alpine,
-		postgres.WithDatabase("platform_test"),
-		postgres.WithUsername("platform"),
-		postgres.WithPassword(containerPwd),
-		pgready.Wait(),
-	)
+	pgContainer, err := containerstart.Start(ctx, func() (*postgres.PostgresContainer, error) {
+		return postgres.Run(ctx, testimages.Postgres16Alpine,
+			postgres.WithDatabase("platform_test"),
+			postgres.WithUsername("platform"),
+			postgres.WithPassword(containerPwd),
+			pgready.Wait(),
+		)
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("start postgres container: %v", err)
 	}
