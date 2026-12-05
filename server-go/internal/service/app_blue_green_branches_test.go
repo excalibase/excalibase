@@ -97,8 +97,11 @@ func TestPlanStrategy_AnUnreadableLiveSlotFailsThePlanAndTheDeploy(t *testing.T)
 		t.Fatalf("err %v", err)
 	}
 	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-2")
-	if err == nil && deploys.getByID(deploy.ID).Status != apphost.DeployStatusFailed {
-		t.Fatalf("a deploy that cannot read the live slot must not go on: %+v", deploy)
+	if err != nil {
+		t.Fatalf("DeployApp: %v", err)
+	}
+	if got := deploys.getByID(deploy.ID); got.Status != apphost.DeployStatusFailed || !strings.Contains(got.FailureReason, "which copy of the app serves") {
+		t.Fatalf("a deploy that cannot read the live slot must fail saying so: %q %q", got.Status, got.FailureReason)
 	}
 	if called(kube, "Slot:apply") || called(kube, "Slot:flip") {
 		t.Errorf("something ran without knowing which copy serves: %v", kube.Calls)
@@ -234,6 +237,9 @@ func TestRetireEarlierStandbyReport_NeedsAnEarlierDeployAndSaysSoEvenWhenTheWrit
 	current := seedUnfinishedDeploy(t, deploys, app, apphost.DeployStatusRolling)
 	run.plan.state.Deploys = map[k8s.AppSlot]string{}
 	svc.retireEarlierStandbyReport(current, run) // nothing recorded as serving: nothing to retire
+	if got := deploys.getByID(current.ID).Spec.Report; got != nil {
+		t.Errorf("a report was written with nothing to retire: %+v", got)
+	}
 
 	earlier := seedUnfinishedDeploy(t, deploys, app, apphost.DeployStatusRolling)
 	deploys.UpdateReport(earlier.ID, &apphost.DeployReport{Strategy: &apphost.StrategyReport{Phase: apphost.PhaseStandby}})
@@ -346,6 +352,9 @@ func TestStopAndMarkOldSlot_AFailureIsLoggedForTheSweepAndNeverFailsTheDeploy(t 
 	if !strings.Contains(logged(), "stop the old copies") {
 		t.Errorf("stop failure not logged: %q", logged())
 	}
+	if status := deploys.getByID(deploy.ID).Status; status != apphost.DeployStatusRolling {
+		t.Errorf("a failed stop changed the deploy to %q", status)
+	}
 	run.plan.standby = time.Minute
 	kube.Calls = nil
 	svc.stopOldSlotWhenNothingIsKept(ctx, deploy, run)
@@ -450,7 +459,7 @@ func TestStampOldSlotAfterRestart_NeedsAnOldSlotAndLogsAFailedMark(t *testing.T)
 }
 
 func TestRetireExpiredStandbys_SweepsEachNamespaceOnceAndGoesOnPastAFailure(t *testing.T) {
-	svc, _, kube, app := blueGreenService(t, true, nil)
+	svc, _, kube, _ := blueGreenService(t, true, nil)
 	ctx := context.Background()
 	now := time.Now()
 
@@ -495,12 +504,11 @@ func TestRetireExpiredStandbys_SweepsEachNamespaceOnceAndGoesOnPastAFailure(t *t
 		}
 	}
 	if stamps != 1 || retires != 1 {
-		t.Errorf("a namespace slotSweepList twice, and one with no name, were swept %d and %d times: %v", stamps, retires, kube.Calls)
+		t.Errorf("a namespace listed twice, and one with no name, were swept %d and %d times: %v", stamps, retires, kube.Calls)
 	}
 	if out := logged(); !strings.Contains(out, "standby sweep: stamp") || !strings.Contains(out, "retire refused") {
 		t.Errorf("the failures were not logged: %q", out)
 	}
-	_ = app
 }
 
 type slotSweepList struct {
@@ -553,5 +561,21 @@ func TestResume_WaitsOnTheServingCopyAndLeavesTheDeployWhenItCannotTellWhichServ
 	svc.resume(context.Background(), deploys.getByID(pending.ID))
 	if !slices.Contains(kube.Calls, "WaitForAppRollout:"+testDeployNamespace+"/"+k8s.AppObjectName(app.Name)) {
 		t.Errorf("the serving blue copy was not waited on: %v", kube.Calls)
+	}
+}
+
+func TestApplyIdleSlot_ARefusedStepRemovesTheIdleSlotUnderTheLeaseItHolds(t *testing.T) {
+	svc, deploys, kube, app := blueGreenService(t, true, nil)
+	run := slotRun(t, svc, kube, app, 15*time.Minute)
+	deploy := seedUnfinishedDeploy(t, deploys, app, apphost.DeployStatusRolling)
+	kube.SeedSlotDeploy(testDeployNamespace, app.Name, k8s.SlotGreen, deploy.ID)
+	kube.SetSlotError("apply", errSlotStep)
+	// Called alone, with no abortSlot after it: the removal here is what keeps a refused apply from leaving
+	// a second set of copies when abortSlot cannot take the lease (it takes its own, later).
+	if err := svc.applyIdleSlot(context.Background(), deploy, run); !errors.Is(err, errSlotStep) {
+		t.Fatalf("err %v", err)
+	}
+	if _, exists := kube.SlotDeploy(testDeployNamespace, app.Name, k8s.SlotGreen); exists {
+		t.Error("the idle slot was left behind by a refused apply")
 	}
 }
