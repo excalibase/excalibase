@@ -1,7 +1,7 @@
-3359 server-go/cmd/server/main.go
+3360 server-go/cmd/server/main.go
 2078 server-go/internal/service/provisioning.go
 1848 server-go/internal/handler/function.go
-1590 server-go/internal/k8s/mock.go
+1622 server-go/internal/k8s/mock.go
 1468 server-go/internal/handler/function_test.go
 1304 server-go/internal/config/config.go
 1214 server-go/internal/handler/coverage_boost_test.go
@@ -24,7 +24,7 @@
 873 server-go/internal/handler/org.go
 871 server-go/internal/dockerbuilds/runner_test.go
 868 server-go/internal/service/backup_adapter_docker_test.go
-861 server-go/internal/k8s/client.go
+867 server-go/internal/k8s/client.go
 851 server-go/internal/service/project_registration.go
 849 server-go/internal/apphost/postgres_deploy_store_integration_test.go
 848 server-go/cmd/server/route_policy_coverage_test.go
