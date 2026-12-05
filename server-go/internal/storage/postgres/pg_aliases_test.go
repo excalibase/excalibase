@@ -199,7 +199,14 @@ func TestAReadReplicaGetsItsOwnAliasesAndDropsThemOnDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := aliasRows(t, store)
-	if _, left := after["db-arep0001"]; left || after["db-asrc0001"] != "proj-asrc0001" {
-		t.Errorf("deleting the replica must drop only its aliases: %v", after)
+	for _, gone := range []string{"proj-arep0001", "db-arep0001"} {
+		if _, left := after[gone]; left {
+			t.Errorf("the deleted replica still has alias %s: %v", gone, after)
+		}
+	}
+	for _, kept := range []string{"proj-asrc0001", "db-asrc0001"} {
+		if after[kept] != "proj-asrc0001" {
+			t.Errorf("the source lost alias %s: %v", kept, after)
+		}
 	}
 }
