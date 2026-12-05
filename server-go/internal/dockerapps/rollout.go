@@ -167,21 +167,14 @@ func (r *Runtime) WaitForAppRollout(ctx context.Context, namespace, name, deploy
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	watch := newReadiness(r)
-	routedEarly := false
 	for {
 		record, ids, err := r.deployContainers(waitCtx, project, deployID)
 		if err != nil {
 			return err
 		}
 		if record != nil && len(ids) >= record.Pending.Replicas {
-			ready, err := watch.check(waitCtx, ids)
-			if err != nil {
-				return fmt.Errorf("%w: %s %v", k8s.ErrAppRollout, name, err)
-			}
-			if ready {
-				return r.finishRollout(ctx, record, deployID)
-			}
-			if err := r.routeOnceAnswered(ctx, record, deployID, watch, ids, &routedEarly); err != nil {
+			done, err := r.rolloutStep(ctx, waitCtx, name, record, deployID, watch, ids)
+			if done || err != nil {
 				return err
 			}
 		}
@@ -193,12 +186,24 @@ func (r *Runtime) WaitForAppRollout(ctx context.Context, namespace, name, deploy
 	}
 }
 
+// rolloutStep checks a deploy whose containers all exist: done once it is ready and routed, else it may route early.
+func (r *Runtime) rolloutStep(ctx, waitCtx context.Context, name string, record *appRecord, deployID string, watch *readiness, ids []string) (bool, error) {
+	ready, err := watch.check(waitCtx, ids)
+	if err != nil {
+		return true, fmt.Errorf("%w: %s %v", k8s.ErrAppRollout, name, err)
+	}
+	if ready {
+		return true, r.finishRollout(ctx, record, deployID)
+	}
+	return false, r.routeOnceAnswered(ctx, record, deployID, watch, ids)
+}
+
 // routeOnceAnswered moves the route the first time every container of an early-routed deploy has answered.
-func (r *Runtime) routeOnceAnswered(ctx context.Context, record *appRecord, deployID string, watch *readiness, ids []string, routed *bool) error {
-	if !record.Pending.EarlyRoute || *routed || !watch.answered(ids) {
+func (r *Runtime) routeOnceAnswered(ctx context.Context, record *appRecord, deployID string, watch *readiness, ids []string) error {
+	if !record.Pending.EarlyRoute || watch.routed || !watch.answered(ids) {
 		return nil
 	}
-	*routed = true
+	watch.routed = true
 	return r.routeEarly(ctx, record, deployID)
 }
 
