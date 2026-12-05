@@ -81,7 +81,7 @@ func TestDeletingBackupsLeavesThemDueAtOnceSoTheirObjectsAreNotOrphaned(t *testi
 	if got := retainedRowOf(t, store, "bk-del-1"); got.untilMinusDeleted != 0 || got.location != "s3://b/del-1" {
 		t.Fatalf("a deleted backup is due at once and keeps its location for the purge: %+v", got)
 	}
-	due, err := store.DueRetainedServiceBackups(context.Background(), time.Now().Add(time.Second), 10)
+	due, err := store.DueRetainedServiceBackups(context.Background(), 10)
 	if err != nil || len(due) != 1 || due[0].ID != "bk-del-1" {
 		t.Fatalf("due = %v, err = %v", due, err)
 	}
@@ -183,15 +183,101 @@ func TestTheRetainedPurgeStoreListsOnlyDueRowsAndDeletesOne(t *testing.T) {
 	mustExec(t, store, `INSERT INTO retained_service_backups (id, container_id, org_id, container_name, kind, service_id, location, taken_at, retained_until)
 		VALUES ('r-due', 'c1', 'o1', 'n', 'valkey', 'v1', 's3://b/due', now(), now() - interval '1 hour'),
 		       ('r-later', 'c1', 'o1', 'n', 'valkey', 'v1', 's3://b/later', now(), now() + interval '1 hour')`)
-	due, err := store.DueRetainedServiceBackups(context.Background(), time.Now(), 10)
+	due, err := store.DueRetainedServiceBackups(context.Background(), 10)
 	if err != nil || len(due) != 1 || due[0].ID != "r-due" || due[0].Location != "s3://b/due" {
 		t.Fatalf("due = %+v, err = %v", due, err)
+	}
+	if err := store.DeleteRetainedServiceBackup(context.Background(), "r-later"); err != nil {
+		t.Fatal(err)
+	}
+	var kept int
+	mustScan(t, store, &kept, `SELECT count(*) FROM retained_service_backups WHERE id = 'r-later'`)
+	if kept != 1 {
+		t.Fatal("a record whose retention has not ended is never deleted early")
 	}
 	if err := store.DeleteRetainedServiceBackup(context.Background(), "r-due"); err != nil {
 		t.Fatal(err)
 	}
-	due, err = store.DueRetainedServiceBackups(context.Background(), time.Now(), 10)
+	due, err = store.DueRetainedServiceBackups(context.Background(), 10)
 	if err != nil || len(due) != 0 {
 		t.Fatalf("after the delete: %+v %v", due, err)
+	}
+}
+
+// A hundred rows that always fail must not keep a purgeable row out of the batch.
+func TestRowsThatKeepFailingDoNotStarveTheOnesThatCanBePurged(t *testing.T) {
+	store, _ := zeroStore(t, "kh")
+	mustExec(t, store, `INSERT INTO retained_service_backups (id, container_id, org_id, kind, service_id, location, taken_at, retained_until)
+		SELECT 'bad-' || n, 'c1', 'o1', 'valkey', 'v1', 's3://b/bad', now(), now() - interval '2 hours' + n * interval '1 second' FROM generate_series(1, 100) n`)
+	mustExec(t, store, `INSERT INTO retained_service_backups (id, container_id, org_id, kind, service_id, location, taken_at, retained_until)
+		VALUES ('good', 'c1', 'o1', 'valkey', 'v1', 's3://b/good', now(), now() - interval '1 minute')`)
+	ctx := context.Background()
+	first, err := store.DueRetainedServiceBackups(ctx, 100)
+	if err != nil || len(first) != 100 || first[0].ID != "bad-1" {
+		t.Fatalf("setup: the failing rows come first: %d rows, %v", len(first), err)
+	}
+	for _, row := range first {
+		if err := store.RecordRetainedServiceBackupFailure(ctx, row.ID, "provider down", time.Now().Add(time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next, err := store.DueRetainedServiceBackups(ctx, 100)
+	if err != nil || len(next) != 1 || next[0].ID != "good" {
+		t.Fatalf("after a failed pass the good row is in the batch: %+v %v", next, err)
+	}
+	stuck, err := store.StuckRetainedServiceBackups(ctx, 1)
+	if err != nil || stuck != 100 {
+		t.Fatalf("stuck = %d, %v", stuck, err)
+	}
+	if again, _ := store.StuckRetainedServiceBackups(ctx, 2); again != 0 {
+		t.Fatalf("attempts are counted, one failure each: %d", again)
+	}
+	var reason string
+	mustScan(t, store, &reason, `SELECT last_error FROM retained_service_backups WHERE id = 'bad-1'`)
+	if reason != "provider down" {
+		t.Fatalf("last_error = %q", reason)
+	}
+}
+
+// DeleteProject maps a late backup to the typed refusal, and nothing else that names the container.
+func TestDeleteProjectNamesALateBackupButNotOtherForeignKeyFailures(t *testing.T) {
+	cases := map[string]struct {
+		insert   string
+		args     func(container string) []any
+		isBackup bool
+	}{
+		"a backup": {insertBackupSQL, func(container string) []any { return []any{"bk-late", container, "s3://b/late"} }, true},
+		"an app": {`INSERT INTO apps (project_id, id, name, status, version, doc, container_id) VALUES ('db-late', 'a1', 'a1', 'RUNNING', 1, '{}'::jsonb, $1)`,
+			func(container string) []any { return []any{container} }, false},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			store, org := zeroStore(t, "ki")
+			container := containerOnly(t, store, org, "ACTIVE")
+			ctx := context.Background()
+			late, err := store.db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer late.Rollback() //nolint:errcheck // a committed transaction ignores it
+			if _, err := late.ExecContext(ctx, tc.insert, tc.args(container)...); err != nil {
+				t.Fatal(err)
+			}
+			var done sync.WaitGroup
+			var deleteErr error
+			done.Add(1)
+			go func() {
+				defer done.Done()
+				deleteErr = store.WithV2Writer(ctx, func(w storage.ProjectWriter) error { return w.DeleteProject(ctx, container) })
+			}()
+			waitUntilALockWaiterExists(t, store)
+			if err := late.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			done.Wait()
+			if deleteErr == nil || errors.Is(deleteErr, storage.ErrContainerHasBackups) != tc.isBackup {
+				t.Fatalf("err = %v, want the backup refusal: %v", deleteErr, tc.isBackup)
+			}
+		})
 	}
 }

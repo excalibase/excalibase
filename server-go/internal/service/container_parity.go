@@ -32,7 +32,12 @@ type ContainerSweeper interface {
 // RetainedBackupPurger removes the retained service backups of deleted containers once their retention has ended.
 type RetainedBackupPurger interface {
 	PurgeDue(ctx context.Context) (int, error)
+	// Stuck counts the retained backups whose purge has failed over and over.
+	Stuck(ctx context.Context) (int, error)
 }
+
+// RetainedBackupPurgeMetric keys the platform alert raised while retained service backups keep failing to purge.
+const RetainedBackupPurgeMetric = "platform.retained_service_backup_purge"
 
 // ContainerParityJob alerts when the mirror triggers of the previous binary
 // and the projects table disagree, or a trigger recorded an error (EXC-764
@@ -83,6 +88,10 @@ func (j *ContainerParityJob) RunOnce(ctx context.Context) {
 			Timestamp: &domain.FlexTime{Time: now},
 		}
 	})
+	j.notify(ctx, change)
+}
+
+func (j *ContainerParityJob) notify(ctx context.Context, change AlertChange) {
 	if j.notifier != nil && (change.Raised != nil || change.Resolved != nil) {
 		j.notifier.Notify(ctx, change)
 	}
@@ -115,6 +124,26 @@ func (j *ContainerParityJob) purgeBackups(ctx context.Context) {
 	if purged > 0 {
 		log.Printf("retained service backup purge removed %d backups", purged)
 	}
+	j.trackStuckBackups(ctx)
+}
+
+// trackStuckBackups keeps one platform alert open while any retained backup has failed to purge repeatedly.
+// A failed count changes nothing: it says nothing about whether the backups are stuck.
+func (j *ContainerParityJob) trackStuckBackups(ctx context.Context) {
+	stuck, err := j.purger.Stuck(ctx)
+	if err != nil {
+		log.Printf("WARN: count stuck retained service backups: %v", err)
+		return
+	}
+	change := j.alerts.Track("", RetainedBackupPurgeMetric, stuck > 0, func() domain.Alert {
+		now := time.Now()
+		return domain.Alert{
+			ID: fmt.Sprintf("retained-backup-purge-%d", now.UnixNano()), Severity: containerParitySeverity,
+			Message:   fmt.Sprintf("%d retained service backups of deleted projects keep failing to purge (see the last_error of each in the retained backups table)", stuck),
+			Timestamp: &domain.FlexTime{Time: now},
+		}
+	})
+	j.notify(ctx, change)
 }
 
 // Start runs the check now and every interval until stop is called; stop

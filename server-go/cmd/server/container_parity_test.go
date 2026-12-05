@@ -34,8 +34,16 @@ func TestContainerParityCheckIsScheduledOnlyWhereTheStoreCanRead(t *testing.T) {
 // retainedParityStore is a platform store that also holds retained service backups.
 type retainedParityStore struct{ parityStore }
 
-func (retainedParityStore) DueRetainedServiceBackups(context.Context, time.Time, int) ([]storage.RetainedServiceBackup, error) {
+func (retainedParityStore) DueRetainedServiceBackups(context.Context, int) ([]storage.RetainedServiceBackup, error) {
 	return nil, nil
+}
+
+func (retainedParityStore) RecordRetainedServiceBackupFailure(context.Context, string, string, time.Time) error {
+	return nil
+}
+
+func (retainedParityStore) StuckRetainedServiceBackups(context.Context, int) (int, error) {
+	return 0, nil
 }
 
 func (retainedParityStore) DeleteRetainedServiceBackup(context.Context, string) error { return nil }

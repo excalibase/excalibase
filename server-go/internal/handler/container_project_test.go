@@ -143,7 +143,6 @@ func TestDeleteKeepsServiceBackupsUnlessTheCallerSaysOtherwise(t *testing.T) {
 		"default keeps":       {"", storage.KeepBackups, "kept"},
 		"keep true":           {"?keep_backups=true", storage.KeepBackups, "kept"},
 		"keep false deletes":  {"?keep_backups=false", storage.DeleteBackups, "deleted"},
-		"other spelling":      {"?keep_backups=0", storage.DeleteBackups, "deleted"},
 		"unrelated parameter": {"?force=1", storage.KeepBackups, "kept"},
 	}
 	for name, tc := range cases {
@@ -170,7 +169,7 @@ func TestDeleteRefusesAnUnreadableKeepBackupsAnswerBeforeTouchingAnything(t *tes
 	f := newContainerFixture(t, domain.OrgRoleAdmin, 0)
 	id := f.create(t)
 	f.projects.HoldBackups(id)
-	for _, query := range []string{"?keep_backups=maybe", "?keep_backups=", "?keep_backups=true&keep_backups=false"} {
+	for _, query := range []string{"?keep_backups=maybe", "?keep_backups=0", "?keep_backups=1", "?keep_backups=TRUE", "?keep_backups=", "?keep_backups=true&keep_backups=false"} {
 		if w := f.do(http.MethodDelete, "/api/projects/"+id+query, ""); w.Code != http.StatusBadRequest {
 			t.Fatalf("%s: %d %s, want 400", query, w.Code, w.Body)
 		}

@@ -22,6 +22,9 @@ const projectColumns = `id, org_id, owner_id, name, namespace, status, deletion_
 // errContainerIDTaken is a primary key clash: a minted id is minted again, a given one is refused.
 var errContainerIDTaken = fmt.Errorf("%w: id taken", storage.ErrContainerExists)
 
+// serviceBackupsContainerKey is the foreign key from a service backup to its container.
+const serviceBackupsContainerKey = "service_backups_container_id_fkey"
+
 // whatFailed wraps an error with the step that failed.
 const whatFailed = "%s: %w"
 
@@ -246,7 +249,7 @@ func (w *projectWriter) DeleteProject(ctx context.Context, id string) error {
 	}
 	res, err := w.tx.ExecContext(ctx, `DELETE FROM projects WHERE id = $1`, id)
 	var violated *pq.Error
-	if errors.As(err, &violated) && violated.Code == "23503" {
+	if errors.As(err, &violated) && violated.Code == "23503" && violated.Constraint == serviceBackupsContainerKey {
 		return storage.ErrContainerHasBackups // a backup slipped in after the check: the same typed refusal, not a 500
 	}
 	return requireRow(res, err, "delete project container")

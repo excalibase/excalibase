@@ -27,14 +27,15 @@ var ErrContainerHasBackups = errors.New("project container still has service bac
 type BackupChoice int
 
 const (
-	// KeepBackups moves them into the retained table for RetainedServiceBackupPeriod before the purge removes them.
+	// KeepBackups moves them into the retained table, held for RetainedServiceBackupPeriod before the purge removes them.
 	KeepBackups BackupChoice = iota
 	// DeleteBackups moves them into the retained table already due, so the purge removes the records and
 	// their stored objects on its next pass; deleting the rows outright would orphan the objects.
 	DeleteBackups
 )
 
-// RetainedServiceBackupPeriod is how long a deleted container's kept service backups stay restorable.
+// RetainedServiceBackupPeriod is how long a deleted container's kept service backups are held before the purge
+// removes them. Nothing lists or restores them yet, and nothing writes service backups in production yet.
 const RetainedServiceBackupPeriod = 14 * 24 * time.Hour
 
 // ErrContainerExists is a container whose id or legacy id is already taken.
@@ -97,9 +98,9 @@ type ProjectWriteStore interface {
 	BareProjectWriter() ProjectWriter
 }
 
-// RetainedServiceBackup is a service backup record of a deleted container, kept until RetainedUntil so it
-// can still be restored, then purged with its stored object. It carries what a restore needs once the
-// container row is gone.
+// RetainedServiceBackup is a service backup record of a deleted container, held until RetainedUntil and then
+// purged with its stored object. It carries what a later restore would need once the container row is gone;
+// no surface lists or restores it yet. A failed purge counts its Attempts and waits until NextAttemptAt.
 type RetainedServiceBackup struct {
 	ID            string
 	ContainerID   string
@@ -114,12 +115,21 @@ type RetainedServiceBackup struct {
 	TakenAt       time.Time
 	DeletedAt     time.Time
 	RetainedUntil time.Time
+	Attempts      int
+	LastError     string
 }
 
 // RetainedServiceBackupStore is the purge's view of the retained backups.
 type RetainedServiceBackupStore interface {
-	// DueRetainedServiceBackups lists up to limit records whose RetainedUntil is at or before now, oldest first.
-	DueRetainedServiceBackups(ctx context.Context, now time.Time, limit int) ([]RetainedServiceBackup, error)
-	// DeleteRetainedServiceBackup removes one record once its stored object is gone.
+	// DueRetainedServiceBackups lists up to limit records whose retention has ended by the database clock and
+	// whose retry time has come, oldest first. A row that keeps failing waits out its backoff and so never
+	// takes a place in the batch ahead of rows that can be purged.
+	DueRetainedServiceBackups(ctx context.Context, limit int) ([]RetainedServiceBackup, error)
+	// DeleteRetainedServiceBackup removes one record once its stored object is gone; only a record whose
+	// retention has ended is removed.
 	DeleteRetainedServiceBackup(ctx context.Context, id string) error
+	// RecordRetainedServiceBackupFailure counts a failed purge and holds the record back until retryAfter.
+	RecordRetainedServiceBackupFailure(ctx context.Context, id, reason string, retryAfter time.Time) error
+	// StuckRetainedServiceBackups counts the records that have failed at least minAttempts times.
+	StuckRetainedServiceBackups(ctx context.Context, minAttempts int) (int, error)
 }
