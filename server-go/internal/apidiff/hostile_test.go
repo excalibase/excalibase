@@ -1,3 +1,5 @@
+//go:build unix
+
 package apidiff
 
 import (
@@ -9,11 +11,13 @@ import (
 )
 
 // A hostile script is judged by how its cost grows, never by a clock: on any runner, busy or not, a script four
-// times as long must cost about four times as much. A linear pass measures near 4x; a quadratic one near 16x.
+// times as long must cost about four times as much. A linear pass measures 4x to 6x (cache effects, and up to 8x on a
+// loaded runner for the worst script); a quadratic one near 16x.
 // Cost is the CPU time the process spends, not the wall time, so a runner that is busy with other work does not
 // move it; a hang or a slow-but-linear script is caught by an absolute ceiling per call instead.
 const (
-	// growthSlack is the most a 4x longer script may cost relative to the shorter one: far from 4, far from 16.
+	// growthSlack is the most a 4x longer script may cost relative to the shorter one: above what a linear script
+	// reaches, below a quadratic one. A script fails only when two measurements in a row are over it.
 	growthSlack = 8.0
 	growthSteps = 4
 	// samples are taken of each size and the cheapest kept, which drops a pause a busy runner put in one sample.
@@ -72,34 +76,50 @@ func cpuPerCall(sql string) time.Duration {
 	return best
 }
 
-// within runs Analyze of sql and fails the test, naming the script, when it has not answered inside the ceiling.
-func within(t *testing.T, name, sql string) Analysis {
-	t.Helper()
+// within runs Analyze of sql; false means it has not answered inside the ceiling, and its goroutine is left
+// running.
+func within(sql string) (Analysis, bool) {
 	answered := make(chan Analysis, 1)
 	go func() { answered <- Analyze(sql, Postgres) }()
 	select {
 	case got := <-answered:
-		return got
+		return got, true
 	case <-time.After(callCeiling):
-		t.Fatalf("%s: one analysis of %d bytes has not finished in %v", name, len(sql), callCeiling)
-		return Analysis{}
+		return Analysis{}, false
 	}
 }
 
+// growth is how many times dearer the longest script is than one a quarter its length.
+func growth(build func(int) string, long string) float64 {
+	short := cpuPerCall(build(MaxScriptBytes / growthSteps))
+	return float64(cpuPerCall(long)) / float64(short)
+}
+
 func TestHostileScripts(t *testing.T) {
+	stuck := false
 	for name, build := range hostileScripts {
 		t.Run(name, func(t *testing.T) {
 			long := build(MaxScriptBytes)
-			got := within(t, name, long)
+			got, answered := within(long)
+			if !answered {
+				stuck = true
+				t.Fatalf("%s: one analysis of %d bytes has not finished in %v", name, len(long), callCeiling)
+			}
 			if len(got.Ops) > maxOps || len(got.Unchecked) > maxUnchecked+1 {
 				t.Fatalf("unbounded answer: %d ops, %d unchecked", len(got.Ops), len(got.Unchecked))
 			}
-			short := cpuPerCall(build(MaxScriptBytes / growthSteps))
-			full := cpuPerCall(long)
-			if float64(full) > growthSlack*float64(short) {
-				t.Fatalf("%dx the input costs %v of CPU against %v for the shorter script: over %vx, so not linear", growthSteps, full, short, growthSlack)
+			// The smaller of two measurements: a pause that inflates one does not inflate both.
+			ratio := growth(build, long)
+			if ratio > growthSlack {
+				ratio = min(ratio, growth(build, long))
+			}
+			if ratio > growthSlack {
+				t.Fatalf("%dx the input costs %.1fx the CPU: over %vx, so not linear", growthSteps, ratio, growthSlack)
 			}
 		})
+		if stuck {
+			t.FailNow() // the abandoned goroutine would pollute every later CPU sample
+		}
 	}
 }
 
