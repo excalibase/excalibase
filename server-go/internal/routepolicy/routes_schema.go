@@ -88,6 +88,8 @@ func schemaWriteRows() []Row {
 		mysqlCapable(schemaWrite(http.MethodPost, "/query")),
 		mysqlCapable(withNote(schemaWrite(http.MethodPost, "/check"),
 			"reads SQL for what it would lock or break and runs nothing (EXC-933); on the rung that may run it")),
+		mysqlCapable(withNote(schemaWrite(http.MethodPost, "/api-impact"),
+			"reads the catalogue for the GraphQL fields and REST endpoints a list of changes would break and runs nothing (EXC-936); on the rung that may run the change")),
 		refusedOnMySQL(schemaWrite(http.MethodPost, "/extensions"), mysqlNoExtensions),
 		refusedOnMySQL(schemaWrite(http.MethodPost, "/functions"), MySQLNoTrackedFunctions),
 		mysqlCapable(schemaWrite(http.MethodPost, "/indexes")),
