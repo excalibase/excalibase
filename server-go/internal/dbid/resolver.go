@@ -17,7 +17,15 @@ type Options struct {
 	Hit  time.Duration // how long a found id is kept
 	Miss time.Duration // how long an unknown id is kept, short so a new database is seen soon
 	Now  func() time.Time
+
+	MaxEntries    int           // cache bound; misses are evicted before found ids
+	LookupTimeout time.Duration // deadline for one database lookup
 }
+
+const (
+	defaultMaxEntries    = 10000
+	defaultLookupTimeout = 2 * time.Second
+)
 
 type entry struct {
 	key     string
@@ -31,18 +39,30 @@ type Resolver struct {
 	hit     time.Duration
 	miss    time.Duration
 	now     func() time.Time
+	max     int
+	timeout time.Duration
 	mu      sync.Mutex
 	entries map[string]entry
+	// misses counts the remembered unknown ids, so a full cache with none is not walked for one.
+	misses int
+	// scanned counts the entries makeRoom looked at; tests read it.
+	scanned int
 }
 
 // NewResolver builds a Resolver over lookup.
 func NewResolver(lookup Lookup, options Options) *Resolver {
-	resolver := &Resolver{lookup: lookup, hit: options.Hit, miss: options.Miss, now: options.Now, entries: map[string]entry{}}
+	resolver := &Resolver{lookup: lookup, hit: options.Hit, miss: options.Miss, now: options.Now, max: options.MaxEntries, timeout: options.LookupTimeout, entries: map[string]entry{}}
 	if resolver.hit <= 0 {
 		resolver.hit = 30 * time.Second
 	}
 	if resolver.miss <= 0 {
 		resolver.miss = 2 * time.Second
+	}
+	if resolver.max <= 0 {
+		resolver.max = defaultMaxEntries
+	}
+	if resolver.timeout <= 0 {
+		resolver.timeout = defaultLookupTimeout
 	}
 	if resolver.now == nil {
 		resolver.now = time.Now
@@ -59,7 +79,9 @@ func (r *Resolver) Resolve(ctx context.Context, alias string) (string, bool, err
 	if ok && now.Before(cached.expires) {
 		return cached.key, cached.found, nil
 	}
-	key, found, err := r.lookup.DatabaseKey(ctx, alias)
+	lookupCtx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+	key, found, err := r.lookup.DatabaseKey(lookupCtx, alias)
 	if err != nil {
 		return "", false, err
 	}
@@ -68,9 +90,55 @@ func (r *Resolver) Resolve(ctx context.Context, alias string) (string, bool, err
 		ttl = r.hit
 	}
 	r.mu.Lock()
-	r.entries[alias] = entry{key: key, found: found, expires: now.Add(ttl)}
+	r.makeRoom(alias)
+	r.store(alias, entry{key: key, found: found, expires: now.Add(ttl)})
 	r.mu.Unlock()
 	return key, found, nil
+}
+
+func (r *Resolver) size() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.entries)
+}
+
+// store keeps an entry and the count of misses in step.
+// The caller holds the lock.
+func (r *Resolver) store(alias string, e entry) {
+	r.forget(alias)
+	r.entries[alias] = e
+	if !e.found {
+		r.misses++
+	}
+}
+
+// forget drops an entry, if any, and the count with it. The caller holds the lock.
+func (r *Resolver) forget(alias string) {
+	if old, present := r.entries[alias]; present {
+		if !old.found {
+			r.misses--
+		}
+		delete(r.entries, alias)
+	}
+}
+
+// makeRoom frees one slot when the cache is full and alias is new: a remembered miss
+// goes first, since an attacker can mint those at will, then any entry. With no miss
+// held it takes the first entry it meets instead of searching for one.
+// The caller holds the lock.
+func (r *Resolver) makeRoom(alias string) {
+	if _, present := r.entries[alias]; present || len(r.entries) < r.max {
+		return
+	}
+	victim := ""
+	for candidate, cached := range r.entries {
+		r.scanned++
+		victim = candidate
+		if !cached.found || r.misses == 0 {
+			break
+		}
+	}
+	r.forget(victim)
 }
 
 // InvalidateKey forgets every alias of a database, and every remembered miss, so a
@@ -80,7 +148,7 @@ func (r *Resolver) InvalidateKey(key string) {
 	defer r.mu.Unlock()
 	for alias, cached := range r.entries {
 		if !cached.found || cached.key == key {
-			delete(r.entries, alias)
+			r.forget(alias)
 		}
 	}
 }
