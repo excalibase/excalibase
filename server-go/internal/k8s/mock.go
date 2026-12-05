@@ -25,6 +25,7 @@ import (
 // MockClient is a test double for KubeClient.
 type MockClient struct {
 	mu                 sync.Mutex
+	slots              mockSlots
 	Namespaces         map[string]bool
 	NamespaceLabels    map[string]map[string]string
 	CRDs               map[string]*unstructured.Unstructured

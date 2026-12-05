@@ -307,6 +307,10 @@ type App struct {
 	// DeployTimeoutSeconds is how long a deploy waits to become healthy before it is
 	// marked failed and the previous one kept; zero is the platform's default.
 	DeployTimeoutSeconds int `json:"deployTimeoutSeconds,omitempty"`
+	// DeployStrategy is how a deploy reaches traffic: empty or rolling, or blue-green (EXC-918).
+	DeployStrategy string `json:"deployStrategy,omitempty"`
+	// StandbyMinutes is how long a blue-green deploy keeps the old copies warm; zero is the platform's default.
+	StandbyMinutes int `json:"standbyMinutes,omitempty"`
 	// Replicas is 0-3; zero means intentionally stopped.
 	Replicas int `json:"replicas"`
 	// Disk is the app's one persistent volume, when it has one (EXC-523).

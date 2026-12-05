@@ -9,8 +9,34 @@ import (
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+// enumerated is implemented by an input type that limits some of its fields to fixed values; the tool's
+// schema then lists them, so a client offers the choices instead of a free text box.
+type enumerated interface {
+	enums() map[string][]any
+}
+
+// withEnums fills the input schema of a tool whose input names fixed values for some fields.
+func withEnums[In any](definition *mcp.Tool) {
+	var zero In
+	limited, ok := any(zero).(enumerated)
+	if !ok {
+		return
+	}
+	schema, err := jsonschema.For[In](nil)
+	if err != nil {
+		panic(fmt.Sprintf("tool %s: input schema: %v", definition.Name, err))
+	}
+	for field, values := range limited.enums() {
+		if property := schema.Properties[field]; property != nil {
+			property.Enum = values
+		}
+	}
+	definition.InputSchema = schema
+}
 
 // access says which connections a tool is offered on.
 type access int
@@ -57,6 +83,7 @@ func tool[In any](name, description string, level access, run func(context.Conte
 			Name: name, Description: description,
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: level != writeTool},
 		}
+		withEnums[In](definition)
 		mcp.AddTool(server, definition, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
 			c := &call{dispatcher: dispatcher{router: e.router, caller: caller, answered: &[]routeReply{}}, settings: e.settings, probes: e.probes, confirms: e.confirms}
 			if caller.Refused != "" {

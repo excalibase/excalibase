@@ -32,7 +32,9 @@ describe('DeployReportPanel', () => {
         })}
       />,
     );
-    expect(screen.getByTestId('predeploy-running')).toHaveTextContent(/running your pre-deploy command/i);
+    expect(screen.getByTestId('predeploy-running')).toHaveTextContent(
+      /running your pre-deploy command/i,
+    );
     expect(screen.getByTestId('predeploy-running')).toHaveTextContent('5 minutes');
   });
 
@@ -48,12 +50,17 @@ describe('DeployReportPanel', () => {
             exitCode: 3,
             output: 'ERROR: relation "users" already exists',
           },
-          rollback: { outcome: 'nothing-switched', detail: 'The pre-deploy command did not pass, so nothing was switched.' },
+          rollback: {
+            outcome: 'nothing-switched',
+            detail: 'The pre-deploy command did not pass, so nothing was switched.',
+          },
         })}
       />,
     );
     expect(screen.getByTestId('predeploy-result')).toHaveTextContent(/failed with exit code 3/i);
-    expect(screen.getByTestId('predeploy-output')).toHaveTextContent('relation "users" already exists');
+    expect(screen.getByTestId('predeploy-output')).toHaveTextContent(
+      'relation "users" already exists',
+    );
     expect(screen.getByTestId('rollback-outcome')).toHaveTextContent(/nothing was switched/i);
   });
 
@@ -66,7 +73,9 @@ describe('DeployReportPanel', () => {
         })}
       />,
     );
-    expect(screen.getByTestId('predeploy-result')).toHaveTextContent(/did not finish within 90 seconds/i);
+    expect(screen.getByTestId('predeploy-result')).toHaveTextContent(
+      /did not finish within 90 seconds/i,
+    );
     expect(screen.queryByTestId('predeploy-output')).not.toBeInTheDocument();
   });
 
@@ -74,7 +83,13 @@ describe('DeployReportPanel', () => {
     render(
       <DeployReportPanel
         deploy={deploy('succeeded', {
-          preDeploy: { status: 'succeeded', startedAt: '2026-11-29T10:00:00Z', timeoutSeconds: 300, exitCode: 0, output: 'migrated' },
+          preDeploy: {
+            status: 'succeeded',
+            startedAt: '2026-11-29T10:00:00Z',
+            timeoutSeconds: 300,
+            exitCode: 0,
+            output: 'migrated',
+          },
         })}
       />,
     );
@@ -85,24 +100,41 @@ describe('DeployReportPanel', () => {
     ['previous-kept', 'Revision 4 kept serving.', /still serving/i],
     ['restored', 'Revision 4 is running again.', /running again/i],
     ['restore-failed', 'Revision 4 could not be put back: refused', /could not be put back/i],
-    ['nothing-to-restore', 'There was no earlier deploy to go back to. The new copies were stopped.', /nothing was serving before.*stopped/i],
-  ] as const)('an unhealthy rollout with outcome %s says so in plain words', (outcome, detail, expected) => {
-    render(
-      <DeployReportPanel
-        deploy={deploy('failed', { stage: 'rollout', logTail: 'pod-1: panic: no database', rollback: { outcome, detail } })}
-      />,
-    );
-    expect(screen.getByTestId('rollback-outcome')).toHaveTextContent(expected);
-    expect(screen.getByTestId('rollback-outcome')).toHaveTextContent(detail);
-    expect(screen.getByTestId('deploy-log-tail')).toHaveTextContent('panic: no database');
-  });
+    [
+      'nothing-to-restore',
+      'There was no earlier deploy to go back to. The new copies were stopped.',
+      /nothing was serving before.*stopped/i,
+    ],
+  ] as const)(
+    'an unhealthy rollout with outcome %s says so in plain words',
+    (outcome, detail, expected) => {
+      render(
+        <DeployReportPanel
+          deploy={deploy('failed', {
+            stage: 'rollout',
+            logTail: 'pod-1: panic: no database',
+            rollback: { outcome, detail },
+          })}
+        />,
+      );
+      expect(screen.getByTestId('rollback-outcome')).toHaveTextContent(expected);
+      expect(screen.getByTestId('rollback-outcome')).toHaveTextContent(detail);
+      expect(screen.getByTestId('deploy-log-tail')).toHaveTextContent('panic: no database');
+    },
+  );
 
   test('the output is plain text, never markup', () => {
     render(
       <DeployReportPanel
         deploy={deploy('failed', {
           stage: 'pre-deploy',
-          preDeploy: { status: 'failed', startedAt: 'x', timeoutSeconds: 1, exitCode: 1, output: '<img src=x onerror=alert(1)>' },
+          preDeploy: {
+            status: 'failed',
+            startedAt: 'x',
+            timeoutSeconds: 1,
+            exitCode: 1,
+            output: '<img src=x onerror=alert(1)>',
+          },
         })}
       />,
     );
@@ -117,5 +149,71 @@ describe('DeployReportPanel', () => {
   test('a switch under a tenth of a second is not worth a line', () => {
     render(<DeployReportPanel deploy={deploy('succeeded', { switch: { gapMillis: 40 } })} />);
     expect(screen.queryByTestId('switch-gap')).not.toBeInTheDocument();
+  });
+});
+
+describe('DeployReportPanel strategy (EXC-918)', () => {
+  test('a blue-green deploy says until when the old copies stay warm', () => {
+    render(
+      <DeployReportPanel
+        deploy={deploy('succeeded', {
+          strategy: { kind: 'blue-green', phase: 'standby', standbyUntil: '2026-12-06T10:15:00Z' },
+        })}
+      />,
+    );
+    expect(screen.getByTestId('strategy-line')).toHaveTextContent(/blue-green/i);
+    expect(screen.getByTestId('strategy-line')).toHaveTextContent(/old version.*warm until/i);
+  });
+
+  test('a strategy that could not be used says why the deploy rolled', () => {
+    render(
+      <DeployReportPanel
+        deploy={deploy('succeeded', {
+          strategy: { kind: 'rolling', unavailable: 'strategy-unavailable: shape-differs' },
+        })}
+      />,
+    );
+    expect(screen.getByTestId('strategy-line')).toHaveTextContent(/rolling update/i);
+    expect(screen.getByTestId('strategy-line')).toHaveTextContent(/port|ports|database/i);
+  });
+
+  test('an aborted blue-green deploy says the old version never stopped serving', () => {
+    render(
+      <DeployReportPanel
+        deploy={deploy('failed', {
+          stage: 'rollout',
+          strategy: { kind: 'blue-green', phase: 'aborted' },
+          rollback: { outcome: 'previous-kept' },
+        })}
+      />,
+    );
+    expect(screen.getByTestId('strategy-line')).toHaveTextContent(/never served/i);
+  });
+  test('a blue-green deploy that is still starting says the old version keeps serving', () => {
+    render(
+      <DeployReportPanel
+        deploy={deploy('rolling', {
+          stage: 'rollout',
+          strategy: { kind: 'blue-green', phase: 'preparing' },
+        })}
+      />,
+    );
+    expect(screen.getByTestId('strategy-line')).toHaveTextContent(
+      /starting beside the old one, which keeps serving/i,
+    );
+  });
+
+  test('a blue-green deploy that has switched says traffic moved at once and keeps no warm copies', () => {
+    render(
+      <DeployReportPanel
+        deploy={deploy('succeeded', {
+          stage: 'rollout',
+          strategy: { kind: 'blue-green', phase: 'switched' },
+        })}
+      />,
+    );
+    const line = screen.getByTestId('strategy-line');
+    expect(line).toHaveTextContent(/all traffic moved to the new version at once/i);
+    expect(line).not.toHaveTextContent(/warm/i);
   });
 });

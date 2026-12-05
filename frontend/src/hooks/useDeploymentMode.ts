@@ -22,6 +22,7 @@ export type Feature =
   | 'authguest'
   | 'sitepreviews'
   | 'apppreviews'
+  | 'app_blue_green'
   // On only on a single-host Docker/Podman install (EXC-670).
   | 'hostmetrics'
   | 'sitesserver'
@@ -83,6 +84,8 @@ interface ConfigResponse {
   singleHost?: boolean;
   // False when this install runs no function runtime (a single host without one, EXC-965).
   functions?: boolean;
+  // The longest standby an app may ask for after a blue-green switch, in minutes (EXC-918).
+  standbyMaxMinutes?: number;
 }
 
 // Browser tests start the dev server with VITE_FORCE_V2=1 to run the whole suite on
@@ -102,6 +105,14 @@ function useStudioConfig() {
     select: withForcedStudioV2,
     staleTime: Infinity, // mode doesn't change at runtime
   });
+}
+
+const DEFAULT_STANDBY_MAX_MINUTES = 60;
+
+// The longest standby the install allows; an older server names none, so the built-in maximum applies.
+export function useStandbyMaxMinutes(): number {
+  const { data } = useStudioConfig();
+  return data?.standbyMaxMinutes ?? DEFAULT_STANDBY_MAX_MINUTES;
 }
 
 // Functions are offered until the server says it runs no runtime, so an older server keeps its page.

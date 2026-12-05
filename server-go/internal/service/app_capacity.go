@@ -120,6 +120,12 @@ func (s *AppDeployService) appTier(ctx context.Context, app *apphost.App, replic
 // never counted as room. Other deploys still rolling out are charged their
 // full size, since their new pods may not exist yet.
 func (s *AppDeployService) admit(ctx context.Context, namespace string, deploy *apphost.Deploy, tier config.AppTierConfig, replicas int) error {
+	return s.admitSlots(ctx, namespace, deploy, tier, replicas, false)
+}
+
+// admitSlots is admit for a deploy that may run its new version in a second slot: the old copies keep running,
+// so the peak is a whole second set of copies, not one more pod (EXC-918).
+func (s *AppDeployService) admitSlots(ctx context.Context, namespace string, deploy *apphost.Deploy, tier config.AppTierConfig, replicas int, twoSlots bool) error {
 	if replicas == 0 {
 		return nil
 	}
@@ -135,8 +141,12 @@ func (s *AppDeployService) admit(ctx context.Context, namespace string, deploy *
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrAppCapacity, err)
 	}
-	needCPU, needMem, perCPU, perMem := rolloutNeed(live, replicas, podCPU, podMem)
-	needPods := int64(max(live.Count, replicas+rolloutSurge(live)) - live.Count)
+	surge := rolloutSurge(live)
+	if twoSlots {
+		surge = replicas
+	}
+	needCPU, needMem, perCPU, perMem := rolloutNeed(live, replicas, surge, podCPU, podMem)
+	needPods := int64(max(live.Count, replicas+surge) - live.Count)
 	reserved, err := s.reservedByOtherRollouts(deploy, placement)
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrAppCapacity, err)
@@ -209,8 +219,8 @@ func (s *AppDeployService) AdmitNewApps(ctx context.Context, projectID string, r
 	return s.clusterHolds(ctx, placement, need, reserved, "new apps of project "+projectID)
 }
 
-func rolloutNeed(live k8s.AppPods, replicas int, podCPU, podMem int64) (needCPU, needMem, perCPU, perMem int64) {
-	peak := int64(max(live.Count, replicas+rolloutSurge(live)))
+func rolloutNeed(live k8s.AppPods, replicas, surge int, podCPU, podMem int64) (needCPU, needMem, perCPU, perMem int64) {
+	peak := int64(max(live.Count, replicas+surge))
 	perCPU, perMem = max(podCPU, live.MaxCPUMilli), max(podMem, live.MaxMemBytes)
 	return max(peak*perCPU-live.CPUMilli, 0), max(peak*perMem-live.MemBytes, 0), podCPU, podMem
 }
