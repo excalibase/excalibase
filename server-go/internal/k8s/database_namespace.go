@@ -22,9 +22,6 @@ const ContainerLabelKey = "excalibase.io/container"
 const (
 	databasePostgresAppsPolicy = "database-postgres-from-own-apps"
 	databaseMySQLAppsPolicy    = "database-mysql-from-own-apps"
-	// previewLabelKey marks a pull-request preview app's pods; a preview is
-	// disposable and runs unreviewed code, so it never reaches a database.
-	previewLabelKey = "excalibase.io/preview"
 )
 
 var (
@@ -114,10 +111,8 @@ func buildDatabaseOwnAppsPolicy(namespace, containerID, name string, databasePod
 				From: []networkingv1.NetworkPolicyPeer{{
 					NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{ContainerLabelKey: containerID}},
 					PodSelector: &metav1.LabelSelector{
-						MatchLabels: map[string]string{componentLabelKey: appComponentLabel},
-						MatchExpressions: []metav1.LabelSelectorRequirement{{
-							Key: previewLabelKey, Operator: metav1.LabelSelectorOpDoesNotExist,
-						}},
+						MatchLabels:      map[string]string{componentLabelKey: appComponentLabel},
+						MatchExpressions: []metav1.LabelSelectorRequirement{notAPreview()},
 					},
 				}},
 				Ports: []networkingv1.NetworkPolicyPort{{Protocol: &tcp, Port: &value}},

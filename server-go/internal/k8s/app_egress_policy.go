@@ -95,9 +95,7 @@ func buildAppEgressPolicy(namespace string, app *apphost.App, extraDenyCIDRs []s
 	// A preview never gets the project's database from this policy, whatever its record says.
 	if referencesDatabase(app) && !preview {
 		allow = append(allow, appOwnDatabaseRule(), appOwnMySQLRule())
-		if app.PreviewOf == "" {
-			allow = append(allow, appContainerDatabaseRules(containerID)...)
-		}
+		allow = append(allow, appContainerDatabaseRules(containerID)...)
 	}
 	if edge.configured() {
 		allow = append(allow, edge.ciliumEgressRule())
