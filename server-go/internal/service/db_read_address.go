@@ -366,10 +366,15 @@ func (r *DBReadAddressService) holdsReader(ctx context.Context, projectID string
 
 func (r *DBReadAddressService) deleteReaderService(ctx context.Context, inst *domain.DatabaseInstance) error {
 	name := domain.DBReadAddressServiceName(inst.Infra, inst.DBType)
-	if err := r.inner.kube.DeletePublicDBService(ctx, inst.Namespace, name); err != nil {
-		return fmt.Errorf("withdraw database read address: %w", err)
+	for _, service := range []string{name, name + ipv6ServiceSuffix} {
+		if err := r.inner.kube.DeletePublicDBService(ctx, inst.Namespace, service); err != nil {
+			return fmt.Errorf("withdraw database read address: %w", err)
+		}
+		if err := r.inner.awaitServiceGone(ctx, inst.Namespace, service); err != nil {
+			return err
+		}
 	}
-	return r.inner.awaitServiceGone(ctx, inst.Namespace, name)
+	return nil
 }
 
 // readerSpec fronts the operator's replica Service: its selector, copied,

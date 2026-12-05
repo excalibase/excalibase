@@ -122,22 +122,28 @@ func TestDBIPv6RangeContains(t *testing.T) {
 	}
 }
 
-func TestDBIPv6ServiceSourceRangesKeepsEachFamilyToItself(t *testing.T) {
+func TestDBIPv6ServiceRenderingKeepsEachFamilyToItself(t *testing.T) {
 	cases := []struct {
 		name     string
 		ranges   []string
 		enforced bool
+		deny     bool
 		want     []string
+		wantDeny bool
 	}{
-		{"no list renders open, as the IPv4 Service does", nil, false, nil},
-		{"allow any renders open", nil, true, nil},
-		{"IPv4-only list keeps IPv6 closed", []string{"198.51.100.7/32"}, true, []string{DBIPv6ClosedSourceRange}},
-		{"IPv6 entries are kept, IPv4 ones dropped", []string{"198.51.100.7/32", "2001:db8:1::/48"}, true, []string{"2001:db8:1::/48"}},
+		{"no list renders open, as the IPv4 Service does", nil, false, false, nil, false},
+		{"allow any renders open", nil, true, false, nil, false},
+		{"IPv4-only list keeps IPv6 closed", []string{"198.51.100.7/32"}, true, false, []string{DBIPv6ClosedSourceRange}, false},
+		{"IPv6 entries are kept, IPv4 ones dropped", []string{"198.51.100.7/32", "2001:db8:1::/48"}, true, false, []string{"2001:db8:1::/48"}, false},
+		{"an IPv4 ban leaves IPv6 open", []string{"198.51.100.7/32"}, true, true, nil, false},
+		{"an IPv6 ban is a deny list of IPv6 entries only", []string{"2001:db8:dead::5/128"}, true, true, []string{"2001:db8:dead::5/128"}, true},
+		{"a mixed ban keeps only its IPv6 entries as denied", []string{"198.51.100.7/32", "2001:db8:dead::5/128"}, true, true, []string{"2001:db8:dead::5/128"}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := DBIPv6ServiceSourceRanges(tc.ranges, tc.enforced); !slices.Equal(got, tc.want) {
-				t.Fatalf("ranges = %v, want %v", got, tc.want)
+			got, deny := DBIPv6ServiceRendering(tc.ranges, tc.enforced, tc.deny)
+			if !slices.Equal(got, tc.want) || deny != tc.wantDeny {
+				t.Fatalf("ranges = %v deny = %v, want %v %v", got, deny, tc.want, tc.wantDeny)
 			}
 		})
 	}

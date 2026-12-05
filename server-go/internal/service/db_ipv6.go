@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/netip"
+	"sync"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -59,6 +60,8 @@ type DBIPv6Config struct {
 }
 
 type dbIPv6 struct {
+	// warned holds the projects whose missing DNS client was already logged.
+	warned         sync.Map
 	config         DBIPv6Config
 	addressTimeout time.Duration
 	addressPoll    time.Duration
@@ -87,8 +90,22 @@ func (d *dbIPv6) unavailable() error {
 
 // allocateIPv6 takes the project's address before any Service is rendered, so
 // a refusal leaves nothing half-published. Flag off: none, and any address
-// still held from before is retired.
-func (s *DBEndpointService) allocateIPv6(ctx context.Context, inst *domain.DatabaseInstance) (string, error) {
+// still held from before is retired. While the database is isolated its IPv6
+// Services and AAAA are withdrawn and the address stays held (EXC-921).
+//
+// strict is the customer's own enable: a refusal is returned. Every other
+// publish (resume, allow-list, ban, isolation) keeps rendering IPv4 when IPv6
+// cannot be set up, and logs why.
+func (s *DBEndpointService) allocateIPv6(ctx context.Context, inst *domain.DatabaseInstance, strict bool) (string, error) {
+	address, err := s.allocateIPv6Address(ctx, inst)
+	if err != nil && !strict {
+		log.Printf("ERROR: IPv6 for %s skipped, IPv4 is published: %v", inst.ProjectID, err)
+		return "", nil
+	}
+	return address, err
+}
+
+func (s *DBEndpointService) allocateIPv6Address(ctx context.Context, inst *domain.DatabaseInstance) (string, error) {
 	if s.ipv6 == nil {
 		return "", nil
 	}
@@ -99,20 +116,40 @@ func (s *DBEndpointService) allocateIPv6(ctx context.Context, inst *domain.Datab
 		log.Printf("ERROR: IPv6 for %s refused: %v", inst.ProjectID, reason)
 		return "", ErrDBIPv6Unavailable
 	}
+	isolated, err := s.isolated(ctx, inst.ProjectID)
+	if err != nil {
+		return "", err
+	}
+	if isolated {
+		return "", s.suspendIPv6(ctx, inst)
+	}
 	address, err := s.ipv6.config.Store.AllocateDatabaseIPv6(ctx, inst.ProjectID, s.ipv6.config.Range, s.quarantine)
+	if errors.Is(err, domain.ErrDBIPv6Exhausted) {
+		log.Printf("ERROR: IPv6 pool exhausted for %s: widen EXCALIBASE_DB_IPV6_POOL or wait for the quarantine to lapse", inst.ProjectID)
+		return "", domain.ErrDBIPv6Exhausted
+	}
 	if err != nil {
 		return "", fmt.Errorf("allocate the database's IPv6 address: %w", err)
 	}
 	return address.String(), nil
 }
 
-// publishIPv6 renders the IPv6 Services, confirms their address and source
-// ranges, then writes the name's records.
-func (s *DBEndpointService) publishIPv6(ctx context.Context, inst *domain.DatabaseInstance, address string, port, mongoPort int, policy sourcePolicy) error {
+// publishIPv6 renders the IPv6 mirror of each IPv4 Service given (the primary
+// ports and the read port), confirms their address and source ranges, then
+// writes the name's records.
+func (s *DBEndpointService) publishIPv6(ctx context.Context, inst *domain.DatabaseInstance, address string, specs []k8s.PublicDBServiceSpec, policy sourcePolicy) error {
 	if address == "" {
 		return nil
 	}
-	for _, spec := range s.ipv6Specs(inst, address, port, mongoPort, policy) {
+	if err := s.mirrorIPv6(ctx, inst, address, specs, policy); err != nil {
+		return err
+	}
+	return s.writeIPv6Records(ctx, inst, address)
+}
+
+// mirrorIPv6 renders and confirms the IPv6 Service of each spec.
+func (s *DBEndpointService) mirrorIPv6(ctx context.Context, inst *domain.DatabaseInstance, address string, specs []k8s.PublicDBServiceSpec, policy sourcePolicy) error {
+	for _, spec := range s.ipv6Mirror(inst, address, specs, policy) {
 		if err := s.ensureIPv6Service(ctx, inst.Namespace, spec); err != nil {
 			return err
 		}
@@ -120,23 +157,48 @@ func (s *DBEndpointService) publishIPv6(ctx context.Context, inst *domain.Databa
 			return err
 		}
 	}
-	return s.writeIPv6Records(ctx, inst, address)
+	return nil
 }
 
-// ipv6Specs mirrors each IPv4 Service onto the database's own address. Each
-// family admits only its own sources; see domain.DBIPv6ServiceSourceRanges.
-func (s *DBEndpointService) ipv6Specs(inst *domain.DatabaseInstance, address string, port, mongoPort int, policy sourcePolicy) []k8s.PublicDBServiceSpec {
-	specs := s.publicSpecs(inst, port, mongoPort)
-	for i := range specs {
-		specs[i].Name += ipv6ServiceSuffix
-		specs[i].AddressPool = s.ipv6.config.MetalLBPool
-		specs[i].SharedIPKey = inst.ProjectID + ipv6ServiceSuffix
-		specs[i].IPv6Address = address
-		specs[i].StandardPort = standardPort(specs[i])
-		specs[i].SourceRanges = domain.DBIPv6ServiceSourceRanges(policy.ranges, policy.enforced)
-		specs[i].NoNodePorts = policy.noNodePorts
+// publishReaderIPv6 mirrors the read port onto the database's IPv6 address
+// when it holds one, so a client that tries IPv6 first is not left to hang.
+func (s *DBEndpointService) publishReaderIPv6(ctx context.Context, inst *domain.DatabaseInstance, spec k8s.PublicDBServiceSpec, policy sourcePolicy) error {
+	if !s.ipv6On(ctx) {
+		return nil
 	}
-	return specs
+	isolated, err := s.isolated(ctx, inst.ProjectID)
+	if err != nil || isolated {
+		return err
+	}
+	address, err := s.heldIPv6(ctx, inst.ProjectID)
+	if err != nil || address == "" {
+		return err
+	}
+	return s.mirrorIPv6(ctx, inst, address, []k8s.PublicDBServiceSpec{spec}, policy)
+}
+
+// ipv6Mirror puts each IPv4 Service on the database's own address. Each
+// family admits only its own sources; see domain.DBIPv6ServiceRendering. Only
+// the primary Services also answer on the protocol's standard port: the read
+// port keeps its own port, the standard one being the primary's.
+func (s *DBEndpointService) ipv6Mirror(inst *domain.DatabaseInstance, address string, specs []k8s.PublicDBServiceSpec, policy sourcePolicy) []k8s.PublicDBServiceSpec {
+	ranges, deny := domain.DBIPv6ServiceRendering(policy.ranges, policy.enforced, policy.deny)
+	mirrored := make([]k8s.PublicDBServiceSpec, 0, len(specs))
+	for _, spec := range specs {
+		isReader := spec.Name == domain.DBReadAddressServiceName(inst.Infra, inst.DBType)
+		spec.Name += ipv6ServiceSuffix
+		spec.AddressPool = s.ipv6.config.MetalLBPool
+		spec.SharedIPKey = publicServiceName(inst) + ipv6ServiceSuffix
+		spec.IPv6Address = address
+		spec.StandardPort = 0
+		if !isReader {
+			spec.StandardPort = standardPort(spec)
+		}
+		spec.SourceRanges, spec.DenySourceRanges = ranges, deny
+		spec.NoNodePorts = policy.noNodePorts
+		mirrored = append(mirrored, spec)
+	}
+	return mirrored
 }
 
 // standardPort is the protocol's usual port, told apart by the pod port the Service forwards to.

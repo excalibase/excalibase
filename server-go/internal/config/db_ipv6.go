@@ -1,11 +1,14 @@
 package config
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 // DBIPv6 is where each public database's own IPv6 address comes from (EXC-925):
@@ -59,6 +62,20 @@ func (d DBIPv6) validate() error {
 	}
 	if _, err := d.Range(); err != nil {
 		return fmt.Errorf("EXCALIBASE_DB_IPV6: %w", err)
+	}
+	return nil
+}
+
+// CheckDBIPv6 refuses to start with FEATURE_DBIPV6 on and what an IPv6 address
+// needs missing: the four range variables and the DNS token for the AAAA
+// record. Without them every publish would be refused. A single host renders
+// no Service, so it needs none.
+func (c AppConfig) CheckDBIPv6() error {
+	if c.ProvisionerMode != "k8s" || !c.Features().Enabled(context.Background(), features.DBIPv6) {
+		return nil
+	}
+	if !c.DBIPv6.set() || !c.DBIsolation.DNSConfigured() {
+		return errors.New("FEATURE_DBIPV6 needs EXCALIBASE_DB_IPV6_PREFIX, _POOL, _NODE_ADDRESSES and _METALLB_POOL and the DNS token (EXCALIBASE_DB_ISOLATION_DNS_TOKEN, _DNS_ZONE_ID)")
 	}
 	return nil
 }

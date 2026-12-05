@@ -264,7 +264,7 @@ func (s *DBEndpointService) applyToServices(ctx context.Context, inst *domain.Da
 	if err != nil {
 		return err
 	}
-	return s.publishServicesWith(ctx, inst, endpoint.Port, mongoPort, policy)
+	return s.publishServicesWith(ctx, inst, endpoint.Port, mongoPort, policy, false)
 }
 
 func (s *DBEndpointService) allowListView(ctx context.Context, list domain.DBSourceAllowList) (DBAllowListView, error) {

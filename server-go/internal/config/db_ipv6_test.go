@@ -3,9 +3,11 @@ package config
 import (
 	"errors"
 	"net/netip"
+	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 const (
@@ -98,4 +100,29 @@ func mustAddr(t *testing.T, text string) netip.Addr {
 		t.Fatal(err)
 	}
 	return addr
+}
+
+func TestDBIPv6RefusesToStartWithoutWhatItNeeds(t *testing.T) {
+	on := []features.Feature{features.DBIPv6}
+	withDNS := DBIsolation{DNSToken: "t", DNSZoneID: "0123456789abcdef0123456789abcdef"}
+	tests := map[string]struct {
+		cfg     AppConfig
+		wantErr bool
+	}{
+		"flag on, nothing configured":     {AppConfig{ProvisionerMode: "k8s", DarkFeatures: on}, true},
+		"flag on, range but no DNS token": {AppConfig{ProvisionerMode: "k8s", DarkFeatures: on, DBIPv6: fullDBIPv6()}, true},
+		"flag on, DNS token but no range": {AppConfig{ProvisionerMode: "k8s", DarkFeatures: on, DBIsolation: withDNS}, true},
+		"flag on, both":                   {AppConfig{ProvisionerMode: "k8s", DarkFeatures: on, DBIPv6: fullDBIPv6(), DBIsolation: withDNS}, false},
+		"flag off, nothing configured":    {AppConfig{ProvisionerMode: "k8s"}, false},
+		"flag on, single host":            {AppConfig{ProvisionerMode: "docker", DarkFeatures: on}, false},
+	}
+	for name, tc := range tests {
+		err := tc.cfg.CheckDBIPv6()
+		if (err != nil) != tc.wantErr {
+			t.Errorf("%s: err = %v, want error %v", name, err, tc.wantErr)
+		}
+		if err != nil && !strings.Contains(err.Error(), "FEATURE_DBIPV6") {
+			t.Errorf("%s: %v does not name the flag", name, err)
+		}
+	}
 }

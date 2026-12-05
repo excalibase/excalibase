@@ -132,6 +132,8 @@ type DBEndpointService struct {
 	pools          storage.DBAddressPoolStore
 	quarantinePool string
 	defaultPool    string
+	// quarantineAddress is the isolation's address; an A record is never pinned to it.
+	quarantineAddress string
 	// isolationDNS removes an isolated project's record when it is deleted.
 	isolationDNS DBHostRecords
 	// extraSpecs lists public Services beside the project's own (the read port) so the
@@ -311,7 +313,7 @@ func (s *DBEndpointService) SetPublic(ctx context.Context, projectID string, pub
 		mongoPort = mongo.Port
 	}
 	if servableNow(inst.Status) {
-		if err := s.ensureObserved(ctx, inst, endpoint.Port, mongoPort); err != nil {
+		if err := s.ensureObserved(ctx, inst, endpoint.Port, mongoPort, true); err != nil {
 			return DBEndpointView{}, err
 		}
 	}
@@ -432,7 +434,7 @@ func (s *DBEndpointService) Publish(ctx context.Context, inst *domain.DatabaseIn
 	if err != nil {
 		return err
 	}
-	return s.ensureObserved(ctx, inst, endpoint.Port, mongoPort)
+	return s.ensureObserved(ctx, inst, endpoint.Port, mongoPort, false)
 }
 
 // mongoPort is the port the project's gateway is published on, or zero for a
@@ -520,11 +522,11 @@ func (s *DBEndpointService) releasePorts(ctx context.Context, inst *domain.Datab
 // create that was accepted but did not produce a Service is a failure, not a
 // success. A mongoPort of zero means the project has no Mongo endpoint, and
 // none is created.
-func (s *DBEndpointService) ensureObserved(ctx context.Context, inst *domain.DatabaseInstance, port, mongoPort int) error {
+func (s *DBEndpointService) ensureObserved(ctx context.Context, inst *domain.DatabaseInstance, port, mongoPort int, strictIPv6 bool) error {
 	if err := s.openIngress(ctx, inst, mongoPort); err != nil {
 		return err
 	}
-	if err := s.publishServices(ctx, inst, port, mongoPort); err != nil {
+	if err := s.publishServices(ctx, inst, port, mongoPort, strictIPv6); err != nil {
 		return s.closeIngressIfUnpublished(ctx, inst, err)
 	}
 	return nil
@@ -548,16 +550,16 @@ func (s *DBEndpointService) closeIngressIfUnpublished(ctx context.Context, inst 
 
 // publishServices creates the project's Services, carrying its allow-list,
 // and confirms they exist.
-func (s *DBEndpointService) publishServices(ctx context.Context, inst *domain.DatabaseInstance, port, mongoPort int) error {
+func (s *DBEndpointService) publishServices(ctx context.Context, inst *domain.DatabaseInstance, port, mongoPort int, strictIPv6 bool) error {
 	policy, err := s.servicePolicy(ctx, inst.ProjectID)
 	if err != nil {
 		return err
 	}
-	return s.publishServicesWith(ctx, inst, port, mongoPort, policy)
+	return s.publishServicesWith(ctx, inst, port, mongoPort, policy, strictIPv6)
 }
 
-func (s *DBEndpointService) publishServicesWith(ctx context.Context, inst *domain.DatabaseInstance, port, mongoPort int, policy sourcePolicy) error {
-	ipv6Address, err := s.allocateIPv6(ctx, inst)
+func (s *DBEndpointService) publishServicesWith(ctx context.Context, inst *domain.DatabaseInstance, port, mongoPort int, policy sourcePolicy, strictIPv6 bool) error {
+	ipv6Address, err := s.allocateIPv6(ctx, inst, strictIPv6)
 	if err != nil {
 		return err
 	}
@@ -574,7 +576,7 @@ func (s *DBEndpointService) publishServicesWith(ctx context.Context, inst *domai
 			return err
 		}
 	}
-	return s.publishIPv6(ctx, inst, ipv6Address, port, mongoPort, policy)
+	return s.publishIPv6(ctx, inst, ipv6Address, specs, policy)
 }
 
 // publishWithPolicy creates one Service carrying the project's access policy and,
@@ -596,7 +598,10 @@ func (s *DBEndpointService) publishUnderPolicy(ctx context.Context, inst *domain
 	if err != nil {
 		return err
 	}
-	return s.publishWithPolicy(ctx, inst, spec, policy)
+	if err := s.publishWithPolicy(ctx, inst, spec, policy); err != nil {
+		return err
+	}
+	return s.publishReaderIPv6(ctx, inst, spec, policy)
 }
 
 // openIngress lets outside traffic through the project's namespace isolation

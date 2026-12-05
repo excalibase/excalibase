@@ -184,7 +184,7 @@ func TestDBIPv6_PublishGivesTheDatabaseItsOwnAddressThenItsRecords(t *testing.T)
 	got := h.ipv6Service(t)
 	want := k8s.PublicDBServiceSpec{
 		Name: domain.DBEndpointServiceName(domain.NewInfraNames(endpointProject)) + ipv6ServiceSuffix, Port: v4.Port,
-		ReadWriteService: v4.ReadWriteService, SharedIPKey: endpointProject + ipv6ServiceSuffix,
+		ReadWriteService: v4.ReadWriteService, SharedIPKey: publicServiceName(h.instance) + ipv6ServiceSuffix,
 		AddressPool: ipv6MetalLBPool, ProjectID: endpointProject, IPv6Address: address, StandardPort: postgresPort,
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -394,7 +394,7 @@ func TestDBIPv6_AMySQLProjectAnswersOnItsStandardPort(t *testing.T) {
 	h := newIPv6Harness(t, true)
 	inst := endpointInstance("ACTIVE")
 	inst.DBType = domain.MySQL
-	specs := h.svc.ipv6Specs(inst, "2001:db8:0:2a:db00::2", 30001, 0, sourcePolicy{})
+	specs := h.svc.ipv6Mirror(inst, "2001:db8:0:2a:db00::2", h.svc.publicSpecs(inst, 30001, 0), sourcePolicy{})
 	if len(specs) != 1 || specs[0].StandardPort != mysqlPort || specs[0].Name != inst.ProjectID+"-mysql-public"+ipv6ServiceSuffix {
 		t.Fatalf("specs = %+v", specs)
 	}
@@ -408,44 +408,6 @@ func TestDBIPv6_AnAllocationFailureCreatesNoIPv6Service(t *testing.T) {
 	}
 	if _, ok := h.kube.PublicDBServices[ipv6ServiceKey()]; ok {
 		t.Fatal("no IPv6 Service without an address")
-	}
-}
-
-// An AAAA at the name ends the wildcard A for it, so a restore must point the
-// name's own A back at the shared address instead of deleting it.
-func TestDBIPv6_IsolateAndRestoreKeepTheNameReachableOverIPv4(t *testing.T) {
-	h := newIsolationHarness(t)
-	flags := &switchableFlags{on: map[features.Feature]bool{features.DBIPv6: true}}
-	h.svc.UseIPv6(DBIPv6Config{
-		Store: newFakeIPv6Store(), Range: testIPv6Range(t), MetalLBPool: ipv6MetalLBPool, DNS: h.dns, Flags: flags,
-	})
-	h.svc.ipv6.addressTimeout, h.svc.ipv6.addressPoll = 20*time.Millisecond, time.Millisecond
-	ctx := context.Background()
-	if err := h.svc.Publish(ctx, h.instance); err != nil {
-		t.Fatal(err)
-	}
-	ipv6 := h.dns.aaaa[isolationHost]
-	if ipv6 == "" || h.dns.records[isolationHost] != defaultEdgeAddress {
-		t.Fatalf("before: A %q, AAAA %q", h.dns.records[isolationHost], ipv6)
-	}
-	if _, err := h.isolation.Isolate(ctx, endpointProject); err != nil {
-		t.Fatal(err)
-	}
-	if h.dns.records[isolationHost] != isolationAddress || h.dns.aaaa[isolationHost] != ipv6 {
-		t.Fatalf("isolated: A %q, AAAA %q", h.dns.records[isolationHost], h.dns.aaaa[isolationHost])
-	}
-	if spec := h.rendered(t, domain.DBEndpointServiceName(domain.NewInfraNames(endpointProject))+ipv6ServiceSuffix); spec.AddressPool != ipv6MetalLBPool {
-		t.Fatalf("the IPv6 Service stays on its own pool, got %q", spec.AddressPool)
-	}
-	result, err := h.isolation.Restore(ctx, endpointProject)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if h.dns.records[isolationHost] != defaultEdgeAddress || result.DNSAddress != defaultEdgeAddress {
-		t.Fatalf("restored: A %q (result %q), want the shared address kept as the name's own A", h.dns.records[isolationHost], result.DNSAddress)
-	}
-	if h.dns.aaaa[isolationHost] != ipv6 {
-		t.Fatal("the AAAA record is untouched by isolation")
 	}
 }
 

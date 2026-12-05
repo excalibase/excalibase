@@ -41,12 +41,14 @@ func (s *DBEndpointService) writeIPv6Records(ctx context.Context, inst *domain.D
 }
 
 // pointOwnARecord gives the name an A record at the address its IPv4 Service
-// answers on, read back from the Service and then from DNS.
+// answers on, read back from the Service and then from DNS. It waits for an
+// address off the quarantine address, so a Service still moving back from an
+// isolation never pins the name there.
 func (s *DBEndpointService) pointOwnARecord(ctx context.Context, inst *domain.DatabaseInstance, host string) error {
 	var ipv4 string
 	err := s.awaitServiceAddress(ctx, inst.Namespace, publicServiceName(inst), func(got string) bool {
 		ipv4 = got
-		return got != ""
+		return got != "" && got != s.quarantineAddress
 	})
 	if err != nil {
 		return err
@@ -108,7 +110,10 @@ func (s *DBEndpointService) withdrawIPv6Services(ctx context.Context, inst *doma
 
 // ipv6ServiceNames are every IPv6 Service the project can have.
 func ipv6ServiceNames(inst *domain.DatabaseInstance) []string {
-	names := []string{publicServiceName(inst) + ipv6ServiceSuffix}
+	names := []string{
+		publicServiceName(inst) + ipv6ServiceSuffix,
+		domain.DBReadAddressServiceName(inst.Infra, inst.DBType) + ipv6ServiceSuffix,
+	}
 	if inst.DocumentDB {
 		names = append(names, domain.DBEndpointMongoServiceName(inst.Infra)+ipv6ServiceSuffix)
 	}
@@ -127,13 +132,40 @@ func (s *DBEndpointService) retireIPv6(ctx context.Context, inst *domain.Databas
 		return err
 	}
 	if s.ipv6.config.DNS == nil {
-		log.Printf("ERROR: %s keeps IPv6 %s: no DNS client to remove its records with", inst.ProjectID, address)
+		s.ipv6.warnNoDNS(inst.ProjectID, address)
 		return nil
 	}
 	if err := s.clearIPv6Records(ctx, inst); err != nil {
 		return err
 	}
 	return s.ipv6.config.Store.ReleaseDatabaseIPv6(ctx, inst.ProjectID, time.Now())
+}
+
+// warnNoDNS says once per project that its IPv6 address cannot be released.
+func (d *dbIPv6) warnNoDNS(projectID, address string) {
+	if _, seen := d.warned.LoadOrStore(projectID, true); !seen {
+		log.Printf("WARN: %s keeps IPv6 %s: no DNS client to remove its records with", projectID, address)
+	}
+}
+
+// suspendIPv6 takes the database's IPv6 Services and AAAA down while it is
+// isolated, keeping its address held for the restore (EXC-921).
+func (s *DBEndpointService) suspendIPv6(ctx context.Context, inst *domain.DatabaseInstance) error {
+	address, err := s.heldIPv6(ctx, inst.ProjectID)
+	if err != nil || address == "" {
+		return err
+	}
+	if err := s.withdrawIPv6Services(ctx, inst); err != nil {
+		return err
+	}
+	host, err := domain.DBEndpointHost(inst.ProjectID, s.domainSuffix)
+	if err != nil {
+		return err
+	}
+	if err := s.ipv6.config.DNS.ClearHostIPv6(ctx, host); err != nil {
+		return fmt.Errorf("remove the AAAA record of %s: %w", host, err)
+	}
+	return nil
 }
 
 // clearIPv6Records removes the AAAA record, then the name's own A record

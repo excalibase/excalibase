@@ -16,11 +16,11 @@ import (
 
 var _ storage.DBIPv6AddressStore = (*Store)(nil)
 
-// dbIPv6LockSpace serializes IPv6 allocations (EXC-925) in an advisory key
-// space of their own, apart from the port allocator's.
 const errReadUsedIPv6 = "read used database IPv6 addresses: %w"
 
 const (
+	// dbIPv6LockSpace serializes IPv6 allocations (EXC-925) in an advisory key
+	// space of their own, apart from the port allocator's.
 	dbIPv6LockSpace = 925
 	dbIPv6LockKey   = 0
 )
@@ -135,9 +135,11 @@ SELECT host(address) FROM database_ipv6_quarantine WHERE address <<= $1::cidr AN
 		if err := rows.Scan(&text); err != nil {
 			return netip.Addr{}, fmt.Errorf(errReadUsedIPv6, err)
 		}
-		if address, err := netip.ParseAddr(text); err == nil {
-			used[address] = true
+		address, err := netip.ParseAddr(text)
+		if err != nil {
+			return netip.Addr{}, fmt.Errorf("read used database IPv6 address %q: %w", text, err)
 		}
+		used[address] = true
 	}
 	if err := rows.Err(); err != nil {
 		return netip.Addr{}, fmt.Errorf(errReadUsedIPv6, err)

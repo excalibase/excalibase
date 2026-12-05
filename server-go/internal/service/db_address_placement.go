@@ -29,6 +29,10 @@ func (s *DBEndpointService) UseAddressPools(pools storage.DBAddressPoolStore, qu
 	s.pools, s.quarantinePool, s.defaultPool = pools, quarantinePool, defaultPool
 }
 
+// UseQuarantineAddress names the isolation's address, so a name's own A record
+// is never written from a Service still answering on it (EXC-925).
+func (s *DBEndpointService) UseQuarantineAddress(address string) { s.quarantineAddress = address }
+
 // UseIsolationDNS lets a teardown remove the record an isolated database
 // left in the zone (EXC-921).
 func (s *DBEndpointService) UseIsolationDNS(records DBHostRecords) { s.isolationDNS = records }

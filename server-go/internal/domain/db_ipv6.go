@@ -16,8 +16,9 @@ import (
 // cannot be used as given.
 var ErrInvalidDBIPv6Range = errors.New("invalid database IPv6 range")
 
-// ErrDBIPv6Exhausted is a pool with no free address left.
-var ErrDBIPv6Exhausted = errors.New("no free IPv6 address is left for databases; widen the pool or wait for the quarantine")
+// ErrDBIPv6Exhausted is a pool with no free address left. The text is what a
+// customer may read; the operator's detail is logged where it is met.
+var ErrDBIPv6Exhausted = errors.New("no IPv6 address is available for this database right now; try again later")
 
 // DBIPv6ClosedSourceRange keeps a database's IPv6 Service closed when its
 // allow-list names only IPv4 sources: RFC 6666's discard-only prefix, which no
@@ -155,13 +156,16 @@ func interfaceID(addr netip.Addr) uint64 {
 	return binary.BigEndian.Uint64(bytes[8:])
 }
 
-// DBIPv6ServiceSourceRanges is what a database's IPv6 Service admits, given the
-// ranges its IPv4 Service carries: nothing listed admits every address on both
-// families, as before; a list keeps only its IPv6 entries, and a list with
-// none keeps IPv6 closed rather than open to everyone.
-func DBIPv6ServiceSourceRanges(ranges []string, enforced bool) []string {
+// DBIPv6ServiceRendering is what a database's IPv6 Service carries, given the
+// ranges its IPv4 Service carries and whether they are an allow list or a deny
+// list. Nothing listed admits every address on both families, as before.
+// An allow list keeps only its IPv6 entries, and one with none keeps IPv6
+// closed rather than open to everyone. A deny list keeps only its IPv6
+// entries as denied; one with none leaves IPv6 open, since banning an IPv4
+// address must neither close IPv6 to everyone nor turn the list into an allow list.
+func DBIPv6ServiceRendering(ranges []string, enforced, deny bool) ([]string, bool) {
 	if !enforced || len(ranges) == 0 {
-		return nil
+		return nil, false
 	}
 	ipv6 := make([]string, 0, len(ranges))
 	for _, source := range ranges {
@@ -169,8 +173,14 @@ func DBIPv6ServiceSourceRanges(ranges []string, enforced bool) []string {
 			ipv6 = append(ipv6, source)
 		}
 	}
-	if len(ipv6) == 0 {
-		return []string{DBIPv6ClosedSourceRange}
+	switch {
+	case deny && len(ipv6) == 0:
+		return nil, false
+	case deny:
+		return ipv6, true
+	case len(ipv6) == 0:
+		return []string{DBIPv6ClosedSourceRange}, false
+	default:
+		return ipv6, false
 	}
-	return ipv6
 }
