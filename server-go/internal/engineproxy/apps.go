@@ -289,6 +289,7 @@ var volumeCreateFields = map[string]func(Policy, any) error{
 		}
 		return nil
 	},
+	"DriverOpts": allow, // pinned by checkAppDiskOpts
 }
 
 // CheckVolumeCreate admits a plain local volume named under the volume prefix.
@@ -310,7 +311,47 @@ func (p Policy) CheckVolumeCreate(body []byte) error {
 	if err := requireVolumeOwner(create["Labels"]); err != nil {
 		return err
 	}
+	if err := p.checkAppDiskOpts(name, create); err != nil {
+		return err
+	}
 	return checkFields("volume create", create, volumeCreateFields, p)
+}
+
+// isAppDiskCreate: the volume's labels name an app and no build, as every app disk's do. An app build's
+// work volume names both and is scratch space, not a disk.
+func isAppDiskCreate(create map[string]any) bool {
+	labels, _ := create["Labels"].(map[string]any)
+	app, _ := labels[AppDiskLabel].(string)
+	build, _ := labels[BuildLabel].(string)
+	return app != "" && build == ""
+}
+
+// checkAppDiskOpts: with a disk root an app disk is a bind of its own directory there, with nothing
+// else set; without one, or for any other volume, no driver options are admitted at all. A disk that
+// named another device (or none) would be an executable disk, or the host's own files.
+func (p Policy) checkAppDiskOpts(name string, create map[string]any) error {
+	opts, set := create["DriverOpts"]
+	if p.AppDiskRoot == "" && p.RequireAppDiskRoot && isAppDiskCreate(create) {
+		return refuse("an app disk needs the noexec app disk root (PROXY_APP_DISK_ROOT; run deploy/single-host/app-disk-root.sh)")
+	}
+	pinned := p.AppDiskRoot != "" && isAppDiskCreate(create)
+	if !pinned {
+		if set && !isZero(opts) {
+			return refuse("a volume takes no driver options")
+		}
+		return nil
+	}
+	got, _ := opts.(map[string]any)
+	want := map[string]any{"type": "none", "o": "bind", "device": p.AppDiskRoot + "/" + name}
+	if len(got) != len(want) {
+		return refuse("an app disk is a bind of %s/%s and sets nothing more", p.AppDiskRoot, name)
+	}
+	for key, value := range want {
+		if got[key] != value {
+			return refuse("an app disk is a bind of %s/%s and sets nothing more", p.AppDiskRoot, name)
+		}
+	}
+	return nil
 }
 
 func checkFields(what string, body map[string]any, fields map[string]func(Policy, any) error, p Policy) error {
@@ -400,7 +441,7 @@ func checkManagedFilter(query url.Values, label string) error {
 // authorizeApps decides the app-hosting calls; handled is false for any other path.
 func (h *Handler) authorizeApps(r *http.Request, api string) (handled bool, err error) {
 	switch {
-	case api == "/info":
+	case api == infoPath:
 		return true, methodOnly(r, http.MethodGet)
 	case api == "/containers/json" && r.Method == http.MethodGet:
 		return true, checkManagedFilter(r.URL.Query(), h.policy.ManagedLabel)

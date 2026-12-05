@@ -140,6 +140,8 @@ type fakeEngine struct {
 	probeOK func(c *fakeContainer) bool
 	// failList makes ContainerList fail.
 	failList bool
+	// volumeOpts are the driver options each volume was created with.
+	volumeOpts map[string]map[string]string
 	// toolOutput is what a tool container prints for its command.
 	toolOutput func(cmd []string) (string, int)
 	// waitHang makes a wait for a container's exit never answer, as a command that never ends.
@@ -240,11 +242,24 @@ func (f *fakeEngine) ContainerList(_ context.Context, options container.ListOpti
 		if !matchesLabels(c.config.Labels, options.Filters.Get("label")) {
 			continue
 		}
+		if !mountsVolumes(&c.host, options.Filters.Get("volume")) {
+			continue
+		}
 		out = append(out, container.Summary{ID: c.id, Names: []string{"/" + c.name}, Labels: c.config.Labels,
 			State: c.state, Created: c.created.Unix(), Image: c.config.Image})
 	}
 	slices.SortFunc(out, func(a, b container.Summary) int { return strings.Compare(a.ID, b.ID) })
 	return out, nil
+}
+
+// mountsVolumes is the engine's volume filter: the container mounts every named volume.
+func mountsVolumes(host *container.HostConfig, wanted []string) bool {
+	for _, name := range wanted {
+		if !slices.ContainsFunc(volumeMounts(host), func(m mount.Mount) bool { return m.Source == name }) {
+			return false
+		}
+	}
+	return true
 }
 
 func matchesLabels(labels map[string]string, wanted []string) bool {
@@ -737,6 +752,10 @@ func (f *fakeEngine) VolumeCreate(_ context.Context, options volume.CreateOption
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.volumes[options.Name] = options.Labels
+	if f.volumeOpts == nil {
+		f.volumeOpts = map[string]map[string]string{}
+	}
+	f.volumeOpts[options.Name] = options.DriverOpts
 	f.record("volume create %s", options.Name)
 	return volume.Volume{Name: options.Name, Labels: options.Labels}, nil
 }
@@ -748,7 +767,7 @@ func (f *fakeEngine) VolumeInspect(_ context.Context, name string) (volume.Volum
 	if !ok {
 		return volume.Volume{}, errdefs.ErrNotFound.WithMessage("no such volume")
 	}
-	return volume.Volume{Name: name, Labels: labels}, nil
+	return volume.Volume{Name: name, Labels: labels, Options: f.volumeOpts[name]}, nil
 }
 
 func (f *fakeEngine) VolumeRemove(_ context.Context, name string, _ bool) error {
@@ -854,4 +873,11 @@ func volumeMounts(host *container.HostConfig) []mount.Mount {
 		}
 	}
 	return mounts
+}
+
+// volumeSummary is the volume as a list answers it.
+func (f *fakeEngine) volumeSummary(name string) volume.Volume {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return volume.Volume{Name: name, Labels: f.volumes[name], Options: f.volumeOpts[name]}
 }

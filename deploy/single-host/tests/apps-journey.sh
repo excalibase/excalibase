@@ -74,14 +74,25 @@ fi
 
 echo "== apps: what an app writes to its disk cannot be run, where the engine can mount it noexec (EXC-844)"
 if [ -n "$AC" ]; then
-  if [ "$ENGINE" = podman ]; then
-    $DOCKER exec "$AC" sh -c 'grep " /data " /proc/mounts' | grep -q noexec && ok "the disk is mounted noexec" || ko "the disk is not mounted noexec"
-    refused=$($DOCKER exec "$AC" sh -c 'cp /bin/busybox /data/echo && /data/echo ran 2>&1; echo refused-$?')
-    case "$refused" in *refused-126*) ok "a binary copied to the disk does not run" ;; *) ko "a binary on the disk ran: $refused" ;; esac
-    $DOCKER exec "$AC" sh -c 'cp /bin/busybox /tmp/echo && /tmp/echo ran' | grep -q ran && ok "a binary copied to /tmp still runs" || ko "/tmp cannot run a binary"
-  else
-    echo "NOTE docker: the disk stays exec until the Docker route of EXC-844 lands (its own PR); Podman holds it noexec"
-  fi
+  mounted=$($DOCKER exec "$AC" sh -c 'grep " /data " /proc/mounts')
+  case "$mounted" in
+    *noexec*) ok "the disk is mounted noexec" ;;
+    *) if [ "$ENGINE" = docker ] && [ "${APP_SANDBOX:-}" = runsc ]; then
+         echo "NOTE docker under gVisor: the sandbox lists the disk without noexec ($mounted); EXC-844 does not claim gVisor"
+       else
+         ko "the disk is not mounted noexec: $mounted"
+       fi ;;
+  esac
+  refused=$($DOCKER exec "$AC" sh -c 'cp /bin/busybox /data/echo && /data/echo ran 2>&1; echo refused-$?')
+  case "$refused" in
+    *refused-126*) ok "a binary copied to the disk does not run" ;;
+    *) if [ "$ENGINE" = docker ] && [ "${APP_SANDBOX:-}" = runsc ]; then
+         echo "NOTE docker under gVisor: noexec is not honoured on the disk here ($refused); EXC-844 does not claim gVisor"
+       else
+         ko "a binary on the disk ran: $refused"
+       fi ;;
+  esac
+  $DOCKER exec "$AC" sh -c 'cp /bin/busybox /tmp/echo && /tmp/echo ran' | grep -q ran && ok "a binary copied to /tmp still runs" || ko "/tmp cannot run a binary"
 else
   ko "no app container to check the disk on"
 fi
@@ -177,6 +188,9 @@ starts=$($DOCKER exec "$AC" sh -c 'wc -l < /data/starts' 2>/dev/null | tr -d ' '
 [ "${starts:-0}" -ge 3 ] && ok "the disk kept data across 3 deploys ($starts starts)" || ko "disk lines: '$starts'"
 nets=$($DOCKER inspect "$AC" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}')
 [ "$nets" = "excalibase-net-$PID " ] && ok "app on its project's network only" || ko "app networks: $nets"
+# EXC-844: the proxy runs as the app disk user, which must still write the host firewall's bridges file.
+$DOCKER exec excalibase-engine-proxy sh -c 'test -s /var/lib/excalibase-bridges/networks && touch /var/lib/excalibase-bridges/.probe && rm /var/lib/excalibase-bridges/.probe' \
+  && ok "the engine proxy writes the bridges volume" || ko "the engine proxy cannot write the bridges volume"
 rt=$($DOCKER inspect "$AC" --format '{{.HostConfig.Runtime}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}')
 echo "info: app runtime/memory/pids: $rt (sandbox: $APP_SANDBOX)"
 DBHOST=$($DOCKER ps --filter label=excalibase.managed=true --format '{{.Names}}' | grep -- '-postgres$' | head -1)
