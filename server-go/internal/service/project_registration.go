@@ -292,8 +292,10 @@ func (s *ProvisioningService) setupProjectCredentials(ctx context.Context, inst 
 	if inst.Port != nil {
 		port = *inst.Port
 	}
+	domain.BackfillInfra(inst)
 	spec := projectRoleSpec{
 		projectID:      inst.ProjectID,
+		infra:          inst.Infra,
 		namespace:      inst.Namespace,
 		host:           inst.Host,
 		port:           port,
@@ -376,6 +378,7 @@ func activitySourceFor(inst *domain.DatabaseInstance) domain.ActivitySource {
 // Built from a provision result or from a restored cluster.
 type projectRoleSpec struct {
 	projectID      string
+	infra          domain.InfraNames
 	namespace      string
 	host           string
 	port           int
@@ -652,7 +655,7 @@ func (s *ProvisioningService) deployClusterWatcher(ctx context.Context, pg *prov
 		log.Printf("WARN: watcher deployment for %s: %v", spec.projectID, err)
 	}
 	// A new cluster's initdb ran the realtime SQL while the feature was on.
-	primary := spec.projectID + primaryPodSuffix
+	primary := spec.infra.PostgresPrimaryPod()
 	err = s.deployDocumentWatcherIfSetUp(ctx, spec.documentDB, spec.namespace, primary, func() error {
 		return pg.DeployDocumentWatcher(ctx, watcherSpec)
 	})

@@ -250,6 +250,7 @@ func reconcileSpec(inst *domain.DatabaseInstance) projectRoleSpec {
 	}
 	return projectRoleSpec{
 		projectID:     inst.ProjectID,
+		infra:         inst.Infra,
 		namespace:     inst.Namespace,
 		host:          inst.Host,
 		port:          port,

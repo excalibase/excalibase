@@ -156,7 +156,7 @@ func TestExistingDocumentDBProjectAlreadyDecodingIsNotRestarted(t *testing.T) {
 // run the same statements, in the same order.
 func TestDocumentDBRealtimeSQLIsTheSameOnKubernetesAndASingleHost(t *testing.T) {
 	cluster := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{
-		ProjectID: "p1", Namespace: "ns", DocumentDB: true, DocumentDBRealtime: true,
+		Infra: domain.NewInfraNames("p1"), ProjectID: "p1", Namespace: "ns", DocumentDB: true, DocumentDBRealtime: true,
 		Tier: config.TierConfig{Memory: "1Gi", CPU: "1", Instances: 1, StorageSize: "10Gi"},
 	})
 	raw, _, _ := unstructured.NestedSlice(cluster.Object, "spec", "bootstrap", "initdb", "postInitSQL")

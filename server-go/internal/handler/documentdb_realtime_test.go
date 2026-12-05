@@ -34,9 +34,9 @@ func documentRealtimeRouter(t *testing.T, walLevel string, inst *domain.Database
 	if err := store.Create(inst); err != nil {
 		t.Fatal(err)
 	}
-	cluster := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{ProjectID: inst.ProjectID, Namespace: inst.Namespace,
+	cluster := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{Infra: inst.Infra, ProjectID: inst.ProjectID, Namespace: inst.Namespace,
 		Tier: config.TierConfig{Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5"}})
-	cluster.Object["status"] = map[string]interface{}{"currentPrimary": inst.ProjectID + "-postgres-1"}
+	cluster.Object["status"] = map[string]interface{}{"currentPrimary": inst.Infra.PostgresPrimaryPod()}
 	if err := mock.ApplyCRD(context.Background(), k8s.CNPGClusterGVR, inst.Namespace, cluster); err != nil {
 		t.Fatal(err)
 	}
@@ -55,6 +55,7 @@ func postDocumentRealtime(r *chi.Mux, projectID, body string) *httptest.Response
 func realtimeDocumentProject(projectID string) *domain.DatabaseInstance {
 	inst := activeK8sProject(projectID, "17")
 	inst.DocumentDB = true
+	domain.BackfillInfra(inst)
 	return inst
 }
 

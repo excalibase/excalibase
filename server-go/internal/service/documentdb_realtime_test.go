@@ -211,6 +211,7 @@ func clusterDocuments(t *testing.T, answers documentDBAnswers) (*registrationHar
 	inst := restoredInstance()
 	inst.DocumentDB = true
 	inst.Status = string(domain.StatusActive)
+	domain.BackfillInfra(inst)
 	if err := h.store.Create(inst); err != nil {
 		t.Fatal(err)
 	}
