@@ -29,6 +29,11 @@ type ContainerSweeper interface {
 	SweepDeletedContainers(ctx context.Context) (int, error)
 }
 
+// RetainedBackupPurger removes the retained service backups of deleted containers once their retention has ended.
+type RetainedBackupPurger interface {
+	PurgeDue(ctx context.Context) (int, error)
+}
+
 // ContainerParityJob alerts when the mirror triggers of the previous binary
 // and the projects table disagree, or a trigger recorded an error (EXC-764
 // R1). One platform alert stays open while anything is off and resolves when
@@ -39,6 +44,7 @@ type ContainerParityJob struct {
 	leader   LeaderChecker
 	notifier AlertNotifier
 	sweeper  ContainerSweeper
+	purger   RetainedBackupPurger
 }
 
 // NewContainerParityJob builds the job; a nil leader means this replica always leads.
@@ -52,6 +58,9 @@ func (j *ContainerParityJob) SetNotifier(notifier AlertNotifier) { j.notifier = 
 // SetSweeper makes each leading run remove marked containers before it checks.
 func (j *ContainerParityJob) SetSweeper(sweeper ContainerSweeper) { j.sweeper = sweeper }
 
+// SetBackupPurger makes each leading run purge the retained service backups that are due.
+func (j *ContainerParityJob) SetBackupPurger(purger RetainedBackupPurger) { j.purger = purger }
+
 // RunOnce checks once, as leader only. A failed read changes nothing: it says
 // nothing about parity, so an open alert stays open.
 func (j *ContainerParityJob) RunOnce(ctx context.Context) {
@@ -59,6 +68,7 @@ func (j *ContainerParityJob) RunOnce(ctx context.Context) {
 		return
 	}
 	j.sweep(ctx)
+	j.purgeBackups(ctx)
 	parity, err := j.checker.ContainerParity(ctx)
 	if err != nil {
 		log.Printf("WARN: container parity check: %v", err)
@@ -90,6 +100,20 @@ func (j *ContainerParityJob) sweep(ctx context.Context) {
 	}
 	if removed > 0 {
 		log.Printf("container sweep removed %d marked containers", removed)
+	}
+}
+
+// purgeBackups removes due retained backups. A failed purge is logged and never hides the check.
+func (j *ContainerParityJob) purgeBackups(ctx context.Context) {
+	if j.purger == nil {
+		return
+	}
+	purged, err := j.purger.PurgeDue(ctx)
+	if err != nil {
+		log.Printf("WARN: retained service backup purge: %v", err)
+	}
+	if purged > 0 {
+		log.Printf("retained service backup purge removed %d backups", purged)
 	}
 }
 

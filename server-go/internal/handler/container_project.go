@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -53,7 +54,7 @@ func (h *ContainerProjectHandler) SetOrgGuard(guard *orgguard.Guard) { h.guard =
 
 const (
 	errContainerNotEmpty = "this project still holds services; delete them first"
-	errContainerBackups  = "this project still has service backups; delete them first"
+	errKeepBackups       = "keep_backups must be true or false"
 	errContainerFailed   = "the project request failed"
 )
 
@@ -154,24 +155,59 @@ func (h *ContainerProjectHandler) Services(w http.ResponseWriter, r *http.Reques
 	writeJSON(w, services)
 }
 
+// keepBackupsParam names the query parameter that says what a delete does with the project's service backups.
+const keepBackupsParam = "keep_backups"
+
+// backupChoiceOf reads keep_backups: absent keeps the backups, like a final snapshot a database delete retains;
+// anything but one clear true or false is refused rather than guessed, because the answer cannot be undone.
+func backupChoiceOf(r *http.Request) (storage.BackupChoice, bool) {
+	values, given := r.URL.Query()[keepBackupsParam]
+	if !given {
+		return storage.KeepBackups, true
+	}
+	if len(values) != 1 {
+		return storage.KeepBackups, false
+	}
+	keep, err := strconv.ParseBool(values[0])
+	if err != nil {
+		return storage.KeepBackups, false
+	}
+	if keep {
+		return storage.KeepBackups, true
+	}
+	return storage.DeleteBackups, true
+}
+
+// Delete removes an empty project. Its service backups are kept for the retention period unless the caller
+// passes keep_backups=false, in which case they are removed with their stored objects.
 func (h *ContainerProjectHandler) Delete(w http.ResponseWriter, r *http.Request) {
 	container, ok := h.containerForCaller(w, r, domain.OrgRoleAdmin)
 	if !ok {
 		return
 	}
+	choice, valid := backupChoiceOf(r)
+	if !valid {
+		httpError(w, errKeepBackups, http.StatusBadRequest)
+		return
+	}
 	err := h.projects.WithV2Writer(r.Context(), func(writer storage.ProjectWriter) error {
-		return writer.DeleteEmptyProject(r.Context(), container.ID)
+		return writer.DeleteEmptyProject(r.Context(), container.ID, choice)
 	})
 	switch {
 	case errors.Is(err, storage.ErrContainerNotEmpty):
 		httpError(w, errContainerNotEmpty, http.StatusConflict)
-	case errors.Is(err, storage.ErrContainerHasBackups):
-		httpError(w, errContainerBackups, http.StatusConflict)
 	case err != nil:
 		httpError(w, errContainerFailed, http.StatusInternalServerError)
 	default:
-		writeJSON(w, deletedBody)
+		writeJSON(w, deletedResponse{Status: statusDeleted, Backups: backupsOutcome(choice)})
 	}
+}
+
+func backupsOutcome(choice storage.BackupChoice) string {
+	if choice == storage.DeleteBackups {
+		return statusDeleted
+	}
+	return "kept"
 }
 
 // containerForCaller resolves the path id (a container id, or the id of one of
@@ -214,8 +250,8 @@ func containerView(project *domain.Project, services []domain.ProjectService) Co
 
 type deletedResponse struct {
 	Status string `json:"status"`
+	// Backups says what happened to the project's service backups: "kept" for the retention period or "deleted".
+	Backups string `json:"backups,omitempty"`
 }
 
 const statusDeleted = "deleted"
-
-var deletedBody = deletedResponse{Status: statusDeleted}

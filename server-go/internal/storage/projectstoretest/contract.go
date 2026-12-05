@@ -300,17 +300,17 @@ func onlyEmptyContainerIsDeleted(t *testing.T, store storage.ProjectWriteStore) 
 		}
 		return w.InsertDatabase(ctx, newDatabase("db-one", orgOne), project.ID)
 	})
-	err := store.WithV2Writer(ctx, func(w storage.ProjectWriter) error { return w.DeleteEmptyProject(ctx, project.ID) })
+	err := store.WithV2Writer(ctx, func(w storage.ProjectWriter) error { return w.DeleteEmptyProject(ctx, project.ID, storage.KeepBackups) })
 	if !errors.Is(err, storage.ErrContainerNotEmpty) {
 		t.Fatalf("a container with a database is refused: %v", err)
 	}
-	err = store.WithV2Writer(ctx, func(w storage.ProjectWriter) error { return w.DeleteEmptyProject(ctx, someID) })
+	err = store.WithV2Writer(ctx, func(w storage.ProjectWriter) error { return w.DeleteEmptyProject(ctx, someID, storage.KeepBackups) })
 	if !errors.Is(err, storage.ErrContainerNotFound) {
 		t.Fatalf("a missing container: %v", err)
 	}
 	empty := newProject(orgOne)
 	write(t, store, func(w storage.ProjectWriter) error { return w.CreateProject(ctx, empty) })
-	write(t, store, func(w storage.ProjectWriter) error { return w.DeleteEmptyProject(ctx, empty.ID) })
+	write(t, store, func(w storage.ProjectWriter) error { return w.DeleteEmptyProject(ctx, empty.ID, storage.KeepBackups) })
 	if _, err := store.FindProject(ctx, empty.ID); !errors.Is(err, storage.ErrContainerNotFound) {
 		t.Fatalf("the empty container is gone: %v", err)
 	}

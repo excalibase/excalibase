@@ -245,10 +245,14 @@ func (w *projectWriter) DeleteProject(ctx context.Context, id string) error {
 		return err
 	}
 	res, err := w.tx.ExecContext(ctx, `DELETE FROM projects WHERE id = $1`, id)
+	var violated *pq.Error
+	if errors.As(err, &violated) && violated.Code == "23503" {
+		return storage.ErrContainerHasBackups // a backup slipped in after the check: the same typed refusal, not a 500
+	}
 	return requireRow(res, err, "delete project container")
 }
 
-func (w *projectWriter) DeleteEmptyProject(ctx context.Context, id string) error {
+func (w *projectWriter) DeleteEmptyProject(ctx context.Context, id string, choice storage.BackupChoice) error {
 	if w.tx == nil {
 		return storage.ErrV2WriteOutsideTransaction
 	}
@@ -257,27 +261,12 @@ func (w *projectWriter) DeleteEmptyProject(ctx context.Context, id string) error
 	if err := w.lockOrgOfProject(ctx, id); err != nil {
 		return err
 	}
-	if err := w.refuseWhileBackupsRemain(ctx, id); err != nil {
-		return err
-	}
+	// The row lock waits for any transaction that is adding a backup (its foreign key holds the row), so
+	// the backups are read after the lock and a racing one is moved with the rest instead of failing the delete.
 	var empty string
 	err := w.tx.QueryRowContext(ctx, lockEmptyContainerSQL, id).Scan(&empty)
 	if err == nil {
-		if err := w.clearPauseRows(ctx, id); err != nil {
-			return err
-		}
-		if err := w.clearMetricRows(ctx, id); err != nil {
-			return err
-		}
-		if err := removeContainerRows(w.tx, id); err != nil {
-			return err
-		}
-		_, err = w.tx.ExecContext(ctx, deleteContainerSQL, id)
-		var violated *pq.Error
-		if errors.As(err, &violated) && violated.Code == "23503" {
-			return storage.ErrContainerNotEmpty // something still names the container
-		}
-		return err
+		return w.removeLockedContainer(ctx, id, choice)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf(whatFailed, "delete empty project container", err)
@@ -290,6 +279,28 @@ func (w *projectWriter) DeleteEmptyProject(ctx context.Context, id string) error
 		return storage.ErrContainerNotEmpty
 	}
 	return storage.ErrContainerNotFound
+}
+
+// removeLockedContainer deletes a container whose row this transaction holds and that holds no service.
+func (w *projectWriter) removeLockedContainer(ctx context.Context, id string, choice storage.BackupChoice) error {
+	if err := w.retainServiceBackups(ctx, id, choice); err != nil {
+		return err
+	}
+	if err := w.clearPauseRows(ctx, id); err != nil {
+		return err
+	}
+	if err := w.clearMetricRows(ctx, id); err != nil {
+		return err
+	}
+	if err := removeContainerRows(w.tx, id); err != nil {
+		return err
+	}
+	_, err := w.tx.ExecContext(ctx, deleteContainerSQL, id)
+	var violated *pq.Error
+	if errors.As(err, &violated) && violated.Code == "23503" {
+		return storage.ErrContainerNotEmpty // something still names the container
+	}
+	return err
 }
 
 // clearPauseRows removes a container's credit pause records. They mean nothing once the container
@@ -314,7 +325,7 @@ func (w *projectWriter) clearMetricRows(ctx context.Context, containerID string)
 // refuseWhileBackupsRemain stops a delete while a service backup record belongs to the container.
 // The record points at stored objects only the backup path may purge, so it is never deleted here:
 // the container stays until retention or an explicit backup delete has cleared them, as the sweep
-// already waits for. A backup added between this check and the delete still hits the foreign key.
+// already waits for. A backup added between this check and the delete still hits the foreign key, which DeleteProject maps to the same refusal.
 func (w *projectWriter) refuseWhileBackupsRemain(ctx context.Context, containerID string) error {
 	var remain bool
 	if err := w.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM service_backups WHERE container_id = $1)`, containerID).Scan(&remain); err != nil {

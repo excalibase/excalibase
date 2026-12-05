@@ -9,13 +9,18 @@ import (
 	"testing"
 )
 
-const keepDeleteOwed = "a kind now writes service_backups: add the container keep/delete choice, retained table and purge (EXC-944 B) in this PR"
+const keepDeleteOwed = "only the container delete may write service_backups, and it must keep or delete them through the retained table (EXC-944 B)"
 
 // A write verb aimed at the table, in the two files allowed to read it, is a writer too.
 var serviceBackupWrite = regexp.MustCompile(`(?i)(insert\s+into|update|delete\s+from)\s+service_backups`)
 
-// Today nothing writes service_backups, so a container delete can refuse while backups remain
-// without trapping anyone. The first code that writes them owes the container keep-or-delete choice.
+// serviceBackupWriters are the files allowed to write the table. The container delete is the one writer
+// (it moves the rows to retained_service_backups); a backup path that writes the table owes the same.
+var serviceBackupWriters = map[string]string{
+	"pg_service_backups_retained.go": "moves a deleted container's backups to the retained table in the delete's transaction",
+}
+
+// serviceBackupReaders only read the table, so a container delete can refuse to trap anyone.
 var serviceBackupReaders = map[string]string{
 	"pg_container_sweep.go": "reads the table: a backup holds a marked container until retention clears it",
 	"pg_projects.go":        "refuses a container delete while a backup record belongs to it",
@@ -36,10 +41,18 @@ func mayReadServiceBackups(path string) bool {
 	return named && strings.Contains(filepath.ToSlash(path), "internal/storage/postgres/")
 }
 
-// ownsServiceBackups says whether a file's source breaks the rule: it names the table and is either
-// not a known reader or writes to it.
+// isKeepDeleteWriter says whether a file is the known writer, by name and by place, and really uses the
+// retained table: a writer that moved rows nowhere would drop them.
+func isKeepDeleteWriter(path, source string) bool {
+	_, named := serviceBackupWriters[filepath.Base(path)]
+	return named && strings.Contains(filepath.ToSlash(path), "internal/storage/postgres/") &&
+		strings.Contains(source, "retained_service_backups")
+}
+
+// ownsServiceBackups says whether a file's source breaks the rule: it names the table and is neither the
+// keep-or-delete writer nor a known reader that stays read-only.
 func ownsServiceBackups(path, source string) bool {
-	if !strings.Contains(strings.ToLower(source), "service_backups") {
+	if !strings.Contains(strings.ToLower(source), "service_backups") || isKeepDeleteWriter(path, source) {
 		return false
 	}
 	return !mayReadServiceBackups(path) || serviceBackupWrite.MatchString(source)
@@ -61,5 +74,26 @@ func TestNoCodeWritesServiceBackupsWithoutAContainerKeepOrDeletePath(t *testing.
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestTheGuardAllowsOnlyTheKeepDeleteWriter(t *testing.T) {
+	const write = "DELETE FROM service_backups WHERE container_id = $1"
+	const place = "../../../internal/storage/postgres/"
+	cases := map[string]struct {
+		path, source string
+		breaks       bool
+	}{
+		"the writer using the retained table": {place + "pg_service_backups_retained.go", write + " INSERT INTO retained_service_backups", false},
+		"the writer that drops the rows":      {place + "pg_service_backups_retained.go", write, true},
+		"another file writing":                {place + "pg_other.go", write + " retained_service_backups", true},
+		"a reader that starts writing":        {place + "pg_projects.go", write, true},
+		"a reader that only reads":            {place + "pg_projects.go", "SELECT 1 FROM service_backups", false},
+		"the writer's name in another place":  {"../elsewhere/pg_service_backups_retained.go", write + " retained_service_backups", true},
+	}
+	for name, tc := range cases {
+		if got := ownsServiceBackups(tc.path, tc.source); got != tc.breaks {
+			t.Errorf("%s: breaks the rule = %v, want %v", name, got, tc.breaks)
+		}
 	}
 }
