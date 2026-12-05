@@ -418,33 +418,37 @@ func TestAFailedBuildIsLoggedEvenWhenItsRowCannotBeMarked(t *testing.T) {
 		},
 	}
 	for name, c := range cases {
-		t.Run(name, func(t *testing.T) {
-			var logged bytes.Buffer
-			log.SetOutput(&logged)
-			t.Cleanup(func() { log.SetOutput(os.Stderr) })
-			builder := &fakeReplicaBuilder{err: errors.New("no capacity")}
-			svc, source := replicaSetup(t, builder)
-			svc.store = c.wrap(svc.store)
-			replica, err := svc.CreateReadReplica(context.Background(), source, ReplicaRequest{Name: "r"})
-			if err != nil || replica.Status != domain.StatusProvisioning || len(builder.built) != 1 {
-				t.Fatalf("the create still answers as admitted: %+v, %v, built %v", replica, err, builder.built)
-			}
-			output := logged.String()
-			if !strings.Contains(output, "did not build: no capacity") {
-				t.Errorf("the failed build was not logged: %q", output)
-			}
-			if c.wantLogged != "" && !strings.Contains(output, c.wantLogged) {
-				t.Errorf("no %q line in %q", c.wantLogged, output)
-			}
-			if strings.Contains(output, "background work panicked") {
-				t.Errorf("the failure path panicked: %q", output)
-			}
-			if c.wantLogged != "" {
-				if stored, _ := svc.store.FindByProjectID(replica.ProjectID); stored == nil || stored.Status != domain.StatusProvisioning {
-					t.Errorf("a row whose update failed changed: %+v", stored)
-				}
-			}
-		})
+		t.Run(name, func(t *testing.T) { checkFailedBuildLogged(t, c.wrap, c.wantLogged) })
+	}
+}
+
+// checkFailedBuildLogged runs a create whose build fails on a store that cannot mark the row, and checks what
+// was logged and what the row kept.
+func checkFailedBuildLogged(t *testing.T, wrap func(storage.InstanceStore) storage.InstanceStore, wantLogged string) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	builder := &fakeReplicaBuilder{err: errors.New("no capacity")}
+	svc, source := replicaSetup(t, builder)
+	svc.store = wrap(svc.store)
+	replica, err := svc.CreateReadReplica(context.Background(), source, ReplicaRequest{Name: "r"})
+	if err != nil || replica.Status != domain.StatusProvisioning || len(builder.built) != 1 {
+		t.Fatalf("the create still answers as admitted: %+v, %v, built %v", replica, err, builder.built)
+	}
+	output := logged.String()
+	for _, want := range []string{"did not build: no capacity", wantLogged} {
+		if !strings.Contains(output, want) {
+			t.Errorf("no %q line in %q", want, output)
+		}
+	}
+	if strings.Contains(output, "background work panicked") {
+		t.Errorf("the failure path panicked: %q", output)
+	}
+	if wantLogged == "" {
+		return
+	}
+	if stored, _ := svc.store.FindByProjectID(replica.ProjectID); stored == nil || stored.Status != domain.StatusProvisioning {
+		t.Errorf("a row whose update failed changed: %+v", stored)
 	}
 }
 
