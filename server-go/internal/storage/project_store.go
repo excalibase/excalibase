@@ -84,6 +84,13 @@ type ProjectWriter interface {
 	DeleteEmptyProject(ctx context.Context, id string, choice BackupChoice) error
 	// InsertDatabase stores the database row inside the container.
 	InsertDatabase(ctx context.Context, inst *domain.DatabaseInstance, projectID string) error
+	// InsertContainerDatabase adds a database to a container under the org lock and answers the id it is
+	// stored under (EXC-946). The container must be ACTIVE and the org's own (ErrContainerNotFound). A
+	// container that holds a database-less stub fills the stub, so the stub's id is the answer; otherwise the
+	// row is inserted under inst.ProjectID. A container that already holds a database takes another only when
+	// more is true (ErrProjectHasDatabase otherwise). The plan budget admits the database across every
+	// namespace the org's databases live in, and refuses with a *planbudget.Refusal.
+	InsertContainerDatabase(ctx context.Context, inst *domain.DatabaseInstance, containerID string, more bool) (string, error)
 	// UpdateDatabase rewrites the database row the way InstanceStore.Update does.
 	UpdateDatabase(ctx context.Context, inst *domain.DatabaseInstance) error
 }
