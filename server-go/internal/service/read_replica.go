@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/planbudget"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -64,6 +65,10 @@ func (s *ProvisioningService) CreateReadReplica(ctx context.Context, sourceID st
 		return nil, fmt.Errorf(namedFormat, ErrProjectNotFound, sourceID)
 	}
 	if err := s.orgGuard.CheckOrg(ctx, source.OrgID); err != nil {
+		return nil, err
+	}
+	// The replica is owned by whoever asked for it, which can be another member than the source's creator.
+	if err := s.orgGuard.CheckCreator(ctx, req.OwnerID); err != nil {
 		return nil, err
 	}
 	if err := domain.ValidateReplicaSource(source); err != nil {
@@ -175,9 +180,17 @@ func (s *ProvisioningService) admitReplicaRow(source *domain.DatabaseInstance, n
 		return nil, fmt.Errorf("%w: the database is no longer a running primary", domain.ErrReplicaSourceUnsuitable)
 	case errors.Is(err, storage.ErrReplicaLimitReached):
 		return nil, err
+	case isCreationRefusal(err):
+		return nil, err
 	default:
 		return nil, fmt.Errorf("%w: create replica: %v", ErrProjectStoreUnavailable, err)
 	}
+}
+
+// isCreationRefusal is a refusal the caller can act on, with its numbers, and not a fault of the store.
+func isCreationRefusal(err error) bool {
+	var refusal *planbudget.Refusal
+	return errors.As(err, &refusal)
 }
 
 // buildReplica runs the builder and records a failure on the row.
@@ -191,8 +204,10 @@ func (s *ProvisioningService) buildReplica(ctx context.Context, builder ReplicaB
 	if findErr != nil || stored == nil {
 		return
 	}
+	// Only while the row is still being built: a delete that landed meanwhile is never turned into a failure.
+	expected := string(domain.StatusProvisioning)
 	stored.Status, stored.FailureReason = replicaFailed, err.Error()
-	if updateErr := s.store.Update(stored); updateErr != nil {
+	if updateErr := s.store.UpdateIfStatus(stored, expected); updateErr != nil {
 		log.Printf("read replica %s: record the failure: %v", replica.ProjectID, updateErr)
 	}
 }
@@ -231,4 +246,34 @@ func (s *ProvisioningService) ListReadReplicas(sourceID string) ([]*domain.Datab
 		return nil, fmt.Errorf(namedFormat, ErrProjectNotFound, sourceID)
 	}
 	return s.replicasOf(sourceID)
+}
+
+// ErrSourceStreams refuses a change to a database that read replicas stream from, which would cut or stale
+// their stream: restoring it in place re-renders its cluster and drops the replicas' logins, a major upgrade
+// breaks the stream, and a new read-only login leaves each replica's filed credential stale. Delete the
+// replicas first, then make the change.
+var ErrSourceStreams = errors.New("this database has read replicas streaming from it: delete them before this change")
+
+// refusedOnSourceWithReplicas are the operations ErrSourceStreams refuses.
+var refusedOnSourceWithReplicas = map[ProjectOperation]bool{
+	OperationRestore: true, OperationMajorUpgrade: true, OperationRotation: true,
+}
+
+// refuseOnSourceWithReplicas is the guard behind holdProject. A store that cannot list replicas is an error,
+// as it is for the delete guard: "none" from a store that never looked would let the change through.
+func (s *ProvisioningService) refuseOnSourceWithReplicas(inst *domain.DatabaseInstance, op ProjectOperation) error {
+	if inst.IsReadReplica() || !refusedOnSourceWithReplicas[op] {
+		return nil
+	}
+	if _, ok := s.store.(storage.ReplicaReader); !ok {
+		return nil
+	}
+	replicas, err := s.replicasOf(inst.ProjectID)
+	if err != nil {
+		return err
+	}
+	if len(replicas) > 0 {
+		return fmt.Errorf("%w (%s, %s)", ErrSourceStreams, inst.ProjectID, op)
+	}
+	return nil
 }

@@ -2164,15 +2164,22 @@ replicas cannot be deleted until they are. Apps and sites cannot be put into a r
 **The builder is wired on Kubernetes (a single host answers 503), but it has not been proven on a live cluster: do not turn the flag on.**
 A create makes the replica its own project in a namespace of its own, fenced like any project's, as a CNPG replica cluster
 (one copy, the source's tier and disk) that streams from the source's read-write Service over verified TLS. The source gets a
-`replica_<id>` login with REPLICATION (a managed role with its own password Secret), one `hostssl replication` line in its
-pg_hba and a network policy that admits the replica's namespace on port 5432 only; deleting the replica, or a failed build,
-takes all three off again. Only the source's CA certificate is copied to the replica, never its private key. The replica
+`replica_<id>` login with REPLICATION (a managed role with its own password Secret and a connection limit of 3), one
+`hostssl replication` line and one `host all <login> all reject` line in its pg_hba (so the login can stream and nothing else,
+never a normal session or a logical slot) and a network policy that admits the replica cluster's own pods on port 5432 only.
+Deleting the replica, or a failed build, removes both lines and the policy and turns the managed role to `ensure: absent`:
+CloudNativePG never drops a role that is merely removed from the list. The `absent` entry stays in the source's spec until a
+later replica change finds the operator no longer reports a password for it, then it is pruned. Only the source's CA certificate is copied to the replica, never its private key. The replica
 counts against the plan budget as one copy of the source's size, and a refusal shows as a FAILED replica with the numbers.
 
 Reads use the source's read-only login (the source must have one filed first, else the create is 409); the replica project holds
 no other credential, and its pg_hba refuses the owner by name. A replica has no public address: it is reached from inside the
 cluster until it takes its source's allow-list, bans and IPv6 rules. Copies, tier change, major upgrade, restore, role and
-password rotation, adding a database and the DocumentDB users are refused (409) while it streams.
+password rotation, adding a database, parameter changes, a retry and the DocumentDB users are refused (409) on the replica while it
+streams. The source refuses an in-place restore, a major upgrade and a rotation (409) while any replica exists, because each would
+cut or stale the stream; delete the replicas first. The wait for a copy is long (6 hours unless `buildTimeout` is set) and
+refreshes the replica's row every minute, so a delete does not take a slow copy for a stalled build and a delete ends the wait.
+A replica is owned by whoever asked for it, so that account must not be suspended.
 
 Still open, in order: a replication slot or archive source (a replica that lags past the source's WAL is lost; rebuild it),
 the pg_basebackup password form and the preferred anti-affinity are unproven on k3d, backups of a replica's project, promote,

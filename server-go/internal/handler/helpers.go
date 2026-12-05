@@ -337,5 +337,5 @@ func refuseWhileNotServable(w http.ResponseWriter, instances storage.InstanceSto
 // (EXC-956): the caller changes what it asks, so it is a conflict and never a server fault.
 func isReplicaRefusal(err error) bool {
 	return errors.Is(err, service.ErrReplicaReadOnly) || errors.Is(err, service.ErrReplicaNeedsReaderLogin) ||
-		errors.Is(err, service.ErrReplicaNotPublic)
+		errors.Is(err, service.ErrReplicaNotPublic) || errors.Is(err, service.ErrSourceStreams)
 }

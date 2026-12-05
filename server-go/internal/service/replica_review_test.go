@@ -1,0 +1,251 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/orgguard"
+	"github.com/excalibase/provisioning-poc/internal/planbudget"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+)
+
+// replicaStoreSpy wraps the store to fail a read of one project, hide it, or count status-pinned writes.
+type replicaStoreSpy struct {
+	storage.InstanceStore
+	failFind  string
+	hide      string
+	findErr   error
+	pinned    []string
+	pinnedErr error
+}
+
+func (s *replicaStoreSpy) FindByProjectID(id string) (*domain.DatabaseInstance, error) {
+	if id == s.failFind {
+		return nil, s.findErr
+	}
+	if id == s.hide {
+		return nil, nil
+	}
+	return s.InstanceStore.FindByProjectID(id)
+}
+
+func (s *replicaStoreSpy) UpdateIfStatus(inst *domain.DatabaseInstance, expected string) error {
+	s.pinned = append(s.pinned, expected)
+	if s.pinnedErr != nil {
+		return s.pinnedErr
+	}
+	return s.InstanceStore.UpdateIfStatus(inst, expected)
+}
+
+// EXC-956 review M2: a store that cannot read the source must not read as "the source is gone".
+func TestRemoveReplicaAccess_AStoreThatCannotReadTheSourceIsAnErrorAndAGoneSourceIsNot(t *testing.T) {
+	svc, kube, _ := builtReplicaSetup(t)
+	replica := createReplica(t, svc)
+	spy := &replicaStoreSpy{InstanceStore: svc.store, failFind: replicaSrcID, findErr: errors.New("store down")}
+	svc.store = spy
+	if err := svc.removeReplicaAccess(context.Background(), replica); err == nil || !strings.Contains(err.Error(), "store down") {
+		t.Fatalf("a store failure was swallowed: %v", err)
+	}
+	if len(kube.ReplicaAccess) != 1 {
+		t.Fatalf("access %v", kube.ReplicaAccess)
+	}
+	spy.failFind, spy.hide = "", replicaSrcID
+	if err := svc.removeReplicaAccess(context.Background(), replica); err != nil {
+		t.Fatalf("a source that is gone took its access with it: %v", err)
+	}
+}
+
+// EXC-956 review L6: a replica id that cannot name a login builds nothing and undoes nothing.
+func TestKubernetesReplicaBuild_ABadReplicaIdUndoesNothingAndReservesNothing(t *testing.T) {
+	svc, kube, _ := builtReplicaSetup(t)
+	reserver := &recordingReserver{}
+	svc.SetBudgetReserver(reserver)
+	source, _ := svc.store.FindByProjectID(replicaSrcID)
+	bad := &domain.DatabaseInstance{ProjectID: "Bad Id", Infra: domain.NewInfraNames("badid"), Namespace: "org1-badid", SourceProjectID: replicaSrcID}
+	kube.Calls = nil
+	if err := svc.replicaBuilder.BuildReplica(context.Background(), bad, source); err == nil {
+		t.Fatal("a replica with a bad id was built")
+	}
+	for _, call := range kube.Calls {
+		if strings.Contains(call, "RemoveReplicaStreamingAccess") || strings.Contains(call, "DeleteNamespace") {
+			t.Errorf("an empty spec was undone: %s", call)
+		}
+	}
+	if len(reserver.asked) != 0 {
+		t.Errorf("a budget was reserved: %+v", reserver.asked)
+	}
+}
+
+// EXC-956 review L2: a delete that lands while the build runs is never flipped back.
+func TestKubernetesReplicaBuild_ADeleteDuringTheBuildIsNeverFlippedBackToActiveOrFailed(t *testing.T) {
+	svc, _, _ := builtReplicaSetup(t)
+	replica := createReplica(t, svc)
+	stored, _ := svc.store.FindByProjectID(replica.ProjectID)
+	stored.Status = string(domain.StatusPendingDeletion)
+	if err := svc.store.Update(stored); err != nil {
+		t.Fatal(err)
+	}
+	source, _ := svc.store.FindByProjectID(replicaSrcID)
+	builder := svc.replicaBuilder.(*kubeReplicaBuilder)
+	if err := builder.activate(context.Background(), replica, source, "pw"); err == nil {
+		t.Fatal("activate went through on a row being deleted")
+	}
+	svc.buildReplica(context.Background(), &fakeReplicaBuilder{err: errors.New("late failure")}, replica, source)
+	after, _ := svc.store.FindByProjectID(replica.ProjectID)
+	if after.Status != string(domain.StatusPendingDeletion) || after.FailureReason != "" {
+		t.Fatalf("the row is %s %q", after.Status, after.FailureReason)
+	}
+}
+
+func TestKubernetesReplicaBuild_AFailureIsRecordedOnlyWhileTheRowIsStillBuilding(t *testing.T) {
+	svc, _, _ := builtReplicaSetup(t)
+	replica := createReplica(t, svc)
+	stored, _ := svc.store.FindByProjectID(replica.ProjectID)
+	stored.Status = string(domain.StatusProvisioning)
+	_ = svc.store.Update(stored)
+	spy := &replicaStoreSpy{InstanceStore: svc.store}
+	svc.store = spy
+	source, _ := svc.store.FindByProjectID(replicaSrcID)
+	svc.buildReplica(context.Background(), &fakeReplicaBuilder{err: errors.New("it broke")}, replica, source)
+	after, _ := svc.store.FindByProjectID(replica.ProjectID)
+	if after.Status != replicaFailed || len(spy.pinned) != 1 || spy.pinned[0] != string(domain.StatusProvisioning) {
+		t.Fatalf("status %s, pinned %v", after.Status, spy.pinned)
+	}
+}
+
+// EXC-956 review M4: the wait outlasts the general build limit, keeps the row alive and stops on a delete.
+func TestReplicaWait_OutlastsTheGeneralBuildLimitUnlessTheOperatorSetsOne(t *testing.T) {
+	svc := &ProvisioningService{}
+	if got := (&kubeReplicaBuilder{s: svc}).waitLimit(); got < time.Hour || got <= defaultBuildTimeout {
+		t.Errorf("wait limit %s", got)
+	}
+	svc.buildTimeout = 5 * time.Second
+	if got := (&kubeReplicaBuilder{s: svc}).waitLimit(); got != 5*time.Second {
+		t.Errorf("an operator's limit was ignored: %s", got)
+	}
+}
+
+func TestReplicaWait_RefreshesTheRowWhileWaitingAndStopsWhenItIsDeleted(t *testing.T) {
+	svc, kube, _ := builtReplicaSetup(t)
+	replica := createReplica(t, svc)
+	stored, _ := svc.store.FindByProjectID(replica.ProjectID)
+	stored.Status = string(domain.StatusProvisioning)
+	_ = svc.store.Update(stored)
+	kube.PodReady = map[string]bool{replica.Namespace + "/" + replica.Infra.PostgresPrimaryPod(): false}
+	kube.WildcardPodReady = false
+	spy := &replicaStoreSpy{InstanceStore: svc.store}
+	svc.store = spy
+	builder := &kubeReplicaBuilder{s: svc, pollEvery: time.Millisecond, refreshEvery: time.Millisecond}
+	go func() {
+		deadline := time.Now().Add(5 * time.Second)
+		for len(spy.pinned) < 3 && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+		}
+		del, _ := svc.store.FindByProjectID(replica.ProjectID)
+		del.Status = string(domain.StatusPendingDeletion)
+		_ = svc.store.Update(del)
+	}()
+	err := builder.waitReady(context.Background(), replica)
+	if !errors.Is(err, errReplicaBuildEnded) {
+		t.Fatalf("err %v", err)
+	}
+	if len(spy.pinned) < 3 {
+		t.Errorf("the row was refreshed %d times", len(spy.pinned))
+	}
+}
+
+// EXC-956 review L4 and L5.
+func TestCreateReadReplica_ASuspendedCreatorIsRefused(t *testing.T) {
+	svc, _, _ := builtReplicaSetup(t)
+	source, _ := svc.store.FindByProjectID(replicaSrcID)
+	guard := suspendedGuardOver(t, source).WithSuspendedUsers(func(context.Context) (map[string]bool, error) {
+		return map[string]bool{"u-bad": true}, nil
+	})
+	svc.SetOrgGuard(guard)
+	if _, err := svc.CreateReadReplica(context.Background(), replicaSrcID, ReplicaRequest{Name: "r", OwnerID: "u-bad"}); !errors.Is(err, orgguard.ErrOrgSuspended) {
+		t.Fatalf("err %v", err)
+	}
+	if _, err := svc.CreateReadReplica(context.Background(), replicaSrcID, ReplicaRequest{Name: "r", OwnerID: "u-fine"}); err != nil {
+		t.Fatalf("an unsuspended creator: %v", err)
+	}
+}
+
+type admitRefuses struct {
+	storage.InstanceStore
+	err error
+}
+
+func (a admitRefuses) CreateReplicaWithinLimit(*domain.DatabaseInstance, int) error { return a.err }
+
+func TestCreateReadReplica_ABudgetRefusalAtAdmissionKeepsItsNumbers(t *testing.T) {
+	svc, _, _ := builtReplicaSetup(t)
+	svc.store = admitRefuses{InstanceStore: svc.store, err: &planbudget.Refusal{Dimension: "memory"}}
+	_, err := svc.CreateReadReplica(context.Background(), replicaSrcID, ReplicaRequest{Name: "r"})
+	var refusal *planbudget.Refusal
+	if !errors.As(err, &refusal) || errors.Is(err, ErrProjectStoreUnavailable) {
+		t.Fatalf("err %v", err)
+	}
+	svc.store = admitRefuses{InstanceStore: svc.store.(admitRefuses).InstanceStore, err: errors.New("db down")}
+	if _, err := svc.CreateReadReplica(context.Background(), replicaSrcID, ReplicaRequest{Name: "r"}); !errors.Is(err, ErrProjectStoreUnavailable) {
+		t.Fatalf("a store failure: %v", err)
+	}
+}
+
+// EXC-956 review M3 and L3.
+func TestASourceWithReplicasRefusesWhatWouldBreakTheirStream(t *testing.T) {
+	svc, _, _ := builtReplicaSetup(t)
+	for op := range refusedOnSourceWithReplicas {
+		release, _ := svc.holdProjectForTest(t, op)
+		if release != nil {
+			release()
+		}
+	}
+	createReplica(t, svc)
+	for _, op := range []ProjectOperation{OperationRestore, OperationMajorUpgrade, OperationRotation} {
+		_, release, err := svc.holdProject(context.Background(), replicaSrcID, op, requireActive)
+		if !errors.Is(err, ErrSourceStreams) {
+			t.Errorf("%s: err %v", op, err)
+		}
+		if release != nil {
+			release()
+		}
+	}
+	_, release, err := svc.holdProject(context.Background(), replicaSrcID, OperationTune, requireActive)
+	if errors.Is(err, ErrSourceStreams) {
+		t.Errorf("a parameter change was refused for the source: %v", err)
+	}
+	if release != nil {
+		release()
+	}
+}
+
+func (s *ProvisioningService) holdProjectForTest(t *testing.T, op ProjectOperation) (func(), error) {
+	t.Helper()
+	_, release, err := s.holdProject(context.Background(), replicaSrcID, op, requireActive)
+	if err != nil {
+		t.Errorf("%s was refused on a source with no replica: %v", op, err)
+	}
+	return release, err
+}
+
+func TestAReplicaAlsoRefusesARetryAndAParameterChange(t *testing.T) {
+	for _, op := range []ProjectOperation{OperationRetryFailed, OperationTune} {
+		if !refusedOnReplica[op] {
+			t.Errorf("%s is not refused on a replica", op)
+		}
+	}
+}
+
+func TestKubernetesReplicaBuild_TheIngressPolicyNamesTheReplicasOwnCluster(t *testing.T) {
+	svc, kube, _ := builtReplicaSetup(t)
+	replica := createReplica(t, svc)
+	source, _ := svc.store.FindByProjectID(replicaSrcID)
+	got, ok := kube.ReplicaAccess[source.Namespace+"/"+replica.ProjectID]
+	if !ok || got.ReplicaCluster != replica.Infra.PostgresCluster() {
+		t.Fatalf("spec %+v", got)
+	}
+}

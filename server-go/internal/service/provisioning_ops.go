@@ -461,6 +461,9 @@ func (s *ProvisioningService) holdProject(ctx context.Context, projectID string,
 	if err == nil {
 		err = refuseOnReplica(inst, op)
 	}
+	if err == nil {
+		err = s.refuseOnSourceWithReplicas(inst, op)
+	}
 	if err != nil {
 		release()
 		return nil, nil, err
@@ -477,6 +480,8 @@ var refusedOnReplica = map[ProjectOperation]bool{
 	OperationCopies: true, OperationTierChange: true, OperationMajorUpgrade: true, OperationRoleReconcile: true,
 	OperationRotation: true, OperationReaderLogin: true, OperationRuntimeLogin: true, OperationMongoUsers: true,
 	OperationDocumentDBRealtime: true, OperationAddDatabase: true, OperationRestore: true,
+	// A replica takes its settings from its source, and a hot standby refuses lower limits than its source holds.
+	OperationTune: true, OperationRetryFailed: true,
 }
 
 func refuseOnReplica(inst *domain.DatabaseInstance, op ProjectOperation) error {

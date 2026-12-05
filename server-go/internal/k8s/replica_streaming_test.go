@@ -45,7 +45,7 @@ func TestEnsureReplicaStreamingRole_AddsTheLoginAndTheHBALineOnceAndRemovesThem(
 		t.Fatalf("roles %v", roles)
 	}
 	role := roles[0].(map[string]interface{})
-	if role["name"] != "replica_x1" || role["replication"] != true || role["login"] != true || role["ensure"] != "present" {
+	if role["name"] != "replica_x1" || role["replication"] != true || role["login"] != true || role["ensure"] != "present" || role["connectionLimit"] != int64(3) {
 		t.Errorf("role %v", role)
 	}
 	if got, _, _ := unstructured.NestedString(role, "passwordSecret", "name"); got != "replica-x1-streaming" {
@@ -68,9 +68,114 @@ func TestEnsureReplicaStreamingRole_AddsTheLoginAndTheHBALineOnceAndRemovesThem(
 	if hbaIndex(lines, want) >= 0 {
 		t.Error("the replication line stayed")
 	}
-	roles, _, _ = unstructured.NestedSlice(cluster.Object, "spec", "managed", "roles")
-	if len(roles) != 0 {
-		t.Errorf("roles %v", roles)
+	assertRoleAbsent(t, cluster, "replica_x1")
+}
+
+// The operator never drops a role merely removed from the list: the entry stays, as ensure: absent.
+func assertRoleAbsent(t *testing.T, cluster *unstructured.Unstructured, name string) {
+	t.Helper()
+	roles, _, _ := unstructured.NestedSlice(cluster.Object, "spec", "managed", "roles")
+	at := managedRoleIndex(roles, name)
+	if at < 0 {
+		t.Fatalf("the entry for %s was removed, so the operator would never drop the role: %v", name, roles)
+	}
+	if entry := roles[at].(map[string]interface{}); entry["ensure"] != "absent" || entry["login"] == true || entry["replication"] == true {
+		t.Errorf("entry %v", entry)
+	}
+}
+
+func TestEnsureReplicaStreamingRole_TheLoginCanOnlyStreamAndIsRejectedForEverythingElse(t *testing.T) {
+	cluster := sourceCluster(t)
+	if _, err := EnsureReplicaStreamingRole(cluster, "replica_x1", "pw"); err != nil {
+		t.Fatal(err)
+	}
+	lines, _, _ := unstructured.NestedStringSlice(cluster.Object, "spec", "postgresql", "pg_hba")
+	stream, reject := hbaIndex(lines, "hostssl replication replica_x1 all scram-sha-256"), hbaIndex(lines, "host all replica_x1 all reject")
+	if reject < 0 || reject != stream+1 {
+		t.Fatalf("the reject line must follow the replication line: %v", lines)
+	}
+	catchAll := -1
+	for i, line := range lines {
+		if strings.HasPrefix(line, "hostssl all all") || strings.HasPrefix(line, "host all all") {
+			catchAll = i
+		}
+	}
+	if catchAll >= 0 && catchAll < reject {
+		t.Errorf("the catch-all line comes before the reject line: %v", lines)
+	}
+	removed, err := RemoveReplicaStreamingRole(cluster, "replica_x1")
+	if err != nil || !removed {
+		t.Fatal(removed, err)
+	}
+	lines, _, _ = unstructured.NestedStringSlice(cluster.Object, "spec", "postgresql", "pg_hba")
+	for _, line := range lines {
+		if strings.Contains(line, "replica_x1") {
+			t.Errorf("a line stayed: %q", line)
+		}
+	}
+}
+
+// SetClusterRequireTLS(false) rewrites hostssl to host; the line is still ours and is still found.
+func TestReplicaStreamingRole_ALineTheTLSSettingRewroteIsStillMatched(t *testing.T) {
+	cluster := sourceCluster(t)
+	if _, err := EnsureReplicaStreamingRole(cluster, "replica_x1", "pw"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SetClusterRequireTLS(cluster, false); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := EnsureReplicaStreamingRole(cluster, "replica_x1", "pw"); err != nil || again {
+		t.Fatalf("a rewritten line was added again: %v %v", again, err)
+	}
+	if _, err := RemoveReplicaStreamingRole(cluster, "replica_x1"); err != nil {
+		t.Fatal(err)
+	}
+	lines, _, _ := unstructured.NestedStringSlice(cluster.Object, "spec", "postgresql", "pg_hba")
+	for _, line := range lines {
+		if strings.Contains(line, "replica_x1") {
+			t.Errorf("a line stayed after the TLS setting rewrote it: %q", line)
+		}
+	}
+}
+
+func TestEnsureReplicaStreamingRole_FixesAnEntryThatLacksTheLimit(t *testing.T) {
+	cluster := sourceCluster(t)
+	if _, err := EnsureReplicaStreamingRole(cluster, "replica_x1", "pw"); err != nil {
+		t.Fatal(err)
+	}
+	roles, _, _ := unstructured.NestedSlice(cluster.Object, "spec", "managed", "roles")
+	delete(roles[0].(map[string]interface{}), "connectionLimit")
+	_ = unstructured.SetNestedSlice(cluster.Object, roles, "spec", "managed", "roles")
+	if changed, err := EnsureReplicaStreamingRole(cluster, "replica_x1", "pw"); err != nil || !changed {
+		t.Fatalf("%v %v", changed, err)
+	}
+}
+
+func TestPruneDroppedReplicaRoles_DropsAnAbsentEntryOnlyOnceTheOperatorStopsReportingIt(t *testing.T) {
+	cluster := sourceCluster(t)
+	for _, role := range []string{"replica_gone", "replica_pending", "replica_fresh", "replica_live"} {
+		if _, err := EnsureReplicaStreamingRole(cluster, role, "pw"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, role := range []string{"replica_gone", "replica_pending", "replica_fresh"} {
+		if _, err := RemoveReplicaStreamingRole(cluster, role); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = unstructured.SetNestedMap(cluster.Object, map[string]interface{}{"replica_pending": map[string]interface{}{}, "replica_live": map[string]interface{}{}},
+		statusField, "managedRolesStatus", "passwordStatus")
+	if changed, err := PruneDroppedReplicaRoles(cluster, "replica_fresh"); err != nil || !changed {
+		t.Fatalf("%v %v", changed, err)
+	}
+	roles, _, _ := unstructured.NestedSlice(cluster.Object, "spec", "managed", "roles")
+	if managedRoleIndex(roles, "replica_gone") >= 0 {
+		t.Error("an entry for a dropped role stayed")
+	}
+	for _, name := range []string{"replica_pending", "replica_fresh", "replica_live"} {
+		if managedRoleIndex(roles, name) < 0 {
+			t.Errorf("%s was pruned though the role may still exist", name)
+		}
 	}
 }
 
@@ -85,9 +190,11 @@ func TestEnsureReplicaStreamingRole_AnotherReplicasRoleIsKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	roles, _, _ := unstructured.NestedSlice(cluster.Object, "spec", "managed", "roles")
-	if len(roles) != 1 || roles[0].(map[string]interface{})["name"] != "replica_b" {
+	at := managedRoleIndex(roles, "replica_b")
+	if len(roles) != 2 || at < 0 || roles[at].(map[string]interface{})["ensure"] != "present" {
 		t.Errorf("roles %v", roles)
 	}
+	assertRoleAbsent(t, cluster, "replica_a")
 }
 
 func TestEnsureReplicaStreamingRole_RefusesAClusterWithoutOurRules(t *testing.T) {
@@ -99,7 +206,7 @@ func TestEnsureReplicaStreamingRole_RefusesAClusterWithoutOurRules(t *testing.T)
 }
 
 func TestBuildReplicaIngressPolicy_AdmitsOnlyTheReplicasNamespaceToTheSourcesDatabasePort(t *testing.T) {
-	policy := BuildReplicaIngressPolicy("src-ns", "replica-x1", "src-cluster", "rep-ns")
+	policy := BuildReplicaIngressPolicy("src-ns", "replica-x1", "src-cluster", "rep-ns", "rep-cluster")
 	if policy.Namespace != "src-ns" || policy.Name != "replica-x1" {
 		t.Fatalf("%s/%s", policy.Namespace, policy.Name)
 	}
@@ -110,7 +217,8 @@ func TestBuildReplicaIngressPolicy_AdmitsOnlyTheReplicasNamespaceToTheSourcesDat
 		t.Fatalf("ingress %+v", policy.Spec.Ingress)
 	}
 	peer := policy.Spec.Ingress[0].From[0]
-	if peer.NamespaceSelector == nil || peer.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != "rep-ns" || peer.PodSelector != nil {
+	if peer.NamespaceSelector == nil || peer.NamespaceSelector.MatchLabels["kubernetes.io/metadata.name"] != "rep-ns" ||
+		peer.PodSelector == nil || peer.PodSelector.MatchLabels[cnpgClusterLabel] != "rep-cluster" {
 		t.Errorf("peer %+v", peer)
 	}
 	if port := policy.Spec.Ingress[0].Ports[0]; port.Port.IntValue() != 5432 {
@@ -128,7 +236,7 @@ func replicaClient(t *testing.T, cluster *unstructured.Unstructured) (*Client, *
 
 func streamingSpec() ReplicaStreamingSpec {
 	return ReplicaStreamingSpec{SourceNamespace: "org-srcproj01", SourceCluster: domain.NewInfraNames("srcproj01").PostgresCluster(),
-		ReplicaNamespace: "org-repl01", ReplicaID: "repl01", Role: "replica_repl01", Password: "pw-value"}
+		ReplicaNamespace: "org-repl01", ReplicaCluster: "repl01-postgres", ReplicaID: "repl01", Role: "replica_repl01", Password: "pw-value"}
 }
 
 func TestEnsureReplicaStreamingAccess_WritesTheSecretTheRoleAndThePolicyAndRemoveUndoesThem(t *testing.T) {
@@ -164,9 +272,7 @@ func TestEnsureReplicaStreamingAccess_WritesTheSecretTheRoleAndThePolicyAndRemov
 		t.Error("the secret stayed")
 	}
 	cluster, _ = c.GetCRD(context.Background(), CNPGClusterGVR, spec.SourceNamespace, spec.SourceCluster)
-	if roles, _, _ := unstructured.NestedSlice(cluster.Object, "spec", "managed", "roles"); len(roles) != 0 {
-		t.Errorf("roles %v", roles)
-	}
+	assertRoleAbsent(t, cluster, spec.Role)
 	if _, err := c.clientset.NetworkingV1().NetworkPolicies(spec.SourceNamespace).Get(context.Background(), ReplicaStreamingSecretName(spec.ReplicaID), metav1.GetOptions{}); err == nil {
 		t.Error("the policy stayed")
 	}

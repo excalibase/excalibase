@@ -130,6 +130,15 @@ func (g *Guard) CheckOrg(ctx context.Context, orgID string) error {
 	return nil
 }
 
+// CheckCreator refuses when the account is abuse-suspended. It is for an account that owns something made now,
+// such as a read replica, rather than one already recorded on a project.
+func (g *Guard) CheckCreator(ctx context.Context, userID string) error {
+	if g == nil || overridden(ctx) {
+		return nil
+	}
+	return g.checkCreator(ctx, userID)
+}
+
 func (g *Guard) checkCreator(ctx context.Context, ownerID string) error {
 	if g.users == nil || ownerID == "" {
 		return nil
