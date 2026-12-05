@@ -22,8 +22,10 @@ type PreviewVariableInput struct {
 	Value *string         `json:"value,omitempty"`
 }
 
-// SetAppPreviewVariables replaces what the app's previews run with. New secret values go to the vault first and
-// the set is saved after, so a failed write leaves the old set; secrets that left the set are deleted last.
+// SetAppPreviewVariables replaces what the app's previews run with. Secret values go to the vault first and the
+// set is saved after; secrets that left the set are deleted last. A vault failure leaves the old set untouched. A
+// failure of the save after the writes leaves the list as it was, but a secret that kept its name already holds its
+// new value: the next successful save or retry settles it, and previews read values only at their next push.
 func (s *Service) SetAppPreviewVariables(ctx context.Context, projectID, appID string, inputs []PreviewVariableInput) (PreviewSettings, error) {
 	connection, err := s.previewApp(ctx, projectID, appID)
 	if err != nil {

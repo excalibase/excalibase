@@ -1383,7 +1383,7 @@ A preview runs a pull request's code, so it is treated as untrusted.
 
 - Variables: a preview starts with none of the production app's variables. An Admin lists each one in Studio
   (Preview variables) as shared from the app (never the production database reference) or as the preview's own
-  value or secret. Own secrets are write-only and live in the vault; changes reach a preview at its next push.
+  value or secret. A shared secret is readable by the pull request's code. Own secrets are write-only and live in the vault; changes reach a preview at its next push.
   Fork pull requests get no preview.
 - Network: preview pods carry `excalibase.io/preview=true`. They are left out of the project's `apps-private-network`
   policy, get no database rule, and are denied every pod of the project namespace. The namespace policy
@@ -1391,7 +1391,10 @@ A preview runs a pull request's code, so it is treated as untrusted.
   deploy fails; nothing runs unfenced.
 - Previews need Cilium (the policies are `CiliumNetworkPolicy`) and are Kubernetes only: the server keeps the flag off
   on a single host, which has no per-container policy.
-- Not done: a preview cannot reach the project's database. Whether a preview may read it through a reader role is an
+- A preview can still reach the database edge and the internet, so a shared database password or URL gives pull request
+  code production data. Share none. App build arguments reach preview builds (a preview's Dockerfile can expose them):
+  never put secrets in build args.
+- Not done: a preview gets no database from the platform. Whether a preview may read it through a reader role is an
   owner decision.
 
 ## 6.6. Project database credential rotation

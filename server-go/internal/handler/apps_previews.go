@@ -63,7 +63,11 @@ func (h *AppGitHandler) auditPreviewVariables(r *http.Request, appID string, var
 	for _, variable := range variables {
 		set = append(set, named{Name: variable.Name, From: variable.From, Kind: string(variable.Kind)})
 	}
-	details, _ := json.Marshal(map[string]any{"variables": set})
+	details, err := json.Marshal(map[string]any{"variables": set})
+	if err != nil {
+		log.Printf("ERROR: audit app_preview.variables.update on %s: %v", appID, err)
+		return
+	}
 	now := time.Now()
 	entry := &domain.AuditEntry{
 		Action: "app_preview.variables.update", Resource: "app", ResourceID: appID, ProjectID: chi.URLParam(r, snapshotProjectParam),
@@ -131,7 +135,11 @@ func (h *AppGitHandler) auditPreviewAccess(r *http.Request, appID string, access
 	if h.audit == nil {
 		return
 	}
-	details, _ := json.Marshal(access)
+	details, err := json.Marshal(access)
+	if err != nil {
+		log.Printf("ERROR: audit app_preview.access.update on %s: %v", appID, err)
+		return
+	}
 	now := time.Now()
 	entry := &domain.AuditEntry{
 		Action: "app_preview.access.update", Resource: "app", ResourceID: appID, ProjectID: chi.URLParam(r, snapshotProjectParam),

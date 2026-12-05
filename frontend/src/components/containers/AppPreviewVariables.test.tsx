@@ -11,8 +11,17 @@ vi.mock('../../api/client', () => ({
 
 const BASE = '/projects/proj-1/apps/app-1/previews';
 
+const APP = {
+  id: 'app-1',
+  env: [
+    { name: 'STRIPE_KEY', kind: 'secret' },
+    { name: 'LOG_LEVEL', kind: 'literal', value: 'debug' },
+  ],
+};
+
 function serve(features: Record<string, boolean>, variables: unknown[] = []) {
   vi.mocked(api.get).mockImplementation((url: string) => {
+    if (url === '/projects/proj-1/apps/app-1') return Promise.resolve({ data: APP } as never);
     if (url === '/config')
       return Promise.resolve({
         data: { deploymentMode: 'cloud', appHosting: true, features },
@@ -39,7 +48,11 @@ describe('AppPreviewVariables', () => {
     serve({ apppreviews: false });
     renderEditor();
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/config'));
+    await waitFor(() => expect(vi.mocked(api.get).mock.results.length).toBeGreaterThan(0));
+    await Promise.all(vi.mocked(api.get).mock.results.map((result) => result.value));
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect(screen.queryByTestId('app-preview-variables')).toBeNull();
+    expect(api.get).not.toHaveBeenCalledWith(BASE);
   });
 
   test('says a preview starts with none of the app variables and lists the shared ones', async () => {
@@ -130,5 +143,20 @@ describe('AppPreviewVariables', () => {
     await user.selectOptions(screen.getByLabelText('Where the value comes from'), 'app');
     await user.click(screen.getByRole('button', { name: 'Add' }));
     expect((await screen.findByRole('alert')).textContent).toContain('cannot be shared');
+  });
+
+  test('sharing a production secret warns that pull request code can read it, a literal does not', async () => {
+    serve({ apppreviews: true });
+    renderEditor();
+    await screen.findByText('No preview variables.');
+    const user = userEvent.setup();
+    await user.selectOptions(screen.getByLabelText('Where the value comes from'), 'app');
+    await user.type(screen.getByLabelText('Variable name'), 'STRIPE_KEY');
+    expect((await screen.findByTestId('app-preview-secret-warning')).textContent).toContain(
+      'readable by pull request code',
+    );
+    await user.clear(screen.getByLabelText('Variable name'));
+    await user.type(screen.getByLabelText('Variable name'), 'LOG_LEVEL');
+    expect(screen.queryByTestId('app-preview-secret-warning')).toBeNull();
   });
 });

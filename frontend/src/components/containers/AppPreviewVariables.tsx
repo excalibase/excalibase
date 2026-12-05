@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { apiErrorMessage } from '../../api/apps';
+import { apiErrorMessage, useApp } from '../../api/apps';
 import {
   useAppPreviewSettings,
   useSetAppPreviewVariables,
@@ -22,16 +22,24 @@ const describe = (variable: PreviewVariable) =>
 
 // A preview of a pull request runs untrusted code, so it starts with none of the app's variables; every one
 // it gets is listed here, and a change reaches a preview at its next push.
-export function AppPreviewVariables({ projectId, appId, canAdmin }: Props) {
+export function AppPreviewVariables(props: Props) {
   const { enabled } = useFeatureEnabled('apppreviews');
-  const { data: settings, error } = useAppPreviewSettings(projectId, appId, enabled);
+  return enabled ? <Editor {...props} /> : null;
+}
+
+function Editor({ projectId, appId, canAdmin }: Props) {
+  const { data: app } = useApp(projectId, appId);
+  const { data: settings, error } = useAppPreviewSettings(projectId, appId, true);
   const save = useSetAppPreviewVariables(projectId, appId);
   const [name, setName] = useState('');
   const [from, setFrom] = useState<'app' | 'own-literal' | 'own-secret'>('own-literal');
   const [value, setValue] = useState('');
-  if (!enabled || error) return null;
+  if (error) return null;
   if (!settings) return <Spinner />;
   const held = settings.variables ?? [];
+  const sharesASecret =
+    from === 'app' &&
+    app?.env?.some((held) => held.name === name && held.kind === 'secret') === true;
   const send = (next: PreviewVariable[]) => save.mutate(next);
   const add = () => {
     const added: PreviewVariable =
@@ -110,6 +118,11 @@ export function AppPreviewVariables({ projectId, appId, canAdmin }: Props) {
             Add
           </button>
         </div>
+      )}
+      {canAdmin && sharesASecret && (
+        <p className="text-xs text-red-400" data-testid="app-preview-secret-warning">
+          This production secret&apos;s value will be readable by pull request code.
+        </p>
       )}
       {save.error && (
         <p role="alert" className="text-xs text-red-400">
