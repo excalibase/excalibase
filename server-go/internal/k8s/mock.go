@@ -416,7 +416,7 @@ func (m *MockClient) PublicDBServiceAddress(ctx context.Context, namespace, name
 	m.Calls = append(m.Calls, "PublicDBServiceAddress:"+namespace+"/"+name)
 	spec, ok := m.PublicDBServices[namespace+"/"+name]
 	if !ok {
-		return "", fmt.Errorf("public database service %s/%s not found", namespace, name)
+		return "", errPublicServiceMissing(namespace, name)
 	}
 	return m.PoolAddresses[spec.AddressPool], nil
 }
@@ -445,7 +445,7 @@ func (m *MockClient) PublicDBServiceSourceRanges(ctx context.Context, namespace,
 	m.Calls = append(m.Calls, "PublicDBServiceSourceRanges:"+namespace+"/"+name)
 	spec, ok := m.PublicDBServices[namespace+"/"+name]
 	if !ok {
-		return nil, fmt.Errorf("public database service %s/%s not found", namespace, name)
+		return nil, errPublicServiceMissing(namespace, name)
 	}
 	if m.SourceRangesReadBack != nil {
 		return m.SourceRangesReadBack, nil
@@ -460,7 +460,7 @@ func (m *MockClient) PublicDBServiceSourceDeny(ctx context.Context, namespace, n
 	m.Calls = append(m.Calls, "PublicDBServiceSourceDeny:"+namespace+"/"+name)
 	spec, ok := m.PublicDBServices[namespace+"/"+name]
 	if !ok {
-		return false, fmt.Errorf("public database service %s/%s not found", namespace, name)
+		return false, errPublicServiceMissing(namespace, name)
 	}
 	if m.SourceDenyReadBack != nil {
 		return *m.SourceDenyReadBack, nil
@@ -1561,4 +1561,8 @@ func (m *MockClient) EnsureNamespaceQuota(ctx context.Context, namespace string,
 	}
 	m.NamespaceQuotas[namespace] = quota
 	return nil
+}
+
+func errPublicServiceMissing(namespace, name string) error {
+	return fmt.Errorf("public database service %s/%s not found", namespace, name)
 }

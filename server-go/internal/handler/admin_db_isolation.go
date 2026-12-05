@@ -69,7 +69,7 @@ func (h *AdminDBIsolationHandler) move(action string, run isolationMove) http.Ha
 			httpError(w, errAdminReasonRequired, http.StatusBadRequest)
 			return
 		}
-		projectID := chi.URLParam(r, "projectId")
+		projectID := chi.URLParam(r, projectParam)
 		result, err := run(r.Context(), projectID)
 		h.record(r, action, projectID, reason, result, err)
 		if err != nil {
@@ -88,7 +88,7 @@ func (h *AdminDBIsolationHandler) record(r *http.Request, action, projectID, rea
 	}
 	outcome := "done"
 	if moveErr != nil {
-		outcome = "failed"
+		outcome = reasonFailed
 	}
 	userID := ""
 	if user := auth.GetUser(r.Context()); user != nil {
@@ -96,7 +96,7 @@ func (h *AdminDBIsolationHandler) record(r *http.Request, action, projectID, rea
 	}
 	now := time.Now()
 	entry := &domain.AuditEntry{
-		UserID: userID, Action: action, Resource: "project", ResourceID: projectID, ProjectID: projectID,
+		UserID: userID, Action: action, Resource: auditResourceProject, ResourceID: projectID, ProjectID: projectID,
 		Details:   fmt.Sprintf("outcome=%s pool=%s service=%s dns=%s reason=%q", outcome, result.Pool, result.ServiceAddress, result.DNSAddress, reason),
 		IPAddress: clientIP(r), Timestamp: &now,
 	}

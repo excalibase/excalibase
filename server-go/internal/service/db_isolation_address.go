@@ -37,7 +37,7 @@ func (s *DBIsolationService) publicServiceNames(ctx context.Context, inst *domai
 	for _, name := range optional {
 		exists, err := kube.PublicDBServiceExists(ctx, inst.Namespace, name)
 		if err != nil {
-			return nil, fmt.Errorf("confirm database endpoint: %w", err)
+			return nil, fmt.Errorf(confirmEndpointFail, err)
 		}
 		if exists {
 			names = append(names, name)

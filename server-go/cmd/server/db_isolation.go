@@ -14,7 +14,7 @@ import (
 // endpoints are built (EXC-921): host-only on a single host, and "no public
 // endpoints" on Kubernetes until wireDBIsolation replaces it.
 func newDBIsolationAPI(cfg config.AppConfig) service.DBIsolationAPI {
-	if cfg.ProvisionerMode == "docker" {
+	if cfg.ProvisionerMode == singleHostMode {
 		return service.NewSingleHostIsolation()
 	}
 	return service.NewDBIsolationService(service.DBIsolationConfig{})

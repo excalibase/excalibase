@@ -25,12 +25,17 @@ const (
 	DBIsolationModeHostOnly DBIsolationMode = "host-only"
 )
 
+const (
+	projectNotFoundMsg  = "project not found"
+	confirmEndpointFail = "confirm database endpoint: %w"
+)
+
 var (
 	// ErrDBIsolationUnavailable wraps the reason the action cannot run here.
 	ErrDBIsolationUnavailable     = errors.New("isolation is unavailable")
 	ErrDBIsolationNotPublic       = errors.New("the database has no public port to move")
 	ErrDBIsolationNotServable     = errors.New("the database is not running, so it has no Service to move; resume it first")
-	ErrDBIsolationProjectNotFound = errors.New("project not found")
+	ErrDBIsolationProjectNotFound = errors.New(projectNotFoundMsg)
 	// ErrDBIsolationNotObserved: the Service or the record did not read back as asked within the wait.
 	ErrDBIsolationNotObserved = errors.New("the move was not confirmed and was put back; retry to continue")
 
@@ -41,7 +46,7 @@ var (
 
 // isolationUnavailable keeps the sentinel the handler maps and the reason it shows.
 func isolationUnavailable(reason error) error {
-	return fmt.Errorf("%w: %w", ErrDBIsolationUnavailable, reason)
+	return fmt.Errorf(wrappedPair, ErrDBIsolationUnavailable, reason)
 }
 
 // DBHostRecords writes the per-project record (internal/dbdns).
@@ -159,10 +164,10 @@ func (s *DBIsolationService) move(ctx context.Context, projectID string, to doma
 	}
 	release, claimed, err := s.endpoints.claimer.Claim(ctx, projectID, OperationIsolation)
 	if err != nil {
-		return DBIsolationResult{}, fmt.Errorf("claim project for %s: %w", OperationIsolation, err)
+		return DBIsolationResult{}, fmt.Errorf(banClaimFailure, OperationIsolation, err)
 	}
 	if !claimed {
-		return DBIsolationResult{}, fmt.Errorf("%w (%s)", ErrProjectOperationRunning, projectID)
+		return DBIsolationResult{}, fmt.Errorf(banBusyFormat, ErrProjectOperationRunning, projectID)
 	}
 	defer release()
 	inst, public, err := s.movable(ctx, projectID, to)
@@ -192,7 +197,7 @@ func (s *DBIsolationService) move(ctx context.Context, projectID string, to doma
 func (s *DBIsolationService) movable(ctx context.Context, projectID string, to domain.DBAddressPool) (*domain.DatabaseInstance, bool, error) {
 	inst, err := s.endpoints.instances.FindByProjectID(projectID)
 	if err != nil {
-		return nil, false, fmt.Errorf("read project %s: %w", projectID, err)
+		return nil, false, fmt.Errorf(readProjectFailed, projectID, err)
 	}
 	if inst == nil || inst.DeploymentMode != domain.ModeK8s {
 		return nil, false, ErrDBIsolationProjectNotFound
