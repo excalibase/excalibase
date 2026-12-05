@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -43,6 +44,8 @@ func TestLoadConfigReadsThePolicyFromTheEnvironment(t *testing.T) {
 		ContainerPrefix: "excalibase-",
 		EdgeContainer:   "excalibase-edge",
 		EdgeAliases:     []string{"studio.localhost", "api.localhost"},
+		// No ENGINE_SOCKET_UID: Docker, with volumes and no root.
+		RequireAppDiskRoot: true,
 	}
 	if !reflect.DeepEqual(cfg.policy, want) {
 		t.Fatalf("policy = %+v\nwant %+v", cfg.policy, want)
@@ -382,5 +385,126 @@ func TestLoadConfigRefusesAnEgressLimiterImageNotPinnedByDigest(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "PROXY_LIMITER_IMAGES") {
 			t.Errorf("%s: err = %v, want refused", image, err)
 		}
+	}
+}
+
+func TestLoadConfigReadsTheAppDiskRoot(t *testing.T) {
+	base := map[string]string{"PROXY_NETWORKS": "excalibase-tenants", "PROXY_VOLUME_PREFIX": "excalibase-vol-"}
+	with := func(extra map[string]string) (config, error) {
+		values := map[string]string{}
+		for k, v := range base {
+			values[k] = v
+		}
+		for k, v := range extra {
+			values[k] = v
+		}
+		return loadConfig(env(values))
+	}
+	cfg, err := with(map[string]string{"PROXY_APP_DISK_ROOT": "/srv/excalibase-app-disks", "PROXY_APP_DISK_DIR": "/var/lib/excalibase-app-disks"})
+	if err != nil || cfg.policy.AppDiskRoot != "/srv/excalibase-app-disks" || cfg.appDiskDir != "/var/lib/excalibase-app-disks" {
+		t.Fatalf("cfg = %+v, err %v", cfg, err)
+	}
+	if cfg, err = with(nil); err != nil || cfg.policy.AppDiskRoot != "" || cfg.appDiskDir != "" {
+		t.Errorf("unset: cfg = %+v, err %v", cfg, err)
+	}
+	for name, extra := range map[string]map[string]string{
+		"root without dir":    {"PROXY_APP_DISK_ROOT": "/srv/d"},
+		"dir without root":    {"PROXY_APP_DISK_DIR": "/var/d"},
+		"relative root":       {"PROXY_APP_DISK_ROOT": "srv/d", "PROXY_APP_DISK_DIR": "/var/d"},
+		"relative dir":        {"PROXY_APP_DISK_ROOT": "/srv/d", "PROXY_APP_DISK_DIR": "var/d"},
+		"unclean root":        {"PROXY_APP_DISK_ROOT": "/srv/d/", "PROXY_APP_DISK_DIR": "/var/d"},
+		"dot dot root":        {"PROXY_APP_DISK_ROOT": "/srv/../d", "PROXY_APP_DISK_DIR": "/var/d"},
+		"the filesystem root": {"PROXY_APP_DISK_ROOT": "/", "PROXY_APP_DISK_DIR": "/var/d"},
+		"a root with a comma": {"PROXY_APP_DISK_ROOT": "/srv/a,b", "PROXY_APP_DISK_DIR": "/var/d"},
+		"a root with a colon": {"PROXY_APP_DISK_ROOT": "/srv/a:b", "PROXY_APP_DISK_DIR": "/var/d"},
+	} {
+		if _, err := with(extra); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if _, err := loadConfig(env(map[string]string{"PROXY_NETWORKS": "excalibase-tenants",
+		"PROXY_APP_DISK_ROOT": "/srv/d", "PROXY_APP_DISK_DIR": "/var/d"})); err == nil {
+		t.Error("an app disk root without a volume prefix was accepted")
+	}
+	podman := map[string]string{"PROXY_APP_DISK_ROOT": "/srv/d", "PROXY_APP_DISK_DIR": "/var/d", "ENGINE_SOCKET_UID": "0"}
+	if _, err := with(podman); err == nil {
+		t.Error("an app disk root on rootless Podman, which mounts the option itself, was accepted")
+	}
+}
+
+func TestLoadConfigRequiresARootForAppDisksOnDockerOnly(t *testing.T) {
+	docker := map[string]string{"PROXY_NETWORKS": "excalibase-tenants", "PROXY_VOLUME_PREFIX": "excalibase-vol-", "ENGINE_SOCKET_UID": "1000"}
+	cfg, err := loadConfig(env(docker))
+	if err != nil || !cfg.policy.RequireAppDiskRoot {
+		t.Fatalf("Docker with app volumes and no root: %+v, %v", cfg.policy, err)
+	}
+	rooted := map[string]string{"PROXY_APP_DISK_ROOT": "/srv/d", "PROXY_APP_DISK_DIR": "/var/d"}
+	for k, v := range docker {
+		rooted[k] = v
+	}
+	if cfg, err = loadConfig(env(rooted)); err != nil || cfg.policy.RequireAppDiskRoot {
+		t.Errorf("a root is configured: %+v, %v", cfg.policy, err)
+	}
+	podman := map[string]string{"PROXY_NETWORKS": "excalibase-tenants", "PROXY_VOLUME_PREFIX": "excalibase-vol-", "ENGINE_SOCKET_UID": "0"}
+	if cfg, err = loadConfig(env(podman)); err != nil || cfg.policy.RequireAppDiskRoot {
+		t.Errorf("rootless Podman needs no root: %+v, %v", cfg.policy, err)
+	}
+	if cfg, err = loadConfig(env(map[string]string{"PROXY_NETWORKS": "excalibase-tenants"})); err != nil || cfg.policy.RequireAppDiskRoot {
+		t.Errorf("no app volumes, nothing to require: %+v, %v", cfg.policy, err)
+	}
+}
+
+func TestMembersFileSitsBesideTheBridgesFile(t *testing.T) {
+	if got := membersPath("/var/lib/excalibase-bridges/networks"); got != "/var/lib/excalibase-bridges/members" {
+		t.Fatalf("members file at %s: the firewall reads it beside the bridges file", got)
+	}
+}
+
+func TestTenantMembersAreTheirOwnList(t *testing.T) {
+	envMap := map[string]string{"PROXY_NETWORKS": "excalibase-tenants", "PROXY_TENANT_MEMBERS": "excalibase-provisioning, excalibase-auth",
+		"PROXY_STATS_CONTAINERS": "excalibase-nats"}
+	cfg, err := loadConfig(env(envMap))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(cfg.policy.TenantMembers, []string{"excalibase-provisioning", "excalibase-auth"}) {
+		t.Fatalf("members %v: the monitored list must not be one", cfg.policy.TenantMembers)
+	}
+	envMap["PROXY_TENANT_MEMBERS"] = "not a name"
+	if _, err := loadConfig(env(envMap)); err == nil {
+		t.Fatal("a member that is no container name was accepted")
+	}
+}
+
+func TestAFailedReadKeepsTheMembersFileOnlyFor(t *testing.T) {
+	failures := 0
+	for range membersStaleAfter - 1 {
+		failures = nextMembersFailures(failures, errors.New("engine down"))
+	}
+	if failures >= membersStaleAfter {
+		t.Fatalf("%d failures already drop the file", failures)
+	}
+	failures = nextMembersFailures(failures, errors.New("engine down"))
+	if failures < membersStaleAfter {
+		t.Fatalf("%d failures keep the file for good", failures)
+	}
+	if nextMembersFailures(failures, nil) != 0 {
+		t.Fatal("a good read does not end the count")
+	}
+}
+
+func TestLoadConfigReadsTheFunctionCaller(t *testing.T) {
+	cfg, err := loadConfig(env(map[string]string{"PROXY_NETWORKS": "n", "PROXY_NETWORK_PREFIX": "excalibase-net-", "PROXY_FUNCTION_CALLER": "excalibase-provisioning"}))
+	if err != nil || cfg.policy.FunctionCaller != "excalibase-provisioning" {
+		t.Fatalf("caller = %q, err = %v", cfg.policy.FunctionCaller, err)
+	}
+	for _, caller := range []string{"../p", "p/x", "-p", "p x"} {
+		_, err := loadConfig(env(map[string]string{"PROXY_NETWORKS": "n", "PROXY_NETWORK_PREFIX": "excalibase-net-", "PROXY_FUNCTION_CALLER": caller}))
+		if err == nil || !strings.Contains(err.Error(), "PROXY_FUNCTION_CALLER") {
+			t.Errorf("caller %q: err = %v, want refused", caller, err)
+		}
+	}
+	if _, err := loadConfig(env(map[string]string{"PROXY_NETWORKS": "n", "PROXY_FUNCTION_CALLER": "excalibase-provisioning"})); err == nil {
+		t.Error("a function caller without a network prefix must be refused: it would name no network")
 	}
 }

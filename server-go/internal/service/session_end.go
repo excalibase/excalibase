@@ -100,7 +100,7 @@ func (s *ProvisioningService) endClusterRoleSessions(ctx context.Context, inst *
 	if s.k8sClient == nil {
 		return errors.New("no cluster client to reach the database")
 	}
-	cluster, err := s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, inst.ProjectID+postgresClusterSuffix)
+	cluster, err := s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, inst.Infra.PostgresCluster())
 	if err != nil {
 		return fmt.Errorf("read cluster of %s: %w", inst.ProjectID, err)
 	}

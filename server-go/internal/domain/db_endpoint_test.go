@@ -90,7 +90,7 @@ func TestDBEndpointConnectionStringsShowBothChoices(t *testing.T) {
 }
 
 func TestDBEndpointServiceNameIsDerivedFromTheProject(t *testing.T) {
-	if got := DBEndpointServiceName("proj-abc"); got != "proj-abc-postgres-public" {
+	if got := DBEndpointServiceName(NewInfraNames("proj-abc")); got != "proj-abc-postgres-public" {
 		t.Fatalf("service name = %q", got)
 	}
 }

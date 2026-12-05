@@ -276,6 +276,7 @@ func restoredDockerInstance(src *domain.DatabaseInstance, spec restoredDockerSpe
 	port := 5432
 	restored := &domain.DatabaseInstance{
 		ProjectID:      spec.projectID,
+		Infra:          domain.NewInfraNames(spec.projectID),
 		ProjectName:    spec.projectName,
 		OrgID:          src.OrgID,
 		OwnerID:        src.OwnerID,

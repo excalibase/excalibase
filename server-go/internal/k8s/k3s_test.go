@@ -7,8 +7,10 @@ package k8s
 
 import (
 	"context"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"strings"
@@ -39,7 +41,9 @@ func TestK3sNamespaceAndSecret(t *testing.T) {
 	if err := imagepull.EnsureLocal(ctx, testimages.K3S1316); err != nil {
 		t.Fatal(err)
 	}
-	container, err := k3s.Run(ctx, testimages.K3S1316, k3smirror.Option())
+	container, err := containerstart.Start(ctx, func() (*k3s.K3sContainer, error) {
+		return k3s.Run(ctx, testimages.K3S1316, k3smirror.Option())
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("k3s start: %v", err)
 	}
@@ -105,7 +109,7 @@ func TestK3sNamespaceAndSecret(t *testing.T) {
 	t.Log("Testing dynamic client...")
 	configMapGVR := CNPGClusterGVR // This will fail since CNPG isn't installed
 	testObj := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
-		ProjectID: "k3s-test",
+		ProjectID: "k3s-test", Infra: domain.NewInfraNames("k3s-test"),
 		Namespace: testK3SNS,
 		Tier: config.TierConfig{
 			Instances:   1,
@@ -137,7 +141,9 @@ func TestK3sWithCNPGOperator(t *testing.T) {
 	if err := imagepull.EnsureLocal(ctx, testimages.K3S1316); err != nil {
 		t.Fatal(err)
 	}
-	container, err := k3s.Run(ctx, testimages.K3S1316, k3smirror.Option())
+	container, err := containerstart.Start(ctx, func() (*k3s.K3sContainer, error) {
+		return k3s.Run(ctx, testimages.K3S1316, k3smirror.Option())
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("k3s start: %v", err)
 	}
@@ -170,7 +176,7 @@ func TestK3sWithCNPGOperator(t *testing.T) {
 	createProjectNamespaceAndWait(ctx, t, client, ns)
 
 	cluster := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
-		ProjectID: "k3s-db",
+		ProjectID: "k3s-db", Infra: domain.NewInfraNames("k3s-db"),
 		Namespace: ns,
 		Tier:      config.TierConfig{Instances: 1, StorageSize: "1Gi", Memory: "256Mi", CPU: "0.25"},
 	})

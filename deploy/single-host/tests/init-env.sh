@@ -17,13 +17,13 @@ sh "$DIR/../init.sh" --env-file "$WORK/.env" --domain example.com --admin-email 
 [ "$(stat -c %a "$WORK/.env")" = 600 ] || fail ".env is readable by others"
 
 value() { sed -n "s/^$1=//p" "$WORK/.env"; }
-for key in POSTGRES_PASSWORD SETUP_TOKEN; do
+for key in POSTGRES_PASSWORD SETUP_TOKEN TRIAGE_OWNER_REF_KEY; do
   echo "$(value $key)" | grep -Eq '^[0-9a-f]{64}$' || fail "$key is not 64 random hex characters"
 done
 for key in OBJECTSTORE_ROOT_SECRET OBJECTSTORE_BACKUPS_SECRET OBJECTSTORE_FILES_SECRET; do
   echo "$(value $key)" | grep -Eq '^[0-9a-f]{64}$' || fail "$key is not 64 random hex characters"
 done
-[ "$(for key in POSTGRES_PASSWORD SETUP_TOKEN OBJECTSTORE_ROOT_SECRET OBJECTSTORE_BACKUPS_SECRET OBJECTSTORE_FILES_SECRET; do value $key; done | sort -u | wc -l)" = 5 ] \
+[ "$(for key in POSTGRES_PASSWORD SETUP_TOKEN TRIAGE_OWNER_REF_KEY OBJECTSTORE_ROOT_SECRET OBJECTSTORE_BACKUPS_SECRET OBJECTSTORE_FILES_SECRET; do value $key; done | sort -u | wc -l)" = 6 ] \
   || fail "two secrets are equal"
 [ "$(value FILES_PUBLIC_URL)" = https://files.example.com ] || fail "file links are not served at files.<domain>"
 ! grep -q '^VAULT_UNSEAL_PROVIDER' "$WORK/.env" || fail "manual unseal chosen without --manual-unseal"
@@ -202,9 +202,42 @@ grep -q '^ENGINE_PROXY_SELINUX_LABEL=disable$' "$WORK/pm4.env" || fail "SELinux 
 # Apps (EXC-575): off and at apps.<domain> unless asked; the sandbox is gVisor unless opted out.
 [ "$(value APP_DOMAIN)" = apps.example.com ] || fail "apps are not at apps.<domain> by default"
 ! grep -q '^APP_HOSTING_ENABLED' "$WORK/.env" || fail "apps turned on without --apps"
+# EXC-844: on Docker, --apps needs the noexec root app-disk-root.sh makes, and says so when it is missing.
+if sh "$DIR/../init.sh" --env-file "$WORK/nodisks.env" --domain example.com --admin-email me@example.com \
+  --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 --apps \
+  --app-disk-root "$WORK/no-such-root" >/dev/null 2>"$WORK/nodisks.err"; then
+  fail "--apps on Docker was accepted without a noexec app disk root"
+fi
+grep -q 'app-disk-root.sh' "$WORK/nodisks.err" || fail "the refusal does not name app-disk-root.sh"
+[ ! -e "$WORK/nodisks.env" ] || fail "an .env was written for a refused install"
+# findmnt is the installer's only word on a mount; the tests answer it from a stand-in first on PATH.
+mkdir "$WORK/bin"
+printf '#!/bin/sh\necho "$FAKE_FINDMNT_OPTIONS"\n' >"$WORK/bin/findmnt"
+chmod +x "$WORK/bin/findmnt"
+PATH="$WORK/bin:$PATH"
+if FAKE_FINDMNT_OPTIONS=rw,nosuid,nodev sh "$DIR/../init.sh" --env-file "$WORK/exec.env" --domain example.com --admin-email me@example.com \
+  --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 --apps >/dev/null 2>&1; then
+  fail "a root mounted without noexec was accepted"
+fi
+if sh "$DIR/../init.sh" --env-file "$WORK/badroot.env" --domain example.com --admin-email me@example.com \
+  --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 --apps --app-disk-root '/srv/a b' >/dev/null 2>&1; then
+  fail "an app disk root with a space was accepted"
+fi
+export FAKE_FINDMNT_OPTIONS=rw,nosuid,nodev,noexec,relatime
+for bad_uid in 0 abc -5 1000x 65536000000 "$(id -u)"; do
+  if sh "$DIR/../init.sh" --env-file "$WORK/baduid.env" --domain example.com --admin-email me@example.com \
+    --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 --apps --app-disk-uid "$bad_uid" >/dev/null 2>&1; then
+    fail "--app-disk-uid $bad_uid was accepted"
+  fi
+done
+[ ! -e "$WORK/baduid.env" ] || fail "an .env was written for a refused uid"
 sh "$DIR/../init.sh" --env-file "$WORK/apps.env" --domain example.com --admin-email me@example.com \
   --engine docker --engine-socket "$WORK/docker.sock" --engine-socket-gid 998 \
   --apps --app-domain run.example.org --app-sandbox none >/dev/null || fail "--apps refused"
+grep -qx 'APP_DISK_ROOT=/var/lib/excalibase-app-disks' "$WORK/apps.env" || fail "the app disk root is not written"
+grep -qx 'APP_DISK_UID=61000' "$WORK/apps.env" || fail "the dedicated user of the app disk root is not written"
+grep -qx 'COMPOSE_FILE=compose.yaml:compose.app-disks.yaml' "$WORK/apps.env" || fail "the app disks file is not turned on"
+! grep -q '^APP_DISK_ROOT' "$WORK/.env" || fail "app disks named without --apps"
 apps() { sed -n "s/^$1=//p" "$WORK/apps.env"; }
 [ "$(apps APP_HOSTING_ENABLED):$(apps APP_DOMAIN):$(apps APP_SANDBOX_RUNTIME)" = true:run.example.org:none ] \
   || fail "--apps, --app-domain and --app-sandbox not written"

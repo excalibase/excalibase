@@ -62,6 +62,13 @@ var darkRoutes = map[features.Feature][]darkProbe{
 		{http.MethodPost, "/api/provision/" + matrixProjectA + "/slow-queries/reset"},
 		{http.MethodPost, "/api/provision/" + matrixProjectA + "/slow-queries/enable"},
 	},
+	features.Backfill: {
+		{http.MethodGet, "/api/schema/" + matrixProjectA + "/backfills"},
+		{http.MethodGet, "/api/schema/" + matrixProjectA + "/backfills/bf-1"},
+		{http.MethodPost, "/api/schema/" + matrixProjectA + "/backfills"},
+		{http.MethodPost, "/api/schema/" + matrixProjectA + "/backfills/bf-1/stop"},
+		{http.MethodPost, "/api/schema/" + matrixProjectA + "/backfills/bf-1/continue"},
+	},
 	features.RequestMetrics: {
 		{http.MethodGet, "/api/provision/" + matrixProjectA + "/requests?range=1h"},
 	},
@@ -108,6 +115,11 @@ var darkRoutes = map[features.Feature][]darkProbe{
 		{http.MethodGet, "/api/projects/" + matrixProjectA + "/db-endpoint/allowed-sources"},
 		{http.MethodPut, "/api/projects/" + matrixProjectA + "/db-endpoint/allowed-sources"},
 	},
+	features.DBGuard: {
+		{http.MethodGet, "/api/projects/" + matrixProjectA + "/db-endpoint/bans"},
+		{http.MethodPost, "/api/projects/" + matrixProjectA + "/db-endpoint/bans"},
+		{http.MethodDelete, "/api/projects/" + matrixProjectA + "/db-endpoint/bans"},
+	},
 	features.AuthUser: {
 		{http.MethodGet, "/api/projects/" + matrixProjectA + "/end-users/7"},
 		{http.MethodPatch, "/api/projects/" + matrixProjectA + "/end-users/7"},
@@ -122,15 +134,32 @@ var darkRoutes = map[features.Feature][]darkProbe{
 	features.DBCopy: {
 		{http.MethodPost, "/api/provision/" + matrixProjectA + "/backup/copy"},
 	},
+	// Off too, new DocumentDB projects are not set up and no document watcher starts (internal/service).
+	features.DocumentDBRealtime: {
+		{http.MethodPost, "/api/provision/" + matrixProjectA + "/documentdb/realtime"},
+	},
+	// Off too, no login or record is made and the vault answers as before (internal/service, internal/handler).
+	features.DocumentDBEngine: {
+		{http.MethodGet, "/api/provision/" + matrixProjectA + "/documentdb/collections/"},
+		{http.MethodPut, "/api/provision/" + matrixProjectA + "/documentdb/collections/"},
+	},
 	features.MajorUpgrade: {
 		{http.MethodGet, "/api/provision/" + matrixProjectA + "/major-upgrade"},
 		{http.MethodPost, "/api/provision/" + matrixProjectA + "/major-upgrade"},
+	},
+	features.FailedRetry: {
+		{http.MethodPost, "/api/provision/" + matrixProjectA + "/retry"},
 	},
 	features.SitePreviews: {
 		{http.MethodGet, "/api/projects/" + matrixProjectA + "/sites/site-1/previews"},
 		{http.MethodPut, "/api/projects/" + matrixProjectA + "/sites/site-1/previews/mode"},
 		{http.MethodPut, "/api/projects/" + matrixProjectA + "/sites/site-1/previews/access"},
 		{http.MethodDelete, "/api/projects/" + matrixProjectA + "/sites/site-1/previews/pv-1"},
+	},
+	features.AppPreviews: {
+		{http.MethodGet, "/api/projects/" + matrixProjectA + "/apps/app-1/previews"},
+		{http.MethodPut, "/api/projects/" + matrixProjectA + "/apps/app-1/previews/mode"},
+		{http.MethodPut, "/api/projects/" + matrixProjectA + "/apps/app-1/previews/access"},
 	},
 	features.AppStorage: {
 		{http.MethodPost, "/storage/v1/" + matrixProjectA + "/buckets/files/upload-url"},
@@ -179,10 +208,13 @@ func probeDark(router http.Handler, probe darkProbe, token string) *httptest.Res
 // darkWork is every feature that gates background work or response fields,
 // not a route; its test proves nothing changes while it is off.
 var darkWork = map[features.Feature]string{
-	features.MySQLPITR:    "TestMySQLBinlogShippingStartsOnlyWithItsFeature",
-	features.LogRetention: "TestLogPlanSweepStartsOnlyWithItsFeature",
-	features.AuthOTP:      "TestAuthOTP_OffHidesTheSwitchEvenWithOAuthOn",
-	features.SitesServer:  "TestSites_ServerKindAnswersAsUnmountedWhileOff",
+	features.FunctionRuntimeDocker: "TestFunctionHostIsWiredOnlyWhenTheFlagIsOn",
+	features.AppDiskRWOP:           "TestDeployApp_AnewDiskIsReadWriteOnceWhenTheFlagIsOff",
+	features.AppDiskPreparedSwitch: "TestPreparedSwitch_FlagOffPreparesNothing",
+	features.MySQLPITR:             "TestMySQLBinlogShippingStartsOnlyWithItsFeature",
+	features.LogRetention:          "TestLogPlanSweepStartsOnlyWithItsFeature",
+	features.AuthOTP:               "TestAuthOTP_OffHidesTheSwitchEvenWithOAuthOn",
+	features.SitesServer:           "TestSites_ServerKindAnswersAsUnmountedWhileOff",
 	// The catalog's templates answer as unknown ids while it is off (internal/service).
 	features.TemplateCatalog: "TestTemplateCatalog_OffIsInvisible",
 	features.HostLogs:        "TestHostLogShippingStartsOnlyWithItsFeature",
@@ -196,6 +228,8 @@ var darkWork = map[features.Feature]string{
 	features.AccessKeys: "TestCreateToken_FlagOffStaysLegacy",
 	// Only compares and reports: off, no database row is read for the comparison (internal/projectshadow).
 	features.ProjectStoreShadow: "TestShadowReadIsSilentWhenTheFlagIsOff",
+	// Off, no container route is mounted and the access gate gets no container store (cmd/server).
+	features.ProjectContainers: "TestContainerRoutesAreMountedOnlyWithTheirFeature",
 	// Only MCP's invoke_function reads it; no route is gated (internal/mcpserver).
 	features.FunctionInvoke: "TestDarkToolsFollowTheirFeature",
 	// Off, rotation leaves sessions alone, credentials carry no reader and the
@@ -244,6 +278,8 @@ var darkWork = map[features.Feature]string{
 	features.MaintenanceUpdates: "TestMaintenanceUpdates_StartOnlyWhenOnAndOnKubernetes",
 	// Studio's layout only: the server reports it through /api/config.
 	features.StudioV2: "TestConfig_ReportsEveryFeature",
+	// The tunnel connector template answers as an unknown id while it is off, catalog on or not (internal/service).
+	features.TunnelTemplate: "TestTunnelTemplate_HiddenAndRefusedWhileItsFlagIsOff",
 }
 
 func TestDarkRoutes_EveryFeatureIsWired(t *testing.T) {

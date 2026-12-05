@@ -22,6 +22,7 @@ func newHostname(id, site, project, host string) *sites.CustomHostname {
 
 // Only a proven row holds a name across projects; a project claims a name once.
 func TestPostgresOnlyAProvenClaimHoldsAHostname(t *testing.T) {
+	ensureProjects(t, "proj-hn-pr-a", "proj-hn-pr-b", "proj-hn-pr-c")
 	store := sites.NewPostgresStore(platformDB(t).DB())
 	ctx := context.Background()
 	seedSite(t, store, newSite("hn-pr-a", "proj-hn-pr-a", "hn-pr-a"))
@@ -55,6 +56,7 @@ func TestPostgresOnlyAProvenClaimHoldsAHostname(t *testing.T) {
 
 // The zone's cap counts proven rows across every project.
 func TestPostgresVerifyHostnameHoldsTheZoneCap(t *testing.T) {
+	ensureProjects(t, "proj-hn-cap")
 	db := platformDB(t).DB()
 	store := sites.NewPostgresStore(db)
 	ctx := context.Background()
@@ -83,6 +85,7 @@ func TestPostgresVerifyHostnameHoldsTheZoneCap(t *testing.T) {
 }
 
 func TestPostgresTheProjectLimitCountsEveryClaim(t *testing.T) {
+	ensureProjects(t, "proj-hn-a")
 	store := sites.NewPostgresStore(platformDB(t).DB())
 	ctx := context.Background()
 	seedSite(t, store, newSite("hn-site-a", "proj-hn-a", "hn-shop"))
@@ -99,6 +102,7 @@ func TestPostgresTheProjectLimitCountsEveryClaim(t *testing.T) {
 }
 
 func TestPostgresHostnameRoundTripsItsStateAndIsScopedBySite(t *testing.T) {
+	ensureProjects(t, "proj-hn-rt", "proj-other")
 	store := sites.NewPostgresStore(platformDB(t).DB())
 	ctx := context.Background()
 	seedSite(t, store, newSite("hn-rt-site", "proj-hn-rt", "hn-rt-shop"))
@@ -143,6 +147,7 @@ func TestPostgresHostnameRoundTripsItsStateAndIsScopedBySite(t *testing.T) {
 
 // A site cannot be deleted while it still holds a custom hostname: the zone would keep one nobody tracks.
 func TestPostgresSiteDeletionNeedsItsHostnamesGoneFirst(t *testing.T) {
+	ensureProjects(t, "proj-hn-fk")
 	store := sites.NewPostgresStore(platformDB(t).DB())
 	ctx := context.Background()
 	seedSite(t, store, newSite("hn-fk-site", "proj-hn-fk", "hn-fk-shop"))
@@ -158,6 +163,7 @@ func TestPostgresSiteDeletionNeedsItsHostnamesGoneFirst(t *testing.T) {
 }
 
 func TestPostgresDueHostnamesLeaveOutProjectsBeingDeletedAndRecentlyCheckedActiveOnes(t *testing.T) {
+	ensureProjects(t, "proj-hn-live", "proj-hn-gone")
 	db := platformDB(t).DB()
 	store := sites.NewPostgresStore(db)
 	ctx := context.Background()
@@ -171,10 +177,8 @@ func TestPostgresDueHostnamesLeaveOutProjectsBeingDeletedAndRecentlyCheckedActiv
 			t.Fatalf("create: %v", err)
 		}
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO database_instances
-		(project_id, org_id, database_type, deployment_mode, status, storage_size, no_database)
-		VALUES ('proj-hn-gone', 'org-hn', 'POSTGRESQL', 'k8s', 'PENDING_DELETION', '5Gi', true)`); err != nil {
-		t.Fatalf("seed project: %v", err)
+	if _, err := db.ExecContext(ctx, `UPDATE database_instances SET status = 'PENDING_DELETION' WHERE project_id = 'proj-hn-gone'`); err != nil {
+		t.Fatalf("mark the project being deleted: %v", err)
 	}
 	seedSite(t, store, newSite("hn-pend-act", "proj-hn-live", "hn-pend-act"))
 	now := time.Now().UTC().Truncate(time.Microsecond)

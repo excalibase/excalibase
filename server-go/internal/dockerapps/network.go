@@ -16,18 +16,19 @@ import (
 // network has no route off it at all (ADR 0039), and where the engine can, no
 // address on the host either (EXC-676).
 func (r *Runtime) networkOptions(project string) network.CreateOptions {
-	options := network.CreateOptions{
-		Driver:   "bridge",
-		Internal: !r.opts.Egress,
-		Labels:   map[string]string{labelManaged: "true", labelProject: project},
-	}
+	return r.networkOptionsFor(r.networkName(project), map[string]string{labelManaged: "true", labelProject: project})
+}
+
+// networkOptionsFor makes any network of the runtime's the same way: the name is the bridge's.
+func (r *Runtime) networkOptionsFor(name string, labels map[string]string) network.CreateOptions {
+	options := network.CreateOptions{Driver: "bridge", Internal: !r.opts.Egress, Labels: labels}
 	switch {
 	case r.opts.Egress && r.opts.Isolate:
 		options.Options = map[string]string{"isolate": "true"}
 	case r.isolatedGateway():
 		options.Options = IsolatedGatewayOptions()
 	case !r.opts.Isolate:
-		options.Options = FencedBridgeOptions(r.networkName(project))
+		options.Options = FencedBridgeOptions(name)
 	}
 	return options
 }
@@ -147,13 +148,24 @@ func (r *Runtime) removeProjectNetwork(ctx context.Context, project, database st
 
 func notMember(err error) bool {
 	message := strings.ToLower(err.Error())
-	return errdefs.IsNotFound(err) || strings.Contains(message, "is not connected") || strings.Contains(message, "not attached")
+	return errdefs.IsNotFound(err) || beingRemoved(err) || strings.Contains(message, "is not connected") || strings.Contains(message, "not attached")
+}
+
+// beingRemoved: a deploy, a pause or a delete is removing the container, and the engine refuses to
+// connect or disconnect it. Whatever lists containers cannot know in advance, so the engine's word is read.
+func beingRemoved(err error) bool {
+	return strings.Contains(strings.ToLower(err.Error()), "marked for removal")
 }
 
 // Reconcile puts each serving project's database, and the edge where a route
 // is public, back on the project's network: a recreated container (an upgrade)
 // comes back on none of them.
 func (r *Runtime) Reconcile(ctx context.Context) error {
+	// Apart from the networks: a record that cannot be read must not stop the count of executable disks.
+	return errors.Join(r.scanExecDisks(ctx), r.reconcileNetworks(ctx))
+}
+
+func (r *Runtime) reconcileNetworks(ctx context.Context) error {
 	records, err := r.projectRecords("")
 	if err != nil {
 		return err

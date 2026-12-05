@@ -13,6 +13,7 @@ import (
 func routeCases() []routeCase {
 	cases := append(append(baseRouteCases(), appManageRouteCases()...), authFlowRouteCases()...)
 	cases = append(cases, slowQueryRouteCases()...)
+	cases = append(cases, backfillRouteCases()...)
 	cases = append(append(append(cases, sitesRouteCases()...), siteDomainRouteCases()...), siteBuildRouteCases()...)
 	cases = append(append(cases, siteGitRouteCases()...), appMoreRouteCases()...)
 	cases = append(cases, fnStorageRouteCases()...)
@@ -20,7 +21,11 @@ func routeCases() []routeCase {
 	cases = append(cases, sitePreviewRouteCases()...)
 	cases = append(cases, monitoringRouteCases()...)
 	cases = append(cases, authSettingsRouteCases()...)
-	return append(append(append(cases, advisorRouteCases()...), dbAllowListRouteCases()...), s3KeyRouteCases()...)
+	cases = append(cases, advisorRouteCases()...)
+	cases = append(cases, dbAllowListRouteCases()...)
+	cases = append(cases, dbBansRouteCases()...)
+	cases = append(cases, databaseCopiesRouteCases()...)
+	return append(cases, s3KeyRouteCases()...)
 }
 
 func slowQueryRouteCases() []routeCase {
@@ -88,6 +93,35 @@ func s3KeyRouteCases() []routeCase {
 				f.on(http.MethodDelete, projectsA+"/storage/s3-keys/"+testS3KeyID, 204, ``)
 			},
 			expect: []string{"DELETE " + projectsA + "/storage/s3-keys/" + testS3KeyID},
+		},
+	}
+}
+
+func backfillRouteCases() []routeCase {
+	on := []features.Feature{features.Backfill}
+	base := "/api/schema/" + testProjectA + "/backfills"
+	return []routeCase{
+		{
+			name: "start_backfill", tool: "start_backfill", features: on,
+			args:   map[string]any{"project_id": testProjectA, "sql": "UPDATE orders SET total = 0 WHERE total IS NULL", "batch_size": 500},
+			setup:  func(f *fakeRoutes) { f.on(http.MethodPost, base, 202, `{"id":"bf-1","status":"running"}`) },
+			expect: []string{"POST " + base},
+		},
+		{
+			name: "list_backfills", tool: "list_backfills", features: on, args: map[string]any{"project_id": testProjectA},
+			setup: func(f *fakeRoutes) { f.on(http.MethodGet, base, 200, `[]`) }, expect: []string{"GET " + base},
+		},
+		{
+			name: "list_backfills one", tool: "list_backfills", features: on, args: map[string]any{"project_id": testProjectA, "job_id": "bf-1"},
+			setup: func(f *fakeRoutes) { f.on(http.MethodGet, base+"/bf-1", 200, `{"id":"bf-1"}`) }, expect: []string{"GET " + base + "/bf-1"},
+		},
+		{
+			name: "stop_backfill", tool: "stop_backfill", features: on, args: map[string]any{"project_id": testProjectA, "job_id": "bf-1"},
+			setup: func(f *fakeRoutes) { f.on(http.MethodPost, base+"/bf-1/stop", 202, `{"status":"stopping"}`) }, expect: []string{"POST " + base + "/bf-1/stop"},
+		},
+		{
+			name: "continue_backfill", tool: "continue_backfill", features: on, args: map[string]any{"project_id": testProjectA, "job_id": "bf-1"},
+			setup: func(f *fakeRoutes) { f.on(http.MethodPost, base+"/bf-1/continue", 202, `{"id":"bf-1"}`) }, expect: []string{"POST " + base + "/bf-1/continue"},
 		},
 	}
 }

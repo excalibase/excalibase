@@ -49,6 +49,10 @@ type DatabaseInstance struct {
 	Tier           TierType       `json:"tier"`
 	DeploymentMode DeploymentMode `json:"deploymentMode,omitempty"`
 	Namespace      string         `json:"namespace"`
+	// Infra holds the stored names of the database's infrastructure objects.
+	// They are read as stored, never re-derived from the id, so a database
+	// keeps its cluster when its public id changes (EXC-947).
+	Infra InfraNames `json:"infra"`
 	// NoDatabase marks a project created without a database (EXC-426): its
 	// namespace, quota and apps are the project, and no cluster, credential
 	// or watcher exists for it. Adding a database later is the only way it
@@ -108,6 +112,10 @@ type DatabaseInstance struct {
 	// cluster once and recorded, never taken from the plan. A general Update
 	// never writes it; only the copies change does.
 	Copies *int `json:"copies,omitempty"`
+	// Kind and SourceProjectID make a database a read replica of another
+	// project (EXC-956). Empty Kind is a primary, as on rows older servers wrote.
+	Kind            DatabaseKind `json:"kind,omitempty"`
+	SourceProjectID string       `json:"sourceProjectId,omitempty"`
 
 	// Status
 	Status        string            `json:"status"`

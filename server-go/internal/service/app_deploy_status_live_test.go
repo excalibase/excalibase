@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"io"
@@ -127,7 +128,9 @@ func startAppLiveLabWith(t *testing.T, runtimeClass, handler string, extra ...te
 	if err := imagepull.EnsureLocal(lab.ctx, appLiveK3s); err != nil {
 		t.Fatal(err)
 	}
-	container, err := k3s.Run(lab.ctx, appLiveK3s, append(options, k3smirror.Option())...)
+	container, err := containerstart.Start(lab.ctx, func() (*k3s.K3sContainer, error) {
+		return k3s.Run(lab.ctx, appLiveK3s, append(options, k3smirror.Option())...)
+	}, containerstart.Terminate)
 	testcontainers.CleanupContainer(t, container)
 	if err != nil {
 		t.Fatalf("k3s start: %v", err)

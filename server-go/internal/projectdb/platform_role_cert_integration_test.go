@@ -11,7 +11,9 @@ import (
 	"crypto/x509/pkix"
 	"database/sql"
 	"encoding/pem"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"math/big"
@@ -84,7 +86,7 @@ func (ca testCA) serverPair(t *testing.T) (certPEM, keyPEM []byte) {
 func renderedHBA(t *testing.T) string {
 	t.Helper()
 	cluster := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{
-		ProjectID: "proj-cert0001", Namespace: "org-proj-cert0001", DatabaseName: "app",
+		ProjectID: "proj-cert0001", Infra: domain.NewInfraNames("proj-cert0001"), Namespace: "org-proj-cert0001", DatabaseName: "app",
 		Tier: config.TierConfig{Instances: 1, StorageSize: "1Gi", Memory: "1Gi", CPU: "1"},
 	})
 	lines, _, err := unstructured.NestedStringSlice(cluster.Object, "spec", "postgresql", "pg_hba")
@@ -131,17 +133,19 @@ func startCertPostgres(t *testing.T) certPostgres {
 	if err := imagepull.EnsureLocal(ctx, testimages.Postgres17Alpine); err != nil {
 		t.Fatal(err)
 	}
-	pg, err := postgres.Run(ctx, testimages.Postgres17Alpine,
-		postgres.WithDatabase("app"), postgres.WithUsername("postgres"), postgres.WithPassword("super-pw"),
-		testcontainers.WithFiles(
-			file("/tls/server.crt", serverCert, 0o644),
-			file("/tls/server.key", serverKey, 0o644),
-			file("/tls/ca.crt", ca.certPEM, 0o644),
-			file("/tls/pg_hba.conf", []byte(renderedHBA(t)), 0o644),
-			file("/docker-entrypoint-initdb.d/tls.sh", []byte(initScript), 0o755),
-		),
-		pgready.Wait(),
-	)
+	pg, err := containerstart.Start(ctx, func() (*postgres.PostgresContainer, error) {
+		return postgres.Run(ctx, testimages.Postgres17Alpine,
+			postgres.WithDatabase("app"), postgres.WithUsername("postgres"), postgres.WithPassword("super-pw"),
+			testcontainers.WithFiles(
+				file("/tls/server.crt", serverCert, 0o644),
+				file("/tls/server.key", serverKey, 0o644),
+				file("/tls/ca.crt", ca.certPEM, 0o644),
+				file("/tls/pg_hba.conf", []byte(renderedHBA(t)), 0o644),
+				file("/docker-entrypoint-initdb.d/tls.sh", []byte(initScript), 0o755),
+			),
+			pgready.Wait(),
+		)
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("start postgres: %v", err)
 	}

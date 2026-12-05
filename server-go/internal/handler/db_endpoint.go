@@ -216,11 +216,13 @@ func writeDBEndpointError(w http.ResponseWriter, err error) {
 		errors.Is(err, service.ErrProjectNotActive),
 		errors.Is(err, service.ErrNotForMySQL),
 		errors.Is(err, service.ErrDBAllowListNotChosen),
+		errors.Is(err, service.ErrDBBanDatapath),
 		errors.Is(err, storage.ErrProjectBusy):
 		httpError(w, safeError(err), http.StatusConflict)
 	case errors.Is(err, service.ErrDBEndpointNotObserved),
 		errors.Is(err, service.ErrTLSSettingNotObserved),
-		errors.Is(err, service.ErrDBAllowListNotObserved):
+		errors.Is(err, service.ErrDBAllowListNotObserved),
+		errors.Is(err, service.ErrDBBanNotObserved):
 		httpError(w, safeError(err), http.StatusBadGateway)
 	default:
 		httpError(w, safeError(err), http.StatusInternalServerError)

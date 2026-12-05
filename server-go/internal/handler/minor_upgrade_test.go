@@ -39,7 +39,7 @@ func seedUpgradableProject(t *testing.T, store *storage.FileSystemStore, mock *k
 		t.Fatalf("seed project: %v", err)
 	}
 	cluster := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{
-		ProjectID: inst.ProjectID, Namespace: inst.Namespace,
+		ProjectID: inst.ProjectID, Infra: domain.NewInfraNames(inst.ProjectID), Namespace: inst.Namespace,
 		Tier: config.TierConfig{Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5"},
 	})
 	if err := mock.ApplyCRD(context.Background(), k8s.CNPGClusterGVR, inst.Namespace, cluster); err != nil {

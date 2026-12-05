@@ -111,13 +111,13 @@ func (a *MySQLBackupAdapter) planRestore(ctx context.Context, inst *domain.Datab
 // issueRestoreCredentials mints the source's prefix read-only and, when the
 // plan backs the copy up, its own empty prefix read-write.
 func (a *MySQLBackupAdapter) issueRestoreCredentials(ctx context.Context, inst *domain.DatabaseInstance, target *mysqlRestoreTarget) error {
-	source, err := a.creds.ForRestoreSourcePrefix(ctx, target.store, inst.ProjectID, k8s.MOCOBackupPrefix(inst.Namespace, inst.ProjectID))
+	source, err := a.creds.ForRestoreSourcePrefix(ctx, target.store, inst.ProjectID, k8s.MOCOBackupPrefix(inst.Namespace, inst.Infra))
 	if err != nil {
 		return err
 	}
 	target.sourceCreds = source
 	if backup := target.plan.Backup; backup != nil && backup.Enabled {
-		own, err := a.creds.ForNewPrefix(ctx, target.store, target.project, k8s.MOCOBackupPrefix(target.namespace, target.project))
+		own, err := a.creds.ForNewPrefix(ctx, target.store, target.project, k8s.MOCOBackupPrefix(target.namespace, domain.NewInfraNames(target.project)))
 		if err != nil {
 			return err
 		}
@@ -200,10 +200,10 @@ func mysqlRestoredRow(src *domain.DatabaseInstance, req domain.RestoreRequest, t
 	}
 	port := 3306
 	restored := &domain.DatabaseInstance{
-		ProjectID: target.project, ProjectName: req.NewProjectName, OrgID: src.OrgID, OwnerID: src.OwnerID,
+		ProjectID: target.project, Infra: domain.NewInfraNames(target.project), ProjectName: req.NewProjectName, OrgID: src.OrgID, OwnerID: src.OwnerID,
 		DBType: domain.MySQL, Tier: target.plan.Tier, DeploymentMode: domain.ModeK8s, Namespace: target.namespace,
-		Host:         k8s.MySQLPrimaryHost(target.project, target.namespace),
-		ReadOnlyHost: k8s.MySQLReplicaHost(target.project, target.namespace),
+		Host:         k8s.MySQLPrimaryHost(domain.NewInfraNames(target.project), target.namespace),
+		ReadOnlyHost: k8s.MySQLReplicaHost(domain.NewInfraNames(target.project), target.namespace),
 		Port:         &port, DatabaseName: database, Username: provisioner.MySQLUserAdmin, SSLMode: domain.MySQLSSLMode,
 		MySQLVersion: src.MySQLVersion, StorageClass: src.StorageClass, StorageSize: target.plan.Config.StorageSize,
 		Copies: intPtr(target.plan.Config.Instances), RestoredFromProjectID: src.ProjectID, RestoredFromBackupID: req.BackupID,

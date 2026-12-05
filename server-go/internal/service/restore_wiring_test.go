@@ -228,7 +228,7 @@ func TestRegisterProjectHoldsAnUnverifiedRestoreInRestoring(t *testing.T) {
 // take it away and put it back.
 func restoreClusterObject() *unstructured.Unstructured {
 	cluster, err := k8s.BuildRestoreCluster(k8s.RestoreClusterOpts{
-		Cluster:         k8s.PostgreSQLClusterOpts{ProjectID: "dst", Namespace: restoreTargetNS, Tier: enterprisePlan().plan.Config},
+		Cluster:         k8s.PostgreSQLClusterOpts{ProjectID: "dst", Infra: domain.NewInfraNames("dst"), Namespace: restoreTargetNS, Tier: enterprisePlan().plan.Config},
 		SourceProjectID: "src",
 		Store:           k8s.ObjectStoreOpts{Bucket: "b", SecretName: s3CredsKey},
 	})

@@ -8,6 +8,7 @@ package k8s
 import (
 	"context"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"os"
@@ -46,7 +47,9 @@ func TestK3sHelmInstallUninstall(t *testing.T) {
 	if err := imagepull.EnsureLocal(ctx, testK3SImage); err != nil {
 		t.Fatal(err)
 	}
-	container, err := k3s.Run(ctx, testK3SImage, k3smirror.Option())
+	container, err := containerstart.Start(ctx, func() (*k3s.K3sContainer, error) {
+		return k3s.Run(ctx, testK3SImage, k3smirror.Option())
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf(testK3SStartFmt, err)
 	}
@@ -155,7 +158,9 @@ func TestK3sHelmInstallWithOverrides(t *testing.T) {
 	if err := imagepull.EnsureLocal(ctx, testK3SImage); err != nil {
 		t.Fatal(err)
 	}
-	container, err := k3s.Run(ctx, testK3SImage, k3smirror.Option())
+	container, err := containerstart.Start(ctx, func() (*k3s.K3sContainer, error) {
+		return k3s.Run(ctx, testK3SImage, k3smirror.Option())
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf(testK3SStartFmt, err)
 	}
@@ -221,7 +226,9 @@ func TestK3sHelmInstallBadChart(t *testing.T) {
 	if err := imagepull.EnsureLocal(ctx, testK3SImage); err != nil {
 		t.Fatal(err)
 	}
-	container, err := k3s.Run(ctx, testK3SImage, k3smirror.Option())
+	container, err := containerstart.Start(ctx, func() (*k3s.K3sContainer, error) {
+		return k3s.Run(ctx, testK3SImage, k3smirror.Option())
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf(testK3SStartFmt, err)
 	}

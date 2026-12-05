@@ -78,6 +78,45 @@ Only the token's owner can rotate it, with one exception: a platform admin may r
 
 Off by default (Helm `env.FEATURE_PROJECTSTORESHADOW`, or `.env` on a single host; same on both). Nothing reads project containers yet (the reads move over in release R3); the flag is in place for that. Where a container fact (org, owner, name, namespace, status, deletion times) is read through a project container, the read is also compared with the database row the container mirrors, and every column that differs is logged as `project shadow mismatch` with both ids. The answer always comes from the container and a failed comparison never fails the read. Turn it on while the container reads are introduced (release R2 and after) and expect no lines; any line is drift the parity check should also have alerted on.
 
+#### App disks that one pod can mount (EXC-917, `FEATURE_APP_DISK_RWOP`)
+
+Off by default (Helm `env.FEATURE_APP_DISK_RWOP`, or `.env` on a single host; the single host ignores it, since Docker and Podman have no such mode). On, a new app disk on Kubernetes is made `ReadWriteOncePod`, so two pods can never mount it, even for a moment during a rollout or a restore. A disk that already exists keeps its mode (a claim's mode cannot change); only new disks get the new one. Turn it on only on a storage class that supports `ReadWriteOncePod`; try it on the real class (openebs lvm-localpv in prod) before enabling it there, because it was tested only on k3d with local-path.
+
+#### Project containers API (EXC-764 P4, `FEATURE_PROJECTCONTAINERS`)
+
+Off by default (Helm `features.projectContainers`, or `.env` on a single host; same on both). On, a project can be created empty (`POST /api/projects`), listed with what it holds (`GET /api/projects`, `GET /api/projects/{id}/services`) and deleted while it holds nothing (`DELETE /api/projects/{id}`). Creating takes a project slot of the org's plan. Off, none of these routes is mounted and a `prj-` id is an unknown project everywhere. Turn it on only once every instance runs the release that counts slots by container (R3), because an older binary does not see an empty container and would hand out its slot again.
+
+#### Realtime on DocumentDB projects (EXC-929, `FEATURE_DOCUMENTDB_REALTIME`)
+
+Off by default (Helm `env.FEATURE_DOCUMENTDB_REALTIME`, or `.env` on a single host; same on both; needs `DOCUMENTDB_ENABLED`). DocumentDB serves no change streams, so a project's `<collection>Changes` subscriptions are fed by a second watcher, the **document watcher**, which decodes DocumentDB's own tables from logical replication and publishes documents on the project's NATS subjects. It runs `DOCUMENTDB_WATCHER_IMAGE` (a watcher release with document mode, pinned by digest; provisioning refuses to start one without it, on both). On:
+
+- A **new** DocumentDB project is set up at creation: logical decoding (`wal_level=logical`, `max_replication_slots=32`; on Kubernetes in the cluster spec, which is CloudNativePG's default anyway, on a single host with `ALTER SYSTEM` before the gateway starts), then, as the superuser in the `postgres` database, the SQL in `server-go/internal/config/documentdb_realtime.sql` (CNPG's initdb on Kubernetes, the container's bootstrap on a single host): an event trigger that sets `REPLICA IDENTITY FULL` on every table created in `documentdb_data` the moment it exists, a one-time backfill, the publication `documentdb_watcher_pub` (`documentdb_data` and `documentdb_api_catalog.collections`), the slot owner table `excalibase_cdc.excalibase_cdc_slot_owners` and the grants of `cdc_watcher`: `SELECT` on the catalog of collection names, `SELECT, INSERT, UPDATE` on its slot owner table, and `USAGE` on `documentdb_core` and `documentdb_api_internal` (DocumentDB's planner hook needs them on any function call). That USAGE also lets the role call DocumentDB C functions that can crash the backend (`command_node_worker`) and check the SCRAM password of any role. It is accepted because `cdc_watcher` already has `REPLICATION`, which decodes every document anyway, and it is held by the platform, never given to a tenant. The role gets nothing in `documentdb_data` or `documentdb_api`. Then the document watcher starts (Helm release `excalibase-watcher-documentdb`; container `excalibase-<id>-docwatcher`), slot `cdc_documentdb`.
+- An **existing** DocumentDB project is moved only by an explicit step: `POST /api/provision/{projectId}/documentdb/realtime` (Admin+). It sets every collection table FULL before the watcher's slot exists, so no early delete is withheld, then starts the watcher. **On a single host it may restart the database once**: a project created without backups does not decode logically yet, and `wal_level` is read only at start. Without `{"confirmRestart": true}` the step refuses with 409 and names the restart; with it, postgres and the gateway restart (Mongo clients reconnect) and the answer says `{"restarted": true}`. On Kubernetes the cluster already decodes logically and nothing restarts. Running the step again changes nothing.
+- A project is "set up" when its `postgres` database holds `documentdb_watcher_pub`, owned by the superuser. Resume, restore and certificate renewal start the document watcher of a set-up project only; a project never set up runs none.
+
+Costs and limits, to tell customers:
+
+- **WAL.** With `REPLICA IDENTITY FULL` every update and delete writes the whole old document to the WAL, which grows with document size; the slot's WAL is capped at 20% of the disk (`max_slot_wal_keep_size`), as for every project.
+- **Partial images are withheld, never sent.** A table that is not FULL (an owner ran `ALTER TABLE ... REPLICA IDENTITY DEFAULT` over SQL) delivers inserts only; the watcher counts what it withholds (`cdc_documentdb_events_withheld_total`). `documentdb.enablePreImages` stays off, so `collMod changeStreamPreAndPostImages` through the gateway leaves tables FULL.
+- **Turning the flag off** stops new set-ups, and the leader's reconcile pass (with the role reconcile) removes every running document watcher and drops its slot `cdc_documentdb`, so no slot holds WAL for a watcher that will not come back. The trigger, publication and grants stay (tables keep logging whole old documents). Turning it on again needs no restart: the next resume or set-up starts a watcher on a new slot; changes made while it was off are not delivered.
+- **Sizing.** The document watcher is one more pod requesting 50m/128Mi (limit 200m/256Mi) per set-up project; the capacity check counts it for a new DocumentDB project while the flag is on, and the set-up step refuses on Kubernetes when the cluster has no room for it.
+
+#### Prepared switch for apps with a disk (EXC-917, `FEATURE_APP_DISK_PREPARED_SWITCH`)
+
+Off by default (Helm `env.FEATURE_APP_DISK_PREPARED_SWITCH`, or `.env` on a single host; same on both). On, a deploy of an app with a disk gets the new version ready while the old copy still serves: on Kubernetes a short-lived Job pulls the new image onto the node the old pod runs on (the container is made but never started, so no code of the image runs), on a single host the new container is created before the old one stops. The old copy still stops before the new one starts, so there is one writer. An image that cannot be pulled fails the deploy before anything stops. See `docs/deploy-checks.md`.
+
+#### DocumentDB projects served by the engine (EXC-930, `FEATURE_DOCUMENTDBENGINE`)
+
+Off by default (Helm `env.FEATURE_DOCUMENTDBENGINE`, or `.env` on a single host; same on both; needs `DOCUMENTDB_ENABLED`). The engine can serve a DocumentDB project as a document database (GraphQL and REST over its collections), from a vault record of its own. On:
+
+- A **new** DocumentDB project gets, at creation, a Mongo login for the engine (`excalibase_engine`, a user of the project's own cluster with its own password, not shown anywhere) and a record `credentials/excalibase_document`: `engine: documentdb`, the gateway's address (the gateway Service on Kubernetes, the database container on a single host), port 10260, the project's database, the login, `tls: required`, the gateway's CA, and `collections`.
+- The engine login holds `documentdb_admin_role` (upstream's readWriteAnyDatabase plus clusterAdmin) and, besides the Mongo users group every Mongo login belongs to, no other grant. A narrower role does not work on the pinned extension (v0.117-0): `documentdb_readwrite_role` alone is refused on the catalog and on every collection's data table, so the engine could neither create nor write a collection. The role is scoped to the project's own cluster, which has its own gateway, CA and certificate, so it reaches no other project. A test pins the exact grants.
+- Collections are **declared**, never sampled: `PUT /api/provision/{projectId}/documentdb/collections/` with the engine's collections file as JSON (`[{"name":"orders","fields":{"owner":"string","qty":"int"}}]`; Admin+; `GET` reads it back). A project that has declared nothing keeps being served to the engine as its Postgres record, exactly as before; declaring is what switches it. Declaring `[]` switches it back.
+- The vault answers the engine's read of `credentials/excalibase_app` with the document record only for a service principal, only for a DocumentDB project, only while its collections are declared. Everyone and everything else (Studio, backups, a human admin) still reads the Postgres record.
+- **Existing** DocumentDB projects are filled in by a sync that runs on the leader every five minutes (and once at start): for each ACTIVE DocumentDB project that has declared collections it makes the login and record, refreshes them when the gateway's CA or address changed, and does nothing otherwise. It skips a suspended organisation's projects and gives each project three minutes. It is idempotent, logs outcomes and never a secret, refuses a project with no collections before it touches anything (on Kubernetes the gateway Service is still brought up to date before the CA is read, and a project with no readable CA is refused after that), and touches no project but its own. Projects that are not DocumentDB are never looked at.
+
+The login is a `documentdb_admin_role` member (the only read-write role the pinned gateway has); each project has its own cluster, gateway, CA and login, and the record reaches only that cluster. Turning the flag off stops the sync and the vault's substitution at once: the engine goes back to the Postgres record. Logins and records already made stay and are deleted with the project.
+
 #### Access keys (EXC-763, `FEATURE_ACCESSKEYS`)
 
 Off by default (Helm `env.FEATURE_ACCESSKEYS`, or `.env` on a single host; same on both). On, `POST /api/auth/tokens` mints an **access key** instead of an `excb_` token: a public **access key ID** (`EXCK` and 16 characters, safe to log and show) and a **secret access key** (43 characters, shown once). Clients send one header, `Authorization: Bearer <accessKeyId>.<secretAccessKey>`, which is the `token` field of the response; nothing about MCP, the SDK or a script changes except the string.
@@ -118,7 +157,7 @@ The two principals the platform ships with:
 
 | Principal | Permissions | Consumer |
 | --- | --- | --- |
-| `svc-auth` | `vault:read:pki/signing/*`, `projects:info:read`, `email:send` | auth service — JWKS signing key at boot, per-project info hourly, verification and reset mail |
+| `svc-auth` | `vault:read:pki/signing/*`, `projects:info:read`, `email:send` | auth service — the signing-key ring (reloaded every minute, see docs/signing-key-rotation.md), per-project info hourly, verification and reset mail |
 | `svc-graphql` | `projects:info:read`, `policies:read` | engine — project credentials + CORS, the permission document |
 
 ```bash
@@ -234,6 +273,48 @@ was asked for, and the vault prefix emptied.
   audit log (`project.logs.delete_*`). Nothing else is ever sent: an empty,
   wildcard or regex selector is refused, and a project whose namespace is
   not its own is skipped and audited, not deleted wider.
+
+### Building a failed project's database again
+
+A project whose database failed to build and was rolled back can build it again
+with `POST /api/provision/{id}/retry`, or from Studio v2 (the database's Overview, "Try again").
+It is behind the server flag `failedretry` (off by default: `FEATURE_FAILEDRETRY`
+in the chart's `env` or the single-host `.env`; the route answers `404` while
+off). Studio shows the button to an Admin only when `studio_v2` is on as well, the project is
+`FAILED`, and it is neither running without a database nor restored from another project.
+
+- Who: an Admin of the project's organisation. The request has no body (`{}` is accepted, anything else is `400`; `Prefer: respond-async` answers `202`); the
+  project's own recorded choices (engine, version, storage class, parameters,
+  backup settings) are the request. Tags are not kept (they are not written on
+  create either).
+- When: only a project whose failed build was fully rolled back. On Kubernetes
+  that means the rollback log shows every cleanup done, the namespace delete
+  included; on a single host, `remove failed build <id>`. Anything else
+  (a failed restore or upgrade, a project restored from another project, a project running
+  without a database, a deletion-protected one) is refused with `409`.
+- Cleanup still finishing: while the old namespace is terminating, or the failed
+  attempt's backup files are not cleared yet, the answer is `409` and the
+  project is unchanged. This writes no audit row and does not count toward the cap.
+- The cap: 3 attempts an hour per project, at least 5 minutes apart, kept in the
+  platform database (`retry_attempts`). Over it the answer is `429` with
+  `Retry-After`. `POST /api/provision/{id}/database` does not share it.
+- Plan: the database is built at the organisation's plan as it is now, not the plan the project was
+  first created under, and counts against that plan's budget. A request that does not fit answers `409`
+  with the plan-budget body; one refused after the request was recorded writes `retry_finished` `refused`.
+- What changes: the database name and user (so the connection string), pooler
+  and parameter group return to the plan defaults; maintenance window and
+  network settings are kept. With one-time credentials on, a new owner password
+  is returned once.
+- A retry that fails again leaves the project as the add-database path does on
+  Kubernetes (running without a database, the failure on the row) and as a
+  create does on a single host (`FAILED`). On Kubernetes the project is then no
+  longer failed, so `/retry` answers `409`; build again with
+  `POST /api/provision/{id}/database`. On a single host the audit outcome is
+  still `failed_no_database` although the project stays `FAILED`.
+- Audit: `project_audit` holds `retry_requested` (every attempt that counts toward the cap, with
+  the failure kind) and `retry_finished` (`active`, `failed_no_database`, or `refused` for a request that was recorded and then
+  never started, for example because the project changed under it or the plan budget had no room).
+  Staff steps are in `docs/runbooks/failed-project-retry.md`.
 
 ### Deleting a project that is still being provisioned
 
@@ -407,6 +488,14 @@ record, so editing `LOG_S3_FROM`, or swapping `hostlogs-s3` back to `hostlogs`, 
 bucket's lines unreadable. Treat `LOG_S3_FROM` as fixed once the stack has run with it and use
 `LOG_S3_FALLBACK_FROM` to roll back. The single-host preflight also refuses a private, LAN or
 local-name endpoint, which the host firewall would drop.
+
+Single host, tenant databases (EXC-683): one project's database cannot open a connection to
+another's; only the platform's containers and each project's CDC watcher reach them. This needs
+`br_netfilter` loaded with `net.bridge.bridge-nf-call-iptables=1`, or the host firewall stays
+unhealthy and tenants do not start. See `docs/deployment/docker-local.md`, "Tenant databases of
+different projects", for the commands and what it changes. Rootless Podman has no such fence.
+Tenant containers made before this release still hold `NET_RAW`; `sh deploy/single-host/tenants.sh status`
+names them and `recreate <container>` replaces one on the same data. Nothing restarts a database unasked.
 
 Loss window: chunks reach the bucket within 1 hour (`max_chunk_age: 1h`) and the index is uploaded
 every 15 minutes, so losing the disk loses up to about 1 hour of the newest lines plus about 15
@@ -793,7 +882,7 @@ unauthenticated routes, the per-user mail sends, the vault lifecycle calls and
 the token and organization creates. One statement per hit. When the database
 cannot be read these refuse (503 with `Retry-After`) rather than let requests
 through; sign-in, which needs the database anyway, fails the same way. The
-leading replica deletes ended windows every five minutes. Cost limits stay per
+leading replica deletes ended windows every five minutes. A refusal says in `Retry-After` how many seconds are left of the window. The anonymous status reads (`/api/auth/setup-status`, `/api/setup/status`) have a bucket of their own, 120 a minute per network, so Studio loading a page never spends the 30 a minute that login, register and sign-in share. Cost limits stay per
 replica, so two replicas allow twice their number: the authenticated per-user
 limit, the data-plane limit, the trust-card and metrics-scrape limits, the
 registry token calls, the site webhook and domain limits, and the email
@@ -882,6 +971,16 @@ database that will not answer costs the sweep one timeout and is then backed
 off rather than stalling every other tenant's tasks. A claimed task that no
 replica finishes is taken back after `EXCALIBASE_SCHEDULER_CLAIM_LEASE_MS`
 (default 300000), spending one attempt so a poison task ends `failed`.
+
+SQL and schema changes run for a customer (Studio's SQL editor and its table, column, index,
+function, trigger, policy and extension editors, the schema REST API, and MCP's `execute_sql`
+and `apply_migration`) wait `EXCALIBASE_SQL_LOCK_TIMEOUT_MS` (default 5000) for a lock, are
+retried `EXCALIBASE_SQL_LOCK_RETRIES` times (default 3, 0 turns retries off) with a doubling
+backoff, then answer that the table is busy (HTTP 409 on the structured routes) with a guide
+link. On MySQL both `lock_wait_timeout` and `innodb_lock_wait_timeout` are set, in whole
+seconds. SQL that sets `lock_timeout` (Postgres) or `lock_wait_timeout` /
+`innodb_lock_wait_timeout` (MySQL) itself keeps its own value and is not retried.
+See `docs/schema-changes-postgres.md` and `docs/schema-changes-mysql.md`.
 
 Taking a lease waits at most 2s for a pool connection. A burst of lifecycle
 calls therefore degrades into `409 project is busy` rather than parking every
@@ -1169,6 +1268,7 @@ and incident response, but a project-bound PAT still confines them.
 | `DELETE /api/provision/{id}`, `/credentials`, `/credentials/rotate`, `/deletion-protection`, `/pause`, `/resume`, `/backups/purge` | Admin | lifecycle + secrets |
 | `/api/provision/{id}/backup/*`, `/snapshot/*` | Admin | dump/restore are destructive and exfil-capable |
 | `POST /api/provision/{id}/backup/copy` | Admin | a new project in the source's organisation from its backups, at `now` (a backup is taken first), `latest` or a `time`; needs backups on and a free project slot; audited as `database.copy` (ids and point only); unmounted while `dbcopy` is off |
+| `POST /api/provision/{id}/retry` | Admin | flag `failedretry`; unmounted while off. Builds a failed, fully rolled-back project's database again under its own id and namespace; takes no body; at most 3 attempts an hour with a 5 minute cooldown (429 with `Retry-After`); 409 while the old namespace or its backups are still being cleared (not counted as an attempt); new owner password shown once; Kubernetes and single host |
 | `GET /api/provision/{id}/major-upgrade/` | Viewer | flag `majorupgrade`; unmounted while off |
 | `POST /api/provision/{id}/major-upgrade/` | Admin | flag `majorupgrade`; one-way, takes a backup first |
 | `GET /api/schema/{id}/*` | Viewer | browse |
@@ -1665,7 +1765,7 @@ release that ships this change, and the release/1.7 backport); an older release 
 |---|---|---|
 | Provision returns `not enough capacity` | Cluster ran out of headroom | Add nodes, lower `CAPACITY_HEADROOM_PERCENT`, or pick a smaller tier. Detail in server log line `INFO: provision refused`. |
 | CNPG cluster stuck at `WAITING_FOR_READY` | Operator panic (PodMonitor reflection bug) or PVC bind failure | `kubectl logs -n cnpg-system deployment/cnpg-controller-manager` — search for the cluster name. PodMonitor bug is fixed in v1.0.0; if you see "expected pointer, but got invalid kind", upgrade. |
-| Deno runtime CrashLoopBackOff with "RUNTIME_SECRET environment variable is required" | `deno-runtime-secret` not deployed | `kubectl get secret -n excalibase-platform deno-runtime-secret`; if missing, re-run `helm upgrade`. |
+| Deno runtime CrashLoopBackOff with "RUNTIME_SECRET_FILE is required" or "RUNTIME_SECRET is required" | `deno-runtime-secret` not deployed | `kubectl get secret -n excalibase-platform deno-runtime-secret`; if missing, re-run `helm upgrade`. |
 | Watcher CrashLoopBackOff with "permission denied to use replication slots" | Watcher trying to use CNPG `app` role instead of `cdc_watcher` | v1.0.0 fix moves watcher deploy after role creation; upgrade. |
 | Auth registration returns 503 "failed to connect to project database" | Stale auth pod with old vault path | `kubectl rollout restart -n excalibase-platform deployment/auth`. |
 | Function `fetch()` fails with `NotCapable: Requires net access to "<host>"` | Host not in the project's egress allowlist (default: no egress) | `PUT /api/projects/<id>/functions/egress` with the host — section 6.1. If the allowlist is set but the call times out on k8s, the NetworkPolicy port set does not cover the target port (entries without a port open 443 only) or the CNI does not enforce policies. |
@@ -2027,7 +2127,7 @@ A snapshot export streams to the caller and keeps nothing. A DocumentDB export s
 - An image's own `VOLUME` paths each get a capped tmpfs from the same `APP_TMP_PERCENT` budget (split evenly with `/tmp`); the engine makes no anonymous volume. Podman keeps the image's files in the directory (`tmpcopyup`); Docker rejects that option, so the directory starts empty.
 - The readiness probe and the edge CA live in a volume of the platform's own (`excalibase-vol-probe-<digest>`, labelled `excalibase.shared-readonly`), filled once through a container of the platform's tools image that the engine proxy refuses to start, and mounted read-only into every app. An empty `-ready` volume of the same name marks it complete; a probe volume without one is removed and filled again. A new probe binary or CA makes a new volume and removes the old one; an old volume that apps still mount stays, with its marker, until they are gone.
 - Logs rotate per container: `APP_LOG_MAX_SIZE` (default `5m`) times `APP_LOG_MAX_FILES` (default `3`) files, json-file driver, so 15 MiB per container and 1.5 GiB for a hundred. The platform cannot read the host's free space, so these are fixed numbers per container: multiply by the apps you expect and compare with the disk.
-- Kubernetes apps get the same read-only root and the same scratch paths, but not `noexec` (see the Kubernetes section above).
+- Kubernetes apps get the same read-only root and the same scratch paths, but not `noexec` on the scratch mounts (see the Kubernetes section above). Their disk is `noexec` when `APP_DISK_STORAGE_CLASS` names a class that mounts so (EXC-844); under gVisor that waits for `APP_DISK_NOEXEC_GVISOR_VERIFIED=true`.
 
 ## Migration history and parameter groups live in the platform database
 

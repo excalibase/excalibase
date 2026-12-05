@@ -82,7 +82,7 @@ func (h *endpointHarness) withAllowList(on bool) *fakeAllowListStore {
 
 func (h *endpointHarness) publicSpecRanges(t *testing.T) ([]string, bool) {
 	t.Helper()
-	spec, ok := h.kube.PublicDBServices[endpointNamespace+"/"+domain.DBEndpointServiceName(endpointProject)]
+	spec, ok := h.kube.PublicDBServices[endpointNamespace+"/"+domain.DBEndpointServiceName(domain.NewInfraNames(endpointProject))]
 	if !ok {
 		t.Fatal("no public Service")
 	}
@@ -269,7 +269,7 @@ func TestEveryPublicServiceOfADocumentDBProjectCarriesTheList(t *testing.T) {
 	if _, err := f.svc.SetPublic(ctx, f.inst.ProjectID, true); err != nil {
 		t.Fatalf("SetPublic: %v", err)
 	}
-	for _, name := range []string{domain.DBEndpointServiceName(f.inst.ProjectID), domain.DBEndpointMongoServiceName(f.inst.ProjectID)} {
+	for _, name := range []string{domain.DBEndpointServiceName(domain.NewInfraNames(f.inst.ProjectID)), domain.DBEndpointMongoServiceName(domain.NewInfraNames(f.inst.ProjectID))} {
 		spec, ok := f.kube.PublicDBServices[f.inst.Namespace+"/"+name]
 		if !ok || !slices.Equal(spec.SourceRanges, []string{"198.51.100.0/24", "2001:db8::/32"}) || !spec.NoNodePorts {
 			t.Errorf("%s: %+v", name, spec)
@@ -360,7 +360,7 @@ func TestAFailedChangePutsThePreviousListBack(t *testing.T) {
 		t.Fatalf("want ErrDBAllowListNotObserved, got %v", err)
 	}
 	f.kube.SourceRangesReadBack = nil
-	for _, name := range []string{domain.DBEndpointServiceName(f.inst.ProjectID), domain.DBEndpointMongoServiceName(f.inst.ProjectID)} {
+	for _, name := range []string{domain.DBEndpointServiceName(domain.NewInfraNames(f.inst.ProjectID)), domain.DBEndpointMongoServiceName(domain.NewInfraNames(f.inst.ProjectID))} {
 		if spec := f.kube.PublicDBServices[f.inst.Namespace+"/"+name]; !slices.Equal(spec.SourceRanges, []string{"198.51.100.7/32"}) {
 			t.Errorf("%s left with %v after a failed change", name, spec.SourceRanges)
 		}

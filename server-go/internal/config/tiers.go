@@ -13,7 +13,9 @@ type TierConfig struct {
 	MaxProjects int
 	Instances   int
 	// MaxCopies is the most copies one database on the plan may run (EXC-952).
-	MaxCopies   int
+	MaxCopies int
+	// MaxReplicas is how many read replicas one database on the plan may have (EXC-956).
+	MaxReplicas int
 	StorageSize string
 	// MaxStorageSize is the largest disk a project on the tier may grow to;
 	// StorageSize is the disk it starts with (EXC-492).
@@ -23,10 +25,13 @@ type TierConfig struct {
 	MaxAppDiskSize string
 	// MaxApps is how many apps one project may hold; 0 offers none (EXC-524).
 	// Existing apps above it after a downgrade are kept; only new ones are refused.
-	MaxApps       int
-	Memory        string
-	CPU           string
-	BackupEnabled bool
+	MaxApps int
+	// MaxAppPreviews is how many live pull request previews one project may hold across its apps (EXC-660); 0 offers none.
+	// Owner 2026-12-02: Free 1, Standard 3.
+	MaxAppPreviews int
+	Memory         string
+	CPU            string
+	BackupEnabled  bool
 	// StatementTimeout caps how long a single query may run before Postgres
 	// cancels it — the direct guard against a runaway query on a shared box.
 	// Empty = no timeout (unbounded). Higher tiers get more headroom.
@@ -110,10 +115,12 @@ var tiers = map[domain.TierType]TierConfig{
 		MaxProjects:        1,
 		Instances:          1,
 		MaxCopies:          1,
+		MaxReplicas:        0,
 		StorageSize:        "5Gi",
 		MaxStorageSize:     "5Gi",
 		MaxAppDiskSize:     "1Gi",
 		MaxApps:            2,
+		MaxAppPreviews:     1,
 		Memory:             "512Mi",
 		CPU:                "0.5",
 		BackupEnabled:      true,
@@ -128,10 +135,12 @@ var tiers = map[domain.TierType]TierConfig{
 		MaxProjects:      5,
 		Instances:        3,
 		MaxCopies:        3,
+		MaxReplicas:      1,
 		StorageSize:      "50Gi",
 		MaxStorageSize:   "500Gi",
 		MaxAppDiskSize:   "20Gi",
 		MaxApps:          5,
+		MaxAppPreviews:   3,
 		Memory:           "4Gi",
 		CPU:              "2",
 		BackupEnabled:    true,
@@ -144,10 +153,12 @@ var tiers = map[domain.TierType]TierConfig{
 		MaxProjects:      0, // unlimited
 		Instances:        5,
 		MaxCopies:        3,
+		MaxReplicas:      1,
 		StorageSize:      "500Gi",
 		MaxStorageSize:   "2Ti",
 		MaxAppDiskSize:   "100Gi",
 		MaxApps:          20,
+		MaxAppPreviews:   10,
 		Memory:           "16Gi",
 		CPU:              "4",
 		BackupEnabled:    true,

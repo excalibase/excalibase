@@ -15,7 +15,7 @@ import (
 func renderedStatementTimeout(t *testing.T, tc config.TierConfig) (interface{}, bool) {
 	t.Helper()
 	obj := k8s.BuildPostgreSQLCluster(k8s.PostgreSQLClusterOpts{
-		ProjectID: "proj-stmt", Namespace: "ns-stmt", Tier: tc,
+		ProjectID: "proj-stmt", Infra: domain.NewInfraNames("proj-stmt"), Namespace: "ns-stmt", Tier: tc,
 	})
 	spec := obj.Object["spec"].(map[string]interface{})
 	params := spec["postgresql"].(map[string]interface{})["parameters"].(map[string]interface{})

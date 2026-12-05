@@ -24,9 +24,13 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	// Database-level: stay on the database id. Storage and edge functions are here because end users are verified per database.
 	"api_permissions":                   ScopeDatabase,
 	"backup_records":                    ScopeDatabase,
+	"backfill_jobs":                     ScopeDatabase,
 	"backup_schedules":                  ScopeDatabase,
+	"due_work":                          ScopeDatabase,
 	"database_endpoint_allowed_sources": ScopeDatabase,
+	"database_endpoint_bans":            ScopeDatabase,
 	"database_endpoints":                ScopeDatabase,
+	"retry_attempts":                    ScopeDatabase,
 	"database_instances":                ScopeDatabase,
 	"database_major_upgrades":           ScopeDatabase,
 	"database_metrics":                  ScopeDatabase,
@@ -64,6 +68,7 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"app_git_connections":         ScopeContainer,
 	"app_net_hourly":              ScopeContainer,
 	"app_net_samples":             ScopeContainer,
+	"app_previews":                ScopeContainer,
 	"apps":                        ScopeContainer,
 	"credit_paused_services":      ScopeContainer,
 	"host_log_budget":             ScopeDatabase,
@@ -88,6 +93,7 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"abuse_review":      ScopeOwner,
 	"alerts":            ScopeOwner,
 	"audit_log":         ScopeOwner,
+	"project_audit":     ScopeOwner,
 	"container_metrics": ScopeOwner,
 	"egress_caps":       ScopeOwner,
 	"mcp_confirmations": ScopeOwner, // a five-minute token naming the project it would delete from; never a container row
@@ -95,11 +101,42 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"access_tokens": ScopeCredential,
 }
 
-// ContainerTables lists the container-level tables, sorted.
+// historyTables are container-level but keep their rows when the project is gone: network samples are
+// abuse evidence (owner and tier sit on the row for that); a queued log deletion outlives its project because Loki finishes
+// it up to a day after the delete and the worker goes by project id. Their container_id is nullable and has no key.
+var historyTables = map[string]bool{"app_net_samples": true, "app_net_hourly": true, "project_log_deletions": true}
+
+// ConstrainedContainerTables lists the container-level tables whose container_id is NOT NULL and keyed (P6): all but the history tables.
+func ConstrainedContainerTables() []string {
+	var tables []string
+	for _, table := range append(ContainerTables(), LaterContainerTables()...) {
+		if !historyTables[table] {
+			tables = append(tables, table)
+		}
+	}
+	return tables
+}
+
+// laterContainerTables are container-level tables made after migration 000140 ran its generator. Each
+// carries its own container_id column and T4 trigger in its own migration, and the generator leaves it out.
+var laterContainerTables = map[string]bool{
+	"app_previews": true, // 000154
+}
+
+// ContainerTables lists the container-level tables 000140 covers, sorted.
 func ContainerTables() []string {
+	return containerTablesWhere(func(table string) bool { return !laterContainerTables[table] })
+}
+
+// LaterContainerTables lists the container-level tables made after 000140, sorted.
+func LaterContainerTables() []string {
+	return containerTablesWhere(func(table string) bool { return laterContainerTables[table] })
+}
+
+func containerTablesWhere(keep func(table string) bool) []string {
 	var tables []string
 	for table, scope := range ProjectIDTables {
-		if scope == ScopeContainer {
+		if scope == ScopeContainer && keep(table) {
 			tables = append(tables, table)
 		}
 	}

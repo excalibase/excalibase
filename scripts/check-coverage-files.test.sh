@@ -9,7 +9,7 @@ cd "$work"
 mkdir -p server-go deno-server/coverage frontend/coverage
 
 fail() { echo "FAIL: $1"; exit 1; }
-run() { GITHUB_STEP_SUMMARY="$work/summary" bash "$script" "$@" 2>&1; }
+run() { : >"$work/summary"; GITHUB_STEP_SUMMARY="$work/summary" bash "$script" "$@" 2>&1; }
 
 printf 'mode: set\na.go:1.1,2.2 1 1\n' >server-go/coverage.out
 printf 'SF:a.ts\nend_of_record\n' >deno-server/coverage/lcov.info

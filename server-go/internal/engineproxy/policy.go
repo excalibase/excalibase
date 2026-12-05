@@ -42,6 +42,9 @@ type Policy struct {
 	// EdgeContainer is the one unmanaged container that may join and leave
 	// project networks, to route to their apps; empty admits none.
 	EdgeContainer string
+	// FunctionCaller is the one unmanaged container, provisioning, that may join and leave the
+	// per-project function runtime networks (FunctionNetworkPrefix) and no others (EXC-965); empty admits none.
+	FunctionCaller string
 	// EdgeAliases are the platform's hostnames the edge alone may answer to on a
 	// project network, so apps reach api.<domain> through it (EXC-608).
 	EdgeAliases []string
@@ -58,9 +61,26 @@ type Policy struct {
 	// StatsContainers are the platform's own containers, by exact name, whose
 	// stats and state host monitoring reads (stats.go).
 	StatsContainers []string
+	// AppDiskRoot is the host directory (as the engine sees it) that holds one directory per app disk,
+	// on a mount that is noexec, nosuid and nodev: on Docker there is no per-mount noexec, so each disk
+	// volume is a bind of its own directory there (EXC-844). Empty on Podman, which mounts the option.
+	AppDiskRoot string
+	// RequireAppDiskRoot refuses an app disk when no root is set: on Docker it would be an executable volume
+	// (EXC-844). Set wherever the engine is Docker and volumes are admitted.
+	RequireAppDiskRoot bool
+	// TenantMembers are the platform's own containers, by exact name, that may reach a tenant
+	// database across the tenants' shared bridge; the host firewall lets only them and the CDC
+	// watchers through (members.go, EXC-683).
+	TenantMembers []string
 	// FenceProjectBridges admits a project network only where the host firewall covers it (EXC-687).
 	FenceProjectBridges bool
 }
+
+// ComponentFunctionRuntime marks a project's function runtime and the network made for it.
+const ComponentFunctionRuntime = "function-runtime"
+
+// FunctionNetworkPrefix follows the network prefix in the name of every function runtime's own network.
+const FunctionNetworkPrefix = "fn-"
 
 // ErrRefused wraps every policy refusal.
 var ErrRefused = errors.New("refused by the engine proxy")
@@ -125,7 +145,28 @@ func (p Policy) CheckName(name string) error {
 // renameSuffix is what a rename may give a container after the prefix: a
 // project's database container or the one a major upgrade sets aside
 // (EXC-668). No platform service is named like either.
-var renameSuffix = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*-postgres(-pre-upgrade-[a-z0-9-]+)?$`)
+var renameSuffix = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*-(postgres|documentdb|mysql)(-pre-(upgrade|recreate)-[a-z0-9-]+)?$`)
+
+// recreateRun is the run id a recreate adds to the name it sets a container aside under.
+var recreateRun = regexp.MustCompile(`^[a-z0-9]{6,20}$`)
+
+// checkVolumesFrom admits one volumes-from: the container set aside by a recreate of this very container
+// (EXC-683), so its replacement keeps the data, anonymous volumes included. Nothing else may take another
+// container's volumes, and the set-aside name can only come from a rename of a managed container to this shape.
+func checkVolumesFrom(name string, value any) error {
+	entries, err := stringList("VolumesFrom", value)
+	if err != nil {
+		return err
+	}
+	if len(entries) != 1 {
+		return refuse("HostConfig.VolumesFrom may name one container, the one set aside by a recreate")
+	}
+	run, ok := strings.CutPrefix(entries[0], name+"-pre-recreate-")
+	if !ok || !recreateRun.MatchString(run) {
+		return refuse("HostConfig.VolumesFrom %q is not the container a recreate of %s set aside", entries[0], name)
+	}
+	return nil
+}
 
 // CheckRename decides whether a managed container may be renamed to name.
 func (p Policy) CheckRename(name string) error {
@@ -186,19 +227,39 @@ func (p Policy) CheckCreate(name string, body []byte) error {
 	if err != nil {
 		return err
 	}
-	for field, value := range create.HostConfig {
+	if err := p.checkHostConfig(name, create.HostConfig, netAdmin); err != nil {
+		return err
+	}
+	return p.checkEndpoints(create.Image, create.HostConfig, create.NetworkingConfig.EndpointsConfig)
+}
+
+// checkHostConfig checks each HostConfig field of a create: CapAdd only for the egress limiter, VolumesFrom only
+// for the container a recreate set aside.
+func (p Policy) checkHostConfig(name string, hostConfig map[string]any, netAdmin bool) error {
+	for field, value := range hostConfig {
 		if field == "CapAdd" && netAdmin {
+			continue
+		}
+		if field == "VolumesFrom" && !isUnset(value) {
+			if err := checkVolumesFrom(name, value); err != nil {
+				return err
+			}
 			continue
 		}
 		if err := p.checkHostConfigField(field, value); err != nil {
 			return err
 		}
 	}
-	for network, endpoint := range create.NetworkingConfig.EndpointsConfig {
-		if !p.networkAllowed(network) && !p.cdcNetworkAdmitted(network, create.Image) {
+	return nil
+}
+
+// checkEndpoints admits only the networks a container may join, each with an endpoint that claims nothing.
+func (p Policy) checkEndpoints(image string, hostConfig map[string]any, endpoints map[string]json.RawMessage) error {
+	for network, endpoint := range endpoints {
+		if !p.networkAllowed(network) && !p.cdcNetworkAdmitted(network, image) {
 			return refuse("network %q is not one containers may join", network)
 		}
-		if err := p.checkEndpoint(network, endpoint, create.HostConfig, len(create.NetworkingConfig.EndpointsConfig)); err != nil {
+		if err := p.checkEndpoint(network, endpoint, hostConfig, len(endpoints)); err != nil {
 			return err
 		}
 	}
@@ -281,7 +342,7 @@ func (p Policy) checkOnTheWildcard(hostConfig map[string]any, endpoints map[stri
 	}
 	buildEgress := p.NetworkPrefix + BuildEgressNetwork
 	if _, joined := endpoints[buildEgress]; joined || mode == buildEgress {
-		return refuse("network %q is the builds' proxy's alone", buildEgress)
+		return refuse(buildEgressAlone, buildEgress)
 	}
 	return nil
 }
@@ -395,6 +456,37 @@ func checkBinds(p Policy, value any) error {
 		}
 		if err := p.checkVolumeName(source); err != nil {
 			return err
+		}
+		if err := checkBindOptions(bind); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// bindOptions are what a bind may say about itself: a disk a customer can write is noexec, nosuid and
+// nodev, so a file on it cannot be run (EXC-844). Anything else, exec and suid and dev included, is refused.
+var (
+	bindOptionsAllowed  = map[string]bool{"rw": true, "ro": true, "noexec": true, "nosuid": true, "nodev": true}
+	bindOptionsRequired = []string{"noexec", "nosuid", "nodev"}
+)
+
+// checkBindOptions reads the options of "name:/target:options". A bind with none is the engine's plain mount.
+func checkBindOptions(bind string) error {
+	parts := strings.SplitN(bind, ":", 3)
+	if len(parts) < 3 {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, option := range strings.Split(parts[2], ",") {
+		if !bindOptionsAllowed[option] {
+			return refuse("bind %q has the option %q; only rw, ro, noexec, nosuid and nodev are admitted", bind, option)
+		}
+		seen[option] = true
+	}
+	for _, option := range bindOptionsRequired {
+		if !seen[option] {
+			return refuse("bind %q lacks the option %q; a bind that sets options sets noexec, nosuid and nodev", bind, option)
 		}
 	}
 	return nil
@@ -521,3 +613,6 @@ func isZero(value any) bool {
 	}
 	return false
 }
+
+// buildEgressAlone is the refusal for a network only the builds' proxy may join.
+const buildEgressAlone = "network %q is the builds' proxy's alone"

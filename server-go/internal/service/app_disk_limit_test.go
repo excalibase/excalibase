@@ -8,7 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	corev1 "k8s.io/api/core/v1"
+
 	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 )
 
@@ -374,5 +377,17 @@ func TestResizeAppDisk_LeavesRoomForTheFilesystem(t *testing.T) {
 	}
 	if _, err := f.svc.ResizeAppDisk(context.Background(), f.app.ProjectID, f.app.ID, "600Mi"); err != nil {
 		t.Fatalf("with room to spare: %v", err)
+	}
+}
+
+func TestDeployApp_ALoweredDiskIsCopiedOntoAClaimTheFlagChooses(t *testing.T) {
+	svc, deploys, kube, app := overPlanDeploy(t, 500*mebibyte, 100*mebibyte)
+	svc.SetFeatureFlags(features.NewStatic(features.AppDiskRWOP))
+	deploy, err := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
+	if err != nil || deploys.getByID(deploy.ID).Status != apphost.DeployStatusSucceeded {
+		t.Fatalf("deploy: %v", err)
+	}
+	if got := kube.AppDiskModes[testDeployNamespace+"/"+app.ID+"->500Mi@1"]; got != corev1.ReadWriteOncePod {
+		t.Errorf("the copy's claim is %v", got)
 	}
 }

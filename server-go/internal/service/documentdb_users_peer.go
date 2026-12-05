@@ -74,7 +74,7 @@ func (s *ProvisioningService) setMongoUserPeerLine(ctx context.Context, inst *do
 	}
 	var lastErr error
 	for range peerLineAttempts {
-		cluster, err := s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, inst.ProjectID+postgresClusterSuffix)
+		cluster, err := s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, inst.Infra.PostgresCluster())
 		if err != nil {
 			return fmt.Errorf("read cluster: %w", err)
 		}

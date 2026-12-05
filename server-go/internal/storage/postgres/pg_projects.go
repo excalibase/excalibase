@@ -84,6 +84,31 @@ func (s *Store) DatabasesInProject(ctx context.Context, projectID string) (int, 
 	return count, nil
 }
 
+// ServicesOfProject lists the databases, apps and sites that point at a container.
+func (s *Store) ServicesOfProject(ctx context.Context, projectID string) ([]domain.ProjectService, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT kind, id, name, status FROM (
+			SELECT 'database' AS kind, project_id AS id, project_name AS name, status, created_at FROM database_instances WHERE container_id = $1
+			UNION ALL
+			SELECT 'app', id, name, status, created_at FROM apps WHERE container_id = $1
+			UNION ALL
+			SELECT 'site', id, name, '' , created_at FROM sites WHERE container_id = $1
+		) services ORDER BY created_at, id`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("list services of %s: %w", projectID, err)
+	}
+	defer rows.Close()
+	services := []domain.ProjectService{}
+	for rows.Next() {
+		var service domain.ProjectService
+		if err := rows.Scan(&service.Kind, &service.ID, &service.Name, &service.Status); err != nil {
+			return nil, fmt.Errorf("read a service of %s: %w", projectID, err)
+		}
+		services = append(services, service)
+	}
+	return services, rows.Err()
+}
+
 // WithV2Writer runs fn in one transaction, with the mirror triggers told to
 // stand aside, and commits when fn returns nil.
 func (s *Store) WithV2Writer(ctx context.Context, fn func(storage.ProjectWriter) error) error {
@@ -95,10 +120,17 @@ func (s *Store) WithV2Writer(ctx context.Context, fn func(storage.ProjectWriter)
 	if _, err := tx.ExecContext(ctx, `SELECT set_config('excalibase.writer', 'v2', true)`); err != nil {
 		return fmt.Errorf("mark the v2 writer: %w", err)
 	}
-	if err := fn(&projectWriter{store: s, tx: tx}); err != nil {
+	writer := &projectWriter{store: s, tx: tx}
+	if err := fn(writer); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	for _, key := range writer.addedDatabases {
+		s.notifyAliasChange(key)
+	}
+	return nil
 }
 
 // BareProjectWriter is a writer with no transaction: every write is refused.
@@ -107,6 +139,9 @@ func (s *Store) BareProjectWriter() storage.ProjectWriter { return &projectWrite
 type projectWriter struct {
 	store *Store
 	tx    *sql.Tx
+	// addedDatabases are the keys inserted in this transaction; the alias listener hears of them
+	// once it commits, never before, or a lookup in between would cache the miss again.
+	addedDatabases []string
 }
 
 func (w *projectWriter) CreateProject(ctx context.Context, project *domain.Project) error {
@@ -197,8 +232,115 @@ func (w *projectWriter) DeleteProject(ctx context.Context, id string) error {
 	if w.tx == nil {
 		return storage.ErrV2WriteOutsideTransaction
 	}
+	if err := w.refuseWhileBackupsRemain(ctx, id); err != nil {
+		return err
+	}
+	if err := w.clearPauseRows(ctx, id); err != nil {
+		return err
+	}
+	if err := w.clearMetricRows(ctx, id); err != nil {
+		return err
+	}
+	if err := removeContainerRows(w.tx, id); err != nil {
+		return err
+	}
 	res, err := w.tx.ExecContext(ctx, `DELETE FROM projects WHERE id = $1`, id)
 	return requireRow(res, err, "delete project container")
+}
+
+func (w *projectWriter) DeleteEmptyProject(ctx context.Context, id string) error {
+	if w.tx == nil {
+		return storage.ErrV2WriteOutsideTransaction
+	}
+	// The org lock is the one every add of a database takes, so the emptiness check and the delete
+	// cannot interleave with an add that commits between them.
+	if err := w.lockOrgOfProject(ctx, id); err != nil {
+		return err
+	}
+	if err := w.refuseWhileBackupsRemain(ctx, id); err != nil {
+		return err
+	}
+	var empty string
+	err := w.tx.QueryRowContext(ctx, lockEmptyContainerSQL, id).Scan(&empty)
+	if err == nil {
+		if err := w.clearPauseRows(ctx, id); err != nil {
+			return err
+		}
+		if err := w.clearMetricRows(ctx, id); err != nil {
+			return err
+		}
+		if err := removeContainerRows(w.tx, id); err != nil {
+			return err
+		}
+		_, err = w.tx.ExecContext(ctx, deleteContainerSQL, id)
+		var violated *pq.Error
+		if errors.As(err, &violated) && violated.Code == "23503" {
+			return storage.ErrContainerNotEmpty // something still names the container
+		}
+		return err
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf(whatFailed, "delete empty project container", err)
+	}
+	var exists bool
+	if err := w.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM projects WHERE id = $1)`, id).Scan(&exists); err != nil {
+		return fmt.Errorf(whatFailed, "delete empty project container", err)
+	}
+	if exists {
+		return storage.ErrContainerNotEmpty
+	}
+	return storage.ErrContainerNotFound
+}
+
+// clearPauseRows removes a container's credit pause records. They mean nothing once the container
+// is gone, and the foreign key would refuse the delete while one remained. It runs in the delete's
+// own transaction, so a refused or failed delete rolls it back and leaves them as they were.
+func (w *projectWriter) clearPauseRows(ctx context.Context, containerID string) error {
+	if _, err := w.tx.ExecContext(ctx, `DELETE FROM service_pauses WHERE container_id = $1`, containerID); err != nil {
+		return fmt.Errorf(whatFailed, "clear the pause rows of a project container", err)
+	}
+	return nil
+}
+
+// clearMetricRows removes a container's service metric samples: derived readings of services that
+// are gone. Like the pause rows, they go in the delete's own transaction.
+func (w *projectWriter) clearMetricRows(ctx context.Context, containerID string) error {
+	if _, err := w.tx.ExecContext(ctx, `DELETE FROM service_metrics WHERE container_id = $1`, containerID); err != nil {
+		return fmt.Errorf(whatFailed, "clear the metric samples of a project container", err)
+	}
+	return nil
+}
+
+// refuseWhileBackupsRemain stops a delete while a service backup record belongs to the container.
+// The record points at stored objects only the backup path may purge, so it is never deleted here:
+// the container stays until retention or an explicit backup delete has cleared them, as the sweep
+// already waits for. A backup added between this check and the delete still hits the foreign key.
+func (w *projectWriter) refuseWhileBackupsRemain(ctx context.Context, containerID string) error {
+	var remain bool
+	if err := w.tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM service_backups WHERE container_id = $1)`, containerID).Scan(&remain); err != nil {
+		return fmt.Errorf(whatFailed, "look for the service backups of a project container", err)
+	}
+	if remain {
+		return storage.ErrContainerHasBackups
+	}
+	return nil
+}
+
+// lockOrgOfProject takes the org's slot lock for the org that owns the container; a missing
+// container takes none and is left for the caller's delete to report.
+func (w *projectWriter) lockOrgOfProject(ctx context.Context, id string) error {
+	var orgID string
+	err := w.tx.QueryRowContext(ctx, `SELECT org_id FROM projects WHERE id = $1`, id).Scan(&orgID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf(whatFailed, "read the container's org", err)
+	}
+	if err := lockOrgProjectSlots(ctx, w.tx, orgID); err != nil {
+		return fmt.Errorf("lock the org before deleting a container: %w", err)
+	}
+	return nil
 }
 
 func requireRow(res sql.Result, err error, what string) error {
@@ -215,8 +357,7 @@ func requireRow(res sql.Result, err error, what string) error {
 	return nil
 }
 
-// InsertDatabase writes the database row, then points it at its container, so
-// the row is locked before the container is touched.
+// InsertDatabase writes the database row inside its container.
 func (w *projectWriter) InsertDatabase(ctx context.Context, inst *domain.DatabaseInstance, projectID string) error {
 	if w.tx == nil {
 		return storage.ErrV2WriteOutsideTransaction
@@ -224,12 +365,10 @@ func (w *projectWriter) InsertDatabase(ctx context.Context, inst *domain.Databas
 	if err := lockOrgProjectSlots(ctx, w.tx, inst.OrgID); err != nil {
 		return fmt.Errorf("lock the org before adding a database: %w", err)
 	}
-	if err := w.store.admitInsert(ctx, w.tx, inst); err != nil {
+	if err := w.store.admitInsert(ctx, w.tx, inst, projectID); err != nil {
 		return err
 	}
-	if _, err := w.tx.ExecContext(ctx, `UPDATE database_instances SET container_id = $2 WHERE project_id = $1`, inst.ProjectID, projectID); err != nil {
-		return fmt.Errorf("point %s at its container: %w", inst.ProjectID, err)
-	}
+	w.addedDatabases = append(w.addedDatabases, inst.ProjectID)
 	return nil
 }
 

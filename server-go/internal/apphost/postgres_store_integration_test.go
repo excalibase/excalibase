@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"slices"
@@ -32,6 +33,7 @@ import (
 var (
 	sharedDBOnce sync.Once
 	sharedDB     *sql.DB
+	sharedStore  *pgstore.Store
 	sharedDBErr  error
 )
 
@@ -49,12 +51,14 @@ func startPlatformDB() (*sql.DB, error) {
 	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		return nil, err
 	}
-	c, err := postgres.Run(ctx, testimages.Postgres16Alpine,
-		postgres.WithDatabase("platform_test"),
-		postgres.WithUsername("platform"),
-		postgres.WithPassword("apphost-itest"),
-		pgready.Wait(),
-	)
+	c, err := containerstart.Start(ctx, func() (*postgres.PostgresContainer, error) {
+		return postgres.Run(ctx, testimages.Postgres16Alpine,
+			postgres.WithDatabase("platform_test"),
+			postgres.WithUsername("platform"),
+			postgres.WithPassword("apphost-itest"),
+			pgready.Wait(),
+		)
+	}, containerstart.Terminate)
 	if err != nil {
 		return nil, err
 	}
@@ -69,6 +73,7 @@ func startPlatformDB() (*sql.DB, error) {
 	if err := store.RelaxOrgGuardForTests(); err != nil {
 		return nil, err
 	}
+	sharedStore = store
 	return store.DB(), nil
 }
 
@@ -89,6 +94,7 @@ func sampleApp(projectID, id, name string) *apphost.App {
 }
 
 func TestPGAppStore_CreateGetRoundTrip(t *testing.T) {
+	ensureProjects(t, "proj_itest_rt")
 	s := newPGAppStore(t)
 	app := sampleApp("proj_itest_rt", "app_rt", "storefront")
 
@@ -123,6 +129,7 @@ func TestPGAppStore_CreateGetRoundTrip(t *testing.T) {
 // A missing app is nil with no error, so a caller distinguishes "absent" from
 // "the read failed" without parsing an error string.
 func TestPGAppStore_GetMissingIsNil(t *testing.T) {
+	ensureProjects(t, "proj_itest_missing")
 	s := newPGAppStore(t)
 	got, err := s.Get("proj_itest_missing", "nope")
 	if err != nil {
@@ -136,6 +143,7 @@ func TestPGAppStore_GetMissingIsNil(t *testing.T) {
 // The plan's app limit (EXC-524) is enforced in SQL, not a read-then-write:
 // concurrent creates must not both find the same free slot.
 func TestPGAppStore_PlanAppLimit(t *testing.T) {
+	ensureProjects(t, "proj_itest_limit")
 	s := newPGAppStore(t)
 	projectID := "proj_itest_limit"
 
@@ -166,6 +174,7 @@ func TestPGAppStore_PlanAppLimit(t *testing.T) {
 }
 
 func TestPGAppStore_ConcurrentCreatesAdmitThePlansLimit(t *testing.T) {
+	ensureProjects(t, "proj_itest_race")
 	s := newPGAppStore(t)
 	projectID := "proj_itest_race"
 
@@ -198,6 +207,7 @@ func TestPGAppStore_ConcurrentCreatesAdmitThePlansLimit(t *testing.T) {
 
 // A name is unique per project so two projects may both call their app "api".
 func TestPGAppStore_NameIsUniquePerProjectOnly(t *testing.T) {
+	ensureProjects(t, "proj_itest_n1", "proj_itest_n2")
 	s := newPGAppStore(t)
 	if err := s.Create(sampleApp("proj_itest_n1", "app_n1", "api"), 1); err != nil {
 		t.Fatalf("first project: %v", err)
@@ -210,6 +220,7 @@ func TestPGAppStore_NameIsUniquePerProjectOnly(t *testing.T) {
 // Updating replaces the env set outright: an emptied value survives, and a
 // removed key actually disappears.
 func TestPGAppStore_UpdateEnvRemovesAndKeepsEmptyValues(t *testing.T) {
+	ensureProjects(t, "proj_itest_env")
 	s := newPGAppStore(t)
 	projectID := "proj_itest_env"
 	keep, drop := "keep", "drop"
@@ -252,6 +263,7 @@ func TestPGAppStore_UpdateEnvRemovesAndKeepsEmptyValues(t *testing.T) {
 // Both pointer kinds round-trip as pointers: the row never holds a secret
 // value, and a reference stays the structural target it was declared as.
 func TestPGAppStore_SecretRefRoundTrips(t *testing.T) {
+	ensureProjects(t, "proj_itest_secret")
 	s := newPGAppStore(t)
 	projectID := "proj_itest_secret"
 	app := sampleApp(projectID, "app_secret", "secrets")
@@ -283,6 +295,7 @@ func TestPGAppStore_SecretRefRoundTrips(t *testing.T) {
 
 // Zero replicas is a legal, stopped app.
 func TestPGAppStore_StoresStoppedApp(t *testing.T) {
+	ensureProjects(t, "proj_itest_stop")
 	s := newPGAppStore(t)
 	app := sampleApp("proj_itest_stop", "app_stop", "stopped")
 	app.Replicas = 0
@@ -300,6 +313,7 @@ func TestPGAppStore_StoresStoppedApp(t *testing.T) {
 }
 
 func TestPGAppStore_UpdateMissingIsNotFound(t *testing.T) {
+	ensureProjects(t, "proj_itest_upd")
 	s := newPGAppStore(t)
 	app := sampleApp("proj_itest_upd", "app_absent", "absent")
 	if err := s.Update(app, 1); !errors.Is(err, apphost.ErrAppNotFound) {
@@ -308,6 +322,7 @@ func TestPGAppStore_UpdateMissingIsNotFound(t *testing.T) {
 }
 
 func TestPGAppStore_Delete(t *testing.T) {
+	ensureProjects(t, "proj_itest_del")
 	s := newPGAppStore(t)
 	projectID := "proj_itest_del"
 	if err := s.Create(sampleApp(projectID, "app_del", "deleteme"), 1); err != nil {
@@ -338,6 +353,7 @@ func TestPGAppStore_Delete(t *testing.T) {
 // Another project's app is never readable, writable or deletable through this
 // project's id, whatever app id is named.
 func TestPGAppStore_ScopedToTheProject(t *testing.T) {
+	ensureProjects(t, "proj_itest_intruder", "proj_itest_owner")
 	s := newPGAppStore(t)
 	if err := s.Create(sampleApp("proj_itest_owner", "app_owned", "owned"), 1); err != nil {
 		t.Fatalf("Create: %v", err)
@@ -363,6 +379,7 @@ func TestPGAppStore_ScopedToTheProject(t *testing.T) {
 
 // The store validates too: a handler is not the only way in.
 func TestPGAppStore_RefusesInvalidApp(t *testing.T) {
+	ensureProjects(t, "proj_itest_bad")
 	s := newPGAppStore(t)
 	app := sampleApp("proj_itest_bad", "app_bad", "bad")
 	app.Image = "nginx"
@@ -375,6 +392,7 @@ func TestPGAppStore_RefusesInvalidApp(t *testing.T) {
 // changes: an update states the version it read, and a write against a version
 // that has moved is refused.
 func TestPGAppStore_UpdateRefusesAStaleVersion(t *testing.T) {
+	ensureProjects(t, "proj_itest_stale")
 	s := newPGAppStore(t)
 	projectID := "proj_itest_stale"
 	app := sampleApp(projectID, "app_stale", "stale")
@@ -416,6 +434,7 @@ func TestPGAppStore_UpdateRefusesAStaleVersion(t *testing.T) {
 // A record edit never overwrites the status a deploy observed, even when the
 // editor's copy was read before the deploy finished.
 func TestPGAppStore_UpdateKeepsTheObservedStatus(t *testing.T) {
+	ensureProjects(t, "proj_itest_observed")
 	s := newPGAppStore(t)
 	projectID := "proj_itest_observed"
 	app := sampleApp(projectID, "app_observed", "observed")
@@ -441,5 +460,39 @@ func TestPGAppStore_UpdateKeepsTheObservedStatus(t *testing.T) {
 	got, _ := s.Get(projectID, "app_observed")
 	if got.Status != apphost.StatusRunning || got.Image != "ghcr.io/acme/storefront:2.0.0" {
 		t.Errorf("got status=%q image=%q", got.Status, got.Image)
+	}
+}
+
+// A project id that is neither a database-backed project nor a container names no container, so the app is refused: nothing is guessed.
+func TestPGAppStore_CreateRefusesAProjectThatNamesNoContainer(t *testing.T) {
+	s := newPGAppStore(t)
+	err := s.Create(sampleApp("proj-nobody-here", "app-nobody", "nobody"), 5)
+	if err == nil || !strings.Contains(err.Error(), "container_id") {
+		t.Fatalf("an app of an unknown project must be refused for its missing container, got %v", err)
+	}
+}
+
+// A container with no database is an exact match: the app takes that container.
+func TestPGAppStore_CreateInAContainerTakesThatContainer(t *testing.T) {
+	s := newPGAppStore(t)
+	pool, err := sharedStore.SeedDB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range []string{
+		`INSERT INTO users (id, username, email, password_hash) VALUES ('usr-ct', 'usr-ct', 'usr-ct@x.test', 'x') ON CONFLICT DO NOTHING`,
+		`INSERT INTO orgs (id, name, slug, owner_id) VALUES ('org-ct', 'org-ct', 'org-ct', 'usr-ct') ON CONFLICT DO NOTHING`,
+		`INSERT INTO projects (id, org_id, name, status) VALUES ('prj-ctaaaaaaaaaa', 'org-ct', 'ct', 'ACTIVE') ON CONFLICT DO NOTHING`,
+	} {
+		if _, err := pool.Exec(statement); err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+	}
+	if err := s.Create(sampleApp("prj-ctaaaaaaaaaa", "app-ct", "ct"), 5); err != nil {
+		t.Fatalf("create in a container: %v", err)
+	}
+	var got string
+	if err := sharedDB.QueryRow(`SELECT container_id FROM apps WHERE project_id = 'prj-ctaaaaaaaaaa' AND id = 'app-ct'`).Scan(&got); err != nil || got != "prj-ctaaaaaaaaaa" {
+		t.Fatalf("container_id = %q, %v", got, err)
 	}
 }

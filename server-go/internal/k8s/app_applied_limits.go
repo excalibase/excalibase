@@ -17,7 +17,11 @@ import (
 // AppliedLimits are the plan limits the app's pods and route carry now (EXC-899): the cap on its
 // pod template and whether its Ingress refuses upgrades. False when the app has no Deployment.
 func (c *Client) AppliedLimits(ctx context.Context, namespace string, app *apphost.App) (config.PlanLimits, bool, error) {
-	deployment, err := c.clientset.AppsV1().Deployments(namespace).Get(ctx, AppObjectName(app.Name), metav1.GetOptions{})
+	name, err := c.liveDeploymentName(ctx, namespace, app.Name, app.ID)
+	if err != nil {
+		return config.PlanLimits{}, false, err
+	}
+	deployment, err := c.clientset.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return config.PlanLimits{}, false, nil
 	}
@@ -53,27 +57,51 @@ func (c *Client) ApplyAppLimits(ctx context.Context, namespace string, app *apph
 	if err := c.RestoreAppRoute(ctx, namespace, app, opts); err != nil {
 		return fmt.Errorf("patch the app's route: %w", err)
 	}
-	name := AppObjectName(app.Name)
+	names, err := c.slotDeploymentNames(ctx, namespace, app.Name, app.ID)
+	if err != nil {
+		return err
+	}
+	// The live slot must exist; a standby is capped too, so a switch back never serves uncapped.
+	for position, name := range names {
+		if err := c.capAppDeployment(ctx, namespace, name, limits, position == 0); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// capAppDeployment brings one slot's pod template to the cap and waits for the pods it replaces.
+// A slot that does not exist is skipped unless required.
+func (c *Client) capAppDeployment(ctx context.Context, namespace, name string, limits config.PlanLimits, required bool) error {
 	deployments := c.clientset.AppsV1().Deployments(namespace)
 	deployment, err := deployments.Get(ctx, name, metav1.GetOptions{})
+	if apierrors.IsNotFound(err) && !required {
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("read app deployment: %w", err)
 	}
 	patched := deployment.DeepCopy()
 	limitDenoEgress(patched, DenoRuntimeSpec{EgressBitsPerSecond: limits.EgressBitsPerSecond})
-
 	if patched.Spec.Template.Annotations[egressBandwidthAnnotation] == deployment.Spec.Template.Annotations[egressBandwidthAnnotation] {
 		return nil
 	}
 	if _, err := deployments.Update(ctx, patched, metav1.UpdateOptions{}); err != nil {
 		return fmt.Errorf("patch app deployment: %w", err)
 	}
+	if replicasOf(patched) == 0 {
+		return nil
+	}
 	return c.waitForApp(ctx, namespace, name, "", appLimitsRolloutTimeout)
 }
 
 // LiveAppDeploy is the deploy the app's Deployment was last applied for.
 func (c *Client) LiveAppDeploy(ctx context.Context, namespace string, app *apphost.App) (string, error) {
-	deployment, err := c.clientset.AppsV1().Deployments(namespace).Get(ctx, AppObjectName(app.Name), metav1.GetOptions{})
+	name, err := c.liveDeploymentName(ctx, namespace, app.Name, app.ID)
+	if err != nil {
+		return "", err
+	}
+	deployment, err := c.clientset.AppsV1().Deployments(namespace).Get(ctx, name, metav1.GetOptions{})
 	if apierrors.IsNotFound(err) {
 		return "", nil
 	}

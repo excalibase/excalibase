@@ -135,7 +135,7 @@ func (u *K8sMajorUpgrader) plan(ctx context.Context, inst *domain.DatabaseInstan
 		return clusterUpgrade{}, fmt.Errorf("major %q: %w", run.ToVersion, err)
 	}
 	return clusterUpgrade{
-		namespace: inst.Namespace, name: inst.ProjectID + postgresClusterSuffix, projectID: inst.ProjectID,
+		namespace: inst.Namespace, name: inst.Infra.PostgresCluster(), projectID: inst.ProjectID,
 		fromImage: fromImage, toImage: toImage,
 		fromStore: k8s.ArchiveObjectStoreName(inst.ProjectID, fromArchive), fromServer: k8s.ArchiveServerName(fromArchive),
 		toArchive: toArchive, toStore: k8s.ArchiveObjectStoreName(inst.ProjectID, toArchive), toServer: k8s.ArchiveServerName(toArchive),
@@ -153,7 +153,7 @@ func (u *K8sMajorUpgrader) getCluster(ctx context.Context, namespace, name strin
 
 // Preflight runs the database checks on the primary. See MajorUpgrader.
 func (u *K8sMajorUpgrader) Preflight(ctx context.Context, inst *domain.DatabaseInstance, target string) ([]string, error) {
-	cluster, err := u.getCluster(ctx, inst.Namespace, inst.ProjectID+postgresClusterSuffix)
+	cluster, err := u.getCluster(ctx, inst.Namespace, inst.Infra.PostgresCluster())
 	if err != nil {
 		return nil, fmt.Errorf("%w: read cluster: %v", ErrMajorUpgradeCheckUnavailable, err)
 	}
@@ -440,7 +440,7 @@ func (u *K8sMajorUpgrader) Recover(ctx context.Context, inst *domain.DatabaseIns
 // WaitServing waits for every instance to serve; replicas are cloned again
 // after a conversion. See MajorUpgrader.
 func (u *K8sMajorUpgrader) WaitServing(ctx context.Context, inst *domain.DatabaseInstance) error {
-	name := inst.ProjectID + postgresClusterSuffix
+	name := inst.Infra.PostgresCluster()
 	deadline := u.now().Add(u.timings.AllServing)
 	for {
 		cluster, err := u.getCluster(ctx, inst.Namespace, name)
@@ -479,7 +479,7 @@ const afterStepsWarning = "statistics or extensions could not be refreshed after
 
 // AfterSteps runs afterUpgradeScript on the primary. See MajorUpgrader.
 func (u *K8sMajorUpgrader) AfterSteps(ctx context.Context, inst *domain.DatabaseInstance) []string {
-	cluster, err := u.getCluster(ctx, inst.Namespace, inst.ProjectID+postgresClusterSuffix)
+	cluster, err := u.getCluster(ctx, inst.Namespace, inst.Infra.PostgresCluster())
 	if err != nil {
 		log.Printf("major upgrade %s: after steps: %v", inst.ProjectID, err)
 		return []string{afterStepsWarning}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"os/exec"
@@ -34,19 +35,21 @@ func startArchivingPostgres(ctx context.Context, t *testing.T, pgPwd string) (te
 	if err := imagepull.EnsureLocal(ctx, testimages.Postgres17); err != nil {
 		t.Fatal(err)
 	}
-	pgC, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image: testimages.Postgres17,
-			Env: map[string]string{
-				"POSTGRES_DB":       "app",
-				"POSTGRES_USER":     "postgres",
-				"POSTGRES_PASSWORD": pgPwd,
+	pgC, err := containerstart.Start(ctx, func() (testcontainers.Container, error) {
+		return testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+			ContainerRequest: testcontainers.ContainerRequest{
+				Image: testimages.Postgres17,
+				Env: map[string]string{
+					"POSTGRES_DB":       "app",
+					"POSTGRES_USER":     "postgres",
+					"POSTGRES_PASSWORD": pgPwd,
+				},
+				ExposedPorts: []string{"5432/tcp"},
+				WaitingFor:   pgready.Strategy(),
 			},
-			ExposedPorts: []string{"5432/tcp"},
-			WaitingFor:   pgready.Strategy(),
-		},
-		Started: true,
-	})
+			Started: true,
+		})
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("start source postgres: %v", err)
 	}
@@ -94,8 +97,10 @@ func newLocalStackUploader(ctx context.Context, t *testing.T, bucket string) *AW
 	if err := imagepull.EnsureLocal(ctx, testimages.Localstack37); err != nil {
 		t.Fatal(err)
 	}
-	lsC, err := tclocalstack.Run(ctx, testimages.Localstack37,
-		testcontainers.WithEnv(map[string]string{"SERVICES": "s3"}))
+	lsC, err := containerstart.Start(ctx, func() (*tclocalstack.LocalStackContainer, error) {
+		return tclocalstack.Run(ctx, testimages.Localstack37,
+			testcontainers.WithEnv(map[string]string{"SERVICES": "s3"}))
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("start localstack: %v", err)
 	}

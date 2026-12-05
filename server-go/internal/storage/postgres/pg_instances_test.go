@@ -104,7 +104,7 @@ func TestInstance_UnsupportedDeploymentMode_IsRefused(t *testing.T) {
 		`ALTER TABLE database_instances DROP CONSTRAINT database_instances_deployment_mode_check`); err != nil {
 		t.Fatalf("drop constraint: %v", err)
 	}
-	if _, err := store.DB().Exec(`
+	if _, err := store.seed().Exec(`
 		INSERT INTO database_instances (project_id, org_id, database_type, deployment_mode, status, storage_size, no_database)
 		VALUES ('mode-external', 'org1', 'POSTGRESQL', 'byoc', 'ACTIVE', '5Gi', false)`); err != nil {
 		t.Fatalf("seed pre-constraint row: %v", err)
@@ -128,6 +128,7 @@ func TestInstances_DeleteRemovesProjectOwnedRows(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	seedProjectOwnedRows(t, store, inst.ProjectID)
+	seedDatabaseRow(t, store, "proj-other01")
 	seedProjectOwnedRows(t, store, "proj-other01")
 
 	if err := store.Delete(inst.ProjectID); err != nil {
@@ -138,6 +139,10 @@ func TestInstances_DeleteRemovesProjectOwnedRows(t *testing.T) {
 	}
 	if others := syncInt(t, store, `SELECT count(*) FROM project_members WHERE project_id = 'proj-other01'`); others != 1 {
 		t.Errorf("project_members: other project's row count = %d, want 1", others)
+	}
+	// A backfill job can be resumed, so one left behind could run its statement against a later project given the same id.
+	if left := syncInt(t, store, `SELECT count(*) FROM backfill_jobs WHERE project_id = $1`, inst.ProjectID); left != 0 {
+		t.Errorf("backfill_jobs still holds %d row(s) for the deleted project", left)
 	}
 	for _, owned := range projectOwnedTables {
 		table := owned.name
@@ -169,6 +174,7 @@ func seedProjectOwnedRows(t *testing.T, store *Store, projectID string) {
 		`INSERT INTO edge_functions (project_id, id, doc) VALUES ($1, 'fn', '{}'::jsonb)`,
 		`INSERT INTO edge_shared_files (project_id, path, content) VALUES ($1, '_shared/cors.ts', '')`,
 		`INSERT INTO backup_schedules (project_id, cron_spec) VALUES ($1, '0 2 * * *')`,
+		`INSERT INTO due_work (kind, project_id, due_at) VALUES ('backup', $1, now())`,
 		`INSERT INTO nats_credentials (principal, project_id, password_hash) VALUES ($1||'-nats', $1, 'h')`,
 		`INSERT INTO storage_buckets (id, project_id, name) VALUES ($1||'-bucket', $1, 'b')`,
 		`INSERT INTO storage_quota (project_id) VALUES ($1)`,
@@ -178,9 +184,11 @@ func seedProjectOwnedRows(t *testing.T, store *Store, projectID string) {
 		`INSERT INTO access_tokens (token_hash, token_prefix, user_id, name, project_id) VALUES ($1||'-tok', 'exc_', $1||'-user', 'n', $1)`,
 		`INSERT INTO request_metric_totals (project_id, family, updated_at) VALUES ($1, 'graphql', now())`,
 		`INSERT INTO log_drains (id, project_id, name, kind, cursor_ns, next_attempt_at) VALUES ($1||'-ld', $1, 'n', 'https', 0, now())`,
+		`INSERT INTO retry_attempts (project_id, attempted_at) VALUES ($1, now())`,
+		`INSERT INTO backfill_jobs (id, project_id, dialect, table_name, key_column, statement, batch_size, status) VALUES ($1||'-bf', $1, 'postgres', 't', 'id', 'UPDATE t SET a = 1', 100, 'stopped')`,
 	}
 	for _, stmt := range statements {
-		if _, err := store.DB().Exec(stmt, projectID); err != nil {
+		if _, err := store.seed().Exec(stmt, projectID); err != nil {
 			t.Fatalf("seed %q: %v", stmt, err)
 		}
 	}

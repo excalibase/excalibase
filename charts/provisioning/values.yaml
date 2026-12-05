@@ -67,6 +67,19 @@ setupToken:
   existingSecret: ""
   existingSecretKey: "token"
 
+# Key for the owner reference the abuse triage agent reads (EXC-756): an HMAC of the user id,
+# so nobody can compute it without the key. Needed while FEATURE_BEHAVIOURREVIEW is on;
+# provisioning refuses to start with the flag on and no key.
+#   kubectl create secret generic triage-owner-ref --from-literal=key="$(openssl rand -hex 32)"
+triageOwnerRef:
+  existingSecret: ""
+  existingSecretKey: "key"
+
+# Signing-key rotation (EXC-17): the longest an access token lives. It must equal the auth service's
+# ACCESS_TTL (3600 unless you changed it): a retired key stays published this long plus a margin.
+signingKey:
+  accessTtlSeconds: 3600
+
 # The operator console (EXC-757), off by default. Set host to serve it at its
 # own hostname: /api/admin answers there and nowhere else. The admin host
 # should sit behind Cloudflare Access (proxied DNS); the origin then demands the
@@ -100,6 +113,9 @@ adminAccess:
   audience: ""
 
 env:
+  # Exactly "selfhosted" or "cloud"; any other value stops the boot. Cloud serves no /api/admin route on any
+  # host until adminConsole.host is set, so a cloud install must say so here and not rely on the default.
+  DEPLOYMENT_MODE: "selfhosted"
   PORT: "24005"
   LOG_LEVEL: "info"
   CORS_ORIGINS: "https://app.excalibase.io"
@@ -109,6 +125,13 @@ env:
   TENANT_STORAGE_CLASS: ""
   # Comma-separated further classes a create request may name; empty = only the default.
   TENANT_STORAGE_CLASSES: ""
+  # StorageClass app disks are claimed on (EXC-844); empty = TENANT_STORAGE_CLASS. When set, boot refuses
+  # unless the class mounts noexec, nosuid and nodev (and lists no exec, suid, dev or defaults), and it is
+  # checked at boot only: a class edited later is not seen until the next start. Apps run under gVisor
+  # here, so it is refused until APP_DISK_NOEXEC_GVISOR_VERIFIED="true" says the option was measured to
+  # hold in the sandbox. A claim's class cannot change, so existing disks stay on their class.
+  APP_DISK_STORAGE_CLASS: ""
+  APP_DISK_NOEXEC_GVISOR_VERIFIED: "false"
   # Credit ledger, the sign-up credit and admin grants (EXC-866); off until "true".
   # CREDITS_TRIAL_DOLLARS, CREDITS_TRIAL_DAYS, CREDITS_TRIAL_CAP, CREDITS_ADMIN_GRANT_CAP_DOLLARS,
   # CREDITS_TERMS_VERSION and CREDITS_TERMS_URL set its numbers; the defaults are 300, 90, 40, 1000, v1.
@@ -136,6 +159,22 @@ env:
   # Compare each project container with its database row wherever a container fact is read, and log
   # every column that differs (EXC-764); it never changes an answer. Off until "true".
   FEATURE_PROJECTSTORESHADOW: "false"
+  # POST /api/provision/{id}/retry: a failed, fully rolled-back project builds its database again under
+  # its own id and namespace (EXC-762); off until "true", and the route answers 404 while off.
+  FEATURE_FAILEDRETRY: "false"
+  FEATURE_PROJECTCONTAINERS: "false"
+  # New app disks are ReadWriteOncePod (EXC-917): the scheduler never runs two pods on one disk. Needs Kubernetes 1.29+; existing disks keep ReadWriteOnce. Off until "true".
+  FEATURE_APP_DISK_RWOP: "false"
+  # Realtime on DocumentDB projects (EXC-929): new ones decode logically, log whole old documents and run a
+  # document watcher on DOCUMENTDB_WATCHER_IMAGE; existing ones move by POST .../documentdb/realtime. Off until "true".
+  FEATURE_DOCUMENTDB_REALTIME: "false"
+  # The document watcher's image, a watcher release with document mode, pinned by digest (watcher main-b1e6eae).
+  DOCUMENTDB_WATCHER_IMAGE: "docker.io/excalibase/excalibase-watcher-go:main-b1e6eae@sha256:d22c859ef7ae3ae26b9d0f1d457109dad1bdb337ab1af5cb793201cd6f9d0157"
+  # An app with a disk gets its next version ready while the old copy serves, so the gap is only the stop and the start (EXC-917). Off until "true".
+  FEATURE_APP_DISK_PREPARED_SWITCH: "false"
+  # A DocumentDB project is served to the engine as a document database: its own Mongo login, the gateway
+  # address and CA, and the collections the project declares (EXC-930). Off until "true".
+  FEATURE_DOCUMENTDBENGINE: "false"
 
 platformDB:
   enabled: true

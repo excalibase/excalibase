@@ -112,7 +112,7 @@ func (s *ProvisioningService) rolesPending(ctx context.Context, inst *domain.Dat
 	if unfiled, err := s.missingRuntimeLogin(ctx, inst.ProjectID); err != nil || unfiled {
 		return unfiled, err
 	}
-	exec := s.roleSQLExecer(inst.Namespace, inst.ProjectID+primaryPodSuffix)
+	exec := s.roleSQLExecer(inst.Namespace, inst.Infra.PostgresPrimaryPod())
 	state, err := probePlatform(ctx, exec, inst)
 	if err != nil || state.appReachesAuth || state.schemasDrifted {
 		return err == nil, err
@@ -176,7 +176,7 @@ func (s *ProvisioningService) reconcileProject(ctx context.Context, projectID st
 		return err
 	}
 	roleSQL += mintedSQL
-	exec := s.roleSQLExecer(spec.namespace, spec.projectID+primaryPodSuffix)
+	exec := s.roleSQLExecer(spec.namespace, inst.Infra.PostgresPrimaryPod())
 	driftSQL, err := s.passwordRepairFor(ctx, exec, inst)
 	if err != nil {
 		return err
@@ -250,6 +250,7 @@ func reconcileSpec(inst *domain.DatabaseInstance) projectRoleSpec {
 	}
 	return projectRoleSpec{
 		projectID:     inst.ProjectID,
+		infra:         inst.Infra,
 		namespace:     inst.Namespace,
 		host:          inst.Host,
 		port:          port,
@@ -335,7 +336,7 @@ func (s *ProvisioningService) ensureClusterCertLogins(ctx context.Context, inst 
 	if s.k8sClient == nil || s.dockerClient != nil || inst.DeploymentMode == domain.ModeDocker {
 		return nil
 	}
-	name := inst.ProjectID + postgresClusterSuffix
+	name := inst.Infra.PostgresCluster()
 	var err error
 	for attempt := 0; attempt < clusterUpdateAttempts; attempt++ {
 		if err = s.rewriteClusterCertLogins(ctx, inst.Namespace, name); !apierrors.IsConflict(err) {
@@ -394,6 +395,7 @@ func (s *ProvisioningService) RunRoleReconcile(ctx context.Context, leader Leade
 	}
 	s.logPausedBackups(s.ReconcilePausedBackups(ctx))
 	logArchiveTimeouts(s.ReconcileArchiveTimeouts(ctx))
+	logDocumentWatchers(s.ReconcileDocumentWatchers(ctx))
 	report := s.ReconcileProjectRoles(ctx)
 	for _, failure := range report.Failed {
 		if errors.Is(failure, ErrProjectOperationRunning) {

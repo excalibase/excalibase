@@ -29,6 +29,12 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/engineproxy"
 )
 
+// copiedFile is what a tar header said about a file.
+type copiedFile struct {
+	mode int64
+	uid  int
+}
+
 type fakeContainer struct {
 	id, name string
 	config   container.Config
@@ -118,8 +124,24 @@ type fakeEngine struct {
 	gatewayMode string
 	// removeErr fails every network removal.
 	removeErr error
+	// connectErr fails a network connect of the named container, as an engine does for one it is removing.
+	connectErr map[string]error
+	// disconnectErr fails a network disconnect of the named container, as an engine does for one it is removing.
+	disconnectErr map[string]error
+	// secretFillers are the containers made to write a function runtime's secret.
+	secretFillers []*fakeContainer
+	// copiedMeta is the mode and owner of the last file copied into each named volume.
+	copiedMeta map[string]copiedFile
+	// inspectErr fails every container inspect, as an engine that cannot answer does.
+	inspectErr error
+	// networkInspectErr fails every network inspect, as an engine that cannot answer does.
+	networkInspectErr error
 	// probeOK decides an exec of the probe; nil passes every probe.
 	probeOK func(c *fakeContainer) bool
+	// failList makes ContainerList fail.
+	failList bool
+	// volumeOpts are the driver options each volume was created with.
+	volumeOpts map[string]map[string]string
 	// toolOutput is what a tool container prints for its command.
 	toolOutput func(cmd []string) (string, int)
 	// waitHang makes a wait for a container's exit never answer, as a command that never ends.
@@ -130,6 +152,10 @@ type fakeEngine struct {
 	calls    []string
 	// created keeps every container ever created, including the ones since removed.
 	created []*fakeContainer
+	// mostWriters is the most containers that ever ran at once on one named volume.
+	mostWriters int
+	// failCreateFor fails the create of any container whose name contains it.
+	failCreateFor string
 }
 
 func (f *fakeEngine) countCalls(prefix string) int {
@@ -203,6 +229,9 @@ func (f *fakeEngine) ServerVersion(context.Context) (types.Version, error) {
 }
 
 func (f *fakeEngine) ContainerList(_ context.Context, options container.ListOptions) ([]container.Summary, error) {
+	if f.failList {
+		return nil, errors.New("engine unavailable")
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []container.Summary
@@ -213,11 +242,24 @@ func (f *fakeEngine) ContainerList(_ context.Context, options container.ListOpti
 		if !matchesLabels(c.config.Labels, options.Filters.Get("label")) {
 			continue
 		}
+		if !mountsVolumes(&c.host, options.Filters.Get("volume")) {
+			continue
+		}
 		out = append(out, container.Summary{ID: c.id, Names: []string{"/" + c.name}, Labels: c.config.Labels,
 			State: c.state, Created: c.created.Unix(), Image: c.config.Image})
 	}
 	slices.SortFunc(out, func(a, b container.Summary) int { return strings.Compare(a.ID, b.ID) })
 	return out, nil
+}
+
+// mountsVolumes is the engine's volume filter: the container mounts every named volume.
+func mountsVolumes(host *container.HostConfig, wanted []string) bool {
+	for _, name := range wanted {
+		if !slices.ContainsFunc(volumeMounts(host), func(m mount.Mount) bool { return m.Source == name }) {
+			return false
+		}
+	}
+	return true
 }
 
 func matchesLabels(labels map[string]string, wanted []string) bool {
@@ -235,6 +277,9 @@ func (f *fakeEngine) ContainerCreate(_ context.Context, config *container.Config
 	netCfg *network.NetworkingConfig, _ *ocispec.Platform, name string) (container.CreateResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.failCreateFor != "" && strings.Contains(name, f.failCreateFor) {
+		return container.CreateResponse{}, errdefs.ErrUnavailable.WithMessage("create refused " + name)
+	}
 	if _, err := f.find(name); err == nil {
 		return container.CreateResponse{}, errdefs.ErrConflict.WithMessage("name in use " + name)
 	}
@@ -259,7 +304,12 @@ func (f *fakeEngine) ContainerCreate(_ context.Context, config *container.Config
 		return container.CreateResponse{}, err
 	}
 	f.containers[id] = c
-	f.created = append(f.created, c)
+	if config.Labels[labelComponent] == componentFunctionFiller {
+		// A function secret's filler is told apart: tests of the runtime count the runtimes made.
+		f.secretFillers = append(f.secretFillers, c)
+	} else {
+		f.created = append(f.created, c)
+	}
 	if f.onCreate != nil {
 		f.onCreate(c)
 	}
@@ -269,7 +319,7 @@ func (f *fakeEngine) ContainerCreate(_ context.Context, config *container.Config
 
 // checkVolumeMounts is the engine proxy's rule that a container mounts only a volume it owns (EXC-682).
 func (f *fakeEngine) checkVolumeMounts(config *container.Config, host *container.HostConfig) error {
-	for _, m := range host.Mounts {
+	for _, m := range volumeMounts(host) {
 		if m.Type != mount.TypeVolume || m.Source == "" {
 			continue
 		}
@@ -312,7 +362,32 @@ func (f *fakeEngine) ContainerStart(_ context.Context, id string, _ container.St
 	c.state = "running"
 	c.starts++
 	f.record("start %s", c.name)
+	f.countWriters(c)
 	return nil
+}
+
+// volumeSources are the named volumes a container mounts.
+func volumeSources(c *fakeContainer) []string {
+	var sources []string
+	for _, m := range c.host.Mounts {
+		if m.Type == mount.TypeVolume && m.Source != "" {
+			sources = append(sources, m.Source)
+		}
+	}
+	return sources
+}
+
+// countWriters notes how many running containers share each named volume c mounts.
+func (f *fakeEngine) countWriters(c *fakeContainer) {
+	for _, source := range volumeSources(c) {
+		running := 0
+		for _, other := range f.containers {
+			if other.state == "running" && slices.Contains(volumeSources(other), source) {
+				running++
+			}
+		}
+		f.mostWriters = max(f.mostWriters, running)
+	}
 }
 
 func (f *fakeEngine) ContainerStop(_ context.Context, id string, _ container.StopOptions) error {
@@ -346,11 +421,16 @@ func (f *fakeEngine) ContainerRemove(_ context.Context, id string, options conta
 func (f *fakeEngine) ContainerInspect(_ context.Context, id string) (container.InspectResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.inspectErr != nil {
+		return container.InspectResponse{}, f.inspectErr
+	}
 	c, err := f.find(id)
 	if err != nil {
 		return container.InspectResponse{}, err
 	}
 	config, host := c.config, c.host
+	// What a real engine adds to an inspected host config, and the proxy refuses on a create.
+	host.MaskedPaths, host.ReadonlyPaths = []string{"/proc/kcore"}, []string{"/proc/sys"}
 	networks := map[string]*network.EndpointSettings{}
 	for _, net := range c.networks {
 		networks[net] = &network.EndpointSettings{Aliases: slices.Clone(c.aliases[net])}
@@ -366,7 +446,7 @@ func (f *fakeEngine) ContainerInspect(_ context.Context, id string) (container.I
 		}
 		mounts = append(mounts, container.MountPoint{Type: mount.TypeVolume, Name: "anon-" + shortHash(target, 8), Destination: target})
 	}
-	for _, m := range host.Mounts {
+	for _, m := range volumeMounts(&host) {
 		mounts = append(mounts, container.MountPoint{Type: m.Type, Name: m.Source, Destination: m.Target})
 	}
 	return container.InspectResponse{
@@ -434,6 +514,12 @@ func (f *fakeEngine) CopyToContainer(_ context.Context, id, dst string, content 
 		body, _ := io.ReadAll(reader)
 		if err := f.storeCopied(c, dst, strings.TrimSuffix(dst, "/")+"/"+header.Name, body); err != nil {
 			return err
+		}
+		if m, ok := c.volumeMountAt(dst); ok {
+			if f.copiedMeta == nil {
+				f.copiedMeta = map[string]copiedFile{}
+			}
+			f.copiedMeta[m.Source] = copiedFile{mode: header.Mode, uid: header.Uid}
 		}
 	}
 }
@@ -570,6 +656,9 @@ func (f *fakeEngine) NetworkList(_ context.Context, _ network.ListOptions) ([]ne
 func (f *fakeEngine) NetworkInspect(_ context.Context, name string, _ network.InspectOptions) (network.Inspect, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.networkInspectErr != nil {
+		return network.Inspect{}, f.networkInspectErr
+	}
 	net, ok := f.networks[name]
 	if !ok {
 		return network.Inspect{}, errdefs.ErrNotFound.WithMessage("network " + name + " not found")
@@ -618,6 +707,9 @@ func (f *fakeEngine) NetworkConnect(_ context.Context, name, ref string, setting
 	if err != nil {
 		return err
 	}
+	if failure := f.connectErr[c.id]; failure != nil {
+		return failure
+	}
 	if slices.Contains(net.members, c.id) {
 		return errdefs.ErrPermissionDenied.WithMessage("endpoint with name " + c.name + " already exists in network " + name)
 	}
@@ -647,6 +739,11 @@ func (f *fakeEngine) NetworkDisconnect(_ context.Context, name, ref string, _ bo
 	net.members = slices.DeleteFunc(net.members, func(m string) bool { return m == c.id })
 	c.networks = slices.DeleteFunc(c.networks, func(n string) bool { return n == name })
 	delete(c.aliases, name)
+	// A disconnect error is returned after the detach: the container being removed is already
+	// stopped, so it holds no live connection to the network, as on a real engine.
+	if failure := f.disconnectErr[c.id]; failure != nil {
+		return failure
+	}
 	f.record("disconnect %s %s", name, c.name)
 	return nil
 }
@@ -655,6 +752,10 @@ func (f *fakeEngine) VolumeCreate(_ context.Context, options volume.CreateOption
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.volumes[options.Name] = options.Labels
+	if f.volumeOpts == nil {
+		f.volumeOpts = map[string]map[string]string{}
+	}
+	f.volumeOpts[options.Name] = options.DriverOpts
 	f.record("volume create %s", options.Name)
 	return volume.Volume{Name: options.Name, Labels: options.Labels}, nil
 }
@@ -666,7 +767,7 @@ func (f *fakeEngine) VolumeInspect(_ context.Context, name string) (volume.Volum
 	if !ok {
 		return volume.Volume{}, errdefs.ErrNotFound.WithMessage("no such volume")
 	}
-	return volume.Volume{Name: name, Labels: labels}, nil
+	return volume.Volume{Name: name, Labels: labels, Options: f.volumeOpts[name]}, nil
 }
 
 func (f *fakeEngine) VolumeRemove(_ context.Context, name string, _ bool) error {
@@ -677,13 +778,14 @@ func (f *fakeEngine) VolumeRemove(_ context.Context, name string, _ bool) error 
 	}
 	// The engine refuses to remove a volume a container still mounts.
 	for _, c := range f.containers {
-		for _, m := range c.host.Mounts {
+		for _, m := range volumeMounts(&c.host) {
 			if m.Source == name {
 				return errdefs.ErrConflict.WithMessage("volume is in use")
 			}
 		}
 	}
 	delete(f.volumes, name)
+	delete(f.volumeFiles, name)
 	f.record("volume remove %s", name)
 	return nil
 }
@@ -758,4 +860,24 @@ func (f *fakeEngine) appContainers0() []*fakeContainer {
 		}
 	}
 	return out
+}
+
+// volumeMounts is every volume a container mounts, as the engine reports it: Mounts, and Binds
+// whose source is a named volume ("name:/target[:options]").
+func volumeMounts(host *container.HostConfig) []mount.Mount {
+	mounts := slices.Clone(host.Mounts)
+	for _, bind := range host.Binds {
+		parts := strings.SplitN(bind, ":", 3)
+		if len(parts) >= 2 {
+			mounts = append(mounts, mount.Mount{Type: mount.TypeVolume, Source: parts[0], Target: parts[1]})
+		}
+	}
+	return mounts
+}
+
+// volumeSummary is the volume as a list answers it.
+func (f *fakeEngine) volumeSummary(name string) volume.Volume {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return volume.Volume{Name: name, Labels: f.volumes[name], Options: f.volumeOpts[name]}
 }

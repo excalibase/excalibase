@@ -1,6 +1,7 @@
 package k8s
 
 import (
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -30,7 +31,7 @@ func clusterPlugins(t *testing.T, opts PostgreSQLClusterOpts) []interface{} {
 // documentDBClusterOpts is a DocumentDB project's cluster options.
 func documentDBClusterOpts() PostgreSQLClusterOpts {
 	return PostgreSQLClusterOpts{
-		ProjectID:    "proj-doc100001",
+		ProjectID: "proj-doc100001", Infra: domain.NewInfraNames("proj-doc100001"),
 		Namespace:    "org-a-proj-doc100001",
 		Tier:         documentDBTier(),
 		DatabaseName: "appdb",
@@ -76,7 +77,7 @@ func TestDocumentDBClusterNamesTheProjectsOwnCredentialSecret(t *testing.T) {
 	entries := clusterPlugins(t, opts)
 	parameters := entries[0].(map[string]interface{})["parameters"].(map[string]interface{})
 
-	want := DocumentDBCredentialSecretName(opts.ProjectID)
+	want := DocumentDBCredentialSecretName(domain.NewInfraNames(opts.ProjectID))
 	if parameters["documentDbCredentialSecret"] != want {
 		t.Errorf("documentDbCredentialSecret: got %v, want %q",
 			parameters["documentDbCredentialSecret"], want)

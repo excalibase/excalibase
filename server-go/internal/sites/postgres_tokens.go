@@ -52,8 +52,8 @@ func (s *PostgresStore) CreateDeployToken(ctx context.Context, token *DeployToke
 	if held >= maxPerSite {
 		return ErrDeployTokenLimitReached
 	}
-	result, err := tx.ExecContext(ctx, `INSERT INTO site_deploy_tokens (id, site_id, project_id, name, token_prefix, token_hash, created_by, created_at, expires_at)
-		SELECT $1, id, project_id, $4, $5, $6, $7, $8, $9 FROM sites WHERE id = $2 AND project_id = $3`,
+	result, err := tx.ExecContext(ctx, `INSERT INTO site_deploy_tokens (id, site_id, project_id, name, token_prefix, token_hash, created_by, created_at, expires_at, container_id)
+		SELECT $1, id, project_id, $4, $5, $6, $7, $8, $9, container_id FROM sites WHERE id = $2 AND project_id = $3`,
 		token.ID, token.SiteID, token.ProjectID, token.Name, token.Prefix, token.Hash, token.CreatedBy, token.CreatedAt, token.ExpiresAt)
 	if err != nil {
 		return fmt.Errorf("create site deploy token: %w", err)

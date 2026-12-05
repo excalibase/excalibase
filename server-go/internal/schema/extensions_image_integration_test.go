@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"os"
 	"path/filepath"
 	"sort"
@@ -151,35 +152,37 @@ func startImageForMajor(ctx context.Context, t *testing.T, entry config.Postgres
 	if err := imagepull.EnsureLocal(ctx, prebuilt); err != nil {
 		t.Fatal(err)
 	}
-	container, err := postgres.Run(ctx, prebuilt,
-		testcontainers.CustomizeRequest(testcontainers.GenericContainerRequest{
-			ContainerRequest: testcontainers.ContainerRequest{
-				FromDockerfile: fromDockerfile,
-				// The CNPG images carry no docker-entrypoint, so the postgres
-				// module's own bootstrap does not apply: initdb and start the
-				// server directly, exactly as the extension check needs.
-				User: "postgres",
-				Entrypoint: []string{"bash", "-c",
-					// trust auth: the container is reachable only from the
-					// test's own mapped port and is torn down with the test.
-					"initdb -D /tmp/pgdata --auth-local=trust && " +
-						// initdb only writes loopback host lines; the test connects
-						// over the docker bridge.
-						"echo 'host all all all trust' >> /tmp/pgdata/pg_hba.conf && " +
-						configureDocumentDB +
-						// listen_addresses covers localhost too: DocumentDB's DDL
-						// path opens a libpq connection back to the server.
-						"pg_ctl -D /tmp/pgdata -o '-c listen_addresses=* -p 5432' -w start && " +
-						"tail -f /dev/null"},
-				ExposedPorts: []string{"5432/tcp"},
-				WaitingFor: wait.ForLog("database system is ready to accept connections").
-					WithStartupTimeout(5 * time.Minute),
-			},
-		}),
-		postgres.WithDatabase("postgres"),
-		postgres.WithUsername("postgres"),
-		postgres.WithPassword("postgres"),
-	)
+	container, err := containerstart.Start(ctx, func() (*postgres.PostgresContainer, error) {
+		return postgres.Run(ctx, prebuilt,
+			testcontainers.CustomizeRequest(testcontainers.GenericContainerRequest{
+				ContainerRequest: testcontainers.ContainerRequest{
+					FromDockerfile: fromDockerfile,
+					// The CNPG images carry no docker-entrypoint, so the postgres
+					// module's own bootstrap does not apply: initdb and start the
+					// server directly, exactly as the extension check needs.
+					User: "postgres",
+					Entrypoint: []string{"bash", "-c",
+						// trust auth: the container is reachable only from the
+						// test's own mapped port and is torn down with the test.
+						"initdb -D /tmp/pgdata --auth-local=trust && " +
+							// initdb only writes loopback host lines; the test connects
+							// over the docker bridge.
+							"echo 'host all all all trust' >> /tmp/pgdata/pg_hba.conf && " +
+							configureDocumentDB +
+							// listen_addresses covers localhost too: DocumentDB's DDL
+							// path opens a libpq connection back to the server.
+							"pg_ctl -D /tmp/pgdata -o '-c listen_addresses=* -p 5432' -w start && " +
+							"tail -f /dev/null"},
+					ExposedPorts: []string{"5432/tcp"},
+					WaitingFor: wait.ForLog("database system is ready to accept connections").
+						WithStartupTimeout(5 * time.Minute),
+				},
+			}),
+			postgres.WithDatabase("postgres"),
+			postgres.WithUsername("postgres"),
+			postgres.WithPassword("postgres"),
+		)
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("major %s: start container: %v", entry.Major, err)
 	}

@@ -36,6 +36,8 @@ var (
 )
 
 type PostgreSQLClusterOpts struct {
+	// Infra holds the stored names the cluster and its Secrets are built with.
+	Infra        domain.InfraNames
 	ProjectID    string
 	Namespace    string
 	Tier         config.TierConfig
@@ -63,6 +65,10 @@ type PostgreSQLClusterOpts struct {
 	// upgraded. Empty means the platform has pinned no image, and the plugin
 	// is then not registered at all.
 	DocumentDBGatewayImage string
+	// DocumentDBRealtime sets a DocumentDB cluster up for the document
+	// watcher (EXC-929): logical decoding pinned, and the realtime SQL run at
+	// initdb, before any collection can exist.
+	DocumentDBRealtime bool
 	// ServerAltDNSNames are extra names the operator-issued server
 	// certificate carries, so a client verifying the public name succeeds.
 	ServerAltDNSNames []string
@@ -159,9 +165,9 @@ func synchronousDurability(copies, readyInstances int) string {
 	case copies < 2:
 		return ""
 	case copies >= 3 && readyInstances >= copies:
-		return "required"
+		return durabilityRequired
 	default:
-		return "preferred"
+		return durabilityPreferred
 	}
 }
 
@@ -175,14 +181,10 @@ func applyReplicationGuarantee(spec map[string]interface{}, instances, readyInst
 	}
 	durability := synchronousDurability(instances, readyInstances)
 	if durability == "" {
-		delete(postgresql, "synchronous")
+		delete(postgresql, synchronousField)
 		return
 	}
-	postgresql["synchronous"] = map[string]interface{}{
-		"method":         "any",
-		"number":         int64(1),
-		"dataDurability": durability,
-	}
+	postgresql[synchronousField] = synchronousRule(durability)
 }
 
 // applyUpdatePolicy decides how an image update (a minor upgrade) reaches the
@@ -246,7 +248,7 @@ func buildClusterMetadata(opts PostgreSQLClusterOpts) map[string]interface{} {
 	}
 
 	metadata := map[string]interface{}{
-		"name":      opts.ProjectID + postgresSuffix,
+		"name":      opts.Infra.PostgresCluster(),
 		"namespace": opts.Namespace,
 	}
 	if len(labels) > 0 {
@@ -348,7 +350,7 @@ func serverAltDNSNames(opts PostgreSQLClusterOpts) []string {
 	if !opts.DocumentDB {
 		return names
 	}
-	service := DocumentDBServiceName(opts.ProjectID)
+	service := DocumentDBServiceName(domain.NewInfraNames(opts.ProjectID))
 	return append(names,
 		service,
 		service+"."+opts.Namespace,
@@ -428,6 +430,9 @@ func buildInitDB(opts PostgreSQLClusterOpts) map[string]interface{} {
 	}
 	if opts.DocumentDB {
 		statements := config.DocumentDBBootstrapSQL()
+		if opts.DocumentDBRealtime {
+			statements = append(statements, config.DocumentDBRealtimeSQL()...)
+		}
 		postInit := make([]interface{}, len(statements))
 		for i, statement := range statements {
 			postInit[i] = statement
@@ -477,6 +482,11 @@ func buildPostgresql(opts PostgreSQLClusterOpts) map[string]interface{} {
 		params[config.DocumentDBCronDatabaseSetting] = config.DocumentDBDatabase
 		params["cron.host"] = cnpgSocketDirectory
 		params[documentDBLocalhostSetting] = "host=" + cnpgSocketDirectory
+		if opts.DocumentDBRealtime {
+			for _, setting := range config.DocumentDBRealtimeSettings() {
+				params[setting.Name] = setting.Value
+			}
+		}
 	}
 
 	postgresql := map[string]interface{}{
@@ -507,8 +517,8 @@ func buildPostgresql(opts PostgreSQLClusterOpts) map[string]interface{} {
 // Its values are deliberately empty: a DocumentDB project has one credential,
 // its own application role, and the gateway is told to mint nothing. See
 // internal/provisioner/documentdb_credential.go.
-func DocumentDBCredentialSecretName(projectID string) string {
-	return projectID + "-documentdb-credentials"
+func DocumentDBCredentialSecretName(names domain.InfraNames) string {
+	return names.DocumentDBCredentialSecret()
 }
 
 // buildDocumentDBPlugins registers the CNPG-I sidecar injector on a DocumentDB
@@ -534,8 +544,8 @@ func buildDocumentDBPlugins(opts PostgreSQLClusterOpts) []interface{} {
 			"enabled": true,
 			"parameters": map[string]interface{}{
 				"gatewayImage":               opts.DocumentDBGatewayImage,
-				"documentDbCredentialSecret": DocumentDBCredentialSecretName(opts.ProjectID),
-				"gatewayTLSSecret":           opts.ProjectID + postgresSuffix + "-server",
+				"documentDbCredentialSecret": DocumentDBCredentialSecretName(opts.Infra),
+				"gatewayTLSSecret":           opts.Infra.PostgresCluster() + "-server",
 			},
 		},
 	}
@@ -579,17 +589,17 @@ func BuildRestoreCluster(opts RestoreClusterOpts) (*unstructured.Unstructured, e
 
 // BuildScheduledBackup builds a CNPG ScheduledBackup CRD, refusing a schedule
 // CloudNativePG would misread.
-func BuildScheduledBackup(projectID, namespace, schedule string) (*unstructured.Unstructured, error) {
-	return scheduledBackup(projectID, namespace, schedule, false)
+func BuildScheduledBackup(names domain.InfraNames, namespace, schedule string) (*unstructured.Unstructured, error) {
+	return scheduledBackup(names, namespace, schedule, false)
 }
 
 // BuildFirstScheduledBackup is a ScheduledBackup that also takes a backup as
 // soon as it is created, for a cluster with no base backup of its own yet.
-func BuildFirstScheduledBackup(projectID, namespace, schedule string) (*unstructured.Unstructured, error) {
-	return scheduledBackup(projectID, namespace, schedule, true)
+func BuildFirstScheduledBackup(names domain.InfraNames, namespace, schedule string) (*unstructured.Unstructured, error) {
+	return scheduledBackup(names, namespace, schedule, true)
 }
 
-func scheduledBackup(projectID, namespace, schedule string, immediate bool) (*unstructured.Unstructured, error) {
+func scheduledBackup(names domain.InfraNames, namespace, schedule string, immediate bool) (*unstructured.Unstructured, error) {
 	cnpgSchedule, err := CNPGBackupSchedule(schedule)
 	if err != nil {
 		return nil, err
@@ -599,16 +609,16 @@ func scheduledBackup(projectID, namespace, schedule string, immediate bool) (*un
 			"apiVersion": cnpgAPIVersion,
 			"kind":       "ScheduledBackup",
 			"metadata": map[string]interface{}{
-				"name":      projectID + "-postgres-backup",
+				"name":      names.ScheduledBackup(),
 				"namespace": namespace,
 			},
-			"spec": scheduledBackupSpec(projectID, cnpgSchedule, immediate),
+			"spec": scheduledBackupSpec(names, cnpgSchedule, immediate),
 		},
 	}, nil
 }
 
 // BuildManualBackup builds a CNPG Backup CRD for on-demand backup.
-func BuildManualBackup(projectID, namespace, backupName string) *unstructured.Unstructured {
+func BuildManualBackup(names domain.InfraNames, namespace, backupName string) *unstructured.Unstructured {
 	return &unstructured.Unstructured{
 		Object: map[string]interface{}{
 			"apiVersion": cnpgAPIVersion,
@@ -617,13 +627,13 @@ func BuildManualBackup(projectID, namespace, backupName string) *unstructured.Un
 				"name":      backupName,
 				"namespace": namespace,
 			},
-			"spec": pluginBackupSpec(projectID + postgresSuffix),
+			"spec": pluginBackupSpec(names.PostgresCluster()),
 		},
 	}
 }
 
-func scheduledBackupSpec(projectID, schedule string, immediate bool) map[string]interface{} {
-	spec := pluginBackupSpec(projectID + postgresSuffix)
+func scheduledBackupSpec(names domain.InfraNames, schedule string, immediate bool) map[string]interface{} {
+	spec := pluginBackupSpec(names.PostgresCluster())
 	spec["schedule"] = schedule
 	spec["backupOwnerReference"] = "self"
 	spec["immediate"] = immediate

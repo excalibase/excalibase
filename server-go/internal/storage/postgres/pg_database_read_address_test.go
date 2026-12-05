@@ -95,7 +95,7 @@ func TestReadAddress_ReleaseQuarantinesTheReaderPort(t *testing.T) {
 
 func TestReadAddress_TheTableRefusesAnUnknownRole(t *testing.T) {
 	store := testStore(t)
-	_, err := store.db.ExecContext(context.Background(),
+	_, err := store.seed().ExecContext(context.Background(),
 		`INSERT INTO database_endpoints (project_id, role) VALUES ('proj-reader006', 'replica')`)
 	if err == nil {
 		t.Fatal("the role CHECK accepted an unknown role")
@@ -131,13 +131,13 @@ func TestReadAddress_RollbackIsRefusedWhileAReadPortIsHeld(t *testing.T) {
 	if _, err := store.AllocateDatabaseEndpointPort(ctx, "proj-reader008", domain.DBEndpointRoleReader, endpointWindow(t, 31800, 31899), time.Hour); err != nil {
 		t.Fatalf("allocate: %v", err)
 	}
-	if _, err := store.db.ExecContext(ctx, string(down)); err == nil {
+	if _, err := store.seed().ExecContext(ctx, string(down)); err == nil {
 		t.Fatal("rolled back with a read port held")
 	}
 	if err := store.ReleaseDatabaseEndpointPort(ctx, "proj-reader008", domain.DBEndpointRoleReader, time.Now()); err != nil {
 		t.Fatalf("release: %v", err)
 	}
-	if _, err := store.db.ExecContext(ctx, string(down)); err != nil {
+	if _, err := store.seed().ExecContext(ctx, string(down)); err != nil {
 		t.Fatalf("rollback with no read port held: %v", err)
 	}
 }

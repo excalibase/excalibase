@@ -8,6 +8,7 @@ package fakestore
 import (
 	"context"
 	"errors"
+	"sort"
 	"strings"
 	"time"
 
@@ -156,7 +157,9 @@ func (s *Instances) FindByProjectID(projectID string) (*domain.DatabaseInstance,
 	if !ok {
 		return nil, nil
 	}
-	return inst.Clone(), nil
+	found := inst.Clone()
+	domain.BackfillInfra(found)
+	return found, nil
 }
 
 // FindByOwner returns every instance whose OwnerID matches.
@@ -164,7 +167,7 @@ func (s *Instances) FindByOwner(ownerID string) ([]*domain.DatabaseInstance, err
 	out := make([]*domain.DatabaseInstance, 0)
 	for _, inst := range s.Items {
 		if inst.OwnerID == ownerID {
-			out = append(out, inst.Clone())
+			out = append(out, backfilled(inst))
 		}
 	}
 	return out, nil
@@ -174,7 +177,7 @@ func (s *Instances) FindByOwner(ownerID string) ([]*domain.DatabaseInstance, err
 func (s *Instances) FindAll() ([]*domain.DatabaseInstance, error) {
 	out := make([]*domain.DatabaseInstance, 0, len(s.Items))
 	for _, inst := range s.Items {
-		out = append(out, inst.Clone())
+		out = append(out, backfilled(inst))
 	}
 	return out, nil
 }
@@ -215,6 +218,25 @@ func (s *Orgs) FindOrgByID(_ context.Context, orgID string) (*domain.Org, error)
 	}
 	found := *org
 	return &found, nil
+}
+
+// FindOrgsByUser lists the recorded orgs the user is a member of, with their role.
+func (s *Orgs) FindOrgsByUser(_ context.Context, userID string) ([]*domain.Org, error) {
+	if s.Err != nil {
+		return nil, s.Err
+	}
+	var orgs []*domain.Org
+	for orgID, members := range s.Members {
+		member, joined := members[userID]
+		org, known := s.ByID[orgID]
+		if joined && known {
+			found := *org
+			found.Role = member.Role
+			orgs = append(orgs, &found)
+		}
+	}
+	sort.Slice(orgs, func(i, j int) bool { return orgs[i].ID < orgs[j].ID })
+	return orgs, nil
 }
 
 // AddMember records userID as a member of orgID with the given role.
@@ -276,7 +298,6 @@ func (s *Orgs) recordOwned(org *domain.Org) {
 
 func (s *Orgs) CreateOrg(context.Context, *domain.Org) error                      { return nil }
 func (s *Orgs) FindOrgBySlug(context.Context, string) (*domain.Org, error)        { return nil, nil }
-func (s *Orgs) FindOrgsByUser(context.Context, string) ([]*domain.Org, error)     { return nil, nil }
 func (s *Orgs) FindAllOrgs(context.Context) ([]*domain.Org, error)                { return nil, nil }
 func (s *Orgs) UpdateOrg(context.Context, *domain.Org) error                      { return nil }
 func (s *Orgs) DeleteOrg(context.Context, string) error                           { return nil }
@@ -437,6 +458,16 @@ func (s *Users) FindAllUsers(context.Context) ([]*domain.User, error) {
 	return out, nil
 }
 
+// HasHumanUser reports whether any registered user is not a service principal.
+func (s *Users) HasHumanUser(context.Context) (bool, error) {
+	for _, u := range s.ByID {
+		if !u.IsService() {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (s *Users) CreateUser(_ context.Context, u *domain.User) error {
 	s.ByID[u.ID] = u
 	return nil
@@ -507,4 +538,35 @@ func (s *Instances) MarkDatabaseAdded(projectID string) error {
 	}
 	s.Items[projectID] = updated
 	return nil
+}
+
+// ReopenFailedForDatabase turns a failed project into one without a database.
+func (s *Instances) ReopenFailedForDatabase(projectID string, tier domain.TierType) error {
+	return s.applyToRow(projectID, func(stored *domain.DatabaseInstance) (*domain.DatabaseInstance, error) {
+		return storage.ApplyReopenFailed(stored, tier)
+	})
+}
+
+// ReturnReopenedToFailed undoes ReopenFailedForDatabase.
+func (s *Instances) ReturnReopenedToFailed(projectID string) error {
+	return s.applyToRow(projectID, storage.ApplyReturnReopened)
+}
+
+func (s *Instances) applyToRow(projectID string, apply func(*domain.DatabaseInstance) (*domain.DatabaseInstance, error)) error {
+	existing, ok := s.Items[projectID]
+	if !ok {
+		return storage.ErrProjectNotFound
+	}
+	updated, err := apply(existing)
+	if err != nil {
+		return err
+	}
+	s.Items[projectID] = updated
+	return nil
+}
+
+func backfilled(inst *domain.DatabaseInstance) *domain.DatabaseInstance {
+	copied := inst.Clone()
+	domain.BackfillInfra(copied)
+	return copied
 }

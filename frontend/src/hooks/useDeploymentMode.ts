@@ -10,6 +10,8 @@ export type Feature =
   | 'appstorage'
   | 'mysql'
   | 'slowqueries'
+  // Batched backfills of a table in the SQL editor (EXC-935).
+  | 'backfill'
   | 'requestmetrics'
   | 'advisors'
   | 'metricsendpoint'
@@ -19,12 +21,14 @@ export type Feature =
   | 'authuser'
   | 'authguest'
   | 'sitepreviews'
+  | 'apppreviews'
   // On only on a single-host Docker/Podman install (EXC-670).
   | 'hostmetrics'
   | 'sitesserver'
   | 'authhooks'
   | 'authmfa'
   | 'dballowlist'
+  | 'dbguard'
   | 'dbreadaddress'
   // Copies chosen per database (EXC-952).
   | 'dbha'
@@ -73,6 +77,8 @@ interface ConfigResponse {
   adminConsole?: boolean;
   // A Docker/Podman single-host install: one copy of each database (ADR 0038).
   singleHost?: boolean;
+  // False when this install runs no function runtime (a single host without one, EXC-965).
+  functions?: boolean;
 }
 
 // Browser tests start the dev server with VITE_FORCE_V2=1 to run the whole suite on
@@ -92,6 +98,12 @@ function useStudioConfig() {
     select: withForcedStudioV2,
     staleTime: Infinity, // mode doesn't change at runtime
   });
+}
+
+// Functions are offered until the server says it runs no runtime, so an older server keeps its page.
+export function useFunctionsOffered(): { offered: boolean; isLoading: boolean } {
+  const { data, isLoading } = useStudioConfig();
+  return { offered: data?.functions !== false, isLoading };
 }
 
 // Whether this is a single-host install, from the server's own mode.

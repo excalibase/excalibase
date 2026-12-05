@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"encoding/json"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -12,7 +13,7 @@ import (
 // that matches what CNPG operator expects. This catches field name typos and schema issues.
 func TestCRDProducesValidYAML(t *testing.T) {
 	obj := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
-		ProjectID:      "test-db",
+		ProjectID: "test-db", Infra: domain.NewInfraNames("test-db"),
 		Namespace:      "org-test-db",
 		Tier:           config.TierConfig{Instances: 3, StorageSize: "50Gi", Memory: "4Gi", CPU: "2"},
 		Backup:         &BackupOpts{Schedule: "0 2 * * *", RetentionDays: 30},
@@ -68,7 +69,7 @@ func TestCRDProducesValidYAML(t *testing.T) {
 // TestCRDFreeTierDisablesPodMonitor verifies FREE tier doesn't create PodMonitor.
 func TestCRDFreeTierDisablesPodMonitor(t *testing.T) {
 	obj := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
-		ProjectID: "free-db",
+		ProjectID: "free-db", Infra: domain.NewInfraNames("free-db"),
 		Namespace: "ns",
 		Tier:      config.TierConfig{Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5"},
 	})
@@ -84,7 +85,7 @@ func TestCRDFreeTierDisablesPodMonitor(t *testing.T) {
 // namespace — so we never set this true at the CRD level.
 func TestCRDAllTiersDisablePodMonitor(t *testing.T) {
 	obj := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
-		ProjectID: "ent-db",
+		ProjectID: "ent-db", Infra: domain.NewInfraNames("ent-db"),
 		Namespace: "ns",
 		Tier:      config.TierConfig{Instances: 5, StorageSize: "500Gi", Memory: "16Gi", CPU: "4"},
 	})
@@ -97,7 +98,7 @@ func TestCRDAllTiersDisablePodMonitor(t *testing.T) {
 // TestCRDBackupNotIncludedWhenNil verifies no backup section when not configured.
 func TestCRDBackupNotIncludedWhenNil(t *testing.T) {
 	obj := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
-		ProjectID: "no-backup",
+		ProjectID: "no-backup", Infra: domain.NewInfraNames("no-backup"),
 		Namespace: "ns",
 		Tier:      config.TierConfig{Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5"},
 	})
@@ -110,7 +111,7 @@ func TestCRDBackupNotIncludedWhenNil(t *testing.T) {
 // TestCRDDefaultDatabaseName verifies default db/user when not specified.
 func TestCRDDefaultDatabaseName(t *testing.T) {
 	obj := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
-		ProjectID: "default-db",
+		ProjectID: "default-db", Infra: domain.NewInfraNames("default-db"),
 		Namespace: "ns",
 		Tier:      config.TierConfig{Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5"},
 	})
@@ -123,7 +124,7 @@ func TestCRDDefaultDatabaseName(t *testing.T) {
 
 // TestScheduledBackupTargetsCorrectCluster verifies the backup CRD references the right cluster.
 func TestScheduledBackupTargetsCorrectCluster(t *testing.T) {
-	obj, err := BuildScheduledBackup("my-db", "my-ns", "0 3 * * *")
+	obj, err := BuildScheduledBackup(domain.NewInfraNames("my-db"), "my-ns", "0 3 * * *")
 	if err != nil {
 		t.Fatalf("BuildScheduledBackup: %v", err)
 	}

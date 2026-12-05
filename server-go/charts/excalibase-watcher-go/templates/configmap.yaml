@@ -33,6 +33,11 @@ data:
         slot_pattern: {{ .slotPattern | default "^cdc_" | quote }}
         heartbeat_seconds: {{ .heartbeatSeconds | default 30 }}
       {{- end }}
+      {{- if .Values.postgres.mode }}
+      mode: {{ .Values.postgres.mode | quote }}
+      names_bucket: {{ .Values.postgres.namesBucket | quote }}
+      names_replicas: {{ .Values.postgres.namesReplicas }}
+      {{- end }}
       {{- if .Values.postgres.schemaHistoryDir }}
       schema_history_dir: {{ .Values.postgres.schemaHistoryDir | quote }}
       {{- end }}

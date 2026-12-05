@@ -302,6 +302,8 @@ func (s *FileSystemStore) RecordPauseAttempt(projectID string, at time.Time) (in
 
 // write persists the instance to disk and the cache. Callers hold s.mu.
 func (s *FileSystemStore) write(inst *domain.DatabaseInstance) error {
+	inst = inst.Clone()
+	domain.BackfillInfra(inst)
 	dir := s.projectDir(inst.ProjectID)
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("create project dir: %w", err)
@@ -456,6 +458,7 @@ func (s *FileSystemStore) loadInstance(dir string) (*domain.DatabaseInstance, er
 		}
 	}
 
+	domain.BackfillInfra(&inst)
 	return &inst, nil
 }
 
@@ -492,6 +495,33 @@ func (s *FileSystemStore) MarkDatabaseAdded(projectID string) error {
 		return ErrProjectNotFound
 	}
 	updated, err := ApplyDatabaseAdded(stored)
+	if err != nil {
+		return err
+	}
+	return s.write(updated)
+}
+
+// ReopenFailedForDatabase turns a failed project into one without a database.
+// See ProjectDatabaseStore.
+func (s *FileSystemStore) ReopenFailedForDatabase(projectID string, tier domain.TierType) error {
+	return s.applyToRow(projectID, func(stored *domain.DatabaseInstance) (*domain.DatabaseInstance, error) {
+		return ApplyReopenFailed(stored, tier)
+	})
+}
+
+// ReturnReopenedToFailed undoes ReopenFailedForDatabase. See ProjectDatabaseStore.
+func (s *FileSystemStore) ReturnReopenedToFailed(projectID string) error {
+	return s.applyToRow(projectID, ApplyReturnReopened)
+}
+
+func (s *FileSystemStore) applyToRow(projectID string, apply func(*domain.DatabaseInstance) (*domain.DatabaseInstance, error)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stored, ok := s.cache[projectID]
+	if !ok {
+		return ErrProjectNotFound
+	}
+	updated, err := apply(stored)
 	if err != nil {
 		return err
 	}

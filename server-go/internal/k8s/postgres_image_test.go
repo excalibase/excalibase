@@ -1,6 +1,7 @@
 package k8s
 
 import (
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -13,7 +14,7 @@ func TestClusterUsesTheSuppliedDigestPinnedImage(t *testing.T) {
 	image := "excalibase/postgresql:17@sha256:" +
 		"1111111111111111111111111111111111111111111111111111111111111111"
 	obj := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
-		ProjectID: "proj-1",
+		ProjectID: "proj-1", Infra: domain.NewInfraNames("proj-1"),
 		Namespace: "ns",
 		Tier:      config.TierConfig{Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5"},
 		ImageName: image,
@@ -26,7 +27,7 @@ func TestClusterUsesTheSuppliedDigestPinnedImage(t *testing.T) {
 
 func TestClusterOmitsImageNameWhenNoneIsSupplied(t *testing.T) {
 	obj := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
-		ProjectID: "proj-1",
+		ProjectID: "proj-1", Infra: domain.NewInfraNames("proj-1"),
 		Namespace: "ns",
 		Tier:      config.TierConfig{Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5"},
 	})

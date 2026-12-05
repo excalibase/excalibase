@@ -65,9 +65,9 @@ func TestValidateInternalService(t *testing.T) {
 		t.Fatalf("a valid internal service was refused: %v", err)
 	}
 	refused := map[string]func(*apphost.App){
-		"no internal port":    func(a *apphost.App) { a.InternalPorts = nil },
-		"an HTTP port":        func(a *apphost.App) { a.Port = 8080 },
-		"an HTTP health path": func(a *apphost.App) { a.HealthCheckPath = "/healthz" },
+		"no internal port":        func(a *apphost.App) { a.InternalPorts = nil },
+		"an HTTP port":            func(a *apphost.App) { a.Port = 8080 },
+		"a malformed health path": func(a *apphost.App) { a.HealthCheckPath = "ready" },
 	}
 	for name, change := range refused {
 		app := internal()
@@ -75,6 +75,11 @@ func TestValidateInternalService(t *testing.T) {
 		if err := app.Validate(); err == nil {
 			t.Errorf("%s must be refused", name)
 		}
+	}
+	withHealth := internal()
+	withHealth.HealthCheckPath = "/ready"
+	if err := withHealth.Validate(); err != nil {
+		t.Errorf("an internal service may be checked over HTTP on its first internal port: %v", err)
 	}
 	public := validApp()
 	public.Port = 0

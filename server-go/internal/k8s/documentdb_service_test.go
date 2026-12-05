@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"context"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -37,7 +38,7 @@ func readWriteService(selector map[string]string) *corev1.Service {
 func readGatewayService(t *testing.T, client *Client) *corev1.Service {
 	t.Helper()
 	svc, err := client.clientset.CoreV1().Services(gatewayServiceNamespace).
-		Get(context.Background(), DocumentDBServiceName(gatewayServiceProject), metav1.GetOptions{})
+		Get(context.Background(), DocumentDBServiceName(domain.NewInfraNames(gatewayServiceProject)), metav1.GetOptions{})
 	if err != nil {
 		t.Fatalf("read the gateway service: %v", err)
 	}
@@ -112,7 +113,7 @@ func TestDocumentDBServiceRefusesWithoutTheReadWriteService(t *testing.T) {
 }
 
 func TestDocumentDBServiceHostIsTheServicesClusterName(t *testing.T) {
-	got := DocumentDBServiceHost(gatewayServiceProject, gatewayServiceNamespace)
+	got := DocumentDBServiceHost(domain.NewInfraNames(gatewayServiceProject), gatewayServiceNamespace)
 	want := "proj-doc1-documentdb.org-a-proj-doc1.svc.cluster.local"
 	if got != want {
 		t.Errorf("host: got %q, want %q", got, want)

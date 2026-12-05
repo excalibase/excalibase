@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"maps"
 	"net/http"
 	"net/url"
@@ -48,17 +49,19 @@ func startZot(t *testing.T, issuer *Issuer) string {
 	if err := imagepull.EnsureLocal(ctx, zotImage); err != nil {
 		t.Fatal(err)
 	}
-	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image: zotImage, ExposedPorts: []string{"5000/tcp"}, Cmd: []string{"serve", "/etc/zot/config.json"},
-			Files: []testcontainers.ContainerFile{
-				{HostFilePath: config, ContainerFilePath: "/etc/zot/config.json", FileMode: 0o644},
-				{HostFilePath: public, ContainerFilePath: "/etc/zot/token.pub", FileMode: 0o644},
+	container, err := containerstart.Start(ctx, func() (testcontainers.Container, error) {
+		return testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+			ContainerRequest: testcontainers.ContainerRequest{
+				Image: zotImage, ExposedPorts: []string{"5000/tcp"}, Cmd: []string{"serve", "/etc/zot/config.json"},
+				Files: []testcontainers.ContainerFile{
+					{HostFilePath: config, ContainerFilePath: "/etc/zot/config.json", FileMode: 0o644},
+					{HostFilePath: public, ContainerFilePath: "/etc/zot/token.pub", FileMode: 0o644},
+				},
+				WaitingFor: wait.ForHTTP("/readyz").WithPort("5000/tcp").WithStartupTimeout(90 * time.Second),
 			},
-			WaitingFor: wait.ForHTTP("/readyz").WithPort("5000/tcp").WithStartupTimeout(90 * time.Second),
-		},
-		Started: true,
-	})
+			Started: true,
+		})
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("start zot: %v", err)
 	}

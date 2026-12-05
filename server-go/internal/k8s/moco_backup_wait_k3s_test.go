@@ -5,8 +5,10 @@ package k8s
 import (
 	"context"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"strings"
@@ -115,7 +117,9 @@ func startMOCOLab(t *testing.T) *mocoLab {
 	if err := imagepull.EnsureLocal(ctx, testimages.K3S1316); err != nil {
 		t.Fatal(err)
 	}
-	container, err := k3s.Run(ctx, testimages.K3S1316, k3smirror.Option())
+	container, err := containerstart.Start(ctx, func() (*k3s.K3sContainer, error) {
+		return k3s.Run(ctx, testimages.K3S1316, k3smirror.Option())
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("k3s start: %v", err)
 	}
@@ -277,7 +281,7 @@ func (lab *mocoLab) startMySQL(t *testing.T) {
 	lab.apply(t, MOCOBackupPolicyGVR, policy)
 	lab.apply(t, MOCOClusterGVR, WithMySQLBackupPolicy(cluster, mocoLabProject))
 	eventually(t, "MySQL available", 10*time.Minute, func() bool {
-		got, err := lab.client.GetCRD(lab.ctx, MOCOClusterGVR, mocoLabNamespace, MySQLClusterName(mocoLabProject))
+		got, err := lab.client.GetCRD(lab.ctx, MOCOClusterGVR, mocoLabNamespace, MySQLClusterName(domain.NewInfraNames(mocoLabProject)))
 		if err != nil {
 			return false
 		}
@@ -304,7 +308,7 @@ func (lab *mocoLab) backupCronJob(t *testing.T) *unstructured.Unstructured {
 	t.Helper()
 	var cron *unstructured.Unstructured
 	eventually(t, "MOCO's backup CronJob", 2*time.Minute, func() bool {
-		got, err := lab.client.GetCRD(lab.ctx, CronJobGVR, mocoLabNamespace, MySQLBackupCronJobName(mocoLabProject))
+		got, err := lab.client.GetCRD(lab.ctx, CronJobGVR, mocoLabNamespace, MySQLBackupCronJobName(domain.NewInfraNames(mocoLabProject)))
 		cron = got
 		return err == nil
 	})

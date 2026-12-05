@@ -137,7 +137,7 @@ func (h *isolationHarness) rendered(t *testing.T, name string) k8s.PublicDBServi
 }
 
 func projectServiceNames() []string {
-	return []string{domain.DBEndpointServiceName(endpointProject), domain.DBReadAddressServiceName(endpointProject, domain.PostgreSQL)}
+	return []string{domain.DBEndpointServiceName(domain.NewInfraNames(endpointProject)), domain.DBReadAddressServiceName(domain.NewInfraNames(endpointProject), domain.PostgreSQL)}
 }
 
 func TestIsolate_MovesEveryServiceThenTheNameAndReadsBothBack(t *testing.T) {

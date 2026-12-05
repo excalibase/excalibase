@@ -186,3 +186,40 @@ func TestResumeApp_StaysResumingWhenTheCustomDomainsCannotBeRouted(t *testing.T)
 		t.Fatalf("status = %s, want RESUMING for a retry", f.status())
 	}
 }
+
+// EXC-660: a project deleted or suspended runs no pull request previews: they are hidden apps the pause below does not list.
+func TestStopProjectWorkloads_RemovesThePreviewsOfTheProjectAndStillStopsTheRest(t *testing.T) {
+	f := newLifecycleFixture(t, apphost.StatusRunning)
+	removed := &fakePreviewRemover{}
+	f.svc.SetPreviewRemover(removed)
+
+	if err := f.svc.StopProjectWorkloads(context.Background(), f.app.ProjectID); err != nil {
+		t.Fatalf("StopProjectWorkloads: %v", err)
+	}
+	if !slices.Equal(removed.projectCalls, []string{f.app.ProjectID}) {
+		t.Fatalf("previews removed for %v, want the project once", removed.projectCalls)
+	}
+	if len(f.kube.WithdrawnWorkloads) != 1 {
+		t.Fatalf("withdrawn = %v: the rest of the stop must still run", f.kube.WithdrawnWorkloads)
+	}
+}
+
+// A preview that stays means a container the stop did not stop, so the stop fails and is retried, not reported done.
+func TestStopProjectWorkloads_APreviewThatStaysFailsTheStop(t *testing.T) {
+	f := newLifecycleFixture(t, apphost.StatusRunning)
+	f.svc.SetPreviewRemover(&fakePreviewRemover{err: errors.New("pods remain")})
+
+	if err := f.svc.StopProjectWorkloads(context.Background(), f.app.ProjectID); err == nil {
+		t.Fatal("a preview that stayed did not fail the stop")
+	}
+	if len(f.kube.WithdrawnWorkloads) != 1 {
+		t.Fatalf("withdrawn = %v: a preview that stays must not keep the project's routes up", f.kube.WithdrawnWorkloads)
+	}
+}
+
+func TestStopProjectWorkloads_WithoutPreviewsWiredStopsAsBefore(t *testing.T) {
+	f := newLifecycleFixture(t, apphost.StatusRunning)
+	if err := f.svc.StopProjectWorkloads(context.Background(), f.app.ProjectID); err != nil {
+		t.Fatalf("StopProjectWorkloads: %v", err)
+	}
+}

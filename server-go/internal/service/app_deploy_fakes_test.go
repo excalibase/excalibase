@@ -43,6 +43,20 @@ func (f *fakeAppStoreForDeploy) Get(projectID, id string) (*apphost.App, error) 
 	return &copied, nil
 }
 
+func (f *fakeAppStoreForDeploy) ListOwn(projectID string) ([]*apphost.App, error) {
+	all, err := f.List(projectID)
+	if err != nil {
+		return nil, err
+	}
+	own := all[:0]
+	for _, app := range all {
+		if app.PreviewOf == "" {
+			own = append(own, app)
+		}
+	}
+	return own, nil
+}
+
 func (f *fakeAppStoreForDeploy) List(projectID string) ([]*apphost.App, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

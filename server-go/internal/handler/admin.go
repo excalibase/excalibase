@@ -45,6 +45,9 @@ type AdminHandler struct {
 	prom      promQuerier // nil-safe — usage stats fall back to "unknown" if Prometheus is unreachable
 	// facts names each project's org and owner and supplies stored usage; nil leaves them out.
 	facts ProjectFactsLookup
+	// teardownStore and teardownRemover finish a container the old binary left marked DELETED; nil answers 503.
+	teardownStore   ContainerTeardownStore
+	teardownRemover StuckServiceRemover
 }
 
 // ProjectFactsLookup reads every project's org, owner and latest stored usage.
@@ -100,6 +103,10 @@ func (h *AdminHandler) Routes(r chi.Router) {
 	// credential scoped to one project must not reach platform-wide authority.
 	r.With(auth.RequirePermission(auth.PermDelete), auth.RequireUnrestrictedCredential).
 		Delete("/projects/{projectId}", h.ForceDropProject)
+	// Finishing a stuck container deletes apps and sites of a tenant the caller is never bound to,
+	// so it refuses a narrowed PAT as a force drop does.
+	r.With(auth.RequirePermission(auth.PermDelete), auth.RequireUnrestrictedCredential).
+		Post("/projects/{projectId}/finish-teardown", h.FinishTeardown)
 	r.With(auth.RequirePermission(auth.PermManageOrgs)).Delete("/orgs/{orgId}", h.RevokeOrg)
 }
 
@@ -181,7 +188,7 @@ func (h *AdminHandler) addUsage(ctx context.Context, row map[string]interface{},
 	if h.prom != nil {
 		// Prometheus container_* metrics use the project pod label;
 		// use a 5m rate so transients don't dominate.
-		pod := inst.ProjectID + "-postgres-1"
+		pod := inst.Infra.PostgresPrimaryPod()
 		cpu, cpuErr := h.prom.InstantValue(ctx,
 			fmt.Sprintf(`rate(container_cpu_usage_seconds_total{namespace=%q, pod=%q, container="postgres"}[5m])`, inst.Namespace, pod))
 		mem, memErr := h.prom.InstantValue(ctx,
@@ -427,7 +434,28 @@ func (h *AdminHandler) deprovisionOrgProjects(ctx context.Context, orgID string)
 		}
 		dropped++
 	}
-	return dropped, failed, nil
+	left, err := h.namelessProjects(orgID)
+	if err != nil {
+		return 0, nil, err
+	}
+	return dropped, append(failed, left...), nil
+}
+
+// namelessProjects are the org's databases the store skips for want of stored infra
+// names. They cannot be torn down, so the cascade must report them, not forget them.
+func (h *AdminHandler) namelessProjects(orgID string) ([]string, error) {
+	lister, ok := h.store.(storage.NamelessProjectLister)
+	if !ok {
+		return nil, nil
+	}
+	ids, err := lister.NamelessProjectIDs(orgID)
+	if err != nil {
+		return nil, fmt.Errorf("list projects without stored names: %w", err)
+	}
+	for _, id := range ids {
+		log.Printf("action=revoke_org org=%s project=%s status=failed err=no stored infrastructure names", orgID, id)
+	}
+	return ids, nil
 }
 
 func (h *AdminHandler) dropOrgProject(ctx context.Context, inst *domain.DatabaseInstance) error {

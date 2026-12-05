@@ -151,6 +151,16 @@ type ProjectDatabaseStore interface {
 	// MarkDatabaseAdded records that the project now has its database. It is
 	// one-way: ErrProjectHasDatabase when the project already has one.
 	MarkDatabaseAdded(projectID string) error
+	// ReopenFailedForDatabase turns a FAILED project that has a database row
+	// into an ACTIVE one without a database, on the given plan, in one write:
+	// the state the add path builds from (EXC-762). The failure, its rollback
+	// log and the project's settings are kept; the details of the failed build
+	// and any plan reservation are cleared. ErrProjectStatusChanged when the
+	// project is not FAILED or has no database row.
+	ReopenFailedForDatabase(projectID string, tier domain.TierType) error
+	// ReturnReopenedToFailed undoes ReopenFailedForDatabase while the project
+	// is still ACTIVE without a database and carries the failure.
+	ReturnReopenedToFailed(projectID string) error
 }
 
 // ErrProjectHasDatabase refuses adding a database to a project that has one.
@@ -461,6 +471,8 @@ type UserStore interface {
 	// FindUserByEmail matches the address ignoring case.
 	FindUserByEmail(ctx context.Context, email string) (*domain.User, error)
 	FindAllUsers(ctx context.Context) ([]*domain.User, error)
+	// HasHumanUser reports whether any account that is not a service principal exists.
+	HasHumanUser(ctx context.Context) (bool, error)
 	DeleteUser(ctx context.Context, id string) error
 	// UpdateUserPassword writes the already-hashed password to the user
 	// record by username. Hashing is the caller's responsibility.

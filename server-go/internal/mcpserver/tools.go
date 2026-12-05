@@ -98,6 +98,7 @@ func catalogue() []entry {
 	tools = append(tools, functionTools()...)
 	tools = append(tools, appTools()...)
 	tools = append(tools, slowQueryTools()...)
+	tools = append(tools, backfillTools()...)
 	tools = append(tools, appManageTools()...)
 	tools = append(tools, siteTools()...)
 	tools = append(tools, siteDomainTools()...)
@@ -113,6 +114,8 @@ func catalogue() []entry {
 	tools = append(tools, authFlowTools()...)
 	tools = append(tools, advisorTools()...)
 	tools = append(tools, dbAllowListTools()...)
+	tools = append(tools, dbBansTools()...)
+	tools = append(tools, databaseCopiesTools()...)
 	tools = append(tools, monitoringTools()...)
 	return tools
 }

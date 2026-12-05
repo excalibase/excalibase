@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"net/url"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -28,7 +29,7 @@ var ErrWatcherCertificateMissing = errors.New("the watcher has no client certifi
 
 // WatcherTLSSecretName is the Secret a project's watcher certificate is stored in.
 func WatcherTLSSecretName(projectID string) string {
-	return projectID + "-cdc-watcher-tls"
+	return domain.NewInfraNames(projectID).WatcherTLSSecret()
 }
 
 // watcherReplicationURL points the stream at the primary with verify-full and
@@ -42,7 +43,7 @@ func watcherReplicationURL(projectID, namespace, dbName string) string {
 	params.Set("replication", "database")
 	target := url.URL{
 		Scheme:   "postgres",
-		Host:     fmt.Sprintf("%s-postgres-rw.%s.svc.cluster.local:5432", projectID, namespace),
+		Host:     domain.NewInfraNames(projectID).PostgresService("rw") + "." + namespace + ".svc.cluster.local:5432",
 		Path:     "/" + dbName,
 		RawQuery: params.Encode(),
 	}

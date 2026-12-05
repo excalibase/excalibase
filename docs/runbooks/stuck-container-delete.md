@@ -1,6 +1,6 @@
 # A project container is stuck in DELETED and will not go
 
-The previous release deletes a whole project in one step, after its teardown. The delete trigger on
+The previous release deletes a whole project in one step, after its teardown. Its delete trigger on
 `database_instances` (T3) then removes the container row, unless an app or a site still belongs to
 the project: then it marks the container (`projects.status = 'DELETED'`, `deleted_at` set) and writes
 an info row to `container_sync_errors`. The previous release deletes apps and sites first, so a mark
@@ -29,3 +29,8 @@ is a guard and not the normal path. A mark that stays is what this runbook is fo
 If the same project id is created again while the mark is there, the container is reused (its mark
 is cleared and its status goes back to ACTIVE) when the org is the same; with another org a new
 container is made and the mismatch is recorded in `container_sync_errors`.
+
+Since P6 (migration 000158) the mirror triggers are gone: `Store.Delete` does what the delete trigger
+did, and marks the container the same way. The sweep removes a marked container together with the rows
+that name it (the foreign keys refuse to remove it before them). A queued log deletion does not keep a
+container: it goes by project id and has no key to it.

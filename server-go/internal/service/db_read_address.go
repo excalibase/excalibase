@@ -36,6 +36,8 @@ type DBReadAddressService struct {
 const OperationReadAddress ProjectOperation = "read address change"
 
 var (
+	// ErrReadAddressNotFollowed: the copies changed and are recorded, but the read address could not follow; the same change sent again retries it.
+	ErrReadAddressNotFollowed = errors.New("the database's copies changed but its read address did not follow; send the same change again to retry")
 	// ErrReadAddressNoReplica refuses a read address on a database with one copy.
 	ErrReadAddressNoReplica = errors.New("a read address needs at least one replica; this database runs one copy")
 	// ErrReadAddressNeedsPublicPort refuses a public read port while the primary one is closed.
@@ -45,6 +47,7 @@ var (
 )
 
 var _ PublicEndpointReconciler = (*DBReadAddressService)(nil)
+var _ CopiesFollower = (*DBReadAddressService)(nil)
 
 // ReaderLogins reports whether a project has a SELECT-only login on file.
 type ReaderLogins interface {
@@ -57,8 +60,28 @@ func (r *DBReadAddressService) UseReaderLogins(readers ReaderLogins) {
 }
 
 func NewDBReadAddressService(inner *DBEndpointService, store storage.DatabaseReadAddressStore, flags features.Flags) *DBReadAddressService {
-	return &DBReadAddressService{inner: inner, store: store, flags: flags,
+	r := &DBReadAddressService{inner: inner, store: store, flags: flags,
 		closeRetry: 500 * time.Millisecond, closeWait: 30 * time.Second}
+	inner.extraSpecs = r.publicReaderSpecs
+	return r
+}
+
+// publicReaderSpecs is the read Service while it is public and offered, so a change to the
+// project's allow-list or bans reaches it as it reaches the primary port.
+func (r *DBReadAddressService) publicReaderSpecs(ctx context.Context, inst *domain.DatabaseInstance) ([]k8s.PublicDBServiceSpec, error) {
+	if !features.Enabled(ctx, r.flags, features.DBReadAddress) {
+		return nil, nil
+	}
+	reader, _, err := r.rows(ctx, inst.ProjectID)
+	if err != nil || !reader.IsPublic() {
+		return nil, err
+	}
+	// With no replica the read Service stays down: a publish or an allow-list change must not recreate it.
+	replicas, err := r.replicas(ctx, inst)
+	if err != nil || replicas == 0 {
+		return nil, err
+	}
+	return []k8s.PublicDBServiceSpec{r.readerSpec(inst, reader.Port)}, nil
 }
 
 // DBReadAddressInternal is the in-cluster read address an app beside the database uses.
@@ -142,6 +165,25 @@ func (r *DBReadAddressService) Publish(ctx context.Context, inst *domain.Databas
 	if r.inner.inert(inst) {
 		return nil
 	}
+	return r.republishReader(ctx, inst)
+}
+
+// FollowCopies keeps the read Service in step with a copies change (EXC-954):
+// with no replica left it comes down but its port and the Admin's choice stay;
+// once replicas return it comes back on the same port. Nothing is opened that
+// was not enabled.
+func (r *DBReadAddressService) FollowCopies(ctx context.Context, inst *domain.DatabaseInstance, copies int) error {
+	if r.inner.inert(inst) {
+		return nil
+	}
+	if domain.ReplicasOf(int64(copies)) == 0 {
+		return r.withdrawReader(ctx, inst)
+	}
+	return r.republishReader(ctx, inst)
+}
+
+// republishReader puts back the read Service of a project whose read port is open.
+func (r *DBReadAddressService) republishReader(ctx context.Context, inst *domain.DatabaseInstance) error {
 	if !features.Enabled(ctx, r.flags, features.DBReadAddress) {
 		// A read port left from before a flag rollback is released, not republished.
 		return r.closeReader(ctx, inst)
@@ -150,7 +192,12 @@ func (r *DBReadAddressService) Publish(ctx context.Context, inst *domain.Databas
 	if err != nil || !reader.IsPublic() || !primary.IsPublic() {
 		return err
 	}
-	return r.inner.ensureServiceObserved(ctx, inst, r.readerSpec(inst, reader.Port))
+	// A resume or an unsuspend must not bring up a read Service with nothing behind it.
+	replicas, err := r.replicas(ctx, inst)
+	if err != nil || replicas == 0 {
+		return err
+	}
+	return r.inner.publishUnderPolicy(ctx, inst, r.readerSpec(inst, reader.Port))
 }
 
 // Release takes the read Service and port down before the primary teardown.
@@ -226,7 +273,7 @@ func (r *DBReadAddressService) open(ctx context.Context, inst *domain.DatabaseIn
 	if err != nil {
 		return err
 	}
-	if err := r.inner.ensureServiceObserved(ctx, inst, r.readerSpec(inst, reader.Port)); err != nil {
+	if err := r.inner.publishUnderPolicy(ctx, inst, r.readerSpec(inst, reader.Port)); err != nil {
 		return err
 	}
 	// The primary port may have closed meanwhile; never leave a read port open on its own.
@@ -318,7 +365,7 @@ func (r *DBReadAddressService) holdsReader(ctx context.Context, projectID string
 }
 
 func (r *DBReadAddressService) deleteReaderService(ctx context.Context, inst *domain.DatabaseInstance) error {
-	name := domain.DBReadAddressServiceName(inst.ProjectID, inst.DBType)
+	name := domain.DBReadAddressServiceName(inst.Infra, inst.DBType)
 	if err := r.inner.kube.DeletePublicDBService(ctx, inst.Namespace, name); err != nil {
 		return fmt.Errorf("withdraw database read address: %w", err)
 	}
@@ -329,14 +376,14 @@ func (r *DBReadAddressService) deleteReaderService(ctx context.Context, inst *do
 // picks replicas only and follows a switchover.
 func (r *DBReadAddressService) readerSpec(inst *domain.DatabaseInstance, port int) k8s.PublicDBServiceSpec {
 	spec := k8s.PublicDBServiceSpec{
-		Name:             domain.DBReadAddressServiceName(inst.ProjectID, inst.DBType),
+		Name:             domain.DBReadAddressServiceName(inst.Infra, inst.DBType),
 		Port:             port,
-		ReadWriteService: inst.ProjectID + "-postgres-ro",
+		ReadWriteService: inst.Infra.PostgresService("ro"),
 		SharedIPKey:      r.inner.sharedIPKey,
 		ProjectID:        inst.ProjectID,
 	}
 	if inst.DBType == domain.MySQL {
-		spec.ReadWriteService = "moco-" + k8s.MySQLClusterName(inst.ProjectID) + "-replica"
+		spec.ReadWriteService = "moco-" + k8s.MySQLClusterName(inst.Infra) + "-replica"
 		spec.TargetPort, spec.PortName = mysqlPort, "mysql"
 	}
 	return spec
@@ -345,9 +392,9 @@ func (r *DBReadAddressService) readerSpec(inst *domain.DatabaseInstance, port in
 // replicas is the cluster's copies beside the primary, read from the cluster
 // itself: a plan change moves it, the tier does not say.
 func (r *DBReadAddressService) replicas(ctx context.Context, inst *domain.DatabaseInstance) (int, error) {
-	gvr, name, field := k8s.CNPGClusterGVR, inst.ProjectID+postgresClusterSuffix, "instances"
+	gvr, name, field := k8s.CNPGClusterGVR, inst.Infra.PostgresCluster(), "instances"
 	if inst.DBType == domain.MySQL {
-		gvr, name, field = k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.ProjectID), "replicas"
+		gvr, name, field = k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.Infra), mocoReplicasField
 	}
 	cluster, err := r.inner.kube.GetCRD(ctx, gvr, inst.Namespace, name)
 	if apierrors.IsNotFound(err) {
@@ -409,7 +456,7 @@ func (r *DBReadAddressService) view(ctx context.Context, inst *domain.DatabaseIn
 		view.ConnectionString = readString(inst, view.Host, reader.Port, primary, view.Username)
 	}
 	if reader.IsPublic() && replicas > 0 {
-		exists, err := r.inner.kube.PublicDBServiceExists(ctx, inst.Namespace, domain.DBReadAddressServiceName(inst.ProjectID, inst.DBType))
+		exists, err := r.inner.kube.PublicDBServiceExists(ctx, inst.Namespace, domain.DBReadAddressServiceName(inst.Infra, inst.DBType))
 		if err != nil {
 			return DBReadAddressView{}, fmt.Errorf("read database read address state: %w", err)
 		}
@@ -432,11 +479,11 @@ func (r *DBReadAddressService) readOnlyLogin(ctx context.Context, projectID stri
 
 func readInternal(inst *domain.DatabaseInstance, primary domain.DBEndpoint, username string) DBReadAddressInternal {
 	if inst.DBType == domain.MySQL {
-		host := k8s.MySQLReplicaHost(inst.ProjectID, inst.Namespace)
+		host := k8s.MySQLReplicaHost(inst.Infra, inst.Namespace)
 		return DBReadAddressInternal{Host: host, Port: mysqlPort,
 			ConnectionString: mysqlEndpointString(host, mysqlPort, username, inst.DatabaseName)}
 	}
-	host := fmt.Sprintf("%s-postgres-ro.%s.svc.cluster.local", inst.ProjectID, inst.Namespace)
+	host := inst.Infra.PostgresService("ro") + "." + inst.Namespace + ".svc.cluster.local"
 	return DBReadAddressInternal{Host: host, Port: postgresPort,
 		ConnectionString: domain.DBConnectionString(host, postgresPort, username, inst.DatabaseName, internalSSLMode(primary))}
 }

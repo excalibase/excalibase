@@ -351,7 +351,7 @@ func TestTheBackfillRecordsWhatADatabaseHoldsAndIsIdempotent(t *testing.T) {
 	store.SetPlanBudget(gateOf(1000, 1024, 10, 5, true))
 	org := orgOf(t, store, "backowner")
 	newDatabase(t, store, "proj-k-one", org)
-	if _, err := store.db.Exec(`UPDATE database_instances SET reserved_copies = 0, reserved_cpu_milli = 0, reserved_memory_bytes = 0, reserved_disk_bytes = 0`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE database_instances SET reserved_copies = 0, reserved_cpu_milli = 0, reserved_memory_bytes = 0, reserved_disk_bytes = 0`); err != nil {
 		t.Fatal(err)
 	}
 	n, failed, err := store.BackfillReservations(context.Background())
@@ -406,10 +406,10 @@ func TestAFunctionsRuntimeAlreadyHeldIsNotChargedAgain(t *testing.T) {
 func TestAShrinkNeverReadsTheOrgsUsage(t *testing.T) {
 	store, org := budgetOrg(t, 100000)
 	newDatabase(t, store, "proj-h-one", org)
-	if _, err := store.db.Exec(`UPDATE database_instances SET storage_size = '9Gi' WHERE project_id = 'proj-h-one'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE database_instances SET storage_size = '9Gi' WHERE project_id = 'proj-h-one'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`INSERT INTO apps (project_id, id, name, status, version, doc) VALUES ('proj-h-one', 'broken', 'broken', 'ACTIVE', 1, '{"tier":"NOPE","replicas":1,"status":"ACTIVE"}')`); err != nil {
+	if _, err := store.seed().Exec(`INSERT INTO apps (project_id, id, name, status, version, doc) VALUES ('proj-h-one', 'broken', 'broken', 'ACTIVE', 1, '{"tier":"NOPE","replicas":1,"status":"ACTIVE"}')`); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.UpdateStorageSizeIfStatus("proj-h-one", "6Gi", "ACTIVE"); err != nil {
@@ -487,7 +487,7 @@ func setTierRow(t *testing.T, store *Store, tier domain.TierType, cpu, memory, s
 	}
 	t.Cleanup(func() {
 		if !had {
-			_, _ = store.db.Exec(`DELETE FROM tier_configs WHERE tier = $1`, tier)
+			_, _ = store.seed().Exec(`DELETE FROM tier_configs WHERE tier = $1`, tier)
 			return
 		}
 		_, _ = store.UpsertTierConfig(ctx, tier, previous, nil)
@@ -637,10 +637,10 @@ func TestTheBackfillSkipsABadRowAndRefusesGrowthInItsOrgOnly(t *testing.T) {
 	bad, good := orgOf(t, store, "backbad"), orgOf(t, store, "backgood")
 	newDatabase(t, store, "proj-bad", bad)
 	newDatabase(t, store, "proj-good", good)
-	if _, err := store.db.Exec(`UPDATE database_instances SET reserved_copies = 0, reserved_cpu_milli = 0, reserved_memory_bytes = 0, reserved_disk_bytes = 0`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE database_instances SET reserved_copies = 0, reserved_cpu_milli = 0, reserved_memory_bytes = 0, reserved_disk_bytes = 0`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec(`UPDATE database_instances SET tier = 'MYSTERY' WHERE project_id = 'proj-bad'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE database_instances SET tier = 'MYSTERY' WHERE project_id = 'proj-bad'`); err != nil {
 		t.Fatal(err)
 	}
 	n, failed, err := store.BackfillReservations(context.Background())
@@ -799,7 +799,7 @@ func TestADockerHostCountsAndShrinksLikeACluster(t *testing.T) {
 func TestUnrecordedDatabasesAreReportedByTheReport(t *testing.T) {
 	store, org := budgetOrg(t, 2000)
 	newDatabase(t, store, "proj-u-one", org)
-	if _, err := store.db.Exec(`UPDATE database_instances SET reserved_copies = 0 WHERE project_id = 'proj-u-one'`); err != nil {
+	if _, err := store.seed().Exec(`UPDATE database_instances SET reserved_copies = 0 WHERE project_id = 'proj-u-one'`); err != nil {
 		t.Fatal(err)
 	}
 	report, err := store.PlanBudgetReport(context.Background(), org)
@@ -835,5 +835,62 @@ func TestOrgsAlreadyOverTheirPlanAreNamed(t *testing.T) {
 	store.SetPlanBudget(gateOf(1, 1, 1, 1, false))
 	if found, _ := store.OrgsOverBudget(context.Background()); len(found) != 0 {
 		t.Fatal("flag off names nobody")
+	}
+}
+
+// retryOutOfFailed does what a single-host retry does to the store: the project is FAILED, the size of the
+// org's plan now is recorded, and the project moves out of FAILED, which admits it at that size (EXC-762).
+func retryOutOfFailed(t *testing.T, store *Store, project string, reserved int64, disk string) {
+	t.Helper()
+	if _, err := store.db.Exec(`UPDATE database_instances SET status = 'FAILED', current_stage = 'FAILED' WHERE project_id = $1`, project); err != nil {
+		t.Fatal(err)
+	}
+	size := planbudget.Reservation{PerCopy: planbudget.Size{CPUMilli: reserved, MemoryBytes: 1 << 29, DiskBytes: freeDatabaseDisk}, Copies: 1}
+	if _, err := store.ReserveDatabaseSize(context.Background(), project, size); err != nil {
+		t.Fatalf("a FAILED project holds nothing, so recording its size passes: %v", err)
+	}
+	if disk != "" {
+		if err := store.UpdateStorageSizeIfStatus(project, disk, "FAILED"); err != nil {
+			t.Fatalf("recording the plan's disk on a FAILED project passes: %v", err)
+		}
+	}
+	row, err := store.FindByProjectID(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.Status, row.CurrentStage = "PROVISIONING", domain.StageValidating
+	if err := store.UpdateIfStatus(row, "FAILED"); err != nil {
+		t.Fatalf("the move out of FAILED: %v", err)
+	}
+}
+
+func TestARetryOutOfFailedToABiggerPlanCountsTheBiggerSize(t *testing.T) {
+	store, org := budgetOrg(t, 1000)
+	newDatabase(t, store, "proj-retry-big", org)
+	retryOutOfFailed(t, store, "proj-retry-big", 800, "")
+	if err := store.Create(instanceRow("proj-retry-other", org)); !isRefusal(err) {
+		t.Fatalf("the bigger size must leave no room for a second database: %v", err)
+	}
+}
+
+func TestARetryOutOfFailedToASmallerPlanCountsTheSmallerSize(t *testing.T) {
+	store, org := budgetOrg(t, 850)
+	newDatabase(t, store, "proj-retry-small", org)
+	retryOutOfFailed(t, store, "proj-retry-small", 300, "")
+	if err := store.Create(instanceRow("proj-retry-other", org)); err != nil {
+		t.Fatalf("the smaller size left room: %v", err)
+	}
+}
+
+// The budget counts a project's disk from its recorded disk, so a retry onto a plan with a bigger disk leaves
+// less room for the next database than the disk the project was first created with.
+func TestARetryOutOfFailedToABiggerDiskCountsTheBiggerDisk(t *testing.T) {
+	store := testStore(t)
+	store.SetPlanBudget(gateOf(100000, 64*1024, 10, 50, true))
+	org := creditPerson(t, store, "bo-disk")
+	newDatabase(t, store, "proj-retry-disk", org)
+	retryOutOfFailed(t, store, "proj-retry-disk", freeDatabaseCPU, "8Gi")
+	if err := store.Create(instanceRow("proj-retry-other", org)); !isRefusal(err) {
+		t.Fatalf("8Gi and a second 5Gi database exceed the 10GiB budget: %v", err)
 	}
 }

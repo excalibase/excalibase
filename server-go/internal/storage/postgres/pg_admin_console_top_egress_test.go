@@ -48,7 +48,7 @@ func TestAdminConsoleTopEgressSourceFollowsTheNetMeterFlag(t *testing.T) {
 
 func insertContainerRow(t *testing.T, store *Store) {
 	t.Helper()
-	if _, err := store.db.ExecContext(context.Background(), `INSERT INTO container_metrics (timestamp, container_name, project_id, network_tx_bytes_per_sec)
+	if _, err := store.seed().ExecContext(context.Background(), `INSERT INTO container_metrics (timestamp, container_name, project_id, network_tx_bytes_per_sec)
 		VALUES (NOW(), 'c1', 'p-cust', 111)`); err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func insertContainerRow(t *testing.T, store *Store) {
 
 func insertMeterRows(t *testing.T, store *Store) {
 	t.Helper()
-	if _, err := store.db.ExecContext(context.Background(), `INSERT INTO app_net_samples (ts, project_id, app_id, instances, rx_bps, tx_bps, max_instance_tx_bps)
+	if _, err := store.seed().ExecContext(context.Background(), `INSERT INTO app_net_samples (ts, project_id, app_id, instances, rx_bps, tx_bps, max_instance_tx_bps)
 		VALUES (NOW(), 'p-cust', 'a1', 1, 5, 200, 200), (NOW(), 'p-cust', 'a2', 1, 5, 22, 22),
 		       (NOW() - INTERVAL '1 hour', 'p-cust', 'a1', 1, 5, 9999, 9999),
 		       (NOW() - INTERVAL '1 hour', 'p-cust', 'gone', 1, 5, 5000, 5000)`); err != nil {

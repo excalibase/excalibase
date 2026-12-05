@@ -55,7 +55,7 @@ func (s *ProvisioningService) UpgradeVersion(ctx context.Context, projectID, new
 		return fmt.Errorf("project %s runs postgres %q; moving it to major %q is a major upgrade, which is not supported", projectID, inst.PostgresVersion, newVersion)
 	}
 
-	clusterName := projectID + postgresSuffix
+	clusterName := inst.Infra.PostgresCluster()
 	existing, err := s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, clusterName)
 	if err != nil {
 		return fmt.Errorf(errGetCRDFmt, err)
@@ -223,10 +223,10 @@ func (s *ProvisioningService) primaryPodLog(ctx context.Context, inst *domain.Da
 		window = defaultLogSearchWindow
 	}
 	if inst.DBType != domain.MySQL {
-		return s.k8sClient.PodLogSince(ctx, inst.Namespace, inst.ProjectID+primaryPodSuffix, "postgres", lines, window)
+		return s.k8sClient.PodLogSince(ctx, inst.Namespace, inst.Infra.PostgresPrimaryPod(), postgresContainer, lines, window)
 	}
 	// MOCO moves the primary on failover; its cluster status names the current one.
-	cluster, err := s.k8sClient.GetCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.ProjectID))
+	cluster, err := s.k8sClient.GetCRD(ctx, k8s.MOCOClusterGVR, inst.Namespace, k8s.MySQLClusterName(inst.Infra))
 	if err != nil {
 		return "", err
 	}
@@ -275,18 +275,18 @@ func databaseLogSelector(inst *domain.DatabaseInstance) string {
 	if inst.DBType == domain.MySQL {
 		return mysqlLogSelector(inst.Namespace, inst.ProjectID)
 	}
-	return postgresLogSelector(inst.Namespace, inst.ProjectID)
+	return postgresLogSelector(inst.Namespace, inst.Infra)
 }
 
-func postgresLogSelector(namespace, projectID string) string {
-	return fmt.Sprintf("{namespace=%s,cnpg_io_cluster=%s}", strconv.Quote(namespace), strconv.Quote(projectID+postgresSuffix))
+func postgresLogSelector(namespace string, names domain.InfraNames) string {
+	return fmt.Sprintf("{namespace=%s,cnpg_io_cluster=%s}", strconv.Quote(namespace), strconv.Quote(names.PostgresCluster()))
 }
 
 // mysqlLogSelector is MOCO's mysqld container, which writes the error log to
 // stdout; the agent and slow-log sidecars share its pod.
 func mysqlLogSelector(namespace, projectID string) string {
 	return fmt.Sprintf("{namespace=%s,app_kubernetes_io_instance=%s,container=%s}",
-		strconv.Quote(namespace), strconv.Quote(k8s.MySQLClusterName(projectID)), strconv.Quote(mysqlContainer))
+		strconv.Quote(namespace), strconv.Quote(k8s.MySQLClusterName(domain.NewInfraNames(projectID))), strconv.Quote(mysqlContainer))
 }
 
 // projectLogQL keeps the selected lines containing term: a quoted literal,
@@ -662,7 +662,7 @@ func (s *ProvisioningService) getInstanceBounded(ctx context.Context, projectID 
 // the value of cnpg.io/cluster for Postgres and of app.kubernetes.io/instance for MySQL.
 func DatabaseClusterName(mysql bool, projectID string) string {
 	if mysql {
-		return k8s.MySQLClusterName(projectID)
+		return k8s.MySQLClusterName(domain.NewInfraNames(projectID))
 	}
-	return projectID + postgresSuffix
+	return domain.NewInfraNames(projectID).PostgresCluster()
 }

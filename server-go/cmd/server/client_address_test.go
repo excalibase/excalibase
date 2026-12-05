@@ -23,6 +23,7 @@ func listenersWithLoginLimit(t *testing.T, burst int) (public, internal *http.Se
 	platform := &fakePlatform{Orgs: fakestore.NewOrgs(), Tokens: fakestore.NewTokens()}
 	deps := policyDeps(t, instances, platform, edgefn.NewFunctionStore(t.TempDir()))
 	deps.rlUnauth = custommw.RateLimit(custommw.PerIP, burst, time.Minute)
+	deps.rlStatus = custommw.RateLimit(custommw.PerIP, burst, time.Minute)
 	edge, err := clientaddr.ParseTrustedProxies("10.42.0.0/16")
 	if err != nil {
 		t.Fatal(err)

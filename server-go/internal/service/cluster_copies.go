@@ -12,6 +12,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 )
 
 // OperationCopies holds the project lease while its copies change (EXC-952).
@@ -21,8 +22,6 @@ var (
 	// ErrCopiesUnknown is returned for a database whose copies are not recorded
 	// and cannot be read yet because its cluster does not exist.
 	ErrCopiesUnknown = errors.New("the database's copies are not known yet; retry once it is created")
-	// ErrCopiesMySQLNotYet refuses a copies change on a MySQL database.
-	ErrCopiesMySQLNotYet = errors.New("changing the copies of a MySQL database is not available yet")
 )
 
 // copiesOf is how many copies the database runs: the recorded count, or for a
@@ -54,10 +53,7 @@ func (s *ProvisioningService) liveCopies(ctx context.Context, inst *domain.Datab
 	if inst.NoDatabase || s.requireKubernetes(inst) != nil || inst.Status == string(domain.StageFailed) || domain.IsDeletionStatus(inst.Status) {
 		return 1, nil
 	}
-	gvr, name, field := k8s.CNPGClusterGVR, inst.ProjectID+postgresSuffix, cnpgInstancesField
-	if inst.DBType == domain.MySQL {
-		gvr, name, field = k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.ProjectID), mocoReplicasField
-	}
+	gvr, name, field := copiesCluster(inst)
 	cluster, err := s.k8sClient.GetCRD(ctx, gvr, inst.Namespace, name)
 	if err != nil {
 		return 0, fmt.Errorf("read the copies of %s: %w", inst.ProjectID, err)
@@ -99,11 +95,11 @@ func (s *ProvisioningService) recordPlanCopies(ctx context.Context, inst *domain
 	return nil
 }
 
-// SetCopies changes how many copies a Postgres database runs, one per node. It
+// SetCopies changes how many copies a database runs, one per node. It
 // refuses before anything changes: the engine's counts, the plan's maximum,
 // the nodes and their room, then the plan budget, which it holds while the
 // cluster is patched and gives back if the patch fails.
-func (s *ProvisioningService) SetCopies(ctx context.Context, projectID string, copies int) error {
+func (s *ProvisioningService) SetCopies(ctx context.Context, projectID string, copies int, options ...CopiesOption) error {
 	if !s.perDatabaseCopies(ctx) {
 		return ErrCopiesNotEnabled
 	}
@@ -125,26 +121,38 @@ func (s *ProvisioningService) SetCopies(ctx context.Context, projectID string, c
 		return fmt.Errorf(wrappedPair, ErrInvalidCopies, domain.CopiesError(inst.DBType, copies))
 	}
 	if inst.DBType == domain.MySQL {
-		return ErrCopiesMySQLNotYet
+		return s.changeMySQLCopies(ctx, inst, copies, newCopiesChoices(options))
 	}
 	return s.changePostgresCopies(ctx, inst, copies)
 }
 
-func (s *ProvisioningService) changePostgresCopies(ctx context.Context, inst *domain.DatabaseInstance, copies int) error {
+// copiesPlan is the organization's plan for a copies change, refusing a count above its maximum.
+func (s *ProvisioningService) copiesPlan(ctx context.Context, inst *domain.DatabaseInstance, copies int) (domain.TierType, error) {
 	orgTier, err := s.orgTier(ctx, inst.OrgID)
 	if err != nil {
-		return err
+		return "", err
 	}
 	plan, err := s.tierConfig(ctx, orgTier)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if copies > plan.MaxCopies {
-		return fmt.Errorf("%w: the %s plan allows %d", ErrCopiesAbovePlan, orgTier, plan.MaxCopies)
+		return "", fmt.Errorf("%w: the %s plan allows %d", ErrCopiesAbovePlan, orgTier, plan.MaxCopies)
+	}
+	return orgTier, nil
+}
+
+func (s *ProvisioningService) changePostgresCopies(ctx context.Context, inst *domain.DatabaseInstance, copies int) error {
+	orgTier, err := s.copiesPlan(ctx, inst, copies)
+	if err != nil {
+		return err
 	}
 	current, err := s.copiesOf(ctx, inst)
-	if err != nil || current == copies {
+	if err != nil {
 		return err
+	}
+	if current == copies {
+		return s.followCopies(ctx, inst, copies)
 	}
 	cluster, err := s.projectCluster(ctx, inst)
 	if err != nil {
@@ -167,7 +175,36 @@ func (s *ProvisioningService) changePostgresCopies(ctx context.Context, inst *do
 		putBack()
 		return fmt.Errorf("change the database to %d copies: %w", copies, err)
 	}
-	return s.recordCopies(ctx, inst, copies, current, putBack)
+	revertCluster := func() error {
+		revert, err := s.projectCluster(ctx, inst)
+		if err != nil {
+			return err
+		}
+		return s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, k8s.WithCopies(revert, current))
+	}
+	if err := s.recordCopies(ctx, inst, copies, putBack, revertCluster); err != nil {
+		return err
+	}
+	return s.followCopies(ctx, inst, copies)
+}
+
+// CopiesFollower is a read address that follows a database's copies (EXC-954).
+type CopiesFollower interface {
+	FollowCopies(ctx context.Context, inst *domain.DatabaseInstance, copies int) error
+}
+
+// followCopies tells the read address the new count. A retry at the same count
+// runs it again, so a read address that could not follow catches up.
+func (s *ProvisioningService) followCopies(ctx context.Context, inst *domain.DatabaseInstance, copies int) error {
+	follower, ok := s.endpoints.(CopiesFollower)
+	if !ok {
+		return nil
+	}
+	if err := follower.FollowCopies(ctx, inst, copies); err != nil {
+		log.Printf("ERROR: the read address of %s did not follow %d copies: %v", inst.ProjectID, copies, err)
+		return ErrReadAddressNotFollowed
+	}
+	return nil
 }
 
 // admitMoreCopies refuses more copies than the nodes can take, one per node.
@@ -179,21 +216,17 @@ func (s *ProvisioningService) admitMoreCopies(ctx context.Context, inst *domain.
 	return s.requireRoomForPlan(ctx, inst, cluster, shape)
 }
 
-// recordCopies writes the new count; when it cannot, the cluster and the
-// reservation go back to the previous count so the row never says more than runs.
-func (s *ProvisioningService) recordCopies(ctx context.Context, inst *domain.DatabaseInstance, copies, previous int, putBack func()) error {
+// recordCopies writes the new count; when it cannot, the reservation and the
+// cluster go back to the previous count so the row never says more than runs.
+func (s *ProvisioningService) recordCopies(ctx context.Context, inst *domain.DatabaseInstance, copies int, putBack func(), revertCluster func() error) error {
 	recorder, ok := s.store.(storage.ProjectCopiesStore)
 	if !ok {
-		return errors.New("the project store cannot record the copies")
+		putBack()
+		return errors.Join(errors.New("the project store cannot record the copies"), revertCluster())
 	}
 	if err := recorder.UpdateCopiesIfStatus(inst.ProjectID, copies, inst.Status); err != nil {
 		putBack()
-		revert, getErr := s.projectCluster(ctx, inst)
-		if getErr != nil {
-			return errors.Join(fmt.Errorf("record %d copies: %w", copies, err), getErr)
-		}
-		return errors.Join(fmt.Errorf("record %d copies: %w", copies, err),
-			s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, k8s.WithCopies(revert, previous)))
+		return errors.Join(fmt.Errorf("record %d copies: %w", copies, err), revertCluster())
 	}
 	return nil
 }
@@ -264,3 +297,11 @@ const (
 	resourcesField    = "resources"
 	resourceMemory    = "memory"
 )
+
+// copiesCluster names the cluster a database's copies live in and the spec field counting them.
+func copiesCluster(inst *domain.DatabaseInstance) (schema.GroupVersionResource, string, string) {
+	if inst.DBType == domain.MySQL {
+		return k8s.MOCOClusterGVR, k8s.MySQLClusterName(inst.Infra), mocoReplicasField
+	}
+	return k8s.CNPGClusterGVR, inst.Infra.PostgresCluster(), cnpgInstancesField
+}

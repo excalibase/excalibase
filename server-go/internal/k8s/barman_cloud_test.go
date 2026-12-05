@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"strings"
 	"testing"
 
@@ -16,7 +17,7 @@ func projectStore() ObjectStoreOpts {
 
 func backedUpCluster() PostgreSQLClusterOpts {
 	return PostgreSQLClusterOpts{
-		ProjectID: "proj-bkp",
+		ProjectID: "proj-bkp", Infra: domain.NewInfraNames("proj-bkp"),
 		Namespace: "org-proj-bkp",
 		Tier:      config.TierConfig{Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5"},
 		Backup:    &BackupOpts{Schedule: testCronSchedule, RetentionDays: 7, EndpointURL: testR2Endpoint, Bucket: "excalibase-backups", SecretName: "backup-s3-creds"},
@@ -63,7 +64,7 @@ func TestClusterWithBackupsArchivesThroughThePlugin(t *testing.T) {
 		t.Errorf("the plugin must be the enabled WAL archiver, got %v", plugin)
 	}
 	parameters := plugin["parameters"].(map[string]interface{})
-	if parameters["barmanObjectName"] != BackupObjectStoreName("proj-bkp") {
+	if parameters["barmanObjectName"] != BackupObjectStoreName(domain.NewInfraNames("proj-bkp")) {
 		t.Errorf("barmanObjectName: got %v", parameters["barmanObjectName"])
 	}
 	if parameters["serverName"] != "cloud" {
@@ -175,7 +176,7 @@ func TestRecoverySourceReadsTheSourcePrefixAndPrunesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildRecoverySourceObjectStore: %v", err)
 	}
-	if store.GetName() != RecoverySourceObjectStoreName("dst") || store.GetNamespace() != "org-dst" {
+	if store.GetName() != RecoverySourceObjectStoreName(domain.NewInfraNames("dst")) || store.GetNamespace() != "org-dst" {
 		t.Errorf("the recovery source lives beside the restored cluster, got %s/%s", store.GetNamespace(), store.GetName())
 	}
 	destination, _, _ := unstructured.NestedString(store.Object, "spec", "configuration", "destinationPath")
@@ -196,7 +197,7 @@ func TestRestoreClusterRecoversThroughThePlugin(t *testing.T) {
 	source := external[0].(map[string]interface{})
 	plugin, _, _ := unstructured.NestedMap(source, "plugin")
 	parameters, _, _ := unstructured.NestedStringMap(plugin, "parameters")
-	if plugin["name"] != BarmanCloudPluginName || parameters["barmanObjectName"] != RecoverySourceObjectStoreName("dst") ||
+	if plugin["name"] != BarmanCloudPluginName || parameters["barmanObjectName"] != RecoverySourceObjectStoreName(domain.NewInfraNames("dst")) ||
 		parameters["serverName"] != "cloud" {
 		t.Errorf("recovery must read the source through the plugin, got %v", source)
 	}
@@ -208,21 +209,21 @@ func TestRestoreClusterRecoversThroughThePlugin(t *testing.T) {
 		t.Error("a restore must not use the in-tree barmanObjectStore")
 	}
 	own := barmanPlugin(t, restored)
-	if own == nil || own["parameters"].(map[string]interface{})["barmanObjectName"] != BackupObjectStoreName("dst") {
+	if own == nil || own["parameters"].(map[string]interface{})["barmanObjectName"] != BackupObjectStoreName(domain.NewInfraNames("dst")) {
 		t.Errorf("the restored project archives to its own store, got %v", own)
 	}
 }
 
 func TestBackupsAreTakenByThePlugin(t *testing.T) {
-	scheduled, err := BuildScheduledBackup("duke-db", "ns", testCronSchedule)
+	scheduled, err := BuildScheduledBackup(domain.NewInfraNames("duke-db"), "ns", testCronSchedule)
 	if err != nil {
 		t.Fatalf("scheduled backup: %v", err)
 	}
-	first, err := BuildFirstScheduledBackup("duke-db", "ns", testCronSchedule)
+	first, err := BuildFirstScheduledBackup(domain.NewInfraNames("duke-db"), "ns", testCronSchedule)
 	if err != nil {
 		t.Fatalf("first scheduled backup: %v", err)
 	}
-	for _, obj := range []*unstructured.Unstructured{scheduled, first, BuildManualBackup("duke-db", "ns", "b1")} {
+	for _, obj := range []*unstructured.Unstructured{scheduled, first, BuildManualBackup(domain.NewInfraNames("duke-db"), "ns", "b1")} {
 		method, _, _ := unstructured.NestedString(obj.Object, "spec", "method")
 		plugin, _, _ := unstructured.NestedString(obj.Object, "spec", "pluginConfiguration", "name")
 		if method != "plugin" || plugin != BarmanCloudPluginName {

@@ -1,6 +1,7 @@
 package provisioner
 
 import (
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testca"
 
 	"context"
@@ -27,7 +28,7 @@ func TestMySQLProvision_IssuesTheServerCertificateFirst(t *testing.T) {
 		t.Fatalf("no server certificate; calls %v", mock.Calls)
 	}
 	names, _, _ := unstructured.NestedStringSlice(server.Object, "spec", "dnsNames")
-	if !slices.Contains(names, "proj-my1.db.example.com") || !slices.Contains(names, k8s.MySQLPrimaryHost(mysqlTestProject, mysqlTestNS)) {
+	if !slices.Contains(names, "proj-my1.db.example.com") || !slices.Contains(names, k8s.MySQLPrimaryHost(domain.NewInfraNames(mysqlTestProject), mysqlTestNS)) {
 		t.Errorf("names %v", names)
 	}
 	certificate := slices.Index(mock.Calls, "ApplyCRD:"+mysqlTestNS+"/proj-my1-mysql-server")
@@ -86,7 +87,7 @@ func TestMySQLRemoveDatabase_RemovesTheCertificates(t *testing.T) {
 			t.Errorf("%s left behind", name)
 		}
 	}
-	for _, secret := range []string{k8s.MySQLCASecretName(mysqlTestProject), k8s.MySQLServerTLSSecretName(mysqlTestProject)} {
+	for _, secret := range []string{k8s.MySQLCASecretName(domain.NewInfraNames(mysqlTestProject)), k8s.MySQLServerTLSSecretName(domain.NewInfraNames(mysqlTestProject))} {
 		if !slices.Contains(mock.Calls, "DeleteSecret:"+mysqlTestNS+"/"+secret) {
 			t.Errorf("secret %s left behind", secret)
 		}
@@ -147,7 +148,7 @@ func TestMySQLReloadTLS_ReportsAnUnreadableInstance(t *testing.T) {
 func TestMySQLServerCertificateExpiry(t *testing.T) {
 	mock, prov := newMySQLTest(t)
 	server := testca.New(t, "expiry").Issue(t, "db")
-	mock.Secrets[mysqlTestNS+"/"+k8s.MySQLServerTLSSecretName(mysqlTestProject)] = map[string][]byte{"tls.crt": []byte(server.CertPEM)}
+	mock.Secrets[mysqlTestNS+"/"+k8s.MySQLServerTLSSecretName(domain.NewInfraNames(mysqlTestProject))] = map[string][]byte{"tls.crt": []byte(server.CertPEM)}
 	got, err := prov.ServerCertificateExpiry(context.Background(), mysqlTestNS, mysqlTestProject)
 	if err != nil || !got.Equal(server.Cert.NotAfter) {
 		t.Fatalf("got %v, %v", got, err)

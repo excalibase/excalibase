@@ -139,7 +139,7 @@ func rollbackLeftSomething(results []provisioner.CleanupResult) bool {
 // registering its copy and then cannot remove what it created.
 func failedRestoreRecord(src *domain.DatabaseInstance, req domain.RestoreRequest, projectID, namespace string) *domain.DatabaseInstance {
 	return &domain.DatabaseInstance{
-		ProjectID: projectID, ProjectName: req.NewProjectName, OrgID: src.OrgID, OwnerID: src.OwnerID,
+		ProjectID: projectID, Infra: domain.NewInfraNames(projectID), ProjectName: req.NewProjectName, OrgID: src.OrgID, OwnerID: src.OwnerID,
 		DBType: src.DBType, Tier: src.Tier, DeploymentMode: domain.ModeK8s, Namespace: namespace,
 		RestoredFromProjectID: src.ProjectID, CreatedAt: &domain.FlexTime{Time: time.Now()},
 	}

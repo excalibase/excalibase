@@ -65,7 +65,10 @@ type ClusterSettings struct {
 	Instances        int64  `json:"instances"`
 	// MaxCopies is the most copies one database may run on the organization's
 	// plan; 0 while per-database copies are off, when Studio offers no choice.
-	MaxCopies         int               `json:"maxCopies"`
+	MaxCopies int `json:"maxCopies"`
+	// ReadLoginOffered is true when an Admin may add the read-only login: it is
+	// switched on and the project has none yet (EXC-955).
+	ReadLoginOffered  bool              `json:"readLoginOffered"`
 	CPU               string            `json:"cpu"`
 	Memory            string            `json:"memory"`
 	Parameters        map[string]string `json:"parameters"`
@@ -114,7 +117,7 @@ func (s *ProvisioningService) ClusterSettings(ctx context.Context, projectID str
 		ProjectID: projectID, Tier: inst.Tier, OrgTier: orgTier,
 		StorageSize: size.String(), StorageStart: tier.StorageSize, StorageLimit: tier.MaxStorageSize,
 		StorageUsedBytes: s.databasesSize(ctx, inst, cluster),
-		Instances:        instances, MaxCopies: maxCopies, CPU: cpu, Memory: memory,
+		Instances:        instances, MaxCopies: maxCopies, ReadLoginOffered: s.readLoginOffered(ctx, projectID), CPU: cpu, Memory: memory,
 		Parameters:        k8s.TenantParameters(cluster),
 		TunableParameters: config.TenantTunableParameterNames(),
 	}, nil
@@ -249,10 +252,7 @@ func (s *ProvisioningService) applyOrgTier(ctx context.Context, projectID string
 		return err
 	}
 	if inst.DBType == domain.MySQL {
-		if err := s.applyMySQLTier(ctx, inst, orgTier, plan); err != nil {
-			return err
-		}
-		return s.recordPlanCopies(ctx, inst, plan)
+		return s.applyMySQLPlan(ctx, inst, orgTier, plan)
 	}
 	cluster, err := s.projectCluster(ctx, inst)
 	if err != nil {
@@ -271,10 +271,7 @@ func (s *ProvisioningService) applyOrgTier(ctx context.Context, projectID string
 	if err := s.requireRoomForPlan(ctx, inst, cluster, plan); err != nil {
 		return err
 	}
-	retiered := k8s.WithTier(cluster, plan, disk)
-	if !s.perDatabaseCopies(ctx) {
-		retiered = k8s.WithTierReady(cluster, plan, disk, plan.Instances)
-	}
+	retiered := s.retieredCluster(ctx, cluster, plan, disk)
 	putBack, err := s.reserveResize(ctx, inst, plan, disk)
 	if err != nil {
 		return err
@@ -295,6 +292,24 @@ func (s *ProvisioningService) applyOrgTier(ctx context.Context, projectID string
 		return errors.Join(fmt.Errorf("record the %s plan: %w", orgTier, err), s.restoreSizing(ctx, inst, cluster))
 	}
 	return s.recordPlanCopies(ctx, inst, plan)
+}
+
+// applyMySQLPlan moves a MySQL database onto the plan and records the copies it now runs.
+func (s *ProvisioningService) applyMySQLPlan(ctx context.Context, inst *domain.DatabaseInstance, orgTier domain.TierType, plan config.TierConfig) error {
+	if err := s.applyMySQLTier(ctx, inst, orgTier, plan); err != nil {
+		return err
+	}
+	return s.recordPlanCopies(ctx, inst, plan)
+}
+
+// retieredCluster is the cluster on the plan. With per-database copies off the
+// replication rule follows the plan's own count, as it always did; on, it follows
+// the copies that are ready.
+func (s *ProvisioningService) retieredCluster(ctx context.Context, cluster *unstructured.Unstructured, plan config.TierConfig, disk string) *unstructured.Unstructured {
+	if !s.perDatabaseCopies(ctx) {
+		return k8s.WithTierReady(cluster, plan, disk, plan.Instances)
+	}
+	return k8s.WithTier(cluster, plan, disk)
 }
 
 // restoreSizing puts back the size a tier change replaced when the change
@@ -370,19 +385,25 @@ func (s *ProvisioningService) databasesSize(ctx context.Context, inst *domain.Da
 // instances needs room only for the growth; its current requests are counted.
 func (s *ProvisioningService) requireRoomForPlan(ctx context.Context, inst *domain.DatabaseInstance,
 	cluster *unstructured.Unstructured, plan config.TierConfig) error {
+	cpu, _, _ := unstructured.NestedString(cluster.Object, "spec", "resources", "requests", "cpu")
+	memory, _, _ := unstructured.NestedString(cluster.Object, "spec", "resources", "requests", "memory")
+	hosts, err := s.instanceNodes(ctx, inst.Namespace, cluster.GetName())
+	if err != nil {
+		return err
+	}
+	return s.requireRoomOnNodes(ctx, hosts, plan, cpu, memory)
+}
+
+// requireRoomOnNodes counts the untainted nodes that can take one instance of
+// the plan's size, given the nodes already running one with the requests it has now.
+func (s *ProvisioningService) requireRoomOnNodes(ctx context.Context, hosts map[string]bool, plan config.TierConfig, cpu, memory string) error {
 	wantCPU, wantMemory, err := quantities(plan.CPU, plan.Memory)
 	if err != nil {
 		return fmt.Errorf("plan size: %w", err)
 	}
-	cpu, _, _ := unstructured.NestedString(cluster.Object, "spec", "resources", "requests", "cpu")
-	memory, _, _ := unstructured.NestedString(cluster.Object, "spec", "resources", "requests", "memory")
 	hasCPU, hasMemory, err := quantities(cpu, memory)
 	if err != nil {
 		hasCPU, hasMemory = 0, 0
-	}
-	hosts, err := s.instanceNodes(ctx, inst.Namespace, cluster.GetName())
-	if err != nil {
-		return err
 	}
 	capacity, err := s.k8sClient.GetClusterCapacity(ctx)
 	if err != nil {
@@ -409,7 +430,12 @@ func (s *ProvisioningService) requireRoomForPlan(ctx context.Context, inst *doma
 
 // instanceNodes names the nodes the cluster's instances run on now.
 func (s *ProvisioningService) instanceNodes(ctx context.Context, namespace, clusterName string) (map[string]bool, error) {
-	pods, err := s.k8sClient.GetPods(ctx, namespace, "cnpg.io/cluster="+clusterName+",cnpg.io/podRole=instance")
+	return s.podNodes(ctx, namespace, "cnpg.io/cluster="+clusterName+",cnpg.io/podRole=instance")
+}
+
+// podNodes names the nodes the pods a selector matches run on.
+func (s *ProvisioningService) podNodes(ctx context.Context, namespace, selector string) (map[string]bool, error) {
+	pods, err := s.k8sClient.GetPods(ctx, namespace, selector)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrNodePlacementUnknown, err)
 	}
@@ -511,7 +537,7 @@ func (s *ProvisioningService) requireKubernetes(inst *domain.DatabaseInstance) e
 }
 
 func (s *ProvisioningService) projectCluster(ctx context.Context, inst *domain.DatabaseInstance) (*unstructured.Unstructured, error) {
-	cluster, err := s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, inst.ProjectID+postgresSuffix)
+	cluster, err := s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, inst.Infra.PostgresCluster())
 	if err != nil {
 		return nil, fmt.Errorf(errGetCRDFmt, err)
 	}

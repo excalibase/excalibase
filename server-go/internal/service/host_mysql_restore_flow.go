@@ -74,7 +74,7 @@ func hostMySQLRestoredRow(src *domain.DatabaseInstance, req domain.RestoreReques
 	}
 	port := 3306
 	restored := &domain.DatabaseInstance{
-		ProjectID: req.TargetProjectID, ProjectName: req.NewProjectName, OrgID: src.OrgID, OwnerID: src.OwnerID,
+		ProjectID: req.TargetProjectID, Infra: domain.NewInfraNames(req.TargetProjectID), ProjectName: req.NewProjectName, OrgID: src.OrgID, OwnerID: src.OwnerID,
 		DBType: domain.MySQL, Tier: plan.Tier, DeploymentMode: domain.ModeDocker, Namespace: container, Host: container,
 		Port: &port, DatabaseName: database, Username: provisioner.MySQLUserAdmin, SSLMode: domain.MySQLSSLMode,
 		Copies: intPtr(1), MySQLVersion: src.MySQLVersion, StorageClass: src.StorageClass, StorageSize: plan.Config.StorageSize,

@@ -39,6 +39,7 @@ func newMongoUsersHarness(t *testing.T) *mongoUsersHarness {
 	store := documentDBStore(t)
 	inst := documentDBProject()
 	inst.ProjectID, inst.Namespace, inst.Username, inst.Status = mongoProject, mongoNamespace, mongoOwner, "ACTIVE"
+	inst.Infra = domain.NewInfraNames(mongoProject)
 	if err := store.Create(inst); err != nil {
 		t.Fatalf("seed project: %v", err)
 	}

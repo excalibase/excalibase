@@ -40,7 +40,7 @@ func newDrainService(t *testing.T) (*service.LogDrainService, *fakestore.LogDrai
 	}
 	store := fakestore.NewLogDrains()
 	instances := map[string]*domain.DatabaseInstance{
-		"proj-a": {ProjectID: "proj-a", Namespace: "org-proj-a", DeploymentMode: domain.ModeK8s},
+		"proj-a": {ProjectID: "proj-a", Infra: domain.NewInfraNames("proj-a"), Namespace: "org-proj-a", DeploymentMode: domain.ModeK8s},
 		"proj-b": {ProjectID: "proj-b", Namespace: "org-proj-b", DeploymentMode: domain.ModeK8s},
 	}
 	svc := service.NewLogDrainService(service.LogDrainDeps{Store: store, Vault: v, Logs: noLogs{},
@@ -180,7 +180,7 @@ func TestLogDrainsHandler_UnavailableIsConflict(t *testing.T) {
 	_, _ = v.Init(1, 1)
 	svc := service.NewLogDrainService(service.LogDrainDeps{Store: fakestore.NewLogDrains(), Vault: v,
 		Instances: func(string) (*domain.DatabaseInstance, error) {
-			return &domain.DatabaseInstance{ProjectID: "proj-a", Namespace: "ns", DeploymentMode: domain.ModeK8s}, nil
+			return &domain.DatabaseInstance{ProjectID: "proj-a", Infra: domain.NewInfraNames("proj-a"), Namespace: "ns", DeploymentMode: domain.ModeK8s}, nil
 		}})
 	r := chi.NewRouter()
 	r.Route("/api/projects/{projectId}/log-drains", NewLogDrainsHandler(svc, nil).Routes)

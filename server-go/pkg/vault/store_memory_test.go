@@ -213,3 +213,20 @@ func TestMemoryStore_ConcurrentAccess(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestMemoryReplaceSecretIfWritesOnlyWhileTheEntryIsUnchanged(t *testing.T) {
+	store := NewMemoryStore()
+	if won, err := store.ReplaceSecretIf("p", []byte("a"), []byte("b")); err != nil || won {
+		t.Fatalf("absent = %v, %v", won, err)
+	}
+	_ = store.PutSecret("p", []byte("a"))
+	if won, _ := store.ReplaceSecretIf("p", []byte("x"), []byte("b")); won {
+		t.Fatal("a different entry must not be replaced")
+	}
+	if won, _ := store.ReplaceSecretIf("p", []byte("a"), []byte("b")); !won {
+		t.Fatal("the matching entry must be replaced")
+	}
+	if got, _ := store.GetSecret("p"); string(got) != "b" {
+		t.Fatalf("stored = %q", got)
+	}
+}

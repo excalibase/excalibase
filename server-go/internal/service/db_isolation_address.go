@@ -30,9 +30,9 @@ func (s *DBIsolationService) awaitServices(ctx context.Context, inst *domain.Dat
 func (s *DBIsolationService) publicServiceNames(ctx context.Context, inst *domain.DatabaseInstance) ([]string, error) {
 	kube := s.endpoints.kube
 	names := []string{publicServiceName(inst)}
-	optional := []string{domain.DBReadAddressServiceName(inst.ProjectID, inst.DBType)}
+	optional := []string{domain.DBReadAddressServiceName(inst.Infra, inst.DBType)}
 	if inst.DocumentDB {
-		optional = append(optional, domain.DBEndpointMongoServiceName(inst.ProjectID))
+		optional = append(optional, domain.DBEndpointMongoServiceName(inst.Infra))
 	}
 	for _, name := range optional {
 		exists, err := kube.PublicDBServiceExists(ctx, inst.Namespace, name)

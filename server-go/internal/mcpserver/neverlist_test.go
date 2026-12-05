@@ -28,6 +28,8 @@ var offeredTools = []string{
 // access token), so it holds no more than the page would (tools_probe_test.go).
 var allowedRoutes = []*regexp.Regexp{
 	regexp.MustCompile(`^GET /api/provision/$`),
+	// How many copies a database runs, behind dbha; removing copies needs the caller's consent in the tool (EXC-952).
+	regexp.MustCompile(`^PUT /api/provision/[^/]+/copies$`),
 	// The project's row, read for its database engine (EXC-619).
 	regexp.MustCompile(`^GET /api/provision/[^/]+$`),
 	regexp.MustCompile(`^GET /api/projects/[^/]+/info/$`),
@@ -41,6 +43,8 @@ var allowedRoutes = []*regexp.Regexp{
 	regexp.MustCompile(`^GET /api/schema/[^/]+/(tables|relationships)(\?.*)?$`),
 	regexp.MustCompile(`^GET /api/schema/[^/]+/tables/[^/]+/(columns|indexes|checks)(\?.*)?$`),
 	regexp.MustCompile(`^(GET|POST) /api/schema/[^/]+/query(\?.*)?$`),
+	// Batched backfills of the project's own table (EXC-935): start, read, stop and continue one.
+	regexp.MustCompile(`^(GET|POST) /api/schema/[^/]+/backfills(/[^/]+(/(stop|continue))?)?$`),
 	regexp.MustCompile(`^(GET|POST) /api/provision/[^/]+/migrations/$`),
 	regexp.MustCompile(`^GET /api/provision/[^/]+/permissions/$`),
 	regexp.MustCompile(`^(PUT|DELETE) /api/provision/[^/]+/permissions/tables/[^/]+/roles/[^/]+/[^/]+$`),
@@ -98,6 +102,8 @@ var allowedRoutes = []*regexp.Regexp{
 	regexp.MustCompile(`^GET /api/projects/[^/]+/cors/$`),
 	regexp.MustCompile(`^(POST|DELETE) /api/projects/[^/]+/cors/origins(\?.*)?$`),
 	regexp.MustCompile(`^(GET|PUT) /api/projects/[^/]+/db-endpoint/allowed-sources/$`),
+	// Blocked addresses are read here; placing and lifting one stays in Studio (EXC-923).
+	regexp.MustCompile(`^GET /api/projects/[^/]+/db-endpoint/bans/$`),
 	regexp.MustCompile(`^GET /api/projects/[^/]+/apps/[^/]+/certificate$`),
 	regexp.MustCompile(`^GET /api/projects/[^/]+/apps/[^/]+/$`),
 	regexp.MustCompile(`^POST /api/projects/[^/]+/apps/[^/]+/deploy$`),
@@ -229,6 +235,8 @@ func TestNeverReachedCatchesTheSurfaceItNames(t *testing.T) {
 		"GET /api/projects/p/db-endpoint/",
 		"GET /api/projects/p/db-read-address/",
 		"PUT /api/projects/p/db-endpoint/allowed-sources/",
+		"POST /api/projects/p/db-endpoint/bans/",
+		"DELETE /api/projects/p/db-endpoint/bans/?cidr=203.0.113.7",
 		"PUT /api/projects/p/apps/a/secrets/NAME",
 		"GET /api/projects/p/storage/buckets",
 		"POST /api/projects/p/storage/buckets",

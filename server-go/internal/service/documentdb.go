@@ -70,7 +70,7 @@ func (s *ProvisioningService) enableDocumentDB(ctx context.Context, inst *domain
 	}
 
 	pc.SetStep(documentDBStep)
-	primaryPod := inst.ProjectID + primaryPodSuffix
+	primaryPod := inst.Infra.PostgresPrimaryPod()
 	// The cluster's initdb already ran these; running them again converges a
 	// cluster bootstrapped some other way, and the confirmation is what the
 	// project's claim rests on.
@@ -88,12 +88,21 @@ func (s *ProvisioningService) enableDocumentDB(ctx context.Context, inst *domain
 	}
 	if inst.DeploymentMode == domain.ModeDocker {
 		// A single host's database is its one container.
-		return s.createDocBrowserLogin(ctx, inst, inst.Namespace, pc)
+		return s.createGatewayLogins(ctx, inst, inst.Namespace, pc)
 	}
 	if s.k8sClient == nil {
 		return nil
 	}
-	return s.createDocBrowserLogin(ctx, inst, primaryPod, pc)
+	return s.createGatewayLogins(ctx, inst, primaryPod, pc)
+}
+
+// createGatewayLogins makes the logins the platform itself uses on the
+// gateway: Studio's document browser, and the engine's when that is switched on.
+func (s *ProvisioningService) createGatewayLogins(ctx context.Context, inst *domain.DatabaseInstance, primary string, pc *provisioner.ProvisionContext) error {
+	if err := s.createDocBrowserLogin(ctx, inst, primary, pc); err != nil {
+		return err
+	}
+	return s.fileDocumentEngineRecord(ctx, inst, primary, pc)
 }
 
 // grantDocumentDBAccess lets the project's own credential use the MongoDB

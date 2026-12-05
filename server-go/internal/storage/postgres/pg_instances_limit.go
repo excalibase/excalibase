@@ -37,7 +37,7 @@ type execQuerier interface {
 // a row means an organisation with no row of its own — a self-hosted install,
 // a fresh tenant — is serialized just the same.
 func (s *Store) CreateWithinOrgLimit(inst *domain.DatabaseInstance, maxProjects int) error {
-	if maxProjects <= 0 {
+	if maxProjects <= 0 || inst.IsReadReplica() {
 		return s.Create(inst)
 	}
 	tx, err := s.db.Begin()
@@ -57,10 +57,10 @@ func (s *Store) CreateWithinOrgLimit(inst *domain.DatabaseInstance, maxProjects 
 	if err := storage.CheckOrgProjectSlot(held, maxProjects); err != nil {
 		return err
 	}
-	if err := s.admitInsert(context.Background(), tx, inst); err != nil {
+	if err := s.admitInsert(context.Background(), tx, inst, ""); err != nil {
 		return err
 	}
-	return tx.Commit()
+	return s.announceCreated(inst, tx.Commit())
 }
 
 // UpdateIfStatusWithinOrgLimit writes a project back into a slot-holding
@@ -72,7 +72,7 @@ func (s *Store) UpdateIfStatusWithinOrgLimit(inst *domain.DatabaseInstance, expe
 	if expected == "" {
 		return fmt.Errorf("%w: no expected status given for %s", storage.ErrProjectStatusChanged, inst.ProjectID)
 	}
-	if maxProjects <= 0 || !storage.HoldsOrgProjectSlot(inst.Status) {
+	if maxProjects <= 0 || inst.IsReadReplica() || !storage.HoldsOrgProjectSlot(inst.Status) {
 		return s.update(inst, expected)
 	}
 	tx, err := s.db.Begin()
@@ -96,6 +96,9 @@ func (s *Store) UpdateIfStatusWithinOrgLimit(inst *domain.DatabaseInstance, expe
 		return err
 	}
 	if err := updateInstance(tx, inst, expected); err != nil {
+		return err
+	}
+	if err := mirrorContainer(tx, inst.ProjectID); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -150,13 +153,16 @@ func countOrgProjectSlots(q execQuerier, orgID, forProject string) (int, error) 
 	var held int
 	err := q.QueryRow(`
 		SELECT
-			(SELECT count(*) FROM projects
-			 WHERE org_id = $1 AND deleted_at IS NULL AND status <> ALL($6))
+			(SELECT count(*) FROM projects c
+			 WHERE c.org_id = $1 AND c.deleted_at IS NULL AND c.status <> ALL($6)
+			   -- A container holding only read replicas holds no slot; one that also holds a primary does.
+			   AND NOT (EXISTS (SELECT 1 FROM database_instances r WHERE r.container_id = c.id AND r.kind = 'READ_REPLICA')
+			            AND NOT EXISTS (SELECT 1 FROM database_instances o WHERE o.container_id = c.id AND o.kind <> 'READ_REPLICA')))
 			+
 			-- A database with no live container of its org to count it still holds a slot itself,
 			-- so a failed or stale sync never frees one.
 			(SELECT count(*) FROM database_instances d
-			 WHERE d.org_id = $1 AND d.status <> ALL($2)
+			 WHERE d.org_id = $1 AND d.status <> ALL($2) AND d.kind <> 'READ_REPLICA'
 			   AND NOT EXISTS (SELECT 1 FROM projects p
 			                   WHERE p.id = d.container_id AND p.org_id = d.org_id AND p.deleted_at IS NULL AND p.status <> ALL($6)))
 			+

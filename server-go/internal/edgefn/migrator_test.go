@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"testing"
@@ -21,12 +22,14 @@ func setupMigratorPG(t *testing.T) (*sql.DB, func()) {
 	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		t.Fatal(err)
 	}
-	c, err := postgres.Run(ctx, testimages.Postgres16Alpine,
-		postgres.WithDatabase("migrate_test"),
-		postgres.WithUsername("postgres"),
-		postgres.WithPassword("postgres"),
-		pgready.Wait(),
-	)
+	c, err := containerstart.Start(ctx, func() (*postgres.PostgresContainer, error) {
+		return postgres.Run(ctx, testimages.Postgres16Alpine,
+			postgres.WithDatabase("migrate_test"),
+			postgres.WithUsername("postgres"),
+			postgres.WithPassword("postgres"),
+			pgready.Wait(),
+		)
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("start postgres: %v", err)
 	}
@@ -274,12 +277,14 @@ func setupMigratorPGWithVector(t *testing.T) (*sql.DB, func()) {
 	if err := imagepull.EnsureLocal(ctx, testimages.PGVectorPG16); err != nil {
 		t.Fatal(err)
 	}
-	c, err := postgres.Run(ctx, testimages.PGVectorPG16,
-		postgres.WithDatabase("migrate_test"),
-		postgres.WithUsername("postgres"),
-		postgres.WithPassword("postgres"),
-		pgready.Wait(),
-	)
+	c, err := containerstart.Start(ctx, func() (*postgres.PostgresContainer, error) {
+		return postgres.Run(ctx, testimages.PGVectorPG16,
+			postgres.WithDatabase("migrate_test"),
+			postgres.WithUsername("postgres"),
+			postgres.WithPassword("postgres"),
+			pgready.Wait(),
+		)
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("start postgres+pgvector: %v", err)
 	}

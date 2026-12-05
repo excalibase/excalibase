@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"os"
 	"strings"
@@ -68,15 +69,17 @@ func documentDBLocal(ctx context.Context, t *testing.T) testcontainers.Container
 	if err := imagepull.EnsureLocal(ctx, documentDBLocalImage); err != nil {
 		t.Fatal(err)
 	}
-	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image: documentDBLocalImage,
-			Cmd:   []string{"--username", "bootstrap_unused", "--password", "Bootstrap-Unused-1234"},
-			WaitingFor: wait.ForLog("Gateway ready to accept connections").
-				WithStartupTimeout(5 * time.Minute),
-		},
-		Started: true,
-	})
+	container, err := containerstart.Start(ctx, func() (testcontainers.Container, error) {
+		return testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+			ContainerRequest: testcontainers.ContainerRequest{
+				Image: documentDBLocalImage,
+				Cmd:   []string{"--username", "bootstrap_unused", "--password", "Bootstrap-Unused-1234"},
+				WaitingFor: wait.ForLog("Gateway ready to accept connections").
+					WithStartupTimeout(5 * time.Minute),
+			},
+			Started: true,
+		})
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("start %s: %v", documentDBLocalImage, err)
 	}

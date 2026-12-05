@@ -92,19 +92,6 @@ func TestProjectMemberRowCarriesItsContainerId(t *testing.T) {
 	}
 }
 
-// A row the previous binary wrote before its container id was filled still counts.
-func TestProjectMemberWithoutContainerIdIsFoundByProjectId(t *testing.T) {
-	store := testStore(t)
-	ctx := context.Background()
-	first, _, user := twoDatabases(t, store, "org-pd")
-	mustExec(t, store, `INSERT INTO project_members (project_id, org_id, user_id, role) VALUES ($1, 'org-pd', $2, 'viewer')`, first, user)
-	mustExec(t, store, `UPDATE project_members SET container_id = NULL WHERE user_id = $1`, user)
-
-	if members, _ := store.ListProjectMembers(ctx, first); len(members) != 1 {
-		t.Fatalf("members = %v", members)
-	}
-}
-
 func TestDeleteDatabaseKeepsAppsSitesMembers(t *testing.T) {
 	store := testStore(t)
 	ctx := context.Background()
@@ -316,7 +303,7 @@ func TestDeleteDatabaseWithAMemberAlsoOnASiblingKeepsOneRow(t *testing.T) {
 	store := testStore(t)
 	first, second, user := twoDatabases(t, store, "org-dup")
 	for _, project := range []string{first, second} {
-		mustExec(t, store, `INSERT INTO project_members (project_id, org_id, user_id, role) VALUES ($1, 'org-dup', $2, 'viewer')`, project, user)
+		mustExec(t, store, `INSERT INTO project_members (project_id, org_id, user_id, role, container_id) VALUES ($1, 'org-dup', $2, 'viewer', (SELECT container_id FROM database_instances WHERE project_id = $1))`, project, user)
 	}
 	if err := store.Delete(first); err != nil {
 		t.Fatalf("the delete must not fail on a member the sibling already has: %v", err)

@@ -5,6 +5,7 @@ package service
 import (
 	"context"
 	"database/sql"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"strings"
@@ -31,11 +32,13 @@ func startStatsPostgres(t *testing.T) *rolePostgres {
 	if err := imagepull.EnsureLocal(ctx, testimages.Postgres16Alpine); err != nil {
 		t.Fatal(err)
 	}
-	pg, err := postgres.Run(ctx, testimages.Postgres16Alpine,
-		postgres.WithDatabase("app"), postgres.WithUsername("postgres"), postgres.WithPassword("p"),
-		testcontainers.WithCmd(append([]string{"postgres"}, statsServerArgs...)...),
-		pgready.Wait(),
-	)
+	pg, err := containerstart.Start(ctx, func() (*postgres.PostgresContainer, error) {
+		return postgres.Run(ctx, testimages.Postgres16Alpine,
+			postgres.WithDatabase("app"), postgres.WithUsername("postgres"), postgres.WithPassword("p"),
+			testcontainers.WithCmd(append([]string{"postgres"}, statsServerArgs...)...),
+			pgready.Wait(),
+		)
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("start postgres: %v", err)
 	}
@@ -54,18 +57,20 @@ func startStatsCNPGPostgres(t *testing.T) *rolePostgres {
 	if err := imagepull.EnsureLocal(ctx, entry.BaseImage); err != nil {
 		t.Fatal(err)
 	}
-	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: testcontainers.ContainerRequest{
-			Image:        entry.BaseImage,
-			ExposedPorts: []string{"5432/tcp"},
-			Cmd: []string{"bash", "-c", "initdb -D /tmp/pgdata -U postgres --auth=trust >/dev/null && " +
-				"echo 'host all all all trust' >> /tmp/pgdata/pg_hba.conf && " +
-				"exec postgres -D /tmp/pgdata -c listen_addresses='*' -k /tmp " + strings.Join(statsServerArgs, " ")},
-			Env:        map[string]string{"PGHOST": "/tmp"},
-			WaitingFor: wait.ForLog("database system is ready to accept connections").WithStartupTimeout(90 * time.Second),
-		},
-		Started: true,
-	})
+	container, err := containerstart.Start(ctx, func() (testcontainers.Container, error) {
+		return testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
+			ContainerRequest: testcontainers.ContainerRequest{
+				Image:        entry.BaseImage,
+				ExposedPorts: []string{"5432/tcp"},
+				Cmd: []string{"bash", "-c", "initdb -D /tmp/pgdata -U postgres --auth=trust >/dev/null && " +
+					"echo 'host all all all trust' >> /tmp/pgdata/pg_hba.conf && " +
+					"exec postgres -D /tmp/pgdata -c listen_addresses='*' -k /tmp " + strings.Join(statsServerArgs, " ")},
+				Env:        map[string]string{"PGHOST": "/tmp"},
+				WaitingFor: wait.ForLog("database system is ready to accept connections").WithStartupTimeout(90 * time.Second),
+			},
+			Started: true,
+		})
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("start CNPG postgres %s: %v", entry.Major, err)
 	}

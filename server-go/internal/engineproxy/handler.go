@@ -24,6 +24,9 @@ import (
 // maxCreateBody bounds the JSON the proxy reads to check a create.
 const maxCreateBody = 1 << 20
 
+// infoPath is the engine endpoint that reports its security options and daemon settings.
+const infoPath = "/info"
+
 // maxConcurrentBodyChecks bounds the bodies read and decoded at once: a 1 MiB create allocates about 90 MiB,
 // so a flood of large creates would otherwise outgrow the proxy's memory.
 const maxConcurrentBodyChecks = 2
@@ -95,6 +98,8 @@ type Handler struct {
 	forward   *httputil.ReverseProxy
 	dial      func(ctx context.Context) (net.Conn, error)
 	restarts  *restartGuard
+	// disks holds each app disk's host directory on Docker; nil on Podman (EXC-844).
+	disks *DiskDirs
 	// bodyChecks holds a slot for each body being read and checked.
 	bodyChecks chan struct{}
 	// bodyCheckWait is how long a request waits for a slot before it is answered 503.
@@ -134,6 +139,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.dial != nil && isExecUpgrade(r) {
 		h.splice(w, r)
+		return
+	}
+	if h.disks != nil && h.serveDiskVolume(w, r) {
 		return
 	}
 	h.forward.ServeHTTP(w, r)
@@ -218,13 +226,16 @@ func (h *Handler) authorizeCreate(r *http.Request) error {
 		if err := json.Unmarshal(body, &volumes); err != nil {
 			return refuse("container create body: %v", err)
 		}
-		if err := h.requireOwnVolumes(r.Context(), volumes); err != nil {
+		if err := h.requireVolumes(r.Context(), volumes); err != nil {
 			return err
 		}
 		if err := h.requireManagedJoin(r.Context(), body); err != nil {
 			return err
 		}
 		if err := h.requireLimiterTarget(r.Context(), body); err != nil {
+			return err
+		}
+		if err := h.requireVolumesFromSource(r.Context(), body); err != nil {
 			return err
 		}
 		return h.holdRestartPolicy(r, body)
@@ -253,7 +264,7 @@ func (h *Handler) authorizeContainer(r *http.Request, id, action string) error {
 	case routeExecCreate:
 		return h.authorizeExecCreate(r, isTenantContainer(target.Labels))
 	case routeRename:
-		return h.authorizeRename(r)
+		return h.authorizeRename(r, target)
 	}
 	return h.authorizeLifecycle(r, id, action)
 }
@@ -273,12 +284,53 @@ func (h *Handler) refuseByPurpose(r *http.Request, id, action string, target man
 	return nil
 }
 
-func (h *Handler) authorizeRename(r *http.Request) error {
+// authorizeRename admits a rename to a name the policy allows. Setting a container aside for a recreate is
+// admitted only from the very name it is set aside under, so no other database can be parked under a name
+// whose volumes a create may then take.
+func (h *Handler) authorizeRename(r *http.Request, target managedContainer) error {
 	names := r.URL.Query()["name"]
 	if len(names) != 1 {
 		return refuse("a rename names exactly one name")
 	}
-	return h.policy.CheckRename(names[0])
+	if err := h.policy.CheckRename(names[0]); err != nil {
+		return err
+	}
+	if baseName(names[0]) != baseName(target.Name) {
+		return refuse("%s may be renamed only to or from its own name with a set-aside suffix", target.Name)
+	}
+	return nil
+}
+
+// setAsideSuffix is what a major upgrade or a recreate adds to the name of the container it sets aside.
+var setAsideName = regexp.MustCompile(`^(.+-(?:postgres|documentdb|mysql))(?:-pre-(?:upgrade|recreate)-[a-z0-9-]+)?$`)
+
+// baseName is a container's name without a set-aside suffix; a name of another shape is its own base.
+func baseName(name string) string {
+	if match := setAsideName.FindStringSubmatch(name); match != nil {
+		return match[1]
+	}
+	return name
+}
+
+// requireVolumesFromSource refuses a create that takes the volumes of a container that is not a stopped, managed
+// one: the container a recreate set aside.
+func (h *Handler) requireVolumesFromSource(ctx context.Context, body []byte) error {
+	var create struct {
+		HostConfig struct{ VolumesFrom []string }
+	}
+	if err := json.Unmarshal(body, &create); err != nil {
+		return refuse("container create body: %v", err)
+	}
+	for _, source := range create.HostConfig.VolumesFrom {
+		parked, err := h.managed(ctx, source)
+		if err != nil {
+			return err
+		}
+		if parked.Running {
+			return refuse("volumes-from %s is running; a recreate takes the volumes of a stopped container", source)
+		}
+	}
+	return nil
 }
 
 // authorizeLifecycle holds a start or stop back while the restart guard says so.
@@ -325,6 +377,8 @@ func (h *Handler) requireManaged(ctx context.Context, id string) error {
 
 // managedContainer is what the proxy reads of a container provisioning manages.
 type managedContainer struct {
+	Name     string
+	Running  bool
 	Labels   map[string]string
 	Image    string
 	Networks []string
@@ -340,6 +394,8 @@ func (h *Handler) managedLabels(ctx context.Context, id string) (map[string]stri
 
 func (h *Handler) managed(ctx context.Context, id string) (managedContainer, error) {
 	var container struct {
+		Name   string
+		State  struct{ Running bool }
 		Config struct {
 			Labels map[string]string
 			Image  string
@@ -363,7 +419,7 @@ func (h *Handler) managed(ctx context.Context, id string) (managedContainer, err
 			volumes = append(volumes, mounted.Name)
 		}
 	}
-	return managedContainer{Labels: container.Config.Labels, Image: container.Config.Image, Networks: networks, Volumes: volumes}, nil
+	return managedContainer{Name: strings.TrimPrefix(container.Name, "/"), Running: container.State.Running, Labels: container.Config.Labels, Image: container.Config.Image, Networks: networks, Volumes: volumes}, nil
 }
 
 // requireManagedJoin refuses a create that joins the network namespace of a
@@ -485,7 +541,7 @@ func (h *Handler) refuse(w http.ResponseWriter, r *http.Request, err error) {
 	case !errors.Is(err, ErrRefused) && !errors.Is(err, errNotManaged):
 		status = http.StatusBadGateway
 	}
-	log.Printf("engine proxy: %d %s %s: %v", status, logsafe.Value(r.Method), logsafe.Value(r.URL.Path), err)
+	log.Printf("engine proxy: %d %s %s: %s", status, logsafe.Value(r.Method), logsafe.Value(r.URL.Path), logsafe.Value(err.Error()))
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]string{"message": err.Error()})

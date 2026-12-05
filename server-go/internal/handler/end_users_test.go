@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
+	provvault "github.com/excalibase/provisioning-poc/pkg/vault"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -31,7 +33,7 @@ func (v signingKeyVault) Get(path string) (map[string]string, error) {
 	if data, ok := v[path]; ok {
 		return data, nil
 	}
-	return nil, errors.New("not found")
+	return nil, fmt.Errorf("%w: %s", provvault.ErrNotFound, path)
 }
 
 // authCall is what the auth stub saw of one request.
@@ -68,7 +70,11 @@ func newEndUsersFixture(t *testing.T, status int, answer string) *endUsersFixtur
 	t.Helper()
 	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	der, _ := x509.MarshalECPrivateKey(key)
-	vault := signingKeyVault{"pki/signing/private": {"key": string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}))}}
+	publicDER, _ := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	vault := signingKeyVault{
+		"pki/signing/private": {"key": string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}))},
+		"pki/signing/public":  {"key": string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: publicDER}))},
+	}
 	stub := &endUserAuth{status: status, answer: answer}
 	server := httptest.NewServer(stub)
 	t.Cleanup(server.Close)

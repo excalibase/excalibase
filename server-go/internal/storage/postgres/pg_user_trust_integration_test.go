@@ -76,7 +76,7 @@ func TestUserTrustRefusesWhatIsNotARecord(t *testing.T) {
 	if err := store.SaveUserTrust(ctx, trustRecord("nobody", trust.Full, trust.MethodAdmin, trust.ReasonAdminOverride), "admin"); err == nil {
 		t.Error("a decision for a user that does not exist was stored")
 	}
-	if _, err := store.db.Exec(`INSERT INTO user_trust (user_id, state, method, reason, check_version) VALUES ('u2','bogus','github','ok',1)`); err == nil {
+	if _, err := store.seed().Exec(`INSERT INTO user_trust (user_id, state, method, reason, check_version) VALUES ('u2','bogus','github','ok',1)`); err == nil {
 		t.Error("the database accepted an unknown state")
 	}
 	if got, _ := store.FindUserTrust(ctx, "u2"); got != nil {
@@ -119,11 +119,11 @@ func TestTrustAuditRefusesRowsThatAreNotDecisions(t *testing.T) {
 		"empty actor":    {"x", "", "full", "github", ""},
 	}
 	for name, args := range cases {
-		if _, err := store.db.Exec(insert, args...); err == nil {
+		if _, err := store.seed().Exec(insert, args...); err == nil {
 			t.Errorf("%s was accepted", name)
 		}
 	}
-	if _, err := store.db.Exec(insert, "gone-user", "", "full", "github", "system"); err != nil {
+	if _, err := store.seed().Exec(insert, "gone-user", "", "full", "github", "system"); err != nil {
 		t.Errorf("a decision for a user with no row any more was refused: %v", err)
 	}
 }
@@ -182,7 +182,7 @@ func TestUserTrustConcurrentSavesChain(t *testing.T) {
 
 func backdateUser(t *testing.T, store *Store, userID string, created time.Time) {
 	t.Helper()
-	if _, err := store.db.Exec(`UPDATE users SET created_at = $2 WHERE id = $1`, userID, created); err != nil {
+	if _, err := store.seed().Exec(`UPDATE users SET created_at = $2 WHERE id = $1`, userID, created); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -350,7 +350,7 @@ func (s *ProvisioningService) currentPrimary(ctx context.Context, inst *domain.D
 
 // clusterPrimary is the pod CloudNativePG reports as the project's primary.
 func clusterPrimary(ctx context.Context, client k8s.KubeClient, inst *domain.DatabaseInstance) (string, error) {
-	cluster, err := client.GetCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, inst.ProjectID+postgresClusterSuffix)
+	cluster, err := client.GetCRD(ctx, k8s.CNPGClusterGVR, inst.Namespace, inst.Infra.PostgresCluster())
 	if err != nil {
 		return "", fmt.Errorf("read cluster of %s: %w", inst.ProjectID, err)
 	}
@@ -413,7 +413,10 @@ const isMongoUserSQL = "EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles u 
 	"JOIN pg_roles g ON g.oid = m.roleid WHERE u.rolname = n AND NOT u.rolsuper AND g.rolname = '" +
 	config.DocumentDBMongoUsersGroup + "')"
 
-const notAMongoUserGuard = "IF NOT " + isMongoUserSQL + " THEN RAISE EXCEPTION 'not a Mongo user'; END IF; "
+// notAMongoUserMessage is what the guard raises, and what a caller looks for.
+const notAMongoUserMessage = "not a Mongo user"
+
+const notAMongoUserGuard = "IF NOT " + isMongoUserSQL + " THEN RAISE EXCEPTION '" + notAMongoUserMessage + "'; END IF; "
 
 func rotateMongoUserSQL(username, verifier string) string {
 	return mongoUserBlock(username, notAMongoUserGuard+

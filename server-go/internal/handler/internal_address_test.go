@@ -47,7 +47,7 @@ func customerRouterWithFlag(t *testing.T, role string, oneTime bool) chi.Router 
 	}}
 	port := 5432
 	store := &inMemoryInstanceStore{insts: map[string]*domain.DatabaseInstance{"p1": {
-		ProjectID: "p1", OrgID: "org1", Namespace: internalNS, DBType: domain.PostgreSQL, Status: "ACTIVE",
+		ProjectID: "p1", Infra: domain.NewInfraNames("p1"), OrgID: "org1", Namespace: internalNS, DBType: domain.PostgreSQL, Status: "ACTIVE",
 		Host: internalHostName, ReadOnlyHost: "p1-postgres-r.org1-p1.svc.cluster.local", Port: &port, DatabaseName: "app",
 		Username: "owner", SSLMode: "require", PoolerHost: "p1-pooler.org1-p1.svc.cluster.local",
 		MetricsEndpoint: "http://p1-postgres-1.org1-p1.svc.cluster.local:9187/metrics",

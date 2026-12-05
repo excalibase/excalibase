@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"net/http"
@@ -50,12 +51,14 @@ func startProjectPGImage(t *testing.T, image string) (*sql.DB, map[string]map[st
 	if err := imagepull.EnsureLocal(ctx, image); err != nil {
 		t.Fatal(err)
 	}
-	container, err := postgres.Run(ctx, image,
-		postgres.WithDatabase("tenant"),
-		postgres.WithUsername("postgres"),
-		postgres.WithPassword("postgres"),
-		pgready.Wait(),
-	)
+	container, err := containerstart.Start(ctx, func() (*postgres.PostgresContainer, error) {
+		return postgres.Run(ctx, image,
+			postgres.WithDatabase("tenant"),
+			postgres.WithUsername("postgres"),
+			postgres.WithPassword("postgres"),
+			pgready.Wait(),
+		)
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("start postgres: %v", err)
 	}

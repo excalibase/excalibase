@@ -26,6 +26,9 @@ const (
 	// SlowQueries is the slow-queries page and tool, and pg_stat_statements
 	// on the clusters it creates (EXC-654).
 	SlowQueries Feature = "slowqueries"
+	// Backfill runs a customer's UPDATE over a table in key-range batches with
+	// progress, stop and resume: a bulk write to their data (EXC-935).
+	Backfill Feature = "backfill"
 	// RequestMetrics is the request charts: graphql and auth scraped into
 	// per-project request, error and latency history (EXC-656).
 	RequestMetrics Feature = "requestmetrics"
@@ -67,6 +70,10 @@ const (
 	// DBAllowList is the per-project list of addresses that may reach the
 	// public database port, and its Studio card and MCP tools (EXC-665).
 	DBAllowList Feature = "dballowlist"
+	// DBGuard is per-database blocked addresses: administrators ban client
+	// addresses at one database's public port, rendered as a Cilium deny list,
+	// with its Studio card and MCP tool (EXC-923). Needs DB_EDGE_DATAPATH=cilium.
+	DBGuard Feature = "dbguard"
 	// DBReadAddress is a database's read-only address to its replicas, internal
 	// and on its own public port, and its Studio card (EXC-666).
 	DBReadAddress Feature = "dbreadaddress"
@@ -104,6 +111,10 @@ const (
 	// SitePreviews is a preview per branch or pull request of a site connected
 	// to git, at its own unguessable hostname, removed with its branch or PR (EXC-660).
 	SitePreviews Feature = "sitepreviews"
+	// AppPreviews is a preview per pull request of an app connected to git, run as a small
+	// container at its own unguessable hostname and removed with its pull request (EXC-660).
+	// It needs appgitbuilds too.
+	AppPreviews Feature = "apppreviews"
 	// FunctionInvoke is MCP's invoke_function. It is not a safeguard: code deployed to
 	// a project's functions can already read that project's function secrets and
 	// database URL and return them through its error text or logs. The flag only
@@ -201,6 +212,16 @@ const (
 	// old image back when the new one does not serve (EXC-751). Never changes a
 	// major. Off: nothing is updated automatically.
 	MaintenanceUpdates Feature = "maintenanceupdates"
+	// AppDiskRWOP makes a new app disk ReadWriteOncePod, so the scheduler itself
+	// refuses to run a second pod on the volume while the first is still
+	// terminating (EXC-917). The storage class must support it (a CSI driver;
+	// local-path does). Existing disks keep their mode until they are copied.
+	AppDiskRWOP Feature = "appdiskrwop"
+	// AppDiskPreparedSwitch gets everything ready before an app with a disk
+	// switches, so the gap while its one writer is swapped is only the stop and
+	// the start: the new image is pulled on the node, or the new container made,
+	// while the old copy still serves (EXC-917). Off: the old copy stops first.
+	AppDiskPreparedSwitch Feature = "appdiskpreparedswitch"
 	// AccessKeys makes a new personal access token an access key: a public ID
 	// beside a secret shown once (EXC-763). Off: new tokens stay "excb_"
 	// bearer tokens. Keys already minted keep authenticating either way.
@@ -218,6 +239,35 @@ const (
 	// own DNS record (EXC-921). By hand only, never automatic. Staff-only; off:
 	// the routes answer 404 and Studio shows no button.
 	DBIsolate Feature = "dbisolate"
+	// FailedRetry is POST /api/provision/{projectId}/retry: a project whose
+	// database failed to build and was rolled back builds it again, keeping its
+	// id, namespace and address, and Studio's "Try again" on it (EXC-762).
+	FailedRetry Feature = "failedretry"
+	// ProjectContainers opens the project container API: create a project empty,
+	// list what it holds, delete an empty one (EXC-764 P4). Off: no route is mounted
+	// and a prj- id is an unknown project everywhere.
+	ProjectContainers Feature = "projectcontainers"
+	// DocumentDBRealtime is realtime on DocumentDB projects (EXC-929): new
+	// DocumentDB projects decode logically, log whole old documents and run a
+	// document watcher; an existing one is set up by an explicit step that may
+	// restart its database once on a single host. Off: nothing is set up and
+	// no document watcher is started.
+	DocumentDBRealtime Feature = "documentdbrealtime"
+	// TunnelTemplate is the Cloudflare Tunnel connector template: a customer's
+	// own cloudflared beside their database, dialling out only (EXC-926).
+	TunnelTemplate Feature = "tunneltemplate"
+	// DocumentDBEngine serves a DocumentDB project to the engine as a document
+	// database (EXC-930): provisioning files the engine's own Mongo login, the
+	// gateway address and CA beside the project's Postgres record, and the vault
+	// answers the engine with it once the project declares its collections. Off:
+	// no login or record is made, and the engine keeps reading the Postgres
+	// record, as before.
+	DocumentDBEngine Feature = "documentdbengine"
+	// FunctionRuntimeDocker runs each project's edge-function runtime as a gVisor
+	// container on a single host, the counterpart of the cluster's per-project
+	// Deployment (EXC-965). Off: a single host runs no function runtime. On without
+	// gVisor on the engine, functions answer 503 and nothing runs unsandboxed.
+	FunctionRuntimeDocker Feature = "functionruntimedocker"
 	// StudioV2 is the cloud-console layout of Studio: new top bar, navigation
 	// and shared tables. Frontend only; the server just reports it (EXC-762).
 	StudioV2 Feature = "studio_v2"
@@ -225,7 +275,7 @@ const (
 
 // All is every declared feature; Studio is told the state of each.
 func All() []Feature {
-	return []Feature{MCP, Pipeline, AppStorage, MySQL, MySQLPITR, SlowQueries, RequestMetrics, Advisors, MetricsEndpoint, LogRetention, LogDrains, AuthOAuth, AuthOTP, AuthUser, AuthGuest, HostMetrics, SitesServer, AuthHooks, AuthMFA, DBAllowList, DBReadAddress, DBReadRole, DBHA, DBCopy, MajorUpgrade, TemplateCatalog, HostLogs, SingleHostBuilds, AppGitBuilds, LogDeletion, S3, SitePreviews, ProxyBlock, SignupGuard, OneTimeCredentials, WALArchiveAlert, FreeWALUpload, FunctionInvoke, StudioV2, AppRuntimeLogin, MCPConfirm, FunctionHTMLGuard, AppImagePin, CrashLoopGuard, SuspensionEmails, SelfHeal, NetMeter, LimitedTrial, BehaviourReview, AdminAnalytics, Credits, PlanBudget, CreditBurn, FreeLimits, MaintenanceUpdates, AccessKeys, ProjectStoreShadow, AttackView, DBIsolate}
+	return []Feature{MCP, Pipeline, AppStorage, MySQL, MySQLPITR, SlowQueries, Backfill, RequestMetrics, Advisors, MetricsEndpoint, LogRetention, LogDrains, AuthOAuth, AuthOTP, AuthUser, AuthGuest, HostMetrics, SitesServer, AuthHooks, AuthMFA, DBAllowList, DBGuard, DBReadAddress, DBReadRole, DBHA, DBCopy, MajorUpgrade, TemplateCatalog, HostLogs, SingleHostBuilds, AppGitBuilds, LogDeletion, S3, SitePreviews, AppPreviews, ProxyBlock, SignupGuard, OneTimeCredentials, WALArchiveAlert, FreeWALUpload, FunctionInvoke, StudioV2, AppRuntimeLogin, MCPConfirm, FunctionHTMLGuard, AppImagePin, CrashLoopGuard, SuspensionEmails, SelfHeal, NetMeter, LimitedTrial, BehaviourReview, AdminAnalytics, Credits, PlanBudget, CreditBurn, FreeLimits, MaintenanceUpdates, AccessKeys, ProjectStoreShadow, AttackView, FailedRetry, ProjectContainers, AppDiskRWOP, TunnelTemplate, DocumentDBEngine, FunctionRuntimeDocker, AppDiskPreparedSwitch, DocumentDBRealtime, DBIsolate}
 }
 
 type Flags interface {
@@ -279,6 +329,21 @@ func Require(flags Flags, feature Feature) func(http.Handler) http.Handler {
 				return
 			}
 			next.ServeHTTP(w, r)
+		})
+	}
+}
+
+// RequireAny answers a route as unmounted unless at least one of the features is on.
+func RequireAny(flags Flags, anyOf ...Feature) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			for _, feature := range anyOf {
+				if Enabled(r.Context(), flags, feature) {
+					next.ServeHTTP(w, r)
+					return
+				}
+			}
+			http.NotFound(w, r)
 		})
 	}
 }

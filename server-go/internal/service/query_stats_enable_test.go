@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -44,7 +45,7 @@ func TestEnableQueryStatsOnAClusterThatHasThemChangesNothing(t *testing.T) {
 func countCalls(mock *k8s.MockClient, prefix string) int {
 	n := 0
 	for _, call := range mock.Calls {
-		if len(call) >= len(prefix) && call[:len(prefix)] == prefix {
+		if strings.HasPrefix(call, prefix) {
 			n++
 		}
 	}

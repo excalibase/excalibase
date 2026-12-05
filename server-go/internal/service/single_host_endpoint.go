@@ -192,3 +192,30 @@ func (s *SingleHostEndpointService) SetAllowedSources(context.Context, string, d
 	}
 	return DBAllowListView{}, fmt.Errorf("%w: a single host publishes its database on 127.0.0.1 only; who may tunnel in is the host's SSH access", ErrDBEndpointUnsupported)
 }
+
+// Bans reports host-only: the database is on this host's loopback, or on every
+// interface by the operator's choice, and the host's firewall decides who may
+// reach it (EXC-923).
+func (s *SingleHostEndpointService) Bans(_ context.Context, projectID string) (DBBansView, error) {
+	if _, err := s.project(projectID); err != nil {
+		return DBBansView{}, err
+	}
+	return DBBansView{ProjectID: projectID, Mode: domain.DBBanModeHostOnly, Max: domain.MaxActiveDBBans, PublicEnabled: true, SingleHost: true}, nil
+}
+
+// AddBan is refused: a single host publishes no Service to carry a deny list.
+func (s *SingleHostEndpointService) AddBan(context.Context, string, domain.DBEndpointBan) (DBBansView, error) {
+	return DBBansView{}, s.banRefusal()
+}
+
+// RemoveBan is refused: a single host holds no bans.
+func (s *SingleHostEndpointService) RemoveBan(context.Context, string, string) (DBBansView, error) {
+	return DBBansView{}, s.banRefusal()
+}
+
+func (s *SingleHostEndpointService) banRefusal() error {
+	if s.everyInterface {
+		return fmt.Errorf("%w: this host publishes every database on all interfaces (DOCKER_DB_PUBLIC); block addresses with the host's firewall", ErrDBEndpointUnsupported)
+	}
+	return fmt.Errorf("%w: a single host publishes its database on 127.0.0.1 only; there is no public port to block addresses at", ErrDBEndpointUnsupported)
+}

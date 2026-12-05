@@ -156,7 +156,7 @@ func (r *lifecycleRig) outOfCreditPastGrace(t *testing.T) {
 	if err := r.zero.MarkZero(context.Background(), r.org); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.store.db.Exec(`UPDATE credit_zero_orgs SET since = now() - interval '7 days 1 minute' WHERE org_id = $1`, r.org); err != nil {
+	if _, err := r.store.seed().Exec(`UPDATE credit_zero_orgs SET since = now() - interval '7 days 1 minute' WHERE org_id = $1`, r.org); err != nil {
 		t.Fatal(err)
 	}
 	warnedLongAgo(t, r.store)
@@ -183,7 +183,7 @@ func (r *lifecycleRig) rows(t *testing.T) []creditzero.Paused {
 func (r *lifecycleRig) bigDatabase(t *testing.T, project string) {
 	t.Helper()
 	newDatabase(t, r.store, project, r.org)
-	if _, err := r.store.db.Exec(`UPDATE database_instances SET reserved_cpu_milli = 1500, reserved_memory_bytes = $2, created_at = now() WHERE project_id = $1`, project, int64(1536)<<20); err != nil {
+	if _, err := r.store.seed().Exec(`UPDATE database_instances SET reserved_cpu_milli = 1500, reserved_memory_bytes = $2, created_at = now() WHERE project_id = $1`, project, int64(1536)<<20); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -265,7 +265,7 @@ func (r *lifecycleRig) app(t *testing.T, project, id string) {
 	if err := apphost.NewPostgresAppStore(r.store.db).Create(app, 10); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.store.db.Exec(`UPDATE apps SET status = 'ACTIVE', doc = jsonb_set(doc, '{status}', '"ACTIVE"') WHERE project_id = $1 AND id = $2`, project, id); err != nil {
+	if _, err := r.store.seed().Exec(`UPDATE apps SET status = 'ACTIVE', doc = jsonb_set(doc, '{status}', '"ACTIVE"') WHERE project_id = $1 AND id = $2`, project, id); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -283,7 +283,7 @@ func TestCreditPausesARunningAppAndResumesItThroughTheRealLifecycle(t *testing.T
 	rig := newLifecycleRig(t, "zl3")
 	newDatabase(t, rig.store, "proj-zl3", rig.org)
 	rig.app(t, "proj-zl3", "app-big")
-	if _, err := rig.store.db.Exec(`UPDATE apps SET doc = jsonb_set(doc, '{replicas}', '6') WHERE id = 'app-big'`); err != nil {
+	if _, err := rig.store.seed().Exec(`UPDATE apps SET doc = jsonb_set(doc, '{replicas}', '6') WHERE id = 'app-big'`); err != nil {
 		t.Fatal(err)
 	}
 	rig.outOfCreditPastGrace(t)
@@ -313,7 +313,7 @@ func TestAUserStopBetweenTheReadAndTheCreditPauseIsNeverRestartedByCredit(t *tes
 	rig := newLifecycleRig(t, "zl4")
 	newDatabase(t, rig.store, "proj-zl4", rig.org)
 	rig.app(t, "proj-zl4", "app-big")
-	if _, err := rig.store.db.Exec(`UPDATE apps SET doc = jsonb_set(doc, '{replicas}', '6') WHERE id = 'app-big'`); err != nil {
+	if _, err := rig.store.seed().Exec(`UPDATE apps SET doc = jsonb_set(doc, '{replicas}', '6') WHERE id = 'app-big'`); err != nil {
 		t.Fatal(err)
 	}
 	rig.outOfCreditPastGrace(t)

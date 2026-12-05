@@ -2,12 +2,9 @@ package handler
 
 import (
 	"context"
-	"crypto/ecdsa"
 	"crypto/subtle"
-	"crypto/x509"
 	"database/sql"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -71,7 +68,9 @@ type FunctionHandler struct {
 	runtimeBudget storage.FunctionsRuntimeStore
 
 	// Per-project runtime fan-out
-	k8sClient     k8s.KubeClient
+	k8sClient k8s.KubeClient
+	// runtimeHost, when set, is where per-project runtimes live instead of the cluster k8sClient names.
+	runtimeHost   RuntimeHost
 	runtimeImage  string
 	runtimeSecret string
 	// corsStore is the per-project browser-origin allowlist (EXC-23).
@@ -97,11 +96,8 @@ type FunctionHandler struct {
 	rateBurst     int
 	ratePerSecond float64
 
-	// JWT signing public key cache. Fetched from vault path pki/signing/public
-	// on demand and refreshed every ~5 minutes. Protected by jwkMu.
-	jwkMu     sync.RWMutex
-	jwkKey    *ecdsa.PublicKey
-	jwkLoaded time.Time
+	// verifyKeys holds the published token-verification keys (the signing ring), picked by kid.
+	verifyKeys *verifierKeys
 
 	// expectedJWTIssuer, if non-empty, must match the JWT's `iss` claim
 	// exactly. Empty disables the check (leaves projectId-claim binding as
@@ -117,6 +113,9 @@ type FunctionHandler struct {
 	// schedulerDBFn resolves the pool the cron sync writes the excalibase
 	// schema's bookkeeping with: a login no customer SQL runs as (EXC-623).
 	schedulerDBFn func(ctx context.Context, projectID string) (*sql.DB, error)
+	// dueNotify wakes the due-work row of a project's scheduled functions
+	// when the platform adds to them (EXC-424); nil leaves them to the sweep.
+	dueNotify DueNotifier
 
 	// autoMigrate gates whether ApplySchema runs at deploy time. Default
 	// true; flip to false (EXCALIBASE_AUTO_MIGRATE=false) to defer migration
@@ -271,6 +270,7 @@ func (h *FunctionHandler) SetRuntimeProvisioningURL(url string) {
 // credentials (for EXCALIBASE_DB_URL) at function deploy time.
 func (h *FunctionHandler) SetVault(v vaultclient.VaultClient) {
 	h.vault = v
+	h.verifyKeys = newVerifierKeys(v, verifierKeysTTL, verifierKeysRetryGap, time.Now)
 }
 
 // SetProjectDBFn registers a resolver that returns a *sql.DB for the given
@@ -284,6 +284,11 @@ func (h *FunctionHandler) SetProjectDBFn(fn func(ctx context.Context, projectID 
 // which the deploy-time cron sync writes excalibase.excalibase_cron_jobs as.
 func (h *FunctionHandler) SetSchedulerDBFn(fn func(ctx context.Context, projectID string) (*sql.DB, error)) {
 	h.schedulerDBFn = fn
+}
+
+// SetDueNotifier registers the wake-up for the shared due-work table.
+func (h *FunctionHandler) SetDueNotifier(fn DueNotifier) {
+	h.dueNotify = fn
 }
 
 // HasProjectDB reports whether both project-database resolvers are wired.
@@ -332,7 +337,7 @@ func (h *FunctionHandler) runtimeClientFor(ctx context.Context, projectID string
 	}
 	shared, hasShared := h.clients[sharedClientKey]
 	h.clientMu.Unlock()
-	if hasShared && h.k8sClient == nil {
+	if hasShared && h.host() == nil {
 		// Shared-runtime (docker) mode. Nothing here had looked at the
 		// project, so a project the platform must not serve kept running its
 		// functions. The cost is one indexed read by primary key per call,
@@ -346,7 +351,7 @@ func (h *FunctionHandler) runtimeClientFor(ctx context.Context, projectID string
 	}
 
 	// Per-project path — need namespace and to ensure the runtime exists.
-	if h.k8sClient == nil {
+	if h.host() == nil {
 		return nil, fmt.Errorf("no runtime client available")
 	}
 	// Serving an org in good standing starts its runtime when there is none
@@ -385,13 +390,7 @@ func (h *FunctionHandler) runtimeClientFor(ctx context.Context, projectID string
 // newProjectClient builds a client for the project's in-namespace runtime
 // service, authenticated with the project-derived secret (SEC-C5).
 func (h *FunctionHandler) newProjectClient(projectID, namespace string) *edgefn.RuntimeClient {
-	var url string
-	if h.runtimeURLFn != nil {
-		url = h.runtimeURLFn(namespace)
-	} else {
-		url = fmt.Sprintf("http://deno-runtime.%s.svc.cluster.local:8000", namespace)
-	}
-	client := edgefn.NewRuntimeClient(url, edgefn.DeriveRuntimeSecret(h.runtimeSecret, projectID))
+	client := edgefn.NewRuntimeClient(h.runtimeURL(namespace), edgefn.DeriveRuntimeSecret(h.runtimeSecret, projectID))
 	client.SetRetryBudget(h.runtimeWait.retry)
 	return client
 }
@@ -1019,58 +1018,6 @@ func (h *FunctionHandler) Invoke(w http.ResponseWriter, r *http.Request) {
 	h.forwardToRuntime(w, r, fn, authStripped)
 }
 
-// jwkCacheTTL controls how long the public key is cached before we re-fetch
-// it from vault. 5 minutes is a reasonable balance — key rotation is rare,
-// and a stale key for 5 minutes during rotation is survivable.
-const jwkCacheTTL = 5 * time.Minute
-
-// loadSigningPublicKey fetches and caches the platform-wide ES256 public key
-// used by the auth service to sign project JWTs. Vault path: pki/signing/public
-// (PEM-encoded, same shape as vault.go:InitPKI writes).
-func (h *FunctionHandler) loadSigningPublicKey() (*ecdsa.PublicKey, error) {
-	h.jwkMu.RLock()
-	if h.jwkKey != nil && time.Since(h.jwkLoaded) < jwkCacheTTL {
-		key := h.jwkKey
-		h.jwkMu.RUnlock()
-		return key, nil
-	}
-	h.jwkMu.RUnlock()
-
-	h.jwkMu.Lock()
-	defer h.jwkMu.Unlock()
-	// Re-check in case another goroutine refreshed it while we were waiting.
-	if h.jwkKey != nil && time.Since(h.jwkLoaded) < jwkCacheTTL {
-		return h.jwkKey, nil
-	}
-
-	if h.vault == nil {
-		return nil, errors.New("vault not configured — cannot fetch signing key")
-	}
-	data, err := h.vault.Get("pki/signing/public")
-	if err != nil {
-		return nil, fmt.Errorf("fetch public key from vault: %w", err)
-	}
-	pemStr, ok := data["key"]
-	if !ok || pemStr == "" {
-		return nil, errors.New("pki/signing/public missing 'key' field")
-	}
-	block, _ := pem.Decode([]byte(pemStr))
-	if block == nil {
-		return nil, errors.New("invalid PEM in pki/signing/public")
-	}
-	pub, err := x509.ParsePKIXPublicKey(block.Bytes)
-	if err != nil {
-		return nil, fmt.Errorf("parse ec public key: %w", err)
-	}
-	ecPub, ok := pub.(*ecdsa.PublicKey)
-	if !ok {
-		return nil, fmt.Errorf("public key is not ECDSA (got %T)", pub)
-	}
-	h.jwkKey = ecPub
-	h.jwkLoaded = time.Now()
-	return ecPub, nil
-}
-
 // validateProjectJWT verifies an ES256 signature and binds the token to a
 // specific project. Returns the JWT scope (`authenticated`, `public`,
 // `service`, or empty for legacy password-flow tokens) so callers can apply
@@ -1100,17 +1047,10 @@ func (h *FunctionHandler) validateProjectJWT(tokenStr, expectedProjectID string)
 // verifyProjectClaims runs the gates validateProjectJWT documents and returns
 // the verified claims.
 func (h *FunctionHandler) verifyProjectClaims(tokenStr, expectedProjectID string) (jwt.MapClaims, error) {
-	key, err := h.loadSigningPublicKey()
-	if err != nil {
-		return nil, fmt.Errorf("load signing key: %w", err)
+	if h.verifyKeys == nil {
+		return nil, errors.New("vault not configured: cannot fetch signing keys")
 	}
-
-	token, err := jwt.Parse(tokenStr, func(t *jwt.Token) (interface{}, error) {
-		if _, ok := t.Method.(*jwt.SigningMethodECDSA); !ok {
-			return nil, fmt.Errorf("unexpected signing method %v", t.Header["alg"])
-		}
-		return key, nil
-	}, jwt.WithValidMethods([]string{"ES256"}))
+	token, err := jwt.Parse(tokenStr, h.verifyKeys.keyfunc, jwt.WithValidMethods([]string{"ES256"}))
 	if err != nil {
 		return nil, fmt.Errorf("parse/verify jwt: %w", err)
 	}

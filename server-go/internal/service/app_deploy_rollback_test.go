@@ -8,8 +8,11 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
@@ -257,6 +260,62 @@ func TestResume_ADeployWhoseSwitchWasNeverRecordedIsRolledBackNotWatched(t *test
 	}
 }
 
+func TestResume_ADeployStillPreparingItsSwitchFailsWithoutTouchingTheServingCopy(t *testing.T) {
+	app := sampleDeployApp()
+	svc, deploys, kube := newDeployTestService(t, app)
+	seedServingDeploy(t, deploys, app, "ghcr.io/acme/storefront:1.4.1")
+	deploy := seedUnfinishedDeploy(t, deploys, app, apphost.DeployStatusPending)
+	deploys.UpdateReport(deploy.ID, &apphost.DeployReport{Stage: apphost.StagePrepare})
+	if err := svc.ResumeRollouts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	failed := waitForDeployStatus(t, deploys, deploy.ID, apphost.DeployStatusFailed)
+	if len(kube.RollBacks) != 0 || len(kube.AppWorkloads) != 0 {
+		t.Errorf("nothing was switched, yet the serving copy was touched: rollbacks %v, workloads %v", kube.RollBacks, kube.AppWorkloads)
+	}
+	if !strings.Contains(failed.FailureReason, "interrupted") {
+		t.Errorf("reason %q", failed.FailureReason)
+	}
+	if report := failed.Spec.Report; report == nil || report.Rollback == nil || report.Rollback.Outcome != apphost.RollbackNotNeeded {
+		t.Errorf("report %+v: nothing was switched, so no rollback was needed", report)
+	}
+}
+
+func TestResume_APreparingDeployKeepsItsPreDeployResultAndIsNotRolledBack(t *testing.T) {
+	app := sampleDeployApp()
+	svc, deploys, kube := newDeployTestService(t, app)
+	seedServingDeploy(t, deploys, app, "ghcr.io/acme/storefront:1.4.1")
+	deploy := seedUnfinishedDeploy(t, deploys, app, apphost.DeployStatusPending)
+	zero := 0
+	run := &apphost.PreDeployRun{Status: apphost.PreDeploySucceeded, ExitCode: &zero, StartedAt: time.Now(), TimeoutSeconds: 300}
+	deploys.UpdateReport(deploy.ID, &apphost.DeployReport{Stage: apphost.StagePrepare, PreDeploy: run})
+	if err := svc.ResumeRollouts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	failed := waitForDeployStatus(t, deploys, deploy.ID, apphost.DeployStatusFailed)
+	if len(kube.RollBacks) != 0 {
+		t.Errorf("rolled back a deploy that never switched: %v", kube.RollBacks)
+	}
+	if report := failed.Spec.Report; report == nil || report.PreDeploy == nil || report.PreDeploy.Status != apphost.PreDeploySucceeded {
+		t.Errorf("the pre-deploy result was lost: %+v", report)
+	}
+}
+
+func TestResume_ARollingDeployStillShowingPrepareIsWatchedNotFailed(t *testing.T) {
+	app := sampleDeployApp()
+	svc, deploys, kube := newDeployTestService(t, app)
+	seedServingDeploy(t, deploys, app, "ghcr.io/acme/storefront:1.4.1")
+	deploy := seedUnfinishedDeploy(t, deploys, app, apphost.DeployStatusRolling)
+	deploys.UpdateReport(deploy.ID, &apphost.DeployReport{Stage: apphost.StagePrepare})
+	if err := svc.ResumeRollouts(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	waitForDeployStatus(t, deploys, deploy.ID, apphost.DeployStatusSucceeded)
+	if len(kube.RollBacks) != 0 {
+		t.Errorf("a deploy that had begun switching was rolled back: %v", kube.RollBacks)
+	}
+}
+
 func TestPreDeploy_TheReportSaysRolloutOnlyOnceTheSwitchHappened(t *testing.T) {
 	app := appWithPreDeploy()
 	svc, deploys, kube := newDeployTestService(t, app)
@@ -377,5 +436,22 @@ func TestRolloutFailure_ARestoredDeployThatNeverGetsHealthyIsReportedAsSuch(t *t
 	rollback := reportOf(t, deploys, failed.ID).Rollback
 	if rollback == nil || rollback.Outcome != apphost.RollbackFailed || !strings.Contains(rollback.Detail, "did not become healthy") {
 		t.Errorf("a restore that is not healthy is not a kept deploy: %+v", rollback)
+	}
+}
+
+func TestRolloutFailure_TheRestoredDiskClaimFollowsTheFlag(t *testing.T) {
+	app := sampleDiskApp()
+	app.Tier, app.Replicas = domain.Standard, 1
+	svc, deploys, kube := newDiskDeployService(t, app, 20)
+	svc.SetFeatureFlags(features.NewStatic(features.AppDiskRWOP))
+	seedServingDeploy(t, deploys, app, "ghcr.io/acme/storefront:1.4.1")
+	kube.AppRolloutErr[rolloutKey(app, testDeployNamespace)] = fmt.Errorf("%w: boom", k8s.ErrAppRollout)
+	returned, _ := svc.DeployApp(context.Background(), app.ProjectID, app.ID, "dev-1")
+	waitForDeployStatus(t, deploys, returned.ID, apphost.DeployStatusFailed)
+	if len(kube.RollBacks) != 1 || kube.RollBacks[0] == nil || kube.RollBacks[0].Disk == nil {
+		t.Fatalf("rollbacks %v", kube.RollBacks)
+	}
+	if got := kube.RollBacks[0].Disk.Spec.AccessModes[0]; got != corev1.ReadWriteOncePod {
+		t.Errorf("the restored workload's claim is %v", got)
 	}
 }

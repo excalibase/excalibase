@@ -6,9 +6,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/testcontainers/testcontainers-go"
@@ -16,6 +16,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerexec"
 	"github.com/excalibase/provisioning-poc/internal/testutil/pgready"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 )
@@ -46,9 +47,11 @@ func startPlatformServer(t *testing.T) *platformServer {
 	if err := imagepull.EnsureLocal(ctx, platformImage); err != nil {
 		t.Fatal(err)
 	}
-	container, err := tcpostgres.Run(ctx, platformImage,
-		tcpostgres.WithDatabase(platformDatabase), tcpostgres.WithUsername(bootstrapRole), tcpostgres.WithPassword(password),
-		pgready.Wait())
+	container, err := containerstart.Start(ctx, func() (*tcpostgres.PostgresContainer, error) {
+		return tcpostgres.Run(ctx, platformImage,
+			tcpostgres.WithDatabase(platformDatabase), tcpostgres.WithUsername(bootstrapRole), tcpostgres.WithPassword(password),
+			pgready.Wait())
+	}, containerstart.Terminate)
 	if err != nil {
 		t.Fatalf("start postgres: %v", err)
 	}
@@ -82,15 +85,9 @@ func (s *platformServer) applyRoleScript(password string) error {
 	}
 	command := []string{"sh", "-c", fmt.Sprintf("PGPASSWORD=%s PLATFORM_ROLE_PASSWORD=%s psql -h 127.0.0.1 -U %s -d %s -v ON_ERROR_STOP=1 -v role=%s -f /platform-db-role.sql 2>&1",
 		s.bootstrap, password, bootstrapRole, platformDatabase, platformRole)}
-	code, out, err := s.container.Exec(ctx, command)
+	code, out, err := containerexec.Run(ctx, s.container, command)
 	if err != nil || code != 0 {
-		var text strings.Builder
-		if out != nil {
-			buf := make([]byte, 4096)
-			n, _ := out.Read(buf)
-			text.Write(buf[:n])
-		}
-		return fmt.Errorf("role script: exit %d, %v: %s", code, err, text.String())
+		return fmt.Errorf("role script: exit %d, %v: %s", code, err, out)
 	}
 	return nil
 }

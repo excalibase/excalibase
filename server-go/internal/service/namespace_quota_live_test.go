@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/excalibase/provisioning-poc/internal/imagepull"
+	"github.com/excalibase/provisioning-poc/internal/testutil/containerstart"
 	"github.com/excalibase/provisioning-poc/internal/testutil/k3smirror"
 	"github.com/excalibase/provisioning-poc/internal/testutil/testimages"
 	"testing"
@@ -33,7 +34,9 @@ func TestLiveNamespaceQuotaFollowsTheOrgsPlan(t *testing.T) {
 	if err := imagepull.EnsureLocal(lab.ctx, appLiveK3s); err != nil {
 		t.Fatal(err)
 	}
-	container, err := k3s.Run(lab.ctx, appLiveK3s, k3smirror.Option())
+	container, err := containerstart.Start(lab.ctx, func() (*k3s.K3sContainer, error) {
+		return k3s.Run(lab.ctx, appLiveK3s, k3smirror.Option())
+	}, containerstart.Terminate)
 	testcontainers.CleanupContainer(t, container)
 	if err != nil {
 		t.Fatalf("k3s start: %v", err)

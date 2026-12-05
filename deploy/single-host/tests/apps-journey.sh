@@ -6,6 +6,7 @@
 # Needs from boot-smoke.sh: c ok ko DOCKER PORT T ORG PID W.
 
 APP_IMAGE=$(mirror_ref docker.io/library/busybox@sha256:bdf57e528e45e4433820e045b29b4597825a1c9e38353532d90a01445013f82e)
+NODE_IMAGE_EARLY=$(mirror_ref docker.io/library/node@sha256:0a7108bf6c7bf5de370ffb1a3ed6be93d405b43ff159f681a8d18c0e2bc2e402)
 API=https://studio.localhost:$PORT/api
 json() { python3 -c "import json,sys;d=json.load(sys.stdin);print($1)" 2>/dev/null; }
 # Lifecycle calls answer once the containers have moved: a stop waits out the app's grace period.
@@ -70,6 +71,41 @@ if [ -n "$AC" ]; then
 else
   ko "no app container to check the root filesystem on"
 fi
+
+echo "== apps: what an app writes to its disk cannot be run, where the engine can mount it noexec (EXC-844)"
+if [ -n "$AC" ]; then
+  mounted=$($DOCKER exec "$AC" sh -c 'grep " /data " /proc/mounts')
+  case "$mounted" in
+    *noexec*) ok "the disk is mounted noexec" ;;
+    *) if [ "$ENGINE" = docker ] && [ "${APP_SANDBOX:-}" = runsc ]; then
+         echo "NOTE docker under gVisor: the sandbox lists the disk without noexec ($mounted); EXC-844 does not claim gVisor"
+       else
+         ko "the disk is not mounted noexec: $mounted"
+       fi ;;
+  esac
+  refused=$($DOCKER exec "$AC" sh -c 'cp /bin/busybox /data/echo && /data/echo ran 2>&1; echo refused-$?')
+  case "$refused" in
+    *refused-126*) ok "a binary copied to the disk does not run" ;;
+    *) if [ "$ENGINE" = docker ] && [ "${APP_SANDBOX:-}" = runsc ]; then
+         echo "NOTE docker under gVisor: noexec is not honoured on the disk here ($refused); EXC-844 does not claim gVisor"
+       else
+         ko "a binary on the disk ran: $refused"
+       fi ;;
+  esac
+  $DOCKER exec "$AC" sh -c 'cp /bin/busybox /tmp/echo && /tmp/echo ran' | grep -q ran && ok "a binary copied to /tmp still runs" || ko "/tmp cannot run a binary"
+else
+  ko "no app container to check the disk on"
+fi
+# Stock runtimes with their HOME on the disk still start: nothing they need at start-up runs from it.
+PY_IMAGE=$(mirror_ref docker.io/library/python:3.13-alpine)
+for runtime in node python; do
+  if [ "$runtime" = node ]; then image=$NODE_IMAGE_EARLY; args='["node","-e","require(\"http\").createServer((q,s)=>s.end(\"ok\")).listen(8080)"]'; else image=$PY_IMAGE; args='["python","-m","http.server","8080"]'; fi
+  R=$(api -X POST "$API/projects/$PID/apps/" -d '{"name":"home-'"$runtime"'","image":"'"$image"'","port":8080,"healthCheckPath":"/","replicas":1,"env":[{"name":"HOME","kind":"literal","value":"/data"}],"args":'"$args"',"disk":{"mountPath":"/data","size":"1Gi"}}')
+  RID=$(echo "$R" | json 'd["id"]')
+  api -X POST "$API/projects/$PID/apps/$RID/deploy" >/dev/null
+  [ "$(wait_deploy "$PID" "$RID")" = succeeded ] && ok "a stock $runtime app with HOME on the disk starts" || ko "$runtime app with HOME on the disk: ${R:0:200} $(deploys "$PID" "$RID" | head -c 300)"
+  api -X DELETE "$API/projects/$PID/apps/$RID/" -d '{"confirmDeleteDisk":true}' -o /dev/null
+done
 
 echo "== apps: create_app through MCP answers the https URL the edge serves and allows that origin (EXC-606)"
 PAT=$(api -X POST "$API/auth/tokens/" -d "{\"name\":\"smoke-mcp\",\"projectId\":\"$PID\",\"scopes\":[\"read\",\"write\"]}" | json 'd["token"]')
@@ -152,6 +188,9 @@ starts=$($DOCKER exec "$AC" sh -c 'wc -l < /data/starts' 2>/dev/null | tr -d ' '
 [ "${starts:-0}" -ge 3 ] && ok "the disk kept data across 3 deploys ($starts starts)" || ko "disk lines: '$starts'"
 nets=$($DOCKER inspect "$AC" --format '{{range $k,$v := .NetworkSettings.Networks}}{{$k}} {{end}}')
 [ "$nets" = "excalibase-net-$PID " ] && ok "app on its project's network only" || ko "app networks: $nets"
+# EXC-844: the proxy runs as the app disk user, which must still write the host firewall's bridges file.
+$DOCKER exec excalibase-engine-proxy sh -c 'test -s /var/lib/excalibase-bridges/networks && touch /var/lib/excalibase-bridges/.probe && rm /var/lib/excalibase-bridges/.probe' \
+  && ok "the engine proxy writes the bridges volume" || ko "the engine proxy cannot write the bridges volume"
 rt=$($DOCKER inspect "$AC" --format '{{.HostConfig.Runtime}} {{.HostConfig.Memory}} {{.HostConfig.PidsLimit}}')
 echo "info: app runtime/memory/pids: $rt (sandbox: $APP_SANDBOX)"
 DBHOST=$($DOCKER ps --filter label=excalibase.managed=true --format '{{.Names}}' | grep -- '-postgres$' | head -1)
@@ -307,6 +346,27 @@ case "$said" in *WRONGPASS*) ok "the redis starter's arguments were expanded: th
 rm -f "$W/redis.pw" "$W/redis.cmd"
 $DOCKER inspect --format '{{.Config.Image}}' "$RC" 2>/dev/null | grep -q 'valkey/valkey@' && ok "the redis starter runs Valkey" || ko "the redis starter's image is not Valkey"
 remove_app "$RID"
+
+echo "== apps: the Cloudflare Tunnel connector template (EXC-926)"
+# A well-formed token for a tunnel that does not exist: the connector is made and fenced, never connected.
+( umask 077; printf '{"a":"%s","t":"%s","s":"%s"}' "$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')" \
+    "$(python3 -c 'import uuid;print(uuid.uuid4())')" "$(head -c 32 /dev/urandom | base64 | tr -d '\n')" | base64 | tr -d '\n' > "$W/tunnel.token"
+  printf '{"inputs":{"TUNNEL_TOKEN":"%s"}}' "$(cat "$W/tunnel.token")" > "$W/tunnel.body" )
+tcode=$(api -X POST "$API/projects/$PID/app-templates/cloudflare-tunnel/deploy" -d '{}' -o /dev/null -w '%{http_code}')
+[ "$tcode" = 400 ] && ok "the connector is refused without its token" || ko "deploy without a token answered $tcode"
+api -X POST "$API/projects/$PID/app-templates/cloudflare-tunnel/deploy" --data-binary "@$W/tunnel.body" > "$W/tunnel.json"
+TID=$(json 'd["apps"][0]["id"]' < "$W/tunnel.json")
+[ -n "$TID" ] && [ "$(json 'len(d.get("credentials") or [])' < "$W/tunnel.json")" = 0 ] && ok "the connector was accepted and shows nothing back" || ko "tunnel deploy: $(head -c 300 "$W/tunnel.json")"
+shape=$(api "$API/projects/$PID/apps/$TID/" | json '"%s %s %s" % (d.get("internal"), d.get("egress"), d.get("url") or "-")')
+[ "$shape" = "True cloudflare-tunnel -" ] && ok "the connector is internal, fenced and has no URL" || ko "connector shape: $shape"
+tc=
+for i in $(seq 40); do tc=$($DOCKER ps -a -q --filter "label=excalibase.app=$TID" --filter label=excalibase.component=app | head -1); [ -n "$tc" ] && break; sleep 3; done
+published=$([ -n "$tc" ] && $DOCKER inspect "$tc" --format '{{len .HostConfig.PortBindings}} {{.HostConfig.PublishAllPorts}}')
+[ "$published" = "0 false" ] && ok "the connector's container publishes no port" || ko "connector container '$tc' publishes: '$published'"
+wait_deploy "$PID" "$TID" > /dev/null
+no_platform_log_has "$W/tunnel.token" && ok "the tunnel token is in no platform log" || ko "the tunnel token leaked into a log (or was empty)"
+rm -f "$W/tunnel.token" "$W/tunnel.body" "$W/tunnel.json"
+remove_app "$TID"
 
 echo "== apps: another project cannot reach this one"
 # The single host's one organisation is on the Free plan, one project; the operator raises it.

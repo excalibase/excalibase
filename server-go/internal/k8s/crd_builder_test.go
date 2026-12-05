@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"encoding/json"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -14,7 +15,7 @@ const (
 
 func TestBuildPostgreSQLClusterFree(t *testing.T) {
 	obj := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
-		ProjectID: "test-db",
+		ProjectID: "test-db", Infra: domain.NewInfraNames("test-db"),
 		Namespace: "org-test-db",
 		Tier:      config.TierConfig{Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5"},
 	})
@@ -38,7 +39,7 @@ func TestBuildPostgreSQLClusterFree(t *testing.T) {
 
 func TestBuildPostgreSQLClusterStandard(t *testing.T) {
 	obj := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
-		ProjectID: "duke-db",
+		ProjectID: "duke-db", Infra: domain.NewInfraNames("duke-db"),
 		Namespace: "exca-duke-db",
 		Tier:      config.TierConfig{Instances: 3, StorageSize: "50Gi", Memory: "4Gi", CPU: "2"},
 		Backup:    &BackupOpts{Schedule: testCronSchedule, RetentionDays: 30},
@@ -84,7 +85,7 @@ func TestBuildPostgreSQLClusterStandard(t *testing.T) {
 
 func TestBuildPostgreSQLClusterJSON(t *testing.T) {
 	obj := BuildPostgreSQLCluster(PostgreSQLClusterOpts{
-		ProjectID: "json-test",
+		ProjectID: "json-test", Infra: domain.NewInfraNames("json-test"),
 		Namespace: "ns",
 		Tier:      config.TierConfig{Instances: 1, StorageSize: "5Gi", Memory: "512Mi", CPU: "0.5"},
 	})
@@ -97,12 +98,12 @@ func TestBuildPostgreSQLClusterJSON(t *testing.T) {
 }
 
 func TestFirstScheduledBackupStartsImmediately(t *testing.T) {
-	builders := map[bool]func(string, string, string) (*unstructured.Unstructured, error){
+	builders := map[bool]func(domain.InfraNames, string, string) (*unstructured.Unstructured, error){
 		false: BuildScheduledBackup,
 		true:  BuildFirstScheduledBackup,
 	}
 	for want, build := range builders {
-		obj, err := build("duke-db", "exca-duke-db", testCronSchedule)
+		obj, err := build(domain.NewInfraNames("duke-db"), "exca-duke-db", testCronSchedule)
 		if err != nil {
 			t.Fatalf("build: %v", err)
 		}
@@ -113,7 +114,7 @@ func TestFirstScheduledBackupStartsImmediately(t *testing.T) {
 }
 
 func TestBuildScheduledBackup(t *testing.T) {
-	obj, err := BuildScheduledBackup("duke-db", "exca-duke-db", testCronSchedule)
+	obj, err := BuildScheduledBackup(domain.NewInfraNames("duke-db"), "exca-duke-db", testCronSchedule)
 	if err != nil {
 		t.Fatalf("BuildScheduledBackup: %v", err)
 	}

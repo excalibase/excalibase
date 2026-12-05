@@ -160,6 +160,14 @@ type ProvisioningService struct {
 	credVerifier RoleCredentialVerifier
 	// flags are the dark-feature switches; nil reads as all off.
 	flags features.Flags
+	// documentPermissions are the saved permissions a DocumentDB declaration is judged against.
+	documentPermissions DocumentPermissionSource
+	// documentSync remembers what the engine-record sync last said of each project.
+	documentSync documentSyncState
+	// documentRecordBudget replaces the default time one project's record work may take; tests only.
+	documentRecordBudget time.Duration
+	// syncLog is where the sync reports; log.Printf unless a test replaces it.
+	syncLog func(format string, args ...any)
 	// mongoIdentWait bounds the wait for a Mongo user's peer line to load (EXC-427).
 	mongoIdentWait identWait
 
@@ -176,6 +184,12 @@ type ProvisioningService struct {
 	deletionObservers []DeletionObserver
 	// credentialObservers are told when a role's password is replaced.
 	credentialObservers []CredentialObserver
+
+	// retryAttempts and projectAudit keep the attempts at retrying a failed
+	// project and their audit (EXC-762); without both a retry is refused.
+	retryAttempts storage.RetryAttemptStore
+	projectAudit  storage.ProjectAuditStore
+	retryClock    func() time.Time
 
 	// defaultDeploymentMode stamps inst.DeploymentMode at provision time
 	// for the k8s + docker pipelines. Empty falls back
@@ -759,6 +773,7 @@ func (s *ProvisioningService) prepareProvisioning(ctx context.Context, req *doma
 	namespace := fmt.Sprintf("%s-%s", req.OrgID, projectRef)
 	inst := &domain.DatabaseInstance{
 		ProjectID:      projectRef,
+		Infra:          domain.NewInfraNames(projectRef),
 		ProjectName:    req.ProjectName,
 		OrgID:          req.OrgID,
 		OwnerID:        req.OwnerID,
@@ -829,7 +844,7 @@ func (s *ProvisioningService) admitDatabase(ctx context.Context, req *domain.Pro
 		return nil, "", err
 	}
 	if s.k8sClient != nil {
-		if err := s.checkClusterCapacity(tier); err != nil {
+		if err := s.checkClusterCapacity(tier, req.DocumentDB && s.documentDBRealtimeOn(ctx)); err != nil {
 			return nil, "", err
 		}
 	}
@@ -1161,7 +1176,7 @@ func applyProvisioningResult(inst *domain.DatabaseInstance, req domain.Provision
 		// MOCO's metrics are scraped through its PodMonitors, not this field.
 		return
 	}
-	inst.MetricsEndpoint = fmt.Sprintf("http://%s-postgres-1.%s.svc.cluster.local:9187/metrics", req.ProjectName, inst.Namespace)
+	inst.MetricsEndpoint = fmt.Sprintf("http://%s.%s.svc.cluster.local:9187/metrics", inst.Infra.PostgresPrimaryPod(), inst.Namespace)
 }
 
 var (
@@ -1986,7 +2001,9 @@ var errNotEnoughCapacity = errors.New("not enough capacity right now — try aga
 // we log and let the provision proceed — better to fail at WAITING_FOR_READY
 // than block on a flaky API call. This is the only place we trade hard
 // enforcement for a soft warning; everywhere else upstream errors are fatal.
-func (s *ProvisioningService) checkClusterCapacity(tier config.TierConfig) error {
+// A DocumentDB project set up for realtime runs a document watcher beside
+// them (documentWatcher).
+func (s *ProvisioningService) checkClusterCapacity(tier config.TierConfig, documentWatcher bool) error {
 	cap, err := s.k8sClient.GetClusterCapacity(context.Background())
 	if err != nil {
 		log.Printf("WARN: cluster capacity lookup failed (proceeding anyway): %v", err)
@@ -1995,7 +2012,11 @@ func (s *ProvisioningService) checkClusterCapacity(tier config.TierConfig) error
 	// Stamp the configured headroom % so FreeCPUMilli / FreeMemBytes
 	// account for our extra safety buffer on top of kubelet's Allocatable.
 	cap.HeadroomPercent = s.capacityHeadroomPercent
-	if err := requirePodSlots(cap, int64(max(tier.Instances, 1)+projectSidecarPods), "provision tier "+tier.CPUString()); err != nil {
+	pods := int64(max(tier.Instances, 1) + projectSidecarPods)
+	if documentWatcher {
+		pods++
+	}
+	if err := requirePodSlots(cap, pods, "provision tier "+tier.CPUString()); err != nil {
 		return err
 	}
 	// Allocatable=0 means we couldn't read node status (mock or stale API
@@ -2009,6 +2030,10 @@ func (s *ProvisioningService) checkClusterCapacity(tier config.TierConfig) error
 	if err != nil {
 		log.Printf("WARN: tier resource parse failed (proceeding anyway): %v", err)
 		return nil
+	}
+	if documentWatcher {
+		cpu += documentWatcherCPUMilli
+		mem += documentWatcherMemBytes
 	}
 
 	if cap.FreeCPUMilli() < cpu {

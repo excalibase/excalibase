@@ -90,6 +90,10 @@ type AppWorkload struct {
 	dropHostCertificate bool
 	// Disk is the app's persistent volume claim; nil when it has no disk.
 	Disk *corev1.PersistentVolumeClaim
+	// PreparedSwitch asks a runtime that stops the old copy of a disk app before the new one
+	// runs to get everything else ready first (EXC-917): the new containers are created, or the
+	// image pulled, while the old copy still serves. Set by the deploy, not by the renderer.
+	PreparedSwitch bool
 	// Limits are the plan limits the workload was rendered with; a single host
 	// enforces them itself, from this.
 	Limits config.PlanLimits
@@ -125,6 +129,11 @@ type AppRenderOptions struct {
 	// DiskStorageClass is the tenant storage class an app disk is made on;
 	// empty is the cluster's default, as for a database.
 	DiskStorageClass string
+	// DiskReadWriteOncePod makes a new disk claim ReadWriteOncePod (EXC-917); the storage class must support it.
+	DiskReadWriteOncePod bool
+	// FastSwitchProbes probes an app with a disk every second until it serves, then every two
+	// seconds, so it is routed the moment it can answer after its old copy stopped (EXC-917).
+	FastSwitchProbes bool
 	// TmpPercent sizes the scratch /tmp, in memory, as a percent of the app's
 	// memory limit (1..100). The root filesystem is read-only, so this and the
 	// disk are the only places an app can write.
@@ -181,12 +190,17 @@ func RenderAppWorkload(namespace string, app *apphost.App, resolver Resolver, op
 	}
 	deployment.Annotations = map[string]string{appDeployAnnotation: opts.DeployID}
 	limitEgress(deployment, opts.Limits)
-	disk, err := buildAppDisk(namespace, app, opts.DiskStorageClass)
+	disk, err := buildAppDisk(namespace, app, opts.DiskStorageClass, DiskAccessMode(opts.DiskReadWriteOncePod))
 	if err != nil {
 		return nil, err
 	}
 	if disk != nil {
 		mountAppDisk(deployment, disk, app.Disk.MountPath)
+		if opts.FastSwitchProbes {
+			if err := useFastSwitchProbes(deployment); err != nil {
+				return nil, err
+			}
+		}
 	}
 	diskPath := ""
 	if disk != nil {
@@ -470,7 +484,7 @@ func buildAppDeployment(
 			Selector:        &metav1.LabelSelector{MatchLabels: appSelectorLabels(app)},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{
-					Labels:      appLabels(app),
+					Labels:      withSlotLabel(appLabels(app), SlotBlue),
 					Annotations: map[string]string{appConfigHashAnnotation: hash},
 				},
 				Spec: corev1.PodSpec{
@@ -581,7 +595,6 @@ func appLifecycle() *corev1.Lifecycle {
 // crashes right after opening its port does not read as deployed.
 const appMinReadySeconds = 10
 
-// appReadinessProbe checks the declared port when no health path is given, never an invented path.
 // appProbePort is the HTTP port, or an internal service's first internal port;
 // validation guarantees an internal service has one.
 func appProbePort(app *apphost.App) int {
@@ -591,10 +604,12 @@ func appProbePort(app *apphost.App) int {
 	return app.Port
 }
 
+// appReadinessProbe checks the declared port when no health path is given, never an invented path;
+// a health path is fetched over HTTP on the probe port.
 func appReadinessProbe(app *apphost.App) *corev1.Probe {
 	handler := corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt(appProbePort(app))}}
 	if app.HealthCheckPath != "" {
-		handler = corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: app.HealthCheckPath, Port: intstr.FromInt(app.Port)}}
+		handler = corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{Path: app.HealthCheckPath, Port: intstr.FromInt(appProbePort(app))}}
 	}
 	return &corev1.Probe{
 		ProbeHandler:        handler,

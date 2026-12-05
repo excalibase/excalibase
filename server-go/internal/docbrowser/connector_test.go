@@ -101,6 +101,7 @@ func newConnectorFixture(t *testing.T) *connectorFixture {
 		projects: fakeProjects{inst: &domain.DatabaseInstance{
 			ProjectID: connProject, Namespace: connNamespace, Host: connHost,
 			DocumentDB: true, Status: "ACTIVE", DeploymentMode: domain.ModeK8s,
+			Infra: domain.NewInfraNames(connProject),
 		}},
 		vault: &fakeVault{creds: map[string]map[string]string{
 			"projects/" + connProject + "/credentials/docbrowser": {"username": "excalibase_docbrowser", "password": "app-secret"},
@@ -203,6 +204,7 @@ func TestConnectorKeepsABoundedNumberOfClients(t *testing.T) {
 	for _, id := range []string{"p1", "p2", "p3"} {
 		inst := *f.projects.inst
 		inst.ProjectID, inst.Namespace = id, "ns-"+id
+		inst.Infra = domain.NewInfraNames(id)
 		c.projects = fakeProjects{inst: &inst}
 		f.vault.creds["projects/"+id+"/credentials/docbrowser"] = map[string]string{"username": "u", "password": "p"}
 		f.cluster.secrets["ns-"+id+"/"+id+"-postgres-ca"] = map[string][]byte{"ca.crt": testCAPEM(t)}

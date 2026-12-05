@@ -3,6 +3,7 @@ package k8s
 import (
 	"errors"
 	"fmt"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"strconv"
 	"time"
 
@@ -47,6 +48,16 @@ const (
 // a Standard → Free move is a restore into a new Free project (ADR 0041).
 var ErrMySQLScaleDown = errors.New("a MySQL project cannot run fewer instances; restore it into a new project on the smaller plan instead")
 
+// copiesScaleDown is ErrMySQLScaleDown for a copies change, where a restore is
+// no way out (it keeps the copies): the way that works is a new database.
+type copiesScaleDown struct{}
+
+func (copiesScaleDown) Error() string {
+	return "MOCO cannot remove copies from a running MySQL database, so it keeps the copies it has; to run one copy, create a new database with one copy and copy the data across"
+}
+
+func (copiesScaleDown) Is(target error) bool { return target == ErrMySQLScaleDown }
+
 // MySQLClusterOpts is what a project's MySQLCluster is built from.
 type MySQLClusterOpts struct {
 	ProjectID    string
@@ -61,35 +72,35 @@ type MySQLClusterOpts struct {
 }
 
 // MySQLClusterName is the project's MySQLCluster.
-func MySQLClusterName(projectID string) string { return projectID + mysqlClusterSuffix }
+func MySQLClusterName(names domain.InfraNames) string { return names.MySQLCluster() }
 
 // MySQLConfigName is the ConfigMap of mysqld settings the cluster reads.
-func MySQLConfigName(projectID string) string { return MySQLClusterName(projectID) + "-mycnf" }
+func MySQLConfigName(names domain.InfraNames) string { return names.MySQLCluster() + "-mycnf" }
 
 // MySQLPodName is instance n of the project's cluster.
-func MySQLPodName(projectID string, n int64) string {
-	return fmt.Sprintf("moco-%s-%d", MySQLClusterName(projectID), n)
+func MySQLPodName(names domain.InfraNames, n int64) string {
+	return fmt.Sprintf("moco-%s-%d", names.MySQLCluster(), n)
 }
 
 // MySQLDataClaimPrefix starts the name of every data volume of the
 // project's cluster: <claim>-moco-<cluster>-<n>, the StatefulSet's naming.
-func MySQLDataClaimPrefix(projectID string) string {
-	return mysqlDataClaim + "-moco-" + MySQLClusterName(projectID) + "-"
+func MySQLDataClaimPrefix(names domain.InfraNames) string {
+	return mysqlDataClaim + "-moco-" + names.MySQLCluster() + "-"
 }
 
 // MySQLPodSelector matches every instance of the project's cluster.
-func MySQLPodSelector(projectID string) string {
-	return "app.kubernetes.io/name=mysql,app.kubernetes.io/created-by=moco,app.kubernetes.io/instance=" + MySQLClusterName(projectID)
+func MySQLPodSelector(names domain.InfraNames) string {
+	return "app.kubernetes.io/name=mysql,app.kubernetes.io/created-by=moco,app.kubernetes.io/instance=" + names.MySQLCluster()
 }
 
 // MySQLPrimaryHost is the read-write Service MOCO points at the primary.
-func MySQLPrimaryHost(projectID, namespace string) string {
-	return fmt.Sprintf("moco-%s-primary.%s.svc.cluster.local", MySQLClusterName(projectID), namespace)
+func MySQLPrimaryHost(names domain.InfraNames, namespace string) string {
+	return fmt.Sprintf("moco-%s-primary.%s.svc.cluster.local", names.MySQLCluster(), namespace)
 }
 
 // MySQLReplicaHost is the read-only Service over the replicas.
-func MySQLReplicaHost(projectID, namespace string) string {
-	return fmt.Sprintf("moco-%s-replica.%s.svc.cluster.local", MySQLClusterName(projectID), namespace)
+func MySQLReplicaHost(names domain.InfraNames, namespace string) string {
+	return fmt.Sprintf("moco-%s-replica.%s.svc.cluster.local", names.MySQLCluster(), namespace)
 }
 
 func validateMySQLOpts(opts MySQLClusterOpts) error {
@@ -110,7 +121,7 @@ func BuildMySQLCluster(opts MySQLClusterOpts) (*unstructured.Unstructured, error
 	if err := validateMySQLOpts(opts); err != nil {
 		return nil, err
 	}
-	name := MySQLClusterName(opts.ProjectID)
+	name := MySQLClusterName(domain.NewInfraNames(opts.ProjectID))
 	cluster := &unstructured.Unstructured{Object: map[string]interface{}{
 		"apiVersion": mocoAPIVersion,
 		"kind":       "MySQLCluster",
@@ -120,7 +131,7 @@ func BuildMySQLCluster(opts MySQLClusterOpts) (*unstructured.Unstructured, error
 			"labels":    map[string]interface{}{"excalibase.io/project": opts.ProjectID},
 		},
 		"spec": map[string]interface{}{
-			"mysqlConfigMapName": MySQLConfigName(opts.ProjectID),
+			"mysqlConfigMapName": MySQLConfigName(domain.NewInfraNames(opts.ProjectID)),
 			"podTemplate": map[string]interface{}{
 				"spec": map[string]interface{}{
 					"containers": []interface{}{map[string]interface{}{"name": "mysqld", "image": opts.Image}},
@@ -283,7 +294,7 @@ func BuildMySQLConfig(opts MySQLClusterOpts) (*unstructured.Unstructured, error)
 		"apiVersion": "v1",
 		"kind":       "ConfigMap",
 		"metadata": map[string]interface{}{
-			"name":      MySQLConfigName(opts.ProjectID),
+			"name":      MySQLConfigName(domain.NewInfraNames(opts.ProjectID)),
 			"namespace": opts.Namespace,
 			"labels":    map[string]interface{}{"excalibase.io/project": opts.ProjectID},
 		},
@@ -427,4 +438,34 @@ func MySQLClusterResources(cluster *unstructured.Unstructured) (cpu, memory stri
 	}
 	limits, _, _ := unstructured.NestedStringMap(mysqld, "resources", "limits")
 	return limits["cpu"], limits["memory"]
+}
+
+// WithMySQLCopies is a copy of the cluster running that many instances and
+// nothing else changed: the replicas and the one-per-node spread. MOCO elects by
+// a majority, so the count is odd, and it cannot remove replicas (EXC-953).
+func WithMySQLCopies(cluster *unstructured.Unstructured, copies int) (*unstructured.Unstructured, error) {
+	current, _, _ := unstructured.NestedInt64(cluster.Object, "spec", "replicas")
+	if int64(copies) < current {
+		return nil, copiesScaleDown{}
+	}
+	if copies < 1 || copies%2 == 0 {
+		return nil, fmt.Errorf("MOCO runs 1, 3 or 5 instances; %d was asked for", copies)
+	}
+	out := cluster.DeepCopy()
+	podSpec, _, _ := unstructured.NestedMap(out.Object, "spec", "podTemplate", "spec")
+	if podSpec == nil {
+		return nil, fmt.Errorf("cluster %s has no pod template", cluster.GetName())
+	}
+	if copies > 1 {
+		podSpec["affinity"] = mysqlOneInstancePerNode(out.GetName())
+	} else {
+		delete(podSpec, "affinity")
+	}
+	if err := unstructured.SetNestedMap(out.Object, podSpec, "spec", "podTemplate", "spec"); err != nil {
+		return nil, err
+	}
+	if err := unstructured.SetNestedField(out.Object, int64(copies), "spec", "replicas"); err != nil {
+		return nil, err
+	}
+	return out, nil
 }

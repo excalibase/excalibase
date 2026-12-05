@@ -26,6 +26,7 @@ const (
 	OperationTLSChange     ProjectOperation = "TLS setting change"
 	OperationAllowList     ProjectOperation = "allow-list change"
 	OperationIsolation     ProjectOperation = "address isolation"
+	OperationBanChange     ProjectOperation = "blocked address change"
 	OperationRollbackRetry ProjectOperation = "rollback retry"
 	// OperationWatcherRestart redeploys a running project's CDC watcher onto a renewed certificate.
 	OperationWatcherRestart ProjectOperation = "watcher restart"

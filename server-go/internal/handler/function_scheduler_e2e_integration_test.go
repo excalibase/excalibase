@@ -68,6 +68,7 @@ func TestFunctionScheduler_ScheduleAndCancelEndToEnd(t *testing.T) {
 
 	runtime := startSchedulerE2ERuntime(t, map[string]string{
 		"RUNTIME_SECRET":              edgefn.DeriveRuntimeSecret(schedulerE2EMaster, wiringProjectID),
+		"RUNTIME_SECRET_FROM_ENV":     "1",
 		"EXCALIBASE_DB_URL":           fmt.Sprintf("postgres://tenant_owner:owner-pass@%s:%s/tenant?sslmode=disable", owner["host"], owner["port"]),
 		"EXCALIBASE_PROVISIONING_URL": provisioning.URL,
 	})

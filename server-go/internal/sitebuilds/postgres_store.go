@@ -82,8 +82,8 @@ func (s *PostgresStore) SaveConnection(ctx context.Context, connection *Connecti
 	settings := connection.Settings
 	result, err := s.db.ExecContext(ctx, `INSERT INTO site_git_connections
 		(site_id, project_id, provider, installation_id, repository_id, repository, branch, root_dir, install_command,
-		 build_command, output_dir, node_version, build_framework, build_env, connected_by, created_at, updated_at)
-		SELECT id, project_id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW(), NOW() FROM sites WHERE id = $1 AND project_id = $2
+		 build_command, output_dir, node_version, build_framework, build_env, connected_by, created_at, updated_at, container_id)
+		SELECT id, project_id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, NOW(), NOW(), container_id FROM sites WHERE id = $1 AND project_id = $2
 		ON CONFLICT (site_id) DO UPDATE SET provider = EXCLUDED.provider, installation_id = EXCLUDED.installation_id,
 		  repository_id = EXCLUDED.repository_id, repository = EXCLUDED.repository, branch = EXCLUDED.branch,
 		  root_dir = EXCLUDED.root_dir, install_command = EXCLUDED.install_command, build_command = EXCLUDED.build_command,
@@ -227,8 +227,8 @@ func (s *PostgresStore) SaveSignIn(ctx context.Context, stateHash string, signIn
 	if _, err := s.db.ExecContext(ctx, `DELETE FROM site_git_states WHERE expires_at < NOW()`); err != nil {
 		return fmt.Errorf("clear expired sign-ins: %w", err)
 	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO site_git_states (state_hash, user_id, project_id, site_id, app_id, browser_hash, expires_at)
-		VALUES ($1, $2, $3, NULLIF($4, ''), NULLIF($5, ''), $6, $7)`,
+	_, err := s.db.ExecContext(ctx, `INSERT INTO site_git_states (state_hash, user_id, project_id, site_id, app_id, browser_hash, expires_at, container_id)
+		VALUES ($1, $2, $3, NULLIF($4, ''), NULLIF($5, ''), $6, $7, (SELECT container_id FROM database_instances WHERE project_id = $3))`,
 		stateHash, signIn.UserID, signIn.ProjectID, signIn.SiteID, signIn.AppID, signIn.BrowserHash, expires)
 	if err != nil {
 		return fmt.Errorf("record the sign-in: %w", err)
@@ -331,7 +331,7 @@ func (s *PostgresStore) SetVisibleSecrets(ctx context.Context, projectID string,
 		return fmt.Errorf("hide secrets from builds: %w", err)
 	}
 	for _, name := range names {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO site_build_visible_secrets (project_id, name, marked_by) VALUES ($1, $2, $3)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO site_build_visible_secrets (project_id, name, marked_by, container_id) VALUES ($1, $2, $3, (SELECT container_id FROM database_instances WHERE project_id = $1))
 			ON CONFLICT DO NOTHING`, projectID, name, actor); err != nil {
 			return fmt.Errorf("show a secret to builds: %w", err)
 		}

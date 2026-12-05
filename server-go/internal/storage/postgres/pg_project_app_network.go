@@ -28,8 +28,8 @@ func (s *Store) GetAppPrivateNetwork(ctx context.Context, projectID string) (boo
 // SetAppPrivateNetwork records the project's setting.
 func (s *Store) SetAppPrivateNetwork(ctx context.Context, projectID string, enabled bool) error {
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO project_app_network (project_id, private_network, updated_at)
-VALUES ($1, $2, $3)
+INSERT INTO project_app_network (project_id, private_network, updated_at, container_id)
+VALUES ($1, $2, $3, (SELECT container_id FROM database_instances WHERE project_id = $1))
 ON CONFLICT (project_id) DO UPDATE SET
     private_network = EXCLUDED.private_network,
     updated_at      = EXCLUDED.updated_at`,

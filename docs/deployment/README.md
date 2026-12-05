@@ -58,7 +58,7 @@ These apply to every matrix. Matrix-specific pages cover the rest.
 
 | Variable | Required | Default | Purpose |
 |---|---|---|---|
-| `DEPLOYMENT_MODE` | no | `selfhosted` | `selfhosted` or `cloud`. Cloud serves no admin console unless `ADMIN_HOST` is set; with it, `ADMIN_ACCESS_TEAM_DOMAIN` and `ADMIN_ACCESS_AUD` are required or it refuses to start |
+| `DEPLOYMENT_MODE` | no | `selfhosted` | exactly `selfhosted` or `cloud` (any other value, even `Cloud` or an empty string, stops the boot); unset means `selfhosted`. Cloud serves no admin console unless `ADMIN_HOST` is set; with it, `ADMIN_ACCESS_TEAM_DOMAIN` and `ADMIN_ACCESS_AUD` are required or it refuses to start |
 | `PORT` | no | `24005` | Internal listener for in-cluster callers; X-Forwarded-For is ignored |
 | `PUBLIC_PORT` | **yes** | — | Listener only the edge reaches; must differ from `PORT`. The server refuses to start without it. |
 | `TRUSTED_PROXY_CIDRS` | **yes** | — | The edge's addresses; the public listener believes X-Forwarded-For only from them. |
@@ -77,3 +77,4 @@ These apply to every matrix. Matrix-specific pages cover the rest.
 | `DENO_RUNTIME_SECRET` | yes (for edge functions) | — | HMAC secret between platform and Deno runtime. |
 | `FUNCTION_EGRESS_POLICY` | no | `networkpolicy` | How each project's function runtime is fenced: `cilium` admits the outbound allowlist by host name (CiliumNetworkPolicy `toFQDNs`, Cilium 1.19+); `networkpolicy` opens public addresses on the allowlisted ports. Anything else stops the server at boot. See [functions-egress.md](../functions-egress.md). |
 | `EXCALIBASE_FN_EGRESS_DEFAULT_HOSTS` | no | — | Operator floor for edge-function outbound calls (`host`, `host:port`, `*.suffix`, comma-separated), unioned into every project's own allowlist. Empty = no egress until a project sets `PUT /api/projects/{id}/functions/egress`. See [functions-egress.md](../functions-egress.md). |
+| `DB_EDGE_DATAPATH` | with `FEATURE_DBGUARD` on k8s | — | Must be `cilium` to turn blocked addresses on; the boot refuses anything else. It is the operator's word that the cluster runs Cilium 1.17 or later with `bpf.lbSourceRangeAllTypes`, which reads `loadBalancerSourceRanges` as a deny list when the Service carries `service.cilium.io/src-ranges-policy: deny`. Under kube-proxy or an older Cilium the same Service would admit only the listed addresses. |

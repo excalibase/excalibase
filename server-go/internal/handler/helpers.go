@@ -231,6 +231,11 @@ func writeProjectCreationError(w http.ResponseWriter, err error) bool {
 // it was: a duplicate is 409, a bad statement or value 400, a missing grant 403.
 func schemaError(w http.ResponseWriter, err error, code int) {
 	log.Printf("schema error: %v", err)
+	var busy *schema.LockBusyError
+	if errors.As(err, &busy) {
+		writeLockBusy(w, busy)
+		return
+	}
 	var nameErr *schema.InvalidNameError
 	if errors.As(err, &nameErr) {
 		httpError(w, nameErr.Error(), http.StatusBadRequest)
@@ -258,6 +263,18 @@ func schemaError(w http.ResponseWriter, err error, code int) {
 		return
 	}
 	httpError(w, safeError(err), code)
+}
+
+// writeLockBusy answers a schema change a lock stopped: 409, as the table's
+// current state refuses it, with the guide in the text and as its own field.
+func writeLockBusy(w http.ResponseWriter, busy *schema.LockBusyError) {
+	w.Header().Set(hdrContentType, mimeJSON)
+	w.WriteHeader(http.StatusConflict)
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"error":  busy.Error(),
+		"guide":  busy.Guide,
+		"status": http.StatusConflict,
+	})
 }
 
 // mysqlRefusalStatus sorts MySQL's server errors as postgresRefusalStatus

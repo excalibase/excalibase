@@ -34,7 +34,7 @@ func provisionForCredential(t *testing.T, documentDB bool) (*k8s.MockClient, str
 		config.TierConfig{Instances: 1, StorageSize: "5Gi"}, func(domain.ProvisioningStage) {}); err != nil {
 		t.Fatalf("provision: %v", err)
 	}
-	return mock, "org1-docproj/" + k8s.DocumentDBCredentialSecretName("docproj")
+	return mock, "org1-docproj/" + k8s.DocumentDBCredentialSecretName(domain.NewInfraNames("docproj"))
 }
 
 // The Secret exists so the gateway container's env reference resolves, and
