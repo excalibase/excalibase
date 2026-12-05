@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState, type SyntheticEvent } from 'react';
 import { Button } from '../../Button';
 
 interface TypedConfirmDialogProps {
@@ -17,10 +17,21 @@ interface TypedConfirmDialogProps {
 export function TypedConfirmDialog({ title, description, word, confirmLabel, busy, danger, onConfirm, onCancel }: TypedConfirmDialogProps) {
   const [typed, setTyped] = useState('');
   const inputId = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
   const ready = typed === word && !busy;
+  // showModal puts the dialog in the browser's top layer: focus moves in, the page behind is inert, Escape asks to close.
+  useEffect(() => {
+    const element = dialog.current;
+    element?.showModal();
+    return () => element?.close();
+  }, []);
+  // Escape is the browser's cancel event. React stays in charge of closing, and a running request cannot be walked away from.
+  const cancel = (event: SyntheticEvent) => {
+    event.preventDefault();
+    if (!busy) onCancel();
+  };
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-      <dialog open aria-modal="true" aria-label={title} className="static m-0 block w-full max-w-md space-y-4 rounded-xl border border-border-primary bg-surface-card p-6 text-text-primary">
+    <dialog ref={dialog} onCancel={cancel} aria-modal="true" aria-label={title} className="w-full max-w-md space-y-4 rounded-xl border border-border-primary bg-surface-card p-6 text-text-primary backdrop:bg-black/50">
         <h3 className="text-lg font-semibold">{title}</h3>
         <p className="text-sm text-text-secondary">{description}</p>
         <label htmlFor={inputId} className="block text-sm text-text-secondary">
@@ -29,6 +40,7 @@ export function TypedConfirmDialog({ title, description, word, confirmLabel, bus
             id={inputId}
             type="text"
             autoComplete="off"
+            autoFocus
             className="mt-1 w-full rounded-lg border border-border-primary bg-bg-secondary p-2 font-mono text-text-primary"
             value={typed}
             onChange={(event) => setTyped(event.target.value)}
@@ -38,7 +50,6 @@ export function TypedConfirmDialog({ title, description, word, confirmLabel, bus
           <Button variant="secondary" onClick={onCancel} disabled={busy}>Cancel</Button>
           <Button variant={danger ? 'danger' : 'primary'} onClick={onConfirm} disabled={!ready}>{confirmLabel}</Button>
         </div>
-      </dialog>
-    </div>
+    </dialog>
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { cleanup as cleanupRender, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { TypedConfirmDialog } from './TypedConfirmDialog';
 
@@ -56,5 +56,38 @@ describe('the typed confirmation dialog', () => {
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  test('opens as a modal dialog with focus in the field', () => {
+    const showModal = vi.spyOn(HTMLDialogElement.prototype, 'showModal');
+    renderDialog();
+    expect(showModal).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText(/to confirm/i)).toHaveFocus();
+    showModal.mockRestore();
+  });
+
+  test('Escape closes it through onCancel', () => {
+    const { onCancel, onConfirm } = renderDialog();
+    const cancelled = fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+    expect(cancelled).toBe(false);
+    expect(onCancel).toHaveBeenCalledTimes(1);
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  test('Escape while busy does nothing, and the browser is told not to close it', () => {
+    const { onCancel } = renderDialog({ busy: true });
+    const cancelled = fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+    expect(cancelled).toBe(false);
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toHaveAttribute('open');
+  });
+
+  test('closes the dialog element when it goes away', () => {
+    const close = vi.spyOn(HTMLDialogElement.prototype, 'close');
+    renderDialog();
+    screen.getByRole('dialog');
+    cleanupRender();
+    expect(close).toHaveBeenCalled();
+    close.mockRestore();
   });
 });
