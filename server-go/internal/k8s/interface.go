@@ -19,6 +19,12 @@ type KubeClient interface {
 	// CreateProjectNamespace creates a tenant namespace with its org labels,
 	// default-deny ingress policy and quota; there is no unfenced variant.
 	CreateProjectNamespace(ctx context.Context, name, orgID string) error
+	// CreateDatabaseNamespace is CreateProjectNamespace for one database of a
+	// project container: labelled with the container, and open on the database
+	// ports to that container's app pods only.
+	CreateDatabaseNamespace(ctx context.Context, name, orgID, containerID string) error
+	// SetNamespaceContainer labels an existing namespace as part of a container.
+	SetNamespaceContainer(ctx context.Context, name, containerID string) error
 	DeleteNamespace(ctx context.Context, name string) error
 	// NamespaceExists reports whether the namespace object is still present.
 	// A namespace stuck in Terminating still exists, so a teardown that

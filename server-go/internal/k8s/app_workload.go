@@ -112,6 +112,10 @@ type AppRenderOptions struct {
 	RuntimeClass string
 	// ExtraDenyCIDRs are APP_EGRESS_EXTRA_DENY_CIDRS, already validated by config.
 	ExtraDenyCIDRs []string
+	// ContainerID is the app's project container. Set, the app reaches every
+	// database of that container across namespaces (multi-database); empty
+	// keeps the one-namespace rule.
+	ContainerID string
 	// Edge is the public edge's pods, which the app may call on their listener ports.
 	Edge  EdgePeer
 	Route AppRouteOptions
@@ -216,7 +220,7 @@ func RenderAppWorkload(namespace string, app *apphost.App, resolver Resolver, op
 	if pullSecret != nil {
 		deployment.Spec.Template.Spec.ImagePullSecrets = []corev1.LocalObjectReference{{Name: pullSecret.Name}}
 	}
-	policy, err := buildAppEgressPolicy(namespace, app, opts.ExtraDenyCIDRs, opts.Edge)
+	policy, err := buildAppEgressPolicy(namespace, app, opts.ExtraDenyCIDRs, opts.Edge, opts.ContainerID)
 	if err != nil {
 		return nil, err
 	}
