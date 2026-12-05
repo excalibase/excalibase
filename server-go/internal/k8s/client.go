@@ -199,6 +199,12 @@ func (c *Client) CreateProjectNamespace(ctx context.Context, name, orgID string)
 	if err != nil {
 		return err
 	}
+	return c.createFencedNamespace(ctx, name, labels)
+}
+
+// createFencedNamespace creates the namespace with the given labels and fences
+// it: provisioning's tenant role, default-deny and isolation policies, a quota.
+func (c *Client) createFencedNamespace(ctx context.Context, name string, labels map[string]string) error {
 	ns := &corev1.Namespace{
 		ObjectMeta: metav1.ObjectMeta{
 			Name:   name,

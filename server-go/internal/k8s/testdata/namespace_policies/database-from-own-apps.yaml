@@ -1,0 +1,53 @@
+---
+metadata:
+  labels:
+    excalibase.io/component: isolation
+  name: database-postgres-from-own-apps
+  namespace: org1-db2
+spec:
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          excalibase.io/container: prj-aaaaaaaaaaaa
+      podSelector:
+        matchExpressions:
+        - key: excalibase.io/preview
+          operator: DoesNotExist
+        matchLabels:
+          excalibase.io/component: app
+    ports:
+    - port: 5432
+      protocol: TCP
+  podSelector:
+    matchLabels:
+      cnpg.io/podRole: instance
+  policyTypes:
+  - Ingress
+---
+metadata:
+  labels:
+    excalibase.io/component: isolation
+  name: database-mysql-from-own-apps
+  namespace: org1-db2
+spec:
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          excalibase.io/container: prj-aaaaaaaaaaaa
+      podSelector:
+        matchExpressions:
+        - key: excalibase.io/preview
+          operator: DoesNotExist
+        matchLabels:
+          excalibase.io/component: app
+    ports:
+    - port: 3306
+      protocol: TCP
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/created-by: moco
+      app.kubernetes.io/name: mysql
+  policyTypes:
+  - Ingress

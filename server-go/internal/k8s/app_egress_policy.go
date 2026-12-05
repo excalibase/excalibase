@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"fmt"
+	"maps"
 	"strconv"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -83,7 +84,9 @@ type ciliumPort struct {
 }
 
 // Cilium deny rules win over every allow, so the denied ranges hold even inside world.
-func buildAppEgressPolicy(namespace string, app *apphost.App, extraDenyCIDRs []string, edge EdgePeer) (*unstructured.Unstructured, error) {
+// containerID, when set, also lets the app reach every database of its own
+// project container, whichever namespace the database lives in.
+func buildAppEgressPolicy(namespace string, app *apphost.App, extraDenyCIDRs []string, edge EdgePeer, containerID string) (*unstructured.Unstructured, error) {
 	if app.Egress == apphost.EgressCloudflareTunnel {
 		return newCiliumPolicy(namespace, AppEgressPolicyName(app.Name), app, tunnelPolicySpec(app, extraDenyCIDRs))
 	}
@@ -92,6 +95,7 @@ func buildAppEgressPolicy(namespace string, app *apphost.App, extraDenyCIDRs []s
 	// A preview never gets the project's database from this policy, whatever its record says.
 	if referencesDatabase(app) && !preview {
 		allow = append(allow, appOwnDatabaseRule(), appOwnMySQLRule())
+		allow = append(allow, appContainerDatabaseRules(containerID)...)
 	}
 	if edge.configured() {
 		allow = append(allow, edge.ciliumEgressRule())
@@ -155,6 +159,33 @@ func appOwnDatabaseRule() ciliumEgressRule {
 // instances (ADR 0041). Only 3306 is opened to them.
 func mysqlPodLabels() map[string]string {
 	return map[string]string{"app.kubernetes.io/created-by": "moco", "app.kubernetes.io/name": "mysql"}
+}
+
+// containerNamespaceKey is how Cilium names a namespace label on a peer.
+const containerNamespaceKey = "k8s:io.cilium.k8s.namespace.labels." + ContainerLabelKey
+
+// appContainerDatabaseRules let an app reach the database pods of every
+// namespace of its own project container. The peers are named by pod identity
+// (namespace label plus database pod labels), never by address: a CIDR
+// rule does not match a pod inside the cluster, only an identity selector does.
+// A preview app (a pull request's unreviewed code) gets none of these rules.
+func appContainerDatabaseRules(containerID string) []ciliumEgressRule {
+	if containerID == "" {
+		return nil
+	}
+	return []ciliumEgressRule{
+		appContainerDatabaseRule(containerID, databasePodLabels(), postgresPortNumber),
+		appContainerDatabaseRule(containerID, mysqlPodLabels(), mysqlPortNumber),
+	}
+}
+
+func appContainerDatabaseRule(containerID string, podLabels map[string]string, port int) ciliumEgressRule {
+	selector := map[string]string{containerNamespaceKey: containerID}
+	maps.Copy(selector, podLabels)
+	return ciliumEgressRule{
+		ToEndpoints: []metav1.LabelSelector{{MatchLabels: selector}},
+		ToPorts:     []ciliumPortRule{{Ports: []ciliumPort{{Port: strconv.Itoa(port), Protocol: protocolTCP}}}},
+	}
 }
 
 func appOwnMySQLRule() ciliumEgressRule {
