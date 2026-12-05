@@ -93,7 +93,9 @@ func buildAppEgressPolicy(namespace string, app *apphost.App, extraDenyCIDRs []s
 	allow := []ciliumEgressRule{appDNSRule()}
 	if referencesDatabase(app) {
 		allow = append(allow, appOwnDatabaseRule(), appOwnMySQLRule())
-		allow = append(allow, appContainerDatabaseRules(containerID)...)
+		if app.PreviewOf == "" {
+			allow = append(allow, appContainerDatabaseRules(containerID)...)
+		}
 	}
 	if edge.configured() {
 		allow = append(allow, edge.ciliumEgressRule())
@@ -160,8 +162,9 @@ const containerNamespaceKey = "k8s:io.cilium.k8s.namespace.labels." + ContainerL
 
 // appContainerDatabaseRules let an app reach the database pods of every
 // namespace of its own project container. The peers are named by pod identity
-// (namespace label plus database pod labels), never by address: the denied
-// ranges cover the cluster's 10/8 and a deny beats any CIDR allow.
+// (namespace label plus database pod labels), never by address: a CIDR
+// rule does not match a pod inside the cluster, only an identity selector does.
+// A preview app (a pull request's unreviewed code) gets none of these rules.
 func appContainerDatabaseRules(containerID string) []ciliumEgressRule {
 	if containerID == "" {
 		return nil

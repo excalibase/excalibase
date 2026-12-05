@@ -3,16 +3,18 @@ package k8s
 import (
 	"context"
 	"errors"
+	"maps"
 	"testing"
 
 	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/yaml"
 )
 
 const (
 	testDatabaseNamespace = "org1-proj-db2"
-	testContainerID       = "prj-aaaa"
-	otherContainerID      = "prj-bbbb"
+	testContainerID       = "prj-aaaaaaaaaaaa"
+	otherContainerID      = "prj-bbbbbbbbbbbb"
 )
 
 func newDatabaseNamespace(t *testing.T, c *Client, namespace, containerID string) {
@@ -20,6 +22,15 @@ func newDatabaseNamespace(t *testing.T, c *Client, namespace, containerID string
 	if err := c.CreateDatabaseNamespace(context.Background(), namespace, "org1", containerID); err != nil {
 		t.Fatalf("CreateDatabaseNamespace: %v", err)
 	}
+}
+
+func getPolicy(t *testing.T, c *Client, namespace, name string) *networkingv1.NetworkPolicy {
+	t.Helper()
+	policy, err := c.clientset.NetworkingV1().NetworkPolicies(namespace).Get(context.Background(), name, metav1.GetOptions{})
+	if err != nil {
+		t.Fatalf("policy %s/%s: %v", namespace, name, err)
+	}
+	return policy
 }
 
 func TestCreateDatabaseNamespaceCarriesContainerLabel(t *testing.T) {
@@ -38,15 +49,39 @@ func TestCreateDatabaseNamespaceCarriesContainerLabel(t *testing.T) {
 	}
 }
 
-func TestCreateDatabaseNamespaceRefusesWithoutContainerOrOrg(t *testing.T) {
+func TestCreateContainerNamespaceLabelsTheAppsNamespaceAtCreation(t *testing.T) {
 	c := newFakeClient()
-	if err := c.CreateDatabaseNamespace(context.Background(), testDatabaseNamespace, "org1", ""); !errors.Is(err, ErrContainerRequired) {
-		t.Errorf("no container: err = %v, want ErrContainerRequired", err)
+	if err := c.CreateContainerNamespace(context.Background(), "org1-prj-apps", "org1", testContainerID); err != nil {
+		t.Fatal(err)
 	}
-	if err := c.CreateDatabaseNamespace(context.Background(), testDatabaseNamespace, "", testContainerID); !errors.Is(err, ErrProjectOrgRequired) {
+	ns, _ := c.clientset.CoreV1().Namespaces().Get(context.Background(), "org1-prj-apps", metav1.GetOptions{})
+	if ns.Labels[ContainerLabelKey] != testContainerID || ns.Labels["excalibase.io/type"] != "project" {
+		t.Errorf("labels = %v", ns.Labels)
+	}
+	for _, name := range []string{namespaceDefaultDenyPolicy, namespaceIsolationPolicy} {
+		getPolicy(t, c, "org1-prj-apps", name)
+	}
+	list, _ := c.clientset.NetworkingV1().NetworkPolicies("org1-prj-apps").List(context.Background(), metav1.ListOptions{})
+	if len(list.Items) != 2 {
+		t.Errorf("an apps namespace holds no database, so it opens no database port: %d policies", len(list.Items))
+	}
+}
+
+func TestContainerNamespacesRefuseABadContainerOrOrg(t *testing.T) {
+	c := newFakeClient()
+	ctx := context.Background()
+	for _, bad := range []string{"", "proj-abc", "prj-AAAAAAAAAAAA", "prj-aaaa", "prj-aaaaaaaaaaaa/x"} {
+		if err := c.CreateDatabaseNamespace(ctx, testDatabaseNamespace, "org1", bad); !errors.Is(err, ErrContainerRequired) {
+			t.Errorf("database namespace, container %q: err = %v", bad, err)
+		}
+		if err := c.CreateContainerNamespace(ctx, testDatabaseNamespace, "org1", bad); !errors.Is(err, ErrContainerRequired) {
+			t.Errorf("container namespace, container %q: err = %v", bad, err)
+		}
+	}
+	if err := c.CreateDatabaseNamespace(ctx, testDatabaseNamespace, "", testContainerID); !errors.Is(err, ErrProjectOrgRequired) {
 		t.Errorf("no org: err = %v, want ErrProjectOrgRequired", err)
 	}
-	if exists, _ := c.NamespaceExists(context.Background(), testDatabaseNamespace); exists {
+	if exists, _ := c.NamespaceExists(ctx, testDatabaseNamespace); exists {
 		t.Error("a refused create must leave no namespace behind")
 	}
 }
@@ -54,14 +89,10 @@ func TestCreateDatabaseNamespaceRefusesWithoutContainerOrOrg(t *testing.T) {
 func TestDatabaseNamespaceHasDefaultDenyIsolationAndQuota(t *testing.T) {
 	c := newFakeClient()
 	newDatabaseNamespace(t, c, testDatabaseNamespace, testContainerID)
-	ctx := context.Background()
-	policies := c.clientset.NetworkingV1().NetworkPolicies(testDatabaseNamespace)
-	for _, name := range []string{namespaceDefaultDenyPolicy, namespaceIsolationPolicy, databaseOwnAppsPolicy} {
-		if _, err := policies.Get(ctx, name, metav1.GetOptions{}); err != nil {
-			t.Errorf("policy %s missing: %v", name, err)
-		}
+	for _, name := range []string{namespaceDefaultDenyPolicy, namespaceIsolationPolicy, databasePostgresAppsPolicy, databaseMySQLAppsPolicy} {
+		getPolicy(t, c, testDatabaseNamespace, name)
 	}
-	if _, err := c.clientset.CoreV1().ResourceQuotas(testDatabaseNamespace).Get(ctx, namespaceQuotaName, metav1.GetOptions{}); err != nil {
+	if _, err := c.clientset.CoreV1().ResourceQuotas(testDatabaseNamespace).Get(context.Background(), namespaceQuotaName, metav1.GetOptions{}); err != nil {
 		t.Errorf("quota missing: %v", err)
 	}
 }
@@ -69,29 +100,42 @@ func TestDatabaseNamespaceHasDefaultDenyIsolationAndQuota(t *testing.T) {
 func TestDatabaseIngressAdmitsOnlySameContainerAppPods(t *testing.T) {
 	c := newFakeClient()
 	newDatabaseNamespace(t, c, testDatabaseNamespace, testContainerID)
-	policy, err := c.clientset.NetworkingV1().NetworkPolicies(testDatabaseNamespace).Get(context.Background(), databaseOwnAppsPolicy, metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
+	cases := []struct {
+		policy string
+		pods   map[string]string
+		port   int32
+	}{
+		{databasePostgresAppsPolicy, databasePodLabels(), 5432},
+		{databaseMySQLAppsPolicy, mysqlPodLabels(), 3306},
 	}
-	if len(policy.Spec.Ingress) != 1 || len(policy.Spec.Ingress[0].From) != 1 {
-		t.Fatalf("want one rule with one peer, got %+v", policy.Spec.Ingress)
+	for _, tc := range cases {
+		assertOwnAppsPolicy(t, getPolicy(t, c, testDatabaseNamespace, tc.policy), tc.pods, tc.port)
 	}
-	peer := policy.Spec.Ingress[0].From[0]
-	if got := peer.NamespaceSelector.MatchLabels; len(got) != 1 || got[ContainerLabelKey] != testContainerID {
-		t.Errorf("namespace selector must match this container only, got %v", got)
+}
+
+func assertOwnAppsPolicy(t *testing.T, policy *networkingv1.NetworkPolicy, pods map[string]string, port int32) {
+	t.Helper()
+	name := policy.Name
+	if !maps.Equal(policy.Spec.PodSelector.MatchLabels, pods) || len(policy.Spec.PodSelector.MatchExpressions) != 0 {
+		t.Errorf("%s must protect exactly the database pods %v, got %+v", name, pods, policy.Spec.PodSelector)
+	}
+	if len(policy.Spec.Ingress) != 1 || len(policy.Spec.Ingress[0].From) != 1 || len(policy.Spec.Ingress[0].Ports) != 1 {
+		t.Fatalf("%s: want one rule, one peer, one port, got %+v", name, policy.Spec.Ingress)
+	}
+	rule := policy.Spec.Ingress[0]
+	if got := rule.Ports[0].Port.IntVal; got != port {
+		t.Errorf("%s opens port %d, want %d", name, got, port)
+	}
+	peer := rule.From[0]
+	if got := peer.NamespaceSelector.MatchLabels; len(got) != 1 || got[ContainerLabelKey] != testContainerID || len(peer.NamespaceSelector.MatchExpressions) != 0 {
+		t.Errorf("%s: namespace selector must match this container only, got %+v", name, peer.NamespaceSelector)
 	}
 	if got := peer.PodSelector.MatchLabels; len(got) != 1 || got[componentLabelKey] != appComponentLabel {
-		t.Errorf("pod selector must match app pods only, got %v", got)
+		t.Errorf("%s: pod selector must match app pods only, got %v", name, got)
 	}
-	ports := map[int32]bool{}
-	for _, port := range policy.Spec.Ingress[0].Ports {
-		ports[port.Port.IntVal] = true
-	}
-	if len(ports) != 2 || !ports[int32(postgresPortNumber)] || !ports[int32(mysqlPortNumber)] {
-		t.Errorf("only the database ports may be opened, got %v", ports)
-	}
-	if policy.Spec.PolicyTypes[0] != networkingv1.PolicyTypeIngress {
-		t.Errorf("policy types = %v", policy.Spec.PolicyTypes)
+	expressions := peer.PodSelector.MatchExpressions
+	if len(expressions) != 1 || expressions[0].Key != previewLabelKey || expressions[0].Operator != metav1.LabelSelectorOpDoesNotExist {
+		t.Errorf("%s: a preview app must be left out, got %+v", name, expressions)
 	}
 }
 
@@ -138,57 +182,32 @@ func TestDatabaseNamespaceOfProjectBIsNotOpenedToProjectAApps(t *testing.T) {
 	c := newFakeClient()
 	newDatabaseNamespace(t, c, "org1-dbA", testContainerID)
 	newDatabaseNamespace(t, c, "org1-dbB", otherContainerID)
-	policy, err := c.clientset.NetworkingV1().NetworkPolicies("org1-dbB").Get(context.Background(), databaseOwnAppsPolicy, metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := policy.Spec.Ingress[0].From[0].NamespaceSelector.MatchLabels[ContainerLabelKey]; got != otherContainerID {
-		t.Errorf("B's database admits container %q, want only %q", got, otherContainerID)
+	for _, name := range []string{databasePostgresAppsPolicy, databaseMySQLAppsPolicy} {
+		policy := getPolicy(t, c, "org1-dbB", name)
+		if got := policy.Spec.Ingress[0].From[0].NamespaceSelector.MatchLabels[ContainerLabelKey]; got != otherContainerID {
+			t.Errorf("%s: B's database admits container %q, want only %q", name, got, otherContainerID)
+		}
 	}
 }
 
 func TestDatabaseNamespacePolicyConvergesOnRetry(t *testing.T) {
 	c := newFakeClient()
 	ctx := context.Background()
-	if err := c.ensureDatabaseOwnAppsPolicy(ctx, testDatabaseNamespace, testContainerID); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.ensureDatabaseOwnAppsPolicy(ctx, testDatabaseNamespace, testContainerID); err != nil {
-		t.Errorf("second ensure must be a no-op, got %v", err)
-	}
-}
-
-func TestSetNamespaceContainerLabelsAnExistingNamespace(t *testing.T) {
-	c := newFakeClient()
-	ctx := context.Background()
-	if err := c.CreateProjectNamespace(ctx, "org1-legacy", "org1"); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.SetNamespaceContainer(ctx, "org1-legacy", testContainerID); err != nil {
-		t.Fatal(err)
-	}
-	ns, _ := c.clientset.CoreV1().Namespaces().Get(ctx, "org1-legacy", metav1.GetOptions{})
-	if ns.Labels[ContainerLabelKey] != testContainerID || ns.Labels["excalibase.io/org"] != "org1" {
-		t.Errorf("labels = %v", ns.Labels)
-	}
-	if err := c.SetNamespaceContainer(ctx, "org1-legacy", ""); !errors.Is(err, ErrContainerRequired) {
-		t.Errorf("empty container: err = %v", err)
-	}
-	if err := c.SetNamespaceContainer(ctx, "org1-missing", testContainerID); err == nil {
-		t.Error("a missing namespace must be an error, not a silent success")
+	for range 2 {
+		if err := c.ensureDatabaseOwnAppsPolicies(ctx, testDatabaseNamespace, testContainerID); err != nil {
+			t.Fatalf("ensure must be repeatable: %v", err)
+		}
 	}
 }
 
-func TestSetNamespaceContainerRefusesToMoveANamespaceBetweenContainers(t *testing.T) {
-	c := newFakeClient()
-	ctx := context.Background()
-	if err := c.CreateProjectNamespace(ctx, "org1-legacy", "org1"); err != nil {
-		t.Fatal(err)
+func TestDatabaseOwnAppsPoliciesGolden(t *testing.T) {
+	var rendered string
+	for _, policy := range databaseOwnAppsPolicies("org1-db2", testContainerID) {
+		encoded, err := yaml.Marshal(policy)
+		if err != nil {
+			t.Fatalf("encode %s: %v", policy.Name, err)
+		}
+		rendered += "---\n" + string(encoded)
 	}
-	if err := c.SetNamespaceContainer(ctx, "org1-legacy", testContainerID); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.SetNamespaceContainer(ctx, "org1-legacy", otherContainerID); !errors.Is(err, ErrNamespaceOtherContainer) {
-		t.Errorf("relabel to another container: err = %v, want ErrNamespaceOtherContainer", err)
-	}
+	assertGoldenAt(t, "testdata/namespace_policies/database-from-own-apps.yaml", rendered)
 }

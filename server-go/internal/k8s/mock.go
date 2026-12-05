@@ -525,33 +525,28 @@ func (m *MockClient) CreateDatabaseNamespace(ctx context.Context, name, orgID, c
 	if m.NamespaceError != nil {
 		return m.NamespaceError
 	}
-	if err := validateContainerID(containerID); err != nil {
-		return err
-	}
-	labels, err := ProjectNamespaceLabels(orgID)
+	labels, err := containerNamespaceLabels(orgID, containerID)
 	if err != nil {
 		return err
 	}
-	labels[ContainerLabelKey] = containerID
 	m.Namespaces[name] = true
 	m.NamespaceLabels[name] = labels
 	return nil
 }
 
-func (m *MockClient) SetNamespaceContainer(ctx context.Context, name, containerID string) error {
+func (m *MockClient) CreateContainerNamespace(ctx context.Context, name, orgID, containerID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.Calls = append(m.Calls, "SetNamespaceContainer:"+name+"/"+containerID)
-	if err := validateContainerID(containerID); err != nil {
+	m.Calls = append(m.Calls, "CreateContainerNamespace:"+name+"/"+containerID)
+	if m.NamespaceError != nil {
+		return m.NamespaceError
+	}
+	labels, err := containerNamespaceLabels(orgID, containerID)
+	if err != nil {
 		return err
 	}
-	if !m.Namespaces[name] {
-		return fmt.Errorf("namespace %s not found", name)
-	}
-	if m.NamespaceLabels[name] == nil {
-		m.NamespaceLabels[name] = map[string]string{}
-	}
-	m.NamespaceLabels[name][ContainerLabelKey] = containerID
+	m.Namespaces[name] = true
+	m.NamespaceLabels[name] = labels
 	return nil
 }
 

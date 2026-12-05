@@ -33,4 +33,15 @@ API (add-database route accepts a second database when flag on, list shows all),
 
 ## Risks to watch (no cap added)
 - Namespaces, per-namespace quota objects, policies, DB edge ports and public addresses grow with the database count even at minimum size. Watch namespace count per node and the DB edge port range once the flag is on.
-- Existing project namespaces carry no excalibase.io/container label. PR3 must label them (SetNamespaceContainer) before an app's cross-namespace rule can match; until then the legacy same-namespace rule is the only one.
+- Existing project namespaces carry no excalibase.io/container label, and provisioning may not relabel a namespace (the binding admission policy trusts excalibase.io/type because of that). New container and database namespaces are labelled at creation (CreateContainerNamespace, CreateDatabaseNamespace). Relabelling a legacy namespace needs a namespace-update grant plus a ValidatingAdmissionPolicy that allows exactly one change (add excalibase.io/container where absent, immutable once set), proved by a chart/AIO test. That is a PR3 item; until then the legacy same-namespace rule is the only one.
+
+## Gaps the build must close (assigned)
+- PR3: tunnel apps. tunnelPolicySpec (app_tunnel_egress.go) has no container rule.
+- PR3: DocumentDB gateway port 10260 in the database ingress fence and in the app egress.
+- PR3: per-database policies in a database namespace: db_public_ingress.go, the IPv6 address (#769), isolate (#765), and the HAProxy DB edge backends and egress.
+- PR3: backups and PITR per namespace: barman credentials, paths, the restore target namespace.
+- PR3: engine routing: engine, svc-graphql, schema handler, document browser and MCP must resolve a database's own namespace.
+- PR3: network meter attribution by namespace.
+- PR3, before any caller lands: a real-Cilium k3d test, TestAppEgressToOwnDatabaseSurvivesDeniedRanges.
+- PR3: legacy relabelling, as above.
+- Previews: a preview app (excalibase.io/preview label, EXC-660) is excluded from both the ingress fence and the app egress rule.
