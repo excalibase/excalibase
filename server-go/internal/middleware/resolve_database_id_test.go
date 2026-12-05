@@ -3,6 +3,7 @@ package middleware
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -41,6 +42,12 @@ func serveResolved(keys KeyResolver, target string) (code int, seen string) {
 	router.Get("/api/projects/{projectId}/schema", handler)
 	router.Get("/projects/{projectId}/info", handler)
 	router.Get("/internal/runtime/projects/{projectId}/status", handler)
+	router.HandleFunc("/functions/v1/{projectId}/http/*", handler)
+	router.HandleFunc("/functions/v1/{projectId}/{fnId}", handler)
+	router.Route("/storage/v1/{projectId}", func(r chi.Router) {
+		r.Get("/buckets/{bucket}/objects", handler)
+		r.Get("/", handler)
+	})
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, target, nil))
 	return recorder.Code, seen
@@ -148,6 +155,57 @@ func TestMetricsKeyBoundToProjMatchesDbPath(t *testing.T) {
 		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, target, nil))
 		if !reached {
 			t.Errorf("GET %s: the metrics key was refused", target)
+		}
+	}
+}
+
+// The public per-project routes name the database in the path too (functions and app storage).
+var publicProjectTargets = []string{
+	"/functions/v1/%s/hello",
+	"/functions/v1/%s/http/orders/1",
+	"/storage/v1/%s/buckets/avatars/objects",
+	"/storage/v1/%s",
+}
+
+func TestPublicFunctionAndStoragePathsSeeTheInternalKey(t *testing.T) {
+	for _, pattern := range publicProjectTargets {
+		target := fmt.Sprintf(pattern, "db-abc")
+		if code, seen := serveResolved(legacyKeys(), target); code != http.StatusOK || seen != "proj-abc" {
+			t.Errorf("GET %s: %d, handler saw %q, want proj-abc", target, code, seen)
+		}
+	}
+}
+
+func TestPublicPathsKeepProjIDsAndAnswerUnknownDbIDLikeUnknownProjID(t *testing.T) {
+	for _, pattern := range publicProjectTargets {
+		for _, id := range []string{"proj-abc", "db-zzz", "proj-zzz"} {
+			target := fmt.Sprintf(pattern, id)
+			if code, seen := serveResolved(legacyKeys(), target); code != http.StatusOK || seen != id {
+				t.Errorf("GET %s: %d, handler saw %q, want %q untouched", target, code, seen, id)
+			}
+		}
+	}
+}
+
+func TestPublicPathsRewriteOnlyTheIDSegment(t *testing.T) {
+	router := chi.NewRouter()
+	router.Use(ResolveDatabaseID(legacyKeys()))
+	var fn string
+	router.HandleFunc("/functions/v1/{projectId}/{fnId}", func(w http.ResponseWriter, r *http.Request) {
+		fn = chi.URLParam(r, "fnId")
+	})
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/functions/v1/db-abc/db-abc", nil))
+	if fn != "db-abc" {
+		t.Errorf("function id was rewritten: %q", fn)
+	}
+}
+
+func TestPublicPathsRefuseWhenTheLookupFails(t *testing.T) {
+	keys := &fakeKeys{err: errors.New("platform db down")}
+	for _, pattern := range publicProjectTargets {
+		target := fmt.Sprintf(pattern, "db-abc")
+		if code, seen := serveResolved(keys, target); code != http.StatusServiceUnavailable || seen != "" {
+			t.Errorf("GET %s: %d, handler saw %q; want 503", target, code, seen)
 		}
 	}
 }

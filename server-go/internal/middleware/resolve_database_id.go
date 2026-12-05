@@ -14,8 +14,11 @@ type KeyResolver interface {
 	Resolve(ctx context.Context, alias string) (key string, found bool, err error)
 }
 
-// databasePathPrefixes are the routes whose next segment names a database.
-var databasePathPrefixes = []string{"/api/projects/", "/projects/", "/internal/runtime/projects/"}
+// databasePathPrefixes are the routes whose next segment names a database: the
+// console and runtime routes, plus the public per-project functions and app storage.
+var databasePathPrefixes = []string{
+	"/api/projects/", "/projects/", "/internal/runtime/projects/", "/functions/v1/", "/storage/v1/",
+}
 
 const errDatabaseIDUnavailable = "database lookup unavailable"
 
