@@ -56,7 +56,7 @@ func TestPublicIdBackfillIsUniqueAndDeterministic(t *testing.T) {
 	legacyRow(t, store, "proj-aaa")
 	legacyRow(t, store, "proj-bbb")
 	legacyRow(t, store, "db-bbb") // takes the derivation of proj-bbb
-	if err := store.migrateTo(162); err != nil {
+	if err := store.migrateTo(163); err != nil {
 		t.Fatal(err)
 	}
 	if got := publicIDOf(t, store, "proj-aaa"); got != "db-aaa" {
