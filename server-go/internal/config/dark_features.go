@@ -84,6 +84,7 @@ var featureEnv = map[features.Feature]string{
 	features.DBIsolate:             "FEATURE_DBISOLATE",
 	features.ReadReplicas:          "FEATURE_READREPLICAS",
 	features.DBIPv6:                "FEATURE_DBIPV6",
+	features.MultiDatabase:         "FEATURE_MULTI_DATABASE",
 }
 
 // defaultOn are the features that are on until their variable says "false":
