@@ -57,7 +57,7 @@ func (h *SiteGitHandler) Routes(r chi.Router, developer func(http.Handler) http.
 	r.Get("/{siteId}/builds", h.on(h.listBuilds))
 	r.With(developer).Post("/{siteId}/builds", h.on(h.rebuild))
 	// A build log is developers only: build output can print what a viewer should not see.
-	r.With(developer).Get("/{siteId}/builds/{buildId}", h.on(h.getBuild))
+	r.With(developer, auth.RequireWriteCapableForSecrets).Get("/{siteId}/builds/{buildId}", h.on(h.getBuild))
 }
 
 // PublicRoutes are the git host's: the webhook (its signature is the credential)

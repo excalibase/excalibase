@@ -222,6 +222,17 @@ func (s *PostgresStore) ReleaseRemoval(ctx context.Context, projectID, id string
 	return nil
 }
 
+// ExpireRemoval backdates a claimed removal past the grace, only while the row still carries the claim's mark.
+func (s *PostgresStore) ExpireRemoval(ctx context.Context, projectID, id string, claim *RemovalClaim, grace time.Duration) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE app_previews SET updated_at = NOW() - make_interval(secs => $3)
+		WHERE project_id = $1 AND id = $2 AND status = $4 AND updated_at = $5`,
+		projectID, id, (grace + time.Second).Seconds(), StatusRemoving, claim.ClaimedAt)
+	if err != nil {
+		return fmt.Errorf("leave the removal due: %w", err)
+	}
+	return nil
+}
+
 // Delete removes the preview and its builds. The row goes first: a build being queued holds it, so the delete waits
 // for that build to commit and the builds are deleted after it, none left naming a preview that is gone.
 func (s *PostgresStore) Delete(ctx context.Context, projectID, id string) error {

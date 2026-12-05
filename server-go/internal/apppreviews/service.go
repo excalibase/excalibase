@@ -123,6 +123,9 @@ type Store interface {
 	// ReleaseRemoval puts the status back after a failed teardown, but only while the row is still the claim's own:
 	// a row another remover has since taken, or deleted, is left alone.
 	ReleaseRemoval(ctx context.Context, projectID, id string, claim *RemovalClaim) error
+	// ExpireRemoval ages a still-claimed REMOVING row past the grace, so the next removal or the sweep takes it over
+	// at once. Conditional on the claim's mark, like ReleaseRemoval.
+	ExpireRemoval(ctx context.Context, projectID, id string, claim *RemovalClaim, grace time.Duration) error
 	// Projects answers the projects that hold a preview.
 	Projects(ctx context.Context) ([]string, error)
 	// ListProject answers every preview of every app of the project.
@@ -428,12 +431,26 @@ func (s *Service) RemoveOnRequest(ctx context.Context, projectID, appID, id stri
 		return err
 	}
 	if err := s.finishRemoval(ctx, preview); err != nil {
-		if releaseErr := s.store.ReleaseRemoval(ctx, projectID, id, claim); releaseErr != nil {
-			log.Printf("app previews: give back the removal claim on %s: %v", id, releaseErr)
-		}
+		s.settleFailedRemoval(ctx, projectID, id, claim, err)
 		return err
 	}
 	return nil
+}
+
+// settleFailedRemoval leaves the row so the next attempt can proceed. A busy app means nothing was started, so the row
+// gets its old status back. Any other failure may have started the teardown (the app marked deleting, or gone with
+// its row left), so the row stays REMOVING but is aged past the grace: a retry claims it at once and the sweep takes
+// it over, instead of the row waiting out its idle lifetime as a READY preview with nothing behind it.
+func (s *Service) settleFailedRemoval(ctx context.Context, projectID, id string, claim *RemovalClaim, cause error) {
+	if errors.Is(cause, apphost.ErrAppBusy) {
+		if err := s.store.ReleaseRemoval(ctx, projectID, id, claim); err != nil {
+			log.Printf("app previews: give back the removal claim on %s: %v", id, err)
+		}
+		return
+	}
+	if err := s.store.ExpireRemoval(ctx, projectID, id, claim, RemovalGrace); err != nil {
+		log.Printf("app previews: leave the removal of %s due: %v", id, err)
+	}
 }
 
 // Remove takes a preview away: its hidden app, workload and route first, then its row. A teardown that

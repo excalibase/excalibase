@@ -387,3 +387,34 @@ func TestStore_AReleasedClaimRestoresTheRowAndAStuckOneIsTakenOver(t *testing.T)
 		t.Fatalf("a stuck removal was not taken over: %v", err)
 	}
 }
+
+func TestStore_AnExpiredClaimIsDueAtOnceAndOnlyWhileItIsTheClaims(t *testing.T) {
+	h := sitebuildstest.New(t, sitebuildstest.Options{AppsOn: true})
+	app := h.AddApp(h.Project)
+	store := apppreviews.NewPostgresStore(h.SQL())
+	ctx := context.Background()
+	opened, err := store.Open(ctx, candidate(h.Project, app, 43), 3, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim, err := store.ClaimRemoval(ctx, h.Project, opened.ID, apppreviews.RemovalGrace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.ExpireRemoval(ctx, h.Project, opened.ID, claim, apppreviews.RemovalGrace); err != nil {
+		t.Fatal(err)
+	}
+	if held, _ := store.Get(ctx, h.Project, app, opened.ID); held.Status != apppreviews.StatusRemoving {
+		t.Fatalf("the row left REMOVING: %+v", held)
+	}
+	if _, err := store.ClaimRemoval(ctx, h.Project, opened.ID, apppreviews.RemovalGrace); err != nil {
+		t.Fatalf("an expired claim was not taken over at once: %v", err)
+	}
+	// The first claim's mark is gone, so expiring with it touches nothing: the new claim is still inside its grace.
+	if err := store.ExpireRemoval(ctx, h.Project, opened.ID, claim, apppreviews.RemovalGrace); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.ClaimRemoval(ctx, h.Project, opened.ID, apppreviews.RemovalGrace); !errors.Is(err, apppreviews.ErrRemoving) {
+		t.Fatalf("a stale claim aged another's removal: %v", err)
+	}
+}

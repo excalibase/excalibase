@@ -15,8 +15,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/apppreviews"
-	"github.com/excalibase/provisioning-poc/internal/domain"
-	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
+	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 )
 
@@ -41,7 +40,7 @@ func (h *AppGitHandler) Routes(r chi.Router, developer, dark func(http.Handler) 
 	r.With(dark).Get("/builds", h.on(h.listBuilds))
 	r.With(dark, developer).Post("/builds", h.on(h.rebuild))
 	// A build log is developers only: build output can print what a viewer should not see.
-	r.With(dark, developer).Get("/builds/{buildId}", h.on(h.getBuild))
+	r.With(dark, developer, auth.RequireWriteCapableForSecrets).Get("/builds/{buildId}", h.on(h.getBuild))
 }
 
 func (h *AppGitHandler) on(next http.HandlerFunc) http.HandlerFunc {
@@ -188,11 +187,8 @@ func (h *AppGitHandler) getBuild(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, build)
 }
 
-// seesBuildArgValues is the developer rung, the one that may change them; the log hides them from everyone.
-func seesBuildArgValues(r *http.Request) bool {
-	access := custommw.ProjectAccessFromContext(r.Context())
-	return access != nil && access.RoleAtLeast(domain.OrgRoleDeveloper)
-}
+// seesBuildArgValues is the developer rung on a token that can write, the one that may change them; the log hides them from everyone.
+func seesBuildArgValues(r *http.Request) bool { return callerMayReadAppValues(r) }
 
 func buildsWithoutArgValues(builds []*sitebuilds.Build) []*sitebuilds.Build {
 	hidden := make([]*sitebuilds.Build, len(builds))
