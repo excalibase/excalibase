@@ -267,3 +267,39 @@ func TestSweepingDueDeletionsTearsReplicasDownBeforeTheirSources(t *testing.T) {
 		t.Fatal("the source is still there once its replica is gone")
 	}
 }
+
+func TestADefaultReplicaNameOfABlankNamedSourceHasNoLeadingSpace(t *testing.T) {
+	svc, source := replicaSetup(t, &fakeReplicaBuilder{}, func(i *domain.DatabaseInstance) { i.ProjectName = "" })
+	replica, err := svc.CreateReadReplica(context.Background(), source, ReplicaRequest{})
+	if err != nil || replica.ProjectName != "replica" {
+		t.Fatalf("name %q, %v, want \"replica\"", replica.ProjectName, err)
+	}
+}
+
+func TestASweepWaitsForAReplicaThatIsNotDueYetWithoutFailingTheSource(t *testing.T) {
+	h := newGraceHarness(t)
+	ctx := context.Background()
+	h.svc.SetReplicaBuilder(&fakeReplicaBuilder{})
+	h.svc.SetBackgroundRunner(func(f func()) { f() })
+	setOrgTier(h.svc, "org1", domain.Standard)
+	replica, err := h.svc.CreateReadReplica(ctx, graceProject, ReplicaRequest{Name: "r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	schedule := map[string]time.Duration{graceProject: -time.Hour, replica.ProjectID: time.Hour}
+	for id, offset := range schedule {
+		stored, _ := h.store.FindByProjectID(id)
+		due := h.now.Add(offset)
+		stored.Status, stored.DeletionDueAt = string(domain.StatusPendingDeletion), &due
+		if err := h.store.Update(stored); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report := h.svc.RunDueDeletions(ctx)
+	if len(report.Failed) != 0 || len(report.Deleted) != 0 {
+		t.Fatalf("report = %+v, want the source left waiting, not failed", report)
+	}
+	if h.row(t) == nil {
+		t.Fatal("the source went while its replica still streams")
+	}
+}

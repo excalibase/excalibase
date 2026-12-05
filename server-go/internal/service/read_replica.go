@@ -32,7 +32,7 @@ var (
 	// replica is refused on it rather than admitted unchecked.
 	ErrReplicaStoreUnsupported = errors.New("this project store does not hold read replicas")
 	// ErrInvalidReplicaName is a replica name that is blank or longer than a project name may be.
-	ErrInvalidReplicaName = errors.New("a replica's name must be 1 to 100 characters")
+	ErrInvalidReplicaName = fmt.Errorf("a replica's name must be 1 to %d characters", domain.MaxProjectNameLength)
 )
 
 // ReplicaBuilder builds the cluster of an admitted replica and brings it to ACTIVE, or returns why it could not.
@@ -87,11 +87,11 @@ func (s *ProvisioningService) CreateReadReplica(ctx context.Context, sourceID st
 	return replica, nil
 }
 
-// replicaName is the name a replica is made with: the caller's, trimmed, or one derived from the source.
+// replicaName is the name a replica is made with: the caller's, or one derived from the source, trimmed.
 func replicaName(source *domain.DatabaseInstance, requested string) (string, error) {
 	if requested == "" {
 		derived := []rune(source.ProjectName + " replica")
-		return string(derived[:min(len(derived), maxReplicaDefaultName)]), nil
+		requested = string(derived[:min(len(derived), maxReplicaDefaultName)])
 	}
 	name, ok := domain.NormalizeProjectName(requested)
 	if !ok {
