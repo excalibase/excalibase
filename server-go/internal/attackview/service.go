@@ -52,9 +52,18 @@ func ParseWindow(raw string) (Window, error) {
 	return "", ErrInvalidWindow
 }
 
+// WindowOf is a window of a given length, for a caller inside the platform; the
+// admin route still takes only ParseWindow's two.
+func WindowOf(span time.Duration) Window {
+	return Window(strconv.FormatInt(int64(span/time.Second), 10) + "s")
+}
+
 func (w Window) duration() time.Duration {
 	if w == Window24h {
 		return 24 * time.Hour
+	}
+	if span, err := time.ParseDuration(string(w)); err == nil && span > 0 {
+		return span
 	}
 	return time.Hour
 }
@@ -74,11 +83,14 @@ type Reader interface {
 // Database is what a project namespace stands for.
 type Database struct {
 	// MySQL says which cluster naming the database's workloads follow.
-	MySQL     bool
-	ProjectID string
-	Name      string
-	OrgID     string
-	OrgName   string
+	MySQL bool
+	// DocumentDB marks a DocumentDB project: its database logs carry no login
+	// failure a ban may act on, so only its connection flood counts.
+	DocumentDB bool
+	ProjectID  string
+	Name       string
+	OrgID      string
+	OrgName    string
 }
 
 // Directory lists the live databases of each project namespace; a namespace it
@@ -121,10 +133,12 @@ type Source struct {
 func (s Source) total() int64 { return s.DroppedFlows + s.SynFlows + s.FailedLogins }
 
 type DatabaseView struct {
-	ProjectID string   `json:"projectId"`
-	Name      string   `json:"name"`
-	Org       OrgRef   `json:"org"`
-	Sources   []Source `json:"sources"`
+	ProjectID string `json:"projectId"`
+	Name      string `json:"name"`
+	Org       OrgRef `json:"org"`
+	// DocumentDB is for the platform's own detector; the console does not show it.
+	DocumentDB bool     `json:"-"`
+	Sources    []Source `json:"sources"`
 	// ActiveBans is filled from the ban store once EXC-923 merges. Until then it is never set.
 	ActiveBans []string `json:"activeBans,omitempty"`
 }
@@ -354,7 +368,7 @@ func assemble(byProject map[string]*attributedSource) ([]DatabaseView, []SharedS
 		if len(list) > MaxSourcesPerDatabase {
 			list = list[:MaxSourcesPerDatabase]
 		}
-		views = append(views, DatabaseView{ProjectID: database.ProjectID, Name: database.Name, Org: OrgRef{ID: database.OrgID, Name: database.OrgName}, Sources: list})
+		views = append(views, DatabaseView{ProjectID: database.ProjectID, Name: database.Name, Org: OrgRef{ID: database.OrgID, Name: database.OrgName}, DocumentDB: database.DocumentDB, Sources: list})
 	}
 	sort.Slice(views, func(i, j int) bool {
 		if a, b := views[i].Sources[0].total(), views[j].Sources[0].total(); a != b {

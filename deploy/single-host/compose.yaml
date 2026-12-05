@@ -531,6 +531,7 @@ services:
       FEATURE_DBALLOWLIST: ${FEATURE_DBALLOWLIST:-false}
       # Addresses blocked at a database's public port (EXC-923); here always host-only, with no public port to block at.
       FEATURE_DBGUARD: ${FEATURE_DBGUARD:-false}
+      FEATURE_DBGUARDAUTO: ${FEATURE_DBGUARDAUTO:-false}
       # A database's read-only address to its replicas (EXC-666); a single host has none and says so.
       FEATURE_DBREADADDRESS: ${FEATURE_DBREADADDRESS:-false}
       # The read address signs in with a read-only login; a rotation ends old sessions (EXC-675).

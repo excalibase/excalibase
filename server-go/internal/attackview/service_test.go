@@ -440,3 +440,16 @@ func TestReport_WithNoEdgeAddressesNoPortDropIsAttributed(t *testing.T) {
 		t.Errorf("report %+v, want no database and 1 unattributed", report)
 	}
 }
+
+func TestWindowOf_IsALogQLRangeTheServiceCanCount(t *testing.T) {
+	window := WindowOf(5 * time.Minute)
+	if string(window) != "300s" || window.duration() != 5*time.Minute {
+		t.Fatalf("WindowOf(5m) = %q, %v", window, window.duration())
+	}
+	if _, err := ParseWindow("300s"); err == nil {
+		t.Fatal("the admin route must keep accepting only its two windows")
+	}
+	if Window1h.duration() != time.Hour || Window24h.duration() != 24*time.Hour {
+		t.Fatal("the named windows changed")
+	}
+}

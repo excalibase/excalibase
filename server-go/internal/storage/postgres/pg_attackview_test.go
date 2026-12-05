@@ -20,11 +20,13 @@ func TestDatabasesByNamespaceNamesTheLiveDatabaseOfEachNamespace(t *testing.T) {
 		mustExec(t, store, `INSERT INTO database_instances (project_id, org_id, owner_id, status, project_name, namespace, storage_size, no_database, created_at)
 			VALUES ($1, 'o1', '', $2, $3, $4, '1Gi', FALSE, NOW() - $5::interval)`, row.id, row.status, row.name, row.namespace, row.age)
 	}
+	mustExec(t, store, `UPDATE database_instances SET documentdb = TRUE WHERE project_id = 'p-new'`)
 	got, err := store.AdminConsole().DatabasesByNamespace(context.Background(), []string{"a-proj-1", "b-proj-2", "c-proj-3"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || len(got["a-proj-1"]) != 2 || got["a-proj-1"][0].ProjectID != "p-old" || got["a-proj-1"][1].ProjectID != "p-new" || got["a-proj-1"][0].OrgName != "Org One" {
+	if len(got) != 1 || len(got["a-proj-1"]) != 2 || got["a-proj-1"][0].ProjectID != "p-old" || got["a-proj-1"][1].ProjectID != "p-new" || got["a-proj-1"][0].OrgName != "Org One" ||
+		got["a-proj-1"][0].DocumentDB || !got["a-proj-1"][1].DocumentDB {
 		t.Fatalf("got %+v, want both live databases of a-proj-1, oldest first (deleted and unknown namespaces are absent)", got)
 	}
 }

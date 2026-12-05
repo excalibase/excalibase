@@ -42,6 +42,10 @@ type DBBanReason string
 
 const (
 	DBBanReasonManual DBBanReason = "manual"
+	// The detector's reasons stay apart so a rule can be told from another and
+	// a new one added without renaming these.
+	DBBanReasonFailedLogins    DBBanReason = "failed-logins"
+	DBBanReasonConnectionFlood DBBanReason = "connection-flood"
 )
 
 // DBBanOrigin says who placed a ban. Only an administrator's ban is never
@@ -101,6 +105,35 @@ func NewManualDBBan(projectID, rawCIDR string, hours int, note, createdBy string
 	return DBEndpointBan{
 		ProjectID: projectID, CIDR: prefix.String(), Reason: DBBanReasonManual, Origin: DBBanOriginAdmin,
 		Note: note, CreatedBy: createdBy, CreatedAt: now, ExpiresAt: now.Add(time.Duration(hours) * time.Hour),
+	}, nil
+}
+
+// DBBanAutoActor is who an automatic ban names as its author.
+const DBBanAutoActor = "system:dbguard"
+
+// NewAutoDBBan is the detector's ban: one address, never a range, for a bounded
+// time, under the rules of an administrator's ban (a loopback or link-local
+// address is refused here too; private ranges are the detector's to skip).
+func NewAutoDBBan(projectID string, address netip.Addr, reason DBBanReason, hours int, note string, now time.Time) (DBEndpointBan, error) {
+	if reason != DBBanReasonFailedLogins && reason != DBBanReasonConnectionFlood {
+		return DBEndpointBan{}, fmt.Errorf("%w: %q is not a reason the detector gives", ErrInvalidDBBan, reason)
+	}
+	if !address.IsValid() {
+		return DBEndpointBan{}, fmt.Errorf("%w: not an address", ErrInvalidDBBan)
+	}
+	prefix, err := parseBanPrefix(netip.PrefixFrom(address, address.BitLen()).String())
+	if err != nil {
+		return DBEndpointBan{}, err
+	}
+	if hours < MinDBBanHours || hours > MaxDBBanHours {
+		return DBEndpointBan{}, fmt.Errorf("%w: block for %d to %d hours", ErrInvalidDBBan, MinDBBanHours, MaxDBBanHours)
+	}
+	if err := checkBanNote(note); err != nil {
+		return DBEndpointBan{}, err
+	}
+	return DBEndpointBan{
+		ProjectID: projectID, CIDR: prefix.String(), Reason: reason, Origin: DBBanOriginAuto, Note: note,
+		CreatedBy: DBBanAutoActor, CreatedAt: now, ExpiresAt: now.Add(time.Duration(hours) * time.Hour),
 	}, nil
 }
 

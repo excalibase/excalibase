@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 	"sync"
 	"testing"
@@ -779,5 +780,26 @@ func TestBansAreOffWhileNoBanStoreIsWired(t *testing.T) {
 	h.svc.UseBans(nil, banFlags(true), "cilium")
 	if _, err := h.svc.Bans(context.Background(), endpointProject); !errors.Is(err, ErrDBGuardOff) {
 		t.Fatalf("want ErrDBGuardOff, got %v", err)
+	}
+}
+
+func TestAnAutomaticBanIsRenderedLikeAnAdminsAndMarkedAuto(t *testing.T) {
+	h := newEndpointHarness(t, "ACTIVE")
+	guardOn(h.svc, true, "cilium")
+	h.openPublic(t)
+	ban, err := domain.NewAutoDBBan(endpointProject, netip.MustParseAddr("203.0.113.9"), domain.DBBanReasonConnectionFlood, 1, "700 new connections in 5m0s", banTestNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := h.svc.AddBan(context.Background(), endpointProject, ban)
+	if err != nil {
+		t.Fatalf("AddBan: %v", err)
+	}
+	got, _ := h.publicSpec(t)
+	if !slices.Equal(got.ranges, []string{"203.0.113.9/32"}) || !got.deny {
+		t.Fatalf("spec %+v", got)
+	}
+	if len(view.Bans) != 1 || view.Bans[0].Origin != domain.DBBanOriginAuto || view.Bans[0].Reason != domain.DBBanReasonConnectionFlood {
+		t.Fatalf("view %+v", view.Bans)
 	}
 }
