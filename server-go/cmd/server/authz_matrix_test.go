@@ -126,6 +126,7 @@ func buildMatrixPlatform(t *testing.T, cfg config.AppConfig, adjust func(*handle
 	deps.orgHandler = handler.NewOrgHandler(platform, nil)
 	deps.creditsHandler = matrixCreditsHandler(platform)
 	deps.planBudgetHandler = matrixPlanBudgetHandler(platform)
+	deps.retainedBackups = handler.NewRetainedBackupsHandler(matrixHeldBackups{}, platform)
 	withPlatformContainers(deps, platform)
 	adjust(deps, platform)
 	return buildRouter(cfg, platform, instances, deps), who, admins, platform

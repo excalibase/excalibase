@@ -9,11 +9,12 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
+// The list is capped at 500: an org's held backups are a short list, and a runaway one must not become one response.
 // Both reads filter by org_id in SQL and leave out a record whose retention has ended by the database clock:
 // a purge may not have reached it yet, but it is no longer held.
 const (
 	listRetainedBackupsSQL = `SELECT id, container_id, org_id, container_name, kind, service_id, type, status, size_bytes, location, taken_at, deleted_at, retained_until, attempts, last_error
-		FROM retained_service_backups WHERE org_id = $1 AND retained_until > now() ORDER BY deleted_at DESC, id`
+		FROM retained_service_backups WHERE org_id = $1 AND retained_until > now() ORDER BY deleted_at DESC, id LIMIT 500`
 	getRetainedBackupSQL = `SELECT id, container_id, org_id, container_name, kind, service_id, type, status, size_bytes, location, taken_at, deleted_at, retained_until, attempts, last_error
 		FROM retained_service_backups WHERE org_id = $1 AND id = $2 AND retained_until > now()`
 )

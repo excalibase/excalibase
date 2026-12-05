@@ -71,3 +71,12 @@ func TestTheHeldBackupReadsShareTheColumnListAndFilterByOrg(t *testing.T) {
 		}
 	}
 }
+
+func TestTheHeldBackupListIsCappedAndTheGetIsNot(t *testing.T) {
+	if !strings.Contains(listRetainedBackupsSQL, "ORDER BY deleted_at DESC, id LIMIT 500") {
+		t.Error("the list must be ordered and capped at 500")
+	}
+	if strings.Contains(getRetainedBackupSQL, "LIMIT") {
+		t.Error("the single read needs no cap")
+	}
+}

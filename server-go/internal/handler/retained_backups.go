@@ -9,6 +9,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -55,7 +56,11 @@ func viewOfHeldBackup(b storage.RetainedServiceBackup) RetainedBackupView {
 	}
 }
 
-// authorize answers the request and returns false unless the caller is signed in and a member of the org.
+// errHeldBackupsAdminOnly is what a member below admin is told: they see the org, not its held backups.
+const errHeldBackupsAdminOnly = errInsufficientPerms
+
+// authorize answers the request and returns false unless the caller is signed in and an owner or admin of the org.
+// Someone outside the org is told it does not exist.
 func (h *RetainedBackupsHandler) authorize(w http.ResponseWriter, r *http.Request, orgID string) bool {
 	user := auth.GetUser(r.Context())
 	if user == nil {
@@ -65,8 +70,13 @@ func (h *RetainedBackupsHandler) authorize(w http.ResponseWriter, r *http.Reques
 	if auth.IsPlatformServicePrincipal(user, auth.GetToken(r.Context())) {
 		return true
 	}
-	if member, err := h.members.GetOrgMember(r.Context(), orgID, user.ID); err != nil || member == nil {
+	member, err := h.members.GetOrgMember(r.Context(), orgID, user.ID)
+	if err != nil || member == nil {
 		httpError(w, errOrgNotFound, http.StatusNotFound)
+		return false
+	}
+	if !auth.OrgRoleAtLeast(member.Role, domain.OrgRoleAdmin) {
+		httpError(w, errHeldBackupsAdminOnly, http.StatusForbidden)
 		return false
 	}
 	return true
@@ -87,7 +97,7 @@ func (h *RetainedBackupsHandler) List(w http.ResponseWriter, r *http.Request) {
 	for _, b := range held {
 		views = append(views, viewOfHeldBackup(b))
 	}
-	writeJSON(w, map[string]any{"backups": views})
+	writeJSON(w, map[string]any{"backups": views, "retentionDays": int(storage.RetainedServiceBackupPeriod / (24 * time.Hour))})
 }
 
 func (h *RetainedBackupsHandler) Get(w http.ResponseWriter, r *http.Request) {

@@ -66,15 +66,25 @@ func getHeld(h http.Handler, path, userID string) *httptest.ResponseRecorder {
 	return w
 }
 
+// roleMember is one user holding one role in one org; everyone else is outside it.
+type roleMember struct{ orgID, userID, role string }
+
+func (m roleMember) GetOrgMember(_ context.Context, orgID, userID string) (*domain.OrgMember, error) {
+	if orgID == m.orgID && userID == m.userID {
+		return &domain.OrgMember{OrgID: orgID, UserID: userID, Role: m.role}, nil
+	}
+	return nil, errors.New("not a member")
+}
+
 func twoOrgs() (*fakeHeldBackups, http.Handler) {
 	source := &fakeHeldBackups{byOrg: map[string][]storage.RetainedServiceBackup{
 		"o1": {heldRecord("bk-a", "o1")},
 		"o2": {heldRecord("bk-b", "o2")},
 	}}
-	return source, heldRouter(NewRetainedBackupsHandler(source, onlyMember{"o1", "u1"}))
+	return source, heldRouter(NewRetainedBackupsHandler(source, roleMember{"o1", "u1", "admin"}))
 }
 
-func TestAMemberListsTheirOrgsHeldBackupsWithoutInternals(t *testing.T) {
+func TestAnAdminListsTheirOrgsHeldBackupsWithoutInternals(t *testing.T) {
 	_, h := twoOrgs()
 	w := getHeld(h, "/orgs/o1/retained-backups", "u1")
 	if w.Code != http.StatusOK {
@@ -87,9 +97,10 @@ func TestAMemberListsTheirOrgsHeldBackupsWithoutInternals(t *testing.T) {
 		}
 	}
 	var got struct {
-		Backups []map[string]any `json:"backups"`
+		Backups       []map[string]any `json:"backups"`
+		RetentionDays int              `json:"retentionDays"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || len(got.Backups) != 1 {
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || len(got.Backups) != 1 || got.RetentionDays != 14 {
 		t.Fatalf("%v %s", err, body)
 	}
 	b := got.Backups[0]
@@ -102,7 +113,7 @@ func TestAMemberListsTheirOrgsHeldBackupsWithoutInternals(t *testing.T) {
 }
 
 func TestAnOrgWithNothingHeldGetsAnEmptyList(t *testing.T) {
-	h := heldRouter(NewRetainedBackupsHandler(&fakeHeldBackups{}, onlyMember{"o1", "u1"}))
+	h := heldRouter(NewRetainedBackupsHandler(&fakeHeldBackups{}, roleMember{"o1", "u1", "owner"}))
 	w := getHeld(h, "/orgs/o1/retained-backups", "u1")
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"backups":[]`) {
 		t.Fatalf("%d %s", w.Code, w.Body)
@@ -137,7 +148,7 @@ func TestANonMemberOrAnonymousCallerReadsNoHeldBackups(t *testing.T) {
 
 func TestAFailedReadIsAServerErrorWithoutDetailForHeldBackups(t *testing.T) {
 	source := &fakeHeldBackups{err: errors.New("pq: connection refused at 10.0.0.1")}
-	h := heldRouter(NewRetainedBackupsHandler(source, onlyMember{"o1", "u1"}))
+	h := heldRouter(NewRetainedBackupsHandler(source, roleMember{"o1", "u1", "admin"}))
 	for _, path := range []string{"/orgs/o1/retained-backups", "/orgs/o1/retained-backups/bk-a"} {
 		w := getHeld(h, path, "u1")
 		if w.Code != http.StatusInternalServerError || strings.Contains(w.Body.String(), "10.0.0.1") {
@@ -163,11 +174,26 @@ func TestAClosedGateAnswersNotFoundWithoutReadingTheStore(t *testing.T) {
 	source := &fakeHeldBackups{byOrg: map[string][]storage.RetainedServiceBackup{"o1": {heldRecord("bk-a", "o1")}}}
 	r := chi.NewRouter()
 	r.Route("/orgs/{orgId}", func(r chi.Router) {
-		NewRetainedBackupsHandler(source, onlyMember{"o1", "u1"}).OrgRoutes(r, func(http.Handler) http.Handler { return http.NotFoundHandler() })
+		NewRetainedBackupsHandler(source, roleMember{"o1", "u1", "admin"}).OrgRoutes(r, func(http.Handler) http.Handler { return http.NotFoundHandler() })
 	})
 	for _, path := range []string{"/orgs/o1/retained-backups", "/orgs/o1/retained-backups/bk-a"} {
 		if w := getHeld(r, path, "u1"); w.Code != http.StatusNotFound || len(source.asked) != 0 {
 			t.Errorf("%s: %d, store asked %v", path, w.Code, source.asked)
+		}
+	}
+}
+
+func TestOnlyAnOwnerOrAdminReadsHeldBackups(t *testing.T) {
+	for role, want := range map[string]int{"owner": http.StatusOK, "admin": http.StatusOK, "developer": http.StatusForbidden, "viewer": http.StatusForbidden, "": http.StatusForbidden} {
+		source := &fakeHeldBackups{byOrg: map[string][]storage.RetainedServiceBackup{"o1": {heldRecord("bk-a", "o1")}}}
+		h := heldRouter(NewRetainedBackupsHandler(source, roleMember{"o1", "u1", role}))
+		for _, path := range []string{"/orgs/o1/retained-backups", "/orgs/o1/retained-backups/bk-a"} {
+			if w := getHeld(h, path, "u1"); w.Code != want {
+				t.Errorf("role %q %s: %d, want %d", role, path, w.Code, want)
+			}
+		}
+		if want == http.StatusForbidden && len(source.asked) != 0 {
+			t.Errorf("role %q: the store was read for a refused caller", role)
 		}
 	}
 }

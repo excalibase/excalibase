@@ -14,7 +14,7 @@ function sizeText(bytes: number): string {
 }
 
 function dayText(iso: string): string {
-  return new Date(iso).toISOString().slice(0, 10);
+  return new Date(iso).toLocaleDateString();
 }
 
 function Row({ backup }: Readonly<{ backup: HeldBackup }>) {
@@ -33,15 +33,17 @@ function Row({ backup }: Readonly<{ backup: HeldBackup }>) {
 
 // Backups kept after a project was deleted, until the day shown. Read-only: nothing restores them yet.
 export function HeldBackupsSection({ orgId }: Readonly<{ orgId: string }>) {
-  const { data, isError, featureOn } = useHeldBackups(orgId);
+  const { data, isError, isLoading, featureOn } = useHeldBackups(orgId);
+  const backups = data?.backups;
   if (!featureOn) return null;
   return (
     <div className="p-4 bg-surface-card border border-border-primary rounded-lg space-y-3" data-testid="held-backups">
       <h3 className="font-semibold text-text-primary">Backups kept from deleted projects</h3>
-      <p className="text-sm text-text-secondary">Held for 14 days after a project is deleted, then removed. Restoring one is not available yet.</p>
+      <p className="text-sm text-text-secondary">{data ? `Held for ${data.retentionDays} days after a project is deleted, then removed. ` : ''}Restoring one is not available yet.</p>
+      {isLoading && <p className="text-sm text-text-secondary">Loading…</p>}
       {isError && <p role="alert" className="text-sm text-red-400">The held backups could not be loaded.</p>}
-      {data && data.length === 0 && <p className="text-sm text-text-secondary">No backups are being kept.</p>}
-      {data && data.length > 0 && (
+      {backups && backups.length === 0 && <p className="text-sm text-text-secondary">No backups are being kept.</p>}
+      {backups && backups.length > 0 && (
         <table className="w-full text-sm text-text-secondary text-left">
           <thead>
             <tr>
@@ -54,7 +56,7 @@ export function HeldBackupsSection({ orgId }: Readonly<{ orgId: string }>) {
               <th className="pb-1 font-medium">Kept until</th>
             </tr>
           </thead>
-          <tbody>{data.map((backup) => <Row key={backup.id} backup={backup} />)}</tbody>
+          <tbody>{backups.map((backup) => <Row key={backup.id} backup={backup} />)}</tbody>
         </table>
       )}
     </div>

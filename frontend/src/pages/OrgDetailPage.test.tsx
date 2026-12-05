@@ -30,7 +30,7 @@ function mockReads(features: Record<string, boolean> = {}) {
       '/orgs/o1/members': members,
       '/orgs/o1/invites': invites,
       '/provision': projects,
-      '/orgs/o1/retained-backups': { backups: [{ id: 'bk-1', projectId: 'prj-1', projectName: 'old shop', kind: 'valkey', serviceId: 'vk-1', type: 'full', status: 'COMPLETED', sizeBytes: 10, takenAt: '2026-12-01T00:00:00Z', deletedAt: '2026-12-05T00:00:00Z', retainedUntil: '2026-12-19T00:00:00Z' }] },
+      '/orgs/o1/retained-backups': { retentionDays: 14, backups: [{ id: 'bk-1', projectId: 'prj-1', projectName: 'old shop', kind: 'valkey', serviceId: 'vk-1', type: 'full', status: 'COMPLETED', sizeBytes: 10, takenAt: '2026-12-01T00:00:00Z', deletedAt: '2026-12-05T00:00:00Z', retainedUntil: '2026-12-19T00:00:00Z' }] },
     };
     if (url in bodies) return Promise.resolve({ data: bodies[url] } as never);
     return Promise.reject(new Error(`unexpected GET ${url}`));
