@@ -68,7 +68,9 @@ interface RowsCall {
   readonly order?: string;
 }
 
-function renderPage(tablesFailure?: unknown) {
+const NOTHING_BREAKS = { breaking: false, checked: true, advice: [] };
+
+function renderPage(tablesFailure?: unknown, impact: unknown = NOTHING_BREAKS) {
   const rowsCalls: RowsCall[] = [];
 
   vi.mocked(api.get).mockImplementation((url: string, cfg?: unknown) => {
@@ -82,7 +84,8 @@ function renderPage(tablesFailure?: unknown) {
     }
     return Promise.resolve({ data: [] } as never);
   });
-  vi.mocked(api.post).mockResolvedValue({ data: {} } as never);
+  vi.mocked(api.post).mockImplementation((url: string) =>
+    Promise.resolve({ data: url.endsWith('/api-impact') ? impact : {} } as never));
   vi.mocked(api.patch).mockResolvedValue({ data: {} } as never);
   vi.mocked(api.delete).mockResolvedValue({ data: {} } as never);
 
@@ -366,6 +369,22 @@ describe('TablesPage schema editing', () => {
     await waitFor(() =>
       expect(api.delete).toHaveBeenCalledWith('/schema/p1/tables/orders/columns/note'),
     );
+  });
+
+  test('dropping a column that the API reads needs the warning acknowledged, and says what breaks', async () => {
+    renderPage(undefined, { breaking: true, checked: true, advice: [{ code: 'api_column_dropped', severity: 'breaking', statement: 1, message: 'orders.note is read by the API', graphql: ['orders.note'] }] });
+    const user = userEvent.setup();
+    await selectOrders(user);
+    await user.click(screen.getByRole('button', { name: 'Schema' }));
+    const noteRow = await screen.findByTestId('column-row-note');
+    await user.click(within(noteRow).getAllByRole('button').at(-1) as HTMLElement);
+
+    expect(await screen.findByText('orders.note is read by the API')).toBeInTheDocument();
+    expect(screen.getByTestId('modal-confirm')).toBeDisabled();
+    expect(api.delete).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('checkbox', { name: /break/i }));
+    await user.click(screen.getByTestId('modal-confirm'));
+    await waitFor(() => expect(api.delete).toHaveBeenCalledWith('/schema/p1/tables/orders/columns/note'));
   });
 
   // Dropping a table takes the data with it, so the modal demands the name be
