@@ -191,7 +191,7 @@ func (s *AppDeployService) startSlotDeploy(ctx context.Context, deploy *apphost.
 			prepare: func(ctx context.Context) error { return s.adoptServingSlot(ctx, deploy, run) },
 			commit:  func(ctx context.Context) error { return s.applyIdleSlot(ctx, deploy, run) },
 		}
-		return s.startWithPreDeploy(ctx, deploy, run.target, run.render, hooks, run.namespace, run.liveName(), &steps)
+		return s.startWithPreDeploy(ctx, deploy, preDeployTarget{app: run.target, render: run.render}, hooks, run.namespace, run.liveName(), &steps)
 	}
 	steps.before = func(ctx context.Context, d *apphost.Deploy) bool { return s.prepareSlot(ctx, d, run) }
 	watched := *deploy

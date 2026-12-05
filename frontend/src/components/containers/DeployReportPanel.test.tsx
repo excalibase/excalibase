@@ -189,4 +189,31 @@ describe('DeployReportPanel strategy (EXC-918)', () => {
     );
     expect(screen.getByTestId('strategy-line')).toHaveTextContent(/never served/i);
   });
+  test('a blue-green deploy that is still starting says the old version keeps serving', () => {
+    render(
+      <DeployReportPanel
+        deploy={deploy('rolling', {
+          stage: 'rollout',
+          strategy: { kind: 'blue-green', phase: 'preparing' },
+        })}
+      />,
+    );
+    expect(screen.getByTestId('strategy-line')).toHaveTextContent(
+      /starting beside the old one, which keeps serving/i,
+    );
+  });
+
+  test('a blue-green deploy that has switched says traffic moved at once and keeps no warm copies', () => {
+    render(
+      <DeployReportPanel
+        deploy={deploy('succeeded', {
+          stage: 'rollout',
+          strategy: { kind: 'blue-green', phase: 'switched' },
+        })}
+      />,
+    );
+    const line = screen.getByTestId('strategy-line');
+    expect(line).toHaveTextContent(/all traffic moved to the new version at once/i);
+    expect(line).not.toHaveTextContent(/warm/i);
+  });
 });

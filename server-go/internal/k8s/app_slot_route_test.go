@@ -51,7 +51,7 @@ func TestFlipAppSlot_ARouteThatFailsAfterTheServiceMovedSaysTrafficMovedAndKeeps
 	if got := readNamedDeployment(t, c, green.Deployment.Name).Annotations[standbyUntilAnnotation]; got != "" {
 		t.Errorf("the slot that serves was given back a stop time %q", got)
 	}
-	if got := readNamedDeployment(t, c, AppSlotDeploymentName(appName, SlotBlue)).Annotations[standbyUntilAnnotation]; got == "" {
+	if readNamedDeployment(t, c, AppSlotDeploymentName(appName, SlotBlue)).Annotations[standbyUntilAnnotation] == "" {
 		t.Error("the old copies were left with no stop time")
 	}
 }
@@ -179,7 +179,7 @@ func TestStopSlot_StopsTheSlotThatDoesNotServeAndRefusesTheOneThatDoes(t *testin
 	if err := c.StopSlot(context.Background(), testNamespace, app.Name, app.ID, SlotGreen); err == nil {
 		t.Fatal("the slot that serves was stopped")
 	}
-	if got := *readSlotDeployment(t, c, app, SlotGreen).Spec.Replicas; got == 0 {
+	if *readSlotDeployment(t, c, app, SlotGreen).Spec.Replicas == 0 {
 		t.Fatal("the serving slot runs nothing")
 	}
 	if err := c.StopSlot(context.Background(), testNamespace, app.Name, app.ID, SlotBlue); err != nil {
