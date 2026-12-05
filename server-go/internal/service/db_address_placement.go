@@ -10,6 +10,9 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
+// readPoolFailed wraps a failed read of a project's address pool.
+const readPoolFailed = "read database address pool: %w"
+
 // quarantineSharedIPSuffix gives the quarantine pool a sharing key of its own:
 // MetalLB shares an address only among Services that agree on the key.
 const quarantineSharedIPSuffix = "-quarantine"
@@ -26,6 +29,10 @@ func (s *DBEndpointService) UseAddressPools(pools storage.DBAddressPoolStore, qu
 	s.pools, s.quarantinePool, s.defaultPool = pools, quarantinePool, defaultPool
 }
 
+// UseQuarantineAddress names the isolation's address, so a name's own A record
+// is never written from a Service still answering on it (EXC-925).
+func (s *DBEndpointService) UseQuarantineAddress(address string) { s.quarantineAddress = address }
+
 // UseIsolationDNS lets a teardown remove the record an isolated database
 // left in the zone (EXC-921).
 func (s *DBEndpointService) UseIsolationDNS(records DBHostRecords) { s.isolationDNS = records }
@@ -38,7 +45,7 @@ func (s *DBEndpointService) clearIsolationRecord(ctx context.Context, projectID 
 	}
 	pool, err := s.pools.GetDatabaseAddressPool(ctx, projectID)
 	if err != nil {
-		return fmt.Errorf("read database address pool: %w", err)
+		return fmt.Errorf(readPoolFailed, err)
 	}
 	if pool != domain.DBAddressPoolQuarantine {
 		return nil
@@ -60,7 +67,7 @@ func (s *DBEndpointService) placed(ctx context.Context, projectID string, spec k
 	}
 	pool, err := s.pools.GetDatabaseAddressPool(ctx, projectID)
 	if err != nil {
-		return spec, fmt.Errorf("read database address pool: %w", err)
+		return spec, fmt.Errorf(readPoolFailed, err)
 	}
 	switch pool {
 	case domain.DBAddressPoolDefault:

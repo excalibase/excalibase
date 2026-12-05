@@ -62,6 +62,8 @@ export interface ProjectEndpoint {
   // Whether this caller may open or close the public port (Admin and up).
   // Only an explicit true shows the control; the server refuses writes anyway.
   canChange?: boolean;
+  // The database's own IPv6 address (EXC-925); sent only while dbipv6 is on.
+  ipv6Address?: string;
 }
 
 // The wire shape carries the Mongo half as flat fields beside the Postgres ones.

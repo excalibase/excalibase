@@ -2112,6 +2112,15 @@ Settings, all set together or not at all:
 
 Deleting an isolated project removes its record as a teardown step.
 
+## An IPv6 address for each public database (EXC-925, `FEATURE_DBIPV6`, off by default)
+
+With the flag on, each public database gets a /128 of its own from the node's /64, answered by a single-stack IPv6 Service beside its IPv4 one (the primary ports and the read port), and its name gets an AAAA record. An AAAA at a name ends the wildcard A for it, so the name also gets an A record of its own, pinned to the shared edge address. Boot refuses `FEATURE_DBIPV6=true` without `EXCALIBASE_DB_IPV6_PREFIX`, `_POOL`, `_NODE_ADDRESSES`, `_METALLB_POOL` and the DNS token (`EXCALIBASE_DB_ISOLATION_DNS_TOKEN`, `_DNS_ZONE_ID`).
+
+- **Changing the edge IPv4 address:** databases with IPv6 have a pinned A record, so the change needs those records rewritten: republish each one (resume it, or change and restore its allow-list) and read the A record back. Databases without IPv6 follow the wildcard.
+- **Bans and allow-lists:** each family carries only its own entries. An IPv4 ban leaves IPv6 open and an IPv6 ban leaves IPv4 open; an allow-list naming only IPv4 sources keeps IPv6 closed.
+- **Isolation (EXC-921):** while a database is isolated its IPv6 Service and AAAA are withdrawn and the address stays held; a restore puts them back.
+- **Exhausted pool or missing DNS:** only the customer's enable of a public port is refused. A resume, an allow-list change, a ban or an isolation still render IPv4, and the IPv6 error is logged.
+
 ## Self-healing failed operations
 
 Off until `FEATURE_SELFHEAL=true` (Helm `env.FEATURE_SELFHEAL`, or `.env` on a single host; same on both). On, a failed operation retries itself and staff are told when it cannot:
