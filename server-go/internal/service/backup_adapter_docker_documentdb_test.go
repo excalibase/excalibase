@@ -31,6 +31,15 @@ type recordingDocker struct {
 	failGatewayStart bool
 	// served is what a copy out of a container answers, by container and path.
 	served map[string][]byte
+	// execs is every command an exec ran, with its container.
+	execs []recordedExec
+	// answer, when set, is what an exec fed stdin prints.
+	answer func(container string, cmd []string) (string, error)
+}
+
+type recordedExec struct {
+	container string
+	cmd       []string
 }
 
 type recordedCopy struct {
@@ -88,11 +97,16 @@ func (r *recordingDocker) ContainerState(context.Context, string) (provisioner.C
 func (r *recordingDocker) WaitForHealthy(context.Context, string) error { return nil }
 func (r *recordingDocker) ExecInContainer(_ context.Context, id string, cmd []string) (int, error) {
 	r.calls = append(r.calls, "exec:"+id+":"+cmd[0])
+	r.execs = append(r.execs, recordedExec{container: id, cmd: cmd})
 	return 0, nil
 }
-func (r *recordingDocker) ExecInContainerStdin(_ context.Context, id string, _ []string, stdin string) (string, error) {
+func (r *recordingDocker) ExecInContainerStdin(_ context.Context, id string, cmd []string, stdin string) (string, error) {
 	r.calls = append(r.calls, "stdin:"+id)
 	r.stdin = append(r.stdin, recordedCopy{container: id, body: []byte(stdin)})
+	r.execs = append(r.execs, recordedExec{container: id, cmd: cmd})
+	if r.answer != nil {
+		return r.answer(id, cmd)
+	}
 	return "", nil
 }
 func (r *recordingDocker) CopyToContainer(_ context.Context, id, dst string, content io.Reader) error {

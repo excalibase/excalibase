@@ -332,3 +332,12 @@ func TestAttributionNeverFollowsADisplayName(t *testing.T) {
 		t.Errorf("one project's two rows still name it: %q", project)
 	}
 }
+
+// A DocumentDB project's document watcher is its watcher too (EXC-929).
+func TestAttributionCreditsTheDocumentWatcherToItsProject(t *testing.T) {
+	inst := &domain.DatabaseInstance{ProjectID: "docs", DeploymentMode: domain.ModeDocker}
+	project, component := attribution([]*domain.DatabaseInstance{inst})(enginestats.Container{Name: provisioner.DocumentWatcherContainerName("docs")})
+	if project != "docs" || component != domain.ContainerWatcher {
+		t.Fatalf("credited to %q as %q", project, component)
+	}
+}

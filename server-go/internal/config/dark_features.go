@@ -77,6 +77,7 @@ var featureEnv = map[features.Feature]string{
 	features.AppDiskRWOP:           "FEATURE_APP_DISK_RWOP",
 	features.TunnelTemplate:        "FEATURE_TUNNELTEMPLATE",
 	features.DocumentDBEngine:      "FEATURE_DOCUMENTDBENGINE",
+	features.DocumentDBRealtime:    "FEATURE_DOCUMENTDB_REALTIME",
 	features.FunctionRuntimeDocker: "FEATURE_FUNCTIONRUNTIMEDOCKER",
 	features.AppDiskPreparedSwitch: "FEATURE_APP_DISK_PREPARED_SWITCH",
 }

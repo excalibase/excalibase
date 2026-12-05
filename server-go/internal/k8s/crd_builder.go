@@ -65,6 +65,10 @@ type PostgreSQLClusterOpts struct {
 	// upgraded. Empty means the platform has pinned no image, and the plugin
 	// is then not registered at all.
 	DocumentDBGatewayImage string
+	// DocumentDBRealtime sets a DocumentDB cluster up for the document
+	// watcher (EXC-929): logical decoding pinned, and the realtime SQL run at
+	// initdb, before any collection can exist.
+	DocumentDBRealtime bool
 	// ServerAltDNSNames are extra names the operator-issued server
 	// certificate carries, so a client verifying the public name succeeds.
 	ServerAltDNSNames []string
@@ -426,6 +430,9 @@ func buildInitDB(opts PostgreSQLClusterOpts) map[string]interface{} {
 	}
 	if opts.DocumentDB {
 		statements := config.DocumentDBBootstrapSQL()
+		if opts.DocumentDBRealtime {
+			statements = append(statements, config.DocumentDBRealtimeSQL()...)
+		}
 		postInit := make([]interface{}, len(statements))
 		for i, statement := range statements {
 			postInit[i] = statement
@@ -475,6 +482,11 @@ func buildPostgresql(opts PostgreSQLClusterOpts) map[string]interface{} {
 		params[config.DocumentDBCronDatabaseSetting] = config.DocumentDBDatabase
 		params["cron.host"] = cnpgSocketDirectory
 		params[documentDBLocalhostSetting] = "host=" + cnpgSocketDirectory
+		if opts.DocumentDBRealtime {
+			for _, setting := range config.DocumentDBRealtimeSettings() {
+				params[setting.Name] = setting.Value
+			}
+		}
 	}
 
 	postgresql := map[string]interface{}{

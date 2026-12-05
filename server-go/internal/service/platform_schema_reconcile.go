@@ -250,6 +250,7 @@ func reconcileSpec(inst *domain.DatabaseInstance) projectRoleSpec {
 	}
 	return projectRoleSpec{
 		projectID:     inst.ProjectID,
+		infra:         inst.Infra,
 		namespace:     inst.Namespace,
 		host:          inst.Host,
 		port:          port,
@@ -394,6 +395,7 @@ func (s *ProvisioningService) RunRoleReconcile(ctx context.Context, leader Leade
 	}
 	s.logPausedBackups(s.ReconcilePausedBackups(ctx))
 	logArchiveTimeouts(s.ReconcileArchiveTimeouts(ctx))
+	logDocumentWatchers(s.ReconcileDocumentWatchers(ctx))
 	report := s.ReconcileProjectRoles(ctx)
 	for _, failure := range report.Failed {
 		if errors.Is(failure, ErrProjectOperationRunning) {

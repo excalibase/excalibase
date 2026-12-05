@@ -60,7 +60,7 @@ func newRegistrationHarness(t *testing.T) *registrationHarness {
 
 func restoredInstance() *domain.DatabaseInstance {
 	port := 5432
-	return &domain.DatabaseInstance{
+	inst := &domain.DatabaseInstance{
 		ProjectID:             testRegProject,
 		ProjectName:           testRegProject,
 		OrgID:                 testRegOrg,
@@ -76,6 +76,8 @@ func restoredInstance() *domain.DatabaseInstance {
 		RestoredFromProjectID: "proj-src",
 		RestoredFromBackupID:  "backup-1",
 	}
+	domain.BackfillInfra(inst)
+	return inst
 }
 
 func TestRegisterProjectSavesActiveRowWithRestoreProvenance(t *testing.T) {

@@ -85,6 +85,8 @@ type DockerPostgreSQLProvisioner struct {
 	watcher DockerWatcherConfig
 	// queryStats turns pg_stat_statements on in the projects it creates (EXC-673).
 	queryStats bool
+	// documentDBRealtime sets new DocumentDB projects up for realtime (EXC-929).
+	documentDBRealtime bool
 }
 
 func NewDockerPostgreSQLProvisioner(docker DockerClient) *DockerPostgreSQLProvisioner {
@@ -388,7 +390,7 @@ func (p *DockerPostgreSQLProvisioner) Deprovision(ctx context.Context, namespace
 		return err
 	}
 	// The watcher goes first: its session would hold the database's stop open.
-	containers = append([]string{WatcherContainerName(projectID)}, containers...)
+	containers = append([]string{WatcherContainerName(projectID), DocumentWatcherContainerName(projectID)}, containers...)
 	// A provision that failed before recording the container id left the
 	// admitted namespace on the row; the container is still named for it.
 	if named := DatabaseContainerName(projectID); named != namespace {

@@ -72,6 +72,10 @@ type PostgreSQLProvisioner struct {
 	publicDomainSuffix string
 	// queryStats turns on pg_stat_statements in the clusters it creates (EXC-654).
 	queryStats bool
+	// documentDBRealtime sets new DocumentDB clusters up for realtime and
+	// documentWatcherImage is what their document watcher runs (EXC-929).
+	documentDBRealtime   bool
+	documentWatcherImage string
 }
 
 // SetQueryStats decides whether new clusters carry pg_stat_statements.
@@ -148,8 +152,16 @@ func (p *PostgreSQLProvisioner) SetPausePoller(poller Poller) {
 // take effect (EXC-363). The watcher is reinstalled on resume, by the
 // control plane, which holds its credentials.
 func (p *PostgreSQLProvisioner) StopReplication(ctx context.Context, namespace, _ string) error {
-	if err := p.client.UninstallHelmChart(ctx, namespace, watcherReleaseName); err != nil {
-		return fmt.Errorf("stop tenant watcher: %w", err)
+	return p.stopWatchers(ctx, namespace)
+}
+
+// stopWatchers removes the row watcher and the document watcher (EXC-929).
+// A release that is not installed is already what is asked for.
+func (p *PostgreSQLProvisioner) stopWatchers(ctx context.Context, namespace string) error {
+	for _, release := range []string{watcherReleaseName, documentWatcherReleaseName} {
+		if err := p.client.UninstallHelmChart(ctx, namespace, release); err != nil {
+			return fmt.Errorf("stop tenant watcher: %w", err)
+		}
 	}
 	return nil
 }
@@ -198,6 +210,7 @@ func (p *PostgreSQLProvisioner) provisionCRD(ctx context.Context, req domain.Pro
 		DocumentDBGatewayImage: config.DocumentDBGatewayImage(),
 		ServerAltDNSNames:      altNames,
 		QueryStats:             p.queryStats,
+		DocumentDBRealtime:     p.documentDBRealtime,
 	}
 	opts.Backup = clusterBackupOpts(req)
 	cluster := k8s.BuildPostgreSQLCluster(opts)
@@ -501,6 +514,7 @@ func (p *PostgreSQLProvisioner) stageCRD(ctx context.Context, req domain.Provisi
 		DocumentDBGatewayImage: config.DocumentDBGatewayImage(),
 		ServerAltDNSNames:      altNames,
 		QueryStats:             p.queryStats,
+		DocumentDBRealtime:     p.documentDBRealtime,
 	}
 	opts.Backup = clusterBackupOpts(req)
 	cluster := k8s.BuildPostgreSQLCluster(opts)
@@ -707,10 +721,10 @@ func (p *PostgreSQLProvisioner) Deprovision(ctx context.Context, namespace, proj
 	if deleting {
 		return p.waitForNamespaceGone(ctx, namespace)
 	}
-	// Stop the tenant watcher first so replication ends cleanly and no
+	// Stop the tenant watchers first so replication ends cleanly and no
 	// surviving pod keeps publishing while the database is torn down.
-	if err := p.client.UninstallHelmChart(ctx, namespace, watcherReleaseName); err != nil {
-		return fmt.Errorf("stop tenant watcher: %w", err)
+	if err := p.stopWatchers(ctx, namespace); err != nil {
+		return err
 	}
 	cluster := domain.NewInfraNames(projectID).PostgresCluster()
 	if err := p.deleteClusterAndWait(ctx, namespace, cluster); err != nil {
@@ -882,6 +896,18 @@ func (p *PostgreSQLProvisioner) DeployWatcher(ctx context.Context, spec WatcherS
 	if err := p.storeWatcherCertificate(ctx, spec); err != nil {
 		return err
 	}
+	values := watcherValues(spec, repository, tag)
+	if err := p.client.ApplyHelmChart(ctx, spec.Namespace, watcherReleaseName, p.watcherChartPath, values); err != nil {
+		log.Printf("WARN: watcher deployment failed for %s: %v", spec.ProjectID, err)
+		return err
+	}
+	return nil
+}
+
+// watcherValues are the chart values every tenant watcher shares: the row
+// watcher's replication of the project's database, its project-scoped bus
+// identity, the label NATS admits, its size, image and certificate.
+func watcherValues(spec WatcherSpec, repository, tag string) map[string]interface{} {
 	namespace, projectID, dbName := spec.Namespace, spec.ProjectID, spec.DBName
 	values := map[string]interface{}{
 		"postgres": map[string]interface{}{
@@ -921,11 +947,7 @@ func (p *PostgreSQLProvisioner) DeployWatcher(ctx context.Context, spec WatcherS
 		},
 	}
 	maps.Copy(values, watcherTLSValues(spec))
-	if err := p.client.ApplyHelmChart(ctx, namespace, watcherReleaseName, p.watcherChartPath, values); err != nil {
-		log.Printf("WARN: watcher deployment failed for %s: %v", projectID, err)
-		return err
-	}
-	return nil
+	return values
 }
 
 func (p *PostgreSQLProvisioner) waitForPodReady(ctx context.Context, namespace, pod string, timeout time.Duration) error {
@@ -985,8 +1007,8 @@ func (p *PostgreSQLProvisioner) extractCredentials(ctx context.Context, namespac
 // Service the provisioner made beside it. Every step is idempotent, so it
 // serves both a failed add's rollback and the recovery of an interrupted one.
 func (p *PostgreSQLProvisioner) RemoveDatabase(ctx context.Context, namespace, projectID string) error {
-	if err := p.client.UninstallHelmChart(ctx, namespace, watcherReleaseName); err != nil {
-		return fmt.Errorf("stop tenant watcher: %w", err)
+	if err := p.stopWatchers(ctx, namespace); err != nil {
+		return err
 	}
 	if err := p.client.DeleteCRD(ctx, k8s.CNPGScheduledBackupGVR, namespace, domain.NewInfraNames(projectID).ScheduledBackup()); err != nil {
 		return fmt.Errorf("delete scheduled backup: %w", err)

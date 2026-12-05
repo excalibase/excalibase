@@ -134,6 +134,10 @@ var darkRoutes = map[features.Feature][]darkProbe{
 	features.DBCopy: {
 		{http.MethodPost, "/api/provision/" + matrixProjectA + "/backup/copy"},
 	},
+	// Off too, new DocumentDB projects are not set up and no document watcher starts (internal/service).
+	features.DocumentDBRealtime: {
+		{http.MethodPost, "/api/provision/" + matrixProjectA + "/documentdb/realtime"},
+	},
 	// Off too, no login or record is made and the vault answers as before (internal/service, internal/handler).
 	features.DocumentDBEngine: {
 		{http.MethodGet, "/api/provision/" + matrixProjectA + "/documentdb/collections/"},

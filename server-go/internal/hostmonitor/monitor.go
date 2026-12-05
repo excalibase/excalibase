@@ -340,10 +340,11 @@ func attribution(instances []*domain.DatabaseInstance) func(enginestats.Containe
 		}
 		// Names come from the project id only; the display name is free text.
 		for name, component := range map[string]string{
-			provisioner.DatabaseContainerName(inst.ProjectID): domain.ContainerDatabase,
-			provisioner.MySQLContainerName(inst.ProjectID):    domain.ContainerDatabase,
-			provisioner.DocumentDBGatewayName(inst.ProjectID): domain.ContainerDocumentDB,
-			provisioner.WatcherContainerName(inst.ProjectID):  domain.ContainerWatcher,
+			provisioner.DatabaseContainerName(inst.ProjectID):        domain.ContainerDatabase,
+			provisioner.MySQLContainerName(inst.ProjectID):           domain.ContainerDatabase,
+			provisioner.DocumentDBGatewayName(inst.ProjectID):        domain.ContainerDocumentDB,
+			provisioner.WatcherContainerName(inst.ProjectID):         domain.ContainerWatcher,
+			provisioner.DocumentWatcherContainerName(inst.ProjectID): domain.ContainerWatcher,
 		} {
 			claim := [2]string{inst.ProjectID, component}
 			if held, taken := byName[name]; taken && held != claim {
