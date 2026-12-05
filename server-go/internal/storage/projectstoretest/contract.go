@@ -20,6 +20,7 @@ const (
 	primaryDB = "db-primary"
 	replicaDB = "db-replica"
 	stubDB    = "proj-stub"
+	newDB     = "db-new"
 )
 
 var containerID = regexp.MustCompile(`^prj-[a-z2-7]{12}$`)
@@ -50,6 +51,8 @@ func Run(t *testing.T, newStore func(t *testing.T) storage.ProjectWriteStore) {
 		"an add into a container that is not there is refused":    addIntoMissingContainerRefused,
 		"a filled stub is a database, never a stub again":         filledStubIsADatabase,
 		"a replica-only container takes a replica without more":   replicaOnlyContainerTakesAReplica,
+		"a filled stub keeps its own namespace":                   filledStubKeepsItsNamespace,
+		"a replica add never fills a stub":                        replicaAddNeverFillsAStub,
 	}
 	for name, run := range cases {
 		t.Run(name, func(t *testing.T) { run(t, newStore(t)) })
@@ -475,7 +478,7 @@ func addReusesStubID(t *testing.T, store storage.ProjectWriteStore) {
 		}
 		return w.InsertDatabase(ctx, stub, project.ID)
 	})
-	id, err := addContainerDatabase(t, store, newDatabase("db-new", orgOne), project.ID, false)
+	id, err := addContainerDatabase(t, store, newDatabase(newDB, orgOne), project.ID, false)
 	if err != nil || id != stubDB {
 		t.Fatalf("the add must fill the stub: %q %v", id, err)
 	}
@@ -555,5 +558,47 @@ func replicaOnlyContainerTakesAReplica(t *testing.T, store storage.ProjectWriteS
 	})
 	if id, err := addContainerDatabase(t, store, newReplica("db-replica-2", orgOne, primaryDB), home.ID, false); err != nil || id != "db-replica-2" {
 		t.Fatalf("a replica-only container takes another replica without more: %q %v", id, err)
+	}
+}
+
+func containerWithStub(t *testing.T, store storage.ProjectWriteStore, namespace string) *domain.Project {
+	t.Helper()
+	ctx := context.Background()
+	project := newProject(orgOne)
+	stub := newDatabase(stubDB, orgOne)
+	stub.NoDatabase, stub.Namespace = true, namespace
+	write(t, store, func(w storage.ProjectWriter) error {
+		if err := w.CreateProject(ctx, project); err != nil {
+			return err
+		}
+		return w.InsertDatabase(ctx, stub, project.ID)
+	})
+	return project
+}
+
+// EXC-946: apps and the interrupted-add recovery resolve the namespace from the stub's row, so a fill keeps it
+// and tells the add to build there, whatever namespace the add was made with.
+func filledStubKeepsItsNamespace(t *testing.T, store storage.ProjectWriteStore) {
+	project := containerWithStub(t, store, "ns-stub-own")
+	adding := newDatabase(newDB, orgOne)
+	adding.Namespace = "ns-the-add-chose"
+	if id, err := addContainerDatabase(t, store, adding, project.ID, false); err != nil || id != stubDB {
+		t.Fatalf("the add must fill the stub: %q %v", id, err)
+	}
+	if adding.Namespace != "ns-stub-own" {
+		t.Fatalf("the add was left to build in %q, not the stub's namespace", adding.Namespace)
+	}
+}
+
+// EXC-946: a read replica never fills a database-less stub. It is refused, and the stub stays for the add
+// that is allowed to fill it.
+func replicaAddNeverFillsAStub(t *testing.T, store storage.ProjectWriteStore) {
+	project := containerWithStub(t, store, shopSpace)
+	id, err := addContainerDatabase(t, store, newReplica("db-rep", orgOne, stubDB), project.ID, true)
+	if err == nil || id == stubDB {
+		t.Fatalf("a replica add into a container holding a stub answered %q, %v", id, err)
+	}
+	if id, err := addContainerDatabase(t, store, newDatabase(newDB, orgOne), project.ID, false); err != nil || id != stubDB {
+		t.Fatalf("the stub must still be there to fill: %q %v", id, err)
 	}
 }

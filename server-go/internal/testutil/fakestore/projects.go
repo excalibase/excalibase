@@ -21,6 +21,7 @@ type Projects struct {
 	databases map[string]string               // database id to container id
 	replicas  map[string]bool                 // database ids that are read replicas
 	stubs     map[string]bool                 // database ids that are database-less stubs
+	namespace map[string]string               // database id to the namespace its row holds
 	backups   map[string]bool                 // containers a service backup still belongs to
 	retained  map[string]storage.BackupChoice // containers deleted with backups, and what was chosen for them
 	minted    int
@@ -43,7 +44,7 @@ func (p *Projects) RetainedChoice(containerID string) (storage.BackupChoice, boo
 
 // NewProjects returns an empty store.
 func NewProjects() *Projects {
-	return &Projects{projects: map[string]domain.Project{}, databases: map[string]string{}, replicas: map[string]bool{}, stubs: map[string]bool{}, backups: map[string]bool{}, retained: map[string]storage.BackupChoice{}}
+	return &Projects{projects: map[string]domain.Project{}, databases: map[string]string{}, replicas: map[string]bool{}, stubs: map[string]bool{}, namespace: map[string]string{}, backups: map[string]bool{}, retained: map[string]storage.BackupChoice{}}
 }
 
 // FindProject reads one container.
@@ -113,7 +114,7 @@ func (p *Projects) ServicesOfProject(_ context.Context, projectID string) ([]dom
 func (p *Projects) WithV2Writer(_ context.Context, fn func(storage.ProjectWriter) error) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	scratch := &fakeWriter{store: p, projects: map[string]domain.Project{}, databases: map[string]string{}, replicas: map[string]bool{}, stubs: map[string]bool{}, live: true}
+	scratch := &fakeWriter{store: p, projects: map[string]domain.Project{}, databases: map[string]string{}, replicas: map[string]bool{}, stubs: map[string]bool{}, namespace: map[string]string{}, live: true}
 	for id, project := range p.projects {
 		scratch.projects[id] = project
 	}
@@ -126,11 +127,14 @@ func (p *Projects) WithV2Writer(_ context.Context, fn func(storage.ProjectWriter
 	for id, stub := range p.stubs {
 		scratch.stubs[id] = stub
 	}
+	for id, namespace := range p.namespace {
+		scratch.namespace[id] = namespace
+	}
 	scratch.minted = p.minted
 	if err := fn(scratch); err != nil {
 		return err
 	}
-	p.projects, p.databases, p.replicas, p.stubs, p.minted = scratch.projects, scratch.databases, scratch.replicas, scratch.stubs, scratch.minted
+	p.projects, p.databases, p.replicas, p.stubs, p.namespace, p.minted = scratch.projects, scratch.databases, scratch.replicas, scratch.stubs, scratch.namespace, scratch.minted
 	return nil
 }
 
@@ -144,6 +148,7 @@ type fakeWriter struct {
 	databases map[string]string
 	replicas  map[string]bool
 	stubs     map[string]bool
+	namespace map[string]string
 	minted    int
 }
 
@@ -273,6 +278,7 @@ func (w *fakeWriter) InsertContainerDatabase(ctx context.Context, inst *domain.D
 	if stub != "" && !inst.IsReadReplica() {
 		// A filled stub is a database from here on, as in the Postgres row.
 		delete(w.stubs, stub)
+		inst.Namespace = w.namespace[stub]
 		return stub, nil
 	}
 	return inst.ProjectID, w.InsertDatabase(ctx, inst, containerID)
@@ -290,6 +296,7 @@ func (w *fakeWriter) InsertDatabase(_ context.Context, inst *domain.DatabaseInst
 	}
 	w.databases[inst.ProjectID] = projectID
 	w.replicas[inst.ProjectID] = inst.IsReadReplica()
+	w.namespace[inst.ProjectID] = inst.Namespace
 	if inst.NoDatabase {
 		w.stubs[inst.ProjectID] = true
 	}
