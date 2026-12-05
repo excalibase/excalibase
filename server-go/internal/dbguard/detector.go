@@ -8,6 +8,7 @@ package dbguard
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/netip"
 	"time"
@@ -20,9 +21,21 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/service"
 )
 
+var errNoNodes = errors.New("no source of node addresses: nothing can be banned safely")
+
 // Reporter is what the detector reads: the attack view's counts for a window.
 type Reporter interface {
-	Report(ctx context.Context, window attackview.Window) (*attackview.Report, error)
+	ReportFor(ctx context.Context, span time.Duration) (*attackview.Report, error)
+}
+
+// History says whether an automatic ban was placed lately; the audit log keeps it across restarts.
+type History interface {
+	AutoBannedSince(ctx context.Context, projectID, cidr string, since time.Time) (bool, error)
+}
+
+// Nodes are the cluster's own node addresses, which are never banned.
+type Nodes interface {
+	NodeAddresses(ctx context.Context) ([]netip.Addr, error)
 }
 
 // Banner is the blocked-address service of one database.
@@ -41,6 +54,8 @@ type Deps struct {
 	Reporter Reporter
 	Banner   Banner
 	Audit    Auditor
+	History  History
+	Nodes    Nodes
 	Flags    features.Flags
 	Settings config.DBGuardAutoSettings
 	// Edge are our own public addresses, which are never banned.
@@ -48,21 +63,22 @@ type Deps struct {
 	Now  func() time.Time
 }
 
-// Detector is one replica's detector. Its memory (which addresses were banned
-// lately) is not shared: after a failover the next ban of a repeat offender is
-// short again. Tick is called from one goroutine.
+// Detector is one replica's detector. What it remembers is the audit log's, so
+// a restart or a failover forgets nothing. Tick is called from one goroutine.
 type Detector struct {
 	reporter Reporter
 	banner   Banner
 	audit    Auditor
+	history  History
+	nodes    Nodes
 	flags    features.Flags
 	settings config.DBGuardAutoSettings
 	edge     []netip.Addr
 	now      func() time.Time
-	// banned is when each project and address was last banned; wouldBan is until
-	// when a dry run has already said it would.
-	banned   map[string]time.Time
+	// wouldBan is until when a dry run has already said it would ban.
 	wouldBan map[string]time.Time
+	// ownNodes are this pass's node addresses.
+	ownNodes []netip.Addr
 }
 
 func New(deps Deps) *Detector {
@@ -71,9 +87,9 @@ func New(deps Deps) *Detector {
 		edge = append(edge, address.Unmap())
 	}
 	return &Detector{
-		reporter: deps.Reporter, banner: deps.Banner, audit: deps.Audit, flags: deps.Flags,
+		reporter: deps.Reporter, banner: deps.Banner, audit: deps.Audit, history: deps.History, nodes: deps.Nodes, flags: deps.Flags,
 		settings: deps.Settings, edge: edge, now: deps.Now,
-		banned: map[string]time.Time{}, wouldBan: map[string]time.Time{},
+		wouldBan: map[string]time.Time{},
 	}
 }
 
@@ -101,7 +117,10 @@ func (d *Detector) Tick(ctx context.Context) (TickResult, error) {
 	if !features.Enabled(ctx, d.flags, features.DBGuard) || !features.Enabled(ctx, d.flags, features.DBGuardAuto) {
 		return result, nil
 	}
-	report, err := d.reporter.Report(ctx, attackview.WindowOf(d.settings.Window))
+	if err := d.readNodes(ctx); err != nil {
+		return result, err
+	}
+	report, err := d.reporter.ReportFor(ctx, d.settings.Window)
 	if err != nil {
 		return result, err
 	}
@@ -152,19 +171,19 @@ func (d *Detector) act(ctx context.Context, entry candidate, now time.Time, rema
 		d.record(ctx, AuditActionBreaker, entry.projectID, map[string]any{"cap": d.settings.MaxPerTick, "notActedOn": remaining, "outcome": outcomeRefused}, now)
 		return stop
 	}
-	hours := d.hoursFor(key, now)
+	hours := d.hoursFor(ctx, entry.projectID, address, now)
 	ban, err := domain.NewAutoDBBan(entry.projectID, address, entry.reason, hours, d.noteFor(entry), now)
 	if err != nil {
 		result.Skipped[SkipUnreachable]++
 		return carryOn
 	}
-	if d.settings.DryRun {
+	if d.settings.DryRun || (entry.reason == domain.DBBanReasonConnectionFlood && !d.settings.ConnEnforce) {
 		d.wouldBan[key] = ban.ExpiresAt
 		result.WouldPlace++
 		d.record(ctx, AuditActionDryRun, entry.projectID, d.details(ban, entry, outcomeDryRun), now)
 		return carryOn
 	}
-	d.place(ctx, ban, entry, key, now, result)
+	d.place(ctx, ban, entry, now, result)
 	return carryOn
 }
 
@@ -198,7 +217,7 @@ func hasBan(bans []domain.DBEndpointBan, cidr string) bool {
 	return false
 }
 
-func (d *Detector) place(ctx context.Context, ban domain.DBEndpointBan, entry candidate, key string, now time.Time, result *TickResult) {
+func (d *Detector) place(ctx context.Context, ban domain.DBEndpointBan, entry candidate, now time.Time, result *TickResult) {
 	if _, err := d.banner.AddBan(ctx, ban.ProjectID, ban); err != nil {
 		switch {
 		case errors.Is(err, service.ErrProjectOperationRunning):
@@ -211,19 +230,43 @@ func (d *Detector) place(ctx context.Context, ban domain.DBEndpointBan, entry ca
 		}
 		return
 	}
-	d.banned[key] = now
 	result.Placed++
 	d.record(ctx, AuditActionBan, ban.ProjectID, d.details(ban, entry, outcomeSaved), now)
 }
 
-// hoursFor is the ban's length: the long one for an address banned from this
-// database within the repeat window.
-func (d *Detector) hoursFor(key string, now time.Time) int {
-	last, seen := d.banned[key]
-	if seen && now.Sub(last) <= time.Duration(d.settings.RepeatBanHours)*time.Hour {
+// hoursFor is the ban's length: the long one for an address the audit log shows
+// banned from this database within the repeat window. A log that cannot be read
+// gives the short ban, which is the lesser one.
+func (d *Detector) hoursFor(ctx context.Context, projectID string, address netip.Addr, now time.Time) int {
+	if d.history == nil {
+		return d.settings.BanHours
+	}
+	cidr := netip.PrefixFrom(address, address.BitLen()).String()
+	since := now.Add(-time.Duration(d.settings.RepeatBanHours) * time.Hour)
+	repeat, err := d.history.AutoBannedSince(ctx, projectID, cidr, since)
+	if err != nil {
+		log.Printf("automatic ban: history of project %s: %v", logsafe.Value(projectID), err)
+	}
+	if repeat && err == nil {
 		return d.settings.RepeatBanHours
 	}
 	return d.settings.BanHours
+}
+
+// readNodes refreshes our own node addresses; a pass that cannot read them bans nobody.
+func (d *Detector) readNodes(ctx context.Context) error {
+	if d.nodes == nil {
+		return errNoNodes
+	}
+	addresses, err := d.nodes.NodeAddresses(ctx)
+	if err != nil {
+		return fmt.Errorf("node addresses: %w", err)
+	}
+	d.ownNodes = d.ownNodes[:0]
+	for _, address := range addresses {
+		d.ownNodes = append(d.ownNodes, address.Unmap())
+	}
+	return nil
 }
 
 func (d *Detector) dryRunSaid(key string, now time.Time) bool {
@@ -232,13 +275,8 @@ func (d *Detector) dryRunSaid(key string, now time.Time) bool {
 }
 
 // forget drops memory that can no longer matter.
+// forget drops dry-run memory that has lapsed.
 func (d *Detector) forget(now time.Time) {
-	keep := time.Duration(d.settings.RepeatBanHours) * time.Hour
-	for key, at := range d.banned {
-		if now.Sub(at) > keep {
-			delete(d.banned, key)
-		}
-	}
 	for key, until := range d.wouldBan {
 		if !now.Before(until) {
 			delete(d.wouldBan, key)

@@ -24,11 +24,11 @@ func TestDBGuardAuto_DefaultsAreTheAgreedStart(t *testing.T) {
 	}
 	want := DBGuardAutoSettings{
 		Interval: time.Minute, Window: 5 * time.Minute, LoginThreshold: 20, ConnThreshold: 600,
-		BanHours: 1, RepeatBanHours: 24, MaxPerTick: 10, DryRun: true,
+		BanHours: 1, RepeatBanHours: 24, MaxPerTick: 10, DryRun: true, ConnEnforce: false,
 	}
 	if settings.Interval != want.Interval || settings.Window != want.Window || settings.LoginThreshold != want.LoginThreshold ||
 		settings.ConnThreshold != want.ConnThreshold || settings.BanHours != want.BanHours ||
-		settings.RepeatBanHours != want.RepeatBanHours || settings.MaxPerTick != want.MaxPerTick || settings.DryRun != want.DryRun {
+		settings.RepeatBanHours != want.RepeatBanHours || settings.MaxPerTick != want.MaxPerTick || settings.DryRun != want.DryRun || settings.ConnEnforce != want.ConnEnforce {
 		t.Fatalf("defaults = %+v, want %+v", settings, want)
 	}
 	if len(settings.Protected) != 0 {
@@ -40,14 +40,14 @@ func TestDBGuardAuto_ReadsItsVariables(t *testing.T) {
 	settings, err := loadAuto(t, map[string]string{
 		"DB_GUARD_AUTO_INTERVAL": "30s", "DB_GUARD_AUTO_WINDOW": "10m", "DB_GUARD_AUTO_LOGIN_THRESHOLD": "7",
 		"DB_GUARD_AUTO_CONN_THRESHOLD": "90", "DB_GUARD_AUTO_BAN_HOURS": "2", "DB_GUARD_AUTO_REPEAT_BAN_HOURS": "48",
-		"DB_GUARD_AUTO_MAX_PER_TICK": "3", "DB_GUARD_AUTO_DRY_RUN": "false",
+		"DB_GUARD_AUTO_MAX_PER_TICK": "3", "DB_GUARD_AUTO_DRY_RUN": "false", "DB_GUARD_AUTO_CONN_ENFORCE": "true",
 		"DB_GUARD_AUTO_PROTECTED_RANGES": " 198.51.100.0/24 , 2001:db8::/32 ",
 	}).Settings()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if settings.Interval != 30*time.Second || settings.Window != 10*time.Minute || settings.LoginThreshold != 7 ||
-		settings.ConnThreshold != 90 || settings.BanHours != 2 || settings.RepeatBanHours != 48 || settings.MaxPerTick != 3 || settings.DryRun {
+		settings.ConnThreshold != 90 || settings.BanHours != 2 || settings.RepeatBanHours != 48 || settings.MaxPerTick != 3 || settings.DryRun || !settings.ConnEnforce {
 		t.Fatalf("settings = %+v", settings)
 	}
 	if len(settings.Protected) != 2 {
@@ -69,6 +69,7 @@ func TestDBGuardAuto_RefusesWhatCannotWork(t *testing.T) {
 		"DB_GUARD_AUTO_REPEAT_BAN_HOURS": {"DB_GUARD_AUTO_BAN_HOURS": "5", "DB_GUARD_AUTO_REPEAT_BAN_HOURS": "4"},
 		"DB_GUARD_AUTO_MAX_PER_TICK":     {"DB_GUARD_AUTO_MAX_PER_TICK": "101"},
 		"DB_GUARD_AUTO_DRY_RUN":          {"DB_GUARD_AUTO_DRY_RUN": "maybe"},
+		"DB_GUARD_AUTO_CONN_ENFORCE":     {"DB_GUARD_AUTO_CONN_ENFORCE": "sometimes"},
 		"DB_GUARD_AUTO_PROTECTED_RANGES": {"DB_GUARD_AUTO_PROTECTED_RANGES": "not-a-cidr"},
 		"empty protected entry":          {"DB_GUARD_AUTO_PROTECTED_RANGES": "198.51.100.0/24,,"},
 	}

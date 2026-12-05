@@ -1,10 +1,15 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"net/netip"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
+	"github.com/excalibase/provisioning-poc/internal/dbguard"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -35,7 +40,7 @@ func TestAutoBan_WantedOnlyOnKubernetesWithBothFlagsAndABanStore(t *testing.T) {
 }
 
 func TestAutoBan_StartsNothingWhenNotWanted(t *testing.T) {
-	stop := startAutoBan(autoBanConfig("k8s"), bansCapableStore{}, nil)
+	stop := startAutoBan(autoBanConfig("k8s"), bansCapableStore{}, nil, nil)
 	if stop == nil {
 		t.Fatal("a stop function always comes back")
 	}
@@ -46,5 +51,31 @@ func TestBootRefusesTheAutomaticDetectorWithoutWhatItNeeds(t *testing.T) {
 	on := []features.Feature{features.DBGuardAuto}
 	if err := bootPolicyError(config.AppConfig{ProvisionerMode: "k8s", DarkFeatures: on, DBEdgeDatapath: "cilium"}, nil); err == nil {
 		t.Error("the boot went on with the detector on and the blocked-address flag off")
+	}
+}
+
+type nodeLister struct{ k8s.KubeClient }
+
+func (nodeLister) NodeAddresses(context.Context) ([]netip.Addr, error) { return nil, nil }
+
+func TestAutoBan_RefusesToRunWithoutItsAuditHistoryAndNodes(t *testing.T) {
+	// bansCapableStore has no audit log and no ban history; a mock client lists no nodes.
+	if _, _, _, err := autoBanCollaborators(bansCapableStore{}, nodeLister{}); !errors.Is(err, errAutoBanNeeds) {
+		t.Errorf("a store that cannot audit: err = %v", err)
+	}
+	if _, _, _, err := autoBanCollaborators(bansCapableStore{}, k8s.NewMockClient()); !errors.Is(err, errAutoBanNeeds) {
+		t.Errorf("a client that cannot list nodes: err = %v", err)
+	}
+}
+
+type auditingStore struct {
+	bansCapableStore
+	dbguard.Auditor
+	dbguard.History
+}
+
+func TestAutoBan_RunsWithAllThree(t *testing.T) {
+	if _, _, _, err := autoBanCollaborators(auditingStore{}, nodeLister{}); err != nil {
+		t.Fatalf("err = %v", err)
 	}
 }

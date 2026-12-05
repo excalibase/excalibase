@@ -335,7 +335,7 @@ func runServer(cfg config.AppConfig) {
 		deps.dbBansHandler.SetAPI(dbEndpointSvc)
 		stopBanSweep := startBanSweeper(sqlStore, dbEndpointSvc)
 		defer stopBanSweep()
-		stopAutoBan := startAutoBan(cfg, sqlStore, dbEndpointSvc)
+		stopAutoBan := startAutoBan(cfg, sqlStore, dbEndpointSvc, k8sClient)
 		defer stopAutoBan()
 		deps.dbReadAddressHandler.SetAPI(withReadAddress)
 		provSvc.SetPublicEndpointReconciler(withReadAddress)

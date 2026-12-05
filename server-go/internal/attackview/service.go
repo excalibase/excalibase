@@ -170,6 +170,17 @@ type Report struct {
 }
 
 func (s *Service) Report(ctx context.Context, window Window) (*Report, error) {
+	return s.report(ctx, window, 24*time.Hour)
+}
+
+// ReportFor is the report of the last span, for the platform's own detector: it
+// asks often, so it counts flow lines over the span only, not over a day.
+func (s *Service) ReportFor(ctx context.Context, span time.Duration) (*Report, error) {
+	return s.report(ctx, WindowOf(span), span)
+}
+
+// report counts flowLookback of flow lines to tell a silent exporter from a quiet network.
+func (s *Service) report(ctx context.Context, window Window, flowLookback time.Duration) (*Report, error) {
 	now := s.Now()
 	report := &Report{Mode: ModeCluster, Window: string(window), GeneratedAt: now.UTC(), Databases: []DatabaseView{}, SharedSources: []SharedSource{}}
 	if s.SingleHost {
@@ -194,7 +205,7 @@ func (s *Service) Report(ctx context.Context, window Window) (*Report, error) {
 	attributed, unattributed := s.attribute(found, known, held)
 	report.UnattributedSeries = unattributed
 	report.Databases, report.SharedSources = assemble(attributed)
-	flows, err := s.Reader.CountLines(ctx, hubbleSelector, now.Add(-24*time.Hour).UnixNano(), now.UnixNano())
+	flows, err := s.Reader.CountLines(ctx, hubbleSelector, now.Add(-flowLookback).UnixNano(), now.UnixNano())
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrSourceFailed, err)
 	}

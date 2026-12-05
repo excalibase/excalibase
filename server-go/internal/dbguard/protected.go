@@ -28,7 +28,7 @@ const (
 
 // protectedBy names the rule that spares an address, or "" when none does.
 func (d *Detector) protectedBy(address netip.Addr) Skip {
-	if slices.Contains(d.edge, address) {
+	if slices.Contains(d.edge, address) || slices.Contains(d.ownNodes, address) {
 		return SkipProtected
 	}
 	for _, group := range [][]netip.Prefix{cloudflareRanges, d.settings.Protected} {

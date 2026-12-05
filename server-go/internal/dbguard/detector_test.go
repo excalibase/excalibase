@@ -29,12 +29,12 @@ type fakeReporter struct {
 	report *attackview.Report
 	err    error
 	calls  int
-	window attackview.Window
+	span   time.Duration
 }
 
-func (f *fakeReporter) Report(_ context.Context, window attackview.Window) (*attackview.Report, error) {
+func (f *fakeReporter) ReportFor(_ context.Context, span time.Duration) (*attackview.Report, error) {
 	f.calls++
-	f.window = window
+	f.span = span
 	return f.report, f.err
 }
 
@@ -67,14 +67,38 @@ func (f *fakeBanner) AddBan(_ context.Context, projectID string, ban domain.DBEn
 }
 
 type fakeAudit struct {
-	entries []domain.AuditEntry
-	err     error
+	entries      []domain.AuditEntry
+	err          error
+	historyErr   error
+	historyAsked int
 }
 
 func (f *fakeAudit) LogAudit(_ context.Context, entry *domain.AuditEntry) error {
 	f.entries = append(f.entries, *entry)
 	return f.err
 }
+
+// AutoBannedSince answers from what was audited, as the store answers from the log.
+func (f *fakeAudit) AutoBannedSince(_ context.Context, projectID, cidr string, since time.Time) (bool, error) {
+	f.historyAsked++
+	if f.historyErr != nil {
+		return true, f.historyErr
+	}
+	for _, entry := range f.entries {
+		if entry.Action == domain.AuditActionDBBanAuto && entry.ProjectID == projectID && entry.Timestamp.After(since) &&
+			strings.Contains(entry.Details, `"cidr":"`+cidr+`"`) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+type fakeNodes struct {
+	addresses []netip.Addr
+	err       error
+}
+
+func (f *fakeNodes) NodeAddresses(context.Context) ([]netip.Addr, error) { return f.addresses, f.err }
 
 func (f *fakeAudit) actions() []string {
 	var actions []string
@@ -88,6 +112,7 @@ type rig struct {
 	reporter *fakeReporter
 	banner   *fakeBanner
 	audit    *fakeAudit
+	nodes    *fakeNodes
 	detector *Detector
 	now      time.Time
 }
@@ -95,7 +120,7 @@ type rig struct {
 func settings() config.DBGuardAutoSettings {
 	return config.DBGuardAutoSettings{
 		Interval: time.Minute, Window: 5 * time.Minute, LoginThreshold: 20, ConnThreshold: 600,
-		BanHours: 1, RepeatBanHours: 24, MaxPerTick: 10, DryRun: false,
+		BanHours: 1, RepeatBanHours: 24, MaxPerTick: 10, DryRun: false, ConnEnforce: true,
 	}
 }
 
@@ -113,14 +138,18 @@ func newRig(t *testing.T, report *attackview.Report, adjust ...func(*config.DBGu
 	for _, change := range adjust {
 		change(&cfg)
 	}
-	r := &rig{reporter: &fakeReporter{report: report}, banner: &fakeBanner{addErr: map[string]error{}}, audit: &fakeAudit{}, now: tickAt}
-	r.detector = New(Deps{
-		Reporter: r.reporter, Banner: r.banner, Audit: r.audit, Settings: cfg,
+	r := &rig{reporter: &fakeReporter{report: report}, banner: &fakeBanner{addErr: map[string]error{}}, audit: &fakeAudit{}, nodes: &fakeNodes{}, now: tickAt}
+	r.detector = r.newDetector(cfg)
+	return r
+}
+
+func (r *rig) newDetector(cfg config.DBGuardAutoSettings) *Detector {
+	return New(Deps{
+		Reporter: r.reporter, Banner: r.banner, Audit: r.audit, History: r.audit, Nodes: r.nodes, Settings: cfg,
 		Flags: features.NewStatic(features.DBGuard, features.DBGuardAuto),
 		Edge:  []netip.Addr{netip.MustParseAddr("198.51.100.7")},
 		Now:   func() time.Time { return r.now },
 	})
-	return r
 }
 
 func (r *rig) tick(t *testing.T) TickResult {
@@ -151,8 +180,8 @@ func TestTick_BansAnAddressOverTheLoginThreshold(t *testing.T) {
 		ban.Origin != domain.DBBanOriginAuto || ban.CreatedBy != domain.DBBanAutoActor || !ban.ExpiresAt.Equal(tickAt.Add(time.Hour)) {
 		t.Fatalf("ban = %+v", ban)
 	}
-	if r.reporter.window != attackview.WindowOf(5*time.Minute) {
-		t.Fatalf("read window %q", r.reporter.window)
+	if r.reporter.span != 5*time.Minute {
+		t.Fatalf("read span %v", r.reporter.span)
 	}
 }
 
@@ -452,6 +481,37 @@ func TestTick_ARepeatOffenderWithinADayGetsTheLongBan(t *testing.T) {
 	}
 }
 
+func TestTick_ARepeatOffenderIsRememberedAcrossARestart(t *testing.T) {
+	r := newRig(t, reportOf(database(projectA, logins(attacker, 31))))
+	r.tick(t)
+	r.now = r.now.Add(2 * time.Hour)
+	r.detector = r.newDetector(settings())
+	r.tick(t)
+	if len(r.banner.added) != 2 || !r.banner.added[1].ExpiresAt.Equal(r.now.Add(24*time.Hour)) {
+		t.Fatalf("a new detector forgot the first ban: %+v", r.banner.added)
+	}
+}
+
+func TestTick_AWouldBeBanIsNoHistory(t *testing.T) {
+	r := newRig(t, reportOf(database(projectA, logins(attacker, 31))), func(cfg *config.DBGuardAutoSettings) { cfg.DryRun = true })
+	r.tick(t)
+	r.now = r.now.Add(2 * time.Hour)
+	r.detector = r.newDetector(func() config.DBGuardAutoSettings { cfg := settings(); return cfg }())
+	r.tick(t)
+	if !r.banner.added[0].ExpiresAt.Equal(r.now.Add(time.Hour)) {
+		t.Fatalf("a dry run counted as an earlier ban: %+v", r.banner.added[0])
+	}
+}
+
+func TestTick_AnUnreadableHistoryGivesTheShortBan(t *testing.T) {
+	r := newRig(t, reportOf(database(projectA, logins(attacker, 31))))
+	r.audit.historyErr = errors.New("audit store down")
+	r.tick(t)
+	if len(r.banner.added) != 1 || !r.banner.added[0].ExpiresAt.Equal(tickAt.Add(time.Hour)) {
+		t.Fatalf("added %+v", r.banner.added)
+	}
+}
+
 func TestTick_RepeatIsPerDatabase(t *testing.T) {
 	r := newRig(t, reportOf(database(projectA, logins(attacker, 31))))
 	r.tick(t)
@@ -461,7 +521,6 @@ func TestTick_RepeatIsPerDatabase(t *testing.T) {
 		t.Fatalf("another database's history lengthened this ban: %+v", r.banner.added[1])
 	}
 }
-
 func TestTick_AMappedAddressOfAnAttackerIsBannedInItsIPv4Form(t *testing.T) {
 	r := newRig(t, reportOf(database(projectA, logins("::ffff:"+attacker, 99))))
 	r.tick(t)
@@ -476,5 +535,71 @@ func TestTick_AnUnreadableBanListIsAnErrorAndBansNobody(t *testing.T) {
 	result := r.tick(t)
 	if result.Errors != 1 || len(r.banner.added) != 0 || len(r.audit.entries) != 0 {
 		t.Fatalf("result %+v, added %v", result, r.banner.added)
+	}
+}
+
+func TestTick_AFloodIsNeverPlacedWhileConnectionBansAreNotEnforced(t *testing.T) {
+	r := newRig(t, reportOf(database(projectA, syns(attacker, 900), logins(attacker2, 31))), func(cfg *config.DBGuardAutoSettings) { cfg.ConnEnforce = false })
+	result := r.tick(t)
+	if result.Placed != 1 || result.WouldPlace != 1 || len(r.banner.added) != 1 || r.banner.added[0].CIDR != attacker2+"/32" {
+		t.Fatalf("result %+v, added %+v", result, r.banner.added)
+	}
+	var dry []domain.AuditEntry
+	for _, entry := range r.audit.entries {
+		if entry.Action == AuditActionDryRun {
+			dry = append(dry, entry)
+		}
+	}
+	if len(dry) != 1 || !strings.Contains(dry[0].Details, domain.DBBanReasonConnectionFlood.String()) {
+		t.Fatalf("the flood must be audited as a would-be ban: %v", r.audit.actions())
+	}
+}
+
+func TestTick_ADryRunBreakerCountsWouldBeBansToo(t *testing.T) {
+	var sources []attackview.Source
+	for i := 1; i <= 5; i++ {
+		sources = append(sources, logins("203.0.113."+string(rune('0'+i)), int64(100+i)))
+	}
+	r := newRig(t, reportOf(database(projectA, sources...)), func(cfg *config.DBGuardAutoSettings) { cfg.MaxPerTick = 3; cfg.DryRun = true })
+	result := r.tick(t)
+	if result.WouldPlace != 3 || !result.BreakerTripped || len(r.banner.added) != 0 {
+		t.Fatalf("result %+v", result)
+	}
+}
+
+func TestTick_OurOwnNodesAreNeverBanned(t *testing.T) {
+	r := newRig(t, reportOf(database(projectA, logins(attacker, 99), logins("2001:db8:9::1", 99))))
+	r.nodes.addresses = []netip.Addr{netip.MustParseAddr(attacker), netip.MustParseAddr("2001:db8:9::1")}
+	result := r.tick(t)
+	if len(r.banner.added) != 0 || result.Skipped[SkipProtected] != 2 {
+		t.Fatalf("added %+v, skipped %v", r.banner.added, result.Skipped)
+	}
+}
+
+func TestTick_NodesAreReadAgainEveryPass(t *testing.T) {
+	r := newRig(t, reportOf(database(projectA, logins(attacker, 99))))
+	r.nodes.addresses = []netip.Addr{netip.MustParseAddr(attacker)}
+	r.tick(t)
+	r.nodes.addresses = nil
+	r.tick(t)
+	if len(r.banner.added) != 1 {
+		t.Fatalf("a node that left the cluster stayed protected: %+v", r.banner.added)
+	}
+}
+
+func TestTick_NoNodeAddressesMeansNoBan(t *testing.T) {
+	for name, nodes := range map[string]*fakeNodes{"unreadable": {err: errors.New("api down")}, "no source": nil} {
+		r := newRig(t, reportOf(database(projectA, logins(attacker, 99))))
+		if nodes == nil {
+			r.detector.nodes = nil
+		} else {
+			r.nodes.err = nodes.err
+		}
+		if _, err := r.detector.Tick(context.Background()); err == nil {
+			t.Errorf("%s: the pass must say it could not run", name)
+		}
+		if len(r.banner.added) != 0 || r.reporter.calls != 0 {
+			t.Errorf("%s: banned %v after reading %d times", name, r.banner.added, r.reporter.calls)
+		}
 	}
 }

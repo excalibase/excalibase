@@ -24,6 +24,7 @@ type DBGuardAuto struct {
 	RepeatBanHours string
 	MaxPerTick     string
 	DryRun         string
+	ConnEnforce    string
 	Protected      string
 }
 
@@ -38,11 +39,19 @@ type DBGuardAutoSettings struct {
 	MaxPerTick     int
 	// DryRun logs and audits the bans it would place and places none.
 	DryRun bool
+	// ConnEnforce lets the connection rule place bans. Off, its candidates are
+	// only audited as would-be bans: a SYN is counted, not a finished handshake,
+	// and a forged source address would ban its victim.
+	ConnEnforce bool
 	// Protected are ranges never banned, on top of the built-in ones.
 	Protected []netip.Prefix
 }
 
 const (
+	// What an unset switch means: the detector only audits, and floods never ban.
+	guardOn  = "true"
+	guardOff = "false"
+
 	envGuardInterval  = "DB_GUARD_AUTO_INTERVAL"
 	envGuardWindow    = "DB_GUARD_AUTO_WINDOW"
 	envGuardLogins    = "DB_GUARD_AUTO_LOGIN_THRESHOLD"
@@ -51,6 +60,7 @@ const (
 	envGuardRepeat    = "DB_GUARD_AUTO_REPEAT_BAN_HOURS"
 	envGuardMaxPerRun = "DB_GUARD_AUTO_MAX_PER_TICK"
 	envGuardDryRun    = "DB_GUARD_AUTO_DRY_RUN"
+	envGuardConnForce = "DB_GUARD_AUTO_CONN_ENFORCE"
 	envGuardProtected = "DB_GUARD_AUTO_PROTECTED_RANGES"
 
 	maxGuardBanHours  = 30 * 24
@@ -68,6 +78,7 @@ func loadDBGuardAuto() DBGuardAuto {
 		RepeatBanHours: os.Getenv(envGuardRepeat),
 		MaxPerTick:     os.Getenv(envGuardMaxPerRun),
 		DryRun:         os.Getenv(envGuardDryRun),
+		ConnEnforce:    os.Getenv(envGuardConnForce),
 		Protected:      os.Getenv(envGuardProtected),
 	}
 }
@@ -75,7 +86,7 @@ func loadDBGuardAuto() DBGuardAuto {
 // guardDefaults are what an unset variable means.
 var guardDefaults = DBGuardAuto{
 	Interval: "1m", Window: "5m", LoginThreshold: "20", ConnThreshold: "600",
-	BanHours: "1", RepeatBanHours: "24", MaxPerTick: "10", DryRun: "true",
+	BanHours: "1", RepeatBanHours: "24", MaxPerTick: "10", DryRun: guardOn, ConnEnforce: guardOff,
 }
 
 func blankOr(raw, fallback string) string {
@@ -91,7 +102,7 @@ func (g DBGuardAuto) Settings() (DBGuardAutoSettings, error) {
 		Interval: blankOr(g.Interval, guardDefaults.Interval), Window: blankOr(g.Window, guardDefaults.Window),
 		LoginThreshold: blankOr(g.LoginThreshold, guardDefaults.LoginThreshold), ConnThreshold: blankOr(g.ConnThreshold, guardDefaults.ConnThreshold),
 		BanHours: blankOr(g.BanHours, guardDefaults.BanHours), RepeatBanHours: blankOr(g.RepeatBanHours, guardDefaults.RepeatBanHours),
-		MaxPerTick: blankOr(g.MaxPerTick, guardDefaults.MaxPerTick), DryRun: blankOr(g.DryRun, guardDefaults.DryRun), Protected: g.Protected,
+		MaxPerTick: blankOr(g.MaxPerTick, guardDefaults.MaxPerTick), DryRun: blankOr(g.DryRun, guardDefaults.DryRun), ConnEnforce: blankOr(g.ConnEnforce, guardDefaults.ConnEnforce), Protected: g.Protected,
 	}
 	var settings DBGuardAutoSettings
 	var err error
@@ -121,6 +132,9 @@ func (g DBGuardAuto) Settings() (DBGuardAutoSettings, error) {
 	}
 	if settings.DryRun, err = strconv.ParseBool(strings.TrimSpace(g.DryRun)); err != nil {
 		return settings, fmt.Errorf("%s: %q is not true or false", envGuardDryRun, g.DryRun)
+	}
+	if settings.ConnEnforce, err = strconv.ParseBool(strings.TrimSpace(g.ConnEnforce)); err != nil {
+		return settings, fmt.Errorf("%s: %q is not true or false", envGuardConnForce, g.ConnEnforce)
 	}
 	settings.Protected, err = guardRanges(g.Protected)
 	return settings, err

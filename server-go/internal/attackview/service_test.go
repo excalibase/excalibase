@@ -2,6 +2,7 @@ package attackview
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"strconv"
@@ -15,12 +16,20 @@ type fakeReader struct {
 	queries   []string
 	failWith  error
 	hubbleCnt int64
+	// failOn fails only the queries that contain it; countErr fails only the flow count.
+	failOn   string
+	countErr error
+	// countedFrom and countedTo are the last flow count's range, in nanoseconds.
+	countedFrom, countedTo int64
 }
 
 func (f *fakeReader) InstantVector(_ context.Context, query string, _ int64) ([]Sample, error) {
 	f.queries = append(f.queries, query)
 	if f.failWith != nil {
 		return nil, f.failWith
+	}
+	if f.failOn != "" && strings.Contains(query, f.failOn) {
+		return nil, errors.New("loki answered 500")
 	}
 	for needle, samples := range f.byQuery {
 		if strings.Contains(query, needle) {
@@ -30,7 +39,11 @@ func (f *fakeReader) InstantVector(_ context.Context, query string, _ int64) ([]
 	return nil, nil
 }
 
-func (f *fakeReader) CountLines(context.Context, string, int64, int64) (int64, error) {
+func (f *fakeReader) CountLines(_ context.Context, _ string, from, to int64) (int64, error) {
+	f.countedFrom, f.countedTo = from, to
+	if f.countErr != nil {
+		return 0, f.countErr
+	}
 	return f.hubbleCnt, f.failWith
 }
 
@@ -329,7 +342,7 @@ func TestQueries_CarryTheirGuards(t *testing.T) {
 	for _, guard := range []string{
 		`namespace="_none"`,
 		`sqlstate="28P01"`,
-		`.*@'(?P<src>[^']+)' [(]using password: (YES|NO)[)]`,
+		`.*@'(?P<src>[^']+)' [(]using password: (YES|NO)[)]$`,
 		`ack!="true"`,
 		`verdict!~"DROPPED|ERROR"`,
 	} {
@@ -451,5 +464,69 @@ func TestWindowOf_IsALogQLRangeTheServiceCanCount(t *testing.T) {
 	}
 	if Window1h.duration() != time.Hour || Window24h.duration() != 24*time.Hour {
 		t.Fatal("the named windows changed")
+	}
+}
+
+// A detector that bans on what it read must not act on half of it.
+func TestReport_OneFailingQueryFailsTheWholeReport(t *testing.T) {
+	for _, failing := range []string{"password authentication failed", "Access denied", "flags.SYN", "DROPPED|ERROR"} {
+		reader := &fakeReader{failOn: failing, byQuery: map[string][]Sample{"flags.SYN": {sample("a-proj-1", "203.0.113.9", 7)}}}
+		if _, err := newService(reader, dir()).Report(context.Background(), Window1h); !errors.Is(err, ErrSourceFailed) {
+			t.Errorf("%q failing: err = %v, want ErrSourceFailed", failing, err)
+		}
+	}
+}
+
+func TestReport_AFailedFlowCountIsAnError(t *testing.T) {
+	reader := &fakeReader{countErr: errors.New("loki timed out")}
+	if _, err := newService(reader, dir()).Report(context.Background(), Window1h); !errors.Is(err, ErrSourceFailed) {
+		t.Fatalf("err = %v, want ErrSourceFailed", err)
+	}
+}
+
+func TestReport_DocumentDBIsNotInTheConsolesJSON(t *testing.T) {
+	view := DatabaseView{ProjectID: "p1", DocumentDB: true}
+	encoded, err := json.Marshal(view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(strings.ToLower(string(encoded)), "documentdb") {
+		t.Fatalf("the console's answer changed: %s", encoded)
+	}
+}
+
+// The detector asks every minute; a day of flow lines is too much to count that often.
+func TestReportFor_CountsFlowLinesOverTheSpanOnly(t *testing.T) {
+	reader := &fakeReader{hubbleCnt: 3}
+	svc := newService(reader, dir())
+	if _, err := svc.ReportFor(context.Background(), 5*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if got := time.Duration(reader.countedTo - reader.countedFrom); got != 5*time.Minute {
+		t.Fatalf("counted %v of flow lines, want the 5m span", got)
+	}
+	if _, err := svc.Report(context.Background(), Window1h); err != nil {
+		t.Fatal(err)
+	}
+	if got := time.Duration(reader.countedTo - reader.countedFrom); got != 24*time.Hour {
+		t.Fatalf("the console still counts %v, want 24h", got)
+	}
+}
+
+func TestReportFor_QueriesCarryTheSpan(t *testing.T) {
+	reader := &fakeReader{}
+	if _, err := newService(reader, dir()).ReportFor(context.Background(), 5*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range reader.queries {
+		if !strings.Contains(query, "[300s]") {
+			t.Errorf("query without the span: %s", query)
+		}
+	}
+}
+
+func TestQueries_TheMySQLHostIsAnchoredToTheEndOfTheLine(t *testing.T) {
+	if !strings.Contains(mysqlTemplate, `(YES|NO)[)]$"`) {
+		t.Fatal("a name in the user part could carry a fake host before the real one")
 	}
 }

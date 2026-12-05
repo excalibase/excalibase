@@ -51,9 +51,9 @@ type signalReporter struct {
 	called chan struct{}
 }
 
-func (s *signalReporter) Report(ctx context.Context, window attackview.Window) (*attackview.Report, error) {
+func (s *signalReporter) ReportFor(ctx context.Context, span time.Duration) (*attackview.Report, error) {
 	s.called <- struct{}{}
-	return s.fakeReporter.Report(ctx, window)
+	return s.fakeReporter.ReportFor(ctx, span)
 }
 
 func TestStart_TicksAtOnceAndEveryIntervalUntilStopped(t *testing.T) {

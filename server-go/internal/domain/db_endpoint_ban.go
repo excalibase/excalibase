@@ -48,6 +48,9 @@ const (
 	DBBanReasonConnectionFlood DBBanReason = "connection-flood"
 )
 
+// String is the reason as stored.
+func (r DBBanReason) String() string { return string(r) }
+
 // DBBanOrigin says who placed a ban. Only an administrator's ban is never
 // dropped to make room.
 type DBBanOrigin string
@@ -107,6 +110,10 @@ func NewManualDBBan(projectID, rawCIDR string, hours int, note, createdBy string
 		Note: note, CreatedBy: createdBy, CreatedAt: now, ExpiresAt: now.Add(time.Duration(hours) * time.Hour),
 	}, nil
 }
+
+// AuditActionDBBanAuto is the audit action of an automatic ban that was placed.
+// The detector finds a repeat offender by it, so it is a contract with the audit log.
+const AuditActionDBBanAuto = "db_endpoint.ban.auto"
 
 // DBBanAutoActor is who an automatic ban names as its author.
 const DBBanAutoActor = "system:dbguard"

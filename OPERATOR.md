@@ -1107,48 +1107,75 @@ removes the Service first, then frees the port into quarantine.
 ## 6.0.1. Automatic bans (EXC-923)
 
 `FEATURE_DBGUARDAUTO` (off) lets the platform ban an address by itself, at **one database's
-public port**, after it fails to log in or opens connections too fast. It needs
-`FEATURE_DBGUARD` on, `DB_EDGE_DATAPATH=cilium` and `LOKI_URL` (the boot refuses otherwise).
-It runs on the leading replica only, once per `DB_GUARD_AUTO_INTERVAL`, reads the same
-Hubble and Loki series as the Network tab, and places its bans through the same path as an
-administrator's (same lease, same deny list, same 200-ban cap, oldest automatic ban dropped
-first, administrators' bans never).
+public port**, after it fails to log in too often. It needs `FEATURE_DBGUARD` on,
+`DB_EDGE_DATAPATH=cilium` and `LOKI_URL` (the boot refuses otherwise). It runs on the leading
+replica only, once per `DB_GUARD_AUTO_INTERVAL`, reads the same Hubble and Loki series as the Network
+tab, and places its bans through the same path as an administrator's (same lease, same deny list,
+same 200-ban cap, oldest automatic ban dropped first, administrators' bans never).
+
+**Flags are read at boot. The kill switch is a restart** with `FEATURE_DBGUARDAUTO=false` (or
+`FEATURE_DBGUARD=false`); bans already placed stay until they expire or an administrator lifts them.
 
 **It starts in dry-run** (`DB_GUARD_AUTO_DRY_RUN=true`): it audits `db_endpoint.ban.auto.dry_run`
 for each ban it would place, once per ban length, and changes nothing. **Turning enforcement
 on in production (`DB_GUARD_AUTO_DRY_RUN=false`) is the owner's decision**, taken after the
 dry-run audit rows were read and the thresholds tuned on real traffic.
 
+**Connection floods are never enforced for now** (`DB_GUARD_AUTO_CONN_ENFORCE=false`, the default).
+The connection rule counts SYN packets, not completed handshakes, and Hubble cannot tell the
+two apart. A forged source address would make the rule ban its victim, who may be a customer's
+real user or one of our own services. With the setting off, a flood candidate is audited as a
+would-be ban (`reason: connection-flood`) and never placed, even when `DRY_RUN=false`; only the
+failed-login rule places bans. **DocumentDB therefore gets no automatic bans** (it has no login
+signal) until a server-side connection signal exists.
+
 | Variable | Default | Meaning |
 |---|---|---|
 | `DB_GUARD_AUTO_INTERVAL` | `1m` | How often it reads (10s to 10m). |
 | `DB_GUARD_AUTO_WINDOW` | `5m` | The look-back for both rules (1m to 1h, whole seconds). |
 | `DB_GUARD_AUTO_LOGIN_THRESHOLD` | `20` | Failed logins from one address at one database in the window. Postgres (SQLSTATE 28P01) and MySQL only. |
-| `DB_GUARD_AUTO_CONN_THRESHOLD` | `600` | New connections (SYNs let through) from one address at one database in the window. The only rule for DocumentDB. |
+| `DB_GUARD_AUTO_CONN_THRESHOLD` | `600` | New connections (SYNs let through) from one address at one database in the window. Audit-only unless `DB_GUARD_AUTO_CONN_ENFORCE=true`. |
+| `DB_GUARD_AUTO_CONN_ENFORCE` | `false` | Let the connection rule place bans. Do not turn it on while a SYN can be forged (see above). |
 | `DB_GUARD_AUTO_BAN_HOURS` | `1` | Length of a ban (1 to 720). |
-| `DB_GUARD_AUTO_REPEAT_BAN_HOURS` | `24` | Length when the address was banned from the same database within this many hours. Remembered in memory: a restart or failover makes the next ban short again. |
-| `DB_GUARD_AUTO_MAX_PER_TICK` | `10` | Breaker: at most this many bans (or would-be bans) per pass; the rest wait, and `db_endpoint.ban.auto.breaker` is audited. |
+| `DB_GUARD_AUTO_REPEAT_BAN_HOURS` | `24` | Length when the audit log shows an automatic ban of the same address at the same database within this many hours. It is read from the audit log (`db_endpoint.ban.auto`), so a restart or failover forgets nothing; a log that cannot be read gives the short ban. |
+| `DB_GUARD_AUTO_MAX_PER_TICK` | `10` | Breaker: at most this many bans (or would-be bans, in dry-run too) per pass; the rest wait, and `db_endpoint.ban.auto.breaker` is audited. |
 | `DB_GUARD_AUTO_DRY_RUN` | `true` | Audit only. |
 | `DB_GUARD_AUTO_PROTECTED_RANGES` | none | Extra CIDRs never banned, comma-separated. |
 
-**Never banned:** `DB_EDGE_ADDRESSES`, Cloudflare's proxy ranges (a static list in the code,
-`internal/dbguard/cloudflare_ranges.go`; refresh it from cloudflare.com/ips-v4 and ips-v6 when
-Cloudflare changes them), private, carrier-grade NAT and unique-local ranges (our own pods and
-nodes), loopback and link-local, and the ranges above. A database with an owner's allow-list is
-skipped (the list wins). Bans are one address (/32 or /128), never a range, and never forever.
+**Never banned:** `DB_EDGE_ADDRESSES`; **every cluster node's internal and external address**, read
+from the Kubernetes API on every pass (if it cannot be read, or lists no address, that pass bans
+nobody); Cloudflare's proxy ranges (a static list in the code, `internal/dbguard/cloudflare_ranges.go`;
+refresh it from cloudflare.com/ips-v4 and ips-v6 when Cloudflare changes them); private, carrier-grade
+NAT and unique-local ranges; loopback and link-local; and `DB_GUARD_AUTO_PROTECTED_RANGES`. **Put the
+CI VPS and any smoke-test source in `DB_GUARD_AUTO_PROTECTED_RANGES`**: they are not nodes, and a
+smoke test that fails its login a few times would otherwise ban the runner. A database with an
+owner's allow-list is skipped (a ban there is kept behind the list and never rendered). Bans are one
+address (/32 or /128), never a range, and never forever.
 
 **How a series is tied to a database:** only by the stored cluster names and public ports, as in the
 Network tab. A series that names no database or several is skipped and counted in the log line
-(`series without a database`). If Loki or Hubble does not answer, or answers with an error, the pass
-bans nothing. The audit rows carry the address, rule, count, window and expiry; never a log line.
+(`series without a database`). If Loki or Hubble does not answer, if any one of the queries fails, or
+if it answers with an error, the pass bans nothing. The flow-silence check counts the detector's own
+window of Hubble lines, not a day. The audit rows carry the address, rule, count, window and expiry;
+never a log line.
 
 **Limits, said plainly:**
-- A serverless or unpooled app (every request opens a connection) can exceed the connection rule from one egress
-  address. Run in dry-run first and raise `DB_GUARD_AUTO_CONN_THRESHOLD` to fit real traffic.
-- The connection rule counts every SYN, **not yet restricted to addresses with no successful login**.
-  That refinement is deferred; the rule has its own reason code (`connection-flood`) so it can be added later.
-- Customers behind one shared NAT share a ban. The owner can lift it in Studio or add the address to
-  the database's allow-list.
+- **A retrying app with an old password trips the login rule.** After a password rotation, an app server
+  or pool that keeps retrying the old password from one address can pass 20 failures in 5 minutes, and
+  the ban then also blocks that address's *successful* logins with the new password. The detector
+  cannot exempt addresses that also logged in successfully: the platform's Postgres cluster config does not set
+  `log_connections` (the default is off) and MySQL keeps no general log, so a successful login leaves no
+  line to read. Run in dry-run first, read the rows, and raise `DB_GUARD_AUTO_LOGIN_THRESHOLD` if rotations
+  show up. Turning `log_connections` on cluster-wide (a log-volume and config change for every tenant) would
+  allow the exemption; that is not done here.
+- Hubble is exported on every node. With DSR (`CILIUM_LB_MODE=dsr`) the same SYN may be exported by the
+  node that received it and by the node of the backend pod, and a client retransmits a lost SYN, so the
+  connection rule can count a connection twice or more. Hubble flows carry no id to dedupe by and the
+  queries do not filter on the observation point (not verified against real flows), so this is not
+  corrected; another reason the connection rule is audit-only.
+- Customers behind one shared NAT share a ban. The owner can lift it in Studio. Adding the address to the
+  database's allow-list is **not** a way to protect it: an allow-list switches the database into
+  allow-list mode, where only the listed addresses may connect at all.
 - Logins reach the logs with a delay of seconds to a minute, so a ban lags the attack by that much.
 - No Studio setting: thresholds are operator configuration only.
 

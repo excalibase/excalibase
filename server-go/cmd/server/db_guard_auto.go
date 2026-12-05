@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/dbguard"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	pgstore "github.com/excalibase/provisioning-poc/internal/storage/postgres"
@@ -31,8 +33,29 @@ func autoBanWanted(cfg config.AppConfig, sqlStore storage.PlatformStore) bool {
 	return holdsBans
 }
 
+// The platform store is what the detector audits to and remembers from.
+var (
+	_ dbguard.Auditor = (*pgstore.Store)(nil)
+	_ dbguard.History = (*pgstore.Store)(nil)
+)
+
+// errAutoBanNeeds is what the boot says when the detector's collaborators are missing.
+var errAutoBanNeeds = errors.New("automatic ban: the platform store must audit and keep the ban history, and the Kubernetes client must list nodes")
+
+// autoBanCollaborators are what the detector acts through; one of them missing
+// refuses the boot, so no ban is ever placed without its audit row.
+func autoBanCollaborators(sqlStore storage.PlatformStore, kube k8s.KubeClient) (dbguard.Auditor, dbguard.History, dbguard.Nodes, error) {
+	audit, audits := sqlStore.(dbguard.Auditor)
+	history, remembers := sqlStore.(dbguard.History)
+	nodes, lists := kube.(dbguard.Nodes)
+	if !audits || !remembers || !lists {
+		return nil, nil, nil, errAutoBanNeeds
+	}
+	return audit, history, nodes, nil
+}
+
 // startAutoBan runs the detector on the leading replica and returns its stop.
-func startAutoBan(cfg config.AppConfig, sqlStore storage.PlatformStore, endpoints *service.DBEndpointService) func() {
+func startAutoBan(cfg config.AppConfig, sqlStore storage.PlatformStore, endpoints *service.DBEndpointService, kube k8s.KubeClient) func() {
 	if endpoints == nil || !autoBanWanted(cfg, sqlStore) {
 		return func() {
 			// not wanted here: nothing to stop
@@ -42,14 +65,20 @@ func startAutoBan(cfg config.AppConfig, sqlStore storage.PlatformStore, endpoint
 	if err != nil {
 		log.Fatalf("automatic ban: %v", err)
 	}
+	audit, history, nodes, err := autoBanCollaborators(sqlStore, kube)
+	if err != nil {
+		log.Fatal(err)
+	}
 	view := newAttackView(cfg, pgstore.NewAdminConsole(sqlStore.DB()))
-	audit, _ := sqlStore.(dbguard.Auditor)
 	detector := dbguard.New(dbguard.Deps{
-		Reporter: view, Banner: endpoints, Audit: audit, Flags: cfg.Features(),
+		Reporter: view, Banner: endpoints, Audit: audit, History: history, Nodes: nodes, Flags: cfg.Features(),
 		Settings: settings, Edge: view.EdgeAddresses, Now: time.Now,
 	})
 	if settings.DryRun {
 		log.Print("automatic ban: dry run, bans are logged and audited, none is placed")
+	}
+	if !settings.ConnEnforce {
+		log.Print("automatic ban: connection floods are audited as would-be bans only (DB_GUARD_AUTO_CONN_ENFORCE is off)")
 	}
 	return dbguard.Start(context.Background(), detector, service.NewLeadership(leaderLock(sqlStore, autoBanLockID)), settings.Interval)
 }
