@@ -44,6 +44,8 @@ export type Feature =
   | 'attackview'
   // Isolate / restore of a database under attack in the Network tab (EXC-921).
   | 'dbisolate'
+  // Each public database's own IPv6 address, shown beside its host name (EXC-925).
+  | 'dbipv6'
   // The credit ledger: the sign-up credit, the balance and the statement (EXC-866).
   | 'credits'
   // Unverified accounts cannot run containers until they verify with GitHub (EXC-899).

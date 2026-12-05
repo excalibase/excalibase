@@ -28,7 +28,7 @@ func TestSuspendedEndpoints_ClosesThePortAndPublishesItOnRestore(t *testing.T) {
 	instances.Items["live"] = &domain.DatabaseInstance{ProjectID: "live", Status: string(domain.StatusActive)}
 	instances.Items["asleep"] = &domain.DatabaseInstance{ProjectID: "asleep", Status: string(domain.StatusPaused)}
 	endpoints := &recordingEndpoints{}
-	step := NewSuspendedEndpoints(instances, endpoints, nil)
+	step := NewSuspendedEndpoints(instances, endpoints, nil, nil)
 	ctx := context.Background()
 
 	for _, id := range []string{"live", "asleep", "unknown"} {
@@ -107,7 +107,7 @@ func TestUnsuspendRestoresOnlyWhatMayServe(t *testing.T) {
 	router, workloads, endpoints := &recordingRouter{}, &recordingWorkloads{}, &recordingEndpoints{}
 	steps := []interface {
 		Restore(context.Context, string) error
-	}{NewSuspendedSites(router, instances, guard), NewSuspendedWorkloads(workloads, instances, guard), NewSuspendedEndpoints(instances, endpoints, guard)}
+	}{NewSuspendedSites(router, instances, guard), NewSuspendedWorkloads(workloads, instances, guard), NewSuspendedEndpoints(instances, endpoints, guard, nil)}
 	for _, id := range []string{"fine", "pending", "deleting", "restore", "held", "unknown"} {
 		for _, step := range steps {
 			if err := step.Restore(admin, id); err != nil {
@@ -129,5 +129,87 @@ func TestUnsuspendRestoreFailsWhenTheStandingCannotBeRead(t *testing.T) {
 	router := &recordingRouter{}
 	if err := NewSuspendedSites(router, instances, guard).Restore(context.Background(), "p"); err == nil || len(router.routed) != 0 {
 		t.Fatalf("err = %v, routed %v: an unreadable standing must not restore", err, router.routed)
+	}
+}
+
+// An unsuspend publishes under the same per-project lease an isolation holds,
+// so it cannot write the AAAA after the isolation's clear.
+func TestSuspendedEndpoints_RestoreSerializesWithAnInFlightIsolation(t *testing.T) {
+	instances := fakestore.NewInstances()
+	instances.Items["live"] = &domain.DatabaseInstance{ProjectID: "live", Status: string(domain.StatusActive)}
+	endpoints := &recordingEndpoints{}
+	claimer := NewInProcessOperationClaimer()
+	step := NewSuspendedEndpoints(instances, endpoints, nil, claimer)
+	release, claimed, err := claimer.Claim(context.Background(), "live", OperationIsolation)
+	if err != nil || !claimed {
+		t.Fatalf("setup claim: %v %v", claimed, err)
+	}
+	if err := step.Restore(context.Background(), "live"); !errors.Is(err, ErrProjectOperationRunning) {
+		t.Fatalf("Restore during an isolation = %v, want ErrProjectOperationRunning", err)
+	}
+	if len(endpoints.published) != 0 {
+		t.Fatalf("published %v while an isolation was in flight", endpoints.published)
+	}
+	release()
+	if err := step.Restore(context.Background(), "live"); err != nil || len(endpoints.published) != 1 {
+		t.Fatalf("after the isolation: %v, published %v", err, endpoints.published)
+	}
+	if _, claimed, _ := claimer.Claim(context.Background(), "live", OperationIsolation); !claimed {
+		t.Fatal("Restore must give the lease back")
+	}
+}
+
+// onClaimClaimer runs a hook as the lease is taken, standing for whatever
+// happens to the project while another operation holds it.
+type onClaimClaimer struct {
+	inner ProjectOperationClaimer
+	hook  func()
+	ops   []ProjectOperation
+}
+
+func (c *onClaimClaimer) Claim(ctx context.Context, projectID string, op ProjectOperation) (func(), bool, error) {
+	c.ops = append(c.ops, op)
+	release, claimed, err := c.inner.Claim(ctx, projectID, op)
+	if c.hook != nil {
+		c.hook()
+	}
+	return release, claimed, err
+}
+
+// The status the publish acts on is read under the lease, not before it.
+func TestSuspendedEndpoints_RestoreReadsTheStatusAfterTheLease(t *testing.T) {
+	instances := fakestore.NewInstances()
+	instances.Items["live"] = &domain.DatabaseInstance{ProjectID: "live", Status: string(domain.StatusActive)}
+	endpoints := &recordingEndpoints{}
+	claimer := &onClaimClaimer{inner: NewInProcessOperationClaimer(), hook: func() {
+		instances.Items["live"].Status = string(domain.StatusPaused)
+	}}
+	step := NewSuspendedEndpoints(instances, endpoints, nil, claimer)
+	if err := step.Restore(context.Background(), "live"); err != nil {
+		t.Fatal(err)
+	}
+	if len(endpoints.published) != 0 {
+		t.Fatalf("published %v for a project that paused while the lease was taken", endpoints.published)
+	}
+}
+
+// A project that is not running has nothing to publish, so a busy lease on it
+// is no serving failure for the admin to chase.
+func TestSuspendedEndpoints_ARestoreOfAPausedProjectIgnoresABusyLease(t *testing.T) {
+	instances := fakestore.NewInstances()
+	instances.Items["asleep"] = &domain.DatabaseInstance{ProjectID: "asleep", Status: string(domain.StatusPaused)}
+	endpoints := &recordingEndpoints{}
+	claimer := NewInProcessOperationClaimer()
+	step := NewSuspendedEndpoints(instances, endpoints, nil, claimer)
+	release, claimed, err := claimer.Claim(context.Background(), "asleep", OperationPause)
+	if err != nil || !claimed {
+		t.Fatalf("setup claim: %v %v", claimed, err)
+	}
+	defer release()
+	if err := step.Restore(context.Background(), "asleep"); err != nil {
+		t.Fatalf("a paused project reported %v", err)
+	}
+	if len(endpoints.published) != 0 {
+		t.Fatalf("published %v", endpoints.published)
 	}
 }

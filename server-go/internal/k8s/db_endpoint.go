@@ -38,6 +38,10 @@ const (
 	ciliumSourceRangesPolicyAnnotation = "service.cilium.io/src-ranges-policy"
 	ciliumSourceRangesDeny             = "deny"
 
+	// metalLBLoadBalancerIPs names the one address a database's IPv6 Service
+	// takes from its pool (EXC-925); the pool never auto-assigns.
+	metalLBLoadBalancerIPs = "metallb.universe.tf/loadBalancerIPs"
+
 	// postgresPort is the port inside the pod. Only the published port
 	// varies per project; the database always listens on 5432.
 	postgresPort = 5432
@@ -82,6 +86,12 @@ type PublicDBServiceSpec struct {
 	// NoNodePorts keeps the Service off every node's NodePort, which would
 	// answer outside SourceRanges.
 	NoNodePorts bool
+	// IPv6Address renders the Service single-stack IPv6 on this address of
+	// AddressPool (EXC-925). Empty renders it as before.
+	IPv6Address string
+	// StandardPort is the protocol's usual port, answered beside Port on the
+	// database's own IPv6 address; ignored without one.
+	StandardPort int
 }
 
 // EnsurePublicDBService creates the project's public LoadBalancer Service, or
@@ -117,6 +127,9 @@ func (c *Client) EnsurePublicDBService(ctx context.Context, namespace string, sp
 	updated.Spec.Ports = desired.Spec.Ports
 	updated.Spec.LoadBalancerSourceRanges = desired.Spec.LoadBalancerSourceRanges
 	updated.Spec.AllocateLoadBalancerNodePorts = desired.Spec.AllocateLoadBalancerNodePorts
+	if desired.Spec.IPFamilyPolicy != nil {
+		updated.Spec.IPFamilyPolicy, updated.Spec.IPFamilies = desired.Spec.IPFamilyPolicy, desired.Spec.IPFamilies
+	}
 	if _, err := services.Update(ctx, updated, metav1.UpdateOptions{}); err != nil {
 		return fmt.Errorf("update public database service: %w", err)
 	}
@@ -257,5 +270,26 @@ func buildPublicDBService(namespace string, spec PublicDBServiceSpec, selector m
 		allocate := false
 		svc.Spec.AllocateLoadBalancerNodePorts = &allocate
 	}
+	if spec.IPv6Address != "" {
+		renderIPv6(svc, spec)
+	}
 	return svc
+}
+
+// renderIPv6 pins the Service to the database's own IPv6 address. It is a
+// Service of its own: MetalLB refuses a dual-stack Service whose
+// loadBalancerIPs name only one family, and the IPv4 address is shared.
+func renderIPv6(svc *corev1.Service, spec PublicDBServiceSpec) {
+	singleStack := corev1.IPFamilyPolicySingleStack
+	svc.Spec.IPFamilyPolicy = &singleStack
+	svc.Spec.IPFamilies = []corev1.IPFamily{corev1.IPv6Protocol}
+	svc.Annotations[metalLBLoadBalancerIPs] = spec.IPv6Address
+	if spec.StandardPort > 0 && spec.StandardPort != spec.Port {
+		svc.Spec.Ports = append(svc.Spec.Ports, corev1.ServicePort{
+			Name:       servicePortName(spec) + "-std",
+			Port:       int32(spec.StandardPort),
+			TargetPort: intstr.FromInt(serviceTargetPort(spec)),
+			Protocol:   corev1.ProtocolTCP,
+		})
+	}
 }

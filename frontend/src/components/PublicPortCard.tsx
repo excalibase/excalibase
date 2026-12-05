@@ -33,6 +33,7 @@ export function PublicPortCard({ projectId, status }: PublicPortCardProps) {
   const canChange = current?.canChange === true;
   const allowListOn = useFeatureEnabled('dballowlist').enabled;
   const bansOn = useFeatureEnabled('dbguard').enabled;
+  const ipv6On = useFeatureEnabled('dbipv6').enabled;
   const sources = useAllowedSources(projectId, allowListOn && !!current);
   const access = allowListOn ? sources.data?.access : undefined;
   if (current?.singleHost)
@@ -90,6 +91,11 @@ export function PublicPortCard({ projectId, status }: PublicPortCardProps) {
                 <code className="font-mono text-xs">
                   {current.host}:{current.port}
                 </code>
+                {ipv6On && current.ipv6Address && (
+                  <span className="text-xs text-text-secondary" data-testid="public-port-ipv6">
+                    IPv6 <code className="font-mono">{current.ipv6Address}</code>
+                  </span>
+                )}
                 {!current.available && (
                   <span className="text-xs text-text-tertiary">(not answering right now)</span>
                 )}

@@ -121,6 +121,8 @@ type MockClient struct {
 	// SourceDenyReadBack, when set, is what every read-back reports for the
 	// deny annotation, so a test can model a Service that did not take it.
 	SourceDenyReadBack *bool
+	// IPv6Unassigned names IPv6 Services MetalLB has not given their address yet (EXC-925).
+	IPv6Unassigned map[string]bool
 
 	// GatewayReady is what DocumentDBGatewayReady reports, keyed
 	// "namespace/pod". A missing key means the gateway is not serving,
@@ -430,6 +432,13 @@ func (m *MockClient) PublicDBServiceAddress(ctx context.Context, namespace, name
 	key := namespace + "/" + name
 	if _, ok := m.PublicDBServices[key]; !ok {
 		return "", errPublicServiceMissing(namespace, name)
+	}
+	spec := m.PublicDBServices[key]
+	if spec.IPv6Address != "" {
+		if m.IPv6Unassigned[name] {
+			return "", nil
+		}
+		return spec.IPv6Address, nil
 	}
 	return m.serviceAddress[key], nil
 }

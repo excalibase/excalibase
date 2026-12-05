@@ -232,6 +232,19 @@ describe('UsersAdminTable', () => {
     await userEvent.click(within(dialog).getByRole('button', { name: 'Suspend' }));
     expect(await screen.findByText(/Account is now suspended/)).toBeInTheDocument();
   });
+
+  test('a suspend that left serving undone offers a retry that posts the same suspend again', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { userId: 'u-1', status: 'suspended', appsStopped: [], appsRestored: [], appsFailed: [], servingFailed: [{ projectId: 'p-1', step: 'sites', reason: 'down' }] } } as never);
+    renderWith(<UsersAdminTable />);
+    const row = (await screen.findByText('dev1@acme.test')).closest('tr')!;
+    await userEvent.click(within(row).getByRole('button', { name: 'Suspend' }));
+    const dialog = screen.getByRole('dialog');
+    await userEvent.type(within(dialog).getByLabelText('Reason'), 'proxy traffic');
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Suspend' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry suspend' }));
+    await waitFor(() => expect(vi.mocked(api.post).mock.calls.filter(([url]) => url === '/admin/console/users/u-1/suspend')).toHaveLength(2));
+    expect(api.post).toHaveBeenLastCalledWith('/admin/console/users/u-1/suspend', { reason: 'proxy traffic', reasonCode: 'other' });
+  });
 });
 
 describe('OrgsAdminTable', () => {
