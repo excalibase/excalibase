@@ -133,6 +133,20 @@ describe('OrgDetailPage', () => {
     expect(await screen.findByText('old shop')).toBeInTheDocument();
   });
 
+  test('a developer sees no held backups and the list is never requested', async () => {
+    const u = userEvent.setup();
+    useAuthStore.getState().setAuth({ id: 'u-dev', username: 'dev', email: 'dev@x.test', role: 'user' });
+    mockReads({ projectcontainers: true });
+    renderPage();
+    await u.click(await screen.findByRole('button', { name: /members/i }));
+    expect(await screen.findByText('dev@x.test')).toBeInTheDocument();
+    await u.click(await screen.findByRole('button', { name: /settings/i }));
+    expect(screen.queryByTestId('org-plan')).toBeNull();
+    expect(screen.queryByTestId('held-backups')).toBeNull();
+    expect(screen.queryByText('old shop')).toBeNull();
+    expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).not.toContain('/orgs/o1/retained-backups');
+  });
+
   test('settings show no held backups while project containers are off', async () => {
     const u = userEvent.setup();
     renderPage();
