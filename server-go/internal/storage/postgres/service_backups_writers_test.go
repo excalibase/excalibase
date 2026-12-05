@@ -21,6 +21,7 @@ var serviceBackupWrite = regexp.MustCompile(`(?i)(insert\s+into|update|delete\s+
 //   - insert the row with its final location (the purge deletes the object the row names), or, when it
 //     updates the location later, lock the container row FOR KEY SHARE in that same transaction so a container
 //     delete cannot move the row in between;
+//   - put the object key under <kind>/<container id>/ of its own row: the purge refuses any other key;
 //   - set a terminal status (COMPLETED or FAILED) once the object is written: the purge refuses any other.
 var serviceBackupWriters = map[string]string{
 	"pg_service_backups_retained.go": "moves a deleted container's backups to the retained table in the delete's transaction",

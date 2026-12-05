@@ -65,9 +65,9 @@ func (s *Store) DeleteRetainedServiceBackup(ctx context.Context, id string) erro
 	return nil
 }
 
-// RecordRetainedServiceBackupFailure counts a failed purge and holds the record back until retryAfter.
-func (s *Store) RecordRetainedServiceBackupFailure(ctx context.Context, id, reason string, retryAfter time.Time) error {
-	if _, err := s.db.ExecContext(ctx, `UPDATE retained_service_backups SET attempts = attempts + 1, last_error = $2, next_attempt_at = $3 WHERE id = $1`, id, reason, retryAfter); err != nil {
+// RecordRetainedServiceBackupFailure counts a failed purge and holds the record back for wait, counted on the database clock like the due check.
+func (s *Store) RecordRetainedServiceBackupFailure(ctx context.Context, id, reason string, wait time.Duration) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE retained_service_backups SET attempts = attempts + 1, last_error = $2, next_attempt_at = now() + $3 * interval '1 second' WHERE id = $1`, id, reason, wait.Seconds()); err != nil {
 		return fmt.Errorf("record the failed purge of retained service backup %s: %w", id, err)
 	}
 	return nil

@@ -217,7 +217,7 @@ func TestRowsThatKeepFailingDoNotStarveTheOnesThatCanBePurged(t *testing.T) {
 		t.Fatalf("setup: the failing rows come first: %d rows, %v", len(first), err)
 	}
 	for _, row := range first {
-		if err := store.RecordRetainedServiceBackupFailure(ctx, row.ID, "provider down", time.Now().Add(time.Hour)); err != nil {
+		if err := store.RecordRetainedServiceBackupFailure(ctx, row.ID, "provider down", time.Hour); err != nil {
 			t.Fatal(err)
 		}
 	}

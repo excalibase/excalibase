@@ -13,7 +13,7 @@ import (
 
 type failureNote struct {
 	id, reason string
-	retryAfter time.Time
+	wait       time.Duration
 }
 
 type fakeRetainedStore struct {
@@ -39,8 +39,8 @@ func (f *fakeRetainedStore) DeleteRetainedServiceBackup(_ context.Context, id st
 	return nil
 }
 
-func (f *fakeRetainedStore) RecordRetainedServiceBackupFailure(_ context.Context, id, reason string, retryAfter time.Time) error {
-	f.failures = append(f.failures, failureNote{id, reason, retryAfter})
+func (f *fakeRetainedStore) RecordRetainedServiceBackupFailure(_ context.Context, id, reason string, wait time.Duration) error {
+	f.failures = append(f.failures, failureNote{id, reason, wait})
 	return nil
 }
 
@@ -87,8 +87,6 @@ func TestAFailedObjectRemovalKeepsItsRecordBacksOffAndTheRestStillGo(t *testing.
 	boom := errors.New("provider down")
 	remover := &fakeRemover{failOn: map[string]error{"s3://bk/one": boom}}
 	purger := NewServiceBackupPurger(store, remover)
-	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
-	purger.now = func() time.Time { return now }
 	purged, err := purger.PurgeDue(context.Background())
 	if !errors.Is(err, boom) || purged != 1 {
 		t.Fatalf("purged %d, err %v: the failure is reported and the other backup still purged", purged, err)
@@ -96,7 +94,7 @@ func TestAFailedObjectRemovalKeepsItsRecordBacksOffAndTheRestStillGo(t *testing.
 	if !slices.Equal(store.removed, []string{"b2"}) {
 		t.Fatalf("the record of the backup whose object stayed must stay: removed %v", store.removed)
 	}
-	if len(store.failures) != 1 || store.failures[0].id != "b1" || !store.failures[0].retryAfter.Equal(now.Add(20*time.Minute)) {
+	if len(store.failures) != 1 || store.failures[0].id != "b1" || store.failures[0].wait != 20*time.Minute {
 		t.Fatalf("the failure is recorded with a doubled wait after two earlier attempts: %+v", store.failures)
 	}
 }
@@ -266,5 +264,25 @@ func TestAFailedPurgeNeverHidesTheParityCheck(t *testing.T) {
 	job.RunOnce(context.Background())
 	if checker.count() != 1 {
 		t.Fatal("the parity check must still run")
+	}
+}
+
+func TestABackupWithAnUnsafeKindOrContainerIdRemovesNothing(t *testing.T) {
+	cases := map[string]storage.RetainedServiceBackup{
+		"an empty kind":            {Kind: "", ContainerID: "prj-x", Location: "s3://excalibase-backups//prj-x/a"},
+		"an empty container":       {Kind: "valkey", ContainerID: "", Location: "s3://excalibase-backups/valkey//a"},
+		"a container with ..":      {Kind: "valkey", ContainerID: "../prj-other", Location: "s3://excalibase-backups/valkey/../prj-other/a"},
+		"a kind with a slash":      {Kind: "valkey/prj-other", ContainerID: "x", Location: "s3://excalibase-backups/valkey/prj-other/x/a"},
+		"a container with a slash": {Kind: "valkey", ContainerID: "a/b", Location: "s3://excalibase-backups/valkey/a/b/c"},
+		"a backslash":              {Kind: "valkey", ContainerID: `a\b`, Location: `s3://excalibase-backups/valkey/a\b/c`},
+	}
+	for name, backup := range cases {
+		t.Run(name, func(t *testing.T) {
+			deleter := newFakeObjectDeleter("a")
+			err := locationRemover(deleter, testBackupCreds()).RemoveObject(context.Background(), backup)
+			if !errors.Is(err, ErrBackupLocationUnsafe) || len(deleter.deleteCalls) != 0 {
+				t.Fatalf("err = %v, deletes = %v", err, deleter.deleteCalls)
+			}
+		})
 	}
 }

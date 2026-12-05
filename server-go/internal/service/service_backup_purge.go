@@ -41,11 +41,10 @@ const (
 type ServiceBackupPurger struct {
 	store   storage.RetainedServiceBackupStore
 	remover ServiceBackupObjectRemover
-	now     func() time.Time
 }
 
 func NewServiceBackupPurger(store storage.RetainedServiceBackupStore, remover ServiceBackupObjectRemover) *ServiceBackupPurger {
-	return &ServiceBackupPurger{store: store, remover: remover, now: time.Now}
+	return &ServiceBackupPurger{store: store, remover: remover}
 }
 
 // PurgeDue works through one batch of due records and returns how many it purged. Every failure is
@@ -88,8 +87,7 @@ func (p *ServiceBackupPurger) purgeOne(ctx context.Context, backup storage.Retai
 // holdBack records a failed purge so the row waits out a backoff; it returns the failure, joined with any
 // error from recording it.
 func (p *ServiceBackupPurger) holdBack(ctx context.Context, backup storage.RetainedServiceBackup, failure error) error {
-	retryAfter := p.now().Add(serviceBackupBackoff(backup.Attempts))
-	if err := p.store.RecordRetainedServiceBackupFailure(ctx, backup.ID, failure.Error(), retryAfter); err != nil {
+	if err := p.store.RecordRetainedServiceBackupFailure(ctx, backup.ID, failure.Error(), serviceBackupBackoff(backup.Attempts)); err != nil {
 		return errors.Join(failure, err)
 	}
 	return failure

@@ -128,8 +128,8 @@ type RetainedServiceBackupStore interface {
 	// DeleteRetainedServiceBackup removes one record once its stored object is gone; only a record whose
 	// retention has ended is removed.
 	DeleteRetainedServiceBackup(ctx context.Context, id string) error
-	// RecordRetainedServiceBackupFailure counts a failed purge and holds the record back until retryAfter.
-	RecordRetainedServiceBackupFailure(ctx context.Context, id, reason string, retryAfter time.Time) error
+	// RecordRetainedServiceBackupFailure counts a failed purge and holds the record back for wait, by the database clock.
+	RecordRetainedServiceBackupFailure(ctx context.Context, id, reason string, wait time.Duration) error
 	// StuckRetainedServiceBackups counts the records that have failed at least minAttempts times.
 	StuckRetainedServiceBackups(ctx context.Context, minAttempts int) (int, error)
 }

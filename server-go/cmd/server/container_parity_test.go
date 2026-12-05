@@ -38,7 +38,7 @@ func (retainedParityStore) DueRetainedServiceBackups(context.Context, int) ([]st
 	return nil, nil
 }
 
-func (retainedParityStore) RecordRetainedServiceBackupFailure(context.Context, string, string, time.Time) error {
+func (retainedParityStore) RecordRetainedServiceBackupFailure(context.Context, string, string, time.Duration) error {
 	return nil
 }
 
