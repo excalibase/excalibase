@@ -4,9 +4,8 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"regexp"
 	"strings"
-
-	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
 // KeyResolver turns a public database id into the internal key.
@@ -14,8 +13,11 @@ type KeyResolver interface {
 	Resolve(ctx context.Context, alias string) (key string, found bool, err error)
 }
 
-// databasePathPrefixes are the routes whose next segment names a database.
-var databasePathPrefixes = []string{"/api/projects/", "/projects/", "/internal/runtime/projects/"}
+// databasePathPrefixes are the routes whose next segment names a database: the
+// console and runtime routes, plus the public per-project functions and app storage.
+var databasePathPrefixes = []string{
+	"/api/projects/", "/projects/", "/internal/runtime/projects/", "/functions/v1/", "/storage/v1/",
+}
 
 const errDatabaseIDUnavailable = "database lookup unavailable"
 
@@ -47,19 +49,23 @@ func ResolveDatabaseID(keys KeyResolver) func(http.Handler) http.Handler {
 	}
 }
 
-// databaseSegment finds a db- id in the project segment. A path with an escaped
-// form is left alone: rewriting what the router would read differently is a guess.
+// databaseIDShape is what a database id may look like: "db-" and 1 to 61 more characters, 64 in all,
+// the bound the handlers' validPathID puts on any project id, so a longer or odder segment never costs a lookup.
+var databaseIDShape = regexp.MustCompile(`^db-[a-zA-Z0-9_-]{1,61}$`)
+
+// databaseSegment finds a db- id in the project segment. The id itself must travel
+// unescaped, as the router would read it; an escaped tail after it is left as sent.
 func databaseSegment(r *http.Request) (segment, prefix string, ok bool) {
-	if r.URL.RawPath != "" {
-		return "", "", false
-	}
+	escaped := r.URL.EscapedPath()
 	for _, candidate := range databasePathPrefixes {
 		rest, matched := strings.CutPrefix(r.URL.Path, candidate)
 		if !matched {
 			continue
 		}
 		segment, _, _ = strings.Cut(rest, "/")
-		if domain.IsCanonicalDatabaseID(segment) {
+		escapedRest, _ := strings.CutPrefix(escaped, candidate)
+		escapedSegment, _, _ := strings.Cut(escapedRest, "/")
+		if segment == escapedSegment && databaseIDShape.MatchString(segment) {
 			return segment, candidate, true
 		}
 		return "", "", false
@@ -69,6 +75,10 @@ func databaseSegment(r *http.Request) (segment, prefix string, ok bool) {
 
 func withDatabasePath(r *http.Request, prefix, segment, key string) *http.Request {
 	rewritten := r.Clone(r.Context())
-	rewritten.URL.Path = prefix + key + strings.TrimPrefix(r.URL.Path, prefix+segment)
+	head := prefix + segment
+	rewritten.URL.Path = prefix + key + strings.TrimPrefix(r.URL.Path, head)
+	if r.URL.RawPath != "" {
+		rewritten.URL.RawPath = prefix + key + strings.TrimPrefix(r.URL.RawPath, head)
+	}
 	return rewritten
 }

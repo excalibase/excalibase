@@ -87,6 +87,8 @@ func ParseDBSourceAllowList(allowAny bool, sources []string) (DBSourceAllowList,
 			canonical = append(canonical, text)
 		}
 	}
+	// Load-bearing: under kube-proxy an IPv6-only list would leave IPv4 open, so
+	// relaxing this needs a closed IPv4 sentinel in the rendered ranges.
 	if !slices.ContainsFunc(canonical, isIPv4Source) {
 		return DBSourceAllowList{}, fmt.Errorf("%w: name at least one IPv4 address or range; the public database address is IPv4", ErrInvalidDBSourceAllowList)
 	}

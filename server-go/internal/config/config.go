@@ -159,6 +159,8 @@ type AppConfig struct {
 	DBIsolation DBIsolation
 	// DBGuardAuto is the automatic ban detector's setting (EXC-923); FEATURE_DBGUARDAUTO turns it on.
 	DBGuardAuto DBGuardAuto
+	// DBIPv6 gives each public database an IPv6 address of its own (EXC-925).
+	DBIPv6 DBIPv6
 	// HostMetrics is where single-host monitoring reads (EXC-670).
 	HostMetrics HostMetrics
 	// NetMeter is where per-app network metering reads the kubelet (EXC-844).
@@ -565,6 +567,7 @@ func (c AppConfig) Validate() error {
 		func() error { return validateDBEdgeAddresses(c.DBEdgeAddresses) },
 		c.DBIsolation.validate,
 		c.DBGuardAuto.validate,
+		c.DBIPv6.validate,
 		c.validateSites,
 		c.validateTrust,
 		c.validatePlanBudget,
@@ -721,6 +724,7 @@ func load() AppConfig {
 		DBEdgeAddresses:                loadDBEdgeAddresses(),
 		DBIsolation:                    loadDBIsolation(),
 		DBGuardAuto:                    loadDBGuardAuto(),
+		DBIPv6:                         loadDBIPv6(),
 		HostMetrics:                    loadHostMetrics(),
 		NetMeter:                       loadNetMeter(),
 		HostLogs:                       loadHostLogs(),

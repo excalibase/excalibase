@@ -127,6 +127,50 @@ describe('AdminUserDetailPage', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/admin/console/users/u1/unsuspend', { reason: 'appeal accepted' }));
   });
 
+  test('an unsuspend that could not restore serving shows it on the page', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { userId: 'u1', status: 'active', appsStopped: [], appsRestored: [], appsFailed: [], servingFailed: [{ projectId: 'proj-9', step: 'public database port', reason: 'project is busy' }] } } as never);
+    renderPage(detail({ profile: { ...detail().profile, status: 'suspended' }, suspension: { suspended: true, reason: 'proxy node', reasonCode: 'proxy', suspendedAt: WHEN } }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Unsuspend account' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Reason' }), 'appeal accepted');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Unsuspend' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('Serving could not be restored for: proj-9 (public database port: project is busy); run unsuspend again.');
+    await userEvent.click(screen.getByRole('button', { name: 'Retry unsuspend' }));
+    await waitFor(() => expect(vi.mocked(api.post).mock.calls.filter(([url]) => url === '/admin/console/users/u1/unsuspend')).toHaveLength(2));
+    expect(api.post).toHaveBeenLastCalledWith('/admin/console/users/u1/unsuspend', { reason: 'appeal accepted' });
+  });
+
+  test('a retry that the server refuses says so beside the notice', async () => {
+    vi.mocked(api.post)
+      .mockResolvedValueOnce({ data: { userId: 'u1', status: 'active', appsStopped: [], appsRestored: [], appsFailed: [], servingFailed: [{ projectId: 'proj-9', step: 'public database port', reason: 'busy' }] } } as never)
+      .mockRejectedValueOnce({ response: { status: 409, data: { error: 'still busy' } } });
+    renderPage(detail({ profile: { ...detail().profile, status: 'suspended' }, suspension: { suspended: true, reason: 'proxy node', reasonCode: 'proxy', suspendedAt: WHEN } }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Unsuspend account' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Reason' }), 'appeal accepted');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Unsuspend' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry unsuspend' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('still busy');
+  });
+
+  test('a refused retry does not come back on a later result after Dismiss', async () => {
+    const partial = { data: { userId: 'u1', status: 'active', appsStopped: [], appsRestored: [], appsFailed: [], servingFailed: [{ projectId: 'proj-9', step: 'public database port', reason: 'busy' }] } };
+    vi.mocked(api.post)
+      .mockResolvedValueOnce(partial as never)
+      .mockRejectedValueOnce({ response: { status: 409, data: { error: 'still busy' } } })
+      .mockResolvedValueOnce(partial as never);
+    renderPage(detail({ profile: { ...detail().profile, status: 'suspended' }, suspension: { suspended: true, reason: 'proxy node', reasonCode: 'proxy', suspendedAt: WHEN } }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Unsuspend account' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Reason' }), 'appeal accepted');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Unsuspend' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Retry unsuspend' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('still busy');
+    await userEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Unsuspend account' }));
+    await userEvent.type(screen.getByRole('textbox', { name: 'Reason' }), 'second appeal');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Unsuspend' }));
+    expect(await screen.findByRole('button', { name: 'Retry unsuspend' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
   test('a server refusal stays in the dialog in the server words', async () => {
     vi.mocked(api.post).mockRejectedValue({ response: { status: 409, data: { error: 'platform accounts cannot be suspended' } } });
     renderPage(detail());

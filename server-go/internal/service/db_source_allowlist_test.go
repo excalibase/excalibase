@@ -312,15 +312,20 @@ func TestOpeningThePortWaitsForTheProjectLeaseWhileAllowListsAreOn(t *testing.T)
 	}
 }
 
-func TestOpeningThePortTakesNoLeaseWhileAllowListsAreOff(t *testing.T) {
+// An open publishes, so it takes the lease even with the flags off: it must not
+// write a record after an isolation's clear (EXC-925).
+func TestOpeningThePortTakesTheLeaseEvenWhileAllowListsAreOff(t *testing.T) {
 	h := newEndpointHarness(t, "ACTIVE")
 	h.withAllowList(false)
 	claimer := newInProcessOperationClaimer()
 	h.svc.claimer = claimer
 	release, _, _ := claimer.Claim(context.Background(), endpointProject, OperationPause)
-	defer release()
+	if _, err := h.svc.SetPublic(context.Background(), endpointProject, true); !errors.Is(err, ErrProjectOperationRunning) {
+		t.Fatalf("SetPublic during another operation = %v, want ErrProjectOperationRunning", err)
+	}
+	release()
 	if _, err := h.svc.SetPublic(context.Background(), endpointProject, true); err != nil {
-		t.Fatalf("SetPublic with the flag off behaves as before: %v", err)
+		t.Fatalf("SetPublic once the lease is free: %v", err)
 	}
 }
 

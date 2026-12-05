@@ -99,10 +99,14 @@ type SuspendedEndpoints struct {
 	instances storage.InstanceStore
 	endpoints PublicEndpointReconciler
 	gate      restoreGate
+	claimer   ProjectOperationClaimer
 }
 
-func NewSuspendedEndpoints(instances storage.InstanceStore, endpoints PublicEndpointReconciler, guard *orgguard.Guard) *SuspendedEndpoints {
-	return &SuspendedEndpoints{instances: instances, endpoints: endpoints, gate: restoreGate{instances, guard}}
+// NewSuspendedEndpoints serves the public port of an unsuspended project under
+// the same per-project lease the endpoint changes and an isolation hold; a nil
+// claimer serialises inside this process.
+func NewSuspendedEndpoints(instances storage.InstanceStore, endpoints PublicEndpointReconciler, guard *orgguard.Guard, claimer ProjectOperationClaimer) *SuspendedEndpoints {
+	return &SuspendedEndpoints{instances: instances, endpoints: endpoints, gate: restoreGate{instances, guard}, claimer: claimerOrInProcess(claimer)}
 }
 
 func (*SuspendedEndpoints) Name() string { return "public database port" }
@@ -118,11 +122,34 @@ func (s *SuspendedEndpoints) Stop(ctx context.Context, projectID string) error {
 // Restore publishes only what a running database serves; a paused project's
 // port comes back with its resume.
 func (s *SuspendedEndpoints) Restore(ctx context.Context, projectID string) error {
-	inst, ok, err := s.gate.servable(ctx, projectID)
-	if err != nil || !ok || inst.Status != string(domain.StatusActive) {
+	if _, running, err := s.running(ctx, projectID); err != nil || !running {
+		return err
+	}
+	release, claimed, err := s.claimer.Claim(ctx, projectID, OperationSuspensionRestore)
+	if err != nil {
+		return fmt.Errorf(banClaimFailure, OperationSuspensionRestore, err)
+	}
+	if !claimed {
+		return fmt.Errorf(banBusyFormat, ErrProjectOperationRunning, projectID)
+	}
+	defer release()
+	// Read again under the lease: the status the publish acts on is the one
+	// held while nothing else changes it.
+	inst, running, err := s.running(ctx, projectID)
+	if err != nil || !running {
 		return err
 	}
 	return s.endpoints.Publish(ctx, inst)
+}
+
+// running is the project when it is servable and active: the only state whose
+// port an unsuspend publishes. A paused project's port comes back with its resume.
+func (s *SuspendedEndpoints) running(ctx context.Context, projectID string) (*domain.DatabaseInstance, bool, error) {
+	inst, ok, err := s.gate.servable(ctx, projectID)
+	if err != nil || !ok || inst.Status != string(domain.StatusActive) {
+		return nil, false, err
+	}
+	return inst, true, nil
 }
 
 func (s *SuspendedEndpoints) project(projectID string) (*domain.DatabaseInstance, error) {

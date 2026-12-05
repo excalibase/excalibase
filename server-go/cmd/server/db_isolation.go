@@ -47,6 +47,7 @@ func wireDBIsolation(cfg config.AppConfig, deps *handlerDeps, sqlStore storage.P
 		return
 	}
 	endpoints.UseAddressPools(pools, cfg.DBIsolation.Pool, cfg.DBIsolation.DefaultPool)
+	endpoints.UseQuarantineAddress(cfg.DBIsolation.Address)
 	records, err := newDBIsolationDNS(cfg)
 	if err != nil {
 		log.Fatalf("database isolation DNS: %v", err)
