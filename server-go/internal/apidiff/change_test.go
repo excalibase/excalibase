@@ -95,3 +95,59 @@ func TestScript_MySQLQuotesWithBackticksAndRefusesWhatNeedsAFullDefinition(t *te
 		}
 	}
 }
+
+func TestScript_TypeAllowListIsOneTypeNotAClause(t *testing.T) {
+	refused := []string{
+		"int drop column x", "int using c", "varchar(10) collate C", "int not null", "text default 'x'",
+		"integer primary key", "int generated always", "numeric(10,2) unique", "timestamp with zone", "double precision x",
+	}
+	for _, dataType := range refused {
+		_, err := Script([]Change{{Op: ChangeSetColumnType, Table: "t", Column: "c", DataType: dataType}}, Postgres)
+		if err == nil {
+			t.Errorf("%q was written", dataType)
+		}
+	}
+	accepted := []string{
+		"integer", "numeric(10,2)", "numeric(10, 2)", "varchar(255)", "text[]", "int[][]", "public.mood", "double precision",
+		"character varying(20)", "bit varying(8)", "timestamp with time zone", "timestamp(3) without time zone",
+		"time with time zone", "public.mood[]",
+	}
+	for _, dataType := range accepted {
+		if _, err := Script([]Change{{Op: ChangeSetColumnType, Table: "t", Column: "c", DataType: dataType}}, Postgres); err != nil {
+			t.Errorf("%q was refused: %v", dataType, err)
+		}
+	}
+}
+
+func TestScript_ARuneThatEndsALineIsAControlCharacter(t *testing.T) {
+	for _, value := range []string{"a\tb", "a\x1bb", "a b", "a b", "a\u0085b", "a\x7fb"} {
+		if _, err := Script([]Change{{Op: ChangeDropTable, Table: value}}, Postgres); err == nil {
+			t.Errorf("%q was written", value)
+		}
+	}
+	if _, err := Script([]Change{{Op: ChangeDropTable, Table: "tabla ñandú"}}, Postgres); err != nil {
+		t.Errorf("an accented name was refused: %v", err)
+	}
+}
+
+func TestScript_NameLengthFollowsTheEngine(t *testing.T) {
+	cases := []struct {
+		dialect Dialect
+		name    string
+		ok      bool
+	}{
+		{Postgres, strings.Repeat("a", 63), true},
+		{Postgres, strings.Repeat("a", 64), false},
+		{Postgres, strings.Repeat("é", 32), false},
+		{MySQL, strings.Repeat("a", 64), true},
+		{MySQL, strings.Repeat("a", 65), false},
+		{MySQL, strings.Repeat("é", 64), true},
+		{MySQL, strings.Repeat("é", 65), false},
+	}
+	for _, tc := range cases {
+		_, err := Script([]Change{{Op: ChangeDropTable, Table: tc.name}}, tc.dialect)
+		if (err == nil) != tc.ok {
+			t.Errorf("%d-byte name on mysql=%v: err = %v, want ok=%v", len(tc.name), tc.dialect.MySQL, err, tc.ok)
+		}
+	}
+}

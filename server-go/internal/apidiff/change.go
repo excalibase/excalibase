@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // The structured changes Studio's table and column editors and MCP tools can ask about before they make
@@ -22,8 +24,10 @@ const (
 
 // Limits that keep a request cheap and its answer small.
 const (
-	MaxChanges    = 100
-	maxNameLength = 128
+	MaxChanges = 100
+	// Postgres limits an identifier to 63 bytes, MySQL to 64 characters.
+	maxPostgresNameBytes = 63
+	maxMySQLNameRunes    = 64
 )
 
 // Change is one schema change a caller is about to make.
@@ -38,8 +42,13 @@ type Change struct {
 // ErrInvalidChange is a change that cannot be written as a statement; the message says which and why.
 var ErrInvalidChange = errors.New("invalid schema change")
 
-// sqlType is a type as written in SQL: words, an optional length or precision, array brackets.
-var sqlType = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*( [A-Za-z][A-Za-z0-9_]*)*(\(\d{1,4}(, ?\d{1,4})?\))?( [A-Za-z][A-Za-z0-9_]*)*(\[\])*$`)
+// sqlType is one type as written in SQL, and nothing after it: an optional schema, one word or one of the
+// few types written as several, an optional length or precision, array brackets. A clause such as
+// "collate" or "using" after the type is not part of a type, so it is refused.
+var sqlType = regexp.MustCompile(`^([A-Za-z][A-Za-z0-9_]*\.)?(` +
+	`double precision|character varying|bit varying|` +
+	`(timestamp|time)(\(\d{1,2}\))? with(out)? time zone|` +
+	`[A-Za-z][A-Za-z0-9_]*)(\(\d{1,4}(, ?\d{1,4})?\))?(\[\])*$`)
 
 // needsFullDefinition are the changes MySQL can only make by restating the whole column.
 var needsFullDefinition = map[string]bool{ChangeSetColumnType: true, ChangeSetNotNull: true, ChangeDropDefault: true}
@@ -63,7 +72,7 @@ func Script(changes []Change, d Dialect) (string, error) {
 
 func statementOf(change Change, d Dialect) (string, error) {
 	quote := quoter(d)
-	table, err := name(change.Table, "table", quote)
+	table, err := name(change.Table, "table", d, quote)
 	if err != nil {
 		return "", err
 	}
@@ -75,22 +84,22 @@ func statementOf(change Change, d Dialect) (string, error) {
 	}
 	alter := "ALTER TABLE " + table + " "
 	if change.Op == ChangeRenameTable {
-		to, err := name(change.NewName, "newName", quote)
+		to, err := name(change.NewName, "newName", d, quote)
 		return alter + "RENAME TO " + to, err
 	}
-	column, err := name(change.Column, "column", quote)
+	column, err := name(change.Column, "column", d, quote)
 	if err != nil {
 		return "", err
 	}
-	return columnStatement(change, alter, column, quote)
+	return columnStatement(change, alter, column, d, quote)
 }
 
-func columnStatement(change Change, alter, column string, quote func(string) string) (string, error) {
+func columnStatement(change Change, alter, column string, d Dialect, quote func(string) string) (string, error) {
 	switch change.Op {
 	case ChangeDropColumn:
 		return alter + "DROP COLUMN " + column, nil
 	case ChangeRenameColumn:
-		to, err := name(change.NewName, "newName", quote)
+		to, err := name(change.NewName, "newName", d, quote)
 		return alter + "RENAME COLUMN " + column + " TO " + to, err
 	case ChangeSetColumnType:
 		if !sqlType.MatchString(change.DataType) {
@@ -113,14 +122,22 @@ func quoter(d Dialect) func(string) string {
 }
 
 // name is an identifier ready to write, or why it cannot be.
-func name(value, what string, quote func(string) string) (string, error) {
+func name(value, what string, d Dialect, quote func(string) string) (string, error) {
 	switch {
 	case value == "":
 		return "", fmt.Errorf("%s is required", what)
-	case len(value) > maxNameLength:
-		return "", fmt.Errorf("%s is longer than %d bytes", what, maxNameLength)
-	case strings.ContainsAny(value, "\x00\r\n"):
+	case d.MySQL && utf8.RuneCountInString(value) > maxMySQLNameRunes:
+		return "", fmt.Errorf("%s is longer than %d characters", what, maxMySQLNameRunes)
+	case !d.MySQL && len(value) > maxPostgresNameBytes:
+		return "", fmt.Errorf("%s is longer than %d bytes", what, maxPostgresNameBytes)
+	case strings.IndexFunc(value, endsALineOrControls) >= 0:
 		return "", fmt.Errorf("%s holds a control character", what)
 	}
 	return quote(value), nil
+}
+
+// endsALineOrControls is every control character, and the two separators (U+2028, U+2029) that end a line
+// without being one.
+func endsALineOrControls(r rune) bool {
+	return unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp)
 }

@@ -109,3 +109,24 @@ func TestAPIImpact_SaysSoWhenTheSchemaCannotBeRead(t *testing.T) {
 		t.Errorf("an unread schema must not claim a check or a break: %+v", out)
 	}
 }
+
+func TestAPIImpact_ABodyOverTheLimitIs413(t *testing.T) {
+	code, _, _ := impact(t, `{"changes":[{"op":"drop_table","table":"`+strings.Repeat("a", maxImpactBody)+`"}]}`)
+	if code != http.StatusRequestEntityTooLarge {
+		t.Errorf("got %d, want 413", code)
+	}
+}
+
+func TestAPIImpact_RefusesDataAfterTheJSONObject(t *testing.T) {
+	for name, body := range map[string]string{
+		"a second object": `{"changes":[{"op":"drop_table","table":"orders"}]}{"changes":[]}`,
+		"garbage":         `{"changes":[{"op":"drop_table","table":"orders"}]} x`,
+	} {
+		if code, _, _ := impact(t, body); code != http.StatusBadRequest {
+			t.Errorf("%s: %d", name, code)
+		}
+	}
+	if code, _, _ := impact(t, `{"changes":[{"op":"drop_table","table":"orders"}]}`+"\n  "); code != http.StatusOK {
+		t.Errorf("trailing whitespace is not data: %d", code)
+	}
+}
