@@ -11,11 +11,11 @@ import (
 	"testing"
 )
 
-// A test that starts a container outside Start gets no retry when Docker loses the port race
-// ("address already in use"), and that flake fails the whole CI run. Every start in a _test.go
-// file must sit inside the function passed to containerstart.Start.
+// A test or test helper that starts a container outside Start gets no retry when Docker loses the port race
+// ("address already in use"), and that flake fails the whole CI run. Every start in a Go file
+// must sit inside the function passed to containerstart.Start.
 func TestEveryTestContainerStartGoesThroughStart(t *testing.T) {
-	offenders, err := unguardedStarts("../..")
+	offenders, err := unguardedStarts("../../..")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,10 +27,13 @@ func TestEveryTestContainerStartGoesThroughStart(t *testing.T) {
 func TestGuardFlagsAStartOutsideStart(t *testing.T) {
 	const head = "package x\nimport (\n\"github.com/excalibase/provisioning-poc/internal/testutil/containerstart\"\ntcpg \"github.com/testcontainers/testcontainers-go/modules/postgres\"\n\"github.com/testcontainers/testcontainers-go\"\n)\n"
 	cases := map[string]string{
-		"module Run":                 head + "func a() { _, _ = tcpg.Run(nil, \"x\") }\n",
-		"GenericContainer":           head + "func a() { _, _ = testcontainers.GenericContainer(nil, testcontainers.GenericContainerRequest{}) }\n",
-		"beside a wrapped start":     head + "func a() { _, _ = containerstart.Start(nil, func() (int, error) { return 0, nil }, nil); _, _ = tcpg.Run(nil, \"y\") }\n",
-		"closure not given to Start": head + "func a() { f := func() { _, _ = tcpg.Run(nil, \"x\") }; f() }\n",
+		"module Run":                      head + "func a() { _, _ = tcpg.Run(nil, \"x\") }\n",
+		"GenericContainer":                head + "func a() { _, _ = testcontainers.GenericContainer(nil, testcontainers.GenericContainerRequest{}) }\n",
+		"beside a wrapped start":          head + "func a() { _, _ = containerstart.Start(nil, func() (int, error) { return 0, nil }, nil); _, _ = tcpg.Run(nil, \"y\") }\n",
+		"start in the terminate argument": head + "func a() { _, _ = containerstart.Start(nil, func() (int, error) { return 0, nil }, func() { _, _ = tcpg.Run(nil, \"x\") }) }\n",
+		"function value":                  head + "func a() { run := tcpg.Run; _, _ = run(nil, \"x\") }\n",
+		"dot import":                      "package x\nimport . \"github.com/testcontainers/testcontainers-go/modules/postgres\"\nfunc a() { _, _ = Run(nil, \"x\") }\n",
+		"closure not given to Start":      head + "func a() { f := func() { _, _ = tcpg.Run(nil, \"x\") }; f() }\n",
 	}
 	for name, source := range cases {
 		if found := scanSource(t, source); len(found) != 1 {
@@ -60,12 +63,12 @@ func scanSource(t *testing.T, source string) []string {
 }
 
 // unguardedStarts lists file:line of every testcontainers Run, GenericContainer or RunContainer
-// call under root, in _test.go files outside this package, that is not inside a function literal
+// call under root, in Go files outside this package, that is not inside a function literal
 // passed to containerstart.Start.
 func unguardedStarts(root string) ([]string, error) {
 	var offenders []string
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil || entry.IsDir() || !strings.HasSuffix(path, "_test.go") || isOwnPackage(path) {
+		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || isOwnPackage(path) {
 			return err
 		}
 		fileSet := token.NewFileSet()
@@ -76,6 +79,9 @@ func unguardedStarts(root string) ([]string, error) {
 		aliases := testcontainersAliases(parsed)
 		if len(aliases) == 0 {
 			return nil
+		}
+		if aliases["."] {
+			offenders = append(offenders, fileSet.Position(parsed.Pos()).String()+" dot-imports testcontainers")
 		}
 		for _, start := range startsOutsideStart(parsed, aliases) {
 			offenders = append(offenders, fileSet.Position(start).String())
@@ -89,8 +95,10 @@ func isOwnPackage(path string) bool {
 	return strings.Contains(filepath.ToSlash(path), "/containerstart/")
 }
 
-// startsOutsideStart walks the file keeping the stack of enclosing nodes, so a start counts as
-// wrapped only when one of its enclosing function literals is an argument of a Start call.
+// startsOutsideStart walks the file keeping the stack of enclosing nodes. A start is a reference
+// to a testcontainers Run, GenericContainer or RunContainer: it counts as wrapped only when it is
+// called directly inside a function literal that is the second argument of a Start call. Storing
+// the function in a variable, or dot-importing the package, therefore cannot hide a start.
 func startsOutsideStart(parsed *ast.File, aliases map[string]bool) []token.Pos {
 	var found []token.Pos
 	var stack []ast.Node
@@ -100,17 +108,30 @@ func startsOutsideStart(parsed *ast.File, aliases map[string]bool) []token.Pos {
 			return true
 		}
 		stack = append(stack, node)
-		if call, ok := node.(*ast.CallExpr); ok && isContainerStart(call, aliases) && !insideStart(stack) {
-			found = append(found, call.Pos())
+		if selector, ok := node.(*ast.SelectorExpr); ok && isStartReference(selector, aliases) && !(calledDirectly(stack) && insideStart(stack)) {
+			found = append(found, selector.Pos())
 		}
 		return true
 	})
 	return found
 }
 
-func isContainerStart(call *ast.CallExpr, aliases map[string]bool) bool {
-	qualifier, name, ok := qualifiedCall(call)
-	return ok && aliases[qualifier] && (name == "Run" || name == "GenericContainer" || name == "RunContainer")
+func isStartReference(selector *ast.SelectorExpr, aliases map[string]bool) bool {
+	ident, ok := selector.X.(*ast.Ident)
+	if !ok || !aliases[ident.Name] {
+		return false
+	}
+	name := selector.Sel.Name
+	return name == "Run" || name == "GenericContainer" || name == "RunContainer"
+}
+
+// calledDirectly is true when the selector on top of the stack is the function of its parent call.
+func calledDirectly(stack []ast.Node) bool {
+	if len(stack) < 2 {
+		return false
+	}
+	call, ok := stack[len(stack)-2].(*ast.CallExpr)
+	return ok && call.Fun == stack[len(stack)-1]
 }
 
 func qualifiedCall(call *ast.CallExpr) (qualifier, name string, ok bool) {
@@ -125,7 +146,7 @@ func qualifiedCall(call *ast.CallExpr) (qualifier, name string, ok bool) {
 	return ident.Name, selector.Sel.Name, true
 }
 
-// insideStart is true when some function literal on the stack is a direct argument of a
+// insideStart is true when some function literal on the stack is a second argument of a
 // containerstart.Start call that is also on the stack.
 func insideStart(stack []ast.Node) bool {
 	for index, node := range stack {
@@ -136,10 +157,11 @@ func insideStart(stack []ast.Node) bool {
 		if qualifier, name, ok := qualifiedCall(call); !ok || qualifier != "containerstart" || name != "Start" {
 			continue
 		}
-		for _, argument := range call.Args {
-			if literal, ok := argument.(*ast.FuncLit); ok && contains(stack[index+1:], literal) {
-				return true
-			}
+		if len(call.Args) < 2 {
+			continue
+		}
+		if literal, ok := call.Args[1].(*ast.FuncLit); ok && contains(stack[index+1:], literal) {
+			return true
 		}
 	}
 	return false
