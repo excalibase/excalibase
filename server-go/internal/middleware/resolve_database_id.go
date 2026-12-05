@@ -49,9 +49,9 @@ func ResolveDatabaseID(keys KeyResolver) func(http.Handler) http.Handler {
 	}
 }
 
-// databaseIDShape is what a database id may look like after "db-"; the same bound auth
-// applies, so a longer or odder segment never costs a lookup.
-var databaseIDShape = regexp.MustCompile(`^db-[a-zA-Z0-9_-]{1,64}$`)
+// databaseIDShape is what a database id may look like: "db-" and 1 to 61 more characters, 64 in all,
+// the bound the handlers' validPathID puts on any project id, so a longer or odder segment never costs a lookup.
+var databaseIDShape = regexp.MustCompile(`^db-[a-zA-Z0-9_-]{1,61}$`)
 
 // databaseSegment finds a db- id in the project segment. The id itself must travel
 // unescaped, as the router would read it; an escaped tail after it is left as sent.

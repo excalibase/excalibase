@@ -251,15 +251,15 @@ func TestProjIDsNeverReachTheLookupOnAnyPublicPattern(t *testing.T) {
 
 func TestMalformedDatabaseIDsAreNeverLookedUp(t *testing.T) {
 	keys := legacyKeys()
-	for _, id := range []string{"db-" + strings.Repeat("a", 65), "db-a.b", "db-a:b", "db-a$b"} {
+	for _, id := range []string{"db-" + strings.Repeat("a", 65), "db-" + strings.Repeat("a", 62), "db-a.b", "db-a:b", "db-a$b"} {
 		serveResolved(keys, "/functions/v1/"+id+"/hello")
 	}
 	if len(keys.asked) != 0 {
 		t.Errorf("malformed ids reached the lookup: %v", keys.asked)
 	}
-	serveResolved(keys, "/functions/v1/db-"+strings.Repeat("a", 64)+"/hello")
+	serveResolved(keys, "/functions/v1/db-"+strings.Repeat("a", 61)+"/hello")
 	if len(keys.asked) != 1 {
-		t.Errorf("a 64-char id must be looked up, asked %v", keys.asked)
+		t.Errorf("a 64-char id (db- and 61 more) must be looked up, asked %v", keys.asked)
 	}
 }
 

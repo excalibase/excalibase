@@ -122,8 +122,12 @@ type blockingLookup struct{ deadlineSet chan bool }
 func (b *blockingLookup) DatabaseKey(ctx context.Context, _ string) (string, bool, error) {
 	_, has := ctx.Deadline()
 	b.deadlineSet <- has
-	<-ctx.Done()
-	return "", false, ctx.Err()
+	select {
+	case <-ctx.Done():
+		return "", false, ctx.Err()
+	case <-time.After(time.Second):
+		return "", false, errors.New("no deadline")
+	}
 }
 
 func TestALookupRunsUnderADeadline(t *testing.T) {
@@ -168,5 +172,57 @@ func TestAFullCacheOfHitsStillAdmitsANewEntry(t *testing.T) {
 	}
 	if size := r.size(); size > 2 {
 		t.Errorf("cache holds %d, cap is 2", size)
+	}
+}
+
+// A cache full of found ids holds no miss to evict, so a new id must not walk the map looking for one.
+func TestAFullCacheOfFoundIDsIsNotWalkedForAMiss(t *testing.T) {
+	keys := map[string]string{"db-a": "proj-a", "db-b": "proj-b", "db-c": "proj-c"}
+	r := NewResolver(newFakeLookup(keys), Options{Hit: time.Minute, MaxEntries: 3})
+	ctx := context.Background()
+	for alias := range keys {
+		if _, _, err := r.Resolve(ctx, alias); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.scanned = 0
+	if _, _, err := r.Resolve(ctx, "db-new"); err != nil {
+		t.Fatal(err)
+	}
+	if r.scanned > 1 {
+		t.Errorf("a miss-free cache was walked: %d entries visited", r.scanned)
+	}
+	if size := r.size(); size > 3 {
+		t.Errorf("cache holds %d entries, cap is 3", size)
+	}
+}
+
+func TestTheMissCountFollowsTheEntries(t *testing.T) {
+	keys := map[string]string{"db-hit": "proj-1"}
+	c := &clock{now: time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)}
+	r := NewResolver(newFakeLookup(keys), Options{Hit: time.Minute, Miss: 2 * time.Second, Now: c.Now, MaxEntries: 3})
+	ctx := context.Background()
+	for _, alias := range []string{"db-m1", "db-m2", "db-hit"} {
+		_, _, _ = r.Resolve(ctx, alias)
+	}
+	if r.misses != 2 {
+		t.Fatalf("misses = %d, want 2", r.misses)
+	}
+	// An expired miss that is asked again is replaced, not counted twice.
+	c.now = c.now.Add(3 * time.Second)
+	_, _, _ = r.Resolve(ctx, "db-m1")
+	if r.misses != 2 {
+		t.Fatalf("misses = %d after a re-ask, want 2", r.misses)
+	}
+	r.InvalidateKey("proj-other")
+	if r.misses != 0 {
+		t.Fatalf("misses = %d after the invalidation dropped them, want 0", r.misses)
+	}
+	// Eviction of a miss from a full cache lowers the count too.
+	for _, alias := range []string{"db-m3", "db-m4", "db-m5"} {
+		_, _, _ = r.Resolve(ctx, alias)
+	}
+	if r.misses != 2 || r.size() != 3 {
+		t.Fatalf("misses = %d size = %d, want 2 and 3 (hit plus two misses)", r.misses, r.size())
 	}
 }

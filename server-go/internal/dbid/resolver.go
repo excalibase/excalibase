@@ -43,6 +43,10 @@ type Resolver struct {
 	timeout time.Duration
 	mu      sync.Mutex
 	entries map[string]entry
+	// misses counts the remembered unknown ids, so a full cache with none is not walked for one.
+	misses int
+	// scanned counts the entries makeRoom looked at; tests read it.
+	scanned int
 }
 
 // NewResolver builds a Resolver over lookup.
@@ -87,7 +91,7 @@ func (r *Resolver) Resolve(ctx context.Context, alias string) (string, bool, err
 	}
 	r.mu.Lock()
 	r.makeRoom(alias)
-	r.entries[alias] = entry{key: key, found: found, expires: now.Add(ttl)}
+	r.store(alias, entry{key: key, found: found, expires: now.Add(ttl)})
 	r.mu.Unlock()
 	return key, found, nil
 }
@@ -98,8 +102,29 @@ func (r *Resolver) size() int {
 	return len(r.entries)
 }
 
+// store keeps an entry and the count of misses in step.
+// The caller holds the lock.
+func (r *Resolver) store(alias string, e entry) {
+	r.forget(alias)
+	r.entries[alias] = e
+	if !e.found {
+		r.misses++
+	}
+}
+
+// forget drops an entry, if any, and the count with it. The caller holds the lock.
+func (r *Resolver) forget(alias string) {
+	if old, present := r.entries[alias]; present {
+		if !old.found {
+			r.misses--
+		}
+		delete(r.entries, alias)
+	}
+}
+
 // makeRoom frees one slot when the cache is full and alias is new: a remembered miss
-// goes first, since an attacker can mint those at will, then any entry.
+// goes first, since an attacker can mint those at will, then any entry. With no miss
+// held it takes the first entry it meets instead of searching for one.
 // The caller holds the lock.
 func (r *Resolver) makeRoom(alias string) {
 	if _, present := r.entries[alias]; present || len(r.entries) < r.max {
@@ -107,12 +132,13 @@ func (r *Resolver) makeRoom(alias string) {
 	}
 	victim := ""
 	for candidate, cached := range r.entries {
+		r.scanned++
 		victim = candidate
-		if !cached.found {
+		if !cached.found || r.misses == 0 {
 			break
 		}
 	}
-	delete(r.entries, victim)
+	r.forget(victim)
 }
 
 // InvalidateKey forgets every alias of a database, and every remembered miss, so a
@@ -122,7 +148,7 @@ func (r *Resolver) InvalidateKey(key string) {
 	defer r.mu.Unlock()
 	for alias, cached := range r.entries {
 		if !cached.found || cached.key == key {
-			delete(r.entries, alias)
+			r.forget(alias)
 		}
 	}
 }
