@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,6 +25,7 @@ type replicaStoreSpy struct {
 	findErr   error
 	pinned    []string
 	pinnedErr error
+	mu        sync.Mutex
 }
 
 func (s *replicaStoreSpy) FindByProjectID(id string) (*domain.DatabaseInstance, error) {
@@ -37,11 +39,20 @@ func (s *replicaStoreSpy) FindByProjectID(id string) (*domain.DatabaseInstance, 
 }
 
 func (s *replicaStoreSpy) UpdateIfStatus(inst *domain.DatabaseInstance, expected string) error {
+	s.mu.Lock()
 	s.pinned = append(s.pinned, expected)
+	s.mu.Unlock()
 	if s.pinnedErr != nil {
 		return s.pinnedErr
 	}
 	return s.InstanceStore.UpdateIfStatus(inst, expected)
+}
+
+// pinnedWrites is a copy of the statuses the writes were pinned to, safe while a build still runs.
+func (s *replicaStoreSpy) pinnedWrites() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.pinned...)
 }
 
 // EXC-956 review M2: a store that cannot read the source must not read as "the source is gone".
@@ -115,8 +126,8 @@ func TestKubernetesReplicaBuild_AFailureIsRecordedOnlyWhileTheRowIsStillBuilding
 	source, _ := svc.store.FindByProjectID(replicaSrcID)
 	svc.buildReplica(context.Background(), &fakeReplicaBuilder{err: errors.New("it broke")}, replica, source)
 	after, _ := svc.store.FindByProjectID(replica.ProjectID)
-	if after.Status != replicaFailed || len(spy.pinned) != 1 || spy.pinned[0] != string(domain.StatusProvisioning) {
-		t.Fatalf("status %s, pinned %v", after.Status, spy.pinned)
+	if after.Status != replicaFailed || len(spy.pinnedWrites()) != 1 || spy.pinnedWrites()[0] != string(domain.StatusProvisioning) {
+		t.Fatalf("status %s, pinned %v", after.Status, spy.pinnedWrites())
 	}
 }
 
@@ -145,7 +156,7 @@ func TestReplicaWait_RefreshesTheRowWhileWaitingAndStopsWhenItIsDeleted(t *testi
 	builder := &kubeReplicaBuilder{s: svc, pollEvery: time.Millisecond, refreshEvery: time.Millisecond}
 	go func() {
 		deadline := time.Now().Add(5 * time.Second)
-		for len(spy.pinned) < 3 && time.Now().Before(deadline) {
+		for len(spy.pinnedWrites()) < 3 && time.Now().Before(deadline) {
 			time.Sleep(time.Millisecond)
 		}
 		del, _ := svc.store.FindByProjectID(replica.ProjectID)
@@ -156,8 +167,8 @@ func TestReplicaWait_RefreshesTheRowWhileWaitingAndStopsWhenItIsDeleted(t *testi
 	if !errors.Is(err, errReplicaBuildEnded) {
 		t.Fatalf("err %v", err)
 	}
-	if len(spy.pinned) < 3 {
-		t.Errorf("the row was refreshed %d times", len(spy.pinned))
+	if got := len(spy.pinnedWrites()); got < 3 {
+		t.Errorf("the row was refreshed %d times", got)
 	}
 }
 
@@ -352,7 +363,7 @@ func TestKubernetesReplicaBuild_TheRunningStatusIsWrittenOnlyWhileTheRowIsStillB
 	if replica.Status != string(domain.StatusActive) {
 		t.Fatalf("status %s", replica.Status)
 	}
-	if len(spy.pinned) != 1 || spy.pinned[0] != string(domain.StatusProvisioning) {
-		t.Fatalf("the activate write was not pinned to PROVISIONING: %v", spy.pinned)
+	if got := spy.pinnedWrites(); len(got) != 1 || got[0] != string(domain.StatusProvisioning) {
+		t.Fatalf("the activate write was not pinned to PROVISIONING: %v", got)
 	}
 }
