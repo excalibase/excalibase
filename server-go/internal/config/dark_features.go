@@ -82,6 +82,7 @@ var featureEnv = map[features.Feature]string{
 	features.FunctionRuntimeDocker: "FEATURE_FUNCTIONRUNTIMEDOCKER",
 	features.AppDiskPreparedSwitch: "FEATURE_APP_DISK_PREPARED_SWITCH",
 	features.DBIsolate:             "FEATURE_DBISOLATE",
+	features.AppBlueGreen:          "FEATURE_APP_BLUE_GREEN",
 	features.ReadReplicas:          "FEATURE_READREPLICAS",
 	features.DBIPv6:                "FEATURE_DBIPV6",
 }
@@ -136,6 +137,9 @@ func (c AppConfig) availableHere(feature features.Feature) bool {
 	switch feature {
 	case features.HostMetrics, features.HostLogs:
 		return singleHost
+	case features.AppBlueGreen:
+		// The second copy and the switch are Kubernetes objects; a single host has no standby yet (EXC-918).
+		return !singleHost
 	case features.CrashLoopGuard:
 		// It reads container restarts from the Kubernetes API; Docker and Podman have no such source.
 		return !singleHost

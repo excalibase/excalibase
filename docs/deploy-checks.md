@@ -54,6 +54,29 @@ With the same flag the disk app is also probed faster: a startup check every sec
 
 Off by default.
 
+## Blue-green deploys (`FEATURE_APP_BLUE_GREEN`, Kubernetes only, off by default)
+
+With `deployStrategy: "blue-green"` the new version runs beside the old one instead of replacing it pod by pod. Set it through `PATCH .../apps/{app}/`, Studio (Deploy checks, Deploy strategy) or the MCP tool `update_app` (`deploy_strategy`, `standby_minutes`).
+
+| Field | Meaning | Limits |
+|-------|---------|--------|
+| `deployStrategy` | empty or `rolling` is the rolling update every app has. `blue-green` needs the feature on and an app with no disk. | enum |
+| `standbyMinutes` | How long the old copies keep running after the switch. 0 is the platform default (`APP_STANDBY_DEFAULT_MINUTES`, 15). | 0 or 1 up to `APP_STANDBY_MAX_MINUTES` (default 60) |
+
+What happens: the new version starts in the idle one of the app's two slots with all its copies, and traffic does not move until every copy is ready. One update of the Service then moves all traffic at once, and the old copies are kept running until the standby time passes; a sweep on the leading replica stops them then (it reads the cluster, so a restart loses nothing). A new version that never becomes ready is removed, the old one never stopped serving, and `spec.report.rollback.outcome` is `previous-kept`.
+
+`spec.report.strategy` says how the deploy reached traffic: `kind`, `phase` (`standby` while the old copies wait, `switched` when none were kept, `aborted` when the new version never served) and `standbyUntil`. MCP's deploy status shows it as `strategy`.
+
+A deploy that asked for blue-green but ran as a rolling update says why in `spec.report.strategy.unavailable`: the feature is off, the app has a disk (one writer), it runs no copies, its port, internal ports, egress or database variables differ from the version serving (the two slots share the Service and the network policies), or nothing was serving yet. An app that already serves from its second slot and does not ask for blue-green still deploys safely: the new version starts in the idle slot, runs its pre-deploy command first, and takes traffic in one switch with no warm copies kept, so turning the feature off never leaves it serving an old version. A deploy of no copies scales the serving slot to zero in place. An app that serves from its second slot cannot take a disk until a deploy has moved it back to the first slot; the deploy that adds the disk is refused and says so. A pre-deploy command runs in every case, blue-green included, before the new copies start beside the old ones.
+
+Limits to know:
+- The pre-deploy command, and so any migration, runs while the old version keeps serving, through the wait for the new copies and then the whole standby. Write migrations as expand and contract: the old and the new version must both work on the schema while they overlap.
+- The old copies are billed while they run. A standby keeps them out of the plan's CPU and memory budget, but your credit pays for the time. Surge billing is not wired yet, so on this build they are not charged: leave the feature off in production until it is.
+- A platform restart in the middle of a blue-green deploy fails that deploy and removes the new copies (the old version kept serving); deploy again.
+- Connections already open (WebSockets, database connections) stay on the old copies until they end or the standby does.
+- The new version and the old one run at once, so a change that makes them write shared data incompatibly is as unsafe as in a rollback.
+- Switching back to the old version inside the standby is not built yet: for now go back with a redeploy of the earlier deploy.
+
 ## Limits to know
 
 - The pre-deploy command is a short surge outside the plan budget, like the extra copy of a rolling update. It is bounded by its time limit and its pod size is the app's own.

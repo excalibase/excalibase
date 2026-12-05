@@ -1960,6 +1960,7 @@ func newAppHandler(cfg config.AppConfig, store storage.InstanceStore, sqlStore s
 	h.SetAppLimits(service.NewAppLimits(plans, tiers))
 	h.SetStorageBudget(budget)
 	h.SetFeatures(cfg.Features())
+	h.SetStandbyMax(cfg.Standby.MaxMinutes)
 	h.SetRestarts(restarts)
 	h.SetInternalRegistry(internal)
 	h.SetSecretVault(vault)
@@ -2028,6 +2029,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	appDeploySvc.SetDiskLimits(appDiskLimits)
 	appDeploySvc.SetDiskJobs(k8s.DiskJobOptions{Image: cfg.AppDiskToolsImage, RuntimeClass: cfg.AppRuntimeClass, Timeout: appDiskJobTimeout})
 	appDeploySvc.SetCapacityHeadroom(cfg.CapacityHeadroomPercent)
+	appDeploySvc.SetStandbyLimits(cfg.Standby.DefaultMinutes, cfg.Standby.MaxMinutes)
 	appDomainSvc := buildAppDomainService(cfg, sqlStore.DB(), appRuntime, store, appDeploySvc)
 	backupSvc, hostMySQLBackups := buildBackupService(a.cfg, store, sqlStore, k8sClient, a.dockerClient, provSvc, provSvc.SingleHostMySQL())
 	mysqlBackups := registerMySQLBackups(backupSvc, provSvc.MySQLProvisioner(), k8sClient, store, provSvc, sqlStore.BackupRecords(), innerLockOf(sqlStore))
@@ -2433,13 +2435,15 @@ func serveConfigAt(cfg config.AppConfig, flags features.Flags, now func() time.T
 		SingleHost bool `json:"singleHost,omitempty"`
 		// Functions is false on an install with no function runtime, so Studio says so instead of offering a deploy (EXC-965).
 		Functions bool `json:"functions"`
+		// StandbyMaxMinutes is the longest an app may keep its old copies warm after a blue-green switch (EXC-918).
+		StandbyMaxMinutes int `json:"standbyMaxMinutes"`
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		body := configBody{DeploymentMode: cfg.DeploymentMode, AppHosting: cfg.AppHostingEnabled, Sites: cfg.SitesAvailable(),
 			SiteGitBuilds: cfg.SiteGitBuildsOn(),
 			CustomDomains: customDomainsOn(cfg), SiteCustomDomains: cfg.SitesCustomDomainsAvailable(), Features: reportedFeatures(cfg, features.Snapshot(r.Context(), flags)),
 			APIURL: strings.TrimRight(cfg.PublicBaseURL, "/"), AdminHost: cfg.AdminHost, AdminConsole: !cfg.AdminConsoleDisabled(), SupportEmail: cfg.SupportEmail,
-			SingleHost: cfg.ProvisionerMode == "docker", Functions: cfg.FunctionsAvailable()}
+			SingleHost: cfg.ProvisionerMode == "docker", Functions: cfg.FunctionsAvailable(), StandbyMaxMinutes: standbyMaxMinutes(cfg)}
 		if features.Enabled(r.Context(), flags, features.Credits) {
 			body.Credits = &creditTermsBody{TermsVersion: cfg.Credits.TermsVersion, TermsURL: cfg.Credits.TermsURL, BillingStartsAt: announcedBillingStart(cfg, now())}
 		}
@@ -2448,6 +2452,14 @@ func serveConfigAt(cfg config.AppConfig, flags features.Flags, now func() time.T
 			log.Printf("write /api/config: %v", err)
 		}
 	}
+}
+
+// standbyMaxMinutes is the install's longest standby, or the built-in one when none is loaded.
+func standbyMaxMinutes(cfg config.AppConfig) int {
+	if cfg.Standby.MaxMinutes > 0 {
+		return cfg.Standby.MaxMinutes
+	}
+	return config.DefaultStandbyMaxMinutes
 }
 
 // poolGuardWait is how long a request waits for a platform-database

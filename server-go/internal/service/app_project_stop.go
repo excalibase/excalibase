@@ -118,7 +118,7 @@ func (s *AppDeployService) restoreRoutes(ctx context.Context, namespace string, 
 		return nil
 	}
 	if err := s.domainSync(ctx, namespace, app); err != nil {
-		return fmt.Errorf("route the app's custom domains: %w", err)
+		return fmt.Errorf(errRouteDomains, err)
 	}
 	return nil
 }

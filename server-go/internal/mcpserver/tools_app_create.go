@@ -27,6 +27,8 @@ type createAppArgs struct {
 	// The deploy checks of update_app (EXC-907), so an app can have them from its first deploy.
 	PreDeployCommand        []string `json:"pre_deploy_command,omitempty" jsonschema:"arguments that replace the image's CMD in a one-off container of the new image, run with the app's variables before a deploy switches, e.g. [\"npm\",\"run\",\"migrate\"]; if it fails the deploy stops and the previous one keeps serving"`
 	PreDeployTimeoutSeconds int      `json:"pre_deploy_timeout_seconds,omitempty" jsonschema:"how long the pre-deploy command may run, 10 to 1800; the default is 300"`
+	DeployStrategy          string   `json:"deploy_strategy,omitempty" jsonschema:"rolling (the default) or blue-green: the new version starts beside the old and one switch moves traffic, with the old copies kept warm for standby_minutes; needs the feature on and no disk"`
+	StandbyMinutes          int      `json:"standby_minutes,omitempty" jsonschema:"how long a blue-green switch keeps the old copies running; the platform default of 15 minutes when left out, capped by the platform"`
 	DeployTimeoutSeconds    int      `json:"deploy_timeout_seconds,omitempty" jsonschema:"how long a deploy may take to become healthy before it is marked failed and the previous deploy kept, 30 to 1800; the platform default when left out"`
 }
 
@@ -51,6 +53,12 @@ func createApp(ctx context.Context, c *call, in createAppArgs) (any, error) {
 	}
 	if in.PreDeployTimeoutSeconds != 0 {
 		body["preDeployTimeoutSeconds"] = in.PreDeployTimeoutSeconds
+	}
+	if in.DeployStrategy != "" {
+		body["deployStrategy"] = in.DeployStrategy
+	}
+	if in.StandbyMinutes != 0 {
+		body["standbyMinutes"] = in.StandbyMinutes
 	}
 	if in.DeployTimeoutSeconds != 0 {
 		body["deployTimeoutSeconds"] = in.DeployTimeoutSeconds
@@ -130,4 +138,8 @@ func markNotDeployed(ctx context.Context, c *call, projectID string, app *appVie
 	}
 	app.Status = statusNotDeployed
 	return true, nil
+}
+
+func (createAppArgs) enums() map[string][]any {
+	return map[string][]any{"deploy_strategy": strategyChoices}
 }
