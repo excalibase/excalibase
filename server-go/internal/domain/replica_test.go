@@ -84,3 +84,25 @@ func TestReplicasComeFirstInTheirOwnOrder(t *testing.T) {
 		t.Fatal("the caller's list was reordered")
 	}
 }
+
+func TestReplicasFirstHandlesAMixOfAnySize(t *testing.T) {
+	var list []*DatabaseInstance
+	for i := 0; i < 20; i++ {
+		inst := &DatabaseInstance{ProjectID: string(rune('a' + i))}
+		if i%3 == 0 {
+			inst.Kind, inst.SourceProjectID = KindReadReplica, "x"
+		}
+		list = append(list, inst)
+	}
+	seenPrimary := false
+	for _, inst := range ReplicasFirst(list) {
+		if !inst.IsReadReplica() {
+			seenPrimary = true
+		} else if seenPrimary {
+			t.Fatalf("replica %s after a primary", inst.ProjectID)
+		}
+	}
+	if got := ReplicasFirst(nil); len(got) != 0 {
+		t.Fatalf("nothing in, %v out", got)
+	}
+}

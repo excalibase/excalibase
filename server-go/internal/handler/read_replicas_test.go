@@ -144,3 +144,45 @@ func TestDeletingASourceWithReplicasAnswers409WithTheReasonNot500(t *testing.T) 
 		t.Fatalf("a store that cannot say: %d, want 503", w.Code)
 	}
 }
+
+type replicaAuditDown struct{ calls int }
+
+func (a *replicaAuditDown) LogAudit(context.Context, *domain.AuditEntry) error {
+	a.calls++
+	return errors.New("audit store down")
+}
+
+func TestACreateStillAnswers202WhenItsAuditEntryCannotBeWritten(t *testing.T) {
+	audit := &replicaAuditDown{}
+	w := callReplicas(replicaRouter(NewReplicaHandler(&fakeReplicaAPI{}, audit)), http.MethodPost, "/api/provision/proj-src00001/replicas/", `{"name":"r"}`)
+	if w.Code != http.StatusAccepted || audit.calls != 1 {
+		t.Fatalf("%d after %d audit calls, want 202: the replica exists whether or not the note was kept", w.Code, audit.calls)
+	}
+}
+
+func TestACreateWithNoAuditWriterStillWorks(t *testing.T) {
+	w := callReplicas(replicaRouter(NewReplicaHandler(&fakeReplicaAPI{}, nil)), http.MethodPost, "/api/provision/proj-src00001/replicas/", `{}`)
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("%d", w.Code)
+	}
+}
+
+func TestListingReplicasMapsItsFailures(t *testing.T) {
+	cases := map[string]struct {
+		err  error
+		want int
+	}{
+		"no such project":  {service.ErrProjectNotFound, http.StatusNotFound},
+		"store cannot say": {service.ErrReplicaStoreUnsupported, http.StatusServiceUnavailable},
+		"anything else":    {errors.New("pq: refused at 10.0.0.1"), http.StatusInternalServerError},
+	}
+	for name, c := range cases {
+		w := callReplicas(replicaRouter(NewReplicaHandler(&fakeReplicaAPI{err: c.err}, nil)), http.MethodGet, "/api/provision/proj-src00001/replicas/", "")
+		if w.Code != c.want || strings.Contains(w.Body.String(), "10.0.0.1") {
+			t.Errorf("%s: %d %s, want %d", name, w.Code, w.Body, c.want)
+		}
+	}
+	if w := callReplicas(replicaRouter(NewReplicaHandler(&fakeReplicaAPI{}, nil)), http.MethodGet, "/api/provision/bad%20id/replicas/", ""); w.Code != http.StatusBadRequest {
+		t.Errorf("a malformed project id: %d", w.Code)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
@@ -301,5 +302,135 @@ func TestASweepWaitsForAReplicaThatIsNotDueYetWithoutFailingTheSource(t *testing
 	}
 	if h.row(t) == nil {
 		t.Fatal("the source went while its replica still streams")
+	}
+}
+
+// flakyReplicaStore fails the replica reads, the admission or the update on demand, and otherwise defers to the real store.
+type flakyReplicaStore struct {
+	storage.InstanceStore
+	listErr, admitErr, updateErr error
+	hideRows                     bool
+}
+
+func (f flakyReplicaStore) FindReplicasOf(sourceID string) ([]*domain.DatabaseInstance, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return f.InstanceStore.(storage.ReplicaReader).FindReplicasOf(sourceID)
+}
+
+func (f flakyReplicaStore) CreateReplicaWithinLimit(replica *domain.DatabaseInstance, limit int) error {
+	if f.admitErr != nil {
+		return f.admitErr
+	}
+	return f.InstanceStore.(storage.ReplicaAdmitter).CreateReplicaWithinLimit(replica, limit)
+}
+
+func (f flakyReplicaStore) Update(inst *domain.DatabaseInstance) error {
+	if f.updateErr != nil {
+		return f.updateErr
+	}
+	return f.InstanceStore.Update(inst)
+}
+
+func (f flakyReplicaStore) FindByProjectID(id string) (*domain.DatabaseInstance, error) {
+	inst, err := f.InstanceStore.FindByProjectID(id)
+	if f.hideRows && inst != nil && inst.IsReadReplica() {
+		return nil, nil
+	}
+	return inst, err
+}
+
+func TestListReadReplicasAnswersForItsProjectOnly(t *testing.T) {
+	svc, source := replicaSetup(t, &fakeReplicaBuilder{})
+	replica, err := svc.CreateReadReplica(context.Background(), source, ReplicaRequest{Name: "r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, err := svc.ListReadReplicas(source)
+	if err != nil || len(listed) != 1 || listed[0].ProjectID != replica.ProjectID {
+		t.Fatalf("listed %v, %v", listed, err)
+	}
+	if _, err := svc.ListReadReplicas("proj-nope"); !errors.Is(err, ErrProjectNotFound) {
+		t.Fatalf("an unknown project: %v", err)
+	}
+	svc.store = flakyReplicaStore{InstanceStore: svc.store, listErr: errors.New("db down")}
+	if _, err := svc.ListReadReplicas(source); !errors.Is(err, ErrProjectStoreUnavailable) {
+		t.Fatalf("a store that fails: %v, want unavailable", err)
+	}
+}
+
+func TestACreateIsRefusedWhenItsStepsCannotBeAnswered(t *testing.T) {
+	ctx := context.Background()
+	t.Run("the source's org is unknown", func(t *testing.T) {
+		svc, source := replicaSetup(t, &fakeReplicaBuilder{}, func(i *domain.DatabaseInstance) { i.OrgID = "org-ghost" })
+		if _, err := svc.CreateReadReplica(ctx, source, ReplicaRequest{}); !errors.Is(err, ErrOrgTierUnresolved) {
+			t.Fatalf("%v, want the plan unresolved", err)
+		}
+	})
+	t.Run("the org's owner is suspended", func(t *testing.T) {
+		svc, source := replicaSetup(t, &fakeReplicaBuilder{})
+		svc.SetOrgGuard(orgguard.New(svc.store, func(context.Context) (map[string]bool, error) { return map[string]bool{"org1": true}, nil }))
+		if _, err := svc.CreateReadReplica(ctx, source, ReplicaRequest{}); !errors.Is(err, orgguard.ErrOrgSuspended) {
+			t.Fatalf("%v, want the suspension", err)
+		}
+	})
+	t.Run("the store fails to write", func(t *testing.T) {
+		svc, source := replicaSetup(t, &fakeReplicaBuilder{})
+		svc.store = flakyReplicaStore{InstanceStore: svc.store, admitErr: errors.New("disk full at 10.0.0.1")}
+		if _, err := svc.CreateReadReplica(ctx, source, ReplicaRequest{}); !errors.Is(err, ErrProjectStoreUnavailable) {
+			t.Fatalf("%v, want unavailable", err)
+		}
+	})
+	t.Run("the source stopped running between the check and the write", func(t *testing.T) {
+		svc, source := replicaSetup(t, &fakeReplicaBuilder{})
+		svc.store = flakyReplicaStore{InstanceStore: svc.store, admitErr: storage.ErrReplicaSourceInvalid}
+		if _, err := svc.CreateReadReplica(ctx, source, ReplicaRequest{}); !errors.Is(err, domain.ErrReplicaSourceUnsuitable) {
+			t.Fatalf("%v, want the source unsuitable", err)
+		}
+	})
+	t.Run("the source is gone", func(t *testing.T) {
+		svc, _ := replicaSetup(t, &fakeReplicaBuilder{})
+		if _, err := svc.CreateReadReplica(ctx, "proj-nope", ReplicaRequest{}); !errors.Is(err, ErrProjectNotFound) {
+			t.Fatalf("%v", err)
+		}
+	})
+}
+
+func TestAFailedBuildIsLoggedEvenWhenItsRowCannotBeMarked(t *testing.T) {
+	for name, wrap := range map[string]func(storage.InstanceStore) storage.InstanceStore{
+		"the row cannot be read": func(s storage.InstanceStore) storage.InstanceStore {
+			return flakyReplicaStore{InstanceStore: s, hideRows: true}
+		},
+		"the update cannot be kept": func(s storage.InstanceStore) storage.InstanceStore {
+			return flakyReplicaStore{InstanceStore: s, updateErr: errors.New("db down")}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			builder := &fakeReplicaBuilder{err: errors.New("no capacity")}
+			svc, source := replicaSetup(t, builder)
+			svc.store = wrap(svc.store)
+			replica, err := svc.CreateReadReplica(context.Background(), source, ReplicaRequest{Name: "r"})
+			if err != nil || replica.Status != domain.StatusProvisioning || len(builder.built) != 1 {
+				t.Fatalf("the create still answers as admitted: %+v, %v, built %v", replica, err, builder.built)
+			}
+		})
+	}
+}
+
+func TestADeleteNamesAReplicaWithNoGraceDateWithoutOne(t *testing.T) {
+	svc, source := replicaSetup(t, &fakeReplicaBuilder{})
+	replica, err := svc.CreateReadReplica(context.Background(), source, ReplicaRequest{Name: "r"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, _ := svc.store.FindByProjectID(replica.ProjectID)
+	stored.Status = string(domain.StatusPendingDeletion)
+	if err := svc.store.Update(stored); err != nil {
+		t.Fatal(err)
+	}
+	err = svc.Deprovision(context.Background(), source)
+	if !errors.Is(err, ErrSourceHasReplicas) || strings.Contains(err.Error(), "stays until") {
+		t.Fatalf("%v, want the replica named and no date", err)
 	}
 }

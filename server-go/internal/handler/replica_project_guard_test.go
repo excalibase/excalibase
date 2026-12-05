@@ -120,3 +120,18 @@ func guardedRouterWithoutHolder(containers map[string]*domain.Project) http.Hand
 	})
 	return r
 }
+
+func TestAProjectTheGateResolvedToNeitherADatabaseNorAContainerIsLeftToItsRoute(t *testing.T) {
+	r := chi.NewRouter()
+	r.Use(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			next.ServeHTTP(w, req.WithContext(custommw.WithProjectAccess(req.Context(), &custommw.ProjectAccess{})))
+		})
+	})
+	r.With(RefuseWorkloadsOnReplica(&holderOf{})).Post("/x", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/x", nil))
+	if w.Code != http.StatusNoContent {
+		t.Errorf("a platform admin's resolution carries neither: %d", w.Code)
+	}
+}
