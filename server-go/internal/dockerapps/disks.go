@@ -11,6 +11,7 @@ import (
 
 	"github.com/containerd/errdefs"
 	"github.com/docker/docker/api/types/container"
+	"github.com/docker/docker/api/types/filters"
 	"github.com/docker/docker/api/types/mount"
 	"github.com/docker/docker/api/types/network"
 	"github.com/docker/docker/api/types/volume"
@@ -57,7 +58,7 @@ func (r *Runtime) CreateAppDisk(ctx context.Context, namespace string, app *apph
 
 func (r *Runtime) createVolume(ctx context.Context, app *apphost.App, name string, generation int, userns *usernsRange) error {
 	_, err := r.engine.VolumeCreate(ctx, volume.CreateOptions{
-		Name: name, Driver: "local",
+		Name: name, Driver: "local", DriverOpts: r.diskDriverOpts(name),
 		Labels: withUsernsLabel(map[string]string{labelManaged: "true", labelProject: app.ProjectID, labelApp: app.ID,
 			labelGeneration: strconv.Itoa(generation)}, userns),
 	})
@@ -66,6 +67,67 @@ func (r *Runtime) createVolume(ctx context.Context, app *apphost.App, name strin
 	}
 	return nil
 }
+
+// diskDriverOpts binds the disk's volume to a directory of its own under the noexec root, where there is one.
+func (r *Runtime) diskDriverOpts(name string) map[string]string {
+	if r.opts.DiskRoot == "" {
+		return nil
+	}
+	return map[string]string{"type": "none", "o": "bind", "device": r.opts.DiskRoot + "/" + name}
+}
+
+// removeDisk removes an app disk's volume. A volume bound to a host directory leaves its data behind
+// when the engine removes it, so the data goes first, by the disk tool, which owns what the app wrote.
+func (r *Runtime) removeDisk(ctx context.Context, disk *volume.Volume) error {
+	if r.opts.DiskRoot != "" {
+		if err := r.requireUnmounted(ctx, disk); err != nil {
+			return err
+		}
+		if err := r.emptyDisk(ctx, disk); err != nil {
+			return err
+		}
+	}
+	return r.engine.VolumeRemove(ctx, disk.Name, false)
+}
+
+// requireUnmounted stands in for the engine's refusal to remove a volume a container mounts, which a bound
+// directory loses once its files are wiped first. It asks the engine which containers mount the volume, so
+// a tool container without our labels counts too.
+func (r *Runtime) requireUnmounted(ctx context.Context, disk *volume.Volume) error {
+	containers, err := r.engine.ContainerList(ctx, container.ListOptions{All: true, Filters: mountedVolumeFilter(disk.Name)})
+	if err != nil {
+		return fmt.Errorf("list the containers that may mount disk %s: %w", disk.Name, err)
+	}
+	if len(containers) > 0 {
+		return fmt.Errorf("disk %s is mounted by container %s; remove it first", disk.Name, nameOf(containers[0]))
+	}
+	return nil
+}
+
+// mountedVolumeFilter is the engine's volume filter inside the managed filter the engine proxy requires of a list.
+func mountedVolumeFilter(volumeName string) filters.Args {
+	args := labelFilter()
+	args.Add("volume", volumeName)
+	return args
+}
+
+func (r *Runtime) emptyDisk(ctx context.Context, disk *volume.Volume) error {
+	project, appID := disk.Labels[labelProject], disk.Labels[labelApp]
+	userns, err := r.recordedUserns(project, appID)
+	if err != nil {
+		return fmt.Errorf("empty disk %s: %w", disk.Name, err)
+	}
+	opts := k8s.DiskJobOptions{Timeout: emptyDiskTimeout}
+	_, err = r.runTool(ctx, opts, diskOwner(project, appID), userns,
+		[]string{"sh", "-c", "rm -rf /disk/..?* /disk/.[!.]* /disk/*"}, mount.Mount{Type: mount.TypeVolume, Source: disk.Name, Target: "/disk"})
+	if err != nil {
+		return fmt.Errorf("empty disk %s: %w", disk.Name, err)
+	}
+	return nil
+}
+
+// emptyDiskTimeout bounds removing an app's files from its disk.
+const emptyDiskTimeout = 10 * time.Minute
 
 // GrowAppDisk: a volume on the host's filesystem has no size of its own, so
 // the recorded size is the whole of it (ADR 0039); the volume must exist.
@@ -158,7 +220,7 @@ func (r *Runtime) DeleteOtherAppDisks(ctx context.Context, _ string, appID strin
 		if disk.Name == r.diskVolume(appID, keep) || !strings.HasPrefix(disk.Name, r.opts.VolumePrefix) {
 			continue
 		}
-		if err := r.engine.VolumeRemove(ctx, disk.Name, false); err != nil && !errdefs.IsNotFound(err) {
+		if err := r.removeDisk(ctx, disk); err != nil && !errdefs.IsNotFound(err) {
 			errs = append(errs, fmt.Errorf("remove disk %s: %w", disk.Name, err))
 		}
 	}

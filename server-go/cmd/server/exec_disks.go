@@ -16,7 +16,7 @@ func execDiskSource(runtime *dockerapps.Runtime) func() handler.ExecDiskScan {
 		scan := runtime.ExecDiskScan()
 		apps := make([]handler.ExecDiskApp, len(scan.Apps))
 		for i, app := range scan.Apps {
-			apps[i] = handler.ExecDiskApp{ProjectID: app.ProjectID, AppID: app.AppID}
+			apps[i] = handler.ExecDiskApp{ProjectID: app.ProjectID, AppID: app.AppID, Reason: app.Reason}
 		}
 		return handler.ExecDiskScan{Apps: apps, ScannedAt: scan.ScannedAt, Stale: scan.Stale}
 	}

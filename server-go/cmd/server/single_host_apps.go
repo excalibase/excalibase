@@ -113,7 +113,7 @@ func singleHostAppOptions(cfg config.AppConfig, probe []byte, podman bool, insta
 		NetworkPrefix: apps.NetworkPrefix, VolumePrefix: apps.VolumePrefix,
 		EdgeContainer: apps.EdgeContainer, EdgeTLSAddress: apps.EdgeTLSAddress, RoutesDir: apps.EdgeRoutesDir,
 		EdgeIssuesLocally: apps.EdgeIssuesLocally(), EdgeAliases: apps.EdgeAliases, EdgeCA: edgeCA(apps),
-		SandboxRuntime: apps.SandboxRuntime, Egress: apps.Egress, Isolate: podman, TmpCopyUp: podman, DiskNoexec: podman, Userns: apps.Userns, TmpPercent: cfg.AppTmpPercent, LogMaxSize: apps.LogMaxSize, LogMaxFiles: apps.LogMaxFiles,
+		SandboxRuntime: apps.SandboxRuntime, Egress: apps.Egress, Isolate: podman, TmpCopyUp: podman, DiskNoexec: podman, DiskRoot: apps.DiskRoot, Userns: apps.Userns, TmpPercent: cfg.AppTmpPercent, LogMaxSize: apps.LogMaxSize, LogMaxFiles: apps.LogMaxFiles,
 		HostFirewall:          appsWaitForHostFirewall(cfg),
 		AcceptUnguardedEgress: apps.AcceptUnguardedEgress,
 		ProbeBinary:           probe, ToolsImage: cfg.AppDiskToolsImage, EgressLimiterImage: apps.EgressLimiterImage,

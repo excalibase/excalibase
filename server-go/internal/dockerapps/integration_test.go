@@ -71,12 +71,6 @@ func newRealRigWith(t *testing.T, configure func(*Options), dbCommand ...string)
 	prefix := "excalibase-it" + shortHash(t.Name()+time.Now().String(), 6)
 	rig := &realRig{t: t, direct: direct, prefix: prefix, db: prefix + "-postgres", edge: prefix + "-edge"}
 	pullDirect(t, direct, itBusybox)
-	proxied := proxyTo(t, engineproxy.Policy{
-		ManagedLabel: labelManaged, NetworkPrefix: prefix + "-net-", VolumePrefix: prefix + "-vol-",
-		ContainerPrefix: "excalibase-", EdgeContainer: rig.edge, LimiterImages: itProxyLimiters,
-	})
-	// Registered after the proxy, so it runs while the proxy still serves.
-	t.Cleanup(rig.cleanup)
 	rig.run(rig.db, map[string]string{labelManaged: "true"}, dbCommand...)
 	rig.run(rig.edge, nil)
 	routes := t.TempDir()
@@ -89,6 +83,12 @@ func newRealRigWith(t *testing.T, configure func(*Options), dbCommand ...string)
 	if configure != nil {
 		configure(&options)
 	}
+	proxied := proxyTo(t, engineproxy.Policy{
+		ManagedLabel: labelManaged, NetworkPrefix: prefix + "-net-", VolumePrefix: prefix + "-vol-",
+		ContainerPrefix: "excalibase-", EdgeContainer: rig.edge, LimiterImages: itProxyLimiters, AppDiskRoot: options.DiskRoot,
+	})
+	// Registered after the proxy, so it runs while the proxy still serves.
+	t.Cleanup(rig.cleanup)
 	var engine Engine = proxied
 	if os.Getenv("IT_NO_CPU_LIMIT") != "" {
 		engine = noCPULimit{Engine: proxied}
@@ -170,6 +170,14 @@ func proxyTo(t *testing.T, policy engineproxy.Policy) *client.Client {
 		return dialer.DialContext(ctx, "unix", socket)
 	}
 	handler := engineproxy.NewHandler(policy, &url.URL{Scheme: "http", Host: "engine"}, &http.Transport{DialContext: dial})
+	if policy.AppDiskRoot != "" {
+		disks, err := engineproxy.OpenDiskDirs(policy.AppDiskRoot, engineproxy.RequireNoexecFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = disks.Close() })
+		handler.WithDiskDirs(disks)
+	}
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	proxied, err := client.NewClientWithOpts(client.WithHost("tcp://"+server.Listener.Addr().String()), client.WithAPIVersionNegotiation())

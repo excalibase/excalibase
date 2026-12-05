@@ -61,6 +61,8 @@ type config struct {
 	bridgeNetworks []string
 	bridgesFile    string
 	restarts       *engineproxy.Restarts
+	// appDiskDir is where the app disks' root is mounted in this container (Docker, EXC-844).
+	appDiskDir string
 	// mustBeRootless: the settings claim rootless Podman, so the engine has to say so too.
 	mustBeRootless bool
 }
@@ -122,6 +124,11 @@ func serve(getenv func(string) string) error {
 	if err := checkStartup(cfg, handler); err != nil {
 		return err
 	}
+	if cfg.appDiskDir != "" {
+		if err := serveAppDisks(handler, cfg.appDiskDir); err != nil {
+			return err
+		}
+	}
 	if cfg.bridgesFile != "" {
 		go publishBridges(handler, cfg.bridgeNetworks, cfg.bridgesFile)
 		go publishMembers(handler, cfg.policy.Networks, membersPath(cfg.bridgesFile))
@@ -170,6 +177,28 @@ func checkStartup(cfg config, handler *engineproxy.Handler) error {
 	if !rootless {
 		return errors.New("ENGINE_SOCKET_UID=0 claims rootless Podman, and this engine runs as root, so nothing would guard the host " +
 			"from tenant containers. On Docker, set ENGINE_SOCKET_UID=1000 (./init.sh writes it); rootful Podman is not supported, so use rootless Podman or Docker")
+	}
+	return nil
+}
+
+// serveAppDisks makes the proxy keep each app disk in a directory of its own under dir, which must be
+// mounted noexec, nosuid and nodev, and clears what an earlier run left half done. Without these
+// checks an app disk would be executable on Docker without anyone noticing.
+func serveAppDisks(handler *engineproxy.Handler, dir string) error {
+	remapped, err := handler.EngineUsernsRemapped(context.Background())
+	if err != nil {
+		return fmt.Errorf("read the engine's security options: %w", err)
+	}
+	if remapped {
+		return errors.New("the engine remaps user ids (userns-remap); app disks in host directories are not supported with it")
+	}
+	disks, err := engineproxy.OpenDiskDirs(dir, engineproxy.RequireNoexecFile)
+	if err != nil {
+		return err
+	}
+	handler.WithDiskDirs(disks)
+	if err := handler.SweepDiskDirs(context.Background()); err != nil {
+		log.Printf("engine proxy: sweep app disk directories: %v", err)
 	}
 	return nil
 }
@@ -240,6 +269,31 @@ func restartsSetting(getenv func(string) string) (*engineproxy.Restarts, error) 
 	return &engineproxy.Restarts{FirewallContainer: firewall, StoppedFile: file}, nil
 }
 
+// appDiskSetting reads where Docker keeps app disks (EXC-844): the host path the engine binds them
+// from, and the same directory as this container sees it; both or neither. Rootless Podman has
+// per-mount noexec and needs none of it.
+func appDiskSetting(getenv func(string) string, volumePrefix string) (hostRoot, dir string, err error) {
+	hostRoot, dir = getenv("PROXY_APP_DISK_ROOT"), getenv("PROXY_APP_DISK_DIR")
+	if hostRoot == "" && dir == "" {
+		return "", "", nil
+	}
+	if hostRoot == "" || dir == "" {
+		return "", "", errors.New("PROXY_APP_DISK_ROOT and PROXY_APP_DISK_DIR go together")
+	}
+	for key, value := range map[string]string{"PROXY_APP_DISK_ROOT": hostRoot, "PROXY_APP_DISK_DIR": dir} {
+		if !filepath.IsAbs(value) || filepath.Clean(value) != value || value == "/" || strings.ContainsAny(value, ",:") {
+			return "", "", fmt.Errorf("%s %q must be a clean absolute path below /, without ',' or ':'", key, value)
+		}
+	}
+	if volumePrefix == "" {
+		return "", "", errors.New("PROXY_APP_DISK_ROOT needs PROXY_VOLUME_PREFIX: there are no app disks without it")
+	}
+	if getenv("ENGINE_SOCKET_UID") == "0" {
+		return "", "", errors.New("PROXY_APP_DISK_ROOT is for Docker; rootless Podman mounts a disk noexec itself")
+	}
+	return hostRoot, dir, nil
+}
+
 // bridgesSetting reads the networks whose bridges the proxy writes down, and where.
 func bridgesSetting(getenv func(string) string) ([]string, string, error) {
 	networks := splitList(getenv("PROXY_BRIDGE_NETWORKS"))
@@ -256,6 +310,12 @@ func bridgesSetting(getenv func(string) string) ([]string, string, error) {
 		}
 	}
 	return networks, path, nil
+}
+
+// requiresAppDiskRoot is true on Docker (not rootless Podman, uid 0, which mounts the option itself)
+// when volumes are admitted but no root is set.
+func requiresAppDiskRoot(appDiskRoot, volumePrefix, socketUID string) bool {
+	return appDiskRoot == "" && volumePrefix != "" && socketUID != "0"
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
@@ -322,6 +382,10 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if err != nil {
 		return config{}, err
 	}
+	appDiskRoot, appDiskDir, err := appDiskSetting(getenv, volumePrefix)
+	if err != nil {
+		return config{}, err
+	}
 	bindIPs := splitList(getenv("PROXY_PORT_BIND_IPS"))
 	// Where tenants wait for the firewall, project networks must also be ones it covers (EXC-687).
 	fenceProjectBridges := restarts != nil
@@ -348,13 +412,17 @@ func loadConfig(getenv func(string) string) (config, error) {
 			CDCNetwork:      cdcNetwork,
 			CDCImages:       cdcImages,
 			StatsContainers: monitored,
-			TenantMembers:   members,
+			AppDiskRoot:     appDiskRoot,
+			// Docker (not rootless Podman, which mounts the option itself) with volumes and no root.
+			RequireAppDiskRoot: requiresAppDiskRoot(appDiskRoot, volumePrefix, getenv("ENGINE_SOCKET_UID")),
+			TenantMembers:      members,
 
 			FenceProjectBridges: fenceProjectBridges,
 		},
 		bridgeNetworks: bridgeNetworks,
 		bridgesFile:    bridgesFile,
 		restarts:       restarts,
+		appDiskDir:     appDiskDir,
 		mustBeRootless: getenv("ENGINE_SOCKET_UID") == "0",
 	}, nil
 }

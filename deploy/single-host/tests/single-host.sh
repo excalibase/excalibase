@@ -43,6 +43,27 @@ render BACKUP_DEFAULT_ENDPOINT=https://acct.r2.cloudflarestorage.com BACKUP_DEFA
 # Manual unseal (EXC-579) reaches provisioning when chosen.
 render VAULT_UNSEAL_PROVIDER=manual | grep -q 'VAULT_UNSEAL_PROVIDER: manual' \
   || { echo "VAULT_UNSEAL_PROVIDER=manual does not reach provisioning" >&2; exit 1; }
+# EXC-844: the app-disks file gives the proxy the noexec root and provisioning the same path; it renders
+# only with a root named, and without it the stock install has no such setting.
+disks=$(env -i PATH="$PATH" HOME="$HOME" POSTGRES_PASSWORD=$hex SETUP_TOKEN=$hex EXCALIBASE_DOMAIN=example.test \
+  EXCALIBASE_TLS=internal STUDIO_ALLOW_CIDRS="0.0.0.0/0 ::/0" ADMIN_EMAIL=a@example.test ENGINE_SOCKET=/var/run/docker.sock \
+  ENGINE_SOCKET_GID=999 OBJECTSTORE_ROOT_SECRET=${hex%?}1 OBJECTSTORE_BACKUPS_SECRET=${hex%?}2 OBJECTSTORE_FILES_SECRET=${hex%?}3 \
+  FILES_PUBLIC_URL=https://files.example.test APP_DISK_ROOT=/var/lib/excalibase-app-disks APP_DISK_UID=61000 \
+  docker compose --project-directory "$DIR/.." -f "$DIR/../compose.yaml" -f "$DIR/../compose.app-disks.yaml" config)
+echo "$disks" | grep -q 'PROXY_APP_DISK_ROOT: /var/lib/excalibase-app-disks' \
+  || { echo "the proxy is not given the app disk root" >&2; exit 1; }
+echo "$disks" | grep -q '^ *APP_DISK_ROOT: /var/lib/excalibase-app-disks' \
+  || { echo "provisioning is not given the app disk root" >&2; exit 1; }
+echo "$disks" | grep -q 'user: 61000:999' \
+  || { echo "the proxy does not run as the dedicated app disk user" >&2; exit 1; }
+echo "$disks" | grep -q 'target: /var/lib/excalibase-app-disks' \
+  || { echo "the proxy does not mount the app disk root" >&2; exit 1; }
+echo "$disks" | grep -q 'touch /b/.owner && chown 61000:999 /b' \
+  || { echo "the bridges volume is not handed to the proxy's user, which cannot then write the firewall's file" >&2; exit 1; }
+echo "$disks" | grep -q 'condition: service_completed_successfully' \
+  || { echo "the proxy does not wait for the bridges volume to be handed over" >&2; exit 1; }
+! render | grep -q 'bridges-owner' || { echo "the stock install runs the bridges owner" >&2; exit 1; }
+! render | grep -q 'APP_DISK_ROOT' || { echo "the stock install names an app disk root" >&2; exit 1; }
 # DocumentDB (EXC-576) reaches provisioning, and the proxy admits exactly the
 # catalogue's gateway, so the two cannot drift apart.
 gateway=$(sed -n 's/^documentDBGatewayImage: //p' "$DIR/../../../server-go/internal/config/postgres_catalog.yaml")
