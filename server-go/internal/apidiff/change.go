@@ -42,7 +42,7 @@ type Change struct {
 // ErrInvalidChange is a change that cannot be written as a statement; the message says which and why.
 var ErrInvalidChange = errors.New("invalid schema change")
 
-// sqlType is one type as written in SQL, and nothing after it: one word with an optional schema, length or
+// oneWordType and multiWordType together accept one type as written in SQL, and nothing after it: one word with an optional schema, length or
 // precision, or one of the few types written as several words, each with only the arguments SQL gives it
 // (no length on double precision, the precision inside timestamp(3) with time zone), then array brackets.
 // A clause such as "collate" or "using" after the type is not part of a type, so it is refused.
