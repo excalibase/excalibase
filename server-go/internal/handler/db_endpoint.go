@@ -109,6 +109,9 @@ type dbEndpointResponse struct {
 	SingleHost bool `json:"singleHost,omitempty"`
 	// engine is "mysql" on a MySQL project (ADR 0041), absent on Postgres.
 	Engine string `json:"engine,omitempty"`
+	// ipv6Address is the database's own IPv6 address (EXC-925), absent unless
+	// the dbipv6 flag is on and the project holds one.
+	IPv6Address string `json:"ipv6Address,omitempty"`
 }
 
 // dbEndpointRequest is the PUT body. Both fields are optional: a body that
@@ -210,6 +213,8 @@ func writeDBEndpointError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, service.ErrDBEndpointNotConfigured),
 		errors.Is(err, storage.ErrDBEndpointPortsExhausted),
+		errors.Is(err, service.ErrDBIPv6Unavailable),
+		errors.Is(err, domain.ErrDBIPv6Exhausted),
 		errors.Is(err, service.ErrServerCAUnavailable):
 		httpError(w, safeError(err), http.StatusServiceUnavailable)
 	case errors.Is(err, service.ErrDBEndpointUnsupported),
@@ -222,7 +227,8 @@ func writeDBEndpointError(w http.ResponseWriter, err error) {
 	case errors.Is(err, service.ErrDBEndpointNotObserved),
 		errors.Is(err, service.ErrTLSSettingNotObserved),
 		errors.Is(err, service.ErrDBAllowListNotObserved),
-		errors.Is(err, service.ErrDBBanNotObserved):
+		errors.Is(err, service.ErrDBBanNotObserved),
+		errors.Is(err, service.ErrDBIPv6NotObserved):
 		httpError(w, safeError(err), http.StatusBadGateway)
 	default:
 		httpError(w, safeError(err), http.StatusInternalServerError)
@@ -258,6 +264,7 @@ func dbEndpointResponseFor(view service.DBEndpointView, canChange, clusterAddres
 		MongoAvailable: mongoAvailable(view),
 		SingleHost:     view.SingleHost,
 		Engine:         view.Engine,
+		IPv6Address:    view.IPv6Address,
 	}
 	if clusterAddress {
 		out.Internal = &dbEndpointInternal{

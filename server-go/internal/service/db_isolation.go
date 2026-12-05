@@ -58,6 +58,9 @@ type DBHostRecords interface {
 	PointHost(ctx context.Context, host, address string) error
 	HostAddress(ctx context.Context, host string) (string, error)
 	ClearHost(ctx context.Context, host string) error
+	// HostIPv6Address is the name's AAAA (EXC-925): while it has one, the
+	// wildcard no longer answers for it, so restore keeps an A of its own.
+	HostIPv6Address(ctx context.Context, host string) (string, error)
 }
 
 // DBIsolationStatus is what the admin console needs to offer the action.
@@ -252,7 +255,7 @@ func (s *DBIsolationService) converge(ctx context.Context, inst *domain.Database
 		}
 		result.ServiceAddress = address
 	}
-	address, err := s.pointName(ctx, host, to)
+	address, err := s.pointName(ctx, host, to, result.ServiceAddress)
 	result.DNSAddress = address
 	return result, err
 }
@@ -264,25 +267,36 @@ func (s *DBIsolationService) putBack(ctx context.Context, inst *domain.DatabaseI
 		return fmt.Errorf("put the address pool back: %w", err)
 	}
 	var errs []error
+	serviceAddress := ""
 	if public {
 		errs = append(errs, s.republish.Publish(ctx, inst))
 	}
-	if _, err := s.pointName(ctx, host, from); err != nil {
+	if public && from == domain.DBAddressPoolDefault {
+		address, err := s.awaitServices(ctx, inst, from)
+		serviceAddress = address
+		errs = append(errs, err)
+	}
+	if _, err := s.pointName(ctx, host, from, serviceAddress); err != nil {
 		errs = append(errs, fmt.Errorf("put the DNS record back: %w", err))
 	}
 	return errors.Join(errs...)
 }
 
-// pointName writes the record for the pool and reads it back.
-func (s *DBIsolationService) pointName(ctx context.Context, host string, pool domain.DBAddressPool) (string, error) {
+// pointName writes the record for the pool and reads it back. serviceAddress
+// is what the Services answer on, which a name with an AAAA keeps as its A.
+func (s *DBIsolationService) pointName(ctx context.Context, host string, pool domain.DBAddressPool, serviceAddress string) (string, error) {
 	want := ""
 	if pool == domain.DBAddressPoolQuarantine {
 		want = s.address
 		if err := s.dns.PointHost(ctx, host, want); err != nil {
 			return "", fmt.Errorf("point %s at the quarantine address: %w", host, err)
 		}
-	} else if err := s.dns.ClearHost(ctx, host); err != nil {
-		return "", fmt.Errorf("remove the record of %s: %w", host, err)
+	} else {
+		restored, err := s.restoreName(ctx, host, serviceAddress)
+		if err != nil {
+			return "", err
+		}
+		want = restored
 	}
 	got, err := s.dns.HostAddress(ctx, host)
 	if err != nil {
@@ -292,4 +306,27 @@ func (s *DBIsolationService) pointName(ctx context.Context, host string, pool do
 		return got, fmt.Errorf("%w: %s resolves to %q, want %q", ErrDBIsolationNotObserved, host, got, want)
 	}
 	return got, nil
+}
+
+// restoreName sends the name back to the shared address: through the wildcard,
+// or, for a name with its own AAAA (EXC-925), through an A record of its own,
+// since the wildcard no longer answers for it.
+func (s *DBIsolationService) restoreName(ctx context.Context, host, serviceAddress string) (string, error) {
+	ipv6, err := s.dns.HostIPv6Address(ctx, host)
+	if err != nil {
+		return "", fmt.Errorf("read the AAAA record of %s: %w", host, err)
+	}
+	if ipv6 == "" {
+		if err := s.dns.ClearHost(ctx, host); err != nil {
+			return "", fmt.Errorf("remove the record of %s: %w", host, err)
+		}
+		return "", nil
+	}
+	if serviceAddress == "" {
+		return "", fmt.Errorf("%w: %s has an AAAA record but no shared address was read back for its A record", ErrDBIsolationNotObserved, host)
+	}
+	if err := s.dns.PointHost(ctx, host, serviceAddress); err != nil {
+		return "", fmt.Errorf("point %s back at the shared address: %w", host, err)
+	}
+	return serviceAddress, nil
 }

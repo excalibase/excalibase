@@ -31,6 +31,7 @@ var ProjectIDTables = map[string]ProjectIDScope{
 	"database_endpoint_bans":            ScopeDatabase,
 	"database_endpoints":                ScopeDatabase,
 	"retry_attempts":                    ScopeDatabase,
+	"database_ipv6_addresses":           ScopeDatabase,
 	"database_instances":                ScopeDatabase,
 	"database_major_upgrades":           ScopeDatabase,
 	"database_metrics":                  ScopeDatabase,
