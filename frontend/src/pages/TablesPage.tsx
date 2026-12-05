@@ -7,7 +7,7 @@ import {
   useRows, useInsertRow, useUpdateRow, useDeleteRow,
 } from '../hooks/useSchema';
 import { SidePanel } from '../components/ui/SidePanel';
-import { ConfirmModal } from '../components/ui/ConfirmModal';
+import { DropConfirm, type DropTarget } from '../components/tables/DropConfirm';
 import { NameLengthHint } from '../components/ui/NameLengthHint';
 import { newNameError } from '../utils/names';
 import { SkeletonTable } from '../components/ui/Skeleton';
@@ -77,7 +77,7 @@ export function TablesPage() {
   const [showImport, setShowImport] = useState(false);
   const [showAddColumn, setShowAddColumn] = useState(false);
   const [showInsertRow, setShowInsertRow] = useState(false);
-  const [dropTarget, setDropTarget] = useState<{ type: 'table' | 'column' | 'row'; name: string; pkCol?: string } | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
 
   // Add column form
   const [newColName, setNewColName] = useState('');
@@ -148,21 +148,6 @@ export function TablesPage() {
   };
 
   if (isLoading) return <SkeletonTable rows={8} cols={5} />;
-
-  function getDropModalTitle(): string {
-    if (dropTarget?.type === 'table') return 'Drop Table';
-    if (dropTarget?.type === 'column') return 'Drop Column';
-    return 'Delete Row';
-  }
-
-  function getDropModalMessage(): string {
-    if (dropTarget?.type === 'table') return `Permanently delete "${dropTarget?.name}" and all data?`;
-    if (dropTarget?.type === 'column') return `Remove column "${dropTarget?.name}"?`;
-    return `Delete row with ${dropTarget?.pkCol}=${dropTarget?.name}?`;
-  }
-
-  const dropModalTitle = getDropModalTitle();
-  const dropModalMessage = getDropModalMessage();
 
   // The phone layout belongs to the new console; with studio_v2 off the page is as it was.
   const layout = tablesLayout(v2);
@@ -332,13 +317,10 @@ export function TablesPage() {
       </SidePanel>
 
       {/* Drop Confirm */}
-      <ConfirmModal
-        open={!!dropTarget} onClose={() => setDropTarget(null)} onConfirm={handleDrop}
-        title={dropModalTitle}
-        message={dropModalMessage}
-        confirmText={dropTarget?.type === 'table' ? dropTarget?.name : undefined}
-        confirmLabel={dropTarget?.type === 'row' ? 'Delete' : 'Drop'}
-        destructive loading={dropTable.isPending || dropColumn.isPending || deleteRow.isPending}
+      <DropConfirm
+        projectId={pid} table={selectedTable} target={dropTarget}
+        onClose={() => setDropTarget(null)} onConfirm={handleDrop}
+        loading={dropTable.isPending || dropColumn.isPending || deleteRow.isPending}
       />
     </div>
   );
