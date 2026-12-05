@@ -33,9 +33,12 @@ func (w *projectWriter) InsertContainerDatabase(ctx context.Context, inst *domai
 	if held.databases > 0 && !more {
 		return "", fmt.Errorf("container %s: %w", containerID, storage.ErrProjectHasDatabase)
 	}
-	if held.stub != "" {
+	if held.stub != "" && !inst.IsReadReplica() {
 		inst.ProjectID = held.stub
-		return held.stub, w.store.recordChoices(ctx, w.tx, inst, string(domain.StatusActive))
+		if err := w.store.recordChoices(ctx, w.tx, inst, string(domain.StatusActive)); err != nil {
+			return "", err
+		}
+		return held.stub, markStubFilled(ctx, w.tx, inst)
 	}
 	if err := w.store.admitInsert(ctx, w.tx, inst, containerID); err != nil {
 		return "", err
@@ -92,4 +95,23 @@ func databasesHeldBy(ctx context.Context, tx *sql.Tx, containerID string) (conta
 		held.databases++
 	}
 	return held, rows.Err()
+}
+
+// markStubFilled moves a stub that was just filled out of the ACTIVE stub state, in the same transaction, and
+// writes what the fill was admitted as: its tier, namespace and kind. The reservation was recorded by the
+// fill; PROVISIONING holds the same size, so nothing grows here. Without this move the next add would find the
+// same stub, read its reservation as a retry, and charge nothing.
+func markStubFilled(ctx context.Context, tx *sql.Tx, inst *domain.DatabaseInstance) error {
+	res, err := tx.ExecContext(ctx, `
+		UPDATE database_instances
+		SET status = 'PROVISIONING', current_stage = 'VALIDATING', tier = $2, namespace = $3, kind = $4, updated_at = now()
+		WHERE project_id = $1 AND no_database AND status = 'ACTIVE'`,
+		inst.ProjectID, inst.Tier, inst.Namespace, inst.KindOrDefault())
+	if err != nil {
+		return fmt.Errorf("move the filled stub on: %w", err)
+	}
+	if affected, err := res.RowsAffected(); err != nil || affected != 1 {
+		return fmt.Errorf("move the filled stub on: %d rows changed (%v)", affected, err)
+	}
+	return nil
 }

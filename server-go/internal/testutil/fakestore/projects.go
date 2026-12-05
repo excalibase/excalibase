@@ -270,8 +270,9 @@ func (w *fakeWriter) InsertContainerDatabase(ctx context.Context, inst *domain.D
 	if databases > 0 && !more {
 		return "", fmt.Errorf("container %s: %w", containerID, storage.ErrProjectHasDatabase)
 	}
-	if stub != "" {
-		// Like the Postgres row, the stub stays a stub until the caller moves it out of ACTIVE.
+	if stub != "" && !inst.IsReadReplica() {
+		// A filled stub is a database from here on, as in the Postgres row.
+		delete(w.stubs, stub)
 		return stub, nil
 	}
 	return inst.ProjectID, w.InsertDatabase(ctx, inst, containerID)
