@@ -400,7 +400,12 @@ func (s *AppDeployService) flipOnce(ctx context.Context, run slotDeploy, until t
 	err := run.plan.slots.FlipAppSlot(ctx, run.namespace, run.workload, run.plan.idle(), until)
 	if errors.Is(err, k8s.ErrTrafficMovedRouteNotWritten) {
 		log.Printf("app %s: traffic moved but the route was not written, writing it again: %v", run.target.Name, err)
-		return run.plan.slots.FlipAppSlot(ctx, run.namespace, run.workload, run.plan.idle(), until)
+		retryErr := run.plan.slots.FlipAppSlot(ctx, run.namespace, run.workload, run.plan.idle(), until)
+		if retryErr != nil && !errors.Is(retryErr, k8s.ErrTrafficMovedRouteNotWritten) {
+			// Traffic moved on the first call, so a retry that fails earlier still leaves the stale route.
+			return errors.Join(err, retryErr)
+		}
+		return retryErr
 	}
 	return err
 }

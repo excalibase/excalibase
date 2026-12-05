@@ -178,6 +178,9 @@ func (m *MockClient) FlipAppSlot(_ context.Context, namespace string, workload *
 	}
 	if err := m.slots.SlotErr["flip-route-once"]; err != nil {
 		delete(m.slots.SlotErr, "flip-route-once")
+		if then := m.slots.SlotErr["flip-then"]; then != nil {
+			m.slots.SlotErr["flip"] = then // the retry fails before it moves anything
+		}
 		return routeNotWritten(err)
 	}
 	return nil

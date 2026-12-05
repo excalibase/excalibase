@@ -730,3 +730,16 @@ func TestBlueGreen_ARestartMidwayThroughAStopOfAnAppOnGreenWaitsOnGreen(t *testi
 		t.Fatalf("the unfinished stop %s was never watched", pending.ID)
 	}
 }
+
+func TestBlueGreen_ARetryThatFailsEarlierAfterTheRouteFailureIsStillAStaleRouteNotASuccess(t *testing.T) {
+	svc, deploys, kube, app := blueGreenService(t, true, nil)
+	kube.SetSlotError("flip-route-once", errors.New("ingress refused"))
+	kube.SetSlotError("flip-then", errors.New("policy refused"))
+	deploy := deploys.getByID(secondDeploy(t, svc, app).ID)
+	if deploy.Status != apphost.DeployStatusFailed || !strings.Contains(deploy.FailureReason, "route") {
+		t.Fatalf("%q %q: traffic moved and the route is stale", deploy.Status, deploy.FailureReason)
+	}
+	if called(kube, "Slot:discard") {
+		t.Error("the slot that serves was discarded")
+	}
+}
