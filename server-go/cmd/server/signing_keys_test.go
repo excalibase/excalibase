@@ -121,10 +121,16 @@ func TestAuthPodErrorsAreFixedPhrasesWithNoNetworkDetail(t *testing.T) {
 	if len(bad) != 1 || bad[0].Error != "auth address is not configured" || strings.Contains(bad[0].Pod, "not a url") {
 		t.Errorf("a bad auth address: %+v", bad)
 	}
-	for _, pods := range [][]handler.AuthPodKeys{bad, authPodKeys(closedURL, client, loopback)(ctx)} {
-		for _, pod := range pods {
-			if strings.Contains(pod.Error, "http") || strings.Contains(pod.Error, "127.0.0.1") || strings.Contains(pod.Error, "dial") || strings.Contains(pod.Error, "lookup") {
-				t.Errorf("error text carries network detail: %q", pod.Error)
+	assertNoNetworkDetail(t, append(bad, authPodKeys(closedURL, client, loopback)(ctx)...))
+}
+
+// assertNoNetworkDetail fails for any pod whose error text carries a URL, an address or a dial or lookup error.
+func assertNoNetworkDetail(t *testing.T, pods []handler.AuthPodKeys) {
+	t.Helper()
+	for _, pod := range pods {
+		for _, detail := range []string{"http", "127.0.0.1", "dial", "lookup"} {
+			if strings.Contains(pod.Error, detail) {
+				t.Errorf("error text carries network detail %q: %q", detail, pod.Error)
 			}
 		}
 	}

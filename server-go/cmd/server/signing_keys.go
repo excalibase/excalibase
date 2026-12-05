@@ -102,6 +102,9 @@ func authPodKeys(authURL string, client *http.Client, resolve podResolver) func(
 
 // Phrases the status shows for a pod that could not be asked. The full error, which names hosts, addresses and
 // URLs, goes to the log only.
+// causeFormat wraps a typed error around the underlying cause.
+const causeFormat = "%w: %v"
+
 const (
 	podUnreachable = "unreachable"
 	podUnreadable  = "key set unreadable"
@@ -189,7 +192,7 @@ func fetchKids(ctx context.Context, client *http.Client, url string) ([]string, 
 		} `json:"keys"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(&set); err != nil {
-		return nil, fmt.Errorf("%w: %v", errJWKSUnreadable, err)
+		return nil, fmt.Errorf(causeFormat, errJWKSUnreadable, err)
 	}
 	kids := make([]string, 0, len(set.Keys))
 	for _, key := range set.Keys {
