@@ -2107,7 +2107,7 @@ Settings, all set together or not at all:
 
 - `EXCALIBASE_DB_ISOLATION_POOL`: the MetalLB pool that holds the quarantine address. It must be `autoAssign: false`, otherwise new databases land on it.
 - `EXCALIBASE_DB_ISOLATION_ADDRESS`: that one IPv4 address.
-- `EXCALIBASE_DB_ISOLATION_DEFAULT_POOL`: the pool every other database sits on. It is named on every Service while isolation is configured. MetalLB re-assigns a Service only when its pool annotation names a different pool, so without the name a restore would keep the quarantine address.
+- `EXCALIBASE_DB_ISOLATION_DEFAULT_POOL`: the pool every other database sits on. It is named on every Service while isolation is configured. MetalLB re-assigns a Service only when its pool annotation names a different pool, so without the name a restore would keep the quarantine address. Before setting it, confirm with `kubectl get ipaddresspools -n metallb-system` that this pool contains the address the databases hold now; otherwise every database Service moves to another address on its next reconcile. Deploy the chart change that passes the variable (excalibase-service #270) with or before this release.
 - `EXCALIBASE_DB_ISOLATION_DNS_TOKEN` (a secret, Zone:DNS:Edit on the platform zone only) and `EXCALIBASE_DB_ISOLATION_DNS_ZONE_ID`: for the per-project record.
 
 Deleting an isolated project removes its record as a teardown step.

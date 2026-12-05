@@ -381,6 +381,32 @@ func TestPlacement_TheDefaultPoolRendersEveryServiceAsBefore(t *testing.T) {
 	}
 }
 
+func TestPlacement_UnconfiguredIsolationRendersEveryServiceExactlyAsBefore(t *testing.T) {
+	plain := newReadHarness(t, 2, true)
+	plain.openPublic(t)
+	plain.enable(t)
+	unconfigured := newReadHarness(t, 2, true)
+	unconfigured.svc.UseAddressPools(newFakePoolStore(endpointProject), "", "")
+	unconfigured.openPublic(t)
+	unconfigured.enable(t)
+	for _, name := range projectServiceNames() {
+		key := endpointNamespace + "/" + name
+		if !reflect.DeepEqual(plain.kube.PublicDBServices[key], unconfigured.kube.PublicDBServices[key]) {
+			t.Errorf("%s differs: %+v vs %+v", name, plain.kube.PublicDBServices[key], unconfigured.kube.PublicDBServices[key])
+		}
+	}
+}
+
+func TestRelease_WithNoDNSClientLeavesAnIsolatedDatabaseToTheZoneAndDoesNotPanic(t *testing.T) {
+	h := newIsolationHarness(t)
+	if _, err := h.isolation.Isolate(context.Background(), endpointProject); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.svc.Release(context.Background(), h.instance); err != nil {
+		t.Fatalf("Release with pools wired and no DNS client = %v", err)
+	}
+}
+
 func (h *isolationHarness) assertBackOnDefault(t *testing.T) {
 	t.Helper()
 	if pool, _ := h.pools.GetDatabaseAddressPool(context.Background(), endpointProject); pool != domain.DBAddressPoolDefault {
