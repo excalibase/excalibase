@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,7 +13,10 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/apppreviews"
+	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
+	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 )
 
@@ -245,7 +249,7 @@ func (k *previewKeeper) List(context.Context, string, string) ([]*apppreviews.Pr
 func (k *previewKeeper) Usage(context.Context, string) (int, int, error) {
 	return len(k.listed), 3, nil
 }
-func (k *previewKeeper) Remove(_ context.Context, _, _, id string) error {
+func (k *previewKeeper) RemoveOnRequest(_ context.Context, _, _, id string) error {
 	k.removed = append(k.removed, id)
 	return k.removeErr
 }
@@ -309,5 +313,88 @@ func TestAppPreviews_RemoveOfAPreviewAlreadyGoingIsAConflict(t *testing.T) {
 	keeperRouter(keeper).ServeHTTP(recorder, appPreviewRequest("DELETE", "/api/projects/p1/apps/a1/previews/pv1", "developer", ""))
 	if recorder.Code != http.StatusConflict {
 		t.Fatalf("= %d", recorder.Code)
+	}
+}
+
+// asCaller puts the caller's role, and a token when it has scopes, on the request as the access middleware would.
+func asCaller(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ctx := custommw.WithProjectAccess(r.Context(), &custommw.ProjectAccess{Member: &domain.OrgMember{Role: r.Header.Get("X-Role")}})
+		if scopes := r.Header.Get("X-Scopes"); scopes != "" {
+			ctx = auth.SetToken(ctx, &domain.AccessToken{Scopes: scopes})
+		}
+		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+const ownLiteralValue = "plain-literal-value"
+
+func valuesRouter() http.Handler {
+	literal := ownLiteralValue
+	store := &previewStore{connection: &sitebuilds.AppConnection{Previews: sitebuilds.PreviewSettings{Mode: sitebuilds.PreviewModePullRequests,
+		Variables: []apphost.PreviewVariable{{Name: "MODE", From: apphost.PreviewFromOwn, Kind: apphost.KindLiteral, Value: &literal}}}}}
+	service := sitebuilds.NewService(store, nil, nil, nil, nil, sitebuilds.Options{Mode: sitebuilds.ModeOn})
+	service.EnableApps(sitebuilds.AppSupport{Apps: previewApps{}, Flags: features.NewStatic(features.AppGitBuilds, features.AppPreviews)})
+	return asCaller(appPreviewRouter(service, true, nil))
+}
+
+func readPreviews(t *testing.T, role, scopes string) string {
+	t.Helper()
+	request := appPreviewRequest("GET", "/api/projects/p1/apps/a1/previews", "viewer", "")
+	request.Header.Set("X-Role", role)
+	request.Header.Set("X-Scopes", scopes)
+	recorder := httptest.NewRecorder()
+	valuesRouter().ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK || !strings.Contains(recorder.Body.String(), `"MODE"`) {
+		t.Fatalf("%d %s", recorder.Code, recorder.Body.String())
+	}
+	return recorder.Body.String()
+}
+
+// A Viewer sees the names and kinds of the preview variables, never what a plain one holds.
+func TestAppPreviews_TheReadHidesValuesFromAViewer(t *testing.T) {
+	if body := readPreviews(t, domain.OrgRoleViewer, ""); strings.Contains(body, ownLiteralValue) {
+		t.Fatalf("a Viewer read a value: %s", body)
+	}
+}
+
+func TestAppPreviews_TheReadShowsValuesToADeveloper(t *testing.T) {
+	if body := readPreviews(t, domain.OrgRoleDeveloper, ""); !strings.Contains(body, ownLiteralValue) {
+		t.Fatalf("a Developer's session lost the value: %s", body)
+	}
+}
+
+// A token that cannot write may not be handed a value either, whatever role its owner holds.
+func TestAppPreviews_TheReadHidesValuesFromAReadScopedToken(t *testing.T) {
+	if body := readPreviews(t, domain.OrgRoleOwner, "read"); strings.Contains(body, ownLiteralValue) {
+		t.Fatalf("a read-scoped token read a value: %s", body)
+	}
+}
+
+func TestAppPreviews_RemovalIsAudited(t *testing.T) {
+	audit := &recordedAudit{}
+	keeper := &previewKeeper{}
+	store := &previewStore{connection: &sitebuilds.AppConnection{}}
+	service := sitebuilds.NewService(store, nil, nil, nil, nil, sitebuilds.Options{Mode: sitebuilds.ModeOn})
+	service.EnableApps(sitebuilds.AppSupport{Apps: previewApps{}, Previews: keeper, Flags: features.NewStatic(features.AppGitBuilds, features.AppPreviews)})
+	router := appPreviewRouter(service, true, audit)
+	router.ServeHTTP(httptest.NewRecorder(), appPreviewRequest("DELETE", "/api/projects/p1/apps/a1/previews/pv1", "developer", ""))
+	if len(audit.entries) != 1 || audit.entries[0].Action != "app_preview.remove" || audit.entries[0].ResourceID != "a1" ||
+		audit.entries[0].ProjectID != "p1" || !strings.Contains(audit.entries[0].Details, "pv1") {
+		t.Fatalf("audit %+v", audit.entries)
+	}
+	keeper.removeErr = apppreviews.ErrNotFound
+	router.ServeHTTP(httptest.NewRecorder(), appPreviewRequest("DELETE", "/api/projects/p1/apps/a1/previews/pv2", "developer", ""))
+	if len(audit.entries) != 1 {
+		t.Fatalf("a refused removal was audited: %+v", audit.entries)
+	}
+}
+
+func TestAppPreviews_ABusyAppIsAConflictNotAServerError(t *testing.T) {
+	keeper := &previewKeeper{removeErr: fmt.Errorf("remove the preview's app: %w", apphost.ErrAppBusy)}
+	recorder := httptest.NewRecorder()
+	keeperRouter(keeper).ServeHTTP(recorder, appPreviewRequest("DELETE", "/api/projects/p1/apps/a1/previews/pv1", "developer", ""))
+	if recorder.Code != http.StatusConflict {
+		t.Fatalf("= %d %s", recorder.Code, recorder.Body.String())
 	}
 }

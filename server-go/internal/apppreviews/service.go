@@ -397,6 +397,23 @@ func (s *Service) Usage(ctx context.Context, projectID string) (used, allowed in
 	return used, allowed, err
 }
 
+// RemoveOnRequest is a person's removal of one preview: refused with ErrRemoving while another removal of it is
+// still inside RemovalGrace, so a second click never races the first teardown. Remove itself stays as it is, for
+// the sweep and the app's own removal, which retry a removal that was left half done.
+func (s *Service) RemoveOnRequest(ctx context.Context, projectID, appID, id string) error {
+	preview, err := s.store.Get(ctx, projectID, appID, id)
+	if err != nil {
+		return err
+	}
+	if preview == nil {
+		return ErrNotFound
+	}
+	if preview.Status == StatusRemoving && s.options.Now().Sub(preview.UpdatedAt) < RemovalGrace {
+		return ErrRemoving
+	}
+	return s.Remove(ctx, projectID, appID, id)
+}
+
 // Remove takes a preview away: its hidden app, workload and route first, then its row. A teardown that
 // fails leaves the row REMOVING, never dropped while a container may still run; a later removal finishes it.
 func (s *Service) Remove(ctx context.Context, projectID, appID, id string) error {

@@ -39,7 +39,7 @@ func (f *fakeAppPreviews) List(context.Context, string, string) ([]*apppreviews.
 
 func (f *fakeAppPreviews) Usage(context.Context, string) (int, int, error) { return f.used, f.max, nil }
 
-func (f *fakeAppPreviews) Remove(_ context.Context, _, _, id string) error {
+func (f *fakeAppPreviews) RemoveOnRequest(_ context.Context, _, _, id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.removedIDs = append(f.removedIDs, id)

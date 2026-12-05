@@ -703,3 +703,43 @@ func TestList_AnAppTheProjectDoesNotHoldIsNotFound(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func removingSince(age time.Duration) *Preview {
+	return &Preview{ID: "pv1", AppID: testApp, ProjectID: testProject, Status: StatusRemoving,
+		UpdatedAt: time.Date(2026, 12, 2, 0, 0, 0, 0, time.UTC).Add(-age)}
+}
+
+func removeOnRequest(store *fakeStore, apps *fakeApps, teardown *fakeTeardown) error {
+	return newServiceWith(store, apps, teardown, 3, nil).RemoveOnRequest(context.Background(), testProject, testApp, "pv1")
+}
+
+func TestRemoveOnRequest_APreviewAlreadyBeingRemovedIsRefusedUntilItsGraceEnds(t *testing.T) {
+	store := &fakeStore{held: removingSince(time.Minute)}
+	teardown := &fakeTeardown{}
+	if err := removeOnRequest(store, &fakeApps{name: "web"}, teardown); !errors.Is(err, ErrRemoving) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(store.removing) != 0 || len(teardown.deleted) != 0 {
+		t.Fatalf("a second removal started: %v %v", store.removing, teardown.deleted)
+	}
+}
+
+func TestRemoveOnRequest_AStuckRemovalIsTakenOverAfterTheGrace(t *testing.T) {
+	store := &fakeStore{held: removingSince(RemovalGrace + time.Second)}
+	if err := removeOnRequest(store, &fakeApps{name: "web"}, &fakeTeardown{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.deleted) != 1 {
+		t.Fatalf("deleted %v", store.deleted)
+	}
+}
+
+func TestRemoveOnRequest_ALivePreviewIsRemovedAndAnUnknownOneIsNotFound(t *testing.T) {
+	live := &fakeStore{held: &Preview{ID: "pv1", AppID: testApp, ProjectID: testProject, Status: StatusReady}}
+	if err := removeOnRequest(live, &fakeApps{name: "web"}, &fakeTeardown{}); err != nil || len(live.deleted) != 1 {
+		t.Fatalf("%v %v", err, live.deleted)
+	}
+	if err := removeOnRequest(&fakeStore{}, &fakeApps{name: "web"}, &fakeTeardown{}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("err = %v", err)
+	}
+}

@@ -67,3 +67,12 @@ func TestRemoveAppPreview_WithNoPreviewServiceWiredIsOffNotAPanic(t *testing.T) 
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestAppPreviewOverview_AnAppWithNoPreviewsListsNoneNotNull(t *testing.T) {
+	bed, previews := prBed(t, PreviewModePullRequests)
+	previews.listed = nil
+	overview, err := bed.service.AppPreviewOverview(context.Background(), testProject, testApp)
+	if err != nil || overview.Previews == nil {
+		t.Fatalf("%+v %v", overview, err)
+	}
+}
