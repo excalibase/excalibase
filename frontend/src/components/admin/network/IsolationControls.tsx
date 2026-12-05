@@ -54,7 +54,7 @@ export function MoveControl({ projectId, label, action }: { readonly projectId: 
   return (
     <form className="space-y-1" onSubmit={(event) => { event.preventDefault(); move.mutate(reason.trim()); }}>
       <label className="block text-xs text-text-tertiary">
-        Reason
+        <span>Reason</span>
         <input value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} className="block w-full mt-1 px-2 py-1 text-sm rounded-md border border-border-primary bg-transparent" />
       </label>
       <div className="flex gap-2">

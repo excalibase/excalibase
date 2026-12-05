@@ -167,15 +167,20 @@ func checkListenerConfig(cfg config.AppConfig) {
 	if cfg.AdminConsoleDisabled() {
 		log.Println("WARN: ADMIN_HOST is not set: the admin console is off, every /api/admin route except service accounts answers 404")
 	}
-	if err := cfg.CheckDenoRuntimeImage(); err != nil {
+	if err := runtimeSettingsError(cfg); err != nil {
 		log.Fatal(err)
+	}
+}
+
+// runtimeSettingsError is the first function-runtime or abuse-triage setting that cannot work.
+func runtimeSettingsError(cfg config.AppConfig) error {
+	if err := cfg.CheckDenoRuntimeImage(); err != nil {
+		return err
 	}
 	if err := cfg.CheckDenoProvisioningURL(); err != nil {
-		log.Fatal(err)
+		return err
 	}
-	if err := triageKeyError(cfg); err != nil {
-		log.Fatal(err)
-	}
+	return triageKeyError(cfg)
 }
 
 // checkBootPolicy stops the boot on a trust, credits or measurement setting that cannot work.
