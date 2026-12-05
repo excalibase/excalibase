@@ -6,7 +6,13 @@ import type { SuspendResult } from '../../api/adminConsole';
 // to run it again.
 const describeFailure = (item: { projectId: string; step: string; reason: string }) => `${item.projectId} (${item.step}: ${item.reason})`;
 
-export function SuspendResultNotice({ result, onDismiss }: { readonly result: SuspendResult; readonly onDismiss: () => void }) {
+interface RetryProps {
+  readonly onRetry?: () => void;
+  readonly retrying?: boolean;
+  readonly retryError?: string;
+}
+
+export function SuspendResultNotice({ result, onDismiss, onRetry, retrying, retryError }: { readonly result: SuspendResult; readonly onDismiss: () => void } & RetryProps) {
   const failed = result.appsFailed ?? [];
   const serving = result.servingFailed ?? [];
   const warn = failed.length > 0 || serving.length > 0;
@@ -17,9 +23,17 @@ export function SuspendResultNotice({ result, onDismiss }: { readonly result: Su
       <span>
         Account is now {result.status}; {(result.appsStopped ?? []).length} app(s) stopped, {(result.appsRestored ?? []).length} restored.
         {failed.map((app) => ` ${app.appName}: ${app.reason}.`)}
+        {retryError && <span role="alert"> {retryError}</span>}
         {serving.length > 0 && ` Serving could not be ${verb} for: ${serving.map(describeFailure).join('; ')}; ${again}.`}
       </span>
-      <button type="button" className="text-text-tertiary" onClick={onDismiss}>Dismiss</button>
+      <span className="flex shrink-0 items-start gap-3">
+        {serving.length > 0 && onRetry && (
+          <button type="button" className="text-text-primary underline disabled:opacity-50" disabled={retrying} onClick={onRetry}>
+            {result.status === 'suspended' ? 'Retry suspend' : 'Retry unsuspend'}
+          </button>
+        )}
+        <button type="button" className="text-text-tertiary" onClick={onDismiss}>Dismiss</button>
+      </span>
     </output>
   );
 }

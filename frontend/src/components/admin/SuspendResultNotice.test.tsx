@@ -19,6 +19,16 @@ describe('SuspendResultNotice', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Serving could not be stopped for: proj-2 (sites: down); run suspend again.');
   });
 
+  test('the retry shows only when serving failed, and calls back', async () => {
+    const onRetry = vi.fn();
+    const failure = { projectId: 'p', step: 'sites', reason: 'down' };
+    const { rerender } = render(<SuspendResultNotice result={{ ...base, servingFailed: [failure] }} onDismiss={vi.fn()} onRetry={onRetry} />);
+    await userEvent.click(screen.getByRole('button', { name: 'Retry unsuspend' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+    rerender(<SuspendResultNotice result={base} onDismiss={vi.fn()} onRetry={onRetry} />);
+    expect(screen.queryByRole('button', { name: /Retry/ })).toBeNull();
+  });
+
   test('a clean result mentions no serving failure and is green', async () => {
     const onDismiss = vi.fn();
     render(<SuspendResultNotice result={base} onDismiss={onDismiss} />);

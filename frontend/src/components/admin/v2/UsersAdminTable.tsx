@@ -5,6 +5,7 @@ import { DataTable, type Column, type FilterDef } from '../../ui/DataTable';
 import { Button } from '../../Button';
 import { serverErrorMessage } from '../../../utils/serverError';
 import { useAccountAction, useConsoleUsers } from '../../../hooks/useAdminConsole';
+import { useRetrySuspension } from '../../../hooks/useRetrySuspension';
 import { useStudioV2 } from '../../../hooks/useDeploymentMode';
 import { SuspendResultNotice } from '../SuspendResultNotice';
 import { suspendUser, unsuspendUser, type ConsoleUser, type SuspendResult } from '../../../api/adminConsole';
@@ -98,12 +99,14 @@ export function UsersAdminTable() {
   const columns = useMemo(() => userColumns(accountPages), [accountPages]);
   const [reasonCode, setReasonCode] = useState<SuspendReasonCodeValue>('other');
   const mutation = pending?.action === 'unsuspend' ? unsuspend : suspend;
+  const rerun = useRetrySuspension(setResult);
 
   const confirm = async (reason: string) => {
     if (!pending) return;
     const done = await mutation.mutateAsync({ userId: pending.user.id, reason, reasonCode: pending.action === 'suspend' ? reasonCode : undefined }).catch(() => null);
     if (done) {
       setResult(done);
+      rerun.remember({ action: pending.action, userId: pending.user.id, reason, reasonCode: pending.action === 'suspend' ? reasonCode : undefined });
       setPending(null);
     }
   };
@@ -133,7 +136,7 @@ export function UsersAdminTable() {
     <div data-testid="users-table" className="space-y-3">
       <p className="text-xs text-text-tertiary">Suspending blocks the account and stops its apps. Every action asks for a reason that goes to the audit log.</p>
       {outcome && <BulkOutcomeNotice outcome={outcome} onDismiss={() => setOutcome(null)} />}
-      {result && <SuspendResultNotice result={result} onDismiss={() => setResult(null)} />}
+      {result && <SuspendResultNotice result={result} onDismiss={() => setResult(null)} onRetry={rerun.retry} retrying={rerun.retrying} retryError={rerun.error} />}
       <DataTable
         label="Users"
         columns={columns}

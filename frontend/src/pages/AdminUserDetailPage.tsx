@@ -9,6 +9,7 @@ import { AccountStatusBadge } from '../components/admin/AccountStatusBadge';
 import { OrgsCard, ProfileCard, ProjectsCard, RecentAuditCard, SignInCard, SuspensionCard, TrustCard } from '../components/admin/user/UserDetailSections';
 import { ResetTwoStepCard } from '../components/admin/user/ResetTwoStepCard';
 import { useAccountAction, useUserDetail } from '../hooks/useAdminConsole';
+import { useRetrySuspension } from '../hooks/useRetrySuspension';
 import type { SuspendResult } from '../api/adminConsole';
 import { serverErrorMessage } from '../utils/serverError';
 import { useAuthStore } from '../stores/auth-store';
@@ -49,6 +50,7 @@ function AccountDetail() {
   const [reasonCode, setReasonCode] = useState<SuspendReasonCodeValue>('other');
   const [result, setResult] = useState<SuspendResult | null>(null);
   const mutation = confirming === 'unsuspend' ? unsuspend : suspend;
+  const rerun = useRetrySuspension(setResult);
 
   if (isLoading) return <div className="flex justify-center p-12"><Loader2 className="h-5 w-5 animate-spin text-accent-primary" aria-label="Loading" /></div>;
   if (error || !data) {
@@ -69,6 +71,7 @@ function AccountDetail() {
     const done = await mutation.mutateAsync({ userId: profile.id, reason, reasonCode: confirming === 'suspend' ? reasonCode : undefined }).catch(() => null);
     if (done) {
       setResult(done);
+      rerun.remember({ action: confirming, userId: profile.id, reason, reasonCode: confirming === 'suspend' ? reasonCode : undefined });
       setConfirming(null);
     }
   };
@@ -82,7 +85,7 @@ function AccountDetail() {
         <h1 className="min-w-0 break-words text-xl font-semibold text-text-primary">{profile.email}</h1>
         <AccountStatusBadge status={profile.status} />
       </div>
-      {result && <SuspendResultNotice result={result} onDismiss={() => setResult(null)} />}
+      {result && <SuspendResultNotice result={result} onDismiss={() => setResult(null)} onRetry={rerun.retry} retrying={rerun.retrying} retryError={rerun.error} />}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <ProfileCard profile={profile} />
         <TrustCard detail={data} />

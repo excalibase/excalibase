@@ -192,3 +192,24 @@ func TestSuspendedEndpoints_RestoreReadsTheStatusAfterTheLease(t *testing.T) {
 		t.Fatalf("published %v for a project that paused while the lease was taken", endpoints.published)
 	}
 }
+
+// A project that is not running has nothing to publish, so a busy lease on it
+// is no serving failure for the admin to chase.
+func TestSuspendedEndpoints_ARestoreOfAPausedProjectIgnoresABusyLease(t *testing.T) {
+	instances := fakestore.NewInstances()
+	instances.Items["asleep"] = &domain.DatabaseInstance{ProjectID: "asleep", Status: string(domain.StatusPaused)}
+	endpoints := &recordingEndpoints{}
+	claimer := NewInProcessOperationClaimer()
+	step := NewSuspendedEndpoints(instances, endpoints, nil, claimer)
+	release, claimed, err := claimer.Claim(context.Background(), "asleep", OperationPause)
+	if err != nil || !claimed {
+		t.Fatalf("setup claim: %v %v", claimed, err)
+	}
+	defer release()
+	if err := step.Restore(context.Background(), "asleep"); err != nil {
+		t.Fatalf("a paused project reported %v", err)
+	}
+	if len(endpoints.published) != 0 {
+		t.Fatalf("published %v", endpoints.published)
+	}
+}
