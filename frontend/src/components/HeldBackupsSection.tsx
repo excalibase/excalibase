@@ -42,7 +42,7 @@ export function HeldBackupsSection({ orgId }: Readonly<{ orgId: string }>) {
       <p className="text-sm text-text-secondary">{data ? `Held for ${data.retentionDays} days after a project is deleted, then removed. ` : ''}Restoring one is not available yet.</p>
       {isLoading && <p className="text-sm text-text-secondary">Loading…</p>}
       {isError && <p role="alert" className="text-sm text-red-400">The held backups could not be loaded.</p>}
-      {backups && backups.length === 0 && <p className="text-sm text-text-secondary">No backups are being kept.</p>}
+      {backups?.length === 0 && <p className="text-sm text-text-secondary">No backups are being kept.</p>}
       {backups && backups.length > 0 && (
         <table className="w-full text-sm text-text-secondary text-left">
           <thead>
