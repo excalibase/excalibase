@@ -5,6 +5,7 @@ import { useFeatureEnabled } from '../hooks/useDeploymentMode';
 import { useProjectRole } from '../hooks/useProjectRole';
 import { passwordProblem } from '../utils/databasePassword';
 import { serverErrorMessage } from '../utils/serverError';
+import type { StaleReplica, StaleReplicaReason } from '../types';
 import { Button } from './Button';
 import { DatabasePasswordField } from './DatabasePasswordField';
 import { ProjectPasswordPanel } from './ProjectPasswordPanel';
@@ -12,22 +13,44 @@ import { ProjectPasswordPanel } from './ProjectPasswordPanel';
 type Step =
   | { kind: 'closed' }
   | { kind: 'asking' }
-  | { kind: 'shown'; password: string; stale: readonly string[] }
-  | { kind: 'stale'; stale: readonly string[] };
+  | { kind: 'shown'; password: string; stale: Stale }
+  | { kind: 'stale'; stale: Stale };
 
-// A rotation that changed the read-only login but could not save the new one for some replicas: those
-// replicas still hold the old password, which no longer opens the database.
-function StaleReplicasWarning({ replicas, onDismiss }: { readonly replicas: readonly string[]; readonly onDismiss?: () => void }) {
+interface Stale {
+  readonly replicas: readonly StaleReplica[];
+  readonly unchecked: boolean;
+}
+
+const hasStale = (stale: Stale) => stale.replicas.length > 0 || stale.unchecked;
+
+// What each reason code means to the person reading it.
+const REASON_TEXT: Record<StaleReplicaReason, string> = {
+  read_failed: 'the new login could not be read',
+  refile_failed: 'the new login could not be saved',
+  replay_timeout: 'the replica had not caught up in time',
+};
+
+// A rotation that changed the read-only login but could not bring some replicas up to date: those replicas
+// still hold the old password, which no longer opens the database.
+function StaleReplicasWarning({ stale, onDismiss }: { readonly stale: Stale; readonly onDismiss?: () => void }) {
   return (
     <div role="alert" data-testid="stale-replicas" className="rounded-lg border border-color-error/40 bg-color-error/10 p-3 text-sm text-text-primary space-y-2">
       <p className="font-medium">Some read replicas could not be updated</p>
-      <p>
-        Their saved read-only login still has the old password, so reads through them fail until it is saved again.
-        It is saved again on the next rotation:
-      </p>
-      <ul className="list-disc pl-5 font-mono text-xs">
-        {replicas.map((id) => <li key={id}>{id}</li>)}
-      </ul>
+      {stale.unchecked ? (
+        <p>The read replicas could not be checked, so some may still hold the old read-only password. It is saved again on the next rotation.</p>
+      ) : (
+        <>
+          <p>
+            Their saved read-only login still has the old password, so reads through them fail until it is saved again.
+            It is saved again on the next rotation:
+          </p>
+          <ul className="list-disc pl-5 text-xs">
+            {stale.replicas.map((replica) => (
+              <li key={replica.replicaId}><span className="font-mono">{replica.replicaId}</span>: {REASON_TEXT[replica.reason] ?? replica.reason}</li>
+            ))}
+          </ul>
+        </>
+      )}
       {onDismiss && <Button type="button" variant="secondary" size="sm" onClick={onDismiss}>Dismiss</Button>}
     </div>
   );
@@ -61,17 +84,17 @@ export function ResetPasswordButton({ projectId }: { readonly projectId: string 
       const answer = await reset.mutateAsync(chosen);
       reset.reset();
       setChosen('');
-      setStep({ kind: 'shown', password: answer.password, stale: answer.staleReplicas ?? [] });
+      setStep({ kind: 'shown', password: answer.password, stale: { replicas: answer.staleReplicas ?? [], unchecked: answer.replicasUnchecked ?? false } });
     } catch {
       // shown below from reset.error
     }
   };
 
   if (step.kind === 'shown') {
-    const afterSaved = () => (step.stale.length > 0 ? setStep({ kind: 'stale', stale: step.stale }) : close());
+    const afterSaved = () => (hasStale(step.stale) ? setStep({ kind: 'stale', stale: step.stale }) : close());
     return (
       <div className="basis-full space-y-3">
-        {step.stale.length > 0 && <StaleReplicasWarning replicas={step.stale} />}
+        {hasStale(step.stale) && <StaleReplicasWarning stale={step.stale} />}
         <ProjectPasswordPanel projectId={projectId} password={step.password} onDone={afterSaved} />
       </div>
     );
@@ -79,7 +102,7 @@ export function ResetPasswordButton({ projectId }: { readonly projectId: string 
   if (step.kind === 'stale') {
     return (
       <div className="basis-full">
-        <StaleReplicasWarning replicas={step.stale} onDismiss={close} />
+        <StaleReplicasWarning stale={step.stale} onDismiss={close} />
       </div>
     );
   }

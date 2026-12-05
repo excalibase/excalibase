@@ -50,12 +50,12 @@ func (h *ProvisioningHandler) auditReaderLoginCreated(r *http.Request, projectID
 }
 
 // auditStaleReplicas records the replicas a rotation could not re-file the read-only login for, never a password.
-func (h *ProvisioningHandler) auditStaleReplicas(r *http.Request, projectID string, stale []string) {
-	log.Printf("ERROR: rotation of %s left read replicas with a stale read-only login: %v", safeLog(projectID), stale)
+func (h *ProvisioningHandler) auditStaleReplicas(r *http.Request, projectID string, stale []domain.StaleReplica, unchecked bool) {
+	log.Printf("ERROR: rotation of %s left read replicas with a stale read-only login: %v (replicas unchecked: %v)", safeLog(projectID), stale, unchecked)
 	if h.audit == nil {
 		return
 	}
-	details, _ := json.Marshal(map[string]any{"replicas": stale})
+	details, _ := json.Marshal(map[string]any{"replicas": stale, "unchecked": unchecked})
 	now := time.Now()
 	entry := &domain.AuditEntry{UserID: actorID(r), Action: auditDBReplicaCredentialStale, Resource: "database",
 		ResourceID: projectID, ProjectID: projectID, Details: string(details), IPAddress: clientIP(r), Timestamp: &now}

@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"context"
@@ -250,9 +251,9 @@ func TestRotateNamesAndAuditsAReplicaWhoseReadOnlyLoginWasNotRefiled(t *testing.
 	})
 	w := rotatePost(r, "")
 	var answer struct {
-		StaleReplicas []string `json:"staleReplicas"`
+		StaleReplicas []domain.StaleReplica `json:"staleReplicas"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil || w.Code != http.StatusOK || len(answer.StaleReplicas) != 1 || answer.StaleReplicas[0] != "rot-rep" {
+	if err := json.Unmarshal(w.Body.Bytes(), &answer); err != nil || w.Code != http.StatusOK || len(answer.StaleReplicas) != 1 || answer.StaleReplicas[0] != (domain.StaleReplica{ReplicaID: "rot-rep", Reason: domain.StaleReasonRefileFailed}) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	var stale *domain.AuditEntry
@@ -262,6 +263,28 @@ func TestRotateNamesAndAuditsAReplicaWhoseReadOnlyLoginWasNotRefiled(t *testing.
 		}
 	}
 	if stale == nil || !strings.Contains(stale.Details, "rot-rep") || strings.Contains(stale.Details, "old-reader") {
+		t.Fatalf("audit %+v", audit.entries)
+	}
+}
+
+// Replicas that could not be listed are said in the answer and the audit log, as a flag with no list.
+func TestRotateSaysSoWhenTheReplicasCouldNotBeChecked(t *testing.T) {
+	audit := &recordingAudit{}
+	r, _ := rotateRouterSeeded(t, audit, true, func(store *inMemoryInstanceStore, vault *fakeVault) {
+		vault.data["projects/rot-proj/credentials/excalibase_reader"] = map[string]string{"username": "excalibase_reader", "password": "old-reader"}
+		store.findReplicasErr = errors.New("store down")
+	})
+	w := rotatePost(r, "")
+	var answer map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &answer)
+	if w.Code != http.StatusOK || answer["replicasUnchecked"] != true || answer["staleReplicas"] != nil {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	found := false
+	for _, entry := range audit.entries {
+		found = found || (entry.Action == auditDBReplicaCredentialStale && strings.Contains(entry.Details, `"unchecked":true`))
+	}
+	if !found {
 		t.Fatalf("audit %+v", audit.entries)
 	}
 }

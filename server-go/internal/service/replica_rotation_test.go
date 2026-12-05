@@ -45,6 +45,8 @@ func TestRotation_WithReplicasTheReadOnlyLoginRotatesItsSessionsEndAndEachReplic
 	seedReader(h)
 	h.clusterWithReplicas()
 	h.readRoleOn()
+	observer := &rotationObserver{}
+	h.svc.AddCredentialObserver(observer)
 	first := addReplicaOf(t, h, "rot-rep", "ACTIVE")
 	second := addReplicaOf(t, h, "rot-rep2", "ACTIVE")
 	readerBefore := h.vault.data[rotReaderCurrent]["password"]
@@ -63,6 +65,14 @@ func TestRotation_WithReplicasTheReadOnlyLoginRotatesItsSessionsEndAndEachReplic
 	}
 	if len(got.StaleReplicas) != 0 {
 		t.Errorf("stale %v", got.StaleReplicas)
+	}
+	for _, project := range []string{"rot-rep", "rot-rep2"} {
+		if told := countOf(observer.projects, project); told != 1 {
+			t.Errorf("observers were told of %s %d times, want once", project, told)
+		}
+		if announced := announcedFor(h.events.events, project); announced != 1 {
+			t.Errorf("the change of %s was announced %d times, want once", project, announced)
+		}
 	}
 	ended := strings.Join(sessionScripts(h.kube), "\n")
 	if !strings.Contains(ended, hex.EncodeToString([]byte(roleReader))) {
@@ -116,7 +126,7 @@ func TestRotation_AReplicaCopyThatCannotBeRefiledIsNamedAndRetriedNextTime(t *te
 	if err != nil {
 		t.Fatalf("the rotation itself happened and its answer must not be lost: %v", err)
 	}
-	if len(got.StaleReplicas) != 1 || got.StaleReplicas[0] != "rot-rep" {
+	if len(got.StaleReplicas) != 1 || got.StaleReplicas[0] != (domain.StaleReplica{ReplicaID: "rot-rep", Reason: domain.StaleReasonRefileFailed}) {
 		t.Fatalf("stale %v", got.StaleReplicas)
 	}
 	h.svc.SetVault(h.vault)
@@ -160,6 +170,125 @@ func TestRotation_ThatLeavesTheReadOnlyLoginAloneRefilesNothing(t *testing.T) {
 	delete(h.vault.data, path)
 	got, err := h.svc.RotateCredentials(context.Background(), rotProject)
 	if err != nil || len(got.StaleReplicas) != 0 {
+		t.Fatalf("%v %+v", err, got)
+	}
+}
+
+func countOf(list []string, want string) int {
+	n := 0
+	for _, item := range list {
+		if item == want {
+			n++
+		}
+	}
+	return n
+}
+
+func announcedFor(events []domain.PolicyChangeEvent, project string) int {
+	n := 0
+	for _, event := range events {
+		if event.ProjectID == project && event.Kind == domain.CredentialChangeKind && event.Resource == roleReader {
+			n++
+		}
+	}
+	return n
+}
+
+// A replica's reader sessions end on the replica itself, once it has replayed past the rotation.
+func TestRotation_EndsTheReadersSessionsOnTheReplicaAfterItReplayedTheRotation(t *testing.T) {
+	h := newRotationHarness(t)
+	seedReader(h)
+	h.clusterWithReplicas()
+	h.readRoleOn()
+	addReplicaOf(t, h, "rot-rep", "ACTIVE")
+	if _, err := h.svc.RotateCredentials(context.Background(), rotProject); err != nil {
+		t.Fatal(err)
+	}
+	replicaPod := "org1-rot-rep/" + domain.NewInfraNames("rot-rep").PostgresPrimaryPod()
+	if countOf(h.kube.Calls, "ExecInPod:"+replicaPod) != 1 {
+		t.Fatalf("calls %v", h.kube.Calls)
+	}
+	readerOnly := false
+	for _, script := range sessionScripts(h.kube) {
+		waits := strings.Contains(script, "pg_last_wal_replay_lsn() >= '"+rotPrimaryLSN+"'")
+		if waits && strings.Contains(script, hex.EncodeToString([]byte(roleReader))) && !strings.Contains(script, hex.EncodeToString([]byte(roleApp))) {
+			readerOnly = true
+		}
+	}
+	if !readerOnly {
+		t.Fatalf("no reader-only script waits for replay on the replica: %q", sessionScripts(h.kube))
+	}
+}
+
+func TestRotation_WithTheFeatureOffTheReplicasSessionsAreLeft(t *testing.T) {
+	h := newRotationHarness(t)
+	seedReader(h)
+	h.clusterWithReplicas()
+	addReplicaOf(t, h, "rot-rep", "ACTIVE")
+	if _, err := h.svc.RotateCredentials(context.Background(), rotProject); err != nil {
+		t.Fatal(err)
+	}
+	if countOf(h.kube.Calls, "ExecInPod:org1-rot-rep/"+domain.NewInfraNames("rot-rep").PostgresPrimaryPod()) != 0 {
+		t.Errorf("the replica was reached with the feature off: %v", h.kube.Calls)
+	}
+}
+
+func TestRotation_AReplicaThatDoesNotReplayInTimeIsStaleWithAReasonCode(t *testing.T) {
+	h := newRotationHarness(t)
+	seedReader(h)
+	h.clusterWithReplicas()
+	h.readRoleOn()
+	addReplicaOf(t, h, "rot-rep", "ACTIVE")
+	replicaPod := domain.NewInfraNames("rot-rep").PostgresPrimaryPod()
+	answer := h.kube.ExecAnswerInPod
+	h.kube.ExecAnswerInPod = func(pod string, cmd []string) (string, error) {
+		if pod == replicaPod {
+			return "", errors.New("the replica has not replayed the password change")
+		}
+		return answer(pod, cmd)
+	}
+	got, err := h.svc.RotateCredentials(context.Background(), rotProject)
+	if err != nil || len(got.StaleReplicas) != 1 || got.StaleReplicas[0] != (domain.StaleReplica{ReplicaID: "rot-rep", Reason: domain.StaleReasonReplayLate}) {
+		t.Fatalf("%v %+v", err, got)
+	}
+}
+
+func TestRefileReplicaReaders_SaysWhyEachBranchFails(t *testing.T) {
+	h := newRotationHarness(t)
+	addReplicaOf(t, h, "rot-rep", "ACTIVE")
+	source, _ := h.store.FindByProjectID(rotProject)
+	rotated := []string{roleReader}
+	// The rotated login cannot be read: every live replica is named, with that reason.
+	got := h.svc.refileReplicaReaders(context.Background(), source, rotated)
+	if got.Unchecked || len(got.Stale) != 1 || got.Stale[0].Reason != domain.StaleReasonReadFailed {
+		t.Fatalf("%+v", got)
+	}
+	// The replicas cannot be listed: nothing is known, so no list and the flag.
+	h.svc.store = flakyReplicaStore{InstanceStore: h.store, listErr: errors.New("store down")}
+	got = h.svc.refileReplicaReaders(context.Background(), source, rotated)
+	if !got.Unchecked || len(got.Stale) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
+// A source whose write position cannot be read cannot be waited for: the replica is stale, with the replay reason.
+func TestRotation_ASourcePositionThatCannotBeReadLeavesTheReplicaStale(t *testing.T) {
+	h := newRotationHarness(t)
+	seedReader(h)
+	h.clusterWithReplicas()
+	h.readRoleOn()
+	addReplicaOf(t, h, "rot-rep", "ACTIVE")
+	answer, reads := h.kube.ExecAnswerInPod, 0
+	h.kube.ExecAnswerInPod = func(pod string, cmd []string) (string, error) {
+		if pod == rotPrimary && strings.Join(cmd, " ") == strings.Join(sessionPsql, " ") {
+			if reads++; reads == 1 {
+				return "not a position\n", nil
+			}
+		}
+		return answer(pod, cmd)
+	}
+	got, err := h.svc.RotateCredentials(context.Background(), rotProject)
+	if err != nil || len(got.StaleReplicas) != 1 || got.StaleReplicas[0].Reason != domain.StaleReasonReplayLate {
 		t.Fatalf("%v %+v", err, got)
 	}
 }

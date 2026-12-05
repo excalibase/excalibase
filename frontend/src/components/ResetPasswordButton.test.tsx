@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ResetPasswordButton } from './ResetPasswordButton';
 import { api } from '../api/client';
+import type { StaleReplica } from '../types';
 
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 vi.mock('../hooks/useProjectRole', () => ({ useProjectRole: () => ({ canAdmin: true, canDevelop: true, role: 'admin', isLoading: false }) }));
@@ -11,7 +12,7 @@ vi.mock('../hooks/useProjectRole', () => ({ useProjectRole: () => ({ canAdmin: t
 const GENERATED = 'Gen3rated-Pass-9x2Kq';
 const CHOSEN = 'my chosen passphrase here';
 
-function mockApi(flag = true, staleReplicas?: string[]) {
+function mockApi(flag = true, staleReplicas?: StaleReplica[], replicasUnchecked?: boolean) {
   vi.mocked(api.get).mockImplementation(async (url: string) => {
     if (url === '/config') return { data: { deploymentMode: 'cloud', features: { onetimecredentials: flag } } } as never;
     if (url === '/provision/p-1/credentials') {
@@ -20,7 +21,7 @@ function mockApi(flag = true, staleReplicas?: string[]) {
     return { data: [] } as never;
   });
   vi.mocked(api.post).mockImplementation(async (_url: string, body?: unknown) => ({
-    data: { projectId: 'p-1', password: (body as { password?: string } | undefined)?.password ?? GENERATED, staleReplicas },
+    data: { projectId: 'p-1', password: (body as { password?: string } | undefined)?.password ?? GENERATED, staleReplicas, replicasUnchecked },
   }) as never);
 }
 
@@ -99,7 +100,7 @@ describe('ResetPasswordButton', () => {
   });
 
   test('replicas whose saved read-only login could not be replaced are named, before and after the password is saved', async () => {
-    mockApi(true, ['proj-rep-1', 'proj-rep-2']);
+    mockApi(true, [{ replicaId: 'proj-rep-1', reason: 'refile_failed' }, { replicaId: 'proj-rep-2', reason: 'replay_timeout' }]);
     const user = userEvent.setup();
     renderButton();
     await user.click(await screen.findByRole('button', { name: /reset password/i }));
@@ -111,9 +112,23 @@ describe('ResetPasswordButton', () => {
     expect(warning).toHaveTextContent('proj-rep-2');
     expect(warning).toHaveTextContent(/old password/i);
     expect(warning).toHaveTextContent(/next rotation/i);
+    expect(warning).toHaveTextContent(/could not be saved/i);
+    expect(warning).toHaveTextContent(/had not caught up/i);
     await user.click(screen.getByRole('button', { name: /i've saved it/i }));
     expect(screen.getByTestId('stale-replicas')).toHaveTextContent('proj-rep-2');
     await user.click(screen.getByRole('button', { name: /dismiss/i }));
     expect(screen.queryByTestId('stale-replicas')).not.toBeInTheDocument();
+  });
+
+  test('replicas that could not be listed are said, with no list', async () => {
+    mockApi(true, undefined, true);
+    const user = userEvent.setup();
+    renderButton();
+    await user.click(await screen.findByRole('button', { name: /reset password/i }));
+    await user.click(screen.getByRole('button', { name: /^reset$/i }));
+    await screen.findByTestId('otp-password');
+    const warning = screen.getByTestId('stale-replicas');
+    expect(warning).toHaveTextContent(/could not be checked/i);
+    expect(warning.querySelector('li')).toBeNull();
   });
 });
