@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/go-chi/chi/v5"
@@ -207,5 +208,66 @@ func TestPublicPathsRefuseWhenTheLookupFails(t *testing.T) {
 		if code, seen := serveResolved(keys, target); code != http.StatusServiceUnavailable || seen != "" {
 			t.Errorf("GET %s: %d, handler saw %q; want 503", target, code, seen)
 		}
+	}
+}
+
+func TestEscapedTailsAreKeptWhileTheIDIsRewritten(t *testing.T) {
+	for _, tc := range []struct{ target, wantSplat string }{
+		{"/storage/v1/db-abc/buckets/avatars/objects/a%40b.png", "a%40b.png"},
+		{"/storage/v1/db-abc/buckets/avatars/objects/me%2B2x.png", "me%2B2x.png"},
+		{"/storage/v1/db-abc/buckets/avatars/objects/dir%2Ffile.png", "dir%2Ffile.png"},
+		{"/functions/v1/db-abc/http/a%2Fb", "a%2Fb"},
+		{"/api/projects/db-abc/files/a%40b", "a%40b"},
+	} {
+		var seen, splat string
+		router := chi.NewRouter()
+		router.Use(ResolveDatabaseID(legacyKeys()))
+		handler := func(w http.ResponseWriter, r *http.Request) {
+			seen = chi.URLParam(r, "projectId")
+			splat = chi.URLParam(r, "*")
+		}
+		router.Get("/storage/v1/{projectId}/buckets/{bucket}/objects/*", handler)
+		router.HandleFunc("/functions/v1/{projectId}/http/*", handler)
+		router.Get("/api/projects/{projectId}/files/*", handler)
+		router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, tc.target, nil))
+		if seen != "proj-abc" || splat != tc.wantSplat {
+			t.Errorf("GET %s: project %q splat %q, want proj-abc and %q", tc.target, seen, splat, tc.wantSplat)
+		}
+	}
+}
+
+func TestProjIDsNeverReachTheLookupOnAnyPublicPattern(t *testing.T) {
+	keys := &fakeKeys{err: errors.New("platform db down")}
+	for _, pattern := range publicProjectTargets {
+		target := fmt.Sprintf(pattern, "proj-abc")
+		if code, seen := serveResolved(keys, target); code != http.StatusOK || seen != "proj-abc" {
+			t.Errorf("GET %s: %d saw %q, want 200 proj-abc", target, code, seen)
+		}
+	}
+	if len(keys.asked) != 0 {
+		t.Errorf("proj- ids were looked up: %v", keys.asked)
+	}
+}
+
+func TestMalformedDatabaseIDsAreNeverLookedUp(t *testing.T) {
+	keys := legacyKeys()
+	for _, id := range []string{"db-" + strings.Repeat("a", 65), "db-a.b", "db-a:b", "db-a$b"} {
+		serveResolved(keys, "/functions/v1/"+id+"/hello")
+	}
+	if len(keys.asked) != 0 {
+		t.Errorf("malformed ids reached the lookup: %v", keys.asked)
+	}
+	serveResolved(keys, "/functions/v1/db-"+strings.Repeat("a", 64)+"/hello")
+	if len(keys.asked) != 1 {
+		t.Errorf("a 64-char id must be looked up, asked %v", keys.asked)
+	}
+}
+
+func TestAnEscapedIDSegmentIsNeverLookedUp(t *testing.T) {
+	keys := legacyKeys()
+	serveResolved(keys, "/storage/v1/db%2Dabc/buckets/avatars/objects")
+	serveResolved(keys, "/api/projects/db%2Dabc/schema")
+	if len(keys.asked) != 0 {
+		t.Errorf("an escaped id reached the lookup: %v", keys.asked)
 	}
 }
