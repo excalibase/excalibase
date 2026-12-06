@@ -22,7 +22,7 @@ const preview = {
   commitSha: '2222222222222222222222222222222222222222',
   createdAt: '2026-12-01T10:00:00Z',
   updatedAt: '2026-12-01T10:05:00Z',
-  expiresAt: '2026-12-15T10:05:00Z',
+  expiresAt: new Date(Date.now() + 5 * 86_400_000).toISOString(),
 };
 
 const overview = (extra: Partial<AppPreviewSettings> = {}): AppPreviewSettings => ({
@@ -76,10 +76,13 @@ describe('AppPreviews', () => {
     renderCard();
     const link = await screen.findByRole('link', { name: preview.hostname });
     expect(link).toHaveAttribute('href', `https://${preview.hostname}`);
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
     expect(screen.getByText('Pull request #7')).toBeTruthy();
     expect(screen.getByText(/Ready/)).toBeTruthy();
     expect(screen.getByText(/2222222/)).toBeTruthy();
-    expect(screen.getByText(/removed on 2026-12-15 unless pushed to/)).toBeTruthy();
+    const day = new Date(preview.expiresAt).toLocaleDateString();
+    expect(screen.getByText(new RegExp(`removed on ${day} unless pushed to`))).toBeTruthy();
     expect(screen.getByTestId('app-previews-usage').textContent).toBe('1 of 3 previews in use across the project');
   });
 
@@ -157,11 +160,65 @@ describe('AppPreviews', () => {
     expect(screen.queryByLabelText('Variable value')).toBeNull();
   });
 
-  test('a removing preview offers no Remove', async () => {
-    serve(overview({ previews: [{ ...preview, status: 'REMOVING' } as never] }));
+  test('a removing preview offers no Remove and shows no expiry', async () => {
+    const { expiresAt: _gone, ...going } = preview;
+    serve(overview({ previews: [{ ...going, status: 'REMOVING' } as never] }));
     renderCard();
     await screen.findByText(/Removing/);
     expect(screen.queryByRole('button', { name: /Remove the preview/ })).toBeNull();
+    expect(screen.queryByText(/removed on|due for removal/)).toBeNull();
+  });
+
+  test('an expiry that has passed says the preview is due for removal', async () => {
+    serve(overview({ previews: [{ ...preview, expiresAt: new Date(Date.now() - 86_400_000).toISOString() } as never] }));
+    renderCard();
+    expect(await screen.findByText(/due for removal/)).toBeTruthy();
+    expect(screen.queryByText(/removed on/)).toBeNull();
+  });
+
+  test('the confirm is a named group, focuses Cancel, and Cancel hands focus back to Remove', async () => {
+    serve(overview());
+    renderCard();
+    const user = userEvent.setup();
+    const remove = await screen.findByRole('button', { name: /Remove the preview of pull request #7/ });
+    await user.click(remove);
+    const group = screen.getByRole('group', { name: 'Confirm removing the preview of pull request #7' });
+    expect(group).toBeTruthy();
+    const cancel = screen.getByRole('button', { name: 'Cancel' });
+    await waitFor(() => expect(cancel).toHaveFocus());
+    expect(screen.getByRole('alert').textContent).toMatch(/link stops working/);
+    await user.click(cancel);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Remove the preview of pull request #7/ })).toHaveFocus(),
+    );
+  });
+
+  test('while one removal is pending the other rows cannot start theirs, and a new confirm clears the old error', async () => {
+    const second = { ...preview, id: 'pv-2', number: 8, hostname: 'pv--second.apps.example.test' };
+    serve(overview({ previews: [preview as never, second as never], used: 2 }));
+    let finish: () => void = () => {};
+    vi.mocked(api.delete).mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve({ data: undefined } as never); }));
+    renderCard();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /Remove the preview of pull request #7/ }));
+    await user.click(screen.getByRole('button', { name: 'Confirm remove' }));
+    await waitFor(() => expect(api.delete).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: /Remove the preview of pull request #8/ })).toBeDisabled();
+    finish();
+    await waitFor(() => expect(screen.getByRole('button', { name: /Remove the preview of pull request #8/ })).toBeEnabled());
+  });
+
+  test('opening another confirm clears the last removal error', async () => {
+    const second = { ...preview, id: 'pv-2', number: 8, hostname: 'pv--second.apps.example.test' };
+    serve(overview({ previews: [preview as never, second as never], used: 2 }));
+    vi.mocked(api.delete).mockRejectedValue(refusal(409, 'this preview is being removed; push again once it is gone'));
+    renderCard();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /Remove the preview of pull request #7/ }));
+    await user.click(screen.getByRole('button', { name: 'Confirm remove' }));
+    await screen.findByTestId('app-preview-remove-error');
+    await user.click(screen.getByRole('button', { name: /Remove the preview of pull request #8/ }));
+    expect(screen.queryByTestId('app-preview-remove-error')).toBeNull();
   });
 
   test('an Admin sees the opt-ins with what each opens, and saving keeps forks out', async () => {

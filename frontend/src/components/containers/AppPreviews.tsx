@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { apiErrorMessage } from '../../api/apps';
 import {
   useAppPreviewSettings,
@@ -48,10 +48,15 @@ const ACCESS: { key: keyof AppPreviewAccess; label: string; warning: string }[] 
 
 const isMode = (value: string): value is AppPreviewMode => value === 'off' || value === 'pull-requests';
 
-const formatDate = (iso: string) => {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? '' : date.toISOString().slice(0, 10);
-};
+// What the row says about the sweep: nothing without an expiry (a removal has begun), the local day while it is
+// ahead, and "due for removal" once it has passed.
+function expiryNote(expiresAt: string | undefined): string {
+  if (!expiresAt) return '';
+  const date = new Date(expiresAt);
+  if (Number.isNaN(date.getTime())) return '';
+  if (date.getTime() <= Date.now()) return ' · due for removal';
+  return ` · removed on ${date.toLocaleDateString()} unless pushed to`;
+}
 
 // Previews of pull requests (EXC-660): hidden until the server turns apppreviews on. The card shows the
 // previews and their links, never a variable's value; the variables have their own editor below it.
@@ -99,7 +104,10 @@ function Card({ projectId, appId, canDevelop, canAdmin }: Props) {
                 canDevelop={canDevelop}
                 confirming={confirming === preview.id}
                 busy={remove.isPending}
-                onAsk={() => setConfirming(preview.id)}
+                onAsk={() => {
+                  remove.reset();
+                  setConfirming(preview.id);
+                }}
                 onCancel={() => setConfirming(null)}
                 onConfirm={() => remove.mutate(preview.id, { onSettled: () => setConfirming(null) })}
               />
@@ -128,7 +136,17 @@ interface RowProps {
 
 function PreviewRow({ preview, canDevelop, confirming, busy, onAsk, onCancel, onConfirm }: RowProps) {
   const status = STATUS[preview.status];
-  const expires = formatDate(preview.expiresAt);
+  const removeButton = useRef<HTMLButtonElement>(null);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const handBack = useRef(false);
+  // The confirm takes focus on Cancel, the safe choice, and gives it back to Remove when it is dismissed.
+  useEffect(() => {
+    if (confirming) cancelButton.current?.focus();
+    else if (handBack.current) {
+      handBack.current = false;
+      removeButton.current?.focus();
+    }
+  }, [confirming]);
   return (
     <li className="flex flex-wrap items-center justify-between gap-2 py-2" data-testid={`app-preview-${preview.id}`}>
       <div className="min-w-0 space-y-0.5">
@@ -144,7 +162,7 @@ function PreviewRow({ preview, canDevelop, confirming, busy, onAsk, onCancel, on
         <p className="text-xs text-text-tertiary">
           <span className={status.tone}>{status.label}</span>
           {preview.commitSha && ` · ${preview.commitSha.slice(0, 7)}`}
-          {expires && ` · removed on ${expires} unless pushed to`}
+          {expiryNote(preview.expiresAt)}
           {preview.failureReason && ` · ${preview.failureReason}`}
         </p>
       </div>
@@ -152,6 +170,8 @@ function PreviewRow({ preview, canDevelop, confirming, busy, onAsk, onCancel, on
         <button
           type="button"
           className={secondaryButton}
+          ref={removeButton}
+          disabled={busy}
           onClick={onAsk}
           aria-label={`Remove the preview of pull request #${preview.number}`}
         >
@@ -159,12 +179,23 @@ function PreviewRow({ preview, canDevelop, confirming, busy, onAsk, onCancel, on
         </button>
       )}
       {confirming && (
-        <div className="flex items-center gap-2" role="alert">
-          <span className="text-xs text-amber-400">Its link stops working and its container is deleted.</span>
+        <div className="flex items-center gap-2" role="group" aria-label={`Confirm removing the preview of pull request #${preview.number}`}>
+          <span role="alert" className="text-xs text-amber-400">
+            Its link stops working and its container is deleted.
+          </span>
           <button type="button" className={secondaryButton} disabled={busy} onClick={onConfirm}>
             Confirm remove
           </button>
-          <button type="button" className={secondaryButton} disabled={busy} onClick={onCancel}>
+          <button
+            type="button"
+            className={secondaryButton}
+            ref={cancelButton}
+            disabled={busy}
+            onClick={() => {
+              handBack.current = true;
+              onCancel();
+            }}
+          >
             Cancel
           </button>
         </div>

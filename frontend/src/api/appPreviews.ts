@@ -36,8 +36,8 @@ export interface AppPreview {
   failureReason?: string;
   createdAt: string;
   updatedAt: string;
-  // When the sweep removes the preview if nothing is pushed first.
-  expiresAt: string;
+  // When the sweep removes the preview if nothing is pushed first; absent once its removal has begun.
+  expiresAt?: string;
 }
 
 // The settings routes answer the first three groups; the read adds the previews and the plan's use. A save

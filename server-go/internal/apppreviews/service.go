@@ -83,8 +83,9 @@ type Preview struct {
 	CreatedBy     string    `json:"createdBy"`
 	CreatedAt     time.Time `json:"createdAt"`
 	UpdatedAt     time.Time `json:"updatedAt"`
-	// ExpiresAt is when the sweep removes the preview if nothing is pushed first; set when listed, not stored.
-	ExpiresAt time.Time `json:"expiresAt"`
+	// ExpiresAt is when the sweep removes the preview if nothing is pushed first; set when listed, never stored, and
+	// absent for a preview already being removed.
+	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
 }
 
 // PreviewAppID is the hidden app that runs the preview; its id follows from the preview's, so a retry finds it.
@@ -405,10 +406,24 @@ func (s *Service) List(ctx context.Context, projectID, appID string) ([]*Preview
 		return nil, err
 	}
 	previews, err := s.store.List(ctx, projectID, appID)
-	for _, preview := range previews {
-		preview.ExpiresAt = preview.UpdatedAt.Add(s.options.Lifetime)
+	if err != nil {
+		return nil, err
 	}
-	return previews, err
+	for _, preview := range previews {
+		s.setExpiry(preview)
+	}
+	return previews, nil
+}
+
+// setExpiry says when the sweep would remove a live preview. One that is being removed has no such time: its
+// removal is already under way, and the push that would have kept it can no longer do so.
+func (s *Service) setExpiry(preview *Preview) {
+	if preview.Status == StatusRemoving {
+		preview.ExpiresAt = nil
+		return
+	}
+	expires := preview.UpdatedAt.Add(s.options.Lifetime)
+	preview.ExpiresAt = &expires
 }
 
 // Usage is how many previews the project holds, those being removed included, and how many its plan allows.
