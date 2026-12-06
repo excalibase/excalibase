@@ -309,17 +309,23 @@ func (s *ProvisioningService) closeCarriedLogins(ctx context.Context, promoted *
 	return nil
 }
 
-// superuserPsql is the command a script runs under: the database is one argument, never part of a statement, and
-// a name that begins with a dash cannot be read as an option.
+// superuserPsql is the command a script runs under. The database is one argument, never part of a statement. psql
+// reads a --dbname value that holds "=" or starts with a URI scheme as a connection string, so the name is always
+// given as a quoted conninfo entry: it can neither be read as an option nor name another database.
 func superuserPsql(database string, variables ...string) []string {
 	argv := []string{"psql", "-U", defaultPostgresSuperuser}
 	if database != "" {
-		argv = append(argv, "--dbname="+database)
+		argv = append(argv, "--dbname=dbname="+conninfoQuoted(database))
 	}
 	for _, variable := range variables {
 		argv = append(argv, "-v", variable)
 	}
 	return append(argv, "-q", "-v", psqlStopOnError, "-f", "-")
+}
+
+// conninfoQuoted is a value in libpq's connection-string form: single quotes, with \ and ' escaped by a backslash.
+func conninfoQuoted(value string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(value) + "'"
 }
 
 // execAsSuperuser runs one script as the superuser on the project's primary pod, in a database when one is named

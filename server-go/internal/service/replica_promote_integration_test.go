@@ -106,9 +106,13 @@ func (c *platformSchemaCase) subscriptionEnabled(t *testing.T, database, name st
 func TestCloseCarriedLogins_DisablesSubscriptionsInEveryDatabaseThroughThePromotionsOwnExec(t *testing.T) {
 	c := newPlatformSchemaCase(t)
 	mustExec(t, c.admin, `CREATE DATABASE "shop ""db"" -x"`)
+	mustExec(t, c.admin, `CREATE DATABASE "dbname=postgres"`)
+	mustExec(t, c.admin, `CREATE DATABASE "a=b"`)
 	mustExec(t, c.admin, `CREATE ROLE replica_streamer LOGIN REPLICATION PASSWORD 'carried'`)
 	c.subscribeIn(t, "app", "in_app")
 	c.subscribeIn(t, weirdDatabase, "in_weird")
+	c.subscribeIn(t, "dbname=postgres", "in_conninfo")
+	c.subscribeIn(t, "a=b", "in_equals")
 
 	svc, _, kube := setupProvisioningTest(t)
 	promoted := &domain.DatabaseInstance{ProjectID: "proj-promoted01", Namespace: "ns-promoted", Infra: domain.NewInfraNames("proj-promoted01")}
@@ -123,7 +127,7 @@ func TestCloseCarriedLogins_DisablesSubscriptionsInEveryDatabaseThroughThePromot
 	if err := svc.closeCarriedLogins(context.Background(), promoted); err != nil {
 		t.Fatalf("closing the carried logins: %v", err)
 	}
-	for database, name := range map[string]string{"app": "in_app", weirdDatabase: "in_weird"} {
+	for database, name := range map[string]string{"app": "in_app", weirdDatabase: "in_weird", "dbname=postgres": "in_conninfo", "a=b": "in_equals"} {
 		if c.subscriptionEnabled(t, database, name) {
 			t.Errorf("the subscription %s in %q is still enabled", name, database)
 		}

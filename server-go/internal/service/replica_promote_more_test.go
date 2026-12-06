@@ -34,9 +34,18 @@ func TestCloseCarriedRolesSQL_NamesOnlyReplicationRolesOfThePrefix(t *testing.T)
 
 // A subscription is altered in the database it belongs to: the promotion lists those databases and runs the
 // script in each, naming the database as an argument that cannot be read as an option.
+func TestConninfoQuoted_EscapesTheTwoCharactersLibpqReads(t *testing.T) {
+	cases := map[string]string{`plain`: `'plain'`, `a=b`: `'a=b'`, `it's`: `'it\'s'`, `back\slash`: `'back\\slash'`, `postgresql://x/y`: `'postgresql://x/y'`}
+	for in, want := range cases {
+		if got := conninfoQuoted(in); got != want {
+			t.Errorf("%q quoted as %s, want %s", in, got, want)
+		}
+	}
+}
+
 func TestSuperuserPsql_NamesTheDatabaseAsOneArgument(t *testing.T) {
 	got := strings.Join(superuserPsql(`-x "db"`, "role=ab"), "\x00")
-	want := strings.Join([]string{"psql", "-U", "postgres", `--dbname=-x "db"`, "-v", "role=ab", "-q", "-v", "ON_ERROR_STOP=1", "-f", "-"}, "\x00")
+	want := strings.Join([]string{"psql", "-U", "postgres", `--dbname=dbname='-x "db"'`, "-v", "role=ab", "-q", "-v", "ON_ERROR_STOP=1", "-f", "-"}, "\x00")
 	if got != want {
 		t.Errorf("argv %q, want %q", got, want)
 	}
@@ -60,7 +69,7 @@ func TestCloseCarriedLogins_RunsTheSubscriptionScriptInEachDatabaseThatHoldsOne(
 	for _, database := range []string{"shop", `we"ird`} {
 		found := false
 		for _, command := range p.kube.ExecCommands {
-			if strings.Contains(command, "--dbname="+database+" ") {
+			if strings.Contains(command, "--dbname=dbname='"+database+"' ") {
 				found = true
 			}
 		}
