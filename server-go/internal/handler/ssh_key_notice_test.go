@@ -78,7 +78,7 @@ func TestSSHKeyMailer_MailsTheConfirmationLinkToTheAccount(t *testing.T) {
 		t.Fatalf("sent = %+v", sender.sent)
 	}
 	body := sender.sent[0].TextBody
-	if !strings.Contains(body, "https://studio.example.test/account/ssh-keys/confirm?token=tok%2Ben%2F1") || !strings.Contains(body, "SHA256:abc") || strings.Contains(body, "AAAAsecretblob") {
+	if !strings.Contains(body, "https://studio.example.test/account/ssh-keys/confirm#token=tok%2Ben%2F1") || strings.Contains(body, "?token=") || !strings.Contains(body, "SHA256:abc") || strings.Contains(body, "AAAAsecretblob") {
 		t.Fatalf("body:\n%s", body)
 	}
 }

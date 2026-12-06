@@ -50,8 +50,21 @@ func TestOAuthLinkToAVerifiedPasswordAccountIsNotMarked(t *testing.T) {
 func TestOAuthSignInSurvivesAMarkThatCannotBeWritten(t *testing.T) {
 	h := newOAuthHarness(t, false)
 	h.identities.markErr = errors.New("db down")
+	delete(h.users.users, "u-dev")
 	w := h.callback("st4te")
 	if loc := redirectedTo(t, w); loc.Path != "/oauth/complete" || sessionCookie(w) == nil {
 		t.Fatalf("sign-in failed: %s", loc)
+	}
+}
+
+// The hash and the mark are one write: if it fails the sign-in fails and the
+// registered password is not left usable.
+func TestOAuthDiscardFailsClosedWhenTheMarkCannotBeWritten(t *testing.T) {
+	h := newOAuthHarness(t, false)
+	h.users.users["u-dev"] = &domain.User{ID: "u-dev", Username: "dev", Email: "dev@example.com", Active: true, Kind: domain.UserKindHuman, PasswordHash: "set-by-whoever-registered"}
+	h.identities.markErr = errors.New("db down")
+	w := h.callback("st4te")
+	if sessionCookie(w) != nil {
+		t.Fatal("a session was opened although the password could not be discarded")
 	}
 }

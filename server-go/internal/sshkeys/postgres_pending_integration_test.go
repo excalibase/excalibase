@@ -159,6 +159,12 @@ func TestExpiryReminders_ClaimEachStageOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	createWithoutExpiry(t, store, "rem-a", 8, longAgo)
+	// A deactivated account gets neither notice.
+	if err := platform.CreateUser(ctx, &domain.User{ID: "rem-off", Username: "rem-off", Email: "rem-off@example.test", PasswordHash: "x", Role: "user", Active: false}); err != nil {
+		t.Fatal(err)
+	}
+	remindable(t, store, "rem-off", 9, longAgo, baseTime.Add(10*day))
+	remindable(t, store, "rem-off", 10, longAgo, baseTime.Add(2*day))
 
 	first, err := store.ClaimExpiryReminders(ctx, baseTime)
 	if err != nil {

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/sshkeys"
+	"github.com/go-chi/chi/v5"
 )
 
 const (
@@ -147,5 +148,38 @@ func TestSSHKeyConfirm_RefusesAnUnauthenticatedCaller(t *testing.T) {
 	h.user = nil
 	if rec := h.post(sshKeyConfirmPath, `{"token":"x"}`); rec.Code != http.StatusUnauthorized || len(h.keys.confirmed) != 0 {
 		t.Fatalf("unauthenticated = %d", rec.Code)
+	}
+}
+
+// Garbage tokens must not fill the audit log; a real link that was refused is still recorded.
+func TestSSHKeyConfirm_AnUnknownTokenIsNotAudited(t *testing.T) {
+	h := newSSHKeysHarness()
+	h.keys.addErr = sshkeys.ErrUnknownLink
+	rec := h.post(sshKeyConfirmPath, `{"token":"x"}`)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), sshKeyCannotAdd) {
+		t.Fatalf("got %d %s", rec.Code, rec.Body)
+	}
+	if len(h.audit.entries) != 0 {
+		t.Fatalf("an unknown token was audited: %+v", h.audit.entries)
+	}
+}
+
+func TestSSHKeyConfirm_RunsBehindItsOwnLimit(t *testing.T) {
+	h := newSSHKeysHarness()
+	limited := 0
+	h.handler.SetConfirmLimit(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			limited++
+			httpError(w, "slow down", http.StatusTooManyRequests)
+		})
+	})
+	router := chi.NewRouter()
+	router.Route("/api/auth/ssh-keys", h.handler.Routes)
+	h.router = router
+	if rec := h.post(sshKeyConfirmPath, `{"token":"x"}`); rec.Code != http.StatusTooManyRequests || limited != 1 || len(h.keys.confirmed) != 0 {
+		t.Fatalf("confirm = %d, limited %d", rec.Code, limited)
+	}
+	if rec := h.post(sshKeyChallengePath, `{"publicKey":"x"}`); rec.Code == http.StatusTooManyRequests || limited != 1 {
+		t.Fatalf("the confirm limit reached another route: %d", rec.Code)
 	}
 }

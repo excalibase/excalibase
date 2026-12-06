@@ -89,7 +89,7 @@ func TestConfirm_ActivatesTheKeyOnce(t *testing.T) {
 		key.ExpiresAt == nil || !key.ExpiresAt.Equal(addNow.AddDate(1, 0, 0)) {
 		t.Fatalf("key = %+v", key)
 	}
-	if _, err := h.service.Confirm(context.Background(), addUser, token); err != ErrCannotAdd {
+	if _, err := h.service.Confirm(context.Background(), addUser, token); !errors.Is(err, ErrCannotAdd) {
 		t.Fatalf("the link worked twice: %v", err)
 	}
 }
@@ -113,7 +113,7 @@ func TestConfirm_Refusals(t *testing.T) {
 			h := newAddHarness()
 			userID, token := arrange(h, pendingToken(t, h))
 			key, err := h.service.Confirm(context.Background(), userID, token)
-			if key != nil || err != ErrCannotAdd || len(h.store.created) != 0 {
+			if key != nil || !errors.Is(err, ErrCannotAdd) || err.Error() != ErrCannotAdd.Error() || len(h.store.created) != 0 {
 				t.Fatalf("got %+v, %v", key, err)
 			}
 		})
@@ -185,5 +185,24 @@ func TestSweeper_SurvivesAFailedReminderClaim(t *testing.T) {
 	sweeper.sweep(context.Background())
 	if store.sweepCalls != 1 || len(mail.sent) != 0 {
 		t.Fatalf("sweeps %d, mails %d", store.sweepCalls, len(mail.sent))
+	}
+}
+
+// A token that matches nothing is told apart from a real link that was
+// refused, so only the second is worth an audit entry. Both read the same.
+func TestConfirm_AnUnknownTokenIsMarkedAsSuchAndReadsTheSame(t *testing.T) {
+	h := newAddHarness()
+	token := pendingToken(t, h)
+	_, unknown := h.service.Confirm(context.Background(), addUser, "00")
+	_, foreign := h.service.Confirm(context.Background(), addOtherUser, token)
+	h.now = addNow.Add(domain.SSHKeyConfirmTTL)
+	_, late := h.service.Confirm(context.Background(), addUser, token)
+	for name, err := range map[string]error{"unknown": unknown, "another user's": foreign} {
+		if !errors.Is(err, ErrUnknownLink) || !errors.Is(err, ErrCannotAdd) || err.Error() != ErrCannotAdd.Error() {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if errors.Is(late, ErrUnknownLink) || !errors.Is(late, ErrCannotAdd) {
+		t.Fatalf("a real link that ran out: %v", late)
 	}
 }
