@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -119,6 +120,7 @@ func tablePath(projectID, table string) string {
 func catalogue() []entry {
 	tools := make([]entry, 0, 32)
 	tools = append(tools, projectTools()...)
+	tools = append(tools, containerTools()...)
 	tools = append(tools, corsTools()...)
 	tools = append(tools, s3KeyTools()...)
 	tools = append(tools, schemaTools()...)
@@ -163,8 +165,21 @@ type call struct {
 	stage string
 }
 
-// useProject resolves and remembers the project this call acts on.
+// useProject resolves and remembers the database a call acts on. A project container's id is refused:
+// only list_services takes one (EXC-943).
 func (c *call) useProject(requested string) (string, error) {
+	projectID, err := c.useProjectOrContainer(requested)
+	if err != nil {
+		return "", err
+	}
+	if domain.IsContainerID(projectID) {
+		return "", errors.New("project_id names a project, and this tool acts on one database: call list_services with it and pass the id of one of its databases")
+	}
+	return projectID, nil
+}
+
+// useProjectOrContainer is useProject for the tool that reads what a project container holds.
+func (c *call) useProjectOrContainer(requested string) (string, error) {
 	projectID, err := c.caller.resolveProject(requested)
 	if err != nil {
 		return "", err

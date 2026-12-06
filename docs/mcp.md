@@ -38,6 +38,8 @@ the token, the project and the outcome; arguments (SQL, secrets) are not kept, a
 read-only SQL is masked in the access log. A call whose arguments fail the tool's
 input schema is refused before it runs and is not audited.
 
+With `FEATURE_PROJECTCONTAINERS` on, `list_projects` also lists the projects as containers (`containers`: id, name, status, services, and why the last add of a database failed), and `list_services` lists what one holds. The other tools still take a database's id as `project_id`. Creating or deleting a project and adding a database to one are project lifecycle, so they stay in Studio and the API.
+
 MCP never offers project creation or deletion, members and roles, tiers, changes to sign-in
 providers (it can read sign-in settings and providers, never their secrets), backups and restores, credential reads or rotation, or token minting.
 `create_publishable_key` makes only publishable SDK keys, which ship inside client
@@ -100,7 +102,8 @@ DDL that a function or procedure runs is invisible to the checker, so calling on
 
 | Tool | Route |
 |---|---|
-| `list_projects` | `GET /api/provision/` |
+| `list_projects` | `GET /api/provision/`; with FEATURE_PROJECTCONTAINERS also `GET /api/projects`, returned as `containers` (a connection limited to one database sees only the project that holds it) |
+| `list_services` | (dark behind FEATURE_PROJECTCONTAINERS) `GET /api/projects/{id}/services`; `{id}` is a project's `prj-` id or the id of one of its databases. Every other tool refuses a `prj-` id and names this one |
 | `get_project_info` | `GET /api/projects/{id}/info/`, `GET /api/projects/{id}/sdk-keys/`; also returns `restApi`, the REST surface below, and `endUserAuth`, the sign-in guide: it adds provider sign-in, emailed link or code, guest sign-in and account self-service while `FEATURE_AUTHOAUTH`, `FEATURE_AUTHOTP`, `FEATURE_AUTHGUEST` and `FEATURE_AUTHUSER` are on, and states that the token's `sub` is the account id (`email` carries the address) |
 | `create_publishable_key` | `POST /api/projects/{id}/sdk-keys/` (publishable only) |
 | `list_tables` | `GET /api/schema/{id}/tables` |

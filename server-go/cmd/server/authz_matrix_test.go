@@ -24,6 +24,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
 	"github.com/excalibase/provisioning-poc/internal/testutil/appregistrytest"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
@@ -229,6 +230,7 @@ func unlimitedProjects(context.Context, string) (int, error) { return 0, nil }
 // withPlatformContainers has the container API read the same org memberships the gate does.
 func withPlatformContainers(deps *handlerDeps, platform *fakePlatform) {
 	containers := fakestore.NewProjects()
+	seedMatrixContainers(containers)
 	deps.containerFinder = containers
 	deps.containerProjects = handler.NewContainerProjectHandler(containers, platform.Orgs, unlimitedProjects)
 }
@@ -688,3 +690,20 @@ func (matrixCaps) ContainersWithNetRaw(context.Context) ([]provisioner.NetRawCon
 	return nil, nil
 }
 func (matrixCaps) RecreateWithoutNetRaw(context.Context, string) error { return nil }
+
+// seedMatrixContainers puts each matrix database in a project container of its own org, so the container
+// routes are judged on a project that exists and not on a 404 every caller gets.
+func seedMatrixContainers(containers *fakestore.Projects) {
+	for databaseID, orgID := range map[string]string{matrixProjectA: matrixOrgA, matrixProjectB: matrixOrgB} {
+		err := containers.WithV2Writer(context.Background(), func(w storage.ProjectWriter) error {
+			container := &domain.Project{OrgID: orgID, Name: databaseID, Status: domain.ProjectActive}
+			if err := w.CreateProject(context.Background(), container); err != nil {
+				return err
+			}
+			return w.InsertDatabase(context.Background(), &domain.DatabaseInstance{ProjectID: databaseID, OrgID: orgID, Status: string(domain.StatusActive)}, container.ID)
+		})
+		if err != nil {
+			panic(err)
+		}
+	}
+}

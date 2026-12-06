@@ -39,6 +39,7 @@ var darkTools = map[string]features.Feature{
 	"list_app_builds":        features.AppGitBuilds,
 	"promote_read_replica":   features.ReadReplicas,
 	"switch_back_app":        features.AppBlueGreen,
+	"list_services":          features.ProjectContainers,
 }
 
 func advisorRouteCases() []routeCase {

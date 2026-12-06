@@ -246,7 +246,7 @@ var mcpUnavailableEverywhere = map[string]bool{"test_api_request": true, "test_a
 // project's owner: the control that the walk is not vacuous.
 var mcpOwnerAnswers = []string{
 	"delete_function", "get_metrics", "get_request_metrics", "list_alerts",
-	"list_functions", "list_migrations", "list_s3_keys",
+	"list_functions", "list_migrations", "list_s3_keys", "list_services",
 }
 
 func requireVerdict(t *testing.T, who string, got map[string]mcpVerdict, tool string, want mcpVerdict, text string) {
@@ -314,7 +314,7 @@ func TestMCPToolsAreJudgedPerCaller(t *testing.T) {
 			}
 			requireVerdict(t, "viewer", got, tool.Name, verdictRefused, "a write not stopped by a gate")
 		}
-		for _, name := range []string{"list_functions", "get_metrics", "get_request_metrics", "list_alerts", "list_s3_keys"} {
+		for _, name := range []string{"list_functions", "get_metrics", "get_request_metrics", "list_alerts", "list_s3_keys", "list_services"} {
 			requireVerdict(t, "viewer", got, name, verdictAnswered, "a read a member may make")
 		}
 	})

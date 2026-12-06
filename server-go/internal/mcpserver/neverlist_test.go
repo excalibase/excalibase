@@ -33,6 +33,8 @@ var allowedRoutes = []*regexp.Regexp{
 	// The project's row, read for its database engine (EXC-619).
 	regexp.MustCompile(`^GET /api/provision/[^/]+$`),
 	regexp.MustCompile(`^GET /api/projects/[^/]+/info/$`),
+	// Project containers and what one holds, read only (EXC-943); creating one and adding a database stay in Studio.
+	regexp.MustCompile(`^GET /api/projects(/[^/]+/services)?$`),
 	// Publishable SDK keys only: they ship inside client apps and grant what
 	// the anon role grants. Secret keys and personal access tokens stay out.
 	regexp.MustCompile(`^(GET|POST) /api/projects/[^/]+/sdk-keys/$`),
@@ -151,6 +153,9 @@ var allowedRoutes = []*regexp.Regexp{
 var neverReached = []*regexp.Regexp{
 	regexp.MustCompile(`^(POST|DELETE) /api/provision/([^/]+/?)?$`),
 	regexp.MustCompile(`/database$`),
+	// The project container's lifecycle (EXC-943): creating or deleting one, and adding a database to it.
+	regexp.MustCompile(`^(POST|DELETE) /api/projects(/[^/]+)?$`),
+	regexp.MustCompile(`^POST /api/projects/[^/]+/databases$`),
 	regexp.MustCompile(`/credentials`),
 	regexp.MustCompile(`/members`),
 	regexp.MustCompile(`/invites`),
@@ -232,6 +237,9 @@ func TestNeverReachedCatchesTheSurfaceItNames(t *testing.T) {
 		"PUT /api/provision/p/parameters",
 		"POST /api/provision/p/upgrade",
 		"GET /api/projects/p/credentials",
+		"POST /api/projects",
+		"DELETE /api/projects/prj-aaaaaaaaaaaa",
+		"POST /api/projects/prj-aaaaaaaaaaaa/databases",
 	} {
 		if !matchesAny(neverReached, call) {
 			t.Errorf("%s is not on the never-list", call)
@@ -241,6 +249,9 @@ func TestNeverReachedCatchesTheSurfaceItNames(t *testing.T) {
 		"GET /api/projects/p/auth-providers/",
 		"GET /api/projects/p/auth-settings/",
 		"GET /api/projects/p/db-endpoint/",
+		"GET /api/projects",
+		"GET /api/projects/prj-aaaaaaaaaaaa/services",
+		"GET /api/projects/p/documentdb/databases",
 		"GET /api/projects/p/db-read-address/",
 		"PUT /api/projects/p/db-endpoint/allowed-sources/",
 		"POST /api/projects/p/db-endpoint/bans/",

@@ -62,7 +62,15 @@ func listProjects(ctx context.Context, c *call, _ noArgs) (any, error) {
 	if c.caller.Project != "" {
 		c.project = c.caller.Project
 	}
-	return map[string]any{"projects": visible}, nil
+	out := map[string]any{"projects": visible}
+	if containersOn(ctx, c) {
+		containers, err := visibleContainers(ctx, c)
+		if err != nil {
+			return nil, err
+		}
+		out["containers"], out["containersNote"] = containers, containersNote
+	}
+	return out, nil
 }
 
 func getProjectInfo(ctx context.Context, c *call, in projectArg) (any, error) {
