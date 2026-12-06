@@ -31,6 +31,13 @@ for uid in 0 abc -5 ''; do
   refused '--uid' --root /srv/registry --uid "$uid"
 done
 refused 'unknown option' --bogus
+# Rootless Podman: the user must exist, not be root, and have ids for its containers; --uid is then worked out, not given.
+mkdir "$WORK/subid" && printf 'someone:100000:65536\nnobody:300000:500\n' >"$WORK/subid/subuid"
+refused 'no user' --root /srv/registry --podman-user excalibase-no-such-user
+refused 'rootful Podman' --root /srv/registry --podman-user root
+refused 'clean' --root /srv/registry --podman-user 'a b'
+SUBID_DIR=$WORK/subid refused 'no id for uid 1000' --root /srv/registry --podman-user nobody
+SUBID_DIR=$WORK/subid refused 'not both' --root /srv/registry --podman-user nobody --uid 1000
 if [ "$(id -u)" != 0 ]; then
   never=/srv/excalibase-registry-test-$$
   refused 'run as root' --root "$never" --size 1G
