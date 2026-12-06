@@ -36,7 +36,7 @@ func (s *ProvisioningService) SetPromotionObserver(observer func(ctx context.Con
 	s.promotions.waiting = nil
 	s.promotions.mu.Unlock()
 	for _, outcome := range waiting {
-		observer(outcome.ctx, outcome.sourceID, outcome.replicaID, outcome.err)
+		observer(context.Background(), outcome.sourceID, outcome.replicaID, outcome.err)
 	}
 }
 
@@ -45,7 +45,7 @@ func (s *ProvisioningService) reportResumed(ctx context.Context, sourceID, repli
 	s.promotions.mu.Lock()
 	observer := s.promotions.observer
 	if observer == nil {
-		s.promotions.waiting = append(s.promotions.waiting, promotionOutcome{context.WithoutCancel(ctx), sourceID, replicaID, err})
+		s.promotions.waiting = append(s.promotions.waiting, promotionOutcome{sourceID, replicaID, err})
 	}
 	s.promotions.mu.Unlock()
 	if observer != nil {

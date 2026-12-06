@@ -46,7 +46,7 @@ func (s *Store) FindMarkedPromotions() ([]*domain.DatabaseInstance, error) {
 		marked = append(marked, inst)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate rows: %w", err)
+		return nil, fmt.Errorf(errIterateRows, err)
 	}
 	rows.Close()
 	return storage.ServableInstances(marked, &s.infraNames), nil
