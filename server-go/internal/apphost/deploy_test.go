@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
@@ -104,3 +105,32 @@ func TestDeployConfig_ToApp_BuildsRenderableApp(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+func TestDeploy_SlotDeployIDIsTheVersionsOwnIdOnlyForASwitch(t *testing.T) {
+	now := time.Now()
+	switched := &Deploy{ID: "entry", RedeployOf: "made", Spec: DeploySpec{Report: &DeployReport{Strategy: &StrategyReport{SwitchedBackAt: &now}}}}
+	if got := switched.SlotDeployID(); got != "made" {
+		t.Errorf("a switch's copies carry the id of the deploy that made them, got %q", got)
+	}
+	redeploy := &Deploy{ID: "entry", RedeployOf: "made", Spec: DeploySpec{Report: &DeployReport{Strategy: &StrategyReport{}}}}
+	if got := redeploy.SlotDeployID(); got != "entry" {
+		t.Errorf("a redeploy runs its own copies, got %q", got)
+	}
+	if got := (&Deploy{ID: "plain"}).SlotDeployID(); got != "plain" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestApp_WithConfigFollowsTheConfigAndKeepsWhatIsTheApps(t *testing.T) {
+	app := &App{ID: "a", ProjectID: "p", Name: "web", Status: StatusRunning, Version: 4, Disk: &AppDisk{Size: "1Gi"}, Image: "new", Port: 9000, PreviewOf: "x"}
+	followed := app.WithConfig(DeployConfig{Image: "old", Port: 8080, Replicas: 2, DeployStrategy: StrategyBlueGreen, StandbyMinutes: 5})
+	if followed.Image != "old" || followed.Port != 8080 || followed.Replicas != 2 || followed.DeployStrategy != StrategyBlueGreen || followed.StandbyMinutes != 5 {
+		t.Errorf("config not followed: %+v", followed)
+	}
+	if followed.ID != "a" || followed.Status != StatusRunning || followed.Version != 4 || followed.Disk == nil || followed.PreviewOf != "x" || followed.Name != "web" {
+		t.Errorf("the app's own fields changed: %+v", followed)
+	}
+	if app.Image != "new" {
+		t.Error("the app it was called on was mutated")
+	}
+}

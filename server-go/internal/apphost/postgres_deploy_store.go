@@ -132,6 +132,102 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
 	return tx.Commit()
 }
 
+func (s *PostgresDeployStore) RecordSwitch(record SwitchRecord) error {
+	switched := record.Entry
+	if switched == nil || record.App == nil {
+		return fmt.Errorf("a switch is recorded with its entry and the app that follows it")
+	}
+	if err := record.App.Validate(); err != nil {
+		return err
+	}
+	if switched.Kind != DeployKindDeploy || switched.Status != DeployStatusSucceeded || switched.FinishedAt == nil || switched.RedeployOf == "" {
+		return fmt.Errorf("a switch is recorded as a finished %s entry that names the deploy it went back to", DeployKindDeploy)
+	}
+	spec, err := json.Marshal(switched.Spec)
+	if err != nil {
+		return fmt.Errorf("marshal switch spec: %w", err)
+	}
+	config, err := json.Marshal(switched.Config)
+	if err != nil {
+		return fmt.Errorf("marshal switch config: %w", err)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin switch transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
+
+	if _, err := tx.Exec(`SELECT pg_advisory_xact_lock($1, hashtext($2))`, deployLockSpace, switched.AppID); err != nil {
+		return fmt.Errorf("lock app deploy slot: %w", err)
+	}
+	if err := lockAppForDeploy(tx, switched.ProjectID, switched.AppID); err != nil {
+		return err
+	}
+	if err := tx.QueryRow(`SELECT COALESCE(max(revision), 0) + 1 FROM app_deploys WHERE app_id = $1`, switched.AppID).
+		Scan(&switched.Revision); err != nil {
+		return fmt.Errorf("count app deploys: %w", err)
+	}
+	const q = `
+INSERT INTO app_deploys (id, app_id, project_id, revision, image, spec, config, redeploy_of, status, created_by, created_at, finished_at,
+                         kind, source, commit_sha, image_ref, digest, container_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
+        (SELECT container_id FROM apps WHERE project_id = $3 AND id = $2))`
+	if _, err := tx.Exec(q, switched.ID, switched.AppID, switched.ProjectID, switched.Revision, switched.Image, spec, config,
+		switched.RedeployOf, switched.Status, switched.CreatedBy, switched.CreatedAt, switched.FinishedAt, switched.Kind,
+		nullIfEmpty(switched.Source), nullIfEmpty(switched.CommitSHA), nullIfEmpty(switched.ImageRef), nullIfEmpty(switched.Digest)); err != nil {
+		return fmt.Errorf("record switch: %w", err)
+	}
+	if err := retireReport(tx, record.RetiredID, record.RetiredReport); err != nil {
+		return err
+	}
+	if err := updateAppInTx(tx, s.budget, record.App, record.ExpectedVersion); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *PostgresDeployStore) AdmitSwitch(app *App) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin switch admission: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // nothing is written: the transaction only reads
+
+	var held []byte
+	var status string
+	err = tx.QueryRow(`SELECT doc, status FROM apps WHERE project_id = $1 AND id = $2`, app.ProjectID, app.ID).Scan(&held, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrAppNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("read app for switch admission: %w", err)
+	}
+	next := *app
+	next.Status = status
+	blob, err := json.Marshal(&next)
+	if err != nil {
+		return fmt.Errorf(errMarshalApp, err)
+	}
+	return admitApp(context.Background(), s.budget, tx, app.ProjectID, func(context.Context) (planbudget.Size, error) {
+		return growth(held, blob, status)
+	})
+}
+
+// retireReport rewrites the report of the entry whose copies stopped serving, in the switch's transaction.
+func retireReport(tx *sql.Tx, id string, report *DeployReport) error {
+	if id == "" || report == nil {
+		return nil
+	}
+	encoded, err := json.Marshal(report)
+	if err != nil {
+		return fmt.Errorf("marshal deploy report: %w", err)
+	}
+	if _, err := tx.Exec(`UPDATE app_deploys SET spec = jsonb_set(spec, '{report}', $2::jsonb, true) WHERE id = $1`, id, encoded); err != nil {
+		return fmt.Errorf("retire the entry that stopped serving: %w", err)
+	}
+	return nil
+}
+
 func lockResumingApp(tx *sql.Tx, projectID, appID string) error {
 	var status string
 	err := tx.QueryRow(`SELECT status FROM apps WHERE project_id = $1 AND id = $2 FOR UPDATE`, projectID, appID).Scan(&status)

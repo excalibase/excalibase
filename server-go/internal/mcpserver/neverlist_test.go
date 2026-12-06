@@ -87,6 +87,8 @@ var allowedRoutes = []*regexp.Regexp{
 	// A secret variable's value is written to the vault and never read back; no route returns one.
 	regexp.MustCompile(`^PUT /api/projects/[^/]+/apps/[^/]+/secrets/[^/]+$`),
 	regexp.MustCompile(`^POST /api/projects/[^/]+/apps/[^/]+/deploys/[^/]+/redeploy$`),
+	// Switching traffic back to the standby copies of a blue-green deploy: nothing is deployed or deleted.
+	regexp.MustCompile(`^POST /api/projects/[^/]+/apps/[^/]+/switch-back$`),
 	// Custom domains of an app: the user adds the CNAME, the platform checks it.
 	regexp.MustCompile(`^(GET|POST) /api/projects/[^/]+/apps/[^/]+/domains/$`),
 	regexp.MustCompile(`^POST /api/projects/[^/]+/apps/[^/]+/domains/[^/]+/verify$`),

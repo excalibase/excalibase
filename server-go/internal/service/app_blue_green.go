@@ -346,6 +346,7 @@ func (s *AppDeployService) flipSlot(ctx context.Context, deploy *apphost.Deploy,
 	report := apphost.StrategyReport{Kind: run.plan.kind, Phase: apphost.PhaseSwitched, Unavailable: run.plan.unavailable}
 	if run.plan.standby > 0 {
 		report.Phase, report.StandbyUntil = apphost.PhaseStandby, &until
+		report.StandbyDeployID = run.plan.state.Deploys[run.plan.state.Live]
 	}
 	s.saveReport(deploy, &apphost.DeployReport{Strategy: &report})
 	s.finish(deploy, apphost.DeployStatusSucceeded, "", apphost.StatusAfterDeploy(true, deploy.Config.Replicas, true))

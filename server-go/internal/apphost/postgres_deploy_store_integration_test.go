@@ -514,6 +514,108 @@ func TestPGDeployStore_RecordResize(t *testing.T) {
 	}
 }
 
+// A switch back is one write: the finished entry that names the version it went back to, the retired report of
+// the entry that stopped, and the app record following the version; all of it or none (EXC-918).
+func TestPGDeployStore_RecordSwitch(t *testing.T) {
+	ensureProjects(t, "proj_deploy_switch")
+	appStore, app := createdApp(t, "proj_deploy_switch", "app_deploy_switch")
+	deployStore := apphost.NewPostgresDeployStore(sharedDB)
+	first := sampleDeploy(app.ProjectID, app.ID, "dev-1")
+	if err := deployStore.Create(first); err != nil {
+		t.Fatalf("create deploy: %v", err)
+	}
+	if err := deployStore.Finish(first.ID, apphost.DeployStatusSucceeded, "", time.Now(), apphost.StatusRunning); err != nil {
+		t.Fatalf("finish: %v", err)
+	}
+	stored, err := appStore.Get(app.ProjectID, app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	switched := *first
+	switched.ID, switched.RedeployOf, switched.Kind, switched.Status = first.ID+"-switch", first.ID, apphost.DeployKindDeploy, apphost.DeployStatusSucceeded
+	switched.CreatedAt, switched.FinishedAt = now, &now
+	switched.Spec.Report = &apphost.DeployReport{Strategy: &apphost.StrategyReport{Kind: apphost.StrategyBlueGreen, Phase: apphost.PhaseStandby, SwitchedBackAt: &now}}
+	followed := *stored
+	followed.Image, followed.ResolvedDigest = "ghcr.io/acme/old@sha256:"+strings.Repeat("ab", 32), "sha256:"+strings.Repeat("ab", 32)
+	retired := &apphost.DeployReport{Strategy: &apphost.StrategyReport{Kind: apphost.StrategyBlueGreen, Phase: apphost.PhaseRetired}}
+	record := apphost.SwitchRecord{Entry: &switched, RetiredID: first.ID, RetiredReport: retired, App: &followed, ExpectedVersion: stored.Version}
+
+	stale := record
+	stale.ExpectedVersion = stored.Version + 5
+	if err := deployStore.RecordSwitch(stale); !errors.Is(err, apphost.ErrAppVersionConflict) {
+		t.Fatalf("stale version: %v, want ErrAppVersionConflict", err)
+	}
+	if latest, _ := deployStore.GetLatest(app.ProjectID, app.ID); latest.ID != first.ID {
+		t.Fatalf("a refused switch left an entry behind: %+v", latest)
+	}
+	if err := deployStore.RecordSwitch(record); err != nil {
+		t.Fatalf("RecordSwitch: %v", err)
+	}
+	running, err := deployStore.GetLastSucceeded(app.ProjectID, app.ID)
+	if err != nil || running.ID != switched.ID || running.Revision != 2 || running.RedeployOf != first.ID || running.Spec.Report == nil ||
+		running.Spec.Report.Strategy.SwitchedBackAt == nil || running.Config.Image != first.Config.Image || running.Kind != apphost.DeployKindDeploy {
+		t.Fatalf("what runs = %+v, %v", running, err)
+	}
+	earlier, _ := deployStore.Get(app.ProjectID, app.ID, first.ID)
+	if earlier.Spec.Report == nil || earlier.Spec.Report.Strategy.Phase != apphost.PhaseRetired {
+		t.Errorf("the entry that stopped serving: %+v", earlier.Spec.Report)
+	}
+	after, _ := appStore.Get(app.ProjectID, app.ID)
+	if after.Image != followed.Image || after.ResolvedDigest != followed.ResolvedDigest || after.Version != stored.Version+1 {
+		t.Errorf("app = image %q digest %q version %d", after.Image, after.ResolvedDigest, after.Version)
+	}
+
+	refuseBadSwitches(t, deployStore, appStore, app, &switched, &followed, after.Version)
+}
+
+func refuseBadSwitches(t *testing.T, deployStore *apphost.PostgresDeployStore, appStore *apphost.PostgresAppStore, app *apphost.App,
+	switched *apphost.Deploy, followed *apphost.App, version int) {
+	t.Helper()
+	unfinished := *switched
+	unfinished.ID, unfinished.Status = "not-finished", apphost.DeployStatusPending
+	if err := deployStore.RecordSwitch(apphost.SwitchRecord{Entry: &unfinished, App: followed, ExpectedVersion: version}); err == nil {
+		t.Fatal("a switch is recorded finished, never pending")
+	}
+	unnamed := *switched
+	unnamed.ID, unnamed.RedeployOf = "unnamed", ""
+	if err := deployStore.RecordSwitch(apphost.SwitchRecord{Entry: &unnamed, App: followed, ExpectedVersion: version}); err == nil {
+		t.Fatal("a switch names the version it went back to")
+	}
+	if _, err := appStore.Transition(app.ProjectID, app.ID, []string{apphost.StatusRunning}, apphost.StatusResuming); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	later := *switched
+	later.ID = "while-resuming"
+	if err := deployStore.RecordSwitch(apphost.SwitchRecord{Entry: &later, App: followed, ExpectedVersion: version}); !errors.Is(err, apphost.ErrAppBusy) {
+		t.Fatalf("while resuming: %v, want ErrAppBusy", err)
+	}
+}
+
+// AdmitSwitch asks the budget and writes nothing (EXC-918).
+func TestPGDeployStore_AdmitSwitch(t *testing.T) {
+	ensureProjects(t, "proj_deploy_admit")
+	appStore, app := createdApp(t, "proj_deploy_admit", "app_deploy_admit")
+	deployStore := apphost.NewPostgresDeployStore(sharedDB)
+	stored, err := appStore.Get(app.ProjectID, app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	followed := *stored
+	followed.Image = "ghcr.io/acme/old@sha256:" + strings.Repeat("cd", 32)
+	if err := deployStore.AdmitSwitch(&followed); err != nil {
+		t.Fatalf("AdmitSwitch: %v", err)
+	}
+	if after, _ := appStore.Get(app.ProjectID, app.ID); after.Version != stored.Version || after.Image != stored.Image {
+		t.Errorf("an admission wrote the app: %+v", after)
+	}
+	missing := followed
+	missing.ID = "app_missing_admit"
+	if err := deployStore.AdmitSwitch(&missing); !errors.Is(err, apphost.ErrAppNotFound) {
+		t.Errorf("missing app: %v", err)
+	}
+}
+
 // What an app runs is its newest succeeded deploy, however many failed after
 // it: the registry sweep keeps that image (EXC-540).
 func TestPGDeployStore_GetLastSucceeded_BehindAnyNumberOfFailures(t *testing.T) {
