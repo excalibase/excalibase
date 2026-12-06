@@ -58,7 +58,7 @@ out=$(mongo_shell 30017 "the ca" reporting plainSecret1 'print(1)')
 [ "$out" = "user=reporting password=plainSecret1 script=print(1)" ] || fail "a plain password: $out"
 [ "$(cat "$WORK/ca.crt")" = "the ca" ] || fail "the CA was not written for mongosh"
 
-for password in -XjMhrbJgjAin1loj4S6dWGA9YEHHbh7 --eval _under-score-; do
+for password in -dashFirstPassword1 --eval _under-score-; do
   out=$(mongo_shell 30017 "the ca" reporting "$password" 'print(1)')
   [ "$out" = "user=reporting password=$password script=print(1)" ] || fail "a password of '$password' is not taken as the password: $out"
 done
