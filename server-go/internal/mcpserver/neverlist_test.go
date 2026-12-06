@@ -136,6 +136,9 @@ var allowedRoutes = []*regexp.Regexp{
 	regexp.MustCompile(`^GET /api/projects/[^/]+/sites/[^/]+/previews$`),
 	regexp.MustCompile(`^PUT /api/projects/[^/]+/sites/[^/]+/previews/mode$`),
 	regexp.MustCompile(`^DELETE /api/projects/[^/]+/sites/[^/]+/previews/[^/]+$`),
+	regexp.MustCompile(`^GET /api/projects/[^/]+/apps/[^/]+/previews$`),
+	regexp.MustCompile(`^PUT /api/projects/[^/]+/apps/[^/]+/previews/mode$`),
+	regexp.MustCompile(`^DELETE /api/projects/[^/]+/apps/[^/]+/previews/[^/]+$`),
 }
 
 // neverReached is the surface ADR 0037 keeps out of MCP: project lifecycle,

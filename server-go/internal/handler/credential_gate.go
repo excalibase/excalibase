@@ -3,6 +3,7 @@ package handler
 import (
 	"net/http"
 
+	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 )
@@ -57,8 +58,9 @@ func RequireCredentialPermission(perm CredentialPermission) func(http.Handler) h
 }
 
 // callerMayReadAppValues reports whether the caller may read what an app's
-// plain variables hold: Developer and above, never a Viewer.
+// plain variables hold: Developer and above, never a Viewer, and not through a
+// token that cannot write, which would otherwise read what it could not set.
 func callerMayReadAppValues(r *http.Request) bool {
 	access := custommw.ProjectAccessFromContext(r.Context())
-	return access != nil && access.RoleAtLeast(domain.OrgRoleDeveloper)
+	return access != nil && access.RoleAtLeast(domain.OrgRoleDeveloper) && auth.TokenMayRevealSecrets(auth.GetToken(r.Context()))
 }

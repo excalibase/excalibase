@@ -26,6 +26,24 @@ type fakeAppPreviews struct {
 	failed   map[string]string
 	openErr  error
 	openWith *apppreviews.Preview
+	// listed, used and max answer the overview; removedIDs are what a direct removal took; removeErr answers it.
+	listed     []*apppreviews.Preview
+	used, max  int
+	removedIDs []string
+	removeErr  error
+}
+
+func (f *fakeAppPreviews) List(context.Context, string, string) ([]*apppreviews.Preview, error) {
+	return f.listed, nil
+}
+
+func (f *fakeAppPreviews) Usage(context.Context, string) (int, int, error) { return f.used, f.max, nil }
+
+func (f *fakeAppPreviews) RemoveOnRequest(_ context.Context, _, _, id string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.removedIDs = append(f.removedIDs, id)
+	return f.removeErr
 }
 
 func (f *fakeAppPreviews) Open(_ context.Context, request apppreviews.Request) (*apppreviews.Preview, error) {
