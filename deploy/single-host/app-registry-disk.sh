@@ -55,7 +55,8 @@ esac
 [ "$(id -u)" = 0 ] || { echo "app-registry-disk.sh: run as root" >&2; exit 1; }
 
 disk_file=$root.img
-dropin=/etc/systemd/system/docker.service.d/excalibase-app-registry.conf
+# One drop-in per disk, named after its mount unit: a second --root, or its --remove, leaves the first one's ordering alone.
+dropin_for() { echo "/etc/systemd/system/docker.service.d/excalibase-app-registry-${1%.mount}.conf"; }
 mounted() { findmnt -n --mountpoint "$root" -o SOURCE >/dev/null 2>&1; }
 with_systemd() { command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; }
 fstab_without() { awk -v file="$disk_file" -v dir="$root" '!($1 == file && $2 == dir)' /etc/fstab; }
@@ -64,7 +65,7 @@ if [ -n "$remove" ]; then
   if with_systemd; then
     unit=$(systemd-escape -p --suffix=mount "$root")
     systemctl disable --now "$unit" >/dev/null 2>&1 || true
-    rm -f "/etc/systemd/system/$unit" "$dropin"
+    rm -f "/etc/systemd/system/$unit" "$(dropin_for "$unit")"
     systemctl daemon-reload
   elif [ -e /etc/fstab ]; then
     fstab_without >/etc/fstab.excalibase-new && cat /etc/fstab.excalibase-new >/etc/fstab && rm -f /etc/fstab.excalibase-new
@@ -82,8 +83,8 @@ command -v losetup >/dev/null 2>&1 || { echo "app-registry-disk.sh: losetup not 
 # Whoever can write the directory above could swap the disk's file or its mount point for their own.
 parent=$(dirname "$root")
 [ -d "$parent" ] || { echo "app-registry-disk.sh: $parent does not exist; make it first, owned by root" >&2; exit 2; }
-case $(ls -nd -- "$parent" | awk '{print $3 ":" substr($1, 6, 1) substr($1, 9, 1)}') in
-  0:--) ;;
+case $(stat -c %u:%A "$parent") in
+  0:?????-??-?) ;;
   *) echo "app-registry-disk.sh: $parent must be owned by root and writable by nobody else; use a root under a directory like /var/lib" >&2; exit 2 ;;
 esac
 # Only a directory made for this: absent, empty, or already this mount.
@@ -118,6 +119,7 @@ Options=$options
 WantedBy=local-fs.target
 UNIT
   # Docker waits for the mount but starts without it: the registry's own check keeps zot down then, nothing else.
+  dropin=$(dropin_for "$unit")
   install -d "$(dirname "$dropin")"
   printf '[Unit]\nWants=%s\nAfter=%s\n' "$unit" "$unit" >"$dropin"
   systemctl daemon-reload
