@@ -296,14 +296,16 @@ func (s *Orgs) recordOwned(org *domain.Org) {
 	s.AddMember(org.ID, org.OwnerID, domain.OrgRoleOwner)
 }
 
-func (s *Orgs) CreateOrg(context.Context, *domain.Org) error                      { return nil }
-func (s *Orgs) FindOrgBySlug(context.Context, string) (*domain.Org, error)        { return nil, nil }
-func (s *Orgs) FindAllOrgs(context.Context) ([]*domain.Org, error)                { return nil, nil }
-func (s *Orgs) UpdateOrg(context.Context, *domain.Org) error                      { return nil }
-func (s *Orgs) DeleteOrg(context.Context, string) error                           { return nil }
-func (s *Orgs) AddOrgMember(context.Context, *domain.OrgMember) error             { return nil }
-func (s *Orgs) RemoveOrgMember(context.Context, string, string) error             { return nil }
-func (s *Orgs) UpdateOrgMemberRole(context.Context, string, string, string) error { return nil }
+func (s *Orgs) CreateOrg(context.Context, *domain.Org) error                { return nil }
+func (s *Orgs) FindOrgBySlug(context.Context, string) (*domain.Org, error)  { return nil, nil }
+func (s *Orgs) FindAllOrgs(context.Context) ([]*domain.Org, error)          { return nil, nil }
+func (s *Orgs) UpdateOrg(context.Context, *domain.Org) error                { return nil }
+func (s *Orgs) DeleteOrg(context.Context, string) error                     { return nil }
+func (s *Orgs) AddOrgMember(context.Context, *domain.OrgMember) error       { return nil }
+func (s *Orgs) RemoveOrgMember(context.Context, storage.MemberChange) error { return nil }
+func (s *Orgs) UpdateOrgMemberRole(context.Context, storage.MemberChange, string) error {
+	return nil
+}
 func (s *Orgs) ListOrgMembers(context.Context, string) ([]*domain.OrgMember, error) {
 	return nil, nil
 }

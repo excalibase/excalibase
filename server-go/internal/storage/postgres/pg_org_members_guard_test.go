@@ -26,11 +26,13 @@ func TestConcurrentOwnerDemotionsKeepAnOwner(t *testing.T) {
 
 	var wg sync.WaitGroup
 	errs := make([]error, 2)
-	for i, id := range []string{alice, "bob"} {
+	owners := []string{alice, "bob"}
+	for i, id := range owners {
 		wg.Add(1)
 		go func(i int, id string) {
 			defer wg.Done()
-			errs[i] = store.UpdateOrgMemberRole(ctx, "org-a", id, domain.OrgRoleAdmin)
+			other := storage.MemberChange{OrgID: "org-a", ActorID: owners[1-i], UserID: id}
+			errs[i] = store.UpdateOrgMemberRole(ctx, other, domain.OrgRoleAdmin)
 		}(i, id)
 	}
 	wg.Wait()
@@ -54,13 +56,13 @@ func TestOrgMemberChangesNameAMissingMember(t *testing.T) {
 	if err := store.CreateOrgWithOwner(ctx, ownedOrg("org-a", "org-a", alice, domain.Free), 0); err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if err := store.UpdateOrgMemberRole(ctx, "org-a", "ghost", domain.OrgRoleAdmin); !errors.Is(err, storage.ErrOrgMemberNotFound) {
+	if err := store.UpdateOrgMemberRole(ctx, storage.MemberChange{OrgID: "org-a", ActorID: alice, UserID: "ghost"}, domain.OrgRoleAdmin); !errors.Is(err, storage.ErrOrgMemberNotFound) {
 		t.Errorf("update: got %v", err)
 	}
-	if err := store.RemoveOrgMember(ctx, "org-a", "ghost"); !errors.Is(err, storage.ErrOrgMemberNotFound) {
+	if err := store.RemoveOrgMember(ctx, storage.MemberChange{OrgID: "org-a", ActorID: alice, UserID: "ghost"}); !errors.Is(err, storage.ErrOrgMemberNotFound) {
 		t.Errorf("remove: got %v", err)
 	}
-	if err := store.RemoveOrgMember(ctx, "org-a", alice); !errors.Is(err, storage.ErrLastOwner) {
+	if err := store.RemoveOrgMember(ctx, storage.MemberChange{OrgID: "org-a", ActorID: alice, UserID: alice}); !errors.Is(err, storage.ErrLastOwner) {
 		t.Errorf("remove last owner: got %v", err)
 	}
 }

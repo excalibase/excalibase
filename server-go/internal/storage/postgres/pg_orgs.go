@@ -127,19 +127,19 @@ func (s *Store) AddOrgMember(ctx context.Context, m *domain.OrgMember) error {
 }
 
 // RemoveOrgMember removes the membership, refusing to remove the last owner.
-func (s *Store) RemoveOrgMember(ctx context.Context, orgID, userID string) error {
-	return s.changeOrgMember(ctx, orgID, userID, "", func(tx *sql.Tx) error {
+func (s *Store) RemoveOrgMember(ctx context.Context, member storage.MemberChange) error {
+	return s.changeOrgMember(ctx, member, "", func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
-			`DELETE FROM org_members WHERE org_id = $1 AND user_id = $2`, orgID, userID)
+			`DELETE FROM org_members WHERE org_id = $1 AND user_id = $2`, member.OrgID, member.UserID)
 		return err
 	})
 }
 
 // UpdateOrgMemberRole sets the member's role, refusing to demote the last owner.
-func (s *Store) UpdateOrgMemberRole(ctx context.Context, orgID, userID, role string) error {
-	return s.changeOrgMember(ctx, orgID, userID, role, func(tx *sql.Tx) error {
+func (s *Store) UpdateOrgMemberRole(ctx context.Context, member storage.MemberChange, role string) error {
+	return s.changeOrgMember(ctx, member, role, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
-			`UPDATE org_members SET role = $1 WHERE org_id = $2 AND user_id = $3`, role, orgID, userID)
+			`UPDATE org_members SET role = $1 WHERE org_id = $2 AND user_id = $3`, role, member.OrgID, member.UserID)
 		return err
 	})
 }
@@ -147,7 +147,7 @@ func (s *Store) UpdateOrgMemberRole(ctx context.Context, orgID, userID, role str
 // changeOrgMember applies change to one membership with the org's owners and
 // the member locked in a fixed order, so two concurrent demotions cannot each
 // see the other owner and leave the org with none. newRole "" is a removal.
-func (s *Store) changeOrgMember(ctx context.Context, orgID, userID, newRole string, change func(*sql.Tx) error) error {
+func (s *Store) changeOrgMember(ctx context.Context, member storage.MemberChange, newRole string, change func(*sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -157,11 +157,11 @@ func (s *Store) changeOrgMember(ctx context.Context, orgID, userID, newRole stri
 	rows, err := tx.QueryContext(ctx,
 		`SELECT user_id, role FROM org_members
 		 WHERE org_id = $1 AND (role = $2 OR user_id = $3)
-		 ORDER BY user_id FOR UPDATE`, orgID, domain.OrgRoleOwner, userID)
+		 ORDER BY user_id FOR UPDATE`, member.OrgID, domain.OrgRoleOwner, member.UserID)
 	if err != nil {
 		return err
 	}
-	owners, targetRole, found, err := scanOwnersAndTarget(rows, userID)
+	owners, targetRole, found, err := scanOwnersAndTarget(rows, member.UserID)
 	if err != nil {
 		return err
 	}
