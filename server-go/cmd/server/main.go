@@ -26,8 +26,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/appregistry"
 	"github.com/excalibase/provisioning-poc/internal/auth"
-	"github.com/excalibase/provisioning-poc/internal/behaviour"
-	"github.com/excalibase/provisioning-poc/internal/bootstrap"
 	"github.com/excalibase/provisioning-poc/internal/clientaddr"
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/credits"
@@ -35,7 +33,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/docbrowser"
 	"github.com/excalibase/provisioning-poc/internal/dockerapps"
 	"github.com/excalibase/provisioning-poc/internal/domain"
-	"github.com/excalibase/provisioning-poc/internal/edgefn"
 	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/endusers"
 	"github.com/excalibase/provisioning-poc/internal/features"
@@ -52,7 +49,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/provisioner"
 	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/readiness"
-	"github.com/excalibase/provisioning-poc/internal/scheduler"
 	"github.com/excalibase/provisioning-poc/internal/schema"
 	"github.com/excalibase/provisioning-poc/internal/sdkkeys"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -612,48 +608,6 @@ const (
 	mysqlTLSInterval       = 6 * time.Hour
 )
 
-// startAppRolloutSweeper ends deploys whose rollout watch died with the
-// replica running it; a no-op when app hosting is off.
-func startAppRolloutSweeper(cfg config.AppConfig, sqlStore storage.PlatformStore, deploys *service.AppDeployService) func() {
-	if !cfg.AppHostingEnabled || deploys == nil {
-		return func() {
-			// app hosting is off: no deploys to resume
-		}
-	}
-	lock := leaderLock(sqlStore, appRolloutSweepLockID)
-	return deploys.StartRolloutSweeper(context.Background(), service.NewLeadership(lock), appRolloutSweepInterval)
-}
-
-const (
-	appRolloutSweepLockID   int64 = 0x6168_0acb_3a9d_52e1
-	appRolloutSweepInterval       = time.Minute
-)
-
-// The image watcher asks each opted-in app's registry at most every five
-// minutes plus jitter; its loop wakes every 30s to start the checks that are due.
-const (
-	appImageWatchLockID   int64 = 0x6168_0acb_1a6e_57c4
-	appImageWatchInterval       = 5 * time.Minute
-	appImageWatchTick           = 30 * time.Second
-)
-
-// imageWatcherWanted: auto-deploy is part of the pipeline, dark until it is on (EXC-554).
-func imageWatcherWanted(ctx context.Context, cfg config.AppConfig, flags features.Flags) bool {
-	return cfg.AppHostingEnabled && features.Enabled(ctx, flags, features.Pipeline)
-}
-
-// startImageWatcher runs auto-deploy (EXC-542) on the leading replica.
-func startImageWatcher(cfg config.AppConfig, flags features.Flags, sqlStore storage.PlatformStore, deploys *service.AppDeployService) func() {
-	if !imageWatcherWanted(context.Background(), cfg, flags) || sqlStore == nil || deploys == nil {
-		return func() {
-			// no app hosting, pipeline dark or no platform store: nothing to watch
-		}
-	}
-	lock := leaderLock(sqlStore, appImageWatchLockID)
-	watcher := service.NewImageWatcher(apphost.NewPostgresAppStore(sqlStore.DB()), deploys, appImageWatchInterval)
-	return watcher.Start(context.Background(), service.NewLeadership(lock), appImageWatchTick)
-}
-
 // allowListRoutes mounts the allow-list even before its service is wired,
 // answering 503 until it is.
 func (d *handlerDeps) allowListRoutes() func(chi.Router) {
@@ -740,68 +694,6 @@ func studioURL(cfg config.AppConfig) string {
 		}
 	}
 	return ""
-}
-
-// functionCronLockID is the advisory lock the cron half of the function
-// scheduler leads on. Cron enqueues are decided from last_enqueued_at, not
-// claimed with a row lock, so two replicas walking the registry in the same
-// minute would both insert; the task half needs no lock (FOR UPDATE SKIP
-// LOCKED already keeps two workers off one row).
-const functionCronLockID int64 = 0x6168_0acb_5c7a_11e6
-
-// startFunctionScheduler boots the per-project sweep that drains deferred
-// tasks and enqueues due cron jobs. Both live in each tenant's own database
-// — the runtime writes them there — so the sweep walks every servable
-// project rather than a single pool. An enabled scheduler that cannot be
-// fully wired stops the process instead of running nothing.
-func startFunctionScheduler(
-	cfg config.AppConfig,
-	sqlStore storage.PlatformStore,
-	fnHandler *handler.FunctionHandler,
-	projectDB *projectdb.Opener,
-) *bootstrap.SchedulerHandles {
-	boot := bootstrap.SchedulerBootConfig{
-		Enabled:          legacyFunctionSweepRuns(cfg),
-		PollInterval:     cfg.SchedulerPollInterval,
-		CronPollInterval: cfg.SchedulerCronInterval,
-		CronLeader:       service.NewLeadership(leaderLock(sqlStore, functionCronLockID)),
-		Limits:           schedulerLimits(cfg),
-	}
-	if fnHandler != nil {
-		boot.Invoker = fnHandler.SchedulerInvoker()
-		boot.Functions = fnHandler.SchedulerFunctions()
-	}
-	if projectDB != nil {
-		boot.Projects = projectDB.ServableProjectIDs
-		boot.ProjectDB = projectDB.OpenScheduler
-	}
-	handles, err := bootstrap.StartScheduler(context.Background(), boot)
-	if err != nil {
-		log.Fatalf("function scheduler: %v", err)
-	}
-	if handles.Started() {
-		log.Printf("Function scheduler started (poll=%v, cronPoll=%v)",
-			cfg.SchedulerPollInterval, cfg.SchedulerCronInterval)
-	} else {
-		log.Println("Function scheduler disabled via EXCALIBASE_SCHEDULER_ENABLED")
-	}
-	return handles
-}
-
-// schedulerLimits carries the operator's bounds on tenant-written work into
-// the sweep.
-func schedulerLimits(cfg config.AppConfig) scheduler.Limits {
-	return scheduler.Limits{
-		Batch:              cfg.SchedulerBatch,
-		ProjectConcurrency: cfg.SchedulerProjectConcurrency,
-		GlobalConcurrency:  cfg.SchedulerGlobalConcurrency,
-		MaxArgsBytes:       cfg.SchedulerMaxArgsBytes,
-		MaxAttempts:        cfg.SchedulerMaxAttempts,
-		CronMinInterval:    cfg.CronMinInterval,
-		CronMaxJobs:        cfg.CronMaxJobsPerProject,
-		ProjectTimeout:     cfg.SchedulerProjectTimeout,
-		ClaimLease:         cfg.SchedulerClaimLease,
-	}
 }
 
 // handlerDeps groups all wired handlers + middleware used during route mounting.
@@ -1008,127 +900,6 @@ func newPermissionHandler(cfg config.AppConfig, sqlStore storage.PlatformStore, 
 	live := permissions.NewProjectDatabase(projectDB,
 		schema.NewIntrospector().WithStatementTimeout(cfg.ProjectDBStatementTimeout))
 	return handler.NewPermissionHandler(sqlStore.Permissions(), projects, live)
-}
-
-// startFunctionReplayer boots the EXC-337 cold-start replay loop: it polls
-// every project's Deno runtime and re-deploys the project's functions from
-// the store whenever the runtime reports a new bootId (pod restart). Returns
-// a stop function that blocks until the loop has exited. Disable with
-// EXCALIBASE_FN_REPLAY_ENABLED=false; tune with EXCALIBASE_FN_REPLAY_POLL_MS.
-func startFunctionReplayer(appCfg config.AppConfig, fnHandler *handler.FunctionHandler) func() {
-	noop := func() {
-		// nothing started, nothing to stop
-	}
-	if !appCfg.FnReplayEnabled {
-		log.Println("Function replay disabled via EXCALIBASE_FN_REPLAY_ENABLED")
-		return noop
-	}
-	cfg := edgefn.ReplayConfig{Interval: appCfg.FnReplayPollInterval}
-	replayer, err := fnHandler.NewReplayer(cfg)
-	if err != nil {
-		log.Printf("WARN: function replay disabled: %v", err)
-		return noop
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		replayer.Run(ctx)
-	}()
-	log.Printf("Function replay on runtime cold start enabled (poll every %s)", cfg.Interval)
-	return func() {
-		cancel()
-		<-done
-	}
-}
-
-// buildFunctionStore picks where tenant function source lives. Cloud mode uses
-// the platform Postgres store: STORAGE_PATH is an emptyDir in the AIO chart, so
-// the filesystem layout loses every tenant's code on pod restart, reschedule, or
-// scale-to-zero (EXC-333). Self-hosted/dev keeps the filesystem store.
-func buildFunctionStore(cfg config.AppConfig, sqlStore storage.PlatformStore) edgefn.Store {
-	if cfg.IsCloud() {
-		if pg, ok := sqlStore.(*pgstore.Store); ok {
-			log.Println("Cloud mode: edge functions stored in platform Postgres")
-			return edgefn.NewPostgresFunctionStore(pg.DB())
-		}
-		log.Println("WARN: cloud mode without a Postgres platform store — " +
-			"edge functions fall back to STORAGE_PATH and will NOT survive a pod restart")
-	}
-	return edgefn.NewFunctionStore(cfg.StoragePath)
-}
-
-// buildFunctionHandler wires the edge-function handler with stores + runtime client.
-func buildFunctionHandler(
-	cfg config.AppConfig,
-	vc vaultclient.VaultClient,
-	store storage.InstanceStore,
-	sqlStore storage.PlatformStore,
-	k8sClient k8s.KubeClient,
-	projectDB *projectdb.Opener,
-	singleHostApps *dockerapps.Runtime,
-) *handler.FunctionHandler {
-	fnStore := buildFunctionStore(cfg, sqlStore)
-	fnSecrets := edgefn.NewSecretsStore(vc)
-	fnClient := edgefn.NewRuntimeClient(cfg.DenoRuntimeURL, cfg.DenoRuntimeSecret)
-	fnHandler := handler.NewFunctionHandler(fnStore, fnSecrets, fnClient, store, sqlStore, cfg.PublicBaseURL)
-	fnHandler.SetOrgGuard(newOrgGuard(store, sqlStore))
-	fnHandler.SetContainerGate(newTrustGate(cfg, store, sqlStore))
-	wireFunctionFreeLimits(cfg, fnHandler, store, sqlStore, egressCapsOf(cfg, sqlStore))
-	if pg, ok := sqlStore.(*pgstore.Store); ok {
-		fnHandler.SetRuntimeBudget(pg)
-		recordFunctionRuntimes(cfg, pg, fnStore)
-	}
-	if cfg.ProvisionerMode != "docker" {
-		fnHandler.SetK8sClient(k8sClient, cfg.DenoRuntimeImage, cfg.DenoRuntimeSecret)
-		fnHandler.SetRuntimeProvisioningURL(cfg.DenoProvisioningURL)
-		fnHandler.SetRuntimeEdge(edgePeer(cfg))
-		fnHandler.SetRuntimeCiliumFQDN(cfg.FunctionEgressByName())
-		fnHandler.SetRuntimeClass(cfg.AppRuntimeClass)
-	} else {
-		wireSingleHostFunctionRuntime(cfg, fnHandler, singleHostApps)
-	}
-	fnHandler.SetVault(vc)
-	fnHandler.SetFeatures(cfg.Features())
-	// Without this resolver a deploy stores the declared schema and never
-	// applies it, and schema/apply answers 503 — the platform's own way of
-	// opening a project database is the one wired here.
-	if projectDB != nil {
-		fnHandler.SetProjectDBFn(projectDB.Open)
-		fnHandler.SetSchedulerDBFn(projectDB.OpenScheduler)
-	}
-	fnHandler.SetAutoMigrate(cfg.AutoMigrate)
-	// EXC-11: end-user tokens must name this project in their aud claim.
-	fnHandler.SetAudienceRequirement(cfg.JWTRequireAud, cfg.JWTAudPrefix)
-	wireFunctionEgress(cfg, sqlStore, fnHandler)
-	// Public functions answer browsers from the project's own CORS allowlist;
-	// without the store no origin is granted.
-	if corsStore, ok := sqlStore.(storage.ProjectCorsStore); ok {
-		fnHandler.SetCorsStore(corsStore)
-	} else {
-		log.Println("WARN: no Postgres platform store — browsers get no CORS grant for project functions")
-	}
-	return fnHandler
-}
-
-// wireFunctionEgress attaches the per-project outbound allowlist store and the
-// operator default list (EXC-348). The store is the platform Postgres in every
-// mode; a malformed EXCALIBASE_FN_EGRESS_DEFAULT_HOSTS stops the server rather
-// than silently widening (or narrowing) every project's egress.
-func wireFunctionEgress(cfg config.AppConfig, sqlStore storage.PlatformStore, fnHandler *handler.FunctionHandler) {
-	if pg, ok := sqlStore.(*pgstore.Store); ok {
-		fnHandler.SetEgressStore(edgefn.NewPostgresEgressStore(pg.DB()))
-	} else {
-		log.Println("WARN: no Postgres platform store — the edge-function egress allowlist API is unavailable")
-	}
-	defaults, err := edgefn.ParseEgressHostList(cfg.FnEgressDefaultHosts)
-	if err != nil {
-		log.Fatalf("EXCALIBASE_FN_EGRESS_DEFAULT_HOSTS: %v", err)
-	}
-	if len(defaults) > 0 {
-		log.Printf("Edge functions: operator egress default = %v", defaults)
-	}
-	fnHandler.SetEgressDefaults(defaults)
 }
 
 // newAIActivityHandler serves the MCP activity feed; revoking from it needs
@@ -1387,33 +1158,9 @@ func newAppHandler(cfg config.AppConfig, store storage.InstanceStore, sqlStore s
 	return h
 }
 
-// newProxyGuard refuses proxy and VPN nodes on every app path and records each refusal (EXC-755).
-func newProxyGuard(cfg config.AppConfig, audit abuse.AuditWriter) *abuse.AppGuard {
-	guard := abuse.NewAppGuard(cfg.Features(), audit)
-	if tables, ok := audit.(codeLoadTables); ok {
-		guard.WithCodeLoadSink(newCodeLoadReviews(tables, tables, behaviour.Rules{MuteDays: cfg.Behaviour.MuteDays, GrowthFactor: cfg.Behaviour.GrowthFactor}))
-	} else {
-		log.Printf("app guard: the platform store keeps no review tables; refused environments are audited but not reviewed")
-	}
-	return guard
-}
-
 // newSignupGuard refuses throwaway mail and floods of sign-ups from one network (EXC-755).
 func newSignupGuard(cfg config.AppConfig, counter ratelimit.Counter) *abuse.SignupGuard {
 	return abuse.NewSignupGuard(cfg.Features(), abuse.NewEmailPolicy(nil), counter, cfg.SignupsPerHour)
-}
-
-func newAppSecretHandler(cfg config.AppConfig, sqlStore storage.PlatformStore, vc vaultclient.VaultClient) *handler.AppSecretHandler {
-	h := handler.NewAppSecretHandler(apphost.NewPostgresAppStore(sqlStore.DB()), vc)
-	h.SetProxyGuard(newProxyGuard(cfg, sqlStore))
-	return h
-}
-
-func newAppDeployHandler(deploys handler.AppDeployer, flags features.Flags, deployWait time.Duration) *handler.AppDeployHandler {
-	h := handler.NewAppDeployHandler(deploys)
-	h.SetFeatures(flags)
-	h.SetDeployWait(deployWait)
-	return h
 }
 
 func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
@@ -2822,14 +2569,6 @@ func newListeners(cfg config.AppConfig, router http.Handler) (public, internal *
 	return public, internal
 }
 
-// releaseDeployClaims is what a stopping replica does with the deploys it watches.
-func releaseDeployClaims(deploys *service.AppDeployService) func() {
-	if deploys == nil {
-		return func() { /* no app hosting here: no claims to give up */ }
-	}
-	return deploys.ReleaseClaims
-}
-
 // startServer serves both listeners until SIGTERM or interrupt, then drains:
 // /readyz fails first, then each listener finishes its in-flight requests (up
 // to cfg.ShutdownTimeout). It returns after a clean stop so runServer's
@@ -3149,12 +2888,6 @@ func dbBindAddr(cfg config.AppConfig) string {
 		return "0.0.0.0"
 	}
 	return "127.0.0.1"
-}
-
-// appsWaitForHostFirewall says whether apps are held until the host firewall is healthy;
-// HOST_FIREWALL=off turns that off.
-func appsWaitForHostFirewall(cfg config.AppConfig) bool {
-	return cfg.HostFirewallContainer != "" && os.Getenv("HOST_FIREWALL") != "off"
 }
 
 func buildProvisionerFactory(cfg config.AppConfig, k8sClient k8s.KubeClient, sqlStore storage.PlatformStore) (*provisioner.Factory, provisioner.DockerClient) {
