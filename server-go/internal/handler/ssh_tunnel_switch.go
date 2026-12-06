@@ -22,6 +22,10 @@ import (
 const (
 	auditSSHTunnelSwitchUpdate = "ssh_tunnel.switch.update"
 	maxSSHTunnelSwitchBody     = 1024
+	// errSSHTunnelSwitchAdminOnly answers a change from below the admin rung.
+	errSSHTunnelSwitchAdminOnly = "only an admin of the project can change the SSH tunnel switch"
+	sshTunnelEnabledField       = "enabled"
+	sshTunnelExceptionField     = "tunnelIgnoresAllowList"
 )
 
 // SSHTunnelSwitches is the slice of the store this handler uses.
@@ -79,12 +83,12 @@ func (h *SSHTunnelSwitchHandler) put(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !callerMayChangeDBEndpoint(r) {
-		httpError(w, "forbidden", http.StatusForbidden)
+		httpError(w, errSSHTunnelSwitchAdminOnly, http.StatusForbidden)
 		return
 	}
 	user := auth.GetUser(r.Context())
 	if user == nil || user.ID == "" {
-		httpError(w, "unauthorized", http.StatusUnauthorized)
+		httpError(w, errUnauthorized, http.StatusUnauthorized)
 		return
 	}
 	want, err := decodeSSHTunnelSwitch(w, r)
@@ -103,9 +107,8 @@ func (h *SSHTunnelSwitchHandler) put(w http.ResponseWriter, r *http.Request) {
 
 // project is the path's project id, once the handler has a store to ask.
 func (h *SSHTunnelSwitchHandler) project(w http.ResponseWriter, r *http.Request) (string, bool) {
-	projectID := chi.URLParam(r, "projectId")
-	if !isValidID(projectID) {
-		httpError(w, "invalid projectId", http.StatusBadRequest)
+	projectID, ok := allowListProject(w, r)
+	if !ok {
 		return "", false
 	}
 	if h.switches == nil {
@@ -149,17 +152,17 @@ func (h *SSHTunnelSwitchHandler) record(r *http.Request, projectID string, asked
 	if h.audit == nil {
 		return
 	}
-	details := map[string]any{"enabled": asked.Enabled, "tunnelIgnoresAllowList": asked.IgnoresAllowList, "outcome": "saved",
+	details := map[string]any{sshTunnelEnabledField: asked.Enabled, sshTunnelExceptionField: asked.IgnoresAllowList, auditKeyOutcome: outcomeSaved,
 		"previousEnabled": previous.Enabled, "previousTunnelIgnoresAllowList": previous.IgnoresAllowList}
 	if failure != nil {
-		details = map[string]any{"enabled": asked.Enabled, "tunnelIgnoresAllowList": asked.IgnoresAllowList, "outcome": "refused"}
+		details = map[string]any{sshTunnelEnabledField: asked.Enabled, sshTunnelExceptionField: asked.IgnoresAllowList, auditKeyOutcome: outcomeRefused}
 	}
 	encoded, _ := json.Marshal(details)
 	now := time.Now()
 	entry := &domain.AuditEntry{UserID: actorID(r), Action: auditSSHTunnelSwitchUpdate, Resource: "ssh_tunnel",
 		ResourceID: projectID, ProjectID: projectID, Details: string(encoded), IPAddress: clientIP(r), Timestamp: &now}
 	if err := h.audit.LogAudit(r.Context(), entry); err != nil {
-		log.Printf("ERROR: audit %s on %s: %v", auditSSHTunnelSwitchUpdate, safeLog(projectID), err)
+		log.Printf(auditFailureFormat, auditSSHTunnelSwitchUpdate, safeLog(projectID), err)
 	}
 }
 
