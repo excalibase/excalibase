@@ -47,6 +47,7 @@ func appMoreRouteCases() []routeCase {
 	return []routeCase{
 		routeSetAppSecret(),
 		routeRedeployApp(),
+		routeSwitchBackApp(),
 		routeListAppDomains(),
 		routeAddAppDomain(),
 		routeVerifyAppDomain(),
@@ -90,6 +91,38 @@ func routeRedeployApp() routeCase {
 			deploy, _ := out["deploy"].(map[string]any)
 			if deploy["id"] != "d2" || deploy["redeployOf"] != "d1" || deploy["status"] != "pending" || deploy["url"] != "https://web.example.test" {
 				t.Fatalf("deploy = %v", deploy)
+			}
+			for _, hidden := range []string{"plantedSecret", "nested", "spec", "createdBy"} {
+				if _, ok := deploy[hidden]; ok {
+					t.Errorf("deploy carries %s: %v", hidden, deploy)
+				}
+			}
+		},
+	}
+}
+
+var blueGreenOn = []features.Feature{features.AppBlueGreen}
+
+func routeSwitchBackApp() routeCase {
+	until := appNow.Add(15 * time.Minute)
+	served := apphost.Deploy{ID: "d1", AppID: "web", ProjectID: testProjectA, Revision: 3, Image: "ghcr.io/a/web:1", Kind: "deploy", Status: "succeeded", CreatedAt: appNow,
+		Spec: apphost.DeploySpec{URL: "https://web.example.test", Report: &apphost.DeployReport{Strategy: &apphost.StrategyReport{
+			Kind: apphost.StrategyBlueGreen, Phase: apphost.PhaseStandby, StandbyUntil: &until, StandbyDeployID: "d2"}}}}
+	return routeCase{
+		name: "switch_back_app", tool: "switch_back_app", features: blueGreenOn,
+		args: map[string]any{"project_id": testProjectA, "app_id": "web", "deploy_id": "d1"},
+		setup: func(f *fakeRoutes) {
+			f.on(http.MethodGet, projectsA+"/apps/web/", 200, `{"id":"web","name":"web","image":"ghcr.io/a/web:2","port":8080,"replicas":2,"version":7}`)
+			f.on(http.MethodPost, projectsA+"/apps/web/switch-back", 200, realJSON(served, plantedFields))
+		},
+		expect: []string{"GET " + projectsA + "/apps/web/", "POST " + projectsA + "/apps/web/switch-back"},
+		check: func(t *testing.T, calls []recordedCall, out map[string]any) {
+			if calls[1].Body != `{"deployId":"d1"}` || calls[1].Header.Get("If-Match") != "7" {
+				t.Errorf("body %s, If-Match %q: the switch is made at the version read", calls[1].Body, calls[1].Header.Get("If-Match"))
+			}
+			deploy, _ := out["deploy"].(map[string]any)
+			if deploy["id"] != "d1" || deploy["url"] != "https://web.example.test" || out["standbyDeployId"] != "d2" || out["standbyUntil"] == nil {
+				t.Fatalf("out = %v", out)
 			}
 			for _, hidden := range []string{"plantedSecret", "nested", "spec", "createdBy"} {
 				if _, ok := deploy[hidden]; ok {

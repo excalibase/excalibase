@@ -220,6 +220,29 @@ type Deploy struct {
 	Fenced func() bool `json:"-"`
 }
 
+// SlotDeployID is the id the copies of this deploy carry in the cluster. A switch back records a new entry
+// for the version it sends traffic to, but that version's copies keep the id of the deploy that made them.
+func (d *Deploy) SlotDeployID() string {
+	report := d.Spec.Report
+	if report != nil && report.Strategy != nil && report.Strategy.SwitchedBackAt != nil && d.RedeployOf != "" {
+		return d.RedeployOf
+	}
+	return d.ID
+}
+
+// WithConfig is the app as it is when it runs config: every setting a deploy freezes follows the config,
+// while the app's identity, status, disk and version stay.
+func (a *App) WithConfig(config DeployConfig) *App {
+	followed := config.ToApp(a.ID, a.ProjectID, a.Name)
+	merged := *a
+	merged.Image, merged.Env, merged.Port, merged.Internal = followed.Image, followed.Env, followed.Port, followed.Internal
+	merged.InternalPorts, merged.Egress, merged.HealthCheckPath = followed.InternalPorts, followed.Egress, followed.HealthCheckPath
+	merged.Args, merged.Replicas, merged.Tier = followed.Args, followed.Replicas, followed.Tier
+	merged.PreDeployCommand, merged.PreDeployTimeoutSeconds = followed.PreDeployCommand, followed.PreDeployTimeoutSeconds
+	merged.DeployTimeoutSeconds, merged.DeployStrategy, merged.StandbyMinutes = followed.DeployTimeoutSeconds, followed.DeployStrategy, followed.StandbyMinutes
+	return &merged
+}
+
 // EnvSummaries lists names and kinds only, never values.
 func EnvSummaries(env []EnvVar) []EnvSummary {
 	out := make([]EnvSummary, len(env))
