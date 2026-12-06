@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiErrorMessage } from '../../api/apps';
 import {
   useAppPreviewSettings,
@@ -74,6 +74,7 @@ function Card({ projectId, appId, canDevelop, canAdmin }: Props) {
   const [restoreFor, setRestoreFor] = useState<string | null>(null);
   const [headingFocus, setHeadingFocus] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
+  const restored = useCallback(() => setRestoreFor(null), []);
   useEffect(() => {
     if (headingFocus > 0) heading.current?.focus();
   }, [headingFocus]);
@@ -119,7 +120,7 @@ function Card({ projectId, appId, canDevelop, canAdmin }: Props) {
                   setConfirming(preview.id);
                 }}
                 restoreFocus={restoreFor === preview.id}
-                onRestored={() => setRestoreFor(null)}
+                onRestored={restored}
                 onCancel={() => setConfirming(null)}
                 onConfirm={() =>
                   remove.mutate(preview.id, {
@@ -162,12 +163,17 @@ function PreviewRow({ preview, canDevelop, confirming, busy, restoreFocus, onRes
   // The confirm takes focus on Cancel, the safe choice, and gives it back to Remove when it is dismissed.
   useEffect(() => {
     if (confirming) cancelButton.current?.focus();
-    else if (handBack.current || restoreFocus) {
+    else if (handBack.current) {
       handBack.current = false;
       removeButton.current?.focus();
-      if (restoreFocus) onRestored();
     }
-  }, [confirming, restoreFocus, onRestored]);
+  }, [confirming]);
+  // A failed removal hands focus back once; keyed on its own so a refetch never moves focus.
+  useEffect(() => {
+    if (!restoreFocus) return;
+    removeButton.current?.focus();
+    onRestored();
+  }, [restoreFocus, onRestored]);
   return (
     <li className="flex flex-wrap items-center justify-between gap-2 py-2" data-testid={`app-preview-${preview.id}`}>
       <div className="min-w-0 space-y-0.5">

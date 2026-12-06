@@ -48,12 +48,15 @@ function serve(data: AppPreviewSettings | Error, featureOn = true) {
 
 function renderCard({ canDevelop = true, canAdmin = false } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
-    <QueryClientProvider client={client}>
-      <AppPreviews projectId="proj-1" appId="app-1" canDevelop={canDevelop} canAdmin={canAdmin} />
-      <AppPreviewVariables projectId="proj-1" appId="app-1" canAdmin={canAdmin} />
-    </QueryClientProvider>,
-  );
+  return {
+    client,
+    ...render(
+      <QueryClientProvider client={client}>
+        <AppPreviews projectId="proj-1" appId="app-1" canDevelop={canDevelop} canAdmin={canAdmin} />
+        <AppPreviewVariables projectId="proj-1" appId="app-1" canAdmin={canAdmin} />
+      </QueryClientProvider>,
+    ),
+  };
 }
 
 const refusal = (status: number, error: string) => ({ response: { status, data: { error } } });
@@ -228,6 +231,20 @@ describe('AppPreviews', () => {
         expect(screen.getByRole('button', { name: /Remove the preview of pull request #7/ })).toHaveFocus(),
       );
     });
+  });
+
+  test('a refetch with the confirm open leaves focus where the person put it', async () => {
+    serve(overview());
+    const { client } = renderCard();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /Remove the preview of pull request #7/ }));
+    const confirm = screen.getByRole('button', { name: 'Confirm remove' });
+    confirm.focus();
+    expect(confirm).toHaveFocus();
+    serve(overview({ used: 2 }));
+    await client.invalidateQueries({ queryKey: ['app-previews', 'proj-1', 'app-1'] });
+    await screen.findByText('2 of 3 previews in use across the project');
+    expect(confirm).toHaveFocus();
   });
 
   test('while one removal is pending the other rows cannot start theirs, and a new confirm clears the old error', async () => {
