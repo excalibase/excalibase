@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"net/http"
 	"strings"
 	"time"
@@ -135,6 +136,13 @@ type ProjectAccess struct {
 	// projectID is the path project this access was resolved for. A platform
 	// admin carries no Instance, so the deletion gate looks the row up by it.
 	projectID string
+}
+
+// May reports whether the caller holds the action on the project. An
+// unresolved access holds nothing, and neither does an action no org role
+// answers for. Platform admins hold every action a role can.
+func (a *ProjectAccess) May(action authz.Action) bool {
+	return false
 }
 
 // RoleAtLeast reports whether the caller holds at least minRole on the

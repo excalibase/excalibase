@@ -32,6 +32,7 @@ const (
 	ProjectList                  Action = "project:List"
 	ProjectListAiActivity        Action = "project:ListAiActivity"
 	ProjectRevokeAiToken         Action = "project:RevokeAiToken"
+	ProjectRevokeMemberAiToken   Action = "project:RevokeMemberAiToken"
 	ProjectSetDeletionProtection Action = "project:SetDeletionProtection"
 )
 
@@ -39,7 +40,9 @@ const (
 const (
 	DatabaseAddToProject          Action = "database:AddToProject"
 	DatabaseCreate                Action = "database:Create"
+	DatabaseCreateLoginRole       Action = "database:CreateLoginRole"
 	DatabaseCreateReadLogin       Action = "database:CreateReadLogin"
+	DatabaseCreateServiceKey      Action = "database:CreateServiceKey"
 	DatabaseCreateSDKKey          Action = "database:CreateSDKKey"
 	DatabaseDelete                Action = "database:Delete"
 	DatabaseEnableAudit           Action = "database:EnableAudit"
@@ -140,6 +143,7 @@ const (
 	AppManagePreviews            Action = "app:ManagePreviews"
 	AppManageRegistryCredentials Action = "app:ManageRegistryCredentials"
 	AppPause                     Action = "app:Pause"
+	AppReadEnvValues             Action = "app:ReadEnvValues"
 	AppResizeDisk                Action = "app:ResizeDisk"
 	AppRotatePullCredential      Action = "app:RotatePullCredential"
 	AppSetNetwork                Action = "app:SetNetwork"

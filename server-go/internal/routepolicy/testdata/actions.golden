@@ -425,3 +425,7 @@ DELETE	/api/vault/secrets/*	platform:ManageVault	platform:view_credentials
 GET	/api/vault/secrets/*	platform:ReadVaultSecret	platform:view_credentials
 PUT	/api/vault/secrets/*	platform:ManageVault	platform:view_credentials
 POST	/api/vault/unseal	platform:ManageVault	platform:view_credentials
+CHECK	in a handler	app:ReadEnvValues	developer
+CHECK	in a handler	database:CreateLoginRole	admin
+CHECK	in a handler	database:CreateServiceKey	admin
+CHECK	in a handler	project:RevokeMemberAiToken	admin
