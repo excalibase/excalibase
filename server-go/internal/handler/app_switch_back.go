@@ -65,8 +65,8 @@ func (h *AppSwitchBackHandler) SwitchBack(w http.ResponseWriter, r *http.Request
 	}
 	origin := apphost.DeployOrigin{Actor: actorID(r), Source: deploySource(r)}
 	result, err := h.switcher.SwitchBackApp(r.Context(), projectID, appID, body.DeployID, version, origin)
-	if result.Deploy != nil && result.Moved {
-		h.auditSwitchBack(r, appID, result.Deploy)
+	if result.Moved {
+		h.auditSwitchBack(r, appID, result)
 	}
 	if err != nil {
 		writeSwitchBackError(w, err)
@@ -94,7 +94,7 @@ func writeSwitchBackError(w http.ResponseWriter, err error) {
 		httpError(w, errNotFound, http.StatusNotFound)
 	case errors.Is(err, apphost.ErrAppVersionConflict):
 		httpError(w, err.Error(), http.StatusPreconditionFailed)
-	case errors.Is(err, service.ErrSwitchBackNoStandby), errors.Is(err, service.ErrSwitchBackExpired),
+	case errors.Is(err, service.ErrSwitchBackNoStandby), errors.Is(err, service.ErrSwitchBackExpired), errors.Is(err, service.ErrSwitchBackTooOften),
 		errors.Is(err, service.ErrSwitchBackDeployRunning), errors.Is(err, service.ErrSwitchBackShapeDiffers),
 		errors.Is(err, service.ErrProjectOperationRunning), errors.Is(err, storage.ErrProjectBusy), errors.Is(err, apphost.ErrAppBusy):
 		httpError(w, err.Error(), http.StatusConflict)
@@ -109,16 +109,19 @@ func writeSwitchBackError(w http.ResponseWriter, err error) {
 }
 
 // auditSwitchBack records which deploy took traffic from which, and the history entry that now stands for it.
-// It runs whenever traffic moved, including a switch whose route could not be written.
-func (h *AppSwitchBackHandler) auditSwitchBack(r *http.Request, appID string, deploy *apphost.Deploy) {
+// It runs whenever traffic moved, including a switch whose route could not be written or whose record failed
+// (outcome unrecorded, with no entry): the audit is how such a move is found.
+func (h *AppSwitchBackHandler) auditSwitchBack(r *http.Request, appID string, result service.SwitchBackResult) {
 	if h.audit == nil {
 		return
 	}
-	from := ""
-	if report := deploy.Spec.Report; report != nil && report.Strategy != nil {
-		from = report.Strategy.StandbyDeployID
+	details := map[string]string{"from": result.From, "to": result.To, "outcome": "recorded"}
+	if result.Deploy != nil {
+		details["entry"] = result.Deploy.ID
+	} else {
+		details["outcome"] = "unrecorded"
 	}
-	details, err := json.Marshal(map[string]string{"from": from, "to": deploy.RedeployOf, "entry": deploy.ID})
+	encoded, err := json.Marshal(details)
 	if err != nil {
 		log.Printf("ERROR: audit app.switch_back on %s: %v", appID, err)
 		return
@@ -126,7 +129,7 @@ func (h *AppSwitchBackHandler) auditSwitchBack(r *http.Request, appID string, de
 	now := time.Now()
 	entry := &domain.AuditEntry{
 		Action: "app.switch_back", Resource: "app", ResourceID: appID, ProjectID: chi.URLParam(r, snapshotProjectParam),
-		Details: string(details), IPAddress: clientIP(r), Timestamp: &now, UserID: actorID(r),
+		Details: string(encoded), IPAddress: clientIP(r), Timestamp: &now, UserID: actorID(r),
 	}
 	if err := h.audit.LogAudit(r.Context(), entry); err != nil {
 		log.Printf("ERROR: audit app.switch_back on %s: %v", appID, err)

@@ -132,7 +132,14 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
 	return tx.Commit()
 }
 
-func (s *PostgresDeployStore) RecordSwitch(switched *Deploy) error {
+func (s *PostgresDeployStore) RecordSwitch(record SwitchRecord) error {
+	switched := record.Entry
+	if switched == nil || record.App == nil {
+		return fmt.Errorf("a switch is recorded with its entry and the app that follows it")
+	}
+	if err := record.App.Validate(); err != nil {
+		return err
+	}
 	if switched.Kind != DeployKindDeploy || switched.Status != DeployStatusSucceeded || switched.FinishedAt == nil || switched.RedeployOf == "" {
 		return fmt.Errorf("a switch is recorded as a finished %s entry that names the deploy it went back to", DeployKindDeploy)
 	}
@@ -170,7 +177,28 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
 		nullIfEmpty(switched.Source), nullIfEmpty(switched.CommitSHA), nullIfEmpty(switched.ImageRef), nullIfEmpty(switched.Digest)); err != nil {
 		return fmt.Errorf("record switch: %w", err)
 	}
+	if err := retireReport(tx, record.RetiredID, record.RetiredReport); err != nil {
+		return err
+	}
+	if err := updateAppInTx(tx, s.budget, record.App, record.ExpectedVersion); err != nil {
+		return err
+	}
 	return tx.Commit()
+}
+
+// retireReport rewrites the report of the entry whose copies stopped serving, in the switch's transaction.
+func retireReport(tx *sql.Tx, id string, report *DeployReport) error {
+	if id == "" || report == nil {
+		return nil
+	}
+	encoded, err := json.Marshal(report)
+	if err != nil {
+		return fmt.Errorf("marshal deploy report: %w", err)
+	}
+	if _, err := tx.Exec(`UPDATE app_deploys SET spec = jsonb_set(spec, '{report}', $2::jsonb, true) WHERE id = $1`, id, encoded); err != nil {
+		return fmt.Errorf("retire the entry that stopped serving: %w", err)
+	}
+	return nil
 }
 
 func lockResumingApp(tx *sql.Tx, projectID, appID string) error {

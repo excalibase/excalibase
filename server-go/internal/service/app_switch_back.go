@@ -1,9 +1,7 @@
 package service
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -32,6 +30,8 @@ var (
 	// ErrSwitchBackShapeDiffers: the two versions differ in port, internal ports, egress or database references,
 	// which the shared Service and policies are written from.
 	ErrSwitchBackShapeDiffers = errors.New("the two versions differ in port, internal ports, egress or database references: deploy that version again instead")
+	// ErrSwitchBackTooOften: the window already holds the most switches it may.
+	ErrSwitchBackTooOften = errors.New("switched too often in this standby window: deploy again to switch more")
 	// ErrSwitchBackRouteNotWritten: traffic moved but the route (Ingress, certificate) could not be written.
 	ErrSwitchBackRouteNotWritten = errors.New("traffic moved back but its route could not be written: switch back again to write it")
 )
@@ -39,9 +39,16 @@ var (
 // SwitchBackResult is the version that serves after a switch, and whether this call moved or recorded
 // anything: a retry that finds the work done answers the same version with Moved false.
 type SwitchBackResult struct {
+	// Deploy is the history entry for the version that serves; nil when traffic moved but it was not recorded.
 	Deploy *apphost.Deploy
 	Moved  bool
+	// From and To are the deploys whose copies stopped and started serving, set whenever Moved.
+	From, To string
 }
+
+// maxSwitchesPerWindow bounds the history entries one standby window can make, so switching back and forth
+// cannot push the real deploys out of the keep list and the rollback window.
+const maxSwitchesPerWindow = 10
 
 // SwitchBackApp sends the app's traffic back to the deploy whose copies stay warm in the other slot, inside
 // its standby window. It takes the app's lease, so no deploy, pause or deletion runs beside it, and it moves
@@ -124,10 +131,7 @@ func (s *AppDeployService) switchBackUnderLease(ctx context.Context, app *apphos
 		return SwitchBackResult{}, routeErr
 	}
 	result, err := s.recordSwitchBack(app, pair, origin)
-	if err != nil {
-		return SwitchBackResult{}, errors.Join(routeErr, err)
-	}
-	return result, routeErr
+	return result, errors.Join(routeErr, err)
 }
 
 // readStandbyPair reads what serves and what is warm, and refuses unless the warm one is the deploy asked for,
@@ -159,7 +163,19 @@ func (s *AppDeployService) readStandbyPair(ctx context.Context, app *apphost.App
 	if pair.warm, err = s.deployByID(app, targetID); err != nil {
 		return standbyPair{}, err
 	}
-	return pair.checked(now)
+	if pair, err = pair.checked(now); err != nil {
+		return standbyPair{}, err
+	}
+	if pair.stage == stageToMove {
+		switches, err := s.switchesInWindow(app, pair.until)
+		if err != nil {
+			return standbyPair{}, fmt.Errorf("count the switches of this window: %w", err)
+		}
+		if switches >= maxSwitchesPerWindow {
+			return standbyPair{}, ErrSwitchBackTooOften
+		}
+	}
+	return pair, nil
 }
 
 // locate says how far the switch to targetID has got, from the slots and the newest entry. state.Live is
@@ -261,26 +277,30 @@ func (s *AppDeployService) moveTrafficBack(ctx context.Context, run slotDeploy, 
 	return fmt.Errorf("switch traffic back: %w", err)
 }
 
-// recordSwitchBack writes the switch down once traffic moved: a new entry in the history for the version
-// that serves, with the standby that undoes it; the entry that stopped serving is retired; and the app
-// record follows the version that serves, so the next edit or resize starts from what runs.
+// recordSwitchBack writes the switch down once traffic moved, in one transaction: a new entry in the history
+// for the version that serves, with the standby that undoes it; the entry that stopped serving retired; and
+// the app record following the version that serves, so the next edit or resize starts from what runs. A switch
+// the history already holds writes nothing, so a retry never undoes an edit made since.
 func (s *AppDeployService) recordSwitchBack(app *apphost.App, pair standbyPair, origin apphost.DeployOrigin) (SwitchBackResult, error) {
-	switched := pair.serving
-	moved := pair.stage != stageRecorded
-	if moved {
-		var err error
-		if switched, err = s.writeSwitchEntry(pair, origin); err != nil {
-			return SwitchBackResult{}, err
-		}
-		s.saveReport(pair.serving, reportWithStrategy(pair.serving, apphost.StrategyReport{Kind: apphost.StrategyBlueGreen, Phase: apphost.PhaseRetired}))
+	if pair.stage == stageRecorded {
+		return SwitchBackResult{Deploy: pair.serving}, nil
 	}
-	if err := s.appFollows(app, pair.warm); err != nil {
-		return SwitchBackResult{Deploy: switched, Moved: moved}, err
+	moved := SwitchBackResult{Moved: true, From: pair.state.Deploys[pair.state.Live], To: pair.warm.ID}
+	entry := s.switchEntry(pair, origin)
+	err := s.deploys.RecordSwitch(apphost.SwitchRecord{
+		Entry:     entry,
+		RetiredID: pair.serving.ID, RetiredReport: retiredReport(pair.serving),
+		App: followVersion(app, pair.warm), ExpectedVersion: app.Version,
+	})
+	if err != nil {
+		log.Printf("app %s: traffic moved back but the switch was not recorded: %v", app.ID, err)
+		return moved, fmt.Errorf("traffic moved back but the switch could not be recorded: switch back again to record it: %w", err)
 	}
-	return SwitchBackResult{Deploy: switched, Moved: moved}, nil
+	moved.Deploy = entry
+	return moved, nil
 }
 
-func (s *AppDeployService) writeSwitchEntry(pair standbyPair, origin apphost.DeployOrigin) (*apphost.Deploy, error) {
+func (s *AppDeployService) switchEntry(pair standbyPair, origin apphost.DeployOrigin) *apphost.Deploy {
 	now := time.Now().UTC()
 	until := pair.until
 	spec := pair.warm.Spec
@@ -288,35 +308,50 @@ func (s *AppDeployService) writeSwitchEntry(pair standbyPair, origin apphost.Dep
 		Kind: apphost.StrategyBlueGreen, Phase: apphost.PhaseStandby, StandbyUntil: &until,
 		StandbyDeployID: pair.state.Deploys[pair.state.Live], SwitchedBackAt: &now,
 	}}
-	entry := &apphost.Deploy{
+	return &apphost.Deploy{
 		ID: uuid.NewString(), AppID: pair.warm.AppID, ProjectID: pair.warm.ProjectID,
 		Image: pair.warm.Image, Spec: spec, Config: pair.warm.Config,
 		ImageRef: pair.warm.ImageRef, Digest: pair.warm.Digest, Source: origin.Source, CommitSHA: pair.warm.CommitSHA,
 		RedeployOf: pair.warm.ID, Kind: apphost.DeployKindDeploy, Status: apphost.DeployStatusSucceeded,
 		CreatedBy: origin.Actor, CreatedAt: now, FinishedAt: &now,
 	}
-	if err := s.deploys.RecordSwitch(entry); err != nil {
-		return nil, fmt.Errorf("traffic moved back but the switch could not be recorded: switch back again to record it: %w", err)
-	}
-	return entry, nil
 }
 
-// appFollows makes the app record the version that serves, unless it is already.
-func (s *AppDeployService) appFollows(app *apphost.App, warm *apphost.Deploy) error {
-	if sameConfig(apphost.ConfigFromApp(app), warm.Config) {
-		return nil
-	}
-	if err := s.apps.Update(app.WithConfig(warm.Config), app.Version); err != nil {
-		log.Printf("app %s: follow the version switched to: %v", app.ID, err)
-		return fmt.Errorf("traffic moved back but the app record could not follow it: switch back again to finish: %w", err)
-	}
-	return nil
+// followVersion is the app as it is once it runs warm's version. The image is the one the version ran, pinned
+// to its digest when it was, so the image watcher (which follows tags only) does not deploy a newer image
+// over the switch; the digest is the one the version resolved, and what the watcher saw of the tag is cleared.
+func followVersion(app *apphost.App, warm *apphost.Deploy) *apphost.App {
+	followed := app.WithConfig(warm.Config)
+	followed.ResolvedDigest, followed.ImageWatch = warm.Digest, nil
+	return followed
 }
 
-func sameConfig(a, b apphost.DeployConfig) bool {
-	left, leftErr := json.Marshal(a)
-	right, rightErr := json.Marshal(b)
-	return leftErr == nil && rightErr == nil && bytes.Equal(left, right)
+// switchesInWindow counts the switches the history holds for the standby window ending at until.
+func (s *AppDeployService) switchesInWindow(app *apphost.App, until time.Time) (int, error) {
+	deploys, err := s.deploys.ListByApp(app.ProjectID, app.ID, recentDeploysScanned)
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, deploy := range deploys {
+		report := deploy.Spec.Report
+		if report != nil && report.Strategy != nil && report.Strategy.SwitchedBackAt != nil &&
+			report.Strategy.StandbyUntil != nil && report.Strategy.StandbyUntil.Equal(until) {
+			count++
+		}
+	}
+	return count, nil
+}
+
+// retiredReport is the report of the entry that stopped serving: its strategy says retired, and keeps the rest,
+// so the history still shows which entries were switches and in which window.
+func retiredReport(deploy *apphost.Deploy) *apphost.DeployReport {
+	strategy := apphost.StrategyReport{Kind: apphost.StrategyBlueGreen}
+	if deploy.Spec.Report != nil && deploy.Spec.Report.Strategy != nil {
+		strategy = *deploy.Spec.Report.Strategy
+	}
+	strategy.Phase = apphost.PhaseRetired
+	return reportWithStrategy(deploy, strategy)
 }
 
 // reportWithStrategy is the deploy's report with its strategy replaced and everything else kept.

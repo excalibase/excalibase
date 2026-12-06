@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/abuse"
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
@@ -217,18 +218,154 @@ func TestSwitchBack_ACallThatDiedBeforeRecordingIsFinishedByTheNext(t *testing.T
 	}
 }
 
-func TestSwitchBack_ARepeatedRequestAfterSuccessChangesNothing(t *testing.T) {
+func TestSwitchBack_ARepeatAfterSuccessNeverWritesTheAppEvenWhenPinned(t *testing.T) {
 	svc, deploys, _, app, first, _ := switchedApp(t, true)
+	withOldVersion(deploys, first)
 	if _, err := switchBack(svc, app, first); err != nil {
 		t.Fatal(err)
 	}
-	version, _ := svc.apps.Get(app.ProjectID, app.ID)
-	again, err := switchBackResult(svc, app, first)
-	if err != nil || again.Moved || len(deploys.deploys) != 3 {
-		t.Fatalf("repeat: %+v %v with %d entries", again, err, len(deploys.deploys))
+	version := storedApp(t, svc, app).Version
+	edit := storedApp(t, svc, app)
+	edit.HealthCheckPath = "/edited-after-the-switch"
+	if err := svc.apps.Update(edit, edit.Version); err != nil {
+		t.Fatal(err)
 	}
-	if after, _ := svc.apps.Get(app.ProjectID, app.ID); after.Version != version.Version {
-		t.Error("a repeat bumped the app's version")
+	version = storedApp(t, svc, app).Version
+	again, err := switchBackResult(svc, app, first)
+	if err != nil || again.Moved || len(deploys.deploys) != 3 || deploys.switchWrites != 1 {
+		t.Fatalf("repeat: %+v %v with %d entries, %d switch writes", again, err, len(deploys.deploys), deploys.switchWrites)
+	}
+	after := storedApp(t, svc, app)
+	if after.Version != version || after.HealthCheckPath != "/edited-after-the-switch" {
+		t.Errorf("a repeat touched the app: version %d (was %d), health check %q", after.Version, version, after.HealthCheckPath)
+	}
+}
+
+func storedApp(t *testing.T, svc *AppDeployService, app *apphost.App) *apphost.App {
+	t.Helper()
+	stored, err := svc.apps.Get(app.ProjectID, app.ID)
+	if err != nil || stored == nil {
+		t.Fatalf("read the app: %v", err)
+	}
+	return stored
+}
+
+func TestSwitchBack_TheAppFollowsTheVersionWithItsDigestAndForgetsWhatTheWatcherSaw(t *testing.T) {
+	svc, deploys, _, app, first, _ := switchedApp(t, true)
+	withOldVersion(deploys, first)
+	stored := storedApp(t, svc, app)
+	stored.AutoDeploy, stored.ResolvedDigest = true, "sha256:"+strings.Repeat("ee", 32)
+	stored.ImageWatch = &apphost.ImageWatch{Digest: "sha256:" + strings.Repeat("ff", 32), CheckedAt: time.Now()}
+	if err := svc.apps.Update(stored, stored.Version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := switchBack(svc, app, first); err != nil {
+		t.Fatal(err)
+	}
+	followed := storedApp(t, svc, app)
+	if followed.Image != oldImage || followed.ResolvedDigest != "sha256:1111" || followed.ImageWatch != nil {
+		t.Errorf("app after the switch: image %q digest %q watch %v", followed.Image, followed.ResolvedDigest, followed.ImageWatch)
+	}
+}
+
+func TestSwitchBack_TheImageWatcherDoesNotDeployOverASwitch(t *testing.T) {
+	svc, deploys, _, app, first, _ := switchedApp(t, true)
+	withOldVersion(deploys, first)
+	stored := storedApp(t, svc, app)
+	stored.AutoDeploy, stored.Status = true, apphost.StatusRunning
+	if err := svc.apps.Update(stored, stored.Version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := switchBack(svc, app, first); err != nil {
+		t.Fatal(err)
+	}
+	resolver := &stubResolver{digest: movedDigest}
+	svc.SetImageResolver(resolver)
+	store := &watchStore{fakeAppStoreForDeploy: svc.apps.(*fakeAppStoreForDeploy), watches: map[string]apphost.ImageWatch{}}
+	watcher := NewImageWatcher(store, svc, watchEvery)
+	watcher.jitter = func(time.Duration) time.Duration { return 0 }
+	watcher.now = func() time.Time { return time.Now().Add(2 * watchEvery) }
+	watcher.CheckDue(context.Background())
+	if len(deploys.deploys) != 3 {
+		t.Errorf("the watcher deployed over the switch: %d entries", len(deploys.deploys))
+	}
+}
+
+func TestSwitchBack_AtMostTenSwitchesInOneWindow(t *testing.T) {
+	svc, deploys, kube, app, first, second := switchedApp(t, true)
+	target := first
+	for i := 0; i < maxSwitchesPerWindow; i++ {
+		if _, err := switchBack(svc, app, target); err != nil {
+			t.Fatalf("switch %d: %v", i+1, err)
+		}
+		target = map[string]string{first: second, second: first}[target]
+	}
+	before := len(deploys.deploys)
+	kube.Calls = nil
+	if _, err := switchBack(svc, app, target); !errors.Is(err, ErrSwitchBackTooOften) {
+		t.Fatalf("switch %d: %v", maxSwitchesPerWindow+1, err)
+	}
+	if called(kube, "Slot:flip") || len(deploys.deploys) != before {
+		t.Error("an eleventh switch moved traffic or wrote history")
+	}
+}
+
+func TestSwitchBack_ARetryAfterTheWindowEndedStillRecordsWhatMoved(t *testing.T) {
+	past := time.Now().Add(-time.Minute).UTC()
+	t.Run("after a 502", func(t *testing.T) {
+		svc, deploys, kube, app, first, _ := switchedApp(t, true)
+		kube.SetSlotError("flip-route", errors.New("ingress refused"))
+		first502, err := switchBackResult(svc, app, first)
+		if !errors.Is(err, ErrSwitchBackRouteNotWritten) || first502.Deploy == nil {
+			t.Fatalf("first call: %+v %v", first502, err)
+		}
+		kube.SetSlotError("flip-route", nil)
+		deploys.edit(first502.Deploy.ID, func(d *apphost.Deploy) { d.Spec.Report.Strategy.StandbyUntil = &past })
+		again, err := switchBackResult(svc, app, first)
+		if err != nil || again.Deploy.ID != first502.Deploy.ID || again.Moved {
+			t.Fatalf("retry after the window: %+v %v", again, err)
+		}
+	})
+	t.Run("after a crash before the record", func(t *testing.T) {
+		svc, deploys, _, app, first, second := switchedApp(t, true)
+		deploys.switchErr = errors.New("database down")
+		if _, err := switchBack(svc, app, first); err == nil {
+			t.Fatal("an unrecorded switch said it worked")
+		}
+		deploys.switchErr = nil
+		deploys.edit(second, func(d *apphost.Deploy) { d.Spec.Report.Strategy.StandbyUntil = &past })
+		result, err := switchBackResult(svc, app, first)
+		if err != nil || !result.Moved || result.Deploy == nil || len(deploys.deploys) != 3 {
+			t.Fatalf("retry after the window: %+v %v, %d entries", result, err, len(deploys.deploys))
+		}
+	})
+}
+
+func TestSwitchBack_AMoveThatCouldNotBeRecordedIsReportedWithItsDeploys(t *testing.T) {
+	svc, deploys, _, app, first, second := switchedApp(t, true)
+	deploys.switchErr = errors.New("database down")
+	result, err := switchBackResult(svc, app, first)
+	if err == nil || !result.Moved || result.Deploy != nil || result.From != second || result.To != first {
+		t.Fatalf("result %+v, err %v: the caller must be able to audit a move that was not recorded", result, err)
+	}
+}
+
+func TestSwitchBack_RestoreRoutesAndTheResumeProxyCheckFollowTheSwitch(t *testing.T) {
+	svc, deploys, kube, app, first, _ := switchedApp(t, true)
+	proxyImage := "ghcr.io/xtls/xray-core@sha256:" + strings.Repeat("22", 32)
+	deploys.edit(first, func(d *apphost.Deploy) { d.Image, d.Config.Image = proxyImage, proxyImage })
+	if _, err := switchBack(svc, app, first); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.restoreRoutes(context.Background(), testDeployNamespace, app); err != nil {
+		t.Fatal(err)
+	}
+	if got := kube.RestoredRoutes[testDeployNamespace+"/"+app.ID]; got == nil || got.Image != proxyImage {
+		t.Errorf("a resume restores the route of %+v, want the version that serves", got)
+	}
+	svc.SetProxyGuard(proxyGuardOn(&proxyAudit{}))
+	if err := svc.refuseProxyOnResume(context.Background(), testDeployNamespace, app, "dev"); !errors.Is(err, abuse.ErrProxyApp) {
+		t.Errorf("a resume must check the version that serves, got %v", err)
 	}
 }
 

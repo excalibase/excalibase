@@ -181,6 +181,9 @@ type fakeDeployStore struct {
 	appTier   map[string]domain.TierType
 	recordErr error
 	switchErr error
+	// appStore, when set, is the app record a switch follows; switchWrites counts the switches written.
+	appStore     *fakeAppStoreForDeploy
+	switchWrites int
 	// claims is who watches each unfinished deploy, until when; now is the store's clock.
 	claims   map[string]fakeClaim
 	now      func() time.Time
@@ -298,22 +301,31 @@ func (f *fakeDeployStore) RecordResize(resize *apphost.Deploy) error {
 	return nil
 }
 
-// RecordSwitch stores the entry like a finished deploy; switchErr makes it fail.
-func (f *fakeDeployStore) RecordSwitch(switched *apphost.Deploy) error {
+// RecordSwitch writes the entry, the retired report and the app together, or none of them; switchErr makes it fail.
+func (f *fakeDeployStore) RecordSwitch(record apphost.SwitchRecord) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.switchErr != nil {
 		return f.switchErr
 	}
-	revision := 0
-	for _, d := range f.deploys {
-		if d.AppID == switched.AppID {
-			revision = max(revision, d.Revision)
+	if f.appStore != nil {
+		if err := f.appStore.Update(record.App, record.ExpectedVersion); err != nil {
+			return err
 		}
 	}
-	switched.Revision = revision + 1
-	stored := *switched
+	revision := 0
+	for _, d := range f.deploys {
+		if d.AppID == record.Entry.AppID {
+			revision = max(revision, d.Revision)
+		}
+		if d.ID == record.RetiredID && record.RetiredReport != nil {
+			d.Spec.Report = record.RetiredReport
+		}
+	}
+	record.Entry.Revision = revision + 1
+	stored := *record.Entry
 	f.deploys = append(f.deploys, &stored)
+	f.switchWrites++
 	return nil
 }
 

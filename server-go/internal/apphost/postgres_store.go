@@ -243,11 +243,19 @@ func (s *PostgresAppStore) Update(app *App, expectedVersion int) error {
 	}
 	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
 
+	if err := updateAppInTx(tx, s.budget, app, expectedVersion); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// updateAppInTx writes the app at expectedVersion inside tx, keeping what only other writers set.
+func updateAppInTx(tx *sql.Tx, budget *planbudget.Gate, app *App, expectedVersion int) error {
 	var version int
 	var createdAt time.Time
 	var status string
 	var failure, suspension, held []byte
-	err = tx.QueryRow(
+	err := tx.QueryRow(
 		`SELECT version, created_at, status, doc->'lifecycleFailure', doc->'suspension', doc FROM apps WHERE project_id = $1 AND id = $2 FOR UPDATE`,
 		app.ProjectID, app.ID).Scan(&version, &createdAt, &status, &failure, &suspension, &held)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -287,7 +295,7 @@ func (s *PostgresAppStore) Update(app *App, expectedVersion int) error {
 		return fmt.Errorf("marshal app: %w", err)
 	}
 
-	if err := admitApp(context.Background(), s.budget, tx, app.ProjectID, func(context.Context) (planbudget.Size, error) {
+	if err := admitApp(context.Background(), budget, tx, app.ProjectID, func(context.Context) (planbudget.Size, error) {
 		return growth(held, blob, status)
 	}); err != nil {
 		return err
@@ -302,7 +310,7 @@ WHERE project_id = $1 AND id = $2`
 		}
 		return fmt.Errorf("update app: %w", err)
 	}
-	return tx.Commit()
+	return nil
 }
 
 // Transition locks the app row before the deploy rows, the same order Finish

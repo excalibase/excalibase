@@ -21,21 +21,24 @@ import (
 	"github.com/go-chi/chi/v5"
 )
 
+func (f *fakeSwitcher) moved() bool { return (f.deploy != nil || f.unrecorded) && !f.notMoved }
+
 type fakeSwitcher struct {
-	deploy   *apphost.Deploy
-	notMoved bool
-	err      error
-	got      [4]string
-	version  int
-	origin   apphost.DeployOrigin
-	calls    int
+	unrecorded bool
+	deploy     *apphost.Deploy
+	notMoved   bool
+	err        error
+	got        [4]string
+	version    int
+	origin     apphost.DeployOrigin
+	calls      int
 }
 
 func (f *fakeSwitcher) SwitchBackApp(_ context.Context, projectID, appID, deployID string, version int, origin apphost.DeployOrigin) (service.SwitchBackResult, error) {
 	f.calls++
 	f.got = [4]string{projectID, appID, deployID}
 	f.version, f.origin = version, origin
-	return service.SwitchBackResult{Deploy: f.deploy, Moved: f.deploy != nil && !f.notMoved}, f.err
+	return service.SwitchBackResult{Deploy: f.deploy, Moved: f.moved(), From: "dep-2", To: "dep-0"}, f.err
 }
 
 const switchBackPath = "/api/projects/" + deployHandlerProject + "/apps/app-1/switch-back"
@@ -97,7 +100,7 @@ func TestSwitchBackHandler_ReturnsTheDeployThatServesAgainAndAuditsWhoDidIt(t *t
 	if entry.Action != "app.switch_back" || entry.Resource != "app" || entry.ResourceID != "app-1" || entry.ProjectID != deployHandlerProject || entry.UserID != "dev-1" {
 		t.Errorf("entry %+v", entry)
 	}
-	for _, want := range []string{`"to":"dep-0"`, `"from":"dep-2"`, `"entry":"dep-1"`} {
+	for _, want := range []string{`"to":"dep-0"`, `"from":"dep-2"`, `"entry":"dep-1"`, `"outcome":"recorded"`} {
 		if !strings.Contains(entry.Details, want) {
 			t.Errorf("details %s lack %s", entry.Details, want)
 		}
@@ -116,6 +119,7 @@ func TestSwitchBackHandler_RefusalsAreStatusesTheCallerCanActOn(t *testing.T) {
 		"busy":            {service.ErrProjectOperationRunning, http.StatusConflict},
 		"project busy":    {storage.ErrProjectBusy, http.StatusConflict},
 		"flag off":        {service.ErrSwitchBackOff, http.StatusNotFound},
+		"too often":       {service.ErrSwitchBackTooOften, http.StatusConflict},
 		"stale version":   {fmt.Errorf("%w: it is at version 9", apphost.ErrAppVersionConflict), http.StatusPreconditionFailed},
 		"app missing":     {apphost.ErrAppNotFound, http.StatusNotFound},
 		"deploy missing":  {apphost.ErrDeployNotFound, http.StatusNotFound},
@@ -206,5 +210,19 @@ func TestSwitchBackHandler_NeedsTheVersionTheAppWasReadAt(t *testing.T) {
 				t.Fatalf("status %d, calls %d", rec.Code, f.calls)
 			}
 		})
+	}
+}
+
+func TestSwitchBackHandler_AMoveThatCouldNotBeRecordedIsAuditedAsUnrecorded(t *testing.T) {
+	f := &fakeSwitcher{unrecorded: true, err: errors.New("database down")}
+	audit := &recordingAudit{}
+	rec := postSwitchBack(switchBackRouter(f, audit), `{"deployId":"dep-0"}`)
+	if rec.Code != http.StatusInternalServerError || len(audit.entries) != 1 {
+		t.Fatalf("status %d, %d audit entries", rec.Code, len(audit.entries))
+	}
+	for _, want := range []string{`"outcome":"unrecorded"`, `"from":"dep-2"`, `"to":"dep-0"`} {
+		if !strings.Contains(audit.entries[0].Details, want) {
+			t.Errorf("details %s lack %s", audit.entries[0].Details, want)
+		}
 	}
 }

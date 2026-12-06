@@ -514,8 +514,8 @@ func TestPGDeployStore_RecordResize(t *testing.T) {
 	}
 }
 
-// A switch back is one finished deploy entry that names the version it went back to; it becomes what the app
-// runs, and it is refused while the app is paused or being deleted (EXC-918).
+// A switch back is one write: the finished entry that names the version it went back to, the retired report of
+// the entry that stopped, and the app record following the version; all of it or none (EXC-918).
 func TestPGDeployStore_RecordSwitch(t *testing.T) {
 	ensureProjects(t, "proj_deploy_switch")
 	appStore, app := createdApp(t, "proj_deploy_switch", "app_deploy_switch")
@@ -527,12 +527,29 @@ func TestPGDeployStore_RecordSwitch(t *testing.T) {
 	if err := deployStore.Finish(first.ID, apphost.DeployStatusSucceeded, "", time.Now(), apphost.StatusRunning); err != nil {
 		t.Fatalf("finish: %v", err)
 	}
+	stored, err := appStore.Get(app.ProjectID, app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	now := time.Now().UTC()
 	switched := *first
 	switched.ID, switched.RedeployOf, switched.Kind, switched.Status = first.ID+"-switch", first.ID, apphost.DeployKindDeploy, apphost.DeployStatusSucceeded
 	switched.CreatedAt, switched.FinishedAt = now, &now
 	switched.Spec.Report = &apphost.DeployReport{Strategy: &apphost.StrategyReport{Kind: apphost.StrategyBlueGreen, Phase: apphost.PhaseStandby, SwitchedBackAt: &now}}
-	if err := deployStore.RecordSwitch(&switched); err != nil {
+	followed := *stored
+	followed.Image, followed.ResolvedDigest = "ghcr.io/acme/old@sha256:"+strings.Repeat("ab", 32), "sha256:"+strings.Repeat("ab", 32)
+	retired := &apphost.DeployReport{Strategy: &apphost.StrategyReport{Kind: apphost.StrategyBlueGreen, Phase: apphost.PhaseRetired}}
+	record := apphost.SwitchRecord{Entry: &switched, RetiredID: first.ID, RetiredReport: retired, App: &followed, ExpectedVersion: stored.Version}
+
+	stale := record
+	stale.ExpectedVersion = stored.Version + 5
+	if err := deployStore.RecordSwitch(stale); !errors.Is(err, apphost.ErrAppVersionConflict) {
+		t.Fatalf("stale version: %v, want ErrAppVersionConflict", err)
+	}
+	if latest, _ := deployStore.GetLatest(app.ProjectID, app.ID); latest.ID != first.ID {
+		t.Fatalf("a refused switch left an entry behind: %+v", latest)
+	}
+	if err := deployStore.RecordSwitch(record); err != nil {
 		t.Fatalf("RecordSwitch: %v", err)
 	}
 	running, err := deployStore.GetLastSucceeded(app.ProjectID, app.ID)
@@ -540,23 +557,31 @@ func TestPGDeployStore_RecordSwitch(t *testing.T) {
 		running.Spec.Report.Strategy.SwitchedBackAt == nil || running.Config.Image != first.Config.Image || running.Kind != apphost.DeployKindDeploy {
 		t.Fatalf("what runs = %+v, %v", running, err)
 	}
+	earlier, _ := deployStore.Get(app.ProjectID, app.ID, first.ID)
+	if earlier.Spec.Report == nil || earlier.Spec.Report.Strategy.Phase != apphost.PhaseRetired {
+		t.Errorf("the entry that stopped serving: %+v", earlier.Spec.Report)
+	}
+	after, _ := appStore.Get(app.ProjectID, app.ID)
+	if after.Image != followed.Image || after.ResolvedDigest != followed.ResolvedDigest || after.Version != stored.Version+1 {
+		t.Errorf("app = image %q digest %q version %d", after.Image, after.ResolvedDigest, after.Version)
+	}
 
 	unfinished := switched
 	unfinished.ID, unfinished.Status = "not-finished", apphost.DeployStatusPending
-	if err := deployStore.RecordSwitch(&unfinished); err == nil {
+	if err := deployStore.RecordSwitch(apphost.SwitchRecord{Entry: &unfinished, App: &followed, ExpectedVersion: after.Version}); err == nil {
 		t.Fatal("a switch is recorded finished, never pending")
 	}
 	unnamed := switched
 	unnamed.ID, unnamed.RedeployOf = "unnamed", ""
-	if err := deployStore.RecordSwitch(&unnamed); err == nil {
+	if err := deployStore.RecordSwitch(apphost.SwitchRecord{Entry: &unnamed, App: &followed, ExpectedVersion: after.Version}); err == nil {
 		t.Fatal("a switch names the version it went back to")
 	}
 	if _, err := appStore.Transition(app.ProjectID, app.ID, []string{apphost.StatusRunning}, apphost.StatusResuming); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
 	later := switched
-	later.ID = "while-paused"
-	if err := deployStore.RecordSwitch(&later); !errors.Is(err, apphost.ErrAppBusy) {
+	later.ID = "while-resuming"
+	if err := deployStore.RecordSwitch(apphost.SwitchRecord{Entry: &later, App: &followed, ExpectedVersion: after.Version}); !errors.Is(err, apphost.ErrAppBusy) {
 		t.Fatalf("while resuming: %v, want ErrAppBusy", err)
 	}
 }
