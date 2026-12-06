@@ -525,7 +525,7 @@ func TestPreviewBuild_AFailedBuildNeverTakesAPIAccess(t *testing.T) {
 	bed.publisher.err = errors.New("push to the registry failed")
 	openedBuild(t, bed, 42)
 	bed.runAll()
-	if allowed := previews.apiAccess["pv-id-1"]; allowed {
+	if previews.apiAccess["pv-id-1"] {
 		t.Fatal("a preview that did not deploy was given API access")
 	}
 }
