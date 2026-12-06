@@ -14,12 +14,13 @@ import (
 
 // Tenant databases share one bridge, and the host firewall drops what one sends to
 // another (EXC-683). What does pass is the platform's own containers on that bridge:
-// provisioning, auth and graphql, and each project's CDC watcher, which reads its own
+// provisioning, auth and graphql, and each project's CDC and document watchers, which reads its own
 // database over it. Only the engine knows their addresses, so the proxy writes them down
 // beside the bridges file, one line per address, "<network> <address>".
 
-// watcherName is how provisioning names a project's watcher (provisioner.WatcherContainerName).
-var watcherName = regexp.MustCompile(`^excalibase-.+-watcher$`)
+// watcherName is how provisioning names a project's watcher (provisioner.WatcherContainerName)
+// and its document watcher (the docwatcher container).
+var watcherName = regexp.MustCompile(`^excalibase-.+-(doc)?watcher$`)
 
 type memberNetwork struct {
 	Containers map[string]struct {
