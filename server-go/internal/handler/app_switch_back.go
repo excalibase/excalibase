@@ -1,0 +1,126 @@
+package handler
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/service"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/go-chi/chi/v5"
+)
+
+const msgInvalidAppID = "invalid appId"
+
+// AppSwitcher sends an app's traffic back to the deploy kept warm in its other slot (EXC-918).
+type AppSwitcher interface {
+	SwitchBackApp(ctx context.Context, projectID, appID, deployID string, origin apphost.DeployOrigin) (*apphost.Deploy, error)
+}
+
+// AppSwitchBackHandler is POST .../apps/{appId}/switch-back. The route is mounted only while blue-green is on,
+// so with it off the path does not exist.
+type AppSwitchBackHandler struct {
+	switcher AppSwitcher
+	audit    auditWriter
+}
+
+func NewAppSwitchBackHandler(switcher AppSwitcher) *AppSwitchBackHandler {
+	return &AppSwitchBackHandler{switcher: switcher}
+}
+
+// SetAuditLog records each switch back that happened; nil records nothing.
+func (h *AppSwitchBackHandler) SetAuditLog(audit auditWriter) { h.audit = audit }
+
+// switchBackRequest names the deploy to go back to: the one whose copies the standby slot runs. Asking for it
+// by id means a deploy that replaced it meanwhile is refused instead of switched to by surprise.
+type switchBackRequest struct {
+	DeployID string `json:"deployId"`
+}
+
+func (h *AppSwitchBackHandler) SwitchBack(w http.ResponseWriter, r *http.Request) {
+	projectID, ok := projectIDFromPath(w, r)
+	if !ok {
+		return
+	}
+	appID := chi.URLParam(r, appIDParam)
+	if err := apphost.ValidateID(appID); err != nil {
+		httpError(w, msgInvalidAppID, http.StatusBadRequest)
+		return
+	}
+	body, err := decodeSwitchBack(w, r)
+	if err != nil {
+		httpError(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	origin := apphost.DeployOrigin{Actor: actorID(r), Source: deploySource(r)}
+	deploy, err := h.switcher.SwitchBackApp(r.Context(), projectID, appID, body.DeployID, origin)
+	if err != nil {
+		writeSwitchBackError(w, err)
+		return
+	}
+	h.auditSwitchBack(r, appID, deploy)
+	writeJSON(w, newDeployView(deploy))
+}
+
+func decodeSwitchBack(w http.ResponseWriter, r *http.Request) (switchBackRequest, error) {
+	var body switchBackRequest
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxDeployBodyBytes))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		return body, errors.New(`the body must be JSON such as {"deployId":"<the deploy kept warm>"}`)
+	}
+	if err := apphost.ValidateID(body.DeployID); err != nil {
+		return body, errors.New("deployId is required: the deploy the standby copies run")
+	}
+	return body, nil
+}
+
+func writeSwitchBackError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, service.ErrSwitchBackOff), errors.Is(err, apphost.ErrAppNotFound), errors.Is(err, apphost.ErrDeployNotFound):
+		httpError(w, errNotFound, http.StatusNotFound)
+	case errors.Is(err, service.ErrSwitchBackNoStandby), errors.Is(err, service.ErrSwitchBackExpired),
+		errors.Is(err, service.ErrSwitchBackDeployRunning), errors.Is(err, service.ErrSwitchBackShapeDiffers),
+		errors.Is(err, service.ErrProjectOperationRunning), errors.Is(err, storage.ErrProjectBusy), errors.Is(err, apphost.ErrAppBusy):
+		httpError(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, service.ErrSwitchBackRouteNotWritten), errors.Is(err, k8s.ErrAppRollout):
+		httpError(w, err.Error(), http.StatusBadGateway)
+	case isStartRefusal(err):
+		writeStartRefusal(w, err)
+	default:
+		log.Printf("ERROR: switch back: %v", err)
+		httpError(w, "the switch back failed; try again", http.StatusInternalServerError)
+	}
+}
+
+// auditSwitchBack records which deploy took traffic from which; the deploy that serves again carries the
+// other's id in its report.
+func (h *AppSwitchBackHandler) auditSwitchBack(r *http.Request, appID string, deploy *apphost.Deploy) {
+	if h.audit == nil {
+		return
+	}
+	from := ""
+	if report := deploy.Spec.Report; report != nil && report.Strategy != nil {
+		from = report.Strategy.StandbyDeployID
+	}
+	details, err := json.Marshal(map[string]string{"from": from, "to": deploy.ID})
+	if err != nil {
+		log.Printf("ERROR: audit app.switch_back on %s: %v", appID, err)
+		return
+	}
+	now := time.Now()
+	entry := &domain.AuditEntry{
+		Action: "app.switch_back", Resource: "app", ResourceID: appID, ProjectID: chi.URLParam(r, snapshotProjectParam),
+		Details: string(details), IPAddress: clientIP(r), Timestamp: &now, UserID: actorID(r),
+	}
+	if err := h.audit.LogAudit(r.Context(), entry); err != nil {
+		log.Printf("ERROR: audit app.switch_back on %s: %v", appID, err)
+	}
+}

@@ -171,6 +171,10 @@ export interface StrategyReport {
   kind: 'rolling' | 'blue-green';
   phase?: 'preparing' | 'standby' | 'switched' | 'retired' | 'aborted';
   standbyUntil?: string;
+  // The deploy whose copies stay warm in the other slot: the one a switch back goes to.
+  standbyDeployId?: string;
+  // When traffic was last sent back to this deploy inside its window.
+  switchedBackAt?: string;
   unavailable?: string;
 }
 
@@ -369,6 +373,14 @@ export const redeployApp = async (
 ): Promise<Deploy> =>
   (await api.post<Deploy>(`${appsBase(projectId)}/${appId}/deploys/${deployId}/redeploy`)).data;
 
+// Sends traffic back to the deploy kept warm in the other slot (EXC-918); it answers the deploy that serves again.
+export const switchBackApp = async (
+  projectId: string,
+  appId: string,
+  deployId: string,
+): Promise<Deploy> =>
+  (await api.post<Deploy>(`${appsBase(projectId)}/${appId}/switch-back`, { deployId })).data;
+
 // A pause, resume or deletion may wait minutes for the app's lease and pods
 // (EXC-523), so the server answers once it has started it; acceptedAt tells a
 // failure the app records afterwards from an older one.
@@ -534,6 +546,14 @@ export const useRedeployApp = (projectId: string, appId: string) => {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (deployId: string) => redeployApp(projectId, appId, deployId),
+    onSuccess: () => qc.invalidateQueries({ queryKey: deploysKey(projectId, appId) }),
+  });
+};
+
+export const useSwitchBackApp = (projectId: string, appId: string) => {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (deployId: string) => switchBackApp(projectId, appId, deployId),
     onSuccess: () => qc.invalidateQueries({ queryKey: deploysKey(projectId, appId) }),
   });
 };

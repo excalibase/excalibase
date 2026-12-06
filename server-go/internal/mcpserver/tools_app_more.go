@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
 type setAppSecretArgs struct {
@@ -18,6 +20,11 @@ type setAppSecretArgs struct {
 type redeployAppArgs struct {
 	appArgs
 	DeployID string `json:"deploy_id" jsonschema:"the earlier deploy to roll out again (get_deploy_status lists them)"`
+}
+
+type switchBackAppArgs struct {
+	appArgs
+	DeployID string `json:"deploy_id" jsonschema:"the earlier deploy whose copies are still warm: the standbyDeployId in get_deploy_status of the deploy that serves"`
 }
 
 type appDomainArgs struct {
@@ -44,6 +51,10 @@ func appMoreTools() []entry {
 			appSecretWarning, writeTool, setAppSecret),
 		tool("redeploy_app", "Roll an earlier deploy of a container app out again as a new deploy, with the config that deploy froze; it does not edit the app. "+
 			"Use it to go back to a version that worked. Needs Developer. Follow it with get_deploy_status.", writeTool, redeployApp),
+		dark(features.AppBlueGreen, tool("switch_back_app", "Send a container app's traffic back to the previous version at once, while its copies are still warm after a blue-green deploy "+
+			"(get_deploy_status shows standbyUntil and standbyDeployId on the deploy that serves). Nothing is deployed or deleted: the version that stops serving stays warm for the same window, "+
+			"so calling it again with that deploy's id goes forward again. It is refused (409) when there is no standby, the window ended, a deploy is running, the app is busy, or the two versions differ in port, "+
+			"internal ports, egress or database references; then redeploy_app runs the earlier version again. Needs Developer.", writeTool, switchBackApp)),
 		tool("list_app_domains", "A container app's custom domains with their status (pending, issuing, active, issue_failed or detached) and the CNAME target each must point at.", readTool, listAppDomains),
 		tool("add_app_domain", "Add the user's own domain to a container app, such as www.example.com (a subdomain: a bare example.com cannot point a CNAME). "+
 			"Nothing is routed until the user adds a CNAME to the answer's cnameTarget at their DNS provider and verify_app_domain sees it. At most 5 domains per app.", writeTool, addAppDomain),
@@ -133,6 +144,43 @@ func redeployApp(ctx context.Context, c *call, in redeployAppArgs) (any, error) 
 	}
 	raw.URL = raw.Spec.URL
 	return map[string]any{"deploy": raw.deployResultView, "next": "call get_deploy_status with this deploy's id until it is succeeded or failed"}, nil
+}
+
+func switchBackApp(ctx context.Context, c *call, in switchBackAppArgs) (any, error) {
+	projectID, err := c.useProject(in.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	path, err := appPath(projectID, in.AppID)
+	if err != nil {
+		return nil, err
+	}
+	deployID, err := segment("deploy_id", in.DeployID)
+	if err != nil {
+		return nil, err
+	}
+	var raw struct {
+		deployResultView
+		Spec struct {
+			URL    string `json:"url"`
+			Report struct {
+				Strategy *struct {
+					Phase           string     `json:"phase"`
+					StandbyUntil    *time.Time `json:"standbyUntil"`
+					StandbyDeployID string     `json:"standbyDeployId"`
+				} `json:"strategy"`
+			} `json:"report"`
+		} `json:"spec"`
+	}
+	if err := c.send(ctx, http.MethodPost, path+"/switch-back", nil, map[string]string{"deployId": deployID}, &raw); err != nil {
+		return nil, err
+	}
+	raw.URL = raw.Spec.URL
+	out := map[string]any{"deploy": raw.deployResultView, "next": "traffic now goes to this deploy; get_deploy_status shows how long the other version stays warm"}
+	if strategy := raw.Spec.Report.Strategy; strategy != nil {
+		out["standbyUntil"], out["standbyDeployId"] = strategy.StandbyUntil, strategy.StandbyDeployID
+	}
+	return out, nil
 }
 
 func appDomainsPath(c *call, in appArgs) (string, error) {

@@ -75,7 +75,7 @@ Limits to know:
 - A platform restart in the middle of a blue-green deploy fails that deploy and removes the new copies (the old version kept serving); deploy again.
 - Connections already open (WebSockets, database connections) stay on the old copies until they end or the standby does.
 - The new version and the old one run at once, so a change that makes them write shared data incompatibly is as unsafe as in a rollback.
-- Switching back to the old version inside the standby is not built yet: for now go back with a redeploy of the earlier deploy.
+- Switching back: inside the standby, `POST /api/projects/{project}/apps/{app}/switch-back` with `{"deployId": "<spec.report.strategy.standbyDeployId>"}` (Developer; Studio's Switch back button on the deploy that serves; MCP `switch_back_app`) sends all traffic to the warm copies in one update, with no deploy and no new copies. The version that stops serving stays warm for a standby window of its own, so the same call goes forward again. It answers 404 while the feature is off and 409 when there is no standby, the window ended, a deploy is running, the app is busy, or the two versions differ in port, internal ports, egress or database variables; after the window go back with a redeploy of the earlier deploy. It needs Kubernetes and an app with no disk, like blue-green itself.
 
 ## Limits to know
 
