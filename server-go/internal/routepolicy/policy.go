@@ -45,6 +45,8 @@
 // refuse any narrowed PAT.
 package routepolicy
 
+import "github.com/excalibase/provisioning-poc/internal/authz"
+
 // AuthClass names how a route establishes who is calling.
 type AuthClass string
 
@@ -154,6 +156,9 @@ type Row struct {
 	// Pattern is the chi route pattern exactly as chi.Walk reports it.
 	Pattern string
 	Auth    AuthClass
+	// Action is what the caller does here, the name a policy grants. Every
+	// row a person or their key may call declares one.
+	Action authz.Action
 	// Permission is the platform permission the mount requires, or "".
 	Permission string
 	// Param is the path parameter naming the tenant this route acts on.
