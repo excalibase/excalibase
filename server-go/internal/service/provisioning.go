@@ -1226,7 +1226,7 @@ type ProjectSitePurger interface {
 // checkDeletable runs before the first claim only: once a teardown owns the
 // row the decision to delete has been made and recorded, and a protection
 // flag set meanwhile must not strand it half torn down.
-func (s *ProvisioningService) checkDeletable(projectID string, opts DeprovisionOptions) error {
+func (s *ProvisioningService) checkDeletable(ctx context.Context, projectID string, opts DeprovisionOptions) error {
 	inst, err := s.store.FindByProjectID(projectID)
 	if err != nil || inst == nil {
 		return fmt.Errorf("%w: %s", ErrProjectNotFound, projectID)
@@ -1237,7 +1237,7 @@ func (s *ProvisioningService) checkDeletable(projectID string, opts DeprovisionO
 	if opts.DeleteBackups != nil && *opts.DeleteBackups && s.backupPurger == nil {
 		return ErrBackupPurgeNotConfigured
 	}
-	return s.refuseSourceWithReplicas(projectID)
+	return s.refuseWhileOthersDependOn(ctx, inst)
 }
 
 // recheckUnderLease re-reads the row once the lease is held: a cancel that
@@ -1360,7 +1360,7 @@ func (s *ProvisioningService) DeprovisionInBackground(ctx context.Context, proje
 // teardown runs the steps and releases the lease. It does not depend on the
 // caller staying connected: a teardown cut short leaves the row in DELETING.
 func (s *ProvisioningService) beginDeprovision(ctx context.Context, projectID string, opts DeprovisionOptions) (func() error, error) {
-	if err := s.checkDeletable(projectID, opts); err != nil {
+	if err := s.checkDeletable(ctx, projectID, opts); err != nil {
 		return nil, err
 	}
 

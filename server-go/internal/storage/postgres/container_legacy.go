@@ -90,17 +90,19 @@ func recordContainerNote(q execQuerier, key, message string) error {
 }
 
 // mirrorContainer copies what the container shows of a legacy database (owner, name, namespace, status,
-// deletion times) while the container holds exactly that one database. A native container, one a
-// delete marked DELETED, and a container of several databases are never touched.
+// deletion times) while the container holds exactly that one database and that database lives in the
+// container's own namespace. A native container, one a delete marked DELETED, a container of several
+// databases, and a database in a namespace of its own (EXC-946) never drive it: the container's namespace
+// is where the project's apps run, and a database added later must not rename it.
 func mirrorContainer(q execQuerier, projectID string) error {
 	_, err := q.Exec(`
-		UPDATE projects p SET org_id = d.org_id, owner_id = d.owner_id, name = COALESCE(d.project_name, ''), namespace = d.namespace,
+		UPDATE projects p SET org_id = d.org_id, owner_id = d.owner_id, name = COALESCE(d.project_name, ''),
 			status = container_status_of(d.status), deletion_scheduled_at = d.deletion_scheduled_at, deletion_due_at = d.deletion_due_at, updated_at = now()
 		FROM database_instances d
-		WHERE d.project_id = $1 AND p.id = d.container_id AND NOT p.native AND p.status <> 'DELETED'
+		WHERE d.project_id = $1 AND p.id = d.container_id AND NOT p.native AND p.status <> 'DELETED' AND p.namespace = d.namespace
 		  AND NOT EXISTS (SELECT 1 FROM database_instances o WHERE o.container_id = d.container_id AND o.project_id <> d.project_id)
 		  AND (p.org_id IS DISTINCT FROM d.org_id OR p.owner_id IS DISTINCT FROM d.owner_id
-		    OR p.name IS DISTINCT FROM COALESCE(d.project_name, '') OR p.namespace IS DISTINCT FROM d.namespace
+		    OR p.name IS DISTINCT FROM COALESCE(d.project_name, '')
 		    OR p.status IS DISTINCT FROM container_status_of(d.status)
 		    OR p.deletion_scheduled_at IS DISTINCT FROM d.deletion_scheduled_at OR p.deletion_due_at IS DISTINCT FROM d.deletion_due_at)`, projectID)
 	if err != nil {

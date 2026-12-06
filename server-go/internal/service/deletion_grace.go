@@ -220,7 +220,7 @@ func (s *ProvisioningService) admitDeletion(ctx context.Context, projectID strin
 	if err != nil || inst == nil {
 		return true, nil, fmt.Errorf("%w: %s", ErrProjectNotFound, projectID)
 	}
-	if err := s.refuseSourceWithReplicas(projectID); err != nil {
+	if err := s.refuseWhileOthersDependOn(ctx, inst); err != nil {
 		return true, nil, err
 	}
 	if inst.Status == string(domain.StatusPendingDeletion) {

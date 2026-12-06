@@ -154,12 +154,16 @@ func TestWriteDeprovisionErrorStatuses(t *testing.T) {
 		{"deletion protection", fmt.Errorf("%w for p", service.ErrDeletionProtected), http.StatusBadRequest},
 		{"already running", fmt.Errorf("%w: p", service.ErrProjectOperationRunning), http.StatusConflict},
 		{"purge already confirmed", fmt.Errorf("%w: p", storage.ErrBackupPurgeAlreadyConfirmed), http.StatusConflict},
+		{"holds the project's apps", fmt.Errorf("%w (%s)", service.ErrDatabaseHoldsProjectApps, "p"), http.StatusConflict},
 		{"teardown stopped", errors.New("delete namespace: forbidden"), http.StatusInternalServerError},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
 			writeDeprovisionError(w, tc.err)
+			if errors.Is(tc.err, service.ErrDatabaseHoldsProjectApps) && !strings.Contains(w.Body.String(), "delete the project's other databases first") {
+				t.Errorf("the refusal does not say what to do: %s", w.Body.String())
+			}
 			if w.Code != tc.want {
 				t.Errorf("status = %d, want %d", w.Code, tc.want)
 			}

@@ -311,7 +311,7 @@ func TestRetryNamespaceOfAContainerDatabaseIsFencedAgain(t *testing.T) {
 }
 
 // linkLegacy files a project made the old way under a container of its own, as the Postgres store does.
-func linkLegacy(t *testing.T, containers linkedContainers, row *domain.DatabaseInstance) {
+func linkLegacy(t *testing.T, containers linkedContainers, row *domain.DatabaseInstance) string {
 	t.Helper()
 	project := &domain.Project{OrgID: row.OrgID, Name: row.ProjectName, Namespace: row.Namespace, Status: domain.ProjectActive}
 	err := containers.Projects.WithV2Writer(context.Background(), func(w storage.ProjectWriter) error {
@@ -323,6 +323,7 @@ func linkLegacy(t *testing.T, containers linkedContainers, row *domain.DatabaseI
 	if err != nil {
 		t.Fatalf("link %s: %v", row.ProjectID, err)
 	}
+	return project.ID
 }
 
 func TestRetryNamespaceOfAProjectStaysAProjectNamespace(t *testing.T) {

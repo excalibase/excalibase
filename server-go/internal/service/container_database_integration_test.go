@@ -215,3 +215,65 @@ func TestFailedSecondDatabaseOfALegacyProjectRemovesOnlyItsNamespace(t *testing.
 	}
 	legacyUnchanged("after deleting the failed database")
 }
+
+func TestTheFirstDatabaseOfALegacyProjectGoesLast(t *testing.T) {
+	pg := pgstore.New(t)
+	svc, mock := containerServiceOn(t, pg, features.MultiDatabase)
+	legacy, err := svc.Provision(context.Background(), domain.ProvisioningRequest{
+		ProjectName: "legacy", OrgID: "org1", OwnerID: testUser1, DBType: domain.PostgreSQL, PostgresVersion: "17"})
+	if err != nil || legacy.Status != rowActive {
+		t.Fatalf("setup: %+v %v", legacy, err)
+	}
+	container, _ := pg.ProjectForDatabase(context.Background(), legacy.ProjectID)
+	second := addToContainer(t, svc, container.ID)
+	unprotect(t, pg, legacy.ProjectID)
+	unprotect(t, pg, second.ProjectID)
+
+	if err := svc.Deprovision(context.Background(), legacy.ProjectID); !errors.Is(err, ErrDatabaseHoldsProjectApps) {
+		t.Fatalf("delete the first database: got %v, want ErrDatabaseHoldsProjectApps", err)
+	}
+	if !mock.Namespaces[legacy.Namespace] || len(namespaceCalls(mock, "DeleteNamespace:")) != 0 {
+		t.Fatal("a refused delete removed a namespace")
+	}
+
+	if err := svc.Deprovision(context.Background(), second.ProjectID); err != nil {
+		t.Fatalf("delete the second database: %v", err)
+	}
+	if err := svc.Deprovision(context.Background(), legacy.ProjectID); err != nil {
+		t.Fatalf("delete the first database once it is alone: %v", err)
+	}
+	if len(mock.Namespaces) != 0 {
+		t.Fatalf("namespaces left: %v", mock.Namespaces)
+	}
+	if _, err := pg.FindProject(context.Background(), container.ID); !errors.Is(err, storage.ErrContainerNotFound) {
+		t.Fatalf("the legacy container outlived its last database: %v", err)
+	}
+}
+
+func TestDeleteContainerRemovesEveryNamespace(t *testing.T) {
+	pg := pgstore.New(t)
+	svc, mock := containerServiceOn(t, pg, features.MultiDatabase)
+	container := pgContainer(t, pg, "org1")
+	deleteEmpty := func() error {
+		return pg.WithV2Writer(context.Background(), func(w storage.ProjectWriter) error {
+			return w.DeleteEmptyProject(context.Background(), container.ID, storage.KeepBackups)
+		})
+	}
+	ids := []string{addToContainer(t, svc, container.ID).ProjectID, addToContainer(t, svc, container.ID).ProjectID}
+
+	if err := deleteEmpty(); !errors.Is(err, storage.ErrContainerNotEmpty) {
+		t.Fatalf("a project holding databases was deleted: %v", err)
+	}
+	for _, id := range ids {
+		unprotect(t, pg, id)
+		if err := svc.Deprovision(context.Background(), id); err != nil {
+			t.Fatalf("delete %s: %v", id, err)
+		}
+	}
+	if len(mock.Namespaces) != 0 {
+		t.Fatalf("namespaces left after every database was deleted: %v", mock.Namespaces)
+	}
+	if err := deleteEmpty(); err != nil {
+		t.Fatalf("delete the emptied project: %v", err)
+	}
+}

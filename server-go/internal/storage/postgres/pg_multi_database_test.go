@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -309,5 +310,83 @@ func oneWinnerOthersHaveADatabase(t *testing.T, results []error) {
 	}
 	if won != 1 {
 		t.Fatalf("%d adds won, want exactly 1: %v", won, results)
+	}
+}
+
+// A database added to a legacy project lives in a namespace of its own. Left alone in the container (the
+// first database's row removed underneath it), it never renames the project's namespace or drives its status.
+func TestASurvivingSecondDatabaseNeverDrivesItsLegacyContainer(t *testing.T) {
+	store, org := budgetOrg(t, 4000)
+	first := instanceRow("proj-first", org)
+	if err := store.Create(first); err != nil {
+		t.Fatalf("create the legacy project: %v", err)
+	}
+	container, err := store.ProjectForDatabase(context.Background(), first.ProjectID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := inNamespace("proj-second", org, org+"-proj-second")
+	if err := addMore(store, container.ID, second); err != nil {
+		t.Fatalf("add the second database: %v", err)
+	}
+	if err := store.Delete(first.ProjectID); err != nil {
+		t.Fatalf("remove the first row: %v", err)
+	}
+
+	second.Status, second.ProjectName = string(domain.StatusPaused), "renamed"
+	if err := store.Update(second); err != nil {
+		t.Fatalf("update the survivor: %v", err)
+	}
+
+	after, err := store.FindProject(context.Background(), container.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Namespace != container.Namespace || after.Status != container.Status || after.Name != container.Name {
+		t.Fatalf("container %+v was driven by the surviving database, want it as it was: %+v", after, container)
+	}
+}
+
+func TestALegacyProjectStillDrivesItsContainer(t *testing.T) {
+	store, org := budgetOrg(t, 4000)
+	only := instanceRow("proj-only", org)
+	if err := store.Create(only); err != nil {
+		t.Fatal(err)
+	}
+	only.ProjectName = "renamed"
+	if err := store.Update(only); err != nil {
+		t.Fatal(err)
+	}
+	container, err := store.ProjectForDatabase(context.Background(), only.ProjectID)
+	if err != nil || container.Name != "renamed" || container.Namespace != only.Namespace {
+		t.Fatalf("container %+v %v, want the legacy project's name mirrored", container, err)
+	}
+}
+
+func TestSuspensionAndCreditPauseCoverEveryDatabaseOfAContainer(t *testing.T) {
+	store, org := budgetOrg(t, 4000)
+	container := seedContainer(t, store, org)
+	for _, id := range []string{"proj-cover-1", "proj-cover-2"} {
+		if err := addMore(store, container, inNamespace(id, org, org+"-"+id)); err != nil {
+			t.Fatalf("add %s: %v", id, err)
+		}
+	}
+	var owner string
+	if err := store.db.QueryRow(`SELECT owner_id FROM orgs WHERE id = $1`, org).Scan(&owner); err != nil {
+		t.Fatal(err)
+	}
+
+	owned, err := NewAdminConsole(store.db).OwnedProjects(context.Background(), owner)
+	if err != nil || !slices.Contains(owned, "proj-cover-1") || !slices.Contains(owned, "proj-cover-2") {
+		t.Fatalf("a suspension of the owner covers %v (%v), want both databases", owned, err)
+	}
+	held, err := NewCreditZeroStore(store).Holdings(context.Background(), org)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"proj-cover-1", "proj-cover-2"} {
+		if service := heldByID(held, id); service.ContainerID != container || service.ProjectID != id {
+			t.Fatalf("credit pause holds %+v for %s, want it as a database of %s", service, id, container)
+		}
 	}
 }
