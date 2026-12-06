@@ -30,15 +30,12 @@ func seedUser(t *testing.T, store platformStore, id string) {
 	}
 }
 
-var keyCounter int
-
 func newKey(t *testing.T, userID, fingerprint string) *sshkeys.Key {
 	t.Helper()
 	id, err := sshkeys.NewID()
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyCounter++
 	return &sshkeys.Key{ID: id, UserID: userID, Name: "laptop", Algorithm: "ssh-ed25519",
 		PublicKey: "AAAA" + fingerprint, Fingerprint: fingerprint, CreatedAt: baseTime}
 }
