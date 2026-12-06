@@ -19,7 +19,8 @@
 # record, a project's key reads and writes its own collections, and another project's key reaches none of
 # them. Needs GRAPHQL_IMAGE to be an engine that serves document projects.
 # DOCUMENTDB_REALTIME=1 (with DOCUMENTDB=1) turns realtime on
-# and walks document watchers (EXC-929, documentdb-realtime-journey.sh).
+# and walks document watchers (EXC-929, documentdb-realtime-journey.sh); with DOCUMENTDB_ENGINE=1 and
+# GRAPHQL_IMAGE as well, subscribers through the engine too.
 # PG_BACKUPS=1 walks the Postgres project's default backups (EXC-593,
 # postgres-backup-journey.sh): schedule, WAL archive, point-in-time and
 # in-place restore, pause, purge.
@@ -96,6 +97,8 @@ vault_field() { c -H "Authorization: Bearer $T" "https://studio.localhost:$PORT/
 # Apps leave per-project networks and disks; they go with the managed containers.
 wipe_managed() {
   $DOCKER rm -f "$SMOKE_DNS" "$SITE_FAKES" >/dev/null 2>&1
+  # The realtime journey's bus listeners (documentdb-realtime-journey.sh), also a dead run's.
+  $DOCKER rm -f $($DOCKER ps -aq --filter label=excalibase.smoke=listen) >/dev/null 2>&1
   # A DocumentDB gateway holds its database's network namespace: Podman removes it first.
   $DOCKER rm -f $($DOCKER ps -aq --filter label=excalibase.managed=true --filter name=-documentdb) >/dev/null 2>&1
   $DOCKER rm -f -v $($DOCKER ps -aq --filter label=excalibase.managed=true) >/dev/null 2>&1
@@ -144,6 +147,8 @@ SITE_FAKES=smoke-sitefakes
 . "$TESTS/log-drains-journey.sh"
 status() { c https://studio.localhost:$PORT/api/vault/status | python3 -c 'import json,sys;d=json.load(sys.stdin);print("uninitialized" if not d["initialized"] else ("sealed" if d["sealed"] else "open"))' 2>/dev/null; }
 
+# From here a stopped run takes down what it made (smoke-cleanup.sh).
+smoke_traps
 echo "== fresh state"
 cd "$BUNDLE"
 fw_claim
