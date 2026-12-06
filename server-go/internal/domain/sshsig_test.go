@@ -312,9 +312,11 @@ func TestVerifySSHKeyOwnershipSKECDSAFlags(t *testing.T) {
 }
 
 func FuzzVerifySSHKeyOwnershipBlob(f *testing.F) {
-	edSigner, edPub := newEd25519Key(f)
-	rsaSigner, rsaPub := newRSAKey(f, 3072)
-	skPub, skPriv := skEd25519PublicKey(f)
+	edSigner := fixedEd25519Signer(f)
+	edPub := edSigner.PublicKey()
+	rsaSigner := fixedRSASigner(f)
+	rsaPub := rsaSigner.PublicKey()
+	skPub, skPriv := fixedSKEd25519Key(f)
 	keys := []ssh.PublicKey{edPub, rsaPub, skPub}
 	seeds := [][]byte{
 		sshsigBlob(f, edSigner, "", defaultSigOptions(edPub, challengeMessage)),
@@ -322,6 +324,9 @@ func FuzzVerifySSHKeyOwnershipBlob(f *testing.F) {
 		decodeForFuzz(f, signSKEd25519SSHSIG(f, skPub, skPriv, 0x01, challengeMessage)),
 	}
 	for index, seed := range seeds {
+		if err := VerifySSHKeyOwnership(armor(seed), challengeMessage, keys[index]); err != nil {
+			f.Fatalf("seed %d does not verify: %v", index, err)
+		}
 		f.Add(uint8(index), seed)
 	}
 	f.Fuzz(func(t *testing.T, kind uint8, blob []byte) {

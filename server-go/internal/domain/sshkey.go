@@ -145,7 +145,7 @@ func ValidateSSHKeyName(name string) (string, error) {
 }
 
 func isHiddenNameRune(r rune) bool {
-	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
 }
 
 // AcceptedSSHKeyTypes lists the key types a user may register.

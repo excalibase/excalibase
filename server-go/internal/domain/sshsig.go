@@ -6,7 +6,6 @@ import (
 	"crypto/sha512"
 	"encoding/base64"
 	"errors"
-	"reflect"
 	"strings"
 
 	"golang.org/x/crypto/ssh"
@@ -48,7 +47,7 @@ type sshsigBody struct {
 // embedded key byte-equal to key, and a valid signature by that key. A SHA-1
 // RSA signature is refused.
 func VerifySSHKeyOwnership(armored string, challenge []byte, key ssh.PublicKey) error {
-	if isNilSSHKey(key) || len(challenge) < MinSSHChallengeBytes || checkSSHKeyStrength(key) != nil {
+	if key == nil || len(challenge) < MinSSHChallengeBytes || checkSSHKeyStrength(key) != nil {
 		return ErrInvalidSSHSignature
 	}
 	blob, err := decodeSSHSigArmor(armored)
@@ -135,14 +134,6 @@ func sshsigFormatMatches(key ssh.PublicKey, format string) bool {
 		return format == ssh.KeyAlgoRSASHA256 || format == ssh.KeyAlgoRSASHA512
 	}
 	return format == key.Type()
-}
-
-func isNilSSHKey(key ssh.PublicKey) bool {
-	if key == nil {
-		return true
-	}
-	value := reflect.ValueOf(key)
-	return value.Kind() == reflect.Pointer && value.IsNil()
 }
 
 func isSecurityKeyType(keyType string) bool {

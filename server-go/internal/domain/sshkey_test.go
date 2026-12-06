@@ -345,7 +345,7 @@ func TestParseSSHPublicKeyRefusesWebauthnSK(t *testing.T) {
 }
 
 func TestValidateSSHKeyNameRefusesFormatCharacters(t *testing.T) {
-	for _, name := range []string{"evil\u202ename", "zero\u200bwidth", "bom\ufeffname", "isolate\u2066x"} {
+	for _, name := range []string{"evil\u202ename", "zero\u200bwidth", "bom\ufeffname", "isolate\u2066x", "line\u2028sep", "para\u2029sep"} {
 		if _, err := ValidateSSHKeyName(name); !errors.Is(err, ErrInvalidSSHKey) {
 			t.Errorf("name %q: want ErrInvalidSSHKey, got %v", name, err)
 		}
