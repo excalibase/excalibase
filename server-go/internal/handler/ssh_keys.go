@@ -18,7 +18,12 @@ import (
 // bastion. Every call is scoped to the signed-in user inside the store, so a
 // key id alone reaches nothing, and no answer carries key material.
 
-const sshKeyAuditResource = "ssh_key"
+const (
+	sshKeyAuditResource = "ssh_key"
+	sshKeyIDParam       = "keyId"
+	sshKeyIDRoute       = "/{" + sshKeyIDParam + "}"
+	sshKeyNoUser        = "unauthenticated"
+)
 
 type sshKeyService interface {
 	List(ctx context.Context, userID string) ([]*sshkeys.Key, error)
@@ -39,7 +44,7 @@ func (h *SSHKeysHandler) SetAuditLog(audit auditWriter) { h.audit = audit }
 // Routes mounts under /api/auth/ssh-keys, which carries the session-only gate.
 func (h *SSHKeysHandler) Routes(r chi.Router) {
 	r.Get("/", h.list)
-	r.Delete("/{keyId}", h.revoke)
+	r.Delete(sshKeyIDRoute, h.revoke)
 }
 
 type sshKeyView struct {
@@ -56,7 +61,7 @@ type sshKeyView struct {
 func (h *SSHKeysHandler) list(w http.ResponseWriter, r *http.Request) {
 	user := auth.GetUser(r.Context())
 	if user == nil {
-		httpError(w, "unauthenticated", http.StatusUnauthorized)
+		httpError(w, sshKeyNoUser, http.StatusUnauthorized)
 		return
 	}
 	keys, err := h.keys.List(r.Context(), user.ID)
@@ -75,10 +80,10 @@ func (h *SSHKeysHandler) list(w http.ResponseWriter, r *http.Request) {
 func (h *SSHKeysHandler) revoke(w http.ResponseWriter, r *http.Request) {
 	user := auth.GetUser(r.Context())
 	if user == nil {
-		httpError(w, "unauthenticated", http.StatusUnauthorized)
+		httpError(w, sshKeyNoUser, http.StatusUnauthorized)
 		return
 	}
-	id := chi.URLParam(r, "keyId")
+	id := chi.URLParam(r, sshKeyIDParam)
 	if !sshkeys.ValidID(id) {
 		httpError(w, "invalid keyId", http.StatusBadRequest)
 		return
