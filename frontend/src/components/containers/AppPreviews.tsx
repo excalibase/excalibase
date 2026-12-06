@@ -206,7 +206,7 @@ function PreviewRow({ preview, canDevelop, confirming, busy, restoreFocus, onRes
         </button>
       )}
       {confirming && (
-        <div className="flex items-center gap-2" role="group" aria-label={`Confirm removing the preview of pull request #${preview.number}`}>
+        <fieldset className="m-0 flex min-w-0 items-center gap-2 border-0 p-0" aria-label={`Confirm removing the preview of pull request #${preview.number}`}>
           <span role="alert" className="text-xs text-amber-400">
             Its link stops working and its container is deleted.
           </span>
@@ -225,7 +225,7 @@ function PreviewRow({ preview, canDevelop, confirming, busy, restoreFocus, onRes
           >
             Cancel
           </button>
-        </div>
+        </fieldset>
       )}
     </li>
   );
