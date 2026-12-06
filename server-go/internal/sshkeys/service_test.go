@@ -16,6 +16,7 @@ type fakeStore struct {
 	sweepErr   error
 	sweepCount int64
 	revokedFor [2]string
+	onSweep    func()
 }
 
 func (f *fakeStore) Create(context.Context, *Key, time.Time) error { return nil }
@@ -46,6 +47,9 @@ func (f *fakeStore) RevokeForDeletedUsers(context.Context, time.Time) (int64, er
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.sweepCalls++
+	if f.onSweep != nil {
+		f.onSweep()
+	}
 	return f.sweepCount, f.sweepErr
 }
 
@@ -112,7 +116,23 @@ func TestSweeperSurvivesAFailedSweep(t *testing.T) {
 	<-done
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	if store.sweepCalls != 2 {
-		t.Fatalf("sweeps = %d, want 2 even after an error", store.sweepCalls)
+	if store.sweepCalls != 3 {
+		t.Fatalf("sweeps = %d, want the start sweep and 2 ticks even after an error", store.sweepCalls)
+	}
+}
+
+func TestSweeperSweepsOnceAtStartBeforeAnyTick(t *testing.T) {
+	store := &fakeStore{}
+	swept := make(chan struct{}, 1)
+	store.onSweep = func() { swept <- struct{}{} }
+	sweeper := NewSweeper(store, time.Hour)
+	sweeper.tick = func(time.Duration) (<-chan time.Time, func()) { return make(chan time.Time), func() {} }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go sweeper.Run(ctx)
+	select {
+	case <-swept:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no sweep at start; a restart would leave deleted users' keys active for a whole interval")
 	}
 }

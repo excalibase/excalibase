@@ -171,8 +171,15 @@ func TestStore_LimitsCountRevokedKeysAndHoldAgainstRaces(t *testing.T) {
 	if err := store.Create(ctx, newKey(t, "ssh-lim", fingerprint(201)), baseTime); err != nil {
 		t.Fatalf("two lifetime slots are left: %v", err)
 	}
+	live, _ := store.ListByUser(ctx, "ssh-lim")
+	if len(live) != limits.MaxActive {
+		t.Fatalf("setup: %d active keys, want %d", len(live), limits.MaxActive)
+	}
+	if _, err := store.Revoke(ctx, "ssh-lim", live[0].ID, baseTime); err != nil {
+		t.Fatal(err)
+	}
 	if err := store.Create(ctx, newKey(t, "ssh-lim", fingerprint(202)), baseTime); !errors.Is(err, domain.ErrSSHKeyLimit) {
-		t.Fatalf("lifetime limit counts revoked keys: %v", err)
+		t.Fatalf("only the lifetime limit can refuse this add (2 of %d active), and it counts revoked keys: %v", limits.MaxActive, err)
 	}
 }
 

@@ -82,3 +82,28 @@ func TestSSHKeySweeper_ExistsOnlyWithTheFeatureOn(t *testing.T) {
 		t.Fatal("a sweeper runs on a single host, where the feature is unavailable")
 	}
 }
+
+func TestSSHKeyRevoke_RefusesEveryTokenButASession(t *testing.T) {
+	cfg := config.AppConfig{DeploymentMode: "selfhosted"}
+	router, who, admins := buildMatrixWith(t, cfg, func(deps *handlerDeps) {
+		deps.features = features.NewStatic(features.SSHBastion)
+	})
+	revoke := func(token string) int {
+		req := httptest.NewRequest(http.MethodDelete, sshKeysRoute+"sshk_0123456789abcdef0123456789abcdef", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	if code := revoke(who[callerDeveloper]); code != http.StatusNoContent {
+		t.Fatalf("a session = %d", code)
+	}
+	for name, token := range map[string]string{
+		callerBoundElsewhere: who[callerBoundElsewhere], callerReadOnly: who[callerReadOnly],
+		callerAdminReadOnly: admins[callerAdminReadOnly], callerAdminWrite: admins[callerAdminWrite],
+	} {
+		if code := revoke(token); code != http.StatusForbidden {
+			t.Errorf("token %s revoked a key: %d", name, code)
+		}
+	}
+}

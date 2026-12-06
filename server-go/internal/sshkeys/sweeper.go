@@ -26,10 +26,12 @@ func NewSweeper(store Store, interval time.Duration) *Sweeper {
 	}}
 }
 
-// Run sweeps on every tick until ctx ends.
+// Run sweeps once at start, so a restart never leaves a deleted user's key
+// active for a whole interval, then on every tick until ctx ends.
 func (s *Sweeper) Run(ctx context.Context) {
 	ticks, stop := s.tick(s.interval)
 	defer stop()
+	s.sweep(ctx)
 	for {
 		select {
 		case <-ctx.Done():
