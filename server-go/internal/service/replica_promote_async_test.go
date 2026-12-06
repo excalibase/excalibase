@@ -121,15 +121,15 @@ func TestPromotionStatus_FailedKeepsTheCauseOutOfTheMessageAndAskingAgainFinishe
 		}
 		return "", nil
 	}
-	var outcome error
-	if _, err := p.svc.StartReadReplicaPromotion(context.Background(), replicaSrcID, p.replica.ProjectID, func(err error) { outcome = err }); err != nil {
+	outcomes := make(chan error, 1)
+	if _, err := p.svc.StartReadReplicaPromotion(context.Background(), replicaSrcID, p.replica.ProjectID, func(err error) { outcomes <- err }); err != nil {
 		t.Fatal(err)
 	}
 	failed := p.waitForPromotion(t)
 	if failed.State != PromotionFailed || failed.Message != ErrPromotionUnfinished.Error() || strings.Contains(failed.Message, "10.1.2.3") {
 		t.Fatalf("failed status %+v", failed)
 	}
-	if !errors.Is(outcome, ErrPromotionUnfinished) {
+	if outcome := <-outcomes; !errors.Is(outcome, ErrPromotionUnfinished) {
 		t.Fatalf("the outcome reported %v", outcome)
 	}
 	row, _ := p.svc.store.FindByProjectID(p.replica.ProjectID)
@@ -195,7 +195,7 @@ func TestResumePromotions_LeavesARunAnotherProcessHolds(t *testing.T) {
 	if err := p.svc.store.Update(marked); err != nil {
 		t.Fatal(err)
 	}
-	release, claimed, err := p.svc.claimer().Claim(context.Background(), p.replica.ProjectID, OperationPromote)
+	release, claimed, err := p.svc.promotionRunners().ClaimPromotionRunner(context.Background(), p.replica.ProjectID)
 	if err != nil || !claimed {
 		t.Fatalf("claim: %v %v", claimed, err)
 	}

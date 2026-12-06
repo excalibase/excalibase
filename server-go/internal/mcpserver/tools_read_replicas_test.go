@@ -117,3 +117,12 @@ func TestLagSentenceSaysOnlyWhatWasMeasured(t *testing.T) {
 		t.Errorf("a replica that is not receiving is described as caught up: %q", got)
 	}
 }
+
+func TestPollHintSurvivesAnAnswerWithNoBody(t *testing.T) {
+	for _, answer := range []map[string]any{nil, {}, {"state": "running"}} {
+		got := withPollHint(answer)
+		if !strings.Contains(got["poll"].(string), "get_read_replica_promotion") {
+			t.Errorf("%v: %v", answer, got)
+		}
+	}
+}

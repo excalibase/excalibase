@@ -15,6 +15,8 @@ export interface ReadReplica {
   projectName: string;
   status: string;
   lag?: ReplicaLag;
+  // A promotion was asked for and has not ended; its status is read from the promotion route.
+  promoting?: boolean;
 }
 
 // The route answers the replicas under one key.
@@ -46,6 +48,11 @@ export interface ReplicaPromotion {
 }
 
 const PROMOTION_POLL_MS = 2000;
+// Polls every two seconds until the promotion is done or failed, or a read of it fails: a 404 or an error would only
+// be asked again, forever.
+export const promotionRefetchInterval = (query: { state: { data?: { state: PromotionState }; error?: unknown } }) =>
+  query.state.error || isPromotionSettled(query.state.data?.state) ? false : PROMOTION_POLL_MS;
+
 export const isPromotionSettled = (state: PromotionState | undefined) => state === 'done' || state === 'failed';
 
 // Promotion is one way: the replica leaves its source and stands alone.
@@ -74,6 +81,6 @@ export const useReplicaPromotion = (projectId: string, replicaId: string, enable
     enabled,
     retry: false,
     gcTime: 0,
-    refetchInterval: (query) => (isPromotionSettled(query.state.data?.state) ? false : PROMOTION_POLL_MS),
+    refetchInterval: promotionRefetchInterval,
   });
 };

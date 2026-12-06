@@ -56,9 +56,12 @@ function ReplicaRow({ projectId, replica }: { readonly projectId: string; readon
   const [confirming, setConfirming] = useState(false);
   const role = useProjectRole(projectId);
   const promote = usePromoteReplica(projectId);
-  const promotion = useReplicaPromotion(projectId, replica.projectId, promote.isSuccess);
+  const promotion = useReplicaPromotion(projectId, replica.projectId, promote.isSuccess || replica.promoting === true);
   const state = promotion.data?.state ?? promote.data?.state;
-  const promoting = promote.isPending || (promote.isSuccess && !isPromotionSettled(state));
+  const asked = promote.isSuccess || replica.promoting === true;
+  const unread = promotion.isError;
+  const running = promote.isPending || (asked && !unread && state !== 'pending' && !isPromotionSettled(state));
+  const pending = asked && !unread && state === 'pending';
   const name = replica.projectName || replica.projectId;
 
   return (
@@ -72,21 +75,26 @@ function ReplicaRow({ projectId, replica }: { readonly projectId: string; readon
           size="sm"
           variant="secondary"
           className="ml-auto"
-          disabled={replica.status !== 'ACTIVE' || promoting}
+          disabled={replica.status !== 'ACTIVE' || running}
           onClick={() => setConfirming(true)}
           data-testid={`replica-promote-${replica.projectId}`}
         >
-          {promoting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Promote'}
+          {running ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Promote'}
         </Button>
       )}
-      {promoting && (
+      {running && (
         <p className="w-full text-xs text-text-secondary" data-testid={`replica-promoting-${replica.projectId}`}>
           Promoting. This can take a few minutes; you can leave this page.
         </p>
       )}
+      {pending && (
+        <p className="w-full text-xs text-text-secondary" data-testid={`replica-pending-${replica.projectId}`}>
+          The promotion is waiting for the platform to pick it up again. Promote to start it now.
+        </p>
+      )}
       {state === 'failed' && (
         <p role="alert" className="w-full text-xs text-color-error" data-testid={`replica-promote-failed-${replica.projectId}`}>
-          {promotion.data?.message ?? 'The promotion did not finish.'} Promote again to finish it.
+          {promotion.data?.message ?? 'The promotion did not finish.'}
         </p>
       )}
       {promote.isError && (

@@ -84,8 +84,16 @@ func promoteReadReplica(ctx context.Context, c *call, in promoteReplicaArgs) (an
 	if err := c.send(ctx, http.MethodPost, provisionAPI+projectID+"/replicas/"+replicaID+"/promote", nil, nil, &promotion); err != nil {
 		return nil, err
 	}
+	return withPollHint(promotion), nil
+}
+
+// withPollHint adds how to follow the promotion to the answer, whatever the route sent.
+func withPollHint(promotion map[string]any) map[string]any {
+	if promotion == nil {
+		promotion = map[string]any{}
+	}
 	promotion["poll"] = promotionPollHint
-	return promotion, nil
+	return promotion
 }
 
 func getReadReplicaPromotion(ctx context.Context, c *call, in replicaPromotionArgs) (any, error) {

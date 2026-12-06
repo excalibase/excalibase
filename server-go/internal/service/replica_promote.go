@@ -75,10 +75,20 @@ func (s *ProvisioningService) preparePromotion(ctx context.Context, sourceID, re
 	if _, err = s.promotionReplica(source, replicaID); err != nil {
 		return nil, err
 	}
-	held, release, err := s.holdProject(ctx, replicaID, OperationPromote, requireActive)
+	runners, ok := s.claimer().(promotionRunnerClaimer)
+	if !ok {
+		return nil, ErrReplicaPromoteUnavailable
+	}
+	held, releaseLifecycle, err := s.holdProject(ctx, replicaID, OperationPromote, requireActive)
 	if err != nil {
 		return nil, err
 	}
+	releaseRunner, claimed, err := runners.ClaimPromotionRunner(ctx, replicaID)
+	if err != nil || !claimed {
+		releaseLifecycle()
+		return nil, errors.Join(ErrProjectOperationRunning, err)
+	}
+	release := func() { releaseRunner(); releaseLifecycle() }
 	prepared := &preparedPromotion{promoter: promoter, source: source, release: release}
 	if prepared.replica, prepared.backup, err = s.checkUnderLease(ctx, source, held.ProjectID); err != nil {
 		release()

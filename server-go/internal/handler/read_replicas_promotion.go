@@ -55,7 +55,9 @@ func (h *ReplicaHandler) Promote(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, sourceID, err)
 		return
 	}
-	recorder.write(auditPromotionRequested)
+	if !started.Joined {
+		recorder.write(auditPromotionRequested)
+	}
 	writeJSONStatus(w, http.StatusAccepted, promotionView(sourceID, started))
 }
 
@@ -107,6 +109,16 @@ func (p *promotionRecorder) outcome(err error) {
 	}
 	p.write(auditPromotionDone)
 }
+
+// auditResumed records the end of a promotion a restarted platform ran on; nobody asked for it now, so the actor is
+// the system.
+func (h *ReplicaHandler) auditResumed(ctx context.Context, sourceID, replicaID string, err error) {
+	recorder := &promotionRecorder{h: h, sourceID: sourceID, replicaID: replicaID, userID: promotionSystemActor, detached: detach(ctx)}
+	recorder.outcome(err)
+}
+
+// promotionSystemActor is the actor of an audit entry the platform wrote on its own.
+const promotionSystemActor = "system"
 
 func (p *promotionRecorder) write(action string) {
 	if p.h.audit == nil {

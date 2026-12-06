@@ -40,7 +40,17 @@ type ReplicaHandler struct {
 }
 
 func NewReplicaHandler(api ReplicaAPI, audit auditWriter) *ReplicaHandler {
-	return &ReplicaHandler{api: api, audit: audit, lags: newLagReader(api)}
+	h := &ReplicaHandler{api: api, audit: audit, lags: newLagReader(api)}
+	if service, ok := api.(promotionObservable); ok {
+		service.SetPromotionObserver(h.auditResumed)
+	}
+	return h
+}
+
+// promotionObservable is a service that tells who wants to know how a resumed promotion ended, a run no request
+// waits on.
+type promotionObservable interface {
+	SetPromotionObserver(observer func(ctx context.Context, sourceID, replicaID string, err error))
 }
 
 // Routes mounts the list, the create, the promotion and its status under /{projectId}/replicas; the gates run before the
@@ -61,10 +71,14 @@ type ReplicaView struct {
 	CreatedAt       *time.Time `json:"createdAt,omitempty"`
 	// Lag is how far the replica is behind its source; absent when it could not be read.
 	Lag *domain.ReplicaLag `json:"lag,omitempty"`
+	// Promoting is set while a promotion of the replica was asked for and has not ended; its status is at
+	// .../replicas/{id}/promotion.
+	Promoting bool `json:"promoting,omitempty"`
 }
 
 func replicaView(inst *domain.DatabaseInstance) ReplicaView {
-	view := ReplicaView{ProjectID: inst.ProjectID, ProjectName: inst.ProjectName, SourceProjectID: inst.SourceProjectID, Status: inst.Status}
+	view := ReplicaView{ProjectID: inst.ProjectID, ProjectName: inst.ProjectName, SourceProjectID: inst.SourceProjectID, Status: inst.Status,
+		Promoting: inst.CurrentStage == domain.StagePromoting}
 	if inst.CreatedAt != nil {
 		created := inst.CreatedAt.Time
 		view.CreatedAt = &created

@@ -24,7 +24,9 @@ let promotionStatus: unknown = null;
 
 function renderCard(listed: unknown[] | Error, { featureOn = true } = {}) {
   vi.mocked(api.get).mockImplementation((url: string) => {
-    if (url.endsWith('/promotion')) return Promise.resolve({ data: promotionStatus } as never);
+    if (url.endsWith('/promotion')) {
+      return promotionStatus instanceof Error ? Promise.reject(promotionStatus) : Promise.resolve({ data: promotionStatus } as never);
+    }
     if (url === '/config') {
       return Promise.resolve({ data: { deploymentMode: 'cloud', features: { readreplicas: featureOn } } } as never);
     }
@@ -161,5 +163,38 @@ describe('ReadReplicasCard', () => {
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Promote' }));
     expect(await screen.findByTestId('replica-promoting-r-1')).toBeInTheDocument();
     expect(screen.queryByTestId('replica-promote-failed-r-1')).not.toBeInTheDocument();
+  });
+
+  test('shows a promotion that is running after the page was reloaded', async () => {
+    promotionStatus = promotionAnswers.running;
+    renderCard(replicaList.replicas);
+    expect(await screen.findByTestId('replica-promoting-proj-rep00003')).toBeInTheDocument();
+    expect(screen.queryByTestId('replica-promoting-proj-rep00001')).not.toBeInTheDocument();
+    expect(screen.getByTestId('replica-promote-proj-rep00003')).toBeDisabled();
+  });
+
+  test('offers Promote again while the promotion is pending, with nobody running it', async () => {
+    promotionStatus = promotionAnswers.pending;
+    renderCard(replicaList.replicas);
+    expect(await screen.findByTestId('replica-pending-proj-rep00003')).toBeInTheDocument();
+    expect(screen.getByTestId('replica-promote-proj-rep00003')).toBeEnabled();
+  });
+
+  test('says the failure once', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: promotionAnswers.accepted } as never);
+    promotionStatus = promotionAnswers.failed;
+    renderCard([running]);
+    await promoteFirst();
+    const failure = await screen.findByTestId('replica-promote-failed-r-1');
+    expect(failure.textContent?.match(/promote (it )?again/gi)).toHaveLength(1);
+  });
+
+  test('a promotion whose status cannot be read stops showing as running', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: promotionAnswers.accepted } as never);
+    promotionStatus = new Error('404');
+    renderCard([running]);
+    await promoteFirst();
+    await waitFor(() => expect(screen.queryByTestId('replica-promoting-r-1')).not.toBeInTheDocument());
+    expect(screen.getByTestId('replica-promote-r-1')).toBeEnabled();
   });
 });

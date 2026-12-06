@@ -1258,7 +1258,7 @@ func buildProvisioningService(a provisioningServiceArgs) (*service.ProvisioningS
 		if ids := provSvc.RecoverInterruptedDatabaseAdds(context.Background()); len(ids) > 0 {
 			log.Printf("recovered interrupted database adds: %v", ids)
 		}
-		provSvc.ResumeReadReplicaPromotions(context.Background())
+		provSvc.RunPromotionResumes(context.Background(), time.Minute)
 	}()
 	if name := os.Getenv("REALTIME_PUBLICATION_NAME"); name != "" {
 		provSvc.SetPublicationName(name)

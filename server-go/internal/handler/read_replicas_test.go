@@ -38,8 +38,14 @@ type fakeReplicaAPI struct {
 	// onPromote runs inside the promotion, as a caller hanging up would.
 	onPromote func()
 	// finish, when set, is how the background run ends as soon as it is started; status is what a poll answers.
-	finish *error
-	status service.ReplicaPromotion
+	finish   *error
+	status   service.ReplicaPromotion
+	joined   bool
+	observer func(ctx context.Context, sourceID, replicaID string, err error)
+}
+
+func (f *fakeReplicaAPI) SetPromotionObserver(observer func(ctx context.Context, sourceID, replicaID string, err error)) {
+	f.observer = observer
 }
 
 func (f *fakeReplicaAPI) CreateReadReplica(_ context.Context, sourceID string, req service.ReplicaRequest) (*domain.DatabaseInstance, error) {
@@ -66,7 +72,7 @@ func (f *fakeReplicaAPI) StartReadReplicaPromotion(_ context.Context, sourceID, 
 	if f.finish != nil {
 		finished(*f.finish)
 	}
-	return &service.ReplicaPromotion{ReplicaID: replicaID, State: service.PromotionRunning}, nil
+	return &service.ReplicaPromotion{ReplicaID: replicaID, State: service.PromotionRunning, Joined: f.joined}, nil
 }
 
 func (f *fakeReplicaAPI) ReadReplicaPromotion(_ context.Context, _, replicaID string) (*service.ReplicaPromotion, error) {
@@ -356,7 +362,8 @@ func TestTheReplicaListMatchesTheFixtureStudioReads(t *testing.T) {
 	created := &domain.FlexTime{Time: time.Unix(1700000000, 0).UTC()}
 	running := &domain.DatabaseInstance{ProjectID: "proj-rep00001", ProjectName: "reports", Status: "ACTIVE", Kind: domain.KindReadReplica, SourceProjectID: "proj-src00001", CreatedAt: created}
 	building := &domain.DatabaseInstance{ProjectID: "proj-rep00002", ProjectName: "analytics", Status: "PROVISIONING", Kind: domain.KindReadReplica, SourceProjectID: "proj-src00001", CreatedAt: created}
-	w := callReplicas(replicaRouter(NewReplicaHandler(&fakeReplicaAPI{listed: []*domain.DatabaseInstance{running, building}}, nil)), http.MethodGet, "/api/provision/proj-src00001/replicas/", "")
+	promoting := &domain.DatabaseInstance{ProjectID: "proj-rep00003", ProjectName: "exports", Status: "ACTIVE", Kind: domain.KindReadReplica, SourceProjectID: "proj-src00001", CreatedAt: created, CurrentStage: domain.StagePromoting}
+	w := callReplicas(replicaRouter(NewReplicaHandler(&fakeReplicaAPI{listed: []*domain.DatabaseInstance{running, building, promoting}}, nil)), http.MethodGet, "/api/provision/proj-src00001/replicas/", "")
 	var got any
 	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)

@@ -31,11 +31,25 @@ type ReplicaPromotion struct {
 	ReplicaID string
 	State     PromotionState
 	Message   string
+	// Joined is set on the answer to a start that found the promotion already running and started nothing.
+	Joined bool
 }
 
-// promotedStep is what the row of a finished promotion keeps in its step column, so the status of that replica
-// still reads "done" from the source it came from, after the row names no source.
-func promotedStep(sourceID string) string { return "promoted from " + sourceID }
+// The step column of a replica's row names the source of its promotion from the start, so the status still reads
+// "done" from that source after the row flips and names none, and a crash between the flip and the end record can
+// be settled. promotingStep is kept while it runs, promotedStep once it ended.
+const (
+	promotingStepPrefix = "promoting from "
+	promotedStepPrefix  = "promoted from "
+)
+
+func promotingStep(sourceID string) string { return promotingStepPrefix + sourceID }
+func promotedStep(sourceID string) string  { return promotedStepPrefix + sourceID }
+
+// isPromotedFrom is a row that was promoted from the source, finished or not yet recorded as finished.
+func isPromotedFrom(row *domain.DatabaseInstance, sourceID string) bool {
+	return !row.IsReadReplica() && (row.CurrentStep == promotedStep(sourceID) || row.CurrentStep == promotingStep(sourceID))
+}
 
 // StartReadReplicaPromotion claims a replica's promotion and runs it in the background (EXC-956). Every refusal
 // that PromoteReadReplica makes comes back here, before anything is changed. The run holds the replica's lease to
@@ -45,6 +59,7 @@ func (s *ProvisioningService) StartReadReplicaPromotion(ctx context.Context, sou
 	prepared, err := s.preparePromotion(ctx, sourceID, replicaID)
 	if errors.Is(err, ErrProjectOperationRunning) {
 		if status, found := s.runningPromotion(ctx, sourceID, replicaID); found {
+			status.Joined = true
 			return status, nil
 		}
 	}
@@ -79,8 +94,11 @@ func (s *ProvisioningService) runPromotion(ctx context.Context, prepared *prepar
 	} else {
 		s.recordPromotionDone(replicaID, prepared.source.ProjectID)
 	}
-	if finished != nil {
+	switch {
+	case finished != nil:
 		finished(err)
+	case s.promotions.observer != nil:
+		s.promotions.observer(ctx, prepared.source.ProjectID, replicaID, err)
 	}
 }
 
@@ -99,7 +117,7 @@ func (s *ProvisioningService) completeRecovering(ctx context.Context, prepared *
 // dies from here on finds the run to resume.
 func (s *ProvisioningService) recordPromotionStart(replica *domain.DatabaseInstance) error {
 	marked := replica.Clone()
-	marked.CurrentStage, marked.CurrentStep = domain.StagePromoting, ""
+	marked.CurrentStage, marked.CurrentStep = domain.StagePromoting, promotingStep(replica.SourceProjectID)
 	marked.FailureStage, marked.FailureStep, marked.FailureReason = "", "", ""
 	if err := s.store.Update(marked); err != nil {
 		return fmt.Errorf("record the start of the promotion: %w", err)
@@ -157,7 +175,7 @@ func (s *ProvisioningService) ReadReplicaPromotion(ctx context.Context, sourceID
 	}
 	status := &ReplicaPromotion{ReplicaID: replicaID}
 	switch {
-	case !row.IsReadReplica() && row.CurrentStep == promotedStep(sourceID):
+	case isPromotedFrom(row, sourceID):
 		status.State = PromotionDone
 	case !row.IsReadReplica(), row.SourceProjectID != sourceID:
 		return nil, fmt.Errorf(namedFormat, ErrProjectNotFound, replicaID)
@@ -171,40 +189,20 @@ func (s *ProvisioningService) ReadReplicaPromotion(ctx context.Context, sourceID
 	return status, nil
 }
 
-// runnerState is running while some process holds the replica's lease, pending while none does. The probe takes
-// the lease and gives it straight back.
+// runnerState is running while some process holds the replica's promotion run, pending while none does. The probe
+// takes the run's own key and gives it straight back; the lifecycle lease is never touched.
 func (s *ProvisioningService) runnerState(ctx context.Context, replicaID string) PromotionState {
-	release, claimed, err := s.claimer().Claim(ctx, replicaID, OperationPromote)
-	if err == nil && claimed {
-		release()
-		return PromotionPending
+	if s.runnerAlive(ctx, replicaID) {
+		return PromotionRunning
 	}
-	return PromotionRunning
+	return PromotionPending
 }
 
-// ResumeReadReplicaPromotions starts again every promotion a process that died left marked, one whose lease no
-// one holds. Every step of a promotion can be repeated, so it picks up where the dead run stopped. Run at start.
-func (s *ProvisioningService) ResumeReadReplicaPromotions(ctx context.Context) []string {
-	all, err := s.store.FindAll()
-	if err != nil {
-		log.Printf("ERROR: list replicas to resume promotions: %v", err)
-		return nil
+func (s *ProvisioningService) runnerAlive(ctx context.Context, replicaID string) bool {
+	release, claimed, err := s.promotionRunners().ClaimPromotionRunner(ctx, replicaID)
+	if err == nil && claimed {
+		release()
+		return false
 	}
-	var resumed []string
-	for _, row := range all {
-		if !row.IsReadReplica() || row.CurrentStage != domain.StagePromoting {
-			continue
-		}
-		prepared, err := s.preparePromotion(ctx, row.SourceProjectID, row.ProjectID)
-		if err != nil {
-			log.Printf("resume the promotion of %s: %v", row.ProjectID, err)
-			continue
-		}
-		go s.runPromotion(context.WithoutCancel(ctx), prepared, nil)
-		resumed = append(resumed, row.ProjectID)
-	}
-	if len(resumed) > 0 {
-		log.Printf("resumed replica promotions: %v", resumed)
-	}
-	return resumed
+	return true
 }

@@ -177,3 +177,41 @@ func TestThePromotionAnswersMatchTheFixtureStudioReads(t *testing.T) {
 		t.Fatalf("the routes answer\n%s\nthe fixture Studio reads holds\n%s", encoded, raw)
 	}
 }
+
+func TestJoiningARunningPromotionIsNotAuditedAsANewRequest(t *testing.T) {
+	audit := &replicaAudit{}
+	w := callReplicas(replicaRouter(NewReplicaHandler(&fakeReplicaAPI{joined: true}, audit)), http.MethodPost, promotePath, "")
+	if w.Code != http.StatusAccepted || len(audit.entries) != 0 {
+		t.Fatalf("%d, audit = %+v", w.Code, audit.entries)
+	}
+}
+
+func TestAResumedPromotionIsAuditedByTheSystem(t *testing.T) {
+	for name, c := range map[string]struct {
+		err    error
+		action string
+	}{"done": {nil, "read_replica.promote"}, "unfinished": {service.ErrPromotionUnfinished, "read_replica.promote_unfinished"}} {
+		api, audit := &fakeReplicaAPI{}, &replicaAudit{}
+		NewReplicaHandler(api, audit)
+		if api.observer == nil {
+			t.Fatal("the handler did not ask to be told how a resumed promotion ended")
+		}
+		api.observer(context.Background(), "proj-src00001", "proj-rep00001", c.err)
+		if len(audit.entries) != 1 || audit.entries[0].Action != c.action || audit.entries[0].UserID != "system" ||
+			audit.entries[0].ResourceID != "proj-rep00001" || audit.entries[0].ProjectID != "proj-src00001" {
+			t.Errorf("%s: audit = %+v", name, audit.entries)
+		}
+	}
+}
+
+func TestTheListSaysWhichReplicasArePromoting(t *testing.T) {
+	promoting := &domain.DatabaseInstance{ProjectID: "proj-rep00001", Status: "ACTIVE", Kind: domain.KindReadReplica, SourceProjectID: "proj-src00001", CurrentStage: domain.StagePromoting}
+	idle := &domain.DatabaseInstance{ProjectID: "proj-rep00002", Status: "ACTIVE", Kind: domain.KindReadReplica, SourceProjectID: "proj-src00001"}
+	w := callReplicas(replicaRouter(NewReplicaHandler(&fakeReplicaAPI{listed: []*domain.DatabaseInstance{promoting, idle}}, nil)), http.MethodGet, "/api/provision/proj-src00001/replicas/", "")
+	var body struct {
+		Replicas []ReplicaView `json:"replicas"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || len(body.Replicas) != 2 || !body.Replicas[0].Promoting || body.Replicas[1].Promoting {
+		t.Fatalf("%s", w.Body)
+	}
+}
