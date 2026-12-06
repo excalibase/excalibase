@@ -19,13 +19,14 @@ func TestParseSSHPublicKeyAcceptsEveryAllowedAlgorithm(t *testing.T) {
 	_, p521 := newECDSAKey(t, elliptic.P521())
 	_, rsa3072 := newRSAKey(t, 3072)
 	skEd, _ := skEd25519PublicKey(t)
+	skEC, _ := skECDSAPublicKey(t)
 	cases := map[string]ssh.PublicKey{
 		"ssh-ed25519":         ed,
 		"ecdsa-sha2-nistp256": p256,
 		"ecdsa-sha2-nistp384": p384,
 		"ecdsa-sha2-nistp521": p521,
 		"ssh-rsa":             rsa3072,
-		typeSKECDSA:           skECDSAPublicKey(t),
+		typeSKECDSA:           skEC,
 		typeSKEd25519:         skEd,
 	}
 	for algorithm, pub := range cases {
@@ -307,6 +308,46 @@ func TestParseSSHPublicKeyRefusesWeakRSAExponent(t *testing.T) {
 		line := "ssh-rsa " + base64Std(blob)
 		if _, err := ParseSSHPublicKey(line); !errors.Is(err, ErrInvalidSSHKey) {
 			t.Errorf("exponent %d: want ErrInvalidSSHKey, got %v", exponent, err)
+		}
+	}
+}
+
+func rsaLine(bits int) string {
+	modulus := new(big.Int).Lsh(big.NewInt(1), uint(bits-1))
+	modulus.Add(modulus, big.NewInt(1))
+	blob := ssh.Marshal(struct {
+		Name string
+		E    *big.Int
+		N    *big.Int
+	}{ssh.KeyAlgoRSA, big.NewInt(65537), modulus})
+	return "ssh-rsa " + base64Std(blob)
+}
+
+func TestParseSSHPublicKeyRSASizeBounds(t *testing.T) {
+	cases := map[int]bool{3071: false, 3072: true, 8192: true, 8193: false, 16384: false}
+	for bits, accepted := range cases {
+		_, err := ParseSSHPublicKey(rsaLine(bits))
+		if accepted && err != nil {
+			t.Errorf("%d bits: want accepted, got %v", bits, err)
+		}
+		if !accepted && !errors.Is(err, ErrInvalidSSHKey) {
+			t.Errorf("%d bits: want ErrInvalidSSHKey, got %v", bits, err)
+		}
+	}
+}
+
+func TestParseSSHPublicKeyRefusesWebauthnSK(t *testing.T) {
+	_, pub := newECDSAKey(t, elliptic.P256())
+	line := "webauthn-sk-ecdsa-sha2-nistp256@openssh.com " + strings.Fields(authorizedLine(pub, ""))[1]
+	if _, err := ParseSSHPublicKey(line); !errors.Is(err, ErrInvalidSSHKey) {
+		t.Fatalf("want ErrInvalidSSHKey, got %v", err)
+	}
+}
+
+func TestValidateSSHKeyNameRefusesFormatCharacters(t *testing.T) {
+	for _, name := range []string{"evil\u202ename", "zero\u200bwidth", "bom\ufeffname", "isolate\u2066x"} {
+		if _, err := ValidateSSHKeyName(name); !errors.Is(err, ErrInvalidSSHKey) {
+			t.Errorf("name %q: want ErrInvalidSSHKey, got %v", name, err)
 		}
 	}
 }

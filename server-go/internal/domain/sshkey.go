@@ -31,6 +31,7 @@ const (
 	MaxSSHKeyNameRunes = 64
 
 	minSSHRSABits      = 3072
+	maxSSHRSABits      = 8192
 	minSSHRSAExponent  = 65537
 	certificateSuffix  = "-cert-v01@openssh.com"
 	wrapReasonFormat   = "%w: %s"
@@ -38,9 +39,11 @@ const (
 	reasonNoOptions    = "authorized_keys options are not supported"
 	reasonNoCerts      = "certificates are not supported"
 	reasonKeyAlgorithm = "unsupported key algorithm"
-	reasonRSASize      = "rsa keys need at least 3072 bits"
+	reasonRSASize      = "rsa keys need 3072 to 8192 bits"
 )
 
+// webauthn-sk-ecdsa-sha2-nistp256@openssh.com is deliberately absent: x/crypto
+// cannot verify it, so such a key could never log in.
 var acceptedSSHKeyTypes = []string{
 	ssh.KeyAlgoED25519,
 	ssh.KeyAlgoECDSA256,
@@ -121,7 +124,7 @@ func checkSSHKeyStrength(key ssh.PublicKey) error {
 		return invalidSSHKey(reasonKeyAlgorithm)
 	}
 	rsaKey, ok := crypto.CryptoPublicKey().(*rsa.PublicKey)
-	if !ok || rsaKey.N.BitLen() < minSSHRSABits || rsaKey.E < minSSHRSAExponent || rsaKey.E%2 == 0 {
+	if !ok || rsaKey.N.BitLen() < minSSHRSABits || rsaKey.N.BitLen() > maxSSHRSABits || rsaKey.E < minSSHRSAExponent || rsaKey.E%2 == 0 {
 		return invalidSSHKey(reasonRSASize)
 	}
 	return nil
@@ -135,10 +138,14 @@ func ValidateSSHKeyName(name string) (string, error) {
 	if count == 0 || count > MaxSSHKeyNameRunes || !utf8.ValidString(trimmed) {
 		return "", invalidSSHKey("name must be 1 to 64 characters")
 	}
-	if strings.IndexFunc(trimmed, unicode.IsControl) >= 0 {
-		return "", invalidSSHKey("name has control characters")
+	if strings.IndexFunc(trimmed, isHiddenNameRune) >= 0 {
+		return "", invalidSSHKey("name has control or invisible characters")
 	}
 	return trimmed, nil
+}
+
+func isHiddenNameRune(r rune) bool {
+	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
 }
 
 // AcceptedSSHKeyTypes lists the key types a user may register.

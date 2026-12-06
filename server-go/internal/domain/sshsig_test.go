@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"bytes"
 	"crypto/elliptic"
 	"crypto/rand"
 	"errors"
@@ -208,7 +209,7 @@ func FuzzVerifySSHKeyOwnership(f *testing.F) {
 	f.Add("", []byte("m"))
 	f.Add("-----BEGIN SSH SIGNATURE-----\nU1NIU0lH\n-----END SSH SIGNATURE-----\n", []byte("m"))
 	f.Add("-----BEGIN SSH SIGNATURE-----\n"+strings.Repeat("A", 200)+"\n-----END SSH SIGNATURE-----\n", []byte(""))
-	pubKey := skECDSAPublicKey(f)
+	pubKey, _ := skECDSAPublicKey(f)
 	f.Fuzz(func(t *testing.T, armored string, message []byte) {
 		err := VerifySSHKeyOwnership(armored, message, pubKey)
 		if err == nil {
@@ -218,4 +219,128 @@ func FuzzVerifySSHKeyOwnership(f *testing.F) {
 			t.Fatalf("error %v does not wrap ErrInvalidSSHSignature", err)
 		}
 	})
+}
+
+func TestVerifySSHKeyOwnershipRefusesShortChallenge(t *testing.T) {
+	signer, pub := newEd25519Key(t)
+	for _, length := range []int{0, 1, MinSSHChallengeBytes - 1} {
+		challenge := bytes.Repeat([]byte("c"), length)
+		armored := signSSHSIG(t, signer, "", challenge)
+		if err := VerifySSHKeyOwnership(armored, challenge, pub); !errors.Is(err, ErrInvalidSSHSignature) {
+			t.Errorf("length %d: want ErrInvalidSSHSignature, got %v", length, err)
+		}
+	}
+	challenge := bytes.Repeat([]byte("c"), MinSSHChallengeBytes)
+	if err := VerifySSHKeyOwnership(signSSHSIG(t, signer, "", challenge), challenge, pub); err != nil {
+		t.Errorf("minimum length refused: %v", err)
+	}
+}
+
+func TestVerifySSHKeyOwnershipRefusesKeysTheParserRefuses(t *testing.T) {
+	weakSigner, weakPub := newRSAKey(t, 1024)
+	armored := signSSHSIG(t, weakSigner, ssh.KeyAlgoRSASHA512, challengeMessage)
+	if err := VerifySSHKeyOwnership(armored, challengeMessage, weakPub); !errors.Is(err, ErrInvalidSSHSignature) {
+		t.Errorf("1024-bit rsa: want ErrInvalidSSHSignature, got %v", err)
+	}
+	shortSigner, shortPub := newRSAKey(t, 3071)
+	armored = signSSHSIG(t, shortSigner, ssh.KeyAlgoRSASHA512, challengeMessage)
+	if err := VerifySSHKeyOwnership(armored, challengeMessage, shortPub); !errors.Is(err, ErrInvalidSSHSignature) {
+		t.Errorf("3071-bit rsa: want ErrInvalidSSHSignature, got %v", err)
+	}
+	signer, _ := newEd25519Key(t)
+	valid := signSSHSIG(t, signer, "", challengeMessage)
+	var nilCertificate *ssh.Certificate
+	if err := VerifySSHKeyOwnership(valid, challengeMessage, nilCertificate); !errors.Is(err, ErrInvalidSSHSignature) {
+		t.Errorf("typed nil certificate: want ErrInvalidSSHSignature, got %v", err)
+	}
+}
+
+func TestVerifySSHKeyOwnershipSizeCapCountsPadding(t *testing.T) {
+	signer, pub := newEd25519Key(t)
+	valid := signSSHSIG(t, signer, "", challengeMessage)
+	padded := strings.Replace(valid, "-----END", strings.Repeat("\n", MaxSSHSignatureBytes)+"-----END", 1)
+	if len(padded) <= MaxSSHSignatureBytes {
+		t.Fatal("padding too short")
+	}
+	if err := VerifySSHKeyOwnership(padded, challengeMessage, pub); !errors.Is(err, ErrInvalidSSHSignature) {
+		t.Fatalf("want ErrInvalidSSHSignature, got %v", err)
+	}
+	small := strings.Replace(valid, "-----END", "\n\n-----END", 1)
+	if err := VerifySSHKeyOwnership(small, challengeMessage, pub); err != nil {
+		t.Fatalf("a little padding must pass: %v", err)
+	}
+}
+
+func TestVerifySSHKeyOwnershipTrimsSurroundingWhitespace(t *testing.T) {
+	signer, pub := newEd25519Key(t)
+	valid := signSSHSIG(t, signer, "", challengeMessage)
+	if err := VerifySSHKeyOwnership(" \n\n"+valid+"\n  \n", challengeMessage, pub); err != nil {
+		t.Fatalf("surrounding whitespace refused: %v", err)
+	}
+}
+
+func TestVerifySSHKeyOwnershipRefusesTrailingSignatureFieldsOnPlainKeys(t *testing.T) {
+	signer, pub := newEd25519Key(t)
+	opts := defaultSigOptions(pub, challengeMessage)
+	sig, err := signer.Sign(rand.Reader, sshsigSignedData(t, opts))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig.Rest = []byte{0x01, 0x00, 0x00, 0x00, 0x01}
+	opts.signature = wireSignature(sig)
+	if err := VerifySSHKeyOwnership(armor(assembleSSHSIG(opts)), challengeMessage, pub); !errors.Is(err, ErrInvalidSSHSignature) {
+		t.Fatalf("want ErrInvalidSSHSignature, got %v", err)
+	}
+}
+
+func TestVerifySSHKeyOwnershipSKECDSAFlags(t *testing.T) {
+	pub, priv := skECDSAPublicKey(t)
+	cases := []struct {
+		flags byte
+		want  bool
+	}{{0x01, true}, {0x05, true}, {0x00, false}, {0x04, false}}
+	for _, tc := range cases {
+		armored := signSKECDSASSHSIG(t, pub, priv, tc.flags, challengeMessage)
+		err := VerifySSHKeyOwnership(armored, challengeMessage, pub)
+		if tc.want && err != nil {
+			t.Errorf("flags %#x: want accepted, got %v", tc.flags, err)
+		}
+		if !tc.want && !errors.Is(err, ErrInvalidSSHSignature) {
+			t.Errorf("flags %#x: want ErrInvalidSSHSignature, got %v", tc.flags, err)
+		}
+	}
+}
+
+func FuzzVerifySSHKeyOwnershipBlob(f *testing.F) {
+	edSigner, edPub := newEd25519Key(f)
+	rsaSigner, rsaPub := newRSAKey(f, 3072)
+	skPub, skPriv := skEd25519PublicKey(f)
+	keys := []ssh.PublicKey{edPub, rsaPub, skPub}
+	seeds := [][]byte{
+		sshsigBlob(f, edSigner, "", defaultSigOptions(edPub, challengeMessage)),
+		sshsigBlob(f, rsaSigner, ssh.KeyAlgoRSASHA512, defaultSigOptions(rsaPub, challengeMessage)),
+		decodeForFuzz(f, signSKEd25519SSHSIG(f, skPub, skPriv, 0x01, challengeMessage)),
+	}
+	for index, seed := range seeds {
+		f.Add(uint8(index), seed)
+	}
+	f.Fuzz(func(t *testing.T, kind uint8, blob []byte) {
+		index := int(kind) % len(keys)
+		err := VerifySSHKeyOwnership(armor(blob), challengeMessage, keys[index])
+		if err == nil && !bytes.Equal(blob, seeds[index]) {
+			t.Fatal("a mutated blob verified")
+		}
+		if err != nil && !errors.Is(err, ErrInvalidSSHSignature) {
+			t.Fatalf("error %v does not wrap ErrInvalidSSHSignature", err)
+		}
+	})
+}
+
+func decodeForFuzz(t testing.TB, armored string) []byte {
+	t.Helper()
+	blob, err := decodeSSHSigArmor(armored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return blob
 }

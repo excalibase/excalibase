@@ -27,7 +27,7 @@ func authorizedLine(pub ssh.PublicKey, extra string) string {
 	return line
 }
 
-func newEd25519Key(t *testing.T) (ssh.Signer, ssh.PublicKey) {
+func newEd25519Key(t testing.TB) (ssh.Signer, ssh.PublicKey) {
 	t.Helper()
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -40,7 +40,7 @@ func newEd25519Key(t *testing.T) (ssh.Signer, ssh.PublicKey) {
 	return signer, signer.PublicKey()
 }
 
-func newECDSAKey(t *testing.T, curve elliptic.Curve) (ssh.Signer, ssh.PublicKey) {
+func newECDSAKey(t testing.TB, curve elliptic.Curve) (ssh.Signer, ssh.PublicKey) {
 	t.Helper()
 	priv, err := ecdsa.GenerateKey(curve, rand.Reader)
 	if err != nil {
@@ -53,7 +53,7 @@ func newECDSAKey(t *testing.T, curve elliptic.Curve) (ssh.Signer, ssh.PublicKey)
 	return signer, signer.PublicKey()
 }
 
-func newRSAKey(t *testing.T, bits int) (ssh.Signer, ssh.PublicKey) {
+func newRSAKey(t testing.TB, bits int) (ssh.Signer, ssh.PublicKey) {
 	t.Helper()
 	priv, err := rsa.GenerateKey(rand.Reader, bits)
 	if err != nil {
@@ -92,7 +92,7 @@ func skEd25519PublicKey(t testing.TB) (ssh.PublicKey, ed25519.PrivateKey) {
 	return parsed, priv
 }
 
-func skECDSAPublicKey(t testing.TB) ssh.PublicKey {
+func skECDSAPublicKey(t testing.TB) (ssh.PublicKey, *ecdsa.PrivateKey) {
 	t.Helper()
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -112,7 +112,7 @@ func skECDSAPublicKey(t testing.TB) ssh.PublicKey {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return parsed
+	return parsed, priv
 }
 
 func base64Std(data []byte) string { return base64.StdEncoding.EncodeToString(data) }

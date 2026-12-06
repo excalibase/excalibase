@@ -1,11 +1,15 @@
 package domain
 
 import (
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/md5"
 	"crypto/rand"
+	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
+	"math/big"
 	"strings"
 	"testing"
 
@@ -39,7 +43,7 @@ func defaultSigOptions(pub ssh.PublicKey, message []byte) sigOptions {
 	}
 }
 
-func digestFor(t *testing.T, hash string, message []byte) []byte {
+func digestFor(t testing.TB, hash string, message []byte) []byte {
 	t.Helper()
 	switch hash {
 	case hashSHA256:
@@ -49,10 +53,10 @@ func digestFor(t *testing.T, hash string, message []byte) []byte {
 		sum := sha512.Sum512(message)
 		return sum[:]
 	}
-	return message
+	return rawDigest(hash, message)
 }
 
-func sshsigSignedData(t *testing.T, opts sigOptions) []byte {
+func sshsigSignedData(t testing.TB, opts sigOptions) []byte {
 	t.Helper()
 	data := []byte("SSHSIG")
 	data = append(data, ssh.Marshal(struct {
@@ -91,7 +95,7 @@ func assembleSSHSIG(opts sigOptions) []byte {
 	}{opts.version, opts.embedded, opts.namespace, opts.reserved, opts.hash, opts.signature})...)
 }
 
-func sshsigBlob(t *testing.T, signer ssh.Signer, algorithm string, opts sigOptions) []byte {
+func sshsigBlob(t testing.TB, signer ssh.Signer, algorithm string, opts sigOptions) []byte {
 	t.Helper()
 	if opts.signature == nil {
 		data := sshsigSignedData(t, opts)
@@ -110,17 +114,17 @@ func sshsigBlob(t *testing.T, signer ssh.Signer, algorithm string, opts sigOptio
 	return assembleSSHSIG(opts)
 }
 
-func sshsigWith(t *testing.T, signer ssh.Signer, algorithm string, opts sigOptions) string {
+func sshsigWith(t testing.TB, signer ssh.Signer, algorithm string, opts sigOptions) string {
 	t.Helper()
 	return armor(sshsigBlob(t, signer, algorithm, opts))
 }
 
-func signSSHSIG(t *testing.T, signer ssh.Signer, algorithm string, message []byte) string {
+func signSSHSIG(t testing.TB, signer ssh.Signer, algorithm string, message []byte) string {
 	t.Helper()
 	return sshsigWith(t, signer, algorithm, defaultSigOptions(signer.PublicKey(), message))
 }
 
-func signSKEd25519SSHSIG(t *testing.T, pub ssh.PublicKey, priv ed25519.PrivateKey, flags byte, message []byte) string {
+func signSKEd25519SSHSIG(t testing.TB, pub ssh.PublicKey, priv ed25519.PrivateKey, flags byte, message []byte) string {
 	t.Helper()
 	opts := defaultSigOptions(pub, message)
 	signed := sha256.Sum256(sshsigSignedData(t, opts))
@@ -133,6 +137,40 @@ func signSKEd25519SSHSIG(t *testing.T, pub ssh.PublicKey, priv ed25519.PrivateKe
 		Format: typeSKEd25519,
 		Blob:   ed25519.Sign(priv, original),
 		Rest:   []byte{flags, 0, 0, 0, byte(counter)},
+	}
+	opts.signature = wireSignature(sig)
+	return armor(assembleSSHSIG(opts))
+}
+
+func rawDigest(hash string, message []byte) []byte {
+	switch hash {
+	case "sha1":
+		sum := sha1.Sum(message)
+		return sum[:]
+	case "md5":
+		sum := md5.Sum(message)
+		return sum[:]
+	}
+	return message
+}
+
+func signSKECDSASSHSIG(t testing.TB, pub ssh.PublicKey, priv *ecdsa.PrivateKey, flags byte, message []byte) string {
+	t.Helper()
+	opts := defaultSigOptions(pub, message)
+	signed := sha256.Sum256(sshsigSignedData(t, opts))
+	application := sha256.Sum256([]byte(skApplication))
+	original := append([]byte{}, application[:]...)
+	original = append(original, flags, 0, 0, 0, 9)
+	original = append(original, signed[:]...)
+	digest := sha256.Sum256(original)
+	r, s, err := ecdsa.Sign(rand.Reader, priv, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig := &ssh.Signature{
+		Format: typeSKECDSA,
+		Blob:   ssh.Marshal(struct{ R, S *big.Int }{r, s}),
+		Rest:   []byte{flags, 0, 0, 0, 9},
 	}
 	opts.signature = wireSignature(sig)
 	return armor(assembleSSHSIG(opts))

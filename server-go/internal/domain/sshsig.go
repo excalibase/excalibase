@@ -6,6 +6,7 @@ import (
 	"crypto/sha512"
 	"encoding/base64"
 	"errors"
+	"reflect"
 	"strings"
 
 	"golang.org/x/crypto/ssh"
@@ -17,6 +18,9 @@ const SSHKeyAddNamespace = "excalibase-ssh-key-add"
 
 // MaxSSHSignatureBytes caps an armored signature.
 const MaxSSHSignatureBytes = 16 * 1024
+
+// MinSSHChallengeBytes is the shortest challenge the verifier will accept.
+const MinSSHChallengeBytes = 32
 
 const (
 	sshsigMagic      = "SSHSIG"
@@ -44,7 +48,7 @@ type sshsigBody struct {
 // embedded key byte-equal to key, and a valid signature by that key. A SHA-1
 // RSA signature is refused.
 func VerifySSHKeyOwnership(armored string, challenge []byte, key ssh.PublicKey) error {
-	if key == nil {
+	if isNilSSHKey(key) || len(challenge) < MinSSHChallengeBytes || checkSSHKeyStrength(key) != nil {
 		return ErrInvalidSSHSignature
 	}
 	blob, err := decodeSSHSigArmor(armored)
@@ -63,7 +67,7 @@ func VerifySSHKeyOwnership(armored string, challenge []byte, key ssh.PublicKey) 
 		return ErrInvalidSSHSignature
 	}
 	sig, err := parseSSHSignature(body.Signature)
-	if err != nil || !sshsigFormatMatches(key, sig.Format) {
+	if err != nil || !sshsigFormatMatches(key, sig.Format) || (!isSecurityKeyType(key.Type()) && len(sig.Rest) != 0) {
 		return ErrInvalidSSHSignature
 	}
 	signed := append([]byte(sshsigMagic), ssh.Marshal(struct {
@@ -80,7 +84,7 @@ func decodeSSHSigArmor(armored string) ([]byte, error) {
 	if len(armored) == 0 || len(armored) > MaxSSHSignatureBytes {
 		return nil, ErrInvalidSSHSignature
 	}
-	lines := strings.Split(strings.TrimRight(strings.ReplaceAll(armored, "\r\n", "\n"), "\n"), "\n")
+	lines := strings.Split(strings.ReplaceAll(strings.TrimSpace(armored), "\r\n", "\n"), "\n")
 	if len(lines) < 3 || lines[0] != sshsigHeader || lines[len(lines)-1] != sshsigFooter {
 		return nil, ErrInvalidSSHSignature
 	}
@@ -131,4 +135,16 @@ func sshsigFormatMatches(key ssh.PublicKey, format string) bool {
 		return format == ssh.KeyAlgoRSASHA256 || format == ssh.KeyAlgoRSASHA512
 	}
 	return format == key.Type()
+}
+
+func isNilSSHKey(key ssh.PublicKey) bool {
+	if key == nil {
+		return true
+	}
+	value := reflect.ValueOf(key)
+	return value.Kind() == reflect.Pointer && value.IsNil()
+}
+
+func isSecurityKeyType(keyType string) bool {
+	return keyType == ssh.KeyAlgoSKED25519 || keyType == ssh.KeyAlgoSKECDSA256
 }
