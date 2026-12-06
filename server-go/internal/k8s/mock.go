@@ -10,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/validation/field"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
@@ -153,6 +155,10 @@ type MockClient struct {
 	PublicDBIngressSelectors map[string]map[string]string
 	PublicDBIngressError     error
 
+	// StrictClusterUpdates makes CloudNativePG clusters behave as the API server holds them: a new one is at
+	// version 1, GetCRD returns a copy at its version, and replacing one needs the version just read. ApplyCRD's
+	// update on a cluster that exists names none, so it is refused, as it is on a real cluster.
+	StrictClusterUpdates bool
 	// OmitClusterAppSecret models an operator that writes no owner Secret
 	// for a Cluster it bootstraps.
 	OmitClusterAppSecret bool
@@ -611,8 +617,16 @@ func (m *MockClient) ApplyCRD(ctx context.Context, gvr schema.GroupVersionResour
 	if m.CRDError != nil {
 		return m.CRDError
 	}
-	m.CRDs[namespace+"/"+obj.GetName()] = obj
-	if obj.GetKind() == "Cluster" {
+	key := namespace + "/" + obj.GetName()
+	if m.StrictClusterUpdates && gvr == CNPGClusterGVR {
+		stored, err := m.versionedCreateOrReplace(gvr, key, obj)
+		if err != nil {
+			return err
+		}
+		obj = stored
+	}
+	m.CRDs[key] = obj
+	if obj.GetKind() == mockClusterKind && !isReplicaCluster(obj) {
 		m.writeClusterAppSecret(namespace, obj.GetName())
 	}
 	if m.AutoReconcileClusters && obj.GetKind() == "Cluster" {
@@ -673,6 +687,11 @@ func (m *MockClient) GetCRD(ctx context.Context, gvr schema.GroupVersionResource
 	m.Calls = append(m.Calls, "GetCRD:"+namespace+"/"+name)
 	key := namespace + "/" + name
 	if obj, ok := m.CRDs[key]; ok {
+		if m.StrictClusterUpdates && gvr == CNPGClusterGVR {
+			read := obj.DeepCopy()
+			read.SetResourceVersion(storedVersion(obj))
+			return read, nil
+		}
 		return obj, nil
 	}
 	return nil, fmt.Errorf("not found: %s", key)
@@ -692,6 +711,13 @@ func (m *MockClient) UpdateCRD(ctx context.Context, gvr schema.GroupVersionResou
 	}
 	if _, ok := m.CRDs[key]; !ok {
 		return fmt.Errorf("not found: %s", key)
+	}
+	if m.StrictClusterUpdates && gvr == CNPGClusterGVR {
+		stored, err := m.versionedReplace(gvr, key, obj)
+		if err != nil {
+			return err
+		}
+		obj = stored
 	}
 	m.CRDs[key] = obj
 	if m.AutoReconcileClusters && obj.GetKind() == "MySQLCluster" {
@@ -1676,3 +1702,57 @@ func matchingPods(pods []corev1.Pod, selector string) ([]corev1.Pod, error) {
 	}
 	return matched, nil
 }
+
+// isReplicaCluster is a CloudNativePG cluster running as a replica: its operator creates no owner Secret.
+func isReplicaCluster(obj *unstructured.Unstructured) bool {
+	enabled, _, _ := unstructured.NestedBool(obj.Object, "spec", "replica", replicaEnabledKey)
+	return enabled
+}
+
+// nextResourceVersion is the version the mock's API server gives an object after a write.
+func nextResourceVersion(held string) string {
+	number, err := strconv.Atoi(held)
+	if err != nil {
+		return "1"
+	}
+	return strconv.Itoa(number + 1)
+}
+
+// versionedCreateOrReplace is what the API server does with ApplyCRD's create-then-update on a CloudNativePG
+// cluster: a new cluster gets version 1, and replacing one that exists needs the version the caller read.
+func (m *MockClient) versionedCreateOrReplace(gvr schema.GroupVersionResource, key string, obj *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+	if _, exists := m.CRDs[key]; exists {
+		return m.versionedReplace(gvr, key, obj)
+	}
+	stored := obj.DeepCopy()
+	stored.SetResourceVersion("1")
+	return stored, nil
+}
+
+// versionedReplace refuses a replace that names no resourceVersion, or one that is no longer the stored one.
+func (m *MockClient) versionedReplace(gvr schema.GroupVersionResource, key string, obj *unstructured.Unstructured) (*unstructured.Unstructured, error) {
+	if obj.GetResourceVersion() == "" {
+		return nil, apierrors.NewInvalid(gvr.GroupVersion().WithKind(obj.GetKind()).GroupKind(), obj.GetName(),
+			field.ErrorList{field.Required(field.NewPath(metadataField, "resourceVersion"), "must be specified for an update")})
+	}
+	held := storedVersion(m.CRDs[key])
+	if held != obj.GetResourceVersion() {
+		return nil, apierrors.NewConflict(gvr.GroupResource(), obj.GetName(), fmt.Errorf("the object has been modified"))
+	}
+	stored := obj.DeepCopy()
+	stored.SetResourceVersion(nextResourceVersion(held))
+	return stored, nil
+}
+
+// storedVersion is the version an object carries; one a test placed in the store directly is at version 1.
+func storedVersion(obj *unstructured.Unstructured) string {
+	if version := obj.GetResourceVersion(); version != "" {
+		return version
+	}
+	return "1"
+}
+
+const (
+	metadataField   = "metadata"
+	mockClusterKind = "Cluster"
+)

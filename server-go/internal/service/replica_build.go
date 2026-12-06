@@ -9,6 +9,8 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/util/retry"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -95,7 +97,7 @@ func (b *kubeReplicaBuilder) BuildReplica(ctx context.Context, replica, source *
 	if err != nil {
 		return err
 	}
-	tier, err := b.replicaTier(ctx, replica, source)
+	tier, err := b.replicaTier(ctx, replica)
 	if err != nil {
 		return err
 	}
@@ -113,9 +115,10 @@ func (b *kubeReplicaBuilder) BuildReplica(ctx context.Context, replica, source *
 	return err
 }
 
-// replicaTier is the plan's size for one copy of the source's tier, with the disk the replica was admitted with.
-func (b *kubeReplicaBuilder) replicaTier(ctx context.Context, replica, source *domain.DatabaseInstance) (config.TierConfig, error) {
-	tier, err := b.s.tierConfig(ctx, source.Tier)
+// replicaTier is the plan's size for one copy of the tier the replica was created with, with the disk it was
+// admitted with. The source's tier may have moved since; the replica keeps the size it was admitted at.
+func (b *kubeReplicaBuilder) replicaTier(ctx context.Context, replica *domain.DatabaseInstance) (config.TierConfig, error) {
+	tier, err := b.s.tierConfig(ctx, replica.Tier)
 	if err != nil {
 		return config.TierConfig{}, err
 	}
@@ -178,11 +181,16 @@ func (b *kubeReplicaBuilder) ensureNamespace(ctx context.Context, replica *domai
 
 type replicaSecretNames struct{ password, ca string }
 
+// replicaSecretsOf names the two Secrets of a replica's namespace its cluster streams with.
+func replicaSecretsOf(replica *domain.DatabaseInstance) replicaSecretNames {
+	return replicaSecretNames{password: replica.Infra.PostgresCluster() + "-streaming", ca: replica.Infra.PostgresCluster() + "-source-ca"}
+}
+
 // copySecrets puts the streaming password and the source's CA certificate into the replica's namespace. The
 // source's own CA Secret holds the CA's private key as well; only the certificate is copied.
 func (b *kubeReplicaBuilder) copySecrets(ctx context.Context, replica, source *domain.DatabaseInstance, access k8s.ReplicaStreamingSpec) (replicaSecretNames, error) {
 	k := b.s.k8sClient
-	names := replicaSecretNames{password: replica.Infra.PostgresCluster() + "-streaming", ca: replica.Infra.PostgresCluster() + "-source-ca"}
+	names := replicaSecretsOf(replica)
 	sourceCA, err := k.GetSecret(ctx, source.Namespace, source.Infra.PostgresCASecret())
 	if err != nil || len(sourceCA[cnpgCAKey]) == 0 {
 		return names, fmt.Errorf("read the source's CA certificate: %w", errors.Join(err, errNoCACertificate))
@@ -204,11 +212,53 @@ func (b *kubeReplicaBuilder) copySecrets(ctx context.Context, replica, source *d
 var errNoCACertificate = errors.New("the source's CA Secret holds no certificate")
 
 func (b *kubeReplicaBuilder) applyCluster(ctx context.Context, replica, source *domain.DatabaseInstance, tier config.TierConfig, access k8s.ReplicaStreamingSpec, names replicaSecretNames) error {
+	opts, err := b.replicaClusterOpts(replica, source, tier, access, names)
+	if err != nil {
+		return err
+	}
+	cluster, err := k8s.BuildReadReplicaCluster(opts)
+	if err != nil {
+		return err
+	}
+	name := replica.Infra.PostgresCluster()
+	if _, err := b.s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, replica.Namespace, name); err == nil {
+		return b.replaceCluster(ctx, replica.Namespace, name, cluster)
+	}
+	if err := b.s.k8sClient.ApplyCRD(ctx, k8s.CNPGClusterGVR, replica.Namespace, cluster); err != nil {
+		return fmt.Errorf("deploy the replica cluster: %w", err)
+	}
+	return nil
+}
+
+// replaceCluster puts a repeated build's spec on the cluster that exists, read and replaced under its version, and
+// again if another writer got there first. A cluster already switched off replica mode is a promoted database now,
+// and a late build leaves it as it is.
+func (b *kubeReplicaBuilder) replaceCluster(ctx context.Context, namespace, name string, built *unstructured.Unstructured) error {
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		live, err := b.s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, namespace, name)
+		if err != nil {
+			return err
+		}
+		if on, found := replicaSwitch(live); found && !on {
+			return nil
+		}
+		fresh := live.DeepCopy()
+		fresh.Object["spec"] = built.DeepCopy().Object["spec"]
+		return b.s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, namespace, fresh)
+	})
+	if err != nil {
+		return fmt.Errorf("deploy the replica cluster: %w", err)
+	}
+	return nil
+}
+
+// replicaClusterOpts is what the replica's cluster is rendered from, at build and again at promotion.
+func (b *kubeReplicaBuilder) replicaClusterOpts(replica, source *domain.DatabaseInstance, tier config.TierConfig, access k8s.ReplicaStreamingSpec, names replicaSecretNames) (k8s.ReadReplicaOpts, error) {
 	image, err := config.PostgresImage(replica.PostgresVersion)
 	if err != nil {
-		return fmt.Errorf("resolve the postgres image: %w", err)
+		return k8s.ReadReplicaOpts{}, fmt.Errorf("resolve the postgres image: %w", err)
 	}
-	cluster, err := k8s.BuildReadReplicaCluster(k8s.ReadReplicaOpts{
+	return k8s.ReadReplicaOpts{
 		Cluster: k8s.PostgreSQLClusterOpts{
 			ProjectID: replica.ProjectID, Infra: replica.Infra, Namespace: replica.Namespace, Tier: tier,
 			StorageClass: replica.StorageClass, ImageName: image, DatabaseName: source.DatabaseName,
@@ -216,14 +266,7 @@ func (b *kubeReplicaBuilder) applyCluster(ctx context.Context, replica, source *
 		},
 		SourceProjectID: source.ProjectID, SourceNamespace: source.Namespace, SourceInfra: source.Infra,
 		StreamingUser: access.Role, PasswordSecret: names.password, CASecret: names.ca,
-	})
-	if err != nil {
-		return err
-	}
-	if err := b.s.k8sClient.ApplyCRD(ctx, k8s.CNPGClusterGVR, replica.Namespace, cluster); err != nil {
-		return fmt.Errorf("deploy the replica cluster: %w", err)
-	}
-	return nil
+	}, nil
 }
 
 // errReplicaBuildEnded is a build whose row was deleted, or otherwise left PROVISIONING, while it ran.
@@ -394,4 +437,10 @@ func (s *ProvisioningService) removeReplicaAccess(ctx context.Context, inst *dom
 		return nil
 	}
 	return remover.RemoveReplicaAccess(ctx, inst)
+}
+
+// replicaSwitch is a CloudNativePG cluster's spec.replica.enabled, and whether it names one.
+func replicaSwitch(cluster *unstructured.Unstructured) (on, found bool) {
+	on, found, _ = unstructured.NestedBool(cluster.Object, "spec", "replica", "enabled")
+	return on, found
 }

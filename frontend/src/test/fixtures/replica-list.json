@@ -1,0 +1,1 @@
+{"replicas":[{"projectId":"proj-rep00001","projectName":"reports","sourceProjectId":"proj-src00001","status":"ACTIVE","createdAt":"2023-11-14T22:13:20Z","lag":{"streaming":true,"bytes":10,"seconds":1.5}},{"projectId":"proj-rep00002","projectName":"analytics","sourceProjectId":"proj-src00001","status":"PROVISIONING","createdAt":"2023-11-14T22:13:20Z"}]}

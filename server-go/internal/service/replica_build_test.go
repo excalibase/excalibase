@@ -179,6 +179,75 @@ func TestKubernetesReplicaBuild_ARepeatedBuildIsSafe(t *testing.T) {
 	}
 }
 
+// A cluster that exists cannot be replaced without the version it was read at, so a repeated build reads it,
+// changes it and replaces it under that version, as a real API server needs.
+func TestKubernetesReplicaBuild_ARepeatedBuildReplacesTheLiveClusterUnderItsVersion(t *testing.T) {
+	svc, kube, _ := builtReplicaSetup(t)
+	kube.StrictClusterUpdates = true
+	replica := createReplica(t, svc)
+	source, _ := svc.store.FindByProjectID(replicaSrcID)
+	key := replica.Namespace + "/" + replica.Infra.PostgresCluster()
+	built, _, _ := unstructured.NestedString(kube.CRDs[key].Object, "spec", "imageName")
+	drifted, _ := kube.GetCRD(context.Background(), k8s.CNPGClusterGVR, replica.Namespace, replica.Infra.PostgresCluster())
+	_ = unstructured.SetNestedField(drifted.Object, "drifted/image:0", "spec", "imageName")
+	if err := kube.UpdateCRD(context.Background(), k8s.CNPGClusterGVR, replica.Namespace, drifted); err != nil {
+		t.Fatal(err)
+	}
+	kube.Calls = nil
+	if err := svc.replicaBuilder.BuildReplica(context.Background(), replica, source); err != nil {
+		t.Fatalf("the second build: %v", err)
+	}
+	if now, _, _ := unstructured.NestedString(kube.CRDs[key].Object, "spec", "imageName"); now != built || built == "" {
+		t.Errorf("the repeated build left the image at %q, want %q", now, built)
+	}
+	read, replaced := 0, 0
+	for _, call := range kube.Calls {
+		switch call {
+		case "GetCRD:" + key:
+			read++
+		case "UpdateCRD:" + key:
+			replaced++
+		}
+	}
+	if read == 0 || replaced != 1 {
+		t.Errorf("the cluster was read %d times and replaced %d times: %v", read, replaced, kube.Calls)
+	}
+	if on, _, _ := unstructured.NestedBool(kube.CRDs[key].Object, "spec", "replica", "enabled"); !on {
+		t.Error("the repeated build left the cluster off replica mode")
+	}
+}
+
+func TestKubernetesReplicaBuild_ARepeatedBuildRacedByAnotherWriterReadsAgain(t *testing.T) {
+	svc, kube, _ := builtReplicaSetup(t)
+	kube.StrictClusterUpdates = true
+	replica := createReplica(t, svc)
+	source, _ := svc.store.FindByProjectID(replicaSrcID)
+	kube.UpdateCRDConflicts = 2
+	if err := svc.replicaBuilder.BuildReplica(context.Background(), replica, source); err != nil {
+		t.Fatalf("a conflict ended the build: %v", err)
+	}
+}
+
+// A replica that has been promoted is not a replica again because a build ran late.
+func TestKubernetesReplicaBuild_ARepeatedBuildLeavesAPromotedClusterAlone(t *testing.T) {
+	svc, kube, _ := builtReplicaSetup(t)
+	kube.StrictClusterUpdates = true
+	replica := createReplica(t, svc)
+	source, _ := svc.store.FindByProjectID(replicaSrcID)
+	key := replica.Namespace + "/" + replica.Infra.PostgresCluster()
+	live, _ := kube.GetCRD(context.Background(), k8s.CNPGClusterGVR, replica.Namespace, replica.Infra.PostgresCluster())
+	_ = unstructured.SetNestedField(live.Object, false, "spec", "replica", "enabled")
+	if err := kube.UpdateCRD(context.Background(), k8s.CNPGClusterGVR, replica.Namespace, live); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.replicaBuilder.BuildReplica(context.Background(), replica, source); err != nil {
+		t.Fatalf("the late build: %v", err)
+	}
+	if on, _, _ := unstructured.NestedBool(kube.CRDs[key].Object, "spec", "replica", "enabled"); on {
+		t.Error("a late build made a promoted database a replica again")
+	}
+}
+
 func TestAReplicaRefusesTheOperationsThatWriteOrReshapeItWhileItStreams(t *testing.T) {
 	svc, _, _ := builtReplicaSetup(t)
 	replica := createReplica(t, svc)
