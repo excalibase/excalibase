@@ -87,9 +87,10 @@ func appBuildsWanted(cfg config.AppConfig, internal *appregistry.Internal) bool 
 }
 
 // appBuildsBlocked fails the boot where app builds should run beside site builds in a cluster but the
-// registry cannot issue. Site git builds off or single-host only say app builds are not offered.
+// registry cannot issue. Site git builds off only say app builds are not offered; a single host, whose
+// registry is an install option of its own (init.sh --app-registry), says how to get one.
 func appBuildsBlocked(cfg config.AppConfig, internal *appregistry.Internal) error {
-	if !appBuildsFlagOn(cfg) || siteBuildMode(cfg) != sitebuilds.ModeOn || internal.CanIssue() {
+	if !appBuildsFlagOn(cfg) || siteBuildMode(cfg) != sitebuilds.ModeOn || internal.CanIssue() || cfg.ProvisionerMode == "docker" {
 		return nil
 	}
 	return errors.New("appgitbuilds is on beside site git builds, but the internal registry does not issue: set APP_REGISTRY_HOST, its token key and the vault, or turn the flag off")
@@ -100,7 +101,7 @@ func appBuildsFlagOn(cfg config.AppConfig) bool {
 }
 
 // enableAppBuilds wires app builds into the shared queue; call it before the dispatcher runs or the API serves.
-func enableAppBuilds(cfg config.AppConfig, client *k8s.Client, files gitprovider.FileChecker,
+func enableAppBuilds(cfg config.AppConfig, host appBuildHost, files gitprovider.FileChecker,
 	builds *sitebuilds.Service, dispatcher *sitebuilds.Dispatcher, args appBuildArgs) error {
 	if args.registry.client == nil || args.registry.sweeper == nil {
 		return errors.New("the internal registry's client and sweeper are not built; app builds have nowhere to push")
@@ -111,18 +112,14 @@ func enableAppBuilds(cfg config.AppConfig, client *k8s.Client, files gitprovider
 	if cfg.AppBuild.SpoolPath == "" {
 		return errors.New("APP_BUILD_SPOOL_PATH is required: a volume of its own where a publish takes in an image")
 	}
-	options := appBuildOptions(cfg)
-	if err := options.Validate(); err != nil {
-		return err
-	}
-	if err := verifyAppBuildCluster(cfg, client); err != nil {
+	runner, err := host.appRunner(cfg)
+	if err != nil {
 		return err
 	}
 	spool, err := appBuildSpool(cfg.AppBuild.SpoolPath)
 	if err != nil {
 		return err
 	}
-	runner := k8s.NewAppBuildRunner(client, options)
 	publisher := service.NewAppBuildPublisher(args.internal, runner, args.registry.client, args.registry.sweeper,
 		apphost.NewPostgresPublishLock(args.platformDB), args.deploys, spool)
 	support := sitebuilds.AppSupport{Apps: args.apps, Limits: args.limits, Files: files, Flags: cfg.Features()}
@@ -141,7 +138,7 @@ func enableAppBuilds(cfg config.AppConfig, client *k8s.Client, files gitprovider
 	}
 	builds.EnableApps(support)
 	dispatcher.EnableApps(appbuilds.NewRunner(runner), service.NewAppBuildQueuePublisher(publisher, args.apps, previewEnv))
-	log.Printf("INFO: app git builds on in namespace %s, sharing the site builds' %d slot(s)", cfg.AppBuild.Namespace, cfg.SiteGit.BuildSlots)
+	log.Printf("INFO: app git builds on in %s, sharing the site builds' %d slot(s)", host.place(cfg), cfg.SiteGit.BuildSlots)
 	return nil
 }
 
