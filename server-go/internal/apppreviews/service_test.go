@@ -39,6 +39,7 @@ type fakeStore struct {
 	claimRefused  error
 	released      []string
 	expired       []string
+	listErr       error
 	removalClaims []string
 	releaseErr    error
 	ready         map[string]string
@@ -98,8 +99,10 @@ func (f *fakeStore) Get(_ context.Context, _, appID, id string) (*Preview, error
 	}
 	return f.held, nil
 }
-func (f *fakeStore) List(context.Context, string, string) ([]*Preview, error) { return f.listed, nil }
-func (f *fakeStore) Count(context.Context, string) (int, error)               { return f.counted, nil }
+func (f *fakeStore) List(context.Context, string, string) ([]*Preview, error) {
+	return f.listed, f.listErr
+}
+func (f *fakeStore) Count(context.Context, string) (int, error) { return f.counted, nil }
 func (f *fakeStore) MarkRemoving(_ context.Context, _, id string) error {
 	fakeMu.Lock()
 	defer fakeMu.Unlock()
@@ -722,6 +725,11 @@ func TestOpen_AProjectStoppedWhileTheRowWasMadeTakesTheRowBack(t *testing.T) {
 	}
 }
 
+func serviceWithLifetime(store *fakeStore, lifetime time.Duration) *Service {
+	return NewService(store, &fakeApps{name: "web"}, &fakeTeardown{}, fakeLimits{perProject: 3},
+		Options{Route: apphost.Route{Domain: testDomain}, MaxInstall: 50, Lifetime: lifetime})
+}
+
 func TestListAndUsage_AnswerThePreviewsAndWhatThePlanAllows(t *testing.T) {
 	store := &fakeStore{listed: []*Preview{{ID: "pv1", AppID: testApp, Number: 4}}, counted: 2}
 	service := newService(store, "web", 3)
@@ -732,6 +740,41 @@ func TestListAndUsage_AnswerThePreviewsAndWhatThePlanAllows(t *testing.T) {
 	used, allowed, err := service.Usage(context.Background(), testProject)
 	if err != nil || used != 2 || allowed != 3 {
 		t.Fatalf("used %d of %d, %v", used, allowed, err)
+	}
+}
+
+// The expiry follows the install's own lifetime, not the default, and a preview on its way out has none.
+func TestList_TheExpiryFollowsTheConfiguredLifetimeAndIsAbsentWhileRemoving(t *testing.T) {
+	pushed := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	store := &fakeStore{listed: []*Preview{
+		{ID: "live", Status: StatusReady, UpdatedAt: pushed},
+		{ID: "building", Status: StatusBuilding, UpdatedAt: pushed},
+		{ID: "failed", Status: StatusFailed, UpdatedAt: pushed},
+		{ID: "going", Status: StatusRemoving, UpdatedAt: pushed},
+	}}
+	previews, err := serviceWithLifetime(store, 3*24*time.Hour).List(context.Background(), testProject, testApp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := pushed.Add(3 * 24 * time.Hour)
+	for _, preview := range previews[:3] {
+		if preview.ExpiresAt == nil || !preview.ExpiresAt.Equal(want) {
+			t.Errorf("%s expires %v, want %v", preview.ID, preview.ExpiresAt, want)
+		}
+	}
+	if previews[3].ExpiresAt != nil {
+		t.Errorf("a preview being removed shows an expiry: %v", previews[3].ExpiresAt)
+	}
+}
+
+func TestList_AFailedReadAnswersTheErrorAndNoPreviews(t *testing.T) {
+	store := &fakeStore{listed: []*Preview{{ID: "pv1", Status: StatusReady}}, listErr: errors.New("db down")}
+	previews, err := newService(store, "web", 3).List(context.Background(), testProject, testApp)
+	if err == nil || previews != nil {
+		t.Fatalf("%v %v", previews, err)
+	}
+	if store.listed[0].ExpiresAt != nil {
+		t.Fatal("a preview was dressed after a failed read")
 	}
 }
 
