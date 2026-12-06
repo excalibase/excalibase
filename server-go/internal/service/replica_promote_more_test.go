@@ -290,7 +290,7 @@ func TestRefileSkipsAReplicaWhoseClusterIsAlreadySwitchedOff(t *testing.T) {
 	if len(outcome.Stale) != 0 {
 		t.Errorf("stale %v", outcome.Stale)
 	}
-	if got := p.vault.data[vaultCredentialPath(p.replica.ProjectID, roleReader)]["password"]; got == "rotated" {
+	if p.vault.data[vaultCredentialPath(p.replica.ProjectID, roleReader)]["password"] == "rotated" {
 		t.Error("the source's new reader password was filed into a replica that is being promoted")
 	}
 }

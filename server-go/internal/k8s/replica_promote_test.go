@@ -68,7 +68,7 @@ func TestPromoteReplicaCluster_ArchivesToTheObjectStoreWhenBackupsAreOn(t *testi
 	if len(plugins) != 1 || plugins[0].(map[string]interface{})["name"] != BarmanCloudPluginName || plugins[0].(map[string]interface{})["isWALArchiver"] != true {
 		t.Fatalf("plugins %v", plugins)
 	}
-	if got := live.GetAnnotations()[SkipEmptyWalArchiveCheckAnnotation]; got != "enabled" {
+	if live.GetAnnotations()[SkipEmptyWalArchiveCheckAnnotation] != "enabled" {
 		t.Errorf("the empty-archive check is not skipped: %v", live.GetAnnotations())
 	}
 	if err := PromoteReplicaCluster(live, replicaOpts(), promoteBackup()); err != nil {

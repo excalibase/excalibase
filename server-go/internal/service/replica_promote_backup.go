@@ -135,6 +135,9 @@ func (s *ProvisioningService) ensureOwnerSecret(ctx context.Context, promoted, s
 	return nil
 }
 
+// portAndSlash ends the host part of a connection string to the database port.
+const portAndSlash = ":5432/"
+
 // ownerSecretData is the Secret in the shape CloudNativePG gives an application owner, so syncClusterOwnerSecret
 // finds and rewrites every key that carries the password.
 func ownerSecretData(inst *domain.DatabaseInstance, username, database, password string) map[string][]byte {
@@ -145,10 +148,10 @@ func ownerSecretData(inst *domain.DatabaseInstance, username, database, password
 	return map[string][]byte{
 		recordUsernameKey: []byte(username), "user": []byte(username), recordPasswordKey: []byte(password),
 		"dbname": []byte(database), "host": []byte(service), "port": []byte("5432"),
-		"uri":           []byte("postgresql://" + userinfo + "@" + service + ":5432/" + database),
-		"fqdn-uri":      []byte("postgresql://" + userinfo + "@" + fqdn + ":5432/" + database),
-		"jdbc-uri":      []byte("jdbc:postgresql://" + service + ":5432/" + database + jdbc),
-		"fqdn-jdbc-uri": []byte("jdbc:postgresql://" + fqdn + ":5432/" + database + jdbc),
+		"uri":           []byte("postgresql://" + userinfo + "@" + service + portAndSlash + database),
+		"fqdn-uri":      []byte("postgresql://" + userinfo + "@" + fqdn + portAndSlash + database),
+		"jdbc-uri":      []byte("jdbc:postgresql://" + service + portAndSlash + database + jdbc),
+		"fqdn-jdbc-uri": []byte("jdbc:postgresql://" + fqdn + portAndSlash + database + jdbc),
 		"pgpass":        []byte(service + ":5432:" + database + ":" + username + ":" + pgpassEscape(password) + "\n"),
 	}
 }
