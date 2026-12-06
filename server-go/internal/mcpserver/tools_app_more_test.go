@@ -112,12 +112,13 @@ func routeSwitchBackApp() routeCase {
 		name: "switch_back_app", tool: "switch_back_app", features: blueGreenOn,
 		args: map[string]any{"project_id": testProjectA, "app_id": "web", "deploy_id": "d1"},
 		setup: func(f *fakeRoutes) {
+			f.on(http.MethodGet, projectsA+"/apps/web/", 200, `{"id":"web","name":"web","image":"ghcr.io/a/web:2","port":8080,"replicas":2,"version":7}`)
 			f.on(http.MethodPost, projectsA+"/apps/web/switch-back", 200, realJSON(served, plantedFields))
 		},
-		expect: []string{"POST " + projectsA + "/apps/web/switch-back"},
+		expect: []string{"GET " + projectsA + "/apps/web/", "POST " + projectsA + "/apps/web/switch-back"},
 		check: func(t *testing.T, calls []recordedCall, out map[string]any) {
-			if calls[0].Body != `{"deployId":"d1"}` {
-				t.Errorf("body %s", calls[0].Body)
+			if calls[1].Body != `{"deployId":"d1"}` || calls[1].Header.Get("If-Match") != "7" {
+				t.Errorf("body %s, If-Match %q: the switch is made at the version read", calls[1].Body, calls[1].Header.Get("If-Match"))
 			}
 			deploy, _ := out["deploy"].(map[string]any)
 			if deploy["id"] != "d1" || deploy["url"] != "https://web.example.test" || out["standbyDeployId"] != "d2" || out["standbyUntil"] == nil {

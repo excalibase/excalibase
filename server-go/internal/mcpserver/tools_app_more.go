@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -172,7 +173,13 @@ func switchBackApp(ctx context.Context, c *call, in switchBackAppArgs) (any, err
 			} `json:"report"`
 		} `json:"spec"`
 	}
-	if err := c.send(ctx, http.MethodPost, path+"/switch-back", nil, map[string]string{"deployId": deployID}, &raw); err != nil {
+	// The switch is made at the version of the app read now, so a change made meanwhile is refused.
+	var current storedApp
+	if err := c.get(ctx, path+"/", nil, &current); err != nil {
+		return nil, err
+	}
+	header := http.Header{"If-Match": {strconv.Itoa(current.Version)}}
+	if err := c.do(ctx, request{method: http.MethodPost, path: path + "/switch-back", body: map[string]string{"deployId": deployID}, header: header}, &raw); err != nil {
 		return nil, err
 	}
 	raw.URL = raw.Spec.URL

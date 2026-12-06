@@ -378,8 +378,15 @@ export const switchBackApp = async (
   projectId: string,
   appId: string,
   deployId: string,
+  version: number,
 ): Promise<Deploy> =>
-  (await api.post<Deploy>(`${appsBase(projectId)}/${appId}/switch-back`, { deployId })).data;
+  (
+    await api.post<Deploy>(
+      `${appsBase(projectId)}/${appId}/switch-back`,
+      { deployId },
+      { headers: { 'If-Match': String(version) } },
+    )
+  ).data;
 
 // A pause, resume or deletion may wait minutes for the app's lease and pods
 // (EXC-523), so the server answers once it has started it; acceptedAt tells a
@@ -553,7 +560,11 @@ export const useRedeployApp = (projectId: string, appId: string) => {
 export const useSwitchBackApp = (projectId: string, appId: string) => {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (deployId: string) => switchBackApp(projectId, appId, deployId),
+    // The version is read now, so the switch is made from what the app is, not from a page left open.
+    mutationFn: async (deployId: string) =>
+      switchBackApp(projectId, appId, deployId, (await getApp(projectId, appId)).version),
+    // The app record follows the version that serves, so the app is read again with the history.
+    onSettled: () => qc.invalidateQueries({ queryKey: appKey(projectId, appId) }),
     onSuccess: () => qc.invalidateQueries({ queryKey: deploysKey(projectId, appId) }),
   });
 };

@@ -514,6 +514,53 @@ func TestPGDeployStore_RecordResize(t *testing.T) {
 	}
 }
 
+// A switch back is one finished deploy entry that names the version it went back to; it becomes what the app
+// runs, and it is refused while the app is paused or being deleted (EXC-918).
+func TestPGDeployStore_RecordSwitch(t *testing.T) {
+	ensureProjects(t, "proj_deploy_switch")
+	appStore, app := createdApp(t, "proj_deploy_switch", "app_deploy_switch")
+	deployStore := apphost.NewPostgresDeployStore(sharedDB)
+	first := sampleDeploy(app.ProjectID, app.ID, "dev-1")
+	if err := deployStore.Create(first); err != nil {
+		t.Fatalf("create deploy: %v", err)
+	}
+	if err := deployStore.Finish(first.ID, apphost.DeployStatusSucceeded, "", time.Now(), apphost.StatusRunning); err != nil {
+		t.Fatalf("finish: %v", err)
+	}
+	now := time.Now().UTC()
+	switched := *first
+	switched.ID, switched.RedeployOf, switched.Kind, switched.Status = first.ID+"-switch", first.ID, apphost.DeployKindDeploy, apphost.DeployStatusSucceeded
+	switched.CreatedAt, switched.FinishedAt = now, &now
+	switched.Spec.Report = &apphost.DeployReport{Strategy: &apphost.StrategyReport{Kind: apphost.StrategyBlueGreen, Phase: apphost.PhaseStandby, SwitchedBackAt: &now}}
+	if err := deployStore.RecordSwitch(&switched); err != nil {
+		t.Fatalf("RecordSwitch: %v", err)
+	}
+	running, err := deployStore.GetLastSucceeded(app.ProjectID, app.ID)
+	if err != nil || running.ID != switched.ID || running.Revision != 2 || running.RedeployOf != first.ID || running.Spec.Report == nil ||
+		running.Spec.Report.Strategy.SwitchedBackAt == nil || running.Config.Image != first.Config.Image || running.Kind != apphost.DeployKindDeploy {
+		t.Fatalf("what runs = %+v, %v", running, err)
+	}
+
+	unfinished := switched
+	unfinished.ID, unfinished.Status = "not-finished", apphost.DeployStatusPending
+	if err := deployStore.RecordSwitch(&unfinished); err == nil {
+		t.Fatal("a switch is recorded finished, never pending")
+	}
+	unnamed := switched
+	unnamed.ID, unnamed.RedeployOf = "unnamed", ""
+	if err := deployStore.RecordSwitch(&unnamed); err == nil {
+		t.Fatal("a switch names the version it went back to")
+	}
+	if _, err := appStore.Transition(app.ProjectID, app.ID, []string{apphost.StatusRunning}, apphost.StatusResuming); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	later := switched
+	later.ID = "while-paused"
+	if err := deployStore.RecordSwitch(&later); !errors.Is(err, apphost.ErrAppBusy) {
+		t.Fatalf("while resuming: %v, want ErrAppBusy", err)
+	}
+}
+
 // What an app runs is its newest succeeded deploy, however many failed after
 // it: the registry sweep keeps that image (EXC-540).
 func TestPGDeployStore_GetLastSucceeded_BehindAnyNumberOfFailures(t *testing.T) {

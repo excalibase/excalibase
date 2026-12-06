@@ -35,25 +35,48 @@ func featuresWith(on bool) features.Flags {
 }
 
 func switchBack(svc *AppDeployService, app *apphost.App, target string) (*apphost.Deploy, error) {
-	return svc.SwitchBackApp(context.Background(), app.ProjectID, app.ID, target, apphost.DeployOrigin{Actor: "dev-3"})
+	result, err := switchBackResult(svc, app, target)
+	return result.Deploy, err
 }
 
-func TestSwitchBack_SendsTrafficBackToTheWarmCopiesAndStampsTheSlotThatStoppedServing(t *testing.T) {
+// switchBackResult sends the version the app record holds now, as a client that just read the app does.
+func switchBackResult(svc *AppDeployService, app *apphost.App, target string) (SwitchBackResult, error) {
+	current, err := svc.apps.Get(app.ProjectID, app.ID)
+	if err != nil || current == nil {
+		return SwitchBackResult{}, fmt.Errorf("read the app: %v", err)
+	}
+	return svc.SwitchBackApp(context.Background(), app.ProjectID, app.ID, target, current.Version, apphost.DeployOrigin{Actor: "dev-3", Source: apphost.DeploySourceStudio})
+}
+
+const oldImage = "registry.test/storefront@sha256:1111111111111111111111111111111111111111111111111111111111111111"
+
+// withOldVersion gives the first deploy an image of its own, so what serves can be told from what served.
+func withOldVersion(deploys *fakeDeployStore, first string) {
+	deploys.edit(first, func(d *apphost.Deploy) { d.Image, d.Config.Image, d.Digest = oldImage, oldImage, "sha256:1111" })
+}
+
+func newestEntry(t *testing.T, deploys *fakeDeployStore, app *apphost.App) *apphost.Deploy {
+	t.Helper()
+	latest, err := deploys.GetLatest(app.ProjectID, app.ID)
+	if err != nil || latest == nil {
+		t.Fatalf("no history: %v", err)
+	}
+	return latest
+}
+
+func TestSwitchBack_SendsTrafficBackToTheWarmCopiesAndRecordsTheVersionThatServes(t *testing.T) {
 	svc, deploys, kube, app, first, second := switchedApp(t, true)
-	before := time.Now()
+	withOldVersion(deploys, first)
+	window := *deploys.getByID(second).Spec.Report.Strategy.StandbyUntil
 	got, err := switchBack(svc, app, first)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ID != first {
-		t.Errorf("answered deploy %q, want the one now serving, %q", got.ID, first)
-	}
 	if live := kube.LiveSlotOf(testDeployNamespace, app.Name); live != k8s.SlotBlue {
 		t.Fatalf("live slot %q, want blue", live)
 	}
-	until := kube.StandbyUntil(testDeployNamespace, app.Name, k8s.SlotGreen)
-	if until.Before(before.Add(14*time.Minute)) || until.After(time.Now().Add(16*time.Minute)) {
-		t.Errorf("the slot that stopped serving stays warm until %v, want about 15 minutes", until)
+	if until := kube.StandbyUntil(testDeployNamespace, app.Name, k8s.SlotGreen); !until.Equal(window) {
+		t.Errorf("the slot that stopped serving stays warm until %v, want the deploy's own window %v", until, window)
 	}
 	if !kube.StandbyUntil(testDeployNamespace, app.Name, k8s.SlotBlue).IsZero() {
 		t.Error("the slot that serves again kept a stop time")
@@ -61,14 +84,151 @@ func TestSwitchBack_SendsTrafficBackToTheWarmCopiesAndStampsTheSlotThatStoppedSe
 	if called(kube, "Slot:apply") || called(kube, "ApplyAppWorkload:") {
 		t.Errorf("a switch back must only flip: %v", kube.Calls)
 	}
-	serving := deploys.getByID(first).Spec.Report.Strategy
-	if serving.Phase != apphost.PhaseStandby || serving.StandbyDeployID != second || serving.SwitchedBackAt == nil ||
-		serving.StandbyUntil == nil || !serving.StandbyUntil.Equal(until.UTC()) {
-		t.Errorf("serving deploy's strategy report %+v", serving)
+	if got.ID == first || got.ID == second || got.ID != newestEntry(t, deploys, app).ID {
+		t.Fatalf("answered %q: the switch is a new, newest entry of its own", got.ID)
 	}
-	replaced := deploys.getByID(second).Spec.Report.Strategy
-	if replaced.Phase != apphost.PhaseRetired {
-		t.Errorf("the deploy that stopped serving says %q", replaced.Phase)
+	wantEntry(t, got, first, second, window)
+	if retired := deploys.getByID(second).Spec.Report.Strategy; retired.Phase != apphost.PhaseRetired {
+		t.Errorf("the deploy that stopped serving says %q", retired.Phase)
+	}
+}
+
+func wantEntry(t *testing.T, entry *apphost.Deploy, first, second string, window time.Time) {
+	t.Helper()
+	strategy := entry.Spec.Report.Strategy
+	if entry.Status != apphost.DeployStatusSucceeded || entry.Kind != apphost.DeployKindDeploy || entry.RedeployOf != first ||
+		entry.Image != oldImage || entry.Config.Image != oldImage || entry.Digest != "sha256:1111" ||
+		entry.CreatedBy != "dev-3" || entry.Source != apphost.DeploySourceStudio || entry.FinishedAt == nil {
+		t.Errorf("entry %+v", entry)
+	}
+	if strategy.Phase != apphost.PhaseStandby || strategy.StandbyDeployID != second || strategy.SwitchedBackAt == nil ||
+		strategy.StandbyUntil == nil || !strategy.StandbyUntil.Equal(window) {
+		t.Errorf("entry's strategy report %+v, want standby of %s until %v", strategy, second, window)
+	}
+}
+
+func TestSwitchBack_NeverExtendsTheWindowHoweverOftenItSwitches(t *testing.T) {
+	svc, deploys, kube, app, first, second := switchedApp(t, true)
+	window := *deploys.getByID(second).Spec.Report.Strategy.StandbyUntil
+	for i, target := range []string{first, second, first, second, first} {
+		entry, err := switchBack(svc, app, target)
+		if err != nil {
+			t.Fatalf("switch %d: %v", i, err)
+		}
+		if got := entry.Spec.Report.Strategy.StandbyUntil; got == nil || !got.Equal(window) {
+			t.Fatalf("switch %d: window %v, want the first deploy's %v", i, got, window)
+		}
+		for _, slot := range []k8s.AppSlot{k8s.SlotBlue, k8s.SlotGreen} {
+			if until := kube.StandbyUntil(testDeployNamespace, app.Name, slot); !until.IsZero() && !until.Equal(window) {
+				t.Fatalf("switch %d: slot %s warm until %v, want %v", i, slot, until, window)
+			}
+		}
+	}
+}
+
+func TestSwitchBack_EveryReaderOfTheServingDeployFollowsTheSwitch(t *testing.T) {
+	svc, deploys, _, app, first, _ := switchedApp(t, true)
+	withOldVersion(deploys, first)
+	entry, err := switchBack(svc, app, first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if previous, _ := svc.previousDeploy(&apphost.Deploy{ProjectID: app.ProjectID, AppID: app.ID, ID: "next", Revision: entry.Revision + 1}); previous == nil || previous.Config.Image != oldImage {
+		t.Errorf("a deploy that fails after the switch must restore %s, not %+v", oldImage, previous)
+	}
+	if served, ok := svc.servedDeploy(app); !ok || served.Config.Image != oldImage {
+		t.Errorf("free limits read %+v", served)
+	}
+	keep := map[string]bool{}
+	if err := keepAppImages(keep, deploys, app); err != nil || !keep["sha256:1111111111111111111111111111111111111111111111111111111111111111"] {
+		t.Errorf("the registry sweep would remove the image that serves: %v %v", keep, err)
+	}
+	if running, _ := deploys.GetLastSucceeded(app.ProjectID, app.ID); running.ID != entry.ID {
+		t.Errorf("last succeeded %q, want the switch %q", running.ID, entry.ID)
+	}
+	stored, _ := svc.apps.Get(app.ProjectID, app.ID)
+	if stored.Image != oldImage {
+		t.Errorf("the app record holds %q, want the version that serves, %q", stored.Image, oldImage)
+	}
+}
+
+func TestSwitchBack_AStaleVersionIsRefusedBeforeTrafficMoves(t *testing.T) {
+	svc, _, kube, app, first, _ := switchedApp(t, true)
+	_, err := svc.SwitchBackApp(context.Background(), app.ProjectID, app.ID, first, 1, apphost.DeployOrigin{})
+	if !errors.Is(err, apphost.ErrAppVersionConflict) {
+		t.Fatalf("err %v", err)
+	}
+	if called(kube, "Slot:flip") {
+		t.Error("traffic moved on a stale read")
+	}
+}
+
+func TestSwitchBack_ARouteThatStaysStaleStillRecordsTheSwitchAndARetryConverges(t *testing.T) {
+	svc, deploys, kube, app, first, second := switchedApp(t, true)
+	kube.SetSlotError("flip-route", errors.New("ingress refused"))
+	result, err := switchBackResult(svc, app, first)
+	if !errors.Is(err, ErrSwitchBackRouteNotWritten) {
+		t.Fatalf("err %v", err)
+	}
+	if !result.Moved || result.Deploy == nil || result.Deploy.RedeployOf != first {
+		t.Fatalf("traffic moved, so the switch is recorded and reported: %+v", result)
+	}
+	if newestEntry(t, deploys, app).ID != result.Deploy.ID {
+		t.Error("the switch is not in the history")
+	}
+	kube.SetSlotError("flip-route", nil)
+	again, err := switchBackResult(svc, app, first)
+	if err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if again.Moved || again.Deploy.ID != result.Deploy.ID {
+		t.Errorf("the retry answered %+v: it must find the switch done, not make another", again)
+	}
+	if n := len(deploys.deploys); n != 3 {
+		t.Errorf("%d history entries after a retry, want 3", n)
+	}
+	if forward, err := switchBack(svc, app, second); err != nil || forward.RedeployOf != second {
+		t.Errorf("forward after the retry: %+v %v", forward, err)
+	}
+}
+
+func TestSwitchBack_ACallThatDiedBeforeRecordingIsFinishedByTheNext(t *testing.T) {
+	svc, deploys, kube, app, first, second := switchedApp(t, true)
+	withOldVersion(deploys, first)
+	window := *deploys.getByID(second).Spec.Report.Strategy.StandbyUntil
+	deploys.switchErr = errors.New("database down")
+	if _, err := switchBack(svc, app, first); err == nil {
+		t.Fatal("a switch that could not be recorded said it worked")
+	}
+	if live := kube.LiveSlotOf(testDeployNamespace, app.Name); live != k8s.SlotBlue {
+		t.Fatalf("live %q: traffic moved before the record failed", live)
+	}
+	deploys.switchErr = nil
+	result, err := switchBackResult(svc, app, first)
+	if err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if !result.Moved {
+		t.Error("the retry recorded the switch, which is a change")
+	}
+	wantEntry(t, result.Deploy, first, second, window)
+	if len(deploys.deploys) != 3 {
+		t.Errorf("%d entries, want 3", len(deploys.deploys))
+	}
+}
+
+func TestSwitchBack_ARepeatedRequestAfterSuccessChangesNothing(t *testing.T) {
+	svc, deploys, _, app, first, _ := switchedApp(t, true)
+	if _, err := switchBack(svc, app, first); err != nil {
+		t.Fatal(err)
+	}
+	version, _ := svc.apps.Get(app.ProjectID, app.ID)
+	again, err := switchBackResult(svc, app, first)
+	if err != nil || again.Moved || len(deploys.deploys) != 3 {
+		t.Fatalf("repeat: %+v %v with %d entries", again, err, len(deploys.deploys))
+	}
+	if after, _ := svc.apps.Get(app.ProjectID, app.ID); after.Version != version.Version {
+		t.Error("a repeat bumped the app's version")
 	}
 }
 
@@ -251,18 +411,6 @@ func TestSwitchBack_CopiesThatAreGoneAreTheSameAsNoStandby(t *testing.T) {
 	}
 	if phase := deploys.getByID(second).Spec.Report.Strategy.Phase; phase != apphost.PhaseStandby {
 		t.Errorf("a refused switch rewrote the report: %q", phase)
-	}
-}
-
-func TestSwitchBack_ARouteThatStaysStaleAfterTheServiceMovedSaysSo(t *testing.T) {
-	svc, _, kube, app, first, _ := switchedApp(t, true)
-	kube.SetSlotError("flip-route", errors.New("ingress refused"))
-	_, err := switchBack(svc, app, first)
-	if !errors.Is(err, ErrSwitchBackRouteNotWritten) {
-		t.Fatalf("err %v", err)
-	}
-	if live := kube.LiveSlotOf(testDeployNamespace, app.Name); live != k8s.SlotBlue {
-		t.Errorf("live %q: the Service did move", live)
 	}
 }
 

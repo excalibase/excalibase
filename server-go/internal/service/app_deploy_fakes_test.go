@@ -180,6 +180,7 @@ type fakeDeployStore struct {
 	// appTier is what RecordResize recorded for each app, keyed by app id.
 	appTier   map[string]domain.TierType
 	recordErr error
+	switchErr error
 	// claims is who watches each unfinished deploy, until when; now is the store's clock.
 	claims   map[string]fakeClaim
 	now      func() time.Time
@@ -294,6 +295,25 @@ func (f *fakeDeployStore) RecordResize(resize *apphost.Deploy) error {
 	stored := *resize
 	f.deploys = append(f.deploys, &stored)
 	f.appTier[resize.AppID] = resize.Config.Tier
+	return nil
+}
+
+// RecordSwitch stores the entry like a finished deploy; switchErr makes it fail.
+func (f *fakeDeployStore) RecordSwitch(switched *apphost.Deploy) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.switchErr != nil {
+		return f.switchErr
+	}
+	revision := 0
+	for _, d := range f.deploys {
+		if d.AppID == switched.AppID {
+			revision = max(revision, d.Revision)
+		}
+	}
+	switched.Revision = revision + 1
+	stored := *switched
+	f.deploys = append(f.deploys, &stored)
 	return nil
 }
 

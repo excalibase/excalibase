@@ -40,7 +40,7 @@ func TestSwitchBackRoute_WhenOnAnswersOnlyADeveloperOfTheProject(t *testing.T) {
 		}
 	}
 	code, body := suspendedRequest(router, http.MethodPost, switchBackRoute, who[callerDeveloper])
-	if code != http.StatusBadRequest {
-		t.Fatalf("developer with no body: %d %s, want 400 from the handler (the route is mounted and allowed)", code, body)
+	if code != http.StatusPreconditionRequired {
+		t.Fatalf("developer with no If-Match: %d %s, want 428 from the handler (the route is mounted and allowed)", code, body)
 	}
 }

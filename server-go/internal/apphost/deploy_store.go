@@ -43,6 +43,9 @@ type DeployStore interface {
 	// RecordResize adds a finished resize entry and sets the app's recorded
 	// tier to the one it names, in one write and only while the app is resuming.
 	RecordResize(resize *Deploy) error
+	// RecordSwitch adds a finished entry for a version traffic was sent back to (EXC-918), so the newest
+	// succeeded entry is the one that serves. It refuses an app that is busy with a pause, resume or deletion.
+	RecordSwitch(switched *Deploy) error
 }
 
 var _ DeployStore = (*PostgresDeployStore)(nil)

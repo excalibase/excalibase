@@ -21,7 +21,7 @@ const msgInvalidAppID = "invalid appId"
 
 // AppSwitcher sends an app's traffic back to the deploy kept warm in its other slot (EXC-918).
 type AppSwitcher interface {
-	SwitchBackApp(ctx context.Context, projectID, appID, deployID string, origin apphost.DeployOrigin) (*apphost.Deploy, error)
+	SwitchBackApp(ctx context.Context, projectID, appID, deployID string, expectedVersion int, origin apphost.DeployOrigin) (service.SwitchBackResult, error)
 }
 
 // AppSwitchBackHandler is POST .../apps/{appId}/switch-back. The route is mounted only while blue-green is on,
@@ -54,19 +54,25 @@ func (h *AppSwitchBackHandler) SwitchBack(w http.ResponseWriter, r *http.Request
 		httpError(w, msgInvalidAppID, http.StatusBadRequest)
 		return
 	}
+	version, ok := appVersionPrecondition(w, r)
+	if !ok {
+		return
+	}
 	body, err := decodeSwitchBack(w, r)
 	if err != nil {
 		httpError(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	origin := apphost.DeployOrigin{Actor: actorID(r), Source: deploySource(r)}
-	deploy, err := h.switcher.SwitchBackApp(r.Context(), projectID, appID, body.DeployID, origin)
+	result, err := h.switcher.SwitchBackApp(r.Context(), projectID, appID, body.DeployID, version, origin)
+	if result.Deploy != nil && result.Moved {
+		h.auditSwitchBack(r, appID, result.Deploy)
+	}
 	if err != nil {
 		writeSwitchBackError(w, err)
 		return
 	}
-	h.auditSwitchBack(r, appID, deploy)
-	writeJSON(w, newDeployView(deploy))
+	writeJSON(w, newDeployView(result.Deploy))
 }
 
 func decodeSwitchBack(w http.ResponseWriter, r *http.Request) (switchBackRequest, error) {
@@ -86,6 +92,8 @@ func writeSwitchBackError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, service.ErrSwitchBackOff), errors.Is(err, apphost.ErrAppNotFound), errors.Is(err, apphost.ErrDeployNotFound):
 		httpError(w, errNotFound, http.StatusNotFound)
+	case errors.Is(err, apphost.ErrAppVersionConflict):
+		httpError(w, err.Error(), http.StatusPreconditionFailed)
 	case errors.Is(err, service.ErrSwitchBackNoStandby), errors.Is(err, service.ErrSwitchBackExpired),
 		errors.Is(err, service.ErrSwitchBackDeployRunning), errors.Is(err, service.ErrSwitchBackShapeDiffers),
 		errors.Is(err, service.ErrProjectOperationRunning), errors.Is(err, storage.ErrProjectBusy), errors.Is(err, apphost.ErrAppBusy):
@@ -100,8 +108,8 @@ func writeSwitchBackError(w http.ResponseWriter, err error) {
 	}
 }
 
-// auditSwitchBack records which deploy took traffic from which; the deploy that serves again carries the
-// other's id in its report.
+// auditSwitchBack records which deploy took traffic from which, and the history entry that now stands for it.
+// It runs whenever traffic moved, including a switch whose route could not be written.
 func (h *AppSwitchBackHandler) auditSwitchBack(r *http.Request, appID string, deploy *apphost.Deploy) {
 	if h.audit == nil {
 		return
@@ -110,7 +118,7 @@ func (h *AppSwitchBackHandler) auditSwitchBack(r *http.Request, appID string, de
 	if report := deploy.Spec.Report; report != nil && report.Strategy != nil {
 		from = report.Strategy.StandbyDeployID
 	}
-	details, err := json.Marshal(map[string]string{"from": from, "to": deploy.ID})
+	details, err := json.Marshal(map[string]string{"from": from, "to": deploy.RedeployOf, "entry": deploy.ID})
 	if err != nil {
 		log.Printf("ERROR: audit app.switch_back on %s: %v", appID, err)
 		return

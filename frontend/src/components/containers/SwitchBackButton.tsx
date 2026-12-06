@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Undo2 } from 'lucide-react';
 import { apiErrorMessage, useSwitchBackApp, type Deploy } from '../../api/apps';
 import { useFeatureEnabled } from '../../hooks/useDeploymentMode';
@@ -19,15 +19,26 @@ export function SwitchBackButton({ deploy }: { readonly deploy: Deploy }) {
   const { canDevelop } = useProjectRole(deploy.projectId);
   const switchBack = useSwitchBackApp(deploy.projectId, deploy.appId);
   const [asking, setAsking] = useState(false);
+  const askRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const wasAsking = useRef(false);
+  // Focus follows the question: onto Cancel (the safe answer) when it opens, back to the button when it closes.
+  useEffect(() => {
+    if (asking) cancelRef.current?.focus();
+    else if (wasAsking.current) askRef.current?.focus();
+    wasAsking.current = asking;
+  }, [asking]);
   const warm = warmDeployId(deploy);
   if (!enabled || !canDevelop || !warm) return null;
   const until = new Date(deploy.spec?.report?.strategy?.standbyUntil ?? '').toLocaleTimeString();
   return (
-    <div className="space-y-2" data-testid="switch-back">
+    <div className="space-y-2" role="group" aria-label="Switch back to the previous version" data-testid="switch-back">
       {!asking && (
         <button
+          ref={askRef}
           type="button"
           className={secondaryButton}
+          disabled={switchBack.isPending}
           onClick={() => setAsking(true)}
           data-testid="switch-back-ask"
         >
@@ -38,10 +49,12 @@ export function SwitchBackButton({ deploy }: { readonly deploy: Deploy }) {
         <div className="flex items-center justify-between gap-3 rounded-lg border border-purple-500/30 bg-purple-500/5 px-3 py-2">
           <p className="text-sm text-text-primary">
             Send all traffic back to the previous version now? This version stays warm until {until},
-            so you can switch again.
+            so you can switch again. Database changes this version made are not undone: switch back only
+            if the previous version works with the database as it is now.
           </p>
           <div className="flex items-center gap-2 flex-shrink-0">
             <button
+              ref={cancelRef}
               type="button"
               className={secondaryButton}
               onClick={() => setAsking(false)}

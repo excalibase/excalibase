@@ -22,18 +22,20 @@ import (
 )
 
 type fakeSwitcher struct {
-	deploy *apphost.Deploy
-	err    error
-	got    [4]string
-	origin apphost.DeployOrigin
-	calls  int
+	deploy   *apphost.Deploy
+	notMoved bool
+	err      error
+	got      [4]string
+	version  int
+	origin   apphost.DeployOrigin
+	calls    int
 }
 
-func (f *fakeSwitcher) SwitchBackApp(_ context.Context, projectID, appID, deployID string, origin apphost.DeployOrigin) (*apphost.Deploy, error) {
+func (f *fakeSwitcher) SwitchBackApp(_ context.Context, projectID, appID, deployID string, version int, origin apphost.DeployOrigin) (service.SwitchBackResult, error) {
 	f.calls++
 	f.got = [4]string{projectID, appID, deployID}
-	f.origin = origin
-	return f.deploy, f.err
+	f.version, f.origin = version, origin
+	return service.SwitchBackResult{Deploy: f.deploy, Moved: f.deploy != nil && !f.notMoved}, f.err
 }
 
 const switchBackPath = "/api/projects/" + deployHandlerProject + "/apps/app-1/switch-back"
@@ -49,7 +51,14 @@ func switchBackRouter(f *fakeSwitcher, audit *recordingAudit) chi.Router {
 }
 
 func postSwitchBack(r chi.Router, body string) *httptest.ResponseRecorder {
+	return postSwitchBackWith(r, body, "7")
+}
+
+func postSwitchBackWith(r chi.Router, body, ifMatch string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(http.MethodPost, switchBackPath, strings.NewReader(body))
+	if ifMatch != "" {
+		req.Header.Set("If-Match", ifMatch)
+	}
 	req = req.WithContext(auth.SetUser(req.Context(), &domain.User{ID: "dev-1", Active: true}))
 	rec := httptest.NewRecorder()
 	r.ServeHTTP(rec, req)
@@ -60,7 +69,8 @@ func servedDeploy() *apphost.Deploy {
 	until := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	return &apphost.Deploy{ID: "dep-1", AppID: "app-1", ProjectID: deployHandlerProject, Status: apphost.DeployStatusSucceeded,
 		Spec: apphost.DeploySpec{URL: "https://web.example.com", Report: &apphost.DeployReport{Strategy: &apphost.StrategyReport{
-			Kind: apphost.StrategyBlueGreen, Phase: apphost.PhaseStandby, StandbyUntil: &until, StandbyDeployID: "dep-2"}}}}
+			Kind: apphost.StrategyBlueGreen, Phase: apphost.PhaseStandby, StandbyUntil: &until, StandbyDeployID: "dep-2"}}},
+		RedeployOf: "dep-0"}
 }
 
 func TestSwitchBackHandler_ReturnsTheDeployThatServesAgainAndAuditsWhoDidIt(t *testing.T) {
@@ -77,7 +87,7 @@ func TestSwitchBackHandler_ReturnsTheDeployThatServesAgainAndAuditsWhoDidIt(t *t
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.ID != "dep-1" || got.URL != "https://web.example.com" {
 		t.Errorf("body %s, %v", rec.Body, err)
 	}
-	if f.got != [4]string{deployHandlerProject, "app-1", "dep-1", ""} || f.origin.Actor != "dev-1" {
+	if f.got != [4]string{deployHandlerProject, "app-1", "dep-1", ""} || f.origin.Actor != "dev-1" || f.version != 7 {
 		t.Errorf("service got %v as %+v", f.got, f.origin)
 	}
 	if len(audit.entries) != 1 {
@@ -87,7 +97,7 @@ func TestSwitchBackHandler_ReturnsTheDeployThatServesAgainAndAuditsWhoDidIt(t *t
 	if entry.Action != "app.switch_back" || entry.Resource != "app" || entry.ResourceID != "app-1" || entry.ProjectID != deployHandlerProject || entry.UserID != "dev-1" {
 		t.Errorf("entry %+v", entry)
 	}
-	for _, want := range []string{`"to":"dep-1"`, `"from":"dep-2"`} {
+	for _, want := range []string{`"to":"dep-0"`, `"from":"dep-2"`, `"entry":"dep-1"`} {
 		if !strings.Contains(entry.Details, want) {
 			t.Errorf("details %s lack %s", entry.Details, want)
 		}
@@ -106,6 +116,7 @@ func TestSwitchBackHandler_RefusalsAreStatusesTheCallerCanActOn(t *testing.T) {
 		"busy":            {service.ErrProjectOperationRunning, http.StatusConflict},
 		"project busy":    {storage.ErrProjectBusy, http.StatusConflict},
 		"flag off":        {service.ErrSwitchBackOff, http.StatusNotFound},
+		"stale version":   {fmt.Errorf("%w: it is at version 9", apphost.ErrAppVersionConflict), http.StatusPreconditionFailed},
 		"app missing":     {apphost.ErrAppNotFound, http.StatusNotFound},
 		"deploy missing":  {apphost.ErrDeployNotFound, http.StatusNotFound},
 		"route not saved": {fmt.Errorf("%w: x", service.ErrSwitchBackRouteNotWritten), http.StatusBadGateway},
@@ -159,5 +170,41 @@ func TestSwitchBackHandler_ABadAppIdIsRefused(t *testing.T) {
 	switchBackRouter(f, nil).ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest || f.calls != 0 {
 		t.Fatalf("status %d, calls %d", rec.Code, f.calls)
+	}
+}
+
+func TestSwitchBackHandler_ATrafficMoveIsAuditedEvenWhenTheRouteCouldNotBeWritten(t *testing.T) {
+	f := &fakeSwitcher{deploy: servedDeploy(), err: fmt.Errorf("%w: x", service.ErrSwitchBackRouteNotWritten)}
+	audit := &recordingAudit{}
+	rec := postSwitchBack(switchBackRouter(f, audit), `{"deployId":"dep-0"}`)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status %d", rec.Code)
+	}
+	if len(audit.entries) != 1 {
+		t.Fatalf("%d audit entries: traffic moved, so it is recorded", len(audit.entries))
+	}
+}
+
+func TestSwitchBackHandler_ARetryThatFindsTheWorkDoneIsNotAuditedAgain(t *testing.T) {
+	f := &fakeSwitcher{deploy: servedDeploy(), notMoved: true}
+	audit := &recordingAudit{}
+	rec := postSwitchBack(switchBackRouter(f, audit), `{"deployId":"dep-0"}`)
+	if rec.Code != http.StatusOK || len(audit.entries) != 0 {
+		t.Fatalf("status %d with %d audit entries", rec.Code, len(audit.entries))
+	}
+}
+
+func TestSwitchBackHandler_NeedsTheVersionTheAppWasReadAt(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ifMatch string
+		code    int
+	}{"missing": {"", http.StatusPreconditionRequired}, "not a number": {"abc", http.StatusBadRequest}, "zero": {"0", http.StatusBadRequest}} {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeSwitcher{deploy: servedDeploy()}
+			rec := postSwitchBackWith(switchBackRouter(f, nil), `{"deployId":"dep-0"}`, tc.ifMatch)
+			if rec.Code != tc.code || f.calls != 0 {
+				t.Fatalf("status %d, calls %d", rec.Code, f.calls)
+			}
+		})
 	}
 }

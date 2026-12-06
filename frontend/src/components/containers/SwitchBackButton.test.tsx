@@ -36,7 +36,9 @@ function config(on: boolean) {
   vi.mocked(api.get).mockImplementation((url: string) =>
     url === '/config'
       ? Promise.resolve({ data: { deploymentMode: 'cloud', appHosting: true, features: { app_blue_green: on } } } as never)
-      : Promise.reject(new Error(`unexpected GET ${url}`)),
+      : url === '/projects/p1/apps/a1'
+        ? Promise.resolve({ data: { id: 'a1', version: 7 } } as never)
+        : Promise.reject(new Error(`unexpected GET ${url}`)),
   );
 }
 
@@ -70,8 +72,36 @@ describe('Switch back (EXC-918)', () => {
     expect(screen.getByText(/Send all traffic back to the previous version now/)).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('switch-back-confirm'));
     await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/projects/p1/apps/a1/switch-back', { deployId: 'd1' }),
+      expect(api.post).toHaveBeenCalledWith(
+        '/projects/p1/apps/a1/switch-back',
+        { deployId: 'd1' },
+        { headers: { 'If-Match': '7' } },
+      ),
     );
+  });
+
+  test('the question names the migration risk and the group has a label', async () => {
+    mount(servingDeploy());
+    expect(await screen.findByRole('group', { name: /switch back to the previous version/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('switch-back-ask'));
+    expect(screen.getByText(/database changes this version made are not undone/i)).toBeInTheDocument();
+  });
+
+  test('focus moves to Cancel when the question opens and back to the button when it closes', async () => {
+    mount(servingDeploy());
+    fireEvent.click(await screen.findByTestId('switch-back-ask'));
+    expect(screen.getByTestId('switch-back-cancel')).toHaveFocus();
+    fireEvent.click(screen.getByTestId('switch-back-cancel'));
+    expect(screen.getByTestId('switch-back-ask')).toHaveFocus();
+  });
+
+  test('the button is disabled while a switch is on its way, so it cannot be sent twice', async () => {
+    vi.mocked(api.post).mockReturnValue(new Promise(() => {}) as never);
+    mount(servingDeploy());
+    fireEvent.click(await screen.findByTestId('switch-back-ask'));
+    fireEvent.click(screen.getByTestId('switch-back-confirm'));
+    await waitFor(() => expect(api.post).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId('switch-back-ask')).toBeDisabled();
   });
 
   test('cancelling the question sends nothing and brings the button back', async () => {
@@ -130,6 +160,17 @@ describe('Switch back (EXC-918)', () => {
   test('the warm deploy is named while the window is open and not after it', () => {
     expect(warmDeployId(servingDeploy())).toBe('d1');
     expect(warmDeployId(servingDeploy(), Date.parse(FUTURE) + 1)).toBeNull();
+  });
+
+  test('after a switch the entry that now serves offers the way forward, to the deploy that just stopped serving', async () => {
+    const switched = servingDeploy({ switchedBackAt: '2026-12-06T10:20:00Z', standbyDeployId: 'd2' });
+    expect(warmDeployId(switched)).toBe('d2');
+    mount(switched);
+    fireEvent.click(await screen.findByTestId('switch-back-ask'));
+    fireEvent.click(screen.getByTestId('switch-back-confirm'));
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/projects/p1/apps/a1/switch-back', { deployId: 'd2' }, expect.anything()),
+    );
   });
 
   test('a deploy that was switched back to says so', async () => {
