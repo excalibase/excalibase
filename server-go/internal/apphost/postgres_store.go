@@ -23,6 +23,8 @@ const appLimitLockSpace = 378
 // uniqueViolation is the SQLSTATE a duplicate app name raises.
 const uniqueViolation = "23505"
 
+const errMarshalApp = "marshal app: %w"
+
 // PostgresAppStore persists apps in the platform store (the `apps` table).
 //
 // The whole App is stored as a JSON document, the way the edge-function record
@@ -103,7 +105,7 @@ func (s *PostgresAppStore) insert(app *App, maxApps int) error {
 
 	blob, err := json.Marshal(app)
 	if err != nil {
-		return fmt.Errorf("marshal app: %w", err)
+		return fmt.Errorf(errMarshalApp, err)
 	}
 	if err := admitApp(context.Background(), s.budget, tx, app.ProjectID, func(context.Context) (planbudget.Size, error) {
 		return planbudget.ReservedApp(blob)
@@ -297,7 +299,7 @@ func updateAppInTx(tx *sql.Tx, budget *planbudget.Gate, app *App, expectedVersio
 	app.UpdatedAt = time.Now().UTC()
 	blob, err := json.Marshal(app)
 	if err != nil {
-		return fmt.Errorf("marshal app: %w", err)
+		return fmt.Errorf(errMarshalApp, err)
 	}
 
 	if err := admitApp(context.Background(), budget, tx, app.ProjectID, func(context.Context) (planbudget.Size, error) {

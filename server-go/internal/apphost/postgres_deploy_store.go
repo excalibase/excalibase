@@ -206,7 +206,7 @@ func (s *PostgresDeployStore) AdmitSwitch(app *App) error {
 	next.Status = status
 	blob, err := json.Marshal(&next)
 	if err != nil {
-		return fmt.Errorf("marshal app: %w", err)
+		return fmt.Errorf(errMarshalApp, err)
 	}
 	return admitApp(context.Background(), s.budget, tx, app.ProjectID, func(context.Context) (planbudget.Size, error) {
 		return growth(held, blob, status)
