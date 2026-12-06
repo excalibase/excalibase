@@ -149,6 +149,9 @@ func TestExpiryReminders_ClaimEachStageOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, r := range first {
+		t.Logf("DEBUG %s fp=%s days=%d exp=%v", r.Key.ID, r.Key.Fingerprint, r.DaysLeft, r.Key.ExpiresAt)
+	}
 	want := []string{in10.ID, in2.ID}
 	sort.Strings(want)
 	if got := claimedIDs(first); len(got) != 2 || got[0] != want[0] || got[1] != want[1] {

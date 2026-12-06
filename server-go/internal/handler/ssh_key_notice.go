@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"log"
+	"net/url"
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -54,4 +55,52 @@ func (m *SSHKeyMailer) send(ctx context.Context, data email.SSHKeyNoticeData, us
 		return
 	}
 	logEmailSent("ssh_key_notice", data.UserEmail, messageID, userID)
+}
+
+// CanConfirmByEmail reports whether a confirmation link can be mailed at all.
+func (m *SSHKeyMailer) CanConfirmByEmail() bool {
+	return m != nil && email.Configured(m.sender) && strings.HasPrefix(m.keysURL, "http")
+}
+
+// SendConfirmation mails the link that activates a key an account with no
+// password has proved. It is sent in the request: the caller is told when it fails.
+func (m *SSHKeyMailer) SendConfirmation(ctx context.Context, user *domain.User, key *sshkeys.Key, token string) error {
+	if !m.CanConfirmByEmail() || user == nil || user.Email == "" || key == nil {
+		return email.ErrNotConfigured
+	}
+	msg, err := email.BuildSSHKeyConfirmEmail(email.SSHKeyNoticeData{UserEmail: user.Email, KeyName: key.Name, Fingerprint: key.Fingerprint,
+		Algorithm: key.Algorithm, ExpiresAt: key.ExpiresAt, ProductName: m.productName, KeysURL: m.keysURL,
+		ConfirmURL: m.keysURL + "/confirm?" + url.Values{"token": {token}}.Encode(), ExpiresMin: int(domain.SSHKeyConfirmTTL.Minutes())})
+	if err != nil {
+		return err
+	}
+	msg.To = []string{user.Email}
+	messageID, err := m.sender.Send(ctx, msg)
+	if err != nil {
+		return err
+	}
+	logEmailSent("ssh_key_confirm", user.Email, messageID, user.ID)
+	return nil
+}
+
+// KeyExpiring mails one expiry reminder. A reminder that fails is logged and
+// not sent again: it was already claimed.
+func (m *SSHKeyMailer) KeyExpiring(ctx context.Context, reminder sshkeys.ExpiryReminder) {
+	if m == nil || !email.Configured(m.sender) || reminder.Email == "" {
+		return
+	}
+	key := reminder.Key
+	msg, err := email.BuildSSHKeyExpiryEmail(email.SSHKeyNoticeData{UserEmail: reminder.Email, KeyName: key.Name, Fingerprint: key.Fingerprint,
+		Algorithm: key.Algorithm, ExpiresAt: key.ExpiresAt, ProductName: m.productName, KeysURL: m.keysURL, DaysLeft: reminder.DaysLeft})
+	if err != nil {
+		log.Printf("ERROR: build ssh key expiry reminder for %s: %v", safeLog(key.ID), err)
+		return
+	}
+	msg.To = []string{reminder.Email}
+	messageID, err := m.sender.Send(ctx, msg)
+	if err != nil {
+		log.Printf("ERROR: send ssh key expiry reminder for %s: %v", safeLog(key.ID), err)
+		return
+	}
+	logEmailSent("ssh_key_expiring", reminder.Email, messageID, key.UserID)
 }

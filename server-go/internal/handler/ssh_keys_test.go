@@ -158,7 +158,7 @@ func TestSSHKeysList_ReturnsTheCallersKeysWithoutKeyMaterial(t *testing.T) {
 func TestSSHKeysList_EmptyIsAnEmptyArray(t *testing.T) {
 	h := newSSHKeysHarness()
 	rec := h.do(http.MethodGet, "/")
-	if strings.TrimSpace(rec.Body.String()) != `{"keys":[]}` {
+	if !strings.Contains(rec.Body.String(), `"keys":[]`) {
 		t.Fatalf("body = %s", rec.Body)
 	}
 }

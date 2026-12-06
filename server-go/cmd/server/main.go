@@ -430,7 +430,7 @@ func runServer(cfg config.AppConfig) {
 	}
 	stopDeletionSweep := startDeletionSweeper(cfg, sqlStore, provSvc, deps.backupHandler.Service())
 	defer stopDeletionSweep()
-	defer startSSHKeySweeper(cfg, sqlStore)()
+	defer startSSHKeySweeper(cfg, sqlStore, deps.emailSender)()
 	// A retry that keeps failing is handed to the platform admins (EXC-873).
 	retryEscalator := newRetryEscalator(cfg, cfg.Features(), deps.alerts, adminAlertNotifier(cfg, sqlStore, deps.emailSender, deps.alerts))
 	provSvc.SetRetryEscalator(retryEscalator)

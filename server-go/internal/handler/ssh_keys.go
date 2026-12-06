@@ -49,6 +49,7 @@ func (h *SSHKeysHandler) Routes(r chi.Router) {
 	r.Get("/", h.list)
 	r.Post("/", h.add)
 	r.Post("/challenge", h.challenge)
+	r.Post("/confirm", h.confirm)
 	r.Delete(sshKeyIDRoute, h.revoke)
 }
 
@@ -83,7 +84,7 @@ func (h *SSHKeysHandler) list(w http.ResponseWriter, r *http.Request) {
 	for _, key := range keys {
 		views = append(views, viewOfSSHKey(key))
 	}
-	writeJSON(w, map[string][]sshKeyView{"keys": views})
+	writeJSON(w, map[string]any{"keys": views, "addConfirmation": h.addConfirmation(r, user.ID)})
 }
 
 func (h *SSHKeysHandler) revoke(w http.ResponseWriter, r *http.Request) {

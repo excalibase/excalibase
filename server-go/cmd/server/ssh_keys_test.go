@@ -9,6 +9,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/sshkeys"
 )
@@ -88,15 +89,15 @@ func TestSSHKeyRoutes_RefuseEveryCredentialButASession(t *testing.T) {
 func TestSSHKeySweeper_ExistsOnlyWithTheFeatureOn(t *testing.T) {
 	store := sshkeys.NewPostgresStore(nil, domain.DefaultSSHKeyLimits())
 	off := config.AppConfig{ProvisionerMode: "k8s"}
-	if sshKeySweeperFor(off, store) != nil {
+	if sshKeySweeperFor(off, store, nil) != nil {
 		t.Fatal("a sweeper runs with the feature off")
 	}
 	on := config.AppConfig{ProvisionerMode: "k8s", DarkFeatures: []features.Feature{features.SSHBastion}}
-	if sshKeySweeperFor(on, store) == nil {
+	if sshKeySweeperFor(on, store, nil) == nil {
 		t.Fatal("no sweeper with the feature on")
 	}
 	singleHost := config.AppConfig{ProvisionerMode: "docker", DarkFeatures: []features.Feature{features.SSHBastion}}
-	if sshKeySweeperFor(singleHost, store) != nil {
+	if sshKeySweeperFor(singleHost, store, nil) != nil {
 		t.Fatal("a sweeper runs on a single host, where the feature is unavailable")
 	}
 }
@@ -155,6 +156,24 @@ func TestSSHKeyAddRoutes_RefuseEveryTokenButASession(t *testing.T) {
 			if code := post(path, token); code != http.StatusForbidden {
 				t.Errorf("token %s on %s = %d, want 403", name, path, code)
 			}
+		}
+	}
+}
+
+type sweeperTestSender struct{}
+
+func (sweeperTestSender) Send(context.Context, email.Message) (string, error) { return "id", nil }
+
+// Reminders are claimed only when they can be mailed: a claimed one is never sent again.
+func TestSSHKeySweeper_RemindsOnlyWithAMailSender(t *testing.T) {
+	store := sshkeys.NewPostgresStore(nil, domain.DefaultSSHKeyLimits())
+	on := config.AppConfig{ProvisionerMode: "k8s", DarkFeatures: []features.Feature{features.SSHBastion}}
+	for name, tc := range map[string]struct {
+		mail email.Sender
+		want bool
+	}{"a sender": {sweeperTestSender{}, true}, "the noop sender": {email.NewNoopSender(), false}, "no sender": {nil, false}} {
+		if got := sshKeySweeperFor(on, store, tc.mail).SendsExpiryReminders(); got != tc.want {
+			t.Errorf("%s: sends reminders = %v", name, got)
 		}
 	}
 }

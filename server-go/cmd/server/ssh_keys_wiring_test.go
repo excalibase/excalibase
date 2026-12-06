@@ -24,6 +24,8 @@ type sshWiringStore struct{ storage.PlatformStore }
 
 func (sshWiringStore) DB() *sql.DB { return nil }
 
+func (sshWiringStore) StudioPasswordless(context.Context, string) (bool, error) { return false, nil }
+
 func (sshWiringStore) LogAudit(context.Context, *domain.AuditEntry) error { return nil }
 
 type noTwoStep struct{ storage.StudioMFAStore }

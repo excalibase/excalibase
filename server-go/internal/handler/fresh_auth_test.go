@@ -20,7 +20,6 @@ func (f *mfaFixture) reauth(proof FreshAuthProof) error {
 }
 
 func (f *mfaFixture) reauthFrom(address string, proof FreshAuthProof) error {
-	req := httptest.NewRequest(http.MethodPost, "/api/auth/ssh-keys/", nil)
 	_, err := f.reauthMethod(address, proof)
 	return err
 }

@@ -24,6 +24,14 @@ type Store interface {
 	BurnChallenge(ctx context.Context, userID, hash string, now time.Time) (*ChallengeRecord, error)
 	// PurgeChallenges deletes challenges created before the given time.
 	PurgeChallenges(ctx context.Context, before time.Time) (int64, error)
+	// StorePending holds a proven key until its mailed link is used.
+	StorePending(ctx context.Context, record PendingRecord) error
+	// BurnPending spends the user's own unspent link, exactly once; ErrNoPending otherwise.
+	BurnPending(ctx context.Context, userID, hash string, now time.Time) (*PendingRecord, error)
+	// PurgePending deletes pending keys created before the given time.
+	PurgePending(ctx context.Context, before time.Time) (int64, error)
+	// ClaimExpiryReminders returns the reminders that are due and marks them sent, each once.
+	ClaimExpiryReminders(ctx context.Context, now time.Time) ([]ExpiryReminder, error)
 }
 
 // Service is what handlers call.

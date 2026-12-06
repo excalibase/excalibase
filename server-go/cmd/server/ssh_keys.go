@@ -21,6 +21,7 @@ func newSSHKeysHandler(cfg config.AppConfig, sqlStore storage.PlatformStore, fre
 	h := handler.NewSSHKeysHandler(keys)
 	h.SetAuditLog(sqlStore)
 	if fresh != nil {
+		fresh.SetPasswordless(sqlStore)
 		h.SetFreshAuth(fresh)
 	}
 	h.SetNotifier(handler.NewSSHKeyMailer(mail, cfg.StudioURL, cfg.EmailProductName))
@@ -34,18 +35,23 @@ func mountSSHKeyRoutes(r chi.Router, d *handlerDeps) {
 		Route("/ssh-keys", d.sshKeysHandler.Routes)
 }
 
-// sshKeySweeperFor returns the sweep that revokes deleted accounts' keys, or
-// nil while the feature is off or unavailable.
-func sshKeySweeperFor(cfg config.AppConfig, store sshkeys.Store) *sshkeys.Sweeper {
+// sshKeySweeperFor returns the sweep that revokes deleted accounts' keys and
+// mails expiry reminders, or nil while the feature is off or unavailable.
+// Without a mail sender it claims no reminders, so none is lost unsent.
+func sshKeySweeperFor(cfg config.AppConfig, store sshkeys.Store, mail email.Sender) *sshkeys.Sweeper {
 	if !cfg.Features().Enabled(context.Background(), features.SSHBastion) {
 		return nil
 	}
-	return sshkeys.NewSweeper(store, sshkeys.DefaultSweepInterval)
+	sweeper := sshkeys.NewSweeper(store, sshkeys.DefaultSweepInterval)
+	if email.Configured(mail) {
+		sweeper.SetExpiryNotifier(handler.NewSSHKeyMailer(mail, cfg.StudioURL, cfg.EmailProductName))
+	}
+	return sweeper
 }
 
 // startSSHKeySweeper runs that sweep until the returned stop is called.
-func startSSHKeySweeper(cfg config.AppConfig, sqlStore storage.PlatformStore) func() {
-	sweeper := sshKeySweeperFor(cfg, sshkeys.NewPostgresStore(sqlStore.DB(), domain.DefaultSSHKeyLimits()))
+func startSSHKeySweeper(cfg config.AppConfig, sqlStore storage.PlatformStore, mail email.Sender) func() {
+	sweeper := sshKeySweeperFor(cfg, sshkeys.NewPostgresStore(sqlStore.DB(), domain.DefaultSSHKeyLimits()), mail)
 	if sweeper == nil {
 		return func() {
 			// Nothing was started, so there is nothing to stop.

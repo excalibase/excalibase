@@ -34,6 +34,7 @@ var notOrgScoped = map[string]string{
 	"POST /api/auth/tokens/{tokenHash}/rotate":         "the caller's own credential",
 	"POST /api/auth/ssh-keys/challenge":                "issues a challenge for the caller's own SSH key (EXC-966); no org, and a suspended account is refused on every request",
 	"POST /api/auth/ssh-keys/":                         "adds the caller's own SSH key (EXC-966); no org, and a suspended account is refused on every request",
+	"POST /api/auth/ssh-keys/confirm":                  "activates the caller's own pending SSH key (EXC-966); no org, and a suspended account is refused on every request",
 	"DELETE /api/auth/ssh-keys/{keyId}":                "revokes the caller's own SSH key (EXC-966); no org, and a suspended account is refused on every request",
 	"POST /api/auth/users/":                            "platform admin creates a user",
 	"DELETE /api/auth/users/{userId}":                  "platform admin only",
