@@ -102,6 +102,26 @@ wipe_managed() {
   $DOCKER volume rm $($DOCKER volume ls -q --filter label=excalibase.managed=true) >/dev/null 2>&1
   $DOCKER network rm $($DOCKER network ls -q --filter label=excalibase.managed=true) >/dev/null 2>&1
 }
+# The host firewall's chains and jumps are the host's, not the compose project's: they are removed at the end only
+# when none was there at the start, so a firewall that belongs to anything else is never touched. The project's
+# networks carry its compose label and go with it; nothing else is removed by name.
+FW_IMAGE=docker.io/excalibase/provisioning:${PLATFORM_TAG:-${TAG:-latest}}
+fw_run() { $DOCKER run --rm --user 0 --net=host --cap-add NET_ADMIN --entrypoint sh "$FW_IMAGE" -c "$1" 2>/dev/null; }
+fw_chains_present() { fw_run 'iptables -w -S; ip6tables -w -S' | grep -q 'EXCALIBASE-'; }
+fw_remove() {
+  fw_run 'for ipt in iptables ip6tables; do
+    for hook in INPUT FORWARD DOCKER-USER; do
+      $ipt -w -S $hook | grep -- "-j EXCALIBASE-" | sed "s/^-A/-D/" | while read -r rule; do $ipt -w $rule; done
+    done
+    for chain in $($ipt -w -S | sed -n "s/^-N \(EXCALIBASE-[A-Z]*\)$/\1/p"); do $ipt -w -F $chain; $ipt -w -X $chain; done
+  done' >/dev/null
+}
+smoke_teardown() {
+  $COMPOSE $P down -v >/dev/null 2>&1
+  wipe_managed
+  $DOCKER network rm $($DOCKER network ls -q --filter label=com.docker.compose.project=excalibase-smoke) >/dev/null 2>&1
+  [ -n "${FW_BEFORE:-}" ] || fw_remove
+}
 APP_ARGS=
 if [ -n "${APPS:-}${SITE_BUILDS:-}" ]; then
   if [ -z "${APP_SANDBOX:-}" ]; then
@@ -135,6 +155,7 @@ status() { c https://studio.localhost:$PORT/api/vault/status | python3 -c 'impor
 
 echo "== fresh state"
 cd "$BUNDLE"
+if fw_chains_present; then FW_BEFORE=1; echo "info: host firewall chains were here before this run: they stay"; else FW_BEFORE=; fi
 $COMPOSE $P down -v --remove-orphans >/dev/null 2>&1
 wipe_managed
 drains_teardown
@@ -229,7 +250,7 @@ if [ "$up_rc" -ne 0 ]; then
   cat "$W/up.log"
   echo "== docker compose ps -a"
   $COMPOSE $P ps -a 2>&1
-  [ -n "${KEEP:-}" ] || { $COMPOSE $P down -v >/dev/null 2>&1; wipe_managed; drains_teardown; }
+  [ -n "${KEEP:-}" ] || { smoke_teardown; drains_teardown; }
   exit 1
 fi
 [ -n "${SITE_BUILDS:-}" ] && $DOCKER network connect excalibase-platform "$SITE_FAKES"
@@ -428,5 +449,5 @@ if [ "$fail" -gt 0 ]; then
   $COMPOSE $P ps -a 2>&1 | tail -20
   $COMPOSE $P logs --tail 400 provisioning engine-proxy 2>&1 | tail -600
 fi
-[ -n "${KEEP:-}" ] || { $COMPOSE $P down -v >/dev/null 2>&1; wipe_managed; drains_teardown; }
+[ -n "${KEEP:-}" ] || { smoke_teardown; drains_teardown; }
 [ "$fail" -eq 0 ]
