@@ -146,7 +146,7 @@ func TestExpiryReminders_ClaimEachStageOnce(t *testing.T) {
 	longAgo := baseTime.Add(-300 * day)
 	in10 := remindable(t, store, "rem-a", 1, longAgo, baseTime.Add(10*day))
 	in2 := remindable(t, store, "rem-a", 2, longAgo, baseTime.Add(2*day))
-	remindable(t, store, "rem-a", 3, longAgo, baseTime.Add(20*day))
+	in20 := remindable(t, store, "rem-a", 3, longAgo, baseTime.Add(20*day))
 	remindable(t, store, "rem-a", 4, longAgo, baseTime.Add(-day))
 	// A key whose whole life is exactly the notice: its owner chose that expiry, so no reminder.
 	remindable(t, store, "rem-a", 5, baseTime.Add(-day), baseTime.Add(2*day))
@@ -173,10 +173,12 @@ func TestExpiryReminders_ClaimEachStageOnce(t *testing.T) {
 	if again, err := store.ClaimExpiryReminders(ctx, baseTime.Add(time.Hour)); err != nil || len(again) != 0 {
 		t.Fatalf("claimed again: %+v, %v", again, err)
 	}
+	// Eight days on, the first key is inside its last 3 days and the third inside its last 14.
 	later, err := store.ClaimExpiryReminders(ctx, baseTime.Add(8*day))
-	if err != nil || len(later) != 1 || later[0].Key.ID != in10.ID || later[0].DaysLeft != 3 {
+	if err != nil || len(later) != 2 {
 		t.Fatalf("eight days on: %+v, %v", later, err)
 	}
+	checkReminders(t, later, map[string]int{in10.ID: 3, in20.ID: 14})
 }
 
 func TestExpiryReminders_ParallelSweepsClaimAKeyOnce(t *testing.T) {
