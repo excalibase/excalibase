@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -264,37 +265,72 @@ func (s *ProvisioningService) queryPrimary(ctx context.Context, inst *domain.Dat
 	return strings.TrimSpace(out), err
 }
 
-// closeCarriedLoginsSQL ends what the base backup carried over that must not act in a database of its own: every
-// replication login the source's replicas used (a role named replica_ that can replicate; the underscore is
-// escaped, so a customer's "replicator" is left alone), and every subscription, which would otherwise start
-// applying a publisher's changes under this database's name.
-const closeCarriedLoginsSQL = `DO $close$ DECLARE login name; BEGIN
+// closeCarriedRolesSQL ends every replication login the source's replicas used that the base backup carried: a role
+// named replica_ that can replicate (the underscore is escaped, so a customer's "replicator" is left alone). Roles
+// belong to the cluster, so one statement in any database closes them.
+const closeCarriedRolesSQL = `DO $close$ DECLARE login name; BEGIN
   FOR login IN SELECT rolname FROM pg_roles WHERE rolname LIKE 'replica\_%' AND rolreplication LOOP
     EXECUTE format('ALTER ROLE %I NOLOGIN NOREPLICATION PASSWORD NULL', login);
   END LOOP;
-  FOR login IN SELECT subname FROM pg_subscription LOOP
-    EXECUTE format('ALTER SUBSCRIPTION %I DISABLE', login);
-  END LOOP;
 END $close$;`
 
-// closeCarriedLogins runs closeCarriedLoginsSQL on the promoted database. The roles come with the base backup and
-// carry passwords the source and its other replicas still hold.
+// subscribedDatabasesSQL lists, hex encoded one per line so no name can break a line, the databases that hold a
+// subscription. The catalog is shared by the cluster but a subscription can only be altered in its own database.
+const subscribedDatabasesSQL = `SELECT DISTINCT encode(convert_to(d.datname, 'UTF8'), 'hex') FROM pg_subscription s JOIN pg_database d ON d.oid = s.subdbid`
+
+// disableSubscriptionsSQL stops every subscription the base backup carried into the database it runs in, which
+// would otherwise start applying a publisher's changes under this database's name.
+const disableSubscriptionsSQL = `DO $disable$ DECLARE carried name; BEGIN
+  FOR carried IN SELECT subname FROM pg_subscription WHERE subdbid = (SELECT oid FROM pg_database WHERE datname = current_database()) LOOP
+    EXECUTE format('ALTER SUBSCRIPTION %I DISABLE', carried);
+  END LOOP;
+END $disable$;`
+
+// closeCarriedLogins closes what the base backup carried over that must not act in a database of its own: the
+// replication logins, and the subscriptions of every database, each disabled where it lives. The roles come with
+// the base backup and carry passwords the source and its other replicas still hold.
 func (s *ProvisioningService) closeCarriedLogins(ctx context.Context, promoted *domain.DatabaseInstance) error {
-	if err := s.execAsSuperuser(ctx, promoted, closeCarriedLoginsSQL); err != nil {
+	if err := s.execAsSuperuser(ctx, promoted, "", closeCarriedRolesSQL); err != nil {
 		return fmt.Errorf("close the logins the replica carried: %w", err)
+	}
+	listed, err := s.queryPrimary(ctx, promoted, subscribedDatabasesSQL)
+	if err != nil {
+		return fmt.Errorf("list the subscriptions the replica carried: %w", withoutVerifiers(err))
+	}
+	for _, line := range strings.Fields(listed) {
+		name, err := hex.DecodeString(line)
+		if err != nil {
+			return fmt.Errorf("read a database name the replica carried: %w", err)
+		}
+		if err := s.execAsSuperuser(ctx, promoted, string(name), disableSubscriptionsSQL); err != nil {
+			return fmt.Errorf("disable the subscriptions of a database the replica carried: %w", err)
+		}
 	}
 	return nil
 }
 
-// execAsSuperuser runs one script as the superuser on the project's primary pod.
-func (s *ProvisioningService) execAsSuperuser(ctx context.Context, inst *domain.DatabaseInstance, statement string) error {
+// superuserPsql is the command a script runs under: the database is one argument, never part of a statement, and
+// a name that begins with a dash cannot be read as an option.
+func superuserPsql(database string, variables ...string) []string {
+	argv := []string{"psql", "-U", defaultPostgresSuperuser}
+	if database != "" {
+		argv = append(argv, "--dbname="+database)
+	}
+	for _, variable := range variables {
+		argv = append(argv, "-v", variable)
+	}
+	return append(argv, "-q", "-v", psqlStopOnError, "-f", "-")
+}
+
+// execAsSuperuser runs one script as the superuser on the project's primary pod, in a database when one is named
+// and in the default otherwise.
+func (s *ProvisioningService) execAsSuperuser(ctx context.Context, inst *domain.DatabaseInstance, database, statement string, variables ...string) error {
 	primary, err := clusterPrimary(ctx, s.k8sClient, inst)
 	if err != nil {
 		return err
 	}
 	input := pgroles.PinnedSearchPath + pgroles.QuietSessionSQL() + statement + "\n"
-	psql := []string{"psql", "-U", defaultPostgresSuperuser, "-q", "-v", psqlStopOnError, "-f", "-"}
-	if _, err := s.k8sClient.ExecInPodStdin(ctx, inst.Namespace, primary, postgresContainer, psql, input); err != nil {
+	if _, err := s.k8sClient.ExecInPodStdin(ctx, inst.Namespace, primary, postgresContainer, superuserPsql(database, variables...), input); err != nil {
 		return withoutVerifiers(err)
 	}
 	return nil
@@ -319,7 +355,7 @@ func (s *ProvisioningService) issuePromotedCredentials(ctx context.Context, prom
 			return err
 		}
 		if viaCertificate {
-			if err := s.execAsSuperuser(ctx, promoted, clearPasswordSQL(target.username)); err != nil {
+			if err := s.execAsSuperuser(ctx, promoted, "", clearPasswordSQL, "role="+hex.EncodeToString([]byte(target.username))); err != nil {
 				return fmt.Errorf("clear the password the %s login carried: %w", target.role, err)
 			}
 			continue
@@ -341,7 +377,6 @@ func (s *ProvisioningService) promotedTargets(source *domain.DatabaseInstance, s
 }
 
 // clearPasswordSQL removes the password a role came with: a login that signs in by certificate needs none, and the
-// one it carries is the source's.
-func clearPasswordSQL(role string) string {
-	return fmt.Sprintf("DO $$ BEGIN EXECUTE format('ALTER ROLE %%I PASSWORD NULL', %s); END $$;", sqlTextLiteral(role))
-}
+// one it carries is the source's. The role arrives as the psql variable role, hex encoded, so no name is ever
+// written into the statement.
+const clearPasswordSQL = `SELECT format('ALTER ROLE %I PASSWORD NULL', convert_from(decode(:'role', 'hex'), 'UTF8')) \gexec`

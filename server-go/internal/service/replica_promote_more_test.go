@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -21,16 +22,51 @@ func (p *promotable) clusterKey() string {
 
 // The selector of the logins the promoted database closes is the prefix the source gives them, with the underscore
 // escaped: an unescaped one matches any character, and a customer's "replicator" would be locked out.
-func TestCloseCarriedLoginsSQL_NamesOnlyReplicationRolesOfThePrefix(t *testing.T) {
+func TestCloseCarriedRolesSQL_NamesOnlyReplicationRolesOfThePrefix(t *testing.T) {
 	escaped := strings.ReplaceAll(k8s.StreamingRolePrefix, "_", `\_`)
-	if !strings.Contains(closeCarriedLoginsSQL, "LIKE '"+escaped+"%'") {
-		t.Errorf("the selector is not the escaped prefix %q: %s", escaped, closeCarriedLoginsSQL)
+	if !strings.Contains(closeCarriedRolesSQL, "LIKE '"+escaped+"%'") {
+		t.Errorf("the selector is not the escaped prefix %q: %s", escaped, closeCarriedRolesSQL)
 	}
-	if !strings.Contains(closeCarriedLoginsSQL, "AND rolreplication") {
-		t.Errorf("a role that cannot replicate is selected: %s", closeCarriedLoginsSQL)
+	if !strings.Contains(closeCarriedRolesSQL, "AND rolreplication") {
+		t.Errorf("a role that cannot replicate is selected: %s", closeCarriedRolesSQL)
 	}
-	if !strings.Contains(closeCarriedLoginsSQL, "ALTER SUBSCRIPTION %I DISABLE") {
-		t.Error("the subscriptions the base backup carried are left running")
+}
+
+// A subscription is altered in the database it belongs to: the promotion lists those databases and runs the
+// script in each, naming the database as an argument that cannot be read as an option.
+func TestSuperuserPsql_NamesTheDatabaseAsOneArgument(t *testing.T) {
+	got := strings.Join(superuserPsql(`-x "db"`, "role=ab"), "\x00")
+	want := strings.Join([]string{"psql", "-U", "postgres", `--dbname=-x "db"`, "-v", "role=ab", "-q", "-v", "ON_ERROR_STOP=1", "-f", "-"}, "\x00")
+	if got != want {
+		t.Errorf("argv %q, want %q", got, want)
+	}
+	if strings.Contains(strings.Join(superuserPsql(""), " "), "dbname") {
+		t.Error("a script with no database still names one")
+	}
+}
+
+func TestCloseCarriedLogins_RunsTheSubscriptionScriptInEachDatabaseThatHoldsOne(t *testing.T) {
+	p := newPromotable(t)
+	prefix := p.kube.ExecAnswer
+	p.kube.ExecAnswer = func(cmd []string) (string, error) {
+		if strings.Contains(strings.Join(cmd, " "), "pg_subscription") {
+			return hex.EncodeToString([]byte("shop")) + "\n" + hex.EncodeToString([]byte(`we"ird`)) + "\n", nil
+		}
+		return prefix(cmd)
+	}
+	if _, err := p.promote(t); err != nil {
+		t.Fatal(err)
+	}
+	for _, database := range []string{"shop", `we"ird`} {
+		found := false
+		for _, command := range p.kube.ExecCommands {
+			if strings.Contains(command, "--dbname="+database+" ") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("no script ran in the database %q: %v", database, p.kube.ExecCommands)
+		}
 	}
 }
 
@@ -221,14 +257,14 @@ func TestPromoteReplica_ALoginThatSignsInByCertificateLosesThePasswordItCarried(
 	if _, err := p.promote(t); err != nil {
 		t.Fatal(err)
 	}
-	cleared := false
-	for _, sql := range p.kube.ExecStdin {
-		if strings.Contains(sql, "PASSWORD NULL") && strings.Contains(sql, hex.EncodeToString([]byte(roleApp))) {
-			cleared = true
-		}
-	}
-	if !cleared {
-		t.Errorf("the certificate login keeps the source's password: %v", p.kube.ExecStdin)
+	cleared := slices.ContainsFunc(p.kube.ExecStdin, func(sql string) bool {
+		return strings.Contains(sql, "PASSWORD NULL") && strings.Contains(sql, `\gexec`)
+	})
+	named := slices.ContainsFunc(p.kube.ExecCommands, func(command string) bool {
+		return strings.Contains(command, "role="+hex.EncodeToString([]byte(roleApp)))
+	})
+	if !cleared || !named {
+		t.Errorf("the certificate login keeps the source's password: %v %v", p.kube.ExecStdin, p.kube.ExecCommands)
 	}
 }
 

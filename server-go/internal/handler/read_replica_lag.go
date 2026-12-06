@@ -59,9 +59,21 @@ func (l *lagReader) read(ctx context.Context, replica *domain.DatabaseInstance) 
 		return nil
 	}
 	l.mu.Lock()
-	l.kept[replica.ProjectID] = keptLag{lag: lag, at: l.now()}
-	l.mu.Unlock()
+	defer l.mu.Unlock()
+	now := l.now()
+	l.kept[replica.ProjectID] = keptLag{lag: lag, at: now}
+	l.evictExpired(now)
 	return lag
+}
+
+// evictExpired drops what is past its window, so the cache holds only replicas read in the last lagKeptFor and a
+// deleted replica does not stay in it. The caller holds the lock.
+func (l *lagReader) evictExpired(now time.Time) {
+	for projectID, held := range l.kept {
+		if now.Sub(held.at) >= lagKeptFor {
+			delete(l.kept, projectID)
+		}
+	}
 }
 
 func (l *lagReader) keptFor(projectID string) *domain.ReplicaLag {

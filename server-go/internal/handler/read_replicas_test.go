@@ -443,3 +443,21 @@ func TestTheReplicaListMatchesTheFixtureStudioReads(t *testing.T) {
 		t.Fatalf("the route answers\n%s\nthe fixture Studio reads holds\n%s", w.Body, raw)
 	}
 }
+
+// A replica that was deleted is never asked about again, so nothing else would ever clear its entry.
+func TestTheLagCacheForgetsReplicasNoLongerRead(t *testing.T) {
+	api := &fakeReplicaAPI{listed: twoRunningReplicas()[:1]}
+	h := NewReplicaHandler(api, nil)
+	clock := time.Unix(1000, 0)
+	h.lags.now = func() time.Time { return clock }
+	callReplicas(replicaRouter(h), http.MethodGet, "/api/provision/proj-src00001/replicas/", "")
+	clock = clock.Add(lagKeptFor + time.Second)
+	api.listed = twoRunningReplicas()[1:]
+	callReplicas(replicaRouter(h), http.MethodGet, "/api/provision/proj-src00001/replicas/", "")
+	if len(h.lags.kept) != 1 {
+		t.Fatalf("%d entries kept, want only the replica read last", len(h.lags.kept))
+	}
+	if _, stale := h.lags.kept["proj-rep00001"]; stale {
+		t.Error("the deleted replica is still kept")
+	}
+}

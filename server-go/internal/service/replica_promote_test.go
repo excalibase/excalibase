@@ -140,7 +140,7 @@ func TestPromoteReplica_ClosesTheReplicationLoginsItCarriedFromTheSource(t *test
 	}
 	closed := false
 	for _, sql := range p.kube.ExecStdin {
-		if strings.Contains(sql, "NOLOGIN") && strings.Contains(sql, "NOREPLICATION") && strings.Contains(sql, `LIKE 'replica\_%'`) && strings.Contains(sql, "rolreplication") {
+		if strings.Contains(sql, "NOLOGIN") && strings.Contains(sql, "NOREPLICATION") && strings.Contains(sql, "rolreplication") {
 			closed = true
 		}
 	}
