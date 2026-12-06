@@ -7,6 +7,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -85,8 +86,10 @@ func TestChangeOrgMemberRefusesANonOwnerActingOnAnOwner(t *testing.T) {
 	}
 }
 
-// A member demoted in the same instant cannot still act as an owner.
-func TestOwnerDemotedMeanwhileCannotActOnAnOwner(t *testing.T) {
+// An owner whose demotion is still uncommitted acts on another owner: the
+// change waits for the demotion and is then refused, because the roles are
+// read under the same row locks the demotion holds.
+func TestOwnerBeingDemotedWaitsAndIsThenRefusedOnAnotherOwner(t *testing.T) {
 	store, alice := setupOrgTest(t)
 	ctx := context.Background()
 	if err := store.CreateOrgWithOwner(ctx, ownedOrg("org-a", "org-a", alice, domain.Free), 0); err != nil {
@@ -98,32 +101,52 @@ func TestOwnerDemotedMeanwhileCannotActOnAnOwner(t *testing.T) {
 			t.Fatalf("add %s: %v", id, err)
 		}
 	}
-	changes := []storage.MemberChange{
-		{OrgID: "org-a", ActorID: alice, UserID: "bob"},
-		{OrgID: "org-a", ActorID: "bob", UserID: "carol"},
+	demotion, err := store.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	var wg sync.WaitGroup
-	errs := make([]error, len(changes))
-	for i, change := range changes {
-		wg.Add(1)
-		go func(i int, change storage.MemberChange) {
-			defer wg.Done()
-			errs[i] = store.UpdateOrgMemberRole(ctx, change, domain.OrgRoleViewer)
-		}(i, change)
+	defer func() { _ = demotion.Rollback() }()
+	if _, err := demotion.ExecContext(ctx, `UPDATE org_members SET role = 'viewer' WHERE org_id = 'org-a' AND user_id = 'bob'`); err != nil {
+		t.Fatal(err)
 	}
-	wg.Wait()
-	if errs[0] != nil {
-		t.Fatalf("alice demotes bob: %v", errs[0])
+	done := make(chan error, 1)
+	go func() {
+		bobOnCarol := storage.MemberChange{OrgID: "org-a", ActorID: "bob", UserID: "carol"}
+		done <- store.UpdateOrgMemberRole(ctx, bobOnCarol, domain.OrgRoleViewer)
+	}()
+	waitForALockWaiter(t, store, done)
+	if err := demotion.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; !errors.Is(err, storage.ErrOwnerOnly) {
+		t.Fatalf("demoted bob on carol: got %v, want ErrOwnerOnly", err)
 	}
 	carol, err := store.GetOrgMember(ctx, "org-a", "carol")
-	if err != nil || carol == nil {
+	if err != nil || carol == nil || carol.Role != domain.OrgRoleOwner {
 		t.Fatalf("carol: %+v %v", carol, err)
 	}
-	wonTheRace := errs[1] == nil && carol.Role == domain.OrgRoleViewer
-	refused := errors.Is(errs[1], storage.ErrOwnerOnly) && carol.Role == domain.OrgRoleOwner
-	if !wonTheRace && !refused {
-		t.Fatalf("bob on carol: err %v, carol is %s", errs[1], carol.Role)
+}
+
+// waitForALockWaiter returns once a session waits on a lock, and fails when
+// the change finished without waiting or never blocked.
+func waitForALockWaiter(t *testing.T, store *Store, done <-chan error) {
+	t.Helper()
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		var waiting int
+		if err := store.db.QueryRowContext(context.Background(), `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			return
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("the change did not wait for the open demotion: %v", err)
+		case <-time.After(20 * time.Millisecond):
+		}
 	}
+	t.Fatal("the change never blocked")
 }
 
 func TestOrgMemberChangesNameAMissingMember(t *testing.T) {

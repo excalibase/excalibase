@@ -82,3 +82,55 @@ func TestOrgMember_OwnerDemotesAndRemovesAnotherOwner(t *testing.T) {
 		t.Fatalf("admin removes a former owner: got %d %s", w.Code, w.Body.String())
 	}
 }
+
+// The last-owner answer comes first, whoever asks.
+func TestOrgMember_AdminActingOnTheSoleOwnerGets409(t *testing.T) {
+	r, store, orgID := orgWithTwoOwnersAndAnAdmin(t)
+	carol := testOrgsSlash + orgID + testMembersSlash + testCarolID
+	if w := orgRequest(r, "DELETE", carol, "", testAliceID); w.Code != http.StatusOK {
+		t.Fatalf("owner removes the other owner: got %d %s", w.Code, w.Body.String())
+	}
+	alice := testOrgsSlash + orgID + testMembersSlash + testAliceID
+	if w := orgRequest(r, "PATCH", alice, `{"role":"viewer"}`, testBobID); w.Code != http.StatusConflict {
+		t.Errorf("admin demotes the sole owner: got %d %s, want 409", w.Code, w.Body.String())
+	}
+	if w := orgRequest(r, "DELETE", alice, "", testBobID); w.Code != http.StatusConflict {
+		t.Errorf("admin removes the sole owner: got %d %s, want 409", w.Code, w.Body.String())
+	}
+	if role := roleOf(t, store, orgID, testAliceID); role != domain.OrgRoleOwner {
+		t.Errorf("alice is now %q", role)
+	}
+}
+
+func TestOrgMember_OwnerDemotesThemselfWhileAnotherOwnerStays(t *testing.T) {
+	r, store, orgID := orgWithTwoOwnersAndAnAdmin(t)
+	alice := testOrgsSlash + orgID + testMembersSlash + testAliceID
+	if w := orgRequest(r, "PATCH", alice, `{"role":"developer"}`, testAliceID); w.Code != http.StatusOK {
+		t.Fatalf("owner demotes themself: got %d %s", w.Code, w.Body.String())
+	}
+	if role := roleOf(t, store, orgID, testAliceID); role != domain.OrgRoleDeveloper {
+		t.Fatalf("alice is %q, want developer", role)
+	}
+}
+
+func TestOrgMember_OwnerLeavesWhileAnotherOwnerStays(t *testing.T) {
+	r, store, orgID := orgWithTwoOwnersAndAnAdmin(t)
+	alice := testOrgsSlash + orgID + testMembersSlash + testAliceID
+	if w := orgRequest(r, "DELETE", alice, "", testAliceID); w.Code != http.StatusOK {
+		t.Fatalf("owner leaves: got %d %s", w.Code, w.Body.String())
+	}
+	if member, _ := store.GetOrgMember(t.Context(), orgID, testAliceID); member != nil {
+		t.Fatalf("alice is still a member: %+v", member)
+	}
+}
+
+func TestOrgMember_AdminRemovesThemself(t *testing.T) {
+	r, store, orgID := orgWithTwoOwnersAndAnAdmin(t)
+	bob := testOrgsSlash + orgID + testMembersSlash + testBobID
+	if w := orgRequest(r, "DELETE", bob, "", testBobID); w.Code != http.StatusOK {
+		t.Fatalf("admin leaves: got %d %s", w.Code, w.Body.String())
+	}
+	if member, _ := store.GetOrgMember(t.Context(), orgID, testBobID); member != nil {
+		t.Fatalf("bob is still a member: %+v", member)
+	}
+}
