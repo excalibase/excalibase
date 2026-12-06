@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -340,5 +341,53 @@ func TestRecoveryThatCannotRemoveTheBuildKeepsTheRow(t *testing.T) {
 	}
 	if row, _ := f.store.FindByProjectID("proj-stuck"); row == nil {
 		t.Fatal("the row went although its container could not be removed")
+	}
+}
+
+// A deploy can stop the pod that held a build after the new one looked, so the look is repeated.
+func TestContainerAddRecoveryRunsAgainAndStopsOnCancel(t *testing.T) {
+	f := newContainerAddFixture(t)
+	f.useHost(nil, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		f.svc.RunContainerAddRecovery(ctx, 5*time.Millisecond)
+	}()
+	// Cut short after the loop's first look: only a later pass can find it.
+	time.Sleep(20 * time.Millisecond)
+	f.interruptedAdd(t, "proj-late")
+	gone := func() bool {
+		row, _ := f.store.FindByProjectID("proj-late")
+		return row == nil
+	}
+	for deadline := time.Now().Add(5 * time.Second); !gone(); {
+		if time.Now().After(deadline) {
+			t.Fatal("an add interrupted after the first pass was never recovered")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the recovery loop outlived its context")
+	}
+}
+
+func TestContainerAddRecoveryLooksAtOnce(t *testing.T) {
+	f := newContainerAddFixture(t)
+	f.useHost(nil, nil)
+	f.interruptedAdd(t, "proj-boot")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go f.svc.RunContainerAddRecovery(ctx, time.Hour)
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if row, _ := f.store.FindByProjectID("proj-boot"); row == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the first look waited for the interval")
+		}
 	}
 }

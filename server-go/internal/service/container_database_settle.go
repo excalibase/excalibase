@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -88,4 +89,22 @@ func (s *ProvisioningService) markAddInterrupted(ctx context.Context, projectID 
 	inst.Status = string(domain.StageFailed)
 	inst.CurrentStage = domain.StageFailed
 	return s.store.UpdateIfStatus(inst, domain.StatusProvisioning)
+}
+
+// RunContainerAddRecovery looks for interrupted adds now and then every interval until ctx ends. A deploy
+// can stop the pod that held a build after the new pod's first look, so one look at start is not enough.
+func (s *ProvisioningService) RunContainerAddRecovery(ctx context.Context, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		// A pass that began is finished: a settle cut in half would leave a row for the next pass anyway.
+		if ids := s.RecoverInterruptedContainerAdds(context.WithoutCancel(ctx)); len(ids) > 0 {
+			log.Printf("recovered interrupted database adds in project containers: %v", ids)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
