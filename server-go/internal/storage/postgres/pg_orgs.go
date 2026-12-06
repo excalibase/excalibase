@@ -146,7 +146,8 @@ func (s *Store) UpdateOrgMemberRole(ctx context.Context, member storage.MemberCh
 
 // changeOrgMember applies change to one membership with the org's owners and
 // the member locked in a fixed order, so two concurrent demotions cannot each
-// see the other owner and leave the org with none. newRole "" is a removal.
+// see the other owner and leave the org with none, and an owner demoted
+// meanwhile no longer acts as one. newRole "" is a removal.
 func (s *Store) changeOrgMember(ctx context.Context, member storage.MemberChange, newRole string, change func(*sql.Tx) error) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -161,15 +162,12 @@ func (s *Store) changeOrgMember(ctx context.Context, member storage.MemberChange
 	if err != nil {
 		return err
 	}
-	owners, targetRole, found, err := scanOwnersAndTarget(rows, member.UserID)
+	locked, err := scanLockedMembers(rows)
 	if err != nil {
 		return err
 	}
-	if !found {
-		return storage.ErrOrgMemberNotFound
-	}
-	if targetRole == domain.OrgRoleOwner && newRole != domain.OrgRoleOwner && owners <= 1 {
-		return storage.ErrLastOwner
+	if err := locked.refusal(member, newRole); err != nil {
+		return err
 	}
 	if err := change(tx); err != nil {
 		return err
@@ -177,21 +175,49 @@ func (s *Store) changeOrgMember(ctx context.Context, member storage.MemberChange
 	return tx.Commit()
 }
 
-func scanOwnersAndTarget(rows *sql.Rows, userID string) (owners int, targetRole string, found bool, err error) {
+// lockedMembers are the roles of the memberships a change holds locked:
+// every owner and the member. Whoever acts as an owner is therefore among them.
+type lockedMembers map[string]string
+
+func scanLockedMembers(rows *sql.Rows) (lockedMembers, error) {
 	defer rows.Close()
+	locked := lockedMembers{}
 	for rows.Next() {
 		var id, role string
-		if err = rows.Scan(&id, &role); err != nil {
-			return 0, "", false, err
+		if err := rows.Scan(&id, &role); err != nil {
+			return nil, err
 		}
+		locked[id] = role
+	}
+	return locked, rows.Err()
+}
+
+func (l lockedMembers) owners() int {
+	count := 0
+	for _, role := range l {
 		if role == domain.OrgRoleOwner {
-			owners++
-		}
-		if id == userID {
-			targetRole, found = role, true
+			count++
 		}
 	}
-	return owners, targetRole, found, rows.Err()
+	return count
+}
+
+// refusal is why the change may not happen, or nil.
+func (l lockedMembers) refusal(member storage.MemberChange, newRole string) error {
+	targetRole, found := l[member.UserID]
+	if !found {
+		return storage.ErrOrgMemberNotFound
+	}
+	if targetRole != domain.OrgRoleOwner {
+		return nil
+	}
+	if newRole != domain.OrgRoleOwner && l.owners() <= 1 {
+		return storage.ErrLastOwner
+	}
+	if l[member.ActorID] != domain.OrgRoleOwner {
+		return storage.ErrOwnerOnly
+	}
+	return nil
 }
 
 func (s *Store) ListOrgMembers(ctx context.Context, orgID string) ([]*domain.OrgMember, error) {
