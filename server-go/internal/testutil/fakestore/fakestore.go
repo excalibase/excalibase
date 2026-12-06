@@ -296,16 +296,39 @@ func (s *Orgs) recordOwned(org *domain.Org) {
 	s.AddMember(org.ID, org.OwnerID, domain.OrgRoleOwner)
 }
 
-func (s *Orgs) CreateOrg(context.Context, *domain.Org) error                { return nil }
-func (s *Orgs) FindOrgBySlug(context.Context, string) (*domain.Org, error)  { return nil, nil }
-func (s *Orgs) FindAllOrgs(context.Context) ([]*domain.Org, error)          { return nil, nil }
-func (s *Orgs) UpdateOrg(context.Context, *domain.Org) error                { return nil }
-func (s *Orgs) DeleteOrg(context.Context, string) error                     { return nil }
-func (s *Orgs) AddOrgMember(context.Context, *domain.OrgMember) error       { return nil }
-func (s *Orgs) RemoveOrgMember(context.Context, storage.MemberChange) error { return nil }
-func (s *Orgs) UpdateOrgMemberRole(context.Context, storage.MemberChange, string) error {
+func (s *Orgs) CreateOrg(context.Context, *domain.Org) error               { return nil }
+func (s *Orgs) FindOrgBySlug(context.Context, string) (*domain.Org, error) { return nil, nil }
+func (s *Orgs) FindAllOrgs(context.Context) ([]*domain.Org, error)         { return nil, nil }
+func (s *Orgs) UpdateOrg(context.Context, *domain.Org) error               { return nil }
+func (s *Orgs) DeleteOrg(context.Context, string) error                    { return nil }
+func (s *Orgs) AddOrgMember(context.Context, *domain.OrgMember) error      { return nil }
+
+// RemoveOrgMember removes the member under the real store's rules.
+func (s *Orgs) RemoveOrgMember(_ context.Context, change storage.MemberChange) error {
+	if err := storage.MemberChangeRefusal(s.roles(change.OrgID), change, ""); err != nil {
+		return err
+	}
+	delete(s.Members[change.OrgID], change.UserID)
 	return nil
 }
+
+// UpdateOrgMemberRole sets the member's role under the real store's rules.
+func (s *Orgs) UpdateOrgMemberRole(_ context.Context, change storage.MemberChange, role string) error {
+	if err := storage.MemberChangeRefusal(s.roles(change.OrgID), change, role); err != nil {
+		return err
+	}
+	s.Members[change.OrgID][change.UserID].Role = role
+	return nil
+}
+
+func (s *Orgs) roles(orgID string) map[string]string {
+	roles := map[string]string{}
+	for userID, member := range s.Members[orgID] {
+		roles[userID] = member.Role
+	}
+	return roles
+}
+
 func (s *Orgs) ListOrgMembers(context.Context, string) ([]*domain.OrgMember, error) {
 	return nil, nil
 }

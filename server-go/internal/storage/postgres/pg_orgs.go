@@ -126,7 +126,8 @@ func (s *Store) AddOrgMember(ctx context.Context, m *domain.OrgMember) error {
 	return err
 }
 
-// RemoveOrgMember removes the membership, refusing to remove the last owner.
+// RemoveOrgMember removes the membership. It refuses to remove the last
+// owner, and an owner removed by anyone but an owner.
 func (s *Store) RemoveOrgMember(ctx context.Context, member storage.MemberChange) error {
 	return s.changeOrgMember(ctx, member, "", func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
@@ -135,7 +136,8 @@ func (s *Store) RemoveOrgMember(ctx context.Context, member storage.MemberChange
 	})
 }
 
-// UpdateOrgMemberRole sets the member's role, refusing to demote the last owner.
+// UpdateOrgMemberRole sets the member's role. It refuses to demote the last
+// owner, and an owner changed by anyone but an owner.
 func (s *Store) UpdateOrgMemberRole(ctx context.Context, member storage.MemberChange, role string) error {
 	return s.changeOrgMember(ctx, member, role, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx,
@@ -162,11 +164,13 @@ func (s *Store) changeOrgMember(ctx context.Context, member storage.MemberChange
 	if err != nil {
 		return err
 	}
-	locked, err := scanLockedMembers(rows)
+	roles, err := scanLockedRoles(rows)
 	if err != nil {
 		return err
 	}
-	if err := locked.refusal(member, newRole); err != nil {
+	// The caller's row is not selected by id: only an owner may act on an
+	// owner, and every owner is already locked and read here.
+	if err := storage.MemberChangeRefusal(roles, member, newRole); err != nil {
 		return err
 	}
 	if err := change(tx); err != nil {
@@ -175,49 +179,19 @@ func (s *Store) changeOrgMember(ctx context.Context, member storage.MemberChange
 	return tx.Commit()
 }
 
-// lockedMembers are the roles of the memberships a change holds locked:
-// every owner and the member. Whoever acts as an owner is therefore among them.
-type lockedMembers map[string]string
-
-func scanLockedMembers(rows *sql.Rows) (lockedMembers, error) {
+// scanLockedRoles reads the roles of the memberships a change holds locked:
+// every owner and the member, which is all storage.MemberChangeRefusal needs.
+func scanLockedRoles(rows *sql.Rows) (map[string]string, error) {
 	defer rows.Close()
-	locked := lockedMembers{}
+	roles := map[string]string{}
 	for rows.Next() {
 		var id, role string
 		if err := rows.Scan(&id, &role); err != nil {
 			return nil, err
 		}
-		locked[id] = role
+		roles[id] = role
 	}
-	return locked, rows.Err()
-}
-
-func (l lockedMembers) owners() int {
-	count := 0
-	for _, role := range l {
-		if role == domain.OrgRoleOwner {
-			count++
-		}
-	}
-	return count
-}
-
-// refusal is why the change may not happen, or nil.
-func (l lockedMembers) refusal(member storage.MemberChange, newRole string) error {
-	targetRole, found := l[member.UserID]
-	if !found {
-		return storage.ErrOrgMemberNotFound
-	}
-	if targetRole != domain.OrgRoleOwner {
-		return nil
-	}
-	if newRole != domain.OrgRoleOwner && l.owners() <= 1 {
-		return storage.ErrLastOwner
-	}
-	if l[member.ActorID] != domain.OrgRoleOwner {
-		return storage.ErrOwnerOnly
-	}
-	return nil
+	return roles, rows.Err()
 }
 
 func (s *Store) ListOrgMembers(ctx context.Context, orgID string) ([]*domain.OrgMember, error) {
