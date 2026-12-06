@@ -3,6 +3,8 @@ package apppreviews
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -18,6 +20,10 @@ type fakeOrigins struct {
 	released []string
 	addErr   error
 	relErr   error
+	listErr  error
+	owners   []OriginOwner
+	// allOwners makes ListOwners answer every owner whatever the prefix, as a careless store would.
+	allOwners bool
 }
 
 func (f *fakeOrigins) AddCorsOrigin(_ context.Context, _, origin, owner string) (bool, []string, error) {
@@ -42,6 +48,7 @@ func (f *fakeOrigins) ReleaseAppCorsOrigins(_ context.Context, _, owner string) 
 	}
 	f.released = append(f.released, owner)
 	delete(f.listed, owner)
+	f.owners = slices.DeleteFunc(f.owners, func(o OriginOwner) bool { return o.Owner == owner })
 	return nil, nil
 }
 
@@ -161,5 +168,63 @@ func TestRemoval_AnOriginThatCannotBeReleasedKeepsTheRow(t *testing.T) {
 	}
 	if len(store.deleted) != 0 {
 		t.Fatalf("the row went while its origin stayed: %v", store.deleted)
+	}
+}
+
+// ListOwners answers the CORS owners with the prefix, as the platform store does.
+func (f *fakeOrigins) ListOwners(_ context.Context, prefix string) ([]OriginOwner, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	var found []OriginOwner
+	for _, owner := range f.owners {
+		if f.allOwners || strings.HasPrefix(owner.Owner, prefix) {
+			found = append(found, owner)
+		}
+	}
+	return found, nil
+}
+
+// A crash between the release and the row's delete, or a grant that raced a removal, can leave an origin no row owns;
+// the sweep takes those back and leaves every owner that has a row, and every owner that is not a preview's.
+func TestSweep_ReleasesCorsOwnersThatHaveNoPreviewRow(t *testing.T) {
+	origins := &fakeOrigins{owners: []OriginOwner{
+		{ProjectID: testProject, Owner: "app-preview-orphan"},
+		{ProjectID: testProject, Owner: "app-preview-pv1"},
+		{ProjectID: testProject, Owner: "app-someapp"},
+	}}
+	store := &fakeStore{inProject: []*Preview{{ID: "pv1", ProjectID: testProject, Status: StatusReady}}}
+	report := serviceWithOrigins(store, origins).Sweep(context.Background())
+	if !slices.Equal(origins.released, []string{"app-preview-orphan"}) {
+		t.Fatalf("released %v", origins.released)
+	}
+	if report.Failed != 0 {
+		t.Fatalf("report %+v", report)
+	}
+}
+
+func TestSweep_AnOwnerListThatCannotBeReadIsAFailureNotASilentPass(t *testing.T) {
+	origins := &fakeOrigins{listErr: errors.New("db down")}
+	if report := serviceWithOrigins(&fakeStore{}, origins).Sweep(context.Background()); report.Failed != 1 {
+		t.Fatalf("report %+v", report)
+	}
+}
+
+func TestSweep_AFailedOrphanReleaseIsCountedAndTheRestAreStillTried(t *testing.T) {
+	origins := &fakeOrigins{relErr: errors.New("cors store down"), owners: []OriginOwner{
+		{ProjectID: testProject, Owner: "app-preview-a"}, {ProjectID: testProject, Owner: "app-preview-b"}}}
+	if report := serviceWithOrigins(&fakeStore{}, origins).Sweep(context.Background()); report.Failed != 2 {
+		t.Fatalf("report %+v", report)
+	}
+}
+
+// An owner that is an app's own, not a preview's, is never the sweep's to release, whatever the store answers.
+func TestSweep_NeverReleasesAnOwnerThatIsNotAPreviews(t *testing.T) {
+	origins := &fakeOrigins{allOwners: true, owners: []OriginOwner{{ProjectID: testProject, Owner: "app-web"}}}
+	serviceWithOrigins(&fakeStore{}, origins).Sweep(context.Background())
+	if len(origins.released) != 0 {
+		t.Fatalf("released %v", origins.released)
 	}
 }

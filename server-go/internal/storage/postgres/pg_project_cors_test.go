@@ -184,3 +184,31 @@ func TestProjectCors_AnAppReleasesOnlyTheOriginsItAdded(t *testing.T) {
 		t.Fatalf("an origin set by hand is not the app's to remove: %v %v", released, err)
 	}
 }
+
+func TestProjectCors_ListOwnersAnswersOnlyThePrefixAcrossProjects(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	for _, add := range []struct{ project, origin, owner string }{
+		{"proj_owners1", "https://pv-a.apps.test", "app-preview-a"},
+		{"proj_owners2", "https://pv-b.apps.test", "app-preview-b"},
+		{"proj_owners2", "https://web.apps.test", "app-web"},
+	} {
+		if _, _, err := store.AddCorsOrigin(ctx, add.project, add.origin, add.owner); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := store.ListOwners(ctx, "app-preview-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]string{}
+	for _, owner := range got {
+		seen[owner.Owner] = owner.ProjectID
+	}
+	if seen["app-preview-a"] != "proj_owners1" || seen["app-preview-b"] != "proj_owners2" {
+		t.Fatalf("owners %v", got)
+	}
+	if _, ok := seen["app-web"]; ok {
+		t.Fatalf("an owner outside the prefix was listed: %v", got)
+	}
+}

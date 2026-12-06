@@ -24,6 +24,10 @@ const (
 	appConnectionsForRepositorySQL = `SELECT app_id, project_id, provider, installation_id, repository_id, repository, branch, builder,
 	root_dir, dockerfile_path, build_args, connected_by, COALESCE(inactive_reason, ''), created_at, updated_at, preview_settings
 	FROM app_git_connections WHERE provider = $1 AND installation_id = $2 AND repository_id = $3`
+	appConnectionsForInstallationSQL = `SELECT app_id, project_id, provider, installation_id, repository_id, repository, branch, builder,
+	root_dir, dockerfile_path, build_args, connected_by, COALESCE(inactive_reason, ''), created_at, updated_at, preview_settings
+	FROM app_git_connections WHERE provider = $1 AND installation_id = $2
+	AND (cardinality($3::bigint[]) = 0 OR repository_id = ANY($3::bigint[]))`
 )
 
 // cancelAppBuildsSQL stops apps' queued and running builds, named by matching project and app id arrays.
@@ -141,6 +145,27 @@ func (s *PostgresStore) AppConnectionsForRepository(ctx context.Context, provide
 	rows, err := s.db.QueryContext(ctx, appConnectionsForRepositorySQL, provider, installationID, repositoryID)
 	if err != nil {
 		return nil, fmt.Errorf("find the apps connected to a repository: %w", err)
+	}
+	defer rows.Close()
+	var found []*AppConnection
+	for rows.Next() {
+		connection, err := scanAppConnection(rows)
+		if err != nil {
+			return nil, err
+		}
+		found = append(found, connection)
+	}
+	return found, rows.Err()
+}
+
+// AppConnectionsForInstallation answers the apps connected through an installation, or only to the given repositories.
+func (s *PostgresStore) AppConnectionsForInstallation(ctx context.Context, provider string, installationID int64, repositoryIDs []int64) ([]*AppConnection, error) {
+	if repositoryIDs == nil {
+		repositoryIDs = []int64{}
+	}
+	rows, err := s.db.QueryContext(ctx, appConnectionsForInstallationSQL, provider, installationID, pq.Array(repositoryIDs))
+	if err != nil {
+		return nil, fmt.Errorf("find the apps connected through an installation: %w", err)
 	}
 	defer rows.Close()
 	var found []*AppConnection

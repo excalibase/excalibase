@@ -232,9 +232,10 @@ func sweepSpoolEntry(dir string, entry fs.DirEntry, cutoff time.Time) {
 	}
 }
 
-// projectCorsList is the platform store's CORS list editor, or nil when the store cannot edit one; previews of apps then refuse to boot.
+// projectCorsList is the platform store as the previews' CORS list (it edits origins and lists their owners), or nil when
+// it cannot; previews of apps then refuse to boot.
 func projectCorsList(sqlStore storage.PlatformStore) apppreviews.Origins {
-	origins, ok := sqlStore.(storage.ProjectCorsEditor)
+	origins, ok := sqlStore.(apppreviews.Origins)
 	if !ok {
 		return nil
 	}

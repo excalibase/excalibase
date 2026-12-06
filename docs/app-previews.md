@@ -13,14 +13,14 @@ Previews are for Kubernetes installs. On a single host the server drops the flag
 
 - One per open pull request of the repository an app is connected to. A push to the pull request builds again and
   keeps the same preview and the same link; closing or merging the pull request removes the preview, and so does
-  disconnecting the app from its repository. Only an app with a web address can have previews: an internal app, or one with no port, never gets one.
+  disconnecting the app from its repository, and so does uninstalling the GitHub App or taking the repository off it. Only an app with a web address can have previews: an internal app, or one with no port, never gets one.
 - It starts the way its app starts (same port and health check) on the smallest tier, one replica. It gets no disk, no
   pre-deploy command and no database reference from the app.
 - The app's own deploy is never touched. A preview is a hidden app of the project: it is not in the app list and does not
   count toward the plan's app limit, but it does count toward the preview limit (below).
 - Its address is `https://pv-<26 random characters>-<the project id without its proj- prefix>.<apps domain>`. The random
   part is 128 bits, so the link cannot be guessed; anyone who has the link can open the preview, so treat it like a
-  secret link. Previews are not behind a sign-in. Every response from a preview host carries `X-Robots-Tag: noindex, nofollow`, set at the edge, so it replaces whatever the preview's own code sends.
+  secret link. Previews are not behind a sign-in. Every response from a preview host carries `X-Robots-Tag: noindex, nofollow`, set at the edge, so it replaces whatever the preview's own code sends. It is set for every answer, the proxy's own redirect, refusal and error pages included.
 - The pull request's commit shows a status check named `excalibase/preview: <app name>` with the outcome. The link is
   put on the check for private repositories; for public ones only when the Admin opts in to public links.
 
@@ -64,7 +64,9 @@ Admins (not Developers) can widen what a preview gets. Each change is audited.
 - **API access** (`apiAccess`). Once a preview has deployed, its exact address (`https://pv-...`, never a wildcard) is
   added to the project's CORS list, so the pull request's code can call the project's API from a browser. The address is
   taken off when the preview is removed by any route, and for every preview of the app when the option is switched off
-  (the previews keep running). Turning it on reaches a preview at its next deploy. Pull requests from forks never get one.
+  (the previews keep running). Turning it on reaches a preview at its next deploy, which reads the setting as it is then (a build queued before an
+  Admin switched it off does not take it). If the address cannot be listed, the preview still runs and its commit status
+  says "API access was not applied". A sweep pass also takes back any address whose preview no longer exists. Pull requests from forks never get one.
 
 Build arguments of the app reach preview builds, and a pull request's Dockerfile can print them. Never put a secret in a
 build argument.

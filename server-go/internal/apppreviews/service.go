@@ -19,6 +19,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/trust"
 )
 
@@ -179,7 +180,12 @@ type Limits interface {
 type Origins interface {
 	AddCorsOrigin(ctx context.Context, projectID, origin, owner string) (bool, []string, error)
 	ReleaseAppCorsOrigins(ctx context.Context, projectID, owner string) ([]string, error)
+	// ListOwners answers every owner key on any project's CORS list that starts with prefix, for the sweep's backstop.
+	ListOwners(ctx context.Context, prefix string) ([]OriginOwner, error)
 }
+
+// OriginOwner is one owner key holding origins on a project's CORS list.
+type OriginOwner = storage.CorsOwner
 
 // Options are the install's settings.
 type Options struct {
@@ -435,7 +441,10 @@ func (s *Service) setExpiry(preview *Preview) {
 }
 
 // corsOwner keys the origin a preview adds to the project's CORS list, so the origin is released with the preview.
-func corsOwner(preview *Preview) string { return "app-preview-" + preview.ID }
+func corsOwner(preview *Preview) string { return corsOwnerPrefix + preview.ID }
+
+// corsOwnerPrefix starts every owner key a preview adds an origin under.
+const corsOwnerPrefix = "app-preview-"
 
 // ErrNoCorsList is an install that cannot list a preview's address, so it never grants API access.
 var ErrNoCorsList = errors.New("API access for previews is not available: the project's CORS list is not wired")
@@ -610,6 +619,7 @@ func (s *Service) Sweep(ctx context.Context) SweepReport {
 		return report
 	}
 	report.merge(s.sweepStoppedProjects(ctx))
+	report.merge(s.sweepOrphanOrigins(ctx))
 	for _, preview := range due {
 		if ctx.Err() != nil {
 			break // leadership went with the context; the next leader takes the rest
@@ -629,6 +639,60 @@ func (s *Service) Sweep(ctx context.Context) SweepReport {
 		}
 	}
 	return report
+}
+
+// sweepOrphanOrigins is the backstop for the origin that outlived its preview: a release that failed after the row went,
+// or a grant that raced the removal. An owner whose preview has a row, even a REMOVING one, is left to that row's removal.
+func (s *Service) sweepOrphanOrigins(ctx context.Context) SweepReport {
+	var report SweepReport
+	if s.options.Origins == nil {
+		return report
+	}
+	owners, err := s.options.Origins.ListOwners(ctx, corsOwnerPrefix)
+	if err != nil {
+		log.Printf("app previews: list the CORS owners of previews: %v", err)
+		report.Failed++
+		return report
+	}
+	rows := map[string]map[string]bool{}
+	for _, owner := range owners {
+		if ctx.Err() != nil || !strings.HasPrefix(owner.Owner, corsOwnerPrefix) {
+			continue
+		}
+		known, err := s.ownersWithRows(ctx, owner.ProjectID, rows)
+		if err != nil {
+			log.Printf("app previews: list the previews of project %s: %v", owner.ProjectID, err)
+			report.Failed++
+			continue
+		}
+		if known[owner.Owner] {
+			continue
+		}
+		if _, err := s.options.Origins.ReleaseAppCorsOrigins(ctx, owner.ProjectID, owner.Owner); err != nil {
+			log.Printf("app previews: release the origin of the missing preview %s: %v", owner.Owner, err)
+			report.Failed++
+			continue
+		}
+		report.Removed++
+	}
+	return report
+}
+
+// ownersWithRows are the owner keys of the project's preview rows, read once per pass into cache.
+func (s *Service) ownersWithRows(ctx context.Context, projectID string, cache map[string]map[string]bool) (map[string]bool, error) {
+	if known, ok := cache[projectID]; ok {
+		return known, nil
+	}
+	previews, err := s.store.ListProject(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	known := map[string]bool{}
+	for _, preview := range previews {
+		known[corsOwnerPrefix+preview.ID] = true
+	}
+	cache[projectID] = known
+	return known, nil
 }
 
 func (r *SweepReport) merge(other SweepReport) {

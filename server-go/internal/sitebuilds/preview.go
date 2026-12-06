@@ -286,7 +286,28 @@ func (s *Service) forgetInstallation(ctx context.Context, installationID int64, 
 			}
 		}
 	}
+	if err := s.removeAppPreviewsOfInstallation(ctx, installationID, repositoryIDs); err != nil {
+		return 0, err
+	}
 	return s.store.ForgetInstallation(ctx, s.provider.Name(), installationID, repositoryIDs)
+}
+
+// removeAppPreviewsOfInstallation takes down the previews, and with them their CORS origins, of the apps the App no
+// longer covers. A failure is logged and its rows stay REMOVING for the sweep; only a failure to list stops the forget.
+func (s *Service) removeAppPreviewsOfInstallation(ctx context.Context, installationID int64, repositoryIDs []int64) error {
+	if !s.appPreviewsWired() {
+		return nil
+	}
+	connections, err := s.store.AppConnectionsForInstallation(ctx, s.provider.Name(), installationID, repositoryIDs)
+	if err != nil {
+		return err
+	}
+	for _, connection := range connections {
+		if err := s.removeAppPreviews(ctx, connection.ProjectID, connection.AppID); err != nil {
+			log.Printf("site builds: remove the previews of app %s on uninstall: %v", connection.AppID, err)
+		}
+	}
+	return nil
 }
 
 // previewConnections are the repository's connections with previews on; none while previews are off.

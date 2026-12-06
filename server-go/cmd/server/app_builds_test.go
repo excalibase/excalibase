@@ -32,6 +32,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/service"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil/appregistrytest"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 	"github.com/excalibase/provisioning-poc/internal/testutil/locktest"
@@ -352,6 +353,8 @@ type originsStub struct{}
 func (originsStub) AddCorsOrigin(context.Context, string, string, string) (bool, []string, error) {
 	return true, nil, nil
 }
+
+func (originsStub) ListOwners(context.Context, string) ([]storage.CorsOwner, error) { return nil, nil }
 
 func (originsStub) ReleaseAppCorsOrigins(context.Context, string, string) ([]string, error) {
 	return nil, nil

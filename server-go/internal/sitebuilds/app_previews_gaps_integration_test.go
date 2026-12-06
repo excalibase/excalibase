@@ -4,6 +4,8 @@ package sitebuilds_test
 
 import (
 	"context"
+	"fmt"
+	"net/http"
 	"slices"
 	"testing"
 
@@ -92,5 +94,24 @@ func TestDisconnectApp_LeavesNoPreviewNoHiddenAppAndNoOrigin(t *testing.T) {
 	}
 	if listed, _ := h.AppStore.List(h.Project); len(listed) != 1 {
 		t.Fatalf("the app itself must stay: %d apps", len(listed))
+	}
+}
+
+// Uninstalling the GitHub App drops the connections; the previews, their hidden apps and their origins go with them.
+func TestUninstallingTheAppRemovesAppPreviewsAndTheirOrigins(t *testing.T) {
+	h, appID, url := openAPIPreview(t, true)
+	body := []byte(fmt.Sprintf(`{"action":"deleted","installation":{"id":%d}}`, h.Installation))
+	header := http.Header{"X-Github-Event": {"installation"}, "X-Hub-Signature-256": {h.GitHub.Sign(body)}}
+	if _, err := h.Service.HandleWebhook(context.Background(), header, body); err != nil {
+		t.Fatal(err)
+	}
+	if got := appPreviewsOf(t, h, appID); len(got) != 0 {
+		t.Fatalf("previews after the uninstall = %+v", got)
+	}
+	if left := rowCount(t, h, `SELECT count(*) FROM apps WHERE project_id = $1 AND preview_of IS NOT NULL`, h.Project); left != 0 {
+		t.Fatalf("hidden preview apps left = %d", left)
+	}
+	if origins := h.CorsOrigins(h.Project); slices.Contains(origins, url) {
+		t.Fatalf("the origin outlived the uninstall: %v", origins)
 	}
 }

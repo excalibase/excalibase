@@ -36,6 +36,11 @@ type fakeAppPreviews struct {
 	withdrawn  int
 	removedAll []string
 	allowErr   error
+	// allowCalls are the AllowAPIAccess answers in order; onAllow runs inside each, to change the world mid-grant;
+	// failRemoveAllOn makes the nth RemoveAllOf fail (1-based).
+	allowCalls      []bool
+	onAllow         func(allow bool)
+	failRemoveAllOn int
 }
 
 func (f *fakeAppPreviews) AllowAPIAccess(_ context.Context, _, _, id string, allow bool) error {
@@ -45,6 +50,10 @@ func (f *fakeAppPreviews) AllowAPIAccess(_ context.Context, _, _, id string, all
 		f.apiAccess = map[string]bool{}
 	}
 	f.apiAccess[id] = allow
+	f.allowCalls = append(f.allowCalls, allow)
+	if f.onAllow != nil {
+		f.onAllow(allow)
+	}
 	return f.allowErr
 }
 
@@ -59,6 +68,9 @@ func (f *fakeAppPreviews) RemoveAllOf(_ context.Context, _, appID string) error 
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.removedAll = append(f.removedAll, appID)
+	if f.failRemoveAllOn == len(f.removedAll) {
+		return errors.New("cluster unreachable")
+	}
 	return f.removeErr
 }
 
@@ -565,25 +577,5 @@ func TestDisconnectApp_AnUnremovablePreviewKeepsTheConnectionSoItCanBeRetried(t 
 	}
 	if conn, _ := bed.store.GetAppConnection(context.Background(), testProject, testApp); conn == nil {
 		t.Fatal("the connection went while a preview stayed: a retry would find nothing to disconnect")
-	}
-}
-
-// A fork's preview, a build with no opt-in and a build with no preview snapshot all release instead of listing.
-func TestGrantAppPreviewAccess_OnlyAnOptedInSameRepositoryPreviewIsListed(t *testing.T) {
-	cases := map[string]struct {
-		preview *PreviewBuild
-		want    bool
-	}{
-		"opted in":    {&PreviewBuild{APIAccess: true}, true},
-		"no opt-in":   {&PreviewBuild{}, false},
-		"fork":        {&PreviewBuild{APIAccess: true, FromFork: true}, false},
-		"no snapshot": {nil, false},
-	}
-	for name, tc := range cases {
-		bed, previews := prBed(t, PreviewModePullRequests)
-		bed.service.grantAppPreviewAccess(context.Background(), &Build{ID: "b1", ProjectID: testProject, AppID: testApp, PreviewID: "pv9", Preview: tc.preview})
-		if got, asked := previews.apiAccess["pv9"], len(previews.apiAccess) == 1; !asked || got != tc.want {
-			t.Errorf("%s: listed %v (asked %v), want %v", name, got, asked, tc.want)
-		}
 	}
 }

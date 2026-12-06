@@ -7,7 +7,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/apphost"
 )
 
-const noindexRule = `http-response set-header X-Robots-Tag "noindex, nofollow"`
+const noindexRule = `http-after-response set-header X-Robots-Tag "noindex, nofollow"`
 
 func ingressSnippet(t *testing.T, route AppRouteOptions, preview bool) string {
 	t.Helper()
@@ -41,5 +41,13 @@ func TestAnOrdinaryAppIsNotMarkedNoindex(t *testing.T) {
 		if snippet := ingressSnippet(t, route, false); strings.Contains(snippet, "X-Robots-Tag") {
 			t.Errorf("%s: an ordinary app was marked noindex: %q", name, snippet)
 		}
+	}
+}
+
+// http-response misses what the proxy answers itself (the https redirect, a deny, a 503); http-after-response covers every answer.
+func TestNoindexUsesTheRuleThatCoversProxyAnswersToo(t *testing.T) {
+	snippet := ingressSnippet(t, wildcardRoute(), true)
+	if strings.Contains(snippet, "http-response set-header X-Robots-Tag") || !strings.Contains(snippet, "http-after-response set-header X-Robots-Tag") {
+		t.Fatalf("snippet %q", snippet)
 	}
 }

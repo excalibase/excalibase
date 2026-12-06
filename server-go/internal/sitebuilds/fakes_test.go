@@ -179,6 +179,36 @@ func (m *memoryStore) AppConnectionsForRepository(_ context.Context, _ string, i
 	return found, nil
 }
 
+func (m *memoryStore) AppConnectionsForInstallation(_ context.Context, _ string, installationID int64, repositoryIDs []int64) ([]*AppConnection, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var found []*AppConnection
+	for _, connection := range m.appConnections {
+		if connection.InstallationID == installationID && (len(repositoryIDs) == 0 || slices.Contains(repositoryIDs, connection.RepositoryID)) {
+			copied := *connection
+			found = append(found, &copied)
+		}
+	}
+	return found, nil
+}
+
+func (m *memoryStore) ConnectionsForInstallation(context.Context, string, int64, []int64) ([]*Connection, error) {
+	return nil, nil
+}
+
+func (m *memoryStore) ForgetInstallation(_ context.Context, _ string, installationID int64, repositoryIDs []int64) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	forgotten := 0
+	for target, connection := range m.appConnections {
+		if connection.InstallationID == installationID && (len(repositoryIDs) == 0 || slices.Contains(repositoryIDs, connection.RepositoryID)) {
+			delete(m.appConnections, target)
+			forgotten++
+		}
+	}
+	return forgotten, nil
+}
+
 func (m *memoryStore) CancelBuilds(_ context.Context, target Target, _ string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
