@@ -22,6 +22,9 @@ const (
 	writeTool
 	// readOnlyVariant is the read-only form of a write tool of the same name.
 	readOnlyVariant
+	// writableRead only reads, but what it reads can hold secrets (logs), so the API refuses a token that cannot
+	// write: a read-only connection never sees it. It keeps ReadOnlyHint, because it changes nothing.
+	writableRead
 )
 
 // entry is one tool in the catalogue.
@@ -41,7 +44,7 @@ func dark(feature features.Feature, t entry) entry {
 
 func (t entry) offeredTo(caller Caller) bool {
 	switch t.access {
-	case writeTool:
+	case writeTool, writableRead:
 		return !caller.ReadOnly
 	case readOnlyVariant:
 		return caller.ReadOnly

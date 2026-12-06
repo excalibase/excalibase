@@ -55,7 +55,7 @@ func appGitTools() []entry {
 		dark(features.AppGitBuilds, tool("rebuild_app", "Queue a build of the connected branch's latest commit now, without a push. Needs Developer; it counts toward the plan's app builds per hour. "+
 			"Follow it with list_app_builds.", writeTool, rebuildApp)),
 		dark(features.AppGitBuilds, tool("list_app_builds", "A container app's git builds, newest first, with their status and why one failed. "+
-			"Pass build_id to read one build with its log (Developer and above).", readTool, listAppBuilds)),
+			"Pass build_id to read one build with its log (Developer and above, on a write-capable token: a log can print what the build was given).", readTool, listAppBuilds)),
 	}
 }
 

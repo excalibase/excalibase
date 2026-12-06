@@ -443,12 +443,13 @@ func (s *Service) RemoveOnRequest(ctx context.Context, projectID, appID, id stri
 // it over, instead of the row waiting out its idle lifetime as a READY preview with nothing behind it.
 func (s *Service) settleFailedRemoval(ctx context.Context, projectID, id string, claim *RemovalClaim, cause error) {
 	if errors.Is(cause, apphost.ErrAppBusy) {
-		if err := s.store.ReleaseRemoval(ctx, projectID, id, claim); err != nil {
+		if err := s.store.ReleaseRemoval(context.WithoutCancel(ctx), projectID, id, claim); err != nil {
 			log.Printf("app previews: give back the removal claim on %s: %v", id, err)
 		}
 		return
 	}
-	if err := s.store.ExpireRemoval(ctx, projectID, id, claim, RemovalGrace); err != nil {
+	// Not the request's context: a client that went away is why the teardown may have failed, and the claim must still age.
+	if err := s.store.ExpireRemoval(context.WithoutCancel(ctx), projectID, id, claim, RemovalGrace); err != nil {
 		log.Printf("app previews: leave the removal of %s due: %v", id, err)
 	}
 }

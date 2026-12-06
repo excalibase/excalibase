@@ -123,9 +123,12 @@ func (f *fakeStore) ReleaseRemoval(_ context.Context, _, id string, _ *RemovalCl
 	return f.releaseErr
 }
 
-func (f *fakeStore) ExpireRemoval(_ context.Context, _, id string, _ *RemovalClaim, _ time.Duration) error {
+func (f *fakeStore) ExpireRemoval(ctx context.Context, _, id string, _ *RemovalClaim, _ time.Duration) error {
 	fakeMu.Lock()
 	defer fakeMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	f.expired = append(f.expired, id)
 	return nil
 }
@@ -207,6 +210,8 @@ type fakeTeardown struct {
 	errFor map[string]error
 	// unwired is a delete that would not remove an app's previews first.
 	unwired bool
+	// onDelete runs inside a delete, before it answers.
+	onDelete func()
 }
 
 func (f *fakeTeardown) PreviewRemoverWired() bool { return !f.unwired }
@@ -215,6 +220,9 @@ func (f *fakeTeardown) DeleteApp(_ context.Context, _, appID string, _ bool) err
 	fakeMu.Lock()
 	defer fakeMu.Unlock()
 	f.deleted = append(f.deleted, appID)
+	if f.onDelete != nil {
+		f.onDelete()
+	}
 	if err := f.errFor[appID]; err != nil {
 		return err
 	}
@@ -810,5 +818,20 @@ func TestRemove_NeverReleasesAClaim(t *testing.T) {
 	_ = newServiceWith(store, apps, &fakeTeardown{err: errors.New("down")}, 3, nil).Remove(context.Background(), testProject, testApp, "pv1")
 	if len(store.released) != 0 {
 		t.Fatalf("released %v", store.released)
+	}
+}
+
+// A client that disconnects mid-teardown cancels the request, but the claim must still be aged so the row is not
+// left REMOVING and untouchable for the whole grace.
+func TestRemoveOnRequest_ACancelledRequestStillAgesTheClaim(t *testing.T) {
+	store := &fakeStore{held: livePreview()}
+	apps := &fakeApps{name: "web", siblings: map[string]*apphost.App{"pv-pv1": {ID: "pv-pv1", ProjectID: testProject, PreviewOf: testApp}}}
+	ctx, cancel := context.WithCancel(context.Background())
+	teardown := &fakeTeardown{}
+	teardown.onDelete = cancel
+	teardown.err = errors.New("the client went away")
+	err := newServiceWith(store, apps, teardown, 3, nil).RemoveOnRequest(ctx, testProject, testApp, "pv1")
+	if err == nil || len(store.expired) != 1 {
+		t.Fatalf("err %v expired %v", err, store.expired)
 	}
 }

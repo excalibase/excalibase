@@ -1,6 +1,9 @@
 package handler
 
 import (
+	"github.com/go-chi/chi/v5"
+
+	"github.com/excalibase/provisioning-poc/internal/auth"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -52,6 +55,37 @@ func TestBuildArgValuesAreHiddenFromAReadScopedToken(t *testing.T) {
 		callerWithProjectRole(tc.role)(probe).ServeHTTP(httptest.NewRecorder(), request)
 		if got != tc.want {
 			t.Errorf("role %s scopes %q: sees values %v, want %v", tc.role, tc.scopes, got, tc.want)
+		}
+	}
+}
+
+// The database audit log carries statement text with its literal values, and the platform log search carries every
+// tenant's output: both are refused to a token that cannot write, whatever its owner's role.
+func TestAuditAndAdminLogsRefuseAReadScopedToken(t *testing.T) {
+	audit := chi.NewRouter()
+	audit.Use(callerWithProjectRole(domain.OrgRoleOwner))
+	audit.Route("/api/provision/{projectId}/audit", func(r chi.Router) {
+		NewAuditHandler(nil).Routes(r, func(next http.Handler) http.Handler { return next })
+	})
+	admin := chi.NewRouter()
+	admin.Route("/api/admin", NewAdminHandler(nil, nil, nil, nil, nil, "http://loki.invalid", nil).Routes)
+	for name, tc := range map[string]struct {
+		router http.Handler
+		path   string
+		user   *domain.User
+	}{
+		"audit": {audit, "/api/provision/p1/audit/logs", nil},
+		"admin": {admin, "/api/admin/logs", &domain.User{ID: "boss", Role: "platform_admin", Active: true}},
+	} {
+		request := httptest.NewRequest(http.MethodGet, tc.path, nil)
+		request.Header.Set(testScopesHeader, readScope)
+		if tc.user != nil {
+			request = request.WithContext(auth.SetUser(auth.SetToken(request.Context(), &domain.AccessToken{Scopes: readScope}), tc.user))
+		}
+		recorder := httptest.NewRecorder()
+		tc.router.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusForbidden || !strings.Contains(recorder.Body.String(), writeCapableMessage) {
+			t.Errorf("%s with a read token = %d %s", name, recorder.Code, recorder.Body.String())
 		}
 	}
 }

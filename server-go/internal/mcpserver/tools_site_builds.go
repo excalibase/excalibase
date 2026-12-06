@@ -48,7 +48,7 @@ func siteBuildTools() []entry {
 			"if not, this says how they do that in Studio, then call it again. Build variables are public in the built files: never pass secrets.",
 			writeTool, connectSiteRepo),
 		tool("list_site_builds", "A site's git builds, newest first, with their status and why one failed (out of memory, time limit, the build command). "+
-			"Pass build_id to read one build with its log (Developer and above).", readTool, listSiteBuilds),
+			"Pass build_id to read one build with its log (Developer and above, on a write-capable token: a log can print what the build was given).", readTool, listSiteBuilds),
 	}
 }
 
