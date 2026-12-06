@@ -102,25 +102,16 @@ wipe_managed() {
   $DOCKER volume rm $($DOCKER volume ls -q --filter label=excalibase.managed=true) >/dev/null 2>&1
   $DOCKER network rm $($DOCKER network ls -q --filter label=excalibase.managed=true) >/dev/null 2>&1
 }
-# The host firewall's chains and jumps are the host's, not the compose project's: they are removed at the end only
-# when none was there at the start, so a firewall that belongs to anything else is never touched. The project's
-# networks carry its compose label and go with it; nothing else is removed by name.
+# The host firewall's chains and jumps are the host's, not the compose project's: smoke-cleanup.sh removes them at
+# the end only when this run owns them. The project's networks carry its compose label and go with it; nothing
+# else is removed by name.
 FW_IMAGE=docker.io/excalibase/provisioning:${PLATFORM_TAG:-${TAG:-latest}}
-fw_run() { $DOCKER run --rm --user 0 --net=host --cap-add NET_ADMIN --entrypoint sh "$FW_IMAGE" -c "$1" 2>/dev/null; }
-fw_chains_present() { fw_run 'iptables -w -S; ip6tables -w -S' | grep -q 'EXCALIBASE-'; }
-fw_remove() {
-  fw_run 'for ipt in iptables ip6tables; do
-    for hook in INPUT FORWARD DOCKER-USER; do
-      $ipt -w -S $hook | grep -- "-j EXCALIBASE-" | sed "s/^-A/-D/" | while read -r rule; do $ipt -w $rule; done
-    done
-    for chain in $($ipt -w -S | sed -n "s/^-N \(EXCALIBASE-[A-Z]*\)$/\1/p"); do $ipt -w -F $chain; $ipt -w -X $chain; done
-  done' >/dev/null
-}
+. "$TESTS/smoke-cleanup.sh"
 smoke_teardown() {
   $COMPOSE $P down -v >/dev/null 2>&1
   wipe_managed
   $DOCKER network rm $($DOCKER network ls -q --filter label=com.docker.compose.project=excalibase-smoke) >/dev/null 2>&1
-  [ -n "${FW_BEFORE:-}" ] || fw_remove
+  fw_release
 }
 APP_ARGS=
 if [ -n "${APPS:-}${SITE_BUILDS:-}" ]; then
@@ -155,7 +146,7 @@ status() { c https://studio.localhost:$PORT/api/vault/status | python3 -c 'impor
 
 echo "== fresh state"
 cd "$BUNDLE"
-if fw_chains_present; then FW_BEFORE=1; echo "info: host firewall chains were here before this run: they stay"; else FW_BEFORE=; fi
+fw_claim
 $COMPOSE $P down -v --remove-orphans >/dev/null 2>&1
 wipe_managed
 drains_teardown
