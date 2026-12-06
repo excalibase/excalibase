@@ -33,7 +33,7 @@ export function SwitchBackButton({ deploy }: { readonly deploy: Deploy }) {
   if (!enabled || !canDevelop || !warm) return null;
   const until = new Date(deploy.spec?.report?.strategy?.standbyUntil ?? '').toLocaleTimeString();
   return (
-    <div className="space-y-2" role="group" aria-label="Switch back to the previous version" data-testid="switch-back">
+    <fieldset className="space-y-2 m-0 min-w-0 border-0 p-0" aria-label="Switch back to the previous version" data-testid="switch-back">
       {!asking && (
         <button
           ref={askRef}
@@ -84,6 +84,6 @@ export function SwitchBackButton({ deploy }: { readonly deploy: Deploy }) {
           {apiErrorMessage(switchBack.error, 'Could not switch back')}
         </p>
       )}
-    </div>
+    </fieldset>
   );
 }
