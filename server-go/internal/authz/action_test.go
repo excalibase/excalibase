@@ -36,33 +36,7 @@ func TestActionNamesItsService(t *testing.T) {
 // A constant left out of All would be an action no policy can name and no
 // test sees, so the list is checked against the source itself.
 func TestAllListsEveryDeclaredActionOnce(t *testing.T) {
-	file, err := parser.ParseFile(token.NewFileSet(), "actions.go", nil, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	declared := map[Action]bool{}
-	ast.Inspect(file, func(node ast.Node) bool {
-		spec, ok := node.(*ast.ValueSpec)
-		if !ok || len(spec.Values) != 1 {
-			return true
-		}
-		literal, ok := spec.Values[0].(*ast.BasicLit)
-		if !ok {
-			return true
-		}
-		value, err := strconv.Unquote(literal.Value)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if declared[Action(value)] {
-			t.Errorf("%q is declared twice", value)
-		}
-		declared[Action(value)] = true
-		return true
-	})
-	if len(declared) == 0 {
-		t.Fatal("no action constants found in actions.go")
-	}
+	declared := declaredActions(t)
 	listed := map[Action]bool{}
 	for _, action := range All() {
 		if listed[action] {
@@ -81,6 +55,35 @@ func TestAllListsEveryDeclaredActionOnce(t *testing.T) {
 			t.Errorf("%s is a constant but missing from All", action)
 		}
 	}
+}
+
+// declaredActions reads the value of every constant in actions.go.
+func declaredActions(t *testing.T) map[Action]bool {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), "actions.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	declared := map[Action]bool{}
+	ast.Inspect(file, func(node ast.Node) bool {
+		literal, ok := node.(*ast.BasicLit)
+		if !ok || literal.Kind != token.STRING {
+			return true
+		}
+		value, err := strconv.Unquote(literal.Value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if declared[Action(value)] {
+			t.Errorf("%q is declared twice", value)
+		}
+		declared[Action(value)] = true
+		return true
+	})
+	if len(declared) == 0 {
+		t.Fatal("no action constants found in actions.go")
+	}
+	return declared
 }
 
 func TestAllReturnsACopy(t *testing.T) {

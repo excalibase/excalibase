@@ -90,20 +90,7 @@ func TestActionServiceMatchesWhatTheRowGuards(t *testing.T) {
 // names, so adding, renaming, moving or relabelling one is a change to that
 // file, seen in review. Rewrite it with: go test ./internal/routepolicy -update
 func TestActionCatalogueIsPinned(t *testing.T) {
-	declared := make([]string, 0, 512)
-	for _, row := range Table() {
-		if row.Action == "" {
-			continue
-		}
-		for _, method := range row.Methods {
-			declared = append(declared, strings.Join([]string{row.Pattern, method, string(row.Action), rung(row)}, "\t"))
-		}
-	}
-	sort.Strings(declared)
-	for i, line := range declared {
-		fields := strings.Split(line, "\t")
-		declared[i] = strings.Join([]string{fields[1], fields[0], fields[2], fields[3]}, "\t")
-	}
+	declared := declaredRouteActions()
 	got := strings.Join(declared, "\n") + "\n"
 	if *updateGolden {
 		if err := os.WriteFile(goldenActions, []byte(got), 0o644); err != nil {
@@ -134,6 +121,33 @@ func TestActionCatalogueIsPinned(t *testing.T) {
 	if !t.Failed() {
 		t.Error("the pinned file is out of order; rewrite it with -update")
 	}
+}
+
+// declaredRouteActions is one "METHOD pattern action rung" line per route that
+// declares an action, ordered by pattern and then method.
+func declaredRouteActions() []string {
+	type route struct{ pattern, method, line string }
+	routes := make([]route, 0, 512)
+	for _, row := range Table() {
+		if row.Action == "" {
+			continue
+		}
+		for _, method := range row.Methods {
+			line := strings.Join([]string{method, row.Pattern, string(row.Action), rung(row)}, "\t")
+			routes = append(routes, route{row.Pattern, method, line})
+		}
+	}
+	sort.Slice(routes, func(i, j int) bool {
+		if routes[i].pattern != routes[j].pattern {
+			return routes[i].pattern < routes[j].pattern
+		}
+		return routes[i].method < routes[j].method
+	})
+	lines := make([]string, len(routes))
+	for i, each := range routes {
+		lines[i] = each.line
+	}
+	return lines
 }
 
 // The catalogue is what a policy may name, so it must be the table's actions
