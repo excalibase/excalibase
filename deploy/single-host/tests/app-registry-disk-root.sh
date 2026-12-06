@@ -11,13 +11,22 @@ SCRIPT="$DIR/../app-registry-disk.sh"
 [ "$(id -u)" = 0 ] || { echo "run as root" >&2; exit 2; }
 BASE=/srv/excalibase-registry-disk-test-$$
 ROOT=$BASE/registry
+SECOND=$BASE/second
+DROPINS=/etc/systemd/system/docker.service.d
 fail() { echo "FAIL: $*" >&2; exit 1; }
+# A host that already orders Docker after a registry disk is a real install: this test stays off it.
+for found in "$DROPINS"/excalibase-app-registry*.conf; do
+  [ ! -e "$found" ] || { echo "$found exists: this host has a registry disk of its own; run this test on another host" >&2; exit 2; }
+done
 cleanup() {
-  sh "$SCRIPT" --remove --root "$ROOT" >/dev/null 2>&1 || true
-  umount "$ROOT" 2>/dev/null || true
+  for root in "$ROOT" "$SECOND"; do
+    sh "$SCRIPT" --remove --root "$root" >/dev/null 2>&1 || true
+    umount "$root" 2>/dev/null || true
+  done
   rm -rf "$BASE"
 }
 trap cleanup EXIT
+dropin() { echo "$DROPINS/excalibase-app-registry-$(systemd-escape -p "$1").conf"; }
 install -d -m 0755 -o 0 -g 0 "$BASE"
 options() { findmnt -n --mountpoint "$ROOT" -o OPTIONS; }
 
@@ -50,7 +59,7 @@ if findmnt -n --mountpoint "$ROOT" >/dev/null 2>&1; then fail "--remove left the
 [ -f "$ROOT.img" ] || fail "--remove deleted the disk's file"
 ! grep -qs "$ROOT" /etc/fstab || fail "--remove left the fstab line"
 if [ -d /run/systemd/system ]; then
-  [ ! -e /etc/systemd/system/docker.service.d/excalibase-app-registry.conf ] || fail "--remove left Docker's drop-in"
+  [ ! -e "$(dropin "$ROOT")" ] || fail "--remove left Docker's drop-in"
   [ ! -e "/etc/systemd/system/$(systemd-escape -p --suffix=mount "$ROOT")" ] || fail "--remove left the mount unit"
 fi
 [ "$(stat -c %u:%a "$ROOT")" = 0:755 ] || fail "the bare mount point is $(stat -c %u:%a "$ROOT"), want root's 755"
@@ -73,7 +82,20 @@ sh "$SCRIPT" --root "$ROOT" >/dev/null 2>&1 || fail "a run after --remove failed
 [ "$(cat "$ROOT/kept")" = kept ] || fail "the disk was formatted again"
 sh "$SCRIPT" --remove --root "$ROOT" >/dev/null 2>&1 || fail "the last --remove failed"
 
-# 7. A parent others can write: refused before anything is made.
+# 7. A second disk has an ordering of its own: making it and removing it leave the first one's alone.
+if [ -d /run/systemd/system ]; then
+  sh "$SCRIPT" --root "$ROOT" >/dev/null 2>&1 || fail "the first disk did not come back"
+  first_unit=$(systemd-escape -p --suffix=mount "$ROOT")
+  sh "$SCRIPT" --root "$SECOND" --size 1G >"$BASE/out" 2>&1 || fail "a second disk: $(cat "$BASE/out")"
+  grep -qxF "After=$first_unit" "$(dropin "$ROOT")" 2>/dev/null || fail "a second disk took over the first one's ordering"
+  grep -qxF "After=$(systemd-escape -p --suffix=mount "$SECOND")" "$(dropin "$SECOND")" 2>/dev/null || fail "the second disk has no ordering of its own"
+  sh "$SCRIPT" --remove --root "$SECOND" >/dev/null 2>&1 || fail "removing the second disk failed"
+  [ ! -e "$(dropin "$SECOND")" ] || fail "--remove left the second disk's drop-in"
+  grep -qxF "After=$first_unit" "$(dropin "$ROOT")" 2>/dev/null || fail "removing the second disk removed the first one's ordering"
+  sh "$SCRIPT" --remove --root "$ROOT" >/dev/null 2>&1 || fail "removing the first disk failed"
+fi
+
+# 8. A parent others can write: refused before anything is made.
 install -d -m 0775 -o 0 -g 1000 "$BASE/open"
 if sh "$SCRIPT" --root "$BASE/open/registry" >"$BASE/out" 2>&1; then fail "a root under a group-writable directory was accepted"; fi
 [ ! -e "$BASE/open/registry" ] && [ ! -e "$BASE/open/registry.img" ] || fail "a refused run left files"
