@@ -10,9 +10,9 @@ import (
 	"k8s.io/client-go/util/retry"
 )
 
-// UpsertCRD makes the object exist as desired. A new one is created. One that exists is read and its spec, labels
-// and annotations replaced under the version just read; its finalizers, owner references, status and metadata the
-// caller did not render stay as they are. It reads again when another writer got there first, including one that
+// UpsertCRD makes the object exist as desired. A new one is created. One that exists is read and its spec replaced
+// under the version just read, and the caller's labels and annotations merged over the live ones: a key the caller
+// no longer renders stays. Its finalizers, owner references, status and other metadata stay as they are. It reads again when another writer got there first, including one that
 // created the object between the check and the create.
 func UpsertCRD(ctx context.Context, client KubeClient, gvr schema.GroupVersionResource, namespace string, desired *unstructured.Unstructured) error {
 	return retry.OnError(retry.DefaultRetry, apierrors.IsConflict, func() error {
@@ -31,13 +31,20 @@ func UpsertCRD(ctx context.Context, client KubeClient, gvr schema.GroupVersionRe
 	})
 }
 
-// createOrRead creates the object; a refusal that says it exists now is a conflict, so the caller reads it again.
+// createOrRead creates the object. A refusal that means it exists now (AlreadyExists, or the invalid-for-lack-of-a-
+// version an update gives) is a conflict, so the caller reads it again; an Invalid with no object behind it is a
+// real refusal of what was rendered, and comes back as it is.
 func createOrRead(ctx context.Context, client KubeClient, gvr schema.GroupVersionResource, namespace string, desired *unstructured.Unstructured) error {
 	err := client.ApplyCRD(ctx, gvr, namespace, desired)
-	if apierrors.IsAlreadyExists(err) || apierrors.IsInvalid(err) {
+	if apierrors.IsAlreadyExists(err) || (apierrors.IsInvalid(err) && appearedMeanwhile(ctx, client, gvr, namespace, desired.GetName())) {
 		return apierrors.NewConflict(gvr.GroupResource(), desired.GetName(), err)
 	}
 	return err
+}
+
+func appearedMeanwhile(ctx context.Context, client KubeClient, gvr schema.GroupVersionResource, namespace, name string) bool {
+	exists, err := client.CRDExists(ctx, gvr, namespace, name)
+	return err == nil && exists
 }
 
 // mergeDesired is the live object with the caller's spec, and the caller's labels and annotations over its own.

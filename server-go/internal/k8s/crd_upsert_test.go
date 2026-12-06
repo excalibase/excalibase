@@ -161,7 +161,7 @@ func TestUpsertCRD_ReadsAgainWhenTheObjectAppearsBeforeTheCreate(t *testing.T) {
 }
 
 func TestIsCustomResourceNamesTheBuiltInGroups(t *testing.T) {
-	builtIn := []string{"", "apps", "batch", "networking.k8s.io", "rbac.authorization.k8s.io", "policy", "storage.k8s.io"}
+	builtIn := []string{"", "apps", "batch", "policy", "autoscaling", "networking.k8s.io", "rbac.authorization.k8s.io", "storage.k8s.io", "coordination.k8s.io", "discovery.k8s.io"}
 	custom := []string{"postgresql.cnpg.io", "cert-manager.io", "moco.cybozu.com", "apiextensions.k8s.io", "gateway.networking.k8s.io", "snapshot.storage.k8s.io"}
 	for _, group := range builtIn {
 		if isCustomResource(schema.GroupVersionResource{Group: group}) {
@@ -172,5 +172,33 @@ func TestIsCustomResourceNamesTheBuiltInGroups(t *testing.T) {
 		if !isCustomResource(schema.GroupVersionResource{Group: group}) {
 			t.Errorf("%q needs a version", group)
 		}
+	}
+}
+
+func TestBuiltInGroupsAreExactlyTheOnesPinned(t *testing.T) {
+	if len(builtInGroups) != 10 {
+		t.Fatalf("%d built-in groups: a group added here needs a line in TestIsCustomResourceNamesTheBuiltInGroups", len(builtInGroups))
+	}
+}
+
+// refusesToCreate is a client whose create is refused as invalid, and that never holds the object.
+type refusesToCreate struct {
+	*MockClient
+	creates int
+}
+
+func (c *refusesToCreate) ApplyCRD(_ context.Context, gvr schema.GroupVersionResource, _ string, obj *unstructured.Unstructured) error {
+	c.creates++
+	return apierrors.NewInvalid(gvr.GroupVersion().WithKind("ScheduledBackup").GroupKind(), obj.GetName(), nil)
+}
+
+func TestUpsertCRD_AValidationRefusalIsReturnedAsItIs(t *testing.T) {
+	client := &refusesToCreate{MockClient: NewMockClient()}
+	err := UpsertCRD(context.Background(), client, CNPGScheduledBackupGVR, "ns", scheduleObject("bad"))
+	if !apierrors.IsInvalid(err) || apierrors.IsConflict(err) {
+		t.Fatalf("a real refusal must come back as invalid, got %v", err)
+	}
+	if client.creates != 1 {
+		t.Fatalf("a refusal was retried %d times", client.creates)
 	}
 }
