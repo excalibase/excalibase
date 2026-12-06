@@ -7,7 +7,35 @@ import (
 
 func createWithExtraHosts(t *testing.T, hosts any) []byte {
 	t.Helper()
-	return createBody(t, func(b map[string]any) { hostConfig(b)["ExtraHosts"] = hosts })
+	return createBody(t, func(b map[string]any) {
+		hostConfig(b)["ExtraHosts"] = hosts
+		labels, _ := b["Labels"].(map[string]any)
+		labels[componentLabel], labels[BuildLabel] = appBuildComponent, "b1"
+	})
+}
+
+// Only an app build's step may carry hosts entries at all: no app, database or site build needs one.
+func TestCheckCreateRefusesHostsOnAnythingButAnAppBuildStep(t *testing.T) {
+	pins := []any{"ttl.sh:127.0.0.1"}
+	cases := map[string]func(labels map[string]any){
+		"no component":        func(l map[string]any) { delete(l, componentLabel) },
+		"an app":              func(l map[string]any) { l[componentLabel] = "app" },
+		"a site build":        func(l map[string]any) { l[componentLabel] = "site-build" },
+		"no build named":      func(l map[string]any) { delete(l, BuildLabel) },
+		"an empty build name": func(l map[string]any) { l[BuildLabel] = "" },
+	}
+	for name, change := range cases {
+		body := createBody(t, func(b map[string]any) {
+			hostConfig(b)["ExtraHosts"] = pins
+			labels, _ := b["Labels"].(map[string]any)
+			labels[componentLabel], labels[BuildLabel] = appBuildComponent, "b1"
+			change(labels)
+		})
+		err := testPolicy().CheckCreate("excalibase-build-b1-clone", body)
+		if err == nil || !strings.Contains(err.Error(), "ExtraHosts") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
 }
 
 // EXC-677: an app build's steps pin the blocked registries to the step's own loopback. That is the one thing
