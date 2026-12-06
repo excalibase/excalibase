@@ -3,7 +3,6 @@ package k8s
 import (
 	"fmt"
 	"strconv"
-	"strings"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -70,8 +69,13 @@ func (m *MockClient) readAs(gvr schema.GroupVersionResource, obj *unstructured.U
 	return read
 }
 
-// isCustomResource is whether the API server insists on a resourceVersion for an update of this kind. Built-in
-// kinds (core, apps, batch, *.k8s.io) accept an unconditional replace; custom resources do not.
-func isCustomResource(gvr schema.GroupVersionResource) bool {
-	return strings.Contains(gvr.Group, ".") && !strings.HasSuffix(gvr.Group, ".k8s.io")
+// builtInGroups are the API groups whose kinds accept an unconditional replace. Every other group, including
+// other *.k8s.io ones such as apiextensions, is held to the version rule.
+var builtInGroups = map[string]bool{
+	"": true, "apps": true, "batch": true, "policy": true, "autoscaling": true,
+	"networking.k8s.io": true, "rbac.authorization.k8s.io": true, "storage.k8s.io": true,
+	"coordination.k8s.io": true, "discovery.k8s.io": true,
 }
+
+// isCustomResource is whether the API server insists on a resourceVersion for an update of this kind.
+func isCustomResource(gvr schema.GroupVersionResource) bool { return !builtInGroups[gvr.Group] }
