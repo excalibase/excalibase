@@ -127,6 +127,7 @@ var hostConfigFields = map[string]hostConfigCheck{
 	"UsernsMode":        checkUsernsMode,
 	"DnsSearch":         exactly("DnsSearch", AppServiceDomain),
 	"DnsOptions":        exactly("DnsOptions", "ndots:1"),
+	"ExtraHosts":        checkExtraHosts,
 }
 
 func allow(Policy, any) error { return nil }
@@ -227,15 +228,18 @@ func (p Policy) CheckCreate(name string, body []byte) error {
 	if err != nil {
 		return err
 	}
-	if err := p.checkHostConfig(name, create.HostConfig, netAdmin); err != nil {
+	if err := p.checkHostConfig(name, create.Labels, create.HostConfig, netAdmin); err != nil {
 		return err
 	}
 	return p.checkEndpoints(create.Image, create.HostConfig, create.NetworkingConfig.EndpointsConfig)
 }
 
 // checkHostConfig checks each HostConfig field of a create: CapAdd only for the egress limiter, VolumesFrom only
-// for the container a recreate set aside.
-func (p Policy) checkHostConfig(name string, hostConfig map[string]any, netAdmin bool) error {
+// for the container a recreate set aside, ExtraHosts only for an app build's step.
+func (p Policy) checkHostConfig(name string, labels map[string]string, hostConfig map[string]any, netAdmin bool) error {
+	if err := checkExtraHostsOwner(labels, hostConfig); err != nil {
+		return err
+	}
 	for field, value := range hostConfig {
 		if field == "CapAdd" && netAdmin {
 			continue
