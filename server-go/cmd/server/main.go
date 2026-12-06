@@ -2331,7 +2331,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 	mountProjectContainers(r, sqlStore, store, d)
 	mountContainerProjects(r, sqlStore, store, d)
 	mountLogDrains(r, sqlStore, store, d)
-	mountDBReadAddress(r, sqlStore, store, d)
+	mountDatabaseDoors(r, sqlStore, store, d)
 	mountRegistryToken(r, d)
 	mountInternalRegistry(r, sqlStore, store, d)
 	mountAuthProviders(r, sqlStore, store, d)
