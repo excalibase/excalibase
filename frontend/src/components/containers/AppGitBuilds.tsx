@@ -16,6 +16,7 @@ import {
 import { useFeatureEnabled } from '../../hooks/useDeploymentMode';
 import { SiteBuildSecrets } from '../sites/SiteBuildSecrets';
 import { AppBuildList } from './AppBuildList';
+import { AppPreviews } from './AppPreviews';
 import { AppPreviewVariables } from './AppPreviewVariables';
 import { AppBuildSettingsForm } from './AppBuildSettingsForm';
 import { DisconnectButton } from './DisconnectButton';
@@ -311,6 +312,7 @@ function AppGitSection({ projectId, appId, canDevelop, canAdmin = false }: AppPr
       )}
       {state?.connection && (
         <div className={card}>
+          <AppPreviews projectId={projectId} appId={appId} canDevelop={canDevelop} canAdmin={canAdmin} />
           <AppPreviewVariables projectId={projectId} appId={appId} canAdmin={canAdmin} />
         </div>
       )}

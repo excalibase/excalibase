@@ -14,9 +14,40 @@ export interface PreviewVariable {
   value?: string;
 }
 
-export interface AppPreviewSettings {
+export type AppPreviewMode = 'off' | 'pull-requests';
+
+export type AppPreviewStatus = 'BUILDING' | 'READY' | 'FAILED' | 'REMOVING';
+
+// What an Admin may widen beyond the preview itself. Forks are never offered for an app: a preview is a running container.
+export interface AppPreviewAccess {
+  secrets: boolean;
+  apiAccess: boolean;
+  publicLinks: boolean;
+}
+
+export interface AppPreview {
+  id: string;
+  appId: string;
+  number: number;
+  hostname: string;
+  status: AppPreviewStatus;
+  commitSha: string;
+  deployedSha?: string;
+  failureReason?: string;
+  createdAt: string;
+  updatedAt: string;
+  // When the sweep removes the preview if nothing is pushed first; absent once its removal has begun.
+  expiresAt?: string;
+}
+
+// The settings routes answer the first three groups; the read adds the previews and the plan's use. A save
+// answers the settings only, so a cached overview is merged with it, never replaced.
+export interface AppPreviewSettings extends Partial<AppPreviewAccess> {
   mode: string;
   variables?: PreviewVariable[];
+  previews?: AppPreview[];
+  used?: number;
+  max?: number;
 }
 
 const base = (projectId: string, appId: string) => `/projects/${projectId}/apps/${appId}/previews`;
@@ -28,6 +59,8 @@ export const useAppPreviewSettings = (projectId: string, appId: string, enabled:
     queryFn: async () => (await api.get<AppPreviewSettings>(base(projectId, appId))).data,
     enabled: enabled && !!projectId && !!appId,
     retry: false,
+    refetchInterval: (query) =>
+      query.state.data?.previews?.some((preview) => BUSY.has(preview.status)) ? 5000 : false,
   });
 
 export function useSetAppPreviewVariables(projectId: string, appId: string) {
@@ -36,6 +69,45 @@ export function useSetAppPreviewVariables(projectId: string, appId: string) {
     mutationFn: async (variables: PreviewVariable[]) =>
       (await api.put<AppPreviewSettings>(`${base(projectId, appId)}/variables`, { variables }))
         .data,
-    onSuccess: (settings) => client.setQueryData(key(projectId, appId), settings),
+    onSuccess: (settings) => mergeSettings(client, projectId, appId, settings),
+  });
+}
+
+function mergeSettings(
+  client: ReturnType<typeof useQueryClient>,
+  projectId: string,
+  appId: string,
+  settings: AppPreviewSettings,
+) {
+  client.setQueryData<AppPreviewSettings>(key(projectId, appId), (held) => ({ ...held, ...settings }));
+}
+
+const BUSY = new Set<AppPreviewStatus>(['BUILDING', 'REMOVING']);
+
+export function useSetAppPreviewMode(projectId: string, appId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (mode: AppPreviewMode) =>
+      (await api.put<AppPreviewSettings>(`${base(projectId, appId)}/mode`, { mode })).data,
+    onSuccess: (settings) => mergeSettings(client, projectId, appId, settings),
+  });
+}
+
+export function useSetAppPreviewAccess(projectId: string, appId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (access: AppPreviewAccess) =>
+      (await api.put<AppPreviewSettings>(`${base(projectId, appId)}/access`, access)).data,
+    onSuccess: (settings) => mergeSettings(client, projectId, appId, settings),
+  });
+}
+
+export function useRemoveAppPreview(projectId: string, appId: string) {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (previewId: string) => {
+      await api.delete(`${base(projectId, appId)}/${previewId}`);
+    },
+    onSuccess: () => client.invalidateQueries({ queryKey: key(projectId, appId) }),
   });
 }
