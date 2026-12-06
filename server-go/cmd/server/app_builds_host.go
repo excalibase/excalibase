@@ -31,7 +31,7 @@ type appBuildHost interface {
 
 // appBuildHostOf follows the site builds: their single-host runner, or the cluster; nil where there is neither.
 func appBuildHostOf(args siteBuildArgs, siteRunner sitebuilds.Runner) appBuildHost {
-	if args.cfg.ProvisionerMode == "docker" {
+	if args.cfg.ProvisionerMode == singleHostMode {
 		if single, ok := siteRunner.(*dockerbuilds.Runner); ok && single != nil {
 			return singleHostBuildHost{runner: single}
 		}

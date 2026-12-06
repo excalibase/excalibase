@@ -1,8 +1,8 @@
 # The registry of the images the platform builds from git (EXC-677), as Kubernetes runs it (EXC-540):
 # zot, reached by provisioning alone on a network of their own, never published, taking only tokens
 # provisioning signs. Docker only. ./app-registry-disk.sh makes the capped disk its images live on and
-# init.sh --app-registry turns this file on through COMPOSE_FILE. Nothing builds or pulls from it until
-# FEATURE_APPGITBUILDS is on; `docker exec excalibase-provisioning /bin/excalibase-provisioning app-registry check`
+# init.sh --app-registry turns this file on through COMPOSE_FILE. Nothing is built into it until
+# FEATURE_APPGITBUILDS is on beside the host's site git builds; `docker exec excalibase-provisioning /bin/excalibase-provisioning app-registry check`
 # pushes an image and reads it back.
 services:
   # One-shot: makes the key that signs the registry's tokens, once, and writes its public half for zot.
@@ -81,8 +81,16 @@ services:
       APP_REGISTRY_ALIASES: app-registry,excalibase-app-registry
       APP_REGISTRY_URL: http://app-registry:5000
       APP_REGISTRY_TOKEN_KEY_FILE: /var/lib/excalibase-app-registry/key/token.key
+      # Where a publish takes a built image in before it pushes it: a volume of its own.
+      APP_BUILD_SPOOL_PATH: /var/lib/excalibase-app-build-spool
+      # Mirrors of the images an app build runs; empty is the release's own, pinned by digest.
+      APP_BUILD_BUILDKIT_IMAGE: ${APP_BUILD_BUILDKIT_IMAGE:-}
+      APP_BUILD_BUILDER_IMAGE: ${APP_BUILD_BUILDER_IMAGE:-}
+      APP_BUILD_RUN_IMAGE: ${APP_BUILD_RUN_IMAGE:-}
+      APP_BUILD_CRANE_IMAGE: ${APP_BUILD_CRANE_IMAGE:-}
     volumes:
       - app_registry_key:/var/lib/excalibase-app-registry/key:ro
+      - app_build_spool:/var/lib/excalibase-app-build-spool
     depends_on:
       app-registry-key:
         condition: service_completed_successfully
@@ -96,6 +104,9 @@ volumes:
     name: excalibase-platform-app-registry-key
   app_registry_public:
     name: excalibase-platform-app-registry-public
+  # Emptied after each publish; it never holds more than the images being published.
+  app_build_spool:
+    name: excalibase-platform-app-build-spool
 
 networks:
   # provisioning and zot alone. Internal: no route in or out; tenant containers never join it.

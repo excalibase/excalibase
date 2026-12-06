@@ -90,7 +90,7 @@ func appBuildsWanted(cfg config.AppConfig, internal *appregistry.Internal) bool 
 // registry cannot issue. Site git builds off only say app builds are not offered; a single host, whose
 // registry is an install option of its own (init.sh --app-registry), says how to get one.
 func appBuildsBlocked(cfg config.AppConfig, internal *appregistry.Internal) error {
-	if !appBuildsFlagOn(cfg) || siteBuildMode(cfg) != sitebuilds.ModeOn || internal.CanIssue() || cfg.ProvisionerMode == "docker" {
+	if !appBuildsFlagOn(cfg) || siteBuildMode(cfg) != sitebuilds.ModeOn || internal.CanIssue() || cfg.ProvisionerMode == singleHostMode {
 		return nil
 	}
 	return errors.New("appgitbuilds is on beside site git builds, but the internal registry does not issue: set APP_REGISTRY_HOST, its token key and the vault, or turn the flag off")

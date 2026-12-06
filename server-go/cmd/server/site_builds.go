@@ -233,7 +233,7 @@ func wireAppBuilds(cfg config.AppConfig, host appBuildHost, files gitprovider.Fi
 		log.Fatalf("app builds: %v", err)
 	}
 	if !appBuildsWanted(cfg, args.internal) {
-		if appBuildsFlagOn(cfg) && cfg.ProvisionerMode == "docker" {
+		if appBuildsFlagOn(cfg) && cfg.ProvisionerMode == singleHostMode {
 			log.Printf("WARN: appgitbuilds is on but this single host has no registry of built images, so app git builds are off: install it with init.sh --app-registry")
 		}
 		return false
