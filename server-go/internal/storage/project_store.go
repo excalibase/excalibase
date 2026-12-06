@@ -104,6 +104,9 @@ type ProjectWriter interface {
 	//   - build the database in the namespace named by inst.Namespace (the stub's own after a fill), and on failure give the row back as
 	//     the failed-add path does (the reservation is released when the row settles without a database).
 	InsertContainerDatabase(ctx context.Context, inst *domain.DatabaseInstance, containerID string, more bool) (string, error)
+	// RecordAddFailure keeps on the container why its last add of a database failed, with the time; an
+	// empty reason clears both. ErrContainerNotFound when the container is not there.
+	RecordAddFailure(ctx context.Context, containerID, reason string) error
 	// UpdateDatabase rewrites the database row the way InstanceStore.Update does.
 	UpdateDatabase(ctx context.Context, inst *domain.DatabaseInstance) error
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -48,6 +49,9 @@ func mountContainerProjects(r *chi.Mux, sqlStore storage.OrgStore, store storage
 	}
 	h := d.containerProjects
 	h.SetOrgGuard(d.orgGuard)
+	if d.provHandler != nil {
+		h.SetDatabaseAdder(d.provHandler)
+	}
 	on := features.Require(d.features, features.ProjectContainers)
 	r.With(on, auth.RequireAuth).Get("/api/projects", h.List)
 	// A project-bound token may not mint projects, as with /api/provision.
@@ -56,6 +60,22 @@ func mountContainerProjects(r *chi.Mux, sqlStore storage.OrgStore, store storage
 	gate := append([]func(http.Handler) http.Handler{on, custommw.TenantContext, auth.RequireAuth}, projectAccess(store, sqlStore, d)...)
 	r.With(append(gate, custommw.RequireProjectRole(domain.OrgRoleViewer, store, sqlStore))...).Get("/api/projects/{projectId}/services", h.Services)
 	r.With(append(gate, custommw.RequireProjectRole(domain.OrgRoleAdmin, store, sqlStore))...).Delete("/api/projects/{projectId}", h.Delete)
+	// A database spends the org's budget: never a project-bound token, as with creating a project.
+	add := append(gate, auth.RequireUnboundCredential, custommw.LimitBody(custommw.DefaultBodyLimit), custommw.RequireProjectRole(domain.OrgRoleAdmin, store, sqlStore))
+	r.With(add...).Post("/api/projects/{projectId}/databases", h.AddDatabase)
+}
+
+// recoverInterruptedAdds settles the database adds a dead process left half built, so the project is
+// usable and the add can be made again (EXC-426, EXC-943). Each takes the build's lease, so a live add on
+// another replica is left.
+func recoverInterruptedAdds(provSvc *service.ProvisioningService) {
+	ctx := context.Background()
+	if ids := provSvc.RecoverInterruptedDatabaseAdds(ctx); len(ids) > 0 {
+		log.Printf("recovered interrupted database adds: %v", ids)
+	}
+	if ids := provSvc.RecoverInterruptedContainerAdds(ctx); len(ids) > 0 {
+		log.Printf("recovered interrupted database adds in project containers: %v", ids)
+	}
 }
 
 // buildContainerProjects is the API's handler over a store that holds containers,
