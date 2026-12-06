@@ -41,7 +41,9 @@ func sshKeySweeperFor(cfg config.AppConfig, store sshkeys.Store) *sshkeys.Sweepe
 func startSSHKeySweeper(cfg config.AppConfig, sqlStore storage.PlatformStore) func() {
 	sweeper := sshKeySweeperFor(cfg, sshkeys.NewPostgresStore(sqlStore.DB(), domain.DefaultSSHKeyLimits()))
 	if sweeper == nil {
-		return func() {}
+		return func() {
+			// Nothing was started, so there is nothing to stop.
+		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	go sweeper.Run(ctx)
