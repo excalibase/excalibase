@@ -31,8 +31,12 @@ func (replicaSource) ListReadReplicas(string) ([]*domain.DatabaseInstance, error
 	}, nil
 }
 
-func (replicaSource) PromoteReadReplica(context.Context, string, string) (*domain.DatabaseInstance, error) {
-	return nil, nil
+func (replicaSource) StartReadReplicaPromotion(_ context.Context, _, replicaID string, _ func(error)) (*service.ReplicaPromotion, error) {
+	return &service.ReplicaPromotion{ReplicaID: replicaID, State: service.PromotionRunning}, nil
+}
+
+func (replicaSource) ReadReplicaPromotion(_ context.Context, _, replicaID string) (*service.ReplicaPromotion, error) {
+	return &service.ReplicaPromotion{ReplicaID: replicaID, State: service.PromotionDone}, nil
 }
 
 func (replicaSource) ReplicaLag(_ context.Context, replica *domain.DatabaseInstance) (*domain.ReplicaLag, error) {
@@ -49,6 +53,24 @@ func realReplicaList() string {
 		handler.NewReplicaHandler(replicaSource{}, nil).Routes(r)
 	})
 	req := httptest.NewRequest(http.MethodGet, "/api/provision/proj-a/replicas/", nil)
+	req = req.WithContext(auth.SetUser(req.Context(), &domain.User{ID: "u"}))
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	return w.Body.String()
+}
+
+// realPromotionAnswer is what a route answers for the replica, written by the route's own handler: the 202 of the
+// promotion when poll is false, the status when it is true.
+func realPromotionAnswer(replicaID string, poll bool) string {
+	router := chi.NewRouter()
+	router.Route("/api/provision/{projectId}/replicas", func(r chi.Router) {
+		handler.NewReplicaHandler(replicaSource{}, nil).Routes(r)
+	})
+	method, suffix := http.MethodPost, "/promote"
+	if poll {
+		method, suffix = http.MethodGet, "/promotion"
+	}
+	req := httptest.NewRequest(method, "/api/provision/proj-a/replicas/"+replicaID+suffix, nil)
 	req = req.WithContext(auth.SetUser(req.Context(), &domain.User{ID: "u"}))
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, req)

@@ -8,6 +8,14 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/features"
 )
 
+type replicaPromotionArgs struct {
+	projectArg
+	ReplicaID string `json:"replica_id" jsonschema:"the read replica's project id"`
+}
+
+const promotionPollHint = "The promotion runs in the background. Call get_read_replica_promotion with this project_id and replica_id every few seconds until state is done or failed; " +
+	"failed can be started again with promote_read_replica."
+
 type promoteReplicaArgs struct {
 	projectArg
 	ReplicaID string `json:"replica_id" jsonschema:"the read replica's project id, from the database's replica list"`
@@ -18,7 +26,10 @@ func readReplicaTools() []entry {
 	return []entry{
 		dark(features.ReadReplicas, tool("promote_read_replica", "Promote one read replica of the project's database to a standalone database of its own. "+
 			"It is one way: the replica stops following its source, can no longer be a replica, gets its own credentials, and counts as a project of its own against the plan. "+
-			"Writes to the source stop reaching it from then on. Admins only."+confirmNote, writeTool, promoteReadReplica)),
+			"Writes to the source stop reaching it from then on. Admins only. The promotion runs in the background and can take minutes: this call answers with its state and a poll hint, "+
+			"and get_read_replica_promotion reads it until it is done or failed."+confirmNote, writeTool, promoteReadReplica)),
+		dark(features.ReadReplicas, tool("get_read_replica_promotion", "Where the promotion of one read replica stands: pending, running, done, or failed with a message. "+
+			"Read-only: nothing is changed.", readTool, getReadReplicaPromotion)),
 	}
 }
 
@@ -69,11 +80,28 @@ func promoteReadReplica(ctx context.Context, c *call, in promoteReplicaArgs) (an
 	if preview != nil || err != nil {
 		return preview, err
 	}
-	var promoted map[string]any
-	if err := c.send(ctx, http.MethodPost, provisionAPI+projectID+"/replicas/"+replicaID+"/promote", nil, nil, &promoted); err != nil {
+	var promotion map[string]any
+	if err := c.send(ctx, http.MethodPost, provisionAPI+projectID+"/replicas/"+replicaID+"/promote", nil, nil, &promotion); err != nil {
 		return nil, err
 	}
-	return promoted, nil
+	promotion["poll"] = promotionPollHint
+	return promotion, nil
+}
+
+func getReadReplicaPromotion(ctx context.Context, c *call, in replicaPromotionArgs) (any, error) {
+	projectID, err := c.useProject(in.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	replicaID, err := segment("replica_id", in.ReplicaID)
+	if err != nil {
+		return nil, err
+	}
+	var status map[string]any
+	if err := c.get(ctx, provisionAPI+projectID+"/replicas/"+replicaID+"/promotion", nil, &status); err != nil {
+		return nil, err
+	}
+	return status, nil
 }
 
 func describePromotion(replica replicaListed) string {

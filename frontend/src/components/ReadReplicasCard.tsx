@@ -1,6 +1,13 @@
 import { useState } from 'react';
 import { GitFork, Loader2 } from 'lucide-react';
-import { useReadReplicas, usePromoteReplica, type ReadReplica, type ReplicaLag } from '../api/readReplicas';
+import {
+  useReadReplicas,
+  usePromoteReplica,
+  useReplicaPromotion,
+  isPromotionSettled,
+  type ReadReplica,
+  type ReplicaLag,
+} from '../api/readReplicas';
 import { refusalMessage } from '../api/clusterSettings';
 import { useFeatureEnabled } from '../hooks/useDeploymentMode';
 import { useProjectRole } from '../hooks/useProjectRole';
@@ -49,6 +56,9 @@ function ReplicaRow({ projectId, replica }: { readonly projectId: string; readon
   const [confirming, setConfirming] = useState(false);
   const role = useProjectRole(projectId);
   const promote = usePromoteReplica(projectId);
+  const promotion = useReplicaPromotion(projectId, replica.projectId, promote.isSuccess);
+  const state = promotion.data?.state ?? promote.data?.state;
+  const promoting = promote.isPending || (promote.isSuccess && !isPromotionSettled(state));
   const name = replica.projectName || replica.projectId;
 
   return (
@@ -62,12 +72,22 @@ function ReplicaRow({ projectId, replica }: { readonly projectId: string; readon
           size="sm"
           variant="secondary"
           className="ml-auto"
-          disabled={replica.status !== 'ACTIVE' || promote.isPending}
+          disabled={replica.status !== 'ACTIVE' || promoting}
           onClick={() => setConfirming(true)}
           data-testid={`replica-promote-${replica.projectId}`}
         >
-          {promote.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Promote'}
+          {promoting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Promote'}
         </Button>
+      )}
+      {promoting && (
+        <p className="w-full text-xs text-text-secondary" data-testid={`replica-promoting-${replica.projectId}`}>
+          Promoting. This can take a few minutes; you can leave this page.
+        </p>
+      )}
+      {state === 'failed' && (
+        <p role="alert" className="w-full text-xs text-color-error" data-testid={`replica-promote-failed-${replica.projectId}`}>
+          {promotion.data?.message ?? 'The promotion did not finish.'} Promote again to finish it.
+        </p>
       )}
       {promote.isError && (
         <p role="alert" className="w-full text-xs text-color-error" data-testid={`replica-promote-error-${replica.projectId}`}>
