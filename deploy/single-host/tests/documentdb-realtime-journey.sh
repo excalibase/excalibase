@@ -7,8 +7,11 @@
 # update and its delete withheld and counted, and deleting a project stops its
 # watcher. With DOCUMENTDB_ENGINE=1 and GRAPHQL_IMAGE (an engine that serves
 # document projects, documentdb-engine-journey.sh) subscribers through the
-# engine are walked too: each project's subscriber receives its own project's
-# changes only, and a project's token is refused on the other's path.
+# engine are walked too: a project's token is refused on the other's path, and
+# each project's subscriber receives its own project's changes only. The
+# multi-tenant engine does not serve DocumentDB realtime yet (EXC-929): while it
+# closes the subscriptions with surface_not_served, and for nothing else, that
+# part prints a SKIP.
 # Needs from boot-smoke.sh: c ok ko DOCKER PORT T ORG W TESTS, and mongo, dapi,
 # djson, wait_status from documentdb-journey.sh; for the engine leg SLUG, and
 # engine_token and engine_call from documentdb-engine-journey.sh.
@@ -33,7 +36,8 @@ listen() {
     nats sub -s nats://nats:4222 --raw "cdc.$1.>" >> "$2" 2>&1 &
   for i in $(seq 30); do
     subscriptions=$(on_bus wget -qO- 'http://nats:8222/connz?subs=1')
-    case "$subscriptions" in *"\"cdc.$1.>\""*) return 0 ;; esac
+    # NATS writes the subject's ">" as \u003e.
+    case "$subscriptions" in *"\"cdc.$1."*) return 0 ;; esac
     sleep 1
   done
   return 1
@@ -160,7 +164,7 @@ if [ -n "${DOCUMENTDB_ENGINE:-}" ] && [ -n "${GRAPHQL_IMAGE:-}" ]; then
   }
   subscribable "$RA" "$LTA" && subscribable "$RB" "$LTB" && ok "each project's schema has ordersChanges" || ko "no ordersChanges subscription"
   # subscriber <project on the path> <token> <file>: a subscriber to orders for two minutes, in the background,
-  # once the engine has accepted it, refused it or closed it; its pid is in SUBSCRIBER.
+  # once the engine has taken its subscription, refused it or closed it; its pid is in SUBSCRIBER.
   subscriber() {
     : > "$3"
     python3 "$TESTS/realtime_subscriber.py" "$PORT" "$1" "$2" ordersChanges "$3" 120 2>> "$3.err" &
@@ -172,35 +176,53 @@ if [ -n "${DOCUMENTDB_ENGINE:-}" ] && [ -n "${GRAPHQL_IMAGE:-}" ]; then
     done
     grep -q '^ready' "$3"
   }
-  # delivered <file> <operation> <text>: such a change reached the subscriber, within 40 seconds.
+  # delivered <file> <operation> <text>: such a change reached the subscriber, within 40 seconds; 2 once the
+  # engine has closed the subscription instead.
   delivered() {
     for i in $(seq 40); do
-      awk -v operation="\"$2\"" -v text="$3" '!/^ready/ && index($0, operation) && index($0, text) { found = 1 } END { exit !found }' "$1" && return 0
+      awk -v operation="\"$2\"" -v text="$3" '!/^ready/ && !/^closed/ && index($0, operation) && index($0, text) { found = 1 } END { exit !found }' "$1" && return 0
+      grep -q '^closed' "$1" && return 2
       sleep 1
     done
     return 1
   }
+  # refusal <file>: the code the engine closed the subscription with.
+  refusal() { sed -n '/^closed /{s/.*"message": *"\([^"]*\)".*/\1/p;q}' "$1"; }
+  engine_write() {
+    local written
+    written=$(engine_call "$2" -X POST "https://api.localhost:$PORT/$1/api/v1/orders" -d "{\"owner\":\"$3\",\"qty\":1}")
+    case "$written" in *HTTP201|*HTTP200) ;; *) ko "$1's write through the engine: ${written:0:300}" ;; esac
+  }
   subscribers=
-  subscriber "$RA" "$LTA" "$W/sub-a" && ok "$RA's subscriber is accepted" || ko "$RA's subscriber: $(head -c 300 "$W/sub-a" "$W/sub-a.err")"
+  # A's token on B's path, before any change is made.
+  subscriber "$RB" "$LTA" "$W/sub-foreign"
   subscribers="$subscribers $SUBSCRIBER"
-  subscriber "$RB" "$LTB" "$W/sub-b" && ok "$RB's subscriber is accepted" || ko "$RB's subscriber: $(head -c 300 "$W/sub-b" "$W/sub-b.err")"
+  case "$(cat "$W/sub-foreign.err")" in
+    *"401 Unauthorized"*|*"403 Forbidden"*|*"404 Not Found"*) ok "$RA's token cannot open a subscription on $RB's path ($(tail -1 "$W/sub-foreign.err"))" ;;
+    *) ko "$RA's token on $RB's path was not refused: $(head -c 300 "$W/sub-foreign" "$W/sub-foreign.err")" ;;
+  esac
+  subscriber "$RA" "$LTA" "$W/sub-a"
   subscribers="$subscribers $SUBSCRIBER"
-  # A's token on B's path: settled (refused, closed, or wrongly accepted) before B's change is made.
-  subscriber "$RB" "$LTA" "$W/sub-foreign" && ko "$RA's token subscribed on $RB's path" || ok "$RA's token is refused on $RB's path ($(head -c 120 "$W/sub-foreign" "$W/sub-foreign.err" | tr '\n' ' '))"
+  subscriber "$RB" "$LTB" "$W/sub-b"
   subscribers="$subscribers $SUBSCRIBER"
-  written=$(engine_call "$LTA" -X POST "https://api.localhost:$PORT/$RA/api/v1/orders" -d '{"owner":"only-a","qty":1}')
-  case "$written" in *HTTP201|*HTTP200) ;; *) ko "$RA's write through the engine: ${written:0:300}" ;; esac
-  written=$(engine_call "$LTB" -X POST "https://api.localhost:$PORT/$RB/api/v1/orders" -d '{"owner":"only-b","qty":2}')
-  case "$written" in *HTTP201|*HTTP200) ;; *) ko "$RB's write through the engine: ${written:0:300}" ;; esac
-  delivered "$W/sub-a" INSERT only-a && ok "$RA's subscriber receives its project's insert" || ko "nothing at $RA's subscriber: $(head -c 400 "$W/sub-a")"
-  delivered "$W/sub-b" INSERT only-b && ok "$RB's subscriber receives its project's insert" || ko "nothing at $RB's subscriber: $(head -c 400 "$W/sub-b")"
-  grep -qF only-b "$W/sub-a" && ko "$RA's subscriber received $RB's document" || ok "$RA's subscriber receives none of $RB's changes"
-  grep -qF only-a "$W/sub-b" && ko "$RB's subscriber received $RA's document" || ok "$RB's subscriber receives none of $RA's changes"
+  engine_write "$RA" "$LTA" only-a
+  engine_write "$RB" "$LTB" only-b
+  delivered "$W/sub-a" INSERT only-a; got_a=$?
+  delivered "$W/sub-b" INSERT only-b; got_b=$?
+  if [ "$got_a" = 0 ] && [ "$got_b" = 0 ]; then
+    ok "each project's subscriber receives its own project's insert"
+    grep -qF only-b "$W/sub-a" && ko "$RA's subscriber received $RB's document" || ok "$RA's subscriber receives none of $RB's changes"
+    grep -qF only-a "$W/sub-b" && ko "$RB's subscriber received $RA's document" || ok "$RB's subscriber receives none of $RA's changes"
+    echo "SKIP two roles on one collection: every token in this smoke is a secret key's, the service role, which no permission rule judges; it needs end users of two roles signed in through auth, which no single-host journey does yet"
+  elif [ "$got_a" = 2 ] && [ "$got_b" = 2 ] && [ "$(refusal "$W/sub-a")" = surface_not_served ] && [ "$(refusal "$W/sub-b")" = surface_not_served ]; then
+    echo "SKIP subscribers through the engine (delivery, two roles): the multi-tenant engine does not serve DocumentDB realtime yet (EXC-929); it closes each project's own subscription with surface_not_served"
+  else
+    ko "subscribers through the engine: $RA $(tail -c 300 "$W/sub-a" "$W/sub-a.err") $RB $(tail -c 300 "$W/sub-b" "$W/sub-b.err")"
+  fi
   grep -qF only- "$W/sub-foreign" && ko "$RA's token received a change on $RB's path" || ok "nothing is delivered to $RA's token on $RB's path"
   for pid in $subscribers; do kill "$pid" 2>/dev/null; done
-  echo "SKIP two roles on one collection: every token in this smoke is a secret key's, the service role, which no permission rule judges; it needs end users of two roles signed in through auth, which no single-host journey does yet. The engine's own suite covers it (engine #272)"
 else
-  echo "SKIP subscribers through the engine (a foreign project, two roles): the smoke's default engine image (1.5.0) does not serve document projects; run with DOCUMENTDB_ENGINE=1 and GRAPHQL_IMAGE naming an engine build that has engine #275"
+  echo "SKIP subscribers through the engine: the smoke's default engine image (1.5.0) does not serve document projects; run with DOCUMENTDB_ENGINE=1 and GRAPHQL_IMAGE naming an engine build that has engine #275. Even then the multi-tenant engine does not serve DocumentDB realtime yet (EXC-929)"
 fi
 
 echo "== documentdb realtime: deleting the project stops its document watcher"
