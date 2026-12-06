@@ -22,7 +22,7 @@ func startRecovery(provSvc *service.ProvisioningService) {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	go func() {
 		defer stop()
-		if ids := provSvc.RecoverInterruptedDatabaseAdds(ctx); len(ids) > 0 {
+		if ids := provSvc.RecoverInterruptedDatabaseAdds(context.WithoutCancel(ctx)); len(ids) > 0 {
 			log.Printf("recovered interrupted database adds: %v", ids)
 		}
 		provSvc.RunPromotionResumes(ctx, promotionResumeEvery)

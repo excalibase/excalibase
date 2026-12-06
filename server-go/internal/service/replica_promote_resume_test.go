@@ -347,3 +347,29 @@ func TestRunPromotionResumes_StopsWhenItsContextEnds(t *testing.T) {
 		t.Fatal("the loop outlived its context")
 	}
 }
+
+func TestSetPromotionObserver_NilClearsItAndKeepsWhatWaits(t *testing.T) {
+	p := newPromotable(t)
+	p.svc.reportResumed(context.Background(), "src", "rep", nil)
+	p.svc.SetPromotionObserver(nil)
+	late := &outcomes{}
+	p.svc.SetPromotionObserver(late.observe)
+	if got := late.wait(t, 1); got[0] != "src/rep" {
+		t.Fatalf("observer saw %v", got)
+	}
+}
+
+func TestSetPromotionObserver_DeliversWhatWaitsOnlyOnce(t *testing.T) {
+	p := newPromotable(t)
+	p.svc.reportResumed(context.Background(), "src", "rep", nil)
+	first, second := &outcomes{}, &outcomes{}
+	p.svc.SetPromotionObserver(first.observe)
+	first.wait(t, 1)
+	p.svc.SetPromotionObserver(second.observe)
+	time.Sleep(20 * time.Millisecond)
+	second.mu.Lock()
+	defer second.mu.Unlock()
+	if len(second.seen) != 0 {
+		t.Fatalf("an outcome was delivered twice: %v", second.seen)
+	}
+}

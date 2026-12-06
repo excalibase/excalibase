@@ -31,8 +31,10 @@ type promotionOutcome struct {
 func (s *ProvisioningService) SetPromotionObserver(observer func(ctx context.Context, sourceID, replicaID string, err error)) {
 	s.promotions.mu.Lock()
 	s.promotions.observer = observer
-	waiting := s.promotions.waiting
-	s.promotions.waiting = nil
+	var waiting []promotionOutcome
+	if observer != nil {
+		waiting, s.promotions.waiting = s.promotions.waiting, nil
+	}
 	s.promotions.mu.Unlock()
 	for _, outcome := range waiting {
 		observer(context.Background(), outcome.sourceID, outcome.replicaID, outcome.err)

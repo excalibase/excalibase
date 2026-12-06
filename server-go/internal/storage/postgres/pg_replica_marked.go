@@ -30,6 +30,8 @@ const (
 	FROM database_instances WHERE current_stage = 'PROMOTING'`
 )
 
+var _ storage.PromotionMarkLister = (*Store)(nil)
+
 // FindMarkedPromotions lists the rows marked as being promoted. See storage.PromotionMarkLister.
 func (s *Store) FindMarkedPromotions() ([]*domain.DatabaseInstance, error) {
 	rows, err := s.db.Query(findMarkedPromotionsSQL)
