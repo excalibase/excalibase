@@ -64,6 +64,20 @@ echo "$disks" | grep -q 'condition: service_completed_successfully' \
   || { echo "the proxy does not wait for the bridges volume to be handed over" >&2; exit 1; }
 ! render | grep -q 'bridges-owner' || { echo "the stock install runs the bridges owner" >&2; exit 1; }
 ! render | grep -q 'APP_DISK_ROOT' || { echo "the stock install names an app disk root" >&2; exit 1; }
+# EXC-677: the registry of built images is its own file, off in the stock install; with it, zot is reached by
+# provisioning alone, takes only tokens provisioning signs and keeps its images on the capped disk.
+! render | grep -q 'app-registry\|APP_REGISTRY' || { echo "the stock install names an app registry" >&2; exit 1; }
+render_registry() {
+  env -i PATH="$PATH" HOME="$HOME" POSTGRES_PASSWORD=$hex SETUP_TOKEN=$hex EXCALIBASE_DOMAIN=example.test \
+    EXCALIBASE_TLS=internal STUDIO_ALLOW_CIDRS="0.0.0.0/0 ::/0" ADMIN_EMAIL=a@example.test ENGINE_SOCKET=/var/run/docker.sock \
+    ENGINE_SOCKET_GID=999 OBJECTSTORE_ROOT_SECRET=${hex%?}1 OBJECTSTORE_BACKUPS_SECRET=${hex%?}2 OBJECTSTORE_FILES_SECRET=${hex%?}3 \
+    FILES_PUBLIC_URL=https://files.example.test "$@" \
+    docker compose --project-directory "$DIR/.." -f "$DIR/../compose.yaml" -f "$DIR/../compose.app-registry.yaml" config
+}
+render_registry APP_REGISTRY_ROOT=/var/lib/excalibase-app-registry | python3 "$DIR/app_registry_check.py" "$DIR/../../.."
+if render_registry >/dev/null 2>&1; then
+  echo "the app registry renders without the disk app-registry-disk.sh makes" >&2; exit 1
+fi
 # DocumentDB (EXC-576) reaches provisioning, and the proxy admits exactly the
 # catalogue's gateway, so the two cannot drift apart.
 gateway=$(sed -n 's/^documentDBGatewayImage: //p' "$DIR/../../../server-go/internal/config/postgres_catalog.yaml")

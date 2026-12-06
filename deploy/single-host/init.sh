@@ -7,6 +7,7 @@
 #             [--apps] [--app-domain apps.example.com] [--app-sandbox runsc|none] [--documentdb] [--host-metrics]
 #             [--host-logs | --host-logs-s3] [--log-drains]
 #             [--auth-hooks] [--no-host-firewall] [--app-userns auto|per-app|shared]
+#             [--app-registry] [--app-registry-root /var/lib/excalibase-app-registry]
 #   ./init.sh --grow-subids <platform user> [--max-apps 100]      (as root, once; see below)
 #
 # Studio:     https://studio.<domain>
@@ -46,6 +47,10 @@
 # and in DOCKER-USER for the tenants' bridge, the same toward those ranges.
 # --app-disk-root DIR: on Docker, where apps' disks are kept, a mount made by ./app-disk-root.sh (default
 # /var/lib/excalibase-app-disks); --apps refuses to write .env without it. Podman needs none.
+# --app-registry: the registry of the images the platform builds from git (compose.app-registry.yaml): zot,
+# reached by provisioning alone and never published. Docker only. Its images live on a disk of a fixed
+# size, a mount made by ./app-registry-disk.sh (default /var/lib/excalibase-app-registry, --app-registry-root);
+# this refuses to write .env without it. Nothing builds until FEATURE_APPGITBUILDS is on.
 # --app-userns: how apps on rootless Podman, run with --app-sandbox none, are kept from each
 # other's files. per-app: each app gets its own range of the platform user's subuid/subgid pool,
 # so an app that escapes its container owns nothing of another's volume. shared: one range for
@@ -120,6 +125,8 @@ auth_hooks=
 app_userns=auto
 app_disk_root=/var/lib/excalibase-app-disks
 app_disk_uid=
+app_registry=
+app_registry_root=/var/lib/excalibase-app-registry
 grow_user=
 max_apps=100
 
@@ -147,6 +154,8 @@ HOST_METRICS_NET_DEV_SOURCE=/proc/1/net/dev"; shift ;;
     --app-userns) app_userns=$2; shift 2 ;;
     --app-disk-root) app_disk_root=$2; shift 2 ;;
     --app-disk-uid) app_disk_uid=$2; shift 2 ;;
+    --app-registry) app_registry=1; shift ;;
+    --app-registry-root) app_registry_root=$2; shift 2 ;;
     --grow-subids) grow_user=$2; shift 2 ;;
     --max-apps) max_apps=$2; shift 2 ;;
     *) usage ;;
@@ -278,6 +287,8 @@ esac
 # Docker has no per-mount noexec, so apps' disks are directories under a root made noexec by
 # app-disk-root.sh (EXC-844). Without the mount the disks would be executable and nobody told.
 app_disks=
+compose_files=compose.yaml
+compose_file_line=
 case $app_disk_root in
   /?* ) ;;
   *) echo "init.sh: --app-disk-root must be an absolute path" >&2; exit 2 ;;
@@ -304,9 +315,38 @@ if [ -n "$apps" ] && [ "$engine" = docker ]; then
   fi
   app_disks="# Apps' disks are directories here, on a noexec mount (EXC-844).
 APP_DISK_ROOT=$app_disk_root
-APP_DISK_UID=${app_disk_uid:-61000}
-COMPOSE_FILE=compose.yaml:compose.app-disks.yaml"
+APP_DISK_UID=${app_disk_uid:-61000}"
+  compose_files=$compose_files:compose.app-disks.yaml
 fi
+
+# The registry of built images keeps them on a disk of a fixed size (EXC-677), which only root can
+# mount: without it zot would write to this host's own disk with no limit and nobody told.
+registry=
+case $app_registry_root in
+  /?*) ;;
+  *) echo "init.sh: --app-registry-root must be an absolute path" >&2; exit 2 ;;
+esac
+case $app_registry_root in
+  *[!A-Za-z0-9/._-]* | */ | *//* | */./* | */../* | */. | */..) echo "init.sh: --app-registry-root must be a clean path of letters, digits and / . _ -" >&2; exit 2 ;;
+esac
+if [ -n "$app_registry" ]; then
+  if [ "$engine" != docker ]; then
+    echo "init.sh: --app-registry needs Docker: its images live on a disk of a fixed size that rootless Podman cannot mount" >&2
+    exit 1
+  fi
+  options=$(findmnt -n --mountpoint "$app_registry_root" -o OPTIONS 2>/dev/null || true)
+  for needed in nosuid nodev noexec; do
+    case ",$options," in
+      *",$needed,"*) ;;
+      *) echo "init.sh: $app_registry_root is not the registry's disk, a mount with $needed. As root: ./app-registry-disk.sh --root $app_registry_root, then run this again (see --app-registry-root)." >&2
+         exit 1 ;;
+    esac
+  done
+  registry="# The registry of built images keeps them on this capped disk (EXC-677).
+APP_REGISTRY_ROOT=$app_registry_root"
+  compose_files=$compose_files:compose.app-registry.yaml
+fi
+[ "$compose_files" = compose.yaml ] || compose_file_line="COMPOSE_FILE=$compose_files"
 
 secret() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
 
@@ -460,7 +500,7 @@ LOG_S3_REGION=
 LOG_S3_FROM=$(date -u -d tomorrow +%F)
 LOG_S3_ACCESS_KEY_ID=
 LOG_S3_SECRET_ACCESS_KEY="
-for line in "$edge_ports" "$selinux_label" "$manual_unseal" "$apps" "$app_disks" "$documentdb" "$host_metrics" "$host_logs" "$logs_s3_blanks" "$profiles" "$firewall_env" "$hooks" "$drains"; do
+for line in "$edge_ports" "$selinux_label" "$manual_unseal" "$apps" "$app_disks" "$registry" "$compose_file_line" "$documentdb" "$host_metrics" "$host_logs" "$logs_s3_blanks" "$profiles" "$firewall_env" "$hooks" "$drains"; do
   [ -n "$line" ] && printf '%s\n' "$line" >>"$env_file"
 done
 chmod 600 "$env_file"

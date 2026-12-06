@@ -197,7 +197,7 @@ jobs:
           sudo sysctl -w net.bridge.bridge-nf-call-iptables=1 net.bridge.bridge-nf-call-ip6tables=1
       - name: Hardening, init, preflight and bootstrap
         run: |
-          for t in single-host edge-listener init-env subids preflight bootstrap host-firewall tenants-cli; do
+          for t in single-host edge-listener init-env app-registry-disk subids preflight bootstrap host-firewall tenants-cli; do
             sh deploy/single-host/tests/$t.sh
           done
       - name: Host firewall gates provisioning and the edge (real Compose)
@@ -474,6 +474,7 @@ jobs:
             script: smoke
             pg_backups: "1"
             major_upgrade: "1"
+            app_registry: "1"
           - name: unseal
             script: smoke
             manual_unseal: "1"
@@ -602,6 +603,7 @@ jobs:
           APPS: ${{ matrix.apps }}
           FUNCTIONS: ${{ matrix.functions }}
           SITE_BUILDS: ${{ matrix.site_builds }}
+          APP_REGISTRY: ${{ matrix.app_registry }}
           APP_SANDBOX: ${{ matrix.app_sandbox }}
         run: bash deploy/single-host/tests/boot-smoke.sh docker
 

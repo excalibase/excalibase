@@ -46,6 +46,10 @@ RUN mkdir -p /srv/excalibase-app-routes && chown appuser:appuser /srv/excalibase
 # The engine proxy writes the platform's bridges here for the host firewall (EXC-683): as
 # uid 1000 on Docker (init.sh), as the user namespace's root on rootless Podman.
 RUN mkdir -p /var/lib/excalibase-bridges && chown appuser:appuser /var/lib/excalibase-bridges && chmod 0755 /var/lib/excalibase-bridges
+# A single host's registry key and its public half (EXC-677): a fresh named volume mounted on either inherits
+# this owner, so the one-shot that makes the key needs neither root nor a capability.
+RUN mkdir -p /var/lib/excalibase-app-registry/key /var/lib/excalibase-app-registry/public \
+    && chown -R appuser:appuser /var/lib/excalibase-app-registry && chmod 0700 /var/lib/excalibase-app-registry/key
 USER appuser
 ENV WATCHER_CHART_PATH=/charts/excalibase-watcher-go
 ENV STORAGE_PATH=/var/lib/excalibase
