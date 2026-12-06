@@ -244,9 +244,13 @@ jobs:
         run: |
           bash scripts/check-go-file-size.test.sh
           base_file=""
-          if [ "$EVENT" = pull_request ] && git cat-file -e HEAD^1:scripts/go-file-size-exceptions.txt 2>/dev/null; then
-            base_file="$RUNNER_TEMP/base-go-file-size-exceptions.txt"
-            git show HEAD^1:scripts/go-file-size-exceptions.txt >"$base_file"
+          if [ "$EVENT" = pull_request ]; then
+            # Fail closed: on a pull request HEAD must be the merge commit; only a base without the file skips the comparison.
+            git rev-parse --verify --quiet HEAD^2 >/dev/null || { echo "::error::HEAD is not a merge commit; cannot read the base exceptions"; exit 1; }
+            if git cat-file -e HEAD^1:scripts/go-file-size-exceptions.txt 2>/dev/null; then
+              base_file="$RUNNER_TEMP/base-go-file-size-exceptions.txt"
+              git show HEAD^1:scripts/go-file-size-exceptions.txt >"$base_file"
+            fi
           fi
           bash scripts/check-go-file-size.sh scripts/go-file-size-exceptions.txt $base_file
 
