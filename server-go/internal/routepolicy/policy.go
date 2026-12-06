@@ -217,6 +217,7 @@ func Table() []Row {
 	rows := make([]Row, 0, 128)
 	rows = append(rows, publicRows...)
 	rows = append(rows, platformRows...)
+	rows = append(rows, sshKeyRows...)
 	rows = append(rows, orgRows...)
 	rows = append(rows, vaultRows...)
 	rows = append(rows, provisionRows...)
