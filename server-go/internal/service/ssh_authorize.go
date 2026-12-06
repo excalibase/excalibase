@@ -138,7 +138,7 @@ func (a *SSHAuthorizer) memberTarget(ctx context.Context, userID string, req SSH
 	}
 	inst, err := a.facts.Database(ctx, selector.ProjectID)
 	if err != nil {
-		return nil, unreadable("project", err)
+		return nil, unreadable("project row", err)
 	}
 	if inst == nil || inst.ProjectID != selector.ProjectID {
 		return nil, domain.SSHDenyNoSuchTarget
