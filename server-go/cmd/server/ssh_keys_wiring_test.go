@@ -15,7 +15,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/handler"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/testutil"
-	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -34,8 +33,7 @@ func (noTwoStep) StudioMFA(context.Context, string) (*domain.StudioMFA, error) {
 // The handler main builds asks for the password again: a wrong one is a 403.
 // A 503 here means the fresh sign-in was not wired and nobody can add a key.
 func TestNewSSHKeysHandler_IsWiredToAskForThePasswordAgain(t *testing.T) {
-	tokens := fakestore.NewTokens()
-	authHandler := handler.NewAuthHandler(tokens, tokens)
+	authHandler := handler.NewAuthHandler(struct{ storage.UserStore }{}, struct{ storage.TokenStore }{})
 	fresh := handler.NewStudioMFAHandler(noTwoStep{}, nil, authHandler)
 	sshHandler := newSSHKeysHandler(config.AppConfig{}, sshWiringStore{}, fresh, email.NewNoopSender())
 

@@ -266,6 +266,8 @@ func (h *StudioMFAHandler) refuse(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errMFACode), errors.Is(err, errMFANotEnrolled):
 		httpError(w, msgMFAInvalidCode, http.StatusUnauthorized)
+	case errors.Is(err, errPasswordLocked):
+		writeTooManySignIns(w)
 	case errors.Is(err, errMFALocked):
 		w.Header().Set(headerRetryAfter, strconv.Itoa(int(studioMFALockFor.Seconds())))
 		httpError(w, "too many failed attempts; try again later", http.StatusTooManyRequests)
@@ -289,7 +291,7 @@ func (h *StudioMFAHandler) refuse(w http.ResponseWriter, err error) {
 // signed in. A wrong code is a 400 there: Studio treats every 401 as an ended
 // session and signs the person out.
 func (h *StudioMFAHandler) refuseInSession(w http.ResponseWriter, err error) {
-	if errors.Is(err, errMFACode) {
+	if errors.Is(err, errMFACode) || errors.Is(err, errMFANotEnrolled) {
 		httpError(w, msgMFAInvalidCode, http.StatusBadRequest)
 		return
 	}

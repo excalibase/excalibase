@@ -77,16 +77,29 @@ func (s *Service) NewChallenge(ctx context.Context, userID, publicKey string) (*
 	return &Challenge{Text: text, Fingerprint: parsed.Fingerprint, ExpiresAt: expires}, nil
 }
 
+// CheckAdd says what is wrong with the name or the expiry, and nothing about
+// the key. A handler calls it before asking for the password and a code, so a
+// typo spends neither a one-time code nor the challenge.
+func (s *Service) CheckAdd(req AddRequest) error {
+	_, _, err := checkedNameAndExpiry(req, s.now().UTC())
+	return err
+}
+
+func checkedNameAndExpiry(req AddRequest, now time.Time) (string, *time.Time, error) {
+	name, err := domain.ValidateSSHKeyName(req.Name)
+	if err != nil {
+		return "", nil, err
+	}
+	expires, err := keyExpiry(req, now)
+	return name, expires, err
+}
+
 // Add registers a key once the caller has signed their challenge for it. The
 // challenge is spent before anything about the key or the proof is checked,
 // so each one buys a single attempt.
 func (s *Service) Add(ctx context.Context, req AddRequest) (*Key, error) {
 	now := s.now().UTC()
-	name, err := domain.ValidateSSHKeyName(req.Name)
-	if err != nil {
-		return nil, err
-	}
-	expires, err := keyExpiry(req, now)
+	name, expires, err := checkedNameAndExpiry(req, now)
 	if err != nil {
 		return nil, err
 	}

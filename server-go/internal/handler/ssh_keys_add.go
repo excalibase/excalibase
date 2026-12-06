@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"time"
 
@@ -23,9 +24,11 @@ const (
 	sshKeyInvalidBody       = "invalid request"
 	auditActionSSHKeyAdd    = "ssh_key.add"
 	auditActionSSHKeyRevoke = "ssh_key.revoke"
+	auditActionSSHKeyRefuse = "ssh_key.add_refused"
 )
 
 type sshKeyAdder interface {
+	CheckAdd(req sshkeys.AddRequest) error
 	NewChallenge(ctx context.Context, userID, publicKey string) (*sshkeys.Challenge, error)
 	Add(ctx context.Context, req sshkeys.AddRequest) (*sshkeys.Key, error)
 }
@@ -108,14 +111,21 @@ func (h *SSHKeysHandler) add(w http.ResponseWriter, r *http.Request) {
 		httpError(w, "adding SSH keys is unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	req := sshkeys.AddRequest{UserID: user.ID, PublicKey: body.PublicKey, Name: body.Name,
+		Challenge: body.Challenge, Signature: body.Signature, ExpiresAt: body.ExpiresAt, NoExpiry: body.NoExpiry}
+	// Before the password and the code: a typo must not spend a one-time code.
+	if err := h.keys.CheckAdd(req); err != nil {
+		writeSSHKeyAddError(w, "add", err)
+		return
+	}
 	proof := FreshAuthProof{Password: body.Password, Code: body.Code, RecoveryCode: body.RecoveryCode}
 	if err := h.fresh.Reauthenticate(r, user, proof); err != nil {
 		h.fresh.RefuseReauth(w, err)
 		return
 	}
-	key, err := h.keys.Add(r.Context(), sshkeys.AddRequest{UserID: user.ID, PublicKey: body.PublicKey, Name: body.Name,
-		Challenge: body.Challenge, Signature: body.Signature, ExpiresAt: body.ExpiresAt, NoExpiry: body.NoExpiry})
+	key, err := h.keys.Add(r.Context(), req)
 	if err != nil {
+		h.auditRefusedAdd(r, user.ID, err)
 		writeSSHKeyAddError(w, "add", err)
 		return
 	}
@@ -138,6 +148,19 @@ func writeSSHKeyAddError(w http.ResponseWriter, op string, err error) {
 		httpError(w, err.Error(), http.StatusTooManyRequests)
 	default:
 		writeSSHKeyError(w, op, err)
+	}
+}
+
+// auditRefusedAdd records that a proof of possession was refused: who and from
+// where, and nothing of the key, the proof or the challenge.
+func (h *SSHKeysHandler) auditRefusedAdd(r *http.Request, userID string, err error) {
+	if h.audit == nil || !errors.Is(err, sshkeys.ErrCannotAdd) {
+		return
+	}
+	now := time.Now()
+	entry := &domain.AuditEntry{Action: auditActionSSHKeyRefuse, Resource: sshKeyAuditResource, IPAddress: clientIP(r), Timestamp: &now, UserID: userID}
+	if err := h.audit.LogAudit(r.Context(), entry); err != nil {
+		log.Printf(auditFailureFormat, auditActionSSHKeyRefuse, userID, err)
 	}
 }
 

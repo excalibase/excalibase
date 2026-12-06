@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -240,6 +241,9 @@ func TestRefuseReauth_APasswordLockSaysToWaitTheSignInWindow(t *testing.T) {
 	f.h.RefuseReauth(rec, errPasswordLocked)
 	if got, want := rec.Header().Get("Retry-After"), strconv.Itoa(int(defaultLoginWindow.Seconds())); got != want {
 		t.Fatalf("Retry-After = %q, want %q", got, want)
+	}
+	if !strings.Contains(rec.Body.String(), "sign-in attempts") {
+		t.Fatalf("a password lock answered as a second-step lock: %s", rec.Body)
 	}
 	if !errors.Is(errPasswordLocked, errMFALocked) {
 		t.Fatal("a password lock must still read as locked")
