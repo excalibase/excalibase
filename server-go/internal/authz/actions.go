@@ -27,10 +27,10 @@ const (
 	ProjectCreate                Action = "project:Create"
 	ProjectDelete                Action = "project:Delete"
 	ProjectEstimate              Action = "project:Estimate"
+	ProjectGet                   Action = "project:Get"
 	ProjectGetAccess             Action = "project:GetAccess"
 	ProjectList                  Action = "project:List"
 	ProjectListAiActivity        Action = "project:ListAiActivity"
-	ProjectListServices          Action = "project:ListServices"
 	ProjectRevokeAiToken         Action = "project:RevokeAiToken"
 	ProjectSetDeletionProtection Action = "project:SetDeletionProtection"
 )
@@ -87,12 +87,13 @@ const (
 
 // A project's document database.
 const (
-	DocumentDBGetRealtime Action = "documentdb:GetRealtime"
-	DocumentDBListUsers   Action = "documentdb:ListUsers"
-	DocumentDBManageUsers Action = "documentdb:ManageUsers"
-	DocumentDBRead        Action = "documentdb:Read"
-	DocumentDBSetRealtime Action = "documentdb:SetRealtime"
-	DocumentDBWrite       Action = "documentdb:Write"
+	DocumentDBDeclareCollections      Action = "documentdb:DeclareCollections"
+	DocumentDBListDeclaredCollections Action = "documentdb:ListDeclaredCollections"
+	DocumentDBListUsers               Action = "documentdb:ListUsers"
+	DocumentDBManageUsers             Action = "documentdb:ManageUsers"
+	DocumentDBRead                    Action = "documentdb:Read"
+	DocumentDBSetRealtime             Action = "documentdb:SetRealtime"
+	DocumentDBWrite                   Action = "documentdb:Write"
 )
 
 // What is inside the database: tables, rows and SQL.
@@ -143,7 +144,8 @@ const (
 	AppRotatePullCredential      Action = "app:RotatePullCredential"
 	AppSetNetwork                Action = "app:SetNetwork"
 	AppSetPreviewAccess          Action = "app:SetPreviewAccess"
-	AppSetSecret                 Action = "app:SetSecret"
+	AppSetPreviewVariables       Action = "app:SetPreviewVariables"
+	AppSetSecrets                Action = "app:SetSecrets"
 	AppUpdate                    Action = "app:Update"
 )
 
@@ -155,19 +157,24 @@ const (
 	SiteDeploy             Action = "site:Deploy"
 	SiteGet                Action = "site:Get"
 	SiteGetBuild           Action = "site:GetBuild"
-	SiteGetBuildSecrets    Action = "site:GetBuildSecrets"
-	SiteGetDeploy          Action = "site:GetDeploy"
 	SiteGetEnv             Action = "site:GetEnv"
+	SiteGetGit             Action = "site:GetGit"
+	SiteGetLimits          Action = "site:GetLimits"
+	SiteList               Action = "site:List"
+	SiteListBuilds         Action = "site:ListBuilds"
 	SiteListDeployTokens   Action = "site:ListDeployTokens"
 	SiteListDeploys        Action = "site:ListDeploys"
+	SiteListDomains        Action = "site:ListDomains"
+	SiteListPreviews       Action = "site:ListPreviews"
+	SiteListSecrets        Action = "site:ListSecrets"
 	SiteManageDeployTokens Action = "site:ManageDeployTokens"
 	SiteManageDomains      Action = "site:ManageDomains"
 	SiteManageGit          Action = "site:ManageGit"
 	SiteManagePreviews     Action = "site:ManagePreviews"
 	SiteRollback           Action = "site:Rollback"
-	SiteSetBuildSecrets    Action = "site:SetBuildSecrets"
 	SiteSetEnv             Action = "site:SetEnv"
 	SiteSetPreviewAccess   Action = "site:SetPreviewAccess"
+	SiteSetSecrets         Action = "site:SetSecrets"
 	SiteUpdate             Action = "site:Update"
 )
 
@@ -182,7 +189,7 @@ const (
 	FunctionList        Action = "function:List"
 	FunctionListSecrets Action = "function:ListSecrets"
 	FunctionSetEgress   Action = "function:SetEgress"
-	FunctionSetSecret   Action = "function:SetSecret"
+	FunctionSetSecrets  Action = "function:SetSecrets"
 )
 
 // Buckets and objects.
