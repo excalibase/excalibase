@@ -116,7 +116,7 @@ func (a *SSHAuthorizer) usableKey(ctx context.Context, keyID string) (*SSHKeySta
 	if err != nil {
 		return nil, unreadable("key", err)
 	}
-	if key == nil || key.ID != keyID || key.UserID == "" || !domain.SSHKeyUsableAt(a.now(), key.ExpiresAt, key.RevokedAt) {
+	if key == nil || key.ID != keyID || !domain.SSHKeyUsableAt(a.now(), key.ExpiresAt, key.RevokedAt) {
 		return nil, domain.SSHDenyForbidden
 	}
 	user, err := a.facts.TunnelUser(ctx, key.UserID)

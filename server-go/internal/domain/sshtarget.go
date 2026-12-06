@@ -131,7 +131,7 @@ func isPlainASCII(text string) bool {
 // missing or are not plain labels gets no forward.
 func SSHForwardFor(inst *DatabaseInstance, port int) (SSHForward, bool) {
 	if inst == nil || inst.NoDatabase || inst.Infra.Validate() != nil ||
-		!sshClusterLabel.MatchString(inst.Namespace) || !sshClusterLabel.MatchString(inst.Infra.ClusterName) {
+		!sshClusterLabel.MatchString(inst.Namespace) {
 		return SSHForward{}, false
 	}
 	engine, service := sshServiceFor(inst, port)
@@ -165,7 +165,7 @@ func (l DBSourceAllowList) AdmitsAddress(clientIP string) bool {
 		return false
 	}
 	addr, err := netip.ParseAddr(clientIP)
-	if err != nil || addr.Zone() != "" {
+	if err != nil {
 		return false
 	}
 	addr = addr.Unmap()

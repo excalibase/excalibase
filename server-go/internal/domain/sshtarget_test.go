@@ -126,6 +126,19 @@ func TestResolveSSHTarget_AnEmptySuffixMatchesOnlyTheBareID(t *testing.T) {
 	}
 }
 
+// The length bound holds whatever the suffix is: a name over 255 bytes is not
+// a DNS name, even when it is exactly the id under a (misconfigured) long suffix.
+func TestResolveSSHTarget_RefusesAnOverLongNameEvenUnderAMatchingSuffix(t *testing.T) {
+	longSuffix := strings.Repeat("a", 60) + "." + strings.Repeat("b", 60) + "." + strings.Repeat("c", 60) + "." + strings.Repeat("d", 60)
+	if _, ok := ResolveSSHTarget(sshTestProject+"."+longSuffix, 5432, longSuffix); ok {
+		t.Fatalf("a %d-byte name resolved", len(sshTestProject)+1+len(longSuffix))
+	}
+	shorter := longSuffix[:200]
+	if _, ok := ResolveSSHTarget(sshTestProject+"."+shorter, 5432, shorter); !ok {
+		t.Fatal("a name within the bound was refused")
+	}
+}
+
 var sshProjectIDShape = regexp.MustCompile(`^proj-[a-z0-9]{10}$`)
 
 func FuzzResolveSSHTarget(f *testing.F) {
