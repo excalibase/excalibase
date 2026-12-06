@@ -123,6 +123,8 @@ func TestReauthenticate_AMissingPasswordOrCodeSpendsNoGuess(t *testing.T) {
 		if err := f.reauth(FreshAuthProof{Code: "000000"}); !errors.Is(err, errMFAPassword) {
 			t.Fatalf("no password: %v", err)
 		}
+	}
+	for n := 0; n < studioMFAMaxFailures+2; n++ {
 		if err := f.reauth(FreshAuthProof{Password: f.password}); !errors.Is(err, errMFACode) {
 			t.Fatalf("no code: %v", err)
 		}
