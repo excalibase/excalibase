@@ -15,6 +15,8 @@ description = "Verified test fixtures (fake keys/tokens)"
 paths = [
   # Generated test key for fuzz seeds, no real use.
   '''server-go/internal/domain/sshkey_fixed_keys_test\.go''',
+  # Fake key blob the handler test asserts is never returned.
+  '''server-go/internal/handler/ssh_keys_test\.go''',
   '''server-go/internal/vaultclient/integration_test\.go''',
   '''server-go/internal/edgefn/integration_test\.go''',
   '''server-go/internal/storage/postgres/pg_test\.go''',
