@@ -4,7 +4,7 @@
 # a Mongo client's insert, update and delete reach the project's own subjects
 # with the documents decoded, the other project's subjects carry none of it, a
 # collection an owner turned back from FULL has its updates and deletes withheld
-# and counted, and deleting a project removes its watcher. Subscribers of two
+# and counted, and deleting a project stops its watcher. Subscribers of two
 # roles through the engine are not walked here yet: that needs the engine serving
 # document projects (#798, engine #274/#275) and document permission rules.
 # Needs from boot-smoke.sh: c ok ko DOCKER PORT T ORG W TESTS, and mongo, dapi,
@@ -92,10 +92,12 @@ stop_listening "$RA"; stop_listening "$RB"
 
 echo "SKIP subscribers through the engine (two roles, a foreign project): the engine does not serve document projects to the platform yet, so nothing here stands in for them"
 
-echo "== documentdb realtime: deleting the project removes its document watcher"
-del=$(dapi -X DELETE "$DAPI/provision/$RB/" -o /dev/null -w '%{http_code}')
-[ "$del" = 202 ] || ko "deleting $RB answered $del"
-# An unreachable engine also lists nothing, so the surviving project's watcher must still be listed.
-gone() { [ -z "$($DOCKER ps -aq --filter name="$(docwatcher_of "$RB")")" ] && [ -n "$($DOCKER ps -q --filter name="$(docwatcher_of "$RA")")" ]; }
-for i in $(seq 40); do gone && break; sleep 3; done
-gone && ok "a deleted project's document watcher is gone, the other's still runs" || ko "$(docwatcher_of "$RB") outlived its project, or $(docwatcher_of "$RA") stopped"
+echo "== documentdb realtime: deleting the project stops its document watcher"
+# Deletion keeps a grace period (documentdb-journey.sh): the project stops now and is removed later.
+dapi -X PATCH "$DAPI/provision/$RB/deletion-protection" -d '{"enabled":false}' -o /dev/null
+del=$(dapi -X DELETE "$DAPI/provision/$RB/" -d '{}' -o /dev/null -w '%{http_code}')
+case "$del" in 2*) ;; *) ko "deleting $RB answered $del" ;; esac
+wait_status "$RB" PENDING_DELETION >/dev/null
+running() { $DOCKER ps -q --filter name="$(docwatcher_of "$1")"; }
+[ -z "$(running "$RB")" ] && [ -n "$(running "$RA")" ] \
+  && ok "a deleted project's document watcher stopped, the other's still runs" || ko "$(docwatcher_of "$RB") outlived its project, or $(docwatcher_of "$RA") stopped"
