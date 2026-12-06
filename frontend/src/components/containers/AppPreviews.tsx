@@ -93,7 +93,7 @@ function Card({ projectId, appId, canDevelop, canAdmin }: Props) {
       {data && (
         <>
           <p className="text-xs text-text-tertiary">
-            A preview runs a pull request&apos;s code at its own hard-to-guess link, kept out of search engines. It gets none
+            A preview runs a pull request&apos;s code at its own hard-to-guess link. It gets none
             of this app&apos;s variables unless listed under Preview variables, and never the production database. A pull
             request from a fork never gets one.
           </p>
