@@ -8,6 +8,8 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 )
 
+const errWithCauseFormat = "%w: %v"
+
 // FreshAuthProof is what a signed-in person shows again before a sensitive
 // change: the password, and a code or recovery code when two-step sign-in is on.
 type FreshAuthProof struct {
@@ -25,7 +27,7 @@ func (h *AuthHandler) recheckPassword(r *http.Request, user *domain.User, passwo
 	taken, err := h.loginGuard.Attempt(ctx, key)
 	if err != nil {
 		// A password that cannot be counted is not checked: guesses must stay bounded.
-		return fmt.Errorf("%w: %v", errMFAUnavailable, err)
+		return fmt.Errorf(errWithCauseFormat, errMFAUnavailable, err)
 	}
 	if !taken.Allowed {
 		return errMFALocked

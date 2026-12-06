@@ -90,7 +90,7 @@ func (h *SSHKeysHandler) challenge(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, map[string]any{
 		"challenge": challenge.Text, "namespace": domain.SSHKeyAddNamespace,
-		"fingerprint": challenge.Fingerprint, "expiresAt": challenge.ExpiresAt,
+		"fingerprint": challenge.Fingerprint, jsonExpiresAt: challenge.ExpiresAt,
 	})
 }
 

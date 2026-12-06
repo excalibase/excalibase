@@ -150,6 +150,13 @@ func TestSSHKeyAdd_ProvesTheCallerAgainThenRegistersTheKey(t *testing.T) {
 			t.Fatalf("%q in the answer: %s", secret, rec.Body)
 		}
 	}
+}
+
+func TestSSHKeyAdd_IsAuditedByFingerprintAndMailed(t *testing.T) {
+	h := newSSHKeysHarness()
+	if rec := h.post("/", addBody("")); rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d %s", rec.Code, rec.Body)
+	}
 	if len(h.audit.entries) != 1 {
 		t.Fatalf("audit entries = %d", len(h.audit.entries))
 	}

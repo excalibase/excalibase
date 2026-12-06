@@ -128,6 +128,6 @@ func (h *SSHKeysHandler) auditKey(r *http.Request, action, userID string, key *s
 		Details: string(details), IPAddress: clientIP(r), Timestamp: &now, UserID: userID,
 	}
 	if err := h.audit.LogAudit(r.Context(), entry); err != nil {
-		log.Printf("ERROR: audit %s on %s: %v", action, key.ID, err)
+		log.Printf(auditFailureFormat, action, key.ID, err)
 	}
 }
