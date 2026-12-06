@@ -1454,6 +1454,8 @@ A function answer typed `text/html`, `application/xhtml+xml` or `image/svg+xml` 
 
 ## 6.5f. Previews of apps: variables and network (EXC-660, `FEATURE_APPPREVIEWS`, off by default)
 
+What a preview is, its modes, limits, lifetime and removal are in [`docs/app-previews.md`](docs/app-previews.md).
+
 A preview runs a pull request's code, so it is treated as untrusted.
 
 - Variables: a preview starts with none of the production app's variables. An Admin lists each one in Studio

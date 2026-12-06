@@ -175,3 +175,38 @@ func TestBuildReadReplicaCluster_OnlyTheReadOnlyLoginMayConnectWithAPassword(t *
 		t.Errorf("the read-only login is not admitted: %v", lines)
 	}
 }
+
+// A promoted cluster is the same cluster with the replica switch off and the owner's and app's password
+// logins back: CloudNativePG promotes it on the switch alone, and nothing about the bootstrap changes.
+func TestBuildReadReplicaCluster_PromotedSwitchesTheReplicaOffAndRestoresTheLogins(t *testing.T) {
+	opts := replicaOpts()
+	opts.Promoted = true
+	obj, err := BuildReadReplicaCluster(opts)
+	if err != nil {
+		t.Fatalf("BuildReadReplicaCluster: %v", err)
+	}
+	spec := replicaSpec(t, obj)
+	replica := spec["replica"].(map[string]interface{})
+	if replica["enabled"] != false || replica["source"] != replicaTestSource {
+		t.Errorf("replica block: %v", replica)
+	}
+	if base := spec["bootstrap"].(map[string]interface{})["pg_basebackup"].(map[string]interface{}); base["source"] != replicaTestSource {
+		t.Errorf("the bootstrap changed: %v", base)
+	}
+	lines, _, _ := clusterPgHBA(obj)
+	for _, line := range lines {
+		if strings.HasSuffix(line, " all reject") && strings.Contains(line, " app ") {
+			t.Errorf("a promoted database still rejects its app login: %q", line)
+		}
+	}
+	if !slices.ContainsFunc(lines, func(line string) bool {
+		return strings.Contains(line, " app ") && strings.HasSuffix(line, "scram-sha-256")
+	}) {
+		t.Errorf("a promoted database has no password line for its app login: %v", lines)
+	}
+	replicaObj, _ := BuildReadReplicaCluster(replicaOpts())
+	replicaLines, _, _ := clusterPgHBA(replicaObj)
+	if slices.Equal(lines, replicaLines) {
+		t.Error("promoted and streaming clusters render the same logins")
+	}
+}

@@ -1,4 +1,5 @@
 import type { Deploy, PreDeployRun, RollbackOutcome, StrategyReport } from '../../api/apps';
+import { SwitchBackButton, warmDeployId } from './SwitchBackButton';
 
 const ROLLBACK_HEADLINE: Record<RollbackOutcome, string> = {
   'previous-kept': 'Your previous deploy is still serving. The new copies were removed.',
@@ -37,6 +38,9 @@ function strategyLine(strategy: StrategyReport): string {
       const until = strategy.standbyUntil
         ? ` until ${new Date(strategy.standbyUntil).toLocaleTimeString()}`
         : '';
+      if (strategy.switchedBackAt) {
+        return `Blue-green: traffic was switched back to this version. The version before it stays warm${until}, so you can switch again.`;
+      }
       return `Blue-green: all traffic moved to the new version at once. The old version stays warm${until}; it will be billed while it runs once surge billing is on.`;
     }
     case 'preparing':
@@ -121,6 +125,7 @@ export function DeployReportPanel({ deploy }: { readonly deploy: Deploy }) {
           {strategy}
         </p>
       )}
+      {warmDeployId(deploy) && <SwitchBackButton deploy={deploy} />}
       {run && run.status !== 'running' && (
         <>
           <p

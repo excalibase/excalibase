@@ -116,6 +116,10 @@ type StrategyReport struct {
 	Kind         string     `json:"kind"`
 	Phase        string     `json:"phase,omitempty"`
 	StandbyUntil *time.Time `json:"standbyUntil,omitempty"`
+	// StandbyDeployID is the deploy whose copies stay warm in the other slot: the one a switch back goes to.
+	StandbyDeployID string `json:"standbyDeployId,omitempty"`
+	// SwitchedBackAt is when a customer sent traffic back to this deploy inside its standby window.
+	SwitchedBackAt *time.Time `json:"switchedBackAt,omitempty"`
 	// Unavailable is why the deploy ran as a rolling update although the app asked for a strategy.
 	Unavailable string `json:"unavailable,omitempty"`
 }

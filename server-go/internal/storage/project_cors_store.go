@@ -24,3 +24,12 @@ type ProjectCorsEditor interface {
 	// ReleaseAppCorsOrigins removes the origins appID added, answering them.
 	ReleaseAppCorsOrigins(ctx context.Context, projectID, appID string) (released []string, err error)
 }
+
+// CorsOwner is one owner key (an app or a preview) that holds origins on a project's CORS list.
+type CorsOwner struct{ ProjectID, Owner string }
+
+// CorsOwnerLister reads which owners hold origins, across projects.
+type CorsOwnerLister interface {
+	// ListOwners answers every owner key that starts with prefix.
+	ListOwners(ctx context.Context, prefix string) ([]CorsOwner, error)
+}

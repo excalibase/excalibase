@@ -3,10 +3,12 @@ package sitebuilds
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/gitprovider"
 	"github.com/excalibase/provisioning-poc/internal/sites"
 )
@@ -136,11 +138,69 @@ func (e *execution) reportAppPreview(ctx context.Context, result outcome) {
 			log.Printf("app build %s: record the preview ready: %v", build.ID, err)
 			return
 		}
-		service.postAppStatus(ctx, build, gitprovider.StatusSuccess, preview.URL(), "Preview deployed")
+		description := "Preview deployed"
+		if err := service.grantAppPreviewAccess(ctx, build); err != nil {
+			log.Printf("app build %s: set the preview's API access: %v", build.ID, err)
+			if !errors.Is(err, apppreviews.ErrRemoving) && !errors.Is(err, apppreviews.ErrNotFound) {
+				description = apiAccessNotApplied
+			}
+		}
+		service.postAppStatus(ctx, build, gitprovider.StatusSuccess, preview.URL(), description)
+		return
+	}
+	if service.dropPreviewOfDisconnectedApp(ctx, build) {
+		service.postAppStatus(ctx, build, gitprovider.StatusFailure, "", publicFailure(result.kind))
 		return
 	}
 	if err := previews.Fail(ctx, build.ProjectID, build.PreviewID, result.reason); err != nil {
 		log.Printf("app build %s: record the failed preview: %v", build.ID, err)
 	}
 	service.postAppStatus(ctx, build, gitprovider.StatusFailure, "", publicFailure(result.kind))
+}
+
+// apiAccessNow is whether the app's connection, as it stands now, gives this build's preview API access. The snapshot the
+// build was queued with only says whether it came from a fork: an Admin who switched the option off since must win.
+func (s *Service) apiAccessNow(ctx context.Context, build *Build) (bool, error) {
+	connection, err := s.store.GetAppConnection(ctx, build.ProjectID, build.AppID)
+	if err != nil {
+		return false, err
+	}
+	return connection != nil && connection.Previews.APIAccess && build.Preview != nil && !build.Preview.FromFork, nil
+}
+
+// grantAppPreviewAccess lists the deployed preview's origin on the project's CORS list when the connection says so now,
+// and takes it off when not. The setting is read again after the add: one switched off meanwhile has its grant taken
+// back, so a deploy already in flight cannot outlive the Admin's choice. An error means the preview serves without it.
+func (s *Service) grantAppPreviewAccess(ctx context.Context, build *Build) error {
+	previews := s.apps.Previews
+	allow, err := s.apiAccessNow(ctx, build)
+	if err != nil {
+		return fmt.Errorf("read the app's preview settings: %w", err)
+	}
+	if err := previews.AllowAPIAccess(ctx, build.ProjectID, build.AppID, build.PreviewID, allow); err != nil || !allow {
+		return err
+	}
+	still, err := s.apiAccessNow(ctx, build)
+	if err == nil && still {
+		return nil
+	}
+	return errors.Join(err, previews.AllowAPIAccess(ctx, build.ProjectID, build.AppID, build.PreviewID, false))
+}
+
+// apiAccessNotApplied is what a deployed preview's commit says when its API access could not be set: the class, never
+// the store's own words.
+const apiAccessNotApplied = "Preview deployed; API access was not applied, see the project's CORS list"
+
+// dropPreviewOfDisconnectedApp removes the app's previews when its connection is gone: a build refused for that has no app
+// to serve, and a failed row would sit until the sweep. It says whether they are gone; if not, the preview is failed as any other.
+func (s *Service) dropPreviewOfDisconnectedApp(ctx context.Context, build *Build) bool {
+	connection, err := s.store.GetAppConnection(ctx, build.ProjectID, build.AppID)
+	if err != nil || connection != nil {
+		return false
+	}
+	if err := s.apps.Previews.RemoveAllOf(ctx, build.ProjectID, build.AppID); err != nil {
+		log.Printf("app build %s: remove the preview of a disconnected app: %v", build.ID, err)
+		return false
+	}
+	return true
 }

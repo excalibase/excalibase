@@ -552,3 +552,17 @@ func (s *FileSystemStore) CreateReplicaWithinLimit(replica *domain.DatabaseInsta
 }
 
 var _ ReplicaAdmitter = (*FileSystemStore)(nil)
+
+// PromoteReplica makes a running replica a standalone primary. See ReplicaPromoter.
+func (s *FileSystemStore) PromoteReplica(projectID string, promotion Promotion, maxProjects int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	promoted, err := AdmitPromotion(s.cache, projectID, promotion, maxProjects)
+	if err != nil {
+		return err
+	}
+	return s.write(promoted)
+}
+
+var _ ReplicaPromoter = (*FileSystemStore)(nil)

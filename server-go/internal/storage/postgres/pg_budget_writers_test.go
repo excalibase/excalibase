@@ -26,7 +26,9 @@ var admittedWriters = map[string]string{
 	"storage/postgres/pg_instances_no_database.go:recordChoices":          "admits the database being added",
 	"storage/postgres/pg_budget.go:EnsureFunctionsRuntime":                "admits the functions runtime",
 	"apphost/postgres_store.go:insert":                                    "admits the new app, or the hidden app of a preview",
-	"apphost/postgres_store.go:Update":                                    "admits a replica, tier or disk change",
+	"apphost/postgres_store.go:Update":                                    "admits a replica, tier or disk change, through updateAppInTx",
+	"apphost/postgres_store.go:updateAppInTx":                             "is the app write: admits the change's growth, then writes the record",
+	"apphost/postgres_deploy_store.go:RecordSwitch":                       "writes a switch back's app record through updateAppInTx, which admits it",
 	"apphost/postgres_store.go:Transition":                                "admits a status that starts the app again",
 	"apphost/postgres_deploy_store.go:RecordResize":                       "admits the size a plan change gives the app",
 }
@@ -34,6 +36,7 @@ var admittedWriters = map[string]string{
 var neverGrowWriters = map[string]string{
 	"storage/postgres/pg_instances_copies.go:UpdateCopiesIfStatus":          "records the copies a change already admitted through ReserveDatabaseSize; the reservation is held first and put back if this fails",
 	"storage/postgres/pg_instances_copies.go:FillCopiesIfUnset":             "records the copies the cluster already runs on a row that had none; the reservation was recorded when the cluster was sized",
+	"storage/postgres/pg_replica_promote.go:recordPromotionBackup":          "writes backup settings in the promotion's own transaction, not size",
 	"storage/postgres/pg_instances.go:RecordRollbackRetry":                  "writes the rollback log and failure text",
 	"storage/postgres/pg_instances.go:UpdateParametersIfStatus":             "writes Postgres parameters, not size",
 	"storage/postgres/pg_instances.go:BeginDeletion":                        "moves a project towards deletion, which releases",
@@ -59,7 +62,7 @@ var neverGrowWriters = map[string]string{
 
 // writerCalls are the functions that hold the SQL: a function that calls one is a writer too,
 // even though no statement appears in its own body.
-var writerCalls = map[string]bool{"insertInstance": true, "updateInstance": true}
+var writerCalls = map[string]bool{"insertInstance": true, "updateInstance": true, "updateAppInTx": true}
 
 var writerStatements = []string{"INSERT INTO database_instances", "UPDATE database_instances", "INSERT INTO apps", "UPDATE apps"}
 
@@ -191,25 +194,61 @@ var mustAdmit = map[string]bool{
 	"storage/postgres/pg_projects.go:UpdateDatabase":                      true,
 	"apphost/postgres_store.go:insert":                                    true,
 	"apphost/postgres_store.go:Update":                                    true,
+	"apphost/postgres_store.go:updateAppInTx":                             true,
 	"apphost/postgres_store.go:Transition":                                true,
+	"apphost/postgres_deploy_store.go:RecordSwitch":                       true,
+	"apphost/postgres_deploy_store.go:AdmitSwitch":                        true,
 	"apphost/postgres_deploy_store.go:Create":                             true,
 	"apphost/postgres_deploy_store.go:RecordResize":                       true,
 }
 
 var admissionCalls = map[string]bool{"Admit": true, "admitApp": true, "admitInsert": true, "admitStatusChange": true, "admitDiskChange": true, "admitDeploy": true, "admitResize": true, "updateAdmitted": true, "admitAddedDatabase": true}
 
+// admittingHelpers are shared writers that hold the gate call for their callers. A caller counts as reaching the
+// gate through one only while the helper itself calls the gate, so removing it from the helper fails the helper and
+// every function that relied on it.
+var admittingHelpers = map[string]string{
+	"updateAppInTx": "apphost/postgres_store.go:updateAppInTx",
+}
+
 func TestEveryAdmittingWriterReallyCallsTheGate(t *testing.T) {
-	calls := map[string]bool{}
+	direct, viaHelper := map[string]bool{}, map[string]bool{}
 	for _, file := range productionFiles(t) {
-		for name := range callersIn(t, file) {
-			calls[trimPath(file)+":"+name] = true
+		for name := range callersIn(t, file, isAdmissionCall) {
+			direct[trimPath(file)+":"+name] = true
+		}
+		for name := range callersIn(t, file, callsAdmittingHelper) {
+			viaHelper[trimPath(file)+":"+name] = true
 		}
 	}
 	for key := range mustAdmit {
-		if !calls[key] {
-			t.Errorf("%s no longer calls the plan budget gate", key)
+		if direct[key] {
+			continue
+		}
+		if viaHelper[key] && helpersAdmit(direct) {
+			continue
+		}
+		t.Errorf("%s no longer calls the plan budget gate, directly or through an admitting helper", key)
+	}
+}
+
+// helpersAdmit is true while every admitting helper itself calls the gate.
+func helpersAdmit(direct map[string]bool) bool {
+	for _, key := range admittingHelpers {
+		if !direct[key] {
+			return false
 		}
 	}
+	return true
+}
+
+func callsAdmittingHelper(node ast.Node) bool {
+	call, ok := node.(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	name, ok := call.Fun.(*ast.Ident)
+	return ok && admittingHelpers[name.Name] != ""
 }
 
 func isAdmissionCall(node ast.Node) bool {
@@ -226,7 +265,7 @@ func isAdmissionCall(node ast.Node) bool {
 	return false
 }
 
-func callersIn(t *testing.T, file string) map[string]bool {
+func callersIn(t *testing.T, file string, match func(ast.Node) bool) map[string]bool {
 	t.Helper()
 	source, err := os.ReadFile(file)
 	if err != nil {
@@ -243,7 +282,7 @@ func callersIn(t *testing.T, file string) map[string]bool {
 			continue
 		}
 		ast.Inspect(function.Body, func(node ast.Node) bool {
-			if isAdmissionCall(node) {
+			if match(node) {
 				out[function.Name.Name] = true
 			}
 			return true

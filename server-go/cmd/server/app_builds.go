@@ -21,6 +21,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/excalibase/provisioning-poc/internal/trust"
 	"github.com/excalibase/provisioning-poc/internal/vaultclient"
 )
@@ -54,6 +55,8 @@ type appPreviewArgs struct {
 	route apphost.Route
 	// standing refuses a preview of a project that is suspended or going away; required, as a missing one would let a late push outlive its project's stop.
 	standing apppreviews.Standing
+	// origins is the project's CORS list, where a preview with API access has its address listed; required.
+	origins apppreviews.Origins
 	// leadership picks the one replica that sweeps idle previews and finishes removals that stopped half way.
 	leadership *service.Leadership
 }
@@ -150,11 +153,11 @@ func newAppPreviews(cfg config.AppConfig, args appBuildArgs) (*apppreviews.Servi
 	if args.vault == nil {
 		return nil, errors.New("previews of apps need the vault: a preview's own secrets are kept there")
 	}
-	if previews.apps == nil || previews.limits == nil || args.deploys == nil || previews.gate == nil || previews.leadership == nil || previews.standing == nil {
-		return nil, errors.New("previews of apps need the app store, the plan's limits, the deploy service, the trust gate, the project standing and a sweep leader: a missing gate would let every account run a pull request's code, and a missing leader would leave idle previews running")
+	if previews.apps == nil || previews.limits == nil || args.deploys == nil || previews.gate == nil || previews.leadership == nil || previews.standing == nil || previews.origins == nil {
+		return nil, errors.New("previews of apps need the app store, the plan's limits, the deploy service, the trust gate, the project standing, the project's CORS list and a sweep leader: a missing gate would let every account run a pull request's code, and a missing leader would leave idle previews running")
 	}
 	service := apppreviews.NewService(apppreviews.NewPostgresStore(args.platformDB), previews.apps, args.deploys, previews.limits,
-		apppreviews.Options{Route: previews.route, MaxInstall: cfg.AppBuild.MaxPreviews, Gate: previews.gate, Standing: previews.standing,
+		apppreviews.Options{Route: previews.route, MaxInstall: cfg.AppBuild.MaxPreviews, Gate: previews.gate, Standing: previews.standing, Origins: previews.origins,
 			Lifetime: time.Duration(cfg.AppBuild.PreviewTTLDays) * 24 * time.Hour})
 	// An app's previews refer to it, so deleting the app removes them first.
 	args.deploys.SetPreviewRemover(service)
@@ -227,4 +230,14 @@ func sweepSpoolEntry(dir string, entry fs.DirEntry, cutoff time.Time) {
 	if err := os.RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
 		log.Printf("WARN: app build spool: remove %s: %v", entry.Name(), err)
 	}
+}
+
+// projectCorsList is the platform store as the previews' CORS list (it edits origins and lists their owners), or nil when
+// it cannot; previews of apps then refuse to boot.
+func projectCorsList(sqlStore storage.PlatformStore) apppreviews.Origins {
+	origins, ok := sqlStore.(apppreviews.Origins)
+	if !ok {
+		return nil
+	}
+	return origins
 }

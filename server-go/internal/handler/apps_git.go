@@ -103,11 +103,27 @@ func (h *AppGitHandler) disconnect(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if err := h.builds.DisconnectApp(r.Context(), projectID, appID); err != nil {
+	// A disconnect also removes the app's previews, so it is on record on the attempt and again with its outcome.
+	h.auditDisconnect(r, appID, removalRequested)
+	err := h.builds.DisconnectApp(r.Context(), projectID, appID)
+	h.auditDisconnect(r, appID, disconnectOutcome(err))
+	if err != nil {
 		writeAppGitError(w, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// disconnectOutcome is how a disconnect ended: done, refused because nothing was connected, or failed.
+func disconnectOutcome(err error) string {
+	switch {
+	case err == nil:
+		return removalRemoved
+	case errors.Is(err, sitebuilds.ErrNotConnected), errors.Is(err, apphost.ErrAppNotFound):
+		return removalRefused
+	default:
+		return removalFailed
+	}
 }
 
 func (h *AppGitHandler) signIn(w http.ResponseWriter, r *http.Request) {

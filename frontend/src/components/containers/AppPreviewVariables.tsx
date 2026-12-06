@@ -51,7 +51,7 @@ function Editor({ projectId, appId, canAdmin }: Props) {
     setValue('');
   };
   return (
-    <section className="space-y-2" data-testid="app-preview-variables">
+    <section id="app-preview-variables" className="space-y-2" data-testid="app-preview-variables">
       <h4 className="text-sm font-semibold text-text-primary">Preview variables</h4>
       <p className="text-xs text-amber-400">
         A preview runs a pull request&apos;s code, so it gets none of this app&apos;s variables

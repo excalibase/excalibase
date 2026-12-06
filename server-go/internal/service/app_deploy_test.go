@@ -41,6 +41,7 @@ func newDeployTestService(t *testing.T, app *apphost.App) (*AppDeployService, *f
 	t.Helper()
 	appStore := newFakeAppStoreForDeploy(app)
 	deployStore := newFakeDeployStore()
+	deployStore.appStore = appStore
 	kube := k8s.NewMockClient()
 	instances := fakestore.NewInstances()
 	instances.Items[app.ProjectID] = &domain.DatabaseInstance{

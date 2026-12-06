@@ -22,6 +22,9 @@ import (
 // pg_hba line for it, its password in a Secret, and a policy that lets the replica's namespace reach the
 // database port. Everything here is named by the replica, so removing one replica leaves the others.
 
+// StreamingRolePrefix starts the name of every replication login a source holds for its replicas.
+const StreamingRolePrefix = replicaRolePrefix
+
 const (
 	replicaRolePrefix    = "replica_"
 	maxReplicaIDLength   = 40

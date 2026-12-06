@@ -156,6 +156,25 @@ func (s *Store) ReleaseAppCorsOrigins(ctx context.Context, projectID, appID stri
 	return released, err
 }
 
+// ListOwners answers every owner key starting with prefix that holds origins, with its project.
+func (s *Store) ListOwners(ctx context.Context, prefix string) ([]storage.CorsOwner, error) {
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT project_id, owner FROM project_cors_settings, jsonb_object_keys(app_origins) AS owner WHERE left(owner, length($1)) = $1`, prefix)
+	if err != nil {
+		return nil, fmt.Errorf("list cors owners: %w", err)
+	}
+	defer rows.Close()
+	var found []storage.CorsOwner
+	for rows.Next() {
+		var owner storage.CorsOwner
+		if err := rows.Scan(&owner.ProjectID, &owner.Owner); err != nil {
+			return nil, fmt.Errorf("read a cors owner: %w", err)
+		}
+		found = append(found, owner)
+	}
+	return found, rows.Err()
+}
+
 func removeOrigin(row *corsRow, origin string) bool {
 	index := slices.Index(row.origins, origin)
 	if index < 0 {
@@ -171,4 +190,5 @@ func removeOrigin(row *corsRow, origin string) bool {
 var (
 	_ storage.ProjectCorsStore  = (*Store)(nil)
 	_ storage.ProjectCorsEditor = (*Store)(nil)
+	_ storage.CorsOwnerLister   = (*Store)(nil)
 )

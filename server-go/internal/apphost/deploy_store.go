@@ -43,6 +43,26 @@ type DeployStore interface {
 	// RecordResize adds a finished resize entry and sets the app's recorded
 	// tier to the one it names, in one write and only while the app is resuming.
 	RecordResize(resize *Deploy) error
+	// RecordSwitch writes a switch back (EXC-918) in one transaction: the finished entry for the version that
+	// serves, the retired report of the entry that stopped, and the app record following the version. It refuses
+	// an app that is busy with a pause, resume or deletion, and an app changed since ExpectedVersion
+	// (ErrAppVersionConflict), writing nothing.
+	RecordSwitch(record SwitchRecord) error
+	// AdmitSwitch asks the plan budget whether app, the app as it would follow a version, fits, and writes
+	// nothing. A switch asks it before traffic moves, so a refusal leaves the app as it was. The refusal is a
+	// *planbudget.Refusal.
+	AdmitSwitch(app *App) error
+}
+
+// SwitchRecord is everything a switch back writes.
+type SwitchRecord struct {
+	Entry *Deploy
+	// RetiredID and RetiredReport are the entry that stopped serving and its report afterwards; empty writes none.
+	RetiredID     string
+	RetiredReport *DeployReport
+	// App is the app as it is once it follows the version that serves, written at ExpectedVersion.
+	App             *App
+	ExpectedVersion int
 }
 
 var _ DeployStore = (*PostgresDeployStore)(nil)

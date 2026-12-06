@@ -34,6 +34,8 @@ const (
 	OperationRollbackRetry     ProjectOperation = "rollback retry"
 	// OperationWatcherRestart redeploys a running project's CDC watcher onto a renewed certificate.
 	OperationWatcherRestart ProjectOperation = "watcher restart"
+	// OperationPromote turns a read replica into a standalone primary (EXC-956).
+	OperationPromote ProjectOperation = "replica promotion"
 )
 
 // ErrProjectOperationRunning is what every caller refused the project's

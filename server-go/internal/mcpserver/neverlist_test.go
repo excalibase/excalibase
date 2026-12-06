@@ -40,6 +40,8 @@ var allowedRoutes = []*regexp.Regexp{
 	regexp.MustCompile(`^DELETE /api/projects/[^/]+/sdk-keys/[0-9]+$`),
 	// The built-in templates and what each costs this plan; deploying one hands back generated credentials once, so it stays in Studio.
 	regexp.MustCompile(`^GET /api/projects/[^/]+/app-templates/$`),
+	// Listing a database's read replicas and promoting one by hand (EXC-956); the tool describes the one-way step first.
+	regexp.MustCompile(`^(GET /api/provision/[^/]+/replicas/|POST /api/provision/[^/]+/replicas/[^/]+/promote)$`),
 	regexp.MustCompile(`^GET /api/schema/[^/]+/(tables|relationships)(\?.*)?$`),
 	regexp.MustCompile(`^GET /api/schema/[^/]+/tables/[^/]+/(columns|indexes|checks)(\?.*)?$`),
 	regexp.MustCompile(`^(GET|POST) /api/schema/[^/]+/query(\?.*)?$`),
@@ -85,6 +87,8 @@ var allowedRoutes = []*regexp.Regexp{
 	// A secret variable's value is written to the vault and never read back; no route returns one.
 	regexp.MustCompile(`^PUT /api/projects/[^/]+/apps/[^/]+/secrets/[^/]+$`),
 	regexp.MustCompile(`^POST /api/projects/[^/]+/apps/[^/]+/deploys/[^/]+/redeploy$`),
+	// Switching traffic back to the standby copies of a blue-green deploy: nothing is deployed or deleted.
+	regexp.MustCompile(`^POST /api/projects/[^/]+/apps/[^/]+/switch-back$`),
 	// Custom domains of an app: the user adds the CNAME, the platform checks it.
 	regexp.MustCompile(`^(GET|POST) /api/projects/[^/]+/apps/[^/]+/domains/$`),
 	regexp.MustCompile(`^POST /api/projects/[^/]+/apps/[^/]+/domains/[^/]+/verify$`),

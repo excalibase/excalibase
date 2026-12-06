@@ -23,6 +23,8 @@ const appLimitLockSpace = 378
 // uniqueViolation is the SQLSTATE a duplicate app name raises.
 const uniqueViolation = "23505"
 
+const errMarshalApp = "marshal app: %w"
+
 // PostgresAppStore persists apps in the platform store (the `apps` table).
 //
 // The whole App is stored as a JSON document, the way the edge-function record
@@ -103,7 +105,7 @@ func (s *PostgresAppStore) insert(app *App, maxApps int) error {
 
 	blob, err := json.Marshal(app)
 	if err != nil {
-		return fmt.Errorf("marshal app: %w", err)
+		return fmt.Errorf(errMarshalApp, err)
 	}
 	if err := admitApp(context.Background(), s.budget, tx, app.ProjectID, func(context.Context) (planbudget.Size, error) {
 		return planbudget.ReservedApp(blob)
@@ -243,11 +245,35 @@ func (s *PostgresAppStore) Update(app *App, expectedVersion int) error {
 	}
 	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
 
+	if err := updateAppInTx(tx, s.budget, app, expectedVersion); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// keepOtherWriters puts back what only RecordLifecycleFailure and RecordSuspension write.
+func keepOtherWriters(app *App, failure, suspension []byte) error {
+	app.LifecycleFailure, app.Suspension = nil, nil
+	if len(failure) > 0 {
+		if err := json.Unmarshal(failure, &app.LifecycleFailure); err != nil {
+			return fmt.Errorf("read app lifecycle failure: %w", err)
+		}
+	}
+	if len(suspension) > 0 {
+		if err := json.Unmarshal(suspension, &app.Suspension); err != nil {
+			return fmt.Errorf("read app suspension: %w", err)
+		}
+	}
+	return nil
+}
+
+// updateAppInTx writes the app at expectedVersion inside tx, keeping what only other writers set.
+func updateAppInTx(tx *sql.Tx, budget *planbudget.Gate, app *App, expectedVersion int) error {
 	var version int
 	var createdAt time.Time
 	var status string
 	var failure, suspension, held []byte
-	err = tx.QueryRow(
+	err := tx.QueryRow(
 		`SELECT version, created_at, status, doc->'lifecycleFailure', doc->'suspension', doc FROM apps WHERE project_id = $1 AND id = $2 FOR UPDATE`,
 		app.ProjectID, app.ID).Scan(&version, &createdAt, &status, &failure, &suspension, &held)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -267,27 +293,16 @@ func (s *PostgresAppStore) Update(app *App, expectedVersion int) error {
 	app.CreatedAt = createdAt
 	// Only a finished deploy moves the status; the caller's copy may predate it.
 	app.Status = status
-	// Only RecordLifecycleFailure writes the failure.
-	app.LifecycleFailure = nil
-	if len(failure) > 0 {
-		if err := json.Unmarshal(failure, &app.LifecycleFailure); err != nil {
-			return fmt.Errorf("read app lifecycle failure: %w", err)
-		}
-	}
-	// Only RecordSuspension writes the suspension.
-	app.Suspension = nil
-	if len(suspension) > 0 {
-		if err := json.Unmarshal(suspension, &app.Suspension); err != nil {
-			return fmt.Errorf("read app suspension: %w", err)
-		}
+	if err := keepOtherWriters(app, failure, suspension); err != nil {
+		return err
 	}
 	app.UpdatedAt = time.Now().UTC()
 	blob, err := json.Marshal(app)
 	if err != nil {
-		return fmt.Errorf("marshal app: %w", err)
+		return fmt.Errorf(errMarshalApp, err)
 	}
 
-	if err := admitApp(context.Background(), s.budget, tx, app.ProjectID, func(context.Context) (planbudget.Size, error) {
+	if err := admitApp(context.Background(), budget, tx, app.ProjectID, func(context.Context) (planbudget.Size, error) {
 		return growth(held, blob, status)
 	}); err != nil {
 		return err
@@ -302,7 +317,7 @@ WHERE project_id = $1 AND id = $2`
 		}
 		return fmt.Errorf("update app: %w", err)
 	}
-	return tx.Commit()
+	return nil
 }
 
 // Transition locks the app row before the deploy rows, the same order Finish

@@ -35,6 +35,10 @@ type ReadReplicaOpts struct {
 	StreamingUser  string
 	PasswordSecret string
 	CASecret       string
+	// Promoted renders the cluster as a standalone primary (EXC-956): the replica switch off, which is all
+	// CloudNativePG needs to promote it, and the password logins a replica closes opened again. The bootstrap and
+	// the external cluster stay as they were; nothing streams from the source once the source's login is gone.
+	Promoted bool
 }
 
 const hostnameTopologyKey = "kubernetes.io/hostname"
@@ -61,9 +65,12 @@ func BuildReadReplicaCluster(opts ReadReplicaOpts) (*unstructured.Unstructured, 
 
 	source := opts.SourceInfra.PostgresCluster()
 	spec["bootstrap"] = map[string]interface{}{"pg_basebackup": map[string]interface{}{replicaSourceKey: source}}
-	spec["replica"] = map[string]interface{}{replicaEnabledKey: true, replicaSourceKey: source}
+	spec["replica"] = map[string]interface{}{replicaEnabledKey: !opts.Promoted, replicaSourceKey: source}
 	spec["externalClusters"] = []interface{}{replicaExternalCluster(opts, source)}
 	spec["affinity"] = awayFromSource(source, opts.SourceNamespace)
+	if opts.Promoted {
+		return object, nil
+	}
 	if err := readerOnlyLogins(object, clusterOwner(cluster)); err != nil {
 		return nil, err
 	}

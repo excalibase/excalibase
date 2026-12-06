@@ -85,3 +85,13 @@ func ReplicasFirst(instances []*DatabaseInstance) []*DatabaseInstance {
 	})
 	return ordered
 }
+
+// ReplicaLag is how far a read replica is behind its source (EXC-956), read on the replica itself. Bytes is the WAL
+// the source has sent that the replica has not applied yet; Seconds is how long ago the replica applied the last
+// change it holds, and is zero while Bytes is zero: a source with nothing to write ages that clock for no reason.
+// A replica that is not receiving from its source is not Streaming, and has no lag to report.
+type ReplicaLag struct {
+	Streaming bool    `json:"streaming"`
+	Bytes     int64   `json:"bytes"`
+	Seconds   float64 `json:"seconds"`
+}
