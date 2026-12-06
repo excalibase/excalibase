@@ -347,6 +347,16 @@ type standingStub struct{}
 
 func (standingStub) Serving(context.Context, string) (bool, error) { return true, nil }
 
+type originsStub struct{}
+
+func (originsStub) AddCorsOrigin(context.Context, string, string, string) (bool, []string, error) {
+	return true, nil, nil
+}
+
+func (originsStub) ReleaseAppCorsOrigins(context.Context, string, string) ([]string, error) {
+	return nil, nil
+}
+
 type previewLimitsStub struct{}
 
 func (previewLimitsStub) MaxAppPreviews(context.Context, string) (int, error) { return 1, nil }
@@ -357,7 +367,7 @@ func TestNewAppPreviews_NeedsEveryPieceAndTakesTheInstallCap(t *testing.T) {
 	deploys := service.NewAppDeployService(nil, nil, nil, nil, nil, k8s.AppRenderOptions{})
 	whole := appBuildArgs{deploys: deploys, vault: storedSecretsVault{}, previews: appPreviewArgs{apps: apphost.NewPostgresAppStore(nil), limits: previewLimitsStub{},
 		route: apphost.Route{Domain: "apps.test"}, gate: newTrustGate(cfg, nil, nil),
-		leadership: service.NewLeadership(locktest.NewSource().Lock(appPreviewSweepLockID)), standing: standingStub{}}}
+		leadership: service.NewLeadership(locktest.NewSource().Lock(appPreviewSweepLockID)), standing: standingStub{}, origins: originsStub{}}}
 	if _, err := newAppPreviews(cfg, whole); err != nil {
 		t.Fatalf("a whole set: %v", err)
 	}
@@ -371,6 +381,7 @@ func TestNewAppPreviews_NeedsEveryPieceAndTakesTheInstallCap(t *testing.T) {
 		"no gate":      func(a *appBuildArgs) { a.previews.gate = nil },
 		"no leader":    func(a *appBuildArgs) { a.previews.leadership = nil },
 		"no standing":  func(a *appBuildArgs) { a.previews.standing = nil },
+		"no CORS list": func(a *appBuildArgs) { a.previews.origins = nil },
 		"no vault":     func(a *appBuildArgs) { a.vault = nil },
 	} {
 		broken := whole

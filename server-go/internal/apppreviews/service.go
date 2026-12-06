@@ -175,6 +175,12 @@ type Limits interface {
 	MaxAppPreviews(ctx context.Context, projectID string) (int, error)
 }
 
+// Origins is the project's CORS list, where an owner key marks the origins a preview added (storage.ProjectCorsEditor).
+type Origins interface {
+	AddCorsOrigin(ctx context.Context, projectID, origin, owner string) (bool, []string, error)
+	ReleaseAppCorsOrigins(ctx context.Context, projectID, owner string) ([]string, error)
+}
+
 // Options are the install's settings.
 type Options struct {
 	// Route is where apps are served; a preview's address is its app's, so it follows from the app's name.
@@ -183,6 +189,8 @@ type Options struct {
 	MaxInstall int
 	// Gate refuses a limited (unverified) account: a preview runs code from a pull request. Nil allows all.
 	Gate *trust.Gate
+	// Origins is where a preview with API access has its address listed; without it no preview may take API access.
+	Origins Origins
 	// Standing refuses a preview of a project that is suspended or going away. Nil allows all.
 	Standing Standing
 	// Lifetime is how long a preview may go without a push; zero is DefaultLifetime.
@@ -426,6 +434,76 @@ func (s *Service) setExpiry(preview *Preview) {
 	preview.ExpiresAt = &expires
 }
 
+// corsOwner keys the origin a preview adds to the project's CORS list, so the origin is released with the preview.
+func corsOwner(preview *Preview) string { return "app-preview-" + preview.ID }
+
+// ErrNoCorsList is an install that cannot list a preview's address, so it never grants API access.
+var ErrNoCorsList = errors.New("API access for previews is not available: the project's CORS list is not wired")
+
+// AllowAPIAccess lists the preview's exact origin (never a wildcard) on the project's CORS list when allow, and takes
+// it off when not. A preview being removed never takes one, and one that starts to go while the origin is added
+// gives it back, so the origin cannot outlive the preview.
+func (s *Service) AllowAPIAccess(ctx context.Context, projectID, appID, id string, allow bool) error {
+	preview, err := s.store.Get(ctx, projectID, appID, id)
+	if err != nil {
+		return err
+	}
+	if preview == nil {
+		return ErrNotFound
+	}
+	if !allow {
+		return s.releaseOrigin(ctx, preview)
+	}
+	if s.options.Origins == nil {
+		return ErrNoCorsList
+	}
+	if preview.Status == StatusRemoving {
+		return ErrRemoving
+	}
+	if _, _, err := s.options.Origins.AddCorsOrigin(ctx, projectID, preview.URL(), corsOwner(preview)); err != nil {
+		return fmt.Errorf("list the preview's origin on the project's CORS list: %w", err)
+	}
+	again, err := s.store.Get(ctx, projectID, appID, id)
+	if err == nil && again != nil && again.Status != StatusRemoving {
+		return nil
+	}
+	if releaseErr := s.releaseOrigin(ctx, preview); releaseErr != nil {
+		return errors.Join(err, releaseErr)
+	}
+	if err != nil {
+		return err
+	}
+	if again == nil {
+		return ErrNotFound
+	}
+	return ErrRemoving
+}
+
+// WithdrawAPIAccess takes every preview of the app off the project's CORS list now, as an Admin turning API access off
+// expects; the previews stay served. Every one is tried, and a failure is told.
+func (s *Service) WithdrawAPIAccess(ctx context.Context, projectID, appID string) error {
+	previews, err := s.store.List(ctx, projectID, appID)
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, preview := range previews {
+		failures = append(failures, s.releaseOrigin(ctx, preview))
+	}
+	return errors.Join(failures...)
+}
+
+// releaseOrigin takes the preview's origin off the CORS list; one never listed is nothing to release.
+func (s *Service) releaseOrigin(ctx context.Context, preview *Preview) error {
+	if s.options.Origins == nil {
+		return nil
+	}
+	if _, err := s.options.Origins.ReleaseAppCorsOrigins(ctx, preview.ProjectID, corsOwner(preview)); err != nil {
+		return fmt.Errorf("release the preview's CORS origin: %w", err)
+	}
+	return nil
+}
+
 // Usage is how many previews the project holds, those being removed included, and how many its plan allows.
 func (s *Service) Usage(ctx context.Context, projectID string) (used, allowed int, err error) {
 	if used, err = s.store.Count(ctx, projectID); err != nil {
@@ -505,6 +583,9 @@ func (s *Service) finishRemoval(ctx context.Context, preview *Preview) error {
 		} else if err := s.teardown.DeleteApp(ctx, preview.ProjectID, sibling.ID, true); err != nil && !errors.Is(err, apphost.ErrAppNotFound) {
 			return fmt.Errorf("remove the preview's app: %w", err)
 		}
+	}
+	if err := s.releaseOrigin(ctx, preview); err != nil {
+		return err
 	}
 	if err := s.store.Delete(ctx, preview.ProjectID, preview.ID); err != nil && !errors.Is(err, ErrNotFound) {
 		return err

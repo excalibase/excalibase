@@ -11,16 +11,16 @@ Previews are for Kubernetes installs. On a single host the server drops the flag
 
 ## What a preview is
 
-- One per open pull request of the repository an app is connected to, while the app stays connected. A push to the pull
-  request builds again and keeps the same preview and the same link; closing or merging the pull request removes the
-  preview. Only an app with a web address can have previews: an internal app, or one with no port, never gets one.
+- One per open pull request of the repository an app is connected to. A push to the pull request builds again and
+  keeps the same preview and the same link; closing or merging the pull request removes the preview, and so does
+  disconnecting the app from its repository. Only an app with a web address can have previews: an internal app, or one with no port, never gets one.
 - It starts the way its app starts (same port and health check) on the smallest tier, one replica. It gets no disk, no
   pre-deploy command and no database reference from the app.
 - The app's own deploy is never touched. A preview is a hidden app of the project: it is not in the app list and does not
   count toward the plan's app limit, but it does count toward the preview limit (below).
 - Its address is `https://pv-<26 random characters>-<the project id without its proj- prefix>.<apps domain>`. The random
   part is 128 bits, so the link cannot be guessed; anyone who has the link can open the preview, so treat it like a
-  secret link. Previews are not behind a sign-in. Nothing tells search engines to skip a preview yet.
+  secret link. Previews are not behind a sign-in. Every response from a preview host carries `X-Robots-Tag: noindex, nofollow`, set at the edge, so it replaces whatever the preview's own code sends.
 - The pull request's commit shows a status check named `excalibase/preview: <app name>` with the outcome. The link is
   put on the check for private repositories; for public ones only when the Admin opts in to public links.
 
@@ -34,8 +34,7 @@ Per app, in Studio (container page, Previews) or through the API or MCP:
 | `pull-requests` | Each open pull request from the same repository gets one. |
 
 Developer and above set the mode (`PUT /api/projects/{id}/apps/{app}/previews/mode` with `{"mode":"pull-requests"}`).
-Turning previews off stops new ones; the previews that exist go when their pull request closes (while the app stays
-connected), when the sweep reaches them, or when you remove them by hand.
+Turning previews off stops new ones; the previews that exist go when their pull request closes, when the sweep reaches them, or when you remove them by hand.
 
 ## Pull requests from forks never get a preview
 
@@ -62,8 +61,10 @@ Admins (not Developers) can widen what a preview gets. Each change is audited.
 - **Build-visible secrets** (`secrets`). Gives the preview's build the project's build-visible secrets. Every pull request
   of the repository then builds with them and its code can read them.
 - **Public links** (`publicLinks`). Puts the preview link on the commit status of public repositories too.
-- **API access** (`apiAccess`) is stored with the other opt-ins, but nothing applies it to app previews yet: a preview's
-  address is not added to the project's CORS list. Studio says it is stored, not applied yet.
+- **API access** (`apiAccess`). Once a preview has deployed, its exact address (`https://pv-...`, never a wildcard) is
+  added to the project's CORS list, so the pull request's code can call the project's API from a browser. The address is
+  taken off when the preview is removed by any route, and for every preview of the app when the option is switched off
+  (the previews keep running). Turning it on reaches a preview at its next deploy. Pull requests from forks never get one.
 
 Build arguments of the app reach preview builds, and a pull request's Dockerfile can print them. Never put a secret in a
 build argument.
@@ -85,8 +86,9 @@ build argument.
   - Studio: the Remove button on the preview, then confirm.
   - API: `GET /api/projects/{id}/apps/{app}/previews` lists them; `DELETE /api/projects/{id}/apps/{app}/previews/{previewId}`
     removes one (204). It answers 409 while that preview is already being removed, or while the preview's own container is
-    being paused, resumed or deleted; try again shortly. The removal is audited. List and remove keep working after the
-    app is disconnected from its repository; the mode, opt-ins and variables do not.
+    being paused, resumed or deleted; try again shortly. The removal is audited. Disconnecting the app removes all its
+    previews first through this same teardown (audited as `app_git.disconnect`); if one cannot be removed the
+    disconnect fails and can be retried.
   - MCP: `list_app_previews`, `set_app_preview_mode`, `remove_app_preview`. They call the same routes, so the same roles
     apply. No tool changes an opt-in or a variable: those stay with an Admin in Studio.
   A later push to the pull request makes the preview again.
@@ -100,10 +102,3 @@ build argument.
   and build logs, and the MCP `get_logs` tool is not offered on a read-only connection.
 - Plain variable values and build-argument values are not refused but left out of the answer for a Viewer and for a
   read-only token.
-
-## Not built yet
-
-- Disconnecting an app from its repository does not remove its previews. After a disconnect, closing the pull request no
-  longer removes the preview either; the sweep, or Remove, does.
-- API access is stored but not applied (above).
-- Nothing sends a no-index header for a preview.

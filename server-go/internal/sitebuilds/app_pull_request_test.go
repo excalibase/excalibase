@@ -31,6 +31,35 @@ type fakeAppPreviews struct {
 	used, max  int
 	removedIDs []string
 	removeErr  error
+	// apiAccess records AllowAPIAccess by preview id; withdrawn counts WithdrawAPIAccess; removedAll are the apps whose previews all went.
+	apiAccess  map[string]bool
+	withdrawn  int
+	removedAll []string
+	allowErr   error
+}
+
+func (f *fakeAppPreviews) AllowAPIAccess(_ context.Context, _, _, id string, allow bool) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.apiAccess == nil {
+		f.apiAccess = map[string]bool{}
+	}
+	f.apiAccess[id] = allow
+	return f.allowErr
+}
+
+func (f *fakeAppPreviews) WithdrawAPIAccess(context.Context, string, string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.withdrawn++
+	return f.allowErr
+}
+
+func (f *fakeAppPreviews) RemoveAllOf(_ context.Context, _, appID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.removedAll = append(f.removedAll, appID)
+	return f.removeErr
 }
 
 func (f *fakeAppPreviews) List(context.Context, string, string) ([]*apppreviews.Preview, error) {
@@ -458,5 +487,103 @@ func TestAppGone_AProjectThatIsNotServingIsNothingToRetry(t *testing.T) {
 	}
 	if appGone(errors.New("db down")) {
 		t.Error("a database error is not a gone app")
+	}
+}
+
+// A preview takes the project's API access only when an Admin opted in, and a fork never does.
+func TestPreviewBuild_APIAccessFollowsTheOptInAndIsWithdrawnWithoutIt(t *testing.T) {
+	bed, previews := prBed(t, PreviewModePullRequests)
+	openedBuild(t, bed, 40)
+	bed.runAll()
+	if allowed, asked := previews.apiAccess["pv-id-1"]; !asked || allowed {
+		t.Fatalf("with no opt-in the build asked %v (asked %v), want to release", allowed, asked)
+	}
+	bed2, previews2 := prBed(t, PreviewModePullRequests)
+	_ = bed2.store.SaveAppPreviewAccess(context.Background(), testProject, testApp, PreviewAccess{APIAccess: true})
+	openedBuild(t, bed2, 41)
+	bed2.runAll()
+	if !previews2.apiAccess["pv-id-1"] {
+		t.Fatalf("an opted-in preview was not given API access: %v", previews2.apiAccess)
+	}
+}
+
+func TestPreviewBuild_AFailedBuildNeverTakesAPIAccess(t *testing.T) {
+	bed, previews := prBed(t, PreviewModePullRequests)
+	_ = bed.store.SaveAppPreviewAccess(context.Background(), testProject, testApp, PreviewAccess{APIAccess: true})
+	bed.publisher.err = errors.New("push to the registry failed")
+	openedBuild(t, bed, 42)
+	bed.runAll()
+	if allowed := previews.apiAccess["pv-id-1"]; allowed {
+		t.Fatal("a preview that did not deploy was given API access")
+	}
+}
+
+func TestSetAppPreviewAccess_SwitchingAPIAccessOffTakesItFromThePreviewsAtOnce(t *testing.T) {
+	bed, previews := prBed(t, PreviewModePullRequests)
+	ctx := context.Background()
+	if _, err := bed.service.SetAppPreviewAccess(ctx, testProject, testApp, PreviewAccess{APIAccess: true}); err != nil {
+		t.Fatal(err)
+	}
+	if previews.withdrawn != 0 {
+		t.Fatalf("withdrew %d times while turning it on", previews.withdrawn)
+	}
+	if _, err := bed.service.SetAppPreviewAccess(ctx, testProject, testApp, PreviewAccess{PublicLinks: true}); err != nil {
+		t.Fatal(err)
+	}
+	if previews.withdrawn != 1 {
+		t.Fatalf("withdrew %d times, want 1", previews.withdrawn)
+	}
+}
+
+func TestSetAppPreviewAccess_AWithdrawalThatFailsIsTold(t *testing.T) {
+	bed, previews := prBed(t, PreviewModePullRequests)
+	previews.allowErr = errors.New("cors store down")
+	if _, err := bed.service.SetAppPreviewAccess(context.Background(), testProject, testApp, PreviewAccess{}); err == nil {
+		t.Fatal("API access that could not be withdrawn reported success")
+	}
+}
+
+// Disconnecting stops what a connection made: its previews and their hidden apps go with it.
+func TestDisconnectApp_RemovesEveryPreviewOfTheApp(t *testing.T) {
+	bed, previews := prBed(t, PreviewModePullRequests)
+	if err := bed.service.DisconnectApp(context.Background(), testProject, testApp); err != nil {
+		t.Fatal(err)
+	}
+	if len(previews.removedAll) == 0 || previews.removedAll[0] != testApp {
+		t.Fatalf("previews removed for %v", previews.removedAll)
+	}
+	if conn, _ := bed.store.GetAppConnection(context.Background(), testProject, testApp); conn != nil {
+		t.Fatal("the connection stayed")
+	}
+}
+
+func TestDisconnectApp_AnUnremovablePreviewKeepsTheConnectionSoItCanBeRetried(t *testing.T) {
+	bed, previews := prBed(t, PreviewModePullRequests)
+	previews.removeErr = errors.New("cluster unreachable")
+	if err := bed.service.DisconnectApp(context.Background(), testProject, testApp); err == nil {
+		t.Fatal("a disconnect that left previews running reported success")
+	}
+	if conn, _ := bed.store.GetAppConnection(context.Background(), testProject, testApp); conn == nil {
+		t.Fatal("the connection went while a preview stayed: a retry would find nothing to disconnect")
+	}
+}
+
+// A fork's preview, a build with no opt-in and a build with no preview snapshot all release instead of listing.
+func TestGrantAppPreviewAccess_OnlyAnOptedInSameRepositoryPreviewIsListed(t *testing.T) {
+	cases := map[string]struct {
+		preview *PreviewBuild
+		want    bool
+	}{
+		"opted in":    {&PreviewBuild{APIAccess: true}, true},
+		"no opt-in":   {&PreviewBuild{}, false},
+		"fork":        {&PreviewBuild{APIAccess: true, FromFork: true}, false},
+		"no snapshot": {nil, false},
+	}
+	for name, tc := range cases {
+		bed, previews := prBed(t, PreviewModePullRequests)
+		bed.service.grantAppPreviewAccess(context.Background(), &Build{ID: "b1", ProjectID: testProject, AppID: testApp, PreviewID: "pv9", Preview: tc.preview})
+		if got, asked := previews.apiAccess["pv9"], len(previews.apiAccess) == 1; !asked || got != tc.want {
+			t.Errorf("%s: listed %v (asked %v), want %v", name, got, asked, tc.want)
+		}
 	}
 }

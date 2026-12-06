@@ -136,6 +136,7 @@ func (e *execution) reportAppPreview(ctx context.Context, result outcome) {
 			log.Printf("app build %s: record the preview ready: %v", build.ID, err)
 			return
 		}
+		service.grantAppPreviewAccess(ctx, build)
 		service.postAppStatus(ctx, build, gitprovider.StatusSuccess, preview.URL(), "Preview deployed")
 		return
 	}
@@ -143,4 +144,13 @@ func (e *execution) reportAppPreview(ctx context.Context, result outcome) {
 		log.Printf("app build %s: record the failed preview: %v", build.ID, err)
 	}
 	service.postAppStatus(ctx, build, gitprovider.StatusFailure, "", publicFailure(result.kind))
+}
+
+// grantAppPreviewAccess lists the deployed preview's origin on the project's CORS list when the Admin opted in, and takes it
+// off when not; a fork never gets it. A failure is logged: the preview serves either way, just without API access.
+func (s *Service) grantAppPreviewAccess(ctx context.Context, build *Build) {
+	allow := build.Preview != nil && build.Preview.APIAccess && !build.Preview.FromFork
+	if err := s.apps.Previews.AllowAPIAccess(ctx, build.ProjectID, build.AppID, build.PreviewID, allow); err != nil {
+		log.Printf("app build %s: set the preview's API access: %v", build.ID, err)
+	}
 }

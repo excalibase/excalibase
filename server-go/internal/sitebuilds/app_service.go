@@ -133,10 +133,26 @@ func (s *Service) DisconnectApp(ctx context.Context, projectID, appID string) er
 	if s == nil || s.store == nil {
 		return ErrUnavailable
 	}
+	// The previews go first: one that cannot be removed stops the disconnect, so a retry still finds the connection.
+	if err := s.removeAppPreviews(ctx, projectID, appID); err != nil {
+		return err
+	}
 	if err := s.store.DeleteAppConnection(ctx, projectID, appID); err != nil {
 		return err
 	}
-	return s.store.CancelBuilds(ctx, appTarget(projectID, appID), disconnectedReason)
+	if err := s.store.CancelBuilds(ctx, appTarget(projectID, appID), disconnectedReason); err != nil {
+		return err
+	}
+	// A pull request event that opened a preview while the others were going finds no connection now; take it too.
+	return s.removeAppPreviews(ctx, projectID, appID)
+}
+
+// removeAppPreviews removes every preview of the app, through the same teardown as the app's own delete.
+func (s *Service) removeAppPreviews(ctx context.Context, projectID, appID string) error {
+	if !s.appPreviewsWired() {
+		return nil
+	}
+	return s.apps.Previews.RemoveAllOf(ctx, projectID, appID)
 }
 
 // RebuildApp queues a build of the connected branch's head.

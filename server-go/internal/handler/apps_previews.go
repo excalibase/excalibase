@@ -228,3 +228,23 @@ func (h *AppGitHandler) auditPreviewAccess(r *http.Request, appID string, access
 		log.Printf("ERROR: audit app_preview.access.update on %s: %v", appID, err)
 	}
 }
+
+// auditDisconnect records who disconnected an app from its repository, which also removes its previews.
+func (h *AppGitHandler) auditDisconnect(r *http.Request, appID, outcome string) {
+	if h.audit == nil {
+		return
+	}
+	details, err := json.Marshal(map[string]string{auditKeyOutcome: outcome})
+	if err != nil {
+		log.Printf("ERROR: audit app_git.disconnect on %s: %v", appID, err)
+		return
+	}
+	now := time.Now()
+	entry := &domain.AuditEntry{
+		Action: "app_git.disconnect", Resource: "app", ResourceID: appID, ProjectID: chi.URLParam(r, snapshotProjectParam),
+		Details: string(details), IPAddress: clientIP(r), Timestamp: &now, UserID: actorID(r),
+	}
+	if err := h.audit.LogAudit(r.Context(), entry); err != nil {
+		log.Printf("ERROR: audit app_git.disconnect on %s: %v", appID, err)
+	}
+}

@@ -51,12 +51,12 @@ func (s storeTeardown) DeleteApp(_ context.Context, projectID, appID string, _ b
 	return s.apps.Delete(projectID, appID)
 }
 
-func newAppPreviews(db *sql.DB, apps *apphost.PostgresAppStore, perProject int) *apppreviews.Service {
+func newAppPreviews(db *sql.DB, origins apppreviews.Origins, apps *apphost.PostgresAppStore, perProject int) *apppreviews.Service {
 	if perProject == 0 {
 		perProject = 3
 	}
 	return apppreviews.NewService(apppreviews.NewPostgresStore(db), apps, storeTeardown{apps}, previewLimits{perProject},
-		apppreviews.Options{Route: apphost.Route{Domain: "apps.test"}, MaxInstall: 100_000})
+		apppreviews.Options{Route: apphost.Route{Domain: "apps.test"}, MaxInstall: 100_000, Origins: origins})
 }
 
 // AddApp makes an app in project, as the apps API would, and answers its id.
@@ -86,6 +86,16 @@ func (h *Harness) ConnectApp(appID string, settings sitebuilds.AppSettings) *sit
 		h.t.Fatalf("connect the app: %v", err)
 	}
 	return result
+}
+
+// CorsOrigins is the project's CORS list now.
+func (h *Harness) CorsOrigins(project string) []string {
+	h.t.Helper()
+	origins, err := h.db.GetCorsOrigins(context.Background(), project)
+	if err != nil {
+		h.t.Fatalf("read the CORS list: %v", err)
+	}
+	return origins
 }
 
 // SQL is the platform database the harness runs on, for staging rows a test needs.

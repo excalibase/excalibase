@@ -211,12 +211,12 @@ type Options struct {
 }
 
 // appSupportFor wires the apps a harness builds, and the previews of them when the options ask.
-func appSupportFor(db *sql.DB, appStore *apphost.PostgresAppStore, options Options, limits fixedLimits, files gitprovider.FileChecker) (sitebuilds.AppSupport, *apppreviews.Service) {
+func appSupportFor(db *sql.DB, origins apppreviews.Origins, appStore *apphost.PostgresAppStore, options Options, limits fixedLimits, files gitprovider.FileChecker) (sitebuilds.AppSupport, *apppreviews.Service) {
 	support := sitebuilds.AppSupport{Apps: appStore, Limits: limits, Files: files, Flags: appFlags(options.AppsOn, options.AppPreviews)}
 	if !options.AppPreviews {
 		return support, nil
 	}
-	previews := newAppPreviews(db, appStore, options.MaxAppPreviews)
+	previews := newAppPreviews(db, origins, appStore, options.MaxAppPreviews)
 	support.Previews = previews
 	return support, previews
 }
@@ -274,7 +274,7 @@ func New(t *testing.T, options Options) *Harness {
 	}
 	limits := fixedLimits{limits: options.Limits, app: options.AppLimits}
 	appStore := apphost.NewPostgresAppStore(db.DB())
-	appSupport, appPreviews := appSupportFor(db.DB(), appStore, options, limits, client)
+	appSupport, appPreviews := appSupportFor(db.DB(), db, appStore, options, limits, client)
 	service := sitebuilds.NewService(store, client, siteService, limits, memorySecrets{values: options.Secrets}, serviceOptions)
 	service.EnableApps(appSupport)
 	runner := newFakeRunner(t)

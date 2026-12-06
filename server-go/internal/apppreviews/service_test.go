@@ -36,9 +36,11 @@ type fakeStore struct {
 	listed      []*Preview
 	counted     int
 	// claimRefused answers a user removal's claim; released records the claims given back.
-	claimRefused  error
-	released      []string
-	expired       []string
+	claimRefused error
+	released     []string
+	expired      []string
+	// getSeq answers the next Gets in order, then the other fields answer.
+	getSeq        []*Preview
 	listErr       error
 	removalClaims []string
 	releaseErr    error
@@ -85,6 +87,11 @@ func (f *fakeStore) Open(_ context.Context, preview *Preview, maxPerProject, max
 	return preview, f.openErr
 }
 func (f *fakeStore) Get(_ context.Context, _, appID, id string) (*Preview, error) {
+	if len(f.getSeq) > 0 {
+		next := f.getSeq[0]
+		f.getSeq = f.getSeq[1:]
+		return next, nil
+	}
 	if f.getByID != nil {
 		if held := f.getByID[id]; held != nil && held.AppID == appID {
 			return held, nil

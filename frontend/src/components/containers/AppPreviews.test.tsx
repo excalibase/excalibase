@@ -280,7 +280,8 @@ describe('AppPreviews', () => {
     vi.mocked(api.put).mockResolvedValue({ data: overview({ apiAccess: true }) } as never);
     renderCard({ canAdmin: true });
     const box = await screen.findByRole('checkbox', { name: /call this project/ });
-    expect(screen.getByText(/Stored, not applied yet/)).toBeTruthy();
+    expect(screen.getByText(/reach the production API/)).toBeTruthy();
+    expect(screen.getByText(/kept out of search engines/)).toBeTruthy();
     await userEvent.setup().click(box);
     await waitFor(() =>
       expect(api.put).toHaveBeenCalledWith(`${BASE}/access`, { secrets: false, apiAccess: true, publicLinks: false }),

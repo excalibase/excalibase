@@ -42,6 +42,9 @@ const (
 	// denyWebSocketSnippet refuses any protocol switch before the request reaches the app:
 	// an Upgrade header of any kind (websocket, h2c and every tunnel a client names) and a
 	// CONNECT, which HTTP/2 WebSockets use. Naming only "websocket" left a free tunnel.
+	// noindexSnippet keeps a pull request preview's link out of search indexes whatever its code answers: it replaces
+	// any X-Robots-Tag the app sets, as the sites router does for a site's preview.
+	noindexSnippet       = `http-response set-header X-Robots-Tag "noindex, nofollow"`
 	denyWebSocketSnippet = `http-request deny deny_status 403 if { req.hdr(Upgrade) -m found } || { req.hdr(Connection) -i -m sub upgrade } || { method CONNECT }`
 )
 

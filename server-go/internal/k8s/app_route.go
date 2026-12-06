@@ -189,6 +189,9 @@ func buildAppIngress(namespace string, app *apphost.App, host string, opts AppRo
 	if opts.DenyWebSocket {
 		addBackendSnippet(ingress, denyWebSocketSnippet)
 	}
+	if app.PreviewOf != "" {
+		addBackendSnippet(ingress, noindexSnippet)
+	}
 	return ingress
 }
 

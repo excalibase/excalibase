@@ -37,7 +37,7 @@ const ACCESS: { key: keyof AppPreviewAccess; label: string; warning: string }[] 
   {
     key: 'apiAccess',
     label: 'Let previews call this project’s API',
-    warning: 'Stored, not applied yet: a preview’s address is not added to the project’s CORS list.',
+    warning: 'Adds each preview’s address to the project’s CORS list, so unreviewed code can reach the production API.',
   },
   {
     key: 'publicLinks',
@@ -93,7 +93,7 @@ function Card({ projectId, appId, canDevelop, canAdmin }: Props) {
       {data && (
         <>
           <p className="text-xs text-text-tertiary">
-            A preview runs a pull request&apos;s code at its own hard-to-guess link. It gets none
+            A preview runs a pull request&apos;s code at its own hard-to-guess link, kept out of search engines. It gets none
             of this app&apos;s variables unless listed under Preview variables, and never the production database. A pull
             request from a fork never gets one.
           </p>
