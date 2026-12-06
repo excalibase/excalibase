@@ -33,10 +33,11 @@ type ReplicaAPI interface {
 type ReplicaHandler struct {
 	api   ReplicaAPI
 	audit auditWriter // nil records nothing
+	lags  lagReader
 }
 
 func NewReplicaHandler(api ReplicaAPI, audit auditWriter) *ReplicaHandler {
-	return &ReplicaHandler{api: api, audit: audit}
+	return &ReplicaHandler{api: api, audit: audit, lags: newLagReader(api)}
 }
 
 // Routes mounts the list, the create and the promotion under /{projectId}/replicas; the gates run before the
@@ -81,27 +82,14 @@ func (h *ReplicaHandler) List(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, sourceID, err)
 		return
 	}
+	lags := h.lags.readAll(r.Context(), replicas)
 	views := make([]ReplicaView, 0, len(replicas))
-	for _, replica := range replicas {
+	for index, replica := range replicas {
 		view := replicaView(replica)
-		view.Lag = h.lagOf(r.Context(), replica)
+		view.Lag = lags[index]
 		views = append(views, view)
 	}
 	writeJSON(w, map[string]any{"replicas": views})
-}
-
-// lagOf is a running replica's lag, or nil: a replica being built has none, and one that cannot be asked is
-// listed without it rather than failing the list.
-func (h *ReplicaHandler) lagOf(ctx context.Context, replica *domain.DatabaseInstance) *domain.ReplicaLag {
-	if replica.Status != string(domain.StatusActive) {
-		return nil
-	}
-	lag, err := h.api.ReplicaLag(ctx, replica)
-	if err != nil {
-		log.Printf("read replica %s: lag unavailable: %v", replica.ProjectID, err)
-		return nil
-	}
-	return lag
 }
 
 func (h *ReplicaHandler) Create(w http.ResponseWriter, r *http.Request) {
@@ -145,26 +133,32 @@ func (h *ReplicaHandler) Promote(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	promoted, err := h.api.PromoteReadReplica(r.Context(), sourceID, replicaID)
+	if errors.Is(err, service.ErrPromotionUnfinished) {
+		h.auditPromotion(r, "read_replica.promote_unfinished", sourceID, replicaID)
+	}
 	if err != nil {
 		h.writeError(w, sourceID, err)
 		return
 	}
-	h.auditPromote(r, sourceID, promoted)
+	h.auditPromotion(r, "read_replica.promote", sourceID, promoted.ProjectID)
 	writeJSON(w, PromotedView{ProjectID: promoted.ProjectID, ProjectName: promoted.ProjectName, Status: promoted.Status, Promoted: !promoted.IsReadReplica()})
 }
 
-func (h *ReplicaHandler) auditPromote(r *http.Request, sourceID string, replica *domain.DatabaseInstance) {
+// auditPromotion records a promotion's outcome. The promotion has run to its end whether or not the caller is still
+// there, so the record is written on a context that outlives the request. The reason an unfinished one stopped is
+// in the log, not in the record.
+func (h *ReplicaHandler) auditPromotion(r *http.Request, action, sourceID, replicaID string) {
 	if h.audit == nil {
 		return
 	}
 	details, _ := json.Marshal(map[string]string{"sourceProjectId": sourceID})
 	now := time.Now()
 	entry := &domain.AuditEntry{
-		Action: "read_replica.promote", Resource: auditResourceProject, ResourceID: replica.ProjectID, ProjectID: sourceID,
+		Action: action, Resource: auditResourceProject, ResourceID: replicaID, ProjectID: sourceID,
 		Details: string(details), IPAddress: clientIP(r), Timestamp: &now, UserID: actorID(r),
 	}
-	if err := h.audit.LogAudit(r.Context(), entry); err != nil {
-		log.Printf("ERROR: audit read_replica.promote on %s: %v", replica.ProjectID, err)
+	if err := h.audit.LogAudit(context.WithoutCancel(r.Context()), entry); err != nil {
+		log.Printf(auditFailureFormat, action, replicaID, err)
 	}
 }
 
@@ -194,7 +188,7 @@ func (h *ReplicaHandler) writeError(w http.ResponseWriter, sourceID string, err 
 		httpError(w, service.ErrPromotionUnfinished.Error(), http.StatusBadGateway)
 	case errors.Is(err, service.ErrInvalidReplicaName):
 		httpError(w, err.Error(), http.StatusBadRequest)
-	case errors.Is(err, service.ErrReplicaBuilderUnavailable), errors.Is(err, service.ErrReplicaStoreUnsupported), errors.Is(err, service.ErrReplicaPromoteUnavailable):
+	case errors.Is(err, service.ErrReplicaBuilderUnavailable), errors.Is(err, service.ErrReplicaStoreUnsupported), errors.Is(err, service.ErrReplicaPromoteUnavailable), errors.Is(err, service.ErrPromotionNoBackupStore):
 		httpError(w, err.Error(), http.StatusServiceUnavailable)
 	case writeProjectCreationError(w, err):
 	default:

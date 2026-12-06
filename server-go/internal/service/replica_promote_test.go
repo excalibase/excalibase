@@ -31,6 +31,8 @@ func newPromotable(t *testing.T) *promotable {
 	replicaPromotePoll, replicaPromoteWait = time.Millisecond, 50*time.Millisecond
 	svc, kube, vault := builtReplicaSetup(t)
 	svc.SetCredentialVerifier(&fakeRoleVerifier{})
+	kube.StrictClusterUpdates = true
+	kube.WildcardSecret = nil
 	for _, role := range []string{roleAuthAdmin, roleApp, roleReader, roleAdmin} {
 		vault.data[vaultCredentialPath(replicaSrcID, role)] = map[string]string{
 			"host": "src-rw", "port": "5432", "database": "shop", "username": role, "password": "source-" + role}
@@ -138,7 +140,7 @@ func TestPromoteReplica_ClosesTheReplicationLoginsItCarriedFromTheSource(t *test
 	}
 	closed := false
 	for _, sql := range p.kube.ExecStdin {
-		if strings.Contains(sql, "NOLOGIN") && strings.Contains(sql, "NOREPLICATION") && strings.Contains(sql, k8s.StreamingRolePrefix) {
+		if strings.Contains(sql, "NOLOGIN") && strings.Contains(sql, "NOREPLICATION") && strings.Contains(sql, `LIKE 'replica\_%'`) && strings.Contains(sql, "rolreplication") {
 			closed = true
 		}
 	}
@@ -161,7 +163,7 @@ func TestPromoteReplica_RefusesWhatIsNotAReadyReplicaAndChangesNothing(t *testin
 			p.kube.PodReady = map[string]bool{p.replica.Namespace + "/" + p.replica.Infra.PostgresPrimaryPod(): false}
 		}, ErrReplicaNotReady},
 		"a replica promoted already": {func(p *promotable) {
-			if err := p.svc.store.(storage.ReplicaPromoter).PromoteReplica(p.replica.ProjectID, "owner1", 0); err != nil {
+			if err := p.svc.store.(storage.ReplicaPromoter).PromoteReplica(p.replica.ProjectID, storage.Promotion{OwnerUsername: "owner1"}, 0); err != nil {
 				t.Fatal(err)
 			}
 		}, storage.ErrNotAReplica},

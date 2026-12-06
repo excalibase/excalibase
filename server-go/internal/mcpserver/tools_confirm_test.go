@@ -92,7 +92,7 @@ func destructiveCases() []destructiveCase {
 			tool: "promote_read_replica", args: withProject(map[string]any{"replica_id": "proj-rep00001"}), otherArgs: withProject(map[string]any{"replica_id": "proj-rep00002"}), missingArgs: withProject(map[string]any{"replica_id": "proj-gone0001"}),
 			deletes: "POST " + provisionA + "/replicas/proj-rep00001/promote", named: "reports",
 			setup: func(f *fakeRoutes) {
-				f.on(http.MethodGet, provisionA+"/replicas/", 200, `[{"projectId":"proj-rep00001","projectName":"reports","status":"ACTIVE","lag":{"streaming":true,"bytes":2048,"seconds":1.5}},{"projectId":"proj-rep00002","projectName":"analytics","status":"ACTIVE"}]`)
+				f.on(http.MethodGet, provisionA+"/replicas/", 200, realReplicaList())
 				f.on(http.MethodPost, provisionA+"/replicas/proj-rep00001/promote", 200, `{"projectId":"proj-rep00001","promoted":true}`)
 				f.on(http.MethodPost, provisionA+"/replicas/proj-rep00002/promote", 200, `{"projectId":"proj-rep00002","promoted":true}`)
 			},
@@ -523,13 +523,13 @@ func TestACallerWithoutDeleteRightsIsRefusedOnTheFirstCall(t *testing.T) {
 	}
 }
 
-func TestOnlyTheS3KeyToolNeedsTheAdminRung(t *testing.T) {
+func TestOnlyTheS3KeyAndReplicaToolsNeedTheAdminRung(t *testing.T) {
 	for _, c := range destructiveCases() {
 		t.Run(c.tool, func(t *testing.T) {
 			h := newHarness(t, c, features.MCPConfirm)
 			h.routes.on(http.MethodGet, projectsA+"/access/", 200, rightsOf(true, false))
 			res := callTool(t, h.connect(writeCaller()), c.tool, c.args)
-			if refused := res.IsError; refused != (c.tool == "revoke_s3_key") {
+			if refused := res.IsError; refused != (c.tool == "revoke_s3_key" || c.tool == "promote_read_replica") {
 				t.Fatalf("a developer: refused = %v: %s", refused, resultText(res))
 			}
 		})

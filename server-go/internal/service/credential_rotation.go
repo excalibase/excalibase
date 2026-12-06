@@ -70,9 +70,6 @@ type credentialRotationTarget struct {
 	serverCA string
 	// password is the value the caller chose; empty has one generated.
 	password string
-	// noClusterSecret leaves the cluster's own owner Secret alone: a promoted replica was bootstrapped from its
-	// source, so CloudNativePG made it none to keep in step.
-	noClusterSecret bool
 }
 
 // RotateCredentials replaces the passwords of every platform role filed under
@@ -284,7 +281,7 @@ func (s *ProvisioningService) rotateRoleCredential(ctx context.Context, inst *do
 
 // syncOwnerSecret keeps the cluster's owner Secret on the admin password; a target with no such Secret skips it.
 func (s *ProvisioningService) syncOwnerSecret(ctx context.Context, inst *domain.DatabaseInstance, target credentialRotationTarget, password string) error {
-	if target.role != roleAdmin || target.noClusterSecret {
+	if target.role != roleAdmin {
 		return nil
 	}
 	return s.syncClusterOwnerSecret(ctx, inst, target.username, password)

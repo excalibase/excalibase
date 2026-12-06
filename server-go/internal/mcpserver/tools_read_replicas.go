@@ -22,16 +22,24 @@ func readReplicaTools() []entry {
 	}
 }
 
+// replicaList is the answer of the replica list route: the replicas under one key.
+type replicaList struct {
+	Replicas []replicaListed `json:"replicas"`
+}
+
 // replicaListed is one replica as the list route shows it.
 type replicaListed struct {
-	ProjectID   string `json:"projectId"`
-	ProjectName string `json:"projectName"`
-	Status      string `json:"status"`
-	Lag         *struct {
-		Streaming bool    `json:"streaming"`
-		Bytes     int64   `json:"bytes"`
-		Seconds   float64 `json:"seconds"`
-	} `json:"lag"`
+	ProjectID   string          `json:"projectId"`
+	ProjectName string          `json:"projectName"`
+	Status      string          `json:"status"`
+	Lag         *replicaLagView `json:"lag"`
+}
+
+// replicaLagView is how far behind its source a running replica is.
+type replicaLagView struct {
+	Streaming bool    `json:"streaming"`
+	Bytes     int64   `json:"bytes"`
+	Seconds   float64 `json:"seconds"`
 }
 
 func promoteReadReplica(ctx context.Context, c *call, in promoteReplicaArgs) (any, error) {
@@ -44,13 +52,13 @@ func promoteReadReplica(ctx context.Context, c *call, in promoteReplicaArgs) (an
 		return nil, err
 	}
 	preview, err := c.guard(ctx, destruction{
-		tool: "promote_read_replica", target: confirmTarget{projectID, in.ReplicaID}, token: in.ConfirmationToken,
+		tool: "promote_read_replica", target: confirmTarget{projectID, in.ReplicaID}, token: in.ConfirmationToken, needsAdmin: true,
 		describe: func(ctx context.Context) (string, error) {
-			var listed []replicaListed
+			var listed replicaList
 			if err := c.get(ctx, provisionAPI+projectID+"/replicas/", nil, &listed); err != nil {
 				return "", err
 			}
-			for _, replica := range listed {
+			for _, replica := range listed.Replicas {
 				if replica.ProjectID == in.ReplicaID {
 					return describePromotion(replica), nil
 				}
@@ -69,10 +77,21 @@ func promoteReadReplica(ctx context.Context, c *call, in promoteReplicaArgs) (an
 }
 
 func describePromotion(replica replicaListed) string {
-	behind := "its lag could not be read"
-	if replica.Lag != nil {
-		behind = fmt.Sprintf("it is %d bytes and %.1f seconds behind the source; writes the source took after that are lost to it", replica.Lag.Bytes, replica.Lag.Seconds)
-	}
 	return fmt.Sprintf("the read replica %q (%s, %s) becomes a standalone database and cannot be made a replica again: %s. It stops following its source and gets its own credentials, and counts as a project of its own against the plan",
-		replica.ProjectName, replica.ProjectID, replica.Status, behind)
+		replica.ProjectName, replica.ProjectID, replica.Status, lagSentence(replica.Lag))
+}
+
+// lagSentence says how much of the source's writes the replica has, without claiming more than was measured: the
+// distance is what it received and has not applied, so a replica that is not receiving has an unknown one.
+func lagSentence(lag *replicaLagView) string {
+	switch {
+	case lag == nil:
+		return "its lag could not be read, so how far behind it is, is unknown"
+	case !lag.Streaming:
+		return "it is not receiving from its source right now; the distance is unknown, and writes the source took since it stopped are not in it"
+	case lag.Bytes == 0:
+		return "it has applied everything it received; writes still on their way from the source are not in it"
+	default:
+		return fmt.Sprintf("it is %d bytes and %.1f seconds behind what it received; writes the source took after that are lost to it", lag.Bytes, lag.Seconds)
+	}
 }

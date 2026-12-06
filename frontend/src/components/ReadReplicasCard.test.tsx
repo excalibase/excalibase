@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReadReplicasCard } from './ReadReplicasCard';
 import { api } from '../api/client';
+import replicaList from '../test/fixtures/replica-list.json';
 
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 
@@ -22,7 +23,7 @@ function renderCard(listed: unknown[] | Error, { featureOn = true } = {}) {
     if (url === '/config') {
       return Promise.resolve({ data: { deploymentMode: 'cloud', features: { readreplicas: featureOn } } } as never);
     }
-    if (url === URL) return listed instanceof Error ? Promise.reject(listed) : Promise.resolve({ data: listed } as never);
+    if (url === URL) return listed instanceof Error ? Promise.reject(listed) : Promise.resolve({ data: { replicas: listed } } as never);
     return Promise.reject(new Error(`unexpected GET ${url}`));
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
@@ -51,6 +52,13 @@ describe('ReadReplicasCard', () => {
     renderCard([]);
     await waitFor(() => expect(api.get).toHaveBeenCalledWith(URL));
     expect(screen.queryByTestId('read-replicas-card')).not.toBeInTheDocument();
+  });
+
+  // The list is what the route writes (the Go handler test pins the same file), not a shape made up here.
+  test('reads the list exactly as the server writes it', async () => {
+    renderCard(replicaList.replicas);
+    expect(await screen.findByTestId('replica-lag-proj-rep00001')).toHaveTextContent('10 bytes and 1.5 s behind');
+    expect(screen.getByTestId('replica-lag-proj-rep00002')).toHaveTextContent('being built');
   });
 
   test('shows the lag of a running replica and says a building one is being built', async () => {

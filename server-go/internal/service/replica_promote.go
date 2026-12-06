@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"k8s.io/client-go/util/retry"
+
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
@@ -65,18 +67,34 @@ func (s *ProvisioningService) PromoteReadReplica(ctx context.Context, sourceID, 
 	if err := s.checkPromotable(ctx, replica, source); err != nil {
 		return nil, err
 	}
+	backup, err := s.promotionBackupPlan(ctx, replica)
+	if err != nil {
+		return nil, err
+	}
 	ctx = context.WithoutCancel(ctx)
-	if err := s.promoteInCluster(ctx, replica, source); err != nil {
+	if err := s.promoteInCluster(ctx, replica, source, backup); err != nil {
 		return nil, fmt.Errorf(wrappedPair, ErrPromotionUnfinished, err)
 	}
 	limit, err := s.promotionLimit(ctx, source)
 	if err != nil {
 		return nil, fmt.Errorf(wrappedPair, ErrPromotionUnfinished, err)
 	}
-	if err := promoter.PromoteReplica(replica.ProjectID, source.Username, limit); err != nil {
+	if err := promoter.PromoteReplica(replica.ProjectID, storage.Promotion{OwnerUsername: source.Username, Backup: backup.rowSettings()}, limit); err != nil {
 		return nil, fmt.Errorf(wrappedPair, ErrPromotionUnfinished, s.promotionRefusal(err, limit, source))
 	}
+	s.dropStreamingSecrets(ctx, replica)
 	return s.store.FindByProjectID(replica.ProjectID)
+}
+
+// dropStreamingSecrets removes, once the row has flipped, the streaming password and the source's CA a replica
+// kept in its namespace: the promoted database streams from nothing. A failure is logged; the Secrets are inert.
+func (s *ProvisioningService) dropStreamingSecrets(ctx context.Context, replica *domain.DatabaseInstance) {
+	names := replicaSecretsOf(replica)
+	for _, name := range []string{names.password, names.ca} {
+		if err := s.k8sClient.DeleteSecret(ctx, replica.Namespace, name); err != nil {
+			log.Printf("replica %s: promoted, but the Secret %s could not be removed: %v", replica.ProjectID, name, err)
+		}
+	}
 }
 
 func (s *ProvisioningService) promotionSource(ctx context.Context, sourceID string) (*domain.DatabaseInstance, error) {
@@ -145,17 +163,17 @@ func (s *ProvisioningService) promotionRefusal(err error, limit int, source *dom
 }
 
 // promoteInCluster is every step that touches the cluster, the source and the vault. Each can run again.
-func (s *ProvisioningService) promoteInCluster(ctx context.Context, replica, source *domain.DatabaseInstance) error {
+func (s *ProvisioningService) promoteInCluster(ctx context.Context, replica, source *domain.DatabaseInstance, backup *promotionBackup) error {
 	access, err := replicaStreaming(replica, source)
 	if err != nil {
 		return err
 	}
-	builder := &kubeReplicaBuilder{s: s}
-	tier, err := builder.replicaTier(ctx, replica, source)
-	if err != nil {
-		return err
+	if backup != nil {
+		if err := s.setUpBackupStore(ctx, replica, backup); err != nil {
+			return err
+		}
 	}
-	if err := builder.applyReplicaCluster(ctx, replica, source, tier, access, replicaSecretsOf(replica), true); err != nil {
+	if err := s.switchClusterOff(ctx, replica, source, access, backup); err != nil {
 		return fmt.Errorf("switch the replica cluster off: %w", err)
 	}
 	if err := s.awaitWritable(ctx, replica); err != nil {
@@ -167,10 +185,48 @@ func (s *ProvisioningService) promoteInCluster(ctx context.Context, replica, sou
 		return fmt.Errorf("take the replica off its source: %w", err)
 	}
 	promoted := promotedView(replica)
-	if err := s.closeStreamingLogins(ctx, promoted); err != nil {
+	if err := s.closeCarriedLogins(ctx, promoted); err != nil {
 		return err
 	}
-	return s.issuePromotedCredentials(ctx, promoted, source)
+	if err := s.ensureOwnerSecret(ctx, promoted, source); err != nil {
+		return err
+	}
+	if err := s.issuePromotedCredentials(ctx, promoted, source); err != nil {
+		return err
+	}
+	if backup != nil {
+		return s.scheduleFirstBackup(ctx, promoted, backup)
+	}
+	return nil
+}
+
+// switchClusterOff changes the live cluster in place, under the version it was read at and again if it moved:
+// the switch, the logins and the archiver, and nothing of the size it runs at.
+func (s *ProvisioningService) switchClusterOff(ctx context.Context, replica, source *domain.DatabaseInstance, access k8s.ReplicaStreamingSpec, backup *promotionBackup) error {
+	builder := &kubeReplicaBuilder{s: s}
+	tier, err := builder.replicaTier(ctx, replica)
+	if err != nil {
+		return err
+	}
+	opts, err := builder.replicaClusterOpts(replica, source, tier, access, replicaSecretsOf(replica))
+	if err != nil {
+		return err
+	}
+	var archive *k8s.BackupOpts
+	if backup != nil {
+		archive = backup.clusterOpts()
+	}
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		live, err := s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, replica.Namespace, replica.Infra.PostgresCluster())
+		if err != nil {
+			return fmt.Errorf("read the replica cluster: %w", err)
+		}
+		promoted := live.DeepCopy()
+		if err := k8s.PromoteReplicaCluster(promoted, opts, archive); err != nil {
+			return err
+		}
+		return s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, replica.Namespace, promoted)
+	})
 }
 
 // promotedView is the replica as the project it becomes: a primary that names no source.
@@ -208,22 +264,38 @@ func (s *ProvisioningService) queryPrimary(ctx context.Context, inst *domain.Dat
 	return strings.TrimSpace(out), err
 }
 
-// closeStreamingLogins ends every replication login the source's replicas used. The promoted database carries
-// them from the base backup, with passwords the source and its other replicas still hold; none may log in here.
-func (s *ProvisioningService) closeStreamingLogins(ctx context.Context, promoted *domain.DatabaseInstance) error {
-	primary, err := clusterPrimary(ctx, s.k8sClient, promoted)
+// closeCarriedLoginsSQL ends what the base backup carried over that must not act in a database of its own: every
+// replication login the source's replicas used (a role named replica_ that can replicate; the underscore is
+// escaped, so a customer's "replicator" is left alone), and every subscription, which would otherwise start
+// applying a publisher's changes under this database's name.
+const closeCarriedLoginsSQL = `DO $close$ DECLARE login name; BEGIN
+  FOR login IN SELECT rolname FROM pg_roles WHERE rolname LIKE 'replica\_%' AND rolreplication LOOP
+    EXECUTE format('ALTER ROLE %I NOLOGIN NOREPLICATION PASSWORD NULL', login);
+  END LOOP;
+  FOR login IN SELECT subname FROM pg_subscription LOOP
+    EXECUTE format('ALTER SUBSCRIPTION %I DISABLE', login);
+  END LOOP;
+END $close$;`
+
+// closeCarriedLogins runs closeCarriedLoginsSQL on the promoted database. The roles come with the base backup and
+// carry passwords the source and its other replicas still hold.
+func (s *ProvisioningService) closeCarriedLogins(ctx context.Context, promoted *domain.DatabaseInstance) error {
+	if err := s.execAsSuperuser(ctx, promoted, closeCarriedLoginsSQL); err != nil {
+		return fmt.Errorf("close the logins the replica carried: %w", err)
+	}
+	return nil
+}
+
+// execAsSuperuser runs one script as the superuser on the project's primary pod.
+func (s *ProvisioningService) execAsSuperuser(ctx context.Context, inst *domain.DatabaseInstance, statement string) error {
+	primary, err := clusterPrimary(ctx, s.k8sClient, inst)
 	if err != nil {
 		return err
 	}
-	statement := fmt.Sprintf(`DO $close$ DECLARE login name; BEGIN
-  FOR login IN SELECT rolname FROM pg_roles WHERE rolname LIKE '%s%%' LOOP
-    EXECUTE format('ALTER ROLE %%I NOLOGIN NOREPLICATION PASSWORD NULL', login);
-  END LOOP;
-END $close$;`, k8s.StreamingRolePrefix)
 	input := pgroles.PinnedSearchPath + pgroles.QuietSessionSQL() + statement + "\n"
 	psql := []string{"psql", "-U", defaultPostgresSuperuser, "-q", "-v", psqlStopOnError, "-f", "-"}
-	if _, err := s.k8sClient.ExecInPodStdin(ctx, promoted.Namespace, primary, postgresContainer, psql, input); err != nil {
-		return fmt.Errorf("close the replication logins the replica carried: %w", withoutVerifiers(err))
+	if _, err := s.k8sClient.ExecInPodStdin(ctx, inst.Namespace, primary, postgresContainer, psql, input); err != nil {
+		return withoutVerifiers(err)
 	}
 	return nil
 }
@@ -247,6 +319,9 @@ func (s *ProvisioningService) issuePromotedCredentials(ctx context.Context, prom
 			return err
 		}
 		if viaCertificate {
+			if err := s.execAsSuperuser(ctx, promoted, clearPasswordSQL(target.username)); err != nil {
+				return fmt.Errorf("clear the password the %s login carried: %w", target.role, err)
+			}
 			continue
 		}
 		if err := s.rotateRoleCredential(ctx, promoted, target, filed); err != nil {
@@ -262,10 +337,11 @@ func (s *ProvisioningService) issuePromotedCredentials(ctx context.Context, prom
 
 // promotedTargets are the logins to give new passwords: the platform's own that the source files, then the owner.
 func (s *ProvisioningService) promotedTargets(source *domain.DatabaseInstance, sourceFiled map[string]bool) []credentialRotationTarget {
-	var targets []credentialRotationTarget
-	for _, target := range rotationTargets(source, sourceFiled) {
-		target.noClusterSecret = true
-		targets = append(targets, target)
-	}
-	return targets
+	return rotationTargets(source, sourceFiled)
+}
+
+// clearPasswordSQL removes the password a role came with: a login that signs in by certificate needs none, and the
+// one it carries is the source's.
+func clearPasswordSQL(role string) string {
+	return fmt.Sprintf("DO $$ BEGIN EXECUTE format('ALTER ROLE %%I PASSWORD NULL', %s); END $$;", sqlTextLiteral(role))
 }

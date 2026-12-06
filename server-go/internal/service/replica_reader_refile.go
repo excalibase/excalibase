@@ -43,7 +43,7 @@ func (s *ProvisioningService) refileReplicaReaders(ctx context.Context, source *
 	var outcome refileOutcome
 	position, positionRead := "", false
 	for _, replica := range replicas {
-		if !holdsLiveReader(replica) {
+		if !holdsLiveReader(replica) || s.promotionStarted(ctx, replica) {
 			continue
 		}
 		if !positionRead {
@@ -174,3 +174,17 @@ func (s *ProvisioningService) refileReplicaReader(replica *domain.DatabaseInstan
 }
 
 var errNoFiledReaderLogin = errors.New("no read-only login is filed for the replica")
+
+// promotionStarted is a replica whose cluster has been switched off: it is being promoted, holds no reader of the
+// source's any more, and must not be filed the source's new password.
+func (s *ProvisioningService) promotionStarted(ctx context.Context, replica *domain.DatabaseInstance) bool {
+	if s.k8sClient == nil || replica.Namespace == "" {
+		return false
+	}
+	live, err := s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, replica.Namespace, replica.Infra.PostgresCluster())
+	if err != nil {
+		return false
+	}
+	enabled, found, _ := unstructured.NestedBool(live.Object, "spec", "replica", "enabled")
+	return found && !enabled
+}

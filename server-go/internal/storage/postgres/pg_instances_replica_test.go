@@ -241,7 +241,7 @@ func TestInstances_ConcurrentPromotionsNeverPassTheProjectLimit(t *testing.T) {
 	}
 	results := make(chan error, len(ids))
 	for _, id := range ids {
-		go func() { results <- store.PromoteReplica(id, "owner1", 2) }()
+		go func() { results <- store.PromoteReplica(id, storage.Promotion{OwnerUsername: "owner1"}, 2) }()
 	}
 	won := 0
 	for range ids {

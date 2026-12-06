@@ -9,6 +9,20 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
+const promoteRowSQL = `UPDATE database_instances SET kind = $2, source_project_id = NULL, username = $3, updated_at = now() WHERE project_id = $1`
+
+// recordPromotionBackup files the backup settings the promoted database was set up with.
+func recordPromotionBackup(tx *sql.Tx, projectID string, backup *storage.PromotionBackup) error {
+	if backup == nil {
+		return nil
+	}
+	if _, err := tx.Exec(`UPDATE database_instances SET backup_enabled = TRUE, backup_schedule = $2, backup_retention_days = $3 WHERE project_id = $1`,
+		projectID, backup.Schedule, backup.RetentionDays); err != nil {
+		return fmt.Errorf("record the backups of promoted replica %s: %w", projectID, err)
+	}
+	return nil
+}
+
 const (
 	orgSlotLockSQL  = `SELECT pg_advisory_xact_lock($1, hashtext($2))`
 	lockSlotsFormat = "lock org project slots: %w"
@@ -17,7 +31,7 @@ const (
 // PromoteReplica makes a running replica a standalone primary. See storage.ReplicaPromoter. The organisation's
 // project-slot lock is taken first, as every create takes it, and the row is read FOR UPDATE under it, so the
 // slot count, the checks and the write cannot interleave with another create, promotion or delete.
-func (s *Store) PromoteReplica(projectID, ownerUsername string, maxProjects int) error {
+func (s *Store) PromoteReplica(projectID string, promotion storage.Promotion, maxProjects int) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("begin replica promotion: %w", err)
@@ -41,9 +55,11 @@ func (s *Store) PromoteReplica(projectID, ownerUsername string, maxProjects int)
 	if err := storage.CheckOrgProjectSlot(held, maxProjects); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE database_instances SET kind = $2, source_project_id = NULL, username = $3, updated_at = now() WHERE project_id = $1`,
-		projectID, string(domain.KindPrimary), ownerUsername); err != nil {
+	if _, err := tx.Exec(promoteRowSQL, projectID, string(domain.KindPrimary), promotion.OwnerUsername); err != nil {
 		return fmt.Errorf("promote replica %s: %w", projectID, err)
+	}
+	if err := recordPromotionBackup(tx, projectID, promotion.Backup); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

@@ -17,13 +17,18 @@ export interface ReadReplica {
   lag?: ReplicaLag;
 }
 
+// The route answers the replicas under one key.
+interface ReplicaList {
+  replicas: ReadReplica[];
+}
+
 const path = (projectId: string) => `/provision/${projectId}/replicas/`;
 const key = (projectId: string) => ['read-replicas', projectId];
 
 export const useReadReplicas = (projectId: string, enabled: boolean) =>
   useQuery({
     queryKey: key(projectId),
-    queryFn: async () => (await api.get<ReadReplica[]>(path(projectId))).data,
+    queryFn: async () => (await api.get<ReplicaList>(path(projectId))).data.replicas,
     enabled,
     retry: false,
     refetchInterval: 30_000,

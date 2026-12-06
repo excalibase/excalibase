@@ -95,7 +95,7 @@ func (b *kubeReplicaBuilder) BuildReplica(ctx context.Context, replica, source *
 	if err != nil {
 		return err
 	}
-	tier, err := b.replicaTier(ctx, replica, source)
+	tier, err := b.replicaTier(ctx, replica)
 	if err != nil {
 		return err
 	}
@@ -113,9 +113,10 @@ func (b *kubeReplicaBuilder) BuildReplica(ctx context.Context, replica, source *
 	return err
 }
 
-// replicaTier is the plan's size for one copy of the source's tier, with the disk the replica was admitted with.
-func (b *kubeReplicaBuilder) replicaTier(ctx context.Context, replica, source *domain.DatabaseInstance) (config.TierConfig, error) {
-	tier, err := b.s.tierConfig(ctx, source.Tier)
+// replicaTier is the plan's size for one copy of the tier the replica was created with, with the disk it was
+// admitted with. The source's tier may have moved since; the replica keeps the size it was admitted at.
+func (b *kubeReplicaBuilder) replicaTier(ctx context.Context, replica *domain.DatabaseInstance) (config.TierConfig, error) {
+	tier, err := b.s.tierConfig(ctx, replica.Tier)
 	if err != nil {
 		return config.TierConfig{}, err
 	}
@@ -209,25 +210,11 @@ func (b *kubeReplicaBuilder) copySecrets(ctx context.Context, replica, source *d
 var errNoCACertificate = errors.New("the source's CA Secret holds no certificate")
 
 func (b *kubeReplicaBuilder) applyCluster(ctx context.Context, replica, source *domain.DatabaseInstance, tier config.TierConfig, access k8s.ReplicaStreamingSpec, names replicaSecretNames) error {
-	return b.applyReplicaCluster(ctx, replica, source, tier, access, names, false)
-}
-
-// applyReplicaCluster applies the replica's cluster as a replica, or as the promoted primary it becomes.
-func (b *kubeReplicaBuilder) applyReplicaCluster(ctx context.Context, replica, source *domain.DatabaseInstance, tier config.TierConfig, access k8s.ReplicaStreamingSpec, names replicaSecretNames, promoted bool) error {
-	image, err := config.PostgresImage(replica.PostgresVersion)
+	opts, err := b.replicaClusterOpts(replica, source, tier, access, names)
 	if err != nil {
-		return fmt.Errorf("resolve the postgres image: %w", err)
+		return err
 	}
-	cluster, err := k8s.BuildReadReplicaCluster(k8s.ReadReplicaOpts{
-		Promoted: promoted,
-		Cluster: k8s.PostgreSQLClusterOpts{
-			ProjectID: replica.ProjectID, Infra: replica.Infra, Namespace: replica.Namespace, Tier: tier,
-			StorageClass: replica.StorageClass, ImageName: image, DatabaseName: source.DatabaseName,
-			MasterUsername: source.Username, Parameters: replica.Parameters,
-		},
-		SourceProjectID: source.ProjectID, SourceNamespace: source.Namespace, SourceInfra: source.Infra,
-		StreamingUser: access.Role, PasswordSecret: names.password, CASecret: names.ca,
-	})
+	cluster, err := k8s.BuildReadReplicaCluster(opts)
 	if err != nil {
 		return err
 	}
@@ -235,6 +222,23 @@ func (b *kubeReplicaBuilder) applyReplicaCluster(ctx context.Context, replica, s
 		return fmt.Errorf("deploy the replica cluster: %w", err)
 	}
 	return nil
+}
+
+// replicaClusterOpts is what the replica's cluster is rendered from, at build and again at promotion.
+func (b *kubeReplicaBuilder) replicaClusterOpts(replica, source *domain.DatabaseInstance, tier config.TierConfig, access k8s.ReplicaStreamingSpec, names replicaSecretNames) (k8s.ReadReplicaOpts, error) {
+	image, err := config.PostgresImage(replica.PostgresVersion)
+	if err != nil {
+		return k8s.ReadReplicaOpts{}, fmt.Errorf("resolve the postgres image: %w", err)
+	}
+	return k8s.ReadReplicaOpts{
+		Cluster: k8s.PostgreSQLClusterOpts{
+			ProjectID: replica.ProjectID, Infra: replica.Infra, Namespace: replica.Namespace, Tier: tier,
+			StorageClass: replica.StorageClass, ImageName: image, DatabaseName: source.DatabaseName,
+			MasterUsername: source.Username, Parameters: replica.Parameters,
+		},
+		SourceProjectID: source.ProjectID, SourceNamespace: source.Namespace, SourceInfra: source.Infra,
+		StreamingUser: access.Role, PasswordSecret: names.password, CASecret: names.ca,
+	}, nil
 }
 
 // errReplicaBuildEnded is a build whose row was deleted, or otherwise left PROVISIONING, while it ran.

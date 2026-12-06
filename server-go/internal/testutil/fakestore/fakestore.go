@@ -599,11 +599,11 @@ func (s *Instances) CreateReplicaWithinLimit(replica *domain.DatabaseInstance, m
 var _ storage.ReplicaAdmitter = (*Instances)(nil)
 
 // PromoteReplica makes a running replica a standalone primary. See storage.ReplicaPromoter.
-func (s *Instances) PromoteReplica(projectID, ownerUsername string, maxProjects int) error {
+func (s *Instances) PromoteReplica(projectID string, promotion storage.Promotion, maxProjects int) error {
 	if s.Err != nil {
 		return s.Err
 	}
-	promoted, err := storage.AdmitPromotion(s.Items, projectID, ownerUsername, maxProjects)
+	promoted, err := storage.AdmitPromotion(s.Items, projectID, promotion, maxProjects)
 	if err != nil {
 		return err
 	}

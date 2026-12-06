@@ -22,12 +22,25 @@ var (
 // organisation project slot like any primary, so a full organisation (maxProjects of zero or less is unlimited)
 // is refused with ErrOrgProjectLimitReached and the row stays a replica.
 type ReplicaPromoter interface {
-	PromoteReplica(projectID, ownerUsername string, maxProjects int) error
+	PromoteReplica(projectID string, promotion Promotion, maxProjects int) error
+}
+
+// Promotion is what the row records as the replica becomes a primary: the owner login it now has, and the backups
+// it was set up with (nil leaves backups as they were, which is none).
+type Promotion struct {
+	OwnerUsername string
+	Backup        *PromotionBackup
+}
+
+// PromotionBackup is the backup settings a promoted replica's row takes.
+type PromotionBackup struct {
+	Schedule      string
+	RetentionDays int
 }
 
 // AdmitPromotion applies the PromoteReplica rules the in-memory stores share and returns the row as it is
 // once promoted. Callers hold their own lock around it and write only on nil.
-func AdmitPromotion(instances map[string]*domain.DatabaseInstance, projectID, ownerUsername string, maxProjects int) (*domain.DatabaseInstance, error) {
+func AdmitPromotion(instances map[string]*domain.DatabaseInstance, projectID string, promotion Promotion, maxProjects int) (*domain.DatabaseInstance, error) {
 	stored, ok := instances[projectID]
 	if !ok {
 		return nil, ErrProjectNotFound
@@ -42,6 +55,10 @@ func AdmitPromotion(instances map[string]*domain.DatabaseInstance, projectID, ow
 		return nil, err
 	}
 	promoted := stored.Clone()
-	promoted.Kind, promoted.SourceProjectID, promoted.Username = domain.KindPrimary, "", ownerUsername
+	promoted.Kind, promoted.SourceProjectID, promoted.Username = domain.KindPrimary, "", promotion.OwnerUsername
+	if backup := promotion.Backup; backup != nil {
+		enabled, days := true, backup.RetentionDays
+		promoted.BackupEnabled, promoted.BackupSchedule, promoted.BackupRetentionDays = &enabled, backup.Schedule, &days
+	}
 	return promoted, nil
 }
