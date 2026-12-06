@@ -1,6 +1,7 @@
 package routepolicy
 
 import (
+	"flag"
 	"os"
 	"sort"
 	"strings"
@@ -8,6 +9,10 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/authz"
 )
+
+const goldenActions = "testdata/actions.golden"
+
+var updateGolden = flag.Bool("update", false, "rewrite testdata/actions.golden from the table")
 
 // policed reports whether the row answers a person or their key. A route only
 // a platform service's capability token may call has no action to grant.
@@ -22,6 +27,8 @@ func rung(row Row) string {
 		return authz.ServicePlatform + ":" + row.Permission
 	case row.MinRole != "":
 		return row.MinRole
+	case row.BodyOrgRole != "":
+		return row.BodyOrgRole
 	case row.Param != "":
 		return "member"
 	default:
@@ -79,35 +86,100 @@ func TestActionServiceMatchesWhatTheRowGuards(t *testing.T) {
 	}
 }
 
-// The file lists every action and its rung. A policy stores action names, so
-// adding, renaming or moving one is a change to that file, seen in review.
+// The file lists every route with its action and rung. A policy stores action
+// names, so adding, renaming, moving or relabelling one is a change to that
+// file, seen in review. Rewrite it with: go test ./internal/routepolicy -update
 func TestActionCatalogueIsPinned(t *testing.T) {
-	pinned, err := os.ReadFile("testdata/actions.golden")
+	declared := make([]string, 0, 512)
+	for _, row := range Table() {
+		if row.Action == "" {
+			continue
+		}
+		for _, method := range row.Methods {
+			declared = append(declared, strings.Join([]string{row.Pattern, method, string(row.Action), rung(row)}, "\t"))
+		}
+	}
+	sort.Strings(declared)
+	for i, line := range declared {
+		fields := strings.Split(line, "\t")
+		declared[i] = strings.Join([]string{fields[1], fields[0], fields[2], fields[3]}, "\t")
+	}
+	got := strings.Join(declared, "\n") + "\n"
+	if *updateGolden {
+		if err := os.WriteFile(goldenActions, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	pinned, err := os.ReadFile(goldenActions)
 	if err != nil {
 		t.Fatal(err)
 	}
-	declared := map[string]bool{}
-	for _, row := range Table() {
-		if row.Action != "" {
-			declared[string(row.Action)+"\t"+rung(row)] = true
-		}
+	if got == string(pinned) {
+		return
 	}
 	want := map[string]bool{}
 	for _, line := range strings.Split(strings.TrimSpace(string(pinned)), "\n") {
 		want[line] = true
-		if !declared[line] {
-			t.Errorf("pinned but not declared by any row: %q", line)
-		}
 	}
-	extra := make([]string, 0)
-	for line := range declared {
+	for _, line := range declared {
 		if !want[line] {
-			extra = append(extra, line)
+			t.Errorf("declared by a row but not pinned: %q", line)
+		}
+		delete(want, line)
+	}
+	for line := range want {
+		t.Errorf("pinned but not declared by any row: %q", line)
+	}
+	if !t.Failed() {
+		t.Error("the pinned file is out of order; rewrite it with -update")
+	}
+}
+
+// The catalogue is what a policy may name, so it must be the table's actions
+// exactly: none a route uses is missing, none is listed that no route uses.
+func TestTableActionsAreTheCatalogue(t *testing.T) {
+	used := map[authz.Action]bool{}
+	for _, row := range Table() {
+		if row.Action != "" {
+			used[row.Action] = true
 		}
 	}
-	sort.Strings(extra)
-	for _, line := range extra {
-		t.Errorf("declared by a row but not pinned in testdata/actions.golden: %q", line)
+	listed := map[authz.Action]bool{}
+	for _, action := range authz.All() {
+		listed[action] = true
+		if !used[action] {
+			t.Errorf("%s is in the catalogue but no route declares it", action)
+		}
+	}
+	for action := range used {
+		if !listed[action] {
+			t.Errorf("%s is declared by a route but missing from the catalogue", action)
+		}
+	}
+}
+
+// Creating a project names its org in the body, so no path gate holds the
+// role: the row states the role the handler demands, and that is its rung.
+func TestBodyOrgRoleIsTheRung(t *testing.T) {
+	gated := 0
+	for _, row := range Table() {
+		if row.BodyOrgRole == "" {
+			continue
+		}
+		gated++
+		if row.Param != "" || row.MinRole != "" || row.Permission != "" {
+			t.Errorf("%v %s: a body-org role stands alone, without a path tenant, role or permission", row.Methods, row.Pattern)
+		}
+		if rung(row) != row.BodyOrgRole {
+			t.Errorf("%v %s: rung %s is not the body-org role %s", row.Methods, row.Pattern, rung(row), row.BodyOrgRole)
+		}
+	}
+	if gated != 2 {
+		t.Errorf("%d rows carry a body-org role, want the two that create a project", gated)
+	}
+	if got := rung(Row{BodyOrgRole: roleAdmin}); got != roleAdmin {
+		t.Errorf("a row gated on the body's org sits on rung %q, want %q", got, roleAdmin)
 	}
 }
 

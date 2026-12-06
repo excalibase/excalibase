@@ -167,6 +167,9 @@ type Row struct {
 	// MinRole is the minimum org role, or "" when the route needs none
 	// beyond whatever Owner resolves.
 	MinRole string
+	// BodyOrgRole is the minimum org role the handler demands in the org the
+	// request body names, on a route whose path names no tenant.
+	BodyOrgRole string
 	// Unrestricted marks a route that refuses any narrowed PAT — a
 	// scope-limited or project-bound credential is not enough.
 	Unrestricted bool

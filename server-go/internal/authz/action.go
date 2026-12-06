@@ -46,3 +46,8 @@ func isVerb(verb string) bool {
 	}
 	return true
 }
+
+// All is every action a policy may name or a staff route may demand.
+func All() []Action {
+	return append([]Action(nil), catalogue...)
+}
