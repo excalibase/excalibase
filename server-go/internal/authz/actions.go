@@ -1,0 +1,268 @@
+package authz
+
+// The organisation itself.
+const (
+	OrgDelete Action = "org:Delete"
+	OrgGet    Action = "org:Get"
+	OrgUpdate Action = "org:Update"
+)
+
+// Who is a member, and of what.
+const (
+	IAMInviteMember         Action = "iam:InviteMember"
+	IAMListMembers          Action = "iam:ListMembers"
+	IAMManageProjectMembers Action = "iam:ManageProjectMembers"
+	IAMRemoveMember         Action = "iam:RemoveMember"
+	IAMUpdateMember         Action = "iam:UpdateMember"
+)
+
+// Credits and the plan budget.
+const (
+	BillingGet Action = "billing:Get"
+)
+
+// A project as a whole.
+const (
+	ProjectCancelDeletion        Action = "project:CancelDeletion"
+	ProjectCreate                Action = "project:Create"
+	ProjectDelete                Action = "project:Delete"
+	ProjectEstimate              Action = "project:Estimate"
+	ProjectGetAccess             Action = "project:GetAccess"
+	ProjectList                  Action = "project:List"
+	ProjectListAiActivity        Action = "project:ListAiActivity"
+	ProjectListServices          Action = "project:ListServices"
+	ProjectRevokeAiToken         Action = "project:RevokeAiToken"
+	ProjectSetDeletionProtection Action = "project:SetDeletionProtection"
+)
+
+// A project's database: its lifecycle, credentials, endpoint and API settings.
+const (
+	DatabaseAddToProject          Action = "database:AddToProject"
+	DatabaseCreate                Action = "database:Create"
+	DatabaseCreateReadLogin       Action = "database:CreateReadLogin"
+	DatabaseCreateSDKKey          Action = "database:CreateSDKKey"
+	DatabaseDelete                Action = "database:Delete"
+	DatabaseEnableAudit           Action = "database:EnableAudit"
+	DatabaseGet                   Action = "database:Get"
+	DatabaseGetAuditConfig        Action = "database:GetAuditConfig"
+	DatabaseGetAuditLogs          Action = "database:GetAuditLogs"
+	DatabaseGetCors               Action = "database:GetCors"
+	DatabaseGetCredentials        Action = "database:GetCredentials"
+	DatabaseGetEndpoint           Action = "database:GetEndpoint"
+	DatabaseGetInfo               Action = "database:GetInfo"
+	DatabaseGetLogs               Action = "database:GetLogs"
+	DatabaseGetPermissions        Action = "database:GetPermissions"
+	DatabaseGetRealtime           Action = "database:GetRealtime"
+	DatabaseListSDKKeys           Action = "database:ListSDKKeys"
+	DatabaseMajorUpgrade          Action = "database:MajorUpgrade"
+	DatabaseManageReplicas        Action = "database:ManageReplicas"
+	DatabasePause                 Action = "database:Pause"
+	DatabaseResize                Action = "database:Resize"
+	DatabaseRetry                 Action = "database:Retry"
+	DatabaseRevokeSDKKey          Action = "database:RevokeSDKKey"
+	DatabaseRotateCredentials     Action = "database:RotateCredentials"
+	DatabaseRunAdvisors           Action = "database:RunAdvisors"
+	DatabaseSetCopies             Action = "database:SetCopies"
+	DatabaseSetFunctionPermission Action = "database:SetFunctionPermission"
+	DatabaseSetMaintenanceWindow  Action = "database:SetMaintenanceWindow"
+	DatabaseSetParameters         Action = "database:SetParameters"
+	DatabaseSetPermission         Action = "database:SetPermission"
+	DatabaseSetRealtime           Action = "database:SetRealtime"
+	DatabaseTrackFunction         Action = "database:TrackFunction"
+	DatabaseUpdateCors            Action = "database:UpdateCors"
+	DatabaseUpdateEndpoint        Action = "database:UpdateEndpoint"
+)
+
+// Backups, restores and snapshots.
+const (
+	BackupCopy         Action = "backup:Copy"
+	BackupList         Action = "backup:List"
+	BackupListRetained Action = "backup:ListRetained"
+	BackupPurge        Action = "backup:Purge"
+	BackupRestore      Action = "backup:Restore"
+	BackupSchedule     Action = "backup:Schedule"
+	BackupSnapshot     Action = "backup:Snapshot"
+	BackupTrigger      Action = "backup:Trigger"
+)
+
+// A project's document database.
+const (
+	DocumentDBGetRealtime Action = "documentdb:GetRealtime"
+	DocumentDBListUsers   Action = "documentdb:ListUsers"
+	DocumentDBManageUsers Action = "documentdb:ManageUsers"
+	DocumentDBRead        Action = "documentdb:Read"
+	DocumentDBSetRealtime Action = "documentdb:SetRealtime"
+	DocumentDBWrite       Action = "documentdb:Write"
+)
+
+// What is inside the database: tables, rows and SQL.
+const (
+	SchemaApplyMigration Action = "schema:ApplyMigration"
+	SchemaCheckChange    Action = "schema:CheckChange"
+	SchemaGetAdvisors    Action = "schema:GetAdvisors"
+	SchemaImport         Action = "schema:Import"
+	SchemaListBackfills  Action = "schema:ListBackfills"
+	SchemaListMigrations Action = "schema:ListMigrations"
+	SchemaManageRoles    Action = "schema:ManageRoles"
+	SchemaRead           Action = "schema:Read"
+	SchemaReadRows       Action = "schema:ReadRows"
+	SchemaRunBackfill    Action = "schema:RunBackfill"
+	SchemaRunDDL         Action = "schema:RunDDL"
+	SchemaRunReadOnlySQL Action = "schema:RunReadOnlySQL"
+	SchemaRunSQL         Action = "schema:RunSQL"
+	SchemaTestConnection Action = "schema:TestConnection"
+	SchemaWriteRows      Action = "schema:WriteRows"
+)
+
+// Apps and what they run.
+const (
+	AppBuild                     Action = "app:Build"
+	AppCreate                    Action = "app:Create"
+	AppDelete                    Action = "app:Delete"
+	AppDeploy                    Action = "app:Deploy"
+	AppDeployTemplate            Action = "app:DeployTemplate"
+	AppGet                       Action = "app:Get"
+	AppGetBuild                  Action = "app:GetBuild"
+	AppGetDisk                   Action = "app:GetDisk"
+	AppGetGit                    Action = "app:GetGit"
+	AppGetLogs                   Action = "app:GetLogs"
+	AppGetNetwork                Action = "app:GetNetwork"
+	AppList                      Action = "app:List"
+	AppListBuilds                Action = "app:ListBuilds"
+	AppListDeploys               Action = "app:ListDeploys"
+	AppListDomains               Action = "app:ListDomains"
+	AppListPreviews              Action = "app:ListPreviews"
+	AppListRegistryCredentials   Action = "app:ListRegistryCredentials"
+	AppListTemplates             Action = "app:ListTemplates"
+	AppManageDomains             Action = "app:ManageDomains"
+	AppManageGit                 Action = "app:ManageGit"
+	AppManagePreviews            Action = "app:ManagePreviews"
+	AppManageRegistryCredentials Action = "app:ManageRegistryCredentials"
+	AppPause                     Action = "app:Pause"
+	AppResizeDisk                Action = "app:ResizeDisk"
+	AppRotatePullCredential      Action = "app:RotatePullCredential"
+	AppSetNetwork                Action = "app:SetNetwork"
+	AppSetPreviewAccess          Action = "app:SetPreviewAccess"
+	AppSetSecret                 Action = "app:SetSecret"
+	AppUpdate                    Action = "app:Update"
+)
+
+// Static sites.
+const (
+	SiteBuild              Action = "site:Build"
+	SiteCreate             Action = "site:Create"
+	SiteDelete             Action = "site:Delete"
+	SiteDeploy             Action = "site:Deploy"
+	SiteGet                Action = "site:Get"
+	SiteGetBuild           Action = "site:GetBuild"
+	SiteGetBuildSecrets    Action = "site:GetBuildSecrets"
+	SiteGetDeploy          Action = "site:GetDeploy"
+	SiteGetEnv             Action = "site:GetEnv"
+	SiteListDeployTokens   Action = "site:ListDeployTokens"
+	SiteListDeploys        Action = "site:ListDeploys"
+	SiteManageDeployTokens Action = "site:ManageDeployTokens"
+	SiteManageDomains      Action = "site:ManageDomains"
+	SiteManageGit          Action = "site:ManageGit"
+	SiteManagePreviews     Action = "site:ManagePreviews"
+	SiteRollback           Action = "site:Rollback"
+	SiteSetBuildSecrets    Action = "site:SetBuildSecrets"
+	SiteSetEnv             Action = "site:SetEnv"
+	SiteSetPreviewAccess   Action = "site:SetPreviewAccess"
+	SiteUpdate             Action = "site:Update"
+)
+
+// Edge functions.
+const (
+	FunctionApplySchema Action = "function:ApplySchema"
+	FunctionDelete      Action = "function:Delete"
+	FunctionDeploy      Action = "function:Deploy"
+	FunctionGetEgress   Action = "function:GetEgress"
+	FunctionGetLogs     Action = "function:GetLogs"
+	FunctionInvoke      Action = "function:Invoke"
+	FunctionList        Action = "function:List"
+	FunctionListSecrets Action = "function:ListSecrets"
+	FunctionSetEgress   Action = "function:SetEgress"
+	FunctionSetSecret   Action = "function:SetSecret"
+)
+
+// Buckets and objects.
+const (
+	StorageCreateAccessKey Action = "storage:CreateAccessKey"
+	StorageCreateBucket    Action = "storage:CreateBucket"
+	StorageDeleteBucket    Action = "storage:DeleteBucket"
+	StorageListAccessKeys  Action = "storage:ListAccessKeys"
+	StorageListBuckets     Action = "storage:ListBuckets"
+	StorageReadObjects     Action = "storage:ReadObjects"
+	StorageRevokeAccessKey Action = "storage:RevokeAccessKey"
+	StorageSetBucketAccess Action = "storage:SetBucketAccess"
+	StorageWriteObjects    Action = "storage:WriteObjects"
+)
+
+// End-user sign-in for a project's own users.
+const (
+	AuthGetHooks        Action = "auth:GetHooks"
+	AuthGetProviders    Action = "auth:GetProviders"
+	AuthGetSettings     Action = "auth:GetSettings"
+	AuthListEndUsers    Action = "auth:ListEndUsers"
+	AuthManageEndUsers  Action = "auth:ManageEndUsers"
+	AuthManageHooks     Action = "auth:ManageHooks"
+	AuthManageProviders Action = "auth:ManageProviders"
+	AuthUpdateSettings  Action = "auth:UpdateSettings"
+)
+
+// Metrics, alerts, slow queries and log drains.
+const (
+	MonitoringEnableSlowQueries Action = "monitoring:EnableSlowQueries"
+	MonitoringGetAlerts         Action = "monitoring:GetAlerts"
+	MonitoringGetMetrics        Action = "monitoring:GetMetrics"
+	MonitoringGetSlowQueries    Action = "monitoring:GetSlowQueries"
+	MonitoringListAlerts        Action = "monitoring:ListAlerts"
+	MonitoringListLogDrains     Action = "monitoring:ListLogDrains"
+	MonitoringListMetricsKeys   Action = "monitoring:ListMetricsKeys"
+	MonitoringManageLogDrains   Action = "monitoring:ManageLogDrains"
+	MonitoringManageMetricsKeys Action = "monitoring:ManageMetricsKeys"
+	MonitoringResetSlowQueries  Action = "monitoring:ResetSlowQueries"
+)
+
+// What a caller does to their own account. Not granted by policy.
+const (
+	SelfAcceptInvite Action = "self:AcceptInvite"
+	SelfAcceptTerms  Action = "self:AcceptTerms"
+	SelfCreateKey    Action = "self:CreateKey"
+	SelfCreateOrg    Action = "self:CreateOrg"
+	SelfGet          Action = "self:Get"
+	SelfListKeys     Action = "self:ListKeys"
+	SelfListOrgs     Action = "self:ListOrgs"
+	SelfManageMFA    Action = "self:ManageMFA"
+	SelfRevokeKey    Action = "self:RevokeKey"
+	SelfRotateKey    Action = "self:RotateKey"
+	SelfVerifyEmail  Action = "self:VerifyEmail"
+)
+
+// Data that belongs to no tenant.
+const (
+	CatalogGet Action = "catalog:Get"
+)
+
+// Staff actions. A policy can never grant them.
+const (
+	PlatformDeleteOrg                Action = "platform:DeleteOrg"
+	PlatformDeleteProject            Action = "platform:DeleteProject"
+	PlatformDismissBehaviourReview   Action = "platform:DismissBehaviourReview"
+	PlatformGrantCredits             Action = "platform:GrantCredits"
+	PlatformIsolateDatabase          Action = "platform:IsolateDatabase"
+	PlatformManageNotices            Action = "platform:ManageNotices"
+	PlatformManageSSOProviders       Action = "platform:ManageSSOProviders"
+	PlatformManageServiceAccounts    Action = "platform:ManageServiceAccounts"
+	PlatformManageSetup              Action = "platform:ManageSetup"
+	PlatformManageSigningKeys        Action = "platform:ManageSigningKeys"
+	PlatformManageUsers              Action = "platform:ManageUsers"
+	PlatformManageVault              Action = "platform:ManageVault"
+	PlatformReadConsole              Action = "platform:ReadConsole"
+	PlatformReadHostLogs             Action = "platform:ReadHostLogs"
+	PlatformReadOperations           Action = "platform:ReadOperations"
+	PlatformReadVaultSecret          Action = "platform:ReadVaultSecret"
+	PlatformRecreateTenantContainers Action = "platform:RecreateTenantContainers"
+	PlatformSetOrgPlan               Action = "platform:SetOrgPlan"
+	PlatformSuspendUser              Action = "platform:SuspendUser"
+)

@@ -110,3 +110,22 @@ func TestActionCatalogueIsPinned(t *testing.T) {
 		t.Errorf("declared by a row but not pinned in testdata/actions.golden: %q", line)
 	}
 }
+
+// Holding an action must mean one thing: it either hands over a secret or it
+// does not, on every route it names.
+func TestNoActionMixesSecretAndPlainReads(t *testing.T) {
+	disclosed := map[authz.Action]Disclosure{}
+	for _, row := range Table() {
+		if row.Action == "" || row.Discloses == "" {
+			continue
+		}
+		first, seen := disclosed[row.Action]
+		if !seen {
+			disclosed[row.Action] = row.Discloses
+			continue
+		}
+		if first != row.Discloses {
+			t.Errorf("%s reads %s elsewhere and %s at %v %s", row.Action, first, row.Discloses, row.Methods, row.Pattern)
+		}
+	}
+}

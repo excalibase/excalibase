@@ -52,6 +52,7 @@ database:CreateSDKKey	developer
 database:Delete	admin
 database:EnableAudit	admin
 database:Get	viewer
+database:GetAuditConfig	developer
 database:GetAuditLogs	developer
 database:GetCors	developer
 database:GetCredentials	admin
@@ -125,7 +126,9 @@ platform:ManageSigningKeys	platform:manage_orgs
 platform:ManageUsers	platform:manage_users
 platform:ManageVault	platform:view_credentials
 platform:ReadConsole	platform:manage_orgs
+platform:ReadHostLogs	platform:view_any
 platform:ReadOperations	platform:view_any
+platform:ReadVaultSecret	platform:view_credentials
 platform:RecreateTenantContainers	platform:manage_orgs
 platform:SetOrgPlan	platform:manage_orgs
 platform:SuspendUser	platform:manage_orgs
