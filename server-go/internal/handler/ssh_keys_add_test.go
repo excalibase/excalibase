@@ -60,7 +60,7 @@ func (h *sshKeysHarness) post(path, body string) *httptest.ResponseRecorder {
 }
 
 func addBody(extra string) string {
-	return fmt.Sprintf(`{"publicKey":%q,"name":"laptop","challenge":%q,"signature":"-----BEGIN SSH SIGNATURE-----","password":"pw-1","code":"123456","recoveryCode":"rc-1"%s}`,
+	return fmt.Sprintf(`{"publicKey":%q,"name":"laptop","challenge":%q,"signature":"-----BEGIN SSH SIGNATURE-----","password":"pw-1","code":"654321","recoveryCode":"rc-1"%s}`,
 		sshKeyTestLine, sshKeyTestChallenge, extra)
 }
 
@@ -126,7 +126,7 @@ func TestSSHKeyAdd_ProvesTheCallerAgainThenRegistersTheKey(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status = %d %s", rec.Code, rec.Body)
 	}
-	if len(h.fresh.proofs) != 1 || h.fresh.users[0] != "user-1" || h.fresh.proofs[0] != (FreshAuthProof{Password: "pw-1", Code: "123456", RecoveryCode: "rc-1"}) {
+	if len(h.fresh.proofs) != 1 || h.fresh.users[0] != "user-1" || h.fresh.proofs[0] != (FreshAuthProof{Password: "pw-1", Code: "654321", RecoveryCode: "rc-1"}) {
 		t.Fatalf("fresh sign-in = %+v for %v", h.fresh.proofs, h.fresh.users)
 	}
 	if len(h.keys.added) != 1 {
@@ -145,7 +145,7 @@ func TestSSHKeyAdd_ProvesTheCallerAgainThenRegistersTheKey(t *testing.T) {
 	if view["id"] != sshKeyTestID || view["fingerprint"] != "SHA256:abc" || view["name"] != "laptop" {
 		t.Fatalf("view = %v", view)
 	}
-	for _, secret := range []string{"AAAAsecretblob", "publicKey", "pw-1", "123456", sshKeyTestChallenge} {
+	for _, secret := range []string{"AAAAsecretblob", "publicKey", "pw-1", "654321", sshKeyTestChallenge} {
 		if strings.Contains(rec.Body.String(), secret) {
 			t.Fatalf("%q in the answer: %s", secret, rec.Body)
 		}

@@ -334,9 +334,9 @@ func TestSweeperPurgesOldChallenges(t *testing.T) {
 	if len(store.purgedBefore) != 1 {
 		t.Fatalf("purges = %d", len(store.purgedBefore))
 	}
-	age := before.Sub(store.purgedBefore[0])
-	if age < challengeRetention || age > challengeRetention+time.Minute {
-		t.Fatalf("purged challenges younger than the hour the budget counts: cutoff %s ago", age)
+	cutoff := store.purgedBefore[0]
+	if cutoff.Before(before.Add(-challengeRetention)) || cutoff.After(time.Now().UTC().Add(-challengeRetention)) {
+		t.Fatalf("the purge cutoff %s is not %s ago", cutoff, challengeRetention)
 	}
 	if challengeRetention < time.Hour+domain.SSHKeyChallengeTTL {
 		t.Fatalf("retention %s is shorter than the budget hour plus a challenge's life", challengeRetention)

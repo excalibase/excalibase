@@ -4,5 +4,7 @@ package routepolicy
 // credential the account holder manages by hand, so a signed-in session only.
 var sshKeyRows = []Row{
 	{Methods: get, Pattern: "/api/auth/ssh-keys/", Auth: AuthSession, SessionOnly: true, Owner: OwnerNone, Unrestricted: true, Discloses: NoSecret, Note: "lists the caller's own SSH keys (fingerprint, name, expiry, last use), never key material; a signed-in session only; 404 while sshbastion is off (EXC-966)"},
+	{Methods: post, Pattern: "/api/auth/ssh-keys/challenge", Trust: trustNone, Auth: AuthSession, SessionOnly: true, Owner: OwnerNone, Unrestricted: true, Discloses: NoSecret, Note: "issues the one-time text the caller signs to prove they hold the key they are adding; issued whatever the key's state, so it says nothing about a key; 5 an hour per account; a signed-in session only"},
+	{Methods: post, Pattern: "/api/auth/ssh-keys/", Trust: trustNone, Auth: AuthSession, SessionOnly: true, Owner: OwnerNone, Unrestricted: true, Discloses: NoSecret, Note: "adds the caller's key: the password again (and the second step when on), then the signed challenge, which is spent on the first attempt; every refusal about the key is one uniform 400; audited and mailed; a signed-in session only"},
 	{Methods: del, Pattern: "/api/auth/ssh-keys/{keyId}", Trust: trustNone, Auth: AuthSession, SessionOnly: true, Owner: OwnerNone, Unrestricted: true, Note: "revokes the caller's own key, scoped to the caller inside the statement so another user's id is a 404; audited; a signed-in session only"},
 }
