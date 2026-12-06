@@ -5,20 +5,52 @@ import (
 	"errors"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
-// promotionHooks is what a platform wires into promotions that no request waits on.
+// promotionHooks is what a platform wires into promotions that no request waits on. The observer may be set while
+// a resumed run ends, so both go through the mutex, and an outcome that arrives before there is an observer waits
+// for it: no audit is dropped.
 type promotionHooks struct {
-	// observer is told how a resumed run ended, to write the audit the request would have.
+	mu       sync.Mutex
 	observer func(ctx context.Context, sourceID, replicaID string, err error)
+	waiting  []promotionOutcome
+}
+
+type promotionOutcome struct {
+	ctx                 context.Context
+	sourceID, replicaID string
+	err                 error
 }
 
 // SetPromotionObserver names who is told how a resumed promotion ended; a request's own run reports to its caller.
+// Outcomes that came before it are delivered now.
 func (s *ProvisioningService) SetPromotionObserver(observer func(ctx context.Context, sourceID, replicaID string, err error)) {
+	s.promotions.mu.Lock()
 	s.promotions.observer = observer
+	waiting := s.promotions.waiting
+	s.promotions.waiting = nil
+	s.promotions.mu.Unlock()
+	for _, outcome := range waiting {
+		observer(outcome.ctx, outcome.sourceID, outcome.replicaID, outcome.err)
+	}
+}
+
+// reportResumed tells the observer how a run nobody waits on ended, or keeps the outcome until there is one.
+func (s *ProvisioningService) reportResumed(ctx context.Context, sourceID, replicaID string, err error) {
+	s.promotions.mu.Lock()
+	observer := s.promotions.observer
+	if observer == nil {
+		s.promotions.waiting = append(s.promotions.waiting, promotionOutcome{context.WithoutCancel(ctx), sourceID, replicaID, err})
+	}
+	s.promotions.mu.Unlock()
+	if observer != nil {
+		observer(ctx, sourceID, replicaID, err)
+	}
 }
 
 var errPromotionNotMarked = errors.New("the replica is no longer marked as being promoted")
@@ -46,7 +78,7 @@ func (s *ProvisioningService) prepareMarkedPromotion(ctx context.Context, replic
 // the resume refuses (not ready, its project busy) keeps its mark and is tried again by the next call. A primary
 // that a crash left marked, after the row flipped and before the end was recorded, is settled.
 func (s *ProvisioningService) ResumeReadReplicaPromotions(ctx context.Context) []string {
-	all, err := s.store.FindAll()
+	all, err := s.markedPromotions()
 	if err != nil {
 		log.Printf("ERROR: list replicas to resume promotions: %v", err)
 		return nil
@@ -97,6 +129,7 @@ func (s *ProvisioningService) settleMarkedPrimary(ctx context.Context, row *doma
 	}
 	s.dropStreamingSecrets(ctx, current)
 	s.recordPromotionDone(current.ProjectID, sourceID)
+	s.reportResumed(ctx, sourceID, current.ProjectID, nil)
 	return true
 }
 
@@ -126,4 +159,12 @@ type unavailableRunners struct{}
 
 func (unavailableRunners) ClaimPromotionRunner(context.Context, string) (func(), bool, error) {
 	return nil, false, nil
+}
+
+// markedPromotions reads the rows marked as being promoted; a store that cannot list them alone is read whole.
+func (s *ProvisioningService) markedPromotions() ([]*domain.DatabaseInstance, error) {
+	if lister, ok := s.store.(storage.PromotionMarkLister); ok {
+		return lister.FindMarkedPromotions()
+	}
+	return s.store.FindAll()
 }

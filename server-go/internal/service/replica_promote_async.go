@@ -97,8 +97,8 @@ func (s *ProvisioningService) runPromotion(ctx context.Context, prepared *prepar
 	switch {
 	case finished != nil:
 		finished(err)
-	case s.promotions.observer != nil:
-		s.promotions.observer(ctx, prepared.source.ProjectID, replicaID, err)
+	default:
+		s.reportResumed(ctx, prepared.source.ProjectID, replicaID, err)
 	}
 }
 

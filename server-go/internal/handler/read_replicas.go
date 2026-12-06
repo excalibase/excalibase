@@ -26,6 +26,8 @@ type ReplicaAPI interface {
 	StartReadReplicaPromotion(ctx context.Context, sourceID, replicaID string, finished func(error)) (*service.ReplicaPromotion, error)
 	// ReadReplicaPromotion is where a replica's promotion stands.
 	ReadReplicaPromotion(ctx context.Context, sourceID, replicaID string) (*service.ReplicaPromotion, error)
+	// SetPromotionObserver names who is told how a resumed promotion ended, a run no request waits on.
+	SetPromotionObserver(observer func(ctx context.Context, sourceID, replicaID string, err error))
 	// ReplicaLag reads how far a running replica is behind its source.
 	ReplicaLag(ctx context.Context, replica *domain.DatabaseInstance) (*domain.ReplicaLag, error)
 }
@@ -41,16 +43,8 @@ type ReplicaHandler struct {
 
 func NewReplicaHandler(api ReplicaAPI, audit auditWriter) *ReplicaHandler {
 	h := &ReplicaHandler{api: api, audit: audit, lags: newLagReader(api)}
-	if service, ok := api.(promotionObservable); ok {
-		service.SetPromotionObserver(h.auditResumed)
-	}
+	api.SetPromotionObserver(h.auditResumed)
 	return h
-}
-
-// promotionObservable is a service that tells who wants to know how a resumed promotion ended, a run no request
-// waits on.
-type promotionObservable interface {
-	SetPromotionObserver(observer func(ctx context.Context, sourceID, replicaID string, err error))
 }
 
 // Routes mounts the list, the create, the promotion and its status under /{projectId}/replicas; the gates run before the

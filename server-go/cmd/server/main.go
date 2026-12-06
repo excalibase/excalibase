@@ -1252,14 +1252,7 @@ func buildProvisioningService(a provisioningServiceArgs) (*service.ProvisioningS
 	// A project's backup records go with its backups (EXC-586).
 	purger.SetRecords(sqlStore.BackupRecords())
 	provSvc.SetBackupPurger(purger)
-	// What a dead process left is rolled back or finished at start, under the project's lease so a live run is
-	// left alone: a database add (EXC-426), a replica promotion (EXC-956).
-	go func() {
-		if ids := provSvc.RecoverInterruptedDatabaseAdds(context.Background()); len(ids) > 0 {
-			log.Printf("recovered interrupted database adds: %v", ids)
-		}
-		provSvc.RunPromotionResumes(context.Background(), time.Minute)
-	}()
+	startRecovery(provSvc)
 	if name := os.Getenv("REALTIME_PUBLICATION_NAME"); name != "" {
 		provSvc.SetPublicationName(name)
 	}

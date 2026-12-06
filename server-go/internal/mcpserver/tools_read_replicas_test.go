@@ -39,6 +39,8 @@ func (replicaSource) ReadReplicaPromotion(_ context.Context, _, replicaID string
 	return &service.ReplicaPromotion{ReplicaID: replicaID, State: service.PromotionDone}, nil
 }
 
+func (replicaSource) SetPromotionObserver(func(context.Context, string, string, error)) {}
+
 func (replicaSource) ReplicaLag(_ context.Context, replica *domain.DatabaseInstance) (*domain.ReplicaLag, error) {
 	if replica.ProjectID == "proj-rep00001" {
 		return &domain.ReplicaLag{Streaming: true, Bytes: 2048, Seconds: 1.5}, nil

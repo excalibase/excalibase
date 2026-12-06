@@ -10,6 +10,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 func (p *promotable) mark(t *testing.T, row *domain.DatabaseInstance) {
@@ -217,5 +218,132 @@ func TestPromotionStatus_AReplicaOfAnotherOrgOrAnotherSourceIsNotFound(t *testin
 		if _, err := p.svc.ReadReplicaPromotion(context.Background(), replicaSrcID, id); !errors.Is(err, ErrProjectNotFound) {
 			t.Errorf("%s: got %v", id, err)
 		}
+	}
+}
+
+// outcomes collects what an observer is told.
+type outcomes struct {
+	mu   sync.Mutex
+	seen []string
+}
+
+func (o *outcomes) observe(_ context.Context, sourceID, replicaID string, err error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.seen = append(o.seen, sourceID+"/"+replicaID)
+	if err != nil {
+		o.seen = append(o.seen, "failed")
+	}
+}
+
+func (o *outcomes) wait(t *testing.T, want int) []string {
+	t.Helper()
+	deadline := time.Now().Add(asyncWait)
+	for time.Now().Before(deadline) {
+		o.mu.Lock()
+		got := append([]string(nil), o.seen...)
+		o.mu.Unlock()
+		if len(got) >= want {
+			return got
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatalf("only %v was reported", o.seen)
+	return nil
+}
+
+// A resumed run can end before the handler has registered: the outcome is kept for it, not dropped.
+func TestResumePromotions_AnOutcomeBeforeTheObserverIsDeliveredWhenItArrives(t *testing.T) {
+	p := newPromotable(t)
+	p.mark(t, p.replica)
+	p.svc.ResumeReadReplicaPromotions(context.Background())
+	p.waitForPromotion(t)
+	late := &outcomes{}
+	p.svc.SetPromotionObserver(late.observe)
+	if got := late.wait(t, 1); got[0] != replicaSrcID+"/"+p.replica.ProjectID {
+		t.Fatalf("observer saw %v", got)
+	}
+}
+
+func TestResumePromotions_SettingTheObserverWhileRunsEndIsRaceFree(t *testing.T) {
+	p := newPromotable(t)
+	p.mark(t, p.replica)
+	seen := &outcomes{}
+	go p.svc.ResumeReadReplicaPromotions(context.Background())
+	p.svc.SetPromotionObserver(seen.observe)
+	p.waitForPromotion(t)
+	if got := seen.wait(t, 1); len(got) != 1 {
+		t.Fatalf("one run, reported %v", got)
+	}
+}
+
+func TestSettlingAMarkedPrimaryReportsItsOutcomeToo(t *testing.T) {
+	p := newPromotable(t)
+	if _, err := p.promote(t); err != nil {
+		t.Fatal(err)
+	}
+	primary, _ := p.svc.store.FindByProjectID(p.replica.ProjectID)
+	p.mark(t, primary)
+	seen := &outcomes{}
+	p.svc.SetPromotionObserver(seen.observe)
+	p.svc.ResumeReadReplicaPromotions(context.Background())
+	if got := seen.wait(t, 1); got[0] != replicaSrcID+"/"+p.replica.ProjectID || len(got) != 1 {
+		t.Fatalf("observer saw %v", got)
+	}
+}
+
+// listsOnlyMarked is a store that can be asked for the marked rows and refuses to hand over every project.
+type listsOnlyMarked struct {
+	storage.InstanceStore
+	asked int
+}
+
+func (s *listsOnlyMarked) FindAll() ([]*domain.DatabaseInstance, error) {
+	return nil, errors.New("a resume must not read every project")
+}
+
+func (s *listsOnlyMarked) PromoteReplica(projectID string, promotion storage.Promotion, maxProjects int) error {
+	return s.InstanceStore.(storage.ReplicaPromoter).PromoteReplica(projectID, promotion, maxProjects)
+}
+
+func (s *listsOnlyMarked) FindMarkedPromotions() ([]*domain.DatabaseInstance, error) {
+	s.asked++
+	all, err := s.InstanceStore.FindAll()
+	if err != nil {
+		return nil, err
+	}
+	var marked []*domain.DatabaseInstance
+	for _, row := range all {
+		if row.CurrentStage == domain.StagePromoting {
+			marked = append(marked, row)
+		}
+	}
+	return marked, nil
+}
+
+func TestResumePromotions_ReadsOnlyTheMarkedRows(t *testing.T) {
+	p := newPromotable(t)
+	p.mark(t, p.replica)
+	narrow := &listsOnlyMarked{InstanceStore: p.svc.store}
+	p.svc.store = narrow
+	if resumed := p.svc.ResumeReadReplicaPromotions(context.Background()); len(resumed) != 1 || narrow.asked != 1 {
+		t.Fatalf("resumed %v after %d narrow reads", resumed, narrow.asked)
+	}
+	p.waitForPromotion(t)
+}
+
+func TestRunPromotionResumes_StopsWhenItsContextEnds(t *testing.T) {
+	p := newPromotable(t)
+	ctx, stop := context.WithCancel(context.Background())
+	ended := make(chan struct{})
+	go func() {
+		p.svc.RunPromotionResumes(ctx, time.Hour)
+		close(ended)
+	}()
+	stop()
+	select {
+	case <-ended:
+	case <-time.After(asyncWait):
+		t.Fatal("the loop outlived its context")
 	}
 }
