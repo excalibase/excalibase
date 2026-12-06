@@ -114,6 +114,24 @@ func TestReauthenticate_WrongPasswordsLockLikeSignIn(t *testing.T) {
 	}
 }
 
+// A request that leaves the password or the code out is refused without being
+// counted as a guess, so a client bug cannot lock the account.
+func TestReauthenticate_AMissingPasswordOrCodeSpendsNoGuess(t *testing.T) {
+	f := newMFAFixture(t)
+	secret, _ := f.enrol(t)
+	for n := 0; n < defaultLoginAttempts+studioMFAMaxFailures+2; n++ {
+		if err := f.reauth(FreshAuthProof{Code: "000000"}); !errors.Is(err, errMFAPassword) {
+			t.Fatalf("no password: %v", err)
+		}
+		if err := f.reauth(FreshAuthProof{Password: f.password}); !errors.Is(err, errMFACode) {
+			t.Fatalf("no code: %v", err)
+		}
+	}
+	if err := f.reauth(FreshAuthProof{Password: f.password, Code: f.code(t, secret)}); err != nil {
+		t.Fatalf("the account was locked by requests that guessed nothing: %v", err)
+	}
+}
+
 // Studio signs the person out on any 401, so a wrong code answers 400 here.
 func TestRefuseReauth_StatusCodes(t *testing.T) {
 	f := newMFAFixture(t)
