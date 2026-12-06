@@ -11,7 +11,7 @@ import (
 )
 
 func addToUnknownContainer(svc *service.ProvisioningService) error {
-	_, err := svc.AddContainerDatabase(context.Background(), "prj-aaaaaaaaaaaa",
+	_, err := svc.AddContainerDatabase(context.Background(), "prj-aaaaaaaaaaaa", "u-1",
 		domain.ProvisioningRequest{DBType: domain.PostgreSQL, PostgresVersion: "17"})
 	return err
 }

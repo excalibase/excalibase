@@ -24,60 +24,84 @@ func (s *ProvisioningService) SetContainerStore(containers storage.ProjectWriteS
 	s.containers = containers
 }
 
-// AddContainerDatabase adds a database to the container and answers once it is built, or FAILED with the
-// reason on its row. A container that still holds the database-less stub it was created as gets its
-// database in the stub, as POST .../database on the stub does.
-func (s *ProvisioningService) AddContainerDatabase(ctx context.Context, containerID string, req domain.ProvisioningRequest) (*domain.ProvisioningResponse, error) {
+// AddContainerDatabase adds a database to the container, recorded under ownerID, and answers once it is
+// built or has failed. A failed add leaves the container without the database and with the reason on it
+// (EXC-943), so the add is simply made again. A container that still holds the database-less stub it was
+// created as gets its database in the stub, as POST .../database on the stub does.
+func (s *ProvisioningService) AddContainerDatabase(ctx context.Context, containerID, ownerID string, req domain.ProvisioningRequest) (*domain.ProvisioningResponse, error) {
 	// The caller waits for the answer but does not own the build or its lease.
 	ctx = context.WithoutCancel(ctx)
-	add, release, err := s.admitContainerDatabase(ctx, containerID, req)
+	add, err := s.admitContainerDatabase(ctx, containerID, ownerID, req)
 	if err != nil {
 		return nil, err
 	}
-	defer release()
-	return add.build(ctx)
+	return add.run(ctx)
 }
 
 // AddContainerDatabaseInBackground admits the add as AddContainerDatabase does and answers as soon as the
-// database is recorded PROVISIONING; the build runs on, holding its lease, and its outcome is on the row.
-func (s *ProvisioningService) AddContainerDatabaseInBackground(ctx context.Context, containerID string, req domain.ProvisioningRequest) (*domain.ProvisioningResponse, error) {
+// database is recorded PROVISIONING; the build runs on, holding its lease, and its outcome is on the
+// container: its database, or none and the reason.
+func (s *ProvisioningService) AddContainerDatabaseInBackground(ctx context.Context, containerID, ownerID string, req domain.ProvisioningRequest) (*domain.ProvisioningResponse, error) {
 	ctx = context.WithoutCancel(ctx)
-	add, release, err := s.admitContainerDatabase(ctx, containerID, req)
+	add, err := s.admitContainerDatabase(ctx, containerID, ownerID, req)
 	if err != nil {
 		return nil, err
 	}
-	accepted := projectResponse(add.inst)
+	accepted := projectResponse(add.admitted.inst)
 	s.startInBackground(func() {
-		defer release()
-		if _, err := add.build(ctx); err != nil {
+		if _, err := add.run(ctx); err != nil {
 			log.Printf("database add of %s to %s did not finish: %v", accepted.ProjectID, containerID, err)
 		}
 	})
 	return accepted, nil
 }
 
-func (s *ProvisioningService) admitContainerDatabase(ctx context.Context, containerID string, req domain.ProvisioningRequest) (*admittedProject, func(), error) {
+// containerAdd is an admitted add: the build, the lease it holds, and, for a database that got a row of
+// its own, the container a failed attempt is cleared out of. A filled stub settles as the stub path does.
+type containerAdd struct {
+	svc       *ProvisioningService
+	admitted  *admittedProject
+	release   func()
+	clearFrom string
+}
+
+// run builds under the lease. A build that failed is rolled back and recorded FAILED as every failed
+// build is; then, the lease released, the attempt is cleared away.
+func (a containerAdd) run(ctx context.Context) (*domain.ProvisioningResponse, error) {
+	resp, err := func() (*domain.ProvisioningResponse, error) {
+		defer a.release()
+		return a.admitted.build(ctx)
+	}()
+	if err == nil && resp != nil && a.clearFrom != "" && resp.Status == string(domain.StageFailed) {
+		a.svc.settleFailedContainerAdd(ctx, a.admitted.inst.ProjectID, a.clearFrom)
+	}
+	return resp, err
+}
+
+func (s *ProvisioningService) admitContainerDatabase(ctx context.Context, containerID, ownerID string, req domain.ProvisioningRequest) (containerAdd, error) {
 	if s.containers == nil {
-		return nil, nil, errStoreCannotAddDatabase
+		return containerAdd{}, errStoreCannotAddDatabase
 	}
 	if err := s.checkAddRequest(req); err != nil {
-		return nil, nil, err
+		return containerAdd{}, err
 	}
 	container, err := s.openContainer(ctx, containerID)
 	if err != nil {
-		return nil, nil, err
+		return containerAdd{}, err
 	}
 	if err := s.orgGuard.CheckOrg(ctx, container.OrgID); err != nil {
-		return nil, nil, err
+		return containerAdd{}, err
 	}
 	stub, err := s.stubOf(ctx, container.ID)
 	if err != nil {
-		return nil, nil, err
+		return containerAdd{}, err
 	}
 	if stub != "" {
-		return s.admitDatabaseAdd(ctx, stub, req)
+		admitted, release, err := s.admitDatabaseAdd(ctx, stub, req)
+		return containerAdd{svc: s, admitted: admitted, release: release}, err
 	}
-	return s.admitNewContainerDatabase(ctx, container, req)
+	admitted, release, err := s.admitNewContainerDatabase(ctx, container, ownerID, req)
+	return containerAdd{svc: s, admitted: admitted, release: release, clearFrom: container.ID}, err
 }
 
 // checkAddRequest refuses an add that names more than database settings, or settings no database can have.
@@ -131,9 +155,9 @@ func (s *ProvisioningService) stubOf(ctx context.Context, containerID string) (s
 // admitNewContainerDatabase writes the database's row under the org lock, which is what admits it to the
 // container and the plan budget, before any cluster resource exists. The lease is taken before the row
 // commits, so nothing else can act on a database that is still being built.
-func (s *ProvisioningService) admitNewContainerDatabase(ctx context.Context, container *domain.Project, req domain.ProvisioningRequest) (*admittedProject, func(), error) {
+func (s *ProvisioningService) admitNewContainerDatabase(ctx context.Context, container *domain.Project, ownerID string, req domain.ProvisioningRequest) (*admittedProject, func(), error) {
 	start := time.Now()
-	req.OrgID, req.OwnerID = container.OrgID, container.OwnerID
+	req.OrgID, req.OwnerID = container.OrgID, ownerID
 	inst, prov, tier, err := s.prepareContainerDatabase(ctx, container, &req)
 	if err != nil {
 		return nil, nil, err
@@ -182,7 +206,7 @@ func (s *ProvisioningService) prepareContainerDatabase(ctx context.Context, cont
 		Infra:          domain.NewInfraNames(databaseID),
 		ProjectName:    container.Name,
 		OrgID:          container.OrgID,
-		OwnerID:        container.OwnerID,
+		OwnerID:        req.OwnerID,
 		Tier:           tierType,
 		DeploymentMode: s.deploymentMode(),
 		Namespace:      fmt.Sprintf(namespaceFormat, container.OrgID, databaseID),
@@ -202,10 +226,14 @@ func (s *ProvisioningService) insertContainerDatabase(ctx context.Context, inst 
 	more := features.Enabled(ctx, s.flags, features.MultiDatabase)
 	err := s.containers.WithV2Writer(ctx, func(w storage.ProjectWriter) error {
 		id, err := w.InsertContainerDatabase(ctx, inst, containerID, more)
-		if err == nil && id != inst.ProjectID {
+		if err != nil {
+			return err
+		}
+		if id != inst.ProjectID {
 			return errStubAppeared
 		}
-		return err
+		// The failure of an earlier add is answered by this one.
+		return w.RecordAddFailure(ctx, containerID, "")
 	})
 	switch {
 	case err == nil:

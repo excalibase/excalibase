@@ -58,7 +58,7 @@ func TestContainerDatabasesOnARealPlatformDatabase(t *testing.T) {
 	container := pgContainer(t, pg, "org1")
 	first := addToContainer(t, svc, container.ID)
 
-	if _, err := svc.AddContainerDatabase(context.Background(), container.ID, addPostgres()); !errors.Is(err, storage.ErrProjectHasDatabase) {
+	if _, err := svc.AddContainerDatabase(context.Background(), container.ID, "user-1", addPostgres()); !errors.Is(err, storage.ErrProjectHasDatabase) {
 		t.Fatalf("flag off: got %v, want ErrProjectHasDatabase", err)
 	}
 	if made := namespaceCalls(mock, "CreateDatabaseNamespace:"); len(made) != 1 {
