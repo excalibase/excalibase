@@ -3,6 +3,8 @@ package k8s
 import (
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -62,6 +64,9 @@ func BuildReadReplicaCluster(opts ReadReplicaOpts) (*unstructured.Unstructured, 
 	spec["replica"] = map[string]interface{}{replicaEnabledKey: true, replicaSourceKey: source}
 	spec["externalClusters"] = []interface{}{replicaExternalCluster(opts, source)}
 	spec["affinity"] = awayFromSource(source, opts.SourceNamespace)
+	if err := readerOnlyLogins(object, clusterOwner(cluster)); err != nil {
+		return nil, err
+	}
 	return object, nil
 }
 
@@ -133,3 +138,27 @@ const (
 	replicaPasswordKey = "password"
 	replicaTopologyKey = "topologyKey"
 )
+
+// readerOnlyLogins leaves the read-only login as the one password login on a replica. A replica carries
+// the source's roles, the owner's among them, but nobody holds the owner's password for this project: the
+// line is closed and the owner refused by name.
+func readerOnlyLogins(cluster *unstructured.Unstructured, owner string) error {
+	lines, found, err := clusterPgHBA(cluster)
+	if err != nil || !found {
+		return errors.Join(ErrClusterHasNoHBA, err)
+	}
+	kept := make([]string, 0, len(lines)+2)
+	for _, line := range lines {
+		fields := strings.Fields(line)
+		if len(fields) >= 5 && fields[len(fields)-1] == "scram-sha-256" && (fields[2] == "app" || fields[2] == owner) {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	for _, role := range []string{"app", owner} {
+		if reject := hbaHost + " all " + role + " all reject"; !slices.Contains(kept, reject) {
+			kept = append(kept, reject)
+		}
+	}
+	return setClusterHBA(cluster, kept)
+}

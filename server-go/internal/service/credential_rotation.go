@@ -121,13 +121,19 @@ func (s *ProvisioningService) RotateCredentialsTo(ctx context.Context, projectID
 		return nil, err
 	}
 	rotated, rotateErr := s.rotateTargets(ctx, inst, filed, serverCA, ownerPassword)
+	// A replica streams the new password through the WAL; only the copy its own project files is left stale.
+	replicas := s.refileReplicaReaders(ctx, inst, rotated)
 	// Only once every password has changed, so a copy that cannot end its
 	// sessions never holds a role back on its old password; a later role
 	// failing still ends the sessions of those already rotated.
 	if err := errors.Join(rotateErr, s.endRotatedSessions(ctx, inst, rotated)); err != nil {
 		return nil, err
 	}
-	return s.rotationAnswer(ctx, projectID)
+	answer, err := s.rotationAnswer(ctx, projectID)
+	if err == nil {
+		answer.StaleReplicas, answer.ReplicasUnchecked = replicas.Stale, replicas.Unchecked
+	}
+	return answer, err
 }
 
 // rotateTargets replaces each role's password in order and stops at the first

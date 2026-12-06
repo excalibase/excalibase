@@ -50,6 +50,9 @@ func TestNoWorkloadReachesAReadReplicasProject(t *testing.T) {
 	for _, route := range []struct{ method, tail string }{
 		{http.MethodPost, "/apps/"},
 		{http.MethodPost, "/sites/"},
+		{http.MethodPost, "/functions/"},
+		{http.MethodPost, "/functions/fn-1/invoke"},
+		{http.MethodPut, "/functions/egress"},
 		{http.MethodPost, "/app-templates/tpl-1/deploy"},
 	} {
 		for name, project := range map[string]string{"database id": matrixProjectA, "project id": withReplica} {

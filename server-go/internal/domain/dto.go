@@ -141,6 +141,25 @@ type CredentialsResponse struct {
 	// address names (EXC-675), when the project has one.
 	ReaderUsername string `json:"readerUsername,omitempty"`
 	ReaderPassword string `json:"readerPassword,omitempty"`
+	// StaleReplicas names read replicas whose saved read-only login a rotation that changed it could not bring
+	// up to date, each with a fixed reason: they keep the old password, which no longer opens the database,
+	// until a later rotation saves it again (EXC-956). ReplicasUnchecked is set instead when the replicas could
+	// not be listed at all, so nothing is known of them.
+	StaleReplicas     []StaleReplica `json:"staleReplicas,omitempty"`
+	ReplicasUnchecked bool           `json:"replicasUnchecked,omitempty"`
+}
+
+// The reasons a replica is stale after a rotation. They are fixed codes, never prose.
+const (
+	StaleReasonReadFailed   = "read_failed"
+	StaleReasonRefileFailed = "refile_failed"
+	StaleReasonReplayLate   = "replay_timeout"
+)
+
+// StaleReplica is a read replica a rotation could not bring up to date, and why.
+type StaleReplica struct {
+	ReplicaID string `json:"replicaId"`
+	Reason    string `json:"reason"`
 }
 
 type CredentialsData struct {

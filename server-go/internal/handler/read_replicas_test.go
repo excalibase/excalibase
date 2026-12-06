@@ -14,6 +14,7 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/planbudget"
 	"github.com/excalibase/provisioning-poc/internal/service"
 )
 
@@ -184,5 +185,31 @@ func TestListingReplicasMapsItsFailures(t *testing.T) {
 	}
 	if w := callReplicas(replicaRouter(NewReplicaHandler(&fakeReplicaAPI{}, nil)), http.MethodGet, "/api/provision/bad%20id/replicas/", ""); w.Code != http.StatusBadRequest {
 		t.Errorf("a malformed project id: %d", w.Code)
+	}
+}
+
+func TestAReplicaRefusalIsAConflictOnTheSharedMappersNeverAServerFault(t *testing.T) {
+	for _, refusal := range []error{service.ErrReplicaReadOnly, service.ErrReplicaNeedsReaderLogin, service.ErrReplicaNotPublic, service.ErrSourceStreams} {
+		rec := httptest.NewRecorder()
+		if !writeProjectCreationError(rec, fmt.Errorf("claim: %w", refusal)) || rec.Code != http.StatusConflict {
+			t.Errorf("%v: shared mapper %d", refusal, rec.Code)
+		}
+		rec = httptest.NewRecorder()
+		writeDBEndpointError(rec, refusal)
+		if rec.Code != http.StatusConflict {
+			t.Errorf("%v: endpoint mapper %d", refusal, rec.Code)
+		}
+		if got := unsettledOr(fmt.Errorf("x: %w", refusal), http.StatusBadRequest); got != http.StatusConflict {
+			t.Errorf("%v: unsettledOr %d", refusal, got)
+		}
+	}
+}
+
+// EXC-956 review L5: a plan budget refusal at admission is a 409 with the caller's numbers, not a 503.
+func TestACreateRefusedByThePlanBudgetIsAConflictWithItsNumbers(t *testing.T) {
+	refusal := &planbudget.Refusal{Dimension: "memory", Need: planbudget.Size{MemoryBytes: 2 << 30}}
+	w := callReplicas(replicaRouter(NewReplicaHandler(&fakeReplicaAPI{err: refusal}, nil)), http.MethodPost, "/api/provision/proj-src00001/replicas/", `{}`)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "memory") {
+		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 }

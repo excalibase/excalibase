@@ -7,6 +7,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/pgroles"
 	"io"
+	"k8s.io/apimachinery/pkg/labels"
 	"maps"
 	"slices"
 	"strings"
@@ -60,7 +61,10 @@ type MockClient struct {
 	UninstallHelmError    error                             // if non-nil, UninstallHelmChart returns this error
 	NamespaceExistsError  error                             // if non-nil, NamespaceExists returns this error
 	GetPodsError          error                             // if non-nil, GetPods returns this error
-	ListPVCsError         error                             // if non-nil, ListPVCs returns this error
+	// ApplyPodSelectors makes GetPods keep only the pods the label selector matches, as the API server does;
+	// off, it returns every pod of the namespace, which older tests rely on.
+	ApplyPodSelectors bool
+	ListPVCsError     error // if non-nil, ListPVCs returns this error
 	// VolumeExpansionError is what ClusterVolumesExpandable returns; nil means expandable.
 	VolumeExpansionError error
 
@@ -141,6 +145,10 @@ type MockClient struct {
 
 	// PublicDBIngress — open ports per "namespace/projectID".
 	PublicDBIngress map[string][]int
+	// ReplicaAccess holds what a source is set up with for each replica, by "source namespace/replica id";
+	// ReplicaAccessErr fails both calls.
+	ReplicaAccess    map[string]ReplicaStreamingSpec
+	ReplicaAccessErr error
 	// PublicDBIngressSelectors — the pods each open ingress selects.
 	PublicDBIngressSelectors map[string]map[string]string
 	PublicDBIngressError     error
@@ -313,6 +321,7 @@ func NewMockClient() *MockClient {
 
 		DocumentDBServices:       make(map[string]bool),
 		PublicDBIngress:          make(map[string][]int),
+		ReplicaAccess:            make(map[string]ReplicaStreamingSpec),
 		PublicDBIngressSelectors: make(map[string]map[string]string),
 
 		AppWorkloads:  make(map[string]*AppWorkload),
@@ -717,7 +726,10 @@ func (m *MockClient) GetPods(ctx context.Context, namespace, labelSelector strin
 	if m.GetPodsError != nil {
 		return nil, m.GetPodsError
 	}
-	return m.Pods[namespace], nil
+	if !m.ApplyPodSelectors {
+		return m.Pods[namespace], nil
+	}
+	return matchingPods(m.Pods[namespace], labelSelector)
 }
 
 func (m *MockClient) PodLogTail(ctx context.Context, namespace, pod, container string, lines int64) (string, error) {
@@ -1620,4 +1632,47 @@ func (m *MockClient) EnsureNamespaceQuota(ctx context.Context, namespace string,
 
 func errPublicServiceMissing(namespace, name string) error {
 	return fmt.Errorf("public database service %s/%s not found", namespace, name)
+}
+
+// EnsureReplicaStreamingAccess records the replica's access on its source.
+func (m *MockClient) EnsureReplicaStreamingAccess(ctx context.Context, spec ReplicaStreamingSpec) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Calls = append(m.Calls, "EnsureReplicaStreamingAccess:"+spec.SourceNamespace+"/"+spec.ReplicaID)
+	if m.ReplicaAccessErr != nil {
+		return m.ReplicaAccessErr
+	}
+	m.ReplicaAccess[spec.SourceNamespace+"/"+spec.ReplicaID] = spec
+	return nil
+}
+
+// RemoveReplicaStreamingAccess forgets it.
+func (m *MockClient) RemoveReplicaStreamingAccess(ctx context.Context, spec ReplicaStreamingSpec) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Calls = append(m.Calls, "RemoveReplicaStreamingAccess:"+spec.SourceNamespace+"/"+spec.ReplicaID)
+	if m.ReplicaAccessErr != nil {
+		return m.ReplicaAccessErr
+	}
+	delete(m.ReplicaAccess, spec.SourceNamespace+"/"+spec.ReplicaID)
+	return nil
+}
+
+// matchingPods applies a label selector as the API server does, so a test that asks for the wrong label gets
+// nothing back. An empty selector keeps every pod, as it does there.
+func matchingPods(pods []corev1.Pod, selector string) ([]corev1.Pod, error) {
+	if selector == "" {
+		return pods, nil
+	}
+	parsed, err := labels.Parse(selector)
+	if err != nil {
+		return nil, fmt.Errorf("label selector %q: %w", selector, err)
+	}
+	var matched []corev1.Pod
+	for _, pod := range pods {
+		if parsed.Matches(labels.Set(pod.Labels)) {
+			matched = append(matched, pod)
+		}
+	}
+	return matched, nil
 }

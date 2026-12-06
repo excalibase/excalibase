@@ -145,6 +145,12 @@ type KubeClient interface {
 	// provisioning to refuse projects that wouldn't fit.
 	GetClusterCapacity(ctx context.Context) (ClusterCapacity, error)
 
+	// EnsureReplicaStreamingAccess sets a source database up for one read replica: the replication login, its
+	// pg_hba line and Secret, and a policy admitting the replica's namespace (EXC-956). It can be called again.
+	EnsureReplicaStreamingAccess(ctx context.Context, spec ReplicaStreamingSpec) error
+	// RemoveReplicaStreamingAccess undoes it; what is gone already is not an error.
+	RemoveReplicaStreamingAccess(ctx context.Context, spec ReplicaStreamingSpec) error
+
 	ApplyAppWorkload(ctx context.Context, namespace string, workload *AppWorkload) error
 	WaitForAppRollout(ctx context.Context, namespace, name, deployID string, timeout time.Duration) error
 	AppAvailableReplicas(ctx context.Context, namespace, name string) (int32, error)

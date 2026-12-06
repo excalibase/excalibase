@@ -336,6 +336,13 @@ func (f flakyReplicaStore) Update(inst *domain.DatabaseInstance) error {
 	return f.InstanceStore.Update(inst)
 }
 
+func (f flakyReplicaStore) UpdateIfStatus(inst *domain.DatabaseInstance, expected string) error {
+	if f.updateErr != nil {
+		return f.updateErr
+	}
+	return f.InstanceStore.UpdateIfStatus(inst, expected)
+}
+
 func (f flakyReplicaStore) FindByProjectID(id string) (*domain.DatabaseInstance, error) {
 	inst, err := f.InstanceStore.FindByProjectID(id)
 	if f.hideRows && inst != nil && inst.IsReadReplica() {
