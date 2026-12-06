@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/go-chi/chi/v5"
@@ -19,7 +20,8 @@ func NewAuditHandler(svc *service.AuditService) *AuditHandler { return &AuditHan
 // so it is an admin's call, like tuning its settings.
 func (h *AuditHandler) Routes(r chi.Router, admin func(http.Handler) http.Handler) {
 	r.With(admin).Post("/enable", h.Enable)
-	r.Get("/logs", h.GetLogs)
+	// Statement text carries its literal values, so a token that cannot write is refused.
+	r.With(auth.RequireWriteCapableForSecrets).Get("/logs", h.GetLogs)
 	r.Get("/config", h.GetConfig)
 }
 

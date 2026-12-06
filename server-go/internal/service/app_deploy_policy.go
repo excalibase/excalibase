@@ -25,11 +25,17 @@ type switchHooks struct {
 	prepares bool
 }
 
+// preDeployTarget is the app a deploy renders and the options it renders with.
+type preDeployTarget struct {
+	app    *apphost.App
+	render k8s.AppRenderOptions
+}
+
 // startWithPreDeploy records the deploy as waiting on its command and hands the
 // run, then the switch, to the watch: nothing runs inside the request.
-func (s *AppDeployService) startWithPreDeploy(ctx context.Context, deploy *apphost.Deploy, target *apphost.App,
-	render k8s.AppRenderOptions, hooks switchHooks, namespace, name string) (*apphost.Deploy, func(), error) {
-	oneOff, err := k8s.RenderPreDeploy(namespace, target, s.resolver, render)
+func (s *AppDeployService) startWithPreDeploy(ctx context.Context, deploy *apphost.Deploy, target preDeployTarget,
+	hooks switchHooks, namespace, name string, steps *rolloutSteps) (*apphost.Deploy, func(), error) {
+	oneOff, err := k8s.RenderPreDeploy(namespace, target.app, s.resolver, target.render)
 	if err != nil {
 		s.fail(ctx, deploy, err, namespace, name)
 		return deploy, nil, nil
@@ -41,7 +47,12 @@ func (s *AppDeployService) startWithPreDeploy(ctx context.Context, deploy *appho
 	before := func(ctx context.Context, d *apphost.Deploy) bool {
 		return s.preDeployThenSwitch(ctx, d, oneOff, hooks, namespace, name)
 	}
-	return deploy, func() { s.watchAfter(ctx, watched, namespace, target.Name, before) }, nil
+	if steps != nil {
+		withBefore := *steps
+		withBefore.before = before
+		return deploy, func() { s.watchWith(ctx, watched, namespace, withBefore) }, nil
+	}
+	return deploy, func() { s.watchAfter(ctx, watched, namespace, target.app.Name, before) }, nil
 }
 
 // preDeployThenSwitch runs the command; only when it passes does it take the
@@ -266,6 +277,10 @@ func (s *AppDeployService) settleInterrupted(ctx context.Context, deploy *apphos
 func (s *AppDeployService) saveReport(deploy *apphost.Deploy, report *apphost.DeployReport) {
 	if s.fencedOut(deploy) {
 		return
+	}
+	// How a deploy was asked to reach traffic is said once and stays on every later report of it (EXC-918).
+	if report.Strategy == nil && deploy.Spec.Report != nil {
+		report.Strategy = deploy.Spec.Report.Strategy
 	}
 	deploy.Spec.Report = report
 	if err := s.deploys.UpdateReport(deploy.ID, report); err != nil {

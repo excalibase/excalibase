@@ -271,11 +271,25 @@ func (c *Client) FlipAppSlot(ctx context.Context, namespace string, workload *Ap
 		c.restoreStandby(ctx, namespace, target, standbyBefore)
 		return err
 	}
-	if err := c.moveAppTraffic(ctx, namespace, workload, to); err != nil {
+	moved, routeErr := c.moveAppTraffic(ctx, namespace, workload, to)
+	if routeErr != nil && !moved {
 		c.restoreStandby(ctx, namespace, target, standbyBefore)
-		return err
+		return routeErr
 	}
-	err = c.updateAppDeployment(ctx, namespace, AppSlotDeploymentName(appName, otherSlot(to)), func(dep *appsv1.Deployment) error {
+	// The Service points at the target from here on: it must carry no stop time, whatever the sweep wrote
+	// between the strip above and the move.
+	c.clearStandby(ctx, namespace, target)
+	markErr := c.markOutgoingSlot(ctx, namespace, workload, to, standbyUntil)
+	if routeErr != nil {
+		return routeNotWritten(errors.Join(routeErr, markErr))
+	}
+	return markErr
+}
+
+// markOutgoingSlot gives the slot that stopped serving the time its copies may stop.
+func (c *Client) markOutgoingSlot(ctx context.Context, namespace string, workload *AppWorkload, to AppSlot, standbyUntil time.Time) error {
+	appName := workload.Deployment.Labels[AppLabelName]
+	err := c.updateAppDeployment(ctx, namespace, AppSlotDeploymentName(appName, otherSlot(to)), func(dep *appsv1.Deployment) error {
 		if !ownsApp(dep.Labels, workload.Deployment.Labels[AppLabelApp]) {
 			return fmt.Errorf(errSlotForeignOwner, ErrAppRollout, dep.Name)
 		}
@@ -289,6 +303,41 @@ func (c *Client) FlipAppSlot(ctx context.Context, namespace string, workload *Ap
 		return nil
 	}
 	return err
+}
+
+// StopSlot stops the copies of the slot that does not serve at once, keeping its spec: a switch that keeps
+// no warm copies ends the old version here instead of waiting for the sweep.
+func (c *Client) StopSlot(ctx context.Context, namespace, appName, appID string, slot AppSlot) error {
+	if !validSlot(slot) {
+		return fmt.Errorf("stop slot: %q is not a slot", slot)
+	}
+	return c.updateAppDeployment(ctx, namespace, AppSlotDeploymentName(appName, slot), func(dep *appsv1.Deployment) error {
+		if !ownsApp(dep.Labels, appID) {
+			return fmt.Errorf(errSlotForeignOwner, ErrAppRollout, dep.Name)
+		}
+		live, err := c.liveDeploymentName(ctx, namespace, appName, appID)
+		if err != nil {
+			return err
+		}
+		if dep.Name == live {
+			return fmt.Errorf("the %s slot serves the app and cannot be stopped", slot)
+		}
+		zero := int32(0)
+		dep.Spec.Replicas = &zero
+		delete(dep.Annotations, standbyUntilAnnotation)
+		return nil
+	})
+}
+
+// clearStandby removes a slot's stop time; a failure is logged, since the next sweep re-checks the slot.
+func (c *Client) clearStandby(ctx context.Context, namespace, name string) {
+	err := c.updateAppDeployment(ctx, namespace, name, func(dep *appsv1.Deployment) error {
+		delete(dep.Annotations, standbyUntilAnnotation)
+		return nil
+	})
+	if err != nil {
+		log.Printf("flip %s/%s: clear the stop time of the slot that serves: %v", namespace, name, err)
+	}
 }
 
 // requireOutgoingSlotOwned refuses a flip whose other slot's Deployment is another app's, before traffic moves.
@@ -344,9 +393,11 @@ func (c *Client) restoreStandby(ctx context.Context, namespace, name, standbyUnt
 }
 
 // moveAppTraffic writes the shared objects of the version that serves from now on.
-func (c *Client) moveAppTraffic(ctx context.Context, namespace string, workload *AppWorkload, to AppSlot) error {
+// moved is true once the Service points at the new slot: from then on a failure of the route is not a
+// failed flip, and the target must not be given a stop time again.
+func (c *Client) moveAppTraffic(ctx context.Context, namespace string, workload *AppWorkload, to AppSlot) (moved bool, err error) {
 	if err := c.applyAppPolicies(ctx, namespace, workload); err != nil {
-		return err
+		return false, err
 	}
 	service := workload.Service.DeepCopy()
 	if service.Annotations == nil {
@@ -354,10 +405,19 @@ func (c *Client) moveAppTraffic(ctx context.Context, namespace string, workload 
 	}
 	service.Annotations[liveSlotAnnotation] = string(to)
 	if err := c.applyAppService(ctx, namespace, service); err != nil {
-		return err
+		return false, err
 	}
-	return c.applyAppRoute(ctx, namespace, workload)
+	return true, c.applyAppRoute(ctx, namespace, workload)
 }
+
+// routeNotWritten wraps what went wrong with the route after the Service moved.
+func routeNotWritten(cause error) error {
+	return errors.Join(ErrTrafficMovedRouteNotWritten, cause)
+}
+
+// ErrTrafficMovedRouteNotWritten says the Service now sends traffic to the new slot but the route (Ingress
+// and certificate) is still the old version's. The flip happened; the caller must write the route again.
+var ErrTrafficMovedRouteNotWritten = errors.New("traffic moved to the new slot but its route was not written")
 
 // RetireExpiredStandbys stops the copies of every standby slot in the namespace whose time has passed
 // and returns how many it stopped. It keeps the slot's spec, so it is a stop, not a delete. A slot that
@@ -403,18 +463,33 @@ func (c *Client) retireIfExpired(ctx context.Context, namespace string, dep *app
 	if dep.Name == live {
 		return false, nil
 	}
-	if err := c.updateAppDeployment(ctx, namespace, dep.Name, stopExpiredStandby(now)); err != nil {
-		return false, err
-	}
-	return true, nil
+	stop := c.stopExpiredStandby(ctx, namespace, now)
+	stopped := false
+	err = c.updateAppDeployment(ctx, namespace, dep.Name, func(fresh *appsv1.Deployment) error {
+		before := fresh.Spec.Replicas
+		if err := stop(fresh); err != nil {
+			return err
+		}
+		stopped = fresh.Spec.Replicas != before
+		return nil
+	})
+	return stopped && err == nil, err
 }
 
 // stopExpiredStandby stops the copies only if, on the copy it is handed, the standby time is still there
 // and has passed: the sweep takes no lease, so a switch-back or a new version may have cleared it since.
-func stopExpiredStandby(now time.Time) func(*appsv1.Deployment) error {
+func (c *Client) stopExpiredStandby(ctx context.Context, namespace string, now time.Time) func(*appsv1.Deployment) error {
 	return func(dep *appsv1.Deployment) error {
 		raw, standby := dep.Annotations[standbyUntilAnnotation]
 		if !standby {
+			return nil
+		}
+		// A flip may have moved traffic here since the sweep read the Service: a slot that serves is never stopped.
+		live, err := c.liveDeploymentName(ctx, namespace, dep.Labels[AppLabelName], dep.Labels[AppLabelApp])
+		if err != nil {
+			return fmt.Errorf("deployment %s: %w", dep.Name, err)
+		}
+		if dep.Name == live {
 			return nil
 		}
 		until, err := time.Parse(time.RFC3339, raw)
@@ -475,4 +550,109 @@ func (c *Client) deleteOwnedDeployment(ctx context.Context, namespace, name, app
 		return fmt.Errorf("delete app deployment: %w", err)
 	}
 	return nil
+}
+
+// AppSlotState is what the cluster says about an app's two slots: which one serves and the deploy each
+// Deployment that exists runs. The cluster, not the database, is the truth (EXC-918).
+type AppSlotState struct {
+	Live    AppSlot
+	Deploys map[AppSlot]string
+}
+
+// AppSlotState reads the live slot from the app's Service and the deploy annotation of each slot's
+// Deployment. A slot with no Deployment has no entry; an app never deployed is blue with none.
+func (c *Client) AppSlotState(ctx context.Context, namespace string, app *apphost.App) (AppSlotState, error) {
+	live, err := c.liveSlot(ctx, namespace, app.Name, app.ID)
+	if err != nil {
+		return AppSlotState{}, err
+	}
+	state := AppSlotState{Live: live, Deploys: map[AppSlot]string{}}
+	for _, slot := range []AppSlot{SlotBlue, SlotGreen} {
+		dep, err := c.clientset.AppsV1().Deployments(namespace).Get(ctx, AppSlotDeploymentName(app.Name, slot), metav1.GetOptions{})
+		if apierrors.IsNotFound(err) {
+			continue
+		}
+		if err != nil {
+			return AppSlotState{}, fmt.Errorf(errReadAppDeployment, err)
+		}
+		if !ownsApp(dep.Labels, app.ID) {
+			return AppSlotState{}, fmt.Errorf(errSlotForeignOwner, ErrAppRollout, dep.Name)
+		}
+		state.Deploys[slot] = dep.Annotations[appDeployAnnotation]
+	}
+	return state, nil
+}
+
+// OtherSlot is the slot that is not the given one.
+func OtherSlot(slot AppSlot) AppSlot { return otherSlot(slot) }
+
+// MarkStandby sets when the copies of a slot that does not serve may stop. It is how a flip that moved
+// traffic but could not write the time is finished, and how an idle slot being prepared gets a limit.
+func (c *Client) MarkStandby(ctx context.Context, namespace, appName, appID string, slot AppSlot, until time.Time) error {
+	if !validSlot(slot) {
+		return fmt.Errorf("mark standby: %q is not a slot", slot)
+	}
+	live, err := c.liveSlot(ctx, namespace, appName, appID)
+	if err != nil {
+		return err
+	}
+	if slot == live {
+		return fmt.Errorf("the %s slot serves the app and cannot be given a time to stop", slot)
+	}
+	return c.updateAppDeployment(ctx, namespace, AppSlotDeploymentName(appName, slot), func(dep *appsv1.Deployment) error {
+		if !ownsApp(dep.Labels, appID) {
+			return fmt.Errorf(errSlotForeignOwner, ErrAppRollout, dep.Name)
+		}
+		if dep.Annotations == nil {
+			dep.Annotations = map[string]string{}
+		}
+		dep.Annotations[standbyUntilAnnotation] = until.UTC().Format(time.RFC3339)
+		return nil
+	})
+}
+
+// StampUnmarkedStandbys gives every slot that runs copies, does not serve and has no stop time one of now
+// plus window, and returns how many it stamped. It finishes what a crash between a traffic move and the
+// stop time left behind; a slot being prepared carries a time from the moment it is applied, so it is
+// never taken for one of these.
+func (c *Client) StampUnmarkedStandbys(ctx context.Context, namespace string, now time.Time, window time.Duration) (int, error) {
+	list, err := c.clientset.AppsV1().Deployments(namespace).List(ctx, metav1.ListOptions{LabelSelector: "excalibase.io/component=" + appComponentLabel})
+	if err != nil {
+		return 0, fmt.Errorf("list the slots: %w", err)
+	}
+	stamped := 0
+	var failures []error
+	for i := range list.Items {
+		dep := &list.Items[i]
+		if _, marked := dep.Annotations[standbyUntilAnnotation]; marked || dep.Spec.Replicas == nil || *dep.Spec.Replicas == 0 {
+			continue
+		}
+		live, err := c.liveDeploymentName(ctx, namespace, dep.Labels[AppLabelName], dep.Labels[AppLabelApp])
+		if err != nil || dep.Name == live {
+			if err != nil {
+				failures = append(failures, fmt.Errorf("deployment %s: %w", dep.Name, err))
+			}
+			continue
+		}
+		if err := c.stampIfUnmarked(ctx, namespace, dep.Name, now.Add(window)); err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		stamped++
+	}
+	return stamped, errors.Join(failures...)
+}
+
+// stampIfUnmarked stamps on the copy it is handed, so a time written since the list was read is kept.
+func (c *Client) stampIfUnmarked(ctx context.Context, namespace, name string, until time.Time) error {
+	return c.updateAppDeployment(ctx, namespace, name, func(dep *appsv1.Deployment) error {
+		if _, marked := dep.Annotations[standbyUntilAnnotation]; marked {
+			return nil
+		}
+		if dep.Annotations == nil {
+			dep.Annotations = map[string]string{}
+		}
+		dep.Annotations[standbyUntilAnnotation] = until.UTC().Format(time.RFC3339)
+		return nil
+	})
 }

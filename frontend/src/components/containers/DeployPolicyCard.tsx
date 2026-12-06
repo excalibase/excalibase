@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { apiErrorMessage, useSetDeployPolicy, type App } from '../../api/apps';
+import { apiErrorMessage, useSetDeployPolicy, type App, type DeployStrategy } from '../../api/apps';
+import { useFeatureEnabled, useStandbyMaxMinutes } from '../../hooks/useDeploymentMode';
 import { secondaryButton } from './ContainerBits';
 
 const DEPLOY_TIMEOUT = { min: 30, max: 1800 };
@@ -17,10 +18,16 @@ const toLines = (text: string): string[] =>
 // An empty box means the default, which the server reads as zero.
 const toSeconds = (text: string): number => (text.trim() === '' ? 0 : Number(text));
 
-function rangeError(label: string, seconds: number, range: { min: number; max: number }): string | undefined {
+function rangeError(
+  label: string,
+  seconds: number,
+  range: { min: number; max: number },
+): string | undefined {
   if (seconds === 0) return undefined;
   const valid = Number.isInteger(seconds) && seconds >= range.min && seconds <= range.max;
-  return valid ? undefined : `${label} must be between ${range.min} and ${range.max} seconds, or empty for the default.`;
+  return valid
+    ? undefined
+    : `${label} must be between ${range.min} and ${range.max} seconds, or empty for the default.`;
 }
 
 interface Props {
@@ -33,8 +40,18 @@ interface Props {
 export function DeployPolicyCard({ app, canEdit }: Props) {
   const save = useSetDeployPolicy(app.projectId, app.id);
   const [command, setCommand] = useState((app.preDeployCommand ?? []).join('\n'));
-  const [preTimeout, setPreTimeout] = useState(app.preDeployTimeoutSeconds ? String(app.preDeployTimeoutSeconds) : '');
-  const [deployTimeout, setDeployTimeout] = useState(app.deployTimeoutSeconds ? String(app.deployTimeoutSeconds) : '');
+  const [preTimeout, setPreTimeout] = useState(
+    app.preDeployTimeoutSeconds ? String(app.preDeployTimeoutSeconds) : '',
+  );
+  const [deployTimeout, setDeployTimeout] = useState(
+    app.deployTimeoutSeconds ? String(app.deployTimeoutSeconds) : '',
+  );
+  const { enabled: strategyOffered } = useFeatureEnabled('app_blue_green');
+  const standbyMax = useStandbyMaxMinutes();
+  const [strategy, setStrategy] = useState<DeployStrategy>(app.deployStrategy ?? '');
+  const [standby, setStandby] = useState(app.standbyMinutes ? String(app.standbyMinutes) : '');
+  // A saved blue-green stays visible after an install switches the feature off, so it is never a hidden setting.
+  const showStrategy = strategyOffered || (app.deployStrategy ?? '') === 'blue-green';
   const [problem, setProblem] = useState<string>();
   const [saved, setSaved] = useState(false);
 
@@ -45,16 +62,32 @@ export function DeployPolicyCard({ app, canEdit }: Props) {
       preDeployTimeoutSeconds: toSeconds(preTimeout),
       deployTimeoutSeconds: toSeconds(deployTimeout),
     };
+    const standbyMinutes = toSeconds(standby);
+    const standbyRefusal =
+      showStrategy &&
+      standbyMinutes !== 0 &&
+      !(
+        Number.isInteger(standbyMinutes) &&
+        standbyMinutes >= 1 &&
+        standbyMinutes <= standbyMax
+      )
+        ? `The standby must be between 1 and ${standbyMax} minutes, or empty for the default.`
+        : undefined;
     const refusal =
       rangeError('The pre-deploy time limit', policy.preDeployTimeoutSeconds, PREDEPLOY_TIMEOUT) ??
-      rangeError('The deploy time limit', policy.deployTimeoutSeconds, DEPLOY_TIMEOUT);
+      rangeError('The deploy time limit', policy.deployTimeoutSeconds, DEPLOY_TIMEOUT) ??
+      standbyRefusal;
     setProblem(refusal);
     if (refusal) return;
-    save.mutate({ version: app.version, policy }, { onSuccess: () => setSaved(true) });
+    const sent = showStrategy ? { ...policy, deployStrategy: strategy, standbyMinutes } : policy;
+    save.mutate({ version: app.version, policy: sent }, { onSuccess: () => setSaved(true) });
   };
 
   return (
-    <section className="bg-surface-card border border-border-primary rounded-lg p-4 space-y-4" data-testid="deploy-policy">
+    <section
+      className="bg-surface-card border border-border-primary rounded-lg p-4 space-y-4"
+      data-testid="deploy-policy"
+    >
       <h4 className="text-sm font-semibold text-text-primary">Deploy checks</h4>
       <label className="block space-y-1">
         <span className="text-sm font-medium text-text-primary">Pre-deploy command</span>
@@ -68,14 +101,17 @@ export function DeployPolicyCard({ app, canEdit }: Props) {
           data-testid="predeploy-command"
         />
         <span className="block text-xs text-text-tertiary" data-testid="predeploy-help">
-          One argument per line. It replaces the image&apos;s start command, runs once in a one-off container of the new
-          image with this container&apos;s variables, and finishes before any traffic moves, so it suits database
-          migrations. If it fails, nothing is switched and the previous deploy keeps serving.
+          One argument per line. It replaces the image&apos;s start command, runs once in a one-off
+          container of the new image with this container&apos;s variables, and finishes before any
+          traffic moves, so it suits database migrations. If it fails, nothing is switched and the
+          previous deploy keeps serving.
         </span>
       </label>
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="block space-y-1">
-          <span className="text-sm font-medium text-text-primary">Pre-deploy time limit (seconds)</span>
+          <span className="text-sm font-medium text-text-primary">
+            Pre-deploy time limit (seconds)
+          </span>
           <input
             type="number"
             className={inputClass}
@@ -87,7 +123,9 @@ export function DeployPolicyCard({ app, canEdit }: Props) {
           />
         </label>
         <label className="block space-y-1">
-          <span className="text-sm font-medium text-text-primary">Time to become healthy (seconds)</span>
+          <span className="text-sm font-medium text-text-primary">
+            Time to become healthy (seconds)
+          </span>
           <input
             type="number"
             className={inputClass}
@@ -98,10 +136,47 @@ export function DeployPolicyCard({ app, canEdit }: Props) {
             data-testid="deploy-timeout"
           />
           <span className="block text-xs text-text-tertiary">
-            A deploy that is not healthy by then is marked failed and the previous deploy is kept or put back.
+            A deploy that is not healthy by then is marked failed and the previous deploy is kept or
+            put back.
           </span>
         </label>
       </div>
+      {showStrategy && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <label className="block space-y-1">
+            <span className="text-sm font-medium text-text-primary">Deploy strategy</span>
+            <select
+              className={inputClass}
+              value={strategy}
+              disabled={!canEdit || (app.disk !== undefined && strategy !== 'blue-green')}
+              onChange={(event) => setStrategy(event.target.value as DeployStrategy)}
+              data-testid="deploy-strategy"
+            >
+              <option value="">Rolling update (default)</option>
+              <option value="blue-green">Blue-green</option>
+            </select>
+            <span className="block text-xs text-text-tertiary" data-testid="strategy-help">
+              Blue-green starts the new version beside the old one and moves all traffic at once
+              when every copy is ready. The old copies keep running for the standby time, and you
+              will be billed for them while they run, once surge billing is on. An app with a disk cannot use it: a disk has one writer.
+            </span>
+          </label>
+          <label className="block space-y-1">
+            <span className="text-sm font-medium text-text-primary">Standby (minutes)</span>
+            <input
+              type="number"
+              className={inputClass}
+              value={standby}
+              placeholder="15"
+              min={1}
+              max={standbyMax}
+              disabled={!canEdit}
+              onChange={(event) => setStandby(event.target.value)}
+              data-testid="standby-minutes"
+            />
+          </label>
+        </div>
+      )}
       {problem && (
         <p role="alert" className="text-sm text-red-400">
           {problem}

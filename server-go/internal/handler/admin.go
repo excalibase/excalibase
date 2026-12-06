@@ -97,7 +97,8 @@ func NewAdminHandler(provSvc *service.ProvisioningService, store storage.Instanc
 // force-drop a project or revoke an org (SEC-C6).
 func (h *AdminHandler) Routes(r chi.Router) {
 	r.With(auth.RequirePermission(auth.PermViewAny)).Get("/projects", h.ListAllProjects)
-	r.With(auth.RequirePermission(auth.PermViewAny)).Get("/logs", h.QueryLogs)
+	// Every tenant's log lines, which can hold secrets: not for a token that cannot write.
+	r.With(auth.RequirePermission(auth.PermViewAny), auth.RequireWriteCapableForSecrets).Get("/logs", h.QueryLogs)
 	// A force drop destroys a tenant this route never binds the caller to, so
 	// it refuses a narrowed PAT for the same reason the vault writes do: a
 	// credential scoped to one project must not reach platform-wide authority.

@@ -200,6 +200,9 @@ func bootPolicyError(cfg config.AppConfig, sqlStore storage.PlatformStore) error
 	if err := cfg.CheckDBIPv6(); err != nil {
 		return err
 	}
+	if err := cfg.CheckMultiDatabase(); err != nil {
+		return err
+	}
 	if err := creditsBootCheck(cfg); err != nil {
 		return err
 	}
@@ -284,6 +287,7 @@ func runServer(cfg config.AppConfig) {
 	// moment a project is claimed for teardown.
 	provSvc.AddDeletionObserver(fnHandler)
 	provSvc.SetStorageBudget(storageBudget)
+	wireReplicaBuilder(cfg, provSvc, k8sClient)
 	// A project claimed for teardown must not keep an open pool on a database
 	// that is going away.
 	provSvc.AddDeletionObserver(projectDB)
@@ -579,6 +583,9 @@ const (
 	copiesReconcileLockID   int64 = 0x6370_7972_6563_0952
 	copiesReconcileInterval       = 2 * time.Minute
 )
+
+// logsRoute is where a project, a function and an app each serve their logs, which a read-only token may not read.
+const logsRoute = "/logs"
 
 const (
 	roleCertRenewLockID   int64 = 0x7263_6572_7431_0410
@@ -1379,6 +1386,7 @@ func newAppHandler(cfg config.AppConfig, store storage.InstanceStore, sqlStore s
 	h.SetAppLimits(service.NewAppLimits(plans, tiers))
 	h.SetStorageBudget(budget)
 	h.SetFeatures(cfg.Features())
+	h.SetStandbyMax(cfg.Standby.MaxMinutes)
 	h.SetRestarts(restarts)
 	h.SetInternalRegistry(internal)
 	h.SetSecretVault(vault)
@@ -1447,6 +1455,7 @@ func buildHandlerDeps(a handlerDepsArgs) *handlerDeps {
 	appDeploySvc.SetDiskLimits(appDiskLimits)
 	appDeploySvc.SetDiskJobs(k8s.DiskJobOptions{Image: cfg.AppDiskToolsImage, RuntimeClass: cfg.AppRuntimeClass, Timeout: appDiskJobTimeout})
 	appDeploySvc.SetCapacityHeadroom(cfg.CapacityHeadroomPercent)
+	appDeploySvc.SetStandbyLimits(cfg.Standby.DefaultMinutes, cfg.Standby.MaxMinutes)
 	appDomainSvc := buildAppDomainService(cfg, sqlStore.DB(), appRuntime, store, appDeploySvc)
 	backupSvc, hostMySQLBackups := buildBackupService(a.cfg, store, sqlStore, k8sClient, a.dockerClient, provSvc, provSvc.SingleHostMySQL())
 	mysqlBackups := registerMySQLBackups(backupSvc, provSvc.MySQLProvisioner(), k8sClient, store, provSvc, sqlStore.BackupRecords(), innerLockOf(sqlStore))
@@ -1841,13 +1850,15 @@ func serveConfigAt(cfg config.AppConfig, flags features.Flags, now func() time.T
 		SingleHost bool `json:"singleHost,omitempty"`
 		// Functions is false on an install with no function runtime, so Studio says so instead of offering a deploy (EXC-965).
 		Functions bool `json:"functions"`
+		// StandbyMaxMinutes is the longest an app may keep its old copies warm after a blue-green switch (EXC-918).
+		StandbyMaxMinutes int `json:"standbyMaxMinutes"`
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
 		body := configBody{DeploymentMode: cfg.DeploymentMode, AppHosting: cfg.AppHostingEnabled, Sites: cfg.SitesAvailable(),
 			SiteGitBuilds: cfg.SiteGitBuildsOn(),
 			CustomDomains: customDomainsOn(cfg), SiteCustomDomains: cfg.SitesCustomDomainsAvailable(), Features: reportedFeatures(cfg, features.Snapshot(r.Context(), flags)),
 			APIURL: strings.TrimRight(cfg.PublicBaseURL, "/"), AdminHost: cfg.AdminHost, AdminConsole: !cfg.AdminConsoleDisabled(), SupportEmail: cfg.SupportEmail,
-			SingleHost: cfg.ProvisionerMode == "docker", Functions: cfg.FunctionsAvailable()}
+			SingleHost: cfg.ProvisionerMode == "docker", Functions: cfg.FunctionsAvailable(), StandbyMaxMinutes: standbyMaxMinutes(cfg)}
 		if features.Enabled(r.Context(), flags, features.Credits) {
 			body.Credits = &creditTermsBody{TermsVersion: cfg.Credits.TermsVersion, TermsURL: cfg.Credits.TermsURL, BillingStartsAt: announcedBillingStart(cfg, now())}
 		}
@@ -1856,6 +1867,14 @@ func serveConfigAt(cfg config.AppConfig, flags features.Flags, now func() time.T
 			log.Printf("write /api/config: %v", err)
 		}
 	}
+}
+
+// standbyMaxMinutes is the install's longest standby, or the built-in one when none is loaded.
+func standbyMaxMinutes(cfg config.AppConfig) int {
+	if cfg.Standby.MaxMinutes > 0 {
+		return cfg.Standby.MaxMinutes
+	}
+	return config.DefaultStandbyMaxMinutes
 }
 
 // poolGuardWait is how long a request waits for a platform-database
@@ -1991,7 +2010,7 @@ func mountProvisioningRoutes(r *chi.Mux, sqlStore storage.OrgStore, store storag
 
 			// Reads — any member.
 			r.Get("/", d.provHandler.GetStatus)
-			r.With(dev, db).Get("/logs", d.provHandler.GetLogs)
+			r.With(dev, auth.RequireWriteCapableForSecrets, db).Get(logsRoute, d.provHandler.GetLogs)
 			r.With(db).Get("/maintenance-window", d.provHandler.GetMaintenanceWindow)
 			r.With(db).Get("/cluster", d.provHandler.GetClusterSettings)
 
@@ -2411,6 +2430,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 		r.Use(custommw.TenantContext)
 		r.Use(auth.RequireAuth)
 		r.Use(projectAccess(store, sqlStore, d)...)
+		r.Use(handler.RefuseWorkloadsOnReplica(d.containerReplicas))
 		r.Use(custommw.RequireFunctions(cfg.FunctionsAvailable()))
 		r.Use(d.activity)
 		// Edge functions are a tenant-developer feature (author + deploy via
@@ -2435,7 +2455,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 			r.Get("/", d.fnHandler.Get)
 			r.With(dev).Delete("/", d.fnHandler.Delete)
 			r.With(dev).Post("/invoke", d.fnHandler.Invoke)
-			r.With(dev).Get("/logs", d.fnHandler.Logs)
+			r.With(dev, auth.RequireWriteCapableForSecrets).Get(logsRoute, d.fnHandler.Logs)
 		})
 	})
 	// Customer applications (EXC-378): unmounted, so 404, until the hosting
@@ -2464,7 +2484,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 				r.Get("/deploys", d.appDeployHandler.ListDeploys)
 				// What CI polls (EXC-543), dark with the pipeline.
 				r.With(features.Require(d.features, features.Pipeline)).Get("/deploys/{deployId}", d.appDeployHandler.GetDeploy)
-				r.With(dev).Get("/logs", d.appLogHandler.Logs)
+				r.With(dev, auth.RequireWriteCapableForSecrets).Get(logsRoute, d.appLogHandler.Logs)
 				r.With(dev).Post("/deploys/{deployId}/redeploy", d.appDeployHandler.Redeploy)
 				r.With(dev).Put("/secrets/{name}", d.appSecretHandler.Set)
 				// Git builds of apps (EXC-547): dark with appgitbuilds, but a connection can always be removed.

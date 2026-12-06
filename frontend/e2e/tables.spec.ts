@@ -56,6 +56,24 @@ test.describe('Tables Page', () => {
     await expect(page.getByTestId('modal-confirm')).toBeEnabled();
   });
 
+  test('dropping a column the API reads shows what breaks and needs an acknowledgement', async ({ page }) => {
+    await page.route('**/api/schema/test-project/api-impact', (route) =>
+      route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ breaking: true, checked: true, advice: [{ code: 'api_column_dropped', severity: 'breaking', statement: 1, message: 'users.name is read by the API', graphql: ['users.name'], rest: ['GET /rest/users?select=name'] }] }),
+      }),
+    );
+    await page.getByTestId('table-item-users').click();
+    await page.getByText('Schema').click();
+    await page.getByTestId('column-row-name').getByRole('button').last().click();
+    await expect(page.getByText('This will break your API.')).toBeVisible();
+    await expect(page.getByText('users.name is read by the API')).toBeVisible();
+    await expect(page.getByText('GET /rest/users?select=name')).toBeVisible();
+    await expect(page.getByTestId('modal-confirm')).toBeDisabled();
+    await page.getByRole('checkbox', { name: /break/i }).check();
+    await expect(page.getByTestId('modal-confirm')).toBeEnabled();
+  });
+
   test('add column button opens side panel in schema view', async ({ page }) => {
     await page.getByTestId('table-item-users').click();
     await page.getByText('Schema').click();

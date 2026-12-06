@@ -9,7 +9,7 @@ var provisionRows = []Row{
 	{Methods: post, Pattern: "/api/provision/estimate", Trust: trustNone, Auth: AuthSession, Owner: OwnerNone},
 
 	{Methods: get, Pattern: "/api/provision/{projectId}/", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleViewer, Discloses: NoSecret},
-	{Methods: get, Pattern: "/api/provision/{projectId}/logs", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Note: "runtime logs can hold request data and secrets; developer, like build logs", Database: true, MySQL: true, Discloses: NoSecret},
+	{Methods: get, Pattern: "/api/provision/{projectId}/logs", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Note: "runtime logs can hold request data and secrets; developer, like build logs", Database: true, MySQL: true, Discloses: Secret},
 	{Methods: get, Pattern: "/api/provision/{projectId}/maintenance-window", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleViewer, Database: true, Discloses: NoSecret},
 	{Methods: put, Pattern: "/api/provision/{projectId}/maintenance-window", Trust: trustNone, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Note: "opts the database in or out of the weekly patch updates and moves their window", Database: true},
 
@@ -54,7 +54,7 @@ var provisionRows = []Row{
 	{Methods: post, Pattern: "/api/provision/{projectId}/slow-queries/enable", Trust: trustNone, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Database: true, MySQL: true, Note: "restarts a Postgres database once to load pg_stat_statements"},
 
 	{Methods: get, Pattern: "/api/provision/{projectId}/audit/config", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Database: true, Discloses: NoSecret},
-	{Methods: get, Pattern: "/api/provision/{projectId}/audit/logs", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Database: true, Discloses: NoSecret},
+	{Methods: get, Pattern: "/api/provision/{projectId}/audit/logs", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Database: true, Discloses: Secret},
 	{Methods: post, Pattern: "/api/provision/{projectId}/audit/enable", Trust: trustNone, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Note: "restarts the database to preload pgaudit", Database: true},
 	{Methods: get, Pattern: "/api/provision/{projectId}/migrations/", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Database: true, MySQLRefusal: MySQLNoMigrations, Discloses: NoSecret},
 	{Methods: post, Pattern: "/api/provision/{projectId}/migrations/", Trust: trustNone, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Database: true, MySQLRefusal: MySQLNoMigrations},
@@ -100,7 +100,7 @@ var projectRows = []Row{
 	{Methods: get, Pattern: "/api/projects/{projectId}/functions/_metadata", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleViewer, Discloses: NoSecret},
 	{Methods: get, Pattern: "/api/projects/{projectId}/functions/runtime/status", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleViewer, Discloses: NoSecret},
 	{Methods: get, Pattern: "/api/projects/{projectId}/functions/{fnId}/", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleViewer, Discloses: NoSecret, Note: "the function is read as (projectId, fnId)"},
-	{Methods: get, Pattern: "/api/projects/{projectId}/functions/{fnId}/logs", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Discloses: NoSecret, Note: "runtime logs; developer, like build logs"},
+	{Methods: get, Pattern: "/api/projects/{projectId}/functions/{fnId}/logs", Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Discloses: Secret, Note: "runtime logs; developer, like build logs"},
 	{Methods: post, Pattern: "/api/projects/{projectId}/functions/", Trust: trustResolves, TrustWhy: whyFunctionCode, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper},
 	{Methods: del, Pattern: "/api/projects/{projectId}/functions/{fnId}/", Trust: trustExempt, TrustWhy: whyFunctionNoNewReach, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper},
 	{Methods: post, Pattern: "/api/projects/{projectId}/functions/{fnId}/invoke", Trust: trustResolves, TrustWhy: whyFunctionCode, Auth: AuthSession, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Note: "the studio's test-run path; end users invoke via /functions/v1"},

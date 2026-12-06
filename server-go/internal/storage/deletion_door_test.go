@@ -159,21 +159,25 @@ func TestCheckNotBuilding(t *testing.T) {
 		status    string
 		lastMoved time.Time
 		refused   bool
+		replica   bool
 	}{
-		{"a live build is busy", domain.StatusProvisioning, now.Add(-time.Minute), true},
-		{"a build at the edge of the window is busy", domain.StatusProvisioning, now.Add(-StaleBuildAfter + time.Second), true},
-		{"a build that stopped moving is deletable", domain.StatusProvisioning, now.Add(-StaleBuildAfter), false},
-		{"a long-dead build is deletable", domain.StatusProvisioning, now.Add(-24 * time.Hour), false},
-		{"active is never busy", "ACTIVE", now, false},
-		{"pausing is not a build", string(domain.StatusPausing), now, false},
-		{"resuming is not a build", string(domain.StatusResuming), now, false},
-		{"paused is not a build", string(domain.StatusPaused), now, false},
-		{"failed is not a build", "FAILED", now, false},
-		{"already deleting is not a build", string(domain.StatusDeleting), now, false},
+		{"a live build is busy", domain.StatusProvisioning, now.Add(-time.Minute), true, false},
+		{"a build at the edge of the window is busy", domain.StatusProvisioning, now.Add(-StaleBuildAfter + time.Second), true, false},
+		{"a build that stopped moving is deletable", domain.StatusProvisioning, now.Add(-StaleBuildAfter), false, false},
+		{"a long-dead build is deletable", domain.StatusProvisioning, now.Add(-24 * time.Hour), false, false},
+		{"active is never busy", "ACTIVE", now, false, false},
+		{"pausing is not a build", string(domain.StatusPausing), now, false, false},
+		{"resuming is not a build", string(domain.StatusResuming), now, false, false},
+		{"paused is not a build", string(domain.StatusPaused), now, false, false},
+		{"failed is not a build", "FAILED", now, false, false},
+		{"already deleting is not a build", string(domain.StatusDeleting), now, false, false},
+		// A replica's build copies the whole database and may run for hours; its conditional writes and its
+		// undo make a delete safe, so a user can always cancel one (EXC-956).
+		{"a replica still copying is deletable", domain.StatusProvisioning, now.Add(-time.Second), false, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := CheckNotBuilding("proj-1", tc.status, tc.lastMoved, now)
+			err := CheckNotBuilding("proj-1", tc.status, tc.replica, tc.lastMoved, now)
 			if tc.refused != errors.Is(err, ErrProjectBusy) {
 				t.Fatalf("err = %v, refused want %v", err, tc.refused)
 			}

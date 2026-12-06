@@ -9,8 +9,34 @@ import (
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
+
+// enumerated is implemented by an input type that limits some of its fields to fixed values; the tool's
+// schema then lists them, so a client offers the choices instead of a free text box.
+type enumerated interface {
+	enums() map[string][]any
+}
+
+// withEnums fills the input schema of a tool whose input names fixed values for some fields.
+func withEnums[In any](definition *mcp.Tool) {
+	var zero In
+	limited, ok := any(zero).(enumerated)
+	if !ok {
+		return
+	}
+	schema, err := jsonschema.For[In](nil)
+	if err != nil {
+		panic(fmt.Sprintf("tool %s: input schema: %v", definition.Name, err))
+	}
+	for field, values := range limited.enums() {
+		if property := schema.Properties[field]; property != nil {
+			property.Enum = values
+		}
+	}
+	definition.InputSchema = schema
+}
 
 // access says which connections a tool is offered on.
 type access int
@@ -22,6 +48,9 @@ const (
 	writeTool
 	// readOnlyVariant is the read-only form of a write tool of the same name.
 	readOnlyVariant
+	// writableRead only reads, but what it reads can hold secrets (logs), so the API refuses a token that cannot
+	// write: a read-only connection never sees it. It keeps ReadOnlyHint, because it changes nothing.
+	writableRead
 )
 
 // entry is one tool in the catalogue.
@@ -41,7 +70,7 @@ func dark(feature features.Feature, t entry) entry {
 
 func (t entry) offeredTo(caller Caller) bool {
 	switch t.access {
-	case writeTool:
+	case writeTool, writableRead:
 		return !caller.ReadOnly
 	case readOnlyVariant:
 		return caller.ReadOnly
@@ -57,6 +86,7 @@ func tool[In any](name, description string, level access, run func(context.Conte
 			Name: name, Description: description,
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: level != writeTool},
 		}
+		withEnums[In](definition)
 		mcp.AddTool(server, definition, func(ctx context.Context, _ *mcp.CallToolRequest, in In) (*mcp.CallToolResult, any, error) {
 			c := &call{dispatcher: dispatcher{router: e.router, caller: caller, answered: &[]routeReply{}}, settings: e.settings, probes: e.probes, confirms: e.confirms}
 			if caller.Refused != "" {
@@ -109,6 +139,7 @@ func catalogue() []entry {
 	tools = append(tools, fnStorageTools()...)
 	tools = append(tools, sdkKeyTools()...)
 	tools = append(tools, sitePreviewTools()...)
+	tools = append(tools, appPreviewTools()...)
 	tools = append(tools, shippingTools()...)
 	tools = append(tools, probeTools()...)
 	tools = append(tools, authFlowTools()...)

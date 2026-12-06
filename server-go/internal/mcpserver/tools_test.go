@@ -1068,3 +1068,28 @@ func TestReadOnlyExecuteSQLRefusesCheckOnly(t *testing.T) {
 		t.Fatalf("res = %+v calls = %+v", res, routes.calls)
 	}
 }
+
+// get_logs only reads, but logs can hold secrets and the API refuses a token that cannot write: a read-only
+// connection is not offered it, and a write connection is, still marked read-only because it changes nothing.
+func TestGetLogsIsOfferedOnlyToAWriteCapableConnection(t *testing.T) {
+	offered := func(caller Caller) *mcp.Tool {
+		cs := session(t, newFakeRoutes(), &recordingAudit{}, caller)
+		listed, err := cs.ListTools(context.Background(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tool := range listed.Tools {
+			if tool.Name == "get_logs" {
+				return tool
+			}
+		}
+		return nil
+	}
+	if offered(readOnlyCaller()) != nil {
+		t.Error("get_logs is offered on a read-only connection")
+	}
+	tool := offered(writeCaller())
+	if tool == nil || tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
+		t.Errorf("get_logs on a write connection: %+v", tool)
+	}
+}

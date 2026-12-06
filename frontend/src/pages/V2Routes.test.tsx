@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, vi } from 'vitest';
+import { describe, test, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -27,6 +27,11 @@ function renderAt(path: string, flag: boolean) {
 }
 
 describe('v2 page routes', () => {
+  // The route loads the editor with React.lazy; a cold import in a busy full run outlasts findBy's 1000 ms.
+  beforeAll(async () => {
+    await import('../components/sql/v2/SqlEditorV2');
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();

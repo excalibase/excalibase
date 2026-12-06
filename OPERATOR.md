@@ -1473,6 +1473,14 @@ A preview runs a pull request's code, so it is treated as untrusted.
 - Not done: a preview gets no database from the platform. Whether a preview may read it through a reader role is an
   owner decision.
 
+## 6.5g. Blue-green deploys of apps (EXC-918, `FEATURE_APP_BLUE_GREEN`, off by default)
+
+Kubernetes only: a single host has no second copy to switch to, so the server keeps the flag off there and every app deploys rolling. On, an app set to `blue-green` starts the new version in its idle slot, waits until all copies are ready, switches the Service in one update and keeps the old copies for the standby time. `APP_STANDBY_DEFAULT_MINUTES` (15) and `APP_STANDBY_MAX_MINUTES` (60, at most 1440) set the standby; the default may not exceed the maximum or the server will not start. The standby sweep runs on the leading replica with the rollout sweeper whether or not the flag is on, so copies a switch left warm never outlive their time.
+
+Not done in this phase, and why the flag stays off: the warm copies are not billed to the organisation's credit yet (surge billing is a later phase), there is no switch-back route, and a single host has no standby. Details and what a customer sees: `docs/deploy-checks.md`.
+
+The server refuses to start with `FEATURE_CREDITBURN` and `FEATURE_APP_BLUE_GREEN` both on, because the second set of copies is not billed yet; it lifts when surge billing is wired. With the flag on the project namespace's pod quota is sized for two sets of replicas (`2 x max + 2` per app), and a deploy that switches needs room in the cluster for a whole second set of copies, not one extra pod. A new version is stamped with a stop time (the deploy timeout plus five minutes) from the moment it starts, and the standby sweep gives any slot that runs with no stop time the default standby, so a platform that dies mid-deploy or mid-switch never leaves copies running for ever. With the flag off the sweep runs on every tenth pass of the rollout sweeper. Studio reads the longest standby from `/api/config` (`standbyMaxMinutes`).
+
 ## 6.6. Project database credential rotation
 
 **Passwords are shown once (`FEATURE_ONETIMECREDENTIALS`, on by default, EXC-759).** With the
@@ -2251,12 +2259,49 @@ A snapshot export streams to the caller and keeps nothing. A DocumentDB export s
 
 Migration history is the table `migration_history_records` and parameter groups are the existing `parameter_groups` table, so a second replica needs nothing from the first one's `/data` volume. At boot, provisioning imports the migration files an earlier release wrote under `STORAGE_PATH/projects/<id>/migrations` (once per record; running it again changes nothing) and keeps reading those files for one release, because during a rolling deploy the old pod still writes them. A file that holds no record (empty, truncated) is logged as an ERROR with its path and moved to `STORAGE_PATH/quarantine/migrations/<project>/`; the boot goes on. Parameter groups kept in `STORAGE_PATH/parameter-groups` by an earlier release are not imported; recreate any you still use. Roll the code back before running a down migration.
 
+## More than one database per project (EXC-946, `FEATURE_MULTI_DATABASE`, off by default)
+
+The flag decides whether a project container may hold a second database. Off, a second database is refused as it
+always was (`project already has a database`). The store admits a second database under the organisation lock
+against the plan budget, which sums every database of the organisation whatever namespace it lives in; a database
+that does not fit is refused with the numbers (needed, left, plan allows) and nothing is written. There is no cap on
+the count: the smallest database is the floor.
+
+**Boot refuses `FEATURE_MULTI_DATABASE=true` for now.** A second database has no namespace of its own until the
+namespace lifecycle lands (PR 3), so admitting one would build it outside the fence. The single-host compose file
+passes the variable through (default `false`). The chart value `features.multiDatabase` is a follow-up chart PR in
+excalibase-service.
+
 ## Read replicas (EXC-956, `FEATURE_READREPLICAS`, off by default)
 
 `GET` and `POST /api/provision/{projectId}/replicas/` list and admit a read replica of a running Postgres primary of the
 same organisation; a replica holds no project slot, counts against the plan's replicas per source, and a source with
 replicas cannot be deleted until they are. Apps and sites cannot be put into a replica's project.
 
-**Do not turn it on yet.** No builder is wired: a create answers 503 and writes nothing. The streaming role,
-the replication slot, the source's `pg_hba` line, the network policy and the certificate match are not built, and
-promoting a replica is not built either. Nothing here has been proven to stream.
+**The builder is wired on Kubernetes (a single host answers 503), but it has not been proven on a live cluster: do not turn the flag on.**
+A create makes the replica its own project in a namespace of its own, fenced like any project's, as a CNPG replica cluster
+(one copy, the source's tier and disk) that streams from the source's read-write Service over verified TLS. The source gets a
+`replica_<id>` login with REPLICATION (a managed role with its own password Secret and a connection limit of 3), one
+`hostssl replication` line and one `host all <login> all reject` line in its pg_hba (so the login can stream and nothing else,
+never a normal session or a logical slot) and a network policy that admits the replica cluster's own pods on port 5432 only.
+Deleting the replica, or a failed build, removes both lines and the policy and turns the managed role to `ensure: absent`:
+CloudNativePG never drops a role that is merely removed from the list. The `absent` entry stays in the source's spec for good
+(it is a few lines, and pruning it cannot be told apart from the role not having been created yet). Only the source's CA certificate is copied to the replica, never its private key. The replica
+counts against the plan budget as one copy of the source's size, and a refusal shows as a FAILED replica with the numbers.
+
+Reads use the source's read-only login (the source must have one filed first, else the create is 409); the replica project holds
+no other credential, and its pg_hba refuses the owner by name. A replica has no public address: it is reached from inside the
+cluster until it takes its source's allow-list, bans and IPv6 rules. Copies, tier change, major upgrade, restore, role and
+password rotation, adding a database, parameter changes, a retry and the DocumentDB users are refused (409) on the replica while it
+streams. The source refuses an in-place restore and a major upgrade (409) while any replica exists, because each would cut the
+stream; delete the replicas first. A password rotation of the source rotates every login, the read-only one included, and ends
+its old sessions. A replica is a physical standby, so the new password reaches its database through the WAL; the one other place
+that holds it is the read-only login each replica files in its own project, and a rotation re-files that record for every live
+replica (not one being deleted, not a failed one). A replica that is re-filed is announced and its observers told, as the source is, and the read-only login's old sessions on it end once it has replayed past the rotation (when the read-role feature that ends sessions is on). A replica that could not be brought up to date is named in the rotation's answer (`staleReplicas`: its id and a fixed reason, `read_failed`, `refile_failed` or `replay_timeout`), and `replicasUnchecked: true` says the replicas could not be listed at all; both are also in the audit log (`database.replica_credential.stale`). Such a replica keeps a password that no longer opens the database until the next rotation re-files it. A build that is still copying files the password the source holds when it ends. A replica can be deleted at any time, also while it is copying: the delete ends the build at its
+next step, and the build undoes what it made. The wait for a copy is 6 hours at most and gives up after three failed pg_basebackup
+pods (the job CloudNativePG runs for a single-instance replica; `join` is for extra instances), and the build refreshes the replica's row every minute.
+A replica is owned by whoever asked for it, so that account must not be suspended.
+
+Still open, in order: a replication slot or archive source (a replica that lags past the source's WAL is lost; rebuild it),
+the pg_basebackup password form and the preferred anti-affinity are unproven on k3d, backups of a replica's project, promote,
+lag, the public address with the source's fences, MCP and Studio. Promote will be Admin plus a typed confirmation and not in MCP.

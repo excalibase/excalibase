@@ -117,6 +117,8 @@ export async function mockSchemaEndpoints(page: Page, projectId = 'test-project'
     { name: 'uuid-ossp', installedVersion: null, defaultVersion: '1.1', schema: null, comment: 'generate universally unique identifiers' },
     { name: 'pgcrypto', installedVersion: null, defaultVersion: '1.3', schema: null, comment: 'cryptographic functions' },
   ]);
+  // Dropping a table or column asks what it breaks for the API first (EXC-936).
+  await apiRoute(page, `${base}/api-impact`, { breaking: false, checked: true, advice: [] });
   await apiRoute(page, `${base}/policies`, []);
   await apiRoute(page, `${base}/functions`, []);
   await apiRoute(page, `${base}/query`, { columns: [{ name: '?column?', dataType: 'INT4' }], rows: [[1]] });

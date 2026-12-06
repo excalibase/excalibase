@@ -209,3 +209,19 @@ func TestTheGateIsGivenTheSamplingObserverOnlyWhileMetering(t *testing.T) {
 		t.Fatalf("the observer must sample the org of the step: %v", store.orgs)
 	}
 }
+
+func TestMeteringRefusesToBootWithBlueGreenWhileSurgeIsNotBilled(t *testing.T) {
+	burn := []features.Feature{features.CreditBurn, features.Credits, features.PlanBudget}
+	if err := creditBurnBootCheck(burnConfig("cloud", append(burn, features.AppBlueGreen)...)); err == nil || !strings.Contains(err.Error(), "surge billing") {
+		t.Fatalf("err %v: a second set of copies would run unbilled", err)
+	}
+	if err := creditBurnBootCheck(burnConfig("cloud", burn...)); err != nil && strings.Contains(err.Error(), "surge") {
+		t.Fatalf("metering without blue-green must not be refused for billing: %v", err)
+	}
+	if err := creditBurnBootCheck(burnConfig("cloud", features.AppBlueGreen)); err != nil {
+		t.Fatalf("blue-green with metering off is allowed: %v", err)
+	}
+	if err := creditBurnBootCheck(burnConfig("selfhosted", features.CreditBurn, features.AppBlueGreen)); err != nil {
+		t.Fatalf("a self-hosted install is never metered: %v", err)
+	}
+}

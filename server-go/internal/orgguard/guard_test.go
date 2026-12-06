@@ -125,3 +125,28 @@ func TestCheckProject_AFailedCreatorLookupRefuses(t *testing.T) {
 		t.Fatalf("err = %v, want ErrCheckUnavailable", err)
 	}
 }
+
+// A replica is owned by whoever asked for it, so that account is checked on its own.
+func TestCheckCreator_RefusesASuspendedAccountAndIsRefusedClosedWhenTheListCannotBeRead(t *testing.T) {
+	none := func(context.Context) (map[string]bool, error) { return map[string]bool{}, nil }
+	g := orgguard.New(fakestore.NewInstances(), none).
+		WithSuspendedUsers(func(context.Context) (map[string]bool, error) { return map[string]bool{"suspended-member": true}, nil })
+	if err := g.CheckCreator(context.Background(), "suspended-member"); !errors.Is(err, orgguard.ErrOrgSuspended) {
+		t.Fatalf("err = %v", err)
+	}
+	if err := g.CheckCreator(context.Background(), "someone-else"); err != nil {
+		t.Fatalf("an unsuspended account: %v", err)
+	}
+	if err := g.CheckCreator(orgguard.WithPlatformOverride(context.Background()), "suspended-member"); err != nil {
+		t.Fatalf("platform admin: %v", err)
+	}
+	down := orgguard.New(fakestore.NewInstances(), none).
+		WithSuspendedUsers(func(context.Context) (map[string]bool, error) { return nil, errors.New("db down") })
+	if err := down.CheckCreator(context.Background(), "someone-else"); !errors.Is(err, orgguard.ErrCheckUnavailable) {
+		t.Fatalf("an unreadable list passed: %v", err)
+	}
+	var unset *orgguard.Guard
+	if err := unset.CheckCreator(context.Background(), "x"); err != nil {
+		t.Fatalf("no guard: %v", err)
+	}
+}

@@ -165,6 +165,9 @@ func rollingOut(state deployState) bool {
 // a succeeded deploy whether the address answers.
 func describeDeploy(ctx context.Context, c *call, path string, app appView, deploy json.RawMessage, out map[string]any) {
 	state := readDeployState(deploy)
+	if report := state.Spec.Report; report != nil && report.Strategy != nil {
+		out["strategy"] = report.Strategy
+	}
 	switch {
 	case rollingOut(state):
 		out["state"] = stateRollingOut

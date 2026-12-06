@@ -67,6 +67,7 @@ func TestFlipAppSlot_SwitchingBackClearsTheStandbyTimeOfTheSlotThatServesAgain(t
 
 func TestStopExpiredStandby_OnlyStopsACopyWhoseStandbyTimeIsStillThereAndPassed(t *testing.T) {
 	three := int32(3)
+	c, _ := newLifecycleFakeClient()
 	cases := map[string]struct {
 		annotations map[string]string
 		stopped     bool
@@ -76,8 +77,8 @@ func TestStopExpiredStandby_OnlyStopsACopyWhoseStandbyTimeIsStillThereAndPassed(
 		"time passed":      {map[string]string{standbyUntilAnnotation: standbyEnds.Add(-time.Hour).Format(time.RFC3339)}, true},
 	}
 	for name, tc := range cases {
-		dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Annotations: tc.annotations}, Spec: appsv1.DeploymentSpec{Replicas: &three}}
-		if err := stopExpiredStandby(standbyEnds)(dep); err != nil {
+		dep := &appsv1.Deployment{ObjectMeta: metav1.ObjectMeta{Name: "elsewhere", Annotations: tc.annotations}, Spec: appsv1.DeploymentSpec{Replicas: &three}}
+		if err := c.stopExpiredStandby(context.Background(), testNamespace, standbyEnds)(dep); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		if stopped := *dep.Spec.Replicas == 0; stopped != tc.stopped {

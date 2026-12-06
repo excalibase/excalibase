@@ -2,12 +2,15 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/excalibase/provisioning-poc/internal/apphost"
+	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 )
@@ -22,7 +25,11 @@ func (h *AppGitHandler) PreviewRoutes(r chi.Router, developer, admin, dark func(
 	r.With(dark, developer).Put("/previews/mode", h.on(h.setPreviewMode))
 	r.With(dark, admin).Put("/previews/access", h.on(h.setPreviewAccess))
 	r.With(dark, admin).Put("/previews/variables", h.on(h.setPreviewVariables))
+	r.With(dark, developer).Delete("/previews/{previewId}", h.on(h.removePreview))
 }
+
+// previewIDParam is the route parameter and the audit key for a preview's id.
+const previewIDParam = "previewId"
 
 // maxPreviewVariablesBody bounds a request: fifty variables of a few KiB each, with room for the JSON.
 const maxPreviewVariablesBody = 512 << 10
@@ -83,12 +90,84 @@ func (h *AppGitHandler) previewSettings(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	settings, err := h.builds.AppPreviewSettings(r.Context(), projectID, appID)
+	overview, err := h.builds.AppPreviewOverview(r.Context(), projectID, appID)
 	if err != nil {
 		writeAppGitError(w, err)
 		return
 	}
-	writeJSON(w, settings)
+	if !callerMayReadAppValues(r) {
+		overview.Variables = withoutPreviewValues(overview.Variables)
+	}
+	writeJSON(w, overview)
+}
+
+// withoutPreviewValues copies the variables with every value dropped; the stored set is never touched.
+func withoutPreviewValues(variables []apphost.PreviewVariable) []apphost.PreviewVariable {
+	hidden := make([]apphost.PreviewVariable, len(variables))
+	for i, variable := range variables {
+		variable.Value = nil
+		hidden[i] = variable
+	}
+	return hidden
+}
+
+func (h *AppGitHandler) removePreview(w http.ResponseWriter, r *http.Request) {
+	projectID, appID, ok := projectApp(w, r)
+	if !ok {
+		return
+	}
+	previewID, ok := sitePathID(w, r, previewIDParam)
+	if !ok {
+		return
+	}
+	h.auditPreviewRemoval(r, appID, previewID, removalRequested)
+	err := h.builds.RemoveAppPreview(r.Context(), projectID, appID, previewID)
+	h.auditPreviewRemoval(r, appID, previewID, removalOutcome(err))
+	if err != nil {
+		writeAppGitError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+const (
+	removalRequested = "requested"
+	removalRemoved   = "removed"
+	removalRefused   = "refused"
+	removalFailed    = "failed"
+)
+
+// removalOutcome is how a removal ended: gone, refused for a reason the person can act on, or failed.
+func removalOutcome(err error) string {
+	switch {
+	case err == nil:
+		return removalRemoved
+	case errors.Is(err, apppreviews.ErrNotFound), errors.Is(err, apppreviews.ErrRemoving), errors.Is(err, sitebuilds.ErrAppPreviewsOff):
+		return removalRefused
+	default:
+		return removalFailed
+	}
+}
+
+// auditPreviewRemoval records who asked to take a preview down, once on the attempt and once with how it ended, so a removal
+// the sweep finishes later still has an actor. The preview's id only, nothing it held.
+func (h *AppGitHandler) auditPreviewRemoval(r *http.Request, appID, previewID, outcome string) {
+	if h.audit == nil {
+		return
+	}
+	details, err := json.Marshal(map[string]string{previewIDParam: previewID, auditKeyOutcome: outcome})
+	if err != nil {
+		log.Printf("ERROR: audit app_preview.remove on %s: %v", appID, err)
+		return
+	}
+	now := time.Now()
+	entry := &domain.AuditEntry{
+		Action: "app_preview.remove", Resource: "app", ResourceID: appID, ProjectID: chi.URLParam(r, snapshotProjectParam),
+		Details: string(details), IPAddress: clientIP(r), Timestamp: &now, UserID: actorID(r),
+	}
+	if err := h.audit.LogAudit(r.Context(), entry); err != nil {
+		log.Printf("ERROR: audit app_preview.remove on %s: %v", appID, err)
+	}
 }
 
 func (h *AppGitHandler) setPreviewMode(w http.ResponseWriter, r *http.Request) {
