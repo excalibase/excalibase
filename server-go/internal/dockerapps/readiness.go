@@ -15,6 +15,8 @@ type readiness struct {
 	runtime  *Runtime
 	since    map[string]time.Time
 	restarts map[string]int
+	// routed is set once an early-routed deploy has had its route moved.
+	routed bool
 }
 
 func newReadiness(r *Runtime) *readiness {
