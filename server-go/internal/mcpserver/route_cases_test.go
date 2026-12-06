@@ -18,7 +18,7 @@ func routeCases() []routeCase {
 	cases = append(append(cases, siteGitRouteCases()...), appMoreRouteCases()...)
 	cases = append(cases, fnStorageRouteCases()...)
 	cases = append(cases, sdkKeyRouteCases()...)
-	cases = append(cases, sitePreviewRouteCases()...)
+	cases = append(append(cases, sitePreviewRouteCases()...), appPreviewRouteCases()...)
 	cases = append(cases, monitoringRouteCases()...)
 	cases = append(cases, authSettingsRouteCases()...)
 	cases = append(cases, advisorRouteCases()...)

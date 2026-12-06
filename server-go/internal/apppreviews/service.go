@@ -117,6 +117,15 @@ type Store interface {
 	// Count answers the project's previews, REMOVING ones included: they still hold a container.
 	Count(ctx context.Context, projectID string) (int, error)
 	MarkRemoving(ctx context.Context, projectID, id string) error
+	// ClaimRemoval marks the preview REMOVING for one person's removal, in the same locked step that checks it is not
+	// already being removed inside grace (ErrRemoving), and answers what it replaced. ErrNotFound when it is gone.
+	ClaimRemoval(ctx context.Context, projectID, id string, grace time.Duration) (*RemovalClaim, error)
+	// ReleaseRemoval puts the status back after a failed teardown, but only while the row is still the claim's own:
+	// a row another remover has since taken, or deleted, is left alone.
+	ReleaseRemoval(ctx context.Context, projectID, id string, claim *RemovalClaim) error
+	// ExpireRemoval ages a still-claimed REMOVING row past the grace, so the next removal or the sweep takes it over
+	// at once. Conditional on the claim's mark, like ReleaseRemoval.
+	ExpireRemoval(ctx context.Context, projectID, id string, claim *RemovalClaim, grace time.Duration) error
 	// Projects answers the projects that hold a preview.
 	Projects(ctx context.Context) ([]string, error)
 	// ListProject answers every preview of every app of the project.
@@ -127,6 +136,14 @@ type Store interface {
 	// remover, got there first). A claimed preview is REMOVING and not due again until RemovalGrace has passed.
 	Claim(ctx context.Context, projectID, id string, idleFor, stuckFor time.Duration) error
 	Delete(ctx context.Context, projectID, id string) error
+}
+
+// RemovalClaim is what a user's removal replaced on the row, so a failed teardown can put it back.
+type RemovalClaim struct {
+	PreviousStatus    string
+	PreviousUpdatedAt time.Time
+	// ClaimedAt is the row's updated_at as the claim wrote it.
+	ClaimedAt time.Time
 }
 
 // Apps finds a project's apps and makes the hidden app a preview runs in.
@@ -374,6 +391,67 @@ func (s *Service) stillWanted(ctx context.Context, preview *Preview) (*Preview, 
 		return nil, fmt.Errorf("take back the preview's app: %w", err)
 	}
 	return nil, ErrRemoving
+}
+
+// List answers the previews of an app the project holds, newest first as the store orders them.
+func (s *Service) List(ctx context.Context, projectID, appID string) ([]*Preview, error) {
+	app, err := s.apps.Get(projectID, appID)
+	if errors.Is(err, apphost.ErrAppNotFound) || (err == nil && app == nil) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.store.List(ctx, projectID, appID)
+}
+
+// Usage is how many previews the project holds, those being removed included, and how many its plan allows.
+func (s *Service) Usage(ctx context.Context, projectID string) (used, allowed int, err error) {
+	if used, err = s.store.Count(ctx, projectID); err != nil {
+		return 0, 0, err
+	}
+	allowed, err = s.limits.MaxAppPreviews(ctx, projectID)
+	return used, allowed, err
+}
+
+// RemoveOnRequest is a person's removal of one preview. The store claims the row under its lock and refuses with
+// ErrRemoving while another removal of it is inside RemovalGrace, so of two clicks one tears down and one is told.
+// A teardown that fails gives the row its old status back, so the retry the message invites works at once; Remove
+// itself keeps a failed teardown REMOVING, for the sweep and an app's own removal to finish.
+func (s *Service) RemoveOnRequest(ctx context.Context, projectID, appID, id string) error {
+	preview, err := s.store.Get(ctx, projectID, appID, id)
+	if err != nil {
+		return err
+	}
+	if preview == nil {
+		return ErrNotFound
+	}
+	claim, err := s.store.ClaimRemoval(ctx, projectID, id, RemovalGrace)
+	if err != nil {
+		return err
+	}
+	if err := s.finishRemoval(ctx, preview); err != nil {
+		s.settleFailedRemoval(ctx, projectID, id, claim, err)
+		return err
+	}
+	return nil
+}
+
+// settleFailedRemoval leaves the row so the next attempt can proceed. A busy app means nothing was started, so the row
+// gets its old status back. Any other failure may have started the teardown (the app marked deleting, or gone with
+// its row left), so the row stays REMOVING but is aged past the grace: a retry claims it at once and the sweep takes
+// it over, instead of the row waiting out its idle lifetime as a READY preview with nothing behind it.
+func (s *Service) settleFailedRemoval(ctx context.Context, projectID, id string, claim *RemovalClaim, cause error) {
+	if errors.Is(cause, apphost.ErrAppBusy) {
+		if err := s.store.ReleaseRemoval(context.WithoutCancel(ctx), projectID, id, claim); err != nil {
+			log.Printf("app previews: give back the removal claim on %s: %v", id, err)
+		}
+		return
+	}
+	// Not the request's context: a client that went away is why the teardown may have failed, and the claim must still age.
+	if err := s.store.ExpireRemoval(context.WithoutCancel(ctx), projectID, id, claim, RemovalGrace); err != nil {
+		log.Printf("app previews: leave the removal of %s due: %v", id, err)
+	}
 }
 
 // Remove takes a preview away: its hidden app, workload and route first, then its row. A teardown that

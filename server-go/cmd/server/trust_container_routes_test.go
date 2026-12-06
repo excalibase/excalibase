@@ -50,6 +50,7 @@ var decidedNotContainer = map[string]string{
 	"PUT /api/projects/{projectId}/apps/{appId}/secrets/{name}":                 "a variable starts nothing",
 	"POST /api/projects/{projectId}/apps/{appId}/domains/":                      "a hostname starts nothing",
 	"DELETE /api/projects/{projectId}/apps/{appId}/domains/{domainId}":          reasonRemoving,
+	"DELETE /api/projects/{projectId}/apps/{appId}/previews/{previewId}":        reasonRemoving,
 	"POST /api/projects/{projectId}/apps/{appId}/domains/{domainId}/verify":     "a DNS check starts nothing",
 	"DELETE /api/projects/{projectId}/apps/{appId}/git":                         "disconnecting starts nothing",
 	"POST /api/projects/{projectId}/apps/{appId}/git/sign-in":                   "a sign-in starts nothing",

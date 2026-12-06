@@ -189,6 +189,7 @@ var gateRefusals = []string{
 var hiddenAsMissing = []string{
 	"not found: the app or build does not exist",
 	"not found: the site or build does not exist",
+	"not found: the app or preview does not exist",
 }
 
 func verdictOf(failed bool, text string) mcpVerdict {

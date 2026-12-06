@@ -181,6 +181,58 @@ func (s *PostgresStore) MarkRemoving(ctx context.Context, projectID, id string) 
 	return tx.Commit()
 }
 
+// ClaimRemoval checks and takes the removal in one locked transaction, so two requests cannot both pass the check.
+func (s *PostgresStore) ClaimRemoval(ctx context.Context, projectID, id string, grace time.Duration) (*RemovalClaim, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin the removal: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := lockPreviews(ctx, tx); err != nil {
+		return nil, err
+	}
+	claim := &RemovalClaim{}
+	var insideGrace bool
+	err = tx.QueryRowContext(ctx, `SELECT status, updated_at, updated_at > NOW() - make_interval(secs => $3) FROM app_previews
+		WHERE project_id = $1 AND id = $2`, projectID, id, grace.Seconds()).Scan(&claim.PreviousStatus, &claim.PreviousUpdatedAt, &insideGrace)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the preview to remove: %w", err)
+	}
+	if claim.PreviousStatus == StatusRemoving && insideGrace {
+		return nil, ErrRemoving
+	}
+	if err := tx.QueryRowContext(ctx, `UPDATE app_previews SET status = $3, updated_at = NOW() WHERE project_id = $1 AND id = $2
+		RETURNING updated_at`, projectID, id, StatusRemoving).Scan(&claim.ClaimedAt); err != nil {
+		return nil, fmt.Errorf("mark the preview removing: %w", err)
+	}
+	return claim, tx.Commit()
+}
+
+// ReleaseRemoval restores the status a claim replaced, only while the row still carries the claim's own mark.
+func (s *PostgresStore) ReleaseRemoval(ctx context.Context, projectID, id string, claim *RemovalClaim) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE app_previews SET status = $3, updated_at = $4
+		WHERE project_id = $1 AND id = $2 AND status = $5 AND updated_at = $6`,
+		projectID, id, claim.PreviousStatus, claim.PreviousUpdatedAt, StatusRemoving, claim.ClaimedAt)
+	if err != nil {
+		return fmt.Errorf("give the removal back: %w", err)
+	}
+	return nil
+}
+
+// ExpireRemoval backdates a claimed removal past the grace, only while the row still carries the claim's mark.
+func (s *PostgresStore) ExpireRemoval(ctx context.Context, projectID, id string, claim *RemovalClaim, grace time.Duration) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE app_previews SET updated_at = NOW() - make_interval(secs => $3)
+		WHERE project_id = $1 AND id = $2 AND status = $4 AND updated_at = $5`,
+		projectID, id, (grace + time.Second).Seconds(), StatusRemoving, claim.ClaimedAt)
+	if err != nil {
+		return fmt.Errorf("leave the removal due: %w", err)
+	}
+	return nil
+}
+
 // Delete removes the preview and its builds. The row goes first: a build being queued holds it, so the delete waits
 // for that build to commit and the builds are deleted after it, none left naming a preview that is gone.
 func (s *PostgresStore) Delete(ctx context.Context, projectID, id string) error {

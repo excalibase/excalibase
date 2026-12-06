@@ -3,6 +3,7 @@ package handler
 import (
 	"net/http"
 
+	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 )
@@ -17,7 +18,13 @@ func callerWithProjectRole(role string) func(http.Handler) http.Handler {
 				access := &custommw.ProjectAccess{Member: &domain.OrgMember{Role: role}}
 				r = r.WithContext(custommw.WithProjectAccess(r.Context(), access))
 			}
+			// A request may carry the scopes of the token it was made with, as the access middleware leaves them.
+			if scopes := r.Header.Get(testScopesHeader); scopes != "" {
+				r = r.WithContext(auth.SetToken(r.Context(), &domain.AccessToken{Scopes: scopes}))
+			}
 			next.ServeHTTP(w, r)
 		})
 	}
 }
+
+const testScopesHeader = "X-Test-Token-Scopes"
