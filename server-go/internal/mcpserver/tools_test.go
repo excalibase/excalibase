@@ -859,7 +859,7 @@ func TestReadOnlyConnectionOffersNoWriteTool(t *testing.T) {
 	for _, name := range []string{
 		"apply_migration", "set_permission", "deploy_function", "set_function_secret", "deploy_app", "create_publishable_key",
 		"add_cors_origin", "remove_cors_origin", "set_realtime", "delete_function", "set_function_outbound_hosts",
-		"track_db_function", "set_db_function_permission", "update_app", "delete_app",
+		"track_db_function", "set_db_function_permission", "update_app", "delete_app", "promote_read_replica",
 		"create_site", "deploy_site", "rollback_site", "delete_site", "add_site_domain", "check_site_domain", "remove_site_domain",
 	} {
 		if offered[name] {

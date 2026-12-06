@@ -14,6 +14,7 @@ import { MajorUpgradeCard } from '../components/MajorUpgradeCard';
 import { useFeatures, useStudioV2 } from '../hooks/useDeploymentMode';
 import { ClusterSettingsCard } from '../components/ClusterSettingsCard';
 import { PublicPortCard } from '../components/PublicPortCard';
+import { ReadReplicasCard } from '../components/ReadReplicasCard';
 import { ReadAddressCard } from '../components/ReadAddressCard';
 import { AppNetworkSection } from '../components/AppNetworkCard';
 import { CorsOriginsCard } from '../components/CorsOriginsCard';
@@ -128,6 +129,9 @@ export function SettingsPage() {
       </div>
       <div className="mb-8 empty:hidden">
         <ReadAddressCard projectId={project.projectId} status={project.status} />
+      </div>
+      <div className="mb-8 empty:hidden">
+        <ReadReplicasCard projectId={project.projectId} />
       </div>
       </>)}
 

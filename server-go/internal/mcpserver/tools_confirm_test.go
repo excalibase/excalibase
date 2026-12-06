@@ -89,6 +89,15 @@ func destructiveCases() []destructiveCase {
 			},
 		},
 		{
+			tool: "promote_read_replica", args: withProject(map[string]any{"replica_id": "proj-rep00001"}), otherArgs: withProject(map[string]any{"replica_id": "proj-rep00002"}), missingArgs: withProject(map[string]any{"replica_id": "proj-gone0001"}),
+			deletes: "POST " + provisionA + "/replicas/proj-rep00001/promote", named: "reports",
+			setup: func(f *fakeRoutes) {
+				f.on(http.MethodGet, provisionA+"/replicas/", 200, `[{"projectId":"proj-rep00001","projectName":"reports","status":"ACTIVE","lag":{"streaming":true,"bytes":2048,"seconds":1.5}},{"projectId":"proj-rep00002","projectName":"analytics","status":"ACTIVE"}]`)
+				f.on(http.MethodPost, provisionA+"/replicas/proj-rep00001/promote", 200, `{"projectId":"proj-rep00001","promoted":true}`)
+				f.on(http.MethodPost, provisionA+"/replicas/proj-rep00002/promote", 200, `{"projectId":"proj-rep00002","promoted":true}`)
+			},
+		},
+		{
 			tool: "revoke_s3_key", args: withProject(map[string]any{"key_id": s3KeyOne}), otherArgs: withProject(map[string]any{"key_id": s3KeyTwo}), missingArgs: withProject(map[string]any{"key_id": s3KeyNone}),
 			deletes: "DELETE " + projectsA + "/storage/s3-keys/" + s3KeyOne, named: "ci uploads",
 			setup: func(f *fakeRoutes) {
@@ -118,7 +127,7 @@ func newHarness(t *testing.T, c destructiveCase, on ...features.Feature) *harnes
 	c.setup(routes)
 	audit := &recordingAudit{}
 	settings := testSettings
-	settings.Features = features.NewStatic(append([]features.Feature{features.S3}, on...)...)
+	settings.Features = features.NewStatic(append([]features.Feature{features.S3, features.ReadReplicas}, on...)...)
 	clock := &fakeClock{now: time.Date(2026, 11, 22, 12, 0, 0, 0, time.UTC)}
 	e := newEnv(routes, audit, settings)
 	e.confirms.now = clock.read

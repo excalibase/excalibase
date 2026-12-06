@@ -34,6 +34,7 @@ var admittedWriters = map[string]string{
 var neverGrowWriters = map[string]string{
 	"storage/postgres/pg_instances_copies.go:UpdateCopiesIfStatus":          "records the copies a change already admitted through ReserveDatabaseSize; the reservation is held first and put back if this fails",
 	"storage/postgres/pg_instances_copies.go:FillCopiesIfUnset":             "records the copies the cluster already runs on a row that had none; the reservation was recorded when the cluster was sized",
+	"storage/postgres/pg_replica_promote.go:PromoteReplica":                 "flips a replica row, which already holds its own size, to a primary; the project slot is checked under the org lock, the size does not change",
 	"storage/postgres/pg_instances.go:RecordRollbackRetry":                  "writes the rollback log and failure text",
 	"storage/postgres/pg_instances.go:UpdateParametersIfStatus":             "writes Postgres parameters, not size",
 	"storage/postgres/pg_instances.go:BeginDeletion":                        "moves a project towards deletion, which releases",

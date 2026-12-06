@@ -57,7 +57,9 @@ export type Feature =
   // A failed, rolled-back database can be built again (EXC-762).
   | 'failedretry'
   // Project containers: a deleted project's service backups are held and listed (EXC-944).
-  | 'projectcontainers';
+  | 'projectcontainers'
+  // Read replicas of a database: their lag and a by-hand promotion (EXC-956).
+  | 'readreplicas';
 
 interface ConfigResponse {
   deploymentMode: DeploymentMode;

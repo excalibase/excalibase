@@ -1,0 +1,93 @@
+import { useState } from 'react';
+import { GitFork, Loader2 } from 'lucide-react';
+import { useReadReplicas, usePromoteReplica, type ReadReplica, type ReplicaLag } from '../api/readReplicas';
+import { refusalMessage } from '../api/clusterSettings';
+import { useFeatureEnabled } from '../hooks/useDeploymentMode';
+import { useProjectRole } from '../hooks/useProjectRole';
+import { ConfirmModal } from './ui/ConfirmModal';
+import { Button } from './Button';
+
+interface ReadReplicasCardProps {
+  readonly projectId: string;
+}
+
+const ONE_WAY =
+  'Promoting is one way. The replica stops following this database, can never be a replica again, gets its own ' +
+  'credentials and counts as a project of its own against your plan. Anything this database wrote after the ' +
+  'replica last caught up is not in it.';
+
+function lagText(lag: ReplicaLag | undefined, status: string): string {
+  if (status !== 'ACTIVE') return 'being built';
+  if (!lag) return 'lag unknown';
+  if (!lag.streaming) return 'not receiving changes right now';
+  if (lag.bytes === 0) return 'caught up';
+  return `${lag.bytes.toLocaleString()} bytes and ${lag.seconds.toFixed(1)} s behind`;
+}
+
+// ReadReplicasCard lists a database's read replicas with how far each is behind, and lets an Admin
+// promote one by hand (EXC-956). Hidden while the flag is off or there is no replica.
+export function ReadReplicasCard({ projectId }: ReadReplicasCardProps) {
+  const feature = useFeatureEnabled('readreplicas');
+  const replicas = useReadReplicas(projectId, feature.enabled);
+  if (!replicas.data || replicas.data.length === 0) return null;
+
+  return (
+    <div className="rounded-lg border border-border-primary bg-surface-card p-4" data-testid="read-replicas-card">
+      <h4 className="flex items-center gap-2 text-sm font-medium text-text-primary mb-2">
+        <GitFork className="w-4 h-4" /> Read replicas
+      </h4>
+      <ul className="space-y-2">
+        {replicas.data.map((replica) => (
+          <ReplicaRow key={replica.projectId} projectId={projectId} replica={replica} />
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ReplicaRow({ projectId, replica }: { readonly projectId: string; readonly replica: ReadReplica }) {
+  const [confirming, setConfirming] = useState(false);
+  const role = useProjectRole(projectId);
+  const promote = usePromoteReplica(projectId);
+  const name = replica.projectName || replica.projectId;
+
+  return (
+    <li className="flex flex-wrap items-center gap-3 text-sm" data-testid={`replica-${replica.projectId}`}>
+      <span className="text-text-primary">{name}</span>
+      <span className="text-xs text-text-secondary" data-testid={`replica-lag-${replica.projectId}`}>
+        {lagText(replica.lag, replica.status)}
+      </span>
+      {role.canAdmin && (
+        <Button
+          size="sm"
+          variant="secondary"
+          className="ml-auto"
+          disabled={replica.status !== 'ACTIVE' || promote.isPending}
+          onClick={() => setConfirming(true)}
+          data-testid={`replica-promote-${replica.projectId}`}
+        >
+          {promote.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Promote'}
+        </Button>
+      )}
+      {promote.isError && (
+        <p role="alert" className="w-full text-xs text-color-error" data-testid={`replica-promote-error-${replica.projectId}`}>
+          {refusalMessage(promote.error)}
+        </p>
+      )}
+      <ConfirmModal
+        open={confirming}
+        onClose={() => setConfirming(false)}
+        onConfirm={() => {
+          setConfirming(false);
+          promote.mutate(replica.projectId);
+        }}
+        title={`Promote ${name}`}
+        message={ONE_WAY}
+        confirmText={name}
+        confirmLabel="Promote"
+        destructive
+        loading={promote.isPending}
+      />
+    </li>
+  );
+}

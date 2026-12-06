@@ -178,11 +178,16 @@ func (b *kubeReplicaBuilder) ensureNamespace(ctx context.Context, replica *domai
 
 type replicaSecretNames struct{ password, ca string }
 
+// replicaSecretsOf names the two Secrets of a replica's namespace its cluster streams with.
+func replicaSecretsOf(replica *domain.DatabaseInstance) replicaSecretNames {
+	return replicaSecretNames{password: replica.Infra.PostgresCluster() + "-streaming", ca: replica.Infra.PostgresCluster() + "-source-ca"}
+}
+
 // copySecrets puts the streaming password and the source's CA certificate into the replica's namespace. The
 // source's own CA Secret holds the CA's private key as well; only the certificate is copied.
 func (b *kubeReplicaBuilder) copySecrets(ctx context.Context, replica, source *domain.DatabaseInstance, access k8s.ReplicaStreamingSpec) (replicaSecretNames, error) {
 	k := b.s.k8sClient
-	names := replicaSecretNames{password: replica.Infra.PostgresCluster() + "-streaming", ca: replica.Infra.PostgresCluster() + "-source-ca"}
+	names := replicaSecretsOf(replica)
 	sourceCA, err := k.GetSecret(ctx, source.Namespace, source.Infra.PostgresCASecret())
 	if err != nil || len(sourceCA[cnpgCAKey]) == 0 {
 		return names, fmt.Errorf("read the source's CA certificate: %w", errors.Join(err, errNoCACertificate))
@@ -204,11 +209,17 @@ func (b *kubeReplicaBuilder) copySecrets(ctx context.Context, replica, source *d
 var errNoCACertificate = errors.New("the source's CA Secret holds no certificate")
 
 func (b *kubeReplicaBuilder) applyCluster(ctx context.Context, replica, source *domain.DatabaseInstance, tier config.TierConfig, access k8s.ReplicaStreamingSpec, names replicaSecretNames) error {
+	return b.applyReplicaCluster(ctx, replica, source, tier, access, names, false)
+}
+
+// applyReplicaCluster applies the replica's cluster as a replica, or as the promoted primary it becomes.
+func (b *kubeReplicaBuilder) applyReplicaCluster(ctx context.Context, replica, source *domain.DatabaseInstance, tier config.TierConfig, access k8s.ReplicaStreamingSpec, names replicaSecretNames, promoted bool) error {
 	image, err := config.PostgresImage(replica.PostgresVersion)
 	if err != nil {
 		return fmt.Errorf("resolve the postgres image: %w", err)
 	}
 	cluster, err := k8s.BuildReadReplicaCluster(k8s.ReadReplicaOpts{
+		Promoted: promoted,
 		Cluster: k8s.PostgreSQLClusterOpts{
 			ProjectID: replica.ProjectID, Infra: replica.Infra, Namespace: replica.Namespace, Tier: tier,
 			StorageClass: replica.StorageClass, ImageName: image, DatabaseName: source.DatabaseName,

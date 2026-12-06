@@ -223,3 +223,36 @@ func TestInstances_AReplicaCreateAndTheSourcesDeletionNeverBothWin(t *testing.T)
 		}
 	}
 }
+
+// Two replicas of an organisation with one free project slot are promoted at once: exactly one wins.
+func TestInstances_ConcurrentPromotionsNeverPassTheProjectLimit(t *testing.T) {
+	store := testStore(t)
+	source := instanceRow("proj-promo-src", "org-promo")
+	if err := store.Create(source); err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{"proj-promo-rep-a", "proj-promo-rep-b"}
+	for _, id := range ids {
+		replica := instanceRow(id, "org-promo")
+		replica.Kind, replica.SourceProjectID = domain.KindReadReplica, source.ProjectID
+		if err := store.CreateReplicaWithinLimit(replica, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	results := make(chan error, len(ids))
+	for _, id := range ids {
+		go func() { results <- store.PromoteReplica(id, "owner1", 2) }()
+	}
+	won := 0
+	for range ids {
+		switch err := <-results; {
+		case err == nil:
+			won++
+		case !errors.Is(err, storage.ErrOrgProjectLimitReached):
+			t.Errorf("a racer failed for another reason: %v", err)
+		}
+	}
+	if won != 1 {
+		t.Fatalf("%d promotions won a single free slot", won)
+	}
+}

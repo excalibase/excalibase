@@ -40,6 +40,8 @@ var allowedRoutes = []*regexp.Regexp{
 	regexp.MustCompile(`^DELETE /api/projects/[^/]+/sdk-keys/[0-9]+$`),
 	// The built-in templates and what each costs this plan; deploying one hands back generated credentials once, so it stays in Studio.
 	regexp.MustCompile(`^GET /api/projects/[^/]+/app-templates/$`),
+	// Listing a database's read replicas and promoting one by hand (EXC-956); the tool describes the one-way step first.
+	regexp.MustCompile(`^(GET /api/provision/[^/]+/replicas/|POST /api/provision/[^/]+/replicas/[^/]+/promote)$`),
 	regexp.MustCompile(`^GET /api/schema/[^/]+/(tables|relationships)(\?.*)?$`),
 	regexp.MustCompile(`^GET /api/schema/[^/]+/tables/[^/]+/(columns|indexes|checks)(\?.*)?$`),
 	regexp.MustCompile(`^(GET|POST) /api/schema/[^/]+/query(\?.*)?$`),

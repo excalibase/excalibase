@@ -70,6 +70,9 @@ type credentialRotationTarget struct {
 	serverCA string
 	// password is the value the caller chose; empty has one generated.
 	password string
+	// noClusterSecret leaves the cluster's own owner Secret alone: a promoted replica was bootstrapped from its
+	// source, so CloudNativePG made it none to keep in step.
+	noClusterSecret bool
 }
 
 // RotateCredentials replaces the passwords of every platform role filed under
@@ -235,6 +238,9 @@ func (s *ProvisioningService) filedCredentialPaths(projectID string) (map[string
 	return filed, nil
 }
 
+// psqlStopOnError makes psql stop at the first failed statement of a script.
+const psqlStopOnError = "ON_ERROR_STOP=1"
+
 // rotateRoleCredential runs one role through the rotation sequence. It is
 // idempotent: a run that finds a pending record left by an interrupted
 // attempt adopts that password instead of minting a new one, so repeated
@@ -270,12 +276,18 @@ func (s *ProvisioningService) rotateRoleCredential(ctx context.Context, inst *do
 	if err := s.applyAndVerify(ctx, inst, target, password, pendingPath); err != nil {
 		return err
 	}
-	if target.role == roleAdmin {
-		if err := s.syncClusterOwnerSecret(ctx, inst, target.username, password); err != nil {
-			return err
-		}
+	if err := s.syncOwnerSecret(ctx, inst, target, password); err != nil {
+		return err
 	}
 	return s.promoteCredential(ctx, inst, target, password, pendingPath)
+}
+
+// syncOwnerSecret keeps the cluster's owner Secret on the admin password; a target with no such Secret skips it.
+func (s *ProvisioningService) syncOwnerSecret(ctx context.Context, inst *domain.DatabaseInstance, target credentialRotationTarget, password string) error {
+	if target.role != roleAdmin || target.noClusterSecret {
+		return nil
+	}
+	return s.syncClusterOwnerSecret(ctx, inst, target.username, password)
 }
 
 // applyAndVerify runs the ALTER and then asks the database whether the new
@@ -397,7 +409,7 @@ func (s *ProvisioningService) alterRolePassword(ctx context.Context, inst *domai
 		return fmt.Errorf("hash the password of %s: %w", username, err)
 	}
 	sqlText := pgroles.PinnedSearchPath + pgroles.QuietSessionSQL() + alterRolePasswordSQL(username, verifier) + "\n"
-	psql := []string{"psql", "-U", "postgres", "-q", "-v", "ON_ERROR_STOP=1", "-f", "-"}
+	psql := []string{"psql", "-U", defaultPostgresSuperuser, "-q", "-v", psqlStopOnError, "-f", "-"}
 	switch {
 	case inst.DeploymentMode == domain.ModeDocker && s.dockerClient != nil:
 		_, err = s.dockerClient.ExecInContainerStdin(ctx, inst.Namespace, psql, sqlText)

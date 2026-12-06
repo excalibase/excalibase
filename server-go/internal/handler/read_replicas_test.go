@@ -16,6 +16,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/planbudget"
 	"github.com/excalibase/provisioning-poc/internal/service"
+	"github.com/excalibase/provisioning-poc/internal/storage"
 )
 
 type fakeReplicaAPI struct {
@@ -24,6 +25,9 @@ type fakeReplicaAPI struct {
 	name    string
 	err     error
 	listed  []*domain.DatabaseInstance
+	// promoted holds "source/replica" for every promotion asked; lagErr makes the lag unreadable.
+	promoted []string
+	lagErr   error
 }
 
 func (f *fakeReplicaAPI) CreateReadReplica(_ context.Context, sourceID string, req service.ReplicaRequest) (*domain.DatabaseInstance, error) {
@@ -37,6 +41,21 @@ func (f *fakeReplicaAPI) CreateReadReplica(_ context.Context, sourceID string, r
 
 func (f *fakeReplicaAPI) ListReadReplicas(string) ([]*domain.DatabaseInstance, error) {
 	return f.listed, f.err
+}
+
+func (f *fakeReplicaAPI) PromoteReadReplica(_ context.Context, sourceID, replicaID string) (*domain.DatabaseInstance, error) {
+	f.promoted = append(f.promoted, sourceID+"/"+replicaID)
+	if f.err != nil {
+		return nil, f.err
+	}
+	return &domain.DatabaseInstance{ProjectID: replicaID, ProjectName: "reports", Status: "ACTIVE", Kind: domain.KindPrimary, OrgID: "org-secret"}, nil
+}
+
+func (f *fakeReplicaAPI) ReplicaLag(_ context.Context, replica *domain.DatabaseInstance) (*domain.ReplicaLag, error) {
+	if f.lagErr != nil {
+		return nil, f.lagErr
+	}
+	return &domain.ReplicaLag{Streaming: true, Bytes: 10, Seconds: 1.5}, nil
 }
 
 type replicaAudit struct{ entries []*domain.AuditEntry }
@@ -211,5 +230,72 @@ func TestACreateRefusedByThePlanBudgetIsAConflictWithItsNumbers(t *testing.T) {
 	w := callReplicas(replicaRouter(NewReplicaHandler(&fakeReplicaAPI{err: refusal}, nil)), http.MethodPost, "/api/provision/proj-src00001/replicas/", `{}`)
 	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "memory") {
 		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}
+
+func TestPromotingAReplicaAnswers200WithoutInternalsAndIsAudited(t *testing.T) {
+	api, audit := &fakeReplicaAPI{}, &replicaAudit{}
+	w := callReplicas(replicaRouter(NewReplicaHandler(api, audit)), http.MethodPost, "/api/provision/proj-src00001/replicas/proj-rep00001/promote", "")
+	if w.Code != http.StatusOK {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if body := w.Body.String(); strings.Contains(body, "org-secret") || !strings.Contains(body, `"promoted":true`) || !strings.Contains(body, `"projectId":"proj-rep00001"`) {
+		t.Errorf("body = %s", body)
+	}
+	if len(api.promoted) != 1 || api.promoted[0] != "proj-src00001/proj-rep00001" {
+		t.Errorf("service saw %v", api.promoted)
+	}
+	if len(audit.entries) != 1 || audit.entries[0].Action != "read_replica.promote" || audit.entries[0].ResourceID != "proj-rep00001" ||
+		audit.entries[0].ProjectID != "proj-src00001" || audit.entries[0].UserID != "u-admin" {
+		t.Errorf("audit = %+v", audit.entries)
+	}
+}
+
+func TestAPromotionMapsEachRefusalToItsStatus(t *testing.T) {
+	cases := map[string]struct {
+		err  error
+		want int
+	}{
+		"no such replica":      {service.ErrProjectNotFound, http.StatusNotFound},
+		"not ready":            {service.ErrReplicaNotReady, http.StatusConflict},
+		"still being built":    {fmt.Errorf("project p is PROVISIONING; %w", service.ErrProjectNotActive), http.StatusConflict},
+		"already promoted":     {storage.ErrNotAReplica, http.StatusConflict},
+		"not running":          {storage.ErrReplicaNotRunning, http.StatusConflict},
+		"busy":                 {service.ErrProjectOperationRunning, http.StatusConflict},
+		"no project slot left": {&service.OrgProjectLimitError{Limit: 1, Tier: domain.Free}, http.StatusConflict},
+		"half way":             {fmt.Errorf("%w: source unreachable at 10.0.0.1", service.ErrPromotionUnfinished), http.StatusBadGateway},
+		"unavailable":          {service.ErrReplicaPromoteUnavailable, http.StatusServiceUnavailable},
+		"anything else is 500": {errors.New("pq: refused at 10.0.0.1"), http.StatusInternalServerError},
+	}
+	for name, c := range cases {
+		audit := &replicaAudit{}
+		w := callReplicas(replicaRouter(NewReplicaHandler(&fakeReplicaAPI{err: c.err}, audit)), http.MethodPost, "/api/provision/proj-src00001/replicas/proj-rep00001/promote", "")
+		if w.Code != c.want || strings.Contains(w.Body.String(), "10.0.0.1") {
+			t.Errorf("%s: %d %s, want %d", name, w.Code, w.Body, c.want)
+		}
+		if len(audit.entries) != 0 {
+			t.Errorf("%s: a refused promotion was audited as done", name)
+		}
+	}
+}
+
+func TestAPromotionRefusesABadIdBeforeAskingTheService(t *testing.T) {
+	api := &fakeReplicaAPI{}
+	if w := callReplicas(replicaRouter(NewReplicaHandler(api, nil)), http.MethodPost, "/api/provision/proj-src00001/replicas/bad%20id/promote", ""); w.Code != http.StatusBadRequest || len(api.promoted) != 0 {
+		t.Fatalf("%d, asked %v", w.Code, api.promoted)
+	}
+}
+
+func TestTheReplicaListCarriesEachRunningReplicasLagAndSurvivesOneThatCannotBeRead(t *testing.T) {
+	running := &domain.DatabaseInstance{ProjectID: "proj-rep00001", Status: "ACTIVE", Kind: domain.KindReadReplica, SourceProjectID: "proj-src00001"}
+	building := &domain.DatabaseInstance{ProjectID: "proj-rep00002", Status: "PROVISIONING", Kind: domain.KindReadReplica, SourceProjectID: "proj-src00001"}
+	w := callReplicas(replicaRouter(NewReplicaHandler(&fakeReplicaAPI{listed: []*domain.DatabaseInstance{running, building}}, nil)), http.MethodGet, "/api/provision/proj-src00001/replicas/", "")
+	body := w.Body.String()
+	if w.Code != http.StatusOK || strings.Count(body, `"lag"`) != 1 || !strings.Contains(body, `"bytes":10`) || !strings.Contains(body, `"seconds":1.5`) || !strings.Contains(body, `"streaming":true`) {
+		t.Fatalf("%d %s: only the running replica has a lag", w.Code, body)
+	}
+	w = callReplicas(replicaRouter(NewReplicaHandler(&fakeReplicaAPI{listed: []*domain.DatabaseInstance{running}, lagErr: errors.New("exec refused at 10.0.0.1")}, nil)), http.MethodGet, "/api/provision/proj-src00001/replicas/", "")
+	if w.Code != http.StatusOK || strings.Contains(w.Body.String(), `"lag"`) || strings.Contains(w.Body.String(), "10.0.0.1") {
+		t.Fatalf("%d %s: a replica that cannot be asked is listed without a lag", w.Code, w.Body)
 	}
 }

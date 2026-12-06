@@ -45,8 +45,9 @@ apps and grant what the anon role grants.
 
 ## Destructive tools ask twice
 
-Six tools destroy something that cannot be brought back: `delete_app`, `delete_function`,
-`delete_site`, `delete_function_secret`, `revoke_publishable_key` and `revoke_s3_key`. Each
+Seven tools destroy something that cannot be brought back: `delete_app`, `delete_function`,
+`delete_site`, `delete_function_secret`, `revoke_publishable_key`, `revoke_s3_key` and
+`promote_read_replica`. Each
 takes an optional `confirmation_token`.
 
 1. A call without it deletes nothing. It reads the target (so a target that is not there is refused here) and answers `confirmationRequired: true`, `wouldDelete` (what
@@ -112,6 +113,7 @@ DDL that a function or procedure runs is invisible to the checker, so calling on
 | `list_functions` / `deploy_function` / `set_function_secret` | `GET`/`POST /api/projects/{id}/functions/`, `POST .../functions/secrets` |
 | `list_apps` / `deploy_app` / `get_deploy_status` | `GET /api/projects/{id}/apps/` (+ `.../apps/{app}/deploys?limit=1` to report `NOT_DEPLOYED`); `POST .../apps/{app}/deploy` (a private-registry image needs its credential saved in Studio: a refusal names the registry and where to add it; where the pipeline flag is off, the image is stored with `PATCH` and the app deployed bodyless) with `{image, commitSha}` or empty to run the app's own image, pinned to its digest either way when the registry is public (the result's `unpinned` says when it is not); `GET .../apps/{app}/` + `.../deploys` or `.../deploys/{deployId}`; `state` is "rolling out" during a rollout and "succeeded" only once the app URL answers an HTTP probe (3 s), else "running, URL not answering yet" with the reason |
 | `create_app` | `POST /api/projects/{id}/apps/` (Studio's plan limits apply), then `GET`/`PUT /api/projects/{id}/cors/` to allow the app's own origin; deleting the app removes that origin again |
+| `promote_read_replica` | (dark behind FEATURE_READREPLICAS) `GET /api/provision/{id}/replicas/` to describe the replica and its lag, then `POST .../replicas/{replica}/promote`; one way; asks twice (see above) |
 | `update_app` / `delete_app` | `GET` then `PATCH /api/projects/{id}/apps/{app}/` at the version read (`If-Match`; env is merged by name, secrets kept as stored); `PUT /api/projects/{id}/app-network/` for the private-network switch (admin); `DELETE .../apps/{app}/` removes only that app and its CORS origin; an app with a disk is refused; asks twice (see above) |
 | `test_auth_flow` | `GET /api/projects/{id}/info/`, then one register or password sign-in against the project's own auth API with a test account the caller gives; reports status, outcome and the userId and role claims, never the password or a token; with `origin` the CORS preflight is checked first |
 | `get_logs` | Offered only to a write-capable connection: logs can hold what an app printed or a statement's values, so the API refuses a read-only token and a read-only connection does not list the tool. database: `GET /api/provision/{id}/logs` (optional `query`, and `since` 1h/6h/24h/7d); app: `.../apps/{a}/logs`; function: `.../functions/{f}/logs`. A log backend that does not answer gives "not available", never its address |

@@ -65,6 +65,14 @@ func appManageRouteCases() []routeCase {
 			expect: []string{"GET " + projectsA + "/apps/web/", "PATCH " + projectsA + "/apps/web/"},
 		},
 		{
+			name: "promote_read_replica", tool: "promote_read_replica", args: map[string]any{"project_id": testProjectA, "replica_id": "proj-rep00001"},
+			features: []features.Feature{features.ReadReplicas},
+			setup: func(f *fakeRoutes) {
+				f.on(http.MethodPost, provisionA+"/replicas/proj-rep00001/promote", 200, `{"promoted":true}`)
+			},
+			expect: []string{"POST " + provisionA + "/replicas/proj-rep00001/promote"},
+		},
+		{
 			name: "delete_app", tool: "delete_app", args: map[string]any{"project_id": testProjectA, "app_id": "web"},
 			setup:  func(f *fakeRoutes) { f.on(http.MethodDelete, projectsA+"/apps/web/", 204, ``) },
 			expect: []string{"DELETE " + projectsA + "/apps/web/"},

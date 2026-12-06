@@ -16,6 +16,7 @@ type Store interface {
 	storage.InstanceStore
 	storage.ReplicaAdmitter
 	storage.ReplicaReader
+	storage.ReplicaPromoter
 }
 
 const (
@@ -34,6 +35,9 @@ func Run(t *testing.T, newStore func(t *testing.T) Store) {
 		"a taken id is refused":                                   takenIDIsRefused,
 		"a source with replicas is not claimed for teardown":      sourceWithReplicasIsNotClaimed,
 		"a copying replica is claimed, a building primary is not": copyingReplicaIsClaimed,
+		"a running replica is promoted to a standalone primary":   promotesARunningReplica,
+		"only a running replica can be promoted":                  refusesUnpromotableRows,
+		"a promotion needs a free project slot":                   promotionNeedsAFreeSlot,
 	}
 	for name, run := range cases {
 		t.Run(name, func(t *testing.T) { run(t, newStore(t)) })
@@ -168,3 +172,61 @@ func copyingReplicaIsClaimed(t *testing.T, store Store) {
 		t.Fatalf("a primary still building: %v", err)
 	}
 }
+
+func promotesARunningReplica(t *testing.T, store Store) {
+	seed(t, store, primary("src", orgOne), replica("r1", orgOne, "src"), replica("r2", orgOne, "src"))
+	if err := store.PromoteReplica("r1", promotedOwner, 0); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := store.FindByProjectID("r1")
+	if got.IsReadReplica() || got.SourceProjectID != "" || got.Username != promotedOwner || got.Status != string(domain.StatusActive) {
+		t.Fatalf("promoted row %+v", got)
+	}
+	if held, _ := store.FindReplicasOf("src"); len(held) != 1 || held[0].ProjectID != "r2" {
+		t.Fatalf("the source still lists %d replicas after one was promoted", len(held))
+	}
+	if err := store.PromoteReplica("r1", promotedOwner, 0); !errors.Is(err, storage.ErrNotAReplica) {
+		t.Fatalf("a second promotion: %v", err)
+	}
+}
+
+func refusesUnpromotableRows(t *testing.T, store Store) {
+	building := replica("building", orgOne, "src")
+	building.Status = string(domain.StatusProvisioning)
+	failed := replica("failed", orgOne, "src")
+	failed.Status = "FAILED"
+	seed(t, store, primary("src", orgOne), building, failed)
+	cases := map[string]struct {
+		id   string
+		want error
+	}{
+		"a primary":          {"src", storage.ErrNotAReplica},
+		"a replica building": {"building", storage.ErrReplicaNotRunning},
+		"a failed replica":   {"failed", storage.ErrReplicaNotRunning},
+		"no such project":    {"ghost", storage.ErrProjectNotFound},
+	}
+	for name, c := range cases {
+		if err := store.PromoteReplica(c.id, promotedOwner, 0); !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", name, err, c.want)
+		}
+	}
+	if got, _ := store.FindByProjectID("building"); !got.IsReadReplica() {
+		t.Error("a refused promotion changed the row")
+	}
+}
+
+func promotionNeedsAFreeSlot(t *testing.T, store Store) {
+	seed(t, store, primary("src", orgOne), primary("other", orgOne), replica("r1", orgOne, "src"))
+	if err := store.PromoteReplica("r1", promotedOwner, 2); !errors.Is(err, storage.ErrOrgProjectLimitReached) {
+		t.Fatalf("two projects held under a limit of 2: %v", err)
+	}
+	if got, _ := store.FindByProjectID("r1"); !got.IsReadReplica() {
+		t.Fatal("a refused promotion changed the row")
+	}
+	if err := store.PromoteReplica("r1", promotedOwner, 3); err != nil {
+		t.Fatalf("a free slot: %v", err)
+	}
+}
+
+// promotedOwner is the owner login a promotion records.
+const promotedOwner = "owner1"

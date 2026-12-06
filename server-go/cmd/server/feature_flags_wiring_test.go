@@ -51,6 +51,7 @@ var darkRoutes = map[features.Feature][]darkProbe{
 	features.ReadReplicas: {
 		{http.MethodGet, "/api/provision/" + matrixProjectA + "/replicas/"},
 		{http.MethodPost, "/api/provision/" + matrixProjectA + "/replicas/"},
+		{http.MethodPost, "/api/provision/" + matrixProjectA + "/replicas/proj-rep00001/promote"},
 	},
 	features.MCP: {
 		{http.MethodPost, "/mcp"},
