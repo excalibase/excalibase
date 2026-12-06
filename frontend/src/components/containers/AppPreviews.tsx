@@ -37,7 +37,7 @@ const ACCESS: { key: keyof AppPreviewAccess; label: string; warning: string }[] 
   {
     key: 'apiAccess',
     label: 'Let previews call this project’s API',
-    warning: 'Adds each preview’s address to the project’s CORS list, so unreviewed code can reach the production API.',
+    warning: 'Stored, not applied yet: a preview’s address is not added to the project’s CORS list.',
   },
   {
     key: 'publicLinks',

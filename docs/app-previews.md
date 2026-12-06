@@ -1,23 +1,26 @@
 # Previews of container apps (EXC-660)
 
 A preview runs a pull request's code as a small container of its own, at its own link, so a change can be tried before
-it is merged. It is off by default: the server answers 404 on every route below until `FEATURE_APPPREVIEWS=true`. The flag needs `FEATURE_APPGITBUILDS` too, because a preview is built from the app's
-connected repository.
+it is merged. It is off by default: the server answers 404 on every route below until `FEATURE_APPPREVIEWS=true`. The
+flag needs `FEATURE_APPGITBUILDS` too, because a preview is built from the app's connected repository. An install with
+no apps domain (`APP_DOMAIN`) has nowhere to serve a preview, so previews stay off there.
 
-Previews are for Kubernetes installs. On a single host the preview routes answer that git builds are not offered there. The network rules below need Cilium. The operator view of the same feature is in
+Previews are for Kubernetes installs. On a single host the server drops the flag, so every preview route answers a plain
+404. The network rules below need Cilium. The operator view of the same feature is in
 [`OPERATOR.md`](../OPERATOR.md) section 6.5f.
 
 ## What a preview is
 
-- One per open pull request of the repository an app is connected to. A push to the pull request builds again and keeps
-  the same preview and the same link; closing or merging the pull request removes the preview.
+- One per open pull request of the repository an app is connected to, while the app stays connected. A push to the pull
+  request builds again and keeps the same preview and the same link; closing or merging the pull request removes the
+  preview. Only an app with a web address can have previews: an internal app, or one with no port, never gets one.
 - It starts the way its app starts (same port and health check) on the smallest tier, one replica. It gets no disk, no
   pre-deploy command and no database reference from the app.
 - The app's own deploy is never touched. A preview is a hidden app of the project: it is not in the app list and does not
   count toward the plan's app limit, but it does count toward the preview limit (below).
-- Its address is `https://pv-<26 random characters>-<the project id without its proj- prefix>.<apps domain>`. The random part is 128 bits, so the link
-  cannot be guessed; anyone who has the link can open the preview, so treat it like a secret link. Previews are not
-  behind a sign-in.
+- Its address is `https://pv-<26 random characters>-<the project id without its proj- prefix>.<apps domain>`. The random
+  part is 128 bits, so the link cannot be guessed; anyone who has the link can open the preview, so treat it like a
+  secret link. Previews are not behind a sign-in. Nothing tells search engines to skip a preview yet.
 - The pull request's commit shows a status check named `excalibase/preview: <app name>` with the outcome. The link is
   put on the check for private repositories; for public ones only when the Admin opts in to public links.
 
@@ -31,8 +34,8 @@ Per app, in Studio (container page, Previews) or through the API or MCP:
 | `pull-requests` | Each open pull request from the same repository gets one. |
 
 Developer and above set the mode (`PUT /api/projects/{id}/apps/{app}/previews/mode` with `{"mode":"pull-requests"}`).
-Turning previews off stops new ones; the previews that exist go when their pull request closes, when the sweep reaches
-them, or when you remove them by hand.
+Turning previews off stops new ones; the previews that exist go when their pull request closes (while the app stays
+connected), when the sweep reaches them, or when you remove them by hand.
 
 ## Pull requests from forks never get a preview
 
@@ -60,7 +63,7 @@ Admins (not Developers) can widen what a preview gets. Each change is audited.
   of the repository then builds with them and its code can read them.
 - **Public links** (`publicLinks`). Puts the preview link on the commit status of public repositories too.
 - **API access** (`apiAccess`) is stored with the other opt-ins, but nothing applies it to app previews yet: a preview's
-  address is not added to the project's CORS list.
+  address is not added to the project's CORS list. Studio says it is stored, not applied yet.
 
 Build arguments of the app reach preview builds, and a pull request's Dockerfile can print them. Never put a secret in a
 build argument.
@@ -69,27 +72,38 @@ build argument.
 
 - **Used and max.** A plan allows a number of live previews per project across all its apps (`maxAppPreviews`; the
   defaults are Free 1, Standard 3, Enterprise 10, editable by a platform admin in the plan table). Studio shows
-  "used N of M"; the API read returns `used` and `max`. A preview that is still being removed keeps its slot until it
-  is gone. A pull request that opens past the limit gets no preview: the commit status says why. The install
-  has its own cap too (`APP_PREVIEWS_MAX`, default 50). A preview also needs room in the plan's CPU and memory budget and a
-  verified account.
-- **Lifetime.** A preview with no push for 14 days (`APP_PREVIEW_TTL_DAYS`) is removed by the sweep. Studio and the API
-  show when. A removal that was left half done is picked up again by the sweep after 10 minutes. Removing an app, or
-  suspending or deleting its project, removes its previews first.
+  "N of M previews in use across the project"; the API read returns `used` and `max`. Every preview row counts, a
+  failed one and one still being removed included, until it is gone. A pull request that opens past the limit gets no
+  preview: the commit status says why. The install has its own cap too (`APP_PREVIEWS_MAX`, default 50). Where
+  `FEATURE_PLANBUDGET` is on (the cloud) a preview also needs room in the plan's CPU and memory budget, and where
+  `FEATURE_LIMITEDTRIAL` is on it needs a verified account.
+- **Lifetime.** A preview with no push for 14 days (`APP_PREVIEW_TTL_DAYS`) is removed by the next sweep pass. Studio and
+  the API show when. The sweep runs every 15 minutes and takes up to 50 previews a pass. A removal that was left half
+  done is picked up again once it is 10 minutes old, at the next pass, so it can take 10 to 25 minutes. Deleting an
+  app removes its previews first. Suspending or deleting a project removes them after its apps stop.
 - **By hand.** Developer and above can remove one preview now:
   - Studio: the Remove button on the preview, then confirm.
   - API: `GET /api/projects/{id}/apps/{app}/previews` lists them; `DELETE /api/projects/{id}/apps/{app}/previews/{previewId}`
-    removes one (204). It answers 409 while that preview is already being removed, or while the app is being paused,
-    resumed or deleted; try again shortly. The removal is audited.
+    removes one (204). It answers 409 while that preview is already being removed, or while the preview's own container is
+    being paused, resumed or deleted; try again shortly. The removal is audited. List and remove keep working after the
+    app is disconnected from its repository; the mode, opt-ins and variables do not.
   - MCP: `list_app_previews`, `set_app_preview_mode`, `remove_app_preview`. They call the same routes, so the same roles
     apply. No tool changes an opt-in or a variable: those stay with an Admin in Studio.
   A later push to the pull request makes the preview again.
 
 ## Who sees what
 
-- Any member can list previews (names, links, status, commit, expiry) and read the settings.
+- Any member can list previews (pull request number, link, status, commit, expiry) and read the settings.
 - A Viewer sees preview variable names and kinds, never a value. So does a token that cannot write.
-- Values of plain variables, logs and build output can hold secrets, so they need a Developer or above on a
-  write-capable credential: a read-only token is refused app logs, function logs, database and audit logs, build logs and
-  build-argument values (403, "this route requires a write-capable credential"), and the MCP `get_logs` tool is not
-  offered on a read-only connection.
+- Logs can hold secrets, so they need a Developer or above on a write-capable credential. A read-only token is refused
+  with a 403 ("this route requires a write-capable credential") on app logs, function logs, database logs, audit logs
+  and build logs, and the MCP `get_logs` tool is not offered on a read-only connection.
+- Plain variable values and build-argument values are not refused but left out of the answer for a Viewer and for a
+  read-only token.
+
+## Not built yet
+
+- Disconnecting an app from its repository does not remove its previews. After a disconnect, closing the pull request no
+  longer removes the preview either; the sweep, or Remove, does.
+- API access is stored but not applied (above).
+- Nothing sends a no-index header for a preview.
