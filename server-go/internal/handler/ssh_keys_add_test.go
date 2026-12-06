@@ -223,6 +223,45 @@ func TestSSHKeyAdd_AMalformedBodySpendsNoPasswordGuess(t *testing.T) {
 	}
 }
 
+// A typo in the name or expiry is answered before the password and the code
+// are looked at, so it never spends a one-time code.
+func TestSSHKeyAdd_ABadNameOrExpiryIsRefusedBeforeTheFreshSignIn(t *testing.T) {
+	h := newSSHKeysHarness()
+	h.keys.checkErr = fmt.Errorf("%w: %s", domain.ErrInvalidSSHKey, "name must be 1 to 64 characters")
+	rec := h.post("/", addBody(`,"noExpiry":true`))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "name must be 1 to 64 characters") {
+		t.Fatalf("got %d %s", rec.Code, rec.Body)
+	}
+	if len(h.keys.checked) != 1 || h.keys.checked[0].Name != "laptop" || !h.keys.checked[0].NoExpiry {
+		t.Fatalf("checked = %+v", h.keys.checked)
+	}
+	if len(h.fresh.proofs) != 0 || len(h.keys.added) != 0 || len(h.audit.entries) != 0 {
+		t.Fatal("a typo reached the password check, the service or the audit log")
+	}
+}
+
+// A refused proof is worth a trace: who tried and from where, and nothing of the key.
+func TestSSHKeyAdd_ARefusedProofIsAuditedWithoutKeyData(t *testing.T) {
+	h := newSSHKeysHarness()
+	h.keys.addErr = sshkeys.ErrCannotAdd
+	if rec := h.post("/", addBody("")); rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if len(h.audit.entries) != 1 {
+		t.Fatalf("audit entries = %d", len(h.audit.entries))
+	}
+	entry := h.audit.entries[0]
+	if entry.Action != "ssh_key.add_refused" || entry.Resource != "ssh_key" || entry.UserID != "user-1" || entry.IPAddress != "203.0.113.9" {
+		t.Fatalf("entry = %+v", entry)
+	}
+	if entry.ResourceID != "" || entry.Details != "" {
+		t.Fatalf("key data in the refusal's audit entry: %+v", entry)
+	}
+	if len(h.notices.sent) != 0 {
+		t.Fatal("a refused add was mailed as done")
+	}
+}
+
 func TestSSHKeyAdd_Refusals(t *testing.T) {
 	cases := map[string]struct {
 		err    error
@@ -245,8 +284,13 @@ func TestSSHKeyAdd_Refusals(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil || rec.Code != tc.status || answer.Error != tc.says {
 				t.Fatalf("got %d %s", rec.Code, rec.Body)
 			}
-			if len(h.audit.entries) != 0 || len(h.notices.sent) != 0 {
-				t.Fatal("a refused add was audited or mailed as done")
+			for _, entry := range h.audit.entries {
+				if entry.Action == "ssh_key.add" {
+					t.Fatal("a refused add was audited as done")
+				}
+			}
+			if len(h.notices.sent) != 0 || (tc.err != sshkeys.ErrCannotAdd && len(h.audit.entries) != 0) {
+				t.Fatal("a refused add was mailed, or a refusal that is not about the proof was audited")
 			}
 		})
 	}

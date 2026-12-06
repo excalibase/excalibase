@@ -29,6 +29,13 @@ type fakeSSHKeys struct {
 	challengedFor [2]string
 	addErr        error
 	added         []sshkeys.AddRequest
+	checkErr      error
+	checked       []sshkeys.AddRequest
+}
+
+func (f *fakeSSHKeys) CheckAdd(req sshkeys.AddRequest) error {
+	f.checked = append(f.checked, req)
+	return f.checkErr
 }
 
 func (f *fakeSSHKeys) NewChallenge(_ context.Context, userID, publicKey string) (*sshkeys.Challenge, error) {

@@ -352,3 +352,26 @@ func TestSweeperStillRevokesWhenThePurgeFails(t *testing.T) {
 		t.Fatalf("sweeps = %d", store.sweepCalls)
 	}
 }
+
+func TestCheckAdd_SaysABadNameOrExpiryWithoutTouchingTheStore(t *testing.T) {
+	past := addNow.Add(-time.Second)
+	future := addNow.Add(time.Hour)
+	h := newAddHarness()
+	h.store.burnErr = errors.New("the store must not be asked")
+	for name, tc := range map[string]struct {
+		req AddRequest
+		ok  bool
+	}{
+		"fine":                 {AddRequest{Name: "laptop"}, true},
+		"fine with an expiry":  {AddRequest{Name: "laptop", ExpiresAt: &future}, true},
+		"fine with no expiry":  {AddRequest{Name: "laptop", NoExpiry: true}, true},
+		"empty name":           {AddRequest{Name: " "}, false},
+		"expiry in the past":   {AddRequest{Name: "laptop", ExpiresAt: &past}, false},
+		"expiry and no expiry": {AddRequest{Name: "laptop", ExpiresAt: &future, NoExpiry: true}, false},
+	} {
+		err := h.service.CheckAdd(tc.req)
+		if tc.ok != (err == nil) || (!tc.ok && !errors.Is(err, domain.ErrInvalidSSHKey)) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

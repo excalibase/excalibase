@@ -27,6 +27,8 @@ func (emptySSHKeys) NewChallenge(context.Context, string, string) (*sshkeys.Chal
 	return &sshkeys.Challenge{}, nil
 }
 
+func (emptySSHKeys) CheckAdd(sshkeys.AddRequest) error { return nil }
+
 func (emptySSHKeys) Add(_ context.Context, req sshkeys.AddRequest) (*sshkeys.Key, error) {
 	return &sshkeys.Key{UserID: req.UserID}, nil
 }

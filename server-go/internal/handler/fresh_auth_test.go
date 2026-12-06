@@ -1,17 +1,26 @@
 package handler
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
+	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/totp"
 )
 
 func (f *mfaFixture) reauth(proof FreshAuthProof) error {
+	return f.reauthFrom("203.0.113.9", proof)
+}
+
+func (f *mfaFixture) reauthFrom(address string, proof FreshAuthProof) error {
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/ssh-keys/", nil)
-	req.RemoteAddr = "203.0.113.9:4000"
+	req.RemoteAddr = address + ":4000"
 	return f.h.Reauthenticate(req, f.us.users[mfaUserID], proof)
 }
 
@@ -114,6 +123,71 @@ func TestReauthenticate_WrongPasswordsLockLikeSignIn(t *testing.T) {
 	}
 }
 
+// A stolen session that changes address for every guess gets no fresh budget:
+// the account's own cap, the one sign-in counts, stops it.
+func TestReauthenticate_WrongPasswordsFromManyAddressesHitTheAccountCap(t *testing.T) {
+	f := newMFAFixture(t)
+	const accountCap = 30
+	f.h.auth.SetAccountFailureCap(accountCap)
+	var waited time.Duration
+	f.h.auth.SetLoginSleep(func(_ context.Context, delay time.Duration) error { waited += delay; return nil })
+	for n := 0; n < accountCap; n++ {
+		if err := f.reauthFrom(fmt.Sprintf("198.51.%d.7", n), FreshAuthProof{Password: "not-the-password"}); !errors.Is(err, errMFAPassword) {
+			t.Fatalf("guess %d: %v", n, err)
+		}
+	}
+	if waited == 0 {
+		t.Fatal("guesses past the free ones were not slowed down")
+	}
+	if err := f.reauthFrom("198.51.200.7", FreshAuthProof{Password: "not-the-password"}); !errors.Is(err, errMFALocked) {
+		t.Fatalf("a guess past the account cap from a fresh address: %v", err)
+	}
+	if err := f.reauthFrom("198.51.201.7", FreshAuthProof{Password: f.password}); !errors.Is(err, errMFALocked) {
+		t.Fatalf("the right password past the cap: %v", err)
+	}
+}
+
+func TestReauthenticate_TheRightPasswordClearsTheAccountCount(t *testing.T) {
+	f := newMFAFixture(t)
+	const accountCap = 30
+	f.h.auth.SetAccountFailureCap(accountCap)
+	f.h.auth.SetLoginSleep(func(context.Context, time.Duration) error { return nil })
+	for round := 0; round < 2; round++ {
+		for n := 0; n < accountCap-1; n++ {
+			_ = f.reauthFrom(fmt.Sprintf("198.51.%d.%d", round, n), FreshAuthProof{Password: "not-the-password"})
+		}
+		if err := f.reauthFrom("203.0.113.50", FreshAuthProof{Password: f.password}); err != nil {
+			t.Fatalf("round %d: the right password under the cap: %v", round, err)
+		}
+	}
+}
+
+// A check the password gate was too busy to run guessed nothing, so it is
+// given back on the address and on the account.
+func TestReauthenticate_ABusyGateSpendsNoGuess(t *testing.T) {
+	f := newMFAFixture(t)
+	f.h.auth.SetAccountFailureCap(accountFreeFailures + 2)
+	f.h.auth.SetLoginSleep(func(context.Context, time.Duration) error { return nil })
+	real := verifyPassword
+	busy := true
+	verifyPassword = func(password, hash, client string) (bool, error) {
+		if busy {
+			return false, auth.ErrBusy
+		}
+		return real(password, hash, client)
+	}
+	t.Cleanup(func() { verifyPassword = real })
+	for n := 0; n < accountFreeFailures+defaultLoginAttempts+3; n++ {
+		if err := f.reauth(FreshAuthProof{Password: f.password}); !errors.Is(err, auth.ErrBusy) {
+			t.Fatalf("busy answer %d: %v", n, err)
+		}
+	}
+	busy = false
+	if err := f.reauth(FreshAuthProof{Password: f.password}); err != nil {
+		t.Fatalf("busy answers were counted as guesses: %v", err)
+	}
+}
+
 // A request that leaves the password or the code out is refused without being
 // counted as a guess, so a client bug cannot lock the account.
 func TestReauthenticate_AMissingPasswordOrCodeSpendsNoGuess(t *testing.T) {
@@ -143,7 +217,9 @@ func TestRefuseReauth_StatusCodes(t *testing.T) {
 	}{
 		"wrong password": {errMFAPassword, http.StatusForbidden},
 		"wrong code":     {errMFACode, http.StatusBadRequest},
+		"not enrolled":   {errMFANotEnrolled, http.StatusBadRequest},
 		"locked":         {errMFALocked, http.StatusTooManyRequests},
+		"password lock":  {errPasswordLocked, http.StatusTooManyRequests},
 		"vault":          {errMFAVault, http.StatusServiceUnavailable},
 		"unknown":        {errors.New("pq: 10.0.0.5"), http.StatusInternalServerError},
 	} {
@@ -152,5 +228,20 @@ func TestRefuseReauth_StatusCodes(t *testing.T) {
 		if rec.Code != tc.code {
 			t.Errorf("%s = %d, want %d", name, rec.Code, tc.code)
 		}
+		if rec.Code == http.StatusUnauthorized {
+			t.Errorf("%s answers 401, which signs the person out of Studio", name)
+		}
+	}
+}
+
+func TestRefuseReauth_APasswordLockSaysToWaitTheSignInWindow(t *testing.T) {
+	f := newMFAFixture(t)
+	rec := httptest.NewRecorder()
+	f.h.RefuseReauth(rec, errPasswordLocked)
+	if got, want := rec.Header().Get("Retry-After"), strconv.Itoa(int(defaultLoginWindow.Seconds())); got != want {
+		t.Fatalf("Retry-After = %q, want %q", got, want)
+	}
+	if !errors.Is(errPasswordLocked, errMFALocked) {
+		t.Fatal("a password lock must still read as locked")
 	}
 }
