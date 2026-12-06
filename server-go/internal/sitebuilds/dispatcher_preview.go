@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/gitprovider"
 	"github.com/excalibase/provisioning-poc/internal/sites"
 )
@@ -140,7 +141,9 @@ func (e *execution) reportAppPreview(ctx context.Context, result outcome) {
 		description := "Preview deployed"
 		if err := service.grantAppPreviewAccess(ctx, build); err != nil {
 			log.Printf("app build %s: set the preview's API access: %v", build.ID, err)
-			description = apiAccessNotApplied
+			if !errors.Is(err, apppreviews.ErrRemoving) && !errors.Is(err, apppreviews.ErrNotFound) {
+				description = apiAccessNotApplied
+			}
 		}
 		service.postAppStatus(ctx, build, gitprovider.StatusSuccess, preview.URL(), description)
 		return

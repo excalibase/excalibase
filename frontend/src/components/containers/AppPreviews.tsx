@@ -112,6 +112,7 @@ function Card({ projectId, appId, canDevelop, canAdmin }: Props) {
               <PreviewRow
                 key={preview.id}
                 preview={preview}
+                showAPIAccess={data.apiAccess === true}
                 canDevelop={canDevelop}
                 confirming={confirming === preview.id}
                 busy={remove.isPending}
@@ -145,6 +146,7 @@ function Card({ projectId, appId, canDevelop, canAdmin }: Props) {
 
 interface RowProps {
   readonly preview: AppPreview;
+  readonly showAPIAccess: boolean;
   readonly canDevelop: boolean;
   readonly confirming: boolean;
   readonly busy: boolean;
@@ -155,7 +157,7 @@ interface RowProps {
   readonly onConfirm: () => void;
 }
 
-function PreviewRow({ preview, canDevelop, confirming, busy, restoreFocus, onRestored, onAsk, onCancel, onConfirm }: RowProps) {
+function PreviewRow({ preview, showAPIAccess, canDevelop, confirming, busy, restoreFocus, onRestored, onAsk, onCancel, onConfirm }: RowProps) {
   const status = STATUS[preview.status];
   const removeButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
@@ -192,6 +194,11 @@ function PreviewRow({ preview, canDevelop, confirming, busy, restoreFocus, onRes
           {expiryNote(preview.expiresAt)}
           {preview.failureReason && ` · ${preview.failureReason}`}
         </p>
+        {showAPIAccess && preview.apiAccess && (
+          <p className="text-xs text-text-tertiary" data-testid={`app-preview-api-access-${preview.id}`}>
+            API access: {preview.apiAccess}
+          </p>
+        )}
       </div>
       {canDevelop && preview.status !== 'REMOVING' && !confirming && (
         <button

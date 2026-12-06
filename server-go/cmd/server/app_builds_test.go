@@ -354,6 +354,8 @@ func (originsStub) AddCorsOrigin(context.Context, string, string, string) (bool,
 	return true, nil, nil
 }
 
+func (originsStub) GetCorsOrigins(context.Context, string) ([]string, error) { return nil, nil }
+
 func (originsStub) ListOwners(context.Context, string) ([]storage.CorsOwner, error) { return nil, nil }
 
 func (originsStub) ReleaseAppCorsOrigins(context.Context, string, string) ([]string, error) {

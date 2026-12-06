@@ -38,6 +38,8 @@ export interface AppPreview {
   updatedAt: string;
   // When the sweep removes the preview if nothing is pushed first; absent once its removal has begun.
   expiresAt?: string;
+  // Whether the preview's address is on the project's CORS list now; absent when the server could not tell.
+  apiAccess?: 'applied' | 'not applied';
 }
 
 // The settings routes answer the first three groups; the read adds the previews and the plan's use. A save

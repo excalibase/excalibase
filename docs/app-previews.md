@@ -66,7 +66,11 @@ Admins (not Developers) can widen what a preview gets. Each change is audited.
   taken off when the preview is removed by any route, and for every preview of the app when the option is switched off
   (the previews keep running). Turning it on reaches a preview at its next deploy, which reads the setting as it is then (a build queued before an
   Admin switched it off does not take it). If the address cannot be listed, the preview still runs and its commit status
-  says "API access was not applied". A sweep pass also takes back any address whose preview no longer exists. Pull requests from forks never get one.
+  says "API access was not applied". A sweep pass also takes back any address whose preview no longer exists.
+  Each preview in the list carries `apiAccess` (`applied` or `not applied`: whether its address is on the project's CORS
+  list now, from one read of that list); Studio shows it beside each preview while the opt-in is on. The list is
+  left without the field if the CORS list cannot be read. The CORS origins API refuses an owner key (`appId`) that starts
+  with `app-preview-`, which belongs to previews. Pull requests from forks never get one.
 
 Build arguments of the app reach preview builds, and a pull request's Dockerfile can print them. Never put a secret in a
 build argument.

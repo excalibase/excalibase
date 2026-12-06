@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/gitprovider"
 )
 
@@ -165,5 +166,19 @@ func TestPreviewBuild_AnOrdinaryFailureStillOnlyFailsThePreview(t *testing.T) {
 	bed.runAll()
 	if len(previews.removedAll) != 0 || previews.failed["pv-id-1"] == "" {
 		t.Fatalf("removed %v failed %v", previews.removedAll, previews.failed)
+	}
+}
+
+// A grant refused because the preview is already going is not a failure of the API access setting: the commit says nothing of it.
+func TestPreviewBuild_AGrantRefusedForAPreviewBeingRemovedAddsNoNoteToTheStatus(t *testing.T) {
+	for name, refusal := range map[string]error{"removing": apppreviews.ErrRemoving, "gone": apppreviews.ErrNotFound} {
+		bed, previews := prBed(t, PreviewModePullRequests)
+		setAPIAccess(t, bed, true)
+		previews.allowErr = refusal
+		openedBuild(t, bed, 60)
+		bed.runAll()
+		if got := bed.provider.postedStatuses()[0].Description; got != "Preview deployed" {
+			t.Errorf("%s: description %q", name, got)
+		}
 	}
 }

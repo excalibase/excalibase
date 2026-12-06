@@ -303,4 +303,31 @@ describe('AppPreviews', () => {
     await user.selectOptions(screen.getByLabelText('Where the value comes from'), 'app');
     expect(await screen.findByTestId('app-preview-secret-warning')).toBeTruthy();
   });
+
+  test('with the API access opt-in on, each preview says whether its address is on the CORS list', async () => {
+    serve(
+      overview({
+        apiAccess: true,
+        previews: [
+          { ...preview, id: 'pv-1', number: 7, apiAccess: 'applied' },
+          { ...preview, id: 'pv-2', number: 8, apiAccess: 'not applied' },
+        ] as never,
+      }),
+    );
+    renderCard({ canAdmin: false });
+    expect(await screen.findByTestId('app-preview-api-access-pv-1')).toHaveTextContent('API access: applied');
+    expect(screen.getByTestId('app-preview-api-access-pv-2')).toHaveTextContent('API access: not applied');
+  });
+
+  test('with the opt-in off, or a status the server could not read, no API access note is shown', async () => {
+    serve(overview({ apiAccess: false, previews: [{ ...preview, apiAccess: 'not applied' }] as never }));
+    const first = renderCard();
+    await screen.findByTestId('app-preview-pv-1');
+    expect(screen.queryByTestId('app-preview-api-access-pv-1')).toBeNull();
+    first.unmount();
+    serve(overview({ apiAccess: true, previews: [preview as never] }));
+    renderCard();
+    await screen.findByTestId('app-preview-pv-1');
+    expect(screen.queryByTestId('app-preview-api-access-pv-1')).toBeNull();
+  });
 });

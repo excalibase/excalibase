@@ -24,6 +24,9 @@ type fakeOrigins struct {
 	owners   []OriginOwner
 	// allOwners makes ListOwners answer every owner whatever the prefix, as a careless store would.
 	allOwners bool
+	corsList  []string
+	readErr   error
+	reads     int
 }
 
 func (f *fakeOrigins) AddCorsOrigin(_ context.Context, _, origin, owner string) (bool, []string, error) {
@@ -226,5 +229,56 @@ func TestSweep_NeverReleasesAnOwnerThatIsNotAPreviews(t *testing.T) {
 	serviceWithOrigins(&fakeStore{}, origins).Sweep(context.Background())
 	if len(origins.released) != 0 {
 		t.Fatalf("released %v", origins.released)
+	}
+}
+
+// GetCorsOrigins counts its reads: a list asks once, however many previews it holds.
+func (f *fakeOrigins) GetCorsOrigins(context.Context, string) ([]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reads++
+	if f.readErr != nil {
+		return nil, f.readErr
+	}
+	return slices.Clone(f.corsList), nil
+}
+
+func TestList_SaysPerPreviewWhetherItsOriginIsOnTheCorsListWithOneRead(t *testing.T) {
+	origins := &fakeOrigins{corsList: []string{"https://pv-a-1.apps.test", "https://other.example.com"}}
+	store := &fakeStore{listed: []*Preview{
+		{ID: "a", Hostname: "pv-a-1.apps.test", Status: StatusReady},
+		{ID: "b", Hostname: "pv-b-1.apps.test", Status: StatusReady},
+		{ID: "c", Hostname: "pv-c-1.apps.test", Status: StatusBuilding},
+	}}
+	previews, err := serviceWithOrigins(store, origins).List(context.Background(), testProject, testApp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := []string{previews[0].APIAccess, previews[1].APIAccess, previews[2].APIAccess}
+	if !slices.Equal(got, []string{APIAccessApplied, APIAccessNotApplied, APIAccessNotApplied}) {
+		t.Fatalf("api access %v", got)
+	}
+	if origins.reads != 1 {
+		t.Fatalf("%d reads of the CORS list for one list call", origins.reads)
+	}
+}
+
+// What cannot be read is not guessed: the field stays empty and the list still answers.
+func TestList_ACorsListThatCannotBeReadLeavesTheFieldEmptyAndStillLists(t *testing.T) {
+	origins := &fakeOrigins{readErr: errors.New("db down")}
+	store := &fakeStore{listed: []*Preview{{ID: "a", Hostname: "pv-a-1.apps.test", Status: StatusReady}}}
+	previews, err := serviceWithOrigins(store, origins).List(context.Background(), testProject, testApp)
+	if err != nil || len(previews) != 1 || previews[0].APIAccess != "" {
+		t.Fatalf("%+v %v", previews, err)
+	}
+}
+
+func TestList_WithNoPreviewsReadsNoCorsList(t *testing.T) {
+	origins := &fakeOrigins{}
+	if _, err := serviceWithOrigins(&fakeStore{}, origins).List(context.Background(), testProject, testApp); err != nil {
+		t.Fatal(err)
+	}
+	if origins.reads != 0 {
+		t.Fatalf("%d reads for an empty list", origins.reads)
 	}
 }
