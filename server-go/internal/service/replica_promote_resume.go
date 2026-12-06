@@ -53,29 +53,31 @@ func (s *ProvisioningService) ResumeReadReplicaPromotions(ctx context.Context) [
 	}
 	var resumed []string
 	for _, row := range all {
-		if row.CurrentStage != domain.StagePromoting {
-			continue
+		if row.CurrentStage == domain.StagePromoting && s.resumeOne(ctx, row) {
+			resumed = append(resumed, row.ProjectID)
 		}
-		if !row.IsReadReplica() {
-			if s.settleMarkedPrimary(ctx, row) {
-				resumed = append(resumed, row.ProjectID)
-			}
-			continue
-		}
-		prepared, err := s.prepareMarkedPromotion(ctx, row.ProjectID)
-		if err != nil {
-			if !errors.Is(err, ErrProjectOperationRunning) && !errors.Is(err, errPromotionNotMarked) {
-				log.Printf("resume the promotion of %s, to try again: %v", row.ProjectID, err)
-			}
-			continue
-		}
-		go s.runPromotion(context.WithoutCancel(ctx), prepared, nil)
-		resumed = append(resumed, row.ProjectID)
 	}
 	if len(resumed) > 0 {
 		log.Printf("resumed replica promotions: %v", resumed)
 	}
 	return resumed
+}
+
+// resumeOne resumes one marked row and says whether it did. A refusal other than "someone runs it" is logged: the
+// next call tries again.
+func (s *ProvisioningService) resumeOne(ctx context.Context, row *domain.DatabaseInstance) bool {
+	if !row.IsReadReplica() {
+		return s.settleMarkedPrimary(ctx, row)
+	}
+	prepared, err := s.prepareMarkedPromotion(ctx, row.ProjectID)
+	if err != nil {
+		if !errors.Is(err, ErrProjectOperationRunning) && !errors.Is(err, errPromotionNotMarked) {
+			log.Printf("resume the promotion of %s, to try again: %v", row.ProjectID, err)
+		}
+		return false
+	}
+	go s.runPromotion(context.WithoutCancel(ctx), prepared, nil)
+	return true
 }
 
 // settleMarkedPrimary ends the record of a promotion whose row flipped and whose end was never written.
