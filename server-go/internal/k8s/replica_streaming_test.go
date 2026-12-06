@@ -207,7 +207,7 @@ func TestBuildReplicaIngressPolicy_AdmitsOnlyTheReplicasNamespaceToTheSourcesDat
 	if policy.Namespace != "src-ns" || policy.Name != "replica-x1" {
 		t.Fatalf("%s/%s", policy.Namespace, policy.Name)
 	}
-	if got := policy.Spec.PodSelector.MatchLabels[cnpgClusterLabel]; got != "src-cluster" {
+	if policy.Spec.PodSelector.MatchLabels[cnpgClusterLabel] != "src-cluster" {
 		t.Errorf("selects %v", policy.Spec.PodSelector.MatchLabels)
 	}
 	if len(policy.Spec.Ingress) != 1 || len(policy.Spec.Ingress[0].From) != 1 || len(policy.Spec.Ingress[0].Ports) != 1 {

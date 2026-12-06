@@ -184,12 +184,12 @@ func (b *kubeReplicaBuilder) copySecrets(ctx context.Context, replica, source *d
 	k := b.s.k8sClient
 	names := replicaSecretNames{password: replica.Infra.PostgresCluster() + "-streaming", ca: replica.Infra.PostgresCluster() + "-source-ca"}
 	sourceCA, err := k.GetSecret(ctx, source.Namespace, source.Infra.PostgresCASecret())
-	if err != nil || len(sourceCA["ca.crt"]) == 0 {
+	if err != nil || len(sourceCA[cnpgCAKey]) == 0 {
 		return names, fmt.Errorf("read the source's CA certificate: %w", errors.Join(err, errNoCACertificate))
 	}
 	for name, data := range map[string]map[string][]byte{
 		names.password: {recordUsernameKey: []byte(access.Role), recordPasswordKey: []byte(access.Password)},
-		names.ca:       {"ca.crt": sourceCA["ca.crt"]},
+		names.ca:       {cnpgCAKey: sourceCA[cnpgCAKey]},
 	} {
 		if err := k.DeleteSecret(ctx, replica.Namespace, name); err != nil {
 			return names, err
