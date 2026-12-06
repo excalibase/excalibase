@@ -95,3 +95,18 @@ func TestResolveMembersNeverGuesses(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveMembersNamesAnAdmittedDocumentWatcher(t *testing.T) {
+	handler := memberEngine(t, map[string]any{"excalibase-tenants": map[string]any{"Containers": map[string]any{
+		"c1": endpoint("excalibase-proj-a-docwatcher", "172.19.0.9/16", ""),
+		"c2": endpoint("excalibase-proj-b-docwatcher", "172.19.0.11/16", ""),
+		"c3": endpoint("excalibase-proj-c-xdocwatcher", "172.19.0.12/16", ""),
+	}}}, map[string]string{"c1": pinnedWatcher, "c2": "evil/image:1", "c3": pinnedWatcher})
+	lines, err := handler.ResolveMembers(context.Background(), []string{"excalibase-tenants"})
+	if err != nil {
+		t.Fatalf("ResolveMembers: %v", err)
+	}
+	if got, want := strings.Join(lines, "\n"), "excalibase-tenants 172.19.0.9"; got != want {
+		t.Fatalf("lines:\n%s\nwant:\n%s", got, want)
+	}
+}
