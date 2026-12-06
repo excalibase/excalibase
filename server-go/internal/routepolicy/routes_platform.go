@@ -189,9 +189,9 @@ var orgRows = []Row{
 	{Methods: get, Pattern: "/api/orgs/", Auth: AuthSession, Action: authz.SelfListOrgs, Owner: OwnerNone, Discloses: NoSecret, Note: "lists only the caller's own orgs"},
 	{Methods: post, Pattern: "/api/orgs/", Trust: trustNone, Auth: AuthSession, Action: authz.SelfCreateOrg, Owner: OwnerNone, Unrestricted: true, Note: "cloud only; the creator becomes its owner"},
 	{Methods: post, Pattern: "/api/orgs/invites/accept", Trust: trustNone, Auth: AuthSession, Action: authz.SelfAcceptInvite, Owner: OwnerNone, Unrestricted: true, Note: "the one-time invite token is the credential; it joins only the org it names"},
-	{Methods: get, Pattern: "/api/orgs/{orgId}/", Auth: AuthSession, Action: authz.OrgGet, Param: ParamOrg, Owner: OwnerOrgMembership, Discloses: NoSecret},
-	{Methods: patch, Pattern: "/api/orgs/{orgId}/", Trust: trustNone, Auth: AuthSession, Action: authz.OrgUpdate, Param: ParamOrg, Owner: OwnerOrgMembership, Unrestricted: true, MinRole: roleAdmin},
-	{Methods: del, Pattern: "/api/orgs/{orgId}/", Trust: trustNone, Auth: AuthSession, Action: authz.OrgDelete, Param: ParamOrg, Owner: OwnerOrgMembership, Unrestricted: true, MinRole: roleOwner, Note: "cloud only"},
+	{Methods: get, Pattern: orgRoute, Auth: AuthSession, Action: authz.OrgGet, Param: ParamOrg, Owner: OwnerOrgMembership, Discloses: NoSecret},
+	{Methods: patch, Pattern: orgRoute, Trust: trustNone, Auth: AuthSession, Action: authz.OrgUpdate, Param: ParamOrg, Owner: OwnerOrgMembership, Unrestricted: true, MinRole: roleAdmin},
+	{Methods: del, Pattern: orgRoute, Trust: trustNone, Auth: AuthSession, Action: authz.OrgDelete, Param: ParamOrg, Owner: OwnerOrgMembership, Unrestricted: true, MinRole: roleOwner, Note: "cloud only"},
 	{Methods: get, Pattern: "/api/orgs/{orgId}/plan-budget", Auth: AuthSession, Action: authz.BillingGet, Param: ParamOrg, Owner: OwnerOrgMembership, Discloses: NoSecret, Note: "the plan's CPU/RAM/disk budget, what each service holds and what is left; any member; unmounted while planbudget is off (EXC-901)"},
 	{Methods: get, Pattern: "/api/orgs/{orgId}/credits/", Auth: AuthSession, Action: authz.BillingGet, Param: ParamOrg, Owner: OwnerOrgMembership, Discloses: NoSecret, Note: "balance, lots and recent entries; any member; unmounted while credits are off (EXC-866)"},
 	{Methods: get, Pattern: "/api/orgs/{orgId}/credits/entries", Auth: AuthSession, Action: authz.BillingGet, Param: ParamOrg, Owner: OwnerOrgMembership, Discloses: NoSecret, Note: "paged ledger; any member; unmounted while credits are off"},
@@ -202,7 +202,14 @@ var orgRows = []Row{
 	{Methods: patch, Pattern: "/api/orgs/{orgId}/members/{userId}", Trust: trustNone, Auth: AuthSession, Action: authz.IAMUpdateMember, Param: ParamOrg, Owner: OwnerOrgMembership, Unrestricted: true, MinRole: roleAdmin},
 	{Methods: del, Pattern: "/api/orgs/{orgId}/members/{userId}", Trust: trustNone, Auth: AuthSession, Action: authz.IAMRemoveMember, Param: ParamOrg, Owner: OwnerOrgMembership, Unrestricted: true, MinRole: roleAdmin},
 	{Methods: get, Pattern: "/api/orgs/{orgId}/projects/{projectId}/members/", Auth: AuthSession, Action: authz.IAMListMembers, Param: ParamOrg, Owner: OwnerOrgMembership, Discloses: NoSecret, Note: "{projectId} must belong to {orgId}; this route does not run RequireProjectAccess"},
-	{Methods: post, Pattern: "/api/orgs/{orgId}/projects/{projectId}/members/", Trust: trustNone, Auth: AuthSession, Action: authz.IAMManageProjectMembers, Param: ParamOrg, Owner: OwnerOrgMembership, Unrestricted: true, MinRole: roleAdmin, Note: "{projectId} must belong to {orgId}"},
-	{Methods: patch, Pattern: "/api/orgs/{orgId}/projects/{projectId}/members/{userId}", Trust: trustNone, Auth: AuthSession, Action: authz.IAMManageProjectMembers, Param: ParamOrg, Owner: OwnerOrgMembership, Unrestricted: true, MinRole: roleAdmin, Note: "{projectId} must belong to {orgId}"},
-	{Methods: del, Pattern: "/api/orgs/{orgId}/projects/{projectId}/members/{userId}", Trust: trustNone, Auth: AuthSession, Action: authz.IAMManageProjectMembers, Param: ParamOrg, Owner: OwnerOrgMembership, Unrestricted: true, MinRole: roleAdmin, Note: "{projectId} must belong to {orgId}"},
+	{Methods: post, Pattern: "/api/orgs/{orgId}/projects/{projectId}/members/", Trust: trustNone, Auth: AuthSession, Action: authz.IAMManageProjectMembers, Param: ParamOrg, Owner: OwnerOrgMembership, Unrestricted: true, MinRole: roleAdmin, Note: noteProjectInOrg},
+	{Methods: patch, Pattern: "/api/orgs/{orgId}/projects/{projectId}/members/{userId}", Trust: trustNone, Auth: AuthSession, Action: authz.IAMManageProjectMembers, Param: ParamOrg, Owner: OwnerOrgMembership, Unrestricted: true, MinRole: roleAdmin, Note: noteProjectInOrg},
+	{Methods: del, Pattern: "/api/orgs/{orgId}/projects/{projectId}/members/{userId}", Trust: trustNone, Auth: AuthSession, Action: authz.IAMManageProjectMembers, Param: ParamOrg, Owner: OwnerOrgMembership, Unrestricted: true, MinRole: roleAdmin, Note: noteProjectInOrg},
 }
+
+const (
+	// orgRoute is the one path the rows on an organisation itself share.
+	orgRoute = "/api/orgs/{orgId}/"
+	// noteProjectInOrg is the check every project-member write repeats.
+	noteProjectInOrg = "{projectId} must belong to {orgId}"
+)

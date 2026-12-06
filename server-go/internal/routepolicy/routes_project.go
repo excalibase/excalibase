@@ -143,9 +143,9 @@ var projectRows = []Row{
 	{Methods: get, Pattern: "/api/projects/{projectId}/ai-activity/", Auth: AuthSession, Action: authz.ProjectListAiActivity, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Discloses: NoSecret, Note: "MCP calls of the project; the revoke id is a token hash, shown for the caller's own tokens, or every member's to an org owner or admin"},
 	{Methods: del, Pattern: "/api/projects/{projectId}/ai-activity/tokens/{tokenHash}", Trust: trustNone, Auth: AuthSession, Action: authz.ProjectRevokeAiToken, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Note: "only a token the project's feed shows; another member's needs org owner or admin, checked in the handler"},
 	{Methods: get, Pattern: "/api/projects/{projectId}/end-users/", Auth: AuthSession, Action: authz.AuthListEndUsers, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Discloses: NoSecret, Note: "end users' emails and roles, read from auth with a user-admin token naming the caller"},
-	{Methods: get, Pattern: "/api/projects/{projectId}/end-users/{userId}", Auth: AuthSession, Action: authz.AuthListEndUsers, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Discloses: NoSecret, Note: "one end user's email, name and metadata, read from auth with a user-admin token (authuser)"},
-	{Methods: patch, Pattern: "/api/projects/{projectId}/end-users/{userId}", Trust: trustNone, Auth: AuthSession, Action: authz.AuthManageEndUsers, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Note: "app/user metadata and full name; audited by field name, never value (authuser)"},
-	{Methods: del, Pattern: "/api/projects/{projectId}/end-users/{userId}", Trust: trustNone, Auth: AuthSession, Action: authz.AuthManageEndUsers, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Note: "deletes the account in auth; audited (authuser)"},
+	{Methods: get, Pattern: endUserRoute, Auth: AuthSession, Action: authz.AuthListEndUsers, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Discloses: NoSecret, Note: "one end user's email, name and metadata, read from auth with a user-admin token (authuser)"},
+	{Methods: patch, Pattern: endUserRoute, Trust: trustNone, Auth: AuthSession, Action: authz.AuthManageEndUsers, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Note: "app/user metadata and full name; audited by field name, never value (authuser)"},
+	{Methods: del, Pattern: endUserRoute, Trust: trustNone, Auth: AuthSession, Action: authz.AuthManageEndUsers, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Note: "deletes the account in auth; audited (authuser)"},
 	{Methods: del, Pattern: "/api/projects/{projectId}/end-users/{userId}/factors", Trust: trustNone, Auth: AuthSession, Action: authz.AuthManageEndUsers, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Note: "removes the account's MFA factors and recovery codes in auth and ends its sessions; audited (authmfa)"},
 	{Methods: put, Pattern: "/api/projects/{projectId}/end-users/{userId}/role", Trust: trustNone, Auth: AuthSession, Action: authz.AuthManageEndUsers, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleAdmin, Note: "sets what an end user may run as; audited whether auth accepts or refuses"},
 	{Methods: get, Pattern: "/api/projects/{projectId}/auth-settings/", Auth: AuthSession, Action: authz.AuthGetSettings, Param: ParamProject, Owner: OwnerProjectAccess, MinRole: roleDeveloper, Discloses: NoSecret},
@@ -238,3 +238,6 @@ var runtimeRows = []Row{
 
 // dbEndpointBansPattern is the one path the blocked-address rows share (EXC-923).
 const dbEndpointBansPattern = "/api/projects/{projectId}/db-endpoint/bans/"
+
+// endUserRoute is the one path the rows on a single end user share.
+const endUserRoute = "/api/projects/{projectId}/end-users/{userId}"
