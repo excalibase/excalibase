@@ -100,11 +100,12 @@ fi
 # read from the user's ranges in order, and the mount is ordered before that user's services, not Docker.
 install -d -m 0755 "$BASE/subid"
 printf 'other:100000:65536\nnobody:300000:500\nnobody:400000:65536\n' >"$BASE/subid/subuid"
+cp "$BASE/subid/subuid" "$BASE/subid/subgid"
 SUBID_DIR=$BASE/subid sh "$SCRIPT" --root "$PODMAN_ROOT" --size 1G --podman-user nobody >"$BASE/out" 2>&1 || fail "a disk for rootless Podman: $(cat "$BASE/out")"
 [ "$(stat -c %u:%g "$PODMAN_ROOT")" = 400499:400499 ] || fail "the Podman disk belongs to $(stat -c %u:%g "$PODMAN_ROOT"), want 400499, uid 1000 in nobody's containers"
 grep -q 'owned by uid 400499' "$BASE/out" || fail "the run does not say who owns the Podman disk: $(cat "$BASE/out")"
 # Every file on it is the registry's own: rootless Podman cannot label what belongs to the host's root (SELinux).
-strangers=$(find "$PODMAN_ROOT" ! -uid 400499 | head -3)
+strangers=$(find "$PODMAN_ROOT" ! -user 400499 | head -3)
 [ -z "$strangers" ] || fail "files on the Podman disk the registry's user does not own: $strangers"
 if [ -d /run/systemd/system ]; then
   podman_unit=$(systemd-escape -p --suffix=mount "$PODMAN_ROOT")
@@ -112,6 +113,13 @@ if [ -d /run/systemd/system ]; then
   grep -qxF "After=$podman_unit" "$user_dropin" 2>/dev/null || fail "the Podman disk is not ordered before nobody's services"
   grep -qxF "Before=user@$(id -u nobody).service" "/etc/systemd/system/$podman_unit" || fail "the mount unit is not before nobody's services"
   [ ! -e "$(dropin "$PODMAN_ROOT")" ] || fail "the Podman disk was ordered before Docker"
+fi
+# A host that moves to Docker and back: the disk waits for one engine at a time, and --remove leaves neither.
+if [ -d /run/systemd/system ]; then
+  sh "$SCRIPT" --root "$PODMAN_ROOT" >/dev/null 2>&1 || fail "the Podman disk was refused to Docker"
+  [ -e "$(dropin "$PODMAN_ROOT")" ] && [ ! -e "$user_dropin" ] || fail "a disk moved to Docker still waits for the user's services"
+  SUBID_DIR=$BASE/subid sh "$SCRIPT" --root "$PODMAN_ROOT" --podman-user nobody >/dev/null 2>&1 || fail "the disk did not move back to Podman"
+  [ -e "$user_dropin" ] && [ ! -e "$(dropin "$PODMAN_ROOT")" ] || fail "a disk moved to Podman still waits for Docker"
 fi
 sh "$SCRIPT" --remove --root "$PODMAN_ROOT" >/dev/null 2>&1 || fail "removing the Podman disk failed"
 if [ -d /run/systemd/system ]; then [ ! -e "$user_dropin" ] || fail "--remove left the user's drop-in"; fi

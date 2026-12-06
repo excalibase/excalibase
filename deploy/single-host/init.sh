@@ -48,7 +48,7 @@
 # --app-disk-root DIR: on Docker, where apps' disks are kept, a mount made by ./app-disk-root.sh (default
 # /var/lib/excalibase-app-disks); --apps refuses to write .env without it. Podman needs none.
 # --app-registry: the registry of the images the platform builds from git (compose.app-registry.yaml): zot,
-# reached by provisioning alone and never published. Docker on x86_64 only so far. Its images live on a disk of a fixed
+# reached by provisioning alone and never published. x86_64 only so far. Its images live on a disk of a fixed
 # size, a mount made by ./app-registry-disk.sh (default /var/lib/excalibase-app-registry, --app-registry-root);
 # this refuses to write .env without it. Nothing builds until FEATURE_APPGITBUILDS is on.
 # --app-userns: how apps on rootless Podman, run with --app-sandbox none, are kept from each
@@ -330,10 +330,6 @@ case $app_registry_root in
   *[!A-Za-z0-9/._-]* | */ | *//* | */./* | */../* | */. | */..) echo "init.sh: --app-registry-root must be a clean path of letters, digits and / . _ -" >&2; exit 2 ;;
 esac
 if [ -n "$app_registry" ]; then
-  if [ "$engine" != docker ]; then
-    echo "init.sh: --app-registry runs on Docker only so far: rootless Podman's turn comes with the next release" >&2
-    exit 1
-  fi
   arch=${HOST_ARCH:-$(uname -m)}
   if [ "$arch" != x86_64 ]; then
     echo "init.sh: --app-registry needs an x86_64 host: the registry's pinned image does not run on $arch" >&2
@@ -347,6 +343,20 @@ if [ -n "$app_registry" ]; then
          exit 1 ;;
     esac
   done
+  # Rootless Podman: the registry is uid 1000 in its container, one of this user's subordinate ids on the
+  # host. A disk owned by anyone else is one it cannot write.
+  if [ "$engine" = podman ]; then
+    registry_uid=$(${PODMAN_UID_MAP:-podman unshare cat /proc/self/uid_map} 2>/dev/null | awk '$1 <= 1000 && 1000 < $1 + $3 {print $2 + 1000 - $1; exit}')
+    if [ -z "$registry_uid" ]; then
+      echo "init.sh: could not read which host id this user's containers run uid 1000 as (podman unshare cat /proc/self/uid_map); --app-registry needs it" >&2
+      exit 1
+    fi
+    registry_owner=$(stat -c %u "$app_registry_root" 2>/dev/null || true)
+    if [ "$registry_owner" != "$registry_uid" ]; then
+      echo "init.sh: $app_registry_root belongs to uid ${registry_owner:-nobody known}; on rootless Podman the registry writes it as uid $registry_uid. As root: ./app-registry-disk.sh --podman-user $(id -un) --root $app_registry_root (a disk made for Docker: chown -R it to $registry_uid first), then run this again." >&2
+      exit 1
+    fi
+  fi
   registry="# The registry of built images keeps them on this capped disk (EXC-677).
 APP_REGISTRY_ROOT=$app_registry_root"
   compose_files=$compose_files:compose.app-registry.yaml

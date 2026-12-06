@@ -212,6 +212,35 @@ Rootless Podman cannot give gVisor its limits, so builds there need
 an address on the host: add the host firewall rule from the Docker notes for
 `podman+` bridges.
 
+## Registry of built images
+
+As on Docker (see [Registry of built images](docker-local.md#registry-of-built-images)),
+with the disk made for the platform's user:
+
+```bash
+# As root, once. USER is the user the platform runs as.
+sudo ./app-registry-disk.sh --podman-user USER --size 20G
+# As that user.
+./init.sh --domain example.com --admin-email you@example.com --engine podman --app-registry
+```
+
+- **Who the registry is on the host.** zot runs as uid 1000 in its container,
+  which rootless Podman maps to one of the user's subordinate ids (with the
+  usual `USER:100000:65536` range, uid 100999). `--podman-user` reads that id
+  from `/etc/subuid` and `/etc/subgid` and gives it the disk, so on the host
+  the registry is neither root nor the platform's user. `init.sh` refuses a
+  disk that id does not own. A disk first made for Docker belongs to uid 1000:
+  as root, `chown -R` it to the id `init.sh` names, then run
+  `app-registry-disk.sh --podman-user USER` again.
+- **Boot order.** The mount is ordered before the user's own services
+  (`user@<uid>.service`), where the Podman socket and the restart of its
+  containers run, not before Docker. As on Docker they wait for the mount but
+  start without it, and then only the registry stays down. Lingering must be
+  on (`loginctl enable-linger USER`), as for the rest of the install.
+- **SELinux.** Podman labels the disk for the container when zot starts,
+  which it can do only to files of the user's own ids, so `--podman-user`
+  leaves nothing of root's on the disk. Do not copy files onto it as root.
+
 ## DocumentDB projects
 
 The same as on Docker (see [DocumentDB projects in docker-local.md](docker-local.md#documentdb-projects)):

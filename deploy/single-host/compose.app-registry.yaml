@@ -1,6 +1,6 @@
 # The registry of the images the platform builds from git (EXC-677), as Kubernetes runs it (EXC-540):
 # zot, reached by provisioning alone on a network of their own, never published, taking only tokens
-# provisioning signs. Docker only. ./app-registry-disk.sh makes the capped disk its images live on and
+# provisioning signs. ./app-registry-disk.sh makes the capped disk its images live on and
 # init.sh --app-registry turns this file on through COMPOSE_FILE. Nothing builds or pulls from it until
 # FEATURE_APPGITBUILDS is on; `docker exec excalibase-provisioning /bin/excalibase-provisioning app-registry check`
 # pushes an image and reads it back.
@@ -48,7 +48,7 @@ services:
     image: ghcr.io/project-zot/zot-minimal-linux-amd64:v2.1.22@sha256:27729292c45f1dc0a323b69292d15cc13a5ca4b8bf05f81106e7f89a2b1abd08
     container_name: excalibase-app-registry
     command: ["serve", "/etc/zot/config.json"]
-    # The uid app-registry-disk.sh gives the disk to.
+    # The uid app-registry-disk.sh gives the disk to; on rootless Podman, the host id this maps to (--podman-user).
     user: "1000:1000"
     volumes:
       - ./app-registry/config.json:/etc/zot/config.json:ro,z
