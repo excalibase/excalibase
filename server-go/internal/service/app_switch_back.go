@@ -166,16 +166,22 @@ func (s *AppDeployService) readStandbyPair(ctx context.Context, app *apphost.App
 	if pair, err = pair.checked(now); err != nil {
 		return standbyPair{}, err
 	}
-	if pair.stage == stageToMove {
-		switches, err := s.switchesInWindow(app, pair.until)
-		if err != nil {
-			return standbyPair{}, fmt.Errorf("count the switches of this window: %w", err)
-		}
-		if switches >= maxSwitchesPerWindow {
-			return standbyPair{}, ErrSwitchBackTooOften
-		}
+	return pair, s.refuseTooManySwitches(app, pair)
+}
+
+// refuseTooManySwitches holds a window to maxSwitchesPerWindow switches; one that only finishes a record is let through.
+func (s *AppDeployService) refuseTooManySwitches(app *apphost.App, pair standbyPair) error {
+	if pair.stage != stageToMove {
+		return nil
 	}
-	return pair, nil
+	switches, err := s.switchesInWindow(app, pair.until)
+	if err != nil {
+		return fmt.Errorf("count the switches of this window: %w", err)
+	}
+	if switches >= maxSwitchesPerWindow {
+		return ErrSwitchBackTooOften
+	}
+	return nil
 }
 
 // locate says how far the switch to targetID has got, from the slots and the newest entry. state.Live is

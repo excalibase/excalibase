@@ -115,11 +115,11 @@ func (h *AppSwitchBackHandler) auditSwitchBack(r *http.Request, appID string, re
 	if h.audit == nil {
 		return
 	}
-	details := map[string]string{"from": result.From, "to": result.To, "outcome": "recorded"}
+	details := map[string]string{"from": result.From, "to": result.To, auditKeyOutcome: "recorded"}
 	if result.Deploy != nil {
 		details["entry"] = result.Deploy.ID
 	} else {
-		details["outcome"] = "unrecorded"
+		details[auditKeyOutcome] = "unrecorded"
 	}
 	encoded, err := json.Marshal(details)
 	if err != nil {

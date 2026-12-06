@@ -249,6 +249,22 @@ func (s *PostgresAppStore) Update(app *App, expectedVersion int) error {
 	return tx.Commit()
 }
 
+// keepOtherWriters puts back what only RecordLifecycleFailure and RecordSuspension write.
+func keepOtherWriters(app *App, failure, suspension []byte) error {
+	app.LifecycleFailure, app.Suspension = nil, nil
+	if len(failure) > 0 {
+		if err := json.Unmarshal(failure, &app.LifecycleFailure); err != nil {
+			return fmt.Errorf("read app lifecycle failure: %w", err)
+		}
+	}
+	if len(suspension) > 0 {
+		if err := json.Unmarshal(suspension, &app.Suspension); err != nil {
+			return fmt.Errorf("read app suspension: %w", err)
+		}
+	}
+	return nil
+}
+
 // updateAppInTx writes the app at expectedVersion inside tx, keeping what only other writers set.
 func updateAppInTx(tx *sql.Tx, budget *planbudget.Gate, app *App, expectedVersion int) error {
 	var version int
@@ -275,19 +291,8 @@ func updateAppInTx(tx *sql.Tx, budget *planbudget.Gate, app *App, expectedVersio
 	app.CreatedAt = createdAt
 	// Only a finished deploy moves the status; the caller's copy may predate it.
 	app.Status = status
-	// Only RecordLifecycleFailure writes the failure.
-	app.LifecycleFailure = nil
-	if len(failure) > 0 {
-		if err := json.Unmarshal(failure, &app.LifecycleFailure); err != nil {
-			return fmt.Errorf("read app lifecycle failure: %w", err)
-		}
-	}
-	// Only RecordSuspension writes the suspension.
-	app.Suspension = nil
-	if len(suspension) > 0 {
-		if err := json.Unmarshal(suspension, &app.Suspension); err != nil {
-			return fmt.Errorf("read app suspension: %w", err)
-		}
+	if err := keepOtherWriters(app, failure, suspension); err != nil {
+		return err
 	}
 	app.UpdatedAt = time.Now().UTC()
 	blob, err := json.Marshal(app)

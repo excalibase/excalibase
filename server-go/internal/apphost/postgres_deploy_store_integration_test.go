@@ -566,22 +566,28 @@ func TestPGDeployStore_RecordSwitch(t *testing.T) {
 		t.Errorf("app = image %q digest %q version %d", after.Image, after.ResolvedDigest, after.Version)
 	}
 
-	unfinished := switched
+	refuseBadSwitches(t, deployStore, appStore, app, &switched, &followed, after.Version)
+}
+
+func refuseBadSwitches(t *testing.T, deployStore *apphost.PostgresDeployStore, appStore *apphost.PostgresAppStore, app *apphost.App,
+	switched *apphost.Deploy, followed *apphost.App, version int) {
+	t.Helper()
+	unfinished := *switched
 	unfinished.ID, unfinished.Status = "not-finished", apphost.DeployStatusPending
-	if err := deployStore.RecordSwitch(apphost.SwitchRecord{Entry: &unfinished, App: &followed, ExpectedVersion: after.Version}); err == nil {
+	if err := deployStore.RecordSwitch(apphost.SwitchRecord{Entry: &unfinished, App: followed, ExpectedVersion: version}); err == nil {
 		t.Fatal("a switch is recorded finished, never pending")
 	}
-	unnamed := switched
+	unnamed := *switched
 	unnamed.ID, unnamed.RedeployOf = "unnamed", ""
-	if err := deployStore.RecordSwitch(apphost.SwitchRecord{Entry: &unnamed, App: &followed, ExpectedVersion: after.Version}); err == nil {
+	if err := deployStore.RecordSwitch(apphost.SwitchRecord{Entry: &unnamed, App: followed, ExpectedVersion: version}); err == nil {
 		t.Fatal("a switch names the version it went back to")
 	}
 	if _, err := appStore.Transition(app.ProjectID, app.ID, []string{apphost.StatusRunning}, apphost.StatusResuming); err != nil {
 		t.Fatalf("resume: %v", err)
 	}
-	later := switched
+	later := *switched
 	later.ID = "while-resuming"
-	if err := deployStore.RecordSwitch(apphost.SwitchRecord{Entry: &later, App: &followed, ExpectedVersion: after.Version}); !errors.Is(err, apphost.ErrAppBusy) {
+	if err := deployStore.RecordSwitch(apphost.SwitchRecord{Entry: &later, App: followed, ExpectedVersion: version}); !errors.Is(err, apphost.ErrAppBusy) {
 		t.Fatalf("while resuming: %v, want ErrAppBusy", err)
 	}
 }
