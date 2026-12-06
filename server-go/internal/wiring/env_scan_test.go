@@ -43,7 +43,8 @@ var envReadAllowList = map[string]string{
 	// Operator tunables and one-off CLI subcommands in the entrypoint. None
 	// of them selects a provider or enables a subsystem; the switches that
 	// do were moved into internal/config.
-	"cmd/server/main.go":         "tunables (DELETION_WAIT_TIMEOUT, REALTIME_PUBLICATION_NAME, HOST_FIREWALL), the unseal material, and the one-time SETUP_TOKEN and BOOTSTRAP_SERVICE_TOKEN secrets",
+	"cmd/server/main.go":         "tunables (DELETION_WAIT_TIMEOUT, REALTIME_PUBLICATION_NAME), the unseal material, and the one-time SETUP_TOKEN and BOOTSTRAP_SERVICE_TOKEN secrets",
+	"cmd/server/wire_apps.go":    "the HOST_FIREWALL tunable",
 	"cmd/server/wire_backups.go": "the BACKUP_S3_PATH_STYLE tunable and the Docker daemon's own DOCKER_HOST, DOCKER_CERT_PATH and DOCKER_TLS_VERIFY discovery",
 	"cmd/server/wire_email.go":   "the RESEND_RATE_PER_SEC tunable",
 	"cmd/server/wire_storage.go": "the STORAGE_REAP_GRACE tunable",
