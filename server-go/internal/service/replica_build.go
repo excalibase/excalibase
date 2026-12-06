@@ -9,6 +9,8 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/client-go/util/retry"
 
 	"github.com/excalibase/provisioning-poc/internal/config"
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -218,7 +220,33 @@ func (b *kubeReplicaBuilder) applyCluster(ctx context.Context, replica, source *
 	if err != nil {
 		return err
 	}
+	name := replica.Infra.PostgresCluster()
+	if _, err := b.s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, replica.Namespace, name); err == nil {
+		return b.replaceCluster(ctx, replica.Namespace, name, cluster)
+	}
 	if err := b.s.k8sClient.ApplyCRD(ctx, k8s.CNPGClusterGVR, replica.Namespace, cluster); err != nil {
+		return fmt.Errorf("deploy the replica cluster: %w", err)
+	}
+	return nil
+}
+
+// replaceCluster puts a repeated build's spec on the cluster that exists, read and replaced under its version, and
+// again if another writer got there first. A cluster already switched off replica mode is a promoted database now,
+// and a late build leaves it as it is.
+func (b *kubeReplicaBuilder) replaceCluster(ctx context.Context, namespace, name string, built *unstructured.Unstructured) error {
+	err := retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		live, err := b.s.k8sClient.GetCRD(ctx, k8s.CNPGClusterGVR, namespace, name)
+		if err != nil {
+			return err
+		}
+		if on, found := replicaSwitch(live); found && !on {
+			return nil
+		}
+		fresh := live.DeepCopy()
+		fresh.Object["spec"] = built.DeepCopy().Object["spec"]
+		return b.s.k8sClient.UpdateCRD(ctx, k8s.CNPGClusterGVR, namespace, fresh)
+	})
+	if err != nil {
 		return fmt.Errorf("deploy the replica cluster: %w", err)
 	}
 	return nil
@@ -409,4 +437,10 @@ func (s *ProvisioningService) removeReplicaAccess(ctx context.Context, inst *dom
 		return nil
 	}
 	return remover.RemoveReplicaAccess(ctx, inst)
+}
+
+// replicaSwitch is a CloudNativePG cluster's spec.replica.enabled, and whether it names one.
+func replicaSwitch(cluster *unstructured.Unstructured) (on, found bool) {
+	on, found, _ = unstructured.NestedBool(cluster.Object, "spec", "replica", "enabled")
+	return on, found
 }

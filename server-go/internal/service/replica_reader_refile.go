@@ -185,6 +185,6 @@ func (s *ProvisioningService) promotionStarted(ctx context.Context, replica *dom
 	if err != nil {
 		return false
 	}
-	enabled, found, _ := unstructured.NestedBool(live.Object, "spec", "replica", "enabled")
-	return found && !enabled
+	on, found := replicaSwitch(live)
+	return found && !on
 }
