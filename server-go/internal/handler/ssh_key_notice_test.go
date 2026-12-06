@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"strings"
 	"testing"
@@ -61,4 +62,57 @@ func TestSSHKeyMailer_AFailedOrUnconfiguredSendIsNotFatal(t *testing.T) {
 	newTestSSHKeyMailer(nil).KeyChanged(user, noticeKey(), false)
 	var none *SSHKeyMailer
 	none.KeyChanged(user, noticeKey(), true)
+}
+
+func TestSSHKeyMailer_MailsTheConfirmationLinkToTheAccount(t *testing.T) {
+	sender := &recordingSender{}
+	mailer := newTestSSHKeyMailer(sender)
+	if !mailer.CanConfirmByEmail() {
+		t.Fatal("a configured mailer cannot confirm by email")
+	}
+	user := &domain.User{ID: "user-1", Email: "dev@example.test"}
+	if err := mailer.SendConfirmation(context.Background(), user, noticeKey(), "tok+en/1"); err != nil {
+		t.Fatal(err)
+	}
+	if len(sender.sent) != 1 || len(sender.sent[0].To) != 1 || sender.sent[0].To[0] != "dev@example.test" {
+		t.Fatalf("sent = %+v", sender.sent)
+	}
+	body := sender.sent[0].TextBody
+	if !strings.Contains(body, "https://studio.example.test/account/ssh-keys/confirm?token=tok%2Ben%2F1") || !strings.Contains(body, "SHA256:abc") || strings.Contains(body, "AAAAsecretblob") {
+		t.Fatalf("body:\n%s", body)
+	}
+}
+
+func TestSSHKeyMailer_AConfirmationThatCannotBeSentIsAnError(t *testing.T) {
+	user := &domain.User{ID: "user-1", Email: "dev@example.test"}
+	if err := newTestSSHKeyMailer(&recordingSender{err: errors.New("smtp down")}).SendConfirmation(context.Background(), user, noticeKey(), "t"); err == nil {
+		t.Fatal("a failed send was reported as sent")
+	}
+	for name, mailer := range map[string]*SSHKeyMailer{"noop sender": newTestSSHKeyMailer(email.NewNoopSender()), "no sender": newTestSSHKeyMailer(nil),
+		"no studio url": NewSSHKeyMailer(&recordingSender{}, "", "Excalibase"), "nil": nil} {
+		if mailer.CanConfirmByEmail() {
+			t.Errorf("%s: says it can mail a link", name)
+		}
+		if err := mailer.SendConfirmation(context.Background(), user, noticeKey(), "t"); err == nil {
+			t.Errorf("%s: sent", name)
+		}
+	}
+	if err := newTestSSHKeyMailer(&recordingSender{}).SendConfirmation(context.Background(), &domain.User{ID: "user-1"}, noticeKey(), "t"); err == nil {
+		t.Fatal("sent with no address")
+	}
+}
+
+func TestSSHKeyMailer_MailsAnExpiryReminder(t *testing.T) {
+	sender := &recordingSender{}
+	key := noticeKey()
+	newTestSSHKeyMailer(sender).KeyExpiring(context.Background(), sshkeys.ExpiryReminder{Email: "dev@example.test", DaysLeft: 3, Key: *key})
+	if len(sender.sent) != 1 || sender.sent[0].To[0] != "dev@example.test" || !strings.Contains(sender.sent[0].Subject, "3 days") ||
+		!strings.Contains(sender.sent[0].TextBody, "SHA256:abc") {
+		t.Fatalf("sent = %+v", sender.sent)
+	}
+	newTestSSHKeyMailer(&recordingSender{err: errors.New("smtp down")}).KeyExpiring(context.Background(), sshkeys.ExpiryReminder{Email: "dev@example.test", DaysLeft: 3, Key: *key})
+	newTestSSHKeyMailer(sender).KeyExpiring(context.Background(), sshkeys.ExpiryReminder{DaysLeft: 3, Key: *key})
+	if len(sender.sent) != 1 {
+		t.Fatalf("a reminder with no address was sent: %d", len(sender.sent))
+	}
 }

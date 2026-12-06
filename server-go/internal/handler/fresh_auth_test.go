@@ -21,8 +21,79 @@ func (f *mfaFixture) reauth(proof FreshAuthProof) error {
 
 func (f *mfaFixture) reauthFrom(address string, proof FreshAuthProof) error {
 	req := httptest.NewRequest(http.MethodPost, "/api/auth/ssh-keys/", nil)
+	_, err := f.reauthMethod(address, proof)
+	return err
+}
+
+func (f *mfaFixture) reauthMethod(address string, proof FreshAuthProof) (bool, error) {
+	req := httptest.NewRequest(http.MethodPost, "/api/auth/ssh-keys/", nil)
 	req.RemoteAddr = address + ":4000"
 	return f.h.Reauthenticate(req, f.us.users[mfaUserID], proof)
+}
+
+type fakePasswordless struct {
+	marked map[string]bool
+	err    error
+}
+
+func (p *fakePasswordless) StudioPasswordless(_ context.Context, userID string) (bool, error) {
+	return p.marked[userID], p.err
+}
+
+// An account marked as having no password cannot be asked for one: it is
+// proved by its second step when on, and the caller must confirm by mail.
+func TestReauthenticate_AnAccountWithNoPasswordConfirmsByEmail(t *testing.T) {
+	f := newMFAFixture(t)
+	f.h.SetPasswordless(&fakePasswordless{marked: map[string]bool{mfaUserID: true}})
+	checks := 0
+	original := verifyPassword
+	verifyPassword = func(password, hash, client string) (bool, error) { checks++; return original(password, hash, client) }
+	t.Cleanup(func() { verifyPassword = original })
+
+	byEmail, err := f.reauthMethod("203.0.113.9", FreshAuthProof{})
+	if err != nil || !byEmail {
+		t.Fatalf("no password: byEmail %v, %v", byEmail, err)
+	}
+	if byEmail, err := f.reauthMethod("203.0.113.9", FreshAuthProof{Password: "anything"}); err != nil || !byEmail || checks != 0 {
+		t.Fatalf("a password sent anyway: byEmail %v, %v, %d checks", byEmail, err, checks)
+	}
+	if got, err := f.h.ConfirmsByEmail(context.Background(), mfaUserID); err != nil || !got {
+		t.Fatalf("ConfirmsByEmail = %v, %v", got, err)
+	}
+
+	secret, _ := f.enrol(t)
+	if byEmail, err := f.reauthMethod("203.0.113.9", FreshAuthProof{}); !errors.Is(err, errMFACode) || byEmail {
+		t.Fatalf("two-step on and no code: byEmail %v, %v", byEmail, err)
+	}
+	if byEmail, err := f.reauthMethod("203.0.113.9", FreshAuthProof{Code: "000000"}); !errors.Is(err, errMFACode) || byEmail {
+		t.Fatalf("two-step on and a wrong code: byEmail %v, %v", byEmail, err)
+	}
+	if byEmail, err := f.reauthMethod("203.0.113.9", FreshAuthProof{Code: f.code(t, secret)}); err != nil || !byEmail {
+		t.Fatalf("two-step on and the right code: byEmail %v, %v", byEmail, err)
+	}
+}
+
+func TestReauthenticate_AnAccountWithAPasswordNeverConfirmsByEmail(t *testing.T) {
+	f := newMFAFixture(t)
+	marks := &fakePasswordless{marked: map[string]bool{"someone-else": true}}
+	f.h.SetPasswordless(marks)
+	if byEmail, err := f.reauthMethod("203.0.113.9", FreshAuthProof{}); !errors.Is(err, errMFAPassword) || byEmail {
+		t.Fatalf("no password: byEmail %v, %v", byEmail, err)
+	}
+	if byEmail, err := f.reauthMethod("203.0.113.9", FreshAuthProof{Password: f.password}); err != nil || byEmail {
+		t.Fatalf("right password: byEmail %v, %v", byEmail, err)
+	}
+	if got, err := f.h.ConfirmsByEmail(context.Background(), mfaUserID); err != nil || got {
+		t.Fatalf("ConfirmsByEmail = %v, %v", got, err)
+	}
+	marks.err = errors.New("db down")
+	if byEmail, err := f.reauthMethod("203.0.113.9", FreshAuthProof{Password: f.password}); err == nil || byEmail {
+		t.Fatalf("the mark could not be read: byEmail %v, %v", byEmail, err)
+	}
+	f.h.SetPasswordless(nil)
+	if got, err := f.h.ConfirmsByEmail(context.Background(), mfaUserID); err != nil || got {
+		t.Fatalf("with no mark reader: %v, %v", got, err)
+	}
 }
 
 func (f *mfaFixture) code(t *testing.T, secret string) string {

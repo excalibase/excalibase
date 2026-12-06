@@ -30,7 +30,25 @@ type fakeSSHKeys struct {
 	addErr        error
 	added         []sshkeys.AddRequest
 	checkErr      error
+	pendingAdds   []sshkeys.AddRequest
+	confirmed     [][2]string
 	checked       []sshkeys.AddRequest
+}
+
+func (f *fakeSSHKeys) AddPending(_ context.Context, req sshkeys.AddRequest) (*sshkeys.Key, string, error) {
+	f.pendingAdds = append(f.pendingAdds, req)
+	if f.addErr != nil {
+		return nil, "", f.addErr
+	}
+	return &sshkeys.Key{ID: sshKeyTestID, UserID: req.UserID, Name: req.Name, Algorithm: "ssh-ed25519", Fingerprint: "SHA256:abc", PublicKey: "AAAAsecretblob"}, sshKeyTestToken, nil
+}
+
+func (f *fakeSSHKeys) Confirm(_ context.Context, userID, token string) (*sshkeys.Key, error) {
+	f.confirmed = append(f.confirmed, [2]string{userID, token})
+	if f.addErr != nil {
+		return nil, f.addErr
+	}
+	return &sshkeys.Key{ID: sshKeyTestID, UserID: userID, Name: "laptop", Algorithm: "ssh-ed25519", Fingerprint: "SHA256:abc", PublicKey: "AAAAsecretblob"}, nil
 }
 
 func (f *fakeSSHKeys) CheckAdd(req sshkeys.AddRequest) error {

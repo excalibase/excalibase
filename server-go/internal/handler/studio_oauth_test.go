@@ -47,6 +47,20 @@ type memIdentities struct {
 	findErr  error
 	emailErr error
 	linkErr  error
+	markErr  error
+	// passwordless holds the accounts marked as having no password.
+	passwordless map[string]bool
+}
+
+func (m *memIdentities) MarkStudioPasswordless(_ context.Context, userID string) error {
+	if m.markErr != nil {
+		return m.markErr
+	}
+	if m.passwordless == nil {
+		m.passwordless = map[string]bool{}
+	}
+	m.passwordless[userID] = true
+	return nil
 }
 
 func (m *memIdentities) FindUserByIdentity(_ context.Context, provider, subject string) (*domain.User, error) {

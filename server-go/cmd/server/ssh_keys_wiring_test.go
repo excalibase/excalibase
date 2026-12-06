@@ -55,3 +55,26 @@ func TestNewSSHKeysHandler_IsWiredToAskForThePasswordAgain(t *testing.T) {
 		t.Fatalf("a wrong password = %d %s, want 403", rec.Code, rec.Body)
 	}
 }
+
+type markedPasswordless struct {
+	sshWiringStore
+	marked string
+}
+
+func (m markedPasswordless) StudioPasswordless(_ context.Context, userID string) (bool, error) {
+	return userID == m.marked, nil
+}
+
+// The handler main builds reads the no-password mark from the platform store:
+// a marked account is told its adds are confirmed by email, any other by password.
+func TestNewSSHKeysHandler_ReadsTheNoPasswordMarkFromTheStore(t *testing.T) {
+	authHandler := handler.NewAuthHandler(struct{ storage.UserStore }{}, struct{ storage.TokenStore }{})
+	fresh := handler.NewStudioMFAHandler(noTwoStep{}, nil, authHandler)
+	newSSHKeysHandler(config.AppConfig{}, markedPasswordless{marked: "provider-only"}, fresh, email.NewNoopSender())
+	for userID, want := range map[string]bool{"provider-only": true, "has-a-password": false} {
+		got, err := fresh.ConfirmsByEmail(context.Background(), userID)
+		if err != nil || got != want {
+			t.Errorf("%s: confirms by email = %v, %v", userID, got, err)
+		}
+	}
+}

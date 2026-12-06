@@ -116,3 +116,12 @@ func TestSSHKeyChallengeTTLIsTenMinutes(t *testing.T) {
 		t.Fatalf("ttl = %s", SSHKeyChallengeTTL)
 	}
 }
+
+func TestSSHKeyConfirmAndReminderWindows(t *testing.T) {
+	if SSHKeyConfirmTTL != 30*time.Minute {
+		t.Fatalf("confirm ttl = %s", SSHKeyConfirmTTL)
+	}
+	if SSHKeyExpiryFirstReminderDays != 14 || SSHKeyExpiryLastReminderDays != 3 {
+		t.Fatalf("reminders at %d and %d days", SSHKeyExpiryFirstReminderDays, SSHKeyExpiryLastReminderDays)
+	}
+}

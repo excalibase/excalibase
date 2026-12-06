@@ -27,6 +27,14 @@ func (emptySSHKeys) NewChallenge(context.Context, string, string) (*sshkeys.Chal
 	return &sshkeys.Challenge{}, nil
 }
 
+func (emptySSHKeys) AddPending(context.Context, sshkeys.AddRequest) (*sshkeys.Key, string, error) {
+	return &sshkeys.Key{}, "", nil
+}
+
+func (emptySSHKeys) Confirm(_ context.Context, userID, _ string) (*sshkeys.Key, error) {
+	return &sshkeys.Key{UserID: userID}, nil
+}
+
 func (emptySSHKeys) CheckAdd(sshkeys.AddRequest) error { return nil }
 
 func (emptySSHKeys) Add(_ context.Context, req sshkeys.AddRequest) (*sshkeys.Key, error) {
@@ -132,7 +140,8 @@ func TestSSHKeyAddRoutes_RefuseEveryTokenButASession(t *testing.T) {
 		router.ServeHTTP(rec, req)
 		return rec.Code
 	}
-	for path, sessionCode := range map[string]int{sshKeysRoute + "challenge": http.StatusOK, sshKeysRoute: http.StatusServiceUnavailable} {
+	for path, sessionCode := range map[string]int{sshKeysRoute + "challenge": http.StatusOK, sshKeysRoute: http.StatusServiceUnavailable,
+		sshKeysRoute + "confirm": http.StatusBadRequest} {
 		if code := post(path, who[callerDeveloper]); code != sessionCode {
 			t.Errorf("a session on %s = %d, want %d", path, code, sessionCode)
 		}
