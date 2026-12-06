@@ -508,6 +508,9 @@ var ErrOrgHasProjects = errors.New("organization still has projects")
 // is not a member of the organization.
 var ErrOrgMemberNotFound = errors.New("not a member of this organization")
 
+// ErrOwnerOnly refuses a change to an owner's membership made by someone who is not an owner.
+var ErrOwnerOnly = errors.New("only an owner can change or remove an owner")
+
 // MemberChange names one membership and who is changing it.
 type MemberChange struct {
 	OrgID   string

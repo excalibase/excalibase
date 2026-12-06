@@ -50,6 +50,82 @@ func TestConcurrentOwnerDemotionsKeepAnOwner(t *testing.T) {
 	}
 }
 
+// EXC-444: an owner's membership is changed only by an owner.
+func TestChangeOrgMemberRefusesANonOwnerActingOnAnOwner(t *testing.T) {
+	store, alice := setupOrgTest(t)
+	ctx := context.Background()
+	if err := store.CreateOrgWithOwner(ctx, ownedOrg("org-a", "org-a", alice, domain.Free), 0); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	for id, role := range map[string]string{"bob": domain.OrgRoleOwner, "carol": domain.OrgRoleAdmin} {
+		addInvitee(t, store, id)
+		if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: id, Role: role}); err != nil {
+			t.Fatalf("add %s: %v", id, err)
+		}
+	}
+	for _, actor := range []string{"carol", "nobody"} {
+		onBob := storage.MemberChange{OrgID: "org-a", ActorID: actor, UserID: "bob"}
+		if err := store.UpdateOrgMemberRole(ctx, onBob, domain.OrgRoleViewer); !errors.Is(err, storage.ErrOwnerOnly) {
+			t.Errorf("%s demotes an owner: got %v", actor, err)
+		}
+		if err := store.RemoveOrgMember(ctx, onBob); !errors.Is(err, storage.ErrOwnerOnly) {
+			t.Errorf("%s removes an owner: got %v", actor, err)
+		}
+	}
+	if bob, err := store.GetOrgMember(ctx, "org-a", "bob"); err != nil || bob == nil || bob.Role != domain.OrgRoleOwner {
+		t.Fatalf("bob after the refusals: %+v %v", bob, err)
+	}
+	byAlice := storage.MemberChange{OrgID: "org-a", ActorID: alice, UserID: "bob"}
+	if err := store.UpdateOrgMemberRole(ctx, byAlice, domain.OrgRoleAdmin); err != nil {
+		t.Fatalf("an owner demotes an owner: %v", err)
+	}
+	carolOnBob := storage.MemberChange{OrgID: "org-a", ActorID: "carol", UserID: "bob"}
+	if err := store.RemoveOrgMember(ctx, carolOnBob); err != nil {
+		t.Fatalf("an admin removes a former owner: %v", err)
+	}
+}
+
+// A member demoted in the same instant cannot still act as an owner.
+func TestOwnerDemotedMeanwhileCannotActOnAnOwner(t *testing.T) {
+	store, alice := setupOrgTest(t)
+	ctx := context.Background()
+	if err := store.CreateOrgWithOwner(ctx, ownedOrg("org-a", "org-a", alice, domain.Free), 0); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	for _, id := range []string{"bob", "carol"} {
+		addInvitee(t, store, id)
+		if err := store.AddOrgMember(ctx, &domain.OrgMember{OrgID: "org-a", UserID: id, Role: domain.OrgRoleOwner}); err != nil {
+			t.Fatalf("add %s: %v", id, err)
+		}
+	}
+	changes := []storage.MemberChange{
+		{OrgID: "org-a", ActorID: alice, UserID: "bob"},
+		{OrgID: "org-a", ActorID: "bob", UserID: "carol"},
+	}
+	var wg sync.WaitGroup
+	errs := make([]error, len(changes))
+	for i, change := range changes {
+		wg.Add(1)
+		go func(i int, change storage.MemberChange) {
+			defer wg.Done()
+			errs[i] = store.UpdateOrgMemberRole(ctx, change, domain.OrgRoleViewer)
+		}(i, change)
+	}
+	wg.Wait()
+	if errs[0] != nil {
+		t.Fatalf("alice demotes bob: %v", errs[0])
+	}
+	carol, err := store.GetOrgMember(ctx, "org-a", "carol")
+	if err != nil || carol == nil {
+		t.Fatalf("carol: %+v %v", carol, err)
+	}
+	wonTheRace := errs[1] == nil && carol.Role == domain.OrgRoleViewer
+	refused := errors.Is(errs[1], storage.ErrOwnerOnly) && carol.Role == domain.OrgRoleOwner
+	if !wonTheRace && !refused {
+		t.Fatalf("bob on carol: err %v, carol is %s", errs[1], carol.Role)
+	}
+}
+
 func TestOrgMemberChangesNameAMissingMember(t *testing.T) {
 	store, alice := setupOrgTest(t)
 	ctx := context.Background()
