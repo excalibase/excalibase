@@ -11,7 +11,10 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/sshkeys"
 )
 
-const sshKeysStudioPath = "/account/ssh-keys"
+const (
+	sshKeysStudioPath = "/account/ssh-keys"
+	sshKeyTokenParam  = "token"
+)
 
 // SSHKeyMailer mails the account holder when one of their SSH keys is added or
 // revoked, so a key added through a stolen session does not go unseen. The
@@ -70,7 +73,7 @@ func (m *SSHKeyMailer) SendConfirmation(ctx context.Context, user *domain.User, 
 	}
 	msg, err := email.BuildSSHKeyConfirmEmail(email.SSHKeyNoticeData{UserEmail: user.Email, KeyName: key.Name, Fingerprint: key.Fingerprint,
 		Algorithm: key.Algorithm, ExpiresAt: key.ExpiresAt, ProductName: m.productName, KeysURL: m.keysURL,
-		ConfirmURL: m.keysURL + "/confirm?" + url.Values{"token": {token}}.Encode(), ExpiresMin: int(domain.SSHKeyConfirmTTL.Minutes())})
+		ConfirmURL: m.keysURL + "/confirm?" + url.Values{sshKeyTokenParam: {token}}.Encode(), ExpiresMin: int(domain.SSHKeyConfirmTTL.Minutes())})
 	if err != nil {
 		return err
 	}

@@ -106,6 +106,24 @@ func remindable(t *testing.T, store *sshkeys.PostgresStore, userID string, n int
 	return key
 }
 
+func createWithoutExpiry(t *testing.T, store *sshkeys.PostgresStore, userID string, n int, created time.Time) {
+	t.Helper()
+	key := newKey(t, userID, fingerprint(n))
+	key.CreatedAt = created
+	if err := store.Create(context.Background(), key, created); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func checkReminders(t *testing.T, reminders []sshkeys.ExpiryReminder, wantDays map[string]int) {
+	t.Helper()
+	for _, reminder := range reminders {
+		if reminder.DaysLeft != wantDays[reminder.Key.ID] || reminder.Email != "rem-a@example.test" || reminder.Key.Fingerprint == "" || reminder.Key.ExpiresAt == nil {
+			t.Fatalf("reminder = %+v", reminder)
+		}
+	}
+}
+
 func claimedIDs(reminders []sshkeys.ExpiryReminder) []string {
 	ids := []string{}
 	for _, reminder := range reminders {
@@ -130,6 +148,7 @@ func TestExpiryReminders_ClaimEachStageOnce(t *testing.T) {
 	in2 := remindable(t, store, "rem-a", 2, longAgo, baseTime.Add(2*day))
 	remindable(t, store, "rem-a", 3, longAgo, baseTime.Add(20*day))
 	remindable(t, store, "rem-a", 4, longAgo, baseTime.Add(-day))
+	// A key whose whole life is exactly the notice: its owner chose that expiry, so no reminder.
 	remindable(t, store, "rem-a", 5, baseTime.Add(-day), baseTime.Add(2*day))
 	revoked := remindable(t, store, "rem-a", 6, longAgo, baseTime.Add(10*day))
 	if _, err := store.Revoke(ctx, "rem-a", revoked.ID, baseTime); err != nil {
@@ -139,30 +158,18 @@ func TestExpiryReminders_ClaimEachStageOnce(t *testing.T) {
 	if err := platform.DeleteUser(ctx, "rem-gone"); err != nil {
 		t.Fatal(err)
 	}
-	never := newKey(t, "rem-a", fingerprint(8))
-	never.CreatedAt = longAgo
-	if err := store.Create(ctx, never, longAgo); err != nil {
-		t.Fatal(err)
-	}
+	createWithoutExpiry(t, store, "rem-a", 8, longAgo)
 
 	first, err := store.ClaimExpiryReminders(ctx, baseTime)
 	if err != nil {
 		t.Fatal(err)
-	}
-	for _, r := range first {
-		t.Logf("DEBUG %s fp=%s days=%d exp=%v", r.Key.ID, r.Key.Fingerprint, r.DaysLeft, r.Key.ExpiresAt)
 	}
 	want := []string{in10.ID, in2.ID}
 	sort.Strings(want)
 	if got := claimedIDs(first); len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("claimed %v, want %v", got, want)
 	}
-	for _, reminder := range first {
-		wantDays := map[string]int{in10.ID: 14, in2.ID: 3}[reminder.Key.ID]
-		if reminder.DaysLeft != wantDays || reminder.Email != "rem-a@example.test" || reminder.Key.Fingerprint == "" || reminder.Key.ExpiresAt == nil {
-			t.Fatalf("reminder = %+v", reminder)
-		}
-	}
+	checkReminders(t, first, map[string]int{in10.ID: 14, in2.ID: 3})
 	if again, err := store.ClaimExpiryReminders(ctx, baseTime.Add(time.Hour)); err != nil || len(again) != 0 {
 		t.Fatalf("claimed again: %+v, %v", again, err)
 	}

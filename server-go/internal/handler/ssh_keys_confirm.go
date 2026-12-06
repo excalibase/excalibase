@@ -58,7 +58,7 @@ func (h *SSHKeysHandler) addByEmail(w http.ResponseWriter, r *http.Request, user
 		httpError(w, sshKeyConfirmUnavailable, http.StatusServiceUnavailable)
 		return
 	}
-	writeJSONStatus(w, http.StatusAccepted, map[string]any{"status": "confirm_by_email", "expiresInMinutes": int(domain.SSHKeyConfirmTTL.Minutes())})
+	writeJSONStatus(w, http.StatusAccepted, map[string]any{statusKey: "confirm_by_email", "expiresInMinutes": int(domain.SSHKeyConfirmTTL.Minutes())})
 }
 
 func (h *SSHKeysHandler) confirm(w http.ResponseWriter, r *http.Request) {

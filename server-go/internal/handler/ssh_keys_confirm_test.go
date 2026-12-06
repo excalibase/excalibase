@@ -124,17 +124,25 @@ func TestSSHKeyConfirm_Refusals(t *testing.T) {
 			if rec.Code != tc.status || strings.Contains(rec.Body.String(), "10.0.0.5") {
 				t.Fatalf("got %d %s", rec.Code, rec.Body)
 			}
-			if tc.err == sshkeys.ErrCannotAdd && !strings.Contains(rec.Body.String(), sshKeyCannotAdd) {
-				t.Fatalf("not the uniform answer: %s", rec.Body)
-			}
 			if len(h.audit.entries) != tc.audits || len(h.notices.sent) != 0 {
 				t.Fatalf("audit %+v, notices %d", h.audit.entries, len(h.notices.sent))
 			}
-			if tc.err == nil && len(h.keys.confirmed) != 0 {
-				t.Fatal("a malformed request reached the service")
+			if wantCalls := map[bool]int{true: 1, false: 0}[tc.err != nil]; len(h.keys.confirmed) != wantCalls {
+				t.Fatalf("the service was called %d times, want %d", len(h.keys.confirmed), wantCalls)
 			}
 		})
 	}
+}
+
+func TestSSHKeyConfirm_TheRefusalIsTheUniformAnswer(t *testing.T) {
+	h := newSSHKeysHarness()
+	h.keys.addErr = sshkeys.ErrCannotAdd
+	if rec := h.post(sshKeyConfirmPath, `{"token":"x"}`); !strings.Contains(rec.Body.String(), sshKeyCannotAdd) {
+		t.Fatalf("not the uniform answer: %s", rec.Body)
+	}
+}
+
+func TestSSHKeyConfirm_RefusesAnUnauthenticatedCaller(t *testing.T) {
 	h := newSSHKeysHarness()
 	h.user = nil
 	if rec := h.post(sshKeyConfirmPath, `{"token":"x"}`); rec.Code != http.StatusUnauthorized || len(h.keys.confirmed) != 0 {
