@@ -162,6 +162,8 @@ type ProvisioningService struct {
 	credVerifier RoleCredentialVerifier
 	// flags are the dark-feature switches; nil reads as all off.
 	flags features.Flags
+	// containers are the project containers a database is added to (EXC-946); nil without a container store.
+	containers storage.ProjectWriteStore
 	// documentPermissions are the saved permissions a DocumentDB declaration is judged against.
 	documentPermissions DocumentPermissionSource
 	// documentSync remembers what the engine-record sync last said of each project.
@@ -578,18 +580,6 @@ func (s *ProvisioningService) admitProject(ctx context.Context, req domain.Provi
 	}
 	return &admittedProject{svc: s, start: start, inst: inst, req: req, prov: prov, tier: tier,
 		fail: s.handleProvisionFailure}, nil
-}
-
-// acceptedResponse is the project as it stands when its build is accepted.
-func acceptedResponse(inst *domain.DatabaseInstance) *domain.ProvisioningResponse {
-	return &domain.ProvisioningResponse{
-		ProjectID:    inst.ProjectID,
-		ProjectName:  inst.ProjectName,
-		Status:       inst.Status,
-		CurrentStage: inst.CurrentStage,
-		Namespace:    inst.Namespace,
-		CreatedAt:    inst.CreatedAt,
-	}
 }
 
 // provisionFailureHandler records a failed database build on the row and

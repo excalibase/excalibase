@@ -59,8 +59,8 @@ func mountContainerProjects(r *chi.Mux, sqlStore storage.OrgStore, store storage
 // buildContainerProjects is the API's handler over a store that holds containers,
 // or nil for one that does not (the file store).
 func buildContainerProjects(sqlStore storage.PlatformStore, provSvc *service.ProvisioningService) *handler.ContainerProjectHandler {
-	projects, ok := any(sqlStore).(storage.ProjectWriteStore)
-	if !ok || provSvc == nil {
+	projects := containerStoreFor(sqlStore, provSvc)
+	if projects == nil {
 		return nil
 	}
 	limit := func(ctx context.Context, orgID string) (int, error) {
@@ -68,4 +68,15 @@ func buildContainerProjects(sqlStore storage.PlatformStore, provSvc *service.Pro
 		return limit, err
 	}
 	return handler.NewContainerProjectHandler(projects, sqlStore, limit)
+}
+
+// containerStoreFor is the store's containers, or nil for a store that holds none (the file store). The
+// same store is given to provisioning, which adds databases to them (EXC-946).
+func containerStoreFor(store any, provSvc *service.ProvisioningService) storage.ProjectWriteStore {
+	projects, ok := store.(storage.ProjectWriteStore)
+	if !ok || provSvc == nil {
+		return nil
+	}
+	provSvc.SetContainerStore(projects)
+	return projects
 }

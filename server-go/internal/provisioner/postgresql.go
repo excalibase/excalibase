@@ -453,35 +453,9 @@ func (p *PostgreSQLProvisioner) stageNamespace(ctx context.Context, req domain.P
 	return nil
 }
 
-// ensureNamespace creates the project's namespace, or, for a database added
-// to a project that already has one, checks it is there. A missing namespace
-// is a failure, never a reason to create one the project's quota and fence
-// were not set up with.
+// ensureNamespace gives the build its namespace; see ensureBuildNamespace.
 func (p *PostgreSQLProvisioner) ensureNamespace(ctx context.Context, req domain.ProvisioningRequest, namespace string, pc *ProvisionContext) error {
-	if req.IntoExistingNamespace {
-		pc.SetStep("find namespace")
-		exists, err := p.client.NamespaceExists(ctx, namespace)
-		if err != nil {
-			return pc.Fail(fmt.Errorf("find namespace: %w", err))
-		}
-		if !exists {
-			return pc.Fail(fmt.Errorf("the project's namespace %s does not exist", namespace))
-		}
-		// The namespace holds the project's apps, so a rollback never deletes
-		// it: it removes the database's own resources, whichever were made.
-		pc.RegisterCleanup("remove database from namespace "+namespace, func(ctx context.Context) error {
-			return p.RemoveDatabase(ctx, namespace, req.ProjectName)
-		})
-		return nil
-	}
-	pc.SetStep("create namespace")
-	if err := p.client.CreateProjectNamespace(ctx, namespace, req.OrgID); err != nil {
-		return pc.Fail(fmt.Errorf("create namespace: %w", err))
-	}
-	pc.RegisterCleanup("delete namespace "+namespace, func(ctx context.Context) error {
-		return p.client.DeleteNamespace(ctx, namespace)
-	})
-	return nil
+	return ensureBuildNamespace(ctx, p.client, p, req, namespace, pc)
 }
 
 func (p *PostgreSQLProvisioner) stageCRD(ctx context.Context, req domain.ProvisioningRequest, tier config.TierConfig, projectID, namespace string, pc *ProvisionContext) error {

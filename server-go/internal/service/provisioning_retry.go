@@ -378,7 +378,7 @@ func (s *ProvisioningService) makeRetryNamespace(ctx context.Context, inst *doma
 	if err := s.recordNamespaceCleanup(inst, false, "retry in progress"); err != nil {
 		return false, err
 	}
-	if err := s.k8sClient.CreateProjectNamespace(ctx, inst.Namespace, inst.OrgID); err != nil {
+	if err := s.createNamespaceOf(ctx, inst); err != nil {
 		if apierrors.IsAlreadyExists(err) {
 			s.markNamespaceCleanup(inst, true, "")
 			return false, ErrRetryCleanupPending

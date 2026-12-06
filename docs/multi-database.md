@@ -3,7 +3,7 @@
 Flag FEATURE_MULTI_DATABASE, off. This page is the build plan; the PRs below land in order.
 
 Sources: knowledge branch exc-764-plan, plans/exc-764-project-container.md section 4a (namespaces), section 7 P7/P7a, ADR 0047, DECISIONS-2026-11-30.md (owner answers 12-01).
-Found on main (1ce2cb11): P1-P6 and P4b merged. One database per container is enforced by storage.ErrProjectHasDatabase (store.go:167, pg_instances_no_database.go:82, provisioning_database.go:241). A database added to a container is built into the container's namespace (IntoExistingNamespace = true, provisioning_database.go:285). Fence today: k8s/client.go (default-deny, isolation policy), app_egress_policy.go (appOwnDatabaseRule), namespace_quota.go. No FEATURE_MULTI_DATABASE exists yet.
+Found on main (1ce2cb11): P1-P6 and P4b part 1 (the native-container migration, #786) merged. **P4b part 2, the route that adds a database to a container (`POST /api/projects/{prj}/databases`, EXC-943), is not built.** PR3 builds the service it needs, PR5 the route. One database per container is enforced by storage.ErrProjectHasDatabase (store.go:167, pg_instances_no_database.go:82, provisioning_database.go:241). A database added to a container is built into the container's namespace (IntoExistingNamespace = true, provisioning_database.go:285). Fence today: k8s/client.go (default-deny, isolation policy), app_egress_policy.go (appOwnDatabaseRule), namespace_quota.go. No FEATURE_MULTI_DATABASE exists yet.
 
 The written plan details only P7a; it says "5 PRs" without naming them. Proposed split below (my split, to confirm).
 
@@ -51,3 +51,12 @@ API (add-database route accepts a second database when flag on, list shows all),
 - Flag `FEATURE_MULTI_DATABASE` (off). Boot refuses it on until PR 3 builds the namespace lifecycle; PR 3 removes `CheckMultiDatabase`.
 - No route calls the store method yet: the container add-database route (EXC-943, P4b) passes `more` from the flag.
 - Follow-up chart PR in excalibase-service: `features.multiDatabase` to `FEATURE_MULTI_DATABASE`.
+
+## PR3 as built, part 1 (the build)
+PR3 is split in three, because the caller it assumed (the P4b route) did not exist.
+- **3a (this part): a database added to a container is built in its own namespace.** `service.AddContainerDatabase` (and `...InBackground`): the container must be ACTIVE (unknown, closing and non-`prj-` ids are one not-found), the org not suspended; the row is admitted by `InsertContainerDatabase` with `more` from the flag, under a lease taken before the row commits. The database is a row of its own with the namespace `<orgId>-<databaseId>`, made by `CreateDatabaseNamespace` (provisioners: `ProvisioningRequest.ContainerID`). A failed build rolls back and deletes only that namespace and leaves the row FAILED, to retry or delete, as a failed project is; a retry makes the namespace fenced again (`createNamespaceOf`). Deleting the database removes its row and namespace and nothing of its siblings. A container that still holds its database-less stub gets its database in the stub through the stub's own add (`AddDatabase`), in the stub's namespace.
+- Different from the P4b text: a failed add keeps a FAILED row (the P4b plan removed the row and wrote `add_failure_reason` on the container). The FAILED row is what retry, the rollback sweep and delete already work from; `add_failure_reason` stays unused.
+- The store's stub-fill branch of `InsertContainerDatabase` is not used by the service: a stub is filled through its own lease. An add that meets a stub only inside the transaction writes nothing and is told to try again.
+- No route calls the service yet, and boot still refuses the flag.
+- **3b (next):** deleting the database that owns the project's apps namespace while siblings exist; suspend, pause, credit-zero and abuse loops over every namespace; the quota switch.
+- **3c (next):** apps reach every database of their container (env resolver, egress rule, legacy relabel), the fence gaps listed above, the real-Cilium test, then `CheckMultiDatabase` goes (single host stays refused until PR4).

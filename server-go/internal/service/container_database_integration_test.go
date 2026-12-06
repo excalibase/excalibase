@@ -1,0 +1,162 @@
+//go:build integration
+
+package service
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/features"
+	"github.com/excalibase/provisioning-poc/internal/k8s"
+	"github.com/excalibase/provisioning-poc/internal/provisioner"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+	"github.com/excalibase/provisioning-poc/internal/storage/postgres"
+	"github.com/excalibase/provisioning-poc/internal/testutil/pgstore"
+)
+
+// EXC-946 against a real platform database: the container, its databases and their namespaces are
+// the store's own rows, and the second database is admitted by the store under the org lock.
+
+func containerServiceOn(t *testing.T, pg *postgres.Store, on ...features.Feature) (*ProvisioningService, *k8s.MockClient) {
+	t.Helper()
+	mock := k8s.NewMockClient()
+	mock.WildcardPodReady = true
+	mock.AutoReconcileClusters = true
+	mock.Capacity = roomyNodes(5)
+	mock.WildcardSecret = map[string][]byte{"username": []byte("app"), "password": []byte("testpassword123"), "dbname": []byte("app")}
+	svc := NewProvisioningService(pg, provisioner.NewFactory(provisioner.NewPostgreSQLProvisioner(mock, "")), mock)
+	svc.SetOrgStore(testOrgs())
+	svc.SetVault(newFakeVault())
+	withBackupTarget(t, svc)
+	svc.flags = features.NewStatic(on...)
+	svc.SetContainerStore(pg)
+	return svc, mock
+}
+
+func pgContainer(t *testing.T, pg *postgres.Store, orgID string) *domain.Project {
+	t.Helper()
+	project := &domain.Project{OrgID: orgID, OwnerID: testUser1, Name: "shop", Status: domain.ProjectActive}
+	err := pg.WithV2Writer(context.Background(), func(w storage.ProjectWriter) error {
+		if err := w.CreateProject(context.Background(), project); err != nil {
+			return err
+		}
+		project.Namespace = orgID + "-" + project.ID
+		return w.UpdateProject(context.Background(), project)
+	})
+	if err != nil {
+		t.Fatalf("create container: %v", err)
+	}
+	return project
+}
+
+func TestContainerDatabasesOnARealPlatformDatabase(t *testing.T) {
+	pg := pgstore.New(t)
+	svc, mock := containerServiceOn(t, pg)
+	container := pgContainer(t, pg, "org1")
+	first := addToContainer(t, svc, container.ID)
+
+	if _, err := svc.AddContainerDatabase(context.Background(), container.ID, addPostgres()); !errors.Is(err, storage.ErrProjectHasDatabase) {
+		t.Fatalf("flag off: got %v, want ErrProjectHasDatabase", err)
+	}
+	if made := namespaceCalls(mock, "CreateDatabaseNamespace:"); len(made) != 1 {
+		t.Fatalf("namespaces made %v, want only the first database's", made)
+	}
+
+	svc.flags = features.NewStatic(features.MultiDatabase)
+	second := addToContainer(t, svc, container.ID)
+
+	firstRow, _ := pg.FindByProjectID(first.ProjectID)
+	secondRow, _ := pg.FindByProjectID(second.ProjectID)
+	if firstRow.Status != rowActive || secondRow.Status != rowActive || firstRow.Namespace == secondRow.Namespace {
+		t.Fatalf("rows %+v / %+v, want two ACTIVE databases in two namespaces", firstRow, secondRow)
+	}
+	if secondRow.Namespace != "org1-"+second.ProjectID || mock.NamespaceLabels[secondRow.Namespace][k8s.ContainerLabelKey] != container.ID {
+		t.Fatalf("second namespace %s labels %v", secondRow.Namespace, mock.NamespaceLabels[secondRow.Namespace])
+	}
+	owner, err := pg.ProjectForDatabase(context.Background(), second.ProjectID)
+	if err != nil || owner.ID != container.ID {
+		t.Fatalf("container of the second database: %+v %v", owner, err)
+	}
+	stored, _ := pg.FindProject(context.Background(), container.ID)
+	if stored.Status != domain.ProjectActive || stored.Namespace != container.Namespace || stored.Name != "shop" {
+		t.Fatalf("container %+v was driven by its databases", stored)
+	}
+	if held, _ := pg.DatabasesInProject(context.Background(), container.ID); held != 2 {
+		t.Fatalf("container holds %d databases, want 2", held)
+	}
+	slots, _ := pg.CountOrgProjects("org1")
+	if slots != 1 {
+		t.Fatalf("org holds %d project slots, want the container's one", slots)
+	}
+
+	mock.Calls = nil
+	delete(mock.Namespaces, secondRow.Namespace)
+	if err := svc.createNamespaceOf(context.Background(), secondRow); err != nil {
+		t.Fatalf("recreate: %v", err)
+	}
+	if !slices.Equal(namespaceCalls(mock, "Create"), []string{"CreateDatabaseNamespace:" + secondRow.Namespace + "/" + container.ID}) {
+		t.Fatalf("calls %v, want the fenced database namespace", mock.Calls)
+	}
+}
+
+func TestDeleteDatabaseKeepsItsSiblingAndTheContainer(t *testing.T) {
+	pg := pgstore.New(t)
+	svc, mock := containerServiceOn(t, pg, features.MultiDatabase)
+	container := pgContainer(t, pg, "org1")
+	first := addToContainer(t, svc, container.ID)
+	second := addToContainer(t, svc, container.ID)
+	unprotect(t, pg, second.ProjectID)
+
+	if err := svc.Deprovision(context.Background(), second.ProjectID); err != nil {
+		t.Fatalf("delete the second database: %v", err)
+	}
+
+	if row, _ := pg.FindByProjectID(second.ProjectID); row != nil {
+		t.Fatalf("second row %+v survived its delete", row)
+	}
+	if mock.Namespaces[second.Namespace] {
+		t.Fatal("the deleted database's namespace is still there")
+	}
+	if row, _ := pg.FindByProjectID(first.ProjectID); row == nil || row.Status != rowActive || !mock.Namespaces[first.Namespace] {
+		t.Fatalf("first row %+v, want it and its namespace untouched", row)
+	}
+	if stored, err := pg.FindProject(context.Background(), container.ID); err != nil || stored.Status != domain.ProjectActive {
+		t.Fatalf("container %+v %v, want it ACTIVE", stored, err)
+	}
+}
+
+func TestSecondDatabaseOfALegacyProjectLeavesItsNamespaceAlone(t *testing.T) {
+	pg := pgstore.New(t)
+	svc, mock := containerServiceOn(t, pg, features.MultiDatabase)
+	legacy, err := svc.Provision(context.Background(), domain.ProvisioningRequest{
+		ProjectName: "legacy", OrgID: "org1", OwnerID: testUser1, DBType: domain.PostgreSQL, PostgresVersion: "17"})
+	if err != nil || legacy.Status != rowActive {
+		t.Fatalf("setup: %+v %v", legacy, err)
+	}
+	container, err := pg.ProjectForDatabase(context.Background(), legacy.ProjectID)
+	if err != nil {
+		t.Fatalf("container of the legacy project: %v", err)
+	}
+
+	second := addToContainer(t, svc, container.ID)
+
+	legacyRow, _ := pg.FindByProjectID(legacy.ProjectID)
+	if second.Namespace == legacyRow.Namespace || !mock.Namespaces[legacyRow.Namespace] {
+		t.Fatalf("second in %s, legacy in %s", second.Namespace, legacyRow.Namespace)
+	}
+	stored, _ := pg.FindProject(context.Background(), container.ID)
+	if stored.Namespace != legacyRow.Namespace {
+		t.Fatalf("the project's namespace became %s, want its first database's %s", stored.Namespace, legacyRow.Namespace)
+	}
+	mock.Calls = nil
+	delete(mock.Namespaces, legacyRow.Namespace)
+	if err := svc.createNamespaceOf(context.Background(), legacyRow); err != nil {
+		t.Fatalf("recreate: %v", err)
+	}
+	if !slices.Equal(namespaceCalls(mock, "Create"), []string{"CreateProjectNamespace:" + legacyRow.Namespace}) {
+		t.Fatalf("calls %v, want the project namespace", mock.Calls)
+	}
+}
