@@ -2,8 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -288,6 +291,8 @@ var darkWork = map[features.Feature]string{
 	features.MaintenanceUpdates: "TestMaintenanceUpdates_StartOnlyWhenOnAndOnKubernetes",
 	// Studio's layout only: the server reports it through /api/config.
 	features.StudioV2: "TestConfig_ReportsEveryFeature",
+	// A flag with no route of its own: it decides whether a container may hold a second database (EXC-946).
+	features.MultiDatabase: "TestBootRefusesMultiDatabaseUntilItsNamespaceLifecycleExists",
 	// The tunnel connector template answers as an unknown id while it is off, catalog on or not (internal/service).
 	features.TunnelTemplate: "TestTunnelTemplate_HiddenAndRefusedWhileItsFlagIsOff",
 }
@@ -415,6 +420,34 @@ func TestThePlanBudgetRouteNeedsTheCloudAsWellAsTheFlag(t *testing.T) {
 		w := probeDark(router, probe, token)
 		if (w.Code == http.StatusNotFound && w.Body.String() == unmountedBody) == c.mounted {
 			t.Errorf("%s: answered %d %q, mounted should be %v", c.name, w.Code, w.Body.String(), c.mounted)
+		}
+	}
+}
+
+// Every named piece of work must be a test that exists: a typo would pass the check above and prove nothing.
+func TestDarkWork_NamesATestThatExists(t *testing.T) {
+	sources := map[string]string{}
+	err := filepath.WalkDir("../..", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		body, readErr := os.ReadFile(path)
+		sources[path] = string(body)
+		return readErr
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for feature, name := range darkWork {
+		found := false
+		for _, body := range sources {
+			if strings.Contains(body, "func "+name+"(") {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("feature %s names %s, which is no test in the module", feature, name)
 		}
 	}
 }

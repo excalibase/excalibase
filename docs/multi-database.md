@@ -45,3 +45,9 @@ API (add-database route accepts a second database when flag on, list shows all),
 - PR3, before any caller lands: a real-Cilium k3d test, TestAppEgressToOwnDatabaseSurvivesDeniedRanges.
 - PR3: legacy relabelling, as above.
 - Previews: a preview app (excalibase.io/preview label, EXC-660) is excluded from both the ingress fence and the app egress rule.
+
+## PR2 as built
+- Store: `InsertContainerDatabase` (under the org lock; ACTIVE container of the org; a database-less stub is filled and its id answered; a second database needs `more`; budget admitted across every namespace through `admitInsert`/`recordChoices`).
+- Flag `FEATURE_MULTI_DATABASE` (off). Boot refuses it on until PR 3 builds the namespace lifecycle; PR 3 removes `CheckMultiDatabase`.
+- No route calls the store method yet: the container add-database route (EXC-943, P4b) passes `more` from the flag.
+- Follow-up chart PR in excalibase-service: `features.multiDatabase` to `FEATURE_MULTI_DATABASE`.

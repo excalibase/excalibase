@@ -23,16 +23,25 @@ func (s *Store) RecordDatabaseChoices(inst *domain.DatabaseInstance, expected st
 	if expected == "" {
 		return fmt.Errorf("%w: no expected status given for %s", storage.ErrProjectStatusChanged, inst.ProjectID)
 	}
-	parameters, err := encodeParameters(inst.Parameters)
-	if err != nil {
-		return err
-	}
 	ctx := context.Background()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("begin database choices: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // rollback after a commit is a no-op
+	if err := s.recordChoices(ctx, tx, inst, expected); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// recordChoices admits the database being added and writes its choices into the project's database-less row,
+// in the caller's transaction.
+func (s *Store) recordChoices(ctx context.Context, tx *sql.Tx, inst *domain.DatabaseInstance, expected string) error {
+	parameters, err := encodeParameters(inst.Parameters)
+	if err != nil {
+		return err
+	}
 	perCopy, copies, err := s.admitAddedDatabase(ctx, tx, inst, expected)
 	if err != nil {
 		return err
@@ -48,10 +57,7 @@ func (s *Store) RecordDatabaseChoices(inst *domain.DatabaseInstance, expected st
 	if err != nil {
 		return fmt.Errorf("record database choices: %w", err)
 	}
-	if err := s.explainNoDatabaseWrite(res, inst.ProjectID, expected); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return s.explainNoDatabaseWrite(res, inst.ProjectID, expected)
 }
 
 // MarkDatabaseAdded records that the project now has its database. See

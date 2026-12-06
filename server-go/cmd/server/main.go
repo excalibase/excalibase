@@ -204,6 +204,9 @@ func bootPolicyError(cfg config.AppConfig, sqlStore storage.PlatformStore) error
 	if err := cfg.CheckDBIPv6(); err != nil {
 		return err
 	}
+	if err := cfg.CheckMultiDatabase(); err != nil {
+		return err
+	}
 	if err := creditsBootCheck(cfg); err != nil {
 		return err
 	}
