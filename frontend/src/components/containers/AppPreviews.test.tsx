@@ -193,6 +193,43 @@ describe('AppPreviews', () => {
     );
   });
 
+  // After Confirm the button that had focus goes away, so focus must land somewhere stable.
+  describe('focus after a confirmed removal', () => {
+    async function confirmRemoval(after: AppPreviewSettings, failWith?: unknown) {
+      serve(overview());
+      if (failWith) vi.mocked(api.delete).mockRejectedValue(failWith);
+      else
+        vi.mocked(api.delete).mockImplementation(async () => {
+          serve(after);
+          return { data: undefined } as never;
+        });
+      renderCard();
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('button', { name: /Remove the preview of pull request #7/ }));
+      await user.click(screen.getByRole('button', { name: 'Confirm remove' }));
+    }
+
+    test('success with the row gone: the Previews heading', async () => {
+      await confirmRemoval(overview({ previews: [], used: 0 }));
+      await screen.findByTestId('app-previews-empty');
+      await waitFor(() => expect(screen.getByRole('heading', { name: 'Previews' })).toHaveFocus());
+    });
+
+    test('success with the row now REMOVING: the Previews heading', async () => {
+      await confirmRemoval(overview({ previews: [{ ...preview, status: 'REMOVING', expiresAt: undefined } as never] }));
+      await screen.findByText(/Removing/);
+      await waitFor(() => expect(screen.getByRole('heading', { name: 'Previews' })).toHaveFocus());
+    });
+
+    test('a 409: back on that row\'s Remove', async () => {
+      await confirmRemoval(overview(), refusal(409, 'this preview is being removed; push again once it is gone'));
+      await screen.findByTestId('app-preview-remove-error');
+      await waitFor(() =>
+        expect(screen.getByRole('button', { name: /Remove the preview of pull request #7/ })).toHaveFocus(),
+      );
+    });
+  });
+
   test('while one removal is pending the other rows cannot start theirs, and a new confirm clears the old error', async () => {
     const second = { ...preview, id: 'pv-2', number: 8, hostname: 'pv--second.apps.example.test' };
     serve(overview({ previews: [preview as never, second as never], used: 2 }));

@@ -69,10 +69,20 @@ function Card({ projectId, appId, canDevelop, canAdmin }: Props) {
   const { data, error } = useAppPreviewSettings(projectId, appId, true);
   const remove = useRemoveAppPreview(projectId, appId);
   const [confirming, setConfirming] = useState<string | null>(null);
+  // Where focus goes once a confirmed removal is over: back to the row's Remove after a failure, to the heading
+  // after a success, because the row's own button may be gone or no longer offered.
+  const [restoreFor, setRestoreFor] = useState<string | null>(null);
+  const [headingFocus, setHeadingFocus] = useState(0);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (headingFocus > 0) heading.current?.focus();
+  }, [headingFocus]);
   const previews = data?.previews ?? [];
   return (
     <section className="space-y-2" data-testid="app-previews">
-      <h4 className="text-sm font-semibold text-text-primary">Previews</h4>
+      <h4 ref={heading} tabIndex={-1} className="text-sm font-semibold text-text-primary">
+        Previews
+      </h4>
       {error && (
         <p role="alert" className="text-sm text-text-secondary" data-testid="app-previews-error">
           {apiErrorMessage(error, 'Previews could not be loaded')}
@@ -108,8 +118,16 @@ function Card({ projectId, appId, canDevelop, canAdmin }: Props) {
                   remove.reset();
                   setConfirming(preview.id);
                 }}
+                restoreFocus={restoreFor === preview.id}
+                onRestored={() => setRestoreFor(null)}
                 onCancel={() => setConfirming(null)}
-                onConfirm={() => remove.mutate(preview.id, { onSettled: () => setConfirming(null) })}
+                onConfirm={() =>
+                  remove.mutate(preview.id, {
+                    onSuccess: () => setHeadingFocus((count) => count + 1),
+                    onError: () => setRestoreFor(preview.id),
+                    onSettled: () => setConfirming(null),
+                  })
+                }
               />
             ))}
           </ul>
@@ -129,12 +147,14 @@ interface RowProps {
   readonly canDevelop: boolean;
   readonly confirming: boolean;
   readonly busy: boolean;
+  readonly restoreFocus: boolean;
+  readonly onRestored: () => void;
   readonly onAsk: () => void;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }
 
-function PreviewRow({ preview, canDevelop, confirming, busy, onAsk, onCancel, onConfirm }: RowProps) {
+function PreviewRow({ preview, canDevelop, confirming, busy, restoreFocus, onRestored, onAsk, onCancel, onConfirm }: RowProps) {
   const status = STATUS[preview.status];
   const removeButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
@@ -142,11 +162,12 @@ function PreviewRow({ preview, canDevelop, confirming, busy, onAsk, onCancel, on
   // The confirm takes focus on Cancel, the safe choice, and gives it back to Remove when it is dismissed.
   useEffect(() => {
     if (confirming) cancelButton.current?.focus();
-    else if (handBack.current) {
+    else if (handBack.current || restoreFocus) {
       handBack.current = false;
       removeButton.current?.focus();
+      if (restoreFocus) onRestored();
     }
-  }, [confirming]);
+  }, [confirming, restoreFocus, onRestored]);
   return (
     <li className="flex flex-wrap items-center justify-between gap-2 py-2" data-testid={`app-preview-${preview.id}`}>
       <div className="min-w-0 space-y-0.5">
