@@ -35,6 +35,8 @@ type sshWorld struct {
 	fail      map[string]error
 	calls     []string
 	roleAsked [2]string
+	// looseStore answers any id with the one instance it has.
+	looseStore bool
 }
 
 func (w *sshWorld) step(name string) error {
@@ -57,7 +59,7 @@ func (w *sshWorld) TunnelUser(_ context.Context, userID string) (*SSHUserState, 
 }
 
 func (w *sshWorld) Database(_ context.Context, projectID string) (*domain.DatabaseInstance, error) {
-	if err := w.step("database"); err != nil || w.instance == nil || w.instance.ProjectID != projectID {
+	if err := w.step("database"); err != nil || w.instance == nil || (w.instance.ProjectID != projectID && !w.looseStore) {
 		return nil, err
 	}
 	return w.instance, nil
@@ -323,4 +325,15 @@ func FuzzSSHAuthorize_NeverReturnsAnAddressFromTheClient(f *testing.F) {
 			t.Fatalf("%q:%d was allowed to %s:%d", host, port, got.InternalHost, got.InternalPort)
 		}
 	})
+}
+
+// A store that answers with a row for another id is not believed.
+func TestSSHAuthorize_RefusesARowThatIsNotTheProjectAsked(t *testing.T) {
+	w := newSSHWorld()
+	w.looseStore = true
+	req := sshOpenRequest()
+	req.Host = "proj-zzzzzzzzz9"
+	if got := w.authorize(req); got.Allow || got.Reason != domain.SSHDenyNoSuchTarget {
+		t.Fatalf("got %+v", got)
+	}
 }
