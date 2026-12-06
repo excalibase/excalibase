@@ -22,7 +22,6 @@ type promotionHooks struct {
 }
 
 type promotionOutcome struct {
-	ctx                 context.Context
 	sourceID, replicaID string
 	err                 error
 }
