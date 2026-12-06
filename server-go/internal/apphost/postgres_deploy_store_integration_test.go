@@ -592,6 +592,30 @@ func refuseBadSwitches(t *testing.T, deployStore *apphost.PostgresDeployStore, a
 	}
 }
 
+// AdmitSwitch asks the budget and writes nothing (EXC-918).
+func TestPGDeployStore_AdmitSwitch(t *testing.T) {
+	ensureProjects(t, "proj_deploy_admit")
+	appStore, app := createdApp(t, "proj_deploy_admit", "app_deploy_admit")
+	deployStore := apphost.NewPostgresDeployStore(sharedDB)
+	stored, err := appStore.Get(app.ProjectID, app.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	followed := *stored
+	followed.Image = "ghcr.io/acme/old@sha256:" + strings.Repeat("cd", 32)
+	if err := deployStore.AdmitSwitch(&followed); err != nil {
+		t.Fatalf("AdmitSwitch: %v", err)
+	}
+	if after, _ := appStore.Get(app.ProjectID, app.ID); after.Version != stored.Version || after.Image != stored.Image {
+		t.Errorf("an admission wrote the app: %+v", after)
+	}
+	missing := followed
+	missing.ID = "app_missing_admit"
+	if err := deployStore.AdmitSwitch(&missing); !errors.Is(err, apphost.ErrAppNotFound) {
+		t.Errorf("missing app: %v", err)
+	}
+}
+
 // What an app runs is its newest succeeded deploy, however many failed after
 // it: the registry sweep keeps that image (EXC-540).
 func TestPGDeployStore_GetLastSucceeded_BehindAnyNumberOfFailures(t *testing.T) {

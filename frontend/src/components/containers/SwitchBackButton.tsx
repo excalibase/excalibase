@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Undo2 } from 'lucide-react';
-import { apiErrorMessage, useSwitchBackApp, type Deploy } from '../../api/apps';
+import { apiErrorMessage, useApp, useSwitchBackApp, type Deploy } from '../../api/apps';
 import { useFeatureEnabled } from '../../hooks/useDeploymentMode';
 import { useProjectRole } from '../../hooks/useProjectRole';
 import { primaryButton, secondaryButton } from './ContainerBits';
@@ -18,6 +18,7 @@ export function SwitchBackButton({ deploy }: { readonly deploy: Deploy }) {
   const { enabled } = useFeatureEnabled('app_blue_green');
   const { canDevelop } = useProjectRole(deploy.projectId);
   const switchBack = useSwitchBackApp(deploy.projectId, deploy.appId);
+  const app = useApp(deploy.projectId, deploy.appId);
   const [asking, setAsking] = useState(false);
   const askRef = useRef<HTMLButtonElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
@@ -51,6 +52,7 @@ export function SwitchBackButton({ deploy }: { readonly deploy: Deploy }) {
             Send all traffic back to the previous version now? This version stays warm until {until},
             so you can switch again. Database changes this version made are not undone: switch back only
             if the previous version works with the database as it is now.
+            {app.data?.autoDeploy && ' Auto-deploy stays off until you set the image again.'}
           </p>
           <div className="flex items-center gap-2 flex-shrink-0">
             <button

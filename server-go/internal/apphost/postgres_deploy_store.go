@@ -186,6 +186,33 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $
 	return tx.Commit()
 }
 
+func (s *PostgresDeployStore) AdmitSwitch(app *App) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin switch admission: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // nothing is written: the transaction only reads
+
+	var held []byte
+	var status string
+	err = tx.QueryRow(`SELECT doc, status FROM apps WHERE project_id = $1 AND id = $2`, app.ProjectID, app.ID).Scan(&held, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrAppNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("read app for switch admission: %w", err)
+	}
+	next := *app
+	next.Status = status
+	blob, err := json.Marshal(&next)
+	if err != nil {
+		return fmt.Errorf("marshal app: %w", err)
+	}
+	return admitApp(context.Background(), s.budget, tx, app.ProjectID, func(context.Context) (planbudget.Size, error) {
+		return growth(held, blob, status)
+	})
+}
+
 // retireReport rewrites the report of the entry whose copies stopped serving, in the switch's transaction.
 func retireReport(tx *sql.Tx, id string, report *DeployReport) error {
 	if id == "" || report == nil {

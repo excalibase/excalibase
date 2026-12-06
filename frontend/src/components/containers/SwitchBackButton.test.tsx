@@ -1,5 +1,5 @@
 import { describe, test, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { DeployReportPanel } from './DeployReportPanel';
 import { warmDeployId } from './SwitchBackButton';
@@ -11,6 +11,8 @@ const role = vi.hoisted(() => ({ canDevelop: true }));
 vi.mock('../../hooks/useProjectRole', () => ({
   useProjectRole: () => ({ role: 'developer', canDevelop: role.canDevelop, canAdmin: false, isLoading: false, failed: false }),
 }));
+
+const autoDeploy = vi.hoisted(() => ({ on: false }));
 
 const FUTURE = '2099-01-01T10:15:00Z';
 
@@ -37,7 +39,7 @@ function config(on: boolean) {
     url === '/config'
       ? Promise.resolve({ data: { deploymentMode: 'cloud', appHosting: true, features: { app_blue_green: on } } } as never)
       : url === '/projects/p1/apps/a1'
-        ? Promise.resolve({ data: { id: 'a1', version: 7 } } as never)
+        ? Promise.resolve({ data: { id: 'a1', version: 7, autoDeploy: autoDeploy.on } } as never)
         : Promise.reject(new Error(`unexpected GET ${url}`)),
   );
 }
@@ -61,6 +63,7 @@ describe('Switch back (EXC-918)', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     role.canDevelop = true;
+    autoDeploy.on = false;
     config(true);
   });
 
@@ -85,6 +88,20 @@ describe('Switch back (EXC-918)', () => {
     expect(await screen.findByRole('group', { name: /switch back to the previous version/i })).toBeInTheDocument();
     fireEvent.click(screen.getByTestId('switch-back-ask'));
     expect(screen.getByText(/database changes this version made are not undone/i)).toBeInTheDocument();
+  });
+
+  test('the question says auto-deploy stays off, only for an app that has it on', async () => {
+    mount(servingDeploy());
+    fireEvent.click(await screen.findByTestId('switch-back-ask'));
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/projects/p1/apps/a1'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByText(/auto-deploy stays off/i)).toBeNull();
+    fireEvent.click(screen.getByTestId('switch-back-cancel'));
+    autoDeploy.on = true;
+    cleanup();
+    mount(servingDeploy());
+    fireEvent.click(await screen.findByTestId('switch-back-ask'));
+    expect(await screen.findByText(/auto-deploy stays off until you set the image again/i)).toBeInTheDocument();
   });
 
   test('focus moves to Cancel when the question opens and back to the button when it closes', async () => {

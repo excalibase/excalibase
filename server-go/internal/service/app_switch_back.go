@@ -30,6 +30,8 @@ var (
 	// ErrSwitchBackShapeDiffers: the two versions differ in port, internal ports, egress or database references,
 	// which the shared Service and policies are written from.
 	ErrSwitchBackShapeDiffers = errors.New("the two versions differ in port, internal ports, egress or database references: deploy that version again instead")
+	// ErrSwitchBackInvalid: the version cannot be the app's any more (its image or settings no longer pass).
+	ErrSwitchBackInvalid = errors.New("that version cannot run again as the app is configured now")
 	// ErrSwitchBackTooOften: the window already holds the most switches it may.
 	ErrSwitchBackTooOften = errors.New("switched too often in this standby window: deploy again to switch more")
 	// ErrSwitchBackRouteNotWritten: traffic moved but the route (Ingress, certificate) could not be written.
@@ -48,7 +50,7 @@ type SwitchBackResult struct {
 
 // maxSwitchesPerWindow bounds the history entries one standby window can make, so switching back and forth
 // cannot push the real deploys out of the keep list and the rollback window.
-const maxSwitchesPerWindow = 10
+const maxSwitchesPerWindow = 4
 
 // SwitchBackApp sends the app's traffic back to the deploy whose copies stay warm in the other slot, inside
 // its standby window. It takes the app's lease, so no deploy, pause or deletion runs beside it, and it moves
@@ -113,6 +115,9 @@ func (s *AppDeployService) switchBackUnderLease(ctx context.Context, app *apphos
 	}
 	if pair.stage == stageToMove && app.Version != expectedVersion {
 		return SwitchBackResult{}, fmt.Errorf("%w: it is at version %d, not %d", apphost.ErrAppVersionConflict, app.Version, expectedVersion)
+	}
+	if err := s.admitFollow(app, pair); err != nil {
+		return SwitchBackResult{}, err
 	}
 	workload, render, err := s.renderStandby(ctx, namespace, app, pair)
 	if err != nil {
@@ -347,6 +352,20 @@ func (s *AppDeployService) switchesInWindow(app *apphost.App, until time.Time) (
 		}
 	}
 	return count, nil
+}
+
+// admitFollow asks, before traffic moves, whether the app can follow the version: it must still validate, and
+// the plan budget must hold its size (a larger version with the budget used up is refused with the budget's
+// own refusal). A switch that only finishes a record has moved already, so it is not asked again.
+func (s *AppDeployService) admitFollow(app *apphost.App, pair standbyPair) error {
+	if pair.stage != stageToMove {
+		return nil
+	}
+	followed := followVersion(app, pair.warm)
+	if err := followed.Validate(); err != nil {
+		return fmt.Errorf(wrapWithCause, ErrSwitchBackInvalid, err)
+	}
+	return s.deploys.AdmitSwitch(followed)
 }
 
 // retiredReport is the report of the entry that stopped serving: its strategy says retired, and keeps the rest,

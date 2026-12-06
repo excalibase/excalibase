@@ -89,12 +89,15 @@ func decodeSwitchBack(w http.ResponseWriter, r *http.Request) (switchBackRequest
 }
 
 func writeSwitchBackError(w http.ResponseWriter, err error) {
+	if writePlanBudgetRefusal(w, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, service.ErrSwitchBackOff), errors.Is(err, apphost.ErrAppNotFound), errors.Is(err, apphost.ErrDeployNotFound):
 		httpError(w, errNotFound, http.StatusNotFound)
 	case errors.Is(err, apphost.ErrAppVersionConflict):
 		httpError(w, err.Error(), http.StatusPreconditionFailed)
-	case errors.Is(err, service.ErrSwitchBackNoStandby), errors.Is(err, service.ErrSwitchBackExpired), errors.Is(err, service.ErrSwitchBackTooOften),
+	case errors.Is(err, service.ErrSwitchBackNoStandby), errors.Is(err, service.ErrSwitchBackExpired), errors.Is(err, service.ErrSwitchBackTooOften), errors.Is(err, service.ErrSwitchBackInvalid),
 		errors.Is(err, service.ErrSwitchBackDeployRunning), errors.Is(err, service.ErrSwitchBackShapeDiffers),
 		errors.Is(err, service.ErrProjectOperationRunning), errors.Is(err, storage.ErrProjectBusy), errors.Is(err, apphost.ErrAppBusy):
 		httpError(w, err.Error(), http.StatusConflict)

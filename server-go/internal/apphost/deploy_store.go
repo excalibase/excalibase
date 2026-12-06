@@ -48,6 +48,10 @@ type DeployStore interface {
 	// an app that is busy with a pause, resume or deletion, and an app changed since ExpectedVersion
 	// (ErrAppVersionConflict), writing nothing.
 	RecordSwitch(record SwitchRecord) error
+	// AdmitSwitch asks the plan budget whether app, the app as it would follow a version, fits, and writes
+	// nothing. A switch asks it before traffic moves, so a refusal leaves the app as it was. The refusal is a
+	// *planbudget.Refusal.
+	AdmitSwitch(app *App) error
 }
 
 // SwitchRecord is everything a switch back writes.

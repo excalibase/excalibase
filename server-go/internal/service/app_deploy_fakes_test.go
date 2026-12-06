@@ -181,6 +181,8 @@ type fakeDeployStore struct {
 	appTier   map[string]domain.TierType
 	recordErr error
 	switchErr error
+	admitErr  error
+	admitted  int
 	// appStore, when set, is the app record a switch follows; switchWrites counts the switches written.
 	appStore     *fakeAppStoreForDeploy
 	switchWrites int
@@ -299,6 +301,14 @@ func (f *fakeDeployStore) RecordResize(resize *apphost.Deploy) error {
 	f.deploys = append(f.deploys, &stored)
 	f.appTier[resize.AppID] = resize.Config.Tier
 	return nil
+}
+
+// AdmitSwitch refuses with admitErr, writing nothing; admitted counts the questions asked.
+func (f *fakeDeployStore) AdmitSwitch(*apphost.App) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.admitted++
+	return f.admitErr
 }
 
 // RecordSwitch writes the entry, the retired report and the app together, or none of them; switchErr makes it fail.

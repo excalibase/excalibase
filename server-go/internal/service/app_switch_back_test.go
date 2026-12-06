@@ -13,6 +13,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
+	"github.com/excalibase/provisioning-poc/internal/planbudget"
 )
 
 // switchedApp is an app that deployed blue-green once more, so green serves and the first deploy's copies
@@ -111,7 +112,7 @@ func wantEntry(t *testing.T, entry *apphost.Deploy, first, second string, window
 func TestSwitchBack_NeverExtendsTheWindowHoweverOftenItSwitches(t *testing.T) {
 	svc, deploys, kube, app, first, second := switchedApp(t, true)
 	window := *deploys.getByID(second).Spec.Report.Strategy.StandbyUntil
-	for i, target := range []string{first, second, first, second, first} {
+	for i, target := range []string{first, second, first, second} {
 		entry, err := switchBack(svc, app, target)
 		if err != nil {
 			t.Fatalf("switch %d: %v", i, err)
@@ -587,5 +588,85 @@ func TestSwitchBack_AnEmptyIdIsNotTakenForAnEmptyStandbySlot(t *testing.T) {
 	}
 	if called(kube, "Slot:flip") {
 		t.Error("traffic moved")
+	}
+}
+
+func TestSwitchBack_ABiggerVersionWithTheBudgetUsedUpIsRefusedBeforeAnythingMoves(t *testing.T) {
+	svc, deploys, kube, app, first, _ := switchedApp(t, true)
+	deploys.admitErr = &planbudget.Refusal{Dimension: "memory", Need: planbudget.Size{MemoryBytes: 1 << 30}}
+	before := len(deploys.deploys)
+	_, err := switchBack(svc, app, first)
+	var refusal *planbudget.Refusal
+	if !errors.As(err, &refusal) {
+		t.Fatalf("err %v, want the plan budget's refusal", err)
+	}
+	if called(kube, "Slot:flip") || kube.LiveSlotOf(testDeployNamespace, app.Name) != k8s.SlotGreen || len(deploys.deploys) != before || deploys.switchWrites != 0 {
+		t.Errorf("a refused switch moved or wrote something: %v", kube.Calls)
+	}
+}
+
+func TestSwitchBack_AVersionThatNoLongerValidatesIsRefusedBeforeAnythingMoves(t *testing.T) {
+	svc, deploys, kube, app, first, _ := switchedApp(t, true)
+	deploys.edit(first, func(d *apphost.Deploy) { d.Config.Image = "not an image" })
+	if _, err := switchBack(svc, app, first); !errors.Is(err, ErrSwitchBackInvalid) {
+		t.Fatalf("err %v", err)
+	}
+	if called(kube, "Slot:flip") {
+		t.Error("traffic moved to a version the app cannot hold")
+	}
+}
+
+func TestSwitchBack_AnAdmissionIsAskedOnlyForAMoveThatIsStillToCome(t *testing.T) {
+	svc, deploys, kube, app, first, _ := switchedApp(t, true)
+	kube.SetSlotError("flip-route", errors.New("ingress refused"))
+	if _, err := switchBack(svc, app, first); !errors.Is(err, ErrSwitchBackRouteNotWritten) {
+		t.Fatal(err)
+	}
+	asked := deploys.admitted
+	deploys.admitErr = &planbudget.Refusal{Dimension: "memory"}
+	kube.SetSlotError("flip-route", nil)
+	if _, err := switchBack(svc, app, first); err != nil {
+		t.Fatalf("a retry that only finishes what moved must not be refused by the budget: %v", err)
+	}
+	if deploys.admitted != asked {
+		t.Error("the budget was asked again after traffic had moved")
+	}
+}
+
+func TestSwitchBack_ARealDeployStartsANewWindowWithItsOwnCount(t *testing.T) {
+	svc, deploys, _, app, first, second := switchedApp(t, true)
+	target := first
+	for i := 0; i < maxSwitchesPerWindow; i++ {
+		if _, err := switchBack(svc, app, target); err != nil {
+			t.Fatalf("switch %d: %v", i+1, err)
+		}
+		target = map[string]string{first: second, second: first}[target]
+	}
+	if _, err := switchBack(svc, app, target); !errors.Is(err, ErrSwitchBackTooOften) {
+		t.Fatalf("at the cap: %v", err)
+	}
+	third := secondDeploy(t, svc, app)
+	warm := deploys.getByID(third.ID).Spec.Report.Strategy.StandbyDeployID
+	if _, err := switchBack(svc, app, warm); err != nil {
+		t.Fatalf("a new deploy is a new window: %v", err)
+	}
+}
+
+func TestSwitchBack_ARetryAtTheCapStillFinishesTheSwitchThatReachedIt(t *testing.T) {
+	svc, _, kube, app, first, second := switchedApp(t, true)
+	target := first
+	for i := 0; i < maxSwitchesPerWindow-1; i++ {
+		if _, err := switchBack(svc, app, target); err != nil {
+			t.Fatal(err)
+		}
+		target = map[string]string{first: second, second: first}[target]
+	}
+	kube.SetSlotError("flip-route", errors.New("ingress refused"))
+	if _, err := switchBack(svc, app, target); !errors.Is(err, ErrSwitchBackRouteNotWritten) {
+		t.Fatalf("the last switch the window allows: %v", err)
+	}
+	kube.SetSlotError("flip-route", nil)
+	if _, err := switchBack(svc, app, target); err != nil {
+		t.Fatalf("the retry of a switch already counted must not be refused as one too many: %v", err)
 	}
 }

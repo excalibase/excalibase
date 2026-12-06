@@ -16,6 +16,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/k8s"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
+	"github.com/excalibase/provisioning-poc/internal/planbudget"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
@@ -119,6 +120,8 @@ func TestSwitchBackHandler_RefusalsAreStatusesTheCallerCanActOn(t *testing.T) {
 		"busy":            {service.ErrProjectOperationRunning, http.StatusConflict},
 		"project busy":    {storage.ErrProjectBusy, http.StatusConflict},
 		"flag off":        {service.ErrSwitchBackOff, http.StatusNotFound},
+		"plan budget":     {&planbudget.Refusal{Dimension: "memory"}, http.StatusConflict},
+		"invalid":         {fmt.Errorf("%w: x", service.ErrSwitchBackInvalid), http.StatusConflict},
 		"too often":       {service.ErrSwitchBackTooOften, http.StatusConflict},
 		"stale version":   {fmt.Errorf("%w: it is at version 9", apphost.ErrAppVersionConflict), http.StatusPreconditionFailed},
 		"app missing":     {apphost.ErrAppNotFound, http.StatusNotFound},
