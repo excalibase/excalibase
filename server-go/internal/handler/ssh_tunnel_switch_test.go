@@ -131,7 +131,7 @@ func TestPutSSHTunnelSwitch_RefusesWhatItCannotReadExactly(t *testing.T) {
 		"null":                             `{"enabled":null,"tunnelIgnoresAllowList":false}`,
 		"the exception on a switch at off": `{"enabled":false,"tunnelIgnoresAllowList":true}`,
 		"two documents":                    `{"enabled":true,"tunnelIgnoresAllowList":false}{"enabled":false,"tunnelIgnoresAllowList":false}`,
-		"over the size bound":              `{"enabled":true,"tunnelIgnoresAllowList":false,"pad":"` + strings.Repeat("a", 5000) + `"}`,
+		"over the size bound":              `{"enabled":true,` + strings.Repeat(" ", 5000) + `"tunnelIgnoresAllowList":false}`,
 	}
 	for name, body := range bodies {
 		store := &fakeTunnelSwitches{}
