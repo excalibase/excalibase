@@ -88,6 +88,15 @@ func addToContainer(t *testing.T, svc *ProvisioningService, containerID string) 
 	return resp
 }
 
+// recreateNamespace makes the row's namespace again the way a retry does.
+func recreateNamespace(svc *ProvisioningService, row *domain.DatabaseInstance) error {
+	containerID, err := svc.databaseNamespaceContainer(context.Background(), row)
+	if err != nil {
+		return err
+	}
+	return svc.createNamespace(context.Background(), row, containerID)
+}
+
 func namespaceCalls(mock *k8s.MockClient, prefix string) []string {
 	var calls []string
 	for _, call := range mock.Calls {
@@ -293,7 +302,7 @@ func TestRetryNamespaceOfAContainerDatabaseIsFencedAgain(t *testing.T) {
 	delete(mock.Namespaces, row.Namespace)
 	mock.Calls = nil
 
-	if err := svc.createNamespaceOf(context.Background(), row); err != nil {
+	if err := recreateNamespace(svc, row); err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	if !slices.Equal(namespaceCalls(mock, "Create"), []string{"CreateDatabaseNamespace:" + row.Namespace + "/" + container}) {
@@ -327,7 +336,7 @@ func TestRetryNamespaceOfAProjectStaysAProjectNamespace(t *testing.T) {
 	linkLegacy(t, svc.containers.(linkedContainers), row)
 	mock.Calls = nil
 
-	if err := svc.createNamespaceOf(context.Background(), row); err != nil {
+	if err := recreateNamespace(svc, row); err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	if !slices.Equal(namespaceCalls(mock, "Create"), []string{"CreateProjectNamespace:" + row.Namespace}) {
@@ -342,7 +351,7 @@ func TestRetryNamespaceFailsWhenTheContainerCannotBeRead(t *testing.T) {
 	svc.SetContainerStore(unreadableContainers{svc.containers})
 	mock.Calls = nil
 
-	if err := svc.createNamespaceOf(context.Background(), row); err == nil {
+	if err := recreateNamespace(svc, row); err == nil {
 		t.Fatal("a namespace was made without knowing whose container it belongs to")
 	}
 	if len(namespaceCalls(mock, "Create")) != 0 {
@@ -374,20 +383,6 @@ func TestAddContainerDatabaseHoldsItsLeaseUntilTheBuildEnds(t *testing.T) {
 		t.Fatal("the lease outlived the build")
 	}
 	release()
-}
-
-func TestARefusedContainerAddReleasesItsLease(t *testing.T) {
-	svc, _, _, container := containerService(t)
-	addToContainer(t, svc, container)
-	claims := &countingClaimer{}
-	svc.SetOperationClaimer(claims)
-
-	if _, err := svc.AddContainerDatabase(context.Background(), container, addPostgres()); !errors.Is(err, storage.ErrProjectHasDatabase) {
-		t.Fatalf("got %v, want ErrProjectHasDatabase", err)
-	}
-	if taken, released := claims.counts(); taken != 1 || released != 1 {
-		t.Fatalf("claims taken %d released %d, want one taken and given back", taken, released)
-	}
 }
 
 func TestAddContainerDatabaseIsRefusedForASuspendedOrg(t *testing.T) {
@@ -484,5 +479,103 @@ func TestRetryOfAFailedContainerDatabaseRebuildsItInAFencedNamespace(t *testing.
 	}
 	if row, _ := store.FindByProjectID(failed.ProjectID); row == nil || row.Status != rowActive {
 		t.Fatalf("row %+v, want ACTIVE", row)
+	}
+}
+
+// containerHoldingStore is a platform store that holds containers, as the Postgres store does.
+type containerHoldingStore struct {
+	storage.InstanceStore
+	storage.ProjectReader
+}
+
+func TestANamespaceIsNeverRecreatedWhileTheContainersAreNotWired(t *testing.T) {
+	svc, store, mock := setupProvisioningTest(t)
+	row := &domain.DatabaseInstance{ProjectID: "proj-abc", OrgID: "org1", Namespace: "org1-proj-abc"}
+	if containerID, err := svc.databaseNamespaceContainer(context.Background(), row); err != nil || containerID != "" {
+		t.Fatalf("a store that holds no containers: %q %v, want a project namespace", containerID, err)
+	}
+
+	svc.store = containerHoldingStore{InstanceStore: store, ProjectReader: fakestore.NewProjects()}
+	if _, err := svc.databaseNamespaceContainer(context.Background(), row); !errors.Is(err, errContainersNotWired) {
+		t.Fatalf("got %v, want the unwired containers refused", err)
+	}
+	if len(namespaceCalls(mock, "Create")) != 0 {
+		t.Fatalf("calls %v", mock.Calls)
+	}
+}
+
+func TestARetryThatCannotReadTheContainerMakesAndRemovesNothing(t *testing.T) {
+	svc, store, mock, container := containerService(t, features.MultiDatabase)
+	ledger := fakestore.NewRetryLedger()
+	deleter := newFakeObjectDeleter()
+	svc.SetFailedRetry(ledger, ledger)
+	svc.SetBackupPurger(newTestPurger(deleter))
+	svc.SetBackupCredentials(newTestIssuer(t, &recordingMinter{}, deleter))
+	mock.CRDError = errors.New("cluster rejected")
+	failed, err := svc.AddContainerDatabase(context.Background(), container, addPostgres())
+	mock.CRDError = nil
+	if err != nil || failed.Status != rowFailed {
+		t.Fatalf("setup: %+v %v", failed, err)
+	}
+	before, _ := store.FindByProjectID(failed.ProjectID)
+	svc.SetContainerStore(unreadableContainers{svc.containers})
+	mock.Calls = nil
+
+	ours, err := svc.makeRetryNamespace(context.Background(), before)
+
+	if err == nil || ours {
+		t.Fatalf("ours %v err %v, want a failure that leaves nothing of the retry's to undo", ours, err)
+	}
+	after, _ := store.FindByProjectID(failed.ProjectID)
+	if len(namespaceCalls(mock, "Create")) != 0 || after.RollbackLog != before.RollbackLog {
+		t.Fatalf("calls %v, rollback log %q, want nothing made or recorded", mock.Calls, after.RollbackLog)
+	}
+}
+
+func TestARefusedSecondDatabaseMintsNoBackupCredential(t *testing.T) {
+	svc, _, _, container := containerService(t)
+	deleter := newFakeObjectDeleter()
+	minter := &recordingMinter{}
+	svc.SetBackupCredentials(newTestIssuer(t, minter, deleter))
+	addToContainer(t, svc, container)
+	minted := len(minter.minted())
+	claims := &countingClaimer{}
+	svc.SetOperationClaimer(claims)
+
+	if _, err := svc.AddContainerDatabase(context.Background(), container, addPostgres()); !errors.Is(err, storage.ErrProjectHasDatabase) {
+		t.Fatalf("got %v, want ErrProjectHasDatabase", err)
+	}
+	if taken, _ := claims.counts(); len(minter.minted()) != minted || taken != 0 {
+		t.Fatalf("minted %d more credentials and took %d leases for a refused add", len(minter.minted())-minted, taken)
+	}
+}
+
+func TestTheEarlyCountLeavesOutWhatTheStoreLeavesOut(t *testing.T) {
+	svc, store, _, container := containerService(t)
+	containers := svc.containers.(linkedContainers)
+	replicaContainer := newContainer(t, containers, "org1")
+	rows := map[string][]*domain.DatabaseInstance{
+		container: {
+			{ProjectID: "proj-live", OrgID: "org1", Status: "ACTIVE"},
+			{ProjectID: "proj-going", OrgID: "org1", Status: string(domain.StatusDeleting)},
+			{ProjectID: "proj-purging", OrgID: "org1", Status: string(domain.StatusBackupsPendingDelete)},
+		},
+		replicaContainer: {{ProjectID: "proj-replica", OrgID: "org1", Status: "ACTIVE", Kind: domain.KindReadReplica}},
+	}
+	for id, held := range rows {
+		for _, row := range held {
+			err := containers.Projects.WithV2Writer(context.Background(), func(w storage.ProjectWriter) error {
+				return w.InsertDatabase(context.Background(), row, id)
+			})
+			if err != nil || store.Create(row) != nil {
+				t.Fatalf("seed %s: %v", row.ProjectID, err)
+			}
+		}
+	}
+	for id, want := range map[string]int{container: 1, replicaContainer: 0} {
+		stub, held, err := svc.databasesOf(context.Background(), id)
+		if err != nil || stub != "" || held != want {
+			t.Errorf("%s: stub %q held %d err %v, want %d databases", id, stub, held, err, want)
+		}
 	}
 }

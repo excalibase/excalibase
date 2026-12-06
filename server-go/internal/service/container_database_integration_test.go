@@ -94,7 +94,7 @@ func TestContainerDatabasesOnARealPlatformDatabase(t *testing.T) {
 
 	mock.Calls = nil
 	delete(mock.Namespaces, secondRow.Namespace)
-	if err := svc.createNamespaceOf(context.Background(), secondRow); err != nil {
+	if err := recreateNamespace(svc, secondRow); err != nil {
 		t.Fatalf("recreate: %v", err)
 	}
 	if !slices.Equal(namespaceCalls(mock, "Create"), []string{"CreateDatabaseNamespace:" + secondRow.Namespace + "/" + container.ID}) {
@@ -153,10 +153,65 @@ func TestSecondDatabaseOfALegacyProjectLeavesItsNamespaceAlone(t *testing.T) {
 	}
 	mock.Calls = nil
 	delete(mock.Namespaces, legacyRow.Namespace)
-	if err := svc.createNamespaceOf(context.Background(), legacyRow); err != nil {
+	if err := recreateNamespace(svc, legacyRow); err != nil {
 		t.Fatalf("recreate: %v", err)
 	}
 	if !slices.Equal(namespaceCalls(mock, "Create"), []string{"CreateProjectNamespace:" + legacyRow.Namespace}) {
 		t.Fatalf("calls %v, want the project namespace", mock.Calls)
 	}
+}
+
+func requireLegacyUnchanged(t *testing.T, pg *postgres.Store, mock *k8s.MockClient, legacy *domain.ProvisioningResponse, container *domain.Project, when string) {
+	t.Helper()
+	row, _ := pg.FindByProjectID(legacy.ProjectID)
+	if row == nil || row.Status != rowActive || row.Namespace != legacy.Namespace || !mock.Namespaces[legacy.Namespace] {
+		t.Fatalf("%s: legacy row %+v, want it ACTIVE in its namespace", when, row)
+	}
+	stored, err := pg.FindProject(context.Background(), container.ID)
+	if err != nil || stored.Status != domain.ProjectActive || stored.Namespace != container.Namespace || stored.Name != container.Name {
+		t.Fatalf("%s: container %+v %v, want it as it was (%+v)", when, stored, err, container)
+	}
+}
+
+func TestFailedSecondDatabaseOfALegacyProjectRemovesOnlyItsNamespace(t *testing.T) {
+	pg := pgstore.New(t)
+	svc, mock := containerServiceOn(t, pg, features.MultiDatabase)
+	legacy, err := svc.Provision(context.Background(), domain.ProvisioningRequest{
+		ProjectName: "legacy", OrgID: "org1", OwnerID: testUser1, DBType: domain.PostgreSQL, PostgresVersion: "17"})
+	if err != nil || legacy.Status != rowActive {
+		t.Fatalf("setup: %+v %v", legacy, err)
+	}
+	container, err := pg.ProjectForDatabase(context.Background(), legacy.ProjectID)
+	if err != nil {
+		t.Fatalf("container of the legacy project: %v", err)
+	}
+	legacyUnchanged := func(when string) {
+		t.Helper()
+		requireLegacyUnchanged(t, pg, mock, legacy, container, when)
+	}
+	mock.CRDError = errors.New("cluster rejected")
+
+	failed, err := svc.AddContainerDatabase(context.Background(), container.ID, addPostgres())
+
+	mock.CRDError = nil
+	if err != nil || failed.Status != rowFailed {
+		t.Fatalf("add: %+v %v, want a FAILED second database", failed, err)
+	}
+	own := "DeleteNamespace:org1-" + failed.ProjectID
+	if deleted := namespaceCalls(mock, "DeleteNamespace:"); !slices.Equal(deleted, []string{own}) {
+		t.Fatalf("deleted %v, want only %s", deleted, own)
+	}
+	legacyUnchanged("after the failed add")
+
+	unprotect(t, pg, failed.ProjectID)
+	if err := svc.Deprovision(context.Background(), failed.ProjectID); err != nil {
+		t.Fatalf("delete the failed database: %v", err)
+	}
+	if deleted := slices.Compact(namespaceCalls(mock, "DeleteNamespace:")); !slices.Equal(deleted, []string{own}) {
+		t.Fatalf("deleting the failed database deleted %v, want only %s", deleted, own)
+	}
+	if row, _ := pg.FindByProjectID(failed.ProjectID); row != nil {
+		t.Fatalf("failed row %+v survived its delete", row)
+	}
+	legacyUnchanged("after deleting the failed database")
 }

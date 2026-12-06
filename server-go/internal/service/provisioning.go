@@ -761,21 +761,7 @@ func (s *ProvisioningService) prepareProvisioning(ctx context.Context, req *doma
 		return nil, nil, config.TierConfig{}, err
 	}
 
-	now := &domain.FlexTime{Time: time.Now()}
-	namespace := fmt.Sprintf("%s-%s", req.OrgID, projectRef)
-	inst := &domain.DatabaseInstance{
-		ProjectID:      projectRef,
-		Infra:          domain.NewInfraNames(projectRef),
-		ProjectName:    req.ProjectName,
-		OrgID:          req.OrgID,
-		OwnerID:        req.OwnerID,
-		Tier:           tierType,
-		DeploymentMode: s.deploymentMode(),
-		Namespace:      namespace,
-		Status:         "PROVISIONING",
-		CurrentStage:   domain.StageValidating,
-		CreatedAt:      now,
-	}
+	inst := newDatabaseRow(projectRef, req.ProjectName, req.OrgID, req.OwnerID, tierType, s.deploymentMode())
 	applyDatabaseChoices(inst, *req, tier, major)
 	return inst, prov, tier, nil
 }

@@ -171,7 +171,7 @@ func (p *PostgreSQLProvisioner) SupportedType() domain.DatabaseType {
 }
 
 func (p *PostgreSQLProvisioner) provisionNamespace(ctx context.Context, req domain.ProvisioningRequest, projectID, namespace string) error {
-	if err := p.client.CreateProjectNamespace(ctx, namespace, req.OrgID); err != nil {
+	if err := createBuildNamespace(ctx, p.client, req, namespace); err != nil {
 		return fmt.Errorf("create namespace: %w", err)
 	}
 	if err := p.createBackupStore(ctx, req, projectID, namespace, NewProvisionContext(nil, nil)); err != nil {

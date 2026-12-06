@@ -87,3 +87,15 @@ func TestContainerDatabaseNeverGoesIntoAnExistingNamespace(t *testing.T) {
 		t.Fatalf("got %v, want the two namespace choices refused together", err)
 	}
 }
+
+func TestTheUnrolledBuildFencesAContainerDatabaseNamespaceToo(t *testing.T) {
+	mock := documentDBKube()
+	req := containerDatabaseRequest()
+
+	if err := NewPostgreSQLProvisioner(mock, "").provisionNamespace(context.Background(), req, "dbtwo", "org1-dbtwo"); err != nil {
+		t.Fatalf("provision namespace: %v", err)
+	}
+	if !slices.Contains(mock.Calls, "CreateDatabaseNamespace:org1-dbtwo/"+testContainerID) || calledWithPrefix(mock, "CreateProjectNamespace:") {
+		t.Fatalf("calls %v, want a database namespace of the container", mock.Calls)
+	}
+}

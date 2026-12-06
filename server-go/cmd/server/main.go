@@ -969,7 +969,7 @@ func buildProvisioningService(a provisioningServiceArgs) (*service.ProvisioningS
 	cfg, store, sqlStore, factory := a.cfg, a.store, a.sqlStore, a.factory
 	k8sClient, vc, dockerClientRef, migrationHistory := a.k8sClient, a.vc, a.dockerClientRef, a.migrationHistory
 	var lifecycleClaimer service.ProjectOperationClaimer
-	provSvc := service.NewProvisioningService(store, factory, k8sClient)
+	provSvc := newProvisioningService(store, factory, k8sClient)
 	provSvc.SetOrgGuard(newOrgGuard(store, sqlStore))
 	wireMaintenanceChoices(provSvc, sqlStore)
 	provSvc.SetVault(vc)

@@ -16,22 +16,20 @@ func addToUnknownContainer(svc *service.ProvisioningService) error {
 	return err
 }
 
+// bothStores is a platform store that holds containers, as the Postgres store does.
+type bothStores struct {
+	*fakestore.Instances
+	*fakestore.Projects
+}
+
 func TestProvisioningIsGivenTheContainerStore(t *testing.T) {
-	svc := service.NewProvisioningService(fakestore.NewInstances(), nil, nil)
-	if containerStoreFor(fakestore.NewInstances(), svc) != nil {
-		t.Fatal("a store without containers was wired as one")
-	}
-	if containerStoreFor(fakestore.NewProjects(), nil) != nil {
-		t.Fatal("containers were offered with no provisioning service to add databases to them")
-	}
-	if err := addToUnknownContainer(svc); errors.Is(err, service.ErrProjectNotFound) || err == nil {
-		t.Fatalf("without a container store: %v, want the add refused before any lookup", err)
+	without := newProvisioningService(fakestore.NewInstances(), nil, nil)
+	if err := addToUnknownContainer(without); errors.Is(err, service.ErrProjectNotFound) || err == nil {
+		t.Fatalf("a store without containers: %v, want the add refused before any lookup", err)
 	}
 
-	if containerStoreFor(fakestore.NewProjects(), svc) == nil {
-		t.Fatal("the container store was not wired")
-	}
-	if err := addToUnknownContainer(svc); !errors.Is(err, service.ErrProjectNotFound) {
-		t.Fatalf("with a container store: %v, want the unknown container not found", err)
+	with := newProvisioningService(bothStores{fakestore.NewInstances(), fakestore.NewProjects()}, nil, nil)
+	if err := addToUnknownContainer(with); !errors.Is(err, service.ErrProjectNotFound) {
+		t.Fatalf("a store with containers: %v, want the unknown container not found", err)
 	}
 }
