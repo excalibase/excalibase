@@ -102,7 +102,7 @@ func writeMajorUpgradeError(w http.ResponseWriter, projectID string, err error) 
 		errors.Is(err, service.ErrMajorUpgradeTargetNotOffered):
 		httpError(w, err.Error(), http.StatusBadRequest)
 	case errors.Is(err, service.ErrMajorUpgradeUnsupported), errors.Is(err, service.ErrMajorUpgradeNeedsBackups),
-		errors.Is(err, service.ErrProjectNotActive), errors.Is(err, storage.ErrMajorUpgradeRunning):
+		errors.Is(err, service.ErrProjectNotActive), errors.Is(err, storage.ErrMajorUpgradeRunning), isReplicaRefusal(err):
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrProjectOperationRunning):
 		httpError(w, "another operation is running on this project; try again when it ends", http.StatusConflict)

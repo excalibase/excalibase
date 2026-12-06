@@ -222,6 +222,7 @@ func writeDBEndpointError(w http.ResponseWriter, err error) {
 		errors.Is(err, service.ErrNotForMySQL),
 		errors.Is(err, service.ErrDBAllowListNotChosen),
 		errors.Is(err, service.ErrDBBanDatapath),
+		isReplicaRefusal(err),
 		errors.Is(err, storage.ErrProjectBusy):
 		httpError(w, safeError(err), http.StatusConflict)
 	case errors.Is(err, service.ErrDBEndpointNotObserved),

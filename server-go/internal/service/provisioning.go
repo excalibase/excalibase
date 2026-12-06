@@ -1537,6 +1537,10 @@ func (s *ProvisioningService) deletionSteps(deleteBackups bool) []deletionStep {
 		steps = append(steps, deletionStep{domain.DeletionStepStopBackupSchedule, s.stopBackupSchedule})
 	}
 	steps = append(steps, deletionStep{domain.DeletionStepRevokeNats, s.revokeNatsCredentials})
+	// A replica's access on its source goes before the replica's cluster does, so the source never admits a login for nothing.
+	if _, ok := s.replicaBuilder.(replicaAccessRemover); ok {
+		steps = append(steps, deletionStep{domain.DeletionStepRemoveReplicaAccess, s.removeReplicaAccess})
+	}
 	// On a single host the apps share the database's network, so they go while it stands.
 	if s.workloadTeardown != nil {
 		steps = append(steps, deletionStep{domain.DeletionStepDeleteAppWorkloads, s.teardownAppWorkloads})

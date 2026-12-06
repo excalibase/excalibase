@@ -100,6 +100,8 @@ type inMemoryInstanceStore struct {
 	// findAllErr makes FindAll fail, so callers that cascade over every
 	// project can be tested against a store they cannot read.
 	findAllErr error
+	// findReplicasErr makes FindReplicasOf fail.
+	findReplicasErr error
 }
 
 func (s *inMemoryInstanceStore) Create(inst *domain.DatabaseInstance) error {
@@ -117,6 +119,9 @@ func (s *inMemoryInstanceStore) CreateWithinOrgLimit(inst *domain.DatabaseInstan
 	return nil
 }
 func (s *inMemoryInstanceStore) FindReplicasOf(sourceID string) ([]*domain.DatabaseInstance, error) {
+	if s.findReplicasErr != nil {
+		return nil, s.findReplicasErr
+	}
 	return storage.ReplicasOf(s.insts, sourceID), nil
 }
 func (s *inMemoryInstanceStore) CountOrgProjects(orgID string) (int, error) {

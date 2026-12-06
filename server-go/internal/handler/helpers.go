@@ -203,6 +203,8 @@ func writeProjectCreationError(w http.ResponseWriter, err error) bool {
 		httpError(w, err.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrInvalidCopies), errors.Is(err, service.ErrCopiesNotEnabled):
 		httpError(w, safeError(err), http.StatusBadRequest)
+	case isReplicaRefusal(err):
+		httpError(w, safeError(err), http.StatusConflict)
 	case errors.Is(err, service.ErrDocumentDBNotInstalled):
 		httpError(w, service.ErrDocumentDBNotInstalled.Error(), http.StatusConflict)
 	case errors.Is(err, service.ErrProjectStoreUnavailable):
@@ -329,4 +331,11 @@ func refuseWhileNotServable(w http.ResponseWriter, instances storage.InstanceSto
 	}
 	httpError(w, domain.NotServableReason(inst.Status), http.StatusConflict)
 	return true
+}
+
+// isReplicaRefusal is a request a read replica, or the database it would stream from, cannot take as asked
+// (EXC-956): the caller changes what it asks, so it is a conflict and never a server fault.
+func isReplicaRefusal(err error) bool {
+	return errors.Is(err, service.ErrReplicaReadOnly) || errors.Is(err, service.ErrReplicaNeedsReaderLogin) ||
+		errors.Is(err, service.ErrReplicaNotPublic) || errors.Is(err, service.ErrSourceStreams)
 }

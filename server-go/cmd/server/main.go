@@ -204,6 +204,9 @@ func bootPolicyError(cfg config.AppConfig, sqlStore storage.PlatformStore) error
 	if err := cfg.CheckDBIPv6(); err != nil {
 		return err
 	}
+	if err := cfg.CheckMultiDatabase(); err != nil {
+		return err
+	}
 	if err := creditsBootCheck(cfg); err != nil {
 		return err
 	}
@@ -288,6 +291,7 @@ func runServer(cfg config.AppConfig) {
 	// moment a project is claimed for teardown.
 	provSvc.AddDeletionObserver(fnHandler)
 	provSvc.SetStorageBudget(storageBudget)
+	wireReplicaBuilder(cfg, provSvc, k8sClient)
 	// A project claimed for teardown must not keep an open pool on a database
 	// that is going away.
 	provSvc.AddDeletionObserver(projectDB)
@@ -3023,6 +3027,7 @@ func mountProjectScopedRoutes(r *chi.Mux, cfg config.AppConfig, sqlStore storage
 		r.Use(custommw.TenantContext)
 		r.Use(auth.RequireAuth)
 		r.Use(projectAccess(store, sqlStore, d)...)
+		r.Use(handler.RefuseWorkloadsOnReplica(d.containerReplicas))
 		r.Use(custommw.RequireFunctions(cfg.FunctionsAvailable()))
 		r.Use(d.activity)
 		// Edge functions are a tenant-developer feature (author + deploy via

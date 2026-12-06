@@ -159,6 +159,8 @@ const (
 	// DeletionStepRevokeS3Keys removes the project's S3 access keys (EXC-630).
 	DeletionStepRevokeS3Keys = "REVOKE_S3_KEYS"
 	DeletionStepRevokeNats   = "REVOKE_NATS_CREDENTIALS"
+	// DeletionStepRemoveReplicaAccess takes a read replica's login, pg_hba line and network policy off its source (EXC-956).
+	DeletionStepRemoveReplicaAccess = "REMOVE_REPLICA_ACCESS"
 	// DeletionStepStopBackupSchedule stops a single host's scheduled backups (EXC-593).
 	DeletionStepStopBackupSchedule = "STOP_BACKUP_SCHEDULE"
 	// DeletionStepDeleteAppWorkloads removes a single host's app containers, disks and network (EXC-575).

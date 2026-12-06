@@ -48,6 +48,10 @@ var ErrDBEndpointNotConfigured = errors.New("public database endpoints are not c
 // has no Kubernetes Service behind it to publish.
 var ErrDBEndpointUnsupported = errors.New("public database endpoints are not supported for this project's deployment mode")
 
+// ErrReplicaNotPublic refuses a public port for a read replica. It is reached from inside the cluster only
+// until it takes its source's allow-list, bans and IPv6 rules (EXC-956): its own port would sit outside them.
+var ErrReplicaNotPublic = errors.New("a read replica has no public address yet: it is reached from inside the cluster")
+
 // ErrDBEndpointNotObserved is returned when the Service was asked for, or
 // asked to go away, and was not then seen in that state. The customer's
 // setting is left as it was and the same call retried converges.
@@ -285,6 +289,9 @@ func (s *DBEndpointService) SetPublic(ctx context.Context, projectID string, pub
 	}
 	if !public {
 		return s.disable(ctx, inst)
+	}
+	if inst.IsReadReplica() {
+		return DBEndpointView{}, ErrReplicaNotPublic
 	}
 	if err := s.orgGuard.CheckProject(ctx, projectID); err != nil {
 		return DBEndpointView{}, err

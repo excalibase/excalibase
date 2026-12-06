@@ -2,6 +2,8 @@ package k8s
 
 import (
 	"errors"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
@@ -147,5 +149,29 @@ func TestBuildReadReplicaCluster_RefusesAnIncompleteSource(t *testing.T) {
 	opts.Cluster.Tier.CPU = ""
 	if _, err := BuildReadReplicaCluster(opts); !errors.Is(err, ErrTierSizingIncomplete) {
 		t.Errorf("tier error = %v", err)
+	}
+}
+
+func TestBuildReadReplicaCluster_OnlyTheReadOnlyLoginMayConnectWithAPassword(t *testing.T) {
+	obj, err := BuildReadReplicaCluster(replicaOpts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, _, _ := unstructured.NestedStringSlice(obj.Object, "spec", "postgresql", "pg_hba")
+	for _, line := range lines {
+		fields := strings.Fields(line)
+		if len(fields) >= 5 && fields[2] == "app" && fields[len(fields)-1] == "scram-sha-256" {
+			t.Errorf("the owner login is open on a replica: %q", line)
+		}
+	}
+	if !slices.Contains(lines, "host all app all reject") {
+		t.Errorf("the owner is not refused by name: %v", lines)
+	}
+	reader := false
+	for _, line := range lines {
+		reader = reader || (strings.Contains(line, "excalibase_reader") && strings.HasSuffix(line, "scram-sha-256"))
+	}
+	if !reader {
+		t.Errorf("the read-only login is not admitted: %v", lines)
 	}
 }
