@@ -533,7 +533,7 @@ func (h *OrgHandler) UpdateOrgMemberRole(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	member := storage.MemberChange{OrgID: orgID, ActorID: user.ID, UserID: chi.URLParam(r, "userId")}
+	member := memberChange(r, orgID, user.ID)
 	if err := h.orgStore.UpdateOrgMemberRole(r.Context(), member, req.Role); err != nil {
 		writeOrgMemberChangeError(w, err, "failed to update role")
 		return
@@ -553,7 +553,7 @@ func (h *OrgHandler) RemoveOrgMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	member := storage.MemberChange{OrgID: orgID, ActorID: user.ID, UserID: chi.URLParam(r, "userId")}
+	member := memberChange(r, orgID, user.ID)
 	if err := h.orgStore.RemoveOrgMember(r.Context(), member); err != nil {
 		writeOrgMemberChangeError(w, err, "failed to remove member")
 		return
