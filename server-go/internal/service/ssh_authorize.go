@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"errors"
 	"log"
+	"net/netip"
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
@@ -75,8 +77,13 @@ type SSHAuthorizer struct {
 	now      func() time.Time
 }
 
-func NewSSHAuthorizer(facts SSHTunnelFacts, bans ProjectBans, dbSuffix string) *SSHAuthorizer {
-	return &SSHAuthorizer{facts: facts, bans: bans, dbSuffix: dbSuffix, now: time.Now}
+// NewSSHAuthorizer refuses to be built without a way to read state or bans:
+// a missing check must stop the server, not pass silently.
+func NewSSHAuthorizer(facts SSHTunnelFacts, bans ProjectBans, dbSuffix string) (*SSHAuthorizer, error) {
+	if facts == nil || bans == nil {
+		return nil, errors.New("ssh authorizer: the state reader and the ban list are both required")
+	}
+	return &SSHAuthorizer{facts: facts, bans: bans, dbSuffix: dbSuffix, now: time.Now}, nil
 }
 
 // sshRefusal is a reason on its way out of a check; "" means the check passed.
@@ -88,6 +95,9 @@ const sshPassed sshRefusal = ""
 // named, then whether they belong to it, and only then anything about the
 // project itself, so a non-member reads nothing of a project's state.
 func (a *SSHAuthorizer) Authorize(ctx context.Context, req SSHAuthorizeRequest) domain.SSHDecision {
+	if _, err := netip.ParseAddr(req.ClientIP); err != nil {
+		return domain.SSHDecision{Reason: domain.SSHDenyForbidden}
+	}
 	key, refusal := a.usableKey(ctx, req.KeyID)
 	if refusal != sshPassed {
 		return domain.SSHDecision{Reason: refusal}
@@ -116,7 +126,7 @@ func (a *SSHAuthorizer) usableKey(ctx context.Context, keyID string) (*SSHKeySta
 	if err != nil {
 		return nil, unreadable("key", err)
 	}
-	if key == nil || key.ID != keyID || !domain.SSHKeyUsableAt(a.now(), key.ExpiresAt, key.RevokedAt) {
+	if key == nil || key.ID != keyID || key.UserID == "" || !domain.SSHKeyUsableAt(a.now(), key.ExpiresAt, key.RevokedAt) {
 		return nil, domain.SSHDenyForbidden
 	}
 	user, err := a.facts.TunnelUser(ctx, key.UserID)
