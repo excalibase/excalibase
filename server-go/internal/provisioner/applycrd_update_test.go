@@ -39,7 +39,7 @@ func TestPostgreSQLConfigureBackup_ReplacesAnExistingSchedule(t *testing.T) {
 	if err := prov.ConfigureBackup(ctx, pauseTestNS, pauseTestProject, secondNightly, 7); err != nil {
 		t.Fatalf("second ConfigureBackup: %v", err)
 	}
-	if second := storedSpecField(t, mock, pauseScheduleKey, "schedule"); second == first {
+	if storedSpecField(t, mock, pauseScheduleKey, "schedule") == first {
 		t.Fatalf("the schedule stayed %q", first)
 	}
 }
@@ -87,7 +87,7 @@ func TestMySQLAttachBackups_ReplacesAnExistingPolicy(t *testing.T) {
 	if err := prov.AttachBackups(ctx, opts); err != nil {
 		t.Fatalf("AttachBackups on an existing policy: %v", err)
 	}
-	if after := storedSpecField(t, mock, policyKey, "schedule"); after == before {
+	if storedSpecField(t, mock, policyKey, "schedule") == before {
 		t.Fatalf("the policy schedule stayed %q", before)
 	}
 }
