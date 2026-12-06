@@ -107,6 +107,9 @@ func (n InfraNames) PublicDBIngressPolicy() string {
 // MySQLCluster is the MOCO cluster name.
 func (n InfraNames) MySQLCluster() string { return required(n.ClusterName) + "-mysql" }
 
+// MySQLPrimaryService is the read-write Service MOCO points at the primary.
+func (n InfraNames) MySQLPrimaryService() string { return "moco-" + n.MySQLCluster() + "-primary" }
+
 // MySQLReadPublicService is the public Service of a MySQL database's replicas.
 func (n InfraNames) MySQLReadPublicService() string {
 	return required(n.HostLabel) + "-mysql-read-public"

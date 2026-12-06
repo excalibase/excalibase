@@ -95,7 +95,7 @@ func MySQLPodSelector(names domain.InfraNames) string {
 
 // MySQLPrimaryHost is the read-write Service MOCO points at the primary.
 func MySQLPrimaryHost(names domain.InfraNames, namespace string) string {
-	return fmt.Sprintf("moco-%s-primary.%s.svc.cluster.local", names.MySQLCluster(), namespace)
+	return fmt.Sprintf("%s.%s.svc.cluster.local", names.MySQLPrimaryService(), namespace)
 }
 
 // MySQLReplicaHost is the read-only Service over the replicas.

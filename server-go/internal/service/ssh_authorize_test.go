@@ -191,12 +191,16 @@ func TestSSHAuthorize_DecisionTable(t *testing.T) {
 
 func TestSSHAuthorize_AllowedVariants(t *testing.T) {
 	cases := map[string]func(w *sshWorld, req *SSHAuthorizeRequest){
-		"admin":                      func(w *sshWorld, _ *SSHAuthorizeRequest) { w.role = domain.OrgRoleAdmin },
-		"owner":                      func(w *sshWorld, _ *SSHAuthorizeRequest) { w.role = domain.OrgRoleOwner },
-		"the bare id":                func(_ *sshWorld, r *SSHAuthorizeRequest) { r.Host = sshOpenProject },
-		"key expiring later":         func(w *sshWorld, _ *SSHAuthorizeRequest) { w.key.ExpiresAt = timeAt(time.Second) },
-		"allow-list set to any":      func(w *sshWorld, _ *SSHAuthorizeRequest) { w.allow = domain.DBSourceAllowList{Access: domain.DBSourceAccessAny} },
-		"inside the allow-list":      func(w *sshWorld, _ *SSHAuthorizeRequest) { w.allow = domain.DBSourceAllowList{Access: domain.DBSourceAccessListed, Sources: []string{"203.0.113.0/24"}} },
+		"admin":              func(w *sshWorld, _ *SSHAuthorizeRequest) { w.role = domain.OrgRoleAdmin },
+		"owner":              func(w *sshWorld, _ *SSHAuthorizeRequest) { w.role = domain.OrgRoleOwner },
+		"the bare id":        func(_ *sshWorld, r *SSHAuthorizeRequest) { r.Host = sshOpenProject },
+		"key expiring later": func(w *sshWorld, _ *SSHAuthorizeRequest) { w.key.ExpiresAt = timeAt(time.Second) },
+		"allow-list set to any": func(w *sshWorld, _ *SSHAuthorizeRequest) {
+			w.allow = domain.DBSourceAllowList{Access: domain.DBSourceAccessAny}
+		},
+		"inside the allow-list": func(w *sshWorld, _ *SSHAuthorizeRequest) {
+			w.allow = domain.DBSourceAllowList{Access: domain.DBSourceAccessListed, Sources: []string{"203.0.113.0/24"}}
+		},
 		"outside, with ignore ticked": func(w *sshWorld, _ *SSHAuthorizeRequest) {
 			w.allow = domain.DBSourceAllowList{Access: domain.DBSourceAccessListed, Sources: []string{"198.51.100.0/24"}}
 			w.tunnel.IgnoresAllowList = true
