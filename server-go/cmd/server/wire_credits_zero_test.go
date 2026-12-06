@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -221,12 +220,12 @@ func TestNothingStartsOffTheCloudOrWithoutTheLedger(t *testing.T) {
 }
 
 func TestTheZeroRulesAreStartedAtBootAfterTheMeter(t *testing.T) {
-	body, err := os.ReadFile("main.go")
+	body, err := readWiringSource()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(body), "defer startCreditZero(cfg, sqlStore, deps, pauseSvc)()") {
-		t.Error("main.go never starts the $0 rules")
+		t.Error("the wiring source never starts the $0 rules")
 	}
 }
 

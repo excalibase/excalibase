@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -73,13 +72,13 @@ func TestTrustRoutesAreMountedBehindTheFlagAndAuth(t *testing.T) {
 
 // The one registered GitHub callback must reach verification; production wiring sets it.
 func TestProductionHandsGitHubVerificationCallbacksToTheVerifyHandler(t *testing.T) {
-	raw, err := os.ReadFile("main.go")
+	raw, err := readWiringSource()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"oauth.SetVerifyCallback(verify.Callback)", "mountTrustRoutes(r, d)", "trustVerifyHandler:    trustVerify,"} {
 		if !strings.Contains(string(raw), want) {
-			t.Errorf("main.go does not contain %q", want)
+			t.Errorf("the wiring source does not contain %q", want)
 		}
 	}
 }

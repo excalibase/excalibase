@@ -2,7 +2,6 @@ package main
 
 import (
 	"database/sql"
-	"os"
 	"strings"
 	"testing"
 
@@ -17,9 +16,9 @@ import (
 // A deploy whose rollout watch died with its replica only ends if the sweep
 // that resumes it is started at boot.
 func TestAppRolloutSweeper_StartedAtBoot(t *testing.T) {
-	body, err := os.ReadFile("main.go")
+	body, err := readWiringSource()
 	if err != nil {
-		t.Fatalf("read main.go: %v", err)
+		t.Fatalf("read the wiring source: %v", err)
 	}
 	if !strings.Contains(string(body), "startAppRolloutSweeper(cfg, sqlStore, deps.appDeploySvc)") {
 		t.Error("the app rollout sweeper is never started")
@@ -48,9 +47,9 @@ func TestWireAppLifecycle_AcceptsMissingPieces(t *testing.T) {
 
 // A deleted project's app rows must go with it; without this wiring they outlive it.
 func TestProjectDeletion_RemovesAppsWhenWired(t *testing.T) {
-	body, err := os.ReadFile("main.go")
+	body, err := readWiringSource()
 	if err != nil {
-		t.Fatalf("read main.go: %v", err)
+		t.Fatalf("read the wiring source: %v", err)
 	}
 	if !strings.Contains(string(body), "provSvc.SetAppPurger(apphost.NewPostgresAppStore(pg.DB()))") {
 		t.Error("project deletion is not wired to remove the project's apps")

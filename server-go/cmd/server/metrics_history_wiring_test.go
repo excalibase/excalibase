@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"os"
 	"runtime"
 	"strings"
 	"testing"
@@ -103,9 +102,9 @@ func TestMetricsHistoryWiringNeedsTheTables(t *testing.T) {
 
 // A pod without limits is measured against its tier's row, not a built-in guess.
 func TestMetricsReadTierLimitsFromTheTierRows(t *testing.T) {
-	body, err := os.ReadFile("main.go")
+	body, err := readWiringSource()
 	if err != nil {
-		t.Fatalf("read main.go: %v", err)
+		t.Fatalf("read the wiring source: %v", err)
 	}
 	if !strings.Contains(string(body), "metricsSvc.SetTierLimits(provSvc.TierConfig)") {
 		t.Error("metrics never learn the tier rows")

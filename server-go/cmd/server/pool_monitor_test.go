@@ -2,7 +2,6 @@ package main
 
 import (
 	"database/sql"
-	"os"
 	"strings"
 	"testing"
 
@@ -72,7 +71,7 @@ func TestPoolHeartbeatsUseTheProbeConnectionNotTheRequestPool(t *testing.T) {
 
 // main must hand the monitor the mailer, or the notifier above never exists.
 func TestMainStartsThePoolMonitorWithTheMailer(t *testing.T) {
-	body, err := os.ReadFile("main.go")
+	body, err := readWiringSource()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -14,9 +13,9 @@ import (
 
 // Auto-deploy (EXC-542) only happens if the watcher is started at boot.
 func TestImageWatcher_StartedAtBoot(t *testing.T) {
-	body, err := os.ReadFile("main.go")
+	body, err := readWiringSource()
 	if err != nil {
-		t.Fatalf("read main.go: %v", err)
+		t.Fatalf("read the wiring source: %v", err)
 	}
 	if !strings.Contains(string(body), "startImageWatcher(cfg, deps.features, sqlStore, deps.appDeploySvc)") {
 		t.Error("the image watcher is never started")

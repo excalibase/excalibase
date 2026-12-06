@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"os"
 	"strings"
 	"testing"
 
@@ -17,13 +16,13 @@ import (
 
 // EXC-839: the guard and the digest pin are wired at boot, and only the flags start them.
 func TestCrashGuard_StartedAtBootAndPinFlagsHandedToDeploys(t *testing.T) {
-	body, err := os.ReadFile("main.go")
+	body, err := readWiringSource()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"startCrashGuard(cfg, sqlStore, store, k8sClient, deps)", "appDeploySvc.SetFeatureFlags(cfg.Features())"} {
 		if !strings.Contains(string(body), want) {
-			t.Errorf("main.go never calls %s", want)
+			t.Errorf("the wiring source never calls %s", want)
 		}
 	}
 }

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"strings"
 	"testing"
 
@@ -66,9 +65,9 @@ func TestFunctionCronAdvisoryKeyIsDistinct(t *testing.T) {
 // Pause is the transition that costs most: the database is down for as long
 // as the project stays paused, so the pool cache has to hear about it.
 func TestPauseServiceEvictsTheProjectPool(t *testing.T) {
-	body, err := os.ReadFile("main.go")
+	body, err := readWiringSource()
 	if err != nil {
-		t.Fatalf("read main.go: %v", err)
+		t.Fatalf("read the wiring source: %v", err)
 	}
 	if !strings.Contains(string(body), "pauseSvc.AddStatusObserver(projectDB)") {
 		t.Error("a pause leaves the project's database pool open")

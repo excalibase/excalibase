@@ -6,7 +6,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -320,7 +319,7 @@ func TestServeUntilStopped_ReleasesWhatItHoldsAfterTheRequestsFinish(t *testing.
 }
 
 func TestStartServerReleasesTheDeployClaimsOfTheService(t *testing.T) {
-	body, err := os.ReadFile("main.go")
+	body, err := readWiringSource()
 	if err != nil {
 		t.Fatal(err)
 	}

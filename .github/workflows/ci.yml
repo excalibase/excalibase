@@ -226,6 +226,34 @@ jobs:
           bash tests/migration-compat-selftest.sh
           BASE_REF=origin/${{ github.base_ref }} bash tests/migration-compat-test.sh
 
+  go-file-size:
+    name: Go file size
+    runs-on: ubuntu-24.04
+    steps:
+      # Depth 2: on a pull request HEAD is the merge commit and HEAD^1 the branch it goes into.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+      # A Go file may not pass 800 lines; the ones that already do are listed in
+      # scripts/go-file-size-exceptions.txt and may only shrink (EXC-903).
+      # On a pull request the listed sizes are also read from the merge commit's first parent, so an
+      # entry cannot be added or raised to get past the check.
+      - name: No Go file grows past 800 lines
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          bash scripts/check-go-file-size.test.sh
+          base_file=""
+          if [ "$EVENT" = pull_request ]; then
+            # Fail closed: on a pull request HEAD must be the merge commit; only a base without the file skips the comparison.
+            git rev-parse --verify --quiet HEAD^2 >/dev/null || { echo "::error::HEAD is not a merge commit; cannot read the base exceptions"; exit 1; }
+            if git cat-file -e HEAD^1:scripts/go-file-size-exceptions.txt 2>/dev/null; then
+              base_file="$RUNNER_TEMP/base-go-file-size-exceptions.txt"
+              git show HEAD^1:scripts/go-file-size-exceptions.txt >"$base_file"
+            fi
+          fi
+          bash scripts/check-go-file-size.sh scripts/go-file-size-exceptions.txt $base_file
+
   release-tags:
     name: Release tag plan
     needs: changes

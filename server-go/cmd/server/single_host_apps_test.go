@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -88,13 +87,13 @@ func TestVerifyAppRuntime_DockerModeIsCheckedByTheSingleHostRuntime(t *testing.T
 }
 
 func TestSingleHostAppsWiredAtBoot(t *testing.T) {
-	body, err := os.ReadFile("main.go")
+	body, err := readWiringSource()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"buildSingleHostAppRuntime(", "appRuntimeFor(", "appRenderOptions(cfg)", "startSingleHostReconcile(singleHostApps)"} {
 		if !strings.Contains(string(body), want) {
-			t.Errorf("main.go never calls %s", want)
+			t.Errorf("the wiring source never calls %s", want)
 		}
 	}
 }
