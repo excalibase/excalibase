@@ -84,8 +84,25 @@ func writeWhole(path string, body []byte, mode fs.FileMode) error {
 		temp.Close()
 		return err
 	}
+	// Synced before the rename and the directory after it: a power cut leaves the old file or the whole new one.
+	if err := temp.Sync(); err != nil {
+		temp.Close()
+		return err
+	}
 	if err := temp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(temp.Name(), path)
+	if err := os.Rename(temp.Name(), path); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(path))
+}
+
+func syncDir(dir string) error {
+	handle, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer handle.Close()
+	return handle.Sync()
 }

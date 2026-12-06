@@ -522,8 +522,9 @@ The platform's own registry holds the images it builds from git, as on
 Kubernetes: [zot](https://zotregistry.dev), pinned by digest, in
 `compose.app-registry.yaml`. It is off unless the install asks for it, and
 nothing builds or pulls from it yet: app git builds on a single host are not
-offered until a later release. Docker only (amd64); rootless Podman cannot
-mount its disk, so `init.sh --app-registry` refuses there.
+offered until a later release. Docker on x86_64 only so far: `init.sh
+--app-registry` refuses on rootless Podman (planned next) and on another
+architecture (the pinned image is amd64).
 
 ```bash
 # As root, once: a 20 GB disk of its own, so built images cannot fill this host's disk.
@@ -541,18 +542,29 @@ after `compose.app-disks.yaml` if that is there), and `docker compose up -d`.
 
 - **Who reaches it.** Only provisioning, on an internal network the two share
   (`excalibase-registry`). No port is published, the engine proxy admits no
-  tenant container to that network, and the host firewall guards its bridge.
+  tenant container to that network, and the host firewall guards its bridge
+  and gives the tenants' bridge no pass to its subnet
+  (`HOST_FIREWALL_CLOSED_NETWORKS`), so the fence does not rest on Docker's
+  own isolation between bridges.
 - **Who may push or pull.** Nobody without a token: zot takes only tokens
-  signed with a key the `app-registry-setup` one-shot makes on first start and
+  signed with a key the `app-registry-key` one-shot makes on first start and
   keeps in the volume `excalibase-platform-app-registry-key`, which
   provisioning alone mounts. zot holds the public half only. Removing that
   volume makes a new key and retires every project's pull credential.
 - **Where images live.** On the mount `app-registry-disk.sh` makes: a file
   (`<root>.img`, sparse) holding an ext4 filesystem of the size given, mounted
-  `nosuid,nodev,noexec`. The registry cannot grow past it. Docker starts only
-  after the mount, and the one-shot refuses to start zot when the mount is
-  missing. To grow it: stop the registry, unmount, `truncate -s <size> <root>.img`,
-  `e2fsck -f <root>.img`, `resize2fs <root>.img`, mount again.
+  `nosuid,nodev,noexec`. The registry cannot grow past it. The directory
+  above it must be root's and writable by nobody else. Docker waits for the
+  mount at boot but starts without it: if the disk does not mount (a damaged
+  file, say), the `app-registry-disk` one-shot keeps zot down and everything
+  else runs; the bare mount point is root's, so zot could not write there
+  anyway. On an SELinux host the disk is mounted into the containers with `:z`.
+- **Taking it out.** `sudo ./app-registry-disk.sh --remove` unmounts the disk
+  and removes the mount unit and Docker's ordering after it (or the fstab
+  line). `<root>.img` and its images stay; delete the file to free the space.
+  Run the script again to mount the same file back. To grow it: stop the
+  registry, `--remove`, `truncate -s <size> <root>.img`, `e2fsck -f <root>.img`,
+  `resize2fs <root>.img`, then run the script again.
 - **Back up** the key volume with the rest of the platform's volumes. The
   images can be rebuilt from git; the disk need not be copied.
 

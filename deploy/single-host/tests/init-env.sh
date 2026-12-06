@@ -270,11 +270,11 @@ fi
 if registry_init badreg.env --app-registry --app-registry-root '/srv/a b' >/dev/null 2>&1; then
   fail "a registry root with a space was accepted"
 fi
-registry_init registry.env --app-registry >/dev/null || fail "--app-registry refused with its disk mounted"
+HOST_ARCH=x86_64 registry_init registry.env --app-registry >/dev/null || fail "--app-registry refused with its disk mounted"
 grep -qx 'APP_REGISTRY_ROOT=/var/lib/excalibase-app-registry' "$WORK/registry.env" || fail "the registry disk is not written"
 grep -qx 'COMPOSE_FILE=compose.yaml:compose.app-registry.yaml' "$WORK/registry.env" || fail "the app registry file is not turned on"
 ! grep -q '^FEATURE_APPGITBUILDS' "$WORK/registry.env" || fail "--app-registry turned app git builds on"
-registry_init both.env --apps --app-sandbox none --app-registry --app-registry-root /srv/registry >/dev/null || fail "--apps with --app-registry refused"
+HOST_ARCH=x86_64 registry_init both.env --apps --app-sandbox none --app-registry --app-registry-root /srv/registry >/dev/null || fail "--apps with --app-registry refused"
 grep -qx 'COMPOSE_FILE=compose.yaml:compose.app-disks.yaml:compose.app-registry.yaml' "$WORK/both.env" || fail "apps and the registry are not both turned on"
 [ "$(grep -c '^COMPOSE_FILE=' "$WORK/both.env")" = 1 ] || fail "COMPOSE_FILE is written twice"
 grep -qx 'APP_REGISTRY_ROOT=/srv/registry' "$WORK/both.env" || fail "--app-registry-root is not written"
@@ -283,6 +283,13 @@ if UNPRIVILEGED_PORT_START=80 CGROUP_CONTROLLERS="cpu memory pids" sh "$DIR/../i
   fail "--app-registry was accepted on rootless Podman, which cannot mount its capped disk"
 fi
 grep -q 'Docker' "$WORK/pmreg.err" || fail "the Podman refusal does not say the registry needs Docker"
+# zot's pinned image is amd64 alone: another architecture is told at install, not by a container that cannot start.
+if HOST_ARCH=aarch64 registry_init armreg.env --app-registry >/dev/null 2>"$WORK/armreg.err"; then
+  fail "--app-registry was accepted on aarch64, which the registry's image does not run on"
+fi
+grep -q 'x86_64' "$WORK/armreg.err" || fail "the refusal does not name the architecture: $(cat "$WORK/armreg.err")"
+[ ! -e "$WORK/armreg.env" ] || fail "an .env was written for a refused architecture"
+HOST_ARCH=aarch64 registry_init arm.env >/dev/null || fail "an install without the registry was refused on aarch64"
 [ ! -e "$WORK/pmreg.env" ] || fail "an .env was written for a refused Podman registry"
 
 # EXC-682: per-app user ranges are auto unless chosen, and only three values are accepted.

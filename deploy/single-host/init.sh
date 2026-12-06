@@ -48,7 +48,7 @@
 # --app-disk-root DIR: on Docker, where apps' disks are kept, a mount made by ./app-disk-root.sh (default
 # /var/lib/excalibase-app-disks); --apps refuses to write .env without it. Podman needs none.
 # --app-registry: the registry of the images the platform builds from git (compose.app-registry.yaml): zot,
-# reached by provisioning alone and never published. Docker only. Its images live on a disk of a fixed
+# reached by provisioning alone and never published. Docker on x86_64 only so far. Its images live on a disk of a fixed
 # size, a mount made by ./app-registry-disk.sh (default /var/lib/excalibase-app-registry, --app-registry-root);
 # this refuses to write .env without it. Nothing builds until FEATURE_APPGITBUILDS is on.
 # --app-userns: how apps on rootless Podman, run with --app-sandbox none, are kept from each
@@ -331,7 +331,12 @@ case $app_registry_root in
 esac
 if [ -n "$app_registry" ]; then
   if [ "$engine" != docker ]; then
-    echo "init.sh: --app-registry needs Docker: its images live on a disk of a fixed size that rootless Podman cannot mount" >&2
+    echo "init.sh: --app-registry runs on Docker only so far: rootless Podman's turn comes with the next release" >&2
+    exit 1
+  fi
+  arch=${HOST_ARCH:-$(uname -m)}
+  if [ "$arch" != x86_64 ]; then
+    echo "init.sh: --app-registry needs an x86_64 host: the registry's pinned image does not run on $arch" >&2
     exit 1
   fi
   options=$(findmnt -n --mountpoint "$app_registry_root" -o OPTIONS 2>/dev/null || true)

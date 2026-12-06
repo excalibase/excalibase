@@ -28,9 +28,10 @@ def mounts(name):
     return {v.get("target"): v for v in services[name].get("volumes") or []}
 
 
-zot, setup, prov = services.get("app-registry"), services.get("app-registry-setup"), services["provisioning"]
-if not zot or not setup:
-    sys.exit("no app-registry or no app-registry-setup service")
+zot, keys, disk_check, prov = services.get("app-registry"), services.get("app-registry-key"), services.get("app-registry-disk"), services["provisioning"]
+if not zot or not keys or not disk_check:
+    sys.exit("no app-registry, app-registry-key or app-registry-disk service")
+one_shots = {"app-registry-key": keys, "app-registry-disk": disk_check}
 zot_conf = json.loads((root / "deploy/single-host/app-registry/config.json").read_text())
 
 # The image is the one the chart runs and the integration tests prove tokens against, by digest.
@@ -47,11 +48,17 @@ if nets("app-registry") != {"registry"}:
 members = {n for n, s in services.items() if "registry" in (s.get("networks") or {})}
 if members != {"app-registry", "provisioning"}:
     failures.append(f"registry network members {sorted(members)}, want app-registry and provisioning")
-for name in ("app-registry", "app-registry-setup"):
-    if services[name].get("ports"):
-        failures.append(f"{name} publishes ports")
-if setup.get("network_mode") != "none":
-    failures.append(f"app-registry-setup network_mode {setup.get('network_mode')!r}, want none")
+if zot.get("ports"):
+    failures.append("app-registry publishes ports")
+for name, one_shot in one_shots.items():
+    if one_shot.get("ports") or one_shot.get("network_mode") != "none":
+        failures.append(f"{name} has a network or a published port")
+    if "ALL" not in (one_shot.get("cap_drop") or []) or one_shot.get("cap_add") or "no-new-privileges:true" not in (one_shot.get("security_opt") or []):
+        failures.append(f"{name} keeps capabilities")
+    if one_shot.get("restart") != "no" or not one_shot.get("read_only"):
+        failures.append(f"{name} is not a read-only one-shot")
+    if one_shot.get("image") != prov.get("image"):
+        failures.append(f"{name} does not run the release's own image")
 
 # Tenant containers never join it: the proxy admits neither its name nor its prefix, and the firewall guards its bridge.
 proxy_env = services["engine-proxy"]["environment"]
@@ -61,6 +68,8 @@ if net.get("name") not in proxy_env.get("PROXY_BRIDGE_NETWORKS", "").split(","):
     failures.append("the engine proxy does not name the registry network's bridge")
 if net.get("name") not in services["host-firewall"]["environment"].get("HOST_FIREWALL_NETWORKS", "").split(","):
     failures.append("the host firewall does not guard the registry network's bridge")
+if net.get("name") not in services["host-firewall"]["environment"].get("HOST_FIREWALL_CLOSED_NETWORKS", "").split(","):
+    failures.append("the host firewall lets the tenants' bridge forward to the registry network")
 
 # Hardened: no root, no capabilities, a read-only root, bounded memory and processes.
 if zot.get("user") != "1000:1000" or not zot.get("read_only") or "ALL" not in (zot.get("cap_drop") or []) \
@@ -68,38 +77,43 @@ if zot.get("user") != "1000:1000" or not zot.get("read_only") or "ALL" not in (z
     failures.append("app-registry is not an unprivileged read-only container")
 if not zot.get("mem_limit") or not zot.get("pids_limit"):
     failures.append("app-registry has no memory or pids limit")
-if zot.get("restart") != "unless-stopped" or setup.get("restart") != "no":
-    failures.append("app-registry must restart and its setup must be a one-shot")
-if "ALL" not in (setup.get("cap_drop") or []) or setup.get("cap_add") or "no-new-privileges:true" not in (setup.get("security_opt") or []):
-    failures.append("app-registry-setup keeps capabilities")
+if zot.get("restart") != "unless-stopped":
+    failures.append("app-registry does not restart")
 
 # The signing key: made by the release's own binary, kept from zot, read-only to provisioning.
 key_volume, public_volume = "app_registry_key", "app_registry_public"
 for key in (key_volume, public_volume):
     if not (volumes.get(key) or {}).get("name", "").startswith("excalibase-platform-app-registry-"):
         failures.append(f"volume {key} is not named excalibase-platform-app-registry-*")
-if setup.get("image") != prov.get("image"):
-    failures.append("app-registry-setup does not run the release's own image")
-command = " ".join(setup.get("entrypoint") or []) + " " + " ".join(setup.get("command") or [])
-if "app-registry keys" not in command or "apk" in command:
-    failures.append(f"app-registry-setup does not make the key with the release binary: {command!r}")
-if ".excalibase-registry-disk" not in command:
-    failures.append("app-registry-setup does not refuse a registry disk that is not mounted")
-setup_mounts, zot_mounts, prov_mounts = mounts("app-registry-setup"), mounts("app-registry"), mounts("provisioning")
-if {v.get("source") for v in setup_mounts.values()} != {key_volume, public_volume, DISK}:
-    failures.append(f"app-registry-setup mounts {sorted(str(v.get('source')) for v in setup_mounts.values())}")
-if any(v.get("source") == DISK and not v.get("read_only") for v in setup_mounts.values()):
-    failures.append("app-registry-setup can write the registry disk")
+if (keys.get("entrypoint") or [])[:3] != ["/bin/excalibase-provisioning", "app-registry", "keys"]:
+    failures.append(f"app-registry-key does not make the key with the release binary: {keys.get('entrypoint')!r}")
+if ".excalibase-registry-disk" not in " ".join(disk_check.get("entrypoint") or []):
+    failures.append("app-registry-disk does not refuse a registry disk that is not mounted")
+key_mounts, check_mounts, zot_mounts, prov_mounts = mounts("app-registry-key"), mounts("app-registry-disk"), mounts("app-registry"), mounts("provisioning")
+if {v.get("source") for v in key_mounts.values()} != {key_volume, public_volume}:
+    failures.append(f"app-registry-key mounts {sorted(str(v.get('source')) for v in key_mounts.values())}, want the two key volumes alone")
+if [v.get("source") for v in check_mounts.values()] != [DISK] or not all(v.get("read_only") for v in check_mounts.values()):
+    failures.append("app-registry-disk does not mount the registry disk alone, read-only")
+if any(v.get("source") == key_volume for v in check_mounts.values()):
+    failures.append("the disk check mounts the signing key")
+# A missing disk takes down the registry, never provisioning: only zot waits for the disk check.
+if "app-registry-disk" in (prov.get("depends_on") or {}):
+    failures.append("provisioning waits for the registry's disk")
+# An SELinux host lets a container touch the disk only with its label.
+for name, mount in (("app-registry-disk", check_mounts.get("/registry-disk")), ("app-registry", zot_mounts.get("/var/lib/registry"))):
+    if ((mount or {}).get("bind") or {}).get("selinux") != "z":
+        failures.append(f"{name} mounts the registry disk without an SELinux label (:z)")
 if any(v.get("source") == key_volume for v in zot_mounts.values()):
     failures.append("zot mounts the signing key")
 key_file = prov["environment"].get("APP_REGISTRY_TOKEN_KEY_FILE", "")
 key_mount = [v for t, v in prov_mounts.items() if v.get("source") == key_volume and key_file.startswith(t + "/")]
 if len(key_mount) != 1 or not key_mount[0].get("read_only"):
     failures.append(f"provisioning does not read {key_file!r} from the key volume read-only")
-if (prov.get("depends_on") or {}).get("app-registry-setup", {}).get("condition") != "service_completed_successfully":
+if (prov.get("depends_on") or {}).get("app-registry-key", {}).get("condition") != "service_completed_successfully":
     failures.append("provisioning starts before the key exists")
-if (zot.get("depends_on") or {}).get("app-registry-setup", {}).get("condition") != "service_completed_successfully":
-    failures.append("zot starts before its disk is checked and its key's public half exists")
+for needed in one_shots:
+    if (zot.get("depends_on") or {}).get(needed, {}).get("condition") != "service_completed_successfully":
+        failures.append(f"zot starts before {needed} has finished")
 
 # zot: tokens only, signed by provisioning, for the name provisioning's images carry.
 http = zot_conf.get("http") or {}

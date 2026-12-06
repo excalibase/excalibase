@@ -14,8 +14,10 @@ registry_key_sum() { $DOCKER exec excalibase-provisioning sha256sum /var/lib/exc
 app_registry_journey() {
   local out code ip reach ports sum disk held
   echo "== app registry"
-  [ "$($DOCKER inspect excalibase-app-registry-setup --format '{{.State.ExitCode}}' 2>/dev/null)" = 0 ] \
-    && ok "the registry's key was made by the one-shot" || ko "app-registry-setup: $($DOCKER logs excalibase-app-registry-setup 2>&1 | tail -3)"
+  [ "$($DOCKER inspect excalibase-app-registry-key --format '{{.State.ExitCode}}' 2>/dev/null)" = 0 ] \
+    && ok "the registry's key was made by the one-shot" || ko "app-registry-key: $($DOCKER logs excalibase-app-registry-key 2>&1 | tail -3)"
+  [ "$($DOCKER inspect excalibase-app-registry-disk --format '{{.State.ExitCode}}' 2>/dev/null)" = 0 ] \
+    && ok "the registry's disk was found mounted before zot started" || ko "app-registry-disk: $($DOCKER logs excalibase-app-registry-disk 2>&1 | tail -3)"
   for _ in $(seq 30); do [ "$(registry_code '' /v2/)" = 401 ] && break; sleep 2; done
 
   out=$(registry_check)
@@ -56,12 +58,11 @@ app_registry_journey() {
 
   # A restart of everything keeps the key: a new one would retire every project's pull credential.
   sum=$(registry_key_sum)
-  $COMPOSE $P up -d --force-recreate app-registry-setup app-registry >/dev/null 2>&1
+  $COMPOSE $P up -d --force-recreate app-registry-key app-registry-disk app-registry >/dev/null 2>&1
   for _ in $(seq 30); do [ "$(registry_code '' /v2/)" = 401 ] && break; sleep 2; done
   [ -n "$sum" ] && [ "$(registry_key_sum)" = "$sum" ] && ok "the signing key is kept across a restart" || ko "the signing key changed: $sum -> $(registry_key_sum)"
   out=$(registry_check)
   case "$out" in *"took a push, gave it back and removed it: sha256:"*) ok "the registry still takes provisioning's tokens after the restart" ;; *) ko "app-registry check after the restart: $out" ;; esac
-  $DOCKER exec excalibase-app-registry-setup true >/dev/null 2>&1 && ko "the one-shot is still running" || ok "the one-shot holds nothing open"
   logs_have excalibase-provisioning "PRIVATE KEY" && ko "provisioning logged the signing key" || ok "the signing key is in no log"
 }
 app_registry_journey

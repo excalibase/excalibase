@@ -1013,6 +1013,8 @@ services:
     environment:
       HOST_FIREWALL_NETWORKS: *bridge_networks
       HOST_FIREWALL_TENANT_NETWORKS: excalibase-tenants
+      # Guarded like the rest, but tenants may not forward to it (EXC-677): only provisioning reaches the registry.
+      HOST_FIREWALL_CLOSED_NETWORKS: excalibase-registry
       # Present only with the hostlogs-s3 profile (EXC-905): forwarded traffic from it may go to the
       # bucket's public address and port, and DNS; metadata, private and LAN ranges drop.
       HOST_FIREWALL_LOGS_NETWORK: excalibase-logs-out

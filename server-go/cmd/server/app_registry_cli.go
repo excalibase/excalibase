@@ -15,7 +15,7 @@ import (
 const (
 	appRegistryPrefix = "app-registry:"
 	appRegistryUsage  = "usage: excalibase-provisioning app-registry keys <key file> <public file> | check"
-	// appRegistryCheckTimeout covers a registry that is still starting.
+	// appRegistryCheckTimeout bounds the whole check; a registry that does not answer fails it at once.
 	appRegistryCheckTimeout = time.Minute
 )
 

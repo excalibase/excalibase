@@ -137,7 +137,7 @@ if [ -n "${APP_REGISTRY:-}" ]; then
   REGISTRY_ARGS="--app-registry --app-registry-root $REGISTRY_ROOT"
   # Named with -f like the app disks file, with the one-shot's image from this checkout.
   REGISTRY_YAML=$BUNDLE/compose.app-registry.yaml
-  printf 'services:\n  app-registry-setup:\n    image: docker.io/excalibase/provisioning:${PLATFORM_TAG:-${TAG:-latest}}\n' > "$W/app-registry.override.yml"
+  printf 'services:\n  app-registry-key:\n    image: docker.io/excalibase/provisioning:${PLATFORM_TAG:-${TAG:-latest}}\n  app-registry-disk:\n    image: docker.io/excalibase/provisioning:${PLATFORM_TAG:-${TAG:-latest}}\n' > "$W/app-registry.override.yml"
   if [ -n "${IMAGE_MIRROR:-}" ]; then
     REGISTRY_YAML=$BUNDLE/.compose.app-registry.mirror.yaml
     rewrite_stream < "$BUNDLE/compose.app-registry.yaml" > "$REGISTRY_YAML"
