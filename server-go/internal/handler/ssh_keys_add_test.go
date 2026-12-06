@@ -284,13 +284,9 @@ func TestSSHKeyAdd_Refusals(t *testing.T) {
 			if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil || rec.Code != tc.status || answer.Error != tc.says {
 				t.Fatalf("got %d %s", rec.Code, rec.Body)
 			}
-			for _, entry := range h.audit.entries {
-				if entry.Action == "ssh_key.add" {
-					t.Fatal("a refused add was audited as done")
-				}
-			}
-			if len(h.notices.sent) != 0 || (tc.err != sshkeys.ErrCannotAdd && len(h.audit.entries) != 0) {
-				t.Fatal("a refused add was mailed, or a refusal that is not about the proof was audited")
+			wantAudit := map[bool]int{true: 1, false: 0}[tc.err == sshkeys.ErrCannotAdd]
+			if len(h.notices.sent) != 0 || len(h.audit.entries) != wantAudit {
+				t.Fatalf("a refused add was mailed, or audited %d times, want %d", len(h.audit.entries), wantAudit)
 			}
 		})
 	}

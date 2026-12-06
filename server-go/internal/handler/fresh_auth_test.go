@@ -169,15 +169,15 @@ func TestReauthenticate_ABusyGateSpendsNoGuess(t *testing.T) {
 	f := newMFAFixture(t)
 	f.h.auth.SetAccountFailureCap(accountFreeFailures + 2)
 	f.h.auth.SetLoginSleep(func(context.Context, time.Duration) error { return nil })
-	real := verifyPassword
+	original := verifyPassword
 	busy := true
 	verifyPassword = func(password, hash, client string) (bool, error) {
 		if busy {
 			return false, auth.ErrBusy
 		}
-		return real(password, hash, client)
+		return original(password, hash, client)
 	}
-	t.Cleanup(func() { verifyPassword = real })
+	t.Cleanup(func() { verifyPassword = original })
 	for n := 0; n < accountFreeFailures+defaultLoginAttempts+3; n++ {
 		if err := f.reauth(FreshAuthProof{Password: f.password}); !errors.Is(err, auth.ErrBusy) {
 			t.Fatalf("busy answer %d: %v", n, err)
