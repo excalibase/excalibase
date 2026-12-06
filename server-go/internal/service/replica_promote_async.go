@@ -70,7 +70,7 @@ func (s *ProvisioningService) StartReadReplicaPromotion(ctx context.Context, sou
 		prepared.release()
 		return nil, err
 	}
-	go s.runPromotion(context.WithoutCancel(ctx), prepared, finished)
+	s.startPromotionRun(ctx, prepared, finished)
 	return &ReplicaPromotion{ReplicaID: replicaID, State: PromotionRunning}, nil
 }
 

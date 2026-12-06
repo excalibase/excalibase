@@ -19,6 +19,14 @@ type promotionHooks struct {
 	mu       sync.Mutex
 	observer func(ctx context.Context, sourceID, replicaID string, err error)
 	waiting  []promotionOutcome
+	// runs counts the background runs of this process, so whoever must outlive them can wait for their end.
+	runs sync.WaitGroup
+}
+
+// startPromotionRun runs a prepared promotion on a context its caller cannot cancel, and counts it until it ended.
+func (s *ProvisioningService) startPromotionRun(ctx context.Context, prepared *preparedPromotion, finished func(error)) {
+	background := context.WithoutCancel(ctx)
+	s.promotions.runs.Go(func() { s.runPromotion(background, prepared, finished) })
 }
 
 type promotionOutcome struct {
@@ -109,7 +117,7 @@ func (s *ProvisioningService) resumeOne(ctx context.Context, row *domain.Databas
 		}
 		return false
 	}
-	go s.runPromotion(context.WithoutCancel(ctx), prepared, nil)
+	s.startPromotionRun(ctx, prepared, nil)
 	return true
 }
 

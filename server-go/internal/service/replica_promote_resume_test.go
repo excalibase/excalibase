@@ -155,8 +155,15 @@ func TestPromotionResumes_RetryWhatAnEarlierTickRefused(t *testing.T) {
 	p.svc.k8sClient = gate
 	p.mark(t, p.replica)
 	ctx, stop := context.WithCancel(context.Background())
-	defer stop()
-	go p.svc.RunPromotionResumes(ctx, 5*time.Millisecond)
+	ended := make(chan struct{})
+	defer func() {
+		stop()
+		<-ended
+	}()
+	go func() {
+		defer close(ended)
+		p.svc.RunPromotionResumes(ctx, 5*time.Millisecond)
+	}()
 	time.Sleep(40 * time.Millisecond)
 	row, _ := p.svc.store.FindByProjectID(p.replica.ProjectID)
 	if !row.IsReadReplica() || row.CurrentStage != domain.StagePromoting {
@@ -271,7 +278,6 @@ func TestResumePromotions_SettingTheObserverWhileRunsEndIsRaceFree(t *testing.T)
 	seen := &outcomes{}
 	go p.svc.ResumeReadReplicaPromotions(context.Background())
 	p.svc.SetPromotionObserver(seen.observe)
-	p.waitForPromotion(t)
 	if got := seen.wait(t, 1); len(got) != 1 {
 		t.Fatalf("one run, reported %v", got)
 	}

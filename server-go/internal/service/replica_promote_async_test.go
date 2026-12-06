@@ -13,7 +13,8 @@ import (
 
 const asyncWait = 5 * time.Second
 
-// waitForPromotion polls the status until the run has ended, as a client does.
+// waitForPromotion polls the status until it reads ended, as a client does, then waits for the run itself: the
+// status reads done from the moment the row flips, while the run still drops Secrets, records its end and reports.
 func (p *promotable) waitForPromotion(t *testing.T) *ReplicaPromotion {
 	t.Helper()
 	deadline := time.Now().Add(asyncWait)
@@ -23,6 +24,7 @@ func (p *promotable) waitForPromotion(t *testing.T) *ReplicaPromotion {
 			t.Fatalf("status: %v", err)
 		}
 		if status.State == PromotionDone || status.State == PromotionFailed {
+			p.svc.promotions.runs.Wait()
 			return status
 		}
 		time.Sleep(2 * time.Millisecond)
@@ -171,11 +173,7 @@ func TestPromotionStatus_APrimaryThatWasNeverThisReplicaIsNotFound(t *testing.T)
 // A process that died mid-run leaves the row marked; it reads as pending until a start finishes it.
 func TestResumePromotions_FinishesARunADeadProcessLeft(t *testing.T) {
 	p := newPromotable(t)
-	marked := p.replica.Clone()
-	marked.CurrentStage = domain.StagePromoting
-	if err := p.svc.store.Update(marked); err != nil {
-		t.Fatal(err)
-	}
+	p.mark(t, p.replica)
 	status, err := p.svc.ReadReplicaPromotion(context.Background(), replicaSrcID, p.replica.ProjectID)
 	if err != nil || status.State != PromotionPending {
 		t.Fatalf("a marked row nobody runs: %+v, %v", status, err)
@@ -190,11 +188,7 @@ func TestResumePromotions_FinishesARunADeadProcessLeft(t *testing.T) {
 
 func TestResumePromotions_LeavesARunAnotherProcessHolds(t *testing.T) {
 	p := newPromotable(t)
-	marked := p.replica.Clone()
-	marked.CurrentStage = domain.StagePromoting
-	if err := p.svc.store.Update(marked); err != nil {
-		t.Fatal(err)
-	}
+	p.mark(t, p.replica)
 	release, claimed, err := p.svc.promotionRunners().ClaimPromotionRunner(context.Background(), p.replica.ProjectID)
 	if err != nil || !claimed {
 		t.Fatalf("claim: %v %v", claimed, err)

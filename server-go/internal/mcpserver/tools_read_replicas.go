@@ -13,6 +13,9 @@ type replicaPromotionArgs struct {
 	ReplicaID string `json:"replica_id" jsonschema:"the read replica's project id"`
 }
 
+// replicasPath is the part of a provisioning route between a project and one of its read replicas.
+const replicasPath = "/replicas/"
+
 const promotionPollHint = "The promotion runs in the background. Call get_read_replica_promotion with this project_id and replica_id every few seconds until state is done or failed; " +
 	"failed can be started again with promote_read_replica."
 
@@ -66,7 +69,7 @@ func promoteReadReplica(ctx context.Context, c *call, in promoteReplicaArgs) (an
 		tool: "promote_read_replica", target: confirmTarget{projectID, in.ReplicaID}, token: in.ConfirmationToken, needsAdmin: true,
 		describe: func(ctx context.Context) (string, error) {
 			var listed replicaList
-			if err := c.get(ctx, provisionAPI+projectID+"/replicas/", nil, &listed); err != nil {
+			if err := c.get(ctx, provisionAPI+projectID+replicasPath, nil, &listed); err != nil {
 				return "", err
 			}
 			for _, replica := range listed.Replicas {
@@ -81,7 +84,7 @@ func promoteReadReplica(ctx context.Context, c *call, in promoteReplicaArgs) (an
 		return preview, err
 	}
 	var promotion map[string]any
-	if err := c.send(ctx, http.MethodPost, provisionAPI+projectID+"/replicas/"+replicaID+"/promote", nil, nil, &promotion); err != nil {
+	if err := c.send(ctx, http.MethodPost, provisionAPI+projectID+replicasPath+replicaID+"/promote", nil, nil, &promotion); err != nil {
 		return nil, err
 	}
 	return withPollHint(promotion), nil
@@ -106,7 +109,7 @@ func getReadReplicaPromotion(ctx context.Context, c *call, in replicaPromotionAr
 		return nil, err
 	}
 	var status map[string]any
-	if err := c.get(ctx, provisionAPI+projectID+"/replicas/"+replicaID+"/promotion", nil, &status); err != nil {
+	if err := c.get(ctx, provisionAPI+projectID+replicasPath+replicaID+"/promotion", nil, &status); err != nil {
 		return nil, err
 	}
 	return status, nil
