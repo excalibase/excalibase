@@ -35,7 +35,7 @@ type sshWorld struct {
 	fail      map[string]error
 	calls     []string
 	roleAsked [2]string
-	// looseStore answers any id with the one instance it has.
+	// looseStore answers any id with the one key, user and instance it has.
 	looseStore bool
 }
 
@@ -45,14 +45,14 @@ func (w *sshWorld) step(name string) error {
 }
 
 func (w *sshWorld) SSHKey(_ context.Context, keyID string) (*SSHKeyState, error) {
-	if err := w.step("key"); err != nil || w.key == nil || w.key.ID != keyID {
+	if err := w.step("key"); err != nil || w.key == nil || (w.key.ID != keyID && !w.looseStore) {
 		return nil, err
 	}
 	return w.key, nil
 }
 
 func (w *sshWorld) TunnelUser(_ context.Context, userID string) (*SSHUserState, error) {
-	if err := w.step("user"); err != nil || w.user == nil || w.user.ID != userID {
+	if err := w.step("user"); err != nil || w.user == nil || (w.user.ID != userID && !w.looseStore) {
 		return nil, err
 	}
 	return w.user, nil
@@ -99,9 +99,16 @@ func newSSHWorld() *sshWorld {
 }
 
 func (w *sshWorld) authorize(req SSHAuthorizeRequest) domain.SSHDecision {
-	authorizer := NewSSHAuthorizer(w, w, sshOpenSuffix)
+	return w.authorizer().Authorize(context.Background(), req)
+}
+
+func (w *sshWorld) authorizer() *SSHAuthorizer {
+	authorizer, err := NewSSHAuthorizer(w, w, sshOpenSuffix)
+	if err != nil {
+		panic(err)
+	}
 	authorizer.now = func() time.Time { return sshOpenNow }
-	return authorizer.Authorize(context.Background(), req)
+	return authorizer
 }
 
 func sshOpenRequest() SSHAuthorizeRequest {
@@ -263,8 +270,7 @@ func TestSSHAuthorize_ANonMemberReadsNothingAboutTheProject(t *testing.T) {
 // Every open is decided from state as it is at that call: nothing is cached.
 func TestSSHAuthorize_ReadsLiveStateOnEveryCall(t *testing.T) {
 	w := newSSHWorld()
-	authorizer := NewSSHAuthorizer(w, w, sshOpenSuffix)
-	authorizer.now = func() time.Time { return sshOpenNow }
+	authorizer := w.authorizer()
 	if got := authorizer.Authorize(context.Background(), sshOpenRequest()); !got.Allow {
 		t.Fatalf("first open: %+v", got)
 	}
@@ -335,5 +341,52 @@ func TestSSHAuthorize_RefusesARowThatIsNotTheProjectAsked(t *testing.T) {
 	req.Host = "proj-zzzzzzzzz9"
 	if got := w.authorize(req); got.Allow || got.Reason != domain.SSHDenyNoSuchTarget {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+// What a store hands back is checked against what was asked: a key or a user
+// with another id, or with no id at all, authenticates nobody.
+func TestSSHAuthorize_RefusesKeysAndUsersThatAreNotTheOnesAsked(t *testing.T) {
+	cases := map[string]func(w *sshWorld, req *SSHAuthorizeRequest){
+		"an empty key id, and a stored key with none": func(w *sshWorld, r *SSHAuthorizeRequest) { w.key.ID, r.KeyID = "", "" },
+		"a store that answers with another key":       func(w *sshWorld, r *SSHAuthorizeRequest) { w.looseStore, r.KeyID = true, "sshk_2" },
+		"a store that answers with another user":      func(w *sshWorld, _ *SSHAuthorizeRequest) { w.looseStore, w.user.ID = true, "user-2" },
+		"a key and a user that both have no id":       func(w *sshWorld, _ *SSHAuthorizeRequest) { w.key.UserID, w.user.ID = "", "" },
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			w := newSSHWorld()
+			req := sshOpenRequest()
+			change(w, &req)
+			if got := w.authorize(req); got.Allow || got.Reason != domain.SSHDenyForbidden {
+				t.Fatalf("got %+v", got)
+			}
+		})
+	}
+}
+
+// An open with no parseable client address is refused before anything is read.
+func TestSSHAuthorize_RefusesAnUnparseableClientAddressBeforeAnyRead(t *testing.T) {
+	for _, clientIP := range []string{"", "not-an-ip", "203.0.113.9:22", "203.0.113.0/24", " 203.0.113.9"} {
+		w := newSSHWorld()
+		req := sshOpenRequest()
+		req.ClientIP = clientIP
+		got := w.authorize(req)
+		if got.Allow || got.Reason != domain.SSHDenyForbidden || len(w.calls) != 0 {
+			t.Errorf("%q: got %+v after reads %v", clientIP, got, w.calls)
+		}
+	}
+}
+
+func TestNewSSHAuthorizer_RefusesMissingParts(t *testing.T) {
+	w := newSSHWorld()
+	if _, err := NewSSHAuthorizer(nil, w, sshOpenSuffix); err == nil {
+		t.Error("built with no facts")
+	}
+	if _, err := NewSSHAuthorizer(w, nil, sshOpenSuffix); err == nil {
+		t.Error("built with no bans")
+	}
+	if authorizer, err := NewSSHAuthorizer(w, NoProjectBans{}, sshOpenSuffix); err != nil || authorizer == nil {
+		t.Errorf("got %v, %v", authorizer, err)
 	}
 }
