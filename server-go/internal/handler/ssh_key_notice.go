@@ -66,14 +66,16 @@ func (m *SSHKeyMailer) CanConfirmByEmail() bool {
 }
 
 // SendConfirmation mails the link that activates a key an account with no
-// password has proved. It is sent in the request: the caller is told when it fails.
+// password has proved. It is sent in the request: the caller is told when it
+// fails. The token rides in the fragment, which browsers send to no server and
+// keep out of Referer headers and access logs; the page reads it and posts it.
 func (m *SSHKeyMailer) SendConfirmation(ctx context.Context, user *domain.User, key *sshkeys.Key, token string) error {
 	if !m.CanConfirmByEmail() || user == nil || user.Email == "" || key == nil {
 		return email.ErrNotConfigured
 	}
 	msg, err := email.BuildSSHKeyConfirmEmail(email.SSHKeyNoticeData{UserEmail: user.Email, KeyName: key.Name, Fingerprint: key.Fingerprint,
 		Algorithm: key.Algorithm, ExpiresAt: key.ExpiresAt, ProductName: m.productName, KeysURL: m.keysURL,
-		ConfirmURL: m.keysURL + "/confirm?" + url.Values{sshKeyTokenParam: {token}}.Encode(), ExpiresMin: int(domain.SSHKeyConfirmTTL.Minutes())})
+		ConfirmURL: m.keysURL + "/confirm#" + url.Values{sshKeyTokenParam: {token}}.Encode(), ExpiresMin: int(domain.SSHKeyConfirmTTL.Minutes())})
 	if err != nil {
 		return err
 	}

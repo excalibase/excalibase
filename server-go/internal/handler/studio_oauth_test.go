@@ -57,6 +57,9 @@ func (m *memIdentities) DiscardUserPassword(_ context.Context, userID, hash stri
 	if m.markErr != nil {
 		return m.markErr
 	}
+	if m.users.failPassword {
+		return errors.New("db error")
+	}
 	user := m.users.users[userID]
 	if user == nil {
 		return errors.New("user not found")

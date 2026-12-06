@@ -498,6 +498,8 @@ type StudioIdentityStore interface {
 	// MarkStudioPasswordless records that the account holds no password anyone knows;
 	// UpdateUserPassword removes the mark.
 	MarkStudioPasswordless(ctx context.Context, userID string) error
+	// DiscardUserPassword stores an unusable hash and that mark in one transaction.
+	DiscardUserPassword(ctx context.Context, userID, unusableHash string) error
 	// StudioPasswordless reports whether the account carries that mark.
 	StudioPasswordless(ctx context.Context, userID string) (bool, error)
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/config"
@@ -9,14 +10,19 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/email"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	"github.com/excalibase/provisioning-poc/internal/handler"
+	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
+	"github.com/excalibase/provisioning-poc/internal/ratelimit"
 	"github.com/excalibase/provisioning-poc/internal/sshkeys"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 )
 
+// sshKeyConfirmsPerMinute is how many confirmation tokens one account may try a minute.
+const sshKeyConfirmsPerMinute = 10
+
 // newSSHKeysHandler serves the caller's own SSH keys (EXC-966). Adding one
 // asks for the password again (and the second step), and add and revoke are mailed.
-func newSSHKeysHandler(cfg config.AppConfig, sqlStore storage.PlatformStore, fresh *handler.StudioMFAHandler, mail email.Sender) *handler.SSHKeysHandler {
+func newSSHKeysHandler(cfg config.AppConfig, sqlStore storage.PlatformStore, fresh *handler.StudioMFAHandler, mail email.Sender, counter ratelimit.Counter) *handler.SSHKeysHandler {
 	keys := sshkeys.NewService(sshkeys.NewPostgresStore(sqlStore.DB(), domain.DefaultSSHKeyLimits()))
 	h := handler.NewSSHKeysHandler(keys)
 	h.SetAuditLog(sqlStore)
@@ -25,6 +31,7 @@ func newSSHKeysHandler(cfg config.AppConfig, sqlStore storage.PlatformStore, fre
 		h.SetFreshAuth(fresh)
 	}
 	h.SetNotifier(handler.NewSSHKeyMailer(mail, cfg.StudioURL, cfg.EmailProductName))
+	h.SetConfirmLimit(sharedLimit(counter, "ssh-key-confirm", custommw.PerUser, sshKeyConfirmsPerMinute, time.Minute))
 	return h
 }
 

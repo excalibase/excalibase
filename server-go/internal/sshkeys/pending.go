@@ -17,6 +17,11 @@ import (
 // ErrNoPending is a link that was never issued to this user or is already spent.
 var ErrNoPending = errors.New("no such pending ssh key")
 
+// ErrUnknownLink is a refused confirm whose token matched no link of the
+// caller's. It is ErrCannotAdd to the caller, with the same text; it only lets
+// a handler keep guessed tokens out of the audit log.
+var ErrUnknownLink = fmt.Errorf("%w", ErrCannotAdd)
+
 const confirmTokenBytes = 32
 
 // PendingRecord is a proven key waiting for its link, kept under a hash of the link's token.
@@ -62,7 +67,7 @@ func (s *Service) Confirm(ctx context.Context, userID, token string) (*Key, erro
 	now := s.now().UTC()
 	record, err := s.store.BurnPending(ctx, userID, challengeHash(token), now)
 	if errors.Is(err, ErrNoPending) {
-		return nil, ErrCannotAdd
+		return nil, ErrUnknownLink
 	}
 	if err != nil {
 		return nil, err

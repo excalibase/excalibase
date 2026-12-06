@@ -38,6 +38,7 @@ type studioIdentities interface {
 	FindUserByEmail(ctx context.Context, email string) (*domain.User, error)
 	LinkStudioIdentity(ctx context.Context, provider, subject, userID, email string) error
 	MarkStudioPasswordless(ctx context.Context, userID string) error
+	DiscardUserPassword(ctx context.Context, userID, unusableHash string) error
 }
 
 // signInRefusal is a sign-in that ends back on Studio's login page with a
@@ -312,10 +313,10 @@ func (h *StudioOAuthHandler) discardUnprovenCredentials(ctx context.Context, use
 	if err != nil {
 		return err
 	}
-	if err := h.auth.userStore.UpdateUserPassword(ctx, user.Username, hash); err != nil {
+	// One write for the hash and the no-password mark; if it fails the sign-in does.
+	if err := h.identities.DiscardUserPassword(ctx, user.ID, hash); err != nil {
 		return err
 	}
-	h.markPasswordless(ctx, user.ID)
 	tokens, err := h.auth.tokenStore.ListTokensByUser(ctx, user.ID)
 	if err != nil {
 		return err
@@ -328,9 +329,8 @@ func (h *StudioOAuthHandler) discardUnprovenCredentials(ctx context.Context, use
 	return nil
 }
 
-// markPasswordless records that the account now holds no password anyone
-// knows, after the unusable hash is stored (storing a password removes the
-// mark). A mark that cannot be written is only logged: the account is then
+// markPasswordless records that a new account holds no password anyone
+// knows. A mark that cannot be written is only logged: the account is then
 // asked for a password it does not have, which is the stricter side.
 func (h *StudioOAuthHandler) markPasswordless(ctx context.Context, userID string) {
 	if err := h.identities.MarkStudioPasswordless(ctx, userID); err != nil {

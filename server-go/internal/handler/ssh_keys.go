@@ -37,6 +37,8 @@ type SSHKeysHandler struct {
 	audit    auditWriter
 	fresh    freshAuth
 	notifier sshKeyNotifier
+	// confirmLimit bounds guesses at a confirmation token; nil adds none.
+	confirmLimit func(http.Handler) http.Handler
 }
 
 func NewSSHKeysHandler(keys sshKeyService) *SSHKeysHandler { return &SSHKeysHandler{keys: keys} }
@@ -49,7 +51,11 @@ func (h *SSHKeysHandler) Routes(r chi.Router) {
 	r.Get("/", h.list)
 	r.Post("/", h.add)
 	r.Post("/challenge", h.challenge)
-	r.Post("/confirm", h.confirm)
+	confirm := r
+	if h.confirmLimit != nil {
+		confirm = r.With(h.confirmLimit)
+	}
+	confirm.Post("/confirm", h.confirm)
 	r.Delete(sshKeyIDRoute, h.revoke)
 }
 

@@ -53,6 +53,11 @@ type sshKeyNotifier interface {
 // SetFreshAuth wires the password (and second step) check an add needs; without one every add is refused.
 func (h *SSHKeysHandler) SetFreshAuth(fresh freshAuth) { h.fresh = fresh }
 
+// SetConfirmLimit puts a limiter in front of the confirm route only.
+func (h *SSHKeysHandler) SetConfirmLimit(limit func(http.Handler) http.Handler) {
+	h.confirmLimit = limit
+}
+
 // SetNotifier wires the mail sent on add and revoke; nil sends nothing.
 func (h *SSHKeysHandler) SetNotifier(notifier sshKeyNotifier) { h.notifier = notifier }
 
@@ -168,7 +173,7 @@ func writeSSHKeyAddError(w http.ResponseWriter, op string, err error) {
 // auditRefusedAdd records that a proof of possession was refused: who and from
 // where, and nothing of the key, the proof or the challenge.
 func (h *SSHKeysHandler) auditRefusedAdd(r *http.Request, userID string, err error) {
-	if h.audit == nil || !errors.Is(err, sshkeys.ErrCannotAdd) {
+	if h.audit == nil || !errors.Is(err, sshkeys.ErrCannotAdd) || errors.Is(err, sshkeys.ErrUnknownLink) {
 		return
 	}
 	now := time.Now()
