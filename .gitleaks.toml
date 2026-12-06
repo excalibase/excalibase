@@ -26,4 +26,5 @@ paths = [
   '''server-go/cmd/server/abuse_triage_wiring_test\.go''',
 ]
 # A made-up password in test fixtures that EXC-759 replaced; it stays in history.
-regexes = ['''k8Xq2Lm9Zp4Rt7Vw''']
+# The made-up SSH key id a handler test uses (EXC-966).
+regexes = ['''k8Xq2Lm9Zp4Rt7Vw''', '''sshk_0123456789abcdef0123456789abcdef''']
