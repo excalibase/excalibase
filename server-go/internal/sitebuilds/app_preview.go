@@ -3,6 +3,7 @@ package sitebuilds
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"strconv"
 
@@ -142,6 +143,12 @@ func (s *Service) SetAppPreviewAccess(ctx context.Context, projectID, appID stri
 	if err := s.store.SaveAppPreviewAccess(ctx, projectID, appID, access); err != nil {
 		return PreviewSettings{}, err
 	}
+	// Saved first, so no later build claims what is withdrawn here. Granting waits for a preview's next deploy.
+	if !access.APIAccess && s.appPreviewsWired() {
+		if err := s.apps.Previews.WithdrawAPIAccess(ctx, projectID, appID); err != nil {
+			return PreviewSettings{}, fmt.Errorf("the setting is saved, but API access could not be withdrawn from the previews: %w", err)
+		}
+	}
 	return s.AppPreviewSettings(ctx, projectID, appID)
 }
 
@@ -157,6 +164,11 @@ type AppPreviews interface {
 	List(ctx context.Context, projectID, appID string) ([]*apppreviews.Preview, error)
 	Usage(ctx context.Context, projectID string) (used, allowed int, err error)
 	RemoveOnRequest(ctx context.Context, projectID, appID, id string) error
+	// AllowAPIAccess lists a preview's origin on the project's CORS list, or takes it off; WithdrawAPIAccess takes every
+	// preview of the app off it. RemoveAllOf removes every preview of the app, its hidden apps included.
+	AllowAPIAccess(ctx context.Context, projectID, appID, id string, allow bool) error
+	WithdrawAPIAccess(ctx context.Context, projectID, appID string) error
+	RemoveAllOf(ctx context.Context, projectID, appID string) error
 }
 
 // appPreviewsWired is whether this service can make and remove previews of apps at all.

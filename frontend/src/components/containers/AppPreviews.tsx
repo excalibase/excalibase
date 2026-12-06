@@ -37,7 +37,7 @@ const ACCESS: { key: keyof AppPreviewAccess; label: string; warning: string }[] 
   {
     key: 'apiAccess',
     label: 'Let previews call this project’s API',
-    warning: 'Stored, not applied yet: a preview’s address is not added to the project’s CORS list.',
+    warning: 'Adds each preview’s address to the project’s CORS list, so unreviewed code can reach the production API.',
   },
   {
     key: 'publicLinks',
@@ -93,7 +93,7 @@ function Card({ projectId, appId, canDevelop, canAdmin }: Props) {
       {data && (
         <>
           <p className="text-xs text-text-tertiary">
-            A preview runs a pull request&apos;s code at its own hard-to-guess link. It gets none
+            A preview runs a pull request&apos;s code at its own hard-to-guess link, kept out of search engines. It gets none
             of this app&apos;s variables unless listed under Preview variables, and never the production database. A pull
             request from a fork never gets one.
           </p>
@@ -112,6 +112,7 @@ function Card({ projectId, appId, canDevelop, canAdmin }: Props) {
               <PreviewRow
                 key={preview.id}
                 preview={preview}
+                showAPIAccess={data.apiAccess === true}
                 canDevelop={canDevelop}
                 confirming={confirming === preview.id}
                 busy={remove.isPending}
@@ -145,6 +146,7 @@ function Card({ projectId, appId, canDevelop, canAdmin }: Props) {
 
 interface RowProps {
   readonly preview: AppPreview;
+  readonly showAPIAccess: boolean;
   readonly canDevelop: boolean;
   readonly confirming: boolean;
   readonly busy: boolean;
@@ -155,7 +157,7 @@ interface RowProps {
   readonly onConfirm: () => void;
 }
 
-function PreviewRow({ preview, canDevelop, confirming, busy, restoreFocus, onRestored, onAsk, onCancel, onConfirm }: RowProps) {
+function PreviewRow({ preview, showAPIAccess, canDevelop, confirming, busy, restoreFocus, onRestored, onAsk, onCancel, onConfirm }: RowProps) {
   const status = STATUS[preview.status];
   const removeButton = useRef<HTMLButtonElement>(null);
   const cancelButton = useRef<HTMLButtonElement>(null);
@@ -192,6 +194,11 @@ function PreviewRow({ preview, canDevelop, confirming, busy, restoreFocus, onRes
           {expiryNote(preview.expiresAt)}
           {preview.failureReason && ` · ${preview.failureReason}`}
         </p>
+        {showAPIAccess && preview.apiAccess && (
+          <p className="text-xs text-text-tertiary" data-testid={`app-preview-api-access-${preview.id}`}>
+            API access: {preview.apiAccess}
+          </p>
+        )}
       </div>
       {canDevelop && preview.status !== 'REMOVING' && !confirming && (
         <button

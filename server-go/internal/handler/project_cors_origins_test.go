@@ -169,3 +169,22 @@ func decodeOriginAnswer(t *testing.T, body string) corsOriginAnswer {
 	}
 	return out
 }
+
+// An owner key that starts app-preview- belongs to the platform's previews, which the sweep releases by key; a caller
+// cannot claim one, or the sweep would later remove an origin the caller meant to keep.
+func TestCorsOrigins_AddRefusesAnOwnerKeyThatIsAPreviews(t *testing.T) {
+	for _, appID := range []string{"app-preview-abc", "app-preview-"} {
+		f := setupCorsHandler(t)
+		w := doJSON(f.router, http.MethodPost, testCorsPath+"/origins", map[string]string{"origin": testCorsOriginA, "appId": appID})
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d %s", appID, w.Code, w.Body.String())
+		}
+		if len(f.cors.origins[testCorsProject]) != 0 || len(f.cors.owner) != 0 {
+			t.Errorf("%s: a refused add changed the list: %v %v", appID, f.cors.origins, f.cors.owner)
+		}
+	}
+	f := setupCorsHandler(t)
+	if w := doJSON(f.router, http.MethodPost, testCorsPath+"/origins", map[string]string{"origin": testCorsOriginA, "appId": "app-preview"}); w.Code != http.StatusOK {
+		t.Fatalf("an app whose key only resembles one is allowed: %d %s", w.Code, w.Body.String())
+	}
+}

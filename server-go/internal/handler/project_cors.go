@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
+	"github.com/excalibase/provisioning-poc/internal/apppreviews"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
@@ -103,6 +105,10 @@ func (h *ProvisioningHandler) AddCorsOrigin(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if body.AppID != "" && !isValidID(body.AppID) {
+		httpError(w, "invalid appId", http.StatusBadRequest)
+		return
+	}
+	if strings.HasPrefix(body.AppID, apppreviews.CorsOwnerPrefix) {
 		httpError(w, "invalid appId", http.StatusBadRequest)
 		return
 	}

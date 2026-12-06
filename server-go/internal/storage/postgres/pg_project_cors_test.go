@@ -100,7 +100,13 @@ func TestProjectCors_ConcurrentAddsAreAllKept(t *testing.T) {
 		t.Fatalf("concurrent adds lost an origin: got %v want %v", got, want)
 	}
 
-	// No row yet, an origin already present, the wildcard and the cap.
+	corsAddEdgeCases(t, store)
+}
+
+// corsAddEdgeCases is what an add does with no row yet, an origin already present, the wildcard and the cap.
+func corsAddEdgeCases(t *testing.T, store *Store) {
+	t.Helper()
+	ctx := context.Background()
 	added, origins, err := store.AddCorsOrigin(ctx, "proj_new", "https://a.example.com", "")
 	if err != nil || !added || !reflect.DeepEqual(origins, []string{"https://a.example.com"}) {
 		t.Fatalf("first add on a project without a row: %v %v %v", added, origins, err)
@@ -152,7 +158,14 @@ func TestProjectCors_AnAppReleasesOnlyTheOriginsItAdded(t *testing.T) {
 		t.Fatalf("a second release finds nothing: %v %v", released, err)
 	}
 
-	// Removed by hand, then added back by hand: no longer the app's to remove.
+	corsRemovedByHandIsNotTheAppsToRelease(t, store, web)
+	corsReplacedListEndsTheAppsClaim(t, store, web)
+}
+
+// Removed by hand, then added back by hand: no longer the app's to remove.
+func corsRemovedByHandIsNotTheAppsToRelease(t *testing.T, store *Store, web string) {
+	t.Helper()
+	ctx := context.Background()
 	if _, _, err := store.AddCorsOrigin(ctx, "proj_rm", web, "app-web"); err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +183,12 @@ func TestProjectCors_AnAppReleasesOnlyTheOriginsItAdded(t *testing.T) {
 		t.Fatalf("release after a manual re-add: %v %v", released, err)
 	}
 
-	// A whole-list replace that drops the origin ends the app's claim too.
+}
+
+// A whole-list replace that drops the origin ends the app's claim too.
+func corsReplacedListEndsTheAppsClaim(t *testing.T, store *Store, web string) {
+	t.Helper()
+	ctx := context.Background()
 	if _, _, err := store.AddCorsOrigin(ctx, "proj_put", web, "app-web"); err != nil {
 		t.Fatal(err)
 	}
@@ -182,5 +200,33 @@ func TestProjectCors_AnAppReleasesOnlyTheOriginsItAdded(t *testing.T) {
 	}
 	if released, err := store.ReleaseAppCorsOrigins(ctx, "proj_put", "app-web"); err != nil || len(released) != 0 {
 		t.Fatalf("an origin set by hand is not the app's to remove: %v %v", released, err)
+	}
+}
+
+func TestProjectCors_ListOwnersAnswersOnlyThePrefixAcrossProjects(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	for _, add := range []struct{ project, origin, owner string }{
+		{"proj_owners1", "https://pv-a.apps.test", "app-preview-a"},
+		{"proj_owners2", "https://pv-b.apps.test", "app-preview-b"},
+		{"proj_owners2", "https://web.apps.test", "app-web"},
+	} {
+		if _, _, err := store.AddCorsOrigin(ctx, add.project, add.origin, add.owner); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := store.ListOwners(ctx, "app-preview-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]string{}
+	for _, owner := range got {
+		seen[owner.Owner] = owner.ProjectID
+	}
+	if seen["app-preview-a"] != "proj_owners1" || seen["app-preview-b"] != "proj_owners2" {
+		t.Fatalf("owners %v", got)
+	}
+	if _, ok := seen["app-web"]; ok {
+		t.Fatalf("an owner outside the prefix was listed: %v", got)
 	}
 }
