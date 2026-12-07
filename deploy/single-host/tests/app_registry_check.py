@@ -81,8 +81,8 @@ zot_uid = str(zot.get("user", "")).split(":")[0]
 if zot_uid != ZOT_UID:
     failures.append(f"zot runs as uid {zot_uid!r}, want its own {ZOT_UID}")
 others = {name: str(svc["user"]).split(":")[0] for name, svc in services.items() if name != "app-registry" and svc.get("user")}
-# (Dockerfile, user) -> the uid the base image gives it (documentdb: `id documentdb` in the gateway image; deno: denoland/deno's own).
-BASE_IMAGE_USERS = {("charts/documentdb-gateway/Dockerfile", "documentdb"): "1000", ("deno-server/Dockerfile", "deno"): "1993"}
+# (Dockerfile, user) -> the uid the base image gives it (documentdb: `id documentdb` in the gateway image; deno: adduser --uid 1000 in denoland/deno_docker alpine.dockerfile).
+BASE_IMAGE_USERS = {("charts/documentdb-gateway/Dockerfile", "documentdb"): "1000", ("deno-server/Dockerfile", "deno"): "1000"}
 image_users = {}
 for dockerfile in sorted(root.rglob("Dockerfile*")):
     if "node_modules" in dockerfile.parts or "testdata" in dockerfile.parts:
