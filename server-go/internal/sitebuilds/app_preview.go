@@ -159,6 +159,8 @@ type AppPreviews interface {
 	// Ready and Fail record a preview build's outcome on its row.
 	Ready(ctx context.Context, projectID, appID, id, deployedSHA string) (*apppreviews.Preview, error)
 	Fail(ctx context.Context, projectID, id, reason string) error
+	// FailBuilding fails the preview only while it still builds sha; apppreviews.ErrNotBuilding when another replica settled it.
+	FailBuilding(ctx context.Context, projectID, id, sha, reason string) error
 	// List, Usage and Remove are what the app's previews card shows and does: the previews, the project's use of
 	// its plan, and one removal.
 	List(ctx context.Context, projectID, appID string) ([]*apppreviews.Preview, error)

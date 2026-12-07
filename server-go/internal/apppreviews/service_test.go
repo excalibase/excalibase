@@ -162,6 +162,9 @@ func (f *fakeStore) MarkReady(_ context.Context, _, id, deployedSHA string) erro
 	f.ready[id] = deployedSHA
 	return nil
 }
+func (f *fakeStore) FailBuilding(ctx context.Context, project, id, _, reason string) error {
+	return f.Fail(ctx, project, id, reason)
+}
 func (f *fakeStore) Fail(_ context.Context, _, id, reason string) error {
 	if f.failed == nil {
 		f.failed = map[string]string{}

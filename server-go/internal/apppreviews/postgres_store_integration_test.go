@@ -298,17 +298,17 @@ func TestStore_FindByNumberAndMarkReady(t *testing.T) {
 	if none, err := store.FindByNumber(ctx, h.Project, app, 15); err != nil || none != nil {
 		t.Fatalf("an unknown pull request found %+v, %v", none, err)
 	}
-	if err := store.MarkReady(ctx, h.Project, opened.ID, "deadbeef"); err != nil {
+	if err := store.MarkReady(ctx, h.Project, opened.ID, "sha"); err != nil {
 		t.Fatal(err)
 	}
 	ready, _ := store.Get(ctx, h.Project, app, opened.ID)
-	if ready.Status != apppreviews.StatusReady || ready.DeployedSHA != "deadbeef" {
+	if ready.Status != apppreviews.StatusReady || ready.DeployedSHA != "sha" {
 		t.Fatalf("ready = %+v", ready)
 	}
 	if err := store.MarkRemoving(ctx, h.Project, opened.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.MarkReady(ctx, h.Project, opened.ID, "cafe"); !errors.Is(err, apppreviews.ErrNotFound) {
+	if err := store.MarkReady(ctx, h.Project, opened.ID, "sha"); !errors.Is(err, apppreviews.ErrNotFound) {
 		t.Fatalf("a removed preview became ready: %v", err)
 	}
 }
@@ -416,5 +416,73 @@ func TestStore_AnExpiredClaimIsDueAtOnceAndOnlyWhileItIsTheClaims(t *testing.T) 
 	}
 	if _, err := store.ClaimRemoval(ctx, h.Project, opened.ID, apppreviews.RemovalGrace); !errors.Is(err, apppreviews.ErrRemoving) {
 		t.Fatalf("a stale claim aged another's removal: %v", err)
+	}
+}
+
+// EXC-660: a preview is settled once. Of two replicas that both finish the same wait, one wins the conditional update.
+func TestStore_OfTwoReplicasSettlingOnePreviewOneWins(t *testing.T) {
+	h := sitebuildstest.New(t, sitebuildstest.Options{AppsOn: true})
+	app := h.AddApp(h.Project)
+	store := apppreviews.NewPostgresStore(h.SQL())
+	ctx := context.Background()
+	opened, err := store.Open(ctx, candidate(h.Project, app, 61), 3, 100_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	won, lost := 0, 0
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := store.MarkReady(ctx, h.Project, opened.ID, "sha")
+			mu.Lock()
+			defer mu.Unlock()
+			if err == nil {
+				won++
+			} else if errors.Is(err, apppreviews.ErrNotBuilding) {
+				lost++
+			} else {
+				t.Errorf("mark ready: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if won != 1 || lost != 7 {
+		t.Fatalf("won %d lost %d, want 1 and 7", won, lost)
+	}
+}
+
+func TestStore_ASettledOrMovedOnPreviewIsNotSettledAgain(t *testing.T) {
+	h := sitebuildstest.New(t, sitebuildstest.Options{AppsOn: true})
+	app := h.AddApp(h.Project)
+	store := apppreviews.NewPostgresStore(h.SQL())
+	ctx := context.Background()
+	opened, err := store.Open(ctx, candidate(h.Project, app, 62), 3, 100_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkReady(ctx, h.Project, opened.ID, "older"); !errors.Is(err, apppreviews.ErrNotBuilding) {
+		t.Fatalf("a build of an older commit made the preview ready: %v", err)
+	}
+	if err := store.FailBuilding(ctx, h.Project, opened.ID, "older", "boom"); !errors.Is(err, apppreviews.ErrNotBuilding) {
+		t.Fatalf("a build of an older commit failed the preview: %v", err)
+	}
+	if err := store.FailBuilding(ctx, h.Project, opened.ID, "sha", "the deploy failed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkReady(ctx, h.Project, opened.ID, "sha"); !errors.Is(err, apppreviews.ErrNotBuilding) {
+		t.Fatalf("a failed preview became ready: %v", err)
+	}
+	failed, _ := store.Get(ctx, h.Project, app, opened.ID)
+	if failed.Status != apppreviews.StatusFailed || failed.FailureReason != "the deploy failed" {
+		t.Fatalf("failed = %+v", failed)
+	}
+	if err := store.MarkRemoving(ctx, h.Project, opened.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.FailBuilding(ctx, h.Project, opened.ID, "sha", "x"); !errors.Is(err, apppreviews.ErrNotFound) {
+		t.Fatalf("a removed preview was failed: %v", err)
 	}
 }

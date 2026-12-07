@@ -45,6 +45,10 @@ type Store interface {
 	// ForgetInstallation drops connections through an installation, or only those to the given repositories.
 	ForgetInstallation(ctx context.Context, provider string, installationID int64, repositoryIDs []int64) (int, error)
 
+	// PreviewDeploysWaiting answers the finished app preview builds, finished before the given time, whose preview still
+	// builds that commit: the deploys a restart cut the wait on (EXC-660).
+	PreviewDeploysWaiting(ctx context.Context, finishedBefore time.Time) ([]*Build, error)
+
 	// GetAppConnection answers nil, no error, for an app with none.
 	GetAppConnection(ctx context.Context, projectID, appID string) (*AppConnection, error)
 	// SaveAppConnection creates or replaces it; apphost.ErrAppNotFound when the project holds no such app.
