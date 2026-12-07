@@ -418,14 +418,21 @@ func assertNoHostAccess(t *testing.T, where string, host container.HostConfig, v
 	if string(host.NetworkMode) == "host" || strings.HasPrefix(string(host.NetworkMode), "container:") {
 		t.Errorf("%s joins network %q", where, host.NetworkMode)
 	}
-	for _, option := range host.SecurityOpt {
-		if strings.Contains(option, "unconfined") && !(where == "dockerfile/buildkit" && option == "seccomp=unconfined" && host.Runtime == "runsc") {
-			t.Errorf("%s has %s", where, option)
-		}
-	}
+	assertNoUnconfinedOption(t, where, host)
 	for _, m := range host.Mounts {
 		if m.Type != mount.TypeVolume || m.Target != workDir || m.Source != volume {
 			t.Errorf("%s mounts %+v, beyond the work volume", where, m)
+		}
+	}
+}
+
+// Only BuildKit under runsc may drop Docker's seccomp profile.
+func assertNoUnconfinedOption(t *testing.T, where string, host container.HostConfig) {
+	t.Helper()
+	buildKitUnderGVisor := where == "dockerfile/buildkit" && host.Runtime == "runsc"
+	for _, option := range host.SecurityOpt {
+		if strings.Contains(option, "unconfined") && !(buildKitUnderGVisor && option == "seccomp=unconfined") {
+			t.Errorf("%s has %s", where, option)
 		}
 	}
 }

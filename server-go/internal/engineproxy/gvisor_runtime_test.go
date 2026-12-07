@@ -69,7 +69,7 @@ func TestUnconfinedSeccompIsRefusedWhenTheEngineCannotBeAsked(t *testing.T) {
 	engine, proxy := newProxy(t)
 	engine.runtimes = map[string]string{"runsc": "/usr/local/bin/runsc"}
 	engine.failInfo = true
-	if got := createStatus(t, proxy.URL, buildKitName, buildKitCreate(t)); got == http.StatusOK {
+	if createStatus(t, proxy.URL, buildKitName, buildKitCreate(t)) == http.StatusOK {
 		t.Fatal("a BuildKit step was admitted while the engine's /info failed")
 	}
 	// A failed read is not remembered: the engine answers again, and the step is admitted.
