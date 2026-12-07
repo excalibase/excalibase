@@ -6,7 +6,6 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/authz"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
-	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 )
 
 // Some calls mint a credential granting more than a Developer's own rights: it
@@ -63,9 +62,4 @@ func requireCredential(actionFor func(method string) authz.Action) func(http.Han
 // token that cannot write, which would otherwise read what it could not set.
 func callerMayReadAppValues(r *http.Request) bool {
 	return callerMay(r, authz.AppReadEnvValues) && auth.TokenMayRevealSecrets(auth.GetToken(r.Context()))
-}
-
-// roleHolds reports whether an org role holds the action today.
-func roleHolds(role string, action authz.Action) bool {
-	return routepolicy.RoleHolds(role, action)
 }

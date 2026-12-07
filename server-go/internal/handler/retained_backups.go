@@ -70,12 +70,12 @@ func (h *RetainedBackupsHandler) authorize(w http.ResponseWriter, r *http.Reques
 	if auth.IsPlatformServicePrincipal(user, auth.GetToken(r.Context())) {
 		return true
 	}
-	member, err := h.members.GetOrgMember(r.Context(), orgID, user.ID)
-	if err != nil || member == nil {
+	member, may := mayInOrg(r.Context(), h.members, orgID, user.ID, authz.BackupListRetained)
+	if !member {
 		httpError(w, errOrgNotFound, http.StatusNotFound)
 		return false
 	}
-	if !roleHolds(member.Role, authz.BackupListRetained) {
+	if !may {
 		httpError(w, errHeldBackupsAdminOnly, http.StatusForbidden)
 		return false
 	}

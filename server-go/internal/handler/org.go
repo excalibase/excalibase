@@ -781,11 +781,8 @@ func (h *OrgHandler) hasOrgPermission(r *http.Request, orgID, userID string, act
 	if auth.IsPlatformServicePrincipal(auth.GetUser(r.Context()), auth.GetToken(r.Context())) {
 		return true
 	}
-	member, err := h.orgStore.GetOrgMember(r.Context(), orgID, userID)
-	if err != nil || member == nil {
-		return false
-	}
-	return roleHolds(member.Role, action)
+	_, may := mayInOrg(r.Context(), h.orgStore, orgID, userID, action)
+	return may
 }
 
 // denyOrgAction answers a refused org action. Someone outside the org is told

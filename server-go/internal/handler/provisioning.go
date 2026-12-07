@@ -331,8 +331,7 @@ func (h *ProvisioningHandler) Provision(w http.ResponseWriter, r *http.Request) 
 			httpError(w, "org is required to create a project", http.StatusBadRequest)
 			return
 		}
-		member, merr := h.orgStore.GetOrgMember(r.Context(), req.OrgID, user.ID)
-		if merr != nil || member == nil || !roleHolds(member.Role, authz.DatabaseCreate) {
+		if _, may := mayInOrg(r.Context(), h.orgStore, req.OrgID, user.ID, authz.DatabaseCreate); !may {
 			httpError(w, "insufficient org role to create a project (owner/admin required)", http.StatusForbidden)
 			return
 		}

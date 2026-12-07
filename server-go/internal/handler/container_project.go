@@ -77,8 +77,7 @@ func (h *ContainerProjectHandler) Create(w http.ResponseWriter, r *http.Request)
 		httpError(w, "a project needs an org and a name", http.StatusBadRequest)
 		return
 	}
-	member, err := h.orgs.GetOrgMember(r.Context(), req.OrgID, user.ID)
-	if err != nil || member == nil || !roleHolds(member.Role, authz.ProjectCreate) {
+	if _, may := mayInOrg(r.Context(), h.orgs, req.OrgID, user.ID, authz.ProjectCreate); !may {
 		httpError(w, "insufficient org role to create a project (owner/admin required)", http.StatusForbidden)
 		return
 	}
@@ -235,10 +234,10 @@ func (h *ContainerProjectHandler) containerForCaller(w http.ResponseWriter, r *h
 		httpError(w, errContainerFailed, http.StatusInternalServerError)
 		return nil, false
 	}
-	member, err := h.orgs.GetOrgMember(r.Context(), container.OrgID, user.ID)
-	if err != nil || member == nil || !roleHolds(member.Role, action) {
+	member, may := mayInOrg(r.Context(), h.orgs, container.OrgID, user.ID, action)
+	if !may {
 		code := http.StatusNotFound
-		if err == nil && member != nil {
+		if member {
 			code = http.StatusForbidden
 		}
 		httpError(w, errNotFound, code)
