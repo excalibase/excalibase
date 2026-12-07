@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/sitebuilds"
 	"github.com/excalibase/provisioning-poc/internal/sites"
@@ -156,7 +157,7 @@ func (s DeployTokenStanding) Standing(ctx context.Context, userID, projectID str
 	}
 	token := &domain.AccessToken{UserID: user.ID, Name: "site git connection", Scopes: auth.ScopeWrite, ProjectID: projectID}
 	access := ResolveProjectAccess(ctx, user, token, projectID, s.Instances, s.Orgs)
-	standing.CanDeploy = access != nil && access.RoleAtLeast(domain.OrgRoleDeveloper)
+	standing.CanDeploy = access.May(authz.SiteDeploy)
 	return standing, nil
 }
 
@@ -170,7 +171,7 @@ func (s DeployTokenStanding) CreatorCanDeploy(ctx context.Context, token *sites.
 		return false, nil
 	}
 	access := ResolveProjectAccess(ctx, user, creatorAccessToken(user, token), token.ProjectID, s.Instances, s.Orgs)
-	return access != nil && access.RoleAtLeast(domain.OrgRoleDeveloper), nil
+	return access.May(authz.SiteDeploy), nil
 }
 
 func writeGateError(w http.ResponseWriter, status int, message string) {

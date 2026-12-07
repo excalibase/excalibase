@@ -3,6 +3,7 @@ package handler
 import (
 	"encoding/json"
 	"errors"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/storagebudget"
 	"log"
 	"net/http"
@@ -120,11 +121,10 @@ func (h *ProvisioningHandler) writeClusterSettings(w http.ResponseWriter, r *htt
 		writeClusterError(w, projectID, "cluster settings read", errClusterReadFailed, err)
 		return
 	}
-	access := custommw.ProjectAccessFromContext(r.Context())
 	writeJSON(w, struct {
 		*service.ClusterSettings
 		CanChange bool `json:"canChange"`
-	}{settings, access != nil && access.RoleAtLeast(domain.OrgRoleAdmin)})
+	}{settings, custommw.ProjectAccessFromContext(r.Context()).May(authz.DatabaseSetParameters)})
 }
 
 func decodeStrict(w http.ResponseWriter, r *http.Request, into interface{}) bool {
