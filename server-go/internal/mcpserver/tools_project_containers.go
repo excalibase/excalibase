@@ -34,7 +34,7 @@ type addDatabaseBody struct {
 }
 
 const addDatabasePollHint = "The database is being built in the background and can take minutes. Call list_project_services with this project_id every few seconds " +
-	"until its status is no longer PROVISIONING. Its password is shown once, in Studio, and is never sent to an AI tool."
+	"until its status is no longer PROVISIONING. Its password is never sent to an AI tool; reset it in Studio to get one."
 
 func projectContainerTools() []entry {
 	return []entry{
@@ -97,7 +97,7 @@ func addProjectDatabase(ctx context.Context, c *call, in addProjectDatabaseArgs)
 	if added == nil {
 		added = map[string]any{}
 	}
-	// The owner password is shown once to the person who asked, never to a model.
+	// The one-time owner password never reaches a model; the owner resets it in Studio.
 	delete(added, ownerPasswordField)
 	added["poll"] = addDatabasePollHint
 	return added, nil
