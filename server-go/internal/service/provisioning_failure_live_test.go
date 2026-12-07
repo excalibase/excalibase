@@ -110,6 +110,8 @@ func startFailureLab(t *testing.T) *failureLab {
 		lab.unseal(t)
 	}
 	lab.svc = NewProvisioningService(store, provisioner.NewFactory(provisioner.NewPostgreSQLProvisioner(lab.kube, "")), lab.kube)
+	// As cmd/server wires it: the delete guard reads which namespace is the project's own (EXC-946).
+	lab.svc.SetContainerStore(store)
 	lab.svc.SetOrgStore(lab.orgs)
 	lab.svc.SetVault(lab.vault)
 	// The Free plan requires backups, so the real MinIO target, minted credentials and purger are wired.

@@ -90,7 +90,10 @@ describe('SettingsPage — deletion protection', () => {
 
   test('a due deletion held by another database of the project names it', async () => {
     renderSettings(false, { status: 'PENDING_DELETION', deletionDueAt: '2026-10-05T10:00:00Z', deletionHeldBy: 'p-2' });
-    expect(await screen.findByTestId('deletion-held-by')).toHaveTextContent(/p-2/);
+    const held = await screen.findByTestId('deletion-held-by');
+    expect(held).toHaveTextContent(/p-2/);
+    expect(held).toHaveTextContent(/runs alongside the project's apps, so it is deleted last/);
+    expect(held).not.toHaveTextContent(/namespace/i);
   });
 
   test('a scheduled deletion nothing holds says nothing of a hold', async () => {

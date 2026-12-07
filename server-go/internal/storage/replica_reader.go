@@ -42,7 +42,7 @@ var (
 	ErrSourceHasReplicas = errors.New("this database has read replicas: delete them first")
 	// ErrDatabaseHoldsProjectApps refuses deleting the database whose namespace is the project's own, where the
 	// project's apps run, while the project holds another database that is not itself going (EXC-946).
-	ErrDatabaseHoldsProjectApps = errors.New("this database shares its namespace with the project's apps: delete the project's other databases first")
+	ErrDatabaseHoldsProjectApps = errors.New("this database runs alongside the project's apps, so it is deleted last: delete the project's other databases first")
 )
 
 // AppsNamespaceHeldError is ErrDatabaseHoldsProjectApps naming the database refused and a sibling that holds it.

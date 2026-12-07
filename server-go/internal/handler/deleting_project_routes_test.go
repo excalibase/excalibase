@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -17,6 +18,9 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 	"github.com/go-chi/chi/v5"
 )
+
+// The words a customer never reads (frontend/src/noKubernetesWords.test.ts).
+var kubernetesWord = regexp.MustCompile(`(?i)\b(kubernetes|k8s|pods?|cnpg|cloudnativepg|namespaces?|operators?|nodes?|clusters?|crds?|kubectl|helm|pvcs?)\b`)
 
 // Routes that carry a project id but sit outside the project-access gate
 // check for themselves. These are the ones that would otherwise act on a
@@ -163,6 +167,9 @@ func TestWriteDeprovisionErrorStatuses(t *testing.T) {
 			writeDeprovisionError(w, tc.err)
 			if errors.Is(tc.err, service.ErrDatabaseHoldsProjectApps) && !strings.Contains(w.Body.String(), "delete the project's other databases first") {
 				t.Errorf("the refusal does not say what to do: %s", w.Body.String())
+			}
+			if errors.Is(tc.err, service.ErrDatabaseHoldsProjectApps) && kubernetesWord.MatchString(w.Body.String()) {
+				t.Errorf("the refusal a customer reads names a Kubernetes word: %s", w.Body.String())
 			}
 			if w.Code != tc.want {
 				t.Errorf("status = %d, want %d", w.Code, tc.want)

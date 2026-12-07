@@ -7,6 +7,8 @@ import (
 
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/service"
+	"github.com/excalibase/provisioning-poc/internal/storage"
+	pgstore "github.com/excalibase/provisioning-poc/internal/storage/postgres"
 	"github.com/excalibase/provisioning-poc/internal/testutil/fakestore"
 )
 
@@ -15,6 +17,10 @@ func addToUnknownContainer(svc *service.ProvisioningService) error {
 		domain.ProvisioningRequest{DBType: domain.PostgreSQL, PostgresVersion: "17"})
 	return err
 }
+
+// The platform store main builds holds containers, so newProvisioningService gives them to provisioning;
+// without them every delete over that store is refused.
+var _ storage.ProjectWriteStore = (*pgstore.Store)(nil)
 
 // bothStores is a platform store that holds containers, as the Postgres store does.
 type bothStores struct {

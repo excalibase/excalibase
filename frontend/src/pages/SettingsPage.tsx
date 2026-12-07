@@ -323,8 +323,8 @@ export function DangerZone({ project, protectedFromDeletion, onDelete, deleting,
           </p>
           {project.deletionHeldBy ? (
             <p className="text-xs text-amber-400 mb-3 break-words" data-testid="deletion-held-by" role="status">
-              The deletion is due but waits for {project.deletionHeldBy}: this database shares its namespace with the
-              project&apos;s apps and is deleted last. Delete {project.deletionHeldBy} first, or cancel this deletion.
+              The deletion is due but waits for {project.deletionHeldBy}: this database runs alongside the
+              project&apos;s apps, so it is deleted last. Delete {project.deletionHeldBy} first, or cancel this deletion.
             </p>
           ) : null}
           {cancelDeletion.error != null && (
