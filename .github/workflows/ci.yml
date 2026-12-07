@@ -158,6 +158,11 @@ jobs:
               - 'server-go/internal/config/app_builds.go'
             hosting:
               - 'server-go/internal/k8s/app_*'
+              # The database fence of a project container (EXC-946), proved by TestK3sCiliumContainerDatabaseFence.
+              - 'server-go/internal/k8s/database_namespace.go'
+              - 'server-go/internal/k8s/container_relabel.go'
+              - 'server-go/internal/k8s/client.go'
+              - 'server-go/internal/k8s/testdata/namespace_policies/**'
               - 'server-go/internal/k8s/*_k3s_test.go'
               - 'server-go/internal/k8s/deno_*'
               - 'server-go/internal/testutil/fenceprobe/**'

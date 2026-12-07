@@ -134,7 +134,7 @@ spec:
 ---
 # The only change provisioning may make to a namespace (EXC-946): add excalibase.io/container to a project
 # namespace made before containers existed, so the database namespaces of its container admit its apps.
-# Every other label and every annotation stays as it was, and once set the label never moves to another
+# Every other label, every annotation, the owners and the finalizers stay as they were, and once set the label never moves to another
 # container or goes away; the rolebinding policy above trusts excalibase.io/type because of this.
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicy
@@ -171,6 +171,11 @@ spec:
       message: provisioning may add the container label and change no other label
     - expression: object.metadata.?annotations.orValue({}) == oldObject.metadata.?annotations.orValue({})
       message: provisioning may not change a namespace's annotations
+    - expression: >-
+        object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([]) &&
+        object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([]) &&
+        object.?spec.?finalizers.orValue([]) == oldObject.?spec.?finalizers.orValue([])
+      message: provisioning may not change a namespace's owners or finalizers
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding

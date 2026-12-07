@@ -50,6 +50,9 @@ if tenant is not None and verbs(tenant, "", "namespaces") & {"update", "patch"}:
             ("variables.old[variables.key] == variables.new[variables.key]", "the set-once check"),
             ("variables.new.all(k, k == variables.key || k in variables.old)", "the no-other-label check"),
             ("annotations.orValue({}) == oldObject.metadata.?annotations.orValue({})", "the annotations check"),
+            ("object.metadata.?ownerReferences.orValue([]) == oldObject.metadata.?ownerReferences.orValue([])", "the owners check"),
+            ("object.metadata.?finalizers.orValue([]) == oldObject.metadata.?finalizers.orValue([])", "the finalizers check"),
+            ("object.?spec.?finalizers.orValue([]) == oldObject.?spec.?finalizers.orValue([])", "the spec finalizers check"),
         ]:
             if needle not in text: failures.append("container label policy lacks " + what)
         if relabel["spec"]["matchConstraints"]["resourceRules"][0]["operations"] != ["UPDATE"]:

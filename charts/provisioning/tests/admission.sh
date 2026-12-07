@@ -62,6 +62,11 @@ relabel "$PROJECT" "$CONTAINER=prj-aaaaaaaaaaaa" other=label && bad "another lab
 relabel "$PROJECT" excalibase.io/type=platform --overwrite && bad "changing a project namespace's type was admitted"
 relabel default "$CONTAINER=prj-aaaaaaaaaaaa" && bad "a namespace that is not a project was labelled"
 as_prov annotate ns "$PROJECT" probe=1 --dry-run=server >/dev/null 2>&1 && bad "an annotation change was admitted"
+# Each probe adds the allowed label too, so only the extra change can be what refuses it.
+metapatch() { as_prov patch ns "$PROJECT" --type=merge --dry-run=server -p "{\"metadata\":{\"labels\":{\"$CONTAINER\":\"prj-aaaaaaaaaaaa\"}$1}}" >/dev/null 2>&1; }
+metapatch '' || bad "the container label alone, sent as a patch, was refused"
+metapatch ',"finalizers":["probe.excalibase.io/hold"]' && bad "a namespace finalizer was added with the container label"
+metapatch ',"ownerReferences":[{"apiVersion":"v1","kind":"ConfigMap","name":"probe","uid":"00000000-0000-0000-0000-000000000001"}]' && bad "an owner reference was added with the container label"
 kubectl label ns "$PROJECT" "$CONTAINER=prj-aaaaaaaaaaaa" >/dev/null
 relabel "$PROJECT" "$CONTAINER=prj-bbbbbbbbbbbb" --overwrite && bad "the container label was moved to another container"
 relabel "$PROJECT" "$CONTAINER-" && bad "the container label was removed"
