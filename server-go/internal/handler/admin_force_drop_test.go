@@ -50,8 +50,8 @@ func (a *adminOrgStore) DeleteOrg(context.Context, string) error            { a.
 func (a *adminOrgStore) AddOrgMember(context.Context, *domain.OrgMember) error {
 	return nil
 }
-func (a *adminOrgStore) RemoveOrgMember(context.Context, string, string) error { return nil }
-func (a *adminOrgStore) UpdateOrgMemberRole(context.Context, string, string, string) error {
+func (a *adminOrgStore) RemoveOrgMember(context.Context, storage.MemberChange) error { return nil }
+func (a *adminOrgStore) UpdateOrgMemberRole(context.Context, storage.MemberChange, string) error {
 	return nil
 }
 func (a *adminOrgStore) ListOrgMembers(context.Context, string) ([]*domain.OrgMember, error) {

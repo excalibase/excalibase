@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"net/http"
 	"strings"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/excalibase/provisioning-poc/internal/auth"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
+	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
 )
@@ -135,6 +137,17 @@ type ProjectAccess struct {
 	// projectID is the path project this access was resolved for. A platform
 	// admin carries no Instance, so the deletion gate looks the row up by it.
 	projectID string
+}
+
+// May reports whether the caller holds the action on the project. An
+// unresolved access holds nothing, and neither does an action no org role
+// answers for. Platform admins hold every action a role can.
+func (a *ProjectAccess) May(action authz.Action) bool {
+	if a == nil {
+		return false
+	}
+	role, known := routepolicy.RoleFor(action)
+	return known && a.RoleAtLeast(role)
 }
 
 // RoleAtLeast reports whether the caller holds at least minRole on the

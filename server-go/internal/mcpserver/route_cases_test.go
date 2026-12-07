@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -68,9 +69,27 @@ func appManageRouteCases() []routeCase {
 			name: "promote_read_replica", tool: "promote_read_replica", args: map[string]any{"project_id": testProjectA, "replica_id": "proj-rep00001"},
 			features: []features.Feature{features.ReadReplicas},
 			setup: func(f *fakeRoutes) {
-				f.on(http.MethodPost, provisionA+"/replicas/proj-rep00001/promote", 200, `{"promoted":true}`)
+				f.on(http.MethodPost, provisionA+"/replicas/proj-rep00001/promote", 202, realPromotionAnswer("proj-rep00001", false))
 			},
 			expect: []string{"POST " + provisionA + "/replicas/proj-rep00001/promote"},
+			check: func(t *testing.T, _ []recordedCall, out map[string]any) {
+				if out["state"] != "running" || !strings.Contains(fmt.Sprint(out["poll"]), "get_read_replica_promotion") {
+					t.Fatalf("the answer lacks the state or the poll hint: %v", out)
+				}
+			},
+		},
+		{
+			name: "get_read_replica_promotion", tool: "get_read_replica_promotion", args: map[string]any{"project_id": testProjectA, "replica_id": "proj-rep00001"},
+			features: []features.Feature{features.ReadReplicas},
+			setup: func(f *fakeRoutes) {
+				f.on(http.MethodGet, provisionA+"/replicas/proj-rep00001/promotion", 200, realPromotionAnswer("proj-rep00001", true))
+			},
+			expect: []string{"GET " + provisionA + "/replicas/proj-rep00001/promotion"},
+			check: func(t *testing.T, _ []recordedCall, out map[string]any) {
+				if out["state"] != "done" || out["replicaId"] != "proj-rep00001" {
+					t.Fatalf("out = %v", out)
+				}
+			},
 		},
 		{
 			name: "delete_app", tool: "delete_app", args: map[string]any{"project_id": testProjectA, "app_id": "web"},

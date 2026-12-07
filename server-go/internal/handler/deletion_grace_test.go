@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -24,9 +26,12 @@ type pausingStub struct {
 	err   error
 }
 
-func (p *pausingStub) Pause(_ context.Context, projectID, _ string) error {
+func (p *pausingStub) PauseForDeletion(ctx context.Context, projectID string, stopApps func(context.Context) error) error {
 	if p.err != nil {
 		return p.err
+	}
+	if err := stopApps(ctx); err != nil {
+		return err
 	}
 	inst, _ := p.store.FindByProjectID(projectID)
 	inst.Status = string(domain.StatusPaused)
@@ -164,5 +169,57 @@ func TestDeletionDueAtCarriesItsZone(t *testing.T) {
 	raw, _ := body["deletionDueAt"].(string)
 	if _, err := time.Parse(time.RFC3339Nano, raw); err != nil {
 		t.Fatalf("deletionDueAt %q is not RFC 3339 with a zone: %v", raw, err)
+	}
+}
+
+// EXC-946: a database added beside the project's own one while its DELETE was on the way refuses the stop;
+// the caller is told which database to delete first, in the store's words.
+func TestDeleteRefusedForADatabaseAddedMeanwhileIsAConflictNamingIt(t *testing.T) {
+	held := &storage.AppsNamespaceHeldError{ProjectID: graceHandlerProject, HeldBy: "grace-late"}
+	r, store := graceRouter(t, &pausingStub{err: fmt.Errorf("persist PAUSING state for %s: %w", graceHandlerProject, held)})
+
+	w := doRequest(r, "DELETE", "/api/provision/"+graceHandlerProject, "")
+
+	if w.Code != http.StatusConflict {
+		t.Fatalf("got %d %s, want 409", w.Code, w.Body.String())
+	}
+	var body map[string]string
+	_ = json.Unmarshal(w.Body.Bytes(), &body)
+	if body["error"] != held.Error() {
+		t.Fatalf("error = %q, want %q", body["error"], held.Error())
+	}
+	if inst, _ := store.FindByProjectID(graceHandlerProject); inst == nil || inst.Status != "ACTIVE" {
+		t.Fatalf("row %+v, want it untouched", inst)
+	}
+}
+
+func TestCancelDeletionErrorStatuses(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"not found", fmt.Errorf("%w: p", service.ErrProjectNotFound), http.StatusNotFound},
+		{"plan limit", &service.RestoreProjectLimitError{Limit: 1}, http.StatusConflict},
+		{"not scheduled", fmt.Errorf("%w: p is ACTIVE", service.ErrNotScheduledForDeletion), http.StatusConflict},
+		{"the project's own database is being deleted", fmt.Errorf("%w: p", storage.ErrProjectDeleting), http.StatusConflict},
+		{"anything else", errors.New("dial tcp: refused"), http.StatusInternalServerError},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			w := httptest.NewRecorder()
+			writeCancelDeletionError(w, "p", tc.err)
+			if w.Code != tc.want {
+				t.Errorf("status = %d, want %d", w.Code, tc.want)
+			}
+		})
+	}
+}
+
+func TestTheSiblingHoldingADeletionIsShownToTheCustomer(t *testing.T) {
+	inst := &domain.DatabaseInstance{ProjectID: "p1", Namespace: "org1-p1", DeletionHeldBy: "p2"}
+	got := visibleTo(userContext("user"), inst).DeletionHeldBy
+	if got != "p2" {
+		t.Fatalf("deletionHeldBy %q, want the sibling's id", got)
 	}
 }

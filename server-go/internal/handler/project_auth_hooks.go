@@ -9,6 +9,7 @@ import (
 	"net/netip"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/features"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
@@ -66,8 +67,7 @@ func (h *ProvisioningHandler) GetAuthHooks(w http.ResponseWriter, r *http.Reques
 // callerMayChangeAuthHooks mirrors the routes' Admin write policy; an
 // unresolved access reads as no.
 func callerMayChangeAuthHooks(r *http.Request) bool {
-	access := custommw.ProjectAccessFromContext(r.Context())
-	return access != nil && access.RoleAtLeast(domain.OrgRoleAdmin)
+	return custommw.ProjectAccessFromContext(r.Context()).May(authz.AuthManageHooks)
 }
 
 // PutAuthHook serves PUT /api/projects/{projectId}/auth-hooks/{hook}.

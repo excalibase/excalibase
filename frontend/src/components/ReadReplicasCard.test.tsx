@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ReadReplicasCard } from './ReadReplicasCard';
 import { api } from '../api/client';
 import replicaList from '../test/fixtures/replica-list.json';
+import promotionAnswers from '../test/fixtures/replica-promotion.json';
 
 vi.mock('../api/client', () => ({ api: { get: vi.fn(), post: vi.fn() } }));
 
@@ -18,8 +19,14 @@ const URL = '/provision/p-1/replicas/';
 const running = { projectId: 'r-1', projectName: 'reports', status: 'ACTIVE', lag: { streaming: true, bytes: 2048, seconds: 1.5 } };
 const building = { projectId: 'r-2', projectName: 'analytics', status: 'PROVISIONING' };
 
+// What the promotion status route answers next; set by a test, read by the mocked client.
+let promotionStatus: unknown = null;
+
 function renderCard(listed: unknown[] | Error, { featureOn = true } = {}) {
   vi.mocked(api.get).mockImplementation((url: string) => {
+    if (url.endsWith('/promotion')) {
+      return promotionStatus instanceof Error ? Promise.reject(promotionStatus) : Promise.resolve({ data: promotionStatus } as never);
+    }
     if (url === '/config') {
       return Promise.resolve({ data: { deploymentMode: 'cloud', features: { readreplicas: featureOn } } } as never);
     }
@@ -39,6 +46,7 @@ describe('ReadReplicasCard', () => {
     vi.mocked(api.get).mockReset();
     vi.mocked(api.post).mockReset();
     canAdmin = true;
+    promotionStatus = null;
   });
 
   test('hidden and never asks the server while the flag is off', async () => {
@@ -80,7 +88,8 @@ describe('ReadReplicasCard', () => {
   });
 
   test('promotes only after a confirm that says it is one way, naming the replica', async () => {
-    vi.mocked(api.post).mockResolvedValue({ data: { promoted: true } } as never);
+    vi.mocked(api.post).mockResolvedValue({ data: promotionAnswers.accepted } as never);
+    promotionStatus = promotionAnswers.running;
     renderCard([running]);
     await userEvent.click(await screen.findByTestId('replica-promote-r-1'));
     expect(api.post).not.toHaveBeenCalled();
@@ -104,5 +113,88 @@ describe('ReadReplicasCard', () => {
     renderCard([running]);
     expect(await screen.findByTestId('replica-lag-r-1')).toBeInTheDocument();
     expect(screen.queryByTestId('replica-promote-r-1')).not.toBeInTheDocument();
+  });
+
+  async function promoteFirst() {
+    await userEvent.click(await screen.findByTestId('replica-promote-r-1'));
+    await userEvent.type(screen.getByRole('textbox'), 'reports');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Promote' }));
+  }
+
+  // The answers are what the Go handlers write (their tests pin the same file), not shapes made up here.
+  test('shows a promotion that is running and keeps the button off until it settles', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: promotionAnswers.accepted } as never);
+    promotionStatus = promotionAnswers.running;
+    renderCard([running]);
+    await promoteFirst();
+    expect(await screen.findByTestId('replica-promoting-r-1')).toBeInTheDocument();
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/provision/p-1/replicas/r-1/promotion'));
+    expect(screen.getByTestId('replica-promote-r-1')).toBeDisabled();
+  });
+
+  test('a failed promotion shows the safe message and can be asked again', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: promotionAnswers.accepted } as never);
+    promotionStatus = promotionAnswers.failed;
+    renderCard([running]);
+    await promoteFirst();
+    expect(await screen.findByTestId('replica-promote-failed-r-1')).toHaveTextContent(promotionAnswers.failed.message);
+    expect(screen.queryByTestId('replica-promoting-r-1')).not.toBeInTheDocument();
+    expect(screen.getByTestId('replica-promote-r-1')).toBeEnabled();
+  });
+
+  test('a finished promotion refreshes the replica list', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: promotionAnswers.accepted } as never);
+    promotionStatus = promotionAnswers.done;
+    renderCard([running]);
+    await promoteFirst();
+    await waitFor(() => expect(vi.mocked(api.get).mock.calls.filter(([url]) => url === URL).length).toBeGreaterThan(1));
+    expect(screen.queryByTestId('replica-promoting-r-1')).not.toBeInTheDocument();
+  });
+
+  test('asking again after a failure starts from a clean status', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: promotionAnswers.accepted } as never);
+    promotionStatus = promotionAnswers.failed;
+    renderCard([running]);
+    await promoteFirst();
+    expect(await screen.findByTestId('replica-promote-failed-r-1')).toBeInTheDocument();
+    vi.mocked(api.post).mockReturnValue(new Promise(() => undefined) as never);
+    await userEvent.click(screen.getByTestId('replica-promote-r-1'));
+    await userEvent.type(screen.getByRole('textbox'), 'reports');
+    await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Promote' }));
+    expect(await screen.findByTestId('replica-promoting-r-1')).toBeInTheDocument();
+    expect(screen.queryByTestId('replica-promote-failed-r-1')).not.toBeInTheDocument();
+  });
+
+  test('shows a promotion that is running after the page was reloaded', async () => {
+    promotionStatus = promotionAnswers.running;
+    renderCard(replicaList.replicas);
+    expect(await screen.findByTestId('replica-promoting-proj-rep00003')).toBeInTheDocument();
+    expect(screen.queryByTestId('replica-promoting-proj-rep00001')).not.toBeInTheDocument();
+    expect(screen.getByTestId('replica-promote-proj-rep00003')).toBeDisabled();
+  });
+
+  test('offers Promote again while the promotion is pending, with nobody running it', async () => {
+    promotionStatus = promotionAnswers.pending;
+    renderCard(replicaList.replicas);
+    expect(await screen.findByTestId('replica-pending-proj-rep00003')).toBeInTheDocument();
+    expect(screen.getByTestId('replica-promote-proj-rep00003')).toBeEnabled();
+  });
+
+  test('says the failure once', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: promotionAnswers.accepted } as never);
+    promotionStatus = promotionAnswers.failed;
+    renderCard([running]);
+    await promoteFirst();
+    const failure = await screen.findByTestId('replica-promote-failed-r-1');
+    expect(failure.textContent?.match(/promote (it )?again/gi)).toHaveLength(1);
+  });
+
+  test('a promotion whose status cannot be read stops showing as running', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: promotionAnswers.accepted } as never);
+    promotionStatus = new Error('404');
+    renderCard([running]);
+    await promoteFirst();
+    await waitFor(() => expect(screen.queryByTestId('replica-promoting-r-1')).not.toBeInTheDocument());
+    expect(screen.getByTestId('replica-promote-r-1')).toBeEnabled();
   });
 });

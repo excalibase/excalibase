@@ -197,9 +197,24 @@ jobs:
           sudo sysctl -w net.bridge.bridge-nf-call-iptables=1 net.bridge.bridge-nf-call-ip6tables=1
       - name: Hardening, init, preflight and bootstrap
         run: |
-          for t in single-host edge-listener init-env subids preflight bootstrap host-firewall tenants-cli; do
+          for t in single-host edge-listener init-env app-registry-disk subids preflight bootstrap host-firewall tenants-cli smoke-cleanup-test mongo-client-test; do
             sh deploy/single-host/tests/$t.sh
           done
+      # As root, for real: a capped loop disk made, checked and removed under /srv (EXC-677).
+      - name: Registry disk script (root)
+        run: sudo sh deploy/single-host/tests/app-registry-disk-root.sh
+      # The runner's own rootless Podman runs zot on a disk made for its user: on the host the registry is
+      # neither root nor that user.
+      - name: Registry disk on rootless Podman
+        env:
+          REQUIRE_PODMAN: "1"
+        run: |
+          sudo sh deploy/single-host/app-registry-disk.sh --podman-user "$(id -un)" --root /srv/excalibase-registry-podman --size 1G
+          sh deploy/single-host/tests/app-registry-podman.sh /srv/excalibase-registry-podman
+      # A failed test above must not leave the mount behind for the next step.
+      - name: Registry disk on rootless Podman, removed
+        if: always()
+        run: sudo sh deploy/single-host/app-registry-disk.sh --remove --root /srv/excalibase-registry-podman
       - name: Host firewall gates provisioning and the edge (real Compose)
         run: sh deploy/single-host/tests/host-firewall-gate.sh docker
       - name: Sites deploy upload on the edge (real Caddy)
@@ -495,6 +510,8 @@ jobs:
             apps: "1"
             site_builds: "1"
             functions: "1"
+            # The registry of built images, on the shard that also runs apps: an app must not reach it (EXC-677).
+            app_registry: "1"
             app_sandbox: runsc
     env:
       DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -602,6 +619,7 @@ jobs:
           APPS: ${{ matrix.apps }}
           FUNCTIONS: ${{ matrix.functions }}
           SITE_BUILDS: ${{ matrix.site_builds }}
+          APP_REGISTRY: ${{ matrix.app_registry }}
           APP_SANDBOX: ${{ matrix.app_sandbox }}
         run: bash deploy/single-host/tests/boot-smoke.sh docker
 

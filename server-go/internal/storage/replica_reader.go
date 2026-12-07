@@ -40,7 +40,34 @@ var (
 	ErrReplicaLimitReached = errors.New("this database has reached its plan's limit of read replicas")
 	// ErrSourceHasReplicas refuses deleting a database that read replicas still stream from.
 	ErrSourceHasReplicas = errors.New("this database has read replicas: delete them first")
+	// ErrDatabaseHoldsProjectApps refuses deleting the database whose namespace is the project's own, where the
+	// project's apps run, while the project holds another database that is not itself going (EXC-946).
+	ErrDatabaseHoldsProjectApps = errors.New("this database runs alongside the project's apps, so it is deleted last: delete the project's other databases first")
 )
+
+// AppsNamespaceHeldError is ErrDatabaseHoldsProjectApps naming the database refused and a sibling that holds it.
+type AppsNamespaceHeldError struct {
+	ProjectID string
+	HeldBy    string
+}
+
+func (e *AppsNamespaceHeldError) Error() string {
+	return fmt.Sprintf("%s (%s is held by %s)", ErrDatabaseHoldsProjectApps, e.ProjectID, e.HeldBy)
+}
+
+func (e *AppsNamespaceHeldError) Unwrap() error { return ErrDatabaseHoldsProjectApps }
+
+// DeletionHoldRecorder stores on a scheduled row the sibling that keeps its due deletion from starting
+// (EXC-946). Only a row still PENDING_DELETION is written; any other answers ErrProjectStatusChanged.
+type DeletionHoldRecorder interface {
+	RecordDeletionHeldBy(projectID, heldBy string) error
+}
+
+// DeletionCancelChecker answers, before anything of a scheduled row starts again, whether the write of its
+// cancel would be refused because the database in its project's own namespace is being deleted (EXC-946).
+type DeletionCancelChecker interface {
+	CheckDeletionCancel(ctx context.Context, projectID string) error
+}
 
 // ReplicaAdmitter registers a read replica only while its source holds fewer than maxReplicas of them. The
 // count and the insert are one atomic step, so two creates can never both take the last place, and the

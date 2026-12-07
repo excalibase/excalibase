@@ -176,7 +176,7 @@ func TestChallenge_PurgeRemovesOnlyOldRows(t *testing.T) {
 }
 
 func TestChallengeMigration_DownDropsOnlyItsTable(t *testing.T) {
-	down, err := os.ReadFile("../storage/postgres/migrations/000169_ssh_key_challenges.down.sql")
+	down, err := os.ReadFile("../storage/postgres/migrations/000170_ssh_key_challenges.down.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +193,7 @@ func TestChallengeMigration_DownDropsOnlyItsTable(t *testing.T) {
 	if challenges || !keys {
 		t.Fatalf("after down: challenges table %v, keys table %v", challenges, keys)
 	}
-	up, err := os.ReadFile("../storage/postgres/migrations/000169_ssh_key_challenges.up.sql")
+	up, err := os.ReadFile("../storage/postgres/migrations/000170_ssh_key_challenges.up.sql")
 	if err != nil || !strings.Contains(string(up), "ssh_key_challenges") {
 		t.Fatalf("up migration: %v", err)
 	}
