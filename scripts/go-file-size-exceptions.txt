@@ -1,4 +1,4 @@
-3076 server-go/cmd/server/main.go
+1440 server-go/cmd/server/main.go
 2058 server-go/internal/service/provisioning.go
 1848 server-go/internal/handler/function.go
 1712 server-go/internal/k8s/mock.go

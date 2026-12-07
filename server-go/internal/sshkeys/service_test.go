@@ -17,9 +17,60 @@ type fakeStore struct {
 	sweepCount int64
 	revokedFor [2]string
 	onSweep    func()
+
+	challenges   map[string]*ChallengeRecord
+	created      []*Key
+	issueErr     error
+	burnErr      error
+	createErr    error
+	purgeErr     error
+	purgedBefore []time.Time
 }
 
-func (f *fakeStore) Create(context.Context, *Key, time.Time) error { return nil }
+func (f *fakeStore) Create(_ context.Context, key *Key, _ time.Time) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.createErr != nil {
+		return f.createErr
+	}
+	f.created = append(f.created, key)
+	return nil
+}
+
+func (f *fakeStore) IssueChallenge(_ context.Context, record ChallengeRecord) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.issueErr != nil {
+		return f.issueErr
+	}
+	if f.challenges == nil {
+		f.challenges = map[string]*ChallengeRecord{}
+	}
+	f.challenges[record.Hash] = &record
+	return nil
+}
+
+// BurnChallenge is single-use and scoped to the user, as the SQL is.
+func (f *fakeStore) BurnChallenge(_ context.Context, userID, hash string, _ time.Time) (*ChallengeRecord, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.burnErr != nil {
+		return nil, f.burnErr
+	}
+	record := f.challenges[hash]
+	if record == nil || record.UserID != userID {
+		return nil, ErrNoChallenge
+	}
+	delete(f.challenges, hash)
+	return record, nil
+}
+
+func (f *fakeStore) PurgeChallenges(_ context.Context, before time.Time) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.purgedBefore = append(f.purgedBefore, before)
+	return 0, f.purgeErr
+}
 
 func (f *fakeStore) ListByUser(_ context.Context, userID string) ([]*Key, error) {
 	f.mu.Lock()

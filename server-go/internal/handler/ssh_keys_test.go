@@ -24,6 +24,35 @@ type fakeSSHKeys struct {
 	revokeErr error
 	listedFor string
 	revoked   [2]string
+
+	challengeErr  error
+	challengedFor [2]string
+	addErr        error
+	added         []sshkeys.AddRequest
+	checkErr      error
+	checked       []sshkeys.AddRequest
+}
+
+func (f *fakeSSHKeys) CheckAdd(req sshkeys.AddRequest) error {
+	f.checked = append(f.checked, req)
+	return f.checkErr
+}
+
+func (f *fakeSSHKeys) NewChallenge(_ context.Context, userID, publicKey string) (*sshkeys.Challenge, error) {
+	f.challengedFor = [2]string{userID, publicKey}
+	if f.challengeErr != nil {
+		return nil, f.challengeErr
+	}
+	return &sshkeys.Challenge{Text: sshKeyTestChallenge, Fingerprint: "SHA256:abc", ExpiresAt: sshKeyTestChallengeExpiry}, nil
+}
+
+func (f *fakeSSHKeys) Add(_ context.Context, req sshkeys.AddRequest) (*sshkeys.Key, error) {
+	f.added = append(f.added, req)
+	if f.addErr != nil {
+		return nil, f.addErr
+	}
+	return &sshkeys.Key{ID: sshKeyTestID, UserID: req.UserID, Name: req.Name, Algorithm: "ssh-ed25519", Fingerprint: "SHA256:abc",
+		PublicKey: "AAAAsecretblob", CreatedAt: sshKeyTestChallengeExpiry, ExpiresAt: req.ExpiresAt}, nil
 }
 
 func (f *fakeSSHKeys) List(_ context.Context, userID string) ([]*sshkeys.Key, error) {
@@ -40,16 +69,23 @@ func (f *fakeSSHKeys) Revoke(_ context.Context, userID, id string) (*sshkeys.Key
 }
 
 type sshKeysHarness struct {
-	keys   *fakeSSHKeys
-	audit  *recordingAudit
-	router chi.Router
-	user   *domain.User
+	keys    *fakeSSHKeys
+	audit   *recordingAudit
+	router  chi.Router
+	user    *domain.User
+	fresh   *fakeFreshAuth
+	notices *recordingSSHKeyNotices
+	handler *SSHKeysHandler
 }
 
 func newSSHKeysHarness() *sshKeysHarness {
-	h := &sshKeysHarness{keys: &fakeSSHKeys{}, audit: &recordingAudit{}, user: &domain.User{ID: "user-1", Active: true}}
+	h := &sshKeysHarness{keys: &fakeSSHKeys{}, audit: &recordingAudit{}, fresh: &fakeFreshAuth{}, notices: &recordingSSHKeyNotices{},
+		user: &domain.User{ID: "user-1", Email: "dev@example.test", Active: true}}
 	sshHandler := NewSSHKeysHandler(h.keys)
 	sshHandler.SetAuditLog(h.audit)
+	sshHandler.SetFreshAuth(h.fresh)
+	sshHandler.SetNotifier(h.notices)
+	h.handler = sshHandler
 	router := chi.NewRouter()
 	router.Route("/api/auth/ssh-keys", func(r chi.Router) {
 		r.Use(func(next http.Handler) http.Handler {
@@ -134,6 +170,9 @@ func TestSSHKeysRevoke_EndsTheCallersOwnKeyAndAudits(t *testing.T) {
 	if len(h.audit.entries) != 1 {
 		t.Fatalf("audit entries = %d", len(h.audit.entries))
 	}
+	if len(h.notices.sent) != 1 || h.notices.sent[0].added || h.notices.sent[0].user.ID != "user-1" || h.notices.sent[0].key.ID != sshKeyTestID {
+		t.Fatalf("the account was not told about the revoke: %+v", h.notices.sent)
+	}
 	entry := h.audit.entries[0]
 	if entry.Action != "ssh_key.revoke" || entry.Resource != "ssh_key" || entry.ResourceID != sshKeyTestID || entry.UserID != "user-1" {
 		t.Fatalf("entry = %+v", entry)
@@ -162,8 +201,8 @@ func TestSSHKeysRevoke_AnotherUsersKeyIsNotFound(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d", rec.Code)
 	}
-	if len(h.audit.entries) != 0 {
-		t.Fatal("a refused revoke was audited as done")
+	if len(h.audit.entries) != 0 || len(h.notices.sent) != 0 {
+		t.Fatal("a refused revoke was audited or mailed as done")
 	}
 }
 

@@ -184,6 +184,8 @@ var catalogue = []Action{
 	MonitoringResetSlowQueries,
 	SelfAcceptInvite,
 	SelfAcceptTerms,
+	SelfAddSSHKey,
+	SelfChallengeSSHKey,
 	SelfCreateKey,
 	SelfCreateOrg,
 	SelfGet,

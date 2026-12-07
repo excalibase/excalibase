@@ -63,6 +63,8 @@ POST	/api/auth/mfa/disable	self:ManageMFA	any
 POST	/api/auth/mfa/enroll	self:ManageMFA	any
 POST	/api/auth/mfa/enroll/confirm	self:ManageMFA	any
 GET	/api/auth/ssh-keys/	self:ListSSHKeys	any
+POST	/api/auth/ssh-keys/	self:AddSSHKey	any
+POST	/api/auth/ssh-keys/challenge	self:ChallengeSSHKey	any
 DELETE	/api/auth/ssh-keys/{keyId}	self:RevokeSSHKey	any
 GET	/api/auth/tokens/	self:ListKeys	any
 POST	/api/auth/tokens/	self:CreateKey	any

@@ -2,6 +2,7 @@ package sshkeys
 
 import (
 	"context"
+	"crypto/rand"
 	"time"
 )
 
@@ -17,16 +18,23 @@ type Store interface {
 	Revoke(ctx context.Context, userID, id string, now time.Time) (*Key, error)
 	// RevokeForDeletedUsers revokes every active key whose user no longer exists.
 	RevokeForDeletedUsers(ctx context.Context, now time.Time) (int64, error)
+	// IssueChallenge stores a challenge, refusing it past the user's adds-per-hour budget (domain.ErrSSHKeyLimit).
+	IssueChallenge(ctx context.Context, record ChallengeRecord) error
+	// BurnChallenge spends the user's own unspent challenge, exactly once; ErrNoChallenge otherwise.
+	BurnChallenge(ctx context.Context, userID, hash string, now time.Time) (*ChallengeRecord, error)
+	// PurgeChallenges deletes challenges created before the given time.
+	PurgeChallenges(ctx context.Context, before time.Time) (int64, error)
 }
 
 // Service is what handlers call.
 type Service struct {
-	store Store
-	now   func() time.Time
+	store  Store
+	now    func() time.Time
+	random func([]byte) (int, error)
 }
 
 func NewService(store Store) *Service {
-	return &Service{store: store, now: time.Now}
+	return &Service{store: store, now: time.Now, random: rand.Read}
 }
 
 // List returns the user's keys; never nil.

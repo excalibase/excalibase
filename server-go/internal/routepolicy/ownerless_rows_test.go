@@ -25,6 +25,8 @@ var ownerlessSessionRoutes = map[string]string{
 	"POST /api/auth/mfa/enroll/confirm": "the caller confirms their own set-up with a code",
 	"POST /api/auth/mfa/disable":        "the caller turns off their own two-step sign-in with a code",
 	"GET /api/auth/ssh-keys/":           "lists the caller's own SSH keys; the store scopes it to the caller (EXC-966)",
+	"POST /api/auth/ssh-keys/challenge": "issues a challenge bound to the caller's own account (EXC-966)",
+	"POST /api/auth/ssh-keys/":          "adds a key to the caller's own account after a fresh password check (EXC-966)",
 	"DELETE /api/auth/ssh-keys/{keyId}": "revokes the caller's own key; the statement is scoped to the caller (EXC-966)",
 	"GET /api/orgs/":                    "the caller's own orgs",
 	"GET /api/projects":                 "lists only the containers of the caller's own orgs",

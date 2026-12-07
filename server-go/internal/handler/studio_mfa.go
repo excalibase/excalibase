@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -243,36 +242,6 @@ func (h *StudioMFAHandler) matchCode(ctx context.Context, factor *domain.StudioM
 	return h.store.UseStudioMFAStep(ctx, factor.UserID, step)
 }
 
-// checkPassword asks a signed-in person for their password again before the second step is changed, so a
-// stolen session cannot turn it on and lock the owner out. Guesses are counted before they are checked.
-func (h *StudioMFAHandler) checkPassword(r *http.Request, user *domain.User, password string) error {
-	// The same key sign-in counts under, so a stolen session gets no budget of its own to guess the password with.
-	key := "user:" + user.ID + "@" + loginAddress(clientIP(r))
-	ctx := r.Context()
-	taken, err := h.auth.loginGuard.Attempt(ctx, key)
-	if err != nil {
-		// A password that cannot be counted is not checked: guesses must stay bounded.
-		return fmt.Errorf("%w: %v", errMFAUnavailable, err)
-	}
-	if !taken.Allowed {
-		return errMFALocked
-	}
-	matched, err := verifyPassword(password, user.PasswordHash, loginAddress(clientIP(r)))
-	if err != nil {
-		if refundErr := h.auth.loginGuard.Refund(ctx, key, taken); refundErr != nil {
-			log.Printf("ERROR: refund password attempt: %v", refundErr)
-		}
-		return err
-	}
-	if !matched {
-		return errMFAPassword
-	}
-	if err := h.auth.loginGuard.Succeeded(ctx, key); err != nil {
-		log.Printf("ERROR: clear password attempts: %v", err)
-	}
-	return nil
-}
-
 // revokeTokens ends every session and access token of the account except keepHash. A second step that
 // older credentials could skip would protect nothing.
 func (h *StudioMFAHandler) revokeTokens(ctx context.Context, userID, keepHash string) error {
@@ -297,6 +266,8 @@ func (h *StudioMFAHandler) refuse(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errMFACode), errors.Is(err, errMFANotEnrolled):
 		httpError(w, msgMFAInvalidCode, http.StatusUnauthorized)
+	case errors.Is(err, errPasswordLocked):
+		writeTooManySignIns(w)
 	case errors.Is(err, errMFALocked):
 		w.Header().Set(headerRetryAfter, strconv.Itoa(int(studioMFALockFor.Seconds())))
 		httpError(w, "too many failed attempts; try again later", http.StatusTooManyRequests)
@@ -320,7 +291,7 @@ func (h *StudioMFAHandler) refuse(w http.ResponseWriter, err error) {
 // signed in. A wrong code is a 400 there: Studio treats every 401 as an ended
 // session and signs the person out.
 func (h *StudioMFAHandler) refuseInSession(w http.ResponseWriter, err error) {
-	if errors.Is(err, errMFACode) {
+	if errors.Is(err, errMFACode) || errors.Is(err, errMFANotEnrolled) {
 		httpError(w, msgMFAInvalidCode, http.StatusBadRequest)
 		return
 	}
@@ -345,7 +316,7 @@ func (h *StudioMFAHandler) Enroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user := auth.GetUser(r.Context())
-	if err := h.checkPassword(r, user, body.Password); err != nil {
+	if err := h.auth.recheckPassword(r, user, body.Password); err != nil {
 		h.refuse(w, err)
 		return
 	}
@@ -387,7 +358,7 @@ func (h *StudioMFAHandler) ConfirmEnrollment(w http.ResponseWriter, r *http.Requ
 		httpError(w, "start two-step set-up first", http.StatusConflict)
 		return
 	}
-	if err := h.checkPassword(r, user, body.Password); err != nil {
+	if err := h.auth.recheckPassword(r, user, body.Password); err != nil {
 		h.refuse(w, err)
 		return
 	}
