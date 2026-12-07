@@ -130,7 +130,7 @@ describe('ProjectContainerPage', () => {
     await waitFor(() => expect(screen.getByTestId('service-row')).toHaveTextContent('Active'));
     const calls = vi.mocked(api.get).mock.calls.filter(([url]) => url === '/projects').length;
     await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
-    expect(vi.mocked(api.get).mock.calls.filter(([url]) => url === '/projects').length).toBe(calls);
+    expect(vi.mocked(api.get).mock.calls.filter(([url]) => url === '/projects')).toHaveLength(calls);
   });
 
   test('shows why the last add failed', async () => {
