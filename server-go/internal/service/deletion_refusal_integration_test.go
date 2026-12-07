@@ -15,17 +15,18 @@ import (
 
 // EXC-946 on a real platform database: a delete or a cancel the store refuses has stopped and started nothing.
 
-// addingClaimer adds a database to the project's container the first time a pause claims the project: after
-// the delete's early check and before the pause is recorded.
+// addingClaimer adds a database to the project's container the first time the operation on claims the
+// project: after the delete's early check and before the deletion is recorded.
 type addingClaimer struct {
 	ProjectOperationClaimer
 	add   func() error
+	on    ProjectOperation
 	added error
 	done  bool
 }
 
 func (c *addingClaimer) Claim(ctx context.Context, projectID string, op ProjectOperation) (func(), bool, error) {
-	if op == OperationPause && !c.done {
+	if op == c.on && !c.done {
 		c.done = true
 		c.added = c.add()
 	}
@@ -51,7 +52,7 @@ func TestADeletionRefusedForADatabaseAddedBeforeItsPauseLeavesTheAppsAndSitesAlo
 			claimer := &addingClaimer{ProjectOperationClaimer: claims, add: func() error {
 				_, err := svc.AddContainerDatabase(context.Background(), container.ID, addPostgres())
 				return err
-			}}
+			}, on: OperationPause}
 			dbPauser := &fakePauser{}
 			pauses := NewPauseService(PauseServiceConfig{
 				Instances: pg,
@@ -83,6 +84,42 @@ func TestADeletionRefusedForADatabaseAddedBeforeItsPauseLeavesTheAppsAndSitesAlo
 				t.Fatalf("first database %s (pause reason %q), want it ACTIVE as it was", row.Status, row.PauseReason)
 			}
 		})
+	}
+}
+
+func TestADeletionOfAnOpenUpgradeRefusedForADatabaseAddedBeforeItsStopLeavesEverythingRunning(t *testing.T) {
+	svc, pg, _, legacy, container := legacyBeingScheduled(t, false)
+	if _, err := pg.DB().Exec(`UPDATE database_instances SET status = 'UPGRADING', current_step = $2 WHERE project_id = $1`,
+		legacy.ProjectID, domain.MajorUpgradeStepWaiting); err != nil {
+		t.Fatal(err)
+	}
+	claimer := &addingClaimer{ProjectOperationClaimer: newInProcessOperationClaimer(), add: func() error {
+		_, err := svc.AddContainerDatabase(context.Background(), container.ID, addPostgres())
+		return err
+	}, on: OperationDeletion}
+	svc.SetOperationClaimer(claimer)
+	upgrades := &stoppingPauser{store: pg}
+	svc.SetDeletionPauser(upgrades)
+	stopper := &recordingStopper{pauser: upgrades}
+	router := &recordingSiteRouter{pauser: upgrades}
+	svc.SetProjectWorkloadStopper(stopper)
+	svc.SetSiteRouter(router)
+
+	_, err := svc.ScheduleDeletion(context.Background(), legacy.ProjectID, DeprovisionOptions{})
+
+	if claimer.added != nil {
+		t.Fatalf("the add before the stop: %v", claimer.added)
+	}
+	if !errors.Is(err, ErrDatabaseHoldsProjectApps) {
+		t.Fatalf("schedule: got %v, want ErrDatabaseHoldsProjectApps", err)
+	}
+	if len(stopper.stops) != 0 || len(router.unrouted) != 0 || len(upgrades.upgradeStops) != 0 {
+		t.Fatalf("a refused delete stopped apps %v, unrouted sites %v, stopped the upgrade %v",
+			stopper.stops, router.unrouted, upgrades.upgradeStops)
+	}
+	row, _ := pg.FindByProjectID(legacy.ProjectID)
+	if row.Status != string(domain.StatusUpgrading) || row.PauseReason != "" {
+		t.Fatalf("first database %s (pause reason %q), want its upgrade left as it was", row.Status, row.PauseReason)
 	}
 }
 
