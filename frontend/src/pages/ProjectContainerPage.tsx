@@ -72,7 +72,7 @@ function AddDatabaseForm({ containerId, onIssued, onCancel }: AddFormProps) {
   const mysqlCatalog = useMySQLCatalog(mysqlOn);
   const [engine, setEngine] = useState<Engine>('POSTGRESQL');
   const [version, setVersion] = useState('');
-  const [chosenMysqlVersion, setMysqlVersion] = useState('');
+  const [chosenMysqlVersion, setChosenMysqlVersion] = useState('');
   const mysqlVersion = chosenMysqlVersion || (mysqlCatalog.data?.defaultVersion ?? '');
   const [documentDb, setDocumentDb] = useState(false);
   const isMySQL = engine === 'MYSQL';
@@ -100,7 +100,7 @@ function AddDatabaseForm({ containerId, onIssued, onCancel }: AddFormProps) {
         </div>
       )}
       {isMySQL ? (
-        <MySQLVersionPicker catalog={mysqlCatalog.data} isLoading={mysqlCatalog.isLoading} error={mysqlCatalog.error} version={mysqlVersion} onVersionChange={setMysqlVersion} />
+        <MySQLVersionPicker catalog={mysqlCatalog.data} isLoading={mysqlCatalog.isLoading} error={mysqlCatalog.error} version={mysqlVersion} onVersionChange={setChosenMysqlVersion} />
       ) : (
         <PostgresVersionPicker
           catalog={catalog.data} isLoading={catalog.isLoading} error={catalog.error}
