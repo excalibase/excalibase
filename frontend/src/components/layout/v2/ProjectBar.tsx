@@ -5,12 +5,15 @@ import { useCurrentOrg, useMyProjects } from '../../../hooks/useMemberOrgs';
 import { useRouteProjectId } from '../../../hooks/useRouteProjectId';
 import { projectPath } from '../ProjectSwitcher';
 import { usePopup } from './TopBar';
+import { ContainerBackLink, containerPath } from '../../containers/ContainerNav';
+import { useProjectContainers } from '../../../api/projectContainers';
 
 // Org / Project ▾: the project list holds only projects of the person's own orgs.
 export function ProjectCrumb() {
   const projectId = useRouteProjectId();
   const { org } = useCurrentOrg();
   const { data: projects } = useMyProjects();
+  const { containers } = useProjectContainers();
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const { open, setOpen, ref } = usePopup();
@@ -20,6 +23,7 @@ export function ProjectCrumb() {
     <nav aria-label="Breadcrumb" className="flex items-center gap-2 text-sm text-text-tertiary">
       <Link to="/instances" className="hover:text-text-primary">{org?.name ?? 'Organization'}</Link>
       <span aria-hidden="true">/</span>
+      <ContainerBackLink databaseId={projectId} separated />
       <div ref={ref} className="relative">
         <button type="button" aria-haspopup="listbox" aria-expanded={open} aria-label={`Project: ${name}`} onClick={() => setOpen(!open)}
           className="inline-flex items-center gap-1.5 rounded-lg border border-border-primary bg-bg-secondary px-3 min-h-9 text-text-primary">
@@ -33,6 +37,14 @@ export function ProjectCrumb() {
                 onKeyDown={(e) => { if (e.key === 'Enter') { setOpen(false); navigate(projectPath(pathname, projectId, p.projectId)); } }}
                 className="cursor-pointer truncate rounded-lg px-3 py-2 text-sm text-text-secondary hover:bg-surface-hover hover:text-text-primary">
                 {p.projectName?.trim() || p.projectId}
+              </li>
+            ))}
+            {containers.map((container) => (
+              <li key={container.id} role="option" aria-selected={false} tabIndex={0} aria-label={`Project container: ${container.name}`}
+                onClick={() => { setOpen(false); navigate(containerPath(container)); }}
+                onKeyDown={(e) => { if (e.key === 'Enter') { setOpen(false); navigate(containerPath(container)); } }}
+                className="cursor-pointer truncate rounded-lg px-3 py-2 text-sm text-text-secondary hover:bg-surface-hover hover:text-text-primary">
+                {container.name} <span className="text-xs text-text-tertiary">project container</span>
               </li>
             ))}
           </ul>

@@ -10,6 +10,7 @@ import { containsLabel, lastUsedAt, projectStatus, relativeTime, rowAction, serv
 import { ResumeButton } from './ResumeButton';
 import { useProjectServices, type LoadedServices } from './useHomeData';
 import type { DatabaseInstance } from '../../types';
+import { ContainerLinks } from '../../components/containers/ContainerNav';
 import { formatInstant, parseInstant } from '../../utils/instant';
 
 interface ProjectRow {
@@ -118,6 +119,7 @@ export function ProjectsPage() {
           <Plus className="h-4 w-4" aria-hidden="true" /> New project
         </Link>
       </div>
+      <ContainerLinks />
       <DataTable
         label="Projects"
         columns={tableColumns}

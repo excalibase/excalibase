@@ -9,14 +9,17 @@ const container = (services: unknown[], extra: Record<string, unknown> = {}) => 
 });
 const web = { kind: 'app', id: 'app-1', name: 'web', status: 'ACTIVE' };
 
-async function mockWorld(page: Page, role: string, state: { row: unknown }, posts: string[]) {
+async function mockWorld(page: Page, role: string, state: { row: unknown }, posts: string[], extraFeatures: Record<string, boolean> = {}) {
   const json = (body: unknown, status = 200) => ({ status, contentType: 'application/json', body: JSON.stringify(body) });
   await page.route(/^https?:\/\/[^/]+\/api\//, (route) => route.fulfill(json({ error: 'not mocked' }, 404)));
   await loginAs(page);
   const at = (pattern: string, body: unknown) => page.route(pattern, (route) => route.fulfill(json(body)));
-  await at('**/api/config', { deploymentMode: 'cloud', features: { projectcontainers: true } });
+  await at('**/api/config', { deploymentMode: 'cloud', features: { projectcontainers: true, ...extraFeatures } });
   await at('**/api/orgs', [{ id: 'org-1', name: 'Acme', slug: 'acme', tier: 'FREE', ownerId: '9', role }]);
   await page.route('**/api/projects', (route) => route.fulfill(json([state.row])));
+  await at('**/api/mysql/catalog', { defaultVersion: '8.4.10', versions: [{ version: '8.4.10' }] });
+  await at('**/api/provision', [{ projectId: 'db-1', projectName: 'main', orgId: 'org-1', databaseType: 'POSTGRESQL', tier: 'FREE', namespace: 'ns', status: 'ACTIVE', currentStage: 'COMPLETED', createdAt: '2026-12-01T00:00:00Z' }]);
+  await at('**/api/provision/db-1', { projectId: 'db-1', projectName: 'main', orgId: 'org-1', databaseType: 'POSTGRESQL', tier: 'FREE', namespace: 'ns', status: 'ACTIVE', currentStage: 'COMPLETED', createdAt: '2026-12-01T00:00:00Z' });
   await at('**/api/postgres/catalog', { majors: [{ major: '17', available: true, documentDb: false }] });
   await page.route('**/api/projects/prj-1/databases', (route) => {
     posts.push(route.request().headers()['prefer'] ?? '');
@@ -65,5 +68,38 @@ test.describe('project container page', () => {
     await page.goto('/projects/prj-1');
     await expect(page.getByTestId('add-failure')).toContainText('no room');
     await page.screenshot({ path: `${SHOTS_DIR}/containers-5-failed.png` });
+  });
+
+  test('the project list, the switcher and a database page reach the container', async ({ page }) => {
+    await mockWorld(page, 'owner', { row: container([{ kind: 'database', id: 'db-1', name: 'main', status: 'ACTIVE' }, web]) }, []);
+    await page.goto('/instances');
+    const links = page.getByTestId('container-links');
+    await expect(links.getByRole('link', { name: 'shop' })).toHaveAttribute('href', '/projects/prj-1');
+    await page.screenshot({ path: `${SHOTS_DIR}/containers-6-nav-list.png` });
+    await page.goto('/project/db-1');
+    const back = page.getByTestId('container-back-link');
+    await expect(back).toHaveText('shop');
+    await page.getByTestId('project-switcher').click();
+    await expect(page.getByRole('button', { name: 'Project container: shop' })).toBeVisible();
+    await page.screenshot({ path: `${SHOTS_DIR}/containers-7-nav-database.png` });
+    await back.click();
+    await expect(page.getByTestId('project-container-page')).toBeVisible();
+  });
+
+  test('the add form offers MySQL only while the mysql feature is on', async ({ page }) => {
+    await mockWorld(page, 'owner', { row: container([web]) }, [], { mysql: true });
+    await page.goto('/projects/prj-1');
+    await page.getByRole('button', { name: /add database/i }).click();
+    await page.getByTestId('add-engine-MYSQL').click();
+    await expect(page.getByTestId('mysql-version-8.4.10')).toHaveAttribute('aria-pressed', 'true');
+    await page.screenshot({ path: `${SHOTS_DIR}/containers-8-form-mysql.png` });
+  });
+
+  test('the add form has no MySQL while the feature is off', async ({ page }) => {
+    await mockWorld(page, 'owner', { row: container([web]) }, []);
+    await page.goto('/projects/prj-1');
+    await page.getByRole('button', { name: /add database/i }).click();
+    await expect(page.getByTestId('pg-version-17')).toBeVisible();
+    await expect(page.getByTestId('add-engine-MYSQL')).toHaveCount(0);
   });
 });
