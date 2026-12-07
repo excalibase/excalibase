@@ -1025,7 +1025,7 @@ func buildProvisioningService(a provisioningServiceArgs) (*service.ProvisioningS
 	// A project's backup records go with its backups (EXC-586).
 	purger.SetRecords(sqlStore.BackupRecords())
 	provSvc.SetBackupPurger(purger)
-	go recoverInterruptedAdds(provSvc)
+	startRecovery(provSvc)
 	if name := os.Getenv("REALTIME_PUBLICATION_NAME"); name != "" {
 		provSvc.SetPublicationName(name)
 	}

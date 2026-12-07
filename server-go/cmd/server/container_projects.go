@@ -2,12 +2,7 @@ package main
 
 import (
 	"context"
-	"log"
 	"net/http"
-	"os"
-	"os/signal"
-	"syscall"
-	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -67,22 +62,6 @@ func mountContainerProjects(r *chi.Mux, sqlStore storage.OrgStore, store storage
 	// A database spends the org's budget: never a project-bound token, as with creating a project.
 	add := append(gate, auth.RequireUnboundCredential, custommw.LimitBody(custommw.DefaultBodyLimit), custommw.RequireProjectRole(domain.OrgRoleAdmin, store, sqlStore))
 	r.With(add...).Post("/api/projects/{projectId}/databases", h.AddDatabase)
-}
-
-// containerAddRecoveryEvery is how often interrupted adds into project containers are looked for again.
-const containerAddRecoveryEvery = 5 * time.Minute
-
-// recoverInterruptedAdds settles the database adds a dead process left half built, so the project is
-// usable and the add can be made again (EXC-426, EXC-943). Each takes the build's lease, so a live add
-// is left. Adds into project containers are looked for again until the server is told to stop, because
-// a deploy can stop the pod that held a build after the new one looked.
-func recoverInterruptedAdds(provSvc *service.ProvisioningService) {
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
-	defer stop()
-	if ids := provSvc.RecoverInterruptedDatabaseAdds(context.WithoutCancel(ctx)); len(ids) > 0 {
-		log.Printf("recovered interrupted database adds: %v", ids)
-	}
-	provSvc.RunContainerAddRecovery(ctx, containerAddRecoveryEvery)
 }
 
 // buildContainerProjects is the API's handler over a store that holds containers,
