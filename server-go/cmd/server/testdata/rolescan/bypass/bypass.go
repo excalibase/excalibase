@@ -1,6 +1,10 @@
 package bypass
 
-import "rolescan/domain"
+import (
+	"strings"
+
+	"rolescan/domain"
+)
 
 type Access struct{ Member *domain.OrgMember }
 
@@ -38,3 +42,31 @@ func LiteralComparedToAnyName(name string) bool { return name != "viewer" }
 func ProjectRoleIsAnotherLadder(p *domain.ProjectMember) string { return p.Role }
 
 func NothingToDoWithRoles(n int) int { return n + 1 }
+
+type AliasOfMember = domain.OrgMember
+
+type DefinedFromMember domain.OrgMember
+
+type EmbedsMember struct{ *domain.OrgMember }
+
+func ThroughAnAlias(m *AliasOfMember) string { return m.Role }
+
+func ThroughADefinedType(m *DefinedFromMember) string { return m.Role }
+
+func ThroughEmbedding(e EmbedsMember) string { return e.Role }
+
+const adminName = "admin"
+
+func NamedConstant(name string) bool { return name == adminName }
+
+func Parenthesised(name string) bool { return name == ("admin") }
+
+func EqualFoldArgument(name string) bool { return strings.EqualFold(name, "owner") }
+
+func MapLiteralKeys() map[string]bool { return map[string]bool{"viewer": true} }
+
+type Pair[A, B any] struct{}
+
+func (Pair[A, B]) RoleAtLeast() {}
+
+var PackageLevelVar = domain.OrgRoleOwner

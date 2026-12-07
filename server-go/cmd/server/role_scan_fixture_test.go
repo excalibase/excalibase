@@ -33,6 +33,13 @@ func TestScanFindsWhatTheOldRegexMissed(t *testing.T) {
 		"RoleOfAnOrg":              ".Org.Role read",
 		"RoleTypedAsOrgRole":       ".Role of type OrgRole read",
 		"LiteralComparedToAnyName": "literal \"viewer\" compared",
+		"ThroughAnAlias":           ".OrgMember.Role read",
+		"ThroughADefinedType":      ".OrgMember.Role read",
+		"ThroughEmbedding":         ".OrgMember.Role read",
+		"NamedConstant":            "literal \"admin\" compared",
+		"Parenthesised":            "literal \"admin\" compared",
+		"EqualFoldArgument":        "literal \"owner\" compared",
+		"MapLiteralKeys":           "literal \"viewer\" compared",
 	}
 	found := fixtureUses(t)
 	for function, what := range want {
@@ -59,12 +66,34 @@ func TestScanKeysByPackageAndFunction(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := strings.Join(keys(uses), "\n")
-	for _, want := range []string{"bypass:LiteralOnTheRight", "bypass:Access.RoleAtLeast", "domain:(package)"} {
+	for _, want := range []string{"bypass:LiteralOnTheRight", "bypass:Access.RoleAtLeast", "bypass:Pair.RoleAtLeast", "bypass:var PackageLevelVar", "domain:const OrgRoleOwner"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("no key %q in\n%s", want, got)
 		}
 	}
+	for _, bare := range []string{"bypass:RoleAtLeast\n", "(package)"} {
+		if strings.Contains(got+"\n", bare) {
+			t.Errorf("a generic method or package-level code is keyed loosely (%q) in\n%s", bare, got)
+		}
+	}
 	if strings.Contains(got, "bypass:NothingToDoWithRoles") {
 		t.Error("a function with no role read has a key")
+	}
+}
+
+// A stale allowance and an unallowed read are both reported, so the check
+// cannot be switched off by loosening either side.
+func TestRoleReadProblemsNamesBothDirections(t *testing.T) {
+	uses := []roleUse{{"p", "reads", "x"}, {"p", "allowed", "x"}}
+	allowed := map[string]string{"p:allowed": "why", "p:gone": "why"}
+	problems := roleReadProblems(uses, allowed)
+	if len(problems) != 2 {
+		t.Fatalf("got %v, want one unallowed read and one stale allowance", problems)
+	}
+	if !strings.Contains(problems[0], "p:reads") || !strings.Contains(problems[1], "p:gone") {
+		t.Errorf("got %v", problems)
+	}
+	if got := roleReadProblems(uses[1:], map[string]string{"p:allowed": "why"}); len(got) != 0 {
+		t.Errorf("a matching allowance reported %v", got)
 	}
 }
