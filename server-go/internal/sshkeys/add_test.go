@@ -76,7 +76,9 @@ func TestNewChallenge_StoresOnlyAHashBoundToUserAndKey(t *testing.T) {
 func TestNewChallenge_IsRandomPerCall(t *testing.T) {
 	h := newAddHarness()
 	_, line := sshsigtest.NewKey(t)
-	if h.challenge(t, addUser, line).Text == h.challenge(t, addUser, line).Text {
+	first := h.challenge(t, addUser, line).Text
+	second := h.challenge(t, addUser, line).Text
+	if first == second {
 		t.Fatal("two challenges for the same key are the same text")
 	}
 }
