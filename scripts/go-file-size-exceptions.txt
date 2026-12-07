@@ -34,7 +34,7 @@
 842 server-go/internal/apppreviews/service.go
 840 server-go/internal/storage/postgres/pg_credit_meter_test.go
 839 server-go/internal/sitebuilds/fakes_test.go
-831 server-go/internal/service/pause.go
+821 server-go/internal/service/pause.go
 814 server-go/internal/engineproxy/restarts_test.go
 805 server-go/internal/service/db_endpoint_bans_test.go
 801 server-go/internal/creditzero/enforcer_test.go

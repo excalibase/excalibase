@@ -144,7 +144,8 @@ func TestACancelRefusedWhileTheProjectsOwnDatabaseIsDeletedStartsNothing(t *test
 	if len(stopper.restarts) != 0 || len(router.routed) != 0 {
 		t.Fatalf("a refused cancel restarted the runtime %v and routed the sites %v", stopper.restarts, router.routed)
 	}
-	if row, _ := pg.FindByProjectID(second.ProjectID); row.Status != string(domain.StatusPendingDeletion) {
+	row, _ := pg.FindByProjectID(second.ProjectID)
+	if row.Status != string(domain.StatusPendingDeletion) {
 		t.Fatalf("status %s, want the sibling still scheduled", row.Status)
 	}
 }
