@@ -5,11 +5,13 @@ package main
 // action so a policy can answer it. A function is pinned whole, so adding a
 // read to an allowed function needs no new entry: review its diff.
 const (
-	whyGate     = "mounts a route gate at the rung its route-table row states"
-	whyLadder   = "the role ladder itself"
-	whyRoleName = "defines or validates a role name, answers no check"
-	whyStore    = "stores or reads the role column, answers no check"
-	whyTable    = "the route table's own role, until policies answer"
+	whyGate         = "mounts a route gate at the rung its route-table row states"
+	whyLadder       = "the role ladder itself"
+	whyRoleName     = "defines or validates a role name, answers no check"
+	whyStore        = "stores or reads the role column, answers no check"
+	whyProjectRoles = "project roles, another ladder than the org roles"
+	whyDBRole       = "compares a database login role, not an org role"
+	whyTable        = "the route table's own role, until policies answer"
 )
 
 var roleReadsAllowed = map[string]string{
@@ -26,9 +28,13 @@ var roleReadsAllowed = map[string]string{
 	"cmd/server:mountSchemaRoutes":         whyGate,
 	"cmd/server:mountVaultAndSchemaRoutes": whyGate,
 
-	"internal/auth:OrgRoleAtLeast": whyLadder,
-	"internal/auth:orgRoleRank":    whyLadder,
-	"internal/domain:(package)":    "declares the role names",
+	"internal/auth:OrgRoleAtLeast":             whyLadder,
+	"internal/auth:orgRoleRank":                whyLadder,
+	"internal/domain:const OrgRoleOwner":       "declares the role names",
+	"internal/domain:const OrgRoleAdmin":       "declares the role names",
+	"internal/domain:const OrgRoleDeveloper":   "declares the role names",
+	"internal/domain:const OrgRoleViewer":      "declares the role names",
+	"internal/auth:var projectRolePermissions": whyProjectRoles,
 
 	"internal/handler:AIActivityHandler.mayRevokeMembersToken": "compares two members: only an owner revokes an owner's or admin's token",
 	"internal/handler:FunctionHandler.injectedDBTarget":        "compares a database role name, not an org role",
@@ -41,14 +47,24 @@ var roleReadsAllowed = map[string]string{
 	"internal/middleware:ProjectAccess.RoleAtLeast": whyLadder,
 	"internal/middleware:gateProjectRole":           "the route gate holds the row's role",
 
-	"internal/routepolicy:(package)":             whyTable,
-	"internal/routepolicy:RoleHolds":             "the one place a role answers for an action",
-	"internal/routepolicy:expectTenant":          whyTable,
-	"internal/routepolicy:platformAdminOutsider": whyTable,
+	"internal/routepolicy:const roleOwner":                            whyTable,
+	"internal/routepolicy:const roleAdmin":                            whyTable,
+	"internal/routepolicy:const roleDeveloper":                        whyTable,
+	"internal/routepolicy:const roleViewer":                           whyTable,
+	"internal/routepolicy:type Principal":                             whyTable,
+	"internal/handler:isValidProjectRole":                             whyProjectRoles,
+	"internal/service:ProvisioningService.authenticatesByCertificate": whyDBRole,
+	"internal/service:ProvisioningService.fileMySQLLogins":            whyDBRole,
+	"internal/service:ProvisioningService.rotateTargets":              whyDBRole,
+	"internal/service:ProvisioningService.syncOwnerSecret":            whyDBRole,
+	"internal/service:rotatedPassword":                                whyDBRole,
+	"internal/routepolicy:RoleHolds":                                  "the one place a role answers for an action",
+	"internal/routepolicy:expectTenant":                               whyTable,
+	"internal/routepolicy:platformAdminOutsider":                      whyTable,
 
 	"internal/service:ownerAddresses": "picks the owners to mail",
 
-	"internal/storage/postgres:(package)":             whyStore,
+	"internal/storage/postgres:var audienceRoles":     "the roles a credit notice is mailed to",
 	"internal/storage/postgres:Store.AddOrgMember":    whyStore,
 	"internal/storage/postgres:Store.FindOrgsByUser":  whyStore,
 	"internal/storage/postgres:Store.GetOrgMember":    whyStore,

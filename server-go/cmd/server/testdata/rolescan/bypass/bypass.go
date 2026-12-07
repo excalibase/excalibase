@@ -37,7 +37,9 @@ func RoleOfAnOrg(o *domain.Org) string { return o.Role }
 
 func RoleTypedAsOrgRole(t *domain.Typed) domain.OrgRole { return t.Role }
 
-func LiteralComparedToAnyName(name string) bool { return name != "viewer" }
+func LiteralComparedToARoleName(roleName string) bool { return roleName != "viewer" }
+
+func NotARoleVariable(user string) bool { return user == "admin" }
 
 func ProjectRoleIsAnotherLadder(p *domain.ProjectMember) string { return p.Role }
 
@@ -57,16 +59,18 @@ func ThroughEmbedding(e EmbedsMember) string { return e.Role }
 
 const adminName = "admin"
 
-func NamedConstant(name string) bool { return name == adminName }
+func NamedConstant(role string) bool { return role == adminName }
 
-func Parenthesised(name string) bool { return name == ("admin") }
+func Parenthesised(role string) bool { return role == ("admin") }
 
-func EqualFoldArgument(name string) bool { return strings.EqualFold(name, "owner") }
+func EqualFoldArgument(role string) bool { return strings.EqualFold(role, "owner") }
 
-func MapLiteralKeys() map[string]bool { return map[string]bool{"viewer": true} }
+func MapLiteralKeys() map[string]bool { return map[string]bool{"viewer": true, "owner": true} }
 
 type Pair[A, B any] struct{}
 
 func (Pair[A, B]) RoleAtLeast() {}
 
 var PackageLevelVar = domain.OrgRoleOwner
+
+func OneKeyIsNotARoleTable() map[string]bool { return map[string]bool{"admin": true} }

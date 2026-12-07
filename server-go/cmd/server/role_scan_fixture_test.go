@@ -24,22 +24,22 @@ func fixtureUses(t *testing.T) map[string][]string {
 // Each of these passed the old line-matching scan; each must be found.
 func TestScanFindsWhatTheOldRegexMissed(t *testing.T) {
 	want := map[string]string{
-		"LiteralOnTheRight":        ".OrgMember.Role read",
-		"ConstantOnTheLeft":        "OrgRoleAdmin referenced",
-		"SwitchOnTheRole":          "literal \"owner\" compared",
-		"MethodValueNeverCalled":   "RoleAtLeast referenced",
-		"HelperCalledDirectly":     "roleHolds referenced",
-		"RoleCopiedToALocal":       ".OrgMember.Role read",
-		"RoleOfAnOrg":              ".Org.Role read",
-		"RoleTypedAsOrgRole":       ".Role of type OrgRole read",
-		"LiteralComparedToAnyName": "literal \"viewer\" compared",
-		"ThroughAnAlias":           ".OrgMember.Role read",
-		"ThroughADefinedType":      ".OrgMember.Role read",
-		"ThroughEmbedding":         ".OrgMember.Role read",
-		"NamedConstant":            "literal \"admin\" compared",
-		"Parenthesised":            "literal \"admin\" compared",
-		"EqualFoldArgument":        "literal \"owner\" compared",
-		"MapLiteralKeys":           "literal \"viewer\" compared",
+		"LiteralOnTheRight":          ".OrgMember.Role read",
+		"ConstantOnTheLeft":          "OrgRoleAdmin referenced",
+		"SwitchOnTheRole":            "literal \"owner\" compared",
+		"MethodValueNeverCalled":     "RoleAtLeast referenced",
+		"HelperCalledDirectly":       "roleHolds referenced",
+		"RoleCopiedToALocal":         ".OrgMember.Role read",
+		"RoleOfAnOrg":                ".Org.Role read",
+		"RoleTypedAsOrgRole":         ".Role of type OrgRole read",
+		"LiteralComparedToARoleName": "literal \"viewer\" compared",
+		"ThroughAnAlias":             ".OrgMember.Role read",
+		"ThroughADefinedType":        ".OrgMember.Role read",
+		"ThroughEmbedding":           ".OrgMember.Role read",
+		"NamedConstant":              "literal \"admin\" compared",
+		"Parenthesised":              "literal \"admin\" compared",
+		"EqualFoldArgument":          "literal \"owner\" compared",
+		"MapLiteralKeys":             "literal \"viewer\" compared",
 	}
 	found := fixtureUses(t)
 	for function, what := range want {
@@ -51,7 +51,7 @@ func TestScanFindsWhatTheOldRegexMissed(t *testing.T) {
 
 func TestScanLeavesOtherRolesAlone(t *testing.T) {
 	found := fixtureUses(t)
-	for _, function := range []string{"ProjectRoleIsAnotherLadder", "NothingToDoWithRoles"} {
+	for _, function := range []string{"ProjectRoleIsAnotherLadder", "NothingToDoWithRoles", "NotARoleVariable", "OneKeyIsNotARoleTable"} {
 		if len(found[function]) != 0 {
 			t.Errorf("%s is not an org-role read, found %q", function, found[function])
 		}
