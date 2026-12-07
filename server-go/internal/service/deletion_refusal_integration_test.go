@@ -50,7 +50,7 @@ func TestADeletionRefusedForADatabaseAddedBeforeItsPauseLeavesTheAppsAndSitesAlo
 			claims := newInProcessOperationClaimer()
 			svc.SetOperationClaimer(claims)
 			claimer := &addingClaimer{ProjectOperationClaimer: claims, add: func() error {
-				_, err := svc.AddContainerDatabase(context.Background(), container.ID, addPostgres())
+				_, err := svc.AddContainerDatabase(context.Background(), container.ID, testUser1, addPostgres())
 				return err
 			}, on: OperationPause}
 			dbPauser := &fakePauser{}
@@ -94,7 +94,7 @@ func TestADeletionOfAnOpenUpgradeRefusedForADatabaseAddedBeforeItsStopLeavesEver
 		t.Fatal(err)
 	}
 	claimer := &addingClaimer{ProjectOperationClaimer: newInProcessOperationClaimer(), add: func() error {
-		_, err := svc.AddContainerDatabase(context.Background(), container.ID, addPostgres())
+		_, err := svc.AddContainerDatabase(context.Background(), container.ID, testUser1, addPostgres())
 		return err
 	}, on: OperationDeletion}
 	svc.SetOperationClaimer(claimer)

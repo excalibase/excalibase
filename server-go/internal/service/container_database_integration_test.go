@@ -327,7 +327,7 @@ func legacyBeingScheduled(t *testing.T, beforePause bool) (*ProvisioningService,
 	}
 	pauser := &addingPauser{pg: pg, beforePause: beforePause}
 	pauser.add = func() error {
-		_, err := svc.AddContainerDatabase(context.Background(), container.ID, addPostgres())
+		_, err := svc.AddContainerDatabase(context.Background(), container.ID, testUser1, addPostgres())
 		return err
 	}
 	svc.SetDeletionPauser(pauser)

@@ -165,11 +165,8 @@ func TestWriteDeprovisionErrorStatuses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
 			writeDeprovisionError(w, tc.err)
-			if errors.Is(tc.err, service.ErrDatabaseHoldsProjectApps) && !strings.Contains(w.Body.String(), "delete the project's other databases first") {
-				t.Errorf("the refusal does not say what to do: %s", w.Body.String())
-			}
-			if errors.Is(tc.err, service.ErrDatabaseHoldsProjectApps) && kubernetesWord.MatchString(w.Body.String()) {
-				t.Errorf("the refusal a customer reads names a Kubernetes word: %s", w.Body.String())
+			if errors.Is(tc.err, service.ErrDatabaseHoldsProjectApps) {
+				checkAppsHoldRefusal(t, w.Body.String())
 			}
 			if w.Code != tc.want {
 				t.Errorf("status = %d, want %d", w.Code, tc.want)
@@ -178,6 +175,17 @@ func TestWriteDeprovisionErrorStatuses(t *testing.T) {
 				t.Errorf("client-facing error leaks internals: %s", w.Body.String())
 			}
 		})
+	}
+}
+
+// checkAppsHoldRefusal pins the apps-hold refusal a customer reads: it says what to do, in no Kubernetes word.
+func checkAppsHoldRefusal(t *testing.T, body string) {
+	t.Helper()
+	if !strings.Contains(body, "delete the project's other databases first") {
+		t.Errorf("the refusal does not say what to do: %s", body)
+	}
+	if kubernetesWord.MatchString(body) {
+		t.Errorf("the refusal a customer reads names a Kubernetes word: %s", body)
 	}
 }
 

@@ -26,7 +26,7 @@ func TestAnAddAfterACancelledDeletionIsAdmitted(t *testing.T) {
 		t.Fatalf("status %s after the cancel, want PAUSED", row.Status)
 	}
 
-	if _, err := svc.AddContainerDatabase(context.Background(), container.ID, addPostgres()); err != nil {
+	if _, err := svc.AddContainerDatabase(context.Background(), container.ID, testUser1, addPostgres()); err != nil {
 		t.Fatalf("add after the deletion was cancelled: %v", err)
 	}
 }

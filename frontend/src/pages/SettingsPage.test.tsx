@@ -94,6 +94,8 @@ describe('SettingsPage — deletion protection', () => {
     expect(held).toHaveTextContent(/p-2/);
     expect(held).toHaveTextContent(/runs alongside the project's apps, so it is deleted last/);
     expect(held).not.toHaveTextContent(/namespace/i);
+    // An <output>, the element every reader announces as a status (Sonar S6819).
+    expect(held.tagName).toBe('OUTPUT');
   });
 
   test('a scheduled deletion nothing holds says nothing of a hold', async () => {
