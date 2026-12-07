@@ -32,7 +32,9 @@ fw_remove() {
 # fw_claim: at the start, decides whether this run owns the chains (FW_OWNED).
 fw_claim() {
   FW_OWNED=
-  if fw_marked; then
+  if ! fw_listing >/dev/null; then
+    echo "info: the host firewall cannot be listed (iptables and ip6tables both have to answer): this run neither claims nor cleans it"
+  elif fw_marked; then
     echo "info: a smoke that did not finish left its host firewall chains: removed"
     fw_remove
     fw_run "iptables -w -N $FW_MARKER"
@@ -45,6 +47,34 @@ fw_claim() {
 }
 # fw_release: at the end, removes the chains of a run that owns them, the marker with them.
 fw_release() { [ -z "${FW_OWNED:-}" ] || fw_remove; }
+
+# The bundle's container names are fixed, so only one stack fits on a host. smoke_foreign_stack names the ones
+# held by anything but a smoke: a smoke's own, left by a run that died, are taken down by the next.
+SMOKE_PROJECT=excalibase-smoke
+smoke_foreign_stack() {
+  local name project
+  for name in excalibase-preflight excalibase-provisioning excalibase-edge excalibase-host-firewall; do
+    project=$($DOCKER inspect "$name" --format '{{index .Config.Labels "com.docker.compose.project"}}' 2>/dev/null) || continue
+    [ "$project" = "$SMOKE_PROJECT" ] || echo "$name"
+  done
+}
+# smoke_enter: the first thing a run does to the host. Beside another stack it refuses (2) before anything is
+# touched: that stack's firewall chains and containers are not this run's, whatever marker an earlier smoke left.
+smoke_enter() {
+  local held
+  held=$(smoke_foreign_stack | tr '\n' ' ')
+  if [ -n "$held" ]; then
+    echo "another stack holds ${held% }; tear it down first"
+    return 2
+  fi
+  fw_claim
+}
+# smoke_leave <code> [<message>]: a run that ends before its stack is up gives the firewall back.
+smoke_leave() {
+  [ -z "${2:-}" ] || echo "$2"
+  fw_release
+  exit "$1"
+}
 
 # A run that is stopped (its deadline, an interrupt, a cancelled job) takes down what it made, unless KEEP is set.
 smoke_stopped() {

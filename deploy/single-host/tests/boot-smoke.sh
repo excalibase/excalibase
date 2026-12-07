@@ -151,18 +151,19 @@ status() { c https://studio.localhost:$PORT/api/vault/status | python3 -c 'impor
 smoke_traps
 echo "== fresh state"
 cd "$BUNDLE"
-fw_claim
+# Before anything is taken down: beside another stack the run stops here (smoke-cleanup.sh).
+smoke_enter || exit 2
 $COMPOSE $P down -v --remove-orphans >/dev/null 2>&1
 wipe_managed
 drains_teardown
 rm -f "$W/.env"
 # Container names are fixed: another stack holding them would answer instead.
 for name in excalibase-preflight excalibase-provisioning excalibase-edge; do
-  if $DOCKER inspect "$name" >/dev/null 2>&1; then echo "another stack holds $name; tear it down first"; exit 2; fi
+  if $DOCKER inspect "$name" >/dev/null 2>&1; then smoke_leave 2 "another stack holds $name; tear it down first"; fi
 done
 
 echo "== weak secret is refused"
-./init.sh --env-file "$W/.env" --domain localhost --admin-email owner@example.com --engine "$ENGINE" >/dev/null || { echo "init refused"; exit 1; }
+./init.sh --env-file "$W/.env" --domain localhost --admin-email owner@example.com --engine "$ENGINE" >/dev/null || smoke_leave 1 "init refused"
 sed -i 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=password123/' "$W/.env"
 timeout 300 $COMPOSE $P up preflight >/dev/null 2>&1
 pcode=$($DOCKER inspect excalibase-preflight --format '{{.State.ExitCode}}' 2>/dev/null)
@@ -170,7 +171,7 @@ if [ -n "$pcode" ] && [ "$pcode" != 0 ] && logs_have excalibase-preflight POSTGR
 $COMPOSE $P down -v >/dev/null 2>&1; rm -f "$W/.env"
 
 echo "== install"
-./init.sh --env-file "$W/.env" --domain localhost --admin-email owner@example.com --engine "$ENGINE" ${MANUAL_UNSEAL:+--manual-unseal} $APP_ARGS ${DOCUMENTDB:+--documentdb} ${HOST_METRICS:+--host-metrics} ${HOST_LOGS:+--host-logs} ${LOG_DRAINS:+--log-drains} || exit 1
+./init.sh --env-file "$W/.env" --domain localhost --admin-email owner@example.com --engine "$ENGINE" ${MANUAL_UNSEAL:+--manual-unseal} $APP_ARGS ${DOCUMENTDB:+--documentdb} ${HOST_METRICS:+--host-metrics} ${HOST_LOGS:+--host-logs} ${LOG_DRAINS:+--log-drains} || smoke_leave 1 "init refused the install"
 # The disks file needs the variables init.sh --apps just wrote, so it joins the compose arguments only now.
 P="$P ${DISKS_ARGS:-}"
 sed -i '/^EDGE_HTTP_PORT=\|^EDGE_HTTPS_PORT=/d; s|^FILES_PUBLIC_URL=.*|FILES_PUBLIC_URL=https://files.localhost:'"$PORT"'|' "$W/.env"
