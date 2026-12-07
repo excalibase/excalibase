@@ -23,6 +23,7 @@ var roleReadsAllowed = map[string]string{
 	"cmd/server:mountInternalRegistry":     whyGate,
 	"cmd/server:mountLogDrains":            whyGate,
 	"cmd/server:mountMetricsEndpoint":      whyGate,
+	"cmd/server:mountSSHTunnelSwitch":      whyGate,
 	"cmd/server:mountProjectScopedRoutes":  whyGate,
 	"cmd/server:mountProvisioningRoutes":   whyGate,
 	"cmd/server:mountSchemaRoutes":         whyGate,
