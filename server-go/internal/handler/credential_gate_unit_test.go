@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 )
@@ -12,7 +13,7 @@ import (
 // Minting a credential is Admin-only; reading the list is open to members.
 func TestRequireCredentialPermission(t *testing.T) {
 	reached := false
-	gated := RequireCredentialPermission(PermCreateServiceKey)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	gated := RequireCredentialPermission(authz.DatabaseCreateServiceKey)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		reached = true
 	}))
 	cases := []struct {
@@ -49,7 +50,7 @@ func TestCallerMayRefusesAnUnknownPermission(t *testing.T) {
 	access := &custommw.ProjectAccess{PlatformAdmin: true}
 	req := httptest.NewRequest(http.MethodPost, "/", nil)
 	req = req.WithContext(custommw.WithProjectAccess(req.Context(), access))
-	if callerMay(req, CredentialPermission("database:Unknown")) {
+	if callerMay(req, authz.Action("database:Unknown")) {
 		t.Fatal("an unnamed permission must never be granted")
 	}
 }

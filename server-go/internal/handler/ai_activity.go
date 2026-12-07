@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/storage"
@@ -113,8 +114,7 @@ func (h *AIActivityHandler) List(w http.ResponseWriter, r *http.Request) {
 
 // orgAdmin reports whether the caller is an owner or admin of the project's org.
 func orgAdmin(r *http.Request) bool {
-	access := middleware.ProjectAccessFromContext(r.Context())
-	return access != nil && access.RoleAtLeast(domain.OrgRoleAdmin)
+	return middleware.ProjectAccessFromContext(r.Context()).May(authz.ProjectRevokeMemberAiToken)
 }
 
 func entryUsers(entries []domain.AuditEntry) []string {
@@ -218,7 +218,7 @@ func (h *AIActivityHandler) feedToken(w http.ResponseWriter, r *http.Request) (*
 // not may be what its owner uses in another organization.
 func (h *AIActivityHandler) mayRevokeMembersToken(w http.ResponseWriter, r *http.Request, token *domain.AccessToken) bool {
 	access := middleware.ProjectAccessFromContext(r.Context())
-	if access == nil || !access.RoleAtLeast(domain.OrgRoleAdmin) {
+	if !access.May(authz.ProjectRevokeMemberAiToken) {
 		httpError(w, "only an organization owner or admin may revoke another member's token", http.StatusForbidden)
 		return false
 	}

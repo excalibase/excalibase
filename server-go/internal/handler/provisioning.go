@@ -14,9 +14,11 @@ import (
 	"time"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
+	"github.com/excalibase/provisioning-poc/internal/routepolicy"
 	"github.com/excalibase/provisioning-poc/internal/service"
 	"github.com/excalibase/provisioning-poc/internal/storage"
 	"github.com/go-chi/chi/v5"
@@ -331,7 +333,7 @@ func (h *ProvisioningHandler) Provision(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		member, merr := h.orgStore.GetOrgMember(r.Context(), req.OrgID, user.ID)
-		if merr != nil || member == nil || !auth.HasOrgPermission(member.Role, auth.OrgPermCreateProject) {
+		if merr != nil || member == nil || !routepolicy.RoleHolds(member.Role, authz.DatabaseCreate) {
 			httpError(w, "insufficient org role to create a project (owner/admin required)", http.StatusForbidden)
 			return
 		}
@@ -380,9 +382,8 @@ func (h *ProvisioningHandler) GetStatus(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	view := h.projectResponse(r.Context(), inst)
-	access := custommw.ProjectAccessFromContext(r.Context())
 	view.CanAddDatabase = inst.NoDatabase && domain.IsActive(inst.Status) &&
-		access != nil && access.RoleAtLeast(domain.OrgRoleAdmin)
+		custommw.ProjectAccessFromContext(r.Context()).May(authz.DatabaseAddToProject)
 	writeJSON(w, view)
 }
 

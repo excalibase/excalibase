@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/excalibase/provisioning-poc/internal/auth"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	"github.com/excalibase/provisioning-poc/internal/domain"
 	"github.com/excalibase/provisioning-poc/internal/orgguard"
 	"github.com/excalibase/provisioning-poc/internal/service"
@@ -251,7 +252,7 @@ func (h *OrgHandler) UpdateOrg(w http.ResponseWriter, r *http.Request) {
 	user := auth.GetUser(r.Context())
 	orgID := chi.URLParam(r, "orgId")
 
-	if !h.hasOrgPermission(r, orgID, user.ID, auth.OrgPermUpdateOrg) {
+	if !h.hasOrgPermission(r, orgID, user.ID, authz.OrgUpdate) {
 		h.denyOrgAction(w, r, orgID, user.ID, errInsufficientPerms)
 		return
 	}
@@ -357,7 +358,7 @@ func (h *OrgHandler) DeleteOrg(w http.ResponseWriter, r *http.Request) {
 	user := auth.GetUser(r.Context())
 	orgID := chi.URLParam(r, "orgId")
 
-	if !h.hasOrgPermission(r, orgID, user.ID, auth.OrgPermDeleteOrg) {
+	if !h.hasOrgPermission(r, orgID, user.ID, authz.OrgDelete) {
 		h.denyOrgAction(w, r, orgID, user.ID, "only org owner can delete")
 		return
 	}
@@ -403,7 +404,7 @@ func (h *OrgHandler) InviteOrgMember(w http.ResponseWriter, r *http.Request) {
 	user := auth.GetUser(r.Context())
 	orgID := chi.URLParam(r, "orgId")
 
-	if !h.hasOrgPermission(r, orgID, user.ID, auth.OrgPermManageMembers) {
+	if !h.hasOrgPermission(r, orgID, user.ID, authz.IAMInviteMember) {
 		h.denyOrgAction(w, r, orgID, user.ID, errInsufficientPerms)
 		return
 	}
@@ -511,7 +512,7 @@ func (h *OrgHandler) UpdateOrgMemberRole(w http.ResponseWriter, r *http.Request)
 	user := auth.GetUser(r.Context())
 	orgID := chi.URLParam(r, "orgId")
 
-	if !h.hasOrgPermission(r, orgID, user.ID, auth.OrgPermManageMembers) {
+	if !h.hasOrgPermission(r, orgID, user.ID, authz.IAMUpdateMember) {
 		h.denyOrgAction(w, r, orgID, user.ID, errInsufficientPerms)
 		return
 	}
@@ -545,7 +546,7 @@ func (h *OrgHandler) RemoveOrgMember(w http.ResponseWriter, r *http.Request) {
 	user := auth.GetUser(r.Context())
 	orgID := chi.URLParam(r, "orgId")
 
-	if !h.hasOrgPermission(r, orgID, user.ID, auth.OrgPermManageMembers) {
+	if !h.hasOrgPermission(r, orgID, user.ID, authz.IAMRemoveMember) {
 		h.denyOrgAction(w, r, orgID, user.ID, errInsufficientPerms)
 		return
 	}
@@ -651,7 +652,7 @@ func (h *OrgHandler) projectMemberWriteAllowed(w http.ResponseWriter, projectID 
 func (h *OrgHandler) memberWriteTarget(w http.ResponseWriter, r *http.Request) (orgID, projectID string, ok bool) {
 	user := auth.GetUser(r.Context())
 	orgID = chi.URLParam(r, "orgId")
-	if !h.hasOrgPermission(r, orgID, user.ID, auth.OrgPermManageMembers) {
+	if !h.hasOrgPermission(r, orgID, user.ID, authz.IAMManageProjectMembers) {
 		h.denyOrgAction(w, r, orgID, user.ID, errInsufficientPerms)
 		return "", "", false
 	}
@@ -776,16 +777,15 @@ func (h *OrgHandler) isMemberOrPlatformAdmin(r *http.Request, orgID, userID stri
 	return err == nil && member != nil
 }
 
-func (h *OrgHandler) hasOrgPermission(r *http.Request, orgID, userID string, perm auth.OrgPermission) bool {
+func (h *OrgHandler) hasOrgPermission(r *http.Request, orgID, userID string, action authz.Action) bool {
 	if auth.IsPlatformServicePrincipal(auth.GetUser(r.Context()), auth.GetToken(r.Context())) {
 		return true
 	}
-
 	member, err := h.orgStore.GetOrgMember(r.Context(), orgID, userID)
 	if err != nil || member == nil {
 		return false
 	}
-	return auth.HasOrgPermission(member.Role, perm)
+	return roleHolds(member.Role, action)
 }
 
 // denyOrgAction answers a refused org action. Someone outside the org is told

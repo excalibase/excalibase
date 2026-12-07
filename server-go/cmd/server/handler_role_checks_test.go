@@ -19,7 +19,7 @@ var roleChecksKept = map[string]int{
 	"internal/auth/org_rbac.go":             2, // the ladder itself
 	"internal/routepolicy/action_roles.go":  1, // the one place a role answers for an action
 	"internal/routepolicy/expect.go":        1, // what the table expects of the route gate
-	"internal/middleware/project_access.go": 3, // RoleAtLeast, and the route gate holding the row's role
+	"internal/middleware/project_access.go": 4, // RoleAtLeast, May answering through it, and the route gate holding the row's role
 	"internal/handler/ai_activity.go":       1, // compares two members: only an owner revokes an owner's or admin's token
 	"internal/handler/project_rights.go":    2, // reports the caller's role to Studio
 }

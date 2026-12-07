@@ -9,7 +9,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/excalibase/provisioning-poc/internal/domain"
+	"github.com/excalibase/provisioning-poc/internal/authz"
 	custommw "github.com/excalibase/provisioning-poc/internal/middleware"
 	"github.com/excalibase/provisioning-poc/internal/service"
 )
@@ -91,12 +91,11 @@ func appNetworkProject(w http.ResponseWriter, r *http.Request) (string, bool) {
 }
 
 func appNetworkResponseFor(r *http.Request, view service.AppNetworkView) appNetworkResponse {
-	access := custommw.ProjectAccessFromContext(r.Context())
 	return appNetworkResponse{
 		ProjectID:      view.ProjectID,
 		PrivateNetwork: view.PrivateNetwork,
 		Applied:        view.Applied,
-		CanChange:      access != nil && access.RoleAtLeast(domain.OrgRoleAdmin),
+		CanChange:      custommw.ProjectAccessFromContext(r.Context()).May(authz.AppSetNetwork),
 	}
 }
 
