@@ -517,10 +517,8 @@ jobs:
             documentdb: "1"
             documentdb_engine: "1"
             documentdb_realtime: "1"
-            # The newest trunk engine published with the engine that serves document projects (engine #275).
-            # Engine #281 (DocumentDB realtime per project) has no published tag yet: CD skipped its commit
-            # cd131c3, so the engine leg of the realtime journey prints its SKIP until a tag has it; bump then.
-            graphql_image: docker.io/excalibase/excalibase-graphql:main-46ab6d4
+            # Trunk engine with DocumentDB realtime per project (engine #281); bump with the engines.
+            graphql_image: docker.io/excalibase/excalibase-graphql:main-cd131c3
           - name: gvisor
             script: smoke
             gvisor: "1"
